@@ -28,7 +28,7 @@ WITH north_carolina AS (
   FROM ut_mail
   UNION ALL SELECT 'or_multnomah', 'or_multnomah_returns', "Year", county_fips_2022, NULL, NULL, returned, NULL, NULL, NULL FROM or_mail
   UNION ALL SELECT 'nc_absentee', 'mail_incl_uocava', "Year", county_fips_2022, NULL, ballots,
-         CASE WHEN is_returned THEN ballots ELSE 0.0 END, CASE WHEN is_accepted THEN ballots ELSE 0.0 END,
+         CASE WHEN is_returned_flag THEN ballots ELSE 0.0 END, CASE WHEN is_accepted THEN ballots ELSE 0.0 END,
          CASE WHEN is_rejected THEN ballots ELSE 0.0 END,
          CASE WHEN is_accepted AND status LIKE '%CURED%' THEN ballots ELSE 0.0 END
   FROM (
@@ -52,19 +52,36 @@ WITH north_carolina AS (
          CASE WHEN regexp_like(upper(ballot_status), 'REJECT|^R$') THEN coalesce(voter_count, 0.0) ELSE 0.0 END, NULL
   FROM georgia_mail_ballots
   WHERE county_fips_2022 IS NOT NULL
-    AND (ballot_style IS NULL OR upper(ballot_style) IN ('ABSENTEE BY MAIL', 'ELECTRONIC BALLOT DELIVERY'))
+    AND upper(ballot_style) IN ('ABSENTEE BY MAIL', 'ELECTRONIC BALLOT DELIVERY')
   UNION ALL SELECT 'oh_absentee', 'oh_absentee_summary', "Year", county_fips_2022, NULL,
          CAST(is_sent AS INT) * ballots, CAST(is_returned AS INT) * ballots, NULL, NULL, NULL
   FROM oh_mail
   UNION ALL SELECT 'wi_absentee', 'wi_absentee_county', year, county_fips_2022, NULL, sent, returned, NULL, NULL, NULL
   FROM wisconsin WHERE choice = 1
-  UNION ALL SELECT 'me_absentee', 'me_absentee_summary', "Year", county_fips_2022, NULL, coalesce(ballot_count, 0.0),
-         CASE WHEN regexp_like(upper(ballot_status), '^(ACT|ACU|ACH|REJ|RNC)$|ACC|REJ') THEN coalesce(ballot_count, 0.0) ELSE 0.0 END,
-         CASE WHEN regexp_like(upper(ballot_status), '^(ACT|ACU|ACH)$|ACC') THEN coalesce(ballot_count, 0.0) ELSE 0.0 END,
-         CASE WHEN regexp_like(upper(ballot_status), 'REJ') THEN coalesce(ballot_count, 0.0) ELSE 0.0 END, NULL
-  FROM maine_ballots_by_county WHERE county_fips_2022 IS NOT NULL
+  UNION ALL SELECT 'me_absentee', 'me_absentee_summary', "Year", county_fips_2022, NULL,
+         CASE WHEN upper(coalesce(rec_type, '')) IN ('MA', 'EL')
+                   OR (upper(coalesce(issued_type, '')) = 'MV' AND upper(coalesce(rec_type, '')) = '')
+              THEN coalesce(ballot_count, 0.0) ELSE 0.0 END,
+         CASE WHEN upper(coalesce(rec_type, '')) IN ('MA', 'EL')
+                   AND (regexp_like(upper(ballot_status), '^(ACT|ACU|ACH|RNC)$|ACC')
+                        OR (upper(coalesce(ballot_status, '')) = 'REJ'
+                            AND upper(coalesce(rejection_reason, '')) NOT IN ('BRU', 'VIP', 'SBR', 'LDB')))
+              THEN coalesce(ballot_count, 0.0) ELSE 0.0 END,
+         CASE WHEN upper(coalesce(rec_type, '')) IN ('MA', 'EL')
+                   AND regexp_like(upper(ballot_status), '^(ACT|ACU|ACH)$|ACC')
+              THEN coalesce(ballot_count, 0.0) ELSE 0.0 END,
+         CASE WHEN upper(coalesce(rec_type, '')) IN ('MA', 'EL')
+                   AND upper(coalesce(ballot_status, '')) = 'REJ'
+                   AND upper(coalesce(rejection_reason, '')) NOT IN ('BRU', 'VIP', 'SBR', 'LDB')
+              THEN coalesce(ballot_count, 0.0) ELSE 0.0 END, NULL
+  FROM maine_ballots_by_county
+  WHERE county_fips_2022 IS NOT NULL
+    AND (upper(coalesce(rec_type, '')) IN ('MA', 'EL')
+         OR (upper(coalesce(issued_type, '')) = 'MV' AND upper(coalesce(rec_type, '')) = ''))
   UNION ALL SELECT 'wa_sos', 'wa_sos_all_mail_reconciliation', "Year", county_fips_2022, election, NULL, returned, accepted, rejected, NULL
   FROM wa_mail
+  -- These counties still had polling places, and the state's file adds their ballots to those by mail.
+  WHERE NOT ("Year" = 2008 AND county_fips_2022 IN ('53033', '53053') OR "Year" = 2010 AND county_fips_2022 = '53053')
   -- New Jersey says how many votes came by mail, not how many ballots it sent or rejected.
   UNION ALL SELECT 'nj_vote_by_mail', 'vbm_historical_chart', "Year", county_fips_2022, election, NULL, NULL, accepted, NULL, NULL
   FROM nj_mail WHERE accepted IS NOT NULL

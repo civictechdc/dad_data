@@ -74,6 +74,11 @@ status_map:
   `reggie_mi`, `reggie_wi`, `reggie_ga`, `reggie_tx`, `reggie_co`, `reggie_nv`, `reggie_az`,
   `reggie_wa`, `reggie_ny`, `reggie_ok`, `reggie_de`, `reggie_ca`) plus `--reggie-config` to
   load any local `reggie/configs/data/<state>.yaml` file directly without hand-mapping headers.
+  - **NC SBE status `"S"` (Temporary):** Both `reggie_nc` and `nc_sbe` map North Carolina
+    status code `"S"` (Temporary registrants, e.g. overseas/military or temporary registration)
+    to `"OTHER"` by default so strict `ACTIVE` denominators are not inflated. Pass
+    `--include-nc-temporary-as-active` (or a `--mapping-file` override `status_map: {S: ACTIVE}`)
+    to opt in to counting `"S"` as `"ACTIVE"`.
 - **Optional Probabilistic Linkage (`--linkage-engine splink` / `fellegi_sunter_duckdb`):**
   Default `--linkage-engine exact` performs deterministic voter-ID matching. When voter IDs
   rotate across snapshots, `--linkage-engine splink` runs optional `splink>=4.0` DuckDB

@@ -58,6 +58,7 @@ const COLUMN_WORDS: Record<string, string> = {
   fwab_rej_abscnt_tot: 'write-in ballots rejected because the regular ballot came too',
   fwab_rej_tot_us: 'military write-in ballots rejected',
   mail_count: 'mail ballots counted',
+  mail_rej_late: 'mail ballots rejected for arriving too late',
   mail_rej_nomatchsign: 'mail ballots rejected because the signature did not match',
   mail_rej_novotersign: 'mail ballots rejected without a signature',
   mail_rej_oth1: 'mail ballots rejected for another reason',
@@ -206,6 +207,7 @@ const COLUMN_WORDS: Record<string, string> = {
   retrn_tot: 'overseas and military ballots sent back',
   retrn_us: 'military ballots sent back',
   sdr_ed: 'people who registered on Election Day',
+  sdr_noed: 'people who registered on the days when they could also vote, before Election Day',
   sdr_tot: 'people who registered and voted the same day',
   total_pres_votes: 'votes for president',
   trans_email_oc: 'ballots sent to voters abroad by email',
@@ -274,6 +276,8 @@ export function plainErratum(text: string): string {
     .replace(/\bliteral(?:-| )(0|zero)\b/g, '$1')
     .replace(/\bare NULL\b/g, 'are blank')
     .replace(/\bRaw (\d{4}) EAC workbook\b/g, 'The $1 federal file')
+    .replace(/\bThe table survey_changed_values lists\b/g, 'The list of changed survey numbers shows')
+    .replace(/\bsurvey_changed_values\b/g, 'the list of changed survey numbers')
     .replace(/\bUOCAVA /g, '')
     .replace(/(\w+)=(pollplace_e[dv]_tot)=/g, '$1 and $2 both ')
     .replace(/reg_prereg=/g, 'reg_prereg: ')

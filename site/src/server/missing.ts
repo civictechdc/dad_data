@@ -5,7 +5,7 @@ import { INCONSISTENT, markInconsistent } from '../inconsistent.js';
 import { formatMeasureValue, MIN_WAIT_ANSWERS } from './analytics.js';
 import { MEASURE_SPECS } from './core-store.js';
 import { COUNT_WORDS } from './held-back.js';
-import { isRateKey, kindOf, MIN_FULL_COVERAGE, RATES, type Count, type Metric, type Missing } from './offices.js';
+import { isRateKey, kindOf, MIN_COVERAGE, MIN_FULL_COVERAGE, RATES, type Count, type Metric, type Missing } from './offices.js';
 
 export const MISSING_LABEL: Record<Missing, string> = {
   not_reported: 'No number',
@@ -58,7 +58,7 @@ export function whyMissing(missing: Missing, key: string, year: number, place: s
     case 'not_applicable':
       return {
         label,
-        sentence: `This question does not apply to ${place} in ${year} (for example, Election Day items in an all-mail state without separate Election Day counts, or registration items where registration is not required). It is kept separate from zero and from “not available”.`,
+        sentence: `This question does not apply to ${place} in ${year} (for example, Election Day items in an all-mail state without separate Election Day counts, registration or removal items where registration is not required, or drop boxes where state law does not allow them). It is kept separate from zero and from “not available”.`,
       };
     case 'not_available':
       return {
@@ -84,7 +84,7 @@ export function whyMissing(missing: Missing, key: string, year: number, place: s
       }
       return { label, sentence: `${place} reported only some of the counts we need for ${year}, so there is no number to show.` };
     case 'few_offices':
-      return { label, sentence: `We have usable numbers for ${year} for less than half of the voters in ${place}. That is too few to give one number.` };
+      return { label, sentence: `We have usable numbers for ${year} for less than ${Math.round(MIN_COVERAGE * 100)}% of the voters in ${place}. That is too few to give one number.` };
     case 'too_small':
       return { label, sentence: `${place} reported this for ${year}, but the counts are too small for a rate to mean much.` };
     case 'few_answers':

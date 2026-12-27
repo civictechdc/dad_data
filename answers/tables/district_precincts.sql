@@ -20,8 +20,9 @@ WITH results AS (
   JOIN (SELECT "Year", congress, precinct, sum(adults) AS adults FROM precinct_districts GROUP BY "Year", congress, precinct) t
     ON t."Year" = p."Year" AND t.congress = p.congress AND t.precinct = p.precinct
 ), direct AS (
+  -- Shares are added up as decimals, because a sum of doubles changes its last digits with the order they are added in.
   SELECT s."Year", s.congress, s.cd_geoid, true AS is_covered, 'block_to_cd_direct' AS join_level, 'precinct_block_vap_nlcd_2020' AS weight_basis,
-         CAST(count(nullif(s.precinct, '')) AS DOUBLE) AS precincts, sum(s.share * v.votes) AS votes, sum(s.share * v.other_votes) AS other_votes, sum(s.adults) AS adults,
+         CAST(count(nullif(s.precinct, '')) AS DOUBLE) AS precincts, CAST(sum(CAST(s.share * v.votes AS DECIMAL(28, 12))) AS DOUBLE) AS votes, CAST(sum(CAST(s.share * v.other_votes AS DECIMAL(28, 12))) AS DOUBLE) AS other_votes, sum(s.adults) AS adults,
          CAST(count(CASE WHEN s.is_small AND s.precinct <> '' THEN 1 END) AS DOUBLE) AS small_precincts, min(s.race_vintage) AS race_vintage
   FROM shared s
   LEFT JOIN precinct_votes v ON v."Year" = s."Year" AND v.precinct = s.precinct

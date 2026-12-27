@@ -161,8 +161,8 @@ function Warnings({ data }: { data: TableDetailResponse }) {
 
 type TableFile = TableDetailResponse['files'][number];
 
-function FirstRows({ data, file }: { data: TableDetailResponse; file: TableFile }) {
-  const [rows, setRows] = useState<Row[] | null>(null);
+function FirstRows({ data, file, initialRows = null }: { data: TableDetailResponse; file: TableFile; initialRows?: Row[] | null }) {
+  const [rows, setRows] = useState<Row[] | null>(initialRows);
   const [state, setState] = useState<'waiting' | 'loading' | 'failed'>('waiting');
   const latest = useLatest();
 
@@ -192,7 +192,13 @@ function FirstRows({ data, file }: { data: TableDetailResponse; file: TableFile 
                 label: c.name,
                 value: (row: Row) => {
                   const v = row[c.name];
-                  return typeof v === 'number' ? v : cellText(v) || null;
+                  if (typeof v === 'number') return v;
+                  if (typeof v === 'bigint') {
+                    return v >= BigInt(Number.MIN_SAFE_INTEGER) && v <= BigInt(Number.MAX_SAFE_INTEGER)
+                      ? Number(v)
+                      : cellText(v);
+                  }
+                  return cellText(v) || null;
                 },
               }))}
               rows={rows}
@@ -264,9 +270,15 @@ function CsvButton({ data, file }: { data: TableDetailResponse; file: TableFile 
   );
 }
 
-export function DataTablePage() {
+export function DataTablePage({
+  initialData = null,
+  initialRows = null,
+}: {
+  initialData?: TableDetailResponse | null;
+  initialRows?: Row[] | null;
+} = {}) {
   const { alias = '' } = useParams();
-  const [data, setData] = useState<TableDetailResponse | null>(null);
+  const [data, setData] = useState<TableDetailResponse | null>(initialData);
   const [error, setError] = useState<string | null>(null);
   const latest = useLatest();
   const [allFiles, setAllFiles] = useState(false);
@@ -342,7 +354,7 @@ export function DataTablePage() {
 
         <SourceList data={data} />
         <Warnings data={data} />
-        {firstFile && <FirstRows data={data} file={firstFile} />}
+        {firstFile && <FirstRows data={data} file={firstFile} initialRows={initialRows} />}
 
         <section aria-labelledby="download-heading" className="dd-card p-5 sm:p-6">
           <h2 id="download-heading" className="font-serif text-[24px] font-semibold m-0 mb-2">

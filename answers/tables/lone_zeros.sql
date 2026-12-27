@@ -31,5 +31,6 @@ FROM between_numbers z
 JOIN shares now ON now.question = z.question AND now."State_Abbr" = z."State_Abbr" AND now."Year" = z."Year"
 JOIN shares one ON one.question = z.question AND one."State_Abbr" = z."State_Abbr" AND one."Year" = z.first_year
 JOIN shares two ON two.question = z.question AND two."State_Abbr" = z."State_Abbr" AND two."Year" = z.second_year
-WHERE z.first_number >= 20 AND z.second_number >= 20 AND now.offices >= 10
-  AND (now.share < 0.1 OR now.share - greatest(one.share, two.share) >= 0.3)
+WHERE z.first_number >= 20 AND z.second_number >= 20
+  AND ((now.offices >= 10 AND (now.share < 0.1 OR now.share - greatest(one.share, two.share) >= 0.3))
+    OR (now.offices < 10 AND now.with_zero = 1 AND one.with_zero = 0 AND two.with_zero = 0))

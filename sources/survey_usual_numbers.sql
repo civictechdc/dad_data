@@ -11,12 +11,18 @@ typical AS (
   SELECT question, state_code, filed_year, median(size) AS size
   FROM numbers WHERE above_zero GROUP BY question, state_code, filed_year HAVING count(*) >= 10
 ),
+national_typical AS (
+  SELECT question, filed_year, median(size) AS size
+  FROM numbers WHERE above_zero GROUP BY question, filed_year HAVING count(*) >= 10
+),
 sized AS (
   SELECT numbers.eavs_row_id, numbers.question, numbers.above_zero, numbers.state_code, numbers.office_code,
-    numbers.size - typical.size AS size,
-    row_number() OVER (PARTITION BY numbers.question, numbers.state_code, numbers.office_code ORDER BY numbers.size - typical.size, numbers.filed_year) AS place
-  FROM typical JOIN numbers ON numbers.question = typical.question AND numbers.state_code = typical.state_code
+    numbers.size - coalesce(typical.size, nat.size, 0.0) AS size,
+    row_number() OVER (PARTITION BY numbers.question, numbers.state_code, numbers.office_code ORDER BY numbers.size - coalesce(typical.size, nat.size, 0.0), numbers.filed_year) AS place
+  FROM numbers
+  LEFT JOIN typical ON numbers.question = typical.question AND numbers.state_code = typical.state_code
     AND numbers.filed_year = typical.filed_year
+  LEFT JOIN national_typical nat ON numbers.question = nat.question AND numbers.filed_year = nat.filed_year
 ),
 years AS (
   SELECT question, state_code, office_code, array_agg(size ORDER BY place) AS sizes, count(*) AS surveys

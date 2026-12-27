@@ -174,6 +174,8 @@ def test_a_big_file_inside_a_zip_is_never_held_unzipped():
     rows = 400_000
     content = zipped("n,wide\n" + f"1,{'x' * 200}\n" * rows)
     how = {"format": "csv", "columns": ["n"], "member": "in.csv"}
+    # Warm lazy imports before tracing streaming peak memory.
+    read.raw_table("a", {"format": "csv", "columns": ["n"]}, b"n,wide\n1,x\n")
     tracemalloc.start()
     table = read.raw_table("a", how, content)
     peak = tracemalloc.get_traced_memory()[1]
@@ -287,7 +289,38 @@ def test_a_different_filter_is_a_different_download():
 
 
 def test_a_publisher_that_refuses_programs_needs_a_file_saved_by_hand(tmp_path):
-    how = {"by_hand": True}
+    # Unpinned, synthesized multi-page, and refresh=True must all fail closed.
+    with pytest.raises(ValueError, match="sha256"):
+        read.fetch("https://a.test/x.zip", {"by_hand": True}, tmp_path)
+    with pytest.raises(ValueError, match="multi-page"):
+        read.fetch(
+            "https://a.test/layer",
+            {"by_hand": True, "format": "arcgis", "sha256": "a" * 64},
+            tmp_path,
+        )
+    with pytest.raises(ValueError, match="multi-page"):
+        read.fetch(
+            "https://a.test/list",
+            {"by_hand": True, "format": "json", "next": "next", "sha256": "a" * 64},
+            tmp_path,
+        )
+    with pytest.raises(ValueError, match="multi-page"):
+        read.fetch(
+            "https://a.test/socrata",
+            {"by_hand": True, "format": "socrata", "group": {"x": "x"}, "sha256": "a" * 64},
+            tmp_path,
+        )
+    with pytest.raises(ValueError, match="cannot refresh"):
+        read.fetch(
+            "https://a.test/x.zip",
+            {"by_hand": True, "sha256": "a" * 64},
+            tmp_path,
+            refresh=True,
+        )
+    import hashlib
+
+    digest = hashlib.sha256(b"1").hexdigest()
+    how = {"by_hand": True, "sha256": digest}
     with pytest.raises(FileNotFoundError, match="in a browser") as stopped:
         read.fetch("https://a.test/x.zip", how, tmp_path)
     Path(str(stopped.value).split("save it as ")[1]).write_bytes(b"1")
@@ -295,8 +328,150 @@ def test_a_publisher_that_refuses_programs_needs_a_file_saved_by_hand(tmp_path):
     assert (raw.read_bytes(), record["bytes"]) == (b"1", 1)
     with pytest.raises(ValueError, match="sha256"):
         read.fetch("https://a.test/x.zip", {**how, "sha256": "0" * 64}, tmp_path)
-    same = read.fetch("https://a.test/x.zip", {**how, "sha256": record["sha256"]}, tmp_path)
+    same = read.fetch("https://a.test/x.zip", how, tmp_path)
     assert same == (raw, record)
+
+
+def test_site_rules_fail_closed_and_hook_checks_redirects_and_pagination(monkeypatch):
+    read.site_rules.cache_clear()
+    seen_ua = []
+    answers = {
+        "https://closed.test/robots.txt": httpx.Response(
+            200, text="User-agent: *\nDisallow: /data/*.zip\nDisallow: /query\nDisallow: /p2"
+        ),
+        "https://none.test/robots.txt": httpx.Response(404, text="User-agent: *\nDisallow: /"),
+        "https://waf.test/robots.txt": httpx.Response(403, text="Forbidden"),
+        "https://busy.test/robots.txt": httpx.Response(429, headers={"Retry-After": "1"}),
+        "https://err.test/robots.txt": httpx.Response(503, text="Unavailable"),
+        "https://open.test/robots.txt": httpx.Response(200, text="User-agent: *\nAllow: /"),
+    }
+
+    def fake_get(address, **kwargs):
+        seen_ua.append(kwargs.get("headers", {}).get("User-Agent"))
+        resp = answers[address]
+        return httpx.Response(
+            resp.status_code,
+            headers=resp.headers,
+            content=resp.content,
+            request=httpx.Request("GET", address),
+        )
+
+    monkeypatch.setattr(read.httpx, "get", fake_get)
+    try:
+        read.refuse_closed("https://closed.test/other/x.zip")
+        read.refuse_closed("https://none.test/data/x.zip")
+        assert all(ua == read.USER_AGENT for ua in seen_ua)
+        with pytest.raises(PermissionError, match="by_hand"):
+            read.download("https://closed.test/data/x.zip", {"format": "csv"})
+        with pytest.raises(PermissionError, match="403"):
+            read.refuse_closed("https://waf.test/data/x.zip")
+        with pytest.raises(httpx.HTTPStatusError) as busy_err:
+            read.refuse_closed("https://busy.test/data/x.zip")
+        assert busy_err.value.response.status_code == 429
+        with pytest.raises(httpx.HTTPStatusError) as srv_err:
+            read.refuse_closed("https://err.test/data/x.zip")
+        assert srv_err.value.response.status_code == 503
+
+        # Redirect, ArcGIS /query, and linked pagination must all be checked by event_hooks.
+        def handler(request: httpx.Request) -> httpx.Response:
+            if str(request.url) == "https://open.test/redirect":
+                return httpx.Response(302, headers={"Location": "https://closed.test/data/x.zip"})
+            if str(request.url) == "https://open.test/page1":
+                return httpx.Response(
+                    200, json={"results": [{"id": 1}], "next": "https://closed.test/p2"}
+                )
+            return httpx.Response(200, text="ok")
+
+        transport = httpx.MockTransport(handler)
+        orig_client = read._http_client
+        monkeypatch.setattr(
+            read,
+            "_http_client",
+            lambda: httpx.Client(
+                headers={"User-Agent": read.USER_AGENT},
+                follow_redirects=True,
+                timeout=30,
+                event_hooks={"request": [read._check_request_robots]},
+                transport=transport,
+            ),
+        )
+        with pytest.raises(PermissionError, match="by_hand"):
+            read.download("https://open.test/redirect", {"format": "csv"})
+        with pytest.raises(PermissionError, match="by_hand"):
+            read.download(
+                "https://open.test/page1",
+                {"format": "json", "rows": "results", "next": "next", "columns": ["id"]},
+            )
+        with pytest.raises(PermissionError, match="by_hand"):
+            read.download(
+                "https://closed.test",
+                {"format": "arcgis", "where": "1=1", "columns": ["id"]},
+            )
+        monkeypatch.setattr(read, "_http_client", orig_client)
+    finally:
+        read.site_rules.cache_clear()
+
+
+def test_request_cache_key_includes_format_rows_and_next():
+    base = {"format": "json", "rows": "a", "next": "n1"}
+    assert read.request("https://a.test", base) != read.request(
+        "https://a.test", {**base, "format": "csv"}
+    )
+    assert read.request("https://a.test", base) != read.request(
+        "https://a.test", {**base, "rows": "b"}
+    )
+    assert read.request("https://a.test", base) != read.request(
+        "https://a.test", {**base, "next": "n2"}
+    )
+
+
+def test_retry_after_header_and_xml_dtd_guard_and_pii_across_formats():
+    req = httpx.Request("GET", "https://a.test")
+    err = httpx.HTTPStatusError(
+        "429", request=req, response=httpx.Response(429, headers={"Retry-After": "12"})
+    )
+    assert read.retry_delay(5, err) >= 12.0
+    # XML DOCTYPE/ENTITY rejected (UTF-8 and UTF-16).
+    with pytest.raises(ValueError, match="DOCTYPE or ENTITY"):
+        read.read_xml(
+            b'<!DOCTYPE foo [<!ENTITY xxe "bad">]><r/>', {"rows": "Grant", "columns": ["a"]}
+        )
+    with pytest.raises(ValueError, match="DOCTYPE or ENTITY"):
+        read.read_xml("<!DOCTYPE foo><r/>".encode("utf-16"), {"rows": "Grant", "columns": ["a"]})
+    # Unkept private keys refused in JSON, XML, HTML, fixed, PDF.
+    with pytest.raises(ValueError, match="single voters"):
+        read.read_json(b'[{"id": 1, "ssn": "000"}]', {"columns": ["id"]})
+    with pytest.raises(ValueError, match="single voters"):
+        read.read_xml(
+            b"<r><G><id>1</id><first_name>A</first_name></G></r>", {"rows": "G", "columns": ["id"]}
+        )
+    with pytest.raises(ValueError, match="single voters"):
+        read.read_html(
+            b"<table><tr><th>id</th><th>dob</th></tr><tr><td>1</td><td>2</td></tr></table>",
+            {"table": "id"},
+        )
+    with pytest.raises(ValueError, match="single voters"):
+        read.read_fixed(b"12\n", {"columns": {"id": [1, 1], "ssn": [2, 2]}})
+    # HTML5 omitted end tags + malformed colspan.
+    html = b'<table><tr><th>State</th><th colspan="bad">A</th><th colspan="2">B<th>C</tr><tr><td>OH<td>1<td>2<td><td>3</tr></table>'
+    assert read.read_html(html, {"table": "State"}).to_pylist() == [
+        {"State": "OH", "A": "1", "B": "2", "": None, "C": "3"}
+    ]
+
+
+def test_a_site_that_asks_programs_to_stay_out_is_not_read(monkeypatch):
+    read.site_rules.cache_clear()
+    answers = {
+        "https://closed.test/robots.txt": httpx.Response(
+            200, text="User-agent: *\nDisallow: /data/*.zip"
+        ),
+        "https://none.test/robots.txt": httpx.Response(404, text="User-agent: *\nDisallow: /"),
+    }
+    monkeypatch.setattr(read.httpx, "get", lambda address, **_: answers[address])
+    read.refuse_closed("https://closed.test/other/x.zip")
+    read.refuse_closed("https://none.test/data/x.zip")
+    with pytest.raises(PermissionError, match="by_hand"):
+        read.download("https://closed.test/data/x.zip", {"format": "csv"})
 
 
 def test_federal_awards_are_read_page_by_page():
@@ -456,7 +631,7 @@ def test_donor_names_are_never_kept():
         read.raw_table("a", {**how, "columns": ["LastName"]}, content)
 
 
-def drawn_pdf(*pages: list[tuple[int, int, str]]) -> bytes:
+def drawn_pdf(*pages: list[tuple[int, int, str]], place: str = "{x} {y} Td") -> bytes:
     """Each page is a list of words and where they stand."""
     kids = " ".join(f"{i} 0 R" for i in range(3, 3 + 2 * len(pages), 2))
     parts = [
@@ -464,7 +639,10 @@ def drawn_pdf(*pages: list[tuple[int, int, str]]) -> bytes:
         f"<< /Type /Pages /Kids [{kids}] /Count {len(pages)} >>",
     ]
     for words in pages:
-        drawn = " ".join(f"BT /F1 10 Tf {x} {y} Td ({word}) Tj ET" for x, y, word in words)
+        drawn = " ".join(
+            f"BT /F1 10 Tf {place.format(x=x, y=y, right=300 - y)} ({word}) Tj ET"
+            for x, y, word in words
+        )
         parts += [
             (
                 f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Contents {len(parts) + 2} 0 R"
@@ -491,6 +669,14 @@ def test_a_pdf_table_is_read_by_where_its_columns_are():
     assert read.raw_table("a", {**how, "page": [1, 2]}, content).to_pylist() == first + second
     numbered = read.raw_table("a", {**how, "page": [2, 2], "line": True}, content).to_pylist()
     assert numbered == [{"county": "Essex", "votes": "12", "line": "1"}]
+
+
+def test_a_pdf_page_printed_sideways_is_turned():
+    words = [(10, 200, "East"), (40, 200, "Haven"), (120, 200, "5,558"), (10, 180, "Warren")]
+    content = drawn_pdf(words, place="0 1 -1 0 {right} {x} Tm")
+    how = {"format": "pdf", "turned": True, "columns": {"town": [0, 100], "votes": [100, 200]}}
+    rows = [{"town": "East Haven", "votes": "5,558"}, {"town": "Warren", "votes": None}]
+    assert read.raw_table("a", how, content).to_pylist() == rows
 
 
 def test_a_web_page_is_read_by_its_headings():
@@ -568,8 +754,94 @@ def test_a_column_renamed_in_one_file_stops_the_build():
 
 def test_a_note_about_an_absent_column_goes_once_the_column_is_back():
     names = ["year", "mail", "early"]
-    with pytest.raises(ValueError, match="no column"):
-        read.refuse_absent(CONTRACT, [({}, names), ({"absent": ["early"]}, names)])
+    # Order-insensitive `absent` equality and SQL string literal ignoring.
+    read.refuse_absent(CONTRACT, [({}, names)])
+    multi = {
+        "schema": [
+            {
+                "properties": [
+                    {"name": "a", "transformLogic": "CASE WHEN x = 'mail' THEN raw.a END"},
+                    {"name": "b", "transformLogic": "raw.b"},
+                ]
+            }
+        ]
+    }
+    read.refuse_absent(multi, [({}, ["a", "b"]), ({"absent": ["b", "a"]}, ["z"])])
+
+
+def test_read_parquet_vectorized_matches_text_and_checks_not_personal():
+    import pyarrow as pa
+
+    buf = io.BytesIO()
+    pq.write_table(
+        pa.table(
+            {
+                "i": [1, None, 3],
+                "f": [2.0, 2.5, 1e12],
+                "b": [True, False, None],
+                "s": [" ok ", "  ", None],
+                "voterid_flag": ["1", "0", "1"],
+            }
+        ),
+        buf,
+    )
+    raw = buf.getvalue()
+    with pytest.raises(ValueError, match="voterid_flag"):
+        read.read_parquet(raw, {"format": "parquet", "columns": ["i"]})
+    out = read.read_parquet(
+        raw,
+        {"format": "parquet", "columns": ["i", "f", "b", "s"], "not_personal": ["voterid_flag"]},
+    )
+    assert out.to_pylist() == [
+        {"i": "1", "f": "2", "b": "true", "s": "ok"},
+        {"i": None, "f": "2.5", "b": "false", "s": None},
+        {"i": "3", "f": "1000000000000", "b": None, "s": None},
+    ]
+
+
+def test_main_handles_empty_files_list(tmp_path, monkeypatch, capsys):
+    asked = {
+        "downloads": str(tmp_path),
+        "refresh": False,
+        "files": [
+            {
+                "table": "t",
+                "server": {"location": "x"},
+                "read": {"format": "csv", "file": "{y}.csv", "each": {"y": []}},
+            }
+        ],
+    }
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(asked)))
+    monkeypatch.setattr(read, "CONTRACTS", tmp_path)
+    read.main()
+    assert json.loads(capsys.readouterr().out)["files"] == [
+        {"path": str(tmp_path / "t_0.parquet"), "record": {"files": []}}
+    ]
+
+
+def test_stream_download_detects_html_stub_across_chunks(tmp_path, monkeypatch):
+    def handler(request: httpx.Request) -> httpx.Response:
+        class ChunkedStream(httpx.SyncByteStream):
+            def __iter__(self):
+                yield b"\r\n"
+                yield b"<!DOC"
+                yield b"TYPE html><html><body>blocked</body></html>"
+
+        return httpx.Response(
+            200, headers={"content-type": "application/octet-stream"}, stream=ChunkedStream()
+        )
+
+    transport = httpx.MockTransport(handler)
+    monkeypatch.setattr(read, "refuse_closed", lambda address: None)
+    monkeypatch.setattr(
+        read,
+        "_http_client",
+        lambda: httpx.Client(headers={"User-Agent": read.USER_AGENT}, transport=transport),
+    )
+    dest = tmp_path / "out.csv"
+    with pytest.raises(ValueError, match="HTML response stub"):
+        read._stream_download_to_file("https://open.test/data.csv", {"format": "csv"}, dest)
+    assert not dest.exists()
 
 
 def test_names_replace_a_header():
@@ -667,6 +939,18 @@ def test_a_table_on_a_web_page_is_found_by_its_first_column():
     assert read.raw_table("a", how, page).to_pylist() == [{"state": "New York", "score": "3/5"}]
     with pytest.raises(ValueError, match="0 tables start with 'City'"):
         read.raw_table("a", {**how, "table": "City"}, page)
+
+
+def test_a_table_on_a_web_page_can_lack_a_row_tag_and_have_wide_cells():
+    page = b"""<table><th></th><th colspan='2'>Voters</th></tr>
+        <tr><th>County</th><th>Registered</th><th>Voted</th></tr>
+        <tr><td>Ada</td><td>5</td><td>4</td></tr></table>"""
+    how = {"format": "html", "table": "", "names": ["county", "registered", "voted"]}
+    rows = read.raw_table("a", how, page).to_pylist()
+    assert [list(row.values()) for row in rows] == [
+        ["County", "Registered", "Voted"],
+        ["Ada", "5", "4"],
+    ]
 
 
 def _parquet_bytes(table: pa.Table) -> bytes:

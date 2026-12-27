@@ -1,0 +1,197 @@
+{
+ "apiVersion": "v3.2.0",
+ "kind": "DataContract",
+ "id": "urn:dad-data:contract:mn_voters_2006",
+ "version": "1.0.0",
+ "name": "Voters by county in Minnesota, November 2006",
+ "status": "active",
+ "description": {
+  "purpose": "Registered voters, ballots on Election Day and absentee ballots in each Minnesota county at the general election of November 7, 2006, from the Secretary of State's results by precinct. That year Minnesota's counties gave the federal election survey no absentee ballots, so their totals there are too low.",
+  "limitations": "Registered voters are those on the list at 7 AM on Election Day. People who registered at the polls that day are left out of them, and are among the ballots."
+ },
+ "authoritativeDefinitions": [
+  {
+   "type": "canonicalUrl",
+   "url": "https://www.sos.mn.gov/elections-voting/election-results/2006/2006-general-election-results/2006-precinct-results-spreadsheet/"
+  }
+ ],
+ "servers": [
+  {
+   "server": "2006",
+   "type": "api",
+   "location": "https://www.sos.mn.gov/media/1694/2006_general_results.xls",
+   "customProperties": [
+    {
+     "vendor": "ddk",
+     "property": "read",
+     "value": {
+      "format": "excel",
+      "sheet": "Results",
+      "header": [
+       1
+      ],
+      "add": {
+       "year": 2006
+      }
+     }
+    }
+   ]
+  }
+ ],
+ "schema": [
+  {
+   "id": "mn_voters_2006",
+   "name": "mn_voters_2006",
+   "logicalType": "object",
+   "physicalType": "table",
+   "customProperties": [
+    {
+     "vendor": "ddk",
+     "property": "build",
+     "value": {
+      "join": {
+       "county_code": {
+        "code": "concat('27', lpad(CAST(2 * CASE WHEN regexp_like(raw.county_id, '^[0-9]+$') THEN whole(raw.county_id) END - 1 AS VARCHAR), 3, '0'))"
+       }
+      },
+      "where": "regexp_like(raw.county_id, '^[0-9]+$')",
+      "group": true
+     }
+    }
+   ],
+   "quality": [
+    {
+     "id": "every_county",
+     "description": "All 87 counties are there.",
+     "type": "sql",
+     "mustBe": 0,
+     "query": "SELECT COUNT(*) FROM (SELECT count(*) AS counties FROM ${object} HAVING count(*) <> 87) AS wrong_rows",
+     "customProperties": [
+      {
+       "vendor": "ddk",
+       "property": "wrongRows",
+       "value": {
+        "from": []
+       }
+      }
+     ]
+    },
+    {
+     "id": "fits_the_state",
+     "description": "The counties add up to the 2,217,818 voters that the state published for the election.",
+     "type": "sql",
+     "mustBe": 0,
+     "query": "SELECT COUNT(*) FROM (SELECT sum(ballots_cast) AS ballots FROM ${object} HAVING sum(ballots_cast) <> 2217818) AS wrong_rows",
+     "customProperties": [
+      {
+       "vendor": "ddk",
+       "property": "wrongRows",
+       "value": {
+        "from": []
+       }
+      }
+     ]
+    }
+   ],
+   "properties": [
+    {
+     "name": "Year",
+     "authoritativeDefinitions": [
+      {
+       "type": "definition",
+       "url": "../shared/Year.json"
+      }
+     ],
+     "required": true,
+     "primaryKey": true,
+     "primaryKeyPosition": 1
+    },
+    {
+     "name": "county_fips_2022",
+     "authoritativeDefinitions": [
+      {
+       "type": "definition",
+       "url": "../shared/county_fips_2022.json"
+      }
+     ],
+     "required": true,
+     "primaryKey": true,
+     "primaryKeyPosition": 2
+    },
+    {
+     "name": "state_fips",
+     "authoritativeDefinitions": [
+      {
+       "type": "definition",
+       "url": "../shared/state_fips.json"
+      }
+     ],
+     "required": true
+    },
+    {
+     "name": "State_Abbr",
+     "authoritativeDefinitions": [
+      {
+       "type": "definition",
+       "url": "../shared/State_Abbr.json"
+      }
+     ],
+     "required": true
+    },
+    {
+     "name": "county_name",
+     "authoritativeDefinitions": [
+      {
+       "type": "definition",
+       "url": "../shared/county_name.json"
+      }
+     ]
+    },
+    {
+     "name": "registered_voters",
+     "authoritativeDefinitions": [
+      {
+       "type": "definition",
+       "url": "../shared/registered_voters.json"
+      }
+     ],
+     "required": true,
+     "transformLogic": "sum(whole(raw.registered_at_7am))"
+    },
+    {
+     "name": "ballots_cast",
+     "logicalType": "integer",
+     "logicalTypeOptions": {
+      "minimum": 0
+     },
+     "physicalType": "Int64",
+     "description": "Everyone who voted, on Election Day or with an absentee ballot.",
+     "required": true,
+     "transformLogic": "sum(whole(raw.totvoters))"
+    },
+    {
+     "name": "election_day_ballots",
+     "logicalType": "integer",
+     "logicalTypeOptions": {
+      "minimum": 0
+     },
+     "physicalType": "Int64",
+     "description": "Those cast at a polling place on Election Day.",
+     "required": true,
+     "transformLogic": "sum(whole(raw.totvoters)) - sum(coalesce(whole(raw.regmilab), 0) + coalesce(whole(raw.fedab), 0) + coalesce(whole(raw.presab), 0))"
+    },
+    {
+     "name": "absentee_ballots",
+     "logicalType": "integer",
+     "logicalTypeOptions": {
+      "minimum": 0
+     },
+     "physicalType": "Int64",
+     "description": "Absentee ballots that counted, those of voters abroad included.",
+     "required": true,
+     "transformLogic": "sum(coalesce(whole(raw.regmilab), 0) + coalesce(whole(raw.fedab), 0) + coalesce(whole(raw.presab), 0))"
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,400 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:ut_turnout_county",
+  "version": "1.0.0",
+  "name": "Voters and ballots by county in Utah, 2004 to 2020",
+  "status": "active",
+  "description": {
+    "purpose": "Registered voters and ballots cast in each Utah county at the general elections of November 2004 to 2020, from the state's official canvass.",
+    "limitations": "The canvass of 2022 is a scanned picture and the one of 2024 has no ballots cast, so both are missing. From 2012 on the registered voters are the active ones. Up to 2010 some counties gave everybody registered and others only the active voters, so those numbers don't compare from county to county."
+  },
+  "authoritativeDefinitions": [
+    {
+      "type": "canonicalUrl",
+      "url": "https://vote.utah.gov/historical-election-results/"
+    }
+  ],
+  "servers": [
+    {
+      "server": "2004",
+      "type": "api",
+      "location": "https://vote.utah.gov/wp-content/uploads/2023/09/2004Gen.pdf",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "pdf",
+            "page": 1,
+            "columns": {
+              "county": [
+                0,
+                87
+              ],
+              "registered": [
+                87,
+                140
+              ],
+              "ballots": [
+                140,
+                178
+              ]
+            },
+            "add": {
+              "year": 2004
+            }
+          }
+        }
+      ]
+    },
+    {
+      "server": "2006",
+      "type": "api",
+      "location": "https://vote.utah.gov/wp-content/uploads/2023/09/2006Gen.pdf",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "pdf",
+            "page": 1,
+            "columns": {
+              "county": [
+                0,
+                130
+              ],
+              "registered": [
+                130,
+                200
+              ],
+              "ballots": [
+                200,
+                250
+              ]
+            },
+            "add": {
+              "year": 2006
+            }
+          }
+        }
+      ]
+    },
+    {
+      "server": "2008",
+      "type": "api",
+      "location": "https://vote.utah.gov/wp-content/uploads/2023/09/2008Gen.xls",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "excel",
+            "sheet": "President",
+            "header": [
+              2
+            ],
+            "names": [
+              "county",
+              "registered",
+              "ballots"
+            ],
+            "add": {
+              "year": 2008
+            }
+          }
+        }
+      ]
+    },
+    {
+      "server": "2010",
+      "type": "api",
+      "location": "https://vote.utah.gov/wp-content/uploads/2023/09/2010Gen.xls",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "excel",
+            "sheet": "U.S. Senate",
+            "header": [
+              2
+            ],
+            "names": [
+              "county",
+              "registered",
+              "ballots"
+            ],
+            "add": {
+              "year": 2010
+            }
+          }
+        }
+      ]
+    },
+    {
+      "server": "2012",
+      "type": "api",
+      "location": "https://vote.utah.gov/wp-content/uploads/2023/09/2012-General-Canvass-Report.xls",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "excel",
+            "sheet": "President",
+            "header": [
+              2
+            ],
+            "names": [
+              "county",
+              "registered",
+              "ballots"
+            ],
+            "add": {
+              "year": 2012
+            }
+          }
+        }
+      ]
+    },
+    {
+      "server": "2014",
+      "type": "api",
+      "location": "https://vote.utah.gov/wp-content/uploads/2023/09/2014-General-Canvass-Report-1-1.xlsx",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "excel",
+            "sheet": "U.S. House",
+            "header": [
+              2
+            ],
+            "names": [
+              "county",
+              "registered",
+              "ballots"
+            ],
+            "add": {
+              "year": 2014
+            }
+          }
+        }
+      ]
+    },
+    {
+      "server": "2016",
+      "type": "api",
+      "location": "https://vote.utah.gov/wp-content/uploads/2023/09/2016-General-Election-Statewide-Canvass.xlsx",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "excel",
+            "sheet": "Voter Turnout",
+            "header": [
+              1
+            ],
+            "names": [
+              "county",
+              "registered",
+              "ballots"
+            ],
+            "add": {
+              "year": 2016
+            }
+          }
+        }
+      ]
+    },
+    {
+      "server": "2018",
+      "type": "api",
+      "location": "https://vote.utah.gov/wp-content/uploads/2023/09/2018-General-Election-Canvass-1.xlsx",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "excel",
+            "sheet": "Voter Turnout",
+            "header": [
+              1
+            ],
+            "names": [
+              "county",
+              "registered",
+              "ballots"
+            ],
+            "add": {
+              "year": 2018
+            }
+          }
+        }
+      ]
+    },
+    {
+      "server": "2020",
+      "type": "api",
+      "location": "https://vote.utah.gov/wp-content/uploads/2021/02/2020-General-Election-Statewide-Canvass.xlsx",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "excel",
+            "sheet": "Voter Turnout",
+            "header": [
+              1
+            ],
+            "names": [
+              "county",
+              "registered",
+              "ballots"
+            ],
+            "add": {
+              "year": 2020
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "schema": [
+    {
+      "id": "ut_turnout_county",
+      "name": "ut_turnout_county",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "build",
+          "value": {
+            "join": {
+              "county": {
+                "state": "UT",
+                "name": "raw.county"
+              }
+            },
+            "where": "regexp_like(raw.ballots, '^[0-9,.]+$') AND regexp_like(raw.registered, '^[0-9,.]+$') AND NOT regexp_like(lower(raw.county), 'total')"
+          }
+        }
+      ],
+      "quality": [
+        {
+          "id": "every_county",
+          "description": "Each year has all 29 counties.",
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (SELECT \"Year\" FROM ${object} GROUP BY \"Year\" HAVING count(*) <> 29) AS wrong_rows",
+          "customProperties": [
+            {
+              "vendor": "ddk",
+              "property": "wrongRows",
+              "value": {
+                "from": []
+              }
+            }
+          ]
+        },
+        {
+          "id": "state_sum",
+          "description": "The counties add up to the registered voters and ballots that the canvass gives for the state.",
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (SELECT page.\"Year\" FROM (VALUES (2004, 1278251, 942010), (2006, 1302405, 582561), (2008, 1432525, 971185), (2010, 1267250, 653274), (2012, 1283526, 1028786), (2014, 1249654, 577973), (2016, 1405275, 1152369), (2018, 1433498, 1082972), (2020, 1682512, 1515845)) AS page(\"Year\", voters, ballots) LEFT JOIN ${object} n ON n.\"Year\" = page.\"Year\" GROUP BY page.\"Year\", page.voters, page.ballots HAVING sum(n.registered_voters) IS DISTINCT FROM page.voters OR sum(n.ballots_cast) IS DISTINCT FROM page.ballots) AS wrong_rows",
+          "customProperties": [
+            {
+              "vendor": "ddk",
+              "property": "wrongRows",
+              "value": {
+                "from": []
+              }
+            }
+          ]
+        }
+      ],
+      "properties": [
+        {
+          "name": "Year",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/Year.json"
+            }
+          ],
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 1
+        },
+        {
+          "name": "county_fips_2022",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/county_fips_2022.json"
+            }
+          ],
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 2
+        },
+        {
+          "name": "state_fips",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/state_fips.json"
+            }
+          ],
+          "required": true
+        },
+        {
+          "name": "State_Abbr",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/State_Abbr.json"
+            }
+          ],
+          "required": true
+        },
+        {
+          "name": "county_name",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/county_name.json"
+            }
+          ]
+        },
+        {
+          "name": "registered_voters",
+          "logicalType": "integer",
+          "logicalTypeOptions": {
+            "minimum": 1
+          },
+          "physicalType": "Int64",
+          "description": "Registered voters in the state's canvass. From 2012 on these are the active voters.",
+          "required": true,
+          "transformLogic": "whole(raw.registered)"
+        },
+        {
+          "name": "ballots_cast",
+          "logicalType": "integer",
+          "logicalTypeOptions": {
+            "minimum": 1
+          },
+          "physicalType": "Int64",
+          "description": "Ballots cast.",
+          "required": true,
+          "transformLogic": "whole(raw.ballots)"
+        }
+      ]
+    }
+  ]
+}

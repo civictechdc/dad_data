@@ -92,9 +92,9 @@ export const isRateKey = (key: string): key is RateKey => key in RATES;
 /** Why there is no rate. Each has its own wording, so a page never says "not reported" about a number an office sent in, and never conflates "does not apply" (-88) with "not available" (-99) or zero. */
 export type Missing =
   | 'not_reported'
-  /** Marked “does not apply” (-88) or structurally inapplicable (such as Election Day items in an all-mail state without separate Election Day counts). */
+  /** Statutorily or structurally inapplicable (EAVS -88, no-registration ND, prohibited drop boxes, or Election Day items in an all-mail state without separate counts). */
   | 'not_applicable'
-  /** Marked “not available” (-99) in the federal survey. */
+  /** Reported as EAVS -99 ("not available"), kept distinct from zero and from "does not apply". */
   | 'not_available'
   /** Worked out from a number that the list of known errors says is wrong. The page shows that number, marked. */
   | 'inconsistent'
@@ -140,7 +140,7 @@ export interface Office extends OfficeCounts {
   name: string;
   /** Null where the office covers more than one county, or its county isn't known. */
   countyFips: string | null;
-  /** True for a row that covers the whole state, such as Alaska's one report, or Maine's for voters abroad. */
+  /** True for a row that covers the whole state, such as Alaska's one report. */
   statewide: boolean;
   /** Numbers that are wrong for this office. */
   held: ReadonlySet<HeldCount>;
@@ -152,9 +152,9 @@ export interface Office extends OfficeCounts {
   replaced: OfficialCounts;
   /** Rates that the published answer tables reject for a reason that these counts alone don't show. */
   rejected: Set<RateKey>;
-  /** Survey items coded -88 ("does not apply"), kept distinct from -99 ("not available") and genuine 0. */
+  /** Counts that do not apply by statute or EAVS -88 ("does not apply"), kept distinct from -99 ("not available") and genuine 0. */
   notApplicable?: Set<Count>;
-  /** Survey items coded -99 ("not available"), kept distinct from -88 ("does not apply") and blanks. */
+  /** Counts marked EAVS -99 ("not available"), kept distinct from -88 ("does not apply") and blanks. */
   notAvailable?: Set<Count>;
   /** Where the file has a 0 that can't be an answer. The count itself is null. */
   zeros: ReadonlySet<Count>;
@@ -180,15 +180,30 @@ export function readOfficeSentinels(row: Record<string, unknown>): {
 /** No office has zero voters or zero ballots. */
 const NEVER_ZERO = ['registered', 'active', 'ballots'] as const;
 
-/** Reads an office's counts from a survey row. No office has zero voters or zero ballots: those were left blank. */
-export function readCounts(row: Record<string, unknown>): OfficeCounts & Pick<Office, 'zeros'> {
+/** Reads an office's counts from a survey row, preserving -88 ("does not apply") and -99 ("not available") semantics. No office has zero voters or zero ballots: those were left blank. */
+export function readCounts(row: Record<string, unknown>): OfficeCounts & Pick<Office, 'zeros' | 'notApplicable' | 'notAvailable'> {
   const counts: OfficeCounts = {};
-  for (const [name, column] of Object.entries(OFFICE_COLUMNS)) counts[name as Count] = cleanNumeric(row[column]);
+  const notApplicable = new Set<Count>();
+  const notAvailable = new Set<Count>();
+  for (const [name, column] of Object.entries(OFFICE_COLUMNS)) {
+    const countKey = name as Count;
+    const raw = row[column];
+    const sentinel = classifyEavsSentinel(raw);
+    if (sentinel === 'not_applicable') notApplicable.add(countKey);
+    else if (sentinel === 'not_available') notAvailable.add(countKey);
+    counts[countKey] = cleanNumeric(raw);
+  }
   const zeros = NEVER_ZERO.filter((count) => counts[count] === 0);
   counts.registered ||= null;
   counts.active ||= null;
   counts.ballots ||= null;
-  return { ...counts, zeros: new Set(zeros) };
+  return { ...counts, zeros: new Set(zeros), notApplicable, notAvailable };
+}
+
+/** True when an office row covers the whole state for this rate (including Maine's UOCAVA-only office 23). */
+export function isStatewideForRate(o: Pick<Office, 'statewide' | 'stateAbbr' | 'code'>, key: RateKey): boolean {
+  if (o.statewide) return true;
+  return o.stateAbbr === 'ME' && o.code === '23' && (key === 'uocava_return_rate' || key === 'uocava_rejection_rate');
 }
 
 /** The kind that the list of wrong numbers files a count under: `mailReturned` is `mail_returned`. */
@@ -217,14 +232,15 @@ const FILED: ReadonlyArray<[HeldCount, Count]> = [
 ];
 
 /** An office's number as the survey table has it, even where the state's own count takes its place. */
-export const surveyNumber = (o: Office, count: Count): number | null => o.replaced[kindOf(count) as keyof OfficialCounts] ?? o[count] ?? null;
+export const surveyNumber = (o: Office, count: Count): number | null =>
+  (o.official.has(kindOf(count)) ? o.replaced[kindOf(count) as keyof OfficialCounts] : o[count]) ?? null;
 
 /** The numbers of these kinds as the federal file has them, added up over the offices. Blanks are left out. */
 export function filedCounts(offices: readonly Office[], kinds: readonly HeldCount[]): FiledCounts {
   const filed: FiledCounts = {};
   for (const [kind, count] of FILED) {
     if (!kinds.includes(kind)) continue;
-    const answers = offices.flatMap((o) => o.replaced[kind as keyof OfficialCounts] ?? o[count] ?? (o.zeros.has(count) ? 0 : []));
+    const answers = offices.flatMap((o) => surveyNumber(o, count) ?? (o.zeros.has(count) ? 0 : []));
     if (answers.length) filed[kind] = answers.reduce((sum, n) => sum + n, 0);
   }
   return filed;
@@ -252,9 +268,8 @@ export function whyUnusable(
     return 'inconsistent';
   }
   const [n, of] = [c[part], c[whole]];
+  if (sentinels?.notApplicable?.has(part) || sentinels?.notApplicable?.has(whole)) return 'not_applicable';
   if (of === 0) return n ? 'mismatch' : 'none_to_count';
-  if (n == null && sentinels?.notApplicable?.has(part)) return 'not_applicable';
-  if (of == null && sentinels?.notApplicable?.has(whole)) return 'not_applicable';
   if (n == null) return sentinels?.notAvailable?.has(part) ? 'not_available' : 'not_reported';
   if (of == null) return 'incomplete';
   if (tooFew?.(c)) return 'none_to_count';
@@ -264,8 +279,8 @@ export function whyUnusable(
   return null;
 }
 
-/** A place's number needs offices with at least this share of its voters behind it. */
-export const MIN_COVERAGE = 0.5;
+/** A place's number needs offices with at least this share of its voters behind it (OMB Directive No. 2). */
+export const MIN_COVERAGE = 0.8;
 /** Below this share, the page says how much of the place the number covers. */
 export const MIN_FULL_COVERAGE = 0.95;
 
@@ -285,7 +300,7 @@ export function addUp(offices: Iterable<Office>, key: RateKey, area: 'county' | 
       numerator += o[part]!;
       denominator += o[whole]!;
       used += o.size;
-      all ||= o.statewide;
+      all ||= isStatewideForRate(o, key);
       continue;
     }
     without.set(why, (without.get(why) ?? 0) + o.size);

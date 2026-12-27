@@ -522,7 +522,11 @@
     {"row": {"spae_direct_wait_valid_n": 10, "spae_direct_wait_mean_minutes": 12.5, "spae_direct_wait_over_30m_share": 0.1, "spae_state_wait_valid_n": 150, "spae_state_wait_mean_minutes": 11.0, "spae_state_wait_over_30m_share": 0.12}, "wrong": {"spae_direct_wait_mean_minutes": null, "spae_direct_wait_over_30m_share": null, "spae_state_wait_mean_minutes": null, "spae_state_wait_over_30m_share": null}}
   ],
   "polling_wait_times_mrp_county.few_waits": [
-    {"row": {"spae_direct_wait_valid_n": 9, "spae_direct_wait_mean_minutes": null, "spae_direct_wait_over_30m_share": null, "spae_state_wait_valid_n": 9, "spae_state_wait_mean_minutes": null, "spae_state_wait_over_30m_share": null}, "wrong": {"spae_direct_wait_mean_minutes": 12.5, "spae_direct_wait_over_30m_share": 0.1, "spae_state_wait_mean_minutes": 11.0, "spae_state_wait_over_30m_share": 0.12}}
+    {"row": {"spae_direct_wait_valid_n": null, "spae_direct_wait_mean_minutes": null, "spae_direct_wait_over_30m_share": null, "spae_direct_wait_over_30m_se": null, "spae_direct_wait_over_30m_moe95": null, "spae_state_wait_valid_n": 9, "spae_state_wait_mean_minutes": null, "spae_state_wait_over_30m_share": null, "spae_state_wait_over_30m_se": null, "spae_state_wait_over_30m_moe95": null}, "wrong": {"spae_direct_wait_mean_minutes": 12.5, "spae_direct_wait_over_30m_share": 0.1, "spae_direct_wait_over_30m_se": 0.05, "spae_direct_wait_over_30m_moe95": 0.098, "spae_state_wait_mean_minutes": 11.0, "spae_state_wait_over_30m_share": 0.12, "spae_state_wait_over_30m_se": 0.05, "spae_state_wait_over_30m_moe95": 0.098}}
+  ],
+  "polling_wait_times_mrp_county.small_n_suppressed": [
+    {"row": {"spae_direct_wait_valid_n": null, "spae_direct_wait_n_band": "1_to_9"}, "wrong": {"spae_direct_wait_valid_n": 5}},
+    {"row": {"spae_direct_wait_valid_n": 0, "spae_direct_wait_n_band": "0"}, "wrong": {"spae_direct_wait_n_band": "1_to_9"}}
   ],
   "sentinel_churn_anomaly_scores.whole_score": [
     {"row": {"observed_removal_rate": 0.1, "excess_churn_zscore": 2.7, "is_churn_anomaly_flag": true, "eb_posterior_churn_rate": 0.1, "eb_ci90_low": 0.09, "eb_ci90_high": 0.11, "nmf_reconstruction_residual": 0.4}, "wrong": {"observed_removal_rate": null, "excess_churn_zscore": null, "is_churn_anomaly_flag": null}},

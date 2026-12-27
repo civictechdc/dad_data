@@ -1,0 +1,189 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:survey_town_votes",
+  "version": "1.0.0",
+  "name": "Survey ballots next to votes by town",
+  "status": "active",
+  "description": {
+    "purpose": "Ballots that each town in Maine, Massachusetts, New Hampshire, Rhode Island and Vermont gave to the federal election survey, next to the votes in the state's own results. A town can't have cast fewer ballots than votes, and only a few voters leave a race blank.",
+    "limitations": "Covers Rhode Island from 2010 to 2024, the other four states in 2022, and Maine, New Hampshire and Vermont in 2024. Note vote-vs-ballot asymmetry: Massachusetts and Vermont in 2022 (town_votes_2022) include blank votes, whereas Maine, New Hampshire, Rhode Island, and medsl_2024_official_precinct count candidate votes only (explaining why Maine unorganized territories require manual exemptions). A difference of up to 5%, or of 10 or fewer, counts as a fit, and up to 10% for one way of voting. Two towns of about the same size with each other's numbers would fit too, except in Rhode Island from 2020 on, where we also compare each way of voting."
+  },
+  "authoritativeDefinitions": [
+    {
+      "type": "canonicalUrl",
+      "url": "https://www.eac.gov/research-and-data/studies-and-reports"
+    }
+  ],
+  "schema": [
+    {
+      "id": "survey_town_votes",
+      "name": "survey_town_votes",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "build",
+          "value": {
+            "sql": "survey_town_votes.sql",
+            "from": [
+              "ri_votes_by_town",
+              "town_votes_2022",
+              "medsl_2024_official_precinct",
+              "survey_numbers",
+              "survey_unmarked_numbers",
+              "survey_answers"
+            ]
+          }
+        }
+      ],
+      "quality": [
+        {
+          "id": "town_votes_fit",
+          "description": "Every number without a mark has at least 95% as many ballots as votes, and is no more than 5% above the state's usual number of ballots for each vote. For one way of voting both limits are 10%. Differences of 10 or fewer don't count. Where the survey is right all the same, or nobody can tell, survey_answers.csv says why.",
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (SELECT eavs_row_id, question, ballots, votes, result FROM ${object} WHERE result <> 'fits' AND NOT marked AND NOT answered) AS wrong_rows",
+          "customProperties": [
+            {
+              "vendor": "ddk",
+              "property": "wrongRows",
+              "value": {
+                "from": []
+              }
+            }
+          ]
+        },
+        {
+          "id": "marked_numbers_miss_the_votes",
+          "description": "A number that we mark is not one that the votes confirm.",
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (SELECT eavs_row_id, question, ballots, votes, result FROM ${object} WHERE result = 'fits' AND marked AND NOT answered) AS wrong_rows",
+          "customProperties": [
+            {
+              "vendor": "ddk",
+              "property": "wrongRows",
+              "value": {
+                "from": []
+              }
+            }
+          ]
+        },
+        {
+          "id": "every_state_is_compared",
+          "description": "Each state's results find its towns in the survey.",
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (SELECT f.state, f.year FROM (VALUES ('RI', 2010, 39), ('RI', 2012, 39), ('RI', 2014, 39), ('RI', 2016, 39), ('RI', 2018, 39), ('RI', 2020, 39), ('RI', 2022, 39), ('RI', 2024, 39), ('MA', 2022, 335), ('ME', 2022, 400), ('NH', 2022, 200), ('VT', 2022, 230), ('ME', 2024, 400), ('NH', 2024, 200), ('VT', 2024, 230)) AS f(state, year, towns) LEFT JOIN ${object} n ON n.\"State_Abbr\" = f.state AND n.\"Year\" = f.year AND n.question = 'turnout_tot' GROUP BY f.state, f.year, f.towns HAVING count(n.question) < f.towns) AS wrong_rows",
+          "customProperties": [
+            {
+              "vendor": "ddk",
+              "property": "wrongRows",
+              "value": {
+                "from": []
+              }
+            }
+          ]
+        }
+      ],
+      "properties": [
+        {
+          "name": "eavs_row_id",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "One office in one year.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 1
+        },
+        {
+          "name": "question",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "`turnout_tot` (ballots cast) and, in Rhode Island from 2020 on, `turnout_ed` (at a polling place on Election Day), `turnout_ev` (early in person) or `turnout_mail` (by mail).",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 2
+        },
+        {
+          "name": "State_Abbr",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/State_Abbr.json"
+            }
+          ],
+          "required": true
+        },
+        {
+          "name": "Year",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/Year.json"
+            }
+          ],
+          "required": true
+        },
+        {
+          "name": "office_name",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The office's name in the survey.",
+          "required": true
+        },
+        {
+          "name": "ballots",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "What the town gave to the survey.",
+          "required": true
+        },
+        {
+          "name": "votes",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "Votes in the race that drew most voters: president, governor or U.S. senator. In Massachusetts and Vermont in 2022 the blank and spoiled ones count too.",
+          "required": true
+        },
+        {
+          "name": "votes_file",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The table that holds the votes.",
+          "required": true
+        },
+        {
+          "name": "usual_ratio",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "The state's usual number of ballots for each vote in that year, the median of its towns, and at least 1.",
+          "required": true
+        },
+        {
+          "name": "result",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "`fits`, `too few ballots` or `too many ballots`.",
+          "required": true
+        },
+        {
+          "name": "marked",
+          "logicalType": "boolean",
+          "physicalType": "Boolean",
+          "description": "Whether our list of corrections marks the survey's number.",
+          "required": true
+        },
+        {
+          "name": "answered",
+          "logicalType": "boolean",
+          "physicalType": "Boolean",
+          "description": "Whether survey_answers.csv says why the number stays without a mark, or why the mark is right.",
+          "required": true
+        }
+      ]
+    }
+  ]
+}

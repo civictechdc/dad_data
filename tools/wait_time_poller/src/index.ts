@@ -19,12 +19,99 @@ import {
 } from "../../../site/src/normalize";
 
 const FEED_REGISTRY: FeedRegistry = rawRegistry as FeedRegistry;
-const USER_AGENT = "eavs-clc-wait-time-poller/0.1 (+https://github.com/civictechdc/eavs_clc)";
+export const USER_AGENT = "dad-data-wait-time-poller/0.1 (+https://github.com/civictechdc/dad_data)";
 const MAX_CONCURRENCY_CAP = 10;
 const DEFAULT_TIMEOUT_MS = 5000;
 const DEFAULT_MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 const MAX_ARCGIS_PAGES = 5;
 const PAGE_SIZE = 1000;
+export const DEFAULT_FREE_TIER_MAX_SUBREQUESTS = 40;
+export const DEFAULT_PAID_TIER_MAX_SUBREQUESTS = 1000;
+export const PLACEHOLDER_D1_DATABASE_ID = "00000000-0000-0000-0000-000000000000";
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export interface SubrequestBudget {
+  readonly max: number;
+  used: number;
+}
+
+export function resolveArcGisOrderByField(feed: FeedConfig): string {
+  const oid = feed.out_fields.find((f) => /^(?:objectid|oid|fid|globalid)$/i.test(f.trim()));
+  if (oid) {
+    return oid.trim();
+  }
+  const siteId = feed.field_map.site_id.find((f) => f.trim().length > 0);
+  if (siteId) {
+    return siteId.trim();
+  }
+  return feed.out_fields[0]!.trim();
+}
+
+function stripJsoncComments(raw: string): string {
+  let out = "";
+  let inString = false;
+  let escaped = false;
+  let i = 0;
+  while (i < raw.length) {
+    const ch = raw[i]!;
+    const next = raw[i + 1];
+    if (inString) {
+      out += ch;
+      if (escaped) {
+        escaped = false;
+      } else if (ch === "\\") {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      i += 1;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      out += ch;
+      i += 1;
+      continue;
+    }
+    if (ch === "/" && next === "/") {
+      i += 2;
+      while (i < raw.length && raw[i] !== "\n") {
+        i += 1;
+      }
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      i += 2;
+      while (i < raw.length && !(raw[i] === "*" && raw[i + 1] === "/")) {
+        i += 1;
+      }
+      i += 2;
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
+}
+
+export function assertDeployableWranglerConfig(wranglerJsoncText: string): void {
+  const parsed = JSON.parse(stripJsoncComments(wranglerJsoncText)) as {
+    d1_databases?: Array<{ binding?: string; database_id?: string }>;
+  };
+  const dbs = parsed.d1_databases ?? [];
+  if (dbs.length === 0) {
+    throw new Error("wrangler.jsonc missing d1_databases configuration.");
+  }
+  for (const db of dbs) {
+    const id = typeof db.database_id === "string" ? db.database_id.trim() : "";
+    if (!id || id === PLACEHOLDER_D1_DATABASE_ID || !UUID_RE.test(id)) {
+      throw new Error(
+        `wrangler.jsonc D1 binding ${db.binding ?? "<unknown>"} uses placeholder or invalid ` +
+          `database_id (${JSON.stringify(id)}); provision a real Cloudflare D1 UUID before deploy.`,
+      );
+    }
+  }
+}
 
 export type TriggerMode = "cron" | "manual_canary";
 
@@ -50,6 +137,7 @@ export interface FeedPollOutcome {
   county_fips_2022: string;
   state_abbr: string;
   ok: boolean;
+  truncated: boolean;
   http_status: number | null;
   row_count: number;
   empty_shell_dropped: number;
@@ -69,6 +157,7 @@ export interface PollTickResult {
   feeds_failed: number;
   total_records: number;
   gzip_bytes: number;
+  subrequests_used?: number;
   outcomes: Array<Omit<FeedPollOutcome, "records">>;
 }
 
@@ -81,6 +170,7 @@ export interface PollTickOptions {
   timeoutMsOverride?: number;
   concurrencyOverride?: number;
   maxResponseBytesOverride?: number;
+  maxSubrequestsOverride?: number;
   ignoreBackoff?: boolean;
   includeDisabledOffCycle?: boolean;
   tenexElectionDateOverride?: string;
@@ -275,11 +365,26 @@ export async function pollSingleFeed(
   maxResponseBytes: number,
   fetchFn: typeof fetch,
   tenexUrlContext?: TenexUrlContext,
+  subrequestBudget?: SubrequestBudget,
 ): Promise<FeedPollOutcome> {
   const startedAt = Date.now();
   const deadlineMs = startedAt + timeoutMs;
   let lastStatus: number | null = null;
   let cumulativeBytes = 0;
+  let truncated = false;
+
+  function consumeSubrequest(): void {
+    if (!subrequestBudget) {
+      return;
+    }
+    if (subrequestBudget.used >= subrequestBudget.max) {
+      truncated = true;
+      throw new Error(
+        `Tick subrequest budget exhausted (${subrequestBudget.max} max outbound subrequests).`,
+      );
+    }
+    subrequestBudget.used += 1;
+  }
 
   try {
     assertSafeOutFields(feed.feed_id, feed.out_fields);
@@ -288,6 +393,7 @@ export async function pollSingleFeed(
       if (remainingMs <= 0) {
         throw new DOMException("Feed-level timeout deadline exceeded", "TimeoutError");
       }
+      consumeSubrequest();
       const targetUrl = resolveFeedUrl(feed, tenexUrlContext);
       const response = await fetchFn(targetUrl, {
         method: "GET",
@@ -318,6 +424,7 @@ export async function pollSingleFeed(
         county_fips_2022: feed.county_fips_2022,
         state_abbr: feed.state_abbr,
         ok: true,
+        truncated: false,
         http_status: lastStatus,
         row_count: records.length,
         empty_shell_dropped: emptyShellDropped,
@@ -330,6 +437,7 @@ export async function pollSingleFeed(
     const baseQueryUrl = feed.layer_url.replace(/\/+$/, "").endsWith("/query")
       ? feed.layer_url.replace(/\/+$/, "")
       : `${feed.layer_url.replace(/\/+$/, "")}/query`;
+    const orderByField = resolveArcGisOrderByField(feed);
 
     const allFeatures: ArcGisFeature[] = [];
     let resultOffset = 0;
@@ -344,9 +452,11 @@ export async function pollSingleFeed(
         throw new Error(`Cumulative feed payload exceeded maxResponseBytes (${maxResponseBytes} bytes).`);
       }
 
+      consumeSubrequest();
       const url = new URL(baseQueryUrl);
       url.searchParams.set("where", feed.where || "1=1");
       url.searchParams.set("outFields", feed.out_fields.join(","));
+      url.searchParams.set("orderByFields", `${orderByField} ASC`);
       url.searchParams.set("outSR", "4326");
       url.searchParams.set("f", "json");
       url.searchParams.set("resultRecordCount", String(PAGE_SIZE));
@@ -385,6 +495,12 @@ export async function pollSingleFeed(
       if (!batch.length || payload.exceededTransferLimit !== true) {
         break;
       }
+      if (page === MAX_ARCGIS_PAGES - 1) {
+        truncated = true;
+        throw new Error(
+          `ArcGIS feed ${feed.feed_id} truncated: exceededTransferLimit remained true after ${MAX_ARCGIS_PAGES} pages (${allFeatures.length} features fetched).`,
+        );
+      }
       resultOffset += batch.length;
     }
 
@@ -404,6 +520,7 @@ export async function pollSingleFeed(
       county_fips_2022: feed.county_fips_2022,
       state_abbr: feed.state_abbr,
       ok: true,
+      truncated: false,
       http_status: lastStatus,
       row_count: records.length,
       empty_shell_dropped: emptyShellDropped,
@@ -419,6 +536,7 @@ export async function pollSingleFeed(
         feed_id: feed.feed_id,
         county_fips_2022: feed.county_fips_2022,
         http_status: lastStatus,
+        truncated,
         error: message,
       }),
     );
@@ -427,6 +545,7 @@ export async function pollSingleFeed(
       county_fips_2022: feed.county_fips_2022,
       state_abbr: feed.state_abbr,
       ok: false,
+      truncated,
       http_status: lastStatus,
       row_count: 0,
       empty_shell_dropped: 0,
@@ -718,10 +837,29 @@ export async function runPollTick(env: Env, options: PollTickOptions): Promise<P
       16 * 1024 * 1024,
     );
 
+  const maxSubrequests =
+    options.maxSubrequestsOverride ??
+    (tierMode === "free_staging_canary"
+      ? DEFAULT_FREE_TIER_MAX_SUBREQUESTS
+      : DEFAULT_PAID_TIER_MAX_SUBREQUESTS);
+  const subrequestBudget: SubrequestBudget = {
+    max: Math.max(1, maxSubrequests),
+    used: 0,
+  };
+
   const outcomes = await runWithConcurrencyLimit(
     activeFeeds,
     Math.min(concurrency, MAX_CONCURRENCY_CAP),
-    (feed) => pollSingleFeed(feed, polledUtc, timeoutMs, maxResponseBytes, fetchFn, tenexUrlContext),
+    (feed) =>
+      pollSingleFeed(
+        feed,
+        polledUtc,
+        timeoutMs,
+        maxResponseBytes,
+        fetchFn,
+        tenexUrlContext,
+        subrequestBudget,
+      ),
   );
 
   const allRecords: WaitTimeRecord[] = [];
@@ -792,7 +930,19 @@ export async function runPollTick(env: Env, options: PollTickOptions): Promise<P
     };
   }
 
-  await persistFeedHealth(env.WAIT_TIMES_DB, outcomes, now);
+  try {
+    await persistFeedHealth(env.WAIT_TIMES_DB, outcomes, now);
+  } catch (healthErr) {
+    const message = healthErr instanceof Error ? healthErr.message : String(healthErr);
+    console.error(
+      JSON.stringify({
+        event: "persist_feed_health_error",
+        election_id: electionId,
+        r2_key: r2Key,
+        error: message,
+      }),
+    );
+  }
   await env.WAIT_TIMES_DB.prepare(
     "INSERT OR IGNORE INTO poll_ticks (" +
       "r2_key, election_id, polled_utc, feeds_attempted, feeds_succeeded, " +
@@ -823,6 +973,7 @@ export async function runPollTick(env: Env, options: PollTickOptions): Promise<P
       feeds_failed: feedsFailed,
       total_records: allRecords.length,
       gzip_bytes: gzipped.byteLength,
+      subrequests_used: subrequestBudget.used,
     }),
   );
 
@@ -837,6 +988,7 @@ export async function runPollTick(env: Env, options: PollTickOptions): Promise<P
     feeds_failed: feedsFailed,
     total_records: allRecords.length,
     gzip_bytes: gzipped.byteLength,
+    subrequests_used: subrequestBudget.used,
     outcomes: outcomes.map(({ records: _drop, ...summary }) => summary),
   };
 }

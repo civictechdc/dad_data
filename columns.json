@@ -50,7 +50,10 @@
     "county_republican_share_2016": "Share of the county's 2016 vote that went to the Republican, from 0 to 1.",
     "county_pop_thousands": "People who live in the county, in thousands.",
     "early_voting_law": "Whether the state had early voting. 1 is yes and 0 is no.",
-    "strict_id_law": "Whether the state had a strict voter ID law. 1 is yes and 0 is no."
+    "strict_id_law": "Whether the state had a strict voter ID law. 1 is yes and 0 is no.",
+    "county_coef": "Estimated within-county racial wait-time gap, in minutes: extra time spent in an all-Black neighborhood compared with a 0%-Black neighborhood in the same county.",
+    "county_se": "Standard error of that estimated within-county racial wait-time gap, in minutes.",
+    "county_coef_ebayes": "Empirical-Bayes shrunk estimate of that within-county racial wait-time gap, in minutes, pulling noisy small-sample estimates toward the typical county."
   },
   "chen_2016_polling_buildings": {
     "polling_place_id": "The study's number for the voting place.",
@@ -71,7 +74,8 @@
     "utc_offset_ndst": "Hours behind Coordinated Universal Time in winter.",
     "utc_offset_dst": "Hours behind Coordinated Universal Time in summer.",
     "facility_category": "The kind of place, such as a school or a church.",
-    "facility_subcategory": "The kind of place, in more detail."
+    "facility_subcategory": "The kind of place, in more detail.",
+    "pseudo_building": "1 if the polling place was grouped into a synthetic building cluster because no exact building footprint matched, and 0 otherwise."
   },
   "chen_2016_site_bg_wait_summary": {
     "polling_place_id": "The study's number for the voting place.",
@@ -211,7 +215,12 @@
     "somepollreductionspost2012": "Whether the state has closed some voting places since 2012. 1 is yes and 0 is no.",
     "strictid": "Whether a voter without ID must do more after voting for the ballot to count, where ID with no photo is enough. 1 is yes and 0 is no.",
     "strictphoto": "Whether a voter without photo ID must do more after voting for the ballot to count. 1 is yes and 0 is no.",
-    "timeandquantityballotreturnrestriction": "Whether the law limits when, or how many, ballots a person may return for others. 1 is yes and 0 is no."
+    "timeandquantityballotreturnrestriction": "Whether the law limits when, or how many, ballots a person may return for others. 1 is yes and 0 is no.",
+    "mustincludecopyofidwithform": "Whether a voter must mail a copy of an ID with a registration form. 1 is yes and 0 is no.",
+    "noallmailornopolllocations": "Whether the state neither mails a ballot to every voter nor runs vote centers open to any voter in the county. 1 is yes and 0 is no.",
+    "nopostcardautoreg": "Whether the state does without postcard-based or opt-out automatic registration. 1 is yes and 0 is no.",
+    "onlineregistration_gt_median": "Whether the state had an online registration deadline longer than the national median in that election. 1 is yes and 0 is no.",
+    "pr_16_not_enshrined": "Whether preregistration at age 16 was absent or not yet written into state law. 1 is yes and 0 is no."
   },
   "dataverse_hill_ca_election_finance": {
     "expenditures_usd": "Dollars the county spent on elections.",
@@ -257,7 +266,13 @@
     "nonwhitevap": "People of voting age who aren't white.",
     "pubhsenroll": "Students in public high schools.",
     "pubshgrads": "Students who graduated from public high schools.",
-    "source_doi": "The study's permanent number."
+    "source_doi": "The study's permanent number.",
+    "electfixed_usd": "Fixed county election administration expenses in nominal dollars, such as equipment leases and maintenance.",
+    "electconst_usd": "Election capital construction spending in nominal dollars (nonzero only in counties and years with facility construction).",
+    "votepct": "Number of voting precincts in the county.",
+    "partcommrep": "Whether Republicans hold a majority on the county commission. 1 is yes and 0 is no.",
+    "votequip": "Numeric code for the primary voting equipment type used in the county.",
+    "msacategory2": "Whether the county is in a metropolitan statistical area. 1 is yes and 0 is no."
   },
   "dataverse_ritter_tolbert_cea_index": {
     "source_fip_code": "The county code that the authors used.",
@@ -280,7 +295,8 @@
     "reg_prob_score": "The score for how few people don't vote because of a registration problem, from 0 to 1. 1 is best.",
     "reg_score": "The score for how many people are registered, from 0 to 1. 1 is best.",
     "cea": "The whole index, made from the other scores, from 0 to 100. Higher is better.",
-    "source_doi": "The study's permanent number."
+    "source_doi": "The study's permanent number.",
+    "illness_score": "Normalized score for how few people did not vote because of illness or disability, from 0 to 1. 1 is best."
   },
   "election_vendor_checkbooks": {
     "record_uid": "Tells the payments apart.",
@@ -409,7 +425,11 @@
     "eric_member": "Whether the state belongs to ERIC, a group of states that compare their voter lists. 1 is yes and 0 is no.",
     "ord_deadline": "The registration deadline put into five groups, from 1 to 5.",
     "fdori": "The score, called DORI, from 0 for the easiest state to register in to 1 for the hardest.",
-    "data_license": "What we wrote about the license when we made the table. The sources listed on this page are more exact."
+    "data_license": "What we wrote about the license when we made the table. The sources listed on this page are more exact.",
+    "prereg": "Ordinal score for state preregistration policy (0 to 5, where 0 is none and higher values allow broader or earlier preregistration before age 18).",
+    "portability": "Ordinal score for whether voter registration carries over when a voter moves within the state (0 to 2, where 0 is none and higher values mean broader portability).",
+    "opt_out_avr": "Ordinal score for opt-out automatic voter registration policy (0 to 2, where 0 is none and higher values mean broader opt-out automatic registration).",
+    "odori": "The original Difficulty of Registration Index (DORI), from 0 for the easiest state to register in to 1 for the hardest."
   },
   "law_in_force_context": {
     "event_id": "The record's name at Times, Places and Manner.",
@@ -892,7 +912,8 @@
     "is_purcell_related": "Whether our search tied the order to the Purcell rule, against changing election rules close to an election.",
     "election_match_reason": "The words that made our search count the order as one about elections.",
     "action_text_excerpt": "The start of the order's text.",
-    "data_license": "What we wrote about the license when we made the table. The sources listed on this page are more exact."
+    "data_license": "What we wrote about the license when we made the table. The sources listed on this page are more exact.",
+    "disagreement": "True when at least one Justice noted a dissent, concurrence, or other disagreement with the order."
   },
   "sentinel_voter_churn_k11": {
     "snapshot_t0_date": "The day of the first voter list.",
@@ -1002,7 +1023,12 @@
     "voter_tnt_pct": "Votes cast, as a percent of registered voters.",
     "voter_tnt_cvap_pct": "Votes cast, as a percent of citizens of voting age.",
     "data_license": "The publisher's license.",
-    "source_file": "The publisher's file that the row comes from."
+    "source_file": "The publisher's file that the row comes from.",
+    "white_pct": "Percent of the precinct population or voters reported as white.",
+    "black_pct": "Percent of the precinct population or voters reported as Black.",
+    "hisp_pct": "Percent of the precinct population or voters reported as Hispanic or Latino.",
+    "api_pct": "Percent of the precinct population or voters reported as Asian or Pacific Islander.",
+    "native_pct": "Percent of the precinct population or voters reported as American Indian or Alaska Native."
   },
   "usps_3d_base_service_standards_202611": {
     "origin_zip3": "The first three digits of the ZIP codes that the mail comes from.",
@@ -1013,7 +1039,10 @@
     "per_service_standard": "Days that magazines and newspapers should take.",
     "pkg_service_standard": "Days that Package Services should take.",
     "is_same_zip3": "Whether the mail stays in the same three-digit area.",
-    "effective_date": "The day these standards began."
+    "effective_date": "The day these standards began.",
+    "pfc_service_standard": "Days that Presorted First-Class Mail should take between the two three-digit ZIP areas.",
+    "gal_service_standard": "Days that USPS Ground Advantage Light should take between the two three-digit ZIP areas.",
+    "gah_service_standard": "Days that USPS Ground Advantage Heavy should take between the two three-digit ZIP areas."
   },
   "usps_district_tail_variance_fy21_fy26": {
     "fiscal_quarter": "The quarter of the Postal Service's year, which begins in October.",

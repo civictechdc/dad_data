@@ -45,6 +45,7 @@ from ddk.publication import (
     build_external_generation_bundle,
     publish_and_verify_remote_publication,
     verify_http_consumer_readback,
+    verify_parquet_schema_parity,
 )
 from ddk.table_compare import compare_tables, comparison_diagnostics
 import httpx
@@ -52,6 +53,7 @@ import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
 from answers import CONTRACTS, FINISHED, ROOT, contract_columns, contract_path, finished, wrong_rows
+from read import survey_inputs_digest as _survey_inputs_digest
 
 SETTINGS = json.loads((ROOT / "catalog.json").read_text())
 BUCKET = os.environ.get("R2_BUCKET_NAME", "rehearsal")
@@ -72,11 +74,18 @@ SURVEY_FILES = {
     "survey_changed_values": "survey_changed_values",
 }
 GROUPS = ("state_abbr", "state_po", "year")  # every value of these must survive, in any case
+USER_AGENT = "civictechdc/dad_data (+https://dad.spicygov.ai)"
+VALUE_RULES = {
+    "IMPACT-DATA-BLANK",
+    "IMPACT-DATA-CHANGED",
+    "IMPACT-DATA-FILLED",
+    "IMPACT-DATA-VALUES",
+}
 
 
 def whole_answer(method: str, url: str, headers: dict, body: bytes | None, timeout: float) -> tuple:
     """Ask the public site for a file. DDK's own reader cuts it off at 8 MiB and doesn't say so."""
-    headers = headers | {"Accept-Encoding": "identity"}
+    headers = {"User-Agent": USER_AGENT} | headers | {"Accept-Encoding": "identity"}
     answer = httpx.request(method, url, headers=headers, content=body, timeout=timeout)
     return answer.status_code, dict(answer.headers), answer.content
 
@@ -520,20 +529,63 @@ def live_keys(descriptor: dict) -> dict[str, list[str]]:
     return keys
 
 
+def _validate_acceptance_caps(table_name: str, reasons: dict) -> tuple[dict, list[int | None]]:
+    """Strip optional max_affected caps and enforce column/group scoping on acceptances."""
+    cleaned = dict(reasons)
+    items = cleaned.get("accept")
+    if not isinstance(items, list):
+        return cleaned, []
+    stripped_items = []
+    caps: list[int | None] = []
+    for idx, raw_item in enumerate(items):
+        if not isinstance(raw_item, dict):
+            stripped_items.append(raw_item)
+            caps.append(None)
+            continue
+        item = dict(raw_item)
+        cap = item.pop("max_affected", None)
+        if cap is not None and (not isinstance(cap, int) or isinstance(cap, bool) or cap < 1):
+            raise ValueError(f"{table_name} accept[{idx}]: max_affected must be a positive integer")
+        rule = item.get("rule", "")
+        has_group = bool(item.get("group"))
+        has_col = bool(item.get("column"))
+        if rule in VALUE_RULES and not ((has_col and has_group) or cap is not None):
+            raise ValueError(
+                f"{table_name} accept[{idx}] ({rule}): must specify both column and group "
+                "(or max_affected)"
+            )
+        if rule not in VALUE_RULES and not (has_group or cap is not None):
+            raise ValueError(
+                f"{table_name} accept[{idx}] ({rule}): must specify group (or max_affected)"
+            )
+        stripped_items.append(item)
+        caps.append(cap)
+    cleaned["accept"] = stripped_items
+    return cleaned, caps
+
+
 def unexpected_changes(
     storage: Any, live: dict[str, list], files: Iterable[Path], live_keys: dict[str, list[str]]
 ) -> list[str]:
     """What each new file lost or changed against the live one, whose address is in `live`."""
     expected = json.loads(EXPECTED.read_text())
-    lines = []
+    file_list = list(files)
+    file_stems = {file.stem for file in file_list}
+    lines = [
+        f"{name}: orphan entry in {EXPECTED.name} (table is not being updated or is not live)"
+        for name in sorted(set(expected) - (file_stems & set(live)))
+    ]
     with tempfile.TemporaryDirectory() as folder:
-        for file in files:
+        for file in file_list:
             if file.stem not in live:
                 print(f"{file.stem} is a new table with {pq.read_metadata(file).num_rows:,} rows.")
                 continue
             old = Path(folder) / file.name
             old.write_bytes(storage.get_bytes(live[file.stem][0]["remote_key"]))
-            names = [n for n in pq.read_schema(old).names if n in pq.read_schema(file).names]
+            old_names = pq.read_schema(old).names
+            new_names = pq.read_schema(file).names
+            names = [n for n in old_names if n in new_names]
+            groups = [name for name in names if name.lower() in GROUPS]
             # Without a key, a table gets only the group checks.
             keys = (
                 [c["name"] for c in contract_columns(file.stem) if c.get("primaryKey")]
@@ -541,37 +593,73 @@ def unexpected_changes(
                 else live_keys.get(file.stem, [])
             )
             new = file
-            if not set(keys) <= set(names):
-                # The live file has another key. A new row without it can't have been in that file.
-                keys, rows = live_keys.get(file.stem, []), pq.read_table(file)
-                for name in keys:
-                    rows = rows.filter(pc.is_valid(rows[name]))
-                new = Path(folder) / f"new-{file.name}"
-                pq.write_table(rows, new)
+            migrated_key = not set(keys) <= set(names)
+            if migrated_key:
+                # The live file has another key. Check groups on unfiltered rows first, then compare
+                # surviving keyed rows row-by-row if the old key columns are still present.
+                keys = live_keys.get(file.stem, [])
+                missing_old_keys = [name for name in keys if name not in new_names]
+                if missing_old_keys:
+                    lines.append(
+                        f"{file.stem}: removed old key columns {missing_old_keys}; cannot migrate comparison"
+                    )
+                    keys = []
+                else:
+                    rows = pq.read_table(file)
+                    for name in keys:
+                        rows = rows.filter(pc.is_valid(rows[name]))
+                    new = Path(folder) / f"new-{file.name}"
+                    pq.write_table(rows, new)
             reasons = expected.get(file.stem)
-            if reasons:
+            caps: list[int | None] = []
+            if reasons is not None:
                 # A reason was written next to one new file. After any later change it is read again.
                 reasons, digest = dict(reasons), sha256(file.read_bytes()).hexdigest()
                 if reasons.pop("file", None) != digest:
                     lines.append(f"{file.stem}: its reasons are not for this new file, {digest}")
-            found = compare_tables(
-                old,
-                new,
-                groups=[name for name in names if name.lower() in GROUPS],
-                keys=keys,
-                acceptances=reasons,
-            )
+                try:
+                    reasons, caps = _validate_acceptance_caps(file.stem, reasons)
+                except ValueError as error:
+                    lines.append(str(error))
+                    continue
+            found = compare_tables(old, new, groups=groups, keys=keys, acceptances=reasons)
+            if migrated_key:
+                unfiltered = compare_tables(old, file, groups=groups, keys=(), acceptances=None)
+                if unfiltered.findings:
+                    lines.append(
+                        f"{file.stem}, unfiltered group changes against {unfiltered.base_sha256}:"
+                    )
+                    lines += [
+                        f"  {line['code']}: {line['message']}"
+                        for line in comparison_diagnostics(unfiltered, file)
+                    ]
             if found.accepted:
                 # A reason covers a column and a state, not a number, so say how much it covers.
                 covered = Counter(reason.reason for _, reason in found.accepted)
                 print(f"{file.stem}, changes that have a reason:")
                 print(*(f"  {n}: {reason}" for reason, n in covered.most_common()), sep="\n")
-            if found.findings:
+                if reasons is not None:
+                    raw_accept = reasons.get("accept", [])
+                    for idx, cap in enumerate(caps):
+                        if cap is not None and idx < len(raw_accept):
+                            spec = raw_accept[idx]
+                            hits = sum(
+                                1
+                                for _, matched in found.accepted
+                                if matched.rule == spec.get("rule")
+                                and matched.reason == spec.get("reason")
+                                and matched.column == spec.get("column")
+                                and dict(matched.group) == dict(spec.get("group", {}))
+                            )
+                            if hits > cap:
+                                lines.append(
+                                    f"{file.stem}: acceptance ({spec.get('reason')}) covered "
+                                    f"{hits} findings, exceeding max_affected={cap}"
+                                )
+            diagnostics = comparison_diagnostics(found, file)
+            if found.findings or found.acceptances_expired or found.unused:
                 lines.append(f"{file.stem}, against the live file {found.base_sha256}:")
-                lines += [
-                    f"  {line['code']}: {line['message']}"
-                    for line in comparison_diagnostics(found, file)
-                ]
+                lines += [f"  {line['code']}: {line['message']}" for line in diagnostics]
     return lines
 
 
@@ -580,21 +668,67 @@ def old_sources(members: Iterable[list[dict]], read: dict[str, str]) -> list[str
 
     `read` holds the checksum of each published file that the answer tables were built from.
     """
-    released = {Path(member["url"]).name: member for group in members for member in group}
-    lines = [
-        f"the answer tables: {name} {digest}, not {released[name]['sha256']}"
-        for name, digest in sorted(read.items())
-        if name in released and digest != released[name]["sha256"]
-    ]
+    all_members = [member for group in members for member in group]
+    by_rel = {
+        f"{Path(member['url']).parent.name}/{Path(member['url']).name}": member
+        for member in all_members
+    }
+    name_counts = Counter(Path(member["url"]).name for member in all_members)
+    released = {
+        Path(member["url"]).name: member
+        for member in all_members
+        if name_counts[Path(member["url"]).name] == 1
+    }
+    lines: list[str] = []
+    for key, digest in sorted(read.items()):
+        if key in by_rel:
+            if digest != by_rel[key]["sha256"]:
+                lines.append(f"the answer tables: {key} {digest}, not {by_rel[key]['sha256']}")
+        elif name_counts[key] > 1:
+            lines.append(
+                f"the answer tables: {key} matches multiple released tables; qualify with parent folder"
+            )
+        elif key in released and digest != released[key]["sha256"]:
+            lines.append(f"the answer tables: {key} {digest}, not {released[key]['sha256']}")
+        elif (
+            "/" in key
+            and (base := Path(key).name) in released
+            and digest != released[base]["sha256"]
+        ):
+            lines.append(f"the answer tables: {key} {digest}, not {released[base]['sha256']}")
     for path in sorted((ROOT / "sources").glob("*.json")):
         for server in json.loads(path.read_text()).get("servers", []):
             address = server.get("location", "")
-            if Path(address).stem in CONTRACTS:
-                continue  # a table built here can start from the copy that it replaces
-            current = released.get(Path(address).name, {"url": address})["url"]
+            read_cfg = next(
+                (
+                    prop["value"]
+                    for prop in server.get("customProperties", [])
+                    if prop.get("vendor") == "ddk" and prop.get("property") == "read"
+                ),
+                {},
+            )
+            if (
+                Path(address).stem in CONTRACTS
+                and "/data/objects/" not in address
+                and read_cfg.get("sha256")
+            ):
+                continue  # an explicitly sha256-pinned pre-correction raw copy of a table built here
+            rel_key = f"{Path(address).parent.name}/{Path(address).name}"
+            if rel_key in by_rel:
+                current = by_rel[rel_key]["url"]
+            elif name_counts[Path(address).name] > 1:
+                lines.append(f"{path.name}: {address} matches multiple released tables")
+                continue
+            else:
+                current = released.get(Path(address).name, {"url": address})["url"]
             if address.startswith(f"{SITE}/") and current != address:
                 lines.append(f"{path.name}: {address}, not {current}")
     return lines
+
+
+def survey_inputs_digest(survey: Path) -> str:
+    """Hash the survey file's SHA-256 together with all local survey rules, assets, and contracts."""
+    return _survey_inputs_digest(sha256(survey.read_bytes()).hexdigest(), ROOT)
 
 
 def unchecked_survey(survey: Path, data: Path) -> list[str]:
@@ -604,16 +738,27 @@ def unchecked_survey(survey: Path, data: Path) -> list[str]:
     """
     record = data / f"{SURVEY_FILES[survey.stem]}.downloads.json"
     read = json.loads(record.read_text()) if record.exists() else []
-    if sha256(survey.read_bytes()).hexdigest() not in {file["sha256"] for file in read}:
+    survey_sha = sha256(survey.read_bytes()).hexdigest()
+    matching = [file for file in read if file.get("sha256") == survey_sha]
+    if not matching:
         return [f"the last run read another {survey.name}"]
+    expected_inputs = survey_inputs_digest(survey)
+    sidecar = data / f"{SURVEY_FILES[survey.stem]}.inputs.sha256"
+    recorded_inputs = (
+        sidecar.read_text().strip()
+        if sidecar.is_file()
+        else next((file.get("inputs_sha256") for file in matching if "inputs_sha256" in file), None)
+    )
+    if recorded_inputs != expected_inputs:
+        return [
+            (
+                f"the survey rules or assets changed since the last run on {survey.name} "
+                f"(expected inputs digest {expected_inputs[:12]})"
+            )
+        ]
     names = [path.stem for path in (ROOT / "sources").glob("survey_*.json")] + ["split_cities"]
     tables = {name: data / f"{name}.parquet" for name in sorted(names)}
-    read_at = record.stat().st_mtime
-    return [
-        f"{name} was not built from it"
-        for name, table in tables.items()
-        if not table.exists() or table.stat().st_mtime < read_at
-    ]
+    return [f"{name} was not built from it" for name, table in tables.items() if not table.exists()]
 
 
 class Rehearsal(LocalFilesystemStorageAdapter):
@@ -691,6 +836,7 @@ def publish(storage: Any, folder: Path, output: Path, carried: Iterable[Path] = 
         record = folder / FINISHED
         made = json.loads(record.read_text()) if record.exists() else {}
         read = made.pop("read", {})
+        made.pop("built", None)
         if made != finished(tables):
             sys.exit(
                 "Nothing was published. These tables aren't from a finished build of this version. "
@@ -745,8 +891,22 @@ def publish_copies(
         storage=storage,
         expected_prior_release_id=live["release_id"],
         federation_url=live["federation"]["url"],
-        verify_schema_parity=False,  # publishing checks every file against its contract below
+        verify_schema_parity=False,  # verified locally below before uploading any Parquet to R2
     )
+    tables_by_key = {
+        member["remote_key"]: table
+        for table in descriptor["tables"]
+        for member in table["members"]
+        if member.get("remote_key") in new
+    }
+    for key, file in new.items():
+        table = tables_by_key[key]
+        verify_parquet_schema_parity(
+            file,
+            table["contract"],
+            table_name=table["table_name"],
+            check_order=True,
+        )
     for key, file in new.items():
         put_once(storage, key, file.read_bytes(), "application/vnd.apache.parquet")
     put_once(storage, saved_pointer(live["release_id"]), pointer, "application/json")
@@ -764,17 +924,28 @@ def saved_pointer(release_id: str) -> str:
     return f"{POINTER.removesuffix('current.json')}pointers/{release_id}.json"
 
 
+def _read_pointer_with_etag(storage: Any) -> tuple[bytes, str]:
+    """Read POINTER bytes bound to a matching ETag, retrying if a concurrent flip occurred."""
+    for _ in range(3):
+        etag_before = storage.head_object(POINTER)["etag"]
+        payload = storage.get_bytes(POINTER)
+        etag_after = storage.head_object(POINTER)["etag"]
+        if etag_before == etag_after:
+            return payload, etag_after
+    raise CatalogError("CATALOG-REMOTE-CONFLICT", f"{POINTER} changed concurrently during read")
+
+
 def restore(storage: Any, release_id: str) -> None:
     """Make an earlier release live again, after checking that all its files are still online."""
     pointer = storage.get_bytes(saved_pointer(release_id))
-    live = storage.head_object(POINTER)["etag"]
-    replaced = storage.get_bytes(POINTER)
+    replaced, live = _read_pointer_with_etag(storage)
     fetch = reader(storage)
     checks = {"expected_release_id": release_id, "verify_member_head": True}
     destination = RemoteDestination(**DESTINATION).to_payload()
     verify_http_consumer_readback(fetch, destination, staged_pointer_bytes=pointer, **checks)
-    name = saved_pointer(json.loads(replaced)["release_id"])
-    put_once(storage, name, replaced, "application/json")
+    put_once(
+        storage, saved_pointer(json.loads(replaced)["release_id"]), replaced, "application/json"
+    )
     storage.put_bytes(POINTER, pointer, content_type="application/json", if_match=live)
     verify_http_consumer_readback(fetch, destination, **checks)
     print(f"Release {release_id} is live again.")

@@ -15,11 +15,11 @@ import { useLatest } from '../use-latest';
 /** A county wholly in one district has a share of exactly 1. */
 const sharePart = (share: number) => (share === 1 ? 'All' : roughShare(share));
 
-export function DistrictPage() {
+export function DistrictPage({ initialData = null }: { initialData?: DistrictDetailResponse | null } = {}) {
   const { state = '', code = '' } = useParams();
   const [params, setParams] = useSearchParams();
   const yearParam = Number(params.get('year')) || undefined;
-  const [data, setData] = useState<DistrictDetailResponse | null>(null);
+  const [data, setData] = useState<DistrictDetailResponse | null>(initialData);
   const [error, setError] = useState<string | null>(null);
   const latest = useLatest();
   usePageTitle(data?.name ?? null);
@@ -127,7 +127,7 @@ export function DistrictPage() {
                   <p className="text-[14px] text-[var(--ink-soft)] m-0">{m.plainSentence}</p>
                   <p className="text-[13px] text-[var(--ink-muted)] m-0 mt-1">Typical district: {m.formattedMedian}</p>
                 </div>
-                <MeasureRangeBar value={m.value} peerMedian={m.median} peerP25={m.p25} peerP75={m.p75} status={m.status} />
+                <MeasureRangeBar value={m.value} low={m.low} high={m.high} peerMedian={m.median} peerP25={m.p25} peerP75={m.p75} status={m.status} />
                 <div className="font-mono-data md:text-right min-w-[120px]">
                   <div className="text-[18px] font-semibold text-[var(--ink)]">
                     {m.formattedValue ? `${m.isExact ? '' : 'About '}${m.formattedValue}` : (m.formattedRange ?? "Can't tell")}

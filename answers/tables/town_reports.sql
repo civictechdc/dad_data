@@ -19,9 +19,11 @@ WITH maine AS (
   WHERE NOT regexp_like(recipient_name, '^(THE )?COUNTY OF\b')
     AND (NOT regexp_like(recipient_name, '\bCOUNTY\b') OR regexp_like(recipient_name, '^(THE )?((CHARTER )?TOWNSHIP|CITY|TOWN|VILLAGE|BOROUGH) OF\b'))
 ), results AS (
+  -- Louisiana is quarantined because MEDSL la24.csv holds roughly half of certified votes (is_upstream_count_erratum in source contract).
   SELECT * FROM medsl_2024_precincts
   WHERE office = 'US PRESIDENT' AND coalesce(upper(stage), 'GEN') = 'GEN' AND votes >= 0
     AND NOT is_mode_total_duplicate AND NOT special AND NOT is_residual_or_non_candidate
+    AND "State_Abbr" <> 'LA'
 ), reports AS (
   SELECT "Year", 'MA' AS "State_Abbr", CAST(NULL AS VARCHAR) AS county_fips_2022, CAST(NULL AS VARCHAR) AS code,
          jurisdiction_name AS name, CAST(NULL AS VARCHAR) AS kind,

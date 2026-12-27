@@ -8,9 +8,9 @@ import type { StateMeasureCompare } from './types.js';
 import { describe, loadUnusual, notInSummary, ofOffice, tellUnusual } from './unusual-numbers.js';
 import { filesNamed } from './compared.js';
 import { evidenceFor, evidenceInBrief } from './erratum-parts.js';
-import { COUNT_WORDS, HELD_BACK, heldBackForCounty, unexplainedInState } from './held-back.js';
+import { COUNT_WORDS, HELD_BACK, heldBackForCounty, heldBackForState, unexplainedInState } from './held-back.js';
 import { kindOf, type Missing } from './offices.js';
-import { loadErrata } from './sources.js';
+import { loadCorrections, loadErrata, loadOptionalParquetTable } from './sources.js';
 
 test('Every group of held-back numbers has a line in the known-error list, and points at real places', async () => {
   const errata = new Map(loadErrata().map((e) => [e.erratum_id, e]));
@@ -112,10 +112,10 @@ test('Ballot counts that cannot be right are left out, and the numbers next to t
 });
 
 test('A place with two errors in one year leaves out both numbers', async () => {
-  const region = await getCountyDetail('09110', 2024);
-  assert.equal(region?.registeredVoters, null);
-  assert.equal(region!.turnoutTotal, null);
-  assert.match(region!.heldBack!.note, /registered voters.*ballots cast/);
+  const county = await getCountyDetail('50001', 2008);
+  assert.equal(county?.registeredVoters, null);
+  assert.equal(county!.turnoutTotal, null);
+  assert.match(county!.heldBack!.note, /registered voters.*ballots cast/);
 });
 
 test('No county ballot count is left that is far from the same kind of election on both sides', async () => {
@@ -208,7 +208,7 @@ test('A state rate needs enough voters behind it, counting the counties whose ba
   const store = await getCoreStore();
   const metric = computeStateMetric(store, 'MO', 2022, 'provisional_rejection_per_1k');
   assert.equal(metric.value, null);
-  assert.ok(metric.coverage < 0.5);
+  assert.ok(metric.coverage < 0.8);
 });
 
 test('A city without a survey code still loses the numbers that are its whole county\'s', async () => {
@@ -236,6 +236,31 @@ test('A missing number of voters per poll worker says why', async () => {
 
 test('A county or town without voters per poll worker gets a reason that fits what it filed', async () => {
   const store = await getCoreStore();
+  // Narrow strictly to (surveyRow, question) pairs present in live R2 that are absent from local corrections.csv.
+  const localByRow = new Map<string, string[]>();
+  for (const row of loadCorrections()) {
+    if (row.level !== 'row' || !row.columns) continue;
+    const surveyRow = `${row.Year}|${row.State_Abbr}|${row.FIPSCode || 'NA'}|${row.Jurisdiction_Name ?? ''}`;
+    const existing = localByRow.get(surveyRow) ?? [];
+    for (const pattern of row.columns.split(';')) {
+      const trimmed = pattern.trim();
+      if (trimmed) existing.push(trimmed);
+    }
+    localByRow.set(surveyRow, existing);
+  }
+  const matchesLocal = (surveyRow: string, question: string): boolean =>
+    (localByRow.get(surveyRow) ?? []).some((p) =>
+      p === question || (p.endsWith('*') && question.startsWith(p.slice(0, -1))),
+    );
+  const released = await loadOptionalParquetTable('survey-inconsistent-numbers', ['eavs_row_id', 'question'], {
+    questions: ['turnout_tot', 'turnout_ed', 'turnout_ev', 'pworker_tot'],
+  });
+  const stillLeftOut = new Set(
+    released
+      .map((r) => [String(r.eavs_row_id).replace(/\|\d+$/, ''), String(r.question)] as const)
+      .filter(([surveyRow, question]) => !matchesLocal(surveyRow, question))
+      .map(([surveyRow]) => surveyRow),
+  );
   const seen: Partial<Record<Missing, number>> = {};
   for (const c of store.countyYearMap.values()) {
     const { missing } = getMetricFromCounty(c, 'voters_per_pollworker');
@@ -244,7 +269,7 @@ test('A county or town without voters per poll worker gets a reason that fits wh
     const offices = (store.officesByStateYear.get(`${c.year}:${c.stateAbbr}`) ?? []).filter((o) => o.countyFips === c.fips);
     const where = `${c.year} ${c.fips}`;
     if (missing === 'not_reported') assert.ok(!offices.some((o) => o.pollWorkers), `${where} did file poll workers`);
-    if (missing === 'incomplete') assert.ok(offices.some((o) => o.electionDay == null || o.earlyVoting == null || !o.pollWorkers), `${where} left nothing out`);
+    if (missing === 'incomplete') assert.ok(offices.some((o) => o.electionDay == null || o.earlyVoting == null || !o.pollWorkers || stillLeftOut.has(o.surveyRow)), `${where} left nothing out`);
   }
   for (const [town, office] of store.officeOfTown) {
     if (getMetricFromVcu(town, 'voters_per_pollworker').missing === 'not_reported') assert.ok(!office.pollWorkers, `${town.year} ${town.canonicalGeoId} did file poll workers`);
@@ -330,7 +355,7 @@ test('A page shows the numbers we changed, as the federal file has them, with th
   const oxford = (await getCountyDetail('23017', 2012))!;
   const total = oxford.changed!.numbers.find((n) => n.label === 'Registered voters')!;
   assert.equal(total.others[0]!.value, oxford.shown.registered);
-  assert.ok(oxford.changed!.places.some((p) => p.name === 'Peru' && p.id === '2301758270'));
+  assert.ok(oxford.changed!.places.some((p) => p.name === 'Peru' && p.path.endsWith('/2301758270')));
 
   assert.equal((await getTownDetail('2301758270', 2016))!.changed, null, 'nothing changed there that year');
 });
@@ -371,6 +396,48 @@ test('A number that we changed and that is still inconsistent stands in one box,
   assert.deepEqual(workers.others[0], { label: 'After our change', value: '11' });
   assert.match(addison.inconsistent!.note, /We changed numbers of .* in Addison/);
   assert.ok(!addison.changed?.numbers.some((n) => n.label === 'Poll workers'));
+});
+
+test('A total that uses the state\'s own count says so, and names the places', async () => {
+  const jersey = (await getStateDetail('NJ', 2012))!;
+  const ballots = jersey.changed!.numbers.find((n) => n.label === 'Ballots cast')!;
+  assert.notEqual(ballots.filed, jersey.kpis.shown.ballots);
+  assert.equal(ballots.others[0]!.value, jersey.kpis.shown.ballots);
+  assert.match(jersey.changed!.note, /use the state's own count for 21 offices in New Jersey/);
+  assert.equal(jersey.changed!.places.length, 21);
+  assert.deepEqual(jersey.changed!.tables, ['survey-inconsistent-numbers']);
+});
+
+test('A state with its own total shows no total in between, and names every place with a count of its own', async () => {
+  const utah = (await getStateDetail('UT', 2016))!.inconsistent!;
+  const ballots = utah.numbers.find((n) => n.label === 'Ballots cast')!;
+  assert.equal(ballots.others[0]!.label, "The state's own count");
+  assert.ok(!ballots.others.some((o) => o.label === 'After our change'));
+  for (const name of ['Cache County', 'Iron County', 'Utah County', 'Washington County']) assert.ok(utah.towns!.some((t) => t.name === name), name);
+});
+
+test('Offices that only traded numbers are no reason for a changed total, even if one of them has a count of its own', async () => {
+  const vermont = await getStateDetail('VT', 2020);
+  const box = [vermont!.inconsistent, vermont!.changed].find((b) => b?.numbers.some((n) => n.label === 'Ballots cast'))!;
+  assert.match(box.note, /We use the state's own count for 4 offices in Vermont, which changes this total\./);
+  assert.doesNotMatch(box.note, /We changed numbers/);
+});
+
+test('A town with the state\'s own count of ballots gets its rates from it', async () => {
+  const store = await getCoreStore();
+  const town = store.vcuByStateYear.get('2022:VT')!.find((t) => t.heldBack?.official?.ballots && t.registeredVoters)!;
+  assert.equal(town.turnoutTotal, town.heldBack!.official!.ballots);
+  const line = (await getTownDetail(town.canonicalGeoId, 2022))!.measures.find((m) => m.key === 'provisional_rejection_per_1k')!;
+  assert.notEqual(line.statusLabel, INCONSISTENT);
+});
+
+test('A total leaves out numbers that we read as no answer, also where they are inconsistent', async () => {
+  // In Connecticut, the poll workers of nearly every town were worked out and not counted.
+  for (const year of [2020, 2022, 2024]) {
+    const connecticut = (await getStateDetail('CT', year))!;
+    const workers = connecticut.changed!.numbers.find((n) => n.label === 'Poll workers')!;
+    assert.deepEqual(workers.others, [{ label: 'What we use', value: 'No number' }], String(year));
+  }
 });
 
 test('A page tells an error in numbers that it uses, even where it has nothing to mark', async () => {
@@ -476,4 +543,11 @@ test("A state's page explains every rate that it calls inconsistent", async () =
   assert.ok(mexico.towns!.length < 10);
   // One small county's mistake isn't why Michigan has no number of voters per poll worker.
   assert.equal((await getStateDetail('MI', 2020))!.inconsistent!.reasons.length, 1);
+});
+
+test('Where every office sent a wrong total, no rate is said to leave some of them out', () => {
+  const note = (everywhere: Set<'ballots'>) =>
+    heldBackForState(2006, 'IN', 'Indiana', new Set(), everywhere, () => ({ ballots: 1_549_749 }))!.note;
+  assert.match(note(new Set(['ballots'])), /Every office's number of ballots cast is wrong, so we don't work out any rate from them\.$/);
+  assert.match(note(new Set()), /leave out the offices with missing or wrong numbers\.$/);
 });

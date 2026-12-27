@@ -1,0 +1,413 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:tx_votes_county",
+  "version": "1.0.0",
+  "name": "Votes and registered voters by county in Texas, 2004 to 2018",
+  "status": "active",
+  "description": {
+    "purpose": "Registered voters in each Texas county at the general elections of November 2004 to 2018, and the votes there for president, or for governor in years without a vote for president, from the Secretary of State's election history.",
+    "limitations": "These are votes, not ballots, so voters who skipped the race are missing. For governor in 2010 the page gives Haskell County 391 votes, while its other pages of that election give the county up to 1,492. The later elections stand on another website."
+  },
+  "authoritativeDefinitions": [
+    {
+      "type": "canonicalUrl",
+      "url": "https://elections.sos.state.tx.us/index.htm"
+    }
+  ],
+  "servers": [
+    {
+      "server": "2004",
+      "type": "api",
+      "location": "https://elections.sos.state.tx.us/elchist114_race62.htm",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "html",
+            "table": "...",
+            "names": [
+              "county",
+              "candidate_1",
+              "candidate_2",
+              "candidate_3",
+              "candidate_4",
+              "candidate_5",
+              "candidate_6",
+              "candidate_7",
+              "candidate_8",
+              "candidate_9",
+              "candidate_10",
+              "votes",
+              "voters",
+              "turnout"
+            ],
+            "add": {
+              "year": 2004
+            }
+          }
+        }
+      ]
+    },
+    {
+      "server": "2006",
+      "type": "api",
+      "location": "https://elections.sos.state.tx.us/elchist127_race833.htm",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "html",
+            "table": "...",
+            "names": [
+              "county",
+              "candidate_1",
+              "candidate_2",
+              "candidate_3",
+              "candidate_4",
+              "candidate_5",
+              "candidate_6",
+              "votes",
+              "voters",
+              "turnout"
+            ],
+            "add": {
+              "year": 2006
+            }
+          }
+        }
+      ]
+    },
+    {
+      "server": "2008",
+      "type": "api",
+      "location": "https://elections.sos.state.tx.us/elchist141_race62.htm",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "html",
+            "table": "...",
+            "names": [
+              "county",
+              "candidate_1",
+              "candidate_2",
+              "candidate_3",
+              "candidate_4",
+              "candidate_5",
+              "candidate_6",
+              "candidate_7",
+              "candidate_8",
+              "candidate_9",
+              "candidate_10",
+              "votes",
+              "voters",
+              "turnout"
+            ],
+            "add": {
+              "year": 2008
+            }
+          }
+        }
+      ]
+    },
+    {
+      "server": "2010",
+      "type": "api",
+      "location": "https://elections.sos.state.tx.us/elchist154_race833.htm",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "html",
+            "table": "...",
+            "names": [
+              "county",
+              "candidate_1",
+              "candidate_2",
+              "candidate_3",
+              "candidate_4",
+              "candidate_5",
+              "votes",
+              "voters",
+              "turnout"
+            ],
+            "add": {
+              "year": 2010
+            }
+          }
+        }
+      ]
+    },
+    {
+      "server": "2012",
+      "type": "api",
+      "location": "https://elections.sos.state.tx.us/elchist164_race62.htm",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "html",
+            "table": "...",
+            "names": [
+              "county",
+              "candidate_1",
+              "candidate_2",
+              "candidate_3",
+              "candidate_4",
+              "candidate_5",
+              "candidate_6",
+              "candidate_7",
+              "candidate_8",
+              "candidate_9",
+              "candidate_10",
+              "candidate_11",
+              "votes",
+              "voters",
+              "turnout"
+            ],
+            "add": {
+              "year": 2012
+            }
+          }
+        }
+      ]
+    },
+    {
+      "server": "2014",
+      "type": "api",
+      "location": "https://elections.sos.state.tx.us/elchist175_race833.htm",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "html",
+            "table": "...",
+            "names": [
+              "county",
+              "candidate_1",
+              "candidate_2",
+              "candidate_3",
+              "candidate_4",
+              "candidate_5",
+              "votes",
+              "voters",
+              "turnout"
+            ],
+            "add": {
+              "year": 2014
+            }
+          }
+        }
+      ]
+    },
+    {
+      "server": "2016",
+      "type": "api",
+      "location": "https://elections.sos.state.tx.us/elchist319_race62.htm",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "html",
+            "table": "...",
+            "names": [
+              "county",
+              "candidate_1",
+              "candidate_2",
+              "candidate_3",
+              "candidate_4",
+              "candidate_5",
+              "candidate_6",
+              "candidate_7",
+              "candidate_8",
+              "candidate_9",
+              "candidate_10",
+              "candidate_11",
+              "candidate_12",
+              "candidate_13",
+              "candidate_14",
+              "candidate_15",
+              "candidate_16",
+              "candidate_17",
+              "votes",
+              "voters",
+              "turnout"
+            ],
+            "add": {
+              "year": 2016
+            }
+          }
+        }
+      ]
+    },
+    {
+      "server": "2018",
+      "type": "api",
+      "location": "https://elections.sos.state.tx.us/elchist331_race833.htm",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "html",
+            "table": "...",
+            "names": [
+              "county",
+              "candidate_1",
+              "candidate_2",
+              "candidate_3",
+              "votes",
+              "voters",
+              "turnout"
+            ],
+            "add": {
+              "year": 2018
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "schema": [
+    {
+      "id": "tx_votes_county",
+      "name": "tx_votes_county",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "build",
+          "value": {
+            "join": {
+              "county": {
+                "state": "TX",
+                "name": "CASE raw.county WHEN 'LASALLE' THEN 'LA SALLE' ELSE raw.county END"
+              }
+            },
+            "where": "regexp_like(raw.votes, '^[0-9,]+$') AND upper(raw.county) <> 'ALL COUNTIES'"
+          }
+        }
+      ],
+      "quality": [
+        {
+          "id": "every_county",
+          "description": "Each year has all 254 counties.",
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (SELECT \"Year\" FROM ${object} GROUP BY \"Year\" HAVING count(*) <> 254) AS wrong_rows",
+          "customProperties": [
+            {
+              "vendor": "ddk",
+              "property": "wrongRows",
+              "value": {
+                "from": []
+              }
+            }
+          ]
+        },
+        {
+          "id": "state_sum",
+          "description": "The counties add up to the votes and the registered voters that the page gives for the state.",
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (SELECT page.\"Year\" FROM (VALUES (2004, 7410765, 13098329), (2006, 4399116, 13074279), (2008, 8077795, 13575062), (2010, 4979870, 13269233), (2012, 7993851, 13646226), (2014, 4718268, 14025441), (2016, 8969226, 15101087), (2018, 8343443, 15793257)) AS page(\"Year\", votes, voters) LEFT JOIN ${object} n ON n.\"Year\" = page.\"Year\" GROUP BY page.\"Year\", page.votes, page.voters HAVING sum(n.votes) IS DISTINCT FROM page.votes OR sum(n.registered_voters) IS DISTINCT FROM page.voters) AS wrong_rows",
+          "customProperties": [
+            {
+              "vendor": "ddk",
+              "property": "wrongRows",
+              "value": {
+                "from": []
+              }
+            }
+          ]
+        }
+      ],
+      "properties": [
+        {
+          "name": "Year",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/Year.json"
+            }
+          ],
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 1
+        },
+        {
+          "name": "county_fips_2022",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/county_fips_2022.json"
+            }
+          ],
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 2
+        },
+        {
+          "name": "state_fips",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/state_fips.json"
+            }
+          ],
+          "required": true
+        },
+        {
+          "name": "State_Abbr",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/State_Abbr.json"
+            }
+          ],
+          "required": true
+        },
+        {
+          "name": "county_name",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/county_name.json"
+            }
+          ]
+        },
+        {
+          "name": "votes",
+          "logicalType": "integer",
+          "logicalTypeOptions": {
+            "minimum": 1
+          },
+          "physicalType": "Int64",
+          "description": "Votes for all candidates for president, or for governor in years without a vote for president.",
+          "required": true,
+          "transformLogic": "whole(raw.votes)"
+        },
+        {
+          "name": "registered_voters",
+          "logicalType": "integer",
+          "logicalTypeOptions": {
+            "minimum": 1
+          },
+          "physicalType": "Int64",
+          "description": "Everyone registered to vote.",
+          "required": true,
+          "transformLogic": "whole(raw.voters)"
+        }
+      ]
+    }
+  ]
+}

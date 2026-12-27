@@ -8,6 +8,7 @@
   "description": {
     "purpose": "Each column that two or more answer tables have, as rows, so that one rule can compare all of them. answers.py makes it for each build. It is not published."
   },
+  "customProperties": [{"vendor": "ddk", "property": "publish", "value": false}],
   "schema": [
     {
       "id": "values_by_place",

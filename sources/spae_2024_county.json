@@ -7,11 +7,11 @@
   "status": "active",
   "description": {
     "purpose": "How long people waited to vote, and whether they had trouble, for the counties where the survey reached enough people.",
-    "limitations": "The survey asked only 200 people in each state, so most counties have few answers or none, and an average of fewer than 10 answers is left out. A person whose ZIP code lies in several counties counts in each, by the share of the ZIP code's people who live there. Dataverse asks for a name and an email before it gives the file, so it has to be downloaded in a browser. It has a row for each person. Only totals are kept, and its birth year is never read."
+    "limitations": "The survey asked only 200 people in each state, so most counties have few answers or none, and an average of fewer than 10 answers is left out. A person whose ZIP code lies in several counties counts in each, by the share of the ZIP code's people who live there. Dataverse asks for a name and an email before it gives the file, so it has to be downloaded in a browser as dataverse_files.zip (containing lowercase mitu0051_output.tab, SHA-256 34970f415a3e77bc57ed72792921527616b8d863c9451a836ad5d074d0c6f1c1; the uppercase MITU0051_OUTPUT.tab truncates column names). It has a row for each person. Only totals are kept, and its birth year is never read."
   },
   "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://doi.org/10.7910/DVN/GWBAP5"}],
   "servers": [
-    {"server": "answers", "type": "api", "location": "https://dataverse.harvard.edu/api/access/dataset/:persistentId/?persistentId=doi:10.7910/DVN/GWBAP5", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"by_hand": true, "format": "csv", "member": "mitu0051_output.tab", "delimiter": "\t", "quote": false, "not_personal": ["birthyr"], "columns": ["weight_stacked", "inputzip", "q5", "q12", "q16"], "add": {"year": 2024}}}]}
+    {"server": "answers", "type": "api", "location": "https://dataverse.harvard.edu/api/access/dataset/:persistentId/?persistentId=doi:10.7910/DVN/GWBAP5", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"by_hand": true, "sha256": "de0dcca10c841a098a753d4331f5f06f0ef97ac29d0fbea676666feefbe6aec9", "format": "csv", "member": "mitu0051_output.tab", "delimiter": "\t", "quote": false, "not_personal": ["birthyr"], "columns": ["weight_stacked", "inputzip", "q5", "q12", "q16"], "add": {"year": 2024}}}]}
   ],
   "schema": [
     {

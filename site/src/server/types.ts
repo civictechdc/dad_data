@@ -563,8 +563,8 @@ export interface InconsistentNumbers {
 
 /** What a place's page says about the numbers that our tables changed. */
 export interface ChangedNumbers extends InconsistentNumbers {
-  /** The cities and towns behind a county's changed totals. */
-  places: Array<{ name: string; id: string }>;
+  /** The places behind changed totals: a county's cities and towns, and a state's places with the state's own count. */
+  places: Array<{ name: string; path: string }>;
   /** The public tables that list these numbers. */
   tables: ChangeList[];
 }
@@ -583,7 +583,7 @@ export interface UnusualNumbers {
   files: ComparedFile[];
 }
 
-export type ChangeList = 'survey-changed-values' | 'survey-unanswered-numbers';
+export type ChangeList = 'survey-changed-values' | 'survey-unanswered-numbers' | 'survey-inconsistent-numbers';
 
 export interface StateMeasureCompare {
   key: string;
@@ -874,6 +874,7 @@ export interface ExploreRow {
   denominator: number | null;
   registeredVoters: number | null;
   reportingPct: number | null;
+  measureCoverage: number;
   status: PeerStatus;
   statusLabel: string;
   hasErrata: boolean;

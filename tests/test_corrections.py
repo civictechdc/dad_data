@@ -227,3 +227,50 @@ def test_each_column_is_one_of_the_survey_or_names_a_group():
     read_options = contract["servers"][0]["customProperties"][0]["value"]
     patterns = {part for row in read("corrections.csv") for part in row["columns"].split(";")}
     assert patterns <= COLUMN_GROUPS | SMALLER_GROUPS | set(read_options["columns"])
+
+
+def test_survey_answers_have_typed_category_and_doubtful_rows_join():
+    allowed = {
+        "state_file_error",
+        "definition_mismatch",
+        "common_source_error",
+        "doubtful_logged",
+        "upstream_resubmission",
+        "geo_boundary_change",
+        "low_count_noise",
+        "internal_rule_verified",
+    }
+    with (ROOT / "sources" / "survey_answers.csv").open(newline="", encoding="utf-8") as handle:
+        answers = list(csv.DictReader(handle))
+    doubtful = read("doubtful_numbers.csv")
+    dn_office = {
+        (r["Year"], r["State_Abbr"], r["FIPSCode"][:5]) for r in doubtful if r["eavs_row_id"]
+    }
+    dn_state = {(r["Year"], r["State_Abbr"]) for r in doubtful if not r["eavs_row_id"]}
+    for row in answers:
+        assert row["category"] in allowed, row
+        if row["category"] == "doubtful_logged":
+            joined = (row["year"], row["state_abbr"], row["place_id"][:5]) in dn_office or (
+                row["place_id"] == "all" and (row["year"], row["state_abbr"]) in dn_state
+            )
+            assert joined, row
+
+
+def test_state_files_summary_reconciles_pre_marking_denominator():
+    rows = read("state_files.csv")
+    assert len(rows) == 1
+    row = rows[0]
+    for col in (
+        "compared_before",
+        "fit",
+        "reviewed_kept",
+        "newly_marked",
+        "retracted_to_clean",
+        "reattributed_or_set",
+        "marks_taken_back",
+    ):
+        assert col in row, col
+    assert int(row["compared_before"]) == (
+        int(row["fit"]) + int(row["reviewed_kept"]) + int(row["newly_marked"])
+    )
+    assert int(row["marks_taken_back"]) == int(row["retracted_to_clean"])

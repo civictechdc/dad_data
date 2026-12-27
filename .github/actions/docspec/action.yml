@@ -7,7 +7,7 @@ runs:
       uses: actions/cache@v4
       with:
         path: ~/.cargo/bin/docspec
-        key: docspec-da0b6ff-${{ runner.os }}
+        key: docspec-da0b6ffcaa9be1aa9d47c3ee73643461ec5fa613-${{ runner.os }}
     # Our tables are small, so a build that compiles faster is worth more than one that runs faster.
     - if: steps.docspec.outputs.cache-hit != 'true'
       shell: bash
@@ -16,6 +16,6 @@ runs:
         CARGO_PROFILE_RELEASE_OPT_LEVEL: 1
       run: |
         sudo apt-get update -qq && sudo apt-get install -y -qq protobuf-compiler
-        cargo install --locked --git https://github.com/Formspec-Labs/docspec-rs --rev da0b6ff docspec
+        cargo install --locked --git https://github.com/Formspec-Labs/docspec-rs --rev da0b6ffcaa9be1aa9d47c3ee73643461ec5fa613 docspec
     - shell: bash
       run: echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"

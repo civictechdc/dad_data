@@ -1,7 +1,6 @@
 import { Link } from 'react-router-dom';
 import type { ChangedNumbers, ChangeList, ComparedFile, InconsistentNumbers, UnusualNumbers } from '../../server/types';
 import { INCONSISTENT, splitMark, UNUSUAL } from '../../inconsistent';
-import { townPath } from '../../places';
 
 /** Whether the office's page lists this number as unusual. The label is the number's name in that list. */
 export const isUnusual = (data: UnusualNumbers | null, label: string) => Boolean(data?.numbers.some((n) => n.label === label));
@@ -165,10 +164,11 @@ export function InconsistentBox({ data, year }: { data: InconsistentNumbers; yea
 const LIST_LINKS: Record<ChangeList, string> = {
   'survey-changed-values': 'Every number we changed, with the reason',
   'survey-unanswered-numbers': 'Every number we read as no answer, with the reason',
+  'survey-inconsistent-numbers': 'Every inconsistent number, with the reason',
 };
 
 /** The numbers that our tables changed: what the file has, what we use, and why. */
-export function ChangedBox({ data, stateAbbr, year }: { data: ChangedNumbers; stateAbbr: string; year: number }) {
+export function ChangedBox({ data, year }: { data: ChangedNumbers; year: number }) {
   return (
     <details className="mt-5 border border-[var(--line)] p-4 rounded-[6px] text-[15px] text-[var(--ink)]">
       <summary className="cursor-pointer max-w-[80ch]">{data.note}</summary>
@@ -178,9 +178,9 @@ export function ChangedBox({ data, stateAbbr, year }: { data: ChangedNumbers; st
         <p className="m-0 mt-4 max-w-[80ch] text-[var(--ink-soft)]">
           Each place's page has its own numbers and the reason:{' '}
           {data.places.map((p, i) => (
-            <span key={p.id}>
+            <span key={p.path}>
               {i > 0 && ', '}
-              <Link className={LINK} to={`${townPath(stateAbbr, p.id)}?year=${year}`}>
+              <Link className={LINK} to={`${p.path}?year=${year}`}>
                 {p.name}
               </Link>
             </span>
