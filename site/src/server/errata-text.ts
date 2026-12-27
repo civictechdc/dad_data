@@ -187,6 +187,7 @@ const COLUMN_WORDS: Record<string, string> = {
   rej_us: 'military ballots rejected',
   remov_convic: 'voters removed after a conviction',
   remov_death: 'voters removed because they died',
+  remov_incomp: 'voters removed because they were declared incompetent to vote',
   remov_moved: 'voters removed because they moved',
   remov_novote: 'voters removed for not voting',
   remov_oth1: 'voters removed for another reason',

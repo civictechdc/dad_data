@@ -996,7 +996,9 @@ def test_r19_rank1_reciprocal_mail_swap():
     con = state(swap)
     assert ("mail_swap_reciprocal", "mail_count") in found(con, "survey_odd_offices")
     # PK uniqueness: (eavs_row_id, reading, question) has zero duplicates.
-    dups = con.sql("SELECT count(*) - count(DISTINCT (eavs_row_id, reading, question)) FROM survey_odd_offices").fetchall()[0][0]
+    dups = con.sql(
+        "SELECT count(*) - count(DISTINCT (eavs_row_id, reading, question)) FROM survey_odd_offices"
+    ).fetchall()[0][0]
     assert dups == 0
 
     # Non-swapped opposite differences (A: 1000/1500, B: 2000/1500) must NOT fire.
@@ -1006,7 +1008,9 @@ def test_r19_rank1_reciprocal_mail_swap():
       UPDATE survey_numbers SET number = 1500 WHERE place = 10 AND "Year" = 2016 AND question = 'mail_count';
       UPDATE survey_numbers SET number = 2000 WHERE place = 11 AND "Year" = 2016 AND question = 'turnout_mail';
       UPDATE survey_numbers SET number = 1500 WHERE place = 11 AND "Year" = 2016 AND question = 'mail_count'"""
-    assert ("mail_swap_reciprocal", "mail_count") not in found(state(non_swap), "survey_odd_offices")
+    assert ("mail_swap_reciprocal", "mail_count") not in found(
+        state(non_swap), "survey_odd_offices"
+    )
 
     # Zero-coded missing rows (A: 0/500, B: 500/0) must NOT fire.
     zero_swap = """UPDATE survey_numbers SET number = turnout.number FROM filed turnout
@@ -1015,7 +1019,9 @@ def test_r19_rank1_reciprocal_mail_swap():
       UPDATE survey_numbers SET number = 500 WHERE place = 10 AND "Year" = 2016 AND question = 'mail_count';
       UPDATE survey_numbers SET number = 500 WHERE place = 11 AND "Year" = 2016 AND question = 'turnout_mail';
       UPDATE survey_numbers SET number = 0 WHERE place = 11 AND "Year" = 2016 AND question = 'mail_count'"""
-    assert ("mail_swap_reciprocal", "mail_count") not in found(state(zero_swap), "survey_odd_offices")
+    assert ("mail_swap_reciprocal", "mail_count") not in found(
+        state(zero_swap), "survey_odd_offices"
+    )
 
 
 def test_r19_rank2_per_list_zeros_left_out_and_pworker_age():
@@ -1043,15 +1049,14 @@ def test_r19_rank2_per_list_zeros_left_out_and_pworker_age():
     )
     # Verify normalized rule key satisfies survey_answers.json pattern.
     import re
+
     ans_schema = json.loads((HERE / "survey_answers.json").read_text())
     pat = ans_schema["schema"][0]["properties"][0]["logicalTypeOptions"]["pattern"]
     assert re.match(pat, "fits_its_year.zeros_left_out.prov_rej_reason")
     # Isolated 6-county blanking (Rind!) must NOT fire.
     isolated = f"""{setup};
       DELETE FROM survey_numbers WHERE "Year" = 2016 AND place IN (10,11,12,13,14,15) AND question = 'prov_rej_nosign'"""
-    assert ("zeros_left_out", "prov_rej_reason") not in found(
-        state(isolated), "survey_odd_states"
-    )
+    assert ("zeros_left_out", "prov_rej_reason") not in found(state(isolated), "survey_odd_states")
 
     # ID 2010 class: 3 counties repeat 6-bin pworker age brackets from 2014 in 2016.
     pw_setup = """INSERT INTO survey_numbers SELECT place, "Year", age.q, eavs_row_id,
@@ -1188,7 +1193,9 @@ def test_r19_rank3_traded_answers_anchored_spread_and_demographic_tiebreaker():
         state(franklin_anchor), "survey_traded_answers"
     )
     # Fail closed when county_deaths is missing (town-reporting / multi-board counties).
-    no_deaths = franklin_anchor.replace("INSERT INTO county_deaths VALUES ('01031', 2016, 1200);", "SELECT 1;")
+    no_deaths = franklin_anchor.replace(
+        "INSERT INTO county_deaths VALUES ('01031', 2016, 1200);", "SELECT 1;"
+    )
     assert ("2016|AL|00030|OFFICE 30|1", "remov_death") not in found(
         state(no_deaths), "survey_traded_answers"
     )
@@ -1297,7 +1304,8 @@ def test_r19_rank3_survey_traded_rows_namesake_and_staggered_guard():
     # Build 40 offices in 8 years with confnotc_* + confrsn_* (only 4 active columns — below old 5-item threshold!).
     # Separate St. Louis City (29510) and St. Louis County (29189) by 7 rows in both name and code sort so `near_pairs`
     # does NOT claim them, genuinely exercising the `namesake` tier; also include distant non-namesake Greenville/Marion.
-    con.execute("""
+    con.execute(
+        """
         CREATE TABLE offices AS
           SELECT place,
             CASE place WHEN 1 THEN 220000 WHEN 2 THEN 700000 WHEN 12 THEN 300000 WHEN 28 THEN 20000
@@ -1338,9 +1346,15 @@ def test_r19_rank3_survey_traded_rows_namesake_and_staggered_guard():
         CREATE TABLE survey_place_codes AS SELECT DISTINCT eavs_row_id FROM survey_numbers;
         CREATE TABLE survey_corrections (level VARCHAR, survey_row VARCHAR, wrong_columns VARCHAR);
         CREATE TABLE survey_answers (rule VARCHAR, "State_Abbr" VARCHAR, place_id VARCHAR, years VARCHAR);
-        CREATE TABLE survey_usual_numbers AS """ + (HERE / "survey_usual_numbers.sql").read_text())
-    con.execute(f"CREATE TABLE survey_unmarked_numbers AS {(HERE / 'survey_unmarked_numbers.sql').read_text()}")
-    con.execute(f"CREATE TABLE survey_traded_rows AS {(HERE / 'survey_traded_rows.sql').read_text()}")
+        CREATE TABLE survey_usual_numbers AS """
+        + (HERE / "survey_usual_numbers.sql").read_text()
+    )
+    con.execute(
+        f"CREATE TABLE survey_unmarked_numbers AS {(HERE / 'survey_unmarked_numbers.sql').read_text()}"
+    )
+    con.execute(
+        f"CREATE TABLE survey_traded_rows AS {(HERE / 'survey_traded_rows.sql').read_text()}"
+    )
     rows = wrong_rows(con, "survey_traded_rows")
     pairs = {(tuple(sorted([r[0].split("|")[3], r[1].split("|")[3]])), r[2], r[6]) for r in rows}
     assert (("ST. LOUIS CITY", "ST. LOUIS COUNTY"), "notices", "namesake") in pairs
@@ -1351,9 +1365,15 @@ def test_r19_rank3_survey_traded_rows_namesake_and_staggered_guard():
     con.execute("""
         UPDATE survey_numbers SET number = CASE WHEN "Year" = 2018 THEN 0 ELSE round(number * 6) END
         WHERE "Year" IN (2018, 2020) AND question = 'confnotc_tot' AND place IN (15,16,17,18,19,20)""")
-    con.execute(f"CREATE OR REPLACE TABLE survey_usual_numbers AS {(HERE / 'survey_usual_numbers.sql').read_text()}")
-    con.execute(f"CREATE OR REPLACE TABLE survey_unmarked_numbers AS {(HERE / 'survey_unmarked_numbers.sql').read_text()}")
-    con.execute(f"CREATE OR REPLACE TABLE survey_traded_rows AS {(HERE / 'survey_traded_rows.sql').read_text()}")
+    con.execute(
+        f"CREATE OR REPLACE TABLE survey_usual_numbers AS {(HERE / 'survey_usual_numbers.sql').read_text()}"
+    )
+    con.execute(
+        f"CREATE OR REPLACE TABLE survey_unmarked_numbers AS {(HERE / 'survey_unmarked_numbers.sql').read_text()}"
+    )
+    con.execute(
+        f"CREATE OR REPLACE TABLE survey_traded_rows AS {(HERE / 'survey_traded_rows.sql').read_text()}"
+    )
     staggered = wrong_rows(con, "survey_traded_rows")
     assert all(r[6] != "namesake" for r in staggered)
 
@@ -1362,7 +1382,8 @@ def test_r19_rank3_survey_traded_rows_outlier_volume_floor():
     # 2024 TX Deaf Smith vs Scurry class: small-count prov_* (<= 26) with >= 4x log swing must NOT fire outlier tier.
     con = duckdb.connect()
     con.execute("CREATE MACRO regexp_like(text, pattern) AS regexp_matches(text, pattern)")
-    con.execute("""
+    con.execute(
+        """
         CREATE TABLE offices AS
           SELECT place, lpad(CAST(place * 3 + 1 AS VARCHAR), 5, '0') AS by_code,
             CASE place WHEN 1 THEN 'DEAF SMITH COUNTY' WHEN 30 THEN 'SCURRY COUNTY'
@@ -1384,7 +1405,13 @@ def test_r19_rank3_survey_traded_rows_outlier_volume_floor():
         CREATE TABLE survey_place_codes AS SELECT DISTINCT eavs_row_id FROM survey_numbers;
         CREATE TABLE survey_corrections (level VARCHAR, survey_row VARCHAR, wrong_columns VARCHAR);
         CREATE TABLE survey_answers (rule VARCHAR, "State_Abbr" VARCHAR, place_id VARCHAR, years VARCHAR);
-        CREATE TABLE survey_usual_numbers AS """ + (HERE / "survey_usual_numbers.sql").read_text())
-    con.execute(f"CREATE TABLE survey_unmarked_numbers AS {(HERE / 'survey_unmarked_numbers.sql').read_text()}")
-    con.execute(f"CREATE TABLE survey_traded_rows AS {(HERE / 'survey_traded_rows.sql').read_text()}")
+        CREATE TABLE survey_usual_numbers AS """
+        + (HERE / "survey_usual_numbers.sql").read_text()
+    )
+    con.execute(
+        f"CREATE TABLE survey_unmarked_numbers AS {(HERE / 'survey_unmarked_numbers.sql').read_text()}"
+    )
+    con.execute(
+        f"CREATE TABLE survey_traded_rows AS {(HERE / 'survey_traded_rows.sql').read_text()}"
+    )
     assert wrong_rows(con, "survey_traded_rows") == []
