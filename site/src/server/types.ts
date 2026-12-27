@@ -81,6 +81,9 @@ export interface TimeSeriesPoint {
   peerP75: number | null;
   numerator?: number | null;
   denominator?: number | null;
+  /** Share of the place's voters covered when some offices are missing (< 95%). */
+  partialCoverage?: number | null;
+  coverageNote?: string | null;
 }
 
 export interface FindingCardSummary {
@@ -189,6 +192,8 @@ export interface StateReportingBar {
   reportedPct: number;
   notAvailablePct: number;
   blankPct: number;
+  /** Share of asked cells marked “does not apply” (-88), excluded from the score denominator. */
+  notApplicablePct?: number;
   tier: string;
   jurisdictions: number;
 }
@@ -579,6 +584,11 @@ export interface StateMeasureCompare {
   denominator: number | null;
   wilsonCI: WilsonCI | null;
   zScore: number | null;
+  /** Share of the place's voters covered when some offices are missing (< 95%). */
+  partialCoverage?: number | null;
+  coverageNote?: string | null;
+  /** Distinguishes minor intra-county skips from material missing municipalities. */
+  countyRollupCompletenessTier?: string | null;
 }
 
 export interface CountyGridTile {
@@ -591,6 +601,9 @@ export interface CountyGridTile {
   registeredVoters: number | null;
   reportingPct: number | null;
   hasErrata: boolean;
+  /** Share of the county's voters covered when some local offices are missing (< 95%). */
+  partialCoverage?: number | null;
+  coverageNote?: string | null;
 }
 
 export interface VcuJurisdictionRow {
@@ -843,6 +856,10 @@ export interface ExploreRow {
   status: PeerStatus;
   statusLabel: string;
   hasErrata: boolean;
+  /** Share of the place's voters covered when some offices are missing (< 95%). */
+  partialCoverage?: number | null;
+  coverageNote?: string | null;
+  countyRollupCompletenessTier?: string | null;
   isStatisticalCountyRollup?: boolean;
   isMultiCountyVcu?: boolean;
   vcuAdminGrain?: string | null;
@@ -888,6 +905,7 @@ export interface ExploreResponse {
     y: number;
     status: PeerStatus;
     size: number;
+    partialCoverage?: number | null;
   }>;
   stateMap: StateTileDatum[];
 }

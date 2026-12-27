@@ -50,6 +50,8 @@ import {
   yearSpan,
 } from './narrative.js';
 import { erratumAppliesTo } from './held-back.js';
+import { partialNote } from './missing.js';
+import { MIN_FULL_COVERAGE } from './offices.js';
 import { QUESTION_BY_SLUG } from './questions.js';
 import { questionPath, TOPIC_BY_SLUG, topicOfQuestion, type TopicMeta } from './topics.js';
 import type {
@@ -742,6 +744,8 @@ function buildPlaceFindings(store: CoreStore, rule: PlaceRule): FindingDetail[] 
           .filter((o) => o.fips !== c.fips && peerGroupOf(o)?.bucketKey === bucketKey)
           .map((o) => valueOf(o, rule.measure)),
       );
+      const isPartial =
+        ownMetric !== null && ownMetric.value !== null && ownMetric.coverage < MIN_FULL_COVERAGE;
       return {
         year: yr,
         value: ownMetric?.value ?? null,
@@ -750,6 +754,8 @@ function buildPlaceFindings(store: CoreStore, rule: PlaceRule): FindingDetail[] 
         peerP75: q?.p75 ?? null,
         numerator: ownMetric?.numerator ?? null,
         denominator: ownMetric?.denominator ?? null,
+        partialCoverage: isPartial ? ownMetric!.coverage : null,
+        coverageNote: own && ownMetric ? partialNote(ownMetric, own.countyName) : null,
       };
     });
     const sentence = rule.sentence(p);
@@ -1453,8 +1459,8 @@ function buildMissingFinding(store: CoreStore): FindingDetail | null {
       {
         id: 'blank-not-zero',
         source: 'How we handle blanks',
-        plainSummary: 'We never count a blank as zero. A missing answer lowers the reporting score and is left out of every rate.',
-        technicalDetail: 'EAVS codes -99 (not available) and -88 (does not apply) are kept apart from zeros.',
+        plainSummary: 'We never count a blank as zero. “Not available” and blank answers lower the reporting score; questions that do not apply are left out of both the score and every rate.',
+        technicalDetail: 'EAVS codes -99 (not available), -88 (does not apply), and genuine 0 are kept strictly apart. Only -99 and blank/anomaly cells lower the reporting score; -88 is excluded from applicable_cells.',
       },
     ],
     unknowns: [

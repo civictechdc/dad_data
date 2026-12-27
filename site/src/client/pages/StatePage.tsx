@@ -298,6 +298,14 @@ export function StatePage() {
                   </div>
                   <div className="font-mono-data text-[13px] font-semibold mt-2 text-[var(--ink-soft)]">
                     {c.formattedValue}
+                    {c.partialCoverage !== null && c.partialCoverage !== undefined && (
+                      <span
+                        title={c.coverageNote ?? undefined}
+                        className="block text-[12px] font-normal text-[var(--orange-deep)]"
+                      >
+                        ~{Math.round(c.partialCoverage * 100)}% of voters
+                      </span>
+                    )}
                   </div>
                 </Link>
               );
@@ -325,6 +333,11 @@ export function StatePage() {
                     <StatusChip status={c.status} label={c.statusLabel} />
                     <span className="font-mono-data text-[15px] font-semibold min-w-[80px] text-right">
                       {c.formattedValue}
+                      {c.partialCoverage !== null && c.partialCoverage !== undefined && (
+                        <span className="block text-[12px] font-normal text-[var(--orange-deep)]">
+                          ~{Math.round(c.partialCoverage * 100)}% covered
+                        </span>
+                      )}
                     </span>
                   </li>
                 ))}
