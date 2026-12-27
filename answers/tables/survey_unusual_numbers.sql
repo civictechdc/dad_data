@@ -30,18 +30,25 @@ WITH died AS (
   JOIN died ON died.county_fips = counties.county_fips AND died."Year" = j."Year"
   WHERE (j.remov_death > 2 * died.people + 20 OR (counties.is_only_office AND died.people >= 100 AND 10 * j.remov_death < died.people)) AND coalesce(j.remov_tot, j.remov_death) >= j.remov_death
 ), mail AS (
-  SELECT j.eavs_row_id, j."Year", j."State_Abbr", j.canonical_geo_id AS place_id, t."Jurisdiction_Name" AS place_name, s.state_admin_mail_source AS source,
-         -- The office's voters by mail and in person make up all its ballots, and the state has another number of mail ballots. Then the state's file is off.
+  SELECT j.eavs_row_id, j."Year", j."State_Abbr", j.canonical_geo_id AS place_id, j.place_name, s.state_admin_mail_source AS source,
+         -- The office's voters by mail and in person make up nearly all its ballots, and the state's number of mail ballots
+         -- is much further from that. Then the state's file is off.
          coalesce(abs(j.mail_count - s.state_admin_mail_accepted) > 0.1 * s.state_admin_mail_accepted
            AND abs(coalesce(j.turnout_mail, 0) + coalesce(j.turnout_allmail, 0) - j.mail_count) <= 0.1 * j.mail_count
-           AND abs(j.turnout_tot - coalesce(j.turnout_ed, 0) - coalesce(j.turnout_ev, 0) - coalesce(j.turnout_mail, 0) - coalesce(j.turnout_allmail, 0)) <= 0.03 * j.turnout_tot, false) AS state_is_off,
+           AND 10 * abs(j.not_in_person - j.mail_count) <= j.turnout_tot
+           AND 3 * abs(j.not_in_person - j.mail_count) < abs(j.not_in_person - s.state_admin_mail_accepted), false) AS state_is_off,
          unnest(make_array(
            named_struct('question', 'mail_trans_tot', 'words', 'sent', 'number', j.mail_trans_tot, 'official', s.state_admin_mail_sent),
            named_struct('question', 'mail_ret', 'words', 'that came back', 'number', j.mail_ret, 'official', s.state_admin_mail_returned),
            named_struct('question', 'mail_count', 'words', 'counted', 'number', j.mail_count, 'official', s.state_admin_mail_accepted),
            named_struct('question', 'mail_rej_tot', 'words', 'rejected', 'number', j.mail_rej_tot, 'official', s.state_admin_mail_rejected))) AS ballots
-  FROM jurisdictions j
-  JOIN timeseries t ON t.eavs_row_id = j.eavs_row_id
+  FROM (
+    SELECT j.*, t."Jurisdiction_Name" AS place_name,
+           j.turnout_tot - coalesce(j.turnout_ed, 0) - coalesce(j.turnout_ev, 0) - coalesce(d.turnout_prov, 0) - coalesce(d.turnout_uocava, 0) AS not_in_person
+    FROM jurisdictions j
+    JOIN timeseries t ON t.eavs_row_id = j.eavs_row_id
+    JOIN timeseries_details d ON d.eavs_row_id = j.eavs_row_id
+  ) j
   JOIN counties ON counties.eavs_row_id = j.eavs_row_id AND counties.is_only_office
   JOIN state_mail_ballots s ON s."Year" = j."Year" AND s.county_fips_2022 = counties.county_fips_2022
 ), state_counts AS (
@@ -156,6 +163,8 @@ WITH died AS (
   SELECT *, 'far_from_deaths' AS reason FROM deaths
   UNION ALL
   SELECT *, 'far_from_state_count' FROM state_counts
+  UNION ALL
+  SELECT *, 'active_voters_near_ballots' FROM few_active_voters
 ), by_rule AS (
   SELECT coalesce(d.eavs_row_id, f.eavs_row_id) AS eavs_row_id, coalesce(d.question, f.question) AS question, coalesce(d."Year", f."Year") AS "Year",
          coalesce(d."State_Abbr", f."State_Abbr") AS "State_Abbr", coalesce(d.place_id, f.place_id) AS place_id, coalesce(d.place_name, f.place_name) AS place_name,

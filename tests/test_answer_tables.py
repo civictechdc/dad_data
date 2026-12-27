@@ -546,6 +546,7 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
         if name
         not in (
             "regist_tot",
+            "regist_actv",
             "turnout_tot",
             "turnout_ed",
             "turnout_mail",
@@ -588,6 +589,7 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
     # Half of the offices gave no changed forms in 2014, and none gave duplicate ones in 2010 and 2016.
     # In 2020 all gave 0 forms from the motor vehicle office, but as many automatic ones, and 0 forms in person.
     # In 2014 all gave 0 notices, which our tables read as no answer.
+    # Half of the active voters vote. Office 12 gave its ballots as active voters in 2008. In 2018 every office did, as if voters could register at the polls.
     con.execute(f"""
         CREATE TABLE timeseries AS
         SELECT o || '-' || y AS eavs_row_id, y AS "Year", 'AL' AS "State_Abbr",
@@ -601,7 +603,8 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
           CASE WHEN (o, y) IN ((8, 2018), (9, 2018)) THEN 4
                WHEN (o, y) <> (7, 2020) THEN 600 + o END AS mail_ret,
           CASE (o, y) WHEN (8, 2018) THEN 300 WHEN (9, 2020) THEN 9 WHEN (3, 2014) THEN 503 END AS mail_count,
-          1000000 AS regist_tot, CASE WHEN (o, y) = (3, 2014) THEN 500 END AS turnout_ed,
+          1000000 AS regist_tot,
+          CASE WHEN (o, y) IN ((1, 2012), (2, 2014)) OR y = 2016 THEN NULL WHEN (o, y) = (12, 2008) OR y = 2018 THEN 1000 + o ELSE 2 * (1000 + o) END::DOUBLE AS regist_actv, CASE WHEN (o, y) = (3, 2014) THEN 500 END AS turnout_ed,
           CASE WHEN o = 10 AND y = 2020 THEN 0 WHEN y = 2012 THEN 6 * (200 + o) ELSE 200 + o END AS pollplace_ed_tot,
           CASE (o, y) WHEN (4, 2010) THEN 4 WHEN (5, 2018) THEN 400 ELSE 40 END AS precinct_tot,
           CASE WHEN o <= 5 THEN CASE WHEN y = 2012 THEN 1200 ELSE 200 END END AS prov_tot,
@@ -636,12 +639,19 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
           (NULL, '2010', 'AL', 'mail_ret', '7000', 'A total.'),
           (NULL, '2012', 'AL', 'mail_ret', '7000', 'A marked total.')
         ) AS list(eavs_row_id, "Year", "State_Abbr", question, number, unusual)""")
+    # A question that only the details hold is in no other table.
+    for column in set(answers.SOURCES["timeseries_details"]["columns"]) - {
+        *answers.SOURCES["timeseries"]["columns"]
+    }:
+        con.execute(f"ALTER TABLE timeseries DROP COLUMN {column}")
+        con.execute(f"ALTER TABLE jurisdictions DROP COLUMN {column}")
     for table in (
         "usable_numbers",
         "lone_zeros",
         "rare_zeros",
         "far_numbers",
         "odd_numbers",
+        "few_active_voters",
         "unusual_states",
     ):
         con.execute(f"CREATE TABLE {table} AS {duck_sql(table)}")
@@ -686,6 +696,17 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
         ),
         ("office|11-2010|mail_ret", 611, None, None, "checked_one_by_one", "Read too."),
         lone_zero("11-2020", 2016, 2018, 2020),
+        (
+            "office|12-2008|regist_actv",
+            1012,
+            None,
+            None,
+            "active_voters_near_ballots",
+            (
+                "The office gave the same number, 1,012, for active voters and for ballots cast. "
+                "In its 2 other elections for president it was 50."
+            ),
+        ),
         lone_zero("12-2010", 2008, 2012, 2010),
         lone_zero("12-2014", 2012, 2016, 2014),
         (

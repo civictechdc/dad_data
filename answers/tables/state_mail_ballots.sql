@@ -53,6 +53,8 @@ WITH north_carolina AS (
   FROM maine_ballots_by_county WHERE county_fips_2022 IS NOT NULL
   UNION ALL SELECT 'wa_sos', 'wa_sos_all_mail_reconciliation', "Year", county_fips_2022, election, NULL, returned, accepted, rejected, NULL
   FROM wa_mail
+  -- These counties still had polling places, and the state's file adds their ballots to those by mail.
+  WHERE NOT ("Year" = 2008 AND county_fips_2022 IN ('53033', '53053') OR "Year" = 2010 AND county_fips_2022 = '53053')
   -- New Jersey says how many votes came by mail, not how many ballots it sent or rejected.
   UNION ALL SELECT 'nj_vote_by_mail', 'vbm_historical_chart', "Year", county_fips_2022, election, NULL, NULL, accepted, NULL, NULL
   FROM nj_mail WHERE accepted IS NOT NULL
