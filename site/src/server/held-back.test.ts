@@ -10,7 +10,7 @@ import { filesNamed } from './compared.js';
 import { evidenceFor, evidenceInBrief } from './erratum-parts.js';
 import { COUNT_WORDS, HELD_BACK, heldBackForCounty, unexplainedInState } from './held-back.js';
 import { kindOf, type Missing } from './offices.js';
-import { loadErrata } from './sources.js';
+import { loadErrata, loadOptionalParquetTable } from './sources.js';
 
 test('Every group of held-back numbers has a line in the known-error list, and points at real places', async () => {
   const errata = new Map(loadErrata().map((e) => [e.erratum_id, e]));
@@ -236,6 +236,9 @@ test('A missing number of voters per poll worker says why', async () => {
 
 test('A county or town without voters per poll worker gets a reason that fits what it filed', async () => {
   const store = await getCoreStore();
+  // The released tables can still leave out a number that has lost its mark since. The next release brings it back.
+  const released = await loadOptionalParquetTable('survey-inconsistent-numbers', ['eavs_row_id', 'question'], { questions: ['turnout_tot', 'turnout_ed', 'turnout_ev', 'pworker_tot'] });
+  const stillLeftOut = new Set(released.map((r) => String(r.eavs_row_id).replace(/\|\d+$/, '')));
   const seen: Partial<Record<Missing, number>> = {};
   for (const c of store.countyYearMap.values()) {
     const { missing } = getMetricFromCounty(c, 'voters_per_pollworker');
@@ -244,7 +247,7 @@ test('A county or town without voters per poll worker gets a reason that fits wh
     const offices = (store.officesByStateYear.get(`${c.year}:${c.stateAbbr}`) ?? []).filter((o) => o.countyFips === c.fips);
     const where = `${c.year} ${c.fips}`;
     if (missing === 'not_reported') assert.ok(!offices.some((o) => o.pollWorkers), `${where} did file poll workers`);
-    if (missing === 'incomplete') assert.ok(offices.some((o) => o.electionDay == null || o.earlyVoting == null || !o.pollWorkers), `${where} left nothing out`);
+    if (missing === 'incomplete') assert.ok(offices.some((o) => o.electionDay == null || o.earlyVoting == null || !o.pollWorkers || stillLeftOut.has(o.surveyRow)), `${where} left nothing out`);
   }
   for (const [town, office] of store.officeOfTown) {
     if (getMetricFromVcu(town, 'voters_per_pollworker').missing === 'not_reported') assert.ok(!office.pollWorkers, `${town.year} ${town.canonicalGeoId} did file poll workers`);
