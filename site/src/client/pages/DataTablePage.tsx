@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api } from '../api';
 import type { TableDetailResponse } from '../../server/types';
+import { formatFileSize } from '../components/DataPanels';
 import { ErrorState, LoadingState } from '../components/UiPrimitives';
 import { SortableTable } from '../components/SortableTable';
 import { cellText, readRows, toCsv, type Row } from '../parquet';
@@ -15,10 +16,6 @@ const FIRST_SOURCES = 5;
 const SMALL_FILE = 2_000_000;
 /** The most that a browser turns into a CSV file without trouble, and that Excel opens. */
 const CSV_LIMIT = { sizeBytes: 10_000_000, rows: 1_000_000 };
-
-function fileSize(bytes: number): string {
-  return bytes >= 1_000_000 ? `${(bytes / 1_000_000).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1000))} KB`;
-}
 
 /** A note for analysts, with column names and codes set apart from the words. */
 function TechnicalNote({ text }: { text: string }) {
@@ -365,6 +362,16 @@ export function DataTablePage({
             Files are in Parquet format, which R, Python, DuckDB and many data tools can open. Excel can't
             open it without an add-on.
           </p>
+          <div className="flex flex-wrap gap-3 mb-4">
+            <a
+              href={data.ddkViewerUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="dd-btn dd-btn-secondary"
+            >
+              Open in DDK data viewer ↗
+            </a>
+          </div>
           {csvFile && <CsvButton data={data} file={csvFile} />}
           <ul className="list-none m-0 p-0 space-y-2">
             {files.map((f) => (
@@ -372,7 +379,7 @@ export function DataTablePage({
                 <a href={f.url} download className="dd-btn dd-btn-secondary max-w-full">
                   <span className="break-all text-left">Download {f.name}</span>
                 </a>
-                <span className="font-mono-data text-[13px] text-[var(--ink-muted)]">{fileSize(f.sizeBytes)}</span>
+                <span className="font-mono-data text-[13px] text-[var(--ink-muted)]">{formatFileSize(f.sizeBytes)}</span>
               </li>
             ))}
           </ul>

@@ -304,12 +304,31 @@ export interface TableSummary {
   columnCount: number;
   /** Who released the original data. */
   publishers: string[];
+  rowMeaning: string;
+  geography: string;
+  years: string;
+  origin: string;
+  warnings: string[];
+  fileCount: number;
+  /** Direct Parquet download URL for single-file tables; null when split across multiple files. */
+  parquetUrl: string | null;
+  /** Live DDK web-viewer URL for this table. */
+  ddkViewerUrl: string;
+}
+
+export interface DataLibraryTheme {
+  slug: string;
+  name: string;
+  description: string;
+  count: number;
+  aliases: string[];
 }
 
 export interface DataLibraryResponse {
   releaseId: string;
   layers: Array<{ layer: string; name: string; plain: string; count: number; examples: string[] }>;
   topics: Array<{ slug: string; name: string; count: number }>;
+  themes: DataLibraryTheme[];
   tables: TableSummary[];
 }
 
@@ -337,6 +356,7 @@ export interface TopicDetailResponse extends QuestionDetailResponse {
   panels: DataPanel[];
   narrower: QuestionOverview[];
   tables: TableSummary[];
+  companionTables: TableSummary[];
   reportingBars: StateReportingBar[];
   showElectionResults: boolean;
   /** Looked into, but half or more of the checks disagree. Linked, never counted as findings. */
@@ -763,6 +783,7 @@ export interface StateDetailResponse {
   }>;
   /** Court cases on record. The change list has only the newest. */
   courtCaseTotal: number;
+  companionTables: TableSummary[];
   errata: Array<{
     year: string;
     item: string;
@@ -846,6 +867,7 @@ export interface CountyDetailResponse {
   }>;
   /** Court cases on record. The change list has only the newest. */
   courtCaseTotal: number;
+  companionTables: TableSummary[];
   errata: Array<{
     year: string;
     item: string;

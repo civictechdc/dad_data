@@ -293,6 +293,9 @@ test('DataTablePage renders BigInt cells cleanly and numeric sort preserves nega
     ],
     hasLicenseColumn: false,
     files: [{ name: 'sample.parquet', url: 'https://example.invalid/sample.parquet', rows: 6, sizeBytes: 1000 }],
+    fileCount: 1,
+    parquetUrl: 'https://example.invalid/sample.parquet',
+    ddkViewerUrl: 'https://ddk.spicygov.ai/dataset?catalog=eavs-clc&dataset=sample-int64',
   };
   const rawBigInts = [-99n, -88n, -1n, 0n, 2n, 10n];
   const initialRows = rawBigInts.map((delta, i) => ({ label: `R${i}`, delta }));

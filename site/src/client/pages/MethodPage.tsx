@@ -419,9 +419,21 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
             From {data.datasetCount} public tables. The data library lists every one, says what it holds and
             what to watch for, and lets you download it.
           </p>
-          <Link to="/data" className="dd-btn dd-btn-secondary">
-            Open the data library
-          </Link>
+          <div className="flex flex-wrap gap-3">
+            <Link to="/data" className="dd-btn dd-btn-secondary">
+              Open the data library
+            </Link>
+            {listed.has('transparency-scorecard-state') && (
+              <Link to="/data/transparency-scorecard-state" className="dd-btn dd-btn-secondary">
+                State reporting scorecard ({n(listed.get('transparency-scorecard-state')!)})
+              </Link>
+            )}
+            {listed.has('transparency-scorecard-jurisdiction') && (
+              <Link to="/data/transparency-scorecard-jurisdiction" className="dd-btn dd-btn-secondary">
+                Local office scorecard ({n(listed.get('transparency-scorecard-jurisdiction')!)})
+              </Link>
+            )}
+          </div>
           <p className="font-mono-data text-[12px] text-[var(--ink-muted)] mt-4 mb-0 break-all">
             Release {data.activeReleaseId}
           </p>

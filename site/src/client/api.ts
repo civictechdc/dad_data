@@ -15,6 +15,7 @@ import type {
   StateDetailResponse,
   StateTileDatum,
   TableDetailResponse,
+  TableSummary,
   TopicDetailResponse,
   ZipAreaResponse,
   ZipPlace,
@@ -95,6 +96,7 @@ export interface WaitTimesPayload {
       source: string;
     }>;
   };
+  companionTables: TableSummary[];
 }
 
 export interface MethodPayload {

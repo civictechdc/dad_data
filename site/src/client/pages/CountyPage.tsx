@@ -11,6 +11,7 @@ import {
   ShowNumbersToggle,
   UnknownsBox,
 } from '../components/UiPrimitives';
+import { CompanionDatasets } from '../components/DataPanels';
 import { ChangesCard, KnownErrors, MeasureList, RulesCard, VoterLinks } from '../components/PlaceSections';
 import { ZipDetails, ZipNote } from '../components/ZipDetails';
 import { SortableTable } from '../components/SortableTable';
@@ -424,6 +425,13 @@ export function CountyPage() {
         </div>
 
         <KnownErrors place={data.countyName} errata={data.errata} />
+
+        <CompanionDatasets
+          id="county-companion-tables"
+          tables={data.companionTables}
+          heading="More tables covering this county"
+          intro="Mail exposure, equipment checks, reporting scores, budgets and wait-time records. Check each table's coverage notes before comparing."
+        />
 
         <section aria-labelledby="county-next-heading" className="border-t border-[var(--line)] pt-8">
           <h2 id="county-next-heading" className="font-serif text-[24px] font-semibold m-0 mb-4">Where next?</h2>

@@ -4,6 +4,14 @@
 export const CATALOG_LAYERS = ['source', 'linked', 'answers'] as const;
 export type CatalogLayer = (typeof CATALOG_LAYERS)[number] | 'unlabeled';
 
+export const DDK_VIEWER_ORIGIN = 'https://ddk.spicygov.ai';
+export const DDK_CATALOG_ID = 'eavs-clc';
+
+/** Direct web-viewer link for a published table in the DDK catalog. */
+export function ddkDatasetUrl(alias: string): string {
+  return `${DDK_VIEWER_ORIGIN}/dataset?catalog=${encodeURIComponent(DDK_CATALOG_ID)}&dataset=${encodeURIComponent(alias)}`;
+}
+
 /** Reads the catalog's own `layer`, or the `layer:...` tag that older releases have. Never guesses from the table's name. */
 export function datasetLayer(dataset: { layer?: unknown; tags?: unknown } | undefined): CatalogLayer {
   const tags = Array.isArray(dataset?.tags) ? dataset.tags.map(String) : [];

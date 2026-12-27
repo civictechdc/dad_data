@@ -1,0 +1,359 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { ddkDatasetUrl, type CatalogDatasetMeta, type DdkCatalogState } from './catalog.js';
+import { buildDataLibrary, buildTableDetail, companionTablesFor } from './data-library.js';
+import {
+  buildCoreStoreFromTables,
+  getCountyDetail,
+  getStateDetail,
+  getWaitTimesPayload,
+  withCoreStoreForTest,
+} from './data-service.js';
+import { buildTopicDetail } from './topic-pages.js';
+import {
+  companionAliasesForCounty,
+  companionAliasesForState,
+  DATA_LIBRARY_THEMES,
+  TOPIC_COMPANION_TABLES,
+  WAIT_TIME_COMPANION_TABLES,
+} from './topics.js';
+import { CompanionDatasets, formatFileSize } from '../client/components/DataPanels.js';
+import { DataLibraryPage } from '../client/pages/DataLibraryPage.js';
+import { DataTablePage } from '../client/pages/DataTablePage.js';
+import { MethodPage } from '../client/pages/MethodPage.js';
+import type { MethodPayload } from '../client/api.js';
+
+function renderAt(element: React.ReactElement, initialEntry = '/', path = '*') {
+  return renderToStaticMarkup(
+    <MemoryRouter initialEntries={[initialEntry]}>
+      <Routes>
+        <Route path={path} element={element} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
+function makeDataset(overrides: Partial<CatalogDatasetMeta> & Pick<CatalogDatasetMeta, 'alias' | 'name' | 'layer' | 'subjects'>): CatalogDatasetMeta {
+  const url = `https://dad.spicygov.ai/data/objects/test/${overrides.alias}.parquet`;
+  return {
+    description: `Plain description for ${overrides.alias}.`,
+    rows: 100,
+    sizeBytes: 50_000,
+    columns: ['State_Abbr', 'Year'],
+    columnDetails: [
+      { name: 'State_Abbr', type: 'Utf8', description: 'Two-letter state code.' },
+      { name: 'Year', type: 'Int64', description: 'Election year.' },
+    ],
+    rowMeaning: 'One state in one year.',
+    warnings: [`Watch out for partial reporting in ${overrides.alias}.`],
+    technicalNotes: 'Technical note.',
+    publishers: [{ name: 'Official Publisher' }],
+    madeFrom: [],
+    geography: '50 U.S. states and District of Columbia',
+    years: '2020 to 2024',
+    citation: 'Test citation.',
+    origin: 'publisher',
+    files: [{ name: `${overrides.alias}.parquet`, url, rows: overrides.rows ?? 100, sizeBytes: overrides.sizeBytes ?? 50_000 }],
+    url,
+    ...overrides,
+  };
+}
+
+function makeCatalog(datasets: CatalogDatasetMeta[]): DdkCatalogState {
+  return {
+    fetchedAt: Date.now(),
+    catalogVersion: 'abc123def456',
+    activeReleaseId: 'abc123def4567890',
+    releaseManifestUrl: 'https://dad.spicygov.ai/release.manifest.json',
+    datasets,
+    tableMap: new Map(
+      datasets.map((d) => [d.alias, { url: d.url ?? '', rows: d.rows, sizeBytes: d.sizeBytes, sha256: null, memberCount: d.files.length }]),
+    ),
+  };
+}
+
+const HIGHLIGHTED_DATASETS = [
+  'courtlistener-purcell-citations',
+  'eric-exit-multistate-panel-2009-2026',
+  'usps-rto-county-exposure-2026',
+  'usps-spm-county-rollup',
+  'verified-voting-dre-audit-2024-jurisdiction',
+  'verified-voting-dre-audit-2024-state',
+  'county-election-budgets-harmonized',
+  'irs-990-funder-filings-summary',
+  'chen-2016-county-wait-times',
+  'polling-wait-times-mrp-county',
+  'law-in-force-elections',
+  'covi-raw-statutory-1996-2024',
+  'transparency-scorecard-state',
+  'transparency-scorecard-jurisdiction',
+] as const;
+
+test('ddkDatasetUrl builds live viewer URLs and encodes dataset aliases', () => {
+  assert.equal(
+    ddkDatasetUrl('courtlistener-purcell-citations'),
+    'https://ddk.spicygov.ai/dataset?catalog=eavs-clc&dataset=courtlistener-purcell-citations',
+  );
+  assert.equal(
+    ddkDatasetUrl('weird alias/1'),
+    'https://ddk.spicygov.ai/dataset?catalog=eavs-clc&dataset=weird%20alias%2F1',
+  );
+  assert.equal(formatFileSize(0), '—');
+  assert.equal(formatFileSize(400), '1 KB');
+  assert.equal(formatFileSize(2_500_000), '2.5 MB');
+});
+
+test('All 14 highlighted datasets belong to curated themes and buildDataLibrary populates real metadata without orphans', () => {
+  const themedAliases = new Set(DATA_LIBRARY_THEMES.flatMap((t) => t.aliases));
+  for (const alias of HIGHLIGHTED_DATASETS) {
+    assert.ok(themedAliases.has(alias), `highlighted dataset ${alias} missing from DATA_LIBRARY_THEMES`);
+  }
+
+  const catalog = makeCatalog([
+    makeDataset({
+      alias: 'courtlistener-purcell-citations',
+      name: 'Court opinions citing major voting rights cases',
+      layer: 'source',
+      subjects: ['election-laws-litigation'],
+      rows: 13544,
+      sizeBytes: 3_400_000,
+    }),
+    makeDataset({
+      alias: 'eric-exit-multistate-panel-2009-2026',
+      name: 'Voter roll changes after leaving ERIC',
+      layer: 'source',
+      subjects: ['voter-rolls-eric'],
+      rows: 11310,
+      geography: '4 states (CO, FL, MD, VA)',
+      years: '2017 to 2026',
+    }),
+    makeDataset({
+      alias: 'mail-lifecycle-birdie-disparities-k11',
+      name: 'Mail ballots rejected, late or fixed, by race',
+      layer: 'linked',
+      subjects: ['mail-voting-usps'],
+      rows: 5079,
+      warnings: [
+        'Only North Carolina, Florida and South Carolina are covered.',
+        'No modeled race estimates (such as BISG or BIRDiE) are included; every group uses self-reported race from state voter files.',
+      ],
+    }),
+    makeDataset({
+      alias: 'polling-wait-times-mrp-county',
+      name: 'Direct 2024 SPAE polling wait times by county',
+      layer: 'linked',
+      subjects: ['polling-access-waits'],
+      rows: 3144,
+      origin: 'model',
+      warnings: [],
+    }),
+    makeDataset({
+      alias: 'precinct-crosswalk-2024',
+      name: 'Voting precincts in the 2024 election',
+      layer: 'linked',
+      subjects: ['precincts-redistricting'],
+      rows: 199705,
+      sizeBytes: 18_200_000,
+      files: [
+        { name: 'state=AL.parquet', url: 'https://dad.spicygov.ai/a.parquet', rows: 1000, sizeBytes: 10_000 },
+        { name: 'state=AK.parquet', url: 'https://dad.spicygov.ai/b.parquet', rows: 500, sizeBytes: 8_000 },
+      ],
+    }),
+    makeDataset({
+      alias: 'nv-ballots-by-county',
+      name: 'Nevada ballots by county',
+      layer: 'source',
+      subjects: ['turnout-benchmarks'],
+      rows: 17,
+      warnings: [],
+    }),
+  ]);
+
+  const lib = buildDataLibrary(catalog);
+  assert.equal(lib.tables.length, catalog.datasets.length);
+  assert.equal(lib.themes.some((t) => t.slug === 'machines-and-audits'), false, 'empty themes are omitted');
+
+  const court = lib.tables.find((t) => t.alias === 'courtlistener-purcell-citations')!;
+  assert.equal(court.rows, 13544);
+  assert.equal(court.fileCount, 1);
+  assert.equal(court.parquetUrl, 'https://dad.spicygov.ai/data/objects/test/courtlistener-purcell-citations.parquet');
+  assert.equal(court.ddkViewerUrl, ddkDatasetUrl('courtlistener-purcell-citations'));
+
+  const multi = lib.tables.find((t) => t.alias === 'precinct-crosswalk-2024')!;
+  assert.equal(multi.fileCount, 2);
+  assert.equal(multi.parquetUrl, null, 'multi-shard tables must not link only shard 0');
+
+  const waits = lib.tables.find((t) => t.alias === 'polling-wait-times-mrp-county')!;
+  assert.equal(waits.origin, 'Direct weighted averages from a voter survey');
+  assert.ok(waits.warnings.some((w) => /not statistical-model estimates/i.test(w)));
+
+  const nv = lib.tables.find((t) => t.alias === 'nv-ballots-by-county')!;
+  assert.ok(nv.warnings.some((w) => /Confidential/.test(w) && /public release/i.test(w)));
+
+  // Unfiltered renders every catalog table, curated collections, DDK/Parquet/multi-file links, and critical caveats
+  const allHtml = renderAt(<DataLibraryPage initialData={lib} />, '/data', '/data');
+  for (const ds of catalog.datasets) {
+    assert.ok(allHtml.includes(`/data/${ds.alias}`), `missing ${ds.alias}`);
+    assert.ok(allHtml.includes(ds.alias), `missing alias ${ds.alias}`);
+  }
+  assert.match(allHtml, /Start with a collection/);
+  assert.match(allHtml, /6 of 6 tables/);
+  assert.match(allHtml, /No modeled race estimates \(such as BISG or BIRDiE\)/);
+  assert.match(allHtml, /not statistical-model estimates/);
+  assert.match(allHtml, /2 files \(18\.2 MB\)/);
+  assert.match(allHtml, /View in DDK/);
+  assert.match(allHtml, /Parquet \(3\.4 MB\)/);
+  assert.doesNotMatch(allHtml, /\bNaN\b/);
+
+  // Theme filter
+  const lawsHtml = renderAt(<DataLibraryPage initialData={lib} />, '/data?theme=laws-and-courts', '/data');
+  assert.match(lawsHtml, /1 of 6 tables/);
+  assert.match(lawsHtml, /courtlistener-purcell-citations/);
+  assert.doesNotMatch(lawsHtml, /eric-exit-multistate-panel-2009-2026/);
+  assert.match(lawsHtml, /Show all/);
+
+  // Layer + caveat search (matches BISG inside warnings, not just title/description)
+  const bisgHtml = renderAt(<DataLibraryPage initialData={lib} />, '/data?layer=linked&q=BISG', '/data');
+  assert.match(bisgHtml, /1 of 6 tables/);
+  assert.match(bisgHtml, /mail-lifecycle-birdie-disparities-k11/);
+
+  // Sort by rows puts 199,705 before 17
+  const sortedHtml = renderAt(<DataLibraryPage initialData={lib} />, '/data?sort=rows', '/data');
+  assert.ok(sortedHtml.indexOf('precinct-crosswalk-2024') < sortedHtml.indexOf('nv-ballots-by-county'));
+
+  // Sort by name puts Court opinions before Direct 2024
+  const nameHtml = renderAt(<DataLibraryPage initialData={lib} />, '/data?sort=name', '/data');
+  assert.ok(nameHtml.indexOf('courtlistener-purcell-citations') < nameHtml.indexOf('polling-wait-times-mrp-county'));
+
+  // Empty search shows plain-English fallback
+  const noneHtml = renderAt(<DataLibraryPage initialData={lib} />, '/data?q=no-such-dataset-xyz', '/data');
+  assert.match(noneHtml, /0 of 6 tables/);
+  assert.match(noneHtml, /No table matches/);
+
+  // DataTablePage includes direct DDK viewer link
+  const detail = buildTableDetail(catalog, 'courtlistener-purcell-citations')!;
+  const detailHtml = renderAt(<DataTablePage initialData={detail} />, '/data/courtlistener-purcell-citations', '/data/:alias');
+  assert.match(detailHtml, /Open in DDK data viewer/);
+  assert.ok(detailHtml.includes(detail.ddkViewerUrl.replace(/&/g, '&amp;')));
+
+  // Empty CompanionDatasets renders nothing
+  assert.equal(renderAt(<CompanionDatasets tables={[]} />), '');
+});
+
+test('State and county companion lists scope narrow multi-state tables honestly and producers wire every prop', async () => {
+  assert.ok(companionAliasesForState('CO').includes('eric-exit-multistate-panel-2009-2026'));
+  assert.ok(companionAliasesForState('VA').includes('eric-exit-multistate-panel-2009-2026'));
+  assert.ok(!companionAliasesForState('OH').includes('eric-exit-multistate-panel-2009-2026'));
+  assert.ok(companionAliasesForState('DC').includes('law-in-force-elections'));
+  assert.ok(!companionAliasesForState('DC').includes('covi-raw-statutory-1996-2024'));
+  assert.ok(companionAliasesForState('TX').includes('tx-sb1-mail-rejections-county'));
+  assert.ok(!companionAliasesForState('NC').includes('tx-sb1-mail-rejections-county'));
+  assert.ok(companionAliasesForState('NC').includes('nc-mail-arrival-county-race-k11'));
+  assert.ok(companionAliasesForState('WA').includes('wa-signature-late-rejections'));
+  assert.ok(companionAliasesForCounty('FL').includes('mail-lifecycle-birdie-disparities-k11'));
+  assert.ok(!companionAliasesForCounty('OH').includes('mail-lifecycle-birdie-disparities-k11'));
+
+  const catalog = makeCatalog(
+    [
+      ...new Set([
+        ...Object.values(TOPIC_COMPANION_TABLES).flat(),
+        ...WAIT_TIME_COMPANION_TABLES,
+        ...companionAliasesForState('CO'),
+        ...companionAliasesForState('TX'),
+        ...companionAliasesForState('NC'),
+        ...companionAliasesForCounty('NC'),
+      ]),
+    ].map((alias) =>
+      makeDataset({
+        alias,
+        name: `Table ${alias}`,
+        layer: alias.startsWith('mart-') ? 'answers' : 'source',
+        subjects: ['data-transparency'],
+      }),
+    ),
+  );
+
+  // companionTablesFor omits missing aliases cleanly without fabricating placeholders
+  const subset = companionTablesFor(catalog, ['courtlistener-purcell-citations', 'nonexistent-alias', 'courtlistener-purcell-citations']);
+  assert.deepEqual(subset.map((t) => t.alias), ['courtlistener-purcell-citations']);
+
+  const store = buildCoreStoreFromTables({
+    catalog,
+    dimStates: [
+      { State_Abbr: 'NC', state_fips: '37', state_full: 'North Carolina', is_territory: false },
+      { State_Abbr: 'OH', state_fips: '39', state_full: 'Ohio', is_territory: false },
+    ],
+    dimCounties: [
+      { county_fips_2022: '37183', State_Abbr: 'NC', county_name: 'WAKE COUNTY' },
+      { county_fips_2022: '39049', State_Abbr: 'OH', county_name: 'FRANKLIN COUNTY' },
+    ],
+    errataRows: [],
+    ericTimeline: [],
+  });
+
+  await withCoreStoreForTest(store, async () => {
+    const mailTopic = (await buildTopicDetail(store, 'mail-voting'))!;
+    assert.ok(mailTopic.companionTables.some((t) => t.alias === 'usps-rto-county-exposure-2026'));
+
+    const nc = (await getStateDetail('NC', 2024))!;
+    assert.ok(nc.companionTables.some((t) => t.alias === 'nc-mail-arrival-county-race-k11'));
+    assert.ok(!nc.companionTables.some((t) => t.alias === 'eric-exit-multistate-panel-2009-2026'));
+
+    const wake = (await getCountyDetail('37183', 2024))!;
+    assert.ok(wake.companionTables.some((t) => t.alias === 'usps-rto-county-exposure-2026'));
+    assert.ok(wake.companionTables.some((t) => t.alias === 'mail-lifecycle-birdie-disparities-k11'));
+
+    const franklin = (await getCountyDetail('39049', 2024))!;
+    assert.ok(!franklin.companionTables.some((t) => t.alias === 'mail-lifecycle-birdie-disparities-k11'));
+
+    const waits = await getWaitTimesPayload();
+    assert.ok(waits.companionTables.some((t) => t.alias === 'chen-2016-county-wait-times'));
+    assert.ok(waits.companionTables.some((t) => t.alias === 'polling-wait-times-mrp-county'));
+
+    const html = renderAt(<CompanionDatasets tables={waits.companionTables} heading="Wait tables" />);
+    assert.match(html, /Wait tables/);
+    assert.match(html, /chen-2016-county-wait-times/);
+    assert.match(html, /ddk\.spicygov\.ai\/dataset\?catalog=eavs-clc&amp;dataset=chen-2016-county-wait-times/);
+  });
+});
+
+test('MethodPage links transparency scorecards when present in data.datasets', () => {
+  const payload: MethodPayload = {
+    checkTest: null,
+    stateFiles: null,
+    catalogVersion: 'test12345678',
+    activeReleaseId: 'test1234567890',
+    releaseManifestUrl: 'https://example.invalid/manifest.json',
+    datasetCount: 2,
+    layerCounts: [{ layer: 'linked', count: 2 }],
+    datasets: [
+      { alias: 'transparency-scorecard-state', name: 'State scorecard', layer: 'linked', description: '', rows: 167, sizeKb: 20, columnCount: 8 },
+      { alias: 'transparency-scorecard-jurisdiction', name: 'Local scorecard', layer: 'linked', description: '', rows: 19375, sizeKb: 500, columnCount: 8 },
+    ],
+    errata: [],
+    ericTimeline: [],
+    measures: [],
+    yearSpan: '2004 to 2024',
+    latestYear: 2024,
+    equipmentYear: 2024,
+    waitYear: 2024,
+    rules: {
+      historyElections: 4,
+      minYearCoverage: 0.8,
+      minPatternChecks: 2,
+      placeMinimums: { mailBallots: 100, registeredVoters: 1000, votesCast: 1000, pollingPlaces: 2 },
+      lowReportingPct: 80,
+      minWaitAnswers: 10,
+      placesNow: 0,
+      patternsNow: 0,
+    },
+  };
+  const html = renderAt(<MethodPage initialData={payload} />, '/how-we-know', '/how-we-know');
+  assert.match(html, /\/data\/transparency-scorecard-state/);
+  assert.match(html, /State reporting scorecard \(167\)/);
+  assert.match(html, /\/data\/transparency-scorecard-jurisdiction/);
+  assert.match(html, /Local office scorecard \(19,375\)/);
+});

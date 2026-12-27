@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import test, { after, before } from 'node:test';
 import { createApp } from '../server.js';
+import { DATA_LIBRARY_THEMES, TOPIC_COMPANION_TABLES, WAIT_TIME_COMPANION_TABLES, companionAliasesForCounty, companionAliasesForState } from './topics.js';
 
 let server: http.Server;
 let baseUrl = '';
@@ -139,6 +140,43 @@ test('The data library lists every catalog table, each with a page and a downloa
   const { body: home } = await getJson('/api/ddk/summary');
   assert.equal(library.tables.length, home.datasetCount);
   assert.ok(library.tables.every((t: any) => t.topics.length > 0 && t.description));
+  assert.ok(library.themes.length >= 6);
+
+  const liveAliases = new Set<string>(library.tables.map((t: any) => t.alias));
+  for (const theme of DATA_LIBRARY_THEMES) {
+    for (const alias of theme.aliases) {
+      assert.ok(liveAliases.has(alias), `theme ${theme.slug} references missing alias ${alias}`);
+    }
+  }
+  for (const [slug, aliases] of Object.entries(TOPIC_COMPANION_TABLES)) {
+    for (const alias of aliases) {
+      assert.ok(liveAliases.has(alias), `topic ${slug} companion references missing alias ${alias}`);
+    }
+  }
+  for (const alias of [
+    ...WAIT_TIME_COMPANION_TABLES,
+    ...companionAliasesForState('CO'),
+    ...companionAliasesForState('NC'),
+    ...companionAliasesForState('TX'),
+    ...companionAliasesForState('WA'),
+    ...companionAliasesForCounty('NC'),
+  ]) {
+    assert.ok(liveAliases.has(alias), `companion references missing alias ${alias}`);
+  }
+  for (const t of library.tables) {
+    assert.equal(
+      t.ddkViewerUrl,
+      `https://ddk.spicygov.ai/dataset?catalog=eavs-clc&dataset=${encodeURIComponent(t.alias)}`,
+      t.alias,
+    );
+    assert.ok(t.rowMeaning && t.geography, `${t.alias} missing rowMeaning/geography`);
+    assert.ok(t.fileCount >= 1, `${t.alias} missing fileCount`);
+    if (t.fileCount === 1) {
+      assert.ok(String(t.parquetUrl).startsWith('https://'), `${t.alias} single-file missing parquetUrl`);
+    } else {
+      assert.equal(t.parquetUrl, null, `${t.alias} multi-shard must leave parquetUrl null`);
+    }
+  }
 
   const details = await Promise.all(library.tables.map((t: any) => getJson(`/api/data/${t.alias}`)));
   for (const { status, body } of details) {
@@ -261,6 +299,21 @@ test('Explore JSON & CSV, Wait Times, Method, and Search endpoints return valid 
   const wt = await getJson('/api/wait-times');
   assert.equal(wt.status, 200);
   assert.equal(wt.body.pastWaits.longestCounties.length, 12);
+  assert.ok(wt.body.companionTables.some((t: any) => t.alias === 'chen-2016-county-wait-times'));
+  assert.ok(wt.body.companionTables.some((t: any) => t.alias === 'polling-wait-times-mrp-county'));
+
+  const ncState = await getJson('/api/places/state/nc?year=2024');
+  assert.equal(ncState.status, 200);
+  assert.ok(ncState.body.companionTables.some((t: any) => t.alias === 'nc-mail-arrival-county-race-k11'));
+  assert.ok(!ncState.body.companionTables.some((t: any) => t.alias === 'tx-sb1-mail-rejections-county'));
+
+  const dcState = await getJson('/api/places/state/dc?year=2024');
+  assert.equal(dcState.status, 200);
+  assert.ok(!dcState.body.companionTables.some((t: any) => t.alias === 'covi-raw-statutory-1996-2024'));
+
+  const fultonCounty = await getJson('/api/places/county/13121?year=2024');
+  assert.equal(fultonCounty.status, 200);
+  assert.ok(fultonCounty.body.companionTables.some((t: any) => t.alias === 'usps-rto-county-exposure-2026'));
 
   const method = await getJson('/api/method');
   assert.equal(method.status, 200);

@@ -110,46 +110,184 @@ export function DataPanels({ panels }: { panels: DataPanel[] }) {
   );
 }
 
-/** Catalog tables, each linking to its own page. */
+/** Formats byte counts compactly for table downloads. */
+export function formatFileSize(bytes: number): string {
+  if (bytes >= 1_000_000) return `${(bytes / 1_000_000).toFixed(1)} MB`;
+  if (bytes <= 0) return '—';
+  return `${Math.max(1, Math.round(bytes / 1000))} KB`;
+}
+
+/** Keeps the first plain-English caveat plus any high-stakes methodological warning visible on cards. */
+function cardWarnings(warnings: string[]): { shown: string[]; more: number } {
+  if (warnings.length === 0) return { shown: [], more: 0 };
+  const critical = warnings
+    .slice(1)
+    .find((w) => /BISG|BIRDiE|not (?:statistical-)?model|Confidential|Don't compare 2024|guessed from names/i.test(w));
+  const shown = critical ? [warnings[0]!, critical] : [warnings[0]!];
+  return { shown, more: Math.max(0, warnings.length - shown.length) };
+}
+
+function TableActionLinks({ table }: { table: TableSummary }) {
+  const size = formatFileSize(table.sizeBytes);
+  return (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-2.5 text-[13px]">
+      <Link to={`/data/${table.alias}`} className="font-medium text-[var(--blue)] hover:underline">
+        Table details
+      </Link>
+      <a
+        href={table.ddkViewerUrl}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="text-[var(--blue)] hover:underline"
+      >
+        View in DDK ↗
+      </a>
+      {table.parquetUrl ? (
+        <a href={table.parquetUrl} download className="text-[var(--blue)] hover:underline">
+          Parquet ({size})
+        </a>
+      ) : table.fileCount > 1 ? (
+        <Link to={`/data/${table.alias}#download-heading`} className="text-[var(--blue)] hover:underline">
+          {table.fileCount} files ({size})
+        </Link>
+      ) : null}
+    </div>
+  );
+}
+
+/** Catalog tables, each linking to its own page, DDK viewer, and Parquet download. */
 export function TableCards({ tables, showTopics = false }: { tables: TableSummary[]; showTopics?: boolean }) {
   return (
     <ul className="dd-card list-none m-0 p-0 divide-y divide-[var(--line)]">
-      {tables.map((t) => (
-        <li key={t.alias} className="p-4 sm:p-5 flex flex-col md:flex-row md:items-start justify-between gap-x-6 gap-y-2">
-          <div className="min-w-0">
-            <Link
-              to={`/data/${t.alias}`}
-              className="text-[17px] font-semibold text-[var(--blue)] hover:underline break-words"
-            >
-              {t.name}
-            </Link>
-            <p className="text-[15px] text-[var(--ink-soft)] m-0 mt-1 max-w-[75ch] line-clamp-3 break-words">{t.description}</p>
-            {t.publishers.length > 0 && (
-              <p className="text-[13px] text-[var(--ink-soft)] m-0 mt-1.5 break-words">
-                From {t.publishers.slice(0, 2).join(' and ')}
-                {t.publishers.length > 2 && `, and ${t.publishers.length - 2} more`}
-              </p>
-            )}
-            {showTopics && (
-              <p className="text-[13px] text-[var(--ink-muted)] m-0 mt-1.5">
-                {t.topics.map((x, i) => (
-                  <React.Fragment key={x.slug}>
-                    {i > 0 && ' · '}
-                    <Link to={x.slug === 'places' ? '/places' : `/topics/${x.slug}`} className="text-[var(--blue)] hover:underline">
-                      {x.name}
-                    </Link>
-                  </React.Fragment>
-                ))}
-              </p>
-            )}
-          </div>
-          <div className="font-mono-data text-[13px] text-[var(--ink-muted)] shrink-0 md:text-right">
-            <div className="text-[var(--ink-soft)]">{t.layerName}</div>
-            <div>{t.rows.toLocaleString('en-US')} rows</div>
-            <div className="break-all">{t.alias}</div>
-          </div>
-        </li>
-      ))}
+      {tables.map((t) => {
+        const { shown, more } = cardWarnings(t.warnings);
+        const contextParts = [t.years, t.geography].filter(Boolean);
+        return (
+          <li key={t.alias} className="p-4 sm:p-5 flex flex-col md:flex-row md:items-start justify-between gap-x-6 gap-y-2">
+            <div className="min-w-0 flex-1">
+              <Link
+                to={`/data/${t.alias}`}
+                className="text-[17px] font-semibold text-[var(--blue)] hover:underline break-words"
+              >
+                {t.name}
+              </Link>
+              <p className="text-[15px] text-[var(--ink-soft)] m-0 mt-1 max-w-[75ch] line-clamp-3 break-words">{t.description}</p>
+              {(contextParts.length > 0 || t.publishers.length > 0 || t.origin) && (
+                <p className="text-[13px] text-[var(--ink-soft)] m-0 mt-1.5 break-words">
+                  {[
+                    ...contextParts,
+                    t.publishers.length > 0
+                      ? `From ${t.publishers.slice(0, 2).join(' and ')}${t.publishers.length > 2 ? `, and ${t.publishers.length - 2} more` : ''}`
+                      : '',
+                    t.origin,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </p>
+              )}
+              {shown.length > 0 && (
+                <p className="text-[13px] text-[var(--ink-muted)] m-0 mt-1.5 max-w-[75ch] break-words">
+                  <span className="font-semibold text-[var(--ink-soft)]">Watch for:</span>{' '}
+                  {shown.join(' ')}
+                  {more > 0 && (
+                    <>
+                      {' '}
+                      <Link to={`/data/${t.alias}#limits-heading`} className="text-[var(--blue)] hover:underline whitespace-nowrap">
+                        +{more} more note{more === 1 ? '' : 's'}
+                      </Link>
+                    </>
+                  )}
+                </p>
+              )}
+              <TableActionLinks table={t} />
+              {showTopics && (
+                <p className="text-[13px] text-[var(--ink-muted)] m-0 mt-1.5">
+                  {t.topics.map((x, i) => (
+                    <React.Fragment key={x.slug}>
+                      {i > 0 && ' · '}
+                      <Link to={x.slug === 'places' ? '/data?topic=places' : `/topics/${x.slug}`} className="text-[var(--blue)] hover:underline">
+                        {x.name}
+                      </Link>
+                    </React.Fragment>
+                  ))}
+                </p>
+              )}
+            </div>
+            <div className="font-mono-data text-[13px] text-[var(--ink-muted)] shrink-0 md:text-right">
+              <div className="text-[var(--ink-soft)]">{t.layerName}</div>
+              <div>{t.rows.toLocaleString('en-US')} rows</div>
+              <div>
+                {t.columnCount} cols{t.sizeBytes > 0 ? ` · ${formatFileSize(t.sizeBytes)}` : ''}
+              </div>
+              <div className="break-all">{t.alias}</div>
+            </div>
+          </li>
+        );
+      })}
     </ul>
+  );
+}
+
+/** Compact contextual links to companion datasets surfaced on topic, place, and wait-time pages. */
+export function CompanionDatasets({
+  tables,
+  heading = 'Related datasets',
+  intro,
+  id = 'companion-datasets',
+}: {
+  tables: TableSummary[];
+  heading?: string;
+  intro?: string;
+  id?: string;
+}) {
+  if (tables.length === 0) return null;
+  return (
+    <section id={id} aria-labelledby={`${id}-heading`} className="space-y-4">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 id={`${id}-heading`} className="font-serif text-[26px] font-semibold m-0">
+            {heading}
+          </h2>
+          {intro && <p className="text-[15px] text-[var(--ink-soft)] m-0 mt-1 max-w-[70ch]">{intro}</p>}
+        </div>
+        <Link to="/data" className="text-[14px] font-medium text-[var(--blue)] underline whitespace-nowrap">
+          Browse the full data library
+        </Link>
+      </div>
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {tables.map((t) => {
+          const { shown } = cardWarnings(t.warnings);
+          return (
+            <article key={t.alias} className="dd-card p-4 sm:p-5 flex flex-col justify-between gap-2 min-w-0">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 mb-1">
+                  <Link
+                    to={`/data/${t.alias}`}
+                    className="text-[16px] font-semibold text-[var(--blue)] hover:underline break-words"
+                  >
+                    {t.name}
+                  </Link>
+                  <span className="font-mono-data text-[12px] text-[var(--ink-muted)] shrink-0">
+                    {t.rows.toLocaleString('en-US')} rows · {t.layerName}
+                  </span>
+                </div>
+                {(t.years || t.geography) && (
+                  <p className="font-mono-data text-[12px] text-[var(--ink-muted)] m-0 mb-1.5 break-words">
+                    {[t.years, t.geography].filter(Boolean).join(' · ')}
+                  </p>
+                )}
+                <p className="text-[14px] text-[var(--ink-soft)] m-0 line-clamp-2 break-words">{t.description}</p>
+                {shown.length > 0 && (
+                  <p className="text-[13px] text-[var(--ink-muted)] m-0 mt-1.5 line-clamp-3 break-words">
+                    <span className="font-semibold text-[var(--ink-soft)]">Watch for:</span> {shown.join(' ')}
+                  </p>
+                )}
+              </div>
+              <TableActionLinks table={t} />
+            </article>
+          );
+        })}
+      </div>
+    </section>
   );
 }

@@ -90,12 +90,12 @@ import { evidenceInBrief } from './erratum-parts.js';
 import { buildFindings, isListed, FINDING_RULES, PLACE_LIMITS } from './findings.js';
 import { countOf, capitalize, fractionWords, joinWithLimit, joinWords, perHundredShort, shareOf, yearSpan } from './narrative.js';
 import { buildQuestionDetail, buildQuestionOverviews } from './question-pages.js';
-import { buildDataLibrary, buildTableDetail } from './data-library.js';
+import { buildDataLibrary, buildTableDetail, companionTablesFor } from './data-library.js';
 import { allDistricts, buildDistrictDetail, districtsInCounty, districtsInState, newestCongress } from './districts.js';
 import { buildZipArea } from './zip-codes.js';
 import { buildElectionResults } from './election-results.js';
 import { buildTopicCards, buildTopicDetail, plainLanguage, reportingBars } from './topic-pages.js';
-import { questionPath, topicOfQuestion } from './topics.js';
+import { companionAliasesForCounty, companionAliasesForState, questionPath, topicOfQuestion, WAIT_TIME_COMPANION_TABLES } from './topics.js';
 import { searchIndex, type SearchIndex } from './search.js';
 import { buildStateTileMap, toCardSummary } from './views.js';
 import type {
@@ -2276,6 +2276,7 @@ export async function getStateDetail(
     rules,
     changeLog,
     courtCaseTotal: stateCases.length,
+    companionTables: companionTablesFor(store.catalog, companionAliasesForState(abbr)),
     errata: stateErrata.map((e) => ({
       year: e.years || 'All',
       item: e.affected_columns || e.erratum_id || 'Survey item',
@@ -2594,6 +2595,7 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
     rules: stateDetail?.rules ?? [],
     changeLog: stateDetail?.changeLog ?? [],
     courtCaseTotal: stateDetail?.courtCaseTotal ?? 0,
+    companionTables: companionTablesFor(store.catalog, companionAliasesForCounty(rec.stateAbbr)),
     errata: countyErrata,
   };
 }
@@ -3317,6 +3319,7 @@ export async function getWaitTimesPayload() {
         return { fips, countyName: meta?.name ?? fips, stateAbbr: meta?.stateAbbr ?? '', source: waitSource(wait), ...wait };
       }),
     },
+    companionTables: companionTablesFor(store.catalog, WAIT_TIME_COMPANION_TABLES),
   };
 }
 

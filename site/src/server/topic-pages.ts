@@ -26,11 +26,11 @@ import {
 } from './core-store.js';
 import { POLLING_PLACE_YEARS } from './offices.js';
 import { MAIL_REASONS, type MailReason } from './mail-reasons.js';
-import { tablesForTopic } from './data-library.js';
+import { companionTablesFor, tablesForTopic } from './data-library.js';
 import { loadOptionalParquetTable, loadParquetTable } from './sources.js';
 import { capitalize, countOf, countStates, joinWords, perHundred, yearSpan } from './narrative.js';
 import { buildPage, buildQuestionOverviews, nationalTotals, questionPageSpec, type Kpis, type PageConfig, type PageSpec } from './question-pages.js';
-import { ELECTION_RESULTS_TOPIC, SHOW_ELECTION_RESULTS, TOPIC_BY_SLUG, TOPICS } from './topics.js';
+import { ELECTION_RESULTS_TOPIC, SHOW_ELECTION_RESULTS, TOPIC_BY_SLUG, TOPIC_COMPANION_TABLES, TOPICS } from './topics.js';
 import { toCardSummary } from './views.js';
 import type { DataPanel, StateReportingBar, TopicCardData, TopicDetailResponse } from './types.js';
 
@@ -1177,6 +1177,7 @@ export async function buildTopicDetail(store: CoreStore, slug: string): Promise<
     panels: panels.filter((p) => (p.bars?.length ?? 0) > 0 || (p.table?.rows.length ?? 0) > 0),
     narrower: buildQuestionOverviews(store).filter((q) => meta.narrower.includes(q.slug)),
     tables: tablesForTopic(store.catalog, slug),
+    companionTables: companionTablesFor(store.catalog, TOPIC_COMPANION_TABLES[slug] ?? []),
     reportingBars: slug === 'records' ? reportingBars(store) : [],
     showElectionResults: SHOW_ELECTION_RESULTS && slug === ELECTION_RESULTS_TOPIC,
     notListed: [...store.findingsById.values()].filter((f) => f.topicSlug === slug && !store.findings.includes(f)).map(toCardSummary),

@@ -1,7 +1,7 @@
-/** The data library: every table in the live catalog, grouped by layer and topic. */
-import { CATALOG_LAYERS, type CatalogDatasetMeta, type DdkCatalogState } from './catalog.js';
-import { LAYER_LABELS, PLACE_TABLES, TOPIC_BY_SLUG, TOPICS, topicsOfTable } from './topics.js';
-import type { DataLibraryResponse, TableDetailResponse, TableSummary } from './types.js';
+/** The data library: every table in the live catalog, grouped by layer, topic and theme. */
+import { CATALOG_LAYERS, ddkDatasetUrl, type CatalogDatasetMeta, type DdkCatalogState } from './catalog.js';
+import { DATA_LIBRARY_THEMES, LAYER_LABELS, PLACE_TABLES, TOPIC_BY_SLUG, TOPICS, topicsOfTable } from './topics.js';
+import type { DataLibraryResponse, DataLibraryTheme, TableDetailResponse, TableSummary } from './types.js';
 
 /** Ready-made tables first, the way a reader would want them. */
 const LAYER_ORDER = [...CATALOG_LAYERS].reverse();
@@ -13,11 +13,35 @@ const ORIGIN_LABELS: Record<string, string> = {
   model: 'Estimated by a statistical model',
 };
 
+/** Extra plain-English disclosures attached to specific tables across both library cards and detail pages. */
+const TABLE_EXTRA_WARNINGS: Record<string, { match: RegExp; text: string }> = {
+  'polling-wait-times-mrp-county': {
+    match: /not (?:statistical-)?model(?:ed)? estimates?|keeps [“"]mrp[”"]/i,
+    text: 'These are direct weighted survey averages from about 200 voters per state (using 0, 5, 20, 45, or 75 minutes for the survey’s five time brackets), not statistical-model estimates. The table keeps “mrp” in its code name only so existing links keep working.',
+  },
+  'nv-ballots-by-county': {
+    match: /Confidential/,
+    text: 'Clark County’s official public 2026 ballot-record file uses the word “Confidential” in its file name. It is a public release from the county website, not a leaked file. Where few people voted, the county masks counts with a star (*) to protect ballot secrecy.',
+  },
+};
+
+function tableWarnings(d: CatalogDatasetMeta): string[] {
+  const extra = TABLE_EXTRA_WARNINGS[d.alias];
+  return extra && !d.warnings.some((w) => extra.match.test(w)) ? [...d.warnings, extra.text] : d.warnings;
+}
+
+function tableOriginLabel(d: CatalogDatasetMeta): string {
+  return d.alias === 'polling-wait-times-mrp-county' && d.origin === 'model'
+    ? 'Direct weighted averages from a voter survey'
+    : (ORIGIN_LABELS[d.origin] ?? '');
+}
+
 function topicName(slug: string): string {
   return slug === PLACE_TABLES.slug ? PLACE_TABLES.name : TOPIC_BY_SLUG[slug]!.name;
 }
 
 function summarize(d: CatalogDatasetMeta): TableSummary {
+  const singleFileUrl = d.files.length === 1 ? d.files[0]!.url : null;
   return {
     alias: d.alias,
     name: d.name,
@@ -29,6 +53,14 @@ function summarize(d: CatalogDatasetMeta): TableSummary {
     sizeBytes: d.sizeBytes,
     columnCount: d.columns.length,
     publishers: d.publishers.map((p) => p.name),
+    rowMeaning: d.rowMeaning,
+    geography: d.geography,
+    years: d.years,
+    origin: tableOriginLabel(d),
+    warnings: tableWarnings(d),
+    fileCount: d.files.length,
+    parquetUrl: singleFileUrl,
+    ddkViewerUrl: ddkDatasetUrl(d.alias),
   };
 }
 
@@ -64,6 +96,7 @@ function examplesFor(tables: TableSummary[]): string[] {
 
 export function buildDataLibrary(catalog: DdkCatalogState): DataLibraryResponse {
   const tables = catalog.datasets.map(summarize).sort(byLayer);
+  const present = new Set(tables.map((t) => t.alias));
   const layers = [...LAYER_ORDER, 'unlabeled' as const].flatMap((layer) => {
     const own = tables.filter((t) => t.layer === layer);
     return own.length > 0 ? [{ layer, ...LAYER_LABELS[layer], count: own.length, examples: examplesFor(own) }] : [];
@@ -75,7 +108,17 @@ export function buildDataLibrary(catalog: DdkCatalogState): DataLibraryResponse 
       count: tables.filter((t) => t.topics.some((x) => x.slug === slug)).length,
     }))
     .filter((t) => t.count > 0);
-  return { releaseId: catalog.activeReleaseId, layers, topics, tables };
+  const themes: DataLibraryTheme[] = DATA_LIBRARY_THEMES.map((theme) => {
+    const aliases = theme.aliases.filter((a) => present.has(a));
+    return {
+      slug: theme.slug,
+      name: theme.name,
+      description: theme.description,
+      count: aliases.length,
+      aliases,
+    };
+  }).filter((t) => t.count > 0);
+  return { releaseId: catalog.activeReleaseId, layers, topics, themes, tables };
 }
 
 export function tablesForTopic(catalog: DdkCatalogState, slug: string): TableSummary[] {
@@ -85,44 +128,35 @@ export function tablesForTopic(catalog: DdkCatalogState, slug: string): TableSum
     .sort(byLayer);
 }
 
-/** Extra plain-English disclosures attached to specific tables in the data library. */
-const TABLE_EXTRA_WARNINGS: Record<string, { match: RegExp; text: string }> = {
-  'polling-wait-times-mrp-county': {
-    match: /not (?:statistical-)?model(?:ed)? estimates?|keeps [“"]mrp[”"]/i,
-    text: 'These are direct weighted survey averages from about 200 voters per state (using 0, 5, 20, 45, or 75 minutes for the survey’s five time brackets), not statistical-model estimates. The table keeps “mrp” in its code name only so existing links keep working.',
-  },
-  'nv-ballots-by-county': {
-    match: /Confidential/,
-    text: 'Clark County’s official public 2026 ballot-record file uses the word “Confidential” in its file name. It is a public release from the county website, not a leaked file. Where few people voted, the county masks counts with a star (*) to protect ballot secrecy.',
-  },
-};
+/** Looks up live catalog summaries in curated order, silently omitting aliases absent from the catalog. */
+export function companionTablesFor(catalog: DdkCatalogState, aliases: readonly string[]): TableSummary[] {
+  const byAlias = new Map(catalog.datasets.map((d) => [d.alias, d]));
+  const seen = new Set<string>();
+  const out: TableSummary[] = [];
+  for (const alias of aliases) {
+    if (seen.has(alias)) continue;
+    const dataset = byAlias.get(alias);
+    if (!dataset) continue;
+    seen.add(alias);
+    out.push(summarize(dataset));
+  }
+  return out;
+}
 
 export function buildTableDetail(catalog: DdkCatalogState, alias: string): TableDetailResponse | null {
   const d = catalog.datasets.find((x) => x.alias === alias);
   if (!d) return null;
-  const extra = TABLE_EXTRA_WARNINGS[alias];
-  const warnings =
-    extra && !d.warnings.some((w) => extra.match.test(w))
-      ? [...d.warnings, extra.text]
-      : d.warnings;
+  const summary = summarize(d);
   return {
-    ...summarize(d),
+    ...summary,
     releaseId: catalog.activeReleaseId,
-    rowMeaning: d.rowMeaning,
-    warnings,
     technicalNotes: sentences(d.technicalNotes),
     sources: d.publishers,
     madeFrom: d.madeFrom.flatMap((from) => {
       const table = catalog.datasets.find((x) => x.alias === from);
       return table ? [{ alias: from, name: table.name }] : [];
     }),
-    geography: d.geography,
-    years: d.years,
     citation: d.citation,
-    origin:
-      alias === 'polling-wait-times-mrp-county' && d.origin === 'model'
-        ? 'Direct weighted averages from a voter survey'
-        : (ORIGIN_LABELS[d.origin] ?? ''),
     columns: d.columnDetails,
     hasLicenseColumn: d.columns.some((c) => /^(data|(\w+_)?source)_license$/.test(c)),
     files: d.files,

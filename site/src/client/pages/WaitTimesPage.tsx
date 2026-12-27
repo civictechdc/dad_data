@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api';
+import { CompanionDatasets } from '../components/DataPanels';
 import { ErrorState, LoadingState, UnknownsBox } from '../components/UiPrimitives';
 import { SortableTable } from '../components/SortableTable';
 import { usePageTitle } from '../site';
@@ -198,6 +199,13 @@ export function WaitTimesPage() {
             ))}
           </div>
         </section>
+
+        <CompanionDatasets
+          id="wait-companion-tables"
+          tables={data.companionTables}
+          heading="Wait-time and check-in tables to download"
+          intro="Source tables behind these wait times, plus historical 2016 polling-place estimates and hourly check-in feeds."
+        />
 
         <UnknownsBox
           items={[

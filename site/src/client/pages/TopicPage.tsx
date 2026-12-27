@@ -3,7 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { api } from '../api';
 import type { QuestionDetailResponse, TopicDetailResponse } from '../../server/types';
 import { TOPICS, topicOfQuestion } from '../../server/topics';
-import { DataPanels, TableCards } from '../components/DataPanels';
+import { CompanionDatasets, DataPanels, TableCards } from '../components/DataPanels';
 import { ElectionResultsBox } from '../components/ElectionResultsBox';
 import { isFutureDate } from '../components/PlaceSections';
 import { HIGH_REPORTING_THRESHOLD, LOW_REPORTING_THRESHOLD, SURVEY_ITEM_YEAR } from '../../server/thresholds';
@@ -402,6 +402,15 @@ export function TopicPage({ kind = 'topic' }: { kind?: 'topic' | 'question' }) {
                 </div>
               )}
             </section>
+          )}
+
+          {topic && topic.companionTables.length > 0 && (
+            <CompanionDatasets
+              id="topic-companion-tables"
+              tables={topic.companionTables}
+              heading="More tables on this topic"
+              intro="Companion datasets with row counts, coverage notes, and direct links to Parquet downloads and the DDK viewer."
+            />
           )}
 
           {topic && topic.narrower.length > 0 && (

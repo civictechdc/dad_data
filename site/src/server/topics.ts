@@ -119,7 +119,12 @@ export const TOPICS: TopicMeta[] = [
     leadQuestion: null,
     narrower: [],
     tableTags: [],
-    extraTables: ['mart-7-equity-disability-tribal-litigation', 'vra-sec203', 'mail-lifecycle-birdie-disparities-k11'],
+    extraTables: [
+      'mart-7-equity-disability-tribal-litigation',
+      'vra-sec203',
+      'mail-lifecycle-birdie-disparities-k11',
+      'nc-mail-arrival-county-race-k11',
+    ],
     whyItMatters: [
       'Two people in the same county can face very different trips to vote. A step, a form in one language or a long drive can stop one of them.',
       'A gap in turnout shows that something differs between groups. It does not show the cause.',
@@ -197,3 +202,226 @@ export const LAYER_LABELS: Record<LayerKey, { name: string; plain: string }> = {
   },
   unlabeled: { name: 'Not labeled', plain: 'The catalog does not say how this table was made.' },
 };
+
+/** Curated plain-English groupings for high-value companion datasets alongside core survey tables. */
+export interface CuratedThemeDef {
+  slug: string;
+  name: string;
+  description: string;
+  aliases: string[];
+}
+
+export const DATA_LIBRARY_THEMES: CuratedThemeDef[] = [
+  {
+    slug: 'laws-and-courts',
+    name: 'Voting laws & court fights',
+    description: 'Rules in force on Election Day, the Cost of Voting statutes, court opinions citing Purcell, and urgent Supreme Court orders.',
+    aliases: [
+      'law-in-force-elections',
+      'covi-raw-statutory-1996-2024',
+      'courtlistener-purcell-citations',
+      'scotus-shadow-docket-elections',
+      'law-in-force-events',
+      'verified-voting-audit-recount-laws',
+      'jansa-dori-2004-2024',
+    ],
+  },
+  {
+    slug: 'voter-rolls-eric',
+    name: 'Voter lists & ERIC departures',
+    description: 'Multistate roll changes after states left ERIC, outlier removal scores, self-reported race churn, and registration-mailer tests.',
+    aliases: [
+      'eric-exit-multistate-panel-2009-2026',
+      'sentinel-churn-anomaly-scores',
+      'sentinel-voter-churn-k11',
+      'mcdonald-eric-ebu-rct-summary',
+      'mart-3-list-maintenance-policy',
+    ],
+  },
+  {
+    slug: 'mail-and-usps',
+    name: 'Mail ballots & Postal Service',
+    description: 'Distance from mail plants, county and district delivery scores, multi-state mail funnels, and signature-rejection records.',
+    aliases: [
+      'usps-rto-county-exposure-2026',
+      'usps-spm-county-rollup',
+      'usps-district-tail-variance-fy21-fy26',
+      'mail-lifecycle-funnel-7state',
+      'mail-lifecycle-birdie-disparities-k11',
+      'tx-sb1-mail-rejections-county',
+      'wa-signature-late-rejections',
+      'nc-mail-arrival-county-race-k11',
+    ],
+  },
+  {
+    slug: 'machines-and-audits',
+    name: 'Voting machines & paper-record checks',
+    description: 'Verified Voting inventories, office-by-office and state cross-checks of paperless machines, audit laws, and scanner jams.',
+    aliases: [
+      'verified-voting-dre-audit-2024-jurisdiction',
+      'verified-voting-dre-audit-2024-state',
+      'verified-voting-2024',
+      'verified-voting-audit-recount-laws',
+      'mart-5-tech-audits-certification',
+      'ri-2018-ds200-scanner-calibration',
+    ],
+  },
+  {
+    slug: 'funding-and-waits',
+    name: 'Budgets, grants & polling waits',
+    description: 'Harmonized county election budgets, private grant-maker tax returns, vendor checkbooks, and 2016–2026 wait-time records.',
+    aliases: [
+      'county-election-budgets-harmonized',
+      'irs-990-funder-filings-summary',
+      'irs-990-election-grants-2021-2025',
+      'election-vendor-checkbooks',
+      'chen-2016-county-wait-times',
+      'polling-wait-times-mrp-county',
+      'tenex-hourly-checkins-2024-2026',
+      'nc-2020-2026-early-vote-site-daily',
+    ],
+  },
+  {
+    slug: 'reporting-and-core',
+    name: 'Reporting scores, errors & core survey',
+    description: 'State and local answer-rate scorecards, the 2004–2024 federal survey, state policy survey, and our public error logs.',
+    aliases: [
+      'transparency-scorecard-state',
+      'transparency-scorecard-jurisdiction',
+      'timeseries',
+      'policy-survey',
+      'survey-inconsistent-numbers',
+      'survey-changed-values',
+      'survey-unanswered-numbers',
+      'survey-unusual-numbers',
+    ],
+  },
+];
+
+/** Curated companion tables surfaced contextually on each topic page. */
+export const TOPIC_COMPANION_TABLES: Record<string, string[]> = {
+  'mail-voting': [
+    'usps-rto-county-exposure-2026',
+    'usps-spm-county-rollup',
+    'usps-district-tail-variance-fy21-fy26',
+    'mail-lifecycle-funnel-7state',
+    'mail-lifecycle-birdie-disparities-k11',
+    'tx-sb1-mail-rejections-county',
+    'wa-signature-late-rejections',
+    'nc-mail-arrival-county-race-k11',
+  ],
+  'voter-rolls': [
+    'eric-exit-multistate-panel-2009-2026',
+    'sentinel-churn-anomaly-scores',
+    'sentinel-voter-churn-k11',
+    'mcdonald-eric-ebu-rct-summary',
+  ],
+  'polling-places': [
+    'chen-2016-county-wait-times',
+    'polling-wait-times-mrp-county',
+    'tenex-hourly-checkins-2024-2026',
+    'nc-2020-2026-early-vote-site-daily',
+  ],
+  machines: [
+    'verified-voting-dre-audit-2024-jurisdiction',
+    'verified-voting-dre-audit-2024-state',
+    'verified-voting-audit-recount-laws',
+    'ri-2018-ds200-scanner-calibration',
+  ],
+  votes: [
+    'mart-1-turnout-residual-votes',
+    'mart-8-cd-rollups-cvr-forensics',
+    'mart-9-vcu-jurisdictions',
+    'state-cvap-1yr',
+    'county-cvap-5yr',
+  ],
+  money: [
+    'county-election-budgets-harmonized',
+    'irs-990-funder-filings-summary',
+    'irs-990-election-grants-2021-2025',
+    'election-vendor-checkbooks',
+    'dataverse-ritter-tolbert-cea-index',
+  ],
+  'equal-access': [
+    'mail-lifecycle-birdie-disparities-k11',
+    'vra-sec203',
+    'mart-7-equity-disability-tribal-litigation',
+    'nc-mail-arrival-county-race-k11',
+  ],
+  laws: [
+    'law-in-force-elections',
+    'covi-raw-statutory-1996-2024',
+    'courtlistener-purcell-citations',
+    'verified-voting-audit-recount-laws',
+    'jansa-dori-2004-2024',
+    'policy-survey',
+  ],
+  records: [
+    'transparency-scorecard-state',
+    'transparency-scorecard-jurisdiction',
+    'verified-voting-dre-audit-2024-jurisdiction',
+    'verified-voting-dre-audit-2024-state',
+    'policy-survey',
+    'eavs-geo-bridge',
+  ],
+};
+
+/** Companion tables shown on the live/past wait times page. */
+export const WAIT_TIME_COMPANION_TABLES = [
+  'polling-wait-times-mrp-county',
+  'chen-2016-county-wait-times',
+  'tenex-hourly-checkins-2024-2026',
+  'nc-2020-2026-early-vote-site-daily',
+];
+
+interface ScopedCompanion {
+  alias: string;
+  /** When set, show only for these states so narrow panels never appear under unrelated states. */
+  states?: string[];
+  /** When set, omit for jurisdictions missing from the table (e.g., D.C. in COVI). */
+  excludeStates?: string[];
+}
+
+const STATE_SCOPED_COMPANIONS: ScopedCompanion[] = [
+  { alias: 'transparency-scorecard-state' },
+  { alias: 'verified-voting-dre-audit-2024-state' },
+  { alias: 'law-in-force-elections' },
+  { alias: 'covi-raw-statutory-1996-2024', excludeStates: ['DC'] },
+  { alias: 'courtlistener-purcell-citations' },
+  { alias: 'verified-voting-audit-recount-laws' },
+  { alias: 'eric-exit-multistate-panel-2009-2026', states: ['CO', 'FL', 'MD', 'VA'] },
+  { alias: 'mail-lifecycle-birdie-disparities-k11', states: ['FL', 'NC', 'SC'] },
+  { alias: 'sentinel-voter-churn-k11', states: ['NC', 'NV'] },
+  { alias: 'nc-mail-arrival-county-race-k11', states: ['NC'] },
+  { alias: 'tx-sb1-mail-rejections-county', states: ['TX'] },
+  { alias: 'wa-signature-late-rejections', states: ['WA'] },
+  { alias: 'wi-md-or-az-mail-returns-2024-2026', states: ['AZ', 'MD', 'OR', 'WI'] },
+  { alias: 'mcdonald-eric-ebu-rct-summary', states: ['NV', 'PA'] },
+  { alias: 'ri-2018-ds200-scanner-calibration', states: ['RI'] },
+];
+
+const COUNTY_SCOPED_COMPANIONS: ScopedCompanion[] = [
+  { alias: 'usps-rto-county-exposure-2026' },
+  { alias: 'usps-spm-county-rollup' },
+  { alias: 'verified-voting-dre-audit-2024-jurisdiction' },
+  { alias: 'transparency-scorecard-jurisdiction' },
+  { alias: 'polling-wait-times-mrp-county' },
+  { alias: 'county-election-budgets-harmonized' },
+  { alias: 'chen-2016-county-wait-times' },
+  { alias: 'eric-exit-multistate-panel-2009-2026', states: ['CO', 'FL', 'MD', 'VA'] },
+  { alias: 'mail-lifecycle-birdie-disparities-k11', states: ['FL', 'NC', 'SC'] },
+  { alias: 'nc-mail-arrival-county-race-k11', states: ['NC'] },
+  { alias: 'tx-sb1-mail-rejections-county', states: ['TX'] },
+  { alias: 'wa-signature-late-rejections', states: ['WA'] },
+  { alias: 'sentinel-voter-churn-k11', states: ['NC', 'NV'] },
+];
+
+function matchingAliases(list: ScopedCompanion[], stateAbbr: string): string[] {
+  const abbr = stateAbbr.toUpperCase();
+  return list
+    .filter((entry) => (!entry.states || entry.states.includes(abbr)) && (!entry.excludeStates || !entry.excludeStates.includes(abbr)))
+    .map((entry) => entry.alias);
+}
+
+export const companionAliasesForState = (stateAbbr: string): string[] => matchingAliases(STATE_SCOPED_COMPANIONS, stateAbbr);
+export const companionAliasesForCounty = (stateAbbr: string): string[] => matchingAliases(COUNTY_SCOPED_COMPANIONS, stateAbbr);
