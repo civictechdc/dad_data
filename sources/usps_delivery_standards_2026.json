@@ -11,7 +11,7 @@
   },
   "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://postalpro.usps.com/service-standards"}],
   "servers": [
-    {"server": "standards", "type": "api", "location": "https://postalpro.usps.com/storages/2026-11/3D_Base_Service_Standard_Directory_11012026.zip", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"by_hand": true, "sha256": "e938c62206da450c33a3974f43eedd75706f4f91adafcca47c5125c0e87aa523", "format": "csv", "member": "3D_Base_Service_Standard_Directory_11012026.csv", "columns": ["Origin_ZIP_Code", "Destination_ZIP_Code", "FCM_Service_Standard"]}}]}
+    {"server": "standards", "type": "api", "location": "https://postalpro.usps.com/storages/2026-11/3D_Base_Service_Standard_Directory_11012026.zip", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"by_hand": true, "sha256": "e938c62206da450c33a3974f43eedd75706f4f91adafcca47c5125c0e87aa523", "mirror_key": "raw/dad_data_mirrors/e938c62206da450c33a3974f43eedd75706f4f91adafcca47c5125c0e87aa523/3D_Base_Service_Standard_Directory_11012026.zip", "format": "csv", "member": "3D_Base_Service_Standard_Directory_11012026.csv", "columns": ["Origin_ZIP_Code", "Destination_ZIP_Code", "FCM_Service_Standard"]}}]}
   ],
   "schema": [
     {

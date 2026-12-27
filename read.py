@@ -28,6 +28,7 @@ import tempfile
 import threading
 import time
 from typing import BinaryIO
+import urllib.parse
 from xml.etree import ElementTree
 import zipfile
 
@@ -63,6 +64,8 @@ XML_FORBIDDEN = re.compile(rb"<!(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
 _SITE_RULES_LOCK = threading.Lock()
 _SITE_HOST_LOCKS: dict[str, threading.Lock] = {}
 _SITE_RULES_CACHE: dict[str, Protego] = {}
+MIRROR_KEY_RE = re.compile(r"^raw/dad_data_mirrors/([0-9a-f]{64})/[A-Za-z0-9._-]+$")
+DEFAULT_RAW_R2_BUCKET = "dad-spicygov-raw"
 
 
 def column_name(text: object) -> str:
@@ -1252,11 +1255,116 @@ def survey_inputs_digest(survey_sha: str, root: Path | None = None) -> str:
     return digest.hexdigest()
 
 
+def _raw_mirror_config() -> tuple[str, str, str] | None:
+    """Return (account_id, bucket, token) when private R2 mirror env vars are configured."""
+    token = os.environ.get("R2_ADMIN_TOKEN", "").strip()
+    account_id = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
+    if not (token and account_id):
+        return None
+    bucket = (
+        os.environ.get("DAD_RAW_R2_BUCKET", "").strip()
+        or os.environ.get("R2_BUCKET_NAME", "").strip()
+        or DEFAULT_RAW_R2_BUCKET
+    )
+    return account_id, bucket, token
+
+
+def _validate_mirror_key(mirror_key: str, sha256: str, address: str) -> None:
+    match = MIRROR_KEY_RE.fullmatch(mirror_key)
+    if not match or match.group(1) != sha256:
+        raise ValueError(
+            f"{address}: invalid mirror_key {mirror_key!r}; expected "
+            f"'raw/dad_data_mirrors/{sha256}/<safe_filename>'"
+        )
+
+
+def _r2_http_client(token: str) -> httpx.Client:
+    return httpx.Client(
+        headers={"Authorization": f"Bearer {token}", "User-Agent": USER_AGENT},
+        follow_redirects=False,
+        timeout=httpx.Timeout(connect=30.0, read=300.0, write=30.0, pool=30.0),
+    )
+
+
+def _stream_r2_mirror_once(
+    mirror_key: str,
+    expected_sha256: str,
+    dest: Path,
+    account_id: str,
+    bucket: str,
+    token: str,
+) -> tuple[int, str]:
+    quoted_bucket = urllib.parse.quote(bucket, safe="")
+    quoted_key = urllib.parse.quote(mirror_key, safe="/")
+    url = (
+        f"https://api.cloudflare.com/client/v4/accounts/{account_id}"
+        f"/r2/buckets/{quoted_bucket}/objects/{quoted_key}"
+    )
+    with _r2_http_client(token) as client, client.stream("GET", url) as response:
+        response.raise_for_status()
+        if response.status_code == 206:
+            raise ValueError(f"{mirror_key}: unexpected HTTP 206 partial content from R2 mirror")
+        expected_len = _expected_length(response)
+        digest = hashlib.sha256()
+        size = 0
+        fd, tmp_name = tempfile.mkstemp(dir=dest.parent, prefix=f".{dest.name}.")
+        tmp = Path(tmp_name)
+        try:
+            with os.fdopen(fd, "wb") as out:
+                for chunk in response.iter_bytes(chunk_size=1 << 20):
+                    if not chunk:
+                        continue
+                    digest.update(chunk)
+                    out.write(chunk)
+                    size += len(chunk)
+            if expected_len is not None and size != expected_len:
+                raise httpx.RemoteProtocolError(
+                    f"{mirror_key}: expected {expected_len} bytes from Content-Length, got {size}"
+                )
+            actual = digest.hexdigest()
+            if actual != expected_sha256:
+                raise ValueError(
+                    f"{mirror_key}: R2 mirror SHA-256 mismatch "
+                    f"(expected {expected_sha256}, got {actual})"
+                )
+            os.replace(tmp, dest)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
+        return size, actual
+
+
+def _download_r2_mirror_to_file(
+    mirror_key: str,
+    expected_sha256: str,
+    dest: Path,
+    account_id: str,
+    bucket: str,
+    token: str,
+) -> tuple[int, str]:
+    """Stream one pinned object from private R2 with retries, SHA-256 check, and atomic write."""
+    for wait in RETRY_WAITS:
+        try:
+            return _stream_r2_mirror_once(
+                mirror_key, expected_sha256, dest, account_id, bucket, token
+            )
+        except httpx.TransportError as error:
+            caught: Exception = error
+        except httpx.HTTPStatusError as error:
+            if error.response.status_code not in (429, 500, 502, 503, 504):
+                raise
+            caught = error
+        time.sleep(retry_delay(wait, caught))
+    return _stream_r2_mirror_once(mirror_key, expected_sha256, dest, account_id, bucket, token)
+
+
 def fetch(address: str, read: dict, folder: Path, refresh: bool = False) -> tuple[Path, dict]:
     """One address's file, and a record of the download. Kept until `refresh`."""
     if read.get("by_hand"):
         if not read.get("sha256"):
             raise ValueError(f"{address}: a by_hand source must pin `sha256`")
+        if mirror_key := read.get("mirror_key"):
+            _validate_mirror_key(mirror_key, read["sha256"], address)
         if read.get("format") in (*PAGED, "socrata") or "next" in read:
             raise ValueError(
                 f"{address}: by_hand is not allowed for synthesized multi-page format "
@@ -1273,9 +1381,16 @@ def fetch(address: str, read: dict, folder: Path, refresh: bool = False) -> tupl
         if not read.get("by_hand"):
             size, digest = _download_with_retries_to_file(address, read, raw)
         elif not raw.exists():
-            raise FileNotFoundError(
-                f"The publisher asks programs to stay out. Download {address} in a browser and save it as {raw}"
-            )
+            mirror_key = read.get("mirror_key")
+            mirror_cfg = _raw_mirror_config() if mirror_key else None
+            if mirror_key and mirror_cfg is not None:
+                size, digest = _download_r2_mirror_to_file(
+                    mirror_key, read["sha256"], raw, *mirror_cfg
+                )
+            else:
+                raise FileNotFoundError(
+                    f"The publisher asks programs to stay out. Download {address} in a browser and save it as {raw}"
+                )
         else:
             size, digest = _hash_file(raw)
         record = {

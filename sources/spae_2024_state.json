@@ -11,7 +11,7 @@
   },
   "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://doi.org/10.7910/DVN/GWBAP5"}],
   "servers": [
-    {"server": "answers", "type": "api", "location": "https://dataverse.harvard.edu/api/access/dataset/:persistentId/?persistentId=doi:10.7910/DVN/GWBAP5", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"by_hand": true, "sha256": "de0dcca10c841a098a753d4331f5f06f0ef97ac29d0fbea676666feefbe6aec9", "format": "csv", "member": "mitu0051_output.tab", "delimiter": "\t", "quote": false, "not_personal": ["birthyr"], "columns": ["weight_stacked", "inputstate", "q5", "q9", "q12", "q39"], "add": {"year": 2024}}}]}
+    {"server": "answers", "type": "api", "location": "https://dataverse.harvard.edu/api/access/dataset/:persistentId/?persistentId=doi:10.7910/DVN/GWBAP5", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"by_hand": true, "sha256": "de0dcca10c841a098a753d4331f5f06f0ef97ac29d0fbea676666feefbe6aec9", "mirror_key": "raw/dad_data_mirrors/de0dcca10c841a098a753d4331f5f06f0ef97ac29d0fbea676666feefbe6aec9/GWBAP5", "format": "csv", "member": "mitu0051_output.tab", "delimiter": "\t", "quote": false, "not_personal": ["birthyr"], "columns": ["weight_stacked", "inputstate", "q5", "q9", "q12", "q39"], "add": {"year": 2024}}}]}
   ],
   "schema": [
     {

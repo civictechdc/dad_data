@@ -8,6 +8,7 @@ from ddk.core import load_project
 
 HERE = Path(__file__).resolve().parents[1]
 SYNTHESIZED_FORMATS = {"arcgis", "usaspending", "jsonapi", "socrata"}
+MIRROR_KEY_RE = re.compile(r"^raw/dad_data_mirrors/([0-9a-f]{64})/[A-Za-z0-9._-]+$")
 
 
 def test_every_source_is_in_the_project_and_becomes_one_job():
@@ -50,6 +51,29 @@ def test_by_hand_sources_are_pinned_and_not_synthesized():
                 unpinned.add(path.stem)
     assert not synthesized, f"by_hand cannot use synthesized multi-page formats: {synthesized}"
     assert not unpinned, f"by_hand sources must pin sha256: {sorted(unpinned)}"
+
+
+def test_mirror_keys_match_pinned_sha256_and_safe_format():
+    invalid = []
+    for path in sorted((HERE / "sources").glob("*.json")):
+        contract = json.loads(path.read_text())
+        for server in contract.get("servers", []):
+            cfg = next(
+                (
+                    prop["value"]
+                    for prop in server.get("customProperties", [])
+                    if prop.get("vendor") == "ddk" and prop.get("property") == "read"
+                ),
+                {},
+            )
+            mirror_key = cfg.get("mirror_key")
+            if mirror_key is None:
+                continue
+            sha = cfg.get("sha256")
+            match = MIRROR_KEY_RE.fullmatch(mirror_key) if isinstance(mirror_key, str) else None
+            if not cfg.get("by_hand") or not sha or not match or match.group(1) != sha:
+                invalid.append((path.stem, server.get("server"), mirror_key))
+    assert not invalid, f"invalid mirror_key entries: {invalid}"
 
 
 def test_survey_workflow_paths_cover_inputs():

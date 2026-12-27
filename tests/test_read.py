@@ -945,3 +945,89 @@ def test_a_table_on_a_web_page_can_lack_a_row_tag_and_have_wide_cells():
         ["County", "Registered", "Voted"],
         ["Ada", "5", "4"],
     ]
+
+
+def test_by_hand_r2_mirror_downloads_verifies_and_fails_closed(tmp_path, monkeypatch):
+    import hashlib
+
+    payload = b"a,b\n1,2\n"
+    digest = hashlib.sha256(payload).hexdigest()
+    mirror_key = f"raw/dad_data_mirrors/{digest}/sample.csv"
+    how = {"by_hand": True, "format": "csv", "sha256": digest, "mirror_key": mirror_key}
+
+    # Invalid mirror_key format or sha256 mismatch fails closed even without R2 env.
+    for key in ("raw/other/sample.csv", f"raw/dad_data_mirrors/{'0' * 64}/sample.csv"):
+        with pytest.raises(ValueError, match="mirror_key"):
+            read.fetch("https://a.test/sample.csv", {**how, "mirror_key": key}, tmp_path)
+
+    # Without R2 env configured, preserve the clear by_hand FileNotFoundError message.
+    for var in ("R2_ADMIN_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "DAD_RAW_R2_BUCKET", "R2_BUCKET_NAME"):
+        monkeypatch.delenv(var, raising=False)
+    with pytest.raises(FileNotFoundError, match="in a browser"):
+        read.fetch("https://a.test/sample.csv", how, tmp_path / "noenv")
+
+    # Mock R2 mirror success, verifying URL, Authorization header, and atomic write.
+    seen = []
+
+    def ok_handler(request: httpx.Request) -> httpx.Response:
+        seen.append((str(request.url), request.headers.get("Authorization")))
+        return httpx.Response(200, content=payload)
+
+    monkeypatch.setenv("R2_ADMIN_TOKEN", "secret-token")
+    monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "acct123")
+    monkeypatch.setattr(
+        read,
+        "_r2_http_client",
+        lambda token: httpx.Client(
+            headers={"Authorization": f"Bearer {token}", "User-Agent": read.USER_AGENT},
+            transport=httpx.MockTransport(ok_handler),
+        ),
+    )
+    ok_dir = tmp_path / "ok"
+    raw, record = read.fetch("https://a.test/sample.csv", how, ok_dir)
+    assert raw.read_bytes() == payload
+    assert record["sha256"] == digest and record["bytes"] == len(payload)
+    assert seen == [
+        (
+            f"https://api.cloudflare.com/client/v4/accounts/acct123/r2/buckets/dad-spicygov-raw/objects/{mirror_key}",
+            "Bearer secret-token",
+        )
+    ]
+
+    # DAD_RAW_R2_BUCKET overrides default and R2_BUCKET_NAME.
+    monkeypatch.setenv("R2_BUCKET_NAME", "other-bucket")
+    monkeypatch.setenv("DAD_RAW_R2_BUCKET", "custom-raw")
+    seen.clear()
+    read.fetch("https://a.test/sample.csv", how, tmp_path / "bucket")
+    assert "/buckets/custom-raw/objects/" in seen[0][0]
+
+    # Fail closed on SHA-256 mismatch: never materialize raw or record file, never echo secret.
+    monkeypatch.setattr(
+        read,
+        "_r2_http_client",
+        lambda token: httpx.Client(
+            headers={"Authorization": f"Bearer {token}", "User-Agent": read.USER_AGENT},
+            transport=httpx.MockTransport(lambda req: httpx.Response(200, content=b"tampered")),
+        ),
+    )
+    bad_dir = tmp_path / "bad"
+    with pytest.raises(ValueError, match="SHA-256 mismatch") as exc:
+        read.fetch("https://a.test/sample.csv", how, bad_dir)
+    assert "secret-token" not in str(exc.value)
+    assert list(bad_dir.iterdir()) == []
+
+    # Fail closed on non-retryable 404 from R2 without echoing secret.
+    monkeypatch.setattr(
+        read,
+        "_r2_http_client",
+        lambda token: httpx.Client(
+            headers={"Authorization": f"Bearer {token}", "User-Agent": read.USER_AGENT},
+            transport=httpx.MockTransport(lambda req: httpx.Response(404, text="not found")),
+        ),
+    )
+    miss_dir = tmp_path / "miss"
+    with pytest.raises(httpx.HTTPStatusError) as http_exc:
+        read.fetch("https://a.test/sample.csv", how, miss_dir)
+    assert http_exc.value.response.status_code == 404
+    assert "secret-token" not in str(http_exc.value)
+    assert list(miss_dir.iterdir()) == []

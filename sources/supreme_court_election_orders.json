@@ -11,7 +11,7 @@
   },
   "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.shadowdocketdata.com/"}],
   "servers": [
-    {"server": "version-3", "type": "api", "location": "https://www.shadowdocketdata.com/data", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"by_hand": true, "sha256": "7029757b3423d38007b04ab1fa3fb91de50f93aeba7709190329b73f899b7060", "format": "csv", "columns": ["docket_number", "date", "text", "action_text", "action_class", "relief", "emergency_application", "non_case", "petitioner", "respondent", "lower_ct"]}}]}
+    {"server": "version-3", "type": "api", "location": "https://www.shadowdocketdata.com/data", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"by_hand": true, "sha256": "7029757b3423d38007b04ab1fa3fb91de50f93aeba7709190329b73f899b7060", "mirror_key": "raw/dad_data_mirrors/7029757b3423d38007b04ab1fa3fb91de50f93aeba7709190329b73f899b7060/supreme_court_election_orders_version-3.csv", "format": "csv", "columns": ["docket_number", "date", "text", "action_text", "action_class", "relief", "emergency_application", "non_case", "petitioner", "respondent", "lower_ct"]}}]}
   ],
   "schema": [
     {

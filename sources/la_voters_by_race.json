@@ -11,7 +11,7 @@
   },
   "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://electionstatistics.sos.la.gov/Data/Registration_Statistics/"}],
   "servers": [
-    {"server": "december-2026", "type": "api", "location": "https://electionstatistics.sos.la.gov/Data/Registration_Statistics/statewide/2026_1201_sta_comb.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"by_hand": true, "sha256": "6acfc7490536b18215bba53d59fa2c5dc3fe126d9a6baf172b9e400f2b47419a", "format": "excel", "sheet": "Sheet1", "header": [8, 9], "join_header": true, "names": {"1": "parish"}, "add": {"year": 2026}}}]}
+    {"server": "december-2026", "type": "api", "location": "https://electionstatistics.sos.la.gov/Data/Registration_Statistics/statewide/2026_1201_sta_comb.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"by_hand": true, "sha256": "6acfc7490536b18215bba53d59fa2c5dc3fe126d9a6baf172b9e400f2b47419a", "mirror_key": "raw/dad_data_mirrors/6acfc7490536b18215bba53d59fa2c5dc3fe126d9a6baf172b9e400f2b47419a/2026_1201_sta_comb.xlsx", "format": "excel", "sheet": "Sheet1", "header": [8, 9], "join_header": true, "names": {"1": "parish"}, "add": {"year": 2026}}}]}
   ],
   "schema": [
     {

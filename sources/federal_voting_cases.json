@@ -11,7 +11,7 @@
   },
   "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.fjc.gov/research/idb/civil-cases-filed-terminated-and-pending-sfy-1988-present"}],
   "servers": [
-    {"server": "since-1988", "type": "api", "location": "https://www.fjc.gov/sites/default/files/idb/textfiles/cv88on_0.zip", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"by_hand": true, "sha256": "ff1b429a6e7ed1d3bae15e917debff529c6ab1a41fe2b7149286cbc938dd4e33", "format": "csv", "member": "cv88on.txt", "delimiter": "\t", "encoding": "latin1", "columns": ["DISTRICT", "NOS", "FILEDATE", "TERMDATE"]}}]}
+    {"server": "since-1988", "type": "api", "location": "https://www.fjc.gov/sites/default/files/idb/textfiles/cv88on_0.zip", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"by_hand": true, "sha256": "ff1b429a6e7ed1d3bae15e917debff529c6ab1a41fe2b7149286cbc938dd4e33", "mirror_key": "raw/dad_data_mirrors/ff1b429a6e7ed1d3bae15e917debff529c6ab1a41fe2b7149286cbc938dd4e33/cv88on_0.zip", "format": "csv", "member": "cv88on.txt", "delimiter": "\t", "encoding": "latin1", "columns": ["DISTRICT", "NOS", "FILEDATE", "TERMDATE"]}}]}
   ],
   "schema": [
     {
