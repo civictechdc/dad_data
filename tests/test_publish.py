@@ -3,7 +3,6 @@
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
-import os
 from pathlib import Path
 import re
 from threading import Thread
@@ -145,16 +144,17 @@ def test_a_new_survey_file_needs_a_run_of_its_rules(built, tmp_path, monkeypatch
         publish.publish(None, built, tmp_path / "release", [survey])
     digest = sha256(b"rows").hexdigest()
     (tmp_path / "survey_counts.downloads.json").write_text(json.dumps([{"sha256": digest}]))
+    (tmp_path / "survey_counts.inputs.sha256").write_text(publish.survey_inputs_digest(survey))
     for contract in (publish.ROOT / "sources").glob("survey_*.json"):
         (tmp_path / f"{contract.stem}.parquet").touch()
     with pytest.raises(SystemExit, match="split_cities was not built"):
         publish.publish(None, built, tmp_path / "release", [survey])
     (tmp_path / "split_cities.parquet").touch()
     assert publish.publish(None, built, tmp_path / "release", [survey]) == "id"
-    os.utime(tmp_path / "survey_totals.parquet", (0, 0))  # left by an earlier run
-    with pytest.raises(SystemExit, match="survey_totals was not built from it"):
+    (tmp_path / "survey_counts.inputs.sha256").write_text("stale-inputs-digest")
+    with pytest.raises(SystemExit, match="survey rules or assets changed"):
         publish.publish(None, built, tmp_path / "release", [survey])
-    (tmp_path / "survey_totals.parquet").touch()
+    (tmp_path / "survey_counts.inputs.sha256").write_text(publish.survey_inputs_digest(survey))
     places = tmp_path / "eavs_geo_bridge.parquet"
     places.write_bytes(b"places")
     with pytest.raises(SystemExit, match="another eavs_geo_bridge.parquet"):
@@ -525,6 +525,26 @@ def test_a_change_needs_a_reason_written_for_the_live_file(tmp_path, monkeypatch
     assert found({"t": held | {"file": "an earlier build", "accept": [reason]}})
     assert found({"t": held | {"base": "an earlier file", "accept": [reason]}})
     assert found({"t": held | {"accept": [reason | {"group": {"Year": 2022}}]}})
+    # Unused acceptance with zero findings, expired acceptance, orphan entry, and broad value acceptance all fail.
+    unused_err = found({"t": held | {"accept": [reason | {"group": {"State_Abbr": "ZZ", "Year": 2024}}]}})
+    assert any("IMPACT-DATA-ACCEPT-UNUSED" in line for line in unused_err)
+    assert any("orphan" in line for line in found({"other": held | {"accept": []}}))
+    broad = {"rule": "IMPACT-DATA-BLANK", "reason": "Too broad."}
+    assert any("column and group" in line for line in found({"t": held | {"accept": [broad]}}))
+    same_dir = tmp_path / "same"
+    same_dir.mkdir()
+    same = same_dir / "t.parquet"
+    same.write_bytes(old.read_bytes())
+    publish.EXPECTED.write_text(
+        json.dumps({"t": {"base": table_sha256(old), "file": sha256(same.read_bytes()).hexdigest(), "accept": [reason]}})
+    )
+    same_err = publish.unexpected_changes(storage, {"t": [{"remote_key": "t"}]}, [same], {})
+    assert any("IMPACT-DATA-ACCEPT-UNUSED" in line for line in same_err)
+    publish.EXPECTED.write_text(
+        json.dumps({"t": {"base": "stale-base", "file": sha256(same.read_bytes()).hexdigest(), "accept": [reason]}})
+    )
+    exp_err = publish.unexpected_changes(storage, {"t": [{"remote_key": "t"}]}, [same], {})
+    assert any("IMPACT-DATA-ACCEPT-EXPIRED" in line for line in exp_err)
 
 
 def test_one_changed_number_needs_a_reason(tmp_path, monkeypatch):
@@ -609,6 +629,26 @@ def test_a_table_built_here_can_start_from_the_copy_that_it_replaces():
     name = Path(contract["servers"][0]["location"]).name
     new = {"url": f"{publish.SITE}/data/objects/new/{name}", "sha256": "new"}
     assert publish.old_sources([[new]], {}) == []
+
+
+def test_old_sources_flags_stale_objects_url_even_for_built_table(tmp_path, monkeypatch):
+    sources = tmp_path / "sources"
+    sources.mkdir()
+    (sources / "fake.json").write_text(
+        json.dumps(
+            {
+                "servers": [
+                    {
+                        "location": f"{publish.SITE}/data/objects/old/dim_state.parquet",
+                        "customProperties": [],
+                    }
+                ]
+            }
+        )
+    )
+    monkeypatch.setattr(publish, "ROOT", tmp_path)
+    new = {"url": f"{publish.SITE}/data/objects/new/dim_state.parquet", "sha256": "new"}
+    assert publish.old_sources([[new]], {})
 
 
 def test_a_file_whose_address_has_no_checksum_can_be_the_released_one():

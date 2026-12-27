@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "Whether a county took more or fewer voters off its list than its deaths and moves suggest, from 2018 to 2024, and for 100 North Carolina counties and Washoe County, Nevada, in 2026.",
-    "limitations": "From a statistical model, not a count. An unusual score is a reason to look closer, not proof of a mistake. The model used the federal survey as it was before some places' numbers were moved to their own rows, so a few counties have no fair score. No code here makes the scores again. Read from the table that eavs_clc published."
+    "limitations": "From a statistical model, not a count. An unusual score is a reason to look closer, not proof of a mistake. The model used the federal survey as it was before some places' numbers were moved to their own rows, so a few counties have no fair score. No code here makes the scores again. Intentionally pinned to the pre-correction raw copy that eavs_clc published (sha256 d33113563a4aaa856b02a16fe48eab61059554341f690076a6fd1f9d0e3ae38a), not the live post-correction sentinel_churn_anomaly_scores output built from it."
   },
   "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://github.com/mikewolfd/eavs_clc/blob/652605c73ae9f08d34584ef36ab6b68e43ac17a0/scripts/dreams/voter_panel/sentinel_churn_monitor.py"}],
   "servers": [

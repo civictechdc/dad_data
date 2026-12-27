@@ -11,12 +11,33 @@ on:
       - sources/city_counties.json
       - answers/assets/corrections.csv
       - answers/assets/upstream_errata.csv
+      - sources/al_turnout_by_race.json
+      - sources/al_voters_by_race.json
       - sources/census_places.json
       - sources/presidential_votes.json
       - sources/midterm_votes.*
       - sources/ca_registration.json
       - sources/co_registration.json
       - sources/ct_statement_of_vote.json
+      - sources/id_turnout_county.json
+      - sources/in_turnout_county.json
+      - sources/md_turnout_county.json
+      - sources/medsl_2024_official_precinct.json
+      - sources/mn_voters_2006.json
+      - sources/nc_voter_statistics.json
+      - sources/ne_turnout_county.json
+      - sources/nj_turnout_county.json
+      - sources/ri_votes_by_town.json
+      - sources/town_votes_2022.json
+      - sources/tx_votes_county.json
+      - sources/uf_vep_turnout.json
+      - sources/ut_turnout_county.json
+      - sources/wa_ballot_reconciliation.json
+      - read.py
+      - project.ddk.json
+      - pyproject.toml
+      - uv.lock
+      - limits.json
       - .github/workflows/survey.yml
       - .github/actions/docspec/action.yml
 permissions:
