@@ -446,6 +446,62 @@ _CENSUS_CONGRESS_RE = re.compile(r"\.(cd(\d{2,3})|pl)(?:\.zip)?$", re.IGNORECASE
 _SSN_VALUE_RE = re.compile(r"\b\d{3}-\d{2}-\d{4}\b")
 
 
+_CVR_CONFIG_BASENAMES: frozenset[str] = frozenset(
+    {
+        "configuration.csv",
+        "configuration.json",
+        "configuration.tsv",
+        "configuration.xlsx",
+        "configuration.xls",
+    }
+)
+_CVR_MANIFEST_OR_CONFIG_EXTS: tuple[str, ...] = (
+    ".json",
+    ".csv",
+    ".tsv",
+    ".txt",
+    ".xlsx",
+    ".xls",
+)
+
+
+def _is_cvr_manifest_or_config_member(member_name: str) -> bool:
+    """Return True for vendor manifest or configuration sidecar archive members."""
+    base = _member_basename_lower(member_name)
+    base_no_comp = re.sub(r"\.(?:gz|bz2)$", "", base)
+    return ("manifest" in base or base_no_comp in _CVR_CONFIG_BASENAMES) and base_no_comp.endswith(
+        _CVR_MANIFEST_OR_CONFIG_EXTS
+    )
+
+
+_NON_CVR_SUMMARY_NAME_MARKERS: tuple[str, ...] = (
+    "canvass results",
+    "cumulative results",
+    "precinct results",
+    "detailed vote totals",
+    "summary report",
+    "statement of votes",
+)
+_NON_CVR_SUMMARY_MEMBER_EXTS: tuple[str, ...] = (
+    ".csv",
+    ".tsv",
+    ".xlsx",
+    ".xls",
+)
+
+
+def _is_non_cvr_summary_member(member_name: str) -> bool:
+    """Return True for election-summary tabular/spreadsheet members lacking CVR markers."""
+    base = _member_basename_lower(member_name)
+    base_no_comp = re.sub(r"\.(?:gz|bz2)$", "", base)
+    if not base_no_comp.endswith(_NON_CVR_SUMMARY_MEMBER_EXTS):
+        return False
+    if "cvr" in base_no_comp or "cast vote" in base_no_comp:
+        return False
+    norm_name = re.sub(r"[_\-\s]+", " ", base_no_comp)
+    return any(m in norm_name for m in _NON_CVR_SUMMARY_NAME_MARKERS)
+
+
 def is_macos_junk_member(member_name: str) -> bool:
     """Return True for archive directories, ``__MACOSX/`` forks, and AppleDouble ``._*`` files."""
     if not member_name or member_name.endswith("/"):
@@ -1328,17 +1384,7 @@ def parse_cvr_zip(
                     continue
                 base = _member_basename_lower(name)
                 base_no_comp = re.sub(r"\.(?:gz|bz2)$", "", base)
-                if (
-                    "manifest" in base
-                    or base_no_comp
-                    in (
-                        "configuration.csv",
-                        "configuration.json",
-                        "configuration.tsv",
-                        "configuration.xlsx",
-                        "configuration.xls",
-                    )
-                ) and base_no_comp.endswith((".json", ".csv", ".tsv", ".txt", ".xlsx", ".xls")):
+                if _is_cvr_manifest_or_config_member(name) or _is_non_cvr_summary_member(name):
                     continue
                 if any(
                     base_no_comp.endswith(skip_ext)
@@ -1600,17 +1646,9 @@ def parse_rcv_tar_xz(
                 continue
 
             base_no_comp = re.sub(r"\.(?:gz|bz2)$", "", base)
-            if (
-                "manifest" in base
-                or base_no_comp
-                in (
-                    "configuration.csv",
-                    "configuration.json",
-                    "configuration.tsv",
-                    "configuration.xlsx",
-                    "configuration.xls",
-                )
-            ) and base_no_comp.endswith((".json", ".csv", ".tsv", ".txt", ".xlsx", ".xls")):
+            if _is_cvr_manifest_or_config_member(member.name) or _is_non_cvr_summary_member(
+                member.name
+            ):
                 continue
             if any(base_no_comp.endswith(ext) for ext in PREFLIB_EXTS):
                 fh = tf.extractfile(member)
@@ -5002,6 +5040,32 @@ _CLARITY_SUMMARY_COL_TOKENS: frozenset[str] = frozenset(
 _CLARITY_CHOICE_TOTAL_TOKENS: frozenset[str] = frozenset(
     {"choice total", "total", "total votes", "votes"}
 )
+_CLARITY_XLS_LEADING_SUMMARY_TOKENS: frozenset[str] = frozenset(
+    {"registered voters", "ballots cast", "times cast"}
+)
+_CLARITY_XLS_VOTE_TYPE_SUB_TOKENS: frozenset[str] = frozenset(
+    {
+        "absentee",
+        "absentee/mail",
+        "mail",
+        "by mail",
+        "election",
+        "election day",
+        "in person",
+        "polls",
+        "early",
+        "early voting",
+        "advance",
+        "advance voting",
+        "one stop",
+        "provisional",
+        "total votes",
+        "choice total",
+        "total",
+        "votes",
+    }
+)
+_MAX_SPREADSHEETML_MERGE_ACROSS: int = 16_384
 
 
 def _split_fixed_or_multispace_spans(line: str) -> list[tuple[int, int, str]]:
@@ -5173,7 +5237,7 @@ def parse_clarity_detail_txt(
         for col_idx in range(1, len(col_bounds)):
             ss, _ns, slabel = col_bounds[col_idx]
             s_low = slabel.lower()
-            if s_low in _CLARITY_SUMMARY_COL_TOKENS:
+            if not s_low or s_low in _CLARITY_SUMMARY_COL_TOKENS:
                 continue
             owner_cand = ""
             for cs, next_cs, clabel in cand_intervals:
@@ -5297,6 +5361,7 @@ def _build_clarity_enr_row(
     votes: int,
     jurisdiction_level: str,
     is_summary: bool,
+    contest_id: str = "",
     precincts_participating: int | None = None,
     precincts_reported: int | None = None,
 ) -> dict[str, Any]:
@@ -5311,7 +5376,7 @@ def _build_clarity_enr_row(
         "state_abbr": state_abbr.upper(),
         "jurisdiction_name": jurisdiction_name,
         "precinct_name": precinct_name,
-        "contest_id": "",
+        "contest_id": contest_id,
         "contest_name": contest_name,
         "contest_type": "",
         "vote_for": None,
@@ -5351,6 +5416,35 @@ def _payload_looks_like_spreadsheetml_xml(payload: bytes) -> bool:
     )
 
 
+def _match_clarity_xls_subheader_unit(row: Sequence[str]) -> str | None:
+    """Return Clarity unit kind for a ``detail.xls`` vote-type subheader row, or ``None``."""
+    if len(row) < 2:
+        return None
+    col0 = row[0].strip()
+    if col0:
+        m_u = _CLARITY_TXT_UNIT_HDR_RE.match(col0)
+        if m_u is None:
+            return None
+        rest_vals = [c.strip() for c in row[1:] if c.strip()]
+        if not rest_vals or any(_opt_int(c) is not None for c in rest_vals):
+            return None
+        return m_u.group(1).strip().lower()
+    if len(row) < 3:
+        return None
+    col1_low = re.sub(r"\s+", " ", row[1].strip().lower())
+    if col1_low not in _CLARITY_XLS_LEADING_SUMMARY_TOKENS:
+        return None
+    rest_vals = [c.strip() for c in row[2:] if c.strip()]
+    if not rest_vals:
+        return None
+    if any(_opt_int(c) is not None for c in row[1:] if c.strip()):
+        return None
+    rest_lows = [re.sub(r"\s+", " ", c.lower()) for c in rest_vals]
+    if any(tok in _CLARITY_XLS_VOTE_TYPE_SUB_TOKENS for tok in rest_lows):
+        return "precinct"
+    return None
+
+
 def _parse_spreadsheetml_xml_sheets(
     raw_bytes: bytes, *, source_r2_key: str
 ) -> dict[str, list[list[str]]]:
@@ -5380,11 +5474,19 @@ def _parse_spreadsheetml_xml_sheets(
                 if cell_el.tag.rsplit("}", 1)[-1] != "Cell":
                     continue
                 idx_attr = None
+                merge_across = 0
                 for ak, av in cell_el.attrib.items():
-                    if ak.rsplit("}", 1)[-1] == "Index":
+                    aname = ak.rsplit("}", 1)[-1]
+                    if aname == "Index":
                         idx_attr = _opt_int(av)
-                        break
-                if idx_attr is not None and idx_attr - 1 > col_cursor:
+                    elif aname == "MergeAcross":
+                        ma = _opt_int(av)
+                        if ma is not None and 0 < ma <= _MAX_SPREADSHEETML_MERGE_ACROSS:
+                            merge_across = ma
+                if (
+                    idx_attr is not None
+                    and col_cursor < idx_attr - 1 <= _MAX_SPREADSHEETML_MERGE_ACROSS
+                ):
                     row_cells.extend([""] * (idx_attr - 1 - col_cursor))
                     col_cursor = idx_attr - 1
                 data_txt = ""
@@ -5394,6 +5496,9 @@ def _parse_spreadsheetml_xml_sheets(
                         break
                 row_cells.append(data_txt)
                 col_cursor += 1
+                if merge_across > 0:
+                    row_cells.extend([""] * merge_across)
+                    col_cursor += merge_across
             if any(c for c in row_cells):
                 rows_out.append(row_cells)
         if rows_out:
@@ -5455,21 +5560,20 @@ def parse_clarity_detail_xls(
             continue
         if len(srows) < 4:
             continue
-        hdr_idx = next(
+        hdr_match = next(
             (
-                idx
-                for idx, r in enumerate(srows[:6])
-                if r and _CLARITY_TXT_UNIT_HDR_RE.match(r[0].strip())
+                (idx, uk)
+                for idx, r in enumerate(srows[1:6], start=1)
+                if (uk := _match_clarity_xls_subheader_unit(r)) is not None
             ),
             None,
         )
-        if hdr_idx is None or hdr_idx < 1:
+        if hdr_match is None:
             continue
+        hdr_idx, unit_kind = hdr_match
         sub_row = srows[hdr_idx]
         cand_row = srows[hdr_idx - 1]
         contest_name = next((c for c in srows[0] if c), sname)
-        m_u = _CLARITY_TXT_UNIT_HDR_RE.match(sub_row[0].strip())
-        unit_kind = m_u.group(1).strip().lower() if m_u else sub_row[0].strip().lower()
 
         width = max(len(sub_row), len(cand_row))
         ff_cand: list[str] = []
@@ -5483,11 +5587,14 @@ def parse_clarity_detail_xls(
         cand_cols: dict[str, list[tuple[int, str, bool]]] = defaultdict(list)
         for ci in range(1, len(sub_row)):
             slabel = sub_row[ci].strip()
-            s_low = slabel.lower()
+            s_low = re.sub(r"\s+", " ", slabel.lower())
+            cand_cell = cand_row[ci].strip() if ci < len(cand_row) else ""
             cname = ff_cand[ci] if ci < len(ff_cand) else ""
             if not cname or cname.lower() in _CLARITY_SUMMARY_COL_TOKENS:
                 continue
-            if s_low in _CLARITY_SUMMARY_COL_TOKENS:
+            if not s_low or s_low in _CLARITY_SUMMARY_COL_TOKENS:
+                continue
+            if s_low == "total" and not cand_cell and cname in cand_cols:
                 continue
             is_tot = s_low in _CLARITY_CHOICE_TOTAL_TOKENS
             cand_cols[cname].append((ci, _normalize_clarity_vote_type(slabel), is_tot))
@@ -5527,6 +5634,7 @@ def parse_clarity_detail_xls(
                         state_abbr=state_abbr,
                         jurisdiction_name=jur_name,
                         precinct_name=prec_name,
+                        contest_id=sname.strip(),
                         contest_name=contest_name,
                         choice_name=cand_clean or cname_raw,
                         party=party,

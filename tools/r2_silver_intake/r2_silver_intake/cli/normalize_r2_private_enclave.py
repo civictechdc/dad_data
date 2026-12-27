@@ -116,6 +116,8 @@ from r2_silver_intake.common import (
 )
 from r2_silver_intake.intake.adapters.archive_unpacker import (
     PREFLIB_EXTS,
+    _is_cvr_manifest_or_config_member,
+    _is_non_cvr_summary_member,
     _looks_dominion_4row_lines,
     _merge_dominion_manifest_dict,
     _safe_rel_path,
@@ -2484,7 +2486,7 @@ def _parse_private_cvr_zip(
             low = name.replace("\\", "/").lower()
             base = _member_basename_lower(name)
             base_no_comp = re.sub(r"\.(?:gz|bz2)$", "", base)
-            if "manifest" in base and base_no_comp.endswith(".json"):
+            if _is_cvr_manifest_or_config_member(name) or _is_non_cvr_summary_member(name):
                 continue
             if is_cvr_lookup_member(name):
                 continue
