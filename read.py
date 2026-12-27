@@ -17,7 +17,9 @@ from html.parser import HTMLParser
 import io
 import itertools
 import json
+import math
 from pathlib import Path
+import random
 import re
 import sys
 import time
@@ -42,7 +44,16 @@ PRIVATE = re.compile(
 CONTRACTS = Path(__file__).parent / "sources"
 PAGE = 50_000
 RETRY_WAITS = (5, 30)  # seconds
+RETRY_JITTER_FRACTION = 0.25  # add up to +25% polite jitter
+RETRY_AFTER_CAP = 120.0  # seconds
+USER_AGENT = "dad-data/0.1 (+https://dad.spicygov.ai)"
 GZIP = b"\x1f\x8b"
+INT64_MIN_FLOAT = -9223372036854775808.0  # -2**63 (exact in IEEE 754 float64)
+INT64_MAX_EXCL_FLOAT = 9223372036854775808.0  # 2**63 (exact in float64; 2**63-1 rounds here)
+HTML_STUB = re.compile(
+    rb"(?:<!doctype\s+html\b|<html\b|<head\b|<body\b|<script\b|<title\b|<center\b)",
+    re.IGNORECASE,
+)
 
 
 def column_name(text: object) -> str:
@@ -109,6 +120,53 @@ def socrata_query(address: str, read: dict) -> dict[str, str]:
     return query
 
 
+def refuse_html_stub(address: str, content: bytes, content_type: str, fmt: str | None) -> None:
+    """Stop when a non-HTML endpoint answers with an HTML error, login, or challenge page."""
+    if fmt == "html" or not content:
+        return
+    prefix = content[:2048].lstrip(b"\xef\xbb\xbf \t\r\n")
+    while prefix.startswith(b"<!--"):
+        end = prefix.find(b"-->", 4)
+        if end == -1:
+            break
+        prefix = prefix[end + 3 :].lstrip(b" \t\r\n")
+    mime = content_type.split(";", 1)[0].strip().lower()
+    if HTML_STUB.match(prefix) or (
+        mime in ("text/html", "application/xhtml+xml") and fmt != "xml" and prefix.startswith(b"<")
+    ):
+        raise ValueError(f"{address}: expected {fmt or 'data'}, got an HTML response stub")
+
+
+def checked_response(response: httpx.Response, read: dict) -> httpx.Response:
+    """Reject error statuses, unexpected 206 partial bodies, truncated bodies, and HTML stubs."""
+    response.raise_for_status()
+    if response.status_code == 206:
+        raise ValueError(f"{response.url}: unexpected HTTP 206 partial content")
+    encoding = response.headers.get("content-encoding", "").strip().lower()
+    expected_length = response.headers.get("content-length")
+    if expected_length is not None and encoding in ("", "identity"):
+        try:
+            expected = int(expected_length.strip())
+        except ValueError as error:
+            raise ValueError(
+                f"{response.url}: invalid Content-Length header {expected_length!r}"
+            ) from error
+        if expected < 0:
+            raise ValueError(f"{response.url}: invalid negative Content-Length header {expected}")
+        actual = len(response.content)
+        if actual != expected:
+            raise httpx.RemoteProtocolError(
+                f"{response.url}: expected {expected} bytes from Content-Length, got {actual}"
+            )
+    refuse_html_stub(
+        str(response.url),
+        response.content,
+        response.headers.get("content-type", ""),
+        read.get("format"),
+    )
+    return response
+
+
 def usaspending_rows(client: httpx.Client, address: str, read: dict) -> list[dict]:
     """Every federal award that `filters` picks, with the fields in `columns`."""
     refuse_private([column_name(name) for name in read["columns"]], address)
@@ -116,7 +174,7 @@ def usaspending_rows(client: httpx.Client, address: str, read: dict) -> list[dic
     while True:
         ask = {"filters": read["filters"], "fields": read["columns"], "limit": 100, "page": page}
         found = client.post(address, json={**ask, "sort": read["columns"][0], "order": "asc"})
-        answer = found.raise_for_status().json()
+        answer = checked_response(found, read).json()
         rows += answer["results"]
         if not answer["page_metadata"]["hasNext"]:
             return rows
@@ -132,7 +190,7 @@ def arcgis_rows(client: httpx.Client, address: str, read: dict) -> list[dict]:
     rows, more = [], True
     while more:
         found = client.get(f"{address}/query", params={**ask, "resultOffset": str(len(rows))})
-        answer = found.raise_for_status().json()
+        answer = checked_response(found, read).json()
         rows += [feature["attributes"] for feature in answer["features"]]
         more = answer.get("exceededTransferLimit", False)
     return rows
@@ -146,7 +204,7 @@ def jsonapi_rows(client: httpx.Client, address: str, read: dict) -> list[dict]:
     refuse_private([column_name(name) for name in read["columns"]], address)
     rows, page = [], address
     while page:
-        answer = client.get(page).raise_for_status().json()
+        answer = checked_response(client.get(page), read).json()
         titles = {
             (found["type"], found["id"]): found["attributes"].get("title")
             or found["attributes"].get("name")
@@ -167,7 +225,7 @@ def linked_rows(client: httpx.Client, address: str, read: dict) -> bytes:
     """Every page of a JSON answer. `next` names the part that holds the next page's address."""
     rows, page = [], address
     while page:
-        answer = client.get(page).raise_for_status().json()
+        answer = checked_response(client.get(page), read).json()
         rows += answer[read["rows"]]
         page = answer[read["next"]]
     return json.dumps({read["rows"]: rows}).encode()
@@ -179,19 +237,20 @@ PAGED = {"usaspending": usaspending_rows, "arcgis": arcgis_rows, "jsonapi": json
 def download(address: str, read: dict) -> bytes:
     if "://" not in address:
         return Path(address).read_bytes()
-    with httpx.Client(follow_redirects=True, timeout=120) as client:
+    headers = {"User-Agent": USER_AGENT}
+    with httpx.Client(headers=headers, follow_redirects=True, timeout=120) as client:
         if read["format"] in PAGED:
             return json.dumps(PAGED[read["format"]](client, address, read)).encode()
         if "form" in read:
-            return client.post(address, data=read["form"]).raise_for_status().content
+            return checked_response(client.post(address, data=read["form"]), read).content
         if "next" in read:
             return linked_rows(client, address, read)
         if read["format"] != "socrata":
-            return client.get(address).raise_for_status().content
+            return checked_response(client.get(address), read).content
         rows, query = [], socrata_query(address, read)
         while True:
             page = {**query, "$limit": str(PAGE), "$offset": str(len(rows))}
-            found = client.get(address, params=page).raise_for_status().json()
+            found = checked_response(client.get(address, params=page), read).json()
             rows += found
             if len(found) < PAGE:
                 return json.dumps(rows).encode()
@@ -631,12 +690,134 @@ def read_html(content: bytes, read: dict) -> pa.Table:
     return rows_table(list(read["columns"]), [row])
 
 
+def _py_text_array(column: pa.Array | pa.ChunkedArray) -> pa.Array:
+    return pa.array([text(value) for value in column.to_pylist()], type=pa.string())
+
+
+def _patch_indices(result: pa.Array, source: pa.Array, mask: pa.Array) -> pa.Array:
+    idx_arr = pac.indices_nonzero(pac.fill_null(mask, False))
+    count = len(idx_arr)
+    if count == 0:
+        return result
+    if count == len(result):
+        return _py_text_array(source)
+    if count > 256:
+        values = result.to_pylist()
+        for idx, raw in zip(idx_arr.to_pylist(), source.take(idx_arr).to_pylist(), strict=True):
+            values[idx] = text(raw)
+        return pa.array(values, type=pa.string())
+    parts: list[pa.Array] = []
+    pos = 0
+    for idx in idx_arr.to_pylist():
+        if idx > pos:
+            parts.append(result.slice(pos, idx - pos))
+        parts.append(pa.array([text(source[idx].as_py())], type=pa.string()))
+        pos = idx + 1
+    if pos < len(result):
+        parts.append(result.slice(pos))
+    return pa.concat_arrays(parts)
+
+
+def _float_array_to_string(array: pa.Array) -> pa.Array:
+    floats = array if pa.types.is_float64(array.type) else array.cast(pa.float64())
+    finite = pac.is_finite(floats)
+    in_i64 = pac.and_kleene(
+        pac.greater_equal(floats, INT64_MIN_FLOAT),
+        pac.less(floats, INT64_MAX_EXCL_FLOAT),
+    )
+    is_int_i64 = pac.fill_null(
+        pac.and_kleene(pac.and_kleene(finite, pac.equal(pac.floor(floats), floats)), in_i64),
+        False,
+    )
+    float_str = floats.cast(pa.string())
+    if pac.any(is_int_i64).as_py():
+        int_str = (
+            pac.if_else(is_int_i64, floats, pa.scalar(0.0, pa.float64()))
+            .cast(pa.int64())
+            .cast(pa.string())
+        )
+        result = pac.if_else(is_int_i64, int_str, float_str)
+    else:
+        result = float_str
+    abs_val = pac.abs(floats)
+    out_of_range = pac.or_kleene(
+        pac.greater_equal(abs_val, 1e10),
+        pac.and_kleene(pac.greater(abs_val, 0.0), pac.less(abs_val, 1e-4)),
+    )
+    needs_py = pac.and_kleene(pac.and_kleene(finite, pac.invert(is_int_i64)), out_of_range)
+    return _patch_indices(result, floats, needs_py)
+
+
+def _timestamp_array_to_string(array: pa.Array) -> pa.Array:
+    dtype = array.type
+    ts = array.cast(pa.timestamp("us", tz=dtype.tz)) if dtype.unit == "ms" else array
+    strings = ts.cast(pa.string())
+    if dtype.unit in ("ms", "us"):
+        strings = pac.replace_substring(strings, ".000000", "")
+    elif dtype.unit == "ns":
+        strings = pac.replace_substring_regex(strings, r"(\.\d{6})000(Z|[+-]\d{4}|)$", r"\1\2")
+        strings = pac.replace_substring_regex(strings, r"\.0{6}(Z|[+-]\d{4}|)$", r"\1")
+    if dtype.tz == "UTC":
+        strings = pac.replace_substring(strings, "Z", "+00:00")
+    elif dtype.tz is not None:
+        strings = pac.replace_substring_regex(strings, r"Z$", "+00:00")
+        strings = pac.replace_substring_regex(strings, r"([+-]\d{2})(\d{2})$", r"\1:\2")
+    return strings
+
+
+def _array_to_string(array: pa.Array) -> pa.Array:
+    if len(array) == 0:
+        return pa.array([], type=pa.string())
+    dtype = array.type
+    if pa.types.is_null(dtype):
+        return pa.nulls(len(array), type=pa.string())
+    if pa.types.is_dictionary(dtype):
+        return pac.take(_array_to_string(array.dictionary), array.indices)
+    if (
+        pa.types.is_string(dtype)
+        or pa.types.is_large_string(dtype)
+        or pa.types.is_string_view(dtype)
+    ):
+        strings = array if pa.types.is_string(dtype) else array.cast(pa.string())
+        trimmed = pac.utf8_trim_whitespace(strings)
+        return pac.if_else(pac.equal(trimmed, ""), pa.scalar(None, pa.string()), trimmed)
+    if pa.types.is_boolean(dtype) or pa.types.is_integer(dtype) or pa.types.is_date(dtype):
+        return array.cast(pa.string())
+    if pa.types.is_decimal(dtype) and dtype.scale >= 0:
+        return array.cast(pa.string())
+    if pa.types.is_floating(dtype):
+        return _float_array_to_string(array)
+    if pa.types.is_timestamp(dtype):
+        return _timestamp_array_to_string(array)
+    if pa.types.is_time32(dtype) or (pa.types.is_time64(dtype) and dtype.unit == "us"):
+        times = (
+            array.cast(pa.time64("us"))
+            if pa.types.is_time32(dtype) and dtype.unit == "ms"
+            else array
+        )
+        strings = times.cast(pa.string())
+        if pa.types.is_time64(dtype) or dtype.unit == "ms":
+            strings = pac.replace_substring_regex(strings, r"\.0{6}$", "")
+        return strings
+    return _py_text_array(array)
+
+
+def column_to_string(column: pa.ChunkedArray) -> pa.ChunkedArray:
+    """Convert an Arrow column to plain text matching `text()` without row materialization."""
+    if column.num_chunks == 0:
+        return pa.chunked_array([], type=pa.string())
+    return pa.chunked_array([_array_to_string(chunk) for chunk in column.chunks], type=pa.string())
+
+
 def read_parquet(content: bytes, read: dict) -> pa.Table:
     refuse_private(
         [column_name(n) for n in pq.read_schema(io.BytesIO(content)).names], "the whole file"
     )
     table = pq.read_table(io.BytesIO(content), columns=read.get("columns"))
-    return rows_table(table.column_names, [list(row.values()) for row in table.to_pylist()])
+    return pa.table(
+        [column_to_string(column) for column in table.columns],
+        names=table.column_names,
+    )
 
 
 READERS = {
@@ -725,17 +906,33 @@ def request(address: str, read: dict) -> str:
     return json.dumps(asked, sort_keys=True)
 
 
+def retry_delay(wait: float, error: Exception) -> float:
+    """Back off at least `wait` seconds (or server `Retry-After`, capped), plus polite jitter."""
+    delay = float(wait)
+    if isinstance(error, httpx.HTTPStatusError):
+        raw_after = error.response.headers.get("retry-after")
+        if raw_after:
+            try:
+                parsed = float(raw_after.strip())
+            except ValueError:
+                parsed = 0.0
+            if math.isfinite(parsed) and parsed > 0:
+                delay = max(delay, min(parsed, RETRY_AFTER_CAP))
+    return delay + random.uniform(0.0, delay * RETRY_JITTER_FRACTION)
+
+
 def download_with_retries(address: str, read: dict) -> bytes:
-    """Try again, after a wait, when a publisher drops the connection or is too busy."""
+    """Try again, after a jittered wait, when a publisher drops the connection or is too busy."""
     for wait in RETRY_WAITS:
         try:
             return download(address, read)
-        except httpx.TransportError:
-            pass
+        except httpx.TransportError as error:
+            caught: Exception = error
         except httpx.HTTPStatusError as error:
             if error.response.status_code not in (429, 500, 502, 503, 504):
                 raise
-        time.sleep(wait)
+            caught = error
+        time.sleep(retry_delay(wait, caught))
     return download(address, read)
 
 

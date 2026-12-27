@@ -1,3 +1,5 @@
+import datetime
+import decimal
 import gzip
 import io
 import json
@@ -6,6 +8,7 @@ import tracemalloc
 import zipfile
 
 import httpx
+import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
@@ -514,9 +517,10 @@ def test_a_dropped_connection_is_tried_again(tmp_path, monkeypatch) -> None:
 
     monkeypatch.setattr(read, "download", download)
     monkeypatch.setattr(read.time, "sleep", waits.append)
+    monkeypatch.setattr(read.random, "uniform", lambda low, high: high / 2)
     raw, _ = read.fetch("https://example.org/a.csv", {"format": "csv"}, tmp_path)
     assert raw.read_bytes() == b"a\n1\n"
-    assert waits == [5]
+    assert waits == [5.625]
 
 
 def test_a_json_name_that_no_record_has_stops_the_build():
@@ -663,3 +667,380 @@ def test_a_table_on_a_web_page_is_found_by_its_first_column():
     assert read.raw_table("a", how, page).to_pylist() == [{"state": "New York", "score": "3/5"}]
     with pytest.raises(ValueError, match="0 tables start with 'City'"):
         read.raw_table("a", {**how, "table": "City"}, page)
+
+
+def _parquet_bytes(table: pa.Table) -> bytes:
+    buf = io.BytesIO()
+    pq.write_table(table, buf)
+    return buf.getvalue()
+
+
+def _legacy_read_parquet(content: bytes, how: dict) -> pa.Table:
+    table = pq.read_table(io.BytesIO(content), columns=how.get("columns"))
+    return read.rows_table(table.column_names, [list(row.values()) for row in table.to_pylist()])
+
+
+def test_read_parquet_matches_legacy_text_semantics_across_edge_types():
+    table = pa.table(
+        {
+            "str_col": pa.array(
+                ["", "   ", "\t\n\u00a0", "  hi  ", "ok", None, "", "x", "y", "z"],
+                pa.string(),
+            ),
+            "large_str": pa.array(
+                ["", "  a ", " ", "b", None, "\u2000", "c", "d", "e", "f"],
+                pa.large_string(),
+            ),
+            "str_view": pa.array(
+                ["", " v ", "\r\n", "w", None, "1", "2", "3", "4", "5"],
+                pa.string_view(),
+            ),
+            "bool_col": pa.array(
+                [True, False, None, True, False, True, False, None, True, False],
+                pa.bool_(),
+            ),
+            "int_col": pa.array(
+                [0, -1, 42, 2**63 - 1, -(2**63), None, 7, -8, 9, 10],
+                pa.int64(),
+            ),
+            "uint_col": pa.array(
+                [0, 1, 2**64 - 1, None, 5, 6, 7, 8, 9, 10],
+                pa.uint64(),
+            ),
+            "float64_col": pa.array(
+                [
+                    0.0,
+                    -0.0,
+                    3.0,
+                    -3.0,
+                    float("nan"),
+                    float("inf"),
+                    float("-inf"),
+                    1e20,
+                    1e-5,
+                    None,
+                ],
+                pa.float64(),
+            ),
+            "float64_mid": pa.array(
+                [
+                    3.5,
+                    0.1 + 0.2,
+                    1e-4,
+                    9.999999999999999e-5,
+                    1e10 + 0.5,
+                    1e15,
+                    1e16,
+                    -1e20,
+                    9999999999.5,
+                    5e-324,
+                ],
+                pa.float64(),
+            ),
+            "float32_col": pa.array(
+                [0.0, -0.0, 3.0, 0.1, 1.5, float("nan"), float("inf"), float("-inf"), 1e-5, None],
+                pa.float32(),
+            ),
+            "null_col": pa.nulls(10),
+            "date32_col": pa.array(
+                [datetime.date(2024, 11, 5), datetime.date(1970, 1, 1), None] * 3
+                + [datetime.date(2026, 1, 2)],
+                pa.date32(),
+            ),
+            "date64_col": pa.array(
+                [datetime.date(2024, 11, 5), None] * 5,
+                pa.date64(),
+            ),
+            "ts_s": pa.array(
+                [datetime.datetime(2024, 11, 5, 12, 30, 0), None] * 5,
+                pa.timestamp("s"),
+            ),
+            "ts_ms": pa.array(
+                [
+                    datetime.datetime(2024, 11, 5, 12, 30, 0),
+                    datetime.datetime(2024, 11, 5, 12, 30, 0, 123000),
+                ]
+                * 5,
+                pa.timestamp("ms"),
+            ),
+            "ts_us_utc": pa.array(
+                [
+                    datetime.datetime(2024, 11, 5, 12, 30, 0, tzinfo=datetime.UTC),
+                    datetime.datetime(2024, 11, 5, 12, 30, 0, 123456, tzinfo=datetime.UTC),
+                ]
+                * 5,
+                pa.timestamp("us", tz="UTC"),
+            ),
+            "ts_us_ny": pa.array(
+                [
+                    datetime.datetime(2024, 11, 5, 12, 30, 0, tzinfo=datetime.UTC),
+                    datetime.datetime(2024, 7, 5, 12, 30, 0, 500000, tzinfo=datetime.UTC),
+                ]
+                * 5,
+                pa.timestamp("us", tz="America/New_York"),
+            ),
+            "ts_ns_utc": pa.array(
+                [
+                    1730809800_123456789,
+                    1730809800_123456000,
+                    1730809800_000000000,
+                    None,
+                    1730809800_000000001,
+                ]
+                * 2,
+                pa.timestamp("ns", tz="UTC"),
+            ),
+            "time32_s": pa.array([datetime.time(8, 15, 0), None] * 5, pa.time32("s")),
+            "time64_us": pa.array(
+                [datetime.time(8, 15, 0), datetime.time(8, 15, 0, 654321)] * 5,
+                pa.time64("us"),
+            ),
+            "dec128_col": pa.array(
+                [
+                    decimal.Decimal("12.34"),
+                    decimal.Decimal("12.30"),
+                    decimal.Decimal("-0.00"),
+                    decimal.Decimal("0.00"),
+                    None,
+                ]
+                * 2,
+                pa.decimal128(10, 2),
+            ),
+            "dec128_small": pa.array(
+                [decimal.Decimal("0.00000010"), decimal.Decimal("0.00000001")] * 5,
+                pa.decimal128(18, 8),
+            ),
+            "dec256_col": pa.array(
+                [decimal.Decimal("123456789012345678901234567890.12345"), None] * 5,
+                pa.decimal256(40, 5),
+            ),
+            "dict_col": pa.DictionaryArray.from_arrays(
+                pa.array([0, 1, 2, None, 0, 1, 2, 0, 1, 2], pa.int8()),
+                pa.array(["  ", "alpha", "beta"], pa.string()),
+            ),
+            "binary_col": pa.array([b"abc", b"", None, b"\x00"] + [b"x"] * 6, pa.binary()),
+            "list_col": pa.array(
+                [[1, 2], [], None, [3]] + [[4, 5]] * 6,
+                pa.list_(pa.int64()),
+            ),
+            "struct_col": pa.array(
+                [{"a": 1, "b": "x"}, {"a": None, "b": " "}, None, {"a": 3, "b": ""}]
+                + [{"a": 0, "b": "z"}] * 6,
+                pa.struct([("a", pa.int64()), ("b", pa.string())]),
+            ),
+            "map_col": pa.array(
+                [[("k", 1)], [], None, [("m", 2)]] + [[("n", 3)]] * 6,
+                pa.map_(pa.string(), pa.int64()),
+            ),
+        }
+    )
+    content = _parquet_bytes(table)
+    actual = read.read_parquet(content, {})
+    expected = _legacy_read_parquet(content, {})
+    assert actual.schema == expected.schema
+    assert actual.to_pylist() == expected.to_pylist()
+
+    # Column subset + privacy check before materializing table.
+    subset = read.read_parquet(content, {"columns": ["str_col", "float64_col", "list_col"]})
+    assert (
+        subset.to_pylist()
+        == _legacy_read_parquet(
+            content, {"columns": ["str_col", "float64_col", "list_col"]}
+        ).to_pylist()
+    )
+    private_bytes = _parquet_bytes(pa.table({"voter_id": ["1"], "votes": [5]}))
+    with pytest.raises(ValueError, match="single voters: voter_id"):
+        read.read_parquet(private_bytes, {"columns": ["votes"]})
+
+
+def test_read_parquet_handles_empty_tables_multi_chunks_and_dense_float_patches():
+    empty = pa.table({"a": pa.array([], pa.int64()), "b": pa.array([], pa.float64())})
+    empty_bytes = _parquet_bytes(empty)
+    actual_empty = read.read_parquet(empty_bytes, {})
+    assert actual_empty.num_rows == 0
+    assert actual_empty.schema == pa.schema([("a", pa.string()), ("b", pa.string())])
+
+    # Multi-chunk array with > 256 extreme floats exercises the bulk patch path.
+    vals = [1e-6 * (i + 1) if i % 2 == 0 else float(i) for i in range(600)]
+    vals[0] = -0.0
+    vals[1] = 1e20
+    col = pa.chunked_array([pa.array(vals[:300]), pa.array(vals[300:])], pa.float64())
+    table = pa.table({"x": col})
+    assert read.column_to_string(col).to_pylist() == [read.text(v) for v in vals]
+    assert (
+        read.read_parquet(_parquet_bytes(table), {}).to_pylist()
+        == _legacy_read_parquet(_parquet_bytes(table), {}).to_pylist()
+    )
+
+    # Zero-chunk column and float16 / all-float (no integer) path.
+    assert read.column_to_string(pa.chunked_array([], type=pa.float64())).to_pylist() == []
+    non_int = pa.chunked_array([pa.array([0.5, 1.25, float("nan"), None], pa.float64())])
+    assert read.column_to_string(non_int).to_pylist() == ["0.5", "1.25", "nan", None]
+    f16 = pa.chunked_array([pa.array([0.0, -0.0, 3.0, 0.5, None], pa.float16())])
+    assert read.column_to_string(f16).to_pylist() == ["0", "0", "3", "0.5", None]
+
+    # Duplicate-free empty-column table and float/bool all-null column.
+    all_null_float = pa.table({"x": pa.array([None, None], pa.float64())})
+    assert read.read_parquet(_parquet_bytes(all_null_float), {}).to_pylist() == [
+        {"x": None},
+        {"x": None},
+    ]
+
+    # Dictionary arrays containing null inside the dictionary itself (tested in-memory).
+    dict_with_null = pa.chunked_array(
+        [
+            pa.DictionaryArray.from_arrays(
+                pa.array([0, 1, 2, None], pa.int8()),
+                pa.array(["  ", "alpha", None], pa.string()),
+            )
+        ]
+    )
+    assert read.column_to_string(dict_with_null).to_pylist() == [None, "alpha", None, None]
+
+    # Raw table integration preserves empty/whitespace -> None and column normalization.
+    mixed = _parquet_bytes(pa.table({"My Col": ["  ", "  val  "], "Flag": [True, False]}))
+    assert read.raw_table("a", {"format": "parquet"}, mixed).to_pylist() == [
+        {"my_col": None, "flag": "true"},
+        {"my_col": "val", "flag": "false"},
+    ]
+
+
+def test_download_sends_explicit_user_agent(monkeypatch):
+    seen: list[str | None] = []
+    real_client = httpx.Client
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers.get("user-agent"))
+        return httpx.Response(200, content=b"a,b\n1,2\n")
+
+    def fake_client(**kwargs):
+        return real_client(transport=httpx.MockTransport(handler), **kwargs)
+
+    monkeypatch.setattr(read.httpx, "Client", fake_client)
+    assert read.download("https://example.org/data.csv", {"format": "csv"}) == b"a,b\n1,2\n"
+    assert seen == [read.USER_AGENT]
+
+
+def test_checked_response_rejects_206_content_length_mismatch_and_html_stubs():
+    req = httpx.Request("GET", "https://example.org/data.csv")
+
+    partial = httpx.Response(206, content=b"a,b\n", request=req)
+    with pytest.raises(ValueError, match="206"):
+        read.checked_response(partial, {"format": "csv"})
+
+    short = httpx.Response(200, content=b"a,b\n", headers={"Content-Length": "100"}, request=req)
+    with pytest.raises(httpx.RemoteProtocolError, match="Content-Length"):
+        read.checked_response(short, {"format": "csv"})
+
+    bad_cl = httpx.Response(200, content=b"a", headers={"Content-Length": "abc"}, request=req)
+    with pytest.raises(ValueError, match="invalid Content-Length"):
+        read.checked_response(bad_cl, {"format": "csv"})
+
+    neg_cl = httpx.Response(200, content=b"a", headers={"Content-Length": "-1"}, request=req)
+    with pytest.raises(ValueError, match="negative Content-Length"):
+        read.checked_response(neg_cl, {"format": "csv"})
+
+    # Gzip responses carry compressed Content-Length against decompressed content.
+    gz_body = gzip.compress(b"a,b\n1,2\n" * 50)
+    gz_resp = httpx.Response(
+        200,
+        content=gz_body,
+        headers={"Content-Encoding": "gzip", "Content-Length": str(len(gz_body))},
+        request=req,
+    )
+    assert read.checked_response(gz_resp, {"format": "csv"}).content.startswith(b"a,b\n")
+
+    for stub in (
+        b"<!DOCTYPE html><html><body>Access denied</body></html>",
+        b"\xef\xbb\xbf  <!-- waf -->\n<html><head><title>403</title></head></html>",
+        b"<center><h1>403 Forbidden</h1></center>",
+    ):
+        resp = httpx.Response(200, content=stub, request=req)
+        with pytest.raises(ValueError, match="HTML response stub"):
+            read.checked_response(resp, {"format": "csv"})
+
+    div_stub = httpx.Response(
+        200,
+        content=b'<div class="challenge">verify</div>',
+        headers={"Content-Type": "text/html; charset=utf-8"},
+        request=req,
+    )
+    with pytest.raises(ValueError, match="HTML response stub"):
+        read.checked_response(div_stub, {"format": "json"})
+
+    # Misconfigured text/html header on genuine CSV or XML still passes.
+    csv_as_html = httpx.Response(
+        200, content=b"a,b\n1,2\n", headers={"Content-Type": "text/html"}, request=req
+    )
+    assert read.checked_response(csv_as_html, {"format": "csv"}).content == b"a,b\n1,2\n"
+
+    xml_ok = httpx.Response(
+        200,
+        content=b'<?xml version="1.0"?><Return/>',
+        headers={"Content-Type": "text/xml"},
+        request=req,
+    )
+    assert read.checked_response(xml_ok, {"format": "xml"}).content.startswith(b"<?xml")
+
+    # HTML endpoints must never trigger the HTML-stub guard.
+    html_ok = httpx.Response(
+        200, content=b"<!doctype html><html><body>ok</body></html>", request=req
+    )
+    assert read.checked_response(html_ok, {"format": "html"}).content.startswith(b"<!doctype")
+
+
+def test_download_with_retries_honors_retry_after_jitter_and_does_not_retry_403(monkeypatch):
+    req = httpx.Request("GET", "https://example.org/data.csv")
+    waits: list[float] = []
+    monkeypatch.setattr(read.time, "sleep", waits.append)
+    monkeypatch.setattr(read.random, "uniform", lambda low, high: high)
+
+    resp_429 = httpx.Response(429, headers={"Retry-After": "12"}, request=req)
+    resp_503 = httpx.Response(503, headers={"Retry-After": "999"}, request=req)
+    outcomes: list[object] = [
+        httpx.HTTPStatusError("busy", request=req, response=resp_429),
+        httpx.HTTPStatusError("down", request=req, response=resp_503),
+        b"ok",
+    ]
+
+    def fake_download(address, how):
+        item = outcomes.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+    monkeypatch.setattr(read, "download", fake_download)
+    assert read.download_with_retries("https://example.org/data.csv", {"format": "csv"}) == b"ok"
+    assert waits == [15.0, 150.0]
+
+    # 403 and non-retryable ValueError (e.g. 206 / HTML stub) fail immediately without sleeping.
+    waits.clear()
+    resp_403 = httpx.Response(403, request=req)
+
+    def forbidden(address, how):
+        raise httpx.HTTPStatusError("forbidden", request=req, response=resp_403)
+
+    monkeypatch.setattr(read, "download", forbidden)
+    with pytest.raises(httpx.HTTPStatusError):
+        read.download_with_retries("https://example.org/data.csv", {"format": "csv"})
+    assert waits == []
+
+    def html_stub(address, how):
+        raise ValueError("got an HTML response stub")
+
+    monkeypatch.setattr(read, "download", html_stub)
+    with pytest.raises(ValueError, match="HTML response stub"):
+        read.download_with_retries("https://example.org/data.csv", {"format": "csv"})
+    assert waits == []
+
+
+def test_retry_delay_handles_malformed_or_non_finite_retry_after(monkeypatch):
+    req = httpx.Request("GET", "https://example.org/data.csv")
+    monkeypatch.setattr(read.random, "uniform", lambda low, high: 0.0)
+    for header in ("not-a-number", "nan", "inf", "-5"):
+        err = httpx.HTTPStatusError(
+            "busy",
+            request=req,
+            response=httpx.Response(429, headers={"Retry-After": header}, request=req),
+        )
+        assert read.retry_delay(5, err) == 5.0
