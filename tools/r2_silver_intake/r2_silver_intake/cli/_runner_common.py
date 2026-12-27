@@ -1486,7 +1486,12 @@ def duckdb_stream_csv_to_parquet(
     ]
     if eff_skip > 0:
         base_opts.append(f"skip={eff_skip}")
-    if encoding.strip().lower() in ("latin-1", "latin1", "iso-8859-1", "cp1252"):
+    enc_low = encoding.strip().lower()
+    if enc_low in ("cp1252", "windows-1252"):
+        base_opts.append("encoding='cp1252'")
+    elif enc_low == "iso-8859-1":
+        base_opts.append("encoding='iso-8859-1'")
+    elif enc_low in ("latin-1", "latin1"):
         base_opts.append("encoding='latin-1'")
     if use_quote_none:
         base_opts.append("quote=''")

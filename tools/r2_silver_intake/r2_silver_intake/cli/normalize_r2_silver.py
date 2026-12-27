@@ -2426,6 +2426,8 @@ def _effective_silver_route(row: dict[str, Any]) -> str:
         if rk in _NON_CVR_SUMMARY_REROUTE_EXCEL_KEYS:
             return "excel"
     if not route.startswith(("skip_", "quarantine_")) and route != "pdf_needs_ocr":
+        if rk_low.endswith((".rds", ".rda", ".rdata", ".rds.gz", ".rda.gz", ".rdata.gz")):
+            return "unmapped"
         if _is_kml_row(row):
             return "geojson"
         if _is_sqlite_structured_row(row):

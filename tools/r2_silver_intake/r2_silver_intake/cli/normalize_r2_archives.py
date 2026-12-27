@@ -73,6 +73,7 @@ from r2_silver_intake.common import (
 )
 from r2_silver_intake.intake.adapters import cvr_canonical
 from r2_silver_intake.intake.adapters.archive_unpacker import (
+    _detect_census_member_encoding,
     _validate_archive_member_path,
     _write_stream_to_safe_path,
     convert_gis_to_geojson_silver,
@@ -1241,12 +1242,14 @@ def _emit_vra_sec203_zip_duckdb(
                 fname = f"arch_tab_{slug}__{mem_slug}.parquet"
                 out_pq = out_dir / fname
                 silver_key = f"silver/v1/tabular/{fname}"
+                mem_enc = _detect_census_member_encoding(tmp_csv)
                 sres = duckdb_stream_csv_to_parquet(
                     tmp_csv,
                     out_pq,
                     source_r2_key=r2_key,
                     source_sha256=sha256,
                     source_member=m,
+                    encoding=mem_enc,
                     visibility="public",
                 )
                 extra_meta: dict[str, Any] = {
@@ -1255,6 +1258,7 @@ def _emit_vra_sec203_zip_duckdb(
                     "source_group": source_group,
                     "source_member": m,
                     "source_file_count": 1,
+                    "detected_encoding": mem_enc,
                     "streamed_via": "duckdb_stream_csv_to_parquet",
                 }
                 if extra_meta_updates:

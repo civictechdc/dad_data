@@ -753,6 +753,8 @@ def test_control7_repo_leak_hygiene() -> None:
         pkg_root / "r2_silver_intake" / "intake" / "adapters" / "archive_unpacker.py",
         pkg_root / "r2_silver_intake" / "intake" / "adapters" / "tabular.py",
         pkg_root / "r2_silver_intake" / "intake" / "adapters" / "cvr_canonical.py",
+        pkg_root / "r2_silver_intake" / "io_utils.py",
+        pkg_root / "r2_silver_intake" / "cli" / "_runner_common.py",
         pkg_root / "r2_silver_intake" / "cli" / "normalize_r2_archives.py",
         pkg_root / "r2_silver_intake" / "cli" / "normalize_r2_silver.py",
         Path(__file__).resolve(),
@@ -1493,11 +1495,17 @@ def test_acs_20191_seq0178_and_vra_sec203_streaming_and_cli_guards(tmp_path: Pat
 
     # 2. VRA Sec203 ZIP streams via DuckDB (including quoted header with embedded comma).
     sec203_zip = tmp_path / "Sec203_PUF_2021_12_01.zip"
+    ascii_pad = (b'"050","County",1000\n') * 5000  # >95 KiB ASCII prefix before deep cp1252
     sec203_zip.write_bytes(
         _zip_bytes(
             {
                 "sect203_All_Areas.csv": (
-                    b'"state,code",area_name,cvap_total\nCA,Los Angeles,5000000\n'
+                    b'"state,code",area_name,cvap_total\n'
+                    + ascii_pad
+                    + b'"35013","Do\xf1a Ana County (St. John\x92s)",142000\n'
+                ),
+                "sect203_Iso_Fallback.csv": (
+                    b"state_code,area_name,cvap_total\nAA,Ctrl\x81Area,42\n"
                 ),
                 "readme.pdf": b"%PDF-1.4\n",
             }
@@ -1517,9 +1525,20 @@ def test_acs_20191_seq0178_and_vra_sec203_streaming_and_cli_guards(tmp_path: Pat
         bucket="test-bucket",
     )
     assert not vra_pii
-    assert len(vra_outs) == 1
-    pq_file = stage_dir / vra_outs[0][1]["silver_r2_key"]
-    assert pq.read_metadata(pq_file).num_rows == 1
+    assert len(vra_outs) == 2
+    by_mem = {}
+    for _, art in vra_outs:
+        rec_json = json.loads(
+            (stage_dir / f"{art['silver_r2_key']}.sha256.json").read_text(encoding="utf-8")
+        )
+        by_mem[rec_json["extra_meta"]["source_member"]] = (art, rec_json["extra_meta"])
+    assert by_mem["sect203_All_Areas.csv"][1]["detected_encoding"] == "cp1252"
+    assert by_mem["sect203_Iso_Fallback.csv"][1]["detected_encoding"] == "iso-8859-1"
+    pq_all = stage_dir / by_mem["sect203_All_Areas.csv"][0]["silver_r2_key"]
+    assert pq.read_metadata(pq_all).num_rows == 5001
+    df_all = pd.read_parquet(pq_all)
+    assert len(df_all) == 5001
+    assert "Doña Ana County (St. John’s)" in set(df_all["area_name"])
 
     # 3. Archive CLI kind classification + disjointness (.kml.gz & .sqlite3.gz owned by silver).
     assert (
@@ -1624,4 +1643,24 @@ def test_acs_20191_seq0178_and_vra_sec203_streaming_and_cli_guards(tmp_path: Pat
             {"r2_key": "raw/co/adams_2024g_cvr_redacted.xlsx", "route": "excel"}
         )
         == "cvr_canonical"
+    )
+    assert (
+        _effective_silver_route(
+            {
+                "r2_key": "raw/tier18e/imai_wru_v4/wru-data-mid_c.rds",
+                "route": "tabular",
+                "detected_format": "tsv",
+            }
+        )
+        == "unmapped"
+    )
+    assert (
+        _effective_silver_route(
+            {
+                "r2_key": "raw/w5/replication-file-01052020.Rdata",
+                "route": "tabular",
+                "detected_format": "tsv",
+            }
+        )
+        == "unmapped"
     )

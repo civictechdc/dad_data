@@ -95,6 +95,8 @@ def decode_text_bytes(raw: bytes, *, hint_encoding: str = "") -> str:
     elif (bomless_enc := detect_bomless_utf16(raw)) is not None:
         text = raw.decode(bomless_enc, errors="replace").lstrip("\ufeff")
         decoded_utf16 = True
+    elif hint_low in ("iso-8859-1", "latin-1", "latin1"):
+        text = raw.decode("latin-1")
     else:
         try:
             text = raw.decode("utf-8")
