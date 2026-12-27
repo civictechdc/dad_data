@@ -275,6 +275,9 @@ export function unexplainedInState(year: number, stateAbbr: string): ReadonlySet
   return new Set(rules.filter((r) => r.stateTotalWrong).flatMap((r) => allCounts(r).filter((count) => !traced(r.erratumId, count))));
 }
 
+/** The label of the state's own count, next to a wrong number. */
+export const OWN_COUNT = "The state's own count";
+
 const officialCount = (counts: HeldCount[]) => `We use the state's own count of ${listOf(counts.map((c) => COUNT_WORDS[c]))} instead.`;
 
 /** One place can have several errors in a year, such as wrong registered voters and wrong ballots. */

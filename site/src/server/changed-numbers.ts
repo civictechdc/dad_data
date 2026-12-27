@@ -6,7 +6,7 @@
 import { comparedFiles } from './compared.js';
 import type { CoreStore, CountyYearRecord } from './core-store.js';
 import { countyPath, townPath } from '../places.js';
-import { COUNT_WORDS, listOf } from './held-back.js';
+import { COUNT_WORDS, listOf, OWN_COUNT } from './held-back.js';
 import { kindOf, OFFICE_COLUMNS, surveyNumber, type Count, type Office } from './offices.js';
 import { loadOptionalParquetTable } from './sources.js';
 import type { ChangedNumbers, ChangeList, InconsistentNumbers, VcuJurisdictionRow } from './types.js';
@@ -194,19 +194,22 @@ function ofTotals(store: CoreStore, changes: Changes, offices: readonly Office[]
       if (before !== null) filed = (filed ?? 0) + before;
     }
     if (!changed.length || used === filed) return [];
-    for (const [office, c] of changed) {
+    // Where the other changes only traded numbers, the state's own counts alone make the difference.
+    const [ownCounts, others] = [true, false].map((isOwn) => changed.filter(([o]) => o.official.has(kindOf(count)) === isOwn)) as [typeof changed, typeof changed];
+    const isTrade = others.reduce((sum, [, c]) => sum + (c.number ?? 0) - (c.filed ?? 0), 0) === 0;
+    for (const [office, c] of ownCounts.length && isTrade ? ownCounts : changed) {
       reasons.push(...c.reasons);
       for (const table of c.tables) behind[table].add(office);
     }
     return [line(count, filed, used)];
   });
   if (!numbers.length) return null;
-  const places = [...new Set(LISTS.flatMap((table) => [...behind[table]]))].flatMap((o) => pages.get(o) ?? []);
+  const places = LISTS.flatMap((table) => [...behind[table]].flatMap((o) => pages.get(o) ?? []));
   return {
     note: `${problems(reasons, offices[0]!.year)} ${didWith(behind, name)}, which changes ${numbers.length === 1 ? 'this total' : 'these totals'}.`,
     numbers,
     reasons: [],
-    places: places.sort((a, b) => a.name.localeCompare(b.name)),
+    places: together(places),
     tables: LISTS.filter((table) => behind[table].size),
     files: comparedFiles(store.catalog, offices[0]!.year, [], '', offices),
   };
@@ -218,7 +221,12 @@ export interface NumberBoxes {
   inconsistent: InconsistentNumbers | null;
 }
 
-function boxes(inconsistent: InconsistentNumbers | null, changedAmong: (counts: readonly Count[]) => ChangedNumbers | null): NumberBoxes {
+/** The places of both lists, each once. */
+const together = (...lists: ReadonlyArray<readonly Page[]>): Page[] =>
+  [...new Map(lists.flat().map((page) => [page.path, page])).values()].sort((a, b) => a.name.localeCompare(b.name));
+
+/** `namesOwnCounts`: whether the places of the changed numbers are the ones with the state's own count, whose filed numbers are inconsistent. */
+function boxes(inconsistent: InconsistentNumbers | null, changedAmong: (counts: readonly Count[]) => ChangedNumbers | null, namesOwnCounts = false): NumberBoxes {
   const marked = new Set(inconsistent?.numbers.map((n) => n.label));
   const both = inconsistent && changedAmong(COUNTS.filter((count) => marked.has(label(count))));
   return {
@@ -230,9 +238,11 @@ function boxes(inconsistent: InconsistentNumbers | null, changedAmong: (counts: 
           numbers: inconsistent.numbers.map((n) => {
             const change = both.numbers.find((c) => c.label === n.label);
             const ours = change?.others[0]!.value;
-            return change ? { ...n, filed: change.filed, others: [...(n.others.some((o) => o.value === ours) ? [] : [{ label: 'After our change', value: ours! }]), ...n.others] } : n;
+            // The page uses the state's own total, if there is one, and not what the offices add up to.
+            return change ? { ...n, filed: change.filed, others: [...(n.others.some((o) => o.label === OWN_COUNT) ? [] : [{ label: 'After our change', value: ours! }]), ...n.others] } : n;
           }),
           reasons: [...inconsistent.reasons, ...both.reasons],
+          ...(namesOwnCounts && both.places.length && { towns: together(inconsistent.towns ?? [], both.places) }),
         }
       : inconsistent,
   };
@@ -270,5 +280,5 @@ export async function boxesOfState(store: CoreStore, stateAbbr: string, stateNam
   const changes = await loadChanges(year);
   // Whole states can have changes in hundreds of offices. The page names the ones with the state's own count.
   const pages = new Map([...pagesOfOffices(store, stateAbbr, year)].filter(([office]) => office.official.size));
-  return boxes(inconsistent, (counts) => ofTotals(store, changes, offices, counts, stateName, pages));
+  return boxes(inconsistent, (counts) => ofTotals(store, changes, offices, counts, stateName, pages), true);
 }

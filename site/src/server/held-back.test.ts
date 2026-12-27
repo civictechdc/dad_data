@@ -383,6 +383,14 @@ test('A total that uses the state\'s own count says so, and names the places', a
   assert.deepEqual(jersey.changed!.tables, ['survey-inconsistent-numbers']);
 });
 
+test('A state with its own total shows no total in between, and names every place with a count of its own', async () => {
+  const utah = (await getStateDetail('UT', 2016))!.inconsistent!;
+  const ballots = utah.numbers.find((n) => n.label === 'Ballots cast')!;
+  assert.equal(ballots.others[0]!.label, "The state's own count");
+  assert.ok(!ballots.others.some((o) => o.label === 'After our change'));
+  for (const name of ['Cache County', 'Iron County', 'Utah County', 'Washington County']) assert.ok(utah.towns!.some((t) => t.name === name), name);
+});
+
 test('A town with the state\'s own count of ballots gets its rates from it', async () => {
   const store = await getCoreStore();
   const town = store.vcuByStateYear.get('2022:VT')!.find((t) => t.heldBack?.official?.ballots && t.registeredVoters)!;
