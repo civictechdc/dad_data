@@ -194,6 +194,7 @@ Each has its own README, settings and tests.
 
 - `tools/wait_time_poller/` saves the live waiting times that counties post on Election Day. It is not running yet.
 - `tools/voter_panel_partner_kit/` lets a group that holds voter files count how many voters each county added and removed, without sharing anything about a voter.
+- `tools/nc_mail_arrival/` counts when North Carolina mail ballots arrived by county and race, hiding any group small enough to identify a voter.
 
 ## Known wrong survey numbers
 

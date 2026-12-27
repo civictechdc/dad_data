@@ -45,6 +45,16 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - run: uv sync --locked
       - run: uv run --locked pytest
+  nc_mail_arrival:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: tools/nc_mail_arrival
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked
+      - run: uv run --locked pytest
   r2_silver_intake:
     runs-on: ubuntu-latest
     defaults:

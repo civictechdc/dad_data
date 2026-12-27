@@ -1,0 +1,663 @@
+"""Comprehensive 2D k>=11 complementary-suppression and DuckDB invariant tests for NC mail race."""
+
+from __future__ import annotations
+
+import ast
+import importlib.util
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+from typing import Any
+
+import duckdb
+import pandas as pd
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+from helpers import (
+    apply_arrow_schema,
+    assert_entity_grain_pii_clean,
+    assert_odcs_arrow_parity,
+    build_odcs_contract,
+    verify_parquet_receipt,
+)
+
+TOOL_DIR = Path(__file__).resolve().parents[1]
+SCRIPTS_DIR = TOOL_DIR
+
+
+def _load_nc_mod() -> Any:
+    mod_path = SCRIPTS_DIR / "reingest_nc_mail_dates.py"
+    mod_name = "test_nc_k11_reingest_mod"
+    spec = importlib.util.spec_from_file_location(mod_name, mod_path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[mod_name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _make_race_row(
+    *,
+    year: int = 2024,
+    fips: str = "37001",
+    county: str = "ALAMANCE",
+    channel: str = "domestic_mail",
+    race: str,
+    eth: str = "NOT HISPANIC OR NOT LATINO",
+    sent: int,
+    returned: int,
+    accepted: int,
+    cured: int = 0,
+    rej_late: int = 0,
+    rej_swe: int = 0,
+    rej_other: int = 0,
+    arrived_post_eday: int | None = None,
+) -> dict[str, Any]:
+    rej_total = rej_late + rej_swe + rej_other
+    assert accepted + rej_total == returned
+    post = rej_late if arrived_post_eday is None else arrived_post_eday
+    return {
+        "Year": year,
+        "election_date": f"{year}-11-05",
+        "State_Abbr": "NC",
+        "county_fips_2022": fips,
+        "county_name": county,
+        "mail_channel": channel,
+        "race": race,
+        "ethnicity": eth,
+        "race_taxonomy_vintage": "state_voter_file_legacy",
+        "ballots_sent": sent,
+        "ballots_returned": returned,
+        "ballots_accepted": accepted,
+        "ballots_cured": cured,
+        "ballots_rejected_total": rej_total,
+        "rej_postal_late": rej_late,
+        "rej_signature_witness_envelope": rej_swe,
+        "arrived_post_eday": post,
+        "share_arrived_by_t7": 0.5 if returned else None,
+        "share_arrived_by_t3": 0.8 if returned else None,
+        "share_arrived_by_t1": 0.9 if returned else None,
+        "share_arrived_by_t0": round(1.0 - post / returned, 6) if returned else None,
+        "late_rejection_rate": round(rej_late / returned, 6) if returned else None,
+        "signature_witness_defect_rate": round(rej_swe / returned, 6) if returned else None,
+    }
+
+
+def _write_typed_race_parquet(nc_mod: Any, sup_df: pd.DataFrame, dest: Path) -> None:
+    typed_race = apply_arrow_schema(
+        sup_df[[f.name for f in nc_mod.NC_MAIL_ARRIVAL_COUNTY_RACE_K11_SCHEMA]],
+        nc_mod.NC_MAIL_ARRIVAL_COUNTY_RACE_K11_SCHEMA,
+    )
+    pq.write_table(
+        pa.Table.from_pandas(
+            typed_race,
+            schema=nc_mod.NC_MAIL_ARRIVAL_COUNTY_RACE_K11_SCHEMA,
+            preserve_index=False,
+        ),
+        dest,
+    )
+
+
+def _assert_duckdb_invariants(nc_mod: Any, race_pq: Path, county_pq: Path) -> None:
+    """Verify all B-12 2D disclosure invariants using DuckDB CLI."""
+    duckdb_bin = shutil.which("duckdb")
+
+    checks = {
+        "row_ret_minus_acc_leak": f"""
+            SELECT COUNT(*) FROM read_parquet('{race_pq}')
+            WHERE NOT k_suppressed
+              AND ballots_rejected_total IS NULL
+              AND ballots_returned IS NOT NULL AND ballots_accepted IS NOT NULL
+              AND (ballots_returned - ballots_accepted) BETWEEN 1 AND 10
+        """,
+        "row_ret_minus_rej_leak": f"""
+            SELECT COUNT(*) FROM read_parquet('{race_pq}')
+            WHERE NOT k_suppressed
+              AND ballots_accepted IS NULL
+              AND ballots_returned IS NOT NULL AND ballots_rejected_total IS NOT NULL
+              AND (ballots_returned - ballots_rejected_total) BETWEEN 1 AND 10
+        """,
+        "row_ret_minus_rej_parts_leak": f"""
+            SELECT COUNT(*) FROM read_parquet('{race_pq}')
+            WHERE NOT k_suppressed
+              AND (ballots_accepted IS NULL OR ballots_rejected_total IS NULL)
+              AND ballots_returned IS NOT NULL
+              AND (rej_postal_late IS NOT NULL OR rej_signature_witness_envelope IS NOT NULL)
+        """,
+        "row_rej_total_minus_swe_leak": f"""
+            SELECT COUNT(*) FROM read_parquet('{race_pq}')
+            WHERE NOT k_suppressed
+              AND rej_postal_late IS NULL
+              AND ballots_rejected_total IS NOT NULL
+              AND rej_signature_witness_envelope IS NOT NULL
+        """,
+        "row_rej_total_minus_late_leak": f"""
+            SELECT COUNT(*) FROM read_parquet('{race_pq}')
+            WHERE NOT k_suppressed
+              AND rej_signature_witness_envelope IS NULL
+              AND ballots_rejected_total IS NOT NULL
+              AND rej_postal_late IS NOT NULL
+        """,
+        "row_share_t0_rej_late_leak": f"""
+            SELECT COUNT(*) FROM read_parquet('{race_pq}')
+            WHERE NOT k_suppressed
+              AND rej_postal_late IS NULL
+              AND share_arrived_by_t0 IS NOT NULL
+        """,
+        "row_share_t0_small_post_eday_leak": f"""
+            SELECT COUNT(*) FROM read_parquet('{race_pq}')
+            WHERE NOT k_suppressed
+              AND share_arrived_by_t0 IS NOT NULL
+              AND ballots_returned IS NOT NULL
+              AND ROUND((1.0 - share_arrived_by_t0) * ballots_returned) BETWEEN 1 AND 10
+        """,
+        "row_rate_times_denom_leak": f"""
+            SELECT COUNT(*) FROM read_parquet('{race_pq}')
+            WHERE NOT k_suppressed
+              AND (
+                (rej_postal_late IS NULL AND late_rejection_rate IS NOT NULL)
+                OR (
+                  rej_signature_witness_envelope IS NULL
+                  AND signature_witness_defect_rate IS NOT NULL
+                )
+                OR (
+                  ballots_rejected_total IS NULL
+                  AND (
+                    late_rejection_rate IS NOT NULL
+                    OR signature_witness_defect_rate IS NOT NULL
+                  )
+                )
+                OR (
+                  ballots_accepted IS NULL
+                  AND (
+                    late_rejection_rate IS NOT NULL
+                    OR signature_witness_defect_rate IS NOT NULL
+                  )
+                )
+              )
+        """,
+        "unpublished_null_sent_or_returned": f"""
+            SELECT COUNT(*) FROM read_parquet('{race_pq}')
+            WHERE NOT k_suppressed
+              AND (ballots_sent IS NULL OR ballots_returned IS NULL)
+        """,
+        "single_row_non_collapsed_stratum": f"""
+            SELECT COUNT(*) FROM (
+                SELECT Year, county_fips_2022, mail_channel,
+                       COUNT(*) AS n_rows,
+                       COUNT(*) FILTER (WHERE race = 'ALL_SUPPRESSED') AS n_rollover,
+                       COUNT(*) FILTER (
+                         WHERE ballots_sent IS NULL
+                            OR ballots_returned IS NULL
+                            OR ballots_accepted IS NULL
+                            OR ballots_cured IS NULL
+                            OR ballots_rejected_total IS NULL
+                            OR rej_postal_late IS NULL
+                            OR rej_signature_witness_envelope IS NULL
+                       ) AS n_any_null
+                FROM read_parquet('{race_pq}')
+                GROUP BY Year, county_fips_2022, mail_channel
+                HAVING n_rows = 1 AND n_rollover = 0 AND n_any_null > 0
+            )
+        """,
+        "multi_row_rollover_small_residual": f"""
+            SELECT COUNT(*) FROM (
+                SELECT r.Year, r.county_fips_2022, r.mail_channel,
+                       COUNT(*) AS n_rows,
+                       COUNT(*) FILTER (WHERE r.race = 'ALL_SUPPRESSED') AS n_rollover,
+                       a.ballots_sent - COALESCE(SUM(r.ballots_sent), 0) AS sent_res
+                FROM read_parquet('{county_pq}') a
+                JOIN read_parquet('{race_pq}') r USING (Year, county_fips_2022, mail_channel)
+                GROUP BY r.Year, r.county_fips_2022, r.mail_channel, a.ballots_sent
+                HAVING n_rows > 1 AND n_rollover > 0 AND sent_res BETWEEN 1 AND 10
+            )
+        """,
+        "visible_small_cell_1_to_10": f"""
+            SELECT COUNT(*) FROM read_parquet('{race_pq}')
+            WHERE ballots_sent BETWEEN 1 AND 10
+               OR ballots_returned BETWEEN 1 AND 10
+               OR ballots_accepted BETWEEN 1 AND 10
+               OR ballots_cured BETWEEN 1 AND 10
+               OR ballots_rejected_total BETWEEN 1 AND 10
+               OR rej_postal_late BETWEEN 1 AND 10
+               OR rej_signature_witness_envelope BETWEEN 1 AND 10
+        """,
+    }
+    for col in nc_mod.NC_RACE_K11_STRATUM_COMPLEMENTARY_COLS:
+        if col in ("ballots_accepted", "ballots_cured", "ballots_rejected_total"):
+            eff_cond = f"{col} IS NULL AND (ballots_returned IS NULL OR ballots_returned > 0)"
+        elif col in ("rej_postal_late", "rej_signature_witness_envelope"):
+            eff_cond = (
+                f"{col} IS NULL AND (ballots_returned IS NULL OR ballots_returned > 0) "
+                "AND (ballots_rejected_total IS NULL OR ballots_rejected_total > 0)"
+            )
+        else:
+            eff_cond = f"{col} IS NULL"
+        checks[f"stratum_effective_single_null_{col}"] = f"""
+            SELECT COUNT(*) FROM (
+                SELECT Year, county_fips_2022, mail_channel
+                FROM read_parquet('{race_pq}')
+                GROUP BY Year, county_fips_2022, mail_channel
+                HAVING COUNT(*) > 1 AND COUNT(*) FILTER (WHERE {eff_cond}) = 1
+            )
+        """
+
+    for name, sql in checks.items():
+        if duckdb_bin is not None:
+            proc = subprocess.run(
+                [duckdb_bin, "-csv", "-noheader", "-c", sql],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            val = int(proc.stdout.strip())
+        else:
+            val = int(duckdb.sql(sql).fetchall()[0][0])
+        assert val == 0, f"Invariant {name} failed with {val} violations"
+
+
+def test_canonical_2d_suppression_blocks_all_leaks_and_regressions(tmp_path: Path) -> None:
+    """Block row subtraction, share_arrived_by_t0, zero-parent partners, rollovers, and n=1."""
+    nc_mod = _load_nc_mod()
+    rows = [
+        # 37001: small rejection (1), small accepted (5), small sub-rejection (2 vs 13),
+        # plus small arrived_post_eday (3) with rej_late=0 (uocava-style), plus healthy WHITE.
+        _make_race_row(fips="37001", race="ASIAN", sent=35, returned=32, accepted=31, rej_late=1),
+        _make_race_row(fips="37001", race="BLACK", sent=30, returned=20, accepted=5, rej_late=15),
+        _make_race_row(
+            fips="37001", race="HISPANIC", sent=60, returned=55, accepted=40, rej_late=2, rej_swe=13
+        ),
+        _make_race_row(
+            fips="37001",
+            race="OTHER",
+            sent=80,
+            returned=50,
+            accepted=50,
+            arrived_post_eday=3,
+        ),
+        _make_race_row(
+            fips="37001",
+            race="WHITE",
+            sent=200,
+            returned=180,
+            accepted=150,
+            rej_late=15,
+            rej_swe=15,
+        ),
+        # 37003 (Case A): BLACK has ballots_returned=0 (smaller sent than WHITE) -> MUST pick WHITE
+        # rather than BLACK so visible BLACK.ballots_returned=0 cannot prove BLACK=0.
+        _make_race_row(
+            fips="37003",
+            county="ALEXANDER",
+            race="ASIAN",
+            sent=50,
+            returned=40,
+            accepted=37,
+            cured=3,
+            rej_late=3,
+        ),
+        _make_race_row(
+            fips="37003", county="ALEXANDER", race="BLACK", sent=20, returned=0, accepted=0
+        ),
+        _make_race_row(
+            fips="37003", county="ALEXANDER", race="WHITE", sent=200, returned=180, accepted=180
+        ),
+        # 37005 (Case B): BLACK has ballots_rejected_total=0 (smaller sent than WHITE) -> MUST pick
+        # WHITE for rej_postal_late rather than BLACK so BLACK.rej_total=0 cannot prove late=0.
+        _make_race_row(
+            fips="37005",
+            county="ALLEGHANY",
+            race="HISPANIC",
+            sent=60,
+            returned=55,
+            accepted=40,
+            rej_late=2,
+            rej_swe=13,
+        ),
+        _make_race_row(
+            fips="37005", county="ALLEGHANY", race="BLACK", sent=50, returned=45, accepted=45
+        ),
+        _make_race_row(
+            fips="37005",
+            county="ALLEGHANY",
+            race="WHITE",
+            sent=200,
+            returned=180,
+            accepted=165,
+            rej_swe=15,
+        ),
+        # 37007: Wake-style multi-row stratum (tiny sum=9 + visible rows) -> pulls BLACK(15).
+        _make_race_row(
+            fips="37007", county="ANSON", race="INDIGENOUS", sent=4, returned=0, accepted=0
+        ),
+        _make_race_row(
+            fips="37007", county="ANSON", race="TWO_OR_MORE", sent=5, returned=0, accepted=0
+        ),
+        _make_race_row(
+            fips="37007", county="ANSON", race="BLACK", sent=15, returned=12, accepted=12
+        ),
+        _make_race_row(
+            fips="37007", county="ANSON", race="WHITE", sent=100, returned=80, accepted=80
+        ),
+        # 37009 (37177 regression): tiny positive rows (sum=8 < 11) + zero-sent sibling -> collapses
+        # entire stratum into 1 ALL_SUPPRESSED row.
+        _make_race_row(
+            fips="37009",
+            county="ASHE",
+            channel="domestic_mail",
+            race="BLACK",
+            sent=4,
+            returned=0,
+            accepted=0,
+        ),
+        _make_race_row(
+            fips="37009",
+            county="ASHE",
+            channel="domestic_mail",
+            race="WHITE",
+            sent=4,
+            returned=0,
+            accepted=0,
+        ),
+        _make_race_row(
+            fips="37009",
+            county="ASHE",
+            channel="domestic_mail",
+            race="UNDESIGNATED",
+            sent=0,
+            returned=0,
+            accepted=0,
+        ),
+        # 37011: n_rows == 1 with sent >= 11 and small rej_late=2 -> collapse to ALL_SUPPRESSED.
+        _make_race_row(
+            fips="37011",
+            county="AVERY",
+            channel="uocava_mail",
+            race="WHITE",
+            sent=20,
+            returned=18,
+            accepted=16,
+            rej_late=2,
+        ),
+        # 37013: n_rows == 1 all-zero stratum -> stays cleanly published with zero nulls.
+        _make_race_row(
+            fips="37013",
+            county="BEAUFORT",
+            channel="uocava_mail",
+            race="WHITE",
+            sent=0,
+            returned=0,
+            accepted=0,
+        ),
+    ]
+    raw_df = pd.DataFrame(rows)
+    sup_df = nc_mod.suppress_nc_mail_race_k11(raw_df)
+    assert_entity_grain_pii_clean(sup_df, entity_grain="voter_aggregate")
+
+    # 37001 checks including P0 share_arrived_by_t0 closure.
+    c1 = sup_df[sup_df["county_fips_2022"] == "37001"].set_index("race")
+    for rname in ("ASIAN", "BLACK"):
+        for col in (
+            "ballots_accepted",
+            "ballots_rejected_total",
+            "rej_postal_late",
+            "rej_signature_witness_envelope",
+            "late_rejection_rate",
+            "signature_witness_defect_rate",
+            "share_arrived_by_t0",
+        ):
+            assert pd.isna(c1.loc[rname, col]), f"{rname}.{col} leaked"
+    assert pd.isna(c1.loc["HISPANIC", "rej_postal_late"])
+    assert pd.isna(c1.loc["HISPANIC", "rej_signature_witness_envelope"])
+    assert pd.isna(c1.loc["HISPANIC", "share_arrived_by_t0"])
+    assert int(c1.loc["HISPANIC", "ballots_rejected_total"]) == 15
+    assert pd.isna(c1.loc["OTHER", "share_arrived_by_t0"])
+
+    # Case A (37003): WHITE chosen over BLACK (ret=0) for rej_total & cured.
+    c3 = sup_df[sup_df["county_fips_2022"] == "37003"].set_index("race")
+    assert pd.isna(c3.loc["WHITE", "ballots_rejected_total"])
+    assert pd.isna(c3.loc["WHITE", "ballots_cured"])
+    assert pd.isna(c3.loc["WHITE", "share_arrived_by_t0"])
+
+    # Case B (37005): WHITE chosen over BLACK (rej_total=0) for rej_postal_late.
+    c5 = sup_df[sup_df["county_fips_2022"] == "37005"].set_index("race")
+    assert pd.isna(c5.loc["WHITE", "rej_postal_late"])
+    assert pd.isna(c5.loc["WHITE", "rej_signature_witness_envelope"])
+    assert pd.isna(c5.loc["WHITE", "share_arrived_by_t0"])
+
+    # Wake-style 37007 pulls BLACK(15) instead of emitting leaky rollover.
+    c7 = sup_df[sup_df["county_fips_2022"] == "37007"]
+    assert (c7["race"] == "ALL_SUPPRESSED").sum() == 0
+    assert int(c7["k_suppressed"].sum()) == 3
+    assert int(c7["ballots_sent"].dropna().sum()) == 100
+
+    # 37177-style 37009 collapses entire stratum including zero-sent sibling.
+    c9 = sup_df[sup_df["county_fips_2022"] == "37009"]
+    assert len(c9) == 1
+    assert c9.iloc[0]["race"] == "ALL_SUPPRESSED"
+    assert bool(c9.iloc[0]["k_suppressed"]) is True
+
+    # n_rows == 1 with sent >= 11 and small rej_late=2 collapses to ALL_SUPPRESSED.
+    c11 = sup_df[sup_df["county_fips_2022"] == "37011"]
+    assert len(c11) == 1
+    assert c11.iloc[0]["race"] == "ALL_SUPPRESSED"
+    assert bool(c11.iloc[0]["k_suppressed"]) is True
+
+    # n_rows == 1 all-zero stays cleanly published with zero nulls.
+    c13 = sup_df[sup_df["county_fips_2022"] == "37013"]
+    assert len(c13) == 1
+    assert bool(c13.iloc[0]["k_suppressed"]) is False
+    assert int(c13.iloc[0]["ballots_sent"]) == 0
+
+    county_agg = raw_df.groupby(
+        ["Year", "election_date", "State_Abbr", "county_fips_2022", "county_name", "mail_channel"],
+        as_index=False,
+    )[list(nc_mod.NC_RACE_K11_STRATUM_COMPLEMENTARY_COLS)].sum()
+    race_pq = tmp_path / "race.parquet"
+    county_pq = tmp_path / "county.parquet"
+    _write_typed_race_parquet(nc_mod, sup_df, race_pq)
+    county_agg.to_parquet(county_pq, index=False)
+
+    assert_odcs_arrow_parity(
+        race_pq,
+        build_odcs_contract(
+            nc_mod.NC_MAIL_ARRIVAL_COUNTY_RACE_K11_SCHEMA,
+            nc_mod.NC_MAIL_COUNTY_RACE_SPEC,
+        ),
+    )
+    _assert_duckdb_invariants(nc_mod, race_pq, county_pq)
+
+
+def test_nc_k11_test_file_has_zero_em_en_dashes_and_zero_host_paths() -> None:
+    """Match Dream #4 repo hygiene checks."""
+    text = Path(__file__).read_text(encoding="utf-8")
+    assert "\u2014" not in text
+    assert "\u2013" not in text
+    assert Path.home().as_posix() not in text
+
+
+def test_rebuild_nc_aggregates_from_panel_synthetic(tmp_path: Path) -> None:
+    """Verify rebuild_nc_aggregates_from_panel end-to-end on synthetic panel rows."""
+    nc_mod = _load_nc_mod()
+    panel_dir = tmp_path / "panel"
+    out_dir = tmp_path / "out"
+    panel_dir.mkdir()
+
+    def _rows(
+        *,
+        fips: str,
+        county: str,
+        race: str,
+        uocava: bool,
+        status: str,
+        count: int,
+        send_dt: str = "2024-10-01",
+        rtn_dt: str | None = "2024-10-25",
+        ballot_style: str = "MAIL",
+        voting_method: str = "MAIL",
+    ) -> list[dict[str, Any]]:
+        return [
+            {
+                "election_year": 2024,
+                "county_fips_2022": fips,
+                "county_name": county,
+                "race": race,
+                "ethnicity": "NOT HISPANIC OR NOT LATINO",
+                "ballot_style": ballot_style,
+                "voting_method": voting_method,
+                "ballot_status": status,
+                "ballot_send_dt": send_dt,
+                "ballot_rtn_dt": rtn_dt,
+                "uocava_flag": uocava,
+            }
+            for _ in range(count)
+        ]
+
+    records: list[dict[str, Any]] = []
+    # Domestic healthy + small rejection + date typo + excluded Early Voting row.
+    records.extend(
+        _rows(
+            fips="37001",
+            county="ALAMANCE",
+            race="WHITE",
+            uocava=False,
+            status="ACCEPTED",
+            count=30,
+        )
+    )
+    records.extend(
+        _rows(
+            fips="37001",
+            county="ALAMANCE",
+            race="WHITE",
+            uocava=False,
+            status="RETURNED AFTER DEADLINE",
+            count=12,
+        )
+    )
+    records.extend(
+        _rows(
+            fips="37001",
+            county="ALAMANCE",
+            race="WHITE",
+            uocava=False,
+            status="ACCEPTED",
+            count=1,
+            rtn_dt="2224-01-10",
+        )
+    )
+    records.extend(
+        _rows(
+            fips="37001",
+            county="ALAMANCE",
+            race="BLACK",
+            uocava=False,
+            status="ACCEPTED",
+            count=20,
+        )
+    )
+    records.extend(
+        _rows(
+            fips="37001",
+            county="ALAMANCE",
+            race="BLACK",
+            uocava=False,
+            status="RETURNED AFTER DEADLINE",
+            count=2,
+        )
+    )
+    records.extend(
+        _rows(
+            fips="37001",
+            county="ALAMANCE",
+            race="ASIAN",
+            uocava=False,
+            status="ACCEPTED",
+            count=5,
+        )
+    )
+    records.extend(
+        _rows(
+            fips="37001",
+            county="ALAMANCE",
+            race="WHITE",
+            uocava=False,
+            status="ACCEPTED",
+            count=10,
+            ballot_style="EARLY VOTING",
+        )
+    )
+    # UOCAVA single-row stratum with small count -> collapses to ALL_SUPPRESSED.
+    records.extend(
+        _rows(
+            fips="37003",
+            county="ALEXANDER",
+            race="WHITE",
+            uocava=True,
+            status="ACCEPTED",
+            count=4,
+        )
+    )
+
+    pd.DataFrame(records).to_parquet(panel_dir / "nc_absentee_panel.parquet", index=False)
+    summary = nc_mod.rebuild_nc_aggregates_from_panel(panel_dir=panel_dir, out_dir=out_dir)
+
+    assert summary["date_typos_excluded"] == 1
+    assert summary["county_agg_rows"] == 2
+    assert summary["county_race_k11_collapsed_strata"] == 1
+
+    county_pq = out_dir / "nc_mail_arrival_county_agg.parquet"
+    race_pq = out_dir / "nc_mail_arrival_county_race_k11.parquet"
+    assert verify_parquet_receipt(county_pq)["row_count"] == 2
+    assert verify_parquet_receipt(race_pq)["row_count"] == summary["county_race_k11_rows"]
+
+    county_odcs = json.loads(
+        (out_dir / "nc_mail_arrival_county_agg.odcs.json").read_text(encoding="utf-8")
+    )
+    race_odcs = json.loads(
+        (out_dir / "nc_mail_arrival_county_race_k11.odcs.json").read_text(encoding="utf-8")
+    )
+    assert_odcs_arrow_parity(county_pq, county_odcs)
+    assert_odcs_arrow_parity(race_pq, race_odcs)
+
+    # Early Voting row is excluded from domestic ballots_sent (30+12+1+20+2+5 = 70).
+    county_df = pd.read_parquet(county_pq)
+    c1 = county_df[county_df["county_fips_2022"] == "37001"].iloc[0]
+    assert int(c1["ballots_sent"]) == 70
+    assert int(c1["returned_with_dates"]) == 69
+
+    race_df = pd.read_parquet(race_pq)
+    c3 = race_df[race_df["county_fips_2022"] == "37003"]
+    assert len(c3) == 1
+    assert c3.iloc[0]["race"] == "ALL_SUPPRESSED"
+    assert bool(c3.iloc[0]["k_suppressed"]) is True
+
+    _assert_duckdb_invariants(nc_mod, race_pq, county_pq)
+
+
+def test_package_is_self_contained_and_free_of_host_paths() -> None:
+    """Ensure tools/nc_mail_arrival imports no external eavs_clc modules or host paths."""
+    forbidden_roots = {"companions", "eavs", "verified_voting"}
+    for py_file in sorted(TOOL_DIR.rglob("*.py")):
+        if ".venv" in py_file.parts:
+            continue
+        text = py_file.read_text(encoding="utf-8")
+        assert Path.home().as_posix() not in text, py_file.name
+        assert "\u2014" not in text, py_file.name
+        assert "\u2013" not in text, py_file.name
+        tree = ast.parse(text, filename=str(py_file))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    assert alias.name.split(".")[0] not in forbidden_roots, (
+                        py_file.name,
+                        alias.name,
+                    )
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                assert node.module.split(".")[0] not in forbidden_roots, (
+                    py_file.name,
+                    node.module,
+                )
