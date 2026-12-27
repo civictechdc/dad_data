@@ -1453,8 +1453,8 @@ function buildMissingFinding(store: CoreStore): FindingDetail | null {
       {
         id: 'blank-not-zero',
         source: 'How we handle blanks',
-        plainSummary: 'We never count a blank as zero. A missing answer lowers the reporting score and is left out of every rate.',
-        technicalDetail: 'EAVS codes -99 (not available) and -88 (does not apply) are kept apart from zeros.',
+        plainSummary: 'We never count a blank as zero. “Not available” and blank answers lower the reporting score; questions that do not apply are left out of both the score and every rate.',
+        technicalDetail: 'EAVS codes -99 (not available), -88 (does not apply), and genuine 0 are kept strictly apart. Only -99 and blank/anomaly cells lower the reporting score; -88 is excluded from applicable_cells.',
       },
     ],
     unknowns: [

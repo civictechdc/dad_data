@@ -1,7 +1,7 @@
 // Which local offices count toward a rate, and what the rate is. Every page, map, ranking and download gets its
 // survey rates here: one office's own rate, or the offices of a county, a state or the country added up.
 
-import { cleanNumeric } from './analytics.js';
+import { classifyEavsSentinel, cleanNumeric } from './analytics.js';
 import type { FiledCounts, HeldCount, OfficialCounts } from './held-back.js';
 
 /** One office's answers, by survey column. Null means blank. */
@@ -86,9 +86,13 @@ export const RATES: Record<RateKey, RateSpec> = {
 export const isChecked = (key: RateKey, year: number): boolean => RATES[key].checked?.(year) ?? true;
 export const isRateKey = (key: string): key is RateKey => key in RATES;
 
-/** Why there is no rate. Each has its own wording, so a page never says "not reported" about a number an office sent in. */
+/** Why there is no rate. Each has its own wording, so a page never says "not reported" about a number an office sent in, and never conflates "does not apply" (-88) with "not available" (-99) or zero. */
 export type Missing =
   | 'not_reported'
+  /** Marked “does not apply” (-88) or structurally inapplicable (such as Election Day items in an all-mail state without separate Election Day counts). */
+  | 'not_applicable'
+  /** Marked “not available” (-99) in the federal survey. */
+  | 'not_available'
   /** Worked out from a number that the list of known errors says is wrong. The page shows that number, marked. */
   | 'inconsistent'
   /** The number of poll workers is the same multiple of the precincts or polling places in nearly all of the state. */
@@ -145,8 +149,27 @@ export interface Office extends OfficeCounts {
   replaced: OfficialCounts;
   /** Rates that the published answer tables reject for a reason that these counts alone don't show. */
   rejected: Set<RateKey>;
+  /** Survey items coded -88 ("does not apply"), kept distinct from -99 ("not available") and genuine 0. */
+  notApplicable?: Set<Count>;
+  /** Survey items coded -99 ("not available"), kept distinct from -88 ("does not apply") and blanks. */
+  notAvailable?: Set<Count>;
   /** Voters, for weighing offices against each other. */
   size: number;
+}
+
+/** Reads explicit -88 ("does not apply") and -99 ("not available") sentinel codes from a raw survey row before cleanNumeric nulls them. */
+export function readOfficeSentinels(row: Record<string, unknown>): {
+  notApplicable: Set<Count>;
+  notAvailable: Set<Count>;
+} {
+  const notApplicable = new Set<Count>();
+  const notAvailable = new Set<Count>();
+  for (const [name, column] of Object.entries(OFFICE_COLUMNS)) {
+    const kind = classifyEavsSentinel(row[column]);
+    if (kind === 'not_applicable') notApplicable.add(name as Count);
+    else if (kind === 'not_available') notAvailable.add(name as Count);
+  }
+  return { notApplicable, notAvailable };
 }
 
 /** Reads an office's counts from a survey row. No office has zero voters or zero ballots: those were left blank. */
@@ -196,14 +219,31 @@ export function filedCounts(offices: readonly Office[], kinds: readonly HeldCoun
 }
 
 /** Whether one office's numbers can be used for a rate, and the reason when they can't. */
-export function whyUnusable(c: OfficeCounts, key: RateKey, held?: ReadonlySet<HeldCount>, rejected?: ReadonlySet<RateKey>): Missing | null {
+export function whyUnusable(
+  c: OfficeCounts,
+  key: RateKey,
+  held?: ReadonlySet<HeldCount>,
+  rejected?: ReadonlySet<RateKey>,
+  sentinels?: { notApplicable?: ReadonlySet<Count>; notAvailable?: ReadonlySet<Count> },
+): Missing | null {
   const { part, whole, isShare, tooFew, uses, within } = RATES[key];
   const absent = (x: Count) => c[x] == null && !held?.has(kindOf(x));
   // Leaving out one count as wrong isn't why there is no rate where the other was never given.
-  if (held && uses.some((u) => held.has(u))) return absent(part) ? 'not_reported' : absent(whole) ? 'incomplete' : 'inconsistent';
+  if (held && uses.some((u) => held.has(u))) {
+    if (absent(part)) {
+      if (sentinels?.notApplicable?.has(part)) return 'not_applicable';
+      return sentinels?.notAvailable?.has(part) ? 'not_available' : 'not_reported';
+    }
+    if (absent(whole)) {
+      return sentinels?.notApplicable?.has(whole) ? 'not_applicable' : 'incomplete';
+    }
+    return 'inconsistent';
+  }
   const [n, of] = [c[part], c[whole]];
   if (of === 0) return n ? 'mismatch' : 'none_to_count';
-  if (n == null) return 'not_reported';
+  if (n == null && sentinels?.notApplicable?.has(part)) return 'not_applicable';
+  if (of == null && sentinels?.notApplicable?.has(whole)) return 'not_applicable';
+  if (n == null) return sentinels?.notAvailable?.has(part) ? 'not_available' : 'not_reported';
   if (of == null) return 'incomplete';
   if (tooFew?.(c)) return 'none_to_count';
   if (isShare && n > of) return 'mismatch';
@@ -226,7 +266,7 @@ export function addUp(offices: Iterable<Office>, key: RateKey, area: 'county' | 
   for (const o of offices) {
     if (!isChecked(key, o.year)) return noMetric('other_years');
     const held = area === 'state' ? o.heldInState : o.held;
-    const why = whyUnusable(o, key, held, o.rejected);
+    const why = whyUnusable(o, key, held, o.rejected, { notApplicable: o.notApplicable, notAvailable: o.notAvailable });
     voters += o.size;
     if (o[part] != null && !held.has(kindOf(part))) [filed, filedBy] = [filed + o[part], filedBy + o.size];
     if (why === null) {
@@ -237,8 +277,8 @@ export function addUp(offices: Iterable<Office>, key: RateKey, area: 'county' | 
       continue;
     }
     without.set(why, (without.get(why) ?? 0) + o.size);
-    // An office with no mail ballots, say, takes nothing away from the state's rate.
-    if (why !== 'none_to_count') unused += o.size;
+    // An office with no mail ballots, or where a question does not apply (-88), takes nothing away from the state's rate.
+    if (why !== 'none_to_count' && why !== 'not_applicable') unused += o.size;
   }
   const coverage = all ? 1 : used + unused > 0 ? used / (used + unused) : denominator > 0 ? 1 : 0;
   if (denominator > 0 && coverage >= MIN_COVERAGE) {
@@ -250,9 +290,9 @@ export function addUp(offices: Iterable<Office>, key: RateKey, area: 'county' | 
 
 /** Why an area has no number, from the reasons of its places and the voters behind each: the one with the most voters. */
 export function mainReason(without: ReadonlyMap<Missing, number>, someReported = false): Missing {
-  const others = [...without].filter(([why]) => why !== 'none_to_count');
+  const others = [...without].filter(([why]) => why !== 'none_to_count' && why !== 'not_applicable');
   const reasons = (others.some(([, voters]) => voters > 0) ? others : [...without]).sort((a, b) => b[1] - a[1]);
   const most = reasons[0]?.[0] ?? 'not_reported';
   // Where some of the places did report it, the area can't be said not to have.
-  return most === 'not_reported' && (someReported || reasons.length > 1) ? 'few_offices' : most;
+  return (most === 'not_reported' || most === 'not_available') && (someReported || reasons.length > 1) ? 'few_offices' : most;
 }

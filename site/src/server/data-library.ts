@@ -85,14 +85,31 @@ export function tablesForTopic(catalog: DdkCatalogState, slug: string): TableSum
     .sort(byLayer);
 }
 
+/** Extra plain-English disclosures attached to specific tables in the data library. */
+const TABLE_EXTRA_WARNINGS: Record<string, { match: RegExp; text: string }> = {
+  'polling-wait-times-mrp-county': {
+    match: /not (?:statistical-)?model(?:ed)? estimates?|keeps [“"]mrp[”"]/i,
+    text: 'These are direct weighted survey averages from about 200 voters per state (using 0, 5, 20, 45, or 75 minutes for the survey’s five time brackets), not statistical-model estimates. The table keeps “mrp” in its code name only so existing links keep working.',
+  },
+  'nv-ballots-by-county': {
+    match: /Confidential/,
+    text: 'Clark County’s official public 2026 ballot-record file uses the word “Confidential” in its file name. It is a public release from the county website, not a leaked file. Where few people voted, the county masks counts with a star (*) to protect ballot secrecy.',
+  },
+};
+
 export function buildTableDetail(catalog: DdkCatalogState, alias: string): TableDetailResponse | null {
   const d = catalog.datasets.find((x) => x.alias === alias);
   if (!d) return null;
+  const extra = TABLE_EXTRA_WARNINGS[alias];
+  const warnings =
+    extra && !d.warnings.some((w) => extra.match.test(w))
+      ? [...d.warnings, extra.text]
+      : d.warnings;
   return {
     ...summarize(d),
     releaseId: catalog.activeReleaseId,
     rowMeaning: d.rowMeaning,
-    warnings: d.warnings,
+    warnings,
     technicalNotes: sentences(d.technicalNotes),
     sources: d.publishers,
     madeFrom: d.madeFrom.flatMap((from) => {

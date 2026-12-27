@@ -4,7 +4,7 @@
 import { expandSearchQuery } from './analytics.js';
 import { MEASURE_SPECS } from './core-store.js';
 import { townPath } from '../places.js';
-import { questionPath, topicOfQuestion } from './topics.js';
+import { LAYER_LABELS, questionPath, topicOfQuestion, type LayerKey } from './topics.js';
 import type { FindingCardSummary, QuestionOverview, SearchResponse } from './types.js';
 
 export interface SearchIndex {
@@ -238,6 +238,14 @@ export function searchIndex(index: SearchIndex, rawQuery: string): SearchRespons
       subtitle: measures[0].subtitle,
       to: measures[0].to,
       badge: measures[0].officialCode,
+    };
+  } else if (datasets[0]) {
+    bestMatch = {
+      kind: 'Data table',
+      title: datasets[0].title,
+      subtitle: datasets[0].description || `Open ${datasets[0].alias} in the data library.`,
+      to: `/data/${datasets[0].alias}`,
+      badge: LAYER_LABELS[datasets[0].layer as LayerKey]?.name ?? datasets[0].layer,
     };
   }
 

@@ -27,7 +27,7 @@ import {
 import { POLLING_PLACE_YEARS } from './offices.js';
 import { MAIL_REASONS, type MailReason } from './mail-reasons.js';
 import { tablesForTopic } from './data-library.js';
-import { loadParquetTable } from './sources.js';
+import { loadOptionalParquetTable, loadParquetTable } from './sources.js';
 import { capitalize, countOf, countStates, joinWords, perHundred, yearSpan } from './narrative.js';
 import { buildPage, buildQuestionOverviews, nationalTotals, questionPageSpec, type Kpis, type PageConfig, type PageSpec } from './question-pages.js';
 import { ELECTION_RESULTS_TOPIC, SHOW_ELECTION_RESULTS, TOPIC_BY_SLUG, TOPICS } from './topics.js';
@@ -85,6 +85,7 @@ export function reportingBars(store: CoreStore): StateReportingBar[] {
     reportedPct: s.reportedPct,
     notAvailablePct: s.notAvailablePct,
     blankPct: s.blankPct,
+    notApplicablePct: s.notApplicablePct,
     tier: s.tier,
     jurisdictions: s.jurisdictions,
   }));
@@ -110,7 +111,7 @@ const CONFIGS: Record<string, PageConfig> = {
     limitations: [
       'Polling places come in different sizes. A big one with many check-in tables can serve more voters without a line.',
       'We do not know how far each voter traveled. The records say how many places opened, not who went where.',
-      'Wait times are averages. They do not show how long the line was at one place at a busy hour.',
+      'Wait times are direct weighted averages from a survey of about 200 voters per state (not modeled estimates; the file keeps “mrp” in its code name only so links keep working). They do not show one busy polling place.',
     ],
     methodNote:
       'We divide the people who voted in person on Election Day by the polling places open that day. Then we compare each county with similar counties, its own state and its own past.',
@@ -591,6 +592,251 @@ function mailReasonShares(counties: CountyYearRecord[]): Array<{ label: string; 
     .map((r) => ({ ...r, formatted: `${Math.round(r.value * 100)}%` }));
 }
 
+const RTO_TIER_LABELS: ReadonlyArray<[key: string, label: string]> = [
+  ['critical', 'Highest exposure'],
+  ['high', 'High exposure'],
+  ['elevated', 'Elevated exposure'],
+  ['low', 'Low exposure'],
+];
+
+const DRE_STATUS_LABELS: ReadonlyArray<[key: string, label: string]> = [
+  ['agree_no_paperless_dre', 'Both say paper record used'],
+  ['agree_paperless_dre', 'Both say no paper record'],
+  ['eavs_missing', 'Left blank in federal survey'],
+  ['verifier_unmatched', 'No Verified Voting match'],
+  ['verifier_only_paperless_dre', 'Verified Voting only (no paper)'],
+  ['eavs_only_paperless_dre', 'Federal survey only (no paper)'],
+];
+
+async function darkGoldMailPanels(store: CoreStore): Promise<DataPanel[]> {
+  const [funnel, spm, rto] = await Promise.all([
+    loadOptionalParquetTable<Row>('mail-lifecycle-funnel-7state', [
+      'Year', 'election_id', 'State_Abbr', 'mail_channel', 'stage_4_returned', 'stage_8_rejected_total', 'funnel_identity_ok',
+    ]),
+    loadOptionalParquetTable<Row>('usps-spm-county-rollup', [
+      'Year', 'county_fips_2022', 'mail_class', 'weighted_on_time_pct', 'weighted_avg_days_to_deliver', 'native_zcta3_weight_share',
+    ]),
+    loadOptionalParquetTable<Row>('usps-rto-county-exposure-2026', [
+      'State_Abbr', 'rto_gt50mi_res_share', 'is_rto_gt50mi_majority_county', 'rto_postmark_lag_risk_tier',
+    ]),
+  ]);
+
+  const panels: DataPanel[] = [];
+
+  if (funnel.length > 0) {
+    const byState = new Map<string, { abbr: string; year: number; returned: number; rejected: number; badIdentity: number; channels: Set<string> }>();
+    for (const r of funnel) {
+      const abbr = str(r.State_Abbr).toUpperCase();
+      const yr = cleanNumeric(r.Year);
+      const eid = str(r.election_id);
+      if (!abbr || !yr || !eid.includes('general')) continue;
+      const cur = byState.get(abbr);
+      if (cur && cur.year > yr) continue;
+      const target =
+        cur && cur.year === yr
+          ? cur
+          : { abbr, year: yr, returned: 0, rejected: 0, badIdentity: 0, channels: new Set<string>() };
+      target.returned += cleanNumeric(r.stage_4_returned) ?? 0;
+      target.rejected += cleanNumeric(r.stage_8_rejected_total) ?? 0;
+      if (boolVal(r.funnel_identity_ok) === false) target.badIdentity += 1;
+      const ch = str(r.mail_channel);
+      if (ch) target.channels.add(ch);
+      byState.set(abbr, target);
+    }
+    const rows = [...byState.values()]
+      .filter((s) => s.returned > 0)
+      .sort((a, b) => b.rejected / b.returned - a.rejected / a.returned);
+    const badTotal = rows.reduce((sum, s) => sum + s.badIdentity, 0);
+    if (rows.length > 0) {
+      panels.push({
+        id: 'mail-lifecycle-7state',
+        eyebrow: 'State ballot files',
+        heading: 'What happened to mail ballots in states with full tracking?',
+        text: `Latest general election tracked for ${countOf(rows.length, 'state')}, showing returned ballots and rejected ballots.`,
+        table: {
+          columns: ['State', 'Year', 'Returned', 'Rejected', 'Rejected share', 'Channel tracked'],
+          rows: rows.map((s) => {
+            const rate = s.rejected / s.returned;
+            const channelText = s.channels.has('mail_combined_unsplit')
+              ? 'Mail and drop box combined'
+              : 'Mail only (drop box separated)';
+            return [
+              { text: nameOf(store, s.abbr), to: statePath(s.abbr) },
+              { text: String(s.year), sort: s.year },
+              { text: n(s.returned), sort: s.returned },
+              { text: n(s.rejected), sort: s.rejected },
+              { text: pct(rate), sort: rate },
+              { text: channelText },
+            ];
+          }),
+        },
+        note: `Rejected ballots understate lost votes by mail because unreturned ballots, undeliverable envelopes and late arrivals are not all counted here.${badTotal > 0 ? ` ${countOf(badTotal, 'county row')} had counts that did not add up exactly and are flagged in the file.` : ''}`,
+        link: { label: 'Open the full mail-tracking table', to: '/data/mail-lifecycle-funnel-7state' },
+      });
+    }
+  }
+
+  if (spm.length > 0) {
+    const validFips = new Set([...store.countiesByFips.values()].filter((c) => is50StateOrDc(store, c.stateAbbr)).map((c) => c.fips));
+    const grouped = new Map<string, { year: number; mailClass: string; onTimeSum: number; onTimeN: number; daysSum: number; daysN: number; nativeSum: number }>();
+    for (const r of spm) {
+      const yr = cleanNumeric(r.Year);
+      const fips = str(r.county_fips_2022);
+      const mailClass = str(r.mail_class);
+      if (!yr || !mailClass || !validFips.has(fips)) continue;
+      const key = `${yr}:${mailClass}`;
+      const g = grouped.get(key) ?? { year: yr, mailClass, onTimeSum: 0, onTimeN: 0, daysSum: 0, daysN: 0, nativeSum: 0 };
+      const ot = cleanNumeric(r.weighted_on_time_pct);
+      const dy = cleanNumeric(r.weighted_avg_days_to_deliver);
+      if (ot !== null) {
+        g.onTimeSum += ot;
+        g.onTimeN += 1;
+      }
+      if (dy !== null) {
+        g.daysSum += dy;
+        g.daysN += 1;
+      }
+      g.nativeSum += cleanNumeric(r.native_zcta3_weight_share) ?? 0;
+      grouped.set(key, g);
+    }
+    const entries = [...grouped.values()].filter((g) => g.onTimeN > 0).sort((a, b) => b.year - a.year || a.mailClass.localeCompare(b.mailClass));
+    if (entries.length > 0) {
+      panels.push({
+        id: 'usps-spm-delivery',
+        eyebrow: 'Postal Service weekly scores',
+        heading: 'How often did election mail arrive on time?',
+        text: 'County-week averages before Election Day across the 50 states and D.C., separating election mail from regular first-class letters.',
+        table: {
+          columns: ['Year', 'Mail type', 'On time', 'Average days', 'Local ZIP-area share'],
+          rows: entries.map((g) => {
+            const onTime = g.onTimeSum / g.onTimeN;
+            const days = g.daysN > 0 ? g.daysSum / g.daysN : 0;
+            const nativePct = Math.round((g.nativeSum / g.onTimeN) * 100);
+            return [
+              { text: String(g.year), sort: g.year },
+              { text: g.mailClass === 'election_mail' ? 'Election mail' : 'First-class letters' },
+              { text: `${onTime.toFixed(1)}%`, sort: onTime },
+              { text: g.daysN > 0 ? `${days.toFixed(2)} days` : 'Not recorded', ...(g.daysN > 0 ? { sort: days } : { missing: true as const }) },
+              { text: `${nativePct}%`, sort: nativePct },
+            ];
+          }),
+        },
+        note: 'County figures are weighted estimates built from postal area scores. In 2024 the Postal Service published whole-district scores; in 2026 most scores cover three-digit ZIP areas.',
+        link: { label: 'Open county mail delivery scores', to: '/data/usps-spm-county-rollup' },
+      });
+    }
+  }
+
+  if (rto.length > 0) {
+    const counties = rto.filter((r) => is50StateOrDc(store, str(r.State_Abbr)));
+    const majority = counties.filter((r) => boolVal(r.is_rto_gt50mi_majority_county) === true).length;
+    const bars = RTO_TIER_LABELS.map(([tier, label]) => {
+      const count = counties.filter((r) => str(r.rto_postmark_lag_risk_tier) === tier).length;
+      return { label, value: count, formatted: countOf(count, 'county', 'counties') };
+    }).filter((b) => b.value > 0);
+    if (bars.length > 0) {
+      panels.push({
+        id: 'usps-rto-exposure',
+        eyebrow: 'Postal Service plant distances, 2026',
+        heading: 'How many counties sit far from a mail processing plant?',
+        text: `${n(majority)} of ${n(counties.length)} counties have most residents living more than 50 straight-line miles from a mail plant, where pickup changes can mean later postmarks.`,
+        bars,
+        note: 'This measures distance and who may be affected, not actual mail delays.',
+        link: { label: 'Open county pickup-exposure data', to: '/data/usps-rto-county-exposure-2026' },
+      });
+    }
+  }
+
+  return panels;
+}
+
+async function darkGoldMoneyPanel(store: CoreStore): Promise<DataPanel[]> {
+  const budgets = await loadOptionalParquetTable<Row>('county-election-budgets-harmonized', [
+    'Year', 'State_Abbr', 'is_preferred_source', 'is_headline_comparable', 'cycle4_total_spend_per_active_voter',
+  ]);
+  const preferred = budgets.filter((r) => boolVal(r.is_preferred_source) === true && is50StateOrDc(store, str(r.State_Abbr)));
+  if (preferred.length === 0) return [];
+  const byState = new Map<string, { abbr: string; minY: number; maxY: number; preferred: number; comparable: number }>();
+  for (const r of preferred) {
+    const abbr = str(r.State_Abbr).toUpperCase();
+    const yr = cleanNumeric(r.Year);
+    if (!yr) continue;
+    const g = byState.get(abbr) ?? { abbr, minY: yr, maxY: yr, preferred: 0, comparable: 0 };
+    g.minY = Math.min(g.minY, yr);
+    g.maxY = Math.max(g.maxY, yr);
+    g.preferred += 1;
+    if (boolVal(r.is_headline_comparable) === true && cleanNumeric(r.cycle4_total_spend_per_active_voter) !== null) {
+      g.comparable += 1;
+    }
+    byState.set(abbr, g);
+  }
+  const rows = [...byState.values()].filter((s) => s.comparable > 0).sort((a, b) => b.maxY - a.maxY || b.comparable - a.comparable).slice(0, MAX_ROWS);
+  if (rows.length === 0) return [];
+  return [
+    {
+      id: 'county-budgets-harmonized',
+      eyebrow: 'Harmonized county budgets',
+      heading: 'Which states have comparable multi-year election budgets?',
+      text: `Across ${countOf(byState.size, 'state')}, the budget table keeps one best source per county-year and flags the election-only budgets fit for four-year comparisons.`,
+      table: {
+        columns: ['State', 'Years covered', 'Comparable county-years', 'Preferred county-years'],
+        rows: rows.map((s) => [
+          { text: nameOf(store, s.abbr), to: statePath(s.abbr) },
+          { text: s.minY === s.maxY ? String(s.minY) : `${s.minY}–${s.maxY}`, sort: s.maxY },
+          { text: n(s.comparable), sort: s.comparable },
+          { text: n(s.preferred), sort: s.preferred },
+        ]),
+      },
+      note: 'Dollars are not adjusted for inflation. Some older budgets bundle elections with other clerk work and are excluded from comparable totals; partial and full county tiers are never added together.',
+      link: { label: 'Open the full county-budget table', to: '/data/county-election-budgets-harmonized' },
+    },
+  ];
+}
+
+async function darkGoldDreOfficePanel(store: CoreStore, focus: 'machines' | 'records'): Promise<DataPanel[]> {
+  const offices = await loadOptionalParquetTable<Row>('verified-voting-dre-audit-2024-jurisdiction', [
+    'State_Abbr', 'dre_agreement_status',
+  ]);
+  const scoped = offices.filter((r) => is50StateOrDc(store, str(r.State_Abbr)));
+  if (scoped.length === 0) return [];
+  if (focus === 'records') {
+    const missing = scoped.filter((r) => str(r.dre_agreement_status) === 'eavs_missing').length;
+    const unmatched = scoped.filter((r) => str(r.dre_agreement_status) === 'verifier_unmatched').length;
+    const bars = [
+      { label: 'Left blank in federal survey', value: missing, formatted: countOf(missing, 'office') },
+      { label: 'No Verified Voting match', value: unmatched, formatted: countOf(unmatched, 'office') },
+    ].filter((b) => b.value > 0);
+    if (bars.length === 0) return [];
+    return [
+      {
+        id: 'dre-audit-missing',
+        eyebrow: 'Verified Voting cross-check, 2024',
+        heading: 'Where was the equipment question missing or unmatched?',
+        text: `Out of ${n(scoped.length)} local election offices checked across the federal survey and Verified Voting, some could not be compared.`,
+        bars,
+        note: 'A blank answer means the office did not fill in the federal survey item, not that it lacked paper records.',
+        link: { label: 'Open office-by-office equipment checks', to: '/data/verified-voting-dre-audit-2024-jurisdiction' },
+      },
+    ];
+  }
+  const bars = DRE_STATUS_LABELS.map(([status, label]) => {
+    const count = scoped.filter((r) => str(r.dre_agreement_status) === status).length;
+    return { label, value: count, formatted: countOf(count, 'office') };
+  }).filter((b) => b.value > 0);
+  if (bars.length === 0) return [];
+  return [
+    {
+      id: 'dre-audit-offices',
+      eyebrow: 'Verified Voting and federal survey, 2024',
+      heading: 'Office-by-office check of paperless voting machines',
+      text: `Compares ${n(scoped.length)} local election offices between the federal survey and Verified Voting's independent list.`,
+      bars,
+      note: 'Machines used mainly for accessibility alongside paper ballots are kept separate from primary voting machines without paper records.',
+      link: { label: 'Open office-by-office equipment checks', to: '/data/verified-voting-dre-audit-2024-jurisdiction' },
+    },
+  ];
+}
+
 async function panelsFor(store: CoreStore, slug: string, t: Totals): Promise<DataPanel[]> {
   const shares = (items: Array<{ label: string; of: (c: CountyYearRecord) => number | null }>, whole: (c: CountyYearRecord) => number | null) =>
     items
@@ -609,6 +855,7 @@ async function panelsFor(store: CoreStore, slug: string, t: Totals): Promise<Dat
         })
         .sort((a, b) => b.days - a.days)
         .slice(0, MAX_ROWS);
+      const extraPanels = await darkGoldMailPanels(store);
       return [
         {
           id: 'reasons',
@@ -626,6 +873,7 @@ async function panelsFor(store: CoreStore, slug: string, t: Totals): Promise<Dat
           bars: onTime.map((s) => ({ label: s.name, value: s.days, formatted: `${s.days.toFixed(1)} days`, to: statePath(s.abbr) })),
           note: 'This is all first-class mail, not only ballots.',
         },
+        ...extraPanels,
       ];
     }
 
@@ -691,7 +939,7 @@ async function panelsFor(store: CoreStore, slug: string, t: Totals): Promise<Dat
     }
 
     case 'money': {
-      const { payments, grants } = await loadMoney();
+      const [{ payments, grants }, budgetPanels] = await Promise.all([loadMoney(), darkGoldMoneyPanel(store)]);
       const byState = groupSum(
         t.counties.filter((c) => c.spendingPerVoter !== null),
         (c) => c.stateAbbr,
@@ -747,8 +995,15 @@ async function panelsFor(store: CoreStore, slug: string, t: Totals): Promise<Dat
           },
           note: 'Many states have since banned or limited private grants for elections.',
         },
+        ...budgetPanels,
       ];
     }
+
+    case 'machines':
+      return darkGoldDreOfficePanel(store, 'machines');
+
+    case 'records':
+      return darkGoldDreOfficePanel(store, 'records');
 
     case 'equal-access': {
       const gaps = stateValues(store, 'disability_turnout_gap').slice(0, MAX_ROWS);

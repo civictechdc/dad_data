@@ -33,6 +33,13 @@ function formatTick(v: number, unit: string): string {
   return Number(v.toFixed(2)).toLocaleString('en-US');
 }
 
+export function formatPartialCoverageLabel(partialCoverage: number | null | undefined): string | null {
+  if (partialCoverage === null || partialCoverage === undefined || !Number.isFinite(partialCoverage)) {
+    return null;
+  }
+  return `Covers ~${Math.round(partialCoverage * 100)}% of voters`;
+}
+
 // ============================================================================
 // 1) BandChart — Place time series against shaded peer IQR band
 // ============================================================================
@@ -105,6 +112,7 @@ export function BandChart({
     .map((pt, i) => (pt.value !== null ? `${xPos(i)},${yPos(pt.value)}` : null))
     .filter(Boolean)
     .join(' ');
+  const hasPartial = valid.some((pt) => pt.partialCoverage !== null && pt.partialCoverage !== undefined);
 
   return (
     <div className="dd-card p-5">
@@ -123,6 +131,12 @@ export function BandChart({
           <span className="inline-flex items-center gap-2">
             <span className="inline-block w-4 h-3 rounded-xs bg-[var(--paper-sunk)] border border-[var(--line-strong)]" aria-hidden="true" />
             Where the middle half fall
+          </span>
+        )}
+        {hasPartial && (
+          <span className="inline-flex items-center gap-2 text-[var(--orange-deep)]">
+            <span className="inline-block w-3 h-3 rounded-full border-2 border-dashed border-[var(--orange)]" aria-hidden="true" />
+            Under 95% of voters covered
           </span>
         )}
       </div>
@@ -192,14 +206,31 @@ export function BandChart({
               </text>
             )}
             {pt.value !== null && (
-              <circle
-                cx={xPos(i)}
-                cy={yPos(pt.value)}
-                r={i === valid.length - 1 ? 5.5 : 4}
-                fill="#c2410c"
-                stroke="#ffffff"
-                strokeWidth="1.5"
-              />
+              <>
+                {pt.partialCoverage !== null && pt.partialCoverage !== undefined && (
+                  <circle
+                    cx={xPos(i)}
+                    cy={yPos(pt.value)}
+                    r={i === valid.length - 1 ? 8.5 : 7}
+                    fill="none"
+                    stroke="#c2410c"
+                    strokeWidth="1.5"
+                    strokeDasharray="2 2"
+                  />
+                )}
+                <circle
+                  cx={xPos(i)}
+                  cy={yPos(pt.value)}
+                  r={i === valid.length - 1 ? 5.5 : 4}
+                  fill="#c2410c"
+                  stroke="#ffffff"
+                  strokeWidth="1.5"
+                >
+                  {pt.partialCoverage !== null && pt.partialCoverage !== undefined && (
+                    <title>{pt.coverageNote ?? formatPartialCoverageLabel(pt.partialCoverage)}</title>
+                  )}
+                </circle>
+              </>
             )}
           </g>
         ))}
@@ -229,6 +260,11 @@ export function BandChart({
                 <td className="font-mono-data font-medium">{pt.year}</td>
                 <td className="font-mono-data font-semibold text-[var(--orange-deep)]">
                   {pt.value !== null ? formatAxisVal(pt.value, unit) : 'No usable number'}
+                  {pt.partialCoverage !== null && pt.partialCoverage !== undefined && (
+                    <span className="block text-[12px] font-normal text-[var(--ink-muted)]">
+                      {formatPartialCoverageLabel(pt.partialCoverage)}
+                    </span>
+                  )}
                 </td>
                 <td className="font-mono-data">
                   {pt.peerMedian !== null ? formatAxisVal(pt.peerMedian, unit) : '—'}
@@ -615,7 +651,9 @@ export function StateTileMap({
                 </td>
                 <td className="font-mono-data font-semibold">
                   {s.formattedValue}
-                  <span className="font-normal text-[12px] text-[var(--ink-muted)]">{coverageNote(s)}</span>
+                  {s.partialCoverage ? (
+                    <span className="font-normal text-[12px] text-[var(--orange-deep)]">{coverageNote(s)}</span>
+                  ) : null}
                 </td>
                 {!bare && <td className="font-mono-data text-[12px] text-[var(--ink-muted)]">{s.statusLabel}</td>}
                 {!bare && (
@@ -678,7 +716,11 @@ export function ReportingBarsChart({
         <div className="font-mono-data text-[13px] text-[var(--ink)] min-h-[20px]" aria-live="polite">
           {active ? (
             <>
-              <strong>{active.stateName}</strong>: {active.reportedPct.toFixed(1)}% answered ({active.notAvailablePct.toFixed(1)}% marked “not available”)
+              <strong>{active.stateName}</strong>: {active.reportedPct.toFixed(1)}% answered ({active.notAvailablePct.toFixed(1)}% marked “not available”
+              {active.notApplicablePct !== undefined && active.notApplicablePct > 0
+                ? `; ${active.notApplicablePct.toFixed(1)}% of asked items marked “does not apply”, excluded from score`
+                : ''}
+              )
             </>
           ) : (
             <span className="text-[var(--ink-muted)]">Select a bar to see the state</span>
@@ -731,6 +773,7 @@ export function ReportingBarsChart({
               { label: 'Answered', value: (b) => b.reportedPct },
               { label: 'Marked “not available”', value: (b) => b.notAvailablePct },
               { label: 'Blank or not usable', value: (b) => b.blankPct },
+              { label: 'Does not apply (excluded)', value: (b) => b.notApplicablePct ?? 0 },
               { label: 'Election offices', value: (b) => b.jurisdictions },
             ]}
             rows={bars}
@@ -746,6 +789,9 @@ export function ReportingBarsChart({
                 <td className="font-mono-data font-semibold">{b.reportedPct.toFixed(1)}%</td>
                 <td className="font-mono-data">{b.notAvailablePct.toFixed(1)}%</td>
                 <td className="font-mono-data">{b.blankPct.toFixed(1)}%</td>
+                <td className="font-mono-data text-[var(--ink-muted)]">
+                  {b.notApplicablePct !== undefined ? `${b.notApplicablePct.toFixed(1)}%` : '—'}
+                </td>
                 <td className="font-mono-data">{b.jurisdictions.toLocaleString('en-US')}</td>
               </tr>
             )}
@@ -765,12 +811,16 @@ export function MeasureRangeBar({
   peerP25,
   peerP75,
   status,
+  partialCoverage,
+  coverageNote,
 }: {
   value: number | null;
   peerMedian: number | null;
   peerP25: number | null;
   peerP75: number | null;
   status: PeerStatus;
+  partialCoverage?: number | null;
+  coverageNote?: string | null;
 }) {
   if (value === null || peerMedian === null) {
     return (
@@ -787,9 +837,14 @@ export function MeasureRangeBar({
       : status === 'lower'
         ? 'var(--blue)'
         : 'var(--ink)';
+  const isPartial = partialCoverage !== null && partialCoverage !== undefined;
 
   return (
-    <div className="relative h-6 flex items-center" aria-hidden="true">
+    <div
+      className="relative h-6 flex items-center"
+      aria-hidden="true"
+      title={isPartial ? (coverageNote ?? formatPartialCoverageLabel(partialCoverage) ?? undefined) : undefined}
+    >
       <div className="w-full h-1.5 rounded bg-[var(--paper-sunk)] relative">
         {peerP25 !== null && peerP75 !== null && (
           <div
@@ -804,6 +859,12 @@ export function MeasureRangeBar({
           className="absolute -top-1 w-[2px] h-3.5 bg-[var(--ink-muted)]"
           style={{ left: pct(peerMedian) }}
         />
+        {isPartial && (
+          <div
+            className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-5 h-5 rounded-full border border-dashed border-[var(--orange-deep)]"
+            style={{ left: pct(value) }}
+          />
+        )}
         <div
           className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full border-2 border-white shadow-xs"
           style={{ left: pct(value), backgroundColor: dotColor }}
@@ -833,6 +894,7 @@ export function ScatterPlot({
     y: number;
     status: PeerStatus;
     size: number;
+    partialCoverage?: number | null;
   }>;
   xLabel: string;
   yLabel: string;
@@ -874,6 +936,7 @@ export function ScatterPlot({
   const yPos = (v: number) => padT + (1 - (v - minY) / (maxY - minY)) * (H - padT - padB);
 
   const xTicks = xUnit === 'log10' ? logTicks(minX, maxX) : rangeTicks(minX, maxX);
+  const hasPartial = points.some((pt) => pt.partialCoverage !== null && pt.partialCoverage !== undefined);
 
   return (
     <div className="dd-card p-5">
@@ -891,6 +954,12 @@ export function ScatterPlot({
             <span className="w-2.5 h-2.5 rounded-full bg-[var(--blue)] inline-block" aria-hidden="true" />
             Lower than most
           </span>
+          {hasPartial && (
+            <span className="inline-flex items-center gap-1.5 text-[var(--orange-deep)]">
+              <span className="w-3 h-3 rounded-full border border-dashed border-[var(--orange-deep)] inline-block" aria-hidden="true" />
+              Under 95% covered
+            </span>
+          )}
         </div>
         <div className="font-mono-data text-[12px]" aria-live="polite">
           {selected ? (
@@ -899,6 +968,9 @@ export function ScatterPlot({
                 {selected.name}
               </Link>
               : {formatAxisVal(selected.y, yUnit)}
+              {selected.partialCoverage !== null && selected.partialCoverage !== undefined
+                ? ` (${formatPartialCoverageLabel(selected.partialCoverage)})`
+                : ''}
             </span>
           ) : (
             <span className="text-[var(--ink-muted)]">Select a point to see the place</span>
@@ -940,20 +1012,36 @@ export function ScatterPlot({
                 ? '#1d4ed8'
                 : '#5b5f68';
           const isSel = selected?.id === pt.id;
+          const isPartial = pt.partialCoverage !== null && pt.partialCoverage !== undefined;
+          const r = isSel ? 6.5 : pt.status === 'higher' ? 4.5 : 3.5;
           return (
-            <circle
-              key={pt.id}
-              cx={xPos(pt.x)}
-              cy={yPos(pt.y)}
-              r={isSel ? 6.5 : pt.status === 'higher' ? 4.5 : 3.5}
-              fill={fill}
-              fillOpacity={isSel ? 1 : pt.status === 'higher' ? 0.85 : 0.45}
-              stroke={isSel ? '#16181d' : '#ffffff'}
-              strokeWidth={isSel ? 2 : 0.7}
-              className="cursor-pointer"
-              onMouseEnter={() => setSelected(pt)}
-              onClick={() => setSelected(pt)}
-            />
+            <g key={pt.id}>
+              {isPartial && (
+                <circle
+                  cx={xPos(pt.x)}
+                  cy={yPos(pt.y)}
+                  r={r + 2.5}
+                  fill="none"
+                  stroke="#c2410c"
+                  strokeWidth="1.2"
+                  strokeDasharray="2 1.5"
+                />
+              )}
+              <circle
+                cx={xPos(pt.x)}
+                cy={yPos(pt.y)}
+                r={r}
+                fill={fill}
+                fillOpacity={isSel ? 1 : pt.status === 'higher' ? 0.85 : 0.45}
+                stroke={isSel ? '#16181d' : '#ffffff'}
+                strokeWidth={isSel ? 2 : 0.7}
+                className="cursor-pointer"
+                onMouseEnter={() => setSelected(pt)}
+                onClick={() => setSelected(pt)}
+              >
+                {isPartial && <title>{formatPartialCoverageLabel(pt.partialCoverage)}</title>}
+              </circle>
+            </g>
           );
         })}
       </svg>

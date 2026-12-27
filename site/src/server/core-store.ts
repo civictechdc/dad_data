@@ -128,8 +128,8 @@ export const MEASURE_SPECS: Record<string, MeasureSpec> = {
     shortLabel: 'Wait at the polls',
     unit: 'minutes',
     topicSlug: 'polling-places',
-    description: `Average wait to vote in person, from a national voter survey. Where fewer than ${MIN_WAIT_ANSWERS} people in a county answered, we show the average for the whole state.`,
-    formula: `Weighted SPAE mean for the county (n ≥ ${MIN_WAIT_ANSWERS}), else for the state`,
+    description: `Direct weighted average wait to vote in person from a national survey of about 200 voters per state (not a modeled estimate). Where fewer than ${MIN_WAIT_ANSWERS} people in a county answered, we show the average for the whole state.`,
+    formula: `Direct weighted SPAE mean for the county (n ≥ ${MIN_WAIT_ANSWERS}), else for the state (no MRP model)`,
     eavsItems: 'SPAE question 12',
     source: 'Survey of the Performance of American Elections (MIT)',
     nounPlural: 'in-person voters',
@@ -689,6 +689,7 @@ export function buildStateReportingSummary(store: CoreStore, year: number) {
       const rep = cleanNumeric(row?.reported_of_applicable_share, { maxRate: 1 }) ?? 0;
       const na = cleanNumeric(row?.not_available_of_applicable_share, { maxRate: 1 }) ?? 0;
       const blank = cleanNumeric(row?.blank_and_anomaly_of_applicable_share, { maxRate: 1 }) ?? 0;
+      const nappl = cleanNumeric(row?.not_applicable_share, { maxRate: 1 }) ?? 0;
       return {
         stateAbbr: st.abbr,
         stateName: st.name,
@@ -696,6 +697,7 @@ export function buildStateReportingSummary(store: CoreStore, year: number) {
         reportedPct: Math.round(rep * 1000) / 10,
         notAvailablePct: Math.round(na * 1000) / 10,
         blankPct: Math.round(blank * 1000) / 10,
+        notApplicablePct: Math.round(nappl * 1000) / 10,
         tier: str(row?.completeness_tier) || 'unscored',
         jurisdictions: cleanNumeric(row?.jurisdictions) ?? 0,
       };

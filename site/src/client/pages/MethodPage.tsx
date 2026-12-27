@@ -184,9 +184,17 @@ export function MethodPage() {
             </li>
             <li>
               <strong className="text-[var(--ink)]">Our checks miss some mistakes.</strong>{' '}
-              {test
-                ? `To test them, we put ${test.planted} made-up mistakes into a copy of the survey. In the newest test (${new Date(`${test.date}T00:00:00Z`).toLocaleDateString('en-US', { dateStyle: 'long', timeZone: 'UTC' })}), the checks caught ${test.caught}. So some numbers on this site are wrong without a mark.`
-                : 'Some numbers on this site are wrong without a mark.'}
+              {(() => {
+                const planted = Number(test?.planted);
+                const caught = Number(test?.caught);
+                if (!test || !Number.isFinite(planted) || planted <= 0 || !Number.isFinite(caught)) {
+                  return 'Some numbers on this site are wrong without a mark.';
+                }
+                const pct = Math.round((caught / planted) * 100);
+                const missed = Math.max(0, planted - caught);
+                const testedOn = new Date(`${test.date}T00:00:00Z`).toLocaleDateString('en-US', { dateStyle: 'long', timeZone: 'UTC' });
+                return `To test them, we put ${planted} made-up mistakes into a copy of the survey. In the newest test (${testedOn}), the checks caught ${caught} of ${planted} (${pct}%), so ${missed} slipped through. That means some numbers on this site are wrong without a mark.`;
+              })()}
             </li>
             <li>
               <strong className="text-[var(--ink)]">We may mark a number that is right.</strong> That is why it stays on
@@ -206,10 +214,10 @@ export function MethodPage() {
             'A pattern is not proof. Findings say “look here”, never “this was illegal” or “this caused that”.',
             `Small places can swing a lot from one odd year. To be listed, a county needs at least ${n(r.placeMinimums.mailBallots)} mail ballots sent back, ${n(r.placeMinimums.registeredVoters)} registered voters, ${n(r.placeMinimums.votesCast)} votes cast or ${n(r.placeMinimums.pollingPlaces)} polling places, depending on the measure.`,
             `Known reporting errors are left out of findings, totals and rates. The page of a place still shows the number as the federal file has it, marked “inconsistent”, next to what it conflicts with. We keep a public list of ${n(data.errata.length)}, with the reason for each.`,
-            'Blank is not zero. Unanswered questions lower the reporting score. They never count as zero in a rate.',
+            'Blank is not zero. “Not available” and blank answers lower the reporting score. Questions that do not apply are kept separate from both zero and “not available”, and are left out of the score and every rate.',
             `A rate counts only the offices whose numbers fit together. We show one for a county or state when those offices have at least ${Math.round(MIN_COVERAGE * 100)}% of its voters, and say how many when they have less than ${Math.round(MIN_FULL_COVERAGE * 100)}%. A rate above 100% is a mistake, so we show none.`,
             'We use neutral words about voter lists. Removals are shown next to how many we would expect from people moving or dying, not as accusations.',
-            `Wait times are what voters told a national survey. We show an average only when at least ${r.minWaitAnswers} voters answered. Where fewer did in a county, we show its state's average.`,
+            `Wait times are direct weighted averages from a survey of about 200 voters per state (not modeled estimates; the table keeps “mrp” in its code name only so links keep working). We show an average only when at least ${r.minWaitAnswers} voters answered. Where fewer did in a county, we show its state's average.`,
           ]}
         />
 
