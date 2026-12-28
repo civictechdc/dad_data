@@ -324,6 +324,15 @@ class TkClusterTest(unittest.TestCase):
             body="Ensure answers.py documents rounding cleanly.",
             acceptance="- [ ] Regression test passes.",
         )
+        _write_ticket(
+            self.repo,
+            "dd-graph-insight",
+            priority=2,
+            tags=["graph-insights"],
+            title="Review unusual turnout cycle in answers.py",
+            body="Unusual, not proven wrong; witness SQL attached for answers.py.",
+            acceptance="- [ ] Owning pod verifies witness query against primary filings.",
+        )
 
         rc, hyg = _run_cli(self.repo, self.cache, "hygiene")
         self.assertEqual(rc, 0)
@@ -337,6 +346,8 @@ class TkClusterTest(unittest.TestCase):
         self.assertIn("broken_file_ref", by_ticket.get("dd-broken-path", set()))
         self.assertIn("home_path_leak", by_ticket.get("dd-leak", set()))
         self.assertNotIn("dd-clean", by_ticket)
+        self.assertNotIn("dd-graph-insight", by_ticket)
+        self.assertIn("graph-insights", tk_cluster.CANONICAL_TAGS)
 
         reminders = {(r["ticket"], r["kind"]) for r in hyg["reminders"]}
         self.assertIn(("dd-fork", "eavs_fork_pin_reminder"), reminders)

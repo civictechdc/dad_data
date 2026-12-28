@@ -1,6 +1,6 @@
 # Recurring Expert `/swarm` Mission Charter
 
-Operating charter for the persistent, recurring **13-worker `dad_data` Expert Refactor & Context Swarm**.
+Operating charter for the persistent, recurring **14-worker `dad_data` Expert Refactor & Context Swarm**.
 
 > **Mission:** Reuse long-lived domain experts across waves so each pod builds deep mastery over its slice of `dad_data`, `site/`, and sibling `eavs_clc`, ships verified bug fixes and evolutionary refactors, eliminates custom `eavs_clc` fork drift, and keeps `docs/context/` concise enough for fresh contributors or agents to ramp up in under 60 seconds.
 
@@ -32,12 +32,13 @@ Workers remain alive (`waiting` costs zero idle tokens) and are reused across wa
 | `expert-quality-publish` | `share` | `publish.py`, `catalog.json`, `publishers.json`, `sources/survey_*`, `answers/assets/**`, `.github/workflows/check.yml`, `.github/workflows/survey.yml`, `.github/actions/docspec/action.yml`, `tests/test_publish.py`, `tests/test_survey_rules.py`, `tests/test_odd_survey_numbers.py`, `tests/test_corrections.py`, `tests/test_wrong_rows.py`, `tests/broken_rows.json` → `docs/context/quality-publish.md` |
 | `expert-eavs-upstream` | `share` | Sibling `$HOME/Work/eavs_clc` upstream-PR audits/branches (never push unasked); coordinates `dad_data` migrations via `tk` tickets (`eavs-migration`, `eavs-upstream`) with owning pods → `docs/context/eavs-upstream.md` |
 
-### 7 Cross-Cutting, Verification & Ops Specialists
+### 8 Cross-Cutting, Verification & Ops Specialists
 
 | Member | Workspace | Role & Exclusive Write Ownership |
 | --- | --- | --- |
 | `expert-juice` | `share` | Repo-wide read access; hunts unwired high-value surface gaps → `docs/context/juice.md` (`tk` tickets only) |
 | `expert-steal` | `share` | Repo-wide read access; cross-pod bug-twin & pattern harvester → `docs/context/steal.md` (`tk` tickets only) |
+| `expert-graph-explorer` | `share` | Read-only over public/Ring-0 `dad_data` data & code; uses `fast-search` / `fast-graph` (`ddk-pack graph`, `graph radar`, `explore macro\|cut\|bridge\|ablate`, `plane_g`, `InteractiveRadarSession`) to surface data/voting irregularities, data-quality defects, new relationships, and candidate insights → `docs/context/graph-explorer.md` + `tk` tickets tagged `graph-insights` (routes edits to owning pods) |
 | `expert-archaeologist` | `share` | Worktree/branch inventory, safe pruning (`git branch -d` only), orphan salvage → `docs/context/archaeology.md` |
 | `expert-triage` | `share` | Audit-first `dad-data-ticket-triage` runner across `.tickets/` → `docs/context/ticket-triage.md` |
 | `verifier-code` | `inherit` | Read-only adversarial verifier for correctness, privacy/PII rules, 4-guide compliance, tests & scoring |
@@ -65,7 +66,7 @@ Workers remain alive (`waiting` costs zero idle tokens) and are reused across wa
    - `@verifier-code` checks diffs, privacy/voter allowlists (`PRIVATE`, `pii_policy.py`, `ALLOWED_TELEMETRY_KEYS`), release/checksum fail-closed guards, anti-vacuity tests, and ownership boundaries.
    - `@verifier-docs` runs `audit_context_briefs.py` and checks anchor accuracy, line limits, zero leaks, and deduplication across `INDEX.md` and `TRADEOFFS.md`.
 4. **Continuous Merge, Close, Prune, Retro & Park:**
-   - Coordinator lands cleared commits onto `main` continuously (preserving unrelated dirty files), closes resolved `tk` tickets with landed SHAs, runs repo verification gates, prunes merged temporary helper branches (`git branch -d`), writes a 5-bullet retro, posts `[done]` with no `@` mentions, and leaves all 13 members `waiting`.
+   - Coordinator lands cleared commits onto `main` continuously (preserving unrelated dirty files), closes resolved `tk` tickets with landed SHAs, runs repo verification gates, prunes merged temporary helper branches (`git branch -d`), writes a 5-bullet retro, posts `[done]` with no `@` mentions, and leaves all 14 members `waiting`.
 
 ---
 
@@ -74,9 +75,9 @@ Workers remain alive (`waiting` costs zero idle tokens) and are reused across wa
 | Score | Criterion |
 | --- | --- |
 | **+3** | Real user-visible correctness, privacy/PII leak, release-integrity, or silent-data-corruption bug proven by a failing-before / passing-after test. |
-| **+2** | High-leverage cohesive seam extraction from a large file, DRY consolidation, fail-closed hardening, dead-code/wrapper pruning, or `eavs_clc` native-DDK migration slice. |
+| **+2** | High-leverage cohesive seam extraction from a large file, DRY consolidation, fail-closed hardening, dead-code/wrapper pruning, `eavs_clc` native-DDK migration slice, or verified data-quality/contradiction/relationship discovery backed by a reproducible witness query and FDR receipt (`graph-insights`). |
 | **+1** | High-signal context brief improvement documenting a subtle invariant/tradeoff while pruning stale hotspots. |
-| **−3** | YAGNI abstraction, missing ticket-first tracking, broken CI/audit/leak check, widened tolerance or weakened assertion, unverified claim, cross-pod ownership breach, or `eavs_clc`-only drift. |
+| **−3** | YAGNI abstraction, missing ticket-first tracking, broken CI/audit/leak check, widened tolerance or weakened assertion, unverified claim or fraud accusation, p-hacked noise, PII/sub-`k=11` graph input, cross-pod ownership breach, or `eavs_clc`-only drift. |
 
 ---
 

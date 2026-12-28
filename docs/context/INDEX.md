@@ -17,9 +17,10 @@
 | [Quality & Publish](quality-publish.md) | `expert-quality-publish` | `publish.py`, `catalog.json`, `publishers.json`, `sources/survey_*`, `answers/assets/**`, CI | `uv run pytest tests/test_publish.py tests/test_survey_rules.py tests/test_odd_survey_numbers.py tests/test_corrections.py tests/test_wrong_rows.py` |
 | [eavs_clc Upstream Parity](eavs-upstream.md) | `expert-eavs-upstream` | Sibling `$HOME/Work/eavs_clc` parity + native-DDK migration of 4 `functions/` imports & legacy refs | `git -C "$HOME/Work/eavs_clc" status --short` + `pytest` inside `$HOME/Work/eavs_clc` |
 
-## Planned Specialist Briefs (Created by Swarm Waves)
+## Specialist Briefs
 
-- `juice.md` (`expert-juice`), `steal.md` (`expert-steal`), `archaeology.md` (`expert-archaeologist`), `ticket-triage.md` (`expert-triage`) — cross-cutting briefs audited automatically by `audit_context_briefs.py` once added.
+- **Active (seeded):** [Graph Explorer](graph-explorer.md) (`expert-graph-explorer`) — read-only `fast-search` / `fast-graph` discovery of data/voting irregularities, quality defects, missing links, and candidate insights (`graph-insights` tickets).
+- **Planned (created by swarm waves):** `juice.md` (`expert-juice`), `steal.md` (`expert-steal`), `archaeology.md` (`expert-archaeologist`), `ticket-triage.md` (`expert-triage`) — audited automatically by `audit_context_briefs.py` once added.
 
 ## Shared Cross-Pod Contracts
 

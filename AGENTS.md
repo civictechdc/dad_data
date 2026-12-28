@@ -72,6 +72,8 @@ Each pod owns its code seam and matching `docs/context/<area>.md` brief (`<= 250
 
 Root repo files (`README.md`, `LICENSE`, `LICENSES/`, `.gitignore`) are stewarded by `verifier-docs` alongside `docs/context/INDEX.md` and `docs/context/TRADEOFFS.md` so 100% of tracked files have a clear owner.
 
+- **Cross-cutting graph explorer:** `expert-graph-explorer` ([`docs/context/graph-explorer.md`](docs/context/graph-explorer.md)) runs pure-CPU `fast-search` / `fast-graph` over public/Ring-0 outputs to surface data/voting irregularities, quality defects, missing links, and candidate insights as `graph-insights` `tk` tickets for owning pods.
+
 ## Verification Quick Reference
 
 Full matrix & troubleshooting notes live in [`docs/TEST_PLANNING.md`](docs/TEST_PLANNING.md#6-exact-verification-commands-ci-parity).

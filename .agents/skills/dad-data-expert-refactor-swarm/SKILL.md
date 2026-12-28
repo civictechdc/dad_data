@@ -4,8 +4,8 @@ description: >-
   Run, resume, audit, and maintain the persistent recurring `dad_data` Expert
   Refactor & Context `/swarm` (6 disjoint domain pods covering ingestion,
   answers, tools/silver intake, `site/`, quality/publish, and `eavs_clc`
-  upstream-parity & native-DDK migration, plus 7 cross-cutting, verification,
-  and ops specialists). Enforces `docs/CODE_STYLE.md`, `docs/TEST_PLANNING.md`,
+  upstream-parity & native-DDK migration, plus 8 cross-cutting, verification,
+  and ops specialists including `expert-graph-explorer` powered by `fast-search` / `fast-graph`). Enforces `docs/CODE_STYLE.md`, `docs/TEST_PLANNING.md`,
   `docs/DOC_STANDARD.md`, `docs/DATA_GUIDELINES.md`, `docs/context/` brief hygiene (`audit_context_briefs.py`),
   and zero personal-data or home-path leaks. Use when launching or waking a
   recurring `dad_data` refactor wave, auditing `docs/context/` briefs, planning
@@ -16,7 +16,7 @@ description: >-
 
 # `dad_data` Expert Refactor & Context Swarm
 
-Coordinate the persistent, recurring **13-worker `dad_data` Expert Refactor & Context `/swarm`** so long-lived domain experts build mastery over fixed territories, land high-value bug fixes and evolutionary refactors, keep `dad_data` decoupled from custom `eavs_clc` fork drift, and maintain crisp `docs/context/` briefs that onboard fresh contributors or agents in under 60 seconds.
+Coordinate the persistent, recurring **14-worker `dad_data` Expert Refactor & Context `/swarm`** so long-lived domain experts build mastery over fixed territories, land high-value bug fixes and evolutionary refactors, keep `dad_data` decoupled from custom `eavs_clc` fork drift, and maintain crisp `docs/context/` briefs that onboard fresh contributors or agents in under 60 seconds.
 
 This skill **composes**—never duplicates—the repository's single-source-of-truth guides:
 
@@ -24,7 +24,7 @@ This skill **composes**—never duplicates—the repository's single-source-of-t
 - **[`docs/TEST_PLANNING.md`](../../../docs/TEST_PLANNING.md)** — Test-first 5-point plans, planted negative controls, pure Python/Node/Vitest checks, DocSpec checks, and honest unverified-scope reporting.
 - **[`docs/DOC_STANDARD.md`](../../../docs/DOC_STANDARD.md)** — 60-second progressive disclosure, DRY single source of truth, `<= 250`-line shared actor briefs with 6 required sections, verified anchors, and zero leaks.
 - **[`docs/DATA_GUIDELINES.md`](../../../docs/DATA_GUIDELINES.md)** — `L0 → L3` data engineering spine, sentinel/denominator/coverage/bitemporal geography quality, 3-leg trust & 2D `k >= 11` integrity/privacy isolation, and defensible search/insights standards.
-- **[`docs/context/SWARM_MISSION.md`](../../../docs/context/SWARM_MISSION.md)** — 13-worker roster, disjoint ownership boundaries, wave loop, scoring rubric, and safety boundaries.
+- **[`docs/context/SWARM_MISSION.md`](../../../docs/context/SWARM_MISSION.md)** — 14-worker roster, disjoint ownership boundaries, wave loop, scoring rubric, and safety boundaries.
 - **[`docs/context/INDEX.md`](../../../docs/context/INDEX.md)** & **[`docs/context/TRADEOFFS.md`](../../../docs/context/TRADEOFFS.md)** — Routing table and cross-pod architectural tradeoffs.
 
 ---
@@ -33,20 +33,21 @@ This skill **composes**—never duplicates—the repository's single-source-of-t
 
 | User intent | Mode | Action |
 | --- | --- | --- |
-| Start or wake a wave | **Wave Run** (§2) | Inspect `swarm{action:"status"}`, reuse sleeping members (or spawn the 13-worker roster if absent), run the 4-phase loop, merge verified slices continuously, prune hygiene, retro, and park (`waiting`). |
+| Start or wake a wave | **Wave Run** (§2) | Inspect `swarm{action:"status"}`, reuse sleeping members (or spawn the 14-worker roster if absent), run the 4-phase loop, merge verified slices continuously, prune hygiene, retro, and park (`waiting`). |
 | Check/repair context briefs | **Context Audit** (§4) | Run `scripts/audit_context_briefs.py`; wake `@verifier-docs` or the owning `@expert-*` only for reported violations. |
 | Drive `eavs_clc` parity/migration | **Upstream Parity** (§5) | Run the `expert-eavs-upstream` audit against `$HOME/Work/eavs_clc` and route `dad_data` migration slices via `tk` tickets (`eavs-migration`, `eavs-upstream`). |
 | Verify `site/` changes | **Site Gate** (§6) | Run `site/` typecheck, unit/live tests, Express + Playwright E2E, and static-build smoke checks. |
+| Explore graph irregularities/insights | **Graph Exploration** (§7) | Wake `expert-graph-explorer` with `fast-search` / `fast-graph` over public/Ring-0 outputs; file `graph-insights` `tk` tickets routed to owning pods. |
 | Single-pod task outside a wave | **Fast Onboarding** | Read `INDEX.md`, `TRADEOFFS.md`, and the matching `docs/context/<area>.md` brief; do **not** start a `/swarm`. |
 
 ---
 
-## 2. 13-Worker Roster & Wave Lifecycle (Reuse; Never Kill Healthy Experts)
+## 2. 14-Worker Roster & Wave Lifecycle (Reuse; Never Kill Healthy Experts)
 
 Always check `swarm{action:"status"}` first. Keep the exact disjoint map from [`docs/context/SWARM_MISSION.md`](../../../docs/context/SWARM_MISSION.md#2-persistent-roster--disjoint-ownership):
 
 - **6 Domain Pods (`workspace:"share"`):** `expert-ingestion` (`ingestion.md`), `expert-answers` (`answers.md`), `expert-silver-tools` (`tools.md`), `expert-site` (`site.md`), `expert-quality-publish` (`quality-publish.md`), `expert-eavs-upstream` (`eavs-upstream.md`).
-- **7 Cross-Cutting / Verification / Ops Workers:** `expert-juice` (`juice.md`, `share`), `expert-steal` (`steal.md`, `share`), `expert-archaeologist` (`archaeology.md`, `share`), `expert-triage` (`ticket-triage.md`, `share`, runs `dad-data-ticket-triage`), `verifier-code` (`inherit`, read-only adversarial code/privacy/3-rule verifier), `verifier-docs` (`share`, owns `INDEX.md` & `TRADEOFFS.md` and gates `audit_context_briefs.py`), `monitor` (`inherit`, loads `swarm_monitor`).
+- **8 Cross-Cutting / Verification / Ops Workers:** `expert-juice` (`juice.md`, `share`), `expert-steal` (`steal.md`, `share`), `expert-graph-explorer` (`graph-explorer.md`, `share`, read-only `fast-search` / `fast-graph` explorer filing `graph-insights` `tk` tickets), `expert-archaeologist` (`archaeology.md`, `share`), `expert-triage` (`ticket-triage.md`, `share`, runs `dad-data-ticket-triage`), `verifier-code` (`inherit`, read-only adversarial code/privacy/3-rule verifier), `verifier-docs` (`share`, owns `INDEX.md` & `TRADEOFFS.md` and gates `audit_context_briefs.py`), `monitor` (`inherit`, loads `swarm_monitor`).
 
 Wave rules:
 
@@ -74,7 +75,7 @@ Wave rules:
    - Tool-specific checks (`tools.yml` parity) when `tools/**`, `site/src/normalize.ts`, or `site/src/data/feeds.json` change
 4. **Prune hygiene:** Delete dead code, orphaned helpers, stale ratchet entries, temporary wave scratch files, and resolved `Refactor Backlog` items. Run `git worktree prune` and `git branch -d` only on merged temporary helper branches (never `-D`, never active persistent swarm branches, never foreign branches).
 5. **5-bullet Wave Retro before parking:** Synthesize highest-ROI catches, top friction, recurring blind-review failure classes, 1–2 concrete upgrades to codify in `SWARM_MISSION.md`, and diminishing-returns verdict.
-6. **Never push or deploy without explicit user request:** No `git push`, no `publish.py --publish`, no `wrangler deploy`, and no pushing upstream PRs. Leave all 13 members `waiting` and post `[done] Wave N landed (<summary>)` with zero `@` mentions.
+6. **Never push or deploy without explicit user request:** No `git push`, no `publish.py --publish`, no `wrangler deploy`, and no pushing upstream PRs. Leave all 14 members `waiting` and post `[done] Wave N landed (<summary>)` with zero `@` mentions.
 
 ---
 
@@ -116,7 +117,18 @@ For full parity with CI, also run `npm run serve:static` + `npm run test:e2e:sta
 
 ---
 
-## 7. Maintainer Notes & Boundaries
+## 7. `fast-graph` Exploration Protocol
+
+Owned by `expert-graph-explorer` (brief: `docs/context/graph-explorer.md`, pure CPU NumPy/stdlib `fast-search` from `$HOME/Work/fast-silicon/.venv/bin/fast-search` or `PATH`):
+
+1. **Verified CLI & Python surface:** Pack and inspect public/Ring-0 outputs using `fast-search ddk-pack graph`, `fast-search attach-graph`, `fast-search graph pack-atlas`, `fast-search graph radar`, `fast-search explore macro` / `fast-search graph macro`, `fast-search explore cut`, `fast-search explore bridge`, `fast-search explore ablate`, `fast-search graph sparql`, `fast-search graph cte`, and `fast-search graph four-cycle`, plus `fast_search.plane_g.scout_missing_links`, `fast_search.graph_density.{scan_directory_churn, detect_temporal_bursts, rank_disguised_dense_cores, localize_hodge_cyclic_knots}`, and `fast_search.graph_session.InteractiveRadarSession` (`DonationOnlineEBHState`, `DonationELONDState`). Check `--help` on each subcommand before scripting flags.
+2. **Cache & isolation boundaries:** Store `csr-v2`, `FSGA0001`, `FSMA0001`, and `FSGX0001` packs strictly in `$HOME/.cache/dad-data-graph-explorer/` (never commit binary packs to `dad_data`). Build packs ONLY over public, aggregate, or Ring-0 non-PII tables (`answers/`, public `sources/`, Ring-0 Silver aggregates) — never Ring-1 voter-level PII or sub-`k=11` cells.
+3. **Epistemic & FDR discipline:** Label every finding `"Unusual, not proven wrong"` until primary-filing verification establishes `basis=contradiction` vs. `basis=judgment`. Track adaptive exploration budgets via `InteractiveRadarSession` (online e-BH / e-LOND) to prevent p-hacking noisy election cells.
+4. **Owning-pod handoff:** Cross-check `answers/assets/doubtful_numbers.csv` and `answers/assets/corrections.csv` for duplicates, then file `tk` tickets tagged `graph-insights` with a reproducible SQL/Parquet witness query (e.g., from `export_audit_queries`) routed to `expert-answers`, `expert-site`, or `expert-quality-publish`.
+
+---
+
+## 8. Maintainer Notes & Boundaries
 
 - **Enforceable vs. prose boundaries:** This skill states orchestration rules and runs structural checks (`audit_context_briefs.py`); it does not grant permission to push, publish to R2, deploy Workers, or alter unrelated dirty files.
 - **Single sources of truth:** Put coding rules in `docs/CODE_STYLE.md`, testing rules in `docs/TEST_PLANNING.md`, documentation rules in `docs/DOC_STANDARD.md`, data/integrity/insights rules in `docs/DATA_GUIDELINES.md`, and roster/scoring updates in `docs/context/SWARM_MISSION.md`.

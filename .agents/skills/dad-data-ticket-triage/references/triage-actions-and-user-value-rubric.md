@@ -9,7 +9,7 @@
 | Ticket bundles unrelated surfaces (`read.py` + `site/`, `eavs-migration` + `eavs-upstream`, or code + live release) | **`split`** | Search first so splits avoid duplicates; carve into independent vertical slices; link with `--parent` and `tk dep <later> <earlier>` |
 | Valid ticket has vague prose, stale line/path refs, missing User Outcome, or reversed body vs. notes | **`rewrite`** | Rewrite using the canonical template (§2); update title, body, and acceptance criteria together so cold readers follow current intent |
 | Speculative cleanup outranks live bugs, or a `P0`/`P1` depends on a lower-priority blocker | **`reprioritize`** | Apply the `P0`–`P4` calibration (§3); promote real blockers (or convert false `deps` into `tk link`) until `hygiene` reports zero inversions |
-| Ticket uses non-canonical, aliased, colon-faceted, or missing tags | **`tag`** | Map strictly to the 14 canonical flat tags (§4); keep `tk ls -T <tag>` clean and unambiguous |
+| Ticket uses non-canonical, aliased, colon-faceted, or missing tags | **`tag`** | Map strictly to the 15 canonical flat tags (§4); keep `tk ls -T <tag>` clean and unambiguous |
 | Execution order or cross-pod dependency is missing, inverted, or cyclic | **`wire-deps`** | Use `tk dep <blocked> <blocker>` only for hard prerequisites and `tk link` for related work; check cross-pod seams and run `tk dep cycle` |
 | Live audit finds an untracked user-facing bug, PII/3-rule gap, or broken contract | **`create`** | Run `tk_cluster.py search "<topic>" --status all` first to prevent duplicates and rediscovering closed precedents; include canonical tags and falsifiable acceptance checks |
 | Ticket is `in_progress` with active work/rehearsal, `privacy`, `survey-quality`, or open `eavs-upstream` PR | **`quarantine`** | Log read-only observations in the triage report; do not mutate priority, tags, or status without explicit user authorization |
@@ -64,7 +64,7 @@ tags: [<canonical-tag>, ...]
 
 ---
 
-## 4. Canonical Flat Tag Taxonomy (14 Tags)
+## 4. Canonical Flat Tag Taxonomy (15 Tags)
 
 Use flat lowercase kebab-case tags only — never invent colon facets or unrelated tags. Every open ticket needs at least one tag from this list:
 
@@ -84,6 +84,7 @@ Use flat lowercase kebab-case tags only — never invent colon facets or unrelat
 | `docs` | `README.md`, `AGENTS.md`, `docs/`, `docs/context/` |
 | `ci` | `.github/workflows/{check,site,survey,tools}.yml`, `.github/actions/docspec/` |
 | `refactor` | God-file decomposition, DI seams, DRY consolidation |
+| `graph-insights` | Candidate data/voting irregularities, contradiction cycles, quality defects, missing links, and insight leads from `expert-graph-explorer` (`docs/context/graph-explorer.md`); requires reproducible witness query, `"Unusual, not proven wrong"` label until primary-filing verification, and routing to the owning pod |
 
 ---
 

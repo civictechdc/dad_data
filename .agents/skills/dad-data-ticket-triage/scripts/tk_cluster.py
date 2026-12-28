@@ -24,7 +24,7 @@ CANONICAL_TAGS = frozenset(
     re.findall(
         r"[a-z-]+",
         "ingestion answers publish site silver-intake tools survey-quality "
-        "privacy contracts eavs-migration eavs-upstream docs ci refactor",
+        "privacy contracts eavs-migration eavs-upstream docs ci refactor graph-insights",
     )
 )
 FORK_PIN_PREFIXES = ("functions/", "pyproject.toml")
