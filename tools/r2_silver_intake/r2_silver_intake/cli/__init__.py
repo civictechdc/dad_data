@@ -156,8 +156,8 @@ FORBIDDEN_URL_TEXT_RE = re.compile(
     )
 )
 
-HEX_MD5_RE = re.compile(r"^[0-9a-f]{32}$")
-HEX_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+HEX_MD5_RE = re.compile(r"\A[0-9a-f]{32}\Z")
+HEX_SHA256_RE = re.compile(r"\A[0-9a-f]{64}\Z")
 _TIER_PREFIX_RE = re.compile(r"^tier\d+_")
 
 
@@ -391,7 +391,7 @@ def verify_etag_and_size(
         raise ValueError(f"Size mismatch for {key}: expected {expected_size}, got {actual_size}")
     if expected_etag:
         clean_etag = expected_etag.strip('"').lower()
-        if HEX_MD5_RE.match(clean_etag) and actual_md5.lower() != clean_etag:
+        if HEX_MD5_RE.fullmatch(clean_etag) and actual_md5.lower() != clean_etag:
             raise ValueError(
                 f"ETag/MD5 mismatch for {key}: expected {clean_etag}, got {actual_md5}"
             )
@@ -815,23 +815,23 @@ def extract_receipt_shas(receipt: dict[str, Any]) -> dict[str, str]:
         val = receipt.get(field)
         if isinstance(val, str):
             low = val.strip().lower()
-            if HEX_SHA256_RE.match(low):
+            if HEX_SHA256_RE.fullmatch(low):
                 found[str(receipt.get("artifact") or field)] = low
         elif isinstance(val, dict):
             for k, v in val.items():
                 if isinstance(v, str):
                     low = v.strip().lower()
-                    if HEX_SHA256_RE.match(low):
+                    if HEX_SHA256_RE.fullmatch(low):
                         found[str(k)] = low
         elif isinstance(val, list):
             for idx, item in enumerate(val):
                 if isinstance(item, str):
                     low = item.strip().lower()
-                    if HEX_SHA256_RE.match(low):
+                    if HEX_SHA256_RE.fullmatch(low):
                         found[f"{field}_{idx}"] = low
                 elif isinstance(item, dict):
                     sha = str(item.get("sha256") or item.get("original_sha256") or "").lower()
-                    if HEX_SHA256_RE.match(sha):
+                    if HEX_SHA256_RE.fullmatch(sha):
                         found[str(item.get("name") or item.get("r2_key") or f"{field}_{idx}")] = sha
 
     for field in ("raw_inputs", "raw_sources"):
@@ -840,7 +840,7 @@ def extract_receipt_shas(receipt: dict[str, Any]) -> dict[str, str]:
                 for cand in (entry.get("sha256"), entry.get("original_sha256")):
                     if isinstance(cand, str):
                         low = cand.strip().lower()
-                        if HEX_SHA256_RE.match(low):
+                        if HEX_SHA256_RE.fullmatch(low):
                             found[str(entry.get("name") or entry.get("r2_key") or low)] = low
     return found
 

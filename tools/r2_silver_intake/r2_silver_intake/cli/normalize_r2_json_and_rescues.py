@@ -1866,13 +1866,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             bucket=args.bucket,
         )
 
-    all_artifacts = [art for rep in phase_reports.values() for art in (rep.get("artifacts") or ())]
+    all_artifacts = [a for r in phase_reports.values() for a in ((r or {}).get("artifacts") or ())]
     all_excluded_inputs = [
-        ex for rep in phase_reports.values() for ex in (rep.get("excluded_inputs") or ())
+        ex for rep in phase_reports.values() for ex in ((rep or {}).get("excluded_inputs") or ())
     ]
-    still_quarantined = (
-        phase_reports.get("phase_b_pii_rescues", {}).get("still_quarantined_pii") or []
-    )
+    still_quarantined = (phase_reports.get("phase_b_pii_rescues") or {}).get(
+        "still_quarantined_pii"
+    ) or []
     catalog = {
         "schema_version": "eavs_silver_wave4c_catalog.v1",
         "bucket": args.bucket,
@@ -1883,7 +1883,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             "total_silver_rows": sum(int(a["row_count"]) for a in all_artifacts),
             "total_silver_bytes": sum(int(a["parquet_bytes"]) for a in all_artifacts),
             "total_raw_files_processed": sum(
-                int(r.get("processed_files") or 0) for r in phase_reports.values()
+                int((r or {}).get("processed_files") or 0) for r in phase_reports.values()
             ),
             "excluded_inputs_count": len(all_excluded_inputs),
             "still_quarantined_pii_count": len(still_quarantined),

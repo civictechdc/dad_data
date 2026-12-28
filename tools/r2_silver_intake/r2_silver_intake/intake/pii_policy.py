@@ -37,6 +37,7 @@ from r2_silver_intake.common import (
     _normalize_pii_column_name,
     assert_entity_grain_pii_clean,
 )
+from r2_silver_intake.intake.json_pii_scan import normalize_r2_key_path
 from r2_silver_intake.intake.registry import detect_pii_columns
 
 PRIVATE_RESTRICTED_LICENSE = "private_browser_or_terms_restricted"
@@ -555,13 +556,12 @@ def normalize_policy_col_name(raw: Any) -> str:
 def _is_pii_candidate(raw_col: str, col_norm: str) -> bool:
     if not col_norm:
         return False
-    if detect_pii_columns([raw_col], entity_grain="voter_aggregate"):
-        return True
-    if _GLOBAL_PII_BLOCK_RE.search(col_norm) or _VOTER_AGG_PII_BLOCK_RE.search(col_norm):
-        return True
-    if _EXTRA_PII_CANDIDATE_RE.search(col_norm):
-        return True
-    return False
+    return bool(
+        detect_pii_columns([raw_col], entity_grain="voter_aggregate")
+        or _GLOBAL_PII_BLOCK_RE.search(col_norm)
+        or _VOTER_AGG_PII_BLOCK_RE.search(col_norm)
+        or _EXTRA_PII_CANDIDATE_RE.search(col_norm)
+    )
 
 
 def _match_hard_block_paths(
@@ -569,9 +569,7 @@ def _match_hard_block_paths(
     source_group: str = "",
     allowlist_key: str | None = None,
 ) -> list[str]:
-    parts = [r2_key, source_group]
-    if allowlist_key:
-        parts.append(allowlist_key)
+    parts = [normalize_r2_key_path(p) for p in (r2_key, source_group, allowlist_key) if p]
     hay = " ".join(parts).lower()
     return [pat for pat in HARD_BLOCK_PATH_PATTERNS if pat in hay]
 
@@ -592,12 +590,10 @@ def _is_agg_provisional_exempt(
 ) -> bool:
     if list(matched_hard_blocks) != ["provisional_"] or has_pii_candidates:
         return False
-    r2_low = r2_key.lower()
+    r2_low = normalize_r2_key_path(r2_key).lower()
     base_low = r2_low.rsplit("/", 1)[-1]
-    al_low = allowlist_key.lower() if allowlist_key is not None else None
-    is_ne_exact = (r2_low in _EXACT_AGG_PROVISIONAL_KEYS) or (
-        al_low is not None and al_low in _EXACT_AGG_PROVISIONAL_KEYS
-    )
+    al_low = normalize_r2_key_path(allowlist_key).lower() if allowlist_key is not None else None
+    is_ne_exact = r2_low in _EXACT_AGG_PROVISIONAL_KEYS or al_low in _EXACT_AGG_PROVISIONAL_KEYS
     if is_ne_exact and not _is_ne_provisional_schema_clean(columns):
         return False
     if al_low is not None:
@@ -636,14 +632,12 @@ def is_path_hard_blocked(
     matched = _match_hard_block_paths(r2_key, source_group, allowlist_key=allowlist_key)
     if not matched:
         return None
-    has_pii_candidates = any(
-        _is_pii_candidate(str(c), normalize_policy_col_name(c)) for c in columns
-    )
+    has_pii = any(_is_pii_candidate(str(c), normalize_policy_col_name(c)) for c in columns)
     if _is_agg_provisional_exempt(
         matched,
         r2_key=r2_key,
         allowlist_key=allowlist_key,
-        has_pii_candidates=has_pii_candidates,
+        has_pii_candidates=has_pii,
         columns=columns,
     ):
         return None
@@ -674,8 +668,8 @@ def check_catalog_record_pii_gate(
     enforce_license_gate: bool = True,
 ) -> tuple[bool, str]:
     """Single-owner PII/license/hard-path gate for probed or cataloged raw object records."""
-    rk = str(record.get("r2_key") or "")
-    s_group = str(record.get("source_group") or "")
+    rk = normalize_r2_key_path(str(record.get("r2_key") or ""))
+    s_group = normalize_r2_key_path(str(record.get("source_group") or ""))
     lic = str(record.get("license_class") or "")
     q_reason = str(record.get("quarantine_reason") or "")
 
@@ -746,6 +740,9 @@ def classify_pii_columns(
     ``{"admissible": bool, "license_restricted": bool, "real_pii_cols": list[str],
     "benign_cols": list[str], "drop_cols": list[str], "reason": str}``.
     """
+    r2_key = normalize_r2_key_path(r2_key)
+    source_group = normalize_r2_key_path(source_group)
+    allowlist_key = None if allowlist_key is None else normalize_r2_key_path(allowlist_key)
     col_list = [str(c) for c in columns]
     norm_pairs = [(raw, normalize_policy_col_name(raw)) for raw in col_list]
     all_pii_candidates = [raw for raw, norm in norm_pairs if _is_pii_candidate(raw, norm)]
@@ -1180,6 +1177,9 @@ def has_individual_pii(
     allowlist_key: str | None = None,
 ) -> dict[str, Any]:
     """Unified single-owner check for individual voter/person PII across columns and sample rows."""
+    r2_key = normalize_r2_key_path(r2_key)
+    source_group = normalize_r2_key_path(source_group)
+    allowlist_key = None if allowlist_key is None else normalize_r2_key_path(allowlist_key)
     col_list = [str(c) for c in columns]
     norm_pairs = [(raw, normalize_policy_col_name(raw)) for raw in col_list]
     allowed_for_grain = _GRAIN_ALLOWED_PREF_COLS.get(entity_grain, frozenset())

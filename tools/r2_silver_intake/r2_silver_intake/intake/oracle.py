@@ -10,6 +10,7 @@ import re
 from typing import Any
 import urllib.parse
 
+from r2_silver_intake.intake.json_pii_scan import normalize_r2_key_path
 from r2_silver_intake.intake.overrides import (
     DEFAULT_OVERRIDES_PATH,
     IntakeOverride,
@@ -899,7 +900,7 @@ _PART_SUFFIX_RE = re.compile(r"\.part\d+$", re.IGNORECASE)
 
 def strip_part_suffix(r2_key: str) -> str:
     """Strip trailing ``.partNNN`` chunk suffix from an R2 key when present."""
-    return _PART_SUFFIX_RE.sub("", (r2_key or "").strip())
+    return _PART_SUFFIX_RE.sub("", normalize_r2_key_path(r2_key))
 
 
 def lookup_known_mirror_entry(
@@ -907,10 +908,11 @@ def lookup_known_mirror_entry(
     mapping: dict[str, tuple[str, str, str]],
 ) -> tuple[str, str, str] | None:
     """Look up an R2 key in a quarantine map with exact match and ``.partNNN`` fallback."""
-    if r2_key in mapping:
-        return mapping[r2_key]
-    base_key = strip_part_suffix(r2_key)
-    if base_key != r2_key:
+    norm_key = normalize_r2_key_path(r2_key)
+    if norm_key in mapping:
+        return mapping[norm_key]
+    base_key = strip_part_suffix(norm_key)
+    if base_key != norm_key:
         if base_key in mapping:
             return mapping[base_key]
         prefix = f"{base_key}.part"
@@ -924,11 +926,11 @@ def lookup_known_encrypted_archive_entry(
     r2_key: str,
 ) -> tuple[str, str, str] | None:
     """Look up an R2 key against known encrypted/password-protected archives."""
-    exact = lookup_known_mirror_entry(r2_key, KNOWN_ENCRYPTED_ARCHIVE_KEYS)
+    norm_key = normalize_r2_key_path(r2_key)
+    exact = lookup_known_mirror_entry(norm_key, KNOWN_ENCRYPTED_ARCHIVE_KEYS)
     if exact is not None:
         return exact
-    base_name = strip_part_suffix(r2_key).rsplit("/", 1)[-1]
-    return _KNOWN_ENCRYPTED_ARCHIVE_BASENAMES.get(base_name)
+    return _KNOWN_ENCRYPTED_ARCHIVE_BASENAMES.get(strip_part_suffix(norm_key).rsplit("/", 1)[-1])
 
 
 def _unique_preserve_order(items: Iterable[str]) -> list[str]:
@@ -1081,28 +1083,23 @@ def lookup_mirror_quarantine_or_remap(
     ``(None, RemapDirective(...))`` even when ``r2_key`` remains recorded in
     ``KNOWN_MISLABELED_MIRROR_KEYS`` for historical lineage.
     """
-    gate = lookup_known_mirror_entry(r2_key, KNOWN_MANUAL_REVIEW_GATES)
-    if gate is not None:
-        return (gate, None)
-    dup = lookup_known_mirror_entry(r2_key, KNOWN_DUPLICATE_MIRROR_KEYS)
-    if dup is not None:
-        return (dup, None)
-    inner_dup = lookup_known_mirror_entry(r2_key, KNOWN_MIRROR_INNER_DUPLICATES)
-    if inner_dup is not None:
-        return (inner_dup, None)
-    enc = lookup_known_encrypted_archive_entry(r2_key)
-    if enc is not None:
+    r2_key = normalize_r2_key_path(r2_key)
+    for table in (
+        KNOWN_MANUAL_REVIEW_GATES,
+        KNOWN_DUPLICATE_MIRROR_KEYS,
+        KNOWN_MIRROR_INNER_DUPLICATES,
+    ):
+        if (hit := lookup_known_mirror_entry(r2_key, table)) is not None:
+            return (hit, None)
+    if (enc := lookup_known_encrypted_archive_entry(r2_key)) is not None:
         return (enc, None)
-    opaque_enr = lookup_known_mirror_entry(r2_key, KNOWN_OPAQUE_UUID_ENR_KEYS)
-    if opaque_enr is not None:
-        return (opaque_enr, None)
+    if (op := lookup_known_mirror_entry(r2_key, KNOWN_OPAQUE_UUID_ENR_KEYS)) is not None:
+        return (op, None)
 
     active_overrides = _get_default_overrides() if overrides is None else overrides
     ov = match_intake_override(r2_key, active_overrides)
-    if ov is None:
-        base_key = strip_part_suffix(r2_key)
-        if base_key != r2_key:
-            ov = match_intake_override(base_key, active_overrides)
+    if ov is None and (base_key := strip_part_suffix(r2_key)) != r2_key:
+        ov = match_intake_override(base_key, active_overrides)
     if ov is not None and any(
         val is not None for val in (ov.remap_state, ov.remap_county, ov.remap_cycle, ov.remap_route)
     ):

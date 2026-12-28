@@ -10,6 +10,8 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Literal
 
+from r2_silver_intake.intake.json_pii_scan import normalize_r2_key_path
+
 SheetRole = Literal["data", "doc"]
 DEFAULT_OVERRIDES_PATH: Path = Path(__file__).with_name("overrides.json")
 _VALID_SHEET_ROLES: frozenset[str] = frozenset({"data", "doc"})
@@ -212,10 +214,13 @@ def match_intake_override(
     overrides: Sequence[IntakeOverride],
 ) -> IntakeOverride | None:
     """Return the first exact ``match_r2_key`` override, else first ``match_glob`` match."""
+    norm_key = normalize_r2_key_path(r2_key)
     for ov in overrides:
-        if ov.match_r2_key is not None and ov.match_r2_key == r2_key:
+        if ov.match_r2_key is not None and normalize_r2_key_path(ov.match_r2_key) == norm_key:
             return ov
     for ov in overrides:
-        if ov.match_glob is not None and fnmatch.fnmatchcase(r2_key, ov.match_glob):
+        if ov.match_glob is not None and fnmatch.fnmatchcase(
+            norm_key, normalize_r2_key_path(ov.match_glob)
+        ):
             return ov
     return None

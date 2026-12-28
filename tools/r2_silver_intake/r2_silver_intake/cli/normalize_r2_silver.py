@@ -17,7 +17,6 @@ from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import csv
 from datetime import datetime, timezone
-import gzip
 import hashlib
 import json
 import logging
@@ -68,6 +67,7 @@ from r2_silver_intake.common import (
     assert_entity_grain_pii_clean,
     verify_parquet_receipt,
 )
+from r2_silver_intake.compression_utils import decompress_bytes_if_needed
 from r2_silver_intake.intake.adapters.archive_unpacker import (
     convert_gis_to_geojson_silver,
     parse_clarity_detail_txt,
@@ -523,9 +523,7 @@ def sanitize_geojson_properties_for_public(
 
 
 def _gunzip_if_needed(raw: bytes) -> bytes:
-    if raw[:2] == b"\x1f\x8b":
-        return gzip.decompress(raw)
-    return raw
+    return decompress_bytes_if_needed(raw)
 
 
 def _fetch_or_reuse_raw(

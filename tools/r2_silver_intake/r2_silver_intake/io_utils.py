@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 import csv
 from datetime import date
-import gzip
 from hashlib import sha256
 import os
 from pathlib import Path
@@ -16,6 +15,11 @@ import zipfile
 import numpy as np
 import pandas as pd
 import pyarrow as pa
+
+from r2_silver_intake.compression_utils import (
+    COMPRESSED_DECOMPRESS_ERRORS,
+    decompress_bytes_if_needed,
+)
 
 PARQUET_KWARGS: dict[str, Any] = {
     "engine": "pyarrow",
@@ -59,7 +63,8 @@ def decode_text_bytes(raw: bytes, *, hint_encoding: str = "") -> str:
     """Decode raw bytes to text, honoring BOMs/BOM-less UTF-16 and failing closed on binary.
 
     Handles:
-    - GZIP unwrap when ``raw[:2] == b"\\x1f\\x8b"``.
+    - GZIP/BZIP2 unwrap when magic bytes match ``b"\\x1f\\x8b"`` or ``b"BZh"`` (corrupt
+      streams raise ``ValueError("corrupt_compressed_text: ...")``).
     - Fail-closed magic-byte rejection for ZIP/PK00, PDF, Parquet (``PAR1``), and OLE2 XLS.
     - UTF-16 with BOM, explicit ``hint_encoding``, or BOM-less alternating-NUL detection.
     - UTF-8 BOM stripping, UTF-8 / cp1252 fallback, and DOS EOF (``\\x1a``) stripping.
@@ -67,8 +72,10 @@ def decode_text_bytes(raw: bytes, *, hint_encoding: str = "") -> str:
       without packed ``\\x00\\x00\\x00\\x00`` binary blocks on UTF-16 SQL Server BCP exports);
       fail-closed otherwise and on >2% ctrl/U+FFFD.
     """
-    if raw[:2] == b"\x1f\x8b":
-        raw = gzip.decompress(raw)
+    try:
+        raw = decompress_bytes_if_needed(raw)
+    except COMPRESSED_DECOMPRESS_ERRORS as exc:
+        raise ValueError(f"corrupt_compressed_text: {type(exc).__name__}") from exc
     if raw[:4] in (b"PK\x03\x04", b"PK00", b"%PDF", b"PAR1"):
         raise ValueError("binary_container_not_text")
     if raw[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":

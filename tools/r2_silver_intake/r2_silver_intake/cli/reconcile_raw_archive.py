@@ -268,7 +268,7 @@ def _scan_local_assets(
                 continue
             sha_hex, md5_hex, size_bytes = sha256_and_md5_file(fp)
             if size_bytes == live_obj.size and (
-                not HEX_MD5_RE.match(live_obj.etag) or md5_hex == live_obj.etag
+                not HEX_MD5_RE.fullmatch(live_obj.etag) or md5_hex == live_obj.etag
             ):
                 local_verified[r2_key] = {
                     "bytes": size_bytes,
@@ -360,7 +360,7 @@ def verify_reconciliation(
         if etag != live.etag:
             raise ValueError(f"ETag mismatch for {rk}: manifest={etag!r}, live={live.etag!r}")
         sha = str(entry.get("sha256") or "").lower()
-        if not HEX_SHA256_RE.match(sha):
+        if not HEX_SHA256_RE.fullmatch(sha):
             raise ValueError(f"Invalid sha256 for {rk}: {sha!r}")
         md5_val = str(entry.get("md5") or "").lower()
         if md5_val:
@@ -379,7 +379,7 @@ def verify_reconciliation(
             f"Data bytes mismatch: manifest={total_manifest_bytes}, live={live_data_bytes}"
         )
 
-    excluded_bytes = sum(int(excluded_map.get(k, {}).get("bytes", 0)) for k in excluded_keys)
+    excluded_bytes = sum(int((excluded_map.get(k) or {}).get("bytes", 0)) for k in excluded_keys)
     live_silver_bytes = sum(live_by_key[k].size for k in live_silver_keys)
     summary_silver_count = int(summary.get("excluded_silver_prefix_count") or 0)
     summary_silver_bytes = int(summary.get("excluded_silver_prefix_bytes") or 0)
@@ -594,13 +594,13 @@ def reconcile_raw_archive(
 
         if rk in parts_slice_info:
             sinfo = parts_slice_info[rk]
-            if HEX_SHA256_RE.match(str(sinfo.get("sha256") or "")):
+            if HEX_SHA256_RE.fullmatch(str(sinfo.get("sha256") or "")):
                 resolved[rk] = {
                     "bytes": sinfo["bytes"],
                     "sha256": sinfo["sha256"],
                     "etag": live.etag,
                     "etag_verified": bool(
-                        existing_manifest_by_key.get(rk, {}).get("etag_verified")
+                        (existing_manifest_by_key.get(rk) or {}).get("etag_verified")
                     ),
                     "verification_method": "parts_manifest_slice",
                 }
@@ -611,7 +611,7 @@ def reconcile_raw_archive(
             old_obj
             and int(old_obj.get("bytes", -1)) == live.size
             and (not old_obj.get("etag") or str(old_obj["etag"]).lower() == live.etag)
-            and HEX_SHA256_RE.match(str(old_obj.get("sha256") or "").lower())
+            and HEX_SHA256_RE.fullmatch(str(old_obj.get("sha256") or "").lower())
         ):
             rec = {
                 "bytes": live.size,
@@ -631,7 +631,7 @@ def reconcile_raw_archive(
             and rep_obj.get("status") in REPORT_SUCCESS_STATUSES
             and int(rep_obj.get("bytes", -1)) == live.size
             and (not rep_obj.get("etag") or str(rep_obj["etag"]).lower() == live.etag)
-            and HEX_SHA256_RE.match(str(rep_obj.get("sha256") or "").lower())
+            and HEX_SHA256_RE.fullmatch(str(rep_obj.get("sha256") or "").lower())
         ):
             resolved[rk] = {
                 "bytes": live.size,

@@ -21,12 +21,10 @@ Guarantees:
 
 from __future__ import annotations
 
-import bz2
 from collections import Counter, defaultdict, deque
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 import csv
 from dataclasses import dataclass
-import gzip
 import io
 import itertools
 import json
@@ -42,7 +40,13 @@ import zlib
 import pandas as pd
 import pyarrow as pa
 
+from r2_silver_intake.compression_utils import decompress_bytes_if_needed, try_decompress_bytes
 from r2_silver_intake.excel_helpers import list_excel_sheets_calamine, read_excel_calamine
+from r2_silver_intake.intake.json_pii_scan import (
+    assert_dominion_json_pii_clean,
+    is_pii_refusal_error,
+    normalize_r2_key_path,
+)
 from r2_silver_intake.intake.oracle import (
     KNOWN_MANUAL_REVIEW_GATES,
     extract_election_years,
@@ -396,8 +400,10 @@ CVR_META_CONTEST_RE = re.compile(
 
 _EXCEL_FORMULA_RE = re.compile(r'^=\s*"(.*)"$', re.DOTALL)
 _DOMINION_MARK_DENSITY_RE = re.compile(r"\s*\(\s*\d+(?:\.\d+)?%\s*\)$")
-_RCV_CONTEST_RE = re.compile(r"\b(?:rcv|ranked[\s\-]?choice|rank)\b", re.IGNORECASE)
-_CUMULATIVE_CONTEST_RE = re.compile(r"\bcumulative\b", re.IGNORECASE)
+_RCV_CONTEST_RE = re.compile(
+    r"(?<![A-Za-z0-9])(?:rcv|ranked[\s\-_]?choice|rank)(?![A-Za-z0-9])", re.IGNORECASE
+)
+_CUMULATIVE_CONTEST_RE = re.compile(r"(?<![A-Za-z0-9])cumulative(?![A-Za-z0-9])", re.IGNORECASE)
 _REDACTED_SUFFIX_RE = re.compile(r"\s*\(\s*redacted\s*\)\s*$", re.IGNORECASE)
 _TX_TS_RE = re.compile(
     r"^\d{1,2}/\d{1,2}/\d{4}\s+\d{1,2}:\d{2}:\d{2}\s*(?:AM|PM)$",
@@ -588,9 +594,20 @@ def assert_cvr_source_allowed(
         not remap_dir.remap_route or remap_dir.remap_route == "cvr_canonical"
     )
     if extra_quarantine_keys:
-        base_key = strip_part_suffix(source_r2_key)
-        extra_reason = extra_quarantine_keys.get(source_r2_key) or extra_quarantine_keys.get(
-            base_key
+        norm_key = normalize_r2_key_path(source_r2_key)
+        base_key = strip_part_suffix(norm_key)
+        extra_reason = (
+            extra_quarantine_keys.get(source_r2_key)
+            or extra_quarantine_keys.get(norm_key)
+            or extra_quarantine_keys.get(base_key)
+            or next(
+                (
+                    v
+                    for k, v in extra_quarantine_keys.items()
+                    if normalize_r2_key_path(k) in (norm_key, base_key)
+                ),
+                None,
+            )
         )
         if extra_reason is not None:
             extra_low = str(extra_reason).strip().lower()
@@ -3719,13 +3736,13 @@ def accumulate_dominion_json_cvr_into(
     or root ``ElectionDate`` / ``ElectionEvent`` fields when present.
     """
     if isinstance(payload, (bytes, bytearray)):
-        if payload[:2] == b"\x1f\x8b":
-            payload = gzip.decompress(payload)
+        payload = decompress_bytes_if_needed(payload)
         obj = json.loads(payload.decode("utf-8-sig", errors="replace"))
     elif isinstance(payload, str):
         obj = json.loads(payload)
     else:
         obj = payload
+    assert_dominion_json_pii_clean(obj)
 
     election_hint = ""
     jurisdiction_hint = ""
@@ -4553,17 +4570,7 @@ def is_votekit_non_cvr_member(member_path: str) -> bool:
 
 def _decompress_manifest_bytes(raw: bytes) -> bytes | None:
     """Decompress optional gzip/bz2 Dominion manifest bytes; return None if corrupt."""
-    if raw[:2] == b"\x1f\x8b":
-        try:
-            return gzip.decompress(raw)
-        except (OSError, EOFError, zlib.error):
-            return None
-    if raw[:3] == b"BZh":
-        try:
-            return bz2.decompress(raw)
-        except (OSError, EOFError, ValueError):
-            return None
-    return raw
+    return try_decompress_bytes(raw)
 
 
 def _merge_dominion_manifest_bytes(raw_bytes: bytes, target: dict[str, str]) -> None:
@@ -4899,7 +4906,11 @@ def aggregate_cvr_zip_bytes(
                     )
                     if not nested_df.empty:
                         frames.append(nested_df)
-                except (ValueError, OSError, EOFError, zlib.error, zipfile.BadZipFile):
+                except ValueError as exc:
+                    if is_pii_refusal_error(exc):
+                        raise
+                    continue
+                except (OSError, EOFError, zlib.error, zipfile.BadZipFile):
                     continue
                 continue
             if nl.endswith(
@@ -4918,11 +4929,7 @@ def aggregate_cvr_zip_bytes(
                 )
             ):
                 try:
-                    raw_member = zf.read(name)
-                    if nl.endswith(".gz") or raw_member[:2] == b"\x1f\x8b":
-                        raw_member = gzip.decompress(raw_member)
-                    elif nl.endswith(".bz2") or raw_member[:3] == b"BZh":
-                        raw_member = bz2.decompress(raw_member)
+                    raw_member = decompress_bytes_if_needed(zf.read(name))
                 except (ValueError, OSError, EOFError, zlib.error, zipfile.BadZipFile):
                     continue
                 if is_excel_payload_bytes(raw_member[:8], r2_key=name):
@@ -4951,14 +4958,10 @@ def aggregate_cvr_zip_bytes(
                 (".xml", ".xml.gz", ".xml.bz2")
             ):
                 try:
-                    raw_xml = zf.read(name)
-                    if nl.endswith(".gz") or raw_xml[:2] == b"\x1f\x8b":
-                        raw_xml = gzip.decompress(raw_xml)
-                    elif nl.endswith(".bz2") or raw_xml[:3] == b"BZh":
-                        raw_xml = bz2.decompress(raw_xml)
+                    raw_xml = decompress_bytes_if_needed(zf.read(name))
                     accumulate_nist_or_hart_xml_into(raw_xml, xml_counts)
                 except ValueError as exc:
-                    if any(tok in str(exc) for tok in ("pii", "Refusing", "Unsafe")):
+                    if is_pii_refusal_error(exc):
                         raise
                     continue
                 except (ET.ParseError, OSError, EOFError, zlib.error, zipfile.BadZipFile):
@@ -4970,11 +4973,7 @@ def aggregate_cvr_zip_bytes(
                 if "manifest" in base:
                     continue
                 try:
-                    raw_json = zf.read(name)
-                    if nl.endswith(".gz") or raw_json[:2] == b"\x1f\x8b":
-                        raw_json = gzip.decompress(raw_json)
-                    elif nl.endswith(".bz2") or raw_json[:3] == b"BZh":
-                        raw_json = bz2.decompress(raw_json)
+                    raw_json = decompress_bytes_if_needed(zf.read(name))
                     hint_label, hint_jur = accumulate_dominion_json_cvr_into(
                         raw_json,
                         dom_raw_counts,
@@ -4985,7 +4984,7 @@ def aggregate_cvr_zip_bytes(
                         counting_group_lookup=cg_map,
                     )
                 except ValueError as exc:
-                    if any(tok in str(exc) for tok in ("pii", "Refusing", "Unsafe")):
+                    if is_pii_refusal_error(exc):
                         raise
                     continue
                 except (json.JSONDecodeError, OSError, EOFError, zlib.error, zipfile.BadZipFile):
@@ -5012,12 +5011,8 @@ def aggregate_cvr_zip_bytes(
                 if is_votekit_non_cvr_member(name) or is_clearballot_sidecar_member(name):
                     continue
                 try:
-                    raw_member = zf.read(name)
-                    if nl.endswith(".gz") or raw_member[:2] == b"\x1f\x8b":
-                        raw_member = gzip.decompress(raw_member)
-                    elif nl.endswith(".bz2") or raw_member[:3] == b"BZh":
-                        raw_member = bz2.decompress(raw_member)
-                except (ValueError, OSError, EOFError):
+                    raw_member = decompress_bytes_if_needed(zf.read(name))
+                except (ValueError, OSError, EOFError, zlib.error):
                     continue
                 _append_delimited_member(raw_member)
     if xml_counts:

@@ -13,14 +13,12 @@ CVR zero-ballot-row, UTF-16 header, and disk headroom gates, and emits collision
 from __future__ import annotations
 
 import argparse
-import bz2
 from collections import Counter
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import ExitStack
 import csv
 from datetime import datetime, timezone
-import gzip
 import hashlib
 import inspect
 import io
@@ -71,6 +69,7 @@ from r2_silver_intake.common import (
     receipt_path_for,
     verify_parquet_receipt,
 )
+from r2_silver_intake.compression_utils import try_decompress_bytes
 from r2_silver_intake.intake.adapters import cvr_canonical
 from r2_silver_intake.intake.adapters.archive_unpacker import (
     _detect_census_member_encoding,
@@ -496,11 +495,9 @@ def _extract_wy_dem_ballots_from_tar(
                 if "manifest" in base_no_comp:
                     _stash_other_member(member.name, orig_b)
                     continue
-                raw_b = orig_b
-                if raw_b[:2] == b"\x1f\x8b":
-                    raw_b = gzip.decompress(raw_b)
-                elif raw_b[:3] == b"BZh":
-                    raw_b = bz2.decompress(raw_b)
+                raw_b = try_decompress_bytes(orig_b)
+                if raw_b is None:
+                    continue
                 if _looks_like_wy_dem_ballots_json(raw_b):
                     part = _call_wy_dem_ballots_parser(
                         raw_b,

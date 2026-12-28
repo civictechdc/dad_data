@@ -28,6 +28,8 @@ import pandas as pd
 
 from r2_silver_intake.common import assert_disk_headroom
 from r2_silver_intake.intake.gold_bridge import infer_source_trust
+from r2_silver_intake.intake.json_pii_scan import detect_json_pii_key_hits
+from r2_silver_intake.intake.json_pii_scan import sniff_json_keys_and_vendor as _sniff_json
 from r2_silver_intake.intake.oracle import (
     detect_pii_zip_members,
     lookup_mirror_quarantine_or_remap,
@@ -944,55 +946,6 @@ def sniff_csv_header_and_dialect(
     )
 
 
-def _sniff_json(text: str) -> tuple[list[str], str]:
-    """Extract top-level JSON keys or array-of-objects keys + vendor hint."""
-    stripped = text.lstrip("\ufeff \t\r\n")
-    # Try exact parse first; fallback to regex key peek on truncated samples.
-    try:
-        obj = json.loads(stripped)
-    except json.JSONDecodeError:
-        keys = sorted(set(re.findall(r'"([A-Za-z_][A-Za-z0-9_]{1,40})"\s*:', stripped[:8192])))[:40]
-        low = " ".join(k.lower() for k in keys)
-        vendor = _infer_json_vendor(low)
-        return (keys, vendor)
-
-    if isinstance(obj, dict):
-        keys = [str(k) for k in list(obj.keys())[:64]]
-        if obj.get("type") == "FeatureCollection" and "features" in obj:
-            props = []
-            feats = obj.get("features") or []
-            if feats and isinstance(feats[0], dict):
-                props = [str(k) for k in list((feats[0].get("properties") or {}).keys())[:48]]
-            return (props or keys, "geojson")
-        vendor = _infer_json_vendor(" ".join(k.lower() for k in keys))
-        return (keys, vendor)
-    if isinstance(obj, list) and obj and isinstance(obj[0], dict):
-        keys = [str(k) for k in list(obj[0].keys())[:64]]
-        vendor = _infer_json_vendor(" ".join(k.lower() for k in keys))
-        return (keys, vendor)
-    return ([], "")
-
-
-def _infer_json_vendor(keys_low: str) -> str:
-    if all(t in keys_low for t in ("countyname", "contestname", "choicetotalvotes")):
-        return "az_cdn_json"
-    if any(t in keys_low for t in ("ballotinternaluuid", "expected_ballots")):
-        return "macomb_ballot_verifier_jsonl"
-    # Check Dominion JSON CVRs before EnhancedVoting because Dominion cards also carry "Contests".
-    if any(
-        t in keys_low for t in ("sessions", "tabulatorid", "castvoterecords", "precinctportionid")
-    ):
-        return "dominion_json_cvr"
-    if any(
-        t in keys_low
-        for t in ("ballotitems", "groupresults", "precinctsreporting", "electoralgroups")
-    ):
-        return "enhancedvoting_json"
-    if "featurecollection" in keys_low or ("geometry" in keys_low and "properties" in keys_low):
-        return "geojson"
-    return ""
-
-
 def _sniff_xml(text: str) -> tuple[list[str], str]:
     m = _XML_ROOT_RE.search(text.lstrip("\ufeff \t\r\n")[:2048].replace("<?xml", "   "))
     root = m.group(1) if m else ""
@@ -1189,7 +1142,11 @@ def probe_bytes_sample(
             except (FileNotFoundError, subprocess.TimeoutExpired):
                 vendor = "pdf_unprobed"
 
-    pii_cols = detect_pii_columns(cols, entity_grain="voter_aggregate")
+    pii_cols = (
+        detect_json_pii_key_hits(cols)
+        if detected_fmt in ("json", "geojson")
+        else detect_pii_columns(cols, entity_grain="voter_aggregate")
+    )
     sig = canonical_header_sig(cols)
     cols_json = json.dumps([sanitize_preview_text(c) for c in cols])
     pii_cols_json = json.dumps(pii_cols)

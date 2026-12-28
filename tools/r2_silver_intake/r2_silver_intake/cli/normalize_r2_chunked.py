@@ -96,6 +96,11 @@ from r2_silver_intake.common import (
     receipt_path_for,
     verify_parquet_receipt,
 )
+from r2_silver_intake.compression_utils import (
+    decompress_bytes_if_needed,
+    decompress_member_bytes,
+    read_decompressed_head,
+)
 from r2_silver_intake.intake.adapters.cvr_canonical import (
     CVR_CANONICAL_ARROW_SCHEMA,
     CVR_CANONICAL_COLUMNS,
@@ -145,6 +150,7 @@ from r2_silver_intake.intake.adapters.tabular import (
     strip_rla_ballot_serial_cols,
 )
 from r2_silver_intake.intake.gold_bridge import infer_source_trust
+from r2_silver_intake.intake.json_pii_scan import is_pii_refusal_error
 from r2_silver_intake.intake.oracle import (
     KNOWN_MANUAL_REVIEW_GATES,
     RemapDirective,
@@ -1566,11 +1572,7 @@ def _stream_cvr_zip_path(
                     if part_df is not None and not part_df.empty:
                         succeeded_members += 1
                 elif nl.endswith((".xml", ".xml.gz", ".xml.bz2")):
-                    raw_xml = zf.read(info)
-                    if raw_xml[:2] == b"\x1f\x8b":
-                        raw_xml = gzip.decompress(raw_xml)
-                    elif raw_xml[:3] == b"BZh":
-                        raw_xml = bz2.decompress(raw_xml)
+                    raw_xml = decompress_member_bytes(zf.read(info))
                     prev_xml_total = xml_counts.total()
                     accumulate_nist_or_hart_xml_into(raw_xml, xml_counts)
                     if xml_counts.total() > prev_xml_total:
@@ -1588,11 +1590,7 @@ def _stream_cvr_zip_path(
                     if part_df is not None and not part_df.empty:
                         succeeded_members += 1
                 elif nl.endswith((".json", ".json.gz", ".json.bz2")):
-                    raw_json = zf.read(info)
-                    if raw_json[:2] == b"\x1f\x8b":
-                        raw_json = gzip.decompress(raw_json)
-                    elif raw_json[:3] == b"BZh":
-                        raw_json = bz2.decompress(raw_json)
+                    raw_json = decompress_member_bytes(zf.read(info))
                     if (
                         b'"_record_type"' in raw_json[:2048]
                         or b'"ballotInternalUuid"' in raw_json[:2048]
@@ -1636,12 +1634,14 @@ def _stream_cvr_zip_path(
                         )
                     if part_df is not None and not part_df.empty:
                         succeeded_members += 1
-            except (zipfile.BadZipFile, gzip.BadGzipFile, zlib.error, EOFError) as exc:
+            except (zipfile.BadZipFile, OSError, zlib.error, EOFError) as exc:
                 if is_nested_zip:
                     eligible_members += 1
                 _record_corrupt(name, exc)
                 continue
             except Exception as exc:
+                if isinstance(exc, ValueError) and is_pii_refusal_error(exc):
+                    raise
                 if skipped_members is not None:
                     skipped_members.append(
                         {"member": name, "reason": f"cvr_err:{redact_error(exc, max_len=80)}"}
@@ -1771,13 +1771,11 @@ def _stream_cvr_tar_path(
                     fh = tf.extractfile(member)
                     if fh is None:
                         continue
-                    raw_xml = fh.read()
-                    if raw_xml[:2] == b"\x1f\x8b":
-                        raw_xml = gzip.decompress(raw_xml)
-                    elif raw_xml[:3] == b"BZh":
-                        raw_xml = bz2.decompress(raw_xml)
+                    raw_xml = decompress_bytes_if_needed(fh.read())
                     accumulate_nist_or_hart_xml_into(raw_xml, xml_counts)
-                except Exception:
+                except Exception as exc:
+                    if isinstance(exc, ValueError) and is_pii_refusal_error(exc):
+                        raise
                     continue
                 continue
             if nl.endswith((".json", ".json.gz", ".json.bz2")) and not nl.endswith(
@@ -1787,11 +1785,7 @@ def _stream_cvr_tar_path(
                     fh = tf.extractfile(member)
                     if fh is None:
                         continue
-                    raw_json = fh.read()
-                    if raw_json[:2] == b"\x1f\x8b":
-                        raw_json = gzip.decompress(raw_json)
-                    elif raw_json[:3] == b"BZh":
-                        raw_json = bz2.decompress(raw_json)
+                    raw_json = decompress_bytes_if_needed(fh.read())
                     if (
                         b'"_record_type"' in raw_json[:2048]
                         or b'"ballotInternalUuid"' in raw_json[:2048]
@@ -1822,7 +1816,9 @@ def _stream_cvr_tar_path(
                             dom_election_hint = hint_label
                         if not dom_jur_hint and hint_jur:
                             dom_jur_hint = hint_jur
-                except Exception:
+                except Exception as exc:
+                    if isinstance(exc, ValueError) and is_pii_refusal_error(exc):
+                        raise
                     continue
                 continue
             extracted = tmp_root / f"tar_cvr_{idx}{ext or '.bin'}"
@@ -1949,10 +1945,8 @@ def _parse_cvr_file_path(
             jurisdiction_name=jurisdiction_name,
         )
 
-    if nl.endswith((".xml", ".xml.gz")) or head.lstrip().startswith(b"<"):
-        raw_xml = path.read_bytes()
-        if raw_xml[:2] == b"\x1f\x8b":
-            raw_xml = gzip.decompress(raw_xml)
+    if nl.endswith((".xml", ".xml.gz", ".xml.bz2")) or head.lstrip().startswith(b"<"):
+        raw_xml = decompress_bytes_if_needed(path.read_bytes())
         return _collapse_cvr_frames(
             [
                 aggregate_nist_or_hart_xml(
@@ -1966,10 +1960,10 @@ def _parse_cvr_file_path(
             ]
         )
 
-    if nl.endswith((".json", ".json.gz")) and not nl.endswith((".jsonl", ".jsonl.gz")):
-        raw_json = path.read_bytes()
-        if raw_json[:2] == b"\x1f\x8b":
-            raw_json = gzip.decompress(raw_json)
+    if nl.endswith((".json", ".json.gz", ".json.bz2")) and not nl.endswith(
+        (".jsonl", ".jsonl.gz", ".jsonl.bz2")
+    ):
+        raw_json = decompress_bytes_if_needed(path.read_bytes())
         if b'"_record_type"' in raw_json[:2048] or b'"ballotInternalUuid"' in raw_json[:2048]:
             return _collapse_cvr_frames(
                 [
@@ -3582,14 +3576,7 @@ def _process_mixed_archive_members(
                 return
             try:
                 sz = mpath.stat().st_size
-                with mpath.open("rb") as pf:
-                    head_raw = pf.read(16_384)
-                if head_raw[:2] == b"\x1f\x8b":
-                    try:
-                        head_raw = gzip.decompress(head_raw)
-                    except OSError:
-                        with gzip.open(mpath, "rb") as gz:
-                            head_raw = gz.read(16_384)
+                head_raw = read_decompressed_head(mpath, 16_384)
                 if ml.endswith(".txt") and not _looks_like_delimited_text_bytes(head_raw):
                     skipped_members.append({"member": mname, "reason": "non_tabular_text_member"})
                     return
