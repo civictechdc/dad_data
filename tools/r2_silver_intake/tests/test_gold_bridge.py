@@ -1258,3 +1258,143 @@ def test_review_fixes_dedup_guards_scopes_dates_and_shards() -> None:
     ]
     decisions = select_canonical_cvr_keys(entries)
     assert all(d.keep for d in decisions), [d for d in decisions if not d.keep]
+
+
+def test_trust_fail_closed_mirror_tokens_group_and_unrecognized_values() -> None:
+    for key in (
+        "raw/tx/bexar_mirror.csv",
+        "raw/tx/mirror/bexar_2024.csv",
+        "raw/tx/mirror_bexar_2024.csv",
+        "raw/tx/bexar-mirror-2024.csv",
+    ):
+        assert infer_source_trust(key) == "unverified_third_party_mirror", key
+        assert (
+            infer_source_trust(key, existing_trust="official_or_primary")
+            == "unverified_third_party_mirror"
+        ), key
+
+    assert (
+        infer_source_trust("raw/tx/bexar_2024.csv", source_group="third_party_mirror")
+        == "unverified_third_party_mirror"
+    )
+    assert (
+        infer_source_trust(
+            "raw/tx/bexar_2024.csv",
+            existing_trust="unknown_tier",
+        )
+        == "unverified_third_party_mirror"
+    )
+    assert (
+        infer_source_trust(
+            "raw/fetched-tier-bc/tier18_greedy_dataverse_mirrors/round1_open_mirrors/"
+            "minneapolis_official_cvr/2025/2025-Mayor-Cast-Vote-Record.csv"
+        )
+        == "official_or_primary"
+    )
+    assert enforce_trust_reconciliation("", True) is False
+    assert enforce_trust_reconciliation("unknown_tier", True) is False
+    assert enforce_trust_reconciliation("academic_or_research", True) is True
+
+
+def test_cross_state_special_jurisdictions_do_not_hijack() -> None:
+    res_mpls_ks = resolve_silver_geo(
+        "raw/ks/minneapolis_2024_general.csv",
+        state_abbr="KS",
+    )
+    assert res_mpls_ks.state_abbr == "KS"
+    assert res_mpls_ks.geo_code == "STATE:KS"
+
+    res_sf_tx = resolve_silver_geo(
+        "raw/tx/city_of_santa_fe_2024.csv",
+        state_abbr="TX",
+    )
+    assert res_sf_tx.state_abbr == "TX"
+    assert res_sf_tx.geo_code == "STATE:TX"
+
+    res_chi_in = resolve_silver_geo(
+        "raw/in/new_chicago_2024.csv",
+        state_abbr="IN",
+    )
+    assert res_chi_in.state_abbr == "IN"
+    assert res_chi_in.geo_code == "STATE:IN"
+
+
+def test_partial_cvr_coverage_is_series_scoped_and_ignores_department_token() -> None:
+    entries = [
+        {"source_r2_key": "raw/tx/harris_2024_part1.zip", "bundle_key": "tx"},
+        {"source_r2_key": "raw/tx/harris_2024_part2.zip", "bundle_key": "tx"},
+        {"source_r2_key": "raw/oh/franklin_2024_part2.zip", "bundle_key": "oh"},
+        {"source_r2_key": "raw/tx/cvr_part1.zip", "bundle_key": "tx"},
+        {"source_r2_key": "raw/oh/cvr_part2.zip", "bundle_key": "oh"},
+        {"source_r2_key": "raw/tx/department2_cvr.csv", "bundle_key": "tx"},
+    ]
+    decisions = {d.source_r2_key: d for d in select_canonical_cvr_keys(entries)}
+
+    assert decisions["raw/tx/harris_2024_part2.zip"].partial_cvr_coverage is False
+    assert decisions["raw/oh/franklin_2024_part2.zip"].partial_cvr_coverage is True
+    assert decisions["raw/oh/franklin_2024_part2.zip"].partial_reason == "missing_first_shard"
+    assert decisions["raw/oh/cvr_part2.zip"].partial_cvr_coverage is True
+    assert decisions["raw/oh/cvr_part2.zip"].partial_reason == "missing_first_shard"
+    assert decisions["raw/tx/department2_cvr.csv"].partial_cvr_coverage is False
+    assert is_partial_cvr_coverage(
+        "raw/tx/department2_cvr.csv",
+        extra_keys=["raw/tx/harris_2024_part2.zip"],
+    ) == (False, "")
+
+
+def test_oracle_quarantine_gates_and_override_superseded_skip() -> None:
+    pii_key = "raw/fetched-tier-bc/votedatabase_cvr_mirror/vt/Hubbardton_File_4.zip"
+    ocr_key = "raw/fetched-tier-bc/tier4_serp_ma/cvr/ma_pelham_cvr.pdf"
+    enc_key = (
+        "raw/fetched-tier-bc/votedatabase_cvr_mirror/2022_primaries/ca/"
+        "san_diego__Vote_Cast_2022_GP_San_Diego.zip"
+    )
+    opaque_key = (
+        "raw/fetched-tier-bc/tier18_greedy_2026_terr/ar_tally_enr/"
+        "ar_20260106_232c8b44_2026_january_special_election_FullDataFile.json.gz"
+    )
+    deschutes_bad = "raw/fetched-tier-bc/votedatabase_cvr_mirror/or/pre2024__deschutes__cvr.csv.gz"
+    deschutes_good = (
+        "raw/fetched-tier-bc/votedatabase_cvr_mirror/or/"
+        "pre2024__deschutes__OR_Deschutes_2020_Nov_General_Official_Election.cvr.csv.gz"
+    )
+
+    entries = [
+        {"source_r2_key": pii_key, "bundle_key": "vt", "row_count": 10},
+        {"source_r2_key": ocr_key, "bundle_key": "ma", "row_count": 10},
+        {"source_r2_key": enc_key, "bundle_key": "ca", "row_count": 10},
+        {"source_r2_key": opaque_key, "bundle_key": "ar", "row_count": 10},
+        {
+            "source_r2_key": deschutes_bad,
+            "bundle_key": "or",
+            "row_count": 500,
+            "total_votes": 20000,
+        },
+        {
+            "source_r2_key": deschutes_good,
+            "bundle_key": "or",
+            "row_count": 500,
+            "total_votes": 20000,
+        },
+    ]
+    decisions = {d.source_r2_key: d for d in select_canonical_cvr_keys(entries)}
+
+    for hard_key, expected_prefix in (
+        (pii_key, "oracle_manual_review_gate:"),
+        (ocr_key, "oracle_manual_review_gate:"),
+        (enc_key, "oracle_encrypted_archive"),
+        (opaque_key, "oracle_opaque_uuid_enr"),
+    ):
+        dec = decisions[hard_key]
+        assert dec.keep is False, hard_key
+        assert dec.stage == "oracle_quarantine", hard_key
+        assert dec.exclusion_reason.startswith(expected_prefix), dec.exclusion_reason
+        assert dec.canonical_keeper_key == "", hard_key
+
+    d_bad = decisions[deschutes_bad]
+    d_good = decisions[deschutes_good]
+    assert d_bad.keep is False
+    assert d_bad.stage == "oracle_quarantine"
+    assert d_bad.exclusion_reason == "override_superseded_skip"
+    assert d_bad.canonical_keeper_key == deschutes_good
+    assert d_good.keep is True
