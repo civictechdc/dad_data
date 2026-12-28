@@ -1,8 +1,9 @@
-import React, { useRef } from 'react';
+import React from 'react';
 import { Link } from 'react-router-dom';
 import type { FindingCardSummary, PeerStatus, QuestionOverview, TopicCardData } from '../../server/types';
 import { questionPath } from '../../server/topics';
 import { countyPath, statePath } from '../../places';
+import { useArrowKeys } from '../arrow-keys';
 import { PlaceText } from './PlaceText';
 
 export function ShowNumbersToggle({
@@ -333,22 +334,7 @@ export function AccessibleTabs({
   onChange: (id: string) => void;
   label: string;
 }) {
-  const refs = useRef<Array<HTMLButtonElement | null>>([]);
-
-  const handleKeyDown = (e: React.KeyboardEvent, idx: number) => {
-    let next = idx;
-    if (e.key === 'ArrowRight') next = (idx + 1) % tabs.length;
-    else if (e.key === 'ArrowLeft') next = (idx - 1 + tabs.length) % tabs.length;
-    else if (e.key === 'Home') next = 0;
-    else if (e.key === 'End') next = tabs.length - 1;
-    else return;
-    e.preventDefault();
-    const target = tabs[next];
-    if (target) {
-      onChange(target.id);
-      refs.current[next]?.focus();
-    }
-  };
+  const arrowKeys = useArrowKeys(tabs.length, (i) => onChange(tabs[i]!.id));
 
   return (
     <div
@@ -361,9 +347,7 @@ export function AccessibleTabs({
         return (
           <button
             key={tab.id}
-            ref={(el) => {
-              refs.current[idx] = el;
-            }}
+            {...arrowKeys(idx)}
             id={`tab-${tab.id}`}
             role="tab"
             type="button"
@@ -371,7 +355,6 @@ export function AccessibleTabs({
             aria-controls={`panel-${tab.id}`}
             tabIndex={selected ? 0 : -1}
             onClick={() => onChange(tab.id)}
-            onKeyDown={(e) => handleKeyDown(e, idx)}
             className={`inline-flex items-center gap-2 min-h-[44px] px-4 text-[15px] font-medium border-b-[3px] transition-colors cursor-pointer bg-transparent border-x-0 border-t-0 ${
               selected
                 ? 'border-b-[var(--orange)] text-[var(--ink)] font-semibold'

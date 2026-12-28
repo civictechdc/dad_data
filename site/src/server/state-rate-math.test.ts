@@ -273,10 +273,11 @@ test('"Show the numbers" opens the formulas, the codes and the technical terms, 
   assert.equal(value(/−88/), undefined);
 
   const line = { key: 'purge_rate', topicSlug: 'voter-rolls', label: 'Voters taken off the list', source: 'the federal survey', unit: 'percent', value: metric.value, formattedValue: '14.6%', status: 'typical', statusLabel: 'Typical', plainSentence: 'A sentence.', numerator: 1200, denominator: 8200, peerMedian: null, peerP25: null, peerP75: null, formattedPeerMedian: 'Too few to compare', wilsonCI: null, zScore: null, partialCoverage: partialShare(metric, 'state'), coverageNote: null, spread: null, data } as unknown as StateMeasureCompare;
-  const html = renderToStaticMarkup(React.createElement(MemoryRouter, null, React.createElement(MeasureList, { measures: [line], showNumbers: false, typicalLabel: 'Typical state', view: { level: 'state', year: 2024 } })));
-  const [page, details] = [html.replace(/<details.*?<\/details>/gs, ''), /<details.*?<\/details>/s.exec(html)![0]];
-  assert.match(details, /^<details class="[^"]*"><summary[^>]*>Show the data/, 'closed until the reader opens it');
-  assert.match(details, /EAC formula.*CLC formula.*A1b/s);
+  const list = (showNumbers: boolean) => renderToStaticMarkup(React.createElement(MemoryRouter, null, React.createElement(MeasureList, { measures: [line], showNumbers, typicalLabel: 'Typical state', view: { level: 'state', year: 2024 } })));
+  const [page, opened] = [list(false), list(true)];
+  assert.match(opened, /EAC formula.*CLC formula.*A1b/s);
+  // The button at the top of the page opens the list. It has no control or label of its own.
+  assert.doesNotMatch(opened, /<details|<button|Show the/);
   assert.doesNotMatch(page, /EAC|CLC|A1b|IQR|OMB|−99|−88/);
   assert.match(page, /Covers ~82% of voters/);
 });

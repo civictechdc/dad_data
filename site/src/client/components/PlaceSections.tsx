@@ -138,7 +138,7 @@ export function MeasureList({
                     : ''}
               </p>
             )}
-            <ShowData lines={m.data} measure={m.label.toLowerCase()} />
+            {showNumbers && <ShowData lines={m.data} />}
           </div>
           <MeasureRangeBar
             value={m.value}

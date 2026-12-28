@@ -650,7 +650,7 @@ export interface StateMeasureCompare extends WithBasis {
   coverageNote?: string | null;
   /** For a state's ratio: the range that the middle half of its counties or towns are in. */
   spread?: DataLine | null;
-  /** What "Show the data" lists behind the number. */
+  /** What "Show the numbers" lists behind the number. */
   data?: DataLine[];
   /** Distinguishes minor intra-county skips from material missing municipalities. */
   countyRollupCompletenessTier?: string | null;

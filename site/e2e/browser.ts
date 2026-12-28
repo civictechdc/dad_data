@@ -13,6 +13,7 @@ interface PwLocator {
   innerText(): Promise<string>;
   getAttribute(name: string): Promise<string | null>;
   isDisabled(): Promise<boolean>;
+  press(key: string): Promise<void>;
   first(): PwLocator;
   nth(index: number): PwLocator;
   locator(selector: string, opts?: { hasText?: string | RegExp }): PwLocator;
@@ -20,7 +21,14 @@ interface PwLocator {
   evaluateAll<R, A>(fn: (elements: Element[], arg: A) => R, arg: A): Promise<Awaited<R>>;
 }
 
+interface PwRoute {
+  fetch(): Promise<{ json(): Promise<any> }>;
+  fulfill(opts: { json: unknown }): Promise<void>;
+}
+
 interface PwPage {
+  keyboard: { press(key: string): Promise<void> };
+  route(url: string, handler: (route: PwRoute) => Promise<void>): Promise<void>;
   setViewportSize(size: { width: number; height: number }): Promise<void>;
   goto(url: string, opts?: { waitUntil?: string; timeout?: number }): Promise<unknown>;
   url(): string;

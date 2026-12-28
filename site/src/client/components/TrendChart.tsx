@@ -1,9 +1,10 @@
 // Shares over the years as lines, with an optional dashed line to read them against. Dots carry their numbers where they
-// fit. Pointing at a year says more about its numbers below the chart, where that can't cover a line on a phone.
+// fit. The key above the chart says more about one year, which a reader picks with a button, the arrow keys or a pointer.
 
 import React, { useState } from 'react';
 import { formatMeasureValue } from '../../server/analytics';
 import type { TrendLine, TrendView } from '../../server/survey-series';
+import { useArrowKeys } from '../arrow-keys';
 import { chartHeight, labelFits, useChartWidth, zeroAxis } from '../chart-scale';
 import { formatTick } from './Charts';
 import { SortableTable } from './SortableTable';
@@ -11,12 +12,13 @@ import { SortableTable } from './SortableTable';
 const PAD = { left: 48, right: 26, top: 28, bottom: 34 };
 const DOT = 4.5;
 const LABEL_WIDTH = 34;
+/** Charts narrower than this are on a phone. */
+const PHONE = 480;
 const MONO = 'IBM Plex Mono, monospace';
 const FENCE = { stroke: 'var(--ink-muted)', strokeWidth: 1.5, strokeDasharray: '6 4' };
 
 const shown = (value: number | null) => (value === null ? 'No usable number' : formatMeasureValue(value, 'percent'));
-/** An open dot is a part of the first line's number, so it keeps that line's color. */
-const colorOf = (line: TrendLine, i: number) => (line.open || i === 0 ? 'var(--blue)' : 'var(--orange)');
+const colorOf = (i: number) => (i === 0 ? 'var(--blue)' : 'var(--orange)');
 
 function Dot({ line, color, x, y }: { line: TrendLine; color: string; x: number; y: number }) {
   return line.open ? (
@@ -26,14 +28,15 @@ function Dot({ line, color, x, y }: { line: TrendLine; color: string; x: number;
   );
 }
 
-function Key({ label, children }: { label: string; children: React.ReactNode }) {
+/** What a mark in the chart stands for. */
+function Key({ mark, children }: { mark: React.ReactNode; children: React.ReactNode }) {
   return (
-    <span className="inline-flex items-center gap-2">
-      <svg width={24} height={12} aria-hidden="true" className="shrink-0">
-        {children}
+    <li className="flex gap-2">
+      <svg width={24} height={12} aria-hidden="true" className="shrink-0 mt-1">
+        {mark}
       </svg>
-      {label}
-    </span>
+      <span>{children}</span>
+    </li>
   );
 }
 
@@ -55,41 +58,62 @@ export function TrendChart({
   showTable,
 }: Pick<TrendView, 'lines' | 'reference'> & { years: number[]; label: string; showTable: boolean }) {
   const [box, W] = useChartWidth(680);
-  const [pointed, setPointed] = useState<number | null>(null);
   const [firstYear, lastYear] = [years[0]!, years.at(-1)!];
+  const [picked, setPicked] = useState(lastYear);
+  const arrowKeys = useArrowKeys(years.length, (i) => setPicked(years[i]!));
   const H = chartHeight(W);
   const highest = Math.max(reference?.value ?? 0, ...lines.flatMap((l) => l.points.map((p) => p.value ?? 0)), 0.01);
   const { max, ticks } = zeroAxis(highest, 'percent');
   const plotWidth = W - PAD.left - PAD.right;
+  // An axis has four years at most on a phone. The buttons name them all.
+  const yearWidth = W < PHONE ? plotWidth / 4 : undefined;
   const x = (year: number) => PAD.left + (lastYear === firstYear ? 0.5 : (year - firstYear) / (lastYear - firstYear)) * plotWidth;
   const y = (value: number) => PAD.top + (1 - value / max) * (H - PAD.top - PAD.bottom);
-  const inYear = (year: number) =>
-    lines.flatMap((line, i) => {
-      const point = line.points.find((p) => p.year === year);
-      return point ? [{ line, color: colorOf(line, i), point }] : [];
-    });
+  const pointIn = (line: TrendLine, year: number) => line.points.find((p) => p.year === year);
   const point = (e: React.PointerEvent<SVGSVGElement>) => {
     const frame = e.currentTarget.getBoundingClientRect();
     const at = ((e.clientX - frame.left) / frame.width) * W;
-    setPointed(years.reduce((near, year) => (Math.abs(x(year) - at) < Math.abs(x(near) - at) ? year : near)));
+    setPicked(years.reduce((near, year) => (Math.abs(x(year) - at) < Math.abs(x(near) - at) ? year : near)));
   };
   const spoken = lines.map((l) => `${l.label}: ${l.points.map((p) => `${shown(p.value)} in ${p.year}`).join(', ')}.`).join(' ');
 
   return (
     <div>
-      <div className="flex flex-wrap gap-x-5 gap-y-1.5 mb-2 text-[13px] text-[var(--ink)]">
-        {lines.map((line, i) => (
-          <Key key={line.label} label={line.label}>
-            {!line.open && <line x1={0} x2={24} y1={6} y2={6} stroke={colorOf(line, i)} strokeWidth={2} />}
-            <circle cx={12} cy={6} r={4} fill={line.open ? 'var(--surface)' : colorOf(line, i)} stroke={colorOf(line, i)} strokeWidth={line.open ? 2 : 0} />
-          </Key>
+      <div className="flex flex-wrap gap-1 mb-2" role="group" aria-label="Year">
+        {years.map((year, i) => (
+          <button
+            key={year}
+            {...arrowKeys(i)}
+            type="button"
+            aria-pressed={year === picked}
+            onClick={() => setPicked(year)}
+            className={`min-w-11 min-h-11 px-2 bg-transparent border-0 border-b-[3px] cursor-pointer font-mono-data text-[13px] ${
+              year === picked ? 'border-b-[var(--blue)] font-semibold text-[var(--ink)]' : 'border-b-transparent text-[var(--ink-soft)] hover:text-[var(--ink)]'
+            }`}
+          >
+            {year}
+          </button>
         ))}
-        {reference && (
-          <Key label={reference.label}>
-            <line x1={0} x2={24} y1={6} y2={6} {...FENCE} />
-          </Key>
-        )}
       </div>
+      <ul aria-live="polite" aria-atomic="true" className="list-none m-0 mb-3 p-0 grid gap-1 text-[13px] text-[var(--ink-soft)]">
+        {lines.map((line, i) => {
+          const p = pointIn(line, picked);
+          return (
+            <Key
+              key={line.label}
+              mark={
+                <>
+                  {!line.open && <line x1={0} x2={24} y1={6} y2={6} stroke={colorOf(i)} strokeWidth={2} />}
+                  <circle cx={12} cy={6} r={4} fill={line.open ? 'var(--surface)' : colorOf(i)} stroke={colorOf(i)} strokeWidth={line.open ? 2 : 0} />
+                </>
+              }
+            >
+              {line.label}: {p ? <><strong className="font-mono-data text-[var(--ink)]">{shown(p.value)}</strong> in {picked} ({p.detail})</> : `no number for ${picked}`}
+            </Key>
+          );
+        })}
+        {reference && <Key mark={<line x1={0} x2={24} y1={6} y2={6} {...FENCE} />}>{reference.label}</Key>}
+      </ul>
 
       <div ref={box}>
         <svg
@@ -99,7 +123,6 @@ export function TrendChart({
           className="w-full h-auto block"
           onPointerMove={point}
           onPointerDown={point}
-          onPointerLeave={() => setPointed(null)}
         >
           {ticks.map((t) => (
             <g key={t}>
@@ -111,13 +134,13 @@ export function TrendChart({
           ))}
           {years.map((year, i) => (
             <text key={year} x={x(year)} y={H - 10} textAnchor="middle" fontSize="12" fontFamily={MONO} fill="var(--ink-soft)">
-              {labelFits(i, years.length, plotWidth) ? year : ''}
+              {labelFits(i, years.length, plotWidth, yearWidth) ? year : ''}
             </text>
           ))}
           {reference && (
             <line x1={PAD.left} x2={W - PAD.right} y1={y(reference.value)} y2={y(reference.value)} {...FENCE} />
           )}
-          {pointed !== null && <line x1={x(pointed)} x2={x(pointed)} y1={PAD.top} y2={H - PAD.bottom} stroke="var(--line-strong)" />}
+          <line x1={x(picked)} x2={x(picked)} y1={PAD.top} y2={H - PAD.bottom} stroke="var(--line-strong)" />
           {lines.map((line, i) =>
             line.open
               ? null
@@ -126,7 +149,7 @@ export function TrendChart({
                     key={`${line.label} ${piece[0]!.year}`}
                     points={piece.map((p) => `${x(p.year)},${y(p.value)}`).join(' ')}
                     fill="none"
-                    stroke={colorOf(line, i)}
+                    stroke={colorOf(i)}
                     strokeWidth={2}
                     strokeLinejoin="round"
                   />
@@ -136,10 +159,10 @@ export function TrendChart({
             const points = line.points.filter((p): p is typeof p & { value: number } => p.value !== null);
             return points.map((p) => {
               // The lower of two numbers goes under its dot, clear of the other line.
-              const under = inYear(p.year).some((other) => other.line !== line && (other.point.value ?? 0) > p.value);
+              const under = lines.some((other) => other !== line && (pointIn(other, p.year)?.value ?? 0) > p.value);
               return (
                 <g key={`${line.label} ${p.year}`}>
-                  <Dot line={line} color={colorOf(line, i)} x={x(p.year)} y={y(p.value)} />
+                  <Dot line={line} color={colorOf(i)} x={x(p.year)} y={y(p.value)} />
                   {labelFits(years.indexOf(p.year), years.length, plotWidth, LABEL_WIDTH) && (
                     <text
                       // At the left edge the number starts at its dot, clear of the axis.
@@ -164,28 +187,13 @@ export function TrendChart({
         </svg>
       </div>
 
-      <div className="min-h-[24px] mt-1 text-[13px] text-[var(--ink-soft)]">
-        {pointed === null ? (
-          'Point at a year to see more about it.'
-        ) : (
-          <ul className="list-none m-0 p-0 flex flex-wrap gap-x-5 gap-y-1">
-            <li className="font-mono-data font-semibold text-[var(--ink)]">{pointed}</li>
-            {inYear(pointed).map(({ line, point: p }) => (
-              <li key={line.label}>
-                <strong className="font-mono-data text-[var(--ink)]">{shown(p.value)}</strong> {line.label} ({p.detail})
-              </li>
-            ))}
-            {inYear(pointed).length === 0 && <li>No number for this year</li>}
-          </ul>
-        )}
-      </div>
-
       {showTable && (
         <div className="table-scroll mt-4" tabIndex={0} role="region" aria-label={`Data table: ${label}`}>
           <SortableTable
+            caption={`${label}, by year`}
             columns={[
               { label: 'Year', value: (year: number) => year },
-              ...lines.map((line) => ({ label: line.label, value: (year: number) => line.points.find((p) => p.year === year)?.value ?? null })),
+              ...lines.map((line) => ({ label: line.label, value: (year: number) => pointIn(line, year)?.value ?? null })),
             ]}
             rows={years}
             initialSort={{ key: 'Year', dir: 'asc' }}
@@ -194,7 +202,7 @@ export function TrendChart({
               <tr key={year}>
                 <td className="font-mono-data font-medium">{year}</td>
                 {lines.map((line) => {
-                  const p = line.points.find((q) => q.year === year);
+                  const p = pointIn(line, year);
                   return (
                     <td key={line.label}>
                       <span className="font-mono-data font-semibold">{p ? shown(p.value) : '—'}</span>

@@ -198,7 +198,11 @@ test('registrations of a year that asked for automatic ones apart are added up b
   const page = renderToStaticMarkup(<MemoryRouter><DataPanels panels={[panel!]} showNumbers /></MemoryRouter>);
   assert.deepEqual([...page.matchAll(/<polyline points="([^"]*)"/g)].map((m) => m[1]!.split(' ').length), [2]);
   assert.match(page, /No usable number/);
-  assert.ok(!page.includes('aria-pressed'), 'one way to count needs no switch');
+  assert.doesNotMatch(page, /Ways to count/, 'one way to count needs no switch');
+
+  // Where no office gave both, there is nothing to compare.
+  const [noSplit] = await motorVehiclePanels(storeWith(), async () => [seriesRow(2018, 500, 800), { ...seriesRow(2024, 700, 1000), offices_with_one_number: 7 }]);
+  assert.equal(noSplit!.trend![0]!.note, undefined);
 });
 
 test('without the table, or with one usable year, there is no registration chart', async () => {

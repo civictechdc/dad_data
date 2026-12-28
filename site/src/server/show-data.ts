@@ -1,4 +1,4 @@
-// What "Show the data" lists behind one of a place's numbers: the counts, whose voters they cover and why the rest are
+// What "Show the numbers" lists behind one of a place's numbers: the counts, whose voters they cover and why the rest are
 // missing. Technical terms such as IQR and the survey's codes belong here, and not in the page's own sentences.
 
 import { formatMeasureValue } from './analytics.js';
