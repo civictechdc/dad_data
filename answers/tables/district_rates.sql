@@ -67,16 +67,18 @@ WITH places AS (
   GROUP BY choice, grain, weight_basis, "Year", congress, cd_geoid
 ), counted AS (
   -- A split county's people could all live on either side of the line, which sets the lowest and
-  -- highest counts possible in each part.
+  -- highest counts possible in each part. A unit with a verified zero denominator (d = 0, with
+  -- part = 0 or valid-skip NULL) contributes 0 to both numerator and denominator and counts as
+  -- observed in s.units / s.weight so small-denominator CDs do not blow up Manski bounds.
   SELECT s.choice, s."Year", s.congress, s.cd_geoid, c.metric_name, s.weight,
          CAST(s.share * c.whole AS DECIMAL(28, 12)) AS whole,
          CAST(CASE WHEN s.is_split THEN 0.0 ELSE s.share * c.whole END AS DECIMAL(28, 12)) AS whole_unsplit,
-         CAST(s.share * c.part AS DECIMAL(28, 12)) AS estimate,
-         CAST(CASE WHEN s.is_split THEN greatest(0.0, c.part - (c.whole - s.share * c.whole)) ELSE c.part END AS DECIMAL(28, 12)) AS lowest,
-         CAST(CASE WHEN s.is_split THEN least(c.part, s.share * c.whole) ELSE c.part END AS DECIMAL(28, 12)) AS highest
+         CAST(s.share * coalesce(c.part, 0.0) AS DECIMAL(28, 12)) AS estimate,
+         CAST(CASE WHEN s.is_split THEN greatest(0.0, coalesce(c.part, 0.0) - (c.whole - s.share * c.whole)) ELSE coalesce(c.part, 0.0) END AS DECIMAL(28, 12)) AS lowest,
+         CAST(CASE WHEN s.is_split THEN least(coalesce(c.part, 0.0), s.share * c.whole) ELSE coalesce(c.part, 0.0) END AS DECIMAL(28, 12)) AS highest
   FROM shares s
   JOIN counts c ON c.unit_kind = s.unit_kind AND c."Year" = s."Year" AND c.unit = s.unit
-  WHERE c.part >= 0 AND c.part <= c.whole
+  WHERE (c.part >= 0 AND c.part <= c.whole) OR (c.whole = 0 AND c.part IS NULL)
 ), sums AS (
   SELECT choice, "Year", congress, cd_geoid, metric_name, count(*) AS units,
          CAST(sum(CAST(weight AS DECIMAL(28, 12))) AS DOUBLE) AS weight, CAST(sum(whole) AS DOUBLE) AS whole,
@@ -94,8 +96,10 @@ WITH places AS (
   JOIN districts d ON d.choice = s.choice AND d."Year" = s."Year" AND d.congress = s.congress AND d.cd_geoid = s.cd_geoid
   WHERE s.whole > 0
 ), rates AS (
-  SELECT *, estimate / whole AS rate, least(covered * lowest / whole, estimate / whole) AS low,
-         greatest(covered * highest / whole + 1 - covered, estimate / whole) AS high, least(whole_unsplit / whole * covered, 1.0) AS exact_share
+  SELECT *, estimate / whole AS rate,
+         greatest(0.0, least(covered * lowest / whole, estimate / whole)) AS low,
+         least(1.0, greatest(covered * highest / whole + 1.0 - covered, estimate / whole)) AS high,
+         least(greatest(whole_unsplit / whole * covered, 0.0), 1.0) AS exact_share
   FROM covered
   WHERE best = 1
 )

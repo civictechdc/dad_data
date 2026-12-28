@@ -7,6 +7,7 @@ import { MeasureLink, type MeasureView } from '../components/PlaceText';
 import { countyPath } from '../../places';
 import { roughShare } from '../zip';
 import { MeasureRangeBar } from '../components/Charts';
+import { CountyBroadsheet } from '../components/CountyBroadsheet';
 import { ErrorState, LoadingState, StatusChip, UnknownsBox } from '../components/UiPrimitives';
 import { TOPIC_BY_SLUG } from '../../server/topics';
 import { usePageTitle } from '../site';
@@ -103,6 +104,27 @@ export function DistrictPage({ initialData = null }: { initialData?: DistrictDet
       </header>
 
       <div className="dd-container py-10 space-y-12">
+        <CountyBroadsheet
+          stateAbbr={data.stateAbbr}
+          stateName={data.stateName}
+          districtCode={data.code}
+          districtName={data.name}
+          congress={data.congress}
+          year={data.year}
+          hasSplitCounties={split > 0}
+          usesLaterLines={data.usesLaterLines}
+          localMetrics={data.measures.map((m) => ({
+            key: m.key,
+            label: m.label,
+            formattedValue: m.formattedValue
+              ? `${m.isExact ? '' : 'About '}${m.formattedValue}`
+              : (m.formattedRange ?? "Can't tell"),
+            formattedRange: m.formattedValue ? m.formattedRange : null,
+            peerMedian: m.formattedMedian,
+            isEstimatedRange: !m.isExact && (m.formattedValue !== null || m.formattedRange !== null),
+          }))}
+        />
+
         <section aria-labelledby="district-compare-heading">
           <h2 id="district-compare-heading" className="font-serif text-[28px] font-semibold m-0 mb-2">
             How does it compare in {data.year}?
@@ -208,9 +230,6 @@ export function DistrictPage({ initialData = null }: { initialData?: DistrictDet
             <Link to={`${statePath}?year=${data.year}`} className="dd-btn dd-btn-secondary">
               See the counties in {data.stateName}
             </Link>
-            <a href="https://www.house.gov/representatives/find-your-representative" className="dd-btn dd-btn-secondary">
-              Find your district by ZIP code
-            </a>
           </div>
           {data.neighbors.length > 0 && (
             <>

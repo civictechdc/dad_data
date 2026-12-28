@@ -12,6 +12,7 @@ import {
   UnknownsBox,
 } from '../components/UiPrimitives';
 import { CompanionDatasets } from '../components/DataPanels';
+import { CountyPressKitDrawer } from '../components/CountyPressKit';
 import { ChangesCard, KnownErrors, MeasureList, RulesCard, VoterLinks } from '../components/PlaceSections';
 import { ZipDetails, ZipNote } from '../components/ZipDetails';
 import { SortableTable } from '../components/SortableTable';
@@ -21,14 +22,14 @@ import { usePageTitle } from '../site';
 import { useLatest } from '../use-latest';
 import { roughShare, zipIn } from '../zip';
 
-export function CountyPage() {
+export function CountyPage({ initialData = null }: { initialData?: CountyDetailResponse | null } = {}) {
   const { fips = '' } = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
   const yearParam = Number(searchParams.get('year')) || undefined;
 
   const zip = zipIn(searchParams.get('zip') ?? '');
   const [zipFound, setZipFound] = useState<ZipLookup | null>(null);
-  const [data, setData] = useState<CountyDetailResponse | null>(null);
+  const [data, setData] = useState<CountyDetailResponse | null>(initialData);
   const [error, setError] = useState<string | null>(null);
   const latest = useLatest();
   const [showNumbers, setShowNumbers] = useState(false);
@@ -118,6 +119,22 @@ export function CountyPage() {
                 ))}
               </select>
               <ShowNumbersToggle open={showNumbers} onToggle={() => setShowNumbers((v) => !v)} />
+              <CountyPressKitDrawer
+                input={{
+                  countyFips: data.fips,
+                  countyName: data.countyName,
+                  stateAbbr: data.stateAbbr,
+                  stateName: data.stateName,
+                  year: data.year,
+                  peerGroupLabel: data.peerGroupLabel,
+                  peerCount: data.peerCount,
+                  measures: data.measures,
+                  errata: data.errata,
+                  wordingLimitations: data.unknowns ?? [],
+                  datasetAlias: 'county-rates',
+                  datasetSha256: null,
+                }}
+              />
               {data.hasLiveWaitFeed && (
                 <Link to="/wait-times" className="dd-btn dd-btn-primary">
                   See live wait times
