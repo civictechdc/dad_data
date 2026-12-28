@@ -3,11 +3,8 @@
 from __future__ import annotations
 
 import ast
-import importlib.util
 import json
 from pathlib import Path
-import sys
-import types
 import warnings
 
 import numpy as np
@@ -29,39 +26,20 @@ from functions._eavs_core.sentinels import (
     filter_sentinel_ledger_by_years,
     sentinel_series_for_column,
 )
-import functions.notice_reason_shares.rules as nrs_rules
 from functions.notice_reason_shares.rules import (
+    COLUMNS,
     CONFIRMATION_NOTICE_REASON_COLUMNS,
     CONFRSN_SPECS,
     LIST_MAINTENANCE_METHODOLOGY_NOTE,
     compute_confirmation_notice_reason_shares,
+    finalize_notice_reason_shares,
+    run_notice_reason_shares,
 )
 
 HERE = Path(__file__).resolve().parents[1]
 NRS_DIR = HERE / "functions" / "notice_reason_shares"
 CORE_DIR = HERE / "functions" / "_eavs_core"
 EXPECTED_REASON_KEYS = [spec[0] for spec in CONFRSN_SPECS]
-
-
-def _load_run_module(monkeypatch: pytest.MonkeyPatch):
-    fake_mod = types.ModuleType("docspec_function")
-    fake_mod.table_function = lambda fn: fn  # type: ignore[attr-defined]
-    monkeypatch.setitem(sys.modules, "docspec_function", fake_mod)
-    spec = importlib.util.spec_from_file_location(
-        "notice_reason_shares_run_test", NRS_DIR / "run.py"
-    )
-    assert spec is not None and spec.loader is not None
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
-class _FakeArrowTable:
-    def __init__(self, frame: pd.DataFrame) -> None:
-        self._frame = frame
-
-    def to_pandas(self) -> pd.DataFrame:
-        return self._frame
 
 
 def _build_multi_state_fixture() -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -554,15 +532,11 @@ def test_multi_slot_and_wide_sentinel_fast_path():
     assert pd.isna(res.iloc[3])
 
 
-def test_run_py_non_empty_pre_2024_and_empty_survey(monkeypatch: pytest.MonkeyPatch):
-    run_mod = _load_run_module(monkeypatch)
+def test_run_notice_reason_shares_non_empty_pre_2024_and_empty_survey():
     survey, sentinels = _build_multi_state_fixture()
 
-    out = run_mod.notice_reason_shares(
-        {"survey": _FakeArrowTable(survey), "answer_codes": _FakeArrowTable(sentinels)},
-        {},
-    )
-    assert list(out.columns) == run_mod.COLUMNS
+    out = run_notice_reason_shares(survey, sentinels)
+    assert list(out.columns) == COLUMNS
     assert not out.empty
     assert (out["Year"] == 2024).all()
     ga_moved = out[(out["State_Abbr"] == "GA") & (out["reason_key"] == "confrsn_moved")]
@@ -570,41 +544,29 @@ def test_run_py_non_empty_pre_2024_and_empty_survey(monkeypatch: pytest.MonkeyPa
 
     # Pre-2024-only input -> typed empty frame.
     pre_2024 = survey[survey["Year"] < 2024].copy()
-    empty_pre = run_mod.notice_reason_shares(
-        {"survey": _FakeArrowTable(pre_2024), "answer_codes": _FakeArrowTable(pd.DataFrame())},
-        {},
-    )
+    empty_pre = run_notice_reason_shares(pre_2024, pd.DataFrame())
     assert empty_pre.empty
-    assert list(empty_pre.columns) == run_mod.COLUMNS
+    assert list(empty_pre.columns) == COLUMNS
     assert str(empty_pre["Year"].dtype) == "int64"
     assert str(empty_pre["meets_coverage_threshold"].dtype) == "bool"
 
-    # 0-row empty survey (where .dropna(axis=1, how="all") drops ALL columns including Year).
+    # 0-row empty survey (where .dropna(axis=1, how="all") would drop ALL columns including Year).
     zero_row = pd.DataFrame(columns=survey.columns)
-    empty_zero = run_mod.notice_reason_shares(
-        {"survey": _FakeArrowTable(zero_row), "answer_codes": _FakeArrowTable(pd.DataFrame())},
-        {},
-    )
+    empty_zero = run_notice_reason_shares(zero_row, pd.DataFrame())
     assert empty_zero.empty
-    assert list(empty_zero.columns) == run_mod.COLUMNS
+    assert list(empty_zero.columns) == COLUMNS
 
     # All-null Year column also returns typed empty frame without KeyError.
     null_year = pd.DataFrame({"Year": [pd.NA], "State_Abbr": ["GA"]})
-    empty_null = run_mod.notice_reason_shares(
-        {"survey": _FakeArrowTable(null_year), "answer_codes": _FakeArrowTable(pd.DataFrame())},
-        {},
-    )
+    empty_null = run_notice_reason_shares(null_year, pd.DataFrame())
     assert empty_null.empty
-    assert list(empty_null.columns) == run_mod.COLUMNS
+    assert list(empty_null.columns) == COLUMNS
 
     # All-null State_Abbr with valid Year=2024 returns typed empty frame (never KeyError).
     null_state = pd.DataFrame({"Year": [2024], "State_Abbr": [pd.NA], "confnotc_tot": [100.0]})
-    empty_state = run_mod.notice_reason_shares(
-        {"survey": _FakeArrowTable(null_state), "answer_codes": _FakeArrowTable(pd.DataFrame())},
-        {},
-    )
+    empty_state = run_notice_reason_shares(null_state, pd.DataFrame())
     assert empty_state.empty
-    assert list(empty_state.columns) == run_mod.COLUMNS
+    assert list(empty_state.columns) == COLUMNS
 
     # 4-tuple fallback still works when eavs_row_id and FIPSCode are all-null on both sides.
     mt_survey = pd.DataFrame(
@@ -630,10 +592,7 @@ def test_run_py_non_empty_pre_2024_and_empty_survey(monkeypatch: pytest.MonkeyPa
             "confrsn_moved": [-99.0],
         }
     )
-    mt_out = run_mod.notice_reason_shares(
-        {"survey": _FakeArrowTable(mt_survey), "answer_codes": _FakeArrowTable(mt_codes)},
-        {},
-    )
+    mt_out = run_notice_reason_shares(mt_survey, mt_codes)
     mt_moved = mt_out[mt_out["reason_key"] == "confrsn_moved"]
     assert len(mt_moved) == 1
     assert pd.isna(mt_moved["share_of_notices"].iloc[0])
@@ -653,10 +612,7 @@ def test_run_py_non_empty_pre_2024_and_empty_survey(monkeypatch: pytest.MonkeyPa
             "confrsn_moved": [5.0, 5.0, 5.0, 80.0],
         }
     )
-    mixed_out = run_mod.notice_reason_shares(
-        {"survey": _FakeArrowTable(mixed_year), "answer_codes": _FakeArrowTable(pd.DataFrame())},
-        {},
-    )
+    mixed_out = run_notice_reason_shares(mixed_year, pd.DataFrame())
     mixed_moved = mixed_out[mixed_out["reason_key"] == "confrsn_moved"]
     assert len(mixed_moved) == 1
     assert mixed_moved["Year"].iloc[0] == 2024
@@ -665,10 +621,7 @@ def test_run_py_non_empty_pre_2024_and_empty_survey(monkeypatch: pytest.MonkeyPa
 
     # Boolean-only Year column returns typed empty frame.
     bool_year = pd.DataFrame({"Year": [True, False], "State_Abbr": ["GA", "GA"]})
-    assert run_mod.notice_reason_shares(
-        {"survey": _FakeArrowTable(bool_year), "answer_codes": _FakeArrowTable(pd.DataFrame())},
-        {},
-    ).empty
+    assert run_notice_reason_shares(bool_year, pd.DataFrame()).empty
 
 
 def test_coverage_shared_branches_and_zero_future_warnings():
@@ -749,7 +702,7 @@ def test_coverage_shared_branches_and_zero_future_warnings():
     assert fb_out["fb_rate_not_available_share"].iloc[0] == pytest.approx(0.0)
 
 
-def test_negative_controls(monkeypatch: pytest.MonkeyPatch):
+def test_negative_controls():
     # 1. Retired legacy long-format sentinel ledger fails closed.
     legacy = pd.DataFrame(
         {
@@ -787,7 +740,8 @@ def test_negative_controls(monkeypatch: pytest.MonkeyPatch):
     assert parsed.iloc[:4].tolist() == [-99.0, -88.0, -77.0, -99.0]
     assert pd.isna(parsed.iloc[4])
 
-    # 3. Duplicate (Year, State_Abbr, reason_key) raises ValueError.
+    # 3. Duplicate (Year, State_Abbr, reason_key) raises ValueError via direct finalizer & via
+    # real State_Full inconsistency (two spellings of State_Full for the same State_Abbr).
     dup_frame = pd.DataFrame(
         {
             "Year": [2024, 2024],
@@ -803,16 +757,25 @@ def test_negative_controls(monkeypatch: pytest.MonkeyPatch):
             "confrsn_sum_gt_one_flag": [False, False],
         }
     )
-    monkeypatch.setattr(
-        nrs_rules,
-        "_build_confirmation_notice_reasons",
-        lambda *_args, **_kwargs: dup_frame,
+    with pytest.raises(ValueError, match=r"duplicate \(Year, State_Abbr, reason_key\)"):
+        finalize_notice_reason_shares(dup_frame)
+
+    split_state_full = pd.DataFrame(
+        {
+            "eavs_row_id": ["r1", "r2"],
+            "Year": [2024, 2024],
+            "State_Abbr": ["GA", "GA"],
+            "State_Full": ["Georgia", "GEORGIA STATE"],
+            "FIPSCode": ["1300100000", "1300300000"],
+            "Jurisdiction_Name": ["A", "B"],
+            "regist_tot": [500.0, 500.0],
+            "turnout_tot": [400.0, 400.0],
+            "confnotc_tot": [50.0, 50.0],
+            "confrsn_moved": [25.0, 25.0],
+        }
     )
     with pytest.raises(ValueError, match=r"duplicate \(Year, State_Abbr, reason_key\)"):
-        compute_confirmation_notice_reason_shares(
-            pd.DataFrame({"Year": [2024], "State_Abbr": ["GA"]}),
-            years=(2024,),
-        )
+        compute_confirmation_notice_reason_shares(split_state_full, years=(2024,))
 
     # 4. Duplicate 4-tuple right keys raise ValueError when aligning uniquely.
     left = pd.DataFrame(

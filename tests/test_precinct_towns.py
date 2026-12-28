@@ -4,11 +4,8 @@ from __future__ import annotations
 
 import ast
 import hashlib
-import importlib.util
 import json
 from pathlib import Path
-import sys
-import types
 
 import numpy as np
 import pandas as pd
@@ -38,31 +35,13 @@ from functions.precinct_towns.rules import (
     CT_TOWN_CROSSWALK_PATH,
     load_ct_town_table,
     match_precincts_to_towns,
+    run_precinct_towns,
 )
 
 HERE = Path(__file__).resolve().parents[1]
 PT_DIR = HERE / "functions" / "precinct_towns"
 CORE_DIR = HERE / "functions" / "_eavs_core"
 EXPECTED_CT_CSV_SHA256 = "fb9fe5fd157878b576b2f1d87d88f69c8a5f113d434c9c3dd0bd490352e07892"
-
-
-def _load_run_module(monkeypatch: pytest.MonkeyPatch):
-    fake_mod = types.ModuleType("docspec_function")
-    fake_mod.table_function = lambda fn: fn  # type: ignore[attr-defined]
-    monkeypatch.setitem(sys.modules, "docspec_function", fake_mod)
-    spec = importlib.util.spec_from_file_location("precinct_towns_run_test", PT_DIR / "run.py")
-    assert spec is not None and spec.loader is not None
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
-class _FakeArrowTable:
-    def __init__(self, frame: pd.DataFrame) -> None:
-        self._frame = frame
-
-    def to_pandas(self) -> pd.DataFrame:
-        return self._frame
 
 
 def test_no_eavs_imports_and_function_json_files_exist():
@@ -677,10 +656,7 @@ def test_match_precincts_all_seven_states_and_fast_path():
     assert pd.isna(match_precincts_to_towns("XX", miss_pbw, me_vcu).iloc[0])
 
 
-def test_run_py_non_empty_and_empty(monkeypatch: pytest.MonkeyPatch):
-    run_mod = _load_run_module(monkeypatch)
-    fn = run_mod.precinct_towns
-
+def test_run_precinct_towns_non_empty_and_empty():
     towns_df = pd.DataFrame(
         [
             {
@@ -706,17 +682,11 @@ def test_run_py_non_empty_and_empty(monkeypatch: pytest.MonkeyPatch):
             }
         ]
     )
-    out = fn(
-        {"precincts": _FakeArrowTable(precincts_df), "towns": _FakeArrowTable(towns_df)},
-        {},
-    )
+    out = run_precinct_towns(precincts_df, towns_df)
     assert out["canonical_geo_id"].tolist() == ["0900108070"]
 
     empty_precincts = precincts_df.iloc[:0].copy()
-    empty_out = fn(
-        {"precincts": _FakeArrowTable(empty_precincts), "towns": _FakeArrowTable(towns_df)},
-        {},
-    )
+    empty_out = run_precinct_towns(empty_precincts, towns_df)
     assert empty_out.empty
     assert empty_out["canonical_geo_id"].dtype == "string"
 
@@ -786,10 +756,7 @@ def test_run_py_non_empty_and_empty(monkeypatch: pytest.MonkeyPatch):
         ],
         index=[0, 0, 5, 5],
     )
-    edge_out = fn(
-        {"precincts": _FakeArrowTable(edge_precincts), "towns": _FakeArrowTable(edge_towns)},
-        {},
-    )
+    edge_out = run_precinct_towns(edge_precincts, edge_towns)
     assert edge_out.index.tolist() == [0, 0, 5, 5]
     assert edge_out["canonical_geo_id"].dtype == "string"
     assert edge_out["canonical_geo_id"].iloc[0] == "2300560545"

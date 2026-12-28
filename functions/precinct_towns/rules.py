@@ -521,3 +521,26 @@ def match_precincts_to_towns(
         return pd.Series(out_ids, index=st_pbw.index, dtype="string")
 
     return direct_matched
+
+
+def run_precinct_towns(precincts: pd.DataFrame, towns: pd.DataFrame) -> pd.DataFrame:
+    """Attach matched ``canonical_geo_id`` values to ``precincts`` across state-year groups."""
+    out = precincts.copy()
+    names = out.rename(columns={"precinct": "precinct_id_canonical"}).reset_index(drop=True)
+    found = [
+        pd.Series(pd.NA, index=group.index, dtype="string")
+        if pd.isna(state)
+        else match_precincts_to_towns(state, group, towns[towns["State_Abbr"] == state]).astype(
+            "string"
+        )
+        for (state, _), group in names.groupby(["State_Abbr", "Year"], dropna=False)
+    ]
+    matched = (
+        pd.concat(found).reindex(names.index).astype("string")
+        if found
+        else pd.Series(pd.NA, index=names.index, dtype="string")
+    )
+    out["canonical_geo_id"] = pd.Series(
+        matched.to_numpy(na_value=pd.NA), index=out.index, dtype="string"
+    )
+    return out

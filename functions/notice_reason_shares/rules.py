@@ -255,34 +255,8 @@ def _build_confirmation_notice_reasons(
     return reasons_df
 
 
-def compute_confirmation_notice_reason_shares(
-    ts: pd.DataFrame,
-    *,
-    sentinels: pd.DataFrame | None = None,
-    years: Sequence[int] | None = (2024,),
-    min_coverage_share: float = MIN_COVERAGE_SHARE,
-) -> pd.DataFrame:
-    """Return 2024+ 12-reason notice shares indexed by ``(Year, State_Abbr, reason_key)``.
-
-    Attaches ``LIST_MAINTENANCE_METHODOLOGY_NOTE`` in ``df.attrs["methodology_note"]``.
-
-    Columns (see ``CONFIRMATION_NOTICE_REASON_COLUMNS``):
-    - ``reason_label``, ``count``, ``share_of_notices``, ``coverage_share``,
-      ``meets_coverage_threshold``, ``not_available_share``, ``not_applicable_share``,
-      ``confrsn_sum_gt_one_flag``.
-    """
-    sub, sent_sub = _filter_ts_and_sentinels(ts, sentinels, years)
-    if sub.empty:
-        reasons = pd.DataFrame()
-        reasons.attrs["methodology_note"] = LIST_MAINTENANCE_METHODOLOGY_NOTE
-    else:
-        gcols = _group_cols_for(sub)
-        reasons = _build_confirmation_notice_reasons(
-            sub,
-            gcols,
-            min_coverage_share,
-            sentinels=sent_sub,
-        )
+def finalize_notice_reason_shares(reasons: pd.DataFrame) -> pd.DataFrame:
+    """Validate unique ``(Year, State_Abbr, reason_key)`` keys and index reason-share output."""
     attrs = dict(reasons.attrs)
     if reasons.empty:
         empty_idx = pd.MultiIndex.from_arrays(
@@ -322,3 +296,104 @@ def compute_confirmation_notice_reason_shares(
     )
     out.attrs.update(attrs)
     return out
+
+
+def compute_confirmation_notice_reason_shares(
+    ts: pd.DataFrame,
+    *,
+    sentinels: pd.DataFrame | None = None,
+    years: Sequence[int] | None = (2024,),
+    min_coverage_share: float = MIN_COVERAGE_SHARE,
+) -> pd.DataFrame:
+    """Return 2024+ 12-reason notice shares indexed by ``(Year, State_Abbr, reason_key)``.
+
+    Attaches ``LIST_MAINTENANCE_METHODOLOGY_NOTE`` in ``df.attrs["methodology_note"]``.
+
+    Columns (see ``CONFIRMATION_NOTICE_REASON_COLUMNS``):
+    - ``reason_label``, ``count``, ``share_of_notices``, ``coverage_share``,
+      ``meets_coverage_threshold``, ``not_available_share``, ``not_applicable_share``,
+      ``confrsn_sum_gt_one_flag``.
+    """
+    sub, sent_sub = _filter_ts_and_sentinels(ts, sentinels, years)
+    if sub.empty:
+        reasons = pd.DataFrame()
+        reasons.attrs["methodology_note"] = LIST_MAINTENANCE_METHODOLOGY_NOTE
+    else:
+        gcols = _group_cols_for(sub)
+        reasons = _build_confirmation_notice_reasons(
+            sub,
+            gcols,
+            min_coverage_share,
+            sentinels=sent_sub,
+        )
+    return finalize_notice_reason_shares(reasons)
+
+
+COLUMNS: list[str] = [
+    "Year",
+    "State_Abbr",
+    "reason_key",
+    "share_of_notices",
+    "meets_coverage_threshold",
+]
+_KEY_COLUMNS: frozenset[str] = frozenset(
+    {"eavs_row_id", "Year", "State_Abbr", "FIPSCode", "Jurisdiction_Name"}
+)
+_EXACT_INT_LIMIT: float = float(1 << 53)
+
+
+def _empty_notice_reason_table() -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "Year": pd.Series([], dtype="int64"),
+            "State_Abbr": pd.Series([], dtype="string"),
+            "reason_key": pd.Series([], dtype="string"),
+            "share_of_notices": pd.Series([], dtype="float64"),
+            "meets_coverage_threshold": pd.Series([], dtype="bool"),
+        }
+    )
+
+
+def _drop_empty_data_columns(df: pd.DataFrame) -> pd.DataFrame:
+    keep = [col for col in df.columns if col in _KEY_COLUMNS or not df[col].isna().all()]
+    return df.loc[:, keep]
+
+
+def _coerce_non_bool_numeric_year(series: pd.Series) -> pd.Series:
+    if pd.api.types.is_bool_dtype(series.dtype):
+        return pd.Series(np.nan, index=series.index, dtype="float64")
+    if series.dtype == object:
+        cleaned = [np.nan if isinstance(val, (bool, np.bool_)) else val for val in series.tolist()]
+        return pd.to_numeric(pd.Series(cleaned, index=series.index), errors="coerce")
+    return pd.to_numeric(series, errors="coerce")
+
+
+def run_notice_reason_shares(survey: pd.DataFrame, answer_codes: pd.DataFrame) -> pd.DataFrame:
+    """Compute the DocSpec notice-reason shares table from raw pandas inputs (no DocSpec runtime)."""
+    # A column the survey file doesn't have arrives empty. Keep key columns intact so
+    # State_Abbr checks and 4-tuple sentinel fallbacks never fail on all-null key columns.
+    survey_df = _drop_empty_data_columns(survey)
+    codes_df = _drop_empty_data_columns(answer_codes)
+    if (
+        survey_df.empty
+        or "Year" not in survey_df
+        or "State_Abbr" not in survey_df
+        or survey_df["State_Abbr"].isna().all()
+    ):
+        return _empty_notice_reason_table()
+    yr_num = _coerce_non_bool_numeric_year(survey_df["Year"])
+    yr_arr = yr_num.to_numpy(dtype="float64", na_value=np.nan)
+    valid_int = (
+        np.isfinite(yr_arr) & (yr_arr == np.trunc(yr_arr)) & (np.abs(yr_arr) < _EXACT_INT_LIMIT)
+    )
+    years = sorted({int(year) for year in yr_arr[valid_int] if int(year) >= 2024})
+    if not years:
+        return _empty_notice_reason_table()
+    if not pd.api.types.is_integer_dtype(survey_df["Year"].dtype):
+        yr_clean = yr_num.where(pd.Series(valid_int, index=survey_df.index), np.nan)
+        survey_df = survey_df.assign(Year=yr_clean)
+    codes_empty = codes_df.empty or not any(col not in _KEY_COLUMNS for col in codes_df.columns)
+    shares = compute_confirmation_notice_reason_shares(
+        survey_df, sentinels=None if codes_empty else codes_df, years=years
+    )
+    return shares.reset_index()[COLUMNS]
