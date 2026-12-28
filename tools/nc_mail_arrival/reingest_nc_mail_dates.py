@@ -327,13 +327,12 @@ NC_MAIL_COUNTY_RACE_SPEC = DatasetSpec(
     },
     caveats=(
         "Cells with 1 <= ballots_sent < 11 or 1 <= ballots_returned < 11 undergo primary k>=11 "
-        "suppression plus within-stratum complementary suppression; tiny strata whose hidden sum "
-        "is < 11 or <= suppressed row count pull in the next-smallest positive row (or collapse "
-        "into a single ALL_SUPPRESSED rollover row when the whole stratum sums to < 11). "
-        "Small sub-counts in [1, 10] undergo 2D paired within-row and within-stratum complementary "
-        "suppression (pairing ballots_accepted/ballots_rejected_total with rejection sub-counts "
-        "and rates, and pairing rej_postal_late/rej_signature_witness_envelope with paired rates) "
-        "so subtraction against row totals, rates, or county aggregates cannot recover [1, 10].",
+        "suppression plus unconditional within-stratum complementary suppression enforcing "
+        "residual - (lb_count - 1) >= 11 across ballots_sent and ballots_returned (collapsing "
+        "unresolvable or single-row leaky strata to ALL_SUPPRESSED). Sub-counts in [1, 10] "
+        "undergo 2D paired within-row and residual-slack closure coupling ballots_cured <= "
+        "ballots_accepted, rejection partitions, and arrived_post_eday/share_arrived_by_t0 so "
+        "differencing against row totals, rates, or county aggregates cannot recover [1, 10].",
         MEREDITH_UNDERSTATEMENT_NOTE,
     ),
     description=(

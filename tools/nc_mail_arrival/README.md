@@ -34,7 +34,7 @@ uv run --directory tools/nc_mail_arrival --locked python reingest_nc_mail_dates.
   --out-dir "$OUT_DIR"
 ```
 
-Run unit tests (including all 19 DuckDB disclosure invariants):
+Run unit tests (including all 31 DuckDB disclosure invariants):
 
 ```sh
 uv run --directory tools/nc_mail_arrival --locked pytest -v

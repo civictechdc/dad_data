@@ -43,20 +43,24 @@ NC_RACE_K11_PAIRED_SUPPRESS_GROUPS: tuple[tuple[tuple[str, ...], tuple[str, ...]
     (
         ("ballots_accepted", "ballots_rejected_total"),
         (
+            "ballots_cured",
             "rej_postal_late",
             "rej_signature_witness_envelope",
             "late_rejection_rate",
             "signature_witness_defect_rate",
+            "arrived_post_eday",
             "share_arrived_by_t0",
         ),
     ),
     # Sub-rejection partition: ballots_rejected_total = rej_postal_late + rej_swe (+ other).
-    # Nulling either sub-rejection nulls both plus paired rates and share_arrived_by_t0.
+    # Nulling either sub-rejection nulls both plus paired rates, arrived_post_eday, and
+    # share_arrived_by_t0.
     (
         ("rej_postal_late", "rej_signature_witness_envelope"),
         (
             "late_rejection_rate",
             "signature_witness_defect_rate",
+            "arrived_post_eday",
             "share_arrived_by_t0",
         ),
     ),
@@ -69,13 +73,15 @@ NC_RACE_K11_STRATUM_COMPLEMENTARY_COLS: tuple[str, ...] = (
     "ballots_cured",
     "rej_postal_late",
     "rej_signature_witness_envelope",
+    "arrived_post_eday",
 )
 NC_RACE_K11_COL_PARENT_BOUNDS: dict[str, str] = {
     "ballots_accepted": "ballots_returned",
-    "ballots_cured": "ballots_returned",
+    "ballots_cured": "ballots_accepted",
     "ballots_rejected_total": "ballots_returned",
     "rej_postal_late": "ballots_rejected_total",
     "rej_signature_witness_envelope": "ballots_rejected_total",
+    "arrived_post_eday": "ballots_returned",
 }
 
 
@@ -84,7 +90,16 @@ def validate_k_threshold(
     *,
     min_threshold: int = K_SUPPRESSION_THRESHOLD,
 ) -> int:
-    """Fail closed unless threshold is an int >= min_threshold (rejecting bool/float/str/None)."""
+    """Fail closed unless min_threshold >= 11 and threshold >= min_threshold (real ints only)."""
+    if isinstance(min_threshold, bool) or not isinstance(min_threshold, int):
+        raise ValueError(
+            f"k-suppression min_threshold must be an int >= {K_SUPPRESSION_THRESHOLD}, "
+            f"got {min_threshold!r}"
+        )
+    if min_threshold < K_SUPPRESSION_THRESHOLD:
+        raise ValueError(
+            f"k-suppression min_threshold must be >= {K_SUPPRESSION_THRESHOLD}, got {min_threshold}"
+        )
     if isinstance(threshold, bool) or not isinstance(threshold, int):
         raise ValueError(
             f"k-suppression threshold must be an int >= {min_threshold}, got {threshold!r}"
@@ -95,22 +110,23 @@ def validate_k_threshold(
 
 
 def _capture_raw_counts(df: pd.DataFrame, count_cols: Sequence[str]) -> dict[str, list[int]]:
-    """Snapshot integer counts before masking and reject booleans, non-integers, or negatives."""
+    """Snapshot integer counts before masking, failing closed on nulls, bools, or bad types."""
     raw_counts: dict[str, list[int]] = {}
     for col in count_cols:
         vals: list[int] = []
         for row_idx, val in enumerate(df[col].tolist()):
-            if pd.isna(val):
-                vals.append(0)
-                continue
             if isinstance(val, (bool, np.bool_)):
                 raise ValueError(f"Boolean count in column {col!r} at row {row_idx}: {val!r}")
-            if isinstance(val, (float, np.floating)):
+            if isinstance(val, (int, np.integer)):
+                iv = int(val)
+            elif isinstance(val, (float, np.floating)):
                 if not np.isfinite(val) or not float(val).is_integer():
                     raise ValueError(
                         f"Non-integer count in column {col!r} at row {row_idx}: {val!r}"
                     )
-            iv = int(val)
+                iv = int(val)
+            else:
+                raise ValueError(f"Invalid count in column {col!r} at row {row_idx}: {val!r}")
             if iv < 0:
                 raise ValueError(f"Negative count in column {col!r} at row {row_idx}: {val!r}")
             vals.append(iv)
@@ -221,6 +237,8 @@ def _apply_rollover_replacements(
     keep_indices = [i for i in range(len(out)) if i not in drop_indices]
     kept_records = out.iloc[keep_indices].to_dict(orient="records")
     new_out = pd.DataFrame(kept_records + rollover_rows, columns=out.columns).reset_index(drop=True)
+    new_out["k_suppressed"] = new_out["k_suppressed"].astype(pd.ArrowDtype(pa.bool_()))
+    new_out["suppression_kind"] = new_out["suppression_kind"].astype(pd.ArrowDtype(pa.string()))
     new_raw_counts = {
         col: [raw_counts[col][i] for i in keep_indices] + rollover_raw_counts[col]
         for col in count_cols
@@ -276,6 +294,15 @@ def apply_k11_primary_and_complementary_suppression(
        post-Step-4c rollover safety net for any fully row-suppressed leaky multi-row stratum.
     """
     threshold = validate_k_threshold(threshold)
+
+    row_level_cols: set[str] = {primary_count_col}
+    if secondary_count_col is not None:
+        row_level_cols.add(secondary_count_col)
+    missing_row_suppress = sorted(row_level_cols - set(suppress_value_cols))
+    if missing_row_suppress:
+        raise ValueError(
+            f"suppress_value_cols must include row-level count columns: {missing_row_suppress}"
+        )
 
     if df.empty:
         out = df.copy()
@@ -454,10 +481,6 @@ def apply_k11_primary_and_complementary_suppression(
     )
     _cast_nullable_numeric_columns(out, nullable_cols_unique)
 
-    row_level_cols: set[str] = {primary_count_col}
-    if secondary_count_col is not None:
-        row_level_cols.add(secondary_count_col)
-
     subcount_rate_map: dict[str, list[str]] = defaultdict(list)
     for sub_col, rate_col in subcount_rate_pairs:
         if rate_col and rate_col in out.columns:
@@ -471,7 +494,7 @@ def apply_k11_primary_and_complementary_suppression(
         if out.at[row_idx, "suppression_kind"] != "k11_suppressed":
             out.at[row_idx, "suppression_kind"] = "k11_suppressed"
             did_change = True
-        for col in suppress_value_cols:
+        for col in dict.fromkeys((*suppress_value_cols, *row_level_cols)):
             if col in out.columns and pd.notna(out.at[row_idx, col]):
                 out.at[row_idx, col] = pd.NA
                 did_change = True
@@ -534,7 +557,7 @@ def apply_k11_primary_and_complementary_suppression(
         else []
     )
     sole_check_cols = list(dict.fromkeys([*loop_comp_cols, *present_sub_cols]))
-    if loop_comp_cols:
+    if loop_comp_cols or (collapse_label_cols and sole_check_cols):
         post_grouped = out.groupby(list(stratum_cols), sort=False, dropna=False).indices
         while True:
             changed = False
@@ -544,6 +567,7 @@ def apply_k11_primary_and_complementary_suppression(
                     sole_idx = idx_list[0]
                     if (
                         collapse_label_cols
+                        and sole_check_cols
                         and not bool(out.at[sole_idx, "k_suppressed"])
                         and any(pd.isna(out.at[sole_idx, c]) for c in sole_check_cols)
                     ):
@@ -552,6 +576,8 @@ def apply_k11_primary_and_complementary_suppression(
                         _promote_row(sole_idx)
                         n_collapsed += 1
                         changed = True
+                    continue
+                if not loop_comp_cols:
                     continue
                 for col in loop_comp_cols:
                     eff_null_idxs = [
@@ -601,23 +627,26 @@ def apply_k11_primary_and_complementary_suppression(
                                 continue
                             chosen_idx = zero_parent_null_cands[0][1]
 
-                    _null_cell_and_rates(chosen_idx, col)
+                    mutated = _null_cell_and_rates(chosen_idx, col)
                     for p in _parent_chain(col):
                         if pd.notna(out.at[chosen_idx, p]) and int(out.at[chosen_idx, p]) == 0:
-                            _null_cell_and_rates(chosen_idx, p)
+                            if _null_cell_and_rates(chosen_idx, p):
+                                mutated = True
                     if not bool(out.at[chosen_idx, "k_suppressed"]):
-                        _apply_row_pair_closure(
+                        if _apply_row_pair_closure(
                             out,
                             chosen_idx,
                             paired_suppress_groups,
                             subcount_rate_map=subcount_rate_map,
-                        )
-                    changed = True
+                        ):
+                            mutated = True
+                    if mutated:
+                        changed = True
             if not changed:
                 break
 
         # Step 4d: post-Step-4c rollover safety net for fully row-suppressed leaky multi-row strata.
-        if collapse_label_cols:
+        if loop_comp_cols and collapse_label_cols:
             post_drop: set[int] = set()
             post_rollover_rows: list[dict[str, Any]] = []
             post_rollover_raw: dict[str, list[int]] = {col: [] for col in count_cols}

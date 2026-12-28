@@ -63,6 +63,13 @@ def test_invalid_threshold_fails_closed_on_non_empty_and_empty_df(bad_threshold:
             )
 
 
+@pytest.mark.parametrize("bad_min", [-1, 0, 1, 5, 10, True, False, 11.0, "11", None])
+def test_validate_k_threshold_rejects_invalid_min_threshold(bad_min: Any) -> None:
+    """Reject min_threshold < 11 and non-int types (including bool/float/str/None)."""
+    with pytest.raises(ValueError):
+        nc_mod.validate_k_threshold(11, min_threshold=bad_min)
+
+
 @pytest.mark.parametrize("valid_threshold", [11, 15])
 def test_valid_thresholds_succeed(valid_threshold: int) -> None:
     """Accept integer thresholds >= 11."""
@@ -214,3 +221,104 @@ def test_stream_nc_absentee_source_skips_appledouble_and_dir_members(tmp_path: P
     assert len(race_df) == 1
     assert bool(race_df.iloc[0]["k_suppressed"]) is False
     assert int(race_df.iloc[0]["ballots_sent"]) == 30
+
+
+def _write_sample_absentee_csv(path: Path, count: int) -> None:
+    with path.open("w", encoding="utf-8", newline="") as fh:
+        writer_csv = csv.DictWriter(
+            fh,
+            fieldnames=[
+                "county_desc",
+                "ncid",
+                "ballot_req_type",
+                "ballot_req_delivery_type",
+                "ballot_rtn_status",
+                "ballot_send_dt",
+                "ballot_rtn_dt",
+                "election_dt",
+                "race_desc",
+                "ethnicity_desc",
+                "gender_code",
+                "party_cd",
+                "age",
+            ],
+        )
+        writer_csv.writeheader()
+        for i in range(count):
+            writer_csv.writerow(
+                {
+                    "county_desc": "ALAMANCE",
+                    "ncid": f"NC{i:06d}",
+                    "ballot_req_type": "MAIL",
+                    "ballot_req_delivery_type": "MAIL",
+                    "ballot_rtn_status": "ACCEPTED",
+                    "ballot_send_dt": "10/01/2024",
+                    "ballot_rtn_dt": "10/25/2024",
+                    "election_dt": "11/05/2024",
+                    "race_desc": "WHITE",
+                    "ethnicity_desc": "NOT HISPANIC OR NOT LATINO",
+                    "gender_code": "F",
+                    "party_cd": "UNA",
+                    "age": "42",
+                }
+            )
+
+
+def test_stream_nc_absentee_source_junk_only_zip_returns_zero_rows(tmp_path: Path) -> None:
+    """Return rows_written=0 and skip count on ZIP containing only OS junk/dirs."""
+    zip_path = tmp_path / "junk_only.zip"
+    panel_pq = tmp_path / "junk_panel.parquet"
+    with zipfile.ZipFile(zip_path, "w") as zf:
+        zf.writestr("data/", b"")
+        zf.writestr("__MACOSX/._absentee.csv", b"\x00\x05\x16\x07fork")
+        zf.writestr(".DS_Store", b"metadata")
+
+    acc = nc_mod._MailArrivalAccumulator()
+    pq_writer = pq.ParquetWriter(panel_pq, nc_mod.PRIVATE_NC_PANEL_SCHEMA)
+    try:
+        diag = nc_mod.stream_nc_absentee_source(
+            zip_path,
+            year=2024,
+            election_date_iso="2024-11-05",
+            source_dataset_id="nc_absentee_2024g",
+            pepper=b"unit-test-pepper",
+            hmac_fn=lambda state, raw_id, *, pepper: f"{state}:{raw_id}",
+            age_band_fn=lambda age: "40-44" if age else "UNKNOWN",
+            writer=pq_writer,
+            accumulator=acc,
+        )
+    finally:
+        pq_writer.close()
+
+    assert diag["rows_written"] == 0
+    assert diag["mail_rows"] == 0
+    assert diag["skipped_zip_member_count"] == 3
+
+
+def test_stream_nc_absentee_source_plain_csv_fallback(tmp_path: Path) -> None:
+    """Stream an uncompressed CSV directly via the non-ZIP fallback path."""
+    csv_path = tmp_path / "absentee_2024.csv"
+    panel_pq = tmp_path / "csv_panel.parquet"
+    _write_sample_absentee_csv(csv_path, count=12)
+
+    acc = nc_mod._MailArrivalAccumulator()
+    pq_writer = pq.ParquetWriter(panel_pq, nc_mod.PRIVATE_NC_PANEL_SCHEMA)
+    try:
+        diag = nc_mod.stream_nc_absentee_source(
+            csv_path,
+            year=2024,
+            election_date_iso="2024-11-05",
+            source_dataset_id="nc_absentee_2024g",
+            pepper=b"unit-test-pepper",
+            hmac_fn=lambda state, raw_id, *, pepper: f"{state}:{raw_id}",
+            age_band_fn=lambda age: "40-44" if age else "UNKNOWN",
+            writer=pq_writer,
+            accumulator=acc,
+        )
+    finally:
+        pq_writer.close()
+
+    assert diag["rows_written"] == 12
+    assert diag["mail_rows"] == 12
+    assert diag["skipped_zip_member_count"] == 0
+    assert pq.read_table(panel_pq).num_rows == 12
