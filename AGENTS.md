@@ -24,7 +24,7 @@ Every table, tool, script, and site page obeys [`README.md`](README.md#show-the-
 | Area | Role | Key Anchors / Stack |
 | --- | --- | --- |
 | `sources/`, `shared/`, `functions/`, `read.py` | Public source contracts, shared columns, reusable SQL helpers, polite downloader/reader | ODCS, DocSpec, `httpx`, `Protego`, `pdfplumber`, `pyarrow`, `calamine` |
-| `answers/`, `answers.py`, `answers.ddk.json` | 36 multi-source answer tables + deterministic single-threaded SQL build | `answers/limits.json` (`compute_threads: 1`), `recipe()`, `table_corrections.csv` |
+| `answers/`, `answers.py`, `answers.ddk.json` | 38 multi-source answer tables + deterministic single-threaded SQL build | `answers/limits.json` (`compute_threads: 1`), `recipe()`, `table_corrections.csv` |
 | `publish.py`, `catalog_links.py`, `catalog.json`, `wording.json`, `columns.json`, `plain_words.json`, `publishers.json`, `expected_changes.json` | Release rehearsal, live catalog publish, visitor copy, SHA-256 change caps, rollback | `whole_answer`, `unchecked_survey`, ETag-guarded pointer swap, `--restore` |
 | `site/` | First-class web app (`vote.civictechdc.org`): Express 5 server + static site build | React 19, TS 5.8, Vite 8, Tailwind v4, Bun, `hyparquet`, Playwright E2E |
 | `tools/r2_silver_intake/` | Private R2 raw-to-Silver intake, ODCS v3.2.0 gate, audit, enclave & release publish | `pii_policy.py`, `silver_odcs_gate.py`, `publish_silver_release.py`, DuckDB |
@@ -65,7 +65,7 @@ Each pod owns its code seam and matching `docs/context/<area>.md` brief (`<= 250
 | Pod | Context Brief | Owned Surface |
 | --- | --- | --- |
 | `expert-ingestion` | `docs/context/ingestion.md` | `read.py`, `sources/*` excl. `survey_*`, `shared/`, `functions/`, `project.ddk.json`, `sources.odps.json`, `limits.json`, `pyproject.toml`, `uv.lock`, `tests/test_read.py`, `tests/test_contracts.py` |
-| `expert-answers` | `docs/context/answers.md` | `answers.py`, `answers/checked_answers.csv`, `answers/sources.json`, `answers/limits.json`, `answers/tables/`, `answers/contracts/`, `answers.ddk.json`, `columns.json`, `plain_words.json`, `wording.json`, `expected_changes.json`, `scripts/run_check_tests.py`, `tests/test_answers.py`, `tests/test_answer_tables.py`, `tests/test_answer_rules.py`, `tests/test_row_rules.py` |
+| `expert-answers` | `docs/context/answers.md` | `answers.py`, `answers/checked_answers.csv`, `answers/sources.json`, `answers/limits.json`, `answers/tables/`, `answers/contracts/`, `answers.ddk.json`, `columns.json`, `plain_words.json`, `wording.json`, `expected_changes.json`, `scripts/run_check_tests.py`, `tests/test_answers.py`, `tests/test_answer_tables.py`, `tests/test_answer_rules.py`, `tests/test_row_rules.py`, `tests/test_survey_series.py` |
 | `expert-silver-tools` | `docs/context/tools.md` | `tools/**` (`r2_silver_intake`, `voter_panel_partner_kit`, `nc_mail_arrival`, `survey_error_evidence`, `wait_time_poller`) |
 | `expert-site` | `docs/context/site.md` | `site/**` (React 19 + Vite 8 + Express 5 + static build + Playwright E2E + `site/scripts/` + `site/design/` + `site/public/`) |
 | `expert-quality-publish` | `docs/context/quality-publish.md` | `publish.py`, `catalog_links.py`, `catalog.json`, `publishers.json`, `sources/survey_*`, `answers/assets/**`, `tests/test_publish.py`, `tests/test_catalog_links.py`, `tests/test_survey_rules.py`, `tests/test_odd_survey_numbers.py`, `tests/test_corrections.py`, `tests/test_wrong_rows.py`, `tests/test_survey_oom_parity.py`, `tests/broken_rows.json` |

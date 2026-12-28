@@ -61,6 +61,15 @@ TABLES = {
             for column in ("jurisdictions", "reported", "not_available")
         ],
     ),
+    "transparency_trend_state.trend-same-questions": (
+        """SELECT * FROM (VALUES ('GA', 2022, 'every_survey', 268), ('GA', 2024, 'every_survey', 268),
+             ('DE', 2024, 'every_survey', 268), ('GA', 2022, 'newer', 36), ('GA', 2024, 'newer', 121)
+           ) AS t ("State_Abbr", "Year", question_group, questions)""",
+        [
+            """SELECT * REPLACE (CASE WHEN "Year" = 2022 THEN 267 ELSE questions END AS questions) FROM right_rows""",
+            """SELECT * FROM right_rows UNION ALL SELECT 'DE', 2024, 'newer', 120""",
+        ],
+    ),
     "verified_voting_dre_audit_2024_state.adds_up_jurisdictions": (
         """SELECT 2024 AS "Year", 'WY' AS "State_Abbr", 2 AS eavs_jurisdictions""",
         ["SELECT * REPLACE (3 AS eavs_jurisdictions) FROM right_rows"],

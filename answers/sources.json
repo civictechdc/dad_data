@@ -3620,6 +3620,16 @@
       }
     }
   },
+  "timeseries_codes": {
+    "path": "cleaned/timeseries_sentinels.parquet",
+    "numbers_of": ["timeseries", "timeseries_details"],
+    "columns": {
+      "eavs_row_id": "text",
+      "Year": "year",
+      "State_Abbr": "state",
+      "FIPSCode": "text"
+    }
+  },
   "timeseries_details": {
     "path": "cleaned/timeseries.parquet",
     "columns": {

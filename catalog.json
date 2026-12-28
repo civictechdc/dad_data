@@ -69,6 +69,18 @@
         "period": {"start": "2000-01-01", "end": "2030-12-31"}
       }
     },
+    "transparency_trend_state": {
+      "like": "transparency_scorecard_state",
+      "topics": ["data-transparency"],
+      "links": {"State_Abbr": "dim_state"},
+      "made_from": ["timeseries"]
+    },
+    "continuity_series_state": {
+      "like": "eavs_geo_bridge",
+      "topics": ["voter-rolls-eric"],
+      "links": {"State_Abbr": "dim_state"},
+      "made_from": ["timeseries", "survey_inconsistent_numbers"]
+    },
     "dim_postal_district": {
       "like": "usps_spm_county_rollup",
       "topics": ["mail-voting-usps", "geographic-reference"],

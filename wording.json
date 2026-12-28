@@ -1191,6 +1191,26 @@
       "eavs"
     ]
   },
+  "continuity_series_state": {
+    "limitations": [
+      "In 2024 many offices couldn't tell the two parts apart and gave everything in one number. Compare the sum across years, not the parts.",
+      "Offices that gave no number are left out. The column coverage_share says how many of the state's registered voters the others serve.",
+      "Some states don't take registrations at motor vehicle offices. Their offices are left out too, not counted as zero."
+    ],
+    "publishers": [
+      "eavs"
+    ]
+  },
+  "transparency_trend_state": {
+    "limitations": [
+      "An answer counts even if it is wrong.",
+      "The survey has rows for \"other\" kinds that most offices leave empty. Those don't count as missing here, because the federal file marked them in another way in 2020 than it does now.",
+      "An office that says a number isn't available after it gave zero may only have changed how it says that it has none, so those are counted apart."
+    ],
+    "publishers": [
+      "eavs"
+    ]
+  },
   "transparency_scorecard_state": {
     "limitations": [
       "Some questions don't apply in every state, so a perfect score isn't always possible.",
