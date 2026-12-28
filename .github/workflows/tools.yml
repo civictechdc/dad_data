@@ -185,6 +185,20 @@ jobs:
           enable-cache: true
           cache-dependency-glob: "tools/r2_silver_intake/uv.lock"
           cache-suffix: "r2_silver_intake"
+      - name: Resolve Ubuntu image key for apt cache
+        id: apt-key
+        run: |
+          CODENAME=$(. /etc/os-release && echo "${VERSION_CODENAME:-unknown}")
+          echo "codename=${CODENAME}" >> "$GITHUB_OUTPUT"
+          echo "os_key=${CODENAME}-${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"
+      - name: Cache apt .deb archives for OCR/PDF tools
+        id: apt-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/r2-silver-apt-debs
+          key: r2-silver-apt-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.apt-key.outputs.os_key }}
+          restore-keys: |
+            r2-silver-apt-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.apt-key.outputs.codename }}-
       - name: Cache DuckDB CLI and spatial extension
         id: duckdb-cache
         uses: actions/cache@v4
@@ -197,10 +211,45 @@ jobs:
         env:
           DUCKDB_CACHE_HIT: ${{ steps.duckdb-cache.outputs.cache-hit }}
         run: |
-          APT_OPTS=(-o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 -o Acquire::Retries=3)
-          sudo env DEBIAN_FRONTEND=noninteractive apt-get "${APT_OPTS[@]}" update -qq
-          sudo env DEBIAN_FRONTEND=noninteractive apt-get "${APT_OPTS[@]}" install -y -qq --no-install-recommends \
-            poppler-utils poppler-data tesseract-ocr tesseract-ocr-eng tesseract-ocr-osd qpdf unzip
+          PKGS=(poppler-utils poppler-data tesseract-ocr tesseract-ocr-eng tesseract-ocr-osd qpdf unzip)
+          APT_CACHE_DIR="$HOME/.cache/r2-silver-apt-debs"
+          APT_OPTS=(-o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 -o Acquire::Retries=3 -o APT::Keep-Downloaded-Packages=true)
+          APT_INSTALLED=false
+          if [ -d "$APT_CACHE_DIR" ] && compgen -G "$APT_CACHE_DIR/*.deb" >/dev/null; then
+            TMP_DEBS=$(mktemp -d /tmp/r2-silver-apt-debs.XXXXXX)
+            chmod 0755 "$TMP_DEBS"
+            cp "$APT_CACHE_DIR"/*.deb "$TMP_DEBS"/
+            chmod 0644 "$TMP_DEBS"/*.deb
+            if sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-download --no-install-recommends "$TMP_DEBS"/*.deb \
+              && dpkg -s "${PKGS[@]}" >/dev/null 2>&1 \
+              && command -v pdftotext tesseract qpdf unzip >/dev/null; then
+              APT_INSTALLED=true
+            else
+              echo "Cached .deb install incomplete for current runner image; falling back to apt-get" >&2
+            fi
+            rm -rf "$TMP_DEBS"
+          fi
+          if [ "$APT_INSTALLED" != "true" ]; then
+            sudo rm -f /var/cache/apt/archives/*.deb
+            apt_download_debs() {
+              sudo env DEBIAN_FRONTEND=noninteractive timeout -k 10 120 apt-get "${APT_OPTS[@]}" update -qq \
+                && sudo env DEBIAN_FRONTEND=noninteractive timeout -k 10 "$1" apt-get "${APT_OPTS[@]}" install -d -y -qq --no-install-recommends "${PKGS[@]}"
+            }
+            if ! apt_download_debs 150; then
+              echo "Primary Ubuntu mirror stalled/failed; switching to archive.ubuntu.com" >&2
+              for f in /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+                if [ -f "$f" ]; then
+                  sudo sed -Ei 's|https?://azure\.archive\.ubuntu\.com/ubuntu|http://archive.ubuntu.com/ubuntu|g' "$f"
+                fi
+              done
+              apt_download_debs 240
+            fi
+            sudo env DEBIAN_FRONTEND=noninteractive apt-get -o APT::Keep-Downloaded-Packages=true install -y -qq --no-download --no-install-recommends "${PKGS[@]}"
+            rm -rf "$APT_CACHE_DIR" && mkdir -p "$APT_CACHE_DIR"
+            find /var/cache/apt/archives -maxdepth 1 -name '*.deb' -exec cp -t "$APT_CACHE_DIR" {} +
+          fi
+          dpkg -s "${PKGS[@]}" >/dev/null 2>&1
+          command -v pdftotext tesseract qpdf unzip >/dev/null
           DUCKDB_DIR="$HOME/.duckdb/cli/${DUCKDB_VERSION}"
           if [ "$DUCKDB_CACHE_HIT" != "true" ] || [ ! -x "${DUCKDB_DIR}/duckdb" ] || ! "${DUCKDB_DIR}/duckdb" -c "LOAD spatial;" >/dev/null 2>&1; then
             curl -fsSL -o /tmp/duckdb.tar.gz "https://github.com/duckdb/duckdb/releases/download/${DUCKDB_VERSION}/duckdb-cli-linux-amd64.tar.gz"

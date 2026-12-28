@@ -1,6 +1,10 @@
 name: Setup Site
-description: Sets up Node 22, Bun, cached site dependencies, and optional Playwright + Chromium.
+description: Sets up Node 22, Bun, cached site dependencies, optional SHA-256-verified Parquet disk cache, and optional Playwright + Chromium.
 inputs:
+  parquet-cache:
+    description: "Cache live published Parquet inputs under ~/.cache/dad-parquet keyed on release_manifest.sha256"
+    required: false
+    default: "false"
   playwright:
     description: "Install and cache Playwright + Chromium for browser E2E"
     required: false
@@ -27,6 +31,65 @@ runs:
       shell: bash
       working-directory: site
       run: bun install --frozen-lockfile
+    - name: Resolve published Parquet cache key
+      if: inputs.parquet-cache == 'true'
+      id: parquet-key
+      shell: bash
+      run: |
+        node --input-type=module - <<'JS' >> "$GITHUB_OUTPUT"
+        const url = 'https://dad.spicygov.ai/ddk-catalogs/eavs-clc/current.json';
+        let manifestSha = '';
+        let releaseId = '';
+        try {
+          const res = await fetch(url, {
+            signal: AbortSignal.timeout(30_000),
+            headers: { Accept: 'application/json', 'User-Agent': 'DataAndDemocracy-EAVS/1.0' },
+          });
+          if (res.ok) {
+            const data = await res.json();
+            const sha = String(data?.release_manifest?.sha256 ?? '').trim().toLowerCase();
+            const rel = String(data?.release_id ?? '').trim();
+            if (/^[0-9a-f]{64}$/.test(sha)) manifestSha = sha;
+            if (/^[a-zA-Z0-9._-]{1,128}$/.test(rel) && rel !== '.' && rel !== '..' && !rel.includes('..')) {
+              releaseId = rel;
+            }
+          }
+        } catch {
+          // Fail open to uncached live downloads if the pointer check fails.
+        }
+        console.log(`manifest_sha=${manifestSha}`);
+        console.log(`release_id=${releaseId}`);
+        JS
+    - name: Cache published Parquet inputs for site
+      if: inputs.parquet-cache == 'true' && steps.parquet-key.outputs.manifest_sha != ''
+      id: parquet-cache
+      uses: actions/cache@v4
+      with:
+        path: ~/.cache/dad-parquet
+        key: site-parquets-${{ github.job }}-${{ steps.parquet-key.outputs.manifest_sha }}
+        restore-keys: |
+          site-parquets-static_e2e-${{ steps.parquet-key.outputs.manifest_sha }}
+          site-parquets-${{ github.job }}-
+    - name: Prepare site Parquet cache directory
+      if: inputs.parquet-cache == 'true'
+      shell: bash
+      env:
+        PARQUET_CACHE_HIT: ${{ steps.parquet-cache.outputs.cache-hit }}
+        MANIFEST_SHA: ${{ steps.parquet-key.outputs.manifest_sha }}
+        RELEASE_ID: ${{ steps.parquet-key.outputs.release_id }}
+      run: |
+        CACHE_DIR="$HOME/.cache/dad-parquet"
+        mkdir -p "$CACHE_DIR"
+        if [ -n "$MANIFEST_SHA" ] && [ -n "$RELEASE_ID" ] && [ "$PARQUET_CACHE_HIT" != "true" ]; then
+          for entry in "$CACHE_DIR"/*; do
+            [ -e "$entry" ] || [ -L "$entry" ] || continue
+            base=$(basename "$entry")
+            if [ "$base" != "$RELEASE_ID" ]; then
+              rm -rf "$entry"
+            fi
+          done
+        fi
+        echo "SITE_PARQUET_CACHE_DIR=$CACHE_DIR" >> "$GITHUB_ENV"
     - name: Cache Playwright and Chromium
       if: inputs.playwright == 'true'
       id: playwright-cache
@@ -44,9 +107,44 @@ runs:
         PLAYWRIGHT_VERSION: ${{ inputs.playwright-version }}
       run: |
         PW_DIR="$HOME/.cache/playwright-runner"
-        if [ "$PLAYWRIGHT_CACHE_HIT" != "true" ] || [ ! -f "$PW_DIR/node_modules/playwright/index.mjs" ] || [ ! -x "$PW_DIR/node_modules/.bin/playwright" ]; then
+        PW_MOD="$PW_DIR/node_modules/playwright/index.mjs"
+        PW_BIN="$PW_DIR/node_modules/.bin/playwright"
+        if [ "$PLAYWRIGHT_CACHE_HIT" != "true" ] || [ ! -f "$PW_MOD" ] || [ ! -x "$PW_BIN" ]; then
           rm -rf "$PW_DIR" && mkdir -p "$PW_DIR"
           npm install --prefix "$PW_DIR" "playwright@${PLAYWRIGHT_VERSION}"
         fi
-        "$PW_DIR/node_modules/.bin/playwright" install --with-deps chromium
-        echo "PLAYWRIGHT_MODULE_PATH=$PW_DIR/node_modules/playwright/index.mjs" >> "$GITHUB_ENV"
+        can_launch_chromium() {
+          PW_MOD="$PW_MOD" node --input-type=module -e '
+            import { pathToFileURL } from "node:url";
+            const mod = await import(pathToFileURL(process.env.PW_MOD).href);
+            const chromium = mod.chromium ?? mod.default?.chromium;
+            if (!chromium) throw new Error("Playwright chromium export missing");
+            const browser = await chromium.launch({ headless: true });
+            await browser.close();
+          '
+        }
+        if ! can_launch_chromium >/dev/null 2>&1; then
+          "$PW_BIN" install chromium
+          if ! can_launch_chromium >/dev/null 2>&1; then
+            APT_CONF=$(mktemp)
+            chmod 0644 "$APT_CONF"
+            trap 'rm -f "$APT_CONF"' EXIT
+            cat <<'EOF' > "$APT_CONF"
+        Acquire::http::Timeout "15";
+        Acquire::https::Timeout "15";
+        Acquire::Retries "3";
+        EOF
+            if ! sudo env PATH="$PATH" DEBIAN_FRONTEND=noninteractive APT_CONFIG="$APT_CONF" timeout -k 10 180 "$PW_BIN" install-deps chromium; then
+              echo "Primary Ubuntu mirror stalled/failed during playwright install-deps; switching to archive.ubuntu.com" >&2
+              sudo env DEBIAN_FRONTEND=noninteractive dpkg --configure -a || true
+              for f in /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+                if [ -f "$f" ]; then
+                  sudo sed -Ei 's|https?://azure\.archive\.ubuntu\.com/ubuntu|http://archive.ubuntu.com/ubuntu|g' "$f"
+                fi
+              done
+              sudo env PATH="$PATH" DEBIAN_FRONTEND=noninteractive APT_CONFIG="$APT_CONF" timeout -k 10 240 "$PW_BIN" install-deps chromium
+            fi
+            can_launch_chromium
+          fi
+        fi
+        echo "PLAYWRIGHT_MODULE_PATH=$PW_MOD" >> "$GITHUB_ENV"
