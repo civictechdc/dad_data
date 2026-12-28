@@ -31,11 +31,19 @@ test('the answer tables and the site adjust a rate in the same way', () => {
   const rates = sameAsSql('adjusted_rate', ['part', 'whole', 'typical_rate', 'typical_weight'], ([part, whole, rate, weight]) =>
     part === null || rate === null ? null : adjustedRate({ part: part!, whole: whole! }, { rate: rate!, weight: weight! }),
   );
-  // The site shows a likely range only for rates it shows, so a part larger than its whole never gets here.
-  const ranges = sameAsSql('wilson_bound', ['part', 'whole', 'side'], ([part, whole, side]) =>
-    part! > whole! ? null : (wilsonInterval(part!, whole!)?.[side === 1 ? 'high' : 'low'] ?? null),
-  );
+  const ranges = sameAsSql('wilson_bound', ['part', 'whole', 'side'], ([part, whole, side]) => wilsonInterval(part!, whole!)?.[side === 1 ? 'high' : 'low'] ?? null);
   assert.ok(weights >= 5 && rates >= 8 && ranges >= 15, [weights, rates, ranges].join());
+});
+
+test('counts that are no part of a whole have no likely range, and no say in the typical rate', () => {
+  const impossible = [[11, 10], [-1, 10], [0, 0], [1, 0], [5, -10], [Number.NaN, 10], [5, Number.NaN]] as const;
+  for (const [part, whole] of impossible) assert.equal(wilsonInterval(part, whole), null, `${part} of ${whole}`);
+  assert.equal(wilsonInterval(10, 10)!.rate, 1);
+
+  const possible = Array.from({ length: 40 }, (_, i) => ({ part: i % 2 ? 5 : 15, whole: 100 }));
+  const wrong = [{ part: 110, whole: 100 }, { part: -40, whole: 100 }, { part: 40, whole: 0 }, { part: 40, whole: -100 }, { part: Number.NaN, whole: 100 }];
+  assert.deepEqual(fitTypical([...possible, ...wrong]), fitTypical(possible));
+  assert.equal(fitTypical(Array.from({ length: 40 }, () => ({ part: 110, whole: 100 }))), null, 'nothing to fit');
 });
 
 test('the fit counts only counties with 30 cases or more, and needs 30 of those', () => {

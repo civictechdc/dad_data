@@ -118,17 +118,14 @@ export function cleanNumeric(
   return num;
 }
 
-/**
- * Exact 95% Wilson score confidence interval for a binomial proportion.
- */
+/** The 95% Wilson interval of a share. Null unless the two counts can be a part and its whole: 11 of 10 is no share, not 100%. */
 export function wilsonInterval(
   successes: number | null,
   total: number | null,
   z = 1.959963984540054,
 ): WilsonCI | null {
-  if (successes === null || total === null || total <= 0 || successes < 0) return null;
-  const clamped = Math.min(successes, total);
-  const p = clamped / total;
+  if (successes === null || total === null || !(total > 0 && successes >= 0 && successes <= total)) return null;
+  const p = successes / total;
   const z2 = z * z;
   const denom = 1 + z2 / total;
   const center = (p + z2 / (2 * total)) / denom;

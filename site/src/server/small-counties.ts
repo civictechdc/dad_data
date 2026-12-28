@@ -43,7 +43,7 @@ export function adjustedRate({ part, whole }: Cases, { rate, weight }: Typical):
 export function fitTypical(counties: readonly Cases[]): Typical | null {
   let [places, parts, wholes, squares, spread] = [0, 0, 0, 0, 0];
   for (const { part, whole } of counties) {
-    if (whole < MIN_CASES) continue;
+    if (!(whole >= MIN_CASES && part >= 0 && part <= whole)) continue;
     places += 1;
     parts += part;
     wholes += whole;
