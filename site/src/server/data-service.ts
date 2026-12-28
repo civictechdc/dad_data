@@ -97,6 +97,7 @@ import { buildElectionResults } from './election-results.js';
 import { buildTopicCards, buildTopicDetail, plainLanguage, reportingBars } from './topic-pages.js';
 import { companionAliasesForCounty, companionAliasesForState, questionPath, topicOfQuestion, WAIT_TIME_COMPANION_TABLES } from './topics.js';
 import { searchIndex, type SearchIndex } from './search.js';
+import { buildSearchIndex } from './search-index.js';
 import { buildStateTileMap, toCardSummary } from './views.js';
 import type {
   CountyDetailResponse,
@@ -3372,49 +3373,7 @@ export async function getMethodPayload() {
 }
 
 export async function getSearchIndex(): Promise<SearchIndex> {
-  const store = await getCoreStore();
-  const latestVcuByGeoId = new Map<string, VcuJurisdictionRow>();
-  for (const v of store.vcuRows) {
-    if (!is50StateOrDc(store, v.stateAbbr)) continue;
-    const prev = latestVcuByGeoId.get(v.canonicalGeoId);
-    if (!prev || v.year > prev.year) {
-      latestVcuByGeoId.set(v.canonicalGeoId, v);
-    }
-  }
-  const vcus = Array.from(latestVcuByGeoId.values()).map((v) => {
-    const parentFips = v.countyFips ?? v.primaryCountyFips ?? null;
-    const parentCounty = parentFips ? store.countiesByFips.get(parentFips)?.name ?? null : null;
-    return {
-      name: v.jurisdictionName,
-      base: normalizeVcuSearchBaseName(v.jurisdictionName),
-      stateAbbr: v.stateAbbr,
-      geoId: v.canonicalGeoId,
-      grain: v.vcuAdminGrain,
-      parentCounty,
-      isMultiCounty: v.isMultiCountyVcu,
-      voters: v.registeredVoters,
-    };
-  });
-  return {
-    yearSpan: yearSpan(store.availableYears),
-    states: Array.from(store.statesByAbbr.values())
-      .filter((st) => !st.isTerritory)
-      .map((st) => ({ name: st.name, abbr: st.abbr })),
-    counties: Array.from(store.countiesByFips.values()).map((c) => ({ name: c.name, stateAbbr: c.stateAbbr, fips: c.fips })),
-    vcus,
-    findings: store.findings.map((f) => ({
-      card: toCardSummary(f),
-      text: `${f.title} ${f.subtitle} ${f.placeName} ${f.questionTitle}`,
-    })),
-    questions: buildQuestionOverviews(store),
-    datasets: store.catalog.datasets.map((d) => ({
-      alias: d.alias,
-      name: d.name,
-      layer: d.layer,
-      rows: d.rows,
-      description: d.description,
-    })),
-  };
+  return buildSearchIndex(await getCoreStore());
 }
 
 export async function searchAll(rawQuery: string): Promise<SearchResponse> {

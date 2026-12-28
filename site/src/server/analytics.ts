@@ -839,7 +839,8 @@ export function sortEventsNewestFirst<T>(
 }
 
 export interface JargonMatch {
-  questionSlug: string;
+  questionSlug: string | null;
+  topicSlug?: string;
   note: string;
   expandedTerms: string[];
 }
@@ -886,11 +887,29 @@ const JARGON_MAP: Array<{ pattern: RegExp; match: JargonMatch }> = [
     },
   },
   {
-    pattern: /\b(errata|missing|sentinel|-99|-88|scorecard|completeness|blank)\b/i,
+    pattern: /\b(errata|missing|sentinel|scorecard|completeness|blank)\b|(?:^|\s)(?:-99|-88)(?=\s|$)/i,
     match: {
       questionSlug: 'missing',
       note: 'Showing results for missing data, reporting completeness scores, and known EAVS errata.',
       expandedTerms: ['missing', 'reporting', 'scorecard', 'errata'],
+    },
+  },
+  {
+    pattern: /\b(purcell|shadow docket|covi|cost of voting|litigation|scotus)\b/i,
+    match: {
+      questionSlug: null,
+      topicSlug: 'laws',
+      note: 'Showing results for voting laws, court cases, and emergency Supreme Court orders.',
+      expandedTerms: ['laws', 'courts', 'purcell', 'litigation'],
+    },
+  },
+  {
+    pattern: /\b(vra|sec203|section 203|disability|disabilities|ada)\b/i,
+    match: {
+      questionSlug: null,
+      topicSlug: 'equal-access',
+      note: 'Showing results for equal voting access, disability accommodations, and language assistance (Section 203 / VRA).',
+      expandedTerms: ['equal', 'access', 'disability', 'language'],
     },
   },
 ];

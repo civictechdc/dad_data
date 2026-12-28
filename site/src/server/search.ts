@@ -1,9 +1,9 @@
-// Search over a small index: names of places, findings, topics, measures and tables.
+// Search over a small index: names of places, topics, findings, questions, measures and tables.
 // The index is one small file, so the static site can search without the full data.
 
 import { expandSearchQuery } from './analytics.js';
 import { MEASURE_SPECS } from './core-store.js';
-import { townPath } from '../places.js';
+import { STATE_ABBR_BY_NAME, STATE_NAME_BY_ABBR, townPath } from '../places.js';
 import { LAYER_LABELS, questionPath, topicOfQuestion, type LayerKey } from './topics.js';
 import type { FindingCardSummary, QuestionOverview, SearchResponse } from './types.js';
 
@@ -21,17 +21,110 @@ export interface SearchIndex {
     isMultiCounty: boolean;
     voters: number | null;
   }>;
+  districts?: Array<{ code: string; stateAbbr: string; name: string; path: string }>;
+  topics?: Array<{ slug: string; name: string; title: string; shortDesc: string; sources: string; path: string }>;
   findings: Array<{ card: FindingCardSummary; text: string }>;
   questions: QuestionOverview[];
   datasets: Array<{ alias: string; name: string; layer: string; rows: number; description: string }>;
 }
 
+const COUNTY_SUFFIX_RE = /\s+(?:county|parish|borough|census area|municipality|city and borough|city)$/i;
+const STATE_NAMES_DESC = Object.keys(STATE_ABBR_BY_NAME).sort((a, b) => b.length - a.length);
+const STATE_NAME_PATTERN = STATE_NAMES_DESC.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+const DISTRICT_CODE_GROUP = '(at[\\s-]+large|al|\\d{1,2}(?:st|nd|rd|th)?)';
+const DISTRICT_PREFIX_GROUP = "(?:(?:'s)?[\\s/-]+(?:(?:congressional\\s+)?district|cd)[\\s/-]*|(?:'s)?[\\s/-]+)";
+const DISTRICT_SUFFIX_GROUP = '(?:\\s+(?:congressional\\s+)?district)?';
+// Compact form accepts digits only so words like "oral", "coal", "deal", and "meal" never match `al`.
+const COMPACT_ABBR_DISTRICT_RE = /^([a-z]{2})(\d{1,2})(?:st|nd|rd|th)?$/i;
+const ABBR_DISTRICT_RE = new RegExp(`^([a-z]{2})${DISTRICT_PREFIX_GROUP}${DISTRICT_CODE_GROUP}${DISTRICT_SUFFIX_GROUP}$`, 'i');
+const NAME_DISTRICT_RE = new RegExp(`^(${STATE_NAME_PATTERN})${DISTRICT_PREFIX_GROUP}${DISTRICT_CODE_GROUP}${DISTRICT_SUFFIX_GROUP}$`, 'i');
+const STATE_ABBR_BY_LOWER_NAME = new Map(Object.entries(STATE_ABBR_BY_NAME).map(([name, abbr]) => [name.toLowerCase(), abbr]));
+
+function normalizeExact(s: string): string {
+  return s
+    .trim()
+    .toLowerCase()
+    .replace(/[.?]/g, '')
+    .replace(/,/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function countyBaseName(name: string): string {
+  return normalizeExact(name).replace(COUNTY_SUFFIX_RE, '').trim();
+}
+
+function normalizeDistrictCode(raw: string): string {
+  const lower = raw.toLowerCase().replace(/[\s-]+/g, '-');
+  if (lower === 'al' || lower === 'at-large') return 'at-large';
+  const num = Number(lower.replace(/(?:st|nd|rd|th)$/, ''));
+  return num === 0 || num === 98 ? 'at-large' : String(num);
+}
+
+function numericDistrictCode(code: string): number {
+  return /^\d+$/.test(code) ? Number(code) : 0;
+}
+
+/** Parses congressional district queries (e.g. "CA-12", "Ohio's 1st", "AK at large") into `{ stateAbbr, code }`. */
+export function parseDistrictQuery(rawQuery: string): { stateAbbr: string; code: string } | null {
+  const norm = rawQuery
+    .trim()
+    .replace(/\u2019/g, "'")
+    .replace(/\./g, '')
+    .replace(/,/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!norm) return null;
+
+  const compact = COMPACT_ABBR_DISTRICT_RE.exec(norm);
+  if (compact) {
+    const abbr = compact[1]!.toUpperCase();
+    if (STATE_NAME_BY_ABBR.has(abbr)) {
+      return { stateAbbr: abbr, code: normalizeDistrictCode(compact[2]!) };
+    }
+  }
+
+  const abbrMatch = ABBR_DISTRICT_RE.exec(norm);
+  if (abbrMatch) {
+    const abbr = abbrMatch[1]!.toUpperCase();
+    if (STATE_NAME_BY_ABBR.has(abbr)) {
+      return { stateAbbr: abbr, code: normalizeDistrictCode(abbrMatch[2]!) };
+    }
+  }
+
+  const nameMatch = NAME_DISTRICT_RE.exec(norm);
+  if (nameMatch) {
+    const abbr = STATE_ABBR_BY_LOWER_NAME.get(nameMatch[1]!.toLowerCase());
+    if (abbr) {
+      return { stateAbbr: abbr, code: normalizeDistrictCode(nameMatch[2]!) };
+    }
+  }
+
+  return null;
+}
+
 export function searchIndex(index: SearchIndex, rawQuery: string): SearchResponse {
   const query = rawQuery.trim();
-  const { tokens, jargon } = expandSearchQuery(query);
+  const parsedDistrict = parseDistrictQuery(query);
+  const { jargon: rawJargon } = expandSearchQuery(query);
+  // A parsed district code like "CA-99" must not trigger EAVS sentinel jargon ("-99" / "-88").
+  const jargon = parsedDistrict ? null : rawJargon;
   const qLower = query.toLowerCase();
+  const qNorm = normalizeExact(query);
+  const rawTokens = qLower.split(/[^a-z0-9]+/).filter((t) => t.length >= 2);
 
   if (!query) {
+    const questionPaths = new Set(index.questions.map((q) => questionPath(q.slug)));
+    const topics = (index.topics ?? [])
+      .filter((t) => !questionPaths.has(t.path))
+      .map((t) => ({
+        slug: t.slug,
+        name: t.name,
+        title: t.title,
+        shortDesc: t.shortDesc,
+        sources: t.sources,
+        to: t.path,
+      }));
     return {
       query: '',
       jargonNote: null,
@@ -45,6 +138,7 @@ export function searchIndex(index: SearchIndex, rawQuery: string): SearchRespons
             to: `/places/${s.abbr.toLowerCase()}`,
             badge: 'State',
           })),
+        topics,
         findings: index.findings.slice(0, 4).map((f) => f.card),
         questions: index.questions,
         measures: Object.values(MEASURE_SPECS).slice(0, 6).map((m) => ({
@@ -63,39 +157,125 @@ export function searchIndex(index: SearchIndex, rawQuery: string): SearchRespons
   const matchesText = (haystack: string): boolean => {
     const h = haystack.toLowerCase();
     if (h.includes(qLower)) return true;
-    return tokens.length > 0 && tokens.every((t) => h.includes(t));
+    // Parsed district queries (e.g. "TX-0", "TX-7", "CA-99") must not drop single-digit tokens
+    // and fall back to matching every place in the state by its 2-letter abbreviation.
+    if (parsedDistrict) return false;
+    return rawTokens.length > 0 && rawTokens.every((t) => h.includes(t));
   };
 
-  // Places: states, counties, and latest-year VCUs (towns, cities, election boards)
+  const jargonTopicSlug =
+    jargon?.topicSlug ?? (jargon?.questionSlug ? topicOfQuestion(jargon.questionSlug).slug : null);
+
+  // Places: states, congressional districts, counties, and latest-year VCUs (sort exact before slicing!)
   const stateMatches = index.states
-    .filter((s) => (s.abbr.toLowerCase() === qLower || matchesText(`${s.name} ${s.abbr}`)))
-    .map((s) => ({
-      title: s.name,
-      subtitle: `State overview · ${s.abbr}`,
-      to: `/places/${s.abbr.toLowerCase()}`,
-      badge: 'State',
-      exact: s.abbr.toLowerCase() === qLower || s.name.toLowerCase() === qLower,
-    }));
+    .map((s) => {
+      const exact = s.abbr.toLowerCase() === qNorm || normalizeExact(s.name) === qNorm;
+      const matched = exact || matchesText(`${s.name} ${s.abbr}`);
+      return matched
+        ? {
+            title: s.name,
+            subtitle: `State overview · ${s.abbr}`,
+            to: `/places/${s.abbr.toLowerCase()}`,
+            badge: 'State',
+            exact,
+          }
+        : null;
+    })
+    .filter((s): s is NonNullable<typeof s> => s !== null)
+    .sort((a, b) => Number(b.exact) - Number(a.exact) || a.title.localeCompare(b.title));
+
+  const allDistricts = index.districts ?? [];
+  const hasExactDistrict =
+    parsedDistrict !== null &&
+    allDistricts.some((d) => d.stateAbbr.toUpperCase() === parsedDistrict.stateAbbr && d.code === parsedDistrict.code);
+  const districtMatches =
+    parsedDistrict !== null && !hasExactDistrict
+      ? []
+      : allDistricts
+          .map((d) => {
+            const shortCode = /^\d+$/.test(d.code)
+              ? `${d.stateAbbr}-${d.code.padStart(2, '0')}`
+              : `${d.stateAbbr}-AL`;
+            const exact =
+              parsedDistrict !== null &&
+              d.stateAbbr.toUpperCase() === parsedDistrict.stateAbbr &&
+              d.code === parsedDistrict.code;
+            const matched =
+              exact ||
+              matchesText(`${d.name} ${shortCode} ${d.stateAbbr}-${d.code} ${d.stateAbbr} congressional district`);
+            return matched
+              ? {
+                  title: d.name,
+                  subtitle: `Congressional district · ${shortCode}`,
+                  to: d.path,
+                  badge: 'Congressional district',
+                  shortCode,
+                  exact,
+                  stateAbbr: d.stateAbbr,
+                  code: d.code,
+                }
+              : null;
+          })
+          .filter((d): d is NonNullable<typeof d> => d !== null)
+          .sort(
+            (a, b) =>
+              Number(b.exact) - Number(a.exact) ||
+              a.stateAbbr.localeCompare(b.stateAbbr) ||
+              numericDistrictCode(a.code) - numericDistrictCode(b.code),
+          );
 
   const countyMatches = index.counties
-    .filter((c) => matchesText(`${c.name} ${c.stateAbbr} ${c.fips}`))
-    .slice(0, 12)
-    .map((c) => ({
-      title: `${c.name}, ${c.stateAbbr}`,
-      subtitle: `County profile · FIPS ${c.fips}`,
-      to: `/places/${c.stateAbbr.toLowerCase()}/${c.fips}`,
-      badge: 'County',
-      exact: c.name.toLowerCase() === qLower,
-    }));
+    .map((c) => {
+      const stateName = STATE_NAME_BY_ABBR.get(c.stateAbbr.toUpperCase()) ?? '';
+      const stAbbr = c.stateAbbr.toLowerCase();
+      const stNameNorm = normalizeExact(stateName);
+      const cFull = normalizeExact(c.name);
+      const cBase = countyBaseName(c.name);
+      let exactRank = 0;
+      if (
+        (/^\d{5}$/.test(qLower) && c.fips === qLower) ||
+        qNorm === `${cFull} ${stAbbr}` ||
+        (stNameNorm.length > 0 && qNorm === `${cFull} ${stNameNorm}`) ||
+        (cBase.length > 0 && (qNorm === `${cBase} ${stAbbr}` || (stNameNorm.length > 0 && qNorm === `${cBase} ${stNameNorm}`)))
+      ) {
+        exactRank = 3;
+      } else if (qNorm === cFull) {
+        exactRank = 2;
+      } else if (cBase.length > 0 && qNorm === cBase) {
+        exactRank = 1;
+      }
+      const matched = exactRank > 0 || matchesText(`${c.name} ${stateName} ${c.stateAbbr} ${c.fips}`);
+      return matched
+        ? {
+            title: `${c.name}, ${c.stateAbbr}`,
+            subtitle: `County profile · FIPS ${c.fips}`,
+            to: `/places/${stAbbr}/${c.fips}`,
+            badge: 'County',
+            exactRank,
+          }
+        : null;
+    })
+    .filter((c): c is NonNullable<typeof c> => c !== null)
+    .sort((a, b) => b.exactRank - a.exactRank || a.title.localeCompare(b.title))
+    .slice(0, 12);
 
   const vcuMatches = (index.vcus ?? [])
-    .filter((v) => matchesText(`${v.name} ${v.base} ${v.stateAbbr} ${v.geoId}`))
     .map((v) => {
+      const vcuSt = v.stateAbbr.toLowerCase();
+      const vcuStateName = STATE_NAME_BY_ABBR.get(v.stateAbbr.toUpperCase()) ?? '';
+      const vcuStateNameNorm = normalizeExact(vcuStateName);
+      const vcuNameNorm = normalizeExact(v.name);
+      const vcuBaseNorm = normalizeExact(v.base);
       const exact =
-        v.name.toLowerCase() === qLower ||
-        v.base === qLower ||
-        `${v.base}, ${v.stateAbbr.toLowerCase()}` === qLower ||
-        `${v.base} ${v.stateAbbr.toLowerCase()}` === qLower;
+        vcuNameNorm === qNorm ||
+        (vcuBaseNorm.length > 0 && vcuBaseNorm === qNorm) ||
+        (vcuBaseNorm.length > 0 &&
+          (qNorm === `${vcuBaseNorm} ${vcuSt}` ||
+            (vcuStateNameNorm.length > 0 && qNorm === `${vcuBaseNorm} ${vcuStateNameNorm}`))) ||
+        qNorm === `${vcuNameNorm} ${vcuSt}` ||
+        (vcuStateNameNorm.length > 0 && qNorm === `${vcuNameNorm} ${vcuStateNameNorm}`);
+      const matched = exact || matchesText(`${v.name} ${v.base} ${vcuStateName} ${v.stateAbbr} ${v.geoId}`);
+      if (!matched) return null;
       const grainLabel = v.grain
         ? v.grain.replace(/_/g, ' ').replace(/^\w/, (ch) => ch.toUpperCase())
         : 'Municipality';
@@ -113,6 +293,7 @@ export function searchIndex(index: SearchIndex, rawQuery: string): SearchRespons
         voters: v.voters ?? -1,
       };
     })
+    .filter((v): v is NonNullable<typeof v> => v !== null)
     .sort((a, b) => Number(b.exact) - Number(a.exact) || b.voters - a.voters || a.title.localeCompare(b.title))
     .slice(0, 12);
 
@@ -124,26 +305,67 @@ export function searchIndex(index: SearchIndex, rawQuery: string): SearchRespons
     combinedPlaces.push({ title: p.title, subtitle: p.subtitle, to: p.to, badge: p.badge });
   };
   for (const s of stateMatches.filter((x) => x.exact)) pushPlace(s);
-  for (const c of countyMatches.filter((x) => x.exact)) pushPlace(c);
-  for (const v of vcuMatches.filter((x) => x.exact)) pushPlace(v);
+  for (const d of districtMatches.filter((x) => x.exact)) pushPlace(d);
+  for (const c of countyMatches.filter((x) => x.exactRank > 0).slice(0, 8)) pushPlace(c);
+  for (const v of vcuMatches.filter((x) => x.exact).slice(0, 8)) pushPlace(v);
   for (const s of stateMatches) pushPlace(s);
+  for (const d of districtMatches.slice(0, 8)) pushPlace(d);
   for (const c of countyMatches.slice(0, 8)) pushPlace(c);
   for (const v of vcuMatches.slice(0, 8)) pushPlace(v);
   const places = combinedPlaces.slice(0, 18);
 
   const findings = index.findings
-    .filter((f) => matchesText(f.text) || (jargon && f.card.questionSlug === jargon.questionSlug))
+    .filter(
+      (f) =>
+        matchesText(f.text) ||
+        (jargon?.questionSlug
+          ? f.card.questionSlug === jargon.questionSlug
+          : Boolean(jargonTopicSlug && f.card.topicSlug === jargonTopicSlug)),
+    )
     .map((f) => f.card);
 
   const questions = index.questions.filter(
-    (q) => matchesText(`${q.title} ${q.shortDesc} ${q.sourceLabel}`) || (jargon && q.slug === jargon.questionSlug),
+    (q) =>
+      matchesText(`${q.title} ${q.shortDesc} ${q.sourceLabel}`) ||
+      Boolean(jargon?.questionSlug && q.slug === jargon.questionSlug),
   );
+
+  const qSlug = qNorm.replace(/[\s_]+/g, '-');
+  const allMatchedTopics = (index.topics ?? [])
+    .map((t) => {
+      const exact =
+        t.slug.toLowerCase() === qSlug ||
+        normalizeExact(t.name) === qNorm ||
+        normalizeExact(t.title) === qNorm;
+      const matched =
+        exact ||
+        matchesText(`${t.slug} ${t.slug.replace(/-/g, ' ')} ${t.name} ${t.title} ${t.shortDesc} ${t.sources}`) ||
+        Boolean(jargonTopicSlug && t.slug === jargonTopicSlug);
+      return matched
+        ? {
+            slug: t.slug,
+            name: t.name,
+            title: t.title,
+            shortDesc: t.shortDesc,
+            sources: t.sources,
+            to: t.path,
+            exact,
+          }
+        : null;
+    })
+    .filter((t): t is NonNullable<typeof t> => t !== null)
+    .sort((a, b) => Number(b.exact) - Number(a.exact));
+
+  const matchedQuestionPaths = new Set(questions.map((q) => questionPath(q.slug)));
+  const topics = allMatchedTopics
+    .filter((t) => !matchedQuestionPaths.has(t.to))
+    .map(({ exact: _exact, ...rest }) => rest);
 
   const measures = Object.values(MEASURE_SPECS)
     .filter(
       (m) =>
         matchesText(`${m.label} ${m.description} ${m.eavsItems} ${m.formula}`) ||
-        (jargon && m.topicSlug === topicOfQuestion(jargon.questionSlug).slug),
+        Boolean(jargonTopicSlug && m.topicSlug === jargonTopicSlug),
     )
     .map((m) => ({
       key: m.key,
@@ -153,21 +375,36 @@ export function searchIndex(index: SearchIndex, rawQuery: string): SearchRespons
       officialCode: m.eavsItems,
     }));
 
-  const datasets = index.datasets
-    .filter((d) => matchesText(`${d.alias} ${d.name} ${d.description}`))
-    .slice(0, 10)
-    .map((d) => ({
-      alias: d.alias,
-      title: d.name,
-      layer: d.layer,
-      rows: d.rows,
-      description: d.description.slice(0, 180),
-    }));
+  const qAlias = qLower.replace(/_/g, '-');
+  const datasetMatches = index.datasets
+    .map((d) => {
+      const exactRank =
+        qAlias && d.alias.toLowerCase() === qAlias
+          ? 2
+          : normalizeExact(d.name) === qNorm
+            ? 1
+            : 0;
+      const matched =
+        exactRank > 0 || matchesText(`${d.alias} ${d.alias.replace(/-/g, '_')} ${d.name} ${d.description}`);
+      return matched
+        ? {
+            alias: d.alias,
+            title: d.name,
+            layer: d.layer,
+            rows: d.rows,
+            description: d.description.slice(0, 180),
+            exactRank,
+          }
+        : null;
+    })
+    .filter((d): d is NonNullable<typeof d> => d !== null)
+    .sort((a, b) => b.exactRank - a.exactRank)
+    .slice(0, 10);
+  const datasets = datasetMatches.map(({ exactRank: _exactRank, ...rest }) => rest);
 
-  // Choose Best Match: exact state -> exact county -> exact VCU -> election jargon/acronym -> partial county -> partial VCU -> finding -> place -> measure
-  const jargonQuestion = jargon ? questions.find((q) => q.slug === jargon.questionSlug) : undefined;
-  const qAlias = query.trim().toLowerCase().replace(/_/g, '-');
-  const exactDataset = qAlias ? datasets.find((d) => d.alias.toLowerCase() === qAlias) : undefined;
+  // Best Match cascade: Stage-0 Exact > Stage-1 Jargon > Stage-2 Partial
+  const jargonQuestion = jargon?.questionSlug ? questions.find((q) => q.slug === jargon.questionSlug) : undefined;
+  const jargonTopic = jargonTopicSlug ? allMatchedTopics.find((t) => t.slug === jargonTopicSlug) : undefined;
   let bestMatch: SearchResponse['bestMatch'] = null;
   if (stateMatches[0]?.exact) {
     bestMatch = {
@@ -177,7 +414,15 @@ export function searchIndex(index: SearchIndex, rawQuery: string): SearchRespons
       to: stateMatches[0].to,
       badge: 'State',
     };
-  } else if (countyMatches[0]?.exact) {
+  } else if (districtMatches[0]?.exact) {
+    bestMatch = {
+      kind: 'Congressional district',
+      title: districtMatches[0].title,
+      subtitle: `See mail ballots, removals, provisional ballots, and turnout estimates for ${districtMatches[0].title}.`,
+      to: districtMatches[0].to,
+      badge: districtMatches[0].shortCode,
+    };
+  } else if (countyMatches[0] && countyMatches[0].exactRank > 0) {
     bestMatch = {
       kind: 'County profile',
       title: countyMatches[0].title,
@@ -193,13 +438,21 @@ export function searchIndex(index: SearchIndex, rawQuery: string): SearchRespons
       to: vcuMatches[0].to,
       badge: vcuMatches[0].badge,
     };
-  } else if (exactDataset) {
+  } else if (allMatchedTopics[0]?.exact) {
+    bestMatch = {
+      kind: 'Topic',
+      title: allMatchedTopics[0].name,
+      subtitle: allMatchedTopics[0].shortDesc,
+      to: allMatchedTopics[0].to,
+      badge: 'Topic',
+    };
+  } else if (datasetMatches[0] && datasetMatches[0].exactRank > 0) {
     bestMatch = {
       kind: 'Data table',
-      title: exactDataset.title,
-      subtitle: exactDataset.description || `Open ${exactDataset.alias} in the data library.`,
-      to: `/data/${exactDataset.alias}`,
-      badge: LAYER_LABELS[exactDataset.layer as LayerKey]?.name ?? exactDataset.layer,
+      title: datasetMatches[0].title,
+      subtitle: datasetMatches[0].description || `Open ${datasetMatches[0].alias} in the data library.`,
+      to: `/data/${datasetMatches[0].alias}`,
+      badge: LAYER_LABELS[datasetMatches[0].layer as LayerKey]?.name ?? datasetMatches[0].layer,
     };
   } else if (jargonQuestion) {
     bestMatch = {
@@ -208,6 +461,14 @@ export function searchIndex(index: SearchIndex, rawQuery: string): SearchRespons
       subtitle: jargonQuestion.shortDesc,
       to: questionPath(jargonQuestion.slug),
       badge: 'Question',
+    };
+  } else if (jargonTopic) {
+    bestMatch = {
+      kind: 'Topic',
+      title: jargonTopic.name,
+      subtitle: jargonTopic.shortDesc,
+      to: jargonTopic.to,
+      badge: 'Topic',
     };
   } else if (countyMatches[0]) {
     bestMatch = {
@@ -224,6 +485,22 @@ export function searchIndex(index: SearchIndex, rawQuery: string): SearchRespons
       subtitle: vcuMatches[0].subtitle,
       to: vcuMatches[0].to,
       badge: vcuMatches[0].badge,
+    };
+  } else if (districtMatches[0]) {
+    bestMatch = {
+      kind: 'Congressional district',
+      title: districtMatches[0].title,
+      subtitle: `See mail ballots, removals, provisional ballots, and turnout estimates for ${districtMatches[0].title}.`,
+      to: districtMatches[0].to,
+      badge: districtMatches[0].shortCode,
+    };
+  } else if (allMatchedTopics[0]) {
+    bestMatch = {
+      kind: 'Topic',
+      title: allMatchedTopics[0].name,
+      subtitle: allMatchedTopics[0].shortDesc,
+      to: allMatchedTopics[0].to,
+      badge: 'Topic',
     };
   } else if (findings[0]) {
     bestMatch = {
@@ -263,7 +540,8 @@ export function searchIndex(index: SearchIndex, rawQuery: string): SearchRespons
     query,
     jargonNote: jargon?.note ?? null,
     bestMatch,
-    groups: { places, findings, questions, measures, datasets },
-    totalCount: places.length + findings.length + questions.length + measures.length + datasets.length,
+    groups: { places, topics, findings, questions, measures, datasets },
+    totalCount:
+      places.length + topics.length + findings.length + questions.length + measures.length + datasets.length,
   };
 }

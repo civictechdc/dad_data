@@ -68,6 +68,29 @@ export function SearchResultsView({ data }: { data: SearchResponse }) {
         </section>
       )}
 
+      {(data.groups.topics ?? []).length > 0 && (
+        <section aria-labelledby="res-topics">
+          <h2 id="res-topics" className="font-serif text-[24px] font-semibold m-0 mb-3">
+            Topics ({(data.groups.topics ?? []).length})
+          </h2>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {(data.groups.topics ?? []).map((t) => (
+              <Link
+                key={t.slug}
+                to={t.to}
+                className="dd-card p-4 no-underline hover:border-[var(--ink)] transition-colors"
+              >
+                <div className="eyebrow mb-1">{t.name}</div>
+                <div className="font-serif text-[20px] font-semibold text-[var(--ink)] mb-1">
+                  {t.title}
+                </div>
+                <p className="text-[14px] text-[var(--ink-soft)] m-0">{t.shortDesc}</p>
+              </Link>
+            ))}
+          </div>
+        </section>
+      )}
+
       {data.groups.findings.length > 0 && (
         <section aria-labelledby="res-findings">
           <h2 id="res-findings" className="font-serif text-[24px] font-semibold m-0 mb-3">

@@ -70,6 +70,14 @@ test('Every place, topic, finding and table has a page and an answer', () => {
   const idx = read('/api/search-index.json');
   assert.ok(Array.isArray(idx.vcus) && idx.vcus.length > 3000, 'search index must include > 3,000 VCUs');
   assert.ok(idx.vcus.some((v: any) => v.stateAbbr === 'MA' && /Boston/i.test(v.name)), 'search index must include Boston');
+  assert.ok(Array.isArray(idx.districts) && idx.districts.length >= 435, 'search index must include >= 435 congressional districts');
+  for (const d of idx.districts) {
+    [`${d.path}.html`, `/api/places/district/${d.stateAbbr.toLowerCase()}/${d.code}.json`].forEach(has);
+  }
+  assert.ok(Array.isArray(idx.topics) && idx.topics.length === 9, 'search index must include all 9 topics');
+  for (const t of idx.topics) {
+    [`${t.path}.html`, `/api/topics/${t.slug}.json`].forEach(has);
+  }
 
   const middlesex = read('/api/places/county/25017.json');
   assert.equal(middlesex.isStatisticalCountyRollup, true);

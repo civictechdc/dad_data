@@ -966,6 +966,7 @@ export interface SearchResponse {
   } | null;
   groups: {
     places: Array<{ title: string; subtitle: string; to: string; badge: string }>;
+    topics: Array<{ slug: string; name: string; title: string; shortDesc: string; sources: string; to: string }>;
     findings: FindingCardSummary[];
     questions: QuestionOverview[];
     measures: Array<{ key: string; title: string; subtitle: string; to: string; officialCode: string }>;
