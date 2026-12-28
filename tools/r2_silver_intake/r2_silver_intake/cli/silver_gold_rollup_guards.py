@@ -8,6 +8,7 @@ isolation without touching DuckDB or network state.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+import math
 import re
 from typing import Any
 
@@ -15,9 +16,9 @@ import pyarrow as pa
 
 DEFAULT_MIN_CELL_K = 11
 
-VALID_SUPPRESSION_REASONS: frozenset[str] = frozenset(
-    {"", "k11_small_cell", "k11_complement", "rate_total_lt_100"}
-)
+_SUPPRESSED_REASONS: frozenset[str] = frozenset({"k11_small_cell", "k11_complement"})
+_UNSUPPRESSED_REASONS: frozenset[str] = frozenset({"", "rate_total_lt_100"})
+VALID_SUPPRESSION_REASONS: frozenset[str] = _SUPPRESSED_REASONS | _UNSUPPRESSED_REASONS
 
 CVR_FORENSICS_PK: tuple[str, ...] = (
     "Year",
@@ -113,11 +114,12 @@ def _map_voting_method_group(ballot_type: str) -> str:
 
 def _map_enr_vote_type(raw_vote_type: str) -> tuple[bool, str]:
     s = (raw_vote_type or "").strip()
-    low = s.lower()
-    if not s or low in {"total", "total votes"}:
+    tok_low = _normalize_token_boundaries(s).lower()
+    if not s or tok_low in {"total", "total votes"}:
         return True, "all_modes_unsplit"
-    tok_low = _normalize_token_boundaries(low)
-    if re.search(r"(?:absentee|mail|vbm|overseas|evbm|pre-process|av\s*counting|^abs\b)", tok_low):
+    if re.search(
+        r"(?:absentee|mail|vbm|overseas|evbm|pre[-\s]*process|av\s*counting|^abs\b)", tok_low
+    ):
         return False, "mail_absentee"
     if re.search(r"(?:provisional|provionsal|affidavit|failsafe|limited)", tok_low):
         return False, "provisional"
@@ -130,6 +132,32 @@ def _map_enr_vote_type(raw_vote_type: str) -> tuple[bool, str]:
     ):
         return False, "in_person_ed"
     return False, "other_mode"
+
+
+def mask_writein_votes_k11(
+    raw_wi: float | None,
+    top_ballots: float | None,
+    *,
+    min_k: int = DEFAULT_MIN_CELL_K,
+) -> float | None:
+    """Apply finite-checked two-sided ``k >= 11`` masking to write-in votes."""
+    if isinstance(min_k, bool) or not isinstance(min_k, int) or min_k < DEFAULT_MIN_CELL_K:
+        raise ValueError(f"min_k must be an integer >= {DEFAULT_MIN_CELL_K}, got {min_k!r}")
+    if raw_wi is None or isinstance(raw_wi, bool):
+        return None
+    wi_f = float(raw_wi)
+    if not math.isfinite(wi_f):
+        return None
+    if wi_f == 0.0:
+        return 0.0
+    if top_ballots is None or isinstance(top_ballots, bool):
+        return None
+    denom = float(top_ballots)
+    if not math.isfinite(denom):
+        return None
+    if wi_f < 0 or wi_f < min_k or denom <= 0 or (denom - wi_f) < min_k or wi_f >= denom:
+        return None
+    return wi_f
 
 
 def _apply_k11_and_complementary_suppression(
@@ -172,12 +200,11 @@ def _apply_k11_and_complementary_suppression(
             sup_cnt = len(sup_indices)
             hidden_sum = sum(int(grp[i]["raw_ballots_cast"]) for i in sup_indices)
             n_pub = len(grp) - sup_cnt
-            n_sup_pos = sum(1 for i in sup_indices if int(grp[i]["raw_ballots_cast"]) > 0)
             single_sup_leak = len(grp) >= 2 and sup_cnt == 1
             residual_or_slack_leak = (
                 n_pub > 0
                 and hidden_sum > 0
-                and (hidden_sum < min_k or (hidden_sum - max(0, n_sup_pos - 1)) < min_k)
+                and (hidden_sum < min_k or (hidden_sum - max(0, sup_cnt - 1)) < min_k)
             )
             if not (single_sup_leak or residual_or_slack_leak):
                 break
@@ -197,6 +224,7 @@ def _apply_k11_and_complementary_suppression(
                         reasons[i] = "k11_complement"
                 break
 
+        out_total: int | None = None if 0 < total < min_k else int(total)
         for r, is_sup, reason in zip(grp, suppressed, reasons, strict=True):
             n = int(r["raw_ballots_cast"])
             if is_sup:
@@ -221,7 +249,7 @@ def _apply_k11_and_complementary_suppression(
                     "voting_method_group": str(r["voting_method_group"]),
                     "county_fips_2022": r["county_fips_2022"],
                     "ballots_cast": ballots_cast,
-                    "county_total_ballots": int(total),
+                    "county_total_ballots": out_total,
                     "ballot_share": ballot_share,
                     "is_suppressed": bool(is_sup),
                     "suppression_reason": eff_reason,
@@ -248,15 +276,35 @@ def validate_gate_06_k11_and_complementary_suppression(
             gk = tuple(r[c] for c in group_cols)
             by_gk.setdefault(gk, []).append(r)
         for gk, grp in by_gk.items():
-            totals = {int(r["county_total_ballots"]) for r in grp}
-            if len(totals) != 1:
+            if any(isinstance(r["county_total_ballots"], bool) for r in grp):
+                g6_errors.append(f"boolean county_total_ballots in group {gk}")
+                break
+            raw_totals = {r["county_total_ballots"] for r in grp}
+            if len(raw_totals) != 1:
                 g6_errors.append(
-                    f"inconsistent county_total_ballots across group {gk}: {sorted(totals)}"
+                    f"inconsistent county_total_ballots across group {gk}: "
+                    f"{sorted(str(t) for t in raw_totals)}"
                 )
                 break
-            tot = next(iter(totals))
+            tot_raw = next(iter(raw_totals))
+            if tot_raw is not None and (
+                not isinstance(tot_raw, int) or tot_raw < 0 or 0 < tot_raw < min_k
+            ):
+                g6_errors.append(
+                    f"invalid or unmasked county_total_ballots={tot_raw!r} in group {gk}"
+                )
+                break
+            tot: int | None = tot_raw
+            if any(not isinstance(r["is_suppressed"], bool) for r in grp):
+                g6_errors.append(f"non-boolean is_suppressed flag in group {gk}")
+                break
             sup_cnt = sum(1 for r in grp if r["is_suppressed"])
             n_pub = len(grp) - sup_cnt
+            if tot is None and n_pub > 0:
+                g6_errors.append(
+                    f"null county_total_ballots with {n_pub} unsuppressed rows in group {gk}"
+                )
+                break
             if len(grp) >= 2 and sup_cnt == 1:
                 g6_errors.append(f"ballot_method single-suppressed cell in multi-method group {gk}")
                 break
@@ -265,29 +313,44 @@ def validate_gate_06_k11_and_complementary_suppression(
             for r in grp:
                 bc = r["ballots_cast"]
                 bs = r["ballot_share"]
-                sr = str(r["suppression_reason"])
-                if sr not in VALID_SUPPRESSION_REASONS:
+                sr = r["suppression_reason"]
+                is_sup = r["is_suppressed"]
+                if not isinstance(sr, str) or sr not in VALID_SUPPRESSION_REASONS:
                     g6_errors.append(f"invalid suppression_reason={sr!r} in {gk}")
                     grp_failed = True
                     break
-                if r["is_suppressed"]:
+                if is_sup:
+                    if sr not in _SUPPRESSED_REASONS:
+                        g6_errors.append(
+                            f"suppressed row has non-suppression reason={sr!r} in {gk}"
+                        )
+                        grp_failed = True
+                        break
                     if bc is not None or bs is not None:
                         g6_errors.append(f"suppressed row in {gk} leaks count/share")
                         grp_failed = True
                         break
                 else:
+                    if sr not in _UNSUPPRESSED_REASONS:
+                        g6_errors.append(f"unsuppressed row has suppression reason={sr!r} in {gk}")
+                        grp_failed = True
+                        break
                     if bc is None:
                         g6_errors.append(f"unsuppressed row in {gk} has null ballots_cast")
                         grp_failed = True
                         break
-                    bc_int = int(bc)
-                    if bc_int < 0:
-                        g6_errors.append(f"negative ballots_cast={bc_int} in {gk}")
+                    if isinstance(bc, bool) or not isinstance(bc, int):
+                        g6_errors.append(f"invalid ballots_cast={bc!r} in {gk}")
                         grp_failed = True
                         break
-                    if 0 < bc_int < min_k or 0 < (tot - bc_int) < min_k:
+                    if bc < 0:
+                        g6_errors.append(f"negative ballots_cast={bc} in {gk}")
+                        grp_failed = True
+                        break
+                    assert tot is not None
+                    if 0 < bc < min_k or 0 < (tot - bc) < min_k:
                         g6_errors.append(
-                            f"unmasked k<{min_k} cell in {gk}: ballots={bc_int}, total={tot}"
+                            f"unmasked k<{min_k} cell in {gk}: ballots={bc}, total={tot}"
                         )
                         grp_failed = True
                         break
@@ -295,44 +358,63 @@ def validate_gate_06_k11_and_complementary_suppression(
                         g6_errors.append(f"ballot_share emitted when total={tot} < 100 in {gk}")
                         grp_failed = True
                         break
-                    pub_sum += bc_int
+                    pub_sum += bc
             if grp_failed:
                 break
-            if sup_cnt > 0 and n_pub > 0:
-                residual = tot - pub_sum
-                if residual < 0:
+            if tot is not None:
+                if sup_cnt == 0 and pub_sum != tot:
                     g6_errors.append(
-                        f"published sum {pub_sum} exceeds county_total_ballots {tot} in {gk}"
+                        f"unsuppressed sum {pub_sum} != county_total_ballots {tot} in {gk}"
                     )
                     break
-                if residual > 0:
-                    n_k11_small = sum(
-                        1
-                        for r in grp
-                        if r["is_suppressed"] and str(r["suppression_reason"]) == "k11_small_cell"
-                    )
-                    if residual < min_k:
+                if sup_cnt > 0 and n_pub > 0:
+                    residual = tot - pub_sum
+                    if residual < 0:
                         g6_errors.append(
-                            f"ballot_method residual {residual} < {min_k} in {gk} "
-                            f"with {sup_cnt} suppressed rows"
+                            f"published sum {pub_sum} exceeds county_total_ballots {tot} in {gk}"
                         )
                         break
-                    if n_k11_small >= 2 and (residual - (n_k11_small - 1)) < min_k:
-                        slack = residual - (n_k11_small - 1)
-                        g6_errors.append(
-                            f"ballot_method residual slack {slack} < {min_k} "
-                            f"across {n_k11_small} k11_small_cell rows in {gk}"
-                        )
-                        break
+                    if residual > 0:
+                        if residual < min_k:
+                            g6_errors.append(
+                                f"ballot_method residual {residual} < {min_k} in {gk} "
+                                f"with {sup_cnt} suppressed rows"
+                            )
+                            break
+                        if sup_cnt >= 2 and (residual - (sup_cnt - 1)) < min_k:
+                            slack = residual - (sup_cnt - 1)
+                            g6_errors.append(
+                                f"ballot_method residual slack {slack} < {min_k} "
+                                f"across {sup_cnt} suppressed rows in {gk}"
+                            )
+                            break
     if ftbl is not None:
         for idx, r in enumerate(ftbl.to_pylist()):
             wi = r["writein_votes"]
-            if wi is None or float(wi) == 0.0:
+            if wi is None:
+                continue
+            if isinstance(wi, bool):
+                g6_errors.append(f"forensics row {idx} boolean writein_votes={wi!r}")
+                break
+            wi_f = float(wi)
+            if not math.isfinite(wi_f):
+                g6_errors.append(f"forensics row {idx} non-finite writein_votes={wi!r}")
+                break
+            if wi_f == 0.0:
                 continue
             denom_raw = r["top_contest_ballots_evaluated"]
-            denom = float(denom_raw) if denom_raw is not None else 0.0
-            wi_f = float(wi)
-            if wi_f < 0 or wi_f < min_k or denom <= 0 or (denom - wi_f) < min_k or wi_f >= denom:
+            if denom_raw is None or isinstance(denom_raw, bool):
+                g6_errors.append(f"forensics row {idx} unmasked writein_votes={wi} vs denom=0.0")
+                break
+            denom = float(denom_raw)
+            if (
+                not math.isfinite(denom)
+                or wi_f < 0
+                or wi_f < min_k
+                or denom <= 0
+                or (denom - wi_f) < min_k
+                or wi_f >= denom
+            ):
                 g6_errors.append(
                     f"forensics row {idx} unmasked writein_votes={wi} vs denom={denom}"
                 )
@@ -368,6 +450,7 @@ __all__ = [
     "is_pdf_summary_parquet_key",
     "is_pdf_tables_parquet_key",
     "is_private_enclave_r2_key",
+    "mask_writein_votes_k11",
     "validate_gate_06_k11_and_complementary_suppression",
     "validate_gate_09_private_enclave_and_nationscape",
 ]

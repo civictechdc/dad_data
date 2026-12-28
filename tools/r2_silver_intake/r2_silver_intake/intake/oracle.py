@@ -769,7 +769,7 @@ KNOWN_ENCRYPTED_ARCHIVE_KEYS: dict[str, tuple[str, str, str]] = {
 }
 
 _KNOWN_ENCRYPTED_ARCHIVE_BASENAMES: dict[str, tuple[str, str, str]] = {
-    key.rsplit("/", 1)[-1]: entry for key, entry in KNOWN_ENCRYPTED_ARCHIVE_KEYS.items()
+    key.rsplit("/", 1)[-1].lower(): entry for key, entry in KNOWN_ENCRYPTED_ARCHIVE_KEYS.items()
 }
 
 KNOWN_OPAQUE_UUID_ENR_KEYS: dict[str, tuple[str, str, str]] = {
@@ -907,18 +907,19 @@ def lookup_known_mirror_entry(
     r2_key: str,
     mapping: dict[str, tuple[str, str, str]],
 ) -> tuple[str, str, str] | None:
-    """Look up an R2 key in a quarantine map with exact match and ``.partNNN`` fallback."""
+    """Look up an R2 key with normalized, case-insensitive, and ``.partNNN`` fallback."""
     norm_key = normalize_r2_key_path(r2_key)
     if norm_key in mapping:
         return mapping[norm_key]
     base_key = strip_part_suffix(norm_key)
-    if base_key != norm_key:
-        if base_key in mapping:
-            return mapping[base_key]
-        prefix = f"{base_key}.part"
-        for known_key, entry in mapping.items():
-            if known_key.startswith(prefix):
-                return entry
+    if base_key in mapping:
+        return mapping[base_key]
+    norm_low, base_low = norm_key.lower(), base_key.lower()
+    prefix_low = f"{base_low}.part" if base_low != norm_low else ""
+    for known_key, entry in mapping.items():
+        kl = normalize_r2_key_path(known_key).lower()
+        if kl in (norm_low, base_low) or (prefix_low and kl.startswith(prefix_low)):
+            return entry
     return None
 
 
@@ -930,7 +931,9 @@ def lookup_known_encrypted_archive_entry(
     exact = lookup_known_mirror_entry(norm_key, KNOWN_ENCRYPTED_ARCHIVE_KEYS)
     if exact is not None:
         return exact
-    return _KNOWN_ENCRYPTED_ARCHIVE_BASENAMES.get(strip_part_suffix(norm_key).rsplit("/", 1)[-1])
+    return _KNOWN_ENCRYPTED_ARCHIVE_BASENAMES.get(
+        strip_part_suffix(norm_key).rsplit("/", 1)[-1].lower()
+    )
 
 
 def _unique_preserve_order(items: Iterable[str]) -> list[str]:
@@ -1345,7 +1348,7 @@ def check_geo_state_consistency(
     of failing on their original misfiled path prefix.
     """
     j_up = str(jurisdiction_name or "").strip().upper()
-    rk_s = str(source_r2_key or "")
+    rk_s = normalize_r2_key_path(str(source_r2_key or ""))
     if j_up not in valid_states:
         return None
 

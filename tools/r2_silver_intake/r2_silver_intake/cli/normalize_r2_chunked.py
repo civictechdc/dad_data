@@ -97,6 +97,7 @@ from r2_silver_intake.common import (
     verify_parquet_receipt,
 )
 from r2_silver_intake.compression_utils import (
+    CorruptCompressedStreamError,
     decompress_bytes_if_needed,
     decompress_member_bytes,
     read_decompressed_head,
@@ -1306,41 +1307,41 @@ def _iter_text_lines_from_binary_stream(
     *,
     hint_encoding: str = "",
 ) -> Iterator[str]:
-    """Lazily yield decoded text lines from any binary/ZIP/gzip stream under bounded RAM."""
+    """Lazily yield decoded text lines from plain, gzip, or bzip2 streams under bounded RAM."""
     head = raw_fh.read(8192)
     if not head:
         return
-    if head[:2] == b"\x1f\x8b":
-        chained_gz = io.BufferedReader(_PrefixBinaryStream(head, raw_fh))
-        gz = gzip.GzipFile(fileobj=chained_gz, mode="rb")
-        try:
-            inner_head = gz.read(8192)
-            if not inner_head:
-                return
-            enc = _detect_stream_encoding_and_validate(inner_head, hint_encoding=hint_encoding)
-            inner_buf = io.BufferedReader(_PrefixBinaryStream(inner_head, gz))
-            wrapper = io.TextIOWrapper(inner_buf, encoding=enc, errors="replace", newline="")
-            try:
-                for idx, line in enumerate(wrapper):
-                    if idx == 0:
-                        line = line.lstrip("\ufeff")
-                    yield line.replace("\x00", "")
-            finally:
-                wrapper.detach()
-        finally:
-            gz.close()
-        return
-
-    enc = _detect_stream_encoding_and_validate(head, hint_encoding=hint_encoding)
     chained = io.BufferedReader(_PrefixBinaryStream(head, raw_fh))
-    wrapper = io.TextIOWrapper(chained, encoding=enc, errors="replace", newline="")
+    is_gz, is_bz = head[:2] == b"\x1f\x8b", head[:3] == b"BZh"
+    comp = (
+        gzip.GzipFile(fileobj=chained, mode="rb")
+        if is_gz
+        else (bz2.BZ2File(chained, "rb") if is_bz else None)
+    )
+    src: Any = comp if comp is not None else chained
+    label = "gzip" if is_gz else "bz2"
     try:
-        for idx, line in enumerate(wrapper):
-            if idx == 0:
-                line = line.lstrip("\ufeff")
-            yield line.replace("\x00", "")
+        try:
+            sample = src.read(8192) if comp is not None else head
+        except (OSError, EOFError, zlib.error, ValueError) as exc:
+            raise CorruptCompressedStreamError(f"corrupt_{label}_stream:{exc}") from exc
+        if not sample:
+            return
+        enc = _detect_stream_encoding_and_validate(sample, hint_encoding=hint_encoding)
+        buf = io.BufferedReader(_PrefixBinaryStream(sample, src)) if comp is not None else chained
+        wrapper = io.TextIOWrapper(buf, encoding=enc, errors="replace", newline="")
+        try:
+            for idx, line in enumerate(wrapper):
+                yield (line.lstrip("\ufeff") if idx == 0 else line).replace("\x00", "")
+        except (OSError, EOFError, zlib.error, ValueError) as exc:
+            if comp is None or is_pii_refusal_error(exc):
+                raise
+            raise CorruptCompressedStreamError(f"corrupt_{label}_stream:{exc}") from exc
+        finally:
+            wrapper.detach()
     finally:
-        wrapper.detach()
+        if comp is not None:
+            comp.close()
 
 
 def _collapse_cvr_frames(frames: list[pd.DataFrame]) -> pd.DataFrame:
@@ -1522,9 +1523,11 @@ def _stream_cvr_zip_path(
                 is_nested_zip
                 or nl.endswith((".xlsx", ".xls"))
                 or nl.endswith((".xml", ".xml.gz", ".xml.bz2"))
-                or nl.endswith((".jsonl", ".jsonl.gz"))
+                or nl.endswith((".jsonl", ".jsonl.gz", ".jsonl.bz2"))
                 or nl.endswith((".json", ".json.gz", ".json.bz2"))
-                or nl.endswith((".csv", ".tsv", ".txt", ".csv.gz", ".tsv.gz"))
+                or nl.endswith(
+                    (".csv", ".tsv", ".txt", ".csv.gz", ".tsv.gz", ".csv.bz2", ".tsv.bz2")
+                )
             )
             if not is_supported_ext:
                 continue
@@ -1578,7 +1581,7 @@ def _stream_cvr_zip_path(
                     if xml_counts.total() > prev_xml_total:
                         succeeded_members += 1
                     continue
-                elif nl.endswith((".jsonl", ".jsonl.gz")):
+                elif nl.endswith((".jsonl", ".jsonl.gz", ".jsonl.bz2")):
                     with zf.open(info, "r") as member_fh:
                         part_df = _aggregate_cvr_delimited_stream(
                             member_fh,
@@ -1623,7 +1626,9 @@ def _stream_cvr_zip_path(
                         if dom_raw_counts.total() > prev_dom_total:
                             succeeded_members += 1
                         continue
-                elif nl.endswith((".csv", ".tsv", ".txt", ".csv.gz", ".tsv.gz")):
+                elif nl.endswith(
+                    (".csv", ".tsv", ".txt", ".csv.gz", ".tsv.gz", ".csv.bz2", ".tsv.bz2")
+                ):
                     with zf.open(info, "r") as member_fh:
                         part_df = _aggregate_cvr_delimited_stream(
                             member_fh,
@@ -1634,7 +1639,13 @@ def _stream_cvr_zip_path(
                         )
                     if part_df is not None and not part_df.empty:
                         succeeded_members += 1
-            except (zipfile.BadZipFile, OSError, zlib.error, EOFError) as exc:
+            except (
+                zipfile.BadZipFile,
+                gzip.BadGzipFile,
+                CorruptCompressedStreamError,
+                zlib.error,
+                EOFError,
+            ) as exc:
                 if is_nested_zip:
                     eligible_members += 1
                 _record_corrupt(name, exc)
@@ -1841,7 +1852,9 @@ def _stream_cvr_tar_path(
                     frames.append(part_df)
                     if len(frames) >= 64:
                         frames = [_collapse_cvr_frames(frames)]
-            except Exception:
+            except Exception as exc:
+                if isinstance(exc, ValueError) and is_pii_refusal_error(exc):
+                    raise
                 continue
             finally:
                 extracted.unlink(missing_ok=True)
@@ -1946,7 +1959,7 @@ def _parse_cvr_file_path(
         )
 
     if nl.endswith((".xml", ".xml.gz", ".xml.bz2")) or head.lstrip().startswith(b"<"):
-        raw_xml = decompress_bytes_if_needed(path.read_bytes())
+        raw_xml = decompress_member_bytes(path.read_bytes())
         return _collapse_cvr_frames(
             [
                 aggregate_nist_or_hart_xml(
@@ -1963,7 +1976,7 @@ def _parse_cvr_file_path(
     if nl.endswith((".json", ".json.gz", ".json.bz2")) and not nl.endswith(
         (".jsonl", ".jsonl.gz", ".jsonl.bz2")
     ):
-        raw_json = decompress_bytes_if_needed(path.read_bytes())
+        raw_json = decompress_member_bytes(path.read_bytes())
         if b'"_record_type"' in raw_json[:2048] or b'"ballotInternalUuid"' in raw_json[:2048]:
             return _collapse_cvr_frames(
                 [
@@ -3569,7 +3582,7 @@ def _process_mixed_archive_members(
             return
 
         # Delimited CSV / TSV / TXT member
-        if ml.endswith((".csv", ".tsv", ".txt", ".csv.gz", ".tsv.gz")):
+        if ml.endswith((".csv", ".tsv", ".txt", ".csv.gz", ".tsv.gz", ".csv.bz2", ".tsv.bz2")):
             base_ml = ml.rsplit("/", 1)[-1]
             if any(m in base_ml for m in _CVR_SKIP_MEMBER_MARKERS) or base_ml.endswith("sums.txt"):
                 skipped_members.append({"member": mname, "reason": "skip_marker_member"})

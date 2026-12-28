@@ -14,12 +14,17 @@ import re
 from typing import Any
 
 _PII_REFUSAL_TOKENS: tuple[str, ...] = ("pii", "refusing", "unsafe")
-_JSON_KEY_PEEK_RE = re.compile(r'"([A-Za-z_][A-Za-z0-9_]{1,40})"\s*:')
+_MULTI_SLASH_RE = re.compile(r"/+")
+_JSON_KEY_PEEK_RE = re.compile(r'"([A-Za-z_][A-Za-z0-9_ -]{1,60})"\s*:')
+_EXTRA_ADDRESS_KEY_RE = re.compile(
+    r"(^|_)(?:street|mail(?:ing)?|voter|home|res(?:idential)?)_?addr(?:ess)?($|_)",
+    re.IGNORECASE,
+)
 
 
 def normalize_r2_key_path(key: str) -> str:
-    """Normalize Windows-style backslashes to forward slashes and strip outer whitespace."""
-    return (key or "").replace("\\", "/").strip()
+    """Normalize backslashes, collapse repeated slashes, and strip leading slashes/whitespace."""
+    return _MULTI_SLASH_RE.sub("/", (key or "").replace("\\", "/").strip()).lstrip("/")
 
 
 def is_pii_refusal_error(exc: BaseException) -> bool:
@@ -32,21 +37,24 @@ def collect_json_keys_recursive(
     obj: Any,
     *,
     max_depth: int = 16,
-    max_keys: int = 512,
-    max_list_items: int = 32,
-    max_nodes: int = 16_384,
+    max_keys: int | None = 512,
+    max_list_items: int | None = 32,
+    max_nodes: int | None = 16_384,
 ) -> list[str]:
-    """Collect unique JSON object keys breadth-first with depth, list, key, and node caps.
+    """Collect unique JSON object keys breadth-first with depth and optional budget caps.
 
-    For arrays longer than ``max_list_items``, scans the leading slice plus the final
-    element so nested PII placed at either the start or tail of a record array is seen
-    without stalling on massive CVR session lists.
+    Passing ``None`` for ``max_keys``, ``max_list_items``, or ``max_nodes`` disables that
+    cap while keeping ``max_depth`` active.
     """
     seen: dict[str, None] = {}
     queue: deque[tuple[Any, int]] = deque([(obj, 0)])
     nodes = 0
 
-    while queue and nodes < max_nodes and len(seen) < max_keys:
+    while (
+        queue
+        and (max_nodes is None or nodes < max_nodes)
+        and (max_keys is None or len(seen) < max_keys)
+    ):
         cur, depth = queue.popleft()
         nodes += 1
         if isinstance(cur, dict):
@@ -54,12 +62,12 @@ def collect_json_keys_recursive(
                 ks = str(k)
                 if ks and ks not in seen:
                     seen[ks] = None
-                    if len(seen) >= max_keys:
+                    if max_keys is not None and len(seen) >= max_keys:
                         break
                 if depth < max_depth and isinstance(v, (dict, list)):
                     queue.append((v, depth + 1))
         elif isinstance(cur, list) and depth < max_depth:
-            if len(cur) <= max_list_items:
+            if max_list_items is None or len(cur) <= max_list_items:
                 sample = cur
             else:
                 sample = [*cur[:max_list_items], cur[-1]]
@@ -71,11 +79,11 @@ def collect_json_keys_recursive(
 
 
 def detect_json_pii_key_hits(keys: Sequence[str]) -> list[str]:
-    """Return deduplicated voter PII key hits across ``detect_pii_columns`` and hard PII rules.
+    """Return deduplicated voter PII key hits across registry, hard PII, and address rules.
 
     Lazily imports ``registry.detect_pii_columns`` and ``pii_policy._HARD_REAL_PII_COL_RE``
     so this module stays stdlib-only on import while catching identifiers such as
-    ``VoterAddress`` that ``common._VOTER_AGG_PII_BLOCK_RE`` does not list.
+    ``VoterAddress``, ``StreetAddress``, and ``MailingAddress``.
     """
     from r2_silver_intake.intake.pii_policy import (
         _HARD_REAL_PII_COL_RE,
@@ -90,19 +98,38 @@ def detect_json_pii_key_hits(keys: Sequence[str]) -> list[str]:
         ks = str(raw)
         if ks in hits:
             continue
-        if _HARD_REAL_PII_COL_RE.search(normalize_policy_col_name(ks)):
+        norm = normalize_policy_col_name(ks)
+        if _HARD_REAL_PII_COL_RE.search(norm) or _EXTRA_ADDRESS_KEY_RE.search(norm):
             hits[ks] = None
     return list(hits.keys())
+
+
+def scan_json_pii_keys_recursive(obj: Any, *, max_depth: int = 16) -> list[str]:
+    """Exhaustively scan all dict keys up to ``max_depth``, checking each unique key once."""
+    keys = collect_json_keys_recursive(
+        obj,
+        max_depth=max_depth,
+        max_keys=None,
+        max_list_items=None,
+        max_nodes=None,
+    )
+    return detect_json_pii_key_hits(keys)
 
 
 def detect_recursive_json_pii_keys(
     obj: Any,
     *,
     max_depth: int = 16,
-    max_keys: int = 512,
+    max_keys: int | None = None,
 ) -> list[str]:
-    """Recursively collect keys from parsed JSON and return voter PII column hits."""
-    keys = collect_json_keys_recursive(obj, max_depth=max_depth, max_keys=max_keys)
+    """Recursively scan parsed JSON and return voter PII column hits."""
+    keys = collect_json_keys_recursive(
+        obj,
+        max_depth=max_depth,
+        max_keys=max_keys,
+        max_list_items=None,
+        max_nodes=None,
+    )
     return detect_json_pii_key_hits(keys)
 
 
@@ -112,7 +139,7 @@ def assert_dominion_json_pii_clean(
     context: str = "dominion_json_cvr",
 ) -> None:
     """Fail closed if a parsed Dominion JSON CVR payload contains nested voter PII keys."""
-    hits = detect_recursive_json_pii_keys(obj)
+    hits = scan_json_pii_keys_recursive(obj)
     if hits:
         raise ValueError(f"Refusing {context} with voter PII keys: {', '.join(hits[:10])}")
 
@@ -139,30 +166,31 @@ def infer_json_vendor(keys_low: str) -> str:
 
 
 def sniff_json_keys_and_vendor(text: str) -> tuple[list[str], str]:
-    """Extract JSON keys (including depth-bounded nested keys for PII checks) + vendor hint."""
+    """Extract JSON keys (including all nested PII keys) + vendor hint."""
     stripped = text.lstrip("\ufeff \t\r\n")
     try:
         obj = json.loads(stripped)
     except json.JSONDecodeError:
-        raw_keys = list(dict.fromkeys(_JSON_KEY_PEEK_RE.findall(stripped[:32768])))
+        raw_keys = list(dict.fromkeys(_JSON_KEY_PEEK_RE.findall(stripped[:65536])))
         vendor = infer_json_vendor(" ".join(k.lower() for k in raw_keys))
         return (sorted(set(raw_keys[:40]) | set(detect_json_pii_key_hits(raw_keys))), vendor)
     nested = collect_json_keys_recursive(obj, max_depth=16)
+    pii_hits = scan_json_pii_keys_recursive(obj, max_depth=16)
     if isinstance(obj, dict):
         base = [str(k) for k in list(obj.keys())[:64]]
         if obj.get("type") == "FeatureCollection" and "features" in obj:
             feats = obj.get("features") or []
             p0 = feats[0].get("properties") if feats and isinstance(feats[0], dict) else None
-            props = [str(k) for k in list((p0 or {}).keys())[:48]]
-            return (list(dict.fromkeys([*(props or base), *nested])), "geojson")
+            props = [str(k) for k in list(p0.keys())[:48]] if isinstance(p0, dict) else []
+            return (list(dict.fromkeys([*(props or base), *nested, *pii_hits])), "geojson")
         return (
-            list(dict.fromkeys([*base, *nested])),
+            list(dict.fromkeys([*base, *nested, *pii_hits])),
             infer_json_vendor(" ".join(k.lower() for k in base)),
         )
     if isinstance(obj, list) and obj and isinstance(obj[0], dict):
         base = [str(k) for k in list(obj[0].keys())[:64]]
         return (
-            list(dict.fromkeys([*base, *nested])),
+            list(dict.fromkeys([*base, *nested, *pii_hits])),
             infer_json_vendor(" ".join(k.lower() for k in base)),
         )
-    return (nested, "")
+    return (list(dict.fromkeys([*nested, *pii_hits])), "")

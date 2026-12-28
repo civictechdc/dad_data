@@ -44,6 +44,7 @@ from r2_silver_intake.cli.silver_gold_rollup_guards import (
     is_pdf_summary_parquet_key,
     is_pdf_tables_parquet_key,
     is_private_enclave_r2_key,
+    mask_writein_votes_k11,
     validate_gate_06_k11_and_complementary_suppression,
     validate_gate_09_private_enclave_and_nationscape,
 )
@@ -1441,13 +1442,7 @@ def _build_cvr_rollups(
         raw_wi: float = top_c["contest_wi"]
 
         # Two-sided k>=11 masking for write-in votes against top contest ballots evaluated.
-        wi_denom = top_ballots
-        if raw_wi == 0:
-            writein_votes: float | None = 0.0
-        elif raw_wi < 11 or wi_denom <= 0 or (wi_denom - raw_wi) < 11 or raw_wi >= wi_denom:
-            writein_votes = None
-        else:
-            writein_votes = raw_wi
+        writein_votes = mask_writein_votes_k11(raw_wi, top_ballots)
 
         top_res_rate: float | None = (top_res / top_ballots) if top_ballots > 0 else None
         all_res_rate: float | None = (all_res / all_eval) if all_eval > 0 else None

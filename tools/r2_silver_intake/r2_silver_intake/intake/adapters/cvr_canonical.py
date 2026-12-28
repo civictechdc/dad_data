@@ -401,7 +401,7 @@ CVR_META_CONTEST_RE = re.compile(
 _EXCEL_FORMULA_RE = re.compile(r'^=\s*"(.*)"$', re.DOTALL)
 _DOMINION_MARK_DENSITY_RE = re.compile(r"\s*\(\s*\d+(?:\.\d+)?%\s*\)$")
 _RCV_CONTEST_RE = re.compile(
-    r"(?<![A-Za-z0-9])(?:rcv|ranked[\s\-_]?choice|rank)(?![A-Za-z0-9])", re.IGNORECASE
+    r"(?<![A-Za-z0-9])(?:rcv|ranked[\s\-_]?choice|rank)(?![A-Za-z])", re.IGNORECASE
 )
 _CUMULATIVE_CONTEST_RE = re.compile(r"(?<![A-Za-z0-9])cumulative(?![A-Za-z0-9])", re.IGNORECASE)
 _REDACTED_SUFFIX_RE = re.compile(r"\s*\(\s*redacted\s*\)\s*$", re.IGNORECASE)
@@ -596,6 +596,7 @@ def assert_cvr_source_allowed(
     if extra_quarantine_keys:
         norm_key = normalize_r2_key_path(source_r2_key)
         base_key = strip_part_suffix(norm_key)
+        targets = {norm_key.lower(), base_key.lower()}
         extra_reason = (
             extra_quarantine_keys.get(source_r2_key)
             or extra_quarantine_keys.get(norm_key)
@@ -604,7 +605,7 @@ def assert_cvr_source_allowed(
                 (
                     v
                     for k, v in extra_quarantine_keys.items()
-                    if normalize_r2_key_path(k) in (norm_key, base_key)
+                    if strip_part_suffix(normalize_r2_key_path(k)).lower() in targets
                 ),
                 None,
             )
@@ -4851,7 +4852,9 @@ def aggregate_cvr_zip_bytes(
                             reconciled_vs_official=reconciled_vs_official,
                         )
                     )
-            except ValueError:
+            except ValueError as exc:
+                if is_pii_refusal_error(exc):
+                    raise
                 return
 
         for name in zf.namelist():

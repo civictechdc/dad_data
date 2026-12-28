@@ -213,14 +213,26 @@ def match_intake_override(
     r2_key: str,
     overrides: Sequence[IntakeOverride],
 ) -> IntakeOverride | None:
-    """Return the first exact ``match_r2_key`` override, else first ``match_glob`` match."""
+    """Return the first exact ``match_r2_key`` (or CI) override, else first ``match_glob``."""
     norm_key = normalize_r2_key_path(r2_key)
+    norm_low = norm_key.lower()
     for ov in overrides:
         if ov.match_r2_key is not None and normalize_r2_key_path(ov.match_r2_key) == norm_key:
             return ov
     for ov in overrides:
+        if (
+            ov.match_r2_key is not None
+            and normalize_r2_key_path(ov.match_r2_key).lower() == norm_low
+        ):
+            return ov
+    for ov in overrides:
         if ov.match_glob is not None and fnmatch.fnmatchcase(
             norm_key, normalize_r2_key_path(ov.match_glob)
+        ):
+            return ov
+    for ov in overrides:
+        if ov.match_glob is not None and fnmatch.fnmatchcase(
+            norm_low, normalize_r2_key_path(ov.match_glob).lower()
         ):
             return ov
     return None

@@ -309,6 +309,12 @@ def _infer_fetched_lineage_fallback(r2_key: str) -> list[str]:
     return []
 
 
+def _safe_int_bytes(val: Any, default: int) -> int:
+    if val is None or isinstance(val, bool):
+        return default
+    return int(val)
+
+
 def verify_reconciliation(
     *,
     manifest: dict[str, Any],
@@ -353,7 +359,7 @@ def verify_reconciliation(
         if rk in live_control_keys or rk in live_silver_keys:
             continue
         entry = manifest_by_key[rk]
-        sz = int(entry.get("bytes", -1))
+        sz = _safe_int_bytes(entry.get("bytes"), -1)
         if sz != live.size:
             raise ValueError(f"Byte mismatch for {rk}: manifest={sz}, live={live.size}")
         etag = str(entry.get("etag") or "").lower()
@@ -379,7 +385,9 @@ def verify_reconciliation(
             f"Data bytes mismatch: manifest={total_manifest_bytes}, live={live_data_bytes}"
         )
 
-    excluded_bytes = sum(int((excluded_map.get(k) or {}).get("bytes", 0)) for k in excluded_keys)
+    excluded_bytes = sum(
+        _safe_int_bytes((excluded_map.get(k) or {}).get("bytes"), 0) for k in excluded_keys
+    )
     live_silver_bytes = sum(live_by_key[k].size for k in live_silver_keys)
     summary_silver_count = int(summary.get("excluded_silver_prefix_count") or 0)
     summary_silver_bytes = int(summary.get("excluded_silver_prefix_bytes") or 0)
@@ -609,7 +617,7 @@ def reconcile_raw_archive(
         old_obj = existing_manifest_by_key.get(rk)
         if (
             old_obj
-            and int(old_obj.get("bytes", -1)) == live.size
+            and _safe_int_bytes(old_obj.get("bytes"), -1) == live.size
             and (not old_obj.get("etag") or str(old_obj["etag"]).lower() == live.etag)
             and HEX_SHA256_RE.fullmatch(str(old_obj.get("sha256") or "").lower())
         ):
@@ -629,7 +637,7 @@ def reconcile_raw_archive(
         if (
             rep_obj
             and rep_obj.get("status") in REPORT_SUCCESS_STATUSES
-            and int(rep_obj.get("bytes", -1)) == live.size
+            and _safe_int_bytes(rep_obj.get("bytes"), -1) == live.size
             and (not rep_obj.get("etag") or str(rep_obj["etag"]).lower() == live.etag)
             and HEX_SHA256_RE.fullmatch(str(rep_obj.get("sha256") or "").lower())
         ):

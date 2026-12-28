@@ -1,0 +1,348 @@
+"""Focused regression & planted negative-control tests for silver_gold_rollup_guards."""
+
+from __future__ import annotations
+
+import math
+from typing import Any
+
+import pyarrow as pa
+import pytest
+
+from r2_silver_intake.cli import build_silver_gold_rollups as mod
+from r2_silver_intake.cli import silver_gold_rollup_guards as guards
+
+_WRITEIN_SCHEMA = pa.schema(
+    [
+        ("writein_votes", pa.float64()),
+        ("top_contest_ballots_evaluated", pa.float64()),
+        ("all_contests_ballot_evaluations", pa.float64()),
+    ]
+)
+
+
+def _method_in(method: str, raw_ballots_cast: int) -> dict[str, Any]:
+    return {
+        "Year": 2024,
+        "State_Abbr": "MI",
+        "geo_code": "26045",
+        "election_type": "general",
+        "trust_lane": "official",
+        "voting_method_group": method,
+        "county_fips_2022": "26045",
+        "raw_ballots_cast": raw_ballots_cast,
+    }
+
+
+def _method_out(
+    method: str,
+    *,
+    ballots_cast: int | None,
+    county_total_ballots: int | None,
+    ballot_share: float | None,
+    is_suppressed: bool,
+    suppression_reason: str,
+) -> dict[str, Any]:
+    return {
+        "Year": 2024,
+        "State_Abbr": "MI",
+        "geo_code": "26045",
+        "election_type": "general",
+        "trust_lane": "official",
+        "voting_method_group": method,
+        "county_fips_2022": "26045",
+        "ballots_cast": ballots_cast,
+        "county_total_ballots": county_total_ballots,
+        "ballot_share": ballot_share,
+        "is_suppressed": is_suppressed,
+        "suppression_reason": suppression_reason,
+    }
+
+
+def _mtbl(rows: list[dict[str, Any]]) -> pa.Table:
+    return pa.Table.from_pylist(rows, schema=mod.CVR_BALLOT_METHOD_SCHEMA)
+
+
+@pytest.mark.parametrize(
+    ("reasons", "total"),
+    [
+        (("k11_small_cell", "k11_complement"), 111),
+        (("k11_complement", "k11_complement"), 111),
+    ],
+)
+def test_gate_06_catches_full_suppressed_count_slack_two_rows(
+    reasons: tuple[str, str], total: int
+) -> None:
+    rows = [
+        _method_out(
+            "provisional",
+            ballots_cast=None,
+            county_total_ballots=total,
+            ballot_share=None,
+            is_suppressed=True,
+            suppression_reason=reasons[0],
+        ),
+        _method_out(
+            "other_or_all",
+            ballots_cast=None,
+            county_total_ballots=total,
+            ballot_share=None,
+            is_suppressed=True,
+            suppression_reason=reasons[1],
+        ),
+        _method_out(
+            "mail_absentee",
+            ballots_cast=50,
+            county_total_ballots=total,
+            ballot_share=50 / total,
+            is_suppressed=False,
+            suppression_reason="",
+        ),
+        _method_out(
+            "in_person_ed",
+            ballots_cast=50,
+            county_total_ballots=total,
+            ballot_share=50 / total,
+            is_suppressed=False,
+            suppression_reason="",
+        ),
+    ]
+    errs = guards.validate_gate_06_k11_and_complementary_suppression(_mtbl(rows), None)
+    assert any("residual slack 10 < 11 across 2 suppressed rows" in e for e in errs)
+
+
+def test_gate_06_catches_three_suppressed_slack_10() -> None:
+    # 4 + 4 + 4 = 12 across 2 k11_small_cell + 1 k11_complement -> slack = 12 - 2 = 10 < 11.
+    rows = [
+        _method_out(
+            "provisional",
+            ballots_cast=None,
+            county_total_ballots=112,
+            ballot_share=None,
+            is_suppressed=True,
+            suppression_reason="k11_small_cell",
+        ),
+        _method_out(
+            "other_or_all",
+            ballots_cast=None,
+            county_total_ballots=112,
+            ballot_share=None,
+            is_suppressed=True,
+            suppression_reason="k11_small_cell",
+        ),
+        _method_out(
+            "early_in_person",
+            ballots_cast=None,
+            county_total_ballots=112,
+            ballot_share=None,
+            is_suppressed=True,
+            suppression_reason="k11_complement",
+        ),
+        _method_out(
+            "mail_absentee",
+            ballots_cast=50,
+            county_total_ballots=112,
+            ballot_share=50 / 112,
+            is_suppressed=False,
+            suppression_reason="",
+        ),
+        _method_out(
+            "in_person_ed",
+            ballots_cast=50,
+            county_total_ballots=112,
+            ballot_share=50 / 112,
+            is_suppressed=False,
+            suppression_reason="",
+        ),
+    ]
+    errs = guards.validate_gate_06_k11_and_complementary_suppression(_mtbl(rows), None)
+    assert any("residual slack 10 < 11 across 3 suppressed rows" in e for e in errs)
+
+
+def test_suppression_engine_satisfies_full_suppressed_count_slack() -> None:
+    # provisional=5, other_or_all=6, early_in_person=0 (total=111) has hidden_sum=11 across 3
+    # suppressed rows (slack 9 < 11); pulling in_person_ed=50 yields hidden_sum=61, slack=58 >= 11.
+    out = guards._apply_k11_and_complementary_suppression(
+        [
+            _method_in("provisional", 5),
+            _method_in("other_or_all", 6),
+            _method_in("early_in_person", 0),
+            _method_in("mail_absentee", 50),
+            _method_in("in_person_ed", 50),
+        ]
+    )
+    by_m = {r["voting_method_group"]: r for r in out}
+    assert by_m["in_person_ed"]["is_suppressed"] is True
+    assert by_m["mail_absentee"]["is_suppressed"] is False
+    assert guards.validate_gate_06_k11_and_complementary_suppression(_mtbl(out), None) == []
+
+
+@pytest.mark.parametrize(
+    ("is_suppressed", "reason", "ballots_cast", "ballot_share"),
+    [
+        (True, "", None, None),
+        (True, "rate_total_lt_100", None, None),
+        (False, "k11_small_cell", 50, 0.5),
+        (False, "k11_complement", 50, 0.5),
+    ],
+)
+def test_gate_06_enforces_suppression_flag_reason_bijection(
+    is_suppressed: bool,
+    reason: str,
+    ballots_cast: int | None,
+    ballot_share: float | None,
+) -> None:
+    rows = [
+        _method_out(
+            "provisional",
+            ballots_cast=ballots_cast,
+            county_total_ballots=100,
+            ballot_share=ballot_share,
+            is_suppressed=is_suppressed,
+            suppression_reason=reason,
+        ),
+        _method_out(
+            "mail_absentee",
+            ballots_cast=None if is_suppressed else 50,
+            county_total_ballots=100,
+            ballot_share=None if is_suppressed else 0.5,
+            is_suppressed=is_suppressed,
+            suppression_reason="k11_complement" if is_suppressed else "",
+        ),
+    ]
+    errs = guards.validate_gate_06_k11_and_complementary_suppression(_mtbl(rows), None)
+    assert errs
+
+
+def test_gate_06_rejects_unsuppressed_sum_mismatch() -> None:
+    rows = [
+        _method_out(
+            "mail_absentee",
+            ballots_cast=50,
+            county_total_ballots=120,
+            ballot_share=50 / 120,
+            is_suppressed=False,
+            suppression_reason="",
+        ),
+        _method_out(
+            "in_person_ed",
+            ballots_cast=50,
+            county_total_ballots=120,
+            ballot_share=50 / 120,
+            is_suppressed=False,
+            suppression_reason="",
+        ),
+    ]
+    errs = guards.validate_gate_06_k11_and_complementary_suppression(_mtbl(rows), None)
+    assert any("unsuppressed sum 100 != county_total_ballots 120" in e for e in errs)
+
+
+def test_sub_k11_county_total_masked_and_gate_06_total_checks() -> None:
+    # Single-row total=5 -> county_total_ballots must be None.
+    single_out = guards._apply_k11_and_complementary_suppression([_method_in("provisional", 5)])
+    assert single_out[0]["is_suppressed"] is True
+    assert single_out[0]["county_total_ballots"] is None
+    assert guards.validate_gate_06_k11_and_complementary_suppression(_mtbl(single_out), None) == []
+
+    # Multi-row 3 + 4 = 7 -> all suppressed with county_total_ballots=None.
+    multi_out = guards._apply_k11_and_complementary_suppression(
+        [_method_in("provisional", 3), _method_in("other_or_all", 4)]
+    )
+    assert all(r["is_suppressed"] and r["county_total_ballots"] is None for r in multi_out)
+    assert guards.validate_gate_06_k11_and_complementary_suppression(_mtbl(multi_out), None) == []
+
+    # Leaving 0 < total < 11 unmasked fails Gate 6.
+    leaked_total = [{**r, "county_total_ballots": 7} for r in multi_out]
+    errs_sub11 = guards.validate_gate_06_k11_and_complementary_suppression(
+        _mtbl(leaked_total), None
+    )
+    assert any("invalid or unmasked county_total_ballots=7" in e for e in errs_sub11)
+
+    # Negative total fails Gate 6.
+    neg_total = [{**r, "county_total_ballots": -5} for r in multi_out]
+    errs_neg = guards.validate_gate_06_k11_and_complementary_suppression(_mtbl(neg_total), None)
+    assert any("invalid or unmasked county_total_ballots=-5" in e for e in errs_neg)
+
+    # Null total on unsuppressed row fails Gate 6.
+    null_unsup = [
+        _method_out(
+            "mail_absentee",
+            ballots_cast=50,
+            county_total_ballots=None,
+            ballot_share=None,
+            is_suppressed=False,
+            suppression_reason="",
+        )
+    ]
+    errs_null = guards.validate_gate_06_k11_and_complementary_suppression(_mtbl(null_unsup), None)
+    assert any("null county_total_ballots with 1 unsuppressed rows" in e for e in errs_null)
+
+
+@pytest.mark.parametrize(
+    ("raw_wi", "top_ballots", "expected"),
+    [
+        (None, 100.0, None),
+        (0.0, 0.0, 0.0),
+        (math.nan, 100.0, None),
+        (math.inf, 100.0, None),
+        (-math.inf, 100.0, None),
+        (25.0, math.nan, None),
+        (25.0, math.inf, None),
+        (25.0, -math.inf, None),
+        (25.0, None, None),
+        (25.0, 30.0, None),
+        (10.0, 100.0, None),
+        (-5.0, 100.0, None),
+        (25.0, 25.0, None),
+        (11.0, 22.0, 11.0),
+        (25.0, 100.0, 25.0),
+    ],
+)
+def test_mask_writein_votes_k11_finite_and_bounds(
+    raw_wi: float | None,
+    top_ballots: float | None,
+    expected: float | None,
+) -> None:
+    assert mod.mask_writein_votes_k11(raw_wi, top_ballots) == expected
+
+
+@pytest.mark.parametrize(
+    ("wi", "top_ballots"),
+    [
+        (math.nan, 100.0),
+        (math.inf, 100.0),
+        (-math.inf, 100.0),
+        (25.0, math.nan),
+        (25.0, math.inf),
+        (25.0, -math.inf),
+    ],
+)
+def test_gate_06_rejects_nonfinite_writein_and_denom(wi: float, top_ballots: float) -> None:
+    ftbl = pa.Table.from_pylist(
+        [
+            {
+                "writein_votes": wi,
+                "top_contest_ballots_evaluated": top_ballots,
+                "all_contests_ballot_evaluations": 1000.0,
+            }
+        ],
+        schema=_WRITEIN_SCHEMA,
+    )
+    errs = guards.validate_gate_06_k11_and_complementary_suppression(None, ftbl)
+    assert errs
+
+
+@pytest.mark.parametrize(
+    ("raw_vt", "expected"),
+    [
+        ("total_votes", (True, "all_modes_unsplit")),
+        ("TOTAL_VOTES", (True, "all_modes_unsplit")),
+        ("total  votes", (True, "all_modes_unsplit")),
+        ("pre_process", (False, "mail_absentee")),
+        ("pre-process", (False, "mail_absentee")),
+        ("pre process", (False, "mail_absentee")),
+    ],
+)
+def test_map_enr_vote_type_normalizes_total_and_preprocess(
+    raw_vt: str, expected: tuple[bool, str]
+) -> None:
+    assert mod._map_enr_vote_type(raw_vt) == expected
