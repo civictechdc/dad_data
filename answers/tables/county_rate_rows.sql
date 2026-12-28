@@ -1,8 +1,9 @@
 -- One row per office and rate: the two counts behind it. `since` is the first year of the question.
--- A share can't be over 1. A ratio can.
+-- A share can't be over 1. A ratio can. `is_unsure` marks a mail rate of an office whose mail counts contradict each other.
 SELECT "Year", "State_Abbr", county_fips_2022, voters,
        pair['topic'] AS topic, pair['rate'] AS rate, pair['part'] AS part, pair['whole'] AS whole,
-       pair['is_ratio'] AS is_ratio
+       pair['is_ratio'] AS is_ratio,
+       CASE pair['rate'] WHEN 'rejected' THEN mail_unsure WHEN 'returned' THEN mail_impossible WHEN 'cured' THEN mail_impossible ELSE false END AS is_unsure
 FROM (
   SELECT *, unnest(make_array(
     named_struct('topic', 'mail', 'rate', 'returned', 'part', mail_ret, 'whole', mail_trans_tot, 'since', 0, 'is_ratio', false),
@@ -22,6 +23,8 @@ FROM (
     named_struct('topic', 'polling', 'rate', 'new_pollworkers', 'part', pworker_new, 'whole', pworker_tot, 'since', 2022, 'is_ratio', false),
     named_struct('topic', 'polling', 'rate', 'dropboxes', 'part', dropbox_tot, 'whole', regist_tot, 'since', 2022, 'is_ratio', true)
   )) AS pair
-  FROM county_rows
+  FROM (SELECT *, impossible_mail(mail_trans_tot, mail_ret, mail_count, mail_rej_tot, turnout_mail) AS mail_impossible,
+               mail_rejections_unsure("Year", "State_Abbr", mail_trans_tot, mail_ret, mail_count, mail_rej_tot, turnout_mail) AS mail_unsure
+        FROM county_rows) o
 ) r
 WHERE "Year" >= pair['since'] AND NOT (registration_error AND pair['topic'] = 'registration')

@@ -44,7 +44,8 @@ def _build_district_rate_db() -> duckdb.DuckDBPyConnection:
     """Create a minimal DuckDB schema with all inputs required by `district_rates.sql`."""
     con = duckdb.connect(config={"threads": 1})
     con.execute("CREATE MACRO regexp_like(a, b) AS regexp_matches(a, b)")
-    _add_functions(con, "unless", "steady", "code", "share", "few_answered", "provisional_outcomes")
+    functions = "unless steady code share few_answered provisional_outcomes impossible_mail counted_as_sent mail_rejections_unsure"
+    _add_functions(con, *functions.split())
 
     kinds = {"number": "DOUBLE", "year": "BIGINT"}
     j_cols = {
@@ -63,14 +64,16 @@ def _build_district_rate_db() -> duckdb.DuckDBPyConnection:
             "Year" BIGINT, "State_Abbr" VARCHAR, county_fips_2022 VARCHAR,
             eavs_turnout_tot DOUBLE, eavs_regist_tot DOUBLE,
             eavs_mail_ret DOUBLE, eavs_mail_rej_tot DOUBLE,
-            eavs_prov_tot DOUBLE, eavs_prov_countfull DOUBLE, eavs_prov_countpart DOUBLE,
-            eavs_prov_rej DOUBLE, eavs_prov_oth DOUBLE, eavs_remov_tot DOUBLE,
+            prov_outcomes DOUBLE, prov_outcomes_rejected DOUBLE, eavs_remov_tot DOUBLE,
+            eavs_mail_trans_tot DOUBLE, eavs_mail_count DOUBLE, eavs_turnout_mail DOUBLE,
             excluded_share DOUBLE DEFAULT 0.0
         );
+        CREATE VIEW county_rates AS SELECT "Year", "State_Abbr", county_fips_2022, 'mail' AS topic, 'rejected' AS rate,
+            eavs_mail_rej_tot AS part, eavs_mail_ret AS whole FROM county_totals;
         CREATE TABLE state_rows (
             "Year" BIGINT, "State_Abbr" VARCHAR, voters DOUBLE,
             turnout_tot DOUBLE, regist_tot DOUBLE,
-            mail_ret DOUBLE, mail_rej_tot DOUBLE,
+            mail_trans_tot DOUBLE, mail_ret DOUBLE, mail_count DOUBLE, mail_rej_tot DOUBLE, turnout_mail DOUBLE,
             prov_tot DOUBLE, prov_countfull DOUBLE, prov_countpart DOUBLE,
             prov_rej DOUBLE, prov_oth DOUBLE, remov_tot DOUBLE
         );
@@ -148,7 +151,7 @@ def test_direct_vcu_aggregation_for_new_england_and_wi_with_county_fallback_for_
         INSERT INTO county_totals (
             "Year", "State_Abbr", county_fips_2022,
             eavs_turnout_tot, eavs_regist_tot, eavs_mail_ret, eavs_mail_rej_tot,
-            eavs_prov_tot, eavs_prov_rej, eavs_remov_tot
+            prov_outcomes, prov_outcomes_rejected, eavs_remov_tot
         ) VALUES
           (2024, 'MA', '25003', 600.0, 1000.0, 200.0, 20.0, 50.0, 5.0, 30.0),
           (2024, 'WI', '55073', 600.0, 1000.0, 200.0, 20.0, 50.0, 5.0, 30.0),
@@ -288,13 +291,14 @@ def test_negative_controls_zero_denom_contradictions_and_mart8_invariants() -> N
           (119, '5503', 'WI', '55009', 'block_vap_2020', 1.0, 600.0, false, false);
         INSERT INTO county_totals (
             "Year", "State_Abbr", county_fips_2022,
-            eavs_prov_tot, eavs_prov_countfull, eavs_prov_rej
+            eavs_turnout_tot, eavs_regist_tot, eavs_mail_ret, eavs_mail_rej_tot,
+            prov_outcomes, prov_outcomes_rejected, eavs_remov_tot
         ) VALUES
-          (2024, 'WI', '55001',   0.0, 0.0,  0.0),
-          (2024, 'WI', '55003', 100.0, 95.0, 5.0),
-          (2024, 'WI', '55005',   0.0, NULL, 5.0),
-          (2024, 'WI', '55007', 100.0, 60.0, 40.0),
-          (2024, 'WI', '55009',   0.0, 0.0,  0.0);
+          (2024, 'WI', '55001', NULL, NULL, NULL, NULL,   0.0, 0.0, NULL),
+          (2024, 'WI', '55003', NULL, NULL, NULL, NULL, 100.0, 5.0, NULL),
+          (2024, 'WI', '55005', NULL, NULL, NULL, NULL,   0.0, 5.0, NULL),
+          (2024, 'WI', '55007', NULL, NULL, NULL, NULL, 100.0, 40.0, NULL),
+          (2024, 'WI', '55009', NULL, NULL, NULL, NULL,   0.0, 0.0, NULL);
         INSERT INTO jurisdictions ("Year") VALUES (2024);
     """)
 

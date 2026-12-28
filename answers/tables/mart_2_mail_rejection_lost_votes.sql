@@ -1,6 +1,6 @@
 -- Mail ballots that were sent, returned, rejected, fixed or never came back.
 WITH rates AS (
-  SELECT "Year", "State_Abbr", county_fips_2022, bool_or(is_partial) AS rate_is_partial,
+  SELECT "Year", "State_Abbr", county_fips_2022, bool_or(is_partial) AS rate_is_partial, bool_or(has_unsure_office) AS has_unsure_office,
          max(value) FILTER (WHERE rate = 'returned') AS return_rate,
          max(value) FILTER (WHERE rate = 'rejected') AS rejection_rate,
          max(part) FILTER (WHERE rate = 'rejected') AS rejected_part,
@@ -33,7 +33,7 @@ WITH rates AS (
          o.imb_probe_sampling_stratum AS usps_rto_imb_probe_stratum,
          w.* EXCEPT ("Year", "State_Abbr"), e.zero_mail_rejections, e.mail_swap OR x.mail_swap IS TRUE AS mail_swap,
          CASE WHEN c.eavs_mail_trans_tot >= c.eavs_mail_ret THEN c.eavs_mail_trans_tot - c.eavs_mail_ret END AS unreturned,
-         -- Rhode Island gave its 2020 counted ballots as its sent ballots. Its rejection rate still holds.
+         -- Rhode Island gave its 2020 counted ballots as its sent ballots, so none of its ballots count as lost.
          counted_as_sent(c."Year", c."State_Abbr", c.eavs_mail_trans_tot, c.eavs_mail_ret, c.eavs_mail_count, c.eavs_mail_rej_tot) AS counted_as_sent
   FROM county_totals c
   LEFT JOIN rates r ON r."Year" = c."Year" AND r."State_Abbr" = c."State_Abbr" AND r.county_fips_2022 = c.county_fips_2022
@@ -60,9 +60,10 @@ WITH rates AS (
            'mail_rej_nomatchsign', 'mail_cure_tot', 'mail_cure_count', 'mail_cure_rej', 'turnout_mail')) AS is_partly
   FROM joined
 ), lost AS (
-  SELECT *, is_impossible OR is_over_sent OR counted_as_sent AS hide_return,
-         unless(is_impossible OR (is_over_sent AND NOT counted_as_sent) OR zero_mail_rejections, rejection_rate) AS eavs_mail_rejection_rate,
-         unless(is_impossible OR is_over_sent OR counted_as_sent
+  SELECT * REPLACE (unless(is_impossible, eavs_cured_share_of_returned_mail) AS eavs_cured_share_of_returned_mail),
+         is_impossible OR is_over_sent OR counted_as_sent AS hide_return,
+         unless(mail_swap OR zero_mail_rejections OR mail_rejections_unsure("Year", "State_Abbr", eavs_mail_trans_tot, eavs_mail_ret, eavs_mail_count, eavs_mail_rej_tot, eavs_turnout_mail), rejection_rate) AS eavs_mail_rejection_rate,
+         unless(is_impossible OR is_over_sent OR counted_as_sent OR has_unsure_office
                 OR (eavs_mail_count + eavs_mail_rej_tot > eavs_mail_ret) IS TRUE, unreturned + eavs_mail_rej_tot) AS lost_ballots
   FROM tested
 ), typical AS (

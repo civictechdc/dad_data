@@ -1,16 +1,17 @@
 -- County rates, added up from offices that reported both counts. A share is dropped when offices
 -- with impossible counts hold 20% of the county's voters, or when those without both counts hold more
--- than a tenth. `is_partial` marks a county where the
--- rate had to leave an office out.
+-- than a tenth. `is_partial` marks a county where the rate had to leave an office out, and `has_unsure_office`
+-- one where an office's mail counts contradict each other, so that the county's totals hold them.
 WITH checked AS (
-  SELECT *, (whole > 0 AND part >= 0 AND (is_ratio OR part <= whole)) IS TRUE AS usable,
-         (whole >= 0 AND part > whole AND (whole = 0 OR NOT is_ratio)) IS TRUE AS impossible,
+  SELECT *, (whole > 0 AND part >= 0 AND (is_ratio OR part <= whole)) IS TRUE AND NOT is_unsure AS usable,
+         (whole >= 0 AND part > whole AND (whole = 0 OR NOT is_ratio)) IS TRUE OR is_unsure AS impossible,
          (part IS NULL) <> (whole IS NULL) AS one_sided
   FROM county_rate_rows
 ), added AS (
   SELECT "Year", "State_Abbr", county_fips_2022, topic, rate, is_ratio, count(*) AS offices,
          sum(part) FILTER (WHERE usable) AS part, sum(whole) FILTER (WHERE usable) AS whole,
          bool_or(usable) AS any_usable, bool_or(impossible) AS any_impossible, bool_or(one_sided) AS any_one_sided,
+         bool_or(is_unsure) AS has_unsure_office,
          CASE WHEN sum(weight(voters)) > 0 THEN sum(weight(voters)) FILTER (WHERE impossible) / sum(weight(voters))
               ELSE CAST(count(*) FILTER (WHERE impossible) AS DOUBLE) / count(*) END AS impossible_share,
          few_answered(sum(weight(voters)) FILTER (WHERE part IS NOT NULL AND whole IS NOT NULL), sum(weight(voters))) AS too_few
@@ -21,5 +22,5 @@ WITH checked AS (
 )
 SELECT "Year", "State_Abbr", county_fips_2022, topic, rate,
        unless(hidden, part) AS part, unless(hidden, whole) AS whole, unless(hidden, part / whole) AS value,
-       offices > 1 AND (any_impossible AND (any_usable OR NOT is_ratio) OR any_one_sided AND any_usable) AS is_partial
+       offices > 1 AND (any_impossible AND (any_usable OR NOT is_ratio) OR any_one_sided AND any_usable) AS is_partial, has_unsure_office
 FROM kept

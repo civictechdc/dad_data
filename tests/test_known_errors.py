@@ -553,6 +553,7 @@ def test_office_errors_joins_mart_9_on_canonical_geo_id() -> None:
         "CREATE MACRO vcu_admin_grain(st, nm, res) AS res",
         "CREATE MACRO impossible_mail(a, b, c, d, e) AS false",
         "CREATE MACRO counted_as_sent(y, s, a, b, c, d) AS false",
+        "CREATE MACRO mail_rejections_unsure(y, s, a, b, c, d, e) AS false",
         "CREATE MACRO too_few(v) AS coalesce(v < 30, false)",
         "CREATE MACRO provisional_outcomes(a, b, c, d, e) AS b + c + d + e",
         "CREATE MACRO unless(bad, val) AS CASE WHEN NOT coalesce(bad, false) THEN val END",

@@ -172,9 +172,10 @@ export function purgeRates(offices: Iterable<Pick<OfficeCounts, 'removed' | 'reg
 /**
  * The provisional ballots that an office decided on, which EAC Appendix D divides the rejected ones by: counted in full
  * (E1b), counted in part (E1c), rejected (E1d) and other (E1e). Null where the rate would be a false 100%: an office
- * gave its rejected ballots and no other outcome, or none counted in full while the outcomes leave out ballots that
- * were cast. Null too where more were rejected than cast. The answer tables have the same rule in
- * `functions/provisional_outcomes`, and the unit test runs that function's own cases here.
+ * gave its rejected ballots and no other outcome, or only zeros for the others and no number of ballots cast to confirm
+ * it, or none counted in full while the outcomes leave out ballots that were cast. Null too where more were rejected
+ * than cast. The answer tables have the same rule in `functions/provisional_outcomes`, and the unit test runs that
+ * function's own cases here.
  */
 export function provisionalOutcomes(c: OfficeCounts): number | null {
   const [inFull, rejected] = [c.provisionalCounted, c.provisionalRejected];
@@ -184,5 +185,6 @@ export function provisionalOutcomes(c: OfficeCounts): number | null {
   // A 0 for the ballots cast next to outcomes above 0 was left unanswered.
   const cast = c.provisionalCast || null;
   if (rejected == null || !others.length || rejected > (cast ?? Infinity)) return null;
-  return inFull || all >= (cast ?? inFull ?? Infinity) ? all : null;
+  const zeroIsAnswer = rejected === 0 || all > rejected;
+  return inFull || all >= (cast ?? (zeroIsAnswer ? inFull : null) ?? Infinity) ? all : null;
 }

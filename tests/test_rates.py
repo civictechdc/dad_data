@@ -1,39 +1,67 @@
 """Rates that the answer tables work out from many counties: a district's, and the adjusted one of a small county."""
 
-import re
-
 import duckdb
+import pandas as pd
 import pytest
-from test_answer_tables import add_functions, answer_sql, duck_sql
+from test_answer_tables import add_functions, duck_sql
 
 import answers
 
 PROVISIONAL_OUTCOMES = ("prov_countfull", "prov_countpart", "prov_rej", "prov_oth")
+NO_ERRORS = """
+    CREATE TABLE IF NOT EXISTS office_errors ("Year" BIGINT, "State_Abbr" VARCHAR, fips_10_digit VARCHAR,
+      registration_error BOOLEAN, mail_swap BOOLEAN, turnout_error BOOLEAN);
+    CREATE TABLE IF NOT EXISTS county_errors ("Year" BIGINT, "State_Abbr" VARCHAR, county_fips_2022 VARCHAR,
+      any_error BOOLEAN, turnout_error BOOLEAN, mail_swap BOOLEAN, registration_error BOOLEAN);
+    CREATE TABLE IF NOT EXISTS state_errors ("Year" BIGINT, "State_Abbr" VARCHAR, any_error BOOLEAN, turnout_error BOOLEAN,
+      mail_swap BOOLEAN, zero_mail_rejections BOOLEAN, zero_removals BOOLEAN);"""
+
+
+def sql_of(name: str) -> str:
+    """A table's own SQL, in DuckDB's spelling."""
+    sql = duck_sql(name).replace("LEFT ANTI JOIN", "ANTI JOIN")
+    return sql.replace("* EXCEPT", "* EXCLUDE")
 
 
 def district_tables(order: str = "ASC") -> duckdb.DuckDBPyConnection:
     """What `district_rates` reads: 89 counties of Alabama that all cross a district line, and no towns."""
-    questions = ("mail_ret", "mail_rej_tot", "prov_tot", *PROVISIONAL_OUTCOMES, "remov_tot")
+    questions = (
+        "mail_trans_tot",
+        "mail_ret",
+        "mail_count",
+        "mail_rej_tot",
+        "turnout_mail",
+        "remov_tot",
+    )
     columns = ", ".join(
         f"{c} DOUBLE" for c in answers.SOURCES["timeseries"]["columns"] if c.endswith("_tot")
     )
     con = duckdb.connect(config={"threads": 1})
     con.execute("CREATE MACRO regexp_like(a, b) AS regexp_matches(a, b)")
-    add_functions(con, "unless", "steady", "code", "few_answered", "provisional_outcomes")
-    con.execute(f"""
+    add_functions(
+        con,
+        "unless",
+        "steady",
+        "code",
+        "few_answered",
+        "provisional_outcomes",
+        "impossible_mail",
+        "counted_as_sent",
+        "mail_rejections_unsure",
+    )
+    con.execute(f"""{NO_ERRORS}
         CREATE TABLE counties AS SELECT 2024 AS "Year", 'AL' AS "State_Abbr", lpad(c::VARCHAR, 5, '0') AS county_fips_2022, c / 97 AS share,
-            1000.0 + 7 * c AS eavs_regist_tot, 500.0 + 3 * c AS eavs_turnout_tot, 0.0 AS excluded_share, {", ".join(f"NULL AS eavs_{q}" for q in questions)}
+            1000.0 + 7 * c AS eavs_regist_tot, 500.0 + 3 * c AS eavs_turnout_tot, 0.0 AS excluded_share, NULL AS prov_outcomes, NULL AS prov_outcomes_rejected, {", ".join(f"NULL AS eavs_{q}" for q in questions)}
           FROM range(1, 90) AS list (c) ORDER BY c {order};
         CREATE TABLE county_totals AS FROM counties;
+        CREATE VIEW county_rates AS SELECT "Year", "State_Abbr", county_fips_2022, 'mail' AS topic, 'rejected' AS rate,
+          eavs_mail_rej_tot AS part, eavs_mail_ret AS whole FROM county_totals;
         CREATE TABLE county_districts AS SELECT 119 AS congress, '0101' AS cd_geoid, 'AL' AS "State_Abbr", county_fips_2022 AS county,
           'block_vap_2020' AS weight_basis, share, 100.0 AS weight, true AS is_split, false AS is_whole_state FROM counties;
         CREATE TABLE precinct_county_districts AS SELECT 2024 AS "Year", *, false AS is_complete FROM county_districts LIMIT 0;
         CREATE TABLE town_districts (congress BIGINT, "Year" BIGINT, cd_geoid VARCHAR, canonical_geo_id VARCHAR, share DOUBLE, adults DOUBLE,
           is_split BOOLEAN, is_small BOOLEAN);
-        CREATE TABLE office_errors ("Year" BIGINT, "State_Abbr" VARCHAR, fips_10_digit VARCHAR, registration_error BOOLEAN, mail_swap BOOLEAN, turnout_error BOOLEAN);
-        CREATE TABLE county_errors ("Year" BIGINT, "State_Abbr" VARCHAR, county_fips_2022 VARCHAR, turnout_error BOOLEAN, mail_swap BOOLEAN, registration_error BOOLEAN);
-        CREATE TABLE state_errors ("Year" BIGINT, "State_Abbr" VARCHAR, turnout_error BOOLEAN, mail_swap BOOLEAN, zero_mail_rejections BOOLEAN, zero_removals BOOLEAN);
-        CREATE TABLE state_rows ("Year" BIGINT, "State_Abbr" VARCHAR, voters DOUBLE, {columns}, mail_ret DOUBLE, {", ".join(f"{c} DOUBLE" for c in PROVISIONAL_OUTCOMES)})""")
+        CREATE TABLE state_rows ("Year" BIGINT, "State_Abbr" VARCHAR, voters DOUBLE, {columns}, mail_ret DOUBLE, mail_count DOUBLE, turnout_mail DOUBLE, {", ".join(f"{c} DOUBLE" for c in PROVISIONAL_OUTCOMES)})""")
     kinds = {"number": "DOUBLE", "year": "BIGINT"}
     names = {
         c: kinds.get(k, "VARCHAR") for c, k in answers.SOURCES["timeseries"]["columns"].items()
@@ -47,9 +75,7 @@ def district_tables(order: str = "ASC") -> duckdb.DuckDBPyConnection:
         )
     )
     con.execute('INSERT INTO jurisdictions ("Year") VALUES (2024)')
-    con.execute(
-        f"CREATE VIEW rates AS {duck_sql('district_rates').replace('LEFT ANTI JOIN', 'ANTI JOIN').replace('* EXCEPT', '* EXCLUDE')}"
-    )
+    con.execute(f"CREATE VIEW rates AS {sql_of('district_rates')}")
     return con
 
 
@@ -89,54 +115,300 @@ def test_a_provisional_rate_leaves_out_an_office_that_gave_only_its_rejected_bal
     assert con.sql(rate).fetchall() == [(pytest.approx(30 / 102), 102)]
 
 
-def adjusted_rates(counties: list[tuple]) -> dict[str, tuple]:
-    """Each county's rate, likely range and adjusted rate, by the mail table's own SQL.
+def add_counties(con: duckdb.DuckDBPyConnection, offices: list[dict]) -> None:
+    """`county_rows` with what these offices filed, and the counties they add up to, by the tables' own SQL."""
+    kinds = {"number": "DOUBLE", "year": "BIGINT"}
+    survey = answers.SOURCES["timeseries"]["columns"].items()
+    columns = ", ".join(f'"{c}" {kinds.get(k, "VARCHAR")}' for c, k in survey)
+    con.execute(f"""{NO_ERRORS}
+        CREATE TABLE county_rows ({columns}, county_fips_2022 VARCHAR, county_fips_2020 VARCHAR, voters DOUBLE,
+          regist_tot_filed DOUBLE, geo_resolution VARCHAR, has_town_code BOOLEAN, any_error BOOLEAN DEFAULT false,
+          registration_error BOOLEAN DEFAULT false,
+          canonical_geo_id VARCHAR, wrong_row VARCHAR);
+        CREATE TABLE split_cities (county_fips_2022 VARCHAR, total_is_off BOOLEAN)""")
+    filed = pd.DataFrame(
+        {"Year": 2024, "State_Abbr": "AL", "regist_tot": office["voters"]}
+        | office
+        | {"regist_tot_filed": office["voters"], "county_fips_2020": office["county_fips_2022"]}
+        for office in offices
+    )
+    con.register("filed", filed)
+    con.execute("INSERT INTO county_rows BY NAME FROM filed")
+    con.execute("CREATE VIEW jurisdictions AS FROM county_rows")
+    for name in ("county_totals", "county_rate_rows", "county_rates"):
+        con.execute(f"CREATE TABLE {name} AS {sql_of(name)}")
 
-    A county is its name, year, rejected and returned ballots, and whether its mail counts contradict each other.
+
+MAIL_RATES = [
+    "eavs_mail_rejection_rate",
+    "eavs_mail_rejection_rate_low",
+    "eavs_mail_rejection_rate_high",
+    "eavs_mail_rejection_rate_adjusted",
+    "eavs_mail_return_rate",
+    "eavs_cured_share_of_returned_mail",
+    "estimated_unreturned_plus_rejected_mail",
+]
+
+
+def mail_rates(offices: list[tuple]) -> dict[str, dict]:
+    """Each county's mail rates, by the whole of the mail table's own SQL.
+
+    An office is its county's name, the year, how many ballots it sent, got back, counted and rejected, and its voters if not
+    1,000. Two voters in each fixed theirs.
     """
-    sql = answer_sql("mart_2_mail_rejection_lost_votes")
-    typical = re.search(r"\), typical AS \((.*?)\n\)\n", sql, re.DOTALL)[1]
-    columns = re.findall(r"unless\(.*\) AS eavs_mail_rejection_rate_(?:low|high|adjusted)", sql)
-    assert len(columns) == 3
-    con = duckdb.connect()
-    add_functions(
-        con, "unless", "steady", "too_few", "prior_weight", "adjusted_rate", "wilson_bound"
+    con = duckdb.connect(config={"threads": 1})
+    con.execute("CREATE MACRO array_has_any(a, b) AS list_has_any(a, b)")
+    functions = """unless steady share proportion reported weight partly_reported few_answered too_few county_completeness
+        provisional_outcomes impossible_mail counted_as_sent mail_rejections_unsure prior_weight adjusted_rate wilson_bound"""
+    add_functions(con, *functions.split())
+    questions = ("mail_trans_tot", "mail_ret", "mail_count", "mail_rej_tot", "mail_cure_count")
+    add_counties(
+        con,
+        [
+            {
+                "county_fips_2022": name,
+                "Year": year,
+                "voters": sum(voters) or 1000,
+                **dict(zip(questions, [*counts, 2], strict=True)),
+            }
+            for name, year, *counts, voters in ((*office[:6], office[6:]) for office in offices)
+        ],
     )
-    con.execute(
-        "CREATE TABLE filed (place VARCHAR, y INTEGER, rejected_part DOUBLE, rejected_whole DOUBLE, is_wrong BOOLEAN)"
-    )
-    con.executemany("INSERT INTO filed VALUES (?, ?, ?, ?, ?)", counties)
-    rows = con.execute(f"""
-        WITH lost AS (
-          SELECT * EXCLUDE (y), y AS "Year", CASE WHEN NOT is_wrong THEN rejected_part / rejected_whole END AS eavs_mail_rejection_rate
-          FROM filed
-        ), typical AS ({typical})
-        SELECT place, eavs_mail_rejection_rate, {", ".join(columns)}
-        FROM lost LEFT JOIN typical ON typical_year = "Year" """).fetchall()
-    return {place: tuple(rates) for place, *rates in rows}
+    key = '"Year" BIGINT, county_fips_2022 VARCHAR'
+    con.execute(f"""
+        CREATE TABLE state_survey_ratios ("Year" BIGINT, "State_Abbr" VARCHAR, mail_cure_success_rate DOUBLE, mail_cure_rejection_rate DOUBLE,
+          cured_share_of_returned_mail DOUBLE, mail_cure_share_sum_exceeds_one_flag BOOLEAN);
+        CREATE TABLE state_mail_ballots ({key}, state_admin_mail_source VARCHAR, state_admin_mail_channel VARCHAR,
+          {", ".join(f"state_admin_mail_{count} DOUBLE" for count in ("sent", "returned", "accepted", "rejected", "cured"))});
+        CREATE TABLE postal_service ({key});
+        CREATE TABLE mail_ballot_tracking ({key});
+        CREATE TABLE usps_rto_county_exposure_2026 (county_fips_2022 VARCHAR, rto_gt50mi_res_share DOUBLE, res_weighted_dist_to_hub_miles DOUBLE,
+          is_rto_gt50mi_majority_county BOOLEAN, imb_probe_sampling_stratum VARCHAR);
+        CREATE TABLE law_in_force ("Year" BIGINT, "State_Abbr" VARCHAR)""")
+    rows = con.sql(sql_of("mart_2_mail_rejection_lost_votes"))
+    rows = rows.select("county_fips_2022", *MAIL_RATES).fetchall()
+    return {place: dict(zip(MAIL_RATES, rates, strict=True)) for place, *rates in rows}
 
 
 def test_a_small_countys_rate_moves_toward_the_typical_one():
-    """Only counties with a rate that holds, and with 30 ballots or more, say what is typical."""
-    ordinary = [(f"county {n}", 2024, 5 if n % 2 else 15, 100, False) for n in range(40)]
-    rates = adjusted_rates([*ordinary, ("other year", 2022, 5, 100, False)])
+    """Only counties with 30 ballots or more say what is typical, and only for their own year."""
+    ordinary = [
+        (f"county {n}", 2024, 120, 100, 95 if n % 2 else 85, 5 if n % 2 else 15) for n in range(40)
+    ]
+    rates = mail_rates([*ordinary, ("other year", 2022, 120, 100, 95, 5)])
     # The typical rate is 10%, and it counts as 52.6 ballots (functions/prior_weight has the same case).
     weight = 52.601156069364166
-    assert rates["county 1"][3] == pytest.approx((5 + 0.1 * weight) / (100 + weight))
-    assert rates["county 1"][0] == 0.05, "the rate as filed stays as it is"
-    assert rates["county 1"][1] < 0.05 < rates["county 1"][2]
-    assert rates["other year"][3] is None, "one county says nothing about what is typical that year"
-    assert rates["other year"][1] is not None
-
-    # Planted: counts that contradict each other, and a pile of tiny counties that rejected everything.
-    planted = [(f"wrong {n}", 2024, 90, 100, True) for n in range(40)]
-    planted += [(f"tiny {n}", 2024, 29, 29, False) for n in range(400)]
-    with_planted = adjusted_rates([*ordinary, *planted])
-    assert with_planted["county 1"] == rates["county 1"]
-    assert with_planted["wrong 0"] == (None, None, None, None)
-    raw, low, _, adjusted = with_planted["tiny 0"]
-    assert (
-        raw == 1
-        and adjusted == pytest.approx((29 + 0.1 * weight) / (29 + weight))
-        and adjusted < low
+    one = rates["county 1"]
+    assert one["eavs_mail_rejection_rate_adjusted"] == pytest.approx(
+        (5 + 0.1 * weight) / (100 + weight)
     )
+    assert one["eavs_mail_rejection_rate"] == 0.05, "the rate as filed stays as it is"
+    assert one["eavs_mail_rejection_rate_low"] < 0.05 < one["eavs_mail_rejection_rate_high"]
+    alone = rates["other year"]
+    assert alone["eavs_mail_rejection_rate_adjusted"] is None, (
+        "one county says nothing about what is typical that year"
+    )
+    assert alone["eavs_mail_rejection_rate_low"] is not None
+
+    # Planted: a pile of tiny counties that rejected everything.
+    with_tiny = mail_rates([*ordinary, *((f"tiny {n}", 2024, 29, 29, 0, 29) for n in range(400))])
+    assert with_tiny["county 1"] == one
+    tiny = with_tiny["tiny 0"]
+    adjusted = tiny["eavs_mail_rejection_rate_adjusted"]
+    assert tiny["eavs_mail_rejection_rate"] == 1
+    assert (
+        adjusted == pytest.approx((29 + 0.1 * weight) / (29 + weight))
+        and adjusted < tiny["eavs_mail_rejection_rate_low"]
+    )
+
+
+def test_mail_counts_that_contradict_each_other_give_no_rate_and_move_no_other_county():
+    """If all 100 ballots that came back were counted, 20 of them can't also have been rejected."""
+    ordinary = [
+        (f"county {n}", 2024, 120, 100, 95 if n % 2 else 85, 5 if n % 2 else 15) for n in range(40)
+    ]
+    alone = mail_rates(ordinary)
+    planted = mail_rates(
+        [
+            *ordinary,
+            ("all counted, 20 rejected", 2024, 120, 100, 100, 20),
+            ("all counted, 1 rejected", 2024, 1200, 1000, 1000, 1),
+            ("1% too many", 2024, 1200, 1000, 990, 20),
+        ]
+    )
+    for place in ("all counted, 20 rejected", "all counted, 1 rejected", "1% too many"):
+        assert set(planted.pop(place).values()) == {None}, place
+    assert planted == alone, "a wrong county must not move what is typical"
+
+    # A few ballots counted twice, as in Oregon in 2022, leave the rate as good as it was. The lost ballots can't be added up.
+    oregon = mail_rates([*ordinary, ("under 1% too many", 2024, 1200, 1000, 990, 19)])[
+        "under 1% too many"
+    ]
+    assert oregon["eavs_mail_rejection_rate"] == 0.019 and oregon[
+        "eavs_mail_return_rate"
+    ] == pytest.approx(1000 / 1200)
+    assert oregon["eavs_mail_rejection_rate_adjusted"] is not None
+    assert oregon["estimated_unreturned_plus_rejected_mail"] is None
+
+
+def test_an_office_whose_mail_counts_contradict_each_other_is_left_out_of_its_countys_rate():
+    """Two offices of one county gave 1,000 returned ballots with 50 rejected, and 100 that were all counted with 20 rejected."""
+    ordinary = [
+        (f"county {n}", 2024, 120, 100, 95 if n % 2 else 85, 5 if n % 2 else 15) for n in range(40)
+    ]
+    sound = ("two offices", 2024, 1200, 1000, 900, 50, 9000)
+    alone = mail_rates([*ordinary, sound])
+    both = mail_rates([*ordinary, sound, ("two offices", 2024, 120, 100, 100, 20, 900)])
+    # The county's totals look fine: 1,000 counted and 70 rejected of 1,100. A rate from them would be 6.4%.
+    assert both["two offices"]["eavs_mail_rejection_rate"] == 0.05
+    # The ballots that were lost are the county's totals, which hold the wrong ones.
+    assert both["two offices"].pop("estimated_unreturned_plus_rejected_mail") is None
+    assert alone["two offices"].pop("estimated_unreturned_plus_rejected_mail") == 250
+    assert both == alone, "the wrong office moves no rate, and not what is typical"
+
+    # With a fifth of the county's voters in that office there is no rate.
+    big = mail_rates([*ordinary, sound, ("two offices", 2024, 120, 100, 100, 20, 2250)])
+    assert set(big["two offices"].values()) == {None}
+
+
+def one_district(offices: list[dict]) -> duckdb.DuckDBPyConnection:
+    """`rates` for a district made of the counties, or else the towns, that these offices run. Each has 100 people."""
+    con = district_tables()
+    con.execute("""DROP VIEW county_rates; DROP TABLE county_totals; DROP TABLE jurisdictions;
+        DELETE FROM county_districts""")
+    add_functions(con, "weight", "partly_reported")
+    add_counties(con, offices)
+    con.execute("""
+        INSERT INTO county_districts SELECT 119, '0101', "State_Abbr", county_fips_2022, 'block_vap_2020', 1.0, 100.0, false, false
+          FROM county_totals;
+        INSERT INTO town_districts SELECT 119, 2024, '0101', canonical_geo_id, 1.0, 100.0, false, false
+          FROM county_rows WHERE canonical_geo_id IS NOT NULL""")
+    return con
+
+
+PROVISIONAL = """SELECT cd_metric_weighted_est, cd_denom_weighted_est, answered_people_share
+    FROM rates WHERE metric_name = 'provisional_rejection_rate'"""
+
+
+@pytest.mark.parametrize("counted", [0, None])
+def test_an_office_that_gave_only_its_rejected_ballots_is_left_out_before_its_county_is_added_up(
+    counted,
+):
+    """90 counted and 10 rejected in one office, and 40 rejected in another, is 10 in 100 and not 50 in 140."""
+
+    def county(name: str, *offices: tuple) -> list[dict]:
+        return [
+            {
+                "county_fips_2022": name,
+                "voters": voters,
+                "prov_tot": cast,
+                "prov_countfull": full,
+                "prov_rej": rejected,
+            }
+            for voters, cast, full, rejected in offices
+        ]
+
+    whole = (9500, 100, 90, 10)
+    con = one_district(county("01001", whole, (500, None, counted, 40)))
+    assert con.sql(PROVISIONAL).fetchall() == [(pytest.approx(0.1), 100, 1)]
+    filed = "SELECT eavs_prov_rej, eavs_prov_countfull FROM county_totals"
+    assert con.sql(filed).fetchall() == [(50, 90)], "the county's totals stay as they were filed"
+
+    # With more than a tenth of the voters in that office the county has no rate, and the district says who is missing.
+    counties = county("01001", (5000, 100, 90, 10), (5000, None, counted, 40)) + county(
+        "01003", (9000, 50, 45, 5)
+    )
+    assert one_district(counties).sql(PROVISIONAL).fetchall() == [(pytest.approx(0.1), 50, 0.5)]
+
+
+MAIL = """SELECT cd_aggregation_grain, cd_metric_weighted_est, cd_denom_weighted_est, answered_people_share
+    FROM rates WHERE metric_name = 'mail_rejection_rate'"""
+
+
+def mail_office(county: str, voters: int, *counts: int) -> dict:
+    """What a Wisconsin office gave: mail ballots sent, returned, counted and rejected."""
+    names = ("mail_trans_tot", "mail_ret", "mail_count", "mail_rej_tot")
+    place = {"State_Abbr": "WI", "county_fips_2022": county, "voters": voters}
+    return place | dict(zip(names, counts, strict=True))
+
+
+@pytest.mark.parametrize("are_towns", [False, True])
+def test_a_district_leaves_out_a_place_whose_mail_counts_contradict_each_other(are_towns):
+    """A rate over 200 returned ballots would hold 100 that were all counted, and 20 of them rejected."""
+    offices = [
+        mail_office("55001", 1000, 120, 100, 90, 10),
+        mail_office("55003", 1000, 120, 100, 100, 20),
+    ]
+    if are_towns:
+        for office in offices:
+            office["geo_resolution"] = "municipality_single_county"
+            office["canonical_geo_id"] = f"{office['county_fips_2022']}00001"
+    grain = "vcu_town" if are_towns else "county"
+    assert one_district(offices).sql(MAIL).fetchall() == [(grain, 0.1, 100, 0.5)]
+
+
+def test_a_district_takes_a_countys_mail_rate_without_the_office_that_contradicts_itself():
+    """The county's totals look fine, and would give 70 in 1,100."""
+    offices = [
+        mail_office("55001", 9000, 1200, 1000, 900, 50),
+        mail_office("55001", 900, 120, 100, 100, 20),
+    ]
+    assert one_district(offices).sql(MAIL).fetchall() == [("county", 0.05, 1000, 1)]
+
+
+def town_provisional(*towns: tuple) -> list[tuple]:
+    """Whether each town's rate is left out for too few ballots, the ballots it is out of, and the rate.
+
+    A town has 1,000 voters and gave these ballots: cast, counted in full, rejected.
+    """
+    con = duckdb.connect(config={"threads": 1})
+    con.execute("CREATE MACRO regexp_like(a, b) AS regexp_matches(a, b)")
+    add_functions(
+        con,
+        "too_few",
+        "unless",
+        "proportion",
+        "share",
+        "impossible_mail",
+        "counted_as_sent",
+        "mail_rejections_unsure",
+        "provisional_outcomes",
+    )
+    con.execute("CREATE MACRO vcu_admin_grain(state, name, kind) AS kind")
+    columns = "eavs_regist_tot eavs_turnout_tot eavs_mail_trans_tot eavs_mail_ret eavs_mail_count eavs_mail_rej_tot eavs_turnout_mail"
+    columns += " eavs_turnout_ed eavs_turnout_ev eavs_prov_tot eavs_prov_countfull eavs_prov_countpart eavs_prov_rej eavs_prov_oth"
+    columns += " eavs_remov_tot eavs_remov_novote eavs_pworker_tot"
+    place = '"Year" BIGINT, "State_Abbr" VARCHAR, county_fips_2022 VARCHAR'
+    con.execute(f"""
+        CREATE TABLE town_offices ({place}, canonical_geo_id VARCHAR, eavs_row_id VARCHAR, "Jurisdiction_Name" VARCHAR,
+          geo_resolution VARCHAR, fips_10_digit VARCHAR, {", ".join(f"{c} DOUBLE" for c in columns.split())});
+        CREATE TABLE town_reports ({place}, code VARCHAR, town VARCHAR, kind VARCHAR, county VARCHAR, measure VARCHAR, value DOUBLE);
+        CREATE TABLE towns ({place}, code VARCHAR, town VARCHAR, kind VARCHAR, county VARCHAR, canonical_geo_id VARCHAR);
+        CREATE TABLE language_coverage (eavs_row_id VARCHAR, level VARCHAR, language VARCHAR);
+        CREATE TABLE timeseries_sentinels (eavs_row_id VARCHAR, turnout_ed DOUBLE, turnout_ev DOUBLE);
+        CREATE TABLE state_errors ("Year" BIGINT, "State_Abbr" VARCHAR, any_error BOOLEAN, pollworker_floor BOOLEAN);
+        CREATE TABLE office_errors ("Year" BIGINT, "State_Abbr" VARCHAR, canonical_geo_id VARCHAR, any_error BOOLEAN, registration_error BOOLEAN);
+        CREATE TABLE county_errors ({place}, pollworker_swap BOOLEAN);
+        CREATE TABLE verified_voting_dre_audit_2024_jurisdiction (eavs_row_id VARCHAR, "Year" BIGINT, "State_Abbr" VARCHAR,
+          fips_10_digit VARCHAR, verifier_has_paperless_dre BOOLEAN, dre_agreement_status VARCHAR)""")
+    con.executemany(
+        """INSERT INTO town_offices ("Year", "State_Abbr", canonical_geo_id, geo_resolution, eavs_regist_tot,
+             eavs_prov_tot, eavs_prov_countfull, eavs_prov_rej)
+           VALUES (2024, 'WI', ?, 'municipality_single_county', 1000, ?, ?, ?)""",
+        [(f"WI_{n}", *town) for n, town in enumerate(towns)],
+    )
+    return con.sql(f"""
+        SELECT small_n_suppressed_flag, eavs_prov_outcomes, eavs_provisional_rejection_rate
+        FROM ({sql_of("mart_9_vcu_jurisdictions")}) ORDER BY canonical_geo_id""").fetchall()
+
+
+def test_a_town_says_that_its_rate_is_left_out_for_too_few_ballots():
+    """Of 100 ballots cast, 20 with an outcome are too few for a rate, though 100 would be enough."""
+    assert town_provisional((100, 15, 5), (100, 90, 10), (25, 20, 5), (0, 0, 0)) == [
+        (True, 20, None),
+        (False, 100, 0.1),
+        (True, 25, None),
+        (False, 0, None),
+    ]
+    # Nobody reported how many were counted: no rate, and not for a small number.
+    assert town_provisional((None, None, 40)) == [(False, None, None)]

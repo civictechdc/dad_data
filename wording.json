@@ -551,7 +551,8 @@
   "mart_2_mail_rejection_lost_votes": {
     "limitations": [
       "Rejected ballots don't show every lost vote. Ballots that voters never received or never sent back aren't counted as rejected.",
-      "Some counties reported more ballots accepted than returned. Rates are left out there.",
+      "Some counties' mail numbers contradict each other, such as more ballots accepted than returned. Rates are left out there.",
+      "Where only one of a county's offices gave such numbers, the county's rate is worked out without that office. It can then differ from the counts in the same row.",
       "The late mail risk and the county mail scores are estimates.",
       "State laws and state averages are repeated on every county's row. Don't add them up.",
       "An empty survey number can be one that conflicts with other records, or a 0 that stands for no answer. The tables survey_inconsistent_numbers and survey_unanswered_numbers have them as filed, with the evidence."
@@ -733,6 +734,7 @@
   "mart_8_cd_rollups_cvr_forensics": {
     "limitations": [
       "Counties don't follow district lines, so most figures are shared out by population. Use the low and high estimates, not only the middle one.",
+      "Offices whose mail numbers contradict each other aren't in the mail rates.",
       "Ballot records come from a few places that publish them. They don't represent the country.",
       "A ballot record counts each contest on a ballot, so its totals are higher than the number of voters.",
       "Districts in the territories aren't included.",
@@ -760,7 +762,7 @@
   "mart_9_vcu_jurisdictions": {
     "limitations": [
       "Only states where cities or towns run elections, or report them, appear in full. Elsewhere, use the county tables.",
-      "Rates are left out for offices with fewer than 30 voters or ballots.",
+      "Rates are left out for offices with fewer than 30 voters or ballots. Mail rates are also left out where an office's mail numbers contradict each other.",
       "Votes for president by precinct come from two sources. A column says which one each row uses.",
       "An empty survey number can be one that conflicts with other records, or a 0 that stands for no answer. The tables survey_inconsistent_numbers and survey_unanswered_numbers have them as filed, with the evidence."
     ],
