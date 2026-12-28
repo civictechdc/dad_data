@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 import numpy as np
@@ -20,7 +20,12 @@ NC_RACE_K11_SUPPRESS_VALUE_COLS: tuple[str, ...] = (
     "ballots_rejected_total",
     "rej_postal_late",
     "rej_signature_witness_envelope",
+    "rej_other",
     "arrived_post_eday",
+    "arrived_after_t1",
+    "arrived_after_t3",
+    "arrived_after_t7",
+    "returned_with_dates",
     "share_arrived_by_t7",
     "share_arrived_by_t3",
     "share_arrived_by_t1",
@@ -34,7 +39,11 @@ NC_RACE_K11_SUBCOUNT_RATE_PAIRS: tuple[tuple[str, str | None], ...] = (
     ("ballots_rejected_total", None),
     ("rej_postal_late", "late_rejection_rate"),
     ("rej_signature_witness_envelope", "signature_witness_defect_rate"),
+    ("rej_other", None),
     ("arrived_post_eday", "share_arrived_by_t0"),
+    ("arrived_after_t1", "share_arrived_by_t1"),
+    ("arrived_after_t3", "share_arrived_by_t3"),
+    ("arrived_after_t7", "share_arrived_by_t7"),
 )
 NC_RACE_K11_PAIRED_SUPPRESS_GROUPS: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
     # Outcome partition: ballots_returned = ballots_accepted + ballots_rejected_total.
@@ -52,11 +61,11 @@ NC_RACE_K11_PAIRED_SUPPRESS_GROUPS: tuple[tuple[tuple[str, ...], tuple[str, ...]
             "share_arrived_by_t0",
         ),
     ),
-    # Sub-rejection partition: ballots_rejected_total = rej_postal_late + rej_swe (+ other).
-    # Nulling either sub-rejection nulls both plus paired rates, arrived_post_eday, and
+    # Sub-rejection partition: ballots_rejected_total = rej_postal_late + rej_swe + rej_other.
+    # Nulling any sub-rejection nulls all plus paired rates, arrived_post_eday, and
     # share_arrived_by_t0.
     (
-        ("rej_postal_late", "rej_signature_witness_envelope"),
+        ("rej_postal_late", "rej_signature_witness_envelope", "rej_other"),
         (
             "late_rejection_rate",
             "signature_witness_defect_rate",
@@ -64,6 +73,11 @@ NC_RACE_K11_PAIRED_SUPPRESS_GROUPS: tuple[tuple[tuple[str, ...], tuple[str, ...]
             "share_arrived_by_t0",
         ),
     ),
+    # Ballots that arrived after day 1 also arrived after day 3, and so on. A hidden count hides
+    # the later ones that are part of it, so no two shown shares have a hidden one between them.
+    (("arrived_after_t7",), ("arrived_after_t3",)),
+    (("arrived_after_t3",), ("arrived_after_t1",)),
+    (("arrived_after_t1",), ("arrived_post_eday",)),
 )
 NC_RACE_K11_STRATUM_COMPLEMENTARY_COLS: tuple[str, ...] = (
     "ballots_sent",
@@ -73,7 +87,11 @@ NC_RACE_K11_STRATUM_COMPLEMENTARY_COLS: tuple[str, ...] = (
     "ballots_cured",
     "rej_postal_late",
     "rej_signature_witness_envelope",
+    "rej_other",
     "arrived_post_eday",
+    "arrived_after_t1",
+    "arrived_after_t3",
+    "arrived_after_t7",
 )
 NC_RACE_K11_COL_PARENT_BOUNDS: dict[str, str] = {
     "ballots_accepted": "ballots_returned",
@@ -81,7 +99,12 @@ NC_RACE_K11_COL_PARENT_BOUNDS: dict[str, str] = {
     "ballots_rejected_total": "ballots_returned",
     "rej_postal_late": "ballots_rejected_total",
     "rej_signature_witness_envelope": "ballots_rejected_total",
-    "arrived_post_eday": "ballots_returned",
+    "rej_other": "ballots_rejected_total",
+    "arrived_post_eday": "arrived_after_t1",
+    "arrived_after_t1": "arrived_after_t3",
+    "arrived_after_t3": "arrived_after_t7",
+    "arrived_after_t7": "returned_with_dates",
+    "returned_with_dates": "ballots_returned",
 }
 
 
@@ -132,6 +155,32 @@ def _capture_raw_counts(df: pd.DataFrame, count_cols: Sequence[str]) -> dict[str
             vals.append(iv)
         raw_counts[col] = vals
     return raw_counts
+
+
+def _with_implied_counts(raw_df: pd.DataFrame) -> pd.DataFrame:
+    """Add the counts that a reader can work out, so that they are protected like the others."""
+    df = raw_df.copy()
+    rejected = ["ballots_rejected_total", "rej_postal_late", "rej_signature_witness_envelope"]
+    if set(rejected) <= set(df.columns):
+        columns = _capture_raw_counts(df, rejected).values()
+        df["rej_other"] = [total - late - defect for total, late, defect in zip(*columns)]
+    if "returned_with_dates" not in df.columns:
+        return df  # the engine refuses a share that comes without its count
+    dated = _capture_raw_counts(df, ["returned_with_dates"])["returned_with_dates"]
+    for count_col, share_col in NC_RACE_K11_SUBCOUNT_RATE_PAIRS:
+        if not count_col.startswith("arrived_after_") or share_col not in df.columns:
+            continue
+        counts = []
+        for row_idx, share in enumerate(df[share_col].tolist()):
+            if pd.isna(share):
+                share = 1
+            if isinstance(share, (bool, np.bool_, str)) or not 0 <= share <= 1:
+                raise ValueError(
+                    f"Invalid share in column {share_col!r} at row {row_idx}: {share!r}"
+                )
+            counts.append(dated[row_idx] - round(share * dated[row_idx]))
+        df[count_col] = counts
+    return df
 
 
 def _cast_nullable_numeric_columns(out: pd.DataFrame, cols: Sequence[str]) -> None:
@@ -247,9 +296,13 @@ def _apply_rollover_replacements(
 
 
 def suppress_nc_mail_race_k11(raw_df: pd.DataFrame) -> pd.DataFrame:
-    """Apply canonical NC county-by-race k>=11 2D suppression config."""
-    return apply_k11_primary_and_complementary_suppression(
-        raw_df,
+    """Apply canonical NC county-by-race k>=11 2D suppression config.
+
+    Arrival shares are of the returns that have a date, so they need `returned_with_dates`.
+    """
+    df = _with_implied_counts(raw_df)
+    out = apply_k11_primary_and_complementary_suppression(
+        df,
         stratum_cols=("Year", "county_fips_2022", "mail_channel"),
         primary_count_col="ballots_sent",
         secondary_count_col="ballots_returned",
@@ -261,6 +314,7 @@ def suppress_nc_mail_race_k11(raw_df: pd.DataFrame) -> pd.DataFrame:
         collapse_label_cols={"race": "ALL_SUPPRESSED", "ethnicity": "ALL_SUPPRESSED"},
         threshold=K_SUPPRESSION_THRESHOLD,
     )
+    return out.drop(columns=df.columns.difference(raw_df.columns))
 
 
 def apply_k11_primary_and_complementary_suppression(
@@ -281,17 +335,17 @@ def apply_k11_primary_and_complementary_suppression(
 
     1. Validate threshold >= 11 before checking emptiness, validate required columns, and snapshot
        non-negative raw integer counts prior to any pd.NA masking.
-    2. Primary suppression: marks rows where ``1 <= primary_count < threshold`` or
-       ``1 <= secondary_count < threshold``.
-    3. Complementary row suppression (unconditional): loops per stratum until both
-       ``primary_count_col`` (all rows >= 1 lower bound) and ``secondary_count_col`` (positive
-       rows lower bound) satisfy the slack predicate or no positive candidate remains.
+    2. Primary suppression: marks rows where the primary count, the secondary count, or what the
+       secondary leaves of the primary (ballots never returned) is in ``[1, threshold - 1]``.
+    3. Complementary row suppression (unconditional): loops per stratum until those three hidden
+       totals satisfy the slack predicate or no positive candidate remains.
     4. Rollover collapse (when ``collapse_label_cols`` is set): collapses entire strata that still
-       fail the slack predicate on either row-level count into one opaque ``ALL_SUPPRESSED`` row.
-    5. 2D cell-level suppression and iterative residual-slack closure: masks sub-counts in
-       ``[1, threshold - 1]`` and paired rates, enforces ``paired_suppress_groups``, promotes rows
-       to ``k_suppressed=True`` whenever a row-level column or zero parent is hidden, and runs a
-       post-Step-4c rollover safety net for any fully row-suppressed leaky multi-row stratum.
+       fail the slack predicate on a row-level total into one opaque ``ALL_SUPPRESSED`` row.
+    5. 2D cell-level suppression and iterative residual-slack closure: masks sub-counts that are,
+       or leave of their parent, ``[1, threshold - 1]``, and paired rates, enforces
+       ``paired_suppress_groups``, promotes rows to ``k_suppressed=True`` whenever a row-level
+       column or zero parent is hidden, and runs a post-Step-4c rollover safety net for any fully
+       row-suppressed leaky multi-row stratum.
     """
     threshold = validate_k_threshold(threshold)
 
@@ -316,6 +370,7 @@ def apply_k11_primary_and_complementary_suppression(
         required_cols.append(secondary_count_col)
     if collapse_label_cols:
         required_cols.extend(collapse_label_cols.keys())
+    required_cols.extend(sub for sub, rate in subcount_rate_pairs if rate in df.columns)
     missing_cols = [c for c in dict.fromkeys(required_cols) if c not in df.columns]
     if missing_cols:
         raise ValueError(f"Missing required suppression columns: {missing_cols}")
@@ -323,6 +378,21 @@ def apply_k11_primary_and_complementary_suppression(
     out = df.copy().reset_index(drop=True)
     active_comp_cols = [c for c in stratum_complementary_cols if c in out.columns]
     present_sub_cols = [sub for sub, _ in subcount_rate_pairs if sub in out.columns]
+    parent_map = dict(col_parent_bounds or {})
+    if secondary_count_col is not None:
+        parent_map.setdefault(secondary_count_col, primary_count_col)
+
+    def _parent_chain(col: str) -> list[str]:
+        chain: list[str] = []
+        seen: set[str] = {col}
+        cur = parent_map.get(col)
+        while cur and cur not in seen:
+            seen.add(cur)
+            if cur in out.columns:
+                chain.append(cur)
+            cur = parent_map.get(cur)
+        return chain
+
     count_cols = list(
         dict.fromkeys(
             [
@@ -330,87 +400,61 @@ def apply_k11_primary_and_complementary_suppression(
                 *([secondary_count_col] if secondary_count_col is not None else []),
                 *active_comp_cols,
                 *present_sub_cols,
+                *(p for col in (*active_comp_cols, *present_sub_cols) for p in _parent_chain(col)),
             ]
         )
     )
     raw_counts = _capture_raw_counts(out, count_cols)
+    parents = {col: _parent_chain(col) for col in count_cols}
 
-    primary_flags: list[bool] = []
-    for idx in range(len(out)):
-        c1_i = raw_counts[primary_count_col][idx]
-        hit = 0 < c1_i < threshold
-        if not hit and secondary_count_col is not None:
-            c2_i = raw_counts[secondary_count_col][idx]
-            hit = 0 < c2_i < threshold
-        primary_flags.append(hit)
+    def _count(col: str, row_idx: int) -> int:
+        return raw_counts[col][row_idx]
 
-    internal_kinds = ["primary" if f else "none" for f in primary_flags]
+    def _rest(col: str, row_idx: int) -> int:
+        """What `col` leaves of its parent, such as the ballots sent that never came back."""
+        return raw_counts[parents[col][0]][row_idx] - raw_counts[col][row_idx]
 
-    def _next_row_candidate(
-        idx_list: Sequence[int],
-        *,
-        needs_primary: bool,
-        needs_secondary: bool,
-    ) -> int | None:
-        unsup = [i for i in idx_list if internal_kinds[i] == "none"]
-        if not unsup:
-            return None
-        prim_cands = sorted(
-            (raw_counts[primary_count_col][i], i)
-            for i in unsup
-            if raw_counts[primary_count_col][i] > 0
-        )
-        sec_cands: list[tuple[int, int, int]] = []
-        if secondary_count_col is not None:
-            sec_cands = sorted(
-                (raw_counts[secondary_count_col][i], raw_counts[primary_count_col][i], i)
-                for i in unsup
-                if raw_counts[secondary_count_col][i] > 0
-            )
-        if needs_secondary and not needs_primary:
-            if sec_cands:
-                return sec_cands[0][2]
-            if prim_cands:
-                return prim_cands[0][1]
-            return None
-        if prim_cands:
-            return prim_cands[0][1]
-        if sec_cands:
-            return sec_cands[0][2]
+    # A row gives away how many ballots were sent, how many came back, and how many did not.
+    row_measures = [(_count, primary_count_col)]
+    if secondary_count_col is not None:
+        row_measures += [(_count, secondary_count_col), (_rest, secondary_count_col)]
+    internal_kinds = [
+        "primary" if any(0 < size(col, i) < threshold for size, col in row_measures) else "none"
+        for i in range(len(out))
+    ]
+
+    def _leaky_row_measure(sup_idxs: Sequence[int]) -> tuple[Callable[[str, int], int], str] | None:
+        """The first row-level measure whose hidden total would still give a small cell away."""
+        for size, col in row_measures:
+            if _column_stratum_needs_suppression(
+                [size(col, i) for i in sup_idxs],
+                threshold=threshold,
+                require_all_rows_min_one=(size is _count and col == primary_count_col),
+            ):
+                return size, col
         return None
 
-    def _row_stratum_needs(sup_idxs: Sequence[int]) -> tuple[bool, bool]:
-        needs_p = _column_stratum_needs_suppression(
-            [raw_counts[primary_count_col][i] for i in sup_idxs],
-            threshold=threshold,
-            require_all_rows_min_one=True,
-        )
-        needs_s = False
-        if secondary_count_col is not None:
-            needs_s = _column_stratum_needs_suppression(
-                [raw_counts[secondary_count_col][i] for i in sup_idxs],
-                threshold=threshold,
-                require_all_rows_min_one=False,
-            )
-        return needs_p, needs_s
+    def _next_row_candidate(
+        idx_list: Sequence[int], size: Callable[[str, int], int], col: str
+    ) -> int | None:
+        """The published row that adds least to the leaky measure, or else the smallest row."""
+        for size_of, name in ((size, col), (_count, primary_count_col)):
+            cands = [
+                (size_of(name, i), raw_counts[primary_count_col][i], i)
+                for i in idx_list
+                if internal_kinds[i] == "none" and size_of(name, i) > 0
+            ]
+            if cands:
+                return min(cands)[2]
+        return None
 
     grouped = out.groupby(list(stratum_cols), sort=False, dropna=False).indices
 
     # Step 2 + Step 2b: unconditional row-level complementary suppression for primary & secondary.
     for idxs in grouped.values():
         idx_list = list(idxs)
-        while True:
-            sup_idxs = [i for i in idx_list if internal_kinds[i] != "none"]
-            if not sup_idxs:
-                break
-            needs_p, needs_s = _row_stratum_needs(sup_idxs)
-            if not (needs_p or needs_s):
-                break
-            chosen = _next_row_candidate(
-                idx_list,
-                needs_primary=needs_p,
-                needs_secondary=needs_s,
-            )
+        while leaky := _leaky_row_measure([i for i in idx_list if internal_kinds[i] != "none"]):
+            chosen = _next_row_candidate(idx_list, *leaky)
             if chosen is None:
                 break
             internal_kinds[chosen] = "complementary"
@@ -425,8 +469,7 @@ def apply_k11_primary_and_complementary_suppression(
             sup_idxs = [i for i in idx_list if internal_kinds[i] != "none"]
             if not sup_idxs:
                 continue
-            needs_p, needs_s = _row_stratum_needs(sup_idxs)
-            if needs_p or needs_s:
+            if _leaky_row_measure(sup_idxs):
                 rollover_rows.append(
                     _make_rollover_row(
                         out.loc[sup_idxs[0]].to_dict(),
@@ -458,12 +501,15 @@ def apply_k11_primary_and_complementary_suppression(
         if col in out.columns:
             out.loc[suppressed_mask, col] = pd.NA
 
-    # Step 4a: suppress individual small sub-counts (1 <= val < threshold) and paired rates.
+    # Step 4a: suppress each small sub-count, each that leaves a small rest of its parent (such as
+    # 3 uncured of 96 accepted), and their paired rates.
     for sub_col, rate_col in subcount_rate_pairs:
         if sub_col not in out.columns:
             continue
-        vals = pd.to_numeric(out[sub_col], errors="coerce")
-        small_sub = (~suppressed_mask) & vals.notna() & (vals > 0) & (vals < threshold)
+        sizes = [_count, _rest] if parents[sub_col] else [_count]
+        small_sub = ~suppressed_mask & np.array(
+            [any(0 < size(sub_col, i) < threshold for size in sizes) for i in range(len(out))]
+        )
         if small_sub.any():
             out.loc[small_sub, sub_col] = pd.NA
             if rate_col and rate_col in out.columns:
@@ -523,24 +569,19 @@ def apply_k11_primary_and_complementary_suppression(
                 subcount_rate_map=subcount_rate_map,
             )
 
-    parent_map: Mapping[str, str] = col_parent_bounds or {}
-
-    def _parent_chain(col: str) -> list[str]:
-        chain: list[str] = []
-        seen: set[str] = {col}
-        cur = parent_map.get(col)
-        while cur and cur not in seen:
-            seen.add(cur)
-            if cur in out.columns:
-                chain.append(cur)
-            cur = parent_map.get(cur)
-        return chain
-
-    def _has_visible_zero_parent(row_idx: int, col: str) -> bool:
+    def _shows_zero_parent(row_idx: int, col: str) -> bool:
         return any(
-            pd.notna(out.at[row_idx, p]) and int(out.at[row_idx, p]) == 0
-            for p in _parent_chain(col)
+            raw_counts[p][row_idx] == 0 and pd.notna(out.at[row_idx, p]) for p in parents[col]
         )
+
+    def _known_zeros(idx_list: Sequence[int], col: str) -> set[int]:
+        """Rows where a parent is 0: shown, or left over once the county row is less all shown."""
+        zeros: set[int] = set()
+        for p in parents[col]:
+            hidden = {i for i in idx_list if pd.isna(out.at[i, p])}
+            secret = hidden if any(raw_counts[p][i] for i in hidden) else set()
+            zeros.update(i for i in idx_list if raw_counts[p][i] == 0 and i not in secret)
+        return zeros
 
     # Step 4c: iterative 2D within-stratum complementary + residual-slack closure.
     loop_comp_cols = (
@@ -580,58 +621,50 @@ def apply_k11_primary_and_complementary_suppression(
                 if not loop_comp_cols:
                     continue
                 for col in loop_comp_cols:
-                    eff_null_idxs = [
-                        i
-                        for i in idx_list
-                        if pd.isna(out.at[i, col]) and not _has_visible_zero_parent(i, col)
-                    ]
+                    shown = [i for i in idx_list if pd.notna(out.at[i, col])]
+                    if len(shown) == len(idx_list):
+                        continue
+                    known = {*shown, *_known_zeros(idx_list, col)}
+                    eff_null_idxs = [i for i in idx_list if i not in known]
                     if not eff_null_idxs or len(eff_null_idxs) == len(idx_list):
                         continue
-                    eff_vals = [raw_counts[col][i] for i in eff_null_idxs]
                     n_cell_only = sum(
                         1 for i in eff_null_idxs if not bool(out.at[i, "k_suppressed"])
                     )
-                    if not _column_stratum_needs_suppression(
-                        eff_vals,
+                    if _column_stratum_needs_suppression(
+                        [_count(col, i) for i in eff_null_idxs],
                         threshold=threshold,
                         require_all_rows_min_one=(col == primary_count_col),
                         min_lb_count=n_cell_only,
                     ):
-                        continue
-                    pos_cands = sorted(
-                        (int(out.at[i, col]), raw_counts[primary_count_col][i], i)
-                        for i in idx_list
-                        if pd.notna(out.at[i, col]) and int(out.at[i, col]) > 0
-                    )
-                    if pos_cands:
-                        chosen_idx = pos_cands[0][2]
+                        size = _count
+                    elif parents[col] and _column_stratum_needs_suppression(
+                        [_rest(col, i) for i in eff_null_idxs],
+                        threshold=threshold,
+                        require_all_rows_min_one=False,
+                    ):
+                        size = _rest
                     else:
-                        zero_cands = sorted(
-                            (
-                                1 if _has_visible_zero_parent(i, col) else 0,
-                                raw_counts[primary_count_col][i],
-                                i,
-                            )
-                            for i in idx_list
-                            if pd.notna(out.at[i, col])
-                        )
-                        if zero_cands:
-                            chosen_idx = zero_cands[0][2]
-                        else:
-                            zero_parent_null_cands = sorted(
-                                (raw_counts[primary_count_col][i], i)
-                                for i in idx_list
-                                if pd.isna(out.at[i, col]) and _has_visible_zero_parent(i, col)
-                            )
-                            if not zero_parent_null_cands:
-                                continue
-                            chosen_idx = zero_parent_null_cands[0][1]
-
+                        continue
+                    # Hide the smallest shown cell that adds to the total, then a shown 0, then the
+                    # 0 parent of a hidden cell. Failing all, each sibling is a known 0, so hide the
+                    # parent that sets this row apart from them.
+                    sent = raw_counts[primary_count_col]
+                    chosen_idx = min(
+                        [(size(col, i), sent[i], i) for i in shown if size(col, i) > 0]
+                        or [(_shows_zero_parent(i, col), sent[i], i) for i in shown]
+                        or [(0, sent[i], i) for i in idx_list if _shows_zero_parent(i, col)]
+                        or [(0, sent[i], i) for i in eff_null_idxs]
+                    )[2]
                     mutated = _null_cell_and_rates(chosen_idx, col)
-                    for p in _parent_chain(col):
-                        if pd.notna(out.at[chosen_idx, p]) and int(out.at[chosen_idx, p]) == 0:
-                            if _null_cell_and_rates(chosen_idx, p):
-                                mutated = True
+                    for p in parents[col]:
+                        if pd.isna(out.at[chosen_idx, p]):
+                            continue
+                        if chosen_idx in eff_null_idxs:
+                            mutated = _null_cell_and_rates(chosen_idx, p)
+                            break
+                        if raw_counts[p][chosen_idx] == 0:
+                            mutated = _null_cell_and_rates(chosen_idx, p) or mutated
                     if not bool(out.at[chosen_idx, "k_suppressed"]):
                         if _apply_row_pair_closure(
                             out,
@@ -656,8 +689,7 @@ def apply_k11_primary_and_complementary_suppression(
                     continue
                 if not all(bool(out.at[i, "k_suppressed"]) for i in idx_list):
                     continue
-                needs_p, needs_s = _row_stratum_needs(idx_list)
-                if needs_p or needs_s:
+                if _leaky_row_measure(idx_list):
                     post_rollover_rows.append(
                         _make_rollover_row(
                             out.loc[idx_list[0]].to_dict(),

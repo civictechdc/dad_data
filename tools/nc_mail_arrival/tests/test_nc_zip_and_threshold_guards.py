@@ -322,3 +322,60 @@ def test_stream_nc_absentee_source_plain_csv_fallback(tmp_path: Path) -> None:
     assert diag["mail_rows"] == 12
     assert diag["skipped_zip_member_count"] == 0
     assert pq.read_table(panel_pq).num_rows == 12
+
+
+@pytest.mark.parametrize(
+    "unsafe_member",
+    [
+        "../escape.csv",
+        "sub/../escape.csv",
+        r"sub\..\escape.csv",
+        "/abs/path.csv",
+        r"\abs\path.csv",
+        "C:/evil.csv",
+        r"C:\evil.csv",
+        "__MACOSX/../escape.csv",
+        "nested/bad\x00name.csv",
+    ],
+)
+def test_zip_filter_rejects_traversal_and_absolute_paths(unsafe_member: str) -> None:
+    """Fail closed on parent traversal, absolute paths, drive prefixes, and NUL bytes."""
+    from zip_filters import (
+        is_ignored_zip_member,
+        is_unsafe_zip_member,
+        select_nc_zip_csv_members,
+    )
+
+    assert is_unsafe_zip_member(unsafe_member) is True
+    assert is_ignored_zip_member(unsafe_member) is True
+    with pytest.raises(ValueError, match="Unsafe ZIP member path"):
+        select_nc_zip_csv_members(["absentee_2024.csv", unsafe_member])
+
+
+@pytest.mark.parametrize("bad_entry", ["../escape.csv", "/abs/path.csv"])
+def test_stream_nc_absentee_source_fails_closed_on_unsafe_zip_member(
+    tmp_path: Path, bad_entry: str
+) -> None:
+    """End-to-end streaming refuses ZIP archives containing traversal or absolute entries."""
+    zip_path = tmp_path / "unsafe.zip"
+    panel_pq = tmp_path / "unsafe_panel.parquet"
+    with zipfile.ZipFile(zip_path, "w") as zf:
+        zf.writestr(bad_entry, "county_desc,ncid\nALAMANCE,NC000001\n")
+
+    acc = nc_mod._MailArrivalAccumulator()
+    pq_writer = pq.ParquetWriter(panel_pq, nc_mod.PRIVATE_NC_PANEL_SCHEMA)
+    try:
+        with pytest.raises(ValueError, match="Unsafe ZIP member path"):
+            nc_mod.stream_nc_absentee_source(
+                zip_path,
+                year=2024,
+                election_date_iso="2024-11-05",
+                source_dataset_id="nc_absentee_2024g",
+                pepper=b"unit-test-pepper",
+                hmac_fn=lambda state, raw_id, *, pepper: f"{state}:{raw_id}",
+                age_band_fn=lambda age: "40-44" if age else "UNKNOWN",
+                writer=pq_writer,
+                accumulator=acc,
+            )
+    finally:
+        pq_writer.close()

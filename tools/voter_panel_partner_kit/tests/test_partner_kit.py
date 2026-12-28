@@ -20,7 +20,6 @@ import pytest
 import export_partner_churn as kit
 
 KIT_DIR = Path(__file__).resolve().parents[1]
-SCRIPT_PATH = KIT_DIR / "export_partner_churn.py"
 # Vendored canonical RefSpec identifier definitions bundle (Formspec Labs LLC, CC BY 4.0).
 REFSPEC_BUNDLE_PATH = KIT_DIR.parents[1] / "tests" / "fixtures" / "definitions-bundle.v1.json"
 REFSPEC_BUNDLE_SHA256 = "cce56c00320e86a4ba9325e2aa143a3315c3ed9547aaadaf880ff1d6e0c67e39"
@@ -213,9 +212,13 @@ def _audit_no_marginal_recovery(
         )
 
 
-def test_standalone_ast_imports_and_zero_network() -> None:
-    """export_partner_churn.py imports ONLY stdlib + duckdb + pyarrow, ZERO eavs or network libs."""
-    tree = ast.parse(SCRIPT_PATH.read_text(encoding="utf-8"), filename=str(SCRIPT_PATH))
+@pytest.mark.parametrize(
+    ("script", "others"),
+    [("export_partner_churn.py", {"duckdb", "pyarrow", "validation"}), ("validation.py", set())],
+)
+def test_standalone_ast_imports_and_zero_network(script: str, others: set[str]) -> None:
+    """The exporter and its checks import ONLY stdlib + duckdb + pyarrow, ZERO network libs."""
+    tree = ast.parse((KIT_DIR / script).read_text(encoding="utf-8"), filename=script)
     found: set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -225,7 +228,7 @@ def test_standalone_ast_imports_and_zero_network() -> None:
             if node.level == 0 and node.module:
                 found.add(node.module.split(".", 1)[0])
 
-    allowed = set(sys.stdlib_module_names) | {"duckdb", "pyarrow"}
+    allowed = set(sys.stdlib_module_names) | others
     forbidden = {
         "eavs",
         "companions",

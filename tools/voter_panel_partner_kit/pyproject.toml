@@ -30,5 +30,5 @@ target-version = "py312"
 select = ["E", "F", "I"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["export_partner_churn", "splink_linkage", "state_schema_presets"]
+known-first-party = ["export_partner_churn", "splink_linkage", "state_schema_presets", "validation"]
 force-sort-within-sections = true

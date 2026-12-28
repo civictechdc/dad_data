@@ -8,11 +8,12 @@ This standalone package is re-homed from `eavs_clc` commit `5848488` (`audit/w1-
 
 `suppress_nc_mail_race_k11()` enforces 2D `k >= 11` primary and complementary suppression on `nc_mail_arrival_county_race_k11.parquet`:
 
-- `validate_k_threshold()` fails closed with `ValueError` unless `threshold` is an `int >= 11` (rejecting booleans, floats, strings, `None`, and smaller integers even on empty DataFrames), and schema/value guards reject missing required columns or negative counts before masking.
-- Rows with `1 <= ballots_sent < 11` or `1 <= ballots_returned < 11` are primary-suppressed, paired with unconditional complementary row suppression on both `ballots_sent` and `ballots_returned` (preferring positive `ballots_returned` siblings when only the secondary residual fails).
+- `validate_k_threshold()` fails closed with `ValueError` unless `threshold` is an `int >= 11` (rejecting booleans, floats, strings, `None`, and smaller integers even on empty DataFrames), and schema/value guards reject missing required columns or negative counts before masking. An arrival share needs the count it is a share of (`returned_with_dates`), which is never published.
+- Rows where 1 to 10 ballots were sent, returned, or never returned are primary-suppressed, paired with unconditional complementary row suppression on all three totals (preferring the smallest sibling that adds to the total that fails).
 - Multi-row strata whose residual slack fails the `k >= 11` bound pull in additional rows before collapsing; tiny strata with no remaining positive rows (or `n_rows == 1` with any masked count) collapse to a single `ALL_SUPPRESSED` row, with a post-closure rollover safety net.
-- Published rows mask individual sub-counts in `[1, 10]`, enforce paired within-row closure (including `arrived_post_eday` paired with `share_arrived_by_t0` and rejection partitions paired with rates), and run iterative within-stratum residual-slack closure avoiding zero-parent partner leaks and promoting rows when a row-level column or zero parent is hidden.
-- ZIP ingestion skips directory entries, `__MACOSX/` paths, `._*` AppleDouble resource forks, and OS metadata files (`.DS_Store`, `Thumbs.db`, `desktop.ini`) via `zip_filters.py`.
+- Published rows mask a sub-count that is in `[1, 10]` or leaves `[1, 10]` of the count it is part of, such as 3 uncured of 96 accepted. That covers counts a reader can work out: rejections for other reasons, the ballots behind each arrival share, and the ballots between two neighboring shares.
+- Masking a sub-count also masks its partners in the row (rejection partitions with their rates, a later arrival share with an earlier one). Iterative within-stratum residual-slack closure then avoids zero-parent partner leaks and promotes rows when a row-level column or zero parent is hidden.
+- ZIP ingestion refuses an archive that holds an absolute path, a drive letter, a NUL byte or a `..` segment, and skips directory entries, `__MACOSX/` paths, `._*` AppleDouble resource forks, and OS metadata files (`.DS_Store`, `Thumbs.db`, `desktop.ini`) via `zip_filters.py`.
 - Outputs are checked against the column allowlist, entity-grain PII blocklist, SHA-256 receipt, and ODCS v3.2.0 (`urn:ddk:odcs:arrow-declaration:3`) Arrow schema parity.
 
 ## Usage
@@ -34,7 +35,7 @@ uv run --directory tools/nc_mail_arrival --locked python reingest_nc_mail_dates.
   --out-dir "$OUT_DIR"
 ```
 
-Run unit tests (including all 31 DuckDB disclosure invariants):
+Run unit tests, including the DuckDB disclosure invariants and a simulated reader who subtracts published numbers from county totals (`tests/test_nc_k11_attacker.py`):
 
 ```sh
 uv run --directory tools/nc_mail_arrival --locked pytest -v

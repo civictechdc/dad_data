@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import csv
 from pathlib import Path
+from typing import Any
 
 import duckdb
 import pyarrow.parquet as pq
@@ -465,3 +466,80 @@ def test_nc_sbe_status_s_maps_to_other_by_default_and_supports_explicit_opt_in(
         for r in pq.read_table(res_optin.parquets["county_status_transitions"]).to_pylist()
     }
     assert by_tr_optin["active_to_active"] == 35
+
+
+TRANSITION = ("37001", "t0_panel", "active_to_active")
+AGE_TRANSITION = ("37001", "t0_panel", "25-29", "active_to_active")
+
+
+@pytest.mark.parametrize("bad_min_k", [-1, 0, 2, 10, True, False, 11.0, float("nan"), "11", None])
+def test_suppression_refuses_a_threshold_below_11(bad_min_k: Any) -> None:
+    with pytest.raises(ValueError, match="minimum cell threshold k >= 11"):
+        kit.compute_leak_proof_suppression({TRANSITION: 20}, {}, {"37001": 20}, min_k=bad_min_k)
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), True, False, 5.0, "12", None, -1])
+@pytest.mark.parametrize(
+    ("name", "key"),
+    [
+        ("t1_counts", TRANSITION),
+        ("age", AGE_TRANSITION),
+        ("county_t0_totals", "37001"),
+        ("protected_t0_counts", "37001"),
+        ("protected_t1_entrant_counts", "37001"),
+    ],
+)
+def test_suppression_refuses_a_count_that_is_not_a_whole_number(
+    name: str, key: object, bad: Any
+) -> None:
+    counts: dict[str, dict[Any, Any]] = {
+        "t1_counts": {TRANSITION: 20},
+        "age": {AGE_TRANSITION: 20},
+        "county_t0_totals": {"37001": 20},
+        "protected_t0_counts": {"37001": 0},
+        "protected_t1_entrant_counts": {"37001": 0},
+    }
+
+    def suppress() -> kit.SuppressionPlan:
+        dimensions = {"age": counts["age"]}
+        return kit.compute_leak_proof_suppression(
+            td_counts=dimensions, **{k: v for k, v in counts.items() if k != "age"}
+        )
+
+    assert not suppress().t1_roles
+    counts[name][key] = bad
+    with pytest.raises(ValueError, match=f"Invalid count .* in {name} for "):
+        suppress()
+
+
+@pytest.mark.parametrize(
+    ("name", "bad", "message"),
+    [
+        ("state_abbr", "NC\n", "Invalid state_abbr"),
+        ("state_abbr", "\nNC", "Invalid state_abbr"),
+        ("state_abbr", None, "Invalid state_abbr"),
+        ("t0_date", "2024-11-05\n", "Invalid t0_date"),
+        ("t1_date", "2026-11-03\n", "Invalid t1_date"),
+        ("t1_date", None, "Invalid t1_date"),
+        ("duckdb_memory_limit", "2GB\n", "Invalid duckdb_memory_limit"),
+        ("duckdb_memory_limit", "2\nGB", "Invalid duckdb_memory_limit"),
+        ("min_cell_k", 10, "minimum cell threshold k >= 11"),
+        ("min_cell_k", True, "minimum cell threshold k >= 11"),
+        ("min_cell_k", 11.0, "minimum cell threshold k >= 11"),
+    ],
+)
+def test_export_refuses_a_bad_setting_before_it_opens_a_snapshot(
+    tmp_path: Path, name: str, bad: Any, message: str
+) -> None:
+    settings: dict[str, Any] = {
+        "state_abbr": "nc",
+        "t0_date": "2024-11-05",
+        "t1_date": "2026-11-03",
+        "duckdb_memory_limit": "2 GB",
+        "min_cell_k": 11,
+    }
+    missing = tmp_path / "missing.csv"
+    with pytest.raises(FileNotFoundError):  # the settings themselves are fine
+        kit.export_partner_churn(missing, missing, tmp_path / "out", **settings)
+    with pytest.raises(ValueError, match=message):
+        kit.export_partner_churn(missing, missing, tmp_path / "out", **{**settings, name: bad})

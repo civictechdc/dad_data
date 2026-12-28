@@ -4,7 +4,8 @@
 Designed to run completely offline inside a partner organization's firewall over licensed
 voter files (L2, Catalist, TargetSmart, or in-state restricted extracts) with:
 - ZERO eavs_clc imports and ZERO outbound network calls.
-- Dependencies strictly limited to Python stdlib, ``duckdb``, and ``pyarrow``.
+- Dependencies strictly limited to Python stdlib, ``duckdb``, ``pyarrow``, and the sibling file
+  ``validation.py``.
 - Vendored hardened camelCase/dotted PII column guard (matching companions/common.py).
 - Utah privacy-tier guardrail (MN2) excluding protected/at-risk/confidential voter records.
 - Independent 1D/2D aggregate Parquets with exact fixed-point primary + complementary
@@ -33,6 +34,16 @@ import duckdb
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from validation import (
+    DEFAULT_MIN_CELL_K,
+    validate_counts,
+    validate_iso_date,
+    validate_local_snapshot_path,
+    validate_memory_limit,
+    validate_min_k,
+    validate_state_abbr,
+)
+
 # ---------------------------------------------------------------------------
 # Constants & Canonical Controlled Vocabularies
 # ---------------------------------------------------------------------------
@@ -41,15 +52,8 @@ ODCS_API_VERSION: str = "v3.2.0"
 ODCS_CONTRACT_VERSION: str = "1.0.0"
 DDK_ARROW_EXACT_PROFILE: str = "urn:ddk:odcs:arrow-declaration:3"
 DDK_ARROW_OBSERVER_PROFILE: str = "urn:ddk:metadata:arrow-odcs:3"
-DEFAULT_MIN_CELL_K: int = 11
 DEFAULT_DUCKDB_MEMORY_LIMIT: str = "2GB"
 ALLOWED_DATA_LICENSES: frozenset[str] = frozenset({"CC0-1.0", "CC-BY-NC-4.0"})
-
-_STATE_ABBR_RE = re.compile(r"^[A-Z]{2}$")
-_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-_FIVE_DIGIT_FIPS_RE = re.compile(r"^\d{5}$")
-_REMOTE_URI_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:/")
-_MEMORY_LIMIT_RE = re.compile(r"^\d+(?:\.\d+)?\s*(?:B|KB|MB|GB|TB|KiB|MiB|GiB|TiB)$", re.IGNORECASE)
 
 CANONICAL_CORE_TRANSITIONS: tuple[tuple[str, str], ...] = (
     ("t0_panel", "active_to_active"),
@@ -844,8 +848,16 @@ def compute_leak_proof_suppression(
        adds the county to ``blackout_t0_counties`` so all ``t0_panel`` rows (1D, 2D, and
        pre-seeded zeros) are omitted on disk, preventing row-existence lower-bound leaks.
     """
-    if min_k < 2:
-        raise ValueError(f"min_k must be >= 2, got {min_k}")
+    min_k = validate_min_k(min_k)
+    validate_counts(td_counts)
+    validate_counts(
+        {
+            "t1_counts": t1_counts,
+            "county_t0_totals": county_t0_totals,
+            "protected_t0_counts": protected_t0_counts or {},
+            "protected_t1_entrant_counts": protected_t1_entrant_counts or {},
+        }
+    )
 
     t1_roles: dict[tuple[str, str, str], str] = {}
     td_roles: dict[str, dict[tuple[str, str, str, str], str]] = {name: {} for name in td_counts}
@@ -856,14 +868,12 @@ def compute_leak_proof_suppression(
     blackout_t1_entrant_counties: set[str] = set()
     if protected_t0_counts:
         for county, n_prot in protected_t0_counts.items():
-            if 1 <= int(n_prot) < min_k:
+            if 1 <= n_prot < min_k:
                 suppressed_t0_totals.add(county)
 
     # Index non-zero keys for fast deterministic traversal.
     t1_by_county_cohort: dict[tuple[str, str], list[tuple[str, str, str]]] = defaultdict(list)
     for key, cnt in sorted(t1_counts.items()):
-        if cnt < 0:
-            raise ValueError(f"Negative count {cnt} for {key}")
         if cnt > 0:
             t1_by_county_cohort[(key[0], key[1])].append(key)
             if cnt < min_k:
@@ -875,8 +885,6 @@ def compute_leak_proof_suppression(
 
     for dim_name, counts in td_counts.items():
         for key, cnt in sorted(counts.items()):
-            if cnt < 0:
-                raise ValueError(f"Negative count {cnt} in {dim_name} for {key}")
             if cnt > 0:
                 county, cohort, _dim_val, trans = key
                 td_by_slice[dim_name][(county, cohort, trans)].append(key)
@@ -1104,19 +1112,6 @@ def compute_leak_proof_suppression(
 # ---------------------------------------------------------------------------
 # DuckDB Snapshot Ingestion & Transition Normalization (Offline Only)
 # ---------------------------------------------------------------------------
-
-
-def _validate_local_snapshot_path(path: str | Path, *, label: str) -> Path:
-    raw = str(path).strip()
-    if _REMOTE_URI_RE.match(raw):
-        raise ValueError(
-            f"Partner Kit forbids remote/network URIs ({label}={raw!r}); "
-            "pass a local file path inside your firewall."
-        )
-    resolved = Path(raw).expanduser().resolve()
-    if not resolved.is_file():
-        raise FileNotFoundError(f"Missing local {label} snapshot file: {resolved}")
-    return resolved
 
 
 def _quote_ident(ident: str) -> str:
@@ -1486,11 +1481,9 @@ def export_partner_churn(
     include_nc_temporary_as_active: bool = False,
 ) -> PartnerExportResult:
     """Compute leak-proof k >= 11 county churn Parquets from two local voter snapshots."""
-    st = str(state_abbr).strip().upper()
-    if not _STATE_ABBR_RE.match(st):
-        raise ValueError(f"Invalid state_abbr {state_abbr!r}; expected 2-letter uppercase code.")
-    if not _ISO_DATE_RE.match(t0_date) or not _ISO_DATE_RE.match(t1_date):
-        raise ValueError("t0_date and t1_date must be ISO YYYY-MM-DD strings.")
+    st = validate_state_abbr(state_abbr)
+    t0_date = validate_iso_date(t0_date, label="t0_date")
+    t1_date = validate_iso_date(t1_date, label="t1_date")
     if t1_date < t0_date:
         raise ValueError(f"t1_date ({t1_date}) must be >= t0_date ({t0_date}).")
     if data_license not in ALLOWED_DATA_LICENSES:
@@ -1498,23 +1491,16 @@ def export_partner_churn(
             f"Unsupported data_license {data_license!r}; "
             f"choose from {sorted(ALLOWED_DATA_LICENSES)}."
         )
-    if min_cell_k < 11:
-        raise ValueError(
-            f"Partner Kit enforces minimum cell threshold k >= 11 (got min_cell_k={min_cell_k})."
-        )
+    min_cell_k = validate_min_k(min_cell_k)
     if linkage_engine not in ALLOWED_LINKAGE_ENGINES:
         raise ValueError(
             f"Unsupported linkage_engine {linkage_engine!r}; "
             f"choose from {sorted(ALLOWED_LINKAGE_ENGINES)}."
         )
-    mem_limit = str(duckdb_memory_limit).strip()
-    if not _MEMORY_LIMIT_RE.match(mem_limit):
-        raise ValueError(
-            f"Invalid duckdb_memory_limit {duckdb_memory_limit!r}; expected e.g. '2GB' or '512MB'."
-        )
+    mem_limit = validate_memory_limit(duckdb_memory_limit)
 
-    p_t0 = _validate_local_snapshot_path(snapshot_t0, label="snapshot_t0")
-    p_t1 = _validate_local_snapshot_path(snapshot_t1, label="snapshot_t1")
+    p_t0 = validate_local_snapshot_path(snapshot_t0, label="snapshot_t0")
+    p_t1 = validate_local_snapshot_path(snapshot_t1, label="snapshot_t1")
     col_map = mapping or load_column_mapping(
         preset=preset,
         mapping_file=mapping_file,

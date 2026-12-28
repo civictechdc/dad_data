@@ -7,9 +7,12 @@ produce standardized, zero-PII county voter-roll churn aggregates inside their o
 ## Architectural & Privacy Guarantees
 
 - **Zero `dad_data` Imports & Zero Network Calls:** `export_partner_churn.py` depends strictly on
-  Python stdlib, `duckdb`, and `pyarrow` (its `pyproject.toml` and tests are separate from the
-  rest of dad_data). Remote URIs (`http://`, `https://`, `s3://`, etc.) are
-  explicitly rejected.
+  Python stdlib, `duckdb`, `pyarrow`, and `validation.py`, which must sit in the same folder (its
+  `pyproject.toml` and tests are separate from the rest of dad_data). Remote URIs (`http://`,
+  `https://`, `s3://`, etc.) are explicitly rejected.
+- **Checks Before Any Work:** `validation.py` stops the export with a `ValueError` if the threshold
+  is not a whole number of 11 or more, if a count is not a whole number (`NaN` and `True` are not),
+  or if the state code, a date or the memory limit has anything extra, such as a line break.
 - **Vendored Hardened PII Guard:** Normalizes camelCase, acronyms, and dotted column names before
   enforcing global and `voter_aggregate` PII blocklists prior to every Parquet write.
 - **Utah MN2 & Protected-Voter Guardrail:** Automatically filters out confidential, Safe at Home,

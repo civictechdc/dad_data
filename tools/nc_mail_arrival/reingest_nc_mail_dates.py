@@ -326,13 +326,13 @@ NC_MAIL_COUNTY_RACE_SPEC = DatasetSpec(
         "race_taxonomy_vintage": "race-taxonomy-vintage",
     },
     caveats=(
-        "Cells with 1 <= ballots_sent < 11 or 1 <= ballots_returned < 11 undergo primary k>=11 "
+        "Rows where 1 to 10 ballots were sent, returned, or never returned undergo primary k>=11 "
         "suppression plus unconditional within-stratum complementary suppression enforcing "
-        "residual - (lb_count - 1) >= 11 across ballots_sent and ballots_returned (collapsing "
-        "unresolvable or single-row leaky strata to ALL_SUPPRESSED). Sub-counts in [1, 10] "
-        "undergo 2D paired within-row and residual-slack closure coupling ballots_cured <= "
-        "ballots_accepted, rejection partitions, and arrived_post_eday/share_arrived_by_t0 so "
-        "differencing against row totals, rates, or county aggregates cannot recover [1, 10].",
+        "residual - (lb_count - 1) >= 11 across all three totals (collapsing unresolvable or "
+        "single-row leaky strata to ALL_SUPPRESSED). A sub-count or arrival share is hidden when "
+        "it stands for 1 to 10 ballots or leaves 1 to 10 of the count it is part of, with 2D "
+        "paired within-row and residual-slack closure, so that subtracting row totals, "
+        "neighboring arrival shares, or county totals cannot recover [1, 10].",
         MEREDITH_UNDERSTATEMENT_NOTE,
     ),
     description=(
@@ -749,12 +749,10 @@ class _MailArrivalAccumulator:
             c = self.race_counts[rkey]
             rwd = int(c["returned_with_dates"])
             ret = int(c["returned"])
-            t7 = int(c["arrived_le_t7"])
-            t64 = int(c["arrived_t6_to_t4"])
-            t3 = int(c["arrived_t3"])
-            t2 = int(c["arrived_t2"])
-            t1 = int(c["arrived_t1"])
-            t0 = int(c["arrived_t0"])
+            by_t7 = int(c["arrived_le_t7"])
+            by_t3 = by_t7 + int(c["arrived_t6_to_t4"]) + int(c["arrived_t3"])
+            by_t1 = by_t3 + int(c["arrived_t2"]) + int(c["arrived_t1"])
+            by_t0 = by_t1 + int(c["arrived_t0"])
             post_eday = int(c["arrived_post_eday"])
             rej_late = int(c["rej_postal_late"])
             rej_swe = int(c["rej_sig_wit_env"])
@@ -777,14 +775,11 @@ class _MailArrivalAccumulator:
                     "rej_postal_late": rej_late,
                     "rej_signature_witness_envelope": rej_swe,
                     "arrived_post_eday": post_eday,
-                    "share_arrived_by_t7": round(t7 / rwd, 6) if rwd > 0 else None,
-                    "share_arrived_by_t3": round((t7 + t64 + t3) / rwd, 6) if rwd > 0 else None,
-                    "share_arrived_by_t1": (
-                        round((t7 + t64 + t3 + t2 + t1) / rwd, 6) if rwd > 0 else None
-                    ),
-                    "share_arrived_by_t0": (
-                        round((t7 + t64 + t3 + t2 + t1 + t0) / rwd, 6) if rwd > 0 else None
-                    ),
+                    "returned_with_dates": rwd,
+                    "share_arrived_by_t7": round(by_t7 / rwd, 6) if rwd > 0 else None,
+                    "share_arrived_by_t3": round(by_t3 / rwd, 6) if rwd > 0 else None,
+                    "share_arrived_by_t1": round(by_t1 / rwd, 6) if rwd > 0 else None,
+                    "share_arrived_by_t0": round(by_t0 / rwd, 6) if rwd > 0 else None,
                     "late_rejection_rate": round(rej_late / ret, 6) if ret > 0 else None,
                     "signature_witness_defect_rate": round(rej_swe / ret, 6) if ret > 0 else None,
                 }

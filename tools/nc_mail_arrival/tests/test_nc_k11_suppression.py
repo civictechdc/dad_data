@@ -82,6 +82,7 @@ def _make_race_row(
         "rej_postal_late": rej_late,
         "rej_signature_witness_envelope": rej_swe,
         "arrived_post_eday": post,
+        "returned_with_dates": returned,
         "share_arrived_by_t7": 0.5 if returned else None,
         "share_arrived_by_t3": 0.8 if returned else None,
         "share_arrived_by_t1": 0.9 if returned else None,
@@ -243,19 +244,6 @@ def _assert_duckdb_invariants(nc_mod: Any, race_pq: Path, county_pq: Path) -> No
                    AND (sent_res - (n_eff_null - 1)) < 11
             )
         """,
-        "stratum_returned_small_residual": f"""
-            SELECT COUNT(*) FROM (
-                SELECT r.Year, r.county_fips_2022, r.mail_channel,
-                       COUNT(*) FILTER (WHERE r.race = 'ALL_SUPPRESSED') AS n_rollover,
-                       COUNT(*) FILTER (WHERE r.ballots_returned IS NULL) AS n_eff_null,
-                       a.ballots_returned - COALESCE(SUM(r.ballots_returned), 0) AS ret_res
-                FROM read_parquet('{county_pq}') a
-                JOIN read_parquet('{race_pq}') r USING (Year, county_fips_2022, mail_channel)
-                GROUP BY r.Year, r.county_fips_2022, r.mail_channel, a.ballots_returned
-                HAVING n_eff_null > 0 AND n_rollover = 0 AND ret_res > 0
-                   AND ret_res < 11
-            )
-        """,
         "visible_small_cell_1_to_10": f"""
             SELECT COUNT(*) FROM read_parquet('{race_pq}')
             WHERE ballots_sent BETWEEN 1 AND 10
@@ -267,10 +255,44 @@ def _assert_duckdb_invariants(nc_mod: Any, race_pq: Path, county_pq: Path) -> No
                OR rej_signature_witness_envelope BETWEEN 1 AND 10
         """,
     }
+    for name, total, shown in (
+        ("returned", "a.ballots_returned", "r.ballots_returned"),
+        (
+            "unreturned",
+            "a.ballots_sent - a.ballots_returned",
+            "r.ballots_sent - r.ballots_returned",
+        ),
+    ):
+        checks[f"stratum_{name}_small_residual"] = f"""
+            SELECT COUNT(*) FROM (
+                SELECT r.Year, r.county_fips_2022, r.mail_channel,
+                       COUNT(*) FILTER (WHERE r.race = 'ALL_SUPPRESSED') AS n_rollover,
+                       COUNT(*) FILTER (WHERE r.ballots_returned IS NULL) AS n_eff_null,
+                       {total} - COALESCE(SUM({shown}), 0) AS residual
+                FROM read_parquet('{county_pq}') a
+                JOIN read_parquet('{race_pq}') r USING (Year, county_fips_2022, mail_channel)
+                GROUP BY r.Year, r.county_fips_2022, r.mail_channel, {total}
+                HAVING n_eff_null > 0 AND n_rollover = 0 AND residual BETWEEN 1 AND 10
+            )
+        """
+    for part, whole in (
+        ("ballots_returned", "ballots_sent"),
+        ("ballots_cured", "ballots_accepted"),
+        ("rej_postal_late", "ballots_rejected_total"),
+        ("rej_signature_witness_envelope", "ballots_rejected_total"),
+        *(
+            (f"ROUND(share_arrived_by_t{day} * ballots_returned)", "ballots_returned")
+            for day in (7, 3, 1, 0)
+        ),
+    ):
+        checks[f"row_small_part_or_rest_{part}"] = f"""
+            SELECT COUNT(*) FROM read_parquet('{race_pq}')
+            WHERE {part} BETWEEN 1 AND 10 OR {whole} - {part} BETWEEN 1 AND 10
+        """
     for col in nc_mod.NC_RACE_K11_STRATUM_COMPLEMENTARY_COLS:
+        if col not in county_cols and col != "rej_signature_witness_envelope":
+            continue  # worked out from other columns: test_nc_k11_attacker.py covers these
         if col == "arrived_post_eday":
-            if "arrived_post_eday" not in county_cols:
-                continue
             eff_cond = (
                 "r.share_arrived_by_t0 IS NULL AND (r.ballots_returned IS NULL OR "
                 "r.ballots_returned > 0)"
@@ -335,7 +357,7 @@ def _assert_duckdb_invariants(nc_mod: Any, race_pq: Path, county_pq: Path) -> No
         """
 
     if "arrived_post_eday" in county_cols:
-        assert len(checks) == 31, f"Expected 31 DuckDB invariants, got {len(checks)}"
+        assert len(checks) == 40, f"Expected 40 DuckDB invariants, got {len(checks)}"
 
     for name, sql in checks.items():
         if duckdb_bin is not None:
@@ -357,10 +379,10 @@ def test_canonical_2d_suppression_blocks_all_leaks_and_regressions(tmp_path: Pat
     rows = [
         # 37001: small rejection (1), small accepted (5), small sub-rejection (2 vs 13),
         # plus small arrived_post_eday (3) with rej_late=0 (uocava-style), plus healthy WHITE.
-        _make_race_row(fips="37001", race="ASIAN", sent=35, returned=32, accepted=31, rej_late=1),
-        _make_race_row(fips="37001", race="BLACK", sent=30, returned=20, accepted=5, rej_late=15),
+        _make_race_row(fips="37001", race="ASIAN", sent=50, returned=32, accepted=31, rej_late=1),
+        _make_race_row(fips="37001", race="BLACK", sent=40, returned=20, accepted=5, rej_late=15),
         _make_race_row(
-            fips="37001", race="HISPANIC", sent=60, returned=55, accepted=40, rej_late=2, rej_swe=13
+            fips="37001", race="HISPANIC", sent=75, returned=55, accepted=40, rej_late=2, rej_swe=13
         ),
         _make_race_row(
             fips="37001",
@@ -385,7 +407,7 @@ def test_canonical_2d_suppression_blocks_all_leaks_and_regressions(tmp_path: Pat
             fips="37003",
             county="ALEXANDER",
             race="ASIAN",
-            sent=50,
+            sent=60,
             returned=40,
             accepted=37,
             cured=3,
@@ -403,14 +425,14 @@ def test_canonical_2d_suppression_blocks_all_leaks_and_regressions(tmp_path: Pat
             fips="37005",
             county="ALLEGHANY",
             race="HISPANIC",
-            sent=60,
+            sent=75,
             returned=55,
             accepted=40,
             rej_late=2,
             rej_swe=13,
         ),
         _make_race_row(
-            fips="37005", county="ALLEGHANY", race="BLACK", sent=50, returned=45, accepted=45
+            fips="37005", county="ALLEGHANY", race="BLACK", sent=65, returned=45, accepted=45
         ),
         _make_race_row(
             fips="37005",
@@ -421,7 +443,14 @@ def test_canonical_2d_suppression_blocks_all_leaks_and_regressions(tmp_path: Pat
             accepted=165,
             rej_swe=15,
         ),
-        # 37007: Wake-style multi-row stratum (tiny sum=9 + visible rows) -> pulls BLACK(15).
+        # 37007: all four rows must be hidden. INDIGENOUS (4 sent, 0 returned), TWO_OR_MORE (5, 0)
+        # and BLACK (15, 12) are small cells, BLACK because 3 ballots never came back. Subtracting
+        # WHITE from the county row gives what those three hold together. Each holds at least 1, so
+        # the most that one of them can hold is the total less 1 for each of the others:
+        #   sent         4 + 5 + 15 = 24, at most 24 - 2 = 22
+        #   returned     0 + 0 + 12 = 12, at most 12
+        #   unreturned   4 + 5 + 3  = 12, at most 12 - 2 = 10, so all three are proven to be 1-10
+        # Only WHITE (20 unreturned) is left to add: 32 - 3 = 29.
         _make_race_row(
             fips="37007", county="ANSON", race="INDIGENOUS", sent=4, returned=0, accepted=0
         ),
@@ -433,6 +462,19 @@ def test_canonical_2d_suppression_blocks_all_leaks_and_regressions(tmp_path: Pat
         ),
         _make_race_row(
             fips="37007", county="ANSON", race="WHITE", sent=100, returned=80, accepted=80
+        ),
+        # 37015: one more BLACK ballot unreturned gives 4 + 5 + 4 - 2 = 11, so WHITE can stay.
+        _make_race_row(
+            fips="37015", county="BERTIE", race="INDIGENOUS", sent=4, returned=0, accepted=0
+        ),
+        _make_race_row(
+            fips="37015", county="BERTIE", race="TWO_OR_MORE", sent=5, returned=0, accepted=0
+        ),
+        _make_race_row(
+            fips="37015", county="BERTIE", race="BLACK", sent=16, returned=12, accepted=12
+        ),
+        _make_race_row(
+            fips="37015", county="BERTIE", race="WHITE", sent=100, returned=80, accepted=80
         ),
         # 37009 (37177 regression): tiny positive rows (sum=8 < 11) + zero-sent sibling -> collapses
         # entire stratum into 1 ALL_SUPPRESSED row.
@@ -520,11 +562,12 @@ def test_canonical_2d_suppression_blocks_all_leaks_and_regressions(tmp_path: Pat
     assert pd.isna(c5.loc["WHITE", "rej_signature_witness_envelope"])
     assert pd.isna(c5.loc["WHITE", "share_arrived_by_t0"])
 
-    # Wake-style 37007 pulls BLACK(15) instead of emitting leaky rollover.
-    c7 = sup_df[sup_df["county_fips_2022"] == "37007"]
-    assert (c7["race"] == "ALL_SUPPRESSED").sum() == 0
-    assert int(c7["k_suppressed"].sum()) == 3
-    assert int(c7["ballots_sent"].dropna().sum()) == 100
+    # 37007 hides all four rows without a rollover; 37015, one ballot away, hides only three.
+    for fips, shown in (("37007", {}), ("37015", {"WHITE": 100})):
+        rows_left = sup_df[sup_df["county_fips_2022"] == fips].set_index("race")
+        assert set(rows_left.index) == {"INDIGENOUS", "TWO_OR_MORE", "BLACK", "WHITE"}
+        assert int(rows_left["k_suppressed"].sum()) == 4 - len(shown)
+        assert rows_left["ballots_sent"].dropna().to_dict() == shown
 
     # 37177-style 37009 collapses entire stratum including zero-sent sibling.
     c9 = sup_df[sup_df["county_fips_2022"] == "37009"]
@@ -547,7 +590,7 @@ def test_canonical_2d_suppression_blocks_all_leaks_and_regressions(tmp_path: Pat
     county_agg = raw_df.groupby(
         ["Year", "election_date", "State_Abbr", "county_fips_2022", "county_name", "mail_channel"],
         as_index=False,
-    )[list(nc_mod.NC_RACE_K11_STRATUM_COMPLEMENTARY_COLS)].sum()
+    )[[c for c in nc_mod.NC_RACE_K11_STRATUM_COMPLEMENTARY_COLS if c in raw_df]].sum()
     race_pq = tmp_path / "race.parquet"
     county_pq = tmp_path / "county.parquet"
     _write_typed_race_parquet(nc_mod, sup_df, race_pq)
@@ -774,7 +817,7 @@ def _run_suppression_with_invariants(
     county_agg = raw_df.groupby(
         ["Year", "election_date", "State_Abbr", "county_fips_2022", "county_name", "mail_channel"],
         as_index=False,
-    )[list(nc_mod.NC_RACE_K11_STRATUM_COMPLEMENTARY_COLS)].sum()
+    )[[c for c in nc_mod.NC_RACE_K11_STRATUM_COMPLEMENTARY_COLS if c in raw_df]].sum()
     race_pq = tmp_path / "race.parquet"
     county_pq = tmp_path / "county.parquet"
     _write_typed_race_parquet(nc_mod, sup_df, race_pq)
@@ -787,7 +830,7 @@ def test_secondary_returned_residual_closure_and_candidate_order(tmp_path: Path)
     """Block small ballots_returned residuals and prefer ret>0 partners before ret=0 siblings."""
     nc_mod = _load_nc_mod()
     rows = [
-        # 37021: two primary-suppressed rows (sent=50, ret=2) x 2 + published D(100, 90).
+        # 37021: two primary-suppressed rows (sent=50, ret=2) x 2 + published D(110, 90).
         _make_race_row(
             fips="37021", county="BUNCOMBE", race="ASIAN", sent=50, returned=2, accepted=2
         ),
@@ -795,15 +838,19 @@ def test_secondary_returned_residual_closure_and_candidate_order(tmp_path: Path)
             fips="37021", county="BUNCOMBE", race="BLACK", sent=50, returned=2, accepted=2
         ),
         _make_race_row(
-            fips="37021", county="BUNCOMBE", race="WHITE", sent=100, returned=90, accepted=90
+            fips="37021", county="BUNCOMBE", race="WHITE", sent=110, returned=90, accepted=90
         ),
-        # 37023: variant with zero-returned sibling C(20, 0) -> must pick D(100, 90) before C.
+        # 37023: variant with zero-returned sibling C(20, 0) -> must pick D(110, 90) before C.
         _make_race_row(fips="37023", county="BURKE", race="ASIAN", sent=50, returned=2, accepted=2),
         _make_race_row(fips="37023", county="BURKE", race="BLACK", sent=50, returned=2, accepted=2),
         _make_race_row(fips="37023", county="BURKE", race="OTHER", sent=20, returned=0, accepted=0),
-        _make_race_row(
-            fips="37023", county="BURKE", race="WHITE", sent=100, returned=90, accepted=90
-        ),
+        # Day 1 leaves 18 of D's ballots. The usual 9 would be too few to hide A and B among.
+        {
+            **_make_race_row(
+                fips="37023", county="BURKE", race="WHITE", sent=110, returned=90, accepted=90
+            ),
+            "share_arrived_by_t1": 0.8,
+        },
         # 37025: variant with no other ret>0 row -> collapses entire stratum to ALL_SUPPRESSED.
         _make_race_row(
             fips="37025", county="CABARRUS", race="ASIAN", sent=50, returned=2, accepted=2
@@ -849,7 +896,7 @@ def test_subcount_residual_slack_boundaries_and_dtype_safety(tmp_path: Path) -> 
             fips="37031",
             county="CARTERET",
             race="ASIAN",
-            sent=60,
+            sent=70,
             returned=50,
             accepted=30,
             rej_late=3,
@@ -859,7 +906,7 @@ def test_subcount_residual_slack_boundaries_and_dtype_safety(tmp_path: Path) -> 
             fips="37031",
             county="CARTERET",
             race="BLACK",
-            sent=60,
+            sent=70,
             returned=50,
             accepted=30,
             rej_late=4,
@@ -880,7 +927,7 @@ def test_subcount_residual_slack_boundaries_and_dtype_safety(tmp_path: Path) -> 
             fips="37033",
             county="CASWELL",
             race="ASIAN",
-            sent=60,
+            sent=70,
             returned=50,
             accepted=30,
             rej_late=5,
@@ -890,7 +937,7 @@ def test_subcount_residual_slack_boundaries_and_dtype_safety(tmp_path: Path) -> 
             fips="37033",
             county="CASWELL",
             race="BLACK",
-            sent=60,
+            sent=70,
             returned=50,
             accepted=30,
             rej_late=6,
@@ -911,7 +958,7 @@ def test_subcount_residual_slack_boundaries_and_dtype_safety(tmp_path: Path) -> 
             fips="37035",
             county="CATAWBA",
             race="ASIAN",
-            sent=60,
+            sent=70,
             returned=50,
             accepted=30,
             rej_late=4,
@@ -921,7 +968,7 @@ def test_subcount_residual_slack_boundaries_and_dtype_safety(tmp_path: Path) -> 
             fips="37035",
             county="CATAWBA",
             race="BLACK",
-            sent=60,
+            sent=70,
             returned=50,
             accepted=30,
             rej_late=4,
@@ -931,7 +978,7 @@ def test_subcount_residual_slack_boundaries_and_dtype_safety(tmp_path: Path) -> 
             fips="37035",
             county="CATAWBA",
             race="HISPANIC",
-            sent=60,
+            sent=70,
             returned=50,
             accepted=30,
             rej_late=4,
@@ -952,7 +999,7 @@ def test_subcount_residual_slack_boundaries_and_dtype_safety(tmp_path: Path) -> 
             fips="37037",
             county="CHATHAM",
             race="ASIAN",
-            sent=60,
+            sent=70,
             returned=50,
             accepted=50,
             cured=4,
@@ -961,7 +1008,7 @@ def test_subcount_residual_slack_boundaries_and_dtype_safety(tmp_path: Path) -> 
             fips="37037",
             county="CHATHAM",
             race="BLACK",
-            sent=60,
+            sent=70,
             returned=50,
             accepted=50,
             cured=5,
@@ -998,11 +1045,11 @@ def test_collapse_none_enforces_step2b_and_guards_reject_bad_inputs() -> None:
             fips="37041", county="CHOWAN", race="BLACK", sent=50, returned=2, accepted=2
         ),
         _make_race_row(
-            fips="37041", county="CHOWAN", race="WHITE", sent=100, returned=90, accepted=90
+            fips="37041", county="CHOWAN", race="WHITE", sent=110, returned=90, accepted=90
         ),
     ]
     sup_df = nc_mod.apply_k11_primary_and_complementary_suppression(
-        pd.DataFrame(rows),
+        pd.DataFrame(rows).filter(regex="^(?!share_arrived_by_t[731])"),  # no counts, no shares
         stratum_cols=("Year", "county_fips_2022", "mail_channel"),
         primary_count_col="ballots_sent",
         secondary_count_col="ballots_returned",
@@ -1282,7 +1329,7 @@ def test_raw_count_strict_type_guards_and_public_api_edges() -> None:
     assert collapsed["suppression_kind"].dtype == pd.ArrowDtype(pa.string())
 
 
-def test_seeded_random_strata_satisfy_all_31_duckdb_invariants(tmp_path: Path) -> None:
+def test_seeded_random_strata_satisfy_every_duckdb_invariant(tmp_path: Path) -> None:
     """Fuzz 500 seeded random 1-5-row strata covering post-eday and cured couplings."""
     nc_mod = _load_nc_mod()
     rng = random.Random(20261228)
