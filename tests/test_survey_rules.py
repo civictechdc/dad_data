@@ -1665,5 +1665,7 @@ def test_nd_2006_zero_registration_keeps_turnout_voters_and_flags_zero_ballots()
             'SELECT "FIPSCode", voters, turnout_tot, ballots_unanswered FROM jurisdictions'
         ).fetchall()
     }
+    # The state registers nobody, so the question doesn't apply. A 0 would say that nobody could vote.
+    assert con.execute("SELECT count(regist_tot), count(regist_actv) FROM jurisdictions").fetchone() == (0, 0)
     assert rows["3801700000"] == (50000.0, 50000.0, False)
     assert rows["3800100000"][2] is True

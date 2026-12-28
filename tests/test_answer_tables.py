@@ -1142,7 +1142,7 @@ def test_state_totals_applies_state_total_set_overrides() -> None:
     ).fetchone() == (2308258.0, round(2308258.0 / 3000000.0, 6), False)
 
 
-def test_jurisdictions_routes_row_size_rows_county_total_and_bedford_51515() -> None:
+def test_a_wrong_number_empties_its_county_but_not_its_states_total() -> None:
     con = duckdb.connect()
     con.execute("CREATE MACRO regexp_like(text, pattern) AS regexp_matches(text, pattern)")
     con.execute("CREATE MACRO code(x) AS lower(trim(x))")
@@ -1163,15 +1163,18 @@ def test_jurisdictions_routes_row_size_rows_county_total_and_bedford_51515() -> 
         CREATE TABLE office_errors ("Year" INTEGER, "State_Abbr" VARCHAR, fips_10_digit VARCHAR,
           any_error BOOLEAN, registration_error BOOLEAN);
         INSERT INTO timeseries (eavs_row_id, "Year", "State_Abbr", "FIPSCode", "Jurisdiction_Name", regist_tot, turnout_tot) VALUES
-          -- UT 2016: cause='size' row blank must leave both county_rows and state_rows/state_totals.
+          -- UT 2016: a wrong number empties its county. The state's total keeps it, as leaving it out makes a hole.
           ('2016|UT|49009', 2016, 'UT', '4900900000', 'DAGGETT COUNTY', 1000, 900),
           ('2016|UT|49011', 2016, 'UT', '4901100000', 'DAVIS COUNTY', 10000, 7000),
-          -- VT 2024: cause='rows' swap blanks in county_rows but stays in state_rows/state_totals.
+          -- VT 2024: two towns' swapped numbers still add up for their county and their state.
           ('2024|VT|5000724175', 2024, 'VT', '5000724175', 'ESSEX TOWN', 5000, 3000),
           ('2024|VT|5000724400', 2024, 'VT', '5000724400', 'ESSEX JUNCTION', 4000, 2500),
           -- IL 2008: county_total blank suppresses Cook+Chicago in county_rows, keeps Chicago in state_rows.
           ('2008|IL|17031', 2008, 'IL', '1703100000', 'COOK COUNTY', 100000, 70000),
           ('2008|IL|17140', 2008, 'IL', '1714000000', 'CHICAGO CITY', 90000, 60000),
+          -- IL 2006: the county office's wrong number empties the county, which the city's office is in too.
+          ('2006|IL|17113', 2006, 'IL', '1711300000', 'MCLEAN COUNTY', 60000, 23),
+          ('2006|IL|17113C', 2006, 'IL', '1706100000', 'BLOOMINGTON CITY', 40000, 18508),
           -- VA 2012: Bedford City (51515, NULL FIPSCode) row blank does not blank parent Bedford County (51019).
           ('2012|VA|51515', 2012, 'VA', NULL, 'BEDFORD CITY', 4000, 3000),
           ('2012|VA|51019', 2012, 'VA', '5101900000', 'BEDFORD COUNTY', 50000, 35000);
@@ -1182,9 +1185,12 @@ def test_jurisdictions_routes_row_size_rows_county_total_and_bedford_51515() -> 
           ('2024|VT|5000724400', '5000724400', 'municipality_single_county', false, '50007', '50007'),
           ('2008|IL|17031', '17031', 'county', false, '17031', '17031'),
           ('2008|IL|17140', '1714000000', 'municipal_board', false, '17031', '17031'),
+          ('2006|IL|17113', '17113', 'county', false, '17113', '17113'),
+          ('2006|IL|17113C', '1706100000', 'municipal_board', false, '17113', '17113'),
           ('2012|VA|51515', '51515', 'county', false, '51515', '51019'),
           ('2012|VA|51019', '51019', 'county', false, '51019', '51019');
         INSERT INTO corrections VALUES
+          (2006, 'IL', '1711300000', 'MCLEAN COUNTY', '17113', 'row', 'size', 'blank', 'turnout_tot', NULL),
           (2016, 'UT', '4900900000', 'DAGGETT COUNTY', '49009', 'row', 'size', 'blank', 'turnout_tot', NULL),
           (2024, 'VT', '5000724175', 'ESSEX TOWN', '5000724175', 'row', 'rows', 'blank', 'turnout_tot', NULL),
           (2008, 'IL', NULL, NULL, '17031', 'county_total', 'size', 'blank', 'turnout_tot', NULL),
@@ -1199,10 +1205,12 @@ def test_jurisdictions_routes_row_size_rows_county_total_and_bedford_51515() -> 
         ).fetchall()
     }
     assert cr["2016|UT|49009"] == (1000.0, None)
-    assert cr["2024|VT|5000724175"] == (5000.0, None)
+    assert cr["2024|VT|5000724175"] == (5000.0, 3000.0)
+    assert cr["2006|IL|17113"] == (60000.0, None)
+    assert cr["2006|IL|17113C"] == (40000.0, None)
     assert cr["2008|IL|17031"] == (100000.0, None)
     assert cr["2008|IL|17140"] == (90000.0, None)
-    assert cr["2012|VA|51515"] == (None, 3000.0)
+    assert cr["2012|VA|51515"] == (4000.0, 3000.0)
     assert cr["2012|VA|51019"] == (50000.0, 35000.0)
     sr = {
         r[0]: (r[1], r[2])
@@ -1210,10 +1218,10 @@ def test_jurisdictions_routes_row_size_rows_county_total_and_bedford_51515() -> 
             "SELECT eavs_row_id, regist_tot, turnout_tot FROM state_rows"
         ).fetchall()
     }
-    assert sr["2016|UT|49009"] == (1000.0, None)
+    assert sr["2016|UT|49009"] == (1000.0, 900.0)
     assert sr["2024|VT|5000724175"] == (5000.0, 3000.0)
     assert sr["2008|IL|17140"] == (90000.0, 60000.0)
-    assert sr["2012|VA|51515"] == (None, 3000.0)
+    assert sr["2012|VA|51515"] == (4000.0, 3000.0)
     assert sr["2012|VA|51019"] == (50000.0, 35000.0)
     st = {
         r[0]: (r[1], r[2])
@@ -1221,19 +1229,12 @@ def test_jurisdictions_routes_row_size_rows_county_total_and_bedford_51515() -> 
             'SELECT "State_Abbr", turnout_tot, is_turnout_all_zero FROM state_totals'
         ).fetchall()
     }
-    assert st["UT"] == (7000.0, False)
+    assert st["UT"] == (7900.0, False)
     assert st["VT"] == (5500.0, False)
     assert st["IL"] == (130000.0, False)
-    # All-zero state with cause='size' blank must not report is_turnout_all_zero=True.
-    con.execute("UPDATE timeseries SET turnout_tot = 0 WHERE \"State_Abbr\" = 'UT'")
-    for name in ("jurisdictions", "state_rows", "state_totals"):
-        con.execute(f"CREATE OR REPLACE TABLE {name} AS {answer_sql(name)}")
-    assert con.execute(
-        "SELECT is_turnout_all_zero FROM state_totals WHERE \"State_Abbr\" = 'UT'"
-    ).fetchone() == (False,)
 
 
-def test_county_rows_applies_town_and_bedford_51515_without_leaking_siblings() -> None:
+def test_county_rows_keep_a_towns_wrong_number_unless_the_county_is_marked() -> None:
     con = duckdb.connect()
     con.execute("CREATE MACRO regexp_like(text, pattern) AS regexp_matches(text, pattern)")
     con.execute("CREATE MACRO code(x) AS lower(trim(x))")
@@ -1254,8 +1255,8 @@ def test_county_rows_applies_town_and_bedford_51515_without_leaking_siblings() -
           county_fips_2022, county_fips_2020, geo_resolution, regist_tot, turnout_tot, wrong_row, wrong_county) VALUES
           ('2012|VA|51515', 2012, 'VA', NULL, 'BEDFORD CITY', '51019', '51515', 'county', 4000, 3000, '^(regist_tot)$', NULL),
           ('2012|VA|51019', 2012, 'VA', '5101900000', 'BEDFORD COUNTY', '51019', '51019', 'county', 50000, 35000, NULL, NULL),
-          ('2020|IL|17031', 2020, 'IL', '1703100000', 'COOK COUNTY', '17031', '17031', 'county', 100000, 70000, '^(turnout_tot)$', NULL),
-          ('2020|IL|17140', 2020, 'IL', '1714000000', 'CHICAGO CITY', '17031', '17031', 'municipal_board', 90000, 60000, NULL, NULL),
+          ('2020|IL|17031', 2020, 'IL', '1703100000', 'COOK COUNTY', '17031', '17031', 'county', 100000, 70000, '^(turnout_tot)$', '^(turnout_tot)$'),
+          ('2020|IL|17140', 2020, 'IL', '1714000000', 'CHICAGO CITY', '17031', '17031', 'municipal_board', 90000, 60000, NULL, '^(turnout_tot)$'),
           ('2024|CT|0900174190', 2024, 'CT', '0900174190', 'STRATFORD TOWN', '09120', '09001', 'municipality_single_county', 18000, 12000, '^(regist_tot)$', NULL);
     """)
     con.execute(f"CREATE TABLE county_rows AS {answer_sql('county_rows')}")
@@ -1266,11 +1267,11 @@ def test_county_rows_applies_town_and_bedford_51515_without_leaking_siblings() -
         ).fetchall()
     }
     assert got == {
-        "2012|VA|51515": (None, 3000.0),
+        "2012|VA|51515": (4000.0, 3000.0),
         "2012|VA|51019": (50000.0, 35000.0),
         "2020|IL|17031": (100000.0, None),
-        "2020|IL|17140": (90000.0, 60000.0),
-        "2024|CT|0900174190": (None, 12000.0),
+        "2020|IL|17140": (90000.0, None),
+        "2024|CT|0900174190": (18000.0, 12000.0),
     }
 
 
