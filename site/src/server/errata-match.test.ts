@@ -432,4 +432,55 @@ test('real upstream_errata.csv rows match expected measures without over-flaggin
   assertRow('NC_2024_WAKE_EARLY_SITES_COPIED', 'voters_per_polling_place', false);
   assertRow('SD_2024_OVERSEAS_SENT_TOO_HIGH', 'uocava_rejection_rate', false);
   assertRow('SD_2024_OVERSEAS_SENT_TOO_HIGH', 'uocava_return_rate', true);
+  assertRow('ID_2016_ZEROS_IN_A_LIST', 'uocava_rejection_rate', true);
+  assertRow('ID_2016_ZEROS_IN_A_LIST', 'uocava_return_rate', false);
+  assertRow('NJ_2020_WRITE_IN_REASON_NOT_RECORDED', 'uocava_rejection_rate', true);
+  assertRow('NJ_2020_WRITE_IN_REASON_NOT_RECORDED', 'uocava_return_rate', false);
+  assertRow('AR_2018_NOT_OVERSEAS_VOTERS', 'uocava_rejection_rate', true);
+  assertRow('AR_2018_NOT_OVERSEAS_VOTERS', 'uocava_return_rate', true);
+  assertRow('CA_2012_NOT_OVERSEAS_VOTERS', 'uocava_rejection_rate', true);
+  assertRow('CA_2012_NOT_OVERSEAS_VOTERS', 'uocava_return_rate', true);
+  assertRow('FL_2016_NOT_OVERSEAS_VOTERS', 'uocava_rejection_rate', true);
+  assertRow('FL_2016_NOT_OVERSEAS_VOTERS', 'uocava_return_rate', true);
+  assertRow('NC_2006_MAIL_BALLOTS_AS_OVERSEAS', 'uocava_rejection_rate', true);
+  assertRow('NC_2006_MAIL_BALLOTS_AS_OVERSEAS', 'uocava_return_rate', true);
+  assertRow('AL_2006_BALLOTS_DO_NOT_FIT', 'uocava_rejection_rate', false);
+  assertRow('AL_2006_BALLOTS_DO_NOT_FIT', 'uocava_return_rate', false);
+  assertRow('CO_2024_DROP_BOX_BALLOTS_TOO_LOW', 'uocava_rejection_rate', false);
+  assertRow('CO_2024_DROP_BOX_BALLOTS_TOO_LOW', 'uocava_return_rate', false);
+
+  // Synthetic controls for FWAB receipt/count prefixes and mixed turnout_uocava exclusions
+  for (const col of ['fwab_rec_tot', 'fwab_count_tot']) {
+    assert.equal(
+      erratumMatchesPlace(makeErratum({ affected_columns: col }), {
+        stateAbbr: 'TX',
+        year: 2024,
+        measureKey: 'uocava_rejection_rate',
+      }),
+      true,
+      `${col} -> uocava_rejection_rate`,
+    );
+    assert.equal(
+      erratumMatchesPlace(makeErratum({ affected_columns: col }), {
+        stateAbbr: 'TX',
+        year: 2024,
+        measureKey: 'uocava_return_rate',
+      }),
+      true,
+      `${col} -> uocava_return_rate`,
+    );
+  }
+  for (const mixedCols of ['turnout_uocava;turnout_mail', 'turnout_uocava;turnout_*', 'turnout_uocava;turnout_allmail']) {
+    for (const measureKey of ['uocava_return_rate', 'uocava_rejection_rate'] as const) {
+      assert.equal(
+        erratumMatchesPlace(makeErratum({ affected_columns: mixedCols }), {
+          stateAbbr: 'TX',
+          year: 2024,
+          measureKey,
+        }),
+        false,
+        `${mixedCols} must not match ${measureKey}`,
+      );
+    }
+  }
 });

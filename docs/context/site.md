@@ -1,7 +1,7 @@
 # Dad Site Pod Brief (`docs/context/site.md`)
 
-- **Owned paths:** `site/**` (145 files / 85,872 LOC in `site/src/`, 26 test files, `site/e2e/`, `site/scripts/`, `site/design/`, `site/public/`, `site/package.json`)
-- **Last verified commit:** `2054293` (2026-12-28)
+- **Owned paths:** `site/**` (156 files / 90,428 LOC in `site/src/`, 28 test files, `site/e2e/`, `site/scripts/`, `site/design/`, `site/public/`, `site/package.json`)
+- **Last verified commit:** `4e3222c` (2026-12-28)
 - **Expert pod:** `expert-site`
 - **Related briefs:** [INDEX.md](INDEX.md) · [TRADEOFFS.md](TRADEOFFS.md) · [tools.md](tools.md) · [quality-publish.md](quality-publish.md) · [answers.md](answers.md) · [devops-infra.md](devops-infra.md)
 
@@ -22,11 +22,13 @@ Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curat
   - `site/src/server/findings.ts:FINDING_RULES` (1,513L) — visitor-facing finding rules and place thresholds.
   - `site/src/server/topic-pages.ts:buildTopicCards` (1,185L) — topic cards, state reporting bars, and plain-language labels.
   - `site/src/server/analytics.ts:MUNICIPALITY_EAVS_STATES` (967L) — New England / county+board EAVS geography definitions, `expandSearchQuery` jargon translation, analytical helpers, and `erratumMatchesPlace` re-export.
-  - `site/src/server/errata-match.ts:erratumMatchesPlace` & `site/src/server/errata-match.ts:MEASURE_ERRATA_PATTERNS` (101L) — pure browser-safe measure/year/place errata matching across all `MEASURE_SPECS` and `RATES` keys.
+  - `site/src/server/errata-match.ts:erratumMatchesPlace` & `site/src/server/errata-match.ts:MEASURE_ERRATA_PATTERNS` (105L) — pure browser-safe measure/year/place errata matching across all `MEASURE_SPECS` and `RATES` keys, including `fwab_*` and UOCAVA-only `turnout_uocava` columns.
   - `site/src/server/missing.ts:showCount` & `site/src/server/missing.ts:countMissingReason` (172L) — sentinel-aware count/metric display labels (`Does not apply`, `Not available`, inconsistent filed precedence) and policy-driven non-registration inference shared across state, county, and town pages.
   - `site/src/server/table-corrections-meta.ts:tableCorrectionsForAlias` & `site/src/server/table-corrections-meta.ts:allTableCorrectionSummaries` (207L) — dual-source (`site_overlay`, `build_applied`, raw-source `applied_downstream`) primary-source table-correction metadata surfaced on `/data/:alias` and `/how-we-know`.
-  - `site/src/server/search.ts:searchIndex` & `site/src/server/search.ts:parseDistrictQuery` (576L) — pure browser-safe Stage-0 exact-pinned search across states, congressional districts, counties/FIPS, VCUs, all 9 topics (deduped against `leadQuestion`), findings, questions, measures, and datasets.
+  - `site/src/server/search.ts:searchIndex` & `site/src/server/search.ts:parseDistrictQuery` (577L) — pure browser-safe Stage-0 exact-pinned search across states, congressional districts, counties/FIPS, VCUs, all 9 topics (deduped against `leadQuestion`), findings, questions, measures, datasets, and underscore-normalized EAVS jargon queries.
   - `site/src/server/search-index.ts:buildSearchIndex` (81L) — server-side `/api/search-index` builder (injectable `loadDistricts` seam) populating 435+ districts and all 9 `TOPICS` for Express and static builds.
+  - `site/src/server/ddk-client.ts:loadParquetTable` & `site/src/server/ddk-client.ts:configureDdkClientForTest` (470L) — DDK manifest/Parquet loader with strict SHA-256 verification, per-URL in-flight download deduplication, opt-in `DAD_PARQUET_CACHE_DIR` disk cache, and test DI seam.
+  - `site/src/server/parquet-disk-cache.ts:createDiskParquetCache` & `site/src/server/parquet-disk-cache.ts:verifySha256Hex` (167L) — Node-only content-addressed Parquet byte cache (atomic `wx` temp-file rename, `lstat` symlink rejection, strict release/SHA-256 path guards, bounded mtime eviction).
   - `site/src/server/core-store.ts:MEASURE_SPECS` (998L) — typed measure specs and county-year store records.
 - Shared poller contract (cross-pod with `tools/wait_time_poller`):
   - `site/src/normalize.ts:ALLOWED_TELEMETRY_KEYS` & `site/src/normalize.ts:isForbiddenPiiField` (1,023L).
@@ -48,9 +50,10 @@ Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curat
 
 ## DI Seams & Test Surface
 
-- `site/src/server/data-service.ts:withCoreStoreForTest` injects synthetic `CoreStore` inputs without hitting network Parquet downloads; `site/src/server/search-index.ts:buildSearchIndex` injects `loadDistricts` for offline search-index tests.
-- Pure tests (`npm run typecheck && npm run test:unit`) run fast with `tsx --test` (17 files listed in `site/package.json`).
-- Live/contract tests (`npm run test:live`, 8 files) + static test (`npm run test:static`).
+- `site/src/server/data-service.ts:withCoreStoreForTest` injects synthetic `CoreStore` inputs without hitting network Parquet downloads; `site/src/server/search-index.ts:buildSearchIndex` injects `loadDistricts` for offline search-index tests; `site/src/server/ddk-client.ts:configureDdkClientForTest` injects `fetchFn`, `nowFn`, `diskCache`, and `retryWaitsMs` without monkey-patching globals.
+- Opt-in `DAD_PARQUET_CACHE_DIR` caches SHA-256-verified immutable Parquet bytes across `test:live` and `build:static` processes (disabled by default; zero disk writes when unset).
+- Pure tests (`npm run typecheck && npm run test:unit`) run fast with `tsx --test` (19 files listed in `site/package.json`).
+- Live/contract tests (`npm run test:live`, 8 files) + static test (`npm run test:static`, 1 file).
 - Full CI parity: `cd site && npm run typecheck && npm test && npm run build && npm start & npm run test:e2e` and `SITE_URL=https://vote.civictechdc.org npm run build:static && npm run test:static` (+ static E2E/smoke with Playwright).
 
 ## Prior Decisions & Tradeoffs

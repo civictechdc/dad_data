@@ -538,3 +538,64 @@ test('Nonsense queries return totalCount 0 and bestMatch null', () => {
   const purcellFindings = searchIndex(indexWithLawFinding, 'Purcell');
   assert.ok(purcellFindings.groups.findings.some((f) => f.id === 'law-finding-1'));
 });
+
+test('sesw4dd-iqwt: underscore-delimited EAVS columns and erratum IDs match jargon while exact datasets and Ada_County guards hold', () => {
+  const index = makeBaseIndex({
+    datasets: [
+      ...makeBaseIndex().datasets,
+      {
+        alias: 'usps-rto-county-exposure-2026',
+        name: 'Counties affected by later mail pickup',
+        layer: 'linked',
+        rows: 3235,
+        description: 'Share of each county more than 50 miles from a mail plant.',
+      },
+      {
+        alias: 'mail-lifecycle-funnel-7state',
+        name: 'Mail lifecycle funnel',
+        layer: 'linked',
+        rows: 1348,
+        description: 'Tracks requested, sent, returned, rejected, and counted mail ballots.',
+      },
+    ],
+  });
+
+  for (const [query, expectedPattern] of [
+    ['fpca_tot', /UOCAVA/i],
+    ['fwab_count_tot', /UOCAVA/i],
+    ['mail_cure_tot', /mail ballots/i],
+    ['prov_rej_tot', /provisional ballots/i],
+    ['bmd_count1', /voting equipment/i],
+    ['epb_count1', /voting equipment/i],
+    ['AL_2024_UOCAVA_MAIL_DUPLICATION', /UOCAVA/i],
+  ] as const) {
+    const res = searchIndex(index, query);
+    assert.ok(
+      res.jargonNote && expectedPattern.test(res.jargonNote),
+      `${query} expected jargonNote matching ${expectedPattern}, got ${JSON.stringify(res.jargonNote)}`,
+    );
+  }
+
+  // Exact dataset aliases still beat jargon banners in Stage-0 vs Stage-1 Best Match cascade
+  for (const [query, alias] of [
+    ['usps_rto_county_exposure_2026', 'usps-rto-county-exposure-2026'],
+    ['mail_lifecycle_funnel_7state', 'mail-lifecycle-funnel-7state'],
+    ['county_election_budgets_harmonized', 'county-election-budgets-harmonized'],
+  ] as const) {
+    const res = searchIndex(index, query);
+    assert.equal(res.bestMatch?.to, `/data/${alias}`, `${query} should resolve to /data/${alias}`);
+  }
+
+  // Underscore Ada_County must NOT trigger ADA disability jargon banner
+  const adaUnderscore = searchIndex(index, 'Ada_County');
+  assert.equal(adaUnderscore.jargonNote, null);
+  assert.equal(adaUnderscore.groups.topics.length, 0);
+
+  // Partial word negative controls stay unmatched
+  for (const partial of ['cureall', 'providence', 'dresden']) {
+    const res = searchIndex(index, partial);
+    assert.equal(res.jargonNote, null, partial);
+    assert.equal(res.totalCount, 0, partial);
+    assert.equal(res.bestMatch, null, partial);
+  }
+});

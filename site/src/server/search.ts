@@ -108,7 +108,8 @@ export function parseDistrictQuery(rawQuery: string): { stateAbbr: string; code:
 export function searchIndex(index: SearchIndex, rawQuery: string): SearchResponse {
   const query = rawQuery.trim();
   const parsedDistrict = parseDistrictQuery(query);
-  const { jargon: rawJargon } = expandSearchQuery(query);
+  const jargonQuery = query.replace(/_/g, ' ');
+  const { jargon: rawJargon } = expandSearchQuery(jargonQuery);
   const qLower = query.replace(/[\u2018\u2019]/g, "'").toLowerCase();
   const qNorm = normalizeExact(query);
   const rawTokens = qLower.split(/[^a-z0-9]+/).filter((t) => t.length >= 2);

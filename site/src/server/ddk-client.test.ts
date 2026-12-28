@@ -1,13 +1,19 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, utimes, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
 import {
   clearDdkCacheForTest,
+  configureDdkClientForTest,
   getDdkCatalog,
   loadedTables,
   loadOptionalParquetTable,
   loadParquetTable,
   validateParquetColumns,
 } from './ddk-client.js';
+import { createDiskParquetCache, verifySha256Hex } from './parquet-disk-cache.js';
 
 // Generated via pyarrow: columns Year (int64), question (string), State_Abbr (string), value (int64)
 // Rows: (2022, 'mail_ret', 'OH', 10), (2024, 'mail_ret', 'PA', 20), (2024, 'turnout_tot', 'MI', 30)
@@ -313,4 +319,262 @@ test('throws explicitly when attempting to load a multi-shard table', async (t) 
     () => loadParquetTable('multi-shard-table', ['State_Abbr']),
     /2 Parquet shards; multi-shard loading is not supported/,
   );
+});
+
+function sha256Hex(bytes: ArrayBuffer): string {
+  return createHash('sha256').update(Buffer.from(bytes)).digest('hex');
+}
+
+async function listAllFiles(dir: string): Promise<string[]> {
+  const out: string[] = [];
+  const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+  for (const entry of entries) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      out.push(...(await listAllFiles(full)));
+    } else {
+      out.push(full);
+    }
+  }
+  return out;
+}
+
+test('sedi8dd-xy8s: disk cache is disabled by default and writes nothing when unset', async (t) => {
+  const savedEnv = process.env.DAD_PARQUET_CACHE_DIR;
+  delete process.env.DAD_PARQUET_CACHE_DIR;
+  const cacheDir = await mkdtemp(path.join(os.tmpdir(), 'dad-parquet-disabled-'));
+  t.after(async () => {
+    if (savedEnv !== undefined) process.env.DAD_PARQUET_CACHE_DIR = savedEnv;
+    clearDdkCacheForTest();
+    await rm(cacheDir, { recursive: true, force: true });
+  });
+  clearDdkCacheForTest();
+  const sample = sampleParquetBytes();
+  const digest = sha256Hex(sample);
+  configureDdkClientForTest({
+    fetchFn: makeFetchRouter({
+      tables: () => [
+        {
+          table_name: 'sample-metrics',
+          members: [{ url: 'https://example.invalid/release-aaa111/sample.parquet', row_count: 3, size_bytes: sample.byteLength, sha256: digest }],
+        },
+      ],
+    }) as typeof fetch,
+    retryWaitsMs: [0],
+  });
+
+  const rows = await loadParquetTable('sample-metrics', ['State_Abbr', 'value']);
+  assert.equal(rows.length, 3);
+  assert.deepEqual(await listAllFiles(cacheDir), []);
+
+  // Even when disk cache is disabled, manifest SHA-256 mismatch still fails closed
+  clearDdkCacheForTest();
+  configureDdkClientForTest({
+    fetchFn: makeFetchRouter({
+      tables: () => [
+        {
+          table_name: 'sample-metrics',
+          members: [{ url: 'https://example.invalid/release-aaa111/sample.parquet', row_count: 3, size_bytes: sample.byteLength, sha256: 'f'.repeat(64) }],
+        },
+      ],
+    }) as typeof fetch,
+    retryWaitsMs: [0],
+  });
+  await assert.rejects(() => loadParquetTable('sample-metrics', ['State_Abbr']), /SHA-256 digest mismatch/);
+
+  // Enabling DAD_PARQUET_CACHE_DIR activates disk caching end-to-end across in-memory resets
+  process.env.DAD_PARQUET_CACHE_DIR = cacheDir;
+  let envFetches = 0;
+  const envFetch = makeFetchRouter({
+    tables: () => [
+      {
+        table_name: 'sample-metrics',
+        members: [{ url: 'https://example.invalid/release-aaa111/sample.parquet', row_count: 3, size_bytes: sample.byteLength, sha256: digest }],
+      },
+    ],
+    onRequest: (url) => {
+      if (url.endsWith('.parquet')) envFetches += 1;
+      return null;
+    },
+  }) as typeof fetch;
+  clearDdkCacheForTest();
+  configureDdkClientForTest({ fetchFn: envFetch, retryWaitsMs: [0] });
+  assert.equal((await loadParquetTable('sample-metrics', ['State_Abbr'])).length, 3);
+  assert.equal(envFetches, 1);
+  clearDdkCacheForTest();
+  configureDdkClientForTest({ fetchFn: envFetch, retryWaitsMs: [0] });
+  assert.equal((await loadParquetTable('sample-metrics', ['State_Abbr'])).length, 3);
+  assert.equal(envFetches, 1);
+});
+
+test('sedi8dd-xy8s: content-addressed disk cache serves hits, recovers from corruption, rejects bad network digests, skips absent sha256, and blocks traversal', async (t) => {
+  const cacheDir = await mkdtemp(path.join(os.tmpdir(), 'dad-parquet-cache-'));
+  const outsideDir = await mkdtemp(path.join(os.tmpdir(), 'dad-parquet-outside-'));
+  t.after(async () => {
+    clearDdkCacheForTest();
+    await rm(cacheDir, { recursive: true, force: true });
+    await rm(outsideDir, { recursive: true, force: true });
+  });
+
+  const sample = sampleParquetBytes();
+  const digest = sha256Hex(sample);
+  assert.equal(verifySha256Hex(sample, digest), true);
+  assert.equal(verifySha256Hex(sample, digest.toUpperCase()), true);
+  assert.equal(verifySha256Hex(sample, 'not-a-hex-digest'), false);
+
+  const diskCache = createDiskParquetCache(cacheDir);
+  let parquetFetches = 0;
+  const makeConfiguredFetch = (releaseId: string, memberSha: string | null) =>
+    makeFetchRouter({
+      releaseId: () => releaseId,
+      tables: () => [
+        {
+          table_name: 'sample-metrics',
+          members: [
+            {
+              url: `https://example.invalid/${releaseId}/sample.parquet`,
+              row_count: 3,
+              size_bytes: sample.byteLength,
+              ...(memberSha ? { sha256: memberSha } : {}),
+            },
+          ],
+        },
+      ],
+      onRequest: (url) => {
+        if (url.endsWith('.parquet')) parquetFetches += 1;
+        return null;
+      },
+    }) as typeof fetch;
+
+  // 1) Cache miss writes content-addressed file atomically
+  clearDdkCacheForTest();
+  configureDdkClientForTest({ fetchFn: makeConfiguredFetch('rel-1', digest), diskCache, retryWaitsMs: [0] });
+  const r1 = await loadParquetTable('sample-metrics', ['State_Abbr', 'value']);
+  assert.equal(r1.length, 3);
+  assert.equal(parquetFetches, 1);
+  const expectedPath = path.join(cacheDir, 'rel-1', `${digest}.parquet`);
+  assert.equal((await readFile(expectedPath)).byteLength, sample.byteLength);
+
+  // 2) After clearing in-memory caches, disk cache hit performs ZERO parquet fetches
+  clearDdkCacheForTest();
+  configureDdkClientForTest({ fetchFn: makeConfiguredFetch('rel-1', digest), diskCache, retryWaitsMs: [0] });
+  const r2 = await loadParquetTable('sample-metrics', ['State_Abbr', 'value']);
+  assert.deepEqual(r2, r1);
+  assert.equal(parquetFetches, 1);
+
+  // 3) Tampered cached file fails closed, gets unlinked, refetches fresh bytes, and repopulates valid cache
+  await writeFile(expectedPath, Buffer.from('corrupted-bytes'));
+  clearDdkCacheForTest();
+  configureDdkClientForTest({ fetchFn: makeConfiguredFetch('rel-1', digest), diskCache, retryWaitsMs: [0] });
+  const r3 = await loadParquetTable('sample-metrics', ['State_Abbr', 'value']);
+  assert.deepEqual(r3, r1);
+  assert.equal(parquetFetches, 2);
+  const reloaded = await readFile(expectedPath);
+  assert.equal(
+    sha256Hex(reloaded.buffer.slice(reloaded.byteOffset, reloaded.byteOffset + reloaded.byteLength) as ArrayBuffer),
+    digest,
+  );
+
+  // 4) Bad manifest sha256 on downloaded payload throws explicitly and writes zero cache files
+  const badDigest = '0'.repeat(64);
+  clearDdkCacheForTest();
+  configureDdkClientForTest({ fetchFn: makeConfiguredFetch('rel-bad', badDigest), diskCache, retryWaitsMs: [0] });
+  await assert.rejects(() => loadParquetTable('sample-metrics', ['State_Abbr']), /SHA-256 digest mismatch/);
+  assert.equal((await listAllFiles(cacheDir)).some((p) => p.includes('rel-bad')), false);
+
+  // 5) Absent sha256 in manifest never writes to disk cache
+  clearDdkCacheForTest();
+  configureDdkClientForTest({ fetchFn: makeConfiguredFetch('rel-nosha', null), diskCache, retryWaitsMs: [0] });
+  const rNoSha = await loadParquetTable('sample-metrics', ['State_Abbr']);
+  assert.equal(rNoSha.length, 3);
+  assert.equal((await listAllFiles(cacheDir)).some((p) => p.includes('rel-nosha')), false);
+
+  // 6) Path traversal releaseId and malformed sha256 fail closed without touching outside cacheDir
+  await diskCache.put('../../escape', digest, sample);
+  assert.equal(await diskCache.get('../../escape', digest), null);
+  await diskCache.put('rel-ok', 'bad-sha', sample);
+  assert.equal(await diskCache.get('rel-ok', 'bad-sha'), null);
+  assert.deepEqual(await listAllFiles(outsideDir), []);
+  assert.equal((await listAllFiles(cacheDir)).some((p) => p.includes('escape')), false);
+});
+
+test('sedi8dd-xy8s: concurrent loadParquetTable calls for different projections deduplicate into one parquet download', async (t) => {
+  t.after(() => {
+    clearDdkCacheForTest();
+  });
+  clearDdkCacheForTest();
+  let parquetFetches = 0;
+  let releaseDownload!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    releaseDownload = resolve;
+  });
+  configureDdkClientForTest({
+    fetchFn: makeFetchRouter({
+      onRequest: (url) => {
+        if (url.endsWith('.parquet')) {
+          parquetFetches += 1;
+          return gate.then(
+            () =>
+              new Response(sampleParquetBytes(), {
+                status: 200,
+                headers: { 'Content-Type': 'application/octet-stream' },
+              }),
+          );
+        }
+        return null;
+      },
+    }) as typeof fetch,
+    retryWaitsMs: [0],
+  });
+
+  await getDdkCatalog();
+  const p1 = loadParquetTable('sample-metrics', ['State_Abbr']);
+  const p2 = loadParquetTable('sample-metrics', ['Year', 'value']);
+  await new Promise((r) => setTimeout(r, 10));
+  releaseDownload();
+  const [rows1, rows2] = await Promise.all([p1, p2]);
+  assert.equal(parquetFetches, 1);
+  assert.deepEqual(
+    rows1.map((r) => r.State_Abbr),
+    ['OH', 'PA', 'MI'],
+  );
+  assert.deepEqual(
+    rows2.map((r) => r.value),
+    [10, 20, 30],
+  );
+});
+
+test('sedi8dd-xy8s: disk cache prunes oldest entries by count/bytes and refuses symlinked entries', async (t) => {
+  const cacheDir = await mkdtemp(path.join(os.tmpdir(), 'dad-parquet-prune-'));
+  const outsideDir = await mkdtemp(path.join(os.tmpdir(), 'dad-parquet-sym-'));
+  t.after(async () => {
+    await rm(cacheDir, { recursive: true, force: true });
+    await rm(outsideDir, { recursive: true, force: true });
+  });
+
+  const b1 = new TextEncoder().encode('parquet-payload-1').buffer as ArrayBuffer;
+  const b2 = new TextEncoder().encode('parquet-payload-2').buffer as ArrayBuffer;
+  const b3 = new TextEncoder().encode('parquet-payload-3').buffer as ArrayBuffer;
+  const h1 = sha256Hex(b1);
+  const h2 = sha256Hex(b2);
+  const h3 = sha256Hex(b3);
+
+  const bounded = createDiskParquetCache(cacheDir, { maxEntries: 2, maxTotalBytes: 1024 });
+  await bounded.put('rel-p', h1, b1);
+  await utimes(path.join(cacheDir, 'rel-p', `${h1}.parquet`), new Date(1_000), new Date(1_000));
+  await bounded.put('rel-p', h2, b2);
+  await utimes(path.join(cacheDir, 'rel-p', `${h2}.parquet`), new Date(2_000), new Date(2_000));
+  await bounded.put('rel-p', h3, b3);
+
+  assert.equal(await bounded.get('rel-p', h1), null, 'oldest entry should be pruned');
+  assert.notEqual(await bounded.get('rel-p', h2), null);
+  assert.notEqual(await bounded.get('rel-p', h3), null);
+
+  // Symlinked cache entry must fail closed without reading outside target
+  const outsideFile = path.join(outsideDir, 'secret.parquet');
+  await writeFile(outsideFile, Buffer.from(b1));
+  const symDir = path.join(cacheDir, 'rel-sym');
+  await mkdir(symDir, { recursive: true });
+  await symlink(outsideFile, path.join(symDir, `${h1}.parquet`));
+  assert.equal(await bounded.get('rel-sym', h1), null);
 });

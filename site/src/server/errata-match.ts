@@ -8,8 +8,8 @@ export const MEASURE_ERRATA_PATTERNS: Readonly<Record<string, RegExp>> = {
   nonvoting_removal_rate: /\b(?:regist_(?:tot\b|\*)|remov_(?:novote\b|tot\b|\*))/i,
   provisional_rejection_per_1k: /\b(?:prov_|turnout_(?:tot\b|\*))/i,
   provisional_share_rejected: /\bprov_/i,
-  uocava_rejection_rate: /\b(?:uocava\b|retrn_|count_(?:tot\b|\*)|rej_)/i,
-  uocava_return_rate: /\b(?:uocava\b|trans_|retrn_)/i,
+  uocava_rejection_rate: /\b(?:uocava\b|retrn_|count_(?:tot\b|\*)|rej_|fwab_(?:rej_|rec_|count_))/i,
+  uocava_return_rate: /\b(?:uocava\b|trans_|retrn_|fwab_(?:rec_|count_))/i,
   turnout_rate: /\b(?:(?:eavs_)?turnout_(?:tot\b|\*)|(?:eavs_)?cvap(?:_est)?\b|uf_vep|uf_total_ballots_counted\b)/i,
   turnout_of_registered: /\b(?:turnout_(?:tot\b|\*)|regist_(?:tot\b|\*))/i,
   voters_per_pollworker: /\b(?:turnout_(?:tot\b|ed\b|ev\b|\*)|pollworker\b|pworker_|pollplace_(?:ed_|tot\b|\*))/i,
@@ -78,7 +78,11 @@ export function erratumMatchesPlace(
     ) {
       return false;
     }
-    if (!pattern.test(haystack)) return false;
+    const isUocavaTurnoutOnly =
+      (target.measureKey === 'uocava_rejection_rate' || target.measureKey === 'uocava_return_rate') &&
+      /\bturnout_uocava\b/i.test(haystack) &&
+      !/\bturnout_(?!uocava\b)(?:[a-z0-9_]+|\*)/i.test(haystack);
+    if (!pattern.test(haystack) && !isUocavaTurnoutOnly) return false;
   }
 
   // An error at named offices is only about their counties. One without any is about the whole state.

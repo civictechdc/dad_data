@@ -1,6 +1,7 @@
 import { parquetMetadata, parquetReadObjects } from 'hyparquet';
 import { compressors } from 'hyparquet-compressors';
 import { catalogRecords, datasetLayer, tableKey, type CatalogDatasetMeta, type DdkCatalogState, type RowChoice } from './catalog.js';
+import { createDiskParquetCache, verifySha256Hex, type ParquetByteCache } from './parquet-disk-cache.js';
 import { correctionColumns, correctTable } from './table-corrections.js';
 
 const CURRENT_POINTER_URL = 'https://dad.spicygov.ai/ddk-catalogs/eavs-clc/current.json';
@@ -11,12 +12,48 @@ export interface LoadParquetOptions extends RowChoice {
   optionalColumns?: string[];
 }
 
+export interface DdkClientDeps {
+  fetchFn?: typeof fetch;
+  nowFn?: () => number;
+  diskCache?: ParquetByteCache | null;
+  retryWaitsMs?: readonly number[];
+}
+
 type RawRow = Record<string, unknown>;
 
 let catalogCache: DdkCatalogState | null = null;
 let catalogPromise: Promise<DdkCatalogState> | null = null;
+let depsOverride: DdkClientDeps | null = null;
+let envDiskCache: { dir: string; cache: ParquetByteCache } | null = null;
 const tableCache = new Map<string, { releaseId: string; rawKey: string; fetchedAt: number; rows: RawRow[]; columns: string[] }>();
 const tableInFlight = new Map<string, Promise<RawRow[]>>();
+const downloadInFlight = new Map<string, Promise<ArrayBuffer>>();
+
+function activeFetch(): typeof fetch {
+  return depsOverride?.fetchFn ?? fetch;
+}
+
+function activeNow(): number {
+  return depsOverride?.nowFn ? depsOverride.nowFn() : Date.now();
+}
+
+function activeRetryWaits(): readonly number[] {
+  return depsOverride?.retryWaitsMs ?? RETRY_WAITS_MS;
+}
+
+function activeDiskCache(): ParquetByteCache | null {
+  if (depsOverride && 'diskCache' in depsOverride) {
+    return depsOverride.diskCache ?? null;
+  }
+  const dir = process.env.DAD_PARQUET_CACHE_DIR?.trim() ?? '';
+  if (!dir) {
+    return null;
+  }
+  if (!envDiskCache || envDiskCache.dir !== dir) {
+    envDiskCache = { dir, cache: createDiskParquetCache(dir) };
+  }
+  return envDiskCache.cache;
+}
 
 function sanitizeValue(v: unknown): unknown {
   if (typeof v === 'bigint') return Number(v);
@@ -57,7 +94,7 @@ function retryDelayMs(baseWaitMs: number, retryAfterHeader: string | null): numb
     } else {
       const dateMs = Date.parse(trimmed);
       if (Number.isFinite(dateMs)) {
-        parsedMs = Math.max(0, dateMs - Date.now());
+        parsedMs = Math.max(0, dateMs - activeNow());
       }
     }
     if (parsedMs > 0) {
@@ -69,11 +106,13 @@ function retryDelayMs(baseWaitMs: number, retryAfterHeader: string | null): numb
 
 /** One file, whole. Asks again when the connection drops, times out, or the storage is too busy. */
 async function download(url: string, timeoutMs: number, accept = '*/*'): Promise<ArrayBuffer> {
+  const retryWaits = activeRetryWaits();
+  const fetchFn = activeFetch();
   for (let attempt = 0; ; attempt++) {
-    const wait = RETRY_WAITS_MS[attempt];
+    const wait = retryWaits[attempt];
     let retryAfter: string | null = null;
     try {
-      const res = await fetch(url, {
+      const res = await fetchFn(url, {
         signal: AbortSignal.timeout(timeoutMs),
         headers: { Accept: accept, 'User-Agent': 'DataAndDemocracy-EAVS/1.0' },
       });
@@ -89,12 +128,65 @@ async function download(url: string, timeoutMs: number, accept = '*/*'): Promise
   }
 }
 
+async function fetchParquetBytes(
+  releaseId: string,
+  url: string,
+  sha256: string | null,
+): Promise<ArrayBuffer> {
+  const flightKey = `${releaseId}::${url}::${sha256 ?? ''}`;
+  const existing = downloadInFlight.get(flightKey);
+  if (existing) {
+    return existing;
+  }
+
+  const promise = (async () => {
+    const cache = sha256 ? activeDiskCache() : null;
+    if (cache && sha256) {
+      try {
+        const cached = await cache.get(releaseId, sha256);
+        if (cached) {
+          return cached;
+        }
+      } catch (err) {
+        console.warn(
+          'Parquet disk cache read failed; refetching from network:',
+          err instanceof Error ? err.message : String(err),
+        );
+      }
+    }
+    const buffer = await download(url, 30_000);
+    if (sha256 && !verifySha256Hex(buffer, sha256)) {
+      throw new Error(
+        `SHA-256 digest mismatch for ${url} (release ${releaseId}): downloaded bytes do not match manifest`,
+      );
+    }
+    if (cache && sha256) {
+      try {
+        await cache.put(releaseId, sha256, buffer);
+      } catch (err) {
+        console.warn(
+          'Parquet disk cache write failed:',
+          err instanceof Error ? err.message : String(err),
+        );
+      }
+    }
+    return buffer;
+  })();
+
+  downloadInFlight.set(flightKey, promise);
+  try {
+    return await promise;
+  } finally {
+    downloadInFlight.delete(flightKey);
+  }
+}
+
 async function fetchJson<T>(url: string, timeoutMs = 20_000): Promise<T> {
   return JSON.parse(new TextDecoder().decode(await download(url, timeoutMs, 'application/json'))) as T;
 }
 
 export async function getDdkCatalog(): Promise<DdkCatalogState> {
-  if (catalogCache && Date.now() - catalogCache.fetchedAt < CACHE_TTL_MS) {
+  if (catalogCache && activeNow() - catalogCache.fetchedAt < CACHE_TTL_MS) {
     return catalogCache;
   }
   if (catalogPromise) return catalogPromise;
@@ -188,9 +280,10 @@ export async function getDdkCatalog(): Promise<DdkCatalogState> {
         if (entry.releaseId !== activeReleaseId) tableCache.delete(key);
       }
       tableInFlight.clear();
+      downloadInFlight.clear();
     }
     const state: DdkCatalogState = {
-      fetchedAt: Date.now(),
+      fetchedAt: activeNow(),
       // Short enough to cite, and it changes with every release.
       catalogVersion: activeReleaseId.slice(0, 12),
       activeReleaseId,
@@ -217,12 +310,20 @@ export function loadedTables(): Array<{ key: string; rows: RawRow[]; columns: st
   return Array.from(tableCache.values(), ({ rawKey, rows, columns }) => ({ key: rawKey, rows, columns }));
 }
 
-/** Clears cached catalog and Parquet tables (for isolated unit tests). */
+/** Injects test dependencies without monkey-patching globals. */
+export function configureDdkClientForTest(deps?: DdkClientDeps): void {
+  depsOverride = deps ?? null;
+}
+
+/** Clears cached catalog, Parquet tables, and test dependency overrides (for isolated unit tests). */
 export function clearDdkCacheForTest(): void {
   catalogCache = null;
   catalogPromise = null;
+  depsOverride = null;
+  envDiskCache = null;
   tableCache.clear();
   tableInFlight.clear();
+  downloadInFlight.clear();
 }
 
 /**
@@ -262,7 +363,7 @@ export async function loadParquetTable<T extends RawRow = RawRow>(
   const releaseId = catalog.activeReleaseId;
   const cacheKey = `${releaseId}::${rawKey}`;
   const cached = tableCache.get(cacheKey);
-  if (cached && Date.now() - cached.fetchedAt < CACHE_TTL_MS) {
+  if (cached && activeNow() - cached.fetchedAt < CACHE_TTL_MS) {
     return cached.rows as T[];
   }
   const existing = tableInFlight.get(cacheKey);
@@ -280,7 +381,7 @@ export async function loadParquetTable<T extends RawRow = RawRow>(
         `Table "${tableName}" has ${info.memberCount} Parquet shards; multi-shard loading is not supported`,
       );
     }
-    const buffer = await download(info.url, 30_000);
+    const buffer = await fetchParquetBytes(releaseId, info.url, info.sha256);
     const meta = parquetMetadata(buffer);
     const schemaColumns = meta.schema.map((s) => s.name);
     const safeColumns = validateParquetColumns(tableName, schemaColumns, columns, options);
@@ -300,7 +401,7 @@ export async function loadParquetTable<T extends RawRow = RawRow>(
     }
     if (columns && columns.length > 0 && safeColumns && safeColumns.length === 0 && filterColumns.length === 0) {
       const emptyRows = Array.from({ length: Number(meta.num_rows) }, () => ({}));
-      tableCache.set(cacheKey, { releaseId, rawKey, fetchedAt: Date.now(), rows: emptyRows, columns: [] });
+      tableCache.set(cacheKey, { releaseId, rawKey, fetchedAt: activeNow(), rows: emptyRows, columns: [] });
       return emptyRows;
     }
     const readColumns =
@@ -334,7 +435,7 @@ export async function loadParquetTable<T extends RawRow = RawRow>(
       safeColumns && safeColumns.length > 0
         ? safeColumns
         : Object.keys(clean[0] ?? {});
-    tableCache.set(cacheKey, { releaseId, rawKey, fetchedAt: Date.now(), rows: clean, columns: savedColumns });
+    tableCache.set(cacheKey, { releaseId, rawKey, fetchedAt: activeNow(), rows: clean, columns: savedColumns });
     return clean;
   })();
 
