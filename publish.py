@@ -393,6 +393,11 @@ def add_tables(descriptor: dict, concepts: list[dict], added: dict[str, dict]) -
     topics = {topic["id"]: topic for record in records for topic in record["topics"]}
     for name, place in added.items():
         if name in tables:
+            if "coverage" in place:
+                [existing] = [
+                    r for r in records if r["target"].get("datasetId") == tables[name]["catalog_id"]
+                ]
+                existing["coverage"] = place["coverage"]
             continue  # an earlier release added it
         like, alias = tables[place["like"]], name.replace("_", "-")
         contract = public_contract(name) | {"tags": place["topics"]}
@@ -405,9 +410,10 @@ def add_tables(descriptor: dict, concepts: list[dict], added: dict[str, dict]) -
         }
         table |= described_by(contract)
         descriptor["tables"].append(table)
-        [record] = [r for r in records if r["target"]["datasetId"] == like["catalog_id"]]
+        [record] = [r for r in records if r["target"].get("datasetId") == like["catalog_id"]]
         records.append(
             {key: record[key] for key in ("coverage", "updateFrequency")}
+            | ({"coverage": place["coverage"]} if "coverage" in place else {})
             | {"target": {"datasetId": table["catalog_id"], "kind": "dataset"}}
             | {"topics": [topics[topic] for topic in place["topics"]]}
         )

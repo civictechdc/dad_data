@@ -1,0 +1,52 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:cvr_county_ballot_method_summary",
+  "version": "1.0.0",
+  "name": "Ballot counts by voting method from ballot records",
+  "status": "active",
+  "description": {
+    "purpose": "Ballot counts and shares by voting method from archived cast vote records, with small counts and companion cells hidden to protect voter privacy.",
+    "limitations": "Covers 38 U.S. states and D.C. across 2004 to 2026 where cast vote records include voting-method fields. Small counts below 11 ballots and companion cells are blanked so individual voters cannot be identified by subtraction; shares are left empty when total ballots are below 100."
+  },
+  "schema": [
+    {
+      "id": "cvr_county_ballot_method_summary",
+      "name": "cvr_county_ballot_method_summary",
+      "physicalName": "cvr_county_ballot_method_summary.parquet",
+      "logicalType": "object",
+      "physicalType": "parquet",
+      "dataGranularityDescription": "One voting method for one place, election type, and trust lane in one year.",
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "geo_code", "logicalType": "string", "physicalType": "Utf8", "description": "Place code for the county, city, multi-county city, or state.", "required": true, "primaryKey": true, "primaryKeyPosition": 3},
+        {"name": "election_type", "logicalType": "string", "physicalType": "Utf8", "description": "Kind of election, such as general, primary, municipal, special, or unknown.", "required": true, "primaryKey": true, "primaryKeyPosition": 4},
+        {"name": "trust_lane", "logicalType": "string", "physicalType": "Utf8", "description": "Source trust lane keeping official records, civic references, and third-party mirrors apart.", "required": true, "primaryKey": true, "primaryKeyPosition": 5, "quality": [{"id": "trust_lane:known", "type": "library", "metric": "invalidValues", "arguments": {"validValues": ["civic_reference", "official", "third_party_mirror"]}, "mustBe": 0}]},
+        {"name": "voting_method_group", "logicalType": "string", "physicalType": "Utf8", "description": "Grouped voting method (Election Day in person, early in person, mail, provisional, or other).", "required": true, "primaryKey": true, "primaryKeyPosition": 6, "quality": [{"id": "voting_method_group:known", "type": "library", "metric": "invalidValues", "arguments": {"validValues": ["early_in_person", "in_person_ed", "mail_absentee", "other_or_all", "provisional"]}, "mustBe": 0}]},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/county_fips_2022.json"}]},
+        {"name": "ballots_cast", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Ballots cast by this voting method, left empty when hidden to protect voter privacy."},
+        {"name": "county_total_ballots", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "Total ballots observed in the ballot-record file for this place and election.", "required": true},
+        {"name": "ballot_share", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "description": "Share of ballots cast by this voting method, from 0 to 1, left empty when hidden for privacy or small totals."},
+        {"name": "is_suppressed", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether the count and share are hidden to protect voter privacy.", "required": true},
+        {"name": "suppression_reason", "logicalType": "string", "physicalType": "Utf8", "description": "Reason a count or share was left empty.", "quality": [{"id": "suppression_reason:known", "type": "library", "metric": "invalidValues", "arguments": {"validValues": ["k11_complement", "k11_small_cell", "rate_total_lt_100"]}, "mustBe": 0}]}
+      ],
+      "quality": [
+        {
+          "id": "row_count",
+          "type": "library",
+          "metric": "rowCount",
+          "mustBeGreaterOrEqualTo": 100,
+          "description": "At least 100 rows."
+        },
+        {
+          "id": "k11_suppressed_masked",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE (is_suppressed AND (ballots_cast IS NOT NULL OR ballot_share IS NOT NULL)) OR (NOT is_suppressed AND (ballots_cast IS NULL OR ballots_cast < 11)) OR (county_total_ballots < 100 AND ballot_share IS NOT NULL)",
+          "mustBe": 0,
+          "description": "Hidden rows leave ballot counts and shares empty, shown counts are at least 11, and shares stay empty when total ballots are below 100."
+        }
+      ]
+    }
+  ]
+}

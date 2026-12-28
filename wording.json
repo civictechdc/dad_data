@@ -169,6 +169,32 @@
       "covi"
     ]
   },
+  "cvr_county_ballot_method_summary": {
+    "limitations": [
+      "Covers only places and elections where archived cast vote records include voting-method fields, not the whole country.",
+      "Groups under 11 ballots and companion cells are hidden to protect voter privacy, so visible rows may not add up to the county total.",
+      "Shares are left empty when total ballots are below 100.",
+      "Official county records, civic references, and third-party mirrors stay in separate trust_lane rows. Filter by trust_lane before comparing or summing."
+    ],
+    "publishers": [
+      "state_county_cvrs",
+      "third_party_cvr_mirrors"
+    ]
+  },
+  "cvr_county_forensics_summary": {
+    "limitations": [
+      "Covers 38 U.S. states and D.C. where cast vote records are archived; this is not a nationally representative sample.",
+      "Official records, civic references, and third-party mirrors stay in separate trust_lane rows. Keep them apart.",
+      "Files that record only candidate selections leave blank and over-marked vote counts empty rather than writing zero.",
+      "Check reconciliation_grade and partial_cvr_coverage before using residual rates; rows that do not reconcile against official vote totals leave rates empty or marked."
+    ],
+    "publishers": [
+      "state_county_cvrs",
+      "third_party_cvr_mirrors",
+      "eavs",
+      "mit_county"
+    ]
+  },
   "dataverse_hill_ca_election_finance": {
     "title": "California county election spending, 1992 to 2003",
     "description": "What 57 California counties spent on elections and equipment, and the voting systems they used, from 1992 to 2003. San Francisco isn't included. From a study by Hill (2012).",
@@ -303,6 +329,17 @@
     "publishers": [
       "spending_sites",
       "eavs"
+    ]
+  },
+  "enr_ballot_mode_county_summary": {
+    "limitations": [
+      "Covers 22 states where structured election-results feeds are archived, not the whole country.",
+      "Total votes sum across contests in each category rather than counting unique voters.",
+      "Check is_certified_complete and source_trust before comparing unofficial election-night snapshots with certified totals."
+    ],
+    "publishers": [
+      "official_enr_and_reports",
+      "third_party_cvr_mirrors"
     ]
   },
   "eric_exit_multistate_panel_2009_2026": {
@@ -702,7 +739,8 @@
       "kuriwaki",
       "nyt",
       "ca_precincts",
-      "nc_precincts"
+      "nc_precincts",
+      "state_county_cvrs"
     ]
   },
   "mart_9_vcu_jurisdictions": {
@@ -1286,6 +1324,18 @@
     "publishers": [
       "usps_scores",
       "hud"
+    ]
+  },
+  "silver_election_data_coverage": {
+    "limitations": [
+      "Covers 42 U.S. states and D.C. where election archives have been indexed so far.",
+      "Absence from this table means an archive has not been ingested yet, not that the election office published no public record.",
+      "Official ballot records and third-party mirrors are flagged in separate columns so you can filter by provenance."
+    ],
+    "publishers": [
+      "state_county_cvrs",
+      "third_party_cvr_mirrors",
+      "official_enr_and_reports"
     ]
   },
   "verified_voting_2024": {

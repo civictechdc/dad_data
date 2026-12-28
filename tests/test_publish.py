@@ -389,6 +389,30 @@ def test_a_new_table_gets_a_place_in_the_catalog(monkeypatch):
     # The next release finds it in the catalog and leaves it there.
     publish.add_tables(descriptor, concepts, added)
     assert len(descriptor["tables"]) == len(descriptor["identities"]) == 2
+    # An explicit coverage override wins on initial add and updates idempotently on re-add,
+    # even when non-dataset discovery records (without target.datasetId) are present.
+    records = descriptor["extensions"]["urn:ddk:publisher:discovery"]["records"]
+    records.append({"target": {"kind": "project"}, "topics": []})
+    cov_v1 = {
+        "geography": "38 U.S. states and D.C.",
+        "period": {"start": "2004-01-01", "end": "2026-12-31"},
+    }
+    cov_v2 = {
+        "geography": "42 U.S. states and D.C.",
+        "period": {"start": "2000-01-01", "end": "2030-12-31"},
+    }
+    cov_added = {"cov_table": place | {"made_from": ["old_table"], "coverage": cov_v1}}
+    publish.add_tables(descriptor, concepts, cov_added)
+    assert records[-1]["coverage"] == cov_v1
+    n_tables, n_records = len(descriptor["tables"]), len(records)
+    publish.add_tables(
+        descriptor,
+        concepts,
+        {"cov_table": place | {"made_from": ["old_table"], "coverage": cov_v2}},
+    )
+    assert len(descriptor["tables"]) == n_tables
+    assert len(records) == n_records
+    assert records[-1]["coverage"] == cov_v2
 
 
 def test_each_new_table_is_built_here_and_links_by_a_column_that_it_has():

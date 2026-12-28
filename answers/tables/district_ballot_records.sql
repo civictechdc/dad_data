@@ -5,7 +5,7 @@ WITH choices AS (
          row_number() OVER (PARTITION BY "Year", "State_Abbr" ORDER BY CASE WHEN "Year" >= 2024 THEN -congress ELSE congress END) AS choice
   FROM (SELECT DISTINCT "Year", "State_Abbr" FROM ballot_records) y
   JOIN (SELECT DISTINCT "State_Abbr" AS state, congress FROM county_districts) d ON d.state = y."State_Abbr"
-  WHERE congress < 120 OR "Year" >= 2026
+  WHERE congress = 118 OR (congress = 119 AND "Year" >= 2024) OR (congress = 120 AND "Year" >= 2026)
 ), districts AS (
   SELECT congress, cd_geoid, "State_Abbr", min(weight_basis) AS weight_basis, count(*) AS counties, count(*) FILTER (WHERE is_split) AS split_counties, sum(weight) AS weight,
          bool_or(is_whole_state) AS is_whole_state
@@ -38,7 +38,8 @@ WITH choices AS (
          CAST(sum(CAST(share * ballots AS DECIMAL(28, 12))) AS DOUBLE) AS ballots, unless(bool_or(share * residual > 0 AND (under IS NULL OR over IS NULL)) IS TRUE, CAST(sum(CAST(share * under AS DECIMAL(28, 12))) AS DOUBLE)) AS under,
          unless(bool_or(share * residual > 0 AND (under IS NULL OR over IS NULL)) IS TRUE, CAST(sum(CAST(share * over AS DECIMAL(28, 12))) AS DOUBLE)) AS over,
          CAST(sum(CAST(share * residual AS DECIMAL(28, 12))) AS DOUBLE) AS residual, CAST(sum(CAST(share * ranked_ballots AS DECIMAL(28, 12))) AS DOUBLE) AS ranked_ballots, CAST(sum(CAST(share * exhausted AS DECIMAL(28, 12))) AS DOUBLE) AS exhausted,
-         array_sort(array_distinct(flatten(array_agg(sources)))) AS sources
+         array_sort(array_distinct(flatten(array_agg(sources)))) AS sources,
+         array_sort(array_distinct(flatten(array_agg(scopes)))) AS scopes
   FROM chosen
   WHERE list < 3 OR first_list = 3
   GROUP BY "Year", congress, cd_geoid, "State_Abbr"
@@ -54,7 +55,8 @@ WITH choices AS (
          'cvr_state_summary' AS metric_name, 'state_fallback' AS mode, sum(ballots) AS ballots,
          unless(bool_or(residual > 0 AND (under IS NULL OR over IS NULL)) IS TRUE, sum(under)) AS under,
          unless(bool_or(residual > 0 AND (under IS NULL OR over IS NULL)) IS TRUE, sum(over)) AS over,
-         sum(residual) AS residual, sum(ranked_ballots) AS ranked_ballots, sum(exhausted) AS exhausted, array_sort(array_distinct(flatten(array_agg(sources)))) AS sources
+         sum(residual) AS residual, sum(ranked_ballots) AS ranked_ballots, sum(exhausted) AS exhausted, array_sort(array_distinct(flatten(array_agg(sources)))) AS sources,
+         array_sort(array_distinct(flatten(array_agg(scopes)))) AS scopes
   FROM ballot_records r
   JOIN dim_state s ON s."State_Abbr" = r."State_Abbr"
   WHERE NOT EXISTS (SELECT 1 FROM placed) AND NOT EXISTS (SELECT 1 FROM district_rates)
@@ -62,10 +64,10 @@ WITH choices AS (
 ), rows AS (
   SELECT "Year", congress, cd_geoid, metric_name, aggregation_mode, weight_basis, n_counties_total, n_counties_total - n_split_counties AS n_unsplit_counties,
          n_split_counties, exact_share, n_split_counties > 0 AS has_split_counties, first_list = 1 AND (exact_share < 0.5 OR counties < n_counties_total) AS requires_manski_bounds,
-         grain AS cd_aggregation_grain, covered, ballots, under, over, residual, ranked_ballots, exhausted, sources
+         grain AS cd_aggregation_grain, covered, ballots, under, over, residual, ranked_ballots, exhausted, sources, scopes
   FROM placed
   UNION ALL
-  SELECT "Year", congress, cd_geoid, metric_name, mode, mode AS basis, NULL, NULL, NULL, NULL, false AS has_split, false AS requires, mode AS grain, 1.0, ballots, under, over, residual, ranked_ballots, exhausted, sources
+  SELECT "Year", congress, cd_geoid, metric_name, mode, mode AS basis, NULL, NULL, NULL, NULL, false AS has_split, false AS requires, mode AS grain, 1.0, ballots, under, over, residual, ranked_ballots, exhausted, sources, scopes
   FROM by_state
 ), checked AS (
   SELECT *, (under IS NULL) <> (over IS NULL) OR (residual > 0 AND under = 0 AND over = 0) IS TRUE OR (abs(under + over - residual) > 1e-4) IS TRUE
@@ -78,5 +80,5 @@ SELECT "Year", congress, cd_geoid, metric_name, aggregation_mode, weight_basis, 
        CASE WHEN covered >= 0.5 AND ballots >= 100 THEN share(residual, ballots) END AS cvr_residual_vote_rate,
        ranked_ballots AS cvr_rcv_ballots_cast, exhausted AS cvr_rcv_exhausted_ballots, share(exhausted, ranked_ballots) AS cvr_rcv_exhaustion_rate,
        array_to_string(sources, ';') AS cvr_sources,
-       CASE WHEN NOT array_has(sources, 'kuriwaki_2020') THEN 'all_contests' WHEN cardinality(sources) > 1 THEN 'mixed' ELSE 'top_federal_only' END AS cvr_contest_scope
+       CASE WHEN cardinality(scopes) > 1 THEN 'mixed' WHEN array_has(scopes, 'top_federal_only') THEN 'top_federal_only' ELSE 'all_contests' END AS cvr_contest_scope
 FROM checked

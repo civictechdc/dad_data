@@ -1,0 +1,78 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:silver_cvr_county_forensics_rollup",
+  "version": "1.0.0",
+  "name": "Silver ballot-record residual-vote rollup by place and trust lane",
+  "status": "active",
+  "description": {
+    "purpose": "County, city, and statewide ballot-record residual-vote summaries compiled from our verified raw-to-Silver archive, separated by source trust lane and benchmark reconciliation grade.",
+    "limitations": "Read from our SHA-256-pinned Silver-to-Gold rollup mirror Parquet. Covers 38 U.S. states and D.C. across 2004 to 2026 where cast vote records are archived; not a nationally representative sample. Official records, civic references, and third-party mirrors stay on separate trust lanes."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://github.com/civictechdc/dad_data#silver_cvr_county_forensics_rollup"}],
+  "servers": [
+    {
+      "server": "silver-mirror",
+      "type": "api",
+      "location": "https://github.com/civictechdc/dad_data#silver_cvr_county_forensics_rollup",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "by_hand": true,
+            "format": "parquet",
+            "sha256": "ad50a8abdff1da0b7984dd04edbd498cefa5661143d05d610ffc78f9580913dc",
+            "mirror_key": "raw/dad_data_mirrors/ad50a8abdff1da0b7984dd04edbd498cefa5661143d05d610ffc78f9580913dc/silver_cvr_county_forensics_rollup.parquet"
+          }
+        }
+      ]
+    }
+  ],
+  "schema": [
+    {
+      "id": "silver_cvr_county_forensics_rollup",
+      "name": "silver_cvr_county_forensics_rollup",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
+      "quality": [
+        {"id": "rows", "type": "library", "metric": "rowCount", "mustBeGreaterOrEqualTo": 1, "description": "At least one row."}
+      ],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2, "transformLogic": "raw.state_abbr"},
+        {"name": "geo_code", "logicalType": "string", "physicalType": "Utf8", "description": "Place code (five-digit county code, city code, multi-county city code, or STATE:XX).", "required": true, "primaryKey": true, "primaryKeyPosition": 3},
+        {"name": "election_type", "logicalType": "string", "physicalType": "Utf8", "description": "Type of election, such as general, primary, municipal, special, or unknown.", "required": true, "primaryKey": true, "primaryKeyPosition": 4},
+        {"name": "trust_lane", "logicalType": "string", "physicalType": "Utf8", "description": "Trust lane separating official, civic_reference, and third_party_mirror records.", "required": true, "primaryKey": true, "primaryKeyPosition": 5},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "transformLogic": "raw.county_fips_2022"},
+        {"name": "geo_grain", "logicalType": "string", "physicalType": "Utf8", "description": "Geographic level of the row (county, city, multi_county_city, or state).", "required": true},
+        {"name": "canonical_geo_label", "logicalType": "string", "physicalType": "Utf8", "description": "Display name of the county, city, or state.", "required": true},
+        {"name": "election_label", "logicalType": "string", "physicalType": "Utf8", "description": "Source election label when recorded."},
+        {"name": "source_trust", "logicalType": "string", "physicalType": "Utf8", "description": "Provenance tier of the source archive.", "required": true},
+        {"name": "reconciled_vs_official", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether ballot totals reconciled within tolerance of official vote benchmarks.", "required": true},
+        {"name": "canonical_source_group", "logicalType": "string", "physicalType": "Utf8", "description": "Canonical source family for the archived cast vote records.", "required": true},
+        {"name": "residual_reporting_mode", "logicalType": "string", "physicalType": "Utf8", "description": "Whether the file reports separate undervotes and overvotes, combined residuals, or candidate selections only.", "required": true},
+        {"name": "cvr_contest_scope", "logicalType": "string", "physicalType": "Utf8", "description": "Which contests appear in the ballot-record file.", "required": true},
+        {"name": "partial_cvr_coverage", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether the ballot-record file covers only part of the place or election.", "required": true},
+        {"name": "partial_reason", "logicalType": "string", "physicalType": "Utf8", "description": "Note explaining why coverage is partial, when known."},
+        {"name": "top_contest_name", "logicalType": "string", "physicalType": "Utf8", "description": "Name of the highest-turnout contest evaluated in the file."},
+        {"name": "top_contest_ballots_evaluated", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0}, "description": "Ballots evaluated in the top contest.", "required": true},
+        {"name": "top_contest_residual_votes", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0}, "description": "Blank or over-marked ballots in the top contest."},
+        {"name": "top_contest_residual_vote_rate", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "description": "Share of top-contest ballots with no countable vote."},
+        {"name": "all_contests_ballot_evaluations", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0}, "description": "Total ballot-contest evaluations across all contests in the file.", "required": true},
+        {"name": "all_contests_undervotes", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0}, "description": "Total undervotes across all contests when reported separately."},
+        {"name": "all_contests_overvotes", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0}, "description": "Total overvotes across all contests when reported separately."},
+        {"name": "all_contests_residual_votes", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0}, "description": "Total residual votes across all contests."},
+        {"name": "all_contests_residual_vote_rate", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "description": "Share of ballot-contest evaluations with no countable vote."},
+        {"name": "writein_votes", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0}, "description": "Total write-in selections recorded."},
+        {"name": "n_contests", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "Number of distinct contests in the ballot-record file.", "required": true},
+        {"name": "official_benchmark_votes", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0}, "description": "Official certified benchmark vote count used for reconciliation."},
+        {"name": "benchmark_eavs_turnout_tot", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0}, "description": "Federal survey turnout benchmark for comparison."},
+        {"name": "reconciliation_grade", "logicalType": "string", "physicalType": "Utf8", "description": "Agreement grade comparing ballot-record totals to official vote benchmarks.", "required": true},
+        {"name": "cvr_vs_official_ratio", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0}, "description": "Ratio of top-contest ballot evaluations to the official vote benchmark."},
+        {"name": "source_r2_key_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "Number of archived Silver input files aggregated into this row.", "required": true}
+      ]
+    }
+  ]
+}

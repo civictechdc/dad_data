@@ -28,6 +28,46 @@
       "topics": ["data-transparency"],
       "links": {"eavs_row_id": "timeseries", "State_Abbr": "dim_state"},
       "made_from": ["timeseries", "eavs_geo_bridge"]
+    },
+    "cvr_county_forensics_summary": {
+      "like": "mail_lifecycle_funnel_7state",
+      "topics": ["turnout-benchmarks", "voting-equipment-audits"],
+      "links": {"State_Abbr": "dim_state", "county_fips_2022": "dim_county_2022"},
+      "made_from": ["dim_state", "dim_county_2022", "timeseries", "medsl_countypres_clean"],
+      "coverage": {
+        "geography": "38 U.S. states and D.C. where archived cast vote records are available (counties, cities, and statewide files)",
+        "period": {"start": "2004-01-01", "end": "2026-12-31"}
+      }
+    },
+    "cvr_county_ballot_method_summary": {
+      "like": "mail_lifecycle_funnel_7state",
+      "topics": ["turnout-benchmarks"],
+      "links": {"State_Abbr": "dim_state", "county_fips_2022": "dim_county_2022"},
+      "made_from": ["dim_state", "dim_county_2022"],
+      "coverage": {
+        "geography": "38 U.S. states and D.C. where archived cast vote records include voting-method fields",
+        "period": {"start": "2004-01-01", "end": "2026-12-31"}
+      }
+    },
+    "enr_ballot_mode_county_summary": {
+      "like": "mail_lifecycle_funnel_7state",
+      "topics": ["turnout-benchmarks"],
+      "links": {"State_Abbr": "dim_state", "county_fips_2022": "dim_county_2022"},
+      "made_from": ["dim_state", "dim_county_2022"],
+      "coverage": {
+        "geography": "22 U.S. states where structured election-results feeds are archived",
+        "period": {"start": "2020-01-01", "end": "2026-12-31"}
+      }
+    },
+    "silver_election_data_coverage": {
+      "like": "mail_lifecycle_funnel_7state",
+      "topics": ["data-transparency", "voting-equipment-audits"],
+      "links": {"State_Abbr": "dim_state", "county_fips_2022": "dim_county_2022"},
+      "made_from": ["dim_state", "dim_county_2022"],
+      "coverage": {
+        "geography": "42 U.S. states and D.C. where archived ballot records, results feeds, or official election PDFs are indexed",
+        "period": {"start": "2000-01-01", "end": "2030-12-31"}
+      }
     }
   },
   "linked": [

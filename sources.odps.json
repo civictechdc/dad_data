@@ -222,6 +222,10 @@
     {"name": "counties", "contractId": "urn:dad-data:contract:counties", "version": "1.0.0"},
     {"name": "cdc_svi_2022_county", "contractId": "urn:dad-data:contract:cdc_svi_2022_county", "version": "1.0.0"},
     {"name": "pa_dos_mail_summary_county", "contractId": "urn:dad-data:contract:pa_dos_mail_summary_county", "version": "1.0.0"},
-    {"name": "pa_sure_mail_summary", "contractId": "urn:dad-data:contract:pa_sure_mail_summary", "version": "1.0.0"}
+    {"name": "pa_sure_mail_summary", "contractId": "urn:dad-data:contract:pa_sure_mail_summary", "version": "1.0.0"},
+    {"name": "silver_cvr_county_forensics_rollup", "contractId": "urn:dad-data:contract:silver_cvr_county_forensics_rollup", "version": "1.0.0"},
+    {"name": "silver_cvr_ballot_method_rollup", "contractId": "urn:dad-data:contract:silver_cvr_ballot_method_rollup", "version": "1.0.0"},
+    {"name": "silver_enr_ballot_mode_rollup", "contractId": "urn:dad-data:contract:silver_enr_ballot_mode_rollup", "version": "1.0.0"},
+    {"name": "silver_coverage_rollup", "contractId": "urn:dad-data:contract:silver_coverage_rollup", "version": "1.0.0"}
   ]
 }

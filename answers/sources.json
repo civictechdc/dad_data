@@ -3972,5 +3972,127 @@
       "contracts": "number",
       "equipment": "number"
     }
+  },
+  "silver_cvr_county_forensics_rollup": {
+    "files": [
+      "silver_cvr_county_forensics_rollup.parquet"
+    ],
+    "keys": [
+      "Year",
+      "State_Abbr"
+    ],
+    "columns": {
+      "Year": "year",
+      "State_Abbr": "state",
+      "geo_code": "text",
+      "election_type": "text",
+      "trust_lane": "text",
+      "county_fips_2022": "county",
+      "geo_grain": "text",
+      "canonical_geo_label": "text",
+      "election_label": "text",
+      "source_trust": "text",
+      "reconciled_vs_official": "flag",
+      "canonical_source_group": "text",
+      "residual_reporting_mode": "text",
+      "cvr_contest_scope": "text",
+      "partial_cvr_coverage": "flag",
+      "partial_reason": "text",
+      "top_contest_name": "text",
+      "top_contest_ballots_evaluated": "number",
+      "top_contest_residual_votes": "number",
+      "top_contest_residual_vote_rate": "number",
+      "all_contests_ballot_evaluations": "number",
+      "all_contests_undervotes": "number",
+      "all_contests_overvotes": "number",
+      "all_contests_residual_votes": "number",
+      "all_contests_residual_vote_rate": "number",
+      "writein_votes": "number",
+      "n_contests": "number",
+      "official_benchmark_votes": "number",
+      "benchmark_eavs_turnout_tot": "number",
+      "reconciliation_grade": "text",
+      "cvr_vs_official_ratio": "number",
+      "source_r2_key_count": "number"
+    }
+  },
+  "silver_cvr_ballot_method_rollup": {
+    "files": [
+      "silver_cvr_ballot_method_rollup.parquet"
+    ],
+    "keys": [
+      "Year",
+      "State_Abbr"
+    ],
+    "columns": {
+      "Year": "year",
+      "State_Abbr": "state",
+      "geo_code": "text",
+      "election_type": "text",
+      "trust_lane": "text",
+      "voting_method_group": "text",
+      "county_fips_2022": "county",
+      "ballots_cast": "number",
+      "county_total_ballots": "number",
+      "ballot_share": "number",
+      "is_suppressed": "flag",
+      "suppression_reason": "text"
+    }
+  },
+  "silver_enr_ballot_mode_rollup": {
+    "files": [
+      "silver_enr_ballot_mode_rollup.parquet"
+    ],
+    "keys": [
+      "Year",
+      "State_Abbr"
+    ],
+    "columns": {
+      "Year": "year",
+      "State_Abbr": "state",
+      "geo_code": "text",
+      "election_date": "text",
+      "election_type": "text",
+      "contest_category": "text",
+      "vote_type_canonical": "text",
+      "source_trust": "text",
+      "county_fips_2022": "county",
+      "geo_grain": "text",
+      "canonical_geo_label": "text",
+      "total_votes": "number",
+      "n_contests": "number",
+      "precincts_participating": "number",
+      "precincts_reported": "number",
+      "is_certified_complete": "flag",
+      "source_r2_key_count": "number"
+    }
+  },
+  "silver_coverage_rollup": {
+    "files": [
+      "silver_coverage_rollup.parquet"
+    ],
+    "keys": [
+      "Year",
+      "State_Abbr"
+    ],
+    "columns": {
+      "Year": "year",
+      "State_Abbr": "state",
+      "geo_code": "text",
+      "election_type": "text",
+      "county_fips_2022": "county",
+      "geo_grain": "text",
+      "canonical_geo_label": "text",
+      "has_official_cvr": "flag",
+      "has_mirror_cvr": "flag",
+      "cvr_residual_reporting_mode": "text",
+      "cvr_reconciliation_grade": "text",
+      "has_enr": "flag",
+      "enr_is_certified_complete": "flag",
+      "enr_has_ballot_modes": "flag",
+      "official_pdf_doc_count": "number",
+      "official_audit_pdf_count": "number",
+      "official_canvass_pdf_count": "number"
+    }
   }
 }

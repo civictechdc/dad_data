@@ -1,0 +1,58 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:silver_cvr_ballot_method_rollup",
+  "version": "1.0.0",
+  "name": "Silver ballot-method counts by place and trust lane",
+  "status": "active",
+  "description": {
+    "purpose": "Ballot counts and shares by voting method compiled from archived cast vote records, with small cells and complementary cells hidden to protect voter privacy.",
+    "limitations": "Read from our SHA-256-pinned Silver-to-Gold rollup mirror Parquet. Small counts and companion cells are blanked so individual voters cannot be identified by subtraction."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://github.com/civictechdc/dad_data#silver_cvr_ballot_method_rollup"}],
+  "servers": [
+    {
+      "server": "silver-mirror",
+      "type": "api",
+      "location": "https://github.com/civictechdc/dad_data#silver_cvr_ballot_method_rollup",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "by_hand": true,
+            "format": "parquet",
+            "sha256": "ee55a008a2c087d3f8fef51449b15900a99e136e369cc0fb02e7a0b87ade185a",
+            "mirror_key": "raw/dad_data_mirrors/ee55a008a2c087d3f8fef51449b15900a99e136e369cc0fb02e7a0b87ade185a/silver_cvr_ballot_method_rollup.parquet"
+          }
+        }
+      ]
+    }
+  ],
+  "schema": [
+    {
+      "id": "silver_cvr_ballot_method_rollup",
+      "name": "silver_cvr_ballot_method_rollup",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
+      "quality": [
+        {"id": "rows", "type": "library", "metric": "rowCount", "mustBeGreaterOrEqualTo": 1, "description": "At least one row."}
+      ],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2, "transformLogic": "raw.state_abbr"},
+        {"name": "geo_code", "logicalType": "string", "physicalType": "Utf8", "description": "Place code (five-digit county code, city code, multi-county city code, or STATE:XX).", "required": true, "primaryKey": true, "primaryKeyPosition": 3},
+        {"name": "election_type", "logicalType": "string", "physicalType": "Utf8", "description": "Type of election, such as general, primary, municipal, special, or unknown.", "required": true, "primaryKey": true, "primaryKeyPosition": 4},
+        {"name": "trust_lane", "logicalType": "string", "physicalType": "Utf8", "description": "Trust lane separating official, civic_reference, and third_party_mirror records.", "required": true, "primaryKey": true, "primaryKeyPosition": 5},
+        {"name": "voting_method_group", "logicalType": "string", "physicalType": "Utf8", "description": "Grouped voting method (in_person_ed, early_in_person, mail_absentee, provisional, or other_or_all).", "required": true, "primaryKey": true, "primaryKeyPosition": 6},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "transformLogic": "raw.county_fips_2022"},
+        {"name": "ballots_cast", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Ballots cast by this voting method, left empty when hidden for privacy."},
+        {"name": "county_total_ballots", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "Total ballots observed in the ballot-record file for this place and election.", "required": true},
+        {"name": "ballot_share", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "description": "Share of ballots cast by this voting method, left empty when hidden for privacy or small totals."},
+        {"name": "is_suppressed", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether the ballot count and share are hidden to protect voter privacy.", "required": true},
+        {"name": "suppression_reason", "logicalType": "string", "physicalType": "Utf8", "description": "Reason a count or share was hidden (small cell, complementary cell, or small total)."}
+      ]
+    }
+  ]
+}

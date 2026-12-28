@@ -1,0 +1,541 @@
+"""Wave G2a + G2b tests: Silver-to-Gold contracts, quality rules, and mart_8 CVR admission."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+
+from ddk.contract_run import plan_tables
+from ddk.core import load_project
+from ddk.odcs_sql_runner import evaluate_catalog_quality
+import duckdb
+import pyarrow as pa
+import pyarrow.parquet as pq
+import pytest
+
+import answers
+import read
+
+
+def _duck_sql(name: str) -> str:
+    sql = answers.expand((answers.ROOT / "answers" / "tables" / f"{name}.sql").read_text())
+    sql = re.sub(r"(\w+_value\(\w+)\) IGNORE NULLS", r"\1 IGNORE NULLS)", sql)
+    sql = re.sub(r"\bcolumn([1-9]\d*)\b", lambda m: f"col{int(m.group(1)) - 1}", sql)
+    return (
+        sql.replace("LEFT ANTI JOIN", "ANTI JOIN")
+        .replace("* EXCEPT", "* EXCLUDE")
+        .replace(" EXCEPT (", " EXCLUDE (")
+        .replace("array_has_any(", "list_has_any(")
+        .replace("array_has(", "list_contains(")
+        .replace("cardinality(", "len(")
+        .replace("first_value(", "first(")
+        .replace("make_array(", "list_value(")
+    )
+
+
+def _add_functions(con: duckdb.DuckDBPyConnection, *names: str) -> None:
+    for name in names:
+        function = json.loads((answers.ROOT / "functions" / name / "function.json").read_text())
+        given = ", ".join(argument["name"] for argument in function["arguments"])
+        con.execute(f"CREATE MACRO {name}({given}) AS {function['expression']}")
+
+
+def _make_silver_fixtures(folder: Path, n_rows: int = 104) -> None:
+    """Write synthetic Silver mirror Parquets covering all live enum values and edge cases."""
+    ext = folder / "external"
+    ext.mkdir(parents=True, exist_ok=True)
+
+    # 1. silver_cvr_county_forensics_rollup: county, city, multi_county_city, state; all enums.
+    forensics_rows = []
+    grades = [
+        "reconciled_strict_1pct",
+        "reconciled_within_5pct",
+        "undercount_partial_masked",
+        "partial_cvr",
+        "overcount_quarantined",
+        "unbenchmarked",
+    ]
+    grains = ["county", "city", "multi_county_city", "state"]
+    lanes = [
+        ("official", "official_or_primary"),
+        ("civic_reference", "civic_or_academic_reference"),
+        ("third_party_mirror", "unverified_third_party_mirror"),
+    ]
+    modes = ["separable_explicit", "combined_residual_only", "candidate_selections_only"]
+    states = [
+        "AK",
+        "DE",
+        "VT",
+        "WY",
+        "ND",
+        "SD",
+        "MT",
+        "MD",
+        "OH",
+        "FL",
+        "CA",
+        "TX",
+        "WI",
+        "MN",
+        "CO",
+        "KS",
+        "NC",
+        "VA",
+        "GA",
+        "PA",
+        "MI",
+        "NV",
+        "AZ",
+        "WA",
+        "OR",
+        "NY",
+        "NJ",
+        "IL",
+        "MA",
+        "ME",
+    ]
+    for i in range(n_rows):
+        grain = grains[i % len(grains)]
+        lane, trust = lanes[i % len(lanes)]
+        mode = modes[i % len(modes)]
+        grade = grades[i % len(grades)]
+        st = "AK" if (grain == "state" and i == 3) else states[i % len(states)]
+        yr = 2004 + 2 * (i // len(states))
+        fips = f"24{i + 1:03d}" if grain == "county" else None
+        geo_code = (
+            fips if fips else (f"STATE:{st}" if grain == "state" else f"{grain.upper()}:{i:03d}")
+        )
+        is_cand_only = mode == "candidate_selections_only"
+        is_sep = mode == "separable_explicit"
+        forensics_rows.append(
+            {
+                "Year": yr,
+                "State_Abbr": "MD" if grain == "county" else st,
+                "geo_code": geo_code,
+                "election_type": "general",
+                "trust_lane": lane,
+                "county_fips_2022": fips,
+                "geo_grain": grain,
+                "canonical_geo_label": f"Place {i}",
+                "election_label": "" if i % 5 == 0 else "General Election",
+                "source_trust": trust,
+                "reconciled_vs_official": grade
+                in ("reconciled_strict_1pct", "reconciled_within_5pct"),
+                "canonical_source_group": f"src_{i % 3}",
+                "residual_reporting_mode": mode,
+                "cvr_contest_scope": "all",
+                "partial_cvr_coverage": grade == "partial_cvr",
+                "partial_reason": "subset" if grade == "partial_cvr" else "",
+                "top_contest_name": "President",
+                "top_contest_ballots_evaluated": 1000.0,
+                "top_contest_residual_votes": None if is_cand_only else 15.0,
+                "top_contest_residual_vote_rate": None if is_cand_only else 0.015,
+                "all_contests_ballot_evaluations": 5000.0,
+                "all_contests_undervotes": 60.0 if is_sep else None,
+                "all_contests_overvotes": 5.0 if is_sep else None,
+                "all_contests_residual_votes": None if is_cand_only else 65.0,
+                "all_contests_residual_vote_rate": None if is_cand_only else 0.013,
+                "writein_votes": 2.0,
+                "n_contests": 5,
+                "official_benchmark_votes": 1000.0,
+                "benchmark_eavs_turnout_tot": 1005.0,
+                "reconciliation_grade": grade,
+                "cvr_vs_official_ratio": 1.0,
+                "source_r2_key_count": 1,
+            }
+        )
+    pq.write_table(
+        pa.Table.from_pylist(forensics_rows), ext / "silver_cvr_county_forensics_rollup.parquet"
+    )
+
+    # 2. silver_cvr_ballot_method_rollup: k>=11 suppressed + unsuppressed + empty suppression_reason.
+    method_rows = []
+    methods = ["in_person_ed", "early_in_person", "mail_absentee", "provisional", "other_or_all"]
+    reasons = ["", "k11_small_cell", "k11_complement", "rate_total_lt_100"]
+    for i in range(n_rows):
+        reason = reasons[i % len(reasons)]
+        suppressed = reason in ("k11_small_cell", "k11_complement")
+        method_rows.append(
+            {
+                "Year": 2024,
+                "State_Abbr": "AK" if i == 0 else "MD",
+                "geo_code": "STATE:AK" if i == 0 else f"24{i + 1:03d}",
+                "election_type": "general",
+                "trust_lane": "official",
+                "voting_method_group": methods[i % len(methods)],
+                "county_fips_2022": None if i == 0 else f"24{i + 1:03d}",
+                "ballots_cast": None if suppressed else 50,
+                "county_total_ballots": 80 if reason == "rate_total_lt_100" else 500,
+                "ballot_share": None if (suppressed or reason == "rate_total_lt_100") else 0.10,
+                "is_suppressed": suppressed,
+                "suppression_reason": reason,
+            }
+        )
+    pq.write_table(
+        pa.Table.from_pylist(method_rows), ext / "silver_cvr_ballot_method_rollup.parquet"
+    )
+
+    # 3. silver_enr_ballot_mode_rollup: includes NULL/blank election_date coalesced to 'unknown'.
+    enr_rows = []
+    cats = ["candidate", "ballot_measure", "ranked_choice"]
+    vtypes = [
+        "in_person_ed",
+        "early_in_person",
+        "mail_absentee",
+        "provisional",
+        "other_mode",
+        "all_modes_unsplit",
+    ]
+    for i in range(n_rows):
+        enr_rows.append(
+            {
+                "Year": 2026 if i % 4 == 0 else 2024,
+                "State_Abbr": "AK" if i == 0 else "OH",
+                "geo_code": "STATE:AK" if i == 0 else f"39{i + 1:03d}",
+                "election_date": None if i == 0 else ("unknown" if i == 1 else "2024-11-05"),
+                "election_type": "general",
+                "contest_category": cats[i % len(cats)],
+                "vote_type_canonical": vtypes[i % len(vtypes)],
+                "source_trust": "official_or_primary"
+                if i % 2 == 0
+                else "unverified_third_party_mirror",
+                "county_fips_2022": None if i == 0 else f"39{i + 1:03d}",
+                "geo_grain": "state" if i == 0 else "county",
+                "canonical_geo_label": "Alaska" if i == 0 else f"County {i}",
+                "total_votes": 1200 + i,
+                "n_contests": 3,
+                "precincts_participating": 20,
+                "precincts_reported": 20,
+                "is_certified_complete": i % 2 == 0,
+                "source_r2_key_count": 1,
+            }
+        )
+    pq.write_table(pa.Table.from_pylist(enr_rows), ext / "silver_enr_ballot_mode_rollup.parquet")
+
+    # 4. silver_coverage_rollup: city/county/state rows + PDF count conservation.
+    cov_rows = []
+    for i in range(n_rows):
+        grain = grains[i % len(grains)]
+        st = "AK" if (grain == "state" and i == 3) else states[i % len(states)]
+        yr = 2004 + 2 * (i // len(states))
+        fips = f"24{i + 1:03d}" if grain == "county" else None
+        cov_rows.append(
+            {
+                "Year": yr,
+                "State_Abbr": "MD" if grain == "county" else st,
+                "geo_code": fips
+                if fips
+                else (f"STATE:{st}" if grain == "state" else f"CITY:{i:03d}"),
+                "election_type": "general",
+                "county_fips_2022": fips,
+                "geo_grain": grain,
+                "canonical_geo_label": f"Place {i}",
+                "has_official_cvr": i % 2 == 0,
+                "has_mirror_cvr": i % 3 == 0,
+                "cvr_residual_reporting_mode": modes[i % len(modes)] if i % 2 == 0 else None,
+                "cvr_reconciliation_grade": grades[i % len(grades)] if i % 2 == 0 else None,
+                "has_enr": True,
+                "enr_is_certified_complete": True,
+                "enr_has_ballot_modes": True,
+                "official_pdf_doc_count": 5,
+                "official_audit_pdf_count": 2,
+                "official_canvass_pdf_count": 3,
+            }
+        )
+    pq.write_table(pa.Table.from_pylist(cov_rows), ext / "silver_coverage_rollup.parquet")
+
+
+def test_wave_g2a_source_contracts_plan_and_read_offline(tmp_path: Path) -> None:
+    """All 4 Silver source contracts pass read.py privacy/coercion gates and DDK planning."""
+    _make_silver_fixtures(tmp_path, n_rows=8)
+    planned = {
+        table.name: table for table in plan_tables(load_project(answers.ROOT / "project.ddk.json"))
+    }
+    for name in (
+        "silver_cvr_county_forensics_rollup",
+        "silver_cvr_ballot_method_rollup",
+        "silver_enr_ballot_mode_rollup",
+        "silver_coverage_rollup",
+    ):
+        assert name in planned
+        raw_path = tmp_path / "external" / f"{name}.parquet"
+        table = read.raw_table(str(raw_path), {"format": "parquet"}, raw_path.read_bytes())
+        assert table.num_rows == 8
+        assert "year" in table.column_names and "state_abbr" in table.column_names
+        contract = json.loads((answers.ROOT / "sources" / f"{name}.json").read_text())
+        read.refuse_absent(contract, [(contract["servers"][0], table.column_names)])
+        if name == "silver_cvr_ballot_method_rollup":
+            assert table["suppression_reason"].null_count > 0
+
+
+def test_wave_g2a_gold_tables_build_and_enforce_quality_gates(tmp_path: Path) -> None:
+    """Build all 4 Gold tables via DocSpec, preserve STATE:AK/city rows, and verify negative controls."""
+    if shutil.which(answers.DOCSPEC) is None:
+        pytest.skip("docspec binary not available")
+
+    data_dir, out_dir, work_dir = tmp_path / "data", tmp_path / "out", tmp_path / "work"
+    _make_silver_fixtures(data_dir, n_rows=104)
+    gold_tables = [
+        "cvr_county_forensics_summary",
+        "cvr_county_ballot_method_summary",
+        "enr_ballot_mode_county_summary",
+        "silver_election_data_coverage",
+    ]
+    spec = answers.job(data_dir, out_dir, work_dir, gold_tables)
+    spec_path = work_dir / "g2a_job.json"
+    spec_path.write_text(json.dumps(spec))
+    done = subprocess.run(
+        [
+            answers.DOCSPEC,
+            "--limits",
+            str(answers.HERE / "limits.json"),
+            "job",
+            "--spec",
+            str(spec_path),
+        ],
+        check=False,
+        cwd=answers.ROOT,
+        capture_output=True,
+        text=True,
+    )
+    assert done.returncode == 0, done.stderr + done.stdout
+
+    # Preserve non-county rows (STATE:AK and city) and coalesce missing election_date -> 'unknown'.
+    forensics = pq.read_table(out_dir / "cvr_county_forensics_summary.parquet").to_pylist()
+    assert len(forensics) == 104
+    assert any(r["geo_code"] == "STATE:AK" and r["county_fips_2022"] is None for r in forensics)
+    assert any(r["geo_grain"] == "city" and r["county_fips_2022"] is None for r in forensics)
+    enr = pq.read_table(out_dir / "enr_ballot_mode_county_summary.parquet").to_pylist()
+    assert len(enr) == 104
+    assert any(r["geo_code"] == "STATE:AK" and r["election_date"] == "unknown" for r in enr)
+
+    # All 4 contracts must pass 100% of library + SQL quality rules.
+    def _eval_quality(parquet_map: dict[str, Path]) -> dict:
+        datasets = []
+        for table_name in parquet_map:
+            schema = json.loads(answers.CONTRACTS[table_name].read_text())["schema"][0]
+            datasets.append(
+                {**schema, "properties": answers.contract_columns(table_name), "alias": table_name}
+            )
+        return evaluate_catalog_quality(
+            {"datasets": datasets}, parquet_map=parquet_map, include_join_metrics=False
+        )
+
+    gold_map = {t: out_dir / f"{t}.parquet" for t in gold_tables}
+    report = _eval_quality(gold_map)
+    assert report["unmapped_count"] == 0
+    assert report["violations"] == []
+
+    # Planted negative controls: violating each SQL quality rule fails closed.
+    con = duckdb.connect(config={"threads": 1})
+    bad_forensics_path = tmp_path / "bad_forensics.parquet"
+    con.execute(
+        f"COPY (SELECT * FROM read_parquet('{gold_map['cvr_county_forensics_summary'].as_posix()}') "
+        "UNION ALL SELECT 2024, 'MD', '99999', 'general', 'official', '99999', 'county', 'Bad', NULL, "
+        "'official_or_primary', false, 'x', 'candidate_selections_only', 'all', false, NULL, 'Pres', "
+        "100.0, 0.0, 0.0, 100.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1, NULL, NULL, 'unbenchmarked', NULL, 1) "
+        f"TO '{bad_forensics_path.as_posix()}'"
+    )
+    bad_forensics = _eval_quality({"cvr_county_forensics_summary": bad_forensics_path})
+    assert any(v["rule_id"] == "no_fake_zero_residual" for v in bad_forensics["violations"])
+
+    # Planted negative control: candidate_selections_only with NULL counts but 0.0 residual rate.
+    bad_rate_path = tmp_path / "bad_forensics_rate.parquet"
+    con.execute(
+        f"COPY (SELECT * FROM read_parquet('{gold_map['cvr_county_forensics_summary'].as_posix()}') "
+        "UNION ALL SELECT 2024, 'MD', '99998', 'general', 'official', '99998', 'county', 'BadRate', NULL, "
+        "'official_or_primary', false, 'x', 'candidate_selections_only', 'all', false, NULL, 'Pres', "
+        "100.0, NULL, 0.0, 100.0, NULL, NULL, NULL, 0.0, 0.0, 1, NULL, NULL, 'unbenchmarked', NULL, 1) "
+        f"TO '{bad_rate_path.as_posix()}'"
+    )
+    bad_rate = _eval_quality({"cvr_county_forensics_summary": bad_rate_path})
+    assert any(v["rule_id"] == "no_fake_zero_residual" for v in bad_rate["violations"])
+
+    bad_method_path = tmp_path / "bad_method.parquet"
+    con.execute(
+        f"COPY (SELECT * FROM read_parquet('{gold_map['cvr_county_ballot_method_summary'].as_posix()}') "
+        "UNION ALL SELECT 2024, 'MD', '99999', 'general', 'official', 'provisional', '99999', 5, 500, 0.01, false, NULL) "
+        f"TO '{bad_method_path.as_posix()}'"
+    )
+    bad_method = _eval_quality({"cvr_county_ballot_method_summary": bad_method_path})
+    assert any(v["rule_id"] == "k11_suppressed_masked" for v in bad_method["violations"])
+
+    bad_small_total_path = tmp_path / "bad_method_small_total.parquet"
+    con.execute(
+        f"COPY (SELECT * FROM read_parquet('{gold_map['cvr_county_ballot_method_summary'].as_posix()}') "
+        "UNION ALL SELECT 2024, 'MD', '99998', 'general', 'official', 'mail_absentee', '99998', 20, 80, 0.25, false, NULL) "
+        f"TO '{bad_small_total_path.as_posix()}'"
+    )
+    bad_small_total = _eval_quality({"cvr_county_ballot_method_summary": bad_small_total_path})
+    assert any(v["rule_id"] == "k11_suppressed_masked" for v in bad_small_total["violations"])
+
+    bad_cov_path = tmp_path / "bad_cov.parquet"
+    con.execute(
+        f"COPY (SELECT * FROM read_parquet('{gold_map['silver_election_data_coverage'].as_posix()}') "
+        "UNION ALL SELECT 2024, 'MD', '99999', 'general', '99999', 'county', 'Bad', true, false, "
+        "'separable_explicit', 'reconciled_strict_1pct', true, true, true, 2, 2, 2) "
+        f"TO '{bad_cov_path.as_posix()}'"
+    )
+    bad_cov = _eval_quality({"silver_election_data_coverage": bad_cov_path})
+    assert any(v["rule_id"] == "pdf_counts_fit" for v in bad_cov["violations"])
+
+
+def _build_mart8_cvr_db() -> duckdb.DuckDBPyConnection:
+    con = duckdb.connect(config={"threads": 1})
+    con.execute("CREATE MACRO regexp_like(a, b) AS regexp_matches(a, b)")
+    _add_functions(con, "unless", "steady", "code", "share")
+    con.execute("""
+        CREATE TABLE dim_state (state_fips VARCHAR, "State_Abbr" VARCHAR);
+        INSERT INTO dim_state VALUES
+            ('02', 'AK'), ('12', 'FL'), ('24', 'MD'), ('48', 'TX');
+
+        CREATE TABLE county_codes (version BIGINT, "State_Abbr" VARCHAR, code VARCHAR, county_name VARCHAR);
+        INSERT INTO county_codes VALUES
+            (2022, 'TX', '48201', 'Harris County'),
+            (2022, 'TX', '48337', 'Montague County'),
+            (2022, 'MD', '24001', 'Allegany County'),
+            (2022, 'FL', '12005', 'Bay County');
+
+        CREATE TABLE ballots_by_contest ("Year" BIGINT, "State_Abbr" VARCHAR, county VARCHAR, ballots DOUBLE, under DOUBLE, over DOUBLE, exhausted DOUBLE);
+        -- Legacy statewide Alaska record in 2020 blocks Silver AK 2020 county rows.
+        INSERT INTO ballots_by_contest VALUES (2020, 'AK', NULL, 300000.0, 2000.0, 500.0, NULL);
+
+        CREATE TABLE nv_ballots ("Year" BIGINT, "State_Abbr" VARCHAR, county VARCHAR, ballots DOUBLE, under DOUBLE, over DOUBLE, residual DOUBLE);
+        CREATE TABLE nyc_ballots ("Year" BIGINT, "State_Abbr" VARCHAR, county VARCHAR, ballots DOUBLE, residual DOUBLE);
+        CREATE TABLE ga_ballots ("Year" BIGINT, "State_Abbr" VARCHAR, county VARCHAR, ballots DOUBLE, residual DOUBLE);
+        CREATE TABLE dane_wi_ballots ("Year" BIGINT, "State_Abbr" VARCHAR, county VARCHAR, ballots DOUBLE, under DOUBLE, over DOUBLE, residual DOUBLE);
+
+        CREATE TABLE kuriwaki_ballots ("Year" BIGINT, "State_Abbr" VARCHAR, county VARCHAR, county_name VARCHAR, ballots DOUBLE, under DOUBLE, over DOUBLE, residual DOUBLE);
+        -- Legacy county record for Harris County TX (48201) in 2020 blocks Silver 48201 2020.
+        INSERT INTO kuriwaki_ballots VALUES (2020, 'TX', '48201', 'Harris County', 100000.0, 1000.0, 100.0, 1100.0);
+
+        CREATE TABLE silver_cvr_county_forensics_rollup (
+            "Year" BIGINT, "State_Abbr" VARCHAR, geo_code VARCHAR, election_type VARCHAR, trust_lane VARCHAR,
+            county_fips_2022 VARCHAR, geo_grain VARCHAR, source_trust VARCHAR, reconciled_vs_official BOOLEAN,
+            canonical_source_group VARCHAR, residual_reporting_mode VARCHAR, cvr_contest_scope VARCHAR,
+            partial_cvr_coverage BOOLEAN, all_contests_ballot_evaluations DOUBLE,
+            all_contests_undervotes DOUBLE, all_contests_overvotes DOUBLE, all_contests_residual_votes DOUBLE,
+            reconciliation_grade VARCHAR
+        );
+        INSERT INTO silver_cvr_county_forensics_rollup VALUES
+            -- ADMITTED 1: Official reconciled separable_explicit general county CVR (MD 24001, 2024).
+            (2024, 'MD', '24001', 'general', 'official', '24001', 'county', 'official_or_primary', true, 'tier4_serp_md', 'separable_explicit', 'all', false, 20000.0, 1800.0, 200.0, 2000.0, 'reconciled_strict_1pct'),
+            -- ADMITTED 2: Official reconciled combined_residual_only general county CVR (FL 12005, 2022) -> under/over MUST be NULL.
+            (2022, 'FL', '12005', 'general', 'official', '12005', 'county', 'official_or_primary', true, 'tier22b_fl', 'combined_residual_only', 'all_contests', false, 15000.0, 0.0, 0.0, 900.0, 'reconciled_within_5pct'),
+            -- ADMITTED 2b: Genuine zero-overvote separable_explicit Silver county (FL 12063, 2022) sharing FL-02 with combined_residual_only 12005.
+            (2022, 'FL', '12063', 'general', 'official', '12063', 'county', 'official_or_primary', true, 'tier22b_fl', 'separable_explicit', 'all', false, 5000.0, 300.0, 0.0, 300.0, 'reconciled_strict_1pct'),
+            -- ADMITTED 3: Official reconciled 2020 TX Montague (48337) in same district as Kuriwaki Harris (48201) -> mixed scope!
+            (2020, 'TX', '48337', 'general', 'official', '48337', 'county', 'official_or_primary', true, 'tier27_tx', 'separable_explicit', 'all', false, 10000.0, 450.0, 50.0, 500.0, 'reconciled_strict_1pct'),
+            -- ADMITTED 4: Official reconciled 2026 MD 24001 with top_federal_only scope -> maps to CD120.
+            (2026, 'MD', '24001', 'general', 'official', '24001', 'county', 'official_or_primary', true, 'tier4_serp_md', 'separable_explicit', 'top_federal_only', false, 12000.0, 500.0, 100.0, 600.0, 'reconciled_strict_1pct'),
+            -- REJECTED (anti-join county): 2020 TX 48201 already in kuriwaki_ballots.
+            (2020, 'TX', '48201', 'general', 'official', '48201', 'county', 'official_or_primary', true, 'dup_tx', 'separable_explicit', 'all', false, 99999.0, 900.0, 99.0, 999.0, 'reconciled_strict_1pct'),
+            -- REJECTED (anti-join state): 2020 AK county blocked by statewide ak_cvr.
+            (2020, 'AK', '02020', 'general', 'official', '02020', 'county', 'official_or_primary', true, 'dup_ak', 'separable_explicit', 'all', false, 50000.0, 400.0, 100.0, 500.0, 'reconciled_strict_1pct'),
+            -- REJECTED: third_party_mirror.
+            (2024, 'MD', '24003', 'general', 'third_party_mirror', '24003', 'county', 'unverified_third_party_mirror', true, 'mirror', 'separable_explicit', 'all', false, 10000.0, 100.0, 10.0, 110.0, 'reconciled_strict_1pct'),
+            -- REJECTED: partial_cvr_coverage = true.
+            (2024, 'MD', '24005', 'general', 'official', '24005', 'county', 'official_or_primary', true, 'part', 'separable_explicit', 'all', true, 10000.0, 100.0, 10.0, 110.0, 'reconciled_strict_1pct'),
+            -- REJECTED: reconciliation_grade = overcount_quarantined.
+            (2024, 'MD', '24009', 'general', 'official', '24009', 'county', 'official_or_primary', true, 'over', 'separable_explicit', 'all', false, 10000.0, 100.0, 10.0, 110.0, 'overcount_quarantined'),
+            -- REJECTED: residual_reporting_mode = candidate_selections_only.
+            (2024, 'MD', '24011', 'general', 'official', '24011', 'county', 'official_or_primary', true, 'cand', 'candidate_selections_only', 'all', false, 10000.0, NULL, NULL, 0.0, 'reconciled_strict_1pct'),
+            -- REJECTED: odd year (2023).
+            (2023, 'MD', '24013', 'general', 'official', '24013', 'county', 'official_or_primary', true, 'odd', 'separable_explicit', 'all', false, 10000.0, 100.0, 10.0, 110.0, 'reconciled_strict_1pct'),
+            -- REJECTED: non-general election (primary).
+            (2024, 'MD', '24015', 'primary', 'official', '24015', 'county', 'official_or_primary', true, 'prim', 'separable_explicit', 'all', false, 10000.0, 100.0, 10.0, 110.0, 'reconciled_strict_1pct'),
+            -- REJECTED: non-county geo_grain ('city').
+            (2024, 'MD', 'CITY:1', 'general', 'official', '24017', 'city', 'official_or_primary', true, 'city', 'separable_explicit', 'all', false, 10000.0, 100.0, 10.0, 110.0, 'reconciled_strict_1pct'),
+            -- REJECTED: scope = 'recount'.
+            (2024, 'MD', '24019', 'general', 'official', '24019', 'county', 'official_or_primary', true, 'rec', 'separable_explicit', 'recount', false, 10000.0, 100.0, 10.0, 110.0, 'reconciled_strict_1pct');
+
+        CREATE TABLE county_districts (
+            congress BIGINT, cd_geoid VARCHAR, "State_Abbr" VARCHAR, county VARCHAR,
+            weight_basis VARCHAR, weight DOUBLE, is_split BOOLEAN, share DOUBLE, is_whole_state BOOLEAN
+        );
+        INSERT INTO county_districts VALUES
+            (118, '0200', 'AK', '02020', 'statewide_at_large', 1.0, false, 1.0, true),
+            (118, '1202', 'FL', '12005', 'block_vap_2020', 60.0, false, 1.0, false),
+            (118, '1202', 'FL', '12063', 'block_vap_2020', 40.0, false, 1.0, false),
+            (119, '1202', 'FL', '12005', 'block_vap_2020', 100.0, false, 1.0, false),
+            (120, '1202', 'FL', '12005', 'block_vap_2020', 100.0, false, 1.0, false),
+            (118, '2406', 'MD', '24001', 'block_vap_2020', 100.0, false, 1.0, false),
+            (119, '2406', 'MD', '24001', 'block_vap_2020', 100.0, false, 1.0, false),
+            (120, '2406', 'MD', '24001', 'block_vap_2020', 100.0, false, 1.0, false),
+            (118, '4813', 'TX', '48201', 'block_vap_2020', 60.0, false, 1.0, false),
+            (118, '4813', 'TX', '48337', 'block_vap_2020', 40.0, false, 1.0, false);
+
+        CREATE TABLE district_rates (cd_geoid VARCHAR);
+    """)
+    return con
+
+
+def test_wave_g2b_selective_admission_antijoin_scope_and_congress_guard() -> None:
+    """Verify ballot_records.sql + district_ballot_records.sql admission, dedup, scope, and CD120 guard."""
+    con = _build_mart8_cvr_db()
+    con.execute(f"CREATE TABLE ballot_records AS {_duck_sql('ballot_records')}")
+    br = {
+        (r[1], r[2], r[3]): {
+            "ballots": r[4],
+            "under": r[5],
+            "over": r[6],
+            "residual": r[7],
+            "sources": r[10],
+            "scopes": r[11],
+        }
+        for r in con.execute("SELECT * FROM ballot_records").fetchall()
+    }
+    # Exactly 7 place-years: legacy AK 2020, legacy TX 48201 2020, + 5 admitted Silver county-years.
+    assert set(br) == {
+        (2020, "AK", "AK"),
+        (2020, "TX", "48201"),
+        (2020, "TX", "48337"),
+        (2022, "FL", "12005"),
+        (2022, "FL", "12063"),
+        (2024, "MD", "24001"),
+        (2026, "MD", "24001"),
+    }
+    # Anti-join kept legacy Kuriwaki 48201 untouched and blocked AK 02020.
+    assert br[(2020, "TX", "48201")]["sources"] == ["kuriwaki_2020"]
+    assert br[(2020, "TX", "48201")]["ballots"] == 100000.0
+    assert br[(2020, "TX", "48201")]["scopes"] == ["top_federal_only"]
+    # separable_explicit preserves under/over (including genuine over=0); combined_residual_only masks under/over to NULL.
+    assert br[(2024, "MD", "24001")]["under"] == 1800.0
+    assert br[(2024, "MD", "24001")]["over"] == 200.0
+    assert br[(2024, "MD", "24001")]["sources"] == ["silver_official_tier4_serp_md"]
+    assert br[(2022, "FL", "12063")]["under"] == 300.0
+    assert br[(2022, "FL", "12063")]["over"] == 0.0
+    assert br[(2022, "FL", "12063")]["residual"] == 300.0
+    assert br[(2022, "FL", "12005")]["under"] is None
+    assert br[(2022, "FL", "12005")]["over"] is None
+    assert br[(2022, "FL", "12005")]["residual"] == 900.0
+
+    con.execute(f"CREATE TABLE district_ballot_records AS {_duck_sql('district_ballot_records')}")
+    dbr = {
+        (r[0], r[2]): {
+            "congress": r[1],
+            "under": r[15],
+            "over": r[16],
+            "residual": r[17],
+            "sources": r[22],
+            "scope": r[23],
+        }
+        for r in con.execute("SELECT * FROM district_ballot_records").fetchall()
+    }
+    # Active-cycle Congress routing: 2022 -> 118 (not 119/120), 2024 -> 119 (not 120), 2026 -> 120.
+    assert dbr[(2022, "1202")]["congress"] == 118
+    assert dbr[(2024, "2406")]["congress"] == 119
+    assert dbr[(2026, "2406")]["congress"] == 120
+    assert all(row["congress"] < 120 for (year, _), row in dbr.items() if year < 2026)
+
+    # Generalized cvr_contest_scope: all_contests, mixed (kuriwaki + silver), and Silver top_federal_only.
+    assert dbr[(2024, "2406")]["scope"] == "all_contests"
+    assert dbr[(2020, "4813")]["scope"] == "mixed"
+    assert dbr[(2026, "2406")]["scope"] == "top_federal_only"
+    # District combining separable_explicit (12063) + combined_residual_only (12005) masks under/over to NULL while summing residual.
+    assert dbr[(2022, "1202")]["under"] is None
+    assert dbr[(2022, "1202")]["over"] is None
+    assert dbr[(2022, "1202")]["residual"] == 1200.0

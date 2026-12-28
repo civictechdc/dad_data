@@ -1,0 +1,50 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:enr_ballot_mode_county_summary",
+  "version": "1.0.0",
+  "name": "Election results by place, contest type, and voting method",
+  "status": "active",
+  "description": {
+    "purpose": "Election night and certified results rolled up by place, election date, contest category, voting method, and source trust.",
+    "limitations": "Covers 22 states across 2020 to 2026 where structured election-results feeds were archived. Total votes sum across contests rather than counting unique voters, and uncertified snapshots remain marked by is_certified_complete."
+  },
+  "schema": [
+    {
+      "id": "enr_ballot_mode_county_summary",
+      "name": "enr_ballot_mode_county_summary",
+      "physicalName": "enr_ballot_mode_county_summary.parquet",
+      "logicalType": "object",
+      "physicalType": "parquet",
+      "dataGranularityDescription": "One contest category and voting method for one place, election, and trust tier.",
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "geo_code", "logicalType": "string", "physicalType": "Utf8", "description": "Place code for the county or state.", "required": true, "primaryKey": true, "primaryKeyPosition": 3},
+        {"name": "election_date", "logicalType": "string", "physicalType": "Utf8", "description": "Date of the election as YYYY-MM-DD, or unknown when not given in the feed.", "required": true, "primaryKey": true, "primaryKeyPosition": 4, "logicalTypeOptions": {"pattern": "^(?:[0-9]{4}-[0-9]{2}-[0-9]{2}|unknown)$"}},
+        {"name": "election_type", "logicalType": "string", "physicalType": "Utf8", "description": "Kind of election, such as general, primary, municipal, special, or unknown.", "required": true, "primaryKey": true, "primaryKeyPosition": 5},
+        {"name": "contest_category", "logicalType": "string", "physicalType": "Utf8", "description": "Kind of race (candidate, ballot measure, or ranked choice).", "required": true, "primaryKey": true, "primaryKeyPosition": 6, "quality": [{"id": "contest_category:known", "type": "library", "metric": "invalidValues", "arguments": {"validValues": ["ballot_measure", "candidate", "ranked_choice"]}, "mustBe": 0}]},
+        {"name": "vote_type_canonical", "logicalType": "string", "physicalType": "Utf8", "description": "Standardized voting method (Election Day in person, early in person, mail, provisional, other, or all methods combined).", "required": true, "primaryKey": true, "primaryKeyPosition": 7, "quality": [{"id": "vote_type_canonical:known", "type": "library", "metric": "invalidValues", "arguments": {"validValues": ["all_modes_unsplit", "early_in_person", "in_person_ed", "mail_absentee", "other_mode", "provisional"]}, "mustBe": 0}]},
+        {"name": "source_trust", "logicalType": "string", "physicalType": "Utf8", "description": "Provenance tier of the election-results feed.", "required": true, "primaryKey": true, "primaryKeyPosition": 8, "quality": [{"id": "source_trust:known", "type": "library", "metric": "invalidValues", "arguments": {"validValues": ["official_or_primary", "unverified_third_party_mirror"]}, "mustBe": 0}]},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/county_fips_2022.json"}]},
+        {"name": "geo_grain", "logicalType": "string", "physicalType": "Utf8", "description": "Geographic level of the row (county, city, multi_county_city, or state).", "required": true, "quality": [{"id": "geo_grain:known", "type": "library", "metric": "invalidValues", "arguments": {"validValues": ["city", "county", "multi_county_city", "state"]}, "mustBe": 0}]},
+        {"name": "canonical_geo_label", "logicalType": "string", "physicalType": "Utf8", "description": "Name of the county or state.", "required": true},
+        {"name": "total_votes", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Votes summed across contests in this category and voting method.", "required": true},
+        {"name": "n_contests", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "Number of distinct contests included in this row.", "required": true},
+        {"name": "precincts_participating", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Precincts participating in the election, when reported."},
+        {"name": "precincts_reported", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Precincts that had reported results in the snapshot, when reported."},
+        {"name": "is_certified_complete", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether the results snapshot is marked certified and complete.", "required": true},
+        {"name": "source_r2_key_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "Number of archived source files combined into this row.", "required": true}
+      ],
+      "quality": [
+        {
+          "id": "row_count",
+          "type": "library",
+          "metric": "rowCount",
+          "mustBeGreaterOrEqualTo": 100,
+          "description": "At least 100 rows."
+        }
+      ]
+    }
+  ]
+}

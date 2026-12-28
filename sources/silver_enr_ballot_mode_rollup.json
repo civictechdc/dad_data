@@ -1,0 +1,63 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:silver_enr_ballot_mode_rollup",
+  "version": "1.0.0",
+  "name": "Silver election-results ballot-mode rollup by place and contest type",
+  "status": "active",
+  "description": {
+    "purpose": "Election night and certified results rolled up by place, election date, contest category, voting method, and trust tier from our archived election-results feeds.",
+    "limitations": "Read from our SHA-256-pinned Silver-to-Gold rollup mirror Parquet. Covers 22 states across 2020 to 2026 where structured election-results feeds were archived. Uncertified or unofficial tallies remain marked by is_certified_complete."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://github.com/civictechdc/dad_data#silver_enr_ballot_mode_rollup"}],
+  "servers": [
+    {
+      "server": "silver-mirror",
+      "type": "api",
+      "location": "https://github.com/civictechdc/dad_data#silver_enr_ballot_mode_rollup",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "by_hand": true,
+            "format": "parquet",
+            "sha256": "87cc2b56ad4156cb49c8ac17012855d0650be9ac0fea0a5d823d535d8bd23c30",
+            "mirror_key": "raw/dad_data_mirrors/87cc2b56ad4156cb49c8ac17012855d0650be9ac0fea0a5d823d535d8bd23c30/silver_enr_ballot_mode_rollup.parquet"
+          }
+        }
+      ]
+    }
+  ],
+  "schema": [
+    {
+      "id": "silver_enr_ballot_mode_rollup",
+      "name": "silver_enr_ballot_mode_rollup",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
+      "quality": [
+        {"id": "rows", "type": "library", "metric": "rowCount", "mustBeGreaterOrEqualTo": 1, "description": "At least one row."}
+      ],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2, "transformLogic": "raw.state_abbr"},
+        {"name": "geo_code", "logicalType": "string", "physicalType": "Utf8", "description": "Place code (five-digit county code or STATE:XX).", "required": true, "primaryKey": true, "primaryKeyPosition": 3},
+        {"name": "election_date", "logicalType": "string", "physicalType": "Utf8", "description": "Election date as YYYY-MM-DD, or unknown when the source file omits a date.", "required": true, "primaryKey": true, "primaryKeyPosition": 4, "transformLogic": "coalesce(raw.election_date, 'unknown')", "logicalTypeOptions": {"pattern": "^(?:[0-9]{4}-[0-9]{2}-[0-9]{2}|unknown)$"}},
+        {"name": "election_type", "logicalType": "string", "physicalType": "Utf8", "description": "Type of election, such as general, primary, municipal, special, or unknown.", "required": true, "primaryKey": true, "primaryKeyPosition": 5},
+        {"name": "contest_category", "logicalType": "string", "physicalType": "Utf8", "description": "Contest category (candidate, ballot_measure, or ranked_choice).", "required": true, "primaryKey": true, "primaryKeyPosition": 6},
+        {"name": "vote_type_canonical", "logicalType": "string", "physicalType": "Utf8", "description": "Canonical voting method (in_person_ed, early_in_person, mail_absentee, provisional, other_mode, or all_modes_unsplit).", "required": true, "primaryKey": true, "primaryKeyPosition": 7},
+        {"name": "source_trust", "logicalType": "string", "physicalType": "Utf8", "description": "Provenance tier of the election-results feed.", "required": true, "primaryKey": true, "primaryKeyPosition": 8},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "transformLogic": "raw.county_fips_2022"},
+        {"name": "geo_grain", "logicalType": "string", "physicalType": "Utf8", "description": "Geographic level of the row (county or state).", "required": true},
+        {"name": "canonical_geo_label", "logicalType": "string", "physicalType": "Utf8", "description": "Display name of the county or state.", "required": true},
+        {"name": "total_votes", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Total votes summed across contests in this category and voting method.", "required": true},
+        {"name": "n_contests", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "Number of distinct contests aggregated into this row.", "required": true},
+        {"name": "precincts_participating", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Participating precincts reported by the results feed."},
+        {"name": "precincts_reported", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Precincts reporting results in the snapshot."},
+        {"name": "is_certified_complete", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether the results snapshot is marked certified and complete.", "required": true},
+        {"name": "source_r2_key_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "Number of archived Silver input files aggregated into this row.", "required": true}
+      ]
+    }
+  ]
+}

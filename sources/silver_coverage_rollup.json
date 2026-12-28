@@ -1,0 +1,63 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:silver_coverage_rollup",
+  "version": "1.0.0",
+  "name": "Silver election-data coverage inventory by place and election",
+  "status": "active",
+  "description": {
+    "purpose": "Inventory showing which counties, cities, and states have archived ballot records, election-results feeds, and official audit or canvass PDF reports in each election.",
+    "limitations": "Read from our SHA-256-pinned Silver-to-Gold rollup mirror Parquet. Tracks what has been archived and normalized so far across 42 U.S. states and D.C.; absence from this table means an archive has not been ingested yet, not that no public record exists."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://github.com/civictechdc/dad_data#silver_coverage_rollup"}],
+  "servers": [
+    {
+      "server": "silver-mirror",
+      "type": "api",
+      "location": "https://github.com/civictechdc/dad_data#silver_coverage_rollup",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "by_hand": true,
+            "format": "parquet",
+            "sha256": "a6cd173a3f5643fd94e66cffeefe0f8582323a510a428d9ed81f0544c7706752",
+            "mirror_key": "raw/dad_data_mirrors/a6cd173a3f5643fd94e66cffeefe0f8582323a510a428d9ed81f0544c7706752/silver_coverage_rollup.parquet"
+          }
+        }
+      ]
+    }
+  ],
+  "schema": [
+    {
+      "id": "silver_coverage_rollup",
+      "name": "silver_coverage_rollup",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
+      "quality": [
+        {"id": "rows", "type": "library", "metric": "rowCount", "mustBeGreaterOrEqualTo": 1, "description": "At least one row."}
+      ],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2, "transformLogic": "raw.state_abbr"},
+        {"name": "geo_code", "logicalType": "string", "physicalType": "Utf8", "description": "Place code (five-digit county code, city code, multi-county city code, or STATE:XX).", "required": true, "primaryKey": true, "primaryKeyPosition": 3},
+        {"name": "election_type", "logicalType": "string", "physicalType": "Utf8", "description": "Type of election, such as general, primary, municipal, special, or unknown.", "required": true, "primaryKey": true, "primaryKeyPosition": 4},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "transformLogic": "raw.county_fips_2022"},
+        {"name": "geo_grain", "logicalType": "string", "physicalType": "Utf8", "description": "Geographic level of the row (county, city, multi_county_city, or state).", "required": true},
+        {"name": "canonical_geo_label", "logicalType": "string", "physicalType": "Utf8", "description": "Display name of the county, city, or state.", "required": true},
+        {"name": "has_official_cvr", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether an official cast vote record archive exists for this place and election.", "required": true},
+        {"name": "has_mirror_cvr", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether a third-party or civic cast vote record archive exists for this place and election.", "required": true},
+        {"name": "cvr_residual_reporting_mode", "logicalType": "string", "physicalType": "Utf8", "description": "Residual-vote reporting mode of the best available ballot-record archive."},
+        {"name": "cvr_reconciliation_grade", "logicalType": "string", "physicalType": "Utf8", "description": "Benchmark agreement grade of the best available ballot-record archive."},
+        {"name": "has_enr", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether a structured election-results feed exists for this place and election.", "required": true},
+        {"name": "enr_is_certified_complete", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether the archived election-results feed is marked certified and complete.", "required": true},
+        {"name": "enr_has_ballot_modes", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether the archived election-results feed splits votes by voting method.", "required": true},
+        {"name": "official_pdf_doc_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Total official election PDF reports archived for this place and election.", "required": true},
+        {"name": "official_audit_pdf_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Official post-election audit PDF reports archived for this place and election.", "required": true},
+        {"name": "official_canvass_pdf_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Official canvass or certification PDF reports archived for this place and election.", "required": true}
+      ]
+    }
+  ]
+}
