@@ -470,60 +470,7 @@ export function classifyStateTrajectory(
   return { tag: opts.steadyLabel ?? 'HELD STEADY', tone: 'neutral' };
 }
 
-const MEASURE_ERRATA_PATTERNS: Record<string, RegExp> = {
-  mail_rejection_rate: /\bmail_(trans|ret|rej|cure)|turnout_mail\b/i,
-  mail_return_rate: /\bmail_(trans|ret|rej)|turnout_mail\b/i,
-  purge_rate: /\b(regist_tot|regist_actv|remov_|reg_tot|reg_valid|reg_rej)\b/i,
-  nonvoting_removal_rate: /\b(regist_tot|regist_actv|remov_)\b/i,
-  provisional_rejection_per_1k: /\b(prov_|turnout_tot)\b/i,
-  uocava_rejection_rate: /\b(uocava|trans_tot|retrn_tot|count_tot|rej_tot|rej_late_tot)\b/i,
-  turnout_rate: /\b(turnout_tot|regist_tot|cvap)\b/i,
-  voters_per_pollworker: /\b(turnout_tot|pollworker|pworker_tot)\b|\bpollplace_/i,
-};
-
-/**
- * Determines whether an upstream errata row applies to a specific state/county, year,
- * and optional measure without over-flagging unrelated counties or unrelated measures.
- */
-export function erratumMatchesPlace(
-  erratum: Record<string, string>,
-  target: { stateAbbr: string; fips?: string | null; year?: number; measureKey?: string },
-): boolean {
-  const errState = (erratum.state_abbr ?? '').trim().toUpperCase();
-  if (!errState || errState !== target.stateAbbr.trim().toUpperCase()) return false;
-
-  if (target.year !== undefined) {
-    const yearsStr = (erratum.years ?? '').trim();
-    if (yearsStr && !yearsStr.includes(String(target.year))) return false;
-  }
-
-  if (target.measureKey) {
-    const pattern = MEASURE_ERRATA_PATTERNS[target.measureKey];
-    const cols = (erratum.affected_columns ?? '').trim();
-    const summary = (erratum.evidence_summary ?? '').trim();
-    const haystack = `${cols} ${summary}`;
-    if (pattern) {
-      // UOCAVA errata that mention rej_tot/trans_tot/retrn_tot without mail_ret shouldn't match domestic mail
-      if (
-        (target.measureKey === 'mail_rejection_rate' || target.measureKey === 'mail_return_rate') &&
-        /\buocava\b/i.test(summary) &&
-        !/\bmail_ret\b/i.test(cols) &&
-        !/\bmail_rej/i.test(cols)
-      ) {
-        return false;
-      }
-      if (!pattern.test(haystack)) return false;
-    }
-  }
-
-  // An error at named offices is only about their counties. One without any is about the whole state.
-  if (target.fips && erratum.scope !== 'statewide' && erratum.places) {
-    const county = target.fips.padStart(5, '0');
-    return erratum.places.split(';').some((office) => office.startsWith(county));
-  }
-
-  return true;
-}
+export { erratumMatchesPlace, MEASURE_ERRATA_PATTERNS } from './errata-match.js';
 
 /**
  * Formats a rate (0..1) into plain-English "About N in every 100 ..." phrasing

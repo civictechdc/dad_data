@@ -1,7 +1,7 @@
 # Dad Site Pod Brief (`docs/context/site.md`)
 
-- **Owned paths:** `site/**` (137 files / 82,718 LOC in `site/src/`, 22 test files, `site/e2e/`, `site/scripts/`, `site/design/`, `site/public/`, `site/package.json`), `.github/workflows/site.yml`
-- **Last verified commit:** `8fceea0` (2026-12-27)
+- **Owned paths:** `site/**` (139 files / 82,208 LOC in `site/src/`, 23 test files, `site/e2e/`, `site/scripts/`, `site/design/`, `site/public/`, `site/package.json`), `.github/workflows/site.yml`
+- **Last verified commit:** `e69e15d` (2026-12-28)
 - **Expert pod:** `expert-site`
 - **Related briefs:** [INDEX.md](INDEX.md) · [TRADEOFFS.md](TRADEOFFS.md) · [tools.md](tools.md) · [quality-publish.md](quality-publish.md) · [answers.md](answers.md)
 
@@ -21,7 +21,8 @@ Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curat
   - `site/src/server/data-service.ts:buildCoreStoreFromTables` & `site/src/server/data-service.ts:withCoreStoreForTest` (3,422L) — Parquet column projections, `CoreStore` assembly, and test injection seam.
   - `site/src/server/findings.ts:FINDING_RULES` (1,513L) — visitor-facing finding rules and place thresholds.
   - `site/src/server/topic-pages.ts:buildTopicCards` (1,185L) — topic cards, state reporting bars, and plain-language labels.
-  - `site/src/server/analytics.ts:MUNICIPALITY_EAVS_STATES` (1,001L) — New England / county+board EAVS geography definitions and analytical helpers.
+  - `site/src/server/analytics.ts:MUNICIPALITY_EAVS_STATES` (948L) — New England / county+board EAVS geography definitions, analytical helpers, and `erratumMatchesPlace` re-export.
+  - `site/src/server/errata-match.ts:erratumMatchesPlace` & `site/src/server/errata-match.ts:MEASURE_ERRATA_PATTERNS` (85L) — pure browser-safe measure/year/place errata matching across all `MEASURE_SPECS` and `RATES` keys.
   - `site/src/server/core-store.ts:MEASURE_SPECS` (998L) — typed measure specs and county-year store records.
 - Shared poller contract (cross-pod with `tools/wait_time_poller`):
   - `site/src/normalize.ts:ALLOWED_TELEMETRY_KEYS` & `site/src/normalize.ts:isForbiddenPiiField` (1,023L).
@@ -44,7 +45,7 @@ Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curat
 ## DI Seams & Test Surface
 
 - `site/src/server/data-service.ts:withCoreStoreForTest` injects synthetic `CoreStore` inputs without hitting network Parquet downloads.
-- Pure tests (`npm run typecheck && npm run test:unit`) run fast with `tsx --test` (13 files listed in `site/package.json`).
+- Pure tests (`npm run typecheck && npm run test:unit`) run fast with `tsx --test` (14 files listed in `site/package.json`).
 - Live/contract tests (`npm run test:live`, 8 files) + static test (`npm run test:static`).
 - Full CI parity: `cd site && npm run typecheck && npm test && npm run build && npm start & npm run test:e2e` and `SITE_URL=https://vote.civictechdc.org npm run build:static && npm run test:static` (+ static E2E/smoke with Playwright).
 
@@ -58,6 +59,6 @@ Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curat
 
 ## Refactor Backlog
 
-- **God-file seam splits:** `site/src/server/data-service.ts` (3,422L) is the top split candidate (Parquet column definitions vs. store builder vs. query facade). Also watch `findings.ts` (1,513L), `Charts.tsx` (1,300L), `topic-pages.ts` (1,185L), `normalize.ts` (1,023L), and `analytics.ts` (1,001L) under a no-growth ratchet.
+- **God-file seam splits:** `site/src/server/data-service.ts` (3,422L) is the top split candidate (Parquet column definitions vs. store builder vs. query facade). Also watch `findings.ts` (1,513L), `Charts.tsx` (1,300L), `topic-pages.ts` (1,185L), and `normalize.ts` (1,023L) under a no-growth ratchet (`analytics.ts` dropped below 1,000L to 948L after extracting `errata-match.ts`).
 - **Playwright local setup DX:** Keep E2E runnable with clear missing-`PLAYWRIGHT_MODULE_PATH` messaging when developers run outside CI.
 - **Correction-file clarity:** Document or validate boundaries between `site/src/data/table_corrections.csv` and `answers/assets/table_corrections.csv` so edits never land in the wrong CSV.

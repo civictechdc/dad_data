@@ -1,0 +1,359 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { erratumMatchesPlace as analyticsErratumMatchesPlace } from './analytics.js';
+import { MEASURE_SPECS } from './core-store.js';
+import { erratumMatchesPlace, MEASURE_ERRATA_PATTERNS } from './errata-match.js';
+import { RATES } from './offices.js';
+import { loadErrata } from './sources.js';
+
+function makeErratum(overrides: Partial<Record<string, string>>): Record<string, string> {
+  return {
+    state_abbr: 'TX',
+    years: '2024',
+    scope: 'statewide',
+    places: '',
+    affected_columns: '',
+    evidence_summary: '',
+    ...overrides,
+  };
+}
+
+test('MEASURE_ERRATA_PATTERNS covers every MEASURE_SPECS and RATES key and analytics re-exports exact function', () => {
+  const allMeasureKeys = new Set([...Object.keys(MEASURE_SPECS), ...Object.keys(RATES)]);
+  const missing = [...allMeasureKeys].filter((key) => !MEASURE_ERRATA_PATTERNS[key]);
+  assert.deepEqual(missing, []);
+  assert.equal(analyticsErratumMatchesPlace, erratumMatchesPlace);
+});
+
+test('previously missed prefix and wildcard columns match their owning measures without false removal flags', () => {
+  assert.equal(
+    erratumMatchesPlace(makeErratum({ affected_columns: 'prov_rej' }), {
+      stateAbbr: 'TX',
+      year: 2024,
+      measureKey: 'provisional_rejection_per_1k',
+    }),
+    true,
+  );
+  assert.equal(
+    erratumMatchesPlace(makeErratum({ affected_columns: 'prov_tot;prov_rej' }), {
+      stateAbbr: 'TX',
+      year: 2024,
+      measureKey: 'provisional_share_rejected',
+    }),
+    true,
+  );
+  assert.equal(
+    erratumMatchesPlace(makeErratum({ affected_columns: 'remov_tot' }), {
+      stateAbbr: 'TX',
+      year: 2024,
+      measureKey: 'purge_rate',
+    }),
+    true,
+  );
+  assert.equal(
+    erratumMatchesPlace(makeErratum({ affected_columns: 'remov_tot' }), {
+      stateAbbr: 'TX',
+      year: 2024,
+      measureKey: 'nonvoting_removal_rate',
+    }),
+    true,
+  );
+  assert.equal(
+    erratumMatchesPlace(makeErratum({ affected_columns: 'remov_novote' }), {
+      stateAbbr: 'TX',
+      year: 2024,
+      measureKey: 'nonvoting_removal_rate',
+    }),
+    true,
+  );
+  assert.equal(
+    erratumMatchesPlace(makeErratum({ affected_columns: 'remov_death' }), {
+      stateAbbr: 'TX',
+      year: 2024,
+      measureKey: 'nonvoting_removal_rate',
+    }),
+    false,
+  );
+  assert.equal(
+    erratumMatchesPlace(makeErratum({ affected_columns: 'mail_*' }), {
+      stateAbbr: 'TX',
+      year: 2024,
+      measureKey: 'mail_rejection_rate',
+    }),
+    true,
+  );
+  assert.equal(
+    erratumMatchesPlace(makeErratum({ affected_columns: 'mail_*' }), {
+      stateAbbr: 'TX',
+      year: 2024,
+      measureKey: 'mail_return_rate',
+    }),
+    true,
+  );
+  assert.equal(
+    erratumMatchesPlace(makeErratum({ affected_columns: 'regist_*' }), {
+      stateAbbr: 'TX',
+      year: 2024,
+      measureKey: 'turnout_of_registered',
+    }),
+    true,
+  );
+  assert.equal(
+    erratumMatchesPlace(makeErratum({ affected_columns: 'turnout_ed' }), {
+      stateAbbr: 'TX',
+      year: 2024,
+      measureKey: 'voters_per_polling_place',
+    }),
+    true,
+  );
+  assert.equal(
+    erratumMatchesPlace(makeErratum({ affected_columns: 'turnout_ev' }), {
+      stateAbbr: 'TX',
+      year: 2024,
+      measureKey: 'voters_per_pollworker',
+    }),
+    true,
+  );
+  assert.equal(
+    erratumMatchesPlace(makeErratum({ affected_columns: 'turnout_*' }), {
+      stateAbbr: 'TX',
+      year: 2024,
+      measureKey: 'turnout_rate',
+    }),
+    true,
+  );
+  assert.equal(
+    erratumMatchesPlace(makeErratum({ affected_columns: 'pworker_*' }), {
+      stateAbbr: 'TX',
+      year: 2024,
+      measureKey: 'voters_per_pollworker',
+    }),
+    true,
+  );
+  assert.equal(
+    erratumMatchesPlace(makeErratum({ affected_columns: 'retrn_*' }), {
+      stateAbbr: 'TX',
+      year: 2024,
+      measureKey: 'uocava_return_rate',
+    }),
+    true,
+  );
+  assert.equal(
+    erratumMatchesPlace(makeErratum({ affected_columns: 'rej_*' }), {
+      stateAbbr: 'TX',
+      year: 2024,
+      measureKey: 'uocava_rejection_rate',
+    }),
+    true,
+  );
+  assert.equal(
+    erratumMatchesPlace(makeErratum({ affected_columns: 'count_*' }), {
+      stateAbbr: 'TX',
+      year: 2024,
+      measureKey: 'uocava_rejection_rate',
+    }),
+    true,
+  );
+});
+
+test('unrelated measures do not over-match and UOCAVA/summary guards hold', () => {
+  const mailUocavaRemoval = [
+    makeErratum({ affected_columns: 'mail_ret;mail_rej_tot', evidence_summary: 'Mail rejection mismatch vs turnout_tot.' }),
+    makeErratum({ affected_columns: 'trans_tot;mail_trans_tot;retrn_tot', evidence_summary: 'UOCAVA copied domestic mail_trans_tot.' }),
+    makeErratum({ affected_columns: 'remov_tot;remov_novote', evidence_summary: 'Removal counts missing.' }),
+  ];
+  const isolatedMeasures = [
+    'voters_per_polling_place',
+    'dropboxes_per_100k',
+    'wait_minutes',
+    'spending_per_voter',
+    'disability_turnout_gap',
+    'no_president_vote_rate',
+  ];
+  for (const erratum of mailUocavaRemoval) {
+    for (const measureKey of isolatedMeasures) {
+      assert.equal(
+        erratumMatchesPlace(erratum, { stateAbbr: 'TX', year: 2024, measureKey }),
+        false,
+        `${erratum.affected_columns} should not match ${measureKey}`,
+      );
+    }
+  }
+
+  assert.equal(
+    erratumMatchesPlace(makeErratum({ affected_columns: 'mail_ret_dropbox_tot' }), {
+      stateAbbr: 'TX',
+      year: 2024,
+      measureKey: 'dropboxes_per_100k',
+    }),
+    false,
+  );
+  assert.equal(
+    erratumMatchesPlace(makeErratum({ affected_columns: 'dropbox_ed_tot' }), {
+      stateAbbr: 'TX',
+      year: 2024,
+      measureKey: 'dropboxes_per_100k',
+    }),
+    true,
+  );
+
+  const medsl = makeErratum({
+    state_abbr: 'MA',
+    years: '2020',
+    affected_columns: 'other_votes;total_pres_votes;residual_vote_count;residual_vote_rate',
+    evidence_summary: 'MEDSL counts blanks inside other_votes.',
+  });
+  assert.equal(
+    erratumMatchesPlace(medsl, { stateAbbr: 'MA', year: 2020, measureKey: 'no_president_vote_rate' }),
+    true,
+  );
+  assert.equal(
+    erratumMatchesPlace(medsl, { stateAbbr: 'MA', year: 2020, measureKey: 'reporting_score' }),
+    false,
+  );
+
+  const alUocava = makeErratum({
+    state_abbr: 'AL',
+    affected_columns: 'trans_tot;mail_trans_tot;retrn_tot',
+    evidence_summary: 'All counties report UOCAVA trans_tot identical to domestic mail_trans_tot.',
+  });
+  assert.equal(
+    erratumMatchesPlace(alUocava, { stateAbbr: 'AL', year: 2024, measureKey: 'mail_rejection_rate' }),
+    false,
+  );
+  assert.equal(
+    erratumMatchesPlace(alUocava, { stateAbbr: 'AL', year: 2024, measureKey: 'mail_return_rate' }),
+    false,
+  );
+
+  const wholeRowWithUocavaNote = makeErratum({
+    state_abbr: 'IL',
+    years: '2016',
+    affected_columns: 'mail_*;trans_tot;retrn_*',
+    evidence_summary: 'Whole row copied including domestic mail and UOCAVA sections.',
+  });
+  assert.equal(
+    erratumMatchesPlace(wholeRowWithUocavaNote, { stateAbbr: 'IL', year: 2016, measureKey: 'mail_rejection_rate' }),
+    true,
+  );
+
+  const summaryMentionsTurnout = makeErratum({
+    affected_columns: 'mail_ret;mail_rej_tot',
+    evidence_summary: 'Mail counts inconsistent even though turnout_tot looks normal.',
+  });
+  assert.equal(
+    erratumMatchesPlace(summaryMentionsTurnout, {
+      stateAbbr: 'TX',
+      year: 2024,
+      measureKey: 'provisional_rejection_per_1k',
+    }),
+    false,
+  );
+});
+
+test('year token and range matching avoids substring false positives and trims places whitespace', () => {
+  assert.equal(erratumMatchesPlace(makeErratum({ years: '2020;2024' }), { stateAbbr: 'TX', year: 2020 }), true);
+  assert.equal(erratumMatchesPlace(makeErratum({ years: '2020;2024' }), { stateAbbr: 'TX', year: 2024 }), true);
+  assert.equal(erratumMatchesPlace(makeErratum({ years: '2020;2024' }), { stateAbbr: 'TX', year: 2022 }), false);
+  assert.equal(erratumMatchesPlace(makeErratum({ years: '2016-2024' }), { stateAbbr: 'TX', year: 2020 }), true);
+  assert.equal(erratumMatchesPlace(makeErratum({ years: '2016-2024' }), { stateAbbr: 'TX', year: 2014 }), false);
+
+  const spacedPlaces = makeErratum({
+    scope: 'jurisdiction',
+    places: '4820100000; 4815700000 ',
+    affected_columns: 'prov_rej',
+  });
+  assert.equal(
+    erratumMatchesPlace(spacedPlaces, {
+      stateAbbr: 'TX',
+      fips: '48157',
+      year: 2024,
+      measureKey: 'provisional_rejection_per_1k',
+    }),
+    true,
+  );
+
+  // Whitespace-only places acts like an empty places list (applies across the state)
+  assert.equal(
+    erratumMatchesPlace(makeErratum({ scope: 'multi_jurisdiction', places: '   ', affected_columns: 'prov_rej' }), {
+      stateAbbr: 'TX',
+      fips: '48157',
+      year: 2024,
+      measureKey: 'provisional_rejection_per_1k',
+    }),
+    true,
+  );
+
+  // Empty affected_columns falls back to evidence_summary cleanly
+  assert.equal(
+    erratumMatchesPlace(makeErratum({ affected_columns: '', evidence_summary: 'UOCAVA mail_ret discrepancy in county' }), {
+      stateAbbr: 'TX',
+      year: 2024,
+      measureKey: 'mail_rejection_rate',
+    }),
+    true,
+  );
+});
+
+test('real upstream_errata.csv rows match expected measures without over-flagging', () => {
+  const errata = loadErrata();
+  assert.ok(errata.length > 3000, `expected >3000 errata rows, got ${errata.length}`);
+
+  const provRows = errata.filter((r) => /^(?:prov_rej|prov_tot;prov_rej)$/.test((r.affected_columns ?? '').trim()));
+  assert.ok(provRows.length >= 20, `expected >=20 prov_rej rows, got ${provRows.length}`);
+  for (const row of provRows) {
+    assert.equal(
+      erratumMatchesPlace(row, { stateAbbr: row.state_abbr!, measureKey: 'provisional_rejection_per_1k' }),
+      true,
+      row.erratum_id,
+    );
+  }
+
+  const removRows = errata.filter((r) => /\bremov_(?:tot|novote)\b/.test(r.affected_columns ?? ''));
+  assert.ok(removRows.length >= 50, `expected >=50 remov_tot/remov_novote rows, got ${removRows.length}`);
+  for (const row of removRows) {
+    assert.equal(erratumMatchesPlace(row, { stateAbbr: row.state_abbr!, measureKey: 'purge_rate' }), true, row.erratum_id);
+    assert.equal(
+      erratumMatchesPlace(row, { stateAbbr: row.state_abbr!, measureKey: 'nonvoting_removal_rate' }),
+      true,
+      row.erratum_id,
+    );
+  }
+
+  const mailWildcardRows = errata.filter((r) => (r.affected_columns ?? '').includes('mail_*'));
+  assert.ok(mailWildcardRows.length >= 2, `expected >=2 mail_* rows, got ${mailWildcardRows.length}`);
+  for (const row of mailWildcardRows) {
+    assert.equal(
+      erratumMatchesPlace(row, { stateAbbr: row.state_abbr!, measureKey: 'mail_rejection_rate' }),
+      true,
+      row.erratum_id,
+    );
+  }
+
+  const medslRows = errata.filter((r) => (r.affected_columns ?? '').includes('residual_vote_'));
+  assert.equal(medslRows.length, 2);
+  for (const row of medslRows) {
+    assert.equal(
+      erratumMatchesPlace(row, { stateAbbr: row.state_abbr!, measureKey: 'no_president_vote_rate' }),
+      true,
+      row.erratum_id,
+    );
+  }
+
+  const waitMatches = errata.filter((r) =>
+    erratumMatchesPlace(r, { stateAbbr: r.state_abbr!, measureKey: 'wait_minutes' }),
+  );
+  const disabilityMatches = errata.filter((r) =>
+    erratumMatchesPlace(r, { stateAbbr: r.state_abbr!, measureKey: 'disability_turnout_gap' }),
+  );
+  const pollingPlaceMatches = errata.filter((r) =>
+    erratumMatchesPlace(r, { stateAbbr: r.state_abbr!, measureKey: 'voters_per_polling_place' }),
+  );
+
+  assert.equal(waitMatches.length, 0);
+  assert.equal(disabilityMatches.length, 0);
+  assert.ok(
+    pollingPlaceMatches.length > 100 && pollingPlaceMatches.length < errata.length / 2,
+    `expected 100 < voters_per_polling_place matches < ${errata.length / 2}, got ${pollingPlaceMatches.length}`,
+  );
+});
