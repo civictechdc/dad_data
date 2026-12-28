@@ -18,7 +18,8 @@ from ddk.federation_refresh import read_public
 def merge_concepts(concepts: list[dict], kept: dict[str, dict]) -> None:
     """Give columns that mean the same thing one meaning, where the catalog has several for it.
 
-    The live catalog keeps what a release did, so the next one has nothing left to move.
+    `also` names a column of each table where a release adds one. The live catalog keeps what a release
+    did, so the next one has nothing left to do.
     """
     for name, entry in kept.items():
         names = {name, *entry["replaces"]}
@@ -27,7 +28,11 @@ def merge_concepts(concepts: list[dict], kept: dict[str, dict]) -> None:
             raise ValueError(f"{name} can't replace a concept of another kind")
         if not found:
             continue
-        found[0]["fields"] = [field for concept in found for field in concept["fields"]]
+        fields = [field for concept in found for field in concept["fields"]]
+        for table, column in entry.get("also", {}).items():
+            field = {"dataset": table.replace("_", "-"), "path": [{"field": column}]}
+            fields += [field] if field not in fields else []
+        found[0]["fields"] = fields
         found[0] |= {"concept": name, "description": entry["description"]}
         concepts[:] = [c for c in concepts if c["concept"] not in names or c is found[0]]
 

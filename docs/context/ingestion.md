@@ -11,7 +11,7 @@
 `read.py` (1,517L) **changes zero data values**: all cleaning, casting, and normalization live in SQL inside each source contract (`sources/*.json`, 173 non-survey `*.json` contracts / 190 non-survey files).
 Four big formats stream incrementally out of ZIP/gzip archives via `read.py:STREAMED`; all other formats dispatch through `read.py:READERS`.
 Privacy and XML-bomb guards fail closed before values leave `read.py`: `read.py:PRIVATE` stops on voter-identifying columns and `read.py:XML_FORBIDDEN` rejects DTD/entity declarations.
-Custom table functions live in `functions/` (51 function subdirs + shared `functions/_eavs_core/` helper package); **0** `functions/` modules import `eavs` (all 51/51 pass DocSpec function tests; `pyproject.toml` holds the temporary `eavs` pin solely for `answers.py:347` until `seeufdd-159w` / `seeufdd-k5bb`, tracked in [eavs-upstream.md](eavs-upstream.md)).
+Custom table functions live in `functions/` (52 function subdirs + shared `functions/_eavs_core/` helper package); **0** `functions/` modules import `eavs` (all 52/52 pass DocSpec function tests; `pyproject.toml` holds the temporary `eavs` pin solely for `answers.py:347` until `seeufdd-159w` / `seeufdd-k5bb`, tracked in [eavs-upstream.md](eavs-upstream.md)).
 Shared SQL/metadata fragments live in `shared/` (28 files), and `limits.json` caps ingestion at `compute_threads: 4` and 8 GiB memory/scratch.
 
 ## Architecture & Key Anchors
@@ -48,7 +48,7 @@ Shared SQL/metadata fragments live in `shared/` (28 files), and `limits.json` ca
 - Fast tests (`tests/test_read.py`, 1,838L, 77 test functions / 107 items; `tests/test_read_privacy.py`, 112L, 5 test functions / 8 items; `tests/test_contracts.py`, 104L, 5 test functions / 5 items; `tests/test_eric_membership.py`, 669L, 11 test functions / 38 items; `tests/test_precinct_towns.py`, 765L, 6 test functions / 6 items; `tests/test_notice_reason_shares.py`, 801L, 7 test functions / 7 items; `tests/test_state_survey_ratios.py`, 706L, 5 test functions / 5 items; total 116 test functions / 176 parametrized pytest items):
   - `uv run pytest tests/test_read.py tests/test_read_privacy.py tests/test_contracts.py tests/test_eric_membership.py tests/test_precinct_towns.py tests/test_notice_reason_shares.py tests/test_state_survey_ratios.py`
   - `uv run ddk check project.ddk.json && uv run ddk check answers.ddk.json`
-  - `uv run docspec --limits limits.json test-functions --catalog functions` (all 51/51 functions tested & passing; requires `docspec` binary).
+  - `uv run docspec --limits limits.json test-functions --catalog functions` (all 52/52 functions tested & passing; requires `docspec` binary).
 - Cross-pod check: changes to `read.py:survey_inputs_digest` require running `uv run pytest tests/test_publish.py`; changes to `functions/state_survey_ratios/run.py` re-exports require running `uv run pytest tests/test_answer_tables.py`.
 
 ## Prior Decisions & Tradeoffs

@@ -1300,6 +1300,33 @@ def test_state_survey_ratios_zero_voters_fails_closed(monkeypatch) -> None:
     assert out["AK"] == 50.0
 
 
+def one_county_of_mart_7() -> duckdb.DuckDBPyConnection:
+    con = duckdb.connect()
+    add_functions(con, "county_completeness", "shared_race_list")
+    con.execute("""
+        CREATE TABLE county_totals AS SELECT 2024 AS "Year", 'CT' AS "State_Abbr", '09120' AS county_fips_2022,
+          0.0::DOUBLE AS dropped_muni_voter_share, 0.08::DOUBLE AS excluded_share, []::VARCHAR[] AS partly;
+        CREATE TABLE voters_by_race AS SELECT 2024 AS "Year", '09120' AS county_fips_2022, NULL::DOUBLE AS svra_black_share;
+        CREATE TABLE cdc_svi AS SELECT '09120' AS county_fips_2022, 0.5::DOUBLE AS rpl_themes, 0.5::DOUBLE AS rpl_theme1, 0.5::DOUBLE AS rpl_theme3, 10.0::DOUBLE AS ep_disabl, 5.0::DOUBLE AS ep_limeng, 5.0::DOUBLE AS ep_noint, 2022 AS svi_year;
+        CREATE TABLE acs_b18101 AS SELECT '09120' AS county_fips_2022, 0.1::DOUBLE AS adult_disability_rate, 0.2::DOUBLE AS senior_65plus_disability_rate;
+        CREATE TABLE census_s1810 AS SELECT '09120' AS county_fips_2022, 0.05::DOUBLE AS ambulatory_difficulty_18plus_share, 0.02::DOUBLE AS vision_difficulty_18plus_share;
+        CREATE TABLE census_mobility_bb AS SELECT '09120' AS county_fips_2022, 0.1::DOUBLE AS mobility_rate_1yr, 0.9::DOUBLE AS broadband_any_share, 0.1::DOUBLE AS no_internet_share, 0.05::DOUBLE AS adult_18plus_lep_share;
+        CREATE TABLE cps_disability_state AS SELECT 2024 AS "Year", 'CT' AS "State_Abbr", 0.6::DOUBLE AS raked_turnout_rate, 0.55::DOUBLE AS raked_disability_turnout_rate, 0.62::DOUBLE AS raked_nondisability_turnout_rate, -0.07::DOUBLE AS raked_disability_turnout_gap;
+        CREATE TABLE tribal_aiannh AS SELECT '09120' AS county_fips_2022, false AS has_aiannh_overlap, 0.0::DOUBLE AS aiannh_land_area_share, 0.0::DOUBLE AS aian_cvap_share, 0.0::DOUBLE AS aiannh_tract_cvap_share, 1000 AS total_cvap_est, 'spd15_1997' AS race_schema_vintage;
+        CREATE TABLE pdb_county AS SELECT '09120' AS county_fips_2022, 20.0::DOUBLE AS low_response_score_pop_wtd, 70.0::DOUBLE AS self_response_rate_cen_2020, 10.0::DOUBLE AS pct_rural_pop_cen_2020, 80000.0::DOUBLE AS med_hhd_inc_acs_20_24;
+        CREATE TABLE county_unemployment AS SELECT 2024 AS "Year", '09120' AS county_fips_2022, 4.0::DOUBLE AS bls_unemployment_rate;
+        CREATE TABLE umich_vra AS SELECT 2024 AS "Year", 'CT' AS "State_Abbr", 0 AS vra_case_count, 0 AS vra_plaintiff_success_count, 0 AS vra_violation_found_count;
+        CREATE TABLE landmark_voting_citations AS SELECT 2024 AS "Year", 'CT' AS "State_Abbr", 'd1' AS decision_id, true AS is_published WHERE false;
+        CREATE TABLE texas_spanish_surnames AS SELECT 2024 AS "Year", '09120' AS county_fips_2022, NULL::DOUBLE AS tx_ssvr_share;
+        CREATE TABLE census_poverty AS SELECT '09120' AS county_fips_2022, 0.12::DOUBLE AS school_age_poverty_share;
+        CREATE TABLE urban_education_county AS SELECT '09120' AS county_fips_2022, 5 AS n_leas, 20.0::DOUBLE AS number_of_schools, 10000.0::DOUBLE AS ccd_total_enrollment, 0.1::DOUBLE AS enr_locale_rural_share, 0.5::DOUBLE AS enr_locale_city_share, 2023 AS year;
+        CREATE TABLE felony_disenfranchisement AS SELECT 2024 AS "Year", 'CT' AS "State_Abbr", 0.0::DOUBLE AS black, 0.0::DOUBLE AS black_pct, 0.0::DOUBLE AS latino, 0.0::DOUBLE AS latino_pct;
+        CREATE TABLE county_language_help AS SELECT 2024 AS "Year", 'CT' AS "State_Abbr", '09120' AS county_fips_2022, false AS vra_sec203_covered;
+        CREATE TABLE county_eligible_voters AS SELECT 2024 AS "Year", 'CT' AS "State_Abbr", '09120' AS county_fips_2022, 1000.0::DOUBLE AS county_cvap_5yr_est, '2020-2024' AS county_cvap_5yr_vintage;
+    """)
+    return con
+
+
 def test_mart_7_duckdb_alias_and_excluded_share_wired() -> None:
     for mart in (
         "mart_2_mail_rejection_lost_votes",
@@ -1315,38 +1342,16 @@ def test_mart_7_duckdb_alias_and_excluded_share_wired() -> None:
     assert "LEFT JOIN census_poverty cp" in mart7
     assert "cp.school_age_poverty_share" in mart7
     assert re.search(r"(?<![a-z])p\.school_age_poverty_share", mart7) is None
-    con = duckdb.connect()
-    add_functions(con, "county_completeness")
-    con.execute(
-        "CREATE MACRO regexp_match(text, pattern) AS list_value(regexp_extract(text, pattern, 1), regexp_extract(text, pattern, 2))"
-    )
-    con.execute("""
-        CREATE TABLE county_totals AS SELECT 2024 AS "Year", 'CT' AS "State_Abbr", '09120' AS county_fips_2022,
-          0.0::DOUBLE AS dropped_muni_voter_share, 0.08::DOUBLE AS excluded_share, []::VARCHAR[] AS partly;
-        CREATE TABLE voters_by_race AS SELECT 2024 AS "Year", '09120' AS county_fips_2022, NULL::DOUBLE AS svra_black_share;
-        CREATE TABLE cdc_svi AS SELECT '09120' AS county_fips_2022, 0.5::DOUBLE AS rpl_themes, 0.5::DOUBLE AS rpl_theme1, 0.5::DOUBLE AS rpl_theme3, 10.0::DOUBLE AS ep_disabl, 5.0::DOUBLE AS ep_limeng, 5.0::DOUBLE AS ep_noint, 2022 AS svi_year;
-        CREATE TABLE acs_b18101 AS SELECT '09120' AS county_fips_2022, 0.1::DOUBLE AS adult_disability_rate, 0.2::DOUBLE AS senior_65plus_disability_rate;
-        CREATE TABLE census_s1810 AS SELECT '09120' AS county_fips_2022, 0.05::DOUBLE AS ambulatory_difficulty_18plus_share, 0.02::DOUBLE AS vision_difficulty_18plus_share;
-        CREATE TABLE census_mobility_bb AS SELECT '09120' AS county_fips_2022, 0.1::DOUBLE AS mobility_rate_1yr, 0.9::DOUBLE AS broadband_any_share, 0.1::DOUBLE AS no_internet_share, 0.05::DOUBLE AS adult_18plus_lep_share;
-        CREATE TABLE cps_disability_state AS SELECT 2024 AS "Year", 'CT' AS "State_Abbr", 0.6::DOUBLE AS raked_turnout_rate, 0.55::DOUBLE AS raked_disability_turnout_rate, 0.62::DOUBLE AS raked_nondisability_turnout_rate, -0.07::DOUBLE AS raked_disability_turnout_gap;
-        CREATE TABLE tribal_aiannh AS SELECT '09120' AS county_fips_2022, false AS has_aiannh_overlap, 0.0::DOUBLE AS aiannh_land_area_share, 0.0::DOUBLE AS aian_cvap_share, 0.0::DOUBLE AS aiannh_tract_cvap_share, 1000 AS total_cvap_est;
-        CREATE TABLE pdb_county AS SELECT '09120' AS county_fips_2022, 20.0::DOUBLE AS low_response_score_pop_wtd, 70.0::DOUBLE AS self_response_rate_cen_2020, 10.0::DOUBLE AS pct_rural_pop_cen_2020, 80000.0::DOUBLE AS med_hhd_inc_acs_20_24;
-        CREATE TABLE county_unemployment AS SELECT 2024 AS "Year", '09120' AS county_fips_2022, 4.0::DOUBLE AS bls_unemployment_rate;
-        CREATE TABLE umich_vra AS SELECT 2024 AS "Year", 'CT' AS "State_Abbr", 0 AS vra_case_count, 0 AS vra_plaintiff_success_count, 0 AS vra_violation_found_count;
-        CREATE TABLE landmark_voting_citations AS SELECT 2024 AS "Year", 'CT' AS "State_Abbr", 'd1' AS decision_id, true AS is_published WHERE false;
-        CREATE TABLE texas_spanish_surnames AS SELECT 2024 AS "Year", '09120' AS county_fips_2022, NULL::DOUBLE AS tx_ssvr_share;
-        CREATE TABLE census_poverty AS SELECT '09120' AS county_fips_2022, 0.12::DOUBLE AS school_age_poverty_share;
-        CREATE TABLE urban_education_county AS SELECT '09120' AS county_fips_2022, 5 AS n_leas, 20.0::DOUBLE AS number_of_schools, 10000.0::DOUBLE AS ccd_total_enrollment, 0.1::DOUBLE AS enr_locale_rural_share, 0.5::DOUBLE AS enr_locale_city_share, 2023 AS year;
-        CREATE TABLE felony_disenfranchisement AS SELECT 2024 AS "Year", 'CT' AS "State_Abbr", 0.0::DOUBLE AS black, 0.0::DOUBLE AS black_pct, 0.0::DOUBLE AS latino, 0.0::DOUBLE AS latino_pct;
-        CREATE TABLE county_language_help AS SELECT 2024 AS "Year", 'CT' AS "State_Abbr", '09120' AS county_fips_2022, false AS vra_sec203_covered;
-        CREATE TABLE county_eligible_voters AS SELECT 2024 AS "Year", 'CT' AS "State_Abbr", '09120' AS county_fips_2022, 1000.0::DOUBLE AS county_cvap_5yr_est, '2020-2024' AS county_cvap_5yr_vintage;
-    """)
     m7_sql = mart7.replace("make_array(", "list_value(")
-    row = con.execute(f"""
+    row = (
+        one_county_of_mart_7()
+        .execute(f"""
         SELECT is_partial_county_reporting, excluded_errata_voter_share,
                cps_raked_turnout_rate, urban_ed_saipe_child_poverty_rate
         FROM ({m7_sql})
-    """).fetchone()
+    """)
+        .fetchone()
+    )
     assert row == (True, 0.08, 0.6, 0.12)
 
 
@@ -1842,62 +1847,6 @@ def test_m23_polling_wait_times_no_mrp_suppression_and_se() -> None:
     assert rows["51005"][4] == pytest.approx(expected_se)
     assert rows["51005"][5] == pytest.approx(1.96 * expected_se)
     assert rows["51007"][:4] == (40, "30_plus", False, 8.0)
-
-
-def test_m24_n03_mart7_alias_and_metadata_race_vintage() -> None:
-    sql_text = answer_sql("mart_7_equity_disability_tribal_litigation")
-    assert "LEFT JOIN census_poverty cp" in sql_text
-    assert "cp.school_age_poverty_share AS urban_ed_saipe_child_poverty_rate" in sql_text
-    assert "LEFT JOIN census_poverty p" not in sql_text
-    con = duckdb.connect()
-    con.execute("CREATE MACRO county_completeness(d, p) AS 'full'")
-    con.execute(
-        "CREATE MACRO regexp_match(text, pattern) AS list_value(regexp_extract(text, pattern, 1), regexp_extract(text, pattern, 2))"
-    )
-    con.execute("""
-        CREATE TABLE county_totals AS SELECT 2024 AS "Year", 'AL' AS "State_Abbr", '01001' AS county_fips_2022,
-          CAST([] AS VARCHAR[]) AS partly, 0.0::DOUBLE AS dropped_muni_voter_share, 0.02::DOUBLE AS excluded_share;
-        CREATE TABLE voters_by_race ("Year" INT, county_fips_2022 VARCHAR, svra_black_share DOUBLE);
-        CREATE TABLE cdc_svi (county_fips_2022 VARCHAR, rpl_themes DOUBLE, rpl_theme1 DOUBLE, rpl_theme3 DOUBLE,
-          ep_disabl DOUBLE, ep_limeng DOUBLE, ep_noint DOUBLE, svi_year INT);
-        CREATE TABLE acs_b18101 (county_fips_2022 VARCHAR, adult_disability_rate DOUBLE, senior_65plus_disability_rate DOUBLE);
-        CREATE TABLE census_s1810 (county_fips_2022 VARCHAR, ambulatory_difficulty_18plus_share DOUBLE, vision_difficulty_18plus_share DOUBLE);
-        CREATE TABLE census_mobility_bb (county_fips_2022 VARCHAR, mobility_rate_1yr DOUBLE, broadband_any_share DOUBLE,
-          no_internet_share DOUBLE, adult_18plus_lep_share DOUBLE);
-        CREATE TABLE cps_disability_state ("Year" INT, "State_Abbr" VARCHAR, raked_turnout_rate DOUBLE,
-          raked_disability_turnout_rate DOUBLE, raked_nondisability_turnout_rate DOUBLE, raked_disability_turnout_gap DOUBLE);
-        CREATE TABLE tribal_aiannh (county_fips_2022 VARCHAR, has_aiannh_overlap BOOLEAN, aiannh_land_area_share DOUBLE,
-          aian_cvap_share DOUBLE, aiannh_tract_cvap_share DOUBLE, total_cvap_est BIGINT);
-        CREATE TABLE pdb_county (county_fips_2022 VARCHAR, low_response_score_pop_wtd DOUBLE,
-          self_response_rate_cen_2020 DOUBLE, pct_rural_pop_cen_2020 DOUBLE, med_hhd_inc_acs_20_24 DOUBLE);
-        CREATE TABLE county_unemployment ("Year" INT, county_fips_2022 VARCHAR, bls_unemployment_rate DOUBLE);
-        CREATE TABLE umich_vra ("Year" INT, "State_Abbr" VARCHAR, vra_case_count INT,
-          vra_plaintiff_success_count INT, vra_violation_found_count INT);
-        CREATE TABLE landmark_voting_citations ("Year" INT, "State_Abbr" VARCHAR, decision_id VARCHAR, is_published BOOLEAN);
-        CREATE TABLE texas_spanish_surnames ("Year" INT, county_fips_2022 VARCHAR, tx_ssvr_share DOUBLE);
-        CREATE TABLE census_poverty (county_fips_2022 VARCHAR, school_age_poverty_share DOUBLE);
-        INSERT INTO census_poverty VALUES ('01001', 0.21);
-        CREATE TABLE urban_education_county (county_fips_2022 VARCHAR, n_leas INT, number_of_schools DOUBLE,
-          ccd_total_enrollment DOUBLE, enr_locale_rural_share DOUBLE, enr_locale_city_share DOUBLE, year INT);
-        CREATE TABLE felony_disenfranchisement ("Year" INT, "State_Abbr" VARCHAR, black DOUBLE, black_pct DOUBLE,
-          latino DOUBLE, latino_pct DOUBLE);
-        CREATE TABLE county_language_help ("Year" INT, "State_Abbr" VARCHAR, county_fips_2022 VARCHAR, vra_sec203_covered BOOLEAN);
-        CREATE TABLE county_eligible_voters ("Year" INT, "State_Abbr" VARCHAR, county_fips_2022 VARCHAR, county_cvap_5yr_vintage VARCHAR);
-        INSERT INTO county_eligible_voters VALUES (2024, 'AL', '01001', '2020-2024');
-    """)
-    row = con.execute(f"""
-        SELECT is_partial_county_reporting, excluded_errata_voter_share, urban_ed_saipe_child_poverty_rate, race_schema_vintage
-        FROM ({_duck_answer_sql("mart_7_equity_disability_tribal_litigation")})
-    """).fetchone()
-    assert row == (True, 0.02, 0.21, "spd15_1997")
-    con.execute("UPDATE county_eligible_voters SET county_cvap_5yr_vintage = '2023-2027'")
-    assert con.execute(
-        f"SELECT race_schema_vintage FROM ({_duck_answer_sql('mart_7_equity_disability_tribal_litigation')})"
-    ).fetchone() == ("spd15_2024_mixed_5yr",)
-    con.execute("UPDATE county_eligible_voters SET county_cvap_5yr_vintage = '2027-2031'")
-    assert con.execute(
-        f"SELECT race_schema_vintage FROM ({_duck_answer_sql('mart_7_equity_disability_tribal_litigation')})"
-    ).fetchone() == ("spd15_2024",)
 
 
 def test_m12_m13_m14_m15_n02_invariants_and_ddk_parity() -> None:

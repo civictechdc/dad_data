@@ -29,17 +29,13 @@ SELECT c.*,
        CASE WHEN c."Year" >= 2022 THEN t.aian_cvap_share END AS aian_cvap_share,
        CASE WHEN c."Year" >= 2022 THEN t.aiannh_tract_cvap_share END AS aiannh_tract_cvap_share,
        CASE WHEN c."Year" >= 2022 THEN t.total_cvap_est END AS tribal_total_cvap_est,
-       -- Derive OMB SPD 15 race/ethnicity schema vintage from attached 5-year CVAP source metadata.
-       CASE
-         WHEN TRY_CAST(regexp_match(k.county_cvap_5yr_vintage, '^(\d{4})-(\d{4})$')[1] AS BIGINT) >= 2027
-           THEN 'spd15_2024'
-         WHEN TRY_CAST(regexp_match(k.county_cvap_5yr_vintage, '^(\d{4})-(\d{4})$')[2] AS BIGINT) >= 2027
-           THEN 'spd15_2024_mixed_5yr'
-         WHEN TRY_CAST(regexp_match(k.county_cvap_5yr_vintage, '^(\d{4})-(\d{4})$')[2] AS BIGINT) <= 2026
-           THEN 'spd15_1997'
-         WHEN c."Year" >= 2027 THEN 'spd15_2024_mixed_5yr'
-         ELSE 'spd15_1997'
-       END AS race_schema_vintage,
+       -- Federal surveys up to 2026 use the race groups of 1997. The Census Bureau planned the updated ones for
+       -- its 2027 survey and then put them off without a new date (Supporting Statement A of request
+       -- 202605-0607-002 on reginfo.gov). So nothing here guesses: raise the year once the survey's own papers
+       -- name the list. Until then, and where two numbers in a row follow different lists, the contract refuses.
+       shared_race_list(CASE WHEN c."Year" <= 2026 AND (v.rpl_theme3 IS NULL OR v.svi_year <= 2026) THEN 'spd15_1997' ELSE 'not stated' END,
+         CASE WHEN c."Year" >= 2022 AND t.aian_cvap_share IS NOT NULL
+              THEN coalesce(t.race_schema_vintage, 'not stated') END) AS race_schema_vintage,
        g.low_response_score_pop_wtd AS pdb_low_response_score_pop_wtd,
        g.self_response_rate_cen_2020 AS pdb_self_response_rate_cen_2020,
        g.pct_rural_pop_cen_2020 AS pdb_pct_rural_pop_cen_2020, g.med_hhd_inc_acs_20_24 AS pdb_med_hhd_inc,

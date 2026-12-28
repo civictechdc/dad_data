@@ -49,7 +49,10 @@ def test_columns_with_two_names_for_one_meaning_get_one():
     catalog_links.merge_concepts(concepts, SETTINGS["concepts"])
     merged = {item["concept"]: item for item in concepts}
     assert merged.keys() == {kept, "urn:x:other"} and merged["urn:x:other"] is other
-    assert [field["dataset"] for field in merged[kept]["fields"]] == ["a", "b"]
+    new = [table.replace("_", "-") for table in entry["also"]]
+    assert [field["dataset"] for field in merged[kept]["fields"]] == ["a", "b", *new]
+    for table, column in entry["also"].items():
+        assert column in {item["name"] for item in publish.contract_columns(table)}
     assert merged[kept]["description"] == entry["description"]
     # The next release starts from the merged one and changes nothing.
     again = deepcopy(concepts)

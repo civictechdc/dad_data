@@ -1,0 +1,29 @@
+{
+  "name": "shared_race_list",
+  "version": "1",
+  "description": "The list of race and ethnicity groups that two numbers share, or 'mixed' where they follow different ones. For many rows, give the lowest and the highest name. The contracts refuse 'mixed', so a build that adds up or lines up numbers from two lists stops. A missing name is skipped, so call one that should be there 'not stated', which the contracts refuse too.",
+  "kind": "scalar",
+  "expression": "CASE WHEN one <> other THEN 'mixed' ELSE coalesce(one, other) END",
+  "arguments": [
+    {"name": "one", "type": "Utf8"},
+    {"name": "other", "type": "Utf8"}
+  ],
+  "returns": "Utf8",
+  "tests": [
+    {
+      "name": "the list that both follow",
+      "arguments": [["spd15_1997", "spd15_1997"], ["omb_2024_spd15", "omb_2024_spd15"]],
+      "expected": ["spd15_1997", "omb_2024_spd15"]
+    },
+    {
+      "name": "two lists never pass for one",
+      "arguments": [["spd15_1997", "spd15_2024"], ["mixed", "spd15_1997"], ["not stated", "spd15_1997"]],
+      "expected": ["mixed", "mixed", "mixed"]
+    },
+    {
+      "name": "only one of the numbers is there, or none",
+      "arguments": [["spd15_1997", null], [null, "spd15_1997"], [null, null]],
+      "expected": ["spd15_1997", "spd15_1997", null]
+    }
+  ]
+}

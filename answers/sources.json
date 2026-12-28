@@ -2204,7 +2204,8 @@
       "aiannh_land_area_share": "number",
       "aian_cvap_share": "number",
       "aiannh_tract_cvap_share": "number",
-      "total_cvap_est": "number"
+      "total_cvap_est": "number",
+      "race_schema_vintage": "text"
     }
   },
   "pdb_county": {

@@ -91,6 +91,10 @@
   "concepts": {
     "urn:ddk:eavs:concept:race-taxonomy-vintage": {
       "replaces": ["urn:ddk:eavs:concept:race-schema-vintage"],
+      "also": {
+        "mart_3_list_maintenance_policy": "sentinel_race_taxonomy_vintage",
+        "mart_7_equity_disability_tribal_litigation": "svra_race_taxonomy_vintage"
+      },
       "description": "Which version of the federal standard for race and ethnicity (OMB Statistical Policy Directive 15) the groups follow. omb_1997 and spd15_1997 both name the 1997 standard. omb_2024_spd15 and spd15_2024 both name the 2024 one, which asks about race and ethnicity in one question and adds a Middle Eastern or North African group. Don't join or compare groups from different versions."
     }
   },

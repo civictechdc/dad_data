@@ -107,5 +107,6 @@ SELECT "Year", county_fips_2022,
        (black_rate - white_rate) * 100.0 AS sentinel_black_vs_white_removal_gap_pp,
        (hispanic_rate - white_rate) * 100.0 AS sentinel_hisp_vs_white_removal_gap_pp,
        CASE WHEN white_rate IS NOT NULL AND coalesce(black_rate, hispanic_rate) IS NOT NULL THEN 'self_reported' END AS sentinel_race_disparity_source,
+       CASE WHEN white_rate IS NOT NULL AND coalesce(black_rate, hispanic_rate) IS NOT NULL THEN 'state_voter_file_legacy' END AS sentinel_race_taxonomy_vintage,
        sentinel_source_license
 FROM final_gaps

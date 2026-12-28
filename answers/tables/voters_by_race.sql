@@ -1,5 +1,5 @@
--- The share of registered voters by race, in states that ask voters their race. Louisiana counts
--- only white, Black and other voters.
+-- The share of registered voters by race, in states that ask voters their race. The groups are the ones
+-- on each state's own form, not the federal ones. Louisiana counts only white, Black and other voters.
 WITH florida AS (
   -- Only the latest count of each year is used, and rows that add up other rows are left out.
   SELECT *, regexp_replace(code(race_group), '\s+', ' ', 'g') AS race,
@@ -35,6 +35,6 @@ WITH florida AS (
 )
 SELECT "Year", county_fips_2022, source AS svra_source, share(black, voters) AS svra_black_share,
        share(hispanic, voters) AS svra_hispanic_share, share(white, voters) AS svra_white_share,
-       share(asian, voters) AS svra_asian_share
+       share(asian, voters) AS svra_asian_share, 'state_voter_file_legacy' AS svra_race_taxonomy_vintage
 FROM totals
 WHERE voters > 0
