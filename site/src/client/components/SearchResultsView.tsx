@@ -4,6 +4,19 @@ import { LAYER_LABELS, safeQuestionPath, type LayerKey } from '../../server/topi
 import type { SearchResponse } from '../../server/types';
 import { FindingCard } from './UiPrimitives';
 
+function safeHttpUrl(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw);
+    if ((parsed.protocol !== 'https:' && parsed.protocol !== 'http:') || parsed.username || parsed.password) {
+      return null;
+    }
+    return parsed.href;
+  } catch {
+    return null;
+  }
+}
+
 /** Pure view of grouped search results, shared by SearchPage and SSR tests. */
 export function SearchResultsView({ data }: { data: SearchResponse }) {
   return (
@@ -38,7 +51,7 @@ export function SearchResultsView({ data }: { data: SearchResponse }) {
         </section>
       )}
 
-      {data.query && data.totalCount === 0 && (
+      {data.query && data.totalCount === 0 && !(data.liveRows?.rows.length) && (
         <div className="dd-card p-6">
           <p className="m-0 text-[16px] text-[var(--ink-soft)]">
             Nothing matched “{data.query}”. Try a county or state name, or one word such as{' '}
@@ -196,40 +209,43 @@ export function SearchResultsView({ data }: { data: SearchResponse }) {
             Matching records ({data.liveRows.rows.length})
           </h2>
           <div className="space-y-2.5">
-            {data.liveRows.rows.map((row) => (
-              <div
-                key={`${row.dataset}:${row.key.join(':')}`}
-                className="dd-card p-4 flex flex-col sm:flex-row sm:items-start justify-between gap-2"
-              >
-                <div className="min-w-0">
-                  <Link
-                    to={`/data/${row.dataset}`}
-                    className="font-semibold text-[15px] text-[var(--blue)] no-underline hover:underline"
-                  >
-                    {row.title}
-                  </Link>
-                  {row.snippet && (
-                    <div className="text-[13px] text-[var(--ink-soft)] mt-0.5 line-clamp-2">
-                      {row.snippet}
-                    </div>
-                  )}
-                  {row.link && (
-                    <a
-                      href={row.link}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-block text-[12px] text-[var(--blue)] mt-1 underline"
+            {data.liveRows.rows.map((row) => {
+              const safeLink = safeHttpUrl(row.link);
+              return (
+                <div
+                  key={JSON.stringify([row.dataset, row.key])}
+                  className="dd-card p-4 flex flex-col sm:flex-row sm:items-start justify-between gap-2"
+                >
+                  <div className="min-w-0">
+                    <Link
+                      to={`/data/${encodeURIComponent(row.dataset)}`}
+                      className="font-semibold text-[15px] text-[var(--blue)] no-underline hover:underline"
                     >
-                      Source record
-                    </a>
-                  )}
+                      {row.title}
+                    </Link>
+                    {row.snippet && (
+                      <div className="text-[13px] text-[var(--ink-soft)] mt-0.5 line-clamp-2">
+                        {row.snippet}
+                      </div>
+                    )}
+                    {safeLink && (
+                      <a
+                        href={safeLink}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-block text-[12px] text-[var(--blue)] mt-1 underline"
+                      >
+                        Source record
+                      </a>
+                    )}
+                  </div>
+                  <div className="font-mono-data text-[12px] text-[var(--ink-muted)] shrink-0 sm:text-right">
+                    <div className="text-[var(--ink-soft)]">{row.dataset}</div>
+                    {row.date && <div>{row.date}</div>}
+                  </div>
                 </div>
-                <div className="font-mono-data text-[12px] text-[var(--ink-muted)] shrink-0 sm:text-right">
-                  <div className="text-[var(--ink-soft)]">{row.dataset}</div>
-                  {row.date && <div>{row.date}</div>}
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </section>
       )}

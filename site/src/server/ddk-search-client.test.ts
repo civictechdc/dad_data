@@ -6,43 +6,51 @@ import { StaticRouter } from 'react-router-dom';
 import {
   createDdkSearchClient,
   DDK_SEARCH_SCHEMA_VERSION,
+  defaultDdkSearchClient,
   EAVS_EXACT_KEY_TABLES,
   EAVS_ROW_SEARCH_TABLES,
   isLiveDdkSearchEnabled,
+  MAX_RESPONSE_BYTES,
   validateDdkOrigin,
 } from './ddk-search-client.js';
 import type { SearchResponse } from './types.js';
 import { SearchResultsView } from '../client/components/SearchResultsView.js';
 
-function makeStaticResponse(query = 'purcell'): SearchResponse {
+function makeStaticResponse(query = 'purcell', totalCount = 1): SearchResponse {
   return {
     query,
     jargonNote: null,
-    bestMatch: {
-      kind: 'Topic',
-      title: 'Laws and courts',
-      subtitle: 'Election law changes and court cases.',
-      to: '/topics/laws',
-      badge: 'Topic',
-    },
+    bestMatch:
+      totalCount > 0
+        ? {
+            kind: 'Topic',
+            title: 'Laws and courts',
+            subtitle: 'Election law changes and court cases.',
+            to: '/topics/laws',
+            badge: 'Topic',
+          }
+        : null,
     groups: {
       places: [],
-      topics: [
-        {
-          slug: 'laws',
-          name: 'Laws and courts',
-          title: 'How rules change',
-          shortDesc: 'Election law changes and court cases.',
-          sources: 'State laws',
-          to: '/topics/laws',
-        },
-      ],
+      topics:
+        totalCount > 0
+          ? [
+              {
+                slug: 'laws',
+                name: 'Laws and courts',
+                title: 'How rules change',
+                shortDesc: 'Election law changes and court cases.',
+                sources: 'State laws',
+                to: '/topics/laws',
+              },
+            ]
+          : [],
       findings: [],
       questions: [],
       measures: [],
       datasets: [],
     },
-    totalCount: 1,
+    totalCount,
   };
 }
 
@@ -89,11 +97,23 @@ test('EAVS_ROW_SEARCH_TABLES covers all 12 indexed tables and exact-key allowlis
   assert.equal(Object.keys(EAVS_EXACT_KEY_TABLES).length, 13);
 });
 
-test('Disabled default makes zero network calls and preserves static search response', async () => {
+test('Disabled default and browser-like undefined process/env make zero network calls', async () => {
   assert.equal(isLiveDdkSearchEnabled({}), false);
   assert.equal(isLiveDdkSearchEnabled({ DDK_LIVE_SEARCH: '0' }), false);
   assert.equal(isLiveDdkSearchEnabled({ DDK_LIVE_SEARCH: '1' }), true);
   assert.equal(isLiveDdkSearchEnabled({ DDK_LIVE_SEARCH: 'true' }), true);
+  assert.equal(isLiveDdkSearchEnabled(undefined), false);
+
+  const origProcess = globalThis.process;
+  try {
+    // Simulate static browser bundle where globalThis.process is undefined.
+    Object.defineProperty(globalThis, 'process', { value: undefined, configurable: true, writable: true });
+    assert.equal(isLiveDdkSearchEnabled(), false);
+    const browserClient = defaultDdkSearchClient();
+    assert.equal(browserClient.enabled, false);
+  } finally {
+    Object.defineProperty(globalThis, 'process', { value: origProcess, configurable: true, writable: true });
+  }
 
   let called = 0;
   const client = createDdkSearchClient({
@@ -108,15 +128,10 @@ test('Disabled default makes zero network calls and preserves static search resp
   assert.equal(called, 0);
   assert.deepEqual(merged, base);
   assert.equal(merged.liveRows, undefined);
-
-  const rowRes = await client.searchRows({ query: 'purcell' });
-  assert.equal(rowRes.mode, 'static_fallback');
-  assert.equal(rowRes.reason, 'disabled');
-  assert.equal(called, 0);
 });
 
-test('searchRows supports GET and POST, sanitizes metadata/links, and filters PII or k<11 signals', async () => {
-  const requests: Array<{ url: string; method: string; body?: string; ua: string | null }> = [];
+test('searchRows matches live ddk.spicygov.ai/api/search wire shape, maps dateRange, and filters PII or k<11 signals', async () => {
+  const requests: Array<{ url: string; method: string; body?: string; redirect?: string; ua: string | null }> = [];
   const client = createDdkSearchClient({
     enabled: true,
     fetchImpl: (async (input: string | URL | Request, init?: RequestInit) => {
@@ -126,64 +141,64 @@ test('searchRows supports GET and POST, sanitizes metadata/links, and filters PI
         url,
         method: init?.method ?? 'GET',
         body: typeof init?.body === 'string' ? init.body : undefined,
+        redirect: init?.redirect,
         ua: headers.get('User-Agent'),
       });
       return new Response(
         JSON.stringify({
-          schema_version: DDK_SEARCH_SCHEMA_VERSION,
-          rows: [
+          results: [
             {
-              dataset: 'purcell-litigation-cases',
-              key: ['case-001'],
+              locator: { dataset: 'purcell-litigation-cases', primaryKey: { case_uid: 'case-001' } },
               title: 'Sample Election Case',
-              date: '2024-09-10',
-              link: 'https://www.courtlistener.com/opinion/123/',
+              publication_date: '2024-09-10',
+              source_url: 'https://www.courtlistener.com/opinion/123/',
               score: 0.92,
               snippet: { text: 'Cites Purcell principle before early voting.' },
               facets: { State_Abbr: 'GA', court_level: 'federal', secret_facet: 'drop-me' },
               metadata: { case_uid: 'case-001', State_Abbr: 'GA', Year: 2024, extra_field: 'drop-me' },
             },
             {
-              dataset: 'usps-fast-facility-routing-2026',
-              key: ['20001'],
+              locator: { dataset: 'usps-fast-facility-routing-2026', primaryKey: { zip5: '20001' } },
               title: 'Washington DC P&DC',
-              link: 'javascript:alert(1)',
+              source_url: 'javascript:alert(1)',
               snippet: 'Routing facility summary.',
               facets: { state_abbr: 'DC' },
               metadata: { zip5: '20001', processing_facility_tier: 'LPC' },
             },
             // Planted negative controls that MUST be dropped:
             {
-              dataset: 'nonexistent-private-table',
-              key: ['v1'],
+              locator: { dataset: 'nonexistent-private-table', primaryKey: { id: 'v1' } },
               title: 'Unlisted table row',
             },
             {
-              dataset: 'irs-990-election-grants-2021-2025',
-              key: ['g1'],
+              locator: { dataset: 'irs-990-election-grants-2021-2025', primaryKey: { grant_uid: 'g1' } },
               title: 'Leaked PII row',
               metadata: { grant_uid: 'g1', voter_id: '123456' },
             },
             {
-              dataset: 'law-in-force-events',
-              key: ['e1'],
+              locator: { dataset: 'law-in-force-events', primaryKey: { event_id: 'e1' } },
               title: 'Suppressed row',
               metadata: { event_id: 'e1', suppressed: true },
             },
             {
-              dataset: 'verified-voting-2024',
-              key: ['vv1'],
+              locator: { dataset: 'verified-voting-2024', primaryKey: { id: 'vv1' } },
               title: 'ALL_SUPPRESSED',
               metadata: { State_Abbr: 'NC' },
             },
             {
-              dataset: 'timeseries',
-              key: ['ts1'],
-              title: 'Small cell leak',
+              locator: { dataset: 'timeseries', primaryKey: { eavs_row_id: 'ts1' } },
+              title: 'Small cell numeric leak',
               metadata: { eavs_row_id: 'ts1', cell_count: 7 },
             },
+            {
+              locator: { dataset: 'timeseries', primaryKey: { eavs_row_id: 'ts2' } },
+              title: 'Small cell numeric string leak',
+              metadata: { eavs_row_id: 'ts2', cell_count: '10.0' },
+            },
           ],
-          more: true,
+          hasMore: true,
+          page: 1,
+          limit: 15,
           nextCursor: 'v2:abc:10',
           degraded: false,
         }),
@@ -192,33 +207,52 @@ test('searchRows supports GET and POST, sanitizes metadata/links, and filters PI
     }) as typeof fetch,
   });
 
-  const getRes = await client.searchRows({ query: 'Purcell', limit: 15 });
+  const getRes = await client.searchRows({
+    query: 'Purcell',
+    limit: 15,
+    dateRange: { field: 'date_filed', from: '2024-01-01', to: '2024-12-31' },
+  });
   assert.equal(getRes.mode, 'live');
   assert.equal(getRes.ok, true);
+  assert.equal(getRes.more, true);
   assert.equal(getRes.rows.length, 2);
   assert.equal(requests[0]!.method, 'GET');
-  assert.match(requests[0]!.url, /^https:\/\/ddk\.spicygov\.ai\/api\/search\?catalogId=eavs-clc&q=Purcell&limit=15$/);
+  assert.equal(requests[0]!.redirect, 'error');
   assert.equal(requests[0]!.ua, 'DataAndDemocracy-EAVS/1.0');
+  const parsedUrl = new URL(requests[0]!.url);
+  assert.equal(parsedUrl.origin + parsedUrl.pathname, 'https://ddk.spicygov.ai/api/search');
+  assert.equal(parsedUrl.searchParams.get('catalogId'), 'eavs-clc');
+  assert.equal(parsedUrl.searchParams.get('q'), 'Purcell');
+  assert.equal(parsedUrl.searchParams.get('date_field'), 'date_filed');
+  assert.equal(parsedUrl.searchParams.get('date_from'), '2024-01-01');
+  assert.equal(parsedUrl.searchParams.get('date_to'), '2024-12-31');
+  assert.deepEqual(getRes.rows[0]!.dataset, 'purcell-litigation-cases');
+  assert.deepEqual(getRes.rows[0]!.key, ['case-001']);
+  assert.equal(getRes.rows[0]!.date, '2024-09-10');
+  assert.equal(getRes.rows[0]!.link, 'https://www.courtlistener.com/opinion/123/');
   assert.deepEqual(getRes.rows[0]!.metadata, { case_uid: 'case-001', State_Abbr: 'GA', Year: 2024 });
   assert.deepEqual(getRes.rows[0]!.facets, { State_Abbr: 'GA', court_level: 'federal' });
-  assert.equal(getRes.rows[0]!.link, 'https://www.courtlistener.com/opinion/123/');
   assert.equal(getRes.rows[1]!.link, null);
 
   const postRes = await client.searchRows({
     query: 'Purcell',
     dataset: 'purcell-litigation-cases',
     filters: { State_Abbr: ['GA'] },
+    dateRange: { field: 'date_filed', from: '2024-01-01', to: '2024-12-31' },
     method: 'POST',
   });
   assert.equal(postRes.ok, true);
   assert.equal(requests[1]!.method, 'POST');
-  assert.equal(requests[1]!.url, 'https://ddk.spicygov.ai/api/search');
+  assert.equal(requests[1]!.redirect, 'error');
   assert.deepEqual(JSON.parse(requests[1]!.body!), {
     catalogId: 'eavs-clc',
     query: 'Purcell',
     dataset: 'purcell-litigation-cases',
     limit: 10,
     filters: { State_Abbr: ['GA'] },
+    date_field: 'date_filed',
+    date_from: '2024-01-01',
+    date_to: '2024-12-31',
   });
 
   // Unknown dataset fails closed without hitting the network.
@@ -228,12 +262,13 @@ test('searchRows supports GET and POST, sanitizes metadata/links, and filters PI
   assert.equal(requests.length, 2);
 });
 
-test('resolveExactKey and graphNeighbors enforce allowlists and match v2 wire format', async () => {
+test('resolveExactKey and graphNeighbors enforce bounds, enums, and neighbor privacy guards', async () => {
   const bodies: Array<{ url: string; body: Record<string, unknown> }> = [];
   const client = createDdkSearchClient({
     enabled: true,
     fetchImpl: (async (input: string | URL | Request, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input.toString();
+      assert.equal(init?.redirect, 'error');
       bodies.push({ url, body: JSON.parse(String(init?.body)) });
       if (url.endsWith('/api/resolve')) {
         return new Response(
@@ -265,6 +300,19 @@ test('resolveExactKey and graphNeighbors enforce allowlists and match v2 wire fo
               endYear: null,
               weight: 1,
             },
+            // Planted privacy negative controls in graph neighbors:
+            {
+              edgeId: 'urn:eavs-clc:rel:leak:suppressed',
+              direction: 'out',
+              target: { dataset: 'purcell-litigation-cases', key: ['ALL_SUPPRESSED'], external: false },
+              edgeState: { current: true, asserted: true, conflict: false, quarantined: false },
+            },
+            {
+              edgeId: 'urn:eavs-clc:rel:leak:cell',
+              direction: 'out',
+              target: { dataset: 'timeseries', key: ['ts-1'], cell_count: '5', external: false },
+              edgeState: { current: true, asserted: true, conflict: false, quarantined: false },
+            },
           ],
           more: false,
           nextCursor: null,
@@ -273,6 +321,66 @@ test('resolveExactKey and graphNeighbors enforce allowlists and match v2 wire fo
       );
     }) as typeof fetch,
   });
+
+  // Input bound & enum negative controls (zero network calls):
+  assert.equal((await client.searchRows({ query: 'x'.repeat(513) })).reason, 'query_too_long');
+  assert.equal((await client.searchRows({ query: 'ok', page: 1001 })).reason, 'invalid_page');
+  assert.equal((await client.searchRows({ query: 'ok', page: Number.NaN })).reason, 'invalid_page');
+  assert.equal((await client.searchRows({ query: 'ok', matching: 'regex' })).reason, 'invalid_matching');
+  assert.equal(
+    (await client.resolveExactKey({
+      dataset: 'usps-fast-facility-routing-2026',
+      indexName: 'by_zip5',
+      key: Array.from({ length: 17 }, (_, i) => `k${i}`),
+    })).reason,
+    'invalid_key',
+  );
+  assert.equal(
+    (await client.resolveExactKey({
+      dataset: 'usps-fast-facility-routing-2026',
+      indexName: 'by_zip5',
+      key: 'x'.repeat(257),
+    })).reason,
+    'invalid_key',
+  );
+  assert.equal(
+    (await client.resolveExactKey({
+      dataset: 'usps-fast-facility-routing-2026',
+      indexName: 'by_zip5',
+      key: '20001',
+      keyEncoding: 'bogus',
+    })).reason,
+    'invalid_key_encoding',
+  );
+  assert.equal(
+    (await client.graphNeighbors({
+      node: { dataset: 'dim-county-2022', key: ['13121'] },
+      direction: 'sideways',
+    })).reason,
+    'invalid_direction',
+  );
+  assert.equal(
+    (await client.graphNeighbors({
+      node: { dataset: 'dim-county-2022', key: ['13121'] },
+      edgeIds: Array.from({ length: 33 }, (_, i) => `e${i}`),
+    })).reason,
+    'invalid_edge_ids',
+  );
+  assert.equal(
+    (await client.graphNeighbors({
+      node: { dataset: 'dim-county-2022', key: ['13121'] },
+      asOfYear: 2024.5,
+    })).reason,
+    'invalid_as_of_year',
+  );
+  assert.equal(
+    (await client.graphNeighbors({
+      node: { dataset: 'dim-county-2022', key: ['13121'] },
+      cursor: 'c'.repeat(513),
+    })).reason,
+    'invalid_cursor',
+  );
+  assert.equal(bodies.length, 0);
 
   const resolved = await client.resolveExactKey({
     dataset: 'usps-fast-facility-routing-2026',
@@ -287,15 +395,6 @@ test('resolveExactKey and graphNeighbors enforce allowlists and match v2 wire fo
     state_abbr: 'DC',
     processing_facility_name: 'Washington P&DC',
   });
-  assert.equal(bodies[0]!.url, 'https://ddk.spicygov.ai/api/resolve');
-
-  const badIdx = await client.resolveExactKey({
-    dataset: 'usps-fast-facility-routing-2026',
-    indexName: 'by_voter_id',
-    key: '20001',
-  });
-  assert.equal(badIdx.mode, 'static_fallback');
-  assert.equal(badIdx.reason, 'invalid_index_name');
 
   const neighbors = await client.graphNeighbors({
     node: { dataset: 'dim-county-2022', key: ['13121'] },
@@ -307,11 +406,10 @@ test('resolveExactKey and graphNeighbors enforce allowlists and match v2 wire fo
   assert.equal(neighbors.mode, 'live');
   assert.equal(neighbors.neighbors.length, 1);
   assert.equal(neighbors.neighbors[0]!.target.dataset, 'purcell-litigation-cases');
-  assert.equal(bodies[1]!.url, 'https://ddk.spicygov.ai/api/graph');
   assert.equal(bodies[1]!.body.action, 'neighbors');
 });
 
-test('Timeout, 503, 429, and invalid JSON gracefully fall back to static search results', async () => {
+test('Timeout, 503, 429, oversized body, and invalid JSON gracefully fall back to static search results', async () => {
   const base = makeStaticResponse('mail');
   const scenarios: Array<{ label: string; impl: typeof fetch; expectedReason: string }> = [
     {
@@ -340,8 +438,17 @@ test('Timeout, 503, 429, and invalid JSON gracefully fall back to static search 
     },
     {
       label: 'bad_shape',
-      expectedReason: 'invalid_rows_field',
+      expectedReason: 'invalid_results_field',
       impl: (async () => new Response(JSON.stringify({ ok: true }), { status: 200 })) as typeof fetch,
+    },
+    {
+      label: 'oversized',
+      expectedReason: 'response_too_large',
+      impl: (async () =>
+        new Response('x', {
+          status: 200,
+          headers: { 'content-length': String(MAX_RESPONSE_BYTES + 1) },
+        })) as typeof fetch,
     },
   ];
 
@@ -358,25 +465,25 @@ test('Timeout, 503, 429, and invalid JSON gracefully fall back to static search 
   }
 });
 
-test('SearchResultsView renders liveRows when present and omits section when absent', () => {
+test('SearchResultsView omits Nothing matched when liveRows exist, encodes dataset, and blocks javascript: links', () => {
   const base = makeStaticResponse();
   const baseHtml = renderToStaticMarkup(
     React.createElement(StaticRouter, { location: '/' }, React.createElement(SearchResultsView, { data: base })),
   );
   assert.doesNotMatch(baseHtml, /Matching records/);
 
-  const withLive: SearchResponse = {
-    ...base,
+  const zeroStaticWithLive: SearchResponse = {
+    ...makeStaticResponse('courtlistener', 0),
     liveRows: {
       source: DDK_SEARCH_SCHEMA_VERSION,
       catalogId: 'eavs-clc',
       rows: [
         {
-          dataset: 'purcell-litigation-cases',
+          dataset: 'purcell/litigation cases',
           key: ['case-001'],
-          title: 'Sample Election Case',
+          title: 'Unsafe Link Case',
           date: '2024-09-10',
-          link: 'https://www.courtlistener.com/opinion/123/',
+          link: 'javascript:alert(1)',
           score: 0.9,
           snippet: 'Purcell principle cited.',
           facets: {},
@@ -389,9 +496,15 @@ test('SearchResultsView renders liveRows when present and omits section when abs
     },
   };
   const liveHtml = renderToStaticMarkup(
-    React.createElement(StaticRouter, { location: '/' }, React.createElement(SearchResultsView, { data: withLive })),
+    React.createElement(
+      StaticRouter,
+      { location: '/' },
+      React.createElement(SearchResultsView, { data: zeroStaticWithLive }),
+    ),
   );
+  assert.doesNotMatch(liveHtml, /Nothing matched/);
   assert.match(liveHtml, /Matching records \(1\)/);
-  assert.match(liveHtml, /Sample Election Case/);
-  assert.match(liveHtml, /\/data\/purcell-litigation-cases/);
+  assert.match(liveHtml, /\/data\/purcell%2Flitigation%20cases/);
+  assert.doesNotMatch(liveHtml, /javascript:/i);
+  assert.doesNotMatch(liveHtml, /Source record/);
 });

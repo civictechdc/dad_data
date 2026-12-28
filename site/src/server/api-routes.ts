@@ -46,6 +46,11 @@ function int(q: URLSearchParams, key: string): number | undefined {
   const n = Number.parseInt(q.get(key) ?? '', 10);
   return Number.isFinite(n) ? n : undefined;
 }
+function strictInt(q: URLSearchParams, key: string): number | undefined {
+  const raw = q.get(key);
+  if (raw === null || raw.trim() === '') return undefined;
+  return /^-?\d+$/.test(raw.trim()) ? Number(raw.trim()) : Number.NaN;
+}
 
 const exploreFilters = (q: URLSearchParams) => ({
   measure: text(q, 'measure'),
@@ -65,28 +70,35 @@ const ROUTES: Array<[pattern: string, handler: Handler]> = [
   ['/api/ddk/summary', async () => ok(await getHomeSummary())],
   [
     '/api/ddk/search',
-    async (_, q) =>
-      ok(
+    async (_, q) => {
+      const dateField = text(q, 'date_field');
+      const dateFrom = text(q, 'date_from');
+      const dateTo = text(q, 'date_to');
+      const dateRange =
+        dateField || dateFrom || dateTo ? { field: dateField, from: dateFrom, to: dateTo } : undefined;
+      return ok(
         await defaultDdkSearchClient().searchRows({
           query: q.get('q') ?? '',
           dataset: text(q, 'dataset'),
           limit: int(q, 'limit'),
-          page: int(q, 'page'),
+          page: strictInt(q, 'page'),
+          matching: text(q, 'matching'),
+          dateRange,
           method: q.get('method')?.toUpperCase() === 'POST' ? 'POST' : 'GET',
         }),
-      ),
+      );
+    },
   ],
   [
     '/api/ddk/resolve',
     async (_, q) => {
       const keys = q.getAll('key').filter((v) => v.length > 0);
-      const encoding = text(q, 'keyEncoding');
       return ok(
         await defaultDdkSearchClient().resolveExactKey({
           dataset: text(q, 'dataset') ?? '',
           indexName: text(q, 'indexName'),
           key: keys.length > 1 ? keys : (keys[0] ?? ''),
-          keyEncoding: encoding === 'raw' || encoding === 'at' || encoding === 'hex' || encoding === 'colon' ? encoding : undefined,
+          keyEncoding: text(q, 'keyEncoding'),
           limit: int(q, 'limit'),
         }),
       );
@@ -95,16 +107,17 @@ const ROUTES: Array<[pattern: string, handler: Handler]> = [
   [
     '/api/ddk/graph',
     async (_, q) => {
-      const direction = text(q, 'direction');
+      const edgeIds = q.getAll('edgeId').filter((v) => v.length > 0);
       return ok(
         await defaultDdkSearchClient().graphNeighbors({
           node: {
             dataset: text(q, 'dataset') ?? '',
             key: q.getAll('key').filter((v) => v.length > 0),
           },
-          direction: direction === 'out' || direction === 'in' || direction === 'both' ? direction : undefined,
+          direction: text(q, 'direction'),
+          edgeIds: edgeIds.length > 0 ? edgeIds : undefined,
           currentOnly: q.has('currentOnly') ? flag(q, 'currentOnly') : undefined,
-          asOfYear: int(q, 'asOfYear'),
+          asOfYear: strictInt(q, 'asOfYear'),
           limit: int(q, 'limit'),
           cursor: text(q, 'cursor') ?? null,
         }),

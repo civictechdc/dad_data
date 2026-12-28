@@ -7,6 +7,13 @@ import type { SearchResponse } from './types.js';
 export const DDK_SEARCH_SCHEMA_VERSION = 'ddk-search-graph-v2';
 export const DEFAULT_DDK_SEARCH_TIMEOUT_MS = 4_000;
 export const DEFAULT_DDK_SEARCH_USER_AGENT = 'DataAndDemocracy-EAVS/1.0';
+export const MAX_QUERY_LENGTH = 512;
+export const MAX_KEY_PARTS = 16;
+export const MAX_KEY_PART_LENGTH = 256;
+export const MAX_PAGE = 1000;
+export const MAX_CURSOR_LENGTH = 512;
+export const MAX_EDGE_IDS = 32;
+export const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 const MAX_LIMIT = 50;
 const DEFAULT_LIMIT = 10;
 const CATALOG_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
@@ -147,6 +154,7 @@ const FORBIDDEN_KEY_RE =
   /(?:^|_)(?:suppressed|all_suppressed|is_suppressed|k_suppressed|disclosure_suppressed|small_cell|cell_count|disclosure_cell_n|voter_id|ncid|ssn|social_security|home_address|street_address|residential_address|personal_email|email|phone|dob|date_of_birth|birth_date)(?:$|_)/i;
 const SUPPRESSED_MARKER_RE = /^(?:ALL_SUPPRESSED|SUPPRESSED|<\s*11)$/i;
 const SMALL_CELL_COUNT_KEY_RE = /(?:^|_)(?:cell_count|disclosure_cell_n|k|n_voters|voter_count)$/i;
+const SMALL_CELL_NUM_STRING_RE = /^\s*(?:[1-9]|10)(?:\.0+)?\s*$/;
 const KEY_ENCODINGS = new Set(['raw', 'at', 'hex', 'colon']);
 const GRAPH_DIRECTIONS = new Set(['out', 'in', 'both']);
 
@@ -178,7 +186,7 @@ export interface DdkRowSearchRequest {
   dataset?: string;
   limit?: number;
   page?: number;
-  matching?: 'all' | 'any';
+  matching?: string;
   filters?: Record<string, string[]>;
   dateRange?: { from?: string; to?: string; field?: string };
   method?: 'GET' | 'POST';
@@ -201,7 +209,7 @@ export interface DdkResolveRequest {
   dataset: string;
   indexName?: string;
   key: string | number | Array<string | number>;
-  keyEncoding?: 'raw' | 'at' | 'hex' | 'colon';
+  keyEncoding?: string;
   limit?: number;
 }
 
@@ -233,7 +241,7 @@ export interface DdkGraphNodeRef {
 
 export interface DdkGraphNeighborsRequest {
   node: DdkGraphNodeRef;
-  direction?: 'out' | 'in' | 'both';
+  direction?: string;
   edgeIds?: string[];
   currentOnly?: boolean;
   asOfYear?: number | null;
@@ -284,8 +292,13 @@ export interface DdkSearchClientOptions {
   allowedOrigins?: ReadonlySet<string>;
 }
 
-export function isLiveDdkSearchEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  const raw = env.DDK_LIVE_SEARCH?.trim().toLowerCase();
+function defaultEnv(): Record<string, string | undefined> {
+  return typeof process !== 'undefined' && process?.env ? process.env : {};
+}
+
+export function isLiveDdkSearchEnabled(env?: Record<string, string | undefined>): boolean {
+  const source = env ?? defaultEnv();
+  const raw = source.DDK_LIVE_SEARCH?.trim().toLowerCase();
   return raw === '1' || raw === 'true';
 }
 
@@ -371,10 +384,14 @@ function toScalar(value: unknown): DdkScalar | undefined {
 }
 
 function isKeyPart(value: unknown): value is string | number {
-  return (
-    (typeof value === 'string' && value.length > 0) ||
-    (typeof value === 'number' && Number.isSafeInteger(value))
-  );
+  if (typeof value === 'string') {
+    return value.length > 0 && value.length <= MAX_KEY_PART_LENGTH;
+  }
+  return typeof value === 'number' && Number.isSafeInteger(value);
+}
+
+function isValidKeyArray(value: unknown): value is Array<string | number> {
+  return Array.isArray(value) && value.length > 0 && value.length <= MAX_KEY_PARTS && value.every(isKeyPart);
 }
 
 /** Rejects any raw record carrying forbidden PII/suppression keys or small-cell (< 11) disclosure markers. */
@@ -382,14 +399,13 @@ function hasDisallowedPrivacySignal(rawRecord: Record<string, unknown>): boolean
   for (const [key, val] of Object.entries(rawRecord)) {
     if (FORBIDDEN_KEY_RE.test(key)) return true;
     if (typeof val === 'string' && SUPPRESSED_MARKER_RE.test(val.trim())) return true;
-    if (
-      SMALL_CELL_COUNT_KEY_RE.test(key) &&
-      typeof val === 'number' &&
-      Number.isFinite(val) &&
-      val > 0 &&
-      val < 11
-    ) {
-      return true;
+    if (SMALL_CELL_COUNT_KEY_RE.test(key)) {
+      if (typeof val === 'number' && Number.isFinite(val) && val > 0 && val < 11) {
+        return true;
+      }
+      if (typeof val === 'string' && SMALL_CELL_NUM_STRING_RE.test(val)) {
+        return true;
+      }
     }
   }
   return false;
@@ -415,14 +431,38 @@ function projectAllowlistedFields(
   return { ok: true, fields: out };
 }
 
+function extractHitKey(raw: Record<string, unknown>): Array<string | number> | null {
+  if (isValidKeyArray(raw.key)) return raw.key;
+  if (isObject(raw.locator)) {
+    const pk = raw.locator.primaryKey;
+    if (isObject(pk)) {
+      if (hasDisallowedPrivacySignal(pk)) return null;
+      const vals = Object.values(pk);
+      return isValidKeyArray(vals) ? vals : null;
+    }
+    if (isValidKeyArray(pk)) return pk;
+  }
+  return null;
+}
+
 function sanitizeRowHit(raw: unknown): DdkSearchRowHit | null {
   if (!isObject(raw)) return null;
-  const dataset = typeof raw.dataset === 'string' ? raw.dataset.trim() : '';
+  if (hasDisallowedPrivacySignal(raw)) return null;
+  const locator = isObject(raw.locator) ? raw.locator : null;
+  if (locator && hasDisallowedPrivacySignal(locator)) return null;
+  const rawDataset =
+    typeof raw.dataset === 'string'
+      ? raw.dataset
+      : locator && typeof locator.dataset === 'string'
+        ? locator.dataset
+        : '';
+  const dataset = rawDataset.trim();
   const policy = EAVS_ROW_SEARCH_TABLES[dataset];
   if (!policy) return null;
-  if (hasDisallowedPrivacySignal(raw)) return null;
-  const key = Array.isArray(raw.key) && raw.key.length > 0 && raw.key.every(isKeyPart) ? raw.key : null;
-  if (!key) return null;
+  const key = extractHitKey(raw);
+  if (!key || key.some((part) => typeof part === 'string' && SUPPRESSED_MARKER_RE.test(part.trim()))) {
+    return null;
+  }
   const facetsRes = projectAllowlistedFields(raw.facets, policy.facets);
   const metaRes = projectAllowlistedFields(raw.metadata, policy.metadataFields);
   if (!facetsRes.ok || !metaRes.ok) return null;
@@ -437,12 +477,15 @@ function sanitizeRowHit(raw: unknown): DdkSearchRowHit | null {
   }
   if (snippet && SUPPRESSED_MARKER_RE.test(snippet)) return null;
 
+  const rawDate = raw.publication_date ?? raw.date;
+  const rawLink = raw.source_url ?? raw.link;
+
   return {
     dataset,
     key,
     title,
-    date: typeof raw.date === 'string' && raw.date.trim() ? raw.date.trim() : null,
-    link: sanitizeSafeExternalUrl(raw.link),
+    date: typeof rawDate === 'string' && rawDate.trim() ? rawDate.trim() : null,
+    link: sanitizeSafeExternalUrl(rawLink),
     score: typeof raw.score === 'number' && Number.isFinite(raw.score) ? raw.score : null,
     snippet,
     facets: facetsRes.fields,
@@ -456,15 +499,13 @@ function sanitizeResolveMatch(raw: unknown): DdkResolveMatch | null {
   const policy = EAVS_EXACT_KEY_TABLES[dataset];
   if (!policy) return null;
   if (hasDisallowedPrivacySignal(raw)) return null;
-  const matchedKey =
-    Array.isArray(raw.matchedKey) && raw.matchedKey.length > 0 && raw.matchedKey.every(isKeyPart)
-      ? raw.matchedKey
-      : null;
-  if (!matchedKey) return null;
+  const matchedKey = isValidKeyArray(raw.matchedKey) ? raw.matchedKey : null;
+  if (!matchedKey || matchedKey.some((part) => typeof part === 'string' && SUPPRESSED_MARKER_RE.test(part.trim()))) {
+    return null;
+  }
   const payloadRes = projectAllowlistedFields(raw.payload, policy.payloadFields);
   if (!payloadRes.ok) return null;
-  const successorKey =
-    Array.isArray(raw.successorKey) && raw.successorKey.every(isKeyPart) ? raw.successorKey : null;
+  const successorKey = isValidKeyArray(raw.successorKey) ? raw.successorKey : null;
   return {
     dataset,
     matchedKey,
@@ -477,19 +518,34 @@ function sanitizeResolveMatch(raw: unknown): DdkResolveMatch | null {
 
 function sanitizeGraphNeighbor(raw: unknown): DdkGraphNeighbor | null {
   if (!isObject(raw) || !isObject(raw.target) || !isObject(raw.edgeState)) return null;
+  if (
+    hasDisallowedPrivacySignal(raw) ||
+    hasDisallowedPrivacySignal(raw.target) ||
+    hasDisallowedPrivacySignal(raw.edgeState)
+  ) {
+    return null;
+  }
   const edgeId = typeof raw.edgeId === 'string' ? raw.edgeId.trim() : '';
   const direction = typeof raw.direction === 'string' ? raw.direction : '';
   const dataset = typeof raw.target.dataset === 'string' ? raw.target.dataset.trim() : '';
-  if (!edgeId || !GRAPH_DIRECTIONS.has(direction) || !dataset || !SAFE_SLUG_RE.test(dataset)) {
+  if (
+    !edgeId ||
+    SUPPRESSED_MARKER_RE.test(edgeId) ||
+    !GRAPH_DIRECTIONS.has(direction) ||
+    !dataset ||
+    !SAFE_SLUG_RE.test(dataset) ||
+    SUPPRESSED_MARKER_RE.test(dataset)
+  ) {
     return null;
   }
-  const key =
-    Array.isArray(raw.target.key) && raw.target.key.length > 0 && raw.target.key.every(isKeyPart)
-      ? raw.target.key
-      : null;
-  if (!key) return null;
+  const key = isValidKeyArray(raw.target.key) ? raw.target.key : null;
+  if (!key || key.some((part) => typeof part === 'string' && SUPPRESSED_MARKER_RE.test(part.trim()))) {
+    return null;
+  }
   const externalCatalog =
-    typeof raw.target.externalCatalog === 'string' && raw.target.externalCatalog.trim()
+    typeof raw.target.externalCatalog === 'string' &&
+    raw.target.externalCatalog.trim() &&
+    !SUPPRESSED_MARKER_RE.test(raw.target.externalCatalog.trim())
       ? raw.target.externalCatalog.trim()
       : undefined;
   return {
@@ -521,6 +577,17 @@ function failureReason(error: unknown): string {
   return 'network_error';
 }
 
+async function readBoundedText(res: Response, maxBytes: number): Promise<string | null> {
+  const lenHeader = res.headers?.get('content-length');
+  if (lenHeader) {
+    const declared = Number.parseInt(lenHeader, 10);
+    if (Number.isFinite(declared) && declared > maxBytes) return null;
+  }
+  const text = await res.text();
+  if (new TextEncoder().encode(text).byteLength > maxBytes) return null;
+  return text;
+}
+
 export function createDdkSearchClient(options: DdkSearchClientOptions = {}) {
   const origin = validateDdkOrigin(
     options.origin ?? DDK_VIEWER_ORIGIN,
@@ -550,6 +617,7 @@ export function createDdkSearchClient(options: DdkSearchClientOptions = {}) {
       const reqInit: RequestInit = {
         method: init.method,
         headers,
+        redirect: 'error',
         signal: AbortSignal.timeout(timeoutMs),
       };
       if (init.method === 'POST') {
@@ -560,7 +628,11 @@ export function createDdkSearchClient(options: DdkSearchClientOptions = {}) {
       if (!res.ok) {
         return { ok: false, reason: `http_${res.status}`, status: res.status };
       }
-      const parsed: unknown = await res.json();
+      const rawText = await readBoundedText(res, MAX_RESPONSE_BYTES);
+      if (rawText === null) {
+        return { ok: false, reason: 'response_too_large', status: res.status };
+      }
+      const parsed: unknown = JSON.parse(rawText);
       if (!isObject(parsed)) {
         return { ok: false, reason: 'invalid_json_shape', status: res.status };
       }
@@ -587,13 +659,28 @@ export function createDdkSearchClient(options: DdkSearchClientOptions = {}) {
     if (!enabled) return baseFallback('disabled', false);
     const query = req.query.trim();
     if (!query) return baseFallback('empty_query', false);
+    if (query.length > MAX_QUERY_LENGTH) return baseFallback('query_too_long', false);
     if (req.dataset !== undefined && !EAVS_ROW_SEARCH_TABLES[req.dataset]) {
       return baseFallback('invalid_dataset', false);
     }
+    if (req.page !== undefined && (!Number.isInteger(req.page) || req.page < 1 || req.page > MAX_PAGE)) {
+      return baseFallback('invalid_page', false);
+    }
+    if (req.matching !== undefined && req.matching !== 'all' && req.matching !== 'any') {
+      return baseFallback('invalid_matching', false);
+    }
+    if (req.dateRange?.field !== undefined && !SAFE_SLUG_RE.test(req.dateRange.field)) {
+      return baseFallback('invalid_date_field', false);
+    }
+    if (
+      (req.dateRange?.from !== undefined && req.dateRange.from.length > 32) ||
+      (req.dateRange?.to !== undefined && req.dateRange.to.length > 32)
+    ) {
+      return baseFallback('invalid_date_range', false);
+    }
     const limit = clampLimit(req.limit);
     const usePost =
-      req.method === 'POST' ||
-      (req.method === undefined && (req.filters !== undefined || req.dateRange !== undefined));
+      req.method === 'POST' || (req.method === undefined && req.filters !== undefined);
 
     let resp: { ok: true; data: Record<string, unknown> } | { ok: false; reason: string; status?: number };
     if (usePost) {
@@ -604,34 +691,46 @@ export function createDdkSearchClient(options: DdkSearchClientOptions = {}) {
           query,
           ...(req.dataset ? { dataset: req.dataset } : {}),
           limit,
-          ...(req.page !== undefined ? { page: Math.max(1, Math.trunc(req.page)) } : {}),
+          ...(req.page !== undefined ? { page: req.page } : {}),
           ...(req.matching ? { matching: req.matching } : {}),
           ...(req.filters ? { filters: req.filters } : {}),
-          ...(req.dateRange ? { dateRange: req.dateRange } : {}),
+          ...(req.dateRange?.field ? { date_field: req.dateRange.field } : {}),
+          ...(req.dateRange?.from ? { date_from: req.dateRange.from } : {}),
+          ...(req.dateRange?.to ? { date_to: req.dateRange.to } : {}),
         },
       });
     } else {
       const sp = new URLSearchParams({ catalogId, q: query, limit: String(limit) });
       if (req.dataset) sp.set('dataset', req.dataset);
-      if (req.page !== undefined) sp.set('page', String(Math.max(1, Math.trunc(req.page))));
+      if (req.page !== undefined) sp.set('page', String(req.page));
       if (req.matching) sp.set('matching', req.matching);
+      if (req.dateRange?.field) sp.set('date_field', req.dateRange.field);
+      if (req.dateRange?.from) sp.set('date_from', req.dateRange.from);
+      if (req.dateRange?.to) sp.set('date_to', req.dateRange.to);
       resp = await requestJson(`${origin}/api/search?${sp.toString()}`, { method: 'GET' });
     }
 
     if (!resp.ok) return baseFallback(resp.reason, true, resp.status);
-    if (!Array.isArray(resp.data.rows)) return baseFallback('invalid_rows_field', true);
+    const rawItems = Array.isArray(resp.data.results)
+      ? resp.data.results
+      : Array.isArray(resp.data.rows)
+        ? resp.data.rows
+        : null;
+    if (rawItems === null) return baseFallback('invalid_results_field', true);
     const rows: DdkSearchRowHit[] = [];
-    for (const item of resp.data.rows) {
+    for (const item of rawItems) {
       const hit = sanitizeRowHit(item);
       if (hit) rows.push(hit);
     }
+    const more =
+      typeof resp.data.hasMore === 'boolean' ? resp.data.hasMore : resp.data.more === true;
     return {
       mode: 'live',
       ok: true,
       source: DDK_SEARCH_SCHEMA_VERSION,
       catalogId,
       rows,
-      more: resp.data.more === true,
+      more,
       nextCursor: typeof resp.data.nextCursor === 'string' ? resp.data.nextCursor : null,
       degraded: resp.data.degraded === true,
     };
@@ -653,12 +752,11 @@ export function createDdkSearchClient(options: DdkSearchClientOptions = {}) {
     if (!enabled) return baseFallback('disabled', false);
     const policy = EAVS_EXACT_KEY_TABLES[req.dataset];
     if (!policy) return baseFallback('invalid_dataset', false);
-    if (req.indexName !== undefined && !policy.indexNames.includes(req.indexName)) {
+    if (!req.indexName) return baseFallback('missing_index_name', false);
+    if (!policy.indexNames.includes(req.indexName)) {
       return baseFallback('invalid_index_name', false);
     }
-    if (!req.indexName) return baseFallback('missing_index_name', false);
-    const keyValid =
-      isKeyPart(req.key) || (Array.isArray(req.key) && req.key.length > 0 && req.key.every(isKeyPart));
+    const keyValid = isKeyPart(req.key) || isValidKeyArray(req.key);
     if (!keyValid) return baseFallback('invalid_key', false);
     if (req.keyEncoding !== undefined && !KEY_ENCODINGS.has(req.keyEncoding)) {
       return baseFallback('invalid_key_encoding', false);
@@ -708,16 +806,26 @@ export function createDdkSearchClient(options: DdkSearchClientOptions = {}) {
     });
 
     if (!enabled) return baseFallback('disabled', false);
-    if (
-      !SAFE_SLUG_RE.test(req.node.dataset) ||
-      !Array.isArray(req.node.key) ||
-      req.node.key.length === 0 ||
-      !req.node.key.every(isKeyPart)
-    ) {
+    if (!SAFE_SLUG_RE.test(req.node.dataset) || !isValidKeyArray(req.node.key)) {
       return baseFallback('invalid_node', false);
     }
     if (req.direction !== undefined && !GRAPH_DIRECTIONS.has(req.direction)) {
       return baseFallback('invalid_direction', false);
+    }
+    if (req.edgeIds !== undefined) {
+      if (
+        !Array.isArray(req.edgeIds) ||
+        req.edgeIds.length > MAX_EDGE_IDS ||
+        !req.edgeIds.every((id) => typeof id === 'string' && id.length > 0 && id.length <= MAX_KEY_PART_LENGTH)
+      ) {
+        return baseFallback('invalid_edge_ids', false);
+      }
+    }
+    if (req.asOfYear !== undefined && req.asOfYear !== null && !Number.isInteger(req.asOfYear)) {
+      return baseFallback('invalid_as_of_year', false);
+    }
+    if (typeof req.cursor === 'string' && req.cursor.length > MAX_CURSOR_LENGTH) {
+      return baseFallback('invalid_cursor', false);
     }
 
     const resp = await requestJson(`${origin}/api/graph`, {
@@ -787,10 +895,10 @@ export function createDdkSearchClient(options: DdkSearchClientOptions = {}) {
 
 export type DdkSearchClient = ReturnType<typeof createDdkSearchClient>;
 
-export function defaultDdkSearchClient(env: NodeJS.ProcessEnv = process.env): DdkSearchClient {
+export function defaultDdkSearchClient(env?: Record<string, string | undefined>): DdkSearchClient {
   return createDdkSearchClient({
     origin: DDK_VIEWER_ORIGIN,
     catalogId: DDK_CATALOG_ID,
-    enabled: isLiveDdkSearchEnabled(env),
+    enabled: isLiveDdkSearchEnabled(env ?? defaultEnv()),
   });
 }
