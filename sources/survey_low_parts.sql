@@ -42,19 +42,24 @@ valid_year_pairs AS (
     AND (TRY_CAST(part.last_year AS BIGINT) IS NULL OR CAST(found_year."Year" AS BIGINT) <= TRY_CAST(part.last_year AS BIGINT))
     AND (TRY_CAST(part.first_year AS BIGINT) IS NULL OR CAST(other_year."Year" AS BIGINT) >= TRY_CAST(part.first_year AS BIGINT))
     AND (TRY_CAST(part.last_year AS BIGINT) IS NULL OR CAST(other_year."Year" AS BIGINT) <= TRY_CAST(part.last_year AS BIGINT))
+),
+scored AS (
+  SELECT found.eavs_row_id, found.question, found."Year", found."State_Abbr", found.number, found.totals,
+    count(*) AS other_surveys, min(other.number) AS lowest_other, median(other.number) AS usual_number,
+    -- Three other surveys that all gave at least 10 and more than twice as much.
+    count(*) >= 3 AND median(other.number) >= 20 AND 3 * found.number < median(other.number) AND min(other.number) >= 10 AND 2 * found.number < min(other.number) AS is_low
+  FROM found
+  JOIN survey_unmarked_numbers other ON other."State_Abbr" = found."State_Abbr" AND other.office_code = found.office_code
+    AND other.question = found.question AND other."Year" <> found."Year"
+  JOIN valid_year_pairs valid ON valid.question = found.question
+    AND valid.found_year = found."Year" AND valid.other_year = other."Year"
+  GROUP BY found.eavs_row_id, found.question, found."Year", found."State_Abbr", found.number, found.totals
 )
-SELECT found.eavs_row_id, found.question, found."Year", found."State_Abbr", found.number, found.totals,
-  count(*) AS other_surveys, min(other.number) AS lowest_other, median(other.number) AS usual_number,
-  -- Three other surveys that all gave at least 10 and more than twice as much.
-  count(*) >= 3 AND median(other.number) >= 20 AND 3 * found.number < median(other.number) AND min(other.number) >= 10 AND 2 * found.number < min(other.number) AS is_low,
-  EXISTS (
-    SELECT 1 FROM survey_answers answer JOIN survey_place_codes code ON code.eavs_row_id = found.eavs_row_id
-    WHERE answer.rule = concat('low_parts_are_marked.', found.question) AND answer."State_Abbr" = found."State_Abbr"
-      AND answer.years = CAST(found."Year" AS VARCHAR) AND answer.place_id IN ('all', code.place_id)
+SELECT scored.*,
+  code.eavs_row_id IS NOT NULL AND EXISTS (
+    SELECT 1 FROM survey_answers answer
+    WHERE answer.rule = concat('low_parts_are_marked.', scored.question) AND answer."State_Abbr" = scored."State_Abbr"
+      AND answer.years = CAST(scored."Year" AS VARCHAR) AND answer.place_id IN ('all', code.place_id)
   ) AS answered
-FROM found
-JOIN survey_unmarked_numbers other ON other."State_Abbr" = found."State_Abbr" AND other.office_code = found.office_code
-  AND other.question = found.question AND other."Year" <> found."Year"
-JOIN valid_year_pairs valid ON valid.question = found.question
-  AND valid.found_year = found."Year" AND valid.other_year = other."Year"
-GROUP BY found.eavs_row_id, found.question, found."Year", found."State_Abbr", found.number, found.totals
+FROM scored
+LEFT JOIN survey_place_codes code ON code.eavs_row_id = scored.eavs_row_id

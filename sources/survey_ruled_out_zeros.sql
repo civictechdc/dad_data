@@ -75,9 +75,10 @@ WITH lists AS (
   WHERE zero.question IN ('mail_trans_tot', 'mail_ret', 'mail_count', 'turnout_mail') AND usual_shares.lowest * usual_shares.voters >= 20
 )
 SELECT found.*,
-  EXISTS (
-    SELECT 1 FROM survey_answers answer JOIN survey_place_codes code ON code.eavs_row_id = found.eavs_row_id
+  code.eavs_row_id IS NOT NULL AND EXISTS (
+    SELECT 1 FROM survey_answers answer
     WHERE answer.rule = concat('zeros_are_marked.', found.question) AND answer."State_Abbr" = found."State_Abbr"
       AND answer.years = CAST(found."Year" AS VARCHAR) AND answer.place_id IN ('all', code.place_id)
   ) AS answered
 FROM found
+LEFT JOIN survey_place_codes code ON code.eavs_row_id = found.eavs_row_id

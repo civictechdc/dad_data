@@ -1,7 +1,7 @@
 # Quality & Publish Pod Brief (`docs/context/quality-publish.md`)
 
-- **Owned paths:** `publish.py`, `catalog.json`, `publishers.json`, `sources/survey_*` (85 files), `answers/assets/**`, `.github/workflows/check.yml`, `.github/workflows/survey.yml`, `.github/actions/docspec/action.yml`, `tests/test_publish.py`, `tests/test_survey_rules.py`, `tests/test_odd_survey_numbers.py`, `tests/test_corrections.py`, `tests/test_wrong_rows.py`, `tests/broken_rows.json`
-- **Last verified commit:** `8fceea0` (2026-12-27)
+- **Owned paths:** `publish.py`, `catalog.json`, `publishers.json`, `sources/survey_*` (85 files), `answers/assets/**`, `.github/workflows/check.yml`, `.github/workflows/survey.yml`, `.github/actions/docspec/action.yml`, `tests/test_publish.py`, `tests/test_survey_rules.py`, `tests/test_odd_survey_numbers.py`, `tests/test_corrections.py`, `tests/test_wrong_rows.py`, `tests/test_survey_oom_parity.py`, `tests/broken_rows.json`
+- **Last verified commit:** `e69e15d` (2026-12-27)
 - **Expert pod:** `expert-quality-publish`
 - **Related briefs:** [INDEX.md](INDEX.md) · [TRADEOFFS.md](TRADEOFFS.md) · [answers.md](answers.md) · [ingestion.md](ingestion.md) · [site.md](site.md)
 
@@ -34,12 +34,13 @@ Four stop conditions block both rehearsal and `--publish`: missing/stale `finish
 - **Survey replacement rule:** Before `--replace timeseries.parquet` (or `eavs_geo_bridge`), `out/data` must hold a fresh passing `ddk run` for the `survey_*` tables matching `survey_inputs_digest`.
 - **No `publish.py --publish` or `--restore` without explicit user authorization.** Always rehearse first.
 - **Two `table_corrections.csv` files (and `corrections.csv` distinction):** `answers/assets/table_corrections.csv` (93L, checked by `answers.py:unused_corrections` at `answers.py:L78`, `answers.py:L205`, `answers.py:L245-L253`) is distinct from both `site/src/data/table_corrections.csv` (1,140L) and `answers/assets/corrections.csv` (43,410L, checked by `tests/test_corrections.py` and survey rules).
+- **DataFusion 4 GB `FairSpillPool` SQL invariants:** (a) avoid `median()` inside multi-operator joins like `sources/survey_traded_rows.sql` (use exact window-rank `row_number()`/`count()` with `CAST(floor(... / 2.0) AS BIGINT)` for DuckDB/DataFusion parity, `lead()` for nearby pairs, and single-pass `GROUPING SETS`); (b) keep small lookup/dimension tables on the build side via `RIGHT JOIN` in `sources/survey_usual_numbers.sql` (using window-rank leave-one-out bounds instead of `array_agg`) and `sources/survey_unmarked_numbers.sql`; (c) never put `JOIN survey_place_codes` inside `SELECT ... EXISTS (...)` (DataFusion rejects correlated inner-join `EXISTS`; use outer `LEFT JOIN survey_place_codes` + `code.eavs_row_id IS NOT NULL AND EXISTS (...)`, as in `sources/survey_low_parts.sql` and `sources/survey_ruled_out_zeros.sql`).
 
 ## DI Seams & Test Surface
 
 - Storage adapters (`LocalFilesystemStorageAdapter`, `CloudflareR2StorageAdapter`, `R2S3StorageAdapter`) and `http_transport=whole_answer` allow full offline rehearsal and unit testing without live R2 credentials.
-- Fast tests (159 test functions across 5 files; 367 parametrized pytest items):
-  - `uv run pytest tests/test_publish.py tests/test_survey_rules.py tests/test_odd_survey_numbers.py tests/test_corrections.py tests/test_wrong_rows.py`
+- Fast tests (165 test functions across 6 files; 373 parametrized pytest items):
+  - `uv run pytest tests/test_publish.py tests/test_survey_rules.py tests/test_odd_survey_numbers.py tests/test_corrections.py tests/test_wrong_rows.py tests/test_survey_oom_parity.py`
   - `uv run ruff check . && uv run ruff format --check .`
 - Regression fixture: `tests/broken_rows.json` (638L) anchors `tests/test_wrong_rows.py`.
 
