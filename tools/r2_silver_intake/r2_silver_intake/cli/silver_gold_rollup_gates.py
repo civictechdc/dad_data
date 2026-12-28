@@ -1,0 +1,335 @@
+"""Fail-closed 10-gate validator and leak checks for Silver-to-Gold mirror Parquets.
+
+Dependency tier 3: delegates Gates 6 & 9 to ``silver_gold_rollup_guards``.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+import json
+from pathlib import Path
+from typing import Any
+
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+from r2_silver_intake.cli import assert_no_private_leaks, sha256_and_md5_file
+from r2_silver_intake.cli.silver_gold_rollup_guards import (
+    validate_gate_06_k11_and_complementary_suppression,
+    validate_gate_09_private_enclave_and_nationscape,
+)
+from r2_silver_intake.cli.silver_gold_rollup_schemas import (
+    _ENR_DATE_RE,
+    _EXTRA_LEAK_TOKENS,
+    _TRUST_TO_LANE,
+    CVR_BALLOT_METHOD_TABLE,
+    CVR_FORENSICS_TABLE,
+    ENR_BALLOT_MODE_TABLE,
+    MAX_CANARY_PARQUET_BYTES,
+    MAX_FULL_PARQUET_BYTES,
+    MIRROR_KEY_RE,
+    TABLE_SPECS,
+    RollupGateError,
+)
+from r2_silver_intake.intake.gold_bridge import VALID_RESIDUAL_MODES, VALID_SOURCE_TRUST_VALUES
+
+
+def _contains_forbidden_path_token(text: str) -> str | None:
+    for tok in _EXTRA_LEAK_TOKENS:
+        if tok in text:
+            return tok
+    return None
+
+
+def _check_value_leaks(val: Any, label: str) -> list[str]:
+    hits: list[str] = []
+    try:
+        assert_no_private_leaks(val, label=label)
+    except ValueError as exc:
+        hits.append(str(exc))
+    raw = val if isinstance(val, str) else json.dumps(val, sort_keys=True)
+    tok = _contains_forbidden_path_token(raw)
+    if tok is not None:
+        hits.append(f"{label} contains forbidden host-path token {tok!r}")
+    return hits
+
+
+def validate_rollups_and_gates(
+    stage_dir: Path,
+    manifest: Mapping[str, Any],
+    *,
+    build_metrics: Mapping[str, Any],
+    canary_targets: bool = False,
+    max_full_parquet_bytes: int = MAX_FULL_PARQUET_BYTES,
+    max_canary_parquet_bytes: int = MAX_CANARY_PARQUET_BYTES,
+) -> dict[str, dict[str, Any]]:
+    """Run all 10 fail-closed gates on staged Parquets and manifest; raise ``RollupGateError``."""
+    gates: dict[str, dict[str, Any]] = {}
+    max_bytes = max_canary_parquet_bytes if canary_targets else max_full_parquet_bytes
+    tables_by_name: dict[str, pa.Table] = {}
+    entries_by_name = {str(e.get("table_name")): e for e in (manifest.get("artifacts") or [])}
+
+    # Gate 1: Schema & non-null unique PKs.
+    g1_errors: list[str] = []
+    for tname, fname, expected_schema, pk_cols in TABLE_SPECS:
+        pq_path = stage_dir / fname
+        if not pq_path.is_file():
+            g1_errors.append(f"missing parquet {fname}")
+            continue
+        try:
+            tbl = pq.read_table(pq_path)
+        except (pa.ArrowInvalid, OSError) as exc:
+            g1_errors.append(f"unreadable parquet {fname}: {type(exc).__name__}")
+            continue
+        tables_by_name[tname] = tbl
+        if tbl.column_names != expected_schema.names:
+            g1_errors.append(
+                f"{fname} columns mismatch: got {tbl.column_names}, "
+                f"expected {expected_schema.names}"
+            )
+            continue
+        for col in tbl.column_names:
+            if col.startswith("eavs_"):
+                g1_errors.append(f"{fname} contains forbidden eavs_ column {col}")
+            if col in ("precinct_name", "ballot_type"):
+                g1_errors.append(f"{fname} contains forbidden raw grain column {col}")
+        rows = tbl.to_pylist()
+        seen_pks: set[tuple[Any, ...]] = set()
+        for idx, r in enumerate(rows):
+            pk_vals = tuple(r[c] for c in pk_cols)
+            if any(
+                v is None or (isinstance(v, str) and not v.strip())
+                for c, v in zip(pk_cols, pk_vals, strict=True)
+            ):
+                pk_map = dict(zip(pk_cols, pk_vals, strict=True))
+                g1_errors.append(f"{fname} row {idx} has null/blank PK {pk_map}")
+                break
+            if tname == ENR_BALLOT_MODE_TABLE and not _ENR_DATE_RE.fullmatch(
+                str(r["election_date"])
+            ):
+                g1_errors.append(f"{fname} row {idx} invalid election_date={r['election_date']!r}")
+                break
+            if pk_vals in seen_pks:
+                g1_errors.append(f"{fname} duplicate PK {pk_vals}")
+                break
+            seen_pks.add(pk_vals)
+    gates["gate_01_schema_and_pks"] = {"passed": not g1_errors, "errors": g1_errors}
+
+    # Gate 2: Single-file size & host-path leak guard.
+    g2_errors: list[str] = []
+    for tname, fname, _, _ in TABLE_SPECS:
+        pq_path = stage_dir / fname
+        if not pq_path.is_file():
+            continue
+        sz = pq_path.stat().st_size
+        if sz > max_bytes:
+            g2_errors.append(f"{fname} size {sz} exceeds limit {max_bytes}")
+        tbl = tables_by_name.get(tname)
+        if tbl is not None:
+            for field in tbl.schema:
+                if pa.types.is_string(field.type) or pa.types.is_large_string(field.type):
+                    for val in tbl[field.name].to_pylist():
+                        if val is not None:
+                            hits = _check_value_leaks(str(val), f"{fname}.{field.name}")
+                            if hits:
+                                g2_errors.extend(hits[:2])
+                                break
+    manifest_leaks = _check_value_leaks(manifest, "mirror_manifest.json")
+    g2_errors.extend(manifest_leaks[:5])
+    gates["gate_02_size_and_leak_guard"] = {"passed": not g2_errors, "errors": g2_errors}
+
+    # Gate 3: ODCS source_trust & non-pooling.
+    g3_errors: list[str] = []
+    for tname in (CVR_FORENSICS_TABLE, ENR_BALLOT_MODE_TABLE):
+        tbl = tables_by_name.get(tname)
+        if tbl is None:
+            continue
+        for idx, r in enumerate(tbl.to_pylist()):
+            st = r["source_trust"]
+            if st not in VALID_SOURCE_TRUST_VALUES:
+                g3_errors.append(f"{tname} row {idx} invalid source_trust={st!r}")
+                break
+            if tname == CVR_FORENSICS_TABLE:
+                expected_lane = _TRUST_TO_LANE.get(st)
+                if r["trust_lane"] != expected_lane:
+                    g3_errors.append(
+                        f"{tname} row {idx} pooled trust_lane={r['trust_lane']!r} vs {st!r}"
+                    )
+                    break
+                if st == "unverified_third_party_mirror" and r["reconciled_vs_official"]:
+                    g3_errors.append(
+                        f"{tname} row {idx} unverified mirror has reconciled_vs_official=True"
+                    )
+                    break
+    gates["gate_03_trust_and_non_pooling"] = {"passed": not g3_errors, "errors": g3_errors}
+
+    # Gate 4: Zero fake 0.0% residual fabrication.
+    g4_errors: list[str] = []
+    ftbl = tables_by_name.get(CVR_FORENSICS_TABLE)
+    if ftbl is not None:
+        for idx, r in enumerate(ftbl.to_pylist()):
+            mode = r["residual_reporting_mode"]
+            if mode not in VALID_RESIDUAL_MODES:
+                g4_errors.append(f"row {idx} invalid residual_reporting_mode={mode!r}")
+                break
+            if mode == "candidate_selections_only":
+                for col in (
+                    "top_contest_residual_votes",
+                    "top_contest_residual_vote_rate",
+                    "all_contests_undervotes",
+                    "all_contests_overvotes",
+                    "all_contests_residual_votes",
+                    "all_contests_residual_vote_rate",
+                ):
+                    if r[col] is not None:
+                        g4_errors.append(f"row {idx} candidate_selections_only has non-null {col}")
+                        break
+            elif mode == "combined_residual_only":
+                for col in ("all_contests_undervotes", "all_contests_overvotes"):
+                    if r[col] is not None:
+                        g4_errors.append(f"row {idx} combined_residual_only has non-null {col}")
+                        break
+    gates["gate_04_no_fake_zero_residual"] = {"passed": not g4_errors, "errors": g4_errors}
+
+    # Gate 5: RCV rank-1 conservation & multi-seat isolation.
+    g5_errors: list[str] = []
+    if int(build_metrics.get("rcv_rank1_raw_votes", 0)) != int(
+        build_metrics.get("rcv_rank1_retained_votes", 0)
+    ):
+        g5_errors.append(
+            "RCV rank-1 conservation mismatch: "
+            f"raw={build_metrics.get('rcv_rank1_raw_votes')} vs "
+            f"retained={build_metrics.get('rcv_rank1_retained_votes')}"
+        )
+    if int(build_metrics.get("multiseat_violations", 0)) > 0:
+        g5_errors.append(f"multiseat_violations={build_metrics.get('multiseat_violations')}")
+    gates["gate_05_rcv_conservation_and_multiseat"] = {"passed": not g5_errors, "errors": g5_errors}
+
+    # Gate 6: Two-sided k>=11 + multi-row complementary suppression.
+    mtbl = tables_by_name.get(CVR_BALLOT_METHOD_TABLE)
+    g6_errors = validate_gate_06_k11_and_complementary_suppression(mtbl, ftbl)
+    gates["gate_06_k11_and_complementary_suppression"] = {
+        "passed": not g6_errors,
+        "errors": g6_errors,
+    }
+
+    # Gate 7: Reconciliation bounds & zero EAVS fanout.
+    g7_errors: list[str] = []
+    bench_metrics = build_metrics.get("benchmarks") or {}
+    for dup_key in ("eavs_county_dups", "medsl_county_dups", "state_dups"):
+        if int(bench_metrics.get(dup_key, 0)) > 0:
+            g7_errors.append(
+                f"benchmark duplicate key detected: {dup_key}={bench_metrics[dup_key]}"
+            )
+    if int(build_metrics.get("benchmark_pre_join_rows", 0)) != int(
+        build_metrics.get("benchmark_post_join_rows", 0)
+    ):
+        g7_errors.append(
+            "benchmark join fanout: "
+            f"pre={build_metrics.get('benchmark_pre_join_rows')} "
+            f"vs post={build_metrics.get('benchmark_post_join_rows')}"
+        )
+    if ftbl is not None:
+        for idx, r in enumerate(ftbl.to_pylist()):
+            grade = r["reconciliation_grade"]
+            if grade in ("partial_cvr", "undercount_partial_masked", "overcount_quarantined"):
+                if r["top_contest_residual_vote_rate"] is not None:
+                    g7_errors.append(
+                        f"row {idx} grade={grade} leaks top_contest_residual_vote_rate"
+                    )
+                    break
+                if r["all_contests_residual_vote_rate"] is not None:
+                    g7_errors.append(
+                        f"row {idx} grade={grade} leaks all_contests_residual_vote_rate"
+                    )
+                    break
+            if grade == "overcount_quarantined":
+                for col in (
+                    "top_contest_residual_votes",
+                    "all_contests_undervotes",
+                    "all_contests_overvotes",
+                    "all_contests_residual_votes",
+                ):
+                    if r[col] is not None:
+                        g7_errors.append(f"row {idx} overcount_quarantined leaks {col}")
+                        break
+                if r["reconciled_vs_official"]:
+                    g7_errors.append(f"row {idx} overcount_quarantined marked reconciled")
+                    break
+    gates["gate_07_reconciliation_and_no_eavs_fanout"] = {
+        "passed": not g7_errors,
+        "errors": g7_errors,
+    }
+
+    # Gate 8: ENR no-double-count & certification.
+    g8_errors: list[str] = []
+    if int(build_metrics.get("summary_rows_retained", 0)) > 0:
+        g8_errors.append(f"ENR retained is_summary rows: {build_metrics['summary_rows_retained']}")
+    if int(build_metrics.get("coexisting_total_and_split_count", 0)) > 0:
+        g8_errors.append(
+            "ENR TOTAL coexists with split modes: "
+            f"{build_metrics['coexisting_total_and_split_count']}"
+        )
+    if int(build_metrics.get("fusion_party_double_count_violations", 0)) > 0:
+        g8_errors.append(
+            "ENR fusion party double-count violations: "
+            f"{build_metrics['fusion_party_double_count_violations']}"
+        )
+    etbl = tables_by_name.get(ENR_BALLOT_MODE_TABLE)
+    if etbl is not None:
+        for idx, r in enumerate(etbl.to_pylist()):
+            pp = r["precincts_participating"]
+            pr = r["precincts_reported"]
+            cert = bool(r["is_certified_complete"])
+            expected_cert = pp is not None and int(pp) > 0 and pr is not None and int(pr) >= int(pp)
+            if cert != expected_cert:
+                g8_errors.append(
+                    f"ENR row {idx} bad is_certified_complete={cert} for pp={pp}, pr={pr}"
+                )
+                break
+    gates["gate_08_enr_no_double_count_and_cert"] = {
+        "passed": not g8_errors,
+        "errors": g8_errors,
+    }
+
+    # Gate 9: Private-enclave & Nationscape/layout-tables zero leakage.
+    g9_errors = validate_gate_09_private_enclave_and_nationscape(build_metrics)
+    gates["gate_09_private_enclave_and_nationscape_exclusion"] = {
+        "passed": not g9_errors,
+        "errors": g9_errors,
+    }
+
+    # Gate 10: Determinism contract & MIRROR_KEY_RE compliance.
+    g10_errors: list[str] = []
+    if len(entries_by_name) != len(TABLE_SPECS):
+        g10_errors.append(f"manifest artifact count {len(entries_by_name)} != {len(TABLE_SPECS)}")
+    for tname, fname, _, _ in TABLE_SPECS:
+        ent = entries_by_name.get(tname)
+        if not ent:
+            g10_errors.append(f"manifest missing entry for {tname}")
+            continue
+        mkey = str(ent.get("mirror_key") or "")
+        if not MIRROR_KEY_RE.fullmatch(mkey):
+            g10_errors.append(f"invalid mirror_key {mkey!r}")
+        pq_path = stage_dir / fname
+        if pq_path.is_file():
+            sha_hex, md5_hex, size_bytes = sha256_and_md5_file(pq_path)
+            if (
+                ent.get("sha256") != sha_hex
+                or ent.get("md5") != md5_hex
+                or ent.get("size_bytes") != size_bytes
+            ):
+                g10_errors.append(f"manifest hash/size mismatch for {fname}")
+            if mkey != f"raw/dad_data_mirrors/{sha_hex}/{fname}":
+                g10_errors.append(f"mirror_key mismatch for {fname}: {mkey!r}")
+    if build_metrics.get("determinism_mismatches"):
+        g10_errors.append(f"determinism mismatches: {build_metrics['determinism_mismatches']}")
+    gates["gate_10_determinism_and_mirror_key_re"] = {
+        "passed": not g10_errors,
+        "errors": g10_errors,
+    }
+
+    failed = [name for name, res in gates.items() if not res["passed"]]
+    if failed:
+        raise RollupGateError(f"Fail-closed gates failed: {', '.join(failed)}", gates)
+    return gates

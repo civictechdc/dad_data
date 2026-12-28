@@ -1095,10 +1095,7 @@ def test_select_catalog_artifacts_lineage_and_guards() -> None:
         mod.select_catalog_artifacts(catalog, {"entries": {}}, canary_targets=True)
 
 
-def test_ensure_benchmarks_downloads_verifies_and_caches(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_ensure_benchmarks_downloads_verifies_and_caches(tmp_path: Path) -> None:
     import hashlib
 
     payloads: dict[str, bytes] = {}
@@ -1135,15 +1132,18 @@ def test_ensure_benchmarks_downloads_verifies_and_caches(
         calls.append(url)
         return payloads[url]
 
-    monkeypatch.setattr(mod, "_fetch_bytes_url", _fake_fetch)
     cache_dir = tmp_path / "cache"
-    paths_1 = mod.ensure_benchmarks(cache_dir, catalog_url=cat_url, base_url="https://example.test")
+    paths_1 = mod.ensure_benchmarks(
+        cache_dir, catalog_url=cat_url, base_url="https://example.test", fetcher=_fake_fetch
+    )
     assert set(paths_1.keys()) == set(mod.BENCHMARK_TABLE_NAMES)
     assert len(calls) == 5
 
     # Second call reuses verified local cache with zero fetches.
     calls.clear()
-    paths_2 = mod.ensure_benchmarks(cache_dir, catalog_url=cat_url, base_url="https://example.test")
+    paths_2 = mod.ensure_benchmarks(
+        cache_dir, catalog_url=cat_url, base_url="https://example.test", fetcher=_fake_fetch
+    )
     assert paths_2 == paths_1
     assert calls == []
 
