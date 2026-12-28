@@ -5,7 +5,7 @@ on:
     - cron: "17 12 * * 1"
   workflow_dispatch:
   pull_request:
-    paths:
+    paths: &inputs
       - sources/survey_*
       - sources/split_cities.*
       - sources/city_counties.json
@@ -47,6 +47,10 @@ on:
       - limits.json
       - .github/workflows/survey.yml
       - .github/actions/docspec/action.yml
+  # Work that goes straight to main is checked too.
+  push:
+    branches: [main]
+    paths: *inputs
 permissions:
   contents: read
 concurrency:
