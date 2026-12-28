@@ -63,7 +63,12 @@ MIN_CATALOG_RELEASE_ORDINAL = 3
 MAX_FULL_PARQUET_BYTES = 5_000_000
 MAX_CANARY_PARQUET_BYTES = 2_000_000
 
-MIRROR_KEY_RE = re.compile(r"^raw/dad_data_mirrors/[0-9a-f]{64}/[A-Za-z0-9][A-Za-z0-9._-]*$")
+MIRROR_KEY_RE = re.compile(r"\Araw/dad_data_mirrors/([0-9a-f]{64})/[A-Za-z0-9][A-Za-z0-9._-]*\Z")
+VALID_SUPPRESSION_REASONS: frozenset[str] = frozenset(
+    {"", "k11_small_cell", "k11_complement", "rate_total_lt_100"}
+)
+_ENR_DATE_RE = re.compile(r"\A(?:\d{4}-\d{2}-\d{2}|unknown)\Z")
+_OVERLAPPING_FULL_SCOPES: frozenset[str] = frozenset({"recount", "ballot_review", "batch_report"})
 
 CVR_FORENSICS_FILENAME = "silver_cvr_county_forensics_rollup.parquet"
 CVR_BALLOT_METHOD_FILENAME = "silver_cvr_ballot_method_rollup.parquet"
@@ -266,8 +271,97 @@ _MULTI_SEAT_CONTEST_RE = re.compile(
 )
 _METADATA_CONTEST_NAMES_SQL = (
     "('blankballot', 'machineserial', 'reportinggroup', 'candidate', "
-    "'contest', 'party', 'ballotstyle', 'precinct')"
+    "'contest', 'party', 'ballotstyle', 'ballot style', 'precinct', "
+    "'counting', 'district', 'write-in type', 'tabulator', 'batch')"
 )
+_NUMERIC_VERSION_CONTEST_RE_SQL = r"^\d+(?:\.\d+)*$"
+_NYC_CHOICE_NON1_RE_SQL = r"(?i)\b(?:choice|rank)\s+(?:[2-9]|[1-9]\d+)(?:\s+of\s+\d+|\b)"
+_PRES_TITLE_RE = re.compile(r"\bpresident(?:ial)?\b", re.IGNORECASE)
+_PRES_EXCLUDE_RE = re.compile(
+    r"(?:\bborough\s+president\b|\bcounty\s+president\b|\bparty\s+president\b|"
+    r"\bcommittee\b|\bschool\b|\bstudent\b)",
+    re.IGNORECASE,
+)
+_US_SENATE_RE = re.compile(r"\bu\.?s\.?\s*senat|\bunited\s+states\s+senat", re.IGNORECASE)
+_GOVERNOR_RE = re.compile(r"\bgovernor\b", re.IGNORECASE)
+_LT_GOV_ONLY_RE = re.compile(r"\b(?:lieutenant|lt\.?)\s+governor\b", re.IGNORECASE)
+_US_HOUSE_RE = re.compile(
+    r"\bu\.?s\.?\s*(?:house|rep)|\bcongress|\brepresentative\s+(?:in|to)\s+congress",
+    re.IGNORECASE,
+)
+_EXEC_MAYOR_SENATE_RE = re.compile(
+    r"\b(?:attorney\s+general|secretary\s+of\s+state|mayor|comptroller|"
+    r"treasurer|auditor\s+general|state\s+senat|senate)\b",
+    re.IGNORECASE,
+)
+
+
+def _top_of_ticket_priority(contest_name: str) -> int:
+    name = contest_name or ""
+    if _PRES_TITLE_RE.search(name) and not _PRES_EXCLUDE_RE.search(name):
+        return 5
+    if _US_SENATE_RE.search(name):
+        return 4
+    if _GOVERNOR_RE.search(name):
+        has_lt = bool(_LT_GOV_ONLY_RE.search(name))
+        if not has_lt or re.search(r"governor\s*(?:/|and)\s*(?:lieutenant|lt\.?)", name, re.I):
+            return 3
+    if _US_HOUSE_RE.search(name):
+        return 2
+    if _EXEC_MAYOR_SENATE_RE.search(name):
+        return 1
+    return 0
+
+
+def _select_top_contest(
+    contests: Sequence[dict[str, Any]],
+    *,
+    bench_f: float | None,
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Isolate multi-seat and multi-rank-summed RCV contests; rank top-of-ticket cleanly."""
+    non_pat = [c for c in contests if not c["is_multi_seat_pattern"]]
+    base_pool = non_pat if non_pat else list(contests)
+
+    if bench_f is not None and bench_f > 0:
+        within_bench = [c for c in base_pool if c["contest_ballots"] <= 1.10 * bench_f]
+        pool = within_bench if within_bench else base_pool
+    else:
+        pool = base_pool
+        # Detect multi-rank-summed RCV exports lacking rcv_rank_ tags (e.g., AK 2024/2026
+        # dominion_json_cvr where 3-6 statewide BM/judicial contests tie at 1x ballot sheet
+        # count while summed RCV contests reach 1.7x-2.36x).
+        if len(pool) >= 4:
+            sorted_vals = sorted((c["contest_ballots"] for c in pool), reverse=True)
+            clusters: list[tuple[float, int]] = []
+            for v in sorted_vals:
+                if v <= 0:
+                    continue
+                if clusters and abs(v - clusters[-1][0]) <= 0.001 * max(v, clusters[-1][0]):
+                    prev_v, prev_n = clusters[-1]
+                    clusters[-1] = (max(prev_v, v), prev_n + 1)
+                else:
+                    clusters.append((v, 1))
+            repeated = [(val, cnt) for val, cnt in clusters if cnt >= 3]
+            if repeated:
+                cluster_ballots = max(repeated, key=lambda t: (t[0], t[1]))[0]
+                if sorted_vals[0] > 1.15 * cluster_ballots:
+                    filtered = [c for c in pool if c["contest_ballots"] <= 1.15 * cluster_ballots]
+                    if filtered:
+                        pool = filtered
+
+    max_ballots = max(c["contest_ballots"] for c in pool)
+    close_pool = [c for c in pool if c["contest_ballots"] >= 0.98 * max_ballots]
+    top_c = max(
+        close_pool,
+        key=lambda c: (
+            _top_of_ticket_priority(c["contest_name"]),
+            c["contest_ballots"],
+            -len(c["contest_name"]),
+        ),
+    )
+    return top_c, non_pat
+
+
 _ISO_DATE_PREFIX_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})")
 _MDY_DATE_RE = re.compile(r"^(\d{1,2})/(\d{1,2})/(\d{4})$")
 _EXCLUDED_SURVEY_MARKERS: tuple[str, ...] = (
@@ -736,7 +830,7 @@ def _apply_k11_and_complementary_suppression(
             if candidates:
                 _, _, idx = min(candidates)
                 suppressed[idx] = True
-                reasons[idx] = "complementary_k11"
+                reasons[idx] = "k11_complement"
 
         for r, is_sup, reason in zip(grp, suppressed, reasons, strict=True):
             n = int(r["raw_ballots_cast"])
@@ -934,7 +1028,19 @@ def _build_cvr_rollups(
             (
                 lower(trim(COALESCE(CAST(r.contest_name AS VARCHAR), '')))
                 IN {_METADATA_CONTEST_NAMES_SQL}
+                OR regexp_matches(
+                    trim(COALESCE(CAST(r.contest_name AS VARCHAR), '')),
+                    '{_NUMERIC_VERSION_CONTEST_RE_SQL}'
+                )
             ) AS is_meta_contest,
+            (
+                contains(lower(COALESCE(CAST(r.contest_name AS VARCHAR), '')), 'choice')
+                OR contains(lower(COALESCE(CAST(r.contest_name AS VARCHAR), '')), 'rank')
+            )
+            AND regexp_matches(
+                COALESCE(CAST(r.contest_name AS VARCHAR), ''),
+                '{_NYC_CHOICE_NON1_RE_SQL}'
+            ) AS is_rcv_choice_non1,
             contains(lower(COALESCE(CAST(r.ballot_type AS VARCHAR), '')), 'rcv_rank_')
                 AS is_rcv_any,
             (
@@ -987,7 +1093,7 @@ def _build_cvr_rollups(
         FROM read_parquet({file_list_sql}, union_by_name=true, filename=true) r
         INNER JOIN _cvr_file_map fm ON r.filename = fm.filename
         WHERE r.votes IS NOT NULL AND r.votes > 0
-        GROUP BY 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18
+        GROUP BY 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19
         """
     )
 
@@ -998,11 +1104,12 @@ def _build_cvr_rollups(
             SELECT
                 COALESCE(SUM(CASE WHEN is_meta_contest THEN row_cnt ELSE 0 END), 0),
                 COALESCE(
-                    SUM(CASE WHEN NOT is_meta_contest AND is_rcv_any AND NOT is_rcv_rank1
+                    SUM(CASE WHEN NOT is_meta_contest
+                              AND ((is_rcv_any AND NOT is_rcv_rank1) OR is_rcv_choice_non1)
                              THEN row_cnt ELSE 0 END),
                     0
                 ),
-                COUNT(DISTINCT CASE WHEN NOT is_meta_contest AND is_rcv_any
+                COUNT(DISTINCT CASE WHEN NOT is_meta_contest AND (is_rcv_any OR is_rcv_choice_non1)
                                     THEN source_r2_key ELSE NULL END)
             FROM _cvr_agg_all
             """
@@ -1015,6 +1122,7 @@ def _build_cvr_rollups(
         SELECT *
         FROM _cvr_agg_all
         WHERE NOT is_meta_contest
+          AND NOT is_rcv_choice_non1
           AND (NOT is_rcv_any OR is_rcv_rank1)
         """
     )
@@ -1113,10 +1221,11 @@ def _build_cvr_rollups(
             comb,
         ) = row
         is_multi_geo_archive = len(geos_per_source.get((bkey, srk), ())) > 1
+        scoped_sha = f"{sha}:{geo.geo_code}" if (is_multi_geo_archive and sha) else sha
         candidates.append(
             CvrKeyCandidate(
                 source_r2_key=srk,
-                source_sha256="" if is_multi_geo_archive else sha,
+                source_sha256=scoped_sha,
                 source_trust=st_raw,
                 vendor_format=vfmt,
                 row_count=int(rcnt),
@@ -1201,6 +1310,23 @@ def _build_cvr_rollups(
         )
         """
     )
+    if kept_map_rows:
+        # Drop overlapping recount/ballot_review/batch_report scopes when scope='all' exists
+        # for the same PK group (e.g., Pueblo CO 2022 recount alongside official full export).
+        scopes_by_pk: dict[tuple[Any, ...], set[str]] = {}
+        for row in kept_map_rows:
+            pk = (row[4], row[5], row[6], row[7], row[8])
+            scopes_by_pk.setdefault(pk, set()).add(str(row[16]))
+        filtered_kept_rows: list[tuple[Any, ...]] = []
+        for row in kept_map_rows:
+            pk = (row[4], row[5], row[6], row[7], row[8])
+            scope_val = str(row[16])
+            if "all" in scopes_by_pk[pk] and scope_val in _OVERLAPPING_FULL_SCOPES:
+                exclusion_counts["overlapping_full_scope_dropped"] += 1
+                continue
+            filtered_kept_rows.append(row)
+        kept_map_rows = filtered_kept_rows
+
     if kept_map_rows:
         con.executemany(
             "INSERT INTO _cvr_kept_map VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -1429,16 +1555,9 @@ def _build_cvr_rollups(
         contest_scope = scopes_clean[0] if len(scopes_clean) == 1 else "multi_scope"
         partial_reason = ";".join(str(r) for r in (partial_reasons_list or []) if r)
 
-        # Multi-seat isolation when picking top single-seat contest.
-        non_pat = [c for c in contests if not c["is_multi_seat_pattern"]]
+        # Multi-seat / multi-rank-summed RCV isolation + top-of-ticket precedence.
         bench_f = float(bench_official) if bench_official is not None else None
-        if bench_f is not None and bench_f > 0:
-            within_bench = [c for c in non_pat if c["contest_ballots"] <= 1.10 * bench_f]
-            pool = within_bench if within_bench else (non_pat if non_pat else contests)
-        else:
-            pool = non_pat if non_pat else contests
-
-        top_c = max(pool, key=lambda c: (c["contest_ballots"], -len(c["contest_name"])))
+        top_c, non_pat = _select_top_contest(contests, bench_f=bench_f)
         if top_c["is_multi_seat_pattern"] and non_pat:
             multiseat_violations += 1
 
@@ -1452,10 +1571,11 @@ def _build_cvr_rollups(
         all_uv: float | None = sum(c["contest_uv"] for c in contests)
         all_ov: float | None = sum(c["contest_ov"] for c in contests)
         all_res: float | None = sum(c["contest_res"] for c in contests)
-        raw_wi: float = sum(c["contest_wi"] for c in contests)
+        # Scope write-in votes to top_contest to match top_contest_ballots_evaluated denominator.
+        raw_wi: float = top_c["contest_wi"]
 
         # Two-sided k>=11 masking for write-in votes against top contest ballots evaluated.
-        wi_denom = top_ballots if top_ballots > 0 else all_eval
+        wi_denom = top_ballots
         if raw_wi == 0:
             writein_votes: float | None = 0.0
         elif raw_wi < 11 or wi_denom <= 0 or (wi_denom - raw_wi) < 11 or raw_wi >= wi_denom:
@@ -1694,7 +1814,7 @@ def _build_enr_rollup(
             jurisdiction_name=jname,
             state_abbr=st_raw,
         )
-        eff_date = norm_date or geo.election_date
+        eff_date = (norm_date or geo.election_date or "").strip() or "unknown"
         eff_year = (
             int(eff_date[:4])
             if len(eff_date) >= 4 and eff_date[:4].isdigit()
@@ -2026,13 +2146,21 @@ def _build_pdf_summary_agg(
         if trust != "official_or_primary":
             non_official_excluded += 1
             continue
-        dedup_key = sha.strip().lower() if sha.strip() else srk.strip().lower()
+        if "::" in srk and sha.strip():
+            member_part = srk.split("::", 1)[1].strip().lower()
+            dedup_key = f"{sha.strip().lower()}::{member_part}"
+        else:
+            dedup_key = sha.strip().lower() if sha.strip() else srk.strip().lower()
         if dedup_key in seen_sha:
             pdf_dups_removed += 1
             continue
         seen_sha.add(dedup_key)
 
         geo = resolve_silver_geo(srk, election_label=title)
+        if (not geo.state_abbr or not geo.geo_code) and (
+            "nealmcb_auditcenter" in srk.lower() or "state of colorado" in title.lower()
+        ):
+            geo = resolve_silver_geo(srk, election_label=title, state_abbr="CO")
         eff_year = geo.election_year
         if eff_year is None and years_json:
             yrs = [int(y) for y in _YEAR_IN_JSON_RE.findall(years_json)]
@@ -2230,11 +2358,16 @@ def validate_rollups_and_gates(
         for idx, r in enumerate(rows):
             pk_vals = tuple(r[c] for c in pk_cols)
             if any(
-                v is None or (isinstance(v, str) and not v.strip() and c != "election_date")
+                v is None or (isinstance(v, str) and not v.strip())
                 for c, v in zip(pk_cols, pk_vals, strict=True)
             ):
                 pk_map = dict(zip(pk_cols, pk_vals, strict=True))
                 g1_errors.append(f"{fname} row {idx} has null/blank PK {pk_map}")
+                break
+            if tname == ENR_BALLOT_MODE_TABLE and not _ENR_DATE_RE.fullmatch(
+                str(r["election_date"])
+            ):
+                g1_errors.append(f"{fname} row {idx} invalid election_date={r['election_date']!r}")
                 break
             if pk_vals in seen_pks:
                 g1_errors.append(f"{fname} duplicate PK {pk_vals}")
@@ -2349,6 +2482,10 @@ def validate_rollups_and_gates(
                 tot = int(r["county_total_ballots"])
                 bc = r["ballots_cast"]
                 bs = r["ballot_share"]
+                sr = str(r["suppression_reason"])
+                if sr not in VALID_SUPPRESSION_REASONS:
+                    g6_errors.append(f"invalid suppression_reason={sr!r} in {gk}")
+                    break
                 if r["is_suppressed"]:
                     if bc is not None or bs is not None:
                         g6_errors.append(f"suppressed row in {gk} leaks count/share")
@@ -2485,7 +2622,7 @@ def validate_rollups_and_gates(
             g10_errors.append(f"manifest missing entry for {tname}")
             continue
         mkey = str(ent.get("mirror_key") or "")
-        if not MIRROR_KEY_RE.match(mkey):
+        if not MIRROR_KEY_RE.fullmatch(mkey):
             g10_errors.append(f"invalid mirror_key {mkey!r}")
         pq_path = stage_dir / fname
         if pq_path.is_file():
@@ -2601,7 +2738,7 @@ def _upload_and_verify_mirrors(
     for art in manifest["artifacts"]:
         fname = str(art["filename"])
         mkey = str(art["mirror_key"])
-        if not MIRROR_KEY_RE.match(mkey):
+        if not MIRROR_KEY_RE.fullmatch(mkey):
             raise ValueError(f"Refusing invalid mirror_key upload: {mkey!r}")
         src = stage_dir / fname
         sha_hex, md5_hex, size_bytes = client.put_file(

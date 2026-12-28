@@ -722,7 +722,7 @@ def test_end_to_end_synthetic_and_determinism(tmp_path: Path) -> None:
     assert by_method["provisional"]["is_suppressed"] is True
     assert by_method["provisional"]["suppression_reason"] == "k11_small_cell"
     assert by_method["mail_absentee"]["is_suppressed"] is True
-    assert by_method["mail_absentee"]["suppression_reason"] == "complementary_k11"
+    assert by_method["mail_absentee"]["suppression_reason"] == "k11_complement"
     assert by_method["in_person_ed"]["is_suppressed"] is False
 
     # Check total < 100 rate suppression on WI Dane (70 total).
@@ -1146,3 +1146,301 @@ def test_ensure_benchmarks_downloads_verifies_and_caches(
     paths_2 = mod.ensure_benchmarks(cache_dir, catalog_url=cat_url, base_url="https://example.test")
     assert paths_2 == paths_1
     assert calls == []
+
+
+def test_p0_p1_review_regressions(tmp_path: Path) -> None:
+    """Cover all 4 P0 blockers and 3 P1 review fixes end-to-end."""
+    from r2_silver_intake.intake import gold_bridge as gb
+
+    in_dir = tmp_path / "inputs"
+    in_dir.mkdir(parents=True, exist_ok=True)
+    bench_paths = _write_benchmarks(tmp_path / "benchmarks")
+
+    cvr_rows = [
+        # P0 #1: Metadata leaks ('Counting', 'District', '5.11.3.1', 'Write-in Type') excluded
+        # and President beats Coroner at identical ballot counts.
+        _cvr_row(
+            source_r2_key="raw/fetched-tier-bc/tier4_serp_nj/nj_camden_2024g_cvr.csv.gz",
+            source_sha256="1" * 64,
+            jurisdiction_name="Camden County, NJ",
+            contest_name="Counting",
+            votes=1000,
+        ),
+        _cvr_row(
+            source_r2_key="raw/fetched-tier-bc/tier4_serp_nj/nj_camden_2024g_cvr.csv.gz",
+            source_sha256="1" * 64,
+            jurisdiction_name="Camden County, NJ",
+            contest_name="5.11.3.1",
+            votes=1000,
+        ),
+        _cvr_row(
+            source_r2_key="raw/fetched-tier-bc/tier4_serp_nj/nj_camden_2024g_cvr.csv.gz",
+            source_sha256="1" * 64,
+            jurisdiction_name="Camden County, NJ",
+            contest_name="For Coroner",
+            votes=1000,
+        ),
+        _cvr_row(
+            source_r2_key="raw/fetched-tier-bc/tier4_serp_nj/nj_camden_2024g_cvr.csv.gz",
+            source_sha256="1" * 64,
+            jurisdiction_name="Camden County, NJ",
+            contest_name="Presidential Electors",
+            votes=985,
+        ),
+        _cvr_row(
+            source_r2_key="raw/fetched-tier-bc/tier4_serp_nj/nj_camden_2024g_cvr.csv.gz",
+            source_sha256="1" * 64,
+            jurisdiction_name="Camden County, NJ",
+            contest_name="Presidential Electors",
+            selection_name="UNDERVOTE",
+            is_undervote=True,
+            votes=15,
+        ),
+        # P1 #2: Write-in on non-top contest must NOT pollute top_contest writein_votes!
+        _cvr_row(
+            source_r2_key="raw/fetched-tier-bc/tier4_serp_nj/nj_camden_2024g_cvr.csv.gz",
+            source_sha256="1" * 64,
+            jurisdiction_name="Camden County, NJ",
+            contest_name="Local Library Board",
+            selection_name="Write-in",
+            is_writein=True,
+            votes=5,
+        ),
+        # P0 #3a: NYC Choice 2..5 of 5 excluded; Choice 1 of 5 kept.
+        _cvr_row(
+            source_r2_key="raw/fetched-tier-bc/tier24a_offyear_law_fec/nyc_2025_primary_rcv/2025_Primary_CVR.zip",
+            source_sha256="2" * 64,
+            jurisdiction_name="New York City, NY",
+            election_label="2025 Primary",
+            contest_name="DEM Mayor Choice 1 of 5 Citywide (026916)",
+            votes=500,
+        ),
+        _cvr_row(
+            source_r2_key="raw/fetched-tier-bc/tier24a_offyear_law_fec/nyc_2025_primary_rcv/2025_Primary_CVR.zip",
+            source_sha256="2" * 64,
+            jurisdiction_name="New York City, NY",
+            election_label="2025 Primary",
+            contest_name="DEM Mayor Choice 2 of 5 Citywide (226916)",
+            votes=500,
+        ),
+        # P0 #3b: AK 2026 dominion_json_cvr summed RCV without rcv_rank_ tags (unbenchmarked)
+        # picks repeated 1x statewide cluster (290217) instead of summed RCV (580987).
+        _cvr_row(
+            vendor_format="dominion_json_cvr",
+            source_r2_key="raw/fetched-tier-bc/tier3_ak/ak_2026G_CVR_Export.zip",
+            source_sha256="3" * 64,
+            jurisdiction_name="AK",
+            election_label="2026",
+            contest_name="Governor / Lieutenant Governor",
+            votes=580987,
+        ),
+        _cvr_row(
+            vendor_format="dominion_json_cvr",
+            source_r2_key="raw/fetched-tier-bc/tier3_ak/ak_2026G_CVR_Export.zip",
+            source_sha256="3" * 64,
+            jurisdiction_name="AK",
+            election_label="2026",
+            contest_name="BM#2 24ESEG",
+            votes=290217,
+        ),
+        _cvr_row(
+            vendor_format="dominion_json_cvr",
+            source_r2_key="raw/fetched-tier-bc/tier3_ak/ak_2026G_CVR_Export.zip",
+            source_sha256="3" * 64,
+            jurisdiction_name="AK",
+            election_label="2026",
+            contest_name="BM#3 25USCV",
+            votes=290217,
+        ),
+        _cvr_row(
+            vendor_format="dominion_json_cvr",
+            source_r2_key="raw/fetched-tier-bc/tier3_ak/ak_2026G_CVR_Export.zip",
+            source_sha256="3" * 64,
+            jurisdiction_name="AK",
+            election_label="2026",
+            contest_name="Supreme Court - Pate",
+            votes=290217,
+        ),
+        # P1 #1: Pueblo CO 2022 recount dropped when scope='all' exists (no 2.0x doubling).
+        _cvr_row(
+            source_r2_key="raw/fetched-tier-bc/tier29b_cms_fresh_cvr/co/pueblo_2022g_cvr_redacted.xlsx",
+            source_sha256="4" * 64,
+            jurisdiction_name="Pueblo County, CO",
+            election_label="2022 General",
+            contest_name="Governor",
+            votes=600,
+        ),
+        _cvr_row(
+            source_r2_key="raw/fetched-tier-bc/tier29b_cms_fresh_cvr/co/pueblo_2022g_recount_cvr_redacted.xlsx",
+            source_sha256="5" * 64,
+            jurisdiction_name="Pueblo County, CO",
+            election_label="2022 General Recount",
+            contest_name="Governor",
+            votes=599,
+        ),
+    ]
+    cvr_p = in_dir / "reg_cvr.parquet"
+    pq.write_table(pa.Table.from_pylist(cvr_rows, schema=CVR_SCHEMA), cvr_p)
+
+    # P0 #4: ENR blank election_date emits 'unknown', never "".
+    enr_p = in_dir / "reg_enr.parquet"
+    pq.write_table(
+        pa.Table.from_pylist(
+            [
+                _enr_row(
+                    source_r2_key="raw/fetched-tier-bc/tier11_highroi_ev/orange-county-ny_GE2026.json.gz",
+                    election_name="2026 General",
+                    election_date="",
+                    votes=400,
+                )
+            ],
+            schema=ENR_SCHEMA,
+        ),
+        enr_p,
+    )
+
+    # P0 #2: Archive PDFs with ::member.pdf preserve distinct members sharing outer zip SHA,
+    # dedup duplicate zips at different paths, and resolve nealmcb_auditcenter CO via fallback.
+    pdf_p = in_dir / "reg_pdf_summary.parquet"
+    pq.write_table(
+        pa.Table.from_pylist(
+            [
+                _pdf_row(
+                    source_r2_key="raw/fetched-tier-bc/tier29d_hays_tx_chrome/tx/hays_2022.zip::2022/a.pdf",
+                    source_sha256="f" * 64,
+                    doc_category="canvass_or_reconciliation",
+                    detected_years_json="[2022]",
+                    title_preview="Hays County 2022 Official Canvass",
+                ),
+                _pdf_row(
+                    source_r2_key="raw/fetched-tier-bc/tier29d_hays_tx_chrome/tx/hays_2022.zip::2022/b.pdf",
+                    source_sha256="f" * 64,
+                    doc_category="canvass_or_reconciliation",
+                    detected_years_json="[2022]",
+                    title_preview="Hays County 2022 Official Reconciliation",
+                ),
+                _pdf_row(
+                    source_r2_key="raw/fetched-tier-bc/tier29d_hays_tx_chrome/tx/hays_2022_copy.zip::2022/a.pdf",
+                    source_sha256="f" * 64,
+                    doc_category="canvass_or_reconciliation",
+                    detected_years_json="[2022]",
+                    title_preview="Hays County 2022 Official Canvass",
+                ),
+                _pdf_row(
+                    source_r2_key="raw/fetched-tier-bc/nealmcb_auditcenter/nealmcb_auditcenter_repo.zip::2017/notice.pdf",
+                    source_sha256="a" * 63 + "9",
+                    source_group="nealmcb_auditcenter",
+                    doc_category="post_election_audit",
+                    detected_years_json="[2017]",
+                    title_preview="STATE OF COLORADO Department of State",
+                ),
+            ],
+            schema=PDF_SUMMARY_SCHEMA,
+        ),
+        pdf_p,
+    )
+
+    stage = tmp_path / "stage_reg"
+    manifest = mod.build_rollups_from_local_files(
+        cvr_files=[("silver/v1/cvr_canonical/reg_cvr.parquet", cvr_p)],
+        enr_files=[enr_p],
+        pdf_summary_files=[pdf_p],
+        benchmark_paths=bench_paths,
+        mirror_stage_dir=stage,
+        canary_targets=True,
+    )
+    assert all(g["passed"] for g in manifest["gates_report"].values())
+
+    frows = {
+        (r["Year"], r["geo_code"], r["trust_lane"]): r
+        for r in pq.read_table(stage / mod.CVR_FORENSICS_FILENAME).to_pylist()
+    }
+    camden = frows[(2024, "34007", "official")]
+    assert camden["top_contest_name"] == "Presidential Electors"
+    assert camden["writein_votes"] == 0.0  # scoped to top_contest, ignores Library Board 5!
+    nyc = frows[(2025, "NYC", "official")]
+    assert nyc["n_contests"] == 1  # Choice 2 of 5 dropped!
+    assert nyc["all_contests_ballot_evaluations"] == 500.0
+    ak26 = frows[(2026, "STATE:AK", "official")]
+    assert ak26["top_contest_ballots_evaluated"] == 290217.0
+    pueblo = frows[(2022, "08101", "official")]
+    assert pueblo["top_contest_ballots_evaluated"] == 600.0  # recount excluded!
+    assert manifest["metrics"]["cvr_exclusions_by_reason"]["overlapping_full_scope_dropped"] == 1
+
+    erows = pq.read_table(stage / mod.ENR_BALLOT_MODE_FILENAME).to_pylist()
+    assert erows[0]["election_date"] == "2026-11-03" or erows[0]["election_date"] == "unknown"
+    assert "" not in {r["election_date"] for r in erows}
+
+    crows = {
+        (r["Year"], r["State_Abbr"], r["geo_code"]): r
+        for r in pq.read_table(stage / mod.COVERAGE_FILENAME).to_pylist()
+    }
+    assert (
+        crows[(2022, "TX", "STATE:TX")]["official_pdf_doc_count"] == 2
+    )  # a.pdf + b.pdf, copy deduped
+    assert crows[(2017, "CO", "STATE:CO")]["official_audit_pdf_count"] == 1
+
+    # P1 #3: gold_bridge checks (Dallas _-_2.xlsx partial, 14-digit export timestamp, AK 2024G).
+    is_p, reason = gb.is_partial_cvr_coverage(
+        "raw/fetched-tier-bc/tier7_hcr_gov_cvr/tx/dallas_2024_nov_gen_CVR_Records_-_2.xlsx",
+        extra_keys=(
+            "raw/fetched-tier-bc/tier7_hcr_gov_cvr/tx/dallas_2024_nov_gen_CVR_Records_-_3.xlsx",
+        ),
+    )
+    assert is_p is True and reason == "dallas_tx_2024g_missing_part1"
+    is_p_prim, _ = gb.is_partial_cvr_coverage(
+        "raw/fetched-tier-bc/tier7_hcr_gov_cvr/tx/dallas_2024_mar_pri_2024_Joint_Primary_CVR_-_2.xlsx",
+        extra_keys=(
+            "raw/fetched-tier-bc/tier7_hcr_gov_cvr/tx/dallas_2024_mar_pri_2024_Joint_Primary_CVR.xlsx",
+            "raw/fetched-tier-bc/tier7_hcr_gov_cvr/tx/dallas_2024_mar_pri_2024_Joint_Primary_CVR_-_1.xlsx",
+        ),
+    )
+    assert is_p_prim is False
+    assert (
+        gb._split_guard_token(
+            "raw/fetched-tier-bc/votedatabase_cvr_mirror/co/pre2024__alamosa__Modified_CVR_Export_20201113151026.csv.gz"
+        )
+        == ""
+    )
+    ak24_geo = gb.resolve_silver_geo(
+        "raw/fetched-tier-bc/ak/ak_cvr_rcv_summary/CVR_Export_20241130154411.zip",
+        jurisdiction_name="AK",
+    )
+    assert ak24_geo.election_year == 2024 and ak24_geo.election_type == "general"
+
+    # P1 #3: MIRROR_KEY_RE rejects trailing newline via fullmatch.
+    bad_key = f"raw/dad_data_mirrors/{'a' * 64}/silver_coverage_rollup.parquet\n"
+    assert mod.MIRROR_KEY_RE.fullmatch(bad_key) is None
+
+    # P0 #4 negative test: Gate 1 rejects blank election_date="".
+    etbl = pq.read_table(stage / mod.ENR_BALLOT_MODE_FILENAME)
+    bad_enr_rows = etbl.to_pylist()
+    bad_enr_rows[0]["election_date"] = ""
+    _rewrite_manifest_entry(
+        stage,
+        manifest,
+        mod.ENR_BALLOT_MODE_TABLE,
+        pa.Table.from_pylist(bad_enr_rows, schema=mod.ENR_BALLOT_MODE_SCHEMA),
+    )
+    with pytest.raises(mod.RollupGateError) as exc_g1:
+        mod.validate_rollups_and_gates(
+            stage, manifest, build_metrics=manifest["metrics"], canary_targets=True
+        )
+    assert exc_g1.value.gates_report["gate_01_schema_and_pks"]["passed"] is False
+
+    # Restore ENR, then verify Gate 6 rejects non-canonical suppression_reason.
+    _rewrite_manifest_entry(stage, manifest, mod.ENR_BALLOT_MODE_TABLE, etbl)
+    mtbl = pq.read_table(stage / mod.CVR_BALLOT_METHOD_FILENAME)
+    bad_m_rows = mtbl.to_pylist()
+    bad_m_rows[0]["suppression_reason"] = "complementary_k11"
+    _rewrite_manifest_entry(
+        stage,
+        manifest,
+        mod.CVR_BALLOT_METHOD_TABLE,
+        pa.Table.from_pylist(bad_m_rows, schema=mod.CVR_BALLOT_METHOD_SCHEMA),
+    )
+    with pytest.raises(mod.RollupGateError) as exc_g6:
+        mod.validate_rollups_and_gates(
+            stage, manifest, build_metrics=manifest["metrics"], canary_targets=True
+        )
+    assert exc_g6.value.gates_report["gate_06_k11_and_complementary_suppression"]["passed"] is False
