@@ -44,6 +44,8 @@ Good DI buys 80% of testability, offline reproducibility, and modularity with 20
 2. **Narrow `typing.Protocol` or TS interface (1–3 methods) for multi-verb collaborators:** favor structural typing (`R2Store`, `Clock`, `FeedFetcher`) so test fakes are 5–15 line objects.
 3. **Functional core, imperative shell:** keep normalization, `k >= 11` suppression, discrepancy detection, and release diffing pure over immutable data (`@dataclass(frozen=True)` in Python; `readonly` types in TS). Push downloads, R2 writes, filesystem copies, and Express/Worker handlers to the outer shell.
 4. **Avoid import-time side effects:** never perform HTTP calls, read `.env`/secrets, touch R2, or mutate globals when importing a module.
+5. **No monkey-patching in production or new/touched tests:** Never mutate module globals, swap attributes on imported modules at runtime, or patch private internals (`monkeypatch.setattr` / `mock.patch`). Inject I/O, clocks, storage, and external SDKs via a 1-line callback or narrow `Protocol`/adapter parameter; when a third-party library offers no DI hook, wrap it in a thin 1-function boundary adapter. Scoped process-boundary harnesses (`monkeypatch.setenv`/`delenv`/`chdir`, `capsys`, or `vi.spyOn(console, ...)` in CLI/Worker tests) are permitted at composition roots; migrate legacy `monkeypatch.setattr` tests opportunistically when touching a seam rather than rewriting unrelated god-file callers.
+6. **No hardcoded domain tables, duplicated copy, or artificial ceilings:** Derive jurisdiction crosswalks, agency/statute lists, regex tables, election-cycle ranges, and visitor copy from their single-source-of-truth contract, CSV/JSON catalog, or upstream parser (`RefSpec`, `spicy_docs_citations`, `wording.json`, `feeds.json`, `answers/assets/*.csv`)—never duplicate them in code or bake moving-target upper caps (e.g., `year <= 2026`). Named, single-owner **mathematical, statutory, privacy, and protocol constants** belong in code once at their enforcing boundary (e.g., `k >= 11`, OMB `80%`/`70%`, `180 MiB` shard cap, `XML_FORBIDDEN`, `ALLOWED_TELEMETRY_KEYS`, EAVS sentinels `-66/-77/-88/-99`, or explicit statutory geography guards required by [`DATA_GUIDELINES.md`](DATA_GUIDELINES.md)).
 
 ---
 
@@ -52,8 +54,8 @@ Good DI buys 80% of testability, offline reproducibility, and modularity with 20
 Every privacy and release boundary **fails closed**—missing config, unknown columns, or broken checks stop execution immediately.
 
 - **Voter-level PII (`read.py`):** `PRIVATE` regex refuses voter-level PII columns unless human-reviewed under `"not_personal"` or constrained via `"only_values"`. Socrata queries require server-side `"group"`. `XML_FORBIDDEN` blocks DTD/XXE. `Protego` checks `robots.txt`, and `"by_hand": true` stops automated downloads—never bypass WAFs, CAPTCHAs, or `robots.txt`.
-- **Two-ring private intake (`tools/r2_silver_intake/`):** enforce `pii_policy.py` (`PRIVATE_RESTRICTED_LICENSE`), fail-closed defaults, and `assert_no_private_leaks` (`r2_silver_intake/cli/__init__.py`) before every R2 upload or receipt write.
-- **Statistical disclosure control:** `tools/nc_mail_arrival/` and `tools/voter_panel_partner_kit/` enforce `k >= 11` (`DEFAULT_MIN_CELL_K = 11`) 2D primary and complementary suppression (`ALL_SUPPRESSED` rollovers where needed), keeping true `0` distinct from suppressed `NULL`.
+- **Two-ring private intake (`tools/r2_silver_intake/`):** enforce `pii_policy.py` (`PRIVATE_RESTRICTED_LICENSE`), fail-closed defaults, and `tools/r2_silver_intake/r2_silver_intake/cli/__init__.py:assert_no_private_leaks` before every R2 upload or receipt write.
+- **Statistical disclosure control:** `tools/nc_mail_arrival/` (`K_SUPPRESSION_THRESHOLD = 11`) and `tools/voter_panel_partner_kit/` (`DEFAULT_MIN_CELL_K = 11`) enforce `k >= 11` 2D primary and complementary suppression (`ALL_SUPPRESSED` rollovers where needed), keeping true `0` distinct from suppressed `NULL`.
 - **Edge allowlist & Worker secrets (`tools/wait_time_poller/`, `site/src/normalize.ts`):** project external feeds through a strict positive allowlist dropping editor/POC PII. `MANUAL_CANARY_TOKEN` fails closed (`503` if unconfigured, `401` on mismatch).
 - **Graceful degradation on upstream `403`:** preserve prior verified partition rows with explicit warning annotations and retained refusal evidence so healthy sibling partitions still update. Never enable paid proxy/scraping routes without authorization.
 - **Never default gates to `True`:** avoid `.get("passed", True)` or silent `except Exception: return []`. Distinguish *valid empty*, *suppressed*, *refused*, and *failed*.
@@ -108,10 +110,7 @@ Keep modules small enough to read and review in a single pass.
 | **Oversized god files (`> 1,000` lines)** | **No-growth ratchet** | Do not bolt new features onto god files; carve the touched seam into a sibling module first (*tidy first*) and keep a thin facade so callers stay intact |
 | **Declarative exemptions** | Pragmatic | Do not artificially shard static catalogs, SQL lookup data, or `feeds.json` where splitting breaks locality |
 
-**Active no-growth watch list (exact LOC at `8fceea0`):**
-- `tools/r2_silver_intake/r2_silver_intake/`: 20 files `> 1,100` lines, 21 files `>= 1,100` lines (top: `archive_unpacker.py` 6,485, `cvr_canonical.py` 5,836, `normalize_r2_private_enclave.py` 5,781, `normalize_r2_chunked.py` 5,341, `normalize_r2_silver.py` 4,207, `tabular.py` 4,151, `publish_silver_release.py` 3,418, `promote_h1_ring0.py` 3,273).
-- `site/src/`: `server/data-service.ts` (3,422), `server/findings.ts` (1,513), `client/components/Charts.tsx` (1,300), `server/topic-pages.ts` (1,185), `normalize.ts` (1,023), `server/analytics.ts` (1,001).
-- Other tools & root: `tools/voter_panel_partner_kit/export_partner_churn.py` (2,363), `tools/nc_mail_arrival/reingest_nc_mail_dates.py` (1,763), `tools/nc_mail_arrival/helpers.py` (1,160), `read.py` (1,522), `tools/wait_time_poller/src/index.ts` (1,094); watch `publish.py` (985), `answers.py` (843), `scripts/run_check_tests.py` (640).
+**Active no-growth watch list:** Track live `> 1,000`-line hotspot LOC counts in each pod's [`docs/context/`](context/INDEX.md) brief (specifically `tools/r2_silver_intake/`, `site/src/server/` and `site/src/client/components/`, `tools/voter_panel_partner_kit/`, `tools/nc_mail_arrival/`, `tools/wait_time_poller/src/index.ts`, and `read.py`) rather than duplicating point-in-time LOC snapshots here.
 
 ### How to split (and when to consolidate)
 
@@ -123,10 +122,10 @@ Keep modules small enough to read and review in a single pass.
 
 ## 8. `eavs_clc` Upstream Parity & Native-DDK Migration Policy
 
-Sibling repo `$HOME/Work/eavs_clc` (upstream `civictechdc/eavs_clc`, fork `mikewolfd/eavs_clc`, HEAD `7150dac`; pre-migration history preserved at `652605c`) follows a **two-part mandate**:
+Sibling repo `$HOME/Work/eavs_clc` (upstream `civictechdc/eavs_clc`, fork `mikewolfd/eavs_clc`) follows a **two-part mandate** (live remaining blockers and commit SHAs are tracked in [`docs/context/eavs-upstream.md`](context/eavs-upstream.md)):
 
 1. **Keep `eavs_clc` minimal and upstream-clean:** anything remaining in `eavs_clc` must be a small, focused PR targeted to `civictechdc/eavs_clc` (no speculative fork-only frameworks).
-2. **Migrate custom fork transforms natively into `dad_data`:** replace `pyproject.toml`'s `eavs @ mikewolfd/eavs_clc@b670ddbd07` pin by porting the 4 `functions/` imports (`eavs.state_topic_metrics`, `eavs.policy_survey`, `eavs.io`, `eavs.fips`), carried-over catalog tables, `tools/survey_error_evidence`'s `moved_rows.csv`, and `companions/shocks_polls/wait_times_ingest.py` (referenced by `tools/wait_time_poller/README.md`) into native DDK/SQL/Python inside `dad_data`.
+2. **Migrate custom fork transforms natively into `dad_data`:** replace `pyproject.toml`'s pinned fork dependency by porting remaining `eavs` Python imports, asset lookups (`answers.py`), carried-over catalog tables, and `wait_times_ingest.py` references into native DDK/SQL/Python inside `dad_data`.
 
 ---
 
@@ -144,6 +143,6 @@ Sibling repo `$HOME/Work/eavs_clc` (upstream `civictechdc/eavs_clc`, fork `mikew
 ## 10. Pre-Merge Self-Check
 
 - [ ] **3-Rule Integrity & Privacy:** As-filed values stay visible, changes carry reasons/evidence, inconsistent numbers stay out of rates/totals, and PII/disclosure/`robots.txt` gates fail closed.
-- [ ] **80/20 DI & Determinism:** External I/O, storage, and clocks are injected; `compute_threads: 1` determinism holds; shared seams (`normalize.ts`, `feeds.json`, `answers/assets/`) are checked across consumers.
+- [ ] **80/20 DI, Data-Driven Rules & Determinism:** External I/O, storage, and clocks are injected (no global mutation or `monkeypatch.setattr` on private internals); domain lists, year ceilings, and visitor copy come from contracts/catalogs rather than duplicated constants (keeping single-owner statutory/protocol invariants at their enforcing boundary); `compute_threads: 1` determinism holds; shared seams (`normalize.ts`, `feeds.json`, `answers/assets/`) are checked across consumers.
 - [ ] **Structure & Ratchet:** New modules stay within ~200–500 lines, god files did not grow, and `eavs_clc` changes honor the upstream-PR vs. native-DDK rule.
 - [ ] **Checks & Hygiene:** All relevant commands in [`docs/TEST_PLANNING.md`](TEST_PLANNING.md) pass with exact counts and zero leaks.

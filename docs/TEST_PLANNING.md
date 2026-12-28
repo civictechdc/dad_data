@@ -10,7 +10,7 @@ XP-inspired, risk-proportional test planning and verification standards for `dad
 
 1. **Test-first (red → green → tidy).** State the user- or visitor-visible contract, the worst silent failure mode, and the cheapest test that catches it before editing code. Reproduce every bug in a failing test *first*.
 2. **Assert behavior and integrity invariants, not mock trivia.** Test Parquet outputs, SQL quality rules, HTTP status codes, rendered visitor text, and suppression properties so safe refactors stay green.
-3. **Follow the 80/20 test pyramid:** push most logic, privacy, error, and recovery checks into fast pure Python `pytest` and TS `tsx`/`vitest` suites using injected fakes and `tmp_path`. Reserve full DocSpec builds, Playwright E2E, and release rehearsals for integration and boundary verification.
+3. **Follow the 80/20 test pyramid with explicit DI (no monkey-patching internals):** push most logic, privacy, error, and recovery checks into fast pure Python `pytest` and TS `tsx`/`vitest` suites using injected fakes, callbacks, and `tmp_path`. Never mutate module globals or use `monkeypatch.setattr` / `mock.patch` on private internals in new or touched tests—add a narrow DI parameter or 1-function boundary adapter instead (scoped process-boundary harnesses like `monkeypatch.setenv`/`delenv`/`chdir`, `capsys`, or `vi.spyOn(console, ...)` remain allowed at composition roots; see [`CODE_STYLE.md#2-8020-dependency-injection-di`](CODE_STYLE.md#2-8020-dependency-injection-di)). Reserve full DocSpec builds, Playwright E2E, and release rehearsals for integration and boundary verification.
 4. **Never fake green.** Do not widen thresholds, drop failing assertions, silence `checked_answers.csv` warnings, or weaken suppression checks to force CI green.
 
 ---
@@ -75,7 +75,7 @@ Every guard, validator, quality rule, or suppression engine is incomplete until 
 ## 5. Zero Dark Tests, Determinism & Test Hygiene
 
 - **Zero dark tests:** every new test file must be discovered by CI—root `tests/test_*.py` (`testpaths = ["tests"]`), `tools/*/tests/`, `tools/wait_time_poller/test/` (`vitest run`), and **`site/` tests explicitly listed in `site/package.json` scripts** (`test:unit`, `test:live`, `test:static`, `e2e/`). Do not leave orphaned `*.test.ts*` files unlisted in `site/package.json`.
-- **Deterministic & isolated:** no live network calls in Tier 1 tests; inject fake clocks instead of `sleep(...)`; use `tmp_path` / temp dirs; never read or mutate `$HOME` or real R2 buckets. On macOS, pass `TMPDIR=/private/tmp` when path validators reject `/tmp` symlinks (notably `tools/survey_error_evidence`).
+- **Deterministic, DI-clean & isolated:** no live network calls in Tier 1 tests; inject fake clocks, fetchers, paths, and data tables via explicit parameters instead of `sleep(...)` or patching module globals/private internals (keeping `setenv`/`delenv`/`chdir` or `capsys` strictly at CLI/Worker composition roots); use `tmp_path` / temp dirs; never read or mutate `$HOME` or real R2 buckets. On macOS, pass `TMPDIR=/private/tmp` when path validators reject `/tmp` symlinks (notably `tools/survey_error_evidence`).
 - **Keep test code readable (DX/LLMX):** Arrange → Act → Assert; prefer small local factory helpers over deep fixture chains; parametrize boundary matrices (`0`, `1`, `10`, `11`, `12`, empty, UTF-8, `NULL`, `NaN`).
 - **Byte-identical builds:** verify `answers.py` runs with `compute_threads: 1` (`answers/limits.json`); treat unexpected SHA-256 diffs across unchanged inputs as bugs, not noise.
 
@@ -90,6 +90,8 @@ Run from the repository root unless noted (mirrors `.github/workflows/{check,sit
 ```bash
 uv run ruff check . && uv run ruff format --check .
 uv run pytest
+# Run docspec-backed DataFusion parity tests (skipped above when docspec is not on PATH):
+PATH="$HOME/.cargo/bin:$PATH" uv run pytest -rs tests/test_answers.py tests/test_known_errors.py tests/test_survey_oom_parity.py
 uv run ddk check project.ddk.json
 uv run ddk check answers.ddk.json
 uv run docspec --limits limits.json test-functions --catalog functions
@@ -106,11 +108,9 @@ Note: `survey.yml` runs `ddk run project.ddk.json survey_places ... survey_errat
 cd site && bun install --frozen-lockfile
 npm run typecheck && npm test
 npm run build
-npm start &
-npm run test:e2e
+(NODE_ENV=production node dist/server.js & SERVER_PID=$!; trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT; npm run test:e2e)
 SITE_URL=https://vote.civictechdc.org npm run build:static && npm run test:static
-npm run serve:static &
-npm run test:e2e:static && npm run test:smoke:static
+(./node_modules/.bin/tsx src/static/serve.ts & SERVER_PID=$!; trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT; npm run test:e2e:static && npm run test:smoke:static)
 ```
 
 ### Tools (`tools/`, `tools.yml`)
@@ -133,6 +133,7 @@ npm run test:e2e:static && npm run test:smoke:static
 
 ```bash
 python3 -S -B .agents/skills/dad-data-expert-refactor-swarm/scripts/audit_context_briefs.py --repo-root "$PWD"
+python3 -S -B -m unittest discover -s .agents/skills/dad-data-expert-refactor-swarm/scripts -p 'test_*.py' -v
 ```
 
 ---

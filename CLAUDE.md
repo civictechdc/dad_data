@@ -6,6 +6,7 @@ Read and follow these pinned governance files before planning, editing, or revie
 - @docs/TEST_PLANNING.md
 - @docs/DOC_STANDARD.md
 - @docs/DATA_GUIDELINES.md
+- @docs/DESIGN_GUIDELINES.md
 - [AGENTS.md](AGENTS.md) — repository layout, safety/privacy invariants, `eavs_clc` parity mandate, 7-pod ownership, and CI verification commands.
 - [docs/context/INDEX.md](docs/context/INDEX.md) — routing table to domain briefs (`docs/context/<area>.md`) and cross-cutting tradeoffs (`docs/context/TRADEOFFS.md`).
 

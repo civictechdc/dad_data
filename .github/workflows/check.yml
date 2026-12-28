@@ -23,6 +23,8 @@ jobs:
       - run: uv run pytest
       - run: uv run ddk check project.ddk.json
       - run: uv run ddk check answers.ddk.json
+      - run: python3 -S -B .agents/skills/dad-data-expert-refactor-swarm/scripts/audit_context_briefs.py --repo-root "$PWD"
+      - run: python3 -S -B -m unittest discover -s .agents/skills/dad-data-expert-refactor-swarm/scripts -p 'test_*.py' -v
   # Builds the answer tables from the public sources, so their SQL is known to run. Numbers that need
   # a source that isn't public are empty, so the rows that the rules name don't stop it.
   build:

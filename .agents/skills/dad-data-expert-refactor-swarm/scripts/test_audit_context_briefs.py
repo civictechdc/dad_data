@@ -57,6 +57,7 @@ def _seed_valid_repo(root: Path) -> None:
         "@docs/TEST_PLANNING.md\n"
         "@docs/DOC_STANDARD.md\n"
         "@docs/DATA_GUIDELINES.md\n"
+        "@docs/DESIGN_GUIDELINES.md\n"
         "See docs/context/INDEX.md.\n",
         encoding="utf-8",
     )
@@ -65,13 +66,17 @@ def _seed_valid_repo(root: Path) -> None:
         "docs/TEST_PLANNING.md\n"
         "docs/DOC_STANDARD.md\n"
         "docs/DATA_GUIDELINES.md\n"
+        "docs/DESIGN_GUIDELINES.md\n"
         "docs/context/INDEX.md\n",
         encoding="utf-8",
     )
     for rel in acb.PINNED_GUIDES:
         (root / rel).write_text(f"# {rel}\n\nConcise guide.\n", encoding="utf-8")
     (root / "docs" / "context" / "INDEX.md").write_text(
-        "# Index\n\n- [Ingestion](ingestion.md)\n", encoding="utf-8"
+        "# Index\n\n"
+        + "\n".join(f"- [{Path(rel).stem}]({Path(rel).name})" for rel in acb.DOMAIN_BRIEFS)
+        + "\n",
+        encoding="utf-8",
     )
     (root / "docs" / "context" / "TRADEOFFS.md").write_text(
         "# Tradeoffs\n\nCross-pod notes.\n", encoding="utf-8"
@@ -90,12 +95,22 @@ class AuditContextBriefsTest(unittest.TestCase):
         self.assertEqual(violations, [], f"unexpected violations: {violations}")
 
     def test_synthetic_valid_repo_passes_and_json_cli(self) -> None:
+        from contextlib import redirect_stdout
+        import io
+
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             _seed_valid_repo(root)
             checked, violations = acb.audit_repo(root)
             self.assertEqual(violations, [])
-            self.assertEqual(len(checked), 15)
+            self.assertEqual(len(checked), 17)
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                pass_rc = acb.main(["--repo-root", str(root), "--json"])
+            self.assertEqual(pass_rc, acb.EXIT_PASS)
+            payload = json.loads(buf.getvalue())
+            self.assertEqual(payload["status"], "pass")
+            self.assertEqual(payload["violations"], [])
             missing_rc = acb.main(["--repo-root", str(root / "does-not-exist")])
             self.assertEqual(missing_rc, acb.EXIT_USAGE_ERROR)
 
@@ -289,6 +304,87 @@ class AuditContextBriefsTest(unittest.TestCase):
             payload = json.loads(buf.getvalue())
             self.assertEqual(payload["status"], "fail")
             self.assertIn("missing-guide", {v["code"] for v in payload["violations"]})
+
+    def test_negative_code_fence_inline_code_and_subheading_bypasses(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _seed_valid_repo(root)
+            # Fenced # comment must not reset Mental Model counting or create phantom anchor slugs,
+            # and ### subheadings inside Mental Model must still count toward the 15-line cap.
+            brief = root / "docs" / "context" / "answers.md"
+            fenced_block = "```bash\n# shell comment\n```\n" + "\n".join(
+                f"### Sub {i}" for i in range(1, 14)
+            )
+            brief.write_text(
+                brief.read_text(encoding="utf-8").replace(
+                    "Single cohesive component for testing.", fenced_block
+                ),
+                encoding="utf-8",
+            )
+            # Inline code link examples (single & double backticks) and fenced code anchors
+            # must NOT false-positive, while backticked real links (`[`BROKEN.md`](BROKEN.md)`)
+            # and bad anchors MUST still be caught.
+            guide = root / "docs" / "CODE_STYLE.md"
+            guide.write_text(
+                "# Guide\n\n"
+                "Inline examples: `[doc](missing.md)` and `` `[doc](missing2.md)` ``.\n"
+                "```bash\n# `fake.py:not_real`\n```\n"
+                "Broken anchor: [`AGENTS.md`](../AGENTS.md#no-such-heading).\n"
+                "Broken link: [`BROKEN.md`](BROKEN.md).\n",
+                encoding="utf-8",
+            )
+            _, violations = acb.audit_repo(root)
+            codes = {v.code for v in violations}
+            self.assertIn("mental-model-too-long", codes)
+            self.assertIn("broken-anchor", codes)
+            self.assertIn("broken-link", codes)
+            self.assertNotIn("missing-anchor-file", codes)
+            broken_msgs = [v.message for v in violations if v.code == "broken-link"]
+            self.assertEqual(broken_msgs, ["target not found: 'BROKEN.md'"])
+
+    def test_negative_extra_section_malformed_symbol_and_wiring_guards(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _seed_valid_repo(root)
+            brief = root / "docs" / "context" / "tools.md"
+            brief.write_text(
+                brief.read_text(encoding="utf-8")
+                + "\n## Rogue Extra Section\n- Bad: `sample.py:bad-hyphen-sym`\n"
+                + "- Escape: [out](../../../etc/passwd)\n",
+                encoding="utf-8",
+            )
+            (root / "docs" / "context" / "devops-infra.md").unlink()
+            (root / "CLAUDE.md").write_text(
+                (root / "CLAUDE.md")
+                .read_text(encoding="utf-8")
+                .replace("@docs/DESIGN_GUIDELINES.md\n", ""),
+                encoding="utf-8",
+            )
+            (root / "AGENTS.md").write_text(
+                (root / "AGENTS.md")
+                .read_text(encoding="utf-8")
+                .replace("docs/DESIGN_GUIDELINES.md\n", ""),
+                encoding="utf-8",
+            )
+            (root / "docs" / "context" / "TRADEOFFS.md").write_text(
+                "\n".join(["row"] * 251) + "\n", encoding="utf-8"
+            )
+            (root / "docs" / "context" / "INDEX.md").write_text(
+                (root / "docs" / "context" / "INDEX.md")
+                .read_text(encoding="utf-8")
+                .replace("- [site](site.md)\n", ""),
+                encoding="utf-8",
+            )
+            _, violations = acb.audit_repo(root)
+            codes = {v.code for v in violations}
+            self.assertIn("unexpected-section", codes)
+            self.assertIn("invalid-anchor-symbol", codes)
+            self.assertIn("link-outside-repo", codes)
+            self.assertIn("missing-domain-brief", codes)
+            self.assertIn("unpinned-in-claude", codes)
+            self.assertIn("unlinked-in-agents", codes)
+            self.assertIn("context-doc-too-long", codes)
+            self.assertIn("unindexed-brief", codes)
 
 
 if __name__ == "__main__":

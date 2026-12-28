@@ -23,8 +23,8 @@ Place every piece of documentation in its single matching tier:
 | Tier | Canonical Location | Purpose & Audience | Size & Freshness Rule |
 | --- | --- | --- | --- |
 | **1. Onboarding & Package READMEs** | `README.md`, `tools/*/README.md`, `site/design/` | Contributors & external readers: mission, 3-Rule Mandate, setup, quickstart, limits | Concise; commands match CI and current tree |
-| **2. Shared Actor Context** | `docs/context/INDEX.md`, `docs/context/<area>.md`, `docs/context/TRADEOFFS.md` | Co-code actors & fresh subagents: 60-second mental models, anchors, invariants, DI seams, tradeoffs, refactor backlog | **<= 250 lines** per brief; pruned every pass (never append-only) |
-| **3. Governance & Pinned Guides** | `AGENTS.md`, `CLAUDE.md`, `docs/CODE_STYLE.md`, `docs/TEST_PLANNING.md`, `docs/DOC_STANDARD.md`, `docs/DATA_GUIDELINES.md` | All contributors & agents: engineering rules, privacy gates, test tiers, doc rules, data & insights standards | Guides **<= 220 lines**; `AGENTS.md` **<= 200**; `CLAUDE.md` **<= 60** |
+| **2. Shared Actor Context** | `docs/context/INDEX.md`, `docs/context/TRADEOFFS.md`, `docs/context/SWARM_MISSION.md`, `docs/context/<area>.md` | Co-code actors & fresh subagents: 60-second mental models, anchors, invariants, DI seams, tradeoffs, roster charter, refactor backlog | `INDEX.md <= 80`L; `SWARM_MISSION.md <= 180`L; `TRADEOFFS.md` & each brief **<= 250 lines** (pruned every pass) |
+| **3. Governance & Pinned Guides** | `AGENTS.md`, `CLAUDE.md`, `docs/CODE_STYLE.md`, `docs/TEST_PLANNING.md`, `docs/DOC_STANDARD.md`, `docs/DATA_GUIDELINES.md`, `docs/DESIGN_GUIDELINES.md` | All contributors & agents: engineering rules, privacy gates, test tiers, doc rules, data & insights standards, design/IA/editorial rules | Guides **<= 220 lines**; `AGENTS.md` **<= 200**; `CLAUDE.md` **<= 60** |
 | **4. Catalog & Data Contracts** | `sources/`, `shared/`, `answers/contracts/`, `wording.json`, `columns.json`, `plain_words.json`, `publishers.json` | Machine-executed ODCS docs & visitor-facing website copy | Single source of truth; site reads directly from catalog |
 | **5. Evidence & Audits** | `answers/assets/check_tests.csv`, `state_files.csv`, `doubtful_numbers.csv`, `corrections.csv`, `upstream_errata.csv` | Verifiable audit trail for every changed, inconsistent, or unusual number | Commit SHAs, basis (`contradiction` vs. `judgment`), source URLs |
 
@@ -41,7 +41,7 @@ python3 -S -B .agents/skills/dad-data-expert-refactor-swarm/scripts/audit_contex
 ### Required header & caps for every `docs/context/<area>.md`
 
 - **Line budget:** **<= 250 lines** total (prune stale entries or split along domain seams when approaching the cap).
-- **Header metadata:** include `Owned paths:`, `Last verified commit:` (short SHA + date matching live verification), `Expert pod:`, and `Related briefs:`.
+- **Header metadata:** every brief MUST include `Last verified commit:` (short SHA + date matching live verification, enforced mechanically by `audit_context_briefs.py`); domain pod briefs also include `Owned paths:`, `Expert pod:`, and `Related briefs:` (specialist briefs use `Owner:` and `Scope:`).
 - **Mental model cap:** `## Mental Model` must stay **<= 15 lines** (prose/bullets describing flow across core entrypoints—no pasted code dumps that rot).
 
 ### Six required headings (exact wording enforced by `audit_context_briefs.py`)
@@ -58,7 +58,8 @@ Every `docs/context/<area>.md` brief MUST use these exact six `##` headings in o
 ### Index and cross-cutting tradeoffs
 
 - **`docs/context/INDEX.md`:** concise routing table (`<= 80` lines) mapping each directory/surface to its `docs/context/<area>.md` brief, owning pod, and fastest check command.
-- **`docs/context/TRADEOFFS.md`:** cross-cutting architectural tradeoffs (single-threaded determinism vs. speed, static vs. Express site parity, `k >= 11` disclosure vs. granularity, native-DDK migration vs. upstream `eavs_clc` PRs).
+- **`docs/context/TRADEOFFS.md` (`<= 250` lines):** cross-cutting architectural tradeoffs (single-threaded determinism vs. speed, static vs. Express site parity, `k >= 11` disclosure vs. granularity, native-DDK migration vs. upstream `eavs_clc` PRs).
+- **`docs/context/SWARM_MISSION.md` (`<= 180` lines):** 16-worker roster charter, disjoint ownership boundaries, wave loop, scoring rubric, and safety boundaries.
 
 ---
 
@@ -79,6 +80,7 @@ Every `docs/context/<area>.md` brief MUST use these exact six `##` headings in o
 - **Exact identifier fidelity:** match column names, contract keys, CLI flags, env vars, and file paths verbatim between code and docs.
 - **Tables for comparisons:** use concise Markdown tables for tiers, tradeoffs, ownership, and verification matrices.
 - **Zero-leak hygiene:** never write literal local home paths (use `$HOME/...` in docs and `Path.home()` in Python), tilde home shortcuts, private hostnames, bucket secrets, API tokens, or real voter records.
+- **Blind-review governance docs and skills with matching skills:** Whenever creating or substantively revising `AGENTS.md`, `CLAUDE.md`, any pinned guide (`docs/CODE_STYLE.md`, `docs/TEST_PLANNING.md`, `docs/DOC_STANDARD.md`, `docs/DATA_GUIDELINES.md`, `docs/DESIGN_GUIDELINES.md`), or any agent skill (`SKILL.md`), run an independent read-only blind review using the matching skills (`skill-authorship`, `robust-code`, `clear-writing`, `frontend-design`, `web-design-guidelines`, `civic-election-data-architect`) before landing.
 - **Working links:** use relative Markdown links inside the repo and confirm every target file and heading anchor exists.
 
 ---

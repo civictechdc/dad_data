@@ -2,24 +2,24 @@
 """Pure-stdlib structural audit for dad_data guides and `docs/context/` briefs.
 
 Zero third-party dependencies (`python3 -S -B` safe). Verifies:
-  1. `docs/CODE_STYLE.md`, `docs/TEST_PLANNING.md`, `docs/DOC_STANDARD.md`, and
-     `docs/DATA_GUIDELINES.md` exist, stay <= 220 lines, and are referenced in
-     `CLAUDE.md` and `AGENTS.md`.
+  1. `docs/CODE_STYLE.md`, `docs/TEST_PLANNING.md`, `docs/DOC_STANDARD.md`,
+     `docs/DATA_GUIDELINES.md`, and `docs/DESIGN_GUIDELINES.md` exist, stay
+     <= 220 lines, and are referenced in `CLAUDE.md` and `AGENTS.md`.
   2. `AGENTS.md` (<= 200 lines), `CLAUDE.md` (<= 60 lines),
      `docs/context/INDEX.md` (<= 80 lines), `docs/context/TRADEOFFS.md`
      (<= 250 lines), `docs/context/SWARM_MISSION.md` (<= 180 lines), and every
-     `docs/context/<area>.md` brief (<= 250 lines; all 6 required domain briefs
-     present) conform to the brief contract.
-  3. Every domain brief includes a non-empty commit SHA after
-     `Last verified commit:` (>= 7 hex chars), all 6 exact `##` headings in
-     `DOC_STANDARD.md` order, and a `## Mental Model` body of 1..15 non-empty
-     lines.
-  4. All local Markdown links stay inside `--repo-root` and resolve on disk
-     (including `#anchor` headings), and every backticked `file:symbol` anchor
-     (`.py`, `.ts`, `.tsx`, `.sql`, `.json`, `.csv`) resolves on disk with the
-     symbol (stripping trailing `(...)` call suffixes) or line range
-     (`1 <= start <= end <= total_lines`) present (external `$HOME/` /
-     `eavs_clc/` refs skipped).
+     `docs/context/<area>.md` brief (<= 250 lines; all 7 required domain briefs
+     present and every brief linked in `INDEX.md`) conform to the brief contract.
+  3. Every domain or specialist brief includes a non-empty commit SHA after
+     `Last verified commit:` (>= 7 hex chars), the exact 6 `##` headings in
+     `DOC_STANDARD.md` order (no missing or extra `##` sections), and a
+     `## Mental Model` body of 1..15 non-empty lines (including subheadings).
+  4. All local Markdown links (outside fenced/inline code) stay inside
+     `--repo-root` and resolve on disk (including `#anchor` headings). Every
+     backticked `file:symbol` or `file:line-range` anchor (`.py`, `.ts`, `.tsx`,
+     `.sql`, `.json`, `.csv`) resolves on disk with valid line ranges; `.py`,
+     `.ts`, and `.tsx` anchors also verify well-formed symbols (stripping
+     trailing `(...)` call suffixes; external `$HOME/` / `eavs_clc/` refs skipped).
   5. Zero literal local home-path or tilde-home leaks.
 
 Exit codes:
@@ -60,6 +60,7 @@ PINNED_GUIDES: tuple[str, ...] = (
     "docs/TEST_PLANNING.md",
     "docs/DOC_STANDARD.md",
     "docs/DATA_GUIDELINES.md",
+    "docs/DESIGN_GUIDELINES.md",
 )
 
 ROOT_DOC_LIMITS: tuple[tuple[str, int], ...] = (
@@ -80,6 +81,7 @@ DOMAIN_BRIEFS: tuple[str, ...] = (
     "docs/context/site.md",
     "docs/context/quality-publish.md",
     "docs/context/eavs-upstream.md",
+    "docs/context/devops-infra.md",
 )
 
 REQUIRED_HEADINGS: tuple[str, ...] = (
@@ -95,8 +97,8 @@ GUIDE_LINE_LIMIT = 220
 BRIEF_LINE_LIMIT = 250
 MENTAL_MODEL_LINE_LIMIT = 15
 
-_LINK_RE = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
 _HEADING_RE = re.compile(r"^(#{1,6})\s+(.*)$")
+_FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
 _BACKTICK_RE = re.compile(r"`([^`\n]+)`")
 _CODE_EXTS = ("py", "ts", "tsx", "sql", "json", "csv")
 _SYM_EXTS = frozenset({"py", "ts", "tsx"})
@@ -107,6 +109,7 @@ _IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _DOTTED_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+$")
 _CALL_SUFFIX_RE = re.compile(r"\([^()]*\)$")
 _LINE_RANGE_RE = re.compile(r"^L?(\d+)(?:-L?(\d+))?$")
+_LINE_LIST_RE = re.compile(r"^L?\d+(?:-L?\d+)?(?:,L?\d+(?:-L?\d+)?)*$")
 _COMMIT_STAMP_RE = re.compile(
     r"last[ \t]+verified[ \t]+commit[ \t]*:[* \t`]*([0-9a-f]{7,40})\b",
     re.IGNORECASE,
@@ -137,10 +140,36 @@ def _rel_label(path: Path, root: Path) -> str:
         return path.as_posix()
 
 
+def _iter_fence_states(text: str) -> list[tuple[str, bool]]:
+    """Return `(line, inside_fence)` for each line, tracking ``` and ~~~ blocks."""
+    out: list[tuple[str, bool]] = []
+    fence_char = ""
+    fence_len = 0
+    for line in text.splitlines():
+        match = _FENCE_RE.match(line)
+        if not fence_char:
+            if match is not None:
+                marker = match.group(1)
+                fence_char = marker[0]
+                fence_len = len(marker)
+                out.append((line, True))
+                continue
+            out.append((line, False))
+        else:
+            out.append((line, True))
+            stripped = line.strip()
+            if len(stripped) >= fence_len and set(stripped) == {fence_char}:
+                fence_char = ""
+                fence_len = 0
+    return out
+
+
 def _gh_slugs(text: str) -> set[str]:
     slugs: set[str] = set()
     counts: dict[str, int] = {}
-    for line in text.splitlines():
+    for line, in_fence in _iter_fence_states(text):
+        if in_fence:
+            continue
         match = _HEADING_RE.match(line)
         if match is None:
             continue
@@ -168,6 +197,46 @@ def _check_leaks(rel: str, text: str) -> list[Violation]:
     return issues
 
 
+def _skip_backtick_span(line: str, pos: int) -> int:
+    """If `line[pos]` starts a balanced inline code span, return index after it; else pos + 1."""
+    end = pos
+    while end < len(line) and line[end] == "`":
+        end += 1
+    delim = line[pos:end]
+    close = line.find(delim, end)
+    return close + len(delim) if close != -1 else end
+
+
+def _iter_markdown_links(text: str) -> list[str]:
+    """Extract Markdown link targets from unfenced lines in linear O(N) time."""
+    targets: list[str] = []
+    for line, in_fence in _iter_fence_states(text):
+        if in_fence:
+            continue
+        i = 0
+        n = len(line)
+        while i < n:
+            ch = line[i]
+            if ch == "`":
+                i = _skip_backtick_span(line, i)
+                continue
+            if ch == "[":
+                j = i + 1
+                while j < n and line[j] != "]":
+                    if line[j] == "`":
+                        j = _skip_backtick_span(line, j)
+                    else:
+                        j += 1
+                if j < n and j > i + 1 and j + 1 < n and line[j + 1] == "(":
+                    close_paren = line.find(")", j + 2)
+                    if close_paren != -1:
+                        targets.append(line[j + 2 : close_paren])
+                        i = close_paren + 1
+                        continue
+            i += 1
+    return targets
+
+
 def _check_links(
     doc_path: Path,
     rel: str,
@@ -176,7 +245,7 @@ def _check_links(
     slug_cache: dict[Path, set[str]],
 ) -> list[Violation]:
     issues: list[Violation] = []
-    for raw_target in _LINK_RE.findall(text):
+    for raw_target in _iter_markdown_links(text):
         target = raw_target.strip()
         if target.startswith(_SKIP_LINK_PREFIXES):
             continue
@@ -220,7 +289,8 @@ def _check_code_anchors(
     file_cache: dict[Path, str],
 ) -> list[Violation]:
     issues: list[Violation] = []
-    for token in _BACKTICK_RE.findall(text):
+    unfenced = "\n".join(line for line, in_fence in _iter_fence_states(text) if not in_fence)
+    for token in _BACKTICK_RE.findall(unfenced):
         if _is_skipped_anchor(token):
             continue
         match = _ANCHOR_RE.match(token)
@@ -240,28 +310,37 @@ def _check_code_anchors(
             )
             continue
         ext = dest.suffix.lstrip(".").lower()
-        line_match = _LINE_RANGE_RE.match(raw_symbol)
-        if line_match is not None:
+        if _LINE_LIST_RE.match(raw_symbol):
             body = file_cache.get(dest)
             if body is None:
                 body = dest.read_text(encoding="utf-8", errors="replace")
                 file_cache[dest] = body
             total_lines = len(body.splitlines())
-            start_line = int(line_match.group(1))
-            end_line = int(line_match.group(2) or line_match.group(1))
-            if start_line < 1 or end_line < start_line or end_line > total_lines:
-                issues.append(
-                    Violation(
-                        "missing-anchor-line",
-                        rel,
-                        f"anchor line range {start_line}..{end_line} out of range "
-                        f"(1..{total_lines}): {token!r}",
+            for part in raw_symbol.split(","):
+                line_match = _LINE_RANGE_RE.match(part)
+                assert line_match is not None
+                start_line = int(line_match.group(1))
+                end_line = int(line_match.group(2) or line_match.group(1))
+                if start_line < 1 or end_line < start_line or end_line > total_lines:
+                    issues.append(
+                        Violation(
+                            "missing-anchor-line",
+                            rel,
+                            f"anchor line range {start_line}..{end_line} out of range "
+                            f"(1..{total_lines}): {token!r}",
+                        )
                     )
-                )
             continue
         if ext not in _SYM_EXTS:
             continue
         if not (_IDENT_RE.match(symbol) or _DOTTED_IDENT_RE.match(symbol)):
+            issues.append(
+                Violation(
+                    "invalid-anchor-symbol",
+                    rel,
+                    f"malformed code anchor symbol {raw_symbol!r} in {token!r}",
+                )
+            )
             continue
         body = file_cache.get(dest)
         if body is None:
@@ -283,8 +362,8 @@ def _mental_model_line_count(text: str) -> int | None:
     in_section = False
     section_level = 0
     count = 0
-    for line in text.splitlines():
-        match = _HEADING_RE.match(line)
+    for line, in_fence in _iter_fence_states(text):
+        match = None if in_fence else _HEADING_RE.match(line)
         if match is not None:
             level = len(match.group(1))
             heading = match.group(2).strip()
@@ -294,7 +373,7 @@ def _mental_model_line_count(text: str) -> int | None:
                 in_section = True
                 section_level = level
                 continue
-        elif in_section and line.strip():
+        if in_section and line.strip():
             count += 1
     return count if in_section else None
 
@@ -319,8 +398,7 @@ def _audit_doc_common(
     return text, issues
 
 
-def _collect_brief_paths(root: Path) -> tuple[list[str], list[Violation]]:
-    issues: list[Violation] = []
+def _collect_brief_paths(root: Path) -> list[str]:
     seen = set(DOMAIN_BRIEFS)
     paths = list(DOMAIN_BRIEFS)
     ctx_dir = root / "docs" / "context"
@@ -333,7 +411,7 @@ def _collect_brief_paths(root: Path) -> tuple[list[str], list[Violation]]:
             if rel not in seen:
                 paths.append(rel)
                 seen.add(rel)
-    return paths, issues
+    return paths
 
 
 def _audit_brief(
@@ -356,8 +434,10 @@ def _audit_brief(
         )
     h2_list = [
         match.group(2).strip().lower()
-        for line in text.splitlines()
-        if (match := _HEADING_RE.match(line)) is not None and len(match.group(1)) == 2
+        for line, in_fence in _iter_fence_states(text)
+        if not in_fence
+        and (match := _HEADING_RE.match(line)) is not None
+        and len(match.group(1)) == 2
     ]
     h2_set = set(h2_list)
     required_lower = [req.lower() for req in REQUIRED_HEADINGS]
@@ -366,6 +446,11 @@ def _audit_brief(
         if required.lower() not in h2_set:
             issues.append(
                 Violation("missing-section", rel, f"missing required heading '## {required}'")
+            )
+    for extra in h2_list:
+        if extra not in required_set:
+            issues.append(
+                Violation("unexpected-section", rel, f"unexpected ## heading '## {extra}'")
             )
     present_expected = [req for req in required_lower if req in h2_set]
     present_actual = [h for h in h2_list if h in required_set]
@@ -442,16 +527,20 @@ def audit_repo(repo_root: Path = REPO_ROOT) -> tuple[list[str], list[Violation]]
                 Violation("unlinked-in-agents", "AGENTS.md", f"missing link to {rel}")
             )
 
+    context_texts: dict[str, str | None] = {}
     for rel, limit in CONTEXT_DOC_LIMITS:
         path = root / rel
         if not path.is_file():
             violations.append(Violation("missing-context-doc", rel, f"{rel} not found"))
+            context_texts[rel] = None
             continue
         checked.append(rel)
-        _, doc_issues = _audit_doc_common(
+        text, doc_issues = _audit_doc_common(
             path, rel, limit, "context-doc-too-long", root, slug_cache, file_cache
         )
+        context_texts[rel] = text
         violations.extend(doc_issues)
+    index_text = context_texts.get("docs/context/INDEX.md")
 
     if claude_text is not None and "docs/context/INDEX.md" not in claude_text:
         violations.append(
@@ -462,8 +551,7 @@ def audit_repo(repo_root: Path = REPO_ROOT) -> tuple[list[str], list[Violation]]
             Violation("unlinked-in-agents", "AGENTS.md", "missing docs/context/INDEX.md")
         )
 
-    brief_rels, extra_issues = _collect_brief_paths(root)
-    violations.extend(extra_issues)
+    brief_rels = _collect_brief_paths(root)
     for rel in brief_rels:
         path = root / rel
         if not path.is_file():
@@ -471,6 +559,14 @@ def audit_repo(repo_root: Path = REPO_ROOT) -> tuple[list[str], list[Violation]]
             continue
         checked.append(rel)
         violations.extend(_audit_brief(path, rel, root, slug_cache, file_cache))
+        if index_text is not None and f"({path.name})" not in index_text:
+            violations.append(
+                Violation(
+                    "unindexed-brief",
+                    "docs/context/INDEX.md",
+                    f"missing link to {path.name}",
+                )
+            )
 
     return checked, violations
 

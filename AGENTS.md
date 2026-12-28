@@ -16,6 +16,7 @@ Every table, tool, script, and site page obeys [`README.md`](README.md#show-the-
 - **[`docs/TEST_PLANNING.md`](docs/TEST_PLANNING.md):** 5-point XP test plans, 5-tier verification pyramid, planted negative controls, zero dark tests, exact CI parity commands, and honest reporting.
 - **[`docs/DOC_STANDARD.md`](docs/DOC_STANDARD.md):** 5 documentation tiers, exact 6-heading structure and line caps for `docs/context/<area>.md`, visitor-copy single source of truth, and zero-leak hygiene.
 - **[`docs/DATA_GUIDELINES.md`](docs/DATA_GUIDELINES.md):** `L0 → L3` data engineering spine, sentinel/denominator/coverage/bitemporal geography quality rules, 3-leg trust & `k >= 11` integrity/privacy isolation, and defensible search/insights standards.
+- **[`docs/DESIGN_GUIDELINES.md`](docs/DESIGN_GUIDELINES.md):** Anti-sprawl IA, plain-English voice & 3-Rule honesty (`Inconsistent` / `ChangedBox` / `Unusual, not proven wrong`), design-system restraint (no red/green meaning cues or added icon sets), WCAG 2.1 AA, and `320px`/`390px` mobile reflow.
 - **[`docs/context/INDEX.md`](docs/context/INDEX.md):** Read `INDEX.md`, `TRADEOFFS.md`, and the matching `docs/context/<area>.md` brief before editing an area so every session starts with verified anchors and rejected tradeoffs.
 
 ## Repository Layout
@@ -37,8 +38,8 @@ Every table, tool, script, and site page obeys [`README.md`](README.md#show-the-
 1. **Zero leaks:** never commit absolute home directory paths or tilde shortcuts (use `$HOME/...` in docs and `Path.home()` in Python), private hostnames, secrets, tokens, or raw voter records.
 2. **Fail-closed PII & compliance gates:**
    - `read.py`: `PRIVATE` regex refuses voter-level PII unless reviewed in `not_personal` or constrained in `only_values`; Socrata requires server-side `group`; `XML_FORBIDDEN` blocks DTD/XXE; `Protego` enforces `robots.txt` + `by_hand: true` stop rule. Never bypass WAFs, CAPTCHAs, or `robots.txt`.
-   - `tools/r2_silver_intake/`: enforce `pii_policy.py` (`PRIVATE_RESTRICTED_LICENSE`) and `assert_no_private_leaks` (`r2_silver_intake/cli/__init__.py`) before R2 uploads and receipt writes.
-   - `tools/nc_mail_arrival/` & `tools/voter_panel_partner_kit/`: enforce `k >= 11` 2D primary + complementary disclosure control (`DEFAULT_MIN_CELL_K = 11`, `ALL_SUPPRESSED` rollover).
+   - `tools/r2_silver_intake/`: enforce `pii_policy.py` (`PRIVATE_RESTRICTED_LICENSE`) and `tools/r2_silver_intake/r2_silver_intake/cli/__init__.py:assert_no_private_leaks` before R2 uploads and receipt writes.
+   - `tools/nc_mail_arrival/` (`K_SUPPRESSION_THRESHOLD = 11`) & `tools/voter_panel_partner_kit/` (`DEFAULT_MIN_CELL_K = 11`): enforce `k >= 11` 2D primary + complementary disclosure control (`ALL_SUPPRESSED` rollover).
    - `tools/wait_time_poller/` & `site/src/normalize.ts`: strict edge-side positive allowlist dropping editor/POC PII; `MANUAL_CANARY_TOKEN` fails closed (`503` unconfigured, `401` unauthorized).
 3. **Graceful degradation on upstream `403`:** preserve prior verified partition rows with explicit warning annotations and retained refusal evidence so healthy siblings still update. Never enable paid proxy/scraping routes without explicit authorization.
 4. **Deterministic builds & release safety:** keep `answers/limits.json` at `compute_threads: 1`. `answers.py` refuses unused `table_corrections.csv` and broken rows. `publish.py` requires `finished.json`, `unchecked_survey` clearance, SHA-256-bound `expected_changes.json` entries for diffs, and ETag-guarded swap + readback verify. `publish_silver_release.py` shards (`DEFAULT_SHARD_MAX_BYTES = 180 MiB`, under 280 MiB cap) and fails closed on missing carried-forward objects.
@@ -46,16 +47,16 @@ Every table, tool, script, and site page obeys [`README.md`](README.md#show-the-
    - `site/src/normalize.ts` & `site/src/data/feeds.json` → imported by `tools/wait_time_poller/src/index.ts`.
    - `answers/assets/{corrections,upstream_errata,check_tests,state_files}.csv` → copied by `site/package.json` into `site/dist/data/`.
    - Site visitor copy comes from catalog JSON (`wording.json`, `columns.json`, `plain_words.json`, `publishers.json`), never silently stripped.
-6. **God-file no-growth ratchet:** never grow `> 1,000`-line files (20 files `> 1,100`L, 21 files `>= 1,100`L in `tools/r2_silver_intake/r2_silver_intake/`, 6 files in `site/src/`, `export_partner_churn.py`, `reingest_nc_mail_dates.py`, `helpers.py`, `read.py`, `wait_time_poller/src/index.ts`). Carve the touched seam into a cohesive sibling module first; full LOC list lives in [`docs/CODE_STYLE.md#7-refactoring-file-sizing--module-structure`](docs/CODE_STYLE.md#7-refactoring-file-sizing--module-structure).
+6. **God-file no-growth ratchet & DI discipline:** never grow `> 1,000`-line files (live hotspot LOCs tracked in pod briefs under [`docs/context/INDEX.md`](docs/context/INDEX.md)); carve the touched seam into a cohesive sibling module first, derive domain lists/copy/ceilings from single-source-of-truth contracts, and prefer explicit DI over monkey-patching internals (see [`docs/CODE_STYLE.md`](docs/CODE_STYLE.md)).
 7. **Re-read live state before guarded writes:** query live catalog/pointer state immediately before `--publish` or guarded refreshes.
 8. **Licensing:** code is `AGPL-3.0-only` (keeping MIT notice for `eavs_clc`-derived parts in `LICENSES/eavs_clc-MIT.txt`); compiled tables are CC BY 4.0 while upstream source terms still apply.
 
 ## `eavs_clc` Upstream Parity & Native-DDK Migration Mandate
 
-Sibling repo `$HOME/Work/eavs_clc` (upstream `civictechdc/eavs_clc`, fork `mikewolfd/eavs_clc`, HEAD `7150dac`; pre-migration history at `652605c`) has a **two-part rule**:
+Sibling repo `$HOME/Work/eavs_clc` (upstream `civictechdc/eavs_clc`, fork `mikewolfd/eavs_clc`) has a **two-part rule** (live remaining blockers and commit SHAs live in [`docs/context/eavs-upstream.md`](docs/context/eavs-upstream.md)):
 
 1. **Keep `eavs_clc` close to upstream:** any code that remains in `eavs_clc` MUST be a clean, minimal PR targeted to `civictechdc/eavs_clc`.
-2. **Migrate custom transforms natively into `dad_data`:** replace `pyproject.toml`'s `eavs @ mikewolfd/eavs_clc@b670ddbd07` pin by migrating the 4 `functions/` imports (`eavs.state_topic_metrics`, `eavs.policy_survey`, `eavs.io`, `eavs.fips`), carried-over catalog tables, `moved_rows.csv` (`tools/survey_error_evidence/`), and `wait_times_ingest.py` (`tools/wait_time_poller/README.md`) into native DDK `dad_data`.
+2. **Migrate custom transforms natively into `dad_data`:** replace `pyproject.toml`'s pinned fork dependency by porting remaining `eavs` Python imports, asset lookups (`answers.py`), carried-over catalog tables, and `wait_times_ingest.py` references into native DDK `dad_data`.
 
 ## Disjoint 7-Pod Ownership (Shared Context Briefs)
 
@@ -78,31 +79,14 @@ Root repo files (`README.md`, `LICENSE`, `LICENSES/`, `.gitignore`) are stewarde
 
 ## Verification Quick Reference
 
-Full matrix & troubleshooting notes live in [`docs/TEST_PLANNING.md`](docs/TEST_PLANNING.md#6-exact-verification-commands-ci-parity).
+Canonical CI-parity commands (including DocSpec DataFusion runs, safe E2E server teardown traps, and all 5 tool suites) live in [`docs/TEST_PLANNING.md#6-exact-verification-commands-ci-parity`](docs/TEST_PLANNING.md#6-exact-verification-commands-ci-parity). Fastest repo-wide gates:
 
 ```bash
-# Root Python & contracts (.github/workflows/check.yml)
 uv run ruff check . && uv run ruff format --check . && uv run pytest
 uv run ddk check project.ddk.json && uv run ddk check answers.ddk.json
 uv run docspec --limits limits.json test-functions --catalog functions
-uv run python answers.py --allow-missing
-
-# Dad Site (.github/workflows/site.yml)
-(cd site && bun install --frozen-lockfile && npm run typecheck && npm test)
-(cd site && npm run build && npm start &) && (cd site && npm run test:e2e)
-(cd site && SITE_URL=https://vote.civictechdc.org npm run build:static && npm run test:static)
-(cd site && npm run serve:static &) && (cd site && npm run test:e2e:static && npm run test:smoke:static)
-
-# Tools (.github/workflows/tools.yml)
-(cd tools/wait_time_poller && npm ci && npm run typecheck && npm test)
-(cd tools/voter_panel_partner_kit && uv run --locked pytest)
-(cd tools/survey_error_evidence && TMPDIR=/private/tmp uv run --locked pytest)
-(cd tools/nc_mail_arrival && uv run --locked pytest)
-(cd tools/r2_silver_intake && uv run --locked ruff check . && uv run --locked ruff format --check . && EAVS_REQUIRE_DDK_QUALITY=1 uv run --locked pytest)
-
-# Context briefs audit & release rehearsal
+(cd site && npm run typecheck && npm test)
 python3 -S -B .agents/skills/dad-data-expert-refactor-swarm/scripts/audit_context_briefs.py --repo-root "$PWD"
-uv run python publish.py   # rehearsal only; writes out/rehearsal
 ```
 
 Note: on macOS, pass `TMPDIR=/private/tmp` whenever path validators reject `/tmp` symlinks. Always set an explicit `User-Agent` for WAF/CDN endpoints that block default HTTP clients.
