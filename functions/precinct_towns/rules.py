@@ -2,6 +2,7 @@
 
 Precinct lists name towns in many ways, and each state has its own habits. These rules are shared
 by the congressional district crosswalks and the DocSpec tables.
+Derived from MIT-licensed eavs_clc@b670ddbd07; see LICENSES/eavs_clc-MIT.txt.
 """
 
 from __future__ import annotations
@@ -11,34 +12,49 @@ from pathlib import Path
 import re
 from typing import Any
 
-from eavs.fips import load_ct_planning_region_map, normalize_fips_series
-from eavs.io import clean_opt_str, clean_opt_str_scalar
 import pandas as pd
+
+from functions._eavs_core.fips_helpers import normalize_fips_series
+from functions._eavs_core.io_helpers import clean_opt_str, clean_opt_str_scalar
+
+CT_TOWN_CROSSWALK_PATH: Path = (
+    Path(__file__).resolve().parent / "assets" / "ct_town_planning_region_fips.csv"
+)
+CT_CROSSWALK_COLUMNS: tuple[str, ...] = (
+    "legacy_cousub_fips",
+    "planning_region_fips",
+    "town_name",
+)
+_EXTRA = object()
+_MISSING = object()
 
 
 def load_ct_town_table(ct_crosswalk_path: Path | None = None) -> dict[str, tuple[str, str]]:
     """Return ``{legacy_cousub_fips: (planning_region_fips, town_name)}`` for CT's 169 towns."""
-    if ct_crosswalk_path is None:
-        pr_map = load_ct_planning_region_map()
-        asset_path = Path(__file__).parent / "assets" / "ct_town_planning_region_fips.csv"
-        if asset_path.is_file():
-            with asset_path.open("r", encoding="utf-8", newline="") as fh:
-                return {
-                    row["legacy_cousub_fips"].strip(): (
-                        row["planning_region_fips"].strip(),
-                        row["town_name"].strip(),
-                    )
-                    for row in csv.DictReader(fh)
-                }
-        return {k: (v, "") for k, v in pr_map.items()}
-    with Path(ct_crosswalk_path).open("r", encoding="utf-8", newline="") as fh:
-        return {
-            row["legacy_cousub_fips"].strip(): (
-                row["planning_region_fips"].strip(),
-                row["town_name"].strip(),
+    path = CT_TOWN_CROSSWALK_PATH if ct_crosswalk_path is None else Path(ct_crosswalk_path)
+    out: dict[str, tuple[str, str]] = {}
+    with path.open("r", encoding="utf-8", newline="") as fh:
+        reader = csv.DictReader(fh, restkey=_EXTRA, restval=_MISSING)
+        if reader.fieldnames is None or tuple(reader.fieldnames) != CT_CROSSWALK_COLUMNS:
+            raise ValueError(
+                f"CT town crosswalk {path} header {reader.fieldnames!r} != {CT_CROSSWALK_COLUMNS!r}."
             )
-            for row in csv.DictReader(fh)
-        }
+        for line_no, row in enumerate(reader, start=2):
+            if _EXTRA in row or any(row[col] is _MISSING for col in CT_CROSSWALK_COLUMNS):
+                raise ValueError(f"Ragged row at line {line_no} in CT town crosswalk {path}.")
+            legacy = str(row["legacy_cousub_fips"]).strip()
+            pr_fips = str(row["planning_region_fips"]).strip()
+            town_name = str(row["town_name"]).strip()
+            if not legacy or not pr_fips or not town_name:
+                raise ValueError(f"Blank field at line {line_no} in CT town crosswalk {path}.")
+            if legacy in out:
+                raise ValueError(
+                    f"Duplicate legacy_cousub_fips {legacy!r} at line {line_no} in {path}."
+                )
+            out[legacy] = (pr_fips, town_name)
+    if not out:
+        raise ValueError(f"CT town crosswalk {path} contains no rows.")
+    return out
 
 
 def _norm_vcu_token(raw: str | None, *, expand_dirs: bool = False) -> str:

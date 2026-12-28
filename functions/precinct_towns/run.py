@@ -15,5 +15,7 @@ def precinct_towns(tables, parameters):
         match_precincts_to_towns(state, group, towns[towns["State_Abbr"] == state])
         for (state, _), group in names.groupby(["State_Abbr", "Year"])
     ]
-    precincts["canonical_geo_id"] = pd.concat(found) if found else None
+    precincts["canonical_geo_id"] = (
+        pd.concat(found) if found else pd.Series(pd.NA, index=precincts.index, dtype="string")
+    )
     return precincts

@@ -11,6 +11,9 @@
   "files": [
     "functions/precinct_towns/run.py",
     "functions/precinct_towns/rules.py",
+    "functions/precinct_towns/assets/ct_town_planning_region_fips.csv",
+    "functions/_eavs_core/io_helpers.py",
+    "functions/_eavs_core/fips_helpers.py",
     "uv.lock"
   ],
   "inputs": {
@@ -93,5 +96,265 @@
       "type": "Utf8"
     }
   ],
-  "tests": []
+  "tests": [
+    {
+      "name": "multi-state matching across ME, CT, RI, MA, NH, VT, WI and unmatched",
+      "inputs": {
+        "towns": [
+          {
+            "State_Abbr": "ME",
+            "canonical_geo_id": "2300560545",
+            "cousub_geoid_10": "2300560545",
+            "Jurisdiction_Name": "PORTLAND CITY",
+            "county_fips_2022": "23005",
+            "is_multi_county_vcu": false,
+            "first_eavs_year": 2016,
+            "last_eavs_year": 2024,
+            "reporting_years_csv": "2016,2020,2024"
+          },
+          {
+            "State_Abbr": "CT",
+            "canonical_geo_id": "0900108070",
+            "cousub_geoid_10": "0900108070",
+            "Jurisdiction_Name": null,
+            "county_fips_2022": "09120",
+            "is_multi_county_vcu": false,
+            "first_eavs_year": 2016,
+            "last_eavs_year": 2024,
+            "reporting_years_csv": "2016,2020,2024"
+          },
+          {
+            "State_Abbr": "RI",
+            "canonical_geo_id": "4400759000",
+            "cousub_geoid_10": "4400759000",
+            "Jurisdiction_Name": "PROVIDENCE CITY",
+            "county_fips_2022": "44007",
+            "is_multi_county_vcu": false,
+            "first_eavs_year": 2016,
+            "last_eavs_year": 2024,
+            "reporting_years_csv": "2016,2020,2024"
+          },
+          {
+            "State_Abbr": "MA",
+            "canonical_geo_id": "2500946365",
+            "cousub_geoid_10": "2500946365",
+            "Jurisdiction_Name": "NORTH ANDOVER TOWN",
+            "county_fips_2022": "25009",
+            "is_multi_county_vcu": false,
+            "first_eavs_year": 2016,
+            "last_eavs_year": 2024,
+            "reporting_years_csv": "2016,2020,2024"
+          },
+          {
+            "State_Abbr": "MA",
+            "canonical_geo_id": "2500940150",
+            "cousub_geoid_10": "2500940150",
+            "Jurisdiction_Name": "MANCHESTER-BY-THE-SEA T",
+            "county_fips_2022": "25009",
+            "is_multi_county_vcu": false,
+            "first_eavs_year": 2016,
+            "last_eavs_year": 2024,
+            "reporting_years_csv": "2016,2020,2024"
+          },
+          {
+            "State_Abbr": "NH",
+            "canonical_geo_id": "3301314200",
+            "cousub_geoid_10": "3301314200",
+            "Jurisdiction_Name": "CONCORD 01",
+            "county_fips_2022": "33013",
+            "is_multi_county_vcu": false,
+            "first_eavs_year": 2016,
+            "last_eavs_year": 2024,
+            "reporting_years_csv": "2016,2020,2024"
+          },
+          {
+            "State_Abbr": "VT",
+            "canonical_geo_id": "5000766175",
+            "cousub_geoid_10": "5000766175",
+            "Jurisdiction_Name": "SOUTH BURLINGTO",
+            "county_fips_2022": "50007",
+            "is_multi_county_vcu": false,
+            "first_eavs_year": 2016,
+            "last_eavs_year": 2024,
+            "reporting_years_csv": "2016,2020,2024"
+          },
+          {
+            "State_Abbr": "WI",
+            "canonical_geo_id": "WI_31525",
+            "cousub_geoid_10": "5508731525",
+            "Jurisdiction_Name": "VILLAGE OF GREENVILLE",
+            "county_fips_2022": "55087",
+            "is_multi_county_vcu": false,
+            "first_eavs_year": 2022,
+            "last_eavs_year": 2024,
+            "reporting_years_csv": "2022,2024"
+          },
+          {
+            "State_Abbr": "WI",
+            "canonical_geo_id": "WI_90001",
+            "cousub_geoid_10": "5510590001",
+            "Jurisdiction_Name": "TOWN OF EXAMPLE",
+            "county_fips_2022": "55105",
+            "is_multi_county_vcu": false,
+            "first_eavs_year": 2016,
+            "last_eavs_year": 2024,
+            "reporting_years_csv": "2016,2020,2024"
+          },
+          {
+            "State_Abbr": "WI",
+            "canonical_geo_id": "WI_90002",
+            "cousub_geoid_10": "5510590002",
+            "Jurisdiction_Name": "VILLAGE OF EXAMPLE",
+            "county_fips_2022": "55105",
+            "is_multi_county_vcu": false,
+            "first_eavs_year": 2016,
+            "last_eavs_year": 2024,
+            "reporting_years_csv": "2016,2020,2024"
+          }
+        ],
+        "precincts": [
+          {
+            "Year": 2024,
+            "State_Abbr": "ME",
+            "county_fips_2022": "23005",
+            "precinct": "2024:ME:23005:60545"
+          },
+          {
+            "Year": 2024,
+            "State_Abbr": "CT",
+            "county_fips_2022": "09120",
+            "precinct": "2024:CT:09120:12-BRIDGEPORT DIST 1"
+          },
+          {
+            "Year": 2024,
+            "State_Abbr": "RI",
+            "county_fips_2022": "44007",
+            "precinct": "2024:RI:44007:PROVIDENCE 101A"
+          },
+          {
+            "Year": 2024,
+            "State_Abbr": "MA",
+            "county_fips_2022": "25009",
+            "precinct": "2024:MA:25009:N. ANDOVER PCT 2"
+          },
+          {
+            "Year": 2024,
+            "State_Abbr": "MA",
+            "county_fips_2022": "25009",
+            "precinct": "2024:MA:25009:MANCHESTER-BY-THE-SEA WARD 1"
+          },
+          {
+            "Year": 2024,
+            "State_Abbr": "NH",
+            "county_fips_2022": "33013",
+            "precinct": "2024:NH:33013:CONCORD WARD 01"
+          },
+          {
+            "Year": 2024,
+            "State_Abbr": "VT",
+            "county_fips_2022": "50007",
+            "precinct": "2024:VT:50007:S. BURLINGTON"
+          },
+          {
+            "Year": 2024,
+            "State_Abbr": "WI",
+            "county_fips_2022": "55087",
+            "precinct": "2024:WI:55087:TOWN OF GREENVILLE"
+          },
+          {
+            "Year": 2024,
+            "State_Abbr": "WI",
+            "county_fips_2022": "55105",
+            "precinct": "2024:WI:55105:VILLAGE OF EXAMPLE"
+          },
+          {
+            "Year": 2024,
+            "State_Abbr": "WI",
+            "county_fips_2022": "55105",
+            "precinct": "2024:WI:55105:NO SUCH TOWN"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "Year": 2024,
+          "State_Abbr": "ME",
+          "county_fips_2022": "23005",
+          "precinct": "2024:ME:23005:60545",
+          "canonical_geo_id": "2300560545"
+        },
+        {
+          "Year": 2024,
+          "State_Abbr": "CT",
+          "county_fips_2022": "09120",
+          "precinct": "2024:CT:09120:12-BRIDGEPORT DIST 1",
+          "canonical_geo_id": "0900108070"
+        },
+        {
+          "Year": 2024,
+          "State_Abbr": "RI",
+          "county_fips_2022": "44007",
+          "precinct": "2024:RI:44007:PROVIDENCE 101A",
+          "canonical_geo_id": "4400759000"
+        },
+        {
+          "Year": 2024,
+          "State_Abbr": "MA",
+          "county_fips_2022": "25009",
+          "precinct": "2024:MA:25009:N. ANDOVER PCT 2",
+          "canonical_geo_id": "2500946365"
+        },
+        {
+          "Year": 2024,
+          "State_Abbr": "MA",
+          "county_fips_2022": "25009",
+          "precinct": "2024:MA:25009:MANCHESTER-BY-THE-SEA WARD 1",
+          "canonical_geo_id": "2500940150"
+        },
+        {
+          "Year": 2024,
+          "State_Abbr": "NH",
+          "county_fips_2022": "33013",
+          "precinct": "2024:NH:33013:CONCORD WARD 01",
+          "canonical_geo_id": "3301314200"
+        },
+        {
+          "Year": 2024,
+          "State_Abbr": "VT",
+          "county_fips_2022": "50007",
+          "precinct": "2024:VT:50007:S. BURLINGTON",
+          "canonical_geo_id": "5000766175"
+        },
+        {
+          "Year": 2024,
+          "State_Abbr": "WI",
+          "county_fips_2022": "55087",
+          "precinct": "2024:WI:55087:TOWN OF GREENVILLE",
+          "canonical_geo_id": "WI_31525"
+        },
+        {
+          "Year": 2024,
+          "State_Abbr": "WI",
+          "county_fips_2022": "55105",
+          "precinct": "2024:WI:55105:VILLAGE OF EXAMPLE",
+          "canonical_geo_id": "WI_90002"
+        },
+        {
+          "Year": 2024,
+          "State_Abbr": "WI",
+          "county_fips_2022": "55105",
+          "precinct": "2024:WI:55105:NO SUCH TOWN",
+          "canonical_geo_id": null
+        }
+      ]
+    },
+    {
+      "name": "empty input",
+      "inputs": {
+        "towns": [],
+        "precincts": []
+      },
+      "expected": []
+    }
+  ]
 }
