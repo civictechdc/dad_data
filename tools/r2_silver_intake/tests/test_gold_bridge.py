@@ -1548,6 +1548,24 @@ def test_review_round2_backslash_mirror_boundaries_shards_and_non_linking() -> N
     assert sheb_decs[sheb_dup].canonical_keeper_key == sheb_keep
     assert sheb_decs[sheb_keep].keep is True
 
+    # Non-dedup deferred-parser gates in KNOWN_MISLABELED_MIRROR_KEYS must not link to sibling CVRs.
+    la_vsap = "raw/fetched-tier-bc/votedatabase_cvr_mirror/ca/pre2024__los_angeles__la.csv.gz"
+    la_real = "raw/fetched-tier-bc/votedatabase_cvr_mirror/ca/pre2024__los_angeles__real_cvr.csv.gz"
+    la_decs = {
+        d.source_r2_key: d
+        for d in select_canonical_cvr_keys(
+            [
+                {"source_r2_key": la_vsap, "bundle_key": "ca"},
+                {"source_r2_key": la_real, "bundle_key": "ca"},
+            ]
+        )
+    }
+    assert la_decs[la_vsap].keep is False
+    assert la_decs[la_vsap].stage == "oracle_quarantine"
+    assert la_decs[la_vsap].exclusion_reason == "oracle_quarantine:quarantine_defer_vsap_parser"
+    assert la_decs[la_vsap].canonical_keeper_key == ""
+    assert la_decs[la_real].keep is True
+
     # Finding #7: Dallas unscoped folder, chunked .part001 stem, and direct single-key parity.
     assert is_partial_cvr_coverage(
         "raw/fetched-tier-bc/h1_promoted/tx_dallas_2024_general.csv.gz",

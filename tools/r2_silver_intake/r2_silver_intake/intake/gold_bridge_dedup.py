@@ -331,7 +331,10 @@ def _resolve_quarantine_reason(
         q_code, q_action = q_entry[0], q_entry[1]
         if q_code.startswith("DUPLICATE"):
             return "known_mirror_duplicate"
-        if lookup_known_mirror_entry(norm_key, KNOWN_MISLABELED_MIRROR_KEYS) is not None:
+        if (
+            q_code.startswith("MISLABELED")
+            and lookup_known_mirror_entry(norm_key, KNOWN_MISLABELED_MIRROR_KEYS) is not None
+        ):
             return "known_mislabeled_quarantine"
         return f"oracle_quarantine:{q_action}"
 
