@@ -631,9 +631,7 @@ function buildPlaceFindings(store: CoreStore, rule: PlaceRule): FindingDetail[] 
         return [];
       }
       // Places with a known reporting error in this measure and year are left out.
-      const flagged = (store.errataByState.get(c.stateAbbr) ?? []).some((e) =>
-        erratumAppliesTo(e, { ...c, measureKey: rule.measure }),
-      );
+      const flagged = (store.errataByState.get(c.stateAbbr) ?? []).some((e) => erratumAppliesTo(e, c, rule.measure));
       if (flagged) return [];
 
       const bucket = peerGroupOf(c);

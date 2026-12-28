@@ -254,14 +254,13 @@ function exploreRows(store: CoreStore, params: ExploreQueryParams) {
         (measureKey === 'purge_rate' || measureKey === 'nonvoting_removal_rate') &&
         Boolean(v.hasUpstreamErrataFlag) &&
         mv.value === null;
+      const place = { ...v, fips: v.countyFips };
       const hasErrata =
         (v.heldBack !== null && mv.value === null) ||
         measureSmallNSuppressed ||
         removalErrataSuppressed ||
         (measureKey === 'voters_per_pollworker' && v.pworkerStatutoryFloorFlag) ||
-        (store.errataByState.get(v.stateAbbr) ?? []).some((e) =>
-          erratumAppliesTo(e, { ...v, fips: v.countyFips, measureKey }),
-        );
+        (store.errataByState.get(v.stateAbbr) ?? []).some((e) => erratumAppliesTo(e, place, measureKey));
       if (hideErrata && hasErrata) continue;
 
       if (
@@ -303,9 +302,7 @@ function exploreRows(store: CoreStore, params: ExploreQueryParams) {
       const hasErrata =
         isMaterialPartialCounty(c) ||
         (c.heldBack !== null && getMetricFromCounty(c, measureKey).value === null) ||
-        (store.errataByState.get(c.stateAbbr) ?? []).some((e) =>
-          erratumAppliesTo(e, { ...c, measureKey }),
-        );
+        (store.errataByState.get(c.stateAbbr) ?? []).some((e) => erratumAppliesTo(e, c, measureKey));
       if (hideErrata && hasErrata) continue;
       const mv = getMetricFromCounty(c, measureKey);
       if (

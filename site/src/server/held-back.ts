@@ -171,16 +171,19 @@ for (const erratum of loadErrata()) {
   if (rules.length) TOLD_AT.set(erratum.erratum_id!, new Set(rules.flatMap((rule) => [...rule.places, ...rule.countyTotals])));
 }
 
-/** Whether a known error is about this county or town. The corrections table names the places of the errors it covers. */
+/**
+ * Whether a known error is about this county or town, and about the measure if one is given. The corrections table names
+ * the places of the errors it covers. Rankings ask this for every place and error, so it copies nothing of the place.
+ */
 export function erratumAppliesTo(
   erratum: Record<string, string>,
-  place: { stateAbbr: string; fips: string | null; year: number; measureKey?: string; heldBack: HeldBack | null; canonicalGeoId?: string },
+  { stateAbbr, fips, year, heldBack, canonicalGeoId = fips ?? '' }: { stateAbbr: string; fips: string | null; year: number; heldBack: HeldBack | null; canonicalGeoId?: string },
+  measureKey?: string,
 ): boolean {
-  const { heldBack, fips, canonicalGeoId = fips ?? '', ...where } = place;
   const id = erratum.erratum_id ?? '';
   return LISTED_BY_PLACE.has(id)
-    ? Boolean(heldBack?.erratumIds.includes(id) || TOLD_AT.get(id)?.has(canonicalGeoId)) && erratumMatchesPlace(erratum, where)
-    : erratumMatchesPlace(erratum, { ...where, fips });
+    ? Boolean(heldBack?.erratumIds.includes(id) || TOLD_AT.get(id)?.has(canonicalGeoId)) && erratumMatchesPlace(erratum, { stateAbbr, year, measureKey })
+    : erratumMatchesPlace(erratum, { stateAbbr, fips, year, measureKey });
 }
 
 export const COUNT_WORDS: Record<HeldCount, string> = {

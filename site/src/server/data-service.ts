@@ -2055,7 +2055,7 @@ export async function getStateDetail(
       reportingPct: c.reportingPct,
       hasErrata:
         isMaterialPartialCounty(c) ||
-        stateErrata.some((e) => erratumAppliesTo(e, { ...c, measureKey })),
+        stateErrata.some((e) => erratumAppliesTo(e, c, measureKey)),
       partialCoverage: partialShare(m, 'county'),
       coverageNote: partialNote(m, c.countyName, 'county'),
     };
