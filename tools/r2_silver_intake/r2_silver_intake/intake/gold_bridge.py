@@ -13,6 +13,7 @@ from r2_silver_intake.intake.gold_bridge_dedup import (
     is_partial_cvr_coverage,
     select_canonical_cvr_keys,
 )
+from r2_silver_intake.intake.gold_bridge_dedup import _split_guard_token as _split_guard_token
 from r2_silver_intake.intake.gold_bridge_geo import SilverGeoResolution, resolve_silver_geo
 from r2_silver_intake.intake.gold_bridge_geo_tables import (
     CURATED_GEO_PATH_OVERRIDES,

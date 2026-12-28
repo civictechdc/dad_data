@@ -61,10 +61,10 @@ _NAMED_SHARD_RE = re.compile(
 )
 _CVR_NUM_SHARD_RE = re.compile(r"(?:cvr|nov\d{4}|primary)[-_](\d{1,2})(?:[_.-]|$)", re.IGNORECASE)
 _EXPORT_SHARD_END_RE = re.compile(
-    r"export[-_]?(\d+)(?:(?:\.(?:csv|xlsx|xls|zip|tar|json|jsonl|gz))+)?$",
+    r"export[-_]?(\d{1,4})(?:(?:\.(?:csv|xlsx|xls|zip|tar|json|jsonl|gz))+)?$",
     re.IGNORECASE,
 )
-_EXPORT_SHARD_MID_RE = re.compile(r"(?:^|[_-])export_(\d+)_", re.IGNORECASE)
+_EXPORT_SHARD_MID_RE = re.compile(r"(?:^|[_-])export_(\d{1,4})_", re.IGNORECASE)
 _EXT_STRIP_RE = re.compile(r"(?:\.(?:csv|xlsx|xls|zip|tar|json|jsonl|gz))+$", re.IGNORECASE)
 _NORM_CVR_GZ_RE = re.compile(r"__cvr\.csv\.gz$", re.IGNORECASE)
 
@@ -163,6 +163,29 @@ def is_partial_cvr_coverage(
             for k in all_keys
         )
         if not has_first:
+            return True, "missing_first_shard"
+
+    m_dash = _DASH_SHARD_RE.search(leaf_raw)
+    if (
+        m_dash
+        and int(m_dash.group(1)) >= 2
+        and (extra_keys or _DALLAS_2024_PART_RE.search(norm_key))
+    ):
+        base_stem = leaf_raw.lower()[: m_dash.start()].strip()
+        same_folder = [k for k in all_keys if k.rpartition("/")[0].lower() == my_folder]
+        has_first_dash = any(
+            (mk := _DASH_SHARD_RE.search(k.rsplit("/", 1)[-1])) is not None
+            and k.rsplit("/", 1)[-1].lower()[: mk.start()].strip() == base_stem
+            and int(mk.group(1)) == 1
+            for k in same_folder
+        )
+        has_unsharded = any(
+            _EXT_STRIP_RE.sub("", k.rsplit("/", 1)[-1].lower()).strip() == base_stem
+            for k in same_folder
+        )
+        if not has_first_dash and not has_unsharded:
+            if _DALLAS_2024_PART_RE.search(norm_key):
+                return True, "dallas_tx_2024g_missing_part1"
             return True, "missing_first_shard"
 
     return False, ""

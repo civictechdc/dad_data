@@ -423,6 +423,13 @@ def _parse_election_year_and_type(
         re.IGNORECASE,
     ) and not re.search(r"primar", cleaned_key, re.IGNORECASE):
         return year, "general"
+    # Alaska statewide November general export carries a 14-digit timestamp without "general".
+    if re.search(
+        r"ak/ak_cvr_rcv_summary/cvr_export_20\d{2}11(?:0[1-9]|[12]\d|3[01])\d{6}\.zip$",
+        cleaned_key,
+        re.IGNORECASE,
+    ):
+        return year, "general"
     return year, "unknown"
 
 
