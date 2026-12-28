@@ -1,0 +1,1148 @@
+"""Tests for Silver-to-Gold DuckDB rollup CLI and all 10 fail-closed gates."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pyarrow as pa
+import pyarrow.parquet as pq
+import pytest
+
+from r2_silver_intake.cli import build_silver_gold_rollups as mod
+
+CVR_SCHEMA = pa.schema(
+    [
+        ("vendor_format", pa.string()),
+        ("source_r2_key", pa.string()),
+        ("source_sha256", pa.string()),
+        ("source_trust", pa.string()),
+        ("reconciled_vs_official", pa.bool_()),
+        ("jurisdiction_name", pa.string()),
+        ("election_label", pa.string()),
+        ("precinct_name", pa.string()),
+        ("ballot_type", pa.string()),
+        ("contest_name", pa.string()),
+        ("selection_name", pa.string()),
+        ("party", pa.string()),
+        ("is_overvote", pa.bool_()),
+        ("is_undervote", pa.bool_()),
+        ("is_writein", pa.bool_()),
+        ("votes", pa.int64()),
+    ]
+)
+
+ENR_SCHEMA = pa.schema(
+    [
+        ("vendor", pa.string()),
+        ("source_r2_key", pa.string()),
+        ("source_sha256", pa.string()),
+        ("source_trust", pa.string()),
+        ("election_name", pa.string()),
+        ("election_date", pa.string()),
+        ("state_abbr", pa.string()),
+        ("jurisdiction_name", pa.string()),
+        ("precinct_name", pa.string()),
+        ("contest_id", pa.string()),
+        ("contest_name", pa.string()),
+        ("contest_type", pa.string()),
+        ("vote_for", pa.int64()),
+        ("choice_id", pa.string()),
+        ("choice_name", pa.string()),
+        ("party", pa.string()),
+        ("vote_type", pa.string()),
+        ("votes", pa.int64()),
+        ("precincts_participating", pa.int64()),
+        ("precincts_reported", pa.int64()),
+        ("vendor_total_votes", pa.int64()),
+        ("is_virtual_precinct", pa.bool_()),
+        ("jurisdiction_level", pa.string()),
+        ("is_summary", pa.bool_()),
+    ]
+)
+
+PDF_SUMMARY_SCHEMA = pa.schema(
+    [
+        ("source_r2_key", pa.string()),
+        ("source_sha256", pa.string()),
+        ("source_group", pa.string()),
+        ("source_trust", pa.string()),
+        ("doc_category", pa.string()),
+        ("page_count", pa.int64()),
+        ("extracted_pages", pa.int64()),
+        ("mean_chars_per_page", pa.float64()),
+        ("needs_ocr", pa.bool_()),
+        ("pii_flagged", pa.bool_()),
+        ("detected_years_json", pa.string()),
+        ("table_rows_extracted", pa.int64()),
+        ("title_preview", pa.string()),
+        ("extractor_tool", pa.string()),
+    ]
+)
+
+
+def _cvr_row(**overrides: Any) -> dict[str, Any]:
+    base: dict[str, Any] = {
+        "vendor_format": "ess_cvr_csv",
+        "source_r2_key": "raw/fetched-tier-bc/tier4_serp_mi/mi_eaton_2024g_cvr.csv.gz",
+        "source_sha256": "a" * 64,
+        "source_trust": "official_or_primary",
+        "reconciled_vs_official": True,
+        "jurisdiction_name": "Eaton County, MI",
+        "election_label": "2024 General Election",
+        "precinct_name": "P001",
+        "ballot_type": "Election Day",
+        "contest_name": "President",
+        "selection_name": "Candidate A",
+        "party": "DEM",
+        "is_overvote": False,
+        "is_undervote": False,
+        "is_writein": False,
+        "votes": 100,
+    }
+    base.update(overrides)
+    return base
+
+
+def _enr_row(**overrides: Any) -> dict[str, Any]:
+    base: dict[str, Any] = {
+        "vendor": "enhanced_voting",
+        "source_r2_key": (
+            "raw/fetched-tier-bc/tier11_highroi_ev/orange-county-ny_GE2026_export.json.gz"
+        ),
+        "source_sha256": "b" * 64,
+        "source_trust": "official_or_primary",
+        "election_name": "2026 General Election",
+        "election_date": "2026-11-03",
+        "state_abbr": "NY",
+        "jurisdiction_name": "Orange County",
+        "precinct_name": "",
+        "contest_id": "1",
+        "contest_name": "Governor",
+        "contest_type": "Candidate",
+        "vote_for": 1,
+        "choice_id": "c1",
+        "choice_name": "Jane Doe",
+        "party": "Democratic",
+        "vote_type": "Election Day",
+        "votes": 1000,
+        "precincts_participating": 100,
+        "precincts_reported": 100,
+        "vendor_total_votes": None,
+        "is_virtual_precinct": False,
+        "jurisdiction_level": "county",
+        "is_summary": False,
+    }
+    base.update(overrides)
+    return base
+
+
+def _pdf_row(**overrides: Any) -> dict[str, Any]:
+    base: dict[str, Any] = {
+        "source_r2_key": "raw/fetched-tier-bc/tier4_serp_mi/mi_eaton_2024g_audit_report.pdf",
+        "source_sha256": "c" * 64,
+        "source_group": "tier4_serp_mi",
+        "source_trust": "official_or_primary",
+        "doc_category": "post_election_audit",
+        "page_count": 4,
+        "extracted_pages": 4,
+        "mean_chars_per_page": 500.0,
+        "needs_ocr": False,
+        "pii_flagged": False,
+        "detected_years_json": "[2024]",
+        "table_rows_extracted": 2,
+        "title_preview": "Eaton County 2024 General Election Audit",
+        "extractor_tool": "pdftotext",
+    }
+    base.update(overrides)
+    return base
+
+
+def _write_benchmarks(bench_dir: Path) -> dict[str, Path]:
+    bench_dir.mkdir(parents=True, exist_ok=True)
+    # Two sub-county rows for Eaton MI (26045) verify 1:1 pre-aggregation prevents fanout.
+    m4 = pa.Table.from_pylist(
+        [
+            {
+                "Year": 2024,
+                "State_Abbr": "MI",
+                "county_fips_2022": "26045",
+                "eavs_turnout_tot": 600.0,
+            },
+            {
+                "Year": 2024,
+                "State_Abbr": "MI",
+                "county_fips_2022": "26045",
+                "eavs_turnout_tot": 400.0,
+            },
+            {
+                "Year": 2024,
+                "State_Abbr": "CO",
+                "county_fips_2022": "08013",
+                "eavs_turnout_tot": 1000.0,
+            },
+            {
+                "Year": 2024,
+                "State_Abbr": "TX",
+                "county_fips_2022": "48113",
+                "eavs_turnout_tot": 5000.0,
+            },
+            {
+                "Year": 2020,
+                "State_Abbr": "PA",
+                "county_fips_2022": "42003",
+                "eavs_turnout_tot": 1000.0,
+            },
+            {
+                "Year": 2024,
+                "State_Abbr": "NJ",
+                "county_fips_2022": "34021",
+                "eavs_turnout_tot": 1000.0,
+            },
+            {
+                "Year": 2024,
+                "State_Abbr": "GA",
+                "county_fips_2022": "13121",
+                "eavs_turnout_tot": 1000.0,
+            },
+            {
+                "Year": 2024,
+                "State_Abbr": "GA",
+                "county_fips_2022": "13001",
+                "eavs_turnout_tot": 500.0,
+            },
+            {
+                "Year": 2024,
+                "State_Abbr": "NV",
+                "county_fips_2022": "32003",
+                "eavs_turnout_tot": 1000.0,
+            },
+            {
+                "Year": 2024,
+                "State_Abbr": "OR",
+                "county_fips_2022": "41051",
+                "eavs_turnout_tot": 1000.0,
+            },
+            {
+                "Year": 2024,
+                "State_Abbr": "OH",
+                "county_fips_2022": "39049",
+                "eavs_turnout_tot": 1000.0,
+            },
+            {
+                "Year": 2024,
+                "State_Abbr": "WI",
+                "county_fips_2022": "55025",
+                "eavs_turnout_tot": 70.0,
+            },
+        ]
+    )
+    m1 = pa.Table.from_pylist(
+        [
+            {
+                "Year": 2024,
+                "State_Abbr": "AK",
+                "eavs_turnout_tot": 300.0,
+                "uf_total_ballots_counted": 300.0,
+                "medsl_pres_total_votes": 300.0,
+            }
+        ]
+    )
+    mp = pa.Table.from_pylist(
+        [
+            {
+                "year": 2024,
+                "state_po": "MI",
+                "medsl_join_fips": "26045",
+                "total_pres_votes": 1000.0,
+            },
+            {
+                "year": 2024,
+                "state_po": "OH",
+                "medsl_join_fips": "39049",
+                "total_pres_votes": 1000.0,
+            },
+        ]
+    )
+    p4 = bench_dir / "mart-4-polling-access-voter-exp.parquet"
+    p1 = bench_dir / "mart-1-turnout-residual-votes.parquet"
+    pm = bench_dir / "medsl-countypres-clean.parquet"
+    pq.write_table(m4, p4)
+    pq.write_table(m1, p1)
+    pq.write_table(mp, pm)
+    return {
+        "mart-4-polling-access-voter-exp": p4,
+        "mart-1-turnout-residual-votes": p1,
+        "medsl-countypres-clean": pm,
+    }
+
+
+def _build_synthetic_fixture(
+    tmp_path: Path,
+) -> tuple[list[tuple[str, Path]], list[Path], list[Path], dict[str, Path]]:
+    in_dir = tmp_path / "inputs"
+    in_dir.mkdir(parents=True, exist_ok=True)
+    bench_paths = _write_benchmarks(tmp_path / "benchmarks")
+
+    cvr_rows = [
+        # 1. Official MI Eaton (26045): benchmark=1000 (600+400 fanout test), top=1000 (strict 1%).
+        #    Tests k>=11 + 2D complementary suppression (Provisional=5 suppresses Mail=300).
+        #    And multi-seat contest isolation ("School Board (Vote for 3)" has 2500 ballots).
+        _cvr_row(ballot_type="Election Day", selection_name="Cand A", votes=650),
+        _cvr_row(ballot_type="Absentee Mail", selection_name="Cand B", votes=290),
+        _cvr_row(
+            ballot_type="Absentee Mail", selection_name="UNDERVOTE", is_undervote=True, votes=25
+        ),
+        _cvr_row(ballot_type="Election Day", selection_name="OVERVOTE", is_overvote=True, votes=10),
+        _cvr_row(ballot_type="Election Day", selection_name="Write-in", is_writein=True, votes=20),
+        _cvr_row(ballot_type="Provisional", selection_name="Cand A", votes=5),
+        _cvr_row(
+            contest_name="School Board (Vote for 3)",
+            selection_name="SB Cand",
+            votes=2500,
+        ),
+        # 2. Mirror CO Boulder (08013): must land in third_party_mirror lane, reconciled=False!
+        _cvr_row(
+            source_r2_key="raw/fetched-tier-bc/votedatabase_cvr_mirror/co/2024__boulder__Boulder_2024G_CVR.csv.gz",
+            source_sha256="1" * 64,
+            source_trust="official_or_primary",  # stale upstream label MUST demote!
+            reconciled_vs_official=True,
+            jurisdiction_name="Boulder County, CO",
+            contest_name="President",
+            selection_name="Cand A",
+            votes=995,
+        ),
+        _cvr_row(
+            source_r2_key="raw/fetched-tier-bc/votedatabase_cvr_mirror/co/2024__boulder__Boulder_2024G_CVR.csv.gz",
+            source_sha256="1" * 64,
+            source_trust="official_or_primary",
+            reconciled_vs_official=True,
+            jurisdiction_name="Boulder County, CO",
+            contest_name="President",
+            selection_name="Write-in",
+            is_writein=True,
+            votes=5,  # <11 -> writein_votes masked to NULL!
+        ),
+        # 3. Allegheny PA (42003): metadata-leak contest_name rows excluded; real contest kept.
+        _cvr_row(
+            source_r2_key="raw/fetched-tier-bc/tier22c_cvr_il_mi_pa_tn/pa/cvr_mirror/allegheny_2020g__AlleghenyCVRPresident.csv.gz",
+            source_sha256="2" * 64,
+            source_trust="unverified_third_party_mirror",
+            reconciled_vs_official=False,
+            jurisdiction_name="Allegheny County, PA",
+            election_label="2020 General",
+            contest_name="party",
+            selection_name="Nonpartisan",
+            votes=5000,
+        ),
+        _cvr_row(
+            source_r2_key="raw/fetched-tier-bc/tier22c_cvr_il_mi_pa_tn/pa/cvr_mirror/allegheny_2020g__AlleghenyCVRPresident.csv.gz",
+            source_sha256="2" * 64,
+            source_trust="unverified_third_party_mirror",
+            reconciled_vs_official=False,
+            jurisdiction_name="Allegheny County, PA",
+            election_label="2020 General",
+            contest_name="President",
+            selection_name="Cand A",
+            votes=1000,
+        ),
+        # 4. Mercer NJ (34021): clearballot_csv candidate_selections_only -> all residual cols NULL.
+        _cvr_row(
+            vendor_format="clearballot_csv",
+            source_r2_key="raw/fetched-tier-bc/tier4_serp_nj/nj_mercer_2024g_cvr.csv.gz",
+            source_sha256="3" * 64,
+            source_trust="official_or_primary",
+            reconciled_vs_official=True,
+            jurisdiction_name="Mercer County, NJ",
+            contest_name="President",
+            selection_name="Cand A",
+            votes=1000,
+        ),
+        # 5. Dallas TX 2024G partial shard (missing part 1): partial_cvr -> rates NULL!
+        _cvr_row(
+            source_r2_key="raw/fetched-tier-bc/h1_promoted/tx/dallas_2024_nov_gen_part2.xlsx",
+            source_sha256="4" * 64,
+            source_trust="official_or_primary",
+            jurisdiction_name="Dallas County, TX",
+            contest_name="President",
+            selection_name="Cand A",
+            votes=800,
+        ),
+        _cvr_row(
+            source_r2_key="raw/fetched-tier-bc/h1_promoted/tx/dallas_2024_nov_gen_part2.xlsx",
+            source_sha256="4" * 64,
+            source_trust="official_or_primary",
+            jurisdiction_name="Dallas County, TX",
+            contest_name="President",
+            selection_name="UNDERVOTE",
+            is_undervote=True,
+            votes=20,
+        ),
+        # 6b. Multi-county GA zip (one source_r2_key split by election_label) + "(Vote For=2)".
+        _cvr_row(
+            source_r2_key="raw/fetched-tier-bc/ga_cvr_forensics/2024-11-05-general.zip",
+            source_sha256="a" * 63 + "1",
+            jurisdiction_name="GA",
+            election_label="Appling 2024 11 05 Gen",
+            contest_name="President (Vote For=1)",
+            selection_name="Cand A",
+            votes=500,
+        ),
+        _cvr_row(
+            source_r2_key="raw/fetched-tier-bc/ga_cvr_forensics/2024-11-05-general.zip",
+            source_sha256="a" * 63 + "1",
+            jurisdiction_name="GA",
+            election_label="Appling 2024 11 05 Gen",
+            contest_name="Soil and Water (Vote For=2)",
+            selection_name="Cand B",
+            votes=950,
+        ),
+        _cvr_row(
+            source_r2_key="raw/fetched-tier-bc/ga_cvr_forensics/2024-11-05-general.zip",
+            source_sha256="a" * 63 + "1",
+            jurisdiction_name="GA",
+            election_label="Bacon 2024 11 05 Gen",
+            contest_name="President (Vote For=1)",
+            selection_name="Cand A",
+            votes=200,
+        ),
+        # 6. Undercount < 0.95 (GA Fulton 13121: 800/1000 = 0.80 -> undercount_partial_masked).
+        _cvr_row(
+            source_r2_key="raw/fetched-tier-bc/ga_cvr_forensics/fulton_2024g_cvr.csv.gz",
+            source_sha256="5" * 64,
+            jurisdiction_name="Fulton County, GA",
+            contest_name="President",
+            selection_name="Cand A",
+            votes=780,
+        ),
+        _cvr_row(
+            source_r2_key="raw/fetched-tier-bc/ga_cvr_forensics/fulton_2024g_cvr.csv.gz",
+            source_sha256="5" * 64,
+            jurisdiction_name="Fulton County, GA",
+            contest_name="President",
+            selection_name="UNDERVOTE",
+            is_undervote=True,
+            votes=20,
+        ),
+        # 7. Overcount > 1.05 (NV Clark 32003: 1200/1000 = 1.20 -> overcount_quarantined).
+        _cvr_row(
+            source_r2_key="raw/fetched-tier-bc/tier2_nv/nv_clark_2024g_cvr.csv.gz",
+            source_sha256="6" * 64,
+            jurisdiction_name="Clark County, NV",
+            contest_name="President",
+            selection_name="Cand A",
+            votes=1150,
+        ),
+        _cvr_row(
+            source_r2_key="raw/fetched-tier-bc/tier2_nv/nv_clark_2024g_cvr.csv.gz",
+            source_sha256="6" * 64,
+            jurisdiction_name="Clark County, NV",
+            contest_name="President",
+            selection_name="UNDERVOTE",
+            is_undervote=True,
+            votes=50,
+        ),
+        # 8. RCV AK Statewide (STATE:AK): rank 1 kept (300), rank 2 dropped, exhaustion excluded.
+        _cvr_row(
+            source_r2_key="raw/fetched-tier-bc/ak/ak_cvr_rcv_summary/CVR_Export_20241130.zip",
+            source_sha256="7" * 64,
+            jurisdiction_name="Alaska",
+            ballot_type="RCV_Rank_1",
+            contest_name="US House",
+            selection_name="Cand A",
+            votes=280,
+        ),
+        _cvr_row(
+            source_r2_key="raw/fetched-tier-bc/ak/ak_cvr_rcv_summary/CVR_Export_20241130.zip",
+            source_sha256="7" * 64,
+            jurisdiction_name="Alaska",
+            ballot_type="RCV_Rank_1",
+            contest_name="US House",
+            selection_name="Exhausted",
+            is_undervote=True,
+            votes=20,
+        ),
+        _cvr_row(
+            source_r2_key="raw/fetched-tier-bc/ak/ak_cvr_rcv_summary/CVR_Export_20241130.zip",
+            source_sha256="7" * 64,
+            jurisdiction_name="Alaska",
+            ballot_type="RCV_Rank_2",
+            contest_name="US House",
+            selection_name="Cand B",
+            votes=999,
+        ),
+        # 9. Combined residual only + benchmark-relative multi-seat contest (OH Franklin 39049).
+        _cvr_row(
+            source_r2_key="raw/fetched-tier-bc/tier4_serp_oh/oh_franklin_2024g_cvr.csv.gz",
+            source_sha256="8" * 64,
+            jurisdiction_name="Franklin County, OH",
+            contest_name="Governor",
+            selection_name="Cand A",
+            votes=980,
+        ),
+        _cvr_row(
+            source_r2_key="raw/fetched-tier-bc/tier4_serp_oh/oh_franklin_2024g_cvr.csv.gz",
+            source_sha256="8" * 64,
+            jurisdiction_name="Franklin County, OH",
+            contest_name="Governor",
+            selection_name="Under/Over residual",
+            votes=20,
+        ),
+        _cvr_row(
+            source_r2_key="raw/fetched-tier-bc/tier4_serp_oh/oh_franklin_2024g_cvr.csv.gz",
+            source_sha256="8" * 64,
+            jurisdiction_name="Franklin County, OH",
+            contest_name="City Council At Large",  # NO "vote for N" label, 3x benchmark!
+            selection_name="Council Cand",
+            votes=3000,
+        ),
+        # 10. Small total (<100) county (WI Dane 55025): ballots_cast kept, ballot_share NULL!
+        _cvr_row(
+            source_r2_key="raw/fetched-tier-bc/tier4_serp_wi/wi_dane_2024g_cvr.csv.gz",
+            source_sha256="9" * 64,
+            jurisdiction_name="Dane County, WI",
+            ballot_type="Early Voting",
+            contest_name="President",
+            selection_name="Cand A",
+            votes=30,
+        ),
+        _cvr_row(
+            source_r2_key="raw/fetched-tier-bc/tier4_serp_wi/wi_dane_2024g_cvr.csv.gz",
+            source_sha256="9" * 64,
+            jurisdiction_name="Dane County, WI",
+            ballot_type="Election Day",
+            contest_name="President",
+            selection_name="Cand B",
+            votes=40,
+        ),
+    ]
+    cvr_p = in_dir / "synthetic_cvr.parquet"
+    pq.write_table(pa.Table.from_pylist(cvr_rows, schema=CVR_SCHEMA), cvr_p)
+
+    # ENR File 1: Orange NY fusion lines + Shelby TN split modes + summary row + redundant TOTAL.
+    enr_rows_1 = [
+        _enr_row(
+            choice_name="Alice Fusion", party="Democratic", vote_type="Election Day", votes=400
+        ),
+        _enr_row(
+            choice_name="Alice Fusion", party="Democratic", vote_type="Early Voting", votes=200
+        ),
+        _enr_row(
+            choice_name="Alice Fusion", party="Democratic", vote_type="TOTAL", votes=600
+        ),  # drop!
+        _enr_row(
+            choice_name="Alice Fusion", party="Working Families", vote_type="Election Day", votes=50
+        ),
+        _enr_row(
+            choice_name="Alice Fusion", party="Working Families", vote_type="Early Voting", votes=25
+        ),
+        _enr_row(
+            choice_name="Solo NoSplit", party="Independent", vote_type="TOTAL", votes=300
+        ),  # keep as all_modes_unsplit!
+        _enr_row(is_summary=True, votes=999999),  # MUST drop!
+        _enr_row(
+            source_r2_key="raw/fetched-tier-bc/tier11_highroi_ev/shelby-county-tn_2026g_export.json.gz",
+            state_abbr="TN",
+            jurisdiction_name="Shelby County",
+            choice_name="Bob",
+            party="REP",
+            vote_type="Election Day",
+            votes=500,
+            precincts_participating=0,
+            precincts_reported=0,
+        ),
+    ]
+    # ENR File 2: overlapping duplicate for Shelby TN + cross-file TOTAL colliding with split mode.
+    enr_rows_2 = [
+        _enr_row(
+            source_r2_key="raw/fetched-tier-bc/tier17_github_tally_ncs3/tn_shelby_2026g_export.json.gz",
+            state_abbr="TN",
+            jurisdiction_name="Shelby County",
+            choice_name="Bob",
+            party="REP",
+            vote_type="Election Day",
+            votes=500,
+            precincts_participating=0,
+            precincts_reported=0,
+        ),
+        _enr_row(
+            source_r2_key="raw/fetched-tier-bc/tier11_highroi_ev/orange-alt_GE2026.json.gz",
+            choice_name="Alice Fusion",
+            party="Democratic",
+            vote_type="TOTAL",
+            votes=600,  # MUST drop because File 1 has split modes!
+        ),
+    ]
+    enr_p1 = in_dir / "enr_1.parquet"
+    enr_p2 = in_dir / "enr_2.parquet"
+    pq.write_table(pa.Table.from_pylist(enr_rows_1, schema=ENR_SCHEMA), enr_p1)
+    pq.write_table(pa.Table.from_pylist(enr_rows_2, schema=ENR_SCHEMA), enr_p2)
+
+    pdf_rows = [
+        _pdf_row(),
+        # Duplicate by source_sha256 -> MUST dedup to 1!
+        _pdf_row(
+            source_r2_key="raw/fetched-tier-bc/tier4_serp_mi/mi_eaton_2024g_audit_copy.pdf",
+            source_sha256="c" * 64,
+        ),
+        # Nationscape PDF mislabeled official_or_primary -> MUST exclude!
+        _pdf_row(
+            source_r2_key="raw/fetched-tier-bc/p2/5b_policy_surveys_dv/democracy_fund_voter_study_group/ns2020.pdf",
+            source_sha256="d" * 64,
+            source_group="democracy_fund_voter_study_group",
+            source_trust="official_or_primary",
+        ),
+        # Canvass PDF for MI Eaton 2024G.
+        _pdf_row(
+            source_r2_key="raw/fetched-tier-bc/tier4_serp_mi/mi_eaton_2024g_canvass_cert.pdf",
+            source_sha256="e" * 64,
+            doc_category="canvass_or_reconciliation",
+        ),
+    ]
+    pdf_p = in_dir / "test_pdf_summary.parquet"
+    pq.write_table(pa.Table.from_pylist(pdf_rows, schema=PDF_SUMMARY_SCHEMA), pdf_p)
+
+    return (
+        [("silver/v1/cvr_canonical/synthetic_cvr.parquet", cvr_p)],
+        [enr_p1, enr_p2],
+        [pdf_p],
+        bench_paths,
+    )
+
+
+def test_end_to_end_synthetic_and_determinism(tmp_path: Path) -> None:
+    cvr_files, enr_files, pdf_files, bench_paths = _build_synthetic_fixture(tmp_path)
+    stage_a = tmp_path / "stage_a"
+    stage_b = tmp_path / "stage_b"
+    input_keys = [
+        "silver/v1/cvr_canonical/synthetic_cvr.parquet",
+        "silver/v1/enr/enr_1.parquet",
+        "silver/v1/enr/enr_2.parquet",
+        "silver/v1/pdf_reports/test_pdf_summary.parquet",
+    ]
+    m_a = mod.build_rollups_from_local_files(
+        cvr_files=cvr_files,
+        enr_files=enr_files,
+        pdf_summary_files=pdf_files,
+        benchmark_paths=bench_paths,
+        mirror_stage_dir=stage_a,
+        canary_targets=True,
+        input_silver_r2_keys=input_keys,
+    )
+    m_b = mod.build_rollups_from_local_files(
+        cvr_files=cvr_files,
+        enr_files=enr_files,
+        pdf_summary_files=pdf_files,
+        benchmark_paths=bench_paths,
+        mirror_stage_dir=stage_b,
+        canary_targets=True,
+        input_silver_r2_keys=input_keys,
+    )
+
+    assert len(m_a["gates_report"]) == 10
+    assert all(g["passed"] for g in m_a["gates_report"].values())
+    # Bit-identical SHA-256 across repeated runs.
+    for art_a, art_b in zip(m_a["artifacts"], m_b["artifacts"], strict=True):
+        assert art_a["sha256"] == art_b["sha256"]
+        assert mod.MIRROR_KEY_RE.match(art_a["mirror_key"])
+
+    # Check forensics rows.
+    frows = {
+        (r["geo_code"], r["trust_lane"]): r
+        for r in pq.read_table(stage_a / mod.CVR_FORENSICS_FILENAME).to_pylist()
+    }
+    mi = frows[("26045", "official")]
+    assert mi["official_benchmark_votes"] == 1000.0  # 600 + 400 pre-aggregated, zero fanout!
+    assert mi["top_contest_name"] == "President"  # isolated from School Board (Vote for 3)
+    assert mi["reconciliation_grade"] == "reconciled_strict_1pct"
+    assert mi["reconciled_vs_official"] is True
+    assert mi["writein_votes"] == 20.0
+
+    co = frows[("08013", "third_party_mirror")]
+    assert co["source_trust"] == "unverified_third_party_mirror"
+    assert co["reconciled_vs_official"] is False
+    assert co["writein_votes"] is None  # 5 < 11 masked!
+
+    pa_row = frows[("42003", "third_party_mirror")]
+    assert pa_row["residual_reporting_mode"] == "candidate_selections_only"
+    assert pa_row["top_contest_residual_votes"] is None
+    assert pa_row["all_contests_undervotes"] is None
+    assert pa_row["all_contests_residual_vote_rate"] is None
+
+    nj = frows[("34021", "official")]
+    assert nj["residual_reporting_mode"] == "candidate_selections_only"
+    assert nj["all_contests_residual_votes"] is None
+
+    tx = frows[("48113", "official")]
+    assert tx["partial_cvr_coverage"] is True
+    assert tx["reconciliation_grade"] == "partial_cvr"
+    assert tx["top_contest_residual_vote_rate"] is None
+    assert tx["all_contests_residual_vote_rate"] is None
+    assert tx["reconciled_vs_official"] is False
+
+    assert pa_row["top_contest_name"] == "President"  # metadata 'party' row excluded!
+    assert m_a["metrics"]["metadata_contest_rows_excluded"] == 1
+    assert ("13001", "official") in frows  # GA Appling split from single zip!
+    assert ("13005", "official") in frows  # GA Bacon split from single zip!
+    ga_appling = frows[("13001", "official")]
+    assert ga_appling["top_contest_name"] == "President (Vote For=1)"
+    assert ga_appling["reconciliation_grade"] == "reconciled_strict_1pct"
+
+    ga = frows[("13121", "official")]
+    assert ga["reconciliation_grade"] == "undercount_partial_masked"
+    assert ga["top_contest_residual_vote_rate"] is None
+    assert ga["reconciled_vs_official"] is False
+
+    nv = frows[("32003", "official")]
+    assert nv["reconciliation_grade"] == "overcount_quarantined"
+    assert nv["top_contest_residual_votes"] is None
+    assert nv["all_contests_undervotes"] is None
+    assert nv["reconciled_vs_official"] is False
+
+    ak = frows[("STATE:AK", "official")]
+    assert ak["top_contest_ballots_evaluated"] == 300.0  # rank 2 (999) dropped!
+    assert ak["all_contests_undervotes"] == 0.0  # RCV exhaustion excluded from UV/OV!
+    assert m_a["metrics"]["rcv_rank_non1_rows_excluded"] == 1
+
+    oh = frows[("39049", "official")]
+    assert oh["residual_reporting_mode"] == "combined_residual_only"
+    assert oh["top_contest_name"] == "Governor"  # benchmark-relative multi-seat isolation!
+    assert oh["all_contests_undervotes"] is None
+    assert oh["all_contests_overvotes"] is None
+    assert oh["all_contests_residual_votes"] == 20.0
+
+    # Check ballot-method 2D complementary suppression on MI (Provisional=5, Mail=315, ED=680).
+    mrows = [
+        r
+        for r in pq.read_table(stage_a / mod.CVR_BALLOT_METHOD_FILENAME).to_pylist()
+        if r["geo_code"] == "26045"
+    ]
+    by_method = {r["voting_method_group"]: r for r in mrows}
+    assert by_method["provisional"]["is_suppressed"] is True
+    assert by_method["provisional"]["suppression_reason"] == "k11_small_cell"
+    assert by_method["mail_absentee"]["is_suppressed"] is True
+    assert by_method["mail_absentee"]["suppression_reason"] == "complementary_k11"
+    assert by_method["in_person_ed"]["is_suppressed"] is False
+
+    # Check total < 100 rate suppression on WI Dane (70 total).
+    wi_rows = [
+        r
+        for r in pq.read_table(stage_a / mod.CVR_BALLOT_METHOD_FILENAME).to_pylist()
+        if r["geo_code"] == "55025"
+    ]
+    assert wi_rows
+    for r in wi_rows:
+        assert r["ballots_cast"] is not None
+        assert r["ballot_share"] is None
+        assert r["suppression_reason"] == "rate_total_lt_100"
+
+    # Check ENR fusion preservation, conditional TOTAL, dedup, and certification.
+    erows = pq.read_table(stage_a / mod.ENR_BALLOT_MODE_FILENAME).to_pylist()
+    ny_votes = {
+        (r["vote_type_canonical"]): r["total_votes"] for r in erows if r["State_Abbr"] == "NY"
+    }
+    assert ny_votes["in_person_ed"] == 450  # 400 DEM + 50 WF preserved!
+    assert ny_votes["early_in_person"] == 225  # 200 DEM + 25 WF preserved!
+    assert ny_votes["all_modes_unsplit"] == 300  # Solo NoSplit TOTAL preserved!
+    tn_rows = [r for r in erows if r["State_Abbr"] == "TN"]
+    assert len(tn_rows) == 1
+    assert tn_rows[0]["total_votes"] == 500  # deduped across enr_1 & enr_2!
+    assert tn_rows[0]["is_certified_complete"] is False  # precincts_participating=0!
+
+    # Check coverage rollup & Nationscape/PDF dedup.
+    crows = {
+        (r["Year"], r["State_Abbr"], r["geo_code"]): r
+        for r in pq.read_table(stage_a / mod.COVERAGE_FILENAME).to_pylist()
+    }
+    mi_cov = crows[(2024, "MI", "26045")]
+    assert mi_cov["has_official_cvr"] is True
+    assert mi_cov["official_pdf_doc_count"] == 2  # audit deduped + canvass!
+    assert mi_cov["official_audit_pdf_count"] == 1
+    assert mi_cov["official_canvass_pdf_count"] == 1
+    assert m_a["metrics"]["nationscape_rows_excluded"] == 1
+    assert m_a["metrics"]["pdf_dups_removed"] == 1
+
+
+def _rewrite_manifest_entry(
+    stage_dir: Path, manifest: dict[str, Any], tname: str, table: pa.Table
+) -> None:
+    fname = next(fn for tn, fn, _, _ in mod.TABLE_SPECS if tn == tname)
+    out = stage_dir / fname
+    pq.write_table(table, out)
+    sha_hex, md5_hex, size_bytes = mod.sha256_and_md5_file(out)
+    for ent in manifest["artifacts"]:
+        if ent["table_name"] == tname:
+            ent["sha256"] = sha_hex
+            ent["md5"] = md5_hex
+            ent["size_bytes"] = size_bytes
+            ent["row_count"] = int(table.num_rows)
+            ent["mirror_key"] = f"raw/dad_data_mirrors/{sha_hex}/{fname}"
+
+
+@pytest.mark.parametrize(
+    ("expected_gate", "mutator"),
+    [
+        ("gate_01_schema_and_pks", "null_pk"),
+        ("gate_01_schema_and_pks", "dup_pk"),
+        ("gate_01_schema_and_pks", "bad_col"),
+        ("gate_02_size_and_leak_guard", "leak_token"),
+        ("gate_02_size_and_leak_guard", "oversize"),
+        ("gate_03_trust_and_non_pooling", "mirror_reconciled"),
+        ("gate_03_trust_and_non_pooling", "bad_trust"),
+        ("gate_04_no_fake_zero_residual", "fake_zero_residual"),
+        ("gate_04_no_fake_zero_residual", "combined_uv"),
+        ("gate_05_rcv_conservation_and_multiseat", "rcv_mismatch"),
+        ("gate_05_rcv_conservation_and_multiseat", "multiseat"),
+        ("gate_06_k11_and_complementary_suppression", "single_suppressed"),
+        ("gate_06_k11_and_complementary_suppression", "unmasked_k11"),
+        ("gate_06_k11_and_complementary_suppression", "share_lt_100"),
+        ("gate_06_k11_and_complementary_suppression", "unmasked_writein"),
+        ("gate_07_reconciliation_and_no_eavs_fanout", "partial_rate_leak"),
+        ("gate_07_reconciliation_and_no_eavs_fanout", "overcount_count_leak"),
+        ("gate_07_reconciliation_and_no_eavs_fanout", "eavs_dup"),
+        ("gate_08_enr_no_double_count_and_cert", "enr_summary"),
+        ("gate_08_enr_no_double_count_and_cert", "enr_coexist_total"),
+        ("gate_08_enr_no_double_count_and_cert", "enr_bad_cert"),
+        ("gate_09_private_enclave_and_nationscape_exclusion", "private_key"),
+        ("gate_09_private_enclave_and_nationscape_exclusion", "tables_parquet"),
+        ("gate_09_private_enclave_and_nationscape_exclusion", "nationscape_leak"),
+        ("gate_10_determinism_and_mirror_key_re", "bad_mirror_key"),
+        ("gate_10_determinism_and_mirror_key_re", "hash_mismatch"),
+        ("gate_10_determinism_and_mirror_key_re", "determinism_mismatch"),
+    ],
+)
+def test_all_10_gates_fail_closed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    expected_gate: str,
+    mutator: str,
+) -> None:
+    cvr_files, enr_files, pdf_files, bench_paths = _build_synthetic_fixture(tmp_path)
+    stage = tmp_path / "stage"
+    manifest = mod.build_rollups_from_local_files(
+        cvr_files=cvr_files,
+        enr_files=enr_files,
+        pdf_summary_files=pdf_files,
+        benchmark_paths=bench_paths,
+        mirror_stage_dir=stage,
+        canary_targets=True,
+    )
+    metrics = json.loads(json.dumps(manifest["metrics"]))
+    ftbl = pq.read_table(stage / mod.CVR_FORENSICS_FILENAME)
+    mtbl = pq.read_table(stage / mod.CVR_BALLOT_METHOD_FILENAME)
+    etbl = pq.read_table(stage / mod.ENR_BALLOT_MODE_FILENAME)
+
+    if mutator == "null_pk":
+        rows = ftbl.to_pylist()
+        rows[0]["geo_code"] = None
+        _rewrite_manifest_entry(
+            stage,
+            manifest,
+            mod.CVR_FORENSICS_TABLE,
+            pa.Table.from_pylist(rows, schema=mod.CVR_FORENSICS_SCHEMA),
+        )
+    elif mutator == "dup_pk":
+        rows = ftbl.to_pylist()
+        rows.append(dict(rows[0]))
+        _rewrite_manifest_entry(
+            stage,
+            manifest,
+            mod.CVR_FORENSICS_TABLE,
+            pa.Table.from_pylist(rows, schema=mod.CVR_FORENSICS_SCHEMA),
+        )
+    elif mutator == "bad_col":
+        extra = ftbl.append_column("eavs_leak", pa.array([0] * ftbl.num_rows))
+        _rewrite_manifest_entry(stage, manifest, mod.CVR_FORENSICS_TABLE, extra)
+    elif mutator == "leak_token":
+        rows = ftbl.to_pylist()
+        rows[0]["partial_reason"] = "/" + "Users" + "/alice/secret"
+        _rewrite_manifest_entry(
+            stage,
+            manifest,
+            mod.CVR_FORENSICS_TABLE,
+            pa.Table.from_pylist(rows, schema=mod.CVR_FORENSICS_SCHEMA),
+        )
+    elif mutator == "oversize":
+        monkeypatch.setattr(mod, "MAX_CANARY_PARQUET_BYTES", 10)
+    elif mutator == "mirror_reconciled":
+        rows = ftbl.to_pylist()
+        for r in rows:
+            if r["source_trust"] == "unverified_third_party_mirror":
+                r["reconciled_vs_official"] = True
+                break
+        _rewrite_manifest_entry(
+            stage,
+            manifest,
+            mod.CVR_FORENSICS_TABLE,
+            pa.Table.from_pylist(rows, schema=mod.CVR_FORENSICS_SCHEMA),
+        )
+    elif mutator == "bad_trust":
+        rows = ftbl.to_pylist()
+        rows[0]["source_trust"] = "academic_or_research"
+        _rewrite_manifest_entry(
+            stage,
+            manifest,
+            mod.CVR_FORENSICS_TABLE,
+            pa.Table.from_pylist(rows, schema=mod.CVR_FORENSICS_SCHEMA),
+        )
+    elif mutator == "fake_zero_residual":
+        rows = ftbl.to_pylist()
+        for r in rows:
+            if r["residual_reporting_mode"] == "candidate_selections_only":
+                r["top_contest_residual_vote_rate"] = 0.0
+                break
+        _rewrite_manifest_entry(
+            stage,
+            manifest,
+            mod.CVR_FORENSICS_TABLE,
+            pa.Table.from_pylist(rows, schema=mod.CVR_FORENSICS_SCHEMA),
+        )
+    elif mutator == "combined_uv":
+        rows = ftbl.to_pylist()
+        for r in rows:
+            if r["residual_reporting_mode"] == "combined_residual_only":
+                r["all_contests_undervotes"] = 0.0
+                break
+        _rewrite_manifest_entry(
+            stage,
+            manifest,
+            mod.CVR_FORENSICS_TABLE,
+            pa.Table.from_pylist(rows, schema=mod.CVR_FORENSICS_SCHEMA),
+        )
+    elif mutator == "rcv_mismatch":
+        metrics["rcv_rank1_retained_votes"] = int(metrics["rcv_rank1_raw_votes"]) + 1
+    elif mutator == "multiseat":
+        metrics["multiseat_violations"] = 1
+    elif mutator == "single_suppressed":
+        rows = mtbl.to_pylist()
+        for r in rows:
+            if r["geo_code"] == "26045" and r["voting_method_group"] == "mail_absentee":
+                r["is_suppressed"] = False
+                r["ballots_cast"] = 315
+        _rewrite_manifest_entry(
+            stage,
+            manifest,
+            mod.CVR_BALLOT_METHOD_TABLE,
+            pa.Table.from_pylist(rows, schema=mod.CVR_BALLOT_METHOD_SCHEMA),
+        )
+    elif mutator == "unmasked_k11":
+        rows = mtbl.to_pylist()
+        for r in rows:
+            if r["geo_code"] == "26045" and r["voting_method_group"] == "provisional":
+                r["is_suppressed"] = False
+                r["ballots_cast"] = 5
+        _rewrite_manifest_entry(
+            stage,
+            manifest,
+            mod.CVR_BALLOT_METHOD_TABLE,
+            pa.Table.from_pylist(rows, schema=mod.CVR_BALLOT_METHOD_SCHEMA),
+        )
+    elif mutator == "share_lt_100":
+        rows = mtbl.to_pylist()
+        for r in rows:
+            if r["geo_code"] == "55025":
+                r["ballot_share"] = 0.5
+                break
+        _rewrite_manifest_entry(
+            stage,
+            manifest,
+            mod.CVR_BALLOT_METHOD_TABLE,
+            pa.Table.from_pylist(rows, schema=mod.CVR_BALLOT_METHOD_SCHEMA),
+        )
+    elif mutator == "unmasked_writein":
+        rows = ftbl.to_pylist()
+        rows[0]["writein_votes"] = 3.0
+        _rewrite_manifest_entry(
+            stage,
+            manifest,
+            mod.CVR_FORENSICS_TABLE,
+            pa.Table.from_pylist(rows, schema=mod.CVR_FORENSICS_SCHEMA),
+        )
+    elif mutator == "partial_rate_leak":
+        rows = ftbl.to_pylist()
+        for r in rows:
+            if r["reconciliation_grade"] == "partial_cvr":
+                r["top_contest_residual_vote_rate"] = 0.02
+                break
+        _rewrite_manifest_entry(
+            stage,
+            manifest,
+            mod.CVR_FORENSICS_TABLE,
+            pa.Table.from_pylist(rows, schema=mod.CVR_FORENSICS_SCHEMA),
+        )
+    elif mutator == "overcount_count_leak":
+        rows = ftbl.to_pylist()
+        for r in rows:
+            if r["reconciliation_grade"] == "overcount_quarantined":
+                r["all_contests_undervotes"] = 10.0
+                break
+        _rewrite_manifest_entry(
+            stage,
+            manifest,
+            mod.CVR_FORENSICS_TABLE,
+            pa.Table.from_pylist(rows, schema=mod.CVR_FORENSICS_SCHEMA),
+        )
+    elif mutator == "eavs_dup":
+        metrics["benchmarks"]["eavs_county_dups"] = 1
+    elif mutator == "enr_summary":
+        metrics["summary_rows_retained"] = 1
+    elif mutator == "enr_coexist_total":
+        metrics["coexisting_total_and_split_count"] = 1
+    elif mutator == "enr_bad_cert":
+        rows = etbl.to_pylist()
+        for r in rows:
+            if r["State_Abbr"] == "TN":
+                r["is_certified_complete"] = True
+                break
+        _rewrite_manifest_entry(
+            stage,
+            manifest,
+            mod.ENR_BALLOT_MODE_TABLE,
+            pa.Table.from_pylist(rows, schema=mod.ENR_BALLOT_MODE_SCHEMA),
+        )
+    elif mutator == "private_key":
+        metrics["input_silver_r2_keys"].append("silver_private/v1/secret.parquet")
+    elif mutator == "tables_parquet":
+        metrics["input_silver_r2_keys"].append("silver/v1/pdf_reports/arch_pdf_tables.parquet")
+    elif mutator == "nationscape_leak":
+        metrics["nationscape_rows_retained"] = 1
+    elif mutator == "bad_mirror_key":
+        manifest["artifacts"][0]["mirror_key"] = "silver/v1/derived/bad.parquet"
+    elif mutator == "hash_mismatch":
+        manifest["artifacts"][0]["sha256"] = "0" * 64
+    elif mutator == "determinism_mismatch":
+        metrics["determinism_mismatches"] = ["silver_coverage_rollup.parquet"]
+
+    with pytest.raises(mod.RollupGateError) as exc_info:
+        mod.validate_rollups_and_gates(stage, manifest, build_metrics=metrics, canary_targets=True)
+    assert exc_info.value.gates_report[expected_gate]["passed"] is False
+
+
+def test_select_catalog_artifacts_lineage_and_guards() -> None:
+    catalog = {
+        "release_ordinal": 3,
+        "families": {
+            "cvr_canonical": {
+                "artifacts": [
+                    {
+                        "silver_r2_key": (
+                            "silver/v1/cvr_canonical/tier22c_cvr_il_mi_pa_tn_pa.parquet"
+                        ),
+                        "raw_r2_keys": [],
+                        "raw_r2_keys_truncated": True,
+                    },
+                    {
+                        "silver_r2_key": "silver/v1/cvr_canonical/unrelated_county.parquet",
+                        "raw_r2_keys": ["raw/unrelated/foo.csv"],
+                        "raw_r2_keys_truncated": False,
+                    },
+                ]
+            },
+            "enr": {
+                "artifacts": [
+                    {
+                        "silver_r2_key": "silver/v1/enr/election_results_canonical.parquet",
+                        "raw_r2_keys": [],
+                    }
+                ]
+            },
+            "pdf_reports": {
+                "artifacts": [
+                    {
+                        "silver_r2_key": "silver/v1/pdf_reports/arch_pdf_summary.parquet",
+                        "raw_r2_keys": [],
+                    },
+                    {
+                        "silver_r2_key": "silver/v1/pdf_reports/arch_pdf_tables.parquet",
+                        "raw_r2_keys": [],
+                    },
+                ]
+            },
+        },
+    }
+    lineage = {
+        "entries": {
+            "silver/v1/cvr_canonical/tier22c_cvr_il_mi_pa_tn_pa.parquet": {
+                "raw_r2_keys": ["raw/fetched-tier-bc/tier22c_cvr_il_mi_pa_tn/pa/allegheny.csv.gz"]
+            }
+        }
+    }
+    sel = mod.select_catalog_artifacts(catalog, lineage, canary_targets=True)
+    assert [a["silver_r2_key"] for a in sel["cvr_canonical"]] == [
+        "silver/v1/cvr_canonical/tier22c_cvr_il_mi_pa_tn_pa.parquet"
+    ]
+    assert sel["cvr_canonical"][0]["hydrated_raw_r2_keys"] == [
+        "raw/fetched-tier-bc/tier22c_cvr_il_mi_pa_tn/pa/allegheny.csv.gz"
+    ]
+    assert [a["silver_r2_key"] for a in sel["pdf_reports"]] == [
+        "silver/v1/pdf_reports/arch_pdf_summary.parquet"
+    ]
+
+    with pytest.raises(ValueError, match="release_ordinal"):
+        mod.select_catalog_artifacts({"release_ordinal": 2, "families": {}}, {"entries": {}})
+
+    bad_cat = {
+        "release_ordinal": 3,
+        "families": {
+            "cvr_canonical": {"artifacts": [{"silver_r2_key": "silver_private/v1/x.parquet"}]}
+        },
+    }
+    with pytest.raises(ValueError, match="private-enclave"):
+        mod.select_catalog_artifacts(bad_cat, {"entries": {}})
+
+    with pytest.raises(ValueError, match="missing from silver_lineage"):
+        mod.select_catalog_artifacts(catalog, {"entries": {}}, canary_targets=True)
+
+
+def test_ensure_benchmarks_downloads_verifies_and_caches(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import hashlib
+
+    payloads: dict[str, bytes] = {}
+    logical_tables: list[dict[str, Any]] = []
+    for name in mod.BENCHMARK_TABLE_NAMES:
+        raw = f"parquet-bytes-for-{name}".encode()
+        sha = hashlib.sha256(raw).hexdigest()
+        url = f"https://example.test/objects/{sha}/{name}.parquet"
+        payloads[url] = raw
+        logical_tables.append(
+            {
+                "table_name": name,
+                "members": [
+                    {
+                        "url": url,
+                        "sha256": sha,
+                        "size": len(raw),
+                        "remote_key": f"data/objects/{sha}/{name}.parquet",
+                    }
+                ],
+            }
+        )
+    rel_url = "https://example.test/rel/release.manifest.json"
+    cat_url = "https://example.test/current.json"
+    payloads[cat_url] = json.dumps(
+        {"release_manifest": {"remote_key": "rel/release.manifest.json"}}
+    ).encode()
+    payloads[rel_url] = json.dumps({"logical_tables": logical_tables}).encode()
+
+    calls: list[str] = []
+
+    def _fake_fetch(url: str, *, user_agent: str = mod.DEFAULT_BENCHMARK_USER_AGENT) -> bytes:
+        assert "civictechdc/dad_data" in user_agent
+        calls.append(url)
+        return payloads[url]
+
+    monkeypatch.setattr(mod, "_fetch_bytes_url", _fake_fetch)
+    cache_dir = tmp_path / "cache"
+    paths_1 = mod.ensure_benchmarks(cache_dir, catalog_url=cat_url, base_url="https://example.test")
+    assert set(paths_1.keys()) == set(mod.BENCHMARK_TABLE_NAMES)
+    assert len(calls) == 5
+
+    # Second call reuses verified local cache with zero fetches.
+    calls.clear()
+    paths_2 = mod.ensure_benchmarks(cache_dir, catalog_url=cat_url, base_url="https://example.test")
+    assert paths_2 == paths_1
+    assert calls == []
