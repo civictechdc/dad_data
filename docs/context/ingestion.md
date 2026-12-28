@@ -26,7 +26,7 @@ Shared SQL/metadata fragments live in `shared/` (28 files), and `limits.json` ca
 - `functions/notice_reason_shares/run.py:notice_reason_shares` — imports `eavs.state_topic_metrics`.
 - `functions/state_survey_ratios/run.py:KEYS` — imports 7 helpers from `eavs.state_topic_metrics` (config in `functions/state_survey_ratios/function.json`, 712L).
 - `functions/precinct_towns/rules.py:load_ct_town_table` — imports `eavs.fips` and `eavs.io` (note `eavs.io` was deleted upstream in `eavs_clc` `3a441c4`).
-- `functions/eric_membership/rules.py:derive_eric_cycle_membership` & `functions/eric_membership/eric_membership_timeline.csv` — native pure-Python/Arrow bitemporal ERIC timeline rules (`functions/eric_membership/run.py:eric_membership`, 0 `eavs` imports; 339L rules + 38L CSV, MIT-derived per `LICENSES/eavs_clc-MIT.txt`).
+- `functions/eric_membership/rules.py:derive_eric_cycle_membership` & `functions/eric_membership/eric_membership_timeline.csv` — native pure-Python/Arrow bitemporal ERIC timeline rules (`functions/eric_membership/run.py:eric_membership`, 0 `eavs` imports; 418L rules + 38L CSV, MIT-derived per `LICENSES/eavs_clc-MIT.txt`).
 - Config files: `project.ddk.json` (256L, 230 artifacts), `sources.odps.json` (227L), `limits.json` (`compute_threads: 4`, `batch_rows: 8192`).
 
 ## Invariants & Gotchas
@@ -41,8 +41,8 @@ Shared SQL/metadata fragments live in `shared/` (28 files), and `limits.json` ca
 
 ## DI Seams & Test Surface
 
-- Pure-Python dispatch: `READERS` dictionary maps format names to standalone readers accepting `(bytes | Path, read)`.
-- Fast tests (`tests/test_read.py`, 1,747L, 74 test functions / 91 items; `tests/test_contracts.py`, 104L, 5 test functions / 5 items; `tests/test_eric_membership.py`, 400L, 8 test functions / 23 items; total 87 test functions / 119 parametrized pytest items):
+- Pure-Python dispatch: `READERS` dictionary maps format names to standalone readers accepting `(bytes | Path, read)`; `derive_eric_cycle_membership(..., timeline_path=...)` injects custom ERIC timeline CSVs without mutating module state.
+- Fast tests (`tests/test_read.py`, 1,747L, 74 test functions / 91 items; `tests/test_contracts.py`, 104L, 5 test functions / 5 items; `tests/test_eric_membership.py`, 669L, 11 test functions / 38 items; total 90 test functions / 134 parametrized pytest items):
   - `uv run pytest tests/test_read.py tests/test_contracts.py tests/test_eric_membership.py`
   - `uv run ddk check project.ddk.json`
   - `uv run docspec --limits limits.json test-functions --catalog functions` (requires `docspec` binary).
@@ -60,4 +60,5 @@ Shared SQL/metadata fragments live in `shared/` (28 files), and `limits.json` ca
 
 - **God-file seam extraction (`tk` `seicdd-w1e8`):** `read.py` (1,528L) mixes HTTP/robots/R2 mirror fetching, archive streaming, format readers, and privacy guards — apply no-growth ratchet and split along those seams only by coordinating `answers.py:recipe()` and `.github/workflows/survey.yml`.
 - **Native-DDK migration (with `expert-eavs-upstream`):** Replace the remaining 3 `eavs.*` imports in `functions/` (`precinct_towns`, `notice_reason_shares`, `state_survey_ratios`; `eric_membership` migrated to `functions/eric_membership/rules.py`) so `pyproject.toml` can drop the pinned `mikewolfd/eavs_clc` dependency.
+- **ERIC timeline unification (with `expert-site`):** Reconcile `functions/eric_membership/eric_membership_timeline.csv` (`MN` `2014-08-01`) vs `site/src/data/eric_membership_timeline.csv` (`MN` `2014-09-01`) once `seeufdd-k5bb` drops `eavs`.
 - **Large contract config:** Review `functions/state_survey_ratios/function.json` (712L) for repeated schema blocks if adding new survey metrics.

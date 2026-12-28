@@ -111,7 +111,11 @@ ERIC_INTERCYCLE_STATUSES: tuple[str, ...] = (
     "rejoined_mid_cycle",
 )
 _VALID_JOIN_PRECISIONS: frozenset[str] = frozenset({"day", "month", "year"})
-_FIPS2_RE: re.Pattern[str] = re.compile(r"^\d{2}$")
+_FIPS2_RE: re.Pattern[str] = re.compile(r"\A[0-9]{2}\Z")
+_INT_RE: re.Pattern[str] = re.compile(r"[+-]?[0-9]+")
+_DIGITS_RE: re.Pattern[str] = re.compile(r"[0-9]+")
+_EXTRA = object()
+_MISSING = object()
 
 _ERIC_TIMELINE_SCHEMA: pa.Schema = pa.schema(
     [
@@ -141,10 +145,21 @@ def federal_general_election_day(year: int) -> date:
     return date(year, 11, 2 + (7 - date(year, 11, 1).weekday()) % 7)
 
 
+def _unwrap_scalar(raw: object) -> object:
+    return raw.as_py() if isinstance(raw, pa.Scalar) else raw
+
+
 def _parse_iso(val: object, *, field: str, label: str) -> date | None:
-    if val is None or pd.isna(val) or not str(val).strip():
+    unwrapped = _unwrap_scalar(val)
+    if unwrapped is None:
         return None
-    text = str(val).strip()
+    if not pd.api.types.is_scalar(unwrapped):
+        raise ValueError(f"Invalid ISO date {val!r} for {field} ({label}).")
+    if pd.isna(unwrapped):
+        return None
+    text = str(unwrapped).strip()
+    if not text:
+        return None
     try:
         return date.fromisoformat(text)
     except ValueError as exc:
@@ -187,17 +202,84 @@ def _rows_to_arrow_frame(
     return pa.Table.from_arrays(arrays, schema=schema).to_pandas(types_mapper=pd.ArrowDtype)
 
 
+def _coerce_state(raw: object) -> str:
+    val = _unwrap_scalar(raw)
+    if val is None or not pd.api.types.is_scalar(val) or pd.isna(val) or not isinstance(val, str):
+        raise ValueError(f"Invalid, null or blank state_abbr {raw!r}.")
+    text = val.strip().upper()
+    if not text:
+        raise ValueError(f"Invalid, null or blank state_abbr {raw!r}.")
+    return text
+
+
 def _coerce_year(raw: object) -> int:
-    if isinstance(raw, bool) or pd.api.types.is_bool(raw):
-        raise ValueError(f"Federal general election year must be an even integer, got {raw!r}.")
-    return int(raw)
+    val = _unwrap_scalar(raw)
+    err = f"Federal general election year must be an even integer, got {raw!r}."
+    if (
+        val is None
+        or not pd.api.types.is_scalar(val)
+        or pd.isna(val)
+        or isinstance(val, bool)
+        or pd.api.types.is_bool(val)
+        or pd.api.types.is_float(val)
+    ):
+        raise ValueError(err)
+    if pd.api.types.is_integer(val):
+        return int(val)
+    if isinstance(val, str) and _INT_RE.fullmatch(text := val.strip()):
+        return int(text)
+    raise ValueError(err)
+
+
+def _coerce_positive_spell(raw: object, *, label: str) -> int:
+    val = _unwrap_scalar(raw)
+    err = f"Invalid membership_spell {raw!r} for {label}."
+    if (
+        val is None
+        or not pd.api.types.is_scalar(val)
+        or pd.isna(val)
+        or isinstance(val, bool)
+        or pd.api.types.is_bool(val)
+        or pd.api.types.is_float(val)
+    ):
+        raise ValueError(err)
+    if pd.api.types.is_integer(val):
+        spell_num = int(val)
+    elif isinstance(val, str) and _DIGITS_RE.fullmatch(text := val.strip()):
+        spell_num = int(text)
+    else:
+        raise ValueError(err)
+    if spell_num < 1:
+        raise ValueError(err)
+    return spell_num
+
+
+def _validate_spell_chronology(sp: _EricSpell, *, label: str) -> None:
+    if any(dt is not None and dt < sp.join_dt for dt in (sp.exit_ann, sp.exit_eff, sp.exit_op)):
+        raise ValueError(f"Exit date precedes join_date ({sp.join_dt}) for {label}.")
+    if sp.exit_eff and (
+        (sp.exit_ann and sp.exit_ann > sp.exit_eff) or (sp.exit_op and sp.exit_op > sp.exit_eff)
+    ):
+        raise ValueError(f"Announced/operational exit exceeds exit_effective_date for {label}.")
+
+
+def _validate_state_spells(by_state: dict[str, list[_EricSpell]]) -> None:
+    for st, spells in by_state.items():
+        ordered = sorted(spells, key=lambda s: s.spell)
+        for prev, curr in pairwise(ordered):
+            if (
+                prev.exit_eff is None
+                or prev.exit_eff > curr.join_dt
+                or (prev.exit_op is not None and prev.exit_op > curr.join_dt)
+            ):
+                raise ValueError(f"Overlapping ERIC spells for {st}: {prev.spell} vs {curr.spell}.")
 
 
 def load_eric_timeline(path: Path = ERIC_TIMELINE_PATH) -> pd.DataFrame:
     """Load and validate the audited bitemporal ERIC membership interval CSV."""
     csv_path = Path(path)
     with csv_path.open("r", encoding="utf-8", newline="") as f:
-        reader = csv.DictReader(f)
+        reader = csv.DictReader(f, restkey=_EXTRA, restval=_MISSING)
         if tuple(reader.fieldnames or ()) != ERIC_TIMELINE_COLUMNS:
             raise ValueError(f"ERIC timeline {csv_path} columns != {ERIC_TIMELINE_COLUMNS}.")
         rows = list(reader)
@@ -210,6 +292,8 @@ def load_eric_timeline(path: Path = ERIC_TIMELINE_PATH) -> pd.DataFrame:
     by_state: dict[str, list[_EricSpell]] = {}
 
     for i, raw in enumerate(rows, start=2):
+        if _EXTRA in raw or any(v is _MISSING for v in raw.values()):
+            raise ValueError(f"ERIC timeline {csv_path} row {i} has wrong column count.")
         st = (raw["state_abbr"] or "").strip().upper()
         if st not in EAVS_STATE_ABBRS:
             raise ValueError(f"Invalid or unknown state_abbr {raw['state_abbr']!r} at row {i}.")
@@ -218,9 +302,7 @@ def load_eric_timeline(path: Path = ERIC_TIMELINE_PATH) -> pd.DataFrame:
             raise ValueError(f"Invalid 2-digit state_fips {fips!r} for {st} row {i}.")
         if fips_by_state.setdefault(st, fips) != fips:
             raise ValueError(f"Inconsistent state_fips for {st}: {fips_by_state[st]} vs {fips}.")
-        spell_raw = (raw["membership_spell"] or "").strip()
-        if not (spell_raw.isascii() and spell_raw.isdigit()) or (spell_num := int(spell_raw)) < 1:
-            raise ValueError(f"Invalid membership_spell {spell_raw!r} at row {i}.")
+        spell_num = _coerce_positive_spell(raw["membership_spell"], label=f"{st} row {i}")
         if (st, spell_num) in seen_keys:
             raise ValueError(f"Duplicate ERIC timeline primary key ({st!r}, {spell_num}) row {i}.")
         seen_keys.add((st, spell_num))
@@ -230,12 +312,7 @@ def load_eric_timeline(path: Path = ERIC_TIMELINE_PATH) -> pd.DataFrame:
         precision = (raw["join_date_precision"] or "").strip().lower()
         if precision not in _VALID_JOIN_PRECISIONS:
             raise ValueError(f"Invalid join_date_precision {precision!r} for {label}.")
-        if any(dt is not None and dt < sp.join_dt for dt in (sp.exit_ann, sp.exit_eff, sp.exit_op)):
-            raise ValueError(f"Exit date precedes join_date ({sp.join_dt}) for {label}.")
-        if sp.exit_eff and (
-            (sp.exit_ann and sp.exit_ann > sp.exit_eff) or (sp.exit_op and sp.exit_op > sp.exit_eff)
-        ):
-            raise ValueError(f"Announced/operational exit exceeds exit_effective_date for {label}.")
+        _validate_spell_chronology(sp, label=label)
         source_url = (raw["primary_source_url"] or "").strip()
         if not source_url.startswith("https://"):
             raise ValueError(f"primary_source_url must start with https:// for {label}.")
@@ -245,13 +322,7 @@ def load_eric_timeline(path: Path = ERIC_TIMELINE_PATH) -> pd.DataFrame:
         notes = (raw["notes"] or "").strip() or None
         cleaned_rows.append((st, fips, meta[0], meta[1], precision, *meta[2:], source_url, notes))
 
-    for st, spells in by_state.items():
-        ordered = sorted(spells, key=lambda s: s.spell)
-        for prev, curr in pairwise(ordered):
-            ends = [d for d in (prev.exit_eff, prev.exit_op) if d is not None]
-            if not ends or max(ends) > curr.join_dt:
-                raise ValueError(f"Overlapping ERIC spells for {st}: {prev.spell} vs {curr.spell}.")
-
+    _validate_state_spells(by_state)
     return _rows_to_arrow_frame(cleaned_rows, _ERIC_TIMELINE_SCHEMA)
 
 
@@ -271,6 +342,10 @@ def derive_eric_cycle_membership(
     every cycle row overlapping that spell; filter on
     `eric_member_intercycle == "exited_mid_cycle"` to identify mid-cycle exits.
     """
+    if not isinstance(use_operational_exit, bool):
+        raise TypeError(f"use_operational_exit must be a bool, got {use_operational_exit!r}.")
+    if isinstance(states, (str, bytes)):
+        raise TypeError("states must be a sequence of state codes, not a single string.")
     timeline = load_eric_timeline(timeline_path) if timeline_df is None else timeline_df
     req = set(ERIC_TIMELINE_COLUMNS[:8]) - {"state_fips", "join_date_precision"}
     if missing := sorted(req - set(timeline.columns)):
@@ -283,16 +358,14 @@ def derive_eric_cycle_membership(
     target_states = (
         sorted(EAVS_STATE_ABBRS)
         if states is None
-        else list(dict.fromkeys(str(s).strip().upper() for s in states))
+        else list(dict.fromkeys(_coerce_state(s) for s in states))
     )
 
     parsed_records: list[tuple[str, int, dict[str, object]]] = []
     seen_keys: set[tuple[str, int]] = set()
-    for row in timeline.to_dict(orient="records"):
-        raw_st = row["state_abbr"]
-        if raw_st is None or pd.isna(raw_st) or not (st := str(raw_st).strip().upper()):
-            raise ValueError("ERIC timeline contains null or blank state_abbr.")
-        spell_num = int(row["membership_spell"])
+    for i, row in enumerate(timeline.to_dict(orient="records"), start=1):
+        st = _coerce_state(row["state_abbr"])
+        spell_num = _coerce_positive_spell(row["membership_spell"], label=f"{st} row {i}")
         if (st, spell_num) in seen_keys:
             raise ValueError(
                 "ERIC timeline contains duplicate (state_abbr, membership_spell) rows."
@@ -301,10 +374,16 @@ def derive_eric_cycle_membership(
         parsed_records.append((st, spell_num, row))
 
     spells_by_state: dict[str, list[tuple[_EricSpell, date | None]]] = {}
+    raw_spells_by_state: dict[str, list[_EricSpell]] = {}
     for st, spell_num, row in sorted(parsed_records, key=lambda item: (item[0], item[1])):
-        sp = _EricSpell.from_row(row, spell_num=spell_num, label=f"{st} spell {spell_num}")
+        label = f"{st} spell {spell_num}"
+        sp = _EricSpell.from_row(row, spell_num=spell_num, label=label)
+        _validate_spell_chronology(sp, label=label)
         eff_end = sp.exit_op if (use_operational_exit and sp.exit_op is not None) else sp.exit_eff
         spells_by_state.setdefault(st, []).append((sp, eff_end))
+        raw_spells_by_state.setdefault(st, []).append(sp)
+
+    _validate_state_spells(raw_spells_by_state)
 
     out_rows: list[tuple[object, ...]] = []
     for year, t_start, t_end in year_windows:
