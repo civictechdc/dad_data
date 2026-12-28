@@ -372,42 +372,56 @@ def _atomic_write_bytes(dest: Path, data: bytes) -> tuple[int, str]:
     return len(data), hashlib.sha256(data).hexdigest()
 
 
+def _stream_response_to_file(
+    response: httpx.Response,
+    dest: Path,
+    label: str,
+    *,
+    fmt: str | None = None,
+    check_html: bool = False,
+    expected_sha256: str | None = None,
+    chunk_size: int | None = None,
+) -> tuple[int, str]:
+    response.raise_for_status()
+    if response.status_code == 206:
+        where = " from R2 mirror" if expected_sha256 is not None else ""
+        raise ValueError(f"{label}: unexpected HTTP 206 partial content{where}")
+    expected, content_type = _expected_length(response), response.headers.get("content-type", "")
+    digest, size, prefix, checked = hashlib.sha256(), 0, bytearray(), False
+    with _atomic_file(dest) as out:
+        for chunk in response.iter_bytes(chunk_size=chunk_size):
+            if not chunk:
+                continue
+            if check_html and not checked:
+                prefix.extend(chunk[: 2048 - len(prefix)])
+                if len(prefix) >= 2048:
+                    refuse_html_stub(label, bytes(prefix), content_type, fmt)
+                    checked = True
+            digest.update(chunk)
+            out.write(chunk)
+            size += len(chunk)
+        if check_html and not checked and prefix:
+            refuse_html_stub(label, bytes(prefix), content_type, fmt)
+        if expected is not None and size != expected:
+            raise httpx.RemoteProtocolError(
+                f"{label}: expected {expected} bytes from Content-Length, got {size}"
+            )
+        actual = digest.hexdigest()
+        if expected_sha256 is not None and actual != expected_sha256:
+            raise ValueError(
+                f"{label}: R2 mirror SHA-256 mismatch (expected {expected_sha256}, got {actual})"
+            )
+    return size, actual
+
+
 def _stream_download_to_file(address: str, read: dict, dest: Path) -> tuple[int, str]:
     """Stream one GET/POST response to disk, computing size and SHA-256 in a single pass."""
     refuse_closed(address)
     method, kwargs = ("POST", {"data": read["form"]}) if "form" in read else ("GET", {})
     with _http_client() as client, client.stream(method, address, **kwargs) as response:
-        response.raise_for_status()
-        if response.status_code == 206:
-            raise ValueError(f"{response.url}: unexpected HTTP 206 partial content")
-        expected = _expected_length(response)
-        digest = hashlib.sha256()
-        size = 0
-        prefix = bytearray()
-        checked_stub = False
-        content_type = response.headers.get("content-type", "")
-        fmt = read.get("format")
-        with _atomic_file(dest) as out:
-            for chunk in response.iter_bytes():
-                if not chunk:
-                    continue
-                if not checked_stub:
-                    need = 2048 - len(prefix)
-                    if need > 0:
-                        prefix.extend(chunk[:need])
-                    if len(prefix) >= 2048:
-                        refuse_html_stub(str(response.url), bytes(prefix), content_type, fmt)
-                        checked_stub = True
-                digest.update(chunk)
-                out.write(chunk)
-                size += len(chunk)
-            if not checked_stub and prefix:
-                refuse_html_stub(str(response.url), bytes(prefix), content_type, fmt)
-            if expected is not None and size != expected:
-                raise httpx.RemoteProtocolError(
-                    f"{response.url}: expected {expected} bytes from Content-Length, got {size}"
-                )
-        return size, digest.hexdigest()
+        return _stream_response_to_file(
+            response, dest, str(response.url), fmt=read.get("format"), check_html=True
+        )
 
 
 def _hash_file(path: Path) -> tuple[int, str]:
@@ -435,16 +449,38 @@ def unpacked(content: bytes | Path, read: dict) -> BinaryIO:
     return zipfile.ZipFile(file).open(read["member"]) if "member" in read else file
 
 
+def _is_ignored_zip_member(name: str) -> bool:
+    """True for directory entries, `__MACOSX/` trees, and macOS AppleDouble/Finder metadata."""
+    norm = name.replace("\\", "/")
+    parts = [part for part in norm.split("/") if part]
+    return (
+        not parts
+        or norm.endswith("/")
+        or any(part.upper() == "__MACOSX" for part in parts)
+        or parts[-1].startswith("._")
+        or parts[-1] == ".DS_Store"
+    )
+
+
+def _matching_zip_members(archive: zipfile.ZipFile, pattern: str) -> list[str]:
+    """Return sorted non-metadata archive members matching `pattern`, or fail closed."""
+    found = sorted(
+        name
+        for name in archive.namelist()
+        if not _is_ignored_zip_member(name) and fnmatch.fnmatchcase(name, pattern)
+    )
+    if not found:
+        raise ValueError(f"no file inside it is named {pattern}")
+    return found
+
+
 def files_inside(content: bytes | Path, read: dict) -> list[dict]:
     """The settings for each file to read. A `*` in `member` can name many files inside a zip."""
     if "*" not in read.get("member", ""):
         return [read]
     source = content.open("rb") if isinstance(content, Path) else io.BytesIO(content)
     with source, zipfile.ZipFile(source) as archive:
-        names = archive.namelist()
-    found = sorted(name for name in names if fnmatch.fnmatchcase(name, read["member"]))
-    if not found:
-        raise ValueError(f"no file inside it is named {read['member']}")
+        found = _matching_zip_members(archive, read["member"])
     return [{**read, "member": name} for name in found]
 
 
@@ -590,7 +626,7 @@ def read_ranked_votes(content: bytes, read: dict) -> pa.Table:
         if several := [c["Description"] for c in contests.values() if c["VoteFor"] > 1]:
             raise ValueError(f"a voter could choose several people for {', '.join(several)}")
         counts = Counter()
-        for name in fnmatch.filter(files.namelist(), "CvrExport_*.json"):
+        for name in _matching_zip_members(files, "CvrExport_*.json"):
             cvr_doc = json.loads(files.read(name))
             refuse_private_file(_observed_keys([cvr_doc], max_depth=16), read)
             for ballot in cvr_doc["Sessions"]:
@@ -1070,10 +1106,7 @@ def column_to_string(column: pa.ChunkedArray) -> pa.ChunkedArray:
 def read_parquet(content: bytes, read: dict) -> pa.Table:
     refuse_private_file(pq.read_schema(io.BytesIO(content)).names, read)
     table = pq.read_table(io.BytesIO(content), columns=read.get("columns"))
-    return pa.table(
-        [column_to_string(column) for column in table.columns],
-        names=table.column_names,
-    )
+    return pa.table([column_to_string(c) for c in table.columns], names=table.column_names)
 
 
 READERS = {
@@ -1158,15 +1191,9 @@ def raw_table(address: str, read: dict, content: bytes) -> pa.Table:
 
 def request(address: str, read: dict) -> str:
     """What was asked of the publisher. Tables that ask the same thing share one download."""
-    asked = [
-        address,
-        read.get("format"),
-        read.get("rows"),
-        read.get("next"),
-        read.get("group"),
-    ] + ([read["where"]] if "where" in read else [])
-    if read.get("format") in PAGED:
-        asked += [read.get("filters"), read["columns"]]
+    asked = [address, read.get("format"), read.get("rows"), read.get("next"), read.get("group")]
+    asked += [read["where"]] if "where" in read else []
+    asked += [read.get("filters"), read["columns"]] if read.get("format") in PAGED else []
     asked += [read[setting] for setting in ("form", "totals") if setting in read]
     asked += [read["search"], search_words(read)] if "search" in read else []
     return json.dumps(asked, sort_keys=True)
@@ -1208,13 +1235,9 @@ def _with_retries[T](call: Callable[[], T]) -> T:
 
 
 def _download_with_retries_to_file(address: str, read: dict, dest: Path) -> tuple[int, str]:
-    use_stream = (
-        "://" in address
-        and download is _DEFAULT_DOWNLOAD
-        and read.get("format") not in PAGED
-        and "next" not in read
-        and read.get("format") != "socrata"
-    )
+    fmt = read.get("format")
+    streamable = download is _DEFAULT_DOWNLOAD and "next" not in read and fmt != "socrata"
+    use_stream = "://" in address and streamable and fmt not in PAGED
 
     def attempt() -> tuple[int, str]:
         if download is _DEFAULT_DOWNLOAD and "://" not in address:
@@ -1283,48 +1306,6 @@ def _r2_http_client(token: str) -> httpx.Client:
     )
 
 
-def _stream_r2_mirror_once(
-    mirror_key: str,
-    expected_sha256: str,
-    dest: Path,
-    account_id: str,
-    bucket: str,
-    token: str,
-) -> tuple[int, str]:
-    quoted_account = urllib.parse.quote(account_id, safe="")
-    quoted_bucket = urllib.parse.quote(bucket, safe="")
-    quoted_key = urllib.parse.quote(mirror_key, safe="/")
-    url = (
-        f"https://api.cloudflare.com/client/v4/accounts/{quoted_account}"
-        f"/r2/buckets/{quoted_bucket}/objects/{quoted_key}"
-    )
-    with _r2_http_client(token) as client, client.stream("GET", url) as response:
-        response.raise_for_status()
-        if response.status_code == 206:
-            raise ValueError(f"{mirror_key}: unexpected HTTP 206 partial content from R2 mirror")
-        expected_len = _expected_length(response)
-        digest = hashlib.sha256()
-        size = 0
-        with _atomic_file(dest) as out:
-            for chunk in response.iter_bytes(chunk_size=1 << 20):
-                if not chunk:
-                    continue
-                digest.update(chunk)
-                out.write(chunk)
-                size += len(chunk)
-            if expected_len is not None and size != expected_len:
-                raise httpx.RemoteProtocolError(
-                    f"{mirror_key}: expected {expected_len} bytes from Content-Length, got {size}"
-                )
-            actual = digest.hexdigest()
-            if actual != expected_sha256:
-                raise ValueError(
-                    f"{mirror_key}: R2 mirror SHA-256 mismatch "
-                    f"(expected {expected_sha256}, got {actual})"
-                )
-        return size, actual
-
-
 def _download_r2_mirror_to_file(
     mirror_key: str,
     expected_sha256: str,
@@ -1334,9 +1315,19 @@ def _download_r2_mirror_to_file(
     token: str,
 ) -> tuple[int, str]:
     """Stream one pinned object from private R2 with retries, SHA-256 check, and atomic write."""
-    return _with_retries(
-        lambda: _stream_r2_mirror_once(mirror_key, expected_sha256, dest, account_id, bucket, token)
+    quote = urllib.parse.quote
+    url = (
+        f"https://api.cloudflare.com/client/v4/accounts/{quote(account_id, safe='')}"
+        f"/r2/buckets/{quote(bucket, safe='')}/objects/{quote(mirror_key, safe='/')}"
     )
+
+    def _once() -> tuple[int, str]:
+        with _r2_http_client(token) as client, client.stream("GET", url) as response:
+            return _stream_response_to_file(
+                response, dest, mirror_key, expected_sha256=expected_sha256, chunk_size=1 << 20
+            )
+
+    return _with_retries(_once)
 
 
 def fetch(address: str, read: dict, folder: Path, refresh: bool = False) -> tuple[Path, dict]:
@@ -1386,14 +1377,13 @@ def fetch(address: str, read: dict, folder: Path, refresh: bool = False) -> tupl
                 size, digest = _download_r2_mirror_to_file(
                     mirror_key, read["sha256"], raw, *mirror_cfg
                 )
-            elif read.get("merged_copy"):
-                raise FileNotFoundError(
-                    f"The publisher asks programs to stay out. Copy our saved file of {address} from the last release to {raw}"
-                )
             else:
-                raise FileNotFoundError(
-                    f"The publisher asks programs to stay out. Download {address} in a browser and save it as {raw}"
+                hint = (
+                    f"Copy our saved file of {address} from the last release to {raw}"
+                    if read.get("merged_copy")
+                    else f"Download {address} in a browser and save it as {raw}"
                 )
+                raise FileNotFoundError(f"The publisher asks programs to stay out. {hint}")
         else:
             size, digest = _hash_file(raw)
             if digest != read["sha256"]:

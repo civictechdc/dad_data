@@ -162,6 +162,66 @@ def test_files_inside_a_zip_can_be_read_together():
         read.raw_table("a", {**how, "member": "c/*.csv"}, packed.getvalue())
 
 
+@pytest.mark.parametrize(
+    ("name", "ignored"),
+    [
+        ("", True),
+        ("b/", True),
+        ("b/fake.csv/", True),
+        ("b\\fake.csv\\", True),
+        ("__MACOSX/b/1.csv", True),
+        ("__macosx/b/4.csv", True),
+        ("__MACOSX\\._1.csv", True),
+        ("b/._2.csv", True),
+        ("b\\._3.csv", True),
+        (".DS_Store", True),
+        ("b/.DS_Store", True),
+        ("b/1.csv", False),
+        ("b/my__MACOSX_ok.csv", False),
+        ("b/data_._ok.csv", False),
+    ],
+)
+def test_is_ignored_zip_member(name, ignored):
+    assert read._is_ignored_zip_member(name) is ignored
+
+
+def test_zip_wildcards_filter_metadata_and_fail_closed():
+    junk = b"\x00\xff\xfe__GARBAGE__"
+    mixed = io.BytesIO()
+    with zipfile.ZipFile(mixed, "w") as archive:
+        for name in ("b/1.csv", "b/2.csv", "b/my__MACOSX_ok.csv", "b/data_._ok.csv"):
+            archive.writestr(name, f"a\n{name.split('/')[-1]}\n")
+        for name in (
+            "__MACOSX/b/1.csv",
+            "__MACOSX/b/._1.csv",
+            "b/._2.csv",
+            "__MACOSX\\._1.csv",
+            "b\\._3.csv",
+            "__macosx/b/4.csv",
+            ".DS_Store",
+            "b/",
+            "b/fake.csv/",
+            "b\\fake.csv\\",
+        ):
+            archive.writestr(name, junk)
+    expected = [{"a": n} for n in ("1.csv", "2.csv", "data_._ok.csv", "my__MACOSX_ok.csv")]
+    for pat in ("*.csv", "b/*.csv", "*/*.csv"):
+        assert (
+            read.raw_table("a", {"format": "csv", "member": pat}, mixed.getvalue()).to_pylist()
+            == expected
+        )
+    only_meta = io.BytesIO()
+    with zipfile.ZipFile(only_meta, "w") as archive:
+        for name in ("__MACOSX/a.csv", "._a.csv", "__MACOSX\\._a.csv", "dir.csv/", "dir.csv\\"):
+            archive.writestr(name, junk)
+    for call in (
+        lambda: read.files_inside(only_meta.getvalue(), {"format": "csv", "member": "*.csv"}),
+        lambda: read.raw_table("a", {"format": "csv", "member": "*.csv"}, only_meta.getvalue()),
+    ):
+        with pytest.raises(ValueError, match="no file inside it"):
+            call()
+
+
 def test_leaving_out_a_private_column_does_not_make_a_file_allowed():
     with pytest.raises(ValueError, match="date_of_birth"):
         read.raw_table("a", {"format": "csv", "columns": ["n"]}, b"n,date_of_birth\n1,2\n")
@@ -993,6 +1053,8 @@ def _ranked_zip(
     *,
     doc_extra: dict | None = None,
     candidate_extra: dict | None = None,
+    extra: dict[str, bytes] | None = None,
+    include_cvr: bool = True,
 ) -> bytes:
     lists = {
         "ContestManifest.json": [{"Id": 1, "Description": "Mayor", "VoteFor": 1, "NumOfRanks": 1}],
@@ -1002,8 +1064,39 @@ def _ranked_zip(
     with zipfile.ZipFile(buf, "w") as held:
         for name, items in lists.items():
             held.writestr(name, json.dumps({"List": items}))
-        held.writestr("CvrExport_1.json", json.dumps({**(doc_extra or {}), "Sessions": sessions}))
+        if include_cvr:
+            held.writestr(
+                "CvrExport_1.json", json.dumps({**(doc_extra or {}), "Sessions": sessions})
+            )
+        for name, body in (extra or {}).items():
+            held.writestr(name, body)
     return buf.getvalue()
+
+
+def test_ranked_votes_ignores_metadata_and_fails_closed():
+    junk = b"\x00\xff\xfe__GARBAGE__"
+    meta = dict.fromkeys(
+        (
+            "__MACOSX/CvrExport_1.json",
+            "__MACOSX/._CvrExport_1.json",
+            "._CvrExport_1.json",
+            "CvrExport_sub/._CvrExport_2.json",
+            "CvrExport_sub/__MACOSX/CvrExport_3.json",
+            "CvrExport_sub\\._4.json",
+            "CvrExport_sub\\__MACOSX\\5.json",
+            "CvrExport_dir/",
+        ),
+        junk,
+    )
+    mark = {"CandidateId": 7, "Rank": 1, "IsVote": True, "IsAmbiguous": False}
+    session = {"Original": {"Cards": [{"Contests": [{"Id": 1, "Marks": [mark], "Overvotes": 0}]}]}}
+    assert read.raw_table(
+        "a", {"format": "ranked_votes"}, _ranked_zip([session], extra=meta)
+    ).to_pylist() == [{"contest": "Mayor", "ranks": "1", "choice_1": "Ann", "ballots": "1"}]
+    with pytest.raises(ValueError, match=r"no file inside it is named CvrExport_\*\.json"):
+        read.raw_table(
+            "a", {"format": "ranked_votes"}, _ranked_zip([], extra=meta, include_cvr=False)
+        )
 
 
 @pytest.mark.parametrize(
