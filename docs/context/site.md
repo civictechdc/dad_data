@@ -1,9 +1,9 @@
 # Dad Site Pod Brief (`docs/context/site.md`)
 
-- **Owned paths:** `site/**` (139 files / 82,298 LOC in `site/src/`, 23 test files, `site/e2e/`, `site/scripts/`, `site/design/`, `site/public/`, `site/package.json`), `.github/workflows/site.yml`
-- **Last verified commit:** `e69e15d` (2026-12-28)
+- **Owned paths:** `site/**` (139 files / 82,298 LOC in `site/src/`, 23 test files, `site/e2e/`, `site/scripts/`, `site/design/`, `site/public/`, `site/package.json`)
+- **Last verified commit:** `ae0095a` (2026-12-28)
 - **Expert pod:** `expert-site`
-- **Related briefs:** [INDEX.md](INDEX.md) · [TRADEOFFS.md](TRADEOFFS.md) · [tools.md](tools.md) · [quality-publish.md](quality-publish.md) · [answers.md](answers.md)
+- **Related briefs:** [INDEX.md](INDEX.md) · [TRADEOFFS.md](TRADEOFFS.md) · [tools.md](tools.md) · [quality-publish.md](quality-publish.md) · [answers.md](answers.md) · [devops-infra.md](devops-infra.md)
 
 ## Mental Model
 

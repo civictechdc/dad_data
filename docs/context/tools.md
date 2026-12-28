@@ -1,9 +1,9 @@
 # Tools & Silver Intake Pod Brief (`docs/context/tools.md`)
 
-- **Owned paths:** `tools/**` (`r2_silver_intake`, `voter_panel_partner_kit`, `nc_mail_arrival`, `survey_error_evidence`, `wait_time_poller`), `.github/workflows/tools.yml`
-- **Last verified commit:** `e69e15d` (2026-12-27)
+- **Owned paths:** `tools/**` (`r2_silver_intake`, `voter_panel_partner_kit`, `nc_mail_arrival`, `survey_error_evidence`, `wait_time_poller`)
+- **Last verified commit:** `ae0095a` (2026-12-28)
 - **Expert pod:** `expert-silver-tools`
-- **Related briefs:** [INDEX.md](INDEX.md) · [TRADEOFFS.md](TRADEOFFS.md) · [site.md](site.md) · [eavs-upstream.md](eavs-upstream.md)
+- **Related briefs:** [INDEX.md](INDEX.md) · [TRADEOFFS.md](TRADEOFFS.md) · [site.md](site.md) · [eavs-upstream.md](eavs-upstream.md) · [devops-infra.md](devops-infra.md)
 
 ## Mental Model
 

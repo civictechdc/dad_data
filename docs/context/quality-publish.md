@@ -1,9 +1,9 @@
 # Quality & Publish Pod Brief (`docs/context/quality-publish.md`)
 
-- **Owned paths:** `publish.py`, `catalog.json`, `publishers.json`, `sources/survey_*` (85 files), `answers/assets/**`, `.github/workflows/check.yml`, `.github/workflows/survey.yml`, `.github/actions/docspec/action.yml`, `tests/test_publish.py`, `tests/test_survey_rules.py`, `tests/test_odd_survey_numbers.py`, `tests/test_corrections.py`, `tests/test_wrong_rows.py`, `tests/test_survey_oom_parity.py`, `tests/broken_rows.json`
-- **Last verified commit:** `e69e15d` (2026-12-27)
+- **Owned paths:** `publish.py`, `catalog.json`, `publishers.json`, `sources/survey_*` (85 files), `answers/assets/**`, `tests/test_publish.py`, `tests/test_survey_rules.py`, `tests/test_odd_survey_numbers.py`, `tests/test_corrections.py`, `tests/test_wrong_rows.py`, `tests/test_survey_oom_parity.py`, `tests/broken_rows.json`
+- **Last verified commit:** `ae0095a` (2026-12-28)
 - **Expert pod:** `expert-quality-publish`
-- **Related briefs:** [INDEX.md](INDEX.md) · [TRADEOFFS.md](TRADEOFFS.md) · [answers.md](answers.md) · [ingestion.md](ingestion.md) · [site.md](site.md)
+- **Related briefs:** [INDEX.md](INDEX.md) · [TRADEOFFS.md](TRADEOFFS.md) · [answers.md](answers.md) · [ingestion.md](ingestion.md) · [site.md](site.md) · [devops-infra.md](devops-infra.md)
 
 ## Mental Model
 

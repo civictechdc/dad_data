@@ -2,21 +2,24 @@
 name: dad-data-expert-refactor-swarm
 description: >-
   Run, resume, audit, and maintain the persistent recurring `dad_data` Expert
-  Refactor & Context `/swarm` (6 disjoint domain pods covering ingestion,
-  answers, tools/silver intake, `site/`, quality/publish, and `eavs_clc`
-  upstream-parity & native-DDK migration, plus 8 cross-cutting, verification,
-  and ops specialists including `expert-graph-explorer` powered by `fast-search` / `fast-graph`). Enforces `docs/CODE_STYLE.md`, `docs/TEST_PLANNING.md`,
-  `docs/DOC_STANDARD.md`, `docs/DATA_GUIDELINES.md`, `docs/context/` brief hygiene (`audit_context_briefs.py`),
-  and zero personal-data or home-path leaks. Use when launching or waking a
-  recurring `dad_data` refactor wave, auditing `docs/context/` briefs, planning
-  `eavs_clc` upstream-parity/native-DDK migrations, or coordinating `site/`
-  verification across pods. Not for ad-hoc 1-2 line edits or standalone ticket
-  triage without a swarm (use `dad-data-ticket-triage`).
+  Refactor & Context `/swarm` (7 disjoint domain pods covering ingestion,
+  answers, tools/silver intake, `site/`, quality/publish, `eavs_clc`
+  upstream-parity & native-DDK migration, and DevOps/CI/`/etl-workflow`
+  efficiency, plus 8 cross-cutting, verification, and ops specialists including
+  `expert-graph-explorer` powered by `fast-search` / `fast-graph`). Enforces
+  `docs/CODE_STYLE.md`, `docs/TEST_PLANNING.md`, `docs/DOC_STANDARD.md`,
+  `docs/DATA_GUIDELINES.md`, `docs/context/` brief hygiene
+  (`audit_context_briefs.py`), and zero personal-data or home-path leaks. Use
+  when launching or waking a recurring `dad_data` refactor wave, fixing or
+  optimizing CI workflows and ETL efficiency, auditing `docs/context/` briefs,
+  planning `eavs_clc` upstream-parity/native-DDK migrations, or coordinating
+  `site/` verification across pods. Not for ad-hoc 1-2 line edits or standalone
+  ticket triage without a swarm (use `dad-data-ticket-triage`).
 ---
 
 # `dad_data` Expert Refactor & Context Swarm
 
-Coordinate the persistent, recurring **14-worker `dad_data` Expert Refactor & Context `/swarm`** so long-lived domain experts build mastery over fixed territories, land high-value bug fixes and evolutionary refactors, keep `dad_data` decoupled from custom `eavs_clc` fork drift, and maintain crisp `docs/context/` briefs that onboard fresh contributors or agents in under 60 seconds.
+Coordinate the persistent, recurring **15-worker `dad_data` Expert Refactor & Context `/swarm`** so long-lived domain experts build mastery over fixed territories, land high-value bug fixes and evolutionary refactors, keep CI fast and green with `/etl-workflow` efficiency rigor, keep `dad_data` decoupled from custom `eavs_clc` fork drift, and maintain crisp `docs/context/` briefs that onboard fresh contributors or agents in under 60 seconds.
 
 This skill **composes**—never duplicates—the repository's single-source-of-truth guides:
 
@@ -24,7 +27,7 @@ This skill **composes**—never duplicates—the repository's single-source-of-t
 - **[`docs/TEST_PLANNING.md`](../../../docs/TEST_PLANNING.md)** — Test-first 5-point plans, planted negative controls, pure Python/Node/Vitest checks, DocSpec checks, and honest unverified-scope reporting.
 - **[`docs/DOC_STANDARD.md`](../../../docs/DOC_STANDARD.md)** — 60-second progressive disclosure, DRY single source of truth, `<= 250`-line shared actor briefs with 6 required sections, verified anchors, and zero leaks.
 - **[`docs/DATA_GUIDELINES.md`](../../../docs/DATA_GUIDELINES.md)** — `L0 → L3` data engineering spine, sentinel/denominator/coverage/bitemporal geography quality, 3-leg trust & 2D `k >= 11` integrity/privacy isolation, and defensible search/insights standards.
-- **[`docs/context/SWARM_MISSION.md`](../../../docs/context/SWARM_MISSION.md)** — 14-worker roster, disjoint ownership boundaries, wave loop, scoring rubric, and safety boundaries.
+- **[`docs/context/SWARM_MISSION.md`](../../../docs/context/SWARM_MISSION.md)** — 15-worker roster, disjoint ownership boundaries, wave loop, scoring rubric, and safety boundaries.
 - **[`docs/context/INDEX.md`](../../../docs/context/INDEX.md)** & **[`docs/context/TRADEOFFS.md`](../../../docs/context/TRADEOFFS.md)** — Routing table and cross-pod architectural tradeoffs.
 
 ---
@@ -33,7 +36,8 @@ This skill **composes**—never duplicates—the repository's single-source-of-t
 
 | User intent | Mode | Action |
 | --- | --- | --- |
-| Start or wake a wave | **Wave Run** (§2) | Inspect `swarm{action:"status"}`, reuse sleeping members (or spawn the 14-worker roster if absent), run the 4-phase loop, merge cleared slices continuously, rebase/verify/push `main`, prune merged branches/worktrees, retro, and park (`waiting`). |
+| Start or wake a wave | **Wave Run** (§2) | Inspect `swarm{action:"status"}`, reuse sleeping members (or spawn the 15-worker roster if absent), run the 4-phase loop, merge cleared slices continuously, rebase/verify/push `main`, prune merged branches/worktrees, retro, and park (`waiting`). |
+| Fix broken CI or audit ETL/CI efficiency | **DevOps & ETL Gate** (§8) | Wake `@expert-devops-infra` (loads `etl-workflow`), inspect live GitHub Actions (`gh run list` / `--log-failed`), repair broken `.github/**` workflows or route root-cause code bugs via `tk`, and eliminate measured CI/ETL waste. |
 | Check/repair context briefs | **Context Audit** (§4) | Run `scripts/audit_context_briefs.py`; wake `@verifier-docs` or the owning `@expert-*` only for reported violations. |
 | Drive `eavs_clc` parity/migration | **Upstream Parity** (§5) | Run the `expert-eavs-upstream` audit against `$HOME/Work/eavs_clc` and route `dad_data` migration slices via `tk` tickets (`eavs-migration`, `eavs-upstream`). |
 | Verify `site/` changes | **Site Gate** (§6) | Run `site/` typecheck, unit/live tests, Express + Playwright E2E, and static-build smoke checks. |
@@ -42,11 +46,11 @@ This skill **composes**—never duplicates—the repository's single-source-of-t
 
 ---
 
-## 2. 14-Worker Roster & Wave Lifecycle (Reuse; Never Kill Healthy Experts)
+## 2. 15-Worker Roster & Wave Lifecycle (Reuse; Never Kill Healthy Experts)
 
 Always check `swarm{action:"status"}` first. Keep the exact disjoint map from [`docs/context/SWARM_MISSION.md`](../../../docs/context/SWARM_MISSION.md#2-persistent-roster--disjoint-ownership):
 
-- **6 Domain Pods (`workspace:"share"`):** `expert-ingestion` (`ingestion.md`), `expert-answers` (`answers.md`), `expert-silver-tools` (`tools.md`), `expert-site` (`site.md`), `expert-quality-publish` (`quality-publish.md`), `expert-eavs-upstream` (`eavs-upstream.md`).
+- **7 Domain Pods (`workspace:"share"`):** `expert-ingestion` (`ingestion.md`), `expert-answers` (`answers.md`), `expert-silver-tools` (`tools.md`), `expert-site` (`site.md`), `expert-quality-publish` (`quality-publish.md`), `expert-eavs-upstream` (`eavs-upstream.md`), `expert-devops-infra` (`devops-infra.md`, owns `.github/**` CI workflows/actions + `/etl-workflow` efficiency audits).
 - **8 Cross-Cutting / Verification / Ops Workers:** `expert-juice` (`juice.md`, `share`), `expert-steal` (`steal.md`, `share`), `expert-graph-explorer` (`graph-explorer.md`, `share`, read-only `fast-search` / `fast-graph` explorer filing `graph-insights` `tk` tickets), `expert-archaeologist` (`archaeology.md`, `share`), `expert-triage` (`ticket-triage.md`, `share`, runs `dad-data-ticket-triage`), `verifier-code` (`inherit`, read-only adversarial code/privacy/3-rule verifier), `verifier-docs` (`share`, owns `INDEX.md` & `TRADEOFFS.md` and gates `audit_context_briefs.py`), `monitor` (`inherit`, loads `swarm_monitor`).
 
 Wave rules:
@@ -128,7 +132,17 @@ Owned by `expert-graph-explorer` (brief: `docs/context/graph-explorer.md`, pure 
 
 ---
 
-## 8. Maintainer Notes & Boundaries
+## 8. DevOps, CI & `/etl-workflow` Efficiency Protocol
+
+Owned by `expert-devops-infra` (brief: `docs/context/devops-infra.md`; MUST load the `etl-workflow` skill at `$HOME/.gemini/config/skills/etl-workflow/SKILL.md` before designing or auditing workflow/pipeline efficiency changes):
+
+1. **Fix broken CI first:** Check live GitHub Actions runs (`gh run list --repo civictechdc/dad_data --limit 15`, `gh run view <id> --log-failed`) at the start of every wave. Repair `.github/workflows/**` and `.github/actions/**` defects directly (ticket-first -> Helium XHigh fixer -> Neon XHigh blind review) and route root-cause code/SQL failures to the owning pod via `tk` with exact failing job logs and repro commands. Never weaken, skip, or delete tests/gates to turn CI green.
+2. **Optimize CI cost, speed, and parity:** Eliminate redundant CI work via PR `concurrency` cancel-in-progress, content-hash-bound caching (`astral-sh/setup-uv`, Playwright/Chromium, DuckDB CLI, `docspec-rs`), scoped path filters preserving cross-pod triggers (`tools.yml` <-> `site/src/normalize.ts` & `feeds.json`; `site.yml` <-> `answers/assets/**`; `survey.yml` <-> transitive `sources/`), explicit `timeout-minutes`, artifact read-after-write polling, and full test parity (no silent skips of `docspec` tests in `check.yml`).
+3. **Cross-repo `/etl-workflow` efficiency sweeps:** When CI is green, trace end-to-end data movement, artifact lifetimes, repeated scans/hashes/decodes, memory/spill bounds, and incremental reuse across `read.py`, `answers.py`, `publish.py`, `sources/`, `tools/**`, and `site/**`. Measure the mechanism before claiming waste, keep edits strictly inside `.github/**` + `docs/context/devops-infra.md`, and route measured non-`.github/**` pipeline optimizations to owning pods via `tk` tickets (`ci`, `refactor`).
+
+---
+
+## 9. Maintainer Notes & Boundaries
 
 - **Enforceable vs. prose boundaries:** This skill states orchestration rules and runs structural checks (`audit_context_briefs.py`). Verified `dad_data` `main` commits are merged, pushed (`git push origin main`, never force-push), and pruned automatically after coordinator gates pass; it does not grant permission to publish to R2 (`publish.py --publish`), deploy Workers (`wrangler deploy`), push upstream `eavs_clc` PRs, or alter unrelated dirty files.
 - **Single sources of truth:** Put coding rules in `docs/CODE_STYLE.md`, testing rules in `docs/TEST_PLANNING.md`, documentation rules in `docs/DOC_STANDARD.md`, data/integrity/insights rules in `docs/DATA_GUIDELINES.md`, and roster/scoring updates in `docs/context/SWARM_MISSION.md`.

@@ -2,11 +2,11 @@
 
 60-second onboarding map for `dad_data`, `site/`, `tools/`, and sibling `eavs_clc`. Read this index, [TRADEOFFS.md](TRADEOFFS.md), and the single matching pod brief *before* editing so you start with verified invariants, seams, and fast checks.
 
-- **Last verified commit:** `cd6d7fe` (`eavs_clc` `7150dac`) · **Curator:** `verifier-docs`
+- **Last verified commit:** `ae0095a` (`eavs_clc` `7150dac`) · **Curator:** `verifier-docs`
 - **Governing guides:** [Code Style](../CODE_STYLE.md) · [Test Planning](../TEST_PLANNING.md) · [Documentation Standard](../DOC_STANDARD.md) · [Data Guidelines](../DATA_GUIDELINES.md) · [Swarm Mission](SWARM_MISSION.md)
 - **Cross-cutting decisions:** [TRADEOFFS.md](TRADEOFFS.md)
 
-## 6 Domain Pod Briefs
+## 7 Domain Pod Briefs
 
 | Brief | Pod Owner | Scope | Fastest Check |
 | --- | --- | --- | --- |
@@ -14,8 +14,9 @@
 | [Answers](answers.md) | `expert-answers` | `answers.py`, `answers/`, `columns.json`, `plain_words.json`, `wording.json`, `scripts/run_check_tests.py` | `uv run pytest tests/test_answers.py tests/test_answer_tables.py tests/test_answer_rules.py tests/test_row_rules.py` |
 | [Tools & Silver Intake](tools.md) | `expert-silver-tools` | `tools/**` (`r2_silver_intake`, partner kit, NC mail, survey evidence, wait-time poller) | `cd tools/wait_time_poller && npm run typecheck && npm test` (see brief for 4 Python suites) |
 | [Dad Site](site.md) | `expert-site` | `site/**` (React 19, Vite 8, Express 5, static build, Playwright E2E) | `cd site && npm run typecheck && npm test` |
-| [Quality & Publish](quality-publish.md) | `expert-quality-publish` | `publish.py`, `catalog.json`, `publishers.json`, `sources/survey_*`, `answers/assets/**`, CI | `uv run pytest tests/test_publish.py tests/test_survey_rules.py tests/test_odd_survey_numbers.py tests/test_corrections.py tests/test_wrong_rows.py tests/test_survey_oom_parity.py` |
+| [Quality & Publish](quality-publish.md) | `expert-quality-publish` | `publish.py`, `catalog.json`, `publishers.json`, `sources/survey_*`, `answers/assets/**` | `uv run pytest tests/test_publish.py tests/test_survey_rules.py tests/test_odd_survey_numbers.py tests/test_corrections.py tests/test_wrong_rows.py tests/test_survey_oom_parity.py` |
 | [eavs_clc Upstream Parity](eavs-upstream.md) | `expert-eavs-upstream` | Sibling `$HOME/Work/eavs_clc` parity + native-DDK migration of 4 `functions/` imports & legacy refs | `git -C "$HOME/Work/eavs_clc" status --short` + `pytest` inside `$HOME/Work/eavs_clc` |
+| [DevOps, CI & ETL Efficiency](devops-infra.md) | `expert-devops-infra` | `.github/workflows/**`, `.github/actions/**`, live CI failure triage, `/etl-workflow` efficiency audits | `gh run list --repo civictechdc/dad_data --limit 10` |
 
 ## 5 Active Specialist Briefs
 

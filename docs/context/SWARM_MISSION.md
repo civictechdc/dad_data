@@ -1,8 +1,8 @@
 # Recurring Expert `/swarm` Mission Charter
 
-Operating charter for the persistent, recurring **14-worker `dad_data` Expert Refactor & Context Swarm**.
+Operating charter for the persistent, recurring **15-worker `dad_data` Expert Refactor & Context Swarm**.
 
-> **Mission:** Reuse long-lived domain experts across waves so each pod builds deep mastery over its slice of `dad_data`, `site/`, and sibling `eavs_clc`, ships verified bug fixes and evolutionary refactors, eliminates custom `eavs_clc` fork drift, and keeps `docs/context/` concise enough for fresh contributors or agents to ramp up in under 60 seconds.
+> **Mission:** Reuse long-lived domain experts across waves so each pod builds deep mastery over its slice of `dad_data`, `site/`, CI/infra, and sibling `eavs_clc`, ships verified bug fixes and evolutionary refactors, keeps CI green and pipelines lean via `/etl-workflow`, eliminates custom `eavs_clc` fork drift, and keeps `docs/context/` concise enough for fresh contributors or agents to ramp up in under 60 seconds.
 
 ---
 
@@ -21,16 +21,17 @@ Every wave and every merged slice complies with all four pinned guides:
 
 Workers remain alive (`waiting` costs zero idle tokens) and are reused across waves. Authors edit in isolated `workspace:"share"` worktrees; read-only verifiers and the stall monitor use `workspace:"inherit"`.
 
-### 6 Disjoint Domain Pods (100% Repo Coverage)
+### 7 Disjoint Domain Pods (100% Repo Coverage)
 
 | Member | Workspace | Exclusive Ownership (Code + Context Brief) |
 | --- | --- | --- |
 | `expert-ingestion` | `share` | `read.py`, `sources/*` excl. `survey_*`, `shared/`, `functions/`, `project.ddk.json`, `sources.odps.json`, `limits.json`, `pyproject.toml`, `uv.lock`, `tests/test_read.py`, `tests/test_contracts.py` → `docs/context/ingestion.md` |
 | `expert-answers` | `share` | `answers.py`, `answers/checked_answers.csv`, `answers/sources.json`, `answers/limits.json`, `answers/tables/`, `answers/contracts/`, `answers.ddk.json`, `columns.json`, `plain_words.json`, `wording.json`, `expected_changes.json`, `scripts/run_check_tests.py`, `tests/test_answers.py`, `tests/test_answer_tables.py`, `tests/test_answer_rules.py`, `tests/test_row_rules.py` → `docs/context/answers.md` |
-| `expert-silver-tools` | `share` | `tools/**` (`r2_silver_intake`, `voter_panel_partner_kit`, `nc_mail_arrival`, `survey_error_evidence`, `wait_time_poller`), `.github/workflows/tools.yml` → `docs/context/tools.md` |
-| `expert-site` | `share` | `site/**` (React 19 + Vite 8 + Express 5 + static build + Playwright E2E + `site/scripts/` + `site/design/` + `site/public/`), `.github/workflows/site.yml` → `docs/context/site.md` |
-| `expert-quality-publish` | `share` | `publish.py`, `catalog.json`, `publishers.json`, `sources/survey_*`, `answers/assets/**`, `.github/workflows/check.yml`, `.github/workflows/survey.yml`, `.github/actions/docspec/action.yml`, `tests/test_publish.py`, `tests/test_survey_rules.py`, `tests/test_odd_survey_numbers.py`, `tests/test_corrections.py`, `tests/test_wrong_rows.py`, `tests/broken_rows.json` → `docs/context/quality-publish.md` |
+| `expert-silver-tools` | `share` | `tools/**` (`r2_silver_intake`, `voter_panel_partner_kit`, `nc_mail_arrival`, `survey_error_evidence`, `wait_time_poller`) → `docs/context/tools.md` |
+| `expert-site` | `share` | `site/**` (React 19 + Vite 8 + Express 5 + static build + Playwright E2E + `site/scripts/` + `site/design/` + `site/public/`) → `docs/context/site.md` |
+| `expert-quality-publish` | `share` | `publish.py`, `catalog.json`, `publishers.json`, `sources/survey_*`, `answers/assets/**`, `tests/test_publish.py`, `tests/test_survey_rules.py`, `tests/test_odd_survey_numbers.py`, `tests/test_corrections.py`, `tests/test_wrong_rows.py`, `tests/test_survey_oom_parity.py`, `tests/broken_rows.json` → `docs/context/quality-publish.md` |
 | `expert-eavs-upstream` | `share` | Sibling `$HOME/Work/eavs_clc` upstream-PR audits/branches (never push unasked); coordinates `dad_data` migrations via `tk` tickets (`eavs-migration`, `eavs-upstream`) with owning pods → `docs/context/eavs-upstream.md` |
+| `expert-devops-infra` | `share` | `.github/workflows/**`, `.github/actions/**`; live GitHub Actions (`gh`) failure triage/repair + cross-repo `/etl-workflow` resource, caching, and artifact-lifetime efficiency audits (routes non-`.github/**` pipeline fixes via `tk` `ci`/`refactor`) → `docs/context/devops-infra.md` |
 
 ### 8 Cross-Cutting, Verification & Ops Specialists
 
@@ -49,6 +50,7 @@ Workers remain alive (`waiting` costs zero idle tokens) and are reused across wa
 - `site/src/normalize.ts` and `site/src/data/feeds.json` are owned by `expert-site` and consumed by `tools/wait_time_poller` (`expert-silver-tools`).
 - `answers/assets/corrections.csv`, `upstream_errata.csv`, `check_tests.csv`, and `state_files.csv` are owned by `expert-quality-publish` and copied into `site/dist/data/` during `site` builds.
 - `site/src/data/table_corrections.csv` (1,140L) is owned by `expert-site` and distinct from `answers/assets/table_corrections.csv` (93L).
+- `.github/workflows/**` and `.github/actions/**` are owned by `expert-devops-infra`; workflow path-filter or gate changes coordinate with owning pods and must never weaken CI checks to turn a failing workflow green.
 - Never edit files outside your pod's ownership; route cross-pod work through clean-room `tk` tickets.
 
 ---
@@ -75,9 +77,9 @@ Workers remain alive (`waiting` costs zero idle tokens) and are reused across wa
 | Score | Criterion |
 | --- | --- |
 | **+3** | Real user-visible correctness, privacy/PII leak, release-integrity, or silent-data-corruption bug proven by a failing-before / passing-after test. |
-| **+2** | High-leverage cohesive seam extraction from a large file, DRY consolidation, fail-closed hardening, dead-code/wrapper pruning, `eavs_clc` native-DDK migration slice, or verified data-quality/contradiction/relationship discovery backed by a reproducible witness query and FDR receipt (`graph-insights`). |
+| **+2** | High-leverage cohesive seam extraction from a large file, DRY consolidation, fail-closed hardening, dead-code/wrapper pruning, `eavs_clc` native-DDK migration slice, verified CI repair or measured CI/`/etl-workflow` resource/runtime savings, or verified data-quality/contradiction/relationship discovery backed by a reproducible witness query and FDR receipt (`graph-insights`). |
 | **+1** | High-signal context brief improvement documenting a subtle invariant/tradeoff while pruning stale hotspots. |
-| **−3** | YAGNI abstraction, missing ticket-first tracking, broken CI/audit/leak check, widened tolerance or weakened assertion, unverified claim or fraud accusation, p-hacked noise, PII/sub-`k=11` graph input, cross-pod ownership breach, or `eavs_clc`-only drift. |
+| **−3** | YAGNI abstraction, missing ticket-first tracking, broken CI/audit/leak check, silenced/weakened CI gate or unmeasured efficiency claim, widened tolerance or weakened assertion, unverified claim or fraud accusation, p-hacked noise, PII/sub-`k=11` graph input, cross-pod ownership breach, or `eavs_clc`-only drift. |
 
 ---
 

@@ -57,7 +57,7 @@ Sibling repo `$HOME/Work/eavs_clc` (upstream `civictechdc/eavs_clc`, fork `mikew
 1. **Keep `eavs_clc` close to upstream:** any code that remains in `eavs_clc` MUST be a clean, minimal PR targeted to `civictechdc/eavs_clc`.
 2. **Migrate custom transforms natively into `dad_data`:** replace `pyproject.toml`'s `eavs @ mikewolfd/eavs_clc@b670ddbd07` pin by migrating the 4 `functions/` imports (`eavs.state_topic_metrics`, `eavs.policy_survey`, `eavs.io`, `eavs.fips`), carried-over catalog tables, `moved_rows.csv` (`tools/survey_error_evidence/`), and `wait_times_ingest.py` (`tools/wait_time_poller/README.md`) into native DDK `dad_data`.
 
-## Disjoint 6-Pod Ownership (Shared Context Briefs)
+## Disjoint 7-Pod Ownership (Shared Context Briefs)
 
 Each pod owns its code seam and matching `docs/context/<area>.md` brief (`<= 250` lines, exact 6 headings per [`docs/DOC_STANDARD.md`](docs/DOC_STANDARD.md)):
 
@@ -65,10 +65,11 @@ Each pod owns its code seam and matching `docs/context/<area>.md` brief (`<= 250
 | --- | --- | --- |
 | `expert-ingestion` | `docs/context/ingestion.md` | `read.py`, `sources/*` excl. `survey_*`, `shared/`, `functions/`, `project.ddk.json`, `sources.odps.json`, `limits.json`, `pyproject.toml`, `uv.lock`, `tests/test_read.py`, `tests/test_contracts.py` |
 | `expert-answers` | `docs/context/answers.md` | `answers.py`, `answers/checked_answers.csv`, `answers/sources.json`, `answers/limits.json`, `answers/tables/`, `answers/contracts/`, `answers.ddk.json`, `columns.json`, `plain_words.json`, `wording.json`, `expected_changes.json`, `scripts/run_check_tests.py`, `tests/test_answers.py`, `tests/test_answer_tables.py`, `tests/test_answer_rules.py`, `tests/test_row_rules.py` |
-| `expert-silver-tools` | `docs/context/tools.md` | `tools/**` (`r2_silver_intake`, `voter_panel_partner_kit`, `nc_mail_arrival`, `survey_error_evidence`, `wait_time_poller`), `.github/workflows/tools.yml` |
-| `expert-site` | `docs/context/site.md` | `site/**` (React 19 + Vite 8 + Express 5 + static build + Playwright E2E + `site/scripts/` + `site/design/` + `site/public/`), `.github/workflows/site.yml` |
-| `expert-quality-publish` | `docs/context/quality-publish.md` | `publish.py`, `catalog.json`, `publishers.json`, `sources/survey_*`, `answers/assets/**`, `.github/workflows/check.yml`, `.github/workflows/survey.yml`, `.github/actions/docspec/action.yml`, `tests/test_publish.py`, `tests/test_survey_rules.py`, `tests/test_odd_survey_numbers.py`, `tests/test_corrections.py`, `tests/test_wrong_rows.py`, `tests/broken_rows.json` |
+| `expert-silver-tools` | `docs/context/tools.md` | `tools/**` (`r2_silver_intake`, `voter_panel_partner_kit`, `nc_mail_arrival`, `survey_error_evidence`, `wait_time_poller`) |
+| `expert-site` | `docs/context/site.md` | `site/**` (React 19 + Vite 8 + Express 5 + static build + Playwright E2E + `site/scripts/` + `site/design/` + `site/public/`) |
+| `expert-quality-publish` | `docs/context/quality-publish.md` | `publish.py`, `catalog.json`, `publishers.json`, `sources/survey_*`, `answers/assets/**`, `tests/test_publish.py`, `tests/test_survey_rules.py`, `tests/test_odd_survey_numbers.py`, `tests/test_corrections.py`, `tests/test_wrong_rows.py`, `tests/test_survey_oom_parity.py`, `tests/broken_rows.json` |
 | `expert-eavs-upstream` | `docs/context/eavs-upstream.md` | Sibling `$HOME/Work/eavs_clc` upstream-PR audits/branches (never push unasked); coordinates `dad_data` migrations via `tk` tickets (`eavs-migration`, `eavs-upstream`) with owning pods |
+| `expert-devops-infra` | `docs/context/devops-infra.md` | `.github/workflows/**`, `.github/actions/**`; live GitHub Actions (`gh`) failure triage/repair and cross-repo `/etl-workflow` resource, caching, and artifact-lifetime efficiency audits (routes non-`.github/**` fixes via `tk` `ci`/`refactor`) |
 
 Root repo files (`README.md`, `LICENSE`, `LICENSES/`, `.gitignore`) are stewarded by `verifier-docs` alongside `docs/context/INDEX.md` and `docs/context/TRADEOFFS.md` so 100% of tracked files have a clear owner.
 
