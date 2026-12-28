@@ -98,13 +98,18 @@ test('Every place, topic, finding and table has a page and an answer', () => {
   assert.equal(medsl.tableCorrections?.count, 918, 'medsl-countypres-clean must expose 918 site_overlay corrections');
   assert.equal(medsl.tableCorrections?.scope, 'site_overlay');
 
-  const laws = read('/api/data/law-in-force-elections.json');
-  assert.equal(laws.tableCorrections?.count, 29, 'law-in-force-elections must expose 29 build_applied corrections');
-  assert.equal(laws.tableCorrections?.scope, 'build_applied');
+  const lawsMaster = read('/api/data/law-in-force-master-panel.json');
+  assert.equal(lawsMaster.tableCorrections?.count, 49, 'law-in-force-master-panel must expose 49 build_applied corrections');
+  assert.equal(lawsMaster.tableCorrections?.scope, 'build_applied');
+
+  const rawLaws = read('/api/data/law-in-force-elections.json');
+  assert.equal(rawLaws.tableCorrections?.count, 29, 'law-in-force-elections must expose 29 applied_downstream warnings');
+  assert.equal(rawLaws.tableCorrections?.scope, 'applied_downstream');
+  assert.deepEqual(rawLaws.tableCorrections?.appliedInAliases, ['law-in-force-master-panel']);
 
   const method = read('/api/method.json');
   assert.ok(Array.isArray(method.tableCorrections), 'method.json must include tableCorrections summary array');
-  assert.equal(method.tableCorrections.length, 10, 'method.json tableCorrections must cover 10 tables');
+  assert.equal(method.tableCorrections.length, 8, 'method.json tableCorrections must cover 8 effective tables without double-counting');
   assert.equal(
     method.tableCorrections.reduce((sum: number, t: { count: number }) => sum + t.count, 0),
     1231,

@@ -367,12 +367,14 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
         {(data.tableCorrections ?? []).length > 0 && (() => {
           const tableCorrections = data.tableCorrections ?? [];
           const totalEntries = tableCorrections.reduce((sum, t) => sum + t.count, 0);
-          const scopeLabel = (scopes: Array<'site_overlay' | 'build_applied'>) =>
+          const scopeLabel = (scopes: Array<'site_overlay' | 'build_applied' | 'applied_downstream'>) =>
             scopes.includes('site_overlay') && scopes.includes('build_applied')
               ? 'Applied on this site and baked into download'
               : scopes.includes('site_overlay')
                 ? 'Applied on this site'
-                : 'Baked into download';
+                : scopes.includes('build_applied')
+                  ? 'Baked into download'
+                  : 'Applied in derived table';
           return (
             <section id="table-corrections" aria-labelledby="table-corrections-heading">
               <h2 id="table-corrections-heading" className="font-serif text-[28px] font-semibold m-0 mb-2">
@@ -382,7 +384,8 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
                 Separate from the federal survey list above, we track {n(totalEntries)} primary-source corrections
                 across {tableCorrections.length} tables. <strong>Applied on this site</strong> means pages use the
                 correction when they load, while raw downloads still hold the published file before that fix.{' '}
-                <strong>Baked into download</strong> means the fix is already inside the published table.
+                <strong>Baked into download</strong> means the fix is already inside that derived table’s download
+                (raw source files stay as originally published).
               </p>
               <div className="table-scroll" tabIndex={0} role="region" aria-label="Primary-source corrections by table">
                 <SortableTable
@@ -396,9 +399,13 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
                   {(t) => (
                     <tr key={t.alias}>
                       <td className="text-[14px]">
-                        <Link to={`/data/${t.alias}`} className="text-[var(--blue)] hover:underline">
-                          {t.name}
-                        </Link>
+                        {listed.has(t.alias) ? (
+                          <Link to={`/data/${t.alias}`} className="text-[var(--blue)] hover:underline">
+                            {t.name}
+                          </Link>
+                        ) : (
+                          <span>{t.name}</span>
+                        )}
                       </td>
                       <td className="font-mono-data text-[13px] whitespace-nowrap">{n(t.count)}</td>
                       <td className="text-[13px] text-[var(--ink-soft)] whitespace-nowrap">

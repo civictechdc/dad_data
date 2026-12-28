@@ -116,6 +116,41 @@ export function countMissingReason(offices: readonly Office[], count: Count): Mi
   return undefined;
 }
 
+/**
+ * Earliest non-null `tpm_same_day_registration` value per state from the law-in-force panel.
+ * Used to infer pre-panel statutory non-registration cleanly from policy data without hardcoding state abbreviations.
+ */
+export function earliestSameDayRegistrationRule(
+  lawPanelByStateYear?: ReadonlyMap<string, Record<string, any>>,
+): Map<string, { year: number; value: string }> {
+  const earliest = new Map<string, { year: number; value: string }>();
+  if (!lawPanelByStateYear) return earliest;
+  for (const [key, row] of lawPanelByStateYear) {
+    const val = typeof row?.tpm_same_day_registration === 'string' ? row.tpm_same_day_registration.trim() : '';
+    if (!val) continue;
+    const sep = key.indexOf(':');
+    if (sep <= 0) continue;
+    const yr = Number(key.slice(0, sep));
+    const abbr = key.slice(sep + 1).toUpperCase();
+    if (!Number.isFinite(yr) || !abbr) continue;
+    const prev = earliest.get(abbr);
+    if (!prev || yr < prev.year) earliest.set(abbr, { year: yr, value: val });
+  }
+  return earliest;
+}
+
+/** True when policy data establishes that voter registration does not apply for `(stateAbbr, year)`. */
+export function isNoRegistrationRule(
+  law: Record<string, any> | undefined,
+  earliestRule: { year: number; value: string } | undefined,
+  year: number,
+): boolean {
+  const current = typeof law?.tpm_same_day_registration === 'string' ? law.tpm_same_day_registration.trim() : '';
+  if (current === 'no_registration') return true;
+  if (current) return false;
+  return earliestRule?.value === 'no_registration' && year < earliestRule.year;
+}
+
 /** The totals as tables write them, preserving sentinel reasons when every office agrees. */
 export function shownTotals(
   registered: number | null,

@@ -175,12 +175,50 @@ function sourceLinkLabel(href: string): string {
   }
 }
 
+function StackedSlots({
+  raw,
+  mode,
+}: {
+  raw: string;
+  mode: 'column' | 'was' | 'value';
+}) {
+  if (mode === 'was' && raw === '(no row)') {
+    return <span className="italic text-[var(--ink-soft)]">(missing row)</span>;
+  }
+  const parts = raw.split(';');
+  return (
+    <div className="space-y-0.5">
+      {parts.map((part, i) => {
+        if (mode === 'was' && part.startsWith('sha256:')) {
+          return (
+            <div key={i} title={part}>
+              <span className="italic text-[var(--ink-soft)]">(verified prior value)</span>
+            </div>
+          );
+        }
+        return (
+          <div key={i}>
+            {part || <span className="italic text-[var(--ink-soft)]">blank</span>}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 function TableCorrectionsSection({ info }: { info: TableDetailResponse['tableCorrections'] }) {
   if (!info || info.count === 0) return null;
-  const hasSiteOverlay = info.scopes.includes('site_overlay');
-  const hasBuildApplied = info.scopes.includes('build_applied');
-  const scopeBadge = (scope: 'site_overlay' | 'build_applied') =>
-    scope === 'site_overlay' ? 'Applied on this site' : 'Baked into download';
+  const siteOverlayCount = info.entries.filter((e) => e.scope === 'site_overlay').length;
+  const buildAppliedCount = info.entries.filter((e) => e.scope === 'build_applied').length;
+  const downstreamCount = info.entries.filter((e) => e.scope === 'applied_downstream').length;
+  const hasMultipleScopes = info.scopes.length > 1;
+  const appliedInAliases = info.appliedInAliases ?? [];
+  const scopeBadge = (scope: 'site_overlay' | 'build_applied' | 'applied_downstream') =>
+    scope === 'site_overlay'
+      ? 'Applied on this site'
+      : scope === 'build_applied'
+        ? 'Baked into download'
+        : 'Applied in derived table';
   return (
     <section
       aria-labelledby="table-corrections-heading"
@@ -189,21 +227,50 @@ function TableCorrectionsSection({ info }: { info: TableDetailResponse['tableCor
       <h2 id="table-corrections-heading" className="font-serif text-[24px] font-semibold m-0 mb-2">
         Primary-source corrections ({info.count.toLocaleString('en-US')})
       </h2>
-      {hasSiteOverlay ? (
+      {siteOverlayCount > 0 ? (
         <p className="text-[15px] text-[var(--ink)] m-0 mb-3 max-w-[78ch]">
           <strong>Important before downloading:</strong> vote.civictechdc.org applies{' '}
-          {info.count === 1 ? 'this primary-source correction' : 'these primary-source corrections'} when pages load,
-          but the raw Parquet file, Excel CSV export, and row preview on this page show the published file{' '}
-          <strong>before</strong> {info.count === 1 ? 'that correction is' : 'site corrections are'} applied.
-          {hasBuildApplied
-            ? ' Entries marked “Baked into download” were already applied when the published table was built.'
+          {hasMultipleScopes
+            ? `${siteOverlayCount.toLocaleString('en-US')} of these primary-source corrections`
+            : siteOverlayCount === 1
+              ? 'this primary-source correction'
+              : 'these primary-source corrections'}{' '}
+          when pages load, but the raw Parquet file, Excel CSV export, and row preview on this page show the published
+          file <strong>before</strong> {siteOverlayCount === 1 ? 'that site correction is' : 'site corrections are'}{' '}
+          applied.
+          {buildAppliedCount > 0
+            ? ` The other ${buildAppliedCount.toLocaleString('en-US')} entries marked “Baked into download” were already applied when the published table was built.`
             : ''}
+        </p>
+      ) : downstreamCount > 0 ? (
+        <p className="text-[15px] text-[var(--ink)] m-0 mb-3 max-w-[78ch]">
+          <strong>Important before downloading:</strong> this raw source file stays as originally published, so the
+          Parquet file, Excel CSV export, and row preview on this page do <strong>not</strong> include these{' '}
+          {downstreamCount === 1 ? 'correction' : 'corrections'}. They are baked into the derived answer table
+          {appliedInAliases.length > 0 ? (
+            <>
+              {' '}
+              (
+              {appliedInAliases.map((alias, i) => (
+                <React.Fragment key={alias}>
+                  {i > 0 && ', '}
+                  <Link to={`/data/${alias}`} className="text-[var(--blue)] underline font-semibold">
+                    {alias}
+                  </Link>
+                </React.Fragment>
+              ))}
+              )
+            </>
+          ) : (
+            ''
+          )}{' '}
+          used by site pages.
         </p>
       ) : (
         <p className="text-[15px] text-[var(--ink-soft)] m-0 mb-3 max-w-[78ch]">
-          {info.count === 1 ? 'This correction was' : 'These corrections were'} applied when the published table was
-          built, so the Parquet file, Excel CSV export, and row preview below already include{' '}
-          {info.count === 1 ? 'it' : 'them'}.
+          {buildAppliedCount === 1 ? 'This correction was' : 'These corrections were'} applied when this published
+          table was built from its source inputs, so the Parquet file, Excel CSV export, and row preview below already
+          include {buildAppliedCount === 1 ? 'it' : 'them'}.
         </p>
       )}
       <details>
@@ -230,26 +297,26 @@ function TableCorrectionsSection({ info }: { info: TableDetailResponse['tableCor
           >
             {(e, idx) => {
               const href = safeHttpUrl(e.source);
-              const isHash = e.was.startsWith('sha256:');
               return (
-                <tr key={`${e.scope}-${e.key}-${e.column}-${idx}`}>
-                  <td className="font-mono-data text-[12px] break-all max-w-[26ch]">{e.key}</td>
-                  <td className="font-mono-data text-[12px] break-all max-w-[22ch]">{e.column}</td>
-                  <td className="font-mono-data text-[12px] break-words max-w-[22ch]" title={isHash ? e.was : undefined}>
-                    {e.was === '(no row)' ? (
-                      <span className="italic text-[var(--ink-soft)]">(missing row)</span>
-                    ) : isHash ? (
-                      <span className="italic text-[var(--ink-soft)]">(verified prior value)</span>
-                    ) : (
-                      e.was || <span className="italic text-[var(--ink-soft)]">blank</span>
+                <tr key={`${e.scope}-${e.sourceTable ?? ''}-${e.key}-${e.column}-${idx}`}>
+                  <td className="font-mono-data text-[12px] break-all max-w-[26ch]">
+                    <div>{e.key}</div>
+                    {e.sourceTable && e.scope === 'build_applied' && (
+                      <div className="text-[11px] text-[var(--ink-muted)] mt-0.5">from {e.sourceTable}</div>
                     )}
                   </td>
+                  <td className="font-mono-data text-[12px] break-all max-w-[22ch]">
+                    <StackedSlots raw={e.column} mode="column" />
+                  </td>
                   <td className="font-mono-data text-[12px] break-words max-w-[22ch]">
-                    {e.value || <span className="italic text-[var(--ink-soft)]">blank</span>}
+                    <StackedSlots raw={e.was} mode="was" />
+                  </td>
+                  <td className="font-mono-data text-[12px] break-words max-w-[22ch]">
+                    <StackedSlots raw={e.value} mode="value" />
                   </td>
                   <td className="text-[13px] text-[var(--ink-soft)] max-w-[44ch]">
                     <span>{e.reason}</span>
-                    {hasSiteOverlay && hasBuildApplied && (
+                    {hasMultipleScopes && (
                       <span className="ml-1.5 inline-block font-mono-data text-[11px] text-[var(--ink-muted)]">
                         [{scopeBadge(e.scope)}]
                       </span>

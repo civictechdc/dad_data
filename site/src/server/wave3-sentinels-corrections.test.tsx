@@ -23,7 +23,8 @@ import { countMissingReason, MISSING_LABEL, showCount, shownTotals } from './mis
 import type { Office } from './offices.js';
 import {
   allTableCorrectionSummaries,
-  BUILD_TABLE_TO_CATALOG_ALIAS,
+  BUILD_TABLE_TARGETS,
+  buildTableCorrectionsIndex,
   tableCorrectionsForAlias,
 } from './table-corrections-meta.js';
 import { DataTablePage } from '../client/pages/DataTablePage.js';
@@ -155,27 +156,41 @@ test('showCount and countMissingReason preserve sentinel labels and prioritize i
   });
 });
 
-test('readOffices marks ND registration not_applicable even when pre-2016 law row has null tpm_same_day_registration', () => {
+test('readOffices derives pre-panel no_registration from lawPanel data without hardcoding state abbreviations', () => {
   const lawMap = new Map<string, Record<string, any>>([
+    ['2016:ND', { tpm_same_day_registration: 'no_registration' }],
     ['2024:ND', { tpm_same_day_registration: 'no_registration' }],
     ['2012:ND', { tpm_same_day_registration: null }],
+    ['2016:XX', { tpm_same_day_registration: 'no_registration' }],
   ]);
-  const [nd2024, nd2012, nd2008] = readOffices(
+  const [nd2024, nd2012, nd2008, xx2012, ndFutureUnpopulated] = readOffices(
     [
       { Year: 2024, State_Abbr: 'ND', FIPSCode: '3801700000', Jurisdiction_Name: 'Cass County', county_fips: '38017', turnout_tot: 90000 },
       { Year: 2012, State_Abbr: 'ND', FIPSCode: '3801700000', Jurisdiction_Name: 'Cass County', county_fips: '38017', turnout_tot: 70000 },
       { Year: 2008, State_Abbr: 'ND', FIPSCode: '3801700000', Jurisdiction_Name: 'Cass County', county_fips: '38017', turnout_tot: 65000 },
+      { Year: 2012, State_Abbr: 'XX', FIPSCode: '9900100000', Jurisdiction_Name: 'Synthetic County', county_fips: '99001', turnout_tot: 12000 },
+      { Year: 2028, State_Abbr: 'ND', FIPSCode: '3801700000', Jurisdiction_Name: 'Cass County', county_fips: '38017', turnout_tot: 95000 },
     ],
     new Map(),
     [],
     lawMap,
   );
-  for (const office of [nd2024!, nd2012!, nd2008!]) {
+  for (const office of [nd2024!, nd2012!, nd2008!, xx2012!]) {
     assert.equal(office.notApplicable?.has('registered'), true);
     assert.equal(office.notApplicable?.has('active'), true);
     assert.equal(office.notApplicable?.has('removed'), true);
     assert.equal(office.notApplicable?.has('removedNotVoting'), true);
   }
+  // Future unpopulated year after earliest panel year does not silently extrapolate forward.
+  assert.equal(ndFutureUnpopulated!.notApplicable?.has('registered'), false);
+
+  // Without lawPanel data (or if a state later has explicit registration), no hardcoded 'ND' override fires.
+  const [noLawNd] = readOffices(
+    [{ Year: 2024, State_Abbr: 'ND', FIPSCode: '3801700000', Jurisdiction_Name: 'Cass County', county_fips: '38017', turnout_tot: 90000 }],
+    new Map(),
+    [],
+  );
+  assert.equal(noLawNd!.notApplicable?.has('registered'), false);
 });
 
 test('Sentinels propagate end-to-end across state, county, town, history, and StatePage SSR', async () => {
@@ -297,19 +312,20 @@ test('Sentinels propagate end-to-end across state, county, town, history, and St
   });
 });
 
-test('table-corrections-meta merges both CSVs cleanly without collision and verifies every mapping and citation', async () => {
+test('table-corrections-meta separates raw source applied_downstream warnings from baked-in derived tables without double-counting', async () => {
   const buildCsvPath = path.resolve(import.meta.dirname, '../../../answers/assets/table_corrections.csv');
   const buildRows = parseCsv(fs.readFileSync(buildCsvPath, 'utf-8'));
   const rawBuildTables = [...new Set(buildRows.map((r) => (r.table ?? '').trim()).filter(Boolean))];
   for (const rawTable of rawBuildTables) {
     assert.ok(
-      Object.prototype.hasOwnProperty.call(BUILD_TABLE_TO_CATALOG_ALIAS, rawTable),
+      Object.prototype.hasOwnProperty.call(BUILD_TABLE_TARGETS, rawTable),
       `Unmapped answers/assets/table_corrections.csv table: ${rawTable}`,
     );
   }
 
   const catalog = makeCatalog([
     makeDataset('medsl-countypres-clean', 'Presidential election results by county'),
+    makeDataset('law-in-force-master-panel', 'State voting rules on each election day'),
     makeDataset('law-in-force-elections', 'State voting laws in force'),
     makeDataset('verified-voting-audit-recount-laws', 'Audit and recount laws'),
     makeDataset('covi-raw-statutory-1996-2024', 'Cost of Voting Index components'),
@@ -317,8 +333,10 @@ test('table-corrections-meta merges both CSVs cleanly without collision and veri
     makeDataset('uncorrected-example', 'Uncorrected example table'),
   ]);
 
+  // Canonical summaries count each of the 1,231 primary-source rows exactly once across 8 effective tables:
+  // 6 site_overlay tables (1,139 rows) + 2 derived build_applied tables (law-in-force-master-panel 49 + sentinel-churn-anomaly-scores 43).
   const summaries = allTableCorrectionSummaries(catalog.datasets);
-  assert.equal(summaries.length, 10);
+  assert.equal(summaries.length, 8);
   const total = summaries.reduce((sum, s) => sum + s.count, 0);
   assert.equal(total, 1231);
 
@@ -332,14 +350,48 @@ test('table-corrections-meta merges both CSVs cleanly without collision and veri
     }
   }
 
+  // Returned entries are defensive copies so caller mutation cannot poison the cache.
+  const firstCopy = tableCorrectionsForAlias('medsl-countypres-clean')!;
+  firstCopy.entries.pop();
+  assert.equal(tableCorrectionsForAlias('medsl-countypres-clean')?.entries.length, 918);
+
+  // Derived tables carry baked-in build_applied corrections; raw source Parquets carry applied_downstream warnings.
   assert.equal(buildTableDetail(catalog, 'medsl-countypres-clean')?.tableCorrections?.count, 918);
   assert.equal(buildTableDetail(catalog, 'medsl-countypres-clean')?.tableCorrections?.scope, 'site_overlay');
-  assert.equal(buildTableDetail(catalog, 'law-in-force-elections')?.tableCorrections?.count, 29);
-  assert.equal(buildTableDetail(catalog, 'law-in-force-elections')?.tableCorrections?.scope, 'build_applied');
-  assert.equal(buildTableDetail(catalog, 'verified-voting-audit-recount-laws')?.tableCorrections?.count, 15);
-  assert.equal(buildTableDetail(catalog, 'covi-raw-statutory-1996-2024')?.tableCorrections?.count, 5);
-  assert.equal(buildTableDetail(catalog, 'sentinel-churn-anomaly-scores')?.tableCorrections?.count, 43);
+
+  const masterPanel = buildTableDetail(catalog, 'law-in-force-master-panel')?.tableCorrections;
+  assert.equal(masterPanel?.count, 49);
+  assert.equal(masterPanel?.scope, 'build_applied');
+
+  const rawLawElections = buildTableDetail(catalog, 'law-in-force-elections')?.tableCorrections;
+  assert.equal(rawLawElections?.count, 29);
+  assert.equal(rawLawElections?.scope, 'applied_downstream');
+  assert.deepEqual(rawLawElections?.appliedInAliases, ['law-in-force-master-panel']);
+
+  const rawAudit = buildTableDetail(catalog, 'verified-voting-audit-recount-laws')?.tableCorrections;
+  assert.equal(rawAudit?.count, 15);
+  assert.equal(rawAudit?.scope, 'applied_downstream');
+  assert.deepEqual(rawAudit?.appliedInAliases, ['law-in-force-master-panel']);
+
+  const rawCovi = buildTableDetail(catalog, 'covi-raw-statutory-1996-2024')?.tableCorrections;
+  assert.equal(rawCovi?.count, 5);
+  assert.equal(rawCovi?.scope, 'applied_downstream');
+  assert.deepEqual(rawCovi?.appliedInAliases, ['law-in-force-master-panel']);
+
+  const sentinelScores = buildTableDetail(catalog, 'sentinel-churn-anomaly-scores')?.tableCorrections;
+  assert.equal(sentinelScores?.count, 43);
+  assert.equal(sentinelScores?.scope, 'build_applied');
+
   assert.equal(buildTableDetail(catalog, 'uncorrected-example')?.tableCorrections, null);
+
+  // Pure DI index builder supports mixed-scope synthetic rows cleanly without touching disk.
+  const syntheticIdx = buildTableCorrectionsIndex(
+    [{ table: 'law-in-force-master-panel', key: 'k=1', column: 'c1', was: 'a', value: 'b', source: 'https://example.gov/1', reason: 'Site fix' }],
+    [{ table: 'law_in_force_elections', key: 'k=2', column: 'c2', was: 'x', value: 'y', source: 'https://example.gov/2', reason: 'Build fix' }],
+  );
+  const mixed = tableCorrectionsForAlias('law-in-force-master-panel', syntheticIdx)!;
+  assert.equal(mixed.count, 2);
+  assert.deepEqual(mixed.scopes, ['site_overlay', 'build_applied']);
 
   const store = buildCoreStoreFromTables({
     catalog,
@@ -350,23 +402,25 @@ test('table-corrections-meta merges both CSVs cleanly without collision and veri
   });
   await withCoreStoreForTest(store, async () => {
     const method = await getMethodPayload();
-    assert.equal(method.tableCorrections.length, 10);
+    assert.equal(method.tableCorrections.length, 8);
     assert.equal(method.tableCorrections.reduce((sum, s) => sum + s.count, 0), 1231);
   });
 });
 
-test('DataTablePage and MethodPage SSR render primary-source correction notices, safe links, and scope labels', () => {
+test('DataTablePage and MethodPage SSR render honest scope warnings, multi-column slots, safe links, and non-404 links', () => {
   const catalog = makeCatalog([
     makeDataset('medsl-countypres-clean', 'Presidential election results by county'),
+    makeDataset('law-in-force-master-panel', 'State voting rules on each election day'),
+    makeDataset('law-in-force-elections', 'State voting laws in force'),
     makeDataset('sentinel-churn-anomaly-scores', 'Voter removal anomaly scores'),
     makeDataset('uncorrected-example', 'Uncorrected example table'),
   ]);
 
   const overlayDetail = buildTableDetail(catalog, 'medsl-countypres-clean')!;
   overlayDetail.tableCorrections = {
-    count: 2,
+    count: 3,
     scope: 'site_overlay',
-    scopes: ['site_overlay'],
+    scopes: ['site_overlay', 'build_applied'],
     entries: [
       {
         key: 'medsl_join_fips=23999;year=2020',
@@ -379,22 +433,49 @@ test('DataTablePage and MethodPage SSR render primary-source correction notices,
       },
       {
         key: 'bad-url-row',
-        column: 'total_pres_votes',
-        was: '10',
-        value: '11',
+        column: 'col_a;col_b',
+        was: 'sha256:deadbeef;',
+        value: '11;',
         source: 'javascript:alert(1)',
         reason: 'Unsafe URL must not render as link',
         scope: 'site_overlay',
       },
+      {
+        key: 'State_Abbr=NC;Year=2024',
+        column: 'drop_boxes',
+        was: 'local_option',
+        value: 'prohibited',
+        source: 'https://www.ncleg.gov/example',
+        reason: 'Baked build fix',
+        scope: 'build_applied',
+      },
     ],
   };
   const overlayHtml = renderAt(<DataTablePage initialData={overlayDetail} />, '/data/medsl-countypres-clean', '/data/:alias');
-  assert.match(overlayHtml, /Primary-source corrections \(2\)/);
+  assert.match(overlayHtml, /Primary-source corrections \(3\)/);
+  assert.match(overlayHtml, /2 of these primary-source corrections/);
+  assert.match(overlayHtml, /The other 1 entries marked “Baked into download”/);
   assert.match(overlayHtml, /before<\/strong> site corrections are applied/);
   assert.match(overlayHtml, /Parquet file, Excel CSV export, and row preview/);
   assert.match(overlayHtml, /\(missing row\)/);
+  assert.match(overlayHtml, /\(verified prior value\)/);
   assert.match(overlayHtml, /https:\/\/www\.maine\.gov\/sos\/example\.xlsx/);
   assert.doesNotMatch(overlayHtml, /javascript:alert/);
+
+  // Raw source table warns that raw Parquet is unpatched and links to derived table.
+  const downstreamDetail = buildTableDetail(catalog, 'law-in-force-elections')!;
+  const downstreamHtml = renderAt(<DataTablePage initialData={downstreamDetail} />, '/data/law-in-force-elections', '/data/:alias');
+  assert.match(downstreamHtml, /Primary-source corrections \(29\)/);
+  assert.match(downstreamHtml, /do <strong>not<\/strong> include these corrections/);
+  assert.match(downstreamHtml, /\/data\/law-in-force-master-panel/);
+  assert.doesNotMatch(downstreamHtml, /already include/);
+
+  // Derived master panel honestly states corrections are baked into download.
+  const masterDetail = buildTableDetail(catalog, 'law-in-force-master-panel')!;
+  const masterHtml = renderAt(<DataTablePage initialData={masterDetail} />, '/data/law-in-force-master-panel', '/data/:alias');
+  assert.match(masterHtml, /Primary-source corrections \(49\)/);
+  assert.match(masterHtml, /already include them/);
+  assert.match(masterHtml, /from law_in_force_elections/);
 
   const buildDetail = buildTableDetail(catalog, 'sentinel-churn-anomaly-scores')!;
   const buildHtml = renderAt(<DataTablePage initialData={buildDetail} />, '/data/sentinel-churn-anomaly-scores', '/data/:alias');
@@ -450,5 +531,7 @@ test('DataTablePage and MethodPage SSR render primary-source correction notices,
   assert.match(methodHtml, /Applied on this site/);
   assert.match(methodHtml, /Baked into download/);
   assert.match(methodHtml, /\/data\/medsl-countypres-clean/);
-  assert.match(methodHtml, /\/data\/law-in-force-elections/);
+  assert.match(methodHtml, /\/data\/law-in-force-master-panel/);
+  // Unlisted alias in synthetic catalog (e.g. purcell-litigation-cases) must render text, not a 404 link.
+  assert.doesNotMatch(methodHtml, /href="\/data\/purcell-litigation-cases"/);
 });

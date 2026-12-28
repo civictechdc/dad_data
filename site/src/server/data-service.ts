@@ -1,5 +1,5 @@
 import { COUNT_WORDS, erratumAppliesTo, heldBackForCounty, heldBackForOffice, heldBackForTown, isOnPlacePages, listOf, OWN_COUNT, reasonsFor, withRatesOfState, wrongCounts, wrongInState, type HeldBack, type HeldCount, type OfficialCounts } from './held-back.js';
-import { countMissingReason, partialNote, showCount, showMetric, shownTotals, whyMissing, workersWorkedOut } from './missing.js';
+import { countMissingReason, earliestSameDayRegistrationRule, isNoRegistrationRule, partialNote, showCount, showMetric, shownTotals, whyMissing, workersWorkedOut } from './missing.js';
 import { allTableCorrectionSummaries } from './table-corrections-meta.js';
 import { addUp, filedCounts, isChecked, isRateKey, kindOf, MIN_COVERAGE, MIN_FULL_COVERAGE, noMetric, OFFICE_COLUMNS, POLLING_PLACE_YEARS, RATES, readCounts, whyUnusable, type Count, type Metric, type Missing, type Office, type RateKey } from './offices.js';
 import { comparedFiles, loadMoreAnswers, otherAnswers, votesForPresident } from './compared.js';
@@ -538,6 +538,7 @@ export function readOffices(
   lawPanelByStateYear?: Map<string, Record<string, any>>,
 ): Office[] {
   const noAnswer = unansweredCounts(unanswered);
+  const earliestRegRule = earliestSameDayRegistrationRule(lawPanelByStateYear);
   const sameOffice = new Map<string, Office[]>();
   const offices = rows.flatMap((r): Office[] => {
     const year = cleanNumeric(r.Year);
@@ -553,7 +554,7 @@ export function readOffices(
     const notApplicable = new Set<Count>(survey.notApplicable ?? []);
     const notAvailable = new Set<Count>(survey.notAvailable ?? []);
     const law = lawPanelByStateYear?.get(`${year}:${stateAbbr}`);
-    if (law?.tpm_same_day_registration === 'no_registration' || (!law?.tpm_same_day_registration && stateAbbr === 'ND')) {
+    if (isNoRegistrationRule(law, earliestRegRule.get(stateAbbr), year)) {
       notApplicable.add('registered');
       notApplicable.add('active');
       notApplicable.add('removed');

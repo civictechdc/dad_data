@@ -1,6 +1,6 @@
 # Dad Site Pod Brief (`docs/context/site.md`)
 
-- **Owned paths:** `site/**` (145 files / 85,593 LOC in `site/src/`, 26 test files, `site/e2e/`, `site/scripts/`, `site/design/`, `site/public/`, `site/package.json`)
+- **Owned paths:** `site/**` (145 files / 85,872 LOC in `site/src/`, 26 test files, `site/e2e/`, `site/scripts/`, `site/design/`, `site/public/`, `site/package.json`)
 - **Last verified commit:** `2054293` (2026-12-28)
 - **Expert pod:** `expert-site`
 - **Related briefs:** [INDEX.md](INDEX.md) · [TRADEOFFS.md](TRADEOFFS.md) · [tools.md](tools.md) · [quality-publish.md](quality-publish.md) · [answers.md](answers.md) · [devops-infra.md](devops-infra.md)
@@ -10,7 +10,7 @@
 `site/` builds and serves `vote.civictechdc.org` using React 19, TypeScript 5.8, Vite 8, Tailwind v4, Express 5, and `hyparquet` (`hyparquet-compressors`).
 The site runs in two modes from the same data core: a live Express 5 server (`dist/server.js`) and a plain-file static export (`site/src/static/build.ts` -> `dist/site/`).
 Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curated CSVs from `answers/assets/` during `npm run build`.
-`site/src/server/data-service.ts` (3,378L) is the central loader/query facade building the in-memory `CoreStore` consumed by findings, topic pages, analytics, search index, and static generation.
+`site/src/server/data-service.ts` (3,379L) is the central loader/query facade building the in-memory `CoreStore` consumed by findings, topic pages, analytics, search index, and static generation.
 `site/src/normalize.ts` (1,023L) and `site/src/data/feeds.json` (1,540L) are the **canonical wait-time feed contract** shared with `tools/wait_time_poller` (`expert-silver-tools`).
 `.github/workflows/site.yml` gates `site/**` and `answers/assets/**` with `tsc --noEmit`, unit + live tests, Express Playwright E2E, static build/tests, and static Playwright E2E + smoke checks.
 
@@ -18,13 +18,13 @@ Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curat
 
 - `site/package.json` — scripts (`dev`, `build`, `build:static`, `typecheck`, `test`, `test:unit`, `test:live`, `test:static`, `test:e2e`, `test:e2e:static`, `test:smoke:static`).
 - Server data & analytics layer:
-  - `site/src/server/data-service.ts:buildCoreStoreFromTables` & `site/src/server/data-service.ts:withCoreStoreForTest` (3,378L) — Parquet column projections, `CoreStore` assembly, and test injection seam.
+  - `site/src/server/data-service.ts:buildCoreStoreFromTables` & `site/src/server/data-service.ts:withCoreStoreForTest` (3,379L) — Parquet column projections, `CoreStore` assembly, and test injection seam.
   - `site/src/server/findings.ts:FINDING_RULES` (1,513L) — visitor-facing finding rules and place thresholds.
   - `site/src/server/topic-pages.ts:buildTopicCards` (1,185L) — topic cards, state reporting bars, and plain-language labels.
   - `site/src/server/analytics.ts:MUNICIPALITY_EAVS_STATES` (967L) — New England / county+board EAVS geography definitions, `expandSearchQuery` jargon translation, analytical helpers, and `erratumMatchesPlace` re-export.
   - `site/src/server/errata-match.ts:erratumMatchesPlace` & `site/src/server/errata-match.ts:MEASURE_ERRATA_PATTERNS` (101L) — pure browser-safe measure/year/place errata matching across all `MEASURE_SPECS` and `RATES` keys.
-  - `site/src/server/missing.ts:showCount` & `site/src/server/missing.ts:countMissingReason` (137L) — sentinel-aware count/metric display labels (`Does not apply`, `Not available`, inconsistent filed precedence) shared across state, county, and town pages.
-  - `site/src/server/table-corrections-meta.ts:tableCorrectionsForAlias` & `site/src/server/table-corrections-meta.ts:allTableCorrectionSummaries` (126L) — dual-source (`site_overlay` + `build_applied`) primary-source table-correction metadata surfaced on `/data/:alias` and `/how-we-know`.
+  - `site/src/server/missing.ts:showCount` & `site/src/server/missing.ts:countMissingReason` (172L) — sentinel-aware count/metric display labels (`Does not apply`, `Not available`, inconsistent filed precedence) and policy-driven non-registration inference shared across state, county, and town pages.
+  - `site/src/server/table-corrections-meta.ts:tableCorrectionsForAlias` & `site/src/server/table-corrections-meta.ts:allTableCorrectionSummaries` (207L) — dual-source (`site_overlay`, `build_applied`, raw-source `applied_downstream`) primary-source table-correction metadata surfaced on `/data/:alias` and `/how-we-know`.
   - `site/src/server/search.ts:searchIndex` & `site/src/server/search.ts:parseDistrictQuery` (576L) — pure browser-safe Stage-0 exact-pinned search across states, congressional districts, counties/FIPS, VCUs, all 9 topics (deduped against `leadQuestion`), findings, questions, measures, and datasets.
   - `site/src/server/search-index.ts:buildSearchIndex` (81L) — server-side `/api/search-index` builder (injectable `loadDistricts` seam) populating 435+ districts and all 9 `TOPICS` for Express and static builds.
   - `site/src/server/core-store.ts:MEASURE_SPECS` (998L) — typed measure specs and county-year store records.
@@ -63,6 +63,6 @@ Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curat
 
 ## Refactor Backlog
 
-- **God-file seam splits:** `site/src/server/data-service.ts` (3,378L, down from 3,422L after extracting `search-index.ts` and `site/src/server/missing.ts:shownTotals`) is the top split candidate (Parquet column definitions vs. store builder vs. query facade). Also watch `findings.ts` (1,513L), `Charts.tsx` (1,300L), `topic-pages.ts` (1,185L), and `normalize.ts` (1,023L) under a no-growth ratchet (`analytics.ts` stays below 1,000L at 967L).
+- **God-file seam splits:** `site/src/server/data-service.ts` (3,379L, down from 3,422L after extracting `search-index.ts` and `site/src/server/missing.ts:shownTotals`) is the top split candidate (Parquet column definitions vs. store builder vs. query facade). Also watch `findings.ts` (1,513L), `Charts.tsx` (1,300L), `topic-pages.ts` (1,185L), and `normalize.ts` (1,023L) under a no-growth ratchet (`analytics.ts` stays below 1,000L at 967L).
 - **Static search chunk weight:** Move `MEASURE_SPECS` out of `site/src/server/core-store.ts` into a leaf module so static `search.ts` bundles do not transitively pull `held-back.ts`.
 - **Playwright local setup DX:** Keep E2E runnable with clear missing-`PLAYWRIGHT_MODULE_PATH` messaging when developers run outside CI.
