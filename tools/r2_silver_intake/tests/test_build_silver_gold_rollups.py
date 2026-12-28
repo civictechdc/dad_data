@@ -814,7 +814,6 @@ def _rewrite_manifest_entry(
 )
 def test_all_10_gates_fail_closed(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     expected_gate: str,
     mutator: str,
 ) -> None:
@@ -863,8 +862,6 @@ def test_all_10_gates_fail_closed(
             mod.CVR_FORENSICS_TABLE,
             pa.Table.from_pylist(rows, schema=mod.CVR_FORENSICS_SCHEMA),
         )
-    elif mutator == "oversize":
-        monkeypatch.setattr(mod, "MAX_CANARY_PARQUET_BYTES", 10)
     elif mutator == "mirror_reconciled":
         rows = ftbl.to_pylist()
         for r in rows:
@@ -1014,8 +1011,11 @@ def test_all_10_gates_fail_closed(
     elif mutator == "determinism_mismatch":
         metrics["determinism_mismatches"] = ["silver_coverage_rollup.parquet"]
 
+    opts: dict[str, Any] = {"canary_targets": True}
+    if mutator == "oversize":
+        opts["max_canary_parquet_bytes"] = 10
     with pytest.raises(mod.RollupGateError) as exc_info:
-        mod.validate_rollups_and_gates(stage, manifest, build_metrics=metrics, canary_targets=True)
+        mod.validate_rollups_and_gates(stage, manifest, build_metrics=metrics, **opts)
     assert exc_info.value.gates_report[expected_gate]["passed"] is False
 
 

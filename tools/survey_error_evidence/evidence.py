@@ -6,6 +6,7 @@ of moved rows (moved_rows.csv, sourced from eavs_clc). See README.md for the dow
 
 import argparse
 from collections.abc import Mapping, Sequence
+import csv
 from datetime import UTC, datetime
 import hashlib
 import io
@@ -21,8 +22,8 @@ import pandas as pd
 SITE = "https://www.eac.gov/sites/default/files/2026-09/"
 DEFAULT_MOVED_ROWS = Path(__file__).resolve().with_name("moved_rows.csv")
 MOVED_ROWS_COLUMNS = ("eavs_row_id", "numbers_are_on", "columns")
-_MOVED_ROW_YEAR_RE = re.compile(r"^\d{4}$")
-_MOVED_ROW_STATE_RE = re.compile(r"^[A-Z]{2}$")
+_MOVED_ROW_YEAR_RE = re.compile(r"\A\d{4}\Z")
+_MOVED_ROW_STATE_RE = re.compile(r"\A[A-Z]{2}\Z")
 # More than this many times above or below an office's other years counts as off.
 FACTOR = 1.5
 MACHINES = {
@@ -471,9 +472,11 @@ def _validate_moved_row_key(value: str, column: str, line_num: int) -> None:
     """Validate a non-empty moved_rows key (4- or 5-part Year|State|FIPS|Jurisdiction[|seq])."""
     parts = value.split("|")
     if (
-        len(parts) not in (4, 5)
-        or not _MOVED_ROW_YEAR_RE.match(parts[0])
-        or not _MOVED_ROW_STATE_RE.match(parts[1])
+        "\n" in value
+        or "\r" in value
+        or len(parts) not in (4, 5)
+        or not _MOVED_ROW_YEAR_RE.fullmatch(parts[0])
+        or not _MOVED_ROW_STATE_RE.fullmatch(parts[1])
         or any(not part.strip() for part in parts[2:])
     ):
         raise ValueError(
@@ -484,31 +487,40 @@ def _validate_moved_row_key(value: str, column: str, line_num: int) -> None:
 
 def validate_moved_rows_csv(path: Path = DEFAULT_MOVED_ROWS) -> pd.DataFrame:
     """Read and fail-closed validate a moved_rows CSV file."""
-    moved = pd.read_csv(path, dtype=str, keep_default_na=False, encoding="utf-8")
-    if list(moved.columns) != list(MOVED_ROWS_COLUMNS):
-        raise ValueError(
-            f"moved_rows CSV {path}: expected columns {list(MOVED_ROWS_COLUMNS)}, "
-            f"got {list(moved.columns)}"
-        )
-    if moved.empty:
-        raise ValueError(f"moved_rows CSV {path}: file has no data rows")
-    for line_num, (row_id, source_id, columns) in enumerate(
-        zip(moved["eavs_row_id"], moved["numbers_are_on"], moved["columns"], strict=True),
-        start=2,
-    ):
-        if not columns.strip():
-            raise ValueError(f"moved_rows CSV line {line_num}: blank 'columns' value")
-        has_row_id = row_id != ""
-        has_source_id = source_id != ""
-        if not has_row_id and not has_source_id:
+    expected_cols = list(MOVED_ROWS_COLUMNS)
+    rows: list[list[str]] = []
+    with Path(path).open("r", encoding="utf-8", newline="") as fh:
+        reader = csv.reader(fh)
+        header = next(reader, None)
+        if header is None:
+            raise ValueError(f"moved_rows CSV {path}: file is empty (missing header)")
+        if header != expected_cols:
             raise ValueError(
-                f"moved_rows CSV line {line_num}: both 'eavs_row_id' and 'numbers_are_on' are blank"
+                f"moved_rows CSV {path}: expected columns {expected_cols}, got {header}"
             )
-        if has_row_id:
-            _validate_moved_row_key(row_id, "eavs_row_id", line_num)
-        if has_source_id:
-            _validate_moved_row_key(source_id, "numbers_are_on", line_num)
-    return moved
+        for line_num, raw_row in enumerate(reader, start=2):
+            if len(raw_row) != len(expected_cols):
+                raise ValueError(
+                    f"moved_rows CSV line {line_num}: expected {len(expected_cols)} columns, "
+                    f"got {len(raw_row)}"
+                )
+            row_id, source_id, columns = raw_row
+            if not columns.strip():
+                raise ValueError(f"moved_rows CSV line {line_num}: blank 'columns' value")
+            has_row_id = row_id != ""
+            has_source_id = source_id != ""
+            if not has_row_id and not has_source_id:
+                raise ValueError(
+                    f"moved_rows CSV line {line_num}: both 'eavs_row_id' and 'numbers_are_on' are blank"
+                )
+            if has_row_id:
+                _validate_moved_row_key(row_id, "eavs_row_id", line_num)
+            if has_source_id:
+                _validate_moved_row_key(source_id, "numbers_are_on", line_num)
+            rows.append(raw_row)
+    if not rows:
+        raise ValueError(f"moved_rows CSV {path}: file has no data rows")
+    return pd.DataFrame(rows, columns=expected_cols)
 
 
 def _split_moved_row_keys(series: pd.Series) -> pd.DataFrame:

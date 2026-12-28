@@ -283,7 +283,7 @@ def test_vendored_moved_rows_integrity_and_schema() -> None:
     assert (df["eavs_row_id"] == "").sum() == 7
     assert (df["numbers_are_on"] == "").sum() == 38
 
-    five_part_re = re.compile(r"^\d{4}\|[A-Z]{2}\|[^|]+\|[^|]+\|[^|]+$")
+    five_part_re = re.compile(r"\A\d{4}\|[A-Z]{2}\|[^|\r\n]+\|[^|\r\n]+\|[^|\r\n]+\Z")
     for col in ("eavs_row_id", "numbers_are_on"):
         non_empty = df.loc[df[col] != "", col]
         assert non_empty.str.match(five_part_re).all()
@@ -371,6 +371,27 @@ def test_moved_rows_handles_all_blank_source_or_target(tmp_path: Path) -> None:
         (
             "eavs_row_id,numbers_are_on,columns\n,2024|vt|5000700002|SOUTH BURLINGTON|1,regist_tot\n",
             "malformed 'numbers_are_on'",
+        ),
+        ("", "file is empty"),
+        (
+            "eavs_row_id,numbers_are_on,columns\nJUNK_COL,2024|VT|5000700001|BURLINGTON|1,2024|VT|5000700002|SOUTH BURLINGTON|1,regist_tot\n",
+            "expected 3 columns, got 4",
+        ),
+        (
+            "eavs_row_id,numbers_are_on,columns\n2024|VT|5000700001|BURLINGTON|1,regist_tot\n",
+            "expected 3 columns, got 2",
+        ),
+        (
+            'eavs_row_id,numbers_are_on,columns\n"2024\n|VT|5000700001|BURLINGTON|1",,regist_tot\n',
+            "malformed 'eavs_row_id'",
+        ),
+        (
+            'eavs_row_id,numbers_are_on,columns\n"2024|VT\n|5000700001|BURLINGTON|1",,regist_tot\n',
+            "malformed 'eavs_row_id'",
+        ),
+        (
+            'eavs_row_id,numbers_are_on,columns\n"2024|VT|5000700001|BURLINGTON\n|1",,regist_tot\n',
+            "malformed 'eavs_row_id'",
         ),
     ],
 )

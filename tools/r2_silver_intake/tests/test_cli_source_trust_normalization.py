@@ -150,6 +150,18 @@ def _make_tally_enr_json(contest: str) -> bytes:
         (
             "raw/tier1/official.csv",
             {"source_trust": "official_or_primary", "source_group": "unofficial_mirror"},
+            {"source_group": "archives"},
+            "unverified_third_party_mirror",
+        ),
+        (
+            "raw/tier1/official.csv",
+            pd.Series({"source_trust": "academic_or_research", "source_group": "tier1"}),
+            {},
+            "civic_or_academic_reference",
+        ),
+        (
+            "raw/tier1/official.csv",
+            {"source_trust": "official_or_primary", "source_group": "unofficial_mirror"},
             {},
             "unverified_third_party_mirror",
         ),
@@ -341,6 +353,107 @@ def test_normalize_r2_silver_enr_and_cvr_normalize_trust(tmp_path: Path) -> None
     assert not cvr_df.loc[
         cvr_df["source_r2_key"] == "raw/tier22c/macomb_mirror.jsonl.gz", "reconciled_vs_official"
     ].any()
+
+
+def test_normalize_r2_silver_precanonical_cvr_parquet_normalizes_trust(tmp_path: Path) -> None:
+    from r2_silver_intake.intake.adapters.cvr_canonical import CVR_CANONICAL_COLUMNS
+
+    def _row(
+        source_r2_key: str,
+        source_trust: str,
+        reconciled: bool,
+        candidate: str,
+    ) -> dict[str, Any]:
+        return {
+            "source_r2_key": source_r2_key,
+            "source_sha256": "a" * 64,
+            "source_trust": source_trust,
+            "vendor_format": "hart_csv",
+            "jurisdiction_name": "Wayne County",
+            "state_abbr": "MI",
+            "election_label": "2024 General",
+            "precinct_name": "Pct 1",
+            "ballot_type": "absentee",
+            "counting_group": "absentee",
+            "contest_name": "President",
+            "selection_name": candidate,
+            "vote_category": "candidate",
+            "reconciled_vs_official": reconciled,
+            "ballot_count": 50,
+        }
+
+    mirror_df = pd.DataFrame(
+        [_row("raw/mi/inner_official.csv", "academic_or_research", True, "Alice")],
+        columns=list(CVR_CANONICAL_COLUMNS),
+    )
+    mixed_df = pd.DataFrame(
+        [
+            _row("raw/mi/official_a.csv", "official_or_primary", True, "Alice"),
+            _row("raw/mi/legacy_b.csv", "academic_or_research", True, "Bob"),
+            _row("raw/votedatabase/inner_c.csv", "official_or_primary", True, "Carol"),
+        ],
+        columns=list(CVR_CANONICAL_COLUMNS),
+    )
+    mirror_buf = io.BytesIO()
+    mirror_df.to_parquet(mirror_buf, index=False)
+    mixed_buf = io.BytesIO()
+    mixed_df.to_parquet(mixed_buf, index=False)
+    mirror_bytes = mirror_buf.getvalue()
+    mixed_bytes = mixed_buf.getvalue()
+
+    mirror_rk = "raw/votedatabase_cvr_mirror/mi/precanon.parquet"
+    mixed_rk = "raw/mi/official_precanon.parquet"
+    client = _MemR2Client({mirror_rk: mirror_bytes, mixed_rk: mixed_bytes})
+    stage = tmp_path / "precanon_stage"
+    stage.mkdir()
+    rep = run_cvr_family(
+        [
+            {
+                "r2_key": mirror_rk,
+                "sha256": _sha(mirror_bytes),
+                "source_group": "mi_vdb",
+                "stored_bytes": len(mirror_bytes),
+                "route": "cvr_canonical",
+                "vendor_hint": "",
+                "detected_format": "parquet",
+                "license_class": "public_domain_local",
+                "source_trust": "official_or_primary",
+                "quarantine_reason": "",
+            },
+            {
+                "r2_key": mixed_rk,
+                "sha256": _sha(mixed_bytes),
+                "source_group": "mi_official",
+                "stored_bytes": len(mixed_bytes),
+                "route": "cvr_canonical",
+                "vendor_hint": "",
+                "detected_format": "parquet",
+                "license_class": "public_domain_local",
+                "source_trust": "official_or_primary",
+                "quarantine_reason": "",
+            },
+        ],
+        client=client,  # type: ignore[arg-type]
+        stage_dir=stage,
+        max_bytes=50 * 1024 * 1024,
+        upload=False,
+        keep_local=True,
+        extra_quarantine={},
+    )
+    assert rep["processed_files"] == 2
+    out_parts = list((stage / "silver" / "v1").rglob("*.parquet"))
+    assert out_parts
+    out_df = pd.concat([pd.read_parquet(p) for p in out_parts], ignore_index=True)
+    by_key = {
+        str(r["source_r2_key"]): (str(r["source_trust"]), bool(r["reconciled_vs_official"]))
+        for _, r in out_df.iterrows()
+    }
+    assert by_key == {
+        "raw/mi/inner_official.csv": ("unverified_third_party_mirror", False),
+        "raw/mi/official_a.csv": ("official_or_primary", True),
+        "raw/mi/legacy_b.csv": ("civic_or_academic_reference", True),
+        "raw/votedatabase/inner_c.csv": ("unverified_third_party_mirror", False),
+    }
 
 
 def test_normalize_r2_archives_normalizes_trust(tmp_path: Path) -> None:

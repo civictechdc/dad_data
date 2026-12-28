@@ -894,6 +894,19 @@ def iter_unique_preserve_order(items: Iterable[str]) -> list[str]:
     return out
 
 
+def _clean_catalog_str(val: Any) -> str:
+    text = "" if val is None or (isinstance(val, float) and val != val) else str(val).strip()
+    return "" if text.lower() in {"nan", "none", "<na>", "nat"} else text
+
+
+def _trust_rank(trust: str) -> int:
+    if trust == "unverified_third_party_mirror":
+        return 0
+    if trust == "civic_or_academic_reference":
+        return 1
+    return 2
+
+
 def resolve_catalog_row_source_trust(
     r2_key: str,
     *,
@@ -905,16 +918,74 @@ def resolve_catalog_row_source_trust(
     """Normalize a catalog row's ``source_trust`` via ``infer_source_trust`` (fail-closed)."""
     from r2_silver_intake.intake.gold_bridge_trust import infer_source_trust
 
-    def _clean(val: Any) -> str:
-        t = "" if val is None or (isinstance(val, float) and val != val) else str(val).strip()
-        return "" if t.lower() in {"nan", "none", "<na>", "nat"} else t
-
-    low_order = ("unverified_third_party_mirror", "civic_or_academic_reference")
-    raw = _clean(existing_trust if existing_trust is not None else (row or {}).get("source_trust"))
-    group = _clean(source_group) or _clean((row or {}).get("source_group"))
-    eff_existing, key = raw or _clean(default_trust) or None, _clean(r2_key)
+    row_map: Mapping[str, Any] = {} if row is None else row
+    raw = _clean_catalog_str(
+        existing_trust if existing_trust is not None else row_map.get("source_trust")
+    )
+    groups = tuple(
+        dict.fromkeys(
+            g
+            for g in (
+                _clean_catalog_str(source_group),
+                _clean_catalog_str(row_map.get("source_group")),
+            )
+            if g
+        )
+    ) or ("",)
+    eff_existing, key = raw or _clean_catalog_str(default_trust) or None, _clean_catalog_str(r2_key)
     keys = (
         (key, key.replace("::", "/"), *(p for p in key.split("::") if p)) if "::" in key else (key,)
     )
-    cands = (infer_source_trust(k, existing_trust=eff_existing, source_group=group) for k in keys)
-    return min(cands, key=lambda t: low_order.index(t) if t in low_order else 2)
+    cands = (
+        infer_source_trust(k, existing_trust=eff_existing, source_group=g)
+        for k in keys
+        for g in groups
+    )
+    return min(cands, key=_trust_rank)
+
+
+def normalize_precanonical_cvr_trust(
+    df: Any,
+    *,
+    r2_key: str,
+    row: Mapping[str, Any] | None = None,
+    source_group: str = "",
+    default_trust: str | None = None,
+) -> Any:
+    """Normalize ``source_trust`` and ``reconciled_vs_official`` on a pre-canonical CVR frame."""
+    import pandas as pd
+
+    from r2_silver_intake.intake.gold_bridge_trust import enforce_trust_reconciliation
+
+    out = df.copy()
+    if out.empty:
+        return out
+    outer_trust = resolve_catalog_row_source_trust(
+        r2_key,
+        row=row,
+        source_group=source_group,
+        default_trust=default_trust,
+    )
+    row_keys = (
+        out["source_r2_key"].tolist() if "source_r2_key" in out.columns else [r2_key] * len(out)
+    )
+    row_trusts = (
+        out["source_trust"].tolist() if "source_trust" in out.columns else [None] * len(out)
+    )
+    normalized: list[str] = []
+    for rk_val, tr_val in zip(row_keys, row_trusts, strict=True):
+        rk_clean = _clean_catalog_str(rk_val) or _clean_catalog_str(r2_key)
+        tr_clean = _clean_catalog_str(tr_val) or None
+        row_trust = resolve_catalog_row_source_trust(
+            rk_clean,
+            existing_trust=tr_clean,
+            source_group=source_group,
+        )
+        normalized.append(min((outer_trust, row_trust), key=_trust_rank))
+    out["source_trust"] = normalized
+    if "reconciled_vs_official" in out.columns:
+        out["reconciled_vs_official"] = [
+            enforce_trust_reconciliation(t, bool(v) if pd.notna(v) else False)
+            for t, v in zip(normalized, out["reconciled_vs_official"].tolist(), strict=True)
+        ]
+    return out

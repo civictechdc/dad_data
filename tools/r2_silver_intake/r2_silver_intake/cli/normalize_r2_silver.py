@@ -41,6 +41,7 @@ from r2_silver_intake.cli import (
     assert_no_private_leaks,
     find_forbidden_tokens,
     load_r2_token,
+    normalize_precanonical_cvr_trust,
     resolve_catalog_row_source_trust,
     sha256_and_md5_file,
 )
@@ -3214,7 +3215,10 @@ def run_cvr_family(
                     elif fmt == "parquet" or head4 == b"PAR1" or rk_low.endswith(".parquet"):
                         pq_df = pd.read_parquet(raw_path)
                         if all(c in pq_df.columns for c in CVR_CANONICAL_COLUMNS):
-                            df = pq_df.loc[:, list(CVR_CANONICAL_COLUMNS)].copy()
+                            pre = pq_df.loc[:, list(CVR_CANONICAL_COLUMNS)]
+                            df = normalize_precanonical_cvr_trust(
+                                pre, r2_key=rk, row=row, default_trust=trust
+                            )
                         else:
                             csv_buf = pq_df.astype(str).to_csv(index=False)
                             pq_lines = csv_buf.splitlines(keepends=True)
