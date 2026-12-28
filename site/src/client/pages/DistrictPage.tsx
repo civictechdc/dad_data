@@ -123,6 +123,12 @@ export function DistrictPage({ initialData = null }: { initialData?: DistrictDet
             peerMedian: m.formattedMedian,
             isEstimatedRange: !m.isExact && (m.formattedValue !== null || m.formattedRange !== null),
           }))}
+          counties={data.counties.map((c) => ({
+            fips: c.fips,
+            name: c.name,
+            stateAbbr: data.stateAbbr,
+            detail: `${sharePart(c.shareOfDistrict)} of district`,
+          }))}
         />
 
         <section aria-labelledby="district-compare-heading">

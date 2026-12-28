@@ -5,17 +5,37 @@
  * WAI-ARIA keyboard tablists, and 44px mobile touch targets.
  */
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   buildCountyPressKit,
   buildVendorLedger,
   formatPressKitCsv,
   formatPressKitMarkdown,
+  PRESS_KIT_FALLBACK_MANIFEST_NOTE,
   type CountyPressKitInput,
   type GrantEntityLinks,
   type VendorLedgerEntry,
   type VendorPaymentInputRow,
 } from '../../server/county-press-kit';
+import { countyPath, statePath } from '../../places';
+import { SortableTable } from './SortableTable';
 import { useCopy } from '../use-copy';
+
+const FOCUSABLE_SELECTOR =
+  'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
+
+function useIsMobileTabViewport(maxWidthPx: number): boolean {
+  const [isMobile, setIsMobile] = useState(true);
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia(`(max-width: ${maxWidthPx}px)`);
+    const update = () => setIsMobile(mq.matches);
+    update();
+    mq.addEventListener('change', update);
+    return () => mq.removeEventListener('change', update);
+  }, [maxWidthPx]);
+  return isMobile;
+}
 
 const fmtUsd = (amount: number): string =>
   new Intl.NumberFormat('en-US', {
@@ -53,7 +73,10 @@ export function CountyPressKitDrawer({ input, defaultOpen = false }: CountyPress
   const textareaId = `${uid}-press-kit-md`;
 
   const [open, setOpen] = useState(defaultOpen);
+  const wasOpenRef = useRef(defaultOpen);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const dialogRef = useRef<HTMLElement | null>(null);
+  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const previewBoxRef = useRef<HTMLTextAreaElement | null>(null);
   const { result: copyResult, copy } = useCopy(previewBoxRef);
 
@@ -62,15 +85,39 @@ export function CountyPressKitDrawer({ input, defaultOpen = false }: CountyPress
   const csv = useMemo(() => formatPressKitCsv(packet), [packet]);
   const fileStem = `press-kit-${packet.stateAbbr.toLowerCase()}-${packet.countyFips}-${packet.year}`;
 
-  const closeDialog = () => {
-    setOpen(false);
-    triggerRef.current?.focus();
-  };
+  const closeDialog = () => setOpen(false);
+
+  useEffect(() => {
+    const wasOpen = wasOpenRef.current;
+    wasOpenRef.current = open;
+    if (typeof window === 'undefined') return;
+    if (open && !wasOpen) closeBtnRef.current?.focus();
+    else if (!open && wasOpen) triggerRef.current?.focus();
+  }, [open]);
 
   useEffect(() => {
     if (!open || typeof window === 'undefined') return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') closeDialog();
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeDialog();
+        return;
+      }
+      if (e.key !== 'Tab' || !dialogRef.current) return;
+      const focusable = Array.from(
+        dialogRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
+      ).filter((el) => el.offsetParent !== null);
+      if (focusable.length === 0) return;
+      const first = focusable[0]!;
+      const last = focusable[focusable.length - 1]!;
+      const active = document.activeElement as HTMLElement | null;
+      if (e.shiftKey && (active === first || !dialogRef.current.contains(active))) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && (active === last || !dialogRef.current.contains(active))) {
+        e.preventDefault();
+        first.focus();
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -98,11 +145,12 @@ export function CountyPressKitDrawer({ input, defaultOpen = false }: CountyPress
           }}
         >
           <section
+            ref={dialogRef}
             id={dialogId}
             role="dialog"
             aria-modal="true"
             aria-labelledby={titleId}
-            className="w-full sm:max-w-3xl max-h-[88dvh] overflow-y-auto bg-[var(--surface)] border-t-2 border-[var(--ink)] sm:border sm:border-[var(--line-strong)] rounded-t-[12px] sm:rounded-[8px] p-4 sm:p-6 shadow-2xl space-y-4 text-left"
+            className="w-full sm:max-w-3xl max-h-[88dvh] overflow-y-auto overscroll-contain bg-[var(--surface)] border-t-2 border-[var(--ink)] sm:border sm:border-[var(--line-strong)] rounded-t-[12px] sm:rounded-[8px] p-4 sm:p-6 shadow-2xl space-y-4 text-left"
           >
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0">
@@ -113,6 +161,7 @@ export function CountyPressKitDrawer({ input, defaultOpen = false }: CountyPress
                 <p className="text-[13px] text-[var(--ink-soft)] m-0 mt-1">{packet.peerSummary}</p>
               </div>
               <button
+                ref={closeBtnRef}
                 type="button"
                 onClick={closeDialog}
                 className="dd-btn dd-btn-secondary min-h-[44px] !px-3"
@@ -132,6 +181,20 @@ export function CountyPressKitDrawer({ input, defaultOpen = false }: CountyPress
                 <div>
                   <strong className="text-[var(--ink)]">Release:</strong> {packet.activeReleaseId}
                 </div>
+              )}
+              {packet.sourceDatasets.length > 1 && (
+                <details className="pt-1">
+                  <summary className="cursor-pointer text-[var(--ink)] font-medium min-h-[44px] py-3 leading-5">
+                    All {packet.sourceDatasets.length} source table digests
+                  </summary>
+                  <ul className="m-0 mt-1 pl-4 space-y-0.5">
+                    {packet.sourceDatasets.map((d) => (
+                      <li key={d.alias}>
+                        {d.alias}: {d.sha256 ?? PRESS_KIT_FALLBACK_MANIFEST_NOTE}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
               )}
             </div>
 
@@ -166,13 +229,16 @@ export function CountyPressKitDrawer({ input, defaultOpen = false }: CountyPress
 
             <div className="table-scroll" tabIndex={0} role="region" aria-label="Press kit measure receipts">
               <table className="dd-table">
+                <caption className="sr-only">
+                  Press kit measure receipts for {packet.countyName}, {packet.stateAbbr} ({packet.year})
+                </caption>
                 <thead>
                   <tr>
-                    <th>Measure</th>
-                    <th>Value</th>
-                    <th>Exact (k / n)</th>
-                    <th>95% Wilson CI</th>
-                    <th>Peer median</th>
+                    <th scope="col">Measure</th>
+                    <th scope="col">Value</th>
+                    <th scope="col">Exact (k / n)</th>
+                    <th scope="col">95% Wilson CI</th>
+                    <th scope="col">Peer median</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -237,6 +303,7 @@ export function CountyPressKitDrawer({ input, defaultOpen = false }: CountyPress
 }
 
 const VENDOR_ROWS_AT_FIRST = 15;
+const VALID_STATE_CODE_RE = /^[A-Z]{2}$/i;
 
 function VendorRowsTable({
   rows,
@@ -245,7 +312,6 @@ function VendorRowsTable({
   readonly rows: readonly VendorLedgerEntry[];
   readonly caption: string;
 }) {
-  const [showAll, setShowAll] = useState(false);
   if (rows.length === 0) {
     return (
       <p className="text-[14px] text-[var(--ink-muted)] m-0">
@@ -253,56 +319,53 @@ function VendorRowsTable({
       </p>
     );
   }
-  const visibleRows = showAll ? rows : rows.slice(0, VENDOR_ROWS_AT_FIRST);
   return (
-    <div className="space-y-2.5">
-      <div className="table-scroll" tabIndex={0} role="region" aria-label={caption}>
-        <table className="dd-table">
-          <thead>
-            <tr>
-              <th>Vendor</th>
-              <th>Payer</th>
-              <th>Year</th>
-              <th>Amount</th>
-            </tr>
-          </thead>
-          <tbody>
-            {visibleRows.map((r, idx) => (
-              <tr key={`${r.vendorName}-${r.payer}-${r.year}-${idx}`}>
-                <th scope="row">
-                  {r.entityUrl ? (
-                    <a
-                      href={r.entityUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-[var(--blue)] hover:underline"
-                    >
-                      {r.vendorName} ↗
-                    </a>
-                  ) : (
-                    r.vendorName
-                  )}
-                </th>
-                <td>
+    <div className="table-scroll" tabIndex={0} role="region" aria-label={caption}>
+      <SortableTable
+        caption={caption}
+        firstRows={VENDOR_ROWS_AT_FIRST}
+        initialSort={{ key: 'Amount', dir: 'desc' }}
+        columns={[
+          { label: 'Vendor', value: (r) => r.vendorName },
+          { label: 'Payer', value: (r) => `${r.payer}, ${r.stateAbbr}` },
+          { label: 'Year', value: (r) => r.year },
+          { label: 'Amount', value: (r) => r.amountUsd },
+        ]}
+        rows={[...rows]}
+      >
+        {(r, idx) => (
+          <tr key={`${r.vendorName}-${r.payer}-${r.year}-${idx}`}>
+            <th scope="row">
+              {r.entityUrl ? (
+                <a
+                  href={r.entityUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center min-h-[44px] min-w-[44px] py-1 text-[var(--blue)] hover:underline"
+                >
+                  {r.vendorName} ↗
+                </a>
+              ) : (
+                r.vendorName
+              )}
+            </th>
+            <td>
+              {VALID_STATE_CODE_RE.test(r.stateAbbr) ? (
+                <Link
+                  to={r.countyFips ? countyPath(r.stateAbbr, r.countyFips) : statePath(r.stateAbbr)}
+                  className="inline-flex items-center min-h-[44px] min-w-[44px] text-[var(--blue)] hover:underline"
+                >
                   {r.payer}, {r.stateAbbr}
-                </td>
-                <td className="font-mono-data">{r.year}</td>
-                <td className="font-mono-data font-semibold">{fmtUsd(r.amountUsd)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      {rows.length > VENDOR_ROWS_AT_FIRST && (
-        <button
-          type="button"
-          aria-expanded={showAll}
-          onClick={() => setShowAll((prev) => !prev)}
-          className="dd-btn dd-btn-secondary min-h-[44px] text-[13px]"
-        >
-          {showAll ? 'Show fewer rows' : `Show all ${rows.length.toLocaleString('en-US')} rows`}
-        </button>
-      )}
+                </Link>
+              ) : (
+                `${r.payer}, ${r.stateAbbr}`
+              )}
+            </td>
+            <td className="font-mono-data">{r.year}</td>
+            <td className="font-mono-data font-semibold">{fmtUsd(r.amountUsd)}</td>
+          </tr>
+        )}
+      </SortableTable>
     </div>
   );
 }
@@ -328,6 +391,7 @@ export function VendorLedger({ rows, portalCount, grantLinks = [], courtCases = 
   const ceilingPanelId = `${uid}-ceiling-panel`;
 
   const [mobileTab, setMobileTab] = useState<'cash' | 'ceiling'>('cash');
+  const isMobileTabs = useIsMobileTabViewport(639);
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const model = useMemo(() => buildVendorLedger(rows, portalCount), [rows, portalCount]);
 
@@ -405,6 +469,8 @@ export function VendorLedger({ rows, portalCount, grantLinks = [], courtCases = 
       <div className="space-y-5">
         <section
           id={cashPanelId}
+          role={isMobileTabs ? 'tabpanel' : undefined}
+          tabIndex={isMobileTabs ? 0 : undefined}
           aria-labelledby={cashHeadingId}
           className={`dd-card p-4 sm:p-5 space-y-3 border-l-4 border-l-[var(--blue)] ${mobileTab === 'cash' ? 'block' : 'hidden sm:block'}`}
           data-testid="vendor-cash-panel"
@@ -425,6 +491,8 @@ export function VendorLedger({ rows, portalCount, grantLinks = [], courtCases = 
 
         <section
           id={ceilingPanelId}
+          role={isMobileTabs ? 'tabpanel' : undefined}
+          tabIndex={isMobileTabs ? 0 : undefined}
           aria-labelledby={ceilingHeadingId}
           className={`dd-card p-4 sm:p-5 space-y-3 border-l-4 border-l-[var(--orange)] ${mobileTab === 'ceiling' ? 'block' : 'hidden sm:block'}`}
           data-testid="vendor-ceiling-panel"
@@ -461,21 +529,21 @@ export function VendorLedger({ rows, portalCount, grantLinks = [], courtCases = 
           </h3>
           <ul className="list-none m-0 p-0 divide-y divide-[var(--line)] text-[14px]">
             {grantLinks.map((g, idx) => (
-              <li key={`${g.funderName}-${g.recipientName}-${idx}`} className="py-2 flex flex-wrap gap-x-2 gap-y-1">
+              <li key={`${g.funderName}-${g.recipientName}-${idx}`} className="py-1 flex flex-wrap items-center gap-x-2 gap-y-1">
                 {g.funderUrl ? (
-                  <a href={g.funderUrl} target="_blank" rel="noopener noreferrer" className="text-[var(--blue)] hover:underline">
+                  <a href={g.funderUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center min-h-[44px] min-w-[44px] text-[var(--blue)] hover:underline">
                     {g.funderName} ↗
                   </a>
                 ) : (
-                  <span>{g.funderName}</span>
+                  <span className="inline-flex items-center min-h-[44px]">{g.funderName}</span>
                 )}
                 <span aria-hidden="true">→</span>
                 {g.recipientUrl ? (
-                  <a href={g.recipientUrl} target="_blank" rel="noopener noreferrer" className="text-[var(--blue)] hover:underline">
+                  <a href={g.recipientUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center min-h-[44px] min-w-[44px] text-[var(--blue)] hover:underline">
                     {g.recipientName} ↗
                   </a>
                 ) : (
-                  <span>{g.recipientName}</span>
+                  <span className="inline-flex items-center min-h-[44px]">{g.recipientName}</span>
                 )}
               </li>
             ))}
@@ -488,8 +556,8 @@ export function VendorLedger({ rows, portalCount, grantLinks = [], courtCases = 
           <h3 className="font-serif text-[18px] font-semibold m-0">Related voting-rights court cases</h3>
           <ul className="list-none m-0 p-0 divide-y divide-[var(--line)] text-[14px]">
             {courtCases.map((c, idx) => (
-              <li key={`${c.title}-${idx}`} className="py-2 flex flex-wrap items-baseline justify-between gap-2">
-                <a href={c.href} target="_blank" rel="noopener noreferrer" className="text-[var(--blue)] hover:underline font-medium">
+              <li key={`${c.title}-${idx}`} className="py-1 flex flex-wrap items-center justify-between gap-2">
+                <a href={c.href} target="_blank" rel="noopener noreferrer" className="inline-flex items-center min-h-[44px] text-[var(--blue)] hover:underline font-medium">
                   {c.title} ↗
                 </a>
                 <span className="text-[12px] text-[var(--ink-muted)]">{c.court}</span>

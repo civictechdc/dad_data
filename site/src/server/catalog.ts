@@ -57,6 +57,8 @@ export interface CatalogDatasetMeta {
   files: Array<{ name: string; url: string; rows: number; sizeBytes: number }>;
   /** Preserved in stripped static-build catalogs so browser-computed summaries keep exact shard counts. */
   fileCount?: number;
+  /** SHA-256 hex digest of the primary Parquet file, preserved for press-kit receipts. */
+  sha256?: string | null;
   url: string | null;
 }
 

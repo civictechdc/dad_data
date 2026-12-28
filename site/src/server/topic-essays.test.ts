@@ -449,7 +449,8 @@ test('TopicPage SSR mounts MailEssayAct1 (2024, no inert toggle), EricEssayAct2,
     ),
   );
   assert.match(moneyHtml, /data-testid="vendor-ledger"/);
-  assert.match(moneyHtml, /Show all 18 rows/);
+  assert.match(moneyHtml, /Show all 18/);
+  assert.match(moneyHtml, /aria-sort="descending"/);
   assert.match(moneyHtml, /Actual payments made/);
   assert.match(moneyHtml, /Maximum contract value \(not actual spending\)/);
   assert.equal(BANNED_ESSAY_JARGON_RE.test(moneyHtml), false);

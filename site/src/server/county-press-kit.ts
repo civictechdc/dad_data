@@ -4,7 +4,73 @@
  * ledger (dd-fiqc). Reuses Wilson CI and formula-safe CSV helpers from `analytics.ts`.
  */
 import { formatMeasureValue, formatWilsonCI, toCsv, wilsonInterval } from './analytics.js';
+import type { DdkCatalogState } from './catalog.js';
 import type { MeasureUnit, WilsonCI } from './types.js';
+
+export const COUNTY_PRESS_KIT_SOURCE_ALIASES = [
+  'mart-2-mail-rejection-lost-votes',
+  'mart-3-list-maintenance-policy',
+  'mart-4-polling-access-voter-exp',
+  'mart-6-governance-finance-shocks',
+  'mart-7-equity-disability-tribal-litigation',
+  'polling-wait-times-mrp-county',
+  'transparency-scorecard-jurisdiction',
+] as const;
+
+export const PRESS_KIT_FALLBACK_MANIFEST_NOTE =
+  'See active release manifest at https://dad.spicygov.ai/current.json';
+
+export interface CountyPressKitSourceDigest {
+  readonly alias: string;
+  readonly sha256: string | null;
+}
+
+export interface CountyPressKitProvenance {
+  readonly activeReleaseId: string | null;
+  readonly datasetAlias: string;
+  readonly datasetSha256: string | null;
+  readonly sourceDatasets: readonly CountyPressKitSourceDigest[];
+}
+
+const HEX_SHA256_RE = /^[0-9a-f]{64}$/i;
+
+export function normalizeReleaseId(raw?: string | null): string | null {
+  const trimmed = raw?.trim() ?? '';
+  return trimmed && trimmed.toLowerCase() !== 'unknown' ? trimmed : null;
+}
+
+/**
+ * Resolves the active release ID and verified primary county table alias + SHA-256 digest
+ * from the live DDK catalog tableMap (never emits fabricated or state-only table aliases).
+ */
+export function resolveCountyPressKitProvenance(
+  catalog: Pick<DdkCatalogState, 'activeReleaseId' | 'tableMap'>,
+): CountyPressKitProvenance {
+  const activeReleaseId = normalizeReleaseId(catalog.activeReleaseId);
+  const sourceDatasets: CountyPressKitSourceDigest[] = [];
+  for (const alias of COUNTY_PRESS_KIT_SOURCE_ALIASES) {
+    const entry = catalog.tableMap.get(alias);
+    if (!entry) continue;
+    const sha = entry.sha256?.trim() ?? '';
+    sourceDatasets.push({ alias, sha256: HEX_SHA256_RE.test(sha) ? sha : null });
+  }
+  const primary = sourceDatasets.find((d) => d.sha256 !== null) ?? sourceDatasets[0];
+  return {
+    activeReleaseId,
+    datasetAlias: primary?.alias ?? COUNTY_PRESS_KIT_SOURCE_ALIASES[0],
+    datasetSha256: primary?.sha256 ?? null,
+    sourceDatasets,
+  };
+}
+
+/** Returns the provenance fields spread into `CountyDetailResponse`. */
+export function countyPressKitFields(catalog: Pick<DdkCatalogState, 'activeReleaseId' | 'tableMap'>): {
+  activeReleaseId: string | null;
+  pressKitProvenance: CountyPressKitProvenance;
+} {
+  const pressKitProvenance = resolveCountyPressKitProvenance(catalog);
+  return { activeReleaseId: pressKitProvenance.activeReleaseId, pressKitProvenance };
+}
 
 export const SPICYGOV_BASE_URL = 'https://spicygov.ai';
 export const CONGRESS_BASE_URL = 'https://congress.spicygov.ai';
@@ -226,6 +292,7 @@ export interface CountyPressKitInput {
   readonly datasetAlias: string;
   readonly datasetSha256: string | null;
   readonly activeReleaseId?: string | null;
+  readonly sourceDatasets?: readonly CountyPressKitSourceDigest[];
   readonly siteUrl?: string;
 }
 
@@ -259,6 +326,7 @@ export interface CountyPressKitPacket {
   readonly datasetSha256: string;
   readonly hasVerifiedSha256: boolean;
   readonly activeReleaseId: string | null;
+  readonly sourceDatasets: readonly CountyPressKitSourceDigest[];
 }
 
 const PROPORTION_UNITS = new Set<MeasureUnit>(['percent', 'per1k']);
@@ -269,9 +337,8 @@ const finiteCount = (v: number | null): number | null =>
 export function buildCountyPressKit(input: CountyPressKitInput): CountyPressKitPacket {
   const siteUrl = (input.siteUrl ?? 'https://vote.civictechdc.org').replace(/\/+$/, '');
   const trimmedSha = input.datasetSha256?.trim() ?? '';
-  const hasVerifiedSha256 = /^[0-9a-f]{64}$/i.test(trimmedSha);
-  const datasetSha256 =
-    trimmedSha || 'See active release manifest at https://dad.spicygov.ai/current.json';
+  const hasVerifiedSha256 = HEX_SHA256_RE.test(trimmedSha);
+  const datasetSha256 = hasVerifiedSha256 ? trimmedSha : PRESS_KIT_FALLBACK_MANIFEST_NOTE;
 
   const measures: PressKitMeasureReceipt[] = input.measures.map((m) => {
     const num = finiteCount(m.numerator);
@@ -319,10 +386,11 @@ export function buildCountyPressKit(input: CountyPressKitInput): CountyPressKitP
     measures,
     errata: input.errata,
     wordingLimitations: input.wordingLimitations,
-    datasetAlias: input.datasetAlias,
+    datasetAlias: input.datasetAlias.trim() || COUNTY_PRESS_KIT_SOURCE_ALIASES[0],
     datasetSha256,
     hasVerifiedSha256,
-    activeReleaseId: input.activeReleaseId?.trim() || null,
+    activeReleaseId: normalizeReleaseId(input.activeReleaseId),
+    sourceDatasets: input.sourceDatasets ?? [],
   };
 }
 
@@ -339,6 +407,11 @@ export function formatPressKitMarkdown(packet: CountyPressKitPacket): string {
     `**Citation:** ${mdInline(packet.citationLine)}`,
     `**Peer baseline:** ${mdInline(packet.peerSummary)}`,
     `**Dataset:** \`${mdCode(packet.datasetAlias)}\` · **SHA-256:** \`${mdCode(packet.datasetSha256)}\`${packet.activeReleaseId ? ` · **Release:** \`${mdCode(packet.activeReleaseId)}\`` : ''}`,
+    ...(packet.sourceDatasets.length > 1
+      ? [
+          `**Source tables:** ${packet.sourceDatasets.map((d) => `\`${mdCode(d.alias)}\`${d.sha256 ? ` (\`${mdCode(d.sha256)}\`)` : ''}`).join(', ')}`,
+        ]
+      : []),
     '',
     '## Measures & 95% Wilson Confidence Intervals',
     '',
@@ -392,6 +465,7 @@ export function formatPressKitCsv(packet: CountyPressKitPacket): string {
     'wording_limitations',
     'dataset_alias',
     'dataset_sha256',
+    'active_release_id',
   ];
   const errataSummary = packet.errata
     .map((e) => `${e.year} (${e.item}): ${e.issue} [${e.source}]`)
@@ -416,6 +490,7 @@ export function formatPressKitCsv(packet: CountyPressKitPacket): string {
     limitationsSummary,
     packet.datasetAlias,
     packet.datasetSha256,
+    packet.activeReleaseId ?? '',
   ]);
   return toCsv(headers, rows);
 }

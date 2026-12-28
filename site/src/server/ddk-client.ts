@@ -270,6 +270,7 @@ export async function getDdkCatalog(): Promise<DdkCatalogState> {
         origin: String(meta?.origin ?? ''),
         subjects: Array.isArray(meta?.contract?.tags) ? meta.contract.tags.map(String) : [],
         files: filesByTable.get(alias) ?? [],
+        sha256: entry.sha256,
         url: entry.url || null,
       });
     }

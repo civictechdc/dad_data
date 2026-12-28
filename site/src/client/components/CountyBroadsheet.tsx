@@ -4,9 +4,11 @@
  * Mobile (390px): sticky 2-tab switcher ("My Ballot" | "My Congress") with WAI-ARIA keyboard
  * navigation, 44px touch targets, verified SpicyGov / Congress sister links, and Federation Footer.
  */
-import React, { useId, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { buildDistrictSisterLinks } from '../../server/county-press-kit';
+
+const MAX_BROADSHEET_COUNTIES = 6;
 
 export interface BroadsheetMetricItem {
   readonly key: string;
@@ -61,7 +63,17 @@ export function CountyBroadsheet({
   const congressPanelId = `${uid}-congress-panel`;
 
   const [activeTab, setActiveTab] = useState<'ballot' | 'congress'>('ballot');
+  const [isMobileTabs, setIsMobileTabs] = useState(true);
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(max-width: 767px)');
+    const update = () => setIsMobileTabs(mq.matches);
+    update();
+    mq.addEventListener('change', update);
+    return () => mq.removeEventListener('change', update);
+  }, []);
 
   const sisterLinks = useMemo(
     () => buildDistrictSisterLinks(stateAbbr, districtCode, congress),
@@ -146,8 +158,10 @@ export function CountyBroadsheet({
 
       {/* 2-Column Desktop Broadsheet / Tabbed Mobile Panels (labeled by always-visible headings) */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-5 items-start min-w-0">
-        <article
+        <section
           id={ballotPanelId}
+          role={isMobileTabs ? 'tabpanel' : undefined}
+          tabIndex={isMobileTabs ? 0 : undefined}
           aria-labelledby={ballotHeadingId}
           className={`dd-card p-4 sm:p-5 space-y-4 min-w-0 ${activeTab === 'ballot' ? 'block' : 'hidden md:block'}`}
         >
@@ -194,14 +208,14 @@ export function CountyBroadsheet({
           )}
 
           {counties.length > 0 && (
-            <div className="pt-2 border-t border-[var(--line)] space-y-1.5">
+            <div className="pt-2 border-t border-[var(--line)] space-y-1">
               <p className="eyebrow m-0">Local election offices here</p>
-              <ul className="list-none m-0 p-0 space-y-1.5 text-[14px]">
-                {counties.slice(0, 6).map((c) => (
-                  <li key={c.fips} className="flex flex-wrap justify-between gap-2">
+              <ul className="list-none m-0 p-0 divide-y divide-[var(--line)] text-[14px]">
+                {counties.slice(0, MAX_BROADSHEET_COUNTIES).map((c) => (
+                  <li key={c.fips} className="flex flex-wrap items-center justify-between gap-2">
                     <Link
                       to={`/places/${c.stateAbbr.toLowerCase()}/${c.fips}?year=${year}`}
-                      className="text-[var(--blue)] hover:underline font-medium"
+                      className="inline-flex items-center min-h-[44px] text-[var(--blue)] hover:underline font-medium"
                     >
                       {c.name}, {c.stateAbbr}
                     </Link>
@@ -211,14 +225,29 @@ export function CountyBroadsheet({
                   </li>
                 ))}
               </ul>
+              {counties.length > MAX_BROADSHEET_COUNTIES && (
+                <p className="m-0 text-[13px] text-[var(--ink-muted)] flex flex-wrap items-center gap-x-2">
+                  <span>
+                    Showing {MAX_BROADSHEET_COUNTIES} of {counties.length.toLocaleString('en-US')} counties.
+                  </span>
+                  <a
+                    href="#district-counties-heading"
+                    className="inline-flex items-center min-h-[44px] text-[var(--blue)] hover:underline"
+                  >
+                    See all {counties.length.toLocaleString('en-US')} counties below
+                  </a>
+                </p>
+              )}
             </div>
           )}
 
           {ballotSlot && <div className="pt-3 border-t border-[var(--line)]">{ballotSlot}</div>}
-        </article>
+        </section>
 
-        <article
+        <section
           id={congressPanelId}
+          role={isMobileTabs ? 'tabpanel' : undefined}
+          tabIndex={isMobileTabs ? 0 : undefined}
           aria-labelledby={congressHeadingId}
           className={`dd-card p-4 sm:p-5 space-y-4 min-w-0 ${activeTab === 'congress' ? 'block' : 'hidden md:block'}`}
         >
@@ -262,16 +291,16 @@ export function CountyBroadsheet({
                 </a>
               </div>
 
-              <div className="pt-3 border-t border-[var(--line)] space-y-1.5">
+              <div className="pt-3 border-t border-[var(--line)] space-y-1">
                 <p className="eyebrow m-0">Next questions across the public record</p>
-                <ul className="list-none m-0 p-0 space-y-1.5 text-[14px]">
+                <ul className="list-none m-0 p-0 divide-y divide-[var(--line)] text-[14px]">
                   {sisterLinks.nextQuestions.map((q) => (
                     <li key={q.href}>
                       <a
                         href={q.href}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="text-[var(--blue)] hover:underline"
+                        className="inline-flex items-center min-h-[44px] text-[var(--blue)] hover:underline"
                       >
                         {q.label} ↗
                       </a>
@@ -285,7 +314,7 @@ export function CountyBroadsheet({
               District links are unavailable for this code.
             </p>
           )}
-        </article>
+        </section>
       </div>
 
       {/* Shared Federation Footer (replaces 28px top bar to preserve 44px mobile ergonomics) */}

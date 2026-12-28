@@ -98,6 +98,7 @@ import { buildElectionResults } from './election-results.js';
 import { buildTopicCards, buildTopicDetail, plainLanguage, reportingBars } from './topic-pages.js';
 import { companionAliasesForCounty, companionAliasesForState, questionPath, topicOfQuestion } from './topics.js';
 import { buildWaitTimesPayload } from './wait-times.js';
+import { countyPressKitFields } from './county-press-kit.js';
 import { searchIndex, type SearchIndex } from './search.js';
 import { buildSearchIndex } from './search-index.js';
 import { buildStateTileMap, toCardSummary } from './views.js';
@@ -2527,9 +2528,7 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
             higherList ? `In ${rec.year}, ${rec.countyName} was higher than most similar counties on: ${higherList}.` : '',
             lowerList ? `${higherList ? 'It' : `In ${rec.year}, ${rec.countyName}`} was lower than most on: ${lowerList}.` : '',
             setAside,
-          ]
-            .filter(Boolean)
-            .join(' ')
+          ].filter(Boolean).join(' ')
         : setAside
           ? `In ${rec.year}, ${rec.countyName} looked typical next to similar counties on everything else. ${setAside}`
           : `In ${rec.year}, ${rec.countyName} looked typical next to similar counties on everything we could compare.`;
@@ -2594,6 +2593,7 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
     changeLog: stateDetail?.changeLog ?? [],
     courtCaseTotal: stateDetail?.courtCaseTotal ?? 0,
     companionTables: companionTablesFor(store.catalog, companionAliasesForCounty(rec.stateAbbr, fips)),
+    ...countyPressKitFields(store.catalog),
     errata: countyErrata,
   };
 }

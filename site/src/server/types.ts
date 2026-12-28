@@ -1,6 +1,7 @@
 import type { CatalogPublisher } from './catalog.js';
 import type { HeldBack, HeldCount } from './held-back.js';
 import type { Missing } from './offices.js';
+import type { CountyPressKitProvenance } from './county-press-kit.js';
 
 /** How a measure's value is written. `points` is a gap between two shares. */
 export type MeasureUnit =
@@ -880,6 +881,8 @@ export interface CountyDetailResponse {
   /** Court cases on record. The change list has only the newest. */
   courtCaseTotal: number;
   companionTables: TableSummary[];
+  activeReleaseId?: string | null;
+  pressKitProvenance?: CountyPressKitProvenance;
   errata: Array<{
     year: string;
     item: string;

@@ -132,8 +132,10 @@ export function CountyPage({ initialData = null }: { initialData?: CountyDetailR
                   measures: data.measures,
                   errata: data.errata,
                   wordingLimitations: data.unknowns ?? [],
-                  datasetAlias: 'county-rates',
-                  datasetSha256: null,
+                  datasetAlias: data.pressKitProvenance?.datasetAlias ?? 'mart-2-mail-rejection-lost-votes',
+                  datasetSha256: data.pressKitProvenance?.datasetSha256 ?? null,
+                  activeReleaseId: data.pressKitProvenance?.activeReleaseId ?? data.activeReleaseId ?? null,
+                  sourceDatasets: data.pressKitProvenance?.sourceDatasets,
                 }}
               />
               {SHOW_LIVE_WAIT_TIMES && data.hasLiveWaitFeed && (

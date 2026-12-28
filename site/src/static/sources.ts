@@ -70,7 +70,7 @@ export function getDdkCatalog(): Promise<DdkCatalogState> {
     const saved = await getJson<Omit<DdkCatalogState, 'tableMap'>>(file);
     // Table names are enough here. The tables themselves come from saved files.
     const tableMap = new Map(
-      saved.datasets.map((d) => [d.alias, { url: d.url ?? '', rows: d.rows, sizeBytes: d.sizeBytes, sha256: null }]),
+      saved.datasets.map((d) => [d.alias, { url: d.url ?? '', rows: d.rows, sizeBytes: d.sizeBytes, sha256: d.sha256 ?? null }]),
     );
     return { ...saved, tableMap };
   });

@@ -14,9 +14,13 @@ import {
   buildGrantEntityLinks,
   buildSe2EntityUrl,
   buildVendorLedger,
+  COUNTY_PRESS_KIT_SOURCE_ALIASES,
+  countyPressKitFields,
   formatDistrictSlug,
   formatPressKitCsv,
   formatPressKitMarkdown,
+  PRESS_KIT_FALLBACK_MANIFEST_NOTE,
+  resolveCountyPressKitProvenance,
   type CountyPressKitInput,
   type VendorPaymentInputRow,
 } from './county-press-kit.js';
@@ -190,8 +194,20 @@ test('County Press Kit computes 95% Wilson CI, rejects Infinity counts, escapes 
 
   const csv = formatPressKitCsv(packet);
   assert.match(csv, /'=SUM\(A1:A2\) Check/);
-  assert.match(csv, /errata_summary,wording_limitations/);
+  assert.match(csv, /errata_summary,wording_limitations,dataset_alias,dataset_sha256,active_release_id/);
   assert.match(csv, /Counts reflect official filings as reported to the EAC\./);
+  assert.match(csv, /3de84c1f6087f0bd/);
+
+  // 'unknown' release ID and malformed SHA-256 fail closed cleanly.
+  const badMeta = buildCountyPressKit({
+    ...SAMPLE_PRESS_KIT_INPUT,
+    activeReleaseId: 'unknown',
+    datasetSha256: 'not-a-sha256',
+  });
+  assert.equal(badMeta.activeReleaseId, null);
+  assert.equal(badMeta.hasVerifiedSha256, false);
+  assert.equal(badMeta.datasetSha256, PRESS_KIT_FALLBACK_MANIFEST_NOTE);
+  assert.doesNotMatch(formatPressKitMarkdown(badMeta), /Release:/);
 });
 
 test('Vendor ledger strictly separates actual payments from contract ceilings, validates portalCount, and flags Liberty Vote & Chicago BOEC', () => {
@@ -255,8 +271,10 @@ test('CountyBroadsheet, CountyPressKitDrawer, VendorLedger, and DistrictPage ren
   assert.match(broadsheetHtml, /https:\/\/spicygov\.ai\/#\/entity\/place-district\/OH-03/);
   assert.match(broadsheetHtml, /https:\/\/congress\.spicygov\.ai\/\?district=OH-03&amp;congress=119/);
   assert.doesNotMatch(broadsheetHtml, /house\.gov/);
-  // Desktop columns must not have role="tabpanel" pointing to a md:hidden tab.
-  assert.doesNotMatch(broadsheetHtml, /role="tabpanel"/);
+  // Responsive mobile tabs pair aria-controls with role="tabpanel" labeled by always-visible headings.
+  assert.match(broadsheetHtml, /role="tabpanel"/);
+  assert.match(broadsheetHtml, /Local election offices here/);
+  assert.match(broadsheetHtml, /min-h-\[44px\][^>]*>Franklin County, OH<\/a>/);
 
   const pressKitHtml = renderToStaticMarkup(
     React.createElement(CountyPressKitDrawer, {
@@ -267,36 +285,51 @@ test('CountyBroadsheet, CountyPressKitDrawer, VendorLedger, and DistrictPage ren
   assert.match(pressKitHtml, /Verify &amp; cite this data/);
   assert.match(pressKitHtml, /role="dialog"/);
   assert.match(pressKitHtml, /aria-modal="true"/);
+  assert.match(pressKitHtml, /overscroll-contain/);
+  assert.match(pressKitHtml, /<caption class="sr-only">Press kit measure receipts for Franklin County, OH \(2024\)<\/caption>/);
+  assert.match(pressKitHtml, /<th scope="col">Measure<\/th>/);
   assert.match(pressKitHtml, /1,500 \/ 100,000/);
   assert.match(pressKitHtml, /95% Wilson CI/);
   assert.match(pressKitHtml, /Download CSV/);
 
   const ledgerHtml = renderToStaticMarkup(
-    React.createElement(VendorLedger, {
-      rows: SAMPLE_VENDOR_ROWS,
-      grantLinks: [
-        buildGrantEntityLinks({
-          funderName: 'CTCL',
-          funderEin: '47-2158694',
-          recipientName: 'Example Board',
-          recipientEin: '36-1234567',
-        }),
-      ],
-      courtCases: [
-        { title: 'Sample Purcell Case', court: 'U.S. Supreme Court', href: buildCourtCaseUrl(42)! },
-      ],
-    }),
+    React.createElement(
+      MemoryRouter,
+      null,
+      React.createElement(VendorLedger, {
+        rows: SAMPLE_VENDOR_ROWS,
+        grantLinks: [
+          buildGrantEntityLinks({
+            funderName: 'CTCL',
+            funderEin: '47-2158694',
+            recipientName: 'Example Board',
+            recipientEin: '36-1234567',
+          }),
+        ],
+        courtCases: [
+          { title: 'Sample Purcell Case', court: 'U.S. Supreme Court', href: buildCourtCaseUrl(42)! },
+        ],
+      }),
+    ),
   );
   assert.match(ledgerHtml, /15-portal sample/);
   assert.match(ledgerHtml, /Covers 15 local checkbook portals — not national market share\./);
   assert.match(ledgerHtml, /Actual payments made/);
   assert.match(ledgerHtml, /Maximum contract value \(not actual spending\)/);
+  assert.match(ledgerHtml, /<caption class="sr-only">Actual payments made<\/caption>/);
+  assert.match(ledgerHtml, /<th scope="col"[^>]*>.*Sort by Vendor/);
+  assert.match(ledgerHtml, /aria-sort="descending"/);
+  assert.match(ledgerHtml, /href="\/places\/il\/17031"[^>]*>Cook County, IL<\/a>/);
+  assert.match(ledgerHtml, /role="tabpanel"/);
+  assert.match(ledgerHtml, /min-h-\[44px\][^"]*">CTCL ↗<\/a>/);
+  assert.match(ledgerHtml, /min-h-\[44px\][^"]*">Sample Purcell Case ↗<\/a>/);
   assert.match(ledgerHtml, /\$1,700,000/);
   assert.match(ledgerHtml, /\$18,500,000/);
   assert.doesNotMatch(ledgerHtml, /\$20,200,000/);
   assert.match(ledgerHtml, /Liberty Vote/);
 
-  // DistrictPage integration: missing measure must NOT be tagged "(Estimated district range)".
+  // DistrictPage integration: missing measure must NOT be tagged "(Estimated district range)",
+  // and data.counties must flow into CountyBroadsheet's "Local election offices here".
   const districtData: DistrictDetailResponse = {
     geoid: '3903',
     stateAbbr: 'OH',
@@ -308,7 +341,17 @@ test('CountyBroadsheet, CountyPressKitDrawer, VendorLedger, and DistrictPage ren
     availableYears: [2024],
     usesLaterLines: false,
     offices: { kind: 'county', count: 1, splitCount: 1 },
-    counties: [],
+    counties: [
+      {
+        fips: '39049',
+        name: 'Franklin County',
+        shareOfDistrict: 1,
+        shareOfCounty: 0.58,
+        mailRejectionRate: 0.015,
+        purgeRate: 0.06,
+        shown: { mail_rejection_rate: '1.5%', purge_rate: '6.0%' },
+      },
+    ],
     neighbors: [],
     measures: [
       {
@@ -349,10 +392,105 @@ test('CountyBroadsheet, CountyPressKitDrawer, VendorLedger, and DistrictPage ren
     ),
   );
   assert.doesNotMatch(districtHtml, /\(Estimated district range\)/);
+  assert.match(districtHtml, /Local election offices here/);
+  assert.match(districtHtml, /Franklin County, OH/);
+  assert.match(districtHtml, /All of district/);
   assert.match(districtHtml, /https:\/\/spicygov\.ai\/#\/entity\/place-district\/OH-03/);
   assert.doesNotMatch(districtHtml, /house\.gov/);
 
-  // CountyPage integration: renders "Verify & cite this data" trigger cleanly without toolbar overflow.
+  // Real catalog provenance resolver picks verified county-grain mart SHA-256, excludes state-only
+  // mart-1-turnout-residual-votes, rejects 'unknown'/malformed SHAs, and round-trips through static catalog.json.
+  assert.equal((COUNTY_PRESS_KIT_SOURCE_ALIASES as readonly string[]).includes('mart-1-turnout-residual-votes'), false);
+  assert.equal((COUNTY_PRESS_KIT_SOURCE_ALIASES as readonly string[]).includes('polling-wait-times-mrp-county'), true);
+  assert.equal((COUNTY_PRESS_KIT_SOURCE_ALIASES as readonly string[]).includes('mart-7-equity-disability-tribal-litigation'), true);
+
+  const realSha = 'a'.repeat(64);
+  const secondSha = 'b'.repeat(64);
+  const provenance = resolveCountyPressKitProvenance({
+    activeReleaseId: '3de84c1f6087f0bd',
+    tableMap: new Map([
+      ['mart-2-mail-rejection-lost-votes', { url: 'https://dad.spicygov.ai/m2.parquet', rows: 100, sizeBytes: 1000, sha256: realSha }],
+      ['mart-4-polling-access-voter-exp', { url: 'https://dad.spicygov.ai/m4.parquet', rows: 100, sizeBytes: 1000, sha256: secondSha }],
+    ]),
+  });
+  assert.equal(provenance.activeReleaseId, '3de84c1f6087f0bd');
+  assert.equal(provenance.datasetAlias, 'mart-2-mail-rejection-lost-votes');
+  assert.equal(provenance.datasetSha256, realSha);
+  assert.equal(provenance.sourceDatasets.length, 2);
+
+  // Planted negative controls: 'unknown' release -> null; malformed primary SHA falls back to next valid 64-hex table; empty tableMap -> null SHA.
+  const fallbackProv = resolveCountyPressKitProvenance({
+    activeReleaseId: 'unknown',
+    tableMap: new Map([
+      ['mart-2-mail-rejection-lost-votes', { url: 'https://dad.spicygov.ai/m2.parquet', rows: 100, sizeBytes: 1000, sha256: 'short-bad-sha' }],
+      ['polling-wait-times-mrp-county', { url: 'https://dad.spicygov.ai/w.parquet', rows: 100, sizeBytes: 1000, sha256: secondSha }],
+    ]),
+  });
+  assert.equal(fallbackProv.activeReleaseId, null);
+  assert.equal(fallbackProv.datasetAlias, 'polling-wait-times-mrp-county');
+  assert.equal(fallbackProv.datasetSha256, secondSha);
+  const emptyFields = countyPressKitFields({ activeReleaseId: 'unknown', tableMap: new Map() });
+  assert.equal(emptyFields.activeReleaseId, null);
+  assert.equal(emptyFields.pressKitProvenance.datasetSha256, null);
+  assert.equal(emptyFields.pressKitProvenance.datasetAlias, 'mart-2-mail-rejection-lost-votes');
+
+  // Static-build catalog.json strip + browser tableMap reconstruction preserves verified sha256.
+  const strippedCatalog = JSON.parse(
+    JSON.stringify({
+      activeReleaseId: '3de84c1f6087f0bd',
+      datasets: [
+        { alias: 'mart-2-mail-rejection-lost-votes', url: 'https://dad.spicygov.ai/m2.parquet', rows: 100, sizeBytes: 1000, sha256: realSha, columnDetails: [], files: [], fileCount: 1 },
+      ],
+    }),
+  ) as { activeReleaseId: string; datasets: Array<{ alias: string; url: string; rows: number; sizeBytes: number; sha256?: string | null }> };
+  const reconstructedMap = new Map(
+    strippedCatalog.datasets.map((d) => [d.alias, { url: d.url ?? '', rows: d.rows, sizeBytes: d.sizeBytes, sha256: d.sha256 ?? null }]),
+  );
+  assert.equal(
+    resolveCountyPressKitProvenance({ activeReleaseId: strippedCatalog.activeReleaseId, tableMap: reconstructedMap }).datasetSha256,
+    realSha,
+  );
+
+  // Markdown source-table list renders escaped table digests when multiple source tables are present.
+  const multiMd = formatPressKitMarkdown(
+    buildCountyPressKit({
+      ...SAMPLE_PRESS_KIT_INPUT,
+      datasetAlias: provenance.datasetAlias,
+      datasetSha256: provenance.datasetSha256,
+      activeReleaseId: provenance.activeReleaseId,
+      sourceDatasets: provenance.sourceDatasets,
+    }),
+  );
+  assert.match(multiMd, /\*\*Source tables:\*\*/);
+  assert.match(multiMd, new RegExp(secondSha));
+
+  // CountyBroadsheet with >6 counties displays truncation note and jump link to the full counties table.
+  const manyCountiesHtml = renderToStaticMarkup(
+    React.createElement(
+      MemoryRouter,
+      null,
+      React.createElement(CountyBroadsheet, {
+        stateAbbr: 'TX',
+        stateName: 'Texas',
+        districtCode: '13',
+        districtName: 'Texas District 13',
+        congress: 119,
+        year: 2024,
+        hasSplitCounties: true,
+        localMetrics: [],
+        counties: Array.from({ length: 8 }, (_, idx) => ({
+          fips: `4800${idx + 1}`,
+          name: `County ${idx + 1}`,
+          stateAbbr: 'TX',
+          detail: 'Part of district',
+        })),
+      }),
+    ),
+  );
+  assert.match(manyCountiesHtml, /Showing 6 of 8 counties\./);
+  assert.match(manyCountiesHtml, /href="#district-counties-heading"/);
+
+  // CountyPage integration: wires real release ID + verified dataset SHA-256 (zero phantom 'county-rates').
   const countyData: CountyDetailResponse = {
     fips: '39049',
     countyName: 'Franklin County',
@@ -391,6 +529,8 @@ test('CountyBroadsheet, CountyPressKitDrawer, VendorLedger, and DistrictPage ren
     changeLog: [],
     courtCaseTotal: 0,
     companionTables: [],
+    activeReleaseId: provenance.activeReleaseId,
+    pressKitProvenance: provenance,
     errata: [],
   };
   const countyHtml = renderToStaticMarkup(
@@ -411,7 +551,38 @@ test('CountyBroadsheet, CountyPressKitDrawer, VendorLedger, and DistrictPage ren
     ),
   );
   assert.match(countyHtml, /Verify &amp; cite this data/);
+  assert.doesNotMatch(countyHtml, /county-rates/);
   assert.doesNotMatch(countyHtml, /unverified-local-snapshot/);
+
+  const openCountyDrawerHtml = renderToStaticMarkup(
+    React.createElement(CountyPressKitDrawer, {
+      defaultOpen: true,
+      input: {
+        countyFips: countyData.fips,
+        countyName: countyData.countyName,
+        stateAbbr: countyData.stateAbbr,
+        stateName: countyData.stateName,
+        year: countyData.year,
+        peerGroupLabel: countyData.peerGroupLabel,
+        peerCount: countyData.peerCount,
+        measures: countyData.measures,
+        errata: countyData.errata,
+        wordingLimitations: countyData.unknowns ?? [],
+        datasetAlias: provenance.datasetAlias,
+        datasetSha256: provenance.datasetSha256,
+        activeReleaseId: provenance.activeReleaseId,
+        sourceDatasets: provenance.sourceDatasets,
+      },
+    }),
+  );
+  assert.match(openCountyDrawerHtml, /mart-2-mail-rejection-lost-votes/);
+  assert.match(openCountyDrawerHtml, new RegExp(realSha));
+  assert.match(openCountyDrawerHtml, /3de84c1f6087f0bd/);
+  assert.match(openCountyDrawerHtml, /All 2 source table digests/);
+  assert.match(openCountyDrawerHtml, /<summary class="[^"]*min-h-\[44px\][^"]*">All 2 source table digests<\/summary>/);
+  assert.match(openCountyDrawerHtml, new RegExp(secondSha));
+  assert.doesNotMatch(openCountyDrawerHtml, /county-rates/);
+  assert.doesNotMatch(openCountyDrawerHtml, /See active release manifest/);
 
   const combinedText = `${broadsheetHtml} ${pressKitHtml} ${ledgerHtml} ${districtHtml} ${countyHtml}`.replace(/<[^>]+>/g, ' ');
   assert.doesNotMatch(combinedText, BANNED_ESSAY_JARGON_RE);
