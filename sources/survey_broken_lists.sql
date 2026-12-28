@@ -85,6 +85,32 @@ added AS (
   GROUP BY eavs_row_id, total, parts
   HAVING count(CASE WHEN src = 0 THEN 1 END) > 0
 ),
+-- Compare only the reasons the office answered. Sum by state, year and reason before
+-- the windows so that the current year can be removed without joining offices to each other.
+mail_by_year AS (
+  SELECT u."State_Abbr", u."Year", u.question, sum(u.number) AS ballots
+  FROM list_defs l
+  JOIN survey_unmarked_numbers u ON u.question = l.question
+  WHERE l.total = 'mail_rej_tot' AND l.parts = 'reason'
+    AND (l.first_year IS NULL OR u."Year" >= l.first_year)
+    AND (l.last_year IS NULL OR u."Year" <= l.last_year)
+  GROUP BY u."State_Abbr", u."Year", u.question
+),
+mail_history AS (
+  SELECT "State_Abbr", "Year", question,
+    sum(ballots) OVER (PARTITION BY "State_Abbr", question) - ballots AS for_reason,
+    sum(ballots) OVER (PARTITION BY "State_Abbr")
+      - sum(ballots) OVER (PARTITION BY "State_Abbr", "Year") AS for_all_reasons
+  FROM mail_by_year
+),
+mail_majority AS (
+  SELECT u.eavs_row_id
+  FROM mail_history h
+  JOIN survey_unmarked_numbers u ON u."State_Abbr" = h."State_Abbr" AND u."Year" = h."Year" AND u.question = h.question
+  WHERE u.number = 0
+  GROUP BY u.eavs_row_id
+  HAVING 2 * sum(h.for_reason) > max(h.for_all_reasons)
+),
 ballots AS (
   SELECT eavs_row_id, max(CASE WHEN question = 'count_tot' THEN number END) AS counted,
     coalesce(max(CASE WHEN question = 'retrn_tot' THEN number END), 0) AS returned,
@@ -210,9 +236,13 @@ readings AS (
         AND marked_above_zero = 0 THEN 'parts_of_a_wrong_total' END
       -- Some states count pre-registrations among the sources of new registrations.
       WHEN 10 * unmarked_added >= 11 * (number + coalesce(pre_registrations, 0)) + 200 THEN 'parts_above_total'
-      -- Where a part is blank, it can hold them all.
-      WHEN number >= 20 AND parts_added = 0 AND given >= 2 AND unmarked > 0 AND common_given = common THEN 'zeros_for_parts' END AS reading
-  FROM added LEFT JOIN young ON young.eavs_row_id = added.eavs_row_id AND added.total = 'reg_valid'
+      -- A blank can hold all the missing cases unless the answered reasons usually account for most rejections.
+      WHEN parts_added = 0 AND given >= 2 AND unmarked > 0 AND (
+        (number >= 20 AND common_given = common)
+        OR (total = 'mail_rej_tot' AND parts = 'reason' AND number >= 10 AND mail_majority.eavs_row_id IS NOT NULL)
+      ) THEN 'zeros_for_parts' END AS reading
+  FROM mail_majority RIGHT JOIN added ON mail_majority.eavs_row_id = added.eavs_row_id
+  LEFT JOIN young ON young.eavs_row_id = added.eavs_row_id AND added.total = 'reg_valid'
   UNION ALL
   SELECT eavs_row_id, total, concat(parts, ':', other_total), ta,
     CASE WHEN ua = tb THEN ua ELSE ca END, 'parts_match_other_total'
