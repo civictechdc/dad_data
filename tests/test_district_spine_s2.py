@@ -44,13 +44,14 @@ def _build_district_rate_db() -> duckdb.DuckDBPyConnection:
     """Create a minimal DuckDB schema with all inputs required by `district_rates.sql`."""
     con = duckdb.connect(config={"threads": 1})
     con.execute("CREATE MACRO regexp_like(a, b) AS regexp_matches(a, b)")
-    _add_functions(con, "unless", "steady", "code", "share")
+    _add_functions(con, "unless", "steady", "code", "share", "few_answered")
 
     kinds = {"number": "DOUBLE", "year": "BIGINT"}
     j_cols = {
         c: kinds.get(k, "VARCHAR") for c, k in answers.SOURCES["timeseries"]["columns"].items()
     }
     j_cols |= {
+        "county_fips_2022": "VARCHAR",
         "canonical_geo_id": "VARCHAR",
         "geo_resolution": "VARCHAR",
         "wrong_row": "VARCHAR",
@@ -62,17 +63,27 @@ def _build_district_rate_db() -> duckdb.DuckDBPyConnection:
             "Year" BIGINT, "State_Abbr" VARCHAR, county_fips_2022 VARCHAR,
             eavs_turnout_tot DOUBLE, eavs_regist_tot DOUBLE,
             eavs_mail_ret DOUBLE, eavs_mail_rej_tot DOUBLE,
-            eavs_prov_tot DOUBLE, eavs_prov_rej DOUBLE, eavs_remov_tot DOUBLE
+            eavs_prov_tot DOUBLE, eavs_prov_rej DOUBLE, eavs_remov_tot DOUBLE,
+            excluded_share DOUBLE DEFAULT 0.0
         );
         CREATE TABLE state_rows (
-            "Year" BIGINT, "State_Abbr" VARCHAR,
+            "Year" BIGINT, "State_Abbr" VARCHAR, voters DOUBLE,
             turnout_tot DOUBLE, regist_tot DOUBLE,
             mail_ret DOUBLE, mail_rej_tot DOUBLE,
             prov_tot DOUBLE, prov_rej DOUBLE, remov_tot DOUBLE
         );
         CREATE TABLE office_errors (
+            "Year" BIGINT, "State_Abbr" VARCHAR, fips_10_digit VARCHAR,
+            registration_error BOOLEAN, mail_swap BOOLEAN, turnout_error BOOLEAN
+        );
+        CREATE TABLE county_errors (
+            "Year" BIGINT, "State_Abbr" VARCHAR, county_fips_2022 VARCHAR,
+            registration_error BOOLEAN, mail_swap BOOLEAN, turnout_error BOOLEAN
+        );
+        CREATE TABLE state_errors (
             "Year" BIGINT, "State_Abbr" VARCHAR,
-            fips_10_digit VARCHAR, registration_error BOOLEAN
+            turnout_error BOOLEAN, mail_swap BOOLEAN,
+            zero_mail_rejections BOOLEAN, zero_removals BOOLEAN
         );
         CREATE TABLE county_districts (
             congress BIGINT, cd_geoid VARCHAR, "State_Abbr" VARCHAR,
@@ -132,7 +143,11 @@ def test_direct_vcu_aggregation_for_new_england_and_wi_with_county_fallback_for_
           (119, '2501', 'MA', '25003', 'block_vap_2020', 0.80, 1000.0, true,  false),
           (119, '5507', 'WI', '55073', 'block_vap_2020', 0.75, 1000.0, true,  false),
           (119, '3102', 'NE', '31055', 'block_vap_2020', 1.00, 1000.0, false, false);
-        INSERT INTO county_totals VALUES
+        INSERT INTO county_totals (
+            "Year", "State_Abbr", county_fips_2022,
+            eavs_turnout_tot, eavs_regist_tot, eavs_mail_ret, eavs_mail_rej_tot,
+            eavs_prov_tot, eavs_prov_rej, eavs_remov_tot
+        ) VALUES
           (2024, 'MA', '25003', 600.0, 1000.0, 200.0, 20.0, 50.0, 5.0, 30.0),
           (2024, 'WI', '55073', 600.0, 1000.0, 200.0, 20.0, 50.0, 5.0, 30.0),
           (2024, 'NE', '31055', 700.0, 1000.0, 200.0,  6.0, 50.0, 2.0, 25.0);
@@ -269,7 +284,11 @@ def test_negative_controls_zero_denom_contradictions_and_mart8_invariants() -> N
           (119, '5502', 'WI', '55005', 'block_vap_2020', 1.0, 400.0, false, false),
           (119, '5503', 'WI', '55007', 'block_vap_2020', 0.4, 400.0, true,  false),
           (119, '5503', 'WI', '55009', 'block_vap_2020', 1.0, 600.0, false, false);
-        INSERT INTO county_totals VALUES
+        INSERT INTO county_totals (
+            "Year", "State_Abbr", county_fips_2022,
+            eavs_turnout_tot, eavs_regist_tot, eavs_mail_ret, eavs_mail_rej_tot,
+            eavs_prov_tot, eavs_prov_rej, eavs_remov_tot
+        ) VALUES
           (2024, 'WI', '55001', NULL, NULL, NULL, NULL,   0.0, 0.0, NULL),
           (2024, 'WI', '55003', NULL, NULL, NULL, NULL, 100.0, 5.0, NULL),
           (2024, 'WI', '55005', NULL, NULL, NULL, NULL,   0.0, 5.0, NULL),
