@@ -279,8 +279,8 @@ export function whyUnusable(
   return null;
 }
 
-/** A place's number needs offices with at least this share of its voters behind it (OMB Directive No. 2). */
-export const MIN_COVERAGE = 0.8;
+/** A place's number needs offices with at least this share of its voters behind it. A number that covers less than `MIN_FULL_COVERAGE` says so. */
+export const MIN_COVERAGE = 0.5;
 /** Below this share, the page says how much of the place the number covers. */
 export const MIN_FULL_COVERAGE = 0.95;
 

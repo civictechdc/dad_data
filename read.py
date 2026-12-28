@@ -1364,7 +1364,9 @@ def fetch(address: str, read: dict, folder: Path, refresh: bool = False) -> tupl
             raise ValueError(f"{address}: a by_hand source must pin `sha256`")
         if "mirror_key" in read and read["mirror_key"] is not None:
             _validate_mirror_key(read["mirror_key"], read["sha256"], address)
-        if read.get("format") in (*PAGED, "socrata") or "next" in read:
+        # `merged_copy`: the pages that a build of ours put together before the publisher's rules were read.
+        merged = read.get("format") in (*PAGED, "socrata") or "next" in read
+        if merged and not read.get("merged_copy"):
             raise ValueError(
                 f"{address}: by_hand is not allowed for synthesized multi-page format "
                 f"{read.get('format') or 'next'!r}"
@@ -1385,6 +1387,10 @@ def fetch(address: str, read: dict, folder: Path, refresh: bool = False) -> tupl
             if mirror_key and mirror_cfg is not None:
                 size, digest = _download_r2_mirror_to_file(
                     mirror_key, read["sha256"], raw, *mirror_cfg
+                )
+            elif read.get("merged_copy"):
+                raise FileNotFoundError(
+                    f"The publisher asks programs to stay out. Copy our saved file of {address} from the last release to {raw}"
                 )
             else:
                 raise FileNotFoundError(

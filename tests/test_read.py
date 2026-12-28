@@ -310,6 +310,19 @@ def test_a_publisher_that_refuses_programs_needs_a_file_saved_by_hand(tmp_path):
             {"by_hand": True, "format": "socrata", "group": {"x": "x"}, "sha256": "a" * 64},
             tmp_path,
         )
+    # Pages that a build of ours merged before are read from that copy only.
+    with pytest.raises(FileNotFoundError, match="from the last release"):
+        read.fetch(
+            "https://a.test/layer",
+            {
+                "by_hand": True,
+                "merged_copy": True,
+                "format": "arcgis",
+                "columns": ["OBJECTID"],
+                "sha256": "a" * 64,
+            },
+            tmp_path,
+        )
     with pytest.raises(ValueError, match="cannot refresh"):
         read.fetch(
             "https://a.test/x.zip",

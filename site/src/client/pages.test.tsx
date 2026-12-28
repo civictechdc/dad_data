@@ -22,23 +22,9 @@ function renderAt(element: React.ReactElement, initialEntry = '/', path = '*') {
   );
 }
 
-test('MethodPage renders reconciled pre-marking counts, holdout metrics, Basis column, and zero NaN', () => {
+test('MethodPage renders reconciled pre-marking counts, the newest test of the checks, Basis column, and zero NaN', () => {
   const payload: MethodPayload = {
-    checkTest: {
-      date: '2026-12-27',
-      seed: '20261227',
-      planted: '60',
-      caught: '51',
-      unweighted_recall: '0.85',
-      voter_weighted_recall: '0.99',
-      small_recall: '0.75',
-      medium_recall: '0.8',
-      large_recall: '1.0',
-      shock_cases: '39',
-      shock_false_positives: '0',
-      shock_fp_rate: '0.0',
-      shock_control_caught: '3',
-    },
+    checkTest: { date: '2026-12-26', planted: '50', caught: '39' },
     stateFiles: {
       date: '2026-12-27',
       states: 'Alabama and Texas',
@@ -86,8 +72,8 @@ test('MethodPage renders reconciled pre-marking counts, holdout metrics, Basis c
   assert.match(html, /381/);
   assert.match(html, /94 marks cleanly/);
   assert.match(html, /117 marks with official counts/);
-  assert.match(html, /99% weighted by voters/);
-  assert.match(html, /2020 pandemic mail-surge test \(39 offices\), 0 were falsely marked/);
+  assert.match(html, /we put 50 made-up mistakes into a copy of the survey\. In the newest test \(December 26, 2026\), the checks caught 39\./);
+  assert.match(html, /But some are, without a mark\./);
   assert.match(html, /Why it is marked/);
   assert.match(html, />Basis</);
   assert.match(html, /Contradiction/);

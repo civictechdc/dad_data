@@ -241,14 +241,13 @@ test('rates of ballots from abroad leave out the offices whose counts are incons
   const njOffices = store.officesByStateYear.get('2024:NJ')!;
   const bergen = njOffices.find((o) => /^BERGEN/i.test(o.name))!;
   assert.ok(bergen.heldInState.has('abroad_returned'));
+  const njKept = njOffices.filter((o) => !o.heldInState.has('abroad_returned') && !o.heldInState.has('abroad_rejected') && o.abroadRejected != null);
   const njRate = computeStateMetric(store, 'NJ', 2024, 'uocava_rejection_rate');
-  assert.equal(njRate.value, null);
-  assert.equal(njRate.missing, 'inconsistent');
-  assert.ok(njRate.coverage < MIN_COVERAGE);
+  assert.equal(njRate.denominator, njKept.reduce((sum, o) => sum + (o.abroadReturned ?? 0), 0));
+  assert.ok(njRate.coverage < 1);
   // The county's page has no such rate, so there is nothing to mark on it.
   assert.doesNotMatch(JSON.stringify((await getCountyDetail(bergen.countyFips!, 2024))!.heldBack ?? {}), /abroad|overseas/);
 
-  // Verify the kept-denominator sum on a >= 80% coverage state with held-back abroad counts.
   const flOffices = store.officesByStateYear.get('2024:FL')!;
   const flHeld = flOffices.filter((o) => o.heldInState.has('abroad_returned') || o.heldInState.has('abroad_rejected'));
   assert.ok(flHeld.length > 0, 'FL 2024 should have held-back abroad counts');

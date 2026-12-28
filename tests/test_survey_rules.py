@@ -1535,7 +1535,7 @@ def test_state_totals_uses_turnout_weight_when_regist_tot_is_zero():
     assert con.execute("SELECT count(*) FROM survey_state_totals").fetchone()[0] == 0
 
 
-def test_single_office_county_with_trade_and_own_error_marks_own_error_left_out():
+def test_a_countys_own_wrong_numbers_leave_its_total_traded_ones_too():
     con = survey(
         [
             {"place": "0100100000", "ballots": 5000, "prov_tot": 200},
@@ -1557,7 +1557,8 @@ def test_single_office_county_with_trade_and_own_error_marks_own_error_left_out(
         ).fetchall()
     }
     assert rows[("01001", "turnout_tot")] is True
-    assert rows[("01001", "prov_tot")] is False
+    # The tables leave it out as well: a traded number is still not this county's.
+    assert rows[("01001", "prov_tot")] is True
 
 
 def test_far_numbers_detects_midterm_spike_in_small_state():
@@ -1665,5 +1666,9 @@ def test_nd_2006_zero_registration_keeps_turnout_voters_and_flags_zero_ballots()
             'SELECT "FIPSCode", voters, turnout_tot, ballots_unanswered FROM jurisdictions'
         ).fetchall()
     }
+    # The state registers nobody, so the question doesn't apply. A 0 would say that nobody could vote.
+    assert con.execute(
+        "SELECT count(regist_tot), count(regist_actv) FROM jurisdictions"
+    ).fetchone() == (0, 0)
     assert rows["3801700000"] == (50000.0, 50000.0, False)
     assert rows["3800100000"][2] is True

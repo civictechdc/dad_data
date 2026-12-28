@@ -50,7 +50,7 @@ WITH worker_ratios AS (
   LEFT JOIN split_cities c ON c.place_id = b.canonical_geo_id AND c.is_main
 ), asked AS (
   SELECT * REPLACE (
-           unless(regist_tot = 0 AND ("State_Abbr" NOT IN ('NH', 'ND') OR ("State_Abbr" = 'NH' AND count(nullif(regist_tot, 0)) OVER state = 0)), regist_tot) AS regist_tot,
+           unless(regist_tot = 0 AND ("State_Abbr" <> 'NH' OR count(nullif(regist_tot, 0)) OVER state = 0), regist_tot) AS regist_tot,
            unless(turnout_tot = 0 AND count(turnout_tot) OVER state > 5 AND count(nullif(turnout_tot, 0)) OVER state <= 1, turnout_tot) AS turnout_tot,
            unless(remov_tot = 0 AND (regist_tot > 20000 OR count(remov_tot) OVER state > 5 AND count(nullif(remov_tot, 0)) OVER state <= 1), remov_tot) AS remov_tot,
            unless(reasons_above_total OR remov_moved = 0 AND count(removed_most) OVER state > 5 AND count(nullif(removed_most, 0)) OVER state <= 1, remov_moved) AS remov_moved,
@@ -60,7 +60,7 @@ WITH worker_ratios AS (
            unless(confnotc_tot = 0 AND count(confnotc_tot) OVER state > 5 AND count(nullif(confnotc_tot, 0)) OVER state <= 1 + 0.05 * count(confnotc_tot) OVER state, confnotc_tot) AS confnotc_tot,
            unless(mail_trans_tot = 0 AND count(mail_trans_tot) OVER state > 5 AND count(nullif(mail_trans_tot, 0)) OVER state <= 1, mail_trans_tot) AS mail_trans_tot,
            unless(mail_ret = 0 AND count(mail_ret) OVER state > 5 AND count(nullif(mail_ret, 0)) OVER state <= 1, mail_ret) AS mail_ret,
-           unless(regist_actv = 0 AND ("State_Abbr" NOT IN ('NH', 'ND') OR ("State_Abbr" = 'NH' AND (regist_tot > 0 OR count(nullif(regist_tot, 0)) OVER state = 0))), regist_actv) AS regist_actv,
+           unless(regist_actv = 0 AND ("State_Abbr" <> 'NH' OR regist_tot > 0 OR count(nullif(regist_tot, 0)) OVER state = 0), regist_actv) AS regist_actv,
            unless(mail_count = 0 AND (mail_ret >= 100 AND mail_ret > coalesce(mail_rej_tot, 0) OR count(mail_count) OVER state > 5 AND count(nullif(mail_count, 0)) OVER state <= 1), mail_count) AS mail_count,
            unless(mail_rej_tot = 0 AND (mail_ret > 10000 OR count(mail_rej_tot) OVER state > 5 AND count(nullif(mail_rej_tot, 0)) OVER state <= 1), mail_rej_tot) AS mail_rej_tot,
            unless(mail_rej_late = 0 AND count(rejected_most) OVER state > 5 AND count(nullif(rejected_most, 0)) OVER state = 0, mail_rej_late) AS mail_rej_late,
@@ -85,8 +85,7 @@ WITH worker_ratios AS (
   WINDOW state AS (PARTITION BY "Year", "State_Abbr")
 ), answered AS (
   SELECT * REPLACE (
-           -- North Dakota has no voter registration by statute (-88), so 0 is not contradicted by ballots cast.
-           CASE WHEN "State_Abbr" = 'ND' THEN regist_tot ELSE total_of(regist_tot, greatest(turnout_tot, regist_actv, regist_inctv)) END AS regist_tot,
+           total_of(regist_tot, greatest(turnout_tot, regist_actv, regist_inctv)) AS regist_tot,
            total_of(turnout_tot, greatest(turnout_ed, turnout_ev, turnout_mail, turnout_allmail)) AS turnout_tot,
            total_of(remov_tot, greatest(remov_moved, remov_death, remov_convic, remov_novote)) AS remov_tot,
            total_of(confnotc_tot, greatest(confnotc_udeliv, confnotc_unret, confnotc_nochange, confnotc_update)) AS confnotc_tot,
@@ -98,11 +97,11 @@ WITH worker_ratios AS (
              mail_rej_unsealenvel, mail_rej_noaddress, mail_rej_noreqdoc)) AS mail_rej_tot,
            total_of(prov_tot, greatest(prov_countfull, prov_countpart, prov_rej, prov_oth)) AS prov_tot,
            total_of(pworker_tot, greatest(pworker_ed, pworker_ev)) AS pworker_tot),
-         filed_no_ballots AND (turnout_tot IS NULL OR "State_Abbr" = 'ND' OR regist_tot IS NULL OR regist_tot >= 30) IS TRUE AS ballots_unanswered,
+         filed_no_ballots AND (turnout_tot IS NULL OR regist_tot IS NULL OR regist_tot >= 30) IS TRUE AS ballots_unanswered,
          coalesce(greatest(turnout_mail, turnout_ed, turnout_ev, turnout_allmail), 0) <= 0 AS no_kinds
   FROM asked
 ), sized AS (
-  SELECT *, coalesce(nullif(regist_tot, 0), nullif(regist_actv, 0), turnout_tot) AS own_voters,
+  SELECT *, coalesce(regist_tot, regist_actv, turnout_tot) AS own_voters,
          regexp_replace("Jurisdiction_Name", '^(TOWN|VILLAGE|CITY) OF ', '') AS bare_name
   FROM answered
 ), weighed AS (
@@ -126,26 +125,11 @@ WITH worker_ratios AS (
 ), wrong_rows AS (
   SELECT "Year", "State_Abbr", "FIPSCode", "Jurisdiction_Name", string_agg(names, '|') AS names
   FROM wrong WHERE level = 'row' GROUP BY "Year", "State_Abbr", "FIPSCode", "Jurisdiction_Name"
-), wrong_row_sizes AS (
-  -- Intra-state row swaps (cause='rows') still sum to the right state total; size errors (cause='size') do not.
-  SELECT "Year", "State_Abbr", "FIPSCode", "Jurisdiction_Name", string_agg(names, '|') AS names
-  FROM wrong WHERE level = 'row' AND cause = 'size' GROUP BY "Year", "State_Abbr", "FIPSCode", "Jurisdiction_Name"
-), multi_office_counties AS (
-  -- Multi-office counties (e.g. IL/MO/VA independent city boards alongside a county board) require an explicit county_total line.
-  SELECT "Year", county_fips_2022 AS county
-  FROM placed
-  WHERE county_fips_2022 IS NOT NULL
-  GROUP BY "Year", county_fips_2022
-  HAVING count(*) > 1
 ), wrong_counties AS (
-  -- A county that reports as one row has no line of its own for the total.
-  -- Multi-office counties require an explicit level = 'county_total' row so an innocent city board or sibling (e.g. 51515 Bedford City) is not blanked.
-  SELECT w."Year", w.canonical_geo_id AS county, string_agg(w.names, '|') AS names
-  FROM wrong w
-  LEFT JOIN multi_office_counties m ON m."Year" = w."Year" AND m.county = w.canonical_geo_id
-  WHERE w.level = 'county_total'
-     OR (w.level = 'row' AND length(w.canonical_geo_id) = 5 AND m.county IS NULL)
-  GROUP BY w."Year", w.canonical_geo_id
+  -- A county that reports as one row has no line of its own for the total. Where a city's office counts too, the
+  -- total still includes the county office's wrong number.
+  SELECT "Year", canonical_geo_id AS county, string_agg(names, '|') AS names
+  FROM wrong WHERE length(canonical_geo_id) = 5 GROUP BY "Year", canonical_geo_id
 ), wrong_states AS (
   SELECT "Year", "State_Abbr", string_agg(names, '|') AS names FROM wrong WHERE level = 'state_total' GROUP BY "Year", "State_Abbr"
 )
@@ -156,14 +140,11 @@ SELECT p.* EXCEPT (no_kinds)
                   unless(ballots_unanswered AND no_kinds, turnout_ed) AS turnout_ed,
                   unless(ballots_unanswered AND no_kinds, turnout_ev) AS turnout_ev,
                   unless(ballots_unanswered AND no_kinds, turnout_allmail) AS turnout_allmail),
-       r.names AS wrong_row, rs.names AS wrong_row_size, c.names AS wrong_county, s.names AS wrong_state
+       r.names AS wrong_row, c.names AS wrong_county, s.names AS wrong_state
 FROM weighed p
 LEFT JOIN wrong_rows r
   ON r."Year" IS NOT DISTINCT FROM p."Year" AND r."State_Abbr" IS NOT DISTINCT FROM p."State_Abbr"
  AND r."FIPSCode" IS NOT DISTINCT FROM p."FIPSCode" AND r."Jurisdiction_Name" IS NOT DISTINCT FROM p."Jurisdiction_Name"
-LEFT JOIN wrong_row_sizes rs
-  ON rs."Year" IS NOT DISTINCT FROM p."Year" AND rs."State_Abbr" IS NOT DISTINCT FROM p."State_Abbr"
- AND rs."FIPSCode" IS NOT DISTINCT FROM p."FIPSCode" AND rs."Jurisdiction_Name" IS NOT DISTINCT FROM p."Jurisdiction_Name"
 LEFT JOIN official o
   ON o."Year" IS NOT DISTINCT FROM p."Year" AND o."State_Abbr" IS NOT DISTINCT FROM p."State_Abbr"
  AND o."FIPSCode" IS NOT DISTINCT FROM p."FIPSCode" AND o."Jurisdiction_Name" IS NOT DISTINCT FROM p."Jurisdiction_Name"

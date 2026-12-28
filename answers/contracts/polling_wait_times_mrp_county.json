@@ -3,11 +3,11 @@
   "kind": "DataContract",
   "id": "urn:dad-data:contract:polling_wait_times_mrp_county",
   "version": "1.0.0",
-  "name": "Direct 2024 SPAE polling wait times by county and state (no MRP model)",
+  "name": "How long people waited to vote, from a 2024 voter survey",
   "status": "active",
   "description": {
-    "purpose": "Direct weighted polling-place wait times from the 2024 MIT Survey of the Performance of American Elections (SPAE; ~200 voters per state), reported for each state and for counties where at least 10 respondents answered. The contract ID keeps '_mrp_' strictly for backward compatibility; no multilevel regression and poststratification (MRP) model is run.",
-    "limitations": "Direct survey estimates only (no MRP modeling, borrowing across counties, or credible intervals). Because SPAE samples roughly 200 voters per state and assigns ZIP-split respondents proportionally across counties, county estimates carry large sampling uncertainty; exact county counts of 1..9 respondents are suppressed to NULL (bucketed in spae_direct_wait_n_band='1_to_9'), estimates with valid_n < 10 are NULL, and values for 10 <= valid_n < 30 are flagged via spae_direct_wait_low_n_flag=true. Binomial SE/95% MOE columns for wait_over_30m_share are Wald approximations using least(effective_n, wait_valid_n) at county grain (when effective_n > 0) and wait_valid_n at state grain. Response spans are converted to midpoints (0, 5, 20, 45, 75 minutes)."
+    "purpose": "How long people waited to vote in person in 2024, from a national survey of about 200 voters in each state (MIT's Survey of the Performance of American Elections). It has the average for each state, and for each county where at least 10 people answered.",
+    "limitations": "The averages come straight from the survey's answers, not from a statistical model. The table's code name says “mrp”, the name of such a model, only so that old links keep working. About 200 voters per state is few, so a county's average can be far off. Rows with 10 to 29 answers are marked. Where 1 to 9 people answered, the table says so, but leaves out how many and what they answered. Someone whose ZIP code lies in several counties counts in each by the share of the ZIP code's people who live there. The survey offers spans of time, so each answer counts as 0, 5, 20, 45 or 75 minutes. The margins of error are approximate."
   },
   "schema": [
     {

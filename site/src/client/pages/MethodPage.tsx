@@ -201,33 +201,9 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
             </li>
             <li>
               <strong className="text-[var(--ink)]">Our checks miss some mistakes.</strong>{' '}
-              {(() => {
-                const planted = finiteNumber(test?.planted);
-                const caught = finiteNumber(test?.caught);
-                if (!test || planted === null || caught === null) {
-                  return 'Some numbers on this site are wrong without a mark.';
-                }
-                const weighted = finiteNumber(test.voter_weighted_recall);
-                const unweighted = finiteNumber(test.unweighted_recall);
-                const small = finiteNumber(test.small_recall);
-                const medium = finiteNumber(test.medium_recall);
-                const large = finiteNumber(test.large_recall);
-                const shockCases = finiteNumber(test.shock_cases);
-                const shockFp = finiteNumber(test.shock_false_positives);
-                const shockCtrl = finiteNumber(test.shock_control_caught);
-                const pct = (v: number) => `${Math.round(v * 100)}%`;
-                const details: string[] = [];
-                if (weighted !== null) details.push(`${pct(weighted)} weighted by voters`);
-                if (unweighted !== null) details.push(`${pct(unweighted)} unweighted`);
-                if (small !== null && medium !== null && large !== null) {
-                  details.push(`${pct(small)} small, ${pct(medium)} medium and ${pct(large)} large offices`);
-                }
-                const shockNote =
-                  shockCases !== null && shockFp !== null
-                    ? ` On a separate 2020 pandemic mail-surge test (${n(shockCases)} offices), ${n(shockFp)} were falsely marked as mistakes${shockCtrl !== null ? ` (while catching ${n(shockCtrl)} non-2020 positive controls)` : ''}.`
-                    : '';
-                return `To test them on a fixed holdout set${test.seed ? ` (seed ${test.seed})` : ''}, we put ${n(planted)} made-up mistakes into a copy of the survey. In the newest test${test.date ? ` (${longDate(test.date)})` : ''}, the checks caught ${n(caught)}${details.length ? ` (${details.join('; ')})` : ''}.${shockNote} That does not mean the rest of the numbers on this site are wrong, only that quiet mistakes can go unmarked. When a number looks far off from a place’s past without proof it is wrong, we keep it and label it “${UNUSUAL}.”`;
-              })()}
+              {test
+                ? `To test them, we put ${test.planted} made-up mistakes into a copy of the survey. In the newest test (${longDate(test.date)}), the checks caught ${test.caught}. That says how good the checks are, not how many numbers on this site are wrong. But some are, without a mark.`
+                : 'Some numbers on this site are wrong without a mark.'}
             </li>
             <li>
               <strong className="text-[var(--ink)]">What our checks can and can’t see.</strong> We would rather miss a

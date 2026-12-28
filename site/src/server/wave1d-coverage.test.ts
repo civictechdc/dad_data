@@ -421,8 +421,8 @@ test('Strict -88 (Does not apply) vs -99 (Not available) vs blank vs genuine 0.0
   assert.equal(EAVS_SENTINEL_LABELS.not_available, 'Not available');
   assert.equal(MISSING_LABEL.not_applicable, 'Does not apply');
   assert.equal(MISSING_LABEL.not_available, 'Not available');
-  assert.match(whyMissing('not_applicable', 'voters_per_polling_place', 2024, 'Oregon').sentence, /separate from zero and from “not available”/);
-  assert.match(whyMissing('not_available', 'mail_rejection_rate', 2024, 'Test').sentence, /separate from zero and from questions that do not apply/);
+  assert.match(whyMissing('not_applicable', 'voters_per_polling_place', 2024, 'Oregon').sentence, /not the same as zero, or as no answer/);
+  assert.match(whyMissing('not_available', 'mail_rejection_rate', 2024, 'Test').sentence, /not the same as zero/);
 
   // errata-text handles -88 and -77 explicitly without leaking raw codes
   assert.equal(plainErratum('turnout_ed=-88 (Not applicable)'), 'voters on Election Day: does not apply');

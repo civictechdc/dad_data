@@ -33,6 +33,7 @@ def test_products_list_every_source():
 def test_by_hand_sources_are_pinned_and_not_synthesized():
     unpinned = set()
     synthesized = []
+    merged_copies = []
     for path in sorted((HERE / "sources").glob("*.json")):
         contract = json.loads(path.read_text())
         for server in contract.get("servers", []):
@@ -46,11 +47,16 @@ def test_by_hand_sources_are_pinned_and_not_synthesized():
             )
             if not cfg.get("by_hand"):
                 continue
-            if cfg.get("format") in SYNTHESIZED_FORMATS or "next" in cfg:
+            merged = cfg.get("format") in SYNTHESIZED_FORMATS or "next" in cfg
+            if merged and not cfg.get("merged_copy"):
                 synthesized.append(path.stem)
+            if cfg.get("merged_copy"):
+                merged_copies.append((path.stem, server["server"]))
             if not cfg.get("sha256"):
                 unpinned.add(path.stem)
     assert not synthesized, f"by_hand cannot use synthesized multi-page formats: {synthesized}"
+    # The one list that the project keeps reading from our saved copy (2026-12-27).
+    assert merged_copies == [("voting_places_2026", "milwaukee")]
     assert not unpinned, f"by_hand sources must pin sha256: {sorted(unpinned)}"
 
 
