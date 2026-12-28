@@ -121,11 +121,12 @@ def test_usual_numbers_leave_one_out_median_and_fallbacks() -> None:
             )
         )
 
-    # Zero-baseline fallback (<10 offices nationally) covering surveys=1, 2, 3.
+    # Zero-baseline fallback (<10 offices nationally) covering surveys=1, 2, 3 and number=0.0.
     for code, yr_list, vals in (
         ("02101", [2020], [50.0]),
         ("02102", [2018, 2020], [50.0, 80.0]),
         ("02103", [2016, 2018, 2020], [10.0, 40.0, 90.0]),
+        ("02104", [2016, 2018, 2020], [0.0, 40.0, 90.0]),
     ):
         for yr, val in zip(yr_list, vals, strict=True):
             rows.append((_row_id(yr, "AK", code, f"Z {code}"), "q_zero", val))
@@ -149,7 +150,7 @@ def test_usual_numbers_leave_one_out_median_and_fallbacks() -> None:
             state_vals[(q, st, yr)].append(s)
             nat_vals[(q, yr)].append(s)
 
-    by_office: dict[tuple[str, str, str], list[tuple[str, float]]] = defaultdict(list)
+    by_office: dict[tuple[str, str, str], list[tuple[str, float, float]]] = defaultdict(list)
     for rid, q, n in valid:
         yr, st, code = rid.split("|")[:3]
         st_list = state_vals[(q, st, yr)]
@@ -162,25 +163,25 @@ def test_usual_numbers_leave_one_out_median_and_fallbacks() -> None:
             else 0.0
         )
         size = math.log(n + 0.5) - base
-        by_office[(q, st, code)].append((rid, size))
+        by_office[(q, st, code)].append((rid, size, n))
 
     assert len(got) == len(valid)
-    for items in by_office.values():
-        for i, (rid, size) in enumerate(items):
-            q = next(qv for r, qv, _ in valid if r == rid and (rid, qv) in got)
+    for (q, _, _), items in by_office.items():
+        for i, (rid, size, n) in enumerate(items):
             got_size, got_usual, got_above = got[(rid, q)]
             assert math.isclose(got_size, size, rel_tol=0.0, abs_tol=1e-12)
-            assert got_above is True
+            assert got_above is (n > 0)
             if len(items) < 3:
                 assert got_usual is None
             else:
-                others = [s for j, (_, s) in enumerate(items) if j != i]
+                others = [s for j, (_, s, _) in enumerate(items) if j != i]
                 expected_usual = statistics.median(others)
                 assert got_usual is not None
                 assert math.isclose(got_usual, expected_usual, rel_tol=0.0, abs_tol=1e-12)
 
-    # Confirm negative centered sizes actually occurred for q_state office 0.
+    # Confirm negative centered sizes and above_zero=False actually occurred.
     assert any(got[(_row_id(yr, "AL", "01000", "COUNTY 0"), "q_state")][0] < 0 for yr in years)
+    assert got[(_row_id(2016, "AK", "02104", "Z 02104"), "q_zero")][2] is False
 
 
 def test_unmarked_numbers_right_join_excludes_marked_and_keeps_null_usual() -> None:
@@ -448,7 +449,89 @@ def test_docspec_datafusion_runs_all_five_tables_with_duckdb_parity(tmp_path: Pa
     con.execute(
         "INSERT INTO survey_answers VALUES "
         "('low_parts_are_marked.regist_actv', 'AL', '01003', '2022'),"
-        "('zeros_are_marked.precinct_tot', 'AL', '01003', '2022')"
+        "('zeros_are_marked.precinct_tot', 'AL', '01003', '2022'),"
+        "('offices_have_not_traded', 'AL', '01001', '2022'),"
+        "('low_parts_are_marked.regist_actv', 'VA', 'all', '2022'),"
+        "('zeros_are_marked.precinct_tot', 'VA', 'all', '2022')"
+    )
+
+    # VA: namesake mail swap (RICHMOND), staggered-notice-suppressed namesake notices swap (FAIRFAX),
+    # and 'all' answers with present (51011) vs missing (51013) survey_place_codes.
+    va_questions = {
+        "regist_tot": 1000.0,
+        "regist_actv": 800.0,
+        "regist_inctv": 200.0,
+        "turnout_ed": 500.0,
+        "precinct_tot": 20.0,
+        "mail_trans_tot": 300.0,
+        "mail_ret": 250.0,
+        "mail_count": 200.0,
+        "confnotc_tot": 100.0,
+        "confnotc_mailed": 80.0,
+        "confrsn_moved": 60.0,
+    }
+    va_offices = [(f"51{i * 2 + 11:03d}", f"ALPHA {i:02d}", 1.0 + i * 0.1) for i in range(10)]
+    va_offices.extend(
+        [
+            ("51001", "RICHMOND COUNTY", 1.0),
+            ("51510", "RICHMOND CITY", 10.0),
+            ("51059", "FAIRFAX COUNTY", 1.0),
+            ("51600", "FAIRFAX CITY", 10.0),
+        ]
+    )
+    for code, name, scale in va_offices:
+        for yr in years:
+            rid = _row_id(yr, "VA", code, name)
+            if not (code == "51013" and yr == 2022):
+                con.execute("INSERT INTO survey_place_codes VALUES (?, ?, ?)", [rid, code, code])
+            for q, base in va_questions.items():
+                val = base * scale * (1.0 + (yr - 2016) * 0.01)
+                # Make VA 2022 a staggered-notice state (>10% jump >5x on >=5 offices):
+                # 2 up 10x and 2 down 10x keep the state median unchanged for FAIRFAX.
+                if q == "confnotc_tot" and code in ("51015", "51017"):
+                    val = base * scale * (10.0 if yr == 2022 else 1.0)
+                elif q == "confnotc_tot" and code in ("51019", "51021"):
+                    val = base * scale * (0.1 if yr == 2022 else 1.0)
+                # RICHMOND: 3-question `mail` namesake swap in 2022 (not suppressed).
+                if yr == 2022 and q in ("mail_trans_tot", "mail_ret", "mail_count"):
+                    if code == "51001":
+                        val = base * 10.0
+                    elif code == "51510":
+                        val = base * 1.0
+                # FAIRFAX: 3-question `notices` namesake swap in 2022 (suppressed by staggered-notice guard).
+                if yr == 2022 and q in ("confnotc_tot", "confnotc_mailed", "confrsn_moved"):
+                    if code == "51059":
+                        val = base * 10.0
+                    elif code == "51600":
+                        val = base * 1.0
+                # VA 'all' answer targets: 51011 (has place_code -> True), 51013 (missing -> False).
+                if yr == 2022 and code in ("51011", "51013"):
+                    val = {
+                        "regist_tot": 100.0,
+                        "regist_actv": 10.0,
+                        "regist_inctv": 90.0,
+                        "precinct_tot": 0.0,
+                    }.get(q, val)
+                con.execute("INSERT INTO survey_numbers VALUES (?, ?, ?)", [rid, q, val])
+    for code, name in (("51011", "ALPHA 00"), ("51013", "ALPHA 01")):
+        con.execute(
+            "INSERT INTO survey_corrections VALUES ('row', ?, '^regist_tot$')",
+            [f"2022|VA|{code}|{name}"],
+        )
+
+    # AK: surveys in {1, 2, 3}, number=0.0 (above_zero=False), and part='2' (NULL usual_size in unmarked).
+    for code, yr_list, vals in (
+        ("02001", [2022], [50.0]),
+        ("02002", [2020, 2022], [0.0, 80.0]),
+        ("02003", [2018, 2020, 2022], [10.0, 40.0, 90.0]),
+    ):
+        for yr, val in zip(yr_list, vals, strict=True):
+            rid = _row_id(yr, "AK", code, f"AK {code}")
+            con.execute("INSERT INTO survey_place_codes VALUES (?, ?, ?)", [rid, code, code])
+            con.execute("INSERT INTO survey_numbers VALUES (?, 'regist_tot', ?)", [rid, val])
+    con.execute(
+        "INSERT INTO survey_numbers VALUES (?, 'regist_tot', 77.0)",
+        [_row_id(2022, "AK", "02003", "AK 02003", part="2")],
     )
 
     inputs_dir = tmp_path / "inputs"
@@ -516,9 +599,72 @@ def test_docspec_datafusion_runs_all_five_tables_with_duckdb_parity(tmp_path: Pa
         df_rows = df_con.execute(f"SELECT * FROM df_out {order}").fetchall()
         _assert_tables_equal(duck_rows, df_rows, table)
 
+    # Verify rewritten DataFusion branches actually fired (non-vacuous branch coverage).
+    df_read = duckdb.connect()
+    traded_df = df_read.execute(
+        f"SELECT section, by_one_question, answered, pair_kind, eavs_row_id, other_row_id "
+        f"FROM read_parquet('{out_dir / 'survey_traded_rows.parquet'}')"
+    ).fetchall()
+    assert any(r[3] == "namesake" and r[0] == "mail" for r in traded_df)
+    assert {r[1] for r in traded_df} == {True, False}
+    assert any(r[2] is True for r in traded_df)
+    # Confirm the staggered-notice guard actually suppressed a qualifying namesake notices row.
+    traded_sql = (HERE / "survey_traded_rows.sql").read_text()
+    unguarded_rows = con.execute(
+        traded_sql[: traded_sql.index("WHERE NOT (found.pair_kind")]
+    ).fetchall()
+    assert any(
+        "51059" in r[0] and "51600" in r[1] and r[2] == "notices" and r[8] == "namesake"
+        for r in unguarded_rows
+    )
+    assert not any("51059" in r[4] and "51600" in r[5] and r[0] == "notices" for r in traded_df)
+
+    usual_df = df_read.execute(
+        f"SELECT count(*) FILTER (WHERE NOT above_zero), count(*) FILTER (WHERE usual_size IS NULL) "
+        f"FROM read_parquet('{out_dir / 'survey_usual_numbers.parquet'}')"
+    ).fetchone()
+    assert usual_df[0] > 0 and usual_df[1] > 0
+
+    unmarked_part2 = df_read.execute(
+        f"SELECT usual_size FROM read_parquet('{out_dir / 'survey_unmarked_numbers.parquet'}') "
+        f"WHERE eavs_row_id = '{_row_id(2022, 'AK', '02003', 'AK 02003', part='2')}'"
+    ).fetchall()
+    assert unmarked_part2 == [(None,)]
+
+    for table, q_name in (
+        ("survey_low_parts", "regist_actv"),
+        ("survey_ruled_out_zeros", "precinct_tot"),
+    ):
+        va_flags = dict(
+            df_read.execute(
+                f"SELECT eavs_row_id, answered FROM read_parquet('{out_dir / f'{table}.parquet'}') "
+                f"WHERE \"State_Abbr\" = 'VA' AND question = '{q_name}'"
+            ).fetchall()
+        )
+        assert va_flags == {
+            _row_id(2022, "VA", "51011", "ALPHA 00"): True,
+            _row_id(2022, "VA", "51013", "ALPHA 01"): False,
+        }
+
 
 def _strip_sql_comments(sql: str) -> str:
     return re.sub(r"--[^\n]*", "", sql).lower()
+
+
+def _extract_exists_blocks(sql: str) -> list[str]:
+    blocks = []
+    for match in re.finditer(r"\bexists\s*\(", sql):
+        depth = 1
+        idx = match.end()
+        while idx < len(sql) and depth > 0:
+            if sql[idx] == "(":
+                depth += 1
+            elif sql[idx] == ")":
+                depth -= 1
+            idx += 1
+        assert depth == 0, "unbalanced parentheses in EXISTS block"
+        blocks.append(sql[match.end() : idx - 1])
+    return blocks
 
 
 def test_modified_survey_sql_avoids_oom_and_exists_join_patterns() -> None:
@@ -531,9 +677,19 @@ def test_modified_survey_sql_avoids_oom_and_exists_join_patterns() -> None:
     assert "array_agg(" not in usual
     assert "left join" not in usual
 
+    unmarked = _strip_sql_comments((HERE / "survey_unmarked_numbers.sql").read_text())
+    assert "left join" not in unmarked
+
+    # Negative control: balanced-paren scanner catches JOIN past nested subqueries/parens.
+    planted = (
+        "exists (select 1 from (select * from survey_answers) a "
+        "join survey_place_codes code on true)"
+    )
+    assert any("join survey_place_codes" in block for block in _extract_exists_blocks(planted))
+
     for name in ("survey_low_parts.sql", "survey_ruled_out_zeros.sql"):
         sql = _strip_sql_comments((HERE / name).read_text())
-        exists_blocks = re.findall(r"exists\s*\((.*?)\)", sql, re.DOTALL)
+        exists_blocks = _extract_exists_blocks(sql)
         assert exists_blocks, f"{name} should retain its EXISTS check"
         for block in exists_blocks:
             assert "join survey_place_codes" not in block
