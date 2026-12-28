@@ -556,6 +556,36 @@ def test_crystal_reports_precinct_workbook_parser(tmp_path: Path) -> None:
     assert parse_crystal_reports_precinct_workbook(plain_path).empty
 
 
+def test_crystal_precinct_regex_rejects_ward_county_and_matches_numbered_wards() -> None:
+    """Ward County/Parish never triggers Crystal precinct classification; Ward 1 / 3A still does."""
+    from r2_silver_intake.intake.adapters.tabular import (
+        _CRYSTAL_PRECINCT_RE,
+        _sheet_has_crystal_vertical_layout_markers,
+    )
+
+    for county_label in ("Ward County", "Ward Parish", "Ward County, TX", "Ward", "Warden 1"):
+        assert _CRYSTAL_PRECINCT_RE.match(county_label) is None, county_label
+
+    for valid_precinct in ("Ward 1", "Ward 3A", "Ward #4", "Ward: 12B", "Precinct 101", "Pct. 5"):
+        assert _CRYSTAL_PRECINCT_RE.match(valid_precinct) is not None, valid_precinct
+
+    ward_county_df = pd.DataFrame(
+        [
+            ["Ward County", None, None],
+            ["Registered Voters", None, "12,345"],
+        ]
+    )
+    assert _sheet_has_crystal_vertical_layout_markers(ward_county_df) is False
+
+    ward_precinct_df = pd.DataFrame(
+        [
+            ["Ward 3A", None, None],
+            ["Registered Voters", None, "1,234"],
+        ]
+    )
+    assert _sheet_has_crystal_vertical_layout_markers(ward_precinct_df) is True
+
+
 def test_fvap_evag_xml_parser_and_xxe_defusal() -> None:
     """Flattens ballot_rules & election_offices XMLs and fails closed on DOCTYPE/ENTITY."""
     offices_xml = b"""<?xml version="1.0" encoding="UTF-8"?>

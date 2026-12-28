@@ -3286,7 +3286,7 @@ _CRYSTAL_BOILERPLATE_RE = re.compile(
     re.IGNORECASE,
 )
 _CRYSTAL_PRECINCT_RE = re.compile(
-    r"^(?:precinct|pct\.?|ward)\s*[:#\-]?\s*[A-Za-z0-9]",
+    r"^(?:(?:precinct|pct\.?)\s*[:#\-]?\s*[A-Za-z0-9]|ward\b[\s#:.-]*\d+[a-z]?)",
     re.IGNORECASE,
 )
 _CRYSTAL_TURNOUT_RE = re.compile(

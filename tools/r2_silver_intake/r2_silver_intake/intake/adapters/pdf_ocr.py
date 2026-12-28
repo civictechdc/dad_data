@@ -861,7 +861,7 @@ def ocr_pdf_batch_fast_ocr(
                     pii_scan_texts.append(text)
                 if raw_text and raw_text != text:
                     pii_scan_texts.append(raw_text)
-                is_complete = bool(rec.get("complete", True))
+                is_complete = rec.get("complete") is True
                 usable_pages.append((page_num, text if is_complete else ""))
 
             results_by_key[job.source_r2_key] = _build_ocr_document_output(

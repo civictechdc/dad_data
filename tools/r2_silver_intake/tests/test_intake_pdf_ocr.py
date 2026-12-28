@@ -1078,3 +1078,97 @@ def test_normalize_r2_pdf_ocr_s1_remap_and_empty_derived_from_provenance(
     )
     assert audit_remap["p0_failure_count"] == 0, audit_remap["p0_failures"]
     assert audit_remap["verdict"] == "PASS"
+
+
+def test_fast_ocr_missing_or_non_bool_complete_fails_closed_with_pii_scan(
+    tmp_path: Path,
+) -> None:
+    """Missing or non-bool 'complete' excludes page text while still scanning for PII."""
+    pdf_missing = _make_image_only_pdf([["Missing complete"]], tmp_path / "missing_complete.pdf")
+    pdf_string_flag = _make_image_only_pdf([["String flag"]], tmp_path / "string_flag.pdf")
+    pdf_missing_pii = _make_image_only_pdf([["Missing complete PII"]], tmp_path / "missing_pii.pdf")
+    shim = _make_fake_fast_ocr_cli(
+        tmp_path / "fake_fast_ocr_missing_complete.py",
+        """
+import json, sys
+from pathlib import Path
+
+args = sys.argv[1:]
+out_path = Path(args[args.index("--out") + 1])
+inputs = [a for a in args[1:] if a.endswith(".pdf")]
+
+results = []
+for inp in inputs:
+    name = Path(inp).name
+    if name == "missing_complete.pdf":
+        results.append({
+            "input": inp,
+            "page_index": 0,
+            "backend_used": "apple-vision:accurate:b1",
+            "finish_reason": "stop",
+            "text": (
+                "| County | Votes |\\n"
+                "| --- | ---: |\\n"
+                "| Adams County | 999 |"
+            ),
+            "raw_text": "",
+        })
+    elif name == "string_flag.pdf":
+        results.append({
+            "input": inp,
+            "page_index": 0,
+            "backend_used": "apple-vision:accurate:b1",
+            "finish_reason": "length",
+            "complete": "false",
+            "text": (
+                "| County | Votes |\\n"
+                "| --- | ---: |\\n"
+                "| Boulder County | 888 |"
+            ),
+            "raw_text": "",
+        })
+    elif name == "missing_pii.pdf":
+        results.append({
+            "input": inp,
+            "page_index": 0,
+            "backend_used": "apple-vision:accurate:b1",
+            "finish_reason": "stop",
+            "text": "Voter Registration Number | Date of Birth | SSN | Residential Address",
+            "raw_text": "Jane Doe 01/01/1980 123-45-6789 100 Main St",
+        })
+
+out_path.write_text(
+    json.dumps({"backend": "auto", "page_count": len(results), "results": results}),
+    encoding="utf-8",
+)
+sys.exit(0)
+""",
+    )
+
+    out = ocr_pdf_batch_fast_ocr(
+        [
+            PdfOcrJob(pdf_missing, "raw/co/missing_complete.pdf", "a" * 64),
+            PdfOcrJob(pdf_string_flag, "raw/co/string_flag.pdf", "b" * 64),
+            PdfOcrJob(pdf_missing_pii, "raw/co/missing_pii.pdf", "c" * 64),
+        ],
+        fast_ocr_bin=shim,
+        backend="auto",
+        max_pages=10,
+    )
+
+    miss_df, miss_sum = out["raw/co/missing_complete.pdf"]
+    assert miss_df.empty
+    assert miss_sum["needs_ocr"] is True
+    assert miss_sum["table_rows_extracted"] == 0
+    assert miss_sum["pii_flagged"] is False
+
+    str_df, str_sum = out["raw/co/string_flag.pdf"]
+    assert str_df.empty
+    assert str_sum["needs_ocr"] is True
+    assert str_sum["table_rows_extracted"] == 0
+
+    pii_df, pii_sum = out["raw/co/missing_pii.pdf"]
+    assert pii_df.empty
+    assert pii_sum["pii_flagged"] is True
+    assert pii_sum["title_preview"] == ""
+    assert pii_sum["table_rows_extracted"] == 0
