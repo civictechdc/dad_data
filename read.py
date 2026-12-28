@@ -256,6 +256,15 @@ def _clear_site_rules() -> None:
         _SITE_HOST_LOCKS.clear()
 
 
+def _is_s3_missing_robots(answer: httpx.Response) -> bool:
+    """Static Amazon S3 buckets without public ListBucket return XML 403 AccessDenied for absent keys."""
+    if answer.status_code != 403:
+        return False
+    server = (answer.headers.get("server") or "").strip().lower()
+    ctype = (answer.headers.get("content-type") or "").lower()
+    return server == "amazons3" and "xml" in ctype and "<Code>AccessDenied</Code>" in answer.text
+
+
 def site_rules(site: str) -> Protego:
     """What a site's robots.txt lets programs read, with per-host locking and fail-closed errors."""
     with _SITE_RULES_LOCK:
@@ -274,7 +283,7 @@ def site_rules(site: str) -> Protego:
             follow_redirects=True,
             timeout=30,
         )
-        if answer.status_code in (404, 410):
+        if answer.status_code in (404, 410) or _is_s3_missing_robots(answer):
             rules = Protego.parse("")
         elif answer.status_code in (401, 403):
             raise PermissionError(

@@ -353,6 +353,21 @@ def test_site_rules_fail_closed_and_hook_checks_redirects_and_pagination(monkeyp
             200, text="User-agent: *\nDisallow: /data/*.zip\nDisallow: /query\nDisallow: /p2"
         ),
         "https://none.test/robots.txt": httpx.Response(404, text="User-agent: *\nDisallow: /"),
+        "https://s3cdn.test/robots.txt": httpx.Response(
+            403,
+            headers={"server": "AmazonS3", "content-type": "application/xml"},
+            text='<?xml version="1.0" encoding="UTF-8"?><Error><Code>AccessDenied</Code><Message>Access Denied</Message></Error>',
+        ),
+        "https://s3other.test/robots.txt": httpx.Response(
+            403,
+            headers={"server": "AmazonS3", "content-type": "application/xml"},
+            text="<Error><Code>AccountProblem</Code></Error>",
+        ),
+        "https://xmlwaf.test/robots.txt": httpx.Response(
+            403,
+            headers={"server": "cloudflare", "content-type": "application/xml"},
+            text="<Error><Code>AccessDenied</Code></Error>",
+        ),
         "https://waf.test/robots.txt": httpx.Response(403, text="Forbidden"),
         "https://busy.test/robots.txt": httpx.Response(429, headers={"Retry-After": "1"}),
         "https://err.test/robots.txt": httpx.Response(503, text="Unavailable"),
@@ -373,11 +388,16 @@ def test_site_rules_fail_closed_and_hook_checks_redirects_and_pagination(monkeyp
     try:
         read.refuse_closed("https://closed.test/other/x.zip")
         read.refuse_closed("https://none.test/data/x.zip")
+        read.refuse_closed("https://s3cdn.test/ror/county.xlsx")
         assert all(ua == read.USER_AGENT for ua in seen_ua)
         with pytest.raises(PermissionError, match="by_hand"):
             read.download("https://closed.test/data/x.zip", {"format": "csv"})
         with pytest.raises(PermissionError, match="403"):
             read.refuse_closed("https://waf.test/data/x.zip")
+        with pytest.raises(PermissionError, match="403"):
+            read.refuse_closed("https://s3other.test/data/x.zip")
+        with pytest.raises(PermissionError, match="403"):
+            read.refuse_closed("https://xmlwaf.test/data/x.zip")
         with pytest.raises(httpx.HTTPStatusError) as busy_err:
             read.refuse_closed("https://busy.test/data/x.zip")
         assert busy_err.value.response.status_code == 429
