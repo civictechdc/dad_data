@@ -1,7 +1,7 @@
 # Quality & Publish Pod Brief (`docs/context/quality-publish.md`)
 
 - **Owned paths:** `publish.py`, `catalog.json`, `publishers.json`, `sources/survey_*` (85 files), `answers/assets/**`, `tests/test_publish.py`, `tests/test_survey_rules.py`, `tests/test_odd_survey_numbers.py`, `tests/test_corrections.py`, `tests/test_wrong_rows.py`, `tests/test_survey_oom_parity.py`, `tests/broken_rows.json`
-- **Last verified commit:** `ae0095a` (2026-12-28)
+- **Last verified commit:** `bbbd69b` (2026-12-28)
 - **Expert pod:** `expert-quality-publish`
 - **Related briefs:** [INDEX.md](INDEX.md) · [TRADEOFFS.md](TRADEOFFS.md) · [answers.md](answers.md) · [ingestion.md](ingestion.md) · [site.md](site.md) · [devops-infra.md](devops-infra.md)
 
@@ -33,13 +33,13 @@ Four stop conditions block both rehearsal and `--publish`: missing/stale `finish
 - **Cross-pod blast radius of `answers/assets/**`:** Edits to `corrections.csv`, `upstream_errata.csv`, `check_tests.csv`, or `state_files.csv` also trigger `.github/workflows/site.yml` (copied into `site/dist/data/`).
 - **Survey replacement rule:** Before `--replace timeseries.parquet` (or `eavs_geo_bridge`), `out/data` must hold a fresh passing `ddk run` for the `survey_*` tables matching `survey_inputs_digest`.
 - **No `publish.py --publish` or `--restore` without explicit user authorization.** Always rehearse first.
-- **Two `table_corrections.csv` files (and `corrections.csv` distinction):** `answers/assets/table_corrections.csv` (93L, checked by `answers.py:unused_corrections` at `answers.py:L78`, `answers.py:L205`, `answers.py:L245-L253`) is distinct from both `site/src/data/table_corrections.csv` (1,140L) and `answers/assets/corrections.csv` (43,410L, checked by `tests/test_corrections.py` and survey rules).
-- **DataFusion 4 GB `FairSpillPool` SQL invariants:** (a) avoid `median()` inside multi-operator joins like `sources/survey_traded_rows.sql` (use exact window-rank `row_number()`/`count()` with `CAST(floor(... / 2.0) AS BIGINT)` for DuckDB/DataFusion parity, `lead()` for nearby pairs, and single-pass `GROUPING SETS`); (b) keep small lookup/dimension tables on the build side via `RIGHT JOIN` in `sources/survey_usual_numbers.sql` (using window-rank leave-one-out bounds instead of `array_agg`) and `sources/survey_unmarked_numbers.sql`; (c) never put `JOIN survey_place_codes` inside `SELECT ... EXISTS (...)` (DataFusion rejects correlated inner-join `EXISTS`; use outer `LEFT JOIN survey_place_codes` + `code.eavs_row_id IS NOT NULL AND EXISTS (...)`, as in `sources/survey_low_parts.sql` and `sources/survey_ruled_out_zeros.sql`).
+- **Two `table_corrections.csv` files (and `corrections.csv` distinction):** `answers/assets/table_corrections.csv` (93L, checked by `answers.py:unused_corrections` via `TABLE_CORRECTIONS` at `answers.py:L78`, `corrections` at `answers.py:L260-L265`, and `unused_corrections` at `answers.py:L305-L313`) is distinct from both `site/src/data/table_corrections.csv` (1,140L) and `answers/assets/corrections.csv` (43,410L, checked by `tests/test_corrections.py` and survey rules).
+- **DataFusion 4 GB `FairSpillPool` SQL invariants:** (a) avoid `median()` inside multi-operator joins like `sources/survey_traded_rows.sql` (use exact window-rank `row_number()`/`count()` with `CAST(floor(... / 2.0) AS BIGINT)` for DuckDB/DataFusion parity, `lead()` for nearby pairs, and single-pass `GROUPING SETS`); (b) keep small lookup/dimension tables on the build side via `RIGHT JOIN` in `sources/survey_usual_numbers.sql` (using window-rank leave-one-out bounds instead of `array_agg`) and `sources/survey_unmarked_numbers.sql`; (c) never put `JOIN survey_place_codes` inside `SELECT ... EXISTS (...)` (DataFusion rejects correlated inner-join `EXISTS`; use outer `LEFT JOIN survey_place_codes` + `code.eavs_row_id IS NOT NULL AND EXISTS (...)`, as in `sources/survey_low_parts.sql` and `sources/survey_ruled_out_zeros.sql`); (d) in `sources/survey_odd_states.sql`, use narrow single-pass office rollups (`<= 11` accumulators replacing 8× `wide` CTE inlining), single-reference `active_parts`/`pairs`/`list_zeros`, pre-filtered `big_series`/`limit_allowed`/`list_tot_raw` build sides, and leave-one-out window medians on compact aggregates.
 
 ## DI Seams & Test Surface
 
 - Storage adapters (`LocalFilesystemStorageAdapter`, `CloudflareR2StorageAdapter`, `R2S3StorageAdapter`) and `http_transport=whole_answer` allow full offline rehearsal and unit testing without live R2 credentials.
-- Fast tests (165 test functions across 6 files; 373 parametrized pytest items):
+- Fast tests (168 test functions across 6 files; 376 parametrized pytest items):
   - `uv run pytest tests/test_publish.py tests/test_survey_rules.py tests/test_odd_survey_numbers.py tests/test_corrections.py tests/test_wrong_rows.py tests/test_survey_oom_parity.py`
   - `uv run ruff check . && uv run ruff format --check .`
 - Regression fixture: `tests/broken_rows.json` (638L) anchors `tests/test_wrong_rows.py`.
@@ -55,5 +55,5 @@ Four stop conditions block both rehearsal and `--publish`: missing/stale `finish
 ## Refactor Backlog
 
 - **Near-1,000L watch:** `publish.py` (985L) is close to the 1,000L ceiling — carve catalog assembly/metadata formatting vs. R2 verification/pointer-swap helpers on the next behavioral edit.
-- **Large rule test files:** `tests/test_survey_rules.py` (1,669L, 49 test functions) and `tests/test_odd_survey_numbers.py` (1,658L, 52 test functions) — prefer new focused modules over appending further monolithic suites.
-- **Asset hygiene:** Audit `answers/assets/table_corrections.csv` (93L) via `answers.py:unused_corrections` (lines 78, 205, 245–253) and audit `answers/assets/corrections.csv` (43,410L) separately via `tests/test_corrections.py` / survey rules.
+- **Large rule test files:** `tests/test_survey_rules.py` (1,674L, 49 test functions) and `tests/test_odd_survey_numbers.py` (1,658L, 52 test functions) — prefer new focused modules over appending further monolithic suites.
+- **Asset hygiene:** Audit `answers/assets/table_corrections.csv` (93L) via `answers.py:L78` (`TABLE_CORRECTIONS`), `answers.py:L260-L265` (`corrections`), and `answers.py:L305-L313` (`unused_corrections`) and audit `answers/assets/corrections.csv` (43,410L) separately via `tests/test_corrections.py` / survey rules.
