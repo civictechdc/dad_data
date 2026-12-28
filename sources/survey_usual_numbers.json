@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "Each number in the federal election survey next to what the same office gave in its other years. Both are measured against the state's typical office in that year, so a year with more of everything stays comparable.",
-    "limitations": "Only for questions that at least ten offices of the state answered with more than 0 that year."
+    "limitations": "Only for questions that at least ten offices of the state answered with more than 0 that year. States that never have ten offices, such as Hawaii, Delaware and Alaska, are measured against the middle office of the whole country instead."
   },
   "authoritativeDefinitions": [
     {

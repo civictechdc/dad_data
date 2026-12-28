@@ -54,7 +54,8 @@ compared AS (
          END AS comparison_kind
   FROM states
   JOIN uf_vep_turnout ON uf_vep_turnout."State_Abbr" = states."State_Abbr" AND uf_vep_turnout."Year" = states."Year"
-  WHERE uf_vep_turnout.total_ballots_counted > 0
+  -- New York filed 0 for every county in 2006. A whole state of zeros is no answer, and there is nothing to compare.
+  WHERE uf_vep_turnout.total_ballots_counted > 0 AND states.survey_ballots > 0
     AND (states.without_number = 0
       OR (NOT states.has_unweighted_missing AND states.total_weight > 0 AND states.covered_weight >= 0.98 * states.total_weight)
       OR states.survey_ballots > 1.02 * uf_vep_turnout.total_ballots_counted)
