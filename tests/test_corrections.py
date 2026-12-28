@@ -8,6 +8,8 @@ import json
 from pathlib import Path
 import re
 
+import duckdb
+
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / "answers" / "assets"
 # What the tables do about a known error. One without any only explains other corrections.
@@ -95,13 +97,19 @@ def test_each_error_lists_the_places_that_it_corrects():
     corrected = defaultdict(set)
     for row in read("corrections.csv"):
         if row["level"] == "row":
-            corrected[row["erratum_id"]].add((row["FIPSCode"], row["Jurisdiction_Name"]))
+            corrected[row["erratum_id"]].add(
+                (row["FIPSCode"], row["Jurisdiction_Name"], row["canonical_geo_id"])
+            )
     for erratum_id, places in corrected.items():
         error = errors[erratum_id]
         assert error["scope"] != "jurisdiction" or len(places) == 1, erratum_id
         if error["scope"] != "statewide":
             # Some towns have a short code of their own, which the list has no room for.
-            codes = {code for code, _ in places if len(code) == 10}
+            codes = {
+                canonical if len(canonical) == 10 else code
+                for code, _, canonical in places
+                if len(code) == 10
+            }
             assert codes <= set(error["places"].split(";")), erratum_id
 
 
@@ -274,3 +282,206 @@ def test_state_files_summary_reconciles_pre_marking_denominator():
         int(row["fit"]) + int(row["reviewed_kept"]) + int(row["newly_marked"])
     )
     assert int(row["marks_taken_back"]) == int(row["retracted_to_clean"])
+
+
+def find_doubtful_correction_overlaps(
+    doubtful_rows: list[dict[str, str]],
+    correction_rows: list[dict[str, str]],
+) -> list[tuple[str, str, str, str, str, str]]:
+    """Return doubtful entries already covered by row or state_total corrections."""
+    row_index: dict[tuple[str, str, str, str], list[tuple[str, list[str]]]] = defaultdict(list)
+    state_index: dict[tuple[str, str], list[tuple[str, list[str]]]] = defaultdict(list)
+    for corr in correction_rows:
+        patterns = corr["columns"].split(";")
+        if corr["level"] == "row":
+            key = (corr["Year"], corr["State_Abbr"], corr["FIPSCode"], corr["Jurisdiction_Name"])
+            row_index[key].append((corr["erratum_id"], patterns))
+        elif corr["level"] == "state_total":
+            state_index[(corr["Year"], corr["State_Abbr"])].append((corr["erratum_id"], patterns))
+
+    overlaps: list[tuple[str, str, str, str, str, str]] = []
+    for row in doubtful_rows:
+        question = row["question"]
+        if row["eavs_row_id"]:
+            parts = row["eavs_row_id"].split("|")
+            name = parts[3] if len(parts) > 3 else ""
+            candidates = row_index[(row["Year"], row["State_Abbr"], row["FIPSCode"], name)]
+            level = "row"
+        else:
+            candidates = state_index[(row["Year"], row["State_Abbr"])]
+            level = "state_total"
+        for erratum_id, patterns in candidates:
+            if any(fnmatch(question, pat) for pat in patterns):
+                key = (level, row["Year"], row["State_Abbr"], row["eavs_row_id"], question)
+                overlaps.append((*key, erratum_id))
+    return overlaps
+
+
+def test_doubtful_numbers_disjoint_from_corrections():
+    assert not find_doubtful_correction_overlaps(
+        read("doubtful_numbers.csv"), read("corrections.csv")
+    )
+    dn_keys = ("eavs_row_id", "Year", "State_Abbr", "FIPSCode", "question")
+    c_keys = (
+        "erratum_id",
+        "Year",
+        "State_Abbr",
+        "level",
+        "FIPSCode",
+        "Jurisdiction_Name",
+        "columns",
+    )
+    planted_dn = [
+        dict(zip(dn_keys, v))
+        for v in [
+            ("2010|MA|2502357600|ROCHESTER TOWN|1", "2010", "MA", "2502357600", "turnout_mail"),
+            ("2020|KS|2018900000|STEVENS COUNTY|1", "2020", "KS", "2018900000", "confnotc_udeliv"),
+            ("", "2018", "NM", "", "remov_tot"),
+            ("", "2020", "KS", "", "mail_rej_tot"),
+        ]
+    ]
+    planted_c = [
+        dict(zip(c_keys, v))
+        for v in [
+            ("MA_EX", "2010", "MA", "row", "2502357600", "ROCHESTER TOWN", "mail_ret;turnout_mail"),
+            ("KS_GL", "2020", "KS", "row", "2018900000", "STEVENS COUNTY", "confnotc_*"),
+            ("NM_GL", "2018", "NM", "state_total", "", "", "remov_*"),
+        ]
+    ]
+    got = find_doubtful_correction_overlaps(planted_dn, planted_c)
+    assert [(x[0], x[1], x[2], x[4], x[5]) for x in got] == [
+        ("row", "2010", "MA", "turnout_mail", "MA_EX"),
+        ("row", "2020", "KS", "confnotc_udeliv", "KS_GL"),
+        ("state_total", "2018", "NM", "remov_tot", "NM_GL"),
+    ]
+
+
+def test_remapped_ten_digit_places_use_canonical_geo_id():
+    errors = {row["erratum_id"]: row for row in read("upstream_errata.csv")}
+    corrections = read("corrections.csv")
+    canon_by_err = defaultdict(set)
+    for r in corrections:
+        if len(r["canonical_geo_id"]) == 10:
+            canon_by_err[r["erratum_id"]].add(r["canonical_geo_id"])
+    remapped = [
+        r
+        for r in corrections
+        if len(r["FIPSCode"]) == len(r["canonical_geo_id"]) == 10
+        and r["FIPSCode"] != r["canonical_geo_id"]
+        and errors[r["erratum_id"]]["scope"] != "statewide"
+    ]
+    assert remapped
+    for r in remapped:
+        eid, listed = r["erratum_id"], set(errors[r["erratum_id"]]["places"].split(";"))
+        assert r["canonical_geo_id"] in listed, (eid, r["canonical_geo_id"])
+        if r["FIPSCode"] not in canon_by_err[eid]:
+            assert r["FIPSCode"] not in listed, (eid, r["FIPSCode"])
+
+    opt = lambda v: v.strip() or None
+    schemas = {
+        "upstream_errata": (
+            "erratum_id VARCHAR, state_abbr VARCHAR, years VARCHAR, "
+            "scope VARCHAR, places VARCHAR, marks VARCHAR"
+        ),
+        "corrections": (
+            'erratum_id VARCHAR, "Year" BIGINT, "State_Abbr" VARCHAR, '
+            'level VARCHAR, "FIPSCode" VARCHAR, canonical_geo_id VARCHAR, action VARCHAR, columns VARCHAR'
+        ),
+        "historical_places": (
+            "canonical_geo_id VARCHAR, geo_resolution VARCHAR, county_fips_2022 VARCHAR"
+        ),
+        "ct_towns": "legacy_cousub_fips VARCHAR, planning_region_fips VARCHAR",
+        "eavs_geo_bridge": "canonical_geo_id VARCHAR, county_fips_2022 VARCHAR",
+        "split_cities": "place_id VARCHAR, county_fips_2022 VARCHAR, is_main BOOLEAN",
+    }
+    rows = {
+        "upstream_errata": [
+            (
+                r["erratum_id"],
+                r["state_abbr"],
+                r["years"],
+                r["scope"],
+                opt(r["places"]),
+                opt(r["marks"]),
+            )
+            for r in errors.values()
+        ],
+        "corrections": [
+            (
+                r["erratum_id"],
+                int(r["Year"]),
+                r["State_Abbr"],
+                r["level"],
+                opt(r["FIPSCode"]),
+                opt(r["canonical_geo_id"]),
+                opt(r["action"]),
+                opt(r["columns"]),
+            )
+            for r in corrections
+        ],
+        "historical_places": [
+            (r["canonical_geo_id"], r["geo_resolution"], opt(r["county_fips_2022"]))
+            for r in read("historical_geo_overrides.csv")
+        ],
+        "ct_towns": [
+            (r["legacy_cousub_fips"], r["planning_region_fips"])
+            for r in read("ct_town_planning_region_fips.csv")
+        ],
+    }
+    with duckdb.connect() as con:
+        con.execute("CREATE MACRO code(v) AS lower(trim(CAST(v AS VARCHAR)))")
+        con.execute("CREATE MACRO regexp_like(s, pat) AS regexp_matches(s, pat)")
+        for table, ddl in schemas.items():
+            con.execute(f"CREATE TABLE {table} ({ddl})")
+        for table, data in rows.items():
+            marks = ", ".join("?" * len(data[0]))
+            con.executemany(f"INSERT INTO {table} VALUES ({marks})", data)
+        for name in ("known_errors", "county_errors"):
+            sql = (ROOT / "answers" / "tables" / f"{name}.sql").read_text(encoding="utf-8")
+            con.execute(f"CREATE VIEW {name} AS {sql}")
+        me_2008 = {
+            c
+            for (c,) in con.execute(
+                'SELECT county_fips_2022 FROM county_errors WHERE "Year" = 2008 AND "State_Abbr" = \'ME\''
+            ).fetchall()
+        }
+    assert "23019" in me_2008 and "23031" not in me_2008
+
+
+def test_vendored_geo_assets_schema_and_integrity():
+    with (ASSETS / "ct_town_planning_region_fips.csv").open(newline="", encoding="utf-8") as handle:
+        ct_reader = csv.DictReader(handle)
+        assert ct_reader.fieldnames == ["legacy_cousub_fips", "planning_region_fips", "town_name"]
+        ct_rows = list(ct_reader)
+    assert len(ct_rows) == len({r["legacy_cousub_fips"] for r in ct_rows}) == 169
+    for row in ct_rows:
+        assert re.fullmatch(r"09\d{8}", row["legacy_cousub_fips"]), row
+        assert re.fullmatch(r"091[1-9]0", row["planning_region_fips"]), row
+        assert row["town_name"].strip(), row
+
+    expected_fields = [
+        "state_abbr",
+        "jurisdiction_name",
+        "min_year",
+        "max_year",
+        "canonical_geo_id",
+        "county_fips_2020",
+        "county_fips_2022",
+        "geo_resolution",
+        "notes",
+    ]
+    with (ASSETS / "historical_geo_overrides.csv").open(newline="", encoding="utf-8") as handle:
+        ov_reader = csv.DictReader(handle)
+        assert ov_reader.fieldnames == expected_fields
+        ov_rows = list(ov_reader)
+    assert len(ov_rows) == 94
+    for row in ov_rows:
+        assert int(row["min_year"]) <= int(row["max_year"]), row
+        assert row["canonical_geo_id"].strip(), row
+    me_pairs = {
+        (r["jurisdiction_name"], r["canonical_geo_id"], r["county_fips_2022"])
+        for r in ov_rows
+        if r["state_abbr"] == "ME"
+    }
+    assert ("OLD TOWN", "2301955225", "23019") in me_pairs
+    assert ("OLD ORCHARD BEACH", "2303155085", "23031") in me_pairs
