@@ -17,6 +17,12 @@
       "links": {"eavs_row_id": "timeseries", "State_Abbr": "dim_state"},
       "made_from": ["timeseries"]
     },
+    "survey_answer_codes": {
+      "like": "eavs_geo_bridge",
+      "topics": ["data-transparency"],
+      "links": {"eavs_row_id": "timeseries", "State_Abbr": "dim_state"},
+      "made_from": ["timeseries"]
+    },
     "survey_unanswered_numbers": {
       "like": "eavs_geo_bridge",
       "topics": ["data-transparency"],

@@ -10,8 +10,10 @@ import { computeStateMetric } from './core-store.js';
 import { buildCoreStoreFromTables } from './data-service.js';
 import { missingTag, partialNote, showMetric, whyMissing } from './missing.js';
 import { addUp, whyUnusable, type Office } from './offices.js';
-import { dataBehindState, spreadLine } from './show-data.js';
-import { coverageOf, partialShare, provisionalOutcomes, purgeRates, ratioOf, weightedRatio } from './state-rate-math.js';
+import { nationalTotals, provisionalKpi, questionPageSpec } from './question-pages.js';
+import { QUESTIONS } from './questions.js';
+import { dataBehindCounty, dataBehindState, spreadLine } from './show-data.js';
+import { coverageOf, partialShare, provisionalOutcomes, purgeRates, ratioOf, weightedRatio, workersWithVoters } from './state-rate-math.js';
 import type { StateMeasureCompare } from './types.js';
 
 const office = (size: number, counts: Partial<Office> = {}): Office => ({
@@ -19,6 +21,20 @@ const office = (size: number, counts: Partial<Office> = {}): Office => ({
   held: new Set(), heldInState: new Set(), official: new Set(), replaced: {}, rejected: new Set(), zeros: new Set(), size, ...counts,
 });
 const near = (actual: number | null, expected: number, within = 5e-5) => assert.ok(actual !== null && Math.abs(actual - expected) < within, `${actual} is not ${expected}`);
+
+/** Alabama with these rows of the survey table, each in the county that its code starts with. */
+function alabama(year: number, rows: Array<{ FIPSCode: string } & Record<string, unknown>>, tables: Partial<Parameters<typeof buildCoreStoreFromTables>[0]> = {}) {
+  const counties = [...new Set(rows.map((r) => r.FIPSCode.slice(0, 5)))].map((fips) => ({ county_fips_2022: fips, State_Abbr: 'AL' }));
+  return buildCoreStoreFromTables({
+    dimStates: [{ State_Abbr: 'AL', state_fips: '01', state_full: 'Alabama', is_territory: false }],
+    dimCounties: counties.map((c) => ({ ...c, county_name: `COUNTY ${Number(c.county_fips_2022.slice(2))}` })),
+    timeseries: rows.map((r) => ({ Year: year, State_Abbr: 'AL', county_fips: r.FIPSCode.slice(0, 5), Jurisdiction_Name: `OFFICE ${r.FIPSCode}`, ...r })),
+    mart3: counties.map((c) => ({ Year: year, ...c })),
+    errataRows: [],
+    ericTimeline: [],
+    ...tables,
+  });
+}
 
 /** Voters in person and poll workers in 2024: the six counties with the most ballots, and the six with the fewest. */
 const TEXAS = [[1501263, 8293], [822293, 4231], [798976, 2517], [721955, 1614], [560854, 1076], [501178, 2224], [95, 11], [133, 11], [155, 6], [377, 17], [432, 16], [472, 14]];
@@ -46,6 +62,23 @@ test('only places that gave both numbers are in either sum of a ratio', () => {
   // A 0 can't be divided by, so it is no number either.
   assert.equal(weightedRatio([place(100, 0, 900, 'a')], 'town').missing, 'incomplete');
   assert.equal(weightedRatio([], 'county').missing, 'no_counties');
+});
+
+test("a state's voters per poll worker divides by the workers of offices that gave both numbers", () => {
+  // The first county has 1,000 voters for 10 workers. Its second office gave 10 more workers and no voters.
+  const store = alabama(2024, [
+    { FIPSCode: '0100100000', turnout_tot: 1000, turnout_ed: 900, turnout_ev: 100, pworker_tot: 10 },
+    { FIPSCode: '0100100001', turnout_tot: 400, turnout_ed: null, turnout_ev: null, pworker_tot: 10 },
+    { FIPSCode: '0100300000', turnout_tot: 500, turnout_ed: 500, turnout_ev: null, pworker_tot: 10 },
+  ], { mart4: [['01001', 1400, 20, 100], ['01003', 500, 10, 50]].map(([fips, ballots, workers, ratio]) => ({ Year: 2024, State_Abbr: 'AL', county_fips_2022: fips, eavs_turnout_tot: ballots, eavs_pworker_tot: workers, eavs_voters_per_pollworker: ratio })) });
+  const { value, numerator, denominator, spread } = computeStateMetric(store, 'AL', 2024, 'voters_per_pollworker');
+  assert.deepEqual([value, numerator, denominator, spread!.places], [75, 1500, 20, 2]);
+  assert.equal(store.countyYearMap.get('2024:01001')!.pollWorkers, 20, 'the county page still shows all of its workers');
+
+  // Offices whose numbers don't give the table's ratio can't say what it divides by.
+  assert.equal(workersWithVoters([{ pollWorkers: 10, electionDay: 1000 }], 100), 10);
+  assert.equal(workersWithVoters([{ pollWorkers: 10, electionDay: 900 }], 100), null);
+  assert.equal(workersWithVoters([{ pollWorkers: 10, electionDay: null, earlyVoting: null }], 100), null);
 });
 
 /** A state whose offices with a rate have `share` of its voters. The others are ten counties of the same size. */
@@ -101,6 +134,26 @@ test('"did not report" (-99) and "does not apply" (-88) keep their own shares, a
   assert.equal(largestMissing.county, 'b');
 });
 
+test('an office that the question does not apply to is told apart from a blank one, though the survey table is empty for both', () => {
+  const rows = [
+    { FIPSCode: '0100100000', Jurisdiction_Name: 'BIG', regist_tot: 8000, turnout_tot: 5000, mail_ret: 100, mail_rej_tot: 2 },
+    { FIPSCode: '0100300000', Jurisdiction_Name: 'SMALL', regist_tot: 2000, turnout_tot: 1000, mail_ret: null, mail_rej_tot: null },
+  ];
+  const withCode = (code: number | null) => {
+    const store = alabama(2024, rows, { answerCodes: code === null ? [] : [{ eavs_row_id: '2024|AL|0100300000|SMALL|1', mail_ret: code, mail_rej_tot: code }] });
+    const { value, coverage, missing } = computeStateMetric(store, 'AL', 2024, 'mail_rejection_rate');
+    const small = store.officesByStateYear.get('2024:AL')!.find((o) => o.code === '0100300000')!;
+    assert.deepEqual([small.mailReturned, small.mailRejected], [null, null], 'a code is never a count');
+    return { state: [value, coverage, missing], county: store.countyYearMap.get('2024:01003')!.rates.mail_rejection_rate!.missing };
+  };
+  assert.deepEqual(withCode(-88), { state: [0.02, 1, null], county: 'not_applicable' });
+  // The survey told the office to skip the question, because its answers before that rule it out.
+  assert.deepEqual(withCode(-77), { state: [0.02, 1, null], county: 'not_applicable' });
+  // One county with 20% of the voters is still too much to leave out where it has no number, or didn't answer.
+  assert.deepEqual(withCode(-99), { state: [null, 0.8, 'few_counties'], county: 'not_available' });
+  assert.deepEqual(withCode(null), { state: [null, 0.8, 'few_counties'], county: 'not_reported' });
+});
+
 test("Missouri's 2020 share of rejected provisional ballots follows EAC Appendix D", () => {
   const missouri = (cast: number | null, inFull: number, rejected: number, other: number) => {
     const counts = { provisionalCast: cast, provisionalCounted: inFull, provisionalCountedInPart: null, provisionalRejected: rejected, provisionalOther: other };
@@ -122,6 +175,20 @@ test('an office that gave only its rejected ballots has no share of them, and ne
   assert.equal(whyUnusable(counts, 'provisional_share_rejected'), 'incomplete');
   // A known mistake in one of the outcomes is why there is no share, not a missing answer.
   assert.equal(whyUnusable(counts, 'provisional_share_rejected', new Set(['provisional_counted'] as const)), 'inconsistent');
+});
+
+test('where every office gave only its rejected ballots, a page has no number of decided ones, and never says 0', () => {
+  const store = alabama(2024, ['01001', '01003'].map((fips) => ({ FIPSCode: `${fips}00000`, regist_tot: 1000, turnout_tot: 800, prov_rej: 40 })));
+  const totals = nationalTotals(store);
+  assert.deepEqual(totals.provisionalShare, { rate: null, numerator: null, denominator: null, matchedCount: 0 });
+  const kpi = provisionalKpi(totals);
+  assert.deepEqual([kpi.value, kpi.detail], ['No usable number', 'No office gave usable numbers of the backup ballots that it decided on, 2024']);
+  assert.match(kpi.technical, /^No number \(EAVS/);
+  // The same goes for every other count that no office gave, on every question's page.
+  for (const { slug } of QUESTIONS) {
+    const { kpis } = questionPageSpec(store, slug)!;
+    assert.doesNotMatch(JSON.stringify(kpis), /\b0 (of|÷) 0\b|\bOf 0 (backup|ballots)|null|undefined|NaN/, slug);
+  }
 });
 
 test('the answer tables work out the provisional ballots decided on in the same way', () => {
@@ -162,7 +229,25 @@ test('both removal formulas come from the same counts, and R/T is never below R/
   assert.equal(purgeRates([{ removed: 5, registered: null }]), null);
 });
 
-test('"Show the data" holds the formulas, the codes and the technical terms, and the page itself has none of them', () => {
+test('a number of active voters that is known to be wrong is not what removals are checked against', () => {
+  // The list of errors has the active voters of St. Clair County, Alabama as wrong: 13,110 of 58,425. The check would give 19.24%.
+  const store = alabama(2016, [
+    { FIPSCode: '0100100000', Jurisdiction_Name: 'AUTAUGA COUNTY', regist_tot: 38187, regist_actv: 37055, remov_tot: 3901, turnout_tot: 25146 },
+    { FIPSCode: '0111500000', Jurisdiction_Name: 'ST. CLAIR COUNTY', regist_tot: 58425, regist_actv: 13110, remov_tot: 2522, turnout_tot: 38606 },
+  ], { mart3: [['01001', 0.1022], ['01115', 0.0432]].map(([fips, rate]) => ({ Year: 2016, State_Abbr: 'AL', county_fips_2022: fips, eavs_purge_rate_tot: rate })) });
+  const values = (lines: ReturnType<typeof dataBehindState>) => lines.filter((l) => /^(EAC|CLC|Check)/.test(l.label)).map((l) => l.value);
+  const county = (fips: string) => {
+    const record = store.countyYearMap.get(`2016:${fips}`)!;
+    return values(dataBehindCounty(store, record, 'purge_rate', record.rates.purge_rate!));
+  };
+  assert.deepEqual(county('01115'), ['4.32% (2,522 ÷ 58,425)', '4.14% (2,522 ÷ 60,947)']);
+  assert.deepEqual(county('01001'), ['10.22% (3,901 ÷ 38,187)', '9.27% (3,901 ÷ 42,088)', '10.53% (3,901 ÷ 37,055)']);
+  // The state's own check leaves that county out of both numbers.
+  const state = values(dataBehindState(store, 'AL', 2016, 'purge_rate', computeStateMetric(store, 'AL', 2016, 'purge_rate')));
+  assert.deepEqual(state, ['6.65% (6,423 ÷ 96,612)', '6.23% (6,423 ÷ 103,035)', '10.53% (3,901 ÷ 37,055)']);
+});
+
+test('"Show the numbers" opens the formulas, the codes and the technical terms, and the page itself has none of them', () => {
   const county = (n: number, row: Record<string, unknown>) => ({ Year: 2024, State_Abbr: 'IN', FIPSCode: `1800${n}00000`, county_fips: `1800${n}`, ...row });
   const store = buildCoreStoreFromTables({
     dimStates: [{ State_Abbr: 'IN', state_fips: '18', state_full: 'Indiana', is_territory: false }],

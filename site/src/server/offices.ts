@@ -175,16 +175,21 @@ export interface Office extends OfficeCounts {
 /** No office has zero voters or zero ballots. */
 const NEVER_ZERO = ['registered', 'active', 'ballots'] as const;
 
-/** Reads an office's counts from a survey row, preserving -88 ("does not apply") and -99 ("not available") semantics. No office has zero voters or zero ballots: those were left blank. */
-export function readCounts(row: Record<string, unknown>): OfficeCounts & Pick<Office, 'zeros' | 'notApplicable' | 'notAvailable'> {
+/**
+ * Reads an office's counts from a survey row, and what it said about each blank one: that the question does not apply (-88),
+ * or that it has no number (-99). The survey table holds numbers only, so `codes` is the office's row of `survey_answer_codes`.
+ * No office has zero voters or zero ballots: those were left blank.
+ */
+export function readCounts(row: Record<string, unknown>, codes?: Record<string, unknown>): OfficeCounts & Pick<Office, 'zeros' | 'notApplicable' | 'notAvailable'> {
   const counts: OfficeCounts = {};
   const notApplicable = new Set<Count>();
   const notAvailable = new Set<Count>();
   for (const [name, column] of Object.entries(OFFICE_COLUMNS)) {
     const countKey = name as Count;
     const raw = row[column];
-    const sentinel = classifyEavsSentinel(raw);
-    if (sentinel === 'not_applicable') notApplicable.add(countKey);
+    const sentinel = classifyEavsSentinel(raw ?? codes?.[column]);
+    // The survey tells an office to skip a question (-77) where an earlier answer means that it can't apply.
+    if (sentinel === 'not_applicable' || sentinel === 'valid_skip') notApplicable.add(countKey);
     else if (sentinel === 'not_available') notAvailable.add(countKey);
     counts[countKey] = cleanNumeric(raw);
   }
@@ -244,6 +249,9 @@ export function filedCounts(offices: readonly Office[], kinds: readonly HeldCoun
   return filed;
 }
 
+/** An office's numbers that are wrong for this area. Some only sit on another office's row, so the state's total still holds. */
+export const heldIn = (o: Pick<Office, 'held' | 'heldInState'>, area: Area): ReadonlySet<HeldCount> => (area === 'state' ? o.heldInState : o.held);
+
 /** Whether one office's numbers can be used for a rate, and the reason when they can't. */
 export function whyUnusable(
   c: OfficeCounts,
@@ -267,8 +275,8 @@ export function whyUnusable(
     return 'inconsistent';
   }
   const [n, of] = [c[part], c[whole]];
-  if (sentinels?.notApplicable?.has(part) || sentinels?.notApplicable?.has(whole)) return 'not_applicable';
   if (of === 0) return n ? 'mismatch' : 'none_to_count';
+  if (sentinels?.notApplicable?.has(part) || sentinels?.notApplicable?.has(whole)) return 'not_applicable';
   if (n == null) return sentinels?.notAvailable?.has(part) ? 'not_available' : 'not_reported';
   if (of == null) return 'incomplete';
   if (tooFew?.(c)) return 'none_to_count';
@@ -282,7 +290,7 @@ export function whyUnusable(
 export const partOf = (o: Office, key: RateKey, area: Area): Part => ({
   size: o.size,
   county: o.countyFips ?? o.code,
-  missing: whyUnusable(o, key, area === 'state' ? o.heldInState : o.held, o.rejected, o),
+  missing: whyUnusable(o, key, heldIn(o, area), o.rejected, o),
 });
 
 /** Adds up the offices whose numbers can be used. The part and the whole always come from the same offices. */
@@ -297,7 +305,7 @@ export function addUp(offices: Iterable<Office>, key: RateKey, area: Area = 'cou
     parts.push(mine);
     voters += o.size;
     isTownState = MUNICIPALITY_EAVS_STATES.has(o.stateAbbr);
-    if (o[part] != null && !(area === 'state' ? o.heldInState : o.held).has(kindOf(part))) [filed, filedBy] = [filed + o[part], filedBy + o.size];
+    if (o[part] != null && !heldIn(o, area).has(kindOf(part))) [filed, filedBy] = [filed + o[part], filedBy + o.size];
     if (mine.missing !== null) continue;
     numerator += o[part]!;
     denominator += o[whole]!;

@@ -1,0 +1,10 @@
+{
+  "name": "answer_code",
+  "logicalType": "integer",
+  "physicalType": "Int64",
+  "description": "What the office gave instead of a number: -88 the question doesn't apply to it, -99 it has no number, -77 the survey told it to skip the question, -66 the survey didn't ask.",
+  "logicalTypeOptions": {
+    "minimum": -99,
+    "maximum": -66
+  }
+}

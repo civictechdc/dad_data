@@ -110,6 +110,20 @@ export function ratioOf(value: number | null, base: number | null, missing: Miss
   return { value, numerator: denominator && Math.round(value * denominator), denominator, coverage: 1, missing: null };
 }
 
+/**
+ * The poll workers that a county's voters per poll worker divides by: the ones of offices that also said how many people
+ * voted in person. The answer tables give the ratio and all of the county's workers, so the offices give these. Null where
+ * their numbers don't come to the table's ratio.
+ */
+export function workersWithVoters(offices: Iterable<Pick<OfficeCounts, 'pollWorkers' | 'electionDay' | 'earlyVoting'>>, ratio: number): number | null {
+  let [voters, workers] = [0, 0];
+  for (const o of offices) {
+    if (o.pollWorkers == null || (o.electionDay == null && o.earlyVoting == null)) continue;
+    [voters, workers] = [voters + (o.electionDay ?? 0) + (o.earlyVoting ?? 0), workers + o.pollWorkers];
+  }
+  return workers && Math.abs(voters / workers - ratio) <= ratio / 1000 ? workers : null;
+}
+
 /** A rate that comes ready-made for the whole state. Counts that don't give that rate are not shown beside it. */
 export function published(rate: number | null, numerator: number | null, denominator: number | null): Metric {
   if (rate === null) return noMetric('not_reported');

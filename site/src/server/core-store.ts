@@ -327,6 +327,8 @@ export interface CountyYearRecord {
   electionDayVoters: number | null;
   earlyVoters: number | null;
   pollWorkers: number | null;
+  /** Those in offices that also gave their voters, which the voters per poll worker divide by. */
+  workersWithVoters: number | null;
   /** True where any voter in the county can use any polling place. */
   voteCenters: boolean | null;
   pollingPlaces: number | null;
@@ -345,6 +347,7 @@ export const NO_LOCAL_DETAIL = {
   electionDayVoters: null,
   earlyVoters: null,
   pollWorkers: null,
+  workersWithVoters: null,
   voteCenters: null,
   pollingPlaces: null,
   dropboxes: null,
@@ -705,7 +708,7 @@ export function getMetricFromCounty(r: CountyYearRecord, key: string): Metric {
     case 'wait_minutes':
       return one(r.waitMinutes, 'few_answers');
     case 'voters_per_pollworker':
-      return ratioOf(r.votersPerPollworker, r.pollWorkers, whyNoWorkerRate(r));
+      return ratioOf(r.votersPerPollworker, r.workersWithVoters, whyNoWorkerRate(r));
     case 'spending_per_voter':
       return ratioOf(r.spendingPerVoter, r.registActv);
     case 'reporting_score':

@@ -361,7 +361,7 @@ export function sumPairedRatio<T>(
   rows: T[],
   getNum: (row: T) => number | null,
   getDen: (row: T) => number | null,
-): { numerator: number; denominator: number; rate: number | null; matchedCount: number } {
+): { numerator: number | null; denominator: number | null; rate: number | null; matchedCount: number } {
   let numerator = 0;
   let denominator = 0;
   let matchedCount = 0;
@@ -374,12 +374,8 @@ export function sumPairedRatio<T>(
       matchedCount += 1;
     }
   }
-  return {
-    numerator,
-    denominator,
-    rate: denominator > 0 ? numerator / denominator : null,
-    matchedCount,
-  };
+  // Where no row has both numbers, the sums are missing, and not 0 of 0.
+  return matchedCount > 0 ? { numerator, denominator, rate: numerator / denominator, matchedCount } : { numerator: null, denominator: null, rate: null, matchedCount };
 }
 
 /** An average of fewer answers is often far off by chance, so pages don't show it. The table has those from 10 on. */
@@ -652,8 +648,8 @@ export function formatRuralPercent(ruralPct: number | null): string {
 export const isShareUnit = (unit: MeasureUnit): boolean => unit === 'percent' || unit === 'per1k';
 
 /** The two counts behind a number. A ratio divides two different things, so it never reads as "N of D". */
-export const formatCounts = (numerator: number, denominator: number, unit: MeasureUnit): string =>
-  [numerator, denominator].map((n) => n.toLocaleString('en-US')).join(isShareUnit(unit) ? ' of ' : ' ÷ ');
+export const formatCounts = (numerator: number | null, denominator: number | null, unit: MeasureUnit): string =>
+  numerator === null || denominator === null ? 'No number' : [numerator, denominator].map((n) => n.toLocaleString('en-US')).join(isShareUnit(unit) ? ' of ' : ' ÷ ');
 
 /**
  * Formats a 95% Wilson confidence interval using the measure's display unit so

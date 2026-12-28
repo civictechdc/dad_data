@@ -5,11 +5,11 @@ import { addUp, filedCounts, isChecked, isRateKey, kindOf, MIN_FULL_COVERAGE, no
 import { dataBehindCounty, dataBehindState, spreadLine } from './show-data.js';
 import { MIN_CASES } from './small-counties.js';
 import { loadReportingTrend, readReportingTrend } from './survey-series.js';
-import { MOST_VOTERS, partialShare, provisionalOutcomes } from './state-rate-math.js';
+import { MOST_VOTERS, partialShare, provisionalOutcomes, workersWithVoters } from './state-rate-math.js';
 import { comparedFiles, loadMoreAnswers, otherAnswers, votesForPresident } from './compared.js';
 import { exploreCsv, exploreData, type ExploreQueryParams } from './explore.js';
 import { comparedNumber, compareWithSimilar, compareWithState, similarCounties } from './peers.js';
-import { boxesOfCounty, boxesOfState, boxesOfTown, pagesOfOffices, SITE_QUESTIONS, unansweredCounts } from './changed-numbers.js';
+import { boxesOfCounty, boxesOfState, boxesOfTown, officeRow, pagesOfOffices, SITE_QUESTIONS, unansweredCounts } from './changed-numbers.js';
 import { notInSummary, tellUnusual, unusualInCounty, unusualInState, unusualInTown } from './unusual-numbers.js';
 import { moveTownsToOwnCounty, ownCode, type MovedTown } from './town-corrections.js';
 import { rulesNoLongerInForce, wasInEric } from './law-status.js';
@@ -517,6 +517,8 @@ export interface CoreStoreTableInputs {
   mailReasonsYear?: number;
   /** Survey numbers that the answer tables read as no answer. */
   unanswered?: Array<Record<string, any>>;
+  /** What offices gave the survey instead of a number. */
+  answerCodes?: Array<Record<string, any>>;
   errataRows?: Array<Record<string, string>>;
   ericTimeline?: Array<Record<string, string>>;
 }
@@ -540,8 +542,10 @@ export function readOffices(
   townCounties: Map<string, string>,
   unanswered: Array<Record<string, any>>,
   lawPanelByStateYear?: Map<string, Record<string, any>>,
+  answerCodes: Array<Record<string, any>> = [],
 ): Office[] {
   const noAnswer = unansweredCounts(unanswered);
+  const codes = new Map(answerCodes.map((r) => [officeRow(r), r]));
   const earliestRegRule = earliestSameDayRegistrationRule(lawPanelByStateYear);
   const sameOffice = new Map<string, Office[]>();
   const offices = rows.flatMap((r): Office[] => {
@@ -554,7 +558,7 @@ export function readOffices(
     const townCounty = townCounties.get(`${year}:${stateAbbr}:${code}`);
     const { official, ...wrong } = heldBackForOffice(year, stateAbbr, str(r.FIPSCode) || name);
     const surveyRow = `${year}|${stateAbbr}|${str(r.FIPSCode) || 'NA'}|${name}`;
-    const survey = readCounts(r);
+    const survey = readCounts(r, codes.get(surveyRow));
     const notApplicable = new Set<Count>(survey.notApplicable ?? []);
     const notAvailable = new Set<Count>(survey.notAvailable ?? []);
     const law = lawPanelByStateYear?.get(`${year}:${stateAbbr}`);
@@ -1260,7 +1264,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
 
   // The town table knows a town's own county where the survey lists it under another town's code.
   const townCounties = new Map(vcuRows.flatMap((v, i) => (v.primaryCountyFips ? [[`${v.year}:${v.stateAbbr}:${townTables[i]!.code}`, v.primaryCountyFips] as const] : [])));
-  const offices = readOffices(timeseries, townCounties, unanswered, lawPanelByStateYear);
+  const offices = readOffices(timeseries, townCounties, unanswered, lawPanelByStateYear, inputs.answerCodes);
   const officesByStateYear = new Map<string, Office[]>();
   const officesByCounty = new Map<string, Office[]>();
   const officeByCode = new Map<string, Office>();
@@ -1318,6 +1322,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     const rec = countyYearMap.get(key);
     if (rec) {
       for (const rate of Object.keys(RATES) as RateKey[]) rec.rates[rate] = addUp(inCounty, rate);
+      rec.workersWithVoters = rec.votersPerPollworker === null ? null : workersWithVoters(inCounty, rec.votersPerPollworker);
       if (
         rec.votersPerPollworker === null &&
         inCounty.length > 0 &&
@@ -1494,6 +1499,7 @@ export async function getCoreStore(): Promise<CoreStore> {
       pollShocks,
       languageHelp,
       unanswered,
+      answerCodes,
       reportingTrend,
     ] = await Promise.all([
       loadParquetTable('dim-state', [...PARQUET_TABLE_COLUMNS['dim-state']]),
@@ -1519,6 +1525,7 @@ export async function getCoreStore(): Promise<CoreStore> {
       loadParquetTable('county-polling-shock-features', [...PARQUET_TABLE_COLUMNS['county-polling-shock-features']]),
       loadParquetTable('vra-sec203', [...PARQUET_TABLE_COLUMNS['vra-sec203']]),
       loadOptionalParquetTable('survey-unanswered-numbers', ['eavs_row_id', 'question'], SITE_QUESTIONS),
+      loadOptionalParquetTable('survey-answer-codes', ['eavs_row_id', ...Object.values(OFFICE_COLUMNS)]),
       loadReportingTrend(),
     ]);
 
@@ -1551,6 +1558,7 @@ export async function getCoreStore(): Promise<CoreStore> {
       pollShocks,
       languageHelp,
       unanswered,
+      answerCodes,
       reportingTrend,
       mailReasonRows,
       mailReasonsYear,

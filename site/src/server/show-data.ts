@@ -5,7 +5,7 @@ import { formatMeasureValue } from './analytics.js';
 import { MEASURE_SPECS, ratioPlaces, usableIn, wordsFor, type CoreStore, type CountyYearRecord } from './core-store.js';
 import { isSurvey, MISSING_LABEL } from './missing.js';
 import { capitalize } from './narrative.js';
-import { isChecked, isRateKey, partOf, type Metric, type Missing, type Office } from './offices.js';
+import { heldIn, isChecked, isRateKey, partOf, type Metric, type Missing, type Office } from './offices.js';
 import { coverageOf, partOfPlace, purgeRates, takesNothingAway, type Area, type Part, type Spread, type Unit } from './state-rate-math.js';
 
 export interface DataLine {
@@ -27,9 +27,9 @@ const REASON: Partial<Record<Missing, string>> = {
 
 const PLURAL: Record<Unit, string> = { county: 'counties', town: 'towns' };
 
-/** The two published ways to work out how many voters were taken off the list, and a check against active voters. */
-function removalLines(offices: readonly Office[]): DataLine[] {
-  const rates = purgeRates(offices);
+/** The two published ways to work out how many voters were taken off the list, and a check against active voters that are not known to be wrong. */
+function removalLines(offices: readonly Office[], area: Area): DataLine[] {
+  const rates = purgeRates(offices.map((o) => (heldIn(o, area).has('active') ? { ...o, active: null } : o)));
   if (!rates) return [];
   const { removed, registered, eac, clc, active } = rates;
   return [
@@ -88,7 +88,7 @@ function fromOffices(store: CoreStore, offices: readonly Office[], key: string, 
   if (!isRateKey(key) || !offices.length || !isChecked(key, offices[0]!.year)) return lines(metric, key, [], []);
   const parts = offices.map((o) => partOf(o, key, area));
   const nameOf = (county: string) => store.countiesByFips.get(county)?.name ?? offices.find((o) => o.code === county)?.name;
-  const removals = key === 'purge_rate' && metric.value !== null ? removalLines(offices.filter((_, i) => parts[i]!.missing === null)) : [];
+  const removals = key === 'purge_rate' && metric.value !== null ? removalLines(offices.filter((_, i) => parts[i]!.missing === null), area) : [];
   return lines(metric, key, removals, coverageLines(parts, metric, key, area, nameOf));
 }
 

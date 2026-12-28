@@ -9,6 +9,7 @@ import {
   describeTwoGroupShift,
   erratumMatchesPlace,
   expandSearchQuery,
+  formatCounts,
   formatCourtDetail,
   formatMeasureValue,
   formatPer100,
@@ -129,6 +130,9 @@ test('sumPairedRatio pairs numerators and denominators and excludes rows missing
   assert.equal(res.denominator, 2000);
   assert.equal(res.rate, 0.015);
   assert.equal(res.matchedCount, 2);
+  const none = sumPairedRatio([{ num: 40, den: null }], (r) => r.num, (r) => r.den);
+  assert.deepEqual(none, { numerator: null, denominator: null, rate: null, matchedCount: 0 }, 'a missing whole leaves no sum, not 0 of 0');
+  assert.deepEqual([formatCounts(none.numerator, none.denominator, 'percent'), formatCounts(0, 12, 'percent')], ['No number', '0 of 12']);
 });
 
 test('a wait time needs 30 survey answers, and says whose they are', () => {

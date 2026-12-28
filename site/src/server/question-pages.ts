@@ -194,7 +194,7 @@ export function nationalTotals(store: CoreStore) {
   const usable = (key: RateKey) => counties.filter((c) => getMetricFromCounty(c, key).value !== null && usableIn(store, c.stateAbbr, yr, key) !== null);
   const national = (key: RateKey) => {
     const { value, numerator, denominator, counties } = nationalRate(store, yr, key);
-    return { rate: value, numerator: numerator ?? 0, denominator: denominator ?? 0, matchedCount: counties };
+    return { rate: value, numerator, denominator, matchedCount: counties };
   };
   return {
     yr,
@@ -225,7 +225,7 @@ export type Totals = ReturnType<typeof nationalTotals>;
 export const provisionalKpi = ({ yr, provisionalShare: { rate, numerator, denominator } }: Totals): Kpis[number] => ({
   label: 'Provisional ballots rejected',
   value: rate === null ? 'No usable number' : formatCompactNumber(numerator),
-  detail: `Of ${formatCompactNumber(denominator)} backup ballots that offices decided on, ${yr}`,
+  detail: rate === null ? `No office gave usable numbers of the backup ballots that it decided on, ${yr}` : `Of ${formatCompactNumber(denominator)} backup ballots that offices decided on, ${yr}`,
   technical: `${formatCounts(numerator, denominator, 'percent')} (EAVS ${SURVEY_ITEM_YEAR} E1d ÷ (E1b + E1c + E1d + E1e))`,
 });
 
@@ -314,7 +314,7 @@ export function buildQuestionOverviews(store: CoreStore): QuestionOverview[] {
 }
 
 function buildKpis(slug: string, t: Totals, store: CoreStore): Kpis {
-  const n = (v: number) => v.toLocaleString('en-US');
+  const n = (v: number | null) => v?.toLocaleString('en-US') ?? 'No number';
   const pct = (v: number | null) => (v !== null ? `${Math.round(v * 100)}%` : 'No usable number');
   const withRule = (rule: (r: Record<string, any>) => boolean) => countStates(t.laws.filter(rule).map((r) => str(r.State_Abbr)));
 
@@ -336,7 +336,7 @@ function buildKpis(slug: string, t: Totals, store: CoreStore): Kpis {
         label: 'Arrived too late',
         value: pct(t.late.rate),
         detail: `Of rejected ballots, in ${n(t.late.matchedCount)} counties that gave reasons`,
-        technical: `${n(t.late.numerator)} of ${n(t.late.denominator)} (EAVS ${SURVEY_ITEM_YEAR} C9b ÷ C9a)`,
+        technical: `${formatCounts(t.late.numerator, t.late.denominator, 'percent')} (EAVS ${SURVEY_ITEM_YEAR} C9b ÷ C9a)`,
       },
       {
         label: 'States that let voters fix a problem',
@@ -358,13 +358,13 @@ function buildKpis(slug: string, t: Totals, store: CoreStore): Kpis {
         label: 'People taken off the list',
         value: formatCompactNumber(t.removed.numerator),
         detail: t.removed.rate !== null ? `${capitalize(perHundred(t.removed.rate))} registered voters, in the places with usable numbers` : 'No usable number',
-        technical: `${n(t.removed.numerator)} of ${n(t.removed.denominator)} registered (EAVS ${SURVEY_ITEM_YEAR} A12a ÷ A1a)`,
+        technical: `${formatCounts(t.removed.numerator, t.removed.denominator, 'percent')} registered (EAVS ${SURVEY_ITEM_YEAR} A12a ÷ A1a)`,
       },
       {
         label: 'Removed for not voting',
         value: formatCompactNumber(t.notVoting.numerator),
         detail: t.notVoting.rate !== null ? `${capitalize(perHundredShort(t.notVoting.rate))} people taken off` : 'No usable number',
-        technical: `${n(t.notVoting.numerator)} of ${n(t.notVoting.denominator)} removals (EAVS ${SURVEY_ITEM_YEAR} A12e ÷ A12a)`,
+        technical: `${formatCounts(t.notVoting.numerator, t.notVoting.denominator, 'percent')} removals (EAVS ${SURVEY_ITEM_YEAR} A12e ÷ A12a)`,
       },
       {
         label: 'States that left ERIC',
@@ -387,7 +387,7 @@ function buildKpis(slug: string, t: Totals, store: CoreStore): Kpis {
         label: 'Rejected per 1,000 votes',
         value: t.provisional.rate !== null ? t.provisional.rate.toFixed(1) : 'No usable number',
         detail: 'Across the country',
-        technical: `${n(t.provisional.numerator)} ÷ ${n(t.provisional.denominator)} votes (EAVS ${SURVEY_ITEM_YEAR} E1d ÷ F1a)`,
+        technical: `${formatCounts(t.provisional.numerator, t.provisional.denominator, 'ratio')} votes (EAVS ${SURVEY_ITEM_YEAR} E1d ÷ F1a)`,
       },
       {
         label: 'States with Election Day registration',
@@ -420,8 +420,8 @@ function buildKpis(slug: string, t: Totals, store: CoreStore): Kpis {
       {
         label: 'Rejected',
         value: formatMeasureValue(t.abroadRejected.rate, 'percent'),
-        detail: `${formatCompactNumber(t.abroadRejected.numerator)} ballots not counted`,
-        technical: `${n(t.abroadRejected.numerator)} of ${n(t.abroadRejected.denominator)} returned (EAVS ${SURVEY_ITEM_YEAR} B24a ÷ B11a)`,
+        detail: t.abroadRejected.rate !== null ? `${formatCompactNumber(t.abroadRejected.numerator)} ballots not counted` : 'No usable number',
+        technical: `${formatCounts(t.abroadRejected.numerator, t.abroadRejected.denominator, 'percent')} returned (EAVS ${SURVEY_ITEM_YEAR} B24a ÷ B11a)`,
       },
       {
         label: 'Arrived too late',
