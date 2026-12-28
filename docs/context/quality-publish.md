@@ -1,13 +1,13 @@
 # Quality & Publish Pod Brief (`docs/context/quality-publish.md`)
 
 - **Owned paths:** `publish.py`, `catalog.json`, `publishers.json`, `sources/survey_*` (85 files), `answers/assets/**`, `tests/test_publish.py`, `tests/test_survey_rules.py`, `tests/test_odd_survey_numbers.py`, `tests/test_corrections.py`, `tests/test_wrong_rows.py`, `tests/test_survey_oom_parity.py`, `tests/broken_rows.json`
-- **Last verified commit:** `bbbd69b` (2026-12-28)
+- **Last verified commit:** `2054293` (2026-12-28)
 - **Expert pod:** `expert-quality-publish`
 - **Related briefs:** [INDEX.md](INDEX.md) · [TRADEOFFS.md](TRADEOFFS.md) · [answers.md](answers.md) · [ingestion.md](ingestion.md) · [site.md](site.md) · [devops-infra.md](devops-infra.md)
 
 ## Mental Model
 
-This pod owns two safety-critical gates: the **weekly federal-survey audit** (`survey.yml` running 33 `survey_*` DocSpec rules over `sources/survey_*` and `answers/assets/**`) and the **fail-closed R2 catalog publisher** (`publish.py`, 985L).
+This pod owns two safety-critical gates: the **weekly federal-survey audit** (`survey.yml` running 33 `survey_*` DocSpec rules over `sources/survey_*` and `answers/assets/**`) and the **fail-closed R2 catalog publisher** (`publish.py`, 993L).
 `publish.py` merges `out/answers/` into the live catalog (carrying over tables built elsewhere, e.g., survey tables), writes content-addressed immutable objects so older releases never break, verifies Parquet schema parity + HTTP readback, and swaps `ddk-catalogs/eavs-clc/current.json` atomically.
 By default, `uv run python publish.py` rehearses the full release locally into `out/rehearsal` without touching live storage; `--publish` and `--restore ID` require R2 credentials.
 Four stop conditions block both rehearsal and `--publish`: missing/stale `finished.json`, non-empty `wrong_rows`, unchecked replacement survey inputs (`survey_inputs_digest`), and unaccepted value diffs vs. live (`expected_changes.json`).
@@ -18,7 +18,7 @@ Four stop conditions block both rehearsal and `--publish`: missing/stale `finish
 - `publish.py:whole_answer` — custom `httpx` transport replacing DDK's default HTTP reader (which silently truncates responses at 8 MiB).
 - `publish.py:ONLINE` — public `CloudflareR2StorageAdapter` wired with `whole_answer` and 120s timeout against `https://dad.spicygov.ai`.
 - `publish.py:survey_inputs_digest` — imported from `read.py` to gate replacement of `timeseries`, `eavs_geo_bridge`, or `survey_changed_values`.
-- `publish.py:unchecked_survey` — fails closed when a replaced survey table lacks a passing `out/data` audit matching `survey_inputs_digest`.
+- `publish.py:unchecked_survey` — fails closed when a replaced survey table lacks a fresh passing `out/data` audit matching `survey_inputs_digest`, any required parquet is missing or older than `*.downloads.json` (`st_mtime_ns`), `*.downloads.json` is not a list, or a sibling `failed/` directory is non-empty.
 - `publish.py:release` — reads `release.manifest.json` and `catalog.ddk.json` for a published release ID.
 - `catalog.json` (53L) — destination (`ddk-catalogs/eavs-clc/releases`, `ddk-catalogs/eavs-clc/current.json`), `added` survey tables, `linked` cross-table relationships, and `retired` tables (`mail_lifecycle_late_risk`).
 - `publishers.json` (171L) — publisher URLs/licenses (`own` = CC BY 4.0 for compiled tables; upstream source licenses retained).
@@ -33,13 +33,14 @@ Four stop conditions block both rehearsal and `--publish`: missing/stale `finish
 - **Cross-pod blast radius of `answers/assets/**`:** Edits to `corrections.csv`, `upstream_errata.csv`, `check_tests.csv`, or `state_files.csv` also trigger `.github/workflows/site.yml` (copied into `site/dist/data/`).
 - **Survey replacement rule:** Before `--replace timeseries.parquet` (or `eavs_geo_bridge`), `out/data` must hold a fresh passing `ddk run` for the `survey_*` tables matching `survey_inputs_digest`.
 - **No `publish.py --publish` or `--restore` without explicit user authorization.** Always rehearse first.
+- **`expected_changes.json` acceptance scoping:** `publish.py:VALUE_RULES` covers all 5 column+group rules (`IMPACT-DATA-{BLANK,CHANGED,FILLED,SHIFT,ZERO}`), `SCHEMA_COLUMN_RULES` requires `column` unconditionally (`IMPACT-DATA-{COLUMN-LOST,TYPE}`), and non-dict or `null` table entries (or non-dict root JSON) fail closed.
 - **Two `table_corrections.csv` files (and `corrections.csv` distinction):** `answers/assets/table_corrections.csv` (93L, checked by `answers.py:unused_corrections` via `TABLE_CORRECTIONS` at `answers.py:L78`, `corrections` at `answers.py:L260-L265`, and `unused_corrections` at `answers.py:L305-L313`) is distinct from both `site/src/data/table_corrections.csv` (1,140L) and `answers/assets/corrections.csv` (43,410L, checked by `tests/test_corrections.py` and survey rules).
 - **DataFusion 4 GB `FairSpillPool` SQL invariants:** (a) avoid `median()` inside multi-operator joins like `sources/survey_traded_rows.sql` (use exact window-rank `row_number()`/`count()` with `CAST(floor(... / 2.0) AS BIGINT)` for DuckDB/DataFusion parity, `lead()` for nearby pairs, and single-pass `GROUPING SETS`); (b) keep small lookup/dimension tables on the build side via `RIGHT JOIN` in `sources/survey_usual_numbers.sql` (using window-rank leave-one-out bounds instead of `array_agg`) and `sources/survey_unmarked_numbers.sql`; (c) never put `JOIN survey_place_codes` inside `SELECT ... EXISTS (...)` (DataFusion rejects correlated inner-join `EXISTS`; use outer `LEFT JOIN survey_place_codes` + `code.eavs_row_id IS NOT NULL AND EXISTS (...)`, as in `sources/survey_low_parts.sql` and `sources/survey_ruled_out_zeros.sql`); (d) in `sources/survey_odd_states.sql`, use narrow single-pass office rollups (`<= 11` accumulators replacing 8× `wide` CTE inlining), single-reference `active_parts`/`pairs`/`list_zeros`, pre-filtered `big_series`/`limit_allowed`/`list_tot_raw` build sides, and leave-one-out window medians on compact aggregates.
 
 ## DI Seams & Test Surface
 
 - Storage adapters (`LocalFilesystemStorageAdapter`, `CloudflareR2StorageAdapter`, `R2S3StorageAdapter`) and `http_transport=whole_answer` allow full offline rehearsal and unit testing without live R2 credentials.
-- Fast tests (168 test functions across 6 files; 376 parametrized pytest items):
+- Fast tests (170 test functions across 6 files; 378 parametrized pytest items):
   - `uv run pytest tests/test_publish.py tests/test_survey_rules.py tests/test_odd_survey_numbers.py tests/test_corrections.py tests/test_wrong_rows.py tests/test_survey_oom_parity.py`
   - `uv run ruff check . && uv run ruff format --check .`
 - Regression fixture: `tests/broken_rows.json` (638L) anchors `tests/test_wrong_rows.py`.
@@ -54,6 +55,6 @@ Four stop conditions block both rehearsal and `--publish`: missing/stale `finish
 
 ## Refactor Backlog
 
-- **Near-1,000L watch:** `publish.py` (985L) is close to the 1,000L ceiling — carve catalog assembly/metadata formatting vs. R2 verification/pointer-swap helpers on the next behavioral edit.
+- **Near-1,000L watch:** `publish.py` (993L) is close to the 1,000L ceiling — carve catalog assembly/metadata formatting vs. R2 verification/pointer-swap helpers on the next behavioral edit.
 - **Large rule test files:** `tests/test_survey_rules.py` (1,674L, 49 test functions) and `tests/test_odd_survey_numbers.py` (1,658L, 52 test functions) — prefer new focused modules over appending further monolithic suites.
 - **Asset hygiene:** Audit `answers/assets/table_corrections.csv` (93L) via `answers.py:L78` (`TABLE_CORRECTIONS`), `answers.py:L260-L265` (`corrections`), and `answers.py:L305-L313` (`unused_corrections`) and audit `answers/assets/corrections.csv` (43,410L) separately via `tests/test_corrections.py` / survey rules.

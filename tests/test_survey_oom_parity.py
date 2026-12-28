@@ -655,12 +655,17 @@ def test_modified_survey_sql_avoids_oom_and_exists_join_patterns() -> None:
     )
     assert any("join survey_place_codes" in block for block in _extract_exists_blocks(planted))
 
-    for name in ("survey_low_parts.sql", "survey_ruled_out_zeros.sql"):
-        sql = _strip_sql_comments((HERE / name).read_text())
+    for path in sorted(HERE.glob("survey_*.sql")):
+        sql = _strip_sql_comments(path.read_text())
         exists_blocks = _extract_exists_blocks(sql)
-        assert exists_blocks, f"{name} should retain its EXISTS check"
+        if path.name in (
+            "survey_low_parts.sql",
+            "survey_ruled_out_zeros.sql",
+            "survey_odd_states.sql",
+        ):
+            assert exists_blocks, f"{path.name} should retain its EXISTS check"
         for block in exists_blocks:
-            assert "join survey_place_codes" not in block
+            assert "join survey_place_codes" not in block, path.name
 
     odd_states = _strip_sql_comments((HERE / "survey_odd_states.sql").read_text())
     assert "median(" not in odd_states
@@ -668,10 +673,6 @@ def test_modified_survey_sql_avoids_oom_and_exists_join_patterns() -> None:
     assert "left join numbers" not in odd_states
     assert "left join active_parts" not in odd_states
     assert "left join list_part_agg" not in odd_states
-    odd_exists = _extract_exists_blocks(odd_states)
-    assert odd_exists, "survey_odd_states.sql should retain its EXISTS check"
-    for block in odd_exists:
-        assert "join survey_place_codes" not in block
 
 
 def _extract_sql_cte_block(sql: str, start_cte: str, end_cte: str) -> str:

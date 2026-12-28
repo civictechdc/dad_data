@@ -79,8 +79,10 @@ VALUE_RULES = {
     "IMPACT-DATA-BLANK",
     "IMPACT-DATA-CHANGED",
     "IMPACT-DATA-FILLED",
-    "IMPACT-DATA-VALUES",
+    "IMPACT-DATA-SHIFT",
+    "IMPACT-DATA-ZERO",
 }
+SCHEMA_COLUMN_RULES = {"IMPACT-DATA-COLUMN-LOST", "IMPACT-DATA-TYPE"}
 
 
 def whole_answer(method: str, url: str, headers: dict, body: bytes | None, timeout: float) -> tuple:
@@ -531,12 +533,13 @@ def live_keys(descriptor: dict) -> dict[str, list[str]]:
 
 def _validate_acceptance_caps(table_name: str, reasons: dict) -> tuple[dict, list[int | None]]:
     """Strip optional max_affected caps and enforce column/group scoping on acceptances."""
+    if not isinstance(reasons, dict):
+        raise TypeError(f"{table_name}: expected_changes entry must be a JSON object")
     cleaned = dict(reasons)
     items = cleaned.get("accept")
     if not isinstance(items, list):
         return cleaned, []
-    stripped_items = []
-    caps: list[int | None] = []
+    stripped_items, caps = [], []
     for idx, raw_item in enumerate(items):
         if not isinstance(raw_item, dict):
             stripped_items.append(raw_item)
@@ -547,17 +550,15 @@ def _validate_acceptance_caps(table_name: str, reasons: dict) -> tuple[dict, lis
         if cap is not None and (not isinstance(cap, int) or isinstance(cap, bool) or cap < 1):
             raise ValueError(f"{table_name} accept[{idx}]: max_affected must be a positive integer")
         rule = item.get("rule", "")
-        has_group = bool(item.get("group"))
-        has_col = bool(item.get("column"))
+        has_group = isinstance(item.get("group"), dict) and bool(item["group"])
+        has_col = isinstance(item.get("column"), str) and bool(item["column"].strip())
+        prefix = f"{table_name} accept[{idx}] ({rule}): must specify"
+        if rule in SCHEMA_COLUMN_RULES and not has_col:
+            raise ValueError(f"{prefix} column")
         if rule in VALUE_RULES and not ((has_col and has_group) or cap is not None):
-            raise ValueError(
-                f"{table_name} accept[{idx}] ({rule}): must specify both column and group "
-                "(or max_affected)"
-            )
-        if rule not in VALUE_RULES and not (has_group or cap is not None):
-            raise ValueError(
-                f"{table_name} accept[{idx}] ({rule}): must specify group (or max_affected)"
-            )
+            raise ValueError(f"{prefix} both column and group (or max_affected)")
+        if rule not in VALUE_RULES | SCHEMA_COLUMN_RULES and not (has_group or cap is not None):
+            raise ValueError(f"{prefix} group (or max_affected)")
         stripped_items.append(item)
         caps.append(cap)
     cleaned["accept"] = stripped_items
@@ -569,6 +570,8 @@ def unexpected_changes(
 ) -> list[str]:
     """What each new file lost or changed against the live one, whose address is in `live`."""
     expected = json.loads(EXPECTED.read_text())
+    if not isinstance(expected, dict):
+        return [f"{EXPECTED.name}: must be a JSON object"]
     file_list = list(files)
     file_stems = {file.stem for file in file_list}
     lines = [
@@ -582,8 +585,7 @@ def unexpected_changes(
                 continue
             old = Path(folder) / file.name
             old.write_bytes(storage.get_bytes(live[file.stem][0]["remote_key"]))
-            old_names = pq.read_schema(old).names
-            new_names = pq.read_schema(file).names
+            old_names, new_names = pq.read_schema(old).names, pq.read_schema(file).names
             names = [n for n in old_names if n in new_names]
             groups = [name for name in names if name.lower() in GROUPS]
             # Without a key, a table gets only the group checks.
@@ -592,8 +594,7 @@ def unexpected_changes(
                 if file.stem in CONTRACTS
                 else live_keys.get(file.stem, [])
             )
-            new = file
-            migrated_key = not set(keys) <= set(names)
+            new, migrated_key = file, not set(keys) <= set(names)
             if migrated_key:
                 # The live file has another key. Check groups on unfiltered rows first, then compare
                 # surviving keyed rows row-by-row if the old key columns are still present.
@@ -610,16 +611,18 @@ def unexpected_changes(
                         rows = rows.filter(pc.is_valid(rows[name]))
                     new = Path(folder) / f"new-{file.name}"
                     pq.write_table(rows, new)
-            reasons = expected.get(file.stem)
-            caps: list[int | None] = []
-            if reasons is not None:
+            reasons, caps = None, []
+            if file.stem in expected:
+                if not isinstance(raw_reasons := expected[file.stem], dict):
+                    lines.append(f"{file.stem}: expected_changes entry must be a JSON object")
+                    continue
                 # A reason was written next to one new file. After any later change it is read again.
-                reasons, digest = dict(reasons), sha256(file.read_bytes()).hexdigest()
+                reasons, digest = dict(raw_reasons), sha256(file.read_bytes()).hexdigest()
                 if reasons.pop("file", None) != digest:
                     lines.append(f"{file.stem}: its reasons are not for this new file, {digest}")
                 try:
                     reasons, caps = _validate_acceptance_caps(file.stem, reasons)
-                except ValueError as error:
+                except (TypeError, ValueError) as error:
                     lines.append(str(error))
                     continue
             found = compare_tables(old, new, groups=groups, keys=keys, acceptances=reasons)
@@ -737,9 +740,11 @@ def unchecked_survey(survey: Path, data: Path) -> list[str]:
     `ddk run` leaves tables in `data` only when every rule passes.
     """
     record = data / f"{SURVEY_FILES[survey.stem]}.downloads.json"
-    read = json.loads(record.read_text()) if record.exists() else []
+    read = json.loads(record.read_text()) if record.is_file() else []
+    if not isinstance(read, list):
+        return [f"the last run read another {survey.name}"]
     survey_sha = sha256(survey.read_bytes()).hexdigest()
-    matching = [file for file in read if file.get("sha256") == survey_sha]
+    matching = [f for f in read if isinstance(f, dict) and f.get("sha256") == survey_sha]
     if not matching:
         return [f"the last run read another {survey.name}"]
     expected_inputs = survey_inputs_digest(survey)
@@ -747,18 +752,24 @@ def unchecked_survey(survey: Path, data: Path) -> list[str]:
     recorded_inputs = (
         sidecar.read_text().strip()
         if sidecar.is_file()
-        else next((file.get("inputs_sha256") for file in matching if "inputs_sha256" in file), None)
+        else next((f.get("inputs_sha256") for f in matching if "inputs_sha256" in f), None)
     )
     if recorded_inputs != expected_inputs:
-        return [
-            (
-                f"the survey rules or assets changed since the last run on {survey.name} "
-                f"(expected inputs digest {expected_inputs[:12]})"
-            )
-        ]
+        msg = f"the survey rules or assets changed since the last run on {survey.name}"
+        return [f"{msg} (expected inputs digest {expected_inputs[:12]})"]
+    issues = []
+    failed_dir = data.parent / "failed"
+    if failed_dir.is_dir() and any(failed_dir.iterdir()):
+        issues.append(f"previous survey run left failed tables in {failed_dir.name}/")
+    record_mtime_ns = record.stat().st_mtime_ns
     names = [path.stem for path in (ROOT / "sources").glob("survey_*.json")] + ["split_cities"]
-    tables = {name: data / f"{name}.parquet" for name in sorted(names)}
-    return [f"{name} was not built from it" for name, table in tables.items() if not table.exists()]
+    for name in sorted(names):
+        table = data / f"{name}.parquet"
+        if not table.is_file():
+            issues.append(f"{name} was not built from it")
+        elif table.stat().st_mtime_ns < record_mtime_ns:
+            issues.append(f"{name} is older than {record.name} (stale parquet from an earlier run)")
+    return issues
 
 
 class Rehearsal(LocalFilesystemStorageAdapter):
@@ -902,10 +913,7 @@ def publish_copies(
     for key, file in new.items():
         table = tables_by_key[key]
         verify_parquet_schema_parity(
-            file,
-            table["contract"],
-            table_name=table["table_name"],
-            check_order=True,
+            file, table["contract"], table_name=table["table_name"], check_order=True
         )
     for key, file in new.items():
         put_once(storage, key, file.read_bytes(), "application/vnd.apache.parquet")

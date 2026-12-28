@@ -3,6 +3,7 @@
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 from pathlib import Path
 import re
 from threading import Thread
@@ -892,3 +893,98 @@ def test_nothing_is_uploaded_when_a_check_finds_something(built, tmp_path, monke
     with pytest.raises(SystemExit, match="Ohio is wrong"):
         publish.publish(storage, built, tmp_path / "release")
     assert {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()} == online
+
+
+def test_expected_changes_enforces_shift_zero_schema_column_and_non_null_entries(
+    tmp_path, monkeypatch
+):
+    assert {"IMPACT-DATA-SHIFT", "IMPACT-DATA-ZERO"} <= publish.VALUE_RULES
+    assert "IMPACT-DATA-VALUES" not in publish.VALUE_RULES
+    storage = LocalFilesystemStorageAdapter(tmp_path / "online")
+    monkeypatch.setattr(publish, "EXPECTED", tmp_path / "expected.json")
+    old, new = tmp_path / "online" / "t", tmp_path / "t.parquet"
+    place = {"State_Abbr": "PA", "Year": 2024}
+
+    def check(expected: object) -> list[str]:
+        publish.EXPECTED.write_text(json.dumps(expected))
+        return publish.unexpected_changes(storage, {"t": [{"remote_key": "t"}]}, [new], {})
+
+    def accept(*items: dict) -> list[str]:
+        held = {"base": table_sha256(old), "file": table_sha256(new)}
+        return check({"t": held | {"accept": list(items)}})
+
+    def write(path: Path, ballots: list) -> None:
+        rows = {"State_Abbr": ["OH", "PA", "PA"], "Year": [2024, 2024, 2024], "ballots": ballots}
+        pq.write_table(pa.table(rows), path)
+
+    write(old, [100, 100, 100])
+    write(new, [100, 500, 500])
+    shift = {"rule": "IMPACT-DATA-SHIFT", "group": place, "reason": "Broad."}
+    for bad in (shift, shift | {"column": " "}, shift | {"column": "ballots", "group": {}}):
+        assert any("column and group" in line for line in accept(bad))
+    assert accept(shift | {"column": "ballots"}) == []
+    for bad_entry in ({"t": None}, {"t": ["not", "a", "dict"]}, []):
+        assert any("must be a JSON object" in line for line in check(bad_entry))
+
+    write(old, [10, 10, 10])
+    write(new, [10, 0, 0])
+    zero = {"rule": "IMPACT-DATA-ZERO", "group": place, "reason": "All zeros."}
+    assert any("column and group" in line for line in accept(zero))
+    assert accept(zero | {"column": "ballots"}, shift | {"column": "ballots"}) == []
+
+    pq.write_table(pa.table({"State_Abbr": ["OH", "PA", "PA"], "Year": [2024, 2024, 2024]}), new)
+    lost = {"rule": "IMPACT-DATA-COLUMN-LOST", "group": place, "max_affected": 1, "reason": "Drop."}
+    assert any("must specify column" in line for line in accept(lost))
+    assert accept({"rule": "IMPACT-DATA-COLUMN-LOST", "column": "ballots", "reason": "Drop."}) == []
+
+    write(new, ["10", "10", "10"])
+    kind = {"rule": "IMPACT-DATA-TYPE", "group": place, "max_affected": 1, "reason": "Text."}
+    assert any("must specify column" in line for line in accept(kind))
+    assert accept({"rule": "IMPACT-DATA-TYPE", "column": "ballots", "reason": "Text."}) == []
+
+
+def test_unchecked_survey_rejects_stale_parquets_and_nonempty_failed_dir(tmp_path):
+    run = tmp_path / "run"
+    data = run / "data"
+    data.mkdir(parents=True)
+    survey = tmp_path / "timeseries.parquet"
+    survey.write_bytes(b"rows")
+    digest = sha256(b"rows").hexdigest()
+    record = data / "survey_counts.downloads.json"
+    record.write_text(json.dumps([{"sha256": digest}]))
+    (data / "survey_counts.inputs.sha256").write_text(publish.survey_inputs_digest(survey))
+    record_ns = record.stat().st_mtime_ns
+    for contract in (publish.ROOT / "sources").glob("survey_*.json"):
+        table = data / f"{contract.stem}.parquet"
+        table.touch()
+        os.utime(table, ns=(record_ns, record_ns))
+    split = data / "split_cities.parquet"
+    split.touch()
+    os.utime(split, ns=(record_ns, record_ns))
+    assert publish.unchecked_survey(survey, data) == []
+
+    parts = data / "survey_parts.parquet"
+    os.utime(parts, ns=(record_ns - 1_000_000_000, record_ns - 1_000_000_000))
+    stale = publish.unchecked_survey(survey, data)
+    assert any("survey_parts" in line and "older than" in line for line in stale)
+    os.utime(parts, ns=(record_ns, record_ns))
+    assert publish.unchecked_survey(survey, data) == []
+
+    failed = run / "failed"
+    failed.mkdir()
+    leftover = failed / "survey_totals.parquet"
+    leftover.touch()
+    assert any("failed" in line for line in publish.unchecked_survey(survey, data))
+    leftover.unlink()
+    assert publish.unchecked_survey(survey, data) == []
+
+    parts.unlink()
+    parts.mkdir()
+    assert any("survey_parts" in line for line in publish.unchecked_survey(survey, data))
+    parts.rmdir()
+    parts.touch()
+    os.utime(parts, ns=(record_ns, record_ns))
+    record.write_text("{}")
+    assert any(
+        "another timeseries.parquet" in line for line in publish.unchecked_survey(survey, data)
+    )
