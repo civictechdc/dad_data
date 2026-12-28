@@ -40,6 +40,7 @@ from r2_silver_intake.cli import (
     DEFAULT_RAW_BUCKET,
     R2Client,
     assert_no_private_leaks,
+    build_wave4c_catalog,
     load_r2_token,
 )
 from r2_silver_intake.cli._runner_common import (
@@ -1866,33 +1867,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             bucket=args.bucket,
         )
 
-    all_artifacts = [a for r in phase_reports.values() for a in ((r or {}).get("artifacts") or ())]
-    all_excluded_inputs = [
-        ex for rep in phase_reports.values() for ex in ((rep or {}).get("excluded_inputs") or ())
-    ]
-    still_quarantined = (phase_reports.get("phase_b_pii_rescues") or {}).get(
-        "still_quarantined_pii"
-    ) or []
-    catalog = {
-        "schema_version": "eavs_silver_wave4c_catalog.v1",
-        "bucket": args.bucket,
-        "generated_at_utc": _utc_now(),
-        "phases_run": list(selected_phases),
-        "summary": {
-            "total_silver_parquets": len(all_artifacts),
-            "total_silver_rows": sum(int(a["row_count"]) for a in all_artifacts),
-            "total_silver_bytes": sum(int(a["parquet_bytes"]) for a in all_artifacts),
-            "total_raw_files_processed": sum(
-                int((r or {}).get("processed_files") or 0) for r in phase_reports.values()
-            ),
-            "excluded_inputs_count": len(all_excluded_inputs),
-            "still_quarantined_pii_count": len(still_quarantined),
-            "uploaded_to_r2": bool(args.upload),
-        },
-        "phases": phase_reports,
-        "excluded_inputs": all_excluded_inputs,
-        "still_quarantined_pii": still_quarantined,
-    }
+    catalog = build_wave4c_catalog(
+        phase_reports,
+        bucket=args.bucket,
+        selected_phases=selected_phases,
+        uploaded_to_r2=bool(args.upload),
+        generated_at_utc=_utc_now(),
+    )
     assert_no_private_leaks(catalog, label="silver_catalog_wave4c.v1.json")
 
     out_cat = args.out_catalog or (args.stage_dir / "silver_catalog_wave4c.v1.json")

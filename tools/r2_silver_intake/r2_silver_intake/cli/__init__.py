@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 import hashlib
 import json
@@ -843,6 +843,44 @@ def extract_receipt_shas(receipt: dict[str, Any]) -> dict[str, str]:
                         if HEX_SHA256_RE.fullmatch(low):
                             found[str(entry.get("name") or entry.get("r2_key") or low)] = low
     return found
+
+
+def build_wave4c_catalog(
+    phase_reports: Mapping[str, Mapping[str, Any] | None],
+    *,
+    bucket: str,
+    selected_phases: Sequence[str],
+    uploaded_to_r2: bool,
+    generated_at_utc: str,
+) -> dict[str, Any]:
+    """Assemble the wave4c catalog document, tolerating explicit null phase reports."""
+    all_artifacts = [a for r in phase_reports.values() for a in ((r or {}).get("artifacts") or ())]
+    all_excluded_inputs = [
+        ex for rep in phase_reports.values() for ex in ((rep or {}).get("excluded_inputs") or ())
+    ]
+    still_quarantined = (phase_reports.get("phase_b_pii_rescues") or {}).get(
+        "still_quarantined_pii"
+    ) or []
+    return {
+        "schema_version": "eavs_silver_wave4c_catalog.v1",
+        "bucket": bucket,
+        "generated_at_utc": generated_at_utc,
+        "phases_run": list(selected_phases),
+        "summary": {
+            "total_silver_parquets": len(all_artifacts),
+            "total_silver_rows": sum(int(a["row_count"]) for a in all_artifacts),
+            "total_silver_bytes": sum(int(a["parquet_bytes"]) for a in all_artifacts),
+            "total_raw_files_processed": sum(
+                int((r or {}).get("processed_files") or 0) for r in phase_reports.values()
+            ),
+            "excluded_inputs_count": len(all_excluded_inputs),
+            "still_quarantined_pii_count": len(still_quarantined),
+            "uploaded_to_r2": bool(uploaded_to_r2),
+        },
+        "phases": phase_reports,
+        "excluded_inputs": all_excluded_inputs,
+        "still_quarantined_pii": still_quarantined,
+    }
 
 
 def iter_unique_preserve_order(items: Iterable[str]) -> list[str]:

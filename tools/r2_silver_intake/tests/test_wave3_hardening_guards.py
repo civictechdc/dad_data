@@ -293,9 +293,7 @@ def test_rcv_and_cumulative_regex_word_boundaries() -> None:
     assert _CUMULATIVE_CONTEST_RE.search("Uncumulative") is None
 
 
-def test_hex_regexes_reject_trailing_newline_and_null_json_nodes(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_hex_regexes_reject_trailing_newline_and_null_json_nodes(tmp_path: Path) -> None:
     """HEX_MD5_RE/HEX_SHA256_RE reject trailing newlines; explicit JSON nulls do not crash."""
     md5_ok = "a" * 32
     sha_ok = "b" * 64
@@ -357,27 +355,17 @@ def test_hex_regexes_reject_trailing_newline_and_null_json_nodes(
     )
     assert res_man["summary"]["total_files"] == 1
 
-    # Explicit null phase report in normalize_r2_json_and_rescues.main does not crash.
-    cat_path = tmp_path / "schema_catalog.parquet"
-    pd.DataFrame([{"r2_key": data_key, "route": "quarantine_pii_restricted"}]).to_parquet(cat_path)
-    stage_dir = tmp_path / "stage"
-    monkeypatch.setattr(jnr_mod, "assert_disk_headroom", lambda *a, **kw: None)
-    monkeypatch.setattr(jnr_mod, "load_r2_token", lambda **kw: "fake")
-    monkeypatch.setattr(jnr_mod, "run_phase_b_pii_rescues", lambda *a, **kw: None)
-    rc = jnr_mod.main(
-        [
-            "--schema-catalog",
-            str(cat_path),
-            "--stage-dir",
-            str(stage_dir),
-            "--phases",
-            "b",
-        ]
+    # Explicit null phase report in normalize_r2_json_and_rescues.build_wave4c_catalog.
+    out_cat = jnr_mod.build_wave4c_catalog(
+        {"phase_b_pii_rescues": None},
+        bucket="eavs-clc-raw",
+        selected_phases=("b",),
+        uploaded_to_r2=False,
+        generated_at_utc="2026-12-28T00:00:00Z",
     )
-    assert rc == 0
-    out_cat = json.loads((stage_dir / "silver_catalog_wave4c.v1.json").read_text(encoding="utf-8"))
     assert out_cat["still_quarantined_pii"] == []
     assert out_cat["summary"]["total_silver_parquets"] == 0
+    assert out_cat["summary"]["total_raw_files_processed"] == 0
 
 
 def test_large_csv_gz_over_16kib_probes_and_ingests_mixed_archive(tmp_path: Path) -> None:
@@ -540,11 +528,8 @@ def test_corrupt_gzip_and_bz2_handling_across_archive_and_parser_seams(tmp_path:
     assert int(wy_df["votes"].sum()) == 2
 
 
-def test_exhaustive_json_pii_bypass_controls_and_nested_tar_zip_reraise(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_exhaustive_json_pii_bypass_controls_and_nested_tar_zip_reraise(tmp_path: Path) -> None:
     """P0 #2 + P1 #4: Sessions[35], >512 benign keys, addresses, offset>32KiB, tar->zip, CSV."""
-    import r2_silver_intake.intake.adapters.cvr_canonical as cvr_mod
 
     # 1. Sessions[35] in a 40-element list (past old 32-item leading cap and not last item).
     sessions = [
@@ -612,11 +597,10 @@ def test_exhaustive_json_pii_bypass_controls_and_nested_tar_zip_reraise(
             tmp_root=tmp_path,
         )
 
-    # 7. _append_delimited_member re-raises PII ValueErrors inside aggregate_cvr_zip_bytes.
+    # 7. _append_delimited_member re-raises PII ValueErrors via injected delimited_aggregator DI.
     def _raise_pii(*args: Any, **kwargs: Any) -> pd.DataFrame:
         raise ValueError("Refusing delimited CVR with voter PII column")
 
-    monkeypatch.setattr(cvr_mod, "aggregate_cvr_delimited_lines", _raise_pii)
     csv_zip = io.BytesIO()
     with zipfile.ZipFile(csv_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("cvr.csv", "Precinct,Mayor\nP1,Alice\n")
@@ -626,6 +610,7 @@ def test_exhaustive_json_pii_bypass_controls_and_nested_tar_zip_reraise(
             source_r2_key="raw/ca/delim_pii.zip",
             vendor_format="ess_csv",
             source_sha256="4" * 64,
+            delimited_aggregator=_raise_pii,
         )
 
 

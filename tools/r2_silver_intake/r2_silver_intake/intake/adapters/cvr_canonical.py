@@ -4762,6 +4762,7 @@ def aggregate_cvr_zip_bytes(
     _depth: int = 0,
     _outer_lookups: tuple[dict[str, str], dict[str, str], dict[str, str], dict[str, str]]
     | None = None,
+    delimited_aggregator: Any = None,
 ) -> pd.DataFrame:
     """Aggregate all matching CVR members inside a ZIP archive (incl. bounded nested ZIPs)."""
     if _depth == 0:
@@ -4841,8 +4842,9 @@ def aggregate_cvr_zip_bytes(
                         )
                     )
                 else:
+                    delim_agg_fn = delimited_aggregator or aggregate_cvr_delimited_lines
                     frames.append(
-                        aggregate_cvr_delimited_lines(
+                        delim_agg_fn(
                             lines,
                             source_r2_key=source_r2_key,
                             source_sha256=source_sha256,
