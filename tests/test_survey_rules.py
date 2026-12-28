@@ -1396,19 +1396,23 @@ def test_state_totals_exempts_zero_townships_and_allows_98pct_coverage():
           ('2024|NH|3300100002|EMPTY|1', 'regist_tot', 0.0),
           ('2024|NH|3300100002|EMPTY|1', 'turnout_tot', 0.0),
           ('2024|NH|3300100003|SMALL|1', 'regist_tot', 500.0),
-          ('2024|NH|3300100003|SMALL|1', 'turnout_tot', 0.0)
+          ('2024|NH|3300100003|SMALL|1', 'turnout_tot', 0.0),
+          ('2006|NY|3600100000|ALBANY|1', 'regist_tot', 0.0),
+          ('2006|NY|3600100000|ALBANY|1', 'turnout_tot', 0.0)
         ) AS n (eavs_row_id, question, number);
-        CREATE TABLE uf_vep_turnout AS SELECT 'NH' AS "State_Abbr", 2024 AS "Year", 70300 AS total_ballots_counted;
+        CREATE TABLE uf_vep_turnout AS SELECT * FROM (VALUES
+          ('NH', 2024, 70300), ('NY', 2006, 4703830)) AS u ("State_Abbr", "Year", total_ballots_counted);
         CREATE TABLE survey_answers (rule VARCHAR, "State_Abbr" VARCHAR, years VARCHAR);
         CREATE TABLE survey_corrections (survey_row VARCHAR, official_ballots BIGINT);
         CREATE TABLE survey_unmarked_numbers AS FROM survey_numbers WHERE number > 0;
         CREATE TABLE survey_state_totals AS """
         + (HERE / "survey_state_totals.sql").read_text()
     )
-    row = con.execute(
-        "SELECT comparison_kind, fits, round(coverage_share, 4) FROM survey_state_totals"
-    ).fetchone()
-    assert row == ("partial_98pct", True, round(100000.0 / 100500.0, 4))
+    # A whole state of zeros gave no answer, so New York isn't compared.
+    rows = con.execute(
+        'SELECT "State_Abbr", comparison_kind, fits, round(coverage_share, 4) FROM survey_state_totals'
+    ).fetchall()
+    assert rows == [("NH", "partial_98pct", True, round(100000.0 / 100500.0, 4))]
 
 
 def test_check_tests_harness_is_deterministic():

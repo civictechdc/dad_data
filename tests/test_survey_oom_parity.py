@@ -109,7 +109,14 @@ def test_usual_numbers_leave_one_out_median_and_fallbacks() -> None:
                 num = {2014: 10.0, 2016: 10.0, 2018: 50.0, 2020: 100.0, 2022: 5000.0}[yr]
             rows.append((_row_id(yr, "AL", f"01{i:03d}", f"COUNTY {i}"), "q_state", num))
 
-    # National fallback (<10 offices in AK, >=10 offices nationally in TX) for surveys=4.
+    # A question that hardly any office of a larger state answered, though ten or more did elsewhere: nothing to compare with.
+    for yr in years[:4]:
+        rows += [
+            (_row_id(yr, "AL", f"01{i:03d}", f"COUNTY {i}"), "q_nat", 300.0 if i < 3 else 0.0)
+            for i in range(12)
+        ]
+
+    # Measured against the whole country (AK never has 10 offices, >=10 offices nationally in TX) for surveys=4.
     for yr in years[:4]:
         for i in range(10):
             rows.append((_row_id(yr, "TX", f"48{i:03d}", f"TX {i}"), "q_nat", float(200 + i * 50)))
@@ -121,7 +128,10 @@ def test_usual_numbers_leave_one_out_median_and_fallbacks() -> None:
             )
         )
 
-    # Zero-baseline fallback (<10 offices nationally) covering surveys=1, 2, 3 and number=0.0.
+    # Surveys=1, 2, 3 and number=0.0 in AK, with ten offices in TX to compare with.
+    for yr in (2016, 2018, 2020):
+        for i in range(10):
+            rows.append((_row_id(yr, "TX", f"48{i:03d}", f"TX {i}"), "q_zero", float(20 + i * 10)))
     for code, yr_list, vals in (
         ("02101", [2020], [50.0]),
         ("02102", [2018, 2020], [50.0, 80.0]),
@@ -130,6 +140,9 @@ def test_usual_numbers_leave_one_out_median_and_fallbacks() -> None:
     ):
         for yr, val in zip(yr_list, vals, strict=True):
             rows.append((_row_id(yr, "AK", code, f"Z {code}"), "q_zero", val))
+
+    # Fewer than 10 offices nationally: nothing to compare with either.
+    rows.append((_row_id(2020, "AK", "02001", "AK ONE"), "q_rare", 7.0))
 
     # Non-primary part ('2') and negative number must be excluded.
     rows.append((_row_id(2020, "AK", "02103", "Z 02103", part="2"), "q_zero", 999.0))
@@ -143,7 +156,9 @@ def test_usual_numbers_leave_one_out_median_and_fallbacks() -> None:
     valid = [(rid, q, n) for rid, q, n in rows if n >= 0 and rid.split("|")[4] == "1"]
     state_vals: dict[tuple[str, str, str], list[float]] = defaultdict(list)
     nat_vals: dict[tuple[str, str], list[float]] = defaultdict(list)
+    codes: dict[str, set[str]] = defaultdict(set)
     for rid, q, n in valid:
+        codes[rid.split("|")[1]].add(rid.split("|")[2])
         if n > 0:
             yr, st = rid.split("|")[0], rid.split("|")[1]
             s = math.log(n + 0.5)
@@ -155,17 +170,17 @@ def test_usual_numbers_leave_one_out_median_and_fallbacks() -> None:
         yr, st, code = rid.split("|")[:3]
         st_list = state_vals[(q, st, yr)]
         nt_list = nat_vals[(q, yr)]
-        base = (
-            statistics.median(st_list)
-            if len(st_list) >= 10
-            else statistics.median(nt_list)
-            if len(nt_list) >= 10
-            else 0.0
-        )
+        if len(st_list) >= 10:
+            base = statistics.median(st_list)
+        elif len(codes[st]) < 10 and len(nt_list) >= 10:
+            base = statistics.median(nt_list)
+        else:
+            continue
         size = math.log(n + 0.5) - base
         by_office[(q, st, code)].append((rid, size, n))
 
-    assert len(got) == len(valid)
+    assert len(got) == sum(len(items) for items in by_office.values())
+    assert not [rid for rid, q in got if (q == "q_nat" and "|AL|" in rid) or q == "q_rare"]
     for (q, _, _), items in by_office.items():
         for i, (rid, size, n) in enumerate(items):
             got_size, got_usual, got_above = got[(rid, q)]

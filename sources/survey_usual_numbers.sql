@@ -11,24 +11,27 @@ typical AS (
   SELECT question, state_code, filed_year, median(size) AS size
   FROM numbers WHERE above_zero GROUP BY question, state_code, filed_year HAVING count(*) >= 10
 ),
+-- Hawaii, Delaware, Alaska and the like never have ten offices, so their numbers are measured against the whole country.
+-- In every other state, fewer than ten answers mean a question that hardly any office answered that year. Then there is nothing to compare with.
+small_states AS (
+  SELECT state_code FROM numbers GROUP BY state_code HAVING count(DISTINCT office_code) < 10
+),
 national_typical AS (
   SELECT question, filed_year, median(size) AS size
   FROM numbers WHERE above_zero GROUP BY question, filed_year HAVING count(*) >= 10
 ),
-with_typical AS (
-  SELECT numbers.eavs_row_id, numbers.question, numbers.above_zero, numbers.filed_year,
-    numbers.state_code, numbers.office_code, numbers.size, typical.size AS typ_size
-  FROM typical
-  RIGHT JOIN numbers ON numbers.question = typical.question
-    AND numbers.state_code = typical.state_code AND numbers.filed_year = typical.filed_year
+middle AS (
+  SELECT question, state_code, filed_year, size FROM typical
+  UNION ALL
+  SELECT nation.question, small_states.state_code, nation.filed_year, nation.size FROM national_typical nation CROSS JOIN small_states
 ),
 sized AS (
-  SELECT w.eavs_row_id, w.question, w.above_zero, w.state_code, w.office_code,
-    w.size - coalesce(w.typ_size, nat.size, 0.0) AS size,
-    CAST(row_number() OVER (PARTITION BY w.question, w.state_code, w.office_code ORDER BY w.size - coalesce(w.typ_size, nat.size, 0.0), w.filed_year) AS BIGINT) AS place,
-    CAST(count(*) OVER (PARTITION BY w.question, w.state_code, w.office_code) AS BIGINT) AS surveys
-  FROM national_typical nat
-  RIGHT JOIN with_typical w ON w.question = nat.question AND w.filed_year = nat.filed_year
+  SELECT numbers.eavs_row_id, numbers.question, numbers.above_zero, numbers.state_code, numbers.office_code,
+    numbers.size - middle.size AS size,
+    CAST(row_number() OVER (PARTITION BY numbers.question, numbers.state_code, numbers.office_code ORDER BY numbers.size - middle.size, numbers.filed_year) AS BIGINT) AS place,
+    CAST(count(*) OVER (PARTITION BY numbers.question, numbers.state_code, numbers.office_code) AS BIGINT) AS surveys
+  FROM middle
+  JOIN numbers ON numbers.question = middle.question AND numbers.state_code = middle.state_code AND numbers.filed_year = middle.filed_year
 ),
 -- The middle of the other years: the two middle places, one further on where the number itself comes before.
 indexed AS (
