@@ -88,3 +88,24 @@ def test_lone_exact_canvass_keeps_the_absolute_limit(state_files):
             ('2022|AL|0100100000|BIG|1', 'turnout_tot', 99000);
         """)
     assert [row[2] for row in wrong_rows(state_files, "survey_state_files")] == [96000]
+
+
+def test_nj_notice_results_are_omitted_once_without_swapping_them():
+    from test_corrections import read
+
+    # Three counties and the state already had both marks in 2008 for a different reason.
+    expected = {f"34{i:03}00000" for i in range(1, 42, 2)} | {""}
+    corrections = read("corrections.csv")
+    for year in ("2008", "2010"):
+        for question in ("confnotc_nochange", "confnotc_unret"):
+            rows = [
+                row
+                for row in corrections
+                if row["State_Abbr"] == "NJ"
+                and row["Year"] == year
+                and question in row["columns"].split(";")
+            ]
+            assert sorted(row["FIPSCode"] for row in rows) == sorted(expected)
+            for row in rows:
+                assert row["action"] == "blank"
+                assert row["level"] == ("row" if row["FIPSCode"] else "state_total")
