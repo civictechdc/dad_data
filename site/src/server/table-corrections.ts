@@ -6,13 +6,13 @@
 // column, was, value: what to fix, with ";" between columns. A row that doesn't hold "was" stays as it is.
 // A "was" of (no row) adds the row, unless the table has it by now.
 
-import { loadCsvFile } from '../csv-data.js';
+import { loadSiteTableCorrections } from './sources.js';
 
 type Row = Record<string, unknown>;
 
 const NO_ROW = '(no row)';
 
-export const TABLE_CORRECTIONS = loadCsvFile('table_corrections.csv').map((c) => ({
+export const TABLE_CORRECTIONS = loadSiteTableCorrections().map((c) => ({
   table: c.table!,
   key: c.key!.split(';').map((k) => ({ column: k.slice(0, k.indexOf('=')), options: k.slice(k.indexOf('=') + 1).split('|') })),
   columns: c.column!.split(';'),

@@ -14,6 +14,7 @@ import type {
   SearchResponse,
   StateDetailResponse,
   StateTileDatum,
+  TableCorrectionSummary,
   TableDetailResponse,
   TableSummary,
   TopicDetailResponse,
@@ -135,6 +136,7 @@ export interface MethodPayload {
     columnCount: number;
   }>;
   errata: Array<Record<string, string>>;
+  tableCorrections?: TableCorrectionSummary[];
   ericTimeline: Array<Record<string, string>>;
   measures: Array<{
     key: string;

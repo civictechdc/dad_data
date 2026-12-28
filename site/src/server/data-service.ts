@@ -1,5 +1,6 @@
 import { COUNT_WORDS, erratumAppliesTo, heldBackForCounty, heldBackForOffice, heldBackForTown, isOnPlacePages, listOf, OWN_COUNT, reasonsFor, withRatesOfState, wrongCounts, wrongInState, type HeldBack, type HeldCount, type OfficialCounts } from './held-back.js';
-import { partialNote, showCount, showMetric, whyMissing, workersWorkedOut } from './missing.js';
+import { countMissingReason, partialNote, showCount, showMetric, shownTotals, whyMissing, workersWorkedOut } from './missing.js';
+import { allTableCorrectionSummaries } from './table-corrections-meta.js';
 import { addUp, filedCounts, isChecked, isRateKey, kindOf, MIN_COVERAGE, MIN_FULL_COVERAGE, noMetric, OFFICE_COLUMNS, POLLING_PLACE_YEARS, RATES, readCounts, whyUnusable, type Count, type Metric, type Missing, type Office, type RateKey } from './offices.js';
 import { comparedFiles, loadMoreAnswers, otherAnswers, votesForPresident } from './compared.js';
 import { boxesOfCounty, boxesOfState, boxesOfTown, pagesOfOffices, SITE_QUESTIONS, unansweredCounts } from './changed-numbers.js';
@@ -552,7 +553,7 @@ export function readOffices(
     const notApplicable = new Set<Count>(survey.notApplicable ?? []);
     const notAvailable = new Set<Count>(survey.notAvailable ?? []);
     const law = lawPanelByStateYear?.get(`${year}:${stateAbbr}`);
-    if (law?.tpm_same_day_registration === 'no_registration' || (!law && stateAbbr === 'ND')) {
+    if (law?.tpm_same_day_registration === 'no_registration' || (!law?.tpm_same_day_registration && stateAbbr === 'ND')) {
       notApplicable.add('registered');
       notApplicable.add('active');
       notApplicable.add('removed');
@@ -2007,24 +2008,18 @@ function comparedNumber(key: string, year: number, metric: Metric, cmp: PeerComp
   };
 }
 
-/** The totals as tables write them. */
-const shownTotals = (registered: number | null, ballots: number | null, held: Pick<HeldBack, 'filed'> | null) => ({
-  registered: showCount(registered, held?.filed?.registered),
-  ballots: showCount(ballots, held?.filed?.ballots),
-});
-
 const TABLE_RATES = ['mail_rejection_rate', 'mail_return_rate', 'purge_rate'];
 const shownRates = (year: number, metric: (key: string) => Metric): Record<string, string> =>
   Object.fromEntries(TABLE_RATES.map((key) => [key, showMetric(metric(key), key, year)]));
-
-/** The numbers of a county or a town as tables write them, with the reason where one is missing. */
-const shownInCounty = (c: CountyYearRecord) => ({
-  ...shownTotals(c.registTot, c.turnoutTot, c.heldBack),
+const officesInCounty = (s: CoreStore, year: number, stateAbbr: string, fips: string) =>
+  (s.officesByStateYear.get(`${year}:${stateAbbr}`) ?? []).filter((o) => o.countyFips === fips);
+const shownInCounty = (c: CountyYearRecord, o: readonly Office[] = []) => ({
+  ...shownTotals(c.registTot, c.turnoutTot, c.heldBack, o),
   ...shownRates(c.year, (key) => getMetricFromCounty(c, key)),
 });
-const shownInTown = (v: VcuJurisdictionRow) => ({
-  ...shownTotals(v.registeredVoters, v.turnoutTotal, v.heldBack),
-  mailReturned: showCount(v.mailRet, v.heldBack?.filed?.mail_returned),
+const shownInTown = (v: VcuJurisdictionRow, o: readonly Office[] = []) => ({
+  ...shownTotals(v.registeredVoters, v.turnoutTotal, v.heldBack, o),
+  mailReturned: showCount(v.mailRet, v.heldBack?.filed?.mail_returned, countMissingReason(o, 'mailReturned')),
   ...shownRates(v.year, (key) => getMetricFromVcu(v, key)),
 });
 
@@ -2251,7 +2246,7 @@ export async function getStateDetail(
     vcuCount: stateVcus.length,
     kpis: {
       ...totals,
-      shown: shownTotals(totals.registeredVoters, totals.turnoutTotal, heldBack),
+      shown: shownTotals(totals.registeredVoters, totals.turnoutTotal, heldBack, stateOffices),
       turnoutRateCvap: computeStateMetric(store, abbr, year, 'turnout_rate').value,
       countyCount: stateCounties.length,
       reportingPct,
@@ -2389,7 +2384,7 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
       mailRejectionRate: getMetricFromCounty(h, 'mail_rejection_rate').value,
       purgeRate: getMetricFromCounty(h, 'purge_rate').value,
       mailReturnRate: getMetricFromCounty(h, 'mail_return_rate').value,
-      shown: shownInCounty(h),
+      shown: shownInCounty(h, officesInCounty(store, h.year, h.stateAbbr, fips)),
       turnoutTotal: h.turnoutTot,
     }));
 
@@ -2414,7 +2409,7 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
         (b.registeredVoters ?? -1) - (a.registeredVoters ?? -1) ||
         a.jurisdictionName.localeCompare(b.jurisdictionName),
     )
-    .map((v) => ({ ...v, shown: shownInTown(v) }));
+    .map((v) => ({ ...v, shown: shownInTown(v, store.officeOfTown.has(v) ? [store.officeOfTown.get(v)!] : []) }));
 
   const unknowns: string[] = [];
   if (rec.isStatisticalCountyRollup) {
@@ -2482,7 +2477,7 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
     );
   }
 
-  const offices = (store.officesByStateYear.get(`${rec.year}:${rec.stateAbbr}`) ?? []).filter((o) => o.countyFips === fips);
+  const offices = officesInCounty(store, rec.year, rec.stateAbbr, fips);
   for (const [what, count, total] of [
     ['registered voters', 'registered', rec.registTot],
     ['ballots cast', 'ballots', rec.turnoutTot],
@@ -2561,12 +2556,12 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
     ...(await boxesOfCounty(store, rec, await inconsistentIn(
       store,
       rec.heldBack,
-      { year, stateAbbr: rec.stateAbbr, id: fips, path: countyPath(rec.stateAbbr, fips), offices: (store.officesByStateYear.get(`${year}:${rec.stateAbbr}`) ?? []).filter((o) => o.countyFips === fips), towns: markedTowns(store, rec) },
-      new Map((store.countyHistoryByFips.get(fips) ?? []).map((h) => [h.year, { ...numbersOfOffices((store.officesByStateYear.get(`${h.year}:${h.stateAbbr}`) ?? []).filter((o) => o.countyFips === fips)), ...countyNumbers(h) }])),
+      { year, stateAbbr: rec.stateAbbr, id: fips, path: countyPath(rec.stateAbbr, fips), offices, towns: markedTowns(store, rec) },
+      new Map((store.countyHistoryByFips.get(fips) ?? []).map((h) => [h.year, { ...numbersOfOffices(officesInCounty(store, h.year, h.stateAbbr, fips)), ...countyNumbers(h) }])),
       { ballots: rec.heldBack?.counts.includes('ballots') ? await votesForPresident(fips, year) : [] },
     ))),
     unusual,
-    shown: shownInCounty(rec),
+    shown: shownInCounty(rec, offices),
     turnoutTotal: rec.turnoutTot,
     ruralPct: rec.ruralPct,
     formattedRuralPct: formatRuralPercent(rec.ruralPct),
@@ -2729,6 +2724,7 @@ export async function getTownDetail(idParam: string, yearParam?: number): Promis
             ? `In ${year}, ${name} looked typical next to other ${stateName} offices on everything else. ${setAside}`
             : `In ${year}, ${name} looked typical next to other ${stateName} offices on everything we could compare.`;
 
+  const townOffice = (v: VcuJurisdictionRow) => (store.officeOfTown.has(v) ? [store.officeOfTown.get(v)!] : []);
   return {
     id: town.canonicalGeoId,
     name,
@@ -2748,11 +2744,11 @@ export async function getTownDetail(idParam: string, yearParam?: number): Promis
     ...(await boxesOfTown(store, town, await inconsistentIn(
       store,
       town.heldBack,
-      { year, stateAbbr, id: town.canonicalGeoId, path: townPath(stateAbbr, town.canonicalGeoId), offices: store.officeOfTown.has(town) ? [store.officeOfTown.get(town)!] : [] },
-      new Map(years.map((v) => [v.year, { ...numbersOfOffices(store.officeOfTown.has(v) ? [store.officeOfTown.get(v)!] : []), ...townNumbers(v) }])),
+      { year, stateAbbr, id: town.canonicalGeoId, path: townPath(stateAbbr, town.canonicalGeoId), offices: townOffice(town) },
+      new Map(years.map((v) => [v.year, { ...numbersOfOffices(townOffice(v)), ...townNumbers(v) }])),
     ))),
     unusual,
-    shown: shownInTown(town),
+    shown: shownInTown(town, townOffice(town)),
     turnoutTotal: town.turnoutTotal,
     mailReturned: town.mailRet,
     reportingPct: town.reportingPct ?? null,
@@ -2765,7 +2761,7 @@ export async function getTownDetail(idParam: string, yearParam?: number): Promis
         turnoutTotal: v.turnoutTotal,
         mailRejectionRate: v.mailRejectionRate,
         purgeRate: v.purgeRate,
-        shown: shownInTown(v),
+        shown: shownInTown(v, townOffice(v)),
       }))
       .reverse(),
   };
@@ -3350,6 +3346,7 @@ export async function getMethodPayload() {
     checkTest: loadCheckTests().at(-1) ?? null,
     stateFiles: loadStateFiles().at(-1) ?? null,
     errata: store.errataRows.map((e) => ({ ...e, evidence_summary: withBasis(plainErratum(evidenceInBrief(e.evidence_summary ?? '') || e.pipeline_handling || ''), e) })),
+    tableCorrections: allTableCorrectionSummaries(store.catalog.datasets),
     ericTimeline: store.ericTimeline,
     measures: Object.values(MEASURE_SPECS),
     yearSpan: yearSpan(store.availableYears),

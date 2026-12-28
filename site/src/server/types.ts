@@ -348,7 +348,9 @@ export interface TableDetailResponse extends TableSummary {
   /** True when a column in the table states the license of each row. */
   hasLicenseColumn: boolean;
   files: Array<{ name: string; url: string; rows: number; sizeBytes: number }>;
+  tableCorrections?: import('./table-corrections-meta.js').TableCorrectionsInfo | null;
 }
+export type { TableCorrectionEntry, TableCorrectionScope, TableCorrectionsInfo, TableCorrectionSummary } from './table-corrections-meta.js';
 
 export interface TopicDetailResponse extends QuestionDetailResponse {
   name: string;

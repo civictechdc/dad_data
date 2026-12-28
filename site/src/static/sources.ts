@@ -1,12 +1,14 @@
 // Where the data code gets its inputs on the static site: files saved when the site was built.
 // Replaces src/server/sources.ts and has the same exports.
 
+import answersTableCorrectionsCsv from '../../../answers/assets/table_corrections.csv?raw';
 import correctionsCsv from '../../../answers/assets/corrections.csv?raw';
 import checkTestsCsv from '../../../answers/assets/check_tests.csv?raw';
 import stateFilesCsv from '../../../answers/assets/state_files.csv?raw';
 import countyDistrictsCsv from '../data/county_districts.csv?raw';
 import ericCsv from '../data/eric_membership_timeline.csv?raw';
 import certifiedCsv from '../data/fec_president.csv?raw';
+import siteTableCorrectionsCsv from '../data/table_corrections.csv?raw';
 import surveyFilesCsv from '../data/survey_files.csv?raw';
 import errataCsv from '../../../answers/assets/upstream_errata.csv?raw';
 import feeds from '../data/feeds.json';
@@ -33,6 +35,12 @@ export const loadSurveyFiles = () => parseCsv(surveyFilesCsv);
 export const loadCheckTests = () => parseCsv(checkTestsCsv);
 export const loadStateFiles = () => parseCsv(stateFilesCsv);
 export const loadEricTimeline = () => parseCsv(ericCsv);
+export function loadSiteTableCorrections() {
+  return parseCsv(siteTableCorrectionsCsv);
+}
+export function loadBuildTableCorrections() {
+  return parseCsv(answersTableCorrectionsCsv);
+}
 
 type Row = Record<string, unknown>;
 

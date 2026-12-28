@@ -364,6 +364,56 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
           </div>
         </section>
 
+        {(data.tableCorrections ?? []).length > 0 && (() => {
+          const tableCorrections = data.tableCorrections ?? [];
+          const totalEntries = tableCorrections.reduce((sum, t) => sum + t.count, 0);
+          const scopeLabel = (scopes: Array<'site_overlay' | 'build_applied'>) =>
+            scopes.includes('site_overlay') && scopes.includes('build_applied')
+              ? 'Applied on this site and baked into download'
+              : scopes.includes('site_overlay')
+                ? 'Applied on this site'
+                : 'Baked into download';
+          return (
+            <section id="table-corrections" aria-labelledby="table-corrections-heading">
+              <h2 id="table-corrections-heading" className="font-serif text-[28px] font-semibold m-0 mb-2">
+                Primary-source corrections to other tables
+              </h2>
+              <p className="text-[15px] text-[var(--ink-soft)] m-0 mb-5 max-w-[75ch]">
+                Separate from the federal survey list above, we track {n(totalEntries)} primary-source corrections
+                across {tableCorrections.length} tables. <strong>Applied on this site</strong> means pages use the
+                correction when they load, while raw downloads still hold the published file before that fix.{' '}
+                <strong>Baked into download</strong> means the fix is already inside the published table.
+              </p>
+              <div className="table-scroll" tabIndex={0} role="region" aria-label="Primary-source corrections by table">
+                <SortableTable
+                  columns={[
+                    { label: 'Table', value: (t) => t.name },
+                    { label: 'Entries', value: (t) => t.count },
+                    { label: 'Where applied', value: (t) => scopeLabel(t.scopes) },
+                  ]}
+                  rows={tableCorrections}
+                >
+                  {(t) => (
+                    <tr key={t.alias}>
+                      <td className="text-[14px]">
+                        <Link to={`/data/${t.alias}`} className="text-[var(--blue)] hover:underline">
+                          {t.name}
+                        </Link>
+                      </td>
+                      <td className="font-mono-data text-[13px] whitespace-nowrap">{n(t.count)}</td>
+                      <td className="text-[13px] text-[var(--ink-soft)] whitespace-nowrap">
+                        <span className="inline-block rounded px-2 py-0.5 bg-[var(--paper-sunk)] border border-[var(--line)]">
+                          {scopeLabel(t.scopes)}
+                        </span>
+                      </td>
+                    </tr>
+                  )}
+                </SortableTable>
+              </div>
+            </section>
+          );
+        })()}
+
         <section id="mistakes" aria-labelledby="mistakes-heading" className="night-band rounded-[6px] p-6 sm:p-8">
           <h2 id="mistakes-heading" className="font-serif text-[26px] font-semibold m-0 mb-2">Found a mistake?</h2>
           <p className="text-[16px] text-[var(--on-night-muted)] m-0 mb-5 max-w-[66ch]">

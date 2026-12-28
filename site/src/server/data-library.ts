@@ -1,5 +1,6 @@
 /** The data library: every table in the live catalog, grouped by layer, topic and theme. */
 import { CATALOG_LAYERS, ddkDatasetUrl, type CatalogDatasetMeta, type DdkCatalogState } from './catalog.js';
+import { tableCorrectionsForAlias } from './table-corrections-meta.js';
 import { DATA_LIBRARY_THEMES, LAYER_LABELS, PLACE_TABLES, TOPIC_BY_SLUG, TOPICS, topicsOfTable } from './topics.js';
 import type { DataLibraryResponse, DataLibraryTheme, TableDetailResponse, TableSummary } from './types.js';
 
@@ -161,5 +162,6 @@ export function buildTableDetail(catalog: DdkCatalogState, alias: string): Table
     columns: d.columnDetails,
     hasLicenseColumn: d.columns.some((c) => /^(data|(\w+_)?source)_license$/.test(c)),
     files: d.files,
+    tableCorrections: tableCorrectionsForAlias(d.alias),
   };
 }

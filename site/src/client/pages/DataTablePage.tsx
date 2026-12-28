@@ -156,6 +156,128 @@ function Warnings({ data }: { data: TableDetailResponse }) {
   );
 }
 
+function safeHttpUrl(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!/^https?:\/\//i.test(trimmed)) return null;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.href : null;
+  } catch {
+    return null;
+  }
+}
+
+function sourceLinkLabel(href: string): string {
+  try {
+    return new URL(href).hostname.replace(/^www\./i, '') || 'Primary source';
+  } catch {
+    return 'Primary source';
+  }
+}
+
+function TableCorrectionsSection({ info }: { info: TableDetailResponse['tableCorrections'] }) {
+  if (!info || info.count === 0) return null;
+  const hasSiteOverlay = info.scopes.includes('site_overlay');
+  const hasBuildApplied = info.scopes.includes('build_applied');
+  const scopeBadge = (scope: 'site_overlay' | 'build_applied') =>
+    scope === 'site_overlay' ? 'Applied on this site' : 'Baked into download';
+  return (
+    <section
+      aria-labelledby="table-corrections-heading"
+      className="bg-[var(--paper-sunk)] border-l-4 border-[var(--orange-deep)] rounded-r-[6px] p-5 sm:p-6"
+    >
+      <h2 id="table-corrections-heading" className="font-serif text-[24px] font-semibold m-0 mb-2">
+        Primary-source corrections ({info.count.toLocaleString('en-US')})
+      </h2>
+      {hasSiteOverlay ? (
+        <p className="text-[15px] text-[var(--ink)] m-0 mb-3 max-w-[78ch]">
+          <strong>Important before downloading:</strong> vote.civictechdc.org applies{' '}
+          {info.count === 1 ? 'this primary-source correction' : 'these primary-source corrections'} when pages load,
+          but the raw Parquet file, Excel CSV export, and row preview on this page show the published file{' '}
+          <strong>before</strong> {info.count === 1 ? 'that correction is' : 'site corrections are'} applied.
+          {hasBuildApplied
+            ? ' Entries marked “Baked into download” were already applied when the published table was built.'
+            : ''}
+        </p>
+      ) : (
+        <p className="text-[15px] text-[var(--ink-soft)] m-0 mb-3 max-w-[78ch]">
+          {info.count === 1 ? 'This correction was' : 'These corrections were'} applied when the published table was
+          built, so the Parquet file, Excel CSV export, and row preview below already include{' '}
+          {info.count === 1 ? 'it' : 'them'}.
+        </p>
+      )}
+      <details>
+        <summary className="cursor-pointer text-[15px] font-medium text-[var(--blue)] py-2">
+          Show {info.count.toLocaleString('en-US')} primary-source{' '}
+          {info.count === 1 ? 'correction' : 'corrections'} and citations
+        </summary>
+        <div
+          className="table-scroll mt-3"
+          tabIndex={0}
+          role="region"
+          aria-label="Primary-source corrections for this table"
+        >
+          <SortableTable
+            columns={[
+              { label: 'Row', value: (e) => e.key },
+              { label: 'Column', value: (e) => e.column },
+              { label: 'Published value', value: (e) => e.was },
+              { label: 'Corrected value', value: (e) => e.value },
+              { label: 'Reason & source', value: (e) => e.reason },
+            ]}
+            rows={info.entries}
+            firstRows={10}
+          >
+            {(e, idx) => {
+              const href = safeHttpUrl(e.source);
+              const isHash = e.was.startsWith('sha256:');
+              return (
+                <tr key={`${e.scope}-${e.key}-${e.column}-${idx}`}>
+                  <td className="font-mono-data text-[12px] break-all max-w-[26ch]">{e.key}</td>
+                  <td className="font-mono-data text-[12px] break-all max-w-[22ch]">{e.column}</td>
+                  <td className="font-mono-data text-[12px] break-words max-w-[22ch]" title={isHash ? e.was : undefined}>
+                    {e.was === '(no row)' ? (
+                      <span className="italic text-[var(--ink-soft)]">(missing row)</span>
+                    ) : isHash ? (
+                      <span className="italic text-[var(--ink-soft)]">(verified prior value)</span>
+                    ) : (
+                      e.was || <span className="italic text-[var(--ink-soft)]">blank</span>
+                    )}
+                  </td>
+                  <td className="font-mono-data text-[12px] break-words max-w-[22ch]">
+                    {e.value || <span className="italic text-[var(--ink-soft)]">blank</span>}
+                  </td>
+                  <td className="text-[13px] text-[var(--ink-soft)] max-w-[44ch]">
+                    <span>{e.reason}</span>
+                    {hasSiteOverlay && hasBuildApplied && (
+                      <span className="ml-1.5 inline-block font-mono-data text-[11px] text-[var(--ink-muted)]">
+                        [{scopeBadge(e.scope)}]
+                      </span>
+                    )}
+                    {href && (
+                      <>
+                        {' '}
+                        <a
+                          href={href}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-[var(--blue)] underline whitespace-nowrap"
+                        >
+                          {sourceLinkLabel(href)} ↗
+                        </a>
+                      </>
+                    )}
+                  </td>
+                </tr>
+              );
+            }}
+          </SortableTable>
+        </div>
+      </details>
+    </section>
+  );
+}
+
 type TableFile = TableDetailResponse['files'][number];
 
 function FirstRows({ data, file, initialRows = null }: { data: TableDetailResponse; file: TableFile; initialRows?: Row[] | null }) {
@@ -351,6 +473,7 @@ export function DataTablePage({
 
         <SourceList data={data} />
         <Warnings data={data} />
+        <TableCorrectionsSection info={data.tableCorrections} />
         {firstFile && <FirstRows data={data} file={firstFile} initialRows={initialRows} />}
 
         <section aria-labelledby="download-heading" className="dd-card p-5 sm:p-6">

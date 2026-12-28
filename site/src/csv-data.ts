@@ -30,6 +30,16 @@ export function loadCsvFile(filename: string): Array<Record<string, string>> {
   return parseCsv(raw);
 }
 
+/** Loads a CSV kept in `answers/assets/` using `dist/data/answers_<filename>` when built so it never collides with `src/data/`. */
+export function loadSharedCsvFile(
+  filename: string,
+  distName = `answers_${filename}`,
+): Array<Record<string, string>> {
+  const built = path.join(DATA_DIR, distName);
+  const raw = fs.readFileSync(fs.existsSync(built) ? built : path.join(SHARED_DIR, filename), "utf-8");
+  return parseCsv(raw);
+}
+
 export interface MartCatalogEntry {
   id: string;
   table: string;

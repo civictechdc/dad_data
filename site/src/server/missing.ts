@@ -4,8 +4,8 @@
 import { INCONSISTENT, markInconsistent } from '../inconsistent.js';
 import { formatMeasureValue, MIN_WAIT_ANSWERS } from './analytics.js';
 import { MEASURE_SPECS } from './core-store.js';
-import { COUNT_WORDS } from './held-back.js';
-import { isRateKey, kindOf, MIN_COVERAGE, MIN_FULL_COVERAGE, RATES, type Count, type Metric, type Missing } from './offices.js';
+import { COUNT_WORDS, type HeldBack } from './held-back.js';
+import { isRateKey, kindOf, MIN_COVERAGE, MIN_FULL_COVERAGE, RATES, type Count, type Metric, type Missing, type Office } from './offices.js';
 
 export const MISSING_LABEL: Record<Missing, string> = {
   not_reported: 'No number',
@@ -104,8 +104,29 @@ export function showMetric(metric: Metric, key: string, year: number): string {
 }
 
 /** A count as every page writes it. `filed` is what the federal file has where that conflicts with other records. */
-export function showCount(count: number | null, filed?: number): string {
-  return count !== null ? count.toLocaleString('en-US') : filed !== undefined ? markInconsistent(filed) : MISSING_LABEL.not_reported;
+export function showCount(count: number | null, filed?: number, missing: Missing = 'not_reported'): string {
+  return count !== null ? count.toLocaleString('en-US') : filed !== undefined ? markInconsistent(filed) : MISSING_LABEL[missing];
+}
+
+/** Why a count is missing across all offices in a place, or undefined when blank, mixed, or present. */
+export function countMissingReason(offices: readonly Office[], count: Count): Missing | undefined {
+  if (offices.length === 0) return undefined;
+  if (offices.every((o) => o[count] == null && o.notApplicable?.has(count))) return 'not_applicable';
+  if (offices.every((o) => o[count] == null && o.notAvailable?.has(count))) return 'not_available';
+  return undefined;
+}
+
+/** The totals as tables write them, preserving sentinel reasons when every office agrees. */
+export function shownTotals(
+  registered: number | null,
+  ballots: number | null,
+  held: Pick<HeldBack, 'filed'> | null,
+  offices: readonly Office[] = [],
+): { registered: string; ballots: string } {
+  return {
+    registered: showCount(registered, held?.filed?.registered, countMissingReason(offices, 'registered')),
+    ballots: showCount(ballots, held?.filed?.ballots, countMissingReason(offices, 'ballots')),
+  };
 }
 
 /** A note for a number that covers only part of a place, or null when it covers about all of it. */

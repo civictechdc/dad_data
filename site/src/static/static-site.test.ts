@@ -88,6 +88,28 @@ test('Every place, topic, finding and table has a page and an answer', () => {
 
   const vt = read('/api/places/state/vt.json');
   assert.ok(vt.measures.find((m: any) => m.key === 'purge_rate')?.value, 'VT state JSON must carry its removal rate');
+
+  const nd = read('/api/places/state/nd.json');
+  assert.equal(nd.kpis.shown.registered, 'Does not apply', 'ND state JSON must mark registered voters Does not apply');
+  const cass = read('/api/places/county/38017.json');
+  assert.equal(cass.shown.registered, 'Does not apply', 'ND county 38017 JSON must mark registered voters Does not apply');
+
+  const medsl = read('/api/data/medsl-countypres-clean.json');
+  assert.equal(medsl.tableCorrections?.count, 918, 'medsl-countypres-clean must expose 918 site_overlay corrections');
+  assert.equal(medsl.tableCorrections?.scope, 'site_overlay');
+
+  const laws = read('/api/data/law-in-force-elections.json');
+  assert.equal(laws.tableCorrections?.count, 29, 'law-in-force-elections must expose 29 build_applied corrections');
+  assert.equal(laws.tableCorrections?.scope, 'build_applied');
+
+  const method = read('/api/method.json');
+  assert.ok(Array.isArray(method.tableCorrections), 'method.json must include tableCorrections summary array');
+  assert.equal(method.tableCorrections.length, 10, 'method.json tableCorrections must cover 10 tables');
+  assert.equal(
+    method.tableCorrections.reduce((sum: number, t: { count: number }) => sum + t.count, 0),
+    1231,
+    'method.json tableCorrections must total 1,231 entries',
+  );
   has('/404.html');
   has('/.nojekyll');
 });

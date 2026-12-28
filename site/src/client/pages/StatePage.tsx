@@ -13,17 +13,18 @@ import {
 } from '../components/UiPrimitives';
 import { CompanionDatasets } from '../components/DataPanels';
 import { ChangesCard, KnownErrors, MeasureList, RulesCard, VoterLinks, YearNotice } from '../components/PlaceSections';
+import { EAVS_SENTINEL_LABELS } from '../../server/analytics';
 import { TOPIC_BY_SLUG } from '../../server/topics';
 import { usePageTitle } from '../site';
 import { useLatest } from '../use-latest';
 
-export function StatePage() {
+export function StatePage({ initialData = null }: { initialData?: StateDetailResponse | null } = {}) {
   const { state = '' } = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
   const yearParam = Number(searchParams.get('year')) || undefined;
   const measureParam = searchParams.get('measure') || undefined;
 
-  const [data, setData] = useState<StateDetailResponse | null>(null);
+  const [data, setData] = useState<StateDetailResponse | null>(initialData);
   const [error, setError] = useState<string | null>(null);
   const latest = useLatest();
   const [showNumbers, setShowNumbers] = useState(false);
@@ -115,7 +116,13 @@ export function StatePage() {
               <div className="font-serif text-[28px] font-semibold text-[var(--ink)] mt-1">
                 <Count>{data.kpis.shown.registered}</Count>
               </div>
-              <div className="font-mono-data text-[12px] text-[var(--ink-muted)]">On the list in {data.year}</div>
+              <div className="font-mono-data text-[12px] text-[var(--ink-muted)]">
+                {data.kpis.shown.registered === EAVS_SENTINEL_LABELS.not_applicable
+                  ? 'No voter registration in this state'
+                  : data.kpis.shown.registered === EAVS_SENTINEL_LABELS.not_available
+                    ? `Marked “not available” in ${data.year}`
+                    : `On the list in ${data.year}`}
+              </div>
             </div>
             <div className="dd-card p-4">
               <div className="eyebrow">Ballots cast</div>
