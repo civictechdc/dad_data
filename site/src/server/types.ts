@@ -911,8 +911,13 @@ export interface ExploreRow {
   formattedCompareValue: string | null;
   peerMedian: number | null;
   zScore: number | null;
+  /** A county's rate adjusted for its size, and null where rates aren't adjusted. `value` stays the raw rate. */
+  adjusted: number | null;
+  formattedAdjusted: string | null;
+  /** The likely range (95% Wilson interval) of the raw rate, in the measure's own unit. */
   wilsonLow: number | null;
   wilsonHigh: number | null;
+  formattedRange: string | null;
   numerator: number | null;
   denominator: number | null;
   registeredVoters: number | null;
@@ -954,6 +959,8 @@ export interface ExploreResponse {
   pageSize: number;
   sortBy: string;
   sortDir: 'asc' | 'desc';
+  /** Where county rates are adjusted for size: each is worked out as if the county had `weight` more `cases` at `rate`. */
+  adjustment: { rate: string; weight: number; cases: string } | null;
   summary: {
     median: number | null;
     p25: number | null;

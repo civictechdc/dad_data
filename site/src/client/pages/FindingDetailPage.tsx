@@ -140,7 +140,7 @@ export function FindingDetailPage({
               </div>
               <div>
                 <div className="eyebrow">
-                  {finding.wilsonCI ? 'Margin of error' : finding.zScore !== null ? 'Distance from typical' : 'Margin of error'}
+                  {!finding.wilsonCI && finding.zScore !== null ? 'Distance from typical' : 'Likely range'}
                 </div>
                 <div className="font-mono-data text-[16px] font-semibold text-[var(--ink)] mt-1">
                   {finding.wilsonCI

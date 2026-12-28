@@ -648,9 +648,12 @@ export function formatRuralPercent(ruralPct: number | null): string {
   return `${Math.round(ruralPct)}%`;
 }
 
+/** Whether a number in this unit is a part of a whole, such as the rejected ballots among those sent back. */
+export const isShareUnit = (unit: MeasureUnit): boolean => unit === 'percent' || unit === 'per1k';
+
 /** The two counts behind a number. A ratio divides two different things, so it never reads as "N of D". */
 export const formatCounts = (numerator: number, denominator: number, unit: MeasureUnit): string =>
-  [numerator, denominator].map((n) => n.toLocaleString('en-US')).join(unit === 'percent' || unit === 'per1k' ? ' of ' : ' ÷ ');
+  [numerator, denominator].map((n) => n.toLocaleString('en-US')).join(isShareUnit(unit) ? ' of ' : ' ÷ ');
 
 /**
  * Formats a 95% Wilson confidence interval using the measure's display unit so

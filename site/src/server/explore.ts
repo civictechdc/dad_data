@@ -6,7 +6,10 @@ import {
   cleanNumeric,
   computeQuantiles,
   erratumMatchesPlace,
+  formatMeasureValue,
+  formatWilsonCI,
   isMaterialPartialCounty,
+  isShareUnit,
   minGapFor,
   normalizeVcuSearchBaseName,
   standing,
@@ -30,6 +33,7 @@ import { erratumAppliesTo } from './held-back.js';
 import { partialNote, showMetric } from './missing.js';
 import type { Metric } from './offices.js';
 import { comparedNumber, compareWithSimilar, compareWithState } from './peers.js';
+import { adjustedValue, typicalCounty } from './small-counties.js';
 import { partialShare } from './state-rate-math.js';
 import type { ExploreLevel, ExploreResponse, ExploreRow, PeerComparison } from './types.js';
 import { buildStateTileMap } from './views.js';
@@ -43,6 +47,7 @@ export interface ExploreQueryParams {
   q?: string;
   hideErrata?: boolean;
   minCoverage80?: boolean;
+  /** `value`, the default, is the number that a row leads with: a county's adjusted rate, if it has one. `raw` never is. */
   sortBy?: string;
   sortDir?: 'asc' | 'desc';
   page?: number;
@@ -69,15 +74,23 @@ function exploreRows(store: CoreStore, params: ExploreQueryParams) {
 
   const rows: ExploreRow[] = [];
   const area = level === 'state' ? 'state' : 'county';
+  // From every county that year, so that a filter never moves a county's adjusted rate.
+  const typical = level === 'county' ? typicalCounty(store, measureKey, year) : null;
+  /** What a share is multiplied by to be in the measure's unit. */
+  const scale = spec.unit === 'per1k' ? 1000 : 1;
   /** The columns that hold the measure itself, at every level. */
   const measured = (mv: Metric, cv: Metric | null, cmp: PeerComparison, place: string) => {
-    const wilson = spec.unit === 'percent' ? wilsonInterval(mv.numerator, mv.denominator) : null;
+    const wilson = isShareUnit(spec.unit) ? wilsonInterval(mv.numerator, mv.denominator) : null;
+    const adjusted = adjustedValue(mv, measureKey, typical);
     return {
       ...comparedNumber(measureKey, year, mv, cmp),
+      adjusted,
+      formattedAdjusted: adjusted === null ? null : formatMeasureValue(adjusted, spec.unit),
       compareValue: cv?.value ?? null,
       formattedCompareValue: cv && compareWithKey ? showMetric(cv, compareWithKey, year) : null,
-      wilsonLow: wilson?.low ?? null,
-      wilsonHigh: wilson?.high ?? null,
+      wilsonLow: wilson && wilson.low * scale,
+      wilsonHigh: wilson && wilson.high * scale,
+      formattedRange: formatWilsonCI(wilson, spec.unit),
       measureCoverage: mv.coverage,
       partialCoverage: partialShare(mv, area),
       coverageNote: partialNote(mv, place, area),
@@ -251,9 +264,11 @@ function exploreRows(store: CoreStore, params: ExploreQueryParams) {
         return standing(r);
       case 'margin':
         if (r.wilsonLow !== null && r.wilsonHigh !== null) return r.wilsonHigh - r.wilsonLow;
-        return spec.unit === 'percent' ? null : r.zScore;
-      default:
+        return isShareUnit(spec.unit) ? null : r.zScore;
+      case 'raw':
         return r.value;
+      default:
+        return r.adjusted ?? r.value;
     }
   };
   rows.sort((a, b) => {
@@ -266,11 +281,12 @@ function exploreRows(store: CoreStore, params: ExploreQueryParams) {
     return (av - bv) * dirMul;
   });
 
-  return { measureKey, spec, compareWithKey, compareSpec, level, year, availableYears, sortBy, sortDir, rows };
+  const adjustment = typical && { rate: formatMeasureValue(typical.rate * scale, spec.unit), weight: typical.weight, cases: spec.nounPlural };
+  return { measureKey, spec, compareWithKey, compareSpec, level, year, availableYears, sortBy, sortDir, adjustment, rows };
 }
 
 export function exploreData(store: CoreStore, params: ExploreQueryParams): ExploreResponse {
-  const { measureKey, spec, compareWithKey, compareSpec, level, year, availableYears, sortBy, sortDir, rows } =
+  const { measureKey, spec, compareWithKey, compareSpec, level, year, availableYears, sortBy, sortDir, adjustment, rows } =
     exploreRows(store, params);
 
   const reportedRows = rows.filter((r) => r.value !== null);
@@ -348,6 +364,7 @@ export function exploreData(store: CoreStore, params: ExploreQueryParams): Explo
     pageSize,
     sortBy,
     sortDir,
+    adjustment,
     summary: {
       median: summaryQ?.median ?? null,
       p25: summaryQ?.p25 ?? null,
@@ -362,7 +379,7 @@ export function exploreData(store: CoreStore, params: ExploreQueryParams): Explo
 
 export function exploreCsv(store: CoreStore, params: ExploreQueryParams): { filename: string; csv: string } {
   // Query full unpaginated rows directly so bulk CSV exports are never truncated by UI page limits
-  const { measureKey, compareWithKey, level, year, rows: allRows } = exploreRows(store, params);
+  const { measureKey, compareWithKey, level, year, adjustment, rows: allRows } = exploreRows(store, params);
   const headers = [
     'place_name',
     'state_abbr',
@@ -370,6 +387,7 @@ export function exploreCsv(store: CoreStore, params: ExploreQueryParams): { file
     'year',
     measureKey,
     'formatted_value',
+    ...(adjustment ? ['adjusted_for_county_size'] : []),
     ...(compareWithKey ? [compareWithKey, 'formatted_compare_value'] : []),
     'status',
     'peer_median',
@@ -390,6 +408,7 @@ export function exploreCsv(store: CoreStore, params: ExploreQueryParams): { file
     r.year,
     r.value,
     r.formattedValue,
+    ...(adjustment ? [r.adjusted] : []),
     ...(compareWithKey ? [r.compareValue, r.formattedCompareValue ?? ''] : []),
     r.statusLabel,
     r.peerMedian,

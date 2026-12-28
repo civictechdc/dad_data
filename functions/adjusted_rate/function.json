@@ -1,0 +1,31 @@
+{
+  "name": "adjusted_rate",
+  "version": "1",
+  "description": "A county's rate, moved toward the typical rate by as much as its own few cases leave unsure (beta-binomial empirical Bayes). For ranking counties of different sizes: it is an estimate, and never replaces the counts that the county filed. `typical_weight` comes from prior_weight. The website has the same rule in site/src/server/small-counties.ts, and its tests run the ones below.",
+  "kind": "scalar",
+  "expression": "CASE WHEN whole > 0 AND part BETWEEN 0 AND whole AND typical_weight >= 0 THEN (part + typical_rate * typical_weight) / (whole + typical_weight) END",
+  "arguments": [
+    {"name": "part", "type": "Float64"},
+    {"name": "whole", "type": "Float64"},
+    {"name": "typical_rate", "type": "Float64"},
+    {"name": "typical_weight", "type": "Float64"}
+  ],
+  "returns": "Float64",
+  "tests": [
+    {
+      "name": "14 of 48 ballots moves far, 4,693 of 23,434 hardly at all",
+      "arguments": [[14, 48, 0.012, 102], [4693, 23434, 0.012, 102]],
+      "expected": [0.10149333333333334, 0.19944867437117608]
+    },
+    {
+      "name": "a county with none, and one with as many cases as the typical rate counts for",
+      "arguments": [[0, 100, 0.02, 100], [30, 100, 0.1, 100]],
+      "expected": [0.01, 0.2]
+    },
+    {
+      "name": "no rate, or no typical rate, no adjustment",
+      "arguments": [[0, 0, 0.012, 102], [null, 48, 0.012, 102], [49, 48, 0.012, 102], [14, 48, null, null]],
+      "expected": [null, null, null, null]
+    }
+  ]
+}

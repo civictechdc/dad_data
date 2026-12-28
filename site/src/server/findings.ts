@@ -16,6 +16,7 @@ import {
   hasBallotCuring,
   hasSameDayRegistration,
   isMaterialPartialCounty,
+  isShareUnit,
   wilsonInterval,
 } from './analytics.js';
 import {
@@ -47,6 +48,7 @@ import {
 import { ELECTION_OFFICE_LINK, FINDING_RULES, isPresent, KIND_LABEL, median, pageOf, PLACE_LIMITS } from './finding-parts.js';
 import { erratumAppliesTo } from './held-back.js';
 import { partialNote } from './missing.js';
+import { adjustedValue, isAdjustable, lowEnd, typicalCounty } from './small-counties.js';
 import { partialShare } from './state-rate-math.js';
 import { buildMissingFinding } from './reporting.js';
 import type {
@@ -604,6 +606,7 @@ function buildPlaceFindings(store: CoreStore, rule: PlaceRule): FindingDetail[] 
   const question = pageOf(rule.questionSlug);
   const counties = (store.countiesByYear.get(year) ?? []).filter((c) => is50StateOrDc(store, c.stateAbbr));
   const priorYear = store.availableYears.find((y) => y < year) ?? null;
+  const typical = typicalCounty(store, rule.measure, year);
 
   const peersByBucket = new Map<string, CountyYearRecord[]>();
   for (const c of counties) {
@@ -636,11 +639,17 @@ function buildPlaceFindings(store: CoreStore, rule: PlaceRule): FindingDetail[] 
       const bucket = peerGroupOf(c);
       if (!bucket) return [];
       const peersNow = (peersByBucket.get(bucket.bucketKey) ?? []).filter((o) => o.fips !== c.fips);
-      const cmp = classifyVsPeers(m.value, peersNow.map((o) => valueOf(o, rule.measure)), {
+      const peerValues = peersNow.map((o) => valueOf(o, rule.measure));
+      const cmp = classifyVsPeers(m.value, peerValues, {
         zThreshold: FINDING_RULES.unusualSpread,
         minAbsoluteDiff: rule.minGap,
       });
       if (cmp.status !== 'higher') return [];
+      // A county can top its peers by chance. Even the low end of its adjusted rate has to be above nine in ten of them.
+      const steady = isAdjustable(rule.measure)
+        ? { rate: adjustedValue(m, rule.measure, typical), low: lowEnd(m, rule.measure, typical) ?? 0, p90: computeQuantiles(peerValues)?.p90 ?? Infinity }
+        : null;
+      if (steady && steady.low <= steady.p90) return [];
       const p: PlaceContext = {
         c,
         value: m.value,
@@ -654,7 +663,7 @@ function buildPlaceFindings(store: CoreStore, rule: PlaceRule): FindingDetail[] 
       const agree = checks.filter((k) => k.agrees).length;
       // More than half of the checks have to point the same way.
       if (agree * 2 <= checks.length) return [];
-      return [{ p, m, checks, agree }];
+      return [{ p, m, checks, agree, steady }];
     })
     .sort((a, b) => b.agree - a.agree || (b.p.cmp.zScore ?? 0) - (a.p.cmp.zScore ?? 0));
 
@@ -666,13 +675,14 @@ function buildPlaceFindings(store: CoreStore, rule: PlaceRule): FindingDetail[] 
   }
 
   const years = chartYears(store, rule.measure);
-  return picked.map(({ p, m, checks, agree }) => {
+  return picked.map(({ p, m, checks, agree, steady }) => {
     const { c, cmp } = p;
     const id = `${rule.idPrefix}-${c.fips}-${year}`;
     const abbr = c.stateAbbr.toLowerCase();
     const bucketKey = peerGroupOf(c)?.bucketKey;
-    // A margin of error fits a share of ballots, not a count of voters for each building.
-    const isShare = spec.unit === 'percent' || spec.unit === 'per1k';
+    // A likely range fits a share of ballots, not a count of voters for each building.
+    const isShare = isShareUnit(spec.unit);
+    const inUnit = (v: number | null) => formatMeasureValue(v, spec.unit);
     const wilson = isShare ? wilsonInterval(m.numerator, m.denominator) : null;
     const series: TimeSeriesPoint[] = years.map((yr) => {
       const own = store.countyYearMap.get(`${yr}:${c.fips}`);
@@ -719,7 +729,7 @@ function buildPlaceFindings(store: CoreStore, rule: PlaceRule): FindingDetail[] 
       headlineNumber: formatMeasureValue(p.value, spec.unit),
       technicalStat: !isShare
         ? `${(m.numerator ?? 0).toLocaleString('en-US')} ${spec.nounPlural} ÷ ${(m.denominator ?? 0).toLocaleString('en-US')} ${spec.per ?? 'place'}s = ${formatMeasureValue(p.value, spec.unit)}`
-        : `${(m.numerator ?? 0).toLocaleString('en-US')} of ${(m.denominator ?? 0).toLocaleString('en-US')} ${spec.nounPlural} (${formatMeasureValue(p.value, spec.unit)}, 95% CI ${formatWilsonCI(wilson, spec.unit) ?? 'n/a'})`,
+        : `${(m.numerator ?? 0).toLocaleString('en-US')} of ${(m.denominator ?? 0).toLocaleString('en-US')} ${spec.nounPlural} (${inUnit(p.value)}, 95% CI ${formatWilsonCI(wilson, spec.unit) ?? 'n/a'})${steady ? `. Adjusted for county size: ${inUnit(steady.rate)}, and at least ${inUnit(steady.low)}. Nine in ten similar counties are below ${inUnit(steady.p90)}` : ''}`,
       measureKey: rule.measure,
       measureLabel: spec.label,
       measureUnit: spec.unit,

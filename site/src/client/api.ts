@@ -121,6 +121,7 @@ export interface MethodPayload {
     placeMinimums: { mailBallots: number; registeredVoters: number; votesCast: number; pollingPlaces: number };
     lowReportingPct: number;
     minWaitAnswers: number;
+    minCases: number;
     placesNow: number;
     patternsNow: number;
   };

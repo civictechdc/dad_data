@@ -1,6 +1,6 @@
 # Answers Pod Brief (`docs/context/answers.md`)
 
-- **Owned paths:** `answers.py`, `answers/checked_answers.csv`, `answers/sources.json`, `answers/limits.json`, `answers/tables/`, `answers/contracts/`, `answers.ddk.json`, `columns.json`, `plain_words.json`, `wording.json`, `expected_changes.json`, `scripts/run_check_tests.py`, `tests/test_answers.py`, `tests/test_answer_tables.py`, `tests/test_answer_rules.py`, `tests/test_row_rules.py`, `tests/test_known_errors.py`, `tests/test_answer_guards.py`, `tests/test_district_spine_s2.py`, `tests/test_election_vendor_payments.py`
+- **Owned paths:** `answers.py`, `answers/checked_answers.csv`, `answers/sources.json`, `answers/limits.json`, `answers/tables/`, `answers/contracts/`, `answers.ddk.json`, `columns.json`, `plain_words.json`, `wording.json`, `expected_changes.json`, `scripts/run_check_tests.py`, `tests/test_answers.py`, `tests/test_answer_tables.py`, `tests/test_answer_rules.py`, `tests/test_rates.py`, `tests/test_row_rules.py`, `tests/test_known_errors.py`, `tests/test_answer_guards.py`, `tests/test_district_spine_s2.py`, `tests/test_election_vendor_payments.py`
 - **Last verified commit:** `91fd24b` (2026-12-28) for Silver coverage, district ballots, and `dd-nupv` CVR residuals
 - **Expert pod:** `expert-answers`
 - **Related briefs:** [INDEX.md](INDEX.md) · [TRADEOFFS.md](TRADEOFFS.md) · [ingestion.md](ingestion.md) · [quality-publish.md](quality-publish.md) · [site.md](site.md)
@@ -48,6 +48,7 @@ When every table builds from every source and passes rules, `answers.py` writes 
 - **Error-placement invariants:** Keep CTE names lowercase (`[a-z]\w*`) in `answers/tables/known_errors.sql` so `answers.py:table_step` discovers leaf sources, normalize `code(scope)`, keep exact `array_has(string_to_array(marks, ';'), 'answers_lost')` spelling for `tests/test_corrections.py:MARKS`, exclude `NULL` `marks`, never escalate empty-`places` local errata (or `level='county_total'` / municipal-board / merged-city overrides like VA `51515->51019`) to `answers/tables/state_errors.sql` or `is_whole_county=true`, and keep `true AS any_error` on `answers/tables/county_errors.sql` / `answers/tables/office_errors.sql` for `mart_9_vcu_jurisdictions.sql` parity.
 - **Postal districts need `dim_postal_district`:** weekly scores write `DE-PA2` and quarterly reports `De-Pa2`, so joining their `district_name` columns directly matches 0 rows. A `unique` column in a new table's contract becomes a second key in the catalog (`publish.py:keys_of`), which DDK needs for a `many_to_one` link to it.
 - **Provisional rates divide by outcomes, not ballots cast:** use `functions/provisional_outcomes/function.json` (EAC Appendix D, `E1d ÷ (E1b + E1c + E1d + E1e)`), which is empty where an office gave only its rejected ballots. `answers/tables/district_rates.sql` and `answers/tables/mart_9_vcu_jurisdictions.sql` use it; `answers/tables/state_totals.sql` has no provisional rate.
+- **Small counties' rates:** `answers/tables/mart_2_mail_rejection_lost_votes.sql` adds a likely range (`functions/wilson_bound/function.json`) and a rate adjusted for county size (`functions/prior_weight/function.json`, `functions/adjusted_rate/function.json`: beta-binomial empirical Bayes, fitted per year). The fit sits there and not in `answers/tables/county_rates.sql`, because only there is a rate left out when a county's mail counts contradict each other. The adjusted rate is an estimate for ranking and never replaces `eavs_mail_rej_tot` and `eavs_mail_ret`.
 - **FD-safe downloads & empty rule sets:** `published()` adopts `mkstemp` FDs with `os.fdopen(fd, "wb")` before `httpx.stream(...)` so HTTP errors close the FD and unlink the temp file; `unused_reasons()` handles empty `rules` without invalid SQL.
 
 ## DI Seams & Test Surface
@@ -55,11 +56,11 @@ When every table builds from every source and passes rules, `answers.py` writes 
 - `answers.py` exposes composable pure helpers (`recipe`, `unused_corrections`, `wrong_rows`, `finished`) imported directly by `publish.py` and tests.
 - `scripts/run_check_tests.py:evaluate_checks(seed, run_date)` accepts deterministic seeds/dates for reproducible synthetic DuckDB tests.
 - Fast tests (101 test functions across 8 files; 338 parametrized pytest items):
-  - `uv run pytest tests/test_answers.py tests/test_answer_tables.py tests/test_answer_rules.py tests/test_row_rules.py tests/test_known_errors.py tests/test_answer_guards.py tests/test_district_spine_s2.py tests/test_election_vendor_payments.py`
+  - `uv run pytest tests/test_answers.py tests/test_answer_tables.py tests/test_answer_rules.py tests/test_rates.py tests/test_row_rules.py tests/test_known_errors.py tests/test_answer_guards.py tests/test_district_spine_s2.py tests/test_election_vendor_payments.py`
   - `uv run ddk check answers.ddk.json`
   - Full SQL dry-run: `uv run python answers.py --allow-missing` (requires `docspec`).
-- Watch `tests/test_answer_tables.py` (2,047L, 40 test functions) — keep `<= 2,050L`; focused suites live in `tests/test_known_errors.py` (951L, 5 funcs), `tests/test_answer_guards.py` (910L, 5 funcs), `tests/test_district_spine_s2.py` (356L, 4 funcs), and `tests/test_election_vendor_payments.py` (316L, 4 funcs).
-- File breakdown: `tests/test_answers.py` (640L, 30 funcs), `tests/test_answer_tables.py` (2,047L, 40 funcs), `tests/test_answer_rules.py` (392L, 10 funcs), `tests/test_row_rules.py` (134L, 3 funcs), `tests/test_known_errors.py` (951L, 5 funcs), `tests/test_answer_guards.py` (910L, 5 funcs), `tests/test_district_spine_s2.py` (356L, 4 funcs), `tests/test_election_vendor_payments.py` (316L, 4 funcs).
+- Watch `tests/test_answer_tables.py` (2,003L, 39 test functions) — keep `<= 2,050L`; focused suites live in `tests/test_rates.py` (142L), `tests/test_known_errors.py` (951L, 5 funcs), `tests/test_answer_guards.py` (910L, 5 funcs), `tests/test_district_spine_s2.py` (356L, 4 funcs), and `tests/test_election_vendor_payments.py` (316L, 4 funcs).
+- File breakdown: `tests/test_answers.py` (640L, 30 funcs), `tests/test_answer_tables.py` (2,003L, 39 funcs), `tests/test_answer_rules.py` (392L, 10 funcs), `tests/test_row_rules.py` (134L, 3 funcs), `tests/test_known_errors.py` (951L, 5 funcs), `tests/test_answer_guards.py` (910L, 5 funcs), `tests/test_district_spine_s2.py` (356L, 4 funcs), `tests/test_election_vendor_payments.py` (316L, 4 funcs).
 
 ## Prior Decisions & Tradeoffs
 
@@ -73,4 +74,4 @@ When every table builds from every source and passes rules, `answers.py` writes 
 
 - **Large metadata file:** `answers/sources.json` (3,977L) is hard to review in diffs — consider verifying schema invariants via a concise validator or grouping cleanly when touching entries.
 - **`answers.py` growth watch (917L):** Keep below ~1,000L; carve recipe assembly vs. verification/checksum helpers if adding new CLI modes.
-- **Test file sizing:** `tests/test_answer_tables.py` (2,047L) is the largest root test file; avoid adding unrelated table suites there when a focused `test_*.py` module fits better.
+- **Test file sizing:** `tests/test_answer_tables.py` (2,003L) is the largest root test file; avoid adding unrelated table suites there when a focused `test_*.py` module fits better.

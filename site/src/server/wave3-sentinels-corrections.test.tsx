@@ -521,6 +521,7 @@ test('DataTablePage and MethodPage SSR render honest scope warnings, multi-colum
       placeMinimums: { mailBallots: 100, registeredVoters: 1000, votesCast: 1000, pollingPlaces: 2 },
       lowReportingPct: 80,
       minWaitAnswers: 10,
+      minCases: 30,
       placesNow: 0,
       patternsNow: 0,
     },

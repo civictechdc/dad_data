@@ -810,6 +810,9 @@ export function ReportingBarsChart({
 // ============================================================================
 // 5) MeasureRangeBar — Visual peer-band dot plot for State & County rows
 // ============================================================================
+export const statusColor = (status: PeerStatus): string =>
+  status === 'higher' ? 'var(--orange)' : status === 'lower' ? 'var(--blue)' : 'var(--ink)';
+
 export function MeasureRangeBar({
   value,
   low,
@@ -850,12 +853,7 @@ export function MeasureRangeBar({
     ) * 1.15;
   const pctNum = (v: number) => Math.max(2, Math.min(98, (v / hi) * 100));
   const pct = (v: number) => `${pctNum(v)}%`;
-  const dotColor =
-    status === 'higher'
-      ? 'var(--orange)'
-      : status === 'lower'
-        ? 'var(--blue)'
-        : 'var(--ink)';
+  const dotColor = statusColor(status);
   const isPartial = partialCoverage !== null && partialCoverage !== undefined;
 
   const boundLo = hasBounds ? Math.min(low, high) : null;

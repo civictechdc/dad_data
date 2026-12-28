@@ -127,7 +127,7 @@ export function MeasureList({
             {showNumbers && (
               <p className="font-mono-data text-[12px] text-[var(--ink-muted)] mt-1 mb-0">
                 {typicalLabel}: {m.formattedPeerMedian}
-                {m.wilsonCI ? ` · 95% margin: ${formatWilsonCI(m.wilsonCI, m.unit)}` : ''}
+                {m.wilsonCI ? ` · likely range: ${formatWilsonCI(m.wilsonCI, m.unit)}` : ''}
                 {m.numerator !== null && m.denominator !== null
                   ? ` · ${formatCounts(m.numerator, m.denominator, m.unit)}`
                   : ''}

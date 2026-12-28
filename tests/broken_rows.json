@@ -196,6 +196,10 @@
     {"row": {"mail_funnel_accepted_gt_returned_flag": true, "mail_funnel_unreturned_rate": null, "mail_funnel_late_rejection_rate": null}, "wrong": {"mail_funnel_unreturned_rate": 0.0, "mail_funnel_late_rejection_rate": 0.0}},
     {"row": {"mail_funnel_accepted_gt_returned_flag": false, "mail_funnel_unreturned_rate": 0.04155672823218998, "mail_funnel_late_rejection_rate": 0.002065}, "wrong": {"mail_funnel_accepted_gt_returned_flag": true}}
   ],
+  "mart_2_mail_rejection_lost_votes.mart2-rejection-likely-range": [
+    {"row": {"eavs_mail_rejection_rate": 0.291667, "eavs_mail_rejection_rate_low": 0.182416, "eavs_mail_rejection_rate_high": 0.431793, "eavs_mail_rejection_rate_adjusted": 0.092361}, "wrong": {"eavs_mail_rejection_rate": 0.5, "eavs_mail_rejection_rate_low": 0.3, "eavs_mail_rejection_rate_high": 0.2}},
+    {"row": {"eavs_mail_rejection_rate": null, "eavs_mail_rejection_rate_low": null, "eavs_mail_rejection_rate_high": null, "eavs_mail_rejection_rate_adjusted": null}, "wrong": {"eavs_mail_rejection_rate": 0.1, "eavs_mail_rejection_rate_low": 0.1, "eavs_mail_rejection_rate_high": 0.1, "eavs_mail_rejection_rate_adjusted": 0.1}}
+  ],
   "mart_2_mail_rejection_lost_votes.mart2-state-admin-mail-conservation": [
     {"row": {"state_admin_mail_returned": 98.0, "state_admin_mail_accepted": 96.0, "state_admin_mail_rejected": 2.0, "state_admin_mail_rejection_rate": 0.02040816326530612, "state_admin_mail_cure_success_rate": 0.5, "state_admin_mail_conservation_bad_flag": false}, "wrong": {"state_admin_mail_returned": 0.0, "state_admin_mail_accepted": 1000.0, "state_admin_mail_rejected": 3.0}},
     {"row": {"state_admin_mail_returned": 10182.0, "state_admin_mail_accepted": 9981.0, "state_admin_mail_rejected": 217.0, "state_admin_mail_rejection_rate": null, "state_admin_mail_cure_success_rate": null, "state_admin_mail_conservation_bad_flag": true}, "wrong": {"state_admin_mail_rejection_rate": 0.0, "state_admin_mail_cure_success_rate": 0.0, "state_admin_mail_conservation_bad_flag": false}}

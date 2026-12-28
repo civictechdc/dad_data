@@ -1,0 +1,32 @@
+{
+  "name": "prior_weight",
+  "version": "1",
+  "description": "How many cases the typical rate counts for when a small county's rate is adjusted: few where counties really differ, many where chance explains most of the gaps. A beta-binomial prior by the method of moments (analysis of variance), from sums over the counties: how many there are, their parts, their wholes, their wholes squared, and each part squared over its whole. Empty with fewer than 30 counties, or where they differ no more than by chance. The website has the same rule in site/src/server/small-counties.ts, and its tests run the ones below.",
+  "kind": "scalar",
+  "expression": "CASE WHEN places >= 30 AND wholes > places AND spread - parts * parts / wholes > (places - 1) * (parts - spread) / (wholes - places) THEN (wholes - squares / wholes) * ((parts - spread) / (wholes - places)) / (spread - parts * parts / wholes - (places - 1) * (parts - spread) / (wholes - places)) END",
+  "arguments": [
+    {"name": "places", "type": "Float64"},
+    {"name": "parts", "type": "Float64"},
+    {"name": "wholes", "type": "Float64"},
+    {"name": "squares", "type": "Float64"},
+    {"name": "spread", "type": "Float64"}
+  ],
+  "returns": "Float64",
+  "tests": [
+    {
+      "name": "40 counties of 100 cases, half with 5 and half with 15",
+      "arguments": [[40, 400, 4000, 400000, 50]],
+      "expected": [52.601156069364166]
+    },
+    {
+      "name": "counties that are all or nothing pull nothing in",
+      "arguments": [[40, 500, 2000, 100000, 500]],
+      "expected": [0]
+    },
+    {
+      "name": "no more spread than chance, or too few counties",
+      "arguments": [[40, 400, 4000, 400000, 40], [29, 290, 2900, 290000, 36.25], [null, null, null, null, null]],
+      "expected": [null, null, null]
+    }
+  ]
+}

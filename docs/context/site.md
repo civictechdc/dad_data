@@ -18,9 +18,9 @@ Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curat
 
 - `site/package.json` — scripts (`dev`, `build`, `build:static`, `typecheck`, `test`, `test:unit`, `test:live`, `test:static`, `test:e2e`, `test:e2e:static`, `test:smoke:static`).
 - Server data & analytics layer:
-  - `site/src/server/data-service.ts:buildCoreStoreFromTables` & `site/src/server/data-service.ts:withCoreStoreForTest` (2,879L) — Parquet column projections, `CoreStore` assembly, and test injection seam.
-  - `site/src/server/explore.ts:exploreData` (408L) — the "Chart and compare" ranking, its filters and its download; `site/src/server/peers.ts:compareWithSimilar` (70L) — the one comparison of a place with others like it.
-  - `site/src/server/findings.ts:buildFindings` (1,270L) — the findings; their cut-offs are in `site/src/server/finding-parts.ts:FINDING_RULES` (62L).
+  - `site/src/server/data-service.ts:buildCoreStoreFromTables` & `site/src/server/data-service.ts:withCoreStoreForTest` (2,937L) — Parquet column projections, `CoreStore` assembly, and test injection seam.
+  - `site/src/server/explore.ts:exploreData` (427L) — the "Chart and compare" ranking, its filters and its download; `site/src/server/peers.ts:compareWithSimilar` (70L) — the one comparison of a place with others like it.
+  - `site/src/server/findings.ts:buildFindings` (1,280L) — the findings; their cut-offs are in `site/src/server/finding-parts.ts:FINDING_RULES` (62L).
   - `site/src/server/reporting.ts:buildStateReportingSummary` (230L) — each state's reporting score and the finding about the lowest ones.
   - `site/src/server/topic-pages.ts:buildTopicCards` (909L) — topic cards, state reporting bars, and plain-language labels.
   - `site/src/server/analytics.ts:MUNICIPALITY_EAVS_STATES` (967L) — New England / county+board EAVS geography definitions, `expandSearchQuery` jargon translation, analytical helpers, and `erratumMatchesPlace` re-export.
@@ -33,6 +33,7 @@ Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curat
   - `site/src/server/parquet-disk-cache.ts:createDiskParquetCache` & `site/src/server/parquet-disk-cache.ts:verifySha256Hex` (214L) — Node-only content-addressed Parquet byte cache (atomic `wx` temp-file rename, `O_NOFOLLOW` + `realpath` release-dir symlink containment, strict release/SHA-256 path guards, bounded mtime eviction).
   - `site/src/server/core-store.ts:MEASURE_SPECS` (953L) — typed measure specs and county-year store records.
   - `site/src/server/state-rate-math.ts:coverageOf` & `site/src/server/state-rate-math.ts:weightedRatio` (180L) — pure arithmetic and every coverage threshold behind a rate; `site/src/server/offices.ts:addUp` (326L) adds up survey offices with it.
+  - `site/src/server/small-counties.ts:typicalCounty` (96L) — empirical Bayes rates that keep small counties from leading a ranking by chance; `site/src/client/components/AdjustedRate.tsx:AdjustedRate` (148L) draws them.
   - `site/src/server/show-data.ts:dataBehindState` (100L) — the lines that a place's "Show the data" lists: formulas, both removal rates, the `-99`/`-88` shares, IQR.
 - Shared poller contract (cross-pod with `tools/wait_time_poller`):
   - `site/src/normalize.ts:ALLOWED_TELEMETRY_KEYS` & `site/src/normalize.ts:isForbiddenPiiField` (1,023L).
@@ -52,6 +53,7 @@ Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curat
 - **Test env nuance:** `npm test` splits into `test:unit` (pure) and `test:live` (contracts/reconciliation/findings); Playwright E2E reads `PLAYWRIGHT_MODULE_PATH` and `E2E_STATIC=1` / `E2E_BASE_URL`.
 - **One coverage rule:** a rate needs offices with 80% of the voters (`site/src/server/state-rate-math.ts:MIN_COVERAGE`), and a state also none missing that holds over 15% of them (`site/src/server/state-rate-math.ts:MAX_MISSING_COUNTY_SHARE`), except where one row covers the whole state. A state notes its coverage below 85% and a county below 95%; above that the page says nothing.
 - **A state's ratio is a sum over a sum:** voters per poll worker and spending per voter add up only counties (or towns) that gave both numbers (`site/src/server/core-store.ts:ratioPlaces`). The middle county appears only as a spread.
+- **An adjusted rate never stands alone:** in "Chart and compare", counties rank by a rate adjusted for their size (`sortBy=value`), or by the raw one (`sortBy=raw`). The raw rate and its two counts always show next to it. It is an estimate, never a correction, and place pages, totals and state rates don't use it. A finding also needs the low end of its adjusted rate above nine in ten similar counties (`site/src/server/small-counties.ts:lowEnd`). `functions/prior_weight` and `functions/adjusted_rate` are the same rules in SQL, and `site/src/server/small-counties.test.ts` runs their cases.
 - **Provisional denominator has two homes:** `site/src/server/state-rate-math.ts:provisionalOutcomes` and `functions/provisional_outcomes/function.json` follow EAC Appendix D. `site/src/server/state-rate-math.test.ts` runs the function's own cases on the site's copy, so change both together.
 - **Copy lives upstream:** Table/column descriptions come from the published catalog (`wording.json` / `columns.json` in `expert-answers`), not hardcoded duplicates in `site/`.
 

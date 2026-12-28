@@ -4,6 +4,7 @@ import { api } from '../api';
 import type { ExploreLevel, ExploreResponse } from '../../server/types';
 import { ApiLink } from '../components/ApiLink';
 import { ErrorState, LoadingState, StatusChip } from '../components/UiPrimitives';
+import { AdjustedRate, AdjustedRateKey, chartEnd } from '../components/AdjustedRate';
 import { ScatterPlot, StateTileMap } from '../components/Charts';
 import { SortHeader } from '../components/SortableTable';
 import { YearNotice } from '../components/PlaceSections';
@@ -11,7 +12,6 @@ import { countyPath, statePath, townPath } from '../../places';
 import { nextSort } from '../sort';
 import { usePageTitle } from '../site';
 import { useLatest } from '../use-latest';
-import { formatWilsonCI } from '../../server/analytics';
 
 /** The page of a place in the results, for the year on screen. */
 function pagePath(place: { id: string; stateAbbr: string; countyFips: string | null }, data: ExploreResponse): string {
@@ -200,10 +200,10 @@ export function ExplorePage({ initialData = null }: { initialData?: ExploreRespo
     const next = nextSort({ key: sortBy, dir: sortDir }, col, col !== 'name');
     setParam({ sortBy: next.key, sortDir: next.dir });
   };
-  const showsWilsonCI =
-    data !== null &&
-    (data.measureUnit === 'percent' ||
-      data.rows.some((r) => r.wilsonLow !== null && r.wilsonHigh !== null));
+  const showsRange = data !== null && (data.measureUnit === 'percent' || data.rows.some((r) => r.formattedRange !== null));
+  // The arrows of the rate's column turn the order around, whichever of its two rates the table is ranked by.
+  const rateSort = sortBy === 'raw' ? 'raw' : 'value';
+  const end = data ? chartEnd(data.rows) : 0;
 
   return (
     <div className="py-10">
@@ -215,7 +215,7 @@ export function ExplorePage({ initialData = null }: { initialData?: ExploreRespo
               Chart and compare
             </h1>
             <p className="text-[16px] text-[var(--ink-soft)] mt-2 mb-0">
-              Pick a measure, compare states, counties or towns, and download the table. Margins of error
+              Pick a measure, compare states, counties or towns, and download the table. Likely ranges
               and reporting scores are included.
             </p>
           </div>
@@ -449,6 +449,7 @@ export function ExplorePage({ initialData = null }: { initialData?: ExploreRespo
 
                 {view === 'table' && (
                   <div className="space-y-4">
+                    {!isEmpty && <AdjustedRateKey data={data} end={end} onRank={(by) => setParam({ sortBy: by, sortDir: 'desc' })} />}
                     <div
                       className="table-scroll"
                       tabIndex={0}
@@ -459,13 +460,14 @@ export function ExplorePage({ initialData = null }: { initialData?: ExploreRespo
                         <thead>
                           <tr>
                             <SortHeader label="Place" dir={sortBy === 'name' ? sortDir : null} onSort={() => toggleSort('name')} />
-                            <SortHeader label={data.measureLabel} dir={sortBy === 'value' ? sortDir : null} onSort={() => toggleSort('value')} />
+                            <SortHeader label={data.measureLabel} dir={sortBy === rateSort ? sortDir : null} onSort={() => toggleSort(rateSort)} />
                             {data.compareWithLabel && (
                               <SortHeader label={data.compareWithLabel} dir={sortBy === 'compareValue' ? sortDir : null} onSort={() => toggleSort('compareValue')} />
                             )}
                             <SortHeader label="Status" dir={sortBy === 'status' ? sortDir : null} onSort={() => toggleSort('status')} />
                             <SortHeader
-                              label={showsWilsonCI ? 'Margin of error (95%)' : 'Distance from typical (z)'}
+                              label={showsRange ? 'Likely range' : 'Distance from typical (z)'}
+                              sortName={showsRange ? 'how wide the likely range is' : undefined}
                               dir={sortBy === 'margin' ? sortDir : null}
                               onSort={() => toggleSort('margin')}
                             />
@@ -507,7 +509,7 @@ export function ExplorePage({ initialData = null }: { initialData?: ExploreRespo
                                   )}
                                 </td>
                               <td className="font-mono-data font-semibold">
-                                {r.formattedValue}
+                                <AdjustedRate row={r} unit={data.measureUnit} end={end} byRaw={data.sortBy === 'raw'} />
                                 {r.partialCoverage !== null && r.partialCoverage !== undefined && (
                                   <span
                                     title={r.coverageNote ?? undefined}
@@ -524,14 +526,7 @@ export function ExplorePage({ initialData = null }: { initialData?: ExploreRespo
                                 <StatusChip status={r.status} label={r.statusLabel} />
                               </td>
                               <td className="font-mono-data text-[12px] text-[var(--ink-muted)] whitespace-nowrap">
-                                {r.wilsonLow !== null && r.wilsonHigh !== null
-                                  ? formatWilsonCI(
-                                      { rate: 0, low: r.wilsonLow, high: r.wilsonHigh, n: 0 },
-                                      data.measureUnit,
-                                    )
-                                  : r.zScore !== null
-                                    ? `z = ${r.zScore.toFixed(2)}`
-                                    : '—'}
+                                {r.formattedRange ?? (r.zScore !== null ? `z = ${r.zScore.toFixed(2)}` : '—')}
                               </td>
                                 <td className="font-mono-data">
                                   {r.reportingPct !== null ? `${Math.round(r.reportingPct * 100)}%` : '—'}

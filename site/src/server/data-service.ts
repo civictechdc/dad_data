@@ -3,6 +3,7 @@ import { countMissingReason, earliestSameDayRegistrationRule, isNoRegistrationRu
 import { allTableCorrectionSummaries } from './table-corrections-meta.js';
 import { addUp, filedCounts, isChecked, isRateKey, kindOf, MIN_FULL_COVERAGE, noMetric, OFFICE_COLUMNS, POLLING_PLACE_YEARS, RATES, readCounts, whyUnusable, type Count, type Metric, type Missing, type Office, type RateKey } from './offices.js';
 import { dataBehindCounty, dataBehindState, spreadLine } from './show-data.js';
+import { MIN_CASES } from './small-counties.js';
 import { MOST_VOTERS, partialShare, provisionalOutcomes } from './state-rate-math.js';
 import { comparedFiles, loadMoreAnswers, otherAnswers, votesForPresident } from './compared.js';
 import { exploreCsv, exploreData, type ExploreQueryParams } from './explore.js';
@@ -2863,6 +2864,7 @@ export async function getMethodPayload() {
       },
       lowReportingPct: Math.round(LOW_REPORTING_THRESHOLD * 100),
       minWaitAnswers: MIN_WAIT_ANSWERS,
+      minCases: MIN_CASES,
       placesNow: store.findings.filter((f) => f.kind === 'place').length,
       patternsNow: store.findings.filter((f) => f.kind === 'pattern').length,
     },
