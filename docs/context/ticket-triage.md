@@ -1,7 +1,7 @@
 # Ticket Triage Specialist Brief (`docs/context/ticket-triage.md`)
 
 - **Owned paths:** `docs/context/ticket-triage.md` (audit-first read-only over primary `.tickets/`; mutates `.tickets/` only in explicit Execute Mode)
-- **Last verified commit:** `bbbd69b` (2026-12-28)
+- **Last verified commit:** `4e3222c` (2026-12-28)
 - **Expert pod:** `expert-triage`
 - **Related briefs:** [INDEX.md](INDEX.md) · [TRADEOFFS.md](TRADEOFFS.md) · [SWARM_MISSION.md](SWARM_MISSION.md) · [graph-explorer.md](graph-explorer.md) · [eavs-upstream.md](eavs-upstream.md)
 
@@ -27,18 +27,17 @@ Execute Mode runs only after explicit coordinator or user approval, applies edit
   - `.agents/skills/dad-data-ticket-triage/scripts/tk_cluster.py:cmd_hygiene` — audits open tickets for `missing_tags`, `non_canonical_tags` (`CANONICAL_TAGS`), `missing_priority`, `missing_acceptance`, `broken_file_ref`, `home_path_leak` (`_LEAK_PATS`), transitive `P0`/`P1` `priority_inversion`, and `eavs_fork_pin_reminder` (`FORK_PIN_PREFIXES`).
 - `.agents/skills/dad-data-ticket-triage/scripts/test_tk_cluster.py:TkClusterTest` (`476`L) — 13 pure-stdlib `unittest` cases covering empty/missing `.tickets/`, cache recovery, ranking, clustering, seams, cross-pod impact, path traversal/symlink escape rejection, `--semantic` removal, and planted negative controls.
 
-### Live Backlog Baseline (`bbbd69b`)
+### Live Backlog Baseline (`4e3222c`)
 
-- **Post-Wave-1 shape (55 total):** `47` open (`40` `open`, `7` `in_progress`; `1` P0, `22` P1, `20` P2, `4` P3), `8` closed (`5` Wave 1 completions + `3` Wave 2 exact-duplicate merges: `seicdd-kx4a` -> `seeufdd-v8sa`, `seicdd-zfqq` -> `seeufdd-ryit`, `seicdd-ud78` -> `seeufdd-9nd1`/`seeufdd-zuxy`/`seeufdd-k5bb`).
-- **Hygiene & graph gate:** `0` violations (`tk_cluster.py hygiene`, repaired from `17` across 8 open tickets), `0` dependency cycles (`tk dep cycle`), `6` `eavs_fork_pin_reminder` notices, `25` quarantined open tickets preserved untouched in status/priority, and `1` `>= 0.35` similarity pair (`seeufdd-9nd1` vs. `seeufdd-zuxy`, `0.471` — verified non-duplicate sibling DocSpec functions).
-- **Top P0/P1 seam hotspots (coordination bottlenecks):**
-  - `limits.json` (`6`: P0 `in_progress` `seqpedd-6fnn` + 5 `eavs-migration` P1s `seeufdd-9nd1`, `seeufdd-k5bb`, `seeufdd-ryit`, `seeufdd-v8sa`, `seeufdd-zuxy`).
-  - `tests/test_answer_tables.py` (`6`) & `tests/test_answers.py` (`4`) — 3-rule answer SQL & `eavs` asset migration (`sea7dd-7h8h`, `sea7dd-8zsh`, `sea7dd-9y34`, `seeufdd-159w`, `seeufdd-zuxy`, `sege0dd-0b4r`).
-  - `eavs_clc:eavs/fips.py` (`4`) & `eavs_clc:eavs/io.py` (`3`) — native DDK function ports (`seeufdd-9nd1`, `seeufdd-ryit`, `seeufdd-v8sa`, `seeufdd-zuxy`).
-  - `answers.ddk.json` (`3`), `answers.py` (`3`), `answers/assets/corrections.csv` (`3`), `answers/assets/upstream_errata.csv` (`3`) — errata/corrections & catalog migration (`sea7dd-8zsh`, `sea7dd-9y34`, `seeufdd-159w`, `seeufdd-k5bb`, `sege0dd-0b4r`, `sege0dd-il74`, `sej3dd-itpt`).
-  - `site/package.json` (`3`), `site/src/server/search.ts` (`2` `in_progress`: `sej3dd-ewv4`, `sesfdd-mp48`), `site/src/server/data-service.ts` (`2` P1; `5` all-priority).
-  - `publish.py` & `tests/test_publish.py` (`2` P1: `seqpedd-k0bv`, `seqpedd-lxt7`; `6`/`5` all-priority).
-  - `tools/nc_mail_arrival/reingest_nc_mail_dates.py` (`2` P1 `in_progress` privacy: `sesfdd-voyu`, `sestddd-kgoc`) and `tools/r2_silver_intake/r2_silver_intake/cli/normalize_r2_archives.py`, `tools/r2_silver_intake/r2_silver_intake/cli/normalize_r2_chunked.py`, `tools/r2_silver_intake/r2_silver_intake/cli/normalize_r2_silver.py` (`2` P1 each: `sesfdd-p78l`, `sestddd-fthg`).
+- **Wave 4 post-cleanup shape (91 total):** `62` open (`48` `open`, `14` `in_progress`; `0` P0, `23` P1, `34` P2, `5` P3), `29` closed, `31` quarantined (`in_progress`/`privacy`/`survey-quality`/`eavs-upstream`). Zero exact open duplicates (`sejw8dd-uf9j` vs. `sejw8dd-xjvw` at `0.372` is an intentional `answers/` -> `sources/` dep chain); `0` hygiene violations (`tk_cluster.py hygiene`, repaired from `9`); `0` dependency cycles (`tk dep cycle`); `4` `eavs_fork_pin_reminder` notices (`seeufdd-159w`, `seeufdd-55az`, `seeufdd-k5bb`, `seeufdd-zuxy`).
+- **Wave 4 Execute Mode repairs applied (strictly preserving all quarantines):**
+  - **9 `broken_file_ref` violations -> `0`:** qualified bare filenames in `dd-fiqc` (4 refs) and `dd-nw0l` (5 refs) to exact repo paths under `site/src/client/{components,pages}/` and `site/src/server/`.
+  - **Partially shipped by `0913898` (scoped open, not closed):** `dd-fiqc` (remaining: `ZipPage.tsx` broadsheet + `TopicPage.tsx` `VendorLedger`), `dd-nw0l` (remaining: mounting `MailVoterRollEssay` on `TopicPage.tsx`/`ZipPage.tsx` + E2E), and `dd-ns9e` (remaining: `dim-cd-118/119/120` & `sldu`/`sldl` federation edges + 5 territory delegates).
+  - **Partially superseded by Wave 3 (scope-trimmed):** `seaadd-hcvx` (`origin/claude/project-thread-n2zcop` `53b8efe` safe to retire, while `origin/claude/project-thread-7wsmvz` now holds 3 new unmerged commits `7229da8`..`49a67f4` — do NOT blind-close), `seqpedd-gn74` (`publish.py` `985L -> 945L` via `publish_gates.py` `119L` in `ffdb4c0`, still `> 600L` and `publish_copies`/`reader` ETag CAS unshipped), `seaw5dd-1te0` (removed live `EAVS_SENTINEL_LABELS` wired in `site/src/client/pages/StatePage.tsx:16,120-122` by `bbc1b89`), and `seeufdd-159w` (CT CSV vendored for `functions/precinct_towns` in `976fb82`, while `answers/assets/` still needs both CSVs to drop `answers.py:347` and `tests/test_known_errors.py:111`).
+  - **Sister-branch hold (`feat/b5-dad-council`):** `dd-d4js`, `dd-ilkm`, and `dd-bhj1` kept open until sister branch lands.
+- **Top P1 seam hotspots (coordination bottlenecks at `4e3222c`):**
+  - `answers.ddk.json` (`9` P1), `project.ddk.json` (`5` P1), `site/src/server/data-service.ts` (`5` P1), `tests/test_answer_tables.py` (`5` P1), `tests/test_answers.py` (`5` P1), `answers/assets/upstream_errata.csv` (`4` P1).
+  - `answers.py`, `answers/assets/corrections.csv`, `answers/sources.json`, `columns.json`, `limits.json`, `site/src/client/components/CountyPressKit.tsx`, `site/src/client/pages/{CountyPage,TopicPage,ZipPage}.tsx`, `site/src/server/core-store.ts`, `tests/test_contracts.py`, `tests/test_district_spine_s2.py`, `tests/test_known_errors.py`, and `tools/r2_silver_intake/r2_silver_intake/cli/build_silver_gold_rollups.py` (`3` P1 each).
 
 ## Invariants & Gotchas
 
