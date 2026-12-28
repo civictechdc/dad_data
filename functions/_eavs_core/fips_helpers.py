@@ -11,19 +11,28 @@ from __future__ import annotations
 from collections.abc import Sequence
 import re
 
+import numpy as np
 import pandas as pd
 import pyarrow as pa
 
 _NULL_TOKENS: frozenset[str] = frozenset({"", "nan", "none", "<na>", "0<na>", "na", "null"})
 _WHITESPACE_RE: re.Pattern[str] = re.compile(r"\s+")
 _FOUR_TUPLE_COLS: tuple[str, ...] = ("Year", "State_Abbr", "FIPSCode", "Jurisdiction_Name")
+_EXACT_INT_FLOAT64_LIMIT: float = float(1 << 53)
+
+
+def _unwrap_scalar(value: object) -> object:
+    return value.as_py() if isinstance(value, pa.Scalar) else value
 
 
 def normalize_fips_scalar(raw: object) -> str | None:
     """Normalize a single raw EAVS FIPS value to a 2-, 5-, or 10-digit string or None."""
-    if isinstance(raw, pa.Scalar):
-        raw = raw.as_py()
-    if raw is None or pd.isna(raw):
+    raw = _unwrap_scalar(raw)
+    if raw is None:
+        return None
+    if not pd.api.types.is_scalar(raw):
+        raise ValueError(f"Expected scalar FIPS value, got {type(raw).__name__}.")
+    if pd.isna(raw):
         return None
     text = str(raw).strip()
     if text.lower() in _NULL_TOKENS:
@@ -65,14 +74,35 @@ def make_normalized_4tuple_key(df: pd.DataFrame) -> pd.Series:
     if df.empty:
         return pd.Series([], index=df.index, dtype=pd.ArrowDtype(pa.string()))
 
-    years_num = pd.to_numeric(df["Year"], errors="coerce")
-    years = [str(int(v)) if v is not None and not pd.isna(v) else "" for v in years_num.tolist()]
+    years_raw = [_unwrap_scalar(v) for v in df["Year"].tolist()]
+    years_num = pd.to_numeric(
+        pd.Series(
+            [np.nan if isinstance(v, (bool, np.bool_)) else v for v in years_raw],
+            index=df.index,
+        ),
+        errors="coerce",
+    )
+    years = [
+        str(int(v))
+        if v is not None
+        and not pd.isna(v)
+        and np.isfinite(float(v))
+        and float(v) == np.trunc(float(v))
+        and abs(float(v)) < _EXACT_INT_FLOAT64_LIMIT
+        else ""
+        for v in years_num.tolist()
+    ]
     states = [
-        "" if v is None or pd.isna(v) else str(v).strip().upper() for v in df["State_Abbr"].tolist()
+        ""
+        if (sv := _unwrap_scalar(v)) is None or not pd.api.types.is_scalar(sv) or pd.isna(sv)
+        else str(sv).strip().upper()
+        for v in df["State_Abbr"].tolist()
     ]
     fips_vals = [normalize_fips_scalar(v) or "" for v in df["FIPSCode"].tolist()]
     jnames = [
-        "" if v is None or pd.isna(v) else _WHITESPACE_RE.sub(" ", str(v).strip()).upper()
+        ""
+        if (jv := _unwrap_scalar(v)) is None or not pd.api.types.is_scalar(jv) or pd.isna(jv)
+        else _WHITESPACE_RE.sub(" ", str(jv).strip()).upper()
         for v in df["Jurisdiction_Name"].tolist()
     ]
     keys = [

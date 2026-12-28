@@ -22,6 +22,8 @@ def clean_opt_str_scalar(value: object) -> str | None:
         value = value.as_py()
     if value is None:
         return None
+    if not pd.api.types.is_scalar(value):
+        raise ValueError(f"Expected scalar value, got {type(value).__name__}.")
     if isinstance(value, str):
         text = value.strip()
         return None if text.lower() in _OPT_STR_NULL_TOKENS else text

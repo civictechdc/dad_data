@@ -27,11 +27,17 @@ CT_CROSSWALK_COLUMNS: tuple[str, ...] = (
 )
 _EXTRA = object()
 _MISSING = object()
+_CT_LEGACY_FIPS_RE = re.compile(r"\A09[0-9]{8}\Z")
+_CT_PR_FIPS_RE = re.compile(r"\A09[0-9]{3}\Z")
 
 
 def load_ct_town_table(ct_crosswalk_path: Path | None = None) -> dict[str, tuple[str, str]]:
     """Return ``{legacy_cousub_fips: (planning_region_fips, town_name)}`` for CT's 169 towns."""
+    if ct_crosswalk_path is not None and not str(ct_crosswalk_path).strip():
+        raise ValueError("CT town crosswalk path must not be blank.")
     path = CT_TOWN_CROSSWALK_PATH if ct_crosswalk_path is None else Path(ct_crosswalk_path)
+    if path.is_dir():
+        raise ValueError(f"CT town crosswalk path must be a file, got directory {path!r}.")
     out: dict[str, tuple[str, str]] = {}
     with path.open("r", encoding="utf-8", newline="") as fh:
         reader = csv.DictReader(fh, restkey=_EXTRA, restval=_MISSING)
@@ -47,6 +53,10 @@ def load_ct_town_table(ct_crosswalk_path: Path | None = None) -> dict[str, tuple
             town_name = str(row["town_name"]).strip()
             if not legacy or not pr_fips or not town_name:
                 raise ValueError(f"Blank field at line {line_no} in CT town crosswalk {path}.")
+            if not _CT_LEGACY_FIPS_RE.fullmatch(legacy) or not _CT_PR_FIPS_RE.fullmatch(pr_fips):
+                raise ValueError(
+                    f"Invalid CT FIPS format ({legacy!r}, {pr_fips!r}) at line {line_no} in {path}."
+                )
             if legacy in out:
                 raise ValueError(
                     f"Duplicate legacy_cousub_fips {legacy!r} at line {line_no} in {path}."

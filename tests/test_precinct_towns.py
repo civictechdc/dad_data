@@ -238,6 +238,32 @@ def test_core_helpers_standalone_and_edge_cases():
     # Unicode digits are not treated as ASCII FIPS digits for zero-padding.
     assert normalize_fips_scalar("١٢٣") == "١٢٣"
     assert normalize_fips_scalar("٠٨") == "٠٨"
+    with pytest.raises(ValueError, match="Expected scalar value"):
+        clean_opt_str_scalar([1, 2])
+    with pytest.raises(ValueError, match="Expected scalar value"):
+        clean_opt_str_scalar(pa.scalar([1, 2]))
+    with pytest.raises(ValueError, match="Expected scalar FIPS value"):
+        normalize_fips_scalar([1, 2])
+    edge_keys = make_normalized_4tuple_key(
+        pd.DataFrame(
+            {
+                "Year": [float("inf"), 2024.5, True, 2024.0],
+                "State_Abbr": pd.Series(
+                    [pa.scalar(None, type=pa.string()), "ct", "CT", "CT"], dtype=object
+                ),
+                "FIPSCode": ["0900108070", "0900108070", "0900108070", "0900108070"],
+                "Jurisdiction_Name": pd.Series(
+                    [pa.scalar(None, type=pa.string()), "a", "b", " c "], dtype=object
+                ),
+            }
+        )
+    )
+    assert edge_keys.tolist() == [
+        "\x1f\x1f0900108070\x1f",
+        "\x1fCT\x1f0900108070\x1fA",
+        "\x1fCT\x1f0900108070\x1fB",
+        "2024\x1fCT\x1f0900108070\x1fC",
+    ]
     for blank in ("", "<NA>", "0<NA>", "nan", "null", "NA", "None", None, pd.NA):
         assert normalize_fips_scalar(blank) is None
     assert normalize_fips_series(pd.Series(["", "0<NA>", "900108070", None])).isna().tolist() == [
@@ -266,10 +292,19 @@ def test_load_ct_town_table_integrity_di_and_negative_controls(tmp_path: Path):
     table = load_ct_town_table()
     assert len(table) == 169
     assert len({pr for pr, _ in table.values()}) == 9
-    assert all(len(fips) == 10 and fips.isdigit() for fips in table)
-    assert all(len(pr) == 5 and pr.isdigit() and bool(name) for pr, name in table.values())
+    assert all(len(fips) == 10 and fips.isascii() and fips.isdigit() for fips in table)
+    assert all(
+        len(pr) == 5 and pr.isascii() and pr.isdigit() and bool(name) for pr, name in table.values()
+    )
     assert table["0900108070"] == ("09120", "BRIDGEPORT TOWN")
     assert table["0900337070"] == ("09110", "HARTFORD TOWN")
+
+    for blank_path in ("", "   ", Path("   ")):
+        with pytest.raises(ValueError, match="must not be blank"):
+            load_ct_town_table(blank_path)  # type: ignore[arg-type]
+    for dir_path in (Path(""), tmp_path):
+        with pytest.raises(ValueError, match="must be a file"):
+            load_ct_town_table(dir_path)
 
     custom = tmp_path / "ct_custom.csv"
     custom.write_text(
@@ -306,6 +341,26 @@ def test_load_ct_town_table_integrity_di_and_negative_controls(tmp_path: Path):
         ),
         ("header_only.csv", "legacy_cousub_fips,planning_region_fips,town_name\n", "no rows"),
         ("empty.csv", "", "header"),
+        (
+            "bad_fips.csv",
+            "legacy_cousub_fips,planning_region_fips,town_name\nBAD_FIPS,NOT5,BRIDGEPORT TOWN\n",
+            "Invalid CT FIPS format",
+        ),
+        (
+            "truncated_fips.csv",
+            "legacy_cousub_fips,planning_region_fips,town_name\n900108070,9120,BRIDGEPORT TOWN\n",
+            "Invalid CT FIPS format",
+        ),
+        (
+            "non_ct_prefix.csv",
+            "legacy_cousub_fips,planning_region_fips,town_name\n2500108070,09120,BRIDGEPORT TOWN\n",
+            "Invalid CT FIPS format",
+        ),
+        (
+            "unicode_digits.csv",
+            "legacy_cousub_fips,planning_region_fips,town_name\n٠٩٠٠١٠٨٠٧٠,٠٩١٢٠,BRIDGEPORT TOWN\n",
+            "Invalid CT FIPS format",
+        ),
     ]
     for fname, body, match in bad_cases:
         bad = tmp_path / fname
@@ -664,3 +719,80 @@ def test_run_py_non_empty_and_empty(monkeypatch: pytest.MonkeyPatch):
     )
     assert empty_out.empty
     assert empty_out["canonical_geo_id"].dtype == "string"
+
+    # NA Year, NA State_Abbr, duplicate caller indices [0, 0] across ME/CT, and mixed direct path.
+    edge_towns = pd.concat(
+        [
+            towns_df,
+            pd.DataFrame(
+                [
+                    {
+                        "State_Abbr": "ME",
+                        "canonical_geo_id": "2300560545",
+                        "cousub_geoid_10": "2300560545",
+                        "Jurisdiction_Name": "PORTLAND",
+                        "county_fips_2022": "23005",
+                        "is_multi_county_vcu": False,
+                        "first_eavs_year": 2024,
+                        "last_eavs_year": 2024,
+                        "reporting_years_csv": "2024",
+                    },
+                    {
+                        "State_Abbr": "XX",
+                        "canonical_geo_id": "9999900001",
+                        "cousub_geoid_10": "9999900001",
+                        "Jurisdiction_Name": "DIRECT TOWN",
+                        "county_fips_2022": "99999",
+                        "is_multi_county_vcu": False,
+                        "first_eavs_year": 2024,
+                        "last_eavs_year": 2024,
+                        "reporting_years_csv": "2024",
+                    },
+                ]
+            ),
+        ],
+        ignore_index=True,
+    )
+    edge_precincts = pd.DataFrame(
+        [
+            {
+                "Year": 2024,
+                "State_Abbr": "ME",
+                "county_fips_2022": "23005",
+                "precinct": "2024:ME:23005:60545",
+                "canonical_geo_id": pd.NA,
+            },
+            {
+                "Year": pd.NA,
+                "State_Abbr": "CT",
+                "county_fips_2022": "09120",
+                "precinct": "2024:CT:09120:12-BRIDGEPORT DIST 1",
+                "canonical_geo_id": pd.NA,
+            },
+            {
+                "Year": 2024,
+                "State_Abbr": pd.NA,
+                "county_fips_2022": "09120",
+                "precinct": "2024:CT:09120:UNMATCHED",
+                "canonical_geo_id": pd.NA,
+            },
+            {
+                "Year": 2024,
+                "State_Abbr": "XX",
+                "county_fips_2022": "99999",
+                "precinct": "2024:XX:99999:DIRECT",
+                "canonical_geo_id": "9999900001",
+            },
+        ],
+        index=[0, 0, 5, 5],
+    )
+    edge_out = fn(
+        {"precincts": _FakeArrowTable(edge_precincts), "towns": _FakeArrowTable(edge_towns)},
+        {},
+    )
+    assert edge_out.index.tolist() == [0, 0, 5, 5]
+    assert edge_out["canonical_geo_id"].dtype == "string"
+    assert edge_out["canonical_geo_id"].iloc[0] == "2300560545"
+    assert edge_out["canonical_geo_id"].iloc[1] == "0900108070"
+    assert pd.isna(edge_out["canonical_geo_id"].iloc[2])
+    assert edge_out["canonical_geo_id"].iloc[3] == "9999900001"

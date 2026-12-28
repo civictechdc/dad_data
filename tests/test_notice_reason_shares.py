@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import sys
 import types
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -16,8 +17,10 @@ import pytest
 
 from functions._eavs_core.coverage import (
     MIN_COVERAGE_SHARE,
+    build_matched_state_rate,
     combine_dual_voter_base_coverage,
     combine_rate_sentinels,
+    verified_zero_denom_mask,
 )
 from functions._eavs_core.fips_helpers import align_by_eavs_row_id_or_4tuple
 from functions._eavs_core.sentinels import (
@@ -593,6 +596,157 @@ def test_run_py_non_empty_pre_2024_and_empty_survey(monkeypatch: pytest.MonkeyPa
     )
     assert empty_null.empty
     assert list(empty_null.columns) == run_mod.COLUMNS
+
+    # All-null State_Abbr with valid Year=2024 returns typed empty frame (never KeyError).
+    null_state = pd.DataFrame({"Year": [2024], "State_Abbr": [pd.NA], "confnotc_tot": [100.0]})
+    empty_state = run_mod.notice_reason_shares(
+        {"survey": _FakeArrowTable(null_state), "answer_codes": _FakeArrowTable(pd.DataFrame())},
+        {},
+    )
+    assert empty_state.empty
+    assert list(empty_state.columns) == run_mod.COLUMNS
+
+    # 4-tuple fallback still works when eavs_row_id and FIPSCode are all-null on both sides.
+    mt_survey = pd.DataFrame(
+        {
+            "eavs_row_id": [pd.NA],
+            "Year": [2024],
+            "State_Abbr": ["MT"],
+            "FIPSCode": [pd.NA],
+            "Jurisdiction_Name": ["BEAVERHEAD COUNTY"],
+            "regist_tot": [600.0],
+            "turnout_tot": [450.0],
+            "confnotc_tot": [50.0],
+            "confrsn_moved": [np.nan],
+        }
+    )
+    mt_codes = pd.DataFrame(
+        {
+            "eavs_row_id": [pd.NA],
+            "Year": [2024],
+            "State_Abbr": ["MT"],
+            "FIPSCode": [pd.NA],
+            "Jurisdiction_Name": ["  beaverhead   county "],
+            "confrsn_moved": [-99.0],
+        }
+    )
+    mt_out = run_mod.notice_reason_shares(
+        {"survey": _FakeArrowTable(mt_survey), "answer_codes": _FakeArrowTable(mt_codes)},
+        {},
+    )
+    mt_moved = mt_out[mt_out["reason_key"] == "confrsn_moved"]
+    assert len(mt_moved) == 1
+    assert pd.isna(mt_moved["share_of_notices"].iloc[0])
+    assert bool(mt_moved["meets_coverage_threshold"].iloc[0]) is False
+
+    # Non-finite, fractional, boolean, and string Year inputs are handled cleanly.
+    mixed_year = pd.DataFrame(
+        {
+            "eavs_row_id": ["r_inf", "r_frac", "r_bool", "r_str"],
+            "Year": pd.Series([float("inf"), 2024.5, True, "2024"], dtype=object),
+            "State_Abbr": ["GA", "GA", "GA", "GA"],
+            "FIPSCode": ["1300100000", "1300300000", "1300500000", "1300700000"],
+            "Jurisdiction_Name": ["A", "B", "C", "D"],
+            "regist_tot": [100.0, 100.0, 100.0, 1000.0],
+            "turnout_tot": [80.0, 80.0, 80.0, 800.0],
+            "confnotc_tot": [10.0, 10.0, 10.0, 200.0],
+            "confrsn_moved": [5.0, 5.0, 5.0, 80.0],
+        }
+    )
+    mixed_out = run_mod.notice_reason_shares(
+        {"survey": _FakeArrowTable(mixed_year), "answer_codes": _FakeArrowTable(pd.DataFrame())},
+        {},
+    )
+    mixed_moved = mixed_out[mixed_out["reason_key"] == "confrsn_moved"]
+    assert len(mixed_moved) == 1
+    assert mixed_moved["Year"].iloc[0] == 2024
+    assert mixed_moved["share_of_notices"].iloc[0] == pytest.approx(0.40)
+    assert bool(mixed_moved["meets_coverage_threshold"].iloc[0]) is True
+
+    # Boolean-only Year column returns typed empty frame.
+    bool_year = pd.DataFrame({"Year": [True, False], "State_Abbr": ["GA", "GA"]})
+    assert run_mod.notice_reason_shares(
+        {"survey": _FakeArrowTable(bool_year), "answer_codes": _FakeArrowTable(pd.DataFrame())},
+        {},
+    ).empty
+
+
+def test_coverage_shared_branches_and_zero_future_warnings():
+    # verified_zero_denom_mask for "mail", "prov", and "reg" (and -88/-99 exclusion).
+    vzd_df = pd.DataFrame(
+        {
+            "Year": [2024, 2024, 2024],
+            "State_Abbr": ["CA", "CA", "CA"],
+            "turnout_mail": [0.0, 0.0, 5.0],
+            "prov_tot": [0.0, 0.0, 1.0],
+            "reg_tot": [0.0, 0.0, 10.0],
+        }
+    )
+    denom = pd.Series([0.0, 0.0, 0.0])
+    numer = pd.Series([0.0, np.nan, 0.0])
+    numer_sent = pd.Series([np.nan, -88.0, np.nan])
+    for kind in ("mail", "prov", "reg"):
+        mask = verified_zero_denom_mask(vzd_df, kind, denom, numer, numer_sent=numer_sent)
+        assert mask.tolist() == [True, False, False]
+
+    # exclude_numer_gt_denom=True, exempt_rows, max_year, _include_missing_jur_share=True,
+    # and _resolve_sentinel_fallback_weight Pass 2 (partial coverage of active sentinel rows).
+    ts = pd.DataFrame(
+        {
+            "Year": [2020, 2020, 2020, 2022, 2024, 2024, 2024],
+            "State_Abbr": ["ME", "ME", "ME", "ME", "ME", "ME", pd.NA],
+            "regist_tot": [900.0, 100.0, np.nan, 100.0, 100.0, np.nan, 50.0],
+            "turnout_tot": [720.0, 80.0, 10.0, 80.0, 0.0, 20.0, 40.0],
+        }
+    )
+    num = pd.Series([45.0, 20.0, np.nan, 10.0, np.nan, np.nan, 10.0])
+    den = pd.Series([90.0, 10.0, 0.0, 20.0, 0.0, 0.0, 20.0])
+    sent = pd.Series([np.nan, np.nan, np.nan, np.nan, -99.0, -88.0, np.nan])
+    exempt = pd.Series([False, False, True, False, False, False, False])
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", FutureWarning)
+        res = build_matched_state_rate(
+            ts,
+            ["State_Abbr", "Year"],
+            "test_rate",
+            num,
+            den,
+            exempt_rows=exempt,
+            numer_sentinel=sent,
+            max_year=2022,
+            exclude_numer_gt_denom=True,
+            _include_missing_jur_share=True,
+        )
+    assert not [w for w in caught if issubclass(w.category, FutureWarning)]
+    assert "__test_rate_max_missing_jur_share" in res.columns
+    me_2020 = res[(res["State_Abbr"] == "ME") & (res["Year"] == 2020)].iloc[0]
+    assert me_2020["test_rate_reporting_jurisdictions"] == 1
+    assert me_2020["test_rate"] == pytest.approx(0.5)
+    me_2024 = res[(res["State_Abbr"] == "ME") & (res["Year"] == 2024)].iloc[0]
+    assert pd.isna(me_2024["test_rate"])
+    assert pd.isna(me_2024["test_rate_coverage_share"])
+    assert me_2024["test_rate_reporting_jurisdictions"] == 0
+
+    # Pass 2 sentinel fallback picks the candidate covering the most active sentinel rows.
+    fb_ts = pd.DataFrame(
+        {
+            "Year": [2024, 2024, 2024],
+            "State_Abbr": ["ME", "ME", "ME"],
+            "regist_tot": [100.0, np.nan, np.nan],
+            "turnout_tot": [np.nan, 50.0, 50.0],
+        }
+    )
+    fb_out = build_matched_state_rate(
+        fb_ts,
+        ["State_Abbr", "Year"],
+        "fb_rate",
+        pd.Series([np.nan, np.nan, np.nan]),
+        pd.Series([0.0, 0.0, 0.0]),
+        numer_sentinel=pd.Series([-99.0, -88.0, -88.0]),
+    )
+    assert fb_out["fb_rate_not_applicable_share"].iloc[0] == pytest.approx(1.0)
+    assert fb_out["fb_rate_not_available_share"].iloc[0] == pytest.approx(0.0)
 
 
 def test_negative_controls(monkeypatch: pytest.MonkeyPatch):

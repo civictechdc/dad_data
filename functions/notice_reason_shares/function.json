@@ -713,6 +713,230 @@
         "answer_codes": []
       },
       "expected": []
+    },
+    {
+      "name": "non_empty_answer_codes_and_low_coverage_suppression",
+      "inputs": {
+        "survey": [
+          {
+            "eavs_row_id": "2024|TX|4800100000",
+            "Year": 2024,
+            "State_Abbr": "TX",
+            "State_Full": "Texas",
+            "FIPSCode": "4800100000",
+            "Jurisdiction_Name": "ANDERSON COUNTY",
+            "regist_tot": 700.0,
+            "turnout_tot": 560.0,
+            "confnotc_tot": 70.0,
+            "confrsn_moved": 35.0
+          },
+          {
+            "eavs_row_id": "2024|TX|4800300000",
+            "Year": 2024,
+            "State_Abbr": "TX",
+            "State_Full": "Texas",
+            "FIPSCode": "4800300000",
+            "Jurisdiction_Name": "ANDREWS COUNTY",
+            "regist_tot": 300.0,
+            "turnout_tot": 240.0,
+            "confnotc_tot": 30.0,
+            "confrsn_moved": null
+          },
+          {
+            "eavs_row_id": "2024|WY|5600100000",
+            "Year": 2024,
+            "State_Abbr": "WY",
+            "State_Full": "Wyoming",
+            "FIPSCode": "5600100000",
+            "Jurisdiction_Name": "ALBANY COUNTY",
+            "regist_tot": 400.0,
+            "turnout_tot": 300.0,
+            "confnotc_tot": null,
+            "confrsn_moved": null
+          }
+        ],
+        "answer_codes": [
+          {
+            "eavs_row_id": "2024|WY|5600100000",
+            "Year": 2024,
+            "State_Abbr": "WY",
+            "FIPSCode": "5600100000",
+            "Jurisdiction_Name": "ALBANY COUNTY",
+            "confnotc_tot": -99.0,
+            "confrsn_moved": -77.0
+          }
+        ]
+      },
+      "expected": [
+        {
+          "Year": 2024,
+          "State_Abbr": "TX",
+          "reason_key": "confrsn_convic",
+          "share_of_notices": null,
+          "meets_coverage_threshold": false
+        },
+        {
+          "Year": 2024,
+          "State_Abbr": "TX",
+          "reason_key": "confrsn_death",
+          "share_of_notices": null,
+          "meets_coverage_threshold": false
+        },
+        {
+          "Year": 2024,
+          "State_Abbr": "TX",
+          "reason_key": "confrsn_duplicate",
+          "share_of_notices": null,
+          "meets_coverage_threshold": false
+        },
+        {
+          "Year": 2024,
+          "State_Abbr": "TX",
+          "reason_key": "confrsn_incomp",
+          "share_of_notices": null,
+          "meets_coverage_threshold": false
+        },
+        {
+          "Year": 2024,
+          "State_Abbr": "TX",
+          "reason_key": "confrsn_license",
+          "share_of_notices": null,
+          "meets_coverage_threshold": false
+        },
+        {
+          "Year": 2024,
+          "State_Abbr": "TX",
+          "reason_key": "confrsn_moved",
+          "share_of_notices": null,
+          "meets_coverage_threshold": false
+        },
+        {
+          "Year": 2024,
+          "State_Abbr": "TX",
+          "reason_key": "confrsn_nocontct",
+          "share_of_notices": null,
+          "meets_coverage_threshold": false
+        },
+        {
+          "Year": 2024,
+          "State_Abbr": "TX",
+          "reason_key": "confrsn_novote",
+          "share_of_notices": null,
+          "meets_coverage_threshold": false
+        },
+        {
+          "Year": 2024,
+          "State_Abbr": "TX",
+          "reason_key": "confrsn_other",
+          "share_of_notices": null,
+          "meets_coverage_threshold": false
+        },
+        {
+          "Year": 2024,
+          "State_Abbr": "TX",
+          "reason_key": "confrsn_routine",
+          "share_of_notices": null,
+          "meets_coverage_threshold": false
+        },
+        {
+          "Year": 2024,
+          "State_Abbr": "TX",
+          "reason_key": "confrsn_undeliv",
+          "share_of_notices": null,
+          "meets_coverage_threshold": false
+        },
+        {
+          "Year": 2024,
+          "State_Abbr": "TX",
+          "reason_key": "confrsn_voterreq",
+          "share_of_notices": null,
+          "meets_coverage_threshold": false
+        },
+        {
+          "Year": 2024,
+          "State_Abbr": "WY",
+          "reason_key": "confrsn_convic",
+          "share_of_notices": null,
+          "meets_coverage_threshold": false
+        },
+        {
+          "Year": 2024,
+          "State_Abbr": "WY",
+          "reason_key": "confrsn_death",
+          "share_of_notices": null,
+          "meets_coverage_threshold": false
+        },
+        {
+          "Year": 2024,
+          "State_Abbr": "WY",
+          "reason_key": "confrsn_duplicate",
+          "share_of_notices": null,
+          "meets_coverage_threshold": false
+        },
+        {
+          "Year": 2024,
+          "State_Abbr": "WY",
+          "reason_key": "confrsn_incomp",
+          "share_of_notices": null,
+          "meets_coverage_threshold": false
+        },
+        {
+          "Year": 2024,
+          "State_Abbr": "WY",
+          "reason_key": "confrsn_license",
+          "share_of_notices": null,
+          "meets_coverage_threshold": false
+        },
+        {
+          "Year": 2024,
+          "State_Abbr": "WY",
+          "reason_key": "confrsn_moved",
+          "share_of_notices": null,
+          "meets_coverage_threshold": false
+        },
+        {
+          "Year": 2024,
+          "State_Abbr": "WY",
+          "reason_key": "confrsn_nocontct",
+          "share_of_notices": null,
+          "meets_coverage_threshold": false
+        },
+        {
+          "Year": 2024,
+          "State_Abbr": "WY",
+          "reason_key": "confrsn_novote",
+          "share_of_notices": null,
+          "meets_coverage_threshold": false
+        },
+        {
+          "Year": 2024,
+          "State_Abbr": "WY",
+          "reason_key": "confrsn_other",
+          "share_of_notices": null,
+          "meets_coverage_threshold": false
+        },
+        {
+          "Year": 2024,
+          "State_Abbr": "WY",
+          "reason_key": "confrsn_routine",
+          "share_of_notices": null,
+          "meets_coverage_threshold": false
+        },
+        {
+          "Year": 2024,
+          "State_Abbr": "WY",
+          "reason_key": "confrsn_undeliv",
+          "share_of_notices": null,
+          "meets_coverage_threshold": false
+        },
+        {
+          "Year": 2024,
+          "State_Abbr": "WY",
+          "reason_key": "confrsn_voterreq",
+          "share_of_notices": null,
+          "meets_coverage_threshold": false
+        }
+      ]
     }
   ]
 }

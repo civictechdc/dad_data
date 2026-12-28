@@ -394,7 +394,10 @@ def compute_matched_coverage(
             row_cov_df["coverage_share"].to_numpy(dtype="float64"), index=ts.index, dtype="float64"
         ),
         row_meets_coverage_threshold=pd.Series(
-            row_cov_df["meets_coverage_threshold"].fillna(False).to_numpy(dtype="bool"),
+            row_cov_df["meets_coverage_threshold"]
+            .astype("boolean")
+            .fillna(False)
+            .to_numpy(dtype="bool"),
             index=ts.index,
             dtype="bool",
         ),
