@@ -11,7 +11,7 @@
 When every table builds from every source and passes rules, `answers.py` writes `out/answers/finished.json` containing table checksums and a code checksum so `publish.py` can verify completeness.
 `--allow-missing` lets CI (`check.yml`) verify SQL syntax on public sources while leaving private-source columns empty (skipping strict rule failures on absent inputs).
 Human-readable metadata lives in three JSON catalogs: `columns.json` (1,213L), `plain_words.json` (1,417L), and `wording.json` (1,376L); `expected_changes.json` authorizes checksum-scoped diffs for `publish.py`.
-`scripts/run_check_tests.py` (640L) plants synthetic errors into a DuckDB panel to prove survey check SQL catches known defect classes without relying on real-world data alone.
+`scripts/run_check_tests.py` (645L) plants synthetic errors into a DuckDB panel to prove survey check SQL catches known defect classes without relying on real-world data alone.
 `answers/limits.json` pins `compute_threads: 1` (8 GiB memory/scratch, `batch_rows: 8192`) for deterministic, low-RAM answer builds.
 
 ## Architecture & Key Anchors
@@ -23,7 +23,7 @@ Human-readable metadata lives in three JSON catalogs: `columns.json` (1,213L), `
 - `answers.py:REASONS` — loads `answers/checked_answers.csv` (pod-owned review justifications for answered check exceptions).
 - `answers.py:wrong_rows` — executes answer-contract row rules against built Parquet files (reused directly by `publish.py`).
 - `answers.py:finished` — validates/loads `out/answers/finished.json` provenance record (table + code checksums).
-- `answers/tables/known_errors.sql` (121L), `answers/tables/state_errors.sql` (39L), `answers/tables/county_errors.sql` (12L), `answers/tables/office_errors.sql` (7L) — places errata using `is_statewide` and `is_whole_county`, resolving empty-`places` local errata via `corrections` (`eavs_geo_bridge`/`split_cities`) and PLACE-coded municipal boards via `historical_places` and `ct_towns` (keeping 9 legacy statewide `multi_jurisdiction` exceptions and single-row `statewide`/`territory_statewide` overrides in `answers/tables/state_errors.sql`).
+- `answers/tables/known_errors.sql` (140L), `answers/tables/state_errors.sql` (39L), `answers/tables/county_errors.sql` (11L), `answers/tables/office_errors.sql` (6L) — places errata using `is_statewide` and `is_whole_county`, resolving empty-`places` and uncovered mixed-place local errata (e.g., `IL_BOARD_PEORIA`, `IL_BOARD_AURORA`, WI MCDs) via `corrections` (`eavs_geo_bridge`/`split_cities`) and PLACE-coded municipal boards via `historical_places` and `ct_towns` (keeping 9 legacy statewide `multi_jurisdiction` exceptions and empty-`places` `statewide`/`territory_statewide` overrides in `answers/tables/state_errors.sql` without dual-emitting to `county_errors`).
 - `answers.ddk.json` (45L, 35 artifacts) — DDK manifest checked in CI (`ddk check answers.ddk.json`).
 - `scripts/run_check_tests.py:evaluate_checks` & `scripts/run_check_tests.py:PlantedError` — synthetic DuckDB fault-injection harness verifying survey rules catch planted bugs.
 - `answers/sources.json` (3,976L, 159 entries) — maps answer table inputs to source contracts and schemas.
@@ -38,7 +38,7 @@ Human-readable metadata lives in three JSON catalogs: `columns.json` (1,213L), `
 - **Visitor copy lives in JSON catalogs, not `site/`:** New tables require entries in `wording.json` (and `columns.json` if contracts omit column descriptions); `plain_words.json` maps old contract text -> plain words so updated contract text publishes verbatim.
 - **`expected_changes.json` must stay scoped:** Always bind `base` and `file` SHA-256 hashes (and `group` when restricted to one state/year) and reset `expected_changes.json` after publishing.
 - **Contract count parity:** Every table artifact in `answers.ddk.json` (35) matches `answers/contracts/` (35).
-- **Error-placement invariants:** Keep CTE names lowercase (`[a-z]\w*`) in `answers/tables/known_errors.sql` so `answers.py:table_step` discovers leaf sources, normalize `code(scope)`, keep exact `array_has(string_to_array(marks, ';'), 'answers_lost')` spelling for `tests/test_corrections.py:MARKS`, exclude `NULL` `marks`, never escalate empty-`places` local errata (or `level='county_total'` rollups) to `answers/tables/state_errors.sql` or `is_whole_county=true`, and derive `any_error` from `array_has(marks, 'error')`.
+- **Error-placement invariants:** Keep CTE names lowercase (`[a-z]\w*`) in `answers/tables/known_errors.sql` so `answers.py:table_step` discovers leaf sources, normalize `code(scope)`, keep exact `array_has(string_to_array(marks, ';'), 'answers_lost')` spelling for `tests/test_corrections.py:MARKS`, exclude `NULL` `marks`, never escalate empty-`places` local errata (or `level='county_total'` / municipal-board / merged-city overrides like VA `51515->51019`) to `answers/tables/state_errors.sql` or `is_whole_county=true`, and keep `true AS any_error` on `answers/tables/county_errors.sql` / `answers/tables/office_errors.sql` for `mart_9_vcu_jurisdictions.sql` parity.
 - **FD-safe downloads & empty rule sets:** `published()` adopts `mkstemp` FDs with `os.fdopen(fd, "wb")` before `httpx.stream(...)` so HTTP errors close the FD and unlink the temp file; `unused_reasons()` handles empty `rules` without invalid SQL.
 
 ## DI Seams & Test Surface
@@ -49,7 +49,7 @@ Human-readable metadata lives in three JSON catalogs: `columns.json` (1,213L), `
   - `uv run pytest tests/test_answers.py tests/test_answer_tables.py tests/test_answer_rules.py tests/test_row_rules.py tests/test_known_errors.py`
   - `uv run ddk check answers.ddk.json`
   - Full SQL dry-run: `uv run python answers.py --allow-missing` (requires `docspec`).
-- Watch `tests/test_answer_tables.py` (2,050L, 40 test functions) — split fixtures by topic only when modifying adjacent tests; new errata placement tests live in `tests/test_known_errors.py` (740L, 4 test functions).
+- Watch `tests/test_answer_tables.py` (2,050L, 40 test functions) — split fixtures by topic only when modifying adjacent tests; new errata placement tests live in `tests/test_known_errors.py` (894L, 4 test functions).
 
 ## Prior Decisions & Tradeoffs
 

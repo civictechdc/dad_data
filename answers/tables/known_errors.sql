@@ -2,7 +2,18 @@
 -- state (`is_statewide`). Answers that the file lost are in `lost_answer_errors`.
 WITH errors AS (
   SELECT erratum_id, state_abbr, scope, places, marks,
-         CAST(unnest(string_to_array(years, ';')) AS BIGINT) AS "Year"
+         CAST(unnest(string_to_array(years, ';')) AS BIGINT) AS "Year",
+         places IS NULL AND erratum_id IN (
+           'MD_2006_PRE2020_REPORTING_GAPS',
+           'NY_2006_PRE2020_REPORTING_GAPS',
+           'WI_2006_PRE2020_REPORTING_GAPS',
+           'MA_2024_PWORKER_STATUTORY_FLOOR',
+           'MA_2020_MEDSL_BLANKS_IN_OTHER',
+           'ME_2020_MEDSL_BLANKS_IN_OTHER',
+           'CT_2006_ALL_VOTERS_ON_ELECTION_DAY',
+           'ME_2006_MAIL_BALLOTS_TWICE',
+           'NH_2006_ALL_VOTERS_ON_ELECTION_DAY'
+         ) AS is_legacy_statewide
   FROM upstream_errata
   WHERE marks IS NOT NULL AND NOT array_has(string_to_array(marks, ';'), 'answers_lost')
 ), local_corrections AS (
@@ -31,25 +42,14 @@ WITH errors AS (
   HAVING count(DISTINCT county_fips_2022) = 1
 ), placed AS (
   -- True statewide errors, plus 9 legacy multi_jurisdiction errata covering 100% of offices or
-  -- statewide MEDSL/pollworker floors (tracked for scope='statewide' cleanup with expert-quality-publish).
+  -- statewide MEDSL/pollworker floors (tracked in seaw5dd-7ebh for scope='statewide' cleanup).
   SELECT e."Year", e.state_abbr, e.marks,
          CAST(NULL AS VARCHAR) AS fips_10_digit,
          CAST(NULL AS VARCHAR) AS canonical_geo_id,
          true AS is_statewide,
          false AS is_county_row
   FROM errors e
-  WHERE code(e.scope) = 'statewide'
-     OR (e.places IS NULL AND e.erratum_id IN (
-          'MD_2006_PRE2020_REPORTING_GAPS',
-          'NY_2006_PRE2020_REPORTING_GAPS',
-          'WI_2006_PRE2020_REPORTING_GAPS',
-          'MA_2024_PWORKER_STATUTORY_FLOOR',
-          'MA_2020_MEDSL_BLANKS_IN_OTHER',
-          'ME_2020_MEDSL_BLANKS_IN_OTHER',
-          'CT_2006_ALL_VOTERS_ON_ELECTION_DAY',
-          'ME_2006_MAIL_BALLOTS_TWICE',
-          'NH_2006_ALL_VOTERS_ON_ELECTION_DAY'
-     ))
+  WHERE code(e.scope) = 'statewide' OR e.is_legacy_statewide
   UNION ALL
   SELECT "Year", state_abbr, marks,
          place AS fips_10_digit,
@@ -64,18 +64,23 @@ WITH errors AS (
   ) u
   WHERE place IS NOT NULL
   UNION ALL
+  -- Resolve empty-places local errata AND non-10-digit/uncovered local corrections on mixed-place
+  -- errata (e.g., IL_BOARD_PEORIA, IL_BOARD_AURORA) without duplicating explicit places entries.
   SELECT e."Year", e.state_abbr, e.marks,
-         CASE WHEN h.geo_resolution IN ('statewide', 'territory_statewide')
+         CASE WHEN e.places IS NULL AND h.geo_resolution IN ('statewide', 'territory_statewide')
                 THEN CAST(NULL AS VARCHAR)
               WHEN regexp_like(c.canonical_geo_id, '^\d{10}$')
                 THEN c.canonical_geo_id
          END AS fips_10_digit,
-         CASE WHEN h.geo_resolution IN ('statewide', 'territory_statewide')
+         CASE WHEN e.places IS NULL AND h.geo_resolution IN ('statewide', 'territory_statewide')
                 THEN CAST(NULL AS VARCHAR)
               ELSE c.canonical_geo_id
          END AS canonical_geo_id,
-         coalesce(h.geo_resolution IN ('statewide', 'territory_statewide'), false) AS is_statewide,
-         CASE WHEN h.geo_resolution IN ('statewide', 'territory_statewide')
+         coalesce(
+           e.places IS NULL AND h.geo_resolution IN ('statewide', 'territory_statewide'),
+           false
+         ) AS is_statewide,
+         CASE WHEN e.places IS NULL AND h.geo_resolution IN ('statewide', 'territory_statewide')
                 THEN false
               ELSE c.is_county_row
          END AS is_county_row
@@ -85,7 +90,18 @@ WITH errors AS (
    AND c."Year" = e."Year"
    AND c.state_abbr = e.state_abbr
   LEFT JOIN historical h ON h.canonical_geo_id = c.canonical_geo_id
-  WHERE code(e.scope) <> 'statewide' AND e.places IS NULL
+  WHERE coalesce(code(e.scope), '') <> 'statewide'
+    AND NOT e.is_legacy_statewide
+    AND (
+      e.places IS NULL
+      OR (
+        NOT array_has(string_to_array(e.places, ';'), c.canonical_geo_id)
+        AND NOT (
+          regexp_like(c.canonical_geo_id, '^\d{5}$')
+          AND array_has(string_to_array(e.places, ';'), c.canonical_geo_id || '00000')
+        )
+      )
+    )
 )
 SELECT p."Year",
        p.state_abbr AS "State_Abbr",
@@ -93,7 +109,10 @@ SELECT p."Year",
        p.canonical_geo_id,
        p.is_statewide,
        CASE WHEN p.is_statewide THEN false
-            WHEN h.geo_resolution = 'municipal_board' THEN false
+            WHEN h.geo_resolution IN ('statewide', 'territory_statewide', 'municipal_board') THEN false
+            WHEN h5.geo_resolution IN ('statewide', 'territory_statewide', 'municipal_board') THEN false
+            WHEN h.county_fips_2022 IS NOT NULL AND h.canonical_geo_id <> h.county_fips_2022 THEN false
+            WHEN h5.county_fips_2022 IS NOT NULL AND h5.canonical_geo_id <> h5.county_fips_2022 THEN false
             WHEN p.fips_10_digit IS NOT NULL THEN right(p.fips_10_digit, 5) = '00000'
             ELSE p.is_county_row
        END AS is_whole_county,
