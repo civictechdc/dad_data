@@ -77,8 +77,6 @@ WITH counted AS (
          unless(mail_rej_noreqdoc_off, reported(mail_rej_noreqdoc)) AS mail_rej_noreqdoc,
          unless(mail_rej_noeosign_off, reported(mail_rej_noeosign)) AS mail_rej_noeosign,
          mail_rej_late_off OR mail_rej_postmark_off AS late_blanked,
-         mail_rej_nomatchsign_off AS signature_blanked,
-         mail_rej_novotersign_off AS unsigned_blanked,
          mail_rej_nowitnsign_off OR mail_rej_unofenvel_off OR mail_rej_missballot_off OR mail_rej_nosecrenvel_off
            OR mail_rej_multballot_off OR mail_rej_unsealenvel_off OR mail_rej_noaddress_off
            OR mail_rej_noreqdoc_off OR mail_rej_noeosign_off AS envelope_blanked
@@ -94,8 +92,8 @@ WITH counted AS (
          mail_undel AS undeliverable, mail_spoil AS spoiled, mail_unret AS outstanding,
          CAST(NULL AS DOUBLE) AS excluded_dropbox, CAST(NULL AS DOUBLE) AS excluded_uocava,
          CASE WHEN NOT late_blanked THEN coalesce(mail_rej_late, 0.0) + coalesce(mail_rej_postmark, 0.0) END AS late,
-         CASE WHEN NOT signature_blanked THEN coalesce(mail_rej_nomatchsign, 0.0) END AS signature,
-         CASE WHEN NOT unsigned_blanked THEN coalesce(mail_rej_novotersign, 0.0) END AS unsigned,
+         mail_rej_nomatchsign AS signature,
+         mail_rej_novotersign AS unsigned,
          CASE WHEN NOT envelope_blanked THEN coalesce(mail_rej_nowitnsign, 0.0) + coalesce(mail_rej_unofenvel, 0.0) + coalesce(mail_rej_missballot, 0.0) + coalesce(mail_rej_nosecrenvel, 0.0) + coalesce(mail_rej_multballot, 0.0) + coalesce(mail_rej_unsealenvel, 0.0) + coalesce(mail_rej_noaddress, 0.0) + coalesce(mail_rej_noreqdoc, 0.0) + coalesce(mail_rej_noeosign, 0.0) END AS envelope,
          0.0 AS other, CAST(NULL AS BIGINT) AS dated,
          CAST(NULL AS DOUBLE) AS by_t7, CAST(NULL AS DOUBLE) AS by_t3, CAST(NULL AS DOUBLE) AS by_t1, CAST(NULL AS DOUBLE) AS by_t0, CAST(NULL AS DOUBLE) AS after_t0, CAST(NULL AS DOUBLE) AS days_out,

@@ -15,10 +15,10 @@ WITH places AS (
   LEFT JOIN county_errors e ON e."Year" = c."Year" AND e."State_Abbr" = c."State_Abbr" AND e.county_fips_2022 = c.county_fips_2022
   UNION ALL
   SELECT j."Year", 'town', j.canonical_geo_id,
-         CASE WHEN bool_or(s.turnout_error IS TRUE OR c.turnout_error IS TRUE) IS NOT TRUE THEN sum(j.turnout_tot) END,
+         CASE WHEN bool_or(e.turnout_error IS TRUE OR s.turnout_error IS TRUE OR c.turnout_error IS TRUE) IS NOT TRUE THEN sum(j.turnout_tot) END,
          sum(j.regist_tot),
-         CASE WHEN bool_or(s.mail_swap IS TRUE OR c.mail_swap IS TRUE OR s.zero_mail_rejections IS TRUE) IS NOT TRUE THEN sum(j.mail_ret) END,
-         CASE WHEN bool_or(s.mail_swap IS TRUE OR c.mail_swap IS TRUE OR s.zero_mail_rejections IS TRUE) IS NOT TRUE THEN sum(j.mail_rej_tot) END,
+         CASE WHEN bool_or(e.mail_swap IS TRUE OR s.mail_swap IS TRUE OR c.mail_swap IS TRUE OR s.zero_mail_rejections IS TRUE) IS NOT TRUE THEN sum(j.mail_ret) END,
+         CASE WHEN bool_or(e.mail_swap IS TRUE OR s.mail_swap IS TRUE OR c.mail_swap IS TRUE OR s.zero_mail_rejections IS TRUE) IS NOT TRUE THEN sum(j.mail_rej_tot) END,
          sum(j.prov_tot), sum(j.prov_rej),
          CASE WHEN bool_or(e.registration_error IS TRUE OR s.zero_removals IS TRUE OR c.registration_error IS TRUE) IS NOT TRUE THEN sum(j.remov_tot) END
   FROM (SELECT * REPLACE ({each number in timeseries: unless(regexp_like('$c', wrong_row), $c) AS $c}) FROM jurisdictions) j
@@ -90,23 +90,32 @@ WITH places AS (
   JOIN (SELECT DISTINCT congress, cd_geoid FROM county_districts) d ON d.congress = t.congress AND d.cd_geoid = t.cd_geoid
   LEFT JOIN places p ON p.unit_kind = 'town' AND p."Year" = y."Year" AND p.unit = t.canonical_geo_id
   WHERE y.choice = 1
+), town_cds AS (
+  SELECT DISTINCT "Year", congress, cd_geoid FROM towns WHERE covered >= 0.95
+), county_states AS (
+  SELECT DISTINCT "Year", "State_Abbr" FROM county_totals
 ), shares AS (
   SELECT 1 AS choice, 'vcu_town' AS grain, 'vcu_block_vap_2020' AS weight_basis, 'town' AS unit_kind, "Year", congress, cd_geoid,
          canonical_geo_id AS unit, share, adults AS weight, is_split OR share < 1 - 1e-9 AS is_split, is_small
   FROM towns WHERE covered >= 0.95
   UNION ALL
-  SELECT 2, 'county', 'precinct_block_vap_nlcd_2020', 'county', "Year", congress, cd_geoid, county, share, weight, is_split, false
-  FROM precinct_county_districts WHERE is_complete
+  SELECT 2, 'county', 'precinct_block_vap_nlcd_2020', 'county', p."Year", p.congress, p.cd_geoid, p.county, p.share, p.weight, p.is_split, false
+  FROM precinct_county_districts p
+  LEFT ANTI JOIN town_cds t ON t."Year" = p."Year" AND t.congress = p.congress AND t.cd_geoid = p.cd_geoid
+  WHERE p.is_complete
   UNION ALL
   SELECT 3, 'county', c.weight_basis, 'county', y."Year", c.congress, c.cd_geoid, c.county, c.share, c.weight, c.is_split, false
   FROM county_districts c
   CROSS JOIN years y
+  LEFT ANTI JOIN town_cds t ON t."Year" = y."Year" AND t.congress = c.congress AND t.cd_geoid = c.cd_geoid
   LEFT ANTI JOIN (SELECT DISTINCT "Year", congress, cd_geoid FROM precinct_county_districts WHERE is_complete) p
     ON p."Year" = y."Year" AND p.congress = c.congress AND p.cd_geoid = c.cd_geoid
   UNION ALL
   SELECT DISTINCT 4, 'statewide_at_large', 'statewide_at_large', 'state', y."Year", c.congress, c.cd_geoid, c."State_Abbr", 1.0, 1.0, false, false
   FROM county_districts c
   CROSS JOIN years y
+  LEFT ANTI JOIN town_cds t ON t."Year" = y."Year" AND t.congress = c.congress AND t.cd_geoid = c.cd_geoid
+  LEFT ANTI JOIN county_states cs ON cs."Year" = y."Year" AND cs."State_Abbr" = c."State_Abbr"
   WHERE c.is_whole_state
 ), districts AS (
   -- Sums add decimals from here on, because a sum of doubles changes its last digits with the order they are added in.

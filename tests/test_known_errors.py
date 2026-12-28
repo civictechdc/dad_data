@@ -72,7 +72,8 @@ def _new_duckdb_conn() -> duckdb.DuckDBPyConnection:
         );
         CREATE TABLE corrections (
             erratum_id VARCHAR, "Year" BIGINT, "State_Abbr" VARCHAR,
-            level VARCHAR, canonical_geo_id VARCHAR
+            level VARCHAR, "FIPSCode" VARCHAR, canonical_geo_id VARCHAR,
+            action VARCHAR, columns VARCHAR
         );
         CREATE TABLE historical_places (
             canonical_geo_id VARCHAR, geo_resolution VARCHAR, county_fips_2022 VARCHAR
@@ -163,7 +164,8 @@ def test_empty_places_local_errors_do_not_escalate_to_statewide() -> None:
         ],
     )
     con.executemany(
-        "INSERT INTO corrections VALUES (?, ?, ?, ?, ?)",
+        'INSERT INTO corrections (erratum_id, "Year", "State_Abbr", level, canonical_geo_id) '
+        "VALUES (?, ?, ?, ?, ?)",
         [
             ("WI_TOWN_ERR", 2012, "WI", "row", "WI_43875"),
             ("WI_COUNTY_TOT", 2014, "WI", "county_total", "55043"),
@@ -290,7 +292,8 @@ def test_place_coded_boards_and_geo_overrides() -> None:
         ],
     )
     con.executemany(
-        "INSERT INTO corrections VALUES (?, ?, ?, ?, ?)",
+        'INSERT INTO corrections (erratum_id, "Year", "State_Abbr", level, canonical_geo_id) '
+        "VALUES (?, ?, ?, ?, ?)",
         [
             ("IL_MIXED_BOARDS", 2006, "IL", "row", "17083"),
             ("IL_MIXED_BOARDS", 2006, "IL", "row", "IL_BOARD_PEORIA"),
@@ -390,7 +393,10 @@ def test_live_assets_no_bogus_counties_or_false_statewide_escalations() -> None:
                 "Year": int(r["Year"]),
                 "State_Abbr": r["State_Abbr"],
                 "level": r["level"],
+                "FIPSCode": r["FIPSCode"].strip() or None,
                 "canonical_geo_id": r["canonical_geo_id"].strip() or None,
+                "action": r["action"].strip() or None,
+                "columns": r["columns"].strip() or None,
             }
             for r in corrections
         ],
@@ -400,7 +406,10 @@ def test_live_assets_no_bogus_counties_or_false_statewide_escalations() -> None:
                 ("Year", pa.int64()),
                 ("State_Abbr", pa.string()),
                 ("level", pa.string()),
+                ("FIPSCode", pa.string()),
                 ("canonical_geo_id", pa.string()),
+                ("action", pa.string()),
+                ("columns", pa.string()),
             ]
         ),
     )
@@ -503,6 +512,19 @@ def test_live_assets_no_bogus_counties_or_false_statewide_escalations() -> None:
         assert actual is not None, f"Missing statewide cycle: {cycle}"
         for col, val in expected.items():
             assert actual[col] is val, (cycle, col, actual[col], val)
+
+    # Single-town CT_2024_TURNOUT_ANOMALY (0901588190, repaired via action='set') must NOT mark
+    # all of Planning Region 09150 as county_errors.turnout_error or blank Woodstock's set turnout.
+    ct_county = con.execute(
+        "SELECT any_error, turnout_error FROM county_errors "
+        "WHERE \"Year\" = 2024 AND \"State_Abbr\" = 'CT' AND county_fips_2022 = '09150'"
+    ).fetchone()
+    assert ct_county == (True, False)
+    ct_office = con.execute(
+        "SELECT any_error, turnout_error, mail_swap FROM office_errors "
+        "WHERE \"Year\" = 2024 AND \"State_Abbr\" = 'CT' AND fips_10_digit = '0901588190'"
+    ).fetchone()
+    assert ct_office == (True, False, False)
 
 
 def test_docspec_known_errors_end_to_end(tmp_path: Path) -> None:
@@ -641,6 +663,7 @@ def test_docspec_known_errors_end_to_end(tmp_path: Path) -> None:
                     "Year": pa.array([2012, 2016, 2006, 2010, 2008, 2006], type=pa.int64()),
                     "State_Abbr": ["WI", "WI", "IL", "VA", "NY", "ME"],
                     "level": ["row", "row", "row", "row", "row", "row"],
+                    "FIPSCode": pa.array([None] * 6, type=pa.string()),
                     "canonical_geo_id": [
                         "WI_43875",
                         "WI_53000",
@@ -649,6 +672,8 @@ def test_docspec_known_errors_end_to_end(tmp_path: Path) -> None:
                         "36000",
                         "23001",
                     ],
+                    "action": ["blank"] * 6,
+                    "columns": ["regist_tot"] * 6,
                 }
             ),
         ),

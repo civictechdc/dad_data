@@ -172,6 +172,14 @@ def _fl_mail_rows() -> list[dict]:
             mail_rej_novotersign=0.0,
             wrong_row="^(mail_rej_novotersign)$",
         ),
+        row(
+            "12009",
+            "BREVARD",
+            mail_rej_tot=80.0,
+            mail_rej_late=20.0,
+            mail_rej_nomatchsign=None,
+            mail_rej_novotersign=10.0,
+        ),
     ]
 
 
@@ -375,7 +383,7 @@ def _district_inputs() -> dict[str, pa.Table]:
         ("AK", 100.0, 40.0, 100.0, 1000.0, None, 100.0, 5.0, 10.0),
         ("AK", 110.0, 80.0, 110.0, 100.0, 1.0, 100.0, None, None),
         ("AK", 790.0, 620.0, 790.0, 900.0, 9.0, 100.0, 5.0, None),
-        *((st, 1000.0, *sr_defaults) for st in ("WY", "VT", "DE", "ND")),
+        *((st, 1000.0, *sr_defaults) for st in ("WY", "VT", "DE", "ND", "DC")),
     ]
     sr_rows = [
         {"Year": 2024, "State_Abbr": st, "voters": voters} | dict(zip(sr_fields, vals, strict=True))
@@ -408,6 +416,7 @@ def _district_inputs() -> dict[str, pa.Table]:
         ("ME", "2300700001", "23007", "2302"),
         ("ME", "2300900001", "23009", "2303"),
         ("ME", "2301100001", "23011", "2304"),
+        ("ME", "2301300001", "23013", "2305"),
         ("RI", "4400100001", "44001", "4401"),
     ]
 
@@ -445,13 +454,28 @@ def _district_inputs() -> dict[str, pa.Table]:
         }
 
     al_fips = ("01001", "01003", "01005", "01007", "01009")
-    at_large = (("AK", "0200"), ("WY", "5600"), ("VT", "5000"), ("DE", "1000"), ("ND", "3800"))
-    me_cds = (("2301", "23005"), ("2302", "23007"), ("2303", "23009"), ("2304", "23011"))
+    at_large = (
+        ("AK", "0200"),
+        ("WY", "5600"),
+        ("VT", "5000"),
+        ("DE", "1000"),
+        ("ND", "3800"),
+        ("DC", "1198"),
+    )
+    me_cds = (
+        ("2301", "23005"),
+        ("2302", "23007"),
+        ("2303", "23009"),
+        ("2304", "23011"),
+        ("2305", "23013"),
+    )
     return {
         "county_totals": pa.Table.from_pylist(
             [
                 *(ct_row("AL", f, 0.10 if f == "01009" else 0.0) for f in al_fips),
                 ct_row("MS", "28001"),
+                ct_row("DC", "11001"),
+                ct_row("ME", "23013"),
             ]
         ),
         "state_rows": pa.Table.from_pylist(sr_rows),
@@ -483,6 +507,7 @@ def _district_inputs() -> dict[str, pa.Table]:
                 cerr("AL", "01003", mail_swap=True),
                 cerr("AL", "01005", turnout_error=True),
                 cerr("AL", "01007", registration_error=True),
+                cerr("DC", "11001", turnout_error=True, mail_swap=True, registration_error=True),
                 cerr("ME", "23007", mail_swap=True),
                 cerr("ME", "23009", turnout_error=True),
                 cerr("ME", "23011", registration_error=True),
@@ -495,7 +520,17 @@ def _district_inputs() -> dict[str, pa.Table]:
                     "State_Abbr": "ME",
                     "fips_10_digit": "2300500001",
                     "registration_error": True,
-                }
+                    "mail_swap": False,
+                    "turnout_error": True,
+                },
+                {
+                    "Year": 2024,
+                    "State_Abbr": "ME",
+                    "fips_10_digit": "2301300001",
+                    "registration_error": True,
+                    "mail_swap": False,
+                    "turnout_error": False,
+                },
             ]
         ),
         "county_districts": pa.Table.from_pylist(
@@ -550,6 +585,10 @@ def _assert_mail_guards(rows: dict[str, dict]) -> None:
 
     env = rows["12005"]
     assert [env[c] for c in REJ_OUTPUT_COLS] == [10.0, 5.0, 4.0, None, None]
+
+    # Uncorrected jurisdictions.sql-blanked NULL in single-col signature stays NULL (not 0.0).
+    j_null = rows["12009"]
+    assert [j_null[c] for c in REJ_OUTPUT_COLS] == [20.0, None, 10.0, 0.0, None]
 
 
 def _assert_budget_guards(rows: dict[str, dict]) -> None:
@@ -647,13 +686,20 @@ def _assert_district_guards(by_key: dict[tuple[str, str], dict]) -> None:
         assert dropped not in by_key
         assert kept in by_key
 
-    for cd in ("2801", "4401"):
+    # State errors on county (2801) & town (4401), plus DC (1198) county_errors must NOT fall back to choice=4.
+    for cd in ("2801", "4401", "1198"):
         assert (cd, "provisional_rejection_rate") in by_key
         assert all((cd, m) not in by_key for m in all_metrics if m != "provisional_rejection_rate")
 
-    assert by_key[("2301", "purge_rate")]["cd_metric_point_safe"] is None
-    assert by_key[("2301", "purge_rate")]["answered_people_share"] == pytest.approx(0.5)
-    assert ("2301", "mail_rejection_rate") in by_key
+    # Town office registration_error & turnout_error mask only 1 of 2 towns -> sibling stays intact (50% answered).
+    for metric in ("purge_rate", "turnout_rate_registered"):
+        assert by_key[("2301", metric)]["cd_metric_point_safe"] is None
+        assert by_key[("2301", metric)]["answered_people_share"] == pytest.approx(0.5)
+    assert by_key[("2301", "mail_rejection_rate")]["cd_metric_point_safe"] is not None
+
+    # Town CD 2305 with all towns suppressed by office_errors must NOT fall back to county_totals (choice=3).
+    assert ("2305", "purge_rate") not in by_key
+    assert by_key[("2305", "turnout_rate_registered")]["cd_aggregation_grain"] == "vcu_town"
 
 
 def _load_duck(con: duckdb.DuckDBPyConnection, tables: dict[str, pa.Table]) -> None:

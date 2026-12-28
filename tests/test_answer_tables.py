@@ -1542,7 +1542,7 @@ def test_a_district_rate_is_the_same_in_every_order_of_its_counties():
               'block_vap_2020' AS weight_basis, share, 100.0 AS weight, true AS is_split, false AS is_whole_state FROM counties;
             CREATE TABLE precinct_county_districts AS SELECT 2024 AS "Year", *, false AS is_complete FROM county_districts LIMIT 0;
             CREATE TABLE town_districts (congress BIGINT, "Year" BIGINT, cd_geoid VARCHAR, canonical_geo_id VARCHAR, share DOUBLE, adults DOUBLE, is_split BOOLEAN, is_small BOOLEAN);
-            CREATE TABLE office_errors ("Year" BIGINT, "State_Abbr" VARCHAR, fips_10_digit VARCHAR, registration_error BOOLEAN);
+            CREATE TABLE office_errors ("Year" BIGINT, "State_Abbr" VARCHAR, fips_10_digit VARCHAR, registration_error BOOLEAN, mail_swap BOOLEAN, turnout_error BOOLEAN);
             CREATE TABLE county_errors ("Year" BIGINT, "State_Abbr" VARCHAR, county_fips_2022 VARCHAR, turnout_error BOOLEAN, mail_swap BOOLEAN, registration_error BOOLEAN);
             CREATE TABLE state_errors ("Year" BIGINT, "State_Abbr" VARCHAR, turnout_error BOOLEAN, mail_swap BOOLEAN, zero_mail_rejections BOOLEAN, zero_removals BOOLEAN);
             CREATE TABLE state_rows ("Year" BIGINT, "State_Abbr" VARCHAR, voters DOUBLE, {columns}, mail_ret DOUBLE, prov_rej DOUBLE)""")
