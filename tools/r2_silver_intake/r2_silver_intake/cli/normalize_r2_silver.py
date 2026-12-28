@@ -2050,7 +2050,9 @@ def run_tabular_cluster_family(
                                 source_r2_key=rk,
                                 source_sha256=sha,
                                 source_group=str(row.get("source_group") or ""),
-                                source_trust=str(row.get("source_trust") or "academic_or_research"),
+                                source_trust=str(
+                                    row.get("source_trust") or "civic_or_academic_reference"
+                                ),
                             )
                             df = df.drop(
                                 columns=[

@@ -144,6 +144,7 @@ from r2_silver_intake.intake.adapters.tabular import (
     read_excel_workbook_calamine,
     strip_rla_ballot_serial_cols,
 )
+from r2_silver_intake.intake.gold_bridge import infer_source_trust
 from r2_silver_intake.intake.oracle import (
     KNOWN_MANUAL_REVIEW_GATES,
     RemapDirective,
@@ -628,14 +629,11 @@ def _clean_int(val: Any) -> int:
 
 
 def _infer_source_trust(base_key: str, source_group: str, raw_trust: str = "") -> str:
-    if raw_trust:
-        return raw_trust
-    low = f"{base_key} {source_group}".lower()
-    if "votedatabase" in low or "hcr_mirror" in low or "activist" in low:
-        return "unverified_third_party_mirror"
-    if any(t in low for t in ("openelections", "medsl", "fairvote", "rdh", "census", "eac")):
-        return "civic_or_academic_reference"
-    return "official_or_primary"
+    return infer_source_trust(
+        base_key,
+        existing_trust=raw_trust or None,
+        source_group=source_group,
+    )
 
 
 def archive_slug(base_key: str, max_len: int = 56) -> str:

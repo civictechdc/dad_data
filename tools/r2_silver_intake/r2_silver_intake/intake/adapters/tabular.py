@@ -3999,7 +3999,7 @@ def read_stata_dta_safe(
     source_r2_key: str,
     source_sha256: str = "",
     source_group: str = "",
-    source_trust: str = "academic_or_research",
+    source_trust: str = "civic_or_academic_reference",
     max_bytes: int = MAX_STATA_DTA_BYTES,
 ) -> pd.DataFrame:
     """Safely load a non-superseded Stata ``.dta`` file with size cap and PII gate.

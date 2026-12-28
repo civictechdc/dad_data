@@ -27,6 +27,7 @@ import zlib
 import pandas as pd
 
 from r2_silver_intake.common import assert_disk_headroom
+from r2_silver_intake.intake.gold_bridge import infer_source_trust
 from r2_silver_intake.intake.oracle import (
     detect_pii_zip_members,
     lookup_mirror_quarantine_or_remap,
@@ -134,12 +135,7 @@ def _declared_ext(key: str) -> str:
 
 
 def _infer_source_trust(r2_key: str, source_group: str) -> str:
-    low = f"{r2_key} {source_group}".lower()
-    if "votedatabase" in low or "hcr_mirror" in low or "activist" in low:
-        return "unverified_third_party_mirror"
-    if any(t in low for t in ("openelections", "medsl", "fairvote", "rdh", "census", "eac")):
-        return "civic_or_academic_reference"
-    return "official_or_primary"
+    return infer_source_trust(r2_key, source_group=source_group)
 
 
 def _decompress_gzip_prefix(raw: bytes, max_out: int = DEFAULT_PEEK_BYTES) -> bytes:

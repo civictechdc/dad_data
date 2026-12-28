@@ -5150,7 +5150,8 @@ _CLARITY_SKIP_BASENAMES: frozenset[str] = frozenset(
     }
 )
 _CLARITY_TXT_UNIT_HDR_RE = re.compile(
-    r"^(County|Precinct|Jurisdiction|Parish|Borough|Municipality|Ward)\b",
+    r"^(County|Precinct|Jurisdiction|Parish|Borough|Municipality|Ward|"
+    r"Election\s+District|Voting\s+District|District|Pct\.?|E\.?D\.?)\b",
     re.IGNORECASE,
 )
 _CLARITY_SUMMARY_COL_TOKENS: frozenset[str] = frozenset(
@@ -5168,6 +5169,9 @@ _CLARITY_SUMMARY_COL_TOKENS: frozenset[str] = frozenset(
 )
 _CLARITY_CHOICE_TOTAL_TOKENS: frozenset[str] = frozenset(
     {"choice total", "total", "total votes", "votes"}
+)
+_CLARITY_SUBHEADER_SKIP_TOKENS: frozenset[str] = (
+    _CLARITY_SUMMARY_COL_TOKENS - _CLARITY_CHOICE_TOTAL_TOKENS
 )
 _CLARITY_XLS_LEADING_SUMMARY_TOKENS: frozenset[str] = frozenset(
     {"registered voters", "ballots cast", "times cast"}
@@ -5367,7 +5371,7 @@ def parse_clarity_detail_txt(
         for col_idx in range(1, len(col_bounds)):
             ss, _ns, slabel = col_bounds[col_idx]
             s_low = slabel.lower()
-            if not s_low or s_low in _CLARITY_SUMMARY_COL_TOKENS:
+            if not s_low or s_low in _CLARITY_SUBHEADER_SKIP_TOKENS:
                 continue
             owner_cand = ""
             for cs, next_cs, clabel in cand_intervals:
@@ -5463,15 +5467,22 @@ def _resolve_clarity_unit_fields(
     state_abbr: str,
 ) -> tuple[str, str, str]:
     """Map Clarity unit kind + label to ``(jurisdiction_level, jurisdiction_name, precinct)``."""
-    uk = (unit_kind or "").strip().lower()
+    uk = re.sub(r"\s+", " ", (unit_kind or "").strip().lower())
     st = (state_abbr or "").strip().upper()
-    if uk == "precinct":
+    if uk in ("precinct", "pct", "pct.", "election district", "voting district", "ed", "e.d."):
+        return ("precinct", st, unit_name)
+    inferred = _infer_jurisdiction_level(unit_name, state_abbr=st)
+    if inferred == "precinct":
+        return ("precinct", st, unit_name)
+    if uk == "district":
+        if inferred == "local":
+            return ("local", unit_name, "")
         return ("precinct", st, unit_name)
     if uk in ("county", "parish"):
         return ("county", unit_name, "")
     if uk in ("municipality", "ward", "town", "city"):
         return ("local", unit_name, "")
-    return (_infer_jurisdiction_level(unit_name, state_abbr=st), unit_name, "")
+    return (inferred, unit_name, "")
 
 
 def _build_clarity_enr_row(
@@ -5722,7 +5733,7 @@ def parse_clarity_detail_xls(
             cname = ff_cand[ci] if ci < len(ff_cand) else ""
             if not cname or cname.lower() in _CLARITY_SUMMARY_COL_TOKENS:
                 continue
-            if not s_low or s_low in _CLARITY_SUMMARY_COL_TOKENS:
+            if not s_low or s_low in _CLARITY_SUBHEADER_SKIP_TOKENS:
                 continue
             if s_low == "total" and not cand_cell and cname in cand_cols:
                 continue

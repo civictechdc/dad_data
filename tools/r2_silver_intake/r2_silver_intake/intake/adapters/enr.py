@@ -86,6 +86,22 @@ _LOCAL_JUR_PREFIXES: tuple[str, ...] = ("city of ", "town of ", "village of ", "
 _STATEWIDE_PREFIX_RE = re.compile(r"^(?:state|commonwealth)\s+of\s+", re.IGNORECASE)
 _CT_PLANNING_REGION_RE = re.compile(r"\bplanning\s+region\b", re.IGNORECASE)
 _AK_DISTRICT_RE = re.compile(r"^(?:house\s+district|district)\s+\d+", re.IGNORECASE)
+_LEGISLATIVE_DIST_RE = re.compile(
+    r"\b(?:house|senate|congressional|legislative|council|board|school|assembly|"
+    r"commissioner|supervisor|judicial|fire|water|utility|hospital|library|park|"
+    r"community\s+college)\s+district\b",
+    re.IGNORECASE,
+)
+_PRECINCT_LABEL_RE = re.compile(
+    r"(?:^(?:precinct|pct\.?|election\s+district|e\.?d\.?|voting\s+district|ward)\b[\s#:.-]*\d*)"
+    r"|(?:\b(?:precinct|pct\.?|election\s+district|voting\s+district)\s*#?\s*[a-z0-9-]+)"
+    r"|(?:\bward\s+\d+\s+(?:district|dist\.?|precinct|pct\.?)\s*\d+)"
+    r"|(?:\b(?:twp|township|borough|city|town)\s+\d+[a-z]?$)"
+    r"|(?:^[a-z][a-z .'-]+?\s+(?:north|south|east|west|central)?"
+    r"\s*(?:dist(?:rict)?\s*)?\d{1,4}[a-z]?$)"
+    r"|(?:^[a-z][a-z .'-]+?\s+provisional$)",
+    re.IGNORECASE,
+)
 _IL_MO_INDEP_BOARDS: frozenset[str] = frozenset(
     {
         "chicago",
@@ -291,13 +307,17 @@ def _infer_jurisdiction_level(
     if stripped_state in ("statewide", "state total", "all counties", "state"):
         return "statewide"
     # Never infer "statewide" on localResults matching state name (guards ID/UT/HI/IA/NY/AR/OK).
-    if not is_local_section and stripped_state in STATE_NAME_TO_ABBR:
+    if not is_local_section and (
+        stripped_state in STATE_NAME_TO_ABBR or (st and jlow == st.lower())
+    ):
         return "statewide"
     if st == "AK" and _AK_DISTRICT_RE.match(jlow):
         return "local"
     # CT 9 Planning Regions are county-equivalents (check before New England town fallback).
     if _CT_PLANNING_REGION_RE.search(jlow):
         return "county"
+    if not _LEGISLATIVE_DIST_RE.search(raw) and _PRECINCT_LABEL_RE.search(raw):
+        return "precinct"
     if " borough" in jlow or " census area" in jlow:
         if st == "AK" or jlow.endswith(" census area"):
             return "county"
