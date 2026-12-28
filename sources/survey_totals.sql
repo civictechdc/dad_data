@@ -47,7 +47,7 @@ wrong AS (
 ),
 left_out AS (
   SELECT "Year", place_id, string_agg(wrong_columns, '|') AS wrong_columns FROM survey_corrections
-  WHERE level IN ('county_total', 'state_total') GROUP BY "Year", place_id
+  WHERE length(place_id) IN (2, 5) GROUP BY "Year", place_id
 ),
 judged AS (
   SELECT answers.eavs_row_id, answers."Year", answers."State_Abbr", offices.county_fips_2022, answers.question, answers.number,
@@ -61,9 +61,9 @@ judged AS (
   WHERE answers.number IS NOT NULL
 ),
 parts AS (
-  SELECT eavs_row_id, "Year", "State_Abbr", "State_Abbr" AS place_id, question, number, wrong_in_state AND NOT has_official_count AS is_wrong, wrong_in_state AND NOT has_official_count AS is_own_wrong FROM judged
+  SELECT eavs_row_id, "Year", "State_Abbr", "State_Abbr" AS place_id, question, number, wrong_in_state AND NOT has_official_count AS is_wrong FROM judged
   UNION ALL
-  SELECT eavs_row_id, "Year", "State_Abbr", county_fips_2022, question, number, wrong_in_county AND NOT has_official_count, wrong_in_state AND NOT has_official_count AS is_own_wrong FROM judged WHERE county_fips_2022 IS NOT NULL
+  SELECT eavs_row_id, "Year", "State_Abbr", county_fips_2022, question, number, wrong_in_county AND NOT has_official_count FROM judged WHERE county_fips_2022 IS NOT NULL
 ),
 totals AS (
   SELECT parts.*, CASE WHEN parts.is_wrong THEN greatest((parts.number + 0.5) * exp(usual.usual_size - usual.size) - 0.5 - parts.number, 0) END AS missing
@@ -79,8 +79,7 @@ SELECT
   CAST(sum(totals.number) AS BIGINT) AS total,
   CAST(coalesce(sum(totals.number) FILTER (WHERE totals.is_wrong), 0) AS BIGINT) AS wrong_total,
   CAST(coalesce(sum(totals.missing), 0) AS BIGINT) AS missing_total,
-  coalesce(bool_or(regexp_like(totals.question, left_out.wrong_columns)), false)
-    OR (totals.place_id <> totals."State_Abbr" AND count(*) = 1 AND count(*) FILTER (WHERE totals.is_own_wrong) = 1) AS is_left_out
+  coalesce(bool_or(regexp_like(totals.question, left_out.wrong_columns)), false) AS is_left_out
 FROM totals
 LEFT JOIN left_out ON left_out."Year" = totals."Year" AND left_out.place_id = totals.place_id
 GROUP BY totals."Year", totals.place_id, totals.question, totals."State_Abbr"
