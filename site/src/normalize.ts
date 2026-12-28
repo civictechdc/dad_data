@@ -60,6 +60,7 @@ export interface FeedConfig {
   state_abbr: string;
   wait_measurement_type: WaitMeasurementType;
   layer_url: string;
+  portal_url?: string;
   where: string;
   out_fields: string[];
   field_map: FeedFieldMap;
@@ -67,7 +68,6 @@ export interface FeedConfig {
   status_code_labels?: Record<string, string>;
   notes?: string;
 }
-
 export interface FeedRegistry {
   schema_version: string;
   tier_mode_default: string;

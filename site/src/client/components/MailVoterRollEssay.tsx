@@ -231,33 +231,41 @@ export function MailEssayAct1({ input, initialZipQuery = '' }: MailEssayAct1Prop
       )}
 
       {/* NC Self-Reported Cure-Gap Dumbbell */}
-      <div className="dd-card p-4 sm:p-5 space-y-4 min-w-0">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h3 className="font-serif text-[20px] font-semibold m-0">
-              Who gets a flagged mail ballot fixed in time?
-            </h3>
-            <p className="text-[14px] text-[var(--ink-soft)] m-0 mt-1">
-              North Carolina voter-file curing rates by self-reported group (unadjusted vs. controlled).
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-2" role="group" aria-label="Cure rate adjustment">
-            {(['unadjusted', 'controlled'] as const).map((mode) => {
-              const active = adjustmentMode === mode;
-              return (
-                <button
-                  key={mode}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => setAdjustmentMode(mode)}
-                  className={`dd-btn min-h-[44px] text-[13px] ${active ? 'dd-btn-primary' : 'dd-btn-secondary'}`}
-                >
-                  {ACT1_COPY.adjustmentModes[mode]}
-                </button>
-              );
-            })}
-          </div>
-        </div>
+      {(() => {
+        const hasAnyControlled = model.cureDumbbellRows.some((r) => r.hasControlledRate);
+        const yearSuffix = model.ncElectionYear ? ` (${model.ncElectionYear})` : '';
+        return (
+          <div className="dd-card p-4 sm:p-5 space-y-4 min-w-0">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h3 className="font-serif text-[20px] font-semibold m-0">
+                  Who gets a flagged mail ballot fixed in time?{yearSuffix}
+                </h3>
+                <p className="text-[14px] text-[var(--ink-soft)] m-0 mt-1">
+                  {hasAnyControlled
+                    ? `North Carolina${yearSuffix} voter-file curing rates by self-reported group (unadjusted vs. controlled).`
+                    : `North Carolina${yearSuffix} voter-file curing rates by self-reported group (unadjusted counts from state voter files).`}
+                </p>
+              </div>
+              {hasAnyControlled && (
+                <div className="flex flex-wrap gap-2" role="group" aria-label="Cure rate adjustment">
+                  {(['unadjusted', 'controlled'] as const).map((mode) => {
+                    const active = adjustmentMode === mode;
+                    return (
+                      <button
+                        key={mode}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => setAdjustmentMode(mode)}
+                        className={`dd-btn min-h-[44px] text-[13px] ${active ? 'dd-btn-primary' : 'dd-btn-secondary'}`}
+                      >
+                        {ACT1_COPY.adjustmentModes[mode]}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
 
         {model.cureDumbbellRows.length > 0 ? (
           <ul className="list-none m-0 p-0 space-y-3">
@@ -327,7 +335,9 @@ export function MailEssayAct1({ input, initialZipQuery = '' }: MailEssayAct1Prop
           <p className="m-0">{model.lostVotesUnderstatementNote}</p>
           <p className="m-0 font-mono-data text-[12px] text-[var(--ink-soft)]">{model.raceFooter}</p>
         </div>
-      </div>
+          </div>
+        );
+      })()}
     </section>
   );
 }

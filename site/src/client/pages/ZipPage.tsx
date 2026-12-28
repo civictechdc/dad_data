@@ -2,18 +2,29 @@ import React, { useEffect, useState } from 'react';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, type ZipLookup } from '../api';
 import { ErrorState, LoadingState } from '../components/UiPrimitives';
+import { CountyBroadsheet } from '../components/CountyBroadsheet';
+import { districtPath, STATE_NAME_BY_ABBR } from '../../places';
+import { MATCHED_CONGRESS, SURVEY_ITEM_YEAR } from '../../server/thresholds';
 import { usePageTitle } from '../site';
 import { useLatest } from '../use-latest';
 import { roughShare, searchAddress, zipIn } from '../zip';
 
 /** Leads from a ZIP code to its county page. When the ZIP code crosses counties, it asks which one. */
-export function ZipPage() {
+export function ZipPage({
+  initialPlace = undefined,
+  initialZip = '',
+}: {
+  initialPlace?: ZipLookup | null;
+  initialZip?: string;
+} = {}) {
   const [params] = useSearchParams();
-  const code = params.get('code') ?? '';
+  const code = params.get('code') ?? initialZip;
   const zip = zipIn(code);
   const navigate = useNavigate();
   const [input, setInput] = useState(code);
-  const [found, setFound] = useState<{ zip: string; place: ZipLookup | null } | null>(null);
+  const [found, setFound] = useState<{ zip: string; place: ZipLookup | null } | null>(
+    initialPlace !== undefined && zip ? { zip, place: initialPlace } : null,
+  );
   const [error, setError] = useState<string | null>(null);
   const latest = useLatest();
 
@@ -24,8 +35,12 @@ export function ZipPage() {
 
   useEffect(() => {
     setInput(code);
-    load();
-  }, [code]);
+    if (initialPlace === undefined || (initialPlace !== null && initialPlace.zip !== zip)) {
+      load();
+    } else if (zip) {
+      setFound({ zip, place: initialPlace });
+    }
+  }, [code, zip, initialPlace]);
 
   const place = found && found.zip === zip ? found.place : undefined;
   const counties = place?.counties ?? [];
@@ -109,6 +124,109 @@ export function ZipPage() {
             </p>
           </div>
         )}
+
+        {(() => {
+          const primaryCounty = counties.find((c) => c.districts.length > 0);
+          const primaryDistrict = primaryCounty?.districts[0];
+          if (!asking || !place || !primaryCounty || !primaryDistrict) return null;
+          const allDistricts = Array.from(
+            new Map(
+              counties.flatMap((c) =>
+                c.districts.map((d) => [
+                  `${c.stateAbbr}-${d.code}`,
+                  { stateAbbr: c.stateAbbr, code: d.code, name: d.name },
+                ]),
+              ),
+            ).values(),
+          );
+          return (
+            <div className="space-y-4">
+              {allDistricts.length > 1 && (
+                <div
+                  className="dd-card p-4 text-[14px] text-[var(--ink-soft)] space-y-2"
+                  data-testid="split-zip-districts-note"
+                >
+                  <p className="m-0 font-semibold text-[var(--ink)]">
+                    ZIP {zip} also crosses {allDistricts.length} congressional districts
+                  </p>
+                  <p className="m-0">
+                    The preview below opens with the largest share ({primaryDistrict.name}). Open any
+                    district in this ZIP code directly:
+                  </p>
+                  <div className="flex flex-wrap gap-3">
+                    {allDistricts.map((d) => (
+                      <Link
+                        key={`${d.stateAbbr}-${d.code}`}
+                        to={districtPath(d.stateAbbr, d.code)}
+                        className="inline-flex items-center min-h-[44px] font-medium text-[var(--blue)] underline"
+                      >
+                        {d.name} ({d.stateAbbr}-{d.code})
+                      </Link>
+                    ))}
+                  </div>
+                </div>
+              )}
+              <CountyBroadsheet
+                stateAbbr={primaryCounty.stateAbbr}
+                stateName={STATE_NAME_BY_ABBR.get(primaryCounty.stateAbbr) ?? primaryCounty.stateAbbr}
+                districtCode={primaryDistrict.code}
+                districtName={primaryDistrict.name}
+                congress={MATCHED_CONGRESS}
+                year={SURVEY_ITEM_YEAR}
+                hasSplitCounties={true}
+              localMetrics={[
+                ...(place.mail
+                  ? [
+                      {
+                        key: 'mail_hub',
+                        label: 'Regional mail sorting hub',
+                        formattedValue: `${place.mail.city}, ${place.mail.stateAbbr}`,
+                        formattedRange:
+                          place.mail.miles !== null
+                            ? `${Math.round(place.mail.miles)} miles${place.mail.miles > 50 ? ' (over 50-mile hub threshold)' : ''}`
+                            : null,
+                      },
+                    ]
+                  : []),
+                ...(place.electionMail
+                  ? [
+                      {
+                        key: 'election_mail_ontime',
+                        label: 'Weekly election mail on time',
+                        formattedValue: `${place.electionMail.lowPct.toFixed(1)}% to ${place.electionMail.highPct.toFixed(1)}%`,
+                        formattedRange: `${place.electionMail.weeks} weeks (${place.electionMail.from} to ${place.electionMail.to})`,
+                      },
+                    ]
+                  : []),
+              ]}
+              counties={counties.map((c) => ({
+                fips: c.fips,
+                name: c.name,
+                stateAbbr: c.stateAbbr,
+                detail: `${roughShare(c.share)} of ZIP`,
+              }))}
+              ballotSlot={
+                <div className="space-y-1.5 text-[14px]">
+                  <p className="font-semibold text-[var(--ink)] m-0">
+                    Longer mail-hub trips &amp; tight ballot deadlines
+                  </p>
+                  <p className="text-[var(--ink-soft)] m-0">
+                    {place.mail && place.mail.miles !== null && place.mail.miles > 50
+                      ? `Mail from ZIP ${zip} travels about ${Math.round(place.mail.miles)} miles to ${place.mail.city}, ${place.mail.stateAbbr}—past the 50-mile hub threshold where receipt deadlines leave tighter margins.`
+                      : `Explore how mail-hub distance, ballot deadlines, and self-reported curing rates affect mail voting across counties.`}
+                  </p>
+                  <Link
+                    to="/topics/mail-voting"
+                    className="inline-flex items-center min-h-[44px] font-semibold text-[var(--blue)] underline"
+                  >
+                    Read the Mail Voting analysis →
+                  </Link>
+                </div>
+              }
+              />
+            </div>
+          );
+        })()}
 
         {!asking && (
           <form

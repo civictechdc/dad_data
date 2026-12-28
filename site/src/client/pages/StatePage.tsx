@@ -14,7 +14,7 @@ import {
 import { CompanionDatasets } from '../components/DataPanels';
 import { ChangesCard, KnownErrors, MeasureList, RulesCard, VoterLinks, YearNotice } from '../components/PlaceSections';
 import { EAVS_SENTINEL_LABELS } from '../../server/analytics';
-import { TOPIC_BY_SLUG } from '../../server/topics';
+import { SHOW_LIVE_WAIT_TIMES, TOPIC_BY_SLUG } from '../../server/topics';
 import { usePageTitle } from '../site';
 import { useLatest } from '../use-latest';
 
@@ -410,9 +410,11 @@ export function StatePage({ initialData = null }: { initialData?: StateDetailRes
         <section aria-labelledby="state-next-heading" className="border-t border-[var(--line)] pt-8">
           <h2 id="state-next-heading" className="font-serif text-[24px] font-semibold m-0 mb-4">Where next?</h2>
           <div className="flex flex-wrap gap-3">
-            <Link to="/wait-times" className="dd-btn dd-btn-secondary">
-              See live wait times
-            </Link>
+            {SHOW_LIVE_WAIT_TIMES && (
+              <Link to="/wait-times" className="dd-btn dd-btn-secondary">
+                See live wait times
+              </Link>
+            )}
             {gridTopic && (
               <Link to={`/topics/${gridTopic.slug}`} className="dd-btn dd-btn-secondary">
                 {gridTopic.title}

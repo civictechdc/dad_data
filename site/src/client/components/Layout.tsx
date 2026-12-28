@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { SITE_NAME } from '../site';
+import { SHOW_LIVE_WAIT_TIMES } from '../../server/topics';
 import { searchAddress } from '../zip';
 import { useDismiss } from '../use-dismiss';
 import { Byline, CatalogLinks, Icon } from './Masthead';
@@ -38,7 +39,7 @@ const FOOTER_LINKS = [
   { label: 'Use it with AI', to: '/about#ai' },
   { label: 'How we know', to: '/how-we-know' },
   { label: 'Data library', to: '/data' },
-  { label: 'Live wait times', to: '/wait-times' },
+  ...(SHOW_LIVE_WAIT_TIMES ? [{ label: 'Live wait times', to: '/wait-times' }] : []),
   { label: 'API', to: '/how-we-know#api' },
   { label: 'Cite this site', to: '/how-we-know#cite' },
 ];
@@ -205,7 +206,7 @@ export function SiteLayout({ children }: { children: React.ReactNode }) {
           {drawer === 'menu' && (
             <nav id="mobile-nav-drawer" aria-label="Mobile navigation" className="lg:hidden dd-drawer pb-2">
               <div className="dd-container flex flex-col">
-                {[...NAV_ITEMS, WAIT_TIMES_ITEM].map((item) => (
+                {[...NAV_ITEMS, ...(SHOW_LIVE_WAIT_TIMES ? [WAIT_TIMES_ITEM] : [])].map((item) => (
                   <Link
                     key={item.to}
                     to={item.to}

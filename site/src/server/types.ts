@@ -352,10 +352,20 @@ export interface TableDetailResponse extends TableSummary {
 }
 export type { TableCorrectionEntry, TableCorrectionScope, TableCorrectionsInfo, TableCorrectionSummary } from './table-corrections-meta.js';
 
+export interface TopicVendorLedgerPayload {
+  rows: import('./county-press-kit.js').VendorPaymentInputRow[];
+  portalCount: number;
+  grantLinks: import('./county-press-kit.js').GrantEntityLinks[];
+  courtCases: Array<{ title: string; court: string; href: string }>;
+}
+
 export interface TopicDetailResponse extends QuestionDetailResponse {
   name: string;
   sources: string;
   panels: DataPanel[];
+  mailEssay?: import('./mail-roll-essay.js').Act1MailEssayInput | null;
+  voterRollEssay?: import('./mail-roll-essay.js').Act2VoterRollInput | null;
+  vendorLedger?: TopicVendorLedgerPayload | null;
   narrower: QuestionOverview[];
   tables: TableSummary[];
   companionTables: TableSummary[];

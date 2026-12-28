@@ -1,0 +1,505 @@
+/**
+ * Unit & SSR tests for mounted topic essays, Vendor Ledger, and ZipPage CountyBroadsheet (`dd-nw0l` / `dd-fiqc`):
+ * - `buildTopicMailEssayInput` (`law-in-force-elections` postmark/receipt alignment + `store.lawEvents` `policy`/`value` fallback + ZIP prefix enrichment + NC 2024 alignment)
+ * - `buildTopicVoterRollEssayInput` (`corrections.csv` blanking, strict paired `regist_tot`/`confnotc_tot` denominators, impossible county exclusion from state unreturned totals)
+ * - `buildTopicVendorLedgerPayload` (strict Cash-vs-Ceiling separation, Dominion pre/post-Oct 2025 rebrand separation, grant EIN links, verified court URLs without broken non-CourtListener entity links)
+ * - SSR mount checks on `TopicPage` (`/topics/mail-voting`, `/topics/voter-rolls`, `/topics/money`) and `ZipPage` (multi-district disclosure)
+ */
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import type { ZipLookup } from '../client/api.js';
+import { TopicPage } from '../client/pages/TopicPage.js';
+import { ZipPage } from '../client/pages/ZipPage.js';
+import type { DdkCatalogState } from './catalog.js';
+import { buildCoreStoreFromTables } from './data-service.js';
+import { BANNED_ESSAY_JARGON_RE, buildAct1MailEssay, lookupZipMailExposure } from './mail-roll-essay.js';
+import {
+  buildTopicMailEssayInput,
+  buildTopicVendorLedgerPayload,
+  buildTopicVoterRollEssayInput,
+} from './topic-essays.js';
+import type { MoneyTables } from './topic-panels.js';
+import type { TopicDetailResponse } from './types.js';
+
+function emptyCatalog(): DdkCatalogState {
+  return {
+    fetchedAt: Date.now(),
+    catalogVersion: 'test-v1',
+    activeReleaseId: 'test-release-1',
+    releaseManifestUrl: 'https://dad.spicygov.ai/release.manifest.json',
+    datasets: [],
+    tableMap: new Map(),
+  };
+}
+
+function makeTestStore() {
+  return buildCoreStoreFromTables({
+    catalog: emptyCatalog(),
+    dimStates: [
+      { State_Abbr: 'NC', state_fips: '37', state_full: 'North Carolina', is_territory: false },
+      { State_Abbr: 'CA', state_fips: '06', state_full: 'California', is_territory: false },
+      { State_Abbr: 'OH', state_fips: '39', state_full: 'Ohio', is_territory: false },
+      { State_Abbr: 'FL', state_fips: '12', state_full: 'Florida', is_territory: false },
+      { State_Abbr: 'CO', state_fips: '08', state_full: 'Colorado', is_territory: false },
+      { State_Abbr: 'NY', state_fips: '36', state_full: 'New York', is_territory: false },
+    ],
+    dimCounties: [
+      { county_fips_2022: '37183', State_Abbr: 'NC', county_name: 'Wake County' },
+      { county_fips_2022: '06037', State_Abbr: 'CA', county_name: 'Los Angeles County' },
+      { county_fips_2022: '39113', State_Abbr: 'OH', county_name: 'Montgomery County' },
+      { county_fips_2022: '12011', State_Abbr: 'FL', county_name: 'Broward County' },
+    ],
+    errataRows: [],
+    ericTimeline: [
+      { state_abbr: 'OH', join_date: '2016-01-01', exit_effective_date: '2023-03-17', exit_announced_date: '2023-03-17' },
+      { state_abbr: 'FL', join_date: '2020-01-01', exit_effective_date: '2023-03-06', exit_announced_date: '2023-03-06' },
+      { state_abbr: 'CO', join_date: '2012-01-01', exit_effective_date: '', exit_announced_date: '' },
+    ],
+    lawEvents: [
+      // Real live schema uses `policy` and `value` (never `policy_key` / `policy_value`)
+      { State_Abbr: 'CA', policy: 'mail_receipt_deadline', value: 'postmark_grace', effective_date: '2020-01-01', end_date: null },
+      // Future 2026 change must NOT override 2024 deadline rule
+      { State_Abbr: 'OH', policy: 'mail_receipt_deadline', value: 'postmark_grace', effective_date: '2020-01-01', end_date: '2026-03-20' },
+      { State_Abbr: 'OH', policy: 'mail_receipt_deadline', value: 'election_day', effective_date: '2026-03-20', end_date: null },
+    ],
+    purcellCases: [
+      {
+        case_uid: 'courtlistener:987654',
+        case_name: 'Civic Voters v. State Election Funding Board',
+        court_name: 'U.S. District Court',
+        topics: 'private grant funding election',
+      },
+      {
+        case_uid: 'healthy_elections_2020:276:138',
+        case_name: 'Wisconsin Voters Alliance v. Racine',
+        court_name: 'S. Ct.',
+        topics: 'private grant funding election',
+        source_url: 'https://healthyelections-case-tracker.stanford.edu/',
+      },
+      // Duplicate case title should deduplicate cleanly
+      {
+        case_uid: 'healthy_elections_2020:276:154',
+        case_name: 'Wisconsin Voters Alliance v. Racine',
+        court_name: '7th Cir.',
+        topics: 'private grant funding election',
+        source_url: 'https://healthyelections-case-tracker.stanford.edu/',
+      },
+      // Planted negative control: non-CourtListener case with invalid http:// URL must be omitted
+      {
+        case_uid: 'democracy_docket:999',
+        case_name: 'Bad URL Funding Case',
+        court_name: 'State Court',
+        topics: 'private grant funding election',
+        source_url: 'http://insecure.example.org/case',
+      },
+      {
+        case_uid: 'courtlistener:111111',
+        case_name: 'Unrelated Redistricting Case',
+        court_name: 'State Supreme Court',
+        topics: 'redistricting',
+      },
+    ],
+  });
+}
+
+function makeBaseTopic(slug: string, title: string): TopicDetailResponse {
+  return {
+    slug,
+    name: title,
+    topic: title,
+    title,
+    plainIntro: `Plain intro for ${slug}.`,
+    whyItMatters: ['Plain reason why this topic matters.'],
+    yearSpan: '2016–2024',
+    latestYear: 2024,
+    sources: 'Public election records',
+    kpis: [],
+    findings: [],
+    notListed: [],
+    measures: [],
+    tileMap: null,
+    lawsAndCourts: { lawEvents: [], courtCases: [], lawEventTotal: 0, courtCaseTotal: 0 },
+    about: { methodNote: 'Direct counts.', sources: ['EAC EAVS'], limitations: ['Some offices left items blank.'] },
+    panels: [],
+    reportingBars: [],
+    narrower: [],
+    tables: [],
+    companionTables: [],
+    showElectionResults: false,
+  };
+}
+
+test('buildTopicMailEssayInput resolves postmark vs receipt deadlines from law-in-force-elections + lawEvents fallback and aligns NC to latestYear', async () => {
+  const store = makeTestStore();
+  const loadOptional = (async (table: string) => {
+    if (table === 'law-in-force-elections') {
+      return [
+        { State_Abbr: 'CA', Year: 2024, mail_receipt_deadline: 'postmark_grace' },
+        { State_Abbr: 'NC', Year: 2024, mail_receipt_deadline: 'election_day' },
+        { State_Abbr: 'FL', Year: 2024, mail_receipt_deadline: 'election_day' },
+      ];
+    }
+    if (table === 'usps-rto-county-exposure-2026') {
+      return [
+        { county_fips_2022: '37183', State_Abbr: 'NC', county_name: 'Wake County', res_weighted_dist_to_hub_miles: 64.2, rto_gt50mi_res_share: 0.72 },
+        { county_fips_2022: '06037', State_Abbr: 'CA', county_name: 'Los Angeles County', res_weighted_dist_to_hub_miles: 61.0, rto_gt50mi_res_share: 0.55 },
+        { county_fips_2022: '12011', State_Abbr: 'FL', county_name: 'Broward County', res_weighted_dist_to_hub_miles: 18.4, rto_gt50mi_res_share: 0.05 },
+      ];
+    }
+    if (table === 'nc-mail-arrival-county-race-k11') {
+      return [
+        // 2024 rows (must be selected to align with store.latestYear = 2024, NOT 2026!)
+        {
+          Year: 2024, county_fips_2022: '37183', county_name: 'Wake County', mail_channel: 'domestic_mail',
+          race: 'WHITE', ethnicity: 'NOT HISPANIC', k_suppressed: false,
+          ballots_sent: 1000, ballots_returned: 900, ballots_accepted: 860, ballots_cured: 40,
+          ballots_rejected_total: 40, rej_postal_late: 15, rej_signature_witness_envelope: 25,
+        },
+        {
+          Year: 2024, county_fips_2022: '37183', county_name: 'Wake County', mail_channel: 'domestic_mail',
+          race: 'BLACK or AFRICAN AMERICAN', ethnicity: 'NOT HISPANIC', k_suppressed: false,
+          ballots_sent: 500, ballots_returned: 440, ballots_accepted: 410, ballots_cured: 20,
+          ballots_rejected_total: 30, rej_postal_late: 12, rej_signature_witness_envelope: 18,
+        },
+        // 2026 partial row must NOT replace 2024 when 2024 exists
+        {
+          Year: 2026, county_fips_2022: '37183', county_name: 'Wake County', mail_channel: 'domestic_mail',
+          race: 'WHITE', ethnicity: 'NOT HISPANIC', k_suppressed: false,
+          ballots_sent: 100, ballots_returned: 90, ballots_accepted: 80, ballots_cured: 12,
+          ballots_rejected_total: 10, rej_postal_late: 0, rej_signature_witness_envelope: 0,
+        },
+        // Upstream suppressed & dirty negative controls
+        {
+          Year: 2024, county_fips_2022: '37183', county_name: 'Wake County', mail_channel: 'domestic_mail',
+          race: 'ALL_SUPPRESSED', ethnicity: 'ALL', k_suppressed: true,
+          ballots_sent: null, ballots_returned: null, ballots_accepted: null, ballots_cured: null,
+          ballots_rejected_total: null, rej_postal_late: null, rej_signature_witness_envelope: null,
+        },
+        {
+          Year: 2024, county_fips_2022: '37183', county_name: 'Wake County', mail_channel: 'domestic_mail',
+          race: 'DIRTY_ROW', ethnicity: 'ALL', k_suppressed: false,
+          ballots_sent: 100, ballots_returned: 250, ballots_accepted: 100, ballots_cured: 10,
+          ballots_rejected_total: 20, rej_postal_late: 5, rej_signature_witness_envelope: 5,
+        },
+      ];
+    }
+    return [];
+  }) as unknown as Parameters<typeof buildTopicMailEssayInput>[1];
+
+  const loadZips = async () => [
+    { zip5: '27601', counties: '37183:1' },
+    { zip5: '27511', counties: '37183:0.95 37037:0.05' },
+    { zip5: '90001', counties: '06037:1' },
+    { zip5: '33301', counties: '12011:1' },
+  ];
+
+  const input = await buildTopicMailEssayInput(store, loadOptional, loadZips);
+  assert.ok(input);
+  assert.equal(input.counties.length, 3);
+  assert.equal(input.ncElectionYear, 2024);
+  assert.equal(input.ncRaceRows.length, 2);
+  assert.equal(input.upstreamSuppressedGroupCount, 1);
+
+  const ca = input.counties.find((c) => c.countyFips === '06037')!;
+  const nc = input.counties.find((c) => c.countyFips === '37183')!;
+  assert.equal(ca.deadlineRule, 'postmark');
+  assert.equal(nc.deadlineRule, 'receipt');
+  assert.deepEqual(nc.zipPrefixes, ['275', '276']);
+
+  // Fallback to store.lawEvents (real `policy`/`value` fields + 2024 cutoff) when law-in-force-elections is absent
+  const fallbackInput = await buildTopicMailEssayInput(
+    store,
+    (async (table: string) =>
+      table === 'usps-rto-county-exposure-2026'
+        ? [
+            { county_fips_2022: '06037', State_Abbr: 'CA', county_name: 'Los Angeles County', res_weighted_dist_to_hub_miles: 61, rto_gt50mi_res_share: 0.55 },
+            { county_fips_2022: '39113', State_Abbr: 'OH', county_name: 'Montgomery County', res_weighted_dist_to_hub_miles: 20, rto_gt50mi_res_share: 0.1 },
+          ]
+        : []) as unknown as Parameters<typeof buildTopicMailEssayInput>[1],
+    async () => [],
+  );
+  assert.ok(fallbackInput);
+  assert.equal(fallbackInput.counties.find((c) => c.stateAbbr === 'CA')?.deadlineRule, 'postmark');
+  // OH was postmark_grace in 2024 before S.B. 293 took effect 2026-03-20
+  assert.equal(fallbackInput.counties.find((c) => c.stateAbbr === 'OH')?.deadlineRule, 'postmark');
+
+  // Verify 5-digit ZIP lookup works directly on the built Act 1 model
+  const model = buildAct1MailEssay(input);
+  const zipHits = lookupZipMailExposure(model.allCountiesRanked, '27601');
+  assert.equal(zipHits.length, 1);
+  assert.equal(zipHits[0]!.countyFips, '37183');
+  assert.ok(model.cells.find((c) => c.id === 'postmark_over_50mi')!.countyCount > 0);
+});
+
+test('buildTopicVoterRollEssayInput applies corrections.csv blanking, pairs regist_tot strictly with confnotc_tot, and isolates impossible unret counts', async () => {
+  const store = makeTestStore();
+  const loadOptional = (async (_table: string, _cols?: string[], opts?: { year?: number }) => {
+    if (opts?.year === 2020) {
+      return [
+        { Year: 2020, State_Abbr: 'OH', FIPSCode: '3911300000', Jurisdiction_Name: 'Montgomery County', regist_tot: 350_000, confnotc_tot: 40_000, confnotc_unret: 20_000, remov_moved: 10_000 },
+        // Unpaired county (confnotc_tot is null) must NOT inflate Ohio's denominator!
+        { Year: 2020, State_Abbr: 'OH', FIPSCode: '3904900000', Jurisdiction_Name: 'Franklin County', regist_tot: 900_000, confnotc_tot: null, confnotc_unret: null, remov_moved: 5_000 },
+        { Year: 2020, State_Abbr: 'FL', FIPSCode: '1201100000', Jurisdiction_Name: 'Broward County', regist_tot: 1_000_000, confnotc_tot: 100_000, confnotc_unret: 50_000, remov_moved: 9_999_999 },
+        { Year: 2020, State_Abbr: 'CO', FIPSCode: '0803100000', Jurisdiction_Name: 'Denver County', regist_tot: 500_000, confnotc_tot: 60_000, confnotc_unret: 20_000, remov_moved: 15_000 },
+        { Year: 2020, State_Abbr: 'NY', FIPSCode: '3606100000', Jurisdiction_Name: 'New York County', regist_tot: 900_000, confnotc_tot: 90_000, confnotc_unret: 40_000, remov_moved: 25_000 },
+      ];
+    }
+    if (opts?.year === 2024) {
+      return [
+        // Impossible Montgomery County OH (unret > tot) + clean sibling county
+        { Year: 2024, State_Abbr: 'OH', FIPSCode: '3911300000', Jurisdiction_Name: 'Montgomery County', regist_tot: 360_000, confnotc_tot: 114_322, confnotc_unret: 219_845, remov_moved: 12_000 },
+        { Year: 2024, State_Abbr: 'OH', FIPSCode: '3904900000', Jurisdiction_Name: 'Franklin County', regist_tot: 840_000, confnotc_tot: 200_000, confnotc_unret: 80_000, remov_moved: 20_000 },
+        { Year: 2024, State_Abbr: 'FL', FIPSCode: '1201100000', Jurisdiction_Name: 'Broward County', regist_tot: 1_050_000, confnotc_tot: 260_000, confnotc_unret: 120_000, remov_moved: 12_000 },
+        { Year: 2024, State_Abbr: 'CO', FIPSCode: '0803100000', Jurisdiction_Name: 'Denver County', regist_tot: 520_000, confnotc_tot: 62_000, confnotc_unret: 21_000, remov_moved: 16_000 },
+        { Year: 2024, State_Abbr: 'NY', FIPSCode: '3606100000', Jurisdiction_Name: 'New York County', regist_tot: 920_000, confnotc_tot: 95_000, confnotc_unret: 41_000, remov_moved: 24_000 },
+      ];
+    }
+    return [];
+  }) as unknown as Parameters<typeof buildTopicVoterRollEssayInput>[1];
+
+  const stubCorrections = () => [
+    // Blank FL 2020 corrupt remov_moved (via wildcard remov_*)
+    { Year: '2020', State_Abbr: 'FL', level: 'row', FIPSCode: '1201100000', Jurisdiction_Name: 'Broward County', canonical_geo_id: '12011', action: 'blank', columns: 'remov_*' },
+    // Blank Montgomery OH 2024 impossible confnotc_unret (matches live OH_2024_NOTICES_ABOVE_TOTAL):
+    // must STILL surface Montgomery's as-filed 219,845 > 114,322 in impossibleCounties while excluding it from totals!
+    { Year: '2024', State_Abbr: 'OH', level: 'row', FIPSCode: '3911300000', Jurisdiction_Name: 'Montgomery County', canonical_geo_id: '39113', action: 'blank', columns: 'confnotc_unret' },
+    // Blank NY 2024 state_total regist_tot so NY is excluded from paired 2020/2024 cohort
+    { Year: '2024', State_Abbr: 'NY', level: 'state_total', FIPSCode: '', Jurisdiction_Name: '', canonical_geo_id: 'NY', action: 'blank', columns: 'regist_tot' },
+  ];
+
+  const input = await buildTopicVoterRollEssayInput(store, loadOptional, stubCorrections);
+  assert.ok(input);
+  // NY excluded because state_total regist_tot was blanked in corrections.csv
+  assert.equal(input.rows.some((r) => r.stateAbbr === 'NY'), false);
+  assert.equal(input.rows.length, 6);
+
+  const oh20 = input.rows.find((r) => r.stateAbbr === 'OH' && r.year === 2020)!;
+  // Franklin OH had null confnotc_tot in 2020 so its 900,000 voters MUST NOT enter paired denominator
+  assert.equal(oh20.registeredVoters, 350_000);
+
+  const oh24 = input.rows.find((r) => r.stateAbbr === 'OH' && r.year === 2024)!;
+  assert.equal(oh24.ericGroup, 'eric_exit');
+  assert.equal(oh24.impossibleCounties?.length, 1);
+  assert.equal(oh24.impossibleCounties?.[0]?.countyFips, '39113');
+  assert.equal(oh24.impossibleCounties?.[0]?.filedUnreturned, 219_845);
+  // Impossible Montgomery unreturned count (219,845) must NOT be added into OH's clean confnotcUnret (only Franklin's 80,000)
+  assert.equal(oh24.confnotcUnret, 80_000);
+
+  const fl20 = input.rows.find((r) => r.stateAbbr === 'FL' && r.year === 2020)!;
+  // Blanked FL 2020 remov_moved must be null, never 9,999,999
+  assert.equal(fl20.movedRemovals, null);
+});
+
+test('buildTopicVendorLedgerPayload keeps Cash vs Ceiling and Dominion pre/post-Oct 2025 separate, and validates court URLs', () => {
+  const store = makeTestStore();
+  const money: MoneyTables = {
+    payments: [
+      { Year: 2024, State_Abbr: 'IL', jurisdiction_name: 'City of Chicago', vendor_canonical: 'DOMINION', vendor_parent_lineage: 'Dominion / Liberty Vote', rebrand_post_oct2025_flag: false, award_or_paid_basis: 'cash_disbursement', award_or_paid_usd: 1_000_000 },
+      { Year: 2024, State_Abbr: 'IL', jurisdiction_name: 'City of Chicago', vendor_canonical: 'DOMINION', vendor_parent_lineage: 'Dominion / Liberty Vote', rebrand_post_oct2025_flag: true, award_or_paid_basis: 'cash_disbursement', award_or_paid_usd: 250_000 },
+    ],
+    ceilings: [
+      { Year: 2024, State_Abbr: 'IL', jurisdiction_name: 'Cook County', vendor_canonical: 'ES&S', vendor_parent_lineage: 'ES&S', rebrand_post_oct2025_flag: false, award_or_paid_basis: 'contract_ceiling_award', award_or_paid_usd: 9_000_000 },
+    ],
+    allVendorRows: [
+      { Year: 2024, State_Abbr: 'IL', jurisdiction_name: 'City of Chicago', vendor_canonical: 'DOMINION', vendor_parent_lineage: 'Dominion / Liberty Vote', rebrand_post_oct2025_flag: false, award_or_paid_basis: 'cash_disbursement', award_or_paid_usd: 1_000_000 },
+      { Year: 2024, State_Abbr: 'IL', jurisdiction_name: 'City of Chicago', vendor_canonical: 'DOMINION', vendor_parent_lineage: 'Dominion / Liberty Vote', rebrand_post_oct2025_flag: true, award_or_paid_basis: 'cash_disbursement', award_or_paid_usd: 250_000 },
+      { Year: 2024, State_Abbr: 'IL', jurisdiction_name: 'Cook County', vendor_canonical: 'ES&S', vendor_parent_lineage: 'ES&S', rebrand_post_oct2025_flag: false, award_or_paid_basis: 'contract_ceiling_award', award_or_paid_usd: 9_000_000 },
+      { Year: 2024, State_Abbr: 'IL', jurisdiction_name: 'Cook County', vendor_canonical: 'ES&S', vendor_parent_lineage: 'ES&S', award_or_paid_basis: 'unknown_basis', award_or_paid_usd: 500_000 },
+    ],
+    grants: [
+      { funder_name: 'Center for Tech and Civic Life', funder_ein: '47-2158694', recipient_name: 'Wake County Board of Elections', recipient_ein: '56-6000347' },
+    ],
+  };
+
+  const payload = buildTopicVendorLedgerPayload(store, money);
+  assert.ok(payload);
+  // Dominion pre- and post-Oct 2025 MUST stay two distinct rows (never merged!)
+  assert.equal(payload.rows.length, 3);
+  const preDom = payload.rows.find((r) => r.vendorName === 'Dominion Voting Systems')!;
+  const postDom = payload.rows.find((r) => r.vendorName === 'Dominion / Liberty Vote (post-Oct 2025)')!;
+  assert.equal(preDom.amountUsd, 1_000_000);
+  assert.equal(postDom.amountUsd, 250_000);
+  assert.equal(postDom.isLibertyVoteRebrand, true);
+
+  // Grant EIN links target SE2
+  assert.equal(payload.grantLinks.length, 1);
+  assert.equal(payload.grantLinks[0]!.funderUrl, 'https://spicygov.ai/#/entities?scheme=ein&identifier_value=47-2158694');
+
+  // Court cases: CourtListener uses SpicyGov court-opinion entity; Healthy Elections uses validated https source_url; duplicate deduped; insecure http:// dropped
+  assert.equal(payload.courtCases.length, 2);
+  assert.equal(payload.courtCases[0]!.href, 'https://spicygov.ai/#/entity/court-opinion/courtlistener%3A987654');
+  assert.equal(payload.courtCases[1]!.href, 'https://healthyelections-case-tracker.stanford.edu/');
+  assert.equal(payload.courtCases.some((c) => c.href.includes('healthy_elections_2020')), false);
+  assert.equal(payload.courtCases.some((c) => c.title.includes('Bad URL')), false);
+});
+
+test('TopicPage SSR mounts MailEssayAct1 (2024, no inert toggle), EricEssayAct2, and paginated VendorLedger cleanly', async () => {
+  const store = makeTestStore();
+  const TopicComp = TopicPage as React.ComponentType<{ kind?: 'topic' | 'question'; initialData?: TopicDetailResponse | null }>;
+
+  // 1. /topics/mail-voting -> MailEssayAct1 (shows 2024 year, omits inert controlled toggle when controlledCureRate absent)
+  const mailEssay = await buildTopicMailEssayInput(
+    store,
+    (async (table: string) => {
+      if (table === 'law-in-force-elections') return [{ State_Abbr: 'NC', Year: 2024, mail_receipt_deadline: 'election_day' }];
+      if (table === 'usps-rto-county-exposure-2026') {
+        return [{ county_fips_2022: '37183', State_Abbr: 'NC', county_name: 'Wake County', res_weighted_dist_to_hub_miles: 64, rto_gt50mi_res_share: 0.72 }];
+      }
+      return [
+        {
+          Year: 2024, county_fips_2022: '37183', county_name: 'Wake County', mail_channel: 'domestic_mail',
+          race: 'WHITE', ethnicity: 'NOT HISPANIC', k_suppressed: false,
+          ballots_sent: 1000, ballots_returned: 900, ballots_accepted: 860, ballots_cured: 40,
+          ballots_rejected_total: 40, rej_postal_late: 15, rej_signature_witness_envelope: 25,
+        },
+      ];
+    }) as unknown as Parameters<typeof buildTopicMailEssayInput>[1],
+    async () => [{ zip5: '27601', counties: '37183:1' }],
+  );
+  const mailHtml = renderToStaticMarkup(
+    React.createElement(
+      MemoryRouter,
+      { initialEntries: ['/topics/mail-voting'] },
+      React.createElement(
+        Routes,
+        null,
+        React.createElement(Route, {
+          path: '/topics/:slug',
+          element: React.createElement(TopicComp, {
+            kind: 'topic',
+            initialData: { ...makeBaseTopic('mail-voting', 'Mail voting'), mailEssay },
+          }),
+        }),
+      ),
+    ),
+  );
+  assert.match(mailHtml, /data-testid="mail-essay-act1"/);
+  assert.match(mailHtml, /Who gets a flagged mail ballot fixed in time\? \(2024\)/);
+  assert.doesNotMatch(mailHtml, /First-time mail &amp; county-controlled/); // No inert toggle!
+  assert.doesNotMatch(mailHtml, /unadjusted only/);
+  assert.equal(BANNED_ESSAY_JARGON_RE.test(mailHtml), false);
+
+  // 2. /topics/voter-rolls -> EricEssayAct2
+  const voterRollEssay = {
+    rows: [
+      { year: 2020 as const, stateAbbr: 'OH', stateName: 'Ohio', ericGroup: 'eric_exit' as const, registeredVoters: 8_000_000, confnotcTot: 500_000, confnotcUnret: 250_000, movedRemovals: 100_000 },
+      {
+        year: 2024 as const, stateAbbr: 'OH', stateName: 'Ohio', ericGroup: 'eric_exit' as const,
+        registeredVoters: 8_100_000, confnotcTot: 3_260_000, confnotcUnret: 1_500_000, movedRemovals: 90_000,
+        impossibleCounties: [{ countyFips: '39113', countyName: 'Montgomery County', filedUnreturned: 219_845, filedTotalSent: 114_322 }],
+      },
+      { year: 2020 as const, stateAbbr: 'FL', stateName: 'Florida', ericGroup: 'eric_exit' as const, registeredVoters: 14_000_000, confnotcTot: 1_000_000, confnotcUnret: 400_000, movedRemovals: 300_000 },
+      { year: 2024 as const, stateAbbr: 'FL', stateName: 'Florida', ericGroup: 'eric_exit' as const, registeredVoters: 14_200_000, confnotcTot: 2_800_000, confnotcUnret: 1_100_000, movedRemovals: 150_000 },
+    ],
+    hideOhio: false,
+  };
+  const rollsHtml = renderToStaticMarkup(
+    React.createElement(
+      MemoryRouter,
+      { initialEntries: ['/topics/voter-rolls'] },
+      React.createElement(
+        Routes,
+        null,
+        React.createElement(Route, {
+          path: '/topics/:slug',
+          element: React.createElement(TopicComp, {
+            kind: 'topic',
+            initialData: { ...makeBaseTopic('voter-rolls', 'Voter rolls'), voterRollEssay },
+          }),
+        }),
+      ),
+    ),
+  );
+  assert.match(rollsHtml, /data-testid="voter-roll-essay-act2"/);
+  assert.match(rollsHtml, /Hide Ohio \(Montgomery County filed an impossible count\)/);
+  assert.equal(BANNED_ESSAY_JARGON_RE.test(rollsHtml), false);
+
+  // 3. /topics/money -> VendorLedger with >15 rows renders pagination button
+  const manyCashRows = Array.from({ length: 18 }, (_, i) => ({
+    Year: 2024, State_Abbr: 'IL', jurisdiction_name: `County ${i + 1}`, vendor_canonical: 'ES&S',
+    vendor_parent_lineage: 'ES&S', award_or_paid_basis: 'cash_disbursement', award_or_paid_usd: 100_000 + i * 1000,
+  }));
+  const vendorLedger = buildTopicVendorLedgerPayload(store, {
+    payments: manyCashRows,
+    ceilings: [{ Year: 2024, State_Abbr: 'IL', jurisdiction_name: 'Cook County', vendor_canonical: 'ES&S', vendor_parent_lineage: 'ES&S', award_or_paid_basis: 'contract_ceiling_award', award_or_paid_usd: 9_000_000 }],
+    allVendorRows: [
+      ...manyCashRows,
+      { Year: 2024, State_Abbr: 'IL', jurisdiction_name: 'Cook County', vendor_canonical: 'ES&S', vendor_parent_lineage: 'ES&S', award_or_paid_basis: 'contract_ceiling_award', award_or_paid_usd: 9_000_000 },
+    ],
+    grants: [],
+  });
+  const moneyHtml = renderToStaticMarkup(
+    React.createElement(
+      MemoryRouter,
+      { initialEntries: ['/topics/money'] },
+      React.createElement(
+        Routes,
+        null,
+        React.createElement(Route, {
+          path: '/topics/:slug',
+          element: React.createElement(TopicComp, {
+            kind: 'topic',
+            initialData: { ...makeBaseTopic('money', 'Money'), vendorLedger },
+          }),
+        }),
+      ),
+    ),
+  );
+  assert.match(moneyHtml, /data-testid="vendor-ledger"/);
+  assert.match(moneyHtml, /Show all 18 rows/);
+  assert.match(moneyHtml, /Actual payments made/);
+  assert.match(moneyHtml, /Maximum contract value \(not actual spending\)/);
+  assert.equal(BANNED_ESSAY_JARGON_RE.test(moneyHtml), false);
+});
+
+test('ZipPage SSR mounts CountyBroadsheet, discloses multi-district split ZIP coverage, and includes mail-hub context', () => {
+  const splitPlace: ZipLookup = {
+    zip: '27511',
+    city: 'Cary',
+    stateAbbr: 'NC',
+    counties: [
+      {
+        fips: '37183',
+        name: 'Wake County',
+        stateAbbr: 'NC',
+        share: 0.92,
+        districts: [{ code: '04', name: "North Carolina's 4th congressional district" }],
+        hasDistricts: true,
+      },
+      {
+        fips: '37037',
+        name: 'Chatham County',
+        stateAbbr: 'NC',
+        share: 0.08,
+        districts: [{ code: '09', name: "North Carolina's 9th congressional district" }],
+        hasDistricts: true,
+      },
+    ],
+    mail: { city: 'Raleigh', stateAbbr: 'NC', miles: 61.4 },
+    electionMail: { from: '2026-09-01', to: '2026-10-27', weeks: 8, lowPct: 91.2, highPct: 98.4 },
+  };
+
+  const ZipComp = ZipPage as React.ComponentType<{ initialPlace?: ZipLookup | null; initialZip?: string }>;
+  const html = renderToStaticMarkup(
+    React.createElement(
+      MemoryRouter,
+      { initialEntries: ['/places/zip?code=27511'] },
+      React.createElement(ZipComp, { initialPlace: splitPlace, initialZip: '27511' }),
+    ),
+  );
+
+  assert.match(html, /Which county do you live in\?/);
+  assert.match(html, /data-testid="split-zip-districts-note"/);
+  assert.match(html, /crosses 2 congressional districts/);
+  assert.match(html, /\/places\/nc\/districts\/04/);
+  assert.match(html, /\/places\/nc\/districts\/09/);
+  assert.match(html, /data-testid="county-broadsheet"/);
+  assert.match(html, /61 miles to Raleigh, NC/);
+  assert.match(html, /https:\/\/spicygov\.ai\/#\/entity\/place-district\/NC-04/);
+  assert.doesNotMatch(html, /\bNaN\b/);
+  assert.doesNotMatch(html, /\/Users\//);
+  assert.equal(BANNED_ESSAY_JARGON_RE.test(html), false);
+});

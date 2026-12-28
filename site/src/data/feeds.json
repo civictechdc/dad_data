@@ -10,6 +10,7 @@
       "state_abbr": "CA",
       "wait_measurement_type": "coded_interval_right_censored",
       "layer_url": "https://services.arcgis.com/RmCCgQtiZLDCtblq/arcgis/rest/services/Join_Features_to_Election_Vote_Centers_(Current)_with_wait_time_view/FeatureServer/0",
+      "portal_url": "https://locator.lavote.gov/",
       "where": "1=1",
       "out_fields": [
         "ObjectId",
@@ -71,6 +72,7 @@
       "state_abbr": "FL",
       "wait_measurement_type": "continuous",
       "layer_url": "https://services.arcgis.com/JMAJrTsHNLrSsWf5/arcgis/rest/services/VotingLocations_currentwait_25135677cecf426483e4c6d93e58db0a/FeatureServer/0",
+      "portal_url": "https://www.browardvotes.gov/",
       "where": "1=1",
       "out_fields": [
         "ObjectId",
@@ -117,6 +119,7 @@
       "state_abbr": "FL",
       "wait_measurement_type": "continuous",
       "layer_url": "https://services.arcgis.com/8Pc9XBTAsYuxx9Ny/arcgis/rest/services/VotingLocations_currentwait/FeatureServer/0",
+      "portal_url": "https://www.miamidade.gov/global/elections/home.page",
       "where": "1=1",
       "out_fields": [
         "ObjectId",
@@ -163,6 +166,7 @@
       "state_abbr": "NC",
       "wait_measurement_type": "continuous",
       "layer_url": "https://services2.arcgis.com/G5vR3cOjh6g2Ed8E/arcgis/rest/services/VotingLocations_currentwait1/FeatureServer/0",
+      "portal_url": "https://www.dcovotes.dconc.gov/",
       "where": "1=1",
       "out_fields": [
         "ObjectId",
@@ -207,6 +211,7 @@
       "state_abbr": "CO",
       "wait_measurement_type": "continuous",
       "layer_url": "https://services3.arcgis.com/4PNQOtAivErR7nbT/arcgis/rest/services/Voting_Locations_with_Wait_Times/FeatureServer/0",
+      "portal_url": "https://adamscountyco.gov/",
       "where": "1=1",
       "out_fields": [
         "ObjectId",
@@ -258,6 +263,7 @@
       "state_abbr": "MO",
       "wait_measurement_type": "continuous",
       "layer_url": "https://services1.arcgis.com/YuFpgTDhSxjvnQtm/arcgis/rest/services/ElectionGeography_LocationWaitTimes_892c9ac2e9d74748b3dd7b83efb79489/FeatureServer/0",
+      "portal_url": "https://www.sccmo.org/",
       "where": "1=1",
       "out_fields": [
         "ObjectId",
@@ -304,6 +310,7 @@
       "state_abbr": "SC",
       "wait_measurement_type": "continuous",
       "layer_url": "https://services.arcgis.com/jR9eNCjAkxwH2nLe/arcgis/rest/services/ElectionGeography_LocationWaitTimes_12cfa70889b74d6899add3972336f9c2/FeatureServer/0",
+      "portal_url": "https://www.charlestoncounty.gov/departments/bevr/",
       "where": "1=1",
       "out_fields": [
         "ObjectId",
@@ -350,6 +357,7 @@
       "state_abbr": "VA",
       "wait_measurement_type": "continuous",
       "layer_url": "https://services1.arcgis.com/Fs0uoy8dWAYsVfXh/arcgis/rest/services/Polling_Wait_Times_3_VL/FeatureServer/0",
+      "portal_url": "https://www.spotsylvania.va.us/",
       "where": "1=1",
       "out_fields": [
         "ObjectID",
@@ -391,6 +399,7 @@
       "state_abbr": "IA",
       "wait_measurement_type": "continuous",
       "layer_url": "https://services7.arcgis.com/vkK9gWXr5NOvX1LA/arcgis/rest/services/ElectionGeography_LocationWaitTimes_beeb51f3b8bf456ead6bfbcfe68da3ca/FeatureServer/0",
+      "portal_url": "https://elections.franklincountyia.gov/",
       "where": "1=1",
       "out_fields": [
         "ObjectId",
@@ -437,6 +446,7 @@
       "state_abbr": "NJ",
       "wait_measurement_type": "continuous",
       "layer_url": "https://services1.arcgis.com/X3dmaNvzWUnemDAc/arcgis/rest/services/VMS_pollingPlaces_waitStatus_vw/FeatureServer/0",
+      "portal_url": "https://www.burlingtoncountynj.gov/",
       "where": "1=1",
       "out_fields": [
         "ObjectId",

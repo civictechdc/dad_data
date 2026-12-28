@@ -9,10 +9,11 @@ import { MISSING_LABEL, partialNote, showMetric, whyMissing } from './missing.js
 import { noMetric, RATES, type RateKey } from './offices.js';
 import { loadCountyDistricts, loadParquetTable } from './sources.js';
 import { capitalize } from './narrative.js';
+import { MATCHED_CONGRESS } from './thresholds.js';
 import type { DistrictDetailResponse, DistrictMeasure, DistrictSummary, MeasureUnit, PeerStatus, QuantileSummary } from './types.js';
 
 /** The Congress whose lines the ZIP code and county lists use. Another Congress's districts can't be matched to them. */
-export const MATCHED_CONGRESS = 120;
+export { MATCHED_CONGRESS };
 
 const ROLLUP_TABLE = 'mart-8-cd-rollups-cvr-forensics';
 

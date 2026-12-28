@@ -98,6 +98,8 @@ export interface NationalNoCureSummary {
 export interface Act1MailEssayInput {
   readonly counties: readonly CountyMailExposureRow[];
   readonly ncRaceRows: readonly NcMailRaceInputRow[];
+  readonly ncElectionYear?: number | null;
+  readonly upstreamSuppressedGroupCount?: number;
   readonly exposureMode?: MailExposureMode;
   readonly adjustmentMode?: CureAdjustmentMode;
   readonly nationalNoCureSummary?: NationalNoCureSummary;
@@ -107,6 +109,7 @@ export interface Act1MailEssayModel {
   readonly heading: string;
   readonly signatureCheckHeading: string;
   readonly privacyHeading: string;
+  readonly ncElectionYear: number | null;
   readonly exposureMode: MailExposureMode;
   readonly adjustmentMode: CureAdjustmentMode;
   readonly exposureModeLabel: string;
@@ -314,10 +317,15 @@ export function buildAct1MailEssay(input: Act1MailEssayInput): Act1MailEssayMode
     `${national.cureReportingOffices.toLocaleString('en-US')} cure-reporting offices offering ${national.offeredCures.toLocaleString('en-US')} cures, ` +
     `${(national.uncuredShare * 100).toFixed(1)}% went uncured.`;
 
+  const ncElectionYear =
+    input.ncElectionYear ?? (input.ncRaceRows.length > 0 ? input.ncRaceRows[0]!.year : null);
+  const upstreamSuppressed = Math.max(0, Math.round(input.upstreamSuppressedGroupCount ?? 0));
+
   return {
     heading: ACT1_COPY.heading,
     signatureCheckHeading: ACT1_COPY.signatureCheckHeading,
     privacyHeading: ACT1_COPY.privacyHeading,
+    ncElectionYear,
     exposureMode,
     adjustmentMode,
     exposureModeLabel: ACT1_COPY.exposureModes[exposureMode],
@@ -329,7 +337,7 @@ export function buildAct1MailEssay(input: Act1MailEssayInput): Act1MailEssayMode
     allCountiesRanked: ranked,
     cureDumbbellRows,
     suppressedRaceRows: suppression.rows,
-    suppressedGroupCount: suppression.suppressedRowCount,
+    suppressedGroupCount: upstreamSuppressed + suppression.suppressedRowCount,
     collapsedStratumCount: suppression.collapsedStratumCount,
     lostVotesUnderstatementFlag: true,
     lostVotesUnderstatementNote: LOST_VOTES_UNDERSTATEMENT_NOTE,

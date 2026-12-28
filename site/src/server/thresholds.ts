@@ -8,3 +8,6 @@ export const HIGH_REPORTING_THRESHOLD = 0.9;
  * in 2020 and are C9a in 2024. Check them against the EAC's codebook for the year before changing this.
  */
 export const SURVEY_ITEM_YEAR = 2024;
+
+/** The Congress whose lines the ZIP code and county district lists use (browser-safe constant). */
+export const MATCHED_CONGRESS = 120;

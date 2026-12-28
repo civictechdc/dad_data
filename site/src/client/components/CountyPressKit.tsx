@@ -236,6 +236,8 @@ export function CountyPressKitDrawer({ input, defaultOpen = false }: CountyPress
   );
 }
 
+const VENDOR_ROWS_AT_FIRST = 15;
+
 function VendorRowsTable({
   rows,
   caption,
@@ -243,6 +245,7 @@ function VendorRowsTable({
   readonly rows: readonly VendorLedgerEntry[];
   readonly caption: string;
 }) {
+  const [showAll, setShowAll] = useState(false);
   if (rows.length === 0) {
     return (
       <p className="text-[14px] text-[var(--ink-muted)] m-0">
@@ -250,43 +253,56 @@ function VendorRowsTable({
       </p>
     );
   }
+  const visibleRows = showAll ? rows : rows.slice(0, VENDOR_ROWS_AT_FIRST);
   return (
-    <div className="table-scroll" tabIndex={0} role="region" aria-label={caption}>
-      <table className="dd-table">
-        <thead>
-          <tr>
-            <th>Vendor</th>
-            <th>Payer</th>
-            <th>Year</th>
-            <th>Amount</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((r, idx) => (
-            <tr key={`${r.vendorName}-${r.payer}-${r.year}-${idx}`}>
-              <th scope="row">
-                {r.entityUrl ? (
-                  <a
-                    href={r.entityUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-[var(--blue)] hover:underline"
-                  >
-                    {r.vendorName} ↗
-                  </a>
-                ) : (
-                  r.vendorName
-                )}
-              </th>
-              <td>
-                {r.payer}, {r.stateAbbr}
-              </td>
-              <td className="font-mono-data">{r.year}</td>
-              <td className="font-mono-data font-semibold">{fmtUsd(r.amountUsd)}</td>
+    <div className="space-y-2.5">
+      <div className="table-scroll" tabIndex={0} role="region" aria-label={caption}>
+        <table className="dd-table">
+          <thead>
+            <tr>
+              <th>Vendor</th>
+              <th>Payer</th>
+              <th>Year</th>
+              <th>Amount</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {visibleRows.map((r, idx) => (
+              <tr key={`${r.vendorName}-${r.payer}-${r.year}-${idx}`}>
+                <th scope="row">
+                  {r.entityUrl ? (
+                    <a
+                      href={r.entityUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-[var(--blue)] hover:underline"
+                    >
+                      {r.vendorName} ↗
+                    </a>
+                  ) : (
+                    r.vendorName
+                  )}
+                </th>
+                <td>
+                  {r.payer}, {r.stateAbbr}
+                </td>
+                <td className="font-mono-data">{r.year}</td>
+                <td className="font-mono-data font-semibold">{fmtUsd(r.amountUsd)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {rows.length > VENDOR_ROWS_AT_FIRST && (
+        <button
+          type="button"
+          aria-expanded={showAll}
+          onClick={() => setShowAll((prev) => !prev)}
+          className="dd-btn dd-btn-secondary min-h-[44px] text-[13px]"
+        >
+          {showAll ? 'Show fewer rows' : `Show all ${rows.length.toLocaleString('en-US')} rows`}
+        </button>
+      )}
     </div>
   );
 }
@@ -471,8 +487,8 @@ export function VendorLedger({ rows, portalCount, grantLinks = [], courtCases = 
         <div className="dd-card p-4 sm:p-5 space-y-2">
           <h3 className="font-serif text-[18px] font-semibold m-0">Related voting-rights court cases</h3>
           <ul className="list-none m-0 p-0 divide-y divide-[var(--line)] text-[14px]">
-            {courtCases.map((c) => (
-              <li key={c.href} className="py-2 flex flex-wrap items-baseline justify-between gap-2">
+            {courtCases.map((c, idx) => (
+              <li key={`${c.title}-${idx}`} className="py-2 flex flex-wrap items-baseline justify-between gap-2">
                 <a href={c.href} target="_blank" rel="noopener noreferrer" className="text-[var(--blue)] hover:underline font-medium">
                   {c.title} ↗
                 </a>

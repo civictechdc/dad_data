@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { api, type ZipLookup } from '../api';
+import { SHOW_LIVE_WAIT_TIMES } from '../../server/topics';
 import type { CountyDetailResponse } from '../../server/types';
 import { ChangedBox, Count, InconsistentBox, isUnusual, UnusualBox } from '../components/Inconsistent';
 import { ApiLink } from '../components/ApiLink';
@@ -135,7 +136,7 @@ export function CountyPage({ initialData = null }: { initialData?: CountyDetailR
                   datasetSha256: null,
                 }}
               />
-              {data.hasLiveWaitFeed && (
+              {SHOW_LIVE_WAIT_TIMES && data.hasLiveWaitFeed && (
                 <Link to="/wait-times" className="dd-btn dd-btn-primary">
                   See live wait times
                 </Link>

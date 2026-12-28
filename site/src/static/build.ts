@@ -12,6 +12,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { build } from 'vite';
 import { handleApi } from '../server/api-routes.js';
+import { SHOW_LIVE_WAIT_TIMES } from '../server/topics.js';
 import type { HomeSummaryResponse, StateDetailResponse, DataLibraryResponse, DistrictSummary, TopicDetailResponse } from '../server/types.js';
 import { townPath } from '../places.js';
 import { loadChanges } from '../server/changed-numbers.js';
@@ -232,7 +233,7 @@ async function savePages(pages: Page[]): Promise<void> {
     await write('/CNAME', `${new URL(SITE_URL).host}\n`);
     await write('/robots.txt', `User-agent: *\nAllow: /\nSitemap: ${SITE_URL}/sitemap.xml\n`);
     const urls = pages
-      .filter((p) => p.path !== '/search')
+      .filter((p) => p.path !== '/search' && (SHOW_LIVE_WAIT_TIMES || p.path !== '/wait-times'))
       .map((p) => `<url><loc>${addressOf(p)}</loc></url>`);
     await write('/sitemap.xml', `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.join('\n')}\n</urlset>\n`);
   }

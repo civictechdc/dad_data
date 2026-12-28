@@ -101,10 +101,18 @@ describe("feeds.json declarative 34-feed registry (10 ArcGIS + 24 Tenex Election
       expect(feed.state_abbr).toMatch(/^[A-Z]{2}$/);
       expect(["continuous", "coded_interval_right_censored"]).toContain(feed.wait_measurement_type);
       expect(feed.layer_url.startsWith("https://")).toBe(true);
+      if (feed.portal_url !== undefined) {
+        expect(feed.portal_url.startsWith("https://")).toBe(true);
+        expect(feed.portal_url).not.toMatch(/\/(?:feature|map)server|\/rest\/services\/|[?&]f=p?json/i);
+      }
       expect(() => assertSafeOutFields(feed.feed_id, feed.out_fields)).not.toThrow();
       for (const field of feed.out_fields) {
         expect(isForbiddenPiiField(field)).toBe(false);
       }
+    }
+    for (const af of arcgisFeeds) {
+      expect(typeof af.portal_url).toBe("string");
+      expect(af.portal_url!.startsWith("https://")).toBe(true);
     }
     for (const tf of tenexFeeds) {
       expect(tf.wait_measurement_type).toBe("coded_interval_right_censored");

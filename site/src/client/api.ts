@@ -22,7 +22,10 @@ import type {
   ZipPlace,
   TownDetailResponse,
 } from '../server/types';
+import type { WaitTimesPayload } from '../server/wait-times';
 import { fetchJson } from './transport';
+
+export type { WaitTimesPayload };
 
 export interface AllStatesSummaryResponse {
   year: number;
@@ -55,49 +58,6 @@ export interface AllStatesSummaryResponse {
     hasCountyElectionAdmin?: boolean;
     isStatisticalCountyRollupState?: boolean;
   }>;
-}
-
-export interface WaitTimesPayload {
-  checkedUtc: string;
-  activeElection: boolean;
-  activeWindow: {
-    election_id: string;
-    is_active: boolean;
-    window_start_utc: string;
-    window_end_utc: string;
-    notes: string | null;
-  } | null;
-  feedCount: number;
-  feeds: Array<{
-    feedId: string;
-    countyName: string;
-    displayName: string;
-    stateAbbr: string;
-    stateName: string;
-    countyFips: string;
-    adapter: string;
-    pollSchedule: string;
-    waitMinutes: number | null;
-    over30Share: number | null;
-    waitSource: string;
-    lastStatus: string;
-    lastSuccessUtc: string | null;
-  }>;
-  pastWaits: {
-    year: number;
-    minAnswers: number;
-    countiesWithOwn: number;
-    typicalMinutes: number | null;
-    longestCounties: Array<{
-      fips: string;
-      countyName: string;
-      stateAbbr: string;
-      minutes: number;
-      over30Share: number | null;
-      source: string;
-    }>;
-  };
-  companionTables: TableSummary[];
 }
 
 export interface MethodPayload {

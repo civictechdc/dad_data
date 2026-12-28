@@ -5,6 +5,8 @@ import type { QuestionDetailResponse, TopicDetailResponse } from '../../server/t
 import { TOPICS, topicOfQuestion } from '../../server/topics';
 import { CompanionDatasets, DataPanels, TableCards } from '../components/DataPanels';
 import { ElectionResultsBox } from '../components/ElectionResultsBox';
+import { EricEssayAct2, MailEssayAct1 } from '../components/MailVoterRollEssay';
+import { VendorLedger } from '../components/CountyPressKit';
 import { isFutureDate } from '../components/PlaceSections';
 import { HIGH_REPORTING_THRESHOLD, LOW_REPORTING_THRESHOLD, SURVEY_ITEM_YEAR } from '../../server/thresholds';
 import { SortableTable } from '../components/SortableTable';
@@ -33,9 +35,15 @@ const REPORTING_HIGH_PCT = Math.round(HIGH_REPORTING_THRESHOLD * 100);
 /** Rule changes shown before the reader asks for all of them. */
 const RULES_AT_FIRST = 60;
 
-export function TopicPage({ kind = 'topic' }: { kind?: 'topic' | 'question' }) {
+export function TopicPage({
+  kind = 'topic',
+  initialData = null,
+}: {
+  kind?: 'topic' | 'question';
+  initialData?: QuestionDetailResponse | TopicDetailResponse | null;
+} = {}) {
   const slug = (useParams().slug ?? '').toLowerCase();
-  const [data, setData] = useState<QuestionDetailResponse | TopicDetailResponse | null>(null);
+  const [data, setData] = useState<QuestionDetailResponse | TopicDetailResponse | null>(initialData);
   const [error, setError] = useState<string | null>(null);
   const latest = useLatest();
   const [activeTab, setActiveTab] = useState('stands-out');
@@ -56,8 +64,12 @@ export function TopicPage({ kind = 'topic' }: { kind?: 'topic' | 'question' }) {
     setActiveTab('stands-out');
     setLawSearch('');
     setLawFilter('all');
-    load();
-  }, [slug, kind]);
+    if (!initialData || (slug && initialData.slug !== slug)) {
+      load();
+    } else {
+      setData(initialData);
+    }
+  }, [slug, kind, initialData]);
 
   if (error) return <ErrorState message={error} onRetry={load} />;
   if (!data) return <LoadingState message={kind === 'topic' ? 'Loading this topic...' : 'Loading this question...'} />;
@@ -260,6 +272,17 @@ export function TopicPage({ kind = 'topic' }: { kind?: 'topic' | 'question' }) {
                 year={data.tileMap.year}
               />
             </section>
+          )}
+
+          {topic?.mailEssay && <MailEssayAct1 input={topic.mailEssay} />}
+          {topic?.voterRollEssay && <EricEssayAct2 input={topic.voterRollEssay} />}
+          {topic?.vendorLedger && (
+            <VendorLedger
+              rows={topic.vendorLedger.rows}
+              portalCount={topic.vendorLedger.portalCount}
+              grantLinks={topic.vendorLedger.grantLinks}
+              courtCases={topic.vendorLedger.courtCases}
+            />
           )}
 
           {topic && <DataPanels panels={topic.panels} />}

@@ -96,7 +96,8 @@ import { allDistricts, buildDistrictDetail, districtsInCounty, districtsInState,
 import { buildZipArea } from './zip-codes.js';
 import { buildElectionResults } from './election-results.js';
 import { buildTopicCards, buildTopicDetail, plainLanguage, reportingBars } from './topic-pages.js';
-import { companionAliasesForCounty, companionAliasesForState, questionPath, topicOfQuestion, WAIT_TIME_COMPANION_TABLES } from './topics.js';
+import { companionAliasesForCounty, companionAliasesForState, questionPath, topicOfQuestion } from './topics.js';
+import { buildWaitTimesPayload } from './wait-times.js';
 import { searchIndex, type SearchIndex } from './search.js';
 import { buildSearchIndex } from './search-index.js';
 import { buildStateTileMap, toCardSummary } from './views.js';
@@ -3262,63 +3263,7 @@ export async function exportFindingCsv(id: string): Promise<{ filename: string; 
 }
 
 export async function getWaitTimesPayload() {
-  const store = await getCoreStore();
-  const nowIso = new Date().toISOString();
-  const activeWindow = mockStore.getActiveWindow(nowIso);
-
-  const feedCountByFips = new Map<string, number>();
-  for (const f of FEED_REGISTRY.feeds) {
-    const fips = normalizeFips(f.county_fips_2022);
-    if (fips) feedCountByFips.set(fips, (feedCountByFips.get(fips) ?? 0) + 1);
-  }
-
-  const feeds = FEED_REGISTRY.feeds.map((f) => {
-    const fips = normalizeFips(f.county_fips_2022);
-    const wait = store.waitsByFips.get(fips);
-    const meta = store.countiesByFips.get(fips);
-    const countyName = meta?.name ?? f.jurisdiction_name;
-    const displayName = (feedCountByFips.get(fips) ?? 0) > 1 ? `${countyName} (${f.adapter === 'tenex_mapbox_html' ? 'second' : 'first'} source)` : countyName;
-    const health = mockStore.feedHealth.get(f.feed_id);
-    const lastStatus = health?.last_error ? 'error' : health?.last_success_utc ? 'ok' : 'standby';
-    return {
-      feedId: f.feed_id,
-      countyName,
-      displayName,
-      stateAbbr: f.state_abbr,
-      stateName: store.statesByAbbr.get(f.state_abbr)?.name ?? f.state_abbr,
-      countyFips: fips,
-      adapter: f.adapter ?? 'arcgis_feature_layer',
-      pollSchedule: f.poll_schedule ?? 'active_window',
-      waitMinutes: wait?.minutes ?? null,
-      over30Share: wait?.over30Share ?? null,
-      waitSource: waitSource(wait),
-      lastStatus,
-      lastSuccessUtc: health?.last_success_utc ?? null,
-    };
-  });
-
-  const ownWaits = [...store.waitsByFips]
-    .flatMap(([fips, wait]) => (wait?.of === 'county' ? [{ fips, wait }] : []))
-    .sort((a, b) => b.wait.minutes - a.wait.minutes);
-
-  return {
-    checkedUtc: nowIso,
-    activeElection: activeWindow !== null,
-    activeWindow,
-    feedCount: feeds.length,
-    feeds,
-    pastWaits: {
-      year: store.waitYear,
-      minAnswers: MIN_WAIT_ANSWERS,
-      countiesWithOwn: ownWaits.length,
-      typicalMinutes: getTypicalWait(store),
-      longestCounties: ownWaits.slice(0, 12).map(({ fips, wait }) => {
-        const meta = store.countiesByFips.get(fips);
-        return { fips, countyName: meta?.name ?? fips, stateAbbr: meta?.stateAbbr ?? '', source: waitSource(wait), ...wait };
-      }),
-    },
-    companionTables: companionTablesFor(store.catalog, WAIT_TIME_COMPANION_TABLES),
-  };
+  return buildWaitTimesPayload(await getCoreStore(), mockStore);
 }
 
 export async function getMethodPayload() {

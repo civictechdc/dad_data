@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { api } from '../api';
+import { SHOW_LIVE_WAIT_TIMES } from '../../server/topics';
 import type { HomeSummaryResponse } from '../../server/types';
 import { ErrorState, FindingCard, LoadingState, ShowNumbersToggle } from '../components/UiPrimitives';
 import { HomeMap } from '../components/HomeMap';
@@ -261,7 +262,7 @@ export function HomePage() {
               </Link>
             ))}
           </div>
-          {data.liveWaitStatus.feedCount > 0 && (
+          {SHOW_LIVE_WAIT_TIMES && data.liveWaitStatus.feedCount > 0 && (
             <p className="mt-8 mb-0 text-[16px]">
               <Link to="/wait-times" className="font-semibold text-[var(--blue)] underline">
                 How long are the lines right now?

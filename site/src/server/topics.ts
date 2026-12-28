@@ -27,6 +27,8 @@ export interface TopicMeta {
 export const SHOW_ELECTION_RESULTS = true;
 /** The one topic that shows election results, as background. */
 export const ELECTION_RESULTS_TOPIC = 'votes';
+/** Set to true during an election cycle to surface live wait-time links across navigation and pages. The /wait-times route and API remain intact for direct inspection and pre-election testing. */
+export const SHOW_LIVE_WAIT_TIMES = false;
 
 export const TOPICS: TopicMeta[] = [
   {
