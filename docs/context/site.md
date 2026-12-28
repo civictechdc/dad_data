@@ -1,0 +1,63 @@
+# Dad Site Pod Brief (`docs/context/site.md`)
+
+- **Owned paths:** `site/**` (137 files / 82,718 LOC in `site/src/`, 22 test files, `site/e2e/`, `site/scripts/`, `site/design/`, `site/public/`, `site/package.json`), `.github/workflows/site.yml`
+- **Last verified commit:** `8fceea0` (2026-12-27)
+- **Expert pod:** `expert-site`
+- **Related briefs:** [INDEX.md](INDEX.md) · [TRADEOFFS.md](TRADEOFFS.md) · [tools.md](tools.md) · [quality-publish.md](quality-publish.md) · [answers.md](answers.md)
+
+## Mental Model
+
+`site/` builds and serves `vote.civictechdc.org` using React 19, TypeScript 5.8, Vite 8, Tailwind v4, Express 5, and `hyparquet` (`hyparquet-compressors`).
+The site runs in two modes from the same data core: a live Express 5 server (`dist/server.js`) and a plain-file static export (`site/src/static/build.ts` -> `dist/site/`).
+Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curated CSVs from `answers/assets/` during `npm run build`.
+`site/src/server/data-service.ts` (3,422L) is the central loader/query facade building the in-memory `CoreStore` consumed by findings, topic pages, analytics, and static generation.
+`site/src/normalize.ts` (1,023L) and `site/src/data/feeds.json` (1,540L) are the **canonical wait-time feed contract** shared with `tools/wait_time_poller` (`expert-silver-tools`).
+`.github/workflows/site.yml` gates `site/**` and `answers/assets/**` with `tsc --noEmit`, unit + live tests, Express Playwright E2E, static build/tests, and static Playwright E2E + smoke checks.
+
+## Architecture & Key Anchors
+
+- `site/package.json` — scripts (`dev`, `build`, `build:static`, `typecheck`, `test`, `test:unit`, `test:live`, `test:static`, `test:e2e`, `test:e2e:static`, `test:smoke:static`).
+- Server data & analytics layer:
+  - `site/src/server/data-service.ts:buildCoreStoreFromTables` & `site/src/server/data-service.ts:withCoreStoreForTest` (3,422L) — Parquet column projections, `CoreStore` assembly, and test injection seam.
+  - `site/src/server/findings.ts:FINDING_RULES` (1,513L) — visitor-facing finding rules and place thresholds.
+  - `site/src/server/topic-pages.ts:buildTopicCards` (1,185L) — topic cards, state reporting bars, and plain-language labels.
+  - `site/src/server/analytics.ts:MUNICIPALITY_EAVS_STATES` (1,001L) — New England / county+board EAVS geography definitions and analytical helpers.
+  - `site/src/server/core-store.ts:MEASURE_SPECS` (998L) — typed measure specs and county-year store records.
+- Shared poller contract (cross-pod with `tools/wait_time_poller`):
+  - `site/src/normalize.ts:ALLOWED_TELEMETRY_KEYS` & `site/src/normalize.ts:isForbiddenPiiField` (1,023L).
+  - `site/src/data/feeds.json` (1,540L) — live ArcGIS and Tenex polling-place feed registry.
+- Client UI & static exporter:
+  - `site/src/client/components/Charts.tsx:BandChart` (1,300L) — chart primitives (`BandChart`, `BeforeAfterChart`, partial-coverage labels).
+  - `site/src/client/pages/TopicPage.tsx:TopicPage` (723L) — topic and question page view.
+  - `site/src/static/build.ts:saveAnswers` (280L) — static HTML/JSON/Parquet asset writer using `SITE_URL`.
+- Corrections & E2E: `site/src/data/table_corrections.csv` (1,140L, distinct from `answers/assets/table_corrections.csv`!), `site/e2e/app.e2e.ts` (514L), `site/e2e/smoke.e2e.ts` (191L), `site/e2e/browser.ts` (153L).
+
+## Invariants & Gotchas
+
+- **Shared files trigger `tools.yml`:** Any edit to `site/src/normalize.ts` or `site/src/data/feeds.json` impacts `tools/wait_time_poller` — keep `ALLOWED_TELEMETRY_KEYS` strictly positive-allowlist and run poller tests too.
+- **Two distinct `table_corrections.csv` files:** `site/src/data/table_corrections.csv` (1,140L) is site-owned; `answers/assets/table_corrections.csv` (93L) is owned by `expert-quality-publish`. Never confuse them.
+- **Build-time asset copy:** `npm run build` copies `corrections.csv`, `upstream_errata.csv`, `check_tests.csv`, and `state_files.csv` from `../answers/assets/` into `dist/data/`. Changes to `answers/assets/**` trigger `site.yml`.
+- **Dual-mode parity:** Routes/APIs added to `src/server.ts` or `src/server/api-routes.ts` must also work in `src/static/build.ts` (or be explicitly server-only with clean fallbacks), verified by `test:e2e:static` and `test:smoke:static`.
+- **Test env nuance:** `npm test` splits into `test:unit` (pure) and `test:live` (contracts/reconciliation/findings); Playwright E2E reads `PLAYWRIGHT_MODULE_PATH` and `E2E_STATIC=1` / `E2E_BASE_URL`.
+- **Copy lives upstream:** Table/column descriptions come from the published catalog (`wording.json` / `columns.json` in `expert-answers`), not hardcoded duplicates in `site/`.
+
+## DI Seams & Test Surface
+
+- `site/src/server/data-service.ts:withCoreStoreForTest` injects synthetic `CoreStore` inputs without hitting network Parquet downloads.
+- Pure tests (`npm run typecheck && npm run test:unit`) run fast with `tsx --test` (13 files listed in `site/package.json`).
+- Live/contract tests (`npm run test:live`, 8 files) + static test (`npm run test:static`).
+- Full CI parity: `cd site && npm run typecheck && npm test && npm run build && npm start & npm run test:e2e` and `SITE_URL=https://vote.civictechdc.org npm run build:static && npm run test:static` (+ static E2E/smoke with Playwright).
+
+## Prior Decisions & Tradeoffs
+
+| Decision | Chosen approach | Rejected alternatives & why | Anchor / evidence |
+| --- | --- | --- | --- |
+| Serving architecture | Static-first export + Express 5 parity | Server-only rendering — higher cost and failure risk on Election Night traffic spikes | `site/src/static/build.ts:saveAnswers` · [TRADEOFFS.md](TRADEOFFS.md) §9 |
+| Shared poller contract | `site/` owns `normalize.ts` & `feeds.json` | Forked copies in `tools/wait_time_poller` — causes PII-allowlist drift between edge and site | `site/src/normalize.ts:ALLOWED_TELEMETRY_KEYS` · [TRADEOFFS.md](TRADEOFFS.md) §2 |
+| JS toolchain | Bun lockfile (`site/bun.lock`) + Node 22 `npm run` / `tsx` | Mixing unlocked `npm install` — breaks CI reproducibility with `bun install --frozen-lockfile` | `site/package.json` |
+
+## Refactor Backlog
+
+- **God-file seam splits:** `site/src/server/data-service.ts` (3,422L) is the top split candidate (Parquet column definitions vs. store builder vs. query facade). Also watch `findings.ts` (1,513L), `Charts.tsx` (1,300L), `topic-pages.ts` (1,185L), `normalize.ts` (1,023L), and `analytics.ts` (1,001L) under a no-growth ratchet.
+- **Playwright local setup DX:** Keep E2E runnable with clear missing-`PLAYWRIGHT_MODULE_PATH` messaging when developers run outside CI.
+- **Correction-file clarity:** Document or validate boundaries between `site/src/data/table_corrections.csv` and `answers/assets/table_corrections.csv` so edits never land in the wrong CSV.

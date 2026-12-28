@@ -1,0 +1,58 @@
+# Quality & Publish Pod Brief (`docs/context/quality-publish.md`)
+
+- **Owned paths:** `publish.py`, `catalog.json`, `publishers.json`, `sources/survey_*` (85 files), `answers/assets/**`, `.github/workflows/check.yml`, `.github/workflows/survey.yml`, `.github/actions/docspec/action.yml`, `tests/test_publish.py`, `tests/test_survey_rules.py`, `tests/test_odd_survey_numbers.py`, `tests/test_corrections.py`, `tests/test_wrong_rows.py`, `tests/broken_rows.json`
+- **Last verified commit:** `8fceea0` (2026-12-27)
+- **Expert pod:** `expert-quality-publish`
+- **Related briefs:** [INDEX.md](INDEX.md) · [TRADEOFFS.md](TRADEOFFS.md) · [answers.md](answers.md) · [ingestion.md](ingestion.md) · [site.md](site.md)
+
+## Mental Model
+
+This pod owns two safety-critical gates: the **weekly federal-survey audit** (`survey.yml` running 33 `survey_*` DocSpec rules over `sources/survey_*` and `answers/assets/**`) and the **fail-closed R2 catalog publisher** (`publish.py`, 985L).
+`publish.py` merges `out/answers/` into the live catalog (carrying over tables built elsewhere, e.g., survey tables), writes content-addressed immutable objects so older releases never break, verifies Parquet schema parity + HTTP readback, and swaps `ddk-catalogs/eavs-clc/current.json` atomically.
+By default, `uv run python publish.py` rehearses the full release locally into `out/rehearsal` without touching live storage; `--publish` and `--restore ID` require R2 credentials.
+Four stop conditions block both rehearsal and `--publish`: missing/stale `finished.json`, non-empty `wrong_rows`, unchecked replacement survey inputs (`survey_inputs_digest`), and unaccepted value diffs vs. live (`expected_changes.json`).
+`answers/assets/**` holds curated correction/errata CSVs (`corrections.csv` is 43,410L!) shared with both DocSpec rules and `site/` builds (`site.yml`).
+
+## Architecture & Key Anchors
+
+- `publish.py:whole_answer` — custom `httpx` transport replacing DDK's default HTTP reader (which silently truncates responses at 8 MiB).
+- `publish.py:ONLINE` — public `CloudflareR2StorageAdapter` wired with `whole_answer` and 120s timeout against `https://dad.spicygov.ai`.
+- `publish.py:survey_inputs_digest` — imported from `read.py` to gate replacement of `timeseries`, `eavs_geo_bridge`, or `survey_changed_values`.
+- `publish.py:unchecked_survey` — fails closed when a replaced survey table lacks a passing `out/data` audit matching `survey_inputs_digest`.
+- `publish.py:release` — reads `release.manifest.json` and `catalog.ddk.json` for a published release ID.
+- `catalog.json` (53L) — destination (`ddk-catalogs/eavs-clc/releases`, `ddk-catalogs/eavs-clc/current.json`), `added` survey tables, `linked` cross-table relationships, and `retired` tables (`mail_lifecycle_late_risk`).
+- `publishers.json` (171L) — publisher URLs/licenses (`own` = CC BY 4.0 for compiled tables; upstream source licenses retained).
+- Survey rules & assets: `sources/survey_numbers.json` (part of 85 `sources/survey_*` files: 46 `.json` plus `.sql`/`.csv`), `answers/assets/corrections.csv` (43,410L), `answers/assets/upstream_errata.csv` (3,907L), `answers/assets/maine_places.csv` (930L), `answers/assets/doubtful_numbers.csv` (499L), `answers/assets/table_corrections.csv` (93L), `answers/assets/check_tests.csv`, `answers/assets/state_files.csv`.
+- CI: `.github/workflows/check.yml`, `.github/workflows/survey.yml` (Monday 12:17 UTC cron, 33 `survey_*` targets), `.github/actions/docspec/action.yml` (pinned `docspec-rs` commit `da0b6ff...`).
+
+## Invariants & Gotchas
+
+- **Never bypass `whole_answer`:** DDK's default HTTP reader truncates downloads silently at 8 MiB, which would corrupt large Parquet comparisons or catalog reads.
+- **Keep `ddk-catalogs/eavs-clc/` live pointer intact:** `dad.spicygov.ai` and `vote.civictechdc.org` read `catalog.json`'s exact `pointer_key` and `release_prefix` (see [TRADEOFFS.md](TRADEOFFS.md) §4).
+- **Optimistic concurrency on publish:** The pointer switch stops if another publish moved `current.json` in the meantime; never retry blindly without re-reading live state.
+- **Cross-pod blast radius of `answers/assets/**`:** Edits to `corrections.csv`, `upstream_errata.csv`, `check_tests.csv`, or `state_files.csv` also trigger `.github/workflows/site.yml` (copied into `site/dist/data/`).
+- **Survey replacement rule:** Before `--replace timeseries.parquet` (or `eavs_geo_bridge`), `out/data` must hold a fresh passing `ddk run` for the `survey_*` tables matching `survey_inputs_digest`.
+- **No `publish.py --publish` or `--restore` without explicit user authorization.** Always rehearse first.
+- **Two `table_corrections.csv` files (and `corrections.csv` distinction):** `answers/assets/table_corrections.csv` (93L, checked by `answers.py:unused_corrections` at `answers.py:L78`, `answers.py:L205`, `answers.py:L245-L253`) is distinct from both `site/src/data/table_corrections.csv` (1,140L) and `answers/assets/corrections.csv` (43,410L, checked by `tests/test_corrections.py` and survey rules).
+
+## DI Seams & Test Surface
+
+- Storage adapters (`LocalFilesystemStorageAdapter`, `CloudflareR2StorageAdapter`, `R2S3StorageAdapter`) and `http_transport=whole_answer` allow full offline rehearsal and unit testing without live R2 credentials.
+- Fast tests (159 test functions across 5 files; 367 parametrized pytest items):
+  - `uv run pytest tests/test_publish.py tests/test_survey_rules.py tests/test_odd_survey_numbers.py tests/test_corrections.py tests/test_wrong_rows.py`
+  - `uv run ruff check . && uv run ruff format --check .`
+- Regression fixture: `tests/broken_rows.json` (638L) anchors `tests/test_wrong_rows.py`.
+
+## Prior Decisions & Tradeoffs
+
+| Decision | Chosen approach | Rejected alternatives & why | Anchor / evidence |
+| --- | --- | --- | --- |
+| Publish safety default | Rehearsal-by-default CLI (`--publish` required for R2 writes) | Publish-by-default — invites accidental live catalog swaps | `publish.py` · [TRADEOFFS.md](TRADEOFFS.md) §6 |
+| Retired table handling | Content-addressed objects + `retired` list in `catalog.json` | Deleting old Parquet objects — breaks pinned historical releases | `catalog.json` |
+| `docspec-rs` CI build | Pinned commit at `opt-level=1` (~20m cached) | Full `opt-level=3` release compile — slower CI with minimal win on small tables | `.github/actions/docspec/action.yml` |
+
+## Refactor Backlog
+
+- **Near-1,000L watch:** `publish.py` (985L) is close to the 1,000L ceiling — carve catalog assembly/metadata formatting vs. R2 verification/pointer-swap helpers on the next behavioral edit.
+- **Large rule test files:** `tests/test_survey_rules.py` (1,669L, 49 test functions) and `tests/test_odd_survey_numbers.py` (1,658L, 52 test functions) — prefer new focused modules over appending further monolithic suites.
+- **Asset hygiene:** Audit `answers/assets/table_corrections.csv` (93L) via `answers.py:unused_corrections` (lines 78, 205, 245–253) and audit `answers/assets/corrections.csv` (43,410L) separately via `tests/test_corrections.py` / survey rules.

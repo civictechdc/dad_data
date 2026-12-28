@@ -1,0 +1,66 @@
+# Tools & Silver Intake Pod Brief (`docs/context/tools.md`)
+
+- **Owned paths:** `tools/**` (`r2_silver_intake`, `voter_panel_partner_kit`, `nc_mail_arrival`, `survey_error_evidence`, `wait_time_poller`), `.github/workflows/tools.yml`
+- **Last verified commit:** `8fceea0` (2026-12-27)
+- **Expert pod:** `expert-silver-tools`
+- **Related briefs:** [INDEX.md](INDEX.md) · [TRADEOFFS.md](TRADEOFFS.md) · [site.md](site.md) · [eavs-upstream.md](eavs-upstream.md)
+
+## Mental Model
+
+`tools/` houses five standalone, independently locked subprojects isolated from the lean root `dad_data` environment and tested together in `.github/workflows/tools.yml`.
+`r2_silver_intake/` (79 `.py` files, 116,326 LOC non-venv, 5 `*.odcs.json` contracts, 40 test files) unpacks, classifies, PII-gates, normalizes, audits, and publishes raw R2 civic archives into silver Parquet releases.
+`voter_panel_partner_kit/` exports partner voter-panel churn aggregates with state schema presets, optional Splink probabilistic linkage, and PII fail-closed checks.
+`nc_mail_arrival/` (AGPL-3.0) streams NC absentee ballot ZIPs and applies `k=11` primary + complementary cell suppression before emitting mail-arrival aggregates.
+`survey_error_evidence/` (613L) builds an Excel forensic workbook tracing EAVS time-series errors back to replication inputs and moved rows.
+`wait_time_poller/` is a Cloudflare Worker (Cron every 5 min, D1 calendar/backoff + immutable gzipped R2 NDJSON) that imports feed config and PII normalization directly from `site/`.
+
+## Architecture & Key Anchors
+
+- `r2_silver_intake` core intake & release CLIs:
+  - `tools/r2_silver_intake/r2_silver_intake/intake/pii_policy.py:PRIVATE_RESTRICTED_LICENSE` & `tools/r2_silver_intake/r2_silver_intake/intake/pii_policy.py:is_license_restricted` (1,314L) — license classification, SSN/hard-PII/IP/GIS audit column drop rules, and statutory flag distinctions.
+  - `tools/r2_silver_intake/r2_silver_intake/intake/silver_odcs_gate.py:SilverFamilyTarget` & `tools/r2_silver_intake/r2_silver_intake/intake/silver_odcs_gate.py:load_silver_contracts` (746L) — ODCS contract gate across 5 silver families (`enr`, `cvr_canonical`, `geojson`, `pdf_reports`, `derived`).
+  - `tools/r2_silver_intake/r2_silver_intake/cli/publish_silver_release.py:DEFAULT_SHARD_MAX_BYTES` (3,418L) — 180 MiB shard cap / 135 MiB target, private-enclave guard, and seal manifest publisher.
+  - `tools/r2_silver_intake/r2_silver_intake/cli/__init__.py:DEFAULT_CATALOG_DATASET` & `tools/r2_silver_intake/r2_silver_intake/cli/__init__.py:CONTROL_PLANE_KEYS` (856L) — R2 bucket/prefix constants (`dad-spicygov-raw`, `silver/`, `silver_private/`, `eavs-clc`).
+  - Large adapters: `tools/r2_silver_intake/r2_silver_intake/intake/adapters/archive_unpacker.py:classify_empty_cvr_zip_reason` (6,485L), `tools/r2_silver_intake/r2_silver_intake/intake/adapters/cvr_canonical.py:_strip_header_bom` (5,836L), `tools/r2_silver_intake/r2_silver_intake/intake/adapters/tabular.py:unwrap_excel_formula_literal` (4,151L).
+  - Heavy CLIs: `normalize_r2_private_enclave.py` (5,781L), `normalize_r2_chunked.py` (5,341L), `normalize_r2_silver.py` (4,207L), `promote_h1_ring0.py` (3,273L).
+- `voter_panel_partner_kit`:
+  - `tools/voter_panel_partner_kit/export_partner_churn.py:assert_voter_aggregate_pii_clean` & `tools/voter_panel_partner_kit/export_partner_churn.py:build_partner_odcs_contract` (2,363L).
+  - `tools/voter_panel_partner_kit/state_schema_presets.py:_build_ga_county_map` (963L); `tools/voter_panel_partner_kit/splink_linkage.py:is_splink_available` (467L).
+- `nc_mail_arrival`:
+  - `tools/nc_mail_arrival/reingest_nc_mail_dates.py:apply_k11_primary_and_complementary_suppression` (1,763L).
+  - `tools/nc_mail_arrival/helpers.py:assert_entity_grain_pii_clean` (1,160L).
+- `survey_error_evidence`: `tools/survey_error_evidence/evidence.py:zeros_2006` (613L).
+- `wait_time_poller`: `tools/wait_time_poller/src/index.ts:assertDeployableWranglerConfig` & `tools/wait_time_poller/src/index.ts:resolvePollTierMode` (1,094L); `tools/wait_time_poller/wrangler.jsonc` (57L, placeholder `database_id`); `tools/wait_time_poller/schema.sql` (40L).
+
+## Invariants & Gotchas
+
+- **Cross-pod contract:** `wait_time_poller` imports `site/src/normalize.ts` and `site/src/data/feeds.json` (`expert-site` owns both); edit them in `site/`, never fork copies into `tools/`.
+- **Worker not deployed:** `wrangler.jsonc` still holds `PLACEHOLDER_D1_DATABASE_ID` (`00000000-...`); `POST /canary` fails closed (`503`) without `MANUAL_CANARY_TOKEN`, and Free tier caps at 10 staging feeds (`free_staging_canary`).
+- **Privacy & suppression non-negotiables:** `nc_mail_arrival` requires `k=11` primary + complementary closure; `r2_silver_intake` never mixes `silver_private/` into public releases; `voter_panel_partner_kit` runs `assert_voter_aggregate_pii_clean` before export.
+- **macOS `/tmp` symlink caveat:** Pass `TMPDIR=/private/tmp` when running `survey_error_evidence` (and path-validating intake tests) on macOS.
+- **Live catalog compatibility:** `DEFAULT_CATALOG_DATASET = "eavs-clc"` and `bucket = "eavs-clc-raw"` remain in `r2_silver_intake` CLI defaults — do not rename without coordinated R2 migration (see [TRADEOFFS.md](TRADEOFFS.md) §4).
+- **CI system deps:** `r2_silver_intake` CI installs `poppler-utils`, `tesseract-ocr`, `qpdf`, `unzip`, DuckDB CLI `v2.0.1` (`spatial`), and sets `EAVS_REQUIRE_DDK_QUALITY=1`.
+
+## DI Seams & Test Surface
+
+- Each tool runs from its own directory using its own lockfile:
+  - `cd tools/wait_time_poller && npm run typecheck && npm test` (Vitest inside `@cloudflare/vitest-plugin`).
+  - `TMPDIR=/private/tmp uv run --directory tools/survey_error_evidence --locked pytest -v`
+  - `uv run --directory tools/voter_panel_partner_kit --locked pytest`
+  - `uv run --directory tools/nc_mail_arrival --locked pytest`
+  - `EAVS_REQUIRE_DDK_QUALITY=1 uv run --directory tools/r2_silver_intake --locked pytest` (+ `ruff check . && ruff format --check .`).
+- Optional-dep seam: `tools/voter_panel_partner_kit/splink_linkage.py:is_splink_available` isolates optional Splink/DuckDB runtime.
+
+## Prior Decisions & Tradeoffs
+
+| Decision | Chosen approach | Rejected alternatives & why | Anchor / evidence |
+| --- | --- | --- | --- |
+| Dependency isolation | Per-tool lockfiles (`--locked` / `npm ci`) | Monolithic root `uv.lock` — pulls `poppler`/`tesseract`/`splink`/Wrangler into lean CI | [TRADEOFFS.md](TRADEOFFS.md) §5 |
+| Poller R2 writes | Conditional write-once R2 ticks in `wait_time_poller` | Read-modify-write state blobs — contention during 5-min Cron runs and higher subrequest spend | `tools/wait_time_poller/src/index.ts:resolvePollTierMode` |
+| Feed PII filtering | Positive edge allowlist imported from `site/src/normalize.ts` | Blocklist-only stripping — leaks newly added county staff/editor/POC fields | `site/src/normalize.ts:ALLOWED_TELEMETRY_KEYS` |
+
+## Refactor Backlog
+
+- **Monolith seam extraction (`r2_silver_intake`):** `archive_unpacker.py` (6,485L), `cvr_canonical.py` (5,836L), `normalize_r2_private_enclave.py` (5,781L), `normalize_r2_chunked.py` (5,341L), `normalize_r2_silver.py` (4,207L), `tabular.py` (4,151L), `publish_silver_release.py` (3,418L), and `promote_h1_ring0.py` (3,273L) — enforce strict no-growth ratchet and split cohesive helpers when fixing bugs.
+- **Legacy `eavs_clc` references (with `expert-eavs-upstream`):** Decouple safe `urn:eavs-clc:*` contract/helper IDs, decide whether `moved_rows.csv` (`tools/survey_error_evidence/README.md`) should vendor/migrate locally, and track unmigrated `wait_times_ingest.py` (`tools/wait_time_poller/README.md`).
+- **Partner kit / poller growth:** `export_partner_churn.py` (2,363L) and `wait_time_poller/src/index.ts` (1,094L) merit seam extraction (YAML/ODCS builders; adapter dispatch vs. D1/R2 persistence) on the next feature touch.
