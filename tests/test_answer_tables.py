@@ -1043,6 +1043,7 @@ def test_mail_ballots_by_status_totals_state_mail_and_town_reports() -> None:
 
 def test_voter_roll_churn_two_sided_k11_and_complementary_suppression() -> None:
     con = duckdb.connect()
+    add_functions(con, "enough_voters", "unless")
     con.execute("""
         CREATE TABLE voter_removal_scores AS SELECT * FROM (VALUES
           (2026, '37001', 0.1, 0.05, 0.09, 1.0, 0.01, false, 'sentinel_roll_panel', 'active_eric', 365.0),
@@ -1703,6 +1704,7 @@ def test_b09_m20_m22_mail_lifecycle_statuses_filters_and_precedence() -> None:
 
 def test_b10_voter_roll_churn_two_sided_k11_and_complementary_marginals() -> None:
     con = duckdb.connect()
+    add_functions(con, "enough_voters", "unless")
     con.execute("""
         CREATE TABLE voter_removal_scores AS SELECT * FROM (VALUES
           (2026, '37001', NULL::DOUBLE, NULL::DOUBLE, NULL::DOUBLE, NULL::DOUBLE, NULL::DOUBLE, false, 'sentinel_roll_panel', 'never_eric', 30.0),

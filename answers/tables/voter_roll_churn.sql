@@ -17,9 +17,8 @@ WITH changes AS (
   SELECT cycle, county_fips_2022, days, t0, t1, license,
          -- Align numerator/denominator with race_rates (all_attrition: %_to_removed / %_to_dropped_from_file)
          -- and enforce two-sided k >= 11 on both removed counts and retained complements.
-         CASE WHEN coalesce(all_hidden, true) IS FALSE AND all_complete AND all_voters >= 11
-                   AND (all_removed = 0 OR all_removed >= 11)
-                   AND (all_voters - all_removed = 0 OR all_voters - all_removed >= 11)
+         CASE WHEN coalesce(all_hidden, true) IS FALSE AND all_complete AND all_voters > 0 AND enough_voters(all_voters)
+                   AND enough_voters(all_removed) AND enough_voters(all_voters - all_removed)
               THEN all_removed / all_voters END AS churn_rate
   FROM panel_raw
 ), race_rates AS (
@@ -32,9 +31,8 @@ WITH changes AS (
   GROUP BY cycle, county_fips_2022, race
 ), race_screened AS (
   SELECT *,
-         raw_suppressed OR voters IS NULL OR voters < 11
-           OR (removed > 0 AND removed < 11)
-           OR (voters - removed > 0 AND voters - removed < 11) AS is_suppressed
+         raw_suppressed OR coalesce(voters, 0.0) = 0 OR NOT enough_voters(voters)
+           OR NOT enough_voters(removed) OR NOT enough_voters(voters - removed) AS is_suppressed
   FROM race_rates
 ), race_ranked AS (
   -- Within-county complementary suppression across race marginals: if exactly one race subgroup is
@@ -59,23 +57,27 @@ WITH changes AS (
          max(removed / voters) FILTER (WHERE NOT final_suppressed AND race = 'HISPANIC') AS hispanic
   FROM race_complementary
   GROUP BY cycle, county_fips_2022
-), screened_gaps AS (
-  -- On sentinel_roll_panel rows, panel's aligned all_attrition + two-sided k >= 11 rate governs;
-  -- never fall back to upstream s.removal_rate when panel suppresses a row.
-  SELECT s."Year", s.county_fips_2022,
-         CASE WHEN s.source = 'sentinel_roll_panel' AND p.cycle IS NOT NULL THEN p.churn_rate
-              ELSE coalesce(s.removal_rate, p.churn_rate) END AS voter_churn_rate,
-         s.expected_rate AS sentinel_expected_churn_rate,
-         s.modeled_rate AS sentinel_eb_posterior_churn_rate,
-         s.unusual_score AS sentinel_churn_anomaly_z,
-         s.reason_mix_score AS sentinel_nmf_residual,
-         CASE WHEN s.unusual_score IS NOT NULL THEN s.is_unusual END AS sentinel_churn_anomaly_flag,
-         s.source AS sentinel_data_source_tier, s.eric_status AS sentinel_eric_status, s.days AS sentinel_interval_days,
-         p.t0 AS sentinel_snapshot_t0_date, p.t1 AS sentinel_snapshot_t1_date,
-         g.suppressed_race_count, g.white, g.black, g.hispanic,
-         coalesce(p.license, 'EAVS_PUBLIC_DOMAIN') AS sentinel_source_license
+), scores AS (
+  -- Only the two copies of a voter list show whether enough voters stand behind a rate that was made from them, so the rate
+  -- is theirs. The model's numbers are made from the upstream rate, and stay out unless the lists confirm it.
+  SELECT s.*, p.churn_rate, p.t0, p.t1, p.license, s.source = 'sentinel_roll_panel' AS is_from_lists,
+         s.source = 'sentinel_roll_panel' AND (abs(p.churn_rate - s.removal_rate) <= 0.000001) IS NOT TRUE AS is_unconfirmed
   FROM voter_removal_scores s
   LEFT JOIN panel p ON s.source = 'sentinel_roll_panel' AND p.cycle = s."Year" AND p.county_fips_2022 = s.county_fips_2022
+), screened_gaps AS (
+  SELECT s."Year", s.county_fips_2022,
+         CASE WHEN s.is_from_lists THEN s.churn_rate ELSE s.removal_rate END AS voter_churn_rate,
+         s.expected_rate AS sentinel_expected_churn_rate,
+         unless(s.is_unconfirmed, s.modeled_rate) AS sentinel_eb_posterior_churn_rate,
+         unless(s.is_unconfirmed, s.unusual_score) AS sentinel_churn_anomaly_z,
+         unless(s.is_unconfirmed, s.reason_mix_score) AS sentinel_nmf_residual,
+         CASE WHEN s.unusual_score IS NOT NULL AND NOT s.is_unconfirmed THEN s.is_unusual END AS sentinel_churn_anomaly_flag,
+         s.source AS sentinel_data_source_tier, s.eric_status AS sentinel_eric_status, s.days AS sentinel_interval_days,
+         s.t0 AS sentinel_snapshot_t0_date, s.t1 AS sentinel_snapshot_t1_date,
+         g.suppressed_race_count, g.white, g.black, g.hispanic,
+         -- The lists' own terms, or none where we don't have them. They are never the survey's.
+         CASE WHEN s.is_from_lists THEN s.license ELSE 'EAVS_PUBLIC_DOMAIN' END AS sentinel_source_license
+  FROM scores s
   LEFT JOIN gaps g ON g.cycle = s."Year" AND g.county_fips_2022 = s.county_fips_2022
 ), final_gaps AS (
   -- If a degenerate single-race county-year still has 1 suppressed subgroup alongside a county total rate,
