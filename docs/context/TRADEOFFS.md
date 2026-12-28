@@ -2,13 +2,13 @@
 
 Durable tradeoffs and rejected alternatives that span multiple pods in `dad_data`. Update when a cross-pod decision changes; prune obsolete entries instead of appending logs.
 
-- **Last verified commit:** `8fceea0` (`eavs_clc` `7150dac`)
+- **Last verified commit:** `cd6d7fe` (`eavs_clc` `7150dac`)
 
 ## 1. Keep `eavs_clc` Equal to Upstream; Migrate Custom Logic Into `dad_data`
 
 - **Decision:** Keep `$HOME/Work/eavs_clc` scoped strictly to upstream `civictechdc/eavs_clc` plus open upstream PRs (`#39, #40, #41, #42, #44, #45`, commit `71a677a`, merge `3a441c4`; `767e2d6`'s USDA fixes were reverted by `3a441c4`), and move `dad_data`-specific logic natively into `dad_data` (`functions/`, `sources/`, `answers/`, `tools/`).
 - **Why:** Long-lived private forks create silent drift (e.g., `eavs.io` was already deleted in `3a441c4` while `dad_data` still pins `mikewolfd/eavs_clc@b670ddbd07`). Every change kept in `eavs_clc` must be justifiable as an upstream PR.
-- **Cost:** Temporary pin in `pyproject.toml` until the 4 `functions/` imports and carried-over survey tables migrate; tracked by `expert-eavs-upstream`.
+- **Cost:** Temporary pin in `pyproject.toml` until the 4 `functions/` imports, `answers.py:asset_file` fallback, and carried-over survey tables migrate; tracked by `expert-eavs-upstream`.
 
 ## 2. Single Source of Truth for Live Wait-Time Feed Normalization
 
@@ -57,5 +57,5 @@ Durable tradeoffs and rejected alternatives that span multiple pods in `dad_data
 
 ## 10. Split Large Monolith Files Along Domain Seams (Opportunistic Ratchet)
 
-- **Decision:** Several mature engines (`read.py` 1,522L, `site/src/server/data-service.ts` 3,422L, `r2_silver_intake` modules 3k–6.5kL) are larger than ideal. Do **not** rewrite them wholesale; instead apply a no-growth ratchet and extract cohesive seams only when fixing bugs or adding features inside the file.
+- **Decision:** Several mature engines (`read.py` 1,528L, `site/src/server/data-service.ts` 3,422L, `r2_silver_intake` modules 3k–6.5kL) are larger than ideal. Do **not** rewrite them wholesale; instead apply a no-growth ratchet and extract cohesive seams only when fixing bugs or adding features inside the file (e.g., Wave 1 shrank `site/src/server/analytics.ts` from 1,001L to 948L via `site/src/server/errata-match.ts` [101L] and split `tools/r2_silver_intake/r2_silver_intake/intake/gold_bridge.py` from 2,058L to a 48L facade across 4 sibling modules).
 - **Why:** Avoids churning tested election pipelines and keeps every PR small, reversible, and independently verifiable.
