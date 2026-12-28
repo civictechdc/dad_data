@@ -1,9 +1,15 @@
 """The answer tables' job reads each source file once and builds everything else itself."""
 
+import errno
 from fnmatch import fnmatch
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
 
 import duckdb
 import pyarrow as pa
@@ -384,3 +390,191 @@ def test_table_corrections_sha256_pin_matches_and_fails_closed(tmp_path, monkeyp
     with pytest.raises(ValueError, match="hash mismatch for voter_removal_scores"):
         answers.corrections("voter_removal_scores")
     answers.corrections.cache_clear()
+
+
+def test_literal_and_corrected_quote_string_fips_and_validate_kinds() -> None:
+    assert answers.literal("09110", "string") == "'09110'"
+    assert answers.literal("09110") == "'09110'"
+    assert answers.literal("2018", "number") == "2018"
+    assert answers.literal("-1", "number") == "-1"
+    assert answers.literal("0.5", "number") == "0.5"
+    assert answers.literal("0", "number") == "0"
+    assert answers.literal("true", "boolean") == "true"
+    assert answers.literal("false", "boolean") == "false"
+    assert answers.literal("", "number") == "NULL"
+    with pytest.raises(ValueError, match="invalid boolean literal"):
+        answers.literal("yes", "boolean")
+    with pytest.raises(ValueError, match="invalid numeric literal"):
+        answers.literal("09110", "number")
+    with pytest.raises(ValueError, match="invalid numeric literal"):
+        answers.literal("abc", "number")
+    sql = answers.corrected("voter_removal_scores")
+    assert "\"county_fips_2022\" = '09110'" in sql
+    assert '"Year" = 2018' in sql
+
+
+def test_docspec_applies_leading_zero_fips_correction_without_int_cast(tmp_path: Path) -> None:
+    if shutil.which(answers.DOCSPEC) is None:
+        pytest.skip("docspec binary not available")
+    work = tmp_path / "work"
+    work.mkdir()
+    src = work / "vrs.parquet"
+    pq.write_table(
+        pa.table(
+            {
+                "county_fips_2022": ["09110", "9110", "01001", "NONNUMERIC"],
+                "Year": [2018, 2018, 2018, 2018],
+                "reason_mix_score": [1.0, 2.0, 3.0, 4.0],
+            }
+        ),
+        src,
+    )
+    vrs_cols = [
+        {
+            "name": "county_fips_2022",
+            "physicalType": "Utf8",
+            "primaryKey": True,
+            "primaryKeyPosition": 1,
+        },
+        {"name": "Year", "physicalType": "Int64", "primaryKey": True, "primaryKeyPosition": 2},
+        {"name": "reason_mix_score", "physicalType": "Float64"},
+    ]
+    line_cols = [
+        {"name": "line", "physicalType": "Utf8", "primaryKey": True, "primaryKeyPosition": 1}
+    ]
+    spec = {
+        "id": "vrs_fips_test",
+        "scratch": str(work.resolve()),
+        "functions": [{"path": str(answers.ROOT / "functions")}],
+        "inputs": [{"kind": "parquet", "name": "vrs_in", "path": str(src.resolve())}],
+        "steps": [
+            {
+                "name": "uncorrected_voter_removal_scores",
+                "sql": "SELECT * FROM vrs_in",
+                "materialize": True,
+            },
+            {"name": "voter_removal_scores", "sql": answers.corrected("voter_removal_scores")},
+            {
+                "name": answers.UNUSED,
+                "sql": answers.unused_corrections(["voter_removal_scores"]),
+            },
+        ],
+        "outputs": [
+            answers.output("voter_removal_scores", work, vrs_cols),
+            answers.output(answers.UNUSED, work, line_cols),
+        ],
+    }
+    spec_path = work / "job.json"
+    spec_path.write_text(json.dumps(spec))
+    done = subprocess.run(
+        [
+            answers.DOCSPEC,
+            "--limits",
+            str(answers.HERE / "limits.json"),
+            "job",
+            "--spec",
+            str(spec_path),
+        ],
+        check=False,
+        cwd=answers.ROOT,
+        capture_output=True,
+        text=True,
+    )
+    assert done.returncode == 0, done.stderr + done.stdout
+    rows = pq.read_table(work / "voter_removal_scores.parquet").to_pylist()
+    assert rows == [
+        {"county_fips_2022": "01001", "Year": 2018, "reason_mix_score": 3.0},
+        {"county_fips_2022": "09110", "Year": 2018, "reason_mix_score": None},
+        {"county_fips_2022": "9110", "Year": 2018, "reason_mix_score": 2.0},
+        {"county_fips_2022": "NONNUMERIC", "Year": 2018, "reason_mix_score": 4.0},
+    ]
+    unused = pq.read_table(work / f"{answers.UNUSED}.parquet")["line"].to_pylist()
+    assert "voter_removal_scores county_fips_2022=09110;Year=2018 reason_mix_score" not in unused
+    assert "voter_removal_scores county_fips_2022=09120;Year=2018 reason_mix_score" in unused
+
+
+def test_expand_includes_dict_columns_and_fails_on_empty_match() -> None:
+    cols = [c.strip() for c in answers.expand("{each number in mohr_mit_opcap: $c}").split(",")]
+    assert "total" in cols
+    assert len(cols) == 17
+    with pytest.raises(ValueError, match="no 'nonexistent' columns in 'mohr_mit_opcap'"):
+        answers.expand("{each nonexistent in mohr_mit_opcap: $c}")
+
+
+def test_main_unlinks_stale_unused_corrections_when_not_planned(tmp_path, monkeypatch) -> None:
+    out_dir, work_dir = tmp_path / "out", tmp_path / "work"
+    scratch = work_dir / "answers"
+    scratch.mkdir(parents=True)
+    stale = scratch / f"{answers.UNUSED}.parquet"
+    stale.write_bytes(b"stale-parquet")
+    monkeypatch.setattr(answers, "OUT", out_dir)
+    monkeypatch.setattr(answers, "WORK", work_dir)
+    monkeypatch.setattr(answers, "job", lambda *args, **kwargs: {"outputs": []})
+    monkeypatch.setattr(answers, "wrong_rows", lambda folder: [])
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *args, **kwargs: subprocess.CompletedProcess(args[0], 0, stdout="{}", stderr=""),
+    )
+    monkeypatch.setattr(sys, "argv", ["answers.py", "--allow-missing"])
+    answers.main()
+    assert not stale.exists()
+
+
+def test_published_closes_fd_and_removes_tmp_on_http_error(tmp_path, monkeypatch) -> None:
+    import httpx
+
+    rel = Path("external/fail.parquet")
+    manifest = {
+        "logical_tables": [
+            {"members": [{"url": f"{answers.FILES}/{rel.as_posix()}", "sha256": "a" * 64}]}
+        ]
+    }
+    monkeypatch.setattr(answers, "WORK", tmp_path)
+    answers.published_manifest.cache_clear()
+    answers.published_members.cache_clear()
+    monkeypatch.setattr(answers, "published_manifest", lambda: manifest)
+
+    created: dict[str, int | str] = {}
+    real_mkstemp = tempfile.mkstemp
+
+    def tracking_mkstemp(*args, **kwargs):
+        fd, name = real_mkstemp(*args, **kwargs)
+        created["fd"], created["tmp"] = fd, name
+        return fd, name
+
+    def failing_stream(*args, **kwargs):
+        raise httpx.ConnectError("boom")
+
+    monkeypatch.setattr(tempfile, "mkstemp", tracking_mkstemp)
+    monkeypatch.setattr(httpx, "stream", failing_stream)
+    try:
+        with pytest.raises(httpx.HTTPError):
+            answers.published(rel)
+        assert not Path(created["tmp"]).exists()
+        still_open = False
+        try:
+            os.fstat(int(created["fd"]))
+            still_open = True
+        except OSError as exc:
+            assert exc.errno == errno.EBADF
+        if still_open:
+            os.close(int(created["fd"]))
+        assert not still_open, "raw temp file descriptor leaked on HTTP error"
+    finally:
+        answers.published_members.cache_clear()
+
+
+def test_unused_reasons_handles_empty_rules(tmp_path, monkeypatch) -> None:
+    reasons_csv = tmp_path / "checked_answers.csv"
+    reasons_csv.write_text(
+        "rule,table,years,state_abbr,item,reason\nevery_county,t1,2024,AL,x,why\n"
+    )
+    monkeypatch.setattr(answers, "REASONS", reasons_csv)
+    got = answers.unused_reasons(duckdb.connect(), [])
+    assert got == [
+        "checked_answers.csv line 2: nothing needs t1 in table",
+        "checked_answers.csv line 2: nothing needs 2024 in years",
+        "checked_answers.csv line 2: nothing needs AL in state_abbr",
+        "checked_answers.csv line 2: nothing needs x in item",
+    ]

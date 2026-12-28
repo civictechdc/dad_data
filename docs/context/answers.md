@@ -1,13 +1,13 @@
 # Answers Pod Brief (`docs/context/answers.md`)
 
 - **Owned paths:** `answers.py`, `answers/checked_answers.csv`, `answers/sources.json`, `answers/limits.json`, `answers/tables/`, `answers/contracts/`, `answers.ddk.json`, `columns.json`, `plain_words.json`, `wording.json`, `expected_changes.json`, `scripts/run_check_tests.py`, `tests/test_answers.py`, `tests/test_answer_tables.py`, `tests/test_answer_rules.py`, `tests/test_row_rules.py`
-- **Last verified commit:** `8fceea0` (2026-12-27)
+- **Last verified commit:** `e69e15d` (2026-12-28)
 - **Expert pod:** `expert-answers`
 - **Related briefs:** [INDEX.md](INDEX.md) · [TRADEOFFS.md](TRADEOFFS.md) · [ingestion.md](ingestion.md) · [quality-publish.md](quality-publish.md) · [site.md](site.md)
 
 ## Mental Model
 
-`answers.py` (843L) compiles SQL under `answers/tables/` (127 files), metadata in `answers/sources.json` (3,976L, 159 entries), and contracts under `answers/contracts/` (35 files) into a single DocSpec job writing Parquet tables to `out/answers/`.
+`answers.py` (890L) compiles SQL under `answers/tables/` (127 files), metadata in `answers/sources.json` (3,976L, 159 entries), and contracts under `answers/contracts/` (35 files) into a single DocSpec job writing Parquet tables to `out/answers/`.
 When every table builds from every source and passes rules, `answers.py` writes `out/answers/finished.json` containing table checksums and a code checksum so `publish.py` can verify completeness.
 `--allow-missing` lets CI (`check.yml`) verify SQL syntax on public sources while leaving private-source columns empty (skipping strict rule failures on absent inputs).
 Human-readable metadata lives in three JSON catalogs: `columns.json` (1,213L), `plain_words.json` (1,417L), and `wording.json` (1,376L); `expected_changes.json` authorizes checksum-scoped diffs for `publish.py`.
@@ -16,8 +16,10 @@ Human-readable metadata lives in three JSON catalogs: `columns.json` (1,213L), `
 
 ## Architecture & Key Anchors
 
-- `answers.py:recipe` — builds the DocSpec job definition from `answers/tables/`, `answers/sources.json`, and `answers/contracts/`.
-- `answers.py:unused_corrections` — detects stale entries in `answers/assets/table_corrections.csv` (93L, checked at `answers.py:L78`, `answers.py:L205`, `answers.py:L245-L253`), never `answers/assets/corrections.csv` (43,410L, checked by `tests/test_corrections.py` / survey rules).
+- `answers.py:job` / `answers.py:recipe` — `job` compiles the DocSpec job from `answers/tables/`, `answers/sources.json`, and `answers/contracts/`; `recipe` hashes all build code, SQL, assets, contracts, and `uv.lock` for `finished.json`.
+- `answers.py:unused_corrections` — detects stale entries in `answers/assets/table_corrections.csv` (93L), never `answers/assets/corrections.csv` (43,410L, checked by `tests/test_corrections.py` / survey rules); `main()` unlinks stale `unused_corrections.parquet` pre-run and skips reading it when not planned.
+- `answers.py:literal` / `_column_kind` — schema-aware fail-closed SQL literal quoting for `corrections()` and `unused_corrections()` so leading-zero string FIPS codes (e.g., `'09110'`) stay quoted and invalid boolean/numeric literals raise `ValueError`.
+- `answers.py:expand` — expands `{each RULE in SOURCE: ...}` across both string and dict-configured column specs in `answers/sources.json`, raising `ValueError` on empty matches.
 - `answers.py:REASONS` — loads `answers/checked_answers.csv` (pod-owned review justifications for answered check exceptions).
 - `answers.py:wrong_rows` — executes answer-contract row rules against built Parquet files (reused directly by `publish.py`).
 - `answers.py:finished` — validates/loads `out/answers/finished.json` provenance record (table + code checksums).
@@ -35,12 +37,13 @@ Human-readable metadata lives in three JSON catalogs: `columns.json` (1,213L), `
 - **Visitor copy lives in JSON catalogs, not `site/`:** New tables require entries in `wording.json` (and `columns.json` if contracts omit column descriptions); `plain_words.json` maps old contract text -> plain words so updated contract text publishes verbatim.
 - **`expected_changes.json` must stay scoped:** Always bind `base` and `file` SHA-256 hashes (and `group` when restricted to one state/year) and reset `expected_changes.json` after publishing.
 - **Contract count parity:** Every table artifact in `answers.ddk.json` (35) matches `answers/contracts/` (35).
+- **FD-safe downloads & empty rule sets:** `published()` adopts `mkstemp` FDs with `os.fdopen(fd, "wb")` before `httpx.stream(...)` so HTTP errors close the FD and unlink the temp file; `unused_reasons()` handles empty `rules` without invalid SQL.
 
 ## DI Seams & Test Surface
 
 - `answers.py` exposes composable pure helpers (`recipe`, `unused_corrections`, `wrong_rows`, `finished`) imported directly by `publish.py` and tests.
 - `scripts/run_check_tests.py:evaluate_checks(seed, run_date)` accepts deterministic seeds/dates for reproducible synthetic DuckDB tests.
-- Fast tests (76 test functions across 4 files; 313 parametrized pytest items):
+- Fast tests (82 test functions across 4 files; 319 parametrized pytest items):
   - `uv run pytest tests/test_answers.py tests/test_answer_tables.py tests/test_answer_rules.py tests/test_row_rules.py`
   - `uv run ddk check answers.ddk.json`
   - Full SQL dry-run: `uv run python answers.py --allow-missing` (requires `docspec`).
@@ -57,5 +60,5 @@ Human-readable metadata lives in three JSON catalogs: `columns.json` (1,213L), `
 ## Refactor Backlog
 
 - **Large metadata file:** `answers/sources.json` (3,976L) is hard to review in diffs — consider verifying schema invariants via a concise validator or grouping cleanly when touching entries.
-- **`answers.py` growth watch (843L):** Keep below ~1,000L; carve recipe assembly vs. verification/checksum helpers if adding new CLI modes.
+- **`answers.py` growth watch (890L):** Keep below ~1,000L; carve recipe assembly vs. verification/checksum helpers if adding new CLI modes.
 - **Test file sizing:** `tests/test_answer_tables.py` (2,049L) is the largest root test file; avoid adding unrelated table suites there when a focused `test_*.py` module fits better.

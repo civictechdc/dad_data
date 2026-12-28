@@ -78,6 +78,7 @@ REASONS = HERE / "checked_answers.csv"
 TABLE_CORRECTIONS = HERE / "assets" / "table_corrections.csv"
 REASON_LISTS = ["table", "years", "state_abbr", "item"]
 READ = re.compile(r"(?<!DISTINCT )\b(?:FROM|JOIN)\s+([a-z]\w*)")
+_NUMBER_LITERAL = re.compile(r"-?(?:0|[1-9]\d*)(?:\.\d+)?")
 
 
 def yes_no(column: str, kind: pa.DataType) -> str:
@@ -172,10 +173,42 @@ def source_sql(name: str, files: list[tuple[str, pa.Schema, Path]]) -> str:
     return f"SELECT * FROM (\n{body}\n) s WHERE {keep}" if keep else body
 
 
-def literal(value: str) -> str:
+def _column_kind(table: str, column: str) -> str | None:
+    if table in SOURCES and (spec := SOURCES[table]["columns"].get(column)) is not None:
+        rule = spec if isinstance(spec, str) else spec["rule"]
+        if rule in ("year", "number"):
+            return "number"
+        if rule in ("flag", "yes_no"):
+            return "boolean"
+        return "string"
+    if table in CONTRACTS:
+        for prop in contract_columns(table):
+            if prop["name"] == column:
+                physical = prop["physicalType"]
+                if physical in ("Int32", "Int64", "Float64"):
+                    return "number"
+                if physical == "Boolean":
+                    return "boolean"
+                return "string"
+    return None
+
+
+def literal(value: str, kind: str | None = None) -> str:
     """The SQL for a value in `table_corrections.csv`. Empty means there is no value."""
-    if value in ("", "true", "false") or re.fullmatch(r"\d+", value):
-        return value or "NULL"
+    if value == "":
+        return "NULL"
+    if kind == "string":
+        return "'" + value.replace("'", "''") + "'"
+    if kind == "boolean":
+        if value in ("true", "false"):
+            return value
+        raise ValueError(f"invalid boolean literal {value!r}")
+    if kind == "number":
+        if _NUMBER_LITERAL.fullmatch(value):
+            return value
+        raise ValueError(f"invalid numeric literal {value!r}")
+    if value in ("true", "false") or _NUMBER_LITERAL.fullmatch(value):
+        return value
     return "'" + value.replace("'", "''") + "'"
 
 
@@ -220,12 +253,12 @@ def corrections(name: str) -> list[tuple[str, dict[str, str], str]]:
                     )
                 held.append(f'"{c}" IS NOT NULL')
             else:
-                held.append(f'"{c}" IS NOT DISTINCT FROM {literal(v)}')
-        new = {c: literal(v) for c, v in zip(columns, value, strict=True)}
+                held.append(f'"{c}" IS NOT DISTINCT FROM {literal(v, _column_kind(name, c))}')
+        new = {c: literal(v, _column_kind(name, c)) for c, v in zip(columns, value, strict=True)}
         keys = [key.split("=") for key in line.key.split(";")]
         for values in product(*(listed.split("|") for _, listed in keys)):
             row = list(zip((column for column, _ in keys), values, strict=True))
-            wrong = [f'"{c}" = {literal(v)}' for c, v in row] + held
+            wrong = [f'"{c}" = {literal(v, _column_kind(name, c))}' for c, v in row] + held
             place = ";".join(f"{c}={v}" for c, v in row)
             fixes.append((" AND ".join(wrong), new, f"{place} {line.column}"))
     return fixes
@@ -245,7 +278,7 @@ def corrected(name: str) -> str:
 def unused_corrections(names: list[str]) -> str:
     """The SQL for the lines of `table_corrections.csv` that no row needs any more."""
     lines = [
-        f"SELECT {literal(f'{name} {line}')} AS line WHERE NOT EXISTS "
+        f"SELECT {literal(f'{name} {line}', 'string')} AS line WHERE NOT EXISTS "
         f"(SELECT 1 FROM uncorrected_{name} WHERE {wrong})"
         for name in names
         for wrong, _, line in corrections(name)
@@ -306,7 +339,13 @@ def expand(sql: str) -> str:
 
     def repeat(match: re.Match) -> str:
         rule, source, text = match.groups()
-        names = [c for c, r in SOURCES[source]["columns"].items() if r == rule]
+        names = [
+            c
+            for c, spec in SOURCES[source]["columns"].items()
+            if (spec if isinstance(spec, str) else spec["rule"]) == rule
+        ]
+        if not names:
+            raise ValueError(f"no {rule!r} columns in {source!r}")
         return ", ".join(text.replace("$c", name) for name in names)
 
     return re.sub(r"\{each (\w+) in (\w+): (.*?)\}", repeat, sql, flags=re.DOTALL)
@@ -531,15 +570,17 @@ def published(name: Path) -> Path:
     tmp = Path(tmp_name)
     digest = sha256()
     try:
-        with httpx.stream(
-            "GET", url, headers={"User-Agent": USER_AGENT}, timeout=300, follow_redirects=True
-        ) as response:
+        with (
+            os.fdopen(fd, "wb") as out,
+            httpx.stream(
+                "GET", url, headers={"User-Agent": USER_AGENT}, timeout=300, follow_redirects=True
+            ) as response,
+        ):
             response.raise_for_status()
-            with os.fdopen(fd, "wb") as out:
-                for chunk in response.iter_bytes():
-                    if chunk:
-                        digest.update(chunk)
-                        out.write(chunk)
+            for chunk in response.iter_bytes():
+                if chunk:
+                    digest.update(chunk)
+                    out.write(chunk)
         actual = digest.hexdigest()
         if actual != expected:
             raise ValueError(
@@ -730,15 +771,18 @@ def unused_reasons(con: duckdb.DuckDBPyConnection, rules: list[tuple[str, str]])
     """Each part of `checked_answers.csv` that no row named by the `rules` needs any more."""
     reasons = given_reasons()
     con.execute("CREATE OR REPLACE VIEW checked_answers AS SELECT * FROM reasons WHERE false")
-    named = " UNION ALL ".join(
-        f"""SELECT '{rule}' AS rule, "table", "Year", "State_Abbr", item FROM ({rows}) r"""
-        for rule, rows in rules
-    )
-    used = con.execute(f"""
-        SELECT DISTINCT r.* FROM reasons r JOIN ({named}) n ON r.rule = n.rule
-          AND r."table" IN (n."table", 'all') AND r.years IN (CAST(n."Year" AS VARCHAR), 'all')
-          AND r.state_abbr IN (n."State_Abbr", 'all') AND r.item IN (n.item, 'all')
-    """).df()
+    if rules:
+        named = " UNION ALL ".join(
+            f"""SELECT '{rule}' AS rule, "table", "Year", "State_Abbr", item FROM ({rows}) r"""
+            for rule, rows in rules
+        )
+        used = con.execute(f"""
+            SELECT DISTINCT r.* FROM reasons r JOIN ({named}) n ON r.rule = n.rule
+              AND r."table" IN (n."table", 'all') AND r.years IN (CAST(n."Year" AS VARCHAR), 'all')
+              AND r.state_abbr IN (n."State_Abbr", 'all') AND r.item IN (n.item, 'all')
+        """).df()
+    else:
+        used = reasons.iloc[0:0]
     return [
         f"checked_answers.csv line {line}: nothing needs {word} in {column}"
         for column in REASON_LISTS
@@ -807,6 +851,8 @@ def main() -> None:
     spec.write_text(json.dumps(planned, indent=1))
     for table in planned["outputs"]:
         Path(table["path"]).unlink(missing_ok=True)
+    unused_path = scratch / f"{UNUSED}.parquet"
+    unused_path.unlink(missing_ok=True)
     command = [DOCSPEC, "--limits", str(HERE / "limits.json"), "job", "--spec", str(spec)]
     try:
         done = subprocess.run(
@@ -823,7 +869,8 @@ def main() -> None:
     if set(names) != set(CONTRACTS):
         print("The rules run only when every table is built.")
         return
-    unused = pq.read_table(scratch / f"{UNUSED}.parquet")["line"].to_pylist()
+    has_unused = any(table["name"] == UNUSED for table in planned["outputs"])
+    unused = pq.read_table(unused_path)["line"].to_pylist() if has_unused else []
     if found := wrong_rows(folder) + [f"table_corrections.csv: nothing needs {u}" for u in unused]:
         print("\nThese rows look wrong:", *found, sep="\n")
         # Numbers that need a missing file are empty, which can look wrong.
