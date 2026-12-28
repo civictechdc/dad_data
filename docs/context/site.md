@@ -18,8 +18,8 @@ Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curat
 
 - `site/package.json` — scripts (`dev`, `build`, `build:static`, `typecheck`, `test`, `test:unit`, `test:live`, `test:static`, `test:e2e`, `test:e2e:static`, `test:smoke:static`).
 - Server data & analytics layer:
-  - `site/src/server/data-service.ts:buildCoreStoreFromTables` & `site/src/server/data-service.ts:withCoreStoreForTest` (2,943L) — Parquet column projections, `CoreStore` assembly, and test injection seam.
-  - `site/src/server/explore.ts:exploreData` (427L) — the "Chart and compare" ranking, its filters and its download; `site/src/server/peers.ts:compareWithSimilar` (70L) — the one comparison of a place with others like it.
+  - `site/src/server/data-service.ts:buildCoreStoreFromTables` & `site/src/server/data-service.ts:withCoreStoreForTest` (2,952L) — Parquet column projections, `CoreStore` assembly, and test injection seam.
+  - `site/src/server/explore.ts:exploreData` (434L) — the "Chart and compare" ranking, its filters and its download; `site/src/server/peers.ts:compareWithSimilar` (71L) — the one comparison of a place with others like it.
   - `site/src/server/findings.ts:buildFindings` (1,280L) — the findings; their cut-offs are in `site/src/server/finding-parts.ts:FINDING_RULES` (62L).
   - `site/src/server/reporting.ts:buildStateReportingSummary` (230L) — each state's reporting score and the finding about the lowest ones.
   - `site/src/server/survey-series.ts:reportingTrendPanels` & `site/src/server/survey-series.ts:motorVehiclePanels` (247L) — the two charts that follow the survey over years in which it asked different questions, drawn by `site/src/client/components/TrendChart.tsx:TrendChart` (212L).
@@ -35,7 +35,8 @@ Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curat
   - `site/src/server/core-store.ts:MEASURE_SPECS` (953L) — typed measure specs and county-year store records.
   - `site/src/server/state-rate-math.ts:coverageOf` & `site/src/server/state-rate-math.ts:weightedRatio` (180L) — pure arithmetic and every coverage threshold behind a rate; `site/src/server/offices.ts:addUp` (326L) adds up survey offices with it.
   - `site/src/server/small-counties.ts:typicalCounty` (96L) — empirical Bayes rates that keep small counties from leading a ranking by chance; `site/src/client/components/AdjustedRate.tsx:AdjustedRate` (148L) draws them.
-  - `site/src/server/show-data.ts:dataBehindState` (100L) — the lines that a place's "Show the data" lists: formulas, both removal rates, the `-99`/`-88` shares, IQR.
+  - `site/src/server/turnout.ts:turnoutOn` & `site/src/server/turnout.ts:commonBasis` (75L) — a state's turnout, tagged with the people it divides by, and the one basis for numbers set side by side.
+  - `site/src/server/show-data.ts:dataBehindState` (102L) — the lines that a place's "Show the data" lists: formulas, both removal rates, the `-99`/`-88` shares, IQR.
 - Shared poller contract (cross-pod with `tools/wait_time_poller`):
   - `site/src/normalize.ts:ALLOWED_TELEMETRY_KEYS` & `site/src/normalize.ts:isForbiddenPiiField` (1,023L).
   - `site/src/data/feeds.json` (1,540L) — live ArcGIS and Tenex polling-place feed registry.
@@ -56,6 +57,7 @@ Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curat
 - **A state's ratio is a sum over a sum:** voters per poll worker and spending per voter add up only counties (or towns) that gave both numbers (`site/src/server/core-store.ts:ratioPlaces`). The middle county appears only as a spread.
 - **An adjusted rate never stands alone:** in "Chart and compare", counties rank by a rate adjusted for their size (`sortBy=value`), or by the raw one (`sortBy=raw`). The raw rate and its two counts always show next to it. It is an estimate, never a correction, and place pages, totals and state rates don't use it. A finding also needs the low end of its adjusted rate above nine in ten similar counties (`site/src/server/small-counties.ts:lowEnd`). `functions/prior_weight` and `functions/adjusted_rate` are the same rules in SQL, and `site/src/server/small-counties.test.ts` runs their cases.
 - **Years are compared on the same questions:** the reporting score counts 42 main questions, and only 31 of them were in every survey since 2020, so its own line falls when a survey gets longer. A line or a "fell below" uses `site/src/server/survey-series.ts:sameQuestions`. Registrations through motor vehicle offices include automatic ones in every year, because only 2024 asked for those apart. Both read answer tables that no release has yet. Until then the charts stay away, and the finding says that later surveys have more questions.
+- **Every turnout says whose it is:** `denominatorBasis` is `uf_vep` (eligible citizens, UF Election Lab) or `acs_cvap` (voting-age citizens, Census Bureau), and for one state the two can be five points apart. `site/src/server/core-store.ts:computeStateMetric` gives the first unless a caller asks for the other, so forgetting to ask gives a blank and never a blend. A map, ranking or median takes its numbers from `site/src/server/core-store.ts:metricsByState`, and a line over years its basis from `site/src/server/turnout.ts:commonBasis`. Only a place's own page falls back to voting-age citizens (today: Puerto Rico), says so, and compares with other states' rates of the same kind.
 - **Provisional denominator has two homes:** `site/src/server/state-rate-math.ts:provisionalOutcomes` and `functions/provisional_outcomes/function.json` follow EAC Appendix D. `site/src/server/state-rate-math.test.ts` runs the function's own cases on the site's copy, so change both together.
 - **Copy lives upstream:** Table/column descriptions come from the published catalog (`wording.json` / `columns.json` in `expert-answers`), not hardcoded duplicates in `site/`.
 
@@ -63,7 +65,7 @@ Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curat
 
 - `site/src/server/data-service.ts:withCoreStoreForTest` injects synthetic `CoreStore` inputs without hitting network Parquet downloads; `site/src/server/search-index.ts:buildSearchIndex` injects `loadDistricts` for offline search-index tests, and `site/src/server/survey-series.ts:motorVehiclePanels` its table; `site/src/server/ddk-client.ts:configureDdkClientForTest` injects `fetchFn`, `nowFn`, `diskCache`, and `retryWaitsMs` without monkey-patching globals.
 - Opt-in `DAD_PARQUET_CACHE_DIR` caches SHA-256-verified immutable Parquet bytes across `test:live` and `build:static` processes (disabled by default; zero disk writes when unset).
-- Pure tests (`npm run typecheck && npm run test:unit`) run fast with `tsx --test` (22 files listed in `site/package.json`).
+- Pure tests (`npm run typecheck && npm run test:unit`) run fast with `tsx --test` (25 files listed in `site/package.json`).
 - Live/contract tests (`npm run test:live`, 8 files) + static test (`npm run test:static`, 1 file).
 - Full CI parity: `cd site && npm run typecheck && npm test && npm run build && npm start & npm run test:e2e` and `SITE_URL=https://vote.civictechdc.org npm run build:static && npm run test:static` (+ static E2E/smoke with Playwright).
 
@@ -74,6 +76,7 @@ Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curat
 | Serving architecture | Static-first export + Express 5 parity | Server-only rendering — higher cost and failure risk on Election Night traffic spikes | `site/src/static/build.ts:saveAnswers` · [TRADEOFFS.md](TRADEOFFS.md) §9 |
 | Shared poller contract | `site/` owns `normalize.ts` & `feeds.json` | Forked copies in `tools/wait_time_poller` — causes PII-allowlist drift between edge and site | `site/src/normalize.ts:ALLOWED_TELEMETRY_KEYS` · [TRADEOFFS.md](TRADEOFFS.md) §2 |
 | Hidden state rates | 80% floor + 15% largest missing county | A 50% floor — showed rates that one large silent county could overturn | `site/src/server/state-rate-math.ts:isEnough` |
+| Turnout where UF's ballots are unusable (Virginia 2022) | The survey's ballots over UF's eligible citizens | The rate of voting-age citizens — it read as the same measure but divides by more people | `site/src/server/turnout.ts:turnoutOn` |
 | JS toolchain | Bun lockfile (`site/bun.lock`) + Node 22 `npm run` / `tsx` | Mixing unlocked `npm install` — breaks CI reproducibility with `bun install --frozen-lockfile` | `site/package.json` |
 
 ## Refactor Backlog

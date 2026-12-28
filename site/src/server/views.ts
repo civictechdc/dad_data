@@ -1,9 +1,9 @@
 /** Pieces of a response that several pages share. */
 import { cleanNumeric, computeQuantiles, formatMeasureValue } from './analytics.js';
-import { computeStateMetric, MEASURE_SPECS, type CoreStore } from './core-store.js';
+import { MEASURE_SPECS, metricsByState, wordsFor, type CoreStore } from './core-store.js';
 import { showMetric } from './missing.js';
 import { partialShare } from './state-rate-math.js';
-import type { FindingCardSummary, FindingDetail, StateTileDatum } from './types.js';
+import type { FindingCardSummary, FindingDetail, StateTileDatum, StateTileMapData } from './types.js';
 
 export function toCardSummary(f: FindingDetail): FindingCardSummary {
   return {
@@ -32,18 +32,15 @@ export function toCardSummary(f: FindingDetail): FindingCardSummary {
 /** The map's key for every state without a number, whatever the reason. */
 const NO_NUMBER = 'No usable number';
 
-export function buildStateTileMap(
-  store: CoreStore,
-  year: number,
-  measureKey: string,
-): { measureKey: string; measureLabel: string; year: number; unit: string; legend: Array<{ level: number; label: string }>; states: StateTileDatum[] } {
-  const spec = MEASURE_SPECS[measureKey] ?? MEASURE_SPECS.mail_rejection_rate!;
+export function buildStateTileMap(store: CoreStore, year: number, measureKey: string): StateTileMapData {
+  const metrics = metricsByState(store, year, measureKey);
+  const spec = wordsFor(MEASURE_SPECS[measureKey] ? measureKey : 'mail_rejection_rate', metrics.values());
   const nonTerritories = Array.from(store.statesByAbbr.values())
     .filter((s) => !s.isTerritory)
     .sort((a, b) => a.abbr.localeCompare(b.abbr));
 
   const raw = nonTerritories.map((st) => {
-    const m = computeStateMetric(store, st.abbr, year, measureKey);
+    const m = metrics.get(st.abbr)!;
     const sc = store.scoreStateByStateYear.get(`${year}:${st.abbr}`);
     return {
       st,
@@ -80,6 +77,7 @@ export function buildStateTileMap(
       statusLabel,
       numerator: r.numerator,
       denominator: r.denominator,
+      denominatorBasis: r.denominatorBasis,
       reportingPct: r.reportingPct,
       partialCoverage: partialShare(r, 'state'),
     };
@@ -98,6 +96,7 @@ export function buildStateTileMap(
   return {
     measureKey: spec.key,
     measureLabel: spec.label,
+    description: spec.description,
     year,
     unit: spec.unit,
     legend,

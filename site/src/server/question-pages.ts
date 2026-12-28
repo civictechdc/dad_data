@@ -19,7 +19,6 @@ import {
 import {
   boolVal,
   buildDreAuditSummary,
-  computeStateMetric,
   getAvailableYearsForMeasure,
   getCountyUniverseForMeasure,
   getMetricFromCounty,
@@ -28,6 +27,7 @@ import {
   LOW_REPORTING_THRESHOLD,
   MEASURE_SPECS,
   getTypicalWait,
+  metricsByState,
   nationalRate,
   str,
   type CoreStore,
@@ -537,9 +537,8 @@ export function buildPage(store: CoreStore, page: PageSpec): QuestionDetailRespo
     const spec = MEASURE_SPECS[mk]!;
     let cov = 0;
     if (spec.levelSupport === 'state') {
-      const states = Array.from(store.statesByAbbr.values()).filter((s) => !s.isTerritory);
-      const valid = states.filter((s) => computeStateMetric(store, s.abbr, yr, mk).value !== null).length;
-      cov = Math.round((valid / Math.max(1, states.length)) * 100);
+      const metrics = [...metricsByState(store, yr, mk).values()];
+      cov = Math.round((metrics.filter((m) => m.value !== null).length / Math.max(1, metrics.length)) * 100);
     } else {
       const universe = getCountyUniverseForMeasure(store, yr, mk);
       const valid = universe.filter((c) => getMetricFromCounty(c, mk).value !== null).length;

@@ -14,11 +14,12 @@ import {
 } from './analytics.js';
 import {
   boolVal,
-  computeStateMetric,
   getMetricFromCounty,
   is50StateOrDc,
   getTypicalWait,
+  metricsByState,
   str,
+  wordsFor,
   type CoreStore,
   type CountyYearRecord,
   SURVEY_ITEM_YEAR,
@@ -136,7 +137,7 @@ const CONFIGS: Record<string, PageConfig> = {
     courtPattern: /provisional|voter id|turnout|overseas|military|count/i,
     sources: (years) => [
       `Federal election survey (EAVS), Sections B, E and F, ${years}`,
-      'UF Election Lab estimates of eligible voters',
+      'UF Election Lab estimates of eligible citizens',
       'Certified results, from MIT Election Lab',
     ],
     limitations: [
@@ -144,7 +145,7 @@ const CONFIGS: Record<string, PageConfig> = {
       'A blank vote can be a choice. The records do not say who skipped a race on purpose.',
     ],
     methodNote:
-      'We divide the ballots counted by the people eligible to vote. That leaves out people who live here but can\'t vote, such as noncitizens.',
+      "We divide the ballots counted by the citizens eligible to vote. That leaves out people who live here but can't vote, such as noncitizens. Where nobody has estimated the eligible citizens, we divide by all voting-age citizens, say so, and compare the result only with rates worked out that way.",
   },
   money: {
     tileMeasure: 'spending_per_voter',
@@ -231,12 +232,8 @@ function stateRules(t: Totals) {
 }
 
 function stateValues(store: CoreStore, key: string, year = store.latestYear) {
-  return [...store.statesByAbbr.values()]
-    .filter((s) => !s.isTerritory)
-    .flatMap((s) => {
-      const { value } = computeStateMetric(store, s.abbr, year, key);
-      return value === null ? [] : [{ abbr: s.abbr, name: s.name, value }];
-    })
+  return [...metricsByState(store, year, key)]
+    .flatMap(([abbr, { value, denominatorBasis }]) => (value === null ? [] : [{ abbr, name: nameOf(store, abbr), value, denominatorBasis }]))
     .sort((a, b) => b.value - a.value);
 }
 
@@ -407,6 +404,7 @@ async function newTopicSpec(
     case 'votes': {
       const national = stateValues(store, 'turnout_rate');
       const typical = computeQuantiles(national.map((s) => s.value))?.median ?? null;
+      const { nounPlural, formula } = wordsFor('turnout_rate', national);
       const skipped = stateValues(store, 'no_president_vote_rate');
       const ballotStates = [...store.statesByAbbr.values()].filter((s) => !s.isTerritory);
       let cast = 0;
@@ -424,7 +422,7 @@ async function newTopicSpec(
         ...base,
         intro:
           typical !== null
-            ? `In ${t.yr}, ${perHundred(typical)} eligible people voted in the typical state.` +
+            ? `In ${t.yr}, ${perHundred(typical)} ${nounPlural} voted in the typical state.` +
               (t.provisional.rate !== null ? ` For every 1,000 votes cast, ${t.provisional.rate.toFixed(1)} provisional ballots were rejected.` : '')
             : 'See how many people voted, and which ballots were not counted.',
         kpis: [
@@ -437,8 +435,8 @@ async function newTopicSpec(
           {
             label: 'Typical turnout',
             value: pct(typical),
-            detail: 'Of people eligible to vote, in the typical state',
-            technical: `Median of ${national.length}, counting D.C. as a state; votes ÷ voting-eligible population`,
+            detail: `Of ${nounPlural}, in the typical state`,
+            technical: `Median of ${national.length}, counting D.C. as a state; ${formula}`,
           },
           provisionalKpi(t),
           {

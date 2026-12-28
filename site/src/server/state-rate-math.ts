@@ -110,6 +110,14 @@ export function ratioOf(value: number | null, base: number | null, missing: Miss
   return { value, numerator: denominator && Math.round(value * denominator), denominator, coverage: 1, missing: null };
 }
 
+/** A rate that comes ready-made for the whole state. Counts that don't give that rate are not shown beside it. */
+export function published(rate: number | null, numerator: number | null, denominator: number | null): Metric {
+  if (rate === null) return noMetric('not_reported');
+  if (rate > 1) return noMetric('mismatch');
+  const fits = numerator !== null && denominator && Math.abs(numerator / denominator - rate) <= 0.002;
+  return { value: rate, numerator: fits ? numerator : null, denominator: fits ? denominator : null, coverage: 1, missing: null };
+}
+
 /** A county or town with its own ratio. */
 export interface Place extends Omit<Part, 'missing'> {
   metric: Metric;

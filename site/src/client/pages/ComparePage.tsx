@@ -8,6 +8,7 @@ import { MeasureLink } from '../components/PlaceText';
 import { SortHeader } from '../components/SortableTable';
 import { compareSortValues, nextSort, type SortState } from '../sort';
 import { standing } from '../../server/analytics';
+import { BASIS_WORDS } from '../../server/turnout';
 import { usePageTitle } from '../site';
 import { useLatest } from '../use-latest';
 
@@ -343,6 +344,7 @@ export function ComparePage() {
                               ) : (
                                 <>
                                   <span className="block font-mono-data text-[16px] font-semibold mb-1">{m.formattedValue}</span>
+                                  {m.denominatorBasis && <span className="block text-[13px] text-[var(--ink-soft)] mb-1">of {BASIS_WORDS[m.denominatorBasis].nounPlural}</span>}
                                   <StatusChip status={m.status} label={m.statusLabel} />
                                   {m.partialCoverage !== null && m.partialCoverage !== undefined && (
                                     <span

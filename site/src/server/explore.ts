@@ -18,7 +18,6 @@ import {
 } from './analytics.js';
 import {
   buildMeasureOptions,
-  computeStateMetric,
   getAvailableYearsForMeasure,
   getCountyUniverseForMeasure,
   getMetricFromCounty,
@@ -26,7 +25,9 @@ import {
   is50StateOrDc,
   LOW_REPORTING_THRESHOLD,
   MEASURE_SPECS,
+  metricsByState,
   stateTotals,
+  wordsFor,
   type CoreStore,
 } from './core-store.js';
 import { erratumAppliesTo } from './held-back.js';
@@ -35,10 +36,11 @@ import type { Metric } from './offices.js';
 import { comparedNumber, compareWithSimilar, compareWithState } from './peers.js';
 import { adjustedValue, typicalCounty } from './small-counties.js';
 import { partialShare } from './state-rate-math.js';
+import type { WithBasis } from './turnout.js';
 import type { MeasureOption, MeasureUnit, PeerComparison, PeerStatus, StateTileDatum } from './types.js';
 import { buildStateTileMap } from './views.js';
 
-export interface ExploreRow {
+export interface ExploreRow extends WithBasis {
   id: string;
   name: string;
   stateAbbr: string;
@@ -143,15 +145,17 @@ const EXPLORE_LEVELS: ExploreLevel[] = ['county', 'state', 'town'];
 
 function exploreRows(store: CoreStore, params: ExploreQueryParams) {
   const measureKey = params.measure && MEASURE_SPECS[params.measure] ? params.measure : 'mail_rejection_rate';
-  const spec = MEASURE_SPECS[measureKey]!;
   const level: ExploreLevel = params.level === 'state' || params.level === 'town' ? params.level : 'county';
   const compareWithKey =
     params.compareWith && MEASURE_SPECS[params.compareWith] && MEASURE_SPECS[params.compareWith]!.key !== measureKey
       ? params.compareWith
       : null;
-  const compareSpec = compareWithKey ? MEASURE_SPECS[compareWithKey]! : null;
   const availableYears = getAvailableYearsForMeasure(store, measureKey, level);
   const year = params.year && availableYears.includes(params.year) ? params.year : availableYears[0] ?? store.latestYear;
+  const inStates = metricsByState(store, year, measureKey);
+  const comparedInStates = compareWithKey ? metricsByState(store, year, compareWithKey) : null;
+  const spec = wordsFor(measureKey, inStates.values());
+  const compareSpec = compareWithKey ? wordsFor(compareWithKey, comparedInStates!.values()) : null;
   const stateFilter = params.state ? params.state.trim().toUpperCase() : '';
   const qFilter = params.q ? params.q.trim().toLowerCase() : '';
   const hideErrata = Boolean(params.hideErrata);
@@ -169,6 +173,8 @@ function exploreRows(store: CoreStore, params: ExploreQueryParams) {
     const adjusted = adjustedValue(mv, measureKey, typical);
     return {
       ...comparedNumber(measureKey, year, mv, cmp),
+      // At most one of the two columns is turnout.
+      denominatorBasis: mv.denominatorBasis ?? cv?.denominatorBasis,
       adjusted,
       formattedAdjusted: adjusted === null ? null : formatMeasureValue(adjusted, spec.unit),
       compareValue: cv?.value ?? null,
@@ -184,12 +190,11 @@ function exploreRows(store: CoreStore, params: ExploreQueryParams) {
 
   if (level === 'state') {
     const states = Array.from(store.statesByAbbr.values()).filter((s) => !s.isTerritory);
-    const allVals = states.map((s) => ({ abbr: s.abbr, value: computeStateMetric(store, s.abbr, year, measureKey).value }));
     for (const st of states) {
       if (stateFilter && st.abbr !== stateFilter) continue;
       if (qFilter && !`${st.name} ${st.abbr}`.toLowerCase().includes(qFilter)) continue;
-      const mv = computeStateMetric(store, st.abbr, year, measureKey);
-      const cv = compareWithKey ? computeStateMetric(store, st.abbr, year, compareWithKey) : null;
+      const mv = inStates.get(st.abbr)!;
+      const cv = comparedInStates?.get(st.abbr) ?? null;
       const sc = store.scoreStateByStateYear.get(`${year}:${st.abbr}`);
       const repPct = cleanNumeric(sc?.reported_of_applicable_share, { maxRate: 1 });
       const hasErrata = (store.errataByState.get(st.abbr) ?? []).some((e) =>
@@ -206,7 +211,7 @@ function exploreRows(store: CoreStore, params: ExploreQueryParams) {
       }
 
       // Compared with the other states, as on the state's own page.
-      const cmp = classifyVsPeers(mv.value, allVals.filter((s) => s.abbr !== st.abbr).map((s) => s.value), {
+      const cmp = classifyVsPeers(mv.value, [...inStates].filter(([abbr]) => abbr !== st.abbr).map(([, m]) => m.value), {
         minAbsoluteDiff: minGapFor(spec.unit),
       });
       rows.push({
@@ -465,6 +470,7 @@ export function exploreData(store: CoreStore, params: ExploreQueryParams): Explo
 export function exploreCsv(store: CoreStore, params: ExploreQueryParams): { filename: string; csv: string } {
   // Query full unpaginated rows directly so bulk CSV exports are never truncated by UI page limits
   const { measureKey, compareWithKey, level, year, adjustment, rows: allRows } = exploreRows(store, params);
+  const hasTurnout = [measureKey, compareWithKey].includes('turnout_rate');
   const headers = [
     'place_name',
     'state_abbr',
@@ -474,6 +480,7 @@ export function exploreCsv(store: CoreStore, params: ExploreQueryParams): { file
     'formatted_value',
     ...(adjustment ? ['adjusted_for_county_size'] : []),
     ...(compareWithKey ? [compareWithKey, 'formatted_compare_value'] : []),
+    ...(hasTurnout ? ['denominator_basis'] : []),
     'status',
     'peer_median',
     'z_score',
@@ -495,6 +502,7 @@ export function exploreCsv(store: CoreStore, params: ExploreQueryParams): { file
     r.formattedValue,
     ...(adjustment ? [r.adjusted] : []),
     ...(compareWithKey ? [r.compareValue, r.formattedCompareValue ?? ''] : []),
+    ...(hasTurnout ? [r.denominatorBasis ?? ''] : []),
     r.statusLabel,
     r.peerMedian,
     r.zScore !== null ? Number(r.zScore.toFixed(3)) : null,

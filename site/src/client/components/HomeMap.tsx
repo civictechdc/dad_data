@@ -80,7 +80,7 @@ export function HomeMap() {
             </select>
           </div>
         }
-        note={data.measureOptions.find((o) => o.key === tileMap.measureKey)?.description}
+        note={tileMap.description}
       />
       <p className="mt-4 mb-0 text-[14px] text-[var(--ink-soft)]">
         {highest && lowest && (

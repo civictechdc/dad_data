@@ -4,6 +4,7 @@ import type { DataLine } from './show-data.js';
 import type { Missing } from './offices.js';
 import type { CountyPressKitProvenance } from './county-press-kit.js';
 import type { TrendView } from './survey-series.js';
+import type { WithBasis } from './turnout.js';
 
 /** How a measure's value is written. `points` is a gap between two shares. */
 export type MeasureUnit =
@@ -246,7 +247,7 @@ export interface HomeSummaryResponse {
   };
 }
 
-export interface StateTileDatum {
+export interface StateTileDatum extends WithBasis {
   stateAbbr: string;
   stateName: string;
   value: number | null;
@@ -263,6 +264,8 @@ export interface StateTileDatum {
 export interface StateTileMapData {
   measureKey: string;
   measureLabel: string;
+  /** What the measure counts, in a sentence or two. */
+  description: string;
   year: number;
   unit: string;
   legend: Array<{ level: number; label: string }>;
@@ -622,7 +625,7 @@ export interface UnusualNumbers {
 
 export type ChangeList = 'survey-changed-values' | 'survey-unanswered-numbers' | 'survey-inconsistent-numbers';
 
-export interface StateMeasureCompare {
+export interface StateMeasureCompare extends WithBasis {
   key: string;
   topicSlug: string;
   label: string;
@@ -774,7 +777,9 @@ export interface StateDetailResponse {
   kpis: {
     registeredVoters: number | null;
     turnoutTotal: number | null;
-    turnoutRateCvap: number | null;
+    turnoutRate: number | null;
+    /** Whose turnout the rate is, as the sentence under the ballots says it. */
+    turnoutOf: string;
     shown: Record<string, string>;
     countyCount: number;
     reportingPct: number | null;

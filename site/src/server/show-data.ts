@@ -2,8 +2,9 @@
 // missing. Technical terms such as IQR and the survey's codes belong here, and not in the page's own sentences.
 
 import { formatMeasureValue } from './analytics.js';
-import { MEASURE_SPECS, ratioPlaces, usableIn, type CoreStore, type CountyYearRecord } from './core-store.js';
+import { MEASURE_SPECS, ratioPlaces, usableIn, wordsFor, type CoreStore, type CountyYearRecord } from './core-store.js';
 import { isSurvey, MISSING_LABEL } from './missing.js';
+import { capitalize } from './narrative.js';
 import { isChecked, isRateKey, partOf, type Metric, type Missing, type Office } from './offices.js';
 import { coverageOf, partOfPlace, purgeRates, takesNothingAway, type Area, type Part, type Spread, type Unit } from './state-rate-math.js';
 
@@ -65,12 +66,13 @@ export const spreadLine = ({ spread }: Metric, key: string): DataLine | null =>
   spread ? { label: `Typical ${spread.unit} range (middle half of offices)`, value: range(spread, key) } : null;
 
 function lines(metric: Metric, key: string, removals: DataLine[], coverage: DataLine[]): DataLine[] {
-  const { formula, unit } = MEASURE_SPECS[key]!;
-  const { value, numerator, denominator, spread } = metric;
+  const { formula, unit, nounPlural } = wordsFor(key, [metric]);
+  const { value, numerator, denominator, denominatorBasis, spread } = metric;
   if (value === null && !coverage.length) return [];
   return [
     ...(removals.length ? removals : [{ label: 'Formula', value: formula }]),
     ...(!removals.length && numerator !== null && denominator !== null ? [{ label: 'Counts', value: `${count(numerator)} ÷ ${count(denominator)}` }] : []),
+    ...(denominatorBasis ? [{ label: 'Divided by', value: `${capitalize(nounPlural)} (${denominatorBasis})` }] : []),
     ...(spread
       ? [
           { label: `Middle ${spread.unit}`, value: formatMeasureValue(spread.median, unit) },

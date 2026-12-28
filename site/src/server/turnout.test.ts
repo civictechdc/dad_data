@@ -1,0 +1,128 @@
+// A state's turnout can divide by eligible citizens or by all voting-age citizens, and the two give different rates. Every
+// rate must say which it is, and no map, ranking, typical value or line over the years may mix them.
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { computeStateMetric, metricsByState, ownStateMetric } from './core-store.js';
+import { buildCoreStoreFromTables } from './data-service.js';
+import { exploreCsv, exploreData } from './explore.js';
+import { dataBehindState } from './show-data.js';
+import { noMetric } from './state-rate-math.js';
+import { commonBasis, turnoutOn, type TurnoutFacts } from './turnout.js';
+import { buildStateTileMap } from './views.js';
+
+const NAMES = { AL: 'Alabama', GA: 'Georgia', IA: 'Iowa', OH: 'Ohio', VA: 'Virginia', PR: 'Puerto Rico' };
+type State = keyof typeof NAMES;
+
+/** One state and year, in hundreds: ballots, eligible citizens and voting-age citizens. `uf` is UF's own count of ballots. */
+const row = (Year: number, State_Abbr: State, uf: number | null, eligible: number | null, survey: number | null, votingAge: number | null) => ({
+  Year, State_Abbr,
+  uf_vep: eligible, uf_total_ballots_counted: uf, uf_vep_turnout_rate: uf && eligible ? uf / eligible : null,
+  eavs_turnout_tot: survey, eavs_cvap_est: votingAge, eavs_turnout_rate_cvap: survey && votingAge ? survey / votingAge : null,
+});
+const MART1 = [
+  // 2022: UF covers all but Iowa, which has only voting-age citizens. UF has no usable count of Virginia's ballots.
+  row(2022, 'AL', 400, 1000, 400, 1250), row(2022, 'GA', 500, 1000, 500, 1250), row(2022, 'OH', 600, 1000, 600, 1250),
+  row(2022, 'VA', null, 1000, 450, 1250), row(2022, 'IA', null, null, 900, 1000), row(2022, 'PR', null, null, 480, 1000),
+  // 2024: UF has published one state so far.
+  row(2024, 'AL', 700, 1000, 700, 1250), row(2024, 'GA', null, null, 500, 1250), row(2024, 'OH', null, null, 600, 1250),
+  row(2024, 'VA', null, null, 650, 1250), row(2024, 'IA', null, null, null, 1000), row(2024, 'PR', null, null, 500, 1000),
+];
+const store = buildCoreStoreFromTables({
+  dimStates: Object.entries(NAMES).map(([State_Abbr, state_full]) => ({ State_Abbr, state_full, is_territory: State_Abbr === 'PR' })),
+  dimCounties: [], errataRows: [], ericTimeline: [], mart1: MART1,
+  // The years that a store covers are those with a county.
+  mart2: [2022, 2024].map((Year) => ({ Year, State_Abbr: 'AL', county_fips_2022: '01001', eavs_turnout_tot: 100 })),
+});
+const rates = (numbers: Iterable<[string, { value: number | null }]>) => Object.fromEntries([...numbers].flatMap(([abbr, m]) => (m.value === null ? [] : [[abbr, m.value]])));
+
+test('a turnout rate says what it divides by, and never takes the other count of people instead', () => {
+  const alabama = computeStateMetric(store, 'AL', 2022, 'turnout_rate');
+  assert.deepEqual([alabama.value, alabama.numerator, alabama.denominator, alabama.denominatorBasis], [0.4, 400, 1000, 'uf_vep']);
+  assert.deepEqual(computeStateMetric(store, 'AL', 2022, 'turnout_rate', 'acs_cvap').denominatorBasis, 'acs_cvap');
+  assert.equal(computeStateMetric(store, 'AL', 2022, 'turnout_rate', 'acs_cvap').value, 0.32);
+
+  const iowa = computeStateMetric(store, 'IA', 2022, 'turnout_rate');
+  assert.equal(iowa.value, null, 'without eligible citizens there is no such rate, though the other one exists');
+  assert.equal('denominatorBasis' in iowa, false);
+  assert.equal(computeStateMetric(store, 'AL', 2022, 'purge_rate').denominatorBasis, undefined);
+});
+
+test("the survey's ballots stand in for a count that UF lacks, over UF's eligible citizens", () => {
+  const virginia = ownStateMetric(store, 'VA', 2022, 'turnout_rate');
+  assert.deepEqual([virginia.value, virginia.numerator, virginia.denominator, virginia.denominatorBasis], [0.45, 450, 1000, 'uf_vep']);
+
+  const facts: TurnoutFacts = { uf: { rate: null, ballots: null, eligible: 1000 }, survey: { rate: 0.36, ballots: 450, votingAge: 1250 }, surveyTotal: 450, official: null, isWrong: false };
+  assert.equal(turnoutOn('uf_vep', facts).value, 0.45);
+  // Planted: a wrong total, and one that the answer table gives no rate for because offices are missing from it.
+  assert.deepEqual([turnoutOn('uf_vep', { ...facts, isWrong: true }).missing, turnoutOn('acs_cvap', { ...facts, isWrong: true }).missing], ['inconsistent', 'inconsistent']);
+  assert.equal(turnoutOn('uf_vep', { ...facts, survey: { ...facts.survey, rate: null } }).value, null);
+  // UF's own count still holds where the survey's is wrong, but not where it is the same number.
+  const uf = { rate: 0.5, ballots: 500, eligible: 1000 };
+  assert.equal(turnoutOn('uf_vep', { ...facts, uf, isWrong: true }).value, 0.5);
+  assert.equal(turnoutOn('uf_vep', { ...facts, uf, surveyTotal: 500, isWrong: true }).missing, 'inconsistent');
+  assert.equal(turnoutOn('uf_vep', { ...facts, uf, surveyTotal: 500, official: 480 }).value, 0.48);
+});
+
+test('states that are set side by side have one basis', () => {
+  // Iowa's 90% of voting-age citizens would lead a ranking of rates that divide by eligible citizens.
+  assert.deepEqual(rates(metricsByState(store, 2022, 'turnout_rate')), { AL: 0.4, GA: 0.5, OH: 0.6, VA: 0.45 });
+  // Alabama's 70% of eligible citizens would lead a ranking of the others, so its other rate is in the list.
+  assert.deepEqual(rates(metricsByState(store, 2024, 'turnout_rate')), { AL: 0.56, GA: 0.4, OH: 0.48, VA: 0.52 });
+  for (const year of [2022, 2024]) {
+    const bases = new Set([...metricsByState(store, year, 'turnout_rate').values()].flatMap((m) => m.denominatorBasis ?? []));
+    assert.equal(bases.size, 1, `${year}`);
+  }
+
+  const map = (year: number) => buildStateTileMap(store, year, 'turnout_rate');
+  assert.deepEqual([map(2022).measureLabel, map(2024).measureLabel], ['Turnout of eligible citizens', 'Turnout of voting-age citizens']);
+  assert.match(map(2022).description, /^Of the citizens eligible to vote,/);
+  assert.match(map(2024).description, /^Of the citizens old enough to vote, .* Some of them may not vote/);
+  const iowa = map(2022).states.find((s) => s.stateAbbr === 'IA')!;
+  assert.deepEqual([iowa.value, iowa.level, iowa.denominatorBasis], [null, 0, undefined]);
+});
+
+test('a state or two without an estimate do not change the basis for everyone', () => {
+  const [some, none] = [turnoutOn('uf_vep', { uf: { rate: 0.5, ballots: 5, eligible: 10 }, survey: { rate: null, ballots: null, votingAge: null }, surveyTotal: 0, official: null, isWrong: false }), noMetric('not_reported')];
+  const withEligible = (count: number) => commonBasis((basis) => Array.from({ length: 51 }, (_, i) => (basis === 'acs_cvap' || i < count ? some : none)));
+  assert.deepEqual([51, 50, 41, 40, 0].map(withEligible), ['uf_vep', 'uf_vep', 'uf_vep', 'acs_cvap', 'acs_cvap']);
+  assert.equal(commonBasis(() => []), 'uf_vep');
+});
+
+test("one state's years have one basis, so a line over them never jumps from one count of people to the other", () => {
+  const years = [2022, 2024];
+  const lineOf = (abbr: State) => {
+    const on = (basis: 'uf_vep' | 'acs_cvap') => years.map((year) => computeStateMetric(store, abbr, year, 'turnout_rate', basis));
+    return on(commonBasis(on)).map((m) => [m.value, m.denominatorBasis]);
+  };
+  // Ohio: 60% of eligible citizens, then 48% of voting-age citizens, would read as a fall of 12 points. It was level.
+  assert.deepEqual(lineOf('OH'), [[0.48, 'acs_cvap'], [0.48, 'acs_cvap']]);
+  assert.deepEqual(lineOf('AL'), [[0.4, 'uf_vep'], [0.7, 'uf_vep']]);
+  // Even a line that never asks gets a gap and not the other rate.
+  assert.deepEqual(years.map((year) => computeStateMetric(store, 'OH', year, 'turnout_rate').value), [0.6, null]);
+});
+
+test('Explore and its download name the basis on every row with a turnout rate', () => {
+  const ranked = exploreData(store, { measure: 'turnout_rate', level: 'state', year: 2022 });
+  assert.equal(ranked.measureLabel, 'Turnout of eligible citizens');
+  assert.deepEqual(ranked.rows.map((r) => [r.id, r.value, r.denominatorBasis]), [['OH', 0.6, 'uf_vep'], ['GA', 0.5, 'uf_vep'], ['VA', 0.45, 'uf_vep'], ['AL', 0.4, 'uf_vep'], ['IA', null, undefined]]);
+  assert.equal(ranked.summary.median, 0.475);
+
+  const cells = (params: Parameters<typeof exploreCsv>[1]) => {
+    const [head, ...lines] = exploreCsv(store, { level: 'state', year: 2024, sortBy: 'name', sortDir: 'asc', ...params }).csv.trim().split('\n').map((l) => l.split(','));
+    return lines.map((l) => [l[head!.indexOf('state_abbr')], l[head!.indexOf('turnout_rate')], l[head!.indexOf('denominator_basis')]]);
+  };
+  assert.deepEqual(cells({ measure: 'turnout_rate' }), [['AL', '0.56', 'acs_cvap'], ['GA', '0.4', 'acs_cvap'], ['IA', '', ''], ['OH', '0.48', 'acs_cvap'], ['VA', '0.52', 'acs_cvap']]);
+  // Also when turnout is the second column, and not at all when it is neither.
+  assert.deepEqual(cells({ measure: 'purge_rate', compareWith: 'turnout_rate' })[0], ['AL', '0.56', 'acs_cvap']);
+  assert.doesNotMatch(exploreCsv(store, { measure: 'purge_rate', level: 'state' }).csv, /denominator_basis/);
+});
+
+test("Show the data names the people behind a state's turnout", () => {
+  const behind = (abbr: State) => dataBehindState(store, abbr, 2022, 'turnout_rate', ownStateMetric(store, abbr, 2022, 'turnout_rate'));
+  assert.deepEqual(behind('VA'), [
+    { label: 'Formula', value: 'Ballots counted ÷ eligible citizens (UF Election Lab, VEP)' },
+    { label: 'Counts', value: '450 ÷ 1,000' },
+    { label: 'Divided by', value: 'Eligible citizens (uf_vep)' },
+  ]);
+  assert.deepEqual(behind('PR').at(-1), { label: 'Divided by', value: 'Voting-age citizens (acs_cvap)' });
+});

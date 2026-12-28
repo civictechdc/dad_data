@@ -13,15 +13,15 @@ import type {
   QuestionDetailResponse,
   SearchResponse,
   StateDetailResponse,
-  StateTileDatum,
+  StateTileMapData,
   TableCorrectionSummary,
   TableDetailResponse,
-  TableSummary,
   TopicDetailResponse,
   ZipAreaResponse,
   ZipPlace,
   TownDetailResponse,
 } from '../server/types';
+import type { WithBasis } from '../server/turnout';
 import type { WaitTimesPayload } from '../server/wait-times';
 import { fetchJson } from './transport';
 
@@ -34,15 +34,10 @@ export interface AllStatesSummaryResponse {
   measureOptions: MeasureOption[];
   yearSpan: string;
   countyCount: number;
-  tileMap: {
-    measureKey: string;
-    measureLabel: string;
-    year: number;
-    unit: string;
-    legend: Array<{ level: number; label: string }>;
-    states: StateTileDatum[];
-  };
-  states: Array<{
+  /** Whose turnout the states' rates are. */
+  turnoutLabel: string;
+  tileMap: StateTileMapData;
+  states: Array<WithBasis & {
     stateAbbr: string;
     stateName: string;
     registeredVoters: number | null;

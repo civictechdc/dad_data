@@ -4,6 +4,7 @@
 import { classifyEavsSentinel, cleanNumeric, MUNICIPALITY_EAVS_STATES } from './analytics.js';
 import type { FiledCounts, HeldCount, OfficialCounts } from './held-back.js';
 import { coverageOf, isEnough, MIN_FULL_COVERAGE, noMetric, whyTooLittle, type Area, type Part, type Spread } from './state-rate-math.js';
+import type { WithBasis } from './turnout.js';
 
 export { mainReason, MIN_COVERAGE, MIN_FULL_COVERAGE, noMetric } from './state-rate-math.js';
 
@@ -126,7 +127,7 @@ export type Missing =
   /** Worked out from a state's counties, and the state files one report. */
   | 'no_counties';
 
-export interface Metric {
+export interface Metric extends WithBasis {
   value: number | null;
   numerator: number | null;
   denominator: number | null;
@@ -169,21 +170,6 @@ export interface Office extends OfficeCounts {
   zeros: ReadonlySet<Count>;
   /** Voters, for weighing offices against each other. */
   size: number;
-}
-
-/** Reads explicit -88 ("does not apply") and -99 ("not available") sentinel codes from a raw survey row before cleanNumeric nulls them. */
-export function readOfficeSentinels(row: Record<string, unknown>): {
-  notApplicable: Set<Count>;
-  notAvailable: Set<Count>;
-} {
-  const notApplicable = new Set<Count>();
-  const notAvailable = new Set<Count>();
-  for (const [name, column] of Object.entries(OFFICE_COLUMNS)) {
-    const kind = classifyEavsSentinel(row[column]);
-    if (kind === 'not_applicable') notApplicable.add(name as Count);
-    else if (kind === 'not_available') notAvailable.add(name as Count);
-  }
-  return { notApplicable, notAvailable };
 }
 
 /** No office has zero voters or zero ballots. */

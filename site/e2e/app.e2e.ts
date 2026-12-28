@@ -33,7 +33,7 @@ test('E2E 1: Home page shows nine topics and the data layers, and the records to
     assert.notEqual(await page.locator('main a.state-tile[href="/places/tx"]').getAttribute('aria-label'), rejected);
 
     await page.getByRole('button', { name: 'Show as a list' }).click();
-    assert.equal(await page.locator('div[aria-label^="State list for Voter turnout"] tbody tr').count(), 51);
+    assert.equal(await page.locator('div[aria-label^="State list for Turnout of eligible citizens"] tbody tr').count(), 51);
 
     await page.goto(`${BASE_URL}/places`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('#places-map-measure', { timeout: 15_000 });
@@ -185,7 +185,7 @@ test('E2E 6: Explore workbench displays all 30 Alaska wait-time boroughs, guards
     const toStates = page.getByRole('button', { name: /^Switch to states/ });
     await toStates.waitFor({ timeout: 15_000 });
     assert.equal(await page.locator('table.dd-table tbody tr').count(), 1, 'Only the message may be in the table');
-    assert.match(await page.locator('table.dd-table tbody').innerText(), /no county numbers for “Voter turnout” in AK in 2024/);
+    assert.match(await page.locator('table.dd-table tbody').innerText(), /no county numbers for “Turnout of eligible citizens” in AK in 2024/);
     await toStates.click();
     await page.locator('table.dd-table tbody a', { hasText: 'Alaska' }).waitFor({ timeout: 15_000 });
 

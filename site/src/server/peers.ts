@@ -65,6 +65,7 @@ export function comparedNumber(key: string, year: number, metric: Metric, cmp: P
     statusLabel: metric.value === null ? missingTag(metric.missing) : cmp.label,
     numerator: metric.numerator,
     denominator: metric.denominator,
+    denominatorBasis: metric.denominatorBasis,
     zScore: cmp.zScore,
   };
 }

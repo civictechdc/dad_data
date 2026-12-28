@@ -68,7 +68,9 @@ import {
   is50StateOrDc,
   LOW_REPORTING_THRESHOLD,
   MEASURE_SPECS,
+  metricsByState,
   normalizeFips,
+  ownStateMetric,
   peerGroupOf,
   NO_LOCAL_DETAIL,
   stateHeldBack,
@@ -85,6 +87,7 @@ import {
   MIN_TOWN_BASE,
   townCounts,
   TOWN_RATES,
+  wordsFor,
 } from './core-store.js';
 import { plainErratum, withBasis } from './errata-text.js';
 import { evidenceInBrief } from './erratum-parts.js';
@@ -1667,13 +1670,14 @@ export async function getAllStatesSummary(yearParam?: number, measureParam?: str
     ? 'reporting_score'
     : 'mail_rejection_rate';
   const measureKey = measureParam && MEASURE_SPECS[measureParam] ? measureParam : defaultMeasure;
+  const turnouts = metricsByState(store, year, 'turnout_rate');
   const states = Array.from(store.statesByAbbr.values())
     .filter((s) => !s.isTerritory)
     .map((st) => {
       const sc = store.scoreStateByStateYear.get(`${year}:${st.abbr}`);
       const mailRej = computeStateMetric(store, st.abbr, year, 'mail_rejection_rate');
       const purge = computeStateMetric(store, st.abbr, year, 'purge_rate');
-      const turnout = computeStateMetric(store, st.abbr, year, 'turnout_rate');
+      const turnout = turnouts.get(st.abbr)!;
       const stateCountiesYear = (store.countiesByYear.get(year) ?? []).filter((c) => c.stateAbbr === st.abbr);
       const eavsCountyCount = stateCountiesYear.length;
       const dimBoroughCount =
@@ -1689,6 +1693,7 @@ export async function getAllStatesSummary(yearParam?: number, measureParam?: str
         stateName: st.name,
         ...stateTotals(store, st.abbr, year),
         turnoutRate: turnout.value,
+        denominatorBasis: turnout.denominatorBasis,
         mailRejectionRate: mailRej.value,
         purgeRate: purge.value,
         shown: { mail_rejection_rate: showMetric(mailRej, 'mail_rejection_rate', year), purge_rate: showMetric(purge, 'purge_rate', year), turnout_rate: showMetric(turnout, 'turnout_rate', year) },
@@ -1711,6 +1716,7 @@ export async function getAllStatesSummary(yearParam?: number, measureParam?: str
     measureOptions: buildMeasureOptions(store),
     yearSpan: yearSpan(store.availableYears),
     countyCount: getNonTerritoryCountyCount(store),
+    turnoutLabel: wordsFor('turnout_rate', turnouts.values()).label,
     tileMap,
     states,
   };
@@ -1914,9 +1920,11 @@ function filedBehind(key: string, held: HeldBackNumbers | null | undefined): str
   return listOf(RATES[key].uses.flatMap((count) => (held.filed![count] === undefined || held.official?.[count as keyof OfficialCounts] !== undefined ? [] : [`${held.filed![count]!.toLocaleString('en-US')} for ${COUNT_WORDS[count]}`])));
 }
 
-/** Whose count of ballots a state's turnout uses, where it isn't the total at the top of the page. */
-const ballotSource = ({ numerator }: Metric, surveyTotal: number | null): string =>
-  numerator && numerator !== surveyTotal ? `This uses the UF Election Lab's count of ballots, ${numerator.toLocaleString('en-US')}${surveyTotal ? `, and not the survey's total above, ${surveyTotal.toLocaleString('en-US')}` : ''}.` : '';
+/** Whose turnout a state's is where nobody has estimated the eligible citizens, and whose count of ballots it uses where that isn't the total at the top of the page. */
+const behindTurnout = ({ numerator, denominatorBasis }: Metric, surveyTotal: number | null): string =>
+  denominatorBasis === 'acs_cvap'
+    ? 'This counts every citizen old enough to vote, because the UF Election Lab has no estimate of the eligible ones here. We compare it only with rates worked out the same way.'
+    : numerator && numerator !== surveyTotal ? `This uses the UF Election Lab's count of ballots, ${numerator.toLocaleString('en-US')}${surveyTotal ? `, and not the survey's total above, ${surveyTotal.toLocaleString('en-US')}` : ''}.` : '';
 
 /** One line of a place's list of measures: the number, how it compares, and why it is missing or partial. */
 function measureLine(
@@ -1931,13 +1939,13 @@ function measureLine(
   more = '',
   extra: Partial<StateMeasureCompare> = {},
 ): StateMeasureCompare {
-  const spec = MEASURE_SPECS[key]!;
+  const spec = wordsFor(key, [metric]);
   const area = level === 'state' ? 'state' : 'county';
   const coverageNote = partialNote(metric, place, area);
   return {
     key,
     topicSlug: spec.topicSlug,
-    label: spec.label,
+    label: MEASURE_SPECS[key]!.label,
     source: spec.source,
     unit: spec.unit,
     ...comparedNumber(key, year, metric, cmp),
@@ -2006,7 +2014,6 @@ export async function getStateDetail(
           .sort((a, b) => a.name.localeCompare(b.name))
           .map((meta) => buildSyntheticCountyRecord(store, meta, year));
 
-  const allStates = Array.from(store.statesByAbbr.values()).filter((s) => !s.isTerritory);
   const measureKeys = [
     'mail_rejection_rate',
     'mail_return_rate',
@@ -2026,12 +2033,13 @@ export async function getStateDetail(
   ];
 
   const totals = stateTotals(store, abbr, year);
+  const turnout = ownStateMetric(store, abbr, year, 'turnout_rate');
   const unusual = await unusualInState(store, abbr, st.name, year);
   const { measures } = tellUnusual(measureKeys.map((mk) => {
-    const peers = allStates.filter((s) => s.abbr !== abbr).map((s) => computeStateMetric(store, s.abbr, year, mk).value);
-    const metric = computeStateMetric(store, abbr, year, mk);
+    const metric = ownStateMetric(store, abbr, year, mk);
+    const peers = [...metricsByState(store, year, mk, metric.denominatorBasis)].filter(([other]) => other !== abbr).map(([, m]) => m.value);
     const behind = { spread: spreadLine(metric, mk), data: dataBehindState(store, abbr, year, mk, metric) };
-    return measureLine(store, mk, year, metric, classifyVsPeers(metric.value, peers, { minAbsoluteDiff: minGapFor(MEASURE_SPECS[mk]!.unit) }), 'state', st.name, null, mk === 'turnout_rate' ? ballotSource(metric, totals.turnoutTotal) : '', behind);
+    return measureLine(store, mk, year, metric, classifyVsPeers(metric.value, peers, { minAbsoluteDiff: minGapFor(MEASURE_SPECS[mk]!.unit) }), 'state', st.name, null, mk === 'turnout_rate' ? behindTurnout(metric, totals.turnoutTotal) : '', behind);
   }), unusual.total);
 
   // County grid for the chosen measure. Each county is compared with similar counties in every state.
@@ -2198,7 +2206,8 @@ export async function getStateDetail(
     kpis: {
       ...totals,
       shown: shownTotals(totals.registeredVoters, totals.turnoutTotal, heldBack, stateOffices),
-      turnoutRateCvap: computeStateMetric(store, abbr, year, 'turnout_rate').value,
+      turnoutRate: turnout.value,
+      turnoutOf: wordsFor('turnout_rate', [turnout]).nounPlural,
       countyCount: stateCounties.length,
       reportingPct,
       reportingTier: str(sc?.completeness_tier) || 'unscored',
