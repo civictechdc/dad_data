@@ -236,10 +236,16 @@ def test_empty_places_local_errors_do_not_escalate_to_statewide() -> None:
     }
 
     office_rows = con.execute(
-        'SELECT "Year", "State_Abbr", fips_10_digit, any_error, registration_error '
+        'SELECT "Year", "State_Abbr", canonical_geo_id, fips_10_digit, any_error, registration_error '
         "FROM office_errors ORDER BY 1, 2, 3"
     ).fetchall()
-    assert office_rows == [(2020, "FL", "1200100000", True, False)]
+    assert office_rows == [
+        (2012, "WI", "WI_43875", None, True, False),
+        (2016, "WI", "WI_53000", None, True, False),
+        (2018, "WI", "WI_48000", None, True, False),
+        (2020, "FL", "1200100000", "1200100000", True, False),
+    ]
+    assert "55043" not in {r[2] for r in office_rows}
 
 
 def test_place_coded_boards_and_geo_overrides() -> None:
@@ -338,15 +344,19 @@ def test_place_coded_boards_and_geo_overrides() -> None:
     assert "66000" not in counties_only
 
     office_rows = {
-        (yr, st, fips): (any_err, reg_err)
-        for yr, st, fips, any_err, reg_err in con.execute(
-            'SELECT "Year", "State_Abbr", fips_10_digit, any_error, registration_error '
-            "FROM office_errors"
+        (yr, st, gid): (fips, any_err, reg_err)
+        for yr, st, gid, fips, any_err, reg_err in con.execute(
+            'SELECT "Year", "State_Abbr", canonical_geo_id, fips_10_digit, any_error, '
+            "registration_error FROM office_errors"
         ).fetchall()
     }
-    assert office_rows[(2020, "CT", "0900174190")] == (True, True)
-    assert office_rows[(2024, "IL", "1714000000")] == (True, True)
-    assert office_rows[(2024, "IL", "1709300000")] == (True, False)
+    assert office_rows[(2006, "IL", "IL_BOARD_PEORIA")] == (None, True, False)
+    assert office_rows[(2006, "IL", "IL_BOARD_AURORA")] == (None, True, False)
+    assert office_rows[(2020, "CT", "0900174190")] == ("0900174190", True, True)
+    assert office_rows[(2024, "IL", "1714000000")] == ("1714000000", True, True)
+    assert office_rows[(2024, "IL", "1709300000")] == ("1709300000", True, False)
+    office_gids = {gid for _, _, gid in office_rows}
+    assert not ({"17083", "17089", "51515"} & office_gids)
     assert con.execute(
         "SELECT is_whole_county FROM known_errors WHERE fips_10_digit = '6600000000'"
     ).fetchall() == [(False,)]
@@ -525,6 +535,95 @@ def test_live_assets_no_bogus_counties_or_false_statewide_escalations() -> None:
         "WHERE \"Year\" = 2024 AND \"State_Abbr\" = 'CT' AND fips_10_digit = '0901588190'"
     ).fetchone()
     assert ct_office == (True, False, False)
+    non10 = con.execute(
+        'SELECT "State_Abbr", count(*) FROM office_errors '
+        "WHERE fips_10_digit IS NULL GROUP BY 1 ORDER BY 1"
+    ).fetchall()
+    assert non10 == [("IL", 7), ("ME", 6), ("WI", 408)]
+    five_digit = con.execute(
+        r"SELECT count(*) FROM office_errors WHERE regexp_like(canonical_geo_id, '^\d{5}$')"
+    ).fetchone()[0]
+    assert five_digit == 0
+    assert (
+        con.execute(
+            "SELECT count(*) FROM office_errors WHERE "
+            "(\"Year\" = 2006 AND canonical_geo_id = 'IL_BOARD_PEORIA') OR "
+            "(\"Year\" = 2014 AND canonical_geo_id = 'IL_BOARD_AURORA')"
+        ).fetchone()[0]
+        == 2
+    )
+
+
+def test_office_errors_joins_mart_9_on_canonical_geo_id() -> None:
+    con = _new_duckdb_conn()
+    for stmt in (
+        "CREATE MACRO vcu_admin_grain(st, nm, res) AS res",
+        "CREATE MACRO impossible_mail(a, b, c, d, e) AS false",
+        "CREATE MACRO counted_as_sent(y, s, a, b, c, d) AS false",
+        "CREATE MACRO too_few(v) AS coalesce(v < 30, false)",
+        "CREATE MACRO unless(bad, val) AS CASE WHEN NOT coalesce(bad, false) THEN val END",
+        "CREATE MACRO proportion(n, d) AS CASE WHEN d > 0 THEN n / d END",
+        "CREATE MACRO share(n, d) AS CASE WHEN d > 0 THEN n / d END",
+    ):
+        con.execute(stmt)
+    con.executemany(
+        "INSERT INTO upstream_errata VALUES (?, ?, ?, ?, ?, ?)",
+        [
+            ("WI_TOWN_ERR", "WI", "2012", "multi_jurisdiction", None, "error;turnout"),
+            ("WI_REPAIRED", "WI", "2016", "multi_jurisdiction", None, "error;turnout"),
+            ("IL_MIXED_PEORIA", "IL", "2006", "multi_jurisdiction", "1708300000", "error"),
+        ],
+    )
+    con.executemany(
+        "INSERT INTO corrections VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        [
+            ("WI_TOWN_ERR", 2012, "WI", "row", None, "WI_43875", "blank", "regist_tot"),
+            ("WI_REPAIRED", 2016, "WI", "row", None, "WI_REPAIRED_TOWN", "set", "turnout_tot"),
+            ("IL_MIXED_PEORIA", 2006, "IL", "row", None, "IL_BOARD_PEORIA", "blank", "prov_tot"),
+        ],
+    )
+    _build_error_views(con)
+    assert con.execute(
+        "SELECT any_error, turnout_error FROM office_errors "
+        "WHERE canonical_geo_id = 'WI_REPAIRED_TOWN'"
+    ).fetchone() == (True, False)
+
+    con.execute("""
+        CREATE TABLE town_reports ("Year" BIGINT, "State_Abbr" VARCHAR, county_fips_2022 VARCHAR,
+            code VARCHAR, town VARCHAR, kind VARCHAR, county VARCHAR, measure VARCHAR, value DOUBLE);
+        CREATE TABLE towns ("Year" BIGINT, "State_Abbr" VARCHAR, county_fips_2022 VARCHAR,
+            code VARCHAR, town VARCHAR, kind VARCHAR, county VARCHAR, canonical_geo_id VARCHAR);
+        CREATE TABLE language_coverage (eavs_row_id VARCHAR, level VARCHAR, language VARCHAR);
+        CREATE TABLE timeseries_sentinels (eavs_row_id VARCHAR, turnout_ed DOUBLE, turnout_ev DOUBLE);
+        CREATE TABLE verified_voting_dre_audit_2024_jurisdiction (
+            eavs_row_id VARCHAR, "Year" BIGINT, "State_Abbr" VARCHAR, fips_10_digit VARCHAR,
+            verifier_has_paperless_dre BOOLEAN, dre_agreement_status VARCHAR);
+        CREATE TABLE town_offices AS
+        SELECT * FROM (VALUES
+            (2012::BIGINT, 'WI', 'WI_43875', 'r1', 'TOWN A', 'municipality_single_county',
+             CAST(NULL AS VARCHAR), '55087', 500.0, 300.0, 100.0, 80.0, 80.0, 2.0, 80.0, 120.0,
+             100.0, 10.0, 1.0, 5.0, 2.0, 10.0),
+            (2012::BIGINT, 'WI', 'WI_CLEAN', 'r2', 'TOWN B', 'municipality_single_county',
+             CAST(NULL AS VARCHAR), '55087', 500.0, 300.0, 100.0, 80.0, 80.0, 2.0, 80.0, 120.0,
+             100.0, 10.0, 1.0, 5.0, 2.0, 10.0),
+            (2006::BIGINT, 'IL', 'IL_BOARD_PEORIA', 'r3', 'PEORIA BOARD', 'municipal_board',
+             CAST(NULL AS VARCHAR), '17143', 500.0, 300.0, 100.0, 80.0, 80.0, 2.0, 80.0, 120.0,
+             100.0, 10.0, 1.0, 5.0, 2.0, 10.0)
+        ) t("Year", "State_Abbr", canonical_geo_id, eavs_row_id, "Jurisdiction_Name",
+            geo_resolution, fips_10_digit, county_fips_2022, eavs_regist_tot, eavs_turnout_tot,
+            eavs_mail_trans_tot, eavs_mail_ret, eavs_mail_count, eavs_mail_rej_tot,
+            eavs_turnout_mail, eavs_turnout_ed, eavs_turnout_ev, eavs_prov_tot, eavs_prov_rej,
+            eavs_remov_tot, eavs_remov_novote, eavs_pworker_tot);
+    """)
+    mart9 = {
+        gid: flagged
+        for gid, flagged in con.execute(
+            "SELECT canonical_geo_id, has_upstream_errata_flag FROM ("
+            + _sql("mart_9_vcu_jurisdictions")
+            + ")"
+        ).fetchall()
+    }
+    assert mart9 == {"WI_43875": True, "WI_CLEAN": False, "IL_BOARD_PEORIA": True}
 
 
 def test_docspec_known_errors_end_to_end(tmp_path: Path) -> None:
@@ -538,173 +637,128 @@ def test_docspec_known_errors_end_to_end(tmp_path: Path) -> None:
         pq.write_table(table, path)
         return {"kind": "parquet", "name": name, "path": str(path.resolve())}
 
+    def rows_table(
+        cols: tuple[str, ...], rows: list[tuple[object, ...]], schema: pa.Schema
+    ) -> pa.Table:
+        return pa.Table.from_pylist([dict(zip(cols, r, strict=True)) for r in rows], schema=schema)
+
+    err_cols = ("erratum_id", "state_abbr", "years", "scope", "places", "marks")
+    corr_cols = (
+        "erratum_id",
+        "Year",
+        "State_Abbr",
+        "level",
+        "FIPSCode",
+        "canonical_geo_id",
+        "action",
+        "columns",
+    )
+    hist_cols = ("canonical_geo_id", "geo_resolution", "county_fips_2022")
     inputs = [
         write_parquet(
             "upstream_errata",
-            pa.table(
-                {
-                    "erratum_id": [
-                        "WI_TOWN_ERR",
-                        "WI_SPLIT_ERR",
+            rows_table(
+                err_cols,
+                [
+                    ("WI_TOWN_ERR", "WI", "2012", "multi_jurisdiction", None, "error"),
+                    ("WI_SPLIT_ERR", "WI", "2016", None, None, "error"),
+                    (
                         "IL_BOARDS",
-                        "IL_MIXED_PEORIA",
-                        "MO_KC",
-                        "CT_TOWN_REG",
-                        "VA_BEDFORD_REG",
-                        "NY_2008_ROW",
-                        "ME_2006_MAIL_BALLOTS_TWICE",
-                        "MA_2024_PWORKER_STATUTORY_FLOOR",
-                        "TX_SW",
-                        "WI_LOST",
-                        "WI_NULL_MARK",
-                        "WI_BLANK_PLACE",
-                    ],
-                    "state_abbr": [
-                        "WI",
-                        "WI",
                         "IL",
-                        "IL",
-                        "MO",
-                        "CT",
-                        "VA",
-                        "NY",
-                        "ME",
-                        "MA",
-                        "TX",
-                        "WI",
-                        "WI",
-                        "WI",
-                    ],
-                    "years": [
-                        "2012",
-                        "2016",
                         "2020",
-                        "2006",
-                        "2020",
-                        "2024",
-                        "2010",
-                        "2008",
-                        "2006",
-                        "2024",
-                        "2020",
-                        "2020",
-                        "2022",
-                        "2018",
-                    ],
-                    "scope": [
                         "multi_jurisdiction",
-                        None,
-                        "multi_jurisdiction",
-                        "multi_jurisdiction",
-                        "jurisdiction",
-                        "jurisdiction",
-                        "multi_jurisdiction",
-                        "multi_jurisdiction",
-                        "multi_jurisdiction",
-                        "multi_jurisdiction",
-                        " Statewide ",
-                        "statewide",
-                        "statewide",
-                        "multi_jurisdiction",
-                    ],
-                    "places": [
-                        None,
-                        None,
                         "1714000000;1718563000",
-                        "1708300000",
-                        "2938000000",
+                        "error;registration",
+                    ),
+                    ("IL_MIXED_PEORIA", "IL", "2006", "multi_jurisdiction", "1708300000", "error"),
+                    ("MO_KC", "MO", "2020", "jurisdiction", "2938000000", "error"),
+                    (
+                        "CT_TOWN_REG",
+                        "CT",
+                        "2024",
+                        "jurisdiction",
                         "0900174190",
-                        None,
-                        None,
-                        None,
-                        None,
-                        None,
-                        None,
-                        None,
-                        " ; ",
-                    ],
-                    "marks": [
-                        "error",
-                        "error",
                         "error;registration",
-                        "error",
-                        "error",
+                    ),
+                    (
+                        "VA_BEDFORD_REG",
+                        "VA",
+                        "2010",
+                        "multi_jurisdiction",
+                        None,
                         "error;registration",
-                        "error;registration",
+                    ),
+                    ("NY_2008_ROW", "NY", "2008", "multi_jurisdiction", None, "error"),
+                    (
+                        "ME_2006_MAIL_BALLOTS_TWICE",
+                        "ME",
+                        "2006",
+                        "multi_jurisdiction",
+                        None,
                         "error",
-                        "error",
+                    ),
+                    (
+                        "MA_2024_PWORKER_STATUTORY_FLOOR",
+                        "MA",
+                        "2024",
+                        "multi_jurisdiction",
+                        None,
                         "pollworkers;pollworker_minimum",
-                        "error;turnout",
-                        "answers_lost",
-                        None,
-                        "error",
-                    ],
-                },
-                schema=pa.schema(
-                    [
-                        (c, pa.string())
-                        for c in ("erratum_id", "state_abbr", "years", "scope", "places", "marks")
-                    ]
-                ),
+                    ),
+                    ("TX_SW", "TX", "2020", " Statewide ", None, "error;turnout"),
+                    ("WI_LOST", "WI", "2020", "statewide", None, "answers_lost"),
+                    ("WI_NULL_MARK", "WI", "2022", "statewide", None, None),
+                    ("WI_BLANK_PLACE", "WI", "2018", "multi_jurisdiction", " ; ", "error"),
+                ],
+                pa.schema([(c, pa.string()) for c in err_cols]),
             ),
         ),
         write_parquet(
             "corrections",
-            pa.table(
-                {
-                    "erratum_id": [
-                        "WI_TOWN_ERR",
-                        "WI_SPLIT_ERR",
+            rows_table(
+                corr_cols,
+                [
+                    ("WI_TOWN_ERR", 2012, "WI", "row", None, "WI_43875", "blank", "regist_tot"),
+                    ("WI_SPLIT_ERR", 2016, "WI", "row", None, "WI_53000", "blank", "regist_tot"),
+                    (
                         "IL_MIXED_PEORIA",
-                        "VA_BEDFORD_REG",
-                        "NY_2008_ROW",
-                        "ME_2006_MAIL_BALLOTS_TWICE",
-                    ],
-                    "Year": pa.array([2012, 2016, 2006, 2010, 2008, 2006], type=pa.int64()),
-                    "State_Abbr": ["WI", "WI", "IL", "VA", "NY", "ME"],
-                    "level": ["row", "row", "row", "row", "row", "row"],
-                    "FIPSCode": pa.array([None] * 6, type=pa.string()),
-                    "canonical_geo_id": [
-                        "WI_43875",
-                        "WI_53000",
+                        2006,
+                        "IL",
+                        "row",
+                        None,
                         "IL_BOARD_PEORIA",
-                        "51515",
-                        "36000",
+                        "blank",
+                        "regist_tot",
+                    ),
+                    ("VA_BEDFORD_REG", 2010, "VA", "row", None, "51515", "blank", "regist_tot"),
+                    ("NY_2008_ROW", 2008, "NY", "row", None, "36000", "blank", "regist_tot"),
+                    (
+                        "ME_2006_MAIL_BALLOTS_TWICE",
+                        2006,
+                        "ME",
+                        "row",
+                        None,
                         "23001",
-                    ],
-                    "action": ["blank"] * 6,
-                    "columns": ["regist_tot"] * 6,
-                }
+                        "blank",
+                        "regist_tot",
+                    ),
+                ],
+                pa.schema([(c, pa.int64() if c == "Year" else pa.string()) for c in corr_cols]),
             ),
         ),
         write_parquet(
             "historical_places",
-            pa.table(
-                {
-                    "canonical_geo_id": [
-                        "1714000000",
-                        "1718563000",
-                        "2938000000",
-                        "IL_BOARD_PEORIA",
-                        "51515",
-                        "36000",
-                    ],
-                    "geo_resolution": [
-                        "municipal_board",
-                        "municipal_board",
-                        "municipal_board",
-                        "municipal_board",
-                        "county",
-                        "statewide",
-                    ],
-                    "county_fips_2022": ["17031", "17183", "29095", "17143", "51019", None],
-                },
-                schema=pa.schema(
-                    [
-                        (c, pa.string())
-                        for c in ("canonical_geo_id", "geo_resolution", "county_fips_2022")
-                    ]
-                ),
+            rows_table(
+                hist_cols,
+                [
+                    ("1714000000", "municipal_board", "17031"),
+                    ("1718563000", "municipal_board", "17183"),
+                    ("2938000000", "municipal_board", "29095"),
+                    ("IL_BOARD_PEORIA", "municipal_board", "17143"),
+                    ("51515", "county", "51019"),
+                    ("36000", "statewide", None),
+                ],
+                pa.schema([(c, pa.string()) for c in hist_cols]),
             ),
         ),
         write_parquet(
@@ -816,7 +870,8 @@ def test_docspec_known_errors_end_to_end(tmp_path: Path) -> None:
                 [
                     col("Year", "Int64", 1),
                     col("State_Abbr", "Utf8", 2),
-                    col("fips_10_digit", "Utf8", 3),
+                    col("canonical_geo_id", "Utf8", 3),
+                    col("fips_10_digit", "Utf8"),
                     col("any_error", "Boolean"),
                     col("registration_error", "Boolean"),
                 ],
@@ -877,43 +932,20 @@ def test_docspec_known_errors_end_to_end(tmp_path: Path) -> None:
     assert county_rows[(2024, "CT", "09120")]["voter_roll_error"] is True
 
     office_rows = {
-        (r["Year"], r["State_Abbr"], r["fips_10_digit"]): r
+        (r["Year"], r["State_Abbr"], r["canonical_geo_id"]): (
+            r["fips_10_digit"],
+            r["any_error"],
+            r["registration_error"],
+        )
         for r in pq.read_table(work / "office_errors.parquet").to_pylist()
     }
     assert office_rows == {
-        (2006, "IL", "1708300000"): {
-            "Year": 2006,
-            "State_Abbr": "IL",
-            "fips_10_digit": "1708300000",
-            "any_error": True,
-            "registration_error": False,
-        },
-        (2020, "IL", "1714000000"): {
-            "Year": 2020,
-            "State_Abbr": "IL",
-            "fips_10_digit": "1714000000",
-            "any_error": True,
-            "registration_error": True,
-        },
-        (2020, "IL", "1718563000"): {
-            "Year": 2020,
-            "State_Abbr": "IL",
-            "fips_10_digit": "1718563000",
-            "any_error": True,
-            "registration_error": True,
-        },
-        (2020, "MO", "2938000000"): {
-            "Year": 2020,
-            "State_Abbr": "MO",
-            "fips_10_digit": "2938000000",
-            "any_error": True,
-            "registration_error": False,
-        },
-        (2024, "CT", "0900174190"): {
-            "Year": 2024,
-            "State_Abbr": "CT",
-            "fips_10_digit": "0900174190",
-            "any_error": True,
-            "registration_error": True,
-        },
+        (2006, "IL", "1708300000"): ("1708300000", True, False),
+        (2006, "IL", "IL_BOARD_PEORIA"): (None, True, False),
+        (2012, "WI", "WI_43875"): (None, True, False),
+        (2016, "WI", "WI_53000"): (None, True, False),
+        (2020, "IL", "1714000000"): ("1714000000", True, True),
+        (2020, "IL", "1718563000"): ("1718563000", True, True),
+        (2020, "MO", "2938000000"): ("2938000000", True, False),
+        (2024, "CT", "0900174190"): ("0900174190", True, True),
     }
