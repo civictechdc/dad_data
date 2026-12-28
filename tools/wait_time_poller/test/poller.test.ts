@@ -672,6 +672,42 @@ describe("Workers runtime D1 gate, fail-closed auth, timeout isolation, and immu
     expect(notFoundResp.status).toBe(404);
   });
 
+  it("reports resolved effective tier_mode on GET /health when unset, empty, or overridden", async () => {
+    const { default: worker } = await import("../src/index");
+
+    // Unset POLL_TIER_MODE resolves to registry default rather than undefined.
+    const unsetEnv = { ...env, POLL_TIER_MODE: undefined } as unknown as Env;
+    const ctxUnset = createExecutionContext();
+    const unsetResp = await worker.fetch(new Request("https://poller.local/health"), unsetEnv, ctxUnset);
+    await waitOnExecutionContext(ctxUnset);
+    expect(unsetResp.status).toBe(200);
+    expect(((await unsetResp.json()) as { tier_mode: string }).tier_mode).toBe("free_staging_canary");
+
+    // Empty string POLL_TIER_MODE resolves to registry default.
+    const emptyEnv = { ...env, POLL_TIER_MODE: "" } as unknown as Env;
+    const ctxEmpty = createExecutionContext();
+    const emptyResp = await worker.fetch(new Request("https://poller.local/health"), emptyEnv, ctxEmpty);
+    await waitOnExecutionContext(ctxEmpty);
+    expect(emptyResp.status).toBe(200);
+    expect(((await emptyResp.json()) as { tier_mode: string }).tier_mode).toBe("free_staging_canary");
+
+    // Explicit paid_election_window override is reported verbatim.
+    const paidEnv = { ...env, POLL_TIER_MODE: "paid_election_window" } as unknown as Env;
+    const ctxPaid = createExecutionContext();
+    const paidResp = await worker.fetch(new Request("https://poller.local/health"), paidEnv, ctxPaid);
+    await waitOnExecutionContext(ctxPaid);
+    expect(paidResp.status).toBe(200);
+    expect(((await paidResp.json()) as { tier_mode: string }).tier_mode).toBe("paid_election_window");
+
+    // Invalid POLL_TIER_MODE fails closed on GET /health instead of reporting status=ok.
+    const badEnv = { ...env, POLL_TIER_MODE: "invalid_mode" } as unknown as Env;
+    const ctxBad = createExecutionContext();
+    const badResp = await worker.fetch(new Request("https://poller.local/health"), badEnv, ctxBad);
+    await waitOnExecutionContext(ctxBad);
+    expect(badResp.status).toBe(500);
+    expect(await badResp.json()).toEqual({ error: "Internal server error" });
+  });
+
   it("fails closed on invalid POLL_TIER_MODE values instead of bypassing the 10-feed cap", async () => {
     expect(resolvePollTierMode(undefined)).toBe("free_staging_canary");
     expect(resolvePollTierMode("")).toBe("free_staging_canary");

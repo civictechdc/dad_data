@@ -1,150 +1,65 @@
-import rawRegistry from "../../../site/src/data/feeds.json";
 import {
-  type ArcGisFeature,
   type FeedConfig,
-  type FeedRegistry,
   type TenexDashboardKind,
   type TenexUrlContext,
   type WaitTimeRecord,
-  assertSafeOutFields,
   buildTickR2Key,
   gzipUtf8,
   inferTenexDashboardKind,
-  isEmptyShellRecord,
-  normalizeFeature,
-  parseTenexDashboardHtml,
   resolveElectionDateFromWindow,
-  resolveFeedUrl,
   serializeAllowlistedNdjson,
 } from "../../../site/src/normalize";
+import {
+  DEFAULT_FREE_TIER_MAX_SUBREQUESTS,
+  DEFAULT_MAX_RESPONSE_BYTES,
+  DEFAULT_PAID_TIER_MAX_SUBREQUESTS,
+  DEFAULT_TIMEOUT_MS,
+  FEED_REGISTRY,
+  type FeedPollOutcome,
+  MAX_CONCURRENCY_CAP,
+  PLACEHOLDER_D1_DATABASE_ID,
+  type PollTierMode,
+  type SubrequestBudget,
+  type TriggerMode,
+  USER_AGENT,
+  VALID_POLL_TIER_MODES,
+  assertDeployableWranglerConfig,
+  parsePositiveInt,
+  pollSingleFeed,
+  readJsonBounded,
+  readTextBounded,
+  resolveArcGisOrderByField,
+  resolvePollTierMode,
+  runWithConcurrencyLimit,
+  timingSafeEqualStrings,
+} from "./http";
+import {
+  checkActiveElectionWindow,
+  loadFeedHealthMap,
+  persistFeedHealth,
+  reconcilePollTickFromR2Object,
+  recordPollTick,
+} from "./storage";
 
-const FEED_REGISTRY: FeedRegistry = rawRegistry as FeedRegistry;
-export const USER_AGENT = "dad-data-wait-time-poller/0.1 (+https://github.com/civictechdc/dad_data)";
-const MAX_CONCURRENCY_CAP = 10;
-const DEFAULT_TIMEOUT_MS = 5000;
-const DEFAULT_MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
-const MAX_ARCGIS_PAGES = 5;
-const PAGE_SIZE = 1000;
-export const DEFAULT_FREE_TIER_MAX_SUBREQUESTS = 40;
-export const DEFAULT_PAID_TIER_MAX_SUBREQUESTS = 1000;
-export const PLACEHOLDER_D1_DATABASE_ID = "00000000-0000-0000-0000-000000000000";
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-export interface SubrequestBudget {
-  readonly max: number;
-  used: number;
-}
-
-export function resolveArcGisOrderByField(feed: FeedConfig): string {
-  const oid = feed.out_fields.find((f) => /^(?:objectid|oid|fid|globalid)$/i.test(f.trim()));
-  if (oid) {
-    return oid.trim();
-  }
-  const siteId = feed.field_map.site_id.find((f) => f.trim().length > 0);
-  if (siteId) {
-    return siteId.trim();
-  }
-  return feed.out_fields[0]!.trim();
-}
-
-function stripJsoncComments(raw: string): string {
-  let out = "";
-  let inString = false;
-  let escaped = false;
-  let i = 0;
-  while (i < raw.length) {
-    const ch = raw[i]!;
-    const next = raw[i + 1];
-    if (inString) {
-      out += ch;
-      if (escaped) {
-        escaped = false;
-      } else if (ch === "\\") {
-        escaped = true;
-      } else if (ch === '"') {
-        inString = false;
-      }
-      i += 1;
-      continue;
-    }
-    if (ch === '"') {
-      inString = true;
-      out += ch;
-      i += 1;
-      continue;
-    }
-    if (ch === "/" && next === "/") {
-      i += 2;
-      while (i < raw.length && raw[i] !== "\n") {
-        i += 1;
-      }
-      continue;
-    }
-    if (ch === "/" && next === "*") {
-      i += 2;
-      while (i < raw.length && !(raw[i] === "*" && raw[i + 1] === "/")) {
-        i += 1;
-      }
-      i += 2;
-      continue;
-    }
-    out += ch;
-    i += 1;
-  }
-  return out;
-}
-
-export function assertDeployableWranglerConfig(wranglerJsoncText: string): void {
-  const parsed = JSON.parse(stripJsoncComments(wranglerJsoncText)) as {
-    d1_databases?: Array<{ binding?: string; database_id?: string }>;
-  };
-  const dbs = parsed.d1_databases ?? [];
-  if (dbs.length === 0) {
-    throw new Error("wrangler.jsonc missing d1_databases configuration.");
-  }
-  for (const db of dbs) {
-    const id = typeof db.database_id === "string" ? db.database_id.trim() : "";
-    if (!id || id === PLACEHOLDER_D1_DATABASE_ID || !UUID_RE.test(id)) {
-      throw new Error(
-        `wrangler.jsonc D1 binding ${db.binding ?? "<unknown>"} uses placeholder or invalid ` +
-          `database_id (${JSON.stringify(id)}); provision a real Cloudflare D1 UUID before deploy.`,
-      );
-    }
-  }
-}
-
-export type TriggerMode = "cron" | "manual_canary";
-
-export const VALID_POLL_TIER_MODES = ["free_staging_canary", "paid_election_window"] as const;
-export type PollTierMode = (typeof VALID_POLL_TIER_MODES)[number];
-
-export function resolvePollTierMode(rawTierMode: string | undefined): PollTierMode {
-  const effective =
-    rawTierMode === undefined || rawTierMode === ""
-      ? FEED_REGISTRY.tier_mode_default
-      : rawTierMode;
-  if (effective === "free_staging_canary" || effective === "paid_election_window") {
-    return effective;
-  }
-  throw new Error(
-    `Invalid POLL_TIER_MODE: ${JSON.stringify(effective)}. ` +
-      `Expected one of: ${VALID_POLL_TIER_MODES.join(", ")}.`,
-  );
-}
-
-export interface FeedPollOutcome {
-  feed_id: string;
-  county_fips_2022: string;
-  state_abbr: string;
-  ok: boolean;
-  truncated: boolean;
-  http_status: number | null;
-  row_count: number;
-  empty_shell_dropped: number;
-  latency_ms: number;
-  error: string | null;
-  records: WaitTimeRecord[];
-}
+export {
+  DEFAULT_FREE_TIER_MAX_SUBREQUESTS,
+  DEFAULT_PAID_TIER_MAX_SUBREQUESTS,
+  PLACEHOLDER_D1_DATABASE_ID,
+  USER_AGENT,
+  VALID_POLL_TIER_MODES,
+  assertDeployableWranglerConfig,
+  pollSingleFeed,
+  readJsonBounded,
+  readTextBounded,
+  resolveArcGisOrderByField,
+  resolvePollTierMode,
+  runWithConcurrencyLimit,
+  timingSafeEqualStrings,
+  type FeedPollOutcome,
+  type PollTierMode,
+  type SubrequestBudget,
+  type TriggerMode,
+};
 
 export interface PollTickResult {
   status: "completed" | "skipped_off_cycle" | "skipped_existing";
@@ -177,538 +92,8 @@ export interface PollTickOptions {
   tenexDashboardKindOverride?: TenexDashboardKind;
 }
 
-interface ActiveWindowRow {
-  election_id: string;
-  window_start_utc: string;
-  window_end_utc: string;
-}
-
-interface FeedHealthRow {
-  feed_id: string;
-  consecutive_failures: number;
-  backoff_until_utc: string | null;
-}
-
-interface ArcGisQueryResponse {
-  features?: ArcGisFeature[];
-  exceededTransferLimit?: boolean;
-  error?: { code?: number; message?: string };
-}
-
-interface BoundedJsonResult<T> {
-  data: T;
-  bytesRead: number;
-}
-
-interface BoundedTextResult {
-  text: string;
-  bytesRead: number;
-}
-
-function parsePositiveInt(
-  raw: string | undefined,
-  fallback: number,
-  minVal: number,
-  maxVal: number,
-): number {
-  if (!raw) {
-    return fallback;
-  }
-  const parsed = Number.parseInt(raw, 10);
-  if (!Number.isFinite(parsed) || parsed < minVal) {
-    return fallback;
-  }
-  return Math.min(parsed, maxVal);
-}
-
-export async function timingSafeEqualStrings(provided: string, expected: string): Promise<boolean> {
-  const encoder = new TextEncoder();
-  const [providedHash, expectedHash] = await Promise.all([
-    crypto.subtle.digest("SHA-256", encoder.encode(provided)),
-    crypto.subtle.digest("SHA-256", encoder.encode(expected)),
-  ]);
-  return crypto.subtle.timingSafeEqual(providedHash, expectedHash);
-}
-
-export async function readTextBounded(
-  response: Response,
-  maxRemainingBytes: number,
-  deadlineMs?: number,
-): Promise<BoundedTextResult> {
-  if (!response.body) {
-    throw new Error("Upstream response had an empty body stream.");
-  }
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let totalBytes = 0;
-
-  try {
-    while (true) {
-      let readResult: ReadableStreamReadResult<Uint8Array>;
-      if (deadlineMs !== undefined) {
-        const remainingMs = deadlineMs - Date.now();
-        if (remainingMs <= 0) {
-          await reader.cancel("Feed deadline exceeded").catch(() => {});
-          throw new DOMException(
-            "Feed-level timeout deadline exceeded during body read",
-            "TimeoutError",
-          );
-        }
-        let timerId: ReturnType<typeof setTimeout> | undefined;
-        let timedOut = false;
-        const readPromise = reader.read();
-        const timeoutPromise = new Promise<never>((_resolve, reject) => {
-          timerId = setTimeout(() => {
-            timedOut = true;
-            reject(
-              new DOMException(
-                "Feed-level timeout deadline exceeded during body read",
-                "TimeoutError",
-              ),
-            );
-          }, remainingMs);
-        });
-        try {
-          readResult = await Promise.race([readPromise, timeoutPromise]);
-        } catch (err) {
-          if (timedOut) {
-            readPromise.catch(() => {});
-            await reader.cancel("Feed deadline exceeded").catch(() => {});
-          }
-          throw err;
-        } finally {
-          if (timerId !== undefined) {
-            clearTimeout(timerId);
-          }
-        }
-      } else {
-        readResult = await reader.read();
-      }
-
-      const { done, value } = readResult;
-      if (done) {
-        break;
-      }
-      if (!value) {
-        continue;
-      }
-      totalBytes += value.byteLength;
-      if (totalBytes > maxRemainingBytes) {
-        await reader.cancel("Response exceeded bounded byte limit").catch(() => {});
-        throw new Error(
-          `Upstream payload exceeded maxResponseBytes (${maxRemainingBytes} bytes remaining).`,
-        );
-      }
-      chunks.push(value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-
-  const combined = new Uint8Array(totalBytes);
-  let offset = 0;
-  for (const chunk of chunks) {
-    combined.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  const text = new TextDecoder("utf-8").decode(combined);
-  return {
-    text,
-    bytesRead: totalBytes,
-  };
-}
-
-export async function readJsonBounded<T>(
-  response: Response,
-  maxRemainingBytes: number,
-  deadlineMs?: number,
-): Promise<BoundedJsonResult<T>> {
-  const { text, bytesRead } = await readTextBounded(response, maxRemainingBytes, deadlineMs);
-  return {
-    data: JSON.parse(text) as T,
-    bytesRead,
-  };
-}
-
-export async function runWithConcurrencyLimit<TItem, TResult>(
-  items: readonly TItem[],
-  concurrency: number,
-  worker: (item: TItem) => Promise<TResult>,
-): Promise<TResult[]> {
-  const limit = Math.max(1, Math.min(concurrency, items.length || 1));
-  const results: TResult[] = new Array(items.length);
-  let nextIndex = 0;
-
-  async function consume(): Promise<void> {
-    while (true) {
-      const current = nextIndex;
-      if (current >= items.length) {
-        return;
-      }
-      nextIndex += 1;
-      results[current] = await worker(items[current]!);
-    }
-  }
-
-  const workers: Promise<void>[] = [];
-  for (let i = 0; i < limit; i++) {
-    workers.push(consume());
-  }
-  await Promise.all(workers);
-  return results;
-}
-
-export async function pollSingleFeed(
-  feed: FeedConfig,
-  polledUtc: string,
-  timeoutMs: number,
-  maxResponseBytes: number,
-  fetchFn: typeof fetch,
-  tenexUrlContext?: TenexUrlContext,
-  subrequestBudget?: SubrequestBudget,
-): Promise<FeedPollOutcome> {
-  const startedAt = Date.now();
-  const deadlineMs = startedAt + timeoutMs;
-  let lastStatus: number | null = null;
-  let cumulativeBytes = 0;
-  let truncated = false;
-
-  function consumeSubrequest(): void {
-    if (!subrequestBudget) {
-      return;
-    }
-    if (subrequestBudget.used >= subrequestBudget.max) {
-      truncated = true;
-      throw new Error(
-        `Tick subrequest budget exhausted (${subrequestBudget.max} max outbound subrequests).`,
-      );
-    }
-    subrequestBudget.used += 1;
-  }
-
-  try {
-    assertSafeOutFields(feed.feed_id, feed.out_fields);
-    if (feed.adapter === "tenex_mapbox_html") {
-      const remainingMs = deadlineMs - Date.now();
-      if (remainingMs <= 0) {
-        throw new DOMException("Feed-level timeout deadline exceeded", "TimeoutError");
-      }
-      consumeSubrequest();
-      const targetUrl = resolveFeedUrl(feed, tenexUrlContext);
-      const response = await fetchFn(targetUrl, {
-        method: "GET",
-        headers: {
-          "User-Agent": USER_AGENT,
-          Accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8",
-        },
-        signal: AbortSignal.timeout(remainingMs),
-      });
-      lastStatus = response.status;
-      if (!response.ok) {
-        await response.body?.cancel().catch(() => {});
-        throw new Error(`HTTP ${response.status} from ${feed.feed_id}`);
-      }
-      const { text: htmlText } = await readTextBounded(response, maxResponseBytes, deadlineMs);
-      const parsed = parseTenexDashboardHtml(htmlText, feed, polledUtc);
-      const records: WaitTimeRecord[] = [];
-      let emptyShellDropped = 0;
-      for (const rec of parsed) {
-        if (isEmptyShellRecord(rec)) {
-          emptyShellDropped += 1;
-          continue;
-        }
-        records.push(rec);
-      }
-      return {
-        feed_id: feed.feed_id,
-        county_fips_2022: feed.county_fips_2022,
-        state_abbr: feed.state_abbr,
-        ok: true,
-        truncated: false,
-        http_status: lastStatus,
-        row_count: records.length,
-        empty_shell_dropped: emptyShellDropped,
-        latency_ms: Date.now() - startedAt,
-        error: null,
-        records,
-      };
-    }
-
-    const baseQueryUrl = feed.layer_url.replace(/\/+$/, "").endsWith("/query")
-      ? feed.layer_url.replace(/\/+$/, "")
-      : `${feed.layer_url.replace(/\/+$/, "")}/query`;
-    const orderByField = resolveArcGisOrderByField(feed);
-
-    const allFeatures: ArcGisFeature[] = [];
-    let resultOffset = 0;
-
-    for (let page = 0; page < MAX_ARCGIS_PAGES; page++) {
-      const remainingMs = deadlineMs - Date.now();
-      if (remainingMs <= 0) {
-        throw new DOMException("Feed-level timeout deadline exceeded across pages", "TimeoutError");
-      }
-      const remainingBytes = maxResponseBytes - cumulativeBytes;
-      if (remainingBytes <= 0) {
-        throw new Error(`Cumulative feed payload exceeded maxResponseBytes (${maxResponseBytes} bytes).`);
-      }
-
-      consumeSubrequest();
-      const url = new URL(baseQueryUrl);
-      url.searchParams.set("where", feed.where || "1=1");
-      url.searchParams.set("outFields", feed.out_fields.join(","));
-      url.searchParams.set("orderByFields", `${orderByField} ASC`);
-      url.searchParams.set("outSR", "4326");
-      url.searchParams.set("f", "json");
-      url.searchParams.set("resultRecordCount", String(PAGE_SIZE));
-      url.searchParams.set("resultOffset", String(resultOffset));
-
-      const response = await fetchFn(url.toString(), {
-        method: "GET",
-        headers: {
-          "User-Agent": USER_AGENT,
-          Accept: "application/json",
-        },
-        signal: AbortSignal.timeout(remainingMs),
-      });
-      lastStatus = response.status;
-
-      if (!response.ok) {
-        await response.body?.cancel().catch(() => {});
-        throw new Error(`HTTP ${response.status} from ${feed.feed_id}`);
-      }
-
-      const { data: payload, bytesRead } = await readJsonBounded<ArcGisQueryResponse>(
-        response,
-        remainingBytes,
-        deadlineMs,
-      );
-      cumulativeBytes += bytesRead;
-
-      if (payload.error) {
-        throw new Error(
-          `ArcGIS error (${payload.error.code ?? "unknown"}): ${payload.error.message ?? "unknown"}`,
-        );
-      }
-
-      const batch = Array.isArray(payload.features) ? payload.features : [];
-      allFeatures.push(...batch);
-      if (!batch.length || payload.exceededTransferLimit !== true) {
-        break;
-      }
-      if (page === MAX_ARCGIS_PAGES - 1) {
-        truncated = true;
-        throw new Error(
-          `ArcGIS feed ${feed.feed_id} truncated: exceededTransferLimit remained true after ${MAX_ARCGIS_PAGES} pages (${allFeatures.length} features fetched).`,
-        );
-      }
-      resultOffset += batch.length;
-    }
-
-    const normalized = allFeatures.map((feat, idx) => normalizeFeature(feat, feed, polledUtc, idx));
-    const records: WaitTimeRecord[] = [];
-    let emptyShellDropped = 0;
-    for (const rec of normalized) {
-      if (isEmptyShellRecord(rec)) {
-        emptyShellDropped += 1;
-        continue;
-      }
-      records.push(rec);
-    }
-
-    return {
-      feed_id: feed.feed_id,
-      county_fips_2022: feed.county_fips_2022,
-      state_abbr: feed.state_abbr,
-      ok: true,
-      truncated: false,
-      http_status: lastStatus,
-      row_count: records.length,
-      empty_shell_dropped: emptyShellDropped,
-      latency_ms: Date.now() - startedAt,
-      error: null,
-      records,
-    };
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    console.error(
-      JSON.stringify({
-        event: "feed_poll_error",
-        feed_id: feed.feed_id,
-        county_fips_2022: feed.county_fips_2022,
-        http_status: lastStatus,
-        truncated,
-        error: message,
-      }),
-    );
-    return {
-      feed_id: feed.feed_id,
-      county_fips_2022: feed.county_fips_2022,
-      state_abbr: feed.state_abbr,
-      ok: false,
-      truncated,
-      http_status: lastStatus,
-      row_count: 0,
-      empty_shell_dropped: 0,
-      latency_ms: Date.now() - startedAt,
-      error: message.slice(0, 300),
-      records: [],
-    };
-  }
-}
-
-async function checkActiveElectionWindow(
-  db: D1Database,
-  nowIso: string,
-): Promise<ActiveWindowRow | null> {
-  const row = await db
-    .prepare(
-      "SELECT election_id, window_start_utc, window_end_utc FROM election_calendar " +
-        "WHERE is_active = 1 AND window_start_utc <= ?1 AND window_end_utc >= ?1 " +
-        "ORDER BY window_start_utc DESC LIMIT 1",
-    )
-    .bind(nowIso)
-    .first<ActiveWindowRow>();
-  return row ?? null;
-}
-
-async function loadFeedHealthMap(db: D1Database): Promise<Map<string, FeedHealthRow>> {
-  const res = await db
-    .prepare("SELECT feed_id, consecutive_failures, backoff_until_utc FROM feed_health")
-    .all<FeedHealthRow>();
-  const map = new Map<string, FeedHealthRow>();
-  for (const row of res.results) {
-    map.set(row.feed_id, row);
-  }
-  return map;
-}
-
-function computeBackoffUntilUtc(now: Date, consecutiveFailures: number): string {
-  // Exponential backoff: 5m, 10m, 20m, 40m, capped at 60m.
-  const exponent = Math.max(0, Math.min(consecutiveFailures - 1, 4));
-  const backoffMinutes = Math.min(60, 5 * 2 ** exponent);
-  return new Date(now.getTime() + backoffMinutes * 60 * 1000).toISOString();
-}
-
-async function persistFeedHealth(
-  db: D1Database,
-  outcomes: readonly FeedPollOutcome[],
-  now: Date,
-): Promise<void> {
-  if (outcomes.length === 0) {
-    return;
-  }
-  const nowIso = now.toISOString();
-  const b5m = computeBackoffUntilUtc(now, 1);
-  const b10m = computeBackoffUntilUtc(now, 2);
-  const b20m = computeBackoffUntilUtc(now, 3);
-  const b40m = computeBackoffUntilUtc(now, 4);
-  const b60m = computeBackoffUntilUtc(now, 5);
-  const statements = outcomes.map((out) => {
-    if (out.ok) {
-      return db
-        .prepare(
-          "INSERT INTO feed_health (" +
-            "feed_id, county_fips_2022, state_abbr, last_attempt_utc, last_success_utc, " +
-            "last_http_status, last_row_count, consecutive_failures, backoff_until_utc, last_error" +
-            ") VALUES (?1, ?2, ?3, ?4, ?4, ?5, ?6, 0, NULL, NULL) " +
-            "ON CONFLICT(feed_id) DO UPDATE SET " +
-            "last_attempt_utc = excluded.last_attempt_utc, " +
-            "last_success_utc = excluded.last_success_utc, " +
-            "last_http_status = excluded.last_http_status, " +
-            "last_row_count = excluded.last_row_count, " +
-            "consecutive_failures = 0, " +
-            "backoff_until_utc = NULL, " +
-            "last_error = NULL",
-        )
-        .bind(
-          out.feed_id,
-          out.county_fips_2022,
-          out.state_abbr,
-          nowIso,
-          out.http_status,
-          out.row_count,
-        );
-    }
-    return db
-      .prepare(
-        "INSERT INTO feed_health (" +
-          "feed_id, county_fips_2022, state_abbr, last_attempt_utc, last_success_utc, " +
-          "last_http_status, last_row_count, consecutive_failures, backoff_until_utc, last_error" +
-          ") VALUES (?1, ?2, ?3, ?4, NULL, ?5, ?6, 1, ?8, ?7) " +
-          "ON CONFLICT(feed_id) DO UPDATE SET " +
-          "last_attempt_utc = excluded.last_attempt_utc, " +
-          "last_http_status = excluded.last_http_status, " +
-          "last_row_count = excluded.last_row_count, " +
-          "consecutive_failures = feed_health.consecutive_failures + 1, " +
-          "backoff_until_utc = CASE " +
-          "WHEN feed_health.consecutive_failures + 1 <= 1 THEN ?8 " +
-          "WHEN feed_health.consecutive_failures + 1 = 2 THEN ?9 " +
-          "WHEN feed_health.consecutive_failures + 1 = 3 THEN ?10 " +
-          "WHEN feed_health.consecutive_failures + 1 = 4 THEN ?11 " +
-          "ELSE ?12 END, " +
-          "last_error = excluded.last_error",
-      )
-      .bind(
-        out.feed_id,
-        out.county_fips_2022,
-        out.state_abbr,
-        nowIso,
-        out.http_status,
-        out.row_count,
-        out.error,
-        b5m,
-        b10m,
-        b20m,
-        b40m,
-        b60m,
-      );
-  });
-  await db.batch(statements);
-}
-
-function parseNonNegativeIntMeta(raw: string | undefined, fallback: number): number {
-  if (raw === undefined || !/^\d+$/.test(raw)) {
-    return fallback;
-  }
-  const parsed = Number.parseInt(raw, 10);
-  return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : fallback;
-}
-
-async function reconcilePollTickFromR2Object(
-  db: D1Database,
-  r2Key: string,
-  obj: R2Object,
-  fallback: {
-    electionId: string;
-    polledUtc: string;
-    triggerMode: TriggerMode;
-  },
-): Promise<boolean> {
-  const meta = obj.customMetadata ?? {};
-  const triggerMode: TriggerMode =
-    meta.trigger_mode === "cron" || meta.trigger_mode === "manual_canary"
-      ? meta.trigger_mode
-      : fallback.triggerMode;
-  const result = await db
-    .prepare(
-      "INSERT OR IGNORE INTO poll_ticks (" +
-        "r2_key, election_id, polled_utc, feeds_attempted, feeds_succeeded, " +
-        "feeds_failed, total_records, gzip_bytes, trigger_mode" +
-        ") VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-    )
-    .bind(
-      r2Key,
-      meta.election_id || fallback.electionId,
-      meta.polled_utc || fallback.polledUtc,
-      parseNonNegativeIntMeta(meta.feeds_attempted, 0),
-      parseNonNegativeIntMeta(meta.feeds_succeeded, 0),
-      parseNonNegativeIntMeta(meta.feeds_failed, 0),
-      parseNonNegativeIntMeta(meta.record_count, 0),
-      obj.size,
-      triggerMode,
-    )
-    .run();
-  return (result.meta?.changes ?? 0) > 0;
+export interface CanaryAuthEnv extends Env {
+  readonly MANUAL_CANARY_TOKEN?: string;
 }
 
 function safePathname(rawUrl: string): string {
@@ -717,6 +102,11 @@ function safePathname(rawUrl: string): string {
   } catch {
     return "<invalid-url>";
   }
+}
+
+function getConfiguredCanarySecret(env: CanaryAuthEnv): string | null {
+  const secret = env.MANUAL_CANARY_TOKEN;
+  return typeof secret === "string" && secret.trim().length > 0 ? secret.trim() : null;
 }
 
 export async function runPollTick(env: Env, options: PollTickOptions): Promise<PollTickResult> {
@@ -752,12 +142,16 @@ export async function runPollTick(env: Env, options: PollTickOptions): Promise<P
     }
     electionId = activeWindow.election_id;
   } else {
-    electionId = electionId || activeWindow?.election_id || env.DEFAULT_ELECTION_ID || "staging_canary";
+    electionId =
+      electionId || activeWindow?.election_id || env.DEFAULT_ELECTION_ID || "staging_canary";
   }
 
   const resolvedElectionDate =
     options.tenexElectionDateOverride ??
-    resolveElectionDateFromWindow(activeWindow?.election_id ?? electionId, activeWindow?.window_end_utc ?? null);
+    resolveElectionDateFromWindow(
+      activeWindow?.election_id ?? electionId,
+      activeWindow?.window_end_utc ?? null,
+    );
   const resolvedDashboardKind: TenexDashboardKind =
     options.tenexDashboardKindOverride ?? inferTenexDashboardKind(polledUtc, resolvedElectionDate);
   const tenexUrlContext: TenexUrlContext = {
@@ -943,24 +337,17 @@ export async function runPollTick(env: Env, options: PollTickOptions): Promise<P
       }),
     );
   }
-  await env.WAIT_TIMES_DB.prepare(
-    "INSERT OR IGNORE INTO poll_ticks (" +
-      "r2_key, election_id, polled_utc, feeds_attempted, feeds_succeeded, " +
-      "feeds_failed, total_records, gzip_bytes, trigger_mode" +
-      ") VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-  )
-    .bind(
-      r2Key,
-      electionId,
-      polledUtc,
-      outcomes.length,
-      feedsSucceeded,
-      feedsFailed,
-      allRecords.length,
-      gzipped.byteLength,
-      options.triggerMode,
-    )
-    .run();
+  await recordPollTick(env.WAIT_TIMES_DB, {
+    r2Key,
+    electionId,
+    polledUtc,
+    feedsAttempted: outcomes.length,
+    feedsSucceeded,
+    feedsFailed,
+    totalRecords: allRecords.length,
+    gzipBytes: gzipped.byteLength,
+    triggerMode: options.triggerMode,
+  });
 
   console.log(
     JSON.stringify({
@@ -993,15 +380,6 @@ export async function runPollTick(env: Env, options: PollTickOptions): Promise<P
   };
 }
 
-export interface CanaryAuthEnv extends Env {
-  readonly MANUAL_CANARY_TOKEN?: string;
-}
-
-function getConfiguredCanarySecret(env: CanaryAuthEnv): string | null {
-  const secret = env.MANUAL_CANARY_TOKEN;
-  return typeof secret === "string" && secret.trim().length > 0 ? secret.trim() : null;
-}
-
 export async function handleFetchRequest(
   request: Request,
   env: CanaryAuthEnv,
@@ -1012,13 +390,14 @@ export async function handleFetchRequest(
     const url = new URL(request.url);
     if (request.method === "GET" && url.pathname === "/health") {
       const nowIso = (options?.now ?? new Date()).toISOString();
+      const effectiveTierMode = resolvePollTierMode(env.POLL_TIER_MODE);
       const activeWindow = await checkActiveElectionWindow(env.WAIT_TIMES_DB, nowIso);
       const tenexFeedCount = FEED_REGISTRY.feeds.filter(
         (f) => f.adapter === "tenex_mapbox_html",
       ).length;
       return Response.json({
         status: "ok",
-        tier_mode: env.POLL_TIER_MODE,
+        tier_mode: effectiveTierMode,
         feed_count: FEED_REGISTRY.feeds.length,
         arcgis_feed_count: FEED_REGISTRY.feeds.length - tenexFeedCount,
         tenex_feed_count: tenexFeedCount,
