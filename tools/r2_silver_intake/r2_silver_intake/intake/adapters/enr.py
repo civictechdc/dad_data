@@ -93,7 +93,8 @@ _LEGISLATIVE_DIST_RE = re.compile(
     re.IGNORECASE,
 )
 _PRECINCT_LABEL_RE = re.compile(
-    r"(?:^(?:precinct|pct\.?|election\s+district|e\.?d\.?|voting\s+district|ward)\b[\s#:.-]*\d*)"
+    r"(?:^(?:precinct|pct\.?|election\s+district|e\.?d\.?|voting\s+district)\b[\s#:.-]*\d*)"
+    r"|(?:^ward\b[\s#:.-]*\d+[a-z]?)"
     r"|(?:\b(?:precinct|pct\.?|election\s+district|voting\s+district)\s*#?\s*[a-z0-9-]+)"
     r"|(?:\bward\s+\d+\s+(?:district|dist\.?|precinct|pct\.?)\s*\d+)"
     r"|(?:\b(?:twp|township|borough|city|town)\s+\d+[a-z]?$)"

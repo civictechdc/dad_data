@@ -96,16 +96,26 @@ _CIVIC_ACADEMIC_SUBSTRINGS: tuple[str, ...] = (
     "democracy_fund",
     "nationscape",
     "harvard_dataverse",
+    "dataverse",
     "academic_catalog",
     "voter_study",
     "voter_survey",
     "5b_policy_surveys_dv",
+    "vest_",
+    "alarm_fifty_states",
+    "round2_wayback_and_faculty",
 )
 _CIVIC_ACADEMIC_TOKEN_RE = re.compile(
-    r"(?:^|[^a-z0-9])(?:rdh|census|eac|mit)(?:[^a-z0-9]|$)",
+    r"(?:^|[^a-z0-9])(?:rdh|census|eac|mit)(?:[^a-z0-9]|$)|(?:^|[^a-z0-9])acad_",
     re.IGNORECASE,
 )
 _DV_LEAF_RE = re.compile(r"^dv_", re.IGNORECASE)
+_KEY_MIRROR_TOKEN_RE = re.compile(r"(?:^|_)mirror(?:_|$)", re.IGNORECASE)
+_SAFE_MIRROR_CONTAINER_TOKENS: tuple[str, ...] = (
+    "round1_open_mirrors",
+    "round2_wayback_and_faculty",
+    "github_2026",
+)
 
 
 def _normalize_path_text(r2_key: str) -> str:
@@ -125,6 +135,12 @@ def _is_unverified_mirror_key(r2_key: str, source_group: str = "") -> bool:
         return True
     if "tier29e_final_pickups/" in norm_key and ("/vdb_" in norm_key or "mirror" in leaf):
         return True
+    if (
+        "minneapolis_official_cvr" not in combined
+        and _KEY_MIRROR_TOKEN_RE.search(norm_key)
+        and not any(safe in norm_key for safe in _SAFE_MIRROR_CONTAINER_TOKENS)
+    ):
+        return True
     return False
 
 
@@ -132,6 +148,8 @@ def _is_civic_or_academic_key(r2_key: str, source_group: str = "") -> bool:
     norm_key = _normalize_path_text(r2_key).lower()
     norm_group = _normalize_path_text(source_group).lower()
     combined = f"{norm_key} {norm_group}"
+    if "minneapolis_official_cvr" in combined:
+        return False
     if any(tok in combined for tok in _CIVIC_ACADEMIC_SUBSTRINGS):
         return True
     leaf = norm_key.rsplit("/", 1)[-1]
@@ -393,7 +411,11 @@ _SPECIAL_JURISDICTIONS: tuple[
         "City of Burlington, VT",
     ),
     (
-        re.compile(r"(?:^|[^a-z])(?:nm_saf|santa[_\s-]*fe)(?:[^a-z]|$)", re.I),
+        re.compile(
+            r"(?:^|[^a-z])(?:nm_saf|city[_\s_-]*of[_\s_-]*santa[_\s_-]*fe|"
+            r"santa[_\s_-]*fe[_\s_-]*city)(?:[^a-z]|$)",
+            re.I,
+        ),
         "city",
         "CITY:3570500",
         "NM",
@@ -444,6 +466,17 @@ _VDB_PATH_RE = re.compile(
     r"(?:pre2024__)?(?:20\d{2}__)?([a-z][a-z0-9_'-]*?)__",
     re.IGNORECASE,
 )
+_VDB_YEAR_SINGLE_RE = re.compile(
+    r"votedatabase_cvr_mirror/(?:2022_primaries/)?([a-z]{2})/"
+    r"20(?:20|22|24|26)_([a-z][a-z0-9_'-]*?)_(?:20\d{2}[a-z]*_|nov20\d{2}_|cvr)",
+    re.IGNORECASE,
+)
+_VDB_2022_PRIM_RE = re.compile(
+    r"votedatabase_cvr_mirror/2022_primaries/([a-z]{2})/"
+    r"(?:\d+_)?([a-z][a-z0-9_'-]*?)_(?:[a-z]{2}_)?"
+    r"(?:20\d{2}|22|primary|prim|june|may|aug|nov|cvr)",
+    re.IGNORECASE,
+)
 _TIER4_SERP_RE = re.compile(
     r"tier4_serp_([a-z]{2})/(?:[^/]+/)*"
     r"([a-z]{2})_([a-z0-9_]+?)_(?:20\d{2}|cvr|gen|prim)",
@@ -454,11 +487,11 @@ _NV_2026_CVRS_RE = re.compile(
     re.IGNORECASE,
 )
 _TIER2_ST_RE = re.compile(
-    r"tier2_([a-z]{2})/([a-z][a-z0-9_'-]+?)_(?:20\d{2}|\d{2}[a-z]{1,2}|cvr)",
+    r"tier2_([a-z]{2})/(?:\1_)?([a-z][a-z0-9_'-]+?)_(?:20\d{2}|\d{2}[a-z]{1,2}|cvr)",
     re.IGNORECASE,
 )
 _TIER7_HCR_RE = re.compile(
-    r"tier7_hcr_gov_cvr/([a-z]{2})/([a-z][a-z0-9_'-]+?)_(?:20\d{2}|cvr)",
+    r"tier7_hcr_gov_cvr/([a-z]{2})/(?:\1_)?([a-z][a-z0-9_'-]+?)_(?:20\d{2}|cvr)",
     re.IGNORECASE,
 )
 _TIER12_CLARITY_RE = re.compile(
@@ -475,7 +508,7 @@ _TIER22B_RE = re.compile(
 )
 _TIER22C_RE = re.compile(
     r"tier22c[^/]*/([a-z]{2})/(?:cvr_mirror/|cvr_official/)?"
-    r"([a-z][a-z0-9_'-]*?)_(?:20\d{2}|mi_|pa_|il_|tn_)",
+    r"(?:\1_)?([a-z][a-z0-9_'-]*?)_(?:20\d{2}|mi_|pa_|il_|tn_)",
     re.IGNORECASE,
 )
 _TIER24A_CLARITY_RE = re.compile(
@@ -500,7 +533,7 @@ _TIER26A_RE = re.compile(
     re.IGNORECASE,
 )
 _TIER26B_RE = re.compile(
-    r"tier26b_cloud_cvr_12st/([a-z]{2})/([a-z][a-z0-9_'-]+?)_(?:20\d{2}|cvr)",
+    r"tier26b_cloud_cvr_12st/([a-z]{2})/(?:\1_)?([a-z][a-z0-9_'-]+?)_(?:20\d{2}|cvr)",
     re.IGNORECASE,
 )
 _TIER27_RE = re.compile(
@@ -508,7 +541,7 @@ _TIER27_RE = re.compile(
     re.IGNORECASE,
 )
 _TIER29B_RE = re.compile(
-    r"tier29b_cms_fresh_cvr/([a-z]{2})/([a-z][a-z0-9_'-]+?)_(?:20\d{2}|cvr)",
+    r"tier29b_cms_fresh_cvr/([a-z]{2})/(?:\1_)?([a-z][a-z0-9_'-]+?)_(?:20\d{2}|cvr)",
     re.IGNORECASE,
 )
 _TIER29C_RE = re.compile(
@@ -524,9 +557,74 @@ _PRE_ARCHIVE_BUCKET_RE = re.compile(r"pre20\d{2}__|\bpre20\d{2}\b", re.IGNORECAS
 _COMPACT_YYYYMMDD_RE = re.compile(
     r"(?<!\d)(20[0-3]\d)(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])(?:\d{6})?(?!\d)"
 )
+_EXPORT_TS_14_RE = re.compile(r"(?<!\d)20[0-3]\d{12}(?!\d)|20[0-3]\d{5}T\d{6}Z?", re.IGNORECASE)
+_ISO_DATE_RE = re.compile(
+    r"(?<!\d)(20[0-3]\d)[-_](0[1-9]|1[0-2])[-_](0[1-9]|[12]\d|3[01])(?!\d)(?!_?(?:am|pm)\b)",
+    re.IGNORECASE,
+)
+_MDY_DATE_RE = re.compile(r"(?<!\d)(0?[1-9]|1[0-2])[-_](0?[1-9]|[12]\d|3[01])[-_](20[0-3]\d)(?!\d)")
+_SPACED_DATE_RE = re.compile(
+    r"(?<!\d)(20[0-3]\d)\s+(0?[1-9]|1[0-2])\s+(0?[1-9]|[12]\d|3[01])(?!\d)"
+)
+_MONTH_MAP: dict[str, int] = {
+    "jan": 1,
+    "january": 1,
+    "feb": 2,
+    "february": 2,
+    "mar": 3,
+    "march": 3,
+    "apr": 4,
+    "april": 4,
+    "may": 5,
+    "jun": 6,
+    "june": 6,
+    "jul": 7,
+    "july": 7,
+    "aug": 8,
+    "august": 8,
+    "sep": 9,
+    "sept": 9,
+    "september": 9,
+    "oct": 10,
+    "october": 10,
+    "nov": 11,
+    "november": 11,
+    "dec": 12,
+    "december": 12,
+}
+_MONTH_YEAR_TOKEN_RE = re.compile(
+    r"(?:^|[^a-z])(january|february|march|april|june|july|august|september|october|"
+    r"november|december|jan|feb|mar|apr|may|jun|jul|aug|sept|sep|oct|nov|dec)"
+    r"[\s_-]*(20[0-3]\d)(?!\d)",
+    re.IGNORECASE,
+)
+_YEAR_MONTH_TOKEN_RE = re.compile(
+    r"(?<!\d)(20[0-3]\d)[\s_-]*"
+    r"(january|february|march|april|june|july|august|september|october|"
+    r"november|december|jan|feb|mar|apr|may|jun|jul|aug|sept|sep|oct|nov|dec)"
+    r"(?:[^a-z]|$)",
+    re.IGNORECASE,
+)
+_TIER5_COUNTY_RE = re.compile(
+    r"tier5_county_([a-z]{2})/\1_([a-z0-9]+?)_",
+    re.IGNORECASE,
+)
+_TIER18_POLLS_RE = re.compile(
+    r"tier18_greedy_polls/([a-z]{2})_([a-z0-9]+?)_(?:kml|pdf)/",
+    re.IGNORECASE,
+)
+_TIER10_HCR_COUNTY_RE = re.compile(
+    r"tier10_hcr_crm_ae/hcr_([a-z]{2})_([a-z0-9]+?)/",
+    re.IGNORECASE,
+)
+_ELECTION_YYYYMMDD_RE = re.compile(
+    r"(?<!export_)(?<!exported_)(?<!created_)(?<!updated_)(?<!generated_)"
+    r"(?<!\d)(20[0-3]\d)(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])(?!\d)",
+    re.IGNORECASE,
+)
 _UPLOAD_STAMP_RE = re.compile(r"\.csv-20\d{2}-\d{1,2}-\d{1,2}_[0-9._-]+", re.IGNORECASE)
 _TIER29E_DIRECT_RE = re.compile(
-    r"tier29e_final_pickups/([a-z]{2})/([a-z][a-z0-9_'-]*?)_(?:20\d{2})",
+    r"tier29e_final_pickups/([a-z]{2})/(?:\1_)?([a-z][a-z0-9_'-]*?)_(?:20\d{2})",
     re.IGNORECASE,
 )
 _TIER24C_CIVERA_RE = re.compile(
@@ -534,7 +632,8 @@ _TIER24C_CIVERA_RE = re.compile(
     re.IGNORECASE,
 )
 _GENERIC_ST_COUNTY_RE = re.compile(
-    r"(?:^|/)([a-z]{2})_([a-z][a-z0-9]{2,})_(?:20\d{2}[a-z]?|\d{8}|cvr|detail|summary)\b",
+    r"(?:^|/)([a-z]{2})_([a-z][a-z0-9_'-]+?)_"
+    r"(?:20\d{2}[a-z]{0,2}|\d{8}|cvr|detail|summary)(?=[_.]|$|[^a-z0-9])",
     re.IGNORECASE,
 )
 _NON_COUNTY_STEMS: frozenset[str] = frozenset(
@@ -595,6 +694,7 @@ class SilverGeoResolution:
     election_type: str
     canonical_geo_label: str
     resolution_method: str
+    election_date: str = ""
 
 
 def normalize_county_key(name: str) -> str:
@@ -678,6 +778,13 @@ def _lookup_county_fips(
     fips = default_lookup.get((st, ck))
     if fips is None:
         fips = _default_spaceless_index().get((st, ck.replace(" ", "")))
+    if fips is None and ck.endswith(f" {st}"):
+        stripped = ck[: -(len(st) + 1)].strip()
+        if stripped:
+            stripped = _COUNTY_ALIASES.get((st, stripped), stripped)
+            fips = default_lookup.get((st, stripped))
+            if fips is None:
+                fips = _default_spaceless_index().get((st, stripped.replace(" ", "")))
     if fips is None:
         return None, ""
     return fips, default_labels.get(fips, f"{raw_name.strip()}, {st}")
@@ -694,9 +801,12 @@ def _extract_state_from_key(norm_key: str) -> str:
         _CIVERA_PATH_RE,
         _VDB_PATH_RE,
         _TIER2_ST_RE,
+        _TIER5_COUNTY_RE,
         _TIER7_HCR_RE,
+        _TIER10_HCR_COUNTY_RE,
         _TIER12_CLARITY_RE,
         _TIER14_WP_RE,
+        _TIER18_POLLS_RE,
         _TIER22B_RE,
         _TIER22C_RE,
         _TIER24A_CLARITY_RE,
@@ -905,6 +1015,14 @@ def _extract_county_candidates_from_key(norm_key: str) -> list[tuple[str, str]]:
     if m_vdb:
         out.append((m_vdb.group(1).upper(), m_vdb.group(2)))
 
+    m_vdb_yr = _VDB_YEAR_SINGLE_RE.search(norm_key)
+    if m_vdb_yr:
+        out.append((m_vdb_yr.group(1).upper(), m_vdb_yr.group(2)))
+
+    m_vdb_p22 = _VDB_2022_PRIM_RE.search(norm_key)
+    if m_vdb_p22:
+        out.append((m_vdb_p22.group(1).upper(), m_vdb_p22.group(2)))
+
     m_t4 = _TIER4_SERP_RE.search(norm_key)
     if m_t4:
         g2_up = m_t4.group(2).upper()
@@ -913,9 +1031,12 @@ def _extract_county_candidates_from_key(norm_key: str) -> list[tuple[str, str]]:
 
     for pat_st_cty in (
         _TIER2_ST_RE,
+        _TIER5_COUNTY_RE,
         _TIER7_HCR_RE,
+        _TIER10_HCR_COUNTY_RE,
         _TIER12_CLARITY_RE,
         _TIER14_WP_RE,
+        _TIER18_POLLS_RE,
         _TIER22B_RE,
         _TIER22C_RE,
         _TIER24A_CLARITY_RE,
@@ -970,11 +1091,58 @@ def _extract_county_candidates_from_key(norm_key: str) -> list[tuple[str, str]]:
     return out
 
 
+def _extract_election_date(
+    source_r2_key: str,
+    election_label: str = "",
+    remap_cycle: str | None = None,
+) -> str:
+    """Extract canonical ``YYYY-MM-DD`` election date, ignoring export timestamps."""
+    cleaned_key = _PRE_ARCHIVE_BUCKET_RE.sub("", source_r2_key)
+    leaf = _UPLOAD_STAMP_RE.sub("", cleaned_key.rsplit("/", 1)[-1])
+    leaf_no_ts = _EXPORT_TS_14_RE.sub(" ", leaf)
+    for text in (remap_cycle or "", election_label or "", leaf_no_ts):
+        if not text:
+            continue
+        m_iso = _ISO_DATE_RE.search(text)
+        if m_iso:
+            return f"{m_iso.group(1)}-{m_iso.group(2)}-{m_iso.group(3)}"
+        m_mdy = _MDY_DATE_RE.search(text)
+        if m_mdy:
+            return f"{m_mdy.group(3)}-{int(m_mdy.group(1)):02d}-{int(m_mdy.group(2)):02d}"
+        m_sp = _SPACED_DATE_RE.search(text)
+        if m_sp:
+            return f"{m_sp.group(1)}-{int(m_sp.group(2)):02d}-{int(m_sp.group(3)):02d}"
+        m_cmp = _ELECTION_YYYYMMDD_RE.search(text)
+        if m_cmp:
+            return f"{m_cmp.group(1)}-{m_cmp.group(2)}-{m_cmp.group(3)}"
+    return ""
+
+
+def _cycle_subkey(source_r2_key: str, geo: SilverGeoResolution) -> str:
+    """Disambiguate distinct same-year elections lacking a full ``YYYY-MM-DD`` date."""
+    if geo.election_date:
+        return ""
+    leaf = _UPLOAD_STAMP_RE.sub("", _PRE_ARCHIVE_BUCKET_RE.sub("", source_r2_key)).rsplit("/", 1)[
+        -1
+    ]
+    low = leaf.lower()
+    if re.search(r"(?:20\d{2}ppp|24ppp|pres(?:idential)?[_\s-]*prim)", low):
+        return "ppp"
+    m_my = _MONTH_YEAR_TOKEN_RE.search(low)
+    if m_my:
+        return f"m:{int(m_my.group(2)):04d}-{_MONTH_MAP[m_my.group(1).lower()]:02d}"
+    m_ym = _YEAR_MONTH_TOKEN_RE.search(low)
+    if m_ym:
+        return f"m:{int(m_ym.group(1)):04d}-{_MONTH_MAP[m_ym.group(2).lower()]:02d}"
+    return ""
+
+
 def _state_fallback_resolution(
     state_abbr: str,
     election_year: int | None,
     election_type: str,
     method: str,
+    election_date: str = "",
 ) -> SilverGeoResolution:
     st = state_abbr.upper()
     if st == "DC":
@@ -988,6 +1156,7 @@ def _state_fallback_resolution(
             election_type=election_type,
             canonical_geo_label="District of Columbia, DC",
             resolution_method=method,
+            election_date=election_date,
         )
     sname = _ABBR_TO_STATE_NAME.get(st, st)
     return SilverGeoResolution(
@@ -1000,6 +1169,7 @@ def _state_fallback_resolution(
         election_type=election_type,
         canonical_geo_label=f"{sname} (Statewide)",
         resolution_method=method,
+        election_date=election_date,
     )
 
 
@@ -1026,6 +1196,7 @@ def resolve_silver_geo(
     if curated is not None:
         c_st, c_county, c_year, c_type = curated
         p_year, p_type = _parse_election_year_and_type(norm_key, elabel)
+        edate = _extract_election_date(norm_key, elabel)
         yr = c_year if c_year is not None else p_year
         et = c_type if c_type != "unknown" else p_type
         fips, label = _lookup_county_fips(c_st, c_county, county_lookup=county_lookup)
@@ -1040,13 +1211,15 @@ def resolve_silver_geo(
                 election_type=et,
                 canonical_geo_label=label,
                 resolution_method="curated_path_override",
+                election_date=edate,
             )
-        return _state_fallback_resolution(c_st, yr, et, "curated_path_override_state")
+        return _state_fallback_resolution(c_st, yr, et, "curated_path_override_state", edate)
 
     # 1b. Oracle/overrides.json S1 remaps (dc/xyz -> MO Gasconade, Sauk -> TX Taylor, etc.).
     _, remap_dir = lookup_mirror_quarantine_or_remap(norm_key, overrides=overrides)
     remap_cycle = remap_dir.remap_cycle if remap_dir is not None else None
     yr, et = _parse_election_year_and_type(norm_key, elabel, remap_cycle=remap_cycle)
+    edate = _extract_election_date(norm_key, elabel, remap_cycle=remap_cycle)
 
     if remap_dir is not None and remap_dir.remap_state:
         r_st = remap_dir.remap_state.strip().upper()
@@ -1064,9 +1237,10 @@ def resolve_silver_geo(
                     election_type=et,
                     canonical_geo_label=label,
                     resolution_method="oracle_remap",
+                    election_date=edate,
                 )
         if r_st in VALID_STATE_ABBRS:
-            return _state_fallback_resolution(r_st, yr, et, "oracle_remap_state")
+            return _state_fallback_resolution(r_st, yr, et, "oracle_remap_state", edate)
 
     # 2. Infer baseline state abbreviation from explicit arg, jurisdiction_name, or R2 path.
     j_county_part = jname
@@ -1105,6 +1279,7 @@ def resolve_silver_geo(
                 election_type=et,
                 canonical_geo_label=s_label,
                 resolution_method="special_jurisdiction",
+                election_date=edate,
             )
 
     # 4a. Direct jurisdiction_name -> county FIPS (when non-empty and not state-only).
@@ -1121,6 +1296,7 @@ def resolve_silver_geo(
                 election_type=et,
                 canonical_geo_label=label,
                 resolution_method="jurisdiction_name",
+                election_date=edate,
             )
 
     # 4b. election_label parsing (e.g. GA "Appling 2024 11 05 Gen", "Fayette 2022 05 24 Gen Prim").
@@ -1139,6 +1315,7 @@ def resolve_silver_geo(
                     election_type=et,
                     canonical_geo_label=label,
                     resolution_method="election_label",
+                    election_date=edate,
                 )
         m_ecs = _JUR_COUNTY_STATE_RE.match(elabel)
         if m_ecs and m_ecs.group(2).upper() in VALID_STATE_ABBRS:
@@ -1155,6 +1332,7 @@ def resolve_silver_geo(
                     election_type=et,
                     canonical_geo_label=label,
                     resolution_method="election_label",
+                    election_date=edate,
                 )
 
     # 4c. Full R2 path parsing (civera, votedatabase, tier4_serp, tier22c, tier29c, tier29e, etc.).
@@ -1174,11 +1352,12 @@ def resolve_silver_geo(
                 election_type=et,
                 canonical_geo_label=label,
                 resolution_method="r2_key_path",
+                election_date=edate,
             )
 
     # 5. Statewide fallback (always non-null geo_code = STATE:<ST> when state is known).
     if eff_st in VALID_STATE_ABBRS:
-        return _state_fallback_resolution(eff_st, yr, et, "state_fallback")
+        return _state_fallback_resolution(eff_st, yr, et, "state_fallback", edate)
 
     return SilverGeoResolution(
         geo_grain="unknown",
@@ -1190,6 +1369,7 @@ def resolve_silver_geo(
         election_type=et,
         canonical_geo_label="",
         resolution_method="unresolved",
+        election_date=edate,
     )
 
 
@@ -1206,6 +1386,43 @@ _SPLIT_BALLOT_MODE_RE = re.compile(
     re.IGNORECASE,
 )
 _ALLEGHENY_CONTEST_RE = re.compile(r"(alleghenycvr[a-z0-9]+)", re.IGNORECASE)
+_MI_CONTEST_RE = re.compile(
+    r"__cvr(hr\d+|presidential|president|senate|governor|"
+    r"attorney[a-z]*|secretary[a-z]*|congress[a-z]*|staterep[a-z0-9]*|house[a-z0-9]*)"
+    r"(?:\.|$|_)",
+    re.IGNORECASE,
+)
+_BALLOT_REVIEW_RE = re.compile(
+    r"(?:ballot[_\s-]*review|(?<![a-z0-9])br(?:[_-]br)?(?![a-z0-9]))",
+    re.IGNORECASE,
+)
+_EXPLICIT_STATEWIDE_RE = re.compile(
+    r"(?:^|[_-])(?:statewide|rest[_\s-]*of)(?:[_-]|$)|^all(?:[_-]|$)",
+    re.IGNORECASE,
+)
+_DASH_SHARD_RE = re.compile(
+    r"_-_\s*(\d+)(?:(?:\.(?:csv|xlsx|xls|zip|tar|json|jsonl|gz))+)?$",
+    re.IGNORECASE,
+)
+_DASH_SHARD_MID_RE = re.compile(r"_-_(\d+)_-_", re.IGNORECASE)
+_BR_SHARD_RE = re.compile(
+    r"ballot[-_]?review[-_]?(\d+)(?:[_.-]|$)",
+    re.IGNORECASE,
+)
+_NAMED_SHARD_RE = re.compile(
+    r"(?:(?:^|[_-])(?:page|sheet|batch)[-_]?|cg)(\d+)(?:[_.-]|$)",
+    re.IGNORECASE,
+)
+_CVR_NUM_SHARD_RE = re.compile(
+    r"(?:cvr|nov\d{4}|primary)[-_](\d{1,2})(?:[_.-]|$)",
+    re.IGNORECASE,
+)
+_EXPORT_SHARD_END_RE = re.compile(
+    r"export[-_]?(\d+)(?:(?:\.(?:csv|xlsx|xls|zip|tar|json|jsonl|gz))+)?$",
+    re.IGNORECASE,
+)
+_EXPORT_SHARD_MID_RE = re.compile(r"(?:^|[_-])export_(\d+)_", re.IGNORECASE)
+_EXT_STRIP_RE = re.compile(r"(?:\.(?:csv|xlsx|xls|zip|tar|json|jsonl|gz))+$", re.IGNORECASE)
 _NORM_CVR_GZ_RE = re.compile(r"__cvr\.csv\.gz$", re.IGNORECASE)
 
 _CANDIDATE_ONLY_FORMATS: frozenset[str] = frozenset(
@@ -1309,22 +1526,86 @@ def _effective_contest_scope(entry_scope: str, source_r2_key: str) -> str:
     scope = (entry_scope or "").strip().lower()
     if scope:
         return scope
-    leaf = _normalize_path_text(source_r2_key).rsplit("/", 1)[-1]
+    norm_key = _normalize_path_text(source_r2_key)
+    low_key = norm_key.lower()
+    leaf = norm_key.rsplit("/", 1)[-1]
+    if _BALLOT_REVIEW_RE.search(leaf):
+        return "ballot_review"
+    if re.search(r"ballot[_\s-]*table", leaf, re.I):
+        return "ballot_table"
+    if re.search(r"batch[_\s-]*report", leaf, re.I):
+        return "batch_report"
+    if re.search(r"enr[_\s-]*precinct", leaf, re.I):
+        return "enr_precinct"
+    if re.search(r"(?:^|[_-])recount(?:[_.-]|$)", leaf, re.I):
+        return "recount"
+    if "minneapolis_official_cvr/" in low_key:
+        stem = _EXT_STRIP_RE.sub("", leaf).lower()
+        stem = re.sub(r"^20\d{2}[-_]+", "", stem)
+        stem = re.sub(r"[-_\s]+", "-", stem).strip("-")
+        if stem:
+            return f"mpls:{stem}"
     m_all = _ALLEGHENY_CONTEST_RE.search(leaf)
     if m_all:
         return m_all.group(1).lower()
+    if "/mi/" in low_key:
+        m_mi = _MI_CONTEST_RE.search(leaf)
+        if m_mi:
+            return f"mi_contest:{m_mi.group(1).lower()}"
     return "all"
 
 
-def _split_guard_token(source_r2_key: str) -> str:
+def _is_explicit_statewide_key(source_r2_key: str, geo: SilverGeoResolution) -> bool:
+    if geo.geo_code == "11001":
+        return True
+    leaf = _normalize_path_text(source_r2_key).rsplit("/", 1)[-1]
+    leaf_stem = _EXT_STRIP_RE.sub("", leaf)
+    return bool(_EXPLICIT_STATEWIDE_RE.search(leaf_stem))
+
+
+def _split_guard_token(
+    source_r2_key: str,
+    *,
+    dash_shard_bases: frozenset[tuple[str, str]] = frozenset(),
+) -> str:
     """Prevent merging complementary ballot-mode or multi-part shards in dedup."""
-    leaf = _normalize_path_text(source_r2_key).rsplit("/", 1)[-1].lower()
-    m_of = re.search(r"(\d+_of_\d+)", leaf)
+    norm_key = _normalize_path_text(source_r2_key)
+    folder, _, leaf_raw = norm_key.rpartition("/")
+    leaf = leaf_raw.lower()
+    m_of = re.search(r"(\d+[-_]of[-_]\d+)", leaf)
     if m_of:
-        return f"part:{m_of.group(1)}"
+        return f"part:{m_of.group(1).replace('-', '_')}"
     m_p = _PART_NUM_RE.search(leaf)
     if m_p:
         return f"shard:{int(m_p.group(1))}"
+    m_ds = _DASH_SHARD_RE.search(leaf)
+    if m_ds:
+        return f"dash_shard:{int(m_ds.group(1))}"
+    m_dsm = _DASH_SHARD_MID_RE.search(leaf)
+    if m_dsm:
+        return f"dash_shard:{int(m_dsm.group(1))}"
+    leaf_stem = _EXT_STRIP_RE.sub("", leaf)
+    if (folder.lower(), leaf_stem) in dash_shard_bases:
+        return "dash_shard:0"
+    m_br = _BR_SHARD_RE.search(leaf)
+    if m_br:
+        return f"br_shard:{int(m_br.group(1))}"
+    m_ns = _NAMED_SHARD_RE.search(leaf)
+    if m_ns:
+        return f"page_shard:{int(m_ns.group(1))}"
+    m_ex = _EXPORT_SHARD_END_RE.search(leaf)
+    if m_ex:
+        return f"export_shard:{int(m_ex.group(1))}"
+    m_ex_mid = _EXPORT_SHARD_MID_RE.search(leaf)
+    if m_ex_mid:
+        return f"export_shard:{int(m_ex_mid.group(1))}"
+    m_cn = _CVR_NUM_SHARD_RE.search(leaf)
+    if m_cn:
+        return f"num_shard:{int(m_cn.group(1))}"
+    if "by_mail" in leaf or "by-mail" in leaf:
+        return "mode:by_mail"
+    if "in_person" in leaf or "in-person" in leaf:
+        return "mode:in_person"
     if "e-day" in leaf or "eday" in leaf or "election_day" in leaf or "election-day" in leaf:
         return "mode:eday"
     if "mail-in" in leaf or "mail_in" in leaf or "absentee" in leaf or "provisional" in leaf:
@@ -1372,6 +1653,7 @@ class CvrDedupDecision:
     partial_cvr_coverage: bool
     partial_reason: str
     stage: str
+    election_date: str = ""
 
 
 def _coerce_candidate(item: Mapping[str, Any] | CvrKeyCandidate) -> CvrKeyCandidate:
@@ -1411,6 +1693,17 @@ def select_canonical_cvr_keys(
     if not candidates:
         return []
     all_keys = [c.source_r2_key for c in candidates]
+    dash_shard_base_set: set[tuple[str, str]] = set()
+    for rk in all_keys:
+        norm_rk = _normalize_path_text(rk)
+        folder, _, leaf_raw = norm_rk.rpartition("/")
+        leaf_low = leaf_raw.lower()
+        m_ds = _DASH_SHARD_RE.search(leaf_low)
+        if m_ds:
+            base_stem = leaf_low[: m_ds.start()].strip()
+            if base_stem:
+                dash_shard_base_set.add((folder.lower(), base_stem))
+    dash_shard_bases = frozenset(dash_shard_base_set)
 
     enriched: list[dict[str, Any]] = []
     for c in candidates:
@@ -1448,13 +1741,18 @@ def select_canonical_cvr_keys(
         is_oracle_dup = (inner_dup is not None) or (dup_key is not None)
         bundle = c.bundle_key.strip() or _normalize_path_text(c.source_r2_key).rsplit("/", 1)[0]
         scope = _effective_contest_scope(c.contest_scope, c.source_r2_key)
-        split_guard = _split_guard_token(c.source_r2_key)
+        split_guard = _split_guard_token(c.source_r2_key, dash_shard_bases=dash_shard_bases)
+        allow_geo_dedup = geo.resolution_method != "state_fallback" or _is_explicit_statewide_key(
+            c.source_r2_key, geo
+        )
+        cycle_sub = _cycle_subkey(c.source_r2_key, geo)
         enriched.append(
             {
                 "cand": c,
                 "trust": trust,
                 "lane": lane,
                 "geo": geo,
+                "cycle_sub": cycle_sub,
                 "res_mode": res_mode,
                 "is_partial": is_partial,
                 "partial_reason": partial_reason,
@@ -1464,6 +1762,7 @@ def select_canonical_cvr_keys(
                 "bundle": bundle,
                 "scope": scope,
                 "split_guard": split_guard,
+                "allow_geo_dedup": allow_geo_dedup,
                 "is_norm_cvr_gz": bool(_NORM_CVR_GZ_RE.search(c.source_r2_key)),
                 "keep": True,
                 "exclusion_reason": "",
@@ -1515,12 +1814,19 @@ def select_canonical_cvr_keys(
             sha_k = (rec["bundle"], c.source_sha256.strip().lower())
             stage1_sha_groups.setdefault(sha_k, []).append(rec)
         geo: SilverGeoResolution = rec["geo"]
-        if geo.geo_code and geo.election_year is not None and not rec["split_guard"]:
+        if (
+            rec["allow_geo_dedup"]
+            and geo.geo_code
+            and geo.election_year is not None
+            and not rec["split_guard"]
+        ):
             gkey = (
                 rec["bundle"],
                 geo.geo_code,
                 geo.election_year,
                 geo.election_type,
+                geo.election_date,
+                rec["cycle_sub"],
                 rec["scope"],
             )
             stage1_groups.setdefault(gkey, []).append(rec)
@@ -1541,7 +1847,12 @@ def select_canonical_cvr_keys(
     # Fold undated normalized *__cvr.csv.gz siblings into a uniquely matched dated Stage 1
     # group within the same (bundle, geo_code, scope) so multi-year counties never collide.
     for rec in enriched:
-        if not rec["keep"] or not rec["is_norm_cvr_gz"] or rec["split_guard"]:
+        if (
+            not rec["keep"]
+            or not rec["is_norm_cvr_gz"]
+            or rec["split_guard"]
+            or not rec["allow_geo_dedup"]
+        ):
             continue
         geo = rec["geo"]
         if not geo.geo_code or geo.election_year is not None:
@@ -1554,17 +1865,34 @@ def select_canonical_cvr_keys(
         if not siblings:
             continue
         rec_et = geo.election_type
+        m_pre_bound = re.search(r"pre(20\d{2})(?:__|\b)", rec["cand"].source_r2_key, re.I)
+        max_year_excl = int(m_pre_bound.group(1)) if m_pre_bound else None
         compat_sibs = [
             s
             for s in siblings
-            if rec_et == "unknown"
-            or s["geo"].election_type == "unknown"
-            or s["geo"].election_type == rec_et
+            if (
+                max_year_excl is None
+                or s["geo"].election_year is None
+                or s["geo"].election_year < max_year_excl
+            )
+            and (
+                rec_et == "unknown"
+                or s["geo"].election_type == "unknown"
+                or s["geo"].election_type == rec_et
+            )
         ]
         if not compat_sibs:
             continue
-        distinct_cycles = {(s["geo"].election_year, s["geo"].election_type) for s in compat_sibs}
-        target_cycle: tuple[int | None, str] | None = None
+        distinct_cycles = {
+            (
+                s["geo"].election_year,
+                s["geo"].election_type,
+                s["geo"].election_date,
+                s["cycle_sub"],
+            )
+            for s in compat_sibs
+        }
+        target_cycle: tuple[int | None, str, str, str] | None = None
         if len(distinct_cycles) == 1:
             target_cycle = next(iter(distinct_cycles))
         else:
@@ -1576,16 +1904,29 @@ def select_canonical_cvr_keys(
                     if s["cand"].row_count == c.row_count and s["cand"].total_votes == c.total_votes
                 ]
                 match_cycles = {
-                    (s["geo"].election_year, s["geo"].election_type) for s in vote_matches
+                    (
+                        s["geo"].election_year,
+                        s["geo"].election_type,
+                        s["geo"].election_date,
+                        s["cycle_sub"],
+                    )
+                    for s in vote_matches
                 }
                 if len(match_cycles) == 1:
                     target_cycle = next(iter(match_cycles))
         if target_cycle is None:
             continue
-        t_yr, t_et = target_cycle
+        t_yr, t_et, t_edate, t_csub = target_cycle
         resolved_et = t_et if t_et != "unknown" else rec_et
-        rec["geo"] = replace(geo, election_year=t_yr, election_type=resolved_et)
-        gkey = (rec["bundle"], geo.geo_code, t_yr, t_et, rec["scope"])
+        resolved_edate = t_edate or geo.election_date
+        rec["geo"] = replace(
+            geo,
+            election_year=t_yr,
+            election_type=resolved_et,
+            election_date=resolved_edate,
+        )
+        rec["cycle_sub"] = t_csub
+        gkey = (rec["bundle"], geo.geo_code, t_yr, t_et, t_edate, t_csub, rec["scope"])
         stage1_groups.setdefault(gkey, []).append(rec)
 
     for grp in stage1_groups.values():
@@ -1594,7 +1935,7 @@ def select_canonical_cvr_keys(
             continue
         has_norm_sibling = any(r["is_norm_cvr_gz"] for r in survivors)
         if not has_norm_sibling:
-            # Also dedup exact same geo/year/type/scope within the same bundle even when
+            # Also dedup exact same geo/year/type/date/scope within the same bundle even when
             # formats differ (.xlsx vs .csv vs .zip), keeping deterministic winner.
             exts = {
                 r["cand"].source_r2_key.rsplit("/", 1)[-1].lower().split(".", 1)[-1]
@@ -1614,7 +1955,7 @@ def select_canonical_cvr_keys(
     # Stage 2: cross-file dedup strictly separated by trust_lane.
     stage2_groups: dict[tuple[Any, ...], list[dict[str, Any]]] = {}
     for rec in enriched:
-        if not rec["keep"]:
+        if not rec["keep"] or not rec["allow_geo_dedup"]:
             continue
         geo = rec["geo"]
         if not geo.geo_code or geo.election_year is None or rec["split_guard"]:
@@ -1624,6 +1965,8 @@ def select_canonical_cvr_keys(
             geo.geo_code,
             geo.election_year,
             geo.election_type,
+            geo.election_date,
+            rec["cycle_sub"],
             rec["scope"],
         )
         stage2_groups.setdefault(gkey, []).append(rec)
@@ -1641,7 +1984,7 @@ def select_canonical_cvr_keys(
             rec["stage"] = "stage2_cross_file"
 
     # If a quarantined oracle dup shares a surviving canonical keeper in the same
-    # (lane, geo, year, type, scope), point canonical_keeper_key at that winner.
+    # (lane, geo, year, type, date, cycle_sub, scope), point canonical_keeper_key at that winner.
     keepers_by_group: dict[tuple[Any, ...], str] = {}
     for rec in enriched:
         if rec["keep"]:
@@ -1651,6 +1994,8 @@ def select_canonical_cvr_keys(
                 geo.geo_code,
                 geo.election_year,
                 geo.election_type,
+                geo.election_date,
+                rec["cycle_sub"],
                 rec["scope"],
             )
             keepers_by_group[gkey] = rec["cand"].source_r2_key
@@ -1666,6 +2011,8 @@ def select_canonical_cvr_keys(
                 geo.geo_code,
                 geo.election_year,
                 geo.election_type,
+                geo.election_date,
+                rec["cycle_sub"],
                 rec["scope"],
             )
             keeper = keepers_by_group.get(gkey, "")
@@ -1685,6 +2032,7 @@ def select_canonical_cvr_keys(
                 partial_cvr_coverage=bool(rec["is_partial"]),
                 partial_reason=rec["partial_reason"],
                 stage=rec["stage"],
+                election_date=geo.election_date,
             )
         )
     return decisions

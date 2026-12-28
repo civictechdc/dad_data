@@ -1034,3 +1034,227 @@ def test_dataverse_trust_and_stage1_multi_year_guard() -> None:
     assert decs_match[b20].canonical_keeper_key == bgz
     assert decs_match[b22].keep is True
     assert decs_match[bgz].keep is True
+
+
+def test_review_fixes_geo_regexes_santa_fe_and_trust() -> None:
+    # P0 #1: Underscored multi-word, UT abbreviations, VDB 20xx single-underscore & 2022 primaries.
+    for key, exp_state, exp_geo in (
+        (
+            "raw/fetched-tier-bc/tier29b_cms_fresh_cvr/ut/ut_box_elder_2026p_public_cvr.xlsx",
+            "UT",
+            "49003",
+        ),
+        (
+            "raw/fetched-tier-bc/tier29b_cms_fresh_cvr/ut/ut_beaver_2026p_public_cvr.xlsx",
+            "UT",
+            "49001",
+        ),
+        (
+            "raw/fetched-tier-bc/tier21c_cvr_in_counties/ut/cvr_official/ut_slco_2026_general_cvr.csv.gz",
+            "UT",
+            "49035",
+        ),
+        (
+            "raw/fetched-tier-bc/tier21c_cvr_in_counties/ut/cvr_official/ut_washco_20251104_public_cvr.xlsx",
+            "UT",
+            "49053",
+        ),
+        ("raw/fetched-tier-bc/votedatabase_cvr_mirror/fl/2024_brevard_cvr.csv.gz", "FL", "12009"),
+        ("raw/fetched-tier-bc/votedatabase_cvr_mirror/ca/2024_marin_cvr.csv.gz", "CA", "06041"),
+        ("raw/fetched-tier-bc/votedatabase_cvr_mirror/co/2024_el_paso_cvr.csv.gz", "CO", "08041"),
+        ("raw/fetched-tier-bc/votedatabase_cvr_mirror/id/2024_gem_cvr.csv.gz", "ID", "16045"),
+        ("raw/fetched-tier-bc/votedatabase_cvr_mirror/id/2024_kootenai_cvr.csv.gz", "ID", "16055"),
+        (
+            "raw/fetched-tier-bc/votedatabase_cvr_mirror/2022_primaries/co/Boulder_CO_22_Primary.csv.gz",
+            "CO",
+            "08013",
+        ),
+        (
+            "raw/fetched-tier-bc/votedatabase_cvr_mirror/2022_primaries/co/Baca_Primary_2022_CVR_Export_20220708110704.csv-2022-8-5_22.8.5.csv.gz",
+            "CO",
+            "08009",
+        ),
+        # P1 #5: Santa Fe county vs nm_saf city
+        (
+            "raw/fetched-tier-bc/tier5_county_nm/nm_santafe_sos_2026_absentee_docs.pdf",
+            "NM",
+            "35049",
+        ),
+        (
+            "raw/fetched-tier-bc/tier18_greedy_polls/nm_santafe_kml/nm_santafe_drop_boxes.kml.gz",
+            "NM",
+            "35049",
+        ),
+        (
+            "raw/fetched-tier-bc/tier24c_wp_nr_civera_cvr/civera_graphql/nm/santa_fe/2024-11-05_ev3_santafenm_cvr.jsonl.gz",
+            "NM",
+            "35049",
+        ),
+        (
+            "raw/fetched-tier-bc/tier21c_cvr_in_counties/nm/cvr_rcv_mirror/rcv_report_NM_saf_2018_03.tar.xz",
+            "NM",
+            "CITY:3570500",
+        ),
+    ):
+        res = resolve_silver_geo(key)
+        assert (res.state_abbr, res.geo_code) == (exp_state, exp_geo), key
+
+    # Clock time _03_06_PM must not override 11-03-2020 election date.
+    res_elbert = resolve_silver_geo(
+        "raw/fetched-tier-bc/votedatabase_cvr_mirror/co/"
+        "pre2024__elbert__elbert-general-11-03-2020-report-11-16-2020_03_06_PM.xlsx"
+    )
+    assert res_elbert.election_date == "2020-11-03"
+
+    # Export date after export_ must not be mistaken for election_date.
+    res_marin = resolve_silver_geo(
+        "raw/fetched-tier-bc/votedatabase_cvr_mirror/ca/2024_marin_cvr_export_20241205.zip"
+    )
+    assert res_marin.election_date == ""
+
+    # P1 #4: Dataverse/VEST/ALARM/round2/acad_ civic trust + az_phoenix_mirror + mpls carve-out.
+    for key in (
+        "raw/fetched-tier-bc/tier18_greedy_dataverse_mirrors/round1_open_mirrors/alarm_census_vest_2020/al_2020_vtd.csv",
+        "raw/fetched-tier-bc/tier18_greedy_dataverse_mirrors/round1_open_mirrors/alarm_fifty_states_docs/README.md",
+        "raw/fetched-tier-bc/tier18_greedy_dataverse_mirrors/round2_wayback_and_faculty/shadowdocketdata_official/data.csv",
+        "companions-cache/eavs_big_harvests/w5_expansion/5e_precinct_gis/acad_vest_precincts/vest_2020_precinct_returns_centroids.parquet",
+        "raw/fetched-tier-bc/p2/w7d_wait_tenex/ri_2018_ds200_scanner_calibration/dataverse.unc.edu_d01f0c12f6.dat",
+    ):
+        assert (
+            infer_source_trust(key, existing_trust="official_or_primary")
+            == "civic_or_academic_reference"
+        ), key
+
+    assert (
+        infer_source_trust(
+            "raw/fetched-tier-bc/tier11_highroi_az2024/az_phoenix_mirror_2024_final_official_summary.pdf",
+            existing_trust="official_or_primary",
+        )
+        == "unverified_third_party_mirror"
+    )
+    assert (
+        infer_source_trust(
+            "raw/fetched-tier-bc/tier18_greedy_dataverse_mirrors/round1_open_mirrors/"
+            "minneapolis_official_cvr/2025/2025-Mayor-Cast-Vote-Record.csv"
+        )
+        == "official_or_primary"
+    )
+
+
+def test_all_us_counties_never_classify_as_precinct() -> None:
+    import json
+    from pathlib import Path
+
+    counties_path = (
+        Path(__file__).resolve().parent.parent
+        / "r2_silver_intake"
+        / "intake"
+        / "data"
+        / "counties_2022.json"
+    )
+    entries = json.loads(counties_path.read_text(encoding="utf-8"))["entries"]
+    assert len(entries) == 3235
+    for st, ck, _fips, label in entries:
+        for variant in (label, label.replace(" County", ""), ck):
+            assert _infer_jurisdiction_level(variant, state_abbr=st) != "precinct", (st, variant)
+    assert _infer_jurisdiction_level("Ward", state_abbr="ND") == "county"
+    assert _infer_jurisdiction_level("Ward County", state_abbr="TX") == "county"
+    assert _resolve_clarity_unit_fields("County", "Ward", "TX") == ("county", "Ward", "")
+
+
+def test_review_fixes_dedup_guards_scopes_dates_and_shards() -> None:
+    p_mpls = (
+        "raw/fetched-tier-bc/tier18_greedy_dataverse_mirrors/"
+        "round1_open_mirrors/minneapolis_official_cvr/"
+    )
+    p_vdb = "raw/fetched-tier-bc/votedatabase_cvr_mirror/"
+    p_civ = "raw/fetched-tier-bc/tier25a_civera_tail/civera_graphql/tx/tarrant/"
+    p_mke = "raw/fetched-tier-bc/tier25b_nr_offyear_gis/wi_2025s/milwaukee/"
+    p_pueblo = "raw/fetched-tier-bc/tier29b_cms_fresh_cvr/co/"
+    entries = [
+        # Distinct unresolved state_fallback counties must NEVER collapse each other.
+        {"source_r2_key": "raw/misc/ut/alpha_2026_cvr.csv", "bundle_key": "b1"},
+        {"source_r2_key": "raw/misc/ut/beta_2026_cvr.csv", "bundle_key": "b2"},
+        # Minneapolis per-contest CVRs & Final-RCV stay distinct.
+        {"source_r2_key": f"{p_mpls}2009/2009-Council-Ward-1-CVR.xls", "bundle_key": "mpls"},
+        {"source_r2_key": f"{p_mpls}2009/2009-Council-Ward-1-Final-RCV.xls", "bundle_key": "mpls"},
+        {"source_r2_key": f"{p_mpls}2025/2025-Mayor-Cast-Vote-Record.csv", "bundle_key": "mpls"},
+        {"source_r2_key": f"{p_mpls}2025/2025-BET-Cast-Vote-Record.csv", "bundle_key": "mpls"},
+        # MI per-contest files stay distinct.
+        {"source_r2_key": f"{p_vdb}mi/pre2024__chippewah__CVRHR1.csv.gz", "bundle_key": "mi"},
+        {
+            "source_r2_key": f"{p_vdb}mi/pre2024__chippewah__CVRPresidential.csv.gz",
+            "bundle_key": "mi",
+        },
+        {"source_r2_key": f"{p_vdb}mi/pre2024__chippewah__CVRSenate.csv.gz", "bundle_key": "mi"},
+        # Civera distinct election dates stay distinct.
+        {"source_r2_key": f"{p_civ}2024-03-05_ev2_tarranttx_cvr.jsonl.gz", "bundle_key": "civ"},
+        {"source_r2_key": f"{p_civ}2024-05-04_ev6_tarranttx_cvr.jsonl.gz", "bundle_key": "civ"},
+        # Bergen base + _-_1..2 + ballot_review10..11 all stay distinct.
+        {
+            "source_r2_key": f"{p_vdb}nj/pre2024__bergen__Bergen_2020_General_CVR_export.xlsx",
+            "bundle_key": "nj",
+        },
+        {
+            "source_r2_key": f"{p_vdb}nj/pre2024__bergen__Bergen_2020_General_CVR_export_-_1.xlsx",
+            "bundle_key": "nj",
+        },
+        {
+            "source_r2_key": f"{p_vdb}nj/pre2024__bergen__Bergen_2020_General_CVR_export_-_2.xlsx",
+            "bundle_key": "nj",
+        },
+        {
+            "source_r2_key": (
+                f"{p_vdb}nj/pre2024__bergen__Bergen_2020_General_ballot_review10.csv.gz"
+            ),
+            "bundle_key": "nj",
+        },
+        {
+            "source_r2_key": (
+                f"{p_vdb}nj/pre2024__bergen__Bergen_2020_General_ballot_review11.csv.gz"
+            ),
+            "bundle_key": "nj",
+        },
+        # DE ballot_review & export1..2 stay distinct.
+        {"source_r2_key": f"{p_vdb}de/all_ge2020_ballot_review_csv.tar.gz", "bundle_key": "de"},
+        {"source_r2_key": f"{p_vdb}de/all_ge2020_cvr_export1.csv.gz", "bundle_key": "de"},
+        {"source_r2_key": f"{p_vdb}de/all_ge2020_cvr_export2.csv.gz", "bundle_key": "de"},
+        # pre2024__ must NEVER fold into a 2024 sibling.
+        {"source_r2_key": f"{p_vdb}oh/pre2024__monroe__cvr.csv.gz", "bundle_key": "oh"},
+        {"source_r2_key": f"{p_vdb}oh/2024__monroe__cvr.csv.gz", "bundle_key": "oh"},
+        # Hyphenated 1-of-4 / 4-of-4, CG49 / CG50, Sauk feb/apr/aug, and distinct artifact scopes.
+        {
+            "source_r2_key": (
+                f"{p_mke}1c219087_4-1-25-Spring-Election---Cast-Vote-Record-1-of-4.xlsx"
+            ),
+            "bundle_key": "wi_mke",
+        },
+        {
+            "source_r2_key": (
+                f"{p_mke}08b87d74_4-1-25-Spring-Election---Cast-Vote-Record---4-of-4.xlsx"
+            ),
+            "bundle_key": "wi_mke",
+        },
+        {
+            "source_r2_key": (
+                f"{p_vdb}ca/pre2024__san_diego__CVR_Export_20220329143949CG49.csv.gz"
+            ),
+            "bundle_key": "ca_sd",
+        },
+        {
+            "source_r2_key": (
+                f"{p_vdb}ca/pre2024__san_diego__CVR_Export_20220329145305CG50.csv.gz"
+            ),
+            "bundle_key": "ca_sd",
+        },
+        {"source_r2_key": f"{p_vdb}wi/Sauk__feb2020cvrreport_1_.xlsx", "bundle_key": "wi_sauk"},
+        {"source_r2_key": f"{p_vdb}wi/Sauk__apr2020cvrreport_1_.xlsx", "bundle_key": "wi_sauk"},
+        {"source_r2_key": f"{p_vdb}wi/Sauk__aug2020cvrreport_1_.xlsx", "bundle_key": "wi_sauk"},
+        {"source_r2_key": f"{p_pueblo}pueblo_2022g_cvr_redacted.xlsx", "bundle_key": "co_pueblo"},
+        {
+            "source_r2_key": f"{p_pueblo}pueblo_2022g_recount_cvr_redacted.xlsx",
+            "bundle_key": "co_pueblo",
+        },
+    ]
+    decisions = select_canonical_cvr_keys(entries)
+    assert all(d.keep for d in decisions), [d for d in decisions if not d.keep]
