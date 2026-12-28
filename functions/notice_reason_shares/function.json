@@ -10,6 +10,11 @@
   ],
   "files": [
     "functions/notice_reason_shares/run.py",
+    "functions/notice_reason_shares/rules.py",
+    "functions/_eavs_core/io_helpers.py",
+    "functions/_eavs_core/fips_helpers.py",
+    "functions/_eavs_core/sentinels.py",
+    "functions/_eavs_core/coverage.py",
     "uv.lock"
   ],
   "inputs": {
@@ -560,5 +565,154 @@
       "type": "Boolean"
     }
   ],
-  "tests": []
+  "tests": [
+    {
+      "name": "ga_2024_shares_and_pre_2024_excluded",
+      "inputs": {
+        "survey": [
+          {
+            "eavs_row_id": "2022|GA|1300100000",
+            "Year": 2022,
+            "State_Abbr": "GA",
+            "State_Full": "Georgia",
+            "FIPSCode": "1300100000",
+            "Jurisdiction_Name": "APPLING COUNTY",
+            "regist_tot": 900.0,
+            "turnout_tot": 700.0,
+            "confnotc_tot": 100.0,
+            "confrsn_moved": 50.0
+          },
+          {
+            "eavs_row_id": "2024|GA|1300100000",
+            "Year": 2024,
+            "State_Abbr": "GA",
+            "State_Full": "Georgia",
+            "FIPSCode": "1300100000",
+            "Jurisdiction_Name": "APPLING COUNTY",
+            "regist_tot": 1000.0,
+            "turnout_tot": 800.0,
+            "confnotc_tot": 200.0,
+            "confrsn_moved": 80.0,
+            "confrsn_novote": 40.0,
+            "confrsn_oth1": 10.0,
+            "confrsn_oth2": 10.0
+          }
+        ],
+        "answer_codes": []
+      },
+      "expected": [
+        {
+          "Year": 2024,
+          "State_Abbr": "GA",
+          "reason_key": "confrsn_convic",
+          "share_of_notices": null,
+          "meets_coverage_threshold": false
+        },
+        {
+          "Year": 2024,
+          "State_Abbr": "GA",
+          "reason_key": "confrsn_death",
+          "share_of_notices": null,
+          "meets_coverage_threshold": false
+        },
+        {
+          "Year": 2024,
+          "State_Abbr": "GA",
+          "reason_key": "confrsn_duplicate",
+          "share_of_notices": null,
+          "meets_coverage_threshold": false
+        },
+        {
+          "Year": 2024,
+          "State_Abbr": "GA",
+          "reason_key": "confrsn_incomp",
+          "share_of_notices": null,
+          "meets_coverage_threshold": false
+        },
+        {
+          "Year": 2024,
+          "State_Abbr": "GA",
+          "reason_key": "confrsn_license",
+          "share_of_notices": null,
+          "meets_coverage_threshold": false
+        },
+        {
+          "Year": 2024,
+          "State_Abbr": "GA",
+          "reason_key": "confrsn_moved",
+          "share_of_notices": 0.4,
+          "meets_coverage_threshold": true
+        },
+        {
+          "Year": 2024,
+          "State_Abbr": "GA",
+          "reason_key": "confrsn_nocontct",
+          "share_of_notices": null,
+          "meets_coverage_threshold": false
+        },
+        {
+          "Year": 2024,
+          "State_Abbr": "GA",
+          "reason_key": "confrsn_novote",
+          "share_of_notices": 0.2,
+          "meets_coverage_threshold": true
+        },
+        {
+          "Year": 2024,
+          "State_Abbr": "GA",
+          "reason_key": "confrsn_other",
+          "share_of_notices": 0.1,
+          "meets_coverage_threshold": true
+        },
+        {
+          "Year": 2024,
+          "State_Abbr": "GA",
+          "reason_key": "confrsn_routine",
+          "share_of_notices": null,
+          "meets_coverage_threshold": false
+        },
+        {
+          "Year": 2024,
+          "State_Abbr": "GA",
+          "reason_key": "confrsn_undeliv",
+          "share_of_notices": null,
+          "meets_coverage_threshold": false
+        },
+        {
+          "Year": 2024,
+          "State_Abbr": "GA",
+          "reason_key": "confrsn_voterreq",
+          "share_of_notices": null,
+          "meets_coverage_threshold": false
+        }
+      ]
+    },
+    {
+      "name": "pre_2024_only_returns_empty",
+      "inputs": {
+        "survey": [
+          {
+            "eavs_row_id": "2022|GA|1300100000",
+            "Year": 2022,
+            "State_Abbr": "GA",
+            "State_Full": "Georgia",
+            "FIPSCode": "1300100000",
+            "Jurisdiction_Name": "APPLING COUNTY",
+            "confnotc_tot": 100.0,
+            "confrsn_moved": 50.0
+          }
+        ],
+        "answer_codes": []
+      },
+      "expected": []
+    },
+    {
+      "name": "empty_survey_returns_empty",
+      "inputs": {
+        "survey": [],
+        "answer_codes": []
+      },
+      "expected": []
+    }
+  ]
 }
