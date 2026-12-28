@@ -1,0 +1,151 @@
+// The table that sets two to four places side by side, and the rule that every turnout in it divides by the same people.
+
+import React from 'react';
+import { Link } from 'react-router-dom';
+import type { TOPICS } from '../../server/topics';
+import { BASIS_WORDS, commonBasis } from '../../server/turnout';
+import type { StateMeasureCompare } from '../../server/types';
+import type { SortState } from '../sort';
+import { MeasureLink } from './PlaceText';
+import { SortHeader } from './SortableTable';
+import { StatusChip } from './UiPrimitives';
+
+export interface Place {
+  id: string;
+  name: string;
+  to: string;
+  year: number;
+  comparedWith: string;
+  measures: StateMeasureCompare[];
+  /** A state's turnout on each basis that it has a number for. Counties have none. */
+  turnouts: StateMeasureCompare[];
+}
+
+/** A topic with its measures, each by its key and name. There is no topic where the reader sorted the measures. */
+export interface Group {
+  topic: (typeof TOPICS)[number] | null;
+  rows: Array<[string, string]>;
+}
+
+/**
+ * Puts the turnouts of these places on one basis. On its own page a state shows the best rate that it has, and in some years
+ * that is of eligible citizens for one state and of voting-age citizens for the next. A state without a rate on the common
+ * basis gets none here, because its other rate would only look like a higher or lower turnout.
+ */
+export function onOneBasis(places: Place[]): Place[] {
+  const basis = commonBasis((b) => places.flatMap((p) => p.turnouts.filter((t) => t.denominatorBasis === b)));
+  const same = (p: Place, own: StateMeasureCompare): StateMeasureCompare =>
+    p.turnouts.find((t) => t.denominatorBasis === basis) ?? { ...own, value: null, formattedValue: `No rate of ${BASIS_WORDS[basis].nounPlural}` };
+  return places.map((p) => ({ ...p, measures: p.measures.map((m) => (m.key === 'turnout_rate' && m.value !== null ? same(p, m) : m)) }));
+}
+
+interface Props {
+  places: Place[];
+  groups: Group[];
+  sort: SortState | null;
+  onSort: (id: string, highestFirst: boolean) => void;
+  onRemove: (id: string) => void;
+  year?: number;
+}
+
+export function CompareTable({ places, groups, sort, onSort, onRemove, year }: Props) {
+  return (
+    <div className="table-scroll" tabIndex={0} role="region" aria-label="Places side by side">
+      <table className="dd-table">
+        <caption className="sr-only">{places.map((p) => p.name).join(', ')}: each measure, and how it compares</caption>
+        <thead>
+          <tr>
+            <SortHeader
+              label="Measure"
+              dir={sort?.key === 'measure' ? sort.dir : null}
+              onSort={() => onSort('measure', false)}
+            />
+            {places.map((p) => (
+              <SortHeader
+                key={p.id}
+                label={p.name}
+                sortName={`how ${p.name} compares with ${p.comparedWith}`}
+                dir={sort?.key === p.id ? sort.dir : null}
+                onSort={() => onSort(p.id, true)}
+                className="!whitespace-normal min-w-[132px] sm:min-w-[160px] align-top"
+                below={
+                  <>
+                    <span className="block font-normal text-[var(--ink-muted)] normal-case">
+                      {p.year}, against {p.comparedWith}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onRemove(p.id)}
+                      className="bg-transparent border-0 p-0 min-h-11 text-[13px] text-[var(--ink-soft)] underline cursor-pointer normal-case"
+                      aria-label={`Remove ${p.name}`}
+                    >
+                      Remove
+                    </button>
+                  </>
+                }
+              >
+                <Link to={p.to} className="text-[15px] font-semibold text-[var(--blue)] hover:underline normal-case">
+                  {p.name}
+                </Link>
+              </SortHeader>
+            ))}
+          </tr>
+        </thead>
+        {groups.map((g) => (
+          <tbody key={g.topic?.slug ?? 'sorted'}>
+            {g.topic && (
+              <tr>
+                <th scope="rowgroup" colSpan={places.length + 1} className="text-left bg-[var(--paper-sunk)]">
+                  <Link to={`/topics/${g.topic.slug}`} className="text-[var(--ink)] hover:underline">
+                    {g.topic.name}
+                  </Link>
+                </th>
+              </tr>
+            )}
+            {g.rows.map(([mk, label]) => (
+              <tr key={mk}>
+                <th
+                  scope="row"
+                  className="min-w-[116px] sm:min-w-[200px]"
+                >
+                  <MeasureLink
+                    measure={mk}
+                    view={{ level: places.every((p) => /^\d/.test(p.id) && p.measures.some((m) => m.key === mk)) ? 'county' : 'state', year }}
+                  >
+                    {label}
+                  </MeasureLink>
+                </th>
+                {places.map((p) => {
+                  const m = p.measures.find((x) => x.key === mk);
+                  return (
+                    <td key={p.id}>
+                      {!m ? (
+                        <span className="text-[13px] text-[var(--ink-muted)]">States only</span>
+                      ) : m.value === null ? (
+                        <span className="text-[13px] text-[var(--ink-muted)]">{m.formattedValue}</span>
+                      ) : (
+                        <>
+                          <span className="block font-mono-data text-[16px] font-semibold mb-1">{m.formattedValue}</span>
+                          {m.denominatorBasis && <span className="block text-[13px] text-[var(--ink-soft)] mb-1">of {BASIS_WORDS[m.denominatorBasis].nounPlural}</span>}
+                          <StatusChip status={m.status} label={m.statusLabel} />
+                          {m.partialCoverage !== null && m.partialCoverage !== undefined && (
+                            <span
+                              title={m.coverageNote ?? undefined}
+                              className="block font-mono-data text-[12px] text-[var(--orange-deep)] mt-1"
+                            >
+                              ~{Math.round(m.partialCoverage * 100)}% of voters
+                            </span>
+                          )}
+                        </>
+                      )}
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        ))}
+      </table>
+    </div>
+  );
+}

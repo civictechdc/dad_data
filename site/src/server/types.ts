@@ -4,7 +4,7 @@ import type { DataLine } from './show-data.js';
 import type { Missing } from './offices.js';
 import type { CountyPressKitProvenance } from './county-press-kit.js';
 import type { TrendView } from './survey-series.js';
-import type { WithBasis } from './turnout.js';
+import type { TurnoutKpis, WithBasis } from './turnout.js';
 
 /** How a measure's value is written. `points` is a gap between two shares. */
 export type MeasureUnit =
@@ -774,12 +774,9 @@ export interface StateDetailResponse {
   governanceBanner?: string | null;
   vcuAvailable?: boolean;
   vcuCount?: number;
-  kpis: {
+  kpis: TurnoutKpis & {
     registeredVoters: number | null;
     turnoutTotal: number | null;
-    turnoutRate: number | null;
-    /** Whose turnout the rate is, as the sentence under the ballots says it. */
-    turnoutOf: string;
     shown: Record<string, string>;
     countyCount: number;
     reportingPct: number | null;
@@ -794,6 +791,8 @@ export interface StateDetailResponse {
   unusualTotal: UnusualNumbers | null;
   districts: DistrictSummary[];
   measures: StateMeasureCompare[];
+  /** Turnout of eligible citizens and of voting-age citizens, where the state has them. Two states can only be compared on the same one. */
+  turnouts: StateMeasureCompare[];
   findings: FindingCardSummary[];
   countyGrid: CountyGridTile[];
   furthestCounties: CountyGridTile[];

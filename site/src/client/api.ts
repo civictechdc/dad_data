@@ -21,7 +21,7 @@ import type {
   ZipPlace,
   TownDetailResponse,
 } from '../server/types';
-import type { WithBasis } from '../server/turnout';
+import { readTurnoutKpis, type WithBasis } from '../server/turnout';
 import type { WaitTimesPayload } from '../server/wait-times';
 import { fetchJson } from './transport';
 
@@ -142,6 +142,11 @@ export interface ExploreQueryParams {
   pageSize?: number;
 }
 
+// The static site's answers keep their address from one version to the next, so a page can get one that an older version
+// saved. That one doesn't say whose turnout a rate is, and has no second rate to compare with.
+export const readAllStates = (saved: AllStatesSummaryResponse): AllStatesSummaryResponse => ({ ...saved, turnoutLabel: saved.turnoutLabel ?? 'Turnout of eligible voters' });
+export const readStateDetail = (saved: StateDetailResponse): StateDetailResponse => ({ ...saved, kpis: readTurnoutKpis(saved.kpis), turnouts: saved.turnouts ?? [] });
+
 export type ZipLookup = ZipPlace & Pick<ZipAreaResponse, 'electionMail'>;
 
 export const api = {
@@ -206,7 +211,7 @@ export const api = {
     if (year !== undefined) sp.set('year', String(year));
     if (measure) sp.set('measure', measure);
     const qs = sp.toString();
-    return fetchJson<AllStatesSummaryResponse>(`/api/places/states${qs ? `?${qs}` : ''}`);
+    return fetchJson<AllStatesSummaryResponse>(`/api/places/states${qs ? `?${qs}` : ''}`).then(readAllStates);
   },
 
   getStateDetail(
@@ -220,7 +225,7 @@ export const api = {
     const qs = sp.toString();
     return fetchJson<StateDetailResponse>(
       `/api/places/state/${encodeURIComponent(stateAbbr)}${qs ? `?${qs}` : ''}`,
-    );
+    ).then(readStateDetail);
   },
 
   /** Null for a number that isn't a ZIP code we know. */

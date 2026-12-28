@@ -1,27 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api, type CountyOption } from '../api';
-import type { StateMeasureCompare } from '../../server/types';
 import { TOPICS } from '../../server/topics';
-import { ErrorState, LoadingState, StatusChip } from '../components/UiPrimitives';
-import { MeasureLink } from '../components/PlaceText';
-import { SortHeader } from '../components/SortableTable';
+import { CompareTable, onOneBasis, type Group, type Place } from '../components/CompareTable';
+import { ErrorState, LoadingState } from '../components/UiPrimitives';
 import { compareSortValues, nextSort, type SortState } from '../sort';
 import { standing } from '../../server/analytics';
-import { BASIS_WORDS } from '../../server/turnout';
 import { usePageTitle } from '../site';
 import { useLatest } from '../use-latest';
 
 const MAX_PLACES = 4;
-
-interface Place {
-  id: string;
-  name: string;
-  to: string;
-  year: number;
-  comparedWith: string;
-  measures: StateMeasureCompare[];
-}
 
 /** A place is a state's two letters or a county's five-digit code. */
 async function loadPlace(id: string, year?: number): Promise<Place> {
@@ -34,6 +22,7 @@ async function loadPlace(id: string, year?: number): Promise<Place> {
       year: c.year,
       comparedWith: 'similar counties',
       measures: c.measures,
+      turnouts: [],
     };
   }
   const s = await api.getStateDetail(id, year);
@@ -44,6 +33,7 @@ async function loadPlace(id: string, year?: number): Promise<Place> {
     year: s.year,
     comparedWith: 'other states',
     measures: s.measures,
+    turnouts: s.turnouts,
   };
 }
 
@@ -94,7 +84,7 @@ export function ComparePage() {
       }),
       ({ all, loaded }) => {
         setStates(all);
-        setPlaces(loaded.filter((p) => p !== null));
+        setPlaces(onOneBasis(loaded.filter((p) => p !== null)));
         setUnknown(ids.filter((_, i) => loaded[i] === null));
       },
       setError,
@@ -151,7 +141,7 @@ export function ComparePage() {
           .sort((a, b) => compareSortValues(a.by, b.by, sort.dir))
           .map((x) => x.row)
       : null;
-  const groups: Array<{ topic: (typeof TOPICS)[number] | null; rows: Array<[string, string]> }> = sortedRows
+  const groups: Group[] = sortedRows
     ? [{ topic: null, rows: sortedRows }]
     : rowsByTopic;
   const years = new Set(places.map((p) => p.year));
@@ -269,102 +259,7 @@ export function ComparePage() {
                 </button>
               )}
             </div>
-            <div className="table-scroll" tabIndex={0} role="region" aria-label="Places side by side">
-              <table className="dd-table">
-                <thead>
-                  <tr>
-                    <SortHeader
-                      label="Measure"
-                      dir={sort?.key === 'measure' ? sort.dir : null}
-                      onSort={() => setSort(nextSort(sort, 'measure', false))}
-                    />
-                    {places.map((p) => (
-                      <SortHeader
-                        key={p.id}
-                        label={p.name}
-                        sortName={`how ${p.name} compares with ${p.comparedWith}`}
-                        dir={sort?.key === p.id ? sort.dir : null}
-                        onSort={() => setSort(nextSort(sort, p.id, true))}
-                        className="!whitespace-normal min-w-[132px] sm:min-w-[160px] align-top"
-                        below={
-                          <>
-                            <span className="block font-normal text-[var(--ink-muted)] normal-case">
-                              {p.year}, against {p.comparedWith}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => setIds(ids.filter((x) => x !== p.id))}
-                              className="bg-transparent border-0 p-0 min-h-[32px] text-[13px] text-[var(--ink-soft)] underline cursor-pointer normal-case"
-                              aria-label={`Remove ${p.name}`}
-                            >
-                              Remove
-                            </button>
-                          </>
-                        }
-                      >
-                        <Link to={p.to} className="text-[15px] font-semibold text-[var(--blue)] hover:underline normal-case">
-                          {p.name}
-                        </Link>
-                      </SortHeader>
-                    ))}
-                  </tr>
-                </thead>
-                {groups.map((g) => (
-                  <tbody key={g.topic?.slug ?? 'sorted'}>
-                    {g.topic && (
-                      <tr>
-                        <th scope="rowgroup" colSpan={places.length + 1} className="text-left bg-[var(--paper-sunk)]">
-                          <Link to={`/topics/${g.topic.slug}`} className="text-[var(--ink)] hover:underline">
-                            {g.topic.name}
-                          </Link>
-                        </th>
-                      </tr>
-                    )}
-                    {g.rows.map(([mk, label]) => (
-                      <tr key={mk}>
-                        <th
-                          scope="row"
-                          className="min-w-[116px] sm:min-w-[200px]"
-                        >
-                          <MeasureLink
-                            measure={mk}
-                            view={{ level: places.every((p) => /^\d/.test(p.id) && p.measures.some((m) => m.key === mk)) ? 'county' : 'state', year }}
-                          >
-                            {label}
-                          </MeasureLink>
-                        </th>
-                        {places.map((p) => {
-                          const m = p.measures.find((x) => x.key === mk);
-                          return (
-                            <td key={p.id}>
-                              {!m ? (
-                                <span className="text-[13px] text-[var(--ink-muted)]">States only</span>
-                              ) : m.value === null ? (
-                                <span className="text-[13px] text-[var(--ink-muted)]">{m.formattedValue}</span>
-                              ) : (
-                                <>
-                                  <span className="block font-mono-data text-[16px] font-semibold mb-1">{m.formattedValue}</span>
-                                  {m.denominatorBasis && <span className="block text-[13px] text-[var(--ink-soft)] mb-1">of {BASIS_WORDS[m.denominatorBasis].nounPlural}</span>}
-                                  <StatusChip status={m.status} label={m.statusLabel} />
-                                  {m.partialCoverage !== null && m.partialCoverage !== undefined && (
-                                    <span
-                                      title={m.coverageNote ?? undefined}
-                                      className="block font-mono-data text-[12px] text-[var(--orange-deep)] mt-1"
-                                    >
-                                      ~{Math.round(m.partialCoverage * 100)}% of voters
-                                    </span>
-                                  )}
-                                </>
-                              )}
-                            </td>
-                          );
-                        })}
-                      </tr>
-                    ))}
-                  </tbody>
-                ))}
-              </table>
-            </div>
+            <CompareTable places={places} groups={groups} sort={sort} onSort={(id, highestFirst) => setSort(nextSort(sort, id, highestFirst))} onRemove={(id) => setIds(ids.filter((x) => x !== id))} year={year} />
           </>
         )}
       </div>

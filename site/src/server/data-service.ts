@@ -6,6 +6,7 @@ import { dataBehindCounty, dataBehindState, spreadLine } from './show-data.js';
 import { MIN_CASES } from './small-counties.js';
 import { loadReportingTrend, readReportingTrend } from './survey-series.js';
 import { MOST_VOTERS, partialShare, provisionalOutcomes, workersWithVoters } from './state-rate-math.js';
+import { DENOMINATOR_BASES, turnoutKpis } from './turnout.js';
 import { comparedFiles, loadMoreAnswers, otherAnswers, votesForPresident } from './compared.js';
 import { exploreCsv, exploreData, type ExploreQueryParams } from './explore.js';
 import { comparedNumber, compareWithSimilar, compareWithState, similarCounties } from './peers.js';
@@ -1973,6 +1974,19 @@ function measureLine(
   };
 }
 
+/** A state's number for one measure, next to those of the other states. Their turnout is of the same citizens as its own. */
+function stateLine(store: CoreStore, { abbr, name }: StateMeta, key: string, year: number, metric: Metric): StateMeasureCompare {
+  const peers = [...metricsByState(store, year, key, metric.denominatorBasis)].filter(([other]) => other !== abbr).map(([, m]) => m.value);
+  const cmp = classifyVsPeers(metric.value, peers, { minAbsoluteDiff: minGapFor(MEASURE_SPECS[key]!.unit) });
+  const more = key === 'turnout_rate' ? behindTurnout(metric, stateTotals(store, abbr, year).turnoutTotal) : '';
+  return measureLine(store, key, year, metric, cmp, 'state', name, null, more, { spread: spreadLine(metric, key), data: dataBehindState(store, abbr, year, key, metric) });
+}
+
+/** A state's turnout on each basis that it has a number for. */
+export const stateTurnouts = (store: CoreStore, state: StateMeta, year: number): StateMeasureCompare[] =>
+  DENOMINATOR_BASES.map((basis) => computeStateMetric(store, state.abbr, year, 'turnout_rate', basis))
+    .filter((metric) => metric.value !== null)
+    .map((metric) => stateLine(store, state, 'turnout_rate', year, metric));
 
 const TABLE_RATES = ['mail_rejection_rate', 'mail_return_rate', 'purge_rate'];
 const shownRates = (year: number, metric: (key: string) => Metric): Record<string, string> =>
@@ -2043,12 +2057,7 @@ export async function getStateDetail(
   const totals = stateTotals(store, abbr, year);
   const turnout = ownStateMetric(store, abbr, year, 'turnout_rate');
   const unusual = await unusualInState(store, abbr, st.name, year);
-  const { measures } = tellUnusual(measureKeys.map((mk) => {
-    const metric = ownStateMetric(store, abbr, year, mk);
-    const peers = [...metricsByState(store, year, mk, metric.denominatorBasis)].filter(([other]) => other !== abbr).map(([, m]) => m.value);
-    const behind = { spread: spreadLine(metric, mk), data: dataBehindState(store, abbr, year, mk, metric) };
-    return measureLine(store, mk, year, metric, classifyVsPeers(metric.value, peers, { minAbsoluteDiff: minGapFor(MEASURE_SPECS[mk]!.unit) }), 'state', st.name, null, mk === 'turnout_rate' ? behindTurnout(metric, totals.turnoutTotal) : '', behind);
-  }), unusual.total);
+  const { measures } = tellUnusual(measureKeys.map((mk) => stateLine(store, st, mk, year, ownStateMetric(store, abbr, year, mk))), unusual.total);
 
   // County grid for the chosen measure. Each county is compared with similar counties in every state.
   const stateErrata = store.errataByState.get(abbr) ?? [];
@@ -2214,8 +2223,7 @@ export async function getStateDetail(
     kpis: {
       ...totals,
       shown: shownTotals(totals.registeredVoters, totals.turnoutTotal, heldBack, stateOffices),
-      turnoutRate: turnout.value,
-      turnoutOf: wordsFor('turnout_rate', [turnout]).nounPlural,
+      ...turnoutKpis(turnout),
       countyCount: stateCounties.length,
       reportingPct,
       reportingTier: str(sc?.completeness_tier) || 'unscored',
@@ -2232,6 +2240,7 @@ export async function getStateDetail(
     unusualTotal: unusual.total,
     districts: await districtsInState(store, abbr),
     measures,
+    turnouts: stateTurnouts(store, st, year),
     findings: store.findings
       .filter((f) => f.stateAbbr === abbr)
       .map(toCardSummary),

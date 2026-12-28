@@ -2,12 +2,18 @@
 // rate must say which it is, and no map, ranking, typical value or line over the years may mix them.
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { MemoryRouter } from 'react-router-dom';
+import { readAllStates, readStateDetail, type AllStatesSummaryResponse } from '../client/api.js';
+import { CompareTable, onOneBasis, type Place } from '../client/components/CompareTable.js';
 import { computeStateMetric, metricsByState, ownStateMetric } from './core-store.js';
-import { buildCoreStoreFromTables } from './data-service.js';
+import { buildCoreStoreFromTables, stateTurnouts } from './data-service.js';
 import { exploreCsv, exploreData } from './explore.js';
 import { dataBehindState } from './show-data.js';
 import { noMetric } from './state-rate-math.js';
-import { commonBasis, turnoutOn, type TurnoutFacts } from './turnout.js';
+import { commonBasis, turnoutKpis, turnoutOn, type TurnoutFacts } from './turnout.js';
+import type { StateDetailResponse } from './types.js';
 import { buildStateTileMap } from './views.js';
 
 const NAMES = { AL: 'Alabama', GA: 'Georgia', IA: 'Iowa', OH: 'Ohio', VA: 'Virginia', PR: 'Puerto Rico' };
@@ -24,7 +30,7 @@ const MART1 = [
   row(2022, 'AL', 400, 1000, 400, 1250), row(2022, 'GA', 500, 1000, 500, 1250), row(2022, 'OH', 600, 1000, 600, 1250),
   row(2022, 'VA', null, 1000, 450, 1250), row(2022, 'IA', null, null, 900, 1000), row(2022, 'PR', null, null, 480, 1000),
   // 2024: UF has published one state so far.
-  row(2024, 'AL', 700, 1000, 700, 1250), row(2024, 'GA', null, null, 500, 1250), row(2024, 'OH', null, null, 600, 1250),
+  row(2024, 'AL', 700, 1000, 700, 1250), row(2024, 'GA', null, null, 800, 1250), row(2024, 'OH', null, null, 600, 1250),
   row(2024, 'VA', null, null, 650, 1250), row(2024, 'IA', null, null, null, 1000), row(2024, 'PR', null, null, 500, 1000),
 ];
 const store = buildCoreStoreFromTables({
@@ -66,8 +72,8 @@ test("the survey's ballots stand in for a count that UF lacks, over UF's eligibl
 test('states that are set side by side have one basis', () => {
   // Iowa's 90% of voting-age citizens would lead a ranking of rates that divide by eligible citizens.
   assert.deepEqual(rates(metricsByState(store, 2022, 'turnout_rate')), { AL: 0.4, GA: 0.5, OH: 0.6, VA: 0.45 });
-  // Alabama's 70% of eligible citizens would lead a ranking of the others, so its other rate is in the list.
-  assert.deepEqual(rates(metricsByState(store, 2024, 'turnout_rate')), { AL: 0.56, GA: 0.4, OH: 0.48, VA: 0.52 });
+  // Alabama's 70% of eligible citizens would lead a ranking of the others, so its other rate is in the list. Georgia leads that.
+  assert.deepEqual(rates(metricsByState(store, 2024, 'turnout_rate')), { AL: 0.56, GA: 0.64, OH: 0.48, VA: 0.52 });
   for (const year of [2022, 2024]) {
     const bases = new Set([...metricsByState(store, year, 'turnout_rate').values()].flatMap((m) => m.denominatorBasis ?? []));
     assert.equal(bases.size, 1, `${year}`);
@@ -79,6 +85,47 @@ test('states that are set side by side have one basis', () => {
   assert.match(map(2024).description, /^Of the citizens old enough to vote, .* Some of them may not vote/);
   const iowa = map(2022).states.find((s) => s.stateAbbr === 'IA')!;
   assert.deepEqual([iowa.value, iowa.level, iowa.denominatorBasis], [null, 0, undefined]);
+});
+
+/** A state on the page that compares places. Its own page has the rate that `ownStateMetric` picks. */
+const compared = (abbr: State, year: number, only?: 'uf_vep' | 'acs_cvap'): Place => {
+  const turnouts = stateTurnouts(store, store.statesByAbbr.get(abbr)!, year).filter((t) => !only || t.denominatorBasis === only);
+  const own = ownStateMetric(store, abbr, year, 'turnout_rate');
+  return { id: abbr, name: NAMES[abbr], to: `/places/${abbr}`, year, comparedWith: 'other states', turnouts, measures: turnouts.filter((t) => t.value === own.value) };
+};
+const table = (places: Place[]) =>
+  renderToStaticMarkup(React.createElement(MemoryRouter, null, React.createElement(CompareTable, { places, groups: [{ topic: null, rows: [['turnout_rate', 'Turnout']] }], sort: null, onSort: () => {}, onRemove: () => {} })));
+
+test('places that a reader compares have one basis, though each state shows its best rate on its own page', () => {
+  // By their own pages, Alabama's 70% (of eligible citizens) is above Georgia's 64% (of voting-age citizens).
+  const own = [compared('AL', 2024), compared('GA', 2024)];
+  assert.deepEqual(own.map((p) => [p.measures[0]!.formattedValue, p.measures[0]!.denominatorBasis]), [['70.0%', 'uf_vep'], ['64.0%', 'acs_cvap']]);
+  // Out of the same people it is the other way round.
+  const same = onOneBasis(own);
+  assert.deepEqual(same.map((p) => [p.measures[0]!.value, p.measures[0]!.denominatorBasis]), [[0.56, 'acs_cvap'], [0.64, 'acs_cvap']]);
+  const html = table(same);
+  assert.match(html, /56\.0%.*of voting-age citizens.*64\.0%.*of voting-age citizens/s);
+  assert.doesNotMatch(html, /70\.0%|of eligible citizens/);
+
+  // Where both have both, the better count of citizens stays.
+  assert.deepEqual(onOneBasis([compared('AL', 2022), compared('GA', 2022)]).map((p) => p.measures[0]!.formattedValue), ['40.0%', '50.0%']);
+  // Two states without a rate in common: one of them gets none, and never the other kind.
+  const apart = onOneBasis([compared('AL', 2024, 'uf_vep'), compared('GA', 2024)]);
+  assert.deepEqual(apart.map((p) => p.measures[0]!.formattedValue), ['70.0%', 'No rate of eligible citizens']);
+  assert.doesNotMatch(table(apart), /64\.0%|voting-age/);
+});
+
+test('an answer that another version of the site saved never gives "NaN%" or "undefined"', () => {
+  const sentence = ({ kpis }: Pick<StateDetailResponse, 'kpis'>) => (kpis.turnoutRate === null ? null : `${(kpis.turnoutRate * 100).toFixed(1)}% of ${kpis.turnoutOf}`);
+  // A new page and an old answer, which has the rate's former name and no second rate.
+  const old = (turnoutRateCvap: number | null) => readStateDetail({ kpis: { turnoutTotal: 5, turnoutRateCvap } } as unknown as StateDetailResponse);
+  assert.deepEqual([sentence(old(0.484)), sentence(old(null)), old(0.484).turnouts], ['48.4% of eligible voters', null, []]);
+  assert.equal(readAllStates({ states: [] } as unknown as AllStatesSummaryResponse).turnoutLabel, 'Turnout of eligible voters');
+
+  // A new answer says whose turnout it is. An old page reads the former name, writes "of eligible voters" after the rate, and nothing where it is null.
+  const now = (abbr: State) => readStateDetail({ kpis: turnoutKpis(ownStateMetric(store, abbr, 2022, 'turnout_rate')) } as StateDetailResponse);
+  assert.deepEqual([sentence(now('AL')), now('AL').kpis.turnoutRateCvap], ['40.0% of eligible citizens', 0.4]);
+  assert.deepEqual([sentence(now('PR')), now('PR').kpis.turnoutRateCvap], ['48.0% of voting-age citizens', null]);
 });
 
 test('a state or two without an estimate do not change the basis for everyone', () => {
@@ -111,13 +158,13 @@ test('Explore and its download name the basis on every row with a turnout rate',
     const [head, ...lines] = exploreCsv(store, { level: 'state', year: 2024, sortBy: 'name', sortDir: 'asc', ...params }).csv.trim().split('\n').map((l) => l.split(','));
     return lines.map((l) => [l[head!.indexOf('state_abbr')], l[head!.indexOf('turnout_rate')], l[head!.indexOf('denominator_basis')]]);
   };
-  assert.deepEqual(cells({ measure: 'turnout_rate' }), [['AL', '0.56', 'acs_cvap'], ['GA', '0.4', 'acs_cvap'], ['IA', '', ''], ['OH', '0.48', 'acs_cvap'], ['VA', '0.52', 'acs_cvap']]);
+  assert.deepEqual(cells({ measure: 'turnout_rate' }), [['AL', '0.56', 'acs_cvap'], ['GA', '0.64', 'acs_cvap'], ['IA', '', ''], ['OH', '0.48', 'acs_cvap'], ['VA', '0.52', 'acs_cvap']]);
   // Also when turnout is the second column, and not at all when it is neither.
   assert.deepEqual(cells({ measure: 'purge_rate', compareWith: 'turnout_rate' })[0], ['AL', '0.56', 'acs_cvap']);
   assert.doesNotMatch(exploreCsv(store, { measure: 'purge_rate', level: 'state' }).csv, /denominator_basis/);
 });
 
-test("Show the data names the people behind a state's turnout", () => {
+test("Show the numbers names the people behind a state's turnout", () => {
   const behind = (abbr: State) => dataBehindState(store, abbr, 2022, 'turnout_rate', ownStateMetric(store, abbr, 2022, 'turnout_rate'));
   assert.deepEqual(behind('VA'), [
     { label: 'Formula', value: 'Ballots counted ÷ eligible citizens (UF Election Lab, VEP)' },
