@@ -614,6 +614,7 @@
     "limitations": [
       "Counties don't report the same costs. For a fair comparison, use only the rows marked as comparable (is_headline_comparable).",
       "Money paid to companies and the most a contract allows are in separate columns. Never add them together.",
+      "Payments to election companies in an odd year count toward the next federal election cycle. Statewide spending lists from Connecticut, Delaware and New Jersey without a county are left out of county totals.",
       "Survey answers by election officials are national averages for offices of that size, not answers from that county.",
       "State figures are repeated on every county's row. Don't add them up.",
       "Two columns can hold the same 2020 private grant. Use one of them.",

@@ -313,7 +313,7 @@
     "contract_id": "The government's number for the contract.",
     "short_contract_number": "The contract's short number. Delaware only.",
     "voucher_or_notice_id": "The government's number for the payment or the notice.",
-    "award_or_paid_basis": "Whether the dollars were paid out (\"cash_disbursement\") or are the most that a contract allows (\"contract_ceiling_award\"). Don't add the two.",
+    "award_or_paid_basis": "Whether the dollars were paid out (\"cash_disbursement\") or are the most that a contract allows (\"contract_ceiling_award\"). Never add the two together.",
     "start_date": "The day of the payment, or the day the contract began.",
     "end_date": "The day the contract ends.",
     "contract_description": "What was bought, in the government's words.",
@@ -327,7 +327,7 @@
     "contract_term_years": "How many years the contract lasts. Only for contracts of 30 days or more with both dates.",
     "annualized_vendor_usd_per_registered_voter": "Dollars for each registered voter for one year of a contract. For a payment, the same as the column before.",
     "is_multi_county_jurisdiction": "Whether the government covers more than one county, such as a state or New York City.",
-    "multi_county_note": "Why the row has no county.",
+    "multi_county_note": "Why the row has no county, such as statewide Connecticut, Delaware and New Jersey checkbooks or five-borough New York City.",
     "source_url": "Where the record was read."
   },
   "eric_exit_multistate_panel_2009_2026": {
