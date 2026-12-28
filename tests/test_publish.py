@@ -428,14 +428,25 @@ def test_a_retired_table_leaves_nothing_behind():
         )
         return dict(zip(("source", "target"), ends, strict=True))
 
+    def abroad(source: str, column: str) -> dict:
+        return link(source, "x", column) | {"target": {"catalog": "other", **column_of_x}}
+
+    column_of_x = {"dataset": "x", "paths": [[{"field": "a column of its own"}]]}
     ports = [{"contractId": "contract:old"}, {"contractId": "contract:kept"}]
     records = [{"target": {"datasetId": "id:old"}}, {"target": {"datasetId": "id:kept"}}]
-    kept = link("kept", "place", "code")
+    kept, far = link("kept", "place", "code"), abroad("kept", "code")
     descriptor = {
         "tables": [table("old", "code"), table("kept", "code"), table("place", "code", "name")],
         "identities": [{"dataset": "old-alias"}, {"dataset": "kept-alias"}],
-        # The last link is about a column that the table no longer has.
-        "relationships": [link("old", "place", "code"), kept, link("kept", "place", "name")],
+        # The others are of the table that goes, or about a column that the table no longer has.
+        "relationships": [
+            link("old", "place", "code"),
+            kept,
+            link("kept", "place", "name"),
+            abroad("old", "code"),
+            far,
+            abroad("kept", "name"),
+        ],
         "derivations": [
             {"upstream": "kept-alias", "downstream": "old-alias"},
             {"upstream": "old-alias", "downstream": "kept-alias"},
@@ -447,7 +458,7 @@ def test_a_retired_table_leaves_nothing_behind():
     # A table that an earlier release already left out is no problem.
     publish.retire_tables(descriptor, ["old", "gone long ago"])
     assert [t["contract_object"] for t in descriptor["tables"]] == ["kept", "place"]
-    assert descriptor["relationships"] == [kept]
+    assert descriptor["relationships"] == [kept, far]
     assert descriptor["derivations"] == [{"upstream": "place-alias", "downstream": "kept-alias"}]
     assert "old" not in json.dumps(descriptor)
 
@@ -789,7 +800,9 @@ def test_publish_copies_blocks_put_once_on_schema_parity_failure(tmp_path, monke
     pq.write_table(pa.table({"wrong_col": [1]}), bad)
     contracts = {"dim_state": publish.CONTRACTS["dim_state"]}
     monkeypatch.setattr(publish, "CONTRACTS", contracts)
-    settings = {"added": {}, "linked": [], "retired": {}, "concepts": {}, "peers": {}}
+    linked = {"table": "dim_state", "to": "dim_state", "cardinality": "one_to_one", "meaning": ""}
+    linked |= {"column": "State_Abbr", "to_column": "State_Abbr"}
+    settings = {"added": {}, "linked": [linked], "retired": {}, "concepts": {}, "peers": {}}
     monkeypatch.setattr(publish, "SETTINGS", settings)
     monkeypatch.setattr(publish, "release", lambda *args: ({}, {"concepts": []}))
     table = {
@@ -824,7 +837,6 @@ def test_publish_copies_blocks_put_once_on_schema_parity_failure(tmp_path, monke
     monkeypatch.setattr(publish, "old_sources", lambda *args: [])
     monkeypatch.setattr(publish, "wrong_rows", lambda *args: [])
     monkeypatch.setattr(publish, "unexpected_changes", lambda *args: [])
-    monkeypatch.setattr(publish, "unlinked_tables", lambda *args: [])
     monkeypatch.setattr(publish, "add_sources", lambda *args: None)
     monkeypatch.setattr(publish, "describe_columns", lambda *args: None)
     monkeypatch.setattr(publish, "use_plain_words", lambda *args: None)
@@ -868,7 +880,7 @@ def test_a_large_public_file_arrives_whole():
 
 
 @pytest.mark.parametrize(
-    "gate", ["old_sources", "wrong_rows", "unexpected_changes", "unlinked_tables"]
+    "gate", ["old_sources", "wrong_rows", "unexpected_changes", "connect_tables"]
 )
 def test_nothing_is_uploaded_when_a_check_finds_something(built, tmp_path, monkeypatch, gate):
     storage = LocalFilesystemStorageAdapter(tmp_path / "online")
@@ -882,8 +894,8 @@ def test_nothing_is_uploaded_when_a_check_finds_something(built, tmp_path, monke
         "old_sources": lambda *args: [],
         "wrong_rows": lambda *args: [],
         "unexpected_changes": lambda *args: [],
-        "add_links": lambda *args: None,
         "retire_tables": lambda *args: None,
+        "read_peers": lambda *args: ({}, {}),
         gate: lambda *args: ["Ohio is wrong"],
     }
     for name, fake in fakes.items():

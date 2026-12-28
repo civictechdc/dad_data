@@ -13,6 +13,7 @@ import publish
 
 SETTINGS = publish.SETTINGS
 PEER = "https://peer.example/ddk-catalogs/peer/"
+PINS = {name: {"id": peer["id"]} for name, peer in SETTINGS["peers"].items()}
 
 
 def linked_tables() -> dict:
@@ -96,18 +97,18 @@ def test_published_tables_are_linked_once():
 
 
 def test_a_table_that_no_link_reaches_is_named():
+    """This is the step that a release takes, with its real settings. Two tables only have a link to another catalog."""
     descriptor = linked_tables()
     everything = [table["table_name"] for table in descriptor["tables"]]
     assert catalog_links.unlinked_tables(descriptor) == everything
-    pins = {name: {"id": peer["id"]} for name, peer in SETTINGS["peers"].items()}
-    catalog_links.add_links(descriptor, SETTINGS["linked"])
-    catalog_links.add_peer_links(descriptor, SETTINGS["peers"], pins)
-    assert catalog_links.unlinked_tables(descriptor) == []
-    mail = "usps-district-tail-variance-fy21-fy26"
-    descriptor["relationships"] = [
-        link for link in descriptor["relationships"] if link["source"]["dataset"] != mail
+    assert catalog_links.connect_tables(descriptor, SETTINGS, PINS) == []
+    grants = "irs-990-funder-filings-summary"
+    assert catalog_links.connect_tables(linked_tables(), SETTINGS | {"peers": {}}, {}) == [
+        "irs-990-election-grants-2021-2025",
+        grants,
     ]
-    assert catalog_links.unlinked_tables(descriptor) == [mail]
+    descriptor["tables"].append({"contract_object": "new", "table_name": "a-table-without-a-link"})
+    assert catalog_links.connect_tables(descriptor, SETTINGS, PINS) == ["a-table-without-a-link"]
 
 
 def test_a_link_to_another_catalog_is_made_again_for_each_release():
@@ -120,6 +121,90 @@ def test_a_link_to_another_catalog_is_made_again_for_each_release():
             "irs-990-election-grants-2021-2025",
             "irs-990-funder-filings-summary",
         ]
+
+
+def test_a_release_keeps_the_links_to_another_catalog_that_it_does_not_make():
+    """The live catalog can have a link by the tax number of whoever got a grant, beside ours by the giver's."""
+    descriptor = linked_tables()
+    grants = "irs-990-election-grants-2021-2025"
+    recipient = catalog_links.link(
+        f"urn:x:relationship:{grants}-to-spicyentities-entity-identifiers-recipient-ein",
+        "many_to_one",
+        "The organization that got the grant.",
+        catalog_links.column_of(grants, "recipient_ein"),
+        {
+            "catalog": "spicyentities",
+            **catalog_links.column_of("entity-identifiers", "source_identifier"),
+        },
+    )
+    descriptor["relationships"] = [recipient]
+    for _ in range(2):  # the next release finds ours too, and makes them again
+        assert catalog_links.connect_tables(descriptor, SETTINGS, PINS) == []
+        columns = [
+            (link["source"]["dataset"], link["source"]["paths"][0][0]["field"])
+            for link in descriptor["relationships"]
+            if "catalog" in link["target"]
+        ]
+        assert sorted(columns) == [
+            (grants, "funder_ein"),
+            (grants, "recipient_ein"),
+            ("irs-990-funder-filings-summary", "funder_ein"),
+        ]
+        assert recipient in descriptor["relationships"]
+
+    # A catalog that a release doesn't read can't be checked, so a link to it stops the release.
+    descriptor["relationships"] = [
+        recipient | {"target": recipient["target"] | {"catalog": "gone"}}
+    ]
+    with pytest.raises(ValueError, match="leads to the catalog gone. List it under `peers`"):
+        catalog_links.connect_tables(descriptor, SETTINGS, PINS)
+
+
+@pytest.mark.parametrize("is_reversed", [False, True])
+def test_one_release_can_add_a_table_and_another_that_is_made_from_it(is_reversed):
+    names = ["survey_inconsistent_numbers", "continuity_series_state"]
+    added = {name: SETTINGS["added"][name] for name in (names[::-1] if is_reversed else names)}
+    live = {name for place in added.values() for name in (place["like"], *place["links"].values())}
+    descriptor = {
+        "project_id": "urn:x:project",
+        "tables": [
+            {
+                "contract_object": name,
+                "table_name": name.replace("_", "-"),
+                "catalog_id": f"urn:x:{name.replace('_', '-')}",
+                "title": name,
+            }
+            for name in sorted(live)
+        ],
+        "identities": [{"dataset": name.replace("_", "-"), "fields": []} for name in sorted(live)],
+        "relationships": [],
+        "derivations": [],
+    }
+    topics = [{"id": topic} for place in added.values() for topic in place["topics"]]
+    records = [
+        {
+            "target": {"datasetId": table["catalog_id"]},
+            "topics": topics,
+            "coverage": {},
+            "updateFrequency": "",
+        }
+        for table in descriptor["tables"]
+    ]
+    descriptor["extensions"] = {"urn:ddk:publisher:discovery": {"records": records}}
+    publish.add_tables(descriptor, [], added)
+    assert {
+        "downstream": "continuity-series-state",
+        "upstream": "survey-inconsistent-numbers",
+    } in descriptor["derivations"]
+    linked = [
+        (link["source"]["dataset"], link["target"]["dataset"])
+        for link in descriptor["relationships"]
+    ]
+    assert sorted(linked) == [
+        ("continuity-series-state", "dim-state"),
+        ("survey-inconsistent-numbers", "dim-state"),
+        ("survey-inconsistent-numbers", "timeseries"),
+    ]
 
 
 def test_a_tax_number_only_finds_an_organization_by_its_tax_number():

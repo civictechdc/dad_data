@@ -102,9 +102,11 @@ def add_links(descriptor: dict, links: Iterable[dict[str, str]]) -> None:
 
 
 def add_peer_links(descriptor: dict, peers: dict[str, dict], pins: dict[str, dict]) -> None:
-    """Link tables to other catalogs. Each release makes these again, for the copies in `pins`."""
-    aliases = table_aliases(descriptor)
-    links = [item for item in descriptor["relationships"] if "catalog" not in item["target"]]
+    """Link tables to other catalogs, for the copies in `pins`. Each release makes the links in `peers` again.
+
+    A link that it doesn't make stays as it is, such as one by the tax number of whoever got a grant.
+    """
+    aliases, links = table_aliases(descriptor), []
     for peer, settings in peers.items():
         for item in settings["links"]:
             source = aliases[item["table"]]
@@ -116,7 +118,16 @@ def add_peer_links(descriptor: dict, peers: dict[str, dict], pins: dict[str, dic
                 link(name, "many_to_one", item["meaning"], *ends)
                 | {"unresolvedReason": "scope_boundary"}
             )
-    descriptor["relationships"] = links
+    made = {item["id"] for item in links}
+    kept = [item for item in descriptor["relationships"] if item["id"] not in made]
+    for item in kept:
+        peer = item["target"].get("catalog")
+        if peer and peer not in pins:
+            raise ValueError(
+                f"{item['id']} leads to the catalog {peer}. List it under `peers` in catalog.json, so that a release "
+                "reads the copy that is live."
+            )
+    descriptor["relationships"] = kept + links
     descriptor["imports"] = pins
 
 
@@ -149,3 +160,13 @@ def unlinked_tables(descriptor: dict) -> list[str]:
     return sorted(
         table["table_name"] for table in descriptor["tables"] if table["table_name"] not in linked
     )
+
+
+def connect_tables(descriptor: dict, settings: dict, pins: dict[str, dict]) -> list[str]:
+    """Make all the links of a release, and return the tables that none of them reaches.
+
+    The order matters: a table may have no other link than one to another catalog.
+    """
+    add_links(descriptor, settings["linked"])
+    add_peer_links(descriptor, settings["peers"], pins)
+    return unlinked_tables(descriptor)

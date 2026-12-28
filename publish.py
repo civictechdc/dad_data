@@ -56,14 +56,12 @@ import pyarrow.parquet as pq
 
 from answers import CONTRACTS, FINISHED, ROOT, contract_columns, contract_path, finished, wrong_rows
 from catalog_links import (
-    add_links,
-    add_peer_links,
     column_of,
+    connect_tables,
     link,
     link_id,
     merge_concepts,
     read_peers,
-    unlinked_tables,
     with_concepts,
 )
 import publish_gates
@@ -269,6 +267,21 @@ def use_plain_words(tables: list[dict], plain: dict[str, dict]) -> None:
                 column["description"] = own.get(column["name"], text)
 
 
+def add_texts(descriptor: dict, concepts: list[dict]) -> None:
+    """Say what every table and column means, in the words that visitors read."""
+    tables = descriptor["tables"]
+    texts = {
+        name: json.loads((ROOT / f"{name}.json").read_text())
+        for name in ("wording", "publishers", "columns", "plain_words")
+    }
+    with_concepts(tables, concepts)
+    add_wording(tables, texts["wording"])
+    add_sources(descriptor, texts["wording"], texts["publishers"])
+    drop_placeholders(tables)
+    describe_columns(tables, texts["columns"])
+    use_plain_words(tables, texts["plain_words"])
+
+
 def replace_file(table: dict, file: Path) -> dict[str, Path]:
     """Point a table at a new file. Returns the file by its address, or nothing if it is the same."""
     digest = sha256(file.read_bytes()).hexdigest()
@@ -391,6 +404,7 @@ def add_tables(descriptor: dict, concepts: list[dict], added: dict[str, dict]) -
     tables = {table["contract_object"]: table for table in descriptor["tables"]}
     records = descriptor["extensions"]["urn:ddk:publisher:discovery"]["records"]
     topics = {topic["id"]: topic for record in records for topic in record["topics"]}
+    new = [name for name in added if name not in tables]
     for name, place in added.items():
         if name in tables:
             if "coverage" in place:
@@ -410,6 +424,7 @@ def add_tables(descriptor: dict, concepts: list[dict], added: dict[str, dict]) -
         }
         table |= described_by(contract)
         descriptor["tables"].append(table)
+        tables[name] = table
         [record] = [r for r in records if r["target"].get("datasetId") == like["catalog_id"]]
         records.append(
             {key: record[key] for key in ("coverage", "updateFrequency")}
@@ -422,7 +437,16 @@ def add_tables(descriptor: dict, concepts: list[dict], added: dict[str, dict]) -
         descriptor["identities"] += [
             identity | {"dataset": alias, "fields": fields} for fields in keys_of(name)
         ]
-        for column, target in place["links"].items():
+        for concept in concepts:  # a column means the same as in the table that it is like
+            concept["fields"] += [
+                field | {"dataset": alias}
+                for field in concept["fields"]
+                if field["dataset"] == like["table_name"]
+                and field["path"][0]["field"] in {c["name"] for c in columns}
+            ]
+    for name in new:  # a new table may link to another new one, or be made from it
+        alias = tables[name]["table_name"]
+        for column, target in added[name]["links"].items():
             to = tables[target]["table_name"]
             descriptor["relationships"].append(
                 link(
@@ -435,15 +459,8 @@ def add_tables(descriptor: dict, concepts: list[dict], added: dict[str, dict]) -
             )
         descriptor["derivations"] += [
             {"downstream": alias, "upstream": tables[source]["table_name"]}
-            for source in place["made_from"]
+            for source in added[name]["made_from"]
         ]
-        for concept in concepts:  # a column means the same as in the table that it is like
-            concept["fields"] += [
-                field | {"dataset": alias}
-                for field in concept["fields"]
-                if field["dataset"] == like["table_name"]
-                and field["path"][0]["field"] in {c["name"] for c in columns}
-            ]
 
 
 def retire_tables(descriptor: dict, names: Iterable[str]) -> None:
@@ -471,6 +488,7 @@ def retire_tables(descriptor: dict, names: Iterable[str]) -> None:
         if all(
             (end["dataset"], path[0]["field"]) in columns
             for end in (link["source"], link["target"])
+            if "catalog" not in end  # another catalog has columns of its own
             for path in end["paths"]
         )
     ]
@@ -814,24 +832,16 @@ def publish_copies(
         sys.exit(
             "\n".join(["Nothing was published. These changes have no reason:", *found, advice])
         )
-    add_links(descriptor, SETTINGS["linked"])
     retire_tables(descriptor, SETTINGS["retired"])
-    if found := unlinked_tables(descriptor):
-        advice = "Give each one a link in catalog.json, or the graph of our catalogs leaves it out."
-        sys.exit(
-            "\n".join(["Nothing was published. No link reaches these tables:", *found, advice])
-        )
-    with_concepts(descriptor["tables"], catalog["concepts"])
-    wording = json.loads((ROOT / "wording.json").read_text())
-    add_wording(descriptor["tables"], wording)
-    add_sources(descriptor, wording, json.loads((ROOT / "publishers.json").read_text()))
-    drop_placeholders(descriptor["tables"])
-    describe_columns(descriptor["tables"], json.loads((ROOT / "columns.json").read_text()))
-    use_plain_words(descriptor["tables"], json.loads((ROOT / "plain_words.json").read_text()))
-    shutil.rmtree(output, ignore_errors=True)
     with tempfile.TemporaryDirectory() as copies:
         pins, peers = read_peers(SETTINGS["peers"], Path(copies))
-        add_peer_links(descriptor, SETTINGS["peers"], pins)
+        if found := connect_tables(descriptor, SETTINGS, pins):
+            advice = "Give each one a link in catalog.json, or our catalogs' graph leaves it out."
+            sys.exit(
+                "\n".join(["Nothing was published. No link reaches these tables:", *found, advice])
+            )
+        add_texts(descriptor, catalog["concepts"])
+        shutil.rmtree(output, ignore_errors=True)
         bundle = build_external_generation_bundle(
             descriptor=descriptor,
             destination=RemoteDestination(**DESTINATION),
