@@ -320,7 +320,7 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
           <h2 id="small-counties-heading" className="font-serif text-[28px] font-semibold m-0 mb-4">
             What does “adjusted for small county size” mean?
           </h2>
-          <div className="space-y-3 text-[15px] text-[var(--ink-soft)] max-w-[75ch]">
+          <div className="grid gap-3 text-[15px] text-[var(--ink-soft)] max-w-[75ch]">
             <p className="m-0">
               Say 5 of a county's 40 mail ballots were rejected. That is 12.5%, but with two fewer it would have been 7.5%. A
               ranking of such rates mostly shows which counties are small. So <Link to="/explore" className="text-[var(--blue)] underline">Chart and compare</Link> ranks

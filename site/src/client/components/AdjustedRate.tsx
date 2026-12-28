@@ -55,7 +55,8 @@ export function AdjustedRate({ row, unit, end, byRaw }: { row: ExploreRow; unit:
   );
   const small = 'text-[12px] font-normal text-[var(--ink-soft)]';
   return (
-    <div className="w-[240px]">
+    // On a phone, the counts of a large county go on a line of their own.
+    <div className="w-[210px] sm:w-[240px]">
       {byRaw ? (
         <>
           {row.formattedValue} <span className={small}>raw rate {counts}</span>
@@ -95,7 +96,7 @@ export function AdjustedRateKey({ data, end, onRank }: { data: ExploreResponse; 
   if (!adjustment) return null;
   const more = adjustment.weight < 10 ? adjustment.weight.toFixed(1) : Math.round(adjustment.weight).toLocaleString('en-US');
   return (
-    <div className="dd-card p-4 space-y-2.5">
+    <div className="dd-card p-4 grid gap-2.5">
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
         <p className="m-0 text-[14px] font-medium text-[var(--ink)] flex flex-wrap gap-x-4 gap-y-1">
           <span>
