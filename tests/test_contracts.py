@@ -1,10 +1,16 @@
+import csv
 import fnmatch
 import json
 from pathlib import Path
 import re
+import shutil
+import subprocess
 
 from ddk.contract_run import plan_tables, write_job
 from ddk.core import load_project
+import pyarrow as pa
+import pyarrow.parquet as pq
+import pytest
 
 from read import MIRROR_KEY_RE
 
@@ -102,3 +108,308 @@ def test_survey_workflow_paths_cover_inputs():
         item for item in required if not any(fnmatch.fnmatch(item, pat) for pat in patterns)
     )
     assert not missing, f"survey.yml paths missing: {missing}"
+
+
+def test_site_table_corrections_columns_exist_in_local_contracts():
+    contracts: dict[str, set[str]] = {}
+    for directory in (HERE / "sources", HERE / "answers" / "contracts"):
+        for path in sorted(directory.glob("*.json")):
+            doc = json.loads(path.read_text(encoding="utf-8"))
+            if doc.get("schema"):
+                contracts[path.stem.replace("_", "-")] = {
+                    prop["name"] for prop in doc["schema"][0]["properties"]
+                }
+
+    checked: set[str] = set()
+    missing: dict[str, list[str]] = {}
+    with (HERE / "site" / "src" / "data" / "table_corrections.csv").open(encoding="utf-8") as fh:
+        for row in csv.DictReader(fh):
+            table = row["table"]
+            if table not in contracts:
+                continue
+            checked.add(table)
+            referenced = set(row["column"].split(";")) | {
+                part.split("=", 1)[0] for part in row["key"].split(";")
+            }
+            absent = sorted(referenced - contracts[table])
+            if absent:
+                missing.setdefault(table, []).extend(absent)
+    assert {"law-in-force-events", "purcell-litigation-cases"} <= checked
+    deduped = {k: sorted(set(v)) for k, v in missing.items()}
+    assert not deduped, (
+        f"table_corrections.csv references columns missing from local contracts: {deduped}"
+    )
+
+
+def test_law_and_purcell_contracts_cover_site_columns_and_execute_in_docspec(tmp_path: Path):
+    expected_site_columns = {
+        "law_in_force_events": {
+            "event_id",
+            "State_Abbr",
+            "policy",
+            "value",
+            "days",
+            "effective_date",
+            "effective_precision",
+            "end_date",
+            "ends_kind",
+            "is_temporary",
+            "is_judicial_override",
+            "source_type",
+            "citation_normalized",
+            "citation_raw",
+            "direction",
+            "notes",
+            "source_name",
+        },
+        "purcell_litigation_cases": {
+            "case_uid",
+            "source_feed",
+            "source_url",
+            "State_Abbr",
+            "court_name",
+            "case_name",
+            "case_parties",
+            "docket_number",
+            "is_voting_rights_case",
+            "Year",
+            "date_filed",
+            "status",
+            "topics",
+            "purcell_mentioned_flag",
+            "emergency_relief_flag",
+            "summary_excerpt",
+        },
+    }
+    for name, required in expected_site_columns.items():
+        contract = json.loads((HERE / "sources" / f"{name}.json").read_text(encoding="utf-8"))
+        present = {prop["name"] for prop in contract["schema"][0]["properties"]}
+        assert not (required - present), (
+            f"{name} missing site columns: {sorted(required - present)}"
+        )
+
+    # Execute actual DataFusion transforms for law_in_force_events + purcell_litigation_cases +
+    # all 4 upstream court contracts against minimal synthetic Parquet inputs.
+    inventory = load_project(HERE / "project.ddk.json")
+    wanted = {
+        "states",
+        "law_in_force_events",
+        "democracy_docket_cases",
+        "healthy_elections_cases",
+        "supreme_court_voting_cases",
+        "federal_voting_cases",
+        "purcell_litigation_cases",
+    }
+    tables = [t for t in plan_tables(inventory) if t.name in wanted]
+
+    def _write(name: str, rows: list[dict[str, str | None]]) -> Path:
+        path = tmp_path / f"{name}.parquet"
+        cols = list(rows[0].keys())
+        schema = pa.schema([(c, pa.string()) for c in cols])
+        pq.write_table(
+            pa.table({c: [r[c] for r in rows] for c in cols}, schema=schema),
+            path,
+        )
+        return path
+
+    raw_paths: dict[str, list[Path]] = {
+        "states": [
+            _write(
+                "states_raw",
+                [
+                    {"state": "02", "stusab": "AK", "state_name": "Alaska"},
+                    {"state": "11", "stusab": "DC", "state_name": "District of Columbia"},
+                    {"state": "12", "stusab": "FL", "state_name": "Florida"},
+                    {"state": "17", "stusab": "IL", "state_name": "Illinois"},
+                    {"state": "30", "stusab": "MT", "state_name": "Montana"},
+                    {"state": "55", "stusab": "WI", "state_name": "Wisconsin"},
+                ],
+            )
+        ],
+        "law_in_force_events": [
+            _write(
+                "law_raw",
+                [
+                    {
+                        "id": "ak-db-2024",
+                        "state": "AK",
+                        "policy": "drop_boxes",
+                        "value": "permitted",
+                        "days": "15",
+                        "effective": "2024-01-01",
+                        "effective_precision": "exact",
+                        "ends": None,
+                        "ends_kind": None,
+                        "temporary": "false",
+                        "source_type": "statute",
+                        "citation": "Alaska Stat. 15.20.066",
+                        "url": "https://example.org/ak",
+                        "enacted": "2023-06-01",
+                        "first_election": "2024-general",
+                        "supersedes": None,
+                        "direction": "expands",
+                        "locations": None,
+                        "notes": "Statewide drop box rule",
+                        "source_name": "HB 100",
+                    }
+                ],
+            )
+        ],
+        "democracy_docket_cases": [
+            _write(
+                "dd_raw",
+                [
+                    {
+                        "id": "24924",
+                        "title": "{'rendered': 'DC Voting Case &amp; Order'}",
+                        "date": "2024-09-01T12:00:00",
+                        "link": "https://www.democracydocket.com/cases/dc-voting-case/",
+                        "content": "{'rendered': '<p>Emergency stay citing Purcell principle.</p>', 'protected': False}",
+                        "excerpt": "{'rendered': '<p>Summary of DC&#8217;s voting case.</p>\\n', 'protected': False}",
+                        "meta": "{'case_parties': 'Voters v. Board', 'date_filed': '2024-08-15', 'date_decided': '2024-09-10'}",
+                        "class_list": "post-24924;state-district-of-columbia;topic-mail-voting;topic-registration;case-status-decided",
+                    },
+                    {
+                        "id": "24925",
+                        "title": "{'rendered': 'Empty Excerpt Case'}",
+                        "date": "2024-09-02T12:00:00",
+                        "link": "https://www.democracydocket.com/cases/empty-excerpt-case/",
+                        "content": "{'rendered': '', 'protected': False}",
+                        "excerpt": "{'rendered': '', 'protected': False}",
+                        "meta": "{'date_filed': '2024-08-20'}",
+                        "class_list": "post-24925;state-district-of-columbia;case-status-filed",
+                    },
+                ],
+            )
+        ],
+        "healthy_elections_cases": [
+            _write(
+                "he_raw",
+                [
+                    {
+                        "core_case_id": "254",
+                        "name": "Luft v. Evers, No. 16-3003 (7th Cir.)",
+                        "state": "Wisconsin",
+                        "status": "Active",
+                        "filing_date_formatted": "06/03/2020",
+                        "last_order_formatted": "10/01/2020",
+                        "summary": "Challenge to absentee witness rules.",
+                        "issues": "<b>Vote-by-Mail</b>",
+                    },
+                    {
+                        "core_case_id": "255",
+                        "name": "Driscoll v. Stapleton, No. DV 20-408 (Mont. Dist. Ct., Yellowstone Cnty.)",
+                        "state": "Montana",
+                        "status": "Closed",
+                        "filing_date_formatted": "07/10/2020",
+                        "last_order_formatted": "09/25/2020",
+                        "summary": "State-court ballot deadline challenge.",
+                        "issues": "<b>Mail Ballot Deadlines</b>",
+                    },
+                ],
+            )
+        ],
+        "supreme_court_voting_cases": [
+            _write(
+                "scdb_raw",
+                [
+                    {
+                        "caseid": "2006-001",
+                        "docket": "06-532",
+                        "term": "2006",
+                        "casename": "PURCELL v. GONZALEZ",
+                        "datedecision": "10/20/2006",
+                        "uscite": "549 U.S. 1",
+                        "issue": "20030",
+                        "caseoriginstate": "17",
+                    }
+                ],
+            )
+        ],
+        "federal_voting_cases": [
+            _write(
+                "fjc_raw",
+                [
+                    {
+                        "district": "3A",
+                        "nos": "441",
+                        "filedate": "08/08/2024",
+                        "termdate": "03/03/2025",
+                    }
+                ],
+            )
+        ],
+        "purcell_litigation_cases": [],
+    }
+    # Write empty placeholder for multi-server democracy_docket pages 2..13.
+    dd_table = next(t for t in tables if t.name == "democracy_docket_cases")
+    if len(dd_table.servers) > 1:
+        empty_dd = tmp_path / "dd_empty.parquet"
+        pq.write_table(pq.read_table(raw_paths["democracy_docket_cases"][0]).slice(0, 0), empty_dd)
+        raw_paths["democracy_docket_cases"].extend([empty_dd] * (len(dd_table.servers) - 1))
+
+    docspec_bin = shutil.which("docspec")
+    if not docspec_bin:
+        candidate = Path.home() / ".cargo" / "bin" / "docspec"
+        docspec_bin = str(candidate) if candidate.is_file() else None
+    if not docspec_bin:
+        pytest.skip("docspec binary not available")
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    job, _ = write_job(inventory, tables, raw_paths, out_dir)
+    for out_spec in job["outputs"]:
+        Path(out_spec["path"]).parent.mkdir(parents=True, exist_ok=True)
+    job_path = tmp_path / "job.json"
+    job_path.write_text(json.dumps(job), encoding="utf-8")
+    res = subprocess.run(
+        [docspec_bin, "--limits", str(HERE / "limits.json"), "job", "--spec", str(job_path)],
+        cwd=HERE,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res.returncode == 0, f"docspec run failed:\nSTDOUT: {res.stdout}\nSTDERR: {res.stderr}"
+
+    outputs = {o["name"]: Path(o["path"]) for o in job["outputs"]}
+    law_rows = pq.read_table(outputs["law_in_force_events"]).to_pylist()
+    assert len(law_rows) == 1
+    assert law_rows[0]["value"] == "permitted"
+    assert law_rows[0]["days"] == 15
+    assert law_rows[0]["citation_normalized"] == "Alaska Stat. 15.20.066"
+    assert law_rows[0]["source_name"] == "HB 100"
+
+    purcell_list = pq.read_table(outputs["purcell_litigation_cases"]).to_pylist()
+    by_uid = {r["case_uid"]: r for r in purcell_list}
+    assert {r["source_feed"] for r in purcell_list} == {
+        "democracy_docket",
+        "healthy_elections_2020",
+        "scdb_2026_01",
+        "fjc_idb_nos_441",
+    }
+    dd1 = by_uid["democracy_docket:24924"]
+    assert dd1["case_parties"] == "Voters v. Board"
+    assert dd1["status"] == "decided"
+    assert dd1["topics"] == "mail voting; registration"
+    assert dd1["summary_excerpt"] == "Summary of DC's voting case."
+    assert dd1["Year"] == 2024
+    assert dd1["purcell_mentioned_flag"] is True
+    assert by_uid["democracy_docket:24925"]["summary_excerpt"] is None
+
+    he1 = by_uid["healthy_elections_2020:254 Luft v. Evers, No. 16-3003 (7th Cir.)"]
+    assert he1["court_name"] == "7th Cir."
+    assert he1["docket_number"] == "16-3003"
+    assert he1["status"] == "Active"
+    he2 = by_uid[
+        "healthy_elections_2020:255 Driscoll v. Stapleton, No. DV 20-408 "
+        "(Mont. Dist. Ct., Yellowstone Cnty.)"
+    ]
+    assert he2["docket_number"] == "DV 20-408"
+    assert he2["court_name"] == "Mont. Dist. Ct., Yellowstone Cnty."
+
+    scdb = by_uid["scdb_2026_01:2006-001"]
+    assert scdb["court_name"] == "Supreme Court of the United States"
+    assert scdb["emergency_relief_flag"] is True
+    assert scdb["is_voting_rights_case"] is True
+    fjc = by_uid["fjc_idb_nos_441:FL 2024-08-08 1"]
+    assert fjc["status"] == "terminated"
+    assert fjc["Year"] == 2024

@@ -20,15 +20,25 @@
         {"id": "every_list", "description": "Each of the four lists must have cases.", "type": "sql", "query": "SELECT COUNT(DISTINCT source_feed) FROM ${object}", "mustBe": 4}
       ],
       "properties": [
+        {"name": "case_uid", "logicalType": "string", "physicalType": "Utf8", "description": "Stable unique identifier combining source_feed and case_id.", "required": true},
         {"name": "source_feed", "logicalType": "string", "physicalType": "Utf8", "description": "The list: `democracy_docket`, `healthy_elections_2020`, `scdb_2026_01` for the Supreme Court Database, or `fjc_idb_nos_441` for federal trial courts.", "required": true, "primaryKey": true, "primaryKeyPosition": 1},
         {"name": "case_id", "logicalType": "string", "physicalType": "Utf8", "description": "Tells the list's cases apart.", "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "source_url", "logicalType": "string", "physicalType": "Utf8", "description": "URL for the case page or upstream source tracker."},
         {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}]},
+        {"name": "court_name", "logicalType": "string", "physicalType": "Utf8", "description": "Court name when reported by the source tracker."},
         {"name": "case_name", "logicalType": "string", "physicalType": "Utf8", "description": "The name of the case."},
+        {"name": "case_parties", "logicalType": "string", "physicalType": "Utf8", "description": "Case parties or caption when reported by the source tracker."},
+        {"name": "docket_number", "logicalType": "string", "physicalType": "Utf8", "description": "Court docket number when reported by the source tracker."},
+        {"name": "is_voting_rights_case", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether the case falls under voting-rights or election litigation scope.", "required": true},
+        {"name": "Year", "logicalType": "integer", "physicalType": "Int64", "description": "Calendar year derived from effective_date (filing year, or decision year for SCDB).", "required": true},
         {"name": "date_filed", "logicalType": "string", "physicalType": "Utf8", "description": "The day the case was filed. Empty for Supreme Court decisions, as year-month-day.", "logicalTypeOptions": {"pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}},
         {"name": "date_decided", "logicalType": "string", "physicalType": "Utf8", "description": "The day the case was decided or closed, or of its last order, as year-month-day.", "logicalTypeOptions": {"pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}},
         {"name": "effective_date", "logicalType": "string", "physicalType": "Utf8", "description": "The day filed, or for the Supreme Court, decided, as year-month-day.", "logicalTypeOptions": {"pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}, "required": true},
+        {"name": "status", "logicalType": "string", "physicalType": "Utf8", "description": "Case status reported by the tracker (such as filed, decided, active, closed, pending, or terminated)."},
+        {"name": "topics", "logicalType": "string", "physicalType": "Utf8", "description": "Election or voting-rights topic labels from the source tracker."},
         {"name": "purcell_mentioned_flag", "logicalType": "boolean", "physicalType": "Boolean", "description": "The text mentions the Purcell rule or the case it comes from.", "required": true},
-        {"name": "emergency_relief_flag", "logicalType": "boolean", "physicalType": "Boolean", "description": "The text mentions an emergency order, such as a stay or a preliminary injunction.", "required": true}
+        {"name": "emergency_relief_flag", "logicalType": "boolean", "physicalType": "Boolean", "description": "The text mentions an emergency order, such as a stay or a preliminary injunction.", "required": true},
+        {"name": "summary_excerpt", "logicalType": "string", "physicalType": "Utf8", "description": "Short plain-text summary or metadata excerpt from the source tracker."}
       ]
     }
   ]

@@ -11,7 +11,7 @@
   },
   "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "http://scdb.wustl.edu/"}],
   "servers": [
-    {"server": "2026-release", "type": "api", "location": "http://scdb.wustl.edu/_brickFiles/2026_01/SCDB_2026_01_caseCentered_Citation.csv.zip", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "member": "SCDB_2026_01_caseCentered_Citation.csv", "columns": ["caseId", "caseName", "dateDecision", "usCite", "issue", "caseOriginState"]}}]}
+    {"server": "2026-release", "type": "api", "location": "http://scdb.wustl.edu/_brickFiles/2026_01/SCDB_2026_01_caseCentered_Citation.csv.zip", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "member": "SCDB_2026_01_caseCentered_Citation.csv", "columns": ["caseId", "docket", "term", "caseName", "dateDecision", "usCite", "issue", "caseOriginState"]}}]}
   ],
   "schema": [
     {
@@ -27,6 +27,9 @@
         {"name": "case_id", "logicalType": "string", "physicalType": "Utf8", "description": "The database's number for the case.", "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "raw.caseid"},
         {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "transformLogic": "nullif(split_part(split_part(' 1=AL 2=AK 3=AS 4=AZ 5=AR 6=CA 7=CO 8=CT 9=DE 10=DC 12=FL 13=GA 14=GU 15=HI 16=ID 17=IL 18=IN 19=IA 20=KS 21=KY 22=LA 23=ME 25=MD 26=MA 27=MI 28=MN 29=MS 30=MO 31=MT 32=NE 33=NV 34=NH 35=NJ 36=NM 37=NY 38=NC 39=ND 40=MP 41=OH 42=OK 43=OR 45=PA 46=PR 47=RI 48=SC 49=SD 50=TN 51=TX 52=UT 53=VT 54=VI 55=VA 56=WA 57=WV 58=WI 59=WY ', ' ' || raw.caseoriginstate || '=', 2), ' ', 1), '')"},
         {"name": "case_name", "logicalType": "string", "physicalType": "Utf8", "description": "The name of the case.", "required": true, "transformLogic": "raw.casename"},
+        {"name": "docket_number", "logicalType": "string", "physicalType": "Utf8", "description": "Supreme Court docket number.", "transformLogic": "nullif(trim(raw.docket), '')"},
+        {"name": "term", "logicalType": "string", "physicalType": "Utf8", "description": "Supreme Court term year.", "transformLogic": "nullif(trim(raw.term), '')"},
+        {"name": "issue_code", "logicalType": "string", "physicalType": "Utf8", "description": "SCDB numeric issue code.", "transformLogic": "nullif(trim(raw.issue), '')"},
         {"name": "date_decided", "logicalType": "string", "physicalType": "Utf8", "description": "The day of the decision, as year-month-day.", "logicalTypeOptions": {"pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}, "required": true, "transformLogic": "CAST(to_date(raw.datedecision, '%m/%d/%Y') AS VARCHAR)"},
         {"name": "citation", "logicalType": "string", "physicalType": "Utf8", "description": "Where the decision is printed: volume, U.S. for United States Reports, and page.", "transformLogic": "raw.uscite"}
       ]
