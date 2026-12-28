@@ -988,63 +988,97 @@ def test_ranked_ballots_are_counted_by_their_choices():
     ]
 
 
+def _ranked_zip(
+    sessions: list[dict],
+    *,
+    doc_extra: dict | None = None,
+    candidate_extra: dict | None = None,
+) -> bytes:
+    lists = {
+        "ContestManifest.json": [{"Id": 1, "Description": "Mayor", "VoteFor": 1, "NumOfRanks": 1}],
+        "CandidateManifest.json": [{"Id": 7, "Description": "Ann", **(candidate_extra or {})}],
+    }
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as held:
+        for name, items in lists.items():
+            held.writestr(name, json.dumps({"List": items}))
+        held.writestr("CvrExport_1.json", json.dumps({**(doc_extra or {}), "Sessions": sessions}))
+    return buf.getvalue()
+
+
 @pytest.mark.parametrize(
-    "where",
-    ["session", "inactive_modified", "inactive_original", "card", "contest"],
+    ("where", "expected"),
+    [
+        ("session", "voter_id"),
+        ("inactive_modified", "last_name"),
+        ("inactive_original", "date_of_birth"),
+        ("card", "first_name"),
+        ("contest", "voter_id"),
+        ("mark", "voter_id"),
+        ("top_level", "voter_id"),
+        ("nested_session", "first_name"),
+        ("nested_mark", "dob"),
+    ],
 )
-def test_ranked_votes_refuses_private_keys_even_in_inactive_versions(where):
-    def build_zip(location: str, candidate_extra: dict | None = None) -> bytes:
-        contest: dict = {
-            "Id": 1,
-            "Marks": [{"CandidateId": 7, "Rank": 1, "IsVote": True, "IsAmbiguous": False}],
-            "Overvotes": 0,
+def test_ranked_votes_refuses_private_keys_even_in_inactive_versions(where, expected):
+    mark: dict = {"CandidateId": 7, "Rank": 1, "IsVote": True, "IsAmbiguous": False}
+    if where == "mark":
+        mark["Voter ID"] = "secret"
+    elif where == "nested_mark":
+        mark["Metadata"] = {"DOB": "1990-01-01"}
+    contest: dict = {"Id": 1, "Marks": [mark], "Overvotes": 0}
+    if where == "contest":
+        contest["Voter ID"] = "secret"
+    card: dict = {"Contests": [contest]}
+    if where == "card":
+        card["First Name"] = "secret"
+    orig: dict = {"Cards": [card]}
+    modified: dict = {"IsCurrent": False}
+    session: dict = {"Original": orig, "Modified": modified}
+    doc_extra = {"Voter ID": "secret"} if where == "top_level" else None
+    if where == "session":
+        session["Voter-ID"] = "secret"
+    elif where == "nested_session":
+        session["Voter"] = {"First Name": "Jane", "Last Name": "Doe"}
+    elif where == "inactive_modified":
+        modified["Last Name"] = "secret"
+    elif where == "inactive_original":
+        orig = {"Cards": [{"Contests": [contest]}], "Date of Birth": "1990-01-01"}
+        modified = {
+            "IsCurrent": True,
+            "Cards": [{"Contests": [{"Id": 1, "Marks": [], "Overvotes": 0}]}],
         }
-        if location == "contest":
-            contest["Voter ID"] = "secret"
-        card: dict = {"Contests": [contest]}
-        if location == "card":
-            card["First Name"] = "secret"
-        orig: dict = {"Cards": [card]}
-        modified: dict = {"IsCurrent": False}
-        session: dict = {"Original": orig, "Modified": modified}
-        if location == "session":
-            session["Voter-ID"] = "secret"
-        elif location == "inactive_modified":
-            modified["Last Name"] = "secret"
-        elif location == "inactive_original":
-            orig = {"Cards": [{"Contests": [contest]}], "Date of Birth": "1990-01-01"}
-            modified = {
-                "IsCurrent": True,
-                "Cards": [{"Contests": [{"Id": 1, "Marks": [], "Overvotes": 0}]}],
-            }
-            session = {"Original": orig, "Modified": modified}
-        candidate = {"Id": 7, "Description": "Ann", **(candidate_extra or {})}
-        lists = {
-            "ContestManifest.json": [
-                {"Id": 1, "Description": "Mayor", "VoteFor": 1, "NumOfRanks": 1}
-            ],
-            "CandidateManifest.json": [candidate],
-        }
-        buf = io.BytesIO()
-        with zipfile.ZipFile(buf, "w") as held:
-            for name, items in lists.items():
-                held.writestr(name, json.dumps({"List": items}))
-            held.writestr("CvrExport_1.json", json.dumps({"Sessions": [session]}))
-        return buf.getvalue()
+        session = {"Original": orig, "Modified": modified}
 
-    expected = {
-        "session": "voter_id",
-        "inactive_modified": "last_name",
-        "inactive_original": "date_of_birth",
-        "card": "first_name",
-        "contest": "voter_id",
-    }[where]
     with pytest.raises(ValueError, match=f"single voters: {expected}"):
-        read.raw_table("a", {"format": "ranked_votes"}, build_zip(where))
+        read.raw_table("a", {"format": "ranked_votes"}, _ranked_zip([session], doc_extra=doc_extra))
 
-    # CandidateManifest keys are public and must not be blocked.
-    clean_with_candidate_key = build_zip("clean", {"First Name": "Ann"})
-    assert read.raw_table("a", {"format": "ranked_votes"}, clean_with_candidate_key).num_rows == 1
+
+def test_ranked_votes_allows_public_manifest_null_modified_and_not_personal():
+    mark = {"CandidateId": 7, "Rank": 1, "IsVote": True, "IsAmbiguous": False}
+    contest = {"Id": 1, "Marks": [mark], "Overvotes": 0}
+    sessions = [
+        {"Original": {"Cards": [{"Contests": [contest]}]}, "Modified": None},
+        {
+            "Original": {"Cards": [{"Contests": [contest]}]},
+            "Modified": {"IsCurrent": False, "Cards": [None, {"Contests": [None, "str"]}]},
+        },
+    ]
+    archive = _ranked_zip(sessions, candidate_extra={"First Name": "Ann"})
+    table = read.raw_table("a", {"format": "ranked_votes"}, archive)
+    assert table.to_pylist() == [
+        {"contest": "Mayor", "ranks": "1", "choice_1": "Ann", "ballots": "2"}
+    ]
+
+    checked = _ranked_zip(
+        [{"Original": {"Cards": [{"Contests": [contest]}]}, "Voter ID": "public-flag"}]
+    )
+    assert (
+        read.raw_table(
+            "a", {"format": "ranked_votes", "not_personal": ["voter_id"]}, checked
+        ).num_rows
+        == 1
+    )
 
 
 def test_a_checked_column_can_be_kept_only_with_the_values_listed():
@@ -1644,3 +1678,70 @@ def test_fetch_verifies_sha256_before_committing_and_recovers_missing_raw(tmp_pa
     )
     bh_raw3, bh_record3 = read.fetch(url, bh_mirror_how, bh_dir)
     assert bh_raw3 == bh_raw and bh_raw3.read_bytes() == good and bh_record3["sha256"] == good_sha
+
+
+def test_fetch_streaming_local_invalid_pin_and_tampered_raw(tmp_path, monkeypatch):
+    import hashlib
+
+    url = "https://example.org/streamed.csv"
+    good = b"a,b\n1,2\n"
+    bad = b"a,b\n9,9\n"
+    good_sha = hashlib.sha256(good).hexdigest()
+    how = {"format": "csv", "sha256": good_sha}
+
+    # Explicit null or empty sha256 fails closed before any download or file creation.
+    called = []
+    monkeypatch.setattr(read, "refuse_closed", called.append)
+    monkeypatch.setattr(
+        read,
+        "_http_client",
+        lambda: pytest.fail("HTTP client must not be called for invalid sha256 pin"),
+    )
+    for bad_pin in (None, "", 123):
+        invalid_dir = tmp_path / f"invalid_{type(bad_pin).__name__}_{bad_pin}"
+        with pytest.raises(ValueError, match="invalid `sha256` pin"):
+            read.fetch(url, {"format": "csv", "sha256": bad_pin}, invalid_dir)
+        assert not invalid_dir.exists()
+    assert called == []
+
+    # Real streaming path (_stream_download_to_file via _DEFAULT_DOWNLOAD): mismatch leaves empty dir.
+    body = [bad]
+    monkeypatch.setattr(
+        read,
+        "_http_client",
+        lambda: httpx.Client(
+            headers={"User-Agent": read.USER_AGENT},
+            transport=httpx.MockTransport(lambda req: httpx.Response(200, content=body[0])),
+        ),
+    )
+    stream_dir = tmp_path / "stream"
+    with pytest.raises(ValueError, match="sha256"):
+        read.fetch(url, how, stream_dir)
+    assert list(stream_dir.iterdir()) == []
+
+    body[0] = good
+    raw, _ = read.fetch(url, how, stream_dir)
+    rec_path = raw.with_suffix(".json")
+    rec_bytes = rec_path.read_bytes()
+    body[0] = bad
+    with pytest.raises(ValueError, match="sha256"):
+        read.fetch(url, how, stream_dir, refresh=True)
+    assert raw.read_bytes() == good
+    assert rec_path.read_bytes() == rec_bytes
+    assert sorted(p.name for p in stream_dir.iterdir()) == sorted([raw.name, rec_path.name])
+
+    # Local-file pinned path (_copy_local_to_file): mismatch commits neither raw nor record_file.
+    local_src = tmp_path / "local.csv"
+    local_src.write_bytes(bad)
+    local_dir = tmp_path / "local_out"
+    with pytest.raises(ValueError, match="sha256"):
+        read.fetch(str(local_src), how, local_dir)
+    assert list(local_dir.iterdir()) == []
+    local_src.write_bytes(good)
+    local_raw, local_rec = read.fetch(str(local_src), how, local_dir)
+    assert local_raw.read_bytes() == good and local_rec["sha256"] == good_sha
+
+    # Tampered raw file on disk fails closed with exact integrity error.
+    raw.write_bytes(bad)
+    with pytest.raises(ValueError, match="changed after it was downloaded"):
+        read.fetch(url, how, stream_dir)

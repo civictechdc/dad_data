@@ -591,18 +591,10 @@ def read_ranked_votes(content: bytes, read: dict) -> pa.Table:
             raise ValueError(f"a voter could choose several people for {', '.join(several)}")
         counts = Counter()
         for name in fnmatch.filter(files.namelist(), "CvrExport_*.json"):
-            sessions = json.loads(files.read(name))["Sessions"]
-            seen_keys: set[str] = set()
-            for ballot in sessions:
-                seen_keys.update(ballot)
-                for part in (ballot.get("Original"), ballot.get("Modified")):
-                    if isinstance(part, dict):
-                        seen_keys.update(part)
-                        for card in part.get("Cards") or ():
-                            seen_keys.update(card, *(card.get("Contests") or ()))
-            refuse_private_file(sorted(seen_keys), read)
-            for ballot in sessions:
-                changed = ballot.get("Modified", {})
+            cvr_doc = json.loads(files.read(name))
+            refuse_private_file(_observed_keys([cvr_doc], max_depth=16), read)
+            for ballot in cvr_doc["Sessions"]:
+                changed = ballot.get("Modified") or {}
                 version = changed if changed.get("IsCurrent") else ballot["Original"]
                 for card in version["Cards"]:
                     for contest in card["Contests"]:
@@ -792,12 +784,12 @@ def _refuse_xml_dtd(content: bytes) -> None:
         raise ValueError("XML input contains forbidden DOCTYPE or ENTITY declaration")
 
 
-def _observed_keys(records: list) -> list[str]:
+def _observed_keys(records: list, max_depth: int = 16) -> list[str]:
     seen: list[str] = []
     added: set[str] = set()
 
     def walk(value: object, depth: int = 0) -> None:
-        if depth > 8:
+        if depth > max_depth:
             return
         if isinstance(value, dict):
             for key, inner in value.items():
@@ -1368,14 +1360,16 @@ def fetch(address: str, read: dict, folder: Path, refresh: bool = False) -> tupl
     key = hashlib.sha256(request(address, read).encode()).hexdigest()[:16]
     raw, record_file = folder / key, folder / f"{key}.json"
     expected_sha = read.get("sha256")
+    if "sha256" in read and (not isinstance(expected_sha, str) or not expected_sha):
+        raise ValueError(f"{address}: invalid `sha256` pin {expected_sha!r}")
     mismatch = f"{address} is not the file that the contract's `sha256` names"
     if refresh or "://" not in address or not record_file.exists() or not raw.exists():
         folder.mkdir(parents=True, exist_ok=True)
         if not read.get("by_hand") and expected_sha is not None:
             fd, tmp_name = tempfile.mkstemp(dir=folder, prefix=f".{key}.")
-            os.close(fd)
             staged = Path(tmp_name)
             try:
+                os.close(fd)
                 size, digest = _download_with_retries_to_file(address, read, staged)
                 if digest != expected_sha:
                     raise ValueError(mismatch)
@@ -1417,7 +1411,7 @@ def fetch(address: str, read: dict, folder: Path, refresh: bool = False) -> tupl
     _, actual_digest = _hash_file(raw)
     if actual_digest != record["sha256"]:
         raise ValueError(f"{raw} changed after it was downloaded")
-    if record["sha256"] != read.get("sha256", record["sha256"]):
+    if expected_sha is not None and record["sha256"] != expected_sha:
         raise ValueError(mismatch)
     return raw, record
 
