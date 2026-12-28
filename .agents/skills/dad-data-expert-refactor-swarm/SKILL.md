@@ -33,7 +33,7 @@ This skill **composes**—never duplicates—the repository's single-source-of-t
 
 | User intent | Mode | Action |
 | --- | --- | --- |
-| Start or wake a wave | **Wave Run** (§2) | Inspect `swarm{action:"status"}`, reuse sleeping members (or spawn the 14-worker roster if absent), run the 4-phase loop, merge verified slices continuously, prune hygiene, retro, and park (`waiting`). |
+| Start or wake a wave | **Wave Run** (§2) | Inspect `swarm{action:"status"}`, reuse sleeping members (or spawn the 14-worker roster if absent), run the 4-phase loop, merge cleared slices continuously, rebase/verify/push `main`, prune merged branches/worktrees, retro, and park (`waiting`). |
 | Check/repair context briefs | **Context Audit** (§4) | Run `scripts/audit_context_briefs.py`; wake `@verifier-docs` or the owning `@expert-*` only for reported violations. |
 | Drive `eavs_clc` parity/migration | **Upstream Parity** (§5) | Run the `expert-eavs-upstream` audit against `$HOME/Work/eavs_clc` and route `dad_data` migration slices via `tk` tickets (`eavs-migration`, `eavs-upstream`). |
 | Verify `site/` changes | **Site Gate** (§6) | Run `site/` typecheck, unit/live tests, Express + Playwright E2E, and static-build smoke checks. |
@@ -57,25 +57,25 @@ Wave rules:
 4. **Ticket-first -> Helium XHigh fixer -> Neon XHigh async blind review:**
    - Point `tk` at the primary repo's `.tickets/` via `TICKETS_DIR=<primary-repo>/.tickets` so worktrees share one ledger. Check for duplicates, create + `tk start <id>` before editing, and keep secondary discoveries as `open` tickets.
    - Experts stay on Neon XHigh for discovery, design, ticket scoping, and finding corroboration; delegate scoped implementation edits to `Gemini Helium (XHigh)` subagents (`Workspace="inherit"` inside the expert's `share` worktree).
-   - Front-load recurring review checks in fixer briefs: fail-closed PII/voter allowlists (`PRIVATE`, `pii_policy.py`, `ALLOWED_TELEMETRY_KEYS`), XML entity bans (`XML_FORBIDDEN`), atomic staging/checksum guards, `finished.json` + `expected_changes.json` release integrity, and zero `eavs_clc`-only drift.
+   - Front-load recurring review checks in fixer briefs: fail-closed PII/voter allowlists (`PRIVATE`, `pii_policy.py`, `ALLOWED_TELEMETRY_KEYS`), recursive JSON depth bounds, path-separator normalization (`\` → `/`), underscore-delimited IDs vs. `\b`, fail-closed unknown enum/measure keys, balanced-paren SQL/regex checks, XML entity bans (`XML_FORBIDDEN`), atomic staging/checksum guards, `finished.json` + `expected_changes.json` release integrity, zero `eavs_clc`-only drift, and a 10-minute cap on exploratory profiling (cleaning up `.tmp/` spills immediately).
    - After committing each slice, fire a non-blocking read-only `Gemini Neon (XHigh)` blind reviewer (`Workspace="inherit"`), continue brief/next-ticket work, then corroborate every finding against live code/tests before handing off committed SHA(s), ticket ID(s), and corroboration ledger to `@verifier-code` and `@verifier-docs`.
 5. **Disjoint ownership & shared contracts:** Never touch another pod's files. Cross-pod changes (`site/src/normalize.ts` & `site/src/data/feeds.json` read by `tools/wait_time_poller`; `answers/assets/*` consumed by `site/` build; `eavs` imports in `functions/`) coordinate via `tk` tickets and the owning pod.
 
 ---
 
-## 3. Continuous Commit, Merge, Prune, Retro & Park Protocol
+## 3. Continuous Commit, Merge, Push, Prune, Retro & Park Protocol
 
-1. **Merge cleared slices continuously:** Preserve unrelated dirty files in the primary checkout. Cherry-pick/merge approved commits onto `main` as `@verifier-code` and `@verifier-docs` clear them (land shared-contract or guard fixes first, `verifier-docs` last so `INDEX.md` / `TRADEOFFS.md` reflect the wave). Stamp `Last verified commit:` with a `main`-reachable ancestor SHA.
+1. **Merge & sync cleared slices continuously:** Preserve unrelated dirty files in the primary checkout. Cherry-pick/merge approved commits onto `main` as `@verifier-code` and `@verifier-docs` clear them (land shared-contract or guard fixes first, `verifier-docs` last so `INDEX.md` / `TRADEOFFS.md` reflect the wave). Stamp `Last verified commit:` with a `main`-reachable ancestor SHA. Before pushing, run `git fetch --prune origin` and cleanly rebase local `main` onto `origin/main` if remote advanced.
 2. **Close tickets on landing:** Immediately run `tk add-note <id> "Landed on main (<sha>); verified: ..." && tk close <id>`.
-3. **Run coordinator gates on landed tree:**
+3. **Run coordinator gates on landed/rebased tree:**
    - `python3 -S -B .agents/skills/dad-data-expert-refactor-swarm/scripts/audit_context_briefs.py`
    - `.venv/bin/ruff check . && .venv/bin/ruff format --check .` (or scoped to touched Python subpackages)
    - Targeted `pytest` suites + `ddk check project.ddk.json && ddk check answers.ddk.json` when contracts/sources/answers change
    - `site/` gate (§6) when `site/**` or `answers/assets/**` change
    - Tool-specific checks (`tools.yml` parity) when `tools/**`, `site/src/normalize.ts`, or `site/src/data/feeds.json` change
-4. **Prune hygiene:** Delete dead code, orphaned helpers, stale ratchet entries, temporary wave scratch files, and resolved `Refactor Backlog` items. Run `git worktree prune` and `git branch -d` only on merged temporary helper branches (never `-D`, never active persistent swarm branches, never foreign branches).
+4. **Always push verified `main` and prune hygiene:** Once coordinator gates pass on the rebased `main`, automatically run `git push origin main` (never force-push). Delete dead code, orphaned helpers, stale ratchet entries, temporary wave scratch/spill directories (such as `.tmp/`), and resolved `Refactor Backlog` items. Run `git fetch --prune origin`, `git worktree prune`, and `git branch -d` on merged local/temporary helper branches (never `-D`, never active persistent swarm branches, never foreign branches).
 5. **5-bullet Wave Retro before parking:** Synthesize highest-ROI catches, top friction, recurring blind-review failure classes, 1–2 concrete upgrades to codify in `SWARM_MISSION.md`, and diminishing-returns verdict.
-6. **Never push or deploy without explicit user request:** No `git push`, no `publish.py --publish`, no `wrangler deploy`, and no pushing upstream PRs. Leave all 14 members `waiting` and post `[done] Wave N landed (<summary>)` with zero `@` mentions.
+6. **Never deploy or push upstream PRs unasked:** Never run `publish.py --publish`, `wrangler deploy`, force-push, or push external upstream PRs (`civictechdc/eavs_clc`) without explicit user request. Leave healthy members `waiting` between waves (or `kill` all workers and prune worktrees on explicit full wrap-up), and post `[done] Wave N landed & pushed (<summary>)` with zero `@` mentions.
 
 ---
 
@@ -130,6 +130,6 @@ Owned by `expert-graph-explorer` (brief: `docs/context/graph-explorer.md`, pure 
 
 ## 8. Maintainer Notes & Boundaries
 
-- **Enforceable vs. prose boundaries:** This skill states orchestration rules and runs structural checks (`audit_context_briefs.py`); it does not grant permission to push, publish to R2, deploy Workers, or alter unrelated dirty files.
+- **Enforceable vs. prose boundaries:** This skill states orchestration rules and runs structural checks (`audit_context_briefs.py`). Verified `dad_data` `main` commits are merged, pushed (`git push origin main`, never force-push), and pruned automatically after coordinator gates pass; it does not grant permission to publish to R2 (`publish.py --publish`), deploy Workers (`wrangler deploy`), push upstream `eavs_clc` PRs, or alter unrelated dirty files.
 - **Single sources of truth:** Put coding rules in `docs/CODE_STYLE.md`, testing rules in `docs/TEST_PLANNING.md`, documentation rules in `docs/DOC_STANDARD.md`, data/integrity/insights rules in `docs/DATA_GUIDELINES.md`, and roster/scoring updates in `docs/context/SWARM_MISSION.md`.
 - **Evidence limits:** Passing `audit_context_briefs.py` proves structural/link/anchor/leak compliance only, not runtime correctness, statistical accuracy, or visual UI fidelity.

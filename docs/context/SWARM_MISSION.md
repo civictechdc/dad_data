@@ -59,14 +59,14 @@ Workers remain alive (`waiting` costs zero idle tokens) and are reused across wa
 2. **Ticket-First Fix, Refactor & Prune:**
    - Check `TICKETS_DIR=<primary-repo>/.tickets tk ls --status=open` for duplicates, create + `tk start <id>` before editing, and file secondary findings as `open` tickets.
    - Experts stay on Neon XHigh for discovery/design/corroboration and delegate scoped implementation to `Gemini Helium (XHigh)` subagents (`Workspace="inherit"` inside the `share` worktree).
-   - Write a 5-point test plan, reproduce bugs in failing tests first, separate structural refactors from behavioral fixes, and delete dead code, unused helpers, and resolved backlog notes in the same slice.
+   - Write a 5-point test plan, reproduce bugs in failing tests first, separate structural refactors from behavioral fixes, cap exploratory profiling at 10 minutes before locking a verified slice (deleting `.tmp/` spills), front-load recurring blind-review guards (path-separator normalization, `_` vs. `\b`, fail-closed unknown enum keys, balanced-paren checks, recursive JSON depth bounds), and delete dead code, unused helpers, and resolved backlog notes in the same slice.
    - Immediately after committing each slice, launch a non-blocking read-only `Gemini Neon (XHigh)` blind reviewer (`Workspace="inherit"`), corroborate every finding against live code/tests, fix confirmed issues, and hand off SHA(s) + ticket ID(s) + corroboration ledger to `@verifier-code` and `@verifier-docs`.
    - Leave sound code alone (`[saturated]`) instead of inventing cosmetic churn.
 3. **Adversarial Verification & Context Audit:**
    - `@verifier-code` checks diffs, privacy/voter allowlists (`PRIVATE`, `pii_policy.py`, `ALLOWED_TELEMETRY_KEYS`), release/checksum fail-closed guards, anti-vacuity tests, and ownership boundaries.
    - `@verifier-docs` runs `audit_context_briefs.py` and checks anchor accuracy, line limits, zero leaks, and deduplication across `INDEX.md` and `TRADEOFFS.md`.
-4. **Continuous Merge, Close, Prune, Retro & Park:**
-   - Coordinator lands cleared commits onto `main` continuously (preserving unrelated dirty files), closes resolved `tk` tickets with landed SHAs, runs repo verification gates, prunes merged temporary helper branches (`git branch -d`), writes a 5-bullet retro, posts `[done]` with no `@` mentions, and leaves all 14 members `waiting`.
+4. **Continuous Merge, Push, Close, Prune, Retro & Park:**
+   - Coordinator lands cleared commits onto `main` continuously (preserving unrelated dirty files), closes resolved `tk` tickets with landed SHAs, syncs/rebases cleanly onto `origin/main` if needed, runs repo verification gates, automatically runs `git push origin main` (never force-push), prunes merged local/temporary helper branches (`git fetch --prune origin`, `git worktree prune`, `git branch -d`), writes a 5-bullet retro, posts `[done]` with no `@` mentions, and leaves healthy members `waiting` (or kills workers cleanly on explicit full wrap-up).
 
 ---
 
@@ -83,7 +83,7 @@ Workers remain alive (`waiting` costs zero idle tokens) and are reused across wa
 
 ## 5. Safety Boundaries
 
-- **No unapproved external writes:** Never run `git push`, `publish.py --publish`, `wrangler deploy`, or push upstream PRs unless the user explicitly asks.
+- **Always merge, push verified `main`, and prune; never deploy or push upstream PRs unasked:** Automatically run `git push origin main` (never force-push) and prune merged local branches/worktrees (`git branch -d`, `git worktree prune`) once coordinator gates pass on `main`. Never run `publish.py --publish`, `wrangler deploy`, or push external upstream PRs (`civictechdc/eavs_clc`) unless the user explicitly asks.
 - **No PII or home-path leaks:** Enforce positive allowlists on voter/telemetry feeds and keep literal local home paths and tilde-home shortcuts out of tracked files.
 - **Protect unrelated dirty work & branches:** Never reset/discard unrelated edits in the primary checkout and never run `git branch -D` on persistent swarm or foreign branches.
 - **Respect R2 & catalog compatibility:** Keep `ddk-catalogs/eavs-clc/` live pointer compatibility until an explicit migration is authorized.
