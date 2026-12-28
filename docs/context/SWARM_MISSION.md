@@ -1,6 +1,6 @@
 # Recurring Expert `/swarm` Mission Charter
 
-Operating charter for the persistent, recurring **15-worker `dad_data` Expert Refactor & Context Swarm**.
+Operating charter for the persistent, recurring **16-worker `dad_data` Expert Refactor & Context Swarm**.
 
 > **Mission:** Reuse long-lived domain experts across waves so each pod builds deep mastery over its slice of `dad_data`, `site/`, CI/infra, and sibling `eavs_clc`, ships verified bug fixes and evolutionary refactors, keeps CI green and pipelines lean via `/etl-workflow`, eliminates custom `eavs_clc` fork drift, and keeps `docs/context/` concise enough for fresh contributors or agents to ramp up in under 60 seconds.
 
@@ -33,13 +33,14 @@ Workers remain alive (`waiting` costs zero idle tokens) and are reused across wa
 | `expert-eavs-upstream` | `share` | Sibling `$HOME/Work/eavs_clc` upstream-PR audits/branches (never push unasked); coordinates `dad_data` migrations via `tk` tickets (`eavs-migration`, `eavs-upstream`) with owning pods → `docs/context/eavs-upstream.md` |
 | `expert-devops-infra` | `share` | `.github/workflows/**`, `.github/actions/**`; live GitHub Actions (`gh`) failure triage/repair + cross-repo `/etl-workflow` resource, caching, and artifact-lifetime efficiency audits (routes non-`.github/**` pipeline fixes via `tk` `ci`/`refactor`) → `docs/context/devops-infra.md` |
 
-### 8 Cross-Cutting, Verification & Ops Specialists
+### 9 Cross-Cutting, Verification & Ops Specialists
 
 | Member | Workspace | Role & Exclusive Write Ownership |
 | --- | --- | --- |
 | `expert-juice` | `share` | Repo-wide read access; hunts unwired high-value surface gaps → `docs/context/juice.md` (`tk` tickets only) |
 | `expert-steal` | `share` | Repo-wide read access; cross-pod bug-twin & pattern harvester → `docs/context/steal.md` (`tk` tickets only) |
 | `expert-graph-explorer` | `share` | Read-only over public/Ring-0 `dad_data` data & code; uses `fast-search` / `fast-graph` (`ddk-pack graph`, `graph radar`, `explore macro\|cut\|bridge\|ablate`, `plane_g`, `InteractiveRadarSession`) to surface data/voting irregularities, data-quality defects, new relationships, and candidate insights → `docs/context/graph-explorer.md` + `tk` tickets tagged `graph-insights` (routes edits to owning pods) |
+| `expert-harvester` | `share` | Read-only across `dad_data` tables & the 6-catalog public federation (`eavs-clc`, `refspec`, `spicyentities-v2`, `spicygov`, `congressional-tech`, `spicyregs`); uses DuckDB + `fast-search` to harvest unwired cross-table/warehouse joins, orphaned tables, underused RefSpec/v2 spines, schema/grain contradictions, and falsification-gated compound insights → `docs/context/warehouse-harvester.md` + deduplicated `tk` tickets routed to owning pods |
 | `expert-archaeologist` | `share` | Worktree/branch inventory, safe pruning (`git branch -d` only), orphan salvage → `docs/context/archaeology.md` |
 | `expert-triage` | `share` | Audit-first `dad-data-ticket-triage` runner across `.tickets/` → `docs/context/ticket-triage.md` |
 | `verifier-code` | `inherit` | Read-only adversarial verifier for correctness, privacy/PII rules, 4-guide compliance, tests & scoring |
