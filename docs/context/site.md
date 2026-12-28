@@ -1,6 +1,6 @@
 # Dad Site Pod Brief (`docs/context/site.md`)
 
-- **Owned paths:** `site/**` (141 files / 83,077 LOC in `site/src/`, 24 test files, `site/e2e/`, `site/scripts/`, `site/design/`, `site/public/`, `site/package.json`)
+- **Owned paths:** `site/**` (141 files / 83,202 LOC in `site/src/`, 24 test files, `site/e2e/`, `site/scripts/`, `site/design/`, `site/public/`, `site/package.json`)
 - **Last verified commit:** `bbbd69b` (2026-12-28)
 - **Expert pod:** `expert-site`
 - **Related briefs:** [INDEX.md](INDEX.md) · [TRADEOFFS.md](TRADEOFFS.md) · [tools.md](tools.md) · [quality-publish.md](quality-publish.md) · [answers.md](answers.md) · [devops-infra.md](devops-infra.md)
@@ -23,7 +23,7 @@ Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curat
   - `site/src/server/topic-pages.ts:buildTopicCards` (1,185L) — topic cards, state reporting bars, and plain-language labels.
   - `site/src/server/analytics.ts:MUNICIPALITY_EAVS_STATES` (967L) — New England / county+board EAVS geography definitions, `expandSearchQuery` jargon translation, analytical helpers, and `erratumMatchesPlace` re-export.
   - `site/src/server/errata-match.ts:erratumMatchesPlace` & `site/src/server/errata-match.ts:MEASURE_ERRATA_PATTERNS` (101L) — pure browser-safe measure/year/place errata matching across all `MEASURE_SPECS` and `RATES` keys.
-  - `site/src/server/search.ts:searchIndex` & `site/src/server/search.ts:parseDistrictQuery` (547L) — pure browser-safe Stage-0 exact-pinned search across states, congressional districts, counties/FIPS, VCUs, all 9 topics (deduped against `leadQuestion`), findings, questions, measures, and datasets.
+  - `site/src/server/search.ts:searchIndex` & `site/src/server/search.ts:parseDistrictQuery` (576L) — pure browser-safe Stage-0 exact-pinned search across states, congressional districts, counties/FIPS, VCUs, all 9 topics (deduped against `leadQuestion`), findings, questions, measures, and datasets.
   - `site/src/server/search-index.ts:buildSearchIndex` (81L) — server-side `/api/search-index` builder (injectable `loadDistricts` seam) populating 435+ districts and all 9 `TOPICS` for Express and static builds.
   - `site/src/server/core-store.ts:MEASURE_SPECS` (998L) — typed measure specs and county-year store records.
 - Shared poller contract (cross-pod with `tools/wait_time_poller`):
@@ -62,5 +62,6 @@ Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curat
 ## Refactor Backlog
 
 - **God-file seam splits:** `site/src/server/data-service.ts` (3,381L, down from 3,422L after extracting `search-index.ts`) is the top split candidate (Parquet column definitions vs. store builder vs. query facade). Also watch `findings.ts` (1,513L), `Charts.tsx` (1,300L), `topic-pages.ts` (1,185L), and `normalize.ts` (1,023L) under a no-growth ratchet (`analytics.ts` stays below 1,000L at 967L).
+- **Static search chunk weight:** Move `MEASURE_SPECS` out of `site/src/server/core-store.ts` into a leaf module so static `search.ts` bundles do not transitively pull `held-back.ts`.
 - **Playwright local setup DX:** Keep E2E runnable with clear missing-`PLAYWRIGHT_MODULE_PATH` messaging when developers run outside CI.
 - **Correction-file clarity:** Document or validate boundaries between `site/src/data/table_corrections.csv` and `answers/assets/table_corrections.csv` so edits never land in the wrong CSV.

@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { LAYER_LABELS, questionPath, type LayerKey } from '../../server/topics';
+import { LAYER_LABELS, safeQuestionPath, type LayerKey } from '../../server/topics';
 import type { SearchResponse } from '../../server/types';
 import { FindingCard } from './UiPrimitives';
 
@@ -104,27 +104,33 @@ export function SearchResultsView({ data }: { data: SearchResponse }) {
         </section>
       )}
 
-      {data.groups.questions.length > 0 && (
-        <section aria-labelledby="res-questions">
-          <h2 id="res-questions" className="font-serif text-[24px] font-semibold m-0 mb-3">
-            Questions ({data.groups.questions.length})
-          </h2>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {data.groups.questions.map((q) => (
-              <Link
-                key={q.slug}
-                to={questionPath(q.slug)}
-                className="dd-card p-4 no-underline hover:border-[var(--ink)]"
-              >
-                <div className="font-serif text-[20px] font-semibold text-[var(--ink)] mb-1">
-                  {q.title}
-                </div>
-                <p className="text-[14px] text-[var(--ink-soft)] m-0">{q.shortDesc}</p>
-              </Link>
-            ))}
-          </div>
-        </section>
-      )}
+      {(() => {
+        const visibleQuestions = data.groups.questions.flatMap((q) => {
+          const to = safeQuestionPath(q.slug);
+          return to ? [{ q, to }] : [];
+        });
+        return visibleQuestions.length > 0 ? (
+          <section aria-labelledby="res-questions">
+            <h2 id="res-questions" className="font-serif text-[24px] font-semibold m-0 mb-3">
+              Questions ({visibleQuestions.length})
+            </h2>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              {visibleQuestions.map(({ q, to }) => (
+                <Link
+                  key={q.slug}
+                  to={to}
+                  className="dd-card p-4 no-underline hover:border-[var(--ink)]"
+                >
+                  <div className="font-serif text-[20px] font-semibold text-[var(--ink)] mb-1">
+                    {q.title}
+                  </div>
+                  <p className="text-[14px] text-[var(--ink-soft)] m-0">{q.shortDesc}</p>
+                </Link>
+              ))}
+            </div>
+          </section>
+        ) : null;
+      })()}
 
       {data.groups.measures.length > 0 && (
         <section aria-labelledby="res-measures">

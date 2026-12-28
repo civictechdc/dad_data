@@ -164,16 +164,29 @@ export const TOPIC_BY_SLUG: Record<string, TopicMeta> = Object.fromEntries(TOPIC
 /** Tables about places rather than a topic: maps, place lists, precincts and districts. */
 export const PLACE_TABLES = { slug: 'places', name: 'Maps and place lists' } as const;
 
+/** Non-throwing variant of `topicOfQuestion` returning null for unknown slugs. */
+export function safeTopicOfQuestion(questionSlug: string): TopicMeta | null {
+  return TOPICS.find((t) => t.leadQuestion === questionSlug || t.narrower.includes(questionSlug)) ?? null;
+}
+
 export function topicOfQuestion(questionSlug: string): TopicMeta {
-  const topic = TOPICS.find((t) => t.leadQuestion === questionSlug || t.narrower.includes(questionSlug));
+  const topic = safeTopicOfQuestion(questionSlug);
   if (!topic) throw new Error(`No topic holds the question "${questionSlug}"`);
   return topic;
 }
 
+/** Non-throwing variant of `questionPath` returning null for unknown slugs. */
+export function safeQuestionPath(questionSlug: string): string | null {
+  const topic = safeTopicOfQuestion(questionSlug);
+  if (!topic) return null;
+  return topic.leadQuestion === questionSlug ? `/topics/${topic.slug}` : `/questions/${questionSlug}`;
+}
+
 /** Where a question lives now: its topic's page if it leads the topic, or its own page inside it. */
 export function questionPath(questionSlug: string): string {
-  const topic = topicOfQuestion(questionSlug);
-  return topic.leadQuestion === questionSlug ? `/topics/${topic.slug}` : `/questions/${questionSlug}`;
+  const path = safeQuestionPath(questionSlug);
+  if (!path) throw new Error(`No topic holds the question "${questionSlug}"`);
+  return path;
 }
 
 /** Which topics a catalog table belongs to. New tables land by their tags. */

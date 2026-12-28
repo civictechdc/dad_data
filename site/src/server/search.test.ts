@@ -47,6 +47,16 @@ const SAMPLE_QUESTIONS: QuestionOverview[] = [
     headlineStat: '3.1%',
     sourceLabel: 'EAVS',
   },
+  {
+    slug: 'missing',
+    title: 'What did election offices leave out?',
+    topic: 'Missing data',
+    shortDesc: 'Blank answers and reporting scores.',
+    yearSpan: '2004 to 2024',
+    findingCount: 1,
+    headlineStat: '89%',
+    sourceLabel: 'EAVS',
+  },
 ];
 
 const SAMPLE_DISTRICTS: NonNullable<SearchIndex['districts']> = [
@@ -69,6 +79,7 @@ const SAMPLE_TOPICS: NonNullable<SearchIndex['topics']> = TOPICS.map((t) => ({
 }));
 
 const TRICKY_STATES: SearchIndex['states'] = [
+  { name: 'Alabama', abbr: 'AL' },
   { name: 'Arkansas', abbr: 'AR' },
   { name: 'California', abbr: 'CA' },
   { name: 'Colorado', abbr: 'CO' },
@@ -115,6 +126,15 @@ function makeBaseIndex(overrides: Partial<SearchIndex> = {}): SearchIndex {
       { name: 'Los Angeles County', stateAbbr: 'CA', fips: '06037' },
       { name: 'Fairfax city', stateAbbr: 'VA', fips: '51600' },
       { name: 'Fairfax County', stateAbbr: 'VA', fips: '51059' },
+      { name: 'Ada County', stateAbbr: 'ID', fips: '16001' },
+      { name: "Prince George's County", stateAbbr: 'MD', fips: '24033' },
+      { name: 'Prince George County', stateAbbr: 'VA', fips: '51149' },
+      { name: "St. Mary's County", stateAbbr: 'MD', fips: '24037' },
+      { name: 'Dorchester County', stateAbbr: 'MD', fips: '24019' },
+      { name: 'Capitol Planning Region', stateAbbr: 'CT', fips: '09110' },
+      { name: 'San Juan Municipio', stateAbbr: 'PR', fips: '72127' },
+      { name: 'St. Thomas Island', stateAbbr: 'VI', fips: '78030' },
+      { name: 'District of Columbia', stateAbbr: 'DC', fips: '11001' },
       ...Array.from({ length: 10 }, (_, i) => ({
         name: `Hartford ${i + 1} County`,
         stateAbbr: 'CT',
@@ -208,6 +228,7 @@ test('Exact state names and tricky 2-letter codes (incl. D.C.) pin #1 ahead of s
   assert.equal(kansas.groups.places[0]?.title, 'Kansas');
 
   for (const [query, abbr] of [
+    ['AL', 'al'],
     ['OR', 'or'],
     ['LA', 'la'],
     ['MA', 'ma'],
@@ -243,10 +264,23 @@ test('Exact county names and 5-digit FIPS win bestMatch even after >15 substring
     ['St. Louis County', '/places/mo/29189'],
     ['Fairfax County', '/places/va/51059'],
     ['Fairfax city', '/places/va/51600'],
+    ['Prince George\u2019s County', '/places/md/24033'],
+    ['St. Mary\u2019s County', '/places/md/24037'],
+    ['Capitol, CT', '/places/ct/09110'],
+    ['San Juan, PR', '/places/pr/72127'],
+    ['St. Thomas, VI', '/places/vi/78030'],
   ] as const) {
     const res = searchIndex(index, query);
     assert.equal(res.bestMatch?.to, expectedTo, `${query} should win bestMatch`);
     assert.equal(res.groups.places[0]?.to, expectedTo, `${query} should rank #1`);
+  }
+
+  // Ada County, ID must NOT trigger the Section 203 / ADA disability jargon banner or inject Equal access topic
+  for (const adaQuery of ['Ada County', 'Ada, ID', 'Ada County, Idaho']) {
+    const adaRes = searchIndex(index, adaQuery);
+    assert.equal(adaRes.bestMatch?.to, '/places/id/16001', adaQuery);
+    assert.equal(adaRes.jargonNote, null, `${adaQuery} must not show ADA jargon note`);
+    assert.equal(adaRes.groups.topics.length, 0, `${adaQuery} must not inject Equal access topic`);
   }
 
   // Exact VCU is not starved when >8 exact counties share the same name (e.g. Hartford)
@@ -268,6 +302,7 @@ test('Exact dataset aliases (hyphen and underscore) beat >12 preceding substring
     ['timeseries', 'timeseries'],
     ['county_election_budgets_harmonized', 'county-election-budgets-harmonized'],
     ['courtlistener-purcell-citations', 'courtlistener-purcell-citations'],
+    ['What counties spend on elections', 'county-election-budgets-harmonized'],
   ] as const) {
     const res = searchIndex(index, query);
     assert.equal(res.groups.datasets[0]?.alias, alias, `${query} should rank ${alias} first`);
@@ -330,8 +365,8 @@ test('parseDistrictQuery and searchIndex pin exact congressional districts and r
     );
   }
 
-  // Fail closed on nonexistent / impossible districts
-  for (const invalid of ['CA-99', 'ZZ-12', 'TX-0']) {
+  // Fail closed on nonexistent / impossible districts (including FIPS/alias substring traps)
+  for (const invalid of ['CA-99', 'ZZ-12', 'TX-0', 'DC 11', 'DC 1', 'DE 1', 'CA 0', 'CT-20', 'ID-5', 'NC-20', 'RI-20']) {
     const res = searchIndex(index, invalid);
     assert.equal(
       res.groups.places.filter((p) => p.badge === 'Congressional district').length,
@@ -340,6 +375,7 @@ test('parseDistrictQuery and searchIndex pin exact congressional districts and r
     );
     assert.equal(res.totalCount, 0, `${invalid} must have totalCount 0`);
     assert.equal(res.bestMatch, null, `${invalid} must have bestMatch null`);
+    assert.equal(res.jargonNote, null, `${invalid} must have jargonNote null`);
   }
 });
 
@@ -411,12 +447,53 @@ test('Topics search cleanly, route jargon without leadQuestion duplication, and 
   assert.ok(!empty.groups.topics.some((t) => t.to === '/topics/mail-voting'));
   assert.ok(!empty.groups.topics.some((t) => t.to === '/topics/machines'));
   assert.ok(!empty.groups.topics.some((t) => t.to === '/topics/voter-rolls'));
+  assert.ok(!empty.groups.topics.some((t) => t.to === '/topics/records'));
   assert.ok(empty.groups.topics.some((t) => t.to === '/topics/money'));
+
+  // Removals & missing leadQuestion dedup
+  const removals = searchIndex(index, 'removals');
+  assert.ok(removals.groups.questions.some((q) => q.slug === 'removals'));
+  assert.ok(!removals.groups.topics.some((t) => t.to === '/topics/voter-rolls'));
+  const missing = searchIndex(index, 'blank answers');
+  assert.ok(missing.groups.questions.some((q) => q.slug === 'missing'));
+  assert.ok(!missing.groups.topics.some((t) => t.to === '/topics/records'));
+});
+
+test('Unknown questionSlug and stale SearchIndex without optional fields fail closed cleanly', () => {
+  const unknownQuestion: QuestionOverview = {
+    slug: 'future-unknown-question',
+    title: 'Future unknown question?',
+    topic: 'Future',
+    shortDesc: 'Added in a newer static build.',
+    yearSpan: '2004 to 2026',
+    findingCount: 0,
+    headlineStat: '0%',
+    sourceLabel: 'EAVS',
+  };
+  const staleIndex: SearchIndex = {
+    yearSpan: '2004 to 2024',
+    states: [{ name: 'Kansas', abbr: 'KS' }],
+    counties: [],
+    findings: [],
+    questions: [unknownQuestion],
+    datasets: [],
+  };
+  const emptyRes = searchIndex(staleIndex, '');
+  assert.equal(emptyRes.groups.questions.length, 0);
+  const queryRes = searchIndex(staleIndex, 'future unknown');
+  assert.equal(queryRes.groups.questions.length, 0);
+  assert.equal(queryRes.totalCount, 0);
+  const viewHtml = renderInRouter(
+    React.createElement(SearchResultsView, {
+      data: { ...queryRes, groups: { ...queryRes.groups, questions: [unknownQuestion] } },
+    }),
+  );
+  assert.doesNotMatch(viewHtml, /future-unknown-question/);
 });
 
 test('Nonsense queries return totalCount 0 and bestMatch null', () => {
   const index = makeBaseIndex();
-  for (const nonsense of ['nonexistent-xyz-token', 'qwertyuiop999', 'zxqvbnm', 'foo-99', 'bar-88']) {
+  for (const nonsense of ['nonexistent-xyz-token', 'qwertyuiop999', 'zxqvbnm', 'foo-99', 'qux-88']) {
     const res = searchIndex(index, nonsense);
     assert.equal(res.totalCount, 0, nonsense);
     assert.equal(res.bestMatch, null, nonsense);

@@ -904,7 +904,7 @@ const JARGON_MAP: Array<{ pattern: RegExp; match: JargonMatch }> = [
     },
   },
   {
-    pattern: /\b(vra|sec203|section 203|disability|disabilities|ada)\b/i,
+    pattern: /\b(?:vra|sec203|section 203|disability|disabilities)\b|\bada\b(?!\s*(?:county\b|township\b|city\b|village\b|,|\bid\b|\bidaho\b|\bmi\b|\bmichigan\b|\boh\b|\bohio\b|\bok\b|\boklahoma\b))/i,
     match: {
       questionSlug: null,
       topicSlug: 'equal-access',
