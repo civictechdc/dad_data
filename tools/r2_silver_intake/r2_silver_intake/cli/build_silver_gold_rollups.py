@@ -35,6 +35,27 @@ from r2_silver_intake.cli import (
     sha256_and_md5_file,
     verify_etag_and_size,
 )
+from r2_silver_intake.cli.silver_gold_rollup_guards import (
+    CVR_FORENSICS_PK,
+    _apply_k11_and_complementary_suppression,
+    _map_enr_vote_type,
+    _map_voting_method_group,
+    _top_of_ticket_priority,
+    is_pdf_summary_parquet_key,
+    is_pdf_tables_parquet_key,
+    is_private_enclave_r2_key,
+    validate_gate_06_k11_and_complementary_suppression,
+    validate_gate_09_private_enclave_and_nationscape,
+)
+from r2_silver_intake.cli.silver_gold_rollup_guards import (
+    DEFAULT_MIN_CELL_K as DEFAULT_MIN_CELL_K,
+)
+from r2_silver_intake.cli.silver_gold_rollup_guards import (
+    VALID_SUPPRESSION_REASONS as VALID_SUPPRESSION_REASONS,
+)
+from r2_silver_intake.cli.silver_gold_rollup_guards import (
+    _normalize_token_boundaries as _normalize_token_boundaries,
+)
 from r2_silver_intake.common import assert_disk_headroom
 from r2_silver_intake.intake.gold_bridge import (
     VALID_RESIDUAL_MODES,
@@ -64,9 +85,6 @@ MAX_FULL_PARQUET_BYTES = 5_000_000
 MAX_CANARY_PARQUET_BYTES = 2_000_000
 
 MIRROR_KEY_RE = re.compile(r"\Araw/dad_data_mirrors/([0-9a-f]{64})/[A-Za-z0-9][A-Za-z0-9._-]*\Z")
-VALID_SUPPRESSION_REASONS: frozenset[str] = frozenset(
-    {"", "k11_small_cell", "k11_complement", "rate_total_lt_100"}
-)
 _ENR_DATE_RE = re.compile(r"\A(?:\d{4}-\d{2}-\d{2}|unknown)\Z")
 _OVERLAPPING_FULL_SCOPES: frozenset[str] = frozenset({"recount", "ballot_review", "batch_report"})
 
@@ -80,13 +98,6 @@ CVR_BALLOT_METHOD_TABLE = "silver_cvr_ballot_method_rollup"
 ENR_BALLOT_MODE_TABLE = "silver_enr_ballot_mode_rollup"
 COVERAGE_TABLE = "silver_coverage_rollup"
 
-CVR_FORENSICS_PK: tuple[str, ...] = (
-    "Year",
-    "State_Abbr",
-    "geo_code",
-    "election_type",
-    "trust_lane",
-)
 CVR_BALLOT_METHOD_PK: tuple[str, ...] = (
     "Year",
     "State_Abbr",
@@ -276,41 +287,6 @@ _METADATA_CONTEST_NAMES_SQL = (
 )
 _NUMERIC_VERSION_CONTEST_RE_SQL = r"^\d+(?:\.\d+)*$"
 _NYC_CHOICE_NON1_RE_SQL = r"(?i)\b(?:choice|rank)\s+(?:[2-9]|[1-9]\d+)(?:\s+of\s+\d+|\b)"
-_PRES_TITLE_RE = re.compile(r"\bpresident(?:ial)?\b", re.IGNORECASE)
-_PRES_EXCLUDE_RE = re.compile(
-    r"(?:\bborough\s+president\b|\bcounty\s+president\b|\bparty\s+president\b|"
-    r"\bcommittee\b|\bschool\b|\bstudent\b)",
-    re.IGNORECASE,
-)
-_US_SENATE_RE = re.compile(r"\bu\.?s\.?\s*senat|\bunited\s+states\s+senat", re.IGNORECASE)
-_GOVERNOR_RE = re.compile(r"\bgovernor\b", re.IGNORECASE)
-_LT_GOV_ONLY_RE = re.compile(r"\b(?:lieutenant|lt\.?)\s+governor\b", re.IGNORECASE)
-_US_HOUSE_RE = re.compile(
-    r"\bu\.?s\.?\s*(?:house|rep)|\bcongress|\brepresentative\s+(?:in|to)\s+congress",
-    re.IGNORECASE,
-)
-_EXEC_MAYOR_SENATE_RE = re.compile(
-    r"\b(?:attorney\s+general|secretary\s+of\s+state|mayor|comptroller|"
-    r"treasurer|auditor\s+general|state\s+senat|senate)\b",
-    re.IGNORECASE,
-)
-
-
-def _top_of_ticket_priority(contest_name: str) -> int:
-    name = contest_name or ""
-    if _PRES_TITLE_RE.search(name) and not _PRES_EXCLUDE_RE.search(name):
-        return 5
-    if _US_SENATE_RE.search(name):
-        return 4
-    if _GOVERNOR_RE.search(name):
-        has_lt = bool(_LT_GOV_ONLY_RE.search(name))
-        if not has_lt or re.search(r"governor\s*(?:/|and)\s*(?:lieutenant|lt\.?)", name, re.I):
-            return 3
-    if _US_HOUSE_RE.search(name):
-        return 2
-    if _EXEC_MAYOR_SENATE_RE.search(name):
-        return 1
-    return 0
 
 
 def _select_top_contest(
@@ -702,9 +678,11 @@ def select_catalog_artifacts(
             sk = str(art.get("silver_r2_key") or "").strip()
             if not sk:
                 continue
-            if sk.startswith("silver_private/") or "/silver_private/" in sk:
+            if is_private_enclave_r2_key(sk):
                 raise ValueError(f"Refusing private-enclave key in public catalog: {sk}")
-            if fam == "pdf_reports" and not sk.endswith("_summary.parquet"):
+            if fam == "pdf_reports" and (
+                is_pdf_tables_parquet_key(sk) or not is_pdf_summary_parquet_key(sk)
+            ):
                 continue
             raw_keys = _hydrate_raw_keys(art, lineage_entries)
             if fam == "cvr_canonical" and canary_targets and not _matches_canary_cvr(sk, raw_keys):
@@ -725,28 +703,6 @@ def _canonical_source_group(r2_key: str) -> str:
     return norm.split("/", 1)[0] or "unknown"
 
 
-def _map_voting_method_group(ballot_type: str) -> str:
-    low = (ballot_type or "").strip().lower()
-    if not low:
-        return "other_or_all"
-    if re.search(r"(?:provisional|provionsal|affidavit|failsafe|conditional|challenged)", low):
-        return "provisional"
-    if re.search(
-        r"(?:absentee|mail|vbm|abm|uocava|overseas|evbm|av\s*counting|drop\s*box|\babs\b)",
-        low,
-    ):
-        return "mail_absentee"
-    if re.search(r"(?:early|advance|evip|one[-_\s]*stop)", low):
-        return "early_in_person"
-    if re.search(
-        r"(?:election[-_\s]*day|e[-_\s]*day|\beday\b|polling|\bpolls\b|vote\s*center|machine|"
-        r"in[-_\s]*person)",
-        low,
-    ):
-        return "in_person_ed"
-    return "other_or_all"
-
-
 def _normalize_enr_date(raw_date: str) -> str:
     s = (raw_date or "").strip()
     if not s:
@@ -758,26 +714,6 @@ def _normalize_enr_date(raw_date: str) -> str:
     if m_mdy:
         return f"{m_mdy.group(3)}-{int(m_mdy.group(1)):02d}-{int(m_mdy.group(2)):02d}"
     return ""
-
-
-def _map_enr_vote_type(raw_vote_type: str) -> tuple[bool, str]:
-    s = (raw_vote_type or "").strip()
-    low = s.lower()
-    if not s or low in {"total", "total votes"}:
-        return True, "all_modes_unsplit"
-    if re.search(r"(?:absentee|mail|vbm|overseas|evbm|pre-process|av\s*counting|^abs\b)", low):
-        return False, "mail_absentee"
-    if re.search(r"(?:provisional|provionsal|affidavit|failsafe|limited)", low):
-        return False, "provisional"
-    if re.search(r"(?:early|advance)", low):
-        return False, "early_in_person"
-    if re.search(
-        r"(?:election\s*day|election_day|^election$|polling|polls|vote\s*center|"
-        r"icp|icx|in\s*person|emergency|federal|state|maricopa)",
-        low,
-    ):
-        return False, "in_person_ed"
-    return False, "other_mode"
 
 
 def _map_contest_category(raw_contest_type: str) -> str:
@@ -793,76 +729,6 @@ def _map_contest_category(raw_contest_type: str) -> str:
 
 def _is_multi_seat_contest_name(contest_name: str) -> bool:
     return bool(_MULTI_SEAT_CONTEST_RE.search(contest_name or ""))
-
-
-def _apply_k11_and_complementary_suppression(
-    rows: list[dict[str, Any]],
-) -> list[dict[str, Any]]:
-    """Apply two-sided ``k >= 11``, 2D complementary suppression, and ``total < 100`` rate mask."""
-    by_group: dict[tuple[Any, ...], list[dict[str, Any]]] = {}
-    for row in rows:
-        gk = tuple(row[col] for col in CVR_FORENSICS_PK)
-        by_group.setdefault(gk, []).append(row)
-
-    out: list[dict[str, Any]] = []
-    for gk in sorted(by_group.keys()):
-        grp = sorted(by_group[gk], key=lambda r: str(r["voting_method_group"]))
-        total = sum(int(r["raw_ballots_cast"]) for r in grp)
-        primary_flags: list[tuple[bool, str]] = []
-        for r in grp:
-            n = int(r["raw_ballots_cast"])
-            comp = total - n
-            if 0 < n < 11:
-                primary_flags.append((True, "k11_small_cell"))
-            elif 0 < comp < 11:
-                primary_flags.append((True, "k11_complement"))
-            else:
-                primary_flags.append((False, ""))
-
-        suppressed = [flag for flag, _ in primary_flags]
-        reasons = [reason for _, reason in primary_flags]
-        if len(grp) >= 2 and sum(1 for f in suppressed if f) == 1:
-            candidates = [
-                (int(grp[i]["raw_ballots_cast"]), str(grp[i]["voting_method_group"]), i)
-                for i in range(len(grp))
-                if not suppressed[i] and int(grp[i]["raw_ballots_cast"]) > 0
-            ]
-            if candidates:
-                _, _, idx = min(candidates)
-                suppressed[idx] = True
-                reasons[idx] = "k11_complement"
-
-        for r, is_sup, reason in zip(grp, suppressed, reasons, strict=True):
-            n = int(r["raw_ballots_cast"])
-            if is_sup:
-                ballots_cast: int | None = None
-                ballot_share: float | None = None
-                eff_reason = reason
-            else:
-                ballots_cast = n
-                if total < 100:
-                    ballot_share = None
-                    eff_reason = "rate_total_lt_100"
-                else:
-                    ballot_share = float(n) / float(total)
-                    eff_reason = ""
-            out.append(
-                {
-                    "Year": int(r["Year"]),
-                    "State_Abbr": str(r["State_Abbr"]),
-                    "geo_code": str(r["geo_code"]),
-                    "election_type": str(r["election_type"]),
-                    "trust_lane": str(r["trust_lane"]),
-                    "voting_method_group": str(r["voting_method_group"]),
-                    "county_fips_2022": r["county_fips_2022"],
-                    "ballots_cast": ballots_cast,
-                    "county_total_ballots": int(total),
-                    "ballot_share": ballot_share,
-                    "is_suppressed": bool(is_sup),
-                    "suppression_reason": eff_reason,
-                }
-            )
-    return out
 
 
 def _load_benchmark_tables(
@@ -2107,7 +1973,7 @@ def _build_pdf_summary_agg(
             },
         )
     for p in pdf_summary_files:
-        if not p.name.endswith("_summary.parquet"):
+        if not is_pdf_summary_parquet_key(p.name):
             raise ValueError(f"Refusing non-summary PDF Parquet: {p.name}")
 
     file_list_sql = "[" + ", ".join(_sql_str(str(p)) for p in pdf_summary_files) + "]"
@@ -2465,54 +2331,9 @@ def validate_rollups_and_gates(
         g5_errors.append(f"multiseat_violations={build_metrics.get('multiseat_violations')}")
     gates["gate_05_rcv_conservation_and_multiseat"] = {"passed": not g5_errors, "errors": g5_errors}
 
-    # Gate 6: Two-sided k>=11 + 2D complementary suppression.
-    g6_errors: list[str] = []
+    # Gate 6: Two-sided k>=11 + multi-row complementary suppression.
     mtbl = tables_by_name.get(CVR_BALLOT_METHOD_TABLE)
-    if mtbl is not None:
-        by_gk: dict[tuple[Any, ...], list[dict[str, Any]]] = {}
-        for r in mtbl.to_pylist():
-            gk = tuple(r[c] for c in CVR_FORENSICS_PK)
-            by_gk.setdefault(gk, []).append(r)
-        for gk, grp in by_gk.items():
-            sup_cnt = sum(1 for r in grp if r["is_suppressed"])
-            if len(grp) >= 2 and sup_cnt == 1:
-                g6_errors.append(f"ballot_method single-suppressed cell in multi-method group {gk}")
-                break
-            for r in grp:
-                tot = int(r["county_total_ballots"])
-                bc = r["ballots_cast"]
-                bs = r["ballot_share"]
-                sr = str(r["suppression_reason"])
-                if sr not in VALID_SUPPRESSION_REASONS:
-                    g6_errors.append(f"invalid suppression_reason={sr!r} in {gk}")
-                    break
-                if r["is_suppressed"]:
-                    if bc is not None or bs is not None:
-                        g6_errors.append(f"suppressed row in {gk} leaks count/share")
-                        break
-                else:
-                    if bc is None:
-                        g6_errors.append(f"unsuppressed row in {gk} has null ballots_cast")
-                        break
-                    if 0 < int(bc) < 11 or 0 < (tot - int(bc)) < 11:
-                        g6_errors.append(f"unmasked k<11 cell in {gk}: ballots={bc}, total={tot}")
-                        break
-                    if tot < 100 and bs is not None:
-                        g6_errors.append(f"ballot_share emitted when total={tot} < 100 in {gk}")
-                        break
-    if ftbl is not None:
-        for idx, r in enumerate(ftbl.to_pylist()):
-            wi = r["writein_votes"]
-            if wi is None or float(wi) == 0.0:
-                continue
-            denom = (
-                r["top_contest_ballots_evaluated"] or r["all_contests_ballot_evaluations"] or 0.0
-            )
-            if 0 < float(wi) < 11 or float(denom) <= 0 or (float(denom) - float(wi)) < 11:
-                g6_errors.append(
-                    f"forensics row {idx} unmasked writein_votes={wi} vs denom={denom}"
-                )
-                break
+    g6_errors = validate_gate_06_k11_and_complementary_suppression(mtbl, ftbl)
     gates["gate_06_k11_and_complementary_suppression"] = {
         "passed": not g6_errors,
         "errors": g6_errors,
@@ -2598,15 +2419,7 @@ def validate_rollups_and_gates(
     }
 
     # Gate 9: Private-enclave & Nationscape/layout-tables zero leakage.
-    g9_errors: list[str] = []
-    input_keys = [str(k) for k in (build_metrics.get("input_silver_r2_keys") or [])]
-    for k in input_keys:
-        if "silver_private/" in k:
-            g9_errors.append(f"private enclave key read: {k}")
-        if k.endswith("_tables.parquet"):
-            g9_errors.append(f"pdf tables parquet read: {k}")
-    if int(build_metrics.get("nationscape_rows_retained", 0)) > 0:
-        g9_errors.append(f"nationscape rows retained: {build_metrics['nationscape_rows_retained']}")
+    g9_errors = validate_gate_09_private_enclave_and_nationscape(build_metrics)
     gates["gate_09_private_enclave_and_nationscape_exclusion"] = {
         "passed": not g9_errors,
         "errors": g9_errors,

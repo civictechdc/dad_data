@@ -1444,3 +1444,309 @@ def test_p0_p1_review_regressions(tmp_path: Path) -> None:
             stage, manifest, build_metrics=manifest["metrics"], canary_targets=True
         )
     assert exc_g6.value.gates_report["gate_06_k11_and_complementary_suppression"]["passed"] is False
+
+
+def _method_input_row(method: str, raw_ballots_cast: int) -> dict[str, Any]:
+    return {
+        "Year": 2024,
+        "State_Abbr": "MI",
+        "geo_code": "26045",
+        "election_type": "general",
+        "trust_lane": "official",
+        "voting_method_group": method,
+        "county_fips_2022": "26045",
+        "raw_ballots_cast": raw_ballots_cast,
+    }
+
+
+def _tampered_method_table(rows: list[dict[str, Any]]) -> pa.Table:
+    return pa.Table.from_pylist(rows, schema=mod.CVR_BALLOT_METHOD_SCHEMA)
+
+
+def test_k11_multirow_residual_and_slack_closure_and_gate_06() -> None:
+    # Ticket repro: 3 + 4 = 7 < 11 must pull in smallest remaining positive row (in_person_ed=50).
+    repro_out = mod._apply_k11_and_complementary_suppression(
+        [
+            _method_input_row("provisional", 3),
+            _method_input_row("other_or_all", 4),
+            _method_input_row("mail_absentee", 50),
+            _method_input_row("in_person_ed", 50),
+        ]
+    )
+    by_m = {r["voting_method_group"]: r for r in repro_out}
+    assert by_m["provisional"]["is_suppressed"] is True
+    assert by_m["other_or_all"]["is_suppressed"] is True
+    assert by_m["in_person_ed"]["is_suppressed"] is True
+    assert by_m["in_person_ed"]["suppression_reason"] == "k11_complement"
+    assert by_m["mail_absentee"]["is_suppressed"] is False
+    assert 107 - int(by_m["mail_absentee"]["ballots_cast"]) == 57
+    assert (
+        mod.validate_gate_06_k11_and_complementary_suppression(
+            _tampered_method_table(repro_out), None
+        )
+        == []
+    )
+
+    # Tight boundary: 3 + 8 = 11 across 2 positive suppressed rows -> slack 10 < 11.
+    slack_out = mod._apply_k11_and_complementary_suppression(
+        [
+            _method_input_row("provisional", 3),
+            _method_input_row("other_or_all", 8),
+            _method_input_row("mail_absentee", 50),
+            _method_input_row("in_person_ed", 50),
+        ]
+    )
+    slack_by_m = {r["voting_method_group"]: r for r in slack_out}
+    assert slack_by_m["in_person_ed"]["is_suppressed"] is True
+    assert slack_by_m["in_person_ed"]["suppression_reason"] == "k11_complement"
+    assert slack_by_m["mail_absentee"]["is_suppressed"] is False
+    assert (
+        mod.validate_gate_06_k11_and_complementary_suppression(
+            _tampered_method_table(slack_out), None
+        )
+        == []
+    )
+
+    # Unresolvable group (3 + 4 + 0, total=7) collapses cleanly to full suppression.
+    collapse_out = mod._apply_k11_and_complementary_suppression(
+        [
+            _method_input_row("provisional", 3),
+            _method_input_row("other_or_all", 4),
+            _method_input_row("mail_absentee", 0),
+        ]
+    )
+    assert all(r["is_suppressed"] for r in collapse_out)
+    assert (
+        mod.validate_gate_06_k11_and_complementary_suppression(
+            _tampered_method_table(collapse_out), None
+        )
+        == []
+    )
+
+    # Unresolvable slack boundary with zero-ballot row (5 + 6 + 0, total=11) suppresses all.
+    collapse_slack = mod._apply_k11_and_complementary_suppression(
+        [
+            _method_input_row("provisional", 5),
+            _method_input_row("other_or_all", 6),
+            _method_input_row("mail_absentee", 0),
+        ]
+    )
+    assert all(r["is_suppressed"] for r in collapse_slack)
+    assert collapse_slack[0]["suppression_reason"] == "k11_complement"
+    assert (
+        mod.validate_gate_06_k11_and_complementary_suppression(
+            _tampered_method_table(collapse_slack), None
+        )
+        == []
+    )
+
+    # Planted negative control: unmasked residual-7 leak fails Gate 6.
+    leaked_residual = [
+        {
+            "Year": 2024,
+            "State_Abbr": "MI",
+            "geo_code": "26045",
+            "election_type": "general",
+            "trust_lane": "official",
+            "voting_method_group": "provisional",
+            "county_fips_2022": "26045",
+            "ballots_cast": None,
+            "county_total_ballots": 107,
+            "ballot_share": None,
+            "is_suppressed": True,
+            "suppression_reason": "k11_small_cell",
+        },
+        {
+            "Year": 2024,
+            "State_Abbr": "MI",
+            "geo_code": "26045",
+            "election_type": "general",
+            "trust_lane": "official",
+            "voting_method_group": "other_or_all",
+            "county_fips_2022": "26045",
+            "ballots_cast": None,
+            "county_total_ballots": 107,
+            "ballot_share": None,
+            "is_suppressed": True,
+            "suppression_reason": "k11_small_cell",
+        },
+        {
+            "Year": 2024,
+            "State_Abbr": "MI",
+            "geo_code": "26045",
+            "election_type": "general",
+            "trust_lane": "official",
+            "voting_method_group": "mail_absentee",
+            "county_fips_2022": "26045",
+            "ballots_cast": 50,
+            "county_total_ballots": 107,
+            "ballot_share": 50 / 107,
+            "is_suppressed": False,
+            "suppression_reason": "",
+        },
+        {
+            "Year": 2024,
+            "State_Abbr": "MI",
+            "geo_code": "26045",
+            "election_type": "general",
+            "trust_lane": "official",
+            "voting_method_group": "in_person_ed",
+            "county_fips_2022": "26045",
+            "ballots_cast": 50,
+            "county_total_ballots": 107,
+            "ballot_share": 50 / 107,
+            "is_suppressed": False,
+            "suppression_reason": "",
+        },
+    ]
+    errs_res = mod.validate_gate_06_k11_and_complementary_suppression(
+        _tampered_method_table(leaked_residual), None
+    )
+    assert any("residual 7 < 11" in e for e in errs_res)
+
+    # Planted negative control: unmasked slack-10 leak (3 + 8 = 11) fails Gate 6.
+    leaked_slack = [
+        {
+            **r,
+            "county_total_ballots": 111,
+            "ballot_share": (50 / 111 if not r["is_suppressed"] else None),
+        }
+        for r in leaked_residual
+    ]
+    errs_slack = mod.validate_gate_06_k11_and_complementary_suppression(
+        _tampered_method_table(leaked_slack), None
+    )
+    assert any("residual slack 10 < 11" in e for e in errs_slack)
+
+
+@pytest.mark.parametrize("bad_min_k", [10, 0, -5, True, False, 11.0])
+def test_k11_suppression_and_gate_06_reject_invalid_min_k(bad_min_k: Any) -> None:
+    rows = [_method_input_row("mail_absentee", 50)]
+    with pytest.raises(ValueError, match="min_k"):
+        mod._apply_k11_and_complementary_suppression(rows, min_k=bad_min_k)
+    with pytest.raises(ValueError, match="min_k"):
+        mod.validate_gate_06_k11_and_complementary_suppression(None, None, min_k=bad_min_k)
+
+
+def test_k11_suppression_rejects_negative_ballots_cast() -> None:
+    with pytest.raises(ValueError, match="non-negative integer"):
+        mod._apply_k11_and_complementary_suppression([_method_input_row("mail_absentee", -1)])
+
+
+@pytest.mark.parametrize("top_eval", [0.0, None])
+def test_gate_06_writein_uses_top_contest_denom_only(top_eval: float | None) -> None:
+    ftbl = pa.Table.from_pylist(
+        [
+            {
+                "writein_votes": 25.0,
+                "top_contest_ballots_evaluated": top_eval,
+                "all_contests_ballot_evaluations": 1000.0,
+            }
+        ],
+        schema=pa.schema(
+            [
+                ("writein_votes", pa.float64()),
+                ("top_contest_ballots_evaluated", pa.float64()),
+                ("all_contests_ballot_evaluations", pa.float64()),
+            ]
+        ),
+    )
+    errs = mod.validate_gate_06_k11_and_complementary_suppression(None, ftbl)
+    assert any("unmasked writein_votes=25.0 vs denom=0.0" in e for e in errs)
+
+
+def test_gate_06_rejects_writein_ge_top_contest_denom() -> None:
+    ftbl = pa.Table.from_pylist(
+        [
+            {
+                "writein_votes": 25.0,
+                "top_contest_ballots_evaluated": 25.0,
+                "all_contests_ballot_evaluations": 1000.0,
+            }
+        ],
+        schema=pa.schema(
+            [
+                ("writein_votes", pa.float64()),
+                ("top_contest_ballots_evaluated", pa.float64()),
+                ("all_contests_ballot_evaluations", pa.float64()),
+            ]
+        ),
+    )
+    errs = mod.validate_gate_06_k11_and_complementary_suppression(None, ftbl)
+    assert any("unmasked writein_votes=25.0" in e for e in errs)
+
+
+@pytest.mark.parametrize(
+    "bad_key",
+    [
+        "silver_private\\v1\\x.parquet",
+        "SILVER_PRIVATE/v1/x.parquet",
+        "/silver_private/v1/x.parquet",
+        "foo\\SILVER_PRIVATE\\bar.parquet",
+    ],
+)
+def test_private_enclave_key_rejected_by_select_and_gate_09(bad_key: str) -> None:
+    assert mod.is_private_enclave_r2_key(bad_key) is True
+    bad_cat = {
+        "release_ordinal": 3,
+        "families": {"cvr_canonical": {"artifacts": [{"silver_r2_key": bad_key}]}},
+    }
+    with pytest.raises(ValueError, match="Refusing private-enclave key in public catalog"):
+        mod.select_catalog_artifacts(bad_cat, {"entries": {}})
+    errs = mod.validate_gate_09_private_enclave_and_nationscape({"input_silver_r2_keys": [bad_key]})
+    assert any("private enclave key read" in e for e in errs)
+
+
+def test_pdf_tables_parquet_case_and_backslash_guards() -> None:
+    assert mod.is_private_enclave_r2_key("silver/v1/not_silver_private/x.parquet") is False
+    bad_tables_key = "silver\\v1\\pdf_reports\\foo_TABLES.PARQUET"
+    assert mod.is_pdf_tables_parquet_key(bad_tables_key) is True
+    errs = mod.validate_gate_09_private_enclave_and_nationscape(
+        {"input_silver_r2_keys": [bad_tables_key]}
+    )
+    assert any("pdf tables parquet read" in e for e in errs)
+
+    cat = {
+        "release_ordinal": 3,
+        "families": {
+            "cvr_canonical": {"artifacts": []},
+            "enr": {"artifacts": []},
+            "pdf_reports": {
+                "artifacts": [
+                    {"silver_r2_key": "silver/v1/pdf_reports/GOOD_SUMMARY.PARQUET"},
+                    {"silver_r2_key": bad_tables_key},
+                ]
+            },
+        },
+    }
+    sel = mod.select_catalog_artifacts(cat, {"entries": {}})
+    assert [a["silver_r2_key"] for a in sel["pdf_reports"]] == [
+        "silver/v1/pdf_reports/GOOD_SUMMARY.PARQUET"
+    ]
+
+
+def test_underscore_token_classification_helpers() -> None:
+    assert mod._map_voting_method_group("abs_1") == "mail_absentee"
+    assert mod._map_voting_method_group("polls_1") == "in_person_ed"
+    assert mod._map_voting_method_group("eday_2") == "in_person_ed"
+    assert mod._map_voting_method_group("early_voting") == "early_in_person"
+    assert mod._map_voting_method_group("provisional_ballot") == "provisional"
+    assert mod._map_voting_method_group("abstract") == "other_or_all"
+    assert mod._map_voting_method_group("cabs") == "other_or_all"
+
+    assert mod._map_enr_vote_type("abs_total") == (False, "mail_absentee")
+    assert mod._map_enr_vote_type("abs_ip") == (False, "mail_absentee")
+    assert mod._map_enr_vote_type("abs_mail") == (False, "mail_absentee")
+    assert mod._map_enr_vote_type("election_day") == (False, "in_person_ed")
+    assert mod._map_enr_vote_type("in_person") == (False, "in_person_ed")
+    assert mod._map_enr_vote_type("abstract") == (False, "other_mode")
+    assert mod._map_enr_vote_type("TOTAL") == (True, "all_modes_unsplit")
+    assert mod._map_enr_vote_type("Total Votes") == (True, "all_modes_unsplit")
+
+    assert mod._top_of_ticket_priority("US_PRESIDENT") == 5
+    assert mod._top_of_ticket_priority("STATE_GOVERNOR") == 3
+    assert mod._top_of_ticket_priority("GOVERNOR_AND_LT_GOVERNOR") == 3
+    assert mod._top_of_ticket_priority("BOROUGH_PRESIDENT") == 0
+    assert mod._top_of_ticket_priority("LIEUTENANT_GOVERNOR") == 0
+    assert mod._top_of_ticket_priority("U_S_SENATE") == 4
+    assert mod._top_of_ticket_priority("U_S_HOUSE") == 2
