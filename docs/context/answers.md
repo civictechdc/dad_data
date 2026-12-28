@@ -1,7 +1,7 @@
 # Answers Pod Brief (`docs/context/answers.md`)
 
-- **Owned paths:** `answers.py`, `answers/checked_answers.csv`, `answers/sources.json`, `answers/limits.json`, `answers/tables/`, `answers/contracts/`, `answers.ddk.json`, `columns.json`, `plain_words.json`, `wording.json`, `expected_changes.json`, `scripts/run_check_tests.py`, `tests/test_answers.py`, `tests/test_answer_tables.py`, `tests/test_answer_rules.py`, `tests/test_row_rules.py`
-- **Last verified commit:** `e69e15d` (2026-12-28)
+- **Owned paths:** `answers.py`, `answers/checked_answers.csv`, `answers/sources.json`, `answers/limits.json`, `answers/tables/`, `answers/contracts/`, `answers.ddk.json`, `columns.json`, `plain_words.json`, `wording.json`, `expected_changes.json`, `scripts/run_check_tests.py`, `tests/test_answers.py`, `tests/test_answer_tables.py`, `tests/test_answer_rules.py`, `tests/test_row_rules.py`, `tests/test_known_errors.py`
+- **Last verified commit:** `bbbd69b` (2026-12-28)
 - **Expert pod:** `expert-answers`
 - **Related briefs:** [INDEX.md](INDEX.md) · [TRADEOFFS.md](TRADEOFFS.md) · [ingestion.md](ingestion.md) · [quality-publish.md](quality-publish.md) · [site.md](site.md)
 
@@ -23,6 +23,7 @@ Human-readable metadata lives in three JSON catalogs: `columns.json` (1,213L), `
 - `answers.py:REASONS` — loads `answers/checked_answers.csv` (pod-owned review justifications for answered check exceptions).
 - `answers.py:wrong_rows` — executes answer-contract row rules against built Parquet files (reused directly by `publish.py`).
 - `answers.py:finished` — validates/loads `out/answers/finished.json` provenance record (table + code checksums).
+- `answers/tables/known_errors.sql` (121L), `answers/tables/state_errors.sql` (39L), `answers/tables/county_errors.sql` (12L), `answers/tables/office_errors.sql` (7L) — places errata using `is_statewide` and `is_whole_county`, resolving empty-`places` local errata via `corrections` (`eavs_geo_bridge`/`split_cities`) and PLACE-coded municipal boards via `historical_places` and `ct_towns` (keeping 9 legacy statewide `multi_jurisdiction` exceptions and single-row `statewide`/`territory_statewide` overrides in `answers/tables/state_errors.sql`).
 - `answers.ddk.json` (45L, 35 artifacts) — DDK manifest checked in CI (`ddk check answers.ddk.json`).
 - `scripts/run_check_tests.py:evaluate_checks` & `scripts/run_check_tests.py:PlantedError` — synthetic DuckDB fault-injection harness verifying survey rules catch planted bugs.
 - `answers/sources.json` (3,976L, 159 entries) — maps answer table inputs to source contracts and schemas.
@@ -37,17 +38,18 @@ Human-readable metadata lives in three JSON catalogs: `columns.json` (1,213L), `
 - **Visitor copy lives in JSON catalogs, not `site/`:** New tables require entries in `wording.json` (and `columns.json` if contracts omit column descriptions); `plain_words.json` maps old contract text -> plain words so updated contract text publishes verbatim.
 - **`expected_changes.json` must stay scoped:** Always bind `base` and `file` SHA-256 hashes (and `group` when restricted to one state/year) and reset `expected_changes.json` after publishing.
 - **Contract count parity:** Every table artifact in `answers.ddk.json` (35) matches `answers/contracts/` (35).
+- **Error-placement invariants:** Keep CTE names lowercase (`[a-z]\w*`) in `answers/tables/known_errors.sql` so `answers.py:table_step` discovers leaf sources, normalize `code(scope)`, keep exact `array_has(string_to_array(marks, ';'), 'answers_lost')` spelling for `tests/test_corrections.py:MARKS`, exclude `NULL` `marks`, never escalate empty-`places` local errata (or `level='county_total'` rollups) to `answers/tables/state_errors.sql` or `is_whole_county=true`, and derive `any_error` from `array_has(marks, 'error')`.
 - **FD-safe downloads & empty rule sets:** `published()` adopts `mkstemp` FDs with `os.fdopen(fd, "wb")` before `httpx.stream(...)` so HTTP errors close the FD and unlink the temp file; `unused_reasons()` handles empty `rules` without invalid SQL.
 
 ## DI Seams & Test Surface
 
 - `answers.py` exposes composable pure helpers (`recipe`, `unused_corrections`, `wrong_rows`, `finished`) imported directly by `publish.py` and tests.
 - `scripts/run_check_tests.py:evaluate_checks(seed, run_date)` accepts deterministic seeds/dates for reproducible synthetic DuckDB tests.
-- Fast tests (83 test functions across 4 files; 320 parametrized pytest items):
-  - `uv run pytest tests/test_answers.py tests/test_answer_tables.py tests/test_answer_rules.py tests/test_row_rules.py`
+- Fast tests (87 test functions across 5 files; 324 parametrized pytest items):
+  - `uv run pytest tests/test_answers.py tests/test_answer_tables.py tests/test_answer_rules.py tests/test_row_rules.py tests/test_known_errors.py`
   - `uv run ddk check answers.ddk.json`
   - Full SQL dry-run: `uv run python answers.py --allow-missing` (requires `docspec`).
-- Watch `tests/test_answer_tables.py` (2,049L, 40 test functions) — split fixtures by topic only when modifying adjacent tests.
+- Watch `tests/test_answer_tables.py` (2,050L, 40 test functions) — split fixtures by topic only when modifying adjacent tests; new errata placement tests live in `tests/test_known_errors.py` (740L, 4 test functions).
 
 ## Prior Decisions & Tradeoffs
 
@@ -61,4 +63,4 @@ Human-readable metadata lives in three JSON catalogs: `columns.json` (1,213L), `
 
 - **Large metadata file:** `answers/sources.json` (3,976L) is hard to review in diffs — consider verifying schema invariants via a concise validator or grouping cleanly when touching entries.
 - **`answers.py` growth watch (917L):** Keep below ~1,000L; carve recipe assembly vs. verification/checksum helpers if adding new CLI modes.
-- **Test file sizing:** `tests/test_answer_tables.py` (2,049L) is the largest root test file; avoid adding unrelated table suites there when a focused `test_*.py` module fits better.
+- **Test file sizing:** `tests/test_answer_tables.py` (2,050L) is the largest root test file; avoid adding unrelated table suites there when a focused `test_*.py` module fits better.

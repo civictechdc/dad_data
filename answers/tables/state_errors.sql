@@ -8,7 +8,7 @@ WITH known AS (
          bool_or(array_has(marks, 'pollworkers')) AS pollworker_swap,
          bool_or(array_has(marks, 'pollworker_minimum')) AS pollworker_floor
   FROM known_errors
-  WHERE fips_10_digit IS NULL
+  WHERE is_statewide
   GROUP BY "Year", "State_Abbr"
 ), detected AS (
   SELECT "Year", "State_Abbr",
