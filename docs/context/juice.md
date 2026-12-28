@@ -27,7 +27,7 @@ Verified false leads, shipped closures, and honest ceilings ("the rind") are rec
 - **Tier-C Silver-to-Gold mirror rollups & 2026 registry seams (open from Wave 2):**
   - `0 / 4` Tier-C rollups (`tools/r2_silver_intake/r2_silver_intake/cli/build_silver_gold_rollups.py:TABLE_SPECS`, `0 / 78` `read.py:PRIVATE` hits, exact `read.py:MIRROR_KEY_RE` parity) wired into `sources/`, `answers/`, or `site/`.
   - `sources/voting_places_2026.json` (`26` feeds incl. Milwaukee `97f9619`) + `answers/tables/registry_sites.sql` populate 6 `registry_*` cols (`414` counties, `Year >= 2024`), while `site/src/server/data-service.ts:buildCoreStoreFromTables` projects `2 / 6` metadata flags only (`0 / 4` counts), retains phantom `'25025': 'Boston'` in `site/src/server/analytics.ts:KNOWN_PARTIAL_COUNTY_REGISTRY_FEEDS`, and stamps year-blind warnings.
-  - `publish.py:add_links` catalog `relationships` remain ignored by `site/src/server/catalog.ts:catalogRecords`; `tools/wait_time_poller/src/index.ts:handleFetchRequest` still lacks a public latest-snapshot read path for `site/src/client/pages/WaitTimesPage.tsx:WaitTimesPage`.
+  - `catalog_links.py:add_links` catalog `relationships` remain ignored by `site/src/server/catalog.ts:catalogRecords`; `tools/wait_time_poller/src/index.ts:handleFetchRequest` still lacks a public latest-snapshot read path for `site/src/client/pages/WaitTimesPage.tsx:WaitTimesPage`.
 
 ## Invariants & Gotchas
 
