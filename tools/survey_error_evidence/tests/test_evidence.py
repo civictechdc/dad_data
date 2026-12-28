@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 from pathlib import Path
+import re
 
 import evidence
 import numpy as np
@@ -261,3 +262,135 @@ def test_readme_records_dynamic_date_and_input_sha256_and_writes_xlsx(tmp_path: 
     ws = wb["Read me"]
     values = [row for row in ws.iter_rows(min_row=2, values_only=True)]
     assert ("Run date (UTC)", "2026-12-27") in values
+
+
+def test_vendored_moved_rows_integrity_and_schema() -> None:
+    path = evidence.DEFAULT_MOVED_ROWS
+    assert path.exists()
+    assert path.name == "moved_rows.csv"
+    raw = path.read_bytes()
+    assert len(raw) == 503524
+    assert (
+        hashlib.sha256(raw).hexdigest()
+        == "2b8a8c5633d2270d72d37e06deae1f0a9fad692c9d6b9133aaa332edbe354a7d"
+    )
+    assert len(raw.splitlines()) == 3813
+
+    df = evidence.validate_moved_rows_csv(path)
+    assert list(df.columns) == ["eavs_row_id", "numbers_are_on", "columns"]
+    assert len(df) == 3812
+    assert (df["columns"].str.strip() == "").sum() == 0
+    assert (df["eavs_row_id"] == "").sum() == 7
+    assert (df["numbers_are_on"] == "").sum() == 38
+
+    five_part_re = re.compile(r"^\d{4}\|[A-Z]{2}\|[^|]+\|[^|]+\|[^|]+$")
+    for col in ("eavs_row_id", "numbers_are_on"):
+        non_empty = df.loc[df[col] != "", col]
+        assert non_empty.str.match(five_part_re).all()
+        assert all(all(part.strip() for part in key.split("|")[2:]) for key in non_empty)
+
+    vt = evidence.moved_rows(path, "2024", "VT")
+    ks = evidence.moved_rows(path, "2020", "KS")
+    assert len(vt) == 17
+    assert len(ks) == 105
+    assert (vt["FIPS"].str.len() > 0).all()
+    assert (ks["FIPS"].str.len() > 0).all()
+
+
+def test_moved_rows_handles_all_blank_source_or_target(tmp_path: Path) -> None:
+    only_row_id = tmp_path / "only_row_id.csv"
+    only_row_id.write_text(
+        "eavs_row_id,numbers_are_on,columns\n2024|VT|5000700001|BURLINGTON|1,,regist_tot\n",
+        encoding="utf-8",
+    )
+    out = evidence.moved_rows(only_row_id, "2024", "VT")
+    assert len(out) == 1
+    assert out.iloc[0]["FIPS"] == "5000700001"
+    assert out.iloc[0]["source"] == ""
+    assert out.iloc[0]["row"] == ""
+
+    only_source = tmp_path / "only_source.csv"
+    only_source.write_text(
+        "eavs_row_id,numbers_are_on,columns\n,2024|VT|5000700002|SOUTH BURLINGTON|1,regist_tot\n",
+        encoding="utf-8",
+    )
+    out_all = evidence.moved_rows(only_source)
+    assert len(out_all) == 1
+    assert out_all.iloc[0]["FIPS"] == ""
+    assert out_all.iloc[0]["source"] == "5000700002"
+    assert evidence.moved_rows(only_source, "2024", "VT").empty
+
+
+@pytest.mark.parametrize(
+    ("content", "match"),
+    [
+        ("eavs_row_id,numbers_are_on\n2024|VT|5000700001|BURLINGTON|1,\n", "expected columns"),
+        (
+            "numbers_are_on,eavs_row_id,columns\n,2024|VT|5000700001|BURLINGTON|1,*\n",
+            "expected columns",
+        ),
+        ("eavs_row_id,numbers_are_on,columns,extra\na,b,c,d\n", "expected columns"),
+        ("eavs_row_id,numbers_are_on,columns\n", "no data rows"),
+        (
+            "eavs_row_id,numbers_are_on,columns\n2024|VT|5000700001|BURLINGTON|1,2024|VT|5000700002|SOUTH BURLINGTON|1,   \n",
+            "blank 'columns'",
+        ),
+        (
+            "eavs_row_id,numbers_are_on,columns\n,,regist_tot\n",
+            "both 'eavs_row_id' and 'numbers_are_on'",
+        ),
+        (
+            "eavs_row_id,numbers_are_on,columns\nnot-a-valid-id,,regist_tot\n",
+            "malformed 'eavs_row_id'",
+        ),
+        (
+            "eavs_row_id,numbers_are_on,columns\n20XX|VT|5000700001|BURLINGTON|1,,regist_tot\n",
+            "malformed 'eavs_row_id'",
+        ),
+        (
+            "eavs_row_id,numbers_are_on,columns\n2024|VERMONT|5000700001|BURLINGTON|1,,regist_tot\n",
+            "malformed 'eavs_row_id'",
+        ),
+        (
+            "eavs_row_id,numbers_are_on,columns\n2024|VT||BURLINGTON|1,,regist_tot\n",
+            "malformed 'eavs_row_id'",
+        ),
+        (
+            "eavs_row_id,numbers_are_on,columns\n2024|VT|5000700001,,regist_tot\n",
+            "malformed 'eavs_row_id'",
+        ),
+        (
+            "eavs_row_id,numbers_are_on,columns\n2024|VT|5000700001|BURLINGTON|1|extra,,regist_tot\n",
+            "malformed 'eavs_row_id'",
+        ),
+        ("eavs_row_id,numbers_are_on,columns\n   ,,regist_tot\n", "malformed 'eavs_row_id'"),
+        (
+            "eavs_row_id,numbers_are_on,columns\n,bad-target,regist_tot\n",
+            "malformed 'numbers_are_on'",
+        ),
+        (
+            "eavs_row_id,numbers_are_on,columns\n,2024|vt|5000700002|SOUTH BURLINGTON|1,regist_tot\n",
+            "malformed 'numbers_are_on'",
+        ),
+    ],
+)
+def test_validate_moved_rows_csv_rejects_malformed_inputs(
+    tmp_path: Path, content: str, match: str
+) -> None:
+    bad_csv = tmp_path / "bad_moved_rows.csv"
+    bad_csv.write_text(content, encoding="utf-8")
+    with pytest.raises(ValueError, match=match):
+        evidence.validate_moved_rows_csv(bad_csv)
+
+
+def test_parse_args_defaults_and_overrides_moved_rows() -> None:
+    default_args = evidence.parse_args(["ts.xlsx", "inputs", "out.xlsx"])
+    assert default_args.timeseries == Path("ts.xlsx")
+    assert default_args.inputs == Path("inputs")
+    assert default_args.out == Path("out.xlsx")
+    assert default_args.moved_rows == evidence.DEFAULT_MOVED_ROWS
+
+    override_args = evidence.parse_args(
+        ["ts.xlsx", "inputs", "out.xlsx", "--moved-rows", "custom.csv"]
+    )
+    assert override_args.moved_rows == Path("custom.csv")

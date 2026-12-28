@@ -1,15 +1,16 @@
 """Builds the spreadsheet that shows where errors in the federal election survey come from.
 
-It reads the government's joined file, the inputs of its joining scripts, and the list of moved
-rows in eavs_clc. See README.md for the downloads.
+It reads the government's joined file, the inputs of its joining scripts, and the vendored list
+of moved rows (moved_rows.csv, sourced from eavs_clc). See README.md for the downloads.
 """
 
 import argparse
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 import hashlib
 import io
 from pathlib import Path
+import re
 import zipfile
 
 import numpy as np
@@ -18,6 +19,10 @@ from openpyxl.utils import get_column_letter
 import pandas as pd
 
 SITE = "https://www.eac.gov/sites/default/files/2026-09/"
+DEFAULT_MOVED_ROWS = Path(__file__).resolve().with_name("moved_rows.csv")
+MOVED_ROWS_COLUMNS = ("eavs_row_id", "numbers_are_on", "columns")
+_MOVED_ROW_YEAR_RE = re.compile(r"^\d{4}$")
+_MOVED_ROW_STATE_RE = re.compile(r"^[A-Z]{2}$")
 # More than this many times above or below an office's other years counts as off.
 FACTOR = 1.5
 MACHINES = {
@@ -462,18 +467,77 @@ def machines_2012(years, section_f):
     return states, table.rename(columns=office_rename)
 
 
-def moved_rows(path, year, state):
-    """The offices that eavs_clc lists as having their numbers on another office's row."""
-    moved = pd.read_csv(path, dtype=str, keep_default_na=False)
-    place = moved["eavs_row_id"].str.split("|", expand=True)
-    source = moved["numbers_are_on"].str.split("|", expand=True)
+def _validate_moved_row_key(value: str, column: str, line_num: int) -> None:
+    """Validate a non-empty moved_rows key (4- or 5-part Year|State|FIPS|Jurisdiction[|seq])."""
+    parts = value.split("|")
+    if (
+        len(parts) not in (4, 5)
+        or not _MOVED_ROW_YEAR_RE.match(parts[0])
+        or not _MOVED_ROW_STATE_RE.match(parts[1])
+        or any(not part.strip() for part in parts[2:])
+    ):
+        raise ValueError(
+            f"moved_rows CSV line {line_num}: malformed {column!r} key {value!r}; "
+            "expected Year|State|FIPS|Jurisdiction[|seq]"
+        )
+
+
+def validate_moved_rows_csv(path: Path = DEFAULT_MOVED_ROWS) -> pd.DataFrame:
+    """Read and fail-closed validate a moved_rows CSV file."""
+    moved = pd.read_csv(path, dtype=str, keep_default_na=False, encoding="utf-8")
+    if list(moved.columns) != list(MOVED_ROWS_COLUMNS):
+        raise ValueError(
+            f"moved_rows CSV {path}: expected columns {list(MOVED_ROWS_COLUMNS)}, "
+            f"got {list(moved.columns)}"
+        )
+    if moved.empty:
+        raise ValueError(f"moved_rows CSV {path}: file has no data rows")
+    for line_num, (row_id, source_id, columns) in enumerate(
+        zip(moved["eavs_row_id"], moved["numbers_are_on"], moved["columns"], strict=True),
+        start=2,
+    ):
+        if not columns.strip():
+            raise ValueError(f"moved_rows CSV line {line_num}: blank 'columns' value")
+        has_row_id = row_id != ""
+        has_source_id = source_id != ""
+        if not has_row_id and not has_source_id:
+            raise ValueError(
+                f"moved_rows CSV line {line_num}: both 'eavs_row_id' and 'numbers_are_on' are blank"
+            )
+        if has_row_id:
+            _validate_moved_row_key(row_id, "eavs_row_id", line_num)
+        if has_source_id:
+            _validate_moved_row_key(source_id, "numbers_are_on", line_num)
+    return moved
+
+
+def _split_moved_row_keys(series: pd.Series) -> pd.DataFrame:
+    """Split pipe-delimited moved_rows keys safely even when all entries are blank."""
+    parts = series.str.split("|", expand=True)
+    return parts.reindex(columns=[0, 1, 2, 3], fill_value="").fillna("")
+
+
+def moved_rows(
+    path: Path = DEFAULT_MOVED_ROWS,
+    year: str | None = None,
+    state: str | None = None,
+) -> pd.DataFrame:
+    """Load offices with numbers on another row from vendored moved_rows.csv (or override path)."""
+    moved = validate_moved_rows_csv(path)
+    place = _split_moved_row_keys(moved["eavs_row_id"])
+    source = _split_moved_row_keys(moved["numbers_are_on"])
     table = pd.DataFrame(
         {"FIPS": place[2], "Office": place[3], "source": source[2], "row": source[3]}
     ).assign(columns=moved["columns"])
-    return table[(place[0] == year) & (place[1] == state)]
+    mask = pd.Series(True, index=moved.index)
+    if year is not None:
+        mask &= place[0] == year
+    if state is not None:
+        mask &= place[1] == state
+    return table[mask]
 
 
-def vermont(years, path):
+def vermont(years, path: Path = DEFAULT_MOVED_ROWS):
     towns = moved_rows(path, "2024", "VT").drop_duplicates("FIPS")
     # The joined file cuts this name off after 15 letters in some years.
     row = towns["row"].replace("SOUTH BURLINGTO", "SOUTH BURLINGTON")
@@ -484,7 +548,7 @@ def vermont(years, path):
     return pd.DataFrame(table).assign(**{"Row that holds its 2024 numbers": row})
 
 
-def kansas_2020(own, path):
+def kansas_2020(own, path: Path = DEFAULT_MOVED_ROWS):
     moved = moved_rows(path, "2020", "KS")
     moved = moved[moved["columns"].str.contains(r"trans_|count_|fpca|\*")].drop_duplicates("FIPS")
     counted = filed(own["B14a"])
@@ -561,13 +625,29 @@ def write(path, tabs):
                         cell.alignment = top
 
 
-def main():
+def build_parser() -> argparse.ArgumentParser:
+    """Build the CLI argument parser."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("timeseries", type=Path, help="EAVS_Time_Series_2004_2024.xlsx")
     parser.add_argument("inputs", type=Path, help="the folder Input Data of the replication files")
-    parser.add_argument("moved_rows", type=Path, help="eavs/assets/moved_rows.csv of eavs_clc")
     parser.add_argument("out", type=Path, help="the spreadsheet to write")
-    args = parser.parse_args()
+    parser.add_argument(
+        "--moved-rows",
+        type=Path,
+        default=DEFAULT_MOVED_ROWS,
+        help="path to moved_rows.csv (defaults to vendored moved_rows.csv from eavs_clc 76fff60)",
+    )
+    return parser
+
+
+def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
+    """Parse CLI arguments."""
+    return build_parser().parse_args(argv)
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    args = parse_args(argv)
+    validate_moved_rows_csv(args.moved_rows)
 
     sheets = read_excel(args.timeseries, sheet_name=None)
     survey = max(sheets.values(), key=len).astype("string")
