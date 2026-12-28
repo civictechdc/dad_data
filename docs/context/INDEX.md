@@ -10,7 +10,7 @@
 
 | Brief | Pod Owner | Scope | Fastest Check |
 | --- | --- | --- | --- |
-| [Ingestion](ingestion.md) | `expert-ingestion` | `read.py`, `sources/*` (non-survey), `shared/`, `functions/`, `project.ddk.json` | `uv run pytest tests/test_read.py tests/test_contracts.py tests/test_eric_membership.py` |
+| [Ingestion](ingestion.md) | `expert-ingestion` | `read.py`, `sources/*` (non-survey), `shared/`, `functions/`, `project.ddk.json` | `uv run pytest tests/test_read.py tests/test_read_privacy.py tests/test_contracts.py tests/test_eric_membership.py` |
 | [Answers](answers.md) | `expert-answers` | `answers.py`, `answers/`, `columns.json`, `plain_words.json`, `wording.json`, `scripts/run_check_tests.py` | `uv run pytest tests/test_answers.py tests/test_answer_tables.py tests/test_answer_rules.py tests/test_row_rules.py tests/test_known_errors.py` |
 | [Tools & Silver Intake](tools.md) | `expert-silver-tools` | `tools/**` (`r2_silver_intake`, partner kit, NC mail, survey evidence, wait-time poller) | `cd tools/wait_time_poller && npm run typecheck && npm test` (see brief for 4 Python suites) |
 | [Dad Site](site.md) | `expert-site` | `site/**` (React 19, Vite 8, Express 5, static build, Playwright E2E) | `cd site && npm run typecheck && npm test` |

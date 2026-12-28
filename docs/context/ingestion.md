@@ -1,14 +1,14 @@
 # Ingestion Pod Brief (`docs/context/ingestion.md`)
 
-- **Owned paths:** `read.py`, `sources/*` (excl. `survey_*`), `shared/`, `functions/`, `project.ddk.json`, `sources.odps.json`, `limits.json`, `pyproject.toml`, `uv.lock`, `tests/test_read.py`, `tests/test_contracts.py`, `tests/test_eric_membership.py`, `tests/test_precinct_towns.py`, `tests/test_notice_reason_shares.py`, `tests/test_state_survey_ratios.py`
-- **Last verified commit:** `4e3222c` (2026-12-28)
+- **Owned paths:** `read.py`, `sources/*` (excl. `survey_*`), `shared/`, `functions/`, `project.ddk.json`, `sources.odps.json`, `limits.json`, `pyproject.toml`, `uv.lock`, `tests/test_read.py`, `tests/test_read_privacy.py`, `tests/test_contracts.py`, `tests/test_eric_membership.py`, `tests/test_precinct_towns.py`, `tests/test_notice_reason_shares.py`, `tests/test_state_survey_ratios.py`
+- **Last verified commit:** `27c43a6` with `sesw4dd-3ldj` on top (2026-12-28)
 - **Expert pod:** `expert-ingestion`
 - **Related briefs:** [INDEX.md](INDEX.md) · [TRADEOFFS.md](TRADEOFFS.md) · [answers.md](answers.md) · [quality-publish.md](quality-publish.md) · [eavs-upstream.md](eavs-upstream.md)
 
 ## Mental Model
 
-`ddk run` orchestrates source ingestion from `project.ddk.json` (230 artifacts) and invokes `read.py` to download raw files and emit plain-text Arrow tables.
-`read.py` (1,517L) **changes zero data values**: all cleaning, casting, and normalization live in SQL inside each source contract (`sources/*.json`, 169 non-survey `*.json` contracts / 186 non-survey files).
+`ddk run` orchestrates source ingestion from `project.ddk.json` (234 artifacts) and invokes `read.py` to download raw files and emit plain-text Arrow tables.
+`read.py` (1,517L) **changes zero data values**: all cleaning, casting, and normalization live in SQL inside each source contract (`sources/*.json`, 173 non-survey `*.json` contracts / 190 non-survey files).
 Four big formats stream incrementally out of ZIP/gzip archives via `read.py:STREAMED`; all other formats dispatch through `read.py:READERS`.
 Privacy and XML-bomb guards fail closed before values leave `read.py`: `read.py:PRIVATE` stops on voter-identifying columns and `read.py:XML_FORBIDDEN` rejects DTD/entity declarations.
 Custom table functions live in `functions/` (47 function subdirs + shared `functions/_eavs_core/` helper package); **0** `functions/` modules import `eavs` (all 47/47 pass DocSpec function tests; `pyproject.toml` holds the temporary `eavs` pin solely for `answers.py:347` until `seeufdd-159w` / `seeufdd-k5bb`, tracked in [eavs-upstream.md](eavs-upstream.md)).
@@ -29,7 +29,7 @@ Shared SQL/metadata fragments live in `shared/` (28 files), and `limits.json` ca
 - `functions/notice_reason_shares/rules.py:compute_confirmation_notice_reason_shares` — native 2024+ 12-reason notice share rules (`functions/notice_reason_shares/run.py:notice_reason_shares`, 0 `eavs` imports; `290L` rules + `15L` thin DocSpec shell, shares `functions/_eavs_core/{io_helpers,fips_helpers,sentinels,coverage,topic_helpers}.py`).
 - `functions/precinct_towns/rules.py:load_ct_town_table` & `functions/precinct_towns/assets/ct_town_planning_region_fips.csv` — native precinct-to-town matching and 169-town CT crosswalk (0 `eavs` imports; `546L` rules + `10L` thin DocSpec shell + `170L` 3-col CSV, exposes pure `run_precinct_towns`, shares `functions/_eavs_core/{io_helpers,fips_helpers}.py`).
 - `functions/eric_membership/rules.py:derive_eric_cycle_membership` & `functions/eric_membership/eric_membership_timeline.csv` — native pure-Python/Arrow bitemporal ERIC timeline rules (`functions/eric_membership/run.py:eric_membership`, 0 `eavs` imports; `418L` rules + `19L` thin shell + `38L` CSV, MIT-derived per `LICENSES/eavs_clc-MIT.txt`).
-- Config files: `project.ddk.json` (256L, 230 artifacts), `sources.odps.json` (227L), `limits.json` (`compute_threads: 4`, `batch_rows: 8192`).
+- Config files: `project.ddk.json` (260L, 234 artifacts), `sources.odps.json` (231L), `limits.json` (`compute_threads: 4`, `batch_rows: 8192`).
 
 ## Invariants & Gotchas
 
@@ -45,8 +45,8 @@ Shared SQL/metadata fragments live in `shared/` (28 files), and `limits.json` ca
 ## DI Seams & Test Surface
 
 - Pure-Python dispatch: `READERS` maps format names to standalone readers accepting `(bytes | Path, read)`; `derive_eric_cycle_membership(..., timeline_path=...)`, `load_ct_town_table(ct_crosswalk_path=...)`, `run_notice_reason_shares`, and `run_state_survey_ratios` inject inputs directly with zero monkey-patching.
-- Fast tests (`tests/test_read.py`, 1,941L, 82 test functions / 115 items; `tests/test_contracts.py`, 104L, 5 test functions / 5 items; `tests/test_eric_membership.py`, 669L, 11 test functions / 38 items; `tests/test_precinct_towns.py`, 765L, 6 test functions / 6 items; `tests/test_notice_reason_shares.py`, 801L, 7 test functions / 7 items; `tests/test_state_survey_ratios.py`, 706L, 5 test functions / 5 items; total 116 test functions / 176 parametrized pytest items):
-  - `uv run pytest tests/test_read.py tests/test_contracts.py tests/test_eric_membership.py tests/test_precinct_towns.py tests/test_notice_reason_shares.py tests/test_state_survey_ratios.py`
+- Fast tests (`tests/test_read.py`, 1,838L, 77 test functions / 107 items; `tests/test_read_privacy.py`, 112L, 5 test functions / 8 items; `tests/test_contracts.py`, 104L, 5 test functions / 5 items; `tests/test_eric_membership.py`, 669L, 11 test functions / 38 items; `tests/test_precinct_towns.py`, 765L, 6 test functions / 6 items; `tests/test_notice_reason_shares.py`, 801L, 7 test functions / 7 items; `tests/test_state_survey_ratios.py`, 706L, 5 test functions / 5 items; total 116 test functions / 176 parametrized pytest items):
+  - `uv run pytest tests/test_read.py tests/test_read_privacy.py tests/test_contracts.py tests/test_eric_membership.py tests/test_precinct_towns.py tests/test_notice_reason_shares.py tests/test_state_survey_ratios.py`
   - `uv run ddk check project.ddk.json && uv run ddk check answers.ddk.json`
   - `uv run docspec --limits limits.json test-functions --catalog functions` (all 47/47 functions tested & passing; requires `docspec` binary).
 - Cross-pod check: changes to `read.py:survey_inputs_digest` require running `uv run pytest tests/test_publish.py`; changes to `functions/state_survey_ratios/run.py` re-exports require running `uv run pytest tests/test_answer_tables.py`.
