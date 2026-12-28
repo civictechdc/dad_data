@@ -648,12 +648,19 @@ def test_modified_survey_sql_avoids_oom_and_exists_join_patterns() -> None:
     unmarked = _strip_sql_comments((HERE / "survey_unmarked_numbers.sql").read_text())
     assert "left join" not in unmarked
 
-    # Negative control: balanced-paren scanner catches JOIN past nested subqueries/parens.
-    planted = (
-        "exists (select 1 from (select * from survey_answers) a "
-        "join survey_place_codes code on true)"
-    )
-    assert any("join survey_place_codes" in block for block in _extract_exists_blocks(planted))
+    # Negative control: balanced-paren scanner catches JOIN past nested subqueries/whitespace.
+    join_place_codes = re.compile(r"\bjoin\s+survey_place_codes\b")
+    for planted in (
+        (
+            "exists (select 1 from (select * from survey_answers) a "
+            "join survey_place_codes code on true)"
+        ),
+        (
+            "exists (select 1 from (select * from survey_answers) a "
+            "join\n  survey_place_codes code on true)"
+        ),
+    ):
+        assert any(join_place_codes.search(block) for block in _extract_exists_blocks(planted))
 
     for path in sorted(HERE.glob("survey_*.sql")):
         sql = _strip_sql_comments(path.read_text())
@@ -665,7 +672,7 @@ def test_modified_survey_sql_avoids_oom_and_exists_join_patterns() -> None:
         ):
             assert exists_blocks, f"{path.name} should retain its EXISTS check"
         for block in exists_blocks:
-            assert "join survey_place_codes" not in block, path.name
+            assert not join_place_codes.search(block), path.name
 
     odd_states = _strip_sql_comments((HERE / "survey_odd_states.sql").read_text())
     assert "median(" not in odd_states

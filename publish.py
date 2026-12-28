@@ -35,6 +35,7 @@ import tempfile
 from typing import Any
 
 from ddk.catalog_access import CatalogError
+from ddk.documents import DocumentError
 from ddk.platform import (
     CloudflareR2StorageAdapter,
     LocalFilesystemStorageAdapter,
@@ -53,6 +54,9 @@ import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
 from answers import CONTRACTS, FINISHED, ROOT, contract_columns, contract_path, finished, wrong_rows
+import publish_gates
+from publish_gates import SURVEY_FILES, check_survey_freshness
+from publish_gates import validate_acceptance_caps as _validate_acceptance_caps
 from read import survey_inputs_digest as _survey_inputs_digest
 
 SETTINGS = json.loads((ROOT / "catalog.json").read_text())
@@ -67,22 +71,11 @@ UNIT = re.compile(r" \(unit/scale: [^()]*\)")
 ASSEMBLY = "urn:ddk:catalog:assembly"
 EXPECTED = ROOT / "expected_changes.json"
 SURVEY_RUN = ROOT / "out" / "data"
-# The survey's own files, and the contract in `sources/` that reads each one.
-SURVEY_FILES = {
-    "timeseries": "survey_counts",
-    "eavs_geo_bridge": "survey_place_codes",
-    "survey_changed_values": "survey_changed_values",
-}
 GROUPS = ("state_abbr", "state_po", "year")  # every value of these must survive, in any case
 USER_AGENT = "civictechdc/dad_data (+https://dad.spicygov.ai)"
-VALUE_RULES = {
-    "IMPACT-DATA-BLANK",
-    "IMPACT-DATA-CHANGED",
-    "IMPACT-DATA-FILLED",
-    "IMPACT-DATA-SHIFT",
-    "IMPACT-DATA-ZERO",
-}
-SCHEMA_COLUMN_RULES = {"IMPACT-DATA-COLUMN-LOST", "IMPACT-DATA-TYPE"}
+VALUE_RULES = publish_gates.VALUE_RULES
+SCHEMA_COLUMN_RULES = publish_gates.SCHEMA_COLUMN_RULES
+ROW_GROUP_RULES = publish_gates.ROW_GROUP_RULES
 
 
 def whole_answer(method: str, url: str, headers: dict, body: bytes | None, timeout: float) -> tuple:
@@ -531,51 +524,23 @@ def live_keys(descriptor: dict) -> dict[str, list[str]]:
     return keys
 
 
-def _validate_acceptance_caps(table_name: str, reasons: dict) -> tuple[dict, list[int | None]]:
-    """Strip optional max_affected caps and enforce column/group scoping on acceptances."""
-    if not isinstance(reasons, dict):
-        raise TypeError(f"{table_name}: expected_changes entry must be a JSON object")
-    cleaned = dict(reasons)
-    items = cleaned.get("accept")
-    if not isinstance(items, list):
-        return cleaned, []
-    stripped_items, caps = [], []
-    for idx, raw_item in enumerate(items):
-        if not isinstance(raw_item, dict):
-            stripped_items.append(raw_item)
-            caps.append(None)
-            continue
-        item = dict(raw_item)
-        cap = item.pop("max_affected", None)
-        if cap is not None and (not isinstance(cap, int) or isinstance(cap, bool) or cap < 1):
-            raise ValueError(f"{table_name} accept[{idx}]: max_affected must be a positive integer")
-        rule = item.get("rule", "")
-        has_group = isinstance(item.get("group"), dict) and bool(item["group"])
-        has_col = isinstance(item.get("column"), str) and bool(item["column"].strip())
-        prefix = f"{table_name} accept[{idx}] ({rule}): must specify"
-        if rule in SCHEMA_COLUMN_RULES and not has_col:
-            raise ValueError(f"{prefix} column")
-        if rule in VALUE_RULES and not ((has_col and has_group) or cap is not None):
-            raise ValueError(f"{prefix} both column and group (or max_affected)")
-        if rule not in VALUE_RULES | SCHEMA_COLUMN_RULES and not (has_group or cap is not None):
-            raise ValueError(f"{prefix} group (or max_affected)")
-        stripped_items.append(item)
-        caps.append(cap)
-    cleaned["accept"] = stripped_items
-    return cleaned, caps
-
-
 def unexpected_changes(
-    storage: Any, live: dict[str, list], files: Iterable[Path], live_keys: dict[str, list[str]]
+    storage: Any,
+    live: dict[str, list],
+    files: Iterable[Path],
+    live_keys: dict[str, list[str]],
+    *,
+    expected_path: Path | None = None,
 ) -> list[str]:
     """What each new file lost or changed against the live one, whose address is in `live`."""
-    expected = json.loads(EXPECTED.read_text())
+    expected_file = expected_path if expected_path is not None else EXPECTED
+    expected = json.loads(expected_file.read_text())
     if not isinstance(expected, dict):
-        return [f"{EXPECTED.name}: must be a JSON object"]
+        return [f"{expected_file.name}: must be a JSON object"]
     file_list = list(files)
     file_stems = {file.stem for file in file_list}
     lines = [
-        f"{name}: orphan entry in {EXPECTED.name} (table is not being updated or is not live)"
+        f"{name}: orphan entry in {expected_file.name} (table is not being updated or is not live)"
         for name in sorted(set(expected) - (file_stems & set(live)))
     ]
     with tempfile.TemporaryDirectory() as folder:
@@ -625,7 +590,13 @@ def unexpected_changes(
                 except (TypeError, ValueError) as error:
                     lines.append(str(error))
                     continue
-            found = compare_tables(old, new, groups=groups, keys=keys, acceptances=reasons)
+            try:
+                found = compare_tables(old, new, groups=groups, keys=keys, acceptances=reasons)
+            except DocumentError as error:
+                if reasons is not None and error.code == "IMPACT-DATA-ACCEPT":
+                    lines.append(f"{file.stem}: {error}")
+                    continue
+                raise
             if migrated_key:
                 unfiltered = compare_tables(old, file, groups=groups, keys=(), acceptances=None)
                 if unfiltered.findings:
@@ -734,42 +705,23 @@ def survey_inputs_digest(survey: Path) -> str:
     return _survey_inputs_digest(sha256(survey.read_bytes()).hexdigest(), ROOT)
 
 
-def unchecked_survey(survey: Path, data: Path) -> list[str]:
+def unchecked_survey(
+    survey: Path,
+    data: Path,
+    *,
+    root: Path | None = None,
+    inputs_digest: Callable[[Path], str] | None = None,
+) -> list[str]:
     """What is missing from a run of the survey rules on this survey file.
 
     `ddk run` leaves tables in `data` only when every rule passes.
     """
-    record = data / f"{SURVEY_FILES[survey.stem]}.downloads.json"
-    read = json.loads(record.read_text()) if record.is_file() else []
-    if not isinstance(read, list):
-        return [f"the last run read another {survey.name}"]
-    survey_sha = sha256(survey.read_bytes()).hexdigest()
-    matching = [f for f in read if isinstance(f, dict) and f.get("sha256") == survey_sha]
-    if not matching:
-        return [f"the last run read another {survey.name}"]
-    expected_inputs = survey_inputs_digest(survey)
-    sidecar = data / f"{SURVEY_FILES[survey.stem]}.inputs.sha256"
-    recorded_inputs = (
-        sidecar.read_text().strip()
-        if sidecar.is_file()
-        else next((f.get("inputs_sha256") for f in matching if "inputs_sha256" in f), None)
+    return check_survey_freshness(
+        survey,
+        data,
+        root=root if root is not None else ROOT,
+        inputs_digest=inputs_digest if inputs_digest is not None else survey_inputs_digest,
     )
-    if recorded_inputs != expected_inputs:
-        msg = f"the survey rules or assets changed since the last run on {survey.name}"
-        return [f"{msg} (expected inputs digest {expected_inputs[:12]})"]
-    issues = []
-    failed_dir = data.parent / "failed"
-    if failed_dir.is_dir() and any(failed_dir.iterdir()):
-        issues.append(f"previous survey run left failed tables in {failed_dir.name}/")
-    record_mtime_ns = record.stat().st_mtime_ns
-    names = [path.stem for path in (ROOT / "sources").glob("survey_*.json")] + ["split_cities"]
-    for name in sorted(names):
-        table = data / f"{name}.parquet"
-        if not table.is_file():
-            issues.append(f"{name} was not built from it")
-        elif table.stat().st_mtime_ns < record_mtime_ns:
-            issues.append(f"{name} is older than {record.name} (stale parquet from an earlier run)")
-    return issues
 
 
 class Rehearsal(LocalFilesystemStorageAdapter):

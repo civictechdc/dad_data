@@ -1,0 +1,236 @@
+"""DI-driven unit and contract tests for `publish_gates.py` and `publish.py` gates."""
+
+import ast
+from hashlib import sha256
+import inspect
+import json
+import os
+from pathlib import Path
+
+from ddk import table_compare
+from ddk.platform import LocalFilesystemStorageAdapter
+from ddk.table_compare import table_sha256
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+import publish
+import publish_gates
+
+
+def _extract_ddk_finding_rules() -> set[str]:
+    tree = ast.parse(inspect.getsource(table_compare))
+    rules: set[str] = set()
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "Finding"
+            and node.args
+            and isinstance(node.args[0], ast.Constant)
+            and isinstance(node.args[0].value, str)
+            and node.args[0].value.startswith("IMPACT-DATA-")
+        ):
+            rules.add(node.args[0].value)
+        elif isinstance(node, ast.FunctionDef) and node.name in (
+            "_column_changes",
+            "_row_findings",
+        ):
+            for child in ast.walk(node):
+                if (
+                    isinstance(child, ast.Constant)
+                    and isinstance(child.value, str)
+                    and child.value.startswith("IMPACT-DATA-")
+                ):
+                    rules.add(child.value)
+    return rules
+
+
+def test_ddk_table_compare_rule_inventory_matches_publish_gates() -> None:
+    value_rules = publish.VALUE_RULES
+    schema_rules = publish.SCHEMA_COLUMN_RULES
+    row_group_rules = publish.ROW_GROUP_RULES
+    assert value_rules == publish_gates.VALUE_RULES
+    assert schema_rules == publish_gates.SCHEMA_COLUMN_RULES
+    assert row_group_rules == publish_gates.ROW_GROUP_RULES
+    assert "IMPACT-DATA-VALUES" not in value_rules
+    assert value_rules.isdisjoint(schema_rules)
+    assert value_rules.isdisjoint(row_group_rules)
+    assert schema_rules.isdisjoint(row_group_rules)
+    assert _extract_ddk_finding_rules() == value_rules | schema_rules | row_group_rules
+
+
+def test_expected_changes_enforces_scoping_malformed_accept_and_non_dict_entries(
+    tmp_path: Path,
+) -> None:
+    storage = LocalFilesystemStorageAdapter(tmp_path / "online")
+    expected_path = tmp_path / "expected.json"
+    old, new = tmp_path / "online" / "t", tmp_path / "t.parquet"
+    place = {"State_Abbr": "PA", "Year": 2024}
+
+    def check(expected: object) -> list[str]:
+        expected_path.write_text(json.dumps(expected), encoding="utf-8")
+        return publish.unexpected_changes(
+            storage, {"t": [{"remote_key": "t"}]}, [new], {}, expected_path=expected_path
+        )
+
+    def accept(*items: object, extra: dict | None = None) -> list[str]:
+        held = {"base": table_sha256(old), "file": table_sha256(new)} | (extra or {})
+        return check({"t": held | {"accept": list(items)}})
+
+    def write(path: Path, ballots: list) -> None:
+        rows = {"State_Abbr": ["OH", "PA", "PA"], "Year": [2024, 2024, 2024], "ballots": ballots}
+        pq.write_table(pa.table(rows), path)
+
+    write(old, [100, 100, 100])
+    write(new, [100, 500, 500])
+    shift = {"rule": "IMPACT-DATA-SHIFT", "group": place, "reason": "Broad."}
+    for bad in (
+        shift,
+        shift | {"column": " "},
+        shift | {"column": "ballots", "group": {}},
+        {"rule": "IMPACT-DATA-SHIFT", "max_affected": 1, "reason": "Missing column."},
+    ):
+        assert any("column and group" in line for line in accept(bad))
+    assert accept(shift | {"column": "ballots"}) == []
+    assert (
+        accept(
+            {
+                "rule": "IMPACT-DATA-SHIFT",
+                "column": "ballots",
+                "max_affected": 1,
+                "reason": "One shift.",
+            }
+        )
+        == []
+    )
+
+    for bad_entry in ({"t": None}, {"t": ["not", "a", "dict"]}, []):
+        assert any("must be a JSON object" in line for line in check(bad_entry))
+    held = {"base": table_sha256(old), "file": table_sha256(new)}
+    assert any("accept must be a JSON list" in line for line in check({"t": held}))
+    for bad_accept in ("", None, {}, 123):
+        assert any(
+            "accept must be a JSON list" in line
+            for line in check({"t": held | {"accept": bad_accept}})
+        )
+    assert any("must be a JSON object" in line for line in accept("bad"))
+    for bad_rule in (None, "", ["IMPACT-DATA-SHIFT"]):
+        assert any(
+            "rule must be a non-empty string" in line
+            for line in accept({"rule": bad_rule, "reason": "Bad rule."})
+        )
+    assert any(
+        "unknown rule" in line
+        for line in accept({"rule": "IMPACT-DATA-TYPO", "reason": "Unknown."})
+    )
+    for bad_group in (None, "PA"):
+        assert any(
+            "group must be a JSON object" in line
+            for line in accept(
+                {
+                    "rule": "IMPACT-DATA-SHIFT",
+                    "column": "ballots",
+                    "group": bad_group,
+                    "max_affected": 1,
+                    "reason": "Bad group.",
+                }
+            )
+        )
+    assert any(
+        "Accepted differences need exactly two fields" in line
+        for line in accept(shift | {"column": "ballots"}, extra={"unexpected": 1})
+    )
+
+    write(old, [10, 10, 10])
+    write(new, [10, 0, 0])
+    zero = {"rule": "IMPACT-DATA-ZERO", "group": place, "reason": "All zeros."}
+    for bad_zero in (zero, {"rule": "IMPACT-DATA-ZERO", "max_affected": 1, "reason": "No col."}):
+        assert any("column and group" in line for line in accept(bad_zero))
+    assert accept(zero | {"column": "ballots"}, shift | {"column": "ballots"}) == []
+
+    pq.write_table(pa.table({"State_Abbr": ["OH", "PA", "PA"], "Year": [2024, 2024, 2024]}), new)
+    lost = {"rule": "IMPACT-DATA-COLUMN-LOST", "group": place, "max_affected": 1, "reason": "Drop."}
+    assert any("must specify column" in line for line in accept(lost))
+    assert accept({"rule": "IMPACT-DATA-COLUMN-LOST", "column": "ballots", "reason": "Drop."}) == []
+
+    write(new, ["10", "10", "10"])
+    kind = {"rule": "IMPACT-DATA-TYPE", "group": place, "max_affected": 1, "reason": "Text."}
+    assert any("must specify column" in line for line in accept(kind))
+    assert accept({"rule": "IMPACT-DATA-TYPE", "column": "ballots", "reason": "Text."}) == []
+
+
+def test_unchecked_survey_freshness_json_precedence_and_failed_dir(tmp_path: Path) -> None:
+    run = tmp_path / "run"
+    data = run / "data"
+    data.mkdir(parents=True)
+    survey = tmp_path / "timeseries.parquet"
+    survey.write_bytes(b"rows")
+    digest = sha256(b"rows").hexdigest()
+    expected_inputs = "expected-inputs-digest"
+    root = tmp_path / "fake_root"
+    (root / "sources").mkdir(parents=True)
+    (root / "sources" / "survey_counts.json").write_text("{}", encoding="utf-8")
+    (root / "sources" / "survey_parts.json").write_text("{}", encoding="utf-8")
+
+    def check() -> list[str]:
+        return publish.unchecked_survey(
+            survey, data, root=root, inputs_digest=lambda _: expected_inputs
+        )
+
+    record = data / "survey_counts.downloads.json"
+    sidecar = data / "survey_counts.inputs.sha256"
+    record.write_text(json.dumps([{"sha256": digest}]), encoding="utf-8")
+    sidecar.write_text(expected_inputs, encoding="utf-8")
+    record_ns = record.stat().st_mtime_ns
+    for name in ("survey_counts", "survey_parts", "split_cities"):
+        table = data / f"{name}.parquet"
+        table.touch()
+        os.utime(table, ns=(record_ns, record_ns))
+    assert check() == []
+
+    # Embedded inputs_sha256 takes precedence over a sidecar (fresh or stale).
+    record.write_text(
+        json.dumps([{"sha256": digest, "inputs_sha256": expected_inputs}]), encoding="utf-8"
+    )
+    os.utime(record, ns=(record_ns, record_ns))
+    sidecar.write_text("stale-sidecar", encoding="utf-8")
+    assert check() == []
+    record.write_text(
+        json.dumps([{"sha256": digest, "inputs_sha256": "stale-embedded"}]), encoding="utf-8"
+    )
+    os.utime(record, ns=(record_ns, record_ns))
+    sidecar.write_text(expected_inputs, encoding="utf-8")
+    assert any("survey rules or assets changed" in line for line in check())
+
+    # Restore valid record, then test stale parquet, directory spoofing, failed/, and bad JSON.
+    record.write_text(
+        json.dumps([{"sha256": digest, "inputs_sha256": expected_inputs}]), encoding="utf-8"
+    )
+    os.utime(record, ns=(record_ns, record_ns))
+    parts = data / "survey_parts.parquet"
+    os.utime(parts, ns=(record_ns - 1_000_000_000, record_ns - 1_000_000_000))
+    assert any("survey_parts" in line and "older than" in line for line in check())
+    os.utime(parts, ns=(record_ns, record_ns))
+
+    failed = run / "failed"
+    failed.write_text("marker", encoding="utf-8")
+    assert any("failed" in line for line in check())
+    failed.unlink()
+    failed.mkdir()
+    leftover = failed / "survey_totals.parquet"
+    leftover.touch()
+    assert any("failed" in line for line in check())
+    leftover.unlink()
+    assert check() == []
+
+    parts.unlink()
+    parts.mkdir()
+    assert any("survey_parts" in line for line in check())
+    parts.rmdir()
+    parts.touch()
+    os.utime(parts, ns=(record_ns, record_ns))
+
+    record.write_text("{corrupt", encoding="utf-8")
+    assert any("unreadable" in line for line in check())
+    record.write_text("{}", encoding="utf-8")
+    assert any("another timeseries.parquet" in line for line in check())
