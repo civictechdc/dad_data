@@ -1,13 +1,11 @@
 -- Numbers of one office that contradict its other answers, whatever the question. Each reading compares a number with another one
 -- of the same office: its usual number, one of its parts, or the voters it has.
--- Structured for DataFusion's 4 GB FairSpillPool: every heavy CTE is single-reference (zero exponential CTE inlining),
--- usual medians are scoped strictly to the checked question subsets, full-table LEFT JOINs are replaced with narrow
--- single-pass UNION ALL / window checks, and zero-GROUP-BY direct joins replace 7x voters expansion.
+-- DataFusion expands each reference to a CTE. Rank each office once before pairing the few outliers in a state and year.
 WITH numbers AS (
   SELECT eavs_row_id, question, section, "Year", "State_Abbr", office_code, number
   FROM survey_unmarked_numbers
 ),
--- 1. far_below_usual (steady + silent in ONE single-reference window pass over the 11 checked totals):
+-- 1. far_below_usual
 core_nums AS (
   SELECT eavs_row_id, "State_Abbr", "Year", office_code, question, number
   FROM numbers
@@ -17,26 +15,28 @@ core_nums AS (
   )
 ),
 core_usual AS (
-  SELECT "State_Abbr", office_code, question, median(number) AS usual_number, count(*) AS years
+  SELECT "State_Abbr", office_code, question, median(number) AS usual_number,
+    (array_sort(array_agg(number)))[2] AS second_lowest
   FROM core_nums
   GROUP BY "State_Abbr", office_code, question
   HAVING count(*) >= 6
 ),
+-- A near-zero reading is the only low year if the second lowest reaches one fifth of the median.
+-- Count all eligible offices, including those with small medians, but carry only possible readings.
+state_lows AS (
+  SELECT n.question, unnest(array_agg({'id': n.eavs_row_id, 'number': n.number, 'usual': u.usual_number})
+    FILTER (WHERE u.usual_number >= 300 AND 5 * u.second_lowest >= u.usual_number
+              AND 50 * n.number <= u.usual_number)) AS candidate
+  FROM core_usual u
+  JOIN core_nums n ON u."State_Abbr" = n."State_Abbr" AND u.office_code = n.office_code AND u.question = n.question
+  WHERE n."Year" >= 2008
+  GROUP BY n."State_Abbr", n."Year", n.question
+  HAVING 4 * count(CASE WHEN 50 * n.number <= u.usual_number THEN 1 END) < count(*)
+),
 far_below_readings AS (
-  SELECT eavs_row_id, 'far_below_usual' AS reading, question, number, usual_number AS other_number
-  FROM (
-    SELECT n.eavs_row_id, n."Year", n.question, n.number, u.usual_number,
-      count(CASE WHEN 5 * n.number < u.usual_number THEN 1 END)
-        OVER (PARTITION BY n."State_Abbr", n.office_code, n.question) AS low_years,
-      count(*) OVER (PARTITION BY n."State_Abbr", n."Year", n.question) AS state_offices,
-      count(CASE WHEN 50 * n.number <= u.usual_number THEN 1 END)
-        OVER (PARTITION BY n."State_Abbr", n."Year", n.question) AS state_near_zero
-    FROM core_nums n
-    JOIN core_usual u
-      ON u."State_Abbr" = n."State_Abbr" AND u.office_code = n.office_code AND u.question = n.question
-  ) w
-  WHERE usual_number >= 300 AND low_years = 1 AND 50 * number <= usual_number
-    AND "Year" >= 2008 AND 4 * state_near_zero < state_offices
+  SELECT candidate.id AS eavs_row_id, 'far_below_usual' AS reading, question,
+    candidate.number AS number, candidate.usual AS other_number
+  FROM state_lows
 ),
 -- 2. voters_as_places (single-reference scoped median over pollplace_*/precinct_* only, zero voters GROUP BY):
 place_nums AS (
@@ -134,12 +134,17 @@ offered AS (
   FROM survey_ways_of_voting WHERE ballots > 0 GROUP BY "Year", "State_Abbr"
 ),
 left_over AS (
-  SELECT ways.*, ways.ballots - ways.added AS voters, offered.early AS early_offered, offered.by_mail AS mail_offered,
+  SELECT ways.*, offered.early AS early_offered, offered.by_mail AS mail_offered,
+    4 * ways.by_mail < counted.number AND 2 * coalesce(ways.all_mail, 0) < counted.number
+      AND 10 * ways.voters >= 8 * (counted.number - ways.by_mail)
+      AND 4 * ways.voters <= 5 * (counted.number - ways.by_mail) AS fits_counted,
     ways."Year" <> 2020 AND ways.by_mail IS NOT NULL AND (ways.early IS NOT NULL OR offered.nobody_early) AS nothing_blank
-  FROM survey_ways_of_voting ways
+  FROM (SELECT *, ballots - added AS voters FROM survey_ways_of_voting) ways
   JOIN offered ON offered."Year" = ways."Year" AND offered."State_Abbr" = ways."State_Abbr"
   LEFT JOIN marked_ways ON marked_ways.eavs_row_id = ways.eavs_row_id
-  WHERE marked_ways.eavs_row_id IS NULL AND ways."Year" >= 2008 AND ways.election_day > 0 AND ways.ballots - ways.added >= 20
+  LEFT JOIN (SELECT eavs_row_id, number FROM numbers WHERE question = 'mail_count' AND number >= 20) counted
+    ON counted.eavs_row_id = ways.eavs_row_id
+  WHERE marked_ways.eavs_row_id IS NULL AND ways."Year" >= 2008 AND ways.election_day > 0 AND ways.voters >= 20
     AND (ways.early IS NOT NULL OR NOT offered.early) AND (ways.by_mail IS NOT NULL OR NOT offered.by_mail)
     AND (ways.all_mail IS NOT NULL OR NOT offered.all_mail)
 ),
@@ -147,61 +152,49 @@ short AS (
   SELECT lo.eavs_row_id, lo."Year", lo."State_Abbr", lo.office_code,
     CASE s.k WHEN 1 THEN 'turnout_ed' WHEN 2 THEN 'turnout_mail' ELSE 'turnout_ev' END AS question,
     CASE s.k WHEN 1 THEN lo.election_day WHEN 2 THEN lo.by_mail ELSE lo.early END AS number,
-    lo.ballots, lo.voters
+    lo.ballots, lo.voters, s.k = 2 AND lo.fits_counted AS fits_counted
   FROM left_over lo
   CROSS JOIN (VALUES (1), (2), (3)) AS s (k)
   WHERE (s.k = 1 AND lo.nothing_blank)
-    OR (s.k = 2 AND lo.mail_offered AND lo.by_mail IS NOT NULL)
+    OR (s.k = 2 AND (lo.mail_offered OR lo.fits_counted) AND lo.by_mail IS NOT NULL)
     OR (s.k = 3 AND lo.early_offered AND lo.early IS NOT NULL)
 ),
 other_surveys AS (
   SELECT short.*, other.number AS other_number, abs(other."Year" - short."Year") = 4 AS is_next
   FROM short
-  JOIN (
+  LEFT JOIN (
     SELECT "State_Abbr", office_code, question, "Year", number
     FROM numbers
     WHERE question IN ('turnout_ed', 'turnout_mail', 'turnout_ev') AND "Year" <> 2020
   ) other ON other."State_Abbr" = short."State_Abbr" AND other.office_code = short.office_code
     AND other.question = short.question AND other."Year" <> short."Year"
 ),
--- Compute both `is_next` matches and `median(other_number)` matches in ONE aggregation over other_surveys!
-expected_hits AS (
-  SELECT eavs_row_id, question, number, voters
+-- The mail count can explain the gap even when the office has no other surveys.
+voters_left_over_readings AS (
+  SELECT eavs_row_id, 'voters_left_over' AS reading, question, number, voters AS other_number
   FROM (
     SELECT eavs_row_id, question, number, ballots, voters,
       bool_or(is_next AND (
         (question <> 'turnout_ed' AND other_number >= 40 AND 4 * number < other_number AND 2 * voters >= other_number AND voters <= 2 * other_number)
         OR (5 * voters >= ballots AND 10 * voters >= 8 * (other_number - number) AND 4 * voters <= 5 * (other_number - number))
       )) AS hit_next,
-      count(*) AS n_other,
+      bool_or(fits_counted) AS hit_counted, count(other_number) AS n_other,
       median(other_number) AS med_other
     FROM other_surveys
     GROUP BY eavs_row_id, question, number, ballots, voters
   ) g
-  WHERE hit_next
+  WHERE hit_counted OR hit_next
     OR (n_other >= 2 AND (
       (question <> 'turnout_ed' AND med_other >= 40 AND 4 * number < med_other AND 2 * voters >= med_other AND voters <= 2 * med_other)
       OR (5 * voters >= ballots AND 10 * voters >= 8 * (med_other - number) AND 4 * voters <= 5 * (med_other - number))
     ))
 ),
-voters_left_over_readings AS (
-  SELECT DISTINCT eavs_row_id, 'voters_left_over' AS reading, question, number, voters AS other_number
-  FROM (
-    SELECT eavs_row_id, question, number, voters FROM expected_hits
-    UNION ALL
-    SELECT lo.eavs_row_id, 'turnout_mail', lo.by_mail, lo.voters
-    FROM left_over lo
-    JOIN (SELECT eavs_row_id, number FROM numbers WHERE question = 'mail_count' AND number >= 20) counted
-      ON counted.eavs_row_id = lo.eavs_row_id
-    WHERE 4 * lo.by_mail < counted.number AND 2 * coalesce(lo.all_mail, 0) < counted.number
-      AND 10 * lo.voters >= 8 * (counted.number - lo.by_mail) AND 4 * lo.voters <= 5 * (counted.number - lo.by_mail)
-  ) vlo
-),
 -- 5. above_its_limit (narrow limit_parts/allowed/with + tiny 3-question extras + voters):
 limits AS (
   SELECT asked.question, regexp_replace(asked.question, concat('^', list.question, '$'), list.limit_question) AS limit_question,
     regexp_replace(asked.question, concat('^', list.question, '$'), list.with_question) AS with_question
-  FROM survey_limits list JOIN (SELECT DISTINCT question FROM survey_unmarked_numbers) AS asked ON regexp_like(asked.question, concat('^', list.question, '$'))
+  FROM survey_limits list JOIN (SELECT DISTINCT question FROM numbers WHERE number > 0) AS asked
+    ON regexp_like(asked.question, concat('^', list.question, '$'))
 ),
 limit_extras AS (
   SELECT eavs_row_id,
@@ -220,54 +213,62 @@ limit_voters AS (
   WHERE question IN ('regist_tot', 'turnout_tot', 'mail_count', 'mail_ret', 'mail_trans_tot')
   GROUP BY eavs_row_id
 ),
+-- Build the hash tables from the small optional lookups and stream the positive parts through them.
+limit_parts AS (
+  SELECT p.eavs_row_id, p."State_Abbr", p."Year", p.question, p.number, l.limit_question,
+    coalesce(added.number, 0) AS added
+  FROM (
+    SELECT a.eavs_row_id, a.question, a.number
+    FROM (SELECT DISTINCT with_question FROM limits WHERE with_question IS NOT NULL) lw
+    JOIN numbers a ON a.question = lw.with_question
+  ) added
+  RIGHT JOIN (limits l JOIN numbers p ON p.question = l.question)
+    ON added.eavs_row_id = p.eavs_row_id AND added.question = l.with_question
+  WHERE p.number > 0
+),
+adjusted_parts AS (
+  SELECT p.*,
+    greatest(
+      CASE WHEN p.question IN ('turnout_uocava', 'count_tot', 'count_us', 'count_oc', 'rej_tot', 'rej_us', 'rej_oc') THEN coalesce(ex.fwab_count_tot, 0) ELSE 0 END,
+      CASE WHEN p.question = 'turnout_uocava' THEN coalesce(ex.fwab_rec_tot, 0) ELSE 0 END
+    ) AS write_ins,
+    CASE WHEN p.question = 'turnout_tot' AND p.limit_question = 'regist_tot' THEN coalesce(ex.sdr_tot, 0) ELSE 0 END AS same_day
+  FROM limit_extras ex RIGHT JOIN limit_parts p ON ex.eavs_row_id = p.eavs_row_id
+  WHERE NOT (p.question = 'turnout_tot' AND p.limit_question = 'regist_tot' AND p."State_Abbr" = 'ND')
+),
 above_limit_readings AS (
   SELECT part.eavs_row_id, 'above_its_limit' AS reading, part.question, part.number, min(allowed.number) AS other_number
-  FROM (
-    SELECT p.eavs_row_id, p."State_Abbr", p."Year", p.question, p.number, l.limit_question, l.with_question
-    FROM limits l JOIN numbers p ON p.question = l.question WHERE p.number > 0
-  ) part
-  JOIN (
-    SELECT a.eavs_row_id, a.question, a.section, a.number
-    FROM (SELECT DISTINCT limit_question FROM limits) lq JOIN numbers a ON a.question = lq.limit_question
-  ) allowed ON allowed.eavs_row_id = part.eavs_row_id AND allowed.question = part.limit_question
-  LEFT JOIN limit_extras ex ON ex.eavs_row_id = part.eavs_row_id
-  LEFT JOIN (
-    SELECT a.eavs_row_id, a.question, a.number
-    FROM (SELECT DISTINCT with_question FROM limits WHERE with_question IS NOT NULL) lw JOIN numbers a ON a.question = lw.with_question
-  ) added ON added.eavs_row_id = part.eavs_row_id AND added.question = part.with_question
+  FROM adjusted_parts part
+  JOIN numbers allowed ON allowed.eavs_row_id = part.eavs_row_id AND allowed.question = part.limit_question
   JOIN limit_voters lv ON lv.eavs_row_id = part.eavs_row_id
-  WHERE NOT (part.question = 'turnout_tot' AND allowed.question = 'regist_tot' AND part."State_Abbr" = 'ND')
-    AND 10 * (part.number + coalesce(added.number, 0)) >= 11 * (
-      allowed.number
-      + greatest(
-          CASE WHEN part.question IN ('turnout_uocava', 'count_tot', 'count_us', 'count_oc', 'rej_tot', 'rej_us', 'rej_oc') THEN coalesce(ex.fwab_count_tot, 0) ELSE 0 END,
-          CASE WHEN part.question = 'turnout_uocava' THEN coalesce(ex.fwab_rec_tot, 0) ELSE 0 END
-        )
-      + CASE WHEN part.question = 'turnout_tot' AND allowed.question = 'regist_tot' THEN coalesce(ex.sdr_tot, 0) ELSE 0 END
-    ) + 200
+  WHERE 10 * (part.number + part.added) >= 11 * (allowed.number + part.write_ins + part.same_day) + 200
     AND (allowed.number > 0 OR (part."Year" >= 2008 AND (allowed.section <> 'mail' OR coalesce(greatest(lv.mail_counted, lv.mail_returned), 0) = 0)))
   GROUP BY part.eavs_row_id, part.question, part.number
 ),
--- 6. more_than_the_voters (SINGLE-reference more_than_half carrying all fields through usual_of_these!):
+-- 6. Only these questions can cross either voter threshold. Keep every year, including small values, for the median.
+voter_questions AS (
+  SELECT * FROM numbers
+  WHERE question IN ('confnotc_tot', 'confnotc_unret')
+    OR (section NOT IN ('mail', 'confnotc', 'turnout') AND question NOT LIKE 'remov_oth%')
+),
 more_than_voters_readings AS (
   SELECT large.eavs_row_id, 'more_than_the_voters' AS reading, large.question, large.number, large.registered AS other_number
   FROM (
     SELECT n.eavs_row_id, n."State_Abbr", n.office_code, n.question, n.number, v.registered,
-      v.registered >= 1000 AND ((n.question IN ('confnotc_tot', 'confnotc_unret') AND n.number >= 2 * v.registered)
+      v.registered >= 1000 AND ((n.section = 'confnotc' AND n.number >= 2 * v.registered)
         OR (n.question IN ('reg_tot', 'reg_valid', 'reg_updt') AND 2 * n.number >= 5 * v.registered)) AS far_above_voters,
-      v.registered >= coalesce(v.ballots, 0) AND n.section NOT IN ('mail', 'confnotc', 'turnout') AND n.question NOT LIKE 'remov_oth%'
+      v.registered >= coalesce(v.ballots, 0) AND n.section <> 'confnotc'
         AND (n.number >= v.registered OR n.section NOT IN ('reg', 'regtot', 'regnew', 'regdup', 'regrej', 'sdr')) AS near_voters
-    FROM numbers n
-    JOIN (
+    FROM (
       SELECT eavs_row_id,
         max(CASE WHEN question = 'regist_tot' THEN number END) AS registered,
         max(CASE WHEN question = 'turnout_tot' THEN number END) AS ballots
       FROM survey_numbers WHERE question IN ('regist_tot', 'turnout_tot') GROUP BY eavs_row_id
       HAVING max(CASE WHEN question = 'regist_tot' THEN number END) > 0
-    ) v ON v.eavs_row_id = n.eavs_row_id
+    ) v JOIN voter_questions n ON v.eavs_row_id = n.eavs_row_id
     WHERE n.number >= 300 AND 2 * n.number >= v.registered
   ) large
-  JOIN numbers other
+  JOIN voter_questions other
     ON other."State_Abbr" = large."State_Abbr" AND other.office_code = large.office_code AND other.question = large.question
   WHERE large.far_above_voters OR large.near_voters
   GROUP BY large.eavs_row_id, large.question, large.number, large.registered, large.far_above_voters, large.near_voters
@@ -325,15 +326,15 @@ prov_limit_readings AS (
   ) w
   WHERE elig >= 5 AND 5 * ok >= 4 * elig AND prov_countfull > 0 AND 10 * prov_countfull >= 11 * turnout_prov + 200
 ),
--- 9. mail_swap_reciprocal (single-pass window compliance; self-join strictly on ~200 outlier offices):
+-- 9. mail_swap_reciprocal
 mail_swap_candidates AS (
   SELECT eavs_row_id, "State_Abbr", "Year", turnout_mail, mail_count, diff, name_line, code_line
   FROM (
     SELECT eavs_row_id, "State_Abbr", "Year", turnout_mail, mail_count, turnout_mail - mail_count AS diff,
       CAST(row_number() OVER (PARTITION BY "Year", "State_Abbr" ORDER BY regexp_replace(office_name, '[^A-Z0-9]', '', 'g'), office_code) AS BIGINT) AS name_line,
       CAST(row_number() OVER (PARTITION BY "Year", "State_Abbr" ORDER BY office_code, office_name) AS BIGINT) AS code_line,
-      count(CASE WHEN greatest(turnout_mail, mail_count) > 20 THEN 1 END) OVER (PARTITION BY "State_Abbr", "Year") AS elig,
-      count(CASE WHEN greatest(turnout_mail, mail_count) > 20 AND abs(turnout_mail - mail_count) <= greatest(20, 0.1 * greatest(turnout_mail, mail_count)) THEN 1 END) OVER (PARTITION BY "State_Abbr", "Year") AS ok
+      count(CASE WHEN greatest(turnout_mail, mail_count) > 20 THEN 1 END) OVER (PARTITION BY "Year", "State_Abbr") AS elig,
+      count(CASE WHEN greatest(turnout_mail, mail_count) > 20 AND abs(turnout_mail - mail_count) <= greatest(20, 0.1 * greatest(turnout_mail, mail_count)) THEN 1 END) OVER (PARTITION BY "Year", "State_Abbr") AS ok
     FROM (
       SELECT eavs_row_id, "State_Abbr", "Year",
         split_part(eavs_row_id, '|', 3) AS office_code,
@@ -350,35 +351,44 @@ mail_swap_candidates AS (
     AND turnout_mail > 0 AND mail_count > 0
     AND abs(diff) >= 200 AND 4 * abs(diff) >= least(turnout_mail, mail_count)
 ),
+-- Pair the outliers only after ranking the full set of reporting offices.
+mail_pairs AS (
+  SELECT *, unnest(array_agg({'eavs_row_id': eavs_row_id, 'mail_count': mail_count, 'turnout_mail': turnout_mail,
+    'diff': diff, 'name_line': name_line, 'code_line': code_line}) OVER (PARTITION BY "Year", "State_Abbr")) AS b
+  FROM mail_swap_candidates
+),
 mail_swaps AS (
   SELECT a.eavs_row_id, a.mail_count, b.mail_count AS other_mail_count
-  FROM mail_swap_candidates a
-  JOIN mail_swap_candidates b
-    ON b."Year" = a."Year" AND b."State_Abbr" = a."State_Abbr" AND b.eavs_row_id <> a.eavs_row_id
-  WHERE (abs(a.name_line - b.name_line) <= 6 OR abs(a.code_line - b.code_line) <= 6)
+  FROM mail_pairs a
+  WHERE a.eavs_row_id <> b.eavs_row_id
+    AND (abs(a.name_line - b.name_line) <= 6 OR abs(a.code_line - b.code_line) <= 6)
     AND 20 * abs(a.diff + b.diff) <= greatest(abs(a.diff), abs(b.diff))
     AND a.diff * b.diff < 0
     AND abs(a.mail_count - b.turnout_mail) <= greatest(20, 0.1 * greatest(a.mail_count, b.turnout_mail))
     AND abs(b.mail_count - a.turnout_mail) <= greatest(20, 0.1 * greatest(b.mail_count, a.turnout_mail))
   QUALIFY row_number() OVER (PARTITION BY a.eavs_row_id ORDER BY abs(a.diff + b.diff), b.eavs_row_id) = 1
 ),
--- 10. Death checks (single-pass death_ratios with inline window death_low_baseline, CROSS JOIN for swap sides):
+-- 10. Death checks
 died AS (
   SELECT county_fips, "Year", 2 * deaths AS deaths_2yr FROM county_deaths
   UNION ALL
   SELECT county_fips, 2010, sum(deaths) AS deaths_2yr FROM county_deaths WHERE "Year" IN (2008, 2012) GROUP BY county_fips HAVING count(*) = 2
 ),
 single_counties AS (
-  SELECT code.eavs_row_id, CAST(split_part(code.eavs_row_id, '|', 1) AS BIGINT) AS "Year",
-    split_part(code.eavs_row_id, '|', 2) AS "State_Abbr",
-    split_part(code.eavs_row_id, '|', 3) AS office_code,
-    upper(split_part(code.eavs_row_id, '|', 4)) AS office_name,
-    code.county_fips_2022
+  SELECT min(code.eavs_row_id) AS eavs_row_id, code.county_fips_2022
   FROM survey_place_codes code
   WHERE code.county_fips_2022 IS NOT NULL
     AND split_part(code.eavs_row_id, '|', 5) = '1'
     AND NOT (split_part(code.eavs_row_id, '|', 2) = 'CT' AND CAST(split_part(code.eavs_row_id, '|', 1) AS BIGINT) < 2022)
-  QUALIFY count(*) OVER (PARTITION BY split_part(code.eavs_row_id, '|', 1), code.county_fips_2022) = 1
+  GROUP BY split_part(code.eavs_row_id, '|', 1), code.county_fips_2022
+  HAVING count(*) = 1
+),
+county_offices AS (
+  SELECT eavs_row_id, CAST(split_part(eavs_row_id, '|', 1) AS BIGINT) AS "Year",
+    split_part(eavs_row_id, '|', 2) AS "State_Abbr",
+    split_part(eavs_row_id, '|', 3) AS office_code,
+    upper(split_part(eavs_row_id, '|', 4)) AS office_name, county_fips_2022
+  FROM single_counties
 ),
 death_ratios AS (
   SELECT sc.eavs_row_id, sc."Year", sc."State_Abbr", sc.office_code, sc.office_name, sc.county_fips_2022,
@@ -388,9 +398,9 @@ death_ratios AS (
     lag(sc."Year") OVER (PARTITION BY sc.county_fips_2022 ORDER BY sc."Year") AS prior_year,
     CAST(row_number() OVER (PARTITION BY sc."Year", sc."State_Abbr" ORDER BY regexp_replace(sc.office_name, '[^A-Z0-9]', '', 'g'), sc.office_code) AS BIGINT) AS name_line,
     CAST(row_number() OVER (PARTITION BY sc."Year", sc."State_Abbr" ORDER BY sc.office_code, sc.office_name) AS BIGINT) AS code_line,
-    count(CASE WHEN died.deaths_2yr >= 100 THEN 1 END) OVER (PARTITION BY sc."State_Abbr", sc."Year") AS dlb_cnt,
-    count(CASE WHEN died.deaths_2yr >= 100 AND dn.remov_death < 0.45 * died.deaths_2yr THEN 1 END) OVER (PARTITION BY sc."State_Abbr", sc."Year") AS dlb_low
-  FROM single_counties sc
+    count(CASE WHEN died.deaths_2yr >= 100 THEN 1 END) OVER (PARTITION BY sc."Year", sc."State_Abbr") AS dlb_cnt,
+    count(CASE WHEN died.deaths_2yr >= 100 AND dn.remov_death < 0.45 * died.deaths_2yr THEN 1 END) OVER (PARTITION BY sc."Year", sc."State_Abbr") AS dlb_low
+  FROM county_offices sc
   JOIN died ON died.county_fips = sc.county_fips_2022 AND died."Year" = sc."Year"
   JOIN (
     SELECT eavs_row_id,
@@ -408,92 +418,110 @@ namesake_fips AS (
     ('51059', '51600'), ('51067', '51620'), ('51159', '51760'), ('51161', '51770')
   ) AS pairs (fips_a, fips_b)
 ),
-death_swaps AS (
-  SELECT a.eavs_row_id AS a_id, a.remov_death AS a_num, a.deaths_2yr AS a_deaths,
-    b.eavs_row_id AS b_id, b.remov_death AS b_num, b.deaths_2yr AS b_deaths
-  FROM (SELECT * FROM death_ratios WHERE NOT (dlb_cnt >= 5 AND 5 * dlb_low >= dlb_cnt) AND deaths_2yr >= 100 AND remov_death > 1.8 * deaths_2yr AND remov_tot IS NOT NULL) a
-  JOIN (SELECT * FROM death_ratios WHERE deaths_2yr >= 100 AND remov_death < 0.45 * deaths_2yr AND remov_tot IS NOT NULL) b
-    ON b."Year" = a."Year" AND b."State_Abbr" = a."State_Abbr" AND b.eavs_row_id <> a.eavs_row_id
-  WHERE b.remov_death BETWEEN 0.5 * a.deaths_2yr AND 1.2 * a.deaths_2yr
-    AND a.remov_death BETWEEN 0.5 * b.deaths_2yr AND 1.2 * b.deaths_2yr
-    AND ((a.remov_tot > b.remov_tot AND a.deaths_2yr < b.deaths_2yr) OR (a.remov_tot < b.remov_tot AND a.deaths_2yr > b.deaths_2yr))
-    AND (
-      abs(a.name_line - b.name_line) <= 6 OR abs(a.code_line - b.code_line) <= 6
-      OR EXISTS (SELECT 1 FROM namesake_fips nf WHERE (a.county_fips_2022 = nf.fips_a AND b.county_fips_2022 = nf.fips_b) OR (a.county_fips_2022 = nf.fips_b AND b.county_fips_2022 = nf.fips_a))
-      OR (
-        regexp_replace(a.office_name, '\s+(CITY|COUNTY|PARISH)$', '') = regexp_replace(b.office_name, '\s+(CITY|COUNTY|PARISH)$', '')
-        AND CASE WHEN regexp_like(a.office_name, ' (CITY|COUNTY|PARISH)$') THEN regexp_replace(a.office_name, '^.* ', '') ELSE '' END IN ('CITY', 'COUNTY', 'PARISH')
-        AND CASE WHEN regexp_like(b.office_name, ' (CITY|COUNTY|PARISH)$') THEN regexp_replace(b.office_name, '^.* ', '') ELSE '' END IN ('CITY', 'COUNTY', 'PARISH')
-        AND CASE WHEN regexp_like(a.office_name, ' (CITY|COUNTY|PARISH)$') THEN regexp_replace(a.office_name, '^.* ', '') ELSE '' END
-          <> CASE WHEN regexp_like(b.office_name, ' (CITY|COUNTY|PARISH)$') THEN regexp_replace(b.office_name, '^.* ', '') ELSE '' END
+-- Keep the independent prior-year check even in state-years where swaps are suppressed.
+death_signals AS (
+  SELECT *,
+    remov_death > 2.2 * deaths_2yr + 50 AND prior_year = "Year" - 2
+      AND prior_deaths_2yr > 0 AND prior_remov_death >= 0.4 * prior_deaths_2yr
+      AND coalesce(remov_tot, remov_death) >= remov_death AS spike,
+    NOT (dlb_cnt >= 5 AND 5 * dlb_low >= dlb_cnt) AND deaths_2yr >= 100 AND remov_tot IS NOT NULL AS swap_eligible
+  FROM death_ratios
+),
+death_candidates AS (
+  SELECT *, swap_eligible AND remov_death > 1.8 * deaths_2yr AS high,
+    swap_eligible AND remov_death < 0.45 * deaths_2yr AS low,
+    regexp_replace(office_name, '\s+(CITY|COUNTY|PARISH)$', '') AS place_name,
+    CASE WHEN regexp_like(office_name, ' (CITY|COUNTY|PARISH)$') THEN regexp_replace(office_name, '^.* ', '') END AS suffix
+  FROM death_signals
+),
+-- Each high office needs only the low candidates from the same state and year.
+death_peers AS (
+  SELECT *, array_agg({'eavs_row_id': eavs_row_id, 'remov_death': remov_death, 'deaths_2yr': deaths_2yr,
+    'remov_tot': remov_tot, 'county_fips_2022': county_fips_2022, 'place_name': place_name, 'suffix': suffix,
+    'name_line': name_line, 'code_line': code_line}) FILTER (WHERE low) OVER (PARTITION BY "Year", "State_Abbr") AS lows
+  FROM death_candidates
+  WHERE spike OR high OR low
+),
+death_pairs AS (
+  -- The null peer gives the prior-year check its own row, even if no other county qualifies.
+  SELECT *, unnest(array_append(lows, NULL)) AS b FROM death_peers WHERE spike OR high
+),
+death_readings AS (
+  SELECT DISTINCT CASE WHEN side.s = 1 THEN a.eavs_row_id ELSE b.eavs_row_id END AS eavs_row_id,
+    CASE WHEN b.eavs_row_id IS NULL THEN 'remov_death_above_deaths' ELSE 'remov_death_swapped' END AS reading,
+    'remov_death' AS question,
+    CASE WHEN side.s = 1 THEN a.remov_death ELSE b.remov_death END AS number,
+    CASE WHEN side.s = 1 THEN a.deaths_2yr ELSE b.deaths_2yr END AS other_number
+  FROM (SELECT *, b.county_fips_2022 AS other_fips FROM death_pairs) a
+  CROSS JOIN (VALUES (1), (2)) AS side (s)
+  WHERE (a.spike AND b.eavs_row_id IS NULL AND side.s = 1)
+    OR (a.high AND b.eavs_row_id <> a.eavs_row_id
+      AND b.remov_death BETWEEN 0.5 * a.deaths_2yr AND 1.2 * a.deaths_2yr
+      AND a.remov_death BETWEEN 0.5 * b.deaths_2yr AND 1.2 * b.deaths_2yr
+      AND ((a.remov_tot > b.remov_tot AND a.deaths_2yr < b.deaths_2yr) OR (a.remov_tot < b.remov_tot AND a.deaths_2yr > b.deaths_2yr))
+      AND (
+        abs(a.name_line - b.name_line) <= 6 OR abs(a.code_line - b.code_line) <= 6
+        OR EXISTS (SELECT 1 FROM namesake_fips nf WHERE (a.county_fips_2022 = nf.fips_a AND a.other_fips = nf.fips_b)
+          OR (a.county_fips_2022 = nf.fips_b AND a.other_fips = nf.fips_a))
+        OR (a.place_name = b.place_name AND a.suffix <> b.suffix)
       )
     )
 ),
--- 11. Machine checks (single-pass machines for code_as_number + direct join for too_many_machines):
+-- 11. Count nearby machine values as well, but emit only offices that reported the code itself.
 machines AS (
   SELECT eavs_row_id, "State_Abbr", "Year", question, number
   FROM numbers WHERE regexp_like(question, '(_count[0-9]|^vrs_count)$')
 ),
 codes AS (
-  SELECT machines."State_Abbr", machines."Year", code.code, count(DISTINCT CASE WHEN machines.number = code.code THEN machines.eavs_row_id END) AS offices
+  SELECT count(DISTINCT CASE WHEN machines.number = code.code THEN machines.eavs_row_id END) AS offices,
+    unnest(array_agg({'id': machines.eavs_row_id, 'question': machines.question, 'number': machines.number})
+      FILTER (WHERE machines.number = code.code)) AS machine
   FROM machines JOIN (VALUES (77), (88), (99)) AS code (code) ON machines.number BETWEEN code.code - 10 AND code.code + 10
   WHERE machines."Year" >= 2018
   GROUP BY machines."State_Abbr", machines."Year", code.code
   HAVING count(DISTINCT CASE WHEN machines.number = code.code THEN machines.eavs_row_id END) >= 4
     AND 3 * count(CASE WHEN machines.number = code.code THEN 1 END) >= count(CASE WHEN machines.number <> code.code THEN 1 END)
 ),
--- 12. total_below_a_part & part_is_the_total (single-pass UNION ALL, zero numbers x numbers self-join):
-tbp_lists AS (
-  SELECT total, question, TRY_CAST(first_year AS BIGINT) AS first_year, TRY_CAST(last_year AS BIGINT) AS last_year
-  FROM survey_lists WHERE question <> 'regist_inctv'
+-- 12. Compare positive parts to their own total first. Only exceptions need a group or another list scan.
+list_parts AS (
+  SELECT n.eavs_row_id, n."Year", n."State_Abbr", l.total, l.list, l.adds_up, n.question, n.number
+  FROM (
+    SELECT total, list, adds_up, question, TRY_CAST(first_year AS BIGINT) AS first_year, TRY_CAST(last_year AS BIGINT) AS last_year
+    FROM survey_lists
+  ) l JOIN numbers n ON n.question = l.question
+  WHERE n.number > 0
+    AND (l.first_year IS NULL OR n."Year" >= l.first_year)
+    AND (l.last_year IS NULL OR n."Year" <= l.last_year)
 ),
 total_below_part_readings AS (
-  SELECT eavs_row_id, 'total_below_a_part' AS reading, total AS question,
-    max(CASE WHEN is_total THEN number END) AS number,
-    max(CASE WHEN NOT is_total THEN number END) AS other_number
-  FROM (
-    SELECT n.eavs_row_id, dt.total, n.number, TRUE AS is_total
-    FROM (SELECT DISTINCT total FROM tbp_lists) dt JOIN numbers n ON n.question = dt.total
-    UNION ALL
-    SELECT n.eavs_row_id, l.total, n.number, FALSE AS is_total
-    FROM tbp_lists l JOIN numbers n ON n.question = l.question
-    WHERE n.number > 0
-      AND (l.first_year IS NULL OR n."Year" >= l.first_year)
-      AND (l.last_year IS NULL OR n."Year" <= l.last_year)
-  ) combined
-  GROUP BY eavs_row_id, total
-  HAVING max(CASE WHEN is_total THEN number END) IS NOT NULL
-    AND max(CASE WHEN NOT is_total THEN number END) IS NOT NULL
-    AND max(CASE WHEN NOT is_total THEN number END) > max(CASE WHEN is_total THEN number END)
+  SELECT t.eavs_row_id, 'total_below_a_part' AS reading, t.question, t.number, max(p.number) AS other_number
+  FROM (SELECT DISTINCT total FROM survey_lists) l
+  JOIN numbers t ON l.total = t.question
+  JOIN list_parts p ON p.eavs_row_id = t.eavs_row_id AND p.total = t.question
+  WHERE p.question <> 'regist_inctv' AND p.number > t.number
+  GROUP BY t.eavs_row_id, t.question, t.number
 ),
-pit_lists AS (
-  SELECT total, list, question, TRY_CAST(first_year AS BIGINT) AS first_year, TRY_CAST(last_year AS BIGINT) AS last_year
-  FROM survey_lists
+adding_parts AS (
+  SELECT * FROM list_parts
   WHERE adds_up AND question NOT IN ('turnout_allmail', 'count_oth')
     AND total NOT IN ('prov_rej', 'prov_tot', 'regist_tot')
     AND NOT (total = 'reg_tot' AND list = 'kind')
 ),
-pit_whole AS (
-  SELECT eavs_row_id, total, list,
-    max(CASE WHEN is_total THEN number END) AS number,
-    sum(CASE WHEN NOT is_total THEN number END) AS parts,
-    max(CASE WHEN NOT is_total THEN number END) AS largest
-  FROM (
-    SELECT n.eavs_row_id, tl.total, tl.list, n.number, TRUE AS is_total
-    FROM (SELECT DISTINCT total, list FROM pit_lists) tl JOIN numbers n ON n.question = tl.total
-    WHERE n.number >= 100
-    UNION ALL
-    SELECT n.eavs_row_id, l.total, l.list, n.number, FALSE AS is_total
-    FROM pit_lists l JOIN numbers n ON n.question = l.question
-    WHERE n.number > 0
-      AND (l.first_year IS NULL OR n."Year" >= l.first_year)
-      AND (l.last_year IS NULL OR n."Year" <= l.last_year)
-  ) combined
-  GROUP BY eavs_row_id, total, list
-  HAVING max(CASE WHEN is_total THEN number END) IS NOT NULL
-    AND max(CASE WHEN NOT is_total THEN number END) = max(CASE WHEN is_total THEN number END)
-    AND sum(CASE WHEN NOT is_total THEN number END) - max(CASE WHEN is_total THEN number END)
-      >= greatest(20, 0.01 * max(CASE WHEN is_total THEN number END))
+copied_totals AS (
+  SELECT p.*
+  FROM adding_parts p
+  JOIN numbers t ON t.eavs_row_id = p.eavs_row_id AND t.question = p.total AND t.number = p.number
+  WHERE p.number >= 100 AND t.number >= 100
+),
+part_is_total_readings AS (
+  SELECT c.eavs_row_id, 'part_is_the_total' AS reading, c.question, c.number, sum(p.number) AS other_number
+  FROM copied_totals c
+  LEFT JOIN survey_ways_of_voting ways ON ways.eavs_row_id = c.eavs_row_id
+  LEFT JOIN offered ON offered."Year" = c."Year" AND offered."State_Abbr" = c."State_Abbr"
+  JOIN adding_parts p ON p.eavs_row_id = c.eavs_row_id AND p.total = c.total AND p.list = c.list
+  WHERE NOT (c.question = 'turnout_mail' AND (coalesce(ways.all_mail, 0) > 0 OR coalesce(offered.all_mail, false)))
+  GROUP BY c.eavs_row_id, c.total, c.list, c.question, c.number
+  HAVING max(p.number) = c.number AND sum(p.number) - c.number >= greatest(20, 0.01 * c.number)
 ),
 readings AS (
   SELECT eavs_row_id, reading, question, number, other_number FROM voters_left_over_readings
@@ -535,18 +563,7 @@ readings AS (
   UNION ALL
   SELECT eavs_row_id, reading, question, number, other_number FROM prov_limit_readings
   UNION ALL
-  SELECT d.eavs_row_id, 'remov_death_above_deaths', 'remov_death', d.remov_death, d.deaths_2yr
-  FROM death_ratios d
-  WHERE d.remov_death > 2.2 * d.deaths_2yr + 50
-    AND d.prior_year = d."Year" - 2 AND d.prior_deaths_2yr > 0 AND d.prior_remov_death >= 0.4 * d.prior_deaths_2yr
-    AND coalesce(d.remov_tot, d.remov_death) >= d.remov_death
-  UNION ALL
-  SELECT DISTINCT
-    CASE WHEN side.s = 1 THEN ds.a_id ELSE ds.b_id END,
-    'remov_death_swapped', 'remov_death',
-    CASE WHEN side.s = 1 THEN ds.a_num ELSE ds.b_num END,
-    CASE WHEN side.s = 1 THEN ds.a_deaths ELSE ds.b_deaths END
-  FROM death_swaps ds CROSS JOIN (VALUES (1), (2)) AS side (s)
+  SELECT eavs_row_id, reading, question, number, other_number FROM death_readings
   UNION ALL
   -- Direct zero-GROUP-BY join for too_many_machines:
   SELECT m.eavs_row_id, 'too_many_machines', m.question, m.number, b.number
@@ -555,20 +572,11 @@ readings AS (
     ON b.eavs_row_id = m.eavs_row_id
   WHERE 25 * m.number > b.number
   UNION ALL
-  SELECT machines.eavs_row_id, 'code_as_number', machines.question, machines.number, codes.offices
-  FROM codes JOIN machines ON machines."State_Abbr" = codes."State_Abbr" AND machines."Year" = codes."Year" AND machines.number = codes.code
+  SELECT machine.id, 'code_as_number', machine.question, machine.number, offices FROM codes
   UNION ALL
   SELECT eavs_row_id, 'a_fraction', question, number, floor(number) FROM numbers WHERE number <> floor(number)
   UNION ALL
-  SELECT whole.eavs_row_id, 'part_is_the_total', part.question, part.number, whole.parts
-  FROM pit_whole whole
-  JOIN pit_lists lists ON lists.total = whole.total AND lists.list = whole.list
-  JOIN numbers part ON part.eavs_row_id = whole.eavs_row_id AND part.question = lists.question AND part.number = whole.number AND part.number >= 100
-  LEFT JOIN survey_ways_of_voting ways ON ways.eavs_row_id = whole.eavs_row_id
-  LEFT JOIN offered ON offered."Year" = part."Year" AND offered."State_Abbr" = part."State_Abbr"
-  WHERE (lists.first_year IS NULL OR part."Year" >= lists.first_year)
-    AND (lists.last_year IS NULL OR part."Year" <= lists.last_year)
-    AND NOT (part.question = 'turnout_mail' AND (coalesce(ways.all_mail, 0) > 0 OR coalesce(offered.all_mail, false)))
+  SELECT eavs_row_id, reading, question, number, other_number FROM part_is_total_readings
 )
 SELECT readings.eavs_row_id, readings.reading, readings.question, CAST(split_part(readings.eavs_row_id, '|', 1) AS BIGINT) AS "Year",
   split_part(readings.eavs_row_id, '|', 2) AS "State_Abbr", split_part(readings.eavs_row_id, '|', 4) AS office_name,
