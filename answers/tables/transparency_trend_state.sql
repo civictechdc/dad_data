@@ -39,25 +39,35 @@ WITH asked AS (
 ), lost AS (
   -- An answer that the federal file lost counts as not asked, because the office may have given it.
   SELECT "Year", "State_Abbr", variable, count(*) AS n_lost FROM lost_answer_errors GROUP BY "Year", "State_Abbr", variable
-), counted AS (
-  SELECT m."Year", m."State_Abbr", g.question_group, count(*) AS questions, max(m.total_jurisdictions) AS jurisdictions,
-         sum(m.total_jurisdictions) AS total_cells, sum(m.reported) AS reported, sum(m.not_available) AS not_available,
-         sum(m.not_applicable) AS not_applicable, sum(m.valid_skip) AS valid_skip, sum(m.negative_anomaly) AS negative_anomaly,
-         sum(m.not_asked + coalesce(l.n_lost, 0)) AS not_asked, sum(m.blank - coalesce(l.n_lost, 0)) AS blank,
-         sum(CASE WHEN regexp_like(m.variable, '_oth[0-9]*$') THEN m.blank - coalesce(l.n_lost, 0) ELSE 0 END) AS blank_other,
-         sum(coalesce(s.after_number, 0)) AS not_available_after_number, sum(coalesce(s.after_zero, 0)) AS not_available_after_zero
+), cells AS (
+  -- The answers of one state to one question. The scorecards count only the survey's main questions.
+  SELECT m."Year", m."State_Abbr", g.question_group, q.variable IS NOT NULL AS is_main, m.total_jurisdictions, m.reported, m.not_available,
+         m.not_applicable, m.valid_skip, m.negative_anomaly, m.not_asked + coalesce(l.n_lost, 0) AS not_asked, m.blank - coalesce(l.n_lost, 0) AS blank,
+         CASE WHEN regexp_like(m.variable, '_oth[0-9]*$') THEN m.blank - coalesce(l.n_lost, 0) ELSE 0 END AS blank_other,
+         coalesce(s.after_number, 0) AS after_number, coalesce(s.after_zero, 0) AS after_zero
   FROM timeseries_missingness m
   JOIN asked a ON a.variable = m.variable AND a."Year" = m."Year"
   JOIN grouped g ON g.variable = m.variable
+  LEFT JOIN scorecard_questions q ON q.variable = m.variable
   LEFT JOIN lost l ON l."Year" = m."Year" AND l."State_Abbr" = m."State_Abbr" AND l.variable = m.variable
   LEFT JOIN stopped s ON s."Year" = m."Year" AND s."State_Abbr" = m."State_Abbr" AND s.variable = m.variable
-  GROUP BY m."Year", m."State_Abbr", g.question_group
+), counted AS (
+  SELECT *, total_jurisdictions - not_asked - not_applicable - valid_skip - blank_other AS applicable FROM cells
 ), totals AS (
-  SELECT *, total_cells - not_asked - not_applicable - valid_skip - blank_other AS applicable_cells FROM counted
+  SELECT "Year", "State_Abbr", question_group, count(*) AS questions, max(total_jurisdictions) AS jurisdictions,
+         sum(total_jurisdictions) AS total_cells, sum(reported) AS reported, sum(not_available) AS not_available,
+         sum(not_applicable) AS not_applicable, sum(valid_skip) AS valid_skip, sum(not_asked) AS not_asked,
+         sum(negative_anomaly) AS negative_anomaly, sum(blank) AS blank, sum(blank_other) AS blank_other, sum(applicable) AS applicable_cells,
+         sum(after_number) AS not_available_after_number, sum(after_zero) AS not_available_after_zero,
+         count(*) FILTER (WHERE is_main) AS main_questions, sum(CASE WHEN is_main THEN applicable ELSE 0 END) AS main_applicable_cells,
+         sum(CASE WHEN is_main THEN reported ELSE 0 END) AS main_reported
+  FROM counted
+  GROUP BY "Year", "State_Abbr", question_group
 )
 SELECT *,
        proportion(reported, applicable_cells) AS reported_of_applicable_share,
        proportion(not_available, applicable_cells) AS not_available_of_applicable_share,
-       proportion(not_available_after_number, applicable_cells) AS not_available_after_number_share
+       proportion(not_available_after_number, applicable_cells) AS not_available_after_number_share,
+       proportion(main_reported, main_applicable_cells) AS main_reported_of_applicable_share
 FROM totals
 WHERE applicable_cells > 0

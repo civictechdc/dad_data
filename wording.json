@@ -1185,6 +1185,7 @@
   },
   "transparency_scorecard_jurisdiction": {
     "limitations": [
+      "Later surveys ask more of these questions, so a lower share isn't always a step back.",
       "A missing answer can be a state's doing. In some states the state fills in the survey, not the local office.",
       "An answer counts even if it is wrong."
     ],
@@ -1214,6 +1215,7 @@
   },
   "transparency_scorecard_state": {
     "limitations": [
+      "Later surveys ask more of these questions, so a lower share isn't always a step back. To compare years, use the table that keeps newer questions apart (transparency_trend_state).",
       "Some questions don't apply in every state, so a perfect score isn't always possible.",
       "An answer counts even if it is wrong."
     ],

@@ -42,11 +42,12 @@ def office(year: int, state: str, code: str) -> dict:
         (2020, ONCE_ZERO): 0,
         (2022, ONCE_ZERO): NOT_AVAILABLE,
     }
+    ballots_abroad = NOT_AVAILABLE if code == NEVER else 10
     given = {
         "regist_tot": 1000,
-        "trans_tot": None if (year, code) == (2020, LOST) else 10,
+        "trans_tot": None if (year, code) == (2020, LOST) else ballots_abroad,
         "mail_undel": NOT_AVAILABLE if code == NEVER else mail_undel.get((year, code), 7),
-        "reg_oth1": 1 if code != NO_OTHER else SKIPPED if year == 2020 else None,
+        "prov_oth": 1 if code != NO_OTHER else SKIPPED if year == 2020 else None,
         "reg_prereg": 1 if year == 2020 else NOT_ASKED,
         "mail_ret_dropbox_tot": NOT_ASKED if year == 2020 else 3,
     }
@@ -111,7 +112,7 @@ def write_survey(folder: Path) -> None:
 def build(home: Path) -> dict[str, list[dict]]:
     data, out, work = home / "data", home / "out", home / "work"
     write_survey(data / "cleaned")
-    tables = ["transparency_trend_state", "continuity_series_state"]
+    tables = ["transparency_trend_state", "transparency_scorecard_state", "continuity_series_state"]
     job = answers.job(data, out, work, tables, allow_missing=True)
     (work / "job.json").write_text(json.dumps(job))
     run_docspec(work / "job.json")
@@ -126,19 +127,40 @@ def built(tmp_path_factory) -> dict[str, list[dict]]:
 
 
 def test_old_questions_are_counted_apart_from_new_ones(built) -> None:
+    names = ("questions", "reported", "main_questions", "main_reported", "main_applicable_cells")
     groups = {
-        (row["Year"], row["question_group"]): (row["questions"], row["reported"])
+        (row["Year"], row["question_group"]): tuple(row[name] for name in names)
         for row in built["transparency_trend_state"]
         if row["State_Abbr"] == "KS"
     }
     assert groups == {
-        (2020, "dropped"): (1, 5),
-        (2020, "every_survey"): (4, 17),
-        (2022, "every_survey"): (4, 16),
-        (2022, "newer"): (1, 5),
-        (2024, "every_survey"): (4, 17),
-        (2024, "newer"): (1, 5),
+        (2020, "dropped"): (1, 5, 0, 0, 0),
+        (2020, "every_survey"): (4, 16, 3, 12, 13),
+        (2022, "every_survey"): (4, 15, 3, 13, 14),
+        (2022, "newer"): (1, 5, 1, 5, 5),
+        (2024, "every_survey"): (4, 16, 3, 13, 14),
+        (2024, "newer"): (1, 5, 1, 5, 5),
     }
+
+
+def test_the_main_questions_add_up_to_the_reporting_score(built) -> None:
+    parts = Counter()
+    for row in built["transparency_trend_state"]:
+        place = (row["Year"], row["State_Abbr"])
+        parts[place, "reported"] += row["main_reported"]
+        # The score counts an empty row for "other" kinds as a missing answer. The trend doesn't.
+        parts[place, "applicable_cells"] += row["main_applicable_cells"] + row["blank_other"]
+        assert (row["main_reported_of_applicable_share"] is None) == (row["main_questions"] == 0)
+    score = {
+        ((row["Year"], row["State_Abbr"]), name): row[name]
+        for row in built["transparency_scorecard_state"]
+        for name in ("reported", "applicable_cells")
+        if row["State_Abbr"] in ("KS", "NE")
+    }
+    # The file lost Kansas's answers of 2020 to more questions than this small survey asks.
+    del score[(2020, "KS"), "applicable_cells"]
+    assert len(score) == 11
+    assert {key: parts[key] for key in score} == score
 
 
 def test_an_answer_that_an_office_stopped_giving_is_told_from_one_that_it_never_gave(built) -> None:
@@ -151,9 +173,9 @@ def test_an_answer_that_an_office_stopped_giving_is_told_from_one_that_it_never_
     ]
     # The lost answer of 2020 counts as not asked. An empty row for "other" kinds is never a missing answer.
     assert sorted(found) == [
-        (2020, 1, 0, 0, 1, 1, 0, 0, 18),
-        (2022, 3, 1, 1, 0, 0, 1, 1, 19),
-        (2024, 2, 1, 0, 0, 0, 1, 1, 19),
+        (2020, 2, 0, 0, 1, 1, 0, 0, 18),
+        (2022, 4, 1, 1, 0, 0, 1, 1, 19),
+        (2024, 3, 1, 0, 0, 0, 1, 1, 19),
     ]
 
 

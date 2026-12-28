@@ -207,6 +207,36 @@
           "required": true
         },
         {
+          "name": "main_questions",
+          "logicalType": "integer",
+          "physicalType": "Int64",
+          "description": "How many of these questions are among the survey's main ones, which transparency_scorecard_state counts.",
+          "logicalTypeOptions": {
+            "minimum": 0
+          },
+          "required": true
+        },
+        {
+          "name": "main_applicable_cells",
+          "logicalType": "integer",
+          "physicalType": "Int64",
+          "description": "The part of applicable_cells that belongs to the main questions.",
+          "logicalTypeOptions": {
+            "minimum": 0
+          },
+          "required": true
+        },
+        {
+          "name": "main_reported",
+          "logicalType": "integer",
+          "physicalType": "Int64",
+          "description": "The part of reported that belongs to the main questions.",
+          "logicalTypeOptions": {
+            "minimum": 0
+          },
+          "required": true
+        },
+        {
           "name": "reported_of_applicable_share",
           "logicalType": "number",
           "physicalType": "Float64",
@@ -262,6 +292,24 @@
               "mustBe": 0
             }
           ]
+        },
+        {
+          "name": "main_reported_of_applicable_share",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "The share of the answers to the main questions which have a number. In the group every_survey, this is the state's reporting score on the same questions in each year. Empty when none of the group's main questions applies.",
+          "logicalTypeOptions": {
+            "minimum": 0.0,
+            "maximum": 1.0
+          },
+          "quality": [
+            {
+              "id": "main_reported_of_applicable_share:fits_counts",
+              "type": "sql",
+              "query": "SELECT COUNT(*) FROM ${object} WHERE (${column} IS NULL) IS DISTINCT FROM (\"main_applicable_cells\" = 0) OR abs(${column} - \"main_reported\" / nullif(1.0 * \"main_applicable_cells\", 0)) > 0.000001",
+              "mustBe": 0
+            }
+          ]
         }
       ],
       "quality": [
@@ -296,7 +344,7 @@
         {
           "id": "trend-parts-fit",
           "type": "sql",
-          "query": "SELECT COUNT(*) FROM ${object} WHERE (\"blank_other\" <= \"blank\" AND \"not_available_after_number\" + \"not_available_after_zero\" <= \"not_available\" AND (\"Year\" > 2020 OR \"not_available_after_number\" + \"not_available_after_zero\" = 0)) IS NOT TRUE",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE (\"blank_other\" <= \"blank\" AND \"main_questions\" <= \"questions\" AND \"main_applicable_cells\" <= \"applicable_cells\" AND \"main_reported\" <= least(\"reported\", \"main_applicable_cells\") AND \"not_available_after_number\" + \"not_available_after_zero\" <= \"not_available\" AND (\"Year\" > 2020 OR \"not_available_after_number\" + \"not_available_after_zero\" = 0)) IS NOT TRUE",
           "mustBe": 0,
           "description": "A part is never more than the whole, and 2020 has no earlier survey to compare with."
         },
