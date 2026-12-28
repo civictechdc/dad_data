@@ -1,4 +1,4 @@
-"""Tries four of the survey checks on invented offices, and works out the counts in state_files.csv.
+"""Tries the survey checks and audit tables on invented offices, and works out state_files.csv counts.
 
 The offices, their numbers and the planted mistakes are all made up, and the mistakes are easy ones. So the share caught
 here says nothing about mistakes in the real survey. `answers/assets/check_tests.csv` holds the tests on a copy of the
@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import csv
 from dataclasses import dataclass
+import importlib.util
 import io
 import json
 from pathlib import Path
@@ -19,6 +20,26 @@ import subprocess
 import sys
 
 import duckdb
+
+
+def _load_audit_table_checks():
+    try:
+        import audit_table_checks as mod
+
+        return mod
+    except ModuleNotFoundError:
+        sibling = Path(__file__).resolve().with_name("audit_table_checks.py")
+        spec = importlib.util.spec_from_file_location("audit_table_checks", sibling)
+        assert spec and spec.loader
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules.setdefault(spec.name, mod)
+        spec.loader.exec_module(mod)
+        return mod
+
+
+_audit_mod = _load_audit_table_checks()
+evaluate_audit_tables = _audit_mod.evaluate_audit_tables
+flatten_audit_tables_csv = _audit_mod.flatten_audit_tables_csv
 
 ROOT = Path(__file__).resolve().parents[1]
 TABLES = ROOT / "answers" / "tables"
@@ -451,6 +472,7 @@ def evaluate_checks(seed: int = DEFAULT_SEED, run_date: str = DEFAULT_DATE) -> d
     ctrl_caught = sum(
         1 for _st, yr, q in ctrl_state_flags if yr == CONTROL_SHOCK_YEAR and q == "mail_trans_tot"
     )
+    audit = evaluate_audit_tables(seed=seed, run_date=run_date)
 
     return {
         "date": run_date,
@@ -466,6 +488,10 @@ def evaluate_checks(seed: int = DEFAULT_SEED, run_date: str = DEFAULT_DATE) -> d
         "shock_false_positives": len(shock_fp),
         "shock_fp_rate": round(len(shock_fp) / shock_cases, 4),
         "shock_control_caught": ctrl_caught,
+        "audit_tables_planted": audit["planted"],
+        "audit_tables_caught": audit["caught"],
+        "audit_tables_controls": audit["controls"],
+        "audit_tables_false_positives": audit["false_positives"],
     }
 
 
@@ -623,7 +649,7 @@ def _write_csv(path: Path, row: dict[str, object], *, append: bool = False) -> N
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mode", choices=("check", "state-files"), default="check")
+    parser.add_argument("--mode", choices=("check", "audit-tables", "state-files"), default="check")
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
     parser.add_argument("--date", default=DEFAULT_DATE)
     parser.add_argument("--write-csv", type=Path)
@@ -632,12 +658,15 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.mode == "check":
         result = evaluate_checks(seed=args.seed, run_date=args.date)
+    elif args.mode == "audit-tables":
+        result = evaluate_audit_tables(seed=args.seed, run_date=args.date)
     else:
         result = reconcile_state_files(run_date=args.date)
 
     print(json.dumps(result, indent=2))
     if args.write_csv:
-        _write_csv(args.write_csv, result, append=args.append)
+        csv_row = flatten_audit_tables_csv(result) if args.mode == "audit-tables" else result
+        _write_csv(args.write_csv, csv_row, append=args.append)
     return 0
 
 
