@@ -3,20 +3,67 @@
 -- uses the finest places that cover the district: towns, then counties, then the whole state. A
 -- district gets no estimate when the places that answered hold under half its people.
 WITH places AS (
-  SELECT "Year", 'county' AS unit_kind, county_fips_2022 AS unit, eavs_turnout_tot AS turnout_tot, eavs_regist_tot AS regist_tot,
-         eavs_mail_ret AS mail_ret, eavs_mail_rej_tot AS mail_rej_tot, eavs_prov_tot AS prov_tot, eavs_prov_rej AS prov_rej,
-         eavs_remov_tot AS remov_tot
-  FROM county_totals
+  SELECT c."Year", 'county' AS unit_kind, c.county_fips_2022 AS unit,
+         unless(s.turnout_error IS TRUE OR e.turnout_error IS TRUE, c.eavs_turnout_tot) AS turnout_tot,
+         c.eavs_regist_tot AS regist_tot,
+         unless(s.mail_swap IS TRUE OR e.mail_swap IS TRUE OR s.zero_mail_rejections IS TRUE, c.eavs_mail_ret) AS mail_ret,
+         unless(s.mail_swap IS TRUE OR e.mail_swap IS TRUE OR s.zero_mail_rejections IS TRUE, c.eavs_mail_rej_tot) AS mail_rej_tot,
+         c.eavs_prov_tot AS prov_tot, c.eavs_prov_rej AS prov_rej,
+         unless(s.zero_removals IS TRUE OR e.registration_error IS TRUE OR c.excluded_share >= 0.10, c.eavs_remov_tot) AS remov_tot
+  FROM county_totals c
+  LEFT JOIN state_errors s ON s."Year" = c."Year" AND s."State_Abbr" = c."State_Abbr"
+  LEFT JOIN county_errors e ON e."Year" = c."Year" AND e."State_Abbr" = c."State_Abbr" AND e.county_fips_2022 = c.county_fips_2022
   UNION ALL
-  SELECT "Year", 'state', "State_Abbr", sum(turnout_tot), sum(regist_tot), sum(mail_ret), sum(mail_rej_tot), sum(prov_tot), sum(prov_rej), sum(remov_tot)
-  FROM state_rows GROUP BY "Year", "State_Abbr"
-  UNION ALL
-  SELECT j."Year", 'town', j.canonical_geo_id, sum(turnout_tot), sum(regist_tot), sum(mail_ret), sum(mail_rej_tot), sum(prov_tot), sum(prov_rej),
-         CASE WHEN bool_or(e.registration_error) IS NOT TRUE THEN sum(remov_tot) END
+  SELECT j."Year", 'town', j.canonical_geo_id,
+         CASE WHEN bool_or(s.turnout_error IS TRUE OR c.turnout_error IS TRUE) IS NOT TRUE THEN sum(j.turnout_tot) END,
+         sum(j.regist_tot),
+         CASE WHEN bool_or(s.mail_swap IS TRUE OR c.mail_swap IS TRUE OR s.zero_mail_rejections IS TRUE) IS NOT TRUE THEN sum(j.mail_ret) END,
+         CASE WHEN bool_or(s.mail_swap IS TRUE OR c.mail_swap IS TRUE OR s.zero_mail_rejections IS TRUE) IS NOT TRUE THEN sum(j.mail_rej_tot) END,
+         sum(j.prov_tot), sum(j.prov_rej),
+         CASE WHEN bool_or(e.registration_error IS TRUE OR s.zero_removals IS TRUE OR c.registration_error IS TRUE) IS NOT TRUE THEN sum(j.remov_tot) END
   FROM (SELECT * REPLACE ({each number in timeseries: unless(regexp_like('$c', wrong_row), $c) AS $c}) FROM jurisdictions) j
   LEFT JOIN office_errors e ON e."Year" = j."Year" AND e."State_Abbr" = j."State_Abbr" AND e.fips_10_digit = j."FIPSCode"
+  LEFT JOIN state_errors s ON s."Year" = j."Year" AND s."State_Abbr" = j."State_Abbr"
+  LEFT JOIN county_errors c ON c."Year" = j."Year" AND c."State_Abbr" = j."State_Abbr" AND c.county_fips_2022 = j.county_fips_2022
   WHERE j."State_Abbr" IN ('CT', 'MA', 'ME', 'NH', 'RI', 'WI') AND code(j.geo_resolution) IN ('municipality_single_county', 'multi_county', 'municipal_board')
   GROUP BY j."Year", j.canonical_geo_id
+), state_agg AS (
+  SELECT r."Year", r."State_Abbr",
+         bool_or(s.turnout_error IS TRUE) AS turnout_bad,
+         bool_or(s.mail_swap IS TRUE OR s.zero_mail_rejections IS TRUE) AS mail_bad,
+         bool_or(s.zero_removals IS TRUE) AS remov_bad,
+         sum(r.voters) AS voters,
+         sum(r.voters) FILTER (WHERE r.turnout_tot IS NOT NULL AND r.regist_tot IS NOT NULL) AS turnout_v,
+         sum(r.turnout_tot) FILTER (WHERE r.regist_tot IS NOT NULL) AS turnout_part,
+         sum(r.regist_tot) FILTER (WHERE r.turnout_tot IS NOT NULL) AS turnout_whole,
+         sum(r.voters) FILTER (WHERE r.mail_rej_tot IS NOT NULL AND r.mail_ret IS NOT NULL) AS mail_v,
+         sum(r.mail_rej_tot) FILTER (WHERE r.mail_ret IS NOT NULL) AS mail_part,
+         sum(r.mail_ret) FILTER (WHERE r.mail_rej_tot IS NOT NULL) AS mail_whole,
+         sum(r.voters) FILTER (WHERE r.prov_rej IS NOT NULL AND r.prov_tot IS NOT NULL) AS prov_v,
+         sum(r.prov_rej) FILTER (WHERE r.prov_tot IS NOT NULL) AS prov_part,
+         sum(r.prov_tot) FILTER (WHERE r.prov_rej IS NOT NULL) AS prov_whole,
+         sum(r.voters) FILTER (WHERE r.remov_tot IS NOT NULL AND r.regist_tot IS NOT NULL) AS remov_v,
+         sum(r.remov_tot) FILTER (WHERE r.regist_tot IS NOT NULL) AS remov_part,
+         sum(r.regist_tot) FILTER (WHERE r.remov_tot IS NOT NULL) AS remov_whole
+  FROM state_rows r
+  LEFT JOIN state_errors s ON s."Year" = r."Year" AND s."State_Abbr" = r."State_Abbr"
+  GROUP BY r."Year", r."State_Abbr"
+), state_counts AS (
+  SELECT "Year", 'state' AS unit_kind, "State_Abbr" AS unit, m.metric_name,
+         CASE m.metric_name
+           WHEN 'mail_rejection_rate' THEN unless(mail_bad OR few_answered(mail_v, voters), mail_part)
+           WHEN 'provisional_rejection_rate' THEN unless(few_answered(prov_v, voters), prov_part)
+           WHEN 'purge_rate' THEN unless(remov_bad OR few_answered(remov_v, voters), remov_part)
+           ELSE unless(turnout_bad OR few_answered(turnout_v, voters), turnout_part)
+         END AS part,
+         CASE m.metric_name
+           WHEN 'mail_rejection_rate' THEN unless(mail_bad OR few_answered(mail_v, voters), mail_whole)
+           WHEN 'provisional_rejection_rate' THEN unless(few_answered(prov_v, voters), prov_whole)
+           WHEN 'purge_rate' THEN unless(remov_bad OR few_answered(remov_v, voters), remov_whole)
+           ELSE unless(turnout_bad OR few_answered(turnout_v, voters), turnout_whole)
+         END AS whole
+  FROM state_agg
+  CROSS JOIN (VALUES ('mail_rejection_rate'), ('provisional_rejection_rate'), ('purge_rate'), ('turnout_rate_registered')) m (metric_name)
 ), counts AS (
   SELECT p."Year", p.unit_kind, p.unit, m.metric_name,
          CASE m.metric_name WHEN 'mail_rejection_rate' THEN mail_rej_tot WHEN 'provisional_rejection_rate' THEN prov_rej
@@ -24,6 +71,8 @@ WITH places AS (
          CASE m.metric_name WHEN 'mail_rejection_rate' THEN mail_ret WHEN 'provisional_rejection_rate' THEN prov_tot ELSE regist_tot END AS whole
   FROM places p
   CROSS JOIN (VALUES ('mail_rejection_rate'), ('provisional_rejection_rate'), ('purge_rate'), ('turnout_rate_registered')) m (metric_name)
+  UNION ALL
+  SELECT "Year", unit_kind, unit, metric_name, part, whole FROM state_counts
 ), years AS (
   SELECT DISTINCT "Year" FROM jurisdictions
 ), town_years AS (

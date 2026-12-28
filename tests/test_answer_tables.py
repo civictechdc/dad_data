@@ -879,7 +879,8 @@ def test_mail_ballots_by_status_totals_state_mail_and_town_reports() -> None:
           17.0 AS mail_unret, 1.0 AS mail_rej_late, 0.0 AS mail_rej_postmark, 1.0 AS mail_rej_nomatchsign,
           1.0 AS mail_rej_novotersign, 1.0 AS mail_rej_nowitnsign, 0.0 AS mail_rej_unofenvel,
           0.0 AS mail_rej_missballot, 0.0 AS mail_rej_nosecrenvel, 0.0 AS mail_rej_multballot,
-          0.0 AS mail_rej_unsealenvel, 0.0 AS mail_rej_noaddress, 0.0 AS mail_rej_noreqdoc, 0.0 AS mail_rej_noeosign;
+          0.0 AS mail_rej_unsealenvel, 0.0 AS mail_rej_noaddress, 0.0 AS mail_rej_noreqdoc, 0.0 AS mail_rej_noeosign,
+          CAST(NULL AS VARCHAR) AS wrong_row, CAST(NULL AS VARCHAR) AS wrong_county;
         CREATE TABLE florida_mail_ballots AS SELECT * FROM (VALUES
           (2024, '50900', '11/05/2024', '12086', 'MIAMI-DADE', 'Voted Vote-by-Mail', 10.0),
           (2024, '50900', '11/05/2024', '12086', 'MIAMI-DADE', 'Provided', 5.0),
@@ -1531,33 +1532,28 @@ def test_a_district_rate_is_the_same_in_every_order_of_its_counties():
     for order in ("ASC", "DESC"):
         con = duckdb.connect(config={"threads": 1})
         con.execute("CREATE MACRO regexp_like(a, b) AS regexp_matches(a, b)")
-        add_functions(con, "unless", "steady", "code")
+        add_functions(con, "unless", "steady", "code", "few_answered")
         con.execute(f"""
-            CREATE TABLE counties AS SELECT 2024 AS "Year", lpad(c::VARCHAR, 5, '0') AS county_fips_2022, c / 97 AS share,
-                1000.0 + 7 * c AS eavs_regist_tot, 500.0 + 3 * c AS eavs_turnout_tot, {", ".join(f"NULL AS eavs_{q}" for q in questions)}
+            CREATE TABLE counties AS SELECT 2024 AS "Year", 'AL' AS "State_Abbr", lpad(c::VARCHAR, 5, '0') AS county_fips_2022, c / 97 AS share,
+                1000.0 + 7 * c AS eavs_regist_tot, 500.0 + 3 * c AS eavs_turnout_tot, 0.0 AS excluded_share, {", ".join(f"NULL AS eavs_{q}" for q in questions)}
               FROM range(1, 90) AS list (c) ORDER BY c {order};
             CREATE TABLE county_totals AS FROM counties;
             CREATE TABLE county_districts AS SELECT 119 AS congress, '0101' AS cd_geoid, 'AL' AS "State_Abbr", county_fips_2022 AS county,
               'block_vap_2020' AS weight_basis, share, 100.0 AS weight, true AS is_split, false AS is_whole_state FROM counties;
             CREATE TABLE precinct_county_districts AS SELECT 2024 AS "Year", *, false AS is_complete FROM county_districts LIMIT 0;
-            CREATE TABLE town_districts (congress BIGINT, "Year" BIGINT, cd_geoid VARCHAR, canonical_geo_id VARCHAR, share DOUBLE, adults DOUBLE,
-              is_split BOOLEAN, is_small BOOLEAN);
+            CREATE TABLE town_districts (congress BIGINT, "Year" BIGINT, cd_geoid VARCHAR, canonical_geo_id VARCHAR, share DOUBLE, adults DOUBLE, is_split BOOLEAN, is_small BOOLEAN);
             CREATE TABLE office_errors ("Year" BIGINT, "State_Abbr" VARCHAR, fips_10_digit VARCHAR, registration_error BOOLEAN);
-            CREATE TABLE state_rows ("Year" BIGINT, "State_Abbr" VARCHAR, {columns}, mail_ret DOUBLE, prov_rej DOUBLE)""")
+            CREATE TABLE county_errors ("Year" BIGINT, "State_Abbr" VARCHAR, county_fips_2022 VARCHAR, turnout_error BOOLEAN, mail_swap BOOLEAN, registration_error BOOLEAN);
+            CREATE TABLE state_errors ("Year" BIGINT, "State_Abbr" VARCHAR, turnout_error BOOLEAN, mail_swap BOOLEAN, zero_mail_rejections BOOLEAN, zero_removals BOOLEAN);
+            CREATE TABLE state_rows ("Year" BIGINT, "State_Abbr" VARCHAR, voters DOUBLE, {columns}, mail_ret DOUBLE, prov_rej DOUBLE)""")
         kinds = {"number": "DOUBLE", "year": "BIGINT"}
-        names = {
-            c: kinds.get(k, "VARCHAR") for c, k in answers.SOURCES["timeseries"]["columns"].items()
-        }
-        names |= {
-            "canonical_geo_id": "VARCHAR",
-            "geo_resolution": "VARCHAR",
-            "wrong_row": "VARCHAR",
-        }
-        con.execute(
-            f"CREATE TABLE jurisdictions ({', '.join(f'{c!r} {k}' for c, k in names.items())})".replace(
-                "'", '"'
-            )
-        )
+        extra = ("county_fips_2022", "canonical_geo_id", "geo_resolution", "wrong_row")
+        ts_items = [
+            (c, kinds.get(k, "VARCHAR"))
+            for c, k in answers.SOURCES["timeseries"]["columns"].items()
+        ]
+        cols = ", ".join(f'"{c}" {k}' for c, k in [*ts_items, *((e, "VARCHAR") for e in extra)])
+        con.execute(f"CREATE TABLE jurisdictions ({cols})")
         con.execute('INSERT INTO jurisdictions ("Year") VALUES (2024)')
         [turnout] = con.sql(f"""
             SELECT cd_metric_weighted_est, cd_denom_weighted_est, cd_metric_lower, cd_metric_upper, answered_people_share
@@ -1651,7 +1647,8 @@ def test_b09_m20_m22_mail_lifecycle_statuses_filters_and_precedence() -> None:
           218.0 AS mail_unret, 2.0 AS mail_rej_late, 0.0 AS mail_rej_postmark, 2.0 AS mail_rej_nomatchsign,
           2.0 AS mail_rej_novotersign, 1.0 AS mail_rej_nowitnsign, 0.0 AS mail_rej_unofenvel,
           0.0 AS mail_rej_missballot, 0.0 AS mail_rej_nosecrenvel, 0.0 AS mail_rej_multballot,
-          0.0 AS mail_rej_unsealenvel, 0.0 AS mail_rej_noaddress, 0.0 AS mail_rej_noreqdoc, 0.0 AS mail_rej_noeosign;
+          0.0 AS mail_rej_unsealenvel, 0.0 AS mail_rej_noaddress, 0.0 AS mail_rej_noreqdoc, 0.0 AS mail_rej_noeosign,
+          CAST(NULL AS VARCHAR) AS wrong_row, CAST(NULL AS VARCHAR) AS wrong_county;
         CREATE TABLE florida_mail_ballots AS SELECT * FROM (VALUES
           (2024, '50900', '11/05/2024', '12049', 'HARDEE', 'Voted Vote-by-Mail', 10.0),
           (2024, '50900', '11/05/2024', '12049', 'HARDEE', 'Provided', 5.0),

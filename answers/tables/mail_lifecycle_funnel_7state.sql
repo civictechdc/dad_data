@@ -6,7 +6,8 @@ WITH steps AS (
   SELECT * REPLACE (
            coalesce(outstanding, CASE WHEN source_granularity <> 'eavs_section_c_county' THEN
              greatest(0.0, mailed - returned - coalesce(undeliverable, 0.0) - coalesce(spoiled, 0.0) - coalesce(substituted, 0.0)) END) AS outstanding),
-         late + signature + unsigned + envelope AS explained, late + signature + unsigned + envelope + other <= rejected AS is_explained
+         late + signature + unsigned + envelope AS explained,
+         coalesce(late, 0.0) + coalesce(signature, 0.0) + coalesce(unsigned, 0.0) + coalesce(envelope, 0.0) + coalesce(other, 0.0) <= rejected AS parts_fit
   FROM mail_ballot_totals
 ), funnel AS (
   SELECT "Year", election_id, election_date, "State_Abbr", county_fips_2022, regexp_replace(county_name, ' COUNTY$', '') AS county_name,
@@ -16,9 +17,9 @@ WITH steps AS (
          cured AS stage_6a_cured_accepted, substituted AS stage_6b_substituted_in_person, counted AS stage_7_counted, rejected AS stage_8_rejected_total,
          undeliverable AS attrition_undeliverable, spoiled AS attrition_spoiled_or_cancelled, outstanding AS attrition_unreturned_outstanding,
          excluded_dropbox AS excluded_dropbox_returns, excluded_uocava AS excluded_uocava_returns,
-         CASE WHEN is_explained THEN late END AS rej_postal_late, CASE WHEN is_explained THEN signature END AS rej_signature_mismatch,
-         CASE WHEN is_explained THEN unsigned END AS rej_signature_missing, CASE WHEN is_explained THEN envelope END AS rej_envelope_objective,
-         CASE WHEN is_explained THEN rejected - explained END AS rej_other_admin,
+         CASE WHEN parts_fit THEN late END AS rej_postal_late, CASE WHEN parts_fit THEN signature END AS rej_signature_mismatch,
+         CASE WHEN parts_fit THEN unsigned END AS rej_signature_missing, CASE WHEN parts_fit THEN envelope END AS rej_envelope_objective,
+         CASE WHEN parts_fit AND other IS NOT NULL THEN rejected - explained END AS rej_other_admin,
          dated AS arrival_curve_n, by_t7 AS arrival_share_by_t7, by_t3 AS arrival_share_by_t3, by_t1 AS arrival_share_by_t1, by_t0 AS arrival_share_by_t0,
          after_t0 AS arrival_share_post_t0, days_out AS median_send_to_return_days
   FROM steps

@@ -129,7 +129,10 @@ WITH general AS (
   SELECT *, has_jump OR (active < turnout) IS TRUE AS is_odd
   FROM (
     SELECT "Year", county_fips_2022, bool_or(regist_tot_jump_flag) IS TRUE AS has_jump,
-           nullif(sum(regist_actv) FILTER (WHERE regist_actv >= 0), 0) AS active, nullif(sum(turnout_tot) FILTER (WHERE turnout_tot >= 0), 0) AS turnout
+           unless(few_answered(sum(voters) FILTER (WHERE regist_actv >= 0), sum(voters)),
+                  nullif(sum(regist_actv) FILTER (WHERE regist_actv >= 0), 0)) AS active,
+           unless(few_answered(sum(voters) FILTER (WHERE turnout_tot >= 0), sum(voters)),
+                  nullif(sum(turnout_tot) FILTER (WHERE turnout_tot >= 0), 0)) AS turnout
     FROM county_rows
     GROUP BY "Year", county_fips_2022
   ) v
