@@ -2,19 +2,20 @@
 
 Durable tradeoffs and rejected alternatives that span multiple pods in `dad_data`. Update when a cross-pod decision changes; prune obsolete entries instead of appending logs.
 
-- **Last verified commit:** `cd6d7fe` (`eavs_clc` `7150dac`)
+- **Last verified commit:** `17f101c` (2026-12-28; `eavs_clc` `7150dac`)
 
 ## 1. Keep `eavs_clc` Equal to Upstream; Migrate Custom Logic Into `dad_data`
 
 - **Decision:** Keep `$HOME/Work/eavs_clc` scoped strictly to upstream `civictechdc/eavs_clc` plus open upstream PRs (`#39, #40, #41, #42, #44, #45`, commit `71a677a`, merge `3a441c4`; `767e2d6`'s USDA fixes were reverted by `3a441c4`), and move `dad_data`-specific logic natively into `dad_data` (`functions/`, `sources/`, `answers/`, `tools/`).
-- **Why:** Long-lived private forks create silent drift (e.g., `eavs.io` was already deleted in `3a441c4` while `dad_data` still pins `mikewolfd/eavs_clc@b670ddbd07`). Every change kept in `eavs_clc` must be justifiable as an upstream PR.
-- **Cost:** Temporary pin in `pyproject.toml` until the 4 `functions/` imports, `answers.py:asset_file` fallback, and carried-over survey tables migrate; tracked by `expert-eavs-upstream`.
+- **Why:** Long-lived private forks create silent drift (e.g., `eavs.io` and `eavs.policy_survey` were deleted in `3a441c4` while `dad_data` still pins `mikewolfd/eavs_clc@b670ddbd07`). Every change kept in `eavs_clc` must be justifiable as an upstream PR.
+- **Wave 2 progress & parity rule:** `functions/eric_membership/` migrated natively to `functions/eric_membership/rules.py:derive_eric_cycle_membership` + `functions/eric_membership/eric_membership_timeline.csv` (`0b82edf..cd475b8`), preserving byte-for-byte `eavs@b670ddbd07` parity (deferring `MN` join-date unification with `site/src/data/eric_membership_timeline.csv` until `seeufdd-k5bb` drops the `eavs` pin).
+- **Cost:** Temporary pin in `pyproject.toml` until the remaining 3 `functions/` imports (`precinct_towns`, `notice_reason_shares`, `state_survey_ratios`), `answers.py:asset_file` fallback, and carried-over survey tables migrate; tracked by `expert-eavs-upstream`.
 
 ## 2. Single Source of Truth for Live Wait-Time Feed Normalization
 
 - **Decision:** Store `site/src/normalize.ts` and `site/src/data/feeds.json` in `site/` (owned by `expert-site`) and import them from `tools/wait_time_poller`.
 - **Why:** Prevents PII-allowlist drift between the edge Worker that ingests live county feeds and the website that reads/displays them.
-- **Enforcement:** `.github/workflows/tools.yml` triggers on changes to `site/src/normalize.ts` and `site/src/data/feeds.json`.
+- **Enforcement:** `.github/workflows/tools.yml` triggers on changes to `site/src/normalize.ts` and `site/src/data/feeds.json` and routes both to `wait_time_poller` in its fail-closed `changes` gate.
 
 ## 3. Separate Curated Assets vs. Site-Specific Table Corrections
 
@@ -29,7 +30,7 @@ Durable tradeoffs and rejected alternatives that span multiple pods in `dad_data
 ## 5. Independent Tool Lockfiles Over One Monolithic Root Environment
 
 - **Decision:** Each subproject under `tools/` (`r2_silver_intake`, `voter_panel_partner_kit`, `nc_mail_arrival`, `survey_error_evidence`, `wait_time_poller`) and `site/` keeps its own `pyproject.toml`/`uv.lock` or `package.json`/lockfile.
-- **Why:** Heavy OS/optional deps (`poppler`, `tesseract`, `qpdf`, `duckdb` CLI v2.0.1, `splink`, `@cloudflare/vitest-plugin`, Playwright) stay isolated from the lean root `dad_data` CI check (`check.yml`).
+- **Why:** Heavy OS/optional deps (`poppler`, `tesseract`, `qpdf`, `duckdb` CLI v2.0.1, `splink`, `@cloudflare/vitest-plugin`, Playwright) stay isolated from the lean root `dad_data` CI check (`check.yml`), with PR execution gated per-tool via §13.
 - **Cost:** Must run `uv run --locked` / `npm test` inside each subproject directory; root `uv run pytest` does not cover `tools/**` or `site/**`.
 
 ## 6. Fail-Closed Release Gates & Immutable Content-Addressed Catalogs
@@ -42,20 +43,36 @@ Durable tradeoffs and rejected alternatives that span multiple pods in `dad_data
 - **Decision:** `limits.json` sets `compute_threads: 4` (source ingestion), while `answers/limits.json` sets `compute_threads: 1` (answer SQL assembly); both cap memory and scratch at 8 GiB (`8589934592` bytes) and `batch_rows: 8192`.
 - **Why:** Deterministic, low-memory answer builds and CI stability on `ubuntu-latest` (`check.yml` / `survey.yml` 45-minute timeout).
 
-## 8. Positive Allowlists & Privacy Stopping Over Blocklists Alone
+## 8. Positive Allowlists & Coupled Disclosure Controls Over Blocklists or Independent Cell Masking
 
 - **Decision:** Three independent privacy fences fail closed before data enters tables or R2:
   - `read.py:PRIVATE` stops ingestion on voter-identifying column names (allowing aggregate counts like `births2020`).
-  - `tools/r2_silver_intake/r2_silver_intake/intake/pii_policy.py` classifies restricted licenses/private enclaves + hard PII columns; `nc_mail_arrival` applies k=11 primary + complementary suppression; `voter_panel_partner_kit` runs `assert_voter_aggregate_pii_clean`.
+  - `tools/r2_silver_intake/r2_silver_intake/intake/pii_policy.py` classifies restricted licenses/private enclaves + hard PII columns; `tools/nc_mail_arrival/suppression.py:validate_k_threshold` fails closed on `< 11`/non-`int`/`bool` `threshold` or `min_threshold`, `tools/nc_mail_arrival/suppression.py:apply_k11_primary_and_complementary_suppression` enforces 2D residual-slack `>= k` closure across `ballots_sent`/`ballots_returned`, derived `arrived_post_eday`/`share_arrived_by_t0`, and coupled `ballots_cured <= ballots_accepted` (rolling over to `ALL_SUPPRESSED` when slack fails), and `tools/nc_mail_arrival/zip_filters.py:select_nc_zip_csv_members` strips `__MACOSX/` and `._*` AppleDouble ZIP entries; `voter_panel_partner_kit` runs `assert_voter_aggregate_pii_clean`.
   - `site/src/normalize.ts:ALLOWED_TELEMETRY_KEYS` projects live wait-time feeds onto an explicit allowlist, stripping staff/editor/POC fields at the Cloudflare edge.
-- **Why:** Public civic datasets must never leak individual voter, staff, or restricted-license data.
+- **Why:** Independent cell-only masking or blocklists leak hidden counts below `k = 11` via county-total subtraction, rate algebra (`share_arrived_by_t0 * ballots_returned`), and subset bounds (`ballots_cured <= ballots_accepted`).
 
 ## 9. Separate Live Express Server + Plain-File Static Site Build
 
-- **Decision:** `site/` supports both an Express 5 server (`dist/server.js`) and a static plain-file export (`site/src/static/build.ts` -> `dist/site/`), with both tested in `.github/workflows/site.yml` via Playwright E2E.
+- **Decision:** `site/` supports both an Express 5 server (`dist/server.js`) and a static plain-file export (`site/src/static/build.ts` -> `dist/site/`), with shared pure browser-safe search (`site/src/server/search.ts:searchIndex` fed by `site/src/server/search-index.ts:buildSearchIndex`) tested across both modes in `.github/workflows/site.yml` via Playwright E2E.
 - **Why:** Static hosting keeps `vote.civictechdc.org` fast, cheap, and resilient during Election Night traffic spikes while keeping full server-side parity for local dev and API contract tests.
 
 ## 10. Split Large Monolith Files Along Domain Seams (Opportunistic Ratchet)
 
-- **Decision:** Several mature engines (`read.py` 1,528L, `site/src/server/data-service.ts` 3,422L, `r2_silver_intake` modules 3k–6.5kL) are larger than ideal. Do **not** rewrite them wholesale; instead apply a no-growth ratchet and extract cohesive seams only when fixing bugs or adding features inside the file (e.g., Wave 1 shrank `site/src/server/analytics.ts` from 1,001L to 948L via `site/src/server/errata-match.ts` [101L] and split `tools/r2_silver_intake/r2_silver_intake/intake/gold_bridge.py` from 2,058L to a 48L facade across 4 sibling modules).
+- **Decision:** Mature engines (`read.py` 1,528L, `site/src/server/data-service.ts` 3,381L, `r2_silver_intake` modules 3k–6.5kL) are larger than ideal. Do **not** rewrite them wholesale; instead apply a strict no-growth ratchet and extract cohesive seams on touch—and keep new/modified test suites `< 1,000`L (`tests/test_survey_oom_parity.py` compacted to `964`L; new `tests/test_known_errors.py` `894`L instead of growing 2,050L `tests/test_answer_tables.py`).
+- **Evidence:** Wave 1 shrank `site/src/server/analytics.ts` (`1,001L -> 948L`) via `errata-match.ts` (`101L`) and split `gold_bridge.py` (`2,058L -> 48L` facade + 4 modules); Wave 2 shrank `site/src/server/data-service.ts` (`3,422L -> 3,381L`) via `search-index.ts` (`81L`) and `tools/nc_mail_arrival/reingest_nc_mail_dates.py` (`1,763L -> 1,388L`) via `suppression.py` (`678L`) and `zip_filters.py` (`35L`).
 - **Why:** Avoids churning tested election pipelines and keeps every PR small, reversible, and independently verifiable.
+
+## 11. Single-Pass Narrow Rollups & Window Medians Over Wide CTEs in DataFusion
+
+- **Decision:** In heavy `sources/survey_*.sql` rules (`sources/survey_traded_rows.sql`, `sources/survey_usual_numbers.sql`, `sources/survey_odd_states.sql`), replace wide multi-referenced CTEs, `median()`, and correlated `JOIN`s inside `EXISTS` with narrow single-pass office rollups (`<= 11` accumulators), leave-one-out window-rank medians on compact aggregates, and small-table `RIGHT JOIN` build sides.
+- **Why:** DataFusion's 4.0 GB `FairSpillPool` inlines multi-reference wide CTEs and OOMs on multi-operator `median()` / large-left `LEFT JOIN` plans (e.g., `sources/survey_odd_states.sql` OOM'd live CI run `52294821662`, then dropped to 1,903 MiB peak with `156/156` parity and 74/74 `survey.yml` completion in `17f101c`). Because DuckDB unit tests alone mask DataFusion planner differences, `.github/workflows/check.yml` (`build` job) runs real `docspec`-backed DataFusion parity tests.
+
+## 12. Explicit Errata Geography Scoping Over Blanket Empty-Places Escalation
+
+- **Decision:** In `answers/tables/known_errors.sql`, emit `is_statewide=true` only for explicit `scope='statewide'`, tracked legacy statewide exceptions, and empty-`places` `statewide`/`territory_statewide` overrides; emit local rows from both explicit 10-digit `places` AND uncovered `local_corrections` (e.g., `IL_BOARD_PEORIA`, `IL_BOARD_AURORA`, WI MCDs), mapping municipal boards and merged cities via `ct_towns`, `historical_places`, `eavs_geo_bridge`, and `split_cities` with `is_whole_county=false`.
+- **Why:** Treating `e.places IS NULL` as statewide falsely escalated 10 WI/ME cycles to every county in the state, whereas gating `local_corrections` strictly on `e.places IS NULL` silently dropped mixed-place municipal boards absent from 10-digit `places`.
+
+## 13. Zero-Third-Party Fail-Closed CI Change Routing & Self-Healing Caches
+
+- **Decision:** Gate per-tool jobs in `.github/workflows/tools.yml` with inline stdlib `python3` + `git diff --name-only --no-renames -z HEAD^1 HEAD` (failing closed to all 5 jobs on `push`, non-merge checkouts, workflow edits, empty diffs, or unmapped `tools/` paths), use PR-only `concurrency` (`github.run_id` outside PRs), and verify/self-heal cached runtimes (`playwright install --with-deps chromium`; `rm -rf` + `FORCE INSTALL spatial;` + `LOAD spatial;` for DuckDB).
+- **Why:** Avoids supply-chain risk from third-party path-filter Actions, prevents pending-queue cancellation on rapid `main` pushes, and stops partial or corrupted caches from breaking CI while cutting redundant single-tool PR runtime.
