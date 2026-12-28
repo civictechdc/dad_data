@@ -394,7 +394,13 @@ def test_table_corrections_sha256_pin_matches_and_fails_closed(tmp_path, monkeyp
 
 def test_literal_and_corrected_quote_string_fips_and_validate_kinds() -> None:
     assert answers.literal("09110", "string") == "'09110'"
+    assert answers.literal("18141", "string") == "'18141'"
+    assert answers.literal("true", "string") == "'true'"
+    assert answers.literal("a'b", "string") == "'a''b'"
     assert answers.literal("09110") == "'09110'"
+    assert answers.literal("2018", "integer") == "2018"
+    assert answers.literal("-1", "integer") == "-1"
+    assert answers.literal("0", "integer") == "0"
     assert answers.literal("2018", "number") == "2018"
     assert answers.literal("-1", "number") == "-1"
     assert answers.literal("0.5", "number") == "0.5"
@@ -402,15 +408,69 @@ def test_literal_and_corrected_quote_string_fips_and_validate_kinds() -> None:
     assert answers.literal("true", "boolean") == "true"
     assert answers.literal("false", "boolean") == "false"
     assert answers.literal("", "number") == "NULL"
+    assert answers.literal("", "integer") == "NULL"
     with pytest.raises(ValueError, match="invalid boolean literal"):
         answers.literal("yes", "boolean")
+    with pytest.raises(ValueError, match="invalid integer literal"):
+        answers.literal("2024.5", "integer")
+    with pytest.raises(ValueError, match="invalid integer literal"):
+        answers.literal("09110", "integer")
     with pytest.raises(ValueError, match="invalid numeric literal"):
         answers.literal("09110", "number")
     with pytest.raises(ValueError, match="invalid numeric literal"):
         answers.literal("abc", "number")
+    with pytest.raises(ValueError, match="unknown literal kind"):
+        answers.literal("1", "bogus")
+    assert answers._column_kind("voter_removal_scores", "county_fips_2022") == "string"
+    assert answers._column_kind("voter_removal_scores", "Year") == "integer"
+    assert answers._column_kind("voter_removal_scores", "reason_mix_score") == "number"
+    assert answers._column_kind("voter_removal_scores", "is_unusual") == "boolean"
+    assert answers._column_kind("mart_1_turnout_residual_votes", "State_Abbr") == "string"
+    assert answers._column_kind("mart_1_turnout_residual_votes", "Year") == "integer"
+    assert answers._column_kind("mart_1_turnout_residual_votes", "eavs_turnout_tot") == "number"
+    assert answers._column_kind("mart_1_turnout_residual_votes", "has_state_rates") == "boolean"
+    assert answers._column_kind("audit_recount_laws", "audit_statute_required_flag") is None
+    with pytest.raises(ValueError, match="unknown column 'bogus_col' on voter_removal_scores"):
+        answers._column_kind("voter_removal_scores", "bogus_col")
+    with pytest.raises(
+        ValueError, match="unknown column 'bogus_col' on mart_1_turnout_residual_votes"
+    ):
+        answers._column_kind("mart_1_turnout_residual_votes", "bogus_col")
     sql = answers.corrected("voter_removal_scores")
     assert "\"county_fips_2022\" = '09110'" in sql
+    assert "\"county_fips_2022\" = '18141'" in sql
     assert '"Year" = 2018' in sql
+
+
+def test_duckdb_applies_string_fips_corrections_without_int_cast() -> None:
+    con = duckdb.connect()
+    con.execute("""
+        CREATE TABLE uncorrected_voter_removal_scores AS
+        SELECT * FROM (VALUES
+            ('01001', 2018, 3.0),
+            ('09110', 2018, 1.0),
+            ('9110', 2018, 2.0),
+            ('18141', 2018, 5.0),
+            ('NONNUMERIC', 2018, 4.0)
+        ) t (county_fips_2022, "Year", reason_mix_score)
+    """)
+    rows = con.execute(
+        f"{answers.corrected('voter_removal_scores')} ORDER BY county_fips_2022"
+    ).fetchall()
+    assert rows == [
+        ("01001", 2018, 3.0),
+        ("09110", 2018, None),
+        ("18141", 2018, None),
+        ("9110", 2018, 2.0),
+        ("NONNUMERIC", 2018, 4.0),
+    ]
+    unused = [
+        line
+        for (line,) in con.execute(answers.unused_corrections(["voter_removal_scores"])).fetchall()
+    ]
+    assert "voter_removal_scores county_fips_2022=09110;Year=2018 reason_mix_score" not in unused
+    assert "voter_removal_scores county_fips_2022=18141;Year=2018 reason_mix_score" not in unused
+    assert "voter_removal_scores county_fips_2022=09120;Year=2018 reason_mix_score" in unused
 
 
 def test_docspec_applies_leading_zero_fips_correction_without_int_cast(tmp_path: Path) -> None:

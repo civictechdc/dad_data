@@ -7,7 +7,7 @@
 
 ## Mental Model
 
-`answers.py` (890L) compiles SQL under `answers/tables/` (127 files), metadata in `answers/sources.json` (3,976L, 159 entries), and contracts under `answers/contracts/` (35 files) into a single DocSpec job writing Parquet tables to `out/answers/`.
+`answers.py` (917L) compiles SQL under `answers/tables/` (127 files), metadata in `answers/sources.json` (3,976L, 159 entries), and contracts under `answers/contracts/` (35 files) into a single DocSpec job writing Parquet tables to `out/answers/`.
 When every table builds from every source and passes rules, `answers.py` writes `out/answers/finished.json` containing table checksums and a code checksum so `publish.py` can verify completeness.
 `--allow-missing` lets CI (`check.yml`) verify SQL syntax on public sources while leaving private-source columns empty (skipping strict rule failures on absent inputs).
 Human-readable metadata lives in three JSON catalogs: `columns.json` (1,213L), `plain_words.json` (1,417L), and `wording.json` (1,376L); `expected_changes.json` authorizes checksum-scoped diffs for `publish.py`.
@@ -18,7 +18,7 @@ Human-readable metadata lives in three JSON catalogs: `columns.json` (1,213L), `
 
 - `answers.py:job` / `answers.py:recipe` — `job` compiles the DocSpec job from `answers/tables/`, `answers/sources.json`, and `answers/contracts/`; `recipe` hashes all build code, SQL, assets, contracts, and `uv.lock` for `finished.json`.
 - `answers.py:unused_corrections` — detects stale entries in `answers/assets/table_corrections.csv` (93L), never `answers/assets/corrections.csv` (43,410L, checked by `tests/test_corrections.py` / survey rules); `main()` unlinks stale `unused_corrections.parquet` pre-run and skips reading it when not planned.
-- `answers.py:literal` / `_column_kind` — schema-aware fail-closed SQL literal quoting for `corrections()` and `unused_corrections()` so leading-zero string FIPS codes (e.g., `'09110'`) stay quoted and invalid boolean/numeric literals raise `ValueError`.
+- `answers.py:literal` / `answers.py:_column_kind` — cached schema-aware fail-closed SQL literal quoting for `SOURCES` and `CONTRACTS` (rejecting unknown columns/kinds and splitting `integer` vs. `number` so string FIPS codes like `'09110'`/`'18141'` stay quoted and floats never truncate integers), with untyped leading-zero-safe fallback for uncontracted intermediate `TABLES`.
 - `answers.py:expand` — expands `{each RULE in SOURCE: ...}` across both string and dict-configured column specs in `answers/sources.json`, raising `ValueError` on empty matches.
 - `answers.py:REASONS` — loads `answers/checked_answers.csv` (pod-owned review justifications for answered check exceptions).
 - `answers.py:wrong_rows` — executes answer-contract row rules against built Parquet files (reused directly by `publish.py`).
@@ -43,7 +43,7 @@ Human-readable metadata lives in three JSON catalogs: `columns.json` (1,213L), `
 
 - `answers.py` exposes composable pure helpers (`recipe`, `unused_corrections`, `wrong_rows`, `finished`) imported directly by `publish.py` and tests.
 - `scripts/run_check_tests.py:evaluate_checks(seed, run_date)` accepts deterministic seeds/dates for reproducible synthetic DuckDB tests.
-- Fast tests (82 test functions across 4 files; 319 parametrized pytest items):
+- Fast tests (83 test functions across 4 files; 320 parametrized pytest items):
   - `uv run pytest tests/test_answers.py tests/test_answer_tables.py tests/test_answer_rules.py tests/test_row_rules.py`
   - `uv run ddk check answers.ddk.json`
   - Full SQL dry-run: `uv run python answers.py --allow-missing` (requires `docspec`).
@@ -60,5 +60,5 @@ Human-readable metadata lives in three JSON catalogs: `columns.json` (1,213L), `
 ## Refactor Backlog
 
 - **Large metadata file:** `answers/sources.json` (3,976L) is hard to review in diffs — consider verifying schema invariants via a concise validator or grouping cleanly when touching entries.
-- **`answers.py` growth watch (890L):** Keep below ~1,000L; carve recipe assembly vs. verification/checksum helpers if adding new CLI modes.
+- **`answers.py` growth watch (917L):** Keep below ~1,000L; carve recipe assembly vs. verification/checksum helpers if adding new CLI modes.
 - **Test file sizing:** `tests/test_answer_tables.py` (2,049L) is the largest root test file; avoid adding unrelated table suites there when a focused `test_*.py` module fits better.

@@ -78,6 +78,7 @@ REASONS = HERE / "checked_answers.csv"
 TABLE_CORRECTIONS = HERE / "assets" / "table_corrections.csv"
 REASON_LISTS = ["table", "years", "state_abbr", "item"]
 READ = re.compile(r"(?<!DISTINCT )\b(?:FROM|JOIN)\s+([a-z]\w*)")
+_INTEGER_LITERAL = re.compile(r"-?(?:0|[1-9]\d*)")
 _NUMBER_LITERAL = re.compile(r"-?(?:0|[1-9]\d*)(?:\.\d+)?")
 
 
@@ -173,24 +174,44 @@ def source_sql(name: str, files: list[tuple[str, pa.Schema, Path]]) -> str:
     return f"SELECT * FROM (\n{body}\n) s WHERE {keep}" if keep else body
 
 
-def _column_kind(table: str, column: str) -> str | None:
-    if table in SOURCES and (spec := SOURCES[table]["columns"].get(column)) is not None:
-        rule = spec if isinstance(spec, str) else spec["rule"]
-        if rule in ("year", "number"):
-            return "number"
-        if rule in ("flag", "yes_no"):
-            return "boolean"
-        return "string"
+@cache
+def _table_column_kinds(table: str) -> dict[str, str] | None:
+    if table in SOURCES:
+        kinds: dict[str, str] = {}
+        for col, spec in SOURCES[table]["columns"].items():
+            rule = spec if isinstance(spec, str) else spec["rule"]
+            if rule == "year":
+                kinds[col] = "integer"
+            elif rule == "number":
+                kinds[col] = "number"
+            elif rule in ("flag", "yes_no"):
+                kinds[col] = "boolean"
+            else:
+                kinds[col] = "string"
+        return kinds
     if table in CONTRACTS:
+        kinds = {}
         for prop in contract_columns(table):
-            if prop["name"] == column:
-                physical = prop["physicalType"]
-                if physical in ("Int32", "Int64", "Float64"):
-                    return "number"
-                if physical == "Boolean":
-                    return "boolean"
-                return "string"
+            physical = prop["physicalType"]
+            if physical in ("Int32", "Int64"):
+                kinds[prop["name"]] = "integer"
+            elif physical == "Float64":
+                kinds[prop["name"]] = "number"
+            elif physical == "Boolean":
+                kinds[prop["name"]] = "boolean"
+            else:
+                kinds[prop["name"]] = "string"
+        return kinds
     return None
+
+
+def _column_kind(table: str, column: str) -> str | None:
+    kinds = _table_column_kinds(table)
+    if kinds is None:
+        return None
+    if column not in kinds:
+        raise ValueError(f"table_corrections.csv names unknown column {column!r} on {table}")
+    return kinds[column]
 
 
 def literal(value: str, kind: str | None = None) -> str:
@@ -203,10 +224,16 @@ def literal(value: str, kind: str | None = None) -> str:
         if value in ("true", "false"):
             return value
         raise ValueError(f"invalid boolean literal {value!r}")
+    if kind == "integer":
+        if _INTEGER_LITERAL.fullmatch(value):
+            return value
+        raise ValueError(f"invalid integer literal {value!r}")
     if kind == "number":
         if _NUMBER_LITERAL.fullmatch(value):
             return value
         raise ValueError(f"invalid numeric literal {value!r}")
+    if kind is not None:
+        raise ValueError(f"unknown literal kind {kind!r}")
     if value in ("true", "false") or _NUMBER_LITERAL.fullmatch(value):
         return value
     return "'" + value.replace("'", "''") + "'"
