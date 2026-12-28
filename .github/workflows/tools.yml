@@ -11,9 +11,98 @@ on:
     paths: *paths
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
-  wait_time_poller:
+  changes:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      wait_time_poller: ${{ steps.filter.outputs.wait_time_poller }}
+      voter_panel_partner_kit: ${{ steps.filter.outputs.voter_panel_partner_kit }}
+      survey_error_evidence: ${{ steps.filter.outputs.survey_error_evidence }}
+      nc_mail_arrival: ${{ steps.filter.outputs.nc_mail_arrival }}
+      r2_silver_intake: ${{ steps.filter.outputs.r2_silver_intake }}
+    steps:
+      - if: github.event_name == 'pull_request'
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import subprocess
+
+          TOOLS = (
+              "wait_time_poller",
+              "voter_panel_partner_kit",
+              "survey_error_evidence",
+              "nc_mail_arrival",
+              "r2_silver_intake",
+          )
+
+
+          def emit(selected: set[str]) -> None:
+              with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+                  for tool in TOOLS:
+                      fh.write(f"{tool}={'true' if tool in selected else 'false'}\n")
+
+
+          def detect() -> set[str]:
+              all_tools = set(TOOLS)
+              if os.environ.get("EVENT_NAME") != "pull_request":
+                  return all_tools
+              try:
+                  parents_proc = subprocess.run(
+                      ["git", "rev-list", "--parents", "-n", "1", "HEAD"],
+                      check=True,
+                      capture_output=True,
+                      text=True,
+                  )
+                  if len(parents_proc.stdout.strip().split()) != 3:
+                      return all_tools
+                  diff_proc = subprocess.run(
+                      ["git", "diff", "--name-only", "--no-renames", "-z", "HEAD^1", "HEAD"],
+                      check=True,
+                      capture_output=True,
+                  )
+              except (OSError, subprocess.SubprocessError):
+                  return all_tools
+              raw_paths = [
+                  p.decode("utf-8", errors="surrogateescape")
+                  for p in diff_proc.stdout.split(b"\0")
+                  if p
+              ]
+              if not raw_paths:
+                  return all_tools
+              matched: set[str] = set()
+              for raw in raw_paths:
+                  path = raw.replace("\\", "/")
+                  if path == ".github/workflows/tools.yml":
+                      return all_tools
+                  if path in ("site/src/normalize.ts", "site/src/data/feeds.json"):
+                      matched.add("wait_time_poller")
+                      continue
+                  if path.startswith("tools/"):
+                      parts = path.split("/")
+                      if len(parts) >= 3 and parts[1] in all_tools:
+                          matched.add(parts[1])
+                      else:
+                          return all_tools
+              return matched if matched else all_tools
+
+
+          emit(detect())
+          PY
+  wait_time_poller:
+    needs: changes
+    if: ${{ needs.changes.outputs.wait_time_poller == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: tools/wait_time_poller
@@ -21,61 +110,107 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: tools/wait_time_poller/package-lock.json
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
   voter_panel_partner_kit:
+    needs: changes
+    if: ${{ needs.changes.outputs.voter_panel_partner_kit == 'true' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: tools/voter_panel_partner_kit
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: "tools/voter_panel_partner_kit/uv.lock"
+          cache-suffix: "voter_panel_partner_kit"
       - run: uv sync --locked
       - run: uv run --locked pytest
   survey_error_evidence:
+    needs: changes
+    if: ${{ needs.changes.outputs.survey_error_evidence == 'true' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: tools/survey_error_evidence
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: "tools/survey_error_evidence/uv.lock"
+          cache-suffix: "survey_error_evidence"
       - run: uv sync --locked
       - run: uv run --locked pytest
   nc_mail_arrival:
+    needs: changes
+    if: ${{ needs.changes.outputs.nc_mail_arrival == 'true' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: tools/nc_mail_arrival
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: "tools/nc_mail_arrival/uv.lock"
+          cache-suffix: "nc_mail_arrival"
       - run: uv sync --locked
       - run: uv run --locked pytest
   r2_silver_intake:
+    needs: changes
+    if: ${{ needs.changes.outputs.r2_silver_intake == 'true' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DUCKDB_VERSION: "v2.0.1"
+      DUCKDB_SHA256: "b676268be4d39e4e41a904442c9796c9914e645cc085c7505f048f2c992b5eca"
     defaults:
       run:
         working-directory: tools/r2_silver_intake
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: "tools/r2_silver_intake/uv.lock"
+          cache-suffix: "r2_silver_intake"
+      - name: Cache DuckDB CLI and spatial extension
+        id: duckdb-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.duckdb/cli/${{ env.DUCKDB_VERSION }}
+            ~/.duckdb/extensions/${{ env.DUCKDB_VERSION }}
+          key: duckdb-${{ env.DUCKDB_VERSION }}-spatial-${{ env.DUCKDB_SHA256 }}-${{ runner.os }}-${{ runner.arch }}
       - name: Install poppler, tesseract, qpdf, and duckdb CLI
+        env:
+          DUCKDB_CACHE_HIT: ${{ steps.duckdb-cache.outputs.cache-hit }}
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq poppler-utils tesseract-ocr qpdf unzip
-          DUCKDB_VERSION="v2.0.1"
-          DUCKDB_SHA256="b676268be4d39e4e41a904442c9796c9914e645cc085c7505f048f2c992b5eca"
-          curl -fsSL -o /tmp/duckdb.tar.gz "https://github.com/duckdb/duckdb/releases/download/${DUCKDB_VERSION}/duckdb-cli-linux-amd64.tar.gz"
-          echo "${DUCKDB_SHA256}  /tmp/duckdb.tar.gz" | sha256sum -c -
-          mkdir -p "$HOME/.duckdb/cli/${DUCKDB_VERSION}"
-          tar -xzf /tmp/duckdb.tar.gz -C "$HOME/.duckdb/cli/${DUCKDB_VERSION}" duckdb
-          rm /tmp/duckdb.tar.gz
-          echo "$HOME/.duckdb/cli/${DUCKDB_VERSION}" >> "$GITHUB_PATH"
-          "$HOME/.duckdb/cli/${DUCKDB_VERSION}/duckdb" -c "INSTALL spatial;"
+          DUCKDB_DIR="$HOME/.duckdb/cli/${DUCKDB_VERSION}"
+          if [ "$DUCKDB_CACHE_HIT" != "true" ] || [ ! -x "${DUCKDB_DIR}/duckdb" ] || ! "${DUCKDB_DIR}/duckdb" -c "LOAD spatial;" >/dev/null 2>&1; then
+            curl -fsSL -o /tmp/duckdb.tar.gz "https://github.com/duckdb/duckdb/releases/download/${DUCKDB_VERSION}/duckdb-cli-linux-amd64.tar.gz"
+            echo "${DUCKDB_SHA256}  /tmp/duckdb.tar.gz" | sha256sum -c -
+            rm -rf "${DUCKDB_DIR}" "$HOME/.duckdb/extensions/${DUCKDB_VERSION}"
+            mkdir -p "${DUCKDB_DIR}"
+            tar -xzf /tmp/duckdb.tar.gz -C "${DUCKDB_DIR}" duckdb
+            rm /tmp/duckdb.tar.gz
+            "${DUCKDB_DIR}/duckdb" -c "FORCE INSTALL spatial;"
+          fi
+          echo "${DUCKDB_DIR}" >> "$GITHUB_PATH"
+          "${DUCKDB_DIR}/duckdb" -c "LOAD spatial;"
       - run: uv sync --locked
       - run: uv run --locked ruff check . && uv run --locked ruff format --check .
       - env:

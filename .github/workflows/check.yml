@@ -5,12 +5,19 @@ on:
     branches: [main]
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
       - run: uv sync --locked
       - run: uv run ruff check . && uv run ruff format --check .
       - run: uv run pytest
@@ -24,7 +31,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
       - run: uv sync --locked
       - uses: ./.github/actions/docspec
       - run: uv run docspec --limits limits.json test-functions --catalog functions
+      - name: Run docspec-backed DataFusion parity tests
+        run: |
+          command -v docspec >/dev/null
+          uv run pytest -rs tests/test_answers.py tests/test_survey_oom_parity.py
       - run: uv run python answers.py --allow-missing

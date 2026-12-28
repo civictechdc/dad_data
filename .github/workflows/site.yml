@@ -7,6 +7,11 @@ on:
     paths: [site/**, answers/assets/**, .github/workflows/site.yml]
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  PLAYWRIGHT_VERSION: "1.63.0"
 defaults:
   run:
     working-directory: site
@@ -20,12 +25,33 @@ jobs:
         with:
           node-version: "22"
       - uses: oven-sh/setup-bun@v2
+      - name: Cache Bun downloads
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('site/bun.lock') }}
+          restore-keys: |
+            bun-${{ runner.os }}-${{ runner.arch }}-
+      - name: Cache Playwright and Chromium
+        id: playwright-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/ms-playwright
+            ~/.cache/playwright-runner
+          key: playwright-${{ env.PLAYWRIGHT_VERSION }}-${{ runner.os }}-${{ runner.arch }}
       - name: Install dependencies
+        env:
+          PLAYWRIGHT_CACHE_HIT: ${{ steps.playwright-cache.outputs.cache-hit }}
         run: |
           bun install --frozen-lockfile
-          npm install --prefix "$RUNNER_TEMP/browser" playwright@1.63.0
-          "$RUNNER_TEMP/browser/node_modules/.bin/playwright" install --with-deps chromium
-          echo "PLAYWRIGHT_MODULE_PATH=$RUNNER_TEMP/browser/node_modules/playwright/index.mjs" >> "$GITHUB_ENV"
+          PW_DIR="$HOME/.cache/playwright-runner"
+          if [ "$PLAYWRIGHT_CACHE_HIT" != "true" ] || [ ! -f "$PW_DIR/node_modules/playwright/index.mjs" ] || [ ! -x "$PW_DIR/node_modules/.bin/playwright" ]; then
+            rm -rf "$PW_DIR" && mkdir -p "$PW_DIR"
+            npm install --prefix "$PW_DIR" "playwright@${PLAYWRIGHT_VERSION}"
+          fi
+          "$PW_DIR/node_modules/.bin/playwright" install --with-deps chromium
+          echo "PLAYWRIGHT_MODULE_PATH=$PW_DIR/node_modules/playwright/index.mjs" >> "$GITHUB_ENV"
       - name: Check types and run unit tests
         run: |
           npm run typecheck
