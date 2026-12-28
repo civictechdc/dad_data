@@ -42,6 +42,7 @@ from r2_silver_intake.cli import (
     assert_no_private_leaks,
     build_wave4c_catalog,
     load_r2_token,
+    resolve_catalog_row_source_trust,
 )
 from r2_silver_intake.cli._runner_common import (
     adapter_parser_version,
@@ -637,12 +638,10 @@ def run_phase_a_json_structured(
 
             s_group = str(row.get("source_group") or "misc")
             lic = str(row.get("license_class") or "")
-            trust = str(row.get("source_trust") or "official_or_primary")
+            trust = resolve_catalog_row_source_trust(rk, row=row, source_group=s_group)
             slug = _file_slug(s_group, rk, sha)
             remap_meta = _remap_extra_meta(remap_dir)
-            eff_state = (
-                remap_dir.remap_state if remap_dir is not None and remap_dir.remap_state else ""
-            ) or _infer_state_abbr(rk)
+            eff_state = (remap_dir.remap_state if remap_dir else "") or _infer_state_abbr(rk)
 
             # Fast resume check for single-file GIS or large tabular outputs before downloading.
             if resume or only_stale:
@@ -1289,7 +1288,7 @@ def run_phase_b_pii_rescues(
             sha = str(row.get("sha256") or "")
             s_group = str(row.get("source_group") or "misc")
             lic = str(row.get("license_class") or "")
-            trust = str(row.get("source_trust") or "official_or_primary")
+            trust = resolve_catalog_row_source_trust(rk, row=row, source_group=s_group)
             q_reason = str(row.get("quarantine_reason") or "")
             fmt = str(row.get("detected_format") or "")
 

@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter, defaultdict
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 import json
 from pathlib import Path
@@ -31,6 +31,7 @@ from r2_silver_intake.cli import (
     R2Client,
     assert_no_private_leaks,
     load_r2_token,
+    resolve_catalog_row_source_trust,
 )
 from r2_silver_intake.cli._runner_common import adapter_parser_version
 from r2_silver_intake.cli.probe_r2_archive import (
@@ -67,6 +68,20 @@ _BALLOT_IMAGE_ARCHIVE_MARKERS: tuple[str, ...] = (
 
 def _utc_now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _build_archive_pdf_ocr_job(row: Mapping[str, Any], pdf_path: Path) -> PdfOcrJob:
+    """Construct a ``PdfOcrJob`` with normalized ODCS ``source_trust``."""
+    rk = str(row["source_r2_key"])
+    source_group = str(row.get("source_group") or "")
+    return PdfOcrJob(
+        pdf_path=pdf_path,
+        source_r2_key=rk,
+        source_sha256=str(row.get("source_sha256") or ""),
+        source_group=source_group,
+        source_trust=resolve_catalog_row_source_trust(rk, row=row, source_group=source_group),
+        doc_category=str(row.get("doc_category") or "official_election_pdf"),
+    )
 
 
 def is_ballot_image_archive_key(r2_key: str) -> bool:
@@ -456,28 +471,10 @@ def run_archive_pdfs_ocr(
                             {"r2_key": str(row["source_r2_key"]), "reason": "missing_member"}
                         )
                         continue
-                    jobs.append(
-                        PdfOcrJob(
-                            pdf_path=pdf_p,
-                            source_r2_key=str(row["source_r2_key"]),
-                            source_sha256=str(row.get("source_sha256") or ""),
-                            source_group=str(row.get("source_group") or ""),
-                            source_trust=str(row.get("source_trust") or "official_or_primary"),
-                            doc_category=str(row.get("doc_category") or "official_election_pdf"),
-                        )
-                    )
+                    jobs.append(_build_archive_pdf_ocr_job(row, pdf_p))
             else:
                 for row in rows:
-                    jobs.append(
-                        PdfOcrJob(
-                            pdf_path=local_parent,
-                            source_r2_key=str(row["source_r2_key"]),
-                            source_sha256=str(row.get("source_sha256") or ""),
-                            source_group=str(row.get("source_group") or ""),
-                            source_trust=str(row.get("source_trust") or "official_or_primary"),
-                            doc_category=str(row.get("doc_category") or "official_election_pdf"),
-                        )
-                    )
+                    jobs.append(_build_archive_pdf_ocr_job(row, local_parent))
 
             parent_accepted: list[tuple[pd.DataFrame, dict[str, Any]]] = []
             for start in range(0, len(jobs), max(1, int(batch_size))):

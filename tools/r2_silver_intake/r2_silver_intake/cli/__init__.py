@@ -892,3 +892,29 @@ def iter_unique_preserve_order(items: Iterable[str]) -> list[str]:
             seen.add(item)
             out.append(item)
     return out
+
+
+def resolve_catalog_row_source_trust(
+    r2_key: str,
+    *,
+    row: Mapping[str, Any] | None = None,
+    existing_trust: str | None = None,
+    source_group: str = "",
+    default_trust: str | None = None,
+) -> str:
+    """Normalize a catalog row's ``source_trust`` via ``infer_source_trust`` (fail-closed)."""
+    from r2_silver_intake.intake.gold_bridge_trust import infer_source_trust
+
+    def _clean(val: Any) -> str:
+        t = "" if val is None or (isinstance(val, float) and val != val) else str(val).strip()
+        return "" if t.lower() in {"nan", "none", "<na>", "nat"} else t
+
+    low_order = ("unverified_third_party_mirror", "civic_or_academic_reference")
+    raw = _clean(existing_trust if existing_trust is not None else (row or {}).get("source_trust"))
+    group = _clean(source_group) or _clean((row or {}).get("source_group"))
+    eff_existing, key = raw or _clean(default_trust) or None, _clean(r2_key)
+    keys = (
+        (key, key.replace("::", "/"), *(p for p in key.split("::") if p)) if "::" in key else (key,)
+    )
+    cands = (infer_source_trust(k, existing_trust=eff_existing, source_group=group) for k in keys)
+    return min(cands, key=lambda t: low_order.index(t) if t in low_order else 2)

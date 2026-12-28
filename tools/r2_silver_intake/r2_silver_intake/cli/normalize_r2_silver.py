@@ -41,6 +41,7 @@ from r2_silver_intake.cli import (
     assert_no_private_leaks,
     find_forbidden_tokens,
     load_r2_token,
+    resolve_catalog_row_source_trust,
     sha256_and_md5_file,
 )
 from r2_silver_intake.cli._runner_common import (
@@ -1309,7 +1310,7 @@ def run_enr_family(
                 raw_path.unlink(missing_ok=True)
 
             sha = str(row.get("sha256") or "") or hashlib.sha256(raw).hexdigest()
-            trust = str(row.get("source_trust") or "official_or_primary")
+            trust = resolve_catalog_row_source_trust(rk, row=row)
             st = _infer_state_abbr(rk)
             _, remap_dir = lookup_mirror_quarantine_or_remap(rk)
             try:
@@ -1607,7 +1608,7 @@ def run_geojson_family(
                             source_r2_key=rk,
                             source_sha256=sha,
                             source_group=str(row.get("source_group") or ""),
-                            source_trust=str(row.get("source_trust") or "official_or_primary"),
+                            source_trust=resolve_catalog_row_source_trust(rk, row=row),
                         )
                     elif is_gpkg_meta:
                         df = parse_geopackage_features(
@@ -1631,7 +1632,7 @@ def run_geojson_family(
                                 source_r2_key=rk,
                                 source_sha256=sha,
                                 source_group=str(row.get("source_group") or ""),
-                                source_trust=str(row.get("source_trust") or "official_or_primary"),
+                                source_trust=resolve_catalog_row_source_trust(rk, row=row),
                             )
                         else:
                             df = parse_geojson_features(
@@ -2006,20 +2007,19 @@ def run_tabular_cluster_family(
                     if family == "tabular":
                         raw_tab = raw_path.read_bytes()
                         if _is_fvap_evag_xml_row(row):
+                            sg = str(row.get("source_group") or "fvap_evag")
                             df = parse_fvap_evag_xml_bytes(
                                 raw_tab,
                                 source_r2_key=rk,
                                 source_sha256=sha,
                                 state_abbr=_infer_state_abbr(rk),
-                                source_group=str(row.get("source_group") or "fvap_evag"),
-                                source_trust=str(row.get("source_trust") or "official_or_primary"),
+                                source_group=sg,
+                                source_trust=resolve_catalog_row_source_trust(
+                                    rk, row=row, source_group=sg
+                                ),
                             )
                             df = df.drop(
-                                columns=[
-                                    c
-                                    for c in ("_source_r2_key", "_source_sha256")
-                                    if c in df.columns
-                                ]
+                                columns=["_source_r2_key", "_source_sha256"], errors="ignore"
                             )
                         elif _is_dotnet_dataset_xml_row(row, raw_tab[:4096]):
                             df = parse_dotnet_dataset_xml_bytes(
@@ -2027,14 +2027,10 @@ def run_tabular_cluster_family(
                                 source_r2_key=rk,
                                 source_sha256=sha,
                                 source_group=str(row.get("source_group") or ""),
-                                source_trust=str(row.get("source_trust") or "official_or_primary"),
+                                source_trust=resolve_catalog_row_source_trust(rk, row=row),
                             )
                             df = df.drop(
-                                columns=[
-                                    c
-                                    for c in ("_source_r2_key", "_source_sha256")
-                                    if c in df.columns
-                                ]
+                                columns=["_source_r2_key", "_source_sha256"], errors="ignore"
                             )
                         elif _is_stata_dta_row(row, raw_tab[:64]):
                             if is_superseded_stata_dta(rk):
@@ -2048,16 +2044,12 @@ def run_tabular_cluster_family(
                                 source_r2_key=rk,
                                 source_sha256=sha,
                                 source_group=str(row.get("source_group") or ""),
-                                source_trust=str(
-                                    row.get("source_trust") or "civic_or_academic_reference"
+                                source_trust=resolve_catalog_row_source_trust(
+                                    rk, row=row, default_trust="civic_or_academic_reference"
                                 ),
                             )
                             df = df.drop(
-                                columns=[
-                                    c
-                                    for c in ("_source_r2_key", "_source_sha256")
-                                    if c in df.columns
-                                ]
+                                columns=["_source_r2_key", "_source_sha256"], errors="ignore"
                             )
                         else:
                             df, read_stats = _read_delimited_bytes(
@@ -3157,7 +3149,9 @@ def run_cvr_family(
                     rk, row, extra_quarantine, remap_dir
                 )
                 remap_jur, remap_cycle = _remapped_jurisdiction_and_cycle(remap_dir)
-                trust = str(row.get("source_trust") or "unverified_third_party_mirror")
+                trust = resolve_catalog_row_source_trust(
+                    rk, row=row, default_trust="unverified_third_party_mirror"
+                )
                 vhint = str(row.get("vendor_hint") or "")
                 fmt = str(row.get("detected_format") or "")
                 raw_path = tmp_root / f"cvr_{g_idx}_{f_idx}.bin"
@@ -3184,7 +3178,7 @@ def run_cvr_family(
                             text.splitlines(),
                             source_r2_key=rk,
                             source_sha256=sha,
-                            source_trust="official_or_primary",
+                            source_trust=resolve_catalog_row_source_trust(rk, row=row),
                         )
                     elif (
                         (
@@ -3579,7 +3573,7 @@ def run_pdf_family(
                     source_r2_key=rk,
                     source_sha256=sha,
                     source_group=str(row.get("source_group") or ""),
-                    source_trust=str(row.get("source_trust") or "official_or_primary"),
+                    source_trust=resolve_catalog_row_source_trust(rk, row=row),
                     max_pages=max_pages,
                 )
             except Exception as exc:
@@ -3806,7 +3800,7 @@ def run_sqlite_family(
                     raw_path,
                     source_r2_key=rk,
                     source_sha256=sha,
-                    source_trust=str(row.get("source_trust") or "official_or_primary"),
+                    source_trust=resolve_catalog_row_source_trust(rk, row=row),
                 )
             except Exception as exc:
                 skipped.append({"r2_key": rk, "reason": f"parse_err:{str(exc)[:90]}"})

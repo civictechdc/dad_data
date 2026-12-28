@@ -39,6 +39,7 @@ from r2_silver_intake.cli import (
     R2Client,
     assert_no_private_leaks,
     load_r2_token,
+    resolve_catalog_row_source_trust,
     sha256_and_md5_file,
 )
 from r2_silver_intake.cli._runner_common import (
@@ -1433,12 +1434,10 @@ def _process_one_archive(
     rk = _clean_str(row.get("r2_key"))
     sha = _clean_str(row.get("sha256"))
     source_group = _clean_str(row.get("source_group")) or "archives"
-    source_trust = _clean_str(row.get("source_trust")) or "official_or_primary"
+    source_trust = resolve_catalog_row_source_trust(rk, row=row, source_group=source_group)
     slug = archive_output_slug(rk, source_group)
     _, remap_dir = lookup_mirror_quarantine_or_remap(rk)
-    state_abbr = (
-        remap_dir.remap_state if remap_dir is not None and remap_dir.remap_state else ""
-    ) or _infer_state_abbr(rk)
+    state_abbr = (remap_dir.remap_state if remap_dir else "") or _infer_state_abbr(rk)
     remap_county = (remap_dir.remap_county or "") if remap_dir is not None else ""
     cycle = _parse_remap_cycle_year(
         remap_dir.remap_cycle if remap_dir is not None else None

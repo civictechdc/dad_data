@@ -34,6 +34,7 @@ from r2_silver_intake.cli import (
     R2Client,
     assert_no_private_leaks,
     load_r2_token,
+    resolve_catalog_row_source_trust,
     sha256_and_md5_file,
 )
 from r2_silver_intake.cli._runner_common import adapter_parser_version
@@ -456,13 +457,11 @@ def _materialize_pdf_for_row(
     rk = str(row["source_r2_key"])
     sha = str(row.get("source_sha256") or "")
     source_group = str(row.get("source_group") or "")
-    source_trust = str(row.get("source_trust") or "official_or_primary")
+    source_trust = resolve_catalog_row_source_trust(rk, row=row, source_group=source_group)
     doc_category = str(row.get("doc_category") or "official_election_pdf")
 
     local_path = resolve_local_asset_path(
-        rk,
-        eavs_data_dir=eavs_data_dir,
-        corpora_root=corpora_root,
+        rk, eavs_data_dir=eavs_data_dir, corpora_root=corpora_root
     )
     if local_path is not None:
         job = PdfOcrJob(
