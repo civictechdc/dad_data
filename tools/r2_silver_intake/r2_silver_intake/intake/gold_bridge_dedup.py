@@ -30,7 +30,9 @@ from r2_silver_intake.intake.oracle import (
 from r2_silver_intake.intake.overrides import IntakeOverride, match_intake_override
 
 _PARTIAL_MARKER_RE = re.compile(r"(?:^|[^a-z0-9])partial(?:[^a-z0-9]|$)", re.IGNORECASE)
-_PART_NUM_RE = re.compile(r"(?:_part_?|(?<![a-z0-9])part)(\d+)(?![0-9])", re.IGNORECASE)
+_PART_NUM_RE = re.compile(
+    r"(?:[_-](?i:part)[_-]?|(?<![A-Za-z0-9])(?i:part)[_-]?|(?<=[A-Za-z0-9])Part[_-]?)(\d+)(?![0-9])"
+)
 _DALLAS_2024_PART_RE = re.compile(r"dallas.*2024", re.IGNORECASE)
 _ALLEGHENY_CONTEST_RE = re.compile(r"(alleghenycvr[a-z0-9]+)", re.IGNORECASE)
 _MI_CONTEST_RE = re.compile(
@@ -102,13 +104,21 @@ _LINKABLE_EXCLUSION_REASONS: frozenset[str] = frozenset(
 )
 
 
+def _logical_part_leaf(norm_key: str) -> str:
+    leaf_raw = norm_key.rsplit("/", 1)[-1]
+    stripped = strip_part_suffix(leaf_raw)
+    if stripped != leaf_raw and _PART_NUM_RE.search(_EXT_STRIP_RE.sub("", stripped)):
+        return stripped
+    return leaf_raw
+
+
 def _part_series_key(r2_key: str) -> tuple[str, str] | None:
     norm = _normalize_path_text(r2_key)
-    folder, _, leaf = norm.rpartition("/")
-    stem = _EXT_STRIP_RE.sub("", leaf.lower())
-    if not _PART_NUM_RE.search(stem):
+    folder = norm.rpartition("/")[0]
+    stem_raw = _EXT_STRIP_RE.sub("", _logical_part_leaf(norm))
+    if not _PART_NUM_RE.search(stem_raw):
         return None
-    return (folder.lower(), _PART_NUM_RE.sub("<part>", stem))
+    return (folder.lower(), _PART_NUM_RE.sub("<part>", stem_raw).lower())
 
 
 def is_partial_cvr_coverage(
@@ -118,32 +128,37 @@ def is_partial_cvr_coverage(
 ) -> tuple[bool, str]:
     """Flag partial CVR exports and incomplete same-series multi-shard sets."""
     norm_key = _normalize_path_text(source_r2_key)
-    leaf = norm_key.rsplit("/", 1)[-1]
+    my_folder = norm_key.rpartition("/")[0].lower()
+    leaf_raw = _logical_part_leaf(norm_key)
     all_keys = [norm_key, *(_normalize_path_text(k) for k in extra_keys if k)]
 
-    if _PARTIAL_MARKER_RE.search(leaf):
+    if _PARTIAL_MARKER_RE.search(leaf_raw):
         return True, "filename_partial_marker"
 
-    m_part = _PART_NUM_RE.search(leaf)
+    m_part = _PART_NUM_RE.search(leaf_raw)
     my_series = _part_series_key(norm_key)
 
     if _DALLAS_2024_PART_RE.search(norm_key) and (
         "h1_promoted" in norm_key.lower() or m_part is not None
     ):
         has_part1 = any(
-            (m := _PART_NUM_RE.search(k.rsplit("/", 1)[-1])) is not None
+            (m := _PART_NUM_RE.search(_logical_part_leaf(k))) is not None
             and int(m.group(1)) == 1
             and _DALLAS_2024_PART_RE.search(k)
-            and (my_series is None or _part_series_key(k) == my_series)
+            and (
+                _part_series_key(k) == my_series
+                if my_series is not None
+                else k.rpartition("/")[0].lower() == my_folder
+            )
             for k in all_keys
         )
         if not has_part1:
             return True, "dallas_tx_2024g_missing_part1"
 
-    if m_part and int(m_part.group(1)) >= 2 and extra_keys:
+    if m_part and int(m_part.group(1)) >= 2:
         has_first = any(
             _part_series_key(k) == my_series
-            and (m := _PART_NUM_RE.search(k.rsplit("/", 1)[-1])) is not None
+            and (m := _PART_NUM_RE.search(_logical_part_leaf(k))) is not None
             and int(m.group(1)) == 1
             for k in all_keys
         )
@@ -238,7 +253,7 @@ def _split_guard_token(
     m_of = re.search(r"(\d+[-_]of[-_]\d+)", leaf)
     if m_of:
         return f"part:{m_of.group(1).replace('-', '_')}"
-    m_p = _PART_NUM_RE.search(leaf)
+    m_p = _PART_NUM_RE.search(leaf_raw)
     if m_p:
         return f"shard:{int(m_p.group(1))}"
     m_ds = _DASH_SHARD_RE.search(leaf)
@@ -283,19 +298,17 @@ def _resolve_quarantine_reason(
     active_overrides: Sequence[IntakeOverride],
 ) -> str:
     """Classify fail-closed oracle quarantine gates and ``superseded_skip`` overrides."""
-    inner_dup = lookup_known_mirror_entry(r2_key, KNOWN_MIRROR_INNER_DUPLICATES)
-    if inner_dup is not None:
+    norm_key = _normalize_path_text(r2_key)
+    if lookup_known_mirror_entry(norm_key, KNOWN_MIRROR_INNER_DUPLICATES) is not None:
         return "known_mirror_inner_duplicate"
 
-    dup_key = lookup_known_mirror_entry(r2_key, KNOWN_DUPLICATE_MIRROR_KEYS)
-    q_entry, remap_dir = lookup_mirror_quarantine_or_remap(r2_key, overrides=overrides)
-
-    # Hard non-dedup security/manual-review gates always take precedence over superseded_skip.
+    dup_key = lookup_known_mirror_entry(norm_key, KNOWN_DUPLICATE_MIRROR_KEYS)
+    q_entry, remap_dir = lookup_mirror_quarantine_or_remap(norm_key, overrides=overrides)
     if q_entry is not None and remap_dir is None:
         q_code, q_action = q_entry[0], q_entry[1]
         if (
             q_code in ("PII_REVIEW_REQUIRED", "OCR_REQUIRED")
-            or lookup_known_mirror_entry(r2_key, KNOWN_MANUAL_REVIEW_GATES) is not None
+            or lookup_known_mirror_entry(norm_key, KNOWN_MANUAL_REVIEW_GATES) is not None
         ):
             return f"oracle_manual_review_gate:{q_action}"
         if q_code == "ENCRYPTED_ARCHIVE":
@@ -303,23 +316,22 @@ def _resolve_quarantine_reason(
         if q_code == "OPAQUE_UUID_ENR":
             return "oracle_opaque_uuid_enr"
 
-    ov = match_intake_override(r2_key, active_overrides)
+    if dup_key is not None:
+        return "known_mirror_duplicate"
+
+    ov = match_intake_override(norm_key, active_overrides)
     if ov is None:
-        base_key = strip_part_suffix(r2_key)
-        if base_key != r2_key:
+        base_key = strip_part_suffix(norm_key)
+        if base_key != norm_key:
             ov = match_intake_override(base_key, active_overrides)
     if ov is not None and ov.format == "superseded_skip":
         return "override_superseded_skip"
 
-    if dup_key is not None:
-        return "known_mirror_duplicate"
-
     if q_entry is not None and remap_dir is None:
         q_code, q_action = q_entry[0], q_entry[1]
-        if (
-            q_code.startswith("MISLABELED")
-            and lookup_known_mirror_entry(r2_key, KNOWN_MISLABELED_MIRROR_KEYS) is not None
-        ):
+        if q_code.startswith("DUPLICATE"):
+            return "known_mirror_duplicate"
+        if lookup_known_mirror_entry(norm_key, KNOWN_MISLABELED_MIRROR_KEYS) is not None:
             return "known_mislabeled_quarantine"
         return f"oracle_quarantine:{q_action}"
 
@@ -401,18 +413,20 @@ def _find_unique_compatible_keeper(
 ) -> str:
     """Link an undated duplicate/superseded exclusion to a unique compatible keeper."""
     q_reason = rec["quarantine_reason"]
-    if not rec["allow_geo_dedup"] or not (
-        q_reason == "override_superseded_skip" or rec["is_norm_cvr_gz"]
+    if (
+        not rec["allow_geo_dedup"]
+        or rec["split_guard"]
+        or not (q_reason == "override_superseded_skip" or rec["is_norm_cvr_gz"])
     ):
         return ""
     geo: SilverGeoResolution = rec["geo"]
     if not geo.geo_code:
         return ""
-    m_pre_bound = re.search(r"pre(20\d{2})(?:__|\b)", rec["cand"].source_r2_key, re.I)
+    m_pre_bound = re.search(r"pre(20\d{2})(?:__|\b)", rec["norm_key"], re.I)
     max_year_excl = int(m_pre_bound.group(1)) if m_pre_bound else None
     matches: set[str] = set()
     for k in keepers:
-        if k["lane"] != rec["lane"] or k["scope"] != rec["scope"]:
+        if k["lane"] != rec["lane"] or k["scope"] != rec["scope"] or k["split_guard"]:
             continue
         k_geo: SilverGeoResolution = k["geo"]
         if k_geo.geo_code != geo.geo_code:
@@ -496,7 +510,8 @@ def select_canonical_cvr_keys(
             overrides=overrides,
             active_overrides=active_overrides,
         )
-        bundle = c.bundle_key.strip() or _normalize_path_text(c.source_r2_key).rsplit("/", 1)[0]
+        norm_rk = _normalize_path_text(c.source_r2_key)
+        bundle = c.bundle_key.strip() or norm_rk.rsplit("/", 1)[0]
         scope = _effective_contest_scope(c.contest_scope, c.source_r2_key)
         split_guard = _split_guard_token(c.source_r2_key, dash_shard_bases=dash_shard_bases)
         allow_geo_dedup = geo.resolution_method != "state_fallback" or _is_explicit_statewide_key(
@@ -506,6 +521,7 @@ def select_canonical_cvr_keys(
         enriched.append(
             {
                 "cand": c,
+                "norm_key": norm_rk,
                 "trust": trust,
                 "lane": lane,
                 "geo": geo,
@@ -518,7 +534,7 @@ def select_canonical_cvr_keys(
                 "scope": scope,
                 "split_guard": split_guard,
                 "allow_geo_dedup": allow_geo_dedup,
-                "is_norm_cvr_gz": bool(_NORM_CVR_GZ_RE.search(c.source_r2_key)),
+                "is_norm_cvr_gz": bool(_NORM_CVR_GZ_RE.search(norm_rk)),
                 "keep": True,
                 "exclusion_reason": "",
                 "keeper": c.source_r2_key,
@@ -609,7 +625,7 @@ def select_canonical_cvr_keys(
         if not siblings:
             continue
         rec_et = geo.election_type
-        m_pre_bound = re.search(r"pre(20\d{2})(?:__|\b)", rec["cand"].source_r2_key, re.I)
+        m_pre_bound = re.search(r"pre(20\d{2})(?:__|\b)", rec["norm_key"], re.I)
         max_year_excl = int(m_pre_bound.group(1)) if m_pre_bound else None
         compat_sibs = [
             s
@@ -677,10 +693,7 @@ def select_canonical_cvr_keys(
             continue
         has_norm_sibling = any(r["is_norm_cvr_gz"] for r in survivors)
         if not has_norm_sibling:
-            exts = {
-                r["cand"].source_r2_key.rsplit("/", 1)[-1].lower().split(".", 1)[-1]
-                for r in survivors
-            }
+            exts = {r["norm_key"].rsplit("/", 1)[-1].lower().split(".", 1)[-1] for r in survivors}
             if len(exts) <= 1:
                 continue
         winner = max(survivors, key=_rank_key)
@@ -723,11 +736,13 @@ def select_canonical_cvr_keys(
             rec["keeper"] = winner["cand"].source_r2_key
             rec["stage"] = "stage2_cross_file"
 
-    # Link only duplicate/mislabeled/superseded exclusions to a surviving group keeper.
+    # Link only duplicate/mislabeled/superseded exclusions to a unique surviving group keeper.
     surviving = [rec for rec in enriched if rec["keep"]]
-    keepers_by_group: dict[tuple[Any, ...], str] = {}
+    keepers_by_group: dict[tuple[Any, ...], list[str]] = {}
     for rec in surviving:
         geo = rec["geo"]
+        if not (rec["allow_geo_dedup"] and geo.geo_code and not rec["split_guard"]):
+            continue
         gkey = (
             rec["lane"],
             geo.geo_code,
@@ -737,25 +752,26 @@ def select_canonical_cvr_keys(
             rec["cycle_sub"],
             rec["scope"],
         )
-        keepers_by_group[gkey] = rec["cand"].source_r2_key
+        keepers_by_group.setdefault(gkey, []).append(rec["cand"].source_r2_key)
 
     decisions: list[CvrDedupDecision] = []
     for rec in enriched:
-        c = rec["cand"]
-        geo = rec["geo"]
-        keeper = rec["keeper"]
+        c, geo, keeper = rec["cand"], rec["geo"], rec["keeper"]
         if not rec["keep"] and keeper == c.source_r2_key:
             if rec["exclusion_reason"] in _LINKABLE_EXCLUSION_REASONS:
-                gkey = (
-                    rec["lane"],
-                    geo.geo_code,
-                    geo.election_year,
-                    geo.election_type,
-                    geo.election_date,
-                    rec["cycle_sub"],
-                    rec["scope"],
-                )
-                keeper = keepers_by_group.get(gkey, "")
+                keeper = ""
+                if rec["allow_geo_dedup"] and geo.geo_code and not rec["split_guard"]:
+                    gkey = (
+                        rec["lane"],
+                        geo.geo_code,
+                        geo.election_year,
+                        geo.election_type,
+                        geo.election_date,
+                        rec["cycle_sub"],
+                        rec["scope"],
+                    )
+                    bucket = keepers_by_group.get(gkey, [])
+                    keeper = bucket[0] if len(bucket) == 1 else ""
                 if not keeper:
                     keeper = _find_unique_compatible_keeper(rec, surviving)
             else:

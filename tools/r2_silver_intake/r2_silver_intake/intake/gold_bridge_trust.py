@@ -54,12 +54,22 @@ _CIVIC_ACADEMIC_TOKEN_RE = re.compile(
     re.IGNORECASE,
 )
 _DV_LEAF_RE = re.compile(r"^dv_", re.IGNORECASE)
-_KEY_MIRROR_TOKEN_RE = re.compile(r"(?:^|[^a-z0-9])mirror(?:[^a-z0-9]|$)", re.IGNORECASE)
-_SAFE_MIRROR_CONTAINER_TOKENS: tuple[str, ...] = (
-    "round1_open_mirrors",
-    "round2_wayback_and_faculty",
-    "github_2026",
+_KEY_MIRROR_TOKEN_RE = re.compile(r"(?:^|[^a-z0-9])mirrors?(?:[^a-z0-9]|$)", re.IGNORECASE)
+_SAFE_MIRROR_PATH_SEGMENTS: frozenset[str] = frozenset(
+    {
+        "tier18_greedy_dataverse_mirrors",
+        "round1_open_mirrors",
+        "round2_wayback_and_faculty",
+        "github_2026",
+    }
 )
+_SAFE_MIRROR_GROUPS: frozenset[str] = frozenset(
+    {
+        "tier18_greedy_dataverse_mirrors",
+        "round1_open_mirrors",
+    }
+)
+_MINNEAPOLIS_OFFICIAL_PATH_MARKER = "round1_open_mirrors/minneapolis_official_cvr/"
 
 
 def _normalize_path_text(r2_key: str) -> str:
@@ -79,10 +89,12 @@ def _is_unverified_mirror_key(r2_key: str, source_group: str = "") -> bool:
         return True
     if "tier29e_final_pickups/" in norm_key and ("/vdb_" in norm_key or "mirror" in leaf):
         return True
-    if (
-        "minneapolis_official_cvr" not in combined
-        and (_KEY_MIRROR_TOKEN_RE.search(norm_key) or _KEY_MIRROR_TOKEN_RE.search(norm_group))
-        and not any(safe in norm_key for safe in _SAFE_MIRROR_CONTAINER_TOKENS)
+    if _KEY_MIRROR_TOKEN_RE.search(norm_group) and norm_group not in _SAFE_MIRROR_GROUPS:
+        return True
+    segments = [s for s in norm_key.split("/") if s]
+    if any(
+        seg not in _SAFE_MIRROR_PATH_SEGMENTS and _KEY_MIRROR_TOKEN_RE.search(seg)
+        for seg in segments
     ):
         return True
     return False
@@ -92,7 +104,7 @@ def _is_civic_or_academic_key(r2_key: str, source_group: str = "") -> bool:
     norm_key = _normalize_path_text(r2_key).lower()
     norm_group = _normalize_path_text(source_group).lower()
     combined = f"{norm_key} {norm_group}"
-    if "minneapolis_official_cvr" in combined:
+    if _MINNEAPOLIS_OFFICIAL_PATH_MARKER in norm_key:
         return False
     if any(tok in combined for tok in _CIVIC_ACADEMIC_SUBSTRINGS):
         return True

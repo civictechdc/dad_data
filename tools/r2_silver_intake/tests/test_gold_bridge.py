@@ -1395,6 +1395,169 @@ def test_oracle_quarantine_gates_and_override_superseded_skip() -> None:
     d_good = decisions[deschutes_good]
     assert d_bad.keep is False
     assert d_bad.stage == "oracle_quarantine"
-    assert d_bad.exclusion_reason == "override_superseded_skip"
-    assert d_bad.canonical_keeper_key == deschutes_good
+    assert d_bad.exclusion_reason == "known_mirror_duplicate"
+    assert d_bad.canonical_keeper_key == d_good.source_r2_key
     assert d_good.keep is True
+
+
+def test_review_round2_backslash_mirror_boundaries_shards_and_non_linking() -> None:
+    from r2_silver_intake.intake.overrides import IntakeOverride
+
+    # Finding #1: backslash paths still hit fail-closed PII gate and overrides.
+    bs_pii = r"raw\fetched-tier-bc\votedatabase_cvr_mirror\vt\Hubbardton_File_4.zip"
+    bs_dec = select_canonical_cvr_keys([{"source_r2_key": bs_pii, "bundle_key": "vt"}])[0]
+    assert bs_dec.keep is False
+    assert bs_dec.stage == "oracle_quarantine"
+    assert bs_dec.exclusion_reason.startswith("oracle_manual_review_gate:")
+    assert bs_dec.canonical_keeper_key == ""
+
+    # Finding #2: mirror/mirrors segment + group boundaries vs exact safe containers.
+    assert (
+        infer_source_trust(
+            "raw/round1_open_mirrors/tx_bexar_2024.csv",
+            source_group="third_party_mirror",
+        )
+        == "unverified_third_party_mirror"
+    )
+    assert (
+        infer_source_trust("raw/github_2026/tx_bexar_mirror.csv") == "unverified_third_party_mirror"
+    )
+    assert (
+        infer_source_trust("raw/third_party/mirror/minneapolis_official_cvr_scrape.csv")
+        == "unverified_third_party_mirror"
+    )
+    assert (
+        infer_source_trust("raw/tx/county_mirrors/bexar_2024.csv")
+        == "unverified_third_party_mirror"
+    )
+    assert (
+        infer_source_trust("raw/tx/bexar_2024.csv", source_group="third_party_mirrors")
+        == "unverified_third_party_mirror"
+    )
+    assert (
+        infer_source_trust(
+            "raw/fetched-tier-bc/tier18_greedy_dataverse_mirrors/round1_open_mirrors/"
+            "minneapolis_official_cvr/2025/2025-Mayor-Cast-Vote-Record.csv",
+            source_group="tier18_greedy_dataverse_mirrors",
+        )
+        == "official_or_primary"
+    )
+    assert (
+        infer_source_trust(
+            "raw/fetched-tier-bc/tier18_greedy_dataverse_mirrors/round1_open_mirrors/"
+            "minneapolis_official_cvr/2025/2025-Mayor-Cast-Vote-Record.csv",
+            source_group="third_party_mirror",
+        )
+        == "unverified_third_party_mirror"
+    )
+
+    # Finding #3: CamelCase PartN, leaf-start part_N, hyphenated part-N survive dedup.
+    shard_entries = [
+        {"source_r2_key": "raw/tx/tx_harris_2024_CVRPart1.csv", "bundle_key": "b1"},
+        {"source_r2_key": "raw/tx/tx_harris_2024_CVRPart2.csv", "bundle_key": "b2"},
+        {
+            "source_r2_key": "raw/tx/harris/part_1_2024.csv",
+            "bundle_key": "b1",
+            "jurisdiction_name": "Harris",
+            "state_abbr": "TX",
+        },
+        {
+            "source_r2_key": "raw/tx/harris/part_2_2024.csv",
+            "bundle_key": "b2",
+            "jurisdiction_name": "Harris",
+            "state_abbr": "TX",
+        },
+        {"source_r2_key": "raw/tx/harris-part-2.csv", "bundle_key": "b2"},
+        {"source_r2_key": "raw/tx/DEPARTMENT2_CVR.CSV", "bundle_key": "b2"},
+    ]
+    shard_decs = {d.source_r2_key: d for d in select_canonical_cvr_keys(shard_entries)}
+    assert shard_decs["raw/tx/tx_harris_2024_CVRPart2.csv"].keep is True
+    assert shard_decs["raw/tx/harris/part_2_2024.csv"].keep is True
+    assert shard_decs["raw/tx/harris-part-2.csv"].partial_cvr_coverage is True
+    assert shard_decs["raw/tx/DEPARTMENT2_CVR.CSV"].partial_cvr_coverage is False
+    assert is_partial_cvr_coverage(
+        "raw/tx/part_2_cvr.csv",
+        extra_keys=["raw/tx/part_3_cvr.csv"],
+    ) == (True, "missing_first_shard")
+
+    # Finding #4: non-state prefixes (in_person_*) must not hallucinate IN.
+    assert resolve_silver_geo("raw/cvr/in_person_chicago_2024.csv").geo_code == "CITY:1714000"
+    assert resolve_silver_geo("raw/cvr/in_person_san_francisco_2024.csv").geo_code == "06075"
+    assert (
+        resolve_silver_geo(
+            "raw/cvr/in_person_2024.csv",
+            jurisdiction_name="City of Chicago",
+        ).geo_code
+        == "CITY:1714000"
+    )
+
+    # Finding #5 & #6: overrides-only superseded_skip, Sheboygan dup linkage, and non-linking
+    # on state_fallback / empty geo_code.
+    or_old = "raw/fetched-tier-bc/local_browser_harvest/or_socrata/or_8h6y_5uec.csv"
+    or_unrelated = "raw/fetched-tier-bc/tier29e_final_pickups/or/unrelated_unknown.csv"
+    or_decs = {
+        d.source_r2_key: d
+        for d in select_canonical_cvr_keys(
+            [
+                {"source_r2_key": or_old, "bundle_key": "b1"},
+                {"source_r2_key": or_unrelated, "bundle_key": "b2"},
+            ]
+        )
+    }
+    assert or_decs[or_old].keep is False
+    assert or_decs[or_old].exclusion_reason == "override_superseded_skip"
+    assert or_decs[or_old].canonical_keeper_key == ""
+
+    custom_ov = (
+        IntakeOverride(
+            match_r2_key="mystery_old.csv",
+            format="superseded_skip",
+            reason="planted superseded control",
+        ),
+    )
+    myst_decs = {
+        d.source_r2_key: d
+        for d in select_canonical_cvr_keys(
+            [
+                {"source_r2_key": "mystery_old.csv", "bundle_key": "b1"},
+                {"source_r2_key": "totally_unrelated_mystery.csv", "bundle_key": "b2"},
+            ],
+            overrides=custom_ov,
+        )
+    }
+    assert myst_decs["mystery_old.csv"].keep is False
+    assert myst_decs["mystery_old.csv"].exclusion_reason == "override_superseded_skip"
+    assert myst_decs["mystery_old.csv"].canonical_keeper_key == ""
+
+    sheb_dup = "raw/fetched-tier-bc/votedatabase_cvr_mirror/wi/Sheboygan__cvr.csv.gz"
+    sheb_keep = (
+        "raw/fetched-tier-bc/votedatabase_cvr_mirror/wi/"
+        "Sheboygan__SheboyganNovemberGeneral2020202009150914bdf.cvr.csv.gz"
+    )
+    sheb_decs = {
+        d.source_r2_key: d
+        for d in select_canonical_cvr_keys(
+            [
+                {"source_r2_key": sheb_dup, "bundle_key": "wi"},
+                {"source_r2_key": sheb_keep, "bundle_key": "wi"},
+            ]
+        )
+    }
+    assert sheb_decs[sheb_dup].keep is False
+    assert sheb_decs[sheb_dup].exclusion_reason == "known_mirror_duplicate"
+    assert sheb_decs[sheb_dup].canonical_keeper_key == sheb_keep
+    assert sheb_decs[sheb_keep].keep is True
+
+    # Finding #7: Dallas unscoped folder, chunked .part001 stem, and direct single-key parity.
+    assert is_partial_cvr_coverage(
+        "raw/fetched-tier-bc/h1_promoted/tx_dallas_2024_general.csv.gz",
+        extra_keys=["raw/other/tx_dallas_2024_primary_part1.csv.gz"],
+    ) == (True, "dallas_tx_2024g_missing_part1")
+    assert is_partial_cvr_coverage(
+        "raw/tx/harris_2024_part2.csv.gz.part001",
+        extra_keys=["raw/tx/harris_2024_part1.csv.gz"],
+    ) == (False, "")
+    assert is_partial_cvr_coverage("raw/oh/franklin_2024_part2.zip") == (
+        True,
+        "missing_first_shard",
+    )

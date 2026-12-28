@@ -246,6 +246,10 @@ _STATE_PREFIX_SEG_ALLOW: tuple[str, ...] = (
     "wy_",
     "ak_",
 )
+_NON_STATE_PREFIX_RE = re.compile(
+    r"^(?:in_person|in_county|in_state|as_filed|as_of|de_dup|id_map|id_lookup|co_op)(?:[^a-z0-9]|$)",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True)
@@ -322,12 +326,15 @@ def _extract_state_from_key(norm_key: str) -> str:
             return seg.upper()
         m_pref = re.match(r"^([a-z]{2})_[a-z0-9]+", seg, re.IGNORECASE)
         if (
-            m_pref
+            not _NON_STATE_PREFIX_RE.search(seg)
+            and m_pref
             and m_pref.group(1).upper() in VALID_STATE_ABBRS
             and seg.lower().startswith(_STATE_PREFIX_SEG_ALLOW)
         ):
             return m_pref.group(1).upper()
     leaf = norm_key.rsplit("/", 1)[-1]
+    if _NON_STATE_PREFIX_RE.search(leaf):
+        return ""
     m_leaf = re.match(r"^([a-z]{2})_[a-z0-9]", leaf, re.IGNORECASE)
     if m_leaf and m_leaf.group(1).upper() in VALID_STATE_ABBRS:
         return m_leaf.group(1).upper()
