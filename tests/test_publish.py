@@ -46,19 +46,6 @@ def test_a_file_that_is_already_there_must_be_the_same(rehearsal):
         publish.put_once(rehearsal, "current.json", b"different", "application/json")
 
 
-def test_columns_keep_their_shared_meaning_when_a_table_is_replaced():
-    column = {"name": "Year"}
-    tables = [{"table_name": "t", "contract": {"schema": [{"properties": [column]}]}}]
-    fields = [
-        {"dataset": "t", "path": [{"field": "Year"}]},
-        {"dataset": "t", "path": [{"field": "a column that is gone"}]},
-    ]
-    publish.with_concepts(
-        tables, [{"concept": "urn:x:year", "conceptKind": "identifier", "fields": fields}]
-    )
-    assert [item["value"] for item in column["customProperties"]] == ["urn:x:year", "identifier"]
-
-
 def test_a_built_table_gets_a_new_address_and_keeps_its_place(tmp_path, monkeypatch):
     name = "dim_state"
     monkeypatch.setattr(publish, "CONTRACTS", {name: publish.CONTRACTS[name]})
@@ -343,6 +330,7 @@ def test_a_new_table_gets_a_place_in_the_catalog(monkeypatch):
             {"name": "Year", "physicalType": "Int64", "primaryKey": True, "primaryKeyPosition": 2},
             {"name": "office", "physicalType": "Utf8", "primaryKey": True, "primaryKeyPosition": 1},
             {"name": "votes", "physicalType": "Int64"},
+            {"name": "code", "physicalType": "Utf8", "unique": True},
         ],
     )
     old = {"table_name": "old-table", "contract_object": "old_table", "title": "Old table"}
@@ -380,15 +368,15 @@ def test_a_new_table_gets_a_place_in_the_catalog(monkeypatch):
         "updateFrequency": "Yearly",
         "topics": [waits],
     }
-    key = descriptor["identities"][1]
-    assert [part["path"][0]["field"] for part in key["fields"]] == ["office", "Year"]
+    keys = [publish.field_names(key["fields"]) for key in descriptor["identities"][1:]]
+    assert keys == [["office", "Year"], ["code"]]
     [link] = descriptor["relationships"]
     assert link["id"] == "urn:x:relationship:new-table-to-old-table-office"
     assert descriptor["derivations"] == [{"downstream": "new-table", "upstream": "old-table"}]
     assert [len(concept["fields"]) for concept in concepts] == [2, 1]
     # The next release finds it in the catalog and leaves it there.
     publish.add_tables(descriptor, concepts, added)
-    assert len(descriptor["tables"]) == len(descriptor["identities"]) == 2
+    assert (len(descriptor["tables"]), len(descriptor["identities"])) == (2, 3)
     # An explicit coverage override wins on initial add and updates idempotently on re-add,
     # even when non-dataset discovery records (without target.datasetId) are present.
     records = descriptor["extensions"]["urn:ddk:publisher:discovery"]["records"]
@@ -420,25 +408,6 @@ def test_each_new_table_is_built_here_and_links_by_a_column_that_it_has():
         columns = {column["name"] for column in publish.contract_columns(name)}
         assert place["links"].keys() <= columns, name
         assert name not in publish.SETTINGS["retired"], name
-
-
-def test_published_tables_are_linked_once():
-    names = {name for link in publish.SETTINGS["linked"] for name in (link["table"], link["to"])}
-    descriptor = {
-        "project_id": "urn:x:project",
-        "tables": [
-            {"contract_object": name, "table_name": name.replace("_", "-")} for name in names
-        ],
-        "relationships": [],
-    }
-    publish.add_links(descriptor, publish.SETTINGS["linked"])
-    links = descriptor["relationships"]
-    assert links[0]["id"] == "urn:x:relationship:alfin-state-benchmarks-to-dim-state-state-abbr"
-    assert links[1]["source"]["paths"] == [[{"field": "origin_zip3"}]]
-    assert links[1]["target"]["paths"] == [[{"field": "zip3"}]]
-    # The next release finds them in the catalog and leaves them there.
-    publish.add_links(descriptor, publish.SETTINGS["linked"])
-    assert len({link["id"] for link in links}) == len(links) == len(publish.SETTINGS["linked"])
 
 
 def test_a_retired_table_leaves_nothing_behind():
@@ -820,7 +789,8 @@ def test_publish_copies_blocks_put_once_on_schema_parity_failure(tmp_path, monke
     pq.write_table(pa.table({"wrong_col": [1]}), bad)
     contracts = {"dim_state": publish.CONTRACTS["dim_state"]}
     monkeypatch.setattr(publish, "CONTRACTS", contracts)
-    monkeypatch.setattr(publish, "SETTINGS", {"added": {}, "linked": [], "retired": {}})
+    settings = {"added": {}, "linked": [], "retired": {}, "concepts": {}, "peers": {}}
+    monkeypatch.setattr(publish, "SETTINGS", settings)
     monkeypatch.setattr(publish, "release", lambda *args: ({}, {"concepts": []}))
     table = {
         "contract_object": "dim_state",
@@ -854,6 +824,7 @@ def test_publish_copies_blocks_put_once_on_schema_parity_failure(tmp_path, monke
     monkeypatch.setattr(publish, "old_sources", lambda *args: [])
     monkeypatch.setattr(publish, "wrong_rows", lambda *args: [])
     monkeypatch.setattr(publish, "unexpected_changes", lambda *args: [])
+    monkeypatch.setattr(publish, "unlinked_tables", lambda *args: [])
     monkeypatch.setattr(publish, "add_sources", lambda *args: None)
     monkeypatch.setattr(publish, "describe_columns", lambda *args: None)
     monkeypatch.setattr(publish, "use_plain_words", lambda *args: None)
@@ -896,7 +867,9 @@ def test_a_large_public_file_arrives_whole():
     assert (status, headers["content-length"], content) == (200, str(len(file)), file)
 
 
-@pytest.mark.parametrize("gate", ["old_sources", "wrong_rows", "unexpected_changes"])
+@pytest.mark.parametrize(
+    "gate", ["old_sources", "wrong_rows", "unexpected_changes", "unlinked_tables"]
+)
 def test_nothing_is_uploaded_when_a_check_finds_something(built, tmp_path, monkeypatch, gate):
     storage = LocalFilesystemStorageAdapter(tmp_path / "online")
     storage.put_bytes(publish.POINTER, b'{"release_id": "live"}')
@@ -909,6 +882,8 @@ def test_nothing_is_uploaded_when_a_check_finds_something(built, tmp_path, monke
         "old_sources": lambda *args: [],
         "wrong_rows": lambda *args: [],
         "unexpected_changes": lambda *args: [],
+        "add_links": lambda *args: None,
+        "retire_tables": lambda *args: None,
         gate: lambda *args: ["Ohio is wrong"],
     }
     for name, fake in fakes.items():

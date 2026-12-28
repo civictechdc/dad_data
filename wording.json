@@ -279,6 +279,15 @@
       "census_places"
     ]
   },
+  "dim_postal_district": {
+    "limitations": [
+      "A postal district isn't a congressional district. It can cover several states, or part of one.",
+      "The mail report for the first quarter of fiscal 2021 uses other districts, which aren't here."
+    ],
+    "publishers": [
+      "usps_scores"
+    ]
+  },
   "dim_state": {
     "limitations": [
       "The list includes D.C. and five territories, so it has 56 rows, not 50."

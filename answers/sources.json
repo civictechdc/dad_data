@@ -3105,6 +3105,7 @@
       "rptg_end_date": "text",
       "zcta3": "text",
       "mail_class": "text",
+      "district_name": "text",
       "geo_widened_flag": {
         "rule": "yes_no"
       },

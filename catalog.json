@@ -68,6 +68,18 @@
         "geography": "42 U.S. states and D.C. where archived ballot records, results feeds, or official election PDFs are indexed",
         "period": {"start": "2000-01-01", "end": "2030-12-31"}
       }
+    },
+    "dim_postal_district": {
+      "like": "usps_spm_county_rollup",
+      "topics": ["mail-voting-usps", "geographic-reference"],
+      "links": {},
+      "made_from": ["usps_spm_zcta3"]
+    }
+  },
+  "concepts": {
+    "urn:ddk:eavs:concept:race-taxonomy-vintage": {
+      "replaces": ["urn:ddk:eavs:concept:race-schema-vintage"],
+      "description": "Which version of the federal standard for race and ethnicity (OMB Statistical Policy Directive 15) the groups follow. omb_1997 and spd15_1997 both name the 1997 standard. omb_2024_spd15 and spd15_2024 both name the 2024 one, which asks about race and ethnicity in one question and adds a Middle Eastern or North African group. Don't join or compare groups from different versions."
     }
   },
   "linked": [
@@ -85,8 +97,38 @@
       "table": "usps_3d_base_service_standards_202611", "column": "dest_zip3",
       "to": "usps_fast_facility_routing_2026", "to_column": "zip3", "cardinality": "many_to_many",
       "meaning": "The ZIP codes that start with the three digits that the mail is sent to, with the postal facilities for each."
+    },
+    {
+      "table": "usps_district_tail_variance_fy21_fy26", "column": "district_name",
+      "to": "dim_postal_district", "to_column": "report_name", "cardinality": "many_to_one",
+      "meaning": "The postal district. Rows for a larger area, for the whole country and for the first quarter of fiscal 2021, which uses other districts, have no match."
+    },
+    {
+      "table": "usps_spm_zcta3", "column": "district_name",
+      "to": "dim_postal_district", "to_column": "postal_district", "cardinality": "many_to_one",
+      "meaning": "The postal district that the ZIP Code area is in."
     }
   ],
+  "peers": {
+    "spicyentities": {
+      "id": "urn:spicyentities:catalog:public",
+      "current": "https://data.spicygov.ai/ddk-catalogs/spicyentities/current.json",
+      "links": [
+        {
+          "table": "irs_990_election_grants_2021_2025", "column": "funder_ein",
+          "to": "entity-identifiers", "to_column": "source_identifier",
+          "when": {"entity_kind": "organization", "source_system": "ein"},
+          "meaning": "The organization on file with the grant maker's tax number (EIN). Separate organizations can share a tax number, so a match doesn't show that two are the same."
+        },
+        {
+          "table": "irs_990_funder_filings_summary", "column": "funder_ein",
+          "to": "entity-identifiers", "to_column": "source_identifier",
+          "when": {"entity_kind": "organization", "source_system": "ein"},
+          "meaning": "The organization on file with the grant maker's tax number (EIN). Separate organizations can share a tax number, so a match doesn't show that two are the same."
+        }
+      ]
+    }
+  },
   "retired": {
     "mail_lifecycle_late_risk": "Its model failed the accuracy test, so its predictions were always empty. The rest repeats an older copy of mail_lifecycle_funnel_7state, usps_spm_county_rollup and mart_2_mail_rejection_lost_votes."
   }

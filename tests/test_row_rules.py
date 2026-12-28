@@ -31,6 +31,10 @@ TABLES = {
         "SELECT unnest(['Ohio 1', 'Ohio 2']) AS cd_name",
         ["SELECT unnest(['Ohio 1', 'Ohio 1']) AS cd_name", "SELECT NULL AS cd_name"],
     ),
+    "dim_postal_district.report_name:unique": (
+        "SELECT unnest(['Ohio 1', 'Ohio 2']) AS report_name",
+        ["SELECT unnest(['Ohio 1', 'Ohio 1']) AS report_name", "SELECT NULL AS report_name"],
+    ),
     "mart_4_polling_access_voter_exp.mart4-noncontinuous-telemetry-no-continuous-minutes": (
         """SELECT 'continuous' AS polling_wait_telemetry_scale_type,
            12.5 AS polling_wait_minutes_live_mean, 30.5 AS polling_wait_minutes_live_p90""",

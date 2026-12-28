@@ -7,7 +7,7 @@
 
 ## Mental Model
 
-`answers.py` (917L) compiles SQL under `answers/tables/` (127 files), metadata in `answers/sources.json` (3,976L, 159 entries), and contracts under `answers/contracts/` (35 files) into a single DocSpec job writing Parquet tables to `out/answers/`.
+`answers.py` (917L) compiles SQL under `answers/tables/` (128 files), metadata in `answers/sources.json` (3,977L, 159 entries), and contracts under `answers/contracts/` (36 files) into a single DocSpec job writing Parquet tables to `out/answers/`.
 When every table builds from every source and passes rules, `answers.py` writes `out/answers/finished.json` containing table checksums and a code checksum so `publish.py` can verify completeness.
 `--allow-missing` lets CI (`check.yml`) verify SQL syntax on public sources while leaving private-source columns empty (skipping strict rule failures on absent inputs).
 `publish.py` reads visitor copy from `columns.json`, `plain_words.json` and `wording.json`. Each approved change in `expected_changes.json` applies to specific file checksums.
@@ -44,8 +44,9 @@ When every table builds from every source and passes rules, `answers.py` writes 
 - **District ballots.** Only rows with general ballots determine contest scope in `answers/tables/district_ballot_records.sql`. A county can still contribute ranked ballots separately. `tests/test_silver_gold_wave_g2.py` covers district totals and public archive warnings.
 - **`expected_changes.json` must stay scoped:** Always bind `base` and `file` SHA-256 hashes (and `group` when restricted to one state/year) and reset `expected_changes.json` after publishing.
 - **Cast vote records:** `answers/tables/ballot_records.sql` admits Silver county rows only with positive single-winner evaluations and a reported residual count. `answers/tables/district_ballot_records.sql` weights both counts by the same district share before computing the rate for `mart_8`. The [county summary](../../answers/contracts/cvr_county_forensics_summary.json) explains which contests qualify.
-- **Contract count parity:** Every table artifact in `answers.ddk.json` (35) matches `answers/contracts/` (35).
+- **Contract count parity:** Every table artifact in `answers.ddk.json` (36) matches `answers/contracts/` (36).
 - **Error-placement invariants:** Keep CTE names lowercase (`[a-z]\w*`) in `answers/tables/known_errors.sql` so `answers.py:table_step` discovers leaf sources, normalize `code(scope)`, keep exact `array_has(string_to_array(marks, ';'), 'answers_lost')` spelling for `tests/test_corrections.py:MARKS`, exclude `NULL` `marks`, never escalate empty-`places` local errata (or `level='county_total'` / municipal-board / merged-city overrides like VA `51515->51019`) to `answers/tables/state_errors.sql` or `is_whole_county=true`, and keep `true AS any_error` on `answers/tables/county_errors.sql` / `answers/tables/office_errors.sql` for `mart_9_vcu_jurisdictions.sql` parity.
+- **Postal districts need `dim_postal_district`:** weekly scores write `DE-PA2` and quarterly reports `De-Pa2`, so joining their `district_name` columns directly matches 0 rows. A `unique` column in a new table's contract becomes a second key in the catalog (`publish.py:keys_of`), which DDK needs for a `many_to_one` link to it.
 - **FD-safe downloads & empty rule sets:** `published()` adopts `mkstemp` FDs with `os.fdopen(fd, "wb")` before `httpx.stream(...)` so HTTP errors close the FD and unlink the temp file; `unused_reasons()` handles empty `rules` without invalid SQL.
 
 ## DI Seams & Test Surface
@@ -69,6 +70,6 @@ When every table builds from every source and passes rules, `answers.py` writes 
 
 ## Refactor Backlog
 
-- **Large metadata file:** `answers/sources.json` (3,976L) is hard to review in diffs — consider verifying schema invariants via a concise validator or grouping cleanly when touching entries.
+- **Large metadata file:** `answers/sources.json` (3,977L) is hard to review in diffs — consider verifying schema invariants via a concise validator or grouping cleanly when touching entries.
 - **`answers.py` growth watch (917L):** Keep below ~1,000L; carve recipe assembly vs. verification/checksum helpers if adding new CLI modes.
 - **Test file sizing:** `tests/test_answer_tables.py` (2,047L) is the largest root test file; avoid adding unrelated table suites there when a focused `test_*.py` module fits better.

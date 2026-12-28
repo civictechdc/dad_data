@@ -15,9 +15,10 @@ live file it was written for and its `file` the new one, so a reason never cover
 later build. A reason about one state names it in `group`, so that it can't hide a change in another.
 
 `catalog.json` says where the catalog lives, which tables are retired, and where a new table belongs:
-which table it is like, its topics, its links and what it was made from. `linked` there lists the links
-to add between tables that are already published. `wording.json` holds the plain text of each table, and `publishers.json` the publishers and licenses that it names. `columns.json`
-describes the columns whose own contract doesn't. `--publish` and `--restore` need the storage keys in
+which table it is like, its topics, its links and what it was made from. `catalog_links.py` reads the
+rest of it: the links between published tables and to other catalogs, and the columns that share a
+meaning. `wording.json` holds the plain text of each table, and `publishers.json` the publishers and
+licenses that it names. `columns.json` describes the columns whose own contract doesn't. `--publish` and `--restore` need the storage keys in
 R2_ENDPOINT, R2_BUCKET_NAME, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY.
 """
 
@@ -54,6 +55,17 @@ import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
 from answers import CONTRACTS, FINISHED, ROOT, contract_columns, contract_path, finished, wrong_rows
+from catalog_links import (
+    add_links,
+    add_peer_links,
+    column_of,
+    link,
+    link_id,
+    merge_concepts,
+    read_peers,
+    unlinked_tables,
+    with_concepts,
+)
 import publish_gates
 from publish_gates import SURVEY_FILES, check_survey_freshness
 from publish_gates import validate_acceptance_caps as _validate_acceptance_caps
@@ -109,29 +121,6 @@ def carried_contract(dataset: dict, definition: dict) -> dict:
         **dataset["contract"],
         "schema": [{**definition, "id": definition["name"], "businessName": dataset["title"]}],
     }
-
-
-def with_concepts(tables: list[dict], concepts: list[dict]) -> None:
-    """Say what each column means, which the catalog lists apart from the contracts."""
-    columns = {
-        (table["table_name"], column["name"]): column
-        for table in tables
-        for column in table["contract"]["schema"][0]["properties"]
-    }
-    for concept in concepts:
-        links = {
-            "concept": concept["concept"],
-            "conceptKind": concept["conceptKind"],
-            "conceptDescription": concept.get("description"),
-        }
-        for field in concept["fields"]:
-            [name] = [step["field"] for step in field["path"]]
-            if column := columns.get((field["dataset"], name)):
-                column["customProperties"] = [
-                    {"vendor": "ddk", "property": key, "value": value}
-                    for key, value in links.items()
-                    if value
-                ]
 
 
 def product(item: dict, contracts: dict[str, dict]) -> dict:
@@ -339,16 +328,27 @@ def described_by(contract: dict) -> dict:
     }
 
 
+def key_field(column: dict) -> dict:
+    return {
+        "path": [{"field": column["name"]}],
+        "physicalType": column["physicalType"],
+        "virtual": False,
+    }
+
+
 def key_fields(name: str) -> list[dict]:
     """The columns that identify a row in a table, from its contract."""
     key = sorted(
         (c for c in contract_columns(name) if c.get("primaryKey")),
         key=lambda c: c["primaryKeyPosition"],
     )
-    return [
-        {"path": [{"field": c["name"]}], "physicalType": c["physicalType"], "virtual": False}
-        for c in key
-    ]
+    return [key_field(column) for column in key]
+
+
+def keys_of(name: str) -> list[list[dict]]:
+    """Each set of columns that identifies a row: the table's key, then each other unique column."""
+    others = [c for c in contract_columns(name) if c.get("unique") and not c.get("primaryKey")]
+    return [key_fields(name), *([key_field(column)] for column in others)]
 
 
 def field_names(fields: Iterable[dict]) -> list[str]:
@@ -419,24 +419,19 @@ def add_tables(descriptor: dict, concepts: list[dict], added: dict[str, dict]) -
         )
         columns = contract_columns(name)
         [identity, *_] = [i for i in descriptor["identities"] if i["dataset"] == like["table_name"]]
-        descriptor["identities"].append(identity | {"dataset": alias, "fields": key_fields(name)})
+        descriptor["identities"] += [
+            identity | {"dataset": alias, "fields": fields} for fields in keys_of(name)
+        ]
         for column, target in place["links"].items():
+            to = tables[target]["table_name"]
             descriptor["relationships"].append(
-                {
-                    "id": f"{descriptor['project_id'].removesuffix(':project')}:relationship:"
-                    f"{alias}-to-{tables[target]['table_name']}-{column.replace('_', '-').lower()}",
-                    "cardinality": "many_to_one",
-                    "match": "equal",
-                    "meaning": f"The row's match in the table {tables[target]['title']!r}.",
-                    "nulls": "skip",
-                    "resolution": "unresolved_allowed",
-                    "scope": "version_pair",
-                    "source": {"dataset": alias, "paths": [[{"field": column}]]},
-                    "target": {
-                        "dataset": tables[target]["table_name"],
-                        "paths": [[{"field": column}]],
-                    },
-                }
+                link(
+                    link_id(descriptor, alias, to, column),
+                    "many_to_one",
+                    f"The row's match in the table {tables[target]['title']!r}.",
+                    column_of(alias, column),
+                    column_of(to, column),
+                )
             )
         descriptor["derivations"] += [
             {"downstream": alias, "upstream": tables[source]["table_name"]}
@@ -449,31 +444,6 @@ def add_tables(descriptor: dict, concepts: list[dict], added: dict[str, dict]) -
                 if field["dataset"] == like["table_name"]
                 and field["path"][0]["field"] in {c["name"] for c in columns}
             ]
-
-
-def add_links(descriptor: dict, links: Iterable[dict[str, str]]) -> None:
-    """Link tables that the catalog already has. The next release carries each link over as it is."""
-    aliases = {table["contract_object"]: table["table_name"] for table in descriptor["tables"]}
-    prefix = f"{descriptor['project_id'].removesuffix(':project')}:relationship:"
-    known = {link["id"] for link in descriptor["relationships"]}
-    for link in links:
-        source, target = aliases[link["table"]], aliases[link["to"]]
-        name = f"{prefix}{source}-to-{target}-{link['column'].replace('_', '-').lower()}"
-        if name in known:
-            continue
-        descriptor["relationships"].append(
-            {
-                "id": name,
-                "cardinality": link["cardinality"],
-                "match": "equal",
-                "meaning": link["meaning"],
-                "nulls": "skip",
-                "resolution": "unresolved_allowed",
-                "scope": "version_pair",
-                "source": {"dataset": source, "paths": [[{"field": link["column"]}]]},
-                "target": {"dataset": target, "paths": [[{"field": link["to_column"]}]]},
-            }
-        )
 
 
 def retire_tables(descriptor: dict, names: Iterable[str]) -> None:
@@ -829,6 +799,7 @@ def publish_copies(
     descriptor = live_descriptor(manifest, catalog)
     before = {t["contract_object"]: t["members"] for t in descriptor["tables"]}
     keys = live_keys(descriptor)
+    merge_concepts(catalog["concepts"], SETTINGS["concepts"])
     add_tables(descriptor, catalog["concepts"], SETTINGS["added"])
     new = replace_tables(descriptor, folder) | replace_carried(descriptor, carried)
     follow_keys(descriptor)
@@ -845,6 +816,11 @@ def publish_copies(
         )
     add_links(descriptor, SETTINGS["linked"])
     retire_tables(descriptor, SETTINGS["retired"])
+    if found := unlinked_tables(descriptor):
+        advice = "Give each one a link in catalog.json, or the graph of our catalogs leaves it out."
+        sys.exit(
+            "\n".join(["Nothing was published. No link reaches these tables:", *found, advice])
+        )
     with_concepts(descriptor["tables"], catalog["concepts"])
     wording = json.loads((ROOT / "wording.json").read_text())
     add_wording(descriptor["tables"], wording)
@@ -853,15 +829,19 @@ def publish_copies(
     describe_columns(descriptor["tables"], json.loads((ROOT / "columns.json").read_text()))
     use_plain_words(descriptor["tables"], json.loads((ROOT / "plain_words.json").read_text()))
     shutil.rmtree(output, ignore_errors=True)
-    bundle = build_external_generation_bundle(
-        descriptor=descriptor,
-        destination=RemoteDestination(**DESTINATION),
-        output_dir=output,
-        storage=storage,
-        expected_prior_release_id=live["release_id"],
-        federation_url=live["federation"]["url"],
-        verify_schema_parity=False,  # verified locally below before uploading any Parquet to R2
-    )
+    with tempfile.TemporaryDirectory() as copies:
+        pins, peers = read_peers(SETTINGS["peers"], Path(copies))
+        add_peer_links(descriptor, SETTINGS["peers"], pins)
+        bundle = build_external_generation_bundle(
+            descriptor=descriptor,
+            destination=RemoteDestination(**DESTINATION),
+            output_dir=output,
+            storage=storage,
+            expected_prior_release_id=live["release_id"],
+            federation_url=live["federation"]["url"],
+            peer_catalogs=peers,
+            verify_schema_parity=False,  # verified locally below before uploading any Parquet to R2
+        )
     tables_by_key = {
         member["remote_key"]: table
         for table in descriptor["tables"]
