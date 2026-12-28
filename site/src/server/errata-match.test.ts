@@ -154,6 +154,27 @@ test('previously missed prefix and wildcard columns match their owning measures 
     }),
     true,
   );
+  // Positive planted controls for non-EAVS, reporting_score, and mart-prefixed columns
+  for (const [cols, measureKey] of [
+    ['spae_direct_wait_mean_minutes', 'wait_minutes'],
+    ['cycle4_total_spend_per_active_voter', 'spending_per_voter'],
+    ['regist_actv', 'spending_per_voter'],
+    ['cps_raked_disability_turnout_rate', 'disability_turnout_gap'],
+    ['mail_ret', 'reporting_score'],
+    ['medsl_pres_residual_votes', 'no_president_vote_rate'],
+    ['uf_vep', 'turnout_rate'],
+    ['eavs_cvap_est', 'turnout_rate'],
+  ] as const) {
+    assert.equal(
+      erratumMatchesPlace(makeErratum({ affected_columns: cols }), {
+        stateAbbr: 'TX',
+        year: 2024,
+        measureKey,
+      }),
+      true,
+      `${cols} should match ${measureKey}`,
+    );
+  }
 });
 
 test('unrelated measures do not over-match and UOCAVA/summary guards hold', () => {
@@ -257,6 +278,33 @@ test('year token and range matching avoids substring false positives and trims p
   assert.equal(erratumMatchesPlace(makeErratum({ years: '2020;2024' }), { stateAbbr: 'TX', year: 2022 }), false);
   assert.equal(erratumMatchesPlace(makeErratum({ years: '2016-2024' }), { stateAbbr: 'TX', year: 2020 }), true);
   assert.equal(erratumMatchesPlace(makeErratum({ years: '2016-2024' }), { stateAbbr: 'TX', year: 2014 }), false);
+  assert.equal(erratumMatchesPlace(makeErratum({ years: '2016–2024' }), { stateAbbr: 'TX', year: 2020 }), true);
+  assert.equal(erratumMatchesPlace(makeErratum({ years: '2016 - 2024' }), { stateAbbr: 'TX', year: 2024 }), true);
+  assert.equal(erratumMatchesPlace(makeErratum({ years: '2016 - 2024' }), { stateAbbr: 'TX', year: 2015 }), false);
+
+  assert.throws(
+    () => erratumMatchesPlace(makeErratum({}), { stateAbbr: 'TX', year: 2024, measureKey: 'nonexistent_measure' }),
+    /Unknown measureKey/,
+  );
+  assert.throws(
+    () => erratumMatchesPlace(makeErratum({}), { stateAbbr: 'TX', year: 2024, measureKey: 'toString' }),
+    /Unknown measureKey/,
+  );
+
+  assert.equal(
+    erratumMatchesPlace(
+      makeErratum({ state_abbr: 'CA', scope: 'jurisdiction', places: '607100000', affected_columns: 'prov_rej' }),
+      { stateAbbr: 'CA', fips: ' 6071 ', year: 2024, measureKey: 'provisional_rejection_per_1k' },
+    ),
+    true,
+  );
+  assert.equal(
+    erratumMatchesPlace(
+      makeErratum({ state_abbr: 'CA', scope: ' Statewide ', places: '607100000', affected_columns: 'prov_rej' }),
+      { stateAbbr: 'CA', fips: '06037', year: 2024, measureKey: 'provisional_rejection_per_1k' },
+    ),
+    true,
+  );
 
   const spacedPlaces = makeErratum({
     scope: 'jurisdiction',
@@ -356,4 +404,32 @@ test('real upstream_errata.csv rows match expected measures without over-flaggin
     pollingPlaceMatches.length > 100 && pollingPlaceMatches.length < errata.length / 2,
     `expected 100 < voters_per_polling_place matches < ${errata.length / 2}, got ${pollingPlaceMatches.length}`,
   );
+
+  const byId = new Map(errata.map((r) => [r.erratum_id, r]));
+  const assertRow = (id: string, measureKey: string, expected: boolean) => {
+    const row = byId.get(id);
+    assert.ok(row, `missing real erratum row ${id}`);
+    assert.equal(
+      erratumMatchesPlace(row, { stateAbbr: row.state_abbr!, measureKey }),
+      expected,
+      `${id} vs ${measureKey}`,
+    );
+  };
+
+  assertRow('AL_2024_UOCAVA_MAIL_DUPLICATION', 'mail_rejection_rate', false);
+  assertRow('AL_2024_UOCAVA_MAIL_DUPLICATION', 'mail_return_rate', false);
+  assertRow('AL_2024_UOCAVA_MAIL_DUPLICATION', 'uocava_rejection_rate', true);
+  assertRow('AL_2024_UOCAVA_MAIL_DUPLICATION', 'uocava_return_rate', true);
+  assertRow('TX_2012_HARDIN_MAIL_BALLOTS_AS_OVERSEAS', 'mail_return_rate', true);
+  assertRow('AZ_2024_MAIL_REJECTED_NOT_VOTES', 'mail_rejection_rate', true);
+  assertRow('AZ_2024_MAIL_REJECTED_NOT_VOTES', 'mail_return_rate', false);
+  assertRow('CO_2024_DROP_BOX_BALLOTS_TOO_LOW', 'mail_rejection_rate', false);
+  assertRow('CO_2024_DROP_BOX_BALLOTS_TOO_LOW', 'mail_return_rate', false);
+  assertRow('CO_2024_DROP_BOX_BALLOTS_TOO_LOW', 'dropboxes_per_100k', false);
+  assertRow('UT_2022_WASHINGTON_PREREG_ONLY_A3', 'purge_rate', false);
+  assertRow('UT_2022_MISSING_REGIST_TOT_INVERSION', 'turnout_rate', false);
+  assertRow('UT_2022_MISSING_REGIST_TOT_INVERSION', 'turnout_of_registered', true);
+  assertRow('NC_2024_WAKE_EARLY_SITES_COPIED', 'voters_per_polling_place', false);
+  assertRow('SD_2024_OVERSEAS_SENT_TOO_HIGH', 'uocava_rejection_rate', false);
+  assertRow('SD_2024_OVERSEAS_SENT_TOO_HIGH', 'uocava_return_rate', true);
 });

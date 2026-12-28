@@ -1,6 +1,6 @@
 # Dad Site Pod Brief (`docs/context/site.md`)
 
-- **Owned paths:** `site/**` (139 files / 82,208 LOC in `site/src/`, 23 test files, `site/e2e/`, `site/scripts/`, `site/design/`, `site/public/`, `site/package.json`), `.github/workflows/site.yml`
+- **Owned paths:** `site/**` (139 files / 82,298 LOC in `site/src/`, 23 test files, `site/e2e/`, `site/scripts/`, `site/design/`, `site/public/`, `site/package.json`), `.github/workflows/site.yml`
 - **Last verified commit:** `e69e15d` (2026-12-28)
 - **Expert pod:** `expert-site`
 - **Related briefs:** [INDEX.md](INDEX.md) · [TRADEOFFS.md](TRADEOFFS.md) · [tools.md](tools.md) · [quality-publish.md](quality-publish.md) · [answers.md](answers.md)
@@ -22,7 +22,7 @@ Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curat
   - `site/src/server/findings.ts:FINDING_RULES` (1,513L) — visitor-facing finding rules and place thresholds.
   - `site/src/server/topic-pages.ts:buildTopicCards` (1,185L) — topic cards, state reporting bars, and plain-language labels.
   - `site/src/server/analytics.ts:MUNICIPALITY_EAVS_STATES` (948L) — New England / county+board EAVS geography definitions, analytical helpers, and `erratumMatchesPlace` re-export.
-  - `site/src/server/errata-match.ts:erratumMatchesPlace` & `site/src/server/errata-match.ts:MEASURE_ERRATA_PATTERNS` (85L) — pure browser-safe measure/year/place errata matching across all `MEASURE_SPECS` and `RATES` keys.
+  - `site/src/server/errata-match.ts:erratumMatchesPlace` & `site/src/server/errata-match.ts:MEASURE_ERRATA_PATTERNS` (101L) — pure browser-safe measure/year/place errata matching across all `MEASURE_SPECS` and `RATES` keys.
   - `site/src/server/core-store.ts:MEASURE_SPECS` (998L) — typed measure specs and county-year store records.
 - Shared poller contract (cross-pod with `tools/wait_time_poller`):
   - `site/src/normalize.ts:ALLOWED_TELEMETRY_KEYS` & `site/src/normalize.ts:isForbiddenPiiField` (1,023L).
