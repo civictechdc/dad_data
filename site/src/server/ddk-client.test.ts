@@ -345,6 +345,7 @@ test('sedi8dd-xy8s: disk cache is disabled by default and writes nothing when un
   const cacheDir = await mkdtemp(path.join(os.tmpdir(), 'dad-parquet-disabled-'));
   t.after(async () => {
     if (savedEnv !== undefined) process.env.DAD_PARQUET_CACHE_DIR = savedEnv;
+    else delete process.env.DAD_PARQUET_CACHE_DIR;
     clearDdkCacheForTest();
     await rm(cacheDir, { recursive: true, force: true });
   });
@@ -570,11 +571,41 @@ test('sedi8dd-xy8s: disk cache prunes oldest entries by count/bytes and refuses 
   assert.notEqual(await bounded.get('rel-p', h2), null);
   assert.notEqual(await bounded.get('rel-p', h3), null);
 
-  // Symlinked cache entry must fail closed without reading outside target
+  // Byte-cap eviction drops oldest files until total bytes fit maxTotalBytes
+  const byteCacheDir = await mkdtemp(path.join(os.tmpdir(), 'dad-parquet-bytes-'));
+  t.after(async () => {
+    await rm(byteCacheDir, { recursive: true, force: true });
+  });
+  const byteBounded = createDiskParquetCache(byteCacheDir, {
+    maxEntries: 10,
+    maxTotalBytes: b1.byteLength + b2.byteLength,
+  });
+  await byteBounded.put('rel-b', h1, b1);
+  await utimes(path.join(byteCacheDir, 'rel-b', `${h1}.parquet`), new Date(1_000), new Date(1_000));
+  await byteBounded.put('rel-b', h2, b2);
+  await utimes(path.join(byteCacheDir, 'rel-b', `${h2}.parquet`), new Date(2_000), new Date(2_000));
+  await byteBounded.put('rel-b', h3, b3);
+  assert.equal(await byteBounded.get('rel-b', h1), null, 'oldest entry should be evicted by byte cap');
+  assert.notEqual(await byteBounded.get('rel-b', h2), null);
+  assert.notEqual(await byteBounded.get('rel-b', h3), null);
+
+  // Symlinked cache file must fail closed without reading outside target
   const outsideFile = path.join(outsideDir, 'secret.parquet');
   await writeFile(outsideFile, Buffer.from(b1));
   const symDir = path.join(cacheDir, 'rel-sym');
   await mkdir(symDir, { recursive: true });
   await symlink(outsideFile, path.join(symDir, `${h1}.parquet`));
   assert.equal(await bounded.get('rel-sym', h1), null);
+
+  // Symlinked <releaseId> subdirectory must fail closed on put(), get(), and mismatch unlink
+  const outsideTampered = path.join(outsideDir, `${h2}.parquet`);
+  await writeFile(outsideTampered, Buffer.from('outside-untouched'));
+  const outsideValid = path.join(outsideDir, `${h1}.parquet`);
+  await writeFile(outsideValid, Buffer.from(b1));
+  await symlink(outsideDir, path.join(cacheDir, 'rel-dir-link'));
+  await bounded.put('rel-dir-link', h3, b3);
+  assert.equal(await bounded.get('rel-dir-link', h1), null, 'must not read via symlinked release dir');
+  assert.equal(await bounded.get('rel-dir-link', h2), null, 'must not read/unlink via symlinked release dir');
+  assert.equal((await readFile(outsideTampered, 'utf8')), 'outside-untouched', 'outside file must survive mismatch');
+  assert.equal((await listAllFiles(outsideDir)).some((p) => p.includes(`${h3}.parquet`)), false, 'must not write outside');
 });

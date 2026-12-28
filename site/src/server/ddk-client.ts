@@ -177,7 +177,9 @@ async function fetchParquetBytes(
   try {
     return await promise;
   } finally {
-    downloadInFlight.delete(flightKey);
+    if (downloadInFlight.get(flightKey) === promise) {
+      downloadInFlight.delete(flightKey);
+    }
   }
 }
 
@@ -448,7 +450,9 @@ export async function loadParquetTable<T extends RawRow = RawRow>(
     }
     throw error;
   } finally {
-    tableInFlight.delete(cacheKey);
+    if (tableInFlight.get(cacheKey) === promise) {
+      tableInFlight.delete(cacheKey);
+    }
   }
 }
 

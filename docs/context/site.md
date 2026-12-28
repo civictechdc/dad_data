@@ -1,6 +1,6 @@
 # Dad Site Pod Brief (`docs/context/site.md`)
 
-- **Owned paths:** `site/**` (156 files / 90,428 LOC in `site/src/`, 28 test files, `site/e2e/`, `site/scripts/`, `site/design/`, `site/public/`, `site/package.json`)
+- **Owned paths:** `site/**` (156 files / 90,510 LOC in `site/src/`, 28 test files, `site/e2e/`, `site/scripts/`, `site/design/`, `site/public/`, `site/package.json`)
 - **Last verified commit:** `4e3222c` (2026-12-28)
 - **Expert pod:** `expert-site`
 - **Related briefs:** [INDEX.md](INDEX.md) · [TRADEOFFS.md](TRADEOFFS.md) · [tools.md](tools.md) · [quality-publish.md](quality-publish.md) · [answers.md](answers.md) · [devops-infra.md](devops-infra.md)
@@ -27,8 +27,8 @@ Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curat
   - `site/src/server/table-corrections-meta.ts:tableCorrectionsForAlias` & `site/src/server/table-corrections-meta.ts:allTableCorrectionSummaries` (207L) — dual-source (`site_overlay`, `build_applied`, raw-source `applied_downstream`) primary-source table-correction metadata surfaced on `/data/:alias` and `/how-we-know`.
   - `site/src/server/search.ts:searchIndex` & `site/src/server/search.ts:parseDistrictQuery` (577L) — pure browser-safe Stage-0 exact-pinned search across states, congressional districts, counties/FIPS, VCUs, all 9 topics (deduped against `leadQuestion`), findings, questions, measures, datasets, and underscore-normalized EAVS jargon queries.
   - `site/src/server/search-index.ts:buildSearchIndex` (81L) — server-side `/api/search-index` builder (injectable `loadDistricts` seam) populating 435+ districts and all 9 `TOPICS` for Express and static builds.
-  - `site/src/server/ddk-client.ts:loadParquetTable` & `site/src/server/ddk-client.ts:configureDdkClientForTest` (470L) — DDK manifest/Parquet loader with strict SHA-256 verification, per-URL in-flight download deduplication, opt-in `DAD_PARQUET_CACHE_DIR` disk cache, and test DI seam.
-  - `site/src/server/parquet-disk-cache.ts:createDiskParquetCache` & `site/src/server/parquet-disk-cache.ts:verifySha256Hex` (167L) — Node-only content-addressed Parquet byte cache (atomic `wx` temp-file rename, `lstat` symlink rejection, strict release/SHA-256 path guards, bounded mtime eviction).
+  - `site/src/server/ddk-client.ts:loadParquetTable` & `site/src/server/ddk-client.ts:configureDdkClientForTest` (474L) — DDK manifest/Parquet loader with strict SHA-256 verification, per-URL in-flight download deduplication, opt-in `DAD_PARQUET_CACHE_DIR` disk cache, and test DI seam.
+  - `site/src/server/parquet-disk-cache.ts:createDiskParquetCache` & `site/src/server/parquet-disk-cache.ts:verifySha256Hex` (214L) — Node-only content-addressed Parquet byte cache (atomic `wx` temp-file rename, `O_NOFOLLOW` + `realpath` release-dir symlink containment, strict release/SHA-256 path guards, bounded mtime eviction).
   - `site/src/server/core-store.ts:MEASURE_SPECS` (998L) — typed measure specs and county-year store records.
 - Shared poller contract (cross-pod with `tools/wait_time_poller`):
   - `site/src/normalize.ts:ALLOWED_TELEMETRY_KEYS` & `site/src/normalize.ts:isForbiddenPiiField` (1,023L).

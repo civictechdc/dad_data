@@ -1,5 +1,8 @@
+// Node-only content-addressed Parquet byte cache with strict SHA-256 verification,
+// symlink-safe containment, atomic writes, and bounded mtime eviction.
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { lstat, mkdir, readdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
+import { constants as fsConstants } from 'node:fs';
+import { lstat, mkdir, open, readdir, realpath, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 export interface ParquetByteCache {
@@ -16,6 +19,8 @@ const DEFAULT_MAX_ENTRIES = 256;
 const DEFAULT_MAX_TOTAL_BYTES = 512 * 1024 * 1024;
 const SAFE_RELEASE_ID_RE = /^[a-zA-Z0-9._-]{1,128}$/;
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/i;
+const READ_NOFOLLOW_FLAGS =
+  fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0);
 
 export function verifySha256Hex(bytes: ArrayBuffer, expectedHex: string): boolean {
   if (!SHA256_HEX_RE.test(expectedHex)) {
@@ -30,8 +35,15 @@ function bufferToArrayBuffer(buf: Buffer): ArrayBuffer {
   return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer;
 }
 
-function isEnoent(error: unknown): boolean {
-  return typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'ENOENT';
+function errorCode(error: unknown): string | undefined {
+  return typeof error === 'object' && error !== null && typeof (error as { code?: unknown }).code === 'string'
+    ? (error as { code: string }).code
+    : undefined;
+}
+
+function isMissingOrSymlinkOpenError(error: unknown): boolean {
+  const code = errorCode(error);
+  return code === 'ENOENT' || code === 'ELOOP' || code === 'ENOTDIR';
 }
 
 async function listCachedParquetFiles(
@@ -40,14 +52,14 @@ async function listCachedParquetFiles(
   const entries = await readdir(rootDir, { withFileTypes: true }).catch(() => []);
   const files: Array<{ filePath: string; size: number; mtimeMs: number }> = [];
   for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
+    if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
     const subDir = path.join(rootDir, entry.name);
     const subEntries = await readdir(subDir, { withFileTypes: true }).catch(() => []);
     for (const sub of subEntries) {
-      if (!sub.isFile() || !sub.name.endsWith('.parquet')) continue;
+      if (!sub.isFile() || sub.isSymbolicLink() || !sub.name.endsWith('.parquet')) continue;
       const filePath = path.join(subDir, sub.name);
-      const info = await stat(filePath).catch(() => null);
-      if (info) {
+      const info = await lstat(filePath).catch(() => null);
+      if (info && info.isFile() && !info.isSymbolicLink()) {
         files.push({ filePath, size: info.size, mtimeMs: info.mtimeMs });
       }
     }
@@ -95,7 +107,7 @@ export function createDiskParquetCache(
   const maxEntries = Math.max(1, options?.maxEntries ?? DEFAULT_MAX_ENTRIES);
   const maxTotalBytes = Math.max(1, options?.maxTotalBytes ?? DEFAULT_MAX_TOTAL_BYTES);
 
-  const resolveEntryPath = (releaseId: string, sha256: string): string | null => {
+  const resolveEntry = (releaseId: string, sha256: string): { releaseDir: string; target: string } | null => {
     if (
       releaseId === '.' ||
       releaseId === '..' ||
@@ -105,63 +117,98 @@ export function createDiskParquetCache(
     ) {
       return null;
     }
-    const target = path.resolve(rootDir, releaseId, `${sha256.toLowerCase()}.parquet`);
+    const releaseDir = path.resolve(rootDir, releaseId);
+    const target = path.resolve(releaseDir, `${sha256.toLowerCase()}.parquet`);
     const rel = path.relative(rootDir, target);
     if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
       return null;
     }
-    return target;
+    return { releaseDir, target };
+  };
+
+  /** Verifies `<rootDir>/<releaseId>` is a real non-symlink child directory of `realpath(rootDir)`. */
+  const verifyReleaseDirContained = async (releaseDir: string, releaseId: string): Promise<boolean> => {
+    let dirInfo;
+    try {
+      dirInfo = await lstat(releaseDir);
+    } catch (error) {
+      if (errorCode(error) === 'ENOENT') return false;
+      throw error;
+    }
+    if (dirInfo.isSymbolicLink() || !dirInfo.isDirectory()) {
+      return false;
+    }
+    let realRoot: string;
+    let realRelease: string;
+    try {
+      [realRoot, realRelease] = await Promise.all([realpath(rootDir), realpath(releaseDir)]);
+    } catch (error) {
+      if (errorCode(error) === 'ENOENT') return false;
+      throw error;
+    }
+    return path.relative(realRoot, realRelease) === releaseId;
   };
 
   return {
     async get(releaseId: string, sha256: string): Promise<ArrayBuffer | null> {
-      const target = resolveEntryPath(releaseId, sha256);
-      if (!target) {
+      const entry = resolveEntry(releaseId, sha256);
+      if (!entry || !(await verifyReleaseDirContained(entry.releaseDir, releaseId))) {
         return null;
       }
+      let fh;
       try {
-        const info = await lstat(target);
-        if (info.isSymbolicLink() || !info.isFile()) {
-          return null;
-        }
+        fh = await open(entry.target, READ_NOFOLLOW_FLAGS);
       } catch (error) {
-        if (isEnoent(error)) {
+        if (isMissingOrSymlinkOpenError(error)) {
           return null;
         }
         throw error;
       }
       let raw: Buffer;
       try {
-        raw = await readFile(target);
-      } catch (error) {
-        if (isEnoent(error)) {
+        const info = await fh.stat();
+        if (!info.isFile()) {
           return null;
         }
-        throw error;
+        raw = await fh.readFile();
+      } finally {
+        await fh.close();
       }
       const bytes = bufferToArrayBuffer(raw);
       if (!verifySha256Hex(bytes, sha256)) {
-        await unlink(target).catch(() => {});
+        if (await verifyReleaseDirContained(entry.releaseDir, releaseId)) {
+          await unlink(entry.target).catch(() => {});
+        }
         return null;
       }
       return bytes;
     },
 
     async put(releaseId: string, sha256: string, bytes: ArrayBuffer): Promise<void> {
-      const target = resolveEntryPath(releaseId, sha256);
-      if (!target || !verifySha256Hex(bytes, sha256)) {
+      const entry = resolveEntry(releaseId, sha256);
+      if (!entry || !verifySha256Hex(bytes, sha256)) {
         return;
       }
-      await mkdir(path.dirname(target), { recursive: true });
-      const tmp = `${target}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
+      await mkdir(rootDir, { recursive: true });
+      try {
+        await mkdir(entry.releaseDir);
+      } catch (error) {
+        if (errorCode(error) !== 'EEXIST') {
+          throw error;
+        }
+      }
+      if (!(await verifyReleaseDirContained(entry.releaseDir, releaseId))) {
+        return;
+      }
+      const tmp = `${entry.target}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
       try {
         await writeFile(tmp, Buffer.from(bytes), { flag: 'wx' });
-        await rename(tmp, target);
+        await rename(tmp, entry.target);
       } catch (error) {
         await unlink(tmp).catch(() => {});
         throw error;
       }
-      await pruneIfNeeded(rootDir, target, maxEntries, maxTotalBytes).catch(() => {});
+      await pruneIfNeeded(rootDir, entry.target, maxEntries, maxTotalBytes).catch(() => {});
     },
   };
 }
