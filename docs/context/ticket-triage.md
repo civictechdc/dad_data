@@ -1,7 +1,7 @@
 # Ticket Triage Specialist Brief (`docs/context/ticket-triage.md`)
 
 - **Owned paths:** `docs/context/ticket-triage.md` (audit-first read-only over primary `.tickets/`; mutates `.tickets/` only in explicit Execute Mode)
-- **Last verified commit:** `e69e15d` (2026-12-27)
+- **Last verified commit:** `bbbd69b` (2026-12-28)
 - **Expert pod:** `expert-triage`
 - **Related briefs:** [INDEX.md](INDEX.md) · [TRADEOFFS.md](TRADEOFFS.md) · [SWARM_MISSION.md](SWARM_MISSION.md) · [graph-explorer.md](graph-explorer.md) · [eavs-upstream.md](eavs-upstream.md)
 
@@ -27,6 +27,19 @@ Execute Mode runs only after explicit coordinator or user approval, applies edit
   - `.agents/skills/dad-data-ticket-triage/scripts/tk_cluster.py:cmd_hygiene` — audits open tickets for `missing_tags`, `non_canonical_tags` (`CANONICAL_TAGS`), `missing_priority`, `missing_acceptance`, `broken_file_ref`, `home_path_leak` (`_LEAK_PATS`), transitive `P0`/`P1` `priority_inversion`, and `eavs_fork_pin_reminder` (`FORK_PIN_PREFIXES`).
 - `.agents/skills/dad-data-ticket-triage/scripts/test_tk_cluster.py:TkClusterTest` (`476`L) — 13 pure-stdlib `unittest` cases covering empty/missing `.tickets/`, cache recovery, ranking, clustering, seams, cross-pod impact, path traversal/symlink escape rejection, `--semantic` removal, and planted negative controls.
 
+### Live Backlog Baseline (`bbbd69b`)
+
+- **Post-Wave-1 shape (55 total):** `47` open (`40` `open`, `7` `in_progress`; `1` P0, `22` P1, `20` P2, `4` P3), `8` closed (`5` Wave 1 completions + `3` Wave 2 exact-duplicate merges: `seicdd-kx4a` -> `seeufdd-v8sa`, `seicdd-zfqq` -> `seeufdd-ryit`, `seicdd-ud78` -> `seeufdd-9nd1`/`seeufdd-zuxy`/`seeufdd-k5bb`).
+- **Hygiene & graph gate:** `0` violations (`tk_cluster.py hygiene`, repaired from `17` across 8 open tickets), `0` dependency cycles (`tk dep cycle`), `6` `eavs_fork_pin_reminder` notices, `25` quarantined open tickets preserved untouched in status/priority, and `1` `>= 0.35` similarity pair (`seeufdd-9nd1` vs. `seeufdd-zuxy`, `0.471` — verified non-duplicate sibling DocSpec functions).
+- **Top P0/P1 seam hotspots (coordination bottlenecks):**
+  - `limits.json` (`6`: P0 `in_progress` `seqpedd-6fnn` + 5 `eavs-migration` P1s `seeufdd-9nd1`, `seeufdd-k5bb`, `seeufdd-ryit`, `seeufdd-v8sa`, `seeufdd-zuxy`).
+  - `tests/test_answer_tables.py` (`6`) & `tests/test_answers.py` (`4`) — 3-rule answer SQL & `eavs` asset migration (`sea7dd-7h8h`, `sea7dd-8zsh`, `sea7dd-9y34`, `seeufdd-159w`, `seeufdd-zuxy`, `sege0dd-0b4r`).
+  - `eavs_clc:eavs/fips.py` (`4`) & `eavs_clc:eavs/io.py` (`3`) — native DDK function ports (`seeufdd-9nd1`, `seeufdd-ryit`, `seeufdd-v8sa`, `seeufdd-zuxy`).
+  - `answers.ddk.json` (`3`), `answers.py` (`3`), `answers/assets/corrections.csv` (`3`), `answers/assets/upstream_errata.csv` (`3`) — errata/corrections & catalog migration (`sea7dd-8zsh`, `sea7dd-9y34`, `seeufdd-159w`, `seeufdd-k5bb`, `sege0dd-0b4r`, `sege0dd-il74`, `sej3dd-itpt`).
+  - `site/package.json` (`3`), `site/src/server/search.ts` (`2` `in_progress`: `sej3dd-ewv4`, `sesfdd-mp48`), `site/src/server/data-service.ts` (`2` P1; `5` all-priority).
+  - `publish.py` & `tests/test_publish.py` (`2` P1: `seqpedd-k0bv`, `seqpedd-lxt7`; `6`/`5` all-priority).
+  - `tools/nc_mail_arrival/reingest_nc_mail_dates.py` (`2` P1 `in_progress` privacy: `sesfdd-voyu`, `sestddd-kgoc`) and `tools/r2_silver_intake/r2_silver_intake/cli/normalize_r2_archives.py`, `tools/r2_silver_intake/r2_silver_intake/cli/normalize_r2_chunked.py`, `tools/r2_silver_intake/r2_silver_intake/cli/normalize_r2_silver.py` (`2` P1 each: `sesfdd-p78l`, `sestddd-fthg`).
+
 ## Invariants & Gotchas
 
 - **Share-worktree targeting:** Default `--repo-root` is `Path.cwd()`, which points to an isolated `share` worktree rather than the shared primary ledger. Always pass `--repo-root "$HOME/Work/dad_data"` to `tk_cluster.py` and `TICKETS_DIR="$HOME/Work/dad_data/.tickets"` to `tk`; never stage or commit `.tickets/`.
@@ -35,12 +48,13 @@ Execute Mode runs only after explicit coordinator or user approval, applies edit
 - **Stale cache vs. live filesystem:** `_load_cached_ticket` re-runs `_extract_seams` on every sync even on cache hits so newly created or deleted repo files immediately update `seams` and `broken_file_ref` (`test_stale_seam_cache_reverified_on_sync`).
 - **Path-traversal & symlink containment:** `_extract_seams` drops `..` segments and symlinks resolving outside `--repo-root` (`test_path_traversal_and_symlink_escape_rejected`).
 - **Scope limits of `cmd_hygiene`:** `cmd_hygiene` scans only `status != "closed"` tickets, does not check dependency cycles (run `tk dep cycle` separately in Execute Mode), coerces unknown `status` strings to `"open"` in `parse_ticket_text`, and uses case-sensitive `_LEAK_PATS` (unlike case-insensitive `.agents/skills/dad-data-expert-refactor-swarm/scripts/audit_context_briefs.py:_LEAK_PATTERNS`).
+- **Path-ref authoring rule:** Always write repo-relative paths (not bare filenames like `index.ts` or `schema_probe.py`), qualify remote R2 keys as full URLs (e.g., `https://dad.spicygov.ai/ddk-catalogs/eavs-clc/current.json`), and avoid fake non-existent `.py`/`.ts`/`.csv` paths for planned-new files so `_extract_seams` records real seams with zero `broken_file_ref` noise.
 - **`graph-insights` intake rule:** Every open `graph-insights` ticket from `expert-graph-explorer` must carry a reproducible witness query, keep the `"Unusual, not proven wrong"` uncertainty label until primary-filing verification, and route edits to the owning domain pod.
 
 ## DI Seams & Test Surface
 
 - **CLI injection seams:** `.agents/skills/dad-data-ticket-triage/scripts/tk_cluster.py:main(argv)` accepts `--repo-root`, `--cache-dir`, and `--json`, letting `.agents/skills/dad-data-ticket-triage/scripts/test_tk_cluster.py:_run_cli` test full CLI runs in isolated `tempfile.TemporaryDirectory` repos with zero shared-cache or working-tree side effects.
-- **Unit suite (13 tests, ~0.26s, pure stdlib):**
+- **Unit suite (13 tests, pure stdlib, `<1`s):**
   - `python3 -S -B -m unittest discover -s .agents/skills/dad-data-ticket-triage/scripts -p 'test_*.py' -v`
 - **Live audit-first triage sweep (read-only on primary `.tickets/`):**
   - `SCRIPT=.agents/skills/dad-data-ticket-triage/scripts/tk_cluster.py`
