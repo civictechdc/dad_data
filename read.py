@@ -222,19 +222,21 @@ def jsonapi_rows(client: httpx.Client, address: str, read: dict) -> list[dict]:
     rows, page = [], address
     while page:
         answer = checked_response(client.get(page), read).json()
+        refuse_private_file(_observed_keys([answer]), read)
         titles = {
             (found["type"], found["id"]): found["attributes"].get("title")
             or found["attributes"].get("name")
-            for found in answer.get("included", [])
+            for found in answer.get("included") or ()
         }
         for record in answer["data"]:
             row = {name: record["attributes"].get(name) for name in read["columns"]}
+            links = record.get("relationships") or {}
             for name in read["columns"]:
-                linked = record.get("relationships", {}).get(name, {}).get("data")
-                if linked:
+                if linked := (links.get(name) or {}).get("data"):
                     row[name] = titles[linked["type"], linked["id"]]
             rows.append(row)
-        page = answer["links"].get("next", {}).get("href")
+        following = answer["links"].get("next")
+        page = following["href"] if isinstance(following, dict) else following
     return rows
 
 
@@ -539,7 +541,7 @@ def read_cast_votes(content: bytes, read: dict) -> pa.Table:
     """
     lines = csv.reader(io.TextIOWrapper(unpacked(content, read), read.get("encoding", "utf-8-sig")))
     _, contests, _, own = ([cell.strip('="') for cell in next(lines)] for _ in range(4))
-    refuse_private_file(own, read)
+    refuse_private_file([*contests, *own], read)
     by = read.get("columns", [])
     choices: dict[str, list[int]] = {}
     for i, contest in enumerate(contests):
@@ -587,8 +589,8 @@ def read_cast_choices(content: bytes, read: dict) -> pa.Table:
     """
     lines = csv.reader(io.TextIOWrapper(unpacked(content, read), read.get("encoding", "utf-8-sig")))
     header = next(lines)
+    refuse_private_file(header, read)
     first = header.index("Ballot Style") + 1
-    refuse_private_file(header[:first], read)
     starts = [i for i in range(first, len(header)) if header[i]]
     contests = [
         (f"{header[start]} (Vote For={end - start})", start, end)
@@ -628,14 +630,14 @@ def read_ranked_votes(content: bytes, read: dict) -> pa.Table:
         counts = Counter()
         for name in _matching_zip_members(files, "CvrExport_*.json"):
             cvr_doc = json.loads(files.read(name))
-            refuse_private_file(_observed_keys([cvr_doc], max_depth=16), read)
+            refuse_private_file(_observed_keys([cvr_doc]), read)
             for ballot in cvr_doc["Sessions"]:
                 changed = ballot.get("Modified") or {}
                 version = changed if changed.get("IsCurrent") else ballot["Original"]
-                for card in version["Cards"]:
-                    for contest in card["Contests"]:
+                for card in version["Cards"] or ():
+                    for contest in card["Contests"] or ():
                         marks = {}
-                        for mark in contest["Marks"]:
+                        for mark in contest["Marks"] or ():
                             marks.setdefault(mark["Rank"], []).append(mark)
                         choices = []
                         for rank in range(1, max(contests[contest["Id"]]["NumOfRanks"], 1) + 1):
@@ -820,30 +822,25 @@ def _refuse_xml_dtd(content: bytes) -> None:
         raise ValueError("XML input contains forbidden DOCTYPE or ENTITY declaration")
 
 
-def _observed_keys(records: list, max_depth: int = 16) -> list[str]:
-    seen: list[str] = []
-    added: set[str] = set()
+def _observed_keys(records: list) -> list[str]:
+    """Every name at every depth. Nesting too deep to follow raises, so it can't hide a name."""
+    seen: dict[str, None] = {}
 
-    def walk(value: object, depth: int = 0) -> None:
-        if depth > max_depth:
-            return
+    def walk(value: object) -> None:
         if isinstance(value, dict):
             for key, inner in value.items():
-                if key not in added:
-                    added.add(key)
-                    seen.append(str(key))
-                walk(inner, depth + 1)
+                seen.setdefault(str(key))
+                walk(inner)
         elif isinstance(value, list):
             for item in value:
-                walk(item, depth + 1)
+                walk(item)
 
-    for record in records:
-        walk(record)
-    return seen
+    walk(records)
+    return [*seen]
 
 
 def read_xml(content: bytes, read: dict) -> pa.Table:
-    """Each part of the file that has the name in `rows` is a record."""
+    """Each part of the file that has the name in `rows` is a record. No attribute is kept."""
     _refuse_xml_dtd(content)
 
     def record(part: ElementTree.Element) -> object:
@@ -853,6 +850,8 @@ def read_xml(content: bytes, read: dict) -> pa.Table:
         return dict(zip(names, map(record, part), strict=True)) if names else part.text
 
     root = ElementTree.fromstring(content)
+    attributes = {name.rpartition("}")[2]: None for part in root.iter() for name in part.attrib}
+    refuse_private_file(attributes, read)
     return records_table([record(part) for part in root.iterfind(f".//{{*}}{read['rows']}")], read)
 
 

@@ -8,7 +8,7 @@
 ## Mental Model
 
 `ddk run` orchestrates source ingestion from `project.ddk.json` (230 artifacts) and invokes `read.py` to download raw files and emit plain-text Arrow tables.
-`read.py` (1,518L) **changes zero data values**: all cleaning, casting, and normalization live in SQL inside each source contract (`sources/*.json`, 169 non-survey `*.json` contracts / 186 non-survey files).
+`read.py` (1,517L) **changes zero data values**: all cleaning, casting, and normalization live in SQL inside each source contract (`sources/*.json`, 169 non-survey `*.json` contracts / 186 non-survey files).
 Four big formats stream incrementally out of ZIP/gzip archives via `read.py:STREAMED`; all other formats dispatch through `read.py:READERS`.
 Privacy and XML-bomb guards fail closed before values leave `read.py`: `read.py:PRIVATE` stops on voter-identifying columns and `read.py:XML_FORBIDDEN` rejects DTD/entity declarations.
 Custom table functions live in `functions/` (47 function subdirs + shared `functions/_eavs_core/` helper package); **0** `functions/` modules import `eavs` (all 47/47 pass DocSpec function tests; `pyproject.toml` holds the temporary `eavs` pin solely for `answers.py:347` until `seeufdd-159w` / `seeufdd-k5bb`, tracked in [eavs-upstream.md](eavs-upstream.md)).
@@ -18,7 +18,7 @@ Shared SQL/metadata fragments live in `shared/` (28 files), and `limits.json` ca
 
 - `read.py:READERS` — format dispatch table (15 formats: `csv`, `cast_choices`, `cast_votes`, `excel`, `fixed`, `html`, `json`/`socrata`/`usaspending`/`arcgis`/`jsonapi`, `parquet`, `pdf`, `ranked_votes`, `xml`).
 - `read.py:STREAMED` — formats unpacked incrementally (`csv`, `cast_choices`, `cast_votes`, `fixed`) to bound peak RAM.
-- `read.py:PRIVATE` & `read.py:refuse_private_file` — case-insensitive voter-PII guard (allows aggregate year columns such as `births2020`); `refuse_private_file` centrally normalizes headers/keys via `column_name()` across every reader, including `cast_votes`, `cast_choices`, and `ranked_votes` (recursively screening `CvrExport_*.json`, including top-level keys, `Original`/`Modified` even when inactive, `Marks`, and nested dicts, via `_observed_keys(..., max_depth=16)`).
+- `read.py:PRIVATE` & `read.py:refuse_private_file` — case-insensitive voter-PII guard (allows aggregate year columns such as `births2020`); `refuse_private_file` centrally normalizes headers/keys via `column_name()` across every reader, including `cast_votes` (contest titles too), `cast_choices` (the whole header), JSON:API answers, and `ranked_votes` (recursively screening `CvrExport_*.json`, including top-level keys, `Original`/`Modified` even when inactive, `Marks`, and nested dicts). `read.py:_observed_keys` follows JSON to any depth and raises if it can't. `read.py:read_xml` screens attribute names in the whole file but element names only inside the rows it reads: IRS 990 files name an `SSN` element elsewhere, so screening every element would stop those sources.
 - `read.py:_is_ignored_zip_member` & `read.py:_matching_zip_members` — wildcard ZIP archive filter normalizing `\` to `/` and skipping directory entries, `__MACOSX/` trees (case-insensitive), `._*` AppleDouble files, and `.DS_Store` across `files_inside()` and `read_ranked_votes()`, failing closed with `ValueError` when no real data member matches.
 - `read.py:XML_FORBIDDEN` — rejects `<!DOCTYPE` and `<!ENTITY` before XML parsing.
 - `read.py:MIRROR_KEY_RE` — strict SHA-256 content-addressed mirror key regex (`raw/dad_data_mirrors/<64-hex>/<filename>`).
@@ -45,7 +45,7 @@ Shared SQL/metadata fragments live in `shared/` (28 files), and `limits.json` ca
 ## DI Seams & Test Surface
 
 - Pure-Python dispatch: `READERS` maps format names to standalone readers accepting `(bytes | Path, read)`; `derive_eric_cycle_membership(..., timeline_path=...)`, `load_ct_town_table(ct_crosswalk_path=...)`, `run_notice_reason_shares`, and `run_state_survey_ratios` inject inputs directly with zero monkey-patching.
-- Fast tests (`tests/test_read.py`, 1,840L, 77 test functions / 107 items; `tests/test_contracts.py`, 104L, 5 test functions / 5 items; `tests/test_eric_membership.py`, 669L, 11 test functions / 38 items; `tests/test_precinct_towns.py`, 765L, 6 test functions / 6 items; `tests/test_notice_reason_shares.py`, 801L, 7 test functions / 7 items; `tests/test_state_survey_ratios.py`, 706L, 5 test functions / 5 items; total 111 test functions / 168 parametrized pytest items):
+- Fast tests (`tests/test_read.py`, 1,941L, 82 test functions / 115 items; `tests/test_contracts.py`, 104L, 5 test functions / 5 items; `tests/test_eric_membership.py`, 669L, 11 test functions / 38 items; `tests/test_precinct_towns.py`, 765L, 6 test functions / 6 items; `tests/test_notice_reason_shares.py`, 801L, 7 test functions / 7 items; `tests/test_state_survey_ratios.py`, 706L, 5 test functions / 5 items; total 116 test functions / 176 parametrized pytest items):
   - `uv run pytest tests/test_read.py tests/test_contracts.py tests/test_eric_membership.py tests/test_precinct_towns.py tests/test_notice_reason_shares.py tests/test_state_survey_ratios.py`
   - `uv run ddk check project.ddk.json && uv run ddk check answers.ddk.json`
   - `uv run docspec --limits limits.json test-functions --catalog functions` (all 47/47 functions tested & passing; requires `docspec` binary).
@@ -62,7 +62,6 @@ Shared SQL/metadata fragments live in `shared/` (28 files), and `limits.json` ca
 ## Refactor Backlog
 
 - **Drop `eavs` pin (`tk` `seeufdd-k5bb`, blocked only on `seeufdd-159w`):** Remove pinned `mikewolfd/eavs_clc` from `pyproject.toml`/`uv.lock` and prune temporary `pytest.importorskip("eavs")` parity tests across `tests/test_{eric_membership,precinct_towns,notice_reason_shares,state_survey_ratios}.py`.
-- **Reader PII & parser hardening (`tk` `sesw4dd-3ldj`):** Close XML-attribute PII, depth-16 JSON truncation, CVR row-2 headers, `'Marks': null`, and JSON:API null/string crashes in `read.py` (coordinating with `seicdd-w1e8` god-file split).
-- **God-file seam extraction (`tk` `seicdd-w1e8`):** `read.py` (1,518L) mixes HTTP/robots/R2 mirror fetching, archive streaming, format readers, and privacy guards — apply no-growth ratchet and split along those seams by coordinating `answers.py:recipe()` and `.github/workflows/survey.yml`.
+- **God-file seam extraction (`tk` `seicdd-w1e8`):** `read.py` (1,517L) mixes HTTP/robots/R2 mirror fetching, archive streaming, format readers, and privacy guards — apply no-growth ratchet and split along those seams by coordinating `answers.py:recipe()` and `.github/workflows/survey.yml`.
 - **ERIC timeline unification (with `expert-site`):** Reconcile `functions/eric_membership/eric_membership_timeline.csv` (`MN` `2014-08-01`) vs `site/src/data/eric_membership_timeline.csv` (`MN` `2014-09-01`) once `seeufdd-k5bb` drops `eavs`.
 - **Large contract config:** Review `functions/state_survey_ratios/function.json` (1,121L incl. 3 DocSpec tests) for repeated schema blocks if adding new survey metrics.
