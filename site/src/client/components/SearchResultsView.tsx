@@ -189,6 +189,50 @@ export function SearchResultsView({ data }: { data: SearchResponse }) {
           </div>
         </section>
       )}
+
+      {data.liveRows && data.liveRows.rows.length > 0 && (
+        <section aria-labelledby="res-live-rows">
+          <h2 id="res-live-rows" className="font-serif text-[24px] font-semibold m-0 mb-3">
+            Matching records ({data.liveRows.rows.length})
+          </h2>
+          <div className="space-y-2.5">
+            {data.liveRows.rows.map((row) => (
+              <div
+                key={`${row.dataset}:${row.key.join(':')}`}
+                className="dd-card p-4 flex flex-col sm:flex-row sm:items-start justify-between gap-2"
+              >
+                <div className="min-w-0">
+                  <Link
+                    to={`/data/${row.dataset}`}
+                    className="font-semibold text-[15px] text-[var(--blue)] no-underline hover:underline"
+                  >
+                    {row.title}
+                  </Link>
+                  {row.snippet && (
+                    <div className="text-[13px] text-[var(--ink-soft)] mt-0.5 line-clamp-2">
+                      {row.snippet}
+                    </div>
+                  )}
+                  {row.link && (
+                    <a
+                      href={row.link}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-block text-[12px] text-[var(--blue)] mt-1 underline"
+                    >
+                      Source record
+                    </a>
+                  )}
+                </div>
+                <div className="font-mono-data text-[12px] text-[var(--ink-muted)] shrink-0 sm:text-right">
+                  <div className="text-[var(--ink-soft)]">{row.dataset}</div>
+                  {row.date && <div>{row.date}</div>}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
     </>
   );
 }

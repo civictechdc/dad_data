@@ -27,6 +27,7 @@ import {
   getZipArea,
   searchAll,
 } from './data-service.js';
+import { defaultDdkSearchClient, isLiveDdkSearchEnabled } from './ddk-search-client.js';
 
 export type ApiResult =
   | { status: 200; json: unknown }
@@ -62,6 +63,54 @@ const exploreFilters = (q: URLSearchParams) => ({
 /** The first pattern that fits wins. `:x` stands for one part of the address. */
 const ROUTES: Array<[pattern: string, handler: Handler]> = [
   ['/api/ddk/summary', async () => ok(await getHomeSummary())],
+  [
+    '/api/ddk/search',
+    async (_, q) =>
+      ok(
+        await defaultDdkSearchClient().searchRows({
+          query: q.get('q') ?? '',
+          dataset: text(q, 'dataset'),
+          limit: int(q, 'limit'),
+          page: int(q, 'page'),
+          method: q.get('method')?.toUpperCase() === 'POST' ? 'POST' : 'GET',
+        }),
+      ),
+  ],
+  [
+    '/api/ddk/resolve',
+    async (_, q) => {
+      const keys = q.getAll('key').filter((v) => v.length > 0);
+      const encoding = text(q, 'keyEncoding');
+      return ok(
+        await defaultDdkSearchClient().resolveExactKey({
+          dataset: text(q, 'dataset') ?? '',
+          indexName: text(q, 'indexName'),
+          key: keys.length > 1 ? keys : (keys[0] ?? ''),
+          keyEncoding: encoding === 'raw' || encoding === 'at' || encoding === 'hex' || encoding === 'colon' ? encoding : undefined,
+          limit: int(q, 'limit'),
+        }),
+      );
+    },
+  ],
+  [
+    '/api/ddk/graph',
+    async (_, q) => {
+      const direction = text(q, 'direction');
+      return ok(
+        await defaultDdkSearchClient().graphNeighbors({
+          node: {
+            dataset: text(q, 'dataset') ?? '',
+            key: q.getAll('key').filter((v) => v.length > 0),
+          },
+          direction: direction === 'out' || direction === 'in' || direction === 'both' ? direction : undefined,
+          currentOnly: q.has('currentOnly') ? flag(q, 'currentOnly') : undefined,
+          asOfYear: int(q, 'asOfYear'),
+          limit: int(q, 'limit'),
+          cursor: text(q, 'cursor') ?? null,
+        }),
+      );
+    },
+  ],
   [
     '/api/findings',
     async (_, q) => ok({ findings: await getFindingsList({ question: text(q, 'question'), topic: text(q, 'topic') }) }),
@@ -111,7 +160,21 @@ const ROUTES: Array<[pattern: string, handler: Handler]> = [
   ['/api/explore/export.csv', async (_, q) => ({ status: 200, ...(await exportExploreCsv(exploreFilters(q))) })],
   ['/api/wait-times', async () => ok(await getWaitTimesPayload())],
   ['/api/method', async () => ok(await getMethodPayload())],
-  ['/api/search', async (_, q) => ok(await searchAll(q.get('q') ?? ''))],
+  [
+    '/api/search',
+    async (_, q) => {
+      const queryText = q.get('q') ?? '';
+      const base = await searchAll(queryText);
+      if (!isLiveDdkSearchEnabled()) return ok(base);
+      return ok(
+        await defaultDdkSearchClient().searchWithFallback(base, {
+          query: queryText,
+          dataset: text(q, 'dataset'),
+          limit: int(q, 'limit'),
+        }),
+      );
+    },
+  ],
   ['/api/search-index', async () => ok(await getSearchIndex())],
 ];
 

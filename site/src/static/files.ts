@@ -33,7 +33,15 @@ function cleanQuery(path: string, query: URLSearchParams): Array<[string, string
 
 /** The file for an address, when the answer may have been saved. */
 export function savedAnswer(path: string, query: URLSearchParams): SavedAnswer | null {
-  if (path === '/api/search' || path === '/api/vcu') return null;
+  if (
+    path === '/api/search' ||
+    path === '/api/vcu' ||
+    path === '/api/ddk/search' ||
+    path === '/api/ddk/resolve' ||
+    path === '/api/ddk/graph'
+  ) {
+    return null;
+  }
   const saved = SAVED_SETTINGS[path] ?? [];
   const settings = cleanQuery(path, query);
   const inName = settings.filter(([k]) => saved.includes(k));

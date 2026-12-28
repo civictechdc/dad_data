@@ -973,4 +973,5 @@ export interface SearchResponse {
     datasets: Array<{ alias: string; title: string; layer: string; rows: number; description: string }>;
   };
   totalCount: number;
+  liveRows?: import('./ddk-search-client.js').DdkLiveSearchPayload;
 }
