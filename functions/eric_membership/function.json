@@ -10,6 +10,8 @@
   ],
   "files": [
     "functions/eric_membership/run.py",
+    "functions/eric_membership/rules.py",
+    "functions/eric_membership/eric_membership_timeline.csv",
     "uv.lock"
   ],
   "inputs": {
@@ -111,6 +113,142 @@
           "eric_member_intercycle": "exited_mid_cycle"
         }
       ]
+    },
+    {
+      "name": "all intercycle statuses, operational exit, and territory",
+      "inputs": {
+        "state_years": [
+          {
+            "Year": 2022,
+            "State_Abbr": "HI"
+          },
+          {
+            "Year": 2022,
+            "State_Abbr": "LA"
+          },
+          {
+            "Year": 2022,
+            "State_Abbr": "PR"
+          },
+          {
+            "Year": 2022,
+            "State_Abbr": "VA"
+          },
+          {
+            "Year": 2024,
+            "State_Abbr": "HI"
+          },
+          {
+            "Year": 2024,
+            "State_Abbr": "LA"
+          },
+          {
+            "Year": 2024,
+            "State_Abbr": "PR"
+          },
+          {
+            "Year": 2024,
+            "State_Abbr": "VA"
+          },
+          {
+            "Year": 2026,
+            "State_Abbr": "HI"
+          },
+          {
+            "Year": 2026,
+            "State_Abbr": "LA"
+          },
+          {
+            "Year": 2026,
+            "State_Abbr": "PR"
+          },
+          {
+            "Year": 2026,
+            "State_Abbr": "VA"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "State_Abbr": "HI",
+          "Year": 2022,
+          "eric_member_election_day": false,
+          "eric_member_intercycle": "non_member"
+        },
+        {
+          "State_Abbr": "LA",
+          "Year": 2022,
+          "eric_member_election_day": false,
+          "eric_member_intercycle": "exited_mid_cycle"
+        },
+        {
+          "State_Abbr": "PR",
+          "Year": 2022,
+          "eric_member_election_day": false,
+          "eric_member_intercycle": "non_member"
+        },
+        {
+          "State_Abbr": "VA",
+          "Year": 2022,
+          "eric_member_election_day": true,
+          "eric_member_intercycle": "full_cycle_member"
+        },
+        {
+          "State_Abbr": "HI",
+          "Year": 2024,
+          "eric_member_election_day": false,
+          "eric_member_intercycle": "non_member"
+        },
+        {
+          "State_Abbr": "LA",
+          "Year": 2024,
+          "eric_member_election_day": false,
+          "eric_member_intercycle": "non_member"
+        },
+        {
+          "State_Abbr": "PR",
+          "Year": 2024,
+          "eric_member_election_day": false,
+          "eric_member_intercycle": "non_member"
+        },
+        {
+          "State_Abbr": "VA",
+          "Year": 2024,
+          "eric_member_election_day": false,
+          "eric_member_intercycle": "exited_mid_cycle"
+        },
+        {
+          "State_Abbr": "HI",
+          "Year": 2026,
+          "eric_member_election_day": true,
+          "eric_member_intercycle": "joined_mid_cycle"
+        },
+        {
+          "State_Abbr": "LA",
+          "Year": 2026,
+          "eric_member_election_day": false,
+          "eric_member_intercycle": "non_member"
+        },
+        {
+          "State_Abbr": "PR",
+          "Year": 2026,
+          "eric_member_election_day": false,
+          "eric_member_intercycle": "non_member"
+        },
+        {
+          "State_Abbr": "VA",
+          "Year": 2026,
+          "eric_member_election_day": true,
+          "eric_member_intercycle": "rejoined_mid_cycle"
+        }
+      ]
+    },
+    {
+      "name": "empty input",
+      "inputs": {
+        "state_years": []
+      },
+      "expected": []
     }
   ]
 }

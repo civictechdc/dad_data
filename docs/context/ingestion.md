@@ -1,17 +1,17 @@
 # Ingestion Pod Brief (`docs/context/ingestion.md`)
 
-- **Owned paths:** `read.py`, `sources/*` (excl. `survey_*`), `shared/`, `functions/`, `project.ddk.json`, `sources.odps.json`, `limits.json`, `pyproject.toml`, `uv.lock`, `tests/test_read.py`, `tests/test_contracts.py`
-- **Last verified commit:** `e69e15d` (2026-12-28)
+- **Owned paths:** `read.py`, `sources/*` (excl. `survey_*`), `shared/`, `functions/`, `project.ddk.json`, `sources.odps.json`, `limits.json`, `pyproject.toml`, `uv.lock`, `tests/test_read.py`, `tests/test_contracts.py`, `tests/test_eric_membership.py`
+- **Last verified commit:** `bbbd69b` (2026-12-28)
 - **Expert pod:** `expert-ingestion`
 - **Related briefs:** [INDEX.md](INDEX.md) · [TRADEOFFS.md](TRADEOFFS.md) · [answers.md](answers.md) · [quality-publish.md](quality-publish.md) · [eavs-upstream.md](eavs-upstream.md)
 
 ## Mental Model
 
 `ddk run` orchestrates source ingestion from `project.ddk.json` (230 artifacts) and invokes `read.py` to download raw files and emit plain-text Arrow tables.
-`read.py` (1,513L) **changes zero data values**: all cleaning, casting, and normalization live in SQL inside each source contract (`sources/*.json`, 169 non-survey `*.json` contracts / 186 non-survey files).
+`read.py` (1,528L) **changes zero data values**: all cleaning, casting, and normalization live in SQL inside each source contract (`sources/*.json`, 169 non-survey `*.json` contracts / 186 non-survey files).
 Four big formats stream incrementally out of ZIP/gzip archives via `read.py:STREAMED`; all other formats dispatch through `read.py:READERS`.
 Privacy and XML-bomb guards fail closed before values leave `read.py`: `read.py:PRIVATE` stops on voter-identifying columns and `read.py:XML_FORBIDDEN` rejects DTD/entity declarations.
-Custom table functions live in `functions/` (47 subdirs); four still import the pinned `eavs` package from `pyproject.toml` (tracked in [eavs-upstream.md](eavs-upstream.md)).
+Custom table functions live in `functions/` (47 subdirs); three still import the pinned `eavs` package from `pyproject.toml` (`precinct_towns`, `notice_reason_shares`, `state_survey_ratios`; tracked in [eavs-upstream.md](eavs-upstream.md)).
 Shared SQL/metadata fragments live in `shared/` (28 files), and `limits.json` caps ingestion at `compute_threads: 4` and 8 GiB memory/scratch.
 
 ## Architecture & Key Anchors
@@ -26,7 +26,7 @@ Shared SQL/metadata fragments live in `shared/` (28 files), and `limits.json` ca
 - `functions/notice_reason_shares/run.py:notice_reason_shares` — imports `eavs.state_topic_metrics`.
 - `functions/state_survey_ratios/run.py:KEYS` — imports 7 helpers from `eavs.state_topic_metrics` (config in `functions/state_survey_ratios/function.json`, 712L).
 - `functions/precinct_towns/rules.py:load_ct_town_table` — imports `eavs.fips` and `eavs.io` (note `eavs.io` was deleted upstream in `eavs_clc` `3a441c4`).
-- `functions/eric_membership/run.py:eric_membership` — imports `eavs.policy_survey`.
+- `functions/eric_membership/rules.py:derive_eric_cycle_membership` & `functions/eric_membership/eric_membership_timeline.csv` — native pure-Python/Arrow bitemporal ERIC timeline rules (`functions/eric_membership/run.py:eric_membership`, 0 `eavs` imports; 339L rules + 38L CSV, MIT-derived per `LICENSES/eavs_clc-MIT.txt`).
 - Config files: `project.ddk.json` (256L, 230 artifacts), `sources.odps.json` (227L), `limits.json` (`compute_threads: 4`, `batch_rows: 8192`).
 
 ## Invariants & Gotchas
@@ -37,13 +37,13 @@ Shared SQL/metadata fragments live in `shared/` (28 files), and `limits.json` ca
 - **Polite HTTP + robots:** `read.py` sends `USER_AGENT = "civictechdc/dad_data (+https://dad.spicygov.ai)"`, serializes per-host `Protego` robots checks (`_SITE_HOST_LOCKS`), caps `Retry-After` at 120s, and rejects HTML error stubs (`HTML_STUB`).
 - **Exact mirror key format:** Changing `MIRROR_KEY_RE` breaks compatibility with archived R2 mirrors in `DEFAULT_RAW_R2_BUCKET` (`dad-spicygov-raw`).
 - **DocSpec empty-column quirk:** Survey columns absent from a source arrive as all-null columns; `notice_reason_shares` explicitly calls `.dropna(axis=1, how="all")` before passing frames into `eavs` rules.
-- **Upstream `eavs` pin fragility:** `pyproject.toml` pins `eavs @ git+https://github.com/mikewolfd/eavs_clc@b670ddbd07...`; updating that SHA without migrating the 4 `functions/` imports will break `precinct_towns`, `notice_reason_shares`, `state_survey_ratios`, and `eric_membership`.
+- **Upstream `eavs` pin fragility:** `pyproject.toml` pins `eavs @ git+https://github.com/mikewolfd/eavs_clc@b670ddbd07...`; updating that SHA without migrating the remaining 3 `functions/` imports will break `precinct_towns`, `notice_reason_shares`, and `state_survey_ratios`.
 
 ## DI Seams & Test Surface
 
 - Pure-Python dispatch: `READERS` dictionary maps format names to standalone readers accepting `(bytes | Path, read)`.
-- Fast tests (`tests/test_read.py`, 1,714L, 74 test functions; `tests/test_contracts.py`, 98L, 5 test functions; 79 test functions / 96 parametrized pytest items):
-  - `uv run pytest tests/test_read.py tests/test_contracts.py`
+- Fast tests (`tests/test_read.py`, 1,747L, 74 test functions / 91 items; `tests/test_contracts.py`, 104L, 5 test functions / 5 items; `tests/test_eric_membership.py`, 400L, 8 test functions / 23 items; total 87 test functions / 119 parametrized pytest items):
+  - `uv run pytest tests/test_read.py tests/test_contracts.py tests/test_eric_membership.py`
   - `uv run ddk check project.ddk.json`
   - `uv run docspec --limits limits.json test-functions --catalog functions` (requires `docspec` binary).
 - Cross-pod check: changes to `read.py:survey_inputs_digest` require running `uv run pytest tests/test_publish.py`.
@@ -54,10 +54,10 @@ Shared SQL/metadata fragments live in `shared/` (28 files), and `limits.json` ca
 | --- | --- | --- | --- |
 | Format dispatch | One-function-per-format in `READERS` | Monolithic reader switch — couples unrelated formats and hurts isolation | `read.py:READERS` |
 | Polite HTTP retries | Per-host locks + `Protego` robots + jittered retries | Unthrottled parallel fetches — triggers portal `429`/`5xx` blocks | `read.py:_SITE_HOST_LOCKS` |
-| `eavs` pin retention | Temporary pin to `b670ddbd07` until 4 `functions/` imports migrate | Bumping to `7150dac` now — breaks deleted `eavs.io` / `state_topic_metrics` / `policy_survey` | [TRADEOFFS.md](TRADEOFFS.md) §1 · [eavs-upstream.md](eavs-upstream.md) |
+| `eavs` pin retention | Temporary pin to `b670ddbd07` until remaining 3 `functions/` imports migrate | Bumping to `7150dac` now — breaks deleted `eavs.io` / `state_topic_metrics` | [TRADEOFFS.md](TRADEOFFS.md) §1 · [eavs-upstream.md](eavs-upstream.md) |
 
 ## Refactor Backlog
 
-- **God-file seam extraction (`tk` `seicdd-w1e8`):** `read.py` (1,513L) mixes HTTP/robots/R2 mirror fetching, archive streaming, format readers, and privacy guards — apply no-growth ratchet and split along those seams only by coordinating `answers.py:recipe()` and `.github/workflows/survey.yml`.
-- **Native-DDK migration (with `expert-eavs-upstream`):** Replace the 4 `eavs.*` imports in `functions/` so `pyproject.toml` can drop the pinned `mikewolfd/eavs_clc` dependency.
+- **God-file seam extraction (`tk` `seicdd-w1e8`):** `read.py` (1,528L) mixes HTTP/robots/R2 mirror fetching, archive streaming, format readers, and privacy guards — apply no-growth ratchet and split along those seams only by coordinating `answers.py:recipe()` and `.github/workflows/survey.yml`.
+- **Native-DDK migration (with `expert-eavs-upstream`):** Replace the remaining 3 `eavs.*` imports in `functions/` (`precinct_towns`, `notice_reason_shares`, `state_survey_ratios`; `eric_membership` migrated to `functions/eric_membership/rules.py`) so `pyproject.toml` can drop the pinned `mikewolfd/eavs_clc` dependency.
 - **Large contract config:** Review `functions/state_survey_ratios/function.json` (712L) for repeated schema blocks if adding new survey metrics.
