@@ -19,7 +19,6 @@ import {
 import {
   boolVal,
   buildDreAuditSummary,
-  buildStateReportingSummary,
   computeStateMetric,
   getAvailableYearsForMeasure,
   getCountyUniverseForMeasure,
@@ -38,6 +37,7 @@ import {
 import { caseSummary } from './case-summaries.js';
 import type { RateKey } from './offices.js';
 import { loadCheckTests } from './sources.js';
+import { buildStateReportingSummary } from './reporting.js';
 import { capitalize, countOf, countStates, fractionWords, joinWithLimit, perHundred, perHundredShort, yearSpan } from './narrative.js';
 import { QUESTION_BY_SLUG, QUESTIONS } from './questions.js';
 import type { FindingDetail, QuestionDetailResponse, QuestionOverview } from './types.js';

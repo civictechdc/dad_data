@@ -678,51 +678,6 @@ export function buildDreAuditSummary(store: CoreStore) {
   };
 }
 
-/**
- * Canonical EAVS reporting completeness summary across 50 states + D.C.
- * Shared across Home, Missing Data question, and Missing Data finding so thresholds
- * (statesBelow80) and medians never diverge.
- */
-export function buildStateReportingSummary(store: CoreStore, year: number) {
-  const states = Array.from(store.statesByAbbr.values())
-    .filter((s) => !s.isTerritory)
-    .map((st) => {
-      const row = store.scoreStateByStateYear.get(`${year}:${st.abbr}`);
-      const rep = cleanNumeric(row?.reported_of_applicable_share, { maxRate: 1 }) ?? 0;
-      const na = cleanNumeric(row?.not_available_of_applicable_share, { maxRate: 1 }) ?? 0;
-      const blank = cleanNumeric(row?.blank_and_anomaly_of_applicable_share, { maxRate: 1 }) ?? 0;
-      const nappl = cleanNumeric(row?.not_applicable_share, { maxRate: 1 }) ?? 0;
-      return {
-        stateAbbr: st.abbr,
-        stateName: st.name,
-        reported: rep,
-        reportedPct: Math.round(rep * 1000) / 10,
-        notAvailablePct: Math.round(na * 1000) / 10,
-        blankPct: Math.round(blank * 1000) / 10,
-        notApplicablePct: Math.round(nappl * 1000) / 10,
-        tier: str(row?.completeness_tier) || 'unscored',
-        jurisdictions: cleanNumeric(row?.jurisdictions) ?? 0,
-      };
-    });
-  const q = computeQuantiles(states.map((s) => s.reported));
-  const below80 = states.filter((s) => s.reported < LOW_REPORTING_THRESHOLD).sort((a, b) => a.reported - b.reported);
-  const above90 = states.filter((s) => s.reported >= HIGH_REPORTING_THRESHOLD);
-  const sortedAsc = [...states].sort((a, b) => a.reported - b.reported);
-  const sortedDesc = [...states].sort((a, b) => b.reportedPct - a.reportedPct);
-  return {
-    states: sortedDesc,
-    sortedAsc,
-    below80,
-    above90Count: above90.length,
-    below80Count: below80.length,
-    median: q?.median ?? null,
-    medianPct: Math.round(((q?.median ?? 0) * 1000)) / 10,
-    p25: q?.p25 ?? null,
-    p75: q?.p75 ?? null,
-    lowestState: sortedAsc[0] ?? null,
-  };
-}
-
 /** The size and rural share that a county is compared within. Null when we don't know its size. */
 export const peerGroupOf = (c: CountyYearRecord) =>
   computePeerBucket(c.groupVoters, c.ruralPct, { isStatisticalCountyRollup: c.isStatisticalCountyRollup });
@@ -856,6 +811,17 @@ export function stateHeldBack(store: CoreStore, stateAbbr: string, year: number)
   return heldBackForState(year, stateAbbr, store.statesByAbbr.get(stateAbbr)?.name ?? stateAbbr, untraceable(store, stateAbbr, year), everywhere, (kinds) =>
     filedCounts(store.officesByStateYear.get(`${year}:${stateAbbr}`) ?? [], kinds),
   );
+}
+
+/** A state's registered voters and ballots cast, unless wrong local numbers throw the total off. */
+export function stateTotals(store: CoreStore, stateAbbr: string, year: number) {
+  const m1 = store.mart1ByStateYear.get(`${year}:${stateAbbr}`);
+  const heldBack = stateHeldBack(store, stateAbbr, year);
+  const held = new Set(heldBack?.counts);
+  return {
+    registeredVoters: held.has('registered') ? null : cleanNumeric(m1?.eavs_regist_tot) || null,
+    turnoutTotal: held.has('ballots') ? (heldBack?.official?.ballots ?? null) : cleanNumeric(m1?.eavs_turnout_tot) || null,
+  };
 }
 
 /** A state's offices, or null when its total is wrong and nothing shows which offices are to blame. */

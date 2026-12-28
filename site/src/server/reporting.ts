@@ -1,0 +1,230 @@
+// How completely the states answer the federal survey: each state's score, and the finding about the ones that left
+// the most out. Pure functions over the loaded store.
+
+import { cleanNumeric, computeQuantiles, erratumMatchesPlace, formatMeasureValue } from './analytics.js';
+import { HIGH_REPORTING_THRESHOLD, LOW_REPORTING_THRESHOLD, MEASURE_SPECS, str, type CoreStore } from './core-store.js';
+import { ELECTION_OFFICE_LINK, FINDING_RULES, isPresent, KIND_LABEL, median, pageOf } from './finding-parts.js';
+import { countOf, fractionWords, makeCheck, yearSpan } from './narrative.js';
+import type { CheckItem, FindingDetail, TimeSeriesPoint } from './types.js';
+
+/**
+ * Canonical EAVS reporting completeness summary across 50 states + D.C.
+ * Shared across Home, Missing Data question, and Missing Data finding so thresholds
+ * (statesBelow80) and medians never diverge.
+ */
+export function buildStateReportingSummary(store: CoreStore, year: number) {
+  const states = Array.from(store.statesByAbbr.values())
+    .filter((s) => !s.isTerritory)
+    .flatMap((st) => {
+      const row = store.scoreStateByStateYear.get(`${year}:${st.abbr}`);
+      const rep = cleanNumeric(row?.reported_of_applicable_share, { maxRate: 1 });
+      // A state without a score didn't answer 0%. It has no place in the count, the order or the typical state.
+      if (rep === null) return [];
+      const na = cleanNumeric(row?.not_available_of_applicable_share, { maxRate: 1 }) ?? 0;
+      const blank = cleanNumeric(row?.blank_and_anomaly_of_applicable_share, { maxRate: 1 }) ?? 0;
+      const nappl = cleanNumeric(row?.not_applicable_share, { maxRate: 1 }) ?? 0;
+      return [{
+        stateAbbr: st.abbr,
+        stateName: st.name,
+        reported: rep,
+        reportedPct: Math.round(rep * 1000) / 10,
+        notAvailablePct: Math.round(na * 1000) / 10,
+        blankPct: Math.round(blank * 1000) / 10,
+        notApplicablePct: Math.round(nappl * 1000) / 10,
+        tier: str(row?.completeness_tier) || 'unscored',
+        jurisdictions: cleanNumeric(row?.jurisdictions) ?? 0,
+      }];
+    });
+  const q = computeQuantiles(states.map((s) => s.reported));
+  const below80 = states.filter((s) => s.reported < LOW_REPORTING_THRESHOLD).sort((a, b) => a.reported - b.reported);
+  const above90 = states.filter((s) => s.reported >= HIGH_REPORTING_THRESHOLD);
+  const sortedAsc = [...states].sort((a, b) => a.reported - b.reported);
+  const sortedDesc = [...states].sort((a, b) => b.reportedPct - a.reportedPct);
+  return {
+    states: sortedDesc,
+    sortedAsc,
+    below80,
+    above90Count: above90.length,
+    below80Count: below80.length,
+    median: q?.median ?? null,
+    medianPct: Math.round(((q?.median ?? 0) * 1000)) / 10,
+    p25: q?.p25 ?? null,
+    p75: q?.p75 ?? null,
+    lowestState: sortedAsc[0] ?? null,
+  };
+}
+
+/** Years the state reporting score covers, oldest first. */
+export function scoreYears(store: CoreStore): number[] {
+  return [...new Set([...store.scoreStateByStateYear.keys()].map((k) => Number(k.split(':')[0])))].sort((a, b) => a - b);
+}
+
+export function buildMissingFinding(store: CoreStore): FindingDetail | null {
+  const years = scoreYears(store);
+  const year = store.latestYear;
+  if (!years.includes(year)) return null;
+  const question = pageOf('missing');
+  const spec = MEASURE_SPECS.reporting_score!;
+  const rep = buildStateReportingSummary(store, year);
+  const low = rep.below80;
+  if (low.length === 0) return null;
+
+  const cutPct = Math.round(LOW_REPORTING_THRESHOLD * 100);
+  const scoreOf = (abbr: string, yr: number) =>
+    cleanNumeric(store.scoreStateByStateYear.get(`${yr}:${abbr}`)?.reported_of_applicable_share, { maxRate: 1 });
+  const pct = (v: number | null) => formatMeasureValue(v, 'score');
+  const priorYear = [...years].reverse().find((y) => y < year) ?? null;
+
+  const series: TimeSeriesPoint[] = years.map((yr) => {
+    const q = computeQuantiles(rep.states.map((s) => scoreOf(s.stateAbbr, yr)));
+    return { year: yr, value: q?.median ?? null, peerMedian: null, peerP25: q?.p25 ?? null, peerP75: q?.p75 ?? null };
+  });
+
+  const countyMedians = low
+    .map((s) => median((store.countiesByYear.get(year) ?? []).filter((c) => c.stateAbbr === s.stateAbbr).map((c) => c.reportingPct)))
+    .filter(isPresent);
+  const lowCountyStates = countyMedians.filter((m) => m < LOW_REPORTING_THRESHOLD).length;
+  const priorScores = priorYear === null ? [] : low.map((s) => scoreOf(s.stateAbbr, priorYear)).filter(isPresent);
+  const lowBefore = priorScores.filter((v) => v < LOW_REPORTING_THRESHOLD).length;
+  const withErrata = low.filter((s) =>
+    (store.errataByState.get(s.stateAbbr) ?? []).some((e) => erratumMatchesPlace(e, { stateAbbr: s.stateAbbr, year })),
+  ).length;
+
+  const checks: CheckItem[] = [
+    makeCheck(
+      'state-score',
+      `State reporting scores, ${year}`,
+      low.length > 0,
+      `${countOf(low.length, 'state')} answered fewer than ${cutPct} in every 100 questions that apply to them. The typical state answered ${rep.median === null ? 'an unknown share' : Math.round(rep.median * 100)}.`,
+      `Lowest: ${rep.sortedAsc.slice(0, 5).map((s) => `${s.stateAbbr} ${pct(s.reported)}`).join(', ')}.`,
+    ),
+    makeCheck(
+      'county-scores',
+      `County reporting scores, ${year}`,
+      countyMedians.length === 0 ? null : lowCountyStates * 2 > countyMedians.length,
+      `The typical county was also below ${cutPct} in ${lowCountyStates} of these ${countyMedians.length} states, so the gaps are not from a few large offices.`,
+      'Median county reported_of_applicable_share within each listed state.',
+    ),
+    makeCheck(
+      'election-before',
+      priorYear === null ? 'The election before' : `State reporting scores, ${priorYear}`,
+      priorScores.length === 0 ? null : lowBefore * 2 > priorScores.length,
+      priorScores.length === 0
+        ? 'There is no earlier score to compare with.'
+        : `${lowBefore} of these states were also below ${cutPct} in ${priorYear}.`,
+      `n=${priorScores.length} with a ${priorYear ?? 'prior'} score.`,
+    ),
+    makeCheck(
+      'known-errors',
+      'Our list of known reporting errors',
+      withErrata * 2 > low.length,
+      `${withErrata} of these ${low.length} states also have a known reporting error for ${year}.`,
+      `${store.errataRows.length.toLocaleString('en-US')} entries in the public list, all years.`,
+    ),
+  ];
+  const agree = checks.filter((c) => c.agrees).length;
+  if (agree < FINDING_RULES.minPatternChecks) return null;
+
+  const lowest = rep.lowestState;
+  const id = `pattern-missing-reporting-${year}`;
+  const sentence =
+    `The typical state answered ${rep.median === null ? 'most' : `${Math.round(rep.median * 100)} in every 100`} questions in ${year}.` +
+    (lowest ? ` ${lowest.stateName} answered the fewest, at ${Math.round(lowest.reported * 100)}.` : '');
+
+  return {
+    id,
+    kind: 'pattern',
+    kindLabel: KIND_LABEL.pattern,
+    questionSlug: question.slug,
+    questionTitle: question.title,
+    topicSlug: question.topic.slug,
+    topicName: question.topic.name,
+    title: `${countOf(low.length, 'state')} left more than ${fractionWords(1 - LOW_REPORTING_THRESHOLD)} of the federal election survey unanswered in ${year}`,
+    subtitle: `${sentence} Where answers are missing, nobody can tell from this survey how those elections ran.`,
+    plainSentence: sentence,
+    placeName: countOf(low.length, 'state'),
+    stateAbbr: null,
+    countyFips: null,
+    year,
+    checksAgree: agree,
+    checksTotal: checks.length,
+    status: 'lower',
+    statusLabel: 'Lower than most',
+    headlineNumber: countOf(low.length, 'state'),
+    technicalStat: `${low.length} of ${rep.states.length} below ${cutPct}%; median ${pct(rep.median)}; lowest ${lowest?.stateAbbr ?? 'n/a'} (${pct(lowest?.reported ?? null)})`,
+    measureKey: spec.key,
+    measureLabel: spec.label,
+    measureUnit: spec.unit,
+    value: rep.median,
+    peerMedian: rep.median,
+    peerP25: rep.p25,
+    peerP75: rep.p75,
+    peerGroupLabel: '50 states and D.C.',
+    peerCount: rep.states.length,
+    wilsonCI: null,
+    formattedWilsonCI: null,
+    zScore: null,
+    numerator: null,
+    denominator: null,
+    reportingScore: rep.median,
+    series,
+    seriesLabel: 'Median state reporting score',
+    seriesDescription: `The typical state's reporting score, ${yearSpan(years)}. The band shows where the middle half of states fall.`,
+    csvExportUrl: `/api/findings/${id}/export.csv`,
+    stateMultiples: {
+      heading: 'Which states left the most out?',
+      description: `Each state below ${cutPct} in every 100 in ${year}, and how its score moved since ${years[0]}.`,
+      unit: 'score',
+      initialVisibleCount: 8,
+      items: low.map((s) => {
+        const pts = years.map((yr) => ({ year: yr, value: scoreOf(s.stateAbbr, yr) }));
+        const before = priorYear === null ? null : scoreOf(s.stateAbbr, priorYear);
+        const dropped = before !== null && before >= LOW_REPORTING_THRESHOLD;
+        const improved = before !== null && !dropped && s.reported - before > 0.02;
+        return {
+          stateAbbr: s.stateAbbr,
+          stateName: s.stateName,
+          eventYear: null,
+          tag: dropped ? `FELL BELOW ${cutPct}%` : improved ? 'ROSE, STILL LOW' : before === null ? 'NO EARLIER SCORE' : `STAYED BELOW ${cutPct}%`,
+          tone: improved ? ('blue' as const) : before === null ? ('neutral' as const) : ('orange' as const),
+          beforeValue: before,
+          afterValue: s.reported,
+          formattedBefore: pct(before),
+          formattedAfter: pct(s.reported),
+          points: pts,
+        };
+      }),
+    },
+    checks,
+    context: [
+      {
+        id: 'blank-not-zero',
+        source: 'How we handle blanks',
+        plainSummary: 'We never count a blank as zero. “Not available” and blank answers lower the reporting score; questions that do not apply are left out of both the score and every rate.',
+        technicalDetail: 'EAVS codes -99 (not available), -88 (does not apply), and genuine 0 are kept strictly apart. Only -99 and blank/anomaly cells lower the reporting score; -88 is excluded from applicable_cells.',
+      },
+    ],
+    unknowns: [
+      'What the missing answers would have shown.',
+      'Why a question was left out. Some state systems do not track the detail the survey asks for.',
+      'Whether the state publishes the same number somewhere else.',
+    ],
+    action: {
+      heading: 'What can I do?',
+      body: 'If your state is on this list: ask your election office whether it keeps these numbers and will report them next time.',
+      links: [ELECTION_OFFICE_LINK],
+    },
+    glossary: [
+      { term: 'Reporting score', plain: 'Of the federal survey questions that apply to an office, the share it answered with a number.' },
+      { term: 'Checks agree', plain: 'Comparisons with other places, other years or other records point the same way. Many use the same federal survey, so they cannot rule out a mistake in what an office reported.' },
+    ],
+    nextLinks: [
+      { label: question.title, description: question.shortDesc, to: question.path },
+      {
+        label: 'Known reporting errors',
+        description: `The ${store.errataRows.length.toLocaleString('en-US')} problems we know about, and what we do with each.`,
+        to: '/how-we-know#errata',
+      },
+    ],
+  };
+}

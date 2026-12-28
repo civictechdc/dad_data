@@ -10,7 +10,7 @@
 `site/` builds and serves `vote.civictechdc.org` using React 19, TypeScript 5.8, Vite 8, Tailwind v4, Express 5, and `hyparquet` (`hyparquet-compressors`).
 The site runs in two modes from the same data core: a live Express 5 server (`dist/server.js`) and a plain-file static export (`site/src/static/build.ts` -> `dist/site/`).
 Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curated CSVs from `answers/assets/` during `npm run build`.
-`site/src/server/data-service.ts` (3,379L) is the central loader/query facade building the in-memory `CoreStore` consumed by findings, topic pages, analytics, search index, and static generation.
+`site/src/server/data-service.ts` (2,879L) is the central loader/query facade building the in-memory `CoreStore` consumed by findings, topic pages, analytics, search index, and static generation.
 `site/src/normalize.ts` (1,023L) and `site/src/data/feeds.json` (1,540L) are the **canonical wait-time feed contract** shared with `tools/wait_time_poller` (`expert-silver-tools`).
 `.github/workflows/site.yml` gates `site/**` and `answers/assets/**` with `tsc --noEmit`, unit + live tests, Express Playwright E2E, static build/tests, and static Playwright E2E + smoke checks.
 
@@ -18,9 +18,11 @@ Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curat
 
 - `site/package.json` — scripts (`dev`, `build`, `build:static`, `typecheck`, `test`, `test:unit`, `test:live`, `test:static`, `test:e2e`, `test:e2e:static`, `test:smoke:static`).
 - Server data & analytics layer:
-  - `site/src/server/data-service.ts:buildCoreStoreFromTables` & `site/src/server/data-service.ts:withCoreStoreForTest` (3,379L) — Parquet column projections, `CoreStore` assembly, and test injection seam.
-  - `site/src/server/findings.ts:FINDING_RULES` (1,513L) — visitor-facing finding rules and place thresholds.
-  - `site/src/server/topic-pages.ts:buildTopicCards` (1,185L) — topic cards, state reporting bars, and plain-language labels.
+  - `site/src/server/data-service.ts:buildCoreStoreFromTables` & `site/src/server/data-service.ts:withCoreStoreForTest` (2,879L) — Parquet column projections, `CoreStore` assembly, and test injection seam.
+  - `site/src/server/explore.ts:exploreData` (408L) — the "Chart and compare" ranking, its filters and its download; `site/src/server/peers.ts:compareWithSimilar` (70L) — the one comparison of a place with others like it.
+  - `site/src/server/findings.ts:buildFindings` (1,270L) — the findings; their cut-offs are in `site/src/server/finding-parts.ts:FINDING_RULES` (62L).
+  - `site/src/server/reporting.ts:buildStateReportingSummary` (230L) — each state's reporting score and the finding about the lowest ones.
+  - `site/src/server/topic-pages.ts:buildTopicCards` (909L) — topic cards, state reporting bars, and plain-language labels.
   - `site/src/server/analytics.ts:MUNICIPALITY_EAVS_STATES` (967L) — New England / county+board EAVS geography definitions, `expandSearchQuery` jargon translation, analytical helpers, and `erratumMatchesPlace` re-export.
   - `site/src/server/errata-match.ts:erratumMatchesPlace` & `site/src/server/errata-match.ts:MEASURE_ERRATA_PATTERNS` (105L) — pure browser-safe measure/year/place errata matching across all `MEASURE_SPECS` and `RATES` keys, including `fwab_*` and UOCAVA-only `turnout_uocava` columns.
   - `site/src/server/missing.ts:showCount` & `site/src/server/missing.ts:countMissingReason` (172L) — sentinel-aware count/metric display labels (`Does not apply`, `Not available`, inconsistent filed precedence) and policy-driven non-registration inference shared across state, county, and town pages.
@@ -29,14 +31,14 @@ Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curat
   - `site/src/server/search-index.ts:buildSearchIndex` (81L) — server-side `/api/search-index` builder (injectable `loadDistricts` seam) populating 435+ districts and all 9 `TOPICS` for Express and static builds.
   - `site/src/server/ddk-client.ts:loadParquetTable` & `site/src/server/ddk-client.ts:configureDdkClientForTest` (474L) — DDK manifest/Parquet loader with strict SHA-256 verification, per-URL in-flight download deduplication, opt-in `DAD_PARQUET_CACHE_DIR` disk cache, and test DI seam.
   - `site/src/server/parquet-disk-cache.ts:createDiskParquetCache` & `site/src/server/parquet-disk-cache.ts:verifySha256Hex` (214L) — Node-only content-addressed Parquet byte cache (atomic `wx` temp-file rename, `O_NOFOLLOW` + `realpath` release-dir symlink containment, strict release/SHA-256 path guards, bounded mtime eviction).
-  - `site/src/server/core-store.ts:MEASURE_SPECS` (987L) — typed measure specs and county-year store records.
+  - `site/src/server/core-store.ts:MEASURE_SPECS` (953L) — typed measure specs and county-year store records.
   - `site/src/server/state-rate-math.ts:coverageOf` & `site/src/server/state-rate-math.ts:weightedRatio` (180L) — pure arithmetic and every coverage threshold behind a rate; `site/src/server/offices.ts:addUp` (326L) adds up survey offices with it.
   - `site/src/server/show-data.ts:dataBehindState` (100L) — the lines that a place's "Show the data" lists: formulas, both removal rates, the `-99`/`-88` shares, IQR.
 - Shared poller contract (cross-pod with `tools/wait_time_poller`):
   - `site/src/normalize.ts:ALLOWED_TELEMETRY_KEYS` & `site/src/normalize.ts:isForbiddenPiiField` (1,023L).
   - `site/src/data/feeds.json` (1,540L) — live ArcGIS and Tenex polling-place feed registry.
 - Client UI & static exporter:
-  - `site/src/client/components/Charts.tsx:BandChart` (1,300L) — chart primitives (`BandChart`, `BeforeAfterChart`, partial-coverage labels).
+  - `site/src/client/components/Charts.tsx:BandChart` (1,297L) — chart primitives (`BandChart`, `BeforeAfterChart`, partial-coverage labels).
   - `site/src/client/pages/TopicPage.tsx:TopicPage` (723L) — topic and question page view.
   - `site/src/static/build.ts:saveAnswers` (280L) — static HTML/JSON/Parquet asset writer using `SITE_URL`.
 - Corrections & E2E: `site/src/data/table_corrections.csv` (1,140L, distinct from `answers/assets/table_corrections.csv`!), `site/e2e/app.e2e.ts` (514L), `site/e2e/smoke.e2e.ts` (191L), `site/e2e/browser.ts` (153L).
@@ -72,6 +74,6 @@ Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curat
 
 ## Refactor Backlog
 
-- **God-file seam splits:** `site/src/server/data-service.ts` (3,379L, down from 3,422L after extracting `search-index.ts` and `site/src/server/missing.ts:shownTotals`) is the top split candidate (Parquet column definitions vs. store builder vs. query facade). Also watch `findings.ts` (1,513L), `Charts.tsx` (1,300L), `topic-pages.ts` (1,185L), and `normalize.ts` (1,023L) under a no-growth ratchet (`analytics.ts` stays below 1,000L at 967L).
+- **God-file seam splits:** `site/src/server/data-service.ts` (2,879L, down from 3,422L after extracting `search-index.ts`, `explore.ts`, `peers.ts` and `site/src/server/missing.ts:shownTotals`) is the top split candidate (Parquet column definitions vs. store builder vs. query facade). Also watch `findings.ts` (1,270L, down from 1,513L), `Charts.tsx` (1,297L), and `normalize.ts` (1,023L) under a no-growth ratchet (`analytics.ts` stays below 1,000L at 967L).
 - **Static search chunk weight:** Move `MEASURE_SPECS` out of `site/src/server/core-store.ts` into a leaf module so static `search.ts` bundles do not transitively pull `held-back.ts`.
 - **Playwright local setup DX:** Keep E2E runnable with clear missing-`PLAYWRIGHT_MODULE_PATH` messaging when developers run outside CI.

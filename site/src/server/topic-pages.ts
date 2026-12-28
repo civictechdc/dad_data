@@ -14,7 +14,6 @@ import {
 } from './analytics.js';
 import {
   boolVal,
-  buildStateReportingSummary,
   computeStateMetric,
   getMetricFromCounty,
   is50StateOrDc,
@@ -28,7 +27,8 @@ import { POLLING_PLACE_YEARS } from './offices.js';
 import { MAIL_REASONS, type MailReason } from './mail-reasons.js';
 import { companionTablesFor, tablesForTopic } from './data-library.js';
 import { loadParquetTable } from './sources.js';
-import { capitalize, countOf, countStates, joinWords, perHundred, yearSpan } from './narrative.js';
+import { countOf, countStates, joinWords, perHundred, yearSpan } from './narrative.js';
+import { buildStateReportingSummary } from './reporting.js';
 import { buildPage, buildQuestionOverviews, nationalTotals, provisionalKpi, questionPageSpec, type Kpis, type PageConfig, type PageSpec } from './question-pages.js';
 import { ELECTION_RESULTS_TOPIC, SHOW_ELECTION_RESULTS, SHOW_LIVE_WAIT_TIMES, TOPIC_BY_SLUG, TOPIC_COMPANION_TABLES, TOPICS } from './topics.js';
 import {
@@ -108,8 +108,6 @@ export function reportingBars(store: CoreStore): StateReportingBar[] {
 // ---------------------------------------------------------------------------------------------
 // Topics that did not have a question page
 // ---------------------------------------------------------------------------------------------
-
-const NEVER = /^$/;
 
 const CONFIGS: Record<string, PageConfig> = {
   'polling-places': {
