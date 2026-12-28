@@ -105,6 +105,7 @@ def _write_typed_race_parquet(nc_mod: Any, sup_df: pd.DataFrame, dest: Path) -> 
 def _assert_duckdb_invariants(nc_mod: Any, race_pq: Path, county_pq: Path) -> None:
     """Verify all B-12 2D disclosure invariants using DuckDB CLI."""
     duckdb_bin = shutil.which("duckdb")
+    county_cols = set(pq.read_schema(county_pq).names)
 
     checks = {
         "row_ret_minus_acc_leak": f"""
@@ -209,11 +210,40 @@ def _assert_duckdb_invariants(nc_mod: Any, race_pq: Path, county_pq: Path) -> No
                 SELECT r.Year, r.county_fips_2022, r.mail_channel,
                        COUNT(*) AS n_rows,
                        COUNT(*) FILTER (WHERE r.race = 'ALL_SUPPRESSED') AS n_rollover,
+                       a.ballots_sent - COALESCE(SUM(r.ballots_sent), 0) AS sent_res,
+                       a.ballots_returned - COALESCE(SUM(r.ballots_returned), 0) AS ret_res
+                FROM read_parquet('{county_pq}') a
+                JOIN read_parquet('{race_pq}') r USING (Year, county_fips_2022, mail_channel)
+                GROUP BY r.Year, r.county_fips_2022, r.mail_channel,
+                         a.ballots_sent, a.ballots_returned
+                HAVING n_rows > 1 AND n_rollover > 0
+                   AND (sent_res BETWEEN 1 AND 10 OR ret_res BETWEEN 1 AND 10)
+            )
+        """,
+        "stratum_sent_slack_leak": f"""
+            SELECT COUNT(*) FROM (
+                SELECT r.Year, r.county_fips_2022, r.mail_channel,
+                       COUNT(*) FILTER (WHERE r.race = 'ALL_SUPPRESSED') AS n_rollover,
+                       COUNT(*) FILTER (WHERE r.ballots_sent IS NULL) AS n_eff_null,
                        a.ballots_sent - COALESCE(SUM(r.ballots_sent), 0) AS sent_res
                 FROM read_parquet('{county_pq}') a
                 JOIN read_parquet('{race_pq}') r USING (Year, county_fips_2022, mail_channel)
                 GROUP BY r.Year, r.county_fips_2022, r.mail_channel, a.ballots_sent
-                HAVING n_rows > 1 AND n_rollover > 0 AND sent_res BETWEEN 1 AND 10
+                HAVING n_eff_null > 0 AND n_rollover = 0 AND sent_res > 0
+                   AND (sent_res - (n_eff_null - 1)) < 11
+            )
+        """,
+        "stratum_returned_small_residual": f"""
+            SELECT COUNT(*) FROM (
+                SELECT r.Year, r.county_fips_2022, r.mail_channel,
+                       COUNT(*) FILTER (WHERE r.race = 'ALL_SUPPRESSED') AS n_rollover,
+                       COUNT(*) FILTER (WHERE r.ballots_returned IS NULL) AS n_eff_null,
+                       a.ballots_returned - COALESCE(SUM(r.ballots_returned), 0) AS ret_res
+                FROM read_parquet('{county_pq}') a
+                JOIN read_parquet('{race_pq}') r USING (Year, county_fips_2022, mail_channel)
+                GROUP BY r.Year, r.county_fips_2022, r.mail_channel, a.ballots_returned
+                HAVING n_eff_null > 0 AND n_rollover = 0 AND ret_res > 0
+                   AND ret_res < 11
             )
         """,
         "visible_small_cell_1_to_10": f"""
@@ -229,20 +259,45 @@ def _assert_duckdb_invariants(nc_mod: Any, race_pq: Path, county_pq: Path) -> No
     }
     for col in nc_mod.NC_RACE_K11_STRATUM_COMPLEMENTARY_COLS:
         if col in ("ballots_accepted", "ballots_cured", "ballots_rejected_total"):
-            eff_cond = f"{col} IS NULL AND (ballots_returned IS NULL OR ballots_returned > 0)"
+            eff_cond = f"r.{col} IS NULL AND (r.ballots_returned IS NULL OR r.ballots_returned > 0)"
         elif col in ("rej_postal_late", "rej_signature_witness_envelope"):
             eff_cond = (
-                f"{col} IS NULL AND (ballots_returned IS NULL OR ballots_returned > 0) "
-                "AND (ballots_rejected_total IS NULL OR ballots_rejected_total > 0)"
+                f"r.{col} IS NULL AND (r.ballots_returned IS NULL OR r.ballots_returned > 0) "
+                "AND (r.ballots_rejected_total IS NULL OR r.ballots_rejected_total > 0)"
             )
         else:
-            eff_cond = f"{col} IS NULL"
+            eff_cond = f"r.{col} IS NULL"
+        if col == "rej_signature_witness_envelope" and col not in county_cols:
+            county_expr = (
+                "a.rej_signature_mismatch + a.rej_signature_missing + a.rej_envelope_objective"
+            )
+        else:
+            county_expr = f"a.{col}"
         checks[f"stratum_effective_single_null_{col}"] = f"""
             SELECT COUNT(*) FROM (
-                SELECT Year, county_fips_2022, mail_channel
-                FROM read_parquet('{race_pq}')
-                GROUP BY Year, county_fips_2022, mail_channel
+                SELECT r.Year, r.county_fips_2022, r.mail_channel
+                FROM read_parquet('{race_pq}') r
+                GROUP BY r.Year, r.county_fips_2022, r.mail_channel
                 HAVING COUNT(*) > 1 AND COUNT(*) FILTER (WHERE {eff_cond}) = 1
+            )
+        """
+        checks[f"stratum_partial_residual_slack_{col}"] = f"""
+            SELECT COUNT(*) FROM (
+                SELECT r.Year, r.county_fips_2022, r.mail_channel,
+                       COUNT(*) AS n_rows,
+                       COUNT(*) FILTER (WHERE {eff_cond}) AS n_eff_null,
+                       COUNT(*) FILTER (
+                         WHERE ({eff_cond}) AND NOT r.k_suppressed
+                       ) AS n_eff_null_non_row_supp,
+                       ({county_expr}) - COALESCE(SUM(r.{col}), 0) AS residual
+                FROM read_parquet('{county_pq}') a
+                JOIN read_parquet('{race_pq}') r USING (Year, county_fips_2022, mail_channel)
+                GROUP BY r.Year, r.county_fips_2022, r.mail_channel, ({county_expr})
+                HAVING n_eff_null > 0 AND n_eff_null < n_rows AND residual > 0
+                   AND (
+                     residual < 11
+                     OR (residual - GREATEST(0, n_eff_null_non_row_supp - 1)) < 11
+                   )
             )
         """
 
@@ -673,3 +728,312 @@ def test_package_is_self_contained_and_free_of_host_paths() -> None:
                     py_file.name,
                     node.module,
                 )
+
+
+def _run_suppression_with_invariants(
+    nc_mod: Any, rows: list[dict[str, Any]], tmp_path: Path
+) -> pd.DataFrame:
+    raw_df = pd.DataFrame(rows)
+    sup_df = nc_mod.suppress_nc_mail_race_k11(raw_df)
+    county_agg = raw_df.groupby(
+        ["Year", "election_date", "State_Abbr", "county_fips_2022", "county_name", "mail_channel"],
+        as_index=False,
+    )[list(nc_mod.NC_RACE_K11_STRATUM_COMPLEMENTARY_COLS)].sum()
+    race_pq = tmp_path / "race.parquet"
+    county_pq = tmp_path / "county.parquet"
+    _write_typed_race_parquet(nc_mod, sup_df, race_pq)
+    county_agg.to_parquet(county_pq, index=False)
+    _assert_duckdb_invariants(nc_mod, race_pq, county_pq)
+    return sup_df
+
+
+def test_secondary_returned_residual_closure_and_candidate_order(tmp_path: Path) -> None:
+    """Block small ballots_returned residuals and prefer ret>0 partners before ret=0 siblings."""
+    nc_mod = _load_nc_mod()
+    rows = [
+        # 37021: two primary-suppressed rows (sent=50, ret=2) x 2 + published D(100, 90).
+        _make_race_row(
+            fips="37021", county="BUNCOMBE", race="ASIAN", sent=50, returned=2, accepted=2
+        ),
+        _make_race_row(
+            fips="37021", county="BUNCOMBE", race="BLACK", sent=50, returned=2, accepted=2
+        ),
+        _make_race_row(
+            fips="37021", county="BUNCOMBE", race="WHITE", sent=100, returned=90, accepted=90
+        ),
+        # 37023: variant with zero-returned sibling C(20, 0) -> must pick D(100, 90) before C.
+        _make_race_row(fips="37023", county="BURKE", race="ASIAN", sent=50, returned=2, accepted=2),
+        _make_race_row(fips="37023", county="BURKE", race="BLACK", sent=50, returned=2, accepted=2),
+        _make_race_row(fips="37023", county="BURKE", race="OTHER", sent=20, returned=0, accepted=0),
+        _make_race_row(
+            fips="37023", county="BURKE", race="WHITE", sent=100, returned=90, accepted=90
+        ),
+        # 37025: variant with no other ret>0 row -> collapses entire stratum to ALL_SUPPRESSED.
+        _make_race_row(
+            fips="37025", county="CABARRUS", race="ASIAN", sent=50, returned=2, accepted=2
+        ),
+        _make_race_row(
+            fips="37025", county="CABARRUS", race="BLACK", sent=50, returned=2, accepted=2
+        ),
+        _make_race_row(
+            fips="37025", county="CABARRUS", race="OTHER", sent=20, returned=0, accepted=0
+        ),
+        # 37027: single-row stratum with sent=50, ret=4 -> collapses to ALL_SUPPRESSED.
+        _make_race_row(
+            fips="37027", county="CALDWELL", race="WHITE", sent=50, returned=4, accepted=4
+        ),
+    ]
+    sup_df = _run_suppression_with_invariants(nc_mod, rows, tmp_path)
+
+    c21 = sup_df[sup_df["county_fips_2022"] == "37021"].set_index("race")
+    assert int(c21["k_suppressed"].sum()) == 3
+    assert bool(c21.loc["WHITE", "k_suppressed"]) is True
+
+    c23 = sup_df[sup_df["county_fips_2022"] == "37023"].set_index("race")
+    assert bool(c23.loc["WHITE", "k_suppressed"]) is True
+    assert bool(c23.loc["OTHER", "k_suppressed"]) is False
+
+    c25 = sup_df[sup_df["county_fips_2022"] == "37025"]
+    assert len(c25) == 1
+    assert c25.iloc[0]["race"] == "ALL_SUPPRESSED"
+    assert bool(c25.iloc[0]["k_suppressed"]) is True
+
+    c27 = sup_df[sup_df["county_fips_2022"] == "37027"]
+    assert len(c27) == 1
+    assert c27.iloc[0]["race"] == "ALL_SUPPRESSED"
+    assert bool(c27.iloc[0]["k_suppressed"]) is True
+
+
+def test_subcount_residual_slack_boundaries_and_dtype_safety(tmp_path: Path) -> None:
+    """Block sub-count residual < 11, tight slack boundaries, and zero-row-suppression dtypes."""
+    nc_mod = _load_nc_mod()
+    rows = [
+        # 37031: rej_postal_late = 3 + 4 = 7 < 11 alongside published 20 -> must pull WHITE(20).
+        _make_race_row(
+            fips="37031",
+            county="CARTERET",
+            race="ASIAN",
+            sent=60,
+            returned=50,
+            accepted=30,
+            rej_late=3,
+            rej_swe=17,
+        ),
+        _make_race_row(
+            fips="37031",
+            county="CARTERET",
+            race="BLACK",
+            sent=60,
+            returned=50,
+            accepted=30,
+            rej_late=4,
+            rej_swe=16,
+        ),
+        _make_race_row(
+            fips="37031",
+            county="CARTERET",
+            race="WHITE",
+            sent=200,
+            returned=180,
+            accepted=140,
+            rej_late=20,
+            rej_swe=20,
+        ),
+        # 37033: tight boundary 5 + 6 = 11 (slack = 10 < 11) -> must pull WHITE(25).
+        _make_race_row(
+            fips="37033",
+            county="CASWELL",
+            race="ASIAN",
+            sent=60,
+            returned=50,
+            accepted=30,
+            rej_late=5,
+            rej_swe=15,
+        ),
+        _make_race_row(
+            fips="37033",
+            county="CASWELL",
+            race="BLACK",
+            sent=60,
+            returned=50,
+            accepted=30,
+            rej_late=6,
+            rej_swe=14,
+        ),
+        _make_race_row(
+            fips="37033",
+            county="CASWELL",
+            race="WHITE",
+            sent=200,
+            returned=180,
+            accepted=130,
+            rej_late=25,
+            rej_swe=25,
+        ),
+        # 37035: 3-row boundary 4 + 4 + 4 = 12 (slack = 10 < 11) -> must pull WHITE(30).
+        _make_race_row(
+            fips="37035",
+            county="CATAWBA",
+            race="ASIAN",
+            sent=60,
+            returned=50,
+            accepted=30,
+            rej_late=4,
+            rej_swe=16,
+        ),
+        _make_race_row(
+            fips="37035",
+            county="CATAWBA",
+            race="BLACK",
+            sent=60,
+            returned=50,
+            accepted=30,
+            rej_late=4,
+            rej_swe=16,
+        ),
+        _make_race_row(
+            fips="37035",
+            county="CATAWBA",
+            race="HISPANIC",
+            sent=60,
+            returned=50,
+            accepted=30,
+            rej_late=4,
+            rej_swe=16,
+        ),
+        _make_race_row(
+            fips="37035",
+            county="CATAWBA",
+            race="WHITE",
+            sent=200,
+            returned=180,
+            accepted=120,
+            rej_late=30,
+            rej_swe=30,
+        ),
+        # 37037: ballots_cured with ZERO row-level suppressions and residual=9 < 11 (dtype safety).
+        _make_race_row(
+            fips="37037",
+            county="CHATHAM",
+            race="ASIAN",
+            sent=60,
+            returned=50,
+            accepted=50,
+            cured=4,
+        ),
+        _make_race_row(
+            fips="37037",
+            county="CHATHAM",
+            race="BLACK",
+            sent=60,
+            returned=50,
+            accepted=50,
+            cured=5,
+        ),
+        _make_race_row(
+            fips="37037",
+            county="CHATHAM",
+            race="WHITE",
+            sent=200,
+            returned=180,
+            accepted=180,
+            cured=20,
+        ),
+    ]
+    sup_df = _run_suppression_with_invariants(nc_mod, rows, tmp_path)
+
+    for fips in ("37031", "37033", "37035"):
+        grp = sup_df[sup_df["county_fips_2022"] == fips].set_index("race")
+        assert pd.isna(grp.loc["WHITE", "rej_postal_late"]), f"{fips} WHITE.rej_postal_late leaked"
+
+    c37 = sup_df[sup_df["county_fips_2022"] == "37037"].set_index("race")
+    assert int(c37["k_suppressed"].sum()) == 0
+    assert pd.isna(c37.loc["WHITE", "ballots_cured"])
+
+
+def test_collapse_none_enforces_step2b_and_guards_reject_bad_inputs() -> None:
+    """Enforce Step 2b slack when collapse_label_cols=None and fail closed on bad schema/counts."""
+    nc_mod = _load_nc_mod()
+    rows = [
+        _make_race_row(
+            fips="37041", county="CHOWAN", race="ASIAN", sent=50, returned=2, accepted=2
+        ),
+        _make_race_row(
+            fips="37041", county="CHOWAN", race="BLACK", sent=50, returned=2, accepted=2
+        ),
+        _make_race_row(
+            fips="37041", county="CHOWAN", race="WHITE", sent=100, returned=90, accepted=90
+        ),
+    ]
+    sup_df = nc_mod.apply_k11_primary_and_complementary_suppression(
+        pd.DataFrame(rows),
+        stratum_cols=("Year", "county_fips_2022", "mail_channel"),
+        primary_count_col="ballots_sent",
+        secondary_count_col="ballots_returned",
+        suppress_value_cols=nc_mod.NC_RACE_K11_SUPPRESS_VALUE_COLS,
+        subcount_rate_pairs=nc_mod.NC_RACE_K11_SUBCOUNT_RATE_PAIRS,
+        paired_suppress_groups=nc_mod.NC_RACE_K11_PAIRED_SUPPRESS_GROUPS,
+        stratum_complementary_cols=nc_mod.NC_RACE_K11_STRATUM_COMPLEMENTARY_COLS,
+        col_parent_bounds=nc_mod.NC_RACE_K11_COL_PARENT_BOUNDS,
+        collapse_label_cols=None,
+        threshold=11,
+    )
+    assert bool(sup_df.set_index("race").loc["WHITE", "k_suppressed"]) is True
+
+    neg_rows = [
+        _make_race_row(fips="37043", county="CLAY", race="WHITE", sent=-1, returned=0, accepted=0),
+        _make_race_row(
+            fips="37043", county="CLAY", race="BLACK", sent=50, returned=50, accepted=50
+        ),
+    ]
+    with pytest.raises(ValueError, match="(?i)negative"):
+        nc_mod.suppress_nc_mail_race_k11(pd.DataFrame(neg_rows))
+
+    for bad_val, pattern in ((-0.5, "(?i)non-integer"), (3.5, "(?i)non-integer"), (True, "Bool")):
+        bad_df = pd.DataFrame(rows)
+        bad_df["ballots_sent"] = bad_df["ballots_sent"].astype(object)
+        bad_df.at[0, "ballots_sent"] = bad_val
+        with pytest.raises(ValueError, match=pattern):
+            nc_mod.suppress_nc_mail_race_k11(bad_df)
+
+    missing_df = pd.DataFrame(rows).drop(columns=["ballots_returned"])
+    with pytest.raises(ValueError, match="ballots_returned"):
+        nc_mod.suppress_nc_mail_race_k11(missing_df)
+
+
+def test_post_step4c_rollover_and_single_row_post_eday_collapse(tmp_path: Path) -> None:
+    """Collapse leaky post-Step-4c fully promoted strata and single-row post-eday leaks."""
+    nc_mod = _load_nc_mod()
+    rows = [
+        # 37045: Step 4c promotes both rows (zero-parent hide) -> R_sent=11 across 2 rows
+        # has slack 10 < 11 -> Step 4d safety net must collapse to ALL_SUPPRESSED.
+        _make_race_row(
+            fips="37045",
+            county="CLEVELAND",
+            race="ASIAN",
+            sent=11,
+            returned=11,
+            accepted=11,
+            cured=2,
+        ),
+        _make_race_row(
+            fips="37045", county="CLEVELAND", race="BLACK", sent=0, returned=0, accepted=0
+        ),
+        # 37047: single-row stratum with small arrived_post_eday=3 -> collapses to ALL_SUPPRESSED.
+        _make_race_row(
+            fips="37047",
+            county="COLUMBUS",
+            race="WHITE",
+            sent=50,
+            returned=50,
+            accepted=50,
+            arrived_post_eday=3,
+        ),
+    ]
+    sup_df = _run_suppression_with_invariants(nc_mod, rows, tmp_path)
+
+    for fips in ("37045", "37047"):
+        grp = sup_df[sup_df["county_fips_2022"] == fips]
+        assert len(grp) == 1, f"{fips} failed to collapse to single rollover row"
+        assert grp.iloc[0]["race"] == "ALL_SUPPRESSED"
+        assert bool(grp.iloc[0]["k_suppressed"]) is True

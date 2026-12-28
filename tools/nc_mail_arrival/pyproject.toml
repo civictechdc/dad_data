@@ -34,5 +34,5 @@ target-version = "py312"
 select = ["E", "F", "I"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["helpers", "reingest_nc_mail_dates"]
+known-first-party = ["helpers", "reingest_nc_mail_dates", "suppression", "zip_filters"]
 force-sort-within-sections = true
