@@ -234,7 +234,8 @@ def test_no_file_is_declared_twice() -> None:
 def test_every_source_made_elsewhere_says_what_made_it() -> None:
     here = [Path(f"{path.stem}.parquet") for path in (answers.ROOT / "sources").glob("*.json")]
     survey = {"timeseries", "timeseries_details", "timeseries_sentinels", "timeseries_missingness"}
-    survey |= {"timeseries_codes", "eavs_geo_bridge", "state_rates", "policy_survey"}
+    survey |= {"timeseries_codes", "timeseries_other_answers"}
+    survey |= {"eavs_geo_bridge", "state_rates", "policy_survey"}
     others = {
         name
         for name, source in answers.SOURCES.items()

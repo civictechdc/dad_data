@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "How fully each state's offices answered the federal election survey since 2020, with the questions that every survey asked apart from newer ones. Use it to see whether offices answer less than before, or were asked more.",
-    "limitations": "It measures missing answers, not how well elections were run. The groups are worked out again with each new survey: a question that a later survey drops moves to another group in every year."
+    "limitations": "It measures missing answers, not how well elections were run. Compare years only within the same questions (asked_in). The groups are worked out again with each new survey, so a question that a later survey drops moves to another group in every year."
   },
   "schema": [
     {
@@ -16,7 +16,7 @@
       "physicalName": "transparency_trend_state.parquet",
       "logicalType": "object",
       "physicalType": "parquet",
-      "dataGranularityDescription": "One state, one election year and one group of questions.",
+      "dataGranularityDescription": "One state, one election year and the questions that the same surveys asked.",
       "properties": [
         {
           "name": "Year",
@@ -43,13 +43,20 @@
           "primaryKeyPosition": 2
         },
         {
+          "name": "asked_in",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The surveys since 2020 that asked these questions, such as \"2022, 2024\". The questions are the same in each of those years.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 3
+        },
+        {
           "name": "question_group",
           "logicalType": "string",
           "physicalType": "Utf8",
-          "description": "every_survey for the questions that every survey since 2020 asked, newer for those first asked after 2020, and dropped for those that a later survey left out.",
+          "description": "every_survey for the questions that every survey since 2020 asked, newer for those added after 2020 and asked in every survey since, and dropped for those that a later survey left out.",
           "required": true,
-          "primaryKey": true,
-          "primaryKeyPosition": 3,
           "quality": [
             {
               "id": "question_group:known",
@@ -317,8 +324,8 @@
           "id": "row_count",
           "type": "library",
           "metric": "rowCount",
-          "mustBeGreaterOrEqualTo": 380,
-          "description": "At least 380 rows."
+          "mustBeGreaterOrEqualTo": 490,
+          "description": "At least 490 rows."
         },
         {
           "id": "trend-total-cells",
@@ -351,9 +358,9 @@
         {
           "id": "trend-same-questions",
           "type": "sql",
-          "query": "SELECT COUNT(*) FROM (SELECT 1 AS one FROM ${object} GROUP BY \"question_group\", CASE WHEN \"question_group\" <> 'every_survey' THEN \"Year\" END HAVING min(\"questions\") <> max(\"questions\")) AS unequal",
+          "query": "SELECT COUNT(*) FROM (SELECT 1 AS one FROM ${object} GROUP BY \"asked_in\" HAVING min(\"questions\") <> max(\"questions\") OR min(\"question_group\") <> max(\"question_group\")) AS unequal",
           "mustBe": 0,
-          "description": "Every state has the same number of questions, and the questions that every survey asked are as many in each year."
+          "description": "Questions that the same surveys asked are as many in every state and in every year, and are in one group."
         }
       ]
     }

@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "Two series that the 2024 federal election survey broke: registrations from motor vehicle offices, and notices that voters answered. Only that year asked for a part of each apart, so its numbers alone look like a sudden fall. This adds the parts up again.",
-    "limitations": "Many offices couldn't tell the two parts apart in 2024 and gave everything in one number, so compare the sum across years, not the parts. Offices that gave no number are left out, and coverage_share says how many of the state's voters the others serve. An answer that says that the question doesn't apply isn't counted as zero."
+    "limitations": "Some offices couldn't tell the two parts apart in 2024 and gave one number for both. It counts only where everything the office listed still adds up to its total, so that nothing is missing. An office with any other gap is left out, never counted as zero, and coverage_share says how many of the state's voters the others serve. To compare the two parts with each other, use the columns for offices that gave both (voters_split, total_split, combined_split and asked_apart)."
   },
   "schema": [
     {
@@ -79,7 +79,7 @@
           "name": "offices_counted",
           "logicalType": "integer",
           "physicalType": "Int64",
-          "description": "The offices that gave both a total and the number of the series, with no contradiction between their numbers.",
+          "description": "The offices that gave a total and the whole number of the series, with no contradiction between their numbers.",
           "logicalTypeOptions": {
             "minimum": 0
           },
@@ -89,7 +89,7 @@
           "name": "offices_with_one_number",
           "logicalType": "integer",
           "physicalType": "Int64",
-          "description": "Of the offices counted in 2024, those that gave only one of the two parts without saying that the other doesn't apply. Their number probably holds both. Always 0 in other years.",
+          "description": "Of the offices counted in 2024, those that gave one number and said that the other part isn't available. All that they listed adds up to their total without it, so the one number stands for both. Always 0 in other years.",
           "logicalTypeOptions": {
             "minimum": 0
           },
@@ -134,10 +134,37 @@
           }
         },
         {
+          "name": "voters_split",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "Registered voters of the counted offices that know both parts in 2024. They gave both numbers, or said that one of them doesn't apply. Empty in other years, and when there is no such office.",
+          "logicalTypeOptions": {
+            "minimum": 0
+          }
+        },
+        {
+          "name": "total_split",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "All registrations, or all notices sent, at the offices that know both parts. Divide by this to compare the parts.",
+          "logicalTypeOptions": {
+            "minimum": 0
+          }
+        },
+        {
+          "name": "combined_split",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "The number of the series at the offices that know both parts.",
+          "logicalTypeOptions": {
+            "minimum": 0
+          }
+        },
+        {
           "name": "asked_apart",
           "logicalType": "number",
           "physicalType": "Float64",
-          "description": "The part that only the 2024 survey asked for apart: registrations through an automatic program, or notices answered with a new address. It is included in combined. Empty in other years.",
+          "description": "The part of combined_split that only the 2024 survey asked for apart: registrations through an automatic program, or notices answered with a new address. Empty in other years, and when it applies to none of those offices.",
           "logicalTypeOptions": {
             "minimum": 0
           }
@@ -190,23 +217,23 @@
         {
           "id": "series-parts-fit",
           "type": "sql",
-          "query": "SELECT COUNT(*) FROM ${object} WHERE (\"offices_with_one_number\" <= \"offices_counted\" AND \"offices_counted\" <= \"offices\" AND \"voters_counted\" <= \"voters\" AND (\"combined\" IS NULL OR \"combined\" <= \"total_counted\") AND (\"asked_apart\" IS NULL OR \"asked_apart\" <= \"combined\")) IS NOT TRUE",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE (\"offices_with_one_number\" <= \"offices_counted\" AND \"offices_counted\" <= \"offices\" AND \"voters_counted\" <= \"voters\" AND (\"combined\" IS NULL OR \"combined\" <= \"total_counted\") AND (\"voters_split\" IS NULL OR \"voters_split\" <= \"voters_counted\") AND (\"total_split\" IS NULL OR \"total_split\" <= \"total_counted\") AND (\"combined_split\" IS NULL OR \"combined_split\" <= least(\"combined\", \"total_split\")) AND (\"asked_apart\" IS NULL OR \"asked_apart\" <= \"combined_split\")) IS NOT TRUE",
           "mustBe": 0,
           "description": "A part is never more than the whole."
         },
         {
           "id": "series-split-only-in-2024",
           "type": "sql",
-          "query": "SELECT COUNT(*) FROM ${object} WHERE \"Year\" <> 2024 AND (\"asked_apart\" IS NOT NULL OR \"offices_with_one_number\" <> 0)",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"Year\" <> 2024 AND (coalesce(\"voters_split\", \"total_split\", \"combined_split\", \"asked_apart\") IS NOT NULL OR \"offices_with_one_number\" <> 0)",
           "mustBe": 0,
           "description": "Only 2024 adds up two answers. In any other year that would count voters twice."
         },
         {
           "id": "series-counted-has-number",
           "type": "sql",
-          "query": "SELECT COUNT(*) FROM ${object} WHERE (\"combined\" IS NULL) IS DISTINCT FROM (\"offices_counted\" = 0) OR (\"total_counted\" IS NULL) IS DISTINCT FROM (\"offices_counted\" = 0)",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE (\"combined\" IS NULL) IS DISTINCT FROM (\"offices_counted\" = 0) OR (\"total_counted\" IS NULL) IS DISTINCT FROM (\"offices_counted\" = 0) OR (\"Year\" = 2024 AND (\"total_split\" IS NULL) IS DISTINCT FROM (\"offices_counted\" = \"offices_with_one_number\"))",
           "mustBe": 0,
-          "description": "A state has a number exactly when at least one of its offices is counted."
+          "description": "A state has a number exactly when at least one of its offices is counted, and parts to compare exactly when at least one of those gave both."
         }
       ]
     }

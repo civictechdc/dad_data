@@ -2,39 +2,63 @@
 -- years. That year, registrations through an automatic program left the motor vehicle offices' number, and notices
 -- that voters answered with a new address left the number of those who confirmed. The 2026 survey moves both back
 -- (questions A4e and A11b), and its count of automatic registrations (A10a) is a part of them, not an addition.
+--
+-- An office counts only where its sum is known: it gave both parts, or says that one of them doesn't apply to it. An
+-- office that can't tell them apart gives one number and says that the other isn't available. That number stands for
+-- both if everything the office listed, such as all the ways to register, adds up to its total without the other part,
+-- because then nothing is missing. Any other gap leaves the office out. It is never a zero.
 WITH marked AS (
   -- An office with an inconsistent number in a series is left out of it.
   SELECT DISTINCT eavs_row_id, CASE WHEN question LIKE 'reg%' THEN 'motor_vehicle_registrations' ELSE 'answered_notices' END AS series
   FROM survey_inconsistent_numbers
   WHERE level = 'office'
     AND question IN ('reg_tot', 'regtot_dmv', 'regtot_automatic', 'confnotc_tot', 'confnotc_nochange', 'confnotc_update')
+), given AS (
+  SELECT t.eavs_row_id, unnest(make_array({each number in timeseries: '$c'}, {each number in timeseries_details: '$c'})) AS question,
+         unnest(make_array({each number in timeseries: t.$c}, {each number in timeseries_details: d.$c})) AS number
+  FROM timeseries t
+  JOIN timeseries_details d ON d.eavs_row_id = t.eavs_row_id
+  WHERE t."Year" = 2024
+), listed AS (
+  -- What an office's list adds up to: the ways to register, or what became of the notices. It is the list with the part.
+  SELECT g.eavs_row_id, part.question AS part, sum(g.number) AS added
+  FROM survey_lists part
+  JOIN survey_lists other ON other.total = part.total AND other.list = part.list
+  JOIN given g ON g.question = other.question
+  WHERE part.question IN ('regtot_dmv', 'confnotc_nochange')
+  GROUP BY g.eavs_row_id, part.question
 ), answers AS (
   SELECT j.eavs_row_id, j."Year", j."State_Abbr", j.voters, j."Year" = 2024 AS is_split, unnest(make_array(
            named_struct('series', 'motor_vehicle_registrations', 'total', j.reg_tot, 'part', d.regtot_dmv, 'apart', d.regtot_automatic,
-                        'part_applies', c.regtot_dmv IS DISTINCT FROM -88, 'apart_applies', c.regtot_automatic IS DISTINCT FROM -88),
+                        'part_code', c.regtot_dmv, 'apart_code', c.regtot_automatic, 'question', 'regtot_dmv'),
            named_struct('series', 'answered_notices', 'total', j.confnotc_tot, 'part', j.confnotc_nochange, 'apart', j.confnotc_update,
-                        'part_applies', c.confnotc_nochange IS DISTINCT FROM -88, 'apart_applies', c.confnotc_update IS DISTINCT FROM -88))) AS answer
+                        'part_code', c.confnotc_nochange, 'apart_code', c.confnotc_update, 'question', 'confnotc_nochange'))) AS answer
   FROM jurisdictions j
   JOIN timeseries_details d ON d.eavs_row_id = j.eavs_row_id
   LEFT JOIN timeseries_codes c ON c.eavs_row_id = j.eavs_row_id
 ), numbers AS (
-  SELECT a."Year", a."State_Abbr", a.answer['series'] AS series, a.voters, a.answer['total'] AS total, m.eavs_row_id IS NULL AS is_sound,
-         CASE WHEN is_split THEN a.answer['apart'] END AS apart,
-         -- An office that can't tell the two apart gives one number and says that the other isn't available.
-         is_split AND (a.answer['part'] IS NULL AND a.answer['part_applies'] OR a.answer['apart'] IS NULL AND a.answer['apart_applies']) AS is_one_number,
-         CASE WHEN NOT is_split THEN a.answer['part']
-              WHEN coalesce(a.answer['part'], a.answer['apart']) IS NOT NULL THEN coalesce(a.answer['part'], 0) + coalesce(a.answer['apart'], 0)
-         END AS combined
+  SELECT a."Year", a."State_Abbr", a.is_split, a.voters, a.answer['series'] AS series, a.answer['total'] AS total, a.answer['part'] AS part,
+         CASE WHEN is_split THEN a.answer['apart'] END AS apart, m.eavs_row_id IS NULL AS is_sound,
+         is_split AND (a.answer['part'] IS NOT NULL OR a.answer['part_code'] IS NOT DISTINCT FROM -88)
+                  AND (a.answer['apart'] IS NOT NULL OR a.answer['apart_code'] IS NOT DISTINCT FROM -88) AS has_both,
+         is_split AND (a.answer['part_code'] IS NOT DISTINCT FROM -99 OR a.answer['apart_code'] IS NOT DISTINCT FROM -99)
+                  AND coalesce(abs(l.added - a.answer['total']) <= 0.01 * a.answer['total'], false) AS is_one_number
   FROM answers a
   LEFT JOIN marked m ON m.eavs_row_id = a.eavs_row_id AND m.series = a.answer['series']
+  LEFT JOIN listed l ON l.eavs_row_id = a.eavs_row_id AND l.part = a.answer['question']
+), added AS (
+  SELECT *, CASE WHEN NOT is_split THEN part
+                 WHEN (has_both OR is_one_number) AND coalesce(part, apart) IS NOT NULL THEN coalesce(part, 0) + coalesce(apart, 0) END AS combined
+  FROM numbers
 ), offices AS (
-  SELECT *, is_sound AND total > 0 AND coalesce(combined BETWEEN 0 AND total, false) AS is_counted FROM numbers
+  SELECT *, is_sound AND total > 0 AND coalesce(combined BETWEEN 0 AND total, false) AS is_counted FROM added
 ), states AS (
   SELECT "Year", "State_Abbr", series, count(*) AS offices, count(*) FILTER (WHERE is_counted) AS offices_counted,
-         count(*) FILTER (WHERE is_counted AND is_one_number) AS offices_with_one_number,
+         count(*) FILTER (WHERE is_counted AND is_one_number AND NOT has_both) AS offices_with_one_number,
          coalesce(sum(voters), 0) AS voters, coalesce(sum(voters) FILTER (WHERE is_counted), 0) AS voters_counted,
          sum(total) FILTER (WHERE is_counted) AS total_counted, sum(combined) FILTER (WHERE is_counted) AS combined,
-         sum(apart) FILTER (WHERE is_counted) AS asked_apart
+         sum(voters) FILTER (WHERE is_counted AND has_both) AS voters_split, sum(total) FILTER (WHERE is_counted AND has_both) AS total_split,
+         sum(combined) FILTER (WHERE is_counted AND has_both) AS combined_split, sum(apart) FILTER (WHERE is_counted AND has_both) AS asked_apart
   FROM offices
   GROUP BY "Year", "State_Abbr", series
 )

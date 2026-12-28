@@ -1206,8 +1206,9 @@
   },
   "continuity_series_state": {
     "limitations": [
-      "In 2024 many offices couldn't tell the two parts apart and gave everything in one number. Compare the sum across years, not the parts.",
-      "Offices that gave no number are left out. The column coverage_share says how many of the state's registered voters the others serve.",
+      "In 2024 some offices couldn't tell the two parts apart and gave one number for both. We count it only if everything the office listed still adds up to its total, so that nothing is missing.",
+      "Offices with any other gap are left out, never counted as zero. The column coverage_share says how many of the state's registered voters the others serve.",
+      "Compare the two parts with each other only at offices that gave both. The columns voters_split to asked_apart are for those.",
       "Some states don't take registrations at motor vehicle offices. Their offices are left out too, not counted as zero."
     ],
     "publishers": [

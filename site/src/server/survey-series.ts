@@ -17,7 +17,7 @@ type Row = Record<string, unknown>;
 export interface TrendLine {
   label: string;
   points: Array<{ year: number; value: number | null; detail: string }>;
-  /** Drawn as open dots: a part of the number, which can't be compared across years. */
+  /** Drawn as open dots that no line joins, because each year's number is about something else. */
   open?: true;
 }
 
@@ -41,6 +41,8 @@ const STATES_RANKED = 8;
 
 export interface ReportingTrendRow {
   group: string;
+  /** The surveys that asked these questions. Rows can be compared across years only within one such set. */
+  askedIn: string;
   year: number;
   stateAbbr: string;
   questions: number;
@@ -54,9 +56,11 @@ export interface ReportingTrendRow {
   stoppedShare: number;
 }
 
-/** Rows by group of questions, year and state. */
-export type ReportingTrend = Map<string, ReportingTrendRow>;
-const keyOf = (group: string, year: number, stateAbbr: string) => `${group}:${year}:${stateAbbr}`;
+/** The table, and its rows about the questions of every survey by year and state. */
+export interface ReportingTrend {
+  rows: ReportingTrendRow[];
+  same: Map<string, ReportingTrendRow>;
+}
 
 const count = (v: unknown) => cleanNumeric(v) ?? 0;
 const share = (v: unknown) => cleanNumeric(v, { maxRate: 1 });
@@ -64,66 +68,73 @@ const pct = (v: number) => `${Math.round(v * 100)}%`;
 
 export const loadReportingTrend = (): Promise<Row[]> =>
   loadOptionalParquetTable(REPORTING_TABLE, [
-    'Year', 'State_Abbr', 'question_group', 'questions', 'main_questions', 'reported_of_applicable_share',
+    'Year', 'State_Abbr', 'question_group', 'asked_in', 'questions', 'main_questions', 'reported_of_applicable_share',
     'main_reported_of_applicable_share', 'not_available_after_number', 'not_available_after_number_share',
   ]);
 
-export function readReportingTrend(rows: Row[]): ReportingTrend {
-  return new Map(
-    rows.flatMap((r): Array<[string, ReportingTrendRow]> => {
-      const [group, year, stateAbbr] = [str(r.question_group), count(r.Year), str(r.State_Abbr)];
-      const [answered, stoppedShare] = [share(r.reported_of_applicable_share), share(r.not_available_after_number_share)];
-      if (answered === null || stoppedShare === null) return [];
-      return [[keyOf(group, year, stateAbbr), {
-        group, year, stateAbbr, answered, stoppedShare,
-        questions: count(r.questions),
-        mainQuestions: count(r.main_questions),
-        mainAnswered: share(r.main_reported_of_applicable_share),
-        stopped: count(r.not_available_after_number),
-      }]];
-    }),
-  );
+export function readReportingTrend(table: Row[]): ReportingTrend {
+  const rows = table.flatMap((r): ReportingTrendRow[] => {
+    const [answered, stoppedShare] = [share(r.reported_of_applicable_share), share(r.not_available_after_number_share)];
+    if (answered === null || stoppedShare === null) return [];
+    return [{
+      group: str(r.question_group),
+      askedIn: str(r.asked_in),
+      year: count(r.Year),
+      stateAbbr: str(r.State_Abbr),
+      answered, stoppedShare,
+      questions: count(r.questions),
+      mainQuestions: count(r.main_questions),
+      mainAnswered: share(r.main_reported_of_applicable_share),
+      stopped: count(r.not_available_after_number),
+    }];
+  });
+  return { rows, same: new Map(rows.filter((r) => r.group === SAME).map((r) => [`${r.year}:${r.stateAbbr}`, r])) };
 }
 
 /** A state's reporting score on the main questions that every survey asked, so that one year can be set against another. */
 export const sameQuestions = (store: CoreStore, stateAbbr: string, year: number): ReportingTrendRow | undefined =>
-  store.reportingTrend.get(keyOf(SAME, year, stateAbbr));
+  store.reportingTrend.same.get(`${year}:${stateAbbr}`);
 
 type RowsByYear = Array<[year: number, rows: ReportingTrendRow[]]>;
 
-/** One group's rows of the 50 states and D.C., oldest year first. */
-function rowsByYear(store: CoreStore, group: string): RowsByYear {
-  const years = new Map<number, ReportingTrendRow[]>();
-  for (const r of store.reportingTrend.values()) {
+/** For each set of questions in a group, its rows of the 50 states and D.C. by year, oldest first. */
+function questionSets(store: CoreStore, group: string): RowsByYear[] {
+  const sets = new Map<string, Map<number, ReportingTrendRow[]>>();
+  for (const r of store.reportingTrend.rows) {
     if (r.group !== group || !is50StateOrDc(store, r.stateAbbr)) continue;
-    const rows = years.get(r.year);
-    if (rows) rows.push(r);
-    else years.set(r.year, [r]);
+    const years = sets.get(r.askedIn) ?? new Map<number, ReportingTrendRow[]>();
+    const rows = years.get(r.year) ?? [];
+    rows.push(r);
+    sets.set(r.askedIn, years.set(r.year, rows));
   }
-  return [...years].sort(([a], [b]) => a - b);
+  const byYear = [...sets.values()].map((years): RowsByYear => [...years].sort(([a], [b]) => a - b));
+  return byYear.sort((a, b) => a[0]![0] - b[0]![0]);
 }
 
+const sumOf = (rows: ReportingTrendRow[], of: (r: ReportingTrendRow) => number) => rows.reduce((sum, r) => sum + of(r), 0);
 const typical = (rows: ReportingTrendRow[], of: (r: ReportingTrendRow) => number) => computeQuantiles(rows.map(of))!.median;
 const low = (rows: ReportingTrendRow[]) => rows.filter((r) => r.answered < LOW_REPORTING_THRESHOLD).length;
 
 /** How fully offices answered, with the questions that every survey asked apart from newer ones. */
 export function reportingTrendPanels(store: CoreStore): DataPanel[] {
-  const [same, newer] = [rowsByYear(store, SAME), rowsByYear(store, NEWER)];
+  const [same = []] = questionSets(store, SAME);
   if (same.length < 2) return [];
+  // Each survey added questions of its own. A line through all newer ones would join one set to another.
+  const added = questionSets(store, NEWER);
   const [[first, then], [latest, now]] = [same[0]!, same.at(-1)!];
-  const [newest] = newer.at(-1)?.[1] ?? [];
+  const [newYear, newRows] = added.at(-1)?.[0] ?? [];
   const lowPct = pct(LOW_REPORTING_THRESHOLD);
   const reference = { value: LOW_REPORTING_THRESHOLD, label: `${lowPct}: a state below this counts as low` };
-  const inHundred = (rows: ReportingTrendRow[]) => Math.round(typical(rows, (r) => r.answered) * 100);
-  const answers = (label: string, years: RowsByYear): TrendLine => ({
-    label,
-    points: years.map(([year, rows]) => ({
-      year,
-      value: typical(rows, (r) => r.answered),
-      detail: `${countOf(rows[0]!.questions, 'question')}, ${countOf(low(rows), 'state')} below ${lowPct}`,
-    })),
-  });
+  const answered = (rows: ReportingTrendRow[]) => typical(rows, (r) => r.answered);
+  const inHundred = (rows: ReportingTrendRow[]) => Math.round(answered(rows) * 100);
+  const answers = (years: RowsByYear, name = 'question'): TrendLine['points'] =>
+    years.map(([year, rows]) => ({ year, value: answered(rows), detail: `${countOf(rows[0]!.questions, name)}, ${countOf(low(rows), 'state')} below ${lowPct}` }));
   const lowByYear = (years: RowsByYear) => joinWords(years.map(([year, rows]) => `${low(rows)} in ${year}`));
+  // One row of each set, which says how many newer questions the latest survey asked.
+  const asked = added.flatMap((set) => set.find(([year]) => year === latest)?.[1][0] ?? []);
+  const later = added
+    .filter((set) => set.length > 1)
+    .map((set) => ` Of the ${set[0]![1][0]!.questions} questions added in ${set[0]![0]}, the typical state answered ${joinWords(set.map(([year, rows]) => `${inHundred(rows)} in every 100 in ${year}`))}.`);
 
   return [
     {
@@ -132,15 +143,18 @@ export function reportingTrendPanels(store: CoreStore): DataPanel[] {
       heading: 'Do offices answer less than they used to?',
       text:
         `Of the questions asked in every survey, the typical state answered ${inHundred(then)} in every 100 in ${first} and ${inHundred(now)} in ${latest}.` +
-        (newest ? ` Of the newly added ones, it answered ${inHundred(newer.at(-1)![1])}.` : '') +
+        (newRows ? ` Of the ones added in ${newYear}, it answered ${inHundred(newRows)}.` : '') +
         ' We keep the two apart, because a longer survey can look like offices that stopped answering.',
       trend: [
         {
           label: 'All missing (−99)',
           text: 'The share of questions answered with a number. A blank and “not available” (code −99) both count as missing.',
-          lines: [answers('Questions asked every cycle', same), ...(newest ? [answers('Newly added questions', newer)] : [])],
+          lines: [
+            { label: 'Questions asked every cycle', points: answers(same) },
+            ...(newRows ? [{ label: 'Newly added questions, in their first survey', open: true as const, points: answers(added.map((set) => set[0]!), 'new question') }] : []),
+          ],
           reference,
-          note: `States below ${lowPct} on questions asked every cycle: ${lowByYear(same)}.${newest ? ` On newly added ones: ${lowByYear(newer)}.` : ''}`,
+          note: `States below ${lowPct} on questions asked every cycle: ${lowByYear(same)}.${later.join('')}`,
         },
         {
           label: 'True tracking loss only',
@@ -151,7 +165,7 @@ export function reportingTrendPanels(store: CoreStore): DataPanel[] {
               points: same.slice(1).map(([year, rows]) => ({
                 year,
                 value: typical(rows, (r) => 1 - r.stoppedShare),
-                detail: `${countOf(rows.reduce((sum, r) => sum + r.stopped, 0), 'number')} stopped`,
+                detail: `${countOf(sumOf(rows, (r) => r.stopped), 'number')} stopped`,
               })),
             },
           ],
@@ -173,32 +187,34 @@ export function reportingTrendPanels(store: CoreStore): DataPanel[] {
         },
       ],
       note:
-        `This counts all ${now[0]!.questions} questions that every survey since ${first} asked${newest ? `, and ${newest.questions} newer ones in ${latest}` : ''}. ` +
-        `The reporting score counts only the ${now[0]!.mainQuestions + (newest?.mainQuestions ?? 0)} main ones. ` +
+        `This counts all ${now[0]!.questions} questions that every survey since ${first} asked${newRows ? `, and ${sumOf(asked, (r) => r.questions)} newer ones in ${latest}` : ''}. ` +
+        `The reporting score counts only the ${now[0]!.mainQuestions + sumOf(asked, (r) => r.mainQuestions)} main ones. ` +
         "An empty row for “other” kinds isn't missing here, because most offices have nothing to put in it.",
       link: { label: 'See the numbers for every state', to: `/data/${REPORTING_TABLE}` },
     },
   ];
 }
 
+/** What is added up over the states, and its column in the table. The last four are only for offices that gave both parts. */
+const SUMMED = {
+  oneNumber: 'offices_with_one_number', voters: 'voters', counted: 'voters_counted', total: 'total_counted', combined: 'combined',
+  splitVoters: 'voters_split', splitTotal: 'total_split', splitCombined: 'combined_split', apart: 'asked_apart',
+} as const;
+type Sums = Record<keyof typeof SUMMED, number>;
+
 const loadSeries = (): Promise<Row[]> =>
   loadOptionalParquetTable(SERIES_TABLE, [
-    'Year', 'State_Abbr', 'series', 'offices_with_one_number', 'voters', 'voters_counted', 'total_counted', 'combined', 'asked_apart',
+    'Year', 'State_Abbr', 'series', ...Object.values(SUMMED),
   ]);
 
 /** Registrations through motor vehicle offices. One survey asked for automatic ones apart, so this adds the two up. */
 export async function motorVehiclePanels(store: CoreStore, load = loadSeries): Promise<DataPanel[]> {
-  const byYear = new Map<number, Record<'voters' | 'counted' | 'total' | 'combined' | 'apart' | 'oneNumber', number>>();
+  const byYear = new Map<number, Sums>();
   for (const r of await load()) {
     if (str(r.series) !== 'motor_vehicle_registrations' || !is50StateOrDc(store, str(r.State_Abbr))) continue;
-    const sum = byYear.get(count(r.Year)) ?? { voters: 0, counted: 0, total: 0, combined: 0, apart: 0, oneNumber: 0 };
-    sum.voters += count(r.voters);
-    sum.counted += count(r.voters_counted);
-    sum.total += count(r.total_counted);
-    sum.combined += count(r.combined);
-    sum.apart += count(r.asked_apart);
-    sum.oneNumber += count(r.offices_with_one_number);
-    byYear.set(count(r.Year), sum);
+    const before = byYear.get(count(r.Year));
+    const added = Object.entries(SUMMED).map(([name, column]) => [name, (before?.[name as keyof Sums] ?? 0) + count(r[column])]);
+    byYear.set(count(r.Year), Object.fromEntries(added) as Sums);
   }
   const years = [...byYear].sort(([a], [b]) => a - b);
   const covered = (s: { voters: number; counted: number }) => (s.voters > 0 ? s.counted / s.voters : 0);
@@ -206,15 +222,14 @@ export async function motorVehiclePanels(store: CoreStore, load = loadSeries): P
   if (usable.length < 2) return [];
   const shown = years.filter(([year]) => year >= usable[0]![0]);
   const isUsable = (year: number) => usable.some(([y]) => y === year);
-  const split = usable.filter(([, s]) => s.apart > 0);
   const coverages = usable.map(([, s]) => covered(s));
-
-  const splitNote = split.map(([year, s]) => {
-    const before = usable.filter(([y]) => y < year).at(-1);
-    const alone = (s.combined - s.apart) / s.total;
-    const looksLike = before && alone < before[1].combined / before[1].total ? `, which looks like a fall from ${before[0]}` : '';
-    return `The ${year} survey asked for automatic registrations on their own. Without them the number is ${pct(alone)}${looksLike}. But ${countOf(s.oneNumber, 'office')} couldn't tell the two apart and gave one number for both, so only the sum can be compared across years.`;
-  });
+  // Offices that gave one number for both parts can't say what either part is, so they stay out of this comparison.
+  const splitNote = usable
+    .filter(([, s]) => s.splitTotal > 0)
+    .map(([year, s]) =>
+      `The ${year} survey asked for automatic registrations on their own. At the offices that gave both numbers, which serve ${pct(s.splitVoters / s.voters)} of registered voters, the share is ${pct(s.splitCombined / s.splitTotal)} with them and ${pct((s.splitCombined - s.apart) / s.splitTotal)} without them.` +
+      (s.oneNumber > 0 ? ` Another ${countOf(s.oneNumber, 'office')} gave one number for both.` : '') +
+      ' Compare only the sum with other years.');
   return [
     {
       id: 'motor-vehicle-trend',
@@ -234,9 +249,6 @@ export async function motorVehiclePanels(store: CoreStore, load = loadSeries): P
                 detail: `from offices with ${pct(covered(s))} of registered voters`,
               })),
             },
-            ...(split.length > 0
-              ? [{ label: 'Without automatic registrations', open: true as const, points: split.map(([year, s]) => ({ year, value: (s.combined - s.apart) / s.total, detail: 'motor vehicle offices only' })) }]
-              : []),
           ],
           note: splitNote.join(' ') || undefined,
         },

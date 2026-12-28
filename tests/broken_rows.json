@@ -9,15 +9,16 @@
     {"row": {"voters": 6000.0, "voters_counted": 3000.0, "coverage_share": 0.5}, "wrong": {"voters": 3000.0, "voters_counted": 6000.0, "coverage_share": 1.0}}
   ],
   "continuity_series_state.series-counted-has-number": [
-    {"row": {"offices_counted": 3, "total_counted": 300.0, "combined": 110.0}, "wrong": {"offices_counted": 0, "total_counted": null, "combined": null}},
-    {"row": {"offices_counted": 0, "total_counted": null, "combined": null}, "wrong": {"offices_counted": 1, "total_counted": 0.0, "combined": 0.0}}
+    {"row": {"Year": 2024, "offices_counted": 3, "offices_with_one_number": 1, "total_counted": 300.0, "combined": 110.0, "total_split": 200.0}, "wrong": {"offices_counted": 0, "total_counted": null, "combined": null, "total_split": null}},
+    {"row": {"Year": 2024, "offices_counted": 0, "offices_with_one_number": 0, "total_counted": null, "combined": null, "total_split": null}, "wrong": {"offices_counted": 1, "total_counted": 0.0, "combined": 0.0, "total_split": 0.0}},
+    {"row": {"Year": 2022, "offices_counted": 3, "offices_with_one_number": 0, "total_counted": 300.0, "combined": 110.0, "total_split": null}, "wrong": {"Year": 2024}}
   ],
   "continuity_series_state.series-parts-fit": [
-    {"row": {"offices": 6, "offices_counted": 3, "offices_with_one_number": 1, "voters": 6000.0, "voters_counted": 3000.0, "total_counted": 300.0, "combined": 110.0, "asked_apart": 80.0}, "wrong": {"offices": 2, "offices_counted": 7, "offices_with_one_number": 4, "voters": 2000.0, "voters_counted": 7000.0, "total_counted": 100.0, "combined": 70.0, "asked_apart": 120.0}}
+    {"row": {"offices": 6, "offices_counted": 3, "offices_with_one_number": 1, "voters": 6000.0, "voters_counted": 3000.0, "total_counted": 300.0, "combined": 110.0, "voters_split": 2000.0, "total_split": 200.0, "combined_split": 60.0, "asked_apart": 30.0}, "wrong": {"offices": 2, "offices_counted": 7, "offices_with_one_number": 4, "voters": 2000.0, "voters_counted": 1000.0, "total_counted": 100.0, "combined": 50.0, "voters_split": 4000.0, "total_split": 50.0, "combined_split": 20.0, "asked_apart": 70.0}}
   ],
   "continuity_series_state.series-split-only-in-2024": [
-    {"row": {"Year": 2024, "offices_with_one_number": 1, "asked_apart": 80.0}, "wrong": {"Year": 2026}},
-    {"row": {"Year": 2022, "offices_with_one_number": 0, "asked_apart": null}, "wrong": {"offices_with_one_number": 1, "asked_apart": 0.0}}
+    {"row": {"Year": 2024, "offices_with_one_number": 1, "voters_split": 2000.0, "total_split": 200.0, "combined_split": 60.0, "asked_apart": 30.0}, "wrong": {"Year": 2026}},
+    {"row": {"Year": 2022, "offices_with_one_number": 0, "voters_split": null, "total_split": null, "combined_split": null, "asked_apart": null}, "wrong": {"offices_with_one_number": 1, "voters_split": 0.0, "total_split": 0.0, "combined_split": 0.0, "asked_apart": 0.0}}
   ],
   "county_election_budgets_harmonized.county_fips_2020:connecticut": [
     {"row": {"county_fips_2022": "01019", "county_fips_2020": "01019"}, "wrong": {"county_fips_2022": "09190", "county_fips_2020": "09150"}}

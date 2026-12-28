@@ -22,16 +22,22 @@ const storeWith = (inputs: Partial<CoreStoreTableInputs> = {}) =>
     ...inputs,
   });
 
+/** The questions of the reporting table's groups: which surveys asked them, how many there are, and how many are main ones. */
+const SETS = {
+  every_survey: { asked_in: '2020, 2022, 2024', questions: 268, main_questions: 31 },
+  newer: { asked_in: '2024', questions: 85, main_questions: 7 },
+  dropped: { asked_in: '2020', questions: 3, main_questions: 0 },
+};
 /** One row of the reporting table. `stopped` is the share of answers that went from a number to "not available". */
-const trendRow = (question_group: string, Year: number, State_Abbr: State, answered: number | null, stopped = 0, main = answered) => ({
-  question_group, Year, State_Abbr,
-  questions: question_group === 'newer' ? 121 : 268,
-  main_questions: question_group === 'newer' ? 11 : 31,
+const trendRow = (question_group: keyof typeof SETS, Year: number, State_Abbr: State, answered: number | null, stopped = 0, main = answered) => ({
+  question_group, Year, State_Abbr, ...SETS[question_group],
   reported_of_applicable_share: answered,
   main_reported_of_applicable_share: main,
   not_available_after_number: stopped * 1000,
   not_available_after_number_share: stopped,
 });
+/** The same for the questions that the 2022 survey added. */
+const addedIn2022 = (...row: [Year: number, State_Abbr: State, answered: number]) => ({ ...trendRow('newer', ...row), asked_in: '2022, 2024', questions: 36, main_questions: 4 });
 const TREND = [
   trendRow('every_survey', 2020, 'AL', 0.9), trendRow('every_survey', 2020, 'GA', 0.8), trendRow('every_survey', 2020, 'OH', 0.7),
   trendRow('every_survey', 2024, 'AL', 0.6, 0.3), trendRow('every_survey', 2024, 'GA', 0.7, 0), trendRow('every_survey', 2024, 'OH', 0.9, 0.1),
@@ -46,15 +52,37 @@ test('questions asked in every survey stay apart from newer ones', () => {
   const [all, lost] = panel!.trend!;
   assert.deepEqual(all!.lines, [
     { label: 'Questions asked every cycle', points: [{ year: 2020, value: 0.8, detail: '268 questions, 1 state below 80%' }, { year: 2024, value: 0.7, detail: '268 questions, 2 states below 80%' }] },
-    { label: 'Newly added questions', points: [{ year: 2024, value: 0.4, detail: '121 questions, 3 states below 80%' }] },
+    { label: 'Newly added questions, in their first survey', open: true, points: [{ year: 2024, value: 0.4, detail: '85 new questions, 3 states below 80%' }] },
   ]);
   assert.equal(all!.reference!.value, 0.8);
-  assert.match(panel!.text, /typical state answered 80 in every 100 in 2020 and 70 in 2024\. Of the newly added ones, it answered 40\./);
-  assert.match(panel!.note!, /all 268 questions .* 121 newer ones in 2024\. The reporting score counts only the 42 main ones/);
+  assert.match(panel!.text, /typical state answered 80 in every 100 in 2020 and 70 in 2024\. Of the ones added in 2024, it answered 40\./);
+  assert.match(panel!.note!, /all 268 questions .* 85 newer ones in 2024\. The reporting score counts only the 38 main ones/);
 
   // The other way to count sees only answers that were numbers before, so the first survey has nothing to show.
   assert.deepEqual(lost!.lines, [{ label: 'Questions asked every cycle', points: [{ year: 2024, value: 0.9, detail: '400 numbers stopped' }] }]);
   assert.deepEqual(lost!.ranked!.bars.map((b) => [b.label, b.formatted, b.to]), [['Alabama', '30% of answers (300)', '/places/al'], ['Ohio', '10% of answers (100)', '/places/oh']]);
+});
+
+test('the questions that one survey added are never joined to those of another', () => {
+  const states = ['AL', 'GA', 'OH'] as const;
+  // All 36 questions of 2022 were answered in both years, and none of the 85 that came in 2024. As one line that is a fall from 100% to 29.8%.
+  const panels = reportingTrendPanels(storeWith({
+    reportingTrend: states.flatMap((abbr) => [
+      ...[2020, 2022, 2024].map((year) => trendRow('every_survey', year, abbr, 0.9)),
+      addedIn2022(2022, abbr, 1), addedIn2022(2024, abbr, 1), trendRow('newer', 2024, abbr, 0),
+    ]),
+  }));
+  const [, added] = panels[0]!.trend![0]!.lines;
+  assert.deepEqual(added, {
+    label: 'Newly added questions, in their first survey', open: true,
+    points: [{ year: 2022, value: 1, detail: '36 new questions, 0 states below 80%' }, { year: 2024, value: 0, detail: '85 new questions, 3 states below 80%' }],
+  });
+  assert.match(panels[0]!.trend![0]!.note!, /Of the 36 questions added in 2022, the typical state answered 100 in every 100 in 2022 and 100 in every 100 in 2024\./);
+  assert.match(panels[0]!.text, /Of the ones added in 2024, it answered 0\./);
+  assert.match(panels[0]!.note!, /and 121 newer ones in 2024\. The reporting score counts only the 42 main ones/);
+  // On the page only the questions of every survey have a line.
+  const page = renderToStaticMarkup(<MemoryRouter><DataPanels panels={panels} /></MemoryRouter>);
+  assert.equal(page.match(/<polyline/g)?.length, 1);
 });
 
 test('without the table, or with one survey only, there is no chart', () => {
@@ -67,7 +95,7 @@ test('the page draws both lines, the 80% line and the switch, and lists the numb
   const page = (showNumbers: boolean) => renderToStaticMarkup(<MemoryRouter><DataPanels panels={panels} showNumbers={showNumbers} /></MemoryRouter>);
   const closed = page(false);
   assert.match(closed, /<button[^>]*aria-pressed="true"[^>]*>All missing \(−99\)<\/button><button[^>]*aria-pressed="false"[^>]*>True tracking loss only<\/button>/);
-  assert.match(closed, /aria-label="Do offices answer less than they used to\? All missing \(−99\)\. Questions asked every cycle: 80\.0% in 2020, 70\.0% in 2024\. Newly added questions: 40\.0% in 2024\."/);
+  assert.match(closed, /aria-label="Do offices answer less than they used to\? All missing \(−99\)\. Questions asked every cycle: 80\.0% in 2020, 70\.0% in 2024\. Newly added questions, in their first survey: 40\.0% in 2024\."/);
   // One line, because the newer questions have one year only, and the dashed one, on the chart and in its key.
   assert.equal(closed.match(/<polyline/g)?.length, 1);
   assert.equal(closed.match(/stroke-dasharray/g)?.length, 2);
@@ -114,27 +142,33 @@ test('until the table is out, the finding says that the survey also got longer',
   assert.equal(finding.seriesLabel, 'Median state reporting score');
 });
 
+/** The offices that gave both parts: their voters, all their registrations, the ones of both parts, and the automatic ones. */
+type Split = [voters: number, total: number, combined: number, apart: number];
 /** One row of the registration table: 1,000 registrations, and offices with `covered` of 1,000 voters that gave numbers. */
-const seriesRow = (Year: number, combined: number, covered: number, asked_apart: number | null = null, State_Abbr: State = 'OH', series = 'motor_vehicle_registrations') => ({
-  Year, State_Abbr, series, combined, asked_apart,
-  voters: 1000, voters_counted: covered, total_counted: 1000, offices_with_one_number: asked_apart === null ? 0 : 7,
+const seriesRow = (Year: number, combined: number, covered: number, split?: Split, State_Abbr: State = 'OH', series = 'motor_vehicle_registrations') => ({
+  Year, State_Abbr, series, combined, voters: 1000, voters_counted: covered, total_counted: 1000, offices_with_one_number: split ? 7 : 0,
+  voters_split: split?.[0] ?? null, total_split: split?.[1] ?? null, combined_split: split?.[2] ?? null, asked_apart: split?.[3] ?? null,
 });
 
 test('registrations of a year that asked for automatic ones apart are added up before years are compared', async () => {
   const rows = [
     seriesRow(2012, 900, 500), seriesRow(2014, 300, 900), seriesRow(2016, 900, 790), seriesRow(2018, 500, 800),
-    seriesRow(2024, 700, 1000, 400), seriesRow(2024, 500, 900, 200, 'GA'),
+    seriesRow(2024, 700, 1000, [600, 400, 300, 200]), seriesRow(2024, 500, 900, [500, 600, 300, 100], 'GA'),
     // Planted: another series and a territory, which would each move the share.
-    seriesRow(2024, 10, 1000, 5, 'OH', 'answered_notices'), seriesRow(2024, 0, 1000, 0, 'PR'),
+    seriesRow(2024, 10, 1000, [1000, 1000, 10, 5], 'OH', 'answered_notices'), seriesRow(2024, 0, 1000, [1000, 1000, 0, 0], 'PR'),
   ];
   const [panel] = await motorVehiclePanels(storeWith(), async () => rows);
-  const [together, alone] = panel!.trend![0]!.lines;
+  const [together, ...others] = panel!.trend![0]!.lines;
   // Fewer than 80% of voters had an office that answered in 2012 and 2016. The line starts later, and breaks in between.
   assert.deepEqual(together!.points.map((p) => [p.year, p.value]), [[2014, 0.3], [2016, null], [2018, 0.5], [2024, 0.6]]);
-  assert.deepEqual([alone!.open, alone!.points.map((p) => [p.year, p.value])], [true, [[2024, 0.3]]]);
+  assert.deepEqual(others, [], 'a part of the number is no line of its own');
   assert.match(panel!.trend![0]!.text, /They serve 80% to 95% of registered voters/);
-  assert.match(panel!.trend![0]!.note!, /Without them the number is 30%, which looks like a fall from 2018\. But 14 offices couldn't tell the two apart/);
   assert.match(panel!.eyebrow, /2014–2024$/);
+
+  // Only offices that gave both numbers can say what the automatic ones add: 600 of their 1,000 with them, and 300 without. The
+  // other 14 offices gave one number. Counting those too would give (1,200 − 300) of 2,000, or 45%.
+  assert.match(panel!.trend![0]!.note!, /gave both numbers, which serve 55% of registered voters, the share is 60% with them and 30% without them\. Another 14 offices gave one number for both\./);
+  assert.doesNotMatch(panel!.trend![0]!.note!, /45%/);
 
   // The line joins 2018 and 2024 only: it doesn't cross the gap back to 2014.
   const page = renderToStaticMarkup(<MemoryRouter><DataPanels panels={[panel!]} showNumbers /></MemoryRouter>);
@@ -145,5 +179,5 @@ test('registrations of a year that asked for automatic ones apart are added up b
 
 test('without the table, or with one usable year, there is no registration chart', async () => {
   assert.deepEqual(await motorVehiclePanels(storeWith(), async () => []), []);
-  assert.deepEqual(await motorVehiclePanels(storeWith(), async () => [seriesRow(2012, 900, 500), seriesRow(2024, 700, 1000, 400)]), []);
+  assert.deepEqual(await motorVehiclePanels(storeWith(), async () => [seriesRow(2012, 900, 500), seriesRow(2024, 700, 1000)]), []);
 });
