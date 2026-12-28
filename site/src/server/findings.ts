@@ -51,7 +51,7 @@ import {
 } from './narrative.js';
 import { erratumAppliesTo } from './held-back.js';
 import { partialNote } from './missing.js';
-import { MIN_FULL_COVERAGE } from './offices.js';
+import { partialShare } from './state-rate-math.js';
 import { QUESTION_BY_SLUG } from './questions.js';
 import { questionPath, TOPIC_BY_SLUG, topicOfQuestion, type TopicMeta } from './topics.js';
 import type {
@@ -485,7 +485,7 @@ function provisionalRule(store: CoreStore): PlaceRule {
     detail: ({ c }) => {
       const { value, numerator, denominator } = getMetricFromCounty(c, 'provisional_share_rejected');
       if (value === null) return c.provRej !== null ? `That is ${countOf(Math.round(c.provRej), 'ballot')}.` : '';
-      return `That is ${countOf(numerator!, 'ballot')}, or ${perHundred(value)} of the ${denominator!.toLocaleString('en-US')} provisional ballots cast there.`;
+      return `That is ${countOf(numerator!, 'ballot')}, or ${perHundred(value)} of the ${denominator!.toLocaleString('en-US')} provisional ballots it decided on.`;
     },
     extraChecks: (p) => {
       const { c, priorYear } = p;
@@ -503,12 +503,12 @@ function provisionalRule(store: CoreStore): PlaceRule {
       return [
         makeCheck(
           'share-rejected',
-          'Federal election survey, provisional ballots cast',
+          'Federal election survey, what became of provisional ballots',
           shareHigh,
           share === null || !peerShare || shareHigh === null
-            ? 'We have no usable count of provisional ballots cast here.'
-            : `${capitalize(perHundred(share))} provisional ballots cast here were rejected, compared with ${perHundredShort(peerShare.median)} in similar counties. ${shareHigh ? 'So more of them were rejected, not only more handed out.' : 'So the high number comes from how many were handed out, not from how often they were rejected.'}`,
-          `E1d ÷ E1a = ${formatMeasureValue(share, 'percent')}; similar-county median ${formatMeasureValue(peerShare?.median ?? null, 'percent')}, 75th percentile ${formatMeasureValue(peerShare?.p75 ?? null, 'percent')}.`,
+            ? 'We have no usable count of what became of the provisional ballots here.'
+            : `${capitalize(perHundred(share))} provisional ballots decided on here were rejected, compared with ${perHundredShort(peerShare.median)} in similar counties. ${shareHigh ? 'So more of them were rejected, not only more handed out.' : 'So the high number comes from how many were handed out, not from how often they were rejected.'}`,
+          `E1d ÷ (E1b + E1c + E1d + E1e) = ${formatMeasureValue(share, 'percent')}; similar-county median ${formatMeasureValue(peerShare?.median ?? null, 'percent')}, 75th percentile ${formatMeasureValue(peerShare?.p75 ?? null, 'percent')}.`,
         ),
         makeCheck(
           'election-before',
@@ -744,8 +744,6 @@ function buildPlaceFindings(store: CoreStore, rule: PlaceRule): FindingDetail[] 
           .filter((o) => o.fips !== c.fips && peerGroupOf(o)?.bucketKey === bucketKey)
           .map((o) => valueOf(o, rule.measure)),
       );
-      const isPartial =
-        ownMetric !== null && ownMetric.value !== null && ownMetric.coverage < MIN_FULL_COVERAGE;
       return {
         year: yr,
         value: ownMetric?.value ?? null,
@@ -754,8 +752,8 @@ function buildPlaceFindings(store: CoreStore, rule: PlaceRule): FindingDetail[] 
         peerP75: q?.p75 ?? null,
         numerator: ownMetric?.numerator ?? null,
         denominator: ownMetric?.denominator ?? null,
-        partialCoverage: isPartial ? ownMetric!.coverage : null,
-        coverageNote: own && ownMetric ? partialNote(ownMetric, own.countyName) : null,
+        partialCoverage: ownMetric && partialShare(ownMetric, 'county'),
+        coverageNote: own && ownMetric ? partialNote(ownMetric, own.countyName, 'county') : null,
       };
     });
     const sentence = rule.sentence(p);

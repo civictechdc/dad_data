@@ -7,7 +7,7 @@ import { ErrorState, LoadingState, UnknownsBox } from '../components/UiPrimitive
 import { SortableTable } from '../components/SortableTable';
 import { MIN_PEERS, UNUSUAL_SPREAD } from '../../server/analytics';
 import { INCONSISTENT, UNUSUAL } from '../../inconsistent';
-import { MIN_COVERAGE, MIN_FULL_COVERAGE } from '../../server/offices';
+import { MAX_MISSING_COUNTY_SHARE, MIN_COVERAGE, MIN_FULL_COVERAGE, MIN_FULL_STATE_COVERAGE } from '../../server/state-rate-math';
 import { SURVEY_ITEM_YEAR } from '../../server/thresholds';
 import { CONTACT_EMAIL, ERRATA_EDIT_URL, SITE_NAME, usePageTitle } from '../site';
 import { useLatest } from '../use-latest';
@@ -54,13 +54,14 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
   if (!data) return <LoadingState message="Loading how we know..." />;
 
   const n = (v: number) => v.toLocaleString('en-US');
+  const percent = (share: number) => `${Math.round(share * 100)}%`;
   const r = data.rules;
 
   const steps = [
     {
       title: 'Measure',
       body: `We work out the same rates for every county and state that answered, from ${data.yearSpan}.`,
-      detail: `Rates come from ${data.measures.length} measures. A year is drawn on a finding's chart only if at least ${Math.round(r.minYearCoverage * 100)}% of places reported it.`,
+      detail: `Rates come from ${data.measures.length} measures. A year is drawn on a finding's chart only if at least ${percent(r.minYearCoverage)} of places reported it.`,
     },
     {
       title: 'Compare fairly',
@@ -283,7 +284,8 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
             `Small places can swing a lot from one odd year. To be listed, a county needs at least ${n(r.placeMinimums.mailBallots)} mail ballots sent back, ${n(r.placeMinimums.registeredVoters)} registered voters, ${n(r.placeMinimums.votesCast)} votes cast or ${n(r.placeMinimums.pollingPlaces)} polling places, depending on the measure.`,
             `Known reporting errors are left out of findings, totals and rates. The page of a place still shows the number as the federal file has it, marked “inconsistent”, next to what it conflicts with. We keep a public list of ${n(data.errata.length)}, with the reason for each.`,
             'Blank is not zero. “Not available” and blank answers lower the reporting score. Questions that do not apply are kept separate from both zero and “not available”, and are left out of the score and every rate.',
-            `A rate counts only the offices whose numbers fit together. We show one for a county or state when those offices have at least ${Math.round(MIN_COVERAGE * 100)}% of its voters, and say how many when they have less than ${Math.round(MIN_FULL_COVERAGE * 100)}%. A rate above 100% is a mistake, so we show none.`,
+            `A rate counts only the offices whose numbers fit together. We show one for a county or state when those offices have at least ${percent(MIN_COVERAGE)} of its voters. A state also gets none when one county without a number has more than ${percent(MAX_MISSING_COUNTY_SHARE)} of its voters. We say how much a rate covers when that is less than ${percent(MIN_FULL_STATE_COVERAGE)} of a state or ${percent(MIN_FULL_COVERAGE)} of a county. A rate above 100% is a mistake, so we show none.`,
+            'A state\'s voters per poll worker and spending per voter are all of its voters or spending added up, so that every voter counts once. The range next to them shows where the middle half of its counties or towns are.',
             'We use neutral words about voter lists. Removals are shown next to how many we would expect from people moving or dying, not as accusations.',
             `Wait times are direct weighted averages from a survey of about 200 voters per state (not modeled estimates; the table keeps “mrp” in its code name only so links keep working). We show an average only when at least ${r.minWaitAnswers} voters answered. Where fewer did in a county, we show its state's average.`,
           ]}

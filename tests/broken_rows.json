@@ -493,7 +493,7 @@
     {"row": {"eavs_mail_trans_tot": 30.0, "eavs_mail_ret": 12.0, "eavs_mail_return_rate": 0.4}, "wrong": {"eavs_mail_trans_tot": 2.0, "eavs_mail_ret": 1.0, "eavs_mail_return_rate": 1.0}}
   ],
   "mart_9_vcu_jurisdictions.eavs_provisional_rejection_rate:fits_counts": [
-    {"row": {"eavs_prov_tot": 30.0, "eavs_prov_rej": 0.0, "eavs_provisional_rejection_rate": 0.0}, "wrong": {"eavs_prov_rej": 1.0, "eavs_provisional_rejection_rate": 1.0}}
+    {"row": {"eavs_prov_tot": 30.0, "eavs_prov_outcomes": 30.0, "eavs_prov_rej": 0.0, "eavs_provisional_rejection_rate": 0.0}, "wrong": {"eavs_prov_rej": 1.0, "eavs_provisional_rejection_rate": 1.0}}
   ],
   "mart_9_vcu_jurisdictions.eavs_purge_rate_tot:fits_counts": [
     {"row": {"eavs_regist_tot": 30.0, "eavs_remov_tot": 1.0, "eavs_purge_rate_tot": 0.03333333333333333}, "wrong": {"eavs_regist_tot": 1.0, "eavs_remov_tot": 2.0, "eavs_purge_rate_tot": 0.0}}

@@ -6,6 +6,7 @@ import {
   cleanNumeric,
   computeQuantiles,
   formatCompactNumber,
+  formatCounts,
   formatCourtDetail,
   formatMeasureValue,
   formatPolicyName,
@@ -220,6 +221,14 @@ export function nationalTotals(store: CoreStore) {
 
 export type Totals = ReturnType<typeof nationalTotals>;
 
+/** The country's rejected provisional ballots, out of the ones that offices decided on (EAC Appendix D). */
+export const provisionalKpi = ({ yr, provisionalShare: { rate, numerator, denominator } }: Totals): Kpis[number] => ({
+  label: 'Provisional ballots rejected',
+  value: rate === null ? 'No usable number' : formatCompactNumber(numerator),
+  detail: `Of ${formatCompactNumber(denominator)} backup ballots that offices decided on, ${yr}`,
+  technical: `${formatCounts(numerator, denominator, 'percent')} (EAVS ${SURVEY_ITEM_YEAR} E1d ÷ (E1b + E1c + E1d + E1e))`,
+});
+
 /** One or two sentences that open a page, built from the national totals. */
 function introFor(slug: string, t: Totals, store: CoreStore): string {
   switch (slug) {
@@ -373,12 +382,7 @@ function buildKpis(slug: string, t: Totals, store: CoreStore): Kpis {
   }
   if (slug === 'provisional') {
     return [
-      {
-        label: 'Provisional ballots rejected',
-        value: formatCompactNumber(t.provisionalShare.numerator),
-        detail: `Of ${formatCompactNumber(t.provisionalShare.denominator)} backup ballots cast at the polls, ${t.yr}`,
-        technical: `${n(t.provisionalShare.numerator)} of ${n(t.provisionalShare.denominator)} (EAVS ${SURVEY_ITEM_YEAR} E1d ÷ E1a)`,
-      },
+      provisionalKpi(t),
       {
         label: 'Rejected per 1,000 votes',
         value: t.provisional.rate !== null ? t.provisional.rate.toFixed(1) : 'No usable number',

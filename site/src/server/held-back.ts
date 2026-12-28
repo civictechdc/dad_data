@@ -31,8 +31,11 @@ export type HeldCount =
   | 'provisional'
   | StateOnly;
 
-/** Ballots from military and overseas voters. Only states and the country have a rate of them, so no county's or town's page shows these. */
-const STATE_ONLY = ['abroad_sent', 'abroad_returned', 'abroad_rejected'] as const;
+/**
+ * Ballots from military and overseas voters, and what became of provisional ballots. Only rates of a state, the country
+ * or a finding use them, so no county's or town's page shows these.
+ */
+const STATE_ONLY = ['abroad_sent', 'abroad_returned', 'abroad_rejected', 'provisional_counted', 'provisional_counted_in_part', 'provisional_other'] as const;
 type StateOnly = (typeof STATE_ONLY)[number];
 
 export interface HeldBack {
@@ -98,6 +101,9 @@ const COUNT_COLUMNS: Record<HeldCount, string[]> = {
   abroad_sent: ['trans_tot'],
   abroad_returned: ['retrn_tot'],
   abroad_rejected: ['rej_tot'],
+  provisional_counted: ['prov_countfull'],
+  provisional_counted_in_part: ['prov_countpart'],
+  provisional_other: ['prov_oth'],
 };
 
 const isStateOnly = (count: HeldCount) => (STATE_ONLY as readonly HeldCount[]).includes(count);
@@ -197,6 +203,9 @@ export const COUNT_WORDS: Record<HeldCount, string> = {
   abroad_sent: 'ballots sent out to military and overseas voters',
   abroad_returned: 'ballots sent back by military and overseas voters',
   abroad_rejected: 'rejected ballots from military and overseas voters',
+  provisional_counted: 'provisional ballots counted in full',
+  provisional_counted_in_part: 'provisional ballots counted in part',
+  provisional_other: 'provisional ballots with another outcome',
 };
 
 export function listOf(words: string[]): string {

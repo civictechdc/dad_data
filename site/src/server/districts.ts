@@ -320,7 +320,7 @@ export async function buildDistrictDetail(
     const range = !hasRange || (same && value !== null) ? null : same ? pct(low) : `${pct(low)} to ${pct(high)}`;
     const between = same ? `about ${pct(low)}` : `between ${pct(low)} and ${pct(high)}`;
     const why = state?.missing ? whyMissing(state.missing, m.key, year, district.stateName) : null;
-    const partial = (state && partialNote(state, district.stateName)) ?? '';
+    const partial = (state && partialNote(state, district.stateName, 'state')) ?? '';
     return {
       key: m.key,
       topicSlug: m.topicSlug,

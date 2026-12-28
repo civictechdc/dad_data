@@ -29,7 +29,9 @@ Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curat
   - `site/src/server/search-index.ts:buildSearchIndex` (81L) — server-side `/api/search-index` builder (injectable `loadDistricts` seam) populating 435+ districts and all 9 `TOPICS` for Express and static builds.
   - `site/src/server/ddk-client.ts:loadParquetTable` & `site/src/server/ddk-client.ts:configureDdkClientForTest` (474L) — DDK manifest/Parquet loader with strict SHA-256 verification, per-URL in-flight download deduplication, opt-in `DAD_PARQUET_CACHE_DIR` disk cache, and test DI seam.
   - `site/src/server/parquet-disk-cache.ts:createDiskParquetCache` & `site/src/server/parquet-disk-cache.ts:verifySha256Hex` (214L) — Node-only content-addressed Parquet byte cache (atomic `wx` temp-file rename, `O_NOFOLLOW` + `realpath` release-dir symlink containment, strict release/SHA-256 path guards, bounded mtime eviction).
-  - `site/src/server/core-store.ts:MEASURE_SPECS` (998L) — typed measure specs and county-year store records.
+  - `site/src/server/core-store.ts:MEASURE_SPECS` (987L) — typed measure specs and county-year store records.
+  - `site/src/server/state-rate-math.ts:coverageOf` & `site/src/server/state-rate-math.ts:weightedRatio` (180L) — pure arithmetic and every coverage threshold behind a rate; `site/src/server/offices.ts:addUp` (326L) adds up survey offices with it.
+  - `site/src/server/show-data.ts:dataBehindState` (100L) — the lines that a place's "Show the data" lists: formulas, both removal rates, the `-99`/`-88` shares, IQR.
 - Shared poller contract (cross-pod with `tools/wait_time_poller`):
   - `site/src/normalize.ts:ALLOWED_TELEMETRY_KEYS` & `site/src/normalize.ts:isForbiddenPiiField` (1,023L).
   - `site/src/data/feeds.json` (1,540L) — live ArcGIS and Tenex polling-place feed registry.
@@ -46,13 +48,16 @@ Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curat
 - **Build-time asset copy:** `npm run build` copies `corrections.csv`, `upstream_errata.csv`, `check_tests.csv`, `state_files.csv`, and `table_corrections.csv` (as `answers_table_corrections.csv`) from `../answers/assets/` into `dist/data/`. Changes to `answers/assets/**` trigger `site.yml`.
 - **Dual-mode parity:** Routes/APIs added to `src/server.ts` or `src/server/api-routes.ts` must also work in `src/static/build.ts` (or be explicitly server-only with clean fallbacks), verified by `test:e2e:static` and `test:smoke:static`.
 - **Test env nuance:** `npm test` splits into `test:unit` (pure) and `test:live` (contracts/reconciliation/findings); Playwright E2E reads `PLAYWRIGHT_MODULE_PATH` and `E2E_STATIC=1` / `E2E_BASE_URL`.
+- **One coverage rule:** a rate needs offices with 80% of the voters (`site/src/server/state-rate-math.ts:MIN_COVERAGE`), and a state also none missing that holds over 15% of them (`site/src/server/state-rate-math.ts:MAX_MISSING_COUNTY_SHARE`), except where one row covers the whole state. A state notes its coverage below 85% and a county below 95%; above that the page says nothing.
+- **A state's ratio is a sum over a sum:** voters per poll worker and spending per voter add up only counties (or towns) that gave both numbers (`site/src/server/core-store.ts:ratioPlaces`). The middle county appears only as a spread.
+- **Provisional denominator has two homes:** `site/src/server/state-rate-math.ts:provisionalOutcomes` and `functions/provisional_outcomes/function.json` follow EAC Appendix D. `site/src/server/state-rate-math.test.ts` runs the function's own cases on the site's copy, so change both together.
 - **Copy lives upstream:** Table/column descriptions come from the published catalog (`wording.json` / `columns.json` in `expert-answers`), not hardcoded duplicates in `site/`.
 
 ## DI Seams & Test Surface
 
 - `site/src/server/data-service.ts:withCoreStoreForTest` injects synthetic `CoreStore` inputs without hitting network Parquet downloads; `site/src/server/search-index.ts:buildSearchIndex` injects `loadDistricts` for offline search-index tests; `site/src/server/ddk-client.ts:configureDdkClientForTest` injects `fetchFn`, `nowFn`, `diskCache`, and `retryWaitsMs` without monkey-patching globals.
 - Opt-in `DAD_PARQUET_CACHE_DIR` caches SHA-256-verified immutable Parquet bytes across `test:live` and `build:static` processes (disabled by default; zero disk writes when unset).
-- Pure tests (`npm run typecheck && npm run test:unit`) run fast with `tsx --test` (19 files listed in `site/package.json`).
+- Pure tests (`npm run typecheck && npm run test:unit`) run fast with `tsx --test` (20 files listed in `site/package.json`).
 - Live/contract tests (`npm run test:live`, 8 files) + static test (`npm run test:static`, 1 file).
 - Full CI parity: `cd site && npm run typecheck && npm test && npm run build && npm start & npm run test:e2e` and `SITE_URL=https://vote.civictechdc.org npm run build:static && npm run test:static` (+ static E2E/smoke with Playwright).
 
@@ -62,6 +67,7 @@ Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curat
 | --- | --- | --- | --- |
 | Serving architecture | Static-first export + Express 5 parity | Server-only rendering — higher cost and failure risk on Election Night traffic spikes | `site/src/static/build.ts:saveAnswers` · [TRADEOFFS.md](TRADEOFFS.md) §9 |
 | Shared poller contract | `site/` owns `normalize.ts` & `feeds.json` | Forked copies in `tools/wait_time_poller` — causes PII-allowlist drift between edge and site | `site/src/normalize.ts:ALLOWED_TELEMETRY_KEYS` · [TRADEOFFS.md](TRADEOFFS.md) §2 |
+| Hidden state rates | 80% floor + 15% largest missing county | A 50% floor — showed rates that one large silent county could overturn | `site/src/server/state-rate-math.ts:isEnough` |
 | JS toolchain | Bun lockfile (`site/bun.lock`) + Node 22 `npm run` / `tsx` | Mixing unlocked `npm install` — breaks CI reproducibility with `bun install --frozen-lockfile` | `site/package.json` |
 
 ## Refactor Backlog

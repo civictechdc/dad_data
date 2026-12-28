@@ -648,6 +648,10 @@ export function formatRuralPercent(ruralPct: number | null): string {
   return `${Math.round(ruralPct)}%`;
 }
 
+/** The two counts behind a number. A ratio divides two different things, so it never reads as "N of D". */
+export const formatCounts = (numerator: number, denominator: number, unit: MeasureUnit): string =>
+  [numerator, denominator].map((n) => n.toLocaleString('en-US')).join(unit === 'percent' || unit === 'per1k' ? ' of ' : ' ÷ ');
+
 /**
  * Formats a 95% Wilson confidence interval using the measure's display unit so
  * per-1,000 measures render in "/ 1,000" instead of mismatched "%" units.

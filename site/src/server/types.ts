@@ -1,5 +1,6 @@
 import type { CatalogPublisher } from './catalog.js';
 import type { HeldBack, HeldCount } from './held-back.js';
+import type { DataLine } from './show-data.js';
 import type { Missing } from './offices.js';
 import type { CountyPressKitProvenance } from './county-press-kit.js';
 
@@ -641,6 +642,10 @@ export interface StateMeasureCompare {
   /** Share of the place's voters covered when some offices are missing (< 95%). */
   partialCoverage?: number | null;
   coverageNote?: string | null;
+  /** For a state's ratio: the range that the middle half of its counties or towns are in. */
+  spread?: DataLine | null;
+  /** What "Show the data" lists behind the number. */
+  data?: DataLine[];
   /** Distinguishes minor intra-county skips from material missing municipalities. */
   countyRollupCompletenessTier?: string | null;
 }
@@ -681,6 +686,7 @@ export interface VcuJurisdictionRow {
   purgeRate: number | null;
   nonvotingRemovalRate: number | null;
   votersPerPollworker: number | null;
+  pollWorkers: number | null;
   provRej: number | null;
   provRejPer1k: number | null;
   reportingPct?: number | null;

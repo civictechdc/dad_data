@@ -133,17 +133,18 @@ test('B-07: -88 and statutory ND/drop-box-prohibited rules map to not_applicable
   assert.equal(arDropboxes.missing, 'not_applicable');
 });
 
-test('M-09: a rate from offices with over half the voters is shown with how many voters it covers, and one from fewer is not', () => {
-  assert.equal(MIN_COVERAGE, 0.5);
-  assert.match(whyMissing('few_offices', 'mail_rejection_rate', 2024, 'Illinois').sentence, /less than 50% of the voters in Illinois/i);
-  const reporting = makeOffice({ size: 620, mailReturned: 100, mailRejected: 2 });
-  const missing = makeOffice({ size: 380, mailReturned: null, mailRejected: null });
-  const shown = addUp([reporting, missing], 'mail_rejection_rate', 'state');
+test('M-09: a rate from offices with at least 80% of the voters says how many it covers, and one from fewer is not shown', () => {
+  assert.equal(MIN_COVERAGE, 0.8);
+  assert.match(whyMissing('few_offices', 'mail_rejection_rate', 2024, 'Cook County').sentence, /less than 80% of the voters in Cook County/i);
+  const reporting = makeOffice({ size: 820, mailReturned: 100, mailRejected: 2 });
+  const missing = ['55003', '55005'].map((countyFips) => makeOffice({ countyFips, size: 90, mailReturned: null, mailRejected: null }));
+  const shown = addUp([reporting, ...missing], 'mail_rejection_rate', 'state');
   assert.equal(shown.value, 0.02);
-  assert.match(partialNote(shown, 'Illinois')!, /about 62% of the voters in Illinois/);
-  const hidden = addUp([{ ...reporting, size: 380 }, { ...missing, size: 620 }], 'mail_rejection_rate', 'state');
+  assert.match(partialNote(shown, 'Wisconsin', 'state')!, /about 82% of the voters in Wisconsin/);
+  const hidden = addUp([{ ...reporting, size: 620 }, ...missing.map((o) => ({ ...o, size: 190 }))], 'mail_rejection_rate', 'state');
   assert.equal(hidden.value, null);
-  assert.ok(Math.abs(hidden.coverage - 0.38) < 1e-9);
+  assert.equal(hidden.missing, 'few_towns');
+  assert.ok(Math.abs(hidden.coverage - 0.62) < 1e-9);
 });
 
 test('M-16: POST /api/election-calendar requires auth, uses Date.parse, and caps entries', async () => {
@@ -315,9 +316,9 @@ test('M-17, M-18, m-09, m-10, m-11, m-07, N-04, N-06', () => {
     /survey_changed_values/,
   );
 
-  // N-04: middle town / middle county descriptions updated
-  assert.match(MEASURE_SPECS.voters_per_pollworker!.description, /middle city or town/i);
-  assert.match(MEASURE_SPECS.spending_per_voter!.description, /middle county/i);
+  // N-04: both descriptions say that a state's number adds up its places, and is not the middle one of them
+  assert.match(MEASURE_SPECS.voters_per_pollworker!.description, /all its voters in person divided by all its poll workers/i);
+  assert.match(MEASURE_SPECS.spending_per_voter!.description, /its counties spent together, divided by all their voters/i);
 
   // N-06: cleanNumeric bypasses EAVS_SENTINELS under allowNegative: true
   assert.equal(cleanNumeric(-88, { allowNegative: true }), -88);

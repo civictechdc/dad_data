@@ -2,8 +2,9 @@ import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { TOPICS } from '../../server/topics';
 import type { MeasureOption, StateDetailResponse, StateMeasureCompare } from '../../server/types';
-import { formatWilsonCI } from '../../server/analytics';
+import { formatCounts, formatWilsonCI } from '../../server/analytics';
 import { formatPartialCoverageLabel, MeasureRangeBar } from './Charts';
+import { ShowData } from './ShowData';
 import { StatusChip } from './UiPrimitives';
 import { MeasureLink, type MeasureView } from './PlaceText';
 
@@ -118,12 +119,17 @@ export function MeasureList({
               )}
             </div>
             <p className="text-[14px] text-[var(--ink-soft)] m-0">{m.plainSentence}</p>
+            {m.spread && (
+              <p className="text-[14px] text-[var(--ink-soft)] mt-1 mb-0">
+                {m.spread.label}: <span className="font-mono-data">{m.spread.value}</span>
+              </p>
+            )}
             {showNumbers && (
               <p className="font-mono-data text-[12px] text-[var(--ink-muted)] mt-1 mb-0">
                 {typicalLabel}: {m.formattedPeerMedian}
                 {m.wilsonCI ? ` · 95% margin: ${formatWilsonCI(m.wilsonCI, m.unit)}` : ''}
                 {m.numerator !== null && m.denominator !== null
-                  ? ` · ${m.numerator.toLocaleString('en-US')} of ${m.denominator.toLocaleString('en-US')}`
+                  ? ` · ${formatCounts(m.numerator, m.denominator, m.unit)}`
                   : ''}
                 {m.countyRollupCompletenessTier === 'partial_dropped_mcds_material'
                   ? ' · missing whole towns'
@@ -132,6 +138,7 @@ export function MeasureList({
                     : ''}
               </p>
             )}
+            <ShowData lines={m.data} measure={m.label.toLowerCase()} />
           </div>
           <MeasureRangeBar
             value={m.value}
@@ -142,7 +149,7 @@ export function MeasureList({
             partialCoverage={m.partialCoverage}
             coverageNote={m.coverageNote}
           />
-          <div className="font-mono-data text-[18px] font-semibold text-[var(--ink)] md:text-right min-w-[92px]">
+          <div className={`font-mono-data font-semibold text-[var(--ink)] md:text-right min-w-[92px] md:max-w-[170px] ${m.value === null ? 'text-[14px]' : 'text-[18px]'}`}>
             {m.formattedValue}
             {m.partialCoverage !== null && m.partialCoverage !== undefined && (
               <div className="text-[12px] font-normal text-[var(--orange-deep)]">

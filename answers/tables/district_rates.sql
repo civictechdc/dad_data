@@ -1,14 +1,15 @@
 -- Survey rates by congressional district. Counties that cross a district line are shared out by
 -- population, and the lowest and highest rates possible are given beside the estimate. Each rate
 -- uses the finest places that cover the district: towns, then counties, then the whole state. A
--- district gets no estimate when the places that answered hold under half its people.
+-- district gets no estimate when the places that answered hold under half its people. Rejected
+-- provisional ballots are a share of the ones that an office decided on, as in EAC Appendix D.
 WITH places AS (
   SELECT c."Year", 'county' AS unit_kind, c.county_fips_2022 AS unit,
          unless(s.turnout_error IS TRUE OR e.turnout_error IS TRUE, c.eavs_turnout_tot) AS turnout_tot,
          c.eavs_regist_tot AS regist_tot,
          unless(s.mail_swap IS TRUE OR e.mail_swap IS TRUE OR s.zero_mail_rejections IS TRUE, c.eavs_mail_ret) AS mail_ret,
          unless(s.mail_swap IS TRUE OR e.mail_swap IS TRUE OR s.zero_mail_rejections IS TRUE, c.eavs_mail_rej_tot) AS mail_rej_tot,
-         c.eavs_prov_tot AS prov_tot, c.eavs_prov_rej AS prov_rej,
+         provisional_outcomes(c.eavs_prov_tot, c.eavs_prov_countfull, c.eavs_prov_countpart, c.eavs_prov_rej, c.eavs_prov_oth) AS prov_outcomes, c.eavs_prov_rej AS prov_rej,
          unless(s.zero_removals IS TRUE OR e.registration_error IS TRUE OR c.excluded_share >= 0.10, c.eavs_remov_tot) AS remov_tot
   FROM county_totals c
   LEFT JOIN state_errors s ON s."Year" = c."Year" AND s."State_Abbr" = c."State_Abbr"
@@ -19,9 +20,10 @@ WITH places AS (
          sum(j.regist_tot),
          CASE WHEN bool_or(e.mail_swap IS TRUE OR s.mail_swap IS TRUE OR c.mail_swap IS TRUE OR s.zero_mail_rejections IS TRUE) IS NOT TRUE THEN sum(j.mail_ret) END,
          CASE WHEN bool_or(e.mail_swap IS TRUE OR s.mail_swap IS TRUE OR c.mail_swap IS TRUE OR s.zero_mail_rejections IS TRUE) IS NOT TRUE THEN sum(j.mail_rej_tot) END,
-         sum(j.prov_tot), sum(j.prov_rej),
+         sum(j.prov_outcomes), sum(j.prov_rej) FILTER (WHERE j.prov_outcomes IS NOT NULL),
          CASE WHEN bool_or(e.registration_error IS TRUE OR s.zero_removals IS TRUE OR c.registration_error IS TRUE) IS NOT TRUE THEN sum(j.remov_tot) END
-  FROM (SELECT * REPLACE ({each number in timeseries: unless(regexp_like('$c', wrong_row), $c) AS $c}) FROM jurisdictions) j
+  FROM (SELECT *, provisional_outcomes(prov_tot, prov_countfull, prov_countpart, prov_rej, prov_oth) AS prov_outcomes
+        FROM (SELECT * REPLACE ({each number in timeseries: unless(regexp_like('$c', wrong_row), $c) AS $c}) FROM jurisdictions) r) j
   LEFT JOIN office_errors e ON e."Year" = j."Year" AND e."State_Abbr" = j."State_Abbr" AND e.fips_10_digit = j."FIPSCode"
   LEFT JOIN state_errors s ON s."Year" = j."Year" AND s."State_Abbr" = j."State_Abbr"
   LEFT JOIN county_errors c ON c."Year" = j."Year" AND c."State_Abbr" = j."State_Abbr" AND c.county_fips_2022 = j.county_fips_2022
@@ -39,13 +41,13 @@ WITH places AS (
          sum(r.voters) FILTER (WHERE r.mail_rej_tot IS NOT NULL AND r.mail_ret IS NOT NULL) AS mail_v,
          sum(r.mail_rej_tot) FILTER (WHERE r.mail_ret IS NOT NULL) AS mail_part,
          sum(r.mail_ret) FILTER (WHERE r.mail_rej_tot IS NOT NULL) AS mail_whole,
-         sum(r.voters) FILTER (WHERE r.prov_rej IS NOT NULL AND r.prov_tot IS NOT NULL) AS prov_v,
-         sum(r.prov_rej) FILTER (WHERE r.prov_tot IS NOT NULL) AS prov_part,
-         sum(r.prov_tot) FILTER (WHERE r.prov_rej IS NOT NULL) AS prov_whole,
+         sum(r.voters) FILTER (WHERE r.prov_outcomes IS NOT NULL) AS prov_v,
+         sum(r.prov_rej) FILTER (WHERE r.prov_outcomes IS NOT NULL) AS prov_part,
+         sum(r.prov_outcomes) AS prov_whole,
          sum(r.voters) FILTER (WHERE r.remov_tot IS NOT NULL AND r.regist_tot IS NOT NULL) AS remov_v,
          sum(r.remov_tot) FILTER (WHERE r.regist_tot IS NOT NULL) AS remov_part,
          sum(r.regist_tot) FILTER (WHERE r.remov_tot IS NOT NULL) AS remov_whole
-  FROM state_rows r
+  FROM (SELECT *, provisional_outcomes(prov_tot, prov_countfull, prov_countpart, prov_rej, prov_oth) AS prov_outcomes FROM state_rows) r
   LEFT JOIN state_errors s ON s."Year" = r."Year" AND s."State_Abbr" = r."State_Abbr"
   GROUP BY r."Year", r."State_Abbr"
 ), state_counts AS (
@@ -68,7 +70,7 @@ WITH places AS (
   SELECT p."Year", p.unit_kind, p.unit, m.metric_name,
          CASE m.metric_name WHEN 'mail_rejection_rate' THEN mail_rej_tot WHEN 'provisional_rejection_rate' THEN prov_rej
               WHEN 'purge_rate' THEN remov_tot ELSE turnout_tot END AS part,
-         CASE m.metric_name WHEN 'mail_rejection_rate' THEN mail_ret WHEN 'provisional_rejection_rate' THEN prov_tot ELSE regist_tot END AS whole
+         CASE m.metric_name WHEN 'mail_rejection_rate' THEN mail_ret WHEN 'provisional_rejection_rate' THEN prov_outcomes ELSE regist_tot END AS whole
   FROM places p
   CROSS JOIN (VALUES ('mail_rejection_rate'), ('provisional_rejection_rate'), ('purge_rate'), ('turnout_rate_registered')) m (metric_name)
   UNION ALL

@@ -372,7 +372,10 @@ def _district_inputs() -> dict[str, pa.Table]:
             "eavs_mail_ret": 200.0,
             "eavs_mail_rej_tot": 10.0,
             "eavs_prov_tot": 50.0,
+            "eavs_prov_countfull": 45.0,
+            "eavs_prov_countpart": None,
             "eavs_prov_rej": 5.0,
+            "eavs_prov_oth": None,
             "eavs_remov_tot": 40.0,
         }
 
@@ -389,6 +392,9 @@ def _district_inputs() -> dict[str, pa.Table]:
         {"Year": 2024, "State_Abbr": st, "voters": voters} | dict(zip(sr_fields, vals, strict=True))
         for st, voters, *vals in sr_specs
     ]
+    for row in sr_rows:
+        counted = None if row["prov_rej"] is None else row["prov_tot"] - row["prov_rej"]
+        row |= {"prov_countfull": counted, "prov_countpart": None, "prov_oth": None}
 
     ts_cols = {
         c: (I64 if k == "year" else F64 if k == "number" else STR)
@@ -407,6 +413,7 @@ def _district_inputs() -> dict[str, pa.Table]:
         "mail_ret": 200.0,
         "mail_rej_tot": 4.0,
         "prov_tot": 50.0,
+        "prov_countfull": 48.0,
         "prov_rej": 2.0,
         "remov_tot": 20.0,
     }
@@ -752,7 +759,7 @@ def test_county_polling_places_gates_partial_voter_coverage() -> None:
 
 def test_district_rates_pairwise_coverage_and_error_guards() -> None:
     con = duckdb.connect(config={"threads": 1})
-    _add_macros(con, "unless", "steady", "code", "few_answered")
+    _add_macros(con, "unless", "steady", "code", "few_answered", "provisional_outcomes")
     _load_duck(con, _district_inputs())
     con.execute(f"CREATE TABLE rates AS {_duck_sql('district_rates')}")
     cur = con.execute("SELECT * FROM rates")

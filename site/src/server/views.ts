@@ -2,7 +2,7 @@
 import { cleanNumeric, computeQuantiles, formatMeasureValue } from './analytics.js';
 import { computeStateMetric, MEASURE_SPECS, type CoreStore } from './core-store.js';
 import { showMetric } from './missing.js';
-import { MIN_FULL_COVERAGE } from './offices.js';
+import { partialShare } from './state-rate-math.js';
 import type { FindingCardSummary, FindingDetail, StateTileDatum } from './types.js';
 
 export function toCardSummary(f: FindingDetail): FindingCardSummary {
@@ -81,7 +81,7 @@ export function buildStateTileMap(
       numerator: r.numerator,
       denominator: r.denominator,
       reportingPct: r.reportingPct,
-      partialCoverage: r.value !== null && r.coverage < MIN_FULL_COVERAGE ? r.coverage : null,
+      partialCoverage: partialShare(r, 'state'),
     };
   });
 

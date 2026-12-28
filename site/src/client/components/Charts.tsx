@@ -22,12 +22,9 @@ function formatTick(v: number, unit: string): string {
   return Number(v.toFixed(2)).toLocaleString('en-US');
 }
 
-export function formatPartialCoverageLabel(partialCoverage: number | null | undefined): string | null {
-  if (partialCoverage === null || partialCoverage === undefined || !Number.isFinite(partialCoverage)) {
-    return null;
-  }
-  return `Covers ~${Math.round(partialCoverage * 100)}% of voters`;
-}
+export const formatPartialCoverageLabel = (share: number | null | undefined): string | null =>
+  Number.isFinite(share) ? `Covers ~${Math.round(share! * 100)}% of voters` : null;
+const PARTIAL_LEGEND = 'Covers only part of the voters';
 
 // ============================================================================
 // 1) BandChart — Place time series against shaded peer IQR band
@@ -125,7 +122,7 @@ export function BandChart({
         {hasPartial && (
           <span className="inline-flex items-center gap-2 text-[var(--orange-deep)]">
             <span className="inline-block w-3 h-3 rounded-full border-2 border-dashed border-[var(--orange)]" aria-hidden="true" />
-            Under 95% of voters covered
+            {PARTIAL_LEGEND}
           </span>
         )}
       </div>
@@ -559,7 +556,7 @@ export function StateTileMap({
               >
                 *
               </span>
-              * Under 95% of voters covered
+              * {PARTIAL_LEGEND}
             </span>
           )}
         </div>
@@ -1007,7 +1004,7 @@ export function ScatterPlot({
           {hasPartial && (
             <span className="inline-flex items-center gap-1.5 text-[var(--orange-deep)]">
               <span className="w-3 h-3 rounded-full border border-dashed border-[var(--orange-deep)] inline-block" aria-hidden="true" />
-              Under 95% covered
+              {PARTIAL_LEGEND}
             </span>
           )}
         </div>

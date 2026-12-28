@@ -554,6 +554,7 @@ def test_office_errors_joins_mart_9_on_canonical_geo_id() -> None:
         "CREATE MACRO impossible_mail(a, b, c, d, e) AS false",
         "CREATE MACRO counted_as_sent(y, s, a, b, c, d) AS false",
         "CREATE MACRO too_few(v) AS coalesce(v < 30, false)",
+        "CREATE MACRO provisional_outcomes(a, b, c, d, e) AS b + c + d + e",
         "CREATE MACRO unless(bad, val) AS CASE WHEN NOT coalesce(bad, false) THEN val END",
         "CREATE MACRO proportion(n, d) AS CASE WHEN d > 0 THEN n / d END",
         "CREATE MACRO share(n, d) AS CASE WHEN d > 0 THEN n / d END",
@@ -592,7 +593,8 @@ def test_office_errors_joins_mart_9_on_canonical_geo_id() -> None:
             eavs_row_id VARCHAR, "Year" BIGINT, "State_Abbr" VARCHAR, fips_10_digit VARCHAR,
             verifier_has_paperless_dre BOOLEAN, dre_agreement_status VARCHAR);
         CREATE TABLE town_offices AS
-        SELECT * FROM (VALUES
+        SELECT *, 7.0 AS eavs_prov_countfull, 0.0 AS eavs_prov_countpart, 1.0 AS eavs_prov_oth
+        FROM (VALUES
             (2012::BIGINT, 'WI', 'WI_43875', 'r1', 'TOWN A', 'municipality_single_county',
              CAST(NULL AS VARCHAR), '55087', 500.0, 300.0, 100.0, 80.0, 80.0, 2.0, 80.0, 120.0,
              100.0, 10.0, 1.0, 5.0, 2.0, 10.0),

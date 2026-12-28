@@ -2,21 +2,24 @@
 // number that an office did send in.
 
 import { INCONSISTENT, markInconsistent } from '../inconsistent.js';
-import { formatMeasureValue, MIN_WAIT_ANSWERS } from './analytics.js';
+import { EAVS_SENTINEL_LABELS, formatMeasureValue, MIN_WAIT_ANSWERS } from './analytics.js';
 import { MEASURE_SPECS } from './core-store.js';
 import { COUNT_WORDS, type HeldBack } from './held-back.js';
-import { isRateKey, kindOf, MIN_COVERAGE, MIN_FULL_COVERAGE, RATES, type Count, type Metric, type Missing, type Office } from './offices.js';
+import { isRateKey, kindOf, RATES, type Count, type Metric, type Missing, type Office } from './offices.js';
+import { MAX_MISSING_COUNTY_SHARE, MIN_COVERAGE, partialShare, type Area } from './state-rate-math.js';
 
 export const MISSING_LABEL: Record<Missing, string> = {
   not_reported: 'No number',
-  not_applicable: 'Does not apply',
-  not_available: 'Not available',
+  not_applicable: EAVS_SENTINEL_LABELS.not_applicable,
+  not_available: EAVS_SENTINEL_LABELS.not_available,
   inconsistent: INCONSISTENT,
   worked_out: 'Not a real count',
   mismatch: "Doesn't add up",
   none_to_count: 'None to count',
   incomplete: 'Not reported in full',
   few_offices: 'Too few reported',
+  few_counties: 'Not enough counties reported to show a state rate',
+  few_towns: 'Not enough towns reported to show a state rate',
   too_small: 'Too small to say',
   few_answers: 'Too few answers',
   other_years: 'Not checked',
@@ -37,13 +40,18 @@ const NONE_OF: Record<string, string> = {
 /** An office's count in words, where the list of wrong numbers has no name of its own for it. */
 const OTHER_COUNTS: Partial<Record<Count, string>> = {
   provisionalCast: 'provisional ballots cast',
-  abroadSent: 'ballots sent out to military and overseas voters',
-  abroadReturned: 'ballots sent back by military and overseas voters',
-  abroadRejected: 'rejected ballots from military and overseas voters',
+  provisionalOutcomes: 'what became of the provisional ballots',
 };
 const countWords = (count: Count): string => OTHER_COUNTS[count] ?? COUNT_WORDS[kindOf(count)];
 
-const isSurvey = (key: string) => isRateKey(key) || MEASURE_SPECS[key]?.source === MEASURE_SPECS.mail_rejection_rate!.source;
+/** The reason in a few words, for a tag next to the full one. */
+export const missingTag = (missing: Missing | null): string =>
+  MISSING_LABEL[missing === 'few_counties' || missing === 'few_towns' ? 'few_offices' : (missing ?? 'not_reported')];
+
+const percent = (share: number) => `${Math.round(share * 100)}%`;
+
+/** Whether a measure is worked out from the federal survey's own answers. */
+export const isSurvey = (key: string): boolean => isRateKey(key) || MEASURE_SPECS[key]?.source === MEASURE_SPECS.mail_rejection_rate!.source;
 
 /** Why poll workers are no count where nearly every office filed the same number for each precinct or polling place. */
 export const workersWorkedOut = (year: number) =>
@@ -84,7 +92,13 @@ export function whyMissing(missing: Missing, key: string, year: number, place: s
       }
       return { label, sentence: `${place} reported only some of the counts we need for ${year}, so there is no number to show.` };
     case 'few_offices':
-      return { label, sentence: `We have usable numbers for ${year} for less than ${Math.round(MIN_COVERAGE * 100)}% of the voters in ${place}. That is too few to give one number.` };
+      return { label, sentence: `We have usable numbers for ${year} for less than ${percent(MIN_COVERAGE)} of the voters in ${place}. That is too few to give one number.` };
+    case 'few_counties':
+    case 'few_towns':
+      return {
+        label,
+        sentence: `We work out a state's number only when the offices with one we can use have at least ${percent(MIN_COVERAGE)} of its voters, and no single county without one has more than ${percent(MAX_MISSING_COUNTY_SHARE)} of them. In ${year}, ${place} fell short of that.`,
+      };
     case 'too_small':
       return { label, sentence: `${place} reported this for ${year}, but the counts are too small for a rate to mean much.` };
     case 'few_answers':
@@ -164,9 +178,8 @@ export function shownTotals(
   };
 }
 
-/** A note for a number that covers only part of a place, or null when it covers about all of it. */
-export function partialNote(metric: Metric, place: string): string | null {
-  return metric.value === null || metric.coverage >= MIN_FULL_COVERAGE
-    ? null
-    : `This covers about ${Math.round(metric.coverage * 100)}% of the voters in ${place}. We have no usable number for the rest.`;
+/** A note for a number that covers only part of a place, or null when it covers enough of it to say nothing. */
+export function partialNote(metric: Metric, place: string, area: Area): string | null {
+  const share = partialShare(metric, area);
+  return share === null ? null : `This covers about ${percent(share)} of the voters in ${place}. We have no usable number for the rest.`;
 }

@@ -1,0 +1,197 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { MemoryRouter } from 'react-router-dom';
+import { MeasureList } from '../client/components/PlaceSections.js';
+import { computeStateMetric } from './core-store.js';
+import { buildCoreStoreFromTables } from './data-service.js';
+import { missingTag, partialNote, showMetric, whyMissing } from './missing.js';
+import { addUp, whyUnusable, type Office } from './offices.js';
+import { dataBehindState, spreadLine } from './show-data.js';
+import { coverageOf, partialShare, provisionalOutcomes, purgeRates, ratioOf, weightedRatio } from './state-rate-math.js';
+import type { StateMeasureCompare } from './types.js';
+
+const office = (size: number, counts: Partial<Office> = {}): Office => ({
+  year: 2024, stateAbbr: 'TX', code: '48001', surveyRow: '', name: 'Test', countyFips: '48001', statewide: false,
+  held: new Set(), heldInState: new Set(), official: new Set(), replaced: {}, rejected: new Set(), zeros: new Set(), size, ...counts,
+});
+const near = (actual: number | null, expected: number, within = 5e-5) => assert.ok(actual !== null && Math.abs(actual - expected) < within, `${actual} is not ${expected}`);
+
+/** Voters in person and poll workers in 2024: the six counties with the most ballots, and the six with the fewest. */
+const TEXAS = [[1501263, 8293], [822293, 4231], [798976, 2517], [721955, 1614], [560854, 1076], [501178, 2224], [95, 11], [133, 11], [155, 6], [377, 17], [432, 16], [472, 14]];
+const NEW_YORK = [[753388, 14659], [681071, 5808], [621274, 3854], [628917, 11888], [534891, 9079], [420467, 2743], [2965, 48], [8789, 76], [9707, 102], [12175, 99], [14601, 147], [16602, 92]];
+
+test("a state's ratio counts every voter once, and keeps how its counties differ", () => {
+  const ratio = (counties: number[][]) =>
+    weightedRatio(counties.map(([voters, workers], i) => ({ metric: ratioOf(voters! / workers!, workers!), size: voters!, county: String(i) })), 'county');
+  const [texas, newYork] = [ratio(TEXAS), ratio(NEW_YORK)];
+  // The middle counties look alike. Texas's largest have the fewest workers for their voters, and New York City the most.
+  near(texas.spread!.median, 107.4, 0.1);
+  near(newYork.spread!.median, 107.5, 0.1);
+  near(texas.value, 4_908_183 / 20_030, 1e-9);
+  near(newYork.value, 3_704_847 / 48_595, 1e-9);
+  assert.deepEqual([texas.numerator, texas.denominator, texas.spread!.places], [4_908_183, 20_030, 12]);
+  assert.deepEqual(spreadLine(texas, 'voters_per_pollworker'), { label: 'Typical county range (middle half of offices)', value: '25 to 248' });
+  assert.equal(spreadLine({ ...texas, spread: undefined }, 'voters_per_pollworker'), null);
+});
+
+test('only places that gave both numbers are in either sum of a ratio', () => {
+  const place = (value: number | null, base: number | null, size: number, county: string) => ({ metric: ratioOf(value, base), size, county });
+  const places = [place(100, 10, 900, 'a'), place(500, null, 50, 'b'), place(null, 40, 50, 'c')];
+  const metric = weightedRatio(places, 'county');
+  assert.deepEqual([metric.value, metric.numerator, metric.denominator, metric.coverage], [100, 1000, 10, 0.9]);
+  // A 0 can't be divided by, so it is no number either.
+  assert.equal(weightedRatio([place(100, 0, 900, 'a')], 'town').missing, 'incomplete');
+  assert.equal(weightedRatio([], 'county').missing, 'no_counties');
+});
+
+/** A state whose offices with a rate have `share` of its voters. The others are ten counties of the same size. */
+const stateWith = (share: number, missing: Partial<Office> = {}) => [
+  office(1000 * share, { countyFips: '48000', mailReturned: 1000, mailRejected: 20 }),
+  ...Array.from({ length: 10 }, (_, i) => office(100 * (1 - share), { countyFips: `4801${i}`, mailReturned: null, mailRejected: null, ...missing })),
+];
+
+test('a state gets no rate below 80% of its voters, an amber note up to 85%, and nothing to say from there on', () => {
+  for (const [share, isShown, hasNote] of [[0.5, false, false], [0.62, false, false], [0.79, false, false], [0.8, true, true], [0.84, true, true], [0.85, true, false], [0.94, true, false], [1, true, false]] as const) {
+    const metric = addUp(stateWith(share), 'mail_rejection_rate', 'state');
+    near(metric.coverage, share, 1e-9);
+    assert.equal(metric.value, isShown ? 0.02 : null, String(share));
+    assert.equal(partialShare(metric, 'state') !== null, hasNote, String(share));
+    assert.equal(partialNote(metric, 'Texas', 'state') !== null, hasNote, String(share));
+    if (isShown) continue;
+    // Hidden, and never shown as 0%.
+    const shown = showMetric(metric, 'mail_rejection_rate', 2024);
+    assert.equal(shown, 'Not enough counties reported to show a state rate');
+    assert.equal(missingTag(metric.missing), 'Too few reported');
+    assert.doesNotMatch(whyMissing(metric.missing!, 'mail_rejection_rate', 2024, 'Texas').sentence, /OMB|Directive|\b0%/);
+  }
+  // A county's own number still says how much of the county it covers up to 95%.
+  assert.match(partialNote(addUp(stateWith(0.94), 'mail_rejection_rate'), 'Harris County', 'county')!, /about 94% of the voters in Harris County/);
+});
+
+test('one county without a number may not hold more than 15% of the voters of a state', () => {
+  const [reported, blank] = [{ mailReturned: 1000, mailRejected: 20 }, { mailReturned: null, mailRejected: null }];
+  const state = (...missing: Array<[size: number, countyFips: string]>) => {
+    const rest = 1000 - missing.reduce((sum, [size]) => sum + size, 0);
+    return addUp([office(rest, { countyFips: '48999', ...reported }), ...missing.map(([size, countyFips]) => office(size, { countyFips, ...blank }))], 'mail_rejection_rate', 'state');
+  };
+  assert.equal(state([150, '48201']).value, 0.02);
+  assert.deepEqual([state([160, '48201']).value, state([160, '48201']).missing], [null, 'few_counties']);
+  // The same share spread over two counties is fine, and two offices of one county count together.
+  assert.equal(state([80, '48201'], [80, '48113']).value, 0.02);
+  assert.equal(state([80, '48201'], [80, '48201']).value, null);
+  // One row for the whole state covers everyone, whatever else is listed.
+  assert.equal(addUp([office(10, { statewide: true, ...reported }), office(990, blank)], 'mail_rejection_rate', 'state').coverage, 1);
+  // Where towns run elections, that is what the state lacks.
+  assert.equal(addUp([office(600, { stateAbbr: 'VT', ...reported }), office(400, { stateAbbr: 'VT', ...blank })], 'mail_rejection_rate', 'state').missing, 'few_towns');
+});
+
+test('"did not report" (-99) and "does not apply" (-88) keep their own shares, and only the first lowers coverage', () => {
+  const { share, without, largestMissing } = coverageOf([
+    { size: 800, county: 'a', missing: null },
+    { size: 60, county: 'b', missing: 'not_available' },
+    { size: 40, county: 'c', missing: 'not_reported' },
+    { size: 100, county: 'd', missing: 'not_applicable' },
+  ]);
+  near(share, 800 / 900, 1e-9);
+  assert.deepEqual([...without], [['not_available', 60], ['not_reported', 40], ['not_applicable', 100]]);
+  assert.equal(largestMissing.county, 'b');
+});
+
+test("Missouri's 2020 share of rejected provisional ballots follows EAC Appendix D", () => {
+  const missouri = (cast: number | null, inFull: number, rejected: number, other: number) => {
+    const counts = { provisionalCast: cast, provisionalCounted: inFull, provisionalCountedInPart: null, provisionalRejected: rejected, provisionalOther: other };
+    return office(1000, { stateAbbr: 'MO', year: 2020, ...counts, provisionalOutcomes: provisionalOutcomes(counts) });
+  };
+  // Gentry, St. Francois and Shannon filed 0 cast and nothing counted or rejected, next to 5 with another outcome. That
+  // 0 was left unanswered, so the 5 count: without them the rate is 55.68%. Over the 4,336 ballots cast it was 61.83%.
+  const offices = [missouri(4336, 1655, 2681, 479), missouri(0, 0, 0, 2), missouri(0, 0, 0, 2), missouri(0, 0, 0, 1)];
+  const metric = addUp(offices, 'provisional_share_rejected', 'state');
+  assert.deepEqual([metric.numerator, metric.denominator], [2681, 1655 + 2681 + 484]);
+  near(metric.value, 0.5562);
+});
+
+test('an office that gave only its rejected ballots has no share of them, and never a false 100%', () => {
+  // Kansas gave its counties' ballots cast and rejected in 2018, and no other outcome.
+  const kansas = { provisionalCast: 29048, provisionalCounted: null, provisionalCountedInPart: null, provisionalRejected: 7692, provisionalOther: null };
+  const counts = { ...kansas, provisionalOutcomes: provisionalOutcomes(kansas) };
+  assert.equal(counts.provisionalOutcomes, null);
+  assert.equal(whyUnusable(counts, 'provisional_share_rejected'), 'incomplete');
+  // A known mistake in one of the outcomes is why there is no share, not a missing answer.
+  assert.equal(whyUnusable(counts, 'provisional_share_rejected', new Set(['provisional_counted'] as const)), 'inconsistent');
+});
+
+test('the answer tables work out the provisional ballots decided on in the same way', () => {
+  const file = path.resolve(import.meta.dirname, '../../../functions/provisional_outcomes/function.json');
+  const { arguments: names, tests } = JSON.parse(fs.readFileSync(file, 'utf8')) as { arguments: Array<{ name: string }>; tests: Array<{ name: string; arguments: Array<Array<number | null>>; expected: Array<number | null> }> };
+  assert.deepEqual(names.map((a) => a.name), ['ballots', 'in_full', 'in_part', 'rejected', 'other']);
+  let checked = 0;
+  for (const { name, arguments: rows, expected } of tests) {
+    rows.forEach(([provisionalCast, provisionalCounted, provisionalCountedInPart, provisionalRejected, provisionalOther], i) => {
+      const found = provisionalOutcomes({ provisionalCast, provisionalCounted, provisionalCountedInPart, provisionalRejected, provisionalOther });
+      assert.equal(found, expected[i], `${name}: ${JSON.stringify(rows[i])}`);
+      checked += 1;
+    });
+  }
+  assert.ok(checked >= 15, String(checked));
+});
+
+test('both removal formulas come from the same counts, and R/T is never below R/(T+R)', () => {
+  const dc = purgeRates([{ removed: 133_044, registered: 612_904, active: 469_969 }])!;
+  near(dc.eac, 0.2171);
+  near(dc.clc, 0.1784);
+  near(dc.active!.rate, 133_044 / 469_969, 1e-12);
+  const indiana = purgeRates([{ removed: 888_506, registered: 4_840_856, active: 4_288_091 }])!;
+  near(indiana.eac - indiana.clc, 0.0285);
+
+  // R/T - R/(T+R) = R² / (T(T+R)), which is never below 0 and is 0 only where nobody was taken off.
+  for (const removed of [0, 1, 7, 999, 1000, 1001, 250_000]) {
+    for (const registered of [1, 3, 1000, 612_904]) {
+      const { eac, clc } = purgeRates([{ removed, registered, active: null }])!;
+      assert.ok(eac >= clc && clc >= 0 && clc < 1, `${removed} of ${registered}`);
+      assert.equal(eac === clc, removed === 0);
+      near(eac - clc, removed ** 2 / (registered * (registered + removed)), 1e-9);
+    }
+  }
+  // An office without both counts is in neither formula, and one without active voters only skips the check.
+  const some = purgeRates([{ removed: 10, registered: 100, active: 50 }, { removed: null, registered: 900 }, { removed: 5, registered: 100, active: null }])!;
+  assert.deepEqual([some.removed, some.registered, some.active], [15, 200, { removed: 10, voters: 50, rate: 0.2 }]);
+  assert.equal(purgeRates([{ removed: 5, registered: null }]), null);
+});
+
+test('"Show the data" holds the formulas, the codes and the technical terms, and the page itself has none of them', () => {
+  const county = (n: number, row: Record<string, unknown>) => ({ Year: 2024, State_Abbr: 'IN', FIPSCode: `1800${n}00000`, county_fips: `1800${n}`, ...row });
+  const store = buildCoreStoreFromTables({
+    dimStates: [{ State_Abbr: 'IN', state_fips: '18', state_full: 'Indiana', is_territory: false }],
+    dimCounties: [1, 3, 5, 7].map((n) => ({ county_fips_2022: `1800${n}`, State_Abbr: 'IN', county_name: `COUNTY ${n}` })),
+    timeseries: [
+      county(1, { regist_tot: 6000, regist_actv: 5000, remov_tot: 900 }),
+      county(3, { regist_tot: 2200, regist_actv: 2000, remov_tot: 300 }),
+      county(5, { regist_tot: 1000, regist_actv: 900, remov_tot: -99 }),
+      county(7, { regist_tot: 800, regist_actv: 700, remov_tot: null }),
+    ],
+    errataRows: [],
+    ericTimeline: [],
+  });
+  const metric = computeStateMetric(store, 'IN', 2024, 'purge_rate');
+  const data = dataBehindState(store, 'IN', 2024, 'purge_rate', metric);
+  const value = (label: RegExp) => data.find((l) => label.test(l.label))?.value;
+  assert.equal(value(/^EAC formula/), '14.63% (1,200 ÷ 8,200)');
+  assert.equal(value(/^CLC formula/), '12.77% (1,200 ÷ 9,400)');
+  assert.equal(value(/A1b/), '17.14% (1,200 ÷ 7,000)');
+  assert.equal(value(/^Office did not report \(−99\)$/), '10.0% of voters');
+  assert.equal(value(/^Left blank in the survey file$/), '8.0% of voters');
+  assert.equal(value(/^Largest county without a number$/), 'County 5, 10.0% of voters');
+  assert.equal(value(/−88/), undefined);
+
+  const line = { key: 'purge_rate', topicSlug: 'voter-rolls', label: 'Voters taken off the list', source: 'the federal survey', unit: 'percent', value: metric.value, formattedValue: '14.6%', status: 'typical', statusLabel: 'Typical', plainSentence: 'A sentence.', numerator: 1200, denominator: 8200, peerMedian: null, peerP25: null, peerP75: null, formattedPeerMedian: 'Too few to compare', wilsonCI: null, zScore: null, partialCoverage: partialShare(metric, 'state'), coverageNote: null, spread: null, data } as unknown as StateMeasureCompare;
+  const html = renderToStaticMarkup(React.createElement(MemoryRouter, null, React.createElement(MeasureList, { measures: [line], showNumbers: false, typicalLabel: 'Typical state', view: { level: 'state', year: 2024 } })));
+  const [page, details] = [html.replace(/<details.*?<\/details>/gs, ''), /<details.*?<\/details>/s.exec(html)![0]];
+  assert.match(details, /^<details class="[^"]*"><summary[^>]*>Show the data/, 'closed until the reader opens it');
+  assert.match(details, /EAC formula.*CLC formula.*A1b/s);
+  assert.doesNotMatch(page, /EAC|CLC|A1b|IQR|OMB|−99|−88/);
+  assert.match(page, /Covers ~82% of voters/);
+});

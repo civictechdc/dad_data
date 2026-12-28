@@ -29,7 +29,7 @@ import { MAIL_REASONS, type MailReason } from './mail-reasons.js';
 import { companionTablesFor, tablesForTopic } from './data-library.js';
 import { loadParquetTable } from './sources.js';
 import { capitalize, countOf, countStates, joinWords, perHundred, yearSpan } from './narrative.js';
-import { buildPage, buildQuestionOverviews, nationalTotals, questionPageSpec, type Kpis, type PageConfig, type PageSpec } from './question-pages.js';
+import { buildPage, buildQuestionOverviews, nationalTotals, provisionalKpi, questionPageSpec, type Kpis, type PageConfig, type PageSpec } from './question-pages.js';
 import { ELECTION_RESULTS_TOPIC, SHOW_ELECTION_RESULTS, SHOW_LIVE_WAIT_TIMES, TOPIC_BY_SLUG, TOPIC_COMPANION_TABLES, TOPICS } from './topics.js';
 import {
   darkGoldDreOfficePanel,
@@ -441,12 +441,7 @@ async function newTopicSpec(
             detail: 'Of people eligible to vote, in the typical state',
             technical: `Median of ${national.length}, counting D.C. as a state; votes ÷ voting-eligible population`,
           },
-          {
-            label: 'Provisional ballots rejected',
-            value: formatCompactNumber(t.provisionalShare.numerator),
-            detail: `Of ${formatCompactNumber(t.provisionalShare.denominator)} backup ballots cast at the polls, ${t.yr}`,
-            technical: `${n(t.provisionalShare.numerator)} of ${n(t.provisionalShare.denominator)} (EAVS ${SURVEY_ITEM_YEAR} E1d ÷ E1a)`,
-          },
+          provisionalKpi(t),
           {
             label: 'No countable vote for president',
             value: skipped.length > 0 ? `${pct(skipped.at(-1)!.value)} to ${pct(skipped[0]!.value)}` : none,
