@@ -56,6 +56,35 @@ def test_every_table_with_numbers_by_race_names_their_list():
         assert not re.search(r"[*?\[]", file) and re.search(r"20\d\d", file), file
 
 
+def test_the_shared_meaning_explains_every_list_that_a_table_can_name():
+    """One meaning covers the federal lists and those on the states' own forms, so it has to tell them apart."""
+    [entry] = json.loads((answers.ROOT / "catalog.json").read_text())["concepts"].values()
+    federal, others = entry["description"].split("The others are not federal: ")
+    named = set()
+    for columns in contracts().values():
+        for name in filter(LIST.search, columns):
+            pattern = columns[name]["logicalTypeOptions"]["pattern"]
+            start, ends = re.fullmatch(r"\^(\w*)\(?([\w|]+?)\)?\$", pattern).groups()
+            named |= {start + end for end in ends.split("|")}
+    assert len(named) > 5
+    for name in named:
+        is_federal = name.startswith(("omb_", "spd15_"))
+        assert re.search(rf"\b{name}\b", federal if is_federal else others), name
+
+
+def test_no_text_says_when_the_new_federal_list_starts():
+    """The Census Bureau put it off without a new date. A list comes from a survey's own papers, not from a year."""
+    promise = re.compile(r"(spd15|taxonomy|SPD ?15)[^.]*([<>]=?\s*202[67]|2027\s*\+|->\s*2027)")
+    assert promise.search("spd15_1997 when end_year <= 2026, spd15_2024 when start_year >= 2027")
+    texts = [
+        answers.ROOT / f"{name}.json" for name in ("catalog", "columns", "plain_words", "wording")
+    ]
+    texts += (answers.ROOT / "answers" / "contracts").glob("*.json")
+    assert len(texts) > 40
+    for path in texts:
+        assert not promise.search(path.read_text()), path.name
+
+
 def test_no_query_hides_a_second_list():
     """Picking the lowest or the first name shows one list where there are two."""
     pick = re.compile(
@@ -79,10 +108,13 @@ def test_no_query_hides_a_second_list():
         (["omb_2024_spd15", "omb_2024_spd15"], "omb_2024_spd15", "omb_2024_spd15"),
         (["omb_1997", "omb_2024_spd15"], "omb_1997", "mixed"),
         (["omb_1997", None], "omb_1997", "mixed"),
+        (["omb_1997", "omb_1997"], "omb_2024_spd15", "mixed"),
+        (["omb_1997", "omb_1997"], None, "mixed"),
         ([None, None], None, "not stated"),
     ],
 )
 def test_a_district_never_adds_up_precincts_from_two_lists(blocks, votes, expected, is_direct):
+    """The people come from the precincts' blocks and the votes from its results. Each says which list it follows."""
     con = duckdb.connect()
     add_functions(con, "shared_race_list", "district_code")
     con.execute("""

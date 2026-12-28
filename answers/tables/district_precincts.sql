@@ -8,7 +8,9 @@ WITH results AS (
   FROM precinct_results r
   JOIN (SELECT "State_Abbr" AS passed FROM precinct_quality WHERE status = 'PASS') q ON q.passed = r."State_Abbr"
 ), precinct_votes AS (
-  SELECT "Year", precinct, sum(votes) AS votes, sum(other_votes) AS other_votes FROM results WHERE precinct IS NOT NULL GROUP BY "Year", precinct
+  SELECT "Year", precinct, sum(votes) AS votes, sum(other_votes) AS other_votes,
+         shared_race_list(min(coalesce(race_taxonomy_vintage, 'not stated')), max(coalesce(race_taxonomy_vintage, 'not stated'))) AS race_vintage
+  FROM results WHERE precinct IS NOT NULL GROUP BY "Year", precinct
 ), parts AS (
   SELECT d."Year", d.congress, d.cd_geoid, d.precinct, sum(d.adults) AS adults, bool_or(d.is_small) AS is_small, shared_race_list(min(d.race_vintage), max(d.race_vintage)) AS race_vintage
   FROM precinct_districts d
@@ -24,7 +26,8 @@ WITH results AS (
   -- Shares are added up as decimals, because a sum of doubles changes its last digits with the order they are added in.
   SELECT s."Year", s.congress, s.cd_geoid, true AS is_covered, 'block_to_cd_direct' AS join_level, 'precinct_block_vap_nlcd_2020' AS weight_basis,
          CAST(count(nullif(s.precinct, '')) AS DOUBLE) AS precincts, CAST(sum(CAST(s.share * v.votes AS DECIMAL(28, 12))) AS DOUBLE) AS votes, CAST(sum(CAST(s.share * v.other_votes AS DECIMAL(28, 12))) AS DOUBLE) AS other_votes, sum(s.adults) AS adults,
-         CAST(count(CASE WHEN s.is_small AND s.precinct <> '' THEN 1 END) AS DOUBLE) AS small_precincts, shared_race_list(min(s.race_vintage), max(s.race_vintage)) AS race_vintage
+         CAST(count(CASE WHEN s.is_small AND s.precinct <> '' THEN 1 END) AS DOUBLE) AS small_precincts,
+         shared_race_list(shared_race_list(min(s.race_vintage), max(s.race_vintage)), shared_race_list(min(v.race_vintage), max(v.race_vintage))) AS race_vintage
   FROM shared s
   LEFT JOIN precinct_votes v ON v."Year" = s."Year" AND v.precinct = s.precinct
   GROUP BY s."Year", s.congress, s.cd_geoid
