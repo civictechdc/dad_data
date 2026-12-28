@@ -134,6 +134,30 @@ test('a longer survey never reads as a fall in the finding about missing answers
   assert.match(finding.title, /^3 states left more than a fifth of the federal election survey's main questions unanswered in 2024$/);
 });
 
+test('a state without a score on the same questions is not compared by its score on all of them', () => {
+  const sameNow = { IA: 0.56, GA: 0.985, OH: 0.95 };
+  const findingWith = (without: State) => buildMissingFinding(storeWith({
+    ...scored,
+    scoreState: scored.scoreState.map((r) => (r.State_Abbr === 'AL' && r.Year === 2024 ? { ...r, reported_of_applicable_share: 0.65 } : r)),
+    reportingTrend: SCORES.flatMap(([abbr]) => [
+      trendRow('every_survey', 2022, abbr, 0.86),
+      ...(abbr === without ? [] : [trendRow('every_survey', 2024, abbr, sameNow[abbr as keyof typeof sameNow] ?? 0.6)]),
+    ]),
+  }))!.stateMultiples!;
+  // Alabama had 86% on the questions of every survey and no such score now. Its 65% on all questions isn't a fall from that.
+  const alabama = findingWith('AL').items.find((i) => i.stateAbbr === 'AL')!;
+  assert.deepEqual(
+    [alabama.tag, alabama.tone, alabama.beforeValue, alabama.afterValue, alabama.formattedAfter, alabama.points.map((p) => p.value)],
+    ['NO SCORE ON THE SAME QUESTIONS', 'neutral', 0.86, null, 'No score', [0.86, null]],
+  );
+  // The same where it is the state with the lowest score. The others are still compared on the same questions.
+  const { items, description } = findingWith('IA');
+  assert.deepEqual(items.map((i) => [i.stateAbbr, i.tag, i.afterValue]), [
+    ['IA', 'NO SCORE ON THE SAME QUESTIONS', null], ['AL', 'FELL BELOW 80%', 0.6], ['GA', 'LOW ON NEWER QUESTIONS', 0.985],
+  ]);
+  assert.match(description, /on the 31 questions that every survey asked/);
+});
+
 test('until the table is out, the finding says that the survey also got longer', () => {
   const finding = buildMissingFinding(storeWith(scored))!;
   for (const text of [finding.seriesDescription!, finding.stateMultiples!.description]) {

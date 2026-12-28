@@ -73,11 +73,12 @@ export function buildMissingFinding(store: CoreStore): FindingDetail | null {
   const cutPct = Math.round(LOW_REPORTING_THRESHOLD * 100);
   const scoreOf = (abbr: string, yr: number) =>
     cleanNumeric(store.scoreStateByStateYear.get(`${yr}:${abbr}`)?.reported_of_applicable_share, { maxRate: 1 });
-  // Surveys add questions, so scores of different years can be compared only on the questions that all of them asked.
-  const same = sameQuestions(store, low[0]!.stateAbbr, year);
+  // Surveys add questions, so scores of different years can be compared only on the questions that all of them asked. A state
+  // without a score on those has none to compare. Its whole score is of other questions, and would look like a fall.
+  const [same] = low.flatMap((s) => sameQuestions(store, s.stateAbbr, year) ?? []);
   const comparable = same ? (abbr: string, yr: number) => sameQuestions(store, abbr, yr)?.mainAnswered ?? null : scoreOf;
   const longerSurvey = 'Later surveys have more questions, so a lower score can also come from that.';
-  const pct = (v: number | null) => formatMeasureValue(v, 'score');
+  const pct = (v: number | null) => (v === null ? 'No score' : formatMeasureValue(v, 'score'));
   const priorYear = [...years].reverse().find((y) => y < year) ?? null;
 
   const series: TimeSeriesPoint[] = years.map((yr) => {
@@ -187,16 +188,16 @@ export function buildMissingFinding(store: CoreStore): FindingDetail | null {
       items: low.map((s) => {
         const pts = years.map((yr) => ({ year: yr, value: comparable(s.stateAbbr, yr) }));
         const before = priorYear === null ? null : comparable(s.stateAbbr, priorYear);
-        const now = comparable(s.stateAbbr, year) ?? s.reported;
-        const onlyNewer = now >= LOW_REPORTING_THRESHOLD;
+        const now = comparable(s.stateAbbr, year);
+        const onlyNewer = now !== null && now >= LOW_REPORTING_THRESHOLD;
         const dropped = before !== null && before >= LOW_REPORTING_THRESHOLD;
-        const improved = before !== null && !dropped && now - before > 0.02;
+        const improved = now !== null && before !== null && !dropped && now - before > 0.02;
         return {
           stateAbbr: s.stateAbbr,
           stateName: s.stateName,
           eventYear: null,
-          tag: onlyNewer ? 'LOW ON NEWER QUESTIONS' : dropped ? `FELL BELOW ${cutPct}%` : improved ? 'ROSE, STILL LOW' : before === null ? 'NO EARLIER SCORE' : `STAYED BELOW ${cutPct}%`,
-          tone: onlyNewer || before === null ? ('neutral' as const) : improved ? ('blue' as const) : ('orange' as const),
+          tag: now === null ? 'NO SCORE ON THE SAME QUESTIONS' : onlyNewer ? 'LOW ON NEWER QUESTIONS' : dropped ? `FELL BELOW ${cutPct}%` : improved ? 'ROSE, STILL LOW' : before === null ? 'NO EARLIER SCORE' : `STAYED BELOW ${cutPct}%`,
+          tone: now === null || onlyNewer || before === null ? ('neutral' as const) : improved ? ('blue' as const) : ('orange' as const),
           beforeValue: before,
           afterValue: now,
           formattedBefore: pct(before),
