@@ -404,7 +404,12 @@ export function withRatesOfState(totals: HeldBack | null, year: number, stateAbb
   const large = all.filter((r) => r.stateTotalWrong || share(r.offices) >= WORTH_TELLING);
   const rules = large.length ? large : all;
   const filed = lookUp(more);
-  const [shown, blank] = [more.filter((c) => filed[c] !== undefined), more.filter((c) => filed[c] === undefined)];
+  // Whether the state's own count stands in for every wrong number of ballots. The page then shows that one, without a mark.
+  const ownBallots =
+    kinds.has('ballots') &&
+    (totals?.counts.includes('ballots') ? totals.official?.ballots !== undefined : all.every((r) => !r.counts.includes('ballots') || r.offices.every((code) => r.official.has(code))));
+  const asFiled = more.filter((c) => c !== 'ballots' || !ownBallots);
+  const [shown, blank] = [asFiled.filter((c) => filed[c] !== undefined), asFiled.filter((c) => filed[c] === undefined)];
   const names = (list: HeldCount[]) => listOf(list.map((c) => COUNT_WORDS[c]));
   return {
     ...totals,
@@ -416,6 +421,7 @@ export function withRatesOfState(totals: HeldBack | null, year: number, stateAbb
       `Local numbers of ${names(more)} from ${stateName} in ${year} conflict with other records, and the numbers that we can use cover too few of its voters. So we don't work out a rate from them.`,
       shown.length ? `We show what the file adds up to, ${MARKED}.` : '',
       blank.length ? `The file has no usable number of ${names(blank)}.` : '',
+      ownBallots ? "We have the state's own count of ballots cast, but not of the people who voted in person, so we don't work out voters per poll worker." : '',
     ].filter(Boolean).join(' '),
   };
 }

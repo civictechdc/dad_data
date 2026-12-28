@@ -8,7 +8,7 @@ import type { StateMeasureCompare } from './types.js';
 import { describe, loadUnusual, notInSummary, ofOffice, tellUnusual } from './unusual-numbers.js';
 import { filesNamed } from './compared.js';
 import { evidenceFor, evidenceInBrief } from './erratum-parts.js';
-import { COUNT_WORDS, HELD_BACK, heldBackForCounty, heldBackForState, unexplainedInState } from './held-back.js';
+import { COUNT_WORDS, HELD_BACK, heldBackForCounty, heldBackForState, unexplainedInState, withRatesOfState, type HeldCount } from './held-back.js';
 import { kindOf, type Missing } from './offices.js';
 import { loadCorrections, loadErrata, loadOptionalParquetTable } from './sources.js';
 
@@ -543,6 +543,24 @@ test("A state's page explains every rate that it calls inconsistent", async () =
   assert.ok(mexico.towns!.length < 10);
   // One small county's mistake isn't why Michigan has no number of voters per poll worker.
   assert.equal((await getStateDetail('MI', 2020))!.inconsistent!.reasons.length, 1);
+  // Nor are the poll workers of one county and the Election Day voters of two why Indiana has none. Its ballots are.
+  for (const [abbr, year, numbers] of [['IN', 2018, ['Ballots cast', 'Mail ballots sent out', 'Mail ballots sent back']], ['NC', 2016, ['Ballots cast']]] as const) {
+    const box = (await getStateDetail(abbr, year))!.inconsistent!;
+    assert.deepEqual(box.numbers.map((n) => n.label), numbers, `${abbr} ${year}`);
+    assert.match(box.note, /state's own count of ballots cast, but not of the people who voted in person/);
+  }
+});
+
+test("A page doesn't mark ballots that the state's own count stands in for, and says why that count isn't enough", () => {
+  const note = (year: number, abbr: string, name: string, ...kinds: HeldCount[]) =>
+    withRatesOfState(null, year, abbr, name, new Set(kinds), (list) => Object.fromEntries(list.map((kind) => [kind, 4_690_195])), () => 0.5)!.note;
+  const [marked, own] = [/We show what the file adds up to, marked “inconsistent”\./, /but not of the people who voted in person, so we don't work out voters per poll worker\.$/];
+  // The state's count replaces the ballots of every county that North Carolina's errors of 2016 name.
+  assert.match(note(2016, 'NC', 'North Carolina', 'ballots'), own);
+  assert.doesNotMatch(note(2016, 'NC', 'North Carolina', 'ballots'), marked);
+  // Nothing replaces New Jersey's Election Day voters of 2020.
+  assert.match(note(2020, 'NJ', 'New Jersey', 'election_day'), marked);
+  assert.doesNotMatch(note(2020, 'NJ', 'New Jersey', 'election_day'), own);
 });
 
 test('Where every office sent a wrong total, no rate is said to leave some of them out', () => {

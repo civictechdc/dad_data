@@ -56,6 +56,7 @@ import {
   mockStore,
 } from './sources.js';
 import {
+  BEHIND_WORKER_RATE,
   buildDreAuditSummary,
   buildStateGovernanceBanner,
   buildSyntheticCountyRecord,
@@ -74,6 +75,7 @@ import {
   ownStateMetric,
   peerGroupOf,
   NO_LOCAL_DETAIL,
+  ratioPlaces,
   stateHeldBack,
   stateTotals,
   str,
@@ -1826,14 +1828,17 @@ function numbersBehindRates(store: CoreStore, stateAbbr: string, year: number): 
 function wrongBehindRates(store: CoreStore, stateAbbr: string, year: number, keys: readonly string[]): ReadonlySet<HeldCount> {
   const offices = store.officesByStateYear.get(`${year}:${stateAbbr}`) ?? [];
   const wrong = wrongInState(year, stateAbbr);
-  const uses = (key: string): readonly HeldCount[] => (isRateKey(key) ? RATES[key].uses : key === 'voters_per_pollworker' ? ['poll_workers', 'election_day', 'early_voting'] : []);
   return new Set(
     keys
       .filter((key) => computeStateMetric(store, stateAbbr, year, key).missing === 'inconsistent')
       .flatMap((key) => {
-        const marked = uses(key).filter((kind) => wrong.has(kind) || offices.some((o) => o.heldInState.has(kind)));
+        const uses = isRateKey(key) ? RATES[key].uses : key === 'voters_per_pollworker' ? BEHIND_WORKER_RATE : [];
+        // A county has no voters per poll worker where its ballots were wrong, even if the state's own count stands in for them. A town has.
+        const needsFiled = ratioPlaces(store, stateAbbr, year, key)?.unit === 'county';
+        const isWrong = (o: Office, kind: HeldCount) => o.heldInState.has(kind) || (needsFiled && o.official.has(kind));
+        const marked = uses.filter((kind) => wrong.has(kind) || offices.some((o) => isWrong(o, kind)));
         // The counts that are marked for most voters explain the missing rate. One that a small office got wrong doesn't.
-        const most = marked.filter((kind) => wrong.has(kind) || shareOfVoters(offices, (o) => o.heldInState.has(kind)) >= MOST_VOTERS);
+        const most = marked.filter((kind) => wrong.has(kind) || shareOfVoters(offices, (o) => isWrong(o, kind)) >= MOST_VOTERS);
         return most.length ? most : marked;
       }),
   );

@@ -687,8 +687,9 @@ export function buildDreAuditSummary(store: CoreStore) {
 export const peerGroupOf = (c: CountyYearRecord) =>
   computePeerBucket(c.groupVoters, c.ruralPct, { isStatisticalCountyRollup: c.isStatisticalCountyRollup });
 
-/** A mistake in any of these spoils the voters per poll worker. */
+/** A mistake in any of these spoils the voters per poll worker. Voters in person are a part of the ballots cast. */
 const VOTERS_IN_PERSON: readonly HeldCount[] = ['ballots', 'election_day', 'early_voting'];
+export const BEHIND_WORKER_RATE: readonly HeldCount[] = ['poll_workers', ...VOTERS_IN_PERSON];
 function whyNoWorkerRate(r: Pick<CountyYearRecord, 'pworkerStatutoryFloorFlag' | 'heldBack' | 'pollWorkersMissing'>): Missing {
   if (r.pworkerStatutoryFloorFlag) return 'worked_out';
   const held = r.heldBack?.counts ?? [];
