@@ -125,66 +125,46 @@ def test_clean_county_rejects_short_codes_without_state_prefix() -> None:
     ]
 
 
-def test_published_cache_verifies_manifest_sha256_atomically(tmp_path, monkeypatch) -> None:
+def test_published_cache_verifies_manifest_sha256_atomically(tmp_path) -> None:
     import httpx
 
     payload = b"good-parquet-bytes"
     digest = sha256(payload).hexdigest()
     rel = Path("external/demo.parquet")
-    manifest = {
-        "logical_tables": [
-            {
-                "members": [
-                    {
-                        "url": f"{answers.FILES}/{rel.as_posix()}",
-                        "sha256": digest,
-                    }
-                ]
-            }
-        ]
-    }
-    monkeypatch.setattr(answers, "WORK", tmp_path)
-    answers.published_manifest.cache_clear()
-    answers.published_members.cache_clear()
-    answers.published_files.cache_clear()
-    monkeypatch.setattr(answers, "published_manifest", lambda: manifest)
+    members = {rel: {"url": f"{answers.FILES}/{rel.as_posix()}", "sha256": digest}}
     cached = tmp_path / "published" / rel
     cached.parent.mkdir(parents=True)
     cached.write_bytes(b"stale-bytes")
-    seen_ua = []
+    seen_ua: list[str | None] = []
 
-    def fake_stream(method, url, **kwargs):
-        seen_ua.append(kwargs.get("headers", {}).get("User-Agent"))
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_ua.append(request.headers.get("user-agent"))
+        return httpx.Response(200, content=payload, request=request)
 
-        class Resp:
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *args):
-                return False
-
-            def raise_for_status(self):
-                pass
-
-            def iter_bytes(self):
-                yield payload
-
-        return Resp()
-
-    monkeypatch.setattr(httpx, "stream", fake_stream)
-    out = answers.published(rel)
-    assert out == cached and out.read_bytes() == payload
-    assert seen_ua == [answers.USER_AGENT]
-    # Second call reuses verified cached bytes with zero extra network call.
-    assert answers.published(rel) == cached and len(seen_ua) == 1
-    # Corrupt manifest digest fails closed without overwriting verified cache.
-    manifest["logical_tables"][0]["members"][0]["sha256"] = "0" * 64
-    answers.published_members.cache_clear()
-    with pytest.raises(ValueError, match="sha256"):
-        answers.published(rel)
-    assert cached.read_bytes() == payload
-    answers.published_members.cache_clear()
-    answers.published_files.cache_clear()
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        out = answers.published(
+            rel, client=client, sleep=lambda _: None, work_dir=tmp_path, members=members
+        )
+        assert out == cached and out.read_bytes() == payload
+        assert seen_ua == [answers.USER_AGENT]
+        # Second call reuses verified cached bytes with zero extra network call.
+        assert (
+            answers.published(
+                rel, client=client, sleep=lambda _: None, work_dir=tmp_path, members=members
+            )
+            == cached
+        )
+        assert len(seen_ua) == 1
+        # Corrupt manifest digest fails closed without overwriting verified cache or retrying.
+        bad_members = {rel: {"url": f"{answers.FILES}/{rel.as_posix()}", "sha256": "0" * 64}}
+        sleeps: list[float] = []
+        with pytest.raises(ValueError, match="sha256"):
+            answers.published(
+                rel, client=client, sleep=sleeps.append, work_dir=tmp_path, members=bad_members
+            )
+        assert sleeps == []
+        assert len(seen_ua) == 2
+        assert cached.read_bytes() == payload
 
 
 def test_files_read_qualifies_colliding_partition_basenames(tmp_path) -> None:
@@ -204,31 +184,29 @@ def test_files_read_qualifies_colliding_partition_basenames(tmp_path) -> None:
     }
 
 
-def test_published_manifest_requires_sha256(monkeypatch) -> None:
+def test_published_manifest_requires_sha256() -> None:
     import httpx
 
-    answers.published_manifest.cache_clear()
-
-    def fake_get(url, **kwargs):
-        if url.endswith("current.json"):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if str(request.url).endswith("current.json"):
             return httpx.Response(
                 200,
                 json={"release_id": "r1", "release_manifest": {"remote_key": "m.json"}},
-                request=httpx.Request("GET", url),
+                request=request,
             )
-        return httpx.Response(200, json={"logical_tables": []}, request=httpx.Request("GET", url))
+        return httpx.Response(200, json={"logical_tables": []}, request=request)
 
-    monkeypatch.setattr(httpx, "get", fake_get)
-    try:
-        with pytest.raises(ValueError, match="omits sha256"):
-            answers.published_manifest()
-    finally:
-        answers.published_manifest.cache_clear()
+    with (
+        httpx.Client(transport=httpx.MockTransport(handler)) as client,
+        pytest.raises(ValueError, match="omits sha256"),
+    ):
+        answers._fetch_published_manifest(client=client, sleep=lambda _: None)
 
 
 def test_recipe_includes_answers_ddk_and_limits() -> None:
     before = answers.recipe()
     assert len(before) == 64
+    assert (answers.ROOT / "answers_io.py").is_file()
     assert (answers.ROOT / "answers.ddk.json").is_file()
     assert (answers.HERE / "limits.json").is_file()
 
@@ -581,48 +559,338 @@ def test_main_unlinks_stale_unused_corrections_when_not_planned(tmp_path, monkey
     assert not stale.exists()
 
 
-def test_published_closes_fd_and_removes_tmp_on_http_error(tmp_path, monkeypatch) -> None:
+def test_published_closes_fd_and_removes_tmp_on_http_error(tmp_path) -> None:
     import httpx
 
     rel = Path("external/fail.parquet")
-    manifest = {
-        "logical_tables": [
-            {"members": [{"url": f"{answers.FILES}/{rel.as_posix()}", "sha256": "a" * 64}]}
-        ]
-    }
-    monkeypatch.setattr(answers, "WORK", tmp_path)
-    answers.published_manifest.cache_clear()
-    answers.published_members.cache_clear()
-    monkeypatch.setattr(answers, "published_manifest", lambda: manifest)
+    members = {rel: {"url": f"{answers.FILES}/{rel.as_posix()}", "sha256": "a" * 64}}
 
-    created: dict[str, int | str] = {}
+    created: list[tuple[int, Path]] = []
     real_mkstemp = tempfile.mkstemp
 
     def tracking_mkstemp(*args, **kwargs):
         fd, name = real_mkstemp(*args, **kwargs)
-        created["fd"], created["tmp"] = fd, name
+        created.append((fd, Path(name)))
         return fd, name
 
-    def failing_stream(*args, **kwargs):
-        raise httpx.ConnectError("boom")
+    def failing_handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("boom", request=request)
 
-    monkeypatch.setattr(tempfile, "mkstemp", tracking_mkstemp)
-    monkeypatch.setattr(httpx, "stream", failing_stream)
-    try:
-        with pytest.raises(httpx.HTTPError):
-            answers.published(rel)
-        assert not Path(created["tmp"]).exists()
+    sleeps: list[float] = []
+    with (
+        httpx.Client(transport=httpx.MockTransport(failing_handler)) as client,
+        pytest.raises(httpx.HTTPError),
+    ):
+        answers.published(
+            rel,
+            client=client,
+            sleep=sleeps.append,
+            work_dir=tmp_path,
+            members=members,
+            mkstemp=tracking_mkstemp,
+        )
+    assert len(created) == answers.HTTP_MAX_ATTEMPTS
+    assert sleeps == [1.0, 2.0]
+    for fd, tmp in created:
+        assert not tmp.exists()
         still_open = False
         try:
-            os.fstat(int(created["fd"]))
+            os.fstat(fd)
             still_open = True
         except OSError as exc:
             assert exc.errno == errno.EBADF
         if still_open:
-            os.close(int(created["fd"]))
+            os.close(fd)
         assert not still_open, "raw temp file descriptor leaked on HTTP error"
-    finally:
-        answers.published_members.cache_clear()
+
+
+def test_published_retries_transient_5xx_and_midstream_drop_and_fails_fast_on_404(tmp_path) -> None:
+    import httpx
+
+    payload = b"recovered-parquet-bytes"
+    digest = sha256(payload).hexdigest()
+    rel = Path("external/flaky.parquet")
+    members = {rel: {"url": f"{answers.FILES}/{rel.as_posix()}", "sha256": digest}}
+
+    # 1. Transient 500 + 503 recover on attempt 3 with exponential backoff.
+    attempts = 0
+
+    def flaky_5xx(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            return httpx.Response(500, text="Internal Server Error", request=request)
+        if attempts == 2:
+            return httpx.Response(503, text="Service Unavailable", request=request)
+        return httpx.Response(200, content=payload, request=request)
+
+    sleeps: list[float] = []
+    with httpx.Client(transport=httpx.MockTransport(flaky_5xx)) as client:
+        out = answers.published(
+            rel, client=client, sleep=sleeps.append, work_dir=tmp_path, members=members
+        )
+    assert out.read_bytes() == payload
+    assert attempts == 3
+    assert sleeps == [1.0, 2.0]
+
+    # 2. Mid-stream TransportError discards partial bytes and recovers cleanly on attempt 2.
+    out.unlink()
+    stream_calls = 0
+
+    class BrokenStream(httpx.SyncByteStream):
+        def __iter__(self):
+            yield b"partial-corrupt-"
+            raise httpx.RemoteProtocolError("connection dropped mid-stream")
+
+    def midstream_drop(request: httpx.Request) -> httpx.Response:
+        nonlocal stream_calls
+        stream_calls += 1
+        if stream_calls == 1:
+            return httpx.Response(200, stream=BrokenStream(), request=request)
+        return httpx.Response(200, content=payload, request=request)
+
+    sleeps_drop: list[float] = []
+    with httpx.Client(transport=httpx.MockTransport(midstream_drop)) as client:
+        out2 = answers.published(
+            rel, client=client, sleep=sleeps_drop.append, work_dir=tmp_path, members=members
+        )
+    assert out2.read_bytes() == payload
+    assert stream_calls == 2
+    assert sleeps_drop == [1.0]
+
+    # 3. Retryable 429 recovers; non-retryable 403 and 404 fail fast on attempt 1.
+    out2.unlink()
+    calls_429 = 0
+
+    def rate_limited(request: httpx.Request) -> httpx.Response:
+        nonlocal calls_429
+        calls_429 += 1
+        if calls_429 == 1:
+            return httpx.Response(429, text="Too Many Requests", request=request)
+        return httpx.Response(200, content=payload, request=request)
+
+    sleeps_429: list[float] = []
+    with httpx.Client(transport=httpx.MockTransport(rate_limited)) as client:
+        out3 = answers.published(
+            rel, client=client, sleep=sleeps_429.append, work_dir=tmp_path, members=members
+        )
+    assert out3.read_bytes() == payload
+    assert calls_429 == 2
+    assert sleeps_429 == [1.0]
+
+    for status in (403, 404):
+        out3.unlink(missing_ok=True)
+        calls_err = 0
+
+        def client_err(request: httpx.Request, code: int = status) -> httpx.Response:
+            nonlocal calls_err
+            calls_err += 1
+            return httpx.Response(code, text="Client Error", request=request)
+
+        sleeps_err: list[float] = []
+        with (
+            httpx.Client(transport=httpx.MockTransport(client_err)) as client,
+            pytest.raises(httpx.HTTPStatusError),
+        ):
+            answers.published(
+                rel, client=client, sleep=sleeps_err.append, work_dir=tmp_path, members=members
+            )
+        assert calls_err == 1
+        assert sleeps_err == []
+
+
+def test_fetch_published_manifest_retries_5xx_on_pooled_client() -> None:
+    import httpx
+
+    manifest_body = json.dumps({"logical_tables": []}).encode()
+    manifest_sha = sha256(manifest_body).hexdigest()
+    hits: dict[str, int] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        key = Path(request.url.path).name
+        hits[key] = hits.get(key, 0) + 1
+        if hits[key] == 1:
+            return httpx.Response(502, text="Bad Gateway", request=request)
+        if key == "current.json":
+            return httpx.Response(
+                200,
+                json={
+                    "release_id": "r1",
+                    "release_manifest": {
+                        "remote_key": "ddk-catalogs/eavs-clc/releases/r1/catalog/release.manifest.json",
+                        "sha256": manifest_sha,
+                    },
+                },
+                request=request,
+            )
+        return httpx.Response(200, content=manifest_body, request=request)
+
+    sleeps: list[float] = []
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        got = answers._fetch_published_manifest(client=client, sleep=sleeps.append)
+    assert got == {"logical_tables": []}
+    assert hits == {"current.json": 2, "release.manifest.json": 2}
+    assert sleeps == [1.0, 1.0]
+    assert answers._http_client() is answers._http_client()
+
+
+def test_write_check_tables_single_pass_matches_baseline_union_all(tmp_path) -> None:
+    con = duckdb.connect(config={"threads": 1})
+    con.execute("""
+        CREATE TABLE dim_county_2022 AS SELECT * FROM (VALUES
+            ('AL', '01001'), ('AL', '01003'), ('CA', '06001')
+        ) t ("State_Abbr", county_fips_2022);
+        CREATE TABLE state_t AS SELECT * FROM (VALUES
+            (2020, 'AL', 100, -2.5, 'ok', true),
+            (2020, 'CA', 200, NULL::DOUBLE, NULL::VARCHAR, false),
+            (2024, 'AL', 150, 3.5, 'good', true),
+            (2024, 'CA', NULL::BIGINT, NULL::DOUBLE, NULL::VARCHAR, NULL::BOOLEAN),
+            (2026, 'AL', 50, 1.0, 'early', false)
+        ) t ("Year", "State_Abbr", shared_num, rate_val, shared_txt, flag_col);
+        CREATE TABLE county_t AS SELECT * FROM (VALUES
+            (2020, '01001', 'mail', 60, 'ok'),
+            (2020, '01003', 'ed', 40, 'ok'),
+            (2024, '01001', 'mail', 90, 'good'),
+            (2024, '06001', 'mail', 210, 'good')
+        ) t ("Year", county_fips_2022, mode_pk, shared_num, shared_txt);
+        CREATE TABLE solo_t AS SELECT * FROM (VALUES
+            (2024, 'AL', '01001', 7)
+        ) t ("Year", "State_Abbr", county_fips_2022, only_here);
+        CREATE TABLE empty_t (
+            "Year" BIGINT, "State_Abbr" VARCHAR, county_fips_2022 VARCHAR, shared_num BIGINT
+        );
+    """)
+    schemas = {
+        "state_t": [
+            {"name": "Year", "physicalType": "Int64", "primaryKey": True},
+            {"name": "State_Abbr", "physicalType": "Utf8", "primaryKey": True},
+            {"name": "shared_num", "physicalType": "Int64"},
+            {"name": "rate_val", "physicalType": "Float64"},
+            {"name": "shared_txt", "physicalType": "Utf8"},
+            {"name": "flag_col", "physicalType": "Boolean"},
+        ],
+        "county_t": [
+            {"name": "Year", "physicalType": "Int64", "primaryKey": True},
+            {"name": "county_fips_2022", "physicalType": "Utf8", "primaryKey": True},
+            {"name": "mode_pk", "physicalType": "Utf8", "primaryKey": True},
+            {"name": "shared_num", "physicalType": "Int64"},
+            {"name": "shared_txt", "physicalType": "Utf8"},
+        ],
+        "solo_t": [
+            {"name": "Year", "physicalType": "Int64", "primaryKey": True},
+            {"name": "State_Abbr", "physicalType": "Utf8"},
+            {"name": "county_fips_2022", "physicalType": "Utf8", "primaryKey": True},
+            {"name": "only_here", "physicalType": "Int64"},
+        ],
+        "empty_t": [
+            {"name": "Year", "physicalType": "Int64", "primaryKey": True},
+            {"name": "State_Abbr", "physicalType": "Utf8"},
+            {"name": "county_fips_2022", "physicalType": "Utf8", "primaryKey": True},
+            {"name": "shared_num", "physicalType": "Int64"},
+        ],
+    }
+
+    # Build reference baseline via original per-column UNION ALL logic.
+    base_dir, new_dir = tmp_path / "baseline", tmp_path / "single_pass"
+    base_dir.mkdir()
+    new_dir.mkdir()
+    from collections import Counter
+
+    uses = Counter(c["name"] for cols in schemas.values() for c in cols)
+    base_state, base_place = [], []
+    for table, cols in schemas.items():
+        names = [c["name"] for c in cols]
+        place = next(n for n in answers.PLACES if n in names)
+        head = {"Year", "State_Abbr", place, "eavs_row_id"}
+        parts = [f'"{c["name"]}"' for c in cols if c.get("primaryKey") and c["name"] not in head]
+        state = "" if "State_Abbr" in names else ', dim_county_2022."State_Abbr"'
+        joined = "" if "State_Abbr" in names else "JOIN dim_county_2022 USING (county_fips_2022)"
+        con.execute(f"""
+            CREATE TEMP TABLE base_dated_{table} AS
+            WITH years AS (SELECT "Year", count(*) AS n FROM {table} GROUP BY 1),
+            full_years AS (
+              SELECT "Year", row_number() OVER (ORDER BY "Year" DESC) - 1 AS elections_ago
+              FROM years WHERE n * 2 >= (SELECT max(n) FROM years)
+            )
+            SELECT {table}.*, coalesce(
+              elections_ago, CASE WHEN "Year" > (SELECT max("Year") FROM full_years) THEN -1 END
+            ) AS elections_ago{state}
+            FROM {table} LEFT JOIN full_years USING ("Year") {joined}
+        """)
+        measures = [c for c in cols if c["name"] not in head and not c.get("primaryKey")]
+        compared = [c for c in measures if uses[c["name"]] > 1] or measures[:1]
+        for col in measures:
+            cname = col["name"]
+            is_num = col["physicalType"] not in ("Utf8", "Boolean")
+            num = f"CAST({f'"{cname}"' if is_num else 'NULL'} AS DOUBLE)"
+            start = f"""SELECT '{table}' AS "table", "Year", elections_ago, "State_Abbr" """
+            base_state.append(f"""{start}, '{cname}' AS item, count(*) AS rows,
+                count("{cname}") AS filled, sum({num}) AS total,
+                max(abs({num})) AS largest FROM base_dated_{table} GROUP BY ALL""")
+            if col in compared:
+                val = num if is_num else f'"{cname}"'
+                pargs = ", ".join(parts) or "''"
+                base_place.append(f"""{start}, '{place}' AS place_kind, "{place}" AS place,
+                    concat_ws(' ', {pargs}) AS part, '{cname}' AS item,
+                    CAST({val} AS VARCHAR) AS value FROM base_dated_{table}""")
+    for name, sels in {"numbers_by_state": base_state, "values_by_place": base_place}.items():
+        con.execute(f"COPY ({' UNION ALL '.join(sels)}) TO '{base_dir / name}.parquet'")
+
+    answers.write_check_tables(con, new_dir, tables=schemas)
+
+    # All dated_* temp tables created by write_check_tables are cleaned up.
+    leftover = [
+        r[0] for r in con.execute("SHOW TABLES").fetchall() if str(r[0]).startswith("dated_")
+    ]
+    assert leftover == []
+
+    def sort_key(row: dict) -> tuple:
+        return tuple((v is None, "" if v is None else repr(v)) for v in row.values())
+
+    for fname in ("numbers_by_state.parquet", "values_by_place.parquet"):
+        base_tbl = pq.read_table(base_dir / fname)
+        new_tbl = pq.read_table(new_dir / fname)
+        assert [(f.name, f.type) for f in new_tbl.schema] == [
+            (f.name, f.type) for f in base_tbl.schema
+        ], f"{fname} column/type drift"
+        assert new_tbl["item"].null_count == 0
+        assert sorted(new_tbl.to_pylist(), key=sort_key) == sorted(
+            base_tbl.to_pylist(), key=sort_key
+        )
+
+
+def test_open_check_duckdb_enforces_limits_and_cleans_spill_dir(tmp_path) -> None:
+    limits = json.loads((answers.HERE / "limits.json").read_text())
+    seen_dir: Path | None = None
+    with answers._open_check_duckdb(spill_parent=tmp_path) as con:
+        thr, mem, max_tmp, tdir = con.execute(
+            "SELECT current_setting('threads'), current_setting('memory_limit'), "
+            "current_setting('max_temp_directory_size'), current_setting('temp_directory')"
+        ).fetchone()
+        seen_dir = Path(str(tdir))
+        assert int(thr) == int(limits["compute_threads"])
+        assert "GiB" in str(mem) or "MiB" in str(mem) or "MB" in str(mem)
+        assert "GiB" in str(max_tmp) or "MiB" in str(max_tmp) or "MB" in str(max_tmp)
+        assert seen_dir.is_dir()
+        assert seen_dir.parent.resolve() == tmp_path.resolve()
+    assert seen_dir is not None and not seen_dir.exists()
+
+    err_dir: Path | None = None
+    with (
+        pytest.raises(RuntimeError, match="check-boom"),
+        answers._open_check_duckdb(spill_parent=tmp_path) as con,
+    ):
+        err_dir = Path(str(con.execute("SELECT current_setting('temp_directory')").fetchone()[0]))
+        assert err_dir.is_dir()
+        raise RuntimeError("check-boom")
+    assert err_dir is not None and not err_dir.exists()
+
+
+def test_finished_hashes_tables_via_streaming_digest(tmp_path) -> None:
+    payload = (b"streaming_parquet_payload_" * 10_000) + b"end"
+    (tmp_path / "t_stream.parquet").write_bytes(payload)
+    got = answers.finished(tmp_path, contracts=("t_stream",), recipe_fn=lambda: "recipe-sha")
+    assert got == {"recipe": "recipe-sha", "tables": {"t_stream": sha256(payload).hexdigest()}}
 
 
 def test_unused_reasons_handles_empty_rules(tmp_path, monkeypatch) -> None:

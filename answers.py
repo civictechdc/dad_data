@@ -22,10 +22,12 @@ Two more contracts, `numbers_by_state` and `values_by_place`, hold the rules for
 
 import argparse
 from collections import Counter
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from email.utils import parsedate_to_datetime
 import fnmatch
 from functools import cache
-from hashlib import file_digest, sha256
+from hashlib import sha256
 from importlib import resources
 from itertools import product
 import json
@@ -35,6 +37,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 
 from ddk.odcs_sql_counters import row_rule
 from ddk.odcs_sql_runner import evaluate_catalog_quality
@@ -44,13 +47,24 @@ import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from answers_io import (
+    FILES,
+    HTTP_MAX_ATTEMPTS,  # noqa: F401
+    HTTP_RETRY_BACKOFF,  # noqa: F401
+    PUBLISHED,
+    USER_AGENT,
+    download_published_file,
+    fetch_published_manifest,
+    open_check_duckdb,
+)
+from answers_io import file_sha256 as _file_sha256
+from answers_io import http_client as _http_client  # noqa: F401
+from answers_io import sql_quote as _sql_quote
+
 ROOT = Path(__file__).resolve().parent
 HERE = ROOT / "answers"
 WORK, OUT = ROOT / "work", ROOT / "out"
 DOCSPEC = os.environ.get("DOCSPEC", "docspec")
-PUBLISHED = "https://dad.spicygov.ai/ddk-catalogs/eavs-clc/current.json"
-FILES = "https://dad.spicygov.ai/data"
-USER_AGENT = "civictechdc/dad_data (+https://dad.spicygov.ai)"
 
 SOURCES = json.loads((HERE / "sources.json").read_text())
 TABLES = {path.stem: path for path in (HERE / "tables").rglob("*.*")}
@@ -532,28 +546,19 @@ def job(
     }
 
 
+def _fetch_published_manifest(
+    client: httpx.Client | None = None, *, sleep: Callable[[float], None] = time.sleep
+) -> dict:
+    """Resolve `current.json` -> `release.manifest.json` using a pooled client with retry."""
+    return fetch_published_manifest(
+        published_url=PUBLISHED, user_agent=USER_AGENT, client=client, sleep=sleep
+    )
+
+
 @cache
 def published_manifest() -> dict:
     """Resolve `current.json` -> `release.manifest.json` from the live catalog."""
-    headers = {"User-Agent": USER_AGENT}
-    base = PUBLISHED.rsplit("/", 1)[0]
-    pointer = httpx.get(PUBLISHED, headers=headers, timeout=120, follow_redirects=True)
-    pointer.raise_for_status()
-    current = pointer.json()
-    manifest_info = current.get("release_manifest") or {}
-    remote_key = manifest_info.get("remote_key") or (
-        f"ddk-catalogs/eavs-clc/releases/{current['release_id']}/catalog/release.manifest.json"
-    )
-    origin = base.split("/ddk-catalogs/", 1)[0]
-    manifest_url = f"{origin}/{remote_key.lstrip('/')}"
-    resp = httpx.get(manifest_url, headers=headers, timeout=120, follow_redirects=True)
-    resp.raise_for_status()
-    expected_sha = manifest_info.get("sha256")
-    if not expected_sha:
-        raise ValueError(f"{PUBLISHED}: release_manifest omits sha256")
-    if sha256(resp.content).hexdigest() != expected_sha:
-        raise ValueError(f"{manifest_url}: manifest sha256 mismatch against current.json")
-    return resp.json()
+    return _fetch_published_manifest()
 
 
 @cache
@@ -575,49 +580,26 @@ def published_files() -> list[Path]:
     return sorted(published_members())
 
 
-def _file_sha256(path: Path) -> str:
-    with path.open("rb") as stream:
-        return file_digest(stream, "sha256").hexdigest()
-
-
-def published(name: Path) -> Path:
+def published(
+    name: Path,
+    *,
+    client: httpx.Client | None = None,
+    sleep: Callable[[float], None] = time.sleep,
+    work_dir: Path | None = None,
+    members: Mapping[Path, Mapping] | None = None,
+    mkstemp: Callable[..., tuple[int, str]] = tempfile.mkstemp,
+) -> Path:
     """Today's published copy of a table, verified against the release manifest sha256."""
-    member = published_members().get(name)
-    if member is None:
-        raise FileNotFoundError(f"{name}: not listed in release.manifest.json")
-    expected = member.get("sha256")
-    if not expected:
-        raise ValueError(f"{name}: release.manifest.json omits sha256")
-    url = member.get("url") or f"{FILES}/{name.as_posix()}"
-    path = WORK / "published" / name
-    if path.is_file() and _file_sha256(path) == expected:
-        return path
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
-    tmp = Path(tmp_name)
-    digest = sha256()
-    try:
-        with (
-            os.fdopen(fd, "wb") as out,
-            httpx.stream(
-                "GET", url, headers={"User-Agent": USER_AGENT}, timeout=300, follow_redirects=True
-            ) as response,
-        ):
-            response.raise_for_status()
-            for chunk in response.iter_bytes():
-                if chunk:
-                    digest.update(chunk)
-                    out.write(chunk)
-        actual = digest.hexdigest()
-        if actual != expected:
-            raise ValueError(
-                f"{url}: sha256 {actual} does not match release.manifest.json {expected}"
-            )
-        os.replace(tmp, path)
-    except BaseException:
-        tmp.unlink(missing_ok=True)
-        raise
-    return path
+    return download_published_file(
+        name,
+        members=published_members() if members is None else members,
+        work_dir=WORK if work_dir is None else work_dir,
+        files_url=FILES,
+        user_agent=USER_AGENT,
+        client=client,
+        sleep=sleep,
+        mkstemp=mkstemp,
+    )
 
 
 def find_files(name: str, folder: Path | None) -> list[Path]:
@@ -645,7 +627,32 @@ def given_reasons() -> pd.DataFrame:
     return reasons
 
 
-def write_check_tables(con: duckdb.DuckDBPyConnection, folder: Path) -> None:
+def _state_measure_sql(column: dict) -> str:
+    col = column["name"]
+    if column["physicalType"] not in ("Utf8", "Boolean"):
+        num = f'CAST("{col}" AS DOUBLE)'
+        agg = f"'total': sum({num}), 'largest': max(abs({num}))"
+    else:
+        agg = "'total': CAST(NULL AS DOUBLE), 'largest': CAST(NULL AS DOUBLE)"
+    return f"{{'item': '{col}', 'filled': count(\"{col}\"), {agg}}}"
+
+
+def _place_measure_sql(column: dict) -> str:
+    col = column["name"]
+    val = (
+        f'CAST("{col}" AS DOUBLE)'
+        if column["physicalType"] not in ("Utf8", "Boolean")
+        else f'"{col}"'
+    )
+    return f"{{'item': '{col}', 'value': CAST({val} AS VARCHAR)}}"
+
+
+def write_check_tables(
+    con: duckdb.DuckDBPyConnection,
+    folder: Path,
+    *,
+    tables: Mapping[str, list[dict]] | None = None,
+) -> None:
     """Two tables only for the rules, made by turning columns into rows.
 
     `numbers_by_state` adds up every column of the tables with years, by state. `values_by_place`
@@ -653,53 +660,71 @@ def write_check_tables(con: duckdb.DuckDBPyConnection, folder: Path) -> None:
     least half as many rows as the fullest one, 1 for the year before it, and -1 for a later year.
     A list of mistakes has no row for a state without any, so `LISTS_OF_MISTAKES` aren't in them.
     """
-    tables = {name: contract_columns(name) for name in CONTRACTS if name not in LISTS_OF_MISTAKES}
+    source_tables = (
+        {name: contract_columns(name) for name in CONTRACTS if name not in LISTS_OF_MISTAKES}
+        if tables is None
+        else {name: cols for name, cols in tables.items() if name not in LISTS_OF_MISTAKES}
+    )
     tables = {
-        name: columns
-        for name, columns in tables.items()
-        if any(column["name"] == "Year" for column in columns)
+        name: cols for name, cols in source_tables.items() if any(c["name"] == "Year" for c in cols)
     }
     uses = Counter(column["name"] for columns in tables.values() for column in columns)
-    by_state, by_place = [], []
-    for table, columns in tables.items():
-        names = [column["name"] for column in columns]
-        place = next(name for name in PLACES if name in names)
-        head = {"Year", "State_Abbr", place, "eavs_row_id"}
-        parts = [f'"{c["name"]}"' for c in columns if c.get("primaryKey") and c["name"] not in head]
-        state = joined = ""
-        if "State_Abbr" not in names:
-            state = ', dim_county_2022."State_Abbr"'
-            joined = "JOIN dim_county_2022 USING (county_fips_2022)"
-        con.execute(f"""
-            CREATE TEMP TABLE dated_{table} AS
-            WITH years AS (SELECT "Year", count(*) AS n FROM {table} GROUP BY 1),
-            full_years AS (
-              SELECT "Year", row_number() OVER (ORDER BY "Year" DESC) - 1 AS elections_ago
-              FROM years WHERE n * 2 >= (SELECT max(n) FROM years)
+    by_state, by_place, created_temp = [], [], []
+    try:
+        for table, columns in tables.items():
+            names = [column["name"] for column in columns]
+            place = next(name for name in PLACES if name in names)
+            head = {"Year", "State_Abbr", place, "eavs_row_id"}
+            parts = [
+                f'"{c["name"]}"' for c in columns if c.get("primaryKey") and c["name"] not in head
+            ]
+            state = "" if "State_Abbr" in names else ', dim_county_2022."State_Abbr"'
+            joined = (
+                "" if "State_Abbr" in names else "JOIN dim_county_2022 USING (county_fips_2022)"
             )
-            SELECT {table}.*, coalesce(
-              elections_ago, CASE WHEN "Year" > (SELECT max("Year") FROM full_years) THEN -1 END
-            ) AS elections_ago{state}
-            FROM {table} LEFT JOIN full_years USING ("Year") {joined}
-        """)
-        measures = [c for c in columns if c["name"] not in head and not c.get("primaryKey")]
-        # A table that shares no column gives its first, so that the rules see its places.
-        compared = [c for c in measures if uses[c["name"]] > 1] or measures[:1]
-        for column in measures:
-            name = column["name"]
-            is_number = column["physicalType"] not in ("Utf8", "Boolean")
-            number = f"CAST({f'"{name}"' if is_number else 'NULL'} AS DOUBLE)"
-            start = f"""SELECT '{table}' AS "table", "Year", elections_ago, "State_Abbr" """
-            by_state.append(f"""{start}, '{name}' AS item, count(*) AS rows,
-                count("{name}") AS filled, sum({number}) AS total,
-                max(abs({number})) AS largest FROM dated_{table} GROUP BY ALL""")
-            if column in compared:
-                value = number if is_number else f'"{name}"'
-                by_place.append(f"""{start}, '{place}' AS place_kind, "{place}" AS place,
-                    concat_ws(' ', {", ".join(parts) or "''"}) AS part, '{name}' AS item,
-                    CAST({value} AS VARCHAR) AS value FROM dated_{table}""")
-    for name, selects in {"numbers_by_state": by_state, "values_by_place": by_place}.items():
-        con.execute(f"COPY ({' UNION ALL '.join(selects)}) TO '{folder / name}.parquet'")
+            con.execute(f"""
+                CREATE TEMP TABLE dated_{table} AS
+                WITH years AS (SELECT "Year", count(*) AS n FROM {table} GROUP BY 1),
+                full_years AS (
+                  SELECT "Year", row_number() OVER (ORDER BY "Year" DESC) - 1 AS elections_ago
+                  FROM years WHERE n * 2 >= (SELECT max(n) FROM years)
+                )
+                SELECT {table}.*, coalesce(
+                  elections_ago, CASE WHEN "Year" > (SELECT max("Year") FROM full_years) THEN -1 END
+                ) AS elections_ago{state}
+                FROM {table} LEFT JOIN full_years USING ("Year") {joined}
+            """)
+            created_temp.append(f"dated_{table}")
+            measures = [c for c in columns if c["name"] not in head and not c.get("primaryKey")]
+            # A table that shares no column gives its first, so that the rules see its places.
+            compared = [c for c in measures if uses[c["name"]] > 1] or measures[:1]
+            if measures:
+                items = ", ".join(_state_measure_sql(c) for c in measures)
+                by_state.append(
+                    f'SELECT \'{table}\' AS "table", "Year", elections_ago, "State_Abbr", '
+                    f"__chk_m.item, __chk_rows AS rows, __chk_m.filled, __chk_m.total, __chk_m.largest "
+                    f'FROM (SELECT "Year", elections_ago, "State_Abbr", count(*) AS __chk_rows, '
+                    f"[{items}] AS __chk_items FROM dated_{table} "
+                    f'GROUP BY "Year", elections_ago, "State_Abbr"), UNNEST(__chk_items) AS __chk_u(__chk_m)'
+                )
+            if compared:
+                part_args = ", ".join(parts) or "''"
+                items = ", ".join(_place_measure_sql(c) for c in compared)
+                by_place.append(
+                    f'SELECT \'{table}\' AS "table", "Year", elections_ago, "State_Abbr", '
+                    f"'{place}' AS place_kind, __chk_place AS place, __chk_part AS part, "
+                    f"__chk_m.item, __chk_m.value FROM ("
+                    f'SELECT "Year", elections_ago, "State_Abbr", "{place}" AS __chk_place, '
+                    f"concat_ws(' ', {part_args}) AS __chk_part, [{items}] AS __chk_items "
+                    f"FROM dated_{table}), UNNEST(__chk_items) AS __chk_u(__chk_m)"
+                )
+        for name, selects in {"numbers_by_state": by_state, "values_by_place": by_place}.items():
+            con.execute(
+                f"COPY ({' UNION ALL '.join(selects)}) TO {_sql_quote(f'{folder / name}.parquet')}"
+            )
+    finally:
+        for temp_name in created_temp:
+            con.execute(f"DROP TABLE IF EXISTS {temp_name}")
 
 
 def recipe() -> str:
@@ -714,6 +739,7 @@ def recipe() -> str:
     )
     files = [
         ROOT / "answers.py",
+        ROOT / "answers_io.py",
         ROOT / "answers.ddk.json",
         HERE / "limits.json",
         ROOT / "read.py",
@@ -727,10 +753,16 @@ def recipe() -> str:
     return digest.hexdigest()
 
 
-def finished(folder: Path) -> dict:
+def finished(
+    folder: Path,
+    *,
+    contracts: Iterable[str] | None = None,
+    recipe_fn: Callable[[], str] = recipe,
+) -> dict:
     """What a finished build is made of: how it was made, and the checksum of each table."""
-    tables = {n: sha256((folder / f"{n}.parquet").read_bytes()).hexdigest() for n in CONTRACTS}
-    return {"recipe": recipe(), "tables": tables}
+    names = CONTRACTS if contracts is None else contracts
+    tables = {n: _file_sha256(folder / f"{n}.parquet") for n in names}
+    return {"recipe": recipe_fn(), "tables": tables}
 
 
 def _hash_input_paths(paths: list[Path]) -> dict[str, str]:
@@ -820,46 +852,54 @@ def unused_reasons(con: duckdb.DuckDBPyConnection, rules: list[tuple[str, str]])
     ]
 
 
+@contextmanager
+def _open_check_duckdb(spill_parent: Path | None = None) -> Iterator[duckdb.DuckDBPyConnection]:
+    """Open a single-threaded DuckDB connection bounded by `answers/limits.json`."""
+    with open_check_duckdb(HERE / "limits.json", spill_parent=spill_parent) as con:
+        yield con
+
+
 def wrong_rows(folder: Path) -> list[str]:
     """What the rules in `answers/contracts` find in the finished tables, one line each."""
     # With more threads, sums and row order differ from build to build. DocSpec has one too.
-    con = duckdb.connect(config={"threads": 1})
-    for name in CONTRACTS:
-        con.read_parquet(str(folder / f"{name}.parquet")).create_view(name)
-    given_reasons().to_parquet(folder / "checked_answers.parquet", index=False)
-    write_check_tables(con, folder)
-    contracts = json.loads((ROOT / "answers.ddk.json").read_text())["artifacts"]
-    datasets, files = [], {}
-    for alias, artifact in contracts.items():
-        name = Path(artifact["path"]).stem
-        schema = json.loads((ROOT / artifact["path"]).read_text())["schema"][0]
-        datasets.append({**schema, "properties": contract_columns(name), "alias": alias})
-        files[alias] = folder / f"{name}.parquet"
-        if name not in CONTRACTS:
-            con.read_parquet(str(files[alias])).create_view(name)
-    report = evaluate_catalog_quality(
-        {"datasets": datasets}, parquet_map=files, include_join_metrics=False
-    )
-    if report["unmapped_count"]:
-        raise ValueError(f"DDK can't run {report['unmapped_count']} of the rules")
-    listed = {
-        (dataset["alias"], rule["id"]): found["rows"].replace("${object}", dataset["name"])
-        for dataset in datasets
-        for rule in dataset.get("quality", [])
-        if (found := row_rule(rule))
-    }
-    lines = []
-    for found in report["violations"]:
-        lines.append(f"{found['table_name']}.{found['rule_id']} ({found['observed']})")
-        if rows := listed.get((found["alias"], found["rule_id"])):
-            result = con.execute(f"SELECT * FROM ({rows}) r ORDER BY ALL LIMIT 20")
-            names = [column[0] for column in result.description]
-            lines += [
-                "  " + ", ".join(f"{name} {value}" for name, value in zip(names, row, strict=True))
-                for row in result.fetchall()
-            ]
-    answered = [(rule, rows) for (_, rule), rows in listed.items() if "checked_answers" in rows]
-    return lines + unused_reasons(con, answered)
+    with _open_check_duckdb() as con:
+        for name in CONTRACTS:
+            con.read_parquet(str(folder / f"{name}.parquet")).create_view(name)
+        given_reasons().to_parquet(folder / "checked_answers.parquet", index=False)
+        write_check_tables(con, folder)
+        contracts = json.loads((ROOT / "answers.ddk.json").read_text())["artifacts"]
+        datasets, files = [], {}
+        for alias, artifact in contracts.items():
+            name = Path(artifact["path"]).stem
+            schema = json.loads((ROOT / artifact["path"]).read_text())["schema"][0]
+            datasets.append({**schema, "properties": contract_columns(name), "alias": alias})
+            files[alias] = folder / f"{name}.parquet"
+            if name not in CONTRACTS:
+                con.read_parquet(str(files[alias])).create_view(name)
+        report = evaluate_catalog_quality(
+            {"datasets": datasets}, parquet_map=files, include_join_metrics=False
+        )
+        if report["unmapped_count"]:
+            raise ValueError(f"DDK can't run {report['unmapped_count']} of the rules")
+        listed = {
+            (dataset["alias"], rule["id"]): found["rows"].replace("${object}", dataset["name"])
+            for dataset in datasets
+            for rule in dataset.get("quality", [])
+            if (found := row_rule(rule))
+        }
+        lines = []
+        for found in report["violations"]:
+            lines.append(f"{found['table_name']}.{found['rule_id']} ({found['observed']})")
+            if rows := listed.get((found["alias"], found["rule_id"])):
+                result = con.execute(f"SELECT * FROM ({rows}) r ORDER BY ALL LIMIT 20")
+                names = [column[0] for column in result.description]
+                lines += [
+                    "  "
+                    + ", ".join(f"{name} {value}" for name, value in zip(names, row, strict=True))
+                    for row in result.fetchall()
+                ]
+        answered = [(rule, rows) for (_, rule), rows in listed.items() if "checked_answers" in rows]
+        return lines + unused_reasons(con, answered)
 
 
 def main() -> None:
