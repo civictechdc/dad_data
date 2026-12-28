@@ -11,7 +11,6 @@ mislabel quarantine, and vote-conservation gates, writes ZSTD Silver Parquets wi
 from __future__ import annotations
 
 import argparse
-import bz2
 from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -69,7 +68,7 @@ from r2_silver_intake.common import (
     assert_entity_grain_pii_clean,
     verify_parquet_receipt,
 )
-from r2_silver_intake.compression_utils import decompress_bytes_if_needed
+from r2_silver_intake.compression_utils import decompress_bytes_if_needed, decompress_member_bytes
 from r2_silver_intake.intake.adapters.archive_unpacker import (
     convert_gis_to_geojson_silver,
     parse_clarity_detail_txt,
@@ -167,6 +166,7 @@ from r2_silver_intake.intake.schema_probe import (
     MIN_INTAKE_FREE_DISK_GIB,
 )
 from r2_silver_intake.intake.writers import write_parquet_with_receipt, write_silver_parquet
+from r2_silver_intake.io_utils import file_sha256
 
 ALL_FAMILIES: tuple[str, ...] = (
     "enr",
@@ -749,15 +749,10 @@ def _aggregate_cvr_tar_bundle(
                     dm_name = _dominion_manifest_suffix_name(mname)
                     if dm_name in _DOMINION_SIBLING_MANIFEST_FILENAMES:
                         try:
-                            raw_m = dest.read_bytes()
-                            decoded_m = (
-                                bz2.decompress(raw_m)
-                                if raw_m[:3] == b"BZh"
-                                else _gunzip_if_needed(raw_m)
-                            )
+                            decoded_m = decompress_member_bytes(dest.read_bytes())
                             obj = json.loads(decode_text_bytes(decoded_m))
                             if isinstance(obj, dict):
-                                manifest_raw[dm_name] = raw_m
+                                manifest_raw[dm_name] = decoded_m
                         except (
                             OSError,
                             EOFError,
@@ -2003,10 +1998,12 @@ def run_tabular_cluster_family(
                         eavs_data_dir=eavs_data_dir,
                         corpora_root=corpora_root,
                     )
-                    if not sha:
-                        sha = hashlib.sha256(raw_path.read_bytes()).hexdigest()
+                    if not sha and family != "tabular":
+                        sha = file_sha256(raw_path)
                     if family == "tabular":
                         raw_tab = raw_path.read_bytes()
+                        if not sha:
+                            sha = hashlib.sha256(raw_tab).hexdigest()
                         if _is_fvap_evag_xml_row(row):
                             sg = str(row.get("source_group") or "fvap_evag")
                             df = parse_fvap_evag_xml_bytes(
@@ -3571,7 +3568,7 @@ def run_pdf_family(
                     corpora_root=corpora_root,
                 )
                 if not sha:
-                    sha = hashlib.sha256(raw_path.read_bytes()).hexdigest()
+                    sha = file_sha256(raw_path)
                 res = extract_pdf_document(
                     raw_path,
                     source_r2_key=rk,
@@ -3799,7 +3796,7 @@ def run_sqlite_family(
                     corpora_root=corpora_root,
                 )
                 if not sha:
-                    sha = hashlib.sha256(raw_path.read_bytes()).hexdigest()
+                    sha = file_sha256(raw_path)
                 res = unpack_sqlite_gz_to_frames(
                     raw_path,
                     source_r2_key=rk,

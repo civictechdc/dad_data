@@ -75,7 +75,9 @@ from r2_silver_intake.intake.writers import (
 )
 from r2_silver_intake.io_utils import (
     apply_default_file_mode,
+    bounded_duckdb_pragmas,
     decode_text_bytes,
+    open_bounded_duckdb,
     write_text_atomic,
 )
 
@@ -1610,22 +1612,26 @@ def duckdb_stream_csv_to_parquet(
     tmp_pq = out_pq.with_suffix(".parquet.tmp")
     dst_lit = sql_literal(str(tmp_pq.resolve()))
 
-    sql = (
-        f"SET memory_limit = {sql_literal(memory_limit)};\n"
-        f"SET threads = {int(threads)};\n"
-        f"SET max_temp_directory_size = {sql_literal(max_temp_directory_size)};\n"
-        "SET preserve_insertion_order = false;\n"
-        "COPY (\n"
-        f"  SELECT {', '.join(select_parts)}\n"
-        f"  FROM read_csv({src_lit}, {copy_opts})\n"
-        f"  {where_clause}\n"
-        f") TO {dst_lit} (FORMAT PARQUET, COMPRESSION ZSTD);\n"
-        "SELECT\n"
-        f"  (SELECT COUNT(*) FROM read_parquet({dst_lit})) AS silver_rows,\n"
-        "  (SELECT COUNT(*) FROM __r2_reject_errors) AS bad_rows;\n"
-    )
     try:
-        res = run_duckdb_json(sql, timeout=timeout)
+        with tempfile.TemporaryDirectory(prefix="csv_duckdb_") as spill_td:
+            sql = (
+                bounded_duckdb_pragmas(
+                    memory_limit=memory_limit,
+                    threads=int(threads),
+                    temp_directory=Path(spill_td),
+                    max_temp_directory_size=max_temp_directory_size,
+                    preserve_insertion_order=False,
+                )
+                + "COPY (\n"
+                f"  SELECT {', '.join(select_parts)}\n"
+                f"  FROM read_csv({src_lit}, {copy_opts})\n"
+                f"  {where_clause}\n"
+                f") TO {dst_lit} (FORMAT PARQUET, COMPRESSION ZSTD);\n"
+                "SELECT\n"
+                f"  (SELECT COUNT(*) FROM read_parquet({dst_lit})) AS silver_rows,\n"
+                "  (SELECT COUNT(*) FROM __r2_reject_errors) AS bad_rows;\n"
+            )
+            res = run_duckdb_json(sql, timeout=timeout)
         silver_rows = int(res[0]["silver_rows"]) if res else 0
         bad_rows = int(res[0]["bad_rows"]) if res else 0
         if bad_rows > bad_rows_allowed:
@@ -1805,6 +1811,7 @@ def duckdb_spatial_to_geojson_parquet(
         work_root = owned_td
 
     layer_pqs: list[Path] = []
+    spill_dir = Path(tempfile.mkdtemp(dir=work_root, prefix="duckdb_spill_"))
     try:
         for ly_idx, ly in enumerate(spatial_layers):
             ly_name = str(ly.get("name") or "")
@@ -1896,12 +1903,14 @@ def duckdb_spatial_to_geojson_parquet(
 
                 gt_u = "upper(CAST(ST_GeometryType(__g) AS VARCHAR))"
                 copy_sql = (
-                    f"SET memory_limit = {sql_literal(memory_limit)};\n"
-                    f"SET threads = {int(threads)};\n"
-                    "SET preserve_insertion_order = false;\n"
-                    "LOAD spatial;\n"
-                    "SET geometry_always_xy = true;\n"
-                    "COPY (\n"
+                    bounded_duckdb_pragmas(
+                        memory_limit=memory_limit,
+                        threads=int(threads),
+                        temp_directory=spill_dir,
+                        preserve_insertion_order=False,
+                        load_spatial=True,
+                    )
+                    + "COPY (\n"
                     f"  WITH src AS (SELECT * FROM {read_expr}),\n"
                     f"  norm AS (SELECT *, {g_expr} AS __g FROM src)\n"
                     "  SELECT\n"
@@ -1976,6 +1985,7 @@ def duckdb_spatial_to_geojson_parquet(
     finally:
         for lp in layer_pqs:
             lp.unlink(missing_ok=True)
+        shutil.rmtree(spill_dir, ignore_errors=True)
         if owned_td is not None:
             shutil.rmtree(owned_td, ignore_errors=True)
 
@@ -2284,7 +2294,6 @@ def compact_census_cd_segments(
     exact row conservation per group, and writes ``census_2020_{congress}__{seg}.parquet`` +
     merged ``silver_receipt.v2`` receipts into ``out_dir``.
     """
-    import duckdb
 
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -2330,12 +2339,6 @@ def compact_census_cd_segments(
 
     if not grouped:
         raise FileNotFoundError("No staged Census CD/PL Parquets found across stage_dirs.")
-
-    def _q_ident(col: str) -> str:
-        return '"' + col.replace('"', '""') + '"'
-
-    def _q_str(val: str) -> str:
-        return "'" + val.replace("'", "''") + "'"
 
     outputs: list[dict[str, Any]] = []
     total_input_files = 0
@@ -2395,39 +2398,34 @@ def compact_census_cd_segments(
         dest_pq = out_dir / out_fname
         silver_key = f"silver/v1/tabular/{out_fname}"
         select_exprs = [
-            f"{_q_ident(src_c)} AS {_q_ident(dst_c)}"
+            f"{sql_ident(src_c)} AS {sql_ident(dst_c)}"
             for src_c, dst_c in zip(first_cols, target_names, strict=True)
         ]
         order_cols = [c for c in ("STUSAB", "LOGRECNO") if c in target_names]
-        order_sql = f" ORDER BY {', '.join(_q_ident(c) for c in order_cols)}" if order_cols else ""
-        src_list_sql = "[" + ", ".join(_q_str(str(p.resolve())) for p in pq_paths) + "]"
+        order_sql = f" ORDER BY {', '.join(sql_ident(c) for c in order_cols)}" if order_cols else ""
+        src_list_sql = "[" + ", ".join(sql_literal(str(p.resolve())) for p in pq_paths) + "]"
 
         with tempfile.TemporaryDirectory(dir=out_dir, prefix="census_compact_") as td:
-            spill = Path(td) / "spill"
-            spill.mkdir(parents=True, exist_ok=True)
             tmp_pq = Path(td) / out_fname
-            con = duckdb.connect(":memory:")
-            try:
-                con.execute(
-                    f"SET memory_limit = {_q_str(memory_limit)};\n"
-                    f"SET threads = {int(threads)};\n"
-                    f"SET max_temp_directory_size = '16GB';\n"
-                    f"SET temp_directory = {_q_str(str(spill.resolve()))};\n"
-                    "SET preserve_insertion_order = false;\n"
-                )
+            with open_bounded_duckdb(
+                memory_limit=memory_limit,
+                threads=int(threads),
+                max_temp_directory_size="16GB",
+                preserve_insertion_order=False,
+                spill_prefix="spill_",
+                spill_parent=Path(td),
+            ) as con:
                 con.execute(
                     f"COPY (\n"
                     f"  SELECT {', '.join(select_exprs)}\n"
                     f"  FROM read_parquet({src_list_sql}, union_by_name = true)\n"
                     f"  {order_sql}\n"
-                    f") TO {_q_str(str(tmp_pq.resolve()))} (\n"
+                    f") TO {sql_literal(str(tmp_pq.resolve()))} (\n"
                     f"  FORMAT PARQUET,\n"
                     f"  COMPRESSION ZSTD,\n"
                     f"  COMPRESSION_LEVEL {int(compression_level)}\n"
                     f");\n"
                 )
-            finally:
-                con.close()
             apply_default_file_mode(tmp_pq)
             out_meta = pq.read_metadata(tmp_pq)
             out_rows = int(out_meta.num_rows)

@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 import csv
 from datetime import date
-from hashlib import sha256
+import hashlib
 import os
 from pathlib import Path
 import tempfile
@@ -250,12 +251,9 @@ def write_text_atomic(
 
 
 def file_sha256(path: Path) -> str:
-    """Compute lowercase hexadecimal SHA-256 digest of `path` using chunked streaming reads."""
-    hasher = sha256()
+    """Compute lowercase hexadecimal SHA-256 digest of `path` using streaming reads."""
     with Path(path).open("rb") as handle:
-        for chunk in iter(lambda: handle.read(65_536), b""):
-            hasher.update(chunk)
-    return hasher.hexdigest()
+        return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
 def find_zip_member(
@@ -661,6 +659,77 @@ def federal_general_election_day(year: int) -> date:
 
 DEFAULT_USER_AGENT = "civictechdc-dad-data/1.0 (+https://github.com/civictechdc/dad_data)"
 DEFAULT_TIMEOUT = 60.0
+DEFAULT_DUCKDB_MEMORY_LIMIT = "2GB"
+DEFAULT_DUCKDB_MAX_TEMP_SIZE = "8GB"
+
+
+def bounded_duckdb_pragmas(
+    *,
+    memory_limit: str = DEFAULT_DUCKDB_MEMORY_LIMIT,
+    threads: int = 1,
+    temp_directory: Path | None = None,
+    max_temp_directory_size: str = DEFAULT_DUCKDB_MAX_TEMP_SIZE,
+    preserve_insertion_order: bool | None = None,
+    load_spatial: bool = False,
+) -> str:
+    """Build DuckDB resource-bound SET pragmas with explicit memory and temp-spill ceilings."""
+
+    def _q(val: str) -> str:
+        return "'" + val.replace("'", "''") + "'"
+
+    stmts = [
+        f"SET memory_limit = {_q(memory_limit)};",
+        f"SET threads = {max(1, int(threads))};",
+        f"SET max_temp_directory_size = {_q(max_temp_directory_size)};",
+    ]
+    if temp_directory is not None:
+        stmts.append(f"SET temp_directory = {_q(str(temp_directory.resolve()))};")
+    if preserve_insertion_order is not None:
+        stmts.append(
+            f"SET preserve_insertion_order = {'true' if preserve_insertion_order else 'false'};"
+        )
+    if load_spatial:
+        stmts.append("LOAD spatial;")
+        stmts.append("SET geometry_always_xy = true;")
+    return "\n".join(stmts) + "\n"
+
+
+def iter_table_rows(table: pa.Table, *, batch_size: int = 4096) -> Iterator[dict[str, Any]]:
+    """Stream PyArrow table rows in bounded RecordBatch chunks without full-table to_pylist()."""
+    for batch in table.to_batches(max_chunksize=max(1, int(batch_size))):
+        yield from batch.to_pylist()
+
+
+@contextmanager
+def open_bounded_duckdb(
+    *,
+    memory_limit: str = DEFAULT_DUCKDB_MEMORY_LIMIT,
+    threads: int = 1,
+    max_temp_directory_size: str = DEFAULT_DUCKDB_MAX_TEMP_SIZE,
+    preserve_insertion_order: bool | None = None,
+    load_spatial: bool = False,
+    spill_prefix: str = "r2_duckdb_spill_",
+    spill_parent: Path | None = None,
+) -> Iterator[Any]:
+    """Open an in-memory DuckDB connection with bounded RAM and managed temp spill dir."""
+    import duckdb
+
+    with tempfile.TemporaryDirectory(dir=spill_parent, prefix=spill_prefix) as spill_td:
+        con = duckdb.connect(":memory:")
+        try:
+            con.execute(
+                bounded_duckdb_pragmas(
+                    memory_limit=memory_limit,
+                    threads=threads,
+                    temp_directory=Path(spill_td),
+                    max_temp_directory_size=max_temp_directory_size,
+                    preserve_insertion_order=preserve_insertion_order,
+                    load_spatial=load_spatial,
+                )
+            )
+            yield con
+        finally:
+            con.close()
 
 
 def resolve_data_dir(

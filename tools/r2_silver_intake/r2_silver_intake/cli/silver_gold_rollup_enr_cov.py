@@ -30,6 +30,7 @@ from r2_silver_intake.cli.silver_gold_rollup_schemas import (
     ENR_BALLOT_MODE_SCHEMA,
 )
 from r2_silver_intake.intake.gold_bridge import infer_source_trust, resolve_silver_geo
+from r2_silver_intake.io_utils import iter_table_rows
 
 
 def _normalize_enr_date(raw_date: str) -> str:
@@ -560,7 +561,7 @@ def _build_coverage_rollup(
                 b["canonical_geo_label"] = label
         return buckets[pk]
 
-    for row in forensics_table.to_pylist():
+    for row in iter_table_rows(forensics_table):
         pk = (
             int(row["Year"]),
             str(row["State_Abbr"]),
@@ -584,7 +585,7 @@ def _build_coverage_rollup(
             b["cvr_residual_reporting_mode"] = str(row["residual_reporting_mode"])
             b["cvr_reconciliation_grade"] = str(row["reconciliation_grade"])
 
-    for row in enr_table.to_pylist():
+    for row in iter_table_rows(enr_table):
         pk = (
             int(row["Year"]),
             str(row["State_Abbr"]),

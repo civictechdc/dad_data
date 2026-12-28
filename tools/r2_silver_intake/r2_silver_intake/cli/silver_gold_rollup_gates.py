@@ -32,6 +32,7 @@ from r2_silver_intake.cli.silver_gold_rollup_schemas import (
     RollupGateError,
 )
 from r2_silver_intake.intake.gold_bridge import VALID_RESIDUAL_MODES, VALID_SOURCE_TRUST_VALUES
+from r2_silver_intake.io_utils import iter_table_rows
 
 
 def _contains_forbidden_path_token(text: str) -> str | None:
@@ -93,9 +94,10 @@ def validate_rollups_and_gates(
                 g1_errors.append(f"{fname} contains forbidden eavs_ column {col}")
             if col in ("precinct_name", "ballot_type"):
                 g1_errors.append(f"{fname} contains forbidden raw grain column {col}")
-        rows = tbl.to_pylist()
         seen_pks: set[tuple[Any, ...]] = set()
-        for idx, r in enumerate(rows):
+        extra_cols = ["election_date"] if tname == ENR_BALLOT_MODE_TABLE else []
+        check_cols = list(dict.fromkeys([*pk_cols, *extra_cols]))
+        for idx, r in enumerate(iter_table_rows(tbl.select(check_cols))):
             pk_vals = tuple(r[c] for c in pk_cols)
             if any(
                 v is None or (isinstance(v, str) and not v.strip())
@@ -128,12 +130,17 @@ def validate_rollups_and_gates(
         if tbl is not None:
             for field in tbl.schema:
                 if pa.types.is_string(field.type) or pa.types.is_large_string(field.type):
-                    for val in tbl[field.name].to_pylist():
-                        if val is not None:
-                            hits = _check_value_leaks(str(val), f"{fname}.{field.name}")
-                            if hits:
-                                g2_errors.extend(hits[:2])
-                                break
+                    found_leak = False
+                    for batch in tbl.select([field.name]).to_batches(max_chunksize=4096):
+                        for val in batch.column(0).unique().to_pylist():
+                            if val is not None:
+                                hits = _check_value_leaks(str(val), f"{fname}.{field.name}")
+                                if hits:
+                                    g2_errors.extend(hits[:2])
+                                    found_leak = True
+                                    break
+                        if found_leak:
+                            break
     manifest_leaks = _check_value_leaks(manifest, "mirror_manifest.json")
     g2_errors.extend(manifest_leaks[:5])
     gates["gate_02_size_and_leak_guard"] = {"passed": not g2_errors, "errors": g2_errors}
@@ -144,7 +151,16 @@ def validate_rollups_and_gates(
         tbl = tables_by_name.get(tname)
         if tbl is None:
             continue
-        for idx, r in enumerate(tbl.to_pylist()):
+        g3_cols = (
+            ["source_trust", "trust_lane", "reconciled_vs_official"]
+            if tname == CVR_FORENSICS_TABLE
+            else ["source_trust"]
+        )
+        missing_g3 = [c for c in g3_cols if c not in tbl.column_names]
+        if missing_g3:
+            g3_errors.append(f"{tname} missing required columns {missing_g3}")
+            continue
+        for idx, r in enumerate(iter_table_rows(tbl.select(g3_cols))):
             st = r["source_trust"]
             if st not in VALID_SOURCE_TRUST_VALUES:
                 g3_errors.append(f"{tname} row {idx} invalid source_trust={st!r}")
@@ -167,28 +183,43 @@ def validate_rollups_and_gates(
     g4_errors: list[str] = []
     ftbl = tables_by_name.get(CVR_FORENSICS_TABLE)
     if ftbl is not None:
-        for idx, r in enumerate(ftbl.to_pylist()):
-            mode = r["residual_reporting_mode"]
-            if mode not in VALID_RESIDUAL_MODES:
-                g4_errors.append(f"row {idx} invalid residual_reporting_mode={mode!r}")
-                break
-            if mode == "candidate_selections_only":
-                for col in (
-                    "top_contest_residual_votes",
-                    "top_contest_residual_vote_rate",
-                    "all_contests_undervotes",
-                    "all_contests_overvotes",
-                    "all_contests_residual_votes",
-                    "all_contests_residual_vote_rate",
-                ):
-                    if r[col] is not None:
-                        g4_errors.append(f"row {idx} candidate_selections_only has non-null {col}")
-                        break
-            elif mode == "combined_residual_only":
-                for col in ("all_contests_undervotes", "all_contests_overvotes"):
-                    if r[col] is not None:
-                        g4_errors.append(f"row {idx} combined_residual_only has non-null {col}")
-                        break
+        g4_cols = [
+            "residual_reporting_mode",
+            "top_contest_residual_votes",
+            "top_contest_residual_vote_rate",
+            "all_contests_undervotes",
+            "all_contests_overvotes",
+            "all_contests_residual_votes",
+            "all_contests_residual_vote_rate",
+        ]
+        missing_g4 = [c for c in g4_cols if c not in ftbl.column_names]
+        if missing_g4:
+            g4_errors.append(f"{CVR_FORENSICS_TABLE} missing required columns {missing_g4}")
+        else:
+            for idx, r in enumerate(iter_table_rows(ftbl.select(g4_cols))):
+                mode = r["residual_reporting_mode"]
+                if mode not in VALID_RESIDUAL_MODES:
+                    g4_errors.append(f"row {idx} invalid residual_reporting_mode={mode!r}")
+                    break
+                if mode == "candidate_selections_only":
+                    for col in (
+                        "top_contest_residual_votes",
+                        "top_contest_residual_vote_rate",
+                        "all_contests_undervotes",
+                        "all_contests_overvotes",
+                        "all_contests_residual_votes",
+                        "all_contests_residual_vote_rate",
+                    ):
+                        if r[col] is not None:
+                            g4_errors.append(
+                                f"row {idx} candidate_selections_only has non-null {col}"
+                            )
+                            break
+                elif mode == "combined_residual_only":
+                    for col in ("all_contests_undervotes", "all_contests_overvotes"):
+                        if r[col] is not None:
+                            g4_errors.append(f"row {idx} combined_residual_only has non-null {col}")
+                            break
     gates["gate_04_no_fake_zero_residual"] = {"passed": not g4_errors, "errors": g4_errors}
 
     # Gate 5: RCV rank-1 conservation & multi-seat isolation.
@@ -230,32 +261,46 @@ def validate_rollups_and_gates(
             f"vs post={build_metrics.get('benchmark_post_join_rows')}"
         )
     if ftbl is not None:
-        for idx, r in enumerate(ftbl.to_pylist()):
-            grade = r["reconciliation_grade"]
-            if grade in ("partial_cvr", "undercount_partial_masked", "overcount_quarantined"):
-                if r["top_contest_residual_vote_rate"] is not None:
-                    g7_errors.append(
-                        f"row {idx} grade={grade} leaks top_contest_residual_vote_rate"
-                    )
-                    break
-                if r["all_contests_residual_vote_rate"] is not None:
-                    g7_errors.append(
-                        f"row {idx} grade={grade} leaks all_contests_residual_vote_rate"
-                    )
-                    break
-            if grade == "overcount_quarantined":
-                for col in (
-                    "top_contest_residual_votes",
-                    "all_contests_undervotes",
-                    "all_contests_overvotes",
-                    "all_contests_residual_votes",
-                ):
-                    if r[col] is not None:
-                        g7_errors.append(f"row {idx} overcount_quarantined leaks {col}")
+        g7_cols = [
+            "reconciliation_grade",
+            "top_contest_residual_vote_rate",
+            "all_contests_residual_vote_rate",
+            "top_contest_residual_votes",
+            "all_contests_undervotes",
+            "all_contests_overvotes",
+            "all_contests_residual_votes",
+            "reconciled_vs_official",
+        ]
+        missing_g7 = [c for c in g7_cols if c not in ftbl.column_names]
+        if missing_g7:
+            g7_errors.append(f"{CVR_FORENSICS_TABLE} missing required columns {missing_g7}")
+        else:
+            for idx, r in enumerate(iter_table_rows(ftbl.select(g7_cols))):
+                grade = r["reconciliation_grade"]
+                if grade in ("partial_cvr", "undercount_partial_masked", "overcount_quarantined"):
+                    if r["top_contest_residual_vote_rate"] is not None:
+                        g7_errors.append(
+                            f"row {idx} grade={grade} leaks top_contest_residual_vote_rate"
+                        )
                         break
-                if r["reconciled_vs_official"]:
-                    g7_errors.append(f"row {idx} overcount_quarantined marked reconciled")
-                    break
+                    if r["all_contests_residual_vote_rate"] is not None:
+                        g7_errors.append(
+                            f"row {idx} grade={grade} leaks all_contests_residual_vote_rate"
+                        )
+                        break
+                if grade == "overcount_quarantined":
+                    for col in (
+                        "top_contest_residual_votes",
+                        "all_contests_undervotes",
+                        "all_contests_overvotes",
+                        "all_contests_residual_votes",
+                    ):
+                        if r[col] is not None:
+                            g7_errors.append(f"row {idx} overcount_quarantined leaks {col}")
+                            break
+                    if r["reconciled_vs_official"]:
+                        g7_errors.append(f"row {idx} overcount_quarantined marked reconciled")
+                        break
     gates["gate_07_reconciliation_and_no_eavs_fanout"] = {
         "passed": not g7_errors,
         "errors": g7_errors,
@@ -277,16 +322,23 @@ def validate_rollups_and_gates(
         )
     etbl = tables_by_name.get(ENR_BALLOT_MODE_TABLE)
     if etbl is not None:
-        for idx, r in enumerate(etbl.to_pylist()):
-            pp = r["precincts_participating"]
-            pr = r["precincts_reported"]
-            cert = bool(r["is_certified_complete"])
-            expected_cert = pp is not None and int(pp) > 0 and pr is not None and int(pr) >= int(pp)
-            if cert != expected_cert:
-                g8_errors.append(
-                    f"ENR row {idx} bad is_certified_complete={cert} for pp={pp}, pr={pr}"
+        g8_cols = ["precincts_participating", "precincts_reported", "is_certified_complete"]
+        missing_g8 = [c for c in g8_cols if c not in etbl.column_names]
+        if missing_g8:
+            g8_errors.append(f"{ENR_BALLOT_MODE_TABLE} missing required columns {missing_g8}")
+        else:
+            for idx, r in enumerate(iter_table_rows(etbl.select(g8_cols))):
+                pp = r["precincts_participating"]
+                pr = r["precincts_reported"]
+                cert = bool(r["is_certified_complete"])
+                expected_cert = (
+                    pp is not None and int(pp) > 0 and pr is not None and int(pr) >= int(pp)
                 )
-                break
+                if cert != expected_cert:
+                    g8_errors.append(
+                        f"ENR row {idx} bad is_certified_complete={cert} for pp={pp}, pr={pr}"
+                    )
+                    break
     gates["gate_08_enr_no_double_count_and_cert"] = {
         "passed": not g8_errors,
         "errors": g8_errors,

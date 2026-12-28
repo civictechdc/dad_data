@@ -61,6 +61,7 @@ from r2_silver_intake.cli.audit_silver_outputs import (
 from r2_silver_intake.cli.normalize_r2_silver import _PROVENANCE_COLS
 from r2_silver_intake.cli.probe_r2_archive import resolve_local_asset_path
 from r2_silver_intake.common import ENCLAVE_CLASSIFICATION, _emit_receipt_v2, receipt_path_for
+from r2_silver_intake.compression_utils import decompress_member_bytes
 from r2_silver_intake.intake.adapters.geojson import (
     extract_geojson_crs,
     parse_geojson_features,
@@ -640,10 +641,7 @@ def _default_geojson_reparse_fn(
             raw_bytes = raw_dest.read_bytes()
         else:
             return False
-    if raw_bytes[:2] == b"\x1f\x8b":
-        import gzip
-
-        raw_bytes = gzip.decompress(raw_bytes)
+    raw_bytes = decompress_member_bytes(raw_bytes)
     try:
         kind = classify_json_payload(raw_bytes, r2_key=rk)
         if kind == "esri_gis":

@@ -34,6 +34,7 @@ import zlib
 import pandas as pd
 
 from r2_silver_intake.common import assert_entity_grain_pii_clean
+from r2_silver_intake.compression_utils import decompress_member_bytes
 from r2_silver_intake.intake.adapters.cvr_canonical import (
     CVR_CANONICAL_COLUMNS,
     _detect_delimiter,
@@ -913,8 +914,6 @@ def parse_preflib_toi_bytes(
     retaining higher-choice rankings. Empty rankings (``11:``) emit ``UNDERVOTE`` at
     ``rcv_rank_1``; tied ranks ``{a,b}`` emit ``OVERVOTE`` at that rank position.
     """
-    if raw[:3] == b"BZh":
-        raw = bz2.decompress(raw)
     text = decode_text_bytes(raw)
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
     if not lines:
@@ -1235,11 +1234,7 @@ def parse_cvr_path(
     # 1. PrefLib RCV ranking files
     base_no_comp = re.sub(r"\.(?:gz|bz2)$", "", low_name)
     if any(base_no_comp.endswith(ext) for ext in PREFLIB_EXTS):
-        raw = p.read_bytes()
-        if raw[:2] == b"\x1f\x8b":
-            raw = gzip.decompress(raw)
-        elif raw[:3] == b"BZh":
-            raw = bz2.decompress(raw)
+        raw = decompress_member_bytes(p.read_bytes())
         df = parse_preflib_toi_bytes(
             raw,
             source_r2_key=source_r2_key,
@@ -1309,11 +1304,7 @@ def parse_cvr_path(
 
     # 4. XML CVR (Hart Verity / NIST SP 1500-103)
     if base_no_comp.endswith(".xml"):
-        raw = p.read_bytes()
-        if raw[:2] == b"\x1f\x8b":
-            raw = gzip.decompress(raw)
-        elif raw[:3] == b"BZh":
-            raw = bz2.decompress(raw)
+        raw = decompress_member_bytes(p.read_bytes())
         df = aggregate_nist_or_hart_xml(
             raw,
             source_r2_key=source_r2_key,
@@ -1329,11 +1320,7 @@ def parse_cvr_path(
     if base_no_comp.endswith((".json", ".jsonl", ".ndjson")):
         if "manifest" in base_no_comp:
             return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
-        raw = p.read_bytes()
-        if raw[:2] == b"\x1f\x8b":
-            raw = gzip.decompress(raw)
-        elif raw[:3] == b"BZh":
-            raw = bz2.decompress(raw)
+        raw = decompress_member_bytes(p.read_bytes())
         head_txt = raw[:8192].decode("utf-8-sig", errors="replace")
         if (
             base_no_comp.endswith((".jsonl", ".ndjson"))
@@ -1760,11 +1747,7 @@ def parse_rcv_tar_xz(
                 fh = tf.extractfile(member)
                 if fh is None:
                     continue
-                raw_toi = fh.read()
-                if raw_toi[:2] == b"\x1f\x8b":
-                    raw_toi = gzip.decompress(raw_toi)
-                elif raw_toi[:3] == b"BZh":
-                    raw_toi = bz2.decompress(raw_toi)
+                raw_toi = decompress_member_bytes(fh.read())
                 part = parse_preflib_toi_bytes(
                     raw_toi,
                     source_r2_key=source_r2_key,
@@ -2195,9 +2178,7 @@ def convert_gis_to_geojson_silver(
 
     # Handle .geojson / .geojson.gz directly via pure-Python parser with PII gate.
     if low.endswith((".geojson", ".geojson.gz")):
-        raw = p.read_bytes()
-        if raw[:2] == b"\x1f\x8b":
-            raw = gzip.decompress(raw)
+        raw = decompress_member_bytes(p.read_bytes())
         obj = json.loads(raw.decode("utf-8-sig", errors="replace"))
         feats = obj.get("features") if isinstance(obj, dict) else []
         if feats and isinstance(feats[0], dict):
@@ -4101,11 +4082,7 @@ def unpack_tabular_zip(
                     continue
 
                 # Delimited or fixed-width text member (.csv, .tsv, .txt, .gz, .bz2, or Census geo)
-                raw_bytes = tmp_member.read_bytes()
-                if raw_bytes[:2] == b"\x1f\x8b":
-                    raw_bytes = gzip.decompress(raw_bytes)
-                elif raw_bytes[:3] == b"BZh":
-                    raw_bytes = bz2.decompress(raw_bytes)
+                raw_bytes = decompress_member_bytes(tmp_member.read_bytes())
                 text = decode_text_bytes(raw_bytes)
 
                 pii_head = _text_sample_pii_columns(text[:32_768])
@@ -4417,11 +4394,7 @@ def unpack_json_zip(
                 continue
             seen += 1
             try:
-                raw = zf.read(name)
-                if raw[:2] == b"\x1f\x8b":
-                    raw = gzip.decompress(raw)
-                elif raw[:3] == b"BZh":
-                    raw = bz2.decompress(raw)
+                raw = decompress_member_bytes(zf.read(name))
                 obj = json.loads(raw.decode("utf-8-sig", errors="replace"))
                 obj = strip_dominion_image_mask_fields(obj)
             except Exception as exc:

@@ -36,15 +36,34 @@ from r2_silver_intake.cli.silver_gold_rollup_schemas import (
     DEFAULT_BENCHMARK_USER_AGENT,
     MIN_CATALOG_RELEASE_ORDINAL,
 )
-from r2_silver_intake.io_utils import apply_default_file_mode
+from r2_silver_intake.io_utils import (
+    DEFAULT_DUCKDB_MAX_TEMP_SIZE,
+    DEFAULT_DUCKDB_MEMORY_LIMIT,
+    apply_default_file_mode,
+    bounded_duckdb_pragmas,
+)
 
 
 def _sql_str(val: str) -> str:
     return "'" + val.replace("'", "''") + "'"
 
 
-def _configure_duckdb(con: duckdb.DuckDBPyConnection) -> None:
-    con.execute("SET threads=1; SET preserve_insertion_order=true;")
+def _configure_duckdb(
+    con: duckdb.DuckDBPyConnection,
+    *,
+    memory_limit: str = DEFAULT_DUCKDB_MEMORY_LIMIT,
+    temp_directory: Path | None = None,
+    max_temp_directory_size: str = DEFAULT_DUCKDB_MAX_TEMP_SIZE,
+) -> None:
+    con.execute(
+        bounded_duckdb_pragmas(
+            memory_limit=memory_limit,
+            threads=1,
+            temp_directory=temp_directory,
+            max_temp_directory_size=max_temp_directory_size,
+            preserve_insertion_order=True,
+        )
+    )
 
 
 def _write_table_deterministic(table: pa.Table, out_path: Path, schema: pa.Schema) -> None:

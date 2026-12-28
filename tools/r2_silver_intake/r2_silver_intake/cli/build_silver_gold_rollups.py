@@ -10,6 +10,7 @@ from collections.abc import Callable, Mapping, Sequence
 import json
 import os
 from pathlib import Path
+import tempfile
 import time
 from typing import Any
 
@@ -192,16 +193,17 @@ def build_rollups_from_local_files(
     """Build all 4 Tier-C mirror Parquets locally, run all 10 gates, and write manifest."""
     t0 = time.monotonic()
     mirror_stage_dir.mkdir(parents=True, exist_ok=True)
-    con = duckdb.connect(database=":memory:")
-    try:
-        _configure_duckdb(con)
-        bench_metrics = _load_benchmark_tables(con, benchmark_paths)
-        forensics_tbl, methods_tbl, cvr_metrics = _build_cvr_rollups(con, cvr_files)
-        enr_tbl, enr_metrics = _build_enr_rollup(con, enr_files)
-        pdf_rows, pdf_metrics = _build_pdf_summary_agg(con, pdf_summary_files)
-        coverage_tbl = _build_coverage_rollup(forensics_tbl, enr_tbl, pdf_rows)
-    finally:
-        con.close()
+    with tempfile.TemporaryDirectory(prefix="silver_gold_duckdb_") as spill_td:
+        con = duckdb.connect(database=":memory:")
+        try:
+            _configure_duckdb(con, temp_directory=Path(spill_td))
+            bench_metrics = _load_benchmark_tables(con, benchmark_paths)
+            forensics_tbl, methods_tbl, cvr_metrics = _build_cvr_rollups(con, cvr_files)
+            enr_tbl, enr_metrics = _build_enr_rollup(con, enr_files)
+            pdf_rows, pdf_metrics = _build_pdf_summary_agg(con, pdf_summary_files)
+            coverage_tbl = _build_coverage_rollup(forensics_tbl, enr_tbl, pdf_rows)
+        finally:
+            con.close()
 
     tables = {
         CVR_FORENSICS_TABLE: forensics_tbl,

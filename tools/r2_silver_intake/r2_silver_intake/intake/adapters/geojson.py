@@ -25,6 +25,7 @@ import pandas as pd
 import pyarrow as pa
 
 from r2_silver_intake.intake.pii_policy import normalize_policy_col_name
+from r2_silver_intake.io_utils import bounded_duckdb_pragmas, open_bounded_duckdb
 
 GEOJSON_FEATURES_COLUMNS: tuple[str, ...] = (
     "source_r2_key",
@@ -273,8 +274,6 @@ def validate_and_repair_geojson_geometries_duckdb(
     if not geometries:
         return [], {"repaired_count": 0, "unrepairable_count": 0}
 
-    import duckdb
-
     non_empty_idx: list[int] = []
     non_empty_json: list[str] = []
     for idx, geom in enumerate(geometries):
@@ -293,74 +292,70 @@ def validate_and_repair_geojson_geometries_duckdb(
             "geom_json": pa.array(non_empty_json, type=pa.string()),
         }
     )
-    con = duckdb.connect(":memory:")
-    eff_threads = max(1, int(threads))
+    raw_expr = (
+        f"TRY(ST_Transform(TRY(ST_Force2D(TRY(ST_GeomFromGeoJSON(geom_json)))), "
+        f"{_sql_quote(norm_crs)}, 'EPSG:4326', true))"
+        if norm_crs
+        else "TRY(ST_Force2D(TRY(ST_GeomFromGeoJSON(geom_json))))"
+    )
+    if repair_invalid:
+        sql = (
+            f"WITH raw AS (SELECT idx, {raw_expr} AS g FROM _geom_repair_in), "
+            "checked AS ("
+            "  SELECT idx, g, "
+            "    (g IS NOT NULL AND NOT ST_IsEmpty(g)) AS has_g, "
+            "    CASE WHEN g IS NOT NULL AND NOT ST_IsEmpty(g) "
+            "         THEN COALESCE(TRY(ST_IsValid(g)), FALSE) ELSE FALSE END AS is_val "
+            "  FROM raw"
+            "), "
+            "repaired AS ("
+            "  SELECT idx, g, has_g, is_val, "
+            "    CASE WHEN has_g AND NOT is_val THEN TRY(ST_MakeValid(g)) ELSE NULL END AS rg "
+            "  FROM checked"
+            "), "
+            "classified AS ("
+            "  SELECT idx, g, is_val, rg, "
+            "    (rg IS NOT NULL AND NOT ST_IsEmpty(rg) "
+            "     AND COALESCE(TRY(ST_IsValid(rg)), FALSE)) AS rep_ok "
+            "  FROM repaired"
+            ") "
+            "SELECT idx, "
+            "CASE "
+            "  WHEN is_val THEN CAST(ST_AsGeoJSON(g) AS VARCHAR) "
+            "  WHEN rep_ok THEN CAST(ST_AsGeoJSON(rg) AS VARCHAR) "
+            "  ELSE '{}' "
+            "END AS out_geom, "
+            "CASE "
+            "  WHEN is_val THEN 'valid' "
+            "  WHEN rep_ok THEN 'repaired' "
+            "  ELSE 'unrepairable' "
+            "END AS status "
+            "FROM classified "
+            "ORDER BY idx"
+        )
+    else:
+        sql = (
+            f"WITH raw AS (SELECT idx, {raw_expr} AS g FROM _geom_repair_in) "
+            "SELECT idx, "
+            "CASE WHEN g IS NULL OR ST_IsEmpty(g) THEN '{}' "
+            "ELSE CAST(ST_AsGeoJSON(g) AS VARCHAR) END AS out_geom, "
+            "CASE WHEN g IS NULL OR ST_IsEmpty(g) THEN 'unrepairable' ELSE 'valid' END "
+            "AS status "
+            "FROM raw "
+            "ORDER BY idx"
+        )
     try:
-        con.execute(
-            f"SET memory_limit = {_sql_quote(memory_limit)};\n"
-            f"SET threads = {eff_threads};\n"
-            "LOAD spatial;\n"
-            "SET geometry_always_xy = true;\n"
-        )
-        con.register("_geom_repair_in", table)
-        raw_expr = (
-            f"TRY(ST_Transform(TRY(ST_Force2D(TRY(ST_GeomFromGeoJSON(geom_json)))), "
-            f"{_sql_quote(norm_crs)}, 'EPSG:4326', true))"
-            if norm_crs
-            else "TRY(ST_Force2D(TRY(ST_GeomFromGeoJSON(geom_json))))"
-        )
-        if repair_invalid:
-            sql = (
-                f"WITH raw AS (SELECT idx, {raw_expr} AS g FROM _geom_repair_in), "
-                "checked AS ("
-                "  SELECT idx, g, "
-                "    (g IS NOT NULL AND NOT ST_IsEmpty(g)) AS has_g, "
-                "    CASE WHEN g IS NOT NULL AND NOT ST_IsEmpty(g) "
-                "         THEN COALESCE(TRY(ST_IsValid(g)), FALSE) ELSE FALSE END AS is_val "
-                "  FROM raw"
-                "), "
-                "repaired AS ("
-                "  SELECT idx, g, has_g, is_val, "
-                "    CASE WHEN has_g AND NOT is_val THEN TRY(ST_MakeValid(g)) ELSE NULL END AS rg "
-                "  FROM checked"
-                "), "
-                "classified AS ("
-                "  SELECT idx, g, is_val, rg, "
-                "    (rg IS NOT NULL AND NOT ST_IsEmpty(rg) "
-                "     AND COALESCE(TRY(ST_IsValid(rg)), FALSE)) AS rep_ok "
-                "  FROM repaired"
-                ") "
-                "SELECT idx, "
-                "CASE "
-                "  WHEN is_val THEN CAST(ST_AsGeoJSON(g) AS VARCHAR) "
-                "  WHEN rep_ok THEN CAST(ST_AsGeoJSON(rg) AS VARCHAR) "
-                "  ELSE '{}' "
-                "END AS out_geom, "
-                "CASE "
-                "  WHEN is_val THEN 'valid' "
-                "  WHEN rep_ok THEN 'repaired' "
-                "  ELSE 'unrepairable' "
-                "END AS status "
-                "FROM classified "
-                "ORDER BY idx"
-            )
-        else:
-            sql = (
-                f"WITH raw AS (SELECT idx, {raw_expr} AS g FROM _geom_repair_in) "
-                "SELECT idx, "
-                "CASE WHEN g IS NULL OR ST_IsEmpty(g) THEN '{}' "
-                "ELSE CAST(ST_AsGeoJSON(g) AS VARCHAR) END AS out_geom, "
-                "CASE WHEN g IS NULL OR ST_IsEmpty(g) THEN 'unrepairable' ELSE 'valid' END "
-                "AS status "
-                "FROM raw "
-                "ORDER BY idx"
-            )
-        rows = con.execute(sql).fetchall()
+        with open_bounded_duckdb(
+            memory_limit=memory_limit,
+            threads=threads,
+            load_spatial=True,
+            spill_prefix="geojson_duckdb_",
+        ) as con:
+            con.register("_geom_repair_in", table)
+            rows = con.execute(sql).fetchall()
     except Exception as exc:
         label = f"CRS {norm_crs!r}" if norm_crs else "WGS84 validation/repair"
         raise RuntimeError(f"DuckDB spatial geometry processing failed for {label}: {exc}") from exc
-    finally:
-        con.close()
 
     for idx, out_geom_str, status in rows:
         if status == "repaired":
@@ -1009,8 +1004,6 @@ def parse_geopackage_features(
     ``SET geometry_always_xy = true`` + ``ST_Transform(..., 'EPSG:4326', true)``, and emits exact
     ``GEOJSON_FEATURES_COLUMNS`` with ``_gpkg_layer`` provenance inside ``properties_json``.
     """
-    import duckdb
-
     drop_norm = frozenset(normalize_policy_col_name(c) for c in drop_cols if str(c).strip())
     eff_threads = max(1, int(threads))
 
@@ -1051,17 +1044,22 @@ def parse_geopackage_features(
             else:
                 gpkg_path = src_path
 
+        import duckdb
+
         src_sql = _sql_quote(str(gpkg_path.resolve()))
+        spill_dir = Path(tempfile.mkdtemp(dir=td_root, prefix="duckdb_spill_"))
         con = duckdb.connect(":memory:")
         rows: list[dict[str, Any]] = []
         repaired_count = 0
         unrepairable_count = 0
         try:
             con.execute(
-                f"SET memory_limit = {_sql_quote(memory_limit)};\n"
-                f"SET threads = {eff_threads};\n"
-                "LOAD spatial;\n"
-                "SET geometry_always_xy = true;\n"
+                bounded_duckdb_pragmas(
+                    memory_limit=memory_limit,
+                    threads=eff_threads,
+                    temp_directory=spill_dir,
+                    load_spatial=True,
+                )
             )
             meta_row = con.execute(f"SELECT layers FROM ST_Read_Meta({src_sql})").fetchone()
             raw_layers = (meta_row[0] if meta_row else None) or []

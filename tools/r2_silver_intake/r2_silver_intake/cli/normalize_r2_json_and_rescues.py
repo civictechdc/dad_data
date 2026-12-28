@@ -69,10 +69,7 @@ from r2_silver_intake.cli.normalize_r2_silver import (
     _upload_silver_pair,
 )
 from r2_silver_intake.cli.probe_r2_archive import load_extra_quarantine_keys
-from r2_silver_intake.common import (
-    assert_disk_headroom,
-    verify_parquet_receipt,
-)
+from r2_silver_intake.common import assert_disk_headroom, verify_parquet_receipt
 from r2_silver_intake.intake.adapters.enr import (
     ELECTION_RESULTS_ARROW_SCHEMA,
     ELECTION_RESULTS_COLUMNS,
@@ -117,6 +114,7 @@ from r2_silver_intake.intake.pii_policy import (
 )
 from r2_silver_intake.intake.registry import canonical_header_sig
 from r2_silver_intake.intake.writers import write_silver_parquet
+from r2_silver_intake.io_utils import file_sha256
 
 MIN_WAVE4C_FREE_DISK_GIB: float = 25.0
 _LARGE_JSON_TAB_SPLIT_BYTES: int = 32 * 1024 * 1024
@@ -1447,7 +1445,7 @@ def run_phase_b_pii_rescues(
                     corpora_root=corpora_root,
                 )
                 if not sha:
-                    sha = hashlib.sha256(raw_path.read_bytes()).hexdigest()
+                    sha = file_sha256(raw_path)
                     slug = _file_slug(s_group, rk, sha)
                 read_stats: dict[str, Any] = {}
                 kind, payload, json_raw_bytes = _read_rescued_tabular_file(

@@ -15,7 +15,6 @@ Silver Parquet schemas while skipping control-plane metadata cleanly:
 from __future__ import annotations
 
 from collections.abc import Sequence
-import gzip
 import json
 import math
 import re
@@ -23,6 +22,7 @@ from typing import Any
 
 import pandas as pd
 
+from r2_silver_intake.compression_utils import decompress_member_bytes
 from r2_silver_intake.intake.adapters.enr import (
     ELECTION_RESULTS_ARROW_SCHEMA,
     _empty_results_df,
@@ -183,7 +183,7 @@ def is_control_metadata_json(r2_key: str) -> bool:
 
 
 def _decompress_and_decode(raw: bytes) -> str:
-    data = gzip.decompress(raw) if raw[:2] == b"\x1f\x8b" else raw
+    data = decompress_member_bytes(raw)
     return data.decode("utf-8-sig", errors="replace")
 
 

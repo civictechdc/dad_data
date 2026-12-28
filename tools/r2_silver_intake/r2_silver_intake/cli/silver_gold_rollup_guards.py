@@ -14,6 +14,8 @@ from typing import Any
 
 import pyarrow as pa
 
+from r2_silver_intake.io_utils import iter_table_rows
+
 DEFAULT_MIN_CELL_K = 11
 
 _SUPPRESSED_REASONS: frozenset[str] = frozenset({"k11_small_cell", "k11_complement"})
@@ -271,10 +273,26 @@ def validate_gate_06_k11_and_complementary_suppression(
 
     g6_errors: list[str] = []
     if mtbl is not None:
+        m_cols = list(
+            dict.fromkeys(
+                [
+                    *group_cols,
+                    "county_total_ballots",
+                    "is_suppressed",
+                    "ballots_cast",
+                    "ballot_share",
+                    "suppression_reason",
+                ]
+            )
+        )
         by_gk: dict[tuple[Any, ...], list[dict[str, Any]]] = {}
-        for r in mtbl.to_pylist():
-            gk = tuple(r[c] for c in group_cols)
-            by_gk.setdefault(gk, []).append(r)
+        missing_m = [c for c in m_cols if c not in mtbl.column_names]
+        if missing_m:
+            g6_errors.append(f"ballot_method table missing required columns {missing_m}")
+        else:
+            for r in iter_table_rows(mtbl.select(m_cols)):
+                gk = tuple(r[c] for c in group_cols)
+                by_gk.setdefault(gk, []).append(r)
         for gk, grp in by_gk.items():
             if any(isinstance(r["county_total_ballots"], bool) for r in grp):
                 g6_errors.append(f"boolean county_total_ballots in group {gk}")
@@ -389,36 +407,43 @@ def validate_gate_06_k11_and_complementary_suppression(
                             )
                             break
     if ftbl is not None:
-        for idx, r in enumerate(ftbl.to_pylist()):
-            wi = r["writein_votes"]
-            if wi is None:
-                continue
-            if isinstance(wi, bool):
-                g6_errors.append(f"forensics row {idx} boolean writein_votes={wi!r}")
-                break
-            wi_f = float(wi)
-            if not math.isfinite(wi_f):
-                g6_errors.append(f"forensics row {idx} non-finite writein_votes={wi!r}")
-                break
-            if wi_f == 0.0:
-                continue
-            denom_raw = r["top_contest_ballots_evaluated"]
-            if denom_raw is None or isinstance(denom_raw, bool):
-                g6_errors.append(f"forensics row {idx} unmasked writein_votes={wi} vs denom=0.0")
-                break
-            denom = float(denom_raw)
-            if (
-                not math.isfinite(denom)
-                or wi_f < 0
-                or wi_f < min_k
-                or denom <= 0
-                or (denom - wi_f) < min_k
-                or wi_f >= denom
-            ):
-                g6_errors.append(
-                    f"forensics row {idx} unmasked writein_votes={wi} vs denom={denom}"
-                )
-                break
+        f_cols = ["writein_votes", "top_contest_ballots_evaluated"]
+        missing_f = [c for c in f_cols if c not in ftbl.column_names]
+        if missing_f:
+            g6_errors.append(f"forensics table missing required columns {missing_f}")
+        else:
+            for idx, r in enumerate(iter_table_rows(ftbl.select(f_cols))):
+                wi = r["writein_votes"]
+                if wi is None:
+                    continue
+                if isinstance(wi, bool):
+                    g6_errors.append(f"forensics row {idx} boolean writein_votes={wi!r}")
+                    break
+                wi_f = float(wi)
+                if not math.isfinite(wi_f):
+                    g6_errors.append(f"forensics row {idx} non-finite writein_votes={wi!r}")
+                    break
+                if wi_f == 0.0:
+                    continue
+                denom_raw = r["top_contest_ballots_evaluated"]
+                if denom_raw is None or isinstance(denom_raw, bool):
+                    g6_errors.append(
+                        f"forensics row {idx} unmasked writein_votes={wi} vs denom=0.0"
+                    )
+                    break
+                denom = float(denom_raw)
+                if (
+                    not math.isfinite(denom)
+                    or wi_f < 0
+                    or wi_f < min_k
+                    or denom <= 0
+                    or (denom - wi_f) < min_k
+                    or wi_f >= denom
+                ):
+                    g6_errors.append(
+                        f"forensics row {idx} unmasked writein_votes={wi} vs denom={denom}"
+                    )
+                    break
     return g6_errors
 
 

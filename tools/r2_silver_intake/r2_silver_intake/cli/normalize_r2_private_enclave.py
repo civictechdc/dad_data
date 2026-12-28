@@ -114,6 +114,7 @@ from r2_silver_intake.common import (
     receipt_path_for,
     verify_parquet_receipt,
 )
+from r2_silver_intake.compression_utils import decompress_member_bytes
 from r2_silver_intake.intake.adapters.archive_unpacker import (
     PREFLIB_EXTS,
     _is_cvr_manifest_or_config_member,
@@ -1335,11 +1336,7 @@ def _decode_private_text_bytes(raw: bytes, *, hint_encoding: str = "") -> str:
       (``utf-8 -> cp1252 -> targeted 5-byte CP850 repair -> utf-8(errors="replace")``)
       without mojibake on valid UTF-8 lines or silent row drops.
     """
-    payload = raw
-    if payload[:2] == b"\x1f\x8b":
-        payload = gzip.decompress(payload)
-    elif payload[:3] == b"BZh":
-        payload = bz2.decompress(payload)
+    payload = decompress_member_bytes(raw)
     if not payload:
         return ""
     if payload[:4] in (b"PK\x03\x04", b"PK00", b"%PDF", b"PAR1"):
@@ -2298,11 +2295,8 @@ def _zip_looks_like_voter_roll_or_non_cvr(zip_path: Path) -> bool:
                     with zf.open(mname, "r") as zfh:
                         sample = zfh.read(32_768)
                     if sample[:2] == b"\x1f\x8b":
-                        try:
-                            sample = gzip.decompress(sample)
-                        except Exception:
-                            with zf.open(mname, "r") as zfh2, gzip.open(zfh2, "rb") as gzf:
-                                sample = gzf.read(32_768)
+                        with zf.open(mname, "r") as zfh2, gzip.open(zfh2, "rb") as gzf:
+                            sample = gzf.read(32_768)
                     elif sample[:3] == b"BZh":
                         with zf.open(mname, "r") as zfh2, bz2.open(zfh2, "rb") as bzf:
                             sample = bzf.read(32_768)
@@ -2534,11 +2528,7 @@ def _parse_private_cvr_zip(
                         max_depth=max_depth,
                     )
                 elif any(base_no_comp.endswith(ext) for ext in PREFLIB_EXTS):
-                    raw_toi = zf.read(name)
-                    if raw_toi[:2] == b"\x1f\x8b":
-                        raw_toi = gzip.decompress(raw_toi)
-                    elif raw_toi[:3] == b"BZh":
-                        raw_toi = bz2.decompress(raw_toi)
+                    raw_toi = decompress_member_bytes(zf.read(name))
                     part = parse_preflib_toi_bytes(
                         raw_toi,
                         source_r2_key=source_r2_key,
@@ -2552,11 +2542,7 @@ def _parse_private_cvr_zip(
                 elif base_no_comp.endswith((".xlsx", ".xls", ".xlsm")):
                     member_suffix = Path(base_no_comp).suffix or ".xlsx"
                     if low.endswith((".gz", ".bz2")):
-                        raw_x = zf.read(name)
-                        if raw_x[:2] == b"\x1f\x8b":
-                            raw_x = gzip.decompress(raw_x)
-                        elif raw_x[:3] == b"BZh":
-                            raw_x = bz2.decompress(raw_x)
+                        raw_x = decompress_member_bytes(zf.read(name))
                         tmp_member = tmp_root / f"cvr_xls_{depth}_{idx}{member_suffix}"
                         tmp_member.write_bytes(raw_x)
                     else:
@@ -2586,19 +2572,11 @@ def _parse_private_cvr_zip(
                             election_label=eff_label,
                         )
                 elif base_no_comp.endswith(".xml"):
-                    raw_xml = zf.read(name)
-                    if raw_xml[:2] == b"\x1f\x8b":
-                        raw_xml = gzip.decompress(raw_xml)
-                    elif raw_xml[:3] == b"BZh":
-                        raw_xml = bz2.decompress(raw_xml)
+                    raw_xml = decompress_member_bytes(zf.read(name))
                     accumulate_nist_or_hart_xml_into(raw_xml, xml_counts)
                     continue
                 elif base_no_comp.endswith((".json", ".jsonl", ".ndjson")):
-                    raw_j = zf.read(name)
-                    if raw_j[:2] == b"\x1f\x8b":
-                        raw_j = gzip.decompress(raw_j)
-                    elif raw_j[:3] == b"BZh":
-                        raw_j = bz2.decompress(raw_j)
+                    raw_j = decompress_member_bytes(zf.read(name))
                     head_txt = raw_j[:4096].decode("utf-8-sig", errors="replace")
                     if (
                         base_no_comp.endswith((".jsonl", ".ndjson"))
@@ -3501,9 +3479,7 @@ def _process_private_archive(
                 return
             if not is_voter_path:
                 try:
-                    raw_xml = mpath.read_bytes()
-                    if raw_xml[:2] == b"\x1f\x8b":
-                        raw_xml = gzip.decompress(raw_xml)
+                    raw_xml = decompress_member_bytes(mpath.read_bytes())
                     if any(
                         tok in raw_xml[:4096] for tok in (b"<CastVoteRecord", b"<CVR", b"<HartCVR")
                     ):
@@ -3542,11 +3518,7 @@ def _process_private_archive(
         base_no_comp = re.sub(r"\.(?:gz|bz2)$", "", base)
         if any(base_no_comp.endswith(ext) for ext in PREFLIB_EXTS):
             try:
-                raw_p = mpath.read_bytes()
-                if raw_p[:2] == b"\x1f\x8b":
-                    raw_p = gzip.decompress(raw_p)
-                elif raw_p[:3] == b"BZh":
-                    raw_p = bz2.decompress(raw_p)
+                raw_p = decompress_member_bytes(mpath.read_bytes())
                 cdf = parse_preflib_toi_bytes(
                     raw_p,
                     source_r2_key=source_r2_key,

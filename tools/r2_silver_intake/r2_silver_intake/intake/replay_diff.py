@@ -32,11 +32,11 @@ from ddk.table_compare import (
     read_acceptances,
     table_sha256,
 )
-import duckdb
 import pyarrow as pa
 import pyarrow.parquet as pq
 
 from r2_silver_intake.cli import assert_no_private_leaks
+from r2_silver_intake.io_utils import open_bounded_duckdb
 
 DDK_MAX_ROWS: int = MAX_ROWS
 _DUCKDB_MAX_GROUP_DRIFTS: int = 500
@@ -245,14 +245,13 @@ def _run_duckdb_aggregate(
                 )
             )
 
-    con = duckdb.connect(":memory:")
-    try:
-        con.execute(
-            f"SET memory_limit = {_sql_quote(memory_limit)};\n"
-            f"SET threads = {int(threads)};\n"
-            f"SET max_temp_directory_size = {_sql_quote(_DUCKDB_MAX_TEMP_DIR_SIZE)};\n"
-            "SET preserve_insertion_order = false;\n"
-        )
+    with open_bounded_duckdb(
+        memory_limit=memory_limit,
+        threads=int(threads),
+        max_temp_directory_size=_DUCKDB_MAX_TEMP_DIR_SIZE,
+        preserve_insertion_order=False,
+        spill_prefix="replay_diff_duckdb_",
+    ) as con:
         base_src = _duckdb_source_sql(base_paths)
         cand_src = _duckdb_source_sql(cand_paths)
 
@@ -436,8 +435,6 @@ def _run_duckdb_aggregate(
                                 column=col,
                             )
                         )
-    finally:
-        con.close()
 
     kept, _expired = _filter_with_acceptances(findings, base_paths, acc_doc)
     serialized = tuple(_serialize_finding(f) for f in kept)
