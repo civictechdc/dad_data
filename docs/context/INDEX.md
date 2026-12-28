@@ -23,7 +23,7 @@
 | Brief | Specialist | Scope | Fastest Check |
 | --- | --- | --- | --- |
 | [Graph Explorer](graph-explorer.md) | `expert-graph-explorer` | Read-only pure-CPU `fast-search` / `fast-graph` Ring-0 scans (`graph-insights` tickets) | `python3 -S -B .agents/skills/dad-data-expert-refactor-swarm/scripts/audit_context_briefs.py` |
-| [Warehouse Harvester](warehouse-harvester.md) | `expert-harvester` | Read-only cross-table & 6-catalog federated warehouse join/spine/insight harvester (`tk` tickets) | `python3 -S -B .agents/skills/dad-data-expert-refactor-swarm/scripts/audit_context_briefs.py` |
+| [Warehouse Harvester](warehouse-harvester.md) | `expert-harvester` | Read-only cross-table, 6-catalog warehouse & `spicy-docs` (`sources/` + `citations` + `persons`) harvester (`tk` tickets) | `python3 -S -B .agents/skills/dad-data-expert-refactor-swarm/scripts/audit_context_briefs.py` |
 | [Juice Audit](juice.md) | `expert-juice` | Read-only end-to-end unwired surface & dark-value audits (`site/`, contracts, Workers) | `python3 -S -B .agents/skills/dad-data-ticket-triage/scripts/tk_cluster.py hygiene --repo-root "$HOME/Work/dad_data"` |
 | [Steal & Bug Twins](steal.md) | `expert-steal` | Read-only cross-pod bug-twin harvests from proven fixes + CPU micro-probes | `python3 -S -B .agents/skills/dad-data-ticket-triage/scripts/tk_cluster.py hygiene --repo-root "$HOME/Work/dad_data"` |
 | [Archaeology](archaeology.md) | `expert-archaeologist` | Read-only branch, worktree, salvage, and transitive dead-code forensics | `git worktree list && git branch -a -vv && git stash list` |
