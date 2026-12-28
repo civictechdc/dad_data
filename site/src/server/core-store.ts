@@ -15,6 +15,7 @@ import { heldBackForState, unexplainedInState, wrongCounts, type HeldBack, type 
 import type { MailReason } from './mail-reasons.js';
 import { addUp, filedCounts, isChecked, isRateKey, kindOf, noMetric, RATES, surveyNumber, whyUnusable, type Metric, type Missing, type Office, type OfficeCounts, type RateKey } from './offices.js';
 import { ratioOf, weightedRatio, type Place, type Unit } from './state-rate-math.js';
+import type { ReportingTrend } from './survey-series.js';
 import { HIGH_REPORTING_THRESHOLD, LOW_REPORTING_THRESHOLD, SURVEY_ITEM_YEAR } from './thresholds.js';
 import type { FindingDetail, MeasureOption, MeasureUnit, VcuJurisdictionRow } from './types.js';
 
@@ -155,7 +156,7 @@ export const MEASURE_SPECS: Record<string, MeasureSpec> = {
     shortLabel: 'Reporting score',
     unit: 'score',
     topicSlug: 'records',
-    description: 'Of the federal survey questions that apply to an office, the share it answered with a number.',
+    description: "Of the federal survey's main questions that apply to an office, the share it answered with a number.",
     formula: 'Reported applicable items ÷ Total applicable items',
     eavsItems: 'All applicable EAVS sections A–F',
     source: 'Our reporting scorecard, from EAVS',
@@ -391,6 +392,8 @@ export interface CoreStore {
   mart1ByStateYear: Map<string, Record<string, any>>;
   mart5ByStateYear: Map<string, Record<string, any>>;
   scoreStateByStateYear: Map<string, Record<string, any>>;
+  /** How fully each state answered, old and new questions apart. Empty until a release has the table. */
+  reportingTrend: ReportingTrend;
   /** Turnout with and without a disability, and the gap between them, by state and year. */
   disabilityByStateYear: Map<string, { withDisability: number; without: number; gap: number }>;
   /** Places that must offer voting help in a language, from the Census. */

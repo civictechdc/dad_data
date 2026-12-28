@@ -4,6 +4,7 @@ import { allTableCorrectionSummaries } from './table-corrections-meta.js';
 import { addUp, filedCounts, isChecked, isRateKey, kindOf, MIN_FULL_COVERAGE, noMetric, OFFICE_COLUMNS, POLLING_PLACE_YEARS, RATES, readCounts, whyUnusable, type Count, type Metric, type Missing, type Office, type RateKey } from './offices.js';
 import { dataBehindCounty, dataBehindState, spreadLine } from './show-data.js';
 import { MIN_CASES } from './small-counties.js';
+import { loadReportingTrend, readReportingTrend } from './survey-series.js';
 import { MOST_VOTERS, partialShare, provisionalOutcomes } from './state-rate-math.js';
 import { comparedFiles, loadMoreAnswers, otherAnswers, votesForPresident } from './compared.js';
 import { exploreCsv, exploreData, type ExploreQueryParams } from './explore.js';
@@ -498,6 +499,7 @@ export interface CoreStoreTableInputs {
   mart9?: Array<Record<string, any>>;
   scoreState?: Array<Record<string, any>>;
   scoreJuris?: Array<Record<string, any>>;
+  reportingTrend?: Array<Record<string, any>>;
   lawEvents?: Array<Record<string, any>>;
   lawPanel?: Array<Record<string, any>>;
   purcellCases?: Array<Record<string, any>>;
@@ -1417,6 +1419,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     mart1ByStateYear,
     mart5ByStateYear,
     scoreStateByStateYear,
+    reportingTrend: readReportingTrend(inputs.reportingTrend ?? []),
     disabilityByStateYear,
     languageHelp,
     lawPanelByStateYear,
@@ -1488,6 +1491,7 @@ export async function getCoreStore(): Promise<CoreStore> {
       pollShocks,
       languageHelp,
       unanswered,
+      reportingTrend,
     ] = await Promise.all([
       loadParquetTable('dim-state', [...PARQUET_TABLE_COLUMNS['dim-state']]),
       loadParquetTable('dim-county-2022', [...PARQUET_TABLE_COLUMNS['dim-county-2022']]),
@@ -1512,6 +1516,7 @@ export async function getCoreStore(): Promise<CoreStore> {
       loadParquetTable('county-polling-shock-features', [...PARQUET_TABLE_COLUMNS['county-polling-shock-features']]),
       loadParquetTable('vra-sec203', [...PARQUET_TABLE_COLUMNS['vra-sec203']]),
       loadOptionalParquetTable('survey-unanswered-numbers', ['eavs_row_id', 'question'], SITE_QUESTIONS),
+      loadReportingTrend(),
     ]);
 
     const mailReasonsYear = Math.max(...mart2.map((r) => cleanNumeric(r.Year) ?? 0));
@@ -1543,6 +1548,7 @@ export async function getCoreStore(): Promise<CoreStore> {
       pollShocks,
       languageHelp,
       unanswered,
+      reportingTrend,
       mailReasonRows,
       mailReasonsYear,
     });
@@ -2151,7 +2157,7 @@ export async function getStateDetail(
   const governanceBanner = buildStateGovernanceBanner(st);
   const answered =
     reportingPct !== null
-      ? `${st.name} answered ${Math.round(reportingPct * 100)} in every 100 federal survey questions that apply to it.`
+      ? `${st.name} answered ${Math.round(reportingPct * 100)} in every 100 of the federal survey's main questions that apply to it.`
       : '';
   const mailM = measures.find((m) => m.key === 'mail_rejection_rate');
   const summarySentence = isStatewideEavs

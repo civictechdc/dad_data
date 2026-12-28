@@ -18,10 +18,11 @@ Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curat
 
 - `site/package.json` — scripts (`dev`, `build`, `build:static`, `typecheck`, `test`, `test:unit`, `test:live`, `test:static`, `test:e2e`, `test:e2e:static`, `test:smoke:static`).
 - Server data & analytics layer:
-  - `site/src/server/data-service.ts:buildCoreStoreFromTables` & `site/src/server/data-service.ts:withCoreStoreForTest` (2,937L) — Parquet column projections, `CoreStore` assembly, and test injection seam.
+  - `site/src/server/data-service.ts:buildCoreStoreFromTables` & `site/src/server/data-service.ts:withCoreStoreForTest` (2,943L) — Parquet column projections, `CoreStore` assembly, and test injection seam.
   - `site/src/server/explore.ts:exploreData` (427L) — the "Chart and compare" ranking, its filters and its download; `site/src/server/peers.ts:compareWithSimilar` (70L) — the one comparison of a place with others like it.
   - `site/src/server/findings.ts:buildFindings` (1,280L) — the findings; their cut-offs are in `site/src/server/finding-parts.ts:FINDING_RULES` (62L).
   - `site/src/server/reporting.ts:buildStateReportingSummary` (230L) — each state's reporting score and the finding about the lowest ones.
+  - `site/src/server/survey-series.ts:reportingTrendPanels` & `site/src/server/survey-series.ts:motorVehiclePanels` (247L) — the two charts that follow the survey over years in which it asked different questions, drawn by `site/src/client/components/TrendChart.tsx:TrendChart` (212L).
   - `site/src/server/topic-pages.ts:buildTopicCards` (909L) — topic cards, state reporting bars, and plain-language labels.
   - `site/src/server/analytics.ts:MUNICIPALITY_EAVS_STATES` (967L) — New England / county+board EAVS geography definitions, `expandSearchQuery` jargon translation, analytical helpers, and `erratumMatchesPlace` re-export.
   - `site/src/server/errata-match.ts:erratumMatchesPlace` & `site/src/server/errata-match.ts:MEASURE_ERRATA_PATTERNS` (105L) — pure browser-safe measure/year/place errata matching across all `MEASURE_SPECS` and `RATES` keys, including `fwab_*` and UOCAVA-only `turnout_uocava` columns.
@@ -39,7 +40,7 @@ Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curat
   - `site/src/normalize.ts:ALLOWED_TELEMETRY_KEYS` & `site/src/normalize.ts:isForbiddenPiiField` (1,023L).
   - `site/src/data/feeds.json` (1,540L) — live ArcGIS and Tenex polling-place feed registry.
 - Client UI & static exporter:
-  - `site/src/client/components/Charts.tsx:BandChart` (1,297L) — chart primitives (`BandChart`, `BeforeAfterChart`, partial-coverage labels).
+  - `site/src/client/components/Charts.tsx:BandChart` (1,295L) — chart primitives (`BandChart`, `BeforeAfterChart`, partial-coverage labels).
   - `site/src/client/pages/TopicPage.tsx:TopicPage` (723L) — topic and question page view.
   - `site/src/static/build.ts:saveAnswers` (280L) — static HTML/JSON/Parquet asset writer using `SITE_URL`.
 - Corrections & E2E: `site/src/data/table_corrections.csv` (1,140L, distinct from `answers/assets/table_corrections.csv`!), `site/e2e/app.e2e.ts` (514L), `site/e2e/smoke.e2e.ts` (191L), `site/e2e/browser.ts` (153L).
@@ -54,14 +55,15 @@ Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curat
 - **One coverage rule:** a rate needs offices with 80% of the voters (`site/src/server/state-rate-math.ts:MIN_COVERAGE`), and a state also none missing that holds over 15% of them (`site/src/server/state-rate-math.ts:MAX_MISSING_COUNTY_SHARE`), except where one row covers the whole state. A state notes its coverage below 85% and a county below 95%; above that the page says nothing.
 - **A state's ratio is a sum over a sum:** voters per poll worker and spending per voter add up only counties (or towns) that gave both numbers (`site/src/server/core-store.ts:ratioPlaces`). The middle county appears only as a spread.
 - **An adjusted rate never stands alone:** in "Chart and compare", counties rank by a rate adjusted for their size (`sortBy=value`), or by the raw one (`sortBy=raw`). The raw rate and its two counts always show next to it. It is an estimate, never a correction, and place pages, totals and state rates don't use it. A finding also needs the low end of its adjusted rate above nine in ten similar counties (`site/src/server/small-counties.ts:lowEnd`). `functions/prior_weight` and `functions/adjusted_rate` are the same rules in SQL, and `site/src/server/small-counties.test.ts` runs their cases.
+- **Years are compared on the same questions:** the reporting score counts 42 main questions, and only 31 of them were in every survey since 2020, so its own line falls when a survey gets longer. A line or a "fell below" uses `site/src/server/survey-series.ts:sameQuestions`. Registrations through motor vehicle offices include automatic ones in every year, because only 2024 asked for those apart. Both read answer tables that no release has yet. Until then the charts stay away, and the finding says that later surveys have more questions.
 - **Provisional denominator has two homes:** `site/src/server/state-rate-math.ts:provisionalOutcomes` and `functions/provisional_outcomes/function.json` follow EAC Appendix D. `site/src/server/state-rate-math.test.ts` runs the function's own cases on the site's copy, so change both together.
 - **Copy lives upstream:** Table/column descriptions come from the published catalog (`wording.json` / `columns.json` in `expert-answers`), not hardcoded duplicates in `site/`.
 
 ## DI Seams & Test Surface
 
-- `site/src/server/data-service.ts:withCoreStoreForTest` injects synthetic `CoreStore` inputs without hitting network Parquet downloads; `site/src/server/search-index.ts:buildSearchIndex` injects `loadDistricts` for offline search-index tests; `site/src/server/ddk-client.ts:configureDdkClientForTest` injects `fetchFn`, `nowFn`, `diskCache`, and `retryWaitsMs` without monkey-patching globals.
+- `site/src/server/data-service.ts:withCoreStoreForTest` injects synthetic `CoreStore` inputs without hitting network Parquet downloads; `site/src/server/search-index.ts:buildSearchIndex` injects `loadDistricts` for offline search-index tests, and `site/src/server/survey-series.ts:motorVehiclePanels` its table; `site/src/server/ddk-client.ts:configureDdkClientForTest` injects `fetchFn`, `nowFn`, `diskCache`, and `retryWaitsMs` without monkey-patching globals.
 - Opt-in `DAD_PARQUET_CACHE_DIR` caches SHA-256-verified immutable Parquet bytes across `test:live` and `build:static` processes (disabled by default; zero disk writes when unset).
-- Pure tests (`npm run typecheck && npm run test:unit`) run fast with `tsx --test` (20 files listed in `site/package.json`).
+- Pure tests (`npm run typecheck && npm run test:unit`) run fast with `tsx --test` (22 files listed in `site/package.json`).
 - Live/contract tests (`npm run test:live`, 8 files) + static test (`npm run test:static`, 1 file).
 - Full CI parity: `cd site && npm run typecheck && npm test && npm run build && npm start & npm run test:e2e` and `SITE_URL=https://vote.civictechdc.org npm run build:static && npm run test:static` (+ static E2E/smoke with Playwright).
 
@@ -77,5 +79,6 @@ Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curat
 ## Refactor Backlog
 
 - **God-file seam splits:** `site/src/server/data-service.ts` (2,879L, down from 3,422L after extracting `search-index.ts`, `explore.ts`, `peers.ts` and `site/src/server/missing.ts:shownTotals`) is the top split candidate (Parquet column definitions vs. store builder vs. query facade). Also watch `findings.ts` (1,270L, down from 1,513L), `Charts.tsx` (1,297L), and `normalize.ts` (1,023L) under a no-growth ratchet (`analytics.ts` stays below 1,000L at 967L).
+- **After the next release:** list `transparency-trend-state` and `continuity-series-state` in `site/src/server/topics.ts:DATA_LIBRARY_THEMES`. The live test refuses names that no release has.
 - **Static search chunk weight:** Move `MEASURE_SPECS` out of `site/src/server/core-store.ts` into a leaf module so static `search.ts` bundles do not transitively pull `held-back.ts`.
 - **Playwright local setup DX:** Keep E2E runnable with clear missing-`PLAYWRIGHT_MODULE_PATH` messaging when developers run outside CI.

@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { PlaceText } from './PlaceText';
 import { SortableTable } from './SortableTable';
+import { TrendChart } from './TrendChart';
 import type { SortValue } from '../sort';
 import type { DataPanel, TableSummary } from '../../server/types';
 
@@ -70,20 +71,50 @@ function PanelTable({ table, label }: { table: NonNullable<DataPanel['table']>; 
   );
 }
 
-/** A topic's extra looks at the data. Bars sit two to a row, and tables take the full width. */
-export function DataPanels({ panels }: { panels: DataPanel[] }) {
-  const pairs = panels.filter((p) => !p.table);
-  const inOrder = [...pairs, ...panels.filter((p) => p.table)];
+/** Lines over the years. With several ways to count, buttons switch between them on the same axes. */
+function PanelTrend({ views, heading, showNumbers }: { views: NonNullable<DataPanel['trend']>; heading: string; showNumbers: boolean }) {
+  const [picked, setPicked] = useState(0);
+  const view = views[picked]!;
+  const years = [...new Set(views.flatMap((v) => v.lines.flatMap((l) => l.points.map((p) => p.year))))].sort((a, b) => a - b);
+  return (
+    <div>
+      {views.length > 1 && (
+        <div className="flex flex-wrap gap-2 mb-3" role="group" aria-label="Ways to count">
+          {views.map((v, i) => (
+            <button key={v.label} type="button" aria-pressed={i === picked} onClick={() => setPicked(i)} className={`dd-btn ${i === picked ? 'dd-btn-primary' : 'dd-btn-secondary'}`}>
+              {v.label}
+            </button>
+          ))}
+        </div>
+      )}
+      <p className="text-[14px] text-[var(--ink-soft)] m-0 mb-4 max-w-[75ch]">{view.text}</p>
+      <TrendChart lines={view.lines} reference={view.reference} years={years} label={`${heading} ${view.label}`} showTable={showNumbers} />
+      {view.note && <p className="text-[14px] text-[var(--ink)] mt-3 mb-0 max-w-[75ch]">{view.note}</p>}
+      {view.ranked && view.ranked.bars.length > 0 && (
+        <div className="mt-6 max-w-[640px]">
+          <h3 className="text-[16px] font-semibold m-0 mb-3">{view.ranked.heading}</h3>
+          <PanelBars bars={view.ranked.bars} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** A topic's extra looks at the data. Bars sit two to a row. Tables and charts over the years take the full width. */
+export function DataPanels({ panels, showNumbers = false }: { panels: DataPanel[]; showNumbers?: boolean }) {
+  const isWide = (p: DataPanel) => Boolean(p.table || p.trend);
+  const pairs = panels.filter((p) => !isWide(p));
+  const inOrder = [...pairs, ...panels.filter(isWide)];
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
       {inOrder.map((p) => {
         // A lone bar panel would leave a hole beside it.
-        const alone = !p.table && pairs.length % 2 === 1 && pairs[pairs.length - 1] === p;
+        const alone = pairs.length % 2 === 1 && pairs[pairs.length - 1] === p;
         return (
           <section
             key={p.id}
             aria-labelledby={`panel-${p.id}-heading`}
-            className={`dd-card p-5 sm:p-6 min-w-0 ${p.table || alone ? 'lg:col-span-2' : ''}`}
+            className={`dd-card p-5 sm:p-6 min-w-0 ${isWide(p) || alone ? 'lg:col-span-2' : ''}`}
           >
             <p className="eyebrow m-0 mb-1">{p.eyebrow}</p>
             <h2 id={`panel-${p.id}-heading`} className="font-serif text-[22px] font-semibold m-0 mb-1.5">
@@ -92,6 +123,7 @@ export function DataPanels({ panels }: { panels: DataPanel[] }) {
             <p className="text-[15px] text-[var(--ink-soft)] m-0 mb-4 max-w-[70ch]">
               <PlaceText text={p.text} />
             </p>
+            {p.trend && <PanelTrend views={p.trend} heading={p.heading} showNumbers={showNumbers} />}
             {p.bars && <PanelBars bars={p.bars} />}
             {p.table && <PanelTable table={p.table} label={p.heading} />}
             {p.note && <p className="text-[14px] text-[var(--ink-soft)] mt-4 mb-0 max-w-[75ch]"><PlaceText text={p.note} /></p>}

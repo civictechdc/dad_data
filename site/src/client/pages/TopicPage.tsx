@@ -240,8 +240,8 @@ export function TopicPage({
                 What's missing from the record?
               </h2>
               <p className="text-[15px] text-[var(--ink-soft)] m-0 mb-5 max-w-[70ch]">
-                Every state gets a score for how many survey questions it answered. We never fill in
-                a blank with a guess.
+                Every state gets a score for how many of the survey's main questions it answered. We
+                never fill in a blank with a guess.
               </p>
               <ReportingBarsChart
                 bars={topic.reportingBars}
@@ -285,7 +285,7 @@ export function TopicPage({
             />
           )}
 
-          {topic && <DataPanels panels={topic.panels} />}
+          {topic && <DataPanels panels={topic.panels} showNumbers={showNumbers} />}
 
           {data.equipmentBreakdown && (
             <section aria-labelledby="equip-share-heading" className="space-y-6">

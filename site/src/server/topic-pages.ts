@@ -29,6 +29,7 @@ import { companionTablesFor, tablesForTopic } from './data-library.js';
 import { loadParquetTable } from './sources.js';
 import { countOf, countStates, joinWords, perHundred, yearSpan } from './narrative.js';
 import { buildStateReportingSummary } from './reporting.js';
+import { motorVehiclePanels, reportingTrendPanels } from './survey-series.js';
 import { buildPage, buildQuestionOverviews, nationalTotals, provisionalKpi, questionPageSpec, type Kpis, type PageConfig, type PageSpec } from './question-pages.js';
 import { ELECTION_RESULTS_TOPIC, SHOW_ELECTION_RESULTS, SHOW_LIVE_WAIT_TIMES, TOPIC_BY_SLUG, TOPIC_COMPANION_TABLES, TOPICS } from './topics.js';
 import {
@@ -663,6 +664,7 @@ async function panelsFor(
           ),
           note: 'Each share covers only counties that reported that reason. Other reasons, such as asking to be removed, are not shown.',
         },
+        ...(await motorVehiclePanels(store)),
       ];
 
     case 'polling-places': {
@@ -775,7 +777,7 @@ async function panelsFor(
       return darkGoldDreOfficePanel(store, 'machines');
 
     case 'records':
-      return darkGoldDreOfficePanel(store, 'records');
+      return [...reportingTrendPanels(store), ...(await darkGoldDreOfficePanel(store, 'records'))];
 
     case 'equal-access': {
       const gaps = stateValues(store, 'disability_turnout_gap').slice(0, MAX_ROWS);
@@ -895,7 +897,7 @@ export async function buildTopicDetail(store: CoreStore, slug: string): Promise<
     sources: meta.sources,
     // The laws page has no rate of its own, so its years come from the rules themselves.
     yearSpan: page.measures.length > 0 ? page.yearSpan : yearSpan(ruleChanges(store).years),
-    panels: panels.filter((p) => (p.bars?.length ?? 0) > 0 || (p.table?.rows.length ?? 0) > 0),
+    panels: panels.filter((p) => p.trend || (p.bars?.length ?? 0) > 0 || (p.table?.rows.length ?? 0) > 0),
     ...(mailEssay ? { mailEssay } : {}),
     ...(voterRollEssay ? { voterRollEssay } : {}),
     ...(vendorLedger ? { vendorLedger } : {}),

@@ -3,6 +3,7 @@ import type { HeldBack, HeldCount } from './held-back.js';
 import type { DataLine } from './show-data.js';
 import type { Missing } from './offices.js';
 import type { CountyPressKitProvenance } from './county-press-kit.js';
+import type { TrendView } from './survey-series.js';
 
 /** How a measure's value is written. `points` is a gap between two shares. */
 export type MeasureUnit =
@@ -278,6 +279,8 @@ export interface DataPanel {
   bars?: Array<{ label: string; value: number; formatted: string; to?: string }>;
   /** `sort` is the number behind a cell's text. `missing` marks a cell that says there is no value, so it sorts last. */
   table?: { columns: string[]; rows: Array<Array<{ text: string; to?: string; sort?: number | null; missing?: true }>> };
+  /** Lines over the years, and the ways to count that the reader can switch between. */
+  trend?: TrendView[];
   /** What the numbers leave out. */
   note?: string;
   link?: { label: string; to: string };
@@ -897,90 +900,7 @@ export interface CountyDetailResponse {
   }>;
 }
 
-export interface ExploreRow {
-  id: string;
-  name: string;
-  stateAbbr: string;
-  stateName: string;
-  countyFips: string | null;
-  primaryCountyFips?: string | null;
-  year: number;
-  value: number | null;
-  formattedValue: string;
-  compareValue: number | null;
-  formattedCompareValue: string | null;
-  peerMedian: number | null;
-  zScore: number | null;
-  /** A county's rate adjusted for its size, and null where rates aren't adjusted. `value` stays the raw rate. */
-  adjusted: number | null;
-  formattedAdjusted: string | null;
-  /** The likely range (95% Wilson interval) of the raw rate, in the measure's own unit. */
-  wilsonLow: number | null;
-  wilsonHigh: number | null;
-  formattedRange: string | null;
-  numerator: number | null;
-  denominator: number | null;
-  registeredVoters: number | null;
-  reportingPct: number | null;
-  measureCoverage: number;
-  status: PeerStatus;
-  statusLabel: string;
-  hasErrata: boolean;
-  /** Share of the place's voters covered when some offices are missing (< 95%). */
-  partialCoverage?: number | null;
-  coverageNote?: string | null;
-  countyRollupCompletenessTier?: string | null;
-  isStatisticalCountyRollup?: boolean;
-  isMultiCountyVcu?: boolean;
-  vcuAdminGrain?: string | null;
-}
-
-export type ExploreLevel = 'county' | 'state' | 'town';
-
-export interface ExploreResponse {
-  measureKey: string;
-  measureLabel: string;
-  measureUnit: MeasureUnit;
-  compareWithKey: string | null;
-  compareWithLabel: string | null;
-  compareWithUnit: MeasureUnit | null;
-  level: ExploreLevel;
-  /** When no place at this level has a number: the levels where the same year and filters do find some. */
-  otherLevels: Array<{ level: ExploreLevel; reportedCount: number }>;
-  townLevelAvailable?: boolean;
-  year: number;
-  availableYears: number[];
-  measureOptions: MeasureOption[];
-  minCoveragePct: number;
-  totalMatched: number;
-  reportedCount: number;
-  notReportedCount: number;
-  page: number;
-  pageSize: number;
-  sortBy: string;
-  sortDir: 'asc' | 'desc';
-  /** Where county rates are adjusted for size: each is worked out as if the county had `weight` more `cases` at `rate`. */
-  adjustment: { rate: string; weight: number; cases: string } | null;
-  summary: {
-    median: number | null;
-    p25: number | null;
-    p75: number | null;
-    coveragePct: number;
-  };
-  rows: ExploreRow[];
-  scatterPoints: Array<{
-    id: string;
-    name: string;
-    stateAbbr: string;
-    countyFips: string | null;
-    x: number;
-    y: number;
-    status: PeerStatus;
-    size: number;
-    partialCoverage?: number | null;
-  }>;
-  stateMap: StateTileDatum[];
-}
+export type { ExploreLevel, ExploreResponse, ExploreRow } from './explore.js';
 
 export interface SearchResponse {
   query: string;

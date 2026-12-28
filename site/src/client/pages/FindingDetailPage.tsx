@@ -165,7 +165,7 @@ export function FindingDetailPage({
                   {finding.reportingScore !== null ? `${Math.round(finding.reportingScore * 100)}%` : 'Varies by state'}
                 </div>
                 <div className="font-mono-data text-[12px] text-[var(--ink-muted)]">
-                  Share of survey questions answered
+                  Share of the survey's main questions answered
                 </div>
               </div>
             </div>

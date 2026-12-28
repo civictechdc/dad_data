@@ -161,7 +161,7 @@ const CONFIGS: Record<string, PageConfig> = {
       })(),
     ],
     methodNote:
-      'We count the survey questions that apply to an office, then the share it answered with a number. Blanks and "not available" lower the score. Questions that don\'t apply are left out.',
+      'We count the survey\'s main questions that apply to an office, then the share it answered with a number. Blanks and "not available" lower the score. Questions that don\'t apply are left out.',
   },
 };
 
@@ -267,7 +267,7 @@ function introFor(slug: string, t: Totals, store: CoreStore): string {
     default:
       return (
         (t.reporting.median !== null
-          ? `In ${t.yr}, the typical state answered ${Math.round(t.reporting.median * 100)} in every 100 survey questions that apply to it. `
+          ? `In ${t.yr}, the typical state answered ${Math.round(t.reporting.median * 100)} in every 100 of the survey's main questions that apply to it. `
           : '') + 'We never count a blank as zero.'
       );
   }
@@ -468,7 +468,7 @@ function buildKpis(slug: string, t: Totals, store: CoreStore): Kpis {
     {
       label: 'Typical reporting score',
       value: pct(rep.median),
-      detail: `Of the survey questions that apply, the share a state answered in ${t.yr}`,
+      detail: `Of the survey's main questions that apply, the share a state answered in ${t.yr}`,
       technical: `Median of 50 states and D.C.; middle half ${pct(rep.p25)}–${pct(rep.p75)}`,
     },
     {

@@ -5,6 +5,7 @@ import { cleanNumeric, computeQuantiles, erratumMatchesPlace, formatMeasureValue
 import { HIGH_REPORTING_THRESHOLD, LOW_REPORTING_THRESHOLD, MEASURE_SPECS, str, type CoreStore } from './core-store.js';
 import { ELECTION_OFFICE_LINK, FINDING_RULES, isPresent, KIND_LABEL, median, pageOf } from './finding-parts.js';
 import { countOf, fractionWords, makeCheck, yearSpan } from './narrative.js';
+import { sameQuestions } from './survey-series.js';
 import type { CheckItem, FindingDetail, TimeSeriesPoint } from './types.js';
 
 /**
@@ -72,11 +73,15 @@ export function buildMissingFinding(store: CoreStore): FindingDetail | null {
   const cutPct = Math.round(LOW_REPORTING_THRESHOLD * 100);
   const scoreOf = (abbr: string, yr: number) =>
     cleanNumeric(store.scoreStateByStateYear.get(`${yr}:${abbr}`)?.reported_of_applicable_share, { maxRate: 1 });
+  // Surveys add questions, so scores of different years can be compared only on the questions that all of them asked.
+  const same = sameQuestions(store, low[0]!.stateAbbr, year);
+  const comparable = same ? (abbr: string, yr: number) => sameQuestions(store, abbr, yr)?.mainAnswered ?? null : scoreOf;
+  const longerSurvey = 'Later surveys have more questions, so a lower score can also come from that.';
   const pct = (v: number | null) => formatMeasureValue(v, 'score');
   const priorYear = [...years].reverse().find((y) => y < year) ?? null;
 
   const series: TimeSeriesPoint[] = years.map((yr) => {
-    const q = computeQuantiles(rep.states.map((s) => scoreOf(s.stateAbbr, yr)));
+    const q = computeQuantiles(rep.states.map((s) => comparable(s.stateAbbr, yr)));
     return { year: yr, value: q?.median ?? null, peerMedian: null, peerP25: q?.p25 ?? null, peerP75: q?.p75 ?? null };
   });
 
@@ -95,7 +100,7 @@ export function buildMissingFinding(store: CoreStore): FindingDetail | null {
       'state-score',
       `State reporting scores, ${year}`,
       low.length > 0,
-      `${countOf(low.length, 'state')} answered fewer than ${cutPct} in every 100 questions that apply to them. The typical state answered ${rep.median === null ? 'an unknown share' : Math.round(rep.median * 100)}.`,
+      `${countOf(low.length, 'state')} answered fewer than ${cutPct} in every 100 of the main questions that apply to them. The typical state answered ${rep.median === null ? 'an unknown share' : Math.round(rep.median * 100)}.`,
       `Lowest: ${rep.sortedAsc.slice(0, 5).map((s) => `${s.stateAbbr} ${pct(s.reported)}`).join(', ')}.`,
     ),
     makeCheck(
@@ -128,7 +133,7 @@ export function buildMissingFinding(store: CoreStore): FindingDetail | null {
   const lowest = rep.lowestState;
   const id = `pattern-missing-reporting-${year}`;
   const sentence =
-    `The typical state answered ${rep.median === null ? 'most' : `${Math.round(rep.median * 100)} in every 100`} questions in ${year}.` +
+    `The typical state answered ${rep.median === null ? 'most' : `${Math.round(rep.median * 100)} in every 100`} of the survey's main questions in ${year}.` +
     (lowest ? ` ${lowest.stateName} answered the fewest, at ${Math.round(lowest.reported * 100)}.` : '');
 
   return {
@@ -139,7 +144,7 @@ export function buildMissingFinding(store: CoreStore): FindingDetail | null {
     questionTitle: question.title,
     topicSlug: question.topic.slug,
     topicName: question.topic.name,
-    title: `${countOf(low.length, 'state')} left more than ${fractionWords(1 - LOW_REPORTING_THRESHOLD)} of the federal election survey unanswered in ${year}`,
+    title: `${countOf(low.length, 'state')} left more than ${fractionWords(1 - LOW_REPORTING_THRESHOLD)} of the federal election survey's main questions unanswered in ${year}`,
     subtitle: `${sentence} Where answers are missing, nobody can tell from this survey how those elections ran.`,
     plainSentence: sentence,
     placeName: countOf(low.length, 'state'),
@@ -168,29 +173,34 @@ export function buildMissingFinding(store: CoreStore): FindingDetail | null {
     denominator: null,
     reportingScore: rep.median,
     series,
-    seriesLabel: 'Median state reporting score',
-    seriesDescription: `The typical state's reporting score, ${yearSpan(years)}. The band shows where the middle half of states fall.`,
+    seriesLabel: same ? 'Typical state, same questions each year' : 'Median state reporting score',
+    seriesDescription:
+      (same
+        ? `The typical state's reporting score, ${yearSpan(years)}, on the ${same.mainQuestions} main questions that every one of these surveys asked. We leave newer ones out, so that a longer survey doesn't look like a fall.`
+        : `The typical state's reporting score, ${yearSpan(years)}. ${longerSurvey}`) + ' The band shows where the middle half of states fall.',
     csvExportUrl: `/api/findings/${id}/export.csv`,
     stateMultiples: {
       heading: 'Which states left the most out?',
-      description: `Each state below ${cutPct} in every 100 in ${year}, and how its score moved since ${years[0]}.`,
+      description: `Each state below ${cutPct} in every 100 in ${year}, and how its score moved since ${years[0]}${same ? ` on the ${same.mainQuestions} questions that every survey asked` : ''}.${same ? '' : ` ${longerSurvey}`}`,
       unit: 'score',
       initialVisibleCount: 8,
       items: low.map((s) => {
-        const pts = years.map((yr) => ({ year: yr, value: scoreOf(s.stateAbbr, yr) }));
-        const before = priorYear === null ? null : scoreOf(s.stateAbbr, priorYear);
+        const pts = years.map((yr) => ({ year: yr, value: comparable(s.stateAbbr, yr) }));
+        const before = priorYear === null ? null : comparable(s.stateAbbr, priorYear);
+        const now = comparable(s.stateAbbr, year) ?? s.reported;
+        const onlyNewer = now >= LOW_REPORTING_THRESHOLD;
         const dropped = before !== null && before >= LOW_REPORTING_THRESHOLD;
-        const improved = before !== null && !dropped && s.reported - before > 0.02;
+        const improved = before !== null && !dropped && now - before > 0.02;
         return {
           stateAbbr: s.stateAbbr,
           stateName: s.stateName,
           eventYear: null,
-          tag: dropped ? `FELL BELOW ${cutPct}%` : improved ? 'ROSE, STILL LOW' : before === null ? 'NO EARLIER SCORE' : `STAYED BELOW ${cutPct}%`,
-          tone: improved ? ('blue' as const) : before === null ? ('neutral' as const) : ('orange' as const),
+          tag: onlyNewer ? 'LOW ON NEWER QUESTIONS' : dropped ? `FELL BELOW ${cutPct}%` : improved ? 'ROSE, STILL LOW' : before === null ? 'NO EARLIER SCORE' : `STAYED BELOW ${cutPct}%`,
+          tone: onlyNewer || before === null ? ('neutral' as const) : improved ? ('blue' as const) : ('orange' as const),
           beforeValue: before,
-          afterValue: s.reported,
+          afterValue: now,
           formattedBefore: pct(before),
-          formattedAfter: pct(s.reported),
+          formattedAfter: pct(now),
           points: pts,
         };
       }),
@@ -215,7 +225,7 @@ export function buildMissingFinding(store: CoreStore): FindingDetail | null {
       links: [ELECTION_OFFICE_LINK],
     },
     glossary: [
-      { term: 'Reporting score', plain: 'Of the federal survey questions that apply to an office, the share it answered with a number.' },
+      { term: 'Reporting score', plain: spec.description },
       { term: 'Checks agree', plain: 'Comparisons with other places, other years or other records point the same way. Many use the same federal survey, so they cannot rule out a mistake in what an office reported.' },
     ],
     nextLinks: [

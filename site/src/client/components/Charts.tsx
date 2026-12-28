@@ -13,7 +13,7 @@ import { chartHeight, labelFits, logTicks, rangeTicks, useChartWidth, zeroAxis }
 import { SortableTable } from './SortableTable';
 
 /** A mark on an axis, with only the decimals that its step needs. */
-function formatTick(v: number, unit: string): string {
+export function formatTick(v: number, unit: string): string {
   const trim = (n: number) => String(Number(n.toFixed(2)));
   if (unit === 'percent' || unit === 'score') return `${trim(v * 100)}%`;
   if (unit === 'points') return trim(v * 100);
