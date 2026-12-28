@@ -158,28 +158,47 @@ def _capture_raw_counts(df: pd.DataFrame, count_cols: Sequence[str]) -> dict[str
 
 
 def _with_implied_counts(raw_df: pd.DataFrame) -> pd.DataFrame:
-    """Add the counts that a reader can work out, so that they are protected like the others."""
+    """Add the counts that a reader can work out, so that they are protected like the others.
+
+    Each share must match its counts. Otherwise the engine would protect one count while a reader
+    works out another.
+    """
     df = raw_df.copy()
+    for count_col, share_col in NC_RACE_K11_SUBCOUNT_RATE_PAIRS:
+        if share_col not in df.columns:
+            continue
+        on_time = share_col.startswith("share_arrived_by_")  # its count is of those that came later
+        whole_col = "returned_with_dates" if on_time else "ballots_returned"
+        if whole_col not in df.columns:
+            raise ValueError(f"Column {share_col!r} needs {whole_col!r}, which it is a share of")
+        wholes = _capture_raw_counts(df, [whole_col])[whole_col]
+        counts = []
+        for row_idx, (share, whole) in enumerate(zip(df[share_col].tolist(), wholes)):
+            if whole == 0 and pd.isna(share):
+                share = 0  # of nothing
+            elif (
+                whole == 0
+                or pd.isna(share)
+                or isinstance(share, (bool, np.bool_, str))
+                or not 0 <= share <= 1
+            ):
+                raise ValueError(
+                    f"Invalid share in column {share_col!r} at row {row_idx}: {share!r}; "
+                    f"expected 0 to 1, or null where {whole_col!r} is 0"
+                )
+            part = round(share * whole)
+            counts.append(whole - part if on_time else part)
+        if count_col not in df.columns:
+            df[count_col] = counts
+        for row_idx, count in enumerate(_capture_raw_counts(df, [count_col])[count_col]):
+            if count != counts[row_idx]:
+                raise ValueError(
+                    f"{share_col!r} of {whole_col!r} contradicts {count_col!r} at row {row_idx}"
+                )
     rejected = ["ballots_rejected_total", "rej_postal_late", "rej_signature_witness_envelope"]
     if set(rejected) <= set(df.columns):
         columns = _capture_raw_counts(df, rejected).values()
         df["rej_other"] = [total - late - defect for total, late, defect in zip(*columns)]
-    if "returned_with_dates" not in df.columns:
-        return df  # the engine refuses a share that comes without its count
-    dated = _capture_raw_counts(df, ["returned_with_dates"])["returned_with_dates"]
-    for count_col, share_col in NC_RACE_K11_SUBCOUNT_RATE_PAIRS:
-        if not count_col.startswith("arrived_after_") or share_col not in df.columns:
-            continue
-        counts = []
-        for row_idx, share in enumerate(df[share_col].tolist()):
-            if pd.isna(share):
-                share = 1
-            if isinstance(share, (bool, np.bool_, str)) or not 0 <= share <= 1:
-                raise ValueError(
-                    f"Invalid share in column {share_col!r} at row {row_idx}: {share!r}"
-                )
-            counts.append(dated[row_idx] - round(share * dated[row_idx]))
-        df[count_col] = counts
     return df
 
 
@@ -299,6 +318,10 @@ def suppress_nc_mail_race_k11(raw_df: pd.DataFrame) -> pd.DataFrame:
     """Apply canonical NC county-by-race k>=11 2D suppression config.
 
     Arrival shares are of the returns that have a date, so they need `returned_with_dates`.
+
+    The result is not ready to publish. It still has `returned_with_dates` and `arrived_post_eday`,
+    which are for the engine and not for readers. Callers must first keep only the columns of the
+    published schema, as `build_county_race_k11_dataframe` does.
     """
     df = _with_implied_counts(raw_df)
     out = apply_k11_primary_and_complementary_suppression(
@@ -334,7 +357,7 @@ def apply_k11_primary_and_complementary_suppression(
     """Apply strict k>=11 primary, 2D complementary, rollover-collapse, and slack suppression.
 
     1. Validate threshold >= 11 before checking emptiness, validate required columns, and snapshot
-       non-negative raw integer counts prior to any pd.NA masking.
+       raw integer counts, none negative or above its parent, prior to any pd.NA masking.
     2. Primary suppression: marks rows where the primary count, the secondary count, or what the
        secondary leaves of the primary (ballots never returned) is in ``[1, threshold - 1]``.
     3. Complementary row suppression (unconditional): loops per stratum until those three hidden
@@ -413,6 +436,11 @@ def apply_k11_primary_and_complementary_suppression(
     def _rest(col: str, row_idx: int) -> int:
         """What `col` leaves of its parent, such as the ballots sent that never came back."""
         return raw_counts[parents[col][0]][row_idx] - raw_counts[col][row_idx]
+
+    for col in (col for col in count_cols if parents[col]):
+        for row_idx in range(len(out)):
+            if _rest(col, row_idx) < 0:
+                raise ValueError(f"{col!r} exceeds its parent {parents[col][0]!r} at row {row_idx}")
 
     # A row gives away how many ballots were sent, how many came back, and how many did not.
     row_measures = [(_count, primary_count_col)]

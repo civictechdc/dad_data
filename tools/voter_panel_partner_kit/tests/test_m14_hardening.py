@@ -519,6 +519,10 @@ def test_suppression_refuses_a_count_that_is_not_a_whole_number(
         ("state_abbr", "\nNC", "Invalid state_abbr"),
         ("state_abbr", None, "Invalid state_abbr"),
         ("t0_date", "2024-11-05\n", "Invalid t0_date"),
+        ("t0_date", "2024-99-99", "Invalid t0_date"),
+        ("t0_date", "20241105", "Invalid t0_date"),
+        ("t1_date", "2026-02-29", "Invalid t1_date"),
+        ("t1_date", "2026-W45-2", "Invalid t1_date"),
         ("t1_date", "2026-11-03\n", "Invalid t1_date"),
         ("t1_date", None, "Invalid t1_date"),
         ("duckdb_memory_limit", "2GB\n", "Invalid duckdb_memory_limit"),
@@ -543,3 +547,17 @@ def test_export_refuses_a_bad_setting_before_it_opens_a_snapshot(
         kit.export_partner_churn(missing, missing, tmp_path / "out", **settings)
     with pytest.raises(ValueError, match=message):
         kit.export_partner_churn(missing, missing, tmp_path / "out", **{**settings, name: bad})
+
+
+def test_validation_imports_nothing_but_these() -> None:
+    """validation.py runs inside the exporter, so it too may have no packages and no network."""
+    tree = ast.parse((KIT_DIR / "validation.py").read_text(encoding="utf-8"))
+    imports = (node for node in ast.walk(tree) if isinstance(node, (ast.Import, ast.ImportFrom)))
+    assert sorted(map(ast.unparse, imports)) == [
+        "from __future__ import annotations",
+        "from collections.abc import Mapping",
+        "from datetime import date",
+        "from pathlib import Path",
+        "from typing import Any",
+        "import re",
+    ]

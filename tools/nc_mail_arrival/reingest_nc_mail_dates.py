@@ -79,6 +79,7 @@ from suppression import (  # noqa: F401
 from zip_filters import (  # noqa: F401
     NC_ABSENTEE_CSV_SUFFIXES,
     is_ignored_zip_member,
+    is_unsafe_zip_member,
     select_nc_zip_csv_members,
 )
 

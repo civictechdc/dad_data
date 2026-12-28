@@ -86,6 +86,18 @@ def test_valid_thresholds_succeed(valid_threshold: int) -> None:
     assert bool(sup_df.iloc[0]["k_suppressed"]) is False
 
 
+def test_the_engine_refuses_a_rate_that_comes_without_its_count() -> None:
+    """Without the count, nothing would tell the engine that the rate gives a small one away."""
+    with pytest.raises(ValueError, match="Missing.*rej_postal_late"):
+        nc_mod.apply_k11_primary_and_complementary_suppression(
+            _sample_df().drop(columns="rej_postal_late"),
+            stratum_cols=("Year", "county_fips_2022", "mail_channel"),
+            primary_count_col="ballots_sent",
+            suppress_value_cols=nc_mod.NC_RACE_K11_SUPPRESS_VALUE_COLS,
+            subcount_rate_pairs=[("rej_postal_late", "late_rejection_rate")],
+        )
+
+
 @pytest.mark.parametrize(
     "ignored_member",
     [

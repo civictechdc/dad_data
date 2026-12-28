@@ -193,6 +193,9 @@ def test_a_small_count_can_be_read_before_suppression_and_not_after(
     raw = raw_table([county])
     assert (small, (0,)) in small_counts(county, raw)
     assert small_counts(county, suppress_nc_mail_race_k11(raw)) == set()
+    # Leaving a count out does not hide it if its share is there.
+    counts = ["arrived_post_eday", "rej_postal_late", "rej_signature_witness_envelope"]
+    assert small_counts(county, suppress_nc_mail_race_k11(raw.drop(columns=counts))) == set()
 
 
 def test_the_attack_recovers_hidden_cells_from_the_county_total() -> None:
@@ -264,17 +267,57 @@ def test_a_county_without_small_counts_is_published_in_full() -> None:
     pd.testing.assert_frame_equal(table[raw.columns], raw, check_dtype=False)
 
 
-@pytest.mark.parametrize("share", [True, float("inf"), -0.1, 1.2, "0.5"])
-def test_an_impossible_share_stops_the_build(share: Any) -> None:
-    raw = raw_table([HEALTHY]).astype({"share_arrived_by_t3": object})
-    raw.at[1, "share_arrived_by_t3"] = share
-    with pytest.raises(ValueError, match="share_arrived_by_t3.*row 1"):
+@pytest.mark.parametrize("share", [None, float("nan"), pd.NA, True, float("inf"), -0.1, 1.2, "0.5"])
+@pytest.mark.parametrize("column", [*SHARES.values(), *RATES.values()])
+def test_a_missing_or_impossible_share_stops_the_build(column: str, share: Any) -> None:
+    raw = raw_table([HEALTHY]).astype({column: object})
+    raw.at[1, column] = share
+    with pytest.raises(ValueError, match=f"{column}.*row 1"):
         suppress_nc_mail_race_k11(raw)
 
 
-def test_a_share_without_its_count_stops_the_build() -> None:
-    with pytest.raises(ValueError, match="arrived_after_t7"):
-        suppress_nc_mail_race_k11(raw_table([HEALTHY]).drop(columns="returned_with_dates"))
+@pytest.mark.parametrize("dated", [None, 0, 1_100])
+@pytest.mark.parametrize("day", range(4))
+def test_a_share_needs_the_right_count_of_dated_returns(day: int, dated: int | None) -> None:
+    """A share of .454545 is 10 of the 22 dated returns, but passes for 11 of 24 or 500 of 1,100."""
+    by_date = [{day: 10, day + 1: 12}.get(when, 0) for when in range(5)]
+    raw = raw_table([[race(60, 24, by_date=tuple(by_date)), *HEALTHY]])
+    shares = list(SHARES.values())
+    assert raw.at[0, shares.pop(day)] == 0.454545
+    raw = raw.drop(columns=shares)  # nothing else gives the 10 away
+    if dated is None:
+        raw = raw.drop(columns="returned_with_dates")
+    else:
+        raw.loc[0, "returned_with_dates"] = dated
+    with pytest.raises(ValueError, match="returned_with_dates"):
+        suppress_nc_mail_race_k11(raw)
+
+
+@pytest.mark.parametrize(
+    ("column", "share"),
+    [
+        ("share_arrived_by_t0", 0.99),
+        ("late_rejection_rate", 0.01),
+        ("signature_witness_defect_rate", 0.01),
+    ],
+)
+def test_a_share_that_contradicts_its_count_stops_the_build(column: str, share: float) -> None:
+    """The count says 40 or 50, which needs no hiding. A reader of the share works out 4."""
+    raw = raw_table([HEALTHY])
+    raw.loc[1, column] = share
+    with pytest.raises(ValueError, match=f"{column}.*row 1"):
+        suppress_nc_mail_race_k11(raw)
+
+
+@pytest.mark.parametrize(
+    ("part", "whole"),
+    [("ballots_returned", "ballots_sent"), ("ballots_cured", "ballots_accepted")],
+)
+def test_a_part_bigger_than_its_whole_stops_the_build(part: str, whole: str) -> None:
+    raw = raw_table([HEALTHY])
+    raw.loc[1, whole] = raw.loc[1, part] - 1
+    with pytest.raises(ValueError, match=f"{part}.*{whole}.*row 1"):
+        suppress_nc_mail_race_k11(raw)
 
 
 def feed(*groups: tuple[str, int, str | None]) -> nc_mod._MailArrivalAccumulator:

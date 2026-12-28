@@ -6,6 +6,7 @@ Standard library only. The text checks use `fullmatch` because `$` lets a final 
 from __future__ import annotations
 
 from collections.abc import Mapping
+from datetime import date
 from pathlib import Path
 import re
 from typing import Any
@@ -21,9 +22,13 @@ def validate_state_abbr(value: Any) -> str:
 
 
 def validate_iso_date(value: Any, *, label: str) -> str:
-    if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
-        raise ValueError(f"Invalid {label} {value!r}; expected an ISO YYYY-MM-DD string.")
-    return value
+    """Return a day that exists. `fromisoformat` alone would also take 20241105 or 2024-W45-2."""
+    try:
+        if date.fromisoformat(value).isoformat() == value:
+            return value
+    except (TypeError, ValueError):
+        pass
+    raise ValueError(f"Invalid {label} {value!r}; expected an ISO YYYY-MM-DD string.")
 
 
 def validate_memory_limit(value: Any) -> str:
