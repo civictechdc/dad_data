@@ -6,8 +6,9 @@ program changes no values. Cleaning is SQL, in the contract's columns.
 """
 
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 import csv
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
@@ -91,7 +92,7 @@ def refuse_private(names: list[str], address: str, checked: Iterable[str] = ()) 
         raise ValueError(f"{address}: columns about single voters: {', '.join(found)}")
 
 
-def refuse_private_file(names: list[str], read: dict) -> None:
+def refuse_private_file(names: Iterable[str], read: dict) -> None:
     """Refuse a whole file, even when only its other columns are kept.
 
     `not_personal` names columns that a person checked and that `columns` leaves out, such as a flag
@@ -99,7 +100,7 @@ def refuse_private_file(names: list[str], read: dict) -> None:
     public by law. `only_values` names those to keep, with every value they may hold.
     """
     checked = [*read.get("not_personal", []), *read.get("only_values", {})]
-    refuse_private(names, "the whole file", checked)
+    refuse_private([column_name(name) for name in names], "the whole file", checked)
 
 
 def search_words(read: dict) -> list[str]:
@@ -352,16 +353,22 @@ def download(address: str, read: dict) -> bytes:
 _DEFAULT_DOWNLOAD = download
 
 
-def _atomic_write_bytes(dest: Path, data: bytes) -> tuple[int, str]:
+@contextmanager
+def _atomic_file(dest: Path) -> Iterator[BinaryIO]:
     fd, tmp_name = tempfile.mkstemp(dir=dest.parent, prefix=f".{dest.name}.")
     tmp = Path(tmp_name)
     try:
         with os.fdopen(fd, "wb") as out:
-            out.write(data)
+            yield out
         os.replace(tmp, dest)
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
+
+
+def _atomic_write_bytes(dest: Path, data: bytes) -> tuple[int, str]:
+    with _atomic_file(dest) as out:
+        out.write(data)
     return len(data), hashlib.sha256(data).hexdigest()
 
 
@@ -380,33 +387,26 @@ def _stream_download_to_file(address: str, read: dict, dest: Path) -> tuple[int,
         checked_stub = False
         content_type = response.headers.get("content-type", "")
         fmt = read.get("format")
-        fd, tmp_name = tempfile.mkstemp(dir=dest.parent, prefix=f".{dest.name}.")
-        tmp = Path(tmp_name)
-        try:
-            with os.fdopen(fd, "wb") as out:
-                for chunk in response.iter_bytes():
-                    if not chunk:
-                        continue
-                    if not checked_stub:
-                        need = 2048 - len(prefix)
-                        if need > 0:
-                            prefix.extend(chunk[:need])
-                        if len(prefix) >= 2048:
-                            refuse_html_stub(str(response.url), bytes(prefix), content_type, fmt)
-                            checked_stub = True
-                    digest.update(chunk)
-                    out.write(chunk)
-                    size += len(chunk)
+        with _atomic_file(dest) as out:
+            for chunk in response.iter_bytes():
+                if not chunk:
+                    continue
+                if not checked_stub:
+                    need = 2048 - len(prefix)
+                    if need > 0:
+                        prefix.extend(chunk[:need])
+                    if len(prefix) >= 2048:
+                        refuse_html_stub(str(response.url), bytes(prefix), content_type, fmt)
+                        checked_stub = True
+                digest.update(chunk)
+                out.write(chunk)
+                size += len(chunk)
             if not checked_stub and prefix:
                 refuse_html_stub(str(response.url), bytes(prefix), content_type, fmt)
             if expected is not None and size != expected:
                 raise httpx.RemoteProtocolError(
                     f"{response.url}: expected {expected} bytes from Content-Length, got {size}"
                 )
-            os.replace(tmp, dest)
-        except BaseException:
-            tmp.unlink(missing_ok=True)
-            raise
         return size, digest.hexdigest()
 
 
@@ -417,20 +417,12 @@ def _hash_file(path: Path) -> tuple[int, str]:
 
 
 def _copy_local_to_file(src: Path, dest: Path) -> tuple[int, str]:
-    digest = hashlib.sha256()
-    size = 0
-    fd, tmp_name = tempfile.mkstemp(dir=dest.parent, prefix=f".{dest.name}.")
-    tmp = Path(tmp_name)
-    try:
-        with src.open("rb") as inp, os.fdopen(fd, "wb") as out:
-            while chunk := inp.read(1 << 20):
-                digest.update(chunk)
-                out.write(chunk)
-                size += len(chunk)
-        os.replace(tmp, dest)
-    except BaseException:
-        tmp.unlink(missing_ok=True)
-        raise
+    digest, size = hashlib.sha256(), 0
+    with src.open("rb") as inp, _atomic_file(dest) as out:
+        while chunk := inp.read(1 << 20):
+            digest.update(chunk)
+            out.write(chunk)
+            size += len(chunk)
     return size, digest.hexdigest()
 
 
@@ -492,8 +484,7 @@ def read_csv(content: bytes, read: dict) -> pa.Table:
     )
     header = pc.open_csv(unpacked(content, read), options, parse).schema.names
     bad.clear()
-    checked = [column_name(places.get(name, name)) for name in header]
-    refuse_private_file(checked, read)
+    refuse_private_file((places.get(name, name) for name in header), read)
     kept = list(places) or read.get("columns", header)
     convert = pc.ConvertOptions(
         column_types=dict.fromkeys(kept, pa.string()), include_columns=kept, null_values=[]
@@ -588,36 +579,50 @@ def read_ranked_votes(content: bytes, read: dict) -> pa.Table:
     `ranks` is how many a voter could rank. A rank left blank is empty. One with several marks is
     `overvote`. A contest that has no ranks has only a `choice_1`.
     """
-    files = zipfile.ZipFile(io.BytesIO(content))
+    with zipfile.ZipFile(io.BytesIO(content)) as files:
 
-    def listed(name: str) -> dict:
-        return {item["Id"]: item for item in json.loads(files.read(f"{name}Manifest.json"))["List"]}
+        def listed(name: str) -> dict:
+            return {
+                item["Id"]: item for item in json.loads(files.read(f"{name}Manifest.json"))["List"]
+            }
 
-    contests, people = listed("Contest"), listed("Candidate")
-    if several := [c["Description"] for c in contests.values() if c["VoteFor"] > 1]:
-        raise ValueError(f"a voter could choose several people for {', '.join(several)}")
-    counts = Counter()
-    for name in fnmatch.filter(files.namelist(), "CvrExport_*.json"):
-        for ballot in json.loads(files.read(name))["Sessions"]:
-            changed = ballot.get("Modified", {})
-            version = changed if changed.get("IsCurrent") else ballot["Original"]
-            for card in version["Cards"]:
-                for contest in card["Contests"]:
-                    marks = {}
-                    for mark in contest["Marks"]:
-                        marks.setdefault(mark["Rank"], []).append(mark)
-                    choices = []
-                    for rank in range(1, max(contests[contest["Id"]]["NumOfRanks"], 1) + 1):
-                        votes = {m["CandidateId"] for m in marks.get(rank, []) if m["IsVote"]}
-                        clear = {
-                            m["CandidateId"] for m in marks.get(rank, []) if not m["IsAmbiguous"]
-                        }
-                        if len(votes) == 1:
-                            choices.append(votes.pop())
-                        else:
-                            several = votes or (len(clear) > 1 and contest["Overvotes"])
-                            choices.append("overvote" if several else None)
-                    counts[contest["Id"], *choices] += 1
+        contests, people = listed("Contest"), listed("Candidate")
+        if several := [c["Description"] for c in contests.values() if c["VoteFor"] > 1]:
+            raise ValueError(f"a voter could choose several people for {', '.join(several)}")
+        counts = Counter()
+        for name in fnmatch.filter(files.namelist(), "CvrExport_*.json"):
+            sessions = json.loads(files.read(name))["Sessions"]
+            seen_keys: set[str] = set()
+            for ballot in sessions:
+                seen_keys.update(ballot)
+                for part in (ballot.get("Original"), ballot.get("Modified")):
+                    if isinstance(part, dict):
+                        seen_keys.update(part)
+                        for card in part.get("Cards") or ():
+                            seen_keys.update(card, *(card.get("Contests") or ()))
+            refuse_private_file(sorted(seen_keys), read)
+            for ballot in sessions:
+                changed = ballot.get("Modified", {})
+                version = changed if changed.get("IsCurrent") else ballot["Original"]
+                for card in version["Cards"]:
+                    for contest in card["Contests"]:
+                        marks = {}
+                        for mark in contest["Marks"]:
+                            marks.setdefault(mark["Rank"], []).append(mark)
+                        choices = []
+                        for rank in range(1, max(contests[contest["Id"]]["NumOfRanks"], 1) + 1):
+                            votes = {m["CandidateId"] for m in marks.get(rank, []) if m["IsVote"]}
+                            clear = {
+                                m["CandidateId"]
+                                for m in marks.get(rank, [])
+                                if not m["IsAmbiguous"]
+                            }
+                            if len(votes) == 1:
+                                choices.append(votes.pop())
+                            else:
+                                several = votes or (len(clear) > 1 and contest["Overvotes"])
+                                choices.append("overvote" if several else None)
+                        counts[contest["Id"], *choices] += 1
     most = max(contest["NumOfRanks"] for contest in contests.values())
     rows = []
     for (contest, *choices), ballots in counts.items():
@@ -631,7 +636,7 @@ def read_ranked_votes(content: bytes, read: dict) -> pa.Table:
 
 def read_fixed(content: bytes, read: dict) -> pa.Table:
     """A file with no separators. `columns` gives each column's first and last position in a line."""
-    refuse_private_file([column_name(name) for name in read["columns"]], read)
+    refuse_private_file(read["columns"], read)
     lines = pc.read_csv(
         unpacked(content, read),
         pc.ReadOptions(encoding=read.get("encoding", "utf8"), column_names=["line"]),
@@ -668,7 +673,7 @@ def read_pdf(content: bytes, read: dict) -> pa.Table:
     A word belongs to the column that its right side is in. Lines of text that are not part of the
     table are rows too, so the contract's `where` has to pick the rows to keep.
     """
-    refuse_private_file([column_name(name) for name in read["columns"]], read)
+    refuse_private_file(read["columns"], read)
     page = read.get("page", 1)
     with pdfplumber.open(io.BytesIO(content)) as book:
         first, last = page if isinstance(page, list) else (page, page)
@@ -743,8 +748,7 @@ def read_excel(content: bytes, read: dict) -> pa.Table:
     book = python_calamine.CalamineWorkbook.from_filelike(io.BytesIO(content))
     rows = book.get_sheet_by_name(read["sheet"]).to_python(skip_empty_area=False)
     header = excel_header(rows, read)
-    checked = [column_name(name) for name in header]
-    refuse_private_file(checked, read)
+    refuse_private_file(header, read)
     names = read.get("columns", [name for name in header if name])
     rows = rows[max(read.get("header", [1])) : read.get("last_row")]
     places = {name: [i for i, other in enumerate(header) if other == name] for name in names}
@@ -825,7 +829,7 @@ def read_xml(content: bytes, read: dict) -> pa.Table:
 
 
 def records_table(found: list, read: dict) -> pa.Table:
-    refuse_private_file([column_name(key) for key in _observed_keys(found)], read)
+    refuse_private_file(_observed_keys(found), read)
     names = read.get("columns") or [*read["group"], *read.get("totals", {}), "row_count"]
     records, seen = [], set()
     for record in found:
@@ -939,9 +943,9 @@ def read_html(content: bytes, read: dict) -> pa.Table:
         if len(tables) != 1:
             raise ValueError(f"{len(tables)} tables start with {read['table']!r}, not 1")
         header = excel_header(tables[0], read)
-        refuse_private_file([column_name(name) for name in header], read)
+        refuse_private_file(header, read)
         return rows_table(header, tables[0][1:])
-    refuse_private_file([column_name(name) for name in read["columns"]], read)
+    refuse_private_file(read["columns"], read)
     sections = [[part.strip() for part in found] for found in page.found]
     row = []
     for heading in read["columns"].values():
@@ -1072,7 +1076,7 @@ def column_to_string(column: pa.ChunkedArray) -> pa.ChunkedArray:
 
 
 def read_parquet(content: bytes, read: dict) -> pa.Table:
-    refuse_private_file([column_name(n) for n in pq.read_schema(io.BytesIO(content)).names], read)
+    refuse_private_file(pq.read_schema(io.BytesIO(content)).names, read)
     table = pq.read_table(io.BytesIO(content), columns=read.get("columns"))
     return pa.table(
         [column_to_string(column) for column in table.columns],
@@ -1197,6 +1201,20 @@ def retry_delay(wait: float, error: Exception) -> float:
     return delay + random.uniform(0.0, delay * RETRY_JITTER_FRACTION)
 
 
+def _with_retries[T](call: Callable[[], T]) -> T:
+    for wait in RETRY_WAITS:
+        try:
+            return call()
+        except httpx.TransportError as error:
+            caught: Exception = error
+        except httpx.HTTPStatusError as error:
+            if error.response.status_code not in (429, 500, 502, 503, 504):
+                raise
+            caught = error
+        time.sleep(retry_delay(wait, caught))
+    return call()
+
+
 def _download_with_retries_to_file(address: str, read: dict, dest: Path) -> tuple[int, str]:
     use_stream = (
         "://" in address
@@ -1213,32 +1231,12 @@ def _download_with_retries_to_file(address: str, read: dict, dest: Path) -> tupl
             return _stream_download_to_file(address, read, dest)
         return _atomic_write_bytes(dest, download(address, read))
 
-    for wait in RETRY_WAITS:
-        try:
-            return attempt()
-        except httpx.TransportError as error:
-            caught: Exception = error
-        except httpx.HTTPStatusError as error:
-            if error.response.status_code not in (429, 500, 502, 503, 504):
-                raise
-            caught = error
-        time.sleep(retry_delay(wait, caught))
-    return attempt()
+    return _with_retries(attempt)
 
 
 def download_with_retries(address: str, read: dict) -> bytes:
     """Try again, after a jittered wait, when a publisher drops the connection or is too busy."""
-    for wait in RETRY_WAITS:
-        try:
-            return download(address, read)
-        except httpx.TransportError as error:
-            caught: Exception = error
-        except httpx.HTTPStatusError as error:
-            if error.response.status_code not in (429, 500, 502, 503, 504):
-                raise
-            caught = error
-        time.sleep(retry_delay(wait, caught))
-    return download(address, read)
+    return _with_retries(lambda: download(address, read))
 
 
 SURVEY_INPUT_TABLES = ("survey_counts", "survey_place_codes", "survey_changed_values")
@@ -1315,16 +1313,13 @@ def _stream_r2_mirror_once(
         expected_len = _expected_length(response)
         digest = hashlib.sha256()
         size = 0
-        fd, tmp_name = tempfile.mkstemp(dir=dest.parent, prefix=f".{dest.name}.")
-        tmp = Path(tmp_name)
-        try:
-            with os.fdopen(fd, "wb") as out:
-                for chunk in response.iter_bytes(chunk_size=1 << 20):
-                    if not chunk:
-                        continue
-                    digest.update(chunk)
-                    out.write(chunk)
-                    size += len(chunk)
+        with _atomic_file(dest) as out:
+            for chunk in response.iter_bytes(chunk_size=1 << 20):
+                if not chunk:
+                    continue
+                digest.update(chunk)
+                out.write(chunk)
+                size += len(chunk)
             if expected_len is not None and size != expected_len:
                 raise httpx.RemoteProtocolError(
                     f"{mirror_key}: expected {expected_len} bytes from Content-Length, got {size}"
@@ -1335,10 +1330,6 @@ def _stream_r2_mirror_once(
                     f"{mirror_key}: R2 mirror SHA-256 mismatch "
                     f"(expected {expected_sha256}, got {actual})"
                 )
-            os.replace(tmp, dest)
-        except BaseException:
-            tmp.unlink(missing_ok=True)
-            raise
         return size, actual
 
 
@@ -1351,19 +1342,9 @@ def _download_r2_mirror_to_file(
     token: str,
 ) -> tuple[int, str]:
     """Stream one pinned object from private R2 with retries, SHA-256 check, and atomic write."""
-    for wait in RETRY_WAITS:
-        try:
-            return _stream_r2_mirror_once(
-                mirror_key, expected_sha256, dest, account_id, bucket, token
-            )
-        except httpx.TransportError as error:
-            caught: Exception = error
-        except httpx.HTTPStatusError as error:
-            if error.response.status_code not in (429, 500, 502, 503, 504):
-                raise
-            caught = error
-        time.sleep(retry_delay(wait, caught))
-    return _stream_r2_mirror_once(mirror_key, expected_sha256, dest, account_id, bucket, token)
+    return _with_retries(
+        lambda: _stream_r2_mirror_once(mirror_key, expected_sha256, dest, account_id, bucket, token)
+    )
 
 
 def fetch(address: str, read: dict, folder: Path, refresh: bool = False) -> tuple[Path, dict]:
@@ -1386,9 +1367,23 @@ def fetch(address: str, read: dict, folder: Path, refresh: bool = False) -> tupl
             )
     key = hashlib.sha256(request(address, read).encode()).hexdigest()[:16]
     raw, record_file = folder / key, folder / f"{key}.json"
-    if refresh or "://" not in address or not record_file.exists():
+    expected_sha = read.get("sha256")
+    mismatch = f"{address} is not the file that the contract's `sha256` names"
+    if refresh or "://" not in address or not record_file.exists() or not raw.exists():
         folder.mkdir(parents=True, exist_ok=True)
-        if not read.get("by_hand"):
+        if not read.get("by_hand") and expected_sha is not None:
+            fd, tmp_name = tempfile.mkstemp(dir=folder, prefix=f".{key}.")
+            os.close(fd)
+            staged = Path(tmp_name)
+            try:
+                size, digest = _download_with_retries_to_file(address, read, staged)
+                if digest != expected_sha:
+                    raise ValueError(mismatch)
+                os.replace(staged, raw)
+            except BaseException:
+                staged.unlink(missing_ok=True)
+                raise
+        elif not read.get("by_hand"):
             size, digest = _download_with_retries_to_file(address, read, raw)
         elif not raw.exists():
             mirror_key = read.get("mirror_key")
@@ -1407,6 +1402,8 @@ def fetch(address: str, read: dict, folder: Path, refresh: bool = False) -> tupl
                 )
         else:
             size, digest = _hash_file(raw)
+            if digest != read["sha256"]:
+                raise ValueError(mismatch)
         record = {
             "address": address,
             "downloaded": datetime.fromtimestamp(raw.stat().st_mtime, UTC).isoformat(
@@ -1421,7 +1418,7 @@ def fetch(address: str, read: dict, folder: Path, refresh: bool = False) -> tupl
     if actual_digest != record["sha256"]:
         raise ValueError(f"{raw} changed after it was downloaded")
     if record["sha256"] != read.get("sha256", record["sha256"]):
-        raise ValueError(f"{address} is not the file that the contract's `sha256` names")
+        raise ValueError(mismatch)
     return raw, record
 
 

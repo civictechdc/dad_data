@@ -209,7 +209,7 @@ CvrNumber,CountingGroup,PrecinctPortion,,,NP,NP
         ("Mail", "PARKS, SEAT 1 (Vote For=2)", "2", "1"),
     ]
     assert table.column_names == ["countinggroup", "contest", "marks", "ballots"]
-    with pytest.raises(ValueError, match="VoterId"):
+    with pytest.raises(ValueError, match="single voters: voterid"):
         read.raw_table("a", how, zipped(text.replace("CvrNumber", "VoterId")))
 
 
@@ -229,8 +229,46 @@ def test_the_other_voting_system_gives_the_same_counts():
         ("PARKS (2) (Vote For=2)", "2", "1"),
         ("PARKS (2) (Vote For=2)", "3", "1"),
     ]
-    with pytest.raises(ValueError, match="VoterId"):
+    with pytest.raises(ValueError, match="single voters: voterid"):
         read.raw_table("a", {"format": "cast_choices"}, text.replace("Batch", "VoterId").encode())
+
+
+@pytest.mark.parametrize(
+    ("header", "expected"),
+    [
+        ("Voter ID", "voter_id"),
+        ("First Name", "first_name"),
+        ("Last Name", "last_name"),
+        ("Voter Name", "voter_name"),
+        ("Voter-ID", "voter_id"),
+        ("Date of Birth", "date_of_birth"),
+    ],
+)
+def test_cast_vote_readers_normalize_private_headers_and_honor_not_personal(header, expected):
+    dominion = """2026 General,5.20,,,,,
+,,,MAYOR (Vote For=1),MAYOR (Vote For=1),"PARKS, SEAT 1 (Vote For=2)","PARKS, SEAT 1 (Vote For=2)"
+,,,A,B,C,D
+CvrNumber,CountingGroup,PrecinctPortion,,,NP,NP
+="1",Mail,1,1,0,1,1
+"""
+    how_d = {"format": "cast_votes", "member": "in.csv", "columns": ["CountingGroup"]}
+    tainted_d = zipped(dominion.replace("CvrNumber", header))
+    with pytest.raises(ValueError, match=f"single voters: {expected}"):
+        read.raw_table("a", how_d, tainted_d)
+    assert read.raw_table("a", {**how_d, "not_personal": [expected]}, tainted_d).num_rows > 0
+
+    ess = """Cast Vote Record,Batch,Ballot Style,MAYOR (1)
+1,x,9,A (3)
+"""
+    tainted_e = ess.replace("Batch", header).encode()
+    with pytest.raises(ValueError, match=f"single voters: {expected}"):
+        read.raw_table("a", {"format": "cast_choices"}, tainted_e)
+    assert (
+        read.raw_table(
+            "a", {"format": "cast_choices", "not_personal": [expected]}, tainted_e
+        ).num_rows
+        > 0
+    )
 
 
 def workbook(sheet, **how):
@@ -950,6 +988,65 @@ def test_ranked_ballots_are_counted_by_their_choices():
     ]
 
 
+@pytest.mark.parametrize(
+    "where",
+    ["session", "inactive_modified", "inactive_original", "card", "contest"],
+)
+def test_ranked_votes_refuses_private_keys_even_in_inactive_versions(where):
+    def build_zip(location: str, candidate_extra: dict | None = None) -> bytes:
+        contest: dict = {
+            "Id": 1,
+            "Marks": [{"CandidateId": 7, "Rank": 1, "IsVote": True, "IsAmbiguous": False}],
+            "Overvotes": 0,
+        }
+        if location == "contest":
+            contest["Voter ID"] = "secret"
+        card: dict = {"Contests": [contest]}
+        if location == "card":
+            card["First Name"] = "secret"
+        orig: dict = {"Cards": [card]}
+        modified: dict = {"IsCurrent": False}
+        session: dict = {"Original": orig, "Modified": modified}
+        if location == "session":
+            session["Voter-ID"] = "secret"
+        elif location == "inactive_modified":
+            modified["Last Name"] = "secret"
+        elif location == "inactive_original":
+            orig = {"Cards": [{"Contests": [contest]}], "Date of Birth": "1990-01-01"}
+            modified = {
+                "IsCurrent": True,
+                "Cards": [{"Contests": [{"Id": 1, "Marks": [], "Overvotes": 0}]}],
+            }
+            session = {"Original": orig, "Modified": modified}
+        candidate = {"Id": 7, "Description": "Ann", **(candidate_extra or {})}
+        lists = {
+            "ContestManifest.json": [
+                {"Id": 1, "Description": "Mayor", "VoteFor": 1, "NumOfRanks": 1}
+            ],
+            "CandidateManifest.json": [candidate],
+        }
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as held:
+            for name, items in lists.items():
+                held.writestr(name, json.dumps({"List": items}))
+            held.writestr("CvrExport_1.json", json.dumps({"Sessions": [session]}))
+        return buf.getvalue()
+
+    expected = {
+        "session": "voter_id",
+        "inactive_modified": "last_name",
+        "inactive_original": "date_of_birth",
+        "card": "first_name",
+        "contest": "voter_id",
+    }[where]
+    with pytest.raises(ValueError, match=f"single voters: {expected}"):
+        read.raw_table("a", {"format": "ranked_votes"}, build_zip(where))
+
+    # CandidateManifest keys are public and must not be blocked.
+    clean_with_candidate_key = build_zip("clean", {"First Name": "Ann"})
+    assert read.raw_table("a", {"format": "ranked_votes"}, clean_with_candidate_key).num_rows == 1
+
+
 def test_a_checked_column_can_be_kept_only_with_the_values_listed():
     how = {"format": "csv", "only_values": {"voter_id": ["none", "strict_photo"]}}
     rules = b"state,voter_id\nAL,strict_photo\nCA,none\nND,\n"
@@ -1473,3 +1570,77 @@ def test_retry_delay_handles_malformed_or_non_finite_retry_after(monkeypatch):
             response=httpx.Response(429, headers={"Retry-After": header}, request=req),
         )
         assert read.retry_delay(5, err) == 5.0
+
+
+def test_fetch_verifies_sha256_before_committing_and_recovers_missing_raw(tmp_path, monkeypatch):
+    import hashlib
+
+    url = "https://example.org/pinned.csv"
+    good = b"a,b\n1,2\n"
+    bad = b"a,b\n9,9\n"
+    good_sha = hashlib.sha256(good).hexdigest()
+    how = {"format": "csv", "sha256": good_sha}
+
+    # (a) Direct pinned sha256 mismatch never materializes raw or record_file.
+    direct_dir = tmp_path / "direct"
+    monkeypatch.setattr(read, "download", lambda address, read_cfg: bad)
+    with pytest.raises(ValueError, match="sha256"):
+        read.fetch(url, how, direct_dir)
+    assert list(direct_dir.iterdir()) == []
+
+    # Verified fetch succeeds, and a mismatched refresh=True preserves prior raw + record_file.
+    monkeypatch.setattr(read, "download", lambda address, read_cfg: good)
+    raw, record = read.fetch(url, how, direct_dir)
+    rec_path = raw.with_suffix(".json")
+    rec_bytes = rec_path.read_bytes()
+    monkeypatch.setattr(read, "download", lambda address, read_cfg: bad)
+    with pytest.raises(ValueError, match="sha256"):
+        read.fetch(url, how, direct_dir, refresh=True)
+    assert raw.read_bytes() == good
+    assert rec_path.read_bytes() == rec_bytes
+    assert sorted(p.name for p in direct_dir.iterdir()) == sorted([raw.name, rec_path.name])
+
+    # (c) Missing raw when record_file exists triggers re-download for non-by_hand.
+    raw.unlink()
+    monkeypatch.setattr(read, "download", lambda address, read_cfg: good)
+    raw2, rec2 = read.fetch(url, how, direct_dir)
+    assert raw2 == raw and raw2.read_bytes() == good and rec2["sha256"] == record["sha256"]
+
+    # (b) by_hand sha256 mismatch does not write record_file and recovers when raw is replaced.
+    bh_dir = tmp_path / "by_hand"
+    bh_how = {"by_hand": True, "format": "csv", "sha256": good_sha}
+    with pytest.raises(FileNotFoundError, match="in a browser") as stopped:
+        read.fetch(url, bh_how, bh_dir)
+    bh_raw = Path(str(stopped.value).split("save it as ")[1])
+    bh_rec = bh_raw.with_suffix(".json")
+    bh_raw.write_bytes(bad)
+    with pytest.raises(ValueError, match="sha256"):
+        read.fetch(url, bh_how, bh_dir)
+    assert bh_raw.read_bytes() == bad
+    assert not bh_rec.exists()
+
+    bh_raw.write_bytes(good)
+    bh_raw2, bh_record = read.fetch(url, bh_how, bh_dir)
+    assert bh_raw2 == bh_raw and bh_record["sha256"] == good_sha and bh_rec.exists()
+
+    # (c) Missing raw when record_file exists prompts (or uses R2 mirror) for by_hand.
+    bh_raw.unlink()
+    for var in ("R2_ADMIN_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "DAD_RAW_R2_BUCKET"):
+        monkeypatch.delenv(var, raising=False)
+    with pytest.raises(FileNotFoundError, match="in a browser"):
+        read.fetch(url, bh_how, bh_dir)
+
+    mirror_key = f"raw/dad_data_mirrors/{good_sha}/pinned.csv"
+    bh_mirror_how = {**bh_how, "mirror_key": mirror_key}
+    monkeypatch.setenv("R2_ADMIN_TOKEN", "tok")
+    monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "acct")
+    monkeypatch.setattr(
+        read,
+        "_r2_http_client",
+        lambda token: httpx.Client(
+            headers={"Authorization": f"Bearer {token}", "User-Agent": read.USER_AGENT},
+            transport=httpx.MockTransport(lambda req: httpx.Response(200, content=good)),
+        ),
+    )
+    bh_raw3, bh_record3 = read.fetch(url, bh_mirror_how, bh_dir)
+    assert bh_raw3 == bh_raw and bh_raw3.read_bytes() == good and bh_record3["sha256"] == good_sha
