@@ -15,6 +15,7 @@
     "functions/_eavs_core/fips_helpers.py",
     "functions/_eavs_core/sentinels.py",
     "functions/_eavs_core/coverage.py",
+    "functions/_eavs_core/topic_helpers.py",
     "uv.lock"
   ],
   "inputs": {

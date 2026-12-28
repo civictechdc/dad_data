@@ -6,9 +6,8 @@ Derived from MIT-licensed eavs_clc@b670ddbd07; see LICENSES/eavs_clc-MIT.txt.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 
-import numpy as np
 import pandas as pd
 
 from functions._eavs_core.coverage import (
@@ -20,18 +19,20 @@ from functions._eavs_core.io_helpers import col_nonneg, extract_value, normalize
 from functions._eavs_core.sentinels import (
     combine_multi_slot_sentinels,
     filter_sentinel_ledger_by_years,
-    sentinel_series_for_column,
+)
+from functions._eavs_core.topic_helpers import (
+    KEY_COLUMNS,
+    LIST_MAINTENANCE_METHODOLOGY_NOTE,
+    col_sentinel,
+    drop_empty_data_columns,
+    extract_valid_years,
+    filter_ts_and_sentinels,
+    group_cols_for,
+    normalize_year_column,
+    propagate_parent_not_applicable,
+    sum_by_group,
 )
 
-LIST_MAINTENANCE_METHODOLOGY_NOTE = (
-    "Neutral list-maintenance interpretation required: per Huber, Meredith, Morse & Steele "
-    "(2021, Science Advances, doi:10.1126/sciadv.abe4498; >=4% false-positive mover rate on "
-    "non-responding confirmation-notice recipients and 2x racial disparity) and Stewart "
-    "(2018/2019), confirmation-notice and removal counts reflect statutory list-maintenance "
-    "processes and mail-delivery/response friction and must NEVER be interpreted as a standalone "
-    "'list cleanliness' score without confnotc_nochange, confnotc_update, regist_actv / "
-    "regist_tot, and Policy Survey / ERIC context."
-)
 _CONFRSN_OTHER_COLS: tuple[str, ...] = ("confrsn_oth1", "confrsn_oth2", "confrsn_oth3")
 CONFRSN_SPECS: tuple[tuple[str, str, str | tuple[str, ...]], ...] = (
     ("confrsn_undeliv", "Undeliverable mail", "confrsn_undeliv"),
@@ -73,91 +74,6 @@ CONFIRMATION_NOTICE_REASON_COLUMNS: tuple[str, ...] = (
 )
 
 
-def _group_cols_for(df: pd.DataFrame) -> list[str]:
-    return (
-        ["State_Full", "State_Abbr", "Year"]
-        if "State_Full" in df.columns
-        else ["State_Abbr", "Year"]
-    )
-
-
-def _filter_years(ts: pd.DataFrame, years: Sequence[int] | None) -> pd.DataFrame:
-    if ts.empty or years is None:
-        return ts.copy()
-    return ts[ts["Year"].isin(list(years))].copy()
-
-
-def _filter_ts_and_sentinels(
-    ts: pd.DataFrame,
-    sentinels: pd.DataFrame | None,
-    years: Sequence[int] | None,
-) -> tuple[pd.DataFrame, pd.DataFrame | None]:
-    sub = _filter_years(ts, years)
-    if years is None:
-        return sub, sentinels
-    return sub, filter_sentinel_ledger_by_years(sentinels, years)
-
-
-def _to_np_float(series: pd.Series) -> pd.Series:
-    arr = pd.to_numeric(series, errors="coerce").to_numpy(dtype="float64", na_value=np.nan)
-    return pd.Series(arr, index=series.index, dtype="float64")
-
-
-def _mask_cycle(
-    series: pd.Series,
-    years: pd.Series,
-    *,
-    min_year: int | None = None,
-    max_year: int | None = None,
-    exclude_years: Sequence[int] = (),
-) -> pd.Series:
-    """Enforce EAC -66 active-cycle windows even on 0-filled synthetic fixtures."""
-    yr = pd.to_numeric(years, errors="coerce")
-    active = pd.Series(yr.notna().to_numpy(dtype=bool), index=series.index, dtype="bool")
-    if min_year is not None:
-        active &= (yr >= min_year).fillna(False).to_numpy(dtype=bool)
-    if max_year is not None:
-        active &= (yr <= max_year).fillna(False).to_numpy(dtype=bool)
-    if exclude_years:
-        active &= (~yr.isin(list(exclude_years))).fillna(False).to_numpy(dtype=bool)
-    return series.where(active, np.nan)
-
-
-def _col_sentinel(
-    sub: pd.DataFrame,
-    col: str,
-    sentinels: pd.DataFrame | None,
-    *,
-    min_year: int | None = None,
-    max_year: int | None = None,
-    exclude_years: Sequence[int] = (),
-) -> pd.Series:
-    """Look up plain float64 sentinel codes for `col`, respecting active-cycle guards."""
-    sent = sentinel_series_for_column(sub, col, sub[col] if col in sub.columns else None, sentinels)
-    if min_year is not None or max_year is not None or exclude_years:
-        return _mask_cycle(
-            sent, sub["Year"], min_year=min_year, max_year=max_year, exclude_years=exclude_years
-        )
-    return sent
-
-
-def _propagate_parent_not_applicable(child: pd.Series, parent: pd.Series) -> pd.Series:
-    """Map child valid-skip (-77) to -88 when parent is -88, Arrow-safe via fillna(False)."""
-    c, p = _to_np_float(child), _to_np_float(parent)
-    return c.mask(((c == -77.0) & (p == -88.0)).fillna(False).to_numpy(dtype=bool), -88.0)
-
-
-def _sum_by_group(
-    sub: pd.DataFrame, group_cols: list[str], cols_map: Mapping[str, pd.Series]
-) -> pd.DataFrame:
-    return (
-        sub[group_cols]
-        .assign(**cols_map)
-        .groupby(group_cols, as_index=False)[list(cols_map.keys())]
-        .sum(min_count=1)
-    )
-
-
 def _build_confirmation_notice_reasons(
     sub: pd.DataFrame,
     gcols: list[str],
@@ -184,7 +100,7 @@ def _build_confirmation_notice_reasons(
     d_sent = (
         denom_sent.reindex(sub_2024.index)
         if denom_sent is not None
-        else _col_sentinel(sub_2024, "confnotc_tot", sentinels_2024)
+        else col_sentinel(sub_2024, "confnotc_tot", sentinels_2024)
     )
     fb_w = (
         fallback_sentinel_weight.reindex(sub_2024.index)
@@ -195,15 +111,15 @@ def _build_confirmation_notice_reasons(
     for reason_key, reason_label, src in CONFRSN_SPECS:
         r_vals = extract_value(sub_2024, src).astype("float64")
         if isinstance(src, str):
-            raw_n_sent = _col_sentinel(sub_2024, src, sentinels_2024)
+            raw_n_sent = col_sentinel(sub_2024, src, sentinels_2024)
         else:
             raw_n_sent = combine_multi_slot_sentinels(
-                [_col_sentinel(sub_2024, c, sentinels_2024) for c in src],
+                [col_sentinel(sub_2024, c, sentinels_2024) for c in src],
                 r_vals,
             )
-        n_sent = _propagate_parent_not_applicable(raw_n_sent, d_sent)
+        n_sent = propagate_parent_not_applicable(raw_n_sent, d_sent)
 
-        counts = _sum_by_group(sub_2024, gcols, {"count": r_vals})
+        counts = sum_by_group(sub_2024, gcols, {"count": r_vals})
         vzd = (c_tot == 0) & ~(r_vals > 0)
         rate_df = build_matched_state_rate(
             sub_2024,
@@ -314,12 +230,12 @@ def compute_confirmation_notice_reason_shares(
       ``meets_coverage_threshold``, ``not_available_share``, ``not_applicable_share``,
       ``confrsn_sum_gt_one_flag``.
     """
-    sub, sent_sub = _filter_ts_and_sentinels(ts, sentinels, years)
+    sub, sent_sub = filter_ts_and_sentinels(ts, sentinels, years)
     if sub.empty:
         reasons = pd.DataFrame()
         reasons.attrs["methodology_note"] = LIST_MAINTENANCE_METHODOLOGY_NOTE
     else:
-        gcols = _group_cols_for(sub)
+        gcols = group_cols_for(sub)
         reasons = _build_confirmation_notice_reasons(
             sub,
             gcols,
@@ -336,10 +252,6 @@ COLUMNS: list[str] = [
     "share_of_notices",
     "meets_coverage_threshold",
 ]
-_KEY_COLUMNS: frozenset[str] = frozenset(
-    {"eavs_row_id", "Year", "State_Abbr", "FIPSCode", "Jurisdiction_Name"}
-)
-_EXACT_INT_LIMIT: float = float(1 << 53)
 
 
 def _empty_notice_reason_table() -> pd.DataFrame:
@@ -354,26 +266,12 @@ def _empty_notice_reason_table() -> pd.DataFrame:
     )
 
 
-def _drop_empty_data_columns(df: pd.DataFrame) -> pd.DataFrame:
-    keep = [col for col in df.columns if col in _KEY_COLUMNS or not df[col].isna().all()]
-    return df.loc[:, keep]
-
-
-def _coerce_non_bool_numeric_year(series: pd.Series) -> pd.Series:
-    if pd.api.types.is_bool_dtype(series.dtype):
-        return pd.Series(np.nan, index=series.index, dtype="float64")
-    if series.dtype == object:
-        cleaned = [np.nan if isinstance(val, (bool, np.bool_)) else val for val in series.tolist()]
-        return pd.to_numeric(pd.Series(cleaned, index=series.index), errors="coerce")
-    return pd.to_numeric(series, errors="coerce")
-
-
 def run_notice_reason_shares(survey: pd.DataFrame, answer_codes: pd.DataFrame) -> pd.DataFrame:
     """Compute the DocSpec notice-reason shares table from raw pandas inputs (no DocSpec runtime)."""
     # A column the survey file doesn't have arrives empty. Keep key columns intact so
     # State_Abbr checks and 4-tuple sentinel fallbacks never fail on all-null key columns.
-    survey_df = _drop_empty_data_columns(survey)
-    codes_df = _drop_empty_data_columns(answer_codes)
+    survey_df = drop_empty_data_columns(survey)
+    codes_df = drop_empty_data_columns(answer_codes)
     if (
         survey_df.empty
         or "Year" not in survey_df
@@ -381,18 +279,11 @@ def run_notice_reason_shares(survey: pd.DataFrame, answer_codes: pd.DataFrame) -
         or survey_df["State_Abbr"].isna().all()
     ):
         return _empty_notice_reason_table()
-    yr_num = _coerce_non_bool_numeric_year(survey_df["Year"])
-    yr_arr = yr_num.to_numpy(dtype="float64", na_value=np.nan)
-    valid_int = (
-        np.isfinite(yr_arr) & (yr_arr == np.trunc(yr_arr)) & (np.abs(yr_arr) < _EXACT_INT_LIMIT)
-    )
-    years = sorted({int(year) for year in yr_arr[valid_int] if int(year) >= 2024})
+    years = extract_valid_years(survey_df, min_year=2024)
     if not years:
         return _empty_notice_reason_table()
-    if not pd.api.types.is_integer_dtype(survey_df["Year"].dtype):
-        yr_clean = yr_num.where(pd.Series(valid_int, index=survey_df.index), np.nan)
-        survey_df = survey_df.assign(Year=yr_clean)
-    codes_empty = codes_df.empty or not any(col not in _KEY_COLUMNS for col in codes_df.columns)
+    survey_df = normalize_year_column(survey_df)
+    codes_empty = codes_df.empty or not any(col not in KEY_COLUMNS for col in codes_df.columns)
     shares = compute_confirmation_notice_reason_shares(
         survey_df, sentinels=None if codes_empty else codes_df, years=years
     )
