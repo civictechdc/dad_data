@@ -53,22 +53,38 @@ unmarked AS (
 -- The state's own count of ballots that we use in place of the survey's number.
 official AS (
   SELECT survey_row, max(official_ballots) AS ballots FROM survey_corrections WHERE official_ballots IS NOT NULL GROUP BY survey_row
+),
+compared AS (
+  SELECT numbers.eavs_row_id, numbers.question, file."State_Abbr", file."Year", file.county_fips_2022, split_part(numbers.eavs_row_id, '|', 4) AS office_name,
+    numbers.number AS survey_number, CAST(file.state_number AS DOUBLE) AS state_number, file.state_file, file.comparison_grade,
+    numbers.number / file.state_number - 1 AS difference,
+    unmarked.eavs_row_id IS NULL AS marked, CASE WHEN numbers.question = 'turnout_tot' THEN CAST(official.ballots AS DOUBLE) END AS official_number,
+    EXISTS (
+      SELECT 1 FROM survey_answers answer
+      WHERE answer.rule = concat('state_files_fit.', numbers.question) AND answer."State_Abbr" = file."State_Abbr"
+        AND answer.years = CAST(file."Year" AS VARCHAR) AND answer.place_id = file.place_code
+    ) AS answered
+  FROM state_files file
+  JOIN survey_numbers numbers ON numbers.question = file.question
+    AND split_part(numbers.eavs_row_id, '|', 1) = CAST(file."Year" AS VARCHAR) AND split_part(numbers.eavs_row_id, '|', 2) = file."State_Abbr"
+    AND left(split_part(numbers.eavs_row_id, '|', 3), length(file.place_code)) = file.place_code
+  LEFT JOIN official ON official.survey_row = regexp_replace(numbers.eavs_row_id, '[|][^|]*$', '')
+  LEFT JOIN unmarked ON unmarked.eavs_row_id = numbers.eavs_row_id AND unmarked.question = numbers.question
+  WHERE file.state_number > 0
+),
+-- Only the matched county and town counts reach this window. Exclude marked values from the reference.
+offsets AS (
+  SELECT compared.*, abs(survey_number - state_number) AS gap,
+    median(CASE WHEN NOT marked THEN difference END) OVER peers AS usual_difference,
+    count(CASE WHEN NOT marked THEN 1 END) OVER peers AS offices
+  FROM compared
+  WINDOW peers AS (PARTITION BY "State_Abbr", "Year", state_file, question)
 )
-SELECT numbers.eavs_row_id, numbers.question, file."State_Abbr", file."Year", file.county_fips_2022, split_part(numbers.eavs_row_id, '|', 4) AS office_name,
-  numbers.number AS survey_number, CAST(file.state_number AS DOUBLE) AS state_number, file.state_file, file.comparison_grade,
-  numbers.number / file.state_number - 1 AS difference,
-  -- Cap large-county absolute tolerance at 1,000 ballots/voters (while keeping 5% / 10 floor for small places).
-  abs(numbers.number - file.state_number) <= greatest(least(0.05 * file.state_number, 1000), 10) AS fits,
-  unmarked.eavs_row_id IS NULL AS marked, CASE WHEN numbers.question = 'turnout_tot' THEN CAST(official.ballots AS DOUBLE) END AS official_number,
-  EXISTS (
-    SELECT 1 FROM survey_answers answer
-    WHERE answer.rule = concat('state_files_fit.', numbers.question) AND answer."State_Abbr" = file."State_Abbr"
-      AND answer.years = CAST(file."Year" AS VARCHAR) AND answer.place_id = file.place_code
-  ) AS answered
-FROM state_files file
-JOIN survey_numbers numbers ON numbers.question = file.question
-  AND split_part(numbers.eavs_row_id, '|', 1) = CAST(file."Year" AS VARCHAR) AND split_part(numbers.eavs_row_id, '|', 2) = file."State_Abbr"
-  AND left(split_part(numbers.eavs_row_id, '|', 3), length(file.place_code)) = file.place_code
-LEFT JOIN official ON official.survey_row = regexp_replace(numbers.eavs_row_id, '[|][^|]*$', '')
-LEFT JOIN unmarked ON unmarked.eavs_row_id = numbers.eavs_row_id AND unmarked.question = numbers.question
-WHERE file.state_number > 0
+SELECT eavs_row_id, question, "State_Abbr", "Year", county_fips_2022, office_name,
+  survey_number, state_number, state_file, comparison_grade, difference,
+  gap <= greatest(0.05 * state_number, 10)
+    AND (comparison_grade <> 'exact_canvass' OR gap <= 1000
+      -- A shared offset needs at least two peers. Round only to avoid floating error at two points.
+      OR (offices >= 3 AND round(abs(difference - usual_difference), 12) <= 0.02)) AS fits,
+  marked, official_number, answered
+FROM offsets

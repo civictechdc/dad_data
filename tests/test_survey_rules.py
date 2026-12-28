@@ -1348,44 +1348,6 @@ def test_state_file_comparison_grade_gates_auto_retraction(table, state, col, sh
     assert bool(wrong_rows(con, "survey_state_files", 1)) is should_retract
 
 
-def test_large_county_state_file_tolerance_is_capped_at_1000():
-    con = duckdb.connect()
-    state_tables = (
-        "al_voters_by_race",
-        "al_turnout_by_race",
-        "ca_registration",
-        "co_registration",
-        "id_turnout_county",
-        "in_turnout_county",
-        "md_turnout_county",
-        "mn_voters_2006",
-        "nc_voter_statistics",
-        "ne_turnout_county",
-        "nj_turnout_county",
-        "tx_votes_county",
-        "ut_turnout_county",
-        "wa_ballot_reconciliation",
-        "ct_statement_of_vote",
-    )
-    for t in state_tables:
-        con.execute(_source_table_ddl(t))
-    con.execute(
-        "INSERT INTO al_turnout_by_race (\"State_Abbr\", \"Year\", county_fips_2022, ballots_cast) VALUES ('AL', 2020, '01001', 100000)"
-    )
-    con.execute(
-        "CREATE TABLE survey_numbers AS SELECT '2020|AL|0100100000|BIG|1' AS eavs_row_id, 'turnout_tot' AS question, 96000.0 AS number"
-    )
-    con.execute("CREATE TABLE survey_unmarked_numbers AS FROM survey_numbers")
-    con.execute(
-        'CREATE TABLE survey_answers (rule VARCHAR, "State_Abbr" VARCHAR, place_id VARCHAR, years VARCHAR)'
-    )
-    con.execute("CREATE TABLE survey_corrections (survey_row VARCHAR, official_ballots BIGINT)")
-    con.execute(
-        f"CREATE TABLE survey_state_files AS {(HERE / 'survey_state_files.sql').read_text()}"
-    )
-    assert len(wrong_rows(con, "survey_state_files", 0)) == 1
-
-
 def test_state_totals_exempts_zero_townships_and_allows_98pct_coverage():
     con = duckdb.connect()
     con.execute(

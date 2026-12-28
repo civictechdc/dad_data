@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "Registered voters, ballots cast and, in two states, some ways of voting that counties and towns gave to the federal election survey, next to the count that their state publishes itself. All our other checks compare the survey with itself. This one shows how far that can be trusted: how many numbers without a mark a second source confirms, and whether our marks are right.",
-    "limitations": "Only the states whose files we could read: Alabama, California, Colorado, Connecticut, Idaho, Indiana, Maryland, Minnesota, Nebraska, New Jersey, North Carolina, Texas, Utah and Washington. Each file carries a comparison_grade (`exact_canvass`, `snapshot_offset`, or `same_vrs_export`). Both counts can come from the same voter list, so a mistake in that list shows in both. States count on another day than the counties, so a difference of up to min(5%, 1,000), or of 10 or fewer, counts as a fit. Only `exact_canvass` files can trigger automatic retraction review; pre-SDR/preregistrant snapshot offsets and shared VRS exports are excluded from automatic retraction. Where they differ, the state's file can be the one that is wrong."
+    "limitations": "Only the states whose files we could read: Alabama, California, Colorado, Connecticut, Idaho, Indiana, Maryland, Minnesota, Nebraska, New Jersey, North Carolina, Texas, Utah and Washington. Snapshot dates can differ, and both counts can come from the same voter list. For those files we allow a difference of 5% of the state count or 10, whichever is larger. For an exact canvass, gaps above 1,000 also need to be within two percentage points of the median difference among unmarked places in that state, file, year and question. With fewer than three unmarked places the 1,000 limit stands. Only an exact canvass can prompt review of an existing mark. Either source can be wrong."
   },
   "authoritativeDefinitions": [
     {
@@ -54,7 +54,7 @@
       "quality": [
         {
           "id": "state_files_fit",
-          "description": "Every number without a mark is within min(5%, 1,000) of the state's own count, or 10 or fewer apart. Where the survey is right all the same, survey_answers.csv says why.",
+          "description": "Unmarked counts meet the 5% or 10 allowance and, for exact canvasses, the large-place comparison. Each exception has an explanation in survey_answers.csv.",
           "type": "sql",
           "mustBe": 0,
           "query": "SELECT COUNT(*) FROM (SELECT eavs_row_id, question, survey_number, state_number, state_file FROM ${object} WHERE NOT fits AND NOT marked AND NOT answered) AS wrong_rows",
@@ -215,7 +215,7 @@
           "name": "fits",
           "logicalType": "boolean",
           "physicalType": "Boolean",
-          "description": "Whether the two are within min(5%, 1,000) of each other, or 10 or fewer apart.",
+          "description": "Whether the gap is at most 5% or 10 and, for exact canvasses above a gap of 1,000, follows the usual difference described above.",
           "required": true
         },
         {
