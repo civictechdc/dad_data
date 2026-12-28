@@ -1,10 +1,10 @@
 name: Site
 on:
   pull_request:
-    paths: [site/**, answers/assets/**, .github/workflows/site.yml]
+    paths: [site/**, answers/assets/**, .github/workflows/site.yml, .github/actions/setup-site/action.yml]
   push:
     branches: [main]
-    paths: [site/**, answers/assets/**, .github/workflows/site.yml]
+    paths: [site/**, answers/assets/**, .github/workflows/site.yml, .github/actions/setup-site/action.yml]
 permissions:
   contents: read
 concurrency:
@@ -16,57 +16,49 @@ defaults:
   run:
     working-directory: site
 jobs:
-  site:
+  unit_and_live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-site
+      - name: Check types and run unit + live tests
+        run: |
+          npm run typecheck
+          npm test
+  server_e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-site
+        with:
+          playwright: "true"
+          playwright-version: ${{ env.PLAYWRIGHT_VERSION }}
+      - name: Test the site with its server
+        run: |
+          npm run build
+          NODE_ENV=production node dist/server.js &
+          SERVER_PID=$!
+          trap 'kill "$SERVER_PID" 2>/dev/null || true; wait "$SERVER_PID" 2>/dev/null || true' EXIT
+          npm run test:e2e
+  static_e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: ./.github/actions/setup-site
         with:
-          node-version: "22"
-      - uses: oven-sh/setup-bun@v2
-      - name: Cache Bun downloads
-        uses: actions/cache@v4
-        with:
-          path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('site/bun.lock') }}
-          restore-keys: |
-            bun-${{ runner.os }}-${{ runner.arch }}-
-      - name: Cache Playwright and Chromium
-        id: playwright-cache
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cache/ms-playwright
-            ~/.cache/playwright-runner
-          key: playwright-${{ env.PLAYWRIGHT_VERSION }}-${{ runner.os }}-${{ runner.arch }}
-      - name: Install dependencies
-        env:
-          PLAYWRIGHT_CACHE_HIT: ${{ steps.playwright-cache.outputs.cache-hit }}
-        run: |
-          bun install --frozen-lockfile
-          PW_DIR="$HOME/.cache/playwright-runner"
-          if [ "$PLAYWRIGHT_CACHE_HIT" != "true" ] || [ ! -f "$PW_DIR/node_modules/playwright/index.mjs" ] || [ ! -x "$PW_DIR/node_modules/.bin/playwright" ]; then
-            rm -rf "$PW_DIR" && mkdir -p "$PW_DIR"
-            npm install --prefix "$PW_DIR" "playwright@${PLAYWRIGHT_VERSION}"
-          fi
-          "$PW_DIR/node_modules/.bin/playwright" install --with-deps chromium
-          echo "PLAYWRIGHT_MODULE_PATH=$PW_DIR/node_modules/playwright/index.mjs" >> "$GITHUB_ENV"
-      - name: Check types and run unit tests
-        run: |
-          npm run typecheck
-          npm test
-      - name: Test the site with its server
-        run: |
-          npm run build
-          npm start &
-          npm run test:e2e
+          playwright: "true"
+          playwright-version: ${{ env.PLAYWRIGHT_VERSION }}
       - name: Test the site as plain files
         env:
           SITE_URL: https://vote.civictechdc.org
         run: |
           npm run build:static
           npm run test:static
-          npm run serve:static &
+          ./node_modules/.bin/tsx src/static/serve.ts &
+          SERVER_PID=$!
+          trap 'kill "$SERVER_PID" 2>/dev/null || true; wait "$SERVER_PID" 2>/dev/null || true' EXIT
           npm run test:e2e:static
           npm run test:smoke:static

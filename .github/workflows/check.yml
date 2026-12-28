@@ -40,5 +40,101 @@ jobs:
       - name: Run docspec-backed DataFusion parity tests
         run: |
           command -v docspec >/dev/null
-          uv run pytest -rs tests/test_answers.py tests/test_survey_oom_parity.py
-      - run: uv run python answers.py --allow-missing
+          RAW_DOCSPEC_TESTS=$(uv run python - <<'PY'
+          import ast
+          from pathlib import Path
+
+          def skips_on_docspec(path: Path) -> bool:
+              src = path.read_text(encoding="utf-8")
+              tree = ast.parse(src, filename=str(path))
+              for node in ast.walk(tree):
+                  if isinstance(node, ast.Call):
+                      func = node.func
+                      attr = func.attr if isinstance(func, ast.Attribute) else None
+                      if attr in ("skip", "skipif"):
+                          seg = ast.get_source_segment(src, node) or ""
+                          if "docspec" in seg.lower():
+                              return True
+              return False
+
+          found = sorted(
+              p.as_posix() for p in Path("tests").rglob("test_*.py") if skips_on_docspec(p)
+          )
+          assert found, "expected at least one docspec-backed test file"
+          print("\n".join(found))
+          PY
+          )
+          mapfile -t DOCSPEC_TESTS <<< "$RAW_DOCSPEC_TESTS"
+          uv run pytest -rs "${DOCSPEC_TESTS[@]}"
+      - name: Resolve published catalog manifest key
+        id: published-key
+        run: |
+          MANIFEST_SHA=$(uv run python - <<'PY'
+          import httpx
+          import answers
+          try:
+              resp = httpx.get(
+                  answers.PUBLISHED,
+                  headers={"User-Agent": answers.USER_AGENT},
+                  timeout=30,
+                  follow_redirects=True,
+              )
+              resp.raise_for_status()
+              sha = str((resp.json().get("release_manifest") or {}).get("sha256") or "").strip().lower()
+              if len(sha) == 64 and all(c in "0123456789abcdef" for c in sha):
+                  print(sha)
+          except Exception:
+              pass
+          PY
+          )
+          echo "manifest_sha=${MANIFEST_SHA}" >> "$GITHUB_OUTPUT"
+      - name: Cache published Parquet inputs
+        id: published-cache
+        if: steps.published-key.outputs.manifest_sha != ''
+        uses: actions/cache@v4
+        with:
+          path: work/published
+          key: published-parquets-${{ steps.published-key.outputs.manifest_sha }}
+          restore-keys: |
+            published-parquets-
+      - name: Build public answer tables
+        run: uv run python answers.py --allow-missing
+      - name: Prune stale published Parquet cache entries
+        if: steps.published-key.outputs.manifest_sha != '' && steps.published-cache.outputs.cache-hit != 'true'
+        env:
+          MANIFEST_SHA: ${{ steps.published-key.outputs.manifest_sha }}
+        run: |
+          uv run python - <<'PY'
+          import os
+          import sys
+          import httpx
+          import answers
+
+          expected_sha = os.environ.get("MANIFEST_SHA", "").strip().lower()
+          root = answers.WORK / "published"
+          if not root.is_dir():
+              raise SystemExit(0)
+          try:
+              pointer = httpx.get(
+                  answers.PUBLISHED,
+                  headers={"User-Agent": answers.USER_AGENT},
+                  timeout=30,
+                  follow_redirects=True,
+              )
+              pointer.raise_for_status()
+              live_sha = str(
+                  (pointer.json().get("release_manifest") or {}).get("sha256") or ""
+              ).strip().lower()
+              if live_sha != expected_sha:
+                  print(
+                      f"Skipping cache prune: live release drifted ({live_sha[:12]} != {expected_sha[:12]})",
+                      file=sys.stderr,
+                  )
+                  raise SystemExit(0)
+              live = {(root / p).resolve() for p in answers.published_files()}
+              for path in sorted(root.rglob("*.parquet")):
+                  if path.resolve() not in live:
+                      path.unlink(missing_ok=True)
+          except Exception as exc:
+              print(f"Skipping cache prune after non-fatal error: {exc}", file=sys.stderr)
+          PY

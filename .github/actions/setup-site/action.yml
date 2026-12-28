@@ -1,0 +1,52 @@
+name: Setup Site
+description: Sets up Node 22, Bun, cached site dependencies, and optional Playwright + Chromium.
+inputs:
+  playwright:
+    description: "Install and cache Playwright + Chromium for browser E2E"
+    required: false
+    default: "false"
+  playwright-version:
+    description: "Playwright version to install when playwright == 'true'"
+    required: false
+    default: "1.63.0"
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: "22"
+    - uses: oven-sh/setup-bun@v2
+    - name: Cache Bun downloads
+      uses: actions/cache@v4
+      with:
+        path: ~/.bun/install/cache
+        key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('site/bun.lock') }}
+        restore-keys: |
+          bun-${{ runner.os }}-${{ runner.arch }}-
+    - name: Install site dependencies
+      shell: bash
+      working-directory: site
+      run: bun install --frozen-lockfile
+    - name: Cache Playwright and Chromium
+      if: inputs.playwright == 'true'
+      id: playwright-cache
+      uses: actions/cache@v4
+      with:
+        path: |
+          ~/.cache/ms-playwright
+          ~/.cache/playwright-runner
+        key: playwright-${{ inputs.playwright-version }}-${{ runner.os }}-${{ runner.arch }}
+    - name: Install Playwright and Chromium
+      if: inputs.playwright == 'true'
+      shell: bash
+      env:
+        PLAYWRIGHT_CACHE_HIT: ${{ steps.playwright-cache.outputs.cache-hit }}
+        PLAYWRIGHT_VERSION: ${{ inputs.playwright-version }}
+      run: |
+        PW_DIR="$HOME/.cache/playwright-runner"
+        if [ "$PLAYWRIGHT_CACHE_HIT" != "true" ] || [ ! -f "$PW_DIR/node_modules/playwright/index.mjs" ] || [ ! -x "$PW_DIR/node_modules/.bin/playwright" ]; then
+          rm -rf "$PW_DIR" && mkdir -p "$PW_DIR"
+          npm install --prefix "$PW_DIR" "playwright@${PLAYWRIGHT_VERSION}"
+        fi
+        "$PW_DIR/node_modules/.bin/playwright" install --with-deps chromium
+        echo "PLAYWRIGHT_MODULE_PATH=$PW_DIR/node_modules/playwright/index.mjs" >> "$GITHUB_ENV"
