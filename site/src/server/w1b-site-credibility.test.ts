@@ -11,7 +11,7 @@ import { classifyEavsSentinel, cleanNumeric } from './analytics.js';
 import { MEASURE_SPECS } from './core-store.js';
 import { isOfficeStatewide, readOffices } from './data-service.js';
 import { plainErratum } from './errata-text.js';
-import { MISSING_LABEL, whyMissing } from './missing.js';
+import { MISSING_LABEL, partialNote, whyMissing } from './missing.js';
 import { addUp, isStatewideForRate, MIN_COVERAGE, readCounts, whyUnusable, type Office } from './offices.js';
 import { correctTable } from './table-corrections.js';
 import { compareSortValues } from '../client/sort.js';
@@ -133,15 +133,17 @@ test('B-07: -88 and statutory ND/drop-box-prohibited rules map to not_applicable
   assert.equal(arDropboxes.missing, 'not_applicable');
 });
 
-test('M-09: MIN_COVERAGE is 0.80, suppresses <80% coverage states, and few_offices copy matches 80%', () => {
-  assert.equal(MIN_COVERAGE, 0.8);
-  assert.match(whyMissing('few_offices', 'mail_rejection_rate', 2024, 'Illinois').sentence, /less than 80% of the voters in Illinois/i);
-  assert.doesNotMatch(whyMissing('few_offices', 'mail_rejection_rate', 2024, 'Illinois').sentence, /less than half/i);
+test('M-09: a rate from offices with over half the voters is shown with how many voters it covers, and one from fewer is not', () => {
+  assert.equal(MIN_COVERAGE, 0.5);
+  assert.match(whyMissing('few_offices', 'mail_rejection_rate', 2024, 'Illinois').sentence, /less than 50% of the voters in Illinois/i);
   const reporting = makeOffice({ size: 620, mailReturned: 100, mailRejected: 2 });
   const missing = makeOffice({ size: 380, mailReturned: null, mailRejected: null });
-  const res = addUp([reporting, missing], 'mail_rejection_rate', 'state');
-  assert.equal(res.value, null);
-  assert.ok(Math.abs(res.coverage - 0.62) < 1e-9);
+  const shown = addUp([reporting, missing], 'mail_rejection_rate', 'state');
+  assert.equal(shown.value, 0.02);
+  assert.match(partialNote(shown, 'Illinois')!, /about 62% of the voters in Illinois/);
+  const hidden = addUp([{ ...reporting, size: 380 }, { ...missing, size: 620 }], 'mail_rejection_rate', 'state');
+  assert.equal(hidden.value, null);
+  assert.ok(Math.abs(hidden.coverage - 0.38) < 1e-9);
 });
 
 test('M-16: POST /api/election-calendar requires auth, uses Date.parse, and caps entries', async () => {

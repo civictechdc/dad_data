@@ -100,22 +100,8 @@ export interface WaitTimesPayload {
 }
 
 export interface MethodPayload {
-  /** The newest deterministic holdout test of the survey checks, plus a real 2020 shock test. */
-  checkTest: {
-    date?: string;
-    seed?: string;
-    planted?: string;
-    caught?: string;
-    unweighted_recall?: string;
-    voter_weighted_recall?: string;
-    small_recall?: string;
-    medium_recall?: string;
-    large_recall?: string;
-    shock_cases?: string;
-    shock_false_positives?: string;
-    shock_fp_rate?: string;
-    shock_control_caught?: string;
-  } | null;
+  /** The newest test of the survey checks: how many planted mistakes they caught. */
+  checkTest: { date?: string; planted?: string; caught?: string } | null;
   /** How many of the survey's numbers without a mark are within 5% of the count that the state publishes itself. */
   stateFiles: {
     date?: string;

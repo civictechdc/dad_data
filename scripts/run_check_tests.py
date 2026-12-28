@@ -1,4 +1,9 @@
-"""Deterministic evaluation harness for EAVS survey checks (M-08) and state_files.csv reconciliation (B-01)."""
+"""Tries four of the survey checks on invented offices, and works out the counts in state_files.csv.
+
+The offices, their numbers and the planted mistakes are all made up, and the mistakes are easy ones. So the share caught
+here says nothing about mistakes in the real survey. `answers/assets/check_tests.csv` holds the tests on a copy of the
+real survey, and the website reads it: don't write this script's result there.
+"""
 
 from __future__ import annotations
 

@@ -1224,14 +1224,15 @@ def test_a_wrong_number_empties_its_county_but_not_its_states_total() -> None:
     assert sr["2012|VA|51515"] == (4000.0, 3000.0)
     assert sr["2012|VA|51019"] == (50000.0, 35000.0)
     st = {
-        r[0]: (r[1], r[2])
+        (r[0], r[1]): r[2:]
         for r in con.execute(
-            'SELECT "State_Abbr", turnout_tot, is_turnout_all_zero FROM state_totals'
+            'SELECT "State_Abbr", "Year", turnout_tot, is_turnout_all_zero FROM state_totals'
         ).fetchall()
     }
-    assert st["UT"] == (7900.0, False)
-    assert st["VT"] == (5500.0, False)
-    assert st["IL"] == (130000.0, False)
+    assert st["UT", 2016] == (7900.0, False)
+    assert st["VT", 2024] == (5500.0, False)
+    assert st["IL", 2006] == (18531.0, False)
+    assert st["IL", 2008] == (130000.0, False)
 
 
 def test_county_rows_keep_a_towns_wrong_number_unless_the_county_is_marked() -> None:
@@ -1848,8 +1849,7 @@ def test_m23_polling_wait_times_no_mrp_suppression_and_se() -> None:
     contract = json.loads(
         (answers.ROOT / "answers" / "contracts" / "polling_wait_times_mrp_county.json").read_text()
     )
-    assert "no MRP" in contract["name"]
-    assert "no multilevel regression" in contract["description"]["purpose"]
+    assert "not from a statistical model" in contract["description"]["limitations"]
     con = duckdb.connect()
     con.execute("""
         CREATE TABLE spae_state AS VALUES (2024, 'VA', 200, 12.0, 0.25);

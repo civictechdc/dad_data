@@ -429,13 +429,13 @@ async function newTopicSpec(store: CoreStore, slug: string, t: Totals): Promise<
       const skipped = stateValues(store, 'no_president_vote_rate');
       const ballotStates = [...store.statesByAbbr.values()].filter((s) => !s.isTerritory);
       let cast = 0;
-      let statesReporting = 0;
+      const reporting: string[] = [];
       for (const st of ballotStates) {
         const offices = (store.officesByStateYear.get(`${t.yr}:${st.abbr}`) ?? []).filter(
           (o) => !o.heldInState.has('ballots') && o.ballots !== null,
         );
         if (offices.length > 0) {
-          statesReporting += 1;
+          reporting.push(st.abbr);
           for (const o of offices) cast += o.ballots ?? 0;
         }
       }
@@ -450,8 +450,8 @@ async function newTopicSpec(store: CoreStore, slug: string, t: Totals): Promise<
           {
             label: 'Ballots cast',
             value: formatCompactNumber(cast),
-            detail: `Across ${n(statesReporting)} states and D.C. offices that reported (including Alaska and UOCAVA-only reports), ${t.yr}`,
-            technical: `${n(cast)} (officesByStateYear EAVS ${SURVEY_ITEM_YEAR} F1a, excluding inconsistent totals)`,
+            detail: `In ${countStates(reporting)}, from the offices that gave a number we can use, ${t.yr}`,
+            technical: `${n(cast)} (EAVS ${SURVEY_ITEM_YEAR} F1a, without the numbers marked as inconsistent)`,
           },
           {
             label: 'Typical turnout',
