@@ -254,8 +254,8 @@ def stage_release(root: Path, *, changed=True, survey=False):
         "definition": {"object": "dim_state", "contractId": contract["id"], "version": "1.0.0"},
         "contract": {"description": contract["description"]},
     }
-    record = {"target": {"kind": "dataset", "datasetId": dataset_id}, "topics": []}
-    extensions = {"urn:ddk:publisher:discovery": {"schemaVersion": 1, "records": [record]}}
+    key = "urn:ddk:publisher:discovery"
+    extensions = {key: {"schemaVersion": 1, "records": []}}
     assembly = {
         "projectExtensions": [{"extensions": extensions}],
         "datasetDefinitions": {"dim-state": contract["schema"][0]},
@@ -319,9 +319,13 @@ def stage_release(root: Path, *, changed=True, survey=False):
             }
         )
         assembly["datasetDefinitions"]["timeseries"] = survey_contract["schema"][0]
-        extensions["urn:ddk:publisher:discovery"]["records"].append(
-            {"target": {"kind": "dataset", "datasetId": survey_id}, "topics": []}
-        )
+    for item in catalog["datasets"]:
+        target = {
+            "kind": "dataset",
+            "datasetId": item["id"],
+            "definition": item["definition"] | {"sourceSha256": "a" * 64},
+        }
+        extensions[key]["records"].append({"target": target, "topics": []})
     release = "a" * 64
     prefix = f"{publish.RELEASES}/{release}/catalog"
     online.put_bytes(f"{prefix}/catalog.ddk.json", json.dumps(catalog).encode())
@@ -342,6 +346,19 @@ def stage_release(root: Path, *, changed=True, survey=False):
     settings = {"added": {}, "linked": [link], "retired": {}, "concepts": {}, "peers": {}}
     if survey:
         settings["linked"].append(link | {"table": "timeseries", "cardinality": "many_to_one"})
+    # Authorize the synthetic project only, using the same publisher gate as a real release.
+    project = catalog["project"]
+    grant = {
+        "identifiers": [project["id"]],
+        "projectExtensions": [{"project": project, "extensions": [key]}],
+    }
+    review = extensions[key] | {
+        "defaults": {"terms": [{"label": "Review required", "scope": "data"}]}
+    }
+    raw = json.dumps(review).encode()
+    (root / "eavs-clc.policy_grant.json").write_bytes(json.dumps(grant).encode())
+    (root / "eavs-clc.discovery.json").write_bytes(raw)
+    settings["discovery_sha256"] = sha256(raw).hexdigest()
     (root / "expected_changes.json").write_text("{}")
     (root / "columns.json").write_text("{}")
     for name in ("wording", "plain_words", "publishers", "questions"):

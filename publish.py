@@ -115,6 +115,7 @@ from publish_gates import (
     check_survey_freshness,
     validate_acceptance_caps,
 )
+from publisher_discovery import check_disclosure
 from read import survey_inputs_digest as _survey_inputs_digest
 
 # Keep the original import surface for scripts, tests and the quality-publish brief.
@@ -495,7 +496,7 @@ def publish_copies(
             sys.exit(
                 "\n".join(["Nothing was published. No link reaches these tables:", *found, advice])
             )
-        add_texts(descriptor, catalog["concepts"], root=inputs.root)
+        add_texts(descriptor, catalog["concepts"], root=inputs.root, settings=settings)
         shutil.rmtree(output, ignore_errors=True)
         bundle = build_bundle(
             descriptor=descriptor,
@@ -526,6 +527,7 @@ def publish_copies(
             "CATALOG-REMOTE-CONFLICT",
             f"{POINTER} changed before upload. Rebuild from the live release.",
         )
+    check_disclosure(bundle.catalog_dir, descriptor)
     for key, file in new.items():
         put_once(storage, key, file.read_bytes(), "application/vnd.apache.parquet")
     put_once(storage, saved_pointer(live["release_id"]), pointer, "application/json")
