@@ -35,6 +35,16 @@
           }
         }
       ],
+      "quality": [
+        {
+          "id": "ways_fit_official_count",
+          "description": "Where the state's own count stands in for an office's ballots, its unmarked numbers for each way of voting together are at most 5% above that count. Otherwise one of them is wrong as well, and corrections.csv names it, or survey_answers.csv says why nothing tells which one.",
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (SELECT part.eavs_row_id, mark.official_ballots, sum(part.number) AS parts_added FROM ${object} part JOIN survey_lists list ON list.question = part.question AND list.total = 'turnout_tot' AND list.adds_up JOIN (SELECT survey_row, max(official_ballots) AS official_ballots FROM survey_corrections WHERE level = 'row' AND official_ballots IS NOT NULL GROUP BY survey_row) mark ON mark.survey_row = regexp_replace(part.eavs_row_id, '[|][0-9]+$', '') LEFT JOIN survey_answers answer ON answer.rule = 'ways_fit_official_count' AND answer.\"State_Abbr\" = part.\"State_Abbr\" AND answer.place_id = part.office_code AND answer.years = CAST(part.\"Year\" AS VARCHAR) WHERE answer.rule IS NULL GROUP BY part.eavs_row_id, mark.official_ballots HAVING sum(part.number) >= mark.official_ballots + 20 AND sum(part.number) > 1.05 * mark.official_ballots) AS wrong_rows",
+          "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["survey_lists", "survey_corrections", "survey_answers"]}}]
+        }
+      ],
       "properties": [
         {
           "name": "eavs_row_id",
