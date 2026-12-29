@@ -61,3 +61,28 @@ def test_a_missing_county_is_named_until_it_is_answered(tmp_path, monkeypatch) -
     lines = answers.wrong_rows(tmp_path)
     assert "checked_answers.csv line 2: nothing needs 56005 in item" in lines
     assert "dim_state.row_count (1)" in lines
+    # With files missing, the row that needs a reason may be missing too.
+    assert not [line for line in answers.wrong_rows(tmp_path, True) if "nothing needs" in line]
+
+
+def test_only_a_build_with_files_missing_names_every_row(tmp_path, monkeypatch):
+    for name in answers.CONTRACTS:
+        schema = pa.schema(
+            [(c["name"], ARROW[c["physicalType"]]) for c in answers.contract_columns(name)]
+        )
+        pq.write_table(schema.empty_table(), tmp_path / f"{name}.parquet")
+    states = [{"State_Abbr": f"{first}{second}"} for first in "AB" for second in "ABCDEFGHIJKLM"]
+    schema = pq.read_schema(tmp_path / "dim_state.parquet")
+    pq.write_table(pa.Table.from_pylist(states, schema=schema), tmp_path / "dim_state.parquet")
+    monkeypatch.setattr(answers, "REASONS", tmp_path / "reasons.csv")
+    (tmp_path / "reasons.csv").write_text("rule,table,years,state_abbr,item,reason\n")
+
+    def most_rows(some_missing: bool) -> int:
+        rows = most = 0
+        for line in answers.wrong_rows(tmp_path, some_missing):
+            rows = rows + 1 if line.startswith("  ") else 0
+            most = max(most, rows)
+        return most
+
+    assert most_rows(False) == 20
+    assert most_rows(True) > 20
