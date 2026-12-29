@@ -1,7 +1,7 @@
 # Ingestion Pod Brief (`docs/context/ingestion.md`)
 
 - **Owned paths:** `read.py`, `sources/*` (excl. `survey_*`), `shared/`, `functions/`, `project.ddk.json`, `sources.odps.json`, `limits.json`, `pyproject.toml`, `uv.lock`, `tests/test_read.py`, `tests/test_read_privacy.py`, `tests/test_contracts.py`, `tests/test_eric_membership.py`, `tests/test_precinct_towns.py`, `tests/test_notice_reason_shares.py`, `tests/test_state_survey_ratios.py`
-- **Last verified commit:** `27c43a6` with `sesw4dd-3ldj` on top (2026-12-28); counts of functions and tests at `db034fe`
+- **Last verified commit:** `27c43a6` with `sesw4dd-3ldj` on top (2026-12-28); counts of functions and tests at `0d5f8bb`
 - **Expert pod:** `expert-ingestion`
 - **Related briefs:** [INDEX.md](INDEX.md) · [TRADEOFFS.md](TRADEOFFS.md) · [answers.md](answers.md) · [quality-publish.md](quality-publish.md) · [eavs-upstream.md](eavs-upstream.md)
 
@@ -11,7 +11,7 @@
 `read.py` (1,517L) **changes zero data values**: all cleaning, casting, and normalization live in SQL inside each source contract (`sources/*.json`, 173 non-survey `*.json` contracts / 190 non-survey files).
 Four big formats stream incrementally out of ZIP/gzip archives via `read.py:STREAMED`; all other formats dispatch through `read.py:READERS`.
 Privacy and XML-bomb guards fail closed before values leave `read.py`: `read.py:PRIVATE` stops on voter-identifying columns and `read.py:XML_FORBIDDEN` rejects DTD/entity declarations.
-Custom table functions live in `functions/` (56 function subdirs + shared `functions/_eavs_core/` helper package); **0** `functions/` modules import `eavs` (all 56/56 pass DocSpec function tests; `pyproject.toml` holds the temporary `eavs` pin solely for `answers.py:347` until `seeufdd-159w` / `seeufdd-k5bb`, tracked in [eavs-upstream.md](eavs-upstream.md)).
+Custom table functions live in `functions/` (55 function subdirs + shared `functions/_eavs_core/` helper package); **0** `functions/` modules import `eavs` (all 55/55 pass DocSpec function tests; `pyproject.toml` holds the temporary `eavs` pin solely for `answers.py:347` until `seeufdd-159w` / `seeufdd-k5bb`, tracked in [eavs-upstream.md](eavs-upstream.md)).
 Shared SQL/metadata fragments live in `shared/` (28 files), and `limits.json` caps ingestion at `compute_threads: 4` and 8 GiB memory/scratch.
 
 ## Architecture & Key Anchors
