@@ -4,7 +4,7 @@ from conftest import source
 import duckdb
 import pandas as pd
 import pytest
-from test_answer_tables import add_functions, duck_sql
+from test_answer_tables import add_functions, answer_sql, answer_tables, duck_sql
 
 import answers
 
@@ -505,6 +505,25 @@ def test_voters_per_poll_worker_leave_out_a_towns_marked_answer():
         con.execute(f"CREATE TABLE in_person_voters AS {sql_of('in_person_voters')}")
         results += con.sql(counted).fetchall()
     assert results == [(2000, 2000, 2034, False), (2000, 1000, 10, True)]
+
+
+def test_a_states_turnout_leaves_out_an_offices_marked_ballots_and_its_total_keeps_them():
+    """Two New Mexico counties filed ballots in 2010 that don't fit the votes: turnout read 54.9%, not 53.3%."""
+    con = answer_tables(
+        [
+            {"place": "01001", "turnout_tot": 500, "regist_tot": 1000},
+            {"place": "01003", "turnout_tot": 95, "regist_tot": 100},
+        ]
+    )
+    state = "SELECT turnout_tot, regist_tot, round(turnout_rate, 4) FROM state_totals"
+    con.execute("INSERT INTO state_rates VALUES (2022, 'AL', 2000, 0.5, 0.5, 1, 0.5, 1, 0.5)")
+    marked = "2022, 'AL', NULL, '01003', '01003', 'row', 'size', 'blank', 'turnout_tot', NULL, 'X'"
+    for corrections, rate in (([], 595 / 1100), ([marked], 0.5)):
+        for row in corrections:
+            con.execute(f"INSERT INTO corrections VALUES ({row})")
+        for name in ("jurisdictions", "state_rows", "state_unmarked_rows", "state_totals"):
+            con.execute(f"CREATE OR REPLACE TABLE {name} AS {answer_sql(name)}")
+        assert con.execute(state).fetchone() == (595, 1100, round(rate, 4))
 
 
 def test_a_share_of_the_returned_ballots_needs_mail_counts_that_agree():
