@@ -526,7 +526,7 @@ export function readOffices(
     const name = str(r.Jurisdiction_Name);
     const code = str(r.FIPSCode) || (inCounty ?? '');
     const townCounty = townCounties.get(`${year}:${stateAbbr}:${code}`);
-    const { official, ...wrong } = heldBackForOffice(year, stateAbbr, str(r.FIPSCode) || name);
+    const { official, ...wrong } = heldBackForOffice(year, stateAbbr, str(r.FIPSCode) || name, townCounty);
     const surveyRow = officeRow(r);
     const survey = readCounts(r, codes.get(surveyRow));
     const notApplicable = new Set<Count>(survey.notApplicable ?? []);
