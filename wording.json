@@ -308,9 +308,6 @@
     ]
   },
   "eavs_geo_bridge": {
-    "title": "Election offices matched to counties, 2004 to 2024",
-    "description": "Matches each office in the federal election survey to its county, using both the 2020 and 2022 county codes. An office can cover a town or a whole state.",
-    "row_meaning": "One election office in one election year.",
     "limitations": [
       "Some offices cover a whole state or parts of several counties, so they have no single county.",
       "An office can change its code or its area between elections.",
@@ -1191,12 +1188,9 @@
     ]
   },
   "timeseries": {
-    "title": "Federal election survey by local office",
-    "description": "What local election offices reported to the Election Assistance Commission about registration, voting by mail, turnout and rejected ballots, election by election. In some early years, a zero may mean the answer was missing.",
-    "row_meaning": "One election office in one election year.",
     "limitations": [
       "Local offices reported these numbers themselves, and some conflict with other records. They are here as reported. The table of inconsistent numbers (survey_inconsistent_numbers) lists the ones we found, with the evidence.",
-      "The government's file has some numbers on the wrong office's row, and it mixes up zeros and missing answers in 2006. We put these right. The table of changed numbers (survey_changed_values) lists each one, with the number as the government has it.",
+      "The government's file has some numbers on the wrong office's row, and it mixes up zeros and missing answers in 2006. We put these right. The table of changed numbers (survey_changed_values) lists each one, with the number as the government has it. A few answers in words were on the wrong row too, and that table doesn't list them yet.",
       "An empty cell means the office gave no number. It doesn't mean zero.",
       "In some early years, a zero can also mean that the number is missing.",
       "Questions and definitions change over time, so check a jump before you call it a trend.",

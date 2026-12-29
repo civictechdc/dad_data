@@ -1,0 +1,26 @@
+{
+  "name": "says_no_answer",
+  "version": "1",
+  "kind": "scalar",
+  "description": "Whether a text only says that there is no answer: one of the survey's codes, such as -88, their words, such as VALID SKIP, or N/A, once or more often. True when there is no text at all. NONE is an answer.",
+  "expression": "coalesce(regexp_like(upper(words), '^((-(99+|88+|77+|66)|N/?A( *[(] *NOT APPLICABLE *[)])?|DNA( *[(-] *DATA NOT AVAILABLE *[)]?)?|DOES NOT APPLY|NOT APPLICABLE|(DATA )?NOT AVAILABLE|VALID SKIP|ITEM NOT COVERED IN EAVS YEAR|-8)([\\s.,;:/-]+|$))+$'), true)",
+  "arguments": [
+    {
+      "name": "words",
+      "type": "Utf8"
+    }
+  ],
+  "returns": "Boolean",
+  "tests": [
+    {
+      "name": "codes_and_their_words",
+      "arguments": [["-88"], ["-99999.. -99999."], ["-88,-88,-88"], ["-88. -8"], ["N/A. n/a"], ["N/A (Not Applicable)"], ["DNA (DATA NOT AVAILABLE)"], ["Does not apply; Valid skip"], ["ITEM NOT COVERED IN EAVS YEAR"], [null]],
+      "expected": [true, true, true, true, true, true, true, true, true, true]
+    },
+    {
+      "name": "answers",
+      "arguments": [["None"], ["0"], ["N/A. 0."], ["-88. FAX"], ["Data Unavailable"], ["SEIMS (North Carolina)"], ["NOT APPLICABLE BECAUSE OF RESPONSE ON C2."], ["-1"]],
+      "expected": [false, false, false, false, false, false, false, false]
+    }
+  ]
+}

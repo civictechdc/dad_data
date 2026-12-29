@@ -1,0 +1,42 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:survey_listed_places",
+  "version": "1.0.0",
+  "name": "Offices whose code or county is set by hand",
+  "status": "active",
+  "description": {
+    "purpose": "The offices in the federal election survey whose place can't be read from their code: city election boards, states and territories that answer as one, offices without a code, and counties that changed their code. Each line gives the place's code, its county and the reason.",
+    "limitations": "Read by hand from the Census Bureau's lists. An office matches a line only when its name is spelled the same."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://github.com/civictechdc/dad_data/blob/main/answers/assets/historical_geo_overrides.csv"}],
+  "servers": [
+    {"server": "list", "type": "local", "path": "answers/assets/historical_geo_overrides.csv", "format": "csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "line": true}}]}
+  ],
+  "schema": [
+    {
+      "id": "survey_listed_places",
+      "name": "survey_listed_places",
+      "logicalType": "object",
+      "physicalType": "table",
+      "dataGranularityDescription": "One name in one state, for a range of years.",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
+      "quality": [
+        {"id": "one_line_each", "description": "No office matches two lines in the same year.", "type": "sql", "mustBe": 0, "query": "SELECT COUNT(*) FROM (SELECT one.place_in_list FROM ${object} one JOIN ${object} two ON two.\"State_Abbr\" = one.\"State_Abbr\" AND two.name = one.name AND two.place_in_list > one.place_in_list AND two.first_year <= one.last_year AND two.last_year >= one.first_year) AS wrong_rows", "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]},
+        {"id": "used", "description": "Each line matches an office in the survey.", "type": "sql", "mustBe": 0, "query": "SELECT COUNT(*) FROM (SELECT listed.place_in_list, listed.\"State_Abbr\", listed.name FROM ${object} listed LEFT JOIN survey_offices office ON office.\"State_Abbr\" = listed.\"State_Abbr\" AND upper(office.\"Jurisdiction_Name\") = listed.name AND office.\"Year\" BETWEEN listed.first_year AND listed.last_year WHERE office.line IS NULL) AS wrong_rows", "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["survey_offices"]}}]}
+      ],
+      "properties": [
+        {"name": "place_in_list", "logicalType": "integer", "physicalType": "Int64", "description": "The row's place in the list, with 1 for the first row under the heading.", "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "whole(raw.line)"},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "transformLogic": "raw.state_abbr"},
+        {"name": "name", "logicalType": "string", "physicalType": "Utf8", "description": "The office's name in capitals, as the survey spells it.", "required": true, "transformLogic": "raw.jurisdiction_name"},
+        {"name": "first_year", "logicalType": "integer", "physicalType": "Int64", "description": "The first survey that the line is for.", "required": true, "transformLogic": "whole(raw.min_year)"},
+        {"name": "last_year", "logicalType": "integer", "physicalType": "Int64", "description": "The last survey that the line is for.", "required": true, "transformLogic": "whole(raw.max_year)"},
+        {"name": "place_id", "logicalType": "string", "physicalType": "Utf8", "description": "The place's code.", "required": true, "transformLogic": "raw.canonical_geo_id"},
+        {"name": "county_fips_2020", "logicalType": "string", "physicalType": "Utf8", "description": "The county's five-digit Census code before 2022. Empty where the office covers more than one county.", "transformLogic": "raw.county_fips_2020"},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "transformLogic": "raw.county_fips_2022"},
+        {"name": "geo_resolution", "logicalType": "string", "physicalType": "Utf8", "description": "What the office covers, such as county or municipal_board.", "required": true, "transformLogic": "raw.geo_resolution"},
+        {"name": "reason", "logicalType": "string", "physicalType": "Utf8", "description": "Why the line is needed, and where its code comes from.", "transformLogic": "raw.notes"}
+      ]
+    }
+  ]
+}

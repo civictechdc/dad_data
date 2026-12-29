@@ -42,6 +42,8 @@ import pyarrow.csv as pc
 import pyarrow.parquet as pq
 import python_calamine
 
+from publish_gates import SURVEY_FILE_TABLE, survey_inputs_digest
+
 # Some public files list single voters. A name like these stops the build. A count of a place's births
 # in a year, such as `births2020`, is not about a person.
 PRIVATE = re.compile(
@@ -1253,29 +1255,6 @@ def download_with_retries(address: str, read: dict) -> bytes:
     return _with_retries(lambda: download(address, read))
 
 
-SURVEY_INPUT_TABLES = ("survey_counts", "survey_place_codes", "survey_filed")
-
-
-def survey_inputs_digest(survey_sha: str, root: Path | None = None) -> str:
-    """Hash a survey file's SHA-256 with all local survey rules, assets, and contracts."""
-    base = root or Path(__file__).resolve().parent
-    digest = hashlib.sha256()
-    digest.update(f"survey_sha256 {survey_sha}\n".encode())
-    files = [
-        base / "answers" / "assets" / "corrections.csv",
-        base / "answers" / "assets" / "upstream_errata.csv",
-        *sorted((base / "sources").glob("survey_*.sql")),
-        *sorted((base / "sources").glob("survey_*.json")),
-        *sorted((base / "sources").glob("survey_*.csv")),
-        *sorted((base / "sources").glob("split_cities.*")),
-    ]
-    for path in files:
-        if path.is_file():
-            rel = path.relative_to(base).as_posix()
-            digest.update(f"{rel}\n".encode() + path.read_bytes())
-    return digest.hexdigest()
-
-
 def _raw_mirror_config() -> tuple[str, str, str] | None:
     """Return (account_id, bucket, token) when private R2 mirror env vars are configured."""
     token = os.environ.get("R2_ADMIN_TOKEN", "").strip()
@@ -1484,7 +1463,7 @@ def main() -> None:
         writer, records = None, []
         for address, read in files:
             raw, record = found[request(address, read)]
-            if file["table"] in SURVEY_INPUT_TABLES:
+            if file["table"] == SURVEY_FILE_TABLE:
                 record = record | {
                     "inputs_sha256": survey_inputs_digest(record["sha256"], CONTRACTS.parent)
                 }

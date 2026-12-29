@@ -1,0 +1,38 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:eavs_geo_bridge",
+  "version": "1.0.0",
+  "name": "Election offices matched to counties, 2004 to 2024",
+  "status": "active",
+  "description": {
+    "purpose": "Matches each office in the federal election survey to its county, by the county codes of 2020 and of 2022, and gives it one code for all years.",
+    "limitations": "Some offices cover a whole state or parts of several counties, so they have no single county. A jump in registered voters can be real or a mistake."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://github.com/civictechdc/dad_data/blob/main/sources/survey_place_codes.sql"}],
+  "schema": [
+    {
+      "id": "eavs_geo_bridge",
+      "name": "eavs_geo_bridge",
+      "logicalType": "object",
+      "physicalType": "table",
+      "dataGranularityDescription": "One local election office in one election year.",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"sql": "eavs_geo_bridge.sql", "from": ["survey_offices", "survey_place_codes", "survey_final_answers"]}}],
+      "quality": [
+        {"id": "row_count", "description": "At least 64,000 rows.", "type": "library", "metric": "rowCount", "mustBeGreaterOrEqualTo": 64000}
+      ],
+      "properties": [
+        {"name": "eavs_row_id", "logicalType": "string", "physicalType": "Utf8", "description": "Tells the survey rows apart: the year, the state, the office's code and its name together.", "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "canonical_geo_id", "logicalType": "string", "physicalType": "Utf8", "description": "A code that stays the same for an election office from year to year, even if its name or its survey code changes.", "required": true},
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true},
+        {"name": "FIPSCode", "logicalType": "string", "physicalType": "Utf8", "description": "The survey's ten-digit code for the election office."},
+        {"name": "Jurisdiction_Name", "logicalType": "string", "physicalType": "Utf8", "description": "The election office's area, such as a county, city or town.", "required": true},
+        {"name": "county_fips_2020", "logicalType": "string", "physicalType": "Utf8", "description": "The county's five-digit Census code, from the 2020 list of counties. Connecticut uses its eight old counties."},
+        {"name": "county_fips_2022", "logicalType": "string", "physicalType": "Utf8", "description": "The county's five-digit Census code, from the 2022 list of counties. Connecticut uses its nine planning regions."},
+        {"name": "geo_resolution", "logicalType": "string", "physicalType": "Utf8", "description": "How the place was matched to a county: as a county, as a city or town in one county (\"municipality_single_county\"), as a city in several (\"multi_county\"), as a city's own election board, or as a whole state.", "required": true},
+        {"name": "regist_tot_jump_flag", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether the number of registered voters rose or fell by over 15% since the last survey. It can be a real change or a mistake.", "required": true}
+      ]
+    }
+  ]
+}

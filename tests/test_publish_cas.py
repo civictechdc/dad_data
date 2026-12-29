@@ -191,15 +191,25 @@ def test_rehearsal_accepts_the_same_strong_tag_without_quotes(tmp_path):
     assert online.get_bytes(publish.POINTER) == b"old"
 
 
-def state_bytes(
-    *, version: str = "base", wrong_schema: bool = False, state_full: str = "Ohio"
-) -> bytes:
-    """Vary Parquet metadata independently of the row and schema."""
-    columns = publish.public_contract("dim_state")["schema"][0]["properties"]
+def table_bytes(name: str, row: dict, *, version: str, wrong_schema: bool = False) -> bytes:
+    """One row with the columns of this contract. The version is only in the Parquet metadata."""
+    columns = publish.public_contract(name)["schema"][0]["properties"]
     schema = pa.schema([(c["name"], pa.type_for_alias(c["physicalType"])) for c in columns])
     if wrong_schema:
         schema = schema.append(pa.field("wrong_col", pa.string()))
     data = BytesIO()
+    table = pa.Table.from_pylist([row], schema=schema.with_metadata({"version": version}))
+    pq.write_table(table, data)
+    return data.getvalue()
+
+
+def survey_bytes(name: str = "timeseries", *, version: str = "base") -> bytes:
+    return table_bytes(name, {"eavs_row_id": "a:1:2024"}, version=version)
+
+
+def state_bytes(
+    *, version: str = "base", wrong_schema: bool = False, state_full: str = "Ohio"
+) -> bytes:
     row = {
         "State_Abbr": "OH",
         "state_fips": "39",
@@ -210,10 +220,7 @@ def state_bytes(
         "admin_authority_grain": "county",
         "has_county_election_admin": True,
     }
-    pq.write_table(
-        pa.Table.from_pylist([row], schema=schema.with_metadata({"version": version})), data
-    )
-    return data.getvalue()
+    return table_bytes("dim_state", row, version=version, wrong_schema=wrong_schema)
 
 
 def stage_release(root: Path, *, changed=True, survey=False):
@@ -283,14 +290,18 @@ def stage_release(root: Path, *, changed=True, survey=False):
     }
     if survey:
         survey_id = "urn:ddk:dataset:timeseries"
+        survey, survey_contract = survey_bytes(), publish.public_contract("timeseries")
+        digest = sha256(survey).hexdigest()
         survey_key = f"data/objects/{digest}/timeseries.parquet"
-        online.put_bytes(survey_key, base)
+        online.put_bytes(survey_key, survey)
         manifest["logical_tables"].append(
             {
                 "table_name": "timeseries",
                 "partition_keys": [],
                 "members": [
-                    member | {"remote_key": survey_key, "url": f"{publish.SITE}/{survey_key}"}
+                    member
+                    | {"remote_key": survey_key, "url": f"{publish.SITE}/{survey_key}"}
+                    | {"sha256": digest, "size": len(survey)}
                 ],
             }
         )
@@ -304,12 +315,10 @@ def stage_release(root: Path, *, changed=True, survey=False):
                     "contractId": "urn:test:contract:survey",
                     "version": "1.0.0",
                 },
+                "contract": {"description": survey_contract["description"]},
             }
         )
-        assembly["datasetDefinitions"]["timeseries"] = contract["schema"][0] | {
-            "name": "timeseries",
-            "physicalName": "timeseries.parquet",
-        }
+        assembly["datasetDefinitions"]["timeseries"] = survey_contract["schema"][0]
         extensions["urn:ddk:publisher:discovery"]["records"].append(
             {"target": {"kind": "dataset", "datasetId": survey_id}, "topics": []}
         )
@@ -332,7 +341,7 @@ def stage_release(root: Path, *, changed=True, survey=False):
     }
     settings = {"added": {}, "linked": [link], "retired": {}, "concepts": {}, "peers": {}}
     if survey:
-        settings["linked"].append(link | {"table": "timeseries"})
+        settings["linked"].append(link | {"table": "timeseries", "cardinality": "many_to_one"})
     (root / "expected_changes.json").write_text("{}")
     (root / "columns.json").write_text("{}")
     for name in ("wording", "plain_words", "publishers", "questions"):

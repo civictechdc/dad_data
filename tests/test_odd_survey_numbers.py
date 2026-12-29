@@ -781,8 +781,9 @@ NO_LIST = {
 
 
 def test_every_part_is_on_the_list_of_its_total():
-    contract = json.loads((HERE / "survey_numbers.json").read_text())
-    asked = set(contract["servers"][0]["customProperties"][0]["value"]["columns"])
+    contract = json.loads((HERE / "timeseries.json").read_text())
+    columns = contract["schema"][0]["properties"]
+    asked = {c["name"] for c in columns if c.get("logicalType") in ("integer", "number")}
     with (HERE / "survey_lists.csv").open(newline="") as file:
         lines = list(csv.DictReader(file))
     totals, parts = {line["total"] for line in lines}, {line["question"] for line in lines}

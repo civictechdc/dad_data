@@ -6,24 +6,31 @@
   "name": "The place each survey answer belongs to",
   "status": "active",
   "description": {
-    "purpose": "Gives each answer in the federal election survey the Census code of its county or town.",
-    "limitations": "Read from the table that eavs_clc publishes. An office with no Census code, such as a city election board, has a code of its own."
+    "purpose": "Gives each answer in the federal election survey the Census code of its county or town, so that one office can be followed from survey to survey.",
+    "limitations": "Wisconsin's towns have only the last five digits of their code in the survey, so their county comes from the name. An office with no Census code, such as a city election board, has a code of its own."
   },
-  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://github.com/mikewolfd/eavs_clc"}],
-  "servers": [
-    {"server": "published", "type": "api", "location": "https://dad.spicygov.ai/data/objects/c3ffd5da6d09c05c2691dce20a49c2bda1902d5a1cc475fe1580c4196e885abb/eavs_geo_bridge.parquet", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "parquet", "columns": ["eavs_row_id", "canonical_geo_id", "county_fips_2022"]}}]}
-  ],
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://github.com/civictechdc/dad_data/blob/main/sources/survey_place_codes.sql"}],
   "schema": [
     {
       "id": "survey_place_codes",
       "name": "survey_place_codes",
       "logicalType": "object",
       "physicalType": "table",
-      "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
+      "dataGranularityDescription": "One local election office in one election year.",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"sql": "survey_place_codes.sql", "from": ["survey_offices", "survey_listed_places", "counties", "ct_towns"]}}],
+      "quality": [
+        {"id": "row_count", "description": "At least 64,000 rows.", "type": "library", "metric": "rowCount", "mustBeGreaterOrEqualTo": 64000},
+        {"id": "every_office", "description": "Each office in the government's file is here.", "type": "sql", "mustBe": 0, "query": "SELECT COUNT(*) FROM (SELECT office.eavs_row_id FROM survey_offices office LEFT JOIN ${object} place ON place.eavs_row_id = office.eavs_row_id WHERE place.eavs_row_id IS NULL) AS wrong_rows", "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["survey_offices"]}}]},
+        {"id": "known_county", "description": "Each county is on the Census Bureau's list for 2022.", "type": "sql", "mustBe": 0, "query": "SELECT COUNT(*) FROM (SELECT DISTINCT place.place_id, place.county_fips_2022 FROM ${object} place LEFT JOIN counties county ON county.county_fips_2022 = place.county_fips_2022 WHERE place.county_fips_2022 IS NOT NULL AND county.county_fips_2022 IS NULL) AS wrong_rows", "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["counties"]}}]},
+        {"id": "county_or_reason", "description": "Only an office that covers more than one county, a town in Wisconsin and Maine's office for voters overseas have no county. Connecticut's old counties ended in 2022.", "type": "sql", "mustBe": 0, "query": "SELECT COUNT(*) FROM (SELECT * FROM ${object} WHERE (county_fips_2020 IS NULL) <> (geo_resolution IN ('multi_county', 'statewide', 'territory_statewide', 'unmapped')) OR (county_fips_2022 IS NULL) <> (county_fips_2020 IS NULL OR (geo_resolution = 'county' AND left(county_fips_2020, 2) = '09'))) AS wrong_rows"},
+        {"id": "one_state", "description": "A place belongs to one state.", "type": "sql", "mustBe": 0, "query": "SELECT COUNT(*) FROM (SELECT place_id FROM (SELECT DISTINCT place_id, split_part(eavs_row_id, '|', 2) AS state FROM ${object}) GROUP BY place_id HAVING COUNT(*) > 1) AS wrong_rows"}
+      ],
       "properties": [
         {"name": "eavs_row_id", "logicalType": "string", "physicalType": "Utf8", "description": "One answer to the survey: one office in one year.", "required": true, "primaryKey": true, "primaryKeyPosition": 1},
-        {"name": "place_id", "logicalType": "string", "physicalType": "Utf8", "description": "Five digits for a county, ten for a town, or a code of its own for an office that is neither.", "transformLogic": "raw.canonical_geo_id"},
-        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "transformLogic": "raw.county_fips_2022"}
+        {"name": "place_id", "logicalType": "string", "physicalType": "Utf8", "description": "Five digits for a county, ten for a town, or a code of its own for an office that is neither.", "required": true},
+        {"name": "county_fips_2020", "logicalType": "string", "physicalType": "Utf8", "description": "The county's five-digit Census code before 2022, when Connecticut's planning regions replaced its counties. Empty where the office covers more than one county."},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}]},
+        {"name": "geo_resolution", "logicalType": "string", "physicalType": "Utf8", "description": "What the office covers: county, municipality_single_county (a town or city in one county), multi_county (a town in several), municipal_board (a city with its own election board), statewide, territory_statewide, or unmapped (a town whose county the survey doesn't say).", "required": true}
       ]
     }
   ]
