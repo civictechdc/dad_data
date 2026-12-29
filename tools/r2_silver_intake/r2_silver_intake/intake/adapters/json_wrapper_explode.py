@@ -178,6 +178,21 @@ class JsonPiiError(ValueError):
         super().__init__(f"Refusing JSON records under PII policy: {reason}")
 
 
+def pii_block_entry(
+    r2_key: str,
+    source_group: str,
+    reason: str,
+    real_pii_cols: Sequence[str],
+) -> dict[str, Any]:
+    """Build a uniform PII-refusal receipt entry without copying record values."""
+    return {
+        "r2_key": r2_key,
+        "source_group": source_group,
+        "reason": reason,
+        "real_pii_cols": list(real_pii_cols),
+    }
+
+
 def assert_records_clean(rows: list[dict[str, Any]], *, legiscan: bool = False) -> None:
     """Apply the strict archive rules before any nested field becomes opaque text."""
     keys = _record_keys(map(_bill_for_scan, rows) if legiscan else rows)

@@ -89,6 +89,7 @@ from r2_silver_intake.intake.adapters.json_structured import (
     parse_structured_json_table,
     parse_tally_enr_json,
 )
+from r2_silver_intake.intake.adapters.json_wrapper_explode import JsonPiiError, pii_block_entry
 from r2_silver_intake.intake.adapters.tabular import (
     drop_subtotal_rows,
     normalize_empty_strings_to_null,
@@ -759,12 +760,7 @@ def run_phase_a_json_structured(
                 )
                 if not policy["admissible"]:
                     pii_blocked.append(
-                        {
-                            "r2_key": rk,
-                            "source_group": s_group,
-                            "reason": policy["reason"],
-                            "real_pii_cols": policy["real_pii_cols"],
-                        }
+                        pii_block_entry(rk, s_group, policy["reason"], policy["real_pii_cols"])
                     )
                     continue
                 try:
@@ -826,6 +822,9 @@ def run_phase_a_json_structured(
                     source_group=s_group,
                     source_trust=trust,
                 )
+            except JsonPiiError as exc:
+                pii_blocked.append(pii_block_entry(rk, s_group, exc.reason, exc.real_pii_cols))
+                continue
             except Exception as exc:
                 skipped.append({"r2_key": rk, "reason": f"tab_parse_err:{str(exc)[:90]}"})
                 continue
@@ -843,12 +842,7 @@ def run_phase_a_json_structured(
             )
             if not policy["admissible"]:
                 pii_blocked.append(
-                    {
-                        "r2_key": rk,
-                        "source_group": s_group,
-                        "reason": policy["reason"],
-                        "real_pii_cols": policy["real_pii_cols"],
-                    }
+                    pii_block_entry(rk, s_group, policy["reason"], policy["real_pii_cols"])
                 )
                 continue
 
@@ -882,12 +876,9 @@ def run_phase_a_json_structured(
                 )
             except ValueError as exc:
                 pii_blocked.append(
-                    {
-                        "r2_key": rk,
-                        "source_group": s_group,
-                        "reason": f"sanitize_gate:{str(exc)[:100]}",
-                        "real_pii_cols": policy["real_pii_cols"],
-                    }
+                    pii_block_entry(
+                        rk, s_group, f"sanitize_gate:{str(exc)[:100]}", policy["real_pii_cols"]
+                    )
                 )
                 continue
 
@@ -1461,15 +1452,13 @@ def run_phase_b_pii_rescues(
                     pre_drop_cols=pre_policy["drop_cols"],
                     stats_out=read_stats,
                 )
-            except PermissionError as exc:
+            except JsonPiiError as exc:
                 still_quarantined_pii.append(
-                    {
-                        "r2_key": rk,
-                        "source_group": s_group,
-                        "reason": str(exc),
-                        "real_pii_cols": [],
-                    }
+                    pii_block_entry(rk, s_group, f"post_parse_{exc.reason}", exc.real_pii_cols)
                 )
+                continue
+            except PermissionError as exc:
+                still_quarantined_pii.append(pii_block_entry(rk, s_group, str(exc), []))
                 continue
             except Exception as exc:
                 skipped.append({"r2_key": rk, "reason": f"rescue_read_err:{str(exc)[:90]}"})
@@ -1495,12 +1484,12 @@ def run_phase_b_pii_rescues(
                 )
                 if not post_policy["admissible"]:
                     still_quarantined_pii.append(
-                        {
-                            "r2_key": rk,
-                            "source_group": s_group,
-                            "reason": f"post_parse_{post_policy['reason']}",
-                            "real_pii_cols": post_policy["real_pii_cols"],
-                        }
+                        pii_block_entry(
+                            rk,
+                            s_group,
+                            f"post_parse_{post_policy['reason']}",
+                            post_policy["real_pii_cols"],
+                        )
                     )
                     continue
                 try:
