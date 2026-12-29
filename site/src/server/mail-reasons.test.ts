@@ -1,7 +1,10 @@
 // Why ballots were rejected comes from the survey table, which still has the numbers that the list of corrections leaves out.
 
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { buildCoreStoreFromTables } from './data-service.js';
 import { mailReasonsByCounty } from './mail-reasons.js';
 import { mailReasonShares } from './topic-pages.js';
@@ -46,4 +49,11 @@ test('a county has reasons only if none of its numbers behind them is on the lis
   // Another number, another office of that code or year, and a number that the state's own count replaced say nothing about them.
   const elsewhere: Array<Record<string, string>> = [{ columns: 'mail_ret;mail_cure_*' }, { Jurisdiction_Name: 'TOWN OF C' }, { FIPSCode: '5500100003' }, { Year: '2022' }, { action: 'set' }];
   for (const line of elsewhere) assert.deepEqual(reasons(line), [7, 3], JSON.stringify(line));
+});
+
+test('each module that goes by the list of corrections can be the first to load', async () => {
+  // The tests load the data service first. That hid that `blanked-numbers.ts` and `held-back.ts` each waited for the other.
+  const load = (module: string) =>
+    promisify(execFile)(process.execPath, ['--import', 'tsx', fileURLToPath(new URL(module, import.meta.url))], { cwd: new URL('../..', import.meta.url) });
+  await Promise.all(['./blanked-numbers.ts', './held-back.ts', './mail-reasons.ts', './topic-essays.ts'].map(load));
 });

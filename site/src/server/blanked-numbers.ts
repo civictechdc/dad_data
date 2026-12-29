@@ -3,11 +3,9 @@
 // `answers/tables/jurisdictions.sql` does. No input or output of its own.
 
 import { str } from './core-store.js';
+import { covers } from './errata-match.js';
 
 type Row = Readonly<Record<string, unknown>>;
-
-/** A pattern is one column, or the start of several with a star after it. */
-export const covers = (pattern: string, column: string) => (pattern.endsWith('*') ? column.startsWith(pattern.slice(0, -1)) : pattern === column);
 
 /** An office of one year. Some have no code, and some codes have two offices, so it takes the name too. */
 const officeKey = (r: Row) => [r.Year, r.State_Abbr, r.FIPSCode, r.Jurisdiction_Name].map((part) => str(part).toUpperCase()).join('|');

@@ -5,8 +5,7 @@
 // answers/assets/upstream_errata.csv with the evidence.
 
 import { INCONSISTENT } from '../inconsistent.js';
-import { erratumMatchesPlace } from './analytics.js';
-import { covers } from './blanked-numbers.js';
+import { covers, erratumMatchesPlace } from './errata-match.js';
 import { plainErratum, withBasis } from './errata-text.js';
 import { evidenceFor, evidenceInBrief, type ErrorPlace } from './erratum-parts.js';
 import { OFFICE_COLUMNS } from './offices.js';
