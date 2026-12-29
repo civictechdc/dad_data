@@ -30,6 +30,10 @@ from r2_silver_intake.cli.silver_gold_rollup_schemas import (
     ENR_BALLOT_MODE_SCHEMA,
 )
 from r2_silver_intake.intake.gold_bridge import infer_source_trust, resolve_silver_geo
+from r2_silver_intake.intake.gold_bridge_geo import (
+    MIN_ELECTION_YEAR,
+    default_max_election_year,
+)
 from r2_silver_intake.io_utils import iter_table_rows
 
 
@@ -60,8 +64,11 @@ def _map_contest_category(raw_contest_type: str) -> str:
 def _build_enr_rollup(
     con: duckdb.DuckDBPyConnection,
     enr_files: Sequence[Path],
+    *,
+    max_election_year: int | None = None,
 ) -> tuple[pa.Table, dict[str, Any]]:
     """Build ``silver_enr_ballot_mode_rollup`` with conditional TOTAL drop & party preservation."""
+    eff_max_year = default_max_election_year() if max_election_year is None else max_election_year
     empty_enr = pa.Table.from_pylist([], schema=ENR_BALLOT_MODE_SCHEMA)
     if not enr_files:
         return (
@@ -120,6 +127,7 @@ def _build_enr_rollup(
             election_label=f"{ename} {norm_date or edate_raw}".strip(),
             jurisdiction_name=jname,
             state_abbr=st_raw,
+            max_election_year=eff_max_year,
         )
         eff_date = (norm_date or geo.election_date or "").strip() or "unknown"
         eff_year = (
@@ -129,6 +137,12 @@ def _build_enr_rollup(
         )
         if eff_year is None or not geo.geo_code or not geo.state_abbr:
             exclusion_counts["unresolved_year_or_geo"] += 1
+            continue
+        if not (MIN_ELECTION_YEAR <= int(eff_year) <= eff_max_year):
+            exclusion_counts["out_of_range_election_year"] += 1
+            continue
+        if geo.resolution_method == "state_fallback":
+            exclusion_counts["unresolved_county_state_fallback"] += 1
             continue
         resolved_rows.append(
             (
@@ -398,8 +412,11 @@ def _build_enr_rollup(
 def _build_pdf_summary_agg(
     con: duckdb.DuckDBPyConnection,
     pdf_summary_files: Sequence[Path],
+    *,
+    max_election_year: int | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Aggregate official audit/canvass PDF counts from ``*_summary.parquet`` ONLY."""
+    eff_max_year = default_max_election_year() if max_election_year is None else max_election_year
     if not pdf_summary_files:
         return (
             [],
@@ -462,18 +479,33 @@ def _build_pdf_summary_agg(
             continue
         seen_sha.add(dedup_key)
 
-        geo = resolve_silver_geo(srk, election_label=title)
+        # Ballot-image PDFs embed random hex tabulator IDs (e.g. dbb2018ce77780fa) in OCR
+        # previews; resolve them from the outer dated archive key instead of noisy OCR text.
+        is_ballot_img = "::" in srk and (
+            "ballot_images" in srk.lower() or title.startswith("Cast Vote Record:")
+        )
+        eff_title = "" if is_ballot_img else title
+        geo = resolve_silver_geo(srk, election_label=eff_title, max_election_year=eff_max_year)
         if (not geo.state_abbr or not geo.geo_code) and (
-            "nealmcb_auditcenter" in srk.lower() or "state of colorado" in title.lower()
+            "nealmcb_auditcenter" in srk.lower() or "state of colorado" in eff_title.lower()
         ):
-            geo = resolve_silver_geo(srk, election_label=title, state_abbr="CO")
+            geo = resolve_silver_geo(
+                srk, election_label=eff_title, state_abbr="CO", max_election_year=eff_max_year
+            )
         eff_year = geo.election_year
         if eff_year is None and years_json:
-            yrs = [int(y) for y in _YEAR_IN_JSON_RE.findall(years_json)]
+            yrs = [
+                int(y)
+                for y in _YEAR_IN_JSON_RE.findall(years_json)
+                if MIN_ELECTION_YEAR <= int(y) <= eff_max_year
+            ]
             if yrs:
                 eff_year = max(yrs)
         if eff_year is None or not geo.geo_code or not geo.state_abbr:
             exclusion_counts["unresolved_year_or_geo"] += 1
+            continue
+        if not (MIN_ELECTION_YEAR <= int(eff_year) <= eff_max_year):
+            exclusion_counts["out_of_range_election_year"] += 1
             continue
 
         pk = (

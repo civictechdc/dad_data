@@ -190,8 +190,8 @@ def test_offline_county_crosswalk_and_resolve_silver_geo() -> None:
     assert res_thomas.state_abbr == "GA"
     assert res_thomas.county_fips_2022 == "13275"
     assert res_thomas.geo_code == "13275"
-    assert res_thomas.election_year == 2022
-    assert res_thomas.election_type == "primary"
+    assert res_thomas.election_year == 2020
+    assert res_thomas.election_type == "general"
 
     # 2. Oracle remap: DC xyz.csv.gz -> MO Gasconade 29073.
     res_gasc = resolve_silver_geo("raw/fetched-tier-bc/votedatabase_cvr_mirror/dc/xyz.csv.gz")
@@ -940,7 +940,7 @@ def test_pre2024_stripping_cycle_markers_and_ambiguous_guard() -> None:
             "acad_dataverse_hidden_election_colls/rcv_seq/"
             "PortlandME_20210608_CharterCommission_tab1.tab",
             "ME",
-            "STATE:ME",
+            "CITY:2360545",
         ),
     ],
 )

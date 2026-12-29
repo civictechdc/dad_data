@@ -40,6 +40,11 @@ from r2_silver_intake.intake.gold_bridge import (
 from r2_silver_intake.intake.gold_bridge import (
     select_canonical_cvr_keys as _select_canonical_cvr_keys,
 )
+from r2_silver_intake.intake.gold_bridge_geo import (
+    MIN_ELECTION_YEAR,
+    default_max_election_year,
+    is_us_presidential_contest,
+)
 
 
 def _contest_pools(
@@ -208,8 +213,11 @@ def _finalize_cvr_tables(
 def _build_cvr_rollups(
     con: duckdb.DuckDBPyConnection,
     cvr_files: Sequence[tuple[str, Path]],
+    *,
+    max_election_year: int | None = None,
 ) -> tuple[pa.Table, pa.Table, dict[str, Any]]:
     """Build ``silver_cvr_county_forensics_rollup`` and ``silver_cvr_ballot_method_rollup``."""
+    eff_max_year = default_max_election_year() if max_election_year is None else max_election_year
     empty_forensics = pa.Table.from_pylist([], schema=CVR_FORENSICS_SCHEMA)
     empty_methods = pa.Table.from_pylist([], schema=CVR_BALLOT_METHOD_SCHEMA)
     if not cvr_files:
@@ -396,7 +404,12 @@ def _build_cvr_rollups(
     pre_resolved: list[tuple[Any, ...]] = []
     for row in key_rows:
         bkey, srk, _sha, _st, _rec, _vfmt, elabel, jname, *_rest = row
-        geo = resolve_silver_geo(srk, election_label=elabel, jurisdiction_name=jname)
+        geo = resolve_silver_geo(
+            srk,
+            election_label=elabel,
+            jurisdiction_name=jname,
+            max_election_year=eff_max_year,
+        )
         geos_per_source.setdefault((bkey, srk), set()).add(geo.geo_code)
         pre_resolved.append((row, geo))
 
@@ -444,6 +457,12 @@ def _build_cvr_rollups(
         eff_type = dec.election_type or geo.election_type or "unknown"
         if eff_year is None or not dec.geo_code or not geo.state_abbr:
             exclusion_counts["unresolved_year_or_geo"] += 1
+            continue
+        if not (MIN_ELECTION_YEAR <= int(eff_year) <= eff_max_year):
+            exclusion_counts["out_of_range_election_year"] += 1
+            continue
+        if geo.resolution_method == "state_fallback":
+            exclusion_counts["unresolved_county_state_fallback"] += 1
             continue
         kept_map_rows.append(
             (
@@ -666,6 +685,9 @@ def _build_cvr_rollups(
         bench_f = float(bench_official) if bench_official is not None else None
         top_pool, single_winners = _contest_pools(contests, bench_f=bench_f)
         top_c = _select_top_contest(top_pool)
+        if int(yr) % 4 != 0 and is_us_presidential_contest(top_c["contest_name"]):
+            exclusion_counts["impossible_presidential_year"] += 1
+            continue
         if top_c["is_multi_seat_pattern"] and single_winners:
             multiseat_violations += 1
         top_contest_rows.append((*gk, top_c["contest_name"]))

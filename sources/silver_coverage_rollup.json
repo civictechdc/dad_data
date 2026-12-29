@@ -22,8 +22,8 @@
           "value": {
             "by_hand": true,
             "format": "parquet",
-            "sha256": "4522c189164e655e1defe0700882793afd0ea35cbfca4cb636b1a3b2154d0464",
-            "mirror_key": "raw/dad_data_mirrors/4522c189164e655e1defe0700882793afd0ea35cbfca4cb636b1a3b2154d0464/silver_coverage_rollup.parquet"
+            "sha256": "6a544b45eb979432b6cc7325d39840c9f36697c39e9e85bd45d56816da44ad67",
+            "mirror_key": "raw/dad_data_mirrors/6a544b45eb979432b6cc7325d39840c9f36697c39e9e85bd45d56816da44ad67/silver_coverage_rollup.parquet"
           }
         }
       ]

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import date
 import re
 
 from r2_silver_intake.intake.gold_bridge_geo_tables import (
@@ -32,10 +33,41 @@ _EXPLICIT_STATE_SUFFIX_COUNTY_RE = re.compile(
     re.IGNORECASE,
 )
 _GA_LABEL_RE = re.compile(
-    r"^([A-Za-z][A-Za-z.\s'-]+?)\s+(20\d{2})\s+\d{1,2}\s+\d{1,2}\b",
+    r"^([A-Za-z][A-Za-z.\s'-]+?)\s*"
+    r"(?:(20\d{2})\s+(?:\d{1,2}|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\s+\d{1,2}"
+    r"|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\s+\d{1,2}\s+(20\d{2})"
+    r"|\d{1,2}\s+\d{1,2}\s+(20\d{2}))\b",
+    re.IGNORECASE,
+)
+_LABEL_COUNTY_CYCLE_RE = re.compile(
+    r"^(?:20\d{2}\s+)?([A-Za-z][A-Za-z.\s'-]{1,30}?)\s+"
+    r"(?:County\s+)?(?:20\d{2}\s+)?"
+    r"(?:Primary|General|Nov\s+20\d{2}|Jan\s+20\d{2}|Election)\b",
+    re.IGNORECASE,
 )
 _JUR_COUNTY_STATE_RE = re.compile(
     r"^(.+?)(?:\s+(?:county|parish|borough|census\s+area))?\s*,\s*([A-Z]{2})$",
+    re.IGNORECASE,
+)
+_CLARK_NV_RE = re.compile(r"(?:^|/)clark_nv/", re.IGNORECASE)
+_HAYS_TX_RE = re.compile(r"tier29d_hays_tx_chrome/tx/hays_", re.IGNORECASE)
+_TIER12_COUNTY_DIR_RE = re.compile(
+    r"tier12_(?:chrome_beta|greedy_extras)/([a-z]{2})_([a-z0-9_]+?)(?:_clarity)?/",
+    re.IGNORECASE,
+)
+_RCV_REPORT_COUNTY_RE = re.compile(r"rcv_report_([A-Z]{2})_([a-z][a-z0-9]+)_", re.IGNORECASE)
+_W3_PROTOCOLS_COUNTY_RE = re.compile(
+    r"w3_protocols/enhanced_voting/([A-Za-z][A-Za-z_ ]+?)_County\.xlsx$",
+    re.IGNORECASE,
+)
+_VDB_COUNTY_YEAR_PREFIX_RE = re.compile(
+    r"votedatabase_cvr_mirror/([a-z]{2})/([A-Za-z][A-Za-z_'-]+?)_20\d{2}__",
+    re.IGNORECASE,
+)
+_VDB_2022_PRIM_COUNTY_RE = re.compile(
+    r"votedatabase_cvr_mirror/2022_primaries/([a-z]{2})/"
+    r"(?:(?:nevada|oregon|ohio|georgia|florida|texas|colorado)_)?([A-Za-z][A-Za-z_'-]+?)"
+    r"(?:_County|_Co\.|CVR|_Oregon|\.zip)",
     re.IGNORECASE,
 )
 _CIVERA_PATH_RE = re.compile(r"civera_graphql/([a-z]{2})/([a-z0-9_'-]+)/", re.IGNORECASE)
@@ -57,7 +89,7 @@ _VDB_2022_PRIM_RE = re.compile(
 )
 _TIER4_SERP_RE = re.compile(
     r"tier4_serp_([a-z]{2})/(?:[^/]+/)*"
-    r"([a-z]{2})_([a-z0-9_]+?)_(?:20\d{2}|cvr|gen|prim)",
+    r"([a-z]{2})_([a-z0-9_]+?)_(?:20\d{2}|11[-_]2\d|cvr|gen|prim)",
     re.IGNORECASE,
 )
 _NV_2026_CVRS_RE = re.compile(
@@ -194,7 +226,101 @@ _ELECTION_YYYYMMDD_RE = re.compile(
     r"(?<!\d)(20[0-3]\d)(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])(?!\d)",
     re.IGNORECASE,
 )
-_UPLOAD_STAMP_RE = re.compile(r"\.csv-20\d{2}-\d{1,2}-\d{1,2}_[0-9._-]+", re.IGNORECASE)
+MIN_ELECTION_YEAR = 2000
+
+
+def default_max_election_year(today: date | None = None) -> int:
+    """Return the clock-derived upper bound for valid election years (injected for tests)."""
+    return (today or date.today()).year
+
+
+_UPLOAD_STAMP_RE = re.compile(
+    r"(?:\.(?:csv|xlsx|xls|zip))?-20\d{2}-\d{1,2}-\d{1,2}_[0-9._-]+"
+    r"|[-_]20\d{2}-?(?:0[1-9]|1[0-2])-?(?:0[1-9]|[12]\d|3[01])T\d{6}Z?(?:-\d{3})?"
+    r"|cvr[_ ]?export[-_](?:\d{14}|\d{1,2}[-_]\d{1,2}[-_]20\d{2}"
+    r"(?:[_-]\d{1,2}[-_]\d{2}[-_]\d{2}(?:[_-](?:am|pm))?)?)"
+    r"|-(?:0?[1-9]|1[0-2])-(?:0?[1-9]|[12]\d|3[01])-20\d{2}(?=[._]|$)",
+    re.IGNORECASE,
+)
+_AK_EXPORT_YEAR_RE = re.compile(
+    r"ak/ak_cvr_rcv_summary/cvr_export_(20\d{2})11(?:0[1-9]|[12]\d|3[01])\d{6}\.zip$",
+    re.IGNORECASE,
+)
+_MM_YY_GENERAL_RE = re.compile(r"(?:^|[_-])11[-_](2\d)(?:[_.-]|$)")
+_BALLOT_IMAGE_FILE_RE = re.compile(r"^\d{1,5}[ci]\.(?:pdf|tif|tiff|jpg|jpeg|png)$", re.IGNORECASE)
+_US_PRESIDENTIAL_CONTEST_RE = re.compile(
+    r"\b(?:"
+    r"(?:u\.?\s*s\.?|united\s+states)\s+president\b"
+    r"|(?:u\.?\s*s\.?\s+|united\s+states\s+)?president(?:"
+    r"ial\s+electors"
+    r"|\s*(?:(?:and|/|&|-|,)\s*)?vice[- ]?president"
+    r"|\s+of\s+the\s+united\s+states"
+    r")\b"
+    r")",
+    re.IGNORECASE,
+)
+_NON_US_PRESIDENT_RE = re.compile(
+    r"\b(?:council|village|forest|school|board|borough|town|commission|police\s+jury)\b",
+    re.IGNORECASE,
+)
+# Only Alaska administers elections purely statewide without county election offices.
+_EXPLICIT_STATEWIDE_STATES: frozenset[str] = frozenset({"AK"})
+_EXPLICIT_STATEWIDE_KEY_RE = re.compile(
+    r"(?:^|[/_-])(?:"
+    r"statewide(?!.*disclosure_controlled)"
+    r"|rest_of_vermont|nealmcb_auditcenter|me_2026_06_rcv|rcv_report_me_"
+    r"|me_2026p_dem_gov|rcv_report_wy_dem"
+    r"|r1_de_post_election_audits|r2_ct_uconn|ok_post_election_audits|r2_audit_results_refs"
+    r"|al_democratic_party_primary|alabama_democrat_party_primary|nh_2024_ge_names_on_checklist"
+    r")(?:[/_.-]|$)",
+    re.IGNORECASE,
+)
+
+
+def is_us_presidential_contest(contest_name: str) -> bool:
+    """Return True when ``contest_name`` names a U.S. Presidential general-ballot contest."""
+    text = (contest_name or "").strip()
+    if not text or _NON_US_PRESIDENT_RE.search(text):
+        return False
+    return bool(_US_PRESIDENTIAL_CONTEST_RE.search(text))
+
+
+def _strip_archive_member(key: str) -> tuple[str, str]:
+    """Split ``archive.zip::inner/member`` into ``(outer, inner)``."""
+    outer, sep, inner = key.partition("::")
+    return (outer, inner) if sep else (key, "")
+
+
+def _extract_valid_years(text: str, *, max_year: int | None = None) -> list[int]:
+    if not text:
+        return []
+    eff_max = default_max_election_year() if max_year is None else max_year
+    out: list[int] = []
+    for raw in extract_election_years(text):
+        yr = int(raw)
+        if MIN_ELECTION_YEAR <= yr <= eff_max and yr not in out:
+            out.append(yr)
+    return out
+
+
+def _is_explicit_statewide(
+    norm_key: str,
+    eff_st: str,
+    jname: str,
+    elabel: str,
+    j_county_part: str = "",
+) -> bool:
+    if eff_st in _EXPLICIT_STATEWIDE_STATES:
+        return True
+    if jname.strip().upper() == "STATEWIDE":
+        return True
+    if j_county_part:
+        return False
+    if _EXPLICIT_STATEWIDE_KEY_RE.search(norm_key):
+        return True
+    return "statewide" in (elabel or "").lower() and "direct primary" not in (elabel or "").lower()
+
+
 _TIER29E_DIRECT_RE = re.compile(
     r"tier29e_final_pickups/([a-z]{2})/(?:\1_)?([a-z][a-z0-9_'-]*?)_(?:20\d{2})",
     re.IGNORECASE,
@@ -317,7 +443,7 @@ def _extract_state_from_key(norm_key: str) -> str:
         m_dir = re.search(dir_pat, low)
         if m_dir and m_dir.group(1).upper() in VALID_STATE_ABBRS:
             return m_dir.group(1).upper()
-    m_rcv = re.search(r"rcv_report_([A-Z]{2})_", norm_key)
+    m_rcv = re.search(r"rcv_report_([A-Z]{2})_", norm_key, re.IGNORECASE)
     if m_rcv and m_rcv.group(1).upper() in VALID_STATE_ABBRS:
         return m_rcv.group(1).upper()
     parts = [p for p in norm_key.split("/")[:-1] if p]
@@ -345,27 +471,57 @@ def _parse_election_year_and_type(
     source_r2_key: str,
     election_label: str = "",
     remap_cycle: str | None = None,
+    *,
+    max_election_year: int | None = None,
 ) -> tuple[int | None, str]:
     """Parse 4-digit election year and canonical ``election_type`` deterministically."""
+    eff_max = default_max_election_year() if max_election_year is None else max_election_year
     year: int | None = None
     cleaned_key = _PRE_ARCHIVE_BUCKET_RE.sub("", source_r2_key)
-    leaf = _UPLOAD_STAMP_RE.sub("", cleaned_key.rsplit("/", 1)[-1])
-    for text in (remap_cycle or "", election_label or "", leaf):
-        yrs = extract_election_years(text)
+    outer_key, member_path = _strip_archive_member(cleaned_key)
+    m_ak = _AK_EXPORT_YEAR_RE.search(outer_key)
+    if m_ak:
+        ak_yr = int(m_ak.group(1))
+        if MIN_ELECTION_YEAR <= ak_yr <= eff_max:
+            return ak_yr, "general"
+
+    outer_dir, _, raw_leaf = outer_key.rpartition("/")
+    leaf = _UPLOAD_STAMP_RE.sub(" ", raw_leaf)
+    stripped_key = f"{outer_dir}/{leaf}" if outer_dir else leaf
+    member_leaf = member_path.rsplit("/", 1)[-1] if member_path else ""
+    safe_member_leaf = "" if _BALLOT_IMAGE_FILE_RE.match(member_leaf) else member_leaf
+
+    search_texts = [remap_cycle or "", election_label or "", leaf]
+    if safe_member_leaf:
+        search_texts.append(safe_member_leaf)
+    for text in search_texts:
+        yrs = _extract_valid_years(text, max_year=eff_max)
         if yrs:
-            year = int(yrs[0])
+            year = yrs[0]
             break
         m_dt = _COMPACT_YYYYMMDD_RE.search(text)
         if m_dt:
-            year = int(m_dt.group(1))
-            break
-    if year is None:
-        yrs_path = extract_election_years(cleaned_key)
+            cand_yr = int(m_dt.group(1))
+            if MIN_ELECTION_YEAR <= cand_yr <= eff_max:
+                year = cand_yr
+                break
+        m_my = _MM_YY_GENERAL_RE.search(text)
+        if m_my:
+            cand_yr = 2000 + int(m_my.group(1))
+            if MIN_ELECTION_YEAR <= cand_yr <= eff_max:
+                year = cand_yr
+                break
+    if year is None and outer_dir:
+        yrs_path = _extract_valid_years(outer_dir, max_year=eff_max)
         if yrs_path:
-            year = int(yrs_path[0])
+            year = yrs_path[0]
 
     candidates = [t for t in (remap_cycle or "", election_label or "") if t.strip()]
-    candidates.extend((leaf, cleaned_key))
+    candidates.append(leaf)
+    if outer_dir:
+        candidates.append(outer_dir)
+    if safe_member_leaf:
+        candidates.append(safe_member_leaf)
 
     def _classify_type(txt: str) -> str:
         low = txt.lower().replace("_", " ").replace("-", " ")
@@ -374,12 +530,6 @@ def _parse_election_year_and_type(
             low,
         ):
             return "primary_runoff"
-        if re.search(r"\b(?:special\s+runoff|special|recall|sp\s+gen)\b", low) or re.search(
-            r"\b20\d{2}\s+07\s+28\b|\b20\d{2}\s+08\s+25\b", low
-        ):
-            return "special"
-        if re.search(r"\bse\b", low) and "county" not in low:
-            return "special"
         if re.search(
             r"\b(?:gen\s+prim|general\s+primary|preferential\s+primary|"
             r"presidential\s+primary|primary|prim)\b",
@@ -389,26 +539,38 @@ def _parse_election_year_and_type(
             low,
         ):
             return "primary"
-        if re.search(r"\b(?:coordinated|coord|20\d{2}c)\b", low):
+        if re.search(r"\b(?:special\s+runoff|recall|sp\s+gen)\b", low) or re.search(
+            r"\b20\d{2}\s+07\s+28\b|\b20\d{2}\s+08\s+25\b", low
+        ):
+            return "special"
+        # Explicit general-election tokens win over secondary "& Special" / "and Municipal" labels.
+        if re.search(
+            r"\b(?:general|gen|20\d{2}g|20\d{2}ge|2\dge|20falrec|20novgen)\b",
+            low,
+        ) or re.search(
+            r"(?<![a-z])ge20\d{2}(?!\d)|(?<!\d)20\d{2}(?:general|gen|novgen)(?![a-z0-9])",
+            low,
+        ):
+            return "general"
+        if re.search(r"\bspecial\b", low):
+            return "special"
+        if re.search(r"\bse\b", low) and "county" not in low:
+            return "special"
+        if re.search(r"\b(?:coordinated|coord)\b", low) or re.search(
+            r"(?<!\d)20[0-2]\dc(?![a-z0-9]|\.(?:pdf|tif|tiff|jpg|png)\b)", low
+        ):
             return "coordinated"
         if re.search(
             r"\b(?:municipal|maymuni|muni|mayoral|city\s+election|spring\s+election)\b",
             low,
         ):
             return "municipal"
+        # November date heuristics apply only when no explicit election type was stated.
         if (
-            re.search(
-                r"\b(?:general|gen|20\d{2}g|20\d{2}ge|2\dge|20falrec|20novgen|november|nov)\b",
-                low,
-            )
-            or re.search(
-                r"(?<![a-z])ge20\d{2}(?!\d)"
-                r"|(?<!\d)20\d{2}(?:general|gen|novgen)(?![a-z0-9])"
-                r"|\bnov\d{2}\b",
-                low,
-            )
+            re.search(r"\b(?:november|nov)\b|\bnov\d{2}\b", low)
             or re.search(r"20\d{2}\s+11\s+0[2-8]", low)
             or re.search(r"(?<!\d)20\d{2}11(?:0[1-9]|[12]\d|3[01])(?!\d)", low)
+            or _MM_YY_GENERAL_RE.search(txt) is not None
         ):
             return "general"
         return "unknown"
@@ -418,17 +580,10 @@ def _parse_election_year_and_type(
         if etype != "unknown":
             return year, etype
     if re.search(
-        r"votedatabase_cvr_mirror/[a-z]{2}/20(?:20|22|24|26)__",
-        cleaned_key,
+        r"votedatabase_cvr_mirror/[a-z]{2}/20\d{2}__",
+        stripped_key,
         re.IGNORECASE,
-    ) and not re.search(r"primar", cleaned_key, re.IGNORECASE):
-        return year, "general"
-    # Alaska statewide November general export carries a 14-digit timestamp without "general".
-    if re.search(
-        r"ak/ak_cvr_rcv_summary/cvr_export_20\d{2}11(?:0[1-9]|[12]\d|3[01])\d{6}\.zip$",
-        cleaned_key,
-        re.IGNORECASE,
-    ):
+    ) and not re.search(r"primar", stripped_key, re.IGNORECASE):
         return year, "general"
     return year, "unknown"
 
@@ -436,7 +591,28 @@ def _parse_election_year_and_type(
 def _extract_county_candidates_from_key(norm_key: str) -> list[tuple[str, str]]:
     """Return ``[(state_abbr, raw_county_candidate), ...]`` ordered highest-specificity first."""
     out: list[tuple[str, str]] = []
-    leaf = norm_key.rsplit("/", 1)[-1]
+    outer_key, _ = _strip_archive_member(norm_key)
+    leaf = outer_key.rsplit("/", 1)[-1]
+
+    if _CLARK_NV_RE.search(outer_key):
+        out.append(("NV", "Clark"))
+    if _HAYS_TX_RE.search(outer_key):
+        out.append(("TX", "Hays"))
+    m_t12 = _TIER12_COUNTY_DIR_RE.search(outer_key)
+    if m_t12 and m_t12.group(1).upper() in VALID_STATE_ABBRS:
+        out.append((m_t12.group(1).upper(), m_t12.group(2)))
+    m_rcv = _RCV_REPORT_COUNTY_RE.search(outer_key)
+    if m_rcv and m_rcv.group(1).upper() in VALID_STATE_ABBRS:
+        out.append((m_rcv.group(1).upper(), m_rcv.group(2)))
+    m_w3 = _W3_PROTOCOLS_COUNTY_RE.search(outer_key)
+    if m_w3:
+        out.append(("", m_w3.group(1)))
+    m_vdb_yr = _VDB_COUNTY_YEAR_PREFIX_RE.search(outer_key)
+    if m_vdb_yr and m_vdb_yr.group(1).upper() in VALID_STATE_ABBRS:
+        out.append((m_vdb_yr.group(1).upper(), m_vdb_yr.group(2)))
+    m_vdb_p = _VDB_2022_PRIM_COUNTY_RE.search(outer_key)
+    if m_vdb_p and m_vdb_p.group(1).upper() in VALID_STATE_ABBRS:
+        out.append((m_vdb_p.group(1).upper(), m_vdb_p.group(2)))
 
     m_exp = _EXPLICIT_STATE_SUFFIX_COUNTY_RE.search(leaf)
     if m_exp:
@@ -529,7 +705,8 @@ def _extract_election_date(
 ) -> str:
     """Extract canonical ``YYYY-MM-DD`` election date, ignoring export timestamps."""
     cleaned_key = _PRE_ARCHIVE_BUCKET_RE.sub("", source_r2_key)
-    leaf = _UPLOAD_STAMP_RE.sub("", cleaned_key.rsplit("/", 1)[-1])
+    outer_key, _ = _strip_archive_member(cleaned_key)
+    leaf = _UPLOAD_STAMP_RE.sub(" ", outer_key.rsplit("/", 1)[-1])
     leaf_no_ts = _EXPORT_TS_14_RE.sub(" ", leaf)
     for text in (remap_cycle or "", election_label or "", leaf_no_ts):
         if not text:
@@ -612,8 +789,10 @@ def resolve_silver_geo(
     *,
     county_lookup: Mapping[tuple[str, str], str] | None = None,
     overrides: Sequence[IntakeOverride] | None = None,
+    max_election_year: int | None = None,
 ) -> SilverGeoResolution:
     """Resolve a Silver record to canonical geographic keys and election cycle offline."""
+    eff_max_year = default_max_election_year() if max_election_year is None else max_election_year
     norm_key = _normalize_path_text(source_r2_key)
     base_key = strip_part_suffix(norm_key)
     jname = (jurisdiction_name or "").strip()
@@ -625,7 +804,9 @@ def resolve_silver_geo(
     curated = CURATED_GEO_PATH_OVERRIDES.get(norm_key) or CURATED_GEO_PATH_OVERRIDES.get(base_key)
     if curated is not None:
         c_st, c_county, c_year, c_type = curated
-        p_year, p_type = _parse_election_year_and_type(norm_key, elabel)
+        p_year, p_type = _parse_election_year_and_type(
+            norm_key, elabel, max_election_year=eff_max_year
+        )
         edate = _extract_election_date(norm_key, elabel)
         yr = c_year if c_year is not None else p_year
         et = c_type if c_type != "unknown" else p_type
@@ -647,7 +828,9 @@ def resolve_silver_geo(
 
     _, remap_dir = lookup_mirror_quarantine_or_remap(norm_key, overrides=overrides)
     remap_cycle = remap_dir.remap_cycle if remap_dir is not None else None
-    yr, et = _parse_election_year_and_type(norm_key, elabel, remap_cycle=remap_cycle)
+    yr, et = _parse_election_year_and_type(
+        norm_key, elabel, remap_cycle=remap_cycle, max_election_year=eff_max_year
+    )
     edate = _extract_election_date(norm_key, elabel, remap_cycle=remap_cycle)
 
     if remap_dir is not None and remap_dir.remap_state:
@@ -725,7 +908,7 @@ def resolve_silver_geo(
             )
 
     if elabel and eff_st:
-        m_ga = _GA_LABEL_RE.match(elabel)
+        m_ga = _GA_LABEL_RE.match(elabel) or _LABEL_COUNTY_CYCLE_RE.match(elabel)
         if m_ga:
             fips, label = _lookup_county_fips(eff_st, m_ga.group(1), county_lookup=county_lookup)
             if fips is not None:
@@ -779,7 +962,12 @@ def resolve_silver_geo(
             )
 
     if eff_st in VALID_STATE_ABBRS:
-        return _state_fallback_resolution(eff_st, yr, et, "state_fallback", edate)
+        method = (
+            "statewide_explicit"
+            if _is_explicit_statewide(norm_key, eff_st, jname, elabel, j_county_part)
+            else "state_fallback"
+        )
+        return _state_fallback_resolution(eff_st, yr, et, method, edate)
 
     return SilverGeoResolution(
         geo_grain="unknown",

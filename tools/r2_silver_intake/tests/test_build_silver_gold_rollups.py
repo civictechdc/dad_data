@@ -1336,7 +1336,7 @@ def test_p0_p1_review_regressions(tmp_path: Path) -> None:
         for r in pq.read_table(stage / mod.COVERAGE_FILENAME).to_pylist()
     }
     assert (
-        crows[(2022, "TX", "STATE:TX")]["official_pdf_doc_count"] == 2
+        crows[(2022, "TX", "48209")]["official_pdf_doc_count"] == 2
     )  # a.pdf + b.pdf, copy deduped
     assert crows[(2017, "CO", "STATE:CO")]["official_audit_pdf_count"] == 1
 

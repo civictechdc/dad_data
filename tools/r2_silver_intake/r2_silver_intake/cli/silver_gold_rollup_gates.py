@@ -32,6 +32,11 @@ from r2_silver_intake.cli.silver_gold_rollup_schemas import (
     RollupGateError,
 )
 from r2_silver_intake.intake.gold_bridge import VALID_RESIDUAL_MODES, VALID_SOURCE_TRUST_VALUES
+from r2_silver_intake.intake.gold_bridge_geo import (
+    MIN_ELECTION_YEAR,
+    default_max_election_year,
+    is_us_presidential_contest,
+)
 from r2_silver_intake.io_utils import iter_table_rows
 
 
@@ -63,8 +68,10 @@ def validate_rollups_and_gates(
     canary_targets: bool = False,
     max_full_parquet_bytes: int = MAX_FULL_PARQUET_BYTES,
     max_canary_parquet_bytes: int = MAX_CANARY_PARQUET_BYTES,
+    max_election_year: int | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Run all 10 fail-closed gates on staged Parquets and manifest; raise ``RollupGateError``."""
+    eff_max_year = default_max_election_year() if max_election_year is None else max_election_year
     gates: dict[str, dict[str, Any]] = {}
     max_bytes = max_canary_parquet_bytes if canary_targets else max_full_parquet_bytes
     tables_by_name: dict[str, pa.Table] = {}
@@ -105,6 +112,12 @@ def validate_rollups_and_gates(
             ):
                 pk_map = dict(zip(pk_cols, pk_vals, strict=True))
                 g1_errors.append(f"{fname} row {idx} has null/blank PK {pk_map}")
+                break
+            if "Year" in r and not (MIN_ELECTION_YEAR <= int(r["Year"]) <= eff_max_year):
+                g1_errors.append(
+                    f"{fname} row {idx} out-of-range Year={r['Year']} "
+                    f"(expected {MIN_ELECTION_YEAR}..{eff_max_year})"
+                )
                 break
             if tname == ENR_BALLOT_MODE_TABLE and not _ENR_DATE_RE.fullmatch(
                 str(r["election_date"])
@@ -175,6 +188,16 @@ def validate_rollups_and_gates(
                 if st == "unverified_third_party_mirror" and r["reconciled_vs_official"]:
                     g3_errors.append(
                         f"{tname} row {idx} unverified mirror has reconciled_vs_official=True"
+                    )
+                    break
+        if tname == CVR_FORENSICS_TABLE and "top_contest_name" in tbl.column_names:
+            for idx, r in enumerate(iter_table_rows(tbl.select(["Year", "top_contest_name"]))):
+                if int(r["Year"]) % 4 != 0 and is_us_presidential_contest(
+                    str(r["top_contest_name"] or "")
+                ):
+                    g3_errors.append(
+                        f"{tname} row {idx} impossible presidential Year={r['Year']} "
+                        f"for top_contest_name={r['top_contest_name']!r}"
                     )
                     break
     gates["gate_03_trust_and_non_pooling"] = {"passed": not g3_errors, "errors": g3_errors}

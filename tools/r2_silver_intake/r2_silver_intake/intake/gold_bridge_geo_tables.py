@@ -86,12 +86,15 @@ _COUNTY_ALIASES: dict[tuple[str, str], str] = {
     ("NM", "BERNALLILO"): "BERNALILLO",
     ("NM", "CHAVEZ"): "CHAVES",
     ("NJ", "OCEANS"): "OCEAN",
+    ("GA", "CHATTA"): "CHATTAHOOCHEE",
+    ("CA", "KING"): "KINGS",
+    ("NV", "DOU"): "DOUGLAS",
 }
 
 # Explicit misfiled path overrides complementing oracle.py/overrides.json remaps.
 CURATED_GEO_PATH_OVERRIDES: dict[str, tuple[str, str, int | None, str]] = {
     "raw/fetched-tier-bc/votedatabase_cvr_mirror/2022_primaries/il/"
-    "adams__Thomas_County_GA_CVR.csv.gz": ("GA", "Thomas", 2022, "primary"),
+    "adams__Thomas_County_GA_CVR.csv.gz": ("GA", "Thomas", 2020, "general"),
     "raw/fetched-tier-bc/votedatabase_cvr_mirror/mi/"
     "pre2024__grand_traverse__Grand_Traverse_Nov_2020_Cast_Vote_Records_File.csv.gz": (
         "GA",
@@ -202,6 +205,15 @@ _SPECIAL_JURISDICTIONS: tuple[
         "City of Minnetonka, MN",
     ),
     (
+        re.compile(r"(?:^|[^a-z])portland[_\s-]*me(?:[^a-z]|$)", re.I),
+        "city",
+        "CITY:2360545",
+        "ME",
+        "23005",
+        None,
+        "City of Portland, ME",
+    ),
+    (
         re.compile(r"(?:^|[^a-z])(?:portland|or_pdx)(?:[^a-z]|$)", re.I),
         "city",
         "CITY:4159000",
@@ -240,6 +252,18 @@ _SPECIAL_JURISDICTIONS: tuple[
         None,
         None,
         "City of Chicago, IL",
+    ),
+    (
+        re.compile(
+            r"(?:^|[^a-z])(?:city[_\s-]*of[_\s-]*detroit|city-detroit-mi)(?:[^a-z]|$)",
+            re.I,
+        ),
+        "city",
+        "CITY:2622000",
+        "MI",
+        "26163",
+        None,
+        "City of Detroit, MI",
     ),
     (
         re.compile(

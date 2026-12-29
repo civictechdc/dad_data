@@ -161,6 +161,7 @@ def validate_rollups_and_gates(
     canary_targets: bool = False,
     max_full_parquet_bytes: int | None = None,
     max_canary_parquet_bytes: int | None = None,
+    max_election_year: int | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Run all 10 fail-closed gates on staged Parquets and manifest."""
     return _validate_rollups_and_gates(
@@ -176,6 +177,7 @@ def validate_rollups_and_gates(
             if max_canary_parquet_bytes is None
             else max_canary_parquet_bytes
         ),
+        max_election_year=max_election_year,
     )
 
 
@@ -189,6 +191,7 @@ def build_rollups_from_local_files(
     canary_targets: bool = False,
     input_silver_r2_keys: Sequence[str] = (),
     catalog_release_ordinal: int = MIN_CATALOG_RELEASE_ORDINAL,
+    max_election_year: int | None = None,
 ) -> dict[str, Any]:
     """Build all 4 Tier-C mirror Parquets locally, run all 10 gates, and write manifest."""
     t0 = time.monotonic()
@@ -198,9 +201,15 @@ def build_rollups_from_local_files(
         try:
             _configure_duckdb(con, temp_directory=Path(spill_td))
             bench_metrics = _load_benchmark_tables(con, benchmark_paths)
-            forensics_tbl, methods_tbl, cvr_metrics = _build_cvr_rollups(con, cvr_files)
-            enr_tbl, enr_metrics = _build_enr_rollup(con, enr_files)
-            pdf_rows, pdf_metrics = _build_pdf_summary_agg(con, pdf_summary_files)
+            forensics_tbl, methods_tbl, cvr_metrics = _build_cvr_rollups(
+                con, cvr_files, max_election_year=max_election_year
+            )
+            enr_tbl, enr_metrics = _build_enr_rollup(
+                con, enr_files, max_election_year=max_election_year
+            )
+            pdf_rows, pdf_metrics = _build_pdf_summary_agg(
+                con, pdf_summary_files, max_election_year=max_election_year
+            )
             coverage_tbl = _build_coverage_rollup(forensics_tbl, enr_tbl, pdf_rows)
         finally:
             con.close()
@@ -244,7 +253,11 @@ def build_rollups_from_local_files(
         "metrics": build_metrics,
     }
     gates_report = validate_rollups_and_gates(
-        mirror_stage_dir, manifest, build_metrics=build_metrics, canary_targets=canary_targets
+        mirror_stage_dir,
+        manifest,
+        build_metrics=build_metrics,
+        canary_targets=canary_targets,
+        max_election_year=max_election_year,
     )
     manifest["gates_report"] = gates_report
     manifest["elapsed_seconds"] = round(time.monotonic() - t0, 3)
