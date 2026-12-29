@@ -23,6 +23,7 @@ every_state_and_year,mart_8_cd_rollups_cvr_forensics,2006,IA VT WI,all,"The fede
 every_county,mail_lifecycle_funnel_7state,2024 2026,NC,37177,The state's file lists no overseas ballots from the county.
 every_county,mail_lifecycle_funnel_7state,2026,GA,13007 13049 13079 13093 13101 13125 13161 13165 13229 13243 13249 13253 13265 13283 13301 13315 13319,The state's file lists no overseas ballots from the county.
 every_county,sentinel_churn_anomaly_scores,2026,NV,32001 32003 32005 32007 32009 32011 32013 32015 32017 32019 32021 32023 32027 32029 32033 32510,Washoe is the only Nevada county whose voter list was compared in 2026.
+every_county,mail_lifecycle_funnel_7state,2026,NV,32001 32003 32005 32007 32009 32011 32013 32015 32017 32019 32021 32023 32027 32029 32033 32510,Washoe is the only Nevada county whose 2026 mail-ballot lifecycle file is published.
 every_county,usps_spm_county_rollup,2024 2026,MP,69085,"Almost nobody lives on the Northern Islands, and they have no ZIP code."
 every_county,usps_spm_county_rollup,2024 2026,AS,60030,"Nobody lives on Rose Island, and it has no ZIP code."
 every_county,mart_2_mail_rejection_lost_votes mart_3_list_maintenance_policy mart_4_polling_access_voter_exp mart_6_governance_finance_shocks mart_7_equity_disability_tribal_litigation,2004 2006,NY,36005 36047 36061 36081 36085,"The federal survey file has one row for New York City in 2004 and 2006, and none for its five counties."
@@ -41,6 +42,8 @@ places_still_there,mart_8_cd_rollups_cvr_forensics,2024,FL,1220 1225,"Broward Co
 places_still_there,mart_8_cd_rollups_cvr_forensics,2024,UT,4901,"The federal survey file has no answer on voters removed for Salt Lake County, the only one in the district."
 places_still_there,mart_8_cd_rollups_cvr_forensics,2024,CA,0633,Left out on purpose. San Bernardino County took far fewer people off its list than usual.
 places_still_there,mart_8_cd_rollups_cvr_forensics,2024,TX,4816,"Left out on purpose. El Paso County's ballots are 14,000 above its votes for president."
+places_still_there,mart_8_cd_rollups_cvr_forensics,2024,GU,6698,The federal survey file has no answer on voters removed for Guam in 2024.
+places_still_there,mart_8_cd_rollups_cvr_forensics,2024,MP,6998,The federal survey file has no answer on voters removed for the Northern Mariana Islands in 2024.
 state_total_fits,mart_4_polling_access_voter_exp,2004,UT,eavs_turnout_ed,Only five of 29 counties have a count above 0.
 state_total_fits,mart_4_polling_access_voter_exp,2006 2008 2012 2014,WA,eavs_turnout_ed,"Counties moved to voting by mail between 2004 and 2011, so voters at polling places fell."
 state_total_fits,mart_2_mail_rejection_lost_votes,2010,GA,eavs_mail_rej_tot,Only 34 of 159 counties report any rejected ballots.
@@ -178,3 +181,4 @@ state_total_fits,mart_4_polling_access_voter_exp,2018,VA,eavs_turnout_mail,"In m
 state_total_fits,mart_4_polling_access_voter_exp,2020,NJ,eavs_turnout_ed,"In 20 of 21 counties the voters on Election Day are marked, because the number has only a part of them. The one county left, with 0, is no total of the state."
 state_total_fits,mart_4_polling_access_voter_exp,2014,VT,eavs_turnout_mail,"In 12 of 14 counties one or more towns left out most voters by mail, gave 0 or gave another number, or no number at all, so these counties are left out. The rest is no total of the state."
 numbers_still_there,mart_1_turnout_residual_votes,2024,AR,eavs_uocava_return_rate eavs_uocava_rate_exceeds_one_flag eavs_uocava_retrn_tot,"Clark County filed 238 of the state's 1,477 ballots counted from military and overseas voters, where about 17 are usual, and Izard County 128 ballots that came back, where 2 to 7 are usual. Both are marked, so the state has no total."
+numbers_still_there,state_election_legislation,2026,AR,ncsl_bill_count ncsl_enacted_count,"Arkansas holds regular legislative sessions in odd years and a fiscal session in even years; NCSL's election-legislation database lists no Arkansas election bills in 2026."

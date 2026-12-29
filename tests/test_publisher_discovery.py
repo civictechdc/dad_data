@@ -224,3 +224,26 @@ def test_changed_definition_and_open_default_are_refused():
     data["defaults"]["terms"][0]["label"] = "Unrestricted"
     with pytest.raises(ValueError, match="default terms changed"):
         stage(data)
+
+
+def test_pre_d36_catalog_with_rebound_contract_sha256_applies_review():
+    expected = review()
+    before = deepcopy(expected)
+    del before["defaults"]
+    for record in before["records"]:
+        record.pop("terms", None)
+        record.pop("unknowns", None)
+    new_sha = "a" * 64
+    before["records"][0]["target"]["definition"]["sourceSha256"] = new_sha
+    after = stage(before)
+    assert after["records"][0]["target"]["definition"]["sourceSha256"] == new_sha
+    assert after["records"][0]["terms"] == expected["records"][0]["terms"]
+    before["records"][0]["target"]["definition"]["sourceSha256"] = "short"
+    with pytest.raises(ValueError, match="changed election definition"):
+        stage(before)
+    before["records"][0]["target"]["definition"]["sourceSha256"] = "z" * 64
+    with pytest.raises(ValueError, match="changed election definition"):
+        stage(before)
+    before["records"][0]["target"]["definition"] = None
+    with pytest.raises(ValueError, match="changed election definition"):
+        stage(before)
