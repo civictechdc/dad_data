@@ -1,7 +1,7 @@
 # Ingestion Pod Brief (`docs/context/ingestion.md`)
 
 - **Owned paths:** `read.py`, `sources/*` (excl. `survey_*`), `shared/`, `functions/`, `project.ddk.json`, `sources.odps.json`, `limits.json`, `pyproject.toml`, `uv.lock`, `tests/test_read.py`, `tests/test_read_privacy.py`, `tests/test_contracts.py`, `tests/test_eric_membership.py`, `tests/test_precinct_towns.py`, `tests/test_notice_reason_shares.py`, `tests/test_state_survey_ratios.py`
-- **Last verified commit:** `27c43a6` with `sesw4dd-3ldj` on top (2026-12-28); counts of functions and tests at `c4e7262`
+- **Last verified commit:** `27c43a6` with `sesw4dd-3ldj` on top (2026-12-28); counts of functions and tests at `7d5f15d`
 - **Expert pod:** `expert-ingestion`
 - **Related briefs:** [INDEX.md](INDEX.md) · [TRADEOFFS.md](TRADEOFFS.md) · [answers.md](answers.md) · [quality-publish.md](quality-publish.md) · [eavs-upstream.md](eavs-upstream.md)
 

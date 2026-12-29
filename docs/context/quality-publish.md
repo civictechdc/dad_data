@@ -1,7 +1,7 @@
 # Quality & Publish Pod Brief (`docs/context/quality-publish.md`)
 
 - **Owned paths:** `publish.py`, `publish_gates.py`, `catalog_links.py`, `catalog.json`, `publishers.json`, `sources/survey_*` (85 files), `answers/assets/**`, `tests/test_publish.py`, `tests/test_publish_gates.py`, `tests/test_catalog_links.py`, `tests/test_survey_rules.py`, `tests/test_survey_136_138.py`, `tests/test_odd_survey_numbers.py`, `tests/test_corrections.py`, `tests/test_wrong_rows.py`, `tests/test_survey_oom_parity.py`, `tests/test_survey_oom_twins.py`, `tests/test_survey_odd_offices_oom.py`, `tests/broken_rows.json`
-- **Last verified commit:** `c4e7262` (2026-12-29)
+- **Last verified commit:** `7d5f15d` (2026-12-29)
 - **Expert pod:** `expert-quality-publish`
 - **Related briefs:** [INDEX.md](INDEX.md) · [TRADEOFFS.md](TRADEOFFS.md) · [answers.md](answers.md) · [ingestion.md](ingestion.md) · [site.md](site.md) · [devops-infra.md](devops-infra.md)
 
