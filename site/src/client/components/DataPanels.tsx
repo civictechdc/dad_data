@@ -151,7 +151,7 @@ export function formatFileSize(bytes: number): string {
 }
 
 const CRITICAL_WARNING =
-  /BISG|BIRDiE|under 11|hidden|not (?:statistical-)?model|Confidential|Don't compare 2024|guessed from names|D\.C\. isn't included/i;
+  /BISG|BIRDiE|under 11|hidden|never add|cybersecurity score|website security|not enacted law|court context only|not (?:statistical-)?model|Confidential|Don't compare 2024|guessed from names|D\.C\. isn't included/i;
 
 /** Keeps the first plain-English caveat plus critical privacy and methodology warnings visible on cards. */
 function cardWarnings(warnings: string[]): { shown: string[]; more: number } {

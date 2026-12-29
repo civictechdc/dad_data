@@ -1,4 +1,5 @@
 import { auditabilityFor, auditabilityForFinding, byStateYear, indexAuditability, INVENTORY_COLUMNS, loadAuditabilityInputs, MART5_COLUMNS, MART5_OPTIONAL_COLUMNS } from './auditability.js';
+import { MART7_BASE_COLUMNS, MART7_FJC_OPTIONAL_COLUMNS } from './bench-context.js';
 import { buildStateReportingSummary } from './reporting.js';
 import { COUNT_WORDS, erratumAppliesTo, hasExcludedLocalAnswers, heldBackForCounty, heldBackForOffice, heldBackForTown, isOnPlacePages, listOf, partialAnswersNote, reasonsFor, withRatesOfState, wrongCounts, wrongInState, type HeldBack, type HeldCount, type OfficialCounts } from './held-back.js';
 import { extractRegistryMetrics, REGISTRY_COLUMNS, registryLocalContextFacts, registryPartialFeedWarning } from './registry-context.js';
@@ -315,23 +316,7 @@ export const PARQUET_TABLE_COLUMNS = {
     'alfin_has_county_gov',
     'alfin_unit_scope',
   ],
-  'mart-7-equity-disability-tribal-litigation': [
-    'Year',
-    'State_Abbr',
-    'county_fips_2022',
-    'eavs_turnout_tot',
-    'eavs_regist_tot',
-    'eavs_prov_rej',
-    'pdb_pct_rural_pop_cen_2020',
-    'svi_rpl_themes',
-    'acs_b18101_adult_disability_rate',
-    'state_vra_case_count',
-    'acs_adult_18plus_lep_share',
-    'acs_no_internet_share',
-    'has_aiannh_overlap',
-    'cps_raked_disability_turnout_rate',
-    'cps_raked_nondisability_turnout_rate',
-  ],
+  'mart-7-equity-disability-tribal-litigation': MART7_BASE_COLUMNS,
   'mart-9-vcu-jurisdictions': [
     'Year',
     'State_Abbr',
@@ -541,7 +526,7 @@ export function readOffices(
     const name = str(r.Jurisdiction_Name);
     const code = str(r.FIPSCode) || (inCounty ?? '');
     const townCounty = townCounties.get(`${year}:${stateAbbr}:${code}`);
-    const { official, ...wrong } = heldBackForOffice(year, stateAbbr, str(r.FIPSCode) || name);
+    const { official, ...wrong } = heldBackForOffice(year, stateAbbr, str(r.FIPSCode) || name, townCounty);
     const surveyRow = officeRow(r);
     const survey = readCounts(r, codes.get(surveyRow));
     const notApplicable = new Set<Count>(survey.notApplicable ?? []);
@@ -1488,7 +1473,7 @@ export async function getCoreStore(): Promise<CoreStore> {
       loadParquetTable('mart-3-list-maintenance-policy', [...PARQUET_TABLE_COLUMNS['mart-3-list-maintenance-policy']]),
       loadParquetTable('mart-4-polling-access-voter-exp', [...PARQUET_TABLE_COLUMNS['mart-4-polling-access-voter-exp']], { optionalColumns: [...REGISTRY_COLUMNS] }),
       loadParquetTable('mart-5-tech-audits-certification', [...MART5_COLUMNS, ...MART5_OPTIONAL_COLUMNS], { optionalColumns: [...MART5_OPTIONAL_COLUMNS] }),
-      loadParquetTable('mart-7-equity-disability-tribal-litigation', [...PARQUET_TABLE_COLUMNS['mart-7-equity-disability-tribal-litigation']]),
+      loadParquetTable('mart-7-equity-disability-tribal-litigation', [...MART7_BASE_COLUMNS, ...MART7_FJC_OPTIONAL_COLUMNS], { optionalColumns: [...MART7_FJC_OPTIONAL_COLUMNS] }),
       loadOptionalParquetTable('mart-9-vcu-jurisdictions', [...PARQUET_TABLE_COLUMNS['mart-9-vcu-jurisdictions']]),
       loadParquetTable('transparency-scorecard-state', [...PARQUET_TABLE_COLUMNS['transparency-scorecard-state']]),
       loadParquetTable('transparency-scorecard-jurisdiction', [...PARQUET_TABLE_COLUMNS['transparency-scorecard-jurisdiction']]),
@@ -1504,7 +1489,7 @@ export async function getCoreStore(): Promise<CoreStore> {
       loadOptionalParquetTable('survey-unanswered-numbers', ['eavs_row_id', 'question'], { questions: [...COUNT_OF.keys()] }),
       loadOptionalParquetTable('survey-answer-codes', ['eavs_row_id', ...Object.values(OFFICE_COLUMNS), 'dropbox_ev_tot'], { optionalColumns: ['dropbox_ev_tot'] }),
       loadReportingTrend(),
-      loadCompanionCoverage(catalog, loadParquetTable),
+      loadCompanionCoverage(catalog, loadOptionalParquetTable),
       loadAuditabilityInputs(equipmentYear),
     ]);
 

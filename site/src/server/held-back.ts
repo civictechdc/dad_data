@@ -55,12 +55,24 @@ export interface HeldBack {
 export const wrongCounts = (heldBack: Pick<HeldBack, 'counts' | 'official'> | null | undefined): ReadonlySet<HeldCount> =>
   new Set(heldBack?.counts.filter((count) => heldBack.official?.[count as keyof OfficialCounts] === undefined));
 
+/** Whether a town's held-back error leaves a number out of its county's total (intra-county row swaps still add up). */
+function isTownExcludedInCounty(t: { heldBack: HeldBack | null; year?: number; stateAbbr?: string; countyFips?: string | null }): boolean {
+  if (!t.heldBack) return false;
+  const wrong = wrongCounts(t.heldBack);
+  if (!wrong.size) return false;
+  if (!t.year || !t.stateAbbr || !t.countyFips) return true;
+  const countyWrong = new Set((HELD_BY_COUNTY_TOTAL.get(`${t.year}:${t.stateAbbr}:${t.countyFips}`) ?? []).flatMap(allCounts));
+  const rules = rulesFor(t.year, t.stateAbbr).filter((r) => t.heldBack!.erratumIds.includes(r.erratumId));
+  if (!rules.length) return true;
+  return rules.some((r) => allCounts(r).some((c) => wrong.has(c) && (r.cause === 'size' || countyWrong.has(c))));
+}
+
 /** A local error can leave an answer out without spoiling the whole county total. */
 export function hasExcludedLocalAnswers(
-  offices: readonly Pick<Office, 'held'>[],
-  towns: readonly { heldBack: HeldBack | null }[],
+  offices: readonly Pick<Office, 'heldInCounty'>[],
+  towns: readonly { heldBack: HeldBack | null; year?: number; stateAbbr?: string; countyFips?: string | null }[],
 ): boolean {
-  return offices.some((o) => o.held.size > 0) || towns.some((t) => t.heldBack && wrongCounts(t.heldBack).size > 0);
+  return offices.some((o) => o.heldInCounty.size > 0) || towns.some(isTownExcludedInCounty);
 }
 
 export function partialAnswersNote(countyName: string, excluded: boolean): string {
@@ -281,19 +293,31 @@ const officialFor = (id: string, rules: HeldBackRule[]): OfficialCounts =>
   Object.fromEntries(rules.filter((r) => r.official.has(id)).map((r) => [r.counts[0], r.official.get(id)]));
 
 /**
- * One office's wrong numbers, and those of them that are wrong for the state too. Numbers that only traded rows
- * inside the state still add up to its right total. A number with the state's own count in its place isn't wrong.
+ * One office's wrong numbers, and those of them that are wrong for its county and its state too. Numbers that only
+ * traded rows inside an area still add up to its right total. A number with the state's own count in its place isn't
+ * wrong. `townCounty` is the county of an office that runs elections for a part of one.
  */
 export function heldBackForOffice(
   year: number,
   stateAbbr: string,
   code: string,
-): { held: ReadonlySet<HeldCount>; heldInState: ReadonlySet<HeldCount>; official: OfficialCounts } {
+  townCounty?: string,
+): { held: ReadonlySet<HeldCount>; heldInCounty: ReadonlySet<HeldCount>; heldInState: ReadonlySet<HeldCount>; official: OfficialCounts } {
   const rules = HELD_BY_OFFICE.get(`${year}:${stateAbbr}:${code}`);
-  if (!rules) return { held: NONE, heldInState: NONE, official: {} };
+  if (!rules) return { held: NONE, heldInCounty: NONE, heldInState: NONE, official: {} };
   const official = officialFor(code, rules);
-  const countsOf = (list: HeldBackRule[]) => new Set(list.flatMap(allCounts).filter((count) => !(count in official)));
-  return { held: countsOf(rules), heldInState: countsOf(rules.filter((r) => r.cause === 'size' || r.stateTotalWrong)), official };
+  const countyWrong = townCounty
+    ? new Set((HELD_BY_COUNTY_TOTAL.get(`${year}:${stateAbbr}:${townCounty}`) ?? []).flatMap(allCounts))
+    : null;
+  const stateWrong = new Set(rulesFor(year, stateAbbr).filter((r) => r.stateTotalWrong).flatMap(allCounts));
+  const countsWhere = (keep: (r: HeldBackRule, count: HeldCount) => boolean) =>
+    new Set(rules.flatMap((r) => allCounts(r).filter((count) => !(count in official) && keep(r, count))));
+  return {
+    held: countsWhere(() => true),
+    heldInCounty: countsWhere((r, count) => r.cause === 'size' || !countyWrong || countyWrong.has(count)),
+    heldInState: countsWhere((r, count) => r.cause === 'size' || stateWrong.has(count)),
+    official,
+  };
 }
 
 /** The state totals that a known error throws off. */
