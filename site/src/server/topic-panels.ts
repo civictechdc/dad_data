@@ -97,6 +97,50 @@ const WASHOE_METRIC_LABELS: Record<string, string> = {
   uocava_flag: 'Military and overseas ballots',
 };
 
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const HIDDEN_GROUP_LABEL = 'Hidden small groups (< 11)';
+
+function latestIsoSnapshot(rows: readonly Row[], year: number): string | undefined {
+  return rows
+    .filter((r) => cleanNumeric(r.Year) === year)
+    .map((r) => str(r.snapshot_date))
+    .filter((d) => ISO_DATE_RE.test(d))
+    .sort()
+    .at(-1);
+}
+
+function plainCohortLabel(raw: unknown): string {
+  const value = str(raw);
+  if (!value) return 'Not recorded';
+  return value.toUpperCase() === 'ALL_SUPPRESSED' ? HIDDEN_GROUP_LABEL : value;
+}
+
+function pickWashoeElection(rows: readonly Row[], year: number): string | undefined {
+  const ids = [
+    ...new Set(
+      rows
+        .filter((r) => cleanNumeric(r.Year) === year)
+        .map((r) => str(r.election_id))
+        .filter(Boolean),
+    ),
+  ].sort();
+  if (ids.length === 0) return undefined;
+  const canonical = `${year}_general`;
+  const exactGeneral = ids.find((id) => id.toLowerCase() === canonical);
+  if (exactGeneral) return exactGeneral;
+  const general = ids.filter((id) => /general/i.test(id)).at(-1);
+  return general ?? ids.at(-1);
+}
+
+function plainWashoeElectionLabel(electionId: string | undefined, year: number): string {
+  if (!electionId) return String(year);
+  if (/general/i.test(electionId)) return `${year} general`;
+  if (/primary/i.test(electionId)) return `${year} primary`;
+  if (/special/i.test(electionId)) return `${year} special`;
+  if (/runoff/i.test(electionId)) return `${year} runoff`;
+  return String(year);
+}
+
 export type OptionalPanelLoader = (tableName: string, columns?: string[]) => Promise<Row[]>;
 
 export async function darkGoldMailPanels(
@@ -346,17 +390,12 @@ export async function darkGoldMailPanels(
   );
   if (meScoped.length > 0) {
     const latestYear = Math.max(...meScoped.map((r) => cleanNumeric(r.Year) ?? 0));
-    const latestSnapshot = meScoped
-      .filter((r) => cleanNumeric(r.Year) === latestYear)
-      .map((r) => str(r.snapshot_date))
-      .filter(Boolean)
-      .sort()
-      .at(-1);
+    const latestSnapshot = latestIsoSnapshot(meScoped, latestYear);
     const byStatus = new Map<string, { status: string; visibleRecords: number; visibleCells: number; hiddenCells: number }>();
     for (const r of meScoped) {
       if (cleanNumeric(r.Year) !== latestYear) continue;
       if (latestSnapshot && str(r.snapshot_date) !== latestSnapshot) continue;
-      const status = str(r.ballot_status) || 'Not recorded';
+      const status = plainCohortLabel(r.ballot_status);
       const g = byStatus.get(status) ?? { status, visibleRecords: 0, visibleCells: 0, hiddenCells: 0 };
       const suppressed = boolVal(r.k_suppressed) === true;
       const count = suppressed ? null : cleanNumeric(r.panel_ballot_records);
@@ -396,12 +435,7 @@ export async function darkGoldMailPanels(
   );
   if (washoeScoped.length > 0) {
     const latestYear = Math.max(...washoeScoped.map((r) => cleanNumeric(r.Year) ?? 0));
-    const latestElection = washoeScoped
-      .filter((r) => cleanNumeric(r.Year) === latestYear)
-      .map((r) => str(r.election_id))
-      .filter(Boolean)
-      .sort()
-      .at(-1);
+    const latestElection = pickWashoeElection(washoeScoped, latestYear);
     const byKind = new Map<string, { kind: string; visibleRecords: number; visibleCells: number; hiddenCells: number }>();
     for (const r of washoeScoped) {
       if (cleanNumeric(r.Year) !== latestYear) continue;
@@ -423,7 +457,7 @@ export async function darkGoldMailPanels(
     if (rows.length > 0) {
       panels.push({
         id: 'nv-washoe-mail-cure-transit',
-        eyebrow: `Washoe County, Nevada, ${latestYear}`,
+        eyebrow: `Washoe County, Nevada, ${plainWashoeElectionLabel(latestElection, latestYear)}`,
         heading: 'Washoe County mail signature fixes and return timing',
         text: 'Disclosure-controlled counts of signature-fix status, days from mailing to return, and military or overseas mail ballots in Washoe County, Nevada.',
         table: {
@@ -467,17 +501,12 @@ export async function darkGoldVoterRollPanels(
   if (scoped.length === 0) return [];
 
   const latestYear = Math.max(...scoped.map((r) => cleanNumeric(r.Year) ?? 0));
-  const latestSnapshot = scoped
-    .filter((r) => cleanNumeric(r.Year) === latestYear)
-    .map((r) => str(r.snapshot_date))
-    .filter(Boolean)
-    .sort()
-    .at(-1);
+  const latestSnapshot = latestIsoSnapshot(scoped, latestYear);
   const byReason = new Map<string, { reason: string; visibleRecords: number; visibleCells: number; hiddenCells: number }>();
   for (const r of scoped) {
     if (cleanNumeric(r.Year) !== latestYear) continue;
     if (latestSnapshot && str(r.snapshot_date) !== latestSnapshot) continue;
-    const reason = str(r.removal_reason) || 'Not recorded';
+    const reason = plainCohortLabel(r.removal_reason);
     const g = byReason.get(reason) ?? { reason, visibleRecords: 0, visibleCells: 0, hiddenCells: 0 };
     const suppressed = boolVal(r.k_suppressed) === true;
     const count = suppressed ? null : cleanNumeric(r.panel_removal_records);

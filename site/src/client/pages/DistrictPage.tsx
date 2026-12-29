@@ -255,7 +255,9 @@ export function DistrictPage({
               </h2>
               <p className="text-[15px] text-[var(--ink-soft)] m-0 max-w-[72ch]">
                 {manski.splitZctas === 0
-                  ? `All ${manski.zctasTotal.toLocaleString('en-US')} ZIP code areas covering ${data.name} sit wholly inside it, covering ${pct(manski.exactUnsplitVapShare)} of voting-age adults (18+).`
+                  ? manski.unassignedVapShare > 0
+                    ? `All ${manski.zctasTotal.toLocaleString('en-US')} ZIP code areas covering ${data.name} sit wholly inside it, covering ${pct(manski.exactUnsplitVapShare)} of voting-age adults (18+). The remaining ${pct(manski.unassignedVapShare)} live in 2020 Census blocks outside ZIP code areas, so a 50% ZIP-level share carries structural Manski bounds of ${pct(manski.manskiLbP50)} to ${pct(manski.manskiUbP50)}.`
+                    : `All ${manski.zctasTotal.toLocaleString('en-US')} ZIP code areas covering ${data.name} sit wholly inside it, covering ${pct(manski.exactUnsplitVapShare)} of voting-age adults (18+).`
                   : `${pct(manski.exactUnsplitVapShare)} of voting-age adults (18+) in ${data.name} live in ZIP code areas wholly inside this district (${manski.unsplitZctas.toLocaleString('en-US')} of ${manski.zctasTotal.toLocaleString('en-US')} ZIP areas). Because ${manski.splitZctas.toLocaleString('en-US')} ZIP areas cross district lines, a 50% ZIP-level share has structural Manski bounds of ${pct(manski.manskiLbP50)} to ${pct(manski.manskiUbP50)} rather than a single point estimate.`}
               </p>
             </div>
@@ -331,7 +333,13 @@ export function DistrictPage({
             ...(manski && manski.hudContradictedZctaCount > 0
               ? [`In the ${manski.congressLabel}, ${manski.hudContradictedZctaCount.toLocaleString('en-US')} ZIP code ${manski.hudContradictedZctaCount === 1 ? 'area' : 'areas'} here disagreed between 2020 Census block counts and HUD’s Q3 2026 ZIP-to-district file. Structural bounds come from 2020 Census block voting-age population (18+), not a single point estimate.`]
               : manski && manski.requiresManskiBounds
-                ? [`Because ZIP code areas cross congressional district lines in the ${manski.congressLabel}, ZIP-level figures produce structural identification bounds from 2020 Census block voting-age population (18+), rather than a single point estimate.`]
+                ? [
+                    manski.splitZctas > 0 && manski.unassignedVapShare > 0
+                      ? `Because ZIP code areas cross congressional district lines and some 2020 Census blocks sit outside ZIP code areas in the ${manski.congressLabel}, ZIP-level figures produce structural identification bounds from 2020 Census block voting-age population (18+), rather than a single point estimate.`
+                      : manski.splitZctas > 0
+                        ? `Because ZIP code areas cross congressional district lines in the ${manski.congressLabel}, ZIP-level figures produce structural identification bounds from 2020 Census block voting-age population (18+), rather than a single point estimate.`
+                        : `In the ${manski.congressLabel}, no ZIP code area crosses this district’s border, but ${pct(manski.unassignedVapShare)} of voting-age adults (18+) live in 2020 Census blocks outside ZIP code areas. ZIP-level figures therefore produce structural identification bounds rather than a single point estimate.`,
+                  ]
                 : []),
           ]}
         />

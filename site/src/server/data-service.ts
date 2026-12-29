@@ -1,5 +1,5 @@
 import { auditabilityFor, auditabilityForFinding, byStateYear, indexAuditability, INVENTORY_COLUMNS, loadAuditabilityInputs, MART5_COLUMNS, MART5_OPTIONAL_COLUMNS } from './auditability.js';
-import { indexStateBenchFromMart7, MART7_BASE_COLUMNS, MART7_FJC_OPTIONAL_COLUMNS } from './bench-context.js';
+import { MART7_BASE_COLUMNS, MART7_FJC_OPTIONAL_COLUMNS } from './bench-context.js';
 import { buildStateReportingSummary } from './reporting.js';
 import { COUNT_WORDS, erratumAppliesTo, hasExcludedLocalAnswers, heldBackForCounty, heldBackForOffice, heldBackForTown, isOnPlacePages, listOf, partialAnswersNote, reasonsFor, withRatesOfState, wrongCounts, wrongInState, type HeldBack, type HeldCount, type OfficialCounts } from './held-back.js';
 import { extractRegistryMetrics, REGISTRY_COLUMNS, registryLocalContextFacts, registryPartialFeedWarning } from './registry-context.js';
@@ -1394,7 +1394,6 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     scoreStateByStateYear,
     reportingTrend: readReportingTrend(inputs.reportingTrend ?? []),
     disabilityByStateYear,
-    benchByStateYear: indexStateBenchFromMart7(mart7),
     languageHelp,
     lawPanelByStateYear,
     lawEvents: sortEventsNewestFirst(lawEvents.filter(isRuleChange), (e) => str(e.effective_date)),

@@ -7,7 +7,7 @@
 import { cleanNumeric, formatMeasureValue } from './analytics.js';
 import { boolVal, is50StateOrDc, str, type CoreStore } from './core-store.js';
 import { loadOptionalParquetTable } from './sources.js';
-import type { DataPanel, StateBenchSnapshot } from './types.js';
+import type { DataPanel } from './types.js';
 
 type Row = Record<string, unknown>;
 export type OptionalTableLoader = (tableName: string, columns?: string[]) => Promise<Row[]>;
@@ -74,55 +74,6 @@ export const FEDERAL_JUDGES_PANEL_COLUMNS = [
   'district_active_rep_appointed_share',
   'district_vacancy_events_in_year',
 ] as const;
-
-/** Extracts optional state-level FJC district bench columns from a `mart_7` row; returns null when absent. */
-export function extractStateBenchFromRow(
-  row: Row,
-  year: number,
-  stateAbbr: string,
-): StateBenchSnapshot | null {
-  const activeJudges = cleanNumeric(row.state_fjc_district_active_judges);
-  const seniorJudges = cleanNumeric(row.state_fjc_district_senior_judges);
-  const demAppointedShare = cleanNumeric(row.state_fjc_district_dem_appointed_share, { maxRate: 1 });
-  const repAppointedShare = cleanNumeric(row.state_fjc_district_rep_appointed_share, { maxRate: 1 });
-  const vacancyEvents = cleanNumeric(row.state_fjc_district_vacancy_events);
-  if (
-    activeJudges === null &&
-    seniorJudges === null &&
-    demAppointedShare === null &&
-    repAppointedShare === null &&
-    vacancyEvents === null
-  ) {
-    return null;
-  }
-  return {
-    year,
-    stateAbbr,
-    activeJudges,
-    seniorJudges,
-    demAppointedShare,
-    repAppointedShare,
-    vacancyEvents,
-  };
-}
-
-/**
- * Indexes state-level Article III federal district court counts from `mart_7` rows.
- * State bench columns repeat on every county row in a state-year, so each `(year, state)` is stored once.
- */
-export function indexStateBenchFromMart7(rows: readonly Row[]): Map<string, StateBenchSnapshot> {
-  const byStateYear = new Map<string, StateBenchSnapshot>();
-  for (const r of rows) {
-    const yr = cleanNumeric(r.Year);
-    const abbr = str(r.State_Abbr).toUpperCase();
-    if (!yr || !abbr) continue;
-    const key = `${yr}:${abbr}`;
-    if (byStateYear.has(key)) continue;
-    const snap = extractStateBenchFromRow(r, yr, abbr);
-    if (snap) byStateYear.set(key, snap);
-  }
-  return byStateYear;
-}
 
 function countCell(v: number | null) {
   return v !== null ? { text: n(v), sort: v } : { text: 'Not recorded', missing: true as const };

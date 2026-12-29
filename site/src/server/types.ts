@@ -418,7 +418,6 @@ export type {
   DistrictManskiBounds,
   DistrictMeasure,
   DistrictSummary,
-  StateBenchSnapshot,
 } from './types-companions.js';
 
 export interface ZipPlace {

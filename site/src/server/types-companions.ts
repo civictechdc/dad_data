@@ -85,17 +85,3 @@ export interface DistrictDetailResponse extends DistrictSummary {
   /** Published congressional-district companion tables available in the active catalog. */
   companionTables?: TableSummary[];
 }
-
-/**
- * State-level Article III federal district court bench composition extracted from optional
- * `mart-7-equity-disability-tribal-litigation` FJC columns. Background context only; never causal.
- */
-export interface StateBenchSnapshot {
-  readonly year: number;
-  readonly stateAbbr: string;
-  readonly activeJudges: number | null;
-  readonly seniorJudges: number | null;
-  readonly demAppointedShare: number | null;
-  readonly repAppointedShare: number | null;
-  readonly vacancyEvents: number | null;
-}

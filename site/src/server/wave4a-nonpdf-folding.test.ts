@@ -14,7 +14,6 @@ import {
   buildFederalBenchPanel,
   buildStateLegislationPanel,
   darkGoldLawsPanels,
-  indexStateBenchFromMart7,
   MART7_BASE_COLUMNS,
   MART7_FJC_OPTIONAL_COLUMNS,
 } from './bench-context.js';
@@ -91,7 +90,9 @@ function makeMinimalStore(datasets: CatalogDatasetMeta[] = []) {
   return buildCoreStoreFromTables({
     catalog: makeCatalog(datasets),
     dimStates: [
+      { State_Abbr: 'AK', state_fips: '02', state_full: 'Alaska', is_territory: false },
       { State_Abbr: 'CA', state_fips: '06', state_full: 'California', is_territory: false },
+      { State_Abbr: 'DC', state_fips: '11', state_full: 'District of Columbia', is_territory: false },
       { State_Abbr: 'ME', state_fips: '23', state_full: 'Maine', is_territory: false },
       { State_Abbr: 'NV', state_fips: '32', state_full: 'Nevada', is_territory: false },
       { State_Abbr: 'OH', state_fips: '39', state_full: 'Ohio', is_territory: false },
@@ -352,12 +353,23 @@ test('Laws panels separate proposed vs enacted bills, frame FJC bench non-causal
   assert.doesNotMatch(`${benchPanel.heading} ${benchPanel.text} ${benchPanel.note}`, /\bcaused\b/i);
 });
 
-test('Mail and voter-roll cohort panels enforce k>=11 suppression (never rendering suppressed cells as 0) and gold_overlap_guard', async () => {
+test('Mail and voter-roll cohort panels enforce k>=11 suppression, ISO snapshot ordering, general-election preference, and gold_overlap_guard', async () => {
   const store = makeMinimalStore();
 
   const mailPanels = await darkGoldMailPanels(store, async (alias) => {
     if (alias === 'me-absentee-panel-cohorts') {
       return [
+        // Planted negative control: non-ISO ALL_SUPPRESSED rollover row sorts > '2024-11-05' lexicographically ('A' > '2')
+        {
+          Year: 2024, State_Abbr: 'ME', county_fips_2022: '23005', snapshot_date: 'ALL_SUPPRESSED',
+          cohort_view: 'county_party_status_reason', ballot_status: 'ALL_SUPPRESSED',
+          panel_ballot_records: null, k_suppressed: true, gold_overlap_guard: 'do_not_union_with_me_absentee_summary',
+        },
+        {
+          Year: 2024, State_Abbr: 'ME', county_fips_2022: '23005', snapshot_date: '2024-10-15',
+          cohort_view: 'county_party_status_reason', ballot_status: 'ACC',
+          panel_ballot_records: 100, k_suppressed: false, gold_overlap_guard: 'do_not_union_with_me_absentee_summary',
+        },
         {
           Year: 2024, State_Abbr: 'ME', county_fips_2022: '23005', snapshot_date: '2024-11-05',
           cohort_view: 'county_party_status_reason', ballot_status: 'ACC',
@@ -369,6 +381,12 @@ test('Mail and voter-roll cohort panels enforce k>=11 suppression (never renderi
           cohort_view: 'county_party_status_reason', ballot_status: 'REJ',
           panel_ballot_records: 7, k_suppressed: true, gold_overlap_guard: 'do_not_union_with_me_absentee_summary',
         },
+        // Planted negative control: ALL_SUPPRESSED ballot_status on the latest dated snapshot translates to plain English
+        {
+          Year: 2024, State_Abbr: 'ME', county_fips_2022: '23005', snapshot_date: '2024-11-05',
+          cohort_view: 'county_party_status_reason', ballot_status: 'ALL_SUPPRESSED',
+          panel_ballot_records: null, k_suppressed: true, gold_overlap_guard: 'do_not_union_with_me_absentee_summary',
+        },
         // Planted negative control: row missing required gold_overlap_guard fails closed
         {
           Year: 2024, State_Abbr: 'ME', county_fips_2022: '23005', snapshot_date: '2024-11-05',
@@ -379,6 +397,11 @@ test('Mail and voter-roll cohort panels enforce k>=11 suppression (never renderi
     }
     if (alias === 'nv-washoe-mail-cure-transit') {
       return [
+        // Planted negative control: '2024_primary' sorts > '2024_general' lexicographically ('p' > 'g')
+        {
+          Year: 2024, State_Abbr: 'NV', county_fips_2022: '32031', election_id: '2024_primary',
+          metric_kind: 'cure_status', metric_value: 'cured', ballot_records: 9999, k_suppressed: false,
+        },
         {
           Year: 2024, State_Abbr: 'NV', county_fips_2022: '32031', election_id: '2024_general',
           metric_kind: 'cure_status', metric_value: 'cured', ballot_records: 420, k_suppressed: false,
@@ -399,25 +422,51 @@ test('Mail and voter-roll cohort panels enforce k>=11 suppression (never renderi
 
   const mePanel = mailPanels.find((p) => p.id === 'me-absentee-panel-cohorts')!;
   assert.ok(mePanel);
-  assert.equal(mePanel.table?.rows.length, 2, 'invalid gold_overlap_guard row excluded');
+  assert.match(mePanel.eyebrow, /2024-11-05/, 'ISO snapshot date must win over ALL_SUPPRESSED');
+  assert.doesNotMatch(JSON.stringify(mePanel), /ALL_SUPPRESSED/, 'raw ALL_SUPPRESSED sentinel must never appear in panel text');
+  assert.equal(mePanel.table?.rows.length, 3, 'invalid gold_overlap_guard and non-ISO rollover excluded');
   const rejRow = mePanel.table!.rows.find((r) => r[0]!.text === 'REJ')!;
   assert.equal(rejRow[1]!.text, 'Hidden (< 11)', 'suppressed cell must never render as 0');
   assert.equal(rejRow[1]!.missing, true);
   assert.equal(rejRow[2]!.text, '1');
+  const hiddenGroupRow = mePanel.table!.rows.find((r) => r[0]!.text === 'Hidden small groups (< 11)')!;
+  assert.ok(hiddenGroupRow, 'ALL_SUPPRESSED ballot_status translates to plain English');
+  assert.equal(hiddenGroupRow[1]!.text, 'Hidden (< 11)');
   assert.match(mePanel.note ?? '', /Never add.*official county absentee totals/i);
   assert.doesNotMatch(mePanel.note ?? '', /gold_overlap_guard/, 'no raw machine key leaked in visitor prose');
 
   const washoePanel = mailPanels.find((p) => p.id === 'nv-washoe-mail-cure-transit')!;
   assert.ok(washoePanel);
+  assert.equal(washoePanel.eyebrow, 'Washoe County, Nevada, 2024 general', 'general election wins over primary with plain-English eyebrow');
+  assert.doesNotMatch(JSON.stringify(washoePanel), /2024_general|2024_primary/, 'raw snake_case election_id never leaks');
   const cureRow = washoePanel.table!.rows.find((r) => r[0]!.text === 'Signature-fix status')!;
-  assert.equal(cureRow[1]!.text, '420', 'non-Washoe Clark County 32003 row excluded');
+  assert.equal(cureRow[1]!.text, '420', '2024_general wins over 2024_primary and excludes Clark County 32003');
   const uocavaRow = washoePanel.table!.rows.find((r) => r[0]!.text === 'Military and overseas ballots')!;
   assert.equal(uocavaRow[1]!.text, 'Hidden (< 11)');
   assert.equal(uocavaRow[1]!.missing, true);
 
+  // Primary-only fallback prints plain English "primary" in eyebrow
+  const washoePrimaryOnly = await darkGoldMailPanels(store, async (alias) =>
+    alias === 'nv-washoe-mail-cure-transit'
+      ? [
+          {
+            Year: 2024, State_Abbr: 'NV', county_fips_2022: '32031', election_id: '2024_primary',
+            metric_kind: 'cure_status', metric_value: 'cured', ballot_records: 88, k_suppressed: false,
+          },
+        ]
+      : [],
+  );
+  assert.equal(washoePrimaryOnly[0]?.eyebrow, 'Washoe County, Nevada, 2024 primary');
+
   const utPanels = await darkGoldVoterRollPanels(store, async (alias) => {
     assert.equal(alias, 'ut-nvra-panel-cohorts');
     return [
+      // Planted negative control: non-ISO ALL_SUPPRESSED snapshot_date sorts > '2024-10-01'
+      {
+        Year: 2024, State_Abbr: 'UT', county_fips_2022: '49035', snapshot_date: 'ALL_SUPPRESSED',
+        removal_reason: 'ALL_SUPPRESSED', panel_removal_records: null, k_suppressed: true,
+        gold_overlap_guard: 'do_not_union_with_ut_nvra_monthly',
+      },
       {
         Year: 2024, State_Abbr: 'UT', county_fips_2022: '49035', snapshot_date: '2024-10-01',
         removal_reason: 'MOVED', panel_removal_records: 850, k_suppressed: false,
@@ -428,16 +477,24 @@ test('Mail and voter-roll cohort panels enforce k>=11 suppression (never renderi
         removal_reason: 'OTHER_SMALL', panel_removal_records: 4, k_suppressed: true,
         gold_overlap_guard: 'do_not_union_with_ut_nvra_monthly',
       },
+      {
+        Year: 2024, State_Abbr: 'UT', county_fips_2022: '49035', snapshot_date: '2024-10-01',
+        removal_reason: 'ALL_SUPPRESSED', panel_removal_records: null, k_suppressed: true,
+        gold_overlap_guard: 'do_not_union_with_ut_nvra_monthly',
+      },
     ];
   });
   assert.equal(utPanels.length, 1);
+  assert.match(utPanels[0]!.eyebrow, /2024-10-01/, 'ISO snapshot date wins over ALL_SUPPRESSED');
+  assert.doesNotMatch(JSON.stringify(utPanels[0]), /ALL_SUPPRESSED/, 'raw ALL_SUPPRESSED sentinel must never appear in UT panel text');
   const smallRow = utPanels[0]!.table!.rows.find((r) => r[0]!.text === 'OTHER_SMALL')!;
   assert.equal(smallRow[1]!.text, 'Hidden (< 11)');
   assert.equal(smallRow[1]!.missing, true);
+  assert.ok(utPanels[0]!.table!.rows.some((r) => r[0]!.text === 'Hidden small groups (< 11)'));
   assert.match(utPanels[0]!.note ?? '', /Never add.*official monthly voter-removal totals/i);
 });
 
-test('mart_7 FJC optional columns stay 100% backwards-compatible on pre-cutover catalogs and index cleanly post-cutover', () => {
+test('mart_7 FJC optional columns stay 100% backwards-compatible on pre-cutover and post-cutover schemas', () => {
   // Pre-cutover schema without FJC columns passes validateParquetColumns via optionalColumns
   const selectedPre = validateParquetColumns(
     'mart-7-equity-disability-tribal-litigation',
@@ -446,6 +503,15 @@ test('mart_7 FJC optional columns stay 100% backwards-compatible on pre-cutover 
     { optionalColumns: [...MART7_FJC_OPTIONAL_COLUMNS] },
   );
   assert.deepEqual(selectedPre, [...MART7_BASE_COLUMNS]);
+
+  // Post-cutover schema with FJC columns selects both base and optional columns cleanly
+  const selectedPost = validateParquetColumns(
+    'mart-7-equity-disability-tribal-litigation',
+    [...MART7_BASE_COLUMNS, ...MART7_FJC_OPTIONAL_COLUMNS],
+    [...MART7_BASE_COLUMNS, ...MART7_FJC_OPTIONAL_COLUMNS],
+    { optionalColumns: [...MART7_FJC_OPTIONAL_COLUMNS] },
+  );
+  assert.deepEqual(selectedPost, [...MART7_BASE_COLUMNS, ...MART7_FJC_OPTIONAL_COLUMNS]);
 
   // Planted negative control: missing required base column still fails closed
   assert.throws(
@@ -458,28 +524,6 @@ test('mart_7 FJC optional columns stay 100% backwards-compatible on pre-cutover 
       ),
     /missing required column\(s\): svi_rpl_themes/,
   );
-
-  // Pre-cutover mart_7 rows yield empty bench index without error
-  assert.equal(indexStateBenchFromMart7([{ Year: 2024, State_Abbr: 'OH', county_fips_2022: '39049' }]).size, 0);
-
-  // Post-cutover mart_7 rows deduplicate state-level FJC counts across multiple counties in the same state-year
-  const postIndex = indexStateBenchFromMart7([
-    {
-      Year: 2024, State_Abbr: 'OH', county_fips_2022: '39049',
-      state_fjc_district_active_judges: 18, state_fjc_district_senior_judges: 11,
-      state_fjc_district_dem_appointed_share: 0.444, state_fjc_district_rep_appointed_share: 0.556,
-      state_fjc_district_vacancy_events: 1,
-    },
-    {
-      Year: 2024, State_Abbr: 'OH', county_fips_2022: '39035',
-      state_fjc_district_active_judges: 18, state_fjc_district_senior_judges: 11,
-      state_fjc_district_dem_appointed_share: 0.444, state_fjc_district_rep_appointed_share: 0.556,
-      state_fjc_district_vacancy_events: 1,
-    },
-  ]);
-  assert.equal(postIndex.size, 1);
-  assert.equal(postIndex.get('2024:OH')?.activeJudges, 18);
-  assert.equal(postIndex.get('2024:OH')?.vacancyEvents, 1);
 });
 
 test('District detail & DistrictPage render Manski bounds, ShowNumbersToggle, CompanionDatasets, and graceful pre-cutover fallback', async () => {
@@ -603,6 +647,64 @@ test('District detail & DistrictPage render Manski bounds, ShowNumbersToggle, Co
   assert.doesNotMatch(preHtml, /district-manski-heading/);
   assert.match(preHtml, /Show the numbers/);
   assert.match(preHtml, /href="\/data\/mart-8-cd-rollups-cvr-forensics"/);
+
+  // Unsplit at-large districts: AK (0200, unassigned blocks outside ZCTAs) & DC (1198, wholly inside ZCTAs)
+  const atLargeLoader = {
+    loadParquet: async (table: string) =>
+      table === 'dim-cd-119'
+        ? [
+            { State_Abbr: 'AK', cd_geoid_119: '0200', cd_code: '00' },
+            { State_Abbr: 'DC', cd_geoid_119: '1198', cd_code: '98' },
+          ]
+        : [],
+    loadOptionalParquet: async () => [
+      {
+        congress: 119, cd_geoid: '0200', State_Abbr: 'AK',
+        n_zctas_total: 238, n_unsplit_zctas: 238, n_split_zctas: 0,
+        cd_total_vap: 552000, exact_unsplit_vap_share: 0.92, split_vap_share: 0, unassigned_vap_share: 0.08,
+        manski_lb_p50: 0.46, manski_ub_p50: 0.54, manski_width_p50: 0.08, manski_max_sharp_width: 0.08,
+        requires_manski_bounds: true, hud_contradicted_zcta_count: 0, hud_tract_disagree_zcta_count: 0,
+      },
+      {
+        congress: 119, cd_geoid: '1198', State_Abbr: 'DC',
+        n_zctas_total: 53, n_unsplit_zctas: 53, n_split_zctas: 0,
+        cd_total_vap: 560000, exact_unsplit_vap_share: 1, split_vap_share: 0, unassigned_vap_share: 0,
+        manski_lb_p50: 0.5, manski_ub_p50: 0.5, manski_width_p50: 0, manski_max_sharp_width: 0,
+        requires_manski_bounds: false, hud_contradicted_zcta_count: 0, hud_tract_disagree_zcta_count: 0,
+      },
+    ],
+    loadDistrictParts: () => [],
+  };
+
+  const akDetail = await buildDistrictDetail(postStore, 'AK', 'at-large', 2024, atLargeLoader);
+  assert.ok(akDetail);
+  assert.equal(akDetail.geoid, '0200');
+  assert.equal(akDetail.manskiBounds?.splitZctas, 0);
+  assert.equal(akDetail.manskiBounds?.unassignedVapShare, 0.08);
+  const akHtml = renderAt(
+    React.createElement<DistrictPageProps>(DistrictPage, { initialData: akDetail }),
+    '/places/ak/districts/at-large',
+    '/places/:state/districts/:code',
+  );
+  assert.match(akHtml, /2020 Census blocks outside ZIP code areas/);
+  assert.match(akHtml, /no ZIP code area crosses this district’s border/);
+  assert.doesNotMatch(akHtml, /Because ZIP code areas cross congressional district lines/);
+
+  const dcDetail = await buildDistrictDetail(postStore, 'DC', 'at-large', 2024, atLargeLoader);
+  assert.ok(dcDetail);
+  assert.equal(dcDetail.geoid, '1198');
+  assert.equal(dcDetail.manskiBounds?.exactUnsplitVapShare, 1);
+  assert.deepEqual(
+    dcDetail.companionTables?.map((t) => t.alias),
+    ['cd-zcta-manski-bounds', 'mart-8-cd-rollups-cvr-forensics'],
+  );
+  const dcHtml = renderAt(
+    React.createElement<DistrictPageProps>(DistrictPage, { initialData: dcDetail }),
+    '/places/dc/districts/at-large',
+    '/places/:state/districts/:code',
+  );
+  assert.match(dcHtml, /All 53 ZIP code areas covering District of Columbia, at large sit wholly inside it/);
+  assert.doesNotMatch(dcHtml, /cross congressional district lines|outside ZIP code areas/);
 });
 
 test('Express sources.ts and static sources.ts export identical symbols including loadOptionalParquetTable', () => {
