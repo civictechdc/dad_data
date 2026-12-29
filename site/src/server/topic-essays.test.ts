@@ -234,6 +234,32 @@ test('buildTopicMailEssayInput resolves postmark vs receipt deadlines from law-i
   assert.ok(model.cells.find((c) => c.id === 'postmark_over_50mi')!.countyCount > 0);
 });
 
+test('the mail essay works nothing out from mail counts that contradict each other or are missing', async () => {
+  // Of 1,000 ballots that came back, 950 counted and 50 rejected fit. With all 1,000 counted, 50 can't have been rejected.
+  const counties = [['12001', 1000, 950], ['12003', 1000, 1000], ['12005', null, null]] as const;
+  const store = buildCoreStoreFromTables({
+    dimStates: [{ State_Abbr: 'FL', state_fips: '12', state_full: 'Florida', is_territory: false }],
+    dimCounties: counties.map(([fips]) => ({ county_fips_2022: fips, State_Abbr: 'FL', county_name: `COUNTY ${Number(fips.slice(2))}` })),
+    timeseries: counties.map(([fips, mail_ret, mail_count]) => ({ eavs_row_id: `2024|FL|${fips}00000|${fips}|1`, Year: 2024, State_Abbr: 'FL', FIPSCode: `${fips}00000`, county_fips: fips, Jurisdiction_Name: fips, regist_tot: 9000, turnout_tot: 5000, mail_ret, mail_count, mail_rej_tot: mail_ret && 50 })),
+    mart2: counties.map(([fips, eavs_mail_ret]) => ({ Year: 2024, State_Abbr: 'FL', county_fips_2022: fips, eavs_mail_ret, ...(eavs_mail_ret && { eavs_mail_rej_tot: 50, eavs_mail_rej_late: 20, eavs_mail_rej_nomatchsign: 10, eavs_mail_rejection_rate: 0.05 }) })),
+    mart4: counties.map(([fips]) => ({ Year: 2024, State_Abbr: 'FL', county_fips_2022: fips, eavs_turnout_tot: 5000 })),
+    errataRows: [],
+    ericTimeline: [],
+  });
+  const loadOptional = (async (table: string) =>
+    table === 'usps-rto-county-exposure-2026'
+      ? counties.map(([fips]) => ({ county_fips_2022: fips, State_Abbr: 'FL', res_weighted_dist_to_hub_miles: 64, rto_gt50mi_res_share: 0.7 }))
+      : []) as unknown as Parameters<typeof buildTopicMailEssayInput>[1];
+  const input = (await buildTopicMailEssayInput(store, loadOptional, async () => []))!;
+  const shares = input.counties.map((c) => [c.mailBallotShare, c.lateRejectionRate, c.signatureMismatchRate]);
+  assert.deepEqual(shares, [[0.2, 0.02, 0.01], [null, null, null], [null, null, null]]);
+  // A missing share isn't one of 0%, so it can't rank a county by its mail. The distance alone still can.
+  const ranked = (exposureMode: 'mail_weighted' | 'raw_route') => buildAct1MailEssay({ ...input, exposureMode });
+  assert.deepEqual(ranked('mail_weighted').top15Lollipop.map((c) => c.countyFips), ['12001']);
+  assert.deepEqual(ranked('raw_route').top15Lollipop.map((c) => [c.countyFips, c.mailBallotShare]), [['12001', 0.2], ['12003', null], ['12005', null]]);
+  assert.equal(ranked('raw_route').cells.find((c) => c.id === 'receipt_over_50mi')!.weightedLateRejectionRate, 0.02);
+});
+
 test('buildTopicVoterRollEssayInput applies corrections.csv blanking, pairs regist_tot strictly with confnotc_tot, and isolates impossible unret counts', async () => {
   const store = makeTestStore();
   const loadOptional = (async (_table: string, _cols?: string[], opts?: { year?: number }) => {

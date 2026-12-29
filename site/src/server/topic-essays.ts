@@ -137,31 +137,13 @@ export async function buildTopicMailEssayInput(
     if (distanceMiles === null || rtoShare === null) continue;
 
     const rec = store.countyYearMap.get(`${store.latestYear}:${fips}`);
-    const mailBallotShare =
-      rec?.mailRet !== null &&
-      rec?.mailRet !== undefined &&
-      rec?.turnoutTot !== null &&
-      rec?.turnoutTot !== undefined &&
-      rec.turnoutTot > 0
-        ? Math.min(1, Math.max(0, rec.mailRet / rec.turnoutTot))
-        : 0;
+    // As on the county's own page, nothing is worked out from mail ballots that contradict each other, and a county without
+    // a share of rejected ballots has none of late ones.
+    const rejection = rec?.rates.mail_rejection_rate;
+    const returned = rejection?.missing === 'mismatch' ? null : (rec?.mailRet ?? null);
+    const shareOfReturned = (rejected: number | null | undefined) =>
+      rejection?.value != null && rejected != null && returned ? Math.min(1, rejected / returned) : null;
     const hasDropboxAccess = Boolean((rec?.dropboxes ?? 0) > 0 || (rec?.dropboxShare ?? 0) > 0);
-    const lateRejectionRate =
-      rec?.mailRejLate !== null &&
-      rec?.mailRejLate !== undefined &&
-      rec?.mailRet !== null &&
-      rec?.mailRet !== undefined &&
-      rec.mailRet > 0
-        ? Math.min(1, rec.mailRejLate / rec.mailRet)
-        : null;
-    const signatureMismatchRate =
-      rec?.mailRejMismatch !== null &&
-      rec?.mailRejMismatch !== undefined &&
-      rec?.mailRet !== null &&
-      rec?.mailRet !== undefined &&
-      rec.mailRet > 0
-        ? Math.min(1, rec.mailRejMismatch / rec.mailRet)
-        : null;
 
     counties.push({
       countyFips: fips,
@@ -170,11 +152,11 @@ export async function buildTopicMailEssayInput(
       zipPrefixes: [...(zipPrefixesByFips.get(fips) ?? [])].sort(),
       distanceMiles,
       rtoGt50MiShare: rtoShare,
-      mailBallotShare,
+      mailBallotShare: returned !== null && rec?.turnoutTot ? Math.min(1, returned / rec.turnoutTot) : null,
       hasDropboxAccess,
       deadlineRule: deadlines.get(abbr) ?? 'receipt',
-      lateRejectionRate,
-      signatureMismatchRate,
+      lateRejectionRate: shareOfReturned(rec?.mailRejLate),
+      signatureMismatchRate: shareOfReturned(rec?.mailRejMismatch),
     });
   }
 

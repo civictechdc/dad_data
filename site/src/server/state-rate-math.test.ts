@@ -316,6 +316,18 @@ test('an office whose mail counts contradict each other is in no rate of its cou
   assert.deepEqual([9, 10].map((rejected) => read(sound!, [1200, 1000, 1000, rejected, 900]).county.denominator), [2000, 1000]);
 });
 
+test('a mail count that is known to be wrong says nothing against the counts beside it', () => {
+  // The list of errors has the 3,075 counted ballots of Houston County, Alabama as wrong, because only 2,041 came back.
+  const returned = (FIPSCode: string, Jurisdiction_Name: string) => {
+    const store = alabama(2016, [{ FIPSCode, Jurisdiction_Name, regist_tot: 69602, turnout_tot: 43975, mail_trans_tot: 2238, mail_ret: 2041, mail_count: 3075 }]);
+    const { value, missing } = store.countyYearMap.get(`2016:${FIPSCode.slice(0, 5)}`)!.rates.mail_return_rate!;
+    return value ?? missing;
+  };
+  assert.equal(returned('0106900000', 'HOUSTON COUNTY'), 2041 / 2238);
+  // Nobody has looked into the same counts elsewhere, so any of them could be the wrong one.
+  assert.equal(returned('0106700000', 'HENRY COUNTY'), 'mismatch');
+});
+
 test("a county's missing rate counts against an office only where no other office explains it", () => {
   // Bloomington runs its own elections beside McLean County, which gives 100 and 20 of the 100 ballots that came back.
   const [sound, contradictory] = [{ mail_ret: 1000, mail_count: 950, mail_rej_tot: 50 }, { mail_ret: 100, mail_count: 100, mail_rej_tot: 20 }];

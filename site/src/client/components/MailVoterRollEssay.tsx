@@ -204,7 +204,7 @@ export function MailEssayAct1({ input, initialZipQuery = '' }: MailEssayAct1Prop
                     <span className="font-medium text-[var(--ink)] break-words">
                       {c.countyName}, {c.stateAbbr}{' '}
                       <span className="text-[12px] text-[var(--ink-muted)]">
-                        ({Math.round(c.distanceMiles)} mi · mail {fmtPct(c.mailBallotShare, 0)} ·{' '}
+                        ({Math.round(c.distanceMiles)} mi · {c.mailBallotShare === null ? 'no mail count' : `mail ${fmtPct(c.mailBallotShare, 0)}`} ·{' '}
                         {c.hasDropboxAccess ? 'drop box' : 'no drop box'})
                       </span>
                     </span>

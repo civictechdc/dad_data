@@ -50,7 +50,8 @@ export interface CountyMailExposureRow {
   readonly zipPrefixes: readonly string[];
   readonly distanceMiles: number;
   readonly rtoGt50MiShare: number;
-  readonly mailBallotShare: number;
+  /** Null where the county gave no usable number of mail ballots or voters. */
+  readonly mailBallotShare: number | null;
   readonly hasDropboxAccess: boolean;
   readonly deadlineRule: MailDeadlineRule;
   readonly lateRejectionRate: number | null;
@@ -206,7 +207,7 @@ export function buildAct1MailEssay(input: Act1MailEssayInput): Act1MailEssayMode
     .map((c) => {
       const distanceMiles = Number.isFinite(c.distanceMiles) && c.distanceMiles >= 0 ? c.distanceMiles : 0;
       const rtoShare = clampUnit(c.rtoGt50MiShare);
-      const mailShare = clampUnit(c.mailBallotShare);
+      const mailShare = c.mailBallotShare === null ? null : clampUnit(c.mailBallotShare);
       return {
         ...c,
         distanceMiles,
@@ -215,7 +216,7 @@ export function buildAct1MailEssay(input: Act1MailEssayInput): Act1MailEssayMode
         lateRejectionRate: cleanRate(c.lateRejectionRate),
         signatureMismatchRate: cleanRate(c.signatureMismatchRate),
         isOver50Miles: distanceMiles > 50 || rtoShare >= 0.5,
-        exposureScore: exposureMode === 'mail_weighted' ? rtoShare * mailShare : rtoShare,
+        exposureScore: exposureMode === 'mail_weighted' ? rtoShare * (mailShare ?? 0) : rtoShare,
       };
     })
     .sort((a, b) => b.exposureScore - a.exposureScore || a.countyFips.localeCompare(b.countyFips));
@@ -253,7 +254,7 @@ export function buildAct1MailEssay(input: Act1MailEssayInput): Act1MailEssayMode
   ];
 
   const weightOf = (r: RankedCountyMailExposure) =>
-    exposureMode === 'mail_weighted' ? Math.max(r.mailBallotShare, 0.001) : 1;
+    exposureMode === 'mail_weighted' ? Math.max(r.mailBallotShare ?? 0, 0.001) : 1;
 
   const cells: DeadlineDistanceCell[] = cellDefs.map((def) => {
     const subset = ranked.filter(
@@ -333,7 +334,7 @@ export function buildAct1MailEssay(input: Act1MailEssayInput): Act1MailEssayMode
     adjustmentModeLabel: ACT1_COPY.adjustmentModes[adjustmentMode],
     leadInsight,
     cells,
-    top15Lollipop: ranked.slice(0, 15),
+    top15Lollipop: ranked.filter((c) => exposureMode === 'raw_route' || c.mailBallotShare !== null).slice(0, 15),
     allCountiesRanked: ranked,
     cureDumbbellRows,
     suppressedRaceRows: suppression.rows,
