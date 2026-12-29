@@ -208,6 +208,26 @@ test("the few offices that a question applies to can't speak for their state", (
   assert.equal(addUp([applies, not(401)], 'nonvoting_removal_rate').value, 0);
 });
 
+test('an office with a voter list that says removals do not apply to it leaves its state short of a number', () => {
+  // As in Texas in 2016: 46 of 254 counties gave their registered voters and -88 for the voters taken off, and other counties' numbers are marked.
+  const gave = office(790, { registered: 790, removed: 79 });
+  const not = (size: number, registered: number | null, extra: Partial<Office> = {}) =>
+    office(size, { registered, removed: null, notApplicable: new Set(['removed']), ...extra });
+  const state = (...others: Office[]) => {
+    const { value, coverage, missing } = addUp([gave, ...others], 'purge_rate', 'state');
+    return [value, coverage, missing];
+  };
+  assert.deepEqual(state(not(105, 105), not(105, 105)), [null, 0.79, 'few_counties']);
+  // Bell County TX 2016: regist_tot = -99 (not available) and remov_tot = -88 (does not apply) still lowers state coverage.
+  assert.deepEqual(state(not(210, null, { notAvailable: new Set(['registered']) })), [null, 0.79, 'few_counties']);
+  // A zero-registered office still takes nothing away even though purge_rate alwaysApplies.
+  assert.deepEqual(state(office(210, { registered: 0, removed: 0 })), [0.1, 1, null]);
+  // Without voter registration, there is no list to take anyone off.
+  assert.deepEqual(state(not(210, null, { notApplicable: new Set(['registered', 'removed']) })), [0.1, 1, null]);
+  // Its own page still says what it answered.
+  assert.equal(addUp([not(105, 105)], 'purge_rate').missing, 'not_applicable');
+});
+
 test('a code stays with its own row where two rows have the same code and name, whichever comes first', () => {
   const small = (n: number, voters: number, counts: Record<string, number> = {}) =>
     ({ eavs_row_id: `2024|AL|0100300000|SMALL|${n}`, FIPSCode: '0100300000', Jurisdiction_Name: 'SMALL', regist_tot: voters, ...counts });
