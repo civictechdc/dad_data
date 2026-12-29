@@ -219,16 +219,31 @@ def _detect_stream_encoding(head: bytes) -> str:
     return "utf-8-sig"
 
 
+def _decode_8bit_line(raw_line: bytes, *, strip_bom: bool) -> str:
+    """Decode one 8-bit CSV line strictly as UTF-8, falling back to cp1252 then latin-1."""
+    try:
+        return raw_line.decode("utf-8-sig" if strip_bom else "utf-8")
+    except UnicodeDecodeError:
+        try:
+            text = raw_line.decode("cp1252")
+        except UnicodeDecodeError:
+            text = raw_line.decode("latin-1")
+        return text.lstrip("\ufeff") if strip_bom else text
+
+
 def _iter_bounded_text_lines(
     fh: Any,
     *,
     member_name: str,
     tracker: _TarByteTracker,
 ) -> Iterator[str]:
-    """Stream BOM/UTF-16-aware text lines from a tar CSV member under exact byte ceilings."""
+    """Stream BOM/UTF-16/cp1252-aware text lines from a tar CSV member under exact byte ceilings."""
     member_read = 0
     leftover_text = ""
+    leftover_bytes = b""
+    enc: str | None = None
     decoder: codecs.IncrementalDecoder | None = None
+    first_8bit_line = True
     while True:
         cap_rem = min(
             tracker.max_member_bytes - member_read,
@@ -241,25 +256,41 @@ def _iter_bounded_text_lines(
             break
         member_read += len(chunk)
         tracker.charge(len(chunk), member_name=member_name, member_total=member_read)
-        if decoder is None:
+        if enc is None:
             enc = _detect_stream_encoding(chunk)
-            decoder = codecs.getincrementaldecoder(enc)(errors="replace")
-        text_chunk = decoder.decode(chunk, final=False)
-        if not text_chunk:
-            continue
-        combined = leftover_text + text_chunk
-        lines = combined.splitlines(keepends=True)
-        if lines and not lines[-1].endswith(("\n", "\r")):
-            leftover_text = lines.pop()
+            if enc != "utf-8-sig":
+                decoder = codecs.getincrementaldecoder(enc)(errors="replace")
+        if decoder is not None:
+            text_chunk = decoder.decode(chunk, final=False)
+            if not text_chunk:
+                continue
+            combined = leftover_text + text_chunk
+            lines = combined.splitlines(keepends=True)
+            if lines and not lines[-1].endswith(("\n", "\r")):
+                leftover_text = lines.pop()
+            else:
+                leftover_text = ""
+            yield from lines
         else:
-            leftover_text = ""
-        yield from lines
+            combined_b = leftover_bytes + chunk
+            raw_lines = combined_b.splitlines(keepends=True)
+            if raw_lines and not raw_lines[-1].endswith((b"\n", b"\r")):
+                leftover_bytes = raw_lines.pop()
+            else:
+                leftover_bytes = b""
+            for raw_line in raw_lines:
+                yield _decode_8bit_line(raw_line, strip_bom=first_8bit_line)
+                first_8bit_line = False
     if decoder is not None:
         tail = decoder.decode(b"", final=True)
         if tail:
             leftover_text += tail
-    if leftover_text:
-        yield from leftover_text.splitlines(keepends=True)
+        if leftover_text:
+            yield from leftover_text.splitlines(keepends=True)
+    elif leftover_bytes:
+        for raw_line in leftover_bytes.splitlines(keepends=True):
+            yield _decode_8bit_line(raw_line, strip_bom=first_8bit_line)
+            first_8bit_line = False
 
 
 def _clean_hart_label(raw: str) -> str:

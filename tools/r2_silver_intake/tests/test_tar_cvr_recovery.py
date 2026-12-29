@@ -226,6 +226,31 @@ def test_montgomery_tx_crystal_jbc_csv_tar_gz_skips_macos_junk_and_conserves_vot
     assert int(direct["votes"].sum()) == 5
 
 
+def test_montgomery_cp1252_midstream_accented_names_produce_zero_replacement_chars() -> None:
+    """Mid-stream cp1252 Spanish accents decode cleanly without U+FFFD ODCS corruption."""
+    csv_lines = [
+        '"MARCH 3, 2020 PRIMARY ELECTIONS ED JBC","Votes by Precinct"',
+        '"Contest Title","Candidate/Option"',
+        '"President || D","Julián Castro","","9/8/2022  9:36:46AM","Page -1 of 1"',
+        '"Railroad Commissioner || D","Chrysta Castañeda","","9/8/2022  9:36:46AM","Page -1 of 1"',
+        (
+            '"United States Senator || D","Annie \'Mamá\' Garcia","",'
+            '"9/8/2022  9:36:46AM","Page -1 of 1"'
+        ),
+    ]
+    tar_bytes = _build_tar_gz_bytes(
+        [("montgomery_2020_cp1252.csv", "\r\n".join(csv_lines).encode("cp1252"))]
+    )
+    res = recover_tar_cvr_bundle(
+        tar_bytes,
+        source_r2_key="raw/fetched-tier-bc/votedatabase_cvr_mirror/tx/montgomery__2015_2022_csvs.tar.gz",
+        jurisdiction_name="Montgomery County, TX",
+    )
+    sels = set(res.cvr_df["selection_name"].astype(str))
+    assert sels == {"Julián Castro", "Chrysta Castañeda", "Annie 'Mamá' Garcia"}
+    assert all("\ufffd" not in s for s in sels)
+
+
 @pytest.mark.parametrize(
     "bad_member_name",
     [
