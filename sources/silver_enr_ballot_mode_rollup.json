@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "Election night and certified results rolled up by place, election date, contest category, voting method, and trust tier from our archived election-results feeds.",
-    "limitations": "Read from our SHA-256-pinned Silver-to-Gold rollup mirror Parquet. Covers 22 states across 2020 to 2026 where structured election-results feeds were archived. Uncertified or unofficial tallies remain marked by is_certified_complete."
+    "limitations": "Read from our SHA-256-pinned Silver-to-Gold rollup mirror Parquet. Covers 22 states across 2020 to 2026 where structured election-results feeds were archived. Full precinct reporting does not establish legal certification."
   },
   "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://github.com/civictechdc/dad_data#silver_enr_ballot_mode_rollup"}],
   "servers": [
@@ -53,9 +53,9 @@
         {"name": "canonical_geo_label", "logicalType": "string", "physicalType": "Utf8", "description": "Display name of the county or state.", "required": true},
         {"name": "total_votes", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Total votes summed across contests in this category and voting method.", "required": true},
         {"name": "n_contests", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "Number of distinct contests aggregated into this row.", "required": true},
-        {"name": "precincts_participating", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Participating precincts reported by the results feed."},
-        {"name": "precincts_reported", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Precincts reporting results in the snapshot."},
-        {"name": "is_certified_complete", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether the results snapshot is marked certified and complete.", "required": true},
+        {"name": "precincts_participating", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Participating precincts in the largest contest with incomplete reporting, or the largest contest if all are complete."},
+        {"name": "precincts_reported", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Precincts that reported results for the same contest as precincts_participating."},
+        {"name": "is_certified_complete", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether every contest in this row reports results from all participating precincts. This flag does not establish legal certification.", "required": true},
         {"name": "source_r2_key_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "Number of archived Silver input files aggregated into this row.", "required": true}
       ]
     }

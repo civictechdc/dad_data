@@ -199,9 +199,7 @@ def _make_silver_fixtures(folder: Path, n_rows: int = 104) -> None:
                 "election_type": "general",
                 "contest_category": cats[i % len(cats)],
                 "vote_type_canonical": vtypes[i % len(vtypes)],
-                "source_trust": "official_or_primary"
-                if i % 2 == 0
-                else "unverified_third_party_mirror",
+                "source_trust": lanes[i % len(lanes)][1],
                 "county_fips_2022": None if i == 0 else f"39{i + 1:03d}",
                 "geo_grain": "state" if i == 0 else "county",
                 "canonical_geo_label": "Alaska" if i == 0 else f"County {i}",
@@ -310,6 +308,7 @@ def test_wave_g2a_gold_tables_build_and_enforce_quality_gates(tmp_path: Path) ->
     assert any(r["geo_grain"] == "city" and r["county_fips_2022"] is None for r in forensics)
     enr = pq.read_table(out_dir / "enr_ballot_mode_county_summary.parquet").to_pylist()
     assert len(enr) == 104
+    assert any(r["source_trust"] == "civic_or_academic_reference" for r in enr)
     assert any(r["geo_code"] == "STATE:AK" and r["election_date"] == "unknown" for r in enr)
 
     # All 4 contracts must pass 100% of library + SQL quality rules.
@@ -331,6 +330,15 @@ def test_wave_g2a_gold_tables_build_and_enforce_quality_gates(tmp_path: Path) ->
 
     # Planted negative controls: violating each SQL quality rule fails closed.
     con = duckdb.connect(config={"threads": 1})
+    enr_name = "enr_ballot_mode_county_summary"
+    bad_enr_path = tmp_path / "bad_enr.parquet"
+    con.execute(
+        "COPY (SELECT * REPLACE ('unknown' AS source_trust) FROM read_parquet(?)) TO ?",
+        [str(gold_map[enr_name]), str(bad_enr_path)],
+    )
+    bad_enr = _eval_quality({enr_name: bad_enr_path})
+    assert {v["rule_id"] for v in bad_enr["violations"]} == {"source_trust:known"}
+
     bad_forensics_path = tmp_path / "bad_forensics.parquet"
     con.execute(
         f"COPY (SELECT * FROM read_parquet('{gold_map['cvr_county_forensics_summary'].as_posix()}') "

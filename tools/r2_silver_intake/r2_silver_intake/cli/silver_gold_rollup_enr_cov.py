@@ -242,6 +242,9 @@ def _build_enr_rollup(
         FROM (
             SELECT
                 *,
+                COALESCE(precincts_participating, 0) > 0
+                    AND COALESCE(precincts_reported, 0) >= precincts_participating
+                    AS fully_reported,
                 BOOL_OR(NOT is_total) OVER (
                     PARTITION BY source_r2_key, geo_code, election_date,
                                  contest_key, choice_key, party_key
@@ -270,12 +273,7 @@ def _build_enr_rollup(
                             ELSE 1
                          END) DESC,
                         (CASE WHEN file_has_split THEN 1 ELSE 0 END) DESC,
-                        (CASE
-                            WHEN COALESCE(precincts_participating, 0) > 0
-                             AND COALESCE(precincts_reported, 0)
-                                 >= COALESCE(precincts_participating, 0)
-                            THEN 1 ELSE 0
-                         END) DESC,
+                        fully_reported DESC,
                         COALESCE(precincts_reported, -1) DESC,
                         votes DESC,
                         source_r2_key ASC
@@ -347,13 +345,13 @@ def _build_enr_rollup(
             MIN(canonical_geo_label) AS canonical_geo_label,
             CAST(SUM(votes) AS BIGINT) AS total_votes,
             CAST(COUNT(DISTINCT contest_key) AS BIGINT) AS n_contests,
-            MAX(precincts_participating) AS precincts_participating,
-            MAX(precincts_reported) AS precincts_reported,
-            (
-                COALESCE(MAX(precincts_participating), 0) > 0
-                AND COALESCE(MAX(precincts_reported), 0)
-                    >= COALESCE(MAX(precincts_participating), 0)
-            ) AS is_certified_complete,
+            -- Keep a matched pair from the largest incomplete contest, if any.
+            -- Independent maxima can hide a shortfall and mislead Gate 8.
+            FIRST(precincts_participating ORDER BY fully_reported, precincts_participating DESC)
+                AS precincts_participating,
+            FIRST(precincts_reported ORDER BY fully_reported, precincts_participating DESC,
+                  precincts_reported DESC) AS precincts_reported,
+            BOOL_AND(fully_reported) AS is_certified_complete,
             CAST(COUNT(DISTINCT source_r2_key) AS BIGINT) AS source_r2_key_count
         FROM _enr_clean
         GROUP BY 1, 2, 3, 4, 5, 6, 7, 8
@@ -498,10 +496,15 @@ def _build_pdf_summary_agg(
             }
         agg[pk]["official_pdf_doc_count"] += 1
         cat_low = str(doc_cat).strip().lower()
-        srk_low = str(srk).lower()
-        if cat_low == "post_election_audit" or "audit" in srk_low:
+        # A specific document category takes precedence over keywords in the path.
+        if cat_low in {"", "official_election_pdf"}:
+            if "audit" in srk.lower():
+                cat_low = "post_election_audit"
+            elif "canvass" in srk.lower():
+                cat_low = "canvass_or_reconciliation"
+        if cat_low == "post_election_audit":
             agg[pk]["official_audit_pdf_count"] += 1
-        if cat_low == "canvass_or_reconciliation" or "canvass" in srk_low:
+        elif cat_low == "canvass_or_reconciliation":
             agg[pk]["official_canvass_pdf_count"] += 1
 
     rows = [agg[k] for k in sorted(agg.keys())]
@@ -574,8 +577,10 @@ def _build_coverage_rollup(
         lane = str(row["trust_lane"])
         if lane == "official":
             b["has_official_cvr"] = True
-        elif lane == "third_party_mirror":
+        elif lane in {"civic_reference", "third_party_mirror"}:
             b["has_mirror_cvr"] = True
+        else:
+            raise ValueError(f"Unknown CVR trust_lane={lane!r} for {pk!r}")
         rank = (
             _TRUST_RANK.get(str(row["source_trust"]), 0),
             _RECON_RANK.get(str(row["reconciliation_grade"]), 0),
@@ -595,9 +600,10 @@ def _build_coverage_rollup(
         b = _ensure_bucket(
             pk, row["county_fips_2022"], str(row["geo_grain"]), str(row["canonical_geo_label"])
         )
+        b["enr_is_certified_complete"] = (
+            not b["has_enr"] or b["enr_is_certified_complete"]
+        ) and row["is_certified_complete"] is True
         b["has_enr"] = True
-        if row["is_certified_complete"]:
-            b["enr_is_certified_complete"] = True
         if str(row["vote_type_canonical"]) != "all_modes_unsplit":
             b["enr_has_ballot_modes"] = True
 

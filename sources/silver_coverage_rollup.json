@@ -52,7 +52,7 @@
         {"name": "cvr_residual_reporting_mode", "logicalType": "string", "physicalType": "Utf8", "description": "Residual-vote reporting mode of the best available ballot-record archive."},
         {"name": "cvr_reconciliation_grade", "logicalType": "string", "physicalType": "Utf8", "description": "Benchmark agreement grade of the best available ballot-record archive."},
         {"name": "has_enr", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether a structured election-results feed exists for this place and election.", "required": true},
-        {"name": "enr_is_certified_complete", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether the archived election-results feed is marked certified and complete.", "required": true},
+        {"name": "enr_is_certified_complete", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether all archived results for this place and election show complete precinct reporting. This flag does not establish legal certification.", "required": true},
         {"name": "enr_has_ballot_modes", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether the archived election-results feed splits votes by voting method.", "required": true},
         {"name": "official_pdf_doc_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Total official election PDF reports archived for this place and election.", "required": true},
         {"name": "official_audit_pdf_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Official post-election audit PDF reports archived for this place and election.", "required": true},

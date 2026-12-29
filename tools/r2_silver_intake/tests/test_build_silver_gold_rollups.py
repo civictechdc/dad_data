@@ -11,6 +11,9 @@ import pyarrow.parquet as pq
 import pytest
 
 from r2_silver_intake.cli import build_silver_gold_rollups as mod
+from r2_silver_intake.cli.silver_gold_rollup_enr_cov import _build_coverage_rollup
+from r2_silver_intake.cli.silver_gold_rollup_schemas import _TRUST_TO_LANE
+from r2_silver_intake.intake.gold_bridge import VALID_SOURCE_TRUST_VALUES
 
 CVR_SCHEMA = pa.schema(
     [
@@ -540,6 +543,14 @@ def _build_synthetic_fixture(
         _enr_row(
             choice_name="Solo NoSplit", party="Independent", vote_type="TOTAL", votes=300
         ),  # keep as all_modes_unsplit!
+        # A complete contest must not hide a second one reporting just 40 of 100 precincts.
+        _enr_row(vote_type="Mail", source_trust="civic_or_academic_reference"),
+        _enr_row(
+            contest_name="Treasurer",
+            vote_type="Mail",
+            source_trust="civic_or_academic_reference",
+            precincts_reported=40,
+        ),
         _enr_row(is_summary=True, votes=999999),  # MUST drop!
         _enr_row(
             source_r2_key="raw/fetched-tier-bc/tier11_highroi_ev/shelby-county-tn_2026g_export.json.gz",
@@ -593,9 +604,9 @@ def _build_synthetic_fixture(
             source_group="democracy_fund_voter_study_group",
             source_trust="official_or_primary",
         ),
-        # Canvass PDF for MI Eaton 2024G.
+        # A canvass PDF whose path also says "audit" still counts only once.
         _pdf_row(
-            source_r2_key="raw/fetched-tier-bc/tier4_serp_mi/mi_eaton_2024g_canvass_cert.pdf",
+            source_r2_key="raw/fetched-tier-bc/tier4_serp_mi/mi_eaton_2024g_audit_canvass.pdf",
             source_sha256="e" * 64,
             doc_category="canvass_or_reconciliation",
         ),
@@ -737,8 +748,13 @@ def test_end_to_end_synthetic_and_determinism(tmp_path: Path) -> None:
         assert r["ballot_share"] is None
         assert r["suppression_reason"] == "rate_total_lt_100"
 
-    # Check ENR fusion preservation, conditional TOTAL, dedup, and certification.
+    # Check ENR fusion preservation, conditional TOTAL, dedup, and precinct reporting.
     erows = pq.read_table(stage_a / mod.ENR_BALLOT_MODE_FILENAME).to_pylist()
+    assert m_a["gates_report"]["gate_03_trust_and_non_pooling"]["passed"]
+    [civic] = [r for r in erows if r["source_trust"] == "civic_or_academic_reference"]
+    assert civic["n_contests"] == 2
+    assert civic["is_certified_complete"] is False
+    assert (civic["precincts_participating"], civic["precincts_reported"]) == (100, 40)
     ny_votes = {
         (r["vote_type_canonical"]): r["total_votes"] for r in erows if r["State_Abbr"] == "NY"
     }
@@ -755,6 +771,7 @@ def test_end_to_end_synthetic_and_determinism(tmp_path: Path) -> None:
         (r["Year"], r["State_Abbr"], r["geo_code"]): r
         for r in pq.read_table(stage_a / mod.COVERAGE_FILENAME).to_pylist()
     }
+    assert crows[(2026, "NY", "36071")]["enr_is_certified_complete"] is False
     mi_cov = crows[(2024, "MI", "26045")]
     assert mi_cov["has_official_cvr"] is True
     assert mi_cov["official_pdf_doc_count"] == 2  # audit deduped + canvass!
@@ -762,6 +779,36 @@ def test_end_to_end_synthetic_and_determinism(tmp_path: Path) -> None:
     assert mi_cov["official_canvass_pdf_count"] == 1
     assert m_a["metrics"]["nationscape_rows_excluded"] == 1
     assert m_a["metrics"]["pdf_dups_removed"] == 1
+
+
+def test_coverage_classifies_every_cvr_lane_and_refuses_unknowns() -> None:
+    assert _TRUST_TO_LANE.keys() == VALID_SOURCE_TRUST_VALUES
+    assert _TRUST_TO_LANE["civic_or_academic_reference"] == "civic_reference"
+    empty_enr = pa.Table.from_pylist([], schema=mod.ENR_BALLOT_MODE_SCHEMA)
+
+    def coverage(trust: str, lane: str) -> dict[str, Any]:
+        row = {
+            "Year": 2024,
+            "State_Abbr": "MI",
+            "geo_code": "26045",
+            "election_type": "general",
+            "source_trust": trust,
+            "trust_lane": lane,
+            "residual_reporting_mode": "separable_explicit",
+            "reconciliation_grade": "unbenchmarked",
+        }
+        cvr = pa.Table.from_pylist([row], schema=mod.CVR_FORENSICS_SCHEMA)
+        [result] = _build_coverage_rollup(cvr, empty_enr, []).to_pylist()
+        return result
+
+    for trust, lane in _TRUST_TO_LANE.items():
+        row = coverage(trust, lane)
+        assert row["cvr_residual_reporting_mode"] == "separable_explicit"
+        assert row["has_official_cvr"] is (lane == "official")
+        assert row["has_mirror_cvr"] is (lane in {"civic_reference", "third_party_mirror"})
+        assert row["has_official_cvr"] or row["has_mirror_cvr"]
+    with pytest.raises(ValueError, match="trust_lane.*unexpected"):
+        coverage("official_or_primary", "unexpected")
 
 
 def _rewrite_manifest_entry(
@@ -790,6 +837,7 @@ def _rewrite_manifest_entry(
         ("gate_02_size_and_leak_guard", "oversize"),
         ("gate_03_trust_and_non_pooling", "mirror_reconciled"),
         ("gate_03_trust_and_non_pooling", "bad_trust"),
+        ("gate_03_trust_and_non_pooling", "bad_enr_trust"),
         ("gate_04_no_fake_zero_residual", "fake_zero_residual"),
         ("gate_04_no_fake_zero_residual", "combined_uv"),
         ("gate_05_rcv_conservation_and_multiseat", "rcv_mismatch"),
@@ -832,81 +880,54 @@ def test_all_10_gates_fail_closed(
     mtbl = pq.read_table(stage / mod.CVR_BALLOT_METHOD_FILENAME)
     etbl = pq.read_table(stage / mod.ENR_BALLOT_MODE_FILENAME)
 
+    def rewrite_rows(name: str, rows: list[dict[str, Any]]) -> None:
+        schema = next(schema for tn, _, schema, _ in mod.TABLE_SPECS if tn == name)
+        _rewrite_manifest_entry(stage, manifest, name, pa.Table.from_pylist(rows, schema=schema))
+
     if mutator == "null_pk":
         rows = ftbl.to_pylist()
         rows[0]["geo_code"] = None
-        _rewrite_manifest_entry(
-            stage,
-            manifest,
-            mod.CVR_FORENSICS_TABLE,
-            pa.Table.from_pylist(rows, schema=mod.CVR_FORENSICS_SCHEMA),
-        )
+        rewrite_rows(mod.CVR_FORENSICS_TABLE, rows)
     elif mutator == "dup_pk":
         rows = ftbl.to_pylist()
         rows.append(dict(rows[0]))
-        _rewrite_manifest_entry(
-            stage,
-            manifest,
-            mod.CVR_FORENSICS_TABLE,
-            pa.Table.from_pylist(rows, schema=mod.CVR_FORENSICS_SCHEMA),
-        )
+        rewrite_rows(mod.CVR_FORENSICS_TABLE, rows)
     elif mutator == "bad_col":
         extra = ftbl.append_column("eavs_leak", pa.array([0] * ftbl.num_rows))
         _rewrite_manifest_entry(stage, manifest, mod.CVR_FORENSICS_TABLE, extra)
     elif mutator == "leak_token":
         rows = ftbl.to_pylist()
         rows[0]["partial_reason"] = "/" + "Users" + "/alice/secret"
-        _rewrite_manifest_entry(
-            stage,
-            manifest,
-            mod.CVR_FORENSICS_TABLE,
-            pa.Table.from_pylist(rows, schema=mod.CVR_FORENSICS_SCHEMA),
-        )
+        rewrite_rows(mod.CVR_FORENSICS_TABLE, rows)
     elif mutator == "mirror_reconciled":
         rows = ftbl.to_pylist()
         for r in rows:
             if r["source_trust"] == "unverified_third_party_mirror":
                 r["reconciled_vs_official"] = True
                 break
-        _rewrite_manifest_entry(
-            stage,
-            manifest,
-            mod.CVR_FORENSICS_TABLE,
-            pa.Table.from_pylist(rows, schema=mod.CVR_FORENSICS_SCHEMA),
-        )
+        rewrite_rows(mod.CVR_FORENSICS_TABLE, rows)
     elif mutator == "bad_trust":
         rows = ftbl.to_pylist()
         rows[0]["source_trust"] = "academic_or_research"
-        _rewrite_manifest_entry(
-            stage,
-            manifest,
-            mod.CVR_FORENSICS_TABLE,
-            pa.Table.from_pylist(rows, schema=mod.CVR_FORENSICS_SCHEMA),
-        )
+        rewrite_rows(mod.CVR_FORENSICS_TABLE, rows)
+    elif mutator == "bad_enr_trust":
+        rows = etbl.to_pylist()
+        rows[0]["source_trust"] = "unknown"
+        rewrite_rows(mod.ENR_BALLOT_MODE_TABLE, rows)
     elif mutator == "fake_zero_residual":
         rows = ftbl.to_pylist()
         for r in rows:
             if r["residual_reporting_mode"] == "candidate_selections_only":
                 r["top_contest_residual_vote_rate"] = 0.0
                 break
-        _rewrite_manifest_entry(
-            stage,
-            manifest,
-            mod.CVR_FORENSICS_TABLE,
-            pa.Table.from_pylist(rows, schema=mod.CVR_FORENSICS_SCHEMA),
-        )
+        rewrite_rows(mod.CVR_FORENSICS_TABLE, rows)
     elif mutator == "combined_uv":
         rows = ftbl.to_pylist()
         for r in rows:
             if r["residual_reporting_mode"] == "combined_residual_only":
                 r["all_contests_undervotes"] = 0.0
                 break
-        _rewrite_manifest_entry(
-            stage,
-            manifest,
-            mod.CVR_FORENSICS_TABLE,
-            pa.Table.from_pylist(rows, schema=mod.CVR_FORENSICS_SCHEMA),
-        )
+        rewrite_rows(mod.CVR_FORENSICS_TABLE, rows)
     elif mutator == "rcv_mismatch":
         metrics["rcv_rank1_retained_votes"] = int(metrics["rcv_rank1_raw_votes"]) + 1
     elif mutator == "multiseat":
@@ -917,69 +938,39 @@ def test_all_10_gates_fail_closed(
             if r["geo_code"] == "26045" and r["voting_method_group"] == "mail_absentee":
                 r["is_suppressed"] = False
                 r["ballots_cast"] = 315
-        _rewrite_manifest_entry(
-            stage,
-            manifest,
-            mod.CVR_BALLOT_METHOD_TABLE,
-            pa.Table.from_pylist(rows, schema=mod.CVR_BALLOT_METHOD_SCHEMA),
-        )
+        rewrite_rows(mod.CVR_BALLOT_METHOD_TABLE, rows)
     elif mutator == "unmasked_k11":
         rows = mtbl.to_pylist()
         for r in rows:
             if r["geo_code"] == "26045" and r["voting_method_group"] == "provisional":
                 r["is_suppressed"] = False
                 r["ballots_cast"] = 5
-        _rewrite_manifest_entry(
-            stage,
-            manifest,
-            mod.CVR_BALLOT_METHOD_TABLE,
-            pa.Table.from_pylist(rows, schema=mod.CVR_BALLOT_METHOD_SCHEMA),
-        )
+        rewrite_rows(mod.CVR_BALLOT_METHOD_TABLE, rows)
     elif mutator == "share_lt_100":
         rows = mtbl.to_pylist()
         for r in rows:
             if r["geo_code"] == "55025":
                 r["ballot_share"] = 0.5
                 break
-        _rewrite_manifest_entry(
-            stage,
-            manifest,
-            mod.CVR_BALLOT_METHOD_TABLE,
-            pa.Table.from_pylist(rows, schema=mod.CVR_BALLOT_METHOD_SCHEMA),
-        )
+        rewrite_rows(mod.CVR_BALLOT_METHOD_TABLE, rows)
     elif mutator == "unmasked_writein":
         rows = ftbl.to_pylist()
         rows[0]["writein_votes"] = 3.0
-        _rewrite_manifest_entry(
-            stage,
-            manifest,
-            mod.CVR_FORENSICS_TABLE,
-            pa.Table.from_pylist(rows, schema=mod.CVR_FORENSICS_SCHEMA),
-        )
+        rewrite_rows(mod.CVR_FORENSICS_TABLE, rows)
     elif mutator == "partial_rate_leak":
         rows = ftbl.to_pylist()
         for r in rows:
             if r["reconciliation_grade"] == "partial_cvr":
                 r["top_contest_residual_vote_rate"] = 0.02
                 break
-        _rewrite_manifest_entry(
-            stage,
-            manifest,
-            mod.CVR_FORENSICS_TABLE,
-            pa.Table.from_pylist(rows, schema=mod.CVR_FORENSICS_SCHEMA),
-        )
+        rewrite_rows(mod.CVR_FORENSICS_TABLE, rows)
     elif mutator == "overcount_count_leak":
         rows = ftbl.to_pylist()
         for r in rows:
             if r["reconciliation_grade"] == "overcount_quarantined":
                 r["all_contests_undervotes"] = 10.0
                 break
-        _rewrite_manifest_entry(
-            stage,
-            manifest,
-            mod.CVR_FORENSICS_TABLE,
-            pa.Table.from_pylist(rows, schema=mod.CVR_FORENSICS_SCHEMA),
-        )
+        rewrite_rows(mod.CVR_FORENSICS_TABLE, rows)
     elif mutator == "eavs_dup":
         metrics["benchmarks"]["eavs_county_dups"] = 1
     elif mutator == "enr_summary":
@@ -992,12 +983,7 @@ def test_all_10_gates_fail_closed(
             if r["State_Abbr"] == "TN":
                 r["is_certified_complete"] = True
                 break
-        _rewrite_manifest_entry(
-            stage,
-            manifest,
-            mod.ENR_BALLOT_MODE_TABLE,
-            pa.Table.from_pylist(rows, schema=mod.ENR_BALLOT_MODE_SCHEMA),
-        )
+        rewrite_rows(mod.ENR_BALLOT_MODE_TABLE, rows)
     elif mutator == "private_key":
         metrics["input_silver_r2_keys"].append("silver_private/v1/secret.parquet")
     elif mutator == "tables_parquet":
