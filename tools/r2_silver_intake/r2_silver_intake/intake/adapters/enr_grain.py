@@ -23,7 +23,7 @@ _NEW_ENGLAND_STATES: frozenset[str] = frozenset({"CT", "MA", "ME", "NH", "RI", "
 _VALID_JURISDICTION_LEVELS: frozenset[str] = frozenset(
     {"statewide", "county", "local", "precinct", "unknown"}
 )
-_LOCAL_JUR_PREFIXES: tuple[str, ...] = ("city ", "town ", "village ", "borough of ")
+_LOCAL_JUR_PREFIXES = ("city ", "town ", "township of ", "village ", "borough of ")
 _STATEWIDE_PREFIX_RE = re.compile(r"^(?:state|commonwealth)\s+of\s+", re.IGNORECASE)
 _CT_PLANNING_REGION_RE = re.compile(r"\bplanning\s+region\b", re.IGNORECASE)
 _AK_DISTRICT_RE = re.compile(r"^(?:house\s+district|district)\s+\d+", re.IGNORECASE)
@@ -110,6 +110,7 @@ def _infer_jurisdiction_level(
     state_abbr: str = "",
     section_key: str = "",
     precinct_name: str = "",
+    fallback_level: str = "",
 ) -> str:
     """Infer institutional geographic reporting level within the canonical ENR enum."""
     if (precinct_name or "").strip():
@@ -135,6 +136,8 @@ def _infer_jurisdiction_level(
         return "county"
     if not _LEGISLATIVE_DIST_RE.search(raw) and _PRECINCT_LABEL_RE.search(raw):
         return "precinct"
+    if st == "AK" and "anchorage" in jlow:
+        return "county"
     if " borough" in jlow or " census area" in jlow:
         if st == "AK" or jlow.endswith(" census area"):
             return "county"
@@ -167,9 +170,11 @@ def _infer_jurisdiction_level(
     if jlow.endswith(" county") or " and county " in jlow:
         return "county"
     if jlow.startswith(_LOCAL_JUR_PREFIXES) or jlow.endswith(
-        (" city", " township", " town", " village", " borough")
+        (" city", " township", " twp", " town", " village", " borough", " municipality")
     ):
         return "local"
+    if fallback_level:
+        return fallback_level
     if st in _NEW_ENGLAND_STATES:
         return "local"
     return "county"
@@ -180,22 +185,22 @@ def _norm(label: str) -> str:
 
 
 @dataclass
-class EnhancedVotingSection:
+class ReportingSection:
     """Keep section boundaries until namesakes and geographic overlap are resolved."""
 
     name: str
     level: str
     rows: list[dict[str, Any]]
-    county: str
-    municipality: str
-    from_local_results: bool
+    county: str = ""
+    municipality: str = ""
+    from_local_results: bool = False
 
     @property
     def scope(self) -> tuple[str, str]:
         return self.level, _norm(self.name)
 
 
-def _resolve_namesakes(sections: list[EnhancedVotingSection]) -> None:
+def _resolve_namesakes(sections: list[ReportingSection]) -> None:
     # Sum the emitted vote modes once. vendor_total_votes is repeated on every mode.
     states = [s for s in sections if s.level == "statewide"]
     if len(states) < 2:
@@ -207,7 +212,7 @@ def _resolve_namesakes(sections: list[EnhancedVotingSection]) -> None:
 
 
 def _parent_scopes(
-    section: EnhancedVotingSection, names: dict[str, set[str]], *, multiple_results: bool
+    section: ReportingSection, names: dict[str, set[str]], *, multiple_results: bool
 ) -> Iterator[tuple[str, str]]:
     """A lone parent can cover unlabeled details. Multiple parents need a geographic link."""
     for level, subordinate in SUBORDINATE_LEVELS.items():
@@ -237,7 +242,7 @@ def _choice_keys(row: dict[str, Any]) -> Iterator[tuple[str, str, str]]:
             yield field, contest, choice
 
 
-def mark_enhancedvoting_summaries(sections: list[EnhancedVotingSection]) -> None:
+def mark_enhancedvoting_summaries(sections: list[ReportingSection]) -> None:
     """Match each rollup against subordinate choices, independent of vote mode and order."""
     _resolve_namesakes(sections)
     names: dict[str, set[str]] = defaultdict(set)
@@ -250,14 +255,14 @@ def mark_enhancedvoting_summaries(sections: list[EnhancedVotingSection]) -> None
         lambda: defaultdict(set)
     )
 
-    def index_detail(scope: tuple[str, str], detail: EnhancedVotingSection) -> None:
+    def index_detail(scope: tuple[str, str], detail: ReportingSection) -> None:
         parties = coverage[scope]
         for row in detail.rows:
             party = _norm(row["party"])
             for key in _choice_keys(row):
                 parties[key].add(party)
 
-    def flag(section: EnhancedVotingSection) -> None:
+    def flag(section: ReportingSection) -> None:
         parties = coverage.get(section.scope, {})
         for row in section.rows:
             row["jurisdiction_level"] = section.level

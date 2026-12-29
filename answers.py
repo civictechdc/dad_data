@@ -22,11 +22,10 @@ Two more contracts, `numbers_by_state` and `values_by_place`, hold the rules for
 
 import argparse
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator, Mapping
-from contextlib import contextmanager
+from collections.abc import Callable, Iterable, Mapping
 from email.utils import parsedate_to_datetime
 import fnmatch
-from functools import cache
+from functools import cache, partial
 from hashlib import sha256
 from itertools import product
 import json
@@ -97,6 +96,8 @@ REASON_LISTS = ["table", "years", "state_abbr", "item"]
 READ = re.compile(r"(?<!DISTINCT )\b(?:FROM|JOIN)\s+([a-z]\w*)")
 _INTEGER_LITERAL = re.compile(r"-?(?:0|[1-9]\d*)")
 _NUMBER_LITERAL = re.compile(r"-?(?:0|[1-9]\d*)(?:\.\d+)?")
+# Use the same single thread as DocSpec so sums and row order are reproducible.
+_open_check_duckdb = partial(open_check_duckdb, HERE / "limits.json")
 
 
 def yes_no(column: str, kind: pa.DataType) -> str:
@@ -628,9 +629,9 @@ def find_files(name: str, folder: Path | None) -> list[Path]:
     return [published(found) for found in today]
 
 
-def given_reasons() -> pd.DataFrame:
+def given_reasons(path: Path | None = None) -> pd.DataFrame:
     """`checked_answers.csv` with a row for each table, year, state and item that a line lists."""
-    reasons = pd.read_csv(REASONS, dtype=str, keep_default_na=False)
+    reasons = pd.read_csv(path or REASONS, dtype=str, keep_default_na=False)
     reasons["line"] = reasons.index + 2
     for column in REASON_LISTS:
         reasons[column] = reasons[column].str.split()
@@ -650,11 +651,9 @@ def _state_measure_sql(column: dict) -> str:
 
 def _place_measure_sql(column: dict) -> str:
     col = column["name"]
-    val = (
-        f'CAST("{col}" AS DOUBLE)'
-        if column["physicalType"] not in ("Utf8", "Boolean")
-        else f'"{col}"'
-    )
+    val = f'"{col}"'
+    if column["physicalType"] not in ("Utf8", "Boolean"):
+        val = f"CAST({val} AS DOUBLE)"
     return f"{{'item': '{col}', 'value': CAST({val} AS VARCHAR)}}"
 
 
@@ -837,46 +836,49 @@ def files_built(
     return _hash_input_paths(paths)
 
 
-def unused_reasons(con: duckdb.DuckDBPyConnection, rules: list[tuple[str, str]]) -> list[str]:
-    """Each part of `checked_answers.csv` that no row named by the `rules` needs any more."""
-    reasons = given_reasons()
+def unused_reasons(
+    con: duckdb.DuckDBPyConnection,
+    rules: list[tuple[str, str]],
+    *,
+    reasons: pd.DataFrame | None = None,
+) -> list[str]:
+    """Match each expanded exemption against the rows found with all exemptions disabled."""
+    reasons = given_reasons() if reasons is None else reasons
     con.execute("CREATE OR REPLACE VIEW checked_answers AS SELECT * FROM reasons WHERE false")
+    unused = reasons
     if rules:
         named = " UNION ALL ".join(
-            f"""SELECT '{rule}' AS rule, "table", "Year", "State_Abbr", item FROM ({rows}) r"""
+            f"""SELECT {_sql_quote(rule)} AS rule, "table", "Year", "State_Abbr", item FROM ({rows}) r"""
             for rule, rows in rules
         )
-        used = con.execute(f"""
-            SELECT DISTINCT r.* FROM reasons r JOIN ({named}) n ON r.rule = n.rule
+        unused = con.execute(f"""
+            SELECT r.line, r.rule, r."table", r.years, r.state_abbr, r.item
+            FROM reasons r ANTI JOIN ({named}) n ON r.rule = n.rule
               AND r."table" IN (n."table", 'all') AND r.years IN (CAST(n."Year" AS VARCHAR), 'all')
               AND r.state_abbr IN (n."State_Abbr", 'all') AND r.item IN (n.item, 'all')
         """).df()
-    else:
-        used = reasons.iloc[0:0]
-    return [
-        f"checked_answers.csv line {line}: nothing needs {word} in {column}"
-        for column in REASON_LISTS
-        for line, word in sorted(
-            set(zip(reasons["line"], reasons[column], strict=True))
-            - set(zip(used["line"], used[column], strict=True))
-        )
-    ]
-
-
-@contextmanager
-def _open_check_duckdb(spill_parent: Path | None = None) -> Iterator[duckdb.DuckDBPyConnection]:
-    """Open a single-threaded DuckDB connection bounded by `answers/limits.json`."""
-    with open_check_duckdb(HERE / "limits.json", spill_parent=spill_parent) as con:
-        yield con
+    # Keep the short warning for a single list. Crossed lists need the whole combination.
+    counts = reasons.groupby("line")[REASON_LISTS].nunique()
+    lines = []
+    for line, group in unused.groupby("line"):
+        prefix = f"checked_answers.csv line {line}: nothing needs"
+        lists = [c for c in REASON_LISTS if counts.at[line, c] > 1]
+        if len(lists) > 1:
+            keys = group[["rule", *REASON_LISTS]].itertuples(index=False, name=None)
+            lines.extend(f"{prefix} {' '.join(key)}" for key in sorted(set(keys)))
+        else:
+            for column in lists or REASON_LISTS:
+                lines.extend(f"{prefix} {word} in {column}" for word in sorted(set(group[column])))
+    return lines
 
 
 def wrong_rows(folder: Path) -> list[str]:
     """What the rules in `answers/contracts` find in the finished tables, one line each."""
-    # With more threads, sums and row order differ from build to build. DocSpec has one too.
     with _open_check_duckdb() as con:
         for name in CONTRACTS:
             con.read_parquet(str(folder / f"{name}.parquet")).create_view(name)
-        given_reasons().to_parquet(folder / "checked_answers.parquet", index=False)
+        reasons = given_reasons()
+        reasons.to_parquet(folder / "checked_answers.parquet", index=False)
         write_check_tables(con, folder)
         contracts = json.loads((ROOT / "answers.ddk.json").read_text())["artifacts"]
         datasets, files = [], {}
@@ -902,15 +904,12 @@ def wrong_rows(folder: Path) -> list[str]:
         for found in report["violations"]:
             lines.append(f"{found['table_name']}.{found['rule_id']} ({found['observed']})")
             if rows := listed.get((found["alias"], found["rule_id"])):
-                result = con.execute(f"SELECT * FROM ({rows}) r ORDER BY ALL LIMIT 20")
-                names = [column[0] for column in result.description]
-                lines += [
-                    "  "
-                    + ", ".join(f"{name} {value}" for name, value in zip(names, row, strict=True))
-                    for row in result.fetchall()
-                ]
+                result = con.sql(f"SELECT * FROM ({rows}) r ORDER BY ALL LIMIT 20")
+                for row in result.fetchall():
+                    pairs = zip(result.columns, row, strict=True)
+                    lines.append("  " + ", ".join(f"{name} {value}" for name, value in pairs))
         answered = [(rule, rows) for (_, rule), rows in listed.items() if "checked_answers" in rows]
-        return lines + unused_reasons(con, answered)
+        return lines + unused_reasons(con, answered, reasons=reasons)
 
 
 def main() -> None:

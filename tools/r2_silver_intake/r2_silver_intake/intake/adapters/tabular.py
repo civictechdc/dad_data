@@ -763,10 +763,21 @@ def detect_excel_header_row(raw_df: pd.DataFrame, *, max_scan_rows: int = 25) ->
         real = {j: c for j, c in enumerate(cells) if not _is_banner_placeholder_cell(c)}
         label_indices = [j for j, c in real.items() if not _is_pure_number_cell(c)]
         labels = [cells[j] for j in label_indices]
-        if after_title and is_numbered_header(cells):
+        row1 = rows[i + 1] if i + 1 < len(rows) else None
+        # The last of several repeated rows has no matching label below it.
+        # Check above too, except for a sparse title such as "County".
+        if (
+            after_title
+            and is_numbered_header(cells, row1)
+            and (
+                not i
+                or sum(bool(c) for c in rows[i - 1]) <= 1
+                or is_numbered_header(cells, rows[i - 1])
+            )
+        ):
             labels = list(real.values())
         elif after_title or (
-            i + 1 < len(rows) and any(_is_pure_number_cell(rows[i + 1][j]) for j in label_indices)
+            row1 is not None and any(_is_pure_number_cell(row1[j]) for j in label_indices)
         ):
             labels.extend(c for c in real.values() if _is_year_header_token(c))
         if len(labels) >= 2:
@@ -990,12 +1001,6 @@ def _normalize_excel_sheet_with_stats(
         col_count=int(data.shape[1]),
     )
     return type_excel_columns(data), receipt
-
-
-def _normalize_excel_sheet_df(raw_df: pd.DataFrame) -> pd.DataFrame:
-    """Slice a ``header=None`` Excel sheet at its detected header row and drop blank rows."""
-    data, _ = _normalize_excel_sheet_with_stats(raw_df)
-    return data
 
 
 def subtotal_row_mask(series: pd.Series, col_name: str) -> pd.Series:
@@ -3317,24 +3322,12 @@ def parse_fvap_evag_xml_bytes(
     bombs, flattens XML records into clean ``snake_case`` columns, attaches ``state_abbr`` and
     provenance columns, and normalizes empty strings to SQL ``NULL``.
     """
-    if not raw_bytes:
-        return pd.DataFrame()
-    data = _decompress_gzip_bounded(
-        raw_bytes, max_bytes=max_decompressed_bytes, context=source_r2_key
+    text = _decode_and_guard_xml_bytes(
+        raw_bytes, source_r2_key=source_r2_key, max_decompressed_bytes=max_decompressed_bytes
     )
-    if _UNSAFE_XML_DTD_RE.search(data):
-        raise ValueError(
-            f"unsafe_xml_entity_or_doctype_blocked: refusing DTD/ENTITY in {source_r2_key!r}"
-        )
-
-    text = decode_text_bytes(data).strip()
     if not text:
         return pd.DataFrame()
-    if _UNSAFE_XML_DTD_TEXT_RE.search(text):
-        raise ValueError(
-            f"unsafe_xml_entity_or_doctype_blocked: refusing DTD/ENTITY in {source_r2_key!r}"
-        )
-    root = ET.fromstring(text)
+    root = ET.fromstring(prepare_xml_text_for_et(text))
     root_tag = _to_snake_case(_xml_strip_ns(root.tag))
 
     rk_low = source_r2_key.lower()

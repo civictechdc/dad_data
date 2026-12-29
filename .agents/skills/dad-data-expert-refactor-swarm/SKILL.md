@@ -5,8 +5,8 @@ description: >-
   Refactor & Context `/swarm` (7 disjoint domain pods covering ingestion,
   answers, tools/silver intake, `site/`, quality/publish, `eavs_clc`
   upstream-parity & native-DDK migration, and DevOps/CI/`/etl-workflow`
-  efficiency, plus 9 cross-cutting, verification, and ops specialists including
-  `expert-graph-explorer` and `expert-harvester`). Enforces `docs/CODE_STYLE.md`,
+  efficiency, plus 10 cross-cutting, verification, and ops specialists including
+  `expert-graph-explorer`, `expert-harvester`, and `expert-r2-corpora`). Enforces `docs/CODE_STYLE.md`,
   `docs/TEST_PLANNING.md`, `docs/DOC_STANDARD.md`, `docs/DATA_GUIDELINES.md`,
   `docs/DESIGN_GUIDELINES.md`, `docs/context/` brief hygiene
   (`audit_context_briefs.py`), and zero personal-data or home-path leaks. Use
@@ -20,7 +20,7 @@ description: >-
 
 # `dad_data` Expert Refactor & Context Swarm
 
-Coordinate the persistent, recurring **16-worker `dad_data` Expert Refactor & Context `/swarm`**. This skill **composes**—never duplicates—the repository's single-source-of-truth guides and charter:
+Coordinate the persistent, recurring **17-worker `dad_data` Expert Refactor & Context `/swarm`**. This skill **composes**—never duplicates—the repository's single-source-of-truth guides and charter:
 
 - **[`docs/CODE_STYLE.md`](../../../docs/CODE_STYLE.md)** — XP simple design, 80/20 DI (no monkey-patching internals; data-driven contracts over duplicated domain lists/ceilings), fail-closed privacy allowlists, god-file ratchets, and zero leaks.
 - **[`docs/TEST_PLANNING.md`](../../../docs/TEST_PLANNING.md)** — Test-first 5-point plans, planted negative controls, DI-clean local tests, exact CI parity commands, and honest unverified-scope reporting.
@@ -43,6 +43,7 @@ Coordinate the persistent, recurring **16-worker `dad_data` Expert Refactor & Co
 | Verify `site/` changes | **Site Gate** (§5) | Run `site/` typecheck, unit/live tests, Express + Playwright E2E, and static-build smoke checks per `TEST_PLANNING.md` §6. |
 | Explore graph irregularities/insights | **Graph Exploration** (§6) | Wake `expert-graph-explorer` with pure-CPU `fast-search` / `fast-graph` over public/Ring-0 outputs; file `graph-insights` `tk` tickets. |
 | Harvest cross-table / warehouse joins | **Warehouse Harvesting** (§8) | Wake `expert-harvester` to scan `dad_data`, the 6-catalog federation, and sibling `spicy-docs` via DuckDB + `fast-search`; file deduplicated `tk` tickets. |
+| Survey/clean R2 buckets & local corpora | **R2 & Corpora Curation** (§9) | Wake `expert-r2-corpora` to inventory all live R2 buckets + `$HOME/Work/corpora` (incl. `non-spicyregs`), file unintegrated-data tickets, archive unique non-PII civic raw files to `dad-spicygov-raw`, and prune verified duplicate/dead data with ledger receipts. |
 | Audit dashboards, UX, or cross-site data products | **Council Review** | Invoke the global `civic-data-design-council` skill (via host skill discovery) to run the 7-member Data + Design/IA Council and route deduplicated tickets back into the swarm. |
 | Single-pod task outside a wave | **Fast Onboarding** | Read `INDEX.md`, `TRADEOFFS.md`, and the matching `docs/context/<area>.md` brief; do **not** start a `/swarm`. |
 
@@ -50,7 +51,7 @@ Coordinate the persistent, recurring **16-worker `dad_data` Expert Refactor & Co
 
 ## 2. Wave Execution & Continuous Merge Protocol
 
-Follow the canonical 16-worker ownership map, 4-phase loop, and scoring rubric in [`docs/context/SWARM_MISSION.md`](../../../docs/context/SWARM_MISSION.md). Operational rules for the coordinator:
+Follow the canonical 17-worker ownership map, 4-phase loop, and scoring rubric in [`docs/context/SWARM_MISSION.md`](../../../docs/context/SWARM_MISSION.md). Operational rules for the coordinator:
 
 1. **Reuse sleeping workers & enforce collision fences:** Never `kill` healthy experts between waves. On resume, verify each sleeping `share` worker's worktree still exists on disk (if external cleanup removed it, `fork` the worker onto a fresh `share` worktree at current `HEAD` before killing the broken-workspace predecessor), wake `@monitor` if `stopped`, and publish current `HEAD` short SHA (`git rev-parse --short HEAD`) plus an explicit **Collision Fence** listing any files/branches owned by active foreign worktrees (`git worktree list`). Mount long-running external coding worktrees under persistent `$HOME/Work/.wt/` (never `/private/tmp/`, which reboots wipe) and pace parallel external coding lanes (`<= 3` concurrent) to avoid host swap storms. Switch models only via `swarm{action:"model"}`—never `kill` and re-`add`.
 2. **Never broadcast unnecessarily:** Never write literal `@all` or mention parked `@expert-*` workers in recaps or helper briefs (use backticked names like `` `expert-site` ``).
@@ -121,3 +122,12 @@ Owned by `expert-harvester` (`docs/context/warehouse-harvester.md`; policy read-
 1. **Harvest unwired joins, orphans, dark supply & spines:** Audit `dad_data` (`catalog.json`, `wording.json`, `answers/tables/*.sql`), the live 6-catalog federation (`federation.json`, `record-graph.json`, `ontology-index.json`), and upstream `$HOME/Work/spicy-stack/spicy-docs` (`src/spicy_docs/sources/`, `spicy_docs_citations`, `spicy_docs_persons`, `leaf_anchors.py`) using DuckDB + `fast-search`. Derive source counts dynamically at runtime rather than hardcoding them.
 2. **Respect all data & design guardrails:** Enforce `DATA_GUIDELINES.md` (privacy/enclave walls, `spicyentities-v2` over deprecated v1, `strict`/`balanced` prose-allowlisted citations, closed-roster-only `spicy_docs_persons`, conduit blocking, competing explanations + placebo controls) and `DESIGN_GUIDELINES.md` (fold into existing surfaces before proposing standalone pages; zero composite "corruption/friction" scores).
 3. **Route via deduplicated `tk` tickets:** Check existing open tickets first, keep edits inside `docs/context/warehouse-harvester.md`, and route actionable code/schema/UI work to owning pods with reproducible witness queries.
+
+---
+
+## 9. R2 Buckets & Local Corpora Curation Protocol
+
+Owned by `expert-r2-corpora` (`docs/context/r2-corpora.md`):
+
+1. **Survey & diagnose unintegrated data:** Inventory all live Cloudflare R2 buckets (using `load_r2_token` + `R2Client` from `tools/r2_silver_intake/r2_silver_intake/cli/__init__.py`) alongside `$HOME/Work/corpora/` (incl. `non-spicyregs/`) and civic raw mirrors under `$HOME/Work/`. Cross-check against `dad_data`, live catalogs, `eavs_clc`, and sibling repos; file deduplicated `r2-corpora` `tk` tickets diagnosing why each valuable dataset is not yet wired.
+2. **Fail-closed archival & cleanup guardrails:** Never touch `ddk-catalogs/*/current.json`, pinned release objects, Ring-1 PII (`private_voter_panel/`, `.pepper.env`), `IN-USE-DO-NOT-DELETE.txt` holds, `non-spicyregs/README.txt` preserved trees/symlinks, or active sibling builds. Upload unique non-PII civic raw files only to private `dad-spicygov-raw` (`assert_no_private_leaks` + MD5/size HEAD verify), prove identical SHA-256 against a live survivor (or zero references across pointers/manifests/repos) before any local or R2 delete, and log every action to `$HOME/.cache/dad-data-r2-corpora/ledger.jsonl`.

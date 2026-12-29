@@ -22,7 +22,6 @@ import hashlib
 import json
 from pathlib import Path
 import re
-import stat
 from typing import Any, Literal
 
 from ddk.table_compare import (
@@ -42,6 +41,13 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from r2_silver_intake.cli import assert_no_private_leaks
+from r2_silver_intake.intake.path_safety import (
+    IntakePathError,
+    UnsafePathError,
+    is_safe_dir,
+    is_safe_file,
+    safe_files,
+)
 from r2_silver_intake.io_utils import open_bounded_duckdb
 
 DDK_MAX_ROWS: int = MAX_ROWS
@@ -97,20 +103,18 @@ def _sql_ident(name: str) -> str:
 def _resolve_parquet_paths(source: Path | Sequence[Path]) -> list[Path]:
     if isinstance(source, (str, Path)):
         p = Path(source)
-        if not p.exists():
-            raise FileNotFoundError(f"Parquet path does not exist: {p}")
-        if p.is_dir():
-            paths = sorted(p.glob("*.parquet"), key=lambda item: (item.name, str(item)))
+        if is_safe_dir(p):
+            paths = safe_files(p, "*.parquet", recursive=False)
             if not paths:
-                raise FileNotFoundError(f"No .parquet files found under directory: {p}")
+                raise FileNotFoundError("No .parquet files found under directory")
             return paths
-        return [p]
+        source = [p]
     paths = [Path(item) for item in source]
     if not paths:
         raise ValueError("Parquet path sequence must be non-empty.")
     for p in paths:
-        if not p.is_file():
-            raise FileNotFoundError(f"Parquet file does not exist: {p}")
+        if not is_safe_file(p):
+            raise FileNotFoundError("Parquet file does not exist")
     return sorted(paths, key=lambda item: (item.name, str(item)))
 
 
@@ -630,31 +634,12 @@ def audit_replay(
     }
 
 
-class _UnsafeReplayPath(Exception):
-    """A replay input would cross a symlink or leave the selected directory."""
-
-
 def _replay_tables(root: Path, shard_pattern: re.Pattern[str]) -> dict[str, list[Path]]:
     """Check each directory before descending and group shards by relative table path."""
-    if root.is_symlink():
-        raise _UnsafeReplayPath
-    if not root.exists():
-        return {}
-    boundary = root.resolve(strict=True)
     tables: dict[str, list[Path]] = defaultdict(list)
-    directories = [root]
-    while directories:
-        for path in sorted(directories.pop().iterdir()):
-            mode = path.lstat().st_mode
-            if stat.S_ISLNK(mode):
-                raise _UnsafeReplayPath
-            if stat.S_ISDIR(mode):
-                directories.append(path)
-            elif path.name.endswith(".parquet"):
-                if not stat.S_ISREG(mode) or not path.resolve(strict=True).is_relative_to(boundary):
-                    raise _UnsafeReplayPath
-                rel = path.relative_to(root).as_posix()
-                tables[shard_pattern.sub(r"\1.parquet", rel)].append(path)
+    for path in safe_files(root, "*.parquet", missing_ok=True):
+        rel = path.relative_to(root).as_posix()
+        tables[shard_pattern.sub(r"\1.parquet", rel)].append(path)
     return tables
 
 
@@ -670,10 +655,10 @@ def audit_replay_directories(
     try:
         candidate = _replay_tables(candidate_dir, shard_pattern)
         baseline = _replay_tables(baseline_dir, shard_pattern)
-    except (_UnsafeReplayPath, OSError, RuntimeError) as exc:
+    except IntakePathError as exc:
         reason = (
             "symlink_or_path_escape_rejected"
-            if isinstance(exc, _UnsafeReplayPath)
+            if isinstance(exc, UnsafePathError)
             else "unreadable_replay_path"
         )
         report = {"verdict": "FAIL", "tables_compared": 0, "reason": reason}

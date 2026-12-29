@@ -105,6 +105,8 @@ export type Missing =
   | 'not_reported'
   /** Statutorily or structurally inapplicable (EAVS -88, no-registration ND, prohibited drop boxes, or Election Day items in an all-mail state without separate counts). */
   | 'not_applicable'
+  /** Offices with most of an area's voters answered -88, so the few with a number can't speak for the area. */
+  | 'mostly_not_applicable'
   /** Reported as EAVS -99 ("not available"), kept distinct from zero and from "does not apply". */
   | 'not_available'
   /** Worked out from a number that the list of known errors says is wrong. The page shows that number, marked. */

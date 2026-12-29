@@ -23,7 +23,7 @@ from r2_silver_intake.excel_helpers import (
     type_excel_columns,
 )
 from r2_silver_intake.intake.adapters.tabular import (
-    _normalize_excel_sheet_df,
+    _normalize_excel_sheet_with_stats,
     detect_excel_header_row,
     is_headerless_first_row,
     read_csv_bytes_strict,
@@ -290,7 +290,8 @@ def test_excel_ids_and_numeric_cells_survive_both_readers(tmp_path: Path) -> Non
     path = _workbook(tmp_path / "ids.xlsx", {"Data": rows})
     tables, _ = read_excel_workbook_with_receipts(path)
     fallback = _read_excel_openpyxl(path, header=None, dtype=object)
-    for df in (tables["Data"], read_excel_calamine(path), _normalize_excel_sheet_df(fallback)):
+    normalized, _ = _normalize_excel_sheet_with_stats(fallback)
+    for df in (tables["Data"], read_excel_calamine(path), normalized):
         assert df[ids].iloc[0].tolist() == ["00123"] * len(ids)
         assert df[ids].iloc[1].tolist() == [
             "01001",
@@ -589,7 +590,8 @@ def test_excel_census_and_eavs_labels_preserve_nullable_ids(tmp_path: Path) -> N
     path = _workbook(tmp_path / "codes.xlsx", {"Data": rows})
     tables, _ = read_excel_workbook_with_receipts(path)
     fallback = _read_excel_openpyxl(path, header=None, dtype=object)
-    for df in (read_excel_calamine(path), tables["Data"], _normalize_excel_sheet_df(fallback)):
+    normalized, _ = _normalize_excel_sheet_with_stats(fallback)
+    for df in (read_excel_calamine(path), tables["Data"], normalized):
         for key in ids:
             assert isinstance(df[key].dtype, pd.StringDtype), key
             assert df[key].str.lstrip("0").iloc[:2].tolist() == ["1001", "1003"]
@@ -621,7 +623,7 @@ def test_merged_header_leaf_and_duplicate_suffix_preserve_ids() -> None:
         ],
         dtype=object,
     )
-    typed = _normalize_excel_sheet_df(raw)
+    typed, _ = _normalize_excel_sheet_with_stats(raw)
     assert list(typed) == ["Location - FIPS", "Location - FIPS.1", "Results - votes"]
     assert typed.iloc[0].tolist() == ["01001", "01003", 0]
     assert pd.isna(typed.iat[1, 1]) and typed.iat[1, 2] == 14
@@ -644,7 +646,8 @@ def test_excel_year_like_counts_do_not_displace_earlier_headers(
     body = [["Autauga", 1950, 2024], ["Baldwin", 18, 36]]
     raw = pd.DataFrame([*title, labels, *body], dtype=object)
     assert detect_excel_header_row(raw) == len(title)
-    assert _normalize_excel_sheet_df(raw).values.tolist() == body
+    normalized, _ = _normalize_excel_sheet_with_stats(raw)
+    assert normalized.values.tolist() == body
 
 
 def test_overview_data_tabs_receive_structural_inspection(tmp_path: Path) -> None:

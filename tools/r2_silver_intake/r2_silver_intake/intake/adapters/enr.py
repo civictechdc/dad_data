@@ -19,14 +19,14 @@ import pyarrow as pa
 
 from r2_silver_intake.intake.adapters.cvr_vendor_fixes import guarded_xml_root, read_election_member
 from r2_silver_intake.intake.adapters.enr_grain import (
-    SUBORDINATE_LEVELS,
-    EnhancedVotingSection,
+    ReportingSection,
     _infer_jurisdiction_level,
     assign_choice_ids,
     mark_enhancedvoting_summaries,
     normalize_reporting_grain,
 )
 from r2_silver_intake.intake.adapters.enr_grain import reporting_view as reporting_view
+from r2_silver_intake.intake.adapters.enr_json_grain import mark_contest_summaries
 
 ELECTION_RESULTS_ARROW_SCHEMA: pa.Schema = pa.schema(
     [
@@ -166,7 +166,7 @@ def parse_enhancedvoting_json(
 
     e_name = str(obj.get("electionName") or "").strip()
     e_date = str(obj.get("electionDate") or "").strip()
-    reporting_sections: list[EnhancedVotingSection] = []
+    reporting_sections: list[ReportingSection] = []
     for section_key in ("results", "localResults"):
         section = obj.get(section_key)
         if isinstance(section, dict):
@@ -246,7 +246,7 @@ def parse_enhancedvoting_json(
                         )
             if rows:
                 reporting_sections.append(
-                    EnhancedVotingSection(
+                    ReportingSection(
                         jname,
                         j_level,
                         rows,
@@ -1202,35 +1202,26 @@ def parse_vt_electionresults_json(
             if isinstance(flat_cand, list) and flat_cand:
                 _consume_flat_records(flat_cand)
 
+    return finalize_enr_json([rows], source="VT ElectionResults")
+
+
+def finalize_enr_json(
+    buckets: Sequence[list[dict[str, Any]]], *, source: str = "ENR"
+) -> pd.DataFrame:
+    """Resolve overlapping JSON results before assigning IDs and checking vote totals."""
+    mark_contest_summaries(buckets)
+    rows = [row for bucket in buckets for row in bucket]
     if not rows:
         return _empty_results_df()
-
-    # Mark higher-level rollups is_summary=True when subordinate rows exist in the same contest.
-    levels_by_cid_name: dict[tuple[str, str], set[str]] = {}
-    levels_by_name: dict[str, set[str]] = {}
-    has_empty_cid_for_name: set[str] = set()
-    for r in rows:
-        cid = str(r["contest_id"] or "").strip()
-        cname_norm = re.sub(r"\s+", " ", str(r["contest_name"] or "").strip()).lower()
-        lvl = str(r["jurisdiction_level"])
-        levels_by_cid_name.setdefault((cid, cname_norm), set()).add(lvl)
-        levels_by_name.setdefault(cname_norm, set()).add(lvl)
-        if not cid:
-            has_empty_cid_for_name.add(cname_norm)
-    for r in rows:
-        cid = str(r["contest_id"] or "").strip()
-        cname_norm = re.sub(r"\s+", " ", str(r["contest_name"] or "").strip()).lower()
-        if not cid or cname_norm in has_empty_cid_for_name:
-            lvls = levels_by_name[cname_norm]
-        else:
-            lvls = levels_by_cid_name[(cid, cname_norm)]
-        lvl = str(r["jurisdiction_level"])
-        if lvls & SUBORDINATE_LEVELS.get(lvl, set()):
-            r["is_summary"] = True
-
     raw_df = pd.DataFrame(rows)
     if (raw_df["votes"] < 0).any():
-        raise ValueError("Negative vote count encountered while parsing VT ElectionResults JSON.")
+        raise ValueError(f"Negative vote count encountered while parsing {source} JSON.")
     if int(raw_df["votes"].sum()) <= 0:
         return _empty_results_df()
-    return finalize_enr_frame(raw_df)
+    df = finalize_enr_frame(raw_df)
+    mismatches = reconcile_vote_type_totals(df)
+    if mismatches:
+        raise ValueError(
+            f"ENR vote-type conservation failed ({len(mismatches)} mismatches): {mismatches[:2]}"
+        )
+    return df

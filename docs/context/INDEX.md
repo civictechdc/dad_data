@@ -18,10 +18,11 @@
 | [eavs_clc Upstream Parity](eavs-upstream.md) | `expert-eavs-upstream` | Sibling `$HOME/Work/eavs_clc` parity + native-DDK migration of 3 remaining `functions/` imports & `answers.py:asset_file` | `git -C "$HOME/Work/eavs_clc" status --short` + `pytest` inside `$HOME/Work/eavs_clc` |
 | [DevOps, CI & ETL Efficiency](devops-infra.md) | `expert-devops-infra` | `.github/workflows/**`, `.github/actions/**`, live CI failure triage, `/etl-workflow` efficiency audits | `gh run list --repo civictechdc/dad_data --limit 10` |
 
-## 6 Active Specialist Briefs
+## 7 Active Specialist Briefs
 
 | Brief | Specialist | Scope | Fastest Check |
 | --- | --- | --- | --- |
+| [R2 & Local Corpora](r2-corpora.md) | `expert-r2-corpora` | Live R2 buckets (12) + `$HOME/Work/corpora` (+ `non-spicyregs`) survey, safe private-R2 archival, verified duplicate/dead cleanup, & unintegrated-data tickets | `python3 -S -B .agents/skills/dad-data-expert-refactor-swarm/scripts/audit_context_briefs.py` |
 | [Graph Explorer](graph-explorer.md) | `expert-graph-explorer` | Read-only pure-CPU `fast-search` / `fast-graph` Ring-0 scans (`graph-insights` tickets) | `python3 -S -B .agents/skills/dad-data-expert-refactor-swarm/scripts/audit_context_briefs.py` |
 | [Warehouse Harvester](warehouse-harvester.md) | `expert-harvester` | Read-only cross-table, 6-catalog warehouse & `spicy-docs` (`sources/` + `citations` + `persons`) harvester (`tk` tickets) | `python3 -S -B .agents/skills/dad-data-expert-refactor-swarm/scripts/audit_context_briefs.py` |
 | [Juice Audit](juice.md) | `expert-juice` | Read-only end-to-end unwired surface & dark-value audits (`site/`, contracts, Workers) | `python3 -S -B .agents/skills/dad-data-ticket-triage/scripts/tk_cluster.py hygiene --repo-root "$HOME/Work/dad_data"` |

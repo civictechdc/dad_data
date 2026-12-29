@@ -34,6 +34,7 @@ from r2_silver_intake.cli import (
 )
 from r2_silver_intake.cli.audit_silver_outputs import check_schema_catalog_no_leaks
 from r2_silver_intake.intake.oracle import KNOWN_MANUAL_REVIEW_GATES, KNOWN_MISLABELED_MIRROR_KEYS
+from r2_silver_intake.intake.path_safety import run_checked_cli, safe_files
 from r2_silver_intake.intake.pii_policy import PRIVATE_RESTRICTED_LICENSE
 
 SCHEMA_VERSION = "raw_invalid_data_audit.v1"
@@ -514,12 +515,12 @@ def _scan_one_silver_root(
     tier: str,
     result: SilverScanResult,
 ) -> None:
-    if root is None or not root.is_dir():
+    if root is None:
         return
+    files = safe_files(root, missing_ok=True)
     target_set = result.verified_public_keys if tier == "public" else result.verified_private_keys
 
-    # 1. Scan .sha256.json receipts
-    for rec_path in sorted(root.rglob("*.sha256.json")):
+    for rec_path in (p for p in files if p.name.endswith(".sha256.json")):
         try:
             receipt = json.loads(rec_path.read_text(encoding="utf-8"))
         except Exception:
@@ -532,8 +533,7 @@ def _scan_one_silver_root(
             result.private_receipts_scanned += 1
         target_set.update(_extract_keys_from_receipt(receipt))
 
-    # 2. Scan GeoJSON Parquets for coords_valid == False
-    for pq_path in sorted(root.rglob("*.parquet")):
+    for pq_path in (p for p in files if p.name.endswith(".parquet")):
         rel_parts = pq_path.relative_to(root).parts
         if "geojson" in rel_parts:
             try:
@@ -580,7 +580,7 @@ def _scan_one_silver_root(
                     issue = result.geojson_issues.setdefault(k, GeoJsonIssue(r2_key=k))
                     issue.add(inv_cnt, tot_by_key[k], pq_path.name, tier)
 
-        # 3. Scan PDF summary Parquets for verified PDFs and OCR queue state
+        # Scan PDF summary Parquets for verified PDFs and OCR queue state
         elif "pdf_reports" in rel_parts and pq_path.name.endswith("summary.parquet"):
             try:
                 pf = pq.ParquetFile(pq_path)
@@ -1527,4 +1527,4 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    run_checked_cli(main)

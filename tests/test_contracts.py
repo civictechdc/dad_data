@@ -320,9 +320,21 @@ def test_law_and_purcell_contracts_cover_site_columns_and_execute_in_docspec(tmp
                         "casename": "PURCELL v. GONZALEZ",
                         "datedecision": "10/20/2006",
                         "uscite": "549 U.S. 1",
+                        "sctcite": "127 S. Ct. 5",
                         "issue": "20030",
                         "caseoriginstate": "17",
-                    }
+                    },
+                    {
+                        "caseid": "2020-046",
+                        "docket": "19-1257",
+                        "term": "2020",
+                        "casename": "BRNOVICH v. DEMOCRATIC NATIONAL COMMITTEE",
+                        "datedecision": "07/01/2021",
+                        "uscite": "",
+                        "sctcite": "141 S. Ct. 2321",
+                        "issue": "20010",
+                        "caseoriginstate": "4",
+                    },
                 ],
             )
         ],
@@ -331,11 +343,14 @@ def test_law_and_purcell_contracts_cover_site_columns_and_execute_in_docspec(tmp
                 "fjc_raw",
                 [
                     {
+                        "circuit": "11",
                         "district": "3A",
                         "nos": "441",
                         "filedate": "08/08/2024",
                         "termdate": "03/03/2025",
+                        "disp": disp,
                     }
+                    for disp in (None, " 14 ", "02")
                 ],
             )
         ],
@@ -408,8 +423,14 @@ def test_law_and_purcell_contracts_cover_site_columns_and_execute_in_docspec(tmp
 
     scdb = by_uid["scdb_2026_01:2006-001"]
     assert scdb["court_name"] == "Supreme Court of the United States"
+    assert scdb["citation_primary"] == "549 U.S. 1"
     assert scdb["emergency_relief_flag"] is True
     assert scdb["is_voting_rights_case"] is True
+    scdb_recent = by_uid["scdb_2026_01:2020-046"]
+    assert scdb_recent["citation_primary"] == "141 S. Ct. 2321"
     fjc = by_uid["fjc_idb_nos_441:FL 2024-08-08 1"]
+    assert (fjc["federal_circuit"], fjc["ends_kind"]) == ("11", "fjc_disp_2")
+    assert by_uid["fjc_idb_nos_441:FL 2024-08-08 2"]["ends_kind"] == "fjc_disp_14"
+    assert by_uid["fjc_idb_nos_441:FL 2024-08-08 3"]["ends_kind"] == "terminated"
     assert fjc["status"] == "terminated"
     assert fjc["Year"] == 2024

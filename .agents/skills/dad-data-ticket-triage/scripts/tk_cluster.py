@@ -21,11 +21,25 @@ __all__ = ["CANONICAL_TAGS", "Ticket", "build_parser", "main", "parse_ticket_tex
 
 CACHE_SCHEMA_VERSION = 1
 CANONICAL_TAGS = frozenset(
-    re.findall(
-        r"[a-z-]+",
-        "ingestion answers publish site silver-intake tools survey-quality "
-        "privacy contracts eavs-migration eavs-upstream docs ci refactor graph-insights",
-    )
+    [
+        "ingestion",
+        "answers",
+        "publish",
+        "site",
+        "silver-intake",
+        "tools",
+        "survey-quality",
+        "privacy",
+        "contracts",
+        "eavs-migration",
+        "eavs-upstream",
+        "docs",
+        "ci",
+        "etl",
+        "refactor",
+        "graph-insights",
+        "r2-corpora",
+    ]
 )
 FORK_PIN_PREFIXES = ("functions/", "pyproject.toml")
 CROSS_POD_RULES = (
