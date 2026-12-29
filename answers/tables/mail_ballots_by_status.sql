@@ -13,8 +13,9 @@ WITH nevada AS (
               THEN CAST(n.distinct_voters AS DOUBLE) END AS ballots,
          coalesce(n.ballot_status, '') NOT IN ('', 'Voted In Person', 'Canceled', 'Created but not yet Mailed', 'Queued') AS was_mailed,
          coalesce(n.ballot_status, '') IN ('Signature Cure Needed', 'Contact County Clerk', 'Rejected') AS was_flagged,
-         -- An election whose file gives no number of rejected ballots, or hides a small one, doesn't say that there were none.
-         min(CASE WHEN n.ballot_status = 'Rejected' THEN CASE WHEN n.k_suppressed THEN 0 ELSE 1 END END) OVER (PARTITION BY n.election) = 1 AS gives_rejected
+         -- An election whose file gives no number of rejected ballots, or hides a small or rolled-up one, doesn't say that there were none.
+         min(CASE WHEN n.ballot_status = 'Rejected' THEN CASE WHEN n.k_suppressed THEN 0 ELSE 1 END
+                  WHEN n.ballot_status = 'ALL_SUPPRESSED' AND n.k_suppressed THEN 0 END) OVER (PARTITION BY n.election) = 1 AS gives_rejected
   FROM nv_washoe_mail_k11_rollup n
 ), nevada_channels AS (
   SELECT n.*, coalesce(e."Year", TRY_CAST(left(n.election, 4) AS BIGINT)) AS "Year", e.election_date,

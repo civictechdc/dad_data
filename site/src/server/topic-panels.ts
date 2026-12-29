@@ -249,7 +249,7 @@ export async function darkGoldMailPanels(
     }
     const byState = new Map<
       string,
-      { abbr: string; year: number; returned: number; counted: number; rejected: number; badIdentity: number; channels: Set<string>; counties: Set<string> }
+      { abbr: string; year: number; returned: number; counted: number; rejected: number; missingRejected: boolean; badIdentity: number; channels: Set<string>; counties: Set<string> }
     >();
     for (const r of funnel) {
       const abbr = str(r.State_Abbr).toUpperCase();
@@ -261,17 +261,21 @@ export async function darkGoldMailPanels(
         returned: 0,
         counted: 0,
         rejected: 0,
+        missingRejected: false,
         badIdentity: 0,
         channels: new Set<string>(),
         counties: new Set<string>(),
       };
       target.returned += cleanNumeric(r.stage_4_returned) ?? 0;
       target.counted += cleanNumeric(r.stage_7_counted) ?? 0;
-      target.rejected += cleanNumeric(r.stage_8_rejected_total) ?? 0;
+      const rej = cleanNumeric(r.stage_8_rejected_total);
+      if (rej === null) target.missingRejected = true;
+      else target.rejected += rej;
       if (boolVal(r.funnel_identity_ok) === false) target.badIdentity += 1;
       const ch = str(r.mail_channel);
       if (ch) target.channels.add(ch);
-      target.counties.add(str(r.county_fips_2022));
+      const fips = str(r.county_fips_2022);
+      if (fips) target.counties.add(fips);
       byState.set(abbr, target);
     }
     const rows = [...byState.values()]
@@ -280,8 +284,8 @@ export async function darkGoldMailPanels(
         // Only one county of the state is in the file (Washoe in Nevada), so its numbers aren't the state's.
         const isCounty = s.counties.size === 1;
         const county = isCounty ? store.countiesByFips.get([...s.counties][0]!) : undefined;
-        // No ballot is listed as rejected, and some that came back weren't counted: the file doesn't say.
-        const rejectedKnown = s.rejected > 0 || s.counted >= s.returned;
+        // No ballot is listed as rejected, and some that came back weren't counted (or rejected is missing/suppressed): the file doesn't say.
+        const rejectedKnown = !s.missingRejected && (s.rejected > 0 || s.counted >= s.returned);
         return {
           ...s,
           name: `${isCounty ? `${county?.name ?? 'One county'}, ` : ''}${nameOf(store, s.abbr)}`,
@@ -291,13 +295,14 @@ export async function darkGoldMailPanels(
         };
       })
       .sort((a, b) => (b.rate ?? -1) - (a.rate ?? -1));
+    const stateCount = rows.filter((s) => !s.isCounty).length;
     const places = [
-      countOf(rows.filter((s) => !s.isCounty).length, 'state'),
+      ...(stateCount > 0 ? [countOf(stateCount, 'state')] : []),
       ...rows.filter((s) => s.isCounty).map((s) => s.name),
     ].join(' and ');
     const unsaid = rows
       .filter((s) => s.rate === null)
-      .map((s) => ` The file of ${s.name} doesn’t say how many were rejected. ${n(s.returned - s.counted)} of the returned ballots there weren’t counted.`)
+      .map((s) => ` The file of ${s.name} doesn’t say how many were rejected.${s.returned > s.counted ? ` ${n(s.returned - s.counted)} of the returned ballots there weren’t counted.` : ''}`)
       .join('');
     const badTotal = rows.reduce((sum, s) => sum + s.badIdentity, 0);
     if (rows.length > 0) {

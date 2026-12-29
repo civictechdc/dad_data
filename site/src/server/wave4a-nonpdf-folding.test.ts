@@ -496,6 +496,18 @@ test('Mail and voter-roll cohort panels enforce k>=11 suppression, ISO snapshot 
     );
     assert.match(funnelPanel!.note!, /doesn’t say how many were rejected\. 5 of the returned ballots there weren’t counted\./);
   }
+  // Suppressed null rejected when counted === returned must stay unknown (never 0 / 0.00%), and county-only omits "0 states".
+  const [suppressedOnlyPanel] = await darkGoldMailPanels(store, async (alias) =>
+    alias === 'mail-lifecycle-funnel-7state' ? [funnelRow('NV', '32031', 1000, null)] : [],
+  );
+  assert.match(suppressedOnlyPanel!.text, /tracked for Washoe County, Nevada,/);
+  assert.doesNotMatch(suppressedOnlyPanel!.text, /0 states/);
+  assert.deepEqual(
+    suppressedOnlyPanel!.table!.rows.map((r) => [r[0]!.text, r[3]!.text, r[4]!.text]),
+    [['Washoe County, Nevada', 'Not given', 'Not given']],
+  );
+  assert.match(suppressedOnlyPanel!.note!, /doesn’t say how many were rejected\./);
+  assert.doesNotMatch(suppressedOnlyPanel!.note!, /0 of the returned ballots/);
 
   // Primary-only fallback prints plain English "primary" in eyebrow
   const washoePrimaryOnly = await darkGoldMailPanels(store, async (alias) =>
