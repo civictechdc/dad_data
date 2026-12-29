@@ -1,1 +1,1532 @@
-{}
+{
+  "timeseries": {
+    "base": "7ae9d4405e5410f1f2bd523eb92ed84a1ba59bc75b014aa61525f57d09309910",
+    "file": "a00a4c1384d9e6e6e72b1dbac3860ec7290057ce14fc9b8d5015470530b4007f",
+    "accept": [
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "confnotc_com",
+        "group": {
+          "Year": 2006,
+          "State_Abbr": "IN"
+        },
+        "reason": "The words are the same. Only spaces, line breaks and the codes that Excel writes for them differ (#156). The cell only held a blank character or \"na/\", and is empty now (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "confnotc_com",
+        "group": {
+          "Year": 2012,
+          "State_Abbr": "CA"
+        },
+        "reason": "Some offices answered \"None\", which the old code took for an empty cell. For the others, only spaces, line breaks and Excel's codes for them differ (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "confnotc_com",
+        "group": {
+          "Year": 2014,
+          "State_Abbr": "CA"
+        },
+        "reason": "The words are the same. Only spaces, line breaks and the codes that Excel writes for them differ (#156). The cell only held a blank character or \"na/\", and is empty now (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "confnotc_com",
+        "group": {
+          "Year": 2016,
+          "State_Abbr": "ME"
+        },
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "column": "confnotc_com",
+        "group": {
+          "Year": 2016,
+          "State_Abbr": "ME"
+        },
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "confnotc_oth1_str",
+        "group": {
+          "Year": 2006,
+          "State_Abbr": "IN"
+        },
+        "reason": "The cell only held a blank character or \"na/\", and is empty now (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "confrsn_com",
+        "group": {
+          "Year": 2024,
+          "State_Abbr": "PA"
+        },
+        "reason": "The words are the same. Only spaces, line breaks and the codes that Excel writes for them differ (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "count_oth_str",
+        "group": {
+          "Year": 2010,
+          "State_Abbr": "FL"
+        },
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "dropbox_edev_com",
+        "group": {
+          "Year": 2022,
+          "State_Abbr": "IN"
+        },
+        "reason": "The words are the same. Only spaces, line breaks and the codes that Excel writes for them differ (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "epb_mod2_str",
+        "group": {
+          "Year": 2024,
+          "State_Abbr": "MI"
+        },
+        "reason": "The words are the same. Only spaces, line breaks and the codes that Excel writes for them differ (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "epb_mod3_str",
+        "group": {
+          "Year": 2024,
+          "State_Abbr": "MI"
+        },
+        "reason": "The words are the same. Only spaces, line breaks and the codes that Excel writes for them differ (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "fpca_rej_com",
+        "group": {
+          "Year": 2022,
+          "State_Abbr": "WI"
+        },
+        "reason": "The words are the same. Only spaces, line breaks and the codes that Excel writes for them differ (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "fpca_rej_late_com",
+        "group": {
+          "Year": 2022,
+          "State_Abbr": "WI"
+        },
+        "reason": "The words are the same. Only spaces, line breaks and the codes that Excel writes for them differ (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "fwab_count_oth_str",
+        "group": {
+          "Year": 2010,
+          "State_Abbr": "FL"
+        },
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "fwab_rec_oth_str",
+        "group": {
+          "Year": 2010,
+          "State_Abbr": "FL"
+        },
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "fwab_rej_com",
+        "group": {
+          "Year": 2014,
+          "State_Abbr": "TX"
+        },
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "fwab_rej_oth_str",
+        "group": {
+          "Year": 2024,
+          "State_Abbr": "NH"
+        },
+        "reason": "The words are the same. Only spaces, line breaks and the codes that Excel writes for them differ (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "fwab_rej_oth_tot_str",
+        "group": {
+          "Year": 2010,
+          "State_Abbr": "FL"
+        },
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "generalcomments_com",
+        "group": {
+          "Year": 2012,
+          "State_Abbr": "ME"
+        },
+        "reason": "The words go back to the office that wrote them. The government's file has them on another office's row (#164).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "generalcomments_com",
+        "group": {
+          "Year": 2012,
+          "State_Abbr": "MO"
+        },
+        "reason": "The words go back to the office that wrote them. The government's file has them on another office's row (#164).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "generalcomments_com",
+        "group": {
+          "Year": 2012,
+          "State_Abbr": "MT"
+        },
+        "reason": "The words go back to the office that wrote them. The government's file has them on another office's row (#164).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "generalcomments_com",
+        "group": {
+          "Year": 2012,
+          "State_Abbr": "VT"
+        },
+        "reason": "The words go back to the office that wrote them. The government's file has them on another office's row (#164).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "mail_com",
+        "group": {
+          "Year": 2012,
+          "State_Abbr": "NM"
+        },
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "mail_com",
+        "group": {
+          "Year": 2014,
+          "State_Abbr": "TX"
+        },
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "mail_com",
+        "group": {
+          "Year": 2016,
+          "State_Abbr": "ME"
+        },
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "column": "mail_com",
+        "group": {
+          "Year": 2016,
+          "State_Abbr": "ME"
+        },
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "mail_count_com",
+        "group": {
+          "Year": 2016,
+          "State_Abbr": "ME"
+        },
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "column": "mail_count_com",
+        "group": {
+          "Year": 2016,
+          "State_Abbr": "ME"
+        },
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "mail_rej_com",
+        "group": {
+          "Year": 2010,
+          "State_Abbr": "SD"
+        },
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "mail_rej_com",
+        "group": {
+          "Year": 2016,
+          "State_Abbr": "ME"
+        },
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "column": "mail_rej_com",
+        "group": {
+          "Year": 2016,
+          "State_Abbr": "ME"
+        },
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "mail_rej_oth2_str",
+        "group": {
+          "Year": 2020,
+          "State_Abbr": "NY"
+        },
+        "reason": "The cell only held a blank character or \"na/\", and is empty now (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "mail_rej_oth3_str",
+        "group": {
+          "Year": 2008,
+          "State_Abbr": "IN"
+        },
+        "reason": "The words are the same. Only spaces, line breaks and the codes that Excel writes for them differ (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "column": "mail_trans_perm_com",
+        "group": {
+          "Year": 2016,
+          "State_Abbr": "ME"
+        },
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "pollplace_ed_eo",
+        "group": {
+          "Year": 2020,
+          "State_Abbr": "VT"
+        },
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#162).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "pollplace_ed_noneo",
+        "group": {
+          "Year": 2020,
+          "State_Abbr": "VT"
+        },
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#162).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "pollplace_ed_tot",
+        "group": {
+          "Year": 2020,
+          "State_Abbr": "VT"
+        },
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#162).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "pollplace_ev_eo",
+        "group": {
+          "Year": 2022,
+          "State_Abbr": "NC"
+        },
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#162).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "pollplace_ev_noneo",
+        "group": {
+          "Year": 2022,
+          "State_Abbr": "NC"
+        },
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#162).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "precinct_com",
+        "group": {
+          "Year": 2016,
+          "State_Abbr": "ME"
+        },
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "column": "precinct_com",
+        "group": {
+          "Year": 2016,
+          "State_Abbr": "ME"
+        },
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "prov_com",
+        "group": {
+          "Year": 2014,
+          "State_Abbr": "FL"
+        },
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "prov_com",
+        "group": {
+          "Year": 2016,
+          "State_Abbr": "ME"
+        },
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "column": "prov_com",
+        "group": {
+          "Year": 2016,
+          "State_Abbr": "ME"
+        },
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "prov_oth_str",
+        "group": {
+          "Year": 2022,
+          "State_Abbr": "CA"
+        },
+        "reason": "The words are the same. Only spaces, line breaks and the codes that Excel writes for them differ (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "prov_rej_com",
+        "group": {
+          "Year": 2014,
+          "State_Abbr": "FL"
+        },
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "prov_rej_com",
+        "group": {
+          "Year": 2016,
+          "State_Abbr": "ME"
+        },
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "column": "prov_rej_com",
+        "group": {
+          "Year": 2016,
+          "State_Abbr": "ME"
+        },
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "prov_rej_oth1_str",
+        "group": {
+          "Year": 2014,
+          "State_Abbr": "WA"
+        },
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "column": "prov_rej_oth1_str",
+        "group": {
+          "Year": 2014,
+          "State_Abbr": "WA"
+        },
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "prov_rej_oth2_str",
+        "group": {
+          "Year": 2014,
+          "State_Abbr": "WA"
+        },
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "prov_rej_oth2_str",
+        "group": {
+          "Year": 2020,
+          "State_Abbr": "NY"
+        },
+        "reason": "The words are the same. Only spaces, line breaks and the codes that Excel writes for them differ (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "column": "prov_rej_oth2_str",
+        "group": {
+          "Year": 2014,
+          "State_Abbr": "WA"
+        },
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "prov_rej_oth3_str",
+        "group": {
+          "Year": 2014,
+          "State_Abbr": "WA"
+        },
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "column": "prov_rej_oth3_str",
+        "group": {
+          "Year": 2014,
+          "State_Abbr": "WA"
+        },
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "prov_rej_oth4_str",
+        "group": {
+          "Year": 2008,
+          "State_Abbr": "IN"
+        },
+        "reason": "The words are the same. Only spaces, line breaks and the codes that Excel writes for them differ (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "provrsn_oth1_str",
+        "group": {
+          "Year": 2022,
+          "State_Abbr": "KS"
+        },
+        "reason": "The words are the same. Only spaces, line breaks and the codes that Excel writes for them differ (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "pworker_18to25",
+        "group": {
+          "Year": 2020,
+          "State_Abbr": "KY"
+        },
+        "reason": "Five moves of the 2020 poll worker answers are taken back, because the government's rows were right (#159).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "pworker_26to40",
+        "group": {
+          "Year": 2020,
+          "State_Abbr": "KY"
+        },
+        "reason": "Five moves of the 2020 poll worker answers are taken back, because the government's rows were right (#159).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "pworker_41to60",
+        "group": {
+          "Year": 2020,
+          "State_Abbr": "KY"
+        },
+        "reason": "Five moves of the 2020 poll worker answers are taken back, because the government's rows were right (#159).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "pworker_41to60",
+        "group": {
+          "Year": 2020,
+          "State_Abbr": "MT"
+        },
+        "reason": "Five moves of the 2020 poll worker answers are taken back, because the government's rows were right (#159).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "pworker_61to70",
+        "group": {
+          "Year": 2020,
+          "State_Abbr": "KY"
+        },
+        "reason": "Five moves of the 2020 poll worker answers are taken back, because the government's rows were right (#159).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "pworker_61to70",
+        "group": {
+          "Year": 2020,
+          "State_Abbr": "MT"
+        },
+        "reason": "Five moves of the 2020 poll worker answers are taken back, because the government's rows were right (#159).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "pworker_com",
+        "group": {
+          "Year": 2020,
+          "State_Abbr": "MT"
+        },
+        "reason": "Five moves of the 2020 poll worker answers are taken back, because the government's rows were right (#159).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "pworker_ed",
+        "group": {
+          "Year": 2020,
+          "State_Abbr": "KY"
+        },
+        "reason": "Five moves of the 2020 poll worker answers are taken back, because the government's rows were right (#159).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "pworker_ed",
+        "group": {
+          "Year": 2020,
+          "State_Abbr": "MT"
+        },
+        "reason": "Five moves of the 2020 poll worker answers are taken back, because the government's rows were right (#159).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "pworker_ev",
+        "group": {
+          "Year": 2020,
+          "State_Abbr": "KY"
+        },
+        "reason": "Five moves of the 2020 poll worker answers are taken back, because the government's rows were right (#159).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "pworker_ev",
+        "group": {
+          "Year": 2020,
+          "State_Abbr": "MT"
+        },
+        "reason": "Five moves of the 2020 poll worker answers are taken back, because the government's rows were right (#159).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "pworker_over70",
+        "group": {
+          "Year": 2020,
+          "State_Abbr": "KY"
+        },
+        "reason": "Five moves of the 2020 poll worker answers are taken back, because the government's rows were right (#159).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "pworker_recruit",
+        "group": {
+          "Year": 2020,
+          "State_Abbr": "KY"
+        },
+        "reason": "Five moves of the 2020 poll worker answers are taken back, because the government's rows were right (#159).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "pworker_recruit",
+        "group": {
+          "Year": 2020,
+          "State_Abbr": "MT"
+        },
+        "reason": "Five moves of the 2020 poll worker answers are taken back, because the government's rows were right (#159).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "pworker_tot",
+        "group": {
+          "Year": 2020,
+          "State_Abbr": "KY"
+        },
+        "reason": "Five moves of the 2020 poll worker answers are taken back, because the government's rows were right (#159).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "pworker_tot",
+        "group": {
+          "Year": 2020,
+          "State_Abbr": "MT"
+        },
+        "reason": "Five moves of the 2020 poll worker answers are taken back, because the government's rows were right (#159).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "pworker_under18",
+        "group": {
+          "Year": 2020,
+          "State_Abbr": "KY"
+        },
+        "reason": "Five moves of the 2020 poll worker answers are taken back, because the government's rows were right (#159).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "reg_com",
+        "group": {
+          "Year": 2012,
+          "State_Abbr": "CA"
+        },
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "reg_com",
+        "group": {
+          "Year": 2016,
+          "State_Abbr": "ME"
+        },
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "column": "reg_com",
+        "group": {
+          "Year": 2016,
+          "State_Abbr": "ME"
+        },
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "regdup_oth1",
+        "group": {
+          "Year": 2022,
+          "State_Abbr": "GA"
+        },
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#162).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "regist_com",
+        "group": {
+          "Year": 2012,
+          "State_Abbr": "NY"
+        },
+        "reason": "The words are the same. Only spaces, line breaks and the codes that Excel writes for them differ (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "regist_com",
+        "group": {
+          "Year": 2024,
+          "State_Abbr": "IN"
+        },
+        "reason": "The words are the same. Only spaces, line breaks and the codes that Excel writes for them differ (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "column": "regnew_oth1_str",
+        "group": {
+          "Year": 2014,
+          "State_Abbr": "AZ"
+        },
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "regnew_oth2_str",
+        "group": {
+          "Year": 2010,
+          "State_Abbr": "AL"
+        },
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "column": "regnew_oth2_str",
+        "group": {
+          "Year": 2010,
+          "State_Abbr": "AL"
+        },
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "regrej_oth1_str",
+        "group": {
+          "Year": 2020,
+          "State_Abbr": "NY"
+        },
+        "reason": "The cell only held a blank character or \"na/\", and is empty now (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "regrej_oth2_str",
+        "group": {
+          "Year": 2010,
+          "State_Abbr": "AL"
+        },
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "regrej_oth2_str",
+        "group": {
+          "Year": 2020,
+          "State_Abbr": "NY"
+        },
+        "reason": "The words are the same. Only spaces, line breaks and the codes that Excel writes for them differ (#156). The cell only held a blank character or \"na/\", and is empty now (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "regtot_oth1_str",
+        "group": {
+          "Year": 2008,
+          "State_Abbr": "AZ"
+        },
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "regtot_oth1_str",
+        "group": {
+          "Year": 2010,
+          "State_Abbr": "AL"
+        },
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "regtot_oth1_str",
+        "group": {
+          "Year": 2014,
+          "State_Abbr": "AZ"
+        },
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "regtot_oth2_str",
+        "group": {
+          "Year": 2010,
+          "State_Abbr": "AL"
+        },
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "column": "regtot_oth2_str",
+        "group": {
+          "Year": 2010,
+          "State_Abbr": "AL"
+        },
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "rej_oth_str",
+        "group": {
+          "Year": 2010,
+          "State_Abbr": "FL"
+        },
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "remov_com",
+        "group": {
+          "Year": 2012,
+          "State_Abbr": "CA"
+        },
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "remov_com",
+        "group": {
+          "Year": 2016,
+          "State_Abbr": "ME"
+        },
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "column": "remov_com",
+        "group": {
+          "Year": 2016,
+          "State_Abbr": "ME"
+        },
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "remov_oth1_str",
+        "group": {
+          "Year": 2008,
+          "State_Abbr": "PA"
+        },
+        "reason": "The words are the same. Only spaces, line breaks and the codes that Excel writes for them differ (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "remov_oth1_str",
+        "group": {
+          "Year": 2018,
+          "State_Abbr": "NY"
+        },
+        "reason": "The words are the same. Only spaces, line breaks and the codes that Excel writes for them differ (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "remov_oth1_str",
+        "group": {
+          "Year": 2024,
+          "State_Abbr": "NY"
+        },
+        "reason": "The words are the same. Only spaces, line breaks and the codes that Excel writes for them differ (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "remov_oth1_str",
+        "group": {
+          "Year": 2024,
+          "State_Abbr": "WY"
+        },
+        "reason": "The words are the same. Only spaces, line breaks and the codes that Excel writes for them differ (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "remov_oth2_str",
+        "group": {
+          "Year": 2014,
+          "State_Abbr": "TX"
+        },
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "retrn_undel_com",
+        "group": {
+          "Year": 2018,
+          "State_Abbr": "TX"
+        },
+        "reason": "The words are the same. Only spaces, line breaks and the codes that Excel writes for them differ (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "sdr_com",
+        "group": {
+          "Year": 2012,
+          "State_Abbr": "CA"
+        },
+        "reason": "Some offices answered \"None\", which the old code took for an empty cell. For the others, only spaces, line breaks and Excel's codes for them differ (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "sdr_com",
+        "group": {
+          "Year": 2014,
+          "State_Abbr": "CA"
+        },
+        "reason": "The words are the same. Only spaces, line breaks and the codes that Excel writes for them differ (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "trans_mail_tot",
+        "group": {
+          "Year": 2016,
+          "State_Abbr": "MA"
+        },
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#162).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "turnout_com",
+        "group": {
+          "Year": 2010,
+          "State_Abbr": "ME"
+        },
+        "reason": "The words go back to the office that wrote them. The government's file has them on another office's row (#164).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "turnout_com",
+        "group": {
+          "Year": 2012,
+          "State_Abbr": "CA"
+        },
+        "reason": "Some offices answered \"None\", which the old code took for an empty cell. For the others, only spaces, line breaks and Excel's codes for them differ (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "votetally_com",
+        "group": {
+          "Year": 2018,
+          "State_Abbr": "TX"
+        },
+        "reason": "The words are the same. Only spaces, line breaks and the codes that Excel writes for them differ (#156).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "confnotc_com",
+        "reason": "The words are the same. Only spaces, line breaks and the codes that Excel writes for them differ (#156).",
+        "max_affected": 5
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "confnotc_oth1_str",
+        "reason": "The words are the same. Only spaces, line breaks and the codes that Excel writes for them differ (#156).",
+        "max_affected": 2
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "count_com",
+        "reason": "The words are the same. Only spaces, line breaks and the codes that Excel writes for them differ (#156).",
+        "max_affected": 4
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "fwab_rej_com",
+        "reason": "The words are the same. Only spaces, line breaks and the codes that Excel writes for them differ (#156).",
+        "max_affected": 3
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "generalcomments_com",
+        "reason": "The words are the same. Only spaces, line breaks and the codes that Excel writes for them differ (#156).",
+        "max_affected": 7
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "mail_com",
+        "reason": "The words are the same. Only spaces, line breaks and the codes that Excel writes for them differ (#156).",
+        "max_affected": 5
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "mail_oth1_str",
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 2
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "column": "mail_oth1_str",
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 2
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "mail_oth2_str",
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 2
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "column": "mail_oth2_str",
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 2
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "mail_oth3_str",
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 2
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "column": "mail_oth3_str",
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 2
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "mail_rej_com",
+        "reason": "The words are the same. Only spaces, line breaks and the codes that Excel writes for them differ (#156).",
+        "max_affected": 3
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "mail_rej_oth1_str",
+        "reason": "The words are the same. Only spaces, line breaks and the codes that Excel writes for them differ (#156).",
+        "max_affected": 2
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "mail_rej_oth2_str",
+        "reason": "The words are the same. Only spaces, line breaks and the codes that Excel writes for them differ (#156).",
+        "max_affected": 2
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "mail_trans_perm_com",
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 3
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "pbepb_com",
+        "reason": "The words are the same. Only spaces, line breaks and the codes that Excel writes for them differ (#156).",
+        "max_affected": 3
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "pollplace_com",
+        "reason": "The words are the same. Only spaces, line breaks and the codes that Excel writes for them differ (#156).",
+        "max_affected": 5
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "pollplace_edev_com",
+        "reason": "The words are the same. Only spaces, line breaks and the codes that Excel writes for them differ (#156).",
+        "max_affected": 3
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "prov_com",
+        "reason": "The words are the same. Only spaces, line breaks and the codes that Excel writes for them differ (#156).",
+        "max_affected": 5
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "prov_rej_com",
+        "reason": "The words are the same. Only spaces, line breaks and the codes that Excel writes for them differ (#156).",
+        "max_affected": 9
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "prov_rej_oth1_str",
+        "reason": "The words are the same. Only spaces, line breaks and the codes that Excel writes for them differ (#156).",
+        "max_affected": 5
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "pworker_com",
+        "reason": "The words are the same. Only spaces, line breaks and the codes that Excel writes for them differ (#156).",
+        "max_affected": 3
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "pworker_recruit_com",
+        "reason": "The words are the same. Only spaces, line breaks and the codes that Excel writes for them differ (#156).",
+        "max_affected": 10
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "reg_com",
+        "reason": "The words are the same. Only spaces, line breaks and the codes that Excel writes for them differ (#156).",
+        "max_affected": 13
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "reg_oth1_str",
+        "reason": "The words are the same. Only spaces, line breaks and the codes that Excel writes for them differ (#156).",
+        "max_affected": 5
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "regist_com",
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 3
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "column": "regist_com",
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 2
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "regnew_oth1_str",
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 2
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "regrej_oth1_str",
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 2
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "column": "regrej_oth1_str",
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 2
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "regsource_com",
+        "reason": "The words are the same. Only spaces, line breaks and the codes that Excel writes for them differ (#156).",
+        "max_affected": 18
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "regtot_oth1_str",
+        "reason": "The words are the same. Only spaces, line breaks and the codes that Excel writes for them differ (#156).",
+        "max_affected": 3
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "column": "regtot_oth1_str",
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 3
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "regtot_oth2_str",
+        "reason": "The words are the same. Only spaces, line breaks and the codes that Excel writes for them differ (#156).",
+        "max_affected": 2
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "rej_com",
+        "reason": "The words are the same. Only spaces, line breaks and the codes that Excel writes for them differ (#156).",
+        "max_affected": 4
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "rej_oth_tot_str",
+        "reason": "The words are the same. Only spaces, line breaks and the codes that Excel writes for them differ (#156).",
+        "max_affected": 5
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "remov_com",
+        "reason": "The words are the same. Only spaces, line breaks and the codes that Excel writes for them differ (#156).",
+        "max_affected": 7
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "remov_oth1_str",
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 43
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "column": "remov_oth1_str",
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 36
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "retrn_com",
+        "reason": "The words are the same. Only spaces, line breaks and the codes that Excel writes for them differ (#156).",
+        "max_affected": 7
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "sdr_com",
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 2
+      },
+      {
+        "rule": "IMPACT-DATA-FILLED",
+        "column": "sdr_com",
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 2
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "trans_com",
+        "reason": "The office answered \"None\". The old code took that for an empty cell (#156).",
+        "max_affected": 3
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "turnout_com",
+        "reason": "The words are the same. Only spaces, line breaks and the codes that Excel writes for them differ (#156).",
+        "max_affected": 14
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "votingtech_com",
+        "reason": "The words are the same. Only spaces, line breaks and the codes that Excel writes for them differ (#156).",
+        "max_affected": 2
+      }
+    ]
+  },
+  "survey_changed_values": {
+    "base": "46c5112367bc2b85e4bd18ae153c9ad7c8bd472ec27073dce5001785306d3b1b",
+    "file": "2c50e8a7dcb9362c0eb59e68614440750510553383f077d544a6b9faa8484cb2",
+    "accept": [
+      {
+        "rule": "IMPACT-DATA-GROUP-LOST",
+        "group": {
+          "Year": 2020,
+          "State_Abbr": "KY"
+        },
+        "reason": "Five moves of the 2020 poll worker answers are taken back, because the government's rows were right (#159).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-GROUP-LOST",
+        "group": {
+          "Year": 2020,
+          "State_Abbr": "MT"
+        },
+        "reason": "Five moves of the 2020 poll worker answers are taken back, because the government's rows were right (#159).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-KEY-LOST",
+        "group": {
+          "Year": 2020,
+          "State_Abbr": "KY"
+        },
+        "reason": "Five moves of the 2020 poll worker answers are taken back, because the government's rows were right (#159).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-KEY-LOST",
+        "group": {
+          "Year": 2020,
+          "State_Abbr": "MT"
+        },
+        "reason": "Five moves of the 2020 poll worker answers are taken back, because the government's rows were right (#159).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-KEY-NEW",
+        "group": {
+          "Year": 2020,
+          "State_Abbr": "VT"
+        },
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#162).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-KEY-NEW",
+        "group": {
+          "Year": 2022,
+          "State_Abbr": "GA"
+        },
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#162).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-KEY-NEW",
+        "group": {
+          "Year": 2022,
+          "State_Abbr": "NC"
+        },
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#162).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-ROWS",
+        "group": {
+          "Year": 2022,
+          "State_Abbr": "NC"
+        },
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#162).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "evidence",
+        "group": {
+          "Year": 2012,
+          "State_Abbr": "ME"
+        },
+        "reason": "These offices have no code in the survey. The old text compared them with all offices of the state that have none, so it doesn't fit (#153).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "evidence",
+        "group": {
+          "Year": 2012,
+          "State_Abbr": "NH"
+        },
+        "reason": "These offices have no code in the survey. The old text compared them with all offices of the state that have none, so it doesn't fit (#153).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "evidence",
+        "group": {
+          "Year": 2016,
+          "State_Abbr": "MA"
+        },
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#162).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "evidence",
+        "group": {
+          "Year": 2012,
+          "State_Abbr": "VA"
+        },
+        "reason": "These offices have no code in the survey. The old text compared them with all offices of the state that have none, so it doesn't fit (#153).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "column": "filed_number",
+        "group": {
+          "Year": 2022,
+          "State_Abbr": "NC"
+        },
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#162).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-ZERO",
+        "column": "filed_number",
+        "group": {
+          "Year": 2022,
+          "State_Abbr": "NC"
+        },
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#162).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "filed_on",
+        "group": {
+          "Year": 2016,
+          "State_Abbr": "MA"
+        },
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#162).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "number",
+        "group": {
+          "Year": 2016,
+          "State_Abbr": "MA"
+        },
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#162).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "column": "number",
+        "group": {
+          "Year": 2022,
+          "State_Abbr": "NC"
+        },
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#162).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-ZERO",
+        "column": "number",
+        "group": {
+          "Year": 2022,
+          "State_Abbr": "NC"
+        },
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#162).",
+        "max_affected": 1
+      }
+    ]
+  }
+}
