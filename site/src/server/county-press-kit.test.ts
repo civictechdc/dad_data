@@ -227,9 +227,8 @@ test('Vendor ledger strictly separates actual payments from contract ceilings, v
   assert.match(ledger.scopeSentence, /cannot show national market share/);
   assert.equal(ledger.actualPayments.label, 'Money actually paid');
   assert.equal(ledger.contractCeilings.label, 'Maximum contract value (not actual spending)');
-  assert.equal(ledger.actualPayments.totalUsd, 1_700_000);
-  assert.equal(ledger.contractCeilings.totalUsd, 18_500_000);
-  assert.equal('combinedTotalUsd' in ledger, false);
+  // Each checkbook covers its own years, so no total of them is shown, of either kind.
+  for (const part of [ledger, ledger.actualPayments, ledger.contractCeilings]) assert.ok(!Object.keys(part).some((k) => /total/i.test(k)));
   assert.equal(ledger.hasLibertyVoteRebrand, true);
   assert.match(ledger.rebrandFootnote!, /October 2025/);
   assert.equal(ledger.hasChicagoBoard, true);
@@ -345,8 +344,7 @@ test('CountyBroadsheet, CountyPressKitDrawer, VendorLedger, and DistrictPage ren
   assert.match(ledgerHtml, /role="tab"[^>]*min-h-\[44px\][^>]*py-2/);
   assert.match(ledgerHtml, /min-h-\[44px\][^"]*">CTCL <span aria-hidden="true">↗<\/span><span class="sr-only"> \(opens in new tab\)<\/span><\/a>/);
   assert.match(ledgerHtml, /min-h-\[44px\][^"]*">Sample Purcell Case <span aria-hidden="true">↗<\/span>/);
-  assert.match(ledgerHtml, /\$1,700,000/);
-  assert.match(ledgerHtml, /\$18,500,000/);
+  assert.doesNotMatch(ledgerHtml, /\$1,700,000/);
   assert.doesNotMatch(ledgerHtml, /\$20,200,000/);
   assert.match(ledgerHtml, /Liberty Vote/);
 

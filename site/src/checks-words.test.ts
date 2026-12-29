@@ -9,23 +9,22 @@ import { fixRuleSentence, notAskedYet } from './server/place-notes.js';
 import { toCardSummary } from './server/views.js';
 import type { FindingDetail } from './server/types.js';
 
-test('checksWords and notListedWords handle zero-data checks and singular/plural counts', () => {
-  assert.equal(checksWords({ checksAgree: 0, checksTotal: 0, checksNoData: 0 }), 'no check has data');
-  assert.equal(checksWords({ checksAgree: 0, checksTotal: 1, checksNoData: 1 }), 'no check has data');
-  assert.equal(checksWords({ checksAgree: 0, checksTotal: 2, checksNoData: 2 }), 'no check has data');
-  assert.equal(checksWords({ checksAgree: 1, checksTotal: 1, checksNoData: 0 }), '1 of 1 check agrees');
-  assert.equal(checksWords({ checksAgree: 0, checksTotal: 1, checksNoData: 0 }), '0 of 1 check agrees');
-  assert.equal(checksWords({ checksAgree: 0, checksTotal: 2, checksNoData: 1 }), '0 of 1 check agrees, 1 has no data');
-  assert.equal(checksWords({ checksAgree: 1, checksTotal: 2, checksNoData: 1 }), '1 check agrees, 1 has no data');
-  assert.equal(checksWords({ checksAgree: 4, checksTotal: 5, checksNoData: 1 }), '4 checks agree, 1 has no data');
-  assert.equal(checksWords({ checksAgree: 3, checksTotal: 5, checksNoData: 1 }), '3 of 4 checks agree, 1 has no data');
-  assert.equal(checksWords({ checksAgree: 4, checksTotal: 5, checksNoData: 0 }), '4 of 5 checks agree');
+test('checksWords and notListedWords handle zero-data comparisons and singular/plural counts', () => {
+  const counts = (kind: 'place' | 'pattern', checksAgree: number, checksTotal: number, checksNoData: number) => ({ kind, checksAgree, checksTotal, checksNoData });
+  for (const none of [counts('place', 0, 0, 0), counts('pattern', 0, 1, 1), counts('place', 0, 2, 2)]) {
+    assert.equal(checksWords(none), 'No data to compare with');
+    assert.equal(notListedWords(none), 'Not on our findings list: no data to compare with');
+  }
+  assert.equal(checksWords(counts('place', 1, 1, 0)), 'Stands out in 1 of 1 comparison');
+  assert.equal(checksWords(counts('place', 0, 2, 1)), 'Stands out in 0 of 1 comparison, no data for 1 more');
+  assert.equal(checksWords(counts('place', 4, 5, 1)), 'Stands out in 4 of 4 comparisons, no data for 1 more');
+  assert.equal(checksWords(counts('place', 3, 5, 1)), 'Stands out in 3 of 4 comparisons, no data for 1 more');
+  assert.equal(checksWords(counts('place', 4, 5, 0)), 'Stands out in 4 of 5 comparisons');
+  assert.equal(checksWords(counts('pattern', 2, 2, 0)), 'Holds up in 2 of 2 comparisons');
 
-  assert.equal(notListedWords({ checksAgree: 0, checksTotal: 1, checksNoData: 1 }), 'Not on our findings list: no check has enough data');
-  assert.equal(notListedWords({ checksAgree: 0, checksTotal: 3, checksNoData: 3 }), 'Not on our findings list: no check has enough data');
-  assert.equal(notListedWords({ checksAgree: 1, checksTotal: 1, checksNoData: 0 }), 'Not on our findings list: only 1 check');
-  assert.equal(notListedWords({ checksAgree: 0, checksTotal: 1, checksNoData: 0 }), 'Not on our findings list: only 1 check');
-  assert.equal(notListedWords({ checksAgree: 1, checksTotal: 3, checksNoData: 0 }), 'Not on our findings list: only 1 of 3 checks agree');
+  assert.equal(notListedWords(counts('pattern', 1, 1, 0)), 'Not on our findings list: only 1 comparison', 'one of one never reads as a perfect score');
+  assert.equal(notListedWords(counts('pattern', 1, 2, 0)), 'Not on our findings list: holds up in only 1 of 2 comparisons');
+  assert.equal(notListedWords(counts('place', 1, 3, 0)), 'Not on our findings list: stands out in only 1 of 3 comparisons');
 });
 
 test('byChecks guards checksTotal === 0 so NaN never corrupts sort order', () => {
@@ -48,11 +47,11 @@ test('notAskedYet fails closed unless explicitly allowlisted, and fixRuleSentenc
 
   assert.equal(
     fixRuleSentence('Texas', 2024, 'notice_and_cure', 6),
-    'In 2024, Texas had a statewide rule for telling voters about a ballot problem and giving them 6 days to fix it.',
+    'In 2024, Texas had a statewide rule for telling voters about a ballot problem. They had until 6 days after Election Day to fix it.',
   );
   assert.equal(
     fixRuleSentence('North Carolina', 2024, 'cure_mismatch_only', 9),
-    "In 2024, North Carolina had a statewide rule for telling voters about a signature that didn't match and giving them 9 days to fix it.",
+    "In 2024, North Carolina had a statewide rule for telling voters about a signature that didn't match. They had until 9 days after Election Day to fix it.",
   );
   assert.match(fixRuleSentence('Alabama', 2024, 'no_notice', null), /no statewide rule/);
 });
@@ -89,6 +88,6 @@ test('toCardSummary preserves listed flag and ChecksAgree respects dark prop whe
   const darkHtml = renderToStaticMarkup(React.createElement(ChecksAgree, { finding: summary, dark: true }));
   const lightHtml = renderToStaticMarkup(React.createElement(ChecksAgree, { finding: summary, dark: false }));
   assert.match(darkHtml, /text-\[var\(--on-night-muted\)\]/);
-  assert.match(darkHtml, /no check has enough data/);
+  assert.match(darkHtml, /no data to compare with/);
   assert.match(lightHtml, /text-\[var\(--ink-soft\)\]/);
 });

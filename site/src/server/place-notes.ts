@@ -15,7 +15,9 @@ export function fixRuleSentence(stateName: string, year: number, rule: unknown, 
   }
   const days = cleanNumeric(daysRaw);
   const problem = String(rule) === 'cure_mismatch_only' ? "a signature that didn't match" : 'a ballot problem';
-  return `In ${year}, ${stateName} had a statewide rule for telling voters about ${problem} and giving them ${days ? countOf(Math.round(days), 'day') : 'time'} to fix it.`;
+  const told = `In ${year}, ${stateName} had a statewide rule for telling voters about ${problem}`;
+  // The table counts the days from Election Day, not from when the voter was told.
+  return days ? `${told}. They had until ${countOf(Math.round(days), 'day')} after Election Day to fix it.` : `${told} and giving them time to fix it.`;
 }
 
 /** Said on a finding unless the county appears in the `offices_asked.json` allowlist. */

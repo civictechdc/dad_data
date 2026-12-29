@@ -1,22 +1,96 @@
 // Opening words of a place's page. They are built from the same measures that the page shows, and touch no files.
 
-import { MEASURE_SPECS, MIN_TOWN_BASE, type CoreStore, type CountyYearRecord, getMetricFromCounty } from './core-store.js';
+import { LOW_REPORTING_THRESHOLD, MEASURE_SPECS, MIN_TOWN_BASE, type CoreStore, type CountyYearRecord, getMetricFromCounty } from './core-store.js';
+import { capitalize } from './narrative.js';
 import { joinMeasures } from './place-notes.js';
 import type { Metric } from './offices.js';
 import type { MeasureUnit, PeerStatus, StateMeasureCompare } from './types.js';
 
-/** What a place stands out in, as two short lists. Empty where it stands out in nothing. */
-export function standsOutIn(measures: readonly StateMeasureCompare[], doubtful: ReadonlySet<string>): string {
-  const list = (status: PeerStatus) => joinMeasures(measures.filter((m) => m.status === status && !doubtful.has(m.key)).map((m) => m.label.toLowerCase()));
-  const [higher, lower] = [list('higher'), list('lower')];
-  return [higher && `Higher than most: ${higher}.`, lower && `Lower than most: ${lower}.`].filter(Boolean).join(' ');
+/** In a rate of fewer ballots or voters than this, a few of them move it a lot, so the opening gives the counts too. */
+const SMALL_BASE = 1000;
+const isSmall = (m: StateMeasureCompare) => m.unit === 'percent' && m.numerator !== null && !!m.denominator && m.denominator < SMALL_BASE;
+const countsOf = (m: StateMeasureCompare) => (isSmall(m) ? ` (${m.numerator!.toLocaleString('en-US')} of ${m.denominator!.toLocaleString('en-US')})` : '');
+
+/** Each measure as the thing it counts, for "was higher than most states on ...". Its label is a heading and doesn't fit there. */
+const IN_A_SENTENCE: Record<string, string> = {
+  mail_rejection_rate: 'rejected mail ballots',
+  mail_return_rate: 'returned mail ballots',
+  purge_rate: 'voters taken off the list',
+  nonvoting_removal_rate: 'voters taken off after no reply or vote',
+  provisional_rejection_per_1k: 'rejected provisional ballots',
+  uocava_rejection_rate: 'rejected military or overseas ballots',
+  wait_minutes: 'time waiting to vote',
+  reporting_score: 'survey questions answered',
+  turnout_rate: 'turnout',
+  dropboxes_per_100k: 'drop boxes for its voters',
+};
+const inSentence = (m: StateMeasureCompare) => IN_A_SENTENCE[m.key] ?? m.label.toLowerCase();
+
+/** Units whose sentence says by itself what is counted. "7.2 for every 1,000 votes" doesn't. */
+const SAYS_WHAT: ReadonlySet<MeasureUnit> = new Set(['percent', 'score', 'ratio', 'points']);
+
+/** "About 16 in every 100 ... were taken off the list. The typical similar county: 7.9 in 100." without how many it is from. */
+function sayWithTypical(m: StateMeasureCompare): string {
+  const [own = '', typical = ''] = m.plainSentence.split(/\.\s(?=The typical )/);
+  const said = `${own[0]?.toLowerCase() ?? ''}${own.slice(1).replace(/\.$/, '')}${countsOf(m)}.`;
+  return typical ? `${said} ${typical.replace(/, from [\d,]+ with a number\..*$/s, '.')}` : said;
 }
 
-/** The first sentences of a county's or town's page. `peers` is what it is compared with, such as "similar counties". */
+/** What a place stands out in. One measure is given with its number, more as a list. Empty where it stands out in nothing. */
+export function standsOutIn(name: string, year: number, peers: string, measures: readonly StateMeasureCompare[], doubtful: ReadonlySet<string>): string {
+  const out = measures.filter((m) => (m.status === 'higher' || m.status === 'lower') && !doubtful.has(m.key));
+  if (out.length === 0) return '';
+  const small = out.filter(isSmall);
+  const caution = small.length ? `In a small place, a few ${small.every((m) => m.key.startsWith('mail_')) ? 'ballots' : 'voters'} can move a rate a lot.` : '';
+  if (out.length === 1) return [`In ${year}, ${name} was ${out[0]!.status} than most ${peers} on ${SAYS_WHAT.has(out[0]!.unit) ? 'one measure' : inSentence(out[0]!)}: ${sayWithTypical(out[0]!)}`, caution].filter(Boolean).join(' ');
+  const list = (status: PeerStatus) => joinMeasures(out.filter((m) => m.status === status).map((m) => `${inSentence(m)}${countsOf(m)}`));
+  const [higher, lower] = [list('higher'), list('lower')];
+  const said = higher ? `was higher than most ${peers} on ${higher}.${lower ? ` It was lower than most on ${lower}.` : ''}` : `was lower than most ${peers} on ${lower}.`;
+  return [`In ${year}, ${name} ${said}`, caution].filter(Boolean).join(' ');
+}
+
+/** The first sentences of a place's page. `peers` is what it is compared with, such as "similar counties". */
 export function summaryOf(name: string, year: number, peers: string, measures: readonly StateMeasureCompare[], doubtful: ReadonlySet<string>, setAside: string): string {
-  const lists = standsOutIn(measures, doubtful);
-  if (lists) return [`In ${year}, ${name} differed from ${peers}.`, lists, setAside].filter(Boolean).join(' ');
-  return `In ${year}, ${name} looked typical next to ${peers} on everything ${setAside ? `else. ${setAside}` : 'we could compare.'}`;
+  const said = standsOutIn(name, year, peers, measures, doubtful);
+  if (said) return [said, setAside].filter(Boolean).join(' ');
+  return `In ${year}, ${name} looked typical next to ${peers === 'states' ? 'other states' : peers} on everything ${setAside ? `else. ${setAside}` : 'we could compare.'}`;
+}
+
+/**
+ * How much of the federal survey a state's offices answered. For a low share it says how much they marked "data not available",
+ * because one low number alone reads as if they had ignored the rest.
+ */
+export function answeredWords(name: string, reported: number | null, notAvailable: number | null, blank: number | null): string {
+  if (reported === null) return '';
+  const answered = Math.round(reported * 100);
+  const said = `${capitalize(name)} answered ${answered} in every 100 of the federal survey's main questions that apply to it.`;
+  const marked = Math.round((notAvailable ?? 0) * 100);
+  if (reported >= LOW_REPORTING_THRESHOLD || marked === 0) return said;
+  return `${said} For ${blank === 0 ? `the other ${100 - answered}` : `another ${marked}`}, its offices wrote “data not available”.`;
+}
+
+/** The first sentences of a state's page: what it stands out in and how much its offices answered. */
+export function stateSummary(
+  name: string,
+  year: number,
+  measures: readonly StateMeasureCompare[],
+  doubtful: ReadonlySet<string>,
+  setAside: string,
+  more: { answered: string; moreBallotsThanVoters: boolean },
+): string {
+  // The share answered gets a sentence of its own.
+  const compared = measures.filter((m) => m.key !== 'reporting_score');
+  const mail = compared.find((m) => m.key === 'mail_rejection_rate');
+  return [
+    compared.some((m) => m.value !== null) ? summaryOf(name, year, 'states', compared, doubtful, setAside) : '',
+    !mail || mail.value === null ? `We have no usable number of rejected mail ballots in ${name} for ${year}.` : '',
+    more.answered,
+    more.moreBallotsThanVoters
+      ? 'It reported more ballots than registered voters. That can happen when people who register on Election Day are left out of the count of registered voters.'
+      : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
 }
 
 /**

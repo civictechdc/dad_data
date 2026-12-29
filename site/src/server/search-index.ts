@@ -37,6 +37,11 @@ export async function buildSearchIndex(
       voters: v.registeredVoters,
     };
   });
+  // One county, one size: its newest count of voters.
+  const votersByFips = new Map<string, { year: number; voters: number }>();
+  for (const [year, rows] of store.countiesByYear) {
+    for (const c of rows) if (c.groupVoters !== null && year > (votersByFips.get(c.fips)?.year ?? 0)) votersByFips.set(c.fips, { year, voters: c.groupVoters });
+  }
   const districts = (await loadDistricts(store)).map((d) => ({
     code: d.code,
     stateAbbr: d.stateAbbr,
@@ -61,6 +66,7 @@ export async function buildSearchIndex(
       name: c.name,
       stateAbbr: c.stateAbbr,
       fips: c.fips,
+      voters: votersByFips.get(c.fips)?.voters ?? null,
     })),
     vcus,
     districts,

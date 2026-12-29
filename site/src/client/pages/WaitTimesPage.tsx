@@ -11,6 +11,8 @@ import { useLatest } from '../use-latest';
 
 const ELECTION_OFFICE_URL = 'https://www.usa.gov/state-election-office';
 const PLACE_LINK = 'inline-flex items-center min-h-[44px] min-w-[44px] text-[var(--blue)] hover:underline';
+/** The rest of the list opens from a button, so that the typical wait stays the first thing said. */
+const LONGEST_AT_FIRST = 3;
 const n = (v: number) => v.toLocaleString('en-US');
 const shareLabel = (share: number) => share > 0 && share < 0.001 ? '<0.1%' : `${(share * 100).toFixed(1)}%`;
 
@@ -36,6 +38,7 @@ export function WaitTimesPage({
   const [error, setError] = useState<string | null>(null);
   const latest = useLatest();
   const [query, setQuery] = useState('');
+  const [allLongest, setAllLongest] = useState(false);
   usePageTitle('Live wait times');
 
   const load = () => {
@@ -74,7 +77,7 @@ export function WaitTimesPage({
           </p>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {past.longestCounties.map((c) => (
+            {(allLongest ? past.longestCounties : past.longestCounties.slice(0, LONGEST_AT_FIRST)).map((c) => (
               <Link
                 key={c.fips}
                 to={`/places/${c.stateAbbr.toLowerCase()}/${c.fips}?year=${past.year}`}
@@ -99,6 +102,11 @@ export function WaitTimesPage({
               </Link>
             ))}
           </div>
+          {past.longestCounties.length > LONGEST_AT_FIRST && (
+            <button type="button" onClick={() => setAllLongest((v) => !v)} aria-expanded={allLongest} className="dd-btn dd-btn-secondary mt-4 min-h-[44px]">
+              {allLongest ? `Show only ${LONGEST_AT_FIRST}` : `Show all ${n(past.longestCounties.length)}`}
+            </button>
+          )}
         </section>
   );
 

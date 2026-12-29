@@ -2,7 +2,7 @@ import React, { useId, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { countyPath, statePath } from '../../places';
 import type {
-  CureGapDumbbellRow, EricExitStateSparkline, RankedCountyMailExposure,
+  CureGapDumbbellRow, EricExitStateSparkline, CountyMailTrip,
 } from '../../server/mail-roll-essay';
 import { SortableTable } from './SortableTable';
 import { ShowNumbersToggle } from './UiPrimitives';
@@ -13,7 +13,7 @@ export const count = (v: number | null) => v === null ? 'Not reported' : v.toLoc
 export const dropBox = (available: boolean | null) => available === null
   ? 'Drop-box access not reported' : available ? 'Drop boxes available' : 'Office reported zero drop boxes';
 
-export function CountyLink({ row }: { row: RankedCountyMailExposure }) {
+export function CountyLink({ row }: { row: CountyMailTrip }) {
   return <Link to={countyPath(row.stateAbbr, row.countyFips)}>{row.countyName}, {row.stateAbbr}</Link>;
 }
 
@@ -27,32 +27,6 @@ function Numbers({ caption, children }: { caption: string; children: React.React
         {children}
       </div>
     </div>
-  );
-}
-
-export function CountyNumbers({ rows, caption }: { rows: readonly RankedCountyMailExposure[]; caption: string }) {
-  return (
-    <Numbers caption={caption}>
-      <SortableTable caption={caption} rows={[...rows]} columns={[
-        { label: 'County', value: r => r.countyName },
-        { label: 'Score', value: r => r.exposureScore },
-        { label: 'Residents over 50 miles from a plant', value: r => r.rtoGt50MiShare },
-        { label: 'Share voting by mail', value: r => r.mailBallotShare },
-        { label: 'Drop boxes', value: r => dropBox(r.hasDropboxAccess) },
-        { label: 'Mail ballots returned', value: r => r.mailReturnedCount },
-        { label: 'Rejected as late', value: r => r.mailLateRejectedCount },
-        { label: 'Signature did not match', value: r => r.mailSignatureRejectedCount },
-      ]}>
-        {r => (
-          <tr key={r.countyFips}>
-            <th scope="row"><CountyLink row={r} /></th>
-            <td>{pct(r.exposureScore, 2)}</td><td>{pct(r.rtoGt50MiShare, 2)}</td><td>{pct(r.mailBallotShare, 2)}</td>
-            <td>{dropBox(r.hasDropboxAccess)}</td><td>{count(r.mailReturnedCount)}</td>
-            <td>{count(r.mailLateRejectedCount)}</td><td>{count(r.mailSignatureRejectedCount)}</td>
-          </tr>
-        )}
-      </SortableTable>
-    </Numbers>
   );
 }
 
