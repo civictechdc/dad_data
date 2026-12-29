@@ -613,7 +613,7 @@ export function StateTileMap({
                     <span className="font-mono-data text-[13px] font-semibold leading-none">
                       {cell.abbr}
                       {isPartial ? '*' : ''}
-                    </span>
+                    </span>{' '}
                     <span className="state-tile-value font-mono-data text-[12px] tracking-tighter leading-tight">
                       {datum?.value !== null && datum ? datum.formattedValue.replace(' per 1,000', '') : '—'}
                     </span>

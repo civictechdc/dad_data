@@ -65,7 +65,7 @@ export function coverageOf(parts: readonly Part[]): Coverage {
       continue;
     }
     without.set(missing, (without.get(missing) ?? 0) + size);
-    if (takesNothingAway(missing) && !isNeeded) continue;
+    if (missing === 'none_to_count' || (missing === 'not_applicable' && !isNeeded)) continue;
     unused += size;
     missingIn.set(county, (missingIn.get(county) ?? 0) + size);
   }

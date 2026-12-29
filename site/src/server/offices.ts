@@ -302,7 +302,7 @@ export const partOf = (o: Office, key: RateKey, area: Area): Part => ({
   size: o.size,
   county: o.countyFips ?? o.code,
   missing: whyUnusable(o, key, heldIn(o, area), o.rejected, o),
-  isNeeded: RATES[key].alwaysApplies && o[RATES[key].whole] != null,
+  isNeeded: Boolean(RATES[key].alwaysApplies && !o.notApplicable?.has(RATES[key].whole)),
 });
 
 /** Adds up the offices whose numbers can be used. The part and the whole always come from the same offices. */
