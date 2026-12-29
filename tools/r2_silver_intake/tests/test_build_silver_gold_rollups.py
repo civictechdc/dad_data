@@ -446,6 +446,13 @@ def _build_synthetic_fixture(
     )
 
 
+_camden_row = partial(
+    _cvr_row,
+    source_r2_key="raw/fetched-tier-bc/tier4_serp_nj/nj_camden_2024g_cvr.csv.gz",
+    jurisdiction_name="Camden County, NJ",
+)
+
+
 def _county_rollup(tmp_path: Path, rows: list[dict[str, Any]]) -> dict[str, Any]:
     path = tmp_path / "county.parquet"
     pq.write_table(pa.Table.from_pylist(rows, schema=CVR_SCHEMA), path)
@@ -471,11 +478,7 @@ def test_single_winner_residuals_exclude_extra_slots_and_ranks(
     tmp_path: Path, contest: str, evaluations: int
 ) -> None:
     # No official benchmark. Three 1,000-ballot contests establish the sheet count.
-    row = partial(
-        _cvr_row,
-        source_r2_key="raw/fetched-tier-bc/tier4_serp_nj/nj_camden_2024g_cvr.csv.gz",
-        jurisdiction_name="Camden County, NJ",
-    )
+    row = _camden_row
     county = _county_rollup(
         tmp_path,
         [
@@ -493,6 +496,8 @@ def test_single_winner_residuals_exclude_extra_slots_and_ranks(
     assert county["official_benchmark_votes"] is None
     assert county["n_contests"] == 5
     assert county["top_contest_name"] == "President"
+    assert county["top_contest_residual_votes"] == 60
+    assert county["top_contest_residual_vote_rate"] == pytest.approx(60 / 1000)
     assert county["all_contests_ballot_evaluations"] == 3400
     assert county["all_contests_undervotes"] == 60
     assert county["all_contests_overvotes"] == 25
@@ -500,9 +505,15 @@ def test_single_winner_residuals_exclude_extra_slots_and_ranks(
     assert county["all_contests_residual_vote_rate"] == pytest.approx(85 / 3400)
 
 
-@pytest.mark.parametrize(("contest", "count"), [("Council (Vote for 2)", 1000), ("Mayor", 2000)])
+@pytest.mark.parametrize(
+    ("contest", "count", "grade"),
+    [
+        ("Council (Vote for 2)", 1000, "reconciled_strict_1pct"),
+        ("Mayor", 2000, "overcount_quarantined"),
+    ],
+)
 def test_no_eligible_contests_preserves_turnout_check_only(
-    tmp_path: Path, contest: str, count: int
+    tmp_path: Path, contest: str, count: int, grade: str
 ) -> None:
     # The turnout check prefers an unlabeled contest or, when all are multi-seat,
     # the count within the 1,000-ballot benchmark. Neither fallback enters the totals.
@@ -519,6 +530,24 @@ def test_no_eligible_contests_preserves_turnout_check_only(
     assert county["n_contests"] == 2
     assert county["top_contest_name"] == contest
     assert county["top_contest_ballots_evaluated"] == count
+    assert county["cvr_vs_official_ratio"] == count / 1000
+    assert county["reconciliation_grade"] == grade
+    assert county["top_contest_residual_votes"] is None
+    assert county["top_contest_residual_vote_rate"] is None
+    assert county["all_contests_ballot_evaluations"] == 0
+    assert county["all_contests_residual_vote_rate"] is None
+
+
+def test_unbenchmarked_multi_seat_contest_has_no_top_residuals(tmp_path: Path) -> None:
+    board = partial(_camden_row, contest_name="School Board (Vote for 3)")
+    county = _county_rollup(
+        tmp_path,
+        [board(votes=2100), board(selection_name="UNDERVOTE", is_undervote=True, votes=900)],
+    )
+    assert county["reconciliation_grade"] == "unbenchmarked"
+    assert county["top_contest_ballots_evaluated"] == 3000
+    assert county["top_contest_residual_votes"] is None
+    assert county["top_contest_residual_vote_rate"] is None
     assert county["all_contests_ballot_evaluations"] == 0
     assert county["all_contests_residual_vote_rate"] is None
 
@@ -1089,55 +1118,23 @@ def test_p0_p1_review_regressions(tmp_path: Path) -> None:
     in_dir.mkdir(parents=True, exist_ok=True)
     bench_paths = write_benchmarks(tmp_path / "benchmarks")
 
+    camden = partial(_camden_row, source_sha256="1" * 64)
     cvr_rows = [
         # P0 #1: Metadata leaks ('Counting', 'District', '5.11.3.1', 'Write-in Type') excluded
         # and President beats Coroner at identical ballot counts.
-        _cvr_row(
-            source_r2_key="raw/fetched-tier-bc/tier4_serp_nj/nj_camden_2024g_cvr.csv.gz",
-            source_sha256="1" * 64,
-            jurisdiction_name="Camden County, NJ",
-            contest_name="Counting",
-            votes=1000,
-        ),
-        _cvr_row(
-            source_r2_key="raw/fetched-tier-bc/tier4_serp_nj/nj_camden_2024g_cvr.csv.gz",
-            source_sha256="1" * 64,
-            jurisdiction_name="Camden County, NJ",
-            contest_name="5.11.3.1",
-            votes=1000,
-        ),
-        _cvr_row(
-            source_r2_key="raw/fetched-tier-bc/tier4_serp_nj/nj_camden_2024g_cvr.csv.gz",
-            source_sha256="1" * 64,
-            jurisdiction_name="Camden County, NJ",
-            contest_name="For Coroner",
-            votes=1000,
-        ),
-        _cvr_row(
-            source_r2_key="raw/fetched-tier-bc/tier4_serp_nj/nj_camden_2024g_cvr.csv.gz",
-            source_sha256="1" * 64,
-            jurisdiction_name="Camden County, NJ",
-            contest_name="Presidential Electors",
-            votes=985,
-        ),
-        _cvr_row(
-            source_r2_key="raw/fetched-tier-bc/tier4_serp_nj/nj_camden_2024g_cvr.csv.gz",
-            source_sha256="1" * 64,
-            jurisdiction_name="Camden County, NJ",
+        camden(contest_name="Counting", votes=1000),
+        camden(contest_name="5.11.3.1", votes=1000),
+        camden(contest_name="For Coroner", votes=1000),
+        camden(contest_name="Presidential Electors", votes=985),
+        camden(
             contest_name="Presidential Electors",
             selection_name="UNDERVOTE",
             is_undervote=True,
             votes=15,
         ),
         # P1 #2: Write-in on non-top contest must NOT pollute top_contest writein_votes!
-        _cvr_row(
-            source_r2_key="raw/fetched-tier-bc/tier4_serp_nj/nj_camden_2024g_cvr.csv.gz",
-            source_sha256="1" * 64,
-            jurisdiction_name="Camden County, NJ",
-            contest_name="Local Library Board",
-            selection_name="Write-in",
-            is_writein=True,
-            votes=5,
+        camden(
+            contest_name="Local Library Board", selection_name="Write-in", is_writein=True, votes=5
         ),
         # P0 #3a: NYC Choice 2..5 of 5 excluded; Choice 1 of 5 kept.
         _cvr_row(

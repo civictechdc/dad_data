@@ -649,14 +649,14 @@ def _build_cvr_rollups(
 
         top_name: str = top_c["contest_name"]
         top_ballots: float = top_c["contest_ballots"]
-        top_res: float | None = top_c["contest_res"]
+        top_res: float | None = top_c["contest_res"] if single_winners else None
         all_eval: float = sum(c["contest_ballots"] for c in single_winners)
         all_uv: float | None = sum(c["contest_uv"] for c in single_winners)
         all_ov: float | None = sum(c["contest_ov"] for c in single_winners)
         all_res: float | None = sum(c["contest_res"] for c in single_winners)
         # Scope write-in votes to top_contest to match top_contest_ballots_evaluated denominator.
         writein_votes = mask_writein_votes_k11(top_c["contest_wi"], top_ballots)
-        top_res_rate: float | None = (top_res / top_ballots) if top_ballots > 0 else None
+        top_res_rate = top_res / top_ballots if top_res is not None and top_ballots > 0 else None
         all_res_rate: float | None = (all_res / all_eval) if all_eval > 0 else None
 
         if is_partial:
