@@ -6,8 +6,8 @@
   "name": "Survey answers in words that we moved",
   "status": "active",
   "description": {
-    "purpose": "Every answer in words in our federal election survey table that isn't what the government's 2004 to 2024 file has on that row: what the file has, what we show, whose words they are, and how we know. They are comments and descriptions that stood on another office's row, next to that office's numbers.",
-    "limitations": "Made by comparing the two files, so no change is left out. We moved words only together with numbers, which survey_changed_values lists. A text that only says there is no answer, such as N/A, counts as empty."
+    "purpose": "Every answer in words in our federal election survey table that isn't what the government's 2004 to 2024 file has on that row: what the file has, what we show, whose words they are, and how we know. They are comments and descriptions that stood on another office's row.",
+    "limitations": "Made by comparing the two files, so no change is left out. Most words moved together with numbers, which survey_changed_values lists. In Maine in 2010 only the words stood on the wrong row. A text that only says there is no answer, such as N/A, counts as empty."
   },
   "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.eac.gov/research-and-data/studies-and-reports"}],
   "schema": [
@@ -21,8 +21,8 @@
       "quality": [
         {"id": "really_changed", "description": "The filed words and ours are different.", "type": "sql", "mustBe": 0, "query": "SELECT COUNT(*) FROM ${object} WHERE filed_words IS NOT DISTINCT FROM words"},
         {"id": "from_a_known_row", "description": "Words that we show come from another row of the government's file, and it is named.", "type": "sql", "mustBe": 0, "query": "SELECT COUNT(*) FROM ${object} WHERE (words IS NOT NULL AND filed_on IS NULL) OR filed_on = eavs_row_id OR belongs_to = eavs_row_id"},
-        {"id": "moved_with_numbers", "description": "The row that has an office's words also has numbers of that office, so more than the words shows whose they are.", "type": "sql", "mustBe": 0, "query": "SELECT COUNT(*) FROM ${object} w LEFT JOIN (SELECT DISTINCT eavs_row_id, filed_on FROM survey_changed_values) v ON v.eavs_row_id = w.eavs_row_id AND v.filed_on = w.filed_on WHERE w.filed_on IS NOT NULL AND v.eavs_row_id IS NULL"},
-        {"id": "row_count", "description": "At least 250 rows.", "type": "library", "metric": "rowCount", "mustBeGreaterOrEqualTo": 250}
+        {"id": "shown_whose_they_are", "description": "Each move of words has a reason: numbers of the office on the same row, the same words elsewhere on the office's own row, or a list that is on the wrong rows for at least five more offices of the state.", "type": "sql", "mustBe": 0, "query": "SELECT COUNT(*) FROM (SELECT eavs_row_id, question, evidence FROM ${object} WHERE filed_on IS NOT NULL AND evidence NOT LIKE '%of this office''s numbers.%' AND evidence NOT LIKE '%on this office''s own row in other answers%' AND evidence NOT LIKE '%this question''s answers are on another row too.%') AS wrong_rows", "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]},
+        {"id": "row_count", "description": "At least 400 rows.", "type": "library", "metric": "rowCount", "mustBeGreaterOrEqualTo": 400}
       ],
       "properties": [
         {"name": "eavs_row_id", "logicalType": "string", "physicalType": "Utf8", "description": "The office's row in the survey table: one office in one year.", "required": true, "primaryKey": true, "primaryKeyPosition": 1},
@@ -33,7 +33,7 @@
         {"name": "words", "logicalType": "string", "physicalType": "Utf8", "description": "The words in our survey table. Empty where this office wrote none."},
         {"name": "filed_on", "logicalType": "string", "physicalType": "Utf8", "description": "The row in the government's file that has this office's answers to the question. Empty where the file lost them."},
         {"name": "belongs_to", "logicalType": "string", "physicalType": "Utf8", "description": "The office that the words on this row belong to, and where our table has them. Empty where the row has no words, or nobody knows whose they are."},
-        {"name": "evidence", "logicalType": "string", "physicalType": "Utf8", "description": "Why we moved the words: whose numbers are on the same row, and which row has the words in the government's file for that year alone, where the two differ.", "required": true, "logicalTypeOptions": {"minLength": 30}}
+        {"name": "evidence", "logicalType": "string", "physicalType": "Utf8", "description": "Why we moved the words: whose numbers are on the same row, in which years the office's own row has the same words, and which row has them in the government's file for that year alone, where the two differ.", "required": true, "logicalTypeOptions": {"minLength": 30}}
       ]
     }
   ]

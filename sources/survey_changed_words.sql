@@ -9,7 +9,7 @@ WITH filed AS (
   WHERE f.words IS DISTINCT FROM w.words
 ), placed AS (
   -- `source` is the row that has this office's answer, and `owner` is the office that the words on this row belong to.
-  SELECT c.*, o.eavs_row_id, o."Year", o."State_Abbr", o."FIPSCode", source.eavs_row_id AS filed_on, source."FIPSCode" AS filed_on_code,
+  SELECT c.*, regexp_replace(upper(c.words), '[^A-Z0-9]', '', 'g') AS letters, m.source_line, o.eavs_row_id, o."Year", o."State_Abbr", o."FIPSCode", source.eavs_row_id AS filed_on, source."FIPSCode" AS filed_on_code,
          owner.eavs_row_id AS belongs_to, initcap(source."Jurisdiction_Name") AS source_name, initcap(owner."Jurisdiction_Name") AS owner_name
   FROM changed c
   JOIN survey_offices o ON o.line = c.line
@@ -19,14 +19,37 @@ WITH filed AS (
   LEFT JOIN survey_offices owner ON owner.line = given.line
 ), numbers AS (
   SELECT eavs_row_id, filed_on, count(*) AS moved FROM survey_changed_values WHERE filed_on IS NOT NULL GROUP BY eavs_row_id, filed_on
+), kept AS (
+  -- The government's own rows, for each answer in words that we didn't move.
+  SELECT o."Year", o."State_Abbr", ltrim(o."FIPSCode", '0') AS code, regexp_replace(upper(f.words), '[^A-Z0-9]', '', 'g') AS letters
+  FROM survey_offices o
+  JOIN (
+    SELECT f.line, f.words
+    FROM survey_moved_answers m
+    RIGHT JOIN survey_filed_words f ON f.question = m.question AND f.line = m.line
+    WHERE m.line IS NULL AND NOT says_no_answer(f.words)
+  ) f ON o.line = f.line
+), written AS (
+  SELECT p.eavs_row_id, p.question, k."Year", count(DISTINCT k.code) AS offices, bool_or(k.code = ltrim(p."FIPSCode", '0')) AS by_this_office
+  FROM placed p
+  JOIN kept k ON k."State_Abbr" = p."State_Abbr" AND k.letters = p.letters
+  WHERE p.letters <> ''
+  GROUP BY p.eavs_row_id, p.question, k."Year"
+), own_words AS (
+  -- The same words in another answer on the office's own row. Words that many offices of a state share don't say whose they are.
+  SELECT eavs_row_id, question, string_agg(CAST("Year" AS VARCHAR), ', ' ORDER BY "Year") AS years
+  FROM written WHERE by_this_office AND offices <= 3 GROUP BY eavs_row_id, question
+), lists AS (
+  SELECT "Year", "State_Abbr", question, count(filed_on) AS offices FROM placed GROUP BY "Year", "State_Abbr", question
 ), one_year AS (
-  -- The government also has a file for each year alone. Its comments can be on another row there.
+  -- The government also has a file for each year alone. Its comments can be on another row there. `survey_comments` lacks the general ones.
   SELECT p.eavs_row_id, p.question,
          bool_or(ltrim(s.survey_code, '0') = ltrim(p."FIPSCode", '0')) AS on_own_row,
          bool_or(ltrim(s.survey_code, '0') = ltrim(p.filed_on_code, '0')) AS on_other_row
   FROM placed p
   JOIN survey_comments s ON s."Year" = p."Year"
-    AND regexp_replace(upper(s.comment), '[^A-Z0-9]', '', 'g') = regexp_replace(upper(p.words), '[^A-Z0-9]', '', 'g')
+    AND regexp_replace(upper(s.comment), '[^A-Z0-9]', '', 'g') = p.letters
+  WHERE p.question <> 'generalcomments_com' AND p.letters <> ''
   GROUP BY p.eavs_row_id, p.question
 )
 SELECT p.eavs_row_id, p."Year", p."State_Abbr", p.question, p.filed_words, p.words, p.filed_on,
@@ -35,12 +58,17 @@ SELECT p.eavs_row_id, p."Year", p."State_Abbr", p.question, p.filed_words, p.wor
          CASE WHEN p.filed_words IS NULL THEN NULL
               WHEN p.owner_name IS NULL THEN 'The words on this office''s row are another office''s, and we can''t tell whose.'
               ELSE concat('The words on this office''s row belong to ', p.owner_name, '.') END,
-         CASE WHEN p.words IS NOT NULL THEN concat('The federal file has this office''s words on the row of ', p.source_name, '.')
-              WHEN p.source_name IS NULL THEN 'The federal file lost this office''s own answer.'
+         CASE WHEN p.words IS NOT NULL THEN concat('The federal file has this office''s words on the row of ', p.source_name, CASE WHEN p.source_line = p.line + 1 THEN ', the next one' ELSE '' END, '.')
+              WHEN p.source_name IS NULL THEN 'If this office wrote an answer of its own, the federal file doesn''t have it.'
               ELSE concat('This office''s own answers are on the row of ', p.source_name, ', which has no words here.') END,
          CASE WHEN n.moved > 0 THEN concat('That row also has ', with_commas(n.moved), ' of this office''s numbers.') END,
+         CASE WHEN w.years IS NOT NULL THEN concat('The federal file has the same words on this office''s own row in other answers (', w.years, ').') END,
+         CASE WHEN n.moved IS NULL AND w.years IS NULL AND p.filed_on IS NOT NULL AND l.offices > 5
+              THEN concat('For ', l.offices - 1, ' more offices of the state, this question''s answers are on another row too.') END,
          CASE WHEN y.on_own_row AND NOT y.on_other_row THEN concat('The federal file for ', p."Year", ' alone has the words on this office''s row.')
               WHEN y.on_other_row AND NOT y.on_own_row THEN concat('The federal file for ', p."Year", ' alone has the words on that other row too.') END) AS evidence
 FROM placed p
 LEFT JOIN numbers n ON n.eavs_row_id = p.eavs_row_id AND n.filed_on = p.filed_on
 LEFT JOIN one_year y ON y.eavs_row_id = p.eavs_row_id AND y.question = p.question
+LEFT JOIN own_words w ON w.eavs_row_id = p.eavs_row_id AND w.question = p.question
+LEFT JOIN lists l ON l."Year" = p."Year" AND l."State_Abbr" = p."State_Abbr" AND l.question = p.question
