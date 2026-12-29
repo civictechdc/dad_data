@@ -102,6 +102,7 @@ test('unusual, held-back, and changed guards match both drop_boxes and drop_boxe
   const heldFallback: Office = {
     ...offices(row('059', 10, null, { regist_actv: null }))[0]!,
     held: new Set(['drop_boxes']),
+    heldInCounty: new Set(['drop_boxes']),
     heldInState: new Set(['drop_boxes']),
   };
   assert.equal(addUp([heldFallback], 'dropboxes_per_100k').filed, undefined);
