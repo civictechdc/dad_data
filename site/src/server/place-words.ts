@@ -22,7 +22,7 @@ const IN_A_SENTENCE: Record<string, string> = {
   wait_minutes: 'time waiting to vote',
   reporting_score: 'survey questions answered',
   turnout_rate: 'turnout',
-  dropboxes_per_100k: 'drop boxes for its voters',
+  dropboxes_per_100k: 'drop boxes open before Election Day',
 };
 const inSentence = (m: StateMeasureCompare) => IN_A_SENTENCE[m.key] ?? m.label.toLowerCase();
 
@@ -107,6 +107,12 @@ export function tooFewToCompare(key: string, unit: MeasureUnit, metric: Metric):
     plainSentence: `${numerator.toLocaleString('en-US')} of ${denominator.toLocaleString('en-US')} ${spec.nounPlural} ${spec.said}. That is too few to compare.`,
   };
 }
+
+/** Whose turnout a state's is where nobody has estimated the eligible citizens, and whose count of ballots it uses where that isn't the total at the top of the page. */
+export const behindTurnout = ({ numerator, denominatorBasis }: Metric, surveyTotal: number | null): string =>
+  denominatorBasis === 'acs_cvap'
+    ? 'This counts every citizen old enough to vote, because the UF Election Lab has no estimate of the eligible ones here. We compare it only with rates worked out the same way.'
+    : numerator && numerator !== surveyTotal ? `This uses the UF Election Lab's count of ballots, ${numerator.toLocaleString('en-US')}${surveyTotal ? `, and not the survey's total above, ${surveyTotal.toLocaleString('en-US')}` : ''}.` : '';
 
 /** "2004;2008;2010;2012" as "2004, 2008–2012". The survey runs every two years, so three in a row make a span. */
 export function sayYears(years: string | null | undefined): string {

@@ -35,7 +35,7 @@ const stateRow = (stateAbbr: string) => `state|${stateAbbr}`;
 const OPTIONAL = ['signal_tier', 'corroboration_anchor'] as const;
 const BASE_COLUMNS = ['Year', 'level', 'eavs_row_id', 'State_Abbr', 'place_id', 'question', 'number',
   'lowest_other', 'highest_other', 'other_surveys', 'reason', 'evidence'];
-export const UNUSUAL_QUESTIONS = [...SITE_QUESTIONS.questions, 'mail_count', 'remov_death'];
+export const UNUSUAL_QUESTIONS = [...SITE_QUESTIONS.questions, 'mail_count', 'dropbox_ev_tot', 'remov_death'];
 
 const filed = new WeakMap<Row[], Map<string, Unusual[]>>();
 

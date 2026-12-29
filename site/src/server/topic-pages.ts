@@ -417,7 +417,7 @@ async function newTopicSpec(
         {
           label: 'Drop boxes',
           value: n(boxes),
-          detail: `In ${countOf(boxCounties, 'county', 'counties')}, ${t.yr}`,
+          detail: `Open on any day in ${countOf(boxCounties, 'county', 'counties')}, ${t.yr}`,
           technical: 'Sum of eavs_dropbox_tot',
         },
         {
