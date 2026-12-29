@@ -1341,6 +1341,8 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     const rec = countyYearMap.get(key);
     if (rec) {
       for (const rate of Object.keys(RATES) as RateKey[]) rec.rates[rate] = addUp(inCounty, rate);
+      // The reasons are known for the whole county only, so those of an office whose counts contradict each other can't be left out.
+      if (inCounty.some((o) => o.rejected.has('mail_rejection_rate'))) rec.mailRejLate = rec.mailRejNoSig = rec.mailRejMismatch = rec.mailRejReasons = null;
       rec.workersWithVoters = rec.votersPerPollworker === null ? null : workersWithVoters(inCounty, rec.votersPerPollworker);
       if (
         rec.votersPerPollworker === null &&

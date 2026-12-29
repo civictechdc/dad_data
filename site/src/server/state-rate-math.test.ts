@@ -324,6 +324,21 @@ test('an office whose mail counts contradict each other is in no rate of its cou
   assert.deepEqual([9, 10].map((rejected) => read(sound!, [1200, 1000, 1000, rejected, 900]).county.denominator), [2000, 1000]);
 });
 
+test('the reasons for rejection leave out a county where the mail counts of one office contradict each other', () => {
+  // They are known for the whole county only. In the second one, 20 of the 40 late ballots are from the office that can't be right.
+  const offices = ([['0100100000', [1200, 1000, 950, 50, 9000]], ['0100300000', [1200, 1000, 950, 50, 9000]], ['0100300001', [120, 100, 100, 20, 900]]] satisfies Array<[string, MailOffice]>)
+    .map(([code, counts]) => ({ ...mailRow(code, counts), county_fips: code.slice(0, 5), mail_rej_late: 20 }));
+  const county = (county_fips_2022: string, eavs_mail_ret: number, eavs_mail_rej_tot: number, late: number) =>
+    ({ Year: 2024, State_Abbr: 'AL', county_fips_2022, eavs_mail_ret, eavs_mail_rej_tot, eavs_mail_rej_late: late, eavs_mail_rej_nomatchsign: 10, eavs_mail_rejection_rate: 0.05 });
+  const store = alabama(2024, offices, { mart2: [county('01001', 1000, 50, 20), county('01003', 1100, 70, 40)], mailReasonRows: offices, mailReasonsYear: 2024 });
+  const read = (fips: string) => {
+    const { rates, mailRejLate, mailRejMismatch, mailRejReasons } = store.countyYearMap.get(`2024:${fips}`)!;
+    return [rates.mail_rejection_rate!.value, mailRejLate, mailRejMismatch, mailRejReasons?.map((r) => r.count) ?? null];
+  };
+  assert.deepEqual([read('01001'), read('01003')], [[0.05, 20, 10, [20]], [0.05, null, null, null]]);
+  assert.deepEqual(nationalTotals(store).late, { numerator: 20, denominator: 50, rate: 0.4, matchedCount: 1 }, 'not 60 of 120');
+});
+
 test('a mail count that is known to be wrong says nothing against the counts beside it', () => {
   // The list of errors has the 3,075 counted ballots of Houston County, Alabama as wrong, because only 2,041 came back.
   const returned = (FIPSCode: string, Jurisdiction_Name: string) => {
