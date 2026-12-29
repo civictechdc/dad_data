@@ -65,8 +65,10 @@ WITH rates AS (
   SELECT * REPLACE (unless(is_impossible, eavs_cured_share_of_returned_mail) AS eavs_cured_share_of_returned_mail),
          is_impossible OR is_over_sent OR counted_as_sent AS hide_return,
          unless(mail_swap OR zero_mail_rejections OR mail_rejections_unsure("Year", "State_Abbr", eavs_mail_trans_tot, eavs_mail_ret, eavs_mail_count, eavs_mail_rej_tot, eavs_turnout_mail), rejection_rate) AS eavs_mail_rejection_rate,
-         -- The rejected ballots are the whole county's, so the ones that didn't come back have to be too.
+         -- The rejected ballots are the whole county's, so the ones that didn't come back have to be too. An office that gave
+         -- only one of the two would add to one and not to the other, so every office has to have given all three counts.
          unless(is_impossible OR is_over_sent OR counted_as_sent OR has_unsure_office OR unreturned IS DISTINCT FROM eavs_mail_trans_tot - eavs_mail_ret
+                OR array_has_any(partly, make_array('mail_trans_tot', 'mail_ret', 'mail_rej_tot'))
                 OR (eavs_mail_count + eavs_mail_rej_tot > eavs_mail_ret) IS TRUE, unreturned + eavs_mail_rej_tot) AS lost_ballots
   FROM tested
 ), typical AS (

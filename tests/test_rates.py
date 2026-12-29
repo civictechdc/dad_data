@@ -290,6 +290,7 @@ def test_an_office_whose_mail_counts_contradict_each_other_is_left_out_of_its_co
         ("counted more than came back", 520, 100, 110, 0),
         ("never said how many came back", 420, None, None, None),
         ("never said how many it sent", None, 100, 90, 10),
+        ("gave only the 30 that it rejected", None, None, None, 30),
     ],
 )
 def test_ballots_that_never_came_back_are_the_ones_of_the_offices_in_the_rate(
@@ -303,6 +304,22 @@ def test_ballots_that_never_came_back_are_the_ones_of_the_offices_in_the_rate(
     assert county["eavs_unreturned_mail_count"] == 200, left_out
     assert county["eavs_unreturned_mail_rate"] == pytest.approx(200 / 1200), left_out
     assert county["estimated_unreturned_plus_rejected_mail"] is None, left_out
+
+
+def test_lost_ballots_need_every_office_of_the_county_in_both_numbers():
+    """An office that gave only its rejected ballots made 280 of the 250 that the other one lost. One that gave none of its
+    own, or no number at all, would leave too few."""
+
+    def lost(*other: int | None) -> dict:
+        two = [("two offices", 2024, 1200, 1000, 900, 50, 9000), ("two offices", 2024, *other, 900)]
+        return mail_rates(two)["two offices"]
+
+    only_rejected = lost(None, None, None, 30)
+    assert only_rejected["eavs_unreturned_mail_count"] == 200
+    assert only_rejected["estimated_unreturned_plus_rejected_mail"] is None
+    assert lost(120, 100, 90, None)["estimated_unreturned_plus_rejected_mail"] is None
+    assert lost(None, None, None, None)["estimated_unreturned_plus_rejected_mail"] is None
+    assert lost(120, 100, 90, 5)["estimated_unreturned_plus_rejected_mail"] == 200 + 50 + 20 + 5
 
 
 def test_nobody_sent_a_mail_ballot_so_none_failed_to_come_back():
