@@ -351,7 +351,7 @@ const MAX_ELECTION_CALENDAR_ENTRIES = 100;
         : path.resolve(ROOT_DIR, 'dist', 'client');
       app.use(express.static(staticDir));
       app.use((_req: Request, res: Response) => {
-        res.sendFile(path.join(staticDir, 'index.html'));
+        res.sendFile('index.html', { root: staticDir });
       });
     }
   }
