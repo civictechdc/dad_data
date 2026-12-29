@@ -94,6 +94,7 @@ export function buildMissingFinding(store: CoreStore): FindingDetail | null {
   const lowCountyStates = countyMedians.filter((m) => m < LOW_REPORTING_THRESHOLD).length;
   const priorScores = priorYear === null ? [] : low.map((s) => comparable(s.stateAbbr, priorYear)).filter(isPresent);
   const lowBefore = priorScores.filter((v) => v < LOW_REPORTING_THRESHOLD).length;
+  const canCompare = low.some((s) => years.some((yr) => comparable(s.stateAbbr, yr) !== null));
   const withErrata = low.filter((s) =>
     (store.errataByState.get(s.stateAbbr) ?? []).some((e) => erratumMatchesPlace(e, { stateAbbr: s.stateAbbr, year })),
   ).length;
@@ -185,7 +186,7 @@ export function buildMissingFinding(store: CoreStore): FindingDetail | null {
       heading: 'Which states left the most out?',
       description:
         `Each state below ${cutPct} in every 100 in ${year}, with its score. ` +
-        (low.some((s) => years.some((yr) => comparable(s.stateAbbr, yr) !== null)) ? `Its line shows how it moved since ${years[0]} on ${sameOnes}.` : `${longerSurvey} We have no scores on those for these states.`),
+        (canCompare ? `Its line shows how it moved since ${years[0]} on ${sameOnes}.` : `${longerSurvey} We have no scores on those for these states.`),
       unit: 'score',
       initialVisibleCount: 8,
       items: low.map((s) => {
@@ -200,7 +201,8 @@ export function buildMissingFinding(store: CoreStore): FindingDetail | null {
           stateName: s.stateName,
           headline: pct(s.reported),
           eventYear: null,
-          tag: now === null ? 'NO SCORE ON THE SAME QUESTIONS' : onlyNewer ? 'LOW ON NEWER QUESTIONS' : dropped ? `FELL BELOW ${cutPct}%` : improved ? 'ROSE, STILL LOW' : before === null ? 'NO EARLIER SCORE' : `STAYED BELOW ${cutPct}%`,
+          // Where no state has a score to compare, the text above the cards says so once.
+          tag: !canCompare ? '' : now === null ? 'NO SCORE ON THE SAME QUESTIONS' : onlyNewer ? 'LOW ON NEWER QUESTIONS' : dropped ? `FELL BELOW ${cutPct}%` : improved ? 'ROSE, STILL LOW' : before === null ? 'NO EARLIER SCORE' : `STAYED BELOW ${cutPct}%`,
           tone: now === null || onlyNewer || before === null ? ('neutral' as const) : improved ? ('blue' as const) : ('orange' as const),
           beforeValue: before,
           afterValue: now,

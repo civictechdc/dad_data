@@ -121,6 +121,11 @@ const scored = {
   scoreState: [...SCORES, ['PR', 0.1, 0.1] as const].flatMap(([State_Abbr, before, now]) => [{ Year: 2022, State_Abbr, reported_of_applicable_share: before }, { Year: 2024, State_Abbr, reported_of_applicable_share: now }]),
 };
 
+/** What each state's card on the finding's page says. */
+const cardsOf = (finding: NonNullable<ReturnType<typeof buildMissingFinding>>) =>
+  renderToStaticMarkup(<MemoryRouter><StateMultiplesGrid section={finding.stateMultiples!} /></MemoryRouter>)
+    .split('<a ').slice(1).map((card) => card.replace(/^[^>]*>|<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim());
+
 test('a longer survey never reads as a fall in the finding about missing answers', () => {
   const finding = buildMissingFinding(storeWith({
     ...scored,
@@ -177,12 +182,13 @@ test("a state's comparison comes from its own scores on the same questions, what
   const alabama = rows('AL', [2022, 0.86]);
   // Its score on all questions fell from 92% to 65%, and this year's survey was longer. That is never shown as a fall.
   for (const others of [[], rows('GA', [2024, 0.985]), rows('GA', [2022, 0.99], [2024, 0.985]), [...rows('IA', [2022, 0.71], [2024, 0.56]), ...rows('OH', [2022, 0.95], [2024, 0.95])]]) {
-    const { stateMultiples } = findingWith([...alabama, ...others]);
-    const { stateName, headline, tag, tone, formattedBefore, formattedAfter, points } = stateMultiples!.items.find((i) => i.stateAbbr === 'AL')!;
+    const finding = findingWith([...alabama, ...others]);
+    const { headline, tag, tone, formattedBefore, formattedAfter, points } = finding.stateMultiples!.items.find((i) => i.stateAbbr === 'AL')!;
     assert.deepEqual([headline, tag, tone, formattedBefore, formattedAfter, points.map((p) => p.value)], ['65%', 'NO SCORE ON THE SAME QUESTIONS', 'neutral', '86%', 'No score', [0.86, null]]);
-    const card = renderToStaticMarkup(<MemoryRouter><StateMultiplesGrid section={stateMultiples!} /></MemoryRouter>).split('<a ').find((a) => a.includes(stateName))!;
-    assert.match(card, /Alabama<\/span><span[^>]*>65%<\/span>.*Before: 86%<\/span><span>Latest: No score/);
+    assert.ok(cardsOf(finding).includes('Alabama 65% NO SCORE ON THE SAME QUESTIONS 2022 2024 Before: 86% Latest: No score'), cardsOf(finding).join('\n'));
   }
+  // A state without a score in any year has no chart to show.
+  assert.equal(cardsOf(findingWith(alabama))[0], 'Iowa 50% NO SCORE ON THE SAME QUESTIONS');
 
   // The typical state is of the same states in every year, and of most states: one state alone isn't typical.
   const line = (trend: ReturnType<typeof rows>) => findingWith(trend).series.map((p) => [p.year, p.value]);
@@ -197,6 +203,8 @@ test('without the table, the finding lists the states with their scores and comp
   const finding = buildMissingFinding(storeWith(scored))!;
   const { description, items } = finding.stateMultiples!;
   assert.deepEqual(items.map((i) => [i.stateAbbr, i.headline, i.beforeValue, i.afterValue]), [['IA', '50%', null, null], ['AL', '60%', null, null], ['GA', '75%', null, null]]);
+  // The text above the cards says once why no years are compared, so the cards don't repeat it.
+  assert.deepEqual(cardsOf(finding), ['Iowa 50%', 'Alabama 60%', 'Georgia 75%']);
   assert.deepEqual(finding.series, []);
   for (const text of [finding.seriesDescription!, description]) {
     assert.match(text, /Later surveys have more questions, so years can be compared only on the ones that every survey asked/);

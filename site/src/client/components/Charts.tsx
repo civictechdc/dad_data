@@ -1199,16 +1199,16 @@ export function StateMultiplesGrid({ section }: { section: StateMultiplesSection
                   </span>
                 </div>
 
-                <div className="mb-2">
+                {item.tag && <div className="mb-2">
                   <span
                     className="inline-block font-mono-data text-[12px] font-semibold tracking-wide px-1.5 py-0.5 rounded"
                     style={{ backgroundColor: tagBg, color: tagFg }}
                   >
                     {item.tag}
                   </span>
-                </div>
+                </div>}
 
-                <svg
+                {validPts.length > 0 && <svg
                   viewBox={`0 0 ${W} ${H}`}
                   role="img"
                   aria-label={`${item.stateName}: ${item.tag.toLowerCase()}, ${item.formattedBefore} to ${item.formattedAfter}`}
@@ -1279,13 +1279,13 @@ export function StateMultiplesGrid({ section }: { section: StateMultiplesSection
                   >
                     {maxYear}
                   </text>
-                </svg>
+                </svg>}
               </div>
 
-              <div className="font-mono-data text-[12px] text-[var(--ink-muted)] pt-2 mt-1 border-t border-[var(--line)] flex justify-between gap-2">
+              {validPts.length > 0 && <div className="font-mono-data text-[12px] text-[var(--ink-muted)] pt-2 mt-1 border-t border-[var(--line)] flex justify-between gap-2">
                 <span>Before: {item.formattedBefore}</span>
                 <span>Latest: {item.formattedAfter}</span>
-              </div>
+              </div>}
             </Link>
           );
         })}

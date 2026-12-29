@@ -193,7 +193,7 @@ export function FindingDetailPage({
               unit={finding.measureUnit}
               showTable={showNumbers}
             />
-          ) : (
+          ) : finding.series.length > 0 && (
             <BandChart
               series={finding.series}
               placeLabel={finding.seriesLabel ?? finding.placeName}

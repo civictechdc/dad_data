@@ -118,6 +118,7 @@ export interface StateMultipleItem {
   /** The number beside the name, where it isn't the line's latest one. */
   headline?: string;
   eventYear: number | null;
+  /** How its line moved, in a few words. Empty where the section's text says it for every state. */
   tag: string;
   tone: 'orange' | 'blue' | 'neutral';
   beforeValue: number | null;
