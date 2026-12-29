@@ -84,7 +84,7 @@ export function DataLibraryPage({ initialData = null }: { initialData?: DataLibr
             <h1 className="font-serif text-[clamp(30px,4vw,42px)] font-semibold m-0">Want the data itself?</h1>
             <p className="text-[17px] text-[var(--ink-soft)] mt-2 mb-0 max-w-[68ch]">
               All {data.tables.length} tables behind this site, free to download. Each one lists its
-              source, row count, caveats, and direct links to Parquet files and the DDK viewer.
+              source, row count and limits, and has downloads, including one for Excel.
             </p>
           </div>
           <div className="flex flex-wrap gap-2.5">

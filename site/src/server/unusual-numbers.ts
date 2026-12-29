@@ -59,6 +59,19 @@ export function tellUnusual(measures: StateMeasureCompare[], unusual: UnusualNum
   };
 }
 
+/** The ids of the places whose number for this measure rests on an unusual one, for tables that compare many places. */
+export async function placesWithUnusual(store: CoreStore, level: 'county' | 'state' | 'town', key: string, year: number): Promise<Set<string>> {
+  const all = await loadUnusual(year);
+  const uses = (found: Unusual[]) => found.some((u) => measureUses(key, (count) => count === u.count));
+  if (level === 'state') return new Set([...store.statesByAbbr.keys()].filter((abbr) => uses((all.get(stateRow(abbr)) ?? []).filter((u) => !wrongInState(year, abbr).has(kindOf(u.count))))));
+  if (level === 'town') {
+    const towns = [...store.statesByAbbr.keys()].flatMap((abbr) => store.vcuByStateYear.get(`${year}:${abbr}`) ?? []);
+    return new Set(towns.filter((t) => store.officeOfTown.has(t) && uses(ofOffice(all, store.officeOfTown.get(t)!))).map((t) => t.canonicalGeoId));
+  }
+  const offices = [...store.statesByAbbr.keys()].flatMap((abbr) => store.officesByStateYear.get(`${year}:${abbr}`) ?? []);
+  return new Set(offices.flatMap((o) => (o.countyFips && uses(ofOffice(all, o)) ? [o.countyFips] : [])));
+}
+
 /** The sentence of a page's summary about what would stand out because of an unusual number. */
 export function notInSummary(measures: StateMeasureCompare[], doubtful: ReadonlySet<string>): string {
   const names = measures.filter((m) => doubtful.has(m.key) && (m.status === 'higher' || m.status === 'lower')).map((m) => m.label.toLowerCase());

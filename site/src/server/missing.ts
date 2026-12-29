@@ -13,7 +13,7 @@ export const MISSING_LABEL: Record<Missing, string> = {
   not_applicable: EAVS_SENTINEL_LABELS.not_applicable,
   not_available: EAVS_SENTINEL_LABELS.not_available,
   inconsistent: INCONSISTENT,
-  worked_out: 'Not a real count',
+  worked_out: 'Seems calculated',
   mismatch: "Doesn't add up",
   none_to_count: 'None to count',
   incomplete: 'Not reported in full',
@@ -108,7 +108,7 @@ export function whyMissing(missing: Missing, key: string, year: number, place: s
       return { label, sentence: `We don't show ${year}. Offices' answers to this question have been checked for mistakes only for ${years}.` };
     }
     case 'no_counties':
-      return { label, sentence: `This number is worked out from county reports, and ${place} files one report for the whole state.` };
+      return { label, sentence: `This number needs county reports, and ${place} files just one, for all of them together.` };
   }
 }
 

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api, type CountyOption } from '../api';
-import { TOPICS } from '../../server/topics';
+import { TERRITORIES, TOPICS } from '../../server/topics';
 import { CompareTable, onOneBasis, sortMeasures, type Group, type Place } from '../components/CompareTable';
 import { ErrorState, LoadingState } from '../components/UiPrimitives';
 import { nextSort, type SortState } from '../sort';
@@ -77,7 +77,7 @@ export function ComparePage() {
     setError(null);
     latest(
       api.getAllStates().then(async (all) => {
-        const known = new Set(all.states.map((s) => s.stateAbbr));
+        const known = new Set([...all.states.map((s) => s.stateAbbr), ...TERRITORIES]);
         const loaded = await Promise.all(ids.map((id) => (/^\d/.test(id) || known.has(id) ? findPlace(id, year) : null)));
         return { all, loaded };
       }),
@@ -117,8 +117,11 @@ export function ComparePage() {
     setChanged(next.join(',') || 'none');
     setParams(sp);
   };
+  // An address can name a place that we don't have. It takes nobody's seat.
+  const found = ids.filter((id) => !unknown.includes(id));
+  const isFull = found.length === MAX_PLACES;
   const add = (id: string) => {
-    if (id && !ids.includes(id) && ids.length < MAX_PLACES) setIds([...ids, id]);
+    if (id && !found.includes(id) && !isFull) setIds([...found, id]);
     setPickState('');
   };
 
@@ -170,16 +173,16 @@ export function ComparePage() {
         </header>
         {unknown.length > 0 && (
           <p role="status" className="dd-card p-4 m-0 text-[15px]">
-            We could not find {unknown.join(' or ')}, so it is not shown.
+            We could not find {unknown.join(' or ')}, so {unknown.length === 1 ? 'it is' : 'they are'} not shown.
           </p>
         )}
 
         <section aria-labelledby="pick-heading" className="dd-card p-5">
           <h2 id="pick-heading" ref={heading} tabIndex={-1} className="font-serif text-[20px] font-semibold m-0 mb-3">
             {places.length > 0 && <span className="sr-only">Now comparing {places.map((p) => p.name).join(', ')}. </span>}
-            {ids.length === MAX_PLACES ? `That's all ${MAX_PLACES}. Remove one to add another.` : 'Add a place'}
+            {isFull ? `That's all ${MAX_PLACES}. Remove one to add another.` : 'Add a place'}
           </h2>
-          {ids.length < MAX_PLACES && (
+          {!isFull && (
             <div className="flex flex-wrap items-end gap-3">
               <div>
                 <label htmlFor="pick-state" className="block text-[14px] font-medium text-[var(--ink-soft)] mb-1">

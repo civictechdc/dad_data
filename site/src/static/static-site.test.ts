@@ -51,7 +51,7 @@ test('Saved county answers keep the 2026 list, its scope and the reason for miss
   assert.doesNotMatch(county('25025').unknowns!.join(' '), /registry feeds|2026 list/i);
   for (const [fips, excluded] of [['09120', true], ['17031', false]] as const) {
     const place = county(fips);
-    assert.match(place.unknowns!.join(' '), excluded ? /left out because we found them wrong/ : /skipped individual survey questions/);
+    assert.match(place.unknowns!.join(' '), excluded ? /left out because we found them wrong/ : /but some left questions blank/);
     assert.ok(place.measures.length > 0);
     for (const measure of place.measures) assert.equal(measure.partialAnswersExcluded, excluded);
   }

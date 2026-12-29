@@ -32,7 +32,7 @@ import { countOf, countStates, joinWords, perHundred, yearSpan } from './narrati
 import { buildStateReportingSummary } from './reporting.js';
 import { registryAdaLimitation, registrySources } from './registry-context.js';
 import { motorVehiclePanels, reportingTrendPanels } from './survey-series.js';
-import { buildPage, buildQuestionOverviews, nationalTotals, provisionalKpi, questionPageSpec, type Kpis, type PageConfig, type PageSpec } from './question-pages.js';
+import { buildPage, buildQuestionOverviews, nationalTotals, provisionalKpi, provisionalSentence, questionPageSpec, type Kpis, type PageConfig, type PageSpec } from './question-pages.js';
 import { ELECTION_RESULTS_TOPIC, SHOW_ELECTION_RESULTS, SHOW_LIVE_WAIT_TIMES, TOPIC_BY_SLUG, TOPIC_COMPANION_TABLES, TOPICS } from './topics.js';
 import {
   darkGoldDreOfficePanel,
@@ -425,7 +425,7 @@ async function newTopicSpec(
         intro:
           typical !== null
             ? `In ${t.yr}, ${perHundred(typical)} ${nounPlural} voted in the typical state.` +
-              (t.provisional.rate !== null ? ` For every 1,000 votes cast, ${t.provisional.rate.toFixed(1)} provisional ballots were rejected.` : '')
+              (provisionalSentence(t) && ` ${provisionalSentence(t).replace(/^In \d{4}, o/, 'O')}`)
             : 'See how many people voted, and which ballots were not counted.',
         kpis: [
           {

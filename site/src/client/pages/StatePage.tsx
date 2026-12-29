@@ -15,9 +15,12 @@ import {
 import { CompanionDatasets } from '../components/DataPanels';
 import { ChangesCard, KnownErrors, MeasureList, RulesCard, VoterLinks, YearNotice } from '../components/PlaceSections';
 import { EAVS_SENTINEL_LABELS } from '../../server/analytics';
-import { SHOW_LIVE_WAIT_TIMES, TOPIC_BY_SLUG } from '../../server/topics';
+import { UNUSUAL } from '../../inconsistent';
+import { SHOW_LIVE_WAIT_TIMES, TERRITORIES, TOPIC_BY_SLUG } from '../../server/topics';
 import { usePageTitle } from '../site';
 import { useLatest } from '../use-latest';
+
+const placeKind = (abbr: string) => (abbr === 'DC' ? 'Federal district' : TERRITORIES.includes(abbr) ? 'Territory' : 'State');
 
 export function StatePage({ initialData = null }: { initialData?: StateDetailResponse | null } = {}) {
   const { state = '' } = useParams();
@@ -43,6 +46,11 @@ export function StatePage({ initialData = null }: { initialData?: StateDetailRes
   if (error) return <ErrorState message={error} onRetry={load} />;
   if (!data || data.stateAbbr.toLowerCase() !== state.toLowerCase()) return <LoadingState message={'Loading this state...'} />;
 
+  const latestYear = Math.max(...data.availableYears);
+  const hasGridNumbers = data.countyGrid.some((c) => c.status !== 'not_reported');
+  // Alaska and Puerto Rico report as a whole, so no measure has numbers of their areas.
+  const hasAnyGrid = hasGridNumbers || !data.noAreaNumbers;
+  const areas = data.kpis.countyCount > 1 ? ` · ${data.kpis.countyCount} county areas` : '';
   const gridTopic = TOPIC_BY_SLUG[data.measureOptions.find((o) => o.key === data.measureKey)?.topicSlug ?? ''];
 
   const updateQuery = (next: { year?: number; measure?: string }) => {
@@ -68,9 +76,9 @@ export function StatePage({ initialData = null }: { initialData?: StateDetailRes
           <div className="flex flex-wrap items-start justify-between gap-4 mb-5">
             <div>
               <p className="eyebrow m-0 mb-2">
-                {data.isStatisticalCountyRollupState
-                  ? `State · ${data.kpis.countyCount} county areas (grouped from town reports) · ${data.year}`
-                  : `State · ${data.kpis.countyCount} county areas · ${data.year}`}
+                {placeKind(data.stateAbbr)}
+                {areas}
+                {data.isStatisticalCountyRollupState && ' (grouped from town reports)'} · {data.year}
               </p>
               <h1 className="font-serif text-[clamp(32px,4.5vw,46px)] font-semibold m-0 mb-3">
                 {data.stateName}
@@ -122,7 +130,7 @@ export function StatePage({ initialData = null }: { initialData?: StateDetailRes
                   ? 'No voter registration in this state'
                   : data.kpis.shown.registered === EAVS_SENTINEL_LABELS.not_available
                     ? `Marked “not available” in ${data.year}`
-                    : `On the list in ${data.year}`}
+                    : `On the list in ${data.year}, with inactive voters where offices count them`}
               </div>
             </div>
             <div className="dd-card p-4">
@@ -131,19 +139,13 @@ export function StatePage({ initialData = null }: { initialData?: StateDetailRes
                 <Count>{data.kpis.shown.ballots}</Count>
               </div>
               <div className="font-mono-data text-[12px] text-[var(--ink-muted)]">
-                {/* The share comes from another count where the federal file's total is inconsistent, so it doesn't belong under it. */}
-                {data.kpis.turnoutRate !== null && data.kpis.turnoutTotal !== null
-                  ? `${(data.kpis.turnoutRate * 100).toFixed(1)}% of ${data.kpis.turnoutOf}`
-                  : `In the ${data.year} election`}
+                In the {data.year} election, by the federal survey
               </div>
             </div>
             <div className="dd-card p-4">
               <div className="eyebrow">County areas</div>
               <div className="font-serif text-[28px] font-semibold text-[var(--ink)] mt-1">
                 {data.kpis.countyCount}
-              </div>
-              <div className="font-mono-data text-[12px] text-[var(--ink-muted)]">
-                Census code {data.stateFips}
               </div>
             </div>
           </div>
@@ -176,7 +178,7 @@ export function StatePage({ initialData = null }: { initialData?: StateDetailRes
       <div className="dd-container py-10 space-y-12">
         <section aria-labelledby="state-findings-heading">
           <h2 id="state-findings-heading" className="font-serif text-[28px] font-semibold m-0 mb-2">
-            What stands out in {withArticle(data.stateName)}?
+            {data.year === latestYear ? `What stands out in ${withArticle(data.stateName)}?` : `What stood out in ${withArticle(data.stateName)} in ${latestYear}?`}
           </h2>
           {data.findingsNote && <p className="text-[15px] text-[var(--ink-soft)] m-0 mb-2">{data.findingsNote}</p>}
           {data.findings.length > 0 ? (
@@ -195,8 +197,8 @@ export function StatePage({ initialData = null }: { initialData?: StateDetailRes
             </>
           ) : (
             <p className="text-[15px] text-[var(--ink-soft)] m-0">
-              A listing takes an unusual number and more than half of its checks pointing the same way. You can
-              still compare every county below.
+              We list a number only if it is unusual and more than half of its checks agree.
+              {hasGridNumbers && data.countyGrid.length > 1 && ' You can still compare every county below.'}
             </p>
           )}
         </section>
@@ -212,17 +214,19 @@ export function StatePage({ initialData = null }: { initialData?: StateDetailRes
           <MeasureList measures={data.measures} showNumbers={showNumbers} typicalLabel="Typical state" view={{ level: 'state', year: data.year }} />
         </section>
 
-        {/* County grid */}
-        <section aria-labelledby="county-grid-heading">
+        {/* County grid. A state with one county, such as D.C., has nothing to compare inside it. */}
+        {data.countyGrid.length > 1 && <section aria-labelledby="county-grid-heading">
           <div className="flex flex-wrap items-end justify-between gap-4 mb-4">
             <div>
               <h2 id="county-grid-heading" className="font-serif text-[28px] font-semibold m-0">
                 {data.isStatisticalCountyRollupState
                   ? `County areas in ${data.stateName} (grouped from town reports)`
-                  : 'Which counties stand out?'}
+                  : hasGridNumbers
+                    ? 'Which counties stand out?'
+                    : `The county areas of ${data.stateName}`}
               </h2>
               <p className="text-[15px] text-[var(--ink-soft)] mt-1 mb-0">
-                Each square is a county. {data.gridSentence}
+                {hasAnyGrid ? `Each square is a county. ${data.gridSentence}` : `The federal survey has no ${data.year} numbers for single areas here, only for ${withArticle(data.stateName)} as a whole. Each area still has a page.`}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -234,10 +238,10 @@ export function StatePage({ initialData = null }: { initialData?: StateDetailRes
                   See every city and town →
                 </Link>
               )}
-              <label htmlFor="county-grid-measure" className="sr-only">
+              {hasAnyGrid && <label htmlFor="county-grid-measure" className="sr-only">
                 Measure for the county squares
-              </label>
-              <select
+              </label>}
+              {hasAnyGrid && <select
                 id="county-grid-measure"
                 value={data.measureKey}
                 onChange={(e) => updateQuery({ measure: e.target.value })}
@@ -248,7 +252,7 @@ export function StatePage({ initialData = null }: { initialData?: StateDetailRes
                     {opt.label}
                   </option>
                 ))}
-              </select>
+              </select>}
             </div>
           </div>
 
@@ -307,7 +311,7 @@ export function StatePage({ initialData = null }: { initialData?: StateDetailRes
                     )}
                   </div>
                   <div className="font-mono-data text-[13px] font-semibold mt-2 text-[var(--ink-soft)]">
-                    {c.formattedValue}
+                    {hasAnyGrid && c.formattedValue}
                     {c.partialCoverage !== null && c.partialCoverage !== undefined && (
                       <span
                         title={c.coverageNote ?? undefined}
@@ -321,12 +325,12 @@ export function StatePage({ initialData = null }: { initialData?: StateDetailRes
               );
             })}
           </div>
-          <ul className="list-none m-0 mt-4 p-0 flex flex-wrap gap-x-5 gap-y-2 text-[13px] text-[var(--ink-soft)]" aria-label="What the squares mean">
+          {hasAnyGrid && <ul className="list-none m-0 mt-4 p-0 flex flex-wrap gap-x-5 gap-y-2 text-[13px] text-[var(--ink-soft)]" aria-label="What the squares mean">
             <li>↑ Higher than most similar counties</li>
             <li>No mark: typical</li>
             <li>↓ Lower than most</li>
             <li>Dashed: no usable number</li>
-          </ul>
+          </ul>}
 
           {data.furthestCounties.length > 0 && (
             <div className="mt-8">
@@ -339,6 +343,7 @@ export function StatePage({ initialData = null }: { initialData?: StateDetailRes
                       className="font-medium text-[var(--blue)] hover:underline flex-1 min-w-[160px]"
                     >
                       {c.countyName}
+                      {c.usesUnusual && <span className="block text-[12px] font-normal text-[var(--ink-soft)]">{UNUSUAL}</span>}
                     </Link>
                     <StatusChip status={c.status} label={c.statusLabel} />
                     <span className="font-mono-data text-[15px] font-semibold min-w-[80px] text-right">
@@ -363,7 +368,7 @@ export function StatePage({ initialData = null }: { initialData?: StateDetailRes
               </p>
             </div>
           )}
-        </section>
+        </section>}
 
         {data.districts.length > 0 && (
           <section id="districts" aria-labelledby="state-districts-heading">
@@ -371,7 +376,7 @@ export function StatePage({ initialData = null }: { initialData?: StateDetailRes
               Which congressional district are you in?
             </h2>
             <p className="text-[15px] text-[var(--ink-soft)] m-0 mb-4 max-w-[70ch]">
-              Offices report by county, so most district numbers are estimates. Not sure which is yours?{' '}
+              {data.districts.length > 1 && 'Offices report by county, city or town, so where a district splits one we can only estimate, or have no number. '}Not sure which is yours?{' '}
               <a
                 href="https://www.house.gov/representatives/find-your-representative"
                 className="text-[var(--blue)] underline"
@@ -406,7 +411,7 @@ export function StatePage({ initialData = null }: { initialData?: StateDetailRes
           id="state-companion-tables"
           tables={data.companionTables}
           heading={`More tables covering ${data.stateName}`}
-          intro="Published datasets that include this state, alongside the federal survey records above. Narrow multi-state tables appear only for states they cover."
+          intro="Published datasets that include this state, alongside the federal survey records above."
         />
 
         <section aria-labelledby="state-next-heading" className="border-t border-[var(--line)] pt-8">

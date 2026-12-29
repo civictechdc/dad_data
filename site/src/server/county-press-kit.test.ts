@@ -279,8 +279,7 @@ test('CountyBroadsheet, CountyPressKitDrawer, VendorLedger, and DistrictPage ren
   assert.match(broadsheetHtml, /Run by your county &amp; state/);
   assert.match(broadsheetHtml, /Your federal representative in Congress/);
   assert.match(broadsheetHtml, /Estimated district range/);
-  assert.match(broadsheetHtml, /My Ballot/);
-  assert.match(broadsheetHtml, /My Congress/);
+  assert.doesNotMatch(broadsheetHtml, /My Ballot|My Congress/, 'slogans say nothing about the district');
   assert.match(broadsheetHtml, /https:\/\/spicygov\.ai\/#\/entity\/place-district\/OH-03/);
   assert.match(broadsheetHtml, /https:\/\/congress\.spicygov\.ai\/lawmakers\/\?state=OH/);
   assert.doesNotMatch(broadsheetHtml, /house\.gov/);

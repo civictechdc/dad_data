@@ -2,6 +2,8 @@
  * What counts as a check, which findings are listed, and in what order. The cut-offs are in finding-parts.ts.
  * No network and no pages here. Used by findings.ts (counties) and pattern-findings.ts (states).
  */
+import { withArticle } from '../place-name.js';
+import { measureOfCounties } from './place-words.js';
 import type { CoreStore } from './core-store.js';
 import { FINDING_RULES } from './finding-parts.js';
 import { buildStateReportingSummary } from './reporting.js';
@@ -34,10 +36,14 @@ export function byChecks(a: FindingDetail, b: FindingDetail): number {
 /** What a state's page says above its findings. Null when a county finding is there to speak for itself. */
 export function findingsNote(store: CoreStore, stateAbbr: string, year: number): string | null {
   if (store.findings.some((f) => f.kind === 'place' && f.stateAbbr === stateAbbr)) return null;
+  const counties = (store.countiesByYear.get(year) ?? []).filter((c) => c.stateAbbr === stateAbbr);
   const lowest = year === store.latestYear ? buildStateReportingSummary(store, year).lowestState : null;
   return [
     lowest?.stateAbbr === stateAbbr ? `No state answered a smaller share of the federal survey in ${year}.` : '',
-    'No single county here is on our findings list.',
+    // Where a state files one report, or is one county, no county could have been listed.
+    counties.length > 1 && measureOfCounties(store, counties)
+      ? 'No single county here is on our findings list.'
+      : `No finding on our list is about ${withArticle(store.statesByAbbr.get(stateAbbr)?.name ?? stateAbbr)} alone.`,
   ]
     .filter(Boolean)
     .join(' ');

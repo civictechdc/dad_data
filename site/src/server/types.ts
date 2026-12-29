@@ -694,6 +694,8 @@ export interface CountyGridTile {
   /** Share of the county's voters covered when some local offices are missing (< 95%). */
   partialCoverage?: number | null;
   coverageNote?: string | null;
+  /** The number rests on one that is unusual, but not proven wrong. */
+  usesUnusual?: boolean;
 }
 
 export interface VcuJurisdictionRow {
@@ -822,6 +824,8 @@ export interface StateDetailResponse {
   turnouts: StateMeasureCompare[];
   findings: FindingCardSummary[];
   countyGrid: CountyGridTile[];
+  /** No measure has a number for any of its areas that year, as where a state files one report. */
+  noAreaNumbers: boolean;
   furthestCounties: CountyGridTile[];
   rules: Array<{ label: string; value: string; source: string }>;
   changeLog: Array<{

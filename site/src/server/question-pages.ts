@@ -226,11 +226,22 @@ export type Totals = ReturnType<typeof nationalTotals>;
 export function provisionalKpi({ yr, provisionalShare: { rate, numerator, denominator, coverage, offices } }: Totals): Kpis[number] {
   const [value, detail, counts] =
     rate !== null
-      ? [formatCompactNumber(numerator), `Of ${formatCompactNumber(denominator)} backup ballots that offices decided on`, formatCounts(numerator, denominator, 'percent')]
+      ? [formatCompactNumber(numerator), `Of ${formatCompactNumber(denominator)} provisional ballots that offices decided on`, formatCounts(numerator, denominator, 'percent')]
       : offices > 0
-        ? [MISSING_LABEL.few_offices, 'Too few offices gave usable numbers of the backup ballots that they decided on', `No number: ${countOf(offices, 'office')} with ${Math.round(coverage * 100)}% of voters gave usable ones`]
-        : ['No usable number', 'No office gave usable numbers of the backup ballots that it decided on', 'No number'];
+        ? [MISSING_LABEL.few_offices, 'Too few offices gave usable numbers of the provisional ballots that they decided on', `No number: ${countOf(offices, 'office')} with ${Math.round(coverage * 100)}% of voters gave usable ones`]
+        : ['No usable number', 'No office gave usable numbers of the provisional ballots that it decided on', 'No number'];
   return { label: 'Provisional ballots rejected', value, detail: `${detail}, ${yr}`, technical: `${counts} (EAVS ${SURVEY_ITEM_YEAR} E1d ÷ (E1b + E1c + E1d + E1e))` };
+}
+
+/** A map with numbers for only a few states says nothing about the country. */
+const mapWorthShowing = (map: ReturnType<typeof buildStateTileMap> | null) =>
+  map && map.states.filter((s) => s.value !== null).length >= MIN_PEERS ? map : null;
+
+/** How many provisional ballots were rejected: of those decided on, where offices say so, and else of all votes. */
+export function provisionalSentence({ yr, provisional, provisionalShare }: Totals): string {
+  const { rate, numerator, denominator } = provisionalShare;
+  if (rate !== null && numerator !== null && denominator !== null) return `In ${yr}, offices rejected ${numerator.toLocaleString('en-US')} of the ${denominator.toLocaleString('en-US')} provisional ballots they decided on, ${perHundred(rate)}.`;
+  return provisional.rate === null ? '' : `In ${yr}, ${provisional.rate.toFixed(1)} provisional ballots were rejected for every 1,000 votes cast.`;
 }
 
 /** One or two sentences that open a page, built from the national totals. */
@@ -247,8 +258,8 @@ function introFor(slug: string, t: Totals, store: CoreStore): string {
             (t.movedOrDied.rate !== null ? ` Of those, ${perHundredShort(t.movedOrDied.rate)} had moved or died, where offices gave that reason.` : '');
     case 'provisional':
       return t.provisional.rate === null
-        ? 'See where backup ballots at the polls were not counted.'
-        : `In ${t.yr}, ${t.provisional.rate.toFixed(1)} provisional ballots were rejected for every 1,000 votes cast. In some places it was many more.`;
+        ? 'See where provisional ballots were not counted.'
+        : provisionalSentence(t) + ' You get a provisional ballot when the polling place can’t confirm that you may vote there.';
     case 'uocava':
       return t.abroadRejected.rate === null
         ? 'See how many ballots from military and overseas voters were counted.'
@@ -656,7 +667,7 @@ export function buildPage(store: CoreStore, page: PageSpec): QuestionDetailRespo
     latestYear: yr,
     kpis: page.kpis,
     findings: page.findings.map(toCardSummary),
-    tileMap: cfg.tileMeasure ? buildStateTileMap(store, yr, cfg.tileMeasure) : null,
+    tileMap: mapWorthShowing(cfg.tileMeasure ? buildStateTileMap(store, yr, cfg.tileMeasure) : null),
     measures,
     lawsAndCourts: {
       lawEventTotal: allLawEvents.length,

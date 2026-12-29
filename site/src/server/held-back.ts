@@ -64,9 +64,9 @@ export function hasExcludedLocalAnswers(
 
 export function partialAnswersNote(countyName: string, excluded: boolean): string {
   const reason = excluded
-    ? 'some of their answers are missing or left out because we found them wrong'
-    : 'some skipped individual survey questions';
-  return `All local offices inside ${countyName} are included, though ${reason}. That is different from counties missing whole towns.`;
+    ? 'some of their answers are missing, or left out because we found them wrong'
+    : 'some left questions blank';
+  return `Every local office inside ${countyName} is on the federal file, but ${reason}.`;
 }
 
 export type FiledCounts = Partial<Record<HeldCount, number>>;
