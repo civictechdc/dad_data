@@ -17,9 +17,9 @@ from r2_silver_intake.intake.adapters.enr_grain import (
 )
 from r2_silver_intake.intake.oracle import STATE_NAME_TO_ABBR
 
-# Require an actual district code. "Adams" and "District of Columbia" are names.
+# A letter needs a separator so "AD A" is a district and "Ada County" is not.
 _DISTRICT_CODE_RE = re.compile(
-    r"\b(?:state\s+(?:house|senate)|^district|hd|sd|ad|cd)[\s#-]*(?:\d+[a-z]?|[a-z])\b",
+    r"(?:^district|\b(?:state\s+(?:house|senate)|hd|sd|ad|cd))(?:[\s#-]*\d+[a-z]?|[\s#-]+[a-z])\b",
     re.IGNORECASE,
 )
 
@@ -43,11 +43,12 @@ def infer_json_jurisdiction_level(
     municipal_board = "county" not in label and any(
         token in label for token in ("election commission", "board of election", "election board")
     )
+    bucket_level = default_level if default_level in ("statewide", "county", "local") else ""
     return _infer_jurisdiction_level(
         jurisdiction_name,
         state_abbr=state_abbr or STATE_NAME_TO_ABBR.get(_norm(state_name), ""),
         section_key="localResults" if default_level in ("county", "local") else "",
-        fallback_level="local" if default_level == "local" or municipal_board else "county",
+        fallback_level="local" if municipal_board else bucket_level,
     )
 
 

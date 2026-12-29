@@ -67,6 +67,58 @@ def test_explicit_namesake_county_needs_no_peer_to_be_identified() -> None:
     assert frame["is_summary"].tolist() == [False]
 
 
+def test_ada_county_does_not_turn_other_idaho_counties_into_summaries() -> None:
+    data = {
+        "ContestData": [
+            _contest("Statewide", 50),
+            _contest("Ada County", 30),
+            _contest("Canyon County", 20),
+        ]
+    }
+    frame = parse_tally_enr_json(data, source_r2_key="raw/id/tally.json", state_abbr="ID")
+    assert frame["jurisdiction_level"].tolist() == ["statewide", "county", "county"]
+    assert frame["is_summary"].tolist() == [True, False, False]
+    assert frame.loc[~frame.is_summary, "votes"].sum() == 50
+
+
+def test_tally_root_total_and_county_data_count_votes_once() -> None:
+    data = {
+        "ContestData": [_contest("Missouri Total", 25)],
+        "CountyData": [{"CountyName": "Boone", "ContestData": [_contest("", 25)]}],
+    }
+    frame = parse_tally_enr_json(data, source_r2_key="raw/mo/tally.json", state_abbr="MO")
+    assert frame["jurisdiction_name"].tolist() == ["Missouri Total", "Boone"]
+    assert frame["jurisdiction_level"].tolist() == ["statewide", "county"]
+    assert frame["is_summary"].tolist() == [True, False]
+    assert frame.loc[~frame.is_summary, "votes"].sum() == 25
+
+
+def test_vermont_county_and_town_buckets_count_votes_once() -> None:
+    contest = {
+        "ContestName": "Governor",
+        "Counties": [{"CountyName": "Chittenden", "Choices": [{"ChoiceName": "A", "Votes": 42}]}],
+        "Towns": [{"TownName": "Burlington", "Choices": [{"ChoiceName": "A", "Votes": 42}]}],
+    }
+    frame = parse_tally_enr_json(
+        {"ContestData": [contest]}, source_r2_key="raw/vt/tally.json", state_abbr="VT"
+    )
+    assert frame["jurisdiction_name"].tolist() == ["Chittenden", "Burlington"]
+    assert frame["jurisdiction_level"].tolist() == ["county", "local"]
+    assert frame["is_summary"].tolist() == [True, False]
+    assert frame.loc[~frame.is_summary, "votes"].sum() == 42
+
+
+@pytest.mark.parametrize("name", ["Anchorage Municipality", "Municipality of Anchorage"])
+def test_anchorage_is_county_equivalent_even_in_a_municipal_bucket(name: str) -> None:
+    contest = _contest("Statewide", 18)
+    contest["Municipalities"] = [{"Name": name, "Choices": [{"ChoiceName": "A", "Votes": 18}]}]
+    frame = parse_tally_enr_json(
+        {"ContestData": [contest]}, source_r2_key="raw/ak/tally.json", state_abbr="AK"
+    )
+    assert frame["jurisdiction_level"].tolist() == ["statewide", "county"]
+    assert frame["is_summary"].tolist() == [True, False]
+
+
 @pytest.mark.parametrize(
     ("state", "name", "level"),
     [
@@ -76,6 +128,8 @@ def test_explicit_namesake_county_needs_no_peer_to_be_identified() -> None:
         ("MI", "Bloomfield Twp", "local"),
         ("NY", "Election District 5", "precinct"),
         ("AK", "HD 12", "local"),
+        ("NY", "AD1A", "local"),
+        ("NY", "AD A", "local"),
     ],
 )
 def test_district_codes_do_not_override_geographic_labels(

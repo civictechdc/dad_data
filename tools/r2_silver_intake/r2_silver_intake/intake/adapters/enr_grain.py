@@ -110,7 +110,7 @@ def _infer_jurisdiction_level(
     state_abbr: str = "",
     section_key: str = "",
     precinct_name: str = "",
-    fallback_level: str = "county",
+    fallback_level: str = "",
 ) -> str:
     """Infer institutional geographic reporting level within the canonical ENR enum."""
     if (precinct_name or "").strip():
@@ -136,6 +136,8 @@ def _infer_jurisdiction_level(
         return "county"
     if not _LEGISLATIVE_DIST_RE.search(raw) and _PRECINCT_LABEL_RE.search(raw):
         return "precinct"
+    if st == "AK" and "anchorage" in jlow:
+        return "county"
     if " borough" in jlow or " census area" in jlow:
         if st == "AK" or jlow.endswith(" census area"):
             return "county"
@@ -171,9 +173,11 @@ def _infer_jurisdiction_level(
         (" city", " township", " twp", " town", " village", " borough", " municipality")
     ):
         return "local"
+    if fallback_level:
+        return fallback_level
     if st in _NEW_ENGLAND_STATES:
         return "local"
-    return fallback_level
+    return "county"
 
 
 def _norm(label: str) -> str:
