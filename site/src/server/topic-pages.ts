@@ -584,7 +584,7 @@ async function newTopicSpec(
 // ---------------------------------------------------------------------------------------------
 
 /** Every survey reason, plus what offices wrote in, as shares of all rejected ballots in counties with a breakdown. */
-function mailReasonShares(counties: CountyYearRecord[]): Array<{ label: string; value: number; formatted: string }> {
+export function mailReasonShares(counties: CountyYearRecord[]): Array<{ label: string; value: number; formatted: string }> {
   const answered = counties.filter((c) => c.mailRej && c.mailRejReasons?.length);
   const rejected = answered.reduce((sum, c) => sum + c.mailRej!, 0);
   if (rejected === 0) return [];

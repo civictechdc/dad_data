@@ -6,6 +6,7 @@
 
 import { INCONSISTENT } from '../inconsistent.js';
 import { erratumMatchesPlace } from './analytics.js';
+import { covers } from './blanked-numbers.js';
 import { plainErratum, withBasis } from './errata-text.js';
 import { evidenceFor, evidenceInBrief, type ErrorPlace } from './erratum-parts.js';
 import { OFFICE_COLUMNS } from './offices.js';
@@ -109,9 +110,6 @@ const COUNT_COLUMNS: Record<HeldCount, string[]> = {
 };
 
 const isStateOnly = (count: HeldCount) => (STATE_ONLY as readonly HeldCount[]).includes(count);
-
-/** A pattern is one column, or the start of several with a star after it. */
-const covers = (pattern: string, column: string) => (pattern.endsWith('*') ? column.startsWith(pattern.slice(0, -1)) : pattern === column);
 
 function countsIn(patterns: string[]): HeldCount[] {
   return (Object.keys(COUNT_COLUMNS) as HeldCount[]).filter((count) =>
