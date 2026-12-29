@@ -1,7 +1,7 @@
 """Names the rows that look wrong in one build of the answer tables, but not in the one before it.
 
 Without the sources that aren't public, `answers.py --allow-missing` names rows on every build that
-only look wrong for that reason. A row that is new came with the change.
+only look wrong for that reason. A row or header-only count growth that is new came with the change.
 """
 
 from __future__ import annotations
@@ -11,18 +11,88 @@ import re
 import sys
 
 START = "These rows look wrong:"
+_COUNT_SUFFIX = re.compile(r" \((\d+)\)$")
+_DECIMAL = re.compile(r" -?\d+\.\d+")
 
 
-def named_rows(output: str) -> list[str]:
-    """The rows that `answers.py` printed. Decimal numbers and counts change without a new row."""
+def _format_header(header: str, count: int | None) -> str:
+    return f"{header} ({count})" if count is not None else header
+
+
+def parse_blocks(output: str) -> dict[str, tuple[int | None, list[str]]]:
+    """Parse violation output into `{rule_header: (count, normalized_detail_rows)}`.
+
+    Decimal numbers inside indented detail rows are stripped so float drift without a new row
+    stays quiet, while rule counts are kept for header-only checks and detail rows stay scoped to
+    their parent rule header.
+    """
     _, _, listed = output.partition(START)
-    rows = (re.sub(r" -?\d+\.\d+| \(\d+\)$", "", line) for line in listed.splitlines())
-    return [row for row in rows if row.strip()]
+    blocks: dict[str, tuple[int | None, list[str]]] = {}
+    current: str | None = None
+    for raw in listed.splitlines():
+        if not raw.strip():
+            continue
+        if raw.startswith(" ") and current is not None:
+            blocks[current][1].append(_DECIMAL.sub("", raw))
+            continue
+        match = _COUNT_SUFFIX.search(raw)
+        header = raw[: match.start()] if match else raw
+        count = int(match.group(1)) if match else None
+        if header not in blocks:
+            blocks[header] = (count, [])
+        else:
+            prev_count, prev_rows = blocks[header]
+            merged = (
+                max(c for c in (prev_count, count) if c is not None)
+                if prev_count is not None or count is not None
+                else None
+            )
+            blocks[header] = (merged, prev_rows)
+        current = header
+    return blocks
 
 
 def new_rows(before: str, after: str) -> list[str]:
-    known = set(named_rows(before))
-    return [row for row in dict.fromkeys(named_rows(after)) if row not in known]
+    """Return rule headers and detail rows that are new or grew relative to `before`."""
+    before_blocks = parse_blocks(before)
+    after_blocks = parse_blocks(after)
+    found: list[str] = []
+
+    for header, (after_count, after_rows) in after_blocks.items():
+        unique_after = list(dict.fromkeys(after_rows))
+        if header not in before_blocks:
+            found.append(_format_header(header, after_count))
+            found.extend(unique_after)
+            continue
+
+        before_count, before_rows = before_blocks[header]
+        if unique_after and before_rows:
+            known = set(before_rows)
+            unseen = [row for row in unique_after if row not in known]
+            if unseen:
+                found.append(_format_header(header, after_count))
+                found.extend(unseen)
+            elif (
+                after_count is not None and before_count is not None and after_count > before_count
+            ):
+                found.append(f"{header} ({before_count} -> {after_count})")
+        elif unique_after and not before_rows:
+            # Rule transitioned from header-only to detail rows; fail closed so rows are visible.
+            found.append(_format_header(header, after_count))
+            found.extend(unique_after)
+        elif not unique_after and before_rows:
+            # Rule lost detail-row visibility; flag so future regressions cannot hide silently.
+            if after_count is not None and before_count is not None and after_count > before_count:
+                found.append(f"{header} ({before_count} -> {after_count})")
+            else:
+                found.append(_format_header(header, after_count))
+        elif after_count is not None and before_count is not None:
+            if after_count > before_count:
+                found.append(f"{header} ({before_count} -> {after_count})")
+        elif after_count is not None and before_count is None:
+            found.append(_format_header(header, after_count))
+
+    return found
 
 
 if __name__ == "__main__":
