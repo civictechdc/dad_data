@@ -910,10 +910,10 @@ def test_mart5_general_archive_counts_preserve_state_years() -> None:
     ]
 
 
-def test_legacy_certified_complete_parquets_work_in_source_contracts_and_answers(
+def test_precinct_reporting_flags_map_directly_and_keep_answer_fallback(
     tmp_path: Path,
 ) -> None:
-    """Pinned legacy Parquets execute via source contracts & answers.py to new flag names."""
+    """Source contracts map native flags directly; answers.py still reads legacy names."""
     from ddk.contract_run import write_job
 
     data_dir, raw_dir, src_out = tmp_path / "data", tmp_path / "raw_text", tmp_path / "src_out"
@@ -926,24 +926,24 @@ def test_legacy_certified_complete_parquets_work_in_source_contracts_and_answers
         ("silver_coverage_rollup", "enr_all_precincts_reported", "enr_is_certified_complete"),
     ):
         pq_path = data_dir / "external" / f"{name}.parquet"
-        tbl = pq.read_table(pq_path)
-        pq.write_table(
-            tbl.rename_columns([old_col if c == new_col else c for c in tbl.column_names]), pq_path
-        )
         txt = read.raw_table(str(pq_path), {"format": "parquet"}, pq_path.read_bytes())
         contract = json.loads((answers.ROOT / "sources" / f"{name}.json").read_text())
         read.refuse_absent(contract, [(contract["servers"][0], txt.column_names)])
         pq.write_table(txt, raw_out := raw_dir / f"{name}_raw.parquet")
         raw_paths[name] = [raw_out]
+        tbl = pq.read_table(pq_path)
+        pq.write_table(
+            tbl.rename_columns([old_col if c == new_col else c for c in tbl.column_names]), pq_path
+        )
 
     inv = load_project(answers.ROOT / "project.ddk.json")
     src_job, _ = write_job(
         inv, [t for t in plan_tables(inv) if t.name in raw_paths], raw_paths, src_out
     )
     sql = {step["name"]: step["sql"] for step in src_job["steps"]}
-    assert "yes(raw.is_certified_complete)" in sql["silver_enr_ballot_mode_rollup"]
+    assert "is_certified_complete" not in sql["silver_enr_ballot_mode_rollup"]
     assert 'AS "all_precincts_reported"' in sql["silver_enr_ballot_mode_rollup"]
-    assert "yes(raw.enr_is_certified_complete)" in sql["silver_coverage_rollup"]
+    assert "enr_is_certified_complete" not in sql["silver_coverage_rollup"]
     assert 'AS "enr_all_precincts_reported"' in sql["silver_coverage_rollup"]
 
     docspec_bin = shutil.which(answers.DOCSPEC) or (

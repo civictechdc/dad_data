@@ -30,7 +30,7 @@ The **answer tables**, such as mail ballots, combine many sources. Their SQL is 
 You need [uv](https://docs.astral.sh/uv/) and Rust.
 
 ```sh
-cargo install --locked --git https://github.com/Formspec-Labs/docspec-rs --rev da0b6ff docspec
+cargo install --locked --git https://github.com/Formspec-Labs/docspec-rs --rev 81882b6 docspec
 uv run ddk run project.ddk.json --output out --docspec "$(which docspec)" --limits limits.json
 uv run python answers.py --allow-missing
 ```

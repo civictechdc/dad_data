@@ -1183,7 +1183,9 @@
   },
   "state_election_legislation": {
     "limitations": [
-      "LegiScan and the National Conference of State Legislatures choose election bills with different rules, so both counts and their difference appear side by side.",
+      "An introduced bill is not enacted law, so the table counts the two apart.",
+      "LegiScan and the National Conference of State Legislatures choose election bills by different rules, so the table has both counts and their difference.",
+      "LegiScan's numbers put all bills of a two-year session in its first year. In a state with such sessions, one year can look very busy and the next almost empty.",
       "Federal Congress rows appear under US with an empty state code and no state-legislature counts from the National Conference of State Legislatures.",
       "Territories are not covered, and an empty cell means a source has no count for that year, not zero bills."
     ],

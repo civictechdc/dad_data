@@ -25,16 +25,13 @@ jobs:
       - run: uv run ddk check answers.ddk.json
       - run: python3 -S -B .agents/skills/dad-data-expert-refactor-swarm/scripts/audit_context_briefs.py --repo-root "$PWD"
       - run: python3 -S -B -m unittest discover -s .agents/skills/dad-data-expert-refactor-swarm/scripts -p 'test_*.py' -v
-  # Builds the answer tables from the public sources, so their SQL is known to run. Numbers that need
-  # a source that isn't public are empty, so the rules name many rows every time. Only a row that they
-  # don't name in the build of the commit before stops the job. That one came with the change.
-  build:
+  # Runs the shared functions and the tables' SQL in DocSpec on made-up rows. Beside `build`, not before it,
+  # because it takes about four minutes and `build` doesn't need its result.
+  sql_tests:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 2
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
@@ -71,6 +68,22 @@ jobs:
           )
           mapfile -t DOCSPEC_TESTS <<< "$RAW_DOCSPEC_TESTS"
           uv run pytest -rs "${DOCSPEC_TESTS[@]}"
+  # Builds the answer tables from the public sources, so their SQL is known to run. Numbers that need
+  # a source that isn't public are empty, so the rules name many rows every time. Only a row that they
+  # don't name in the build of the commit before stops the job. That one came with the change.
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+      - run: uv sync --locked
+      - uses: ./.github/actions/docspec
       - name: Resolve published catalog manifest key
         id: published-key
         run: |
@@ -102,8 +115,16 @@ jobs:
           key: published-parquets-${{ steps.published-key.outputs.manifest_sha }}
           restore-keys: |
             published-parquets-
-      # The answer tables start from the survey, so build it the way this commit does.
-      - run: uv run ddk run project.ddk.json timeseries eavs_geo_bridge survey_missing_answers --output out --docspec "$HOME/.cargo/bin/docspec" --limits limits.json
+      # The answer tables start from the survey, so build it the way this commit does. The key names every
+      # file that decides its numbers, so a change to one of them builds it again.
+      - name: Get the survey tables that the same files built before
+        id: survey
+        uses: actions/cache@v4
+        with:
+          path: out/data
+          key: survey-tables-${{ hashFiles('sources/**', 'shared/**', 'functions/**', 'answers/assets/**', 'read.py', 'publish_gates.py', 'project.ddk.json', 'limits.json', 'uv.lock', '.github/actions/docspec/action.yml') }}
+      - if: steps.survey.outputs.cache-hit != 'true'
+        run: uv run ddk run project.ddk.json timeseries eavs_geo_bridge survey_missing_answers --output out --docspec "$HOME/.cargo/bin/docspec" --limits limits.json
       - name: Build public answer tables
         shell: bash # stops at an error before the pipe too
         run: uv run python answers.py --allow-missing | tee after.txt

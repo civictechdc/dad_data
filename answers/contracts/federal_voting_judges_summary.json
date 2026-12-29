@@ -3,10 +3,10 @@
   "kind": "DataContract",
   "id": "urn:dad-data:contract:federal_voting_judges_summary",
   "version": "1.0.0",
-  "name": "Federal voting lawsuits and Article III judicial benches by circuit and state",
+  "name": "Voting-rights lawsuits and federal judges by state and year",
   "status": "active",
   "description": {
-    "purpose": "Yearly counts of federal trial-court voting-rights lawsuits (FJC Integrated Database NOS=441) alongside active and senior Article III district and appellate judge counts and appointing-president party shares.",
+    "purpose": "Voting-rights lawsuits filed in federal trial courts each year, next to the number of judges on the trial and appeals courts and the party of the president who appointed them.",
     "limitations": "Strictly U.S. government public-domain Federal Judicial Center data only (derived from purcell_litigation_cases rows with source_feed='fjc_idb_nos_441' and federated_fjc_judges); Supreme Court Database (SCDB, CC BY-NC 3.0 US) records are excluded from this CC BY 4.0 table and stay federated via catalog.json peers. Unmatched case keys (such as rows with blank CIRCUIT labeled 'UNKNOWN' or territorial Article IV courts without Article III district bench rows) stay visible with has_fjc_district_bench_row=False. Circuit-level appellate bench columns (circuit_*) repeat the multi-state circuit bench across every state in that circuit and MUST NEVER be summed across states."
   },
   "schema": [

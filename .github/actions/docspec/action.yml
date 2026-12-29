@@ -8,7 +8,7 @@ runs:
       uses: actions/cache@v4
       with:
         path: ~/.cargo/bin/docspec
-        key: docspec-da0b6ffcaa9be1aa9d47c3ee73643461ec5fa613-${{ runner.os }}
+        key: docspec-81882b677b2bc8074866f47ee76d5e74dc00d3d3-${{ runner.os }}
     # Our tables are small, so a build that compiles faster is worth more than one that runs faster.
     - name: Install docspec
       shell: bash
@@ -42,7 +42,7 @@ runs:
             command -v protoc >/dev/null 2>&1
           fi
           rm -f "$HOME/.cargo/bin/docspec"
-          cargo install --locked --git https://github.com/Formspec-Labs/docspec-rs --rev da0b6ffcaa9be1aa9d47c3ee73643461ec5fa613 docspec
+          cargo install --locked --git https://github.com/Formspec-Labs/docspec-rs --rev 81882b677b2bc8074866f47ee76d5e74dc00d3d3 docspec
           test -x "$HOME/.cargo/bin/docspec"
         fi
     - name: Add cargo bin to PATH

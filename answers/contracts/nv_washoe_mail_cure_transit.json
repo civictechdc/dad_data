@@ -3,10 +3,10 @@
   "kind": "DataContract",
   "id": "urn:dad-data:contract:nv_washoe_mail_cure_transit",
   "version": "1.0.0",
-  "name": "Washoe County Nevada mail cure, transit-day buckets, and military and overseas counts (k>=11)",
+  "name": "Mail ballots in Washoe County, Nevada: signature fixes, days to come back, military and overseas",
   "status": "active",
   "description": {
-    "purpose": "Disclosure-controlled (k >= 11) signature cure status, send-to-return transit-day buckets, and military and overseas counts for Washoe County, Nevada mail ballots.",
+    "purpose": "Mail ballots in Washoe County, Nevada, counted in three ways: by whether a signature problem was fixed, by the days between mailing and return, and by whether the voter is in the military or overseas. Groups under 11 ballots are hidden.",
     "limitations": "Companion table to mail ballot status counts built from privacy-protected aggregate mirrors with no personal voter records. Transit-day buckets include time a voter held the ballot at home and do not measure postal transit time alone. Counts in cells with fewer than 11 records or complementary disclosure cells stay empty to protect voter privacy."
   },
   "schema": [
@@ -16,7 +16,7 @@
       "physicalName": "nv_washoe_mail_cure_transit.parquet",
       "logicalType": "object",
       "physicalType": "parquet",
-      "dataGranularityDescription": "One Washoe County election, metric kind (cure_status, transit_bucket, or uocava_flag), and metric value.",
+      "dataGranularityDescription": "One group of ballots in one Washoe County election: a signature status, a range of days, or military and overseas or not.",
       "properties": [
         {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
         {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},

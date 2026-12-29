@@ -22,8 +22,8 @@
           "value": {
             "by_hand": true,
             "format": "parquet",
-            "sha256": "11b75a45ca4a3f14d8f873059dfe1e749f26180e1105764919bb3ea7e61152b5",
-            "mirror_key": "raw/dad_data_mirrors/11b75a45ca4a3f14d8f873059dfe1e749f26180e1105764919bb3ea7e61152b5/silver_coverage_rollup.parquet"
+            "sha256": "05bad99f97784ea584056d50d2ec5a30ac78d40ed8d94aae7866fc8e50712ffd",
+            "mirror_key": "raw/dad_data_mirrors/05bad99f97784ea584056d50d2ec5a30ac78d40ed8d94aae7866fc8e50712ffd/silver_coverage_rollup.parquet"
           }
         }
       ]
@@ -52,7 +52,7 @@
         {"name": "cvr_residual_reporting_mode", "logicalType": "string", "physicalType": "Utf8", "description": "Residual-vote reporting mode of the best available ballot-record archive."},
         {"name": "cvr_reconciliation_grade", "logicalType": "string", "physicalType": "Utf8", "description": "How closely the best available ballot-record archive agrees with official results, left empty when no archive is available or its total is hidden for privacy."},
         {"name": "has_enr", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether a structured election-results feed exists for this place and election.", "required": true},
-        {"name": "enr_all_precincts_reported", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether all archived results for this place and election show complete precinct reporting. This flag does not establish legal certification.", "required": true, "transformLogic": "yes(raw.enr_is_certified_complete)"},
+        {"name": "enr_all_precincts_reported", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether all archived results for this place and election show complete precinct reporting. This flag does not establish legal certification.", "required": true},
         {"name": "enr_has_ballot_modes", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether the archived election-results feed splits votes by voting method.", "required": true},
         {"name": "official_pdf_doc_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Total official election PDF reports archived for this place and election.", "required": true},
         {"name": "official_audit_pdf_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Official post-election audit PDF reports archived for this place and election.", "required": true},

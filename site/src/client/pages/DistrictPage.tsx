@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
-import type { DistrictDetailResponse } from '../../server/types';
+import type { DistrictDetailResponse, DistrictManskiBounds } from '../../server/types';
 import { SortableTable } from '../components/SortableTable';
 import { MeasureLink, type MeasureView } from '../components/PlaceText';
 import { countyPath } from '../../places';
@@ -18,6 +18,29 @@ import { useLatest } from '../use-latest';
 /** A county wholly in one district has a share of exactly 1. */
 const sharePart = (share: number) => (share === 1 ? 'All' : roughShare(share));
 const pct = (v: number | null | undefined) => formatMeasureValue(v ?? null, 'percent');
+const n = (v: number) => v.toLocaleString('en-US');
+
+/** Why a number by ZIP code gives only a range for the district. */
+function zipGaps(z: DistrictManskiBounds): string {
+  return [
+    z.splitZctas > 0 && (z.splitZctas === 1 ? '1 ZIP code crosses its border' : `${n(z.splitZctas)} ZIP codes cross its border`),
+    z.unassignedVapShare > 0 && `${pct(z.unassignedVapShare)} of its adults live outside any ZIP code area on the Census map`,
+  ].filter(Boolean).join(', and ');
+}
+
+function zipFit(z: DistrictManskiBounds): string {
+  const inside = z.splitZctas > 0
+    ? `${pct(z.exactUnsplitVapShare)} of its adults live in ZIP codes that lie wholly inside it.`
+    : `No ZIP code crosses its border.`;
+  const gaps = zipGaps(z);
+  return gaps
+    ? `${inside} But ${gaps}, so a number that we only have by ZIP code gives a range here, not one answer.`
+    : `${inside} So numbers by ZIP code add up exactly.`;
+}
+
+function zipRange(z: DistrictManskiBounds): string {
+  return [...new Set([pct(z.manskiLbP50), pct(z.manskiUbP50)])].join(' to ');
+}
 
 export function DistrictPage({
   initialData = null,
@@ -178,7 +201,7 @@ export function DistrictPage({
                   {showNumbers && (
                     <p className="font-mono-data text-[12px] text-[var(--ink-muted)] m-0 mt-1 break-words">
                       {m.p25 !== null && m.p75 !== null ? `Middle half of districts: ${pct(m.p25)} to ${pct(m.p75)}` : 'Middle half not available'}
-                      {m.low !== null && m.high !== null ? ` · Bounds: ${pct(m.low)} to ${pct(m.high)}` : ''}
+                      {m.low !== null && m.high !== null ? ` · Range: ${pct(m.low)} to ${pct(m.high)}` : ''}
                       {' · Source: mart-8-cd-rollups-cvr-forensics'}
                     </p>
                   )}
@@ -247,48 +270,28 @@ export function DistrictPage({
         {manski && (
           <section aria-labelledby="district-manski-heading" className="dd-card p-5 sm:p-6 space-y-4 min-w-0">
             <div>
-              <p className="eyebrow m-0 mb-1">
-                {manski.congressLabel} · 2020 Census voting-age population (18+)
-              </p>
+              <p className="eyebrow m-0 mb-1">{manski.congressLabel} · ZIP code areas and adults from the 2020 Census</p>
               <h2 id="district-manski-heading" className="font-serif text-[24px] font-semibold m-0 mb-2">
-                How closely do ZIP code areas line up with this district?
+                How well do ZIP codes fit this district?
               </h2>
-              <p className="text-[15px] text-[var(--ink-soft)] m-0 max-w-[72ch]">
-                {manski.splitZctas === 0
-                  ? manski.unassignedVapShare > 0
-                    ? `All ${manski.zctasTotal.toLocaleString('en-US')} ZIP code areas covering ${data.name} sit wholly inside it, covering ${pct(manski.exactUnsplitVapShare)} of voting-age adults (18+). The remaining ${pct(manski.unassignedVapShare)} live in 2020 Census blocks outside ZIP code areas, so a 50% ZIP-level share carries structural Manski bounds of ${pct(manski.manskiLbP50)} to ${pct(manski.manskiUbP50)}.`
-                    : `All ${manski.zctasTotal.toLocaleString('en-US')} ZIP code areas covering ${data.name} sit wholly inside it, covering ${pct(manski.exactUnsplitVapShare)} of voting-age adults (18+).`
-                  : `${pct(manski.exactUnsplitVapShare)} of voting-age adults (18+) in ${data.name} live in ZIP code areas wholly inside this district (${manski.unsplitZctas.toLocaleString('en-US')} of ${manski.zctasTotal.toLocaleString('en-US')} ZIP areas). Because ${manski.splitZctas.toLocaleString('en-US')} ZIP areas cross district lines, a 50% ZIP-level share has structural Manski bounds of ${pct(manski.manskiLbP50)} to ${pct(manski.manskiUbP50)} rather than a single point estimate.`}
-              </p>
+              <p className="text-[15px] text-[var(--ink-soft)] m-0 max-w-[72ch]">{zipFit(manski)}</p>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="bg-[var(--paper-sunk)] border border-[var(--line)] rounded-[6px] p-4 min-w-0">
-                <div className="eyebrow">Unsplit ZIP-area adults</div>
-                <div className="font-serif text-[26px] font-semibold text-[var(--ink)] mt-1">
-                  {pct(manski.exactUnsplitVapShare)}
-                </div>
-                <div className="font-mono-data text-[12px] text-[var(--ink-muted)] mt-1">
-                  {manski.unsplitZctas.toLocaleString('en-US')} of {manski.zctasTotal.toLocaleString('en-US')} ZIP areas wholly inside
-                </div>
+                <div className="eyebrow">Adults in ZIP codes wholly inside</div>
+                <div className="font-serif text-[26px] font-semibold text-[var(--ink)] mt-1">{pct(manski.exactUnsplitVapShare)}</div>
+                <div className="font-mono-data text-[12px] text-[var(--ink-muted)] mt-1">{n(manski.unsplitZctas)} of {n(manski.zctasTotal)} ZIP codes</div>
               </div>
               <div className="bg-[var(--paper-sunk)] border border-[var(--line)] rounded-[6px] p-4 min-w-0">
-                <div className="eyebrow">Structural bounds at 50%</div>
-                <div className="font-serif text-[26px] font-semibold text-[var(--ink)] mt-1">
-                  {pct(manski.manskiLbP50)} to {pct(manski.manskiUbP50)}
-                </div>
-                <div className="font-mono-data text-[12px] text-[var(--ink-muted)] mt-1">
-                  Interval width: {pct(manski.manskiWidthP50)}
-                </div>
+                <div className="eyebrow">Example: half of the adults in every ZIP code</div>
+                <div className="font-serif text-[26px] font-semibold text-[var(--ink)] mt-1">{zipRange(manski)}</div>
+                <div className="font-mono-data text-[12px] text-[var(--ink-muted)] mt-1">If half of them voted by mail, the district’s own share would be {zipRange(manski).includes(' to ') ? 'somewhere in this range' : 'exactly this'}</div>
               </div>
               <div className="bg-[var(--paper-sunk)] border border-[var(--line)] rounded-[6px] p-4 min-w-0">
-                <div className="eyebrow">HUD crosswalk disagreements</div>
-                <div className="font-serif text-[26px] font-semibold text-[var(--ink)] mt-1">
-                  {manski.hudContradictedZctaCount.toLocaleString('en-US')}
-                </div>
-                <div className="font-mono-data text-[12px] text-[var(--ink-muted)] mt-1">
-                  ZIP areas where HUD Q3 2026 differs from 2020 Census blocks
-                </div>
+                <div className="eyebrow">ZIP codes that two lists place differently</div>
+                <div className="font-serif text-[26px] font-semibold text-[var(--ink)] mt-1">{n(manski.hudContradictedZctaCount)}</div>
+                <div className="font-mono-data text-[12px] text-[var(--ink-muted)] mt-1">The housing department’s list (HUD, third quarter of 2026) doesn’t fit the Census</div>
               </div>
             </div>
 
@@ -297,16 +300,16 @@ export function DistrictPage({
                 data-testid="district-manski-numbers"
                 className="m-0 pt-3 border-t border-[var(--line)] grid gap-x-4 gap-y-1.5 sm:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] font-mono-data text-[12px]"
               >
-                <dt className="text-[var(--ink-muted)]">2020 Census voting-age population (18+)</dt>
-                <dd className="m-0 text-[var(--ink)]">{manski.totalVap.toLocaleString('en-US')}</dd>
-                <dt className="text-[var(--ink-muted)]">Split ZIP-area adult share</dt>
+                <dt className="text-[var(--ink-muted)]">Adults in the district (18 and older)</dt>
+                <dd className="m-0 text-[var(--ink)]">{n(manski.totalVap)}</dd>
+                <dt className="text-[var(--ink-muted)]">In ZIP codes that cross its border</dt>
                 <dd className="m-0 text-[var(--ink)]">{pct(manski.splitVapShare)}</dd>
-                <dt className="text-[var(--ink-muted)]">Unassigned adult share (outside ZCTAs)</dt>
+                <dt className="text-[var(--ink-muted)]">Outside any ZIP code area</dt>
                 <dd className="m-0 text-[var(--ink)]">{pct(manski.unassignedVapShare)}</dd>
-                <dt className="text-[var(--ink-muted)]">Worst-case sharp Manski width</dt>
-                <dd className="m-0 text-[var(--ink)]">{pct(manski.manskiMaxSharpWidth)}</dd>
-                <dt className="text-[var(--ink-muted)]">HUD tract-file disagreements</dt>
-                <dd className="m-0 text-[var(--ink)]">{manski.hudTractDisagreeZctaCount.toLocaleString('en-US')}</dd>
+                <dt className="text-[var(--ink-muted)]">Widest range a number by ZIP code can leave</dt>
+                <dd className="m-0 text-[var(--ink)]">{(manski.manskiMaxSharpWidth * 100).toFixed(1)} points</dd>
+                <dt className="text-[var(--ink-muted)]">ZIP codes where HUD’s list doesn’t fit its own list by Census tract</dt>
+                <dd className="m-0 text-[var(--ink)]">{n(manski.hudTractDisagreeZctaCount)}</dd>
                 <dt className="text-[var(--ink-muted)]">Source table</dt>
                 <dd className="m-0 text-[var(--ink)] break-words">cd-zcta-manski-bounds ({manski.congressLabel})</dd>
               </dl>
@@ -316,7 +319,7 @@ export function DistrictPage({
               to="/data/cd-zcta-manski-bounds"
               className="inline-flex items-center min-h-[44px] text-[14px] font-medium text-[var(--blue)] underline underline-offset-2"
             >
-              Open the ZIP-to-district Manski bounds table
+              Open the table on ZIP codes and districts
             </Link>
           </section>
         )}
@@ -330,17 +333,12 @@ export function DistrictPage({
             ...(hasOtherLines
               ? [`We use the district lines of the ${data.congress}th Congress for every year. In ${data.year}, this area may have been in a different district.`]
               : []),
+            ...(manski?.requiresManskiBounds
+              ? [`A number by ZIP code can’t say exactly what happened in this district, because ${zipGaps(manski)}.`]
+              : []),
             ...(manski && manski.hudContradictedZctaCount > 0
-              ? [`In the ${manski.congressLabel}, ${manski.hudContradictedZctaCount.toLocaleString('en-US')} ZIP code ${manski.hudContradictedZctaCount === 1 ? 'area' : 'areas'} here disagreed between 2020 Census block counts and HUD’s Q3 2026 ZIP-to-district file. Structural bounds come from 2020 Census block voting-age population (18+), not a single point estimate.`]
-              : manski && manski.requiresManskiBounds
-                ? [
-                    manski.splitZctas > 0 && manski.unassignedVapShare > 0
-                      ? `Because ZIP code areas cross congressional district lines and some 2020 Census blocks sit outside ZIP code areas in the ${manski.congressLabel}, ZIP-level figures produce structural identification bounds from 2020 Census block voting-age population (18+), rather than a single point estimate.`
-                      : manski.splitZctas > 0
-                        ? `Because ZIP code areas cross congressional district lines in the ${manski.congressLabel}, ZIP-level figures produce structural identification bounds from 2020 Census block voting-age population (18+), rather than a single point estimate.`
-                        : `In the ${manski.congressLabel}, no ZIP code area crosses this district’s border, but ${pct(manski.unassignedVapShare)} of voting-age adults (18+) live in 2020 Census blocks outside ZIP code areas. ZIP-level figures therefore produce structural identification bounds rather than a single point estimate.`,
-                  ]
-                : []),
+              ? [`For ${manski.hudContradictedZctaCount === 1 ? '1 ZIP code' : `${n(manski.hudContradictedZctaCount)} ZIP codes`} here, the housing department’s list and the 2020 Census don’t agree on the district. We use the Census.`]
+              : []),
           ]}
         />
 
@@ -348,7 +346,7 @@ export function DistrictPage({
           id="district-companion-tables"
           tables={companionTables}
           heading={`More tables covering ${data.name}`}
-          intro="Published congressional-district datasets behind the estimates and structural bounds above."
+          intro="The tables behind the numbers above, to read or download."
         />
 
         <section aria-labelledby="district-next-heading" className="border-t border-[var(--line)] pt-8">
