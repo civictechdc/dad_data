@@ -81,8 +81,6 @@ COUNTIES = {
         {"ALL": (210, 22), "WHITE": (60, 0), "BLACK": (50, 11), "HISPANIC": (100, 11)}, 22 / 210, in_points("0/60", "11/50", "11/100"),
     ),
     "no one else left the list": ({"ALL": (1100, 120), **THREE, "OTHER": (100, 0)}, 120 / 1100, THE_GAPS),
-    "a small group hides among others": ({"ALL": (1170, 140), **THREE, "ASIAN_PI": (135, 15), "AIAN": (35, 5)}, 140 / 1170, THE_GAPS),
-    "of two that add up to 12 one could be 11": ({"ALL": (1100, 132), **THREE, "OTHER": (50, 6), "ASIAN_PI": (50, 6)}, 0.12, THE_GAPS),
     # What a reader could work out from the county's total and a gap.
     "7 removals, as 50/401 and 50/503 are the only whole numbers that fit the gap": (
         {"ALL": (1100, 127), **THREE, "WHITE": (503, 50), "BLACK": (401, 50), "OTHER": (50, 3), "ASIAN_PI": (46, 4)}, 127 / 1100, NO_GAPS,
@@ -90,6 +88,19 @@ COUNTIES = {
     "7 removals in two hidden groups": ({"ALL": (1100, 127), **THREE, "OTHER": (50, 3), "ASIAN_PI": (50, 4)}, 127 / 1100, NO_GAPS),
     "a group that nobody left hides nothing": ({"ALL": (1100, 123), **THREE, "AIAN": (50, 3), "OTHER": (50, 0)}, 123 / 1100, NO_GAPS),
     "two that add up to 11 are each under 11": ({"ALL": (1100, 131), **THREE, "OTHER": (50, 6), "ASIAN_PI": (50, 5)}, 131 / 1100, NO_GAPS),
+    "two that add up to 12 can't both be 11": ({"ALL": (1100, 132), **THREE, "OTHER": (50, 6), "ASIAN_PI": (50, 6)}, 0.12, NO_GAPS),
+    "20 of two groups of 22 left, and only 10 and 10 hides both": (
+        {"ALL": (1044, 140), **THREE, "OTHER": (22, 10), "ASIAN_PI": (22, 10)}, 140 / 1044, NO_GAPS,
+    ),
+    # A number of 11 or more is there to read in the list of changes, so it hides nothing.
+    "10 of 20 others left, as 13 of the 23 left over are shown": (
+        {"ALL": (999, 152), "WHITE": (503, 50), "BLACK": (401, 50), "HISPANIC": (60, 29), "OTHER": (20, 10), "AIAN": (15, 13)}, 152 / 999, NO_GAPS,
+    ),
+    "the same, and 5 of a group of 100 left, as 95 are shown to have stayed": (
+        {"ALL": (1099, 157), "WHITE": (503, 50), "BLACK": (401, 50), "HISPANIC": (60, 29), "OTHER": (20, 10), "AIAN": (15, 13), "ASIAN_PI": (100, 5)},
+        157 / 1099, NO_GAPS,
+    ),
+    "a small group next to a large one": ({"ALL": (1170, 140), **THREE, "ASIAN_PI": (135, 15), "AIAN": (35, 5)}, 140 / 1170, NO_GAPS),
     "one group alone is what is left over": ({"ALL": (1100, 125), **THREE, "OTHER": (100, 5)}, 125 / 1100, NO_GAPS),
     "everyone in a small group left, as did everyone else left over": (
         {"ALL": (1024, 144), **THREE, "AIAN": (4, 4), "OTHER": (20, 20)}, 144 / 1024, NO_GAPS,
@@ -133,30 +144,29 @@ def test_no_gap_gives_a_small_group_away(build, hide: bool) -> None:
 
 def test_a_number_that_the_source_hides_leaves_no_rate_and_no_gap(build) -> None:
     """Every sum with a hidden number is unknown, however large the rest of it is. A mark or a missing number is enough to hide it."""
-    county = {"ALL": (2000, 200), **THREE, "OTHER": (500, 45), "AIAN": (500, 35)}
-    one_other = {"ALL": (1100, 150), **THREE, "OTHER": (100, 30)}
-
-    def hiding(race: str, fips: str, groups: dict, voters=None, is_hidden=True) -> list[dict]:
-        rows = a_list(fips, groups)
-        hidden = {"change": "inactive_to_removed", "voters": voters, "is_hidden": is_hidden}
-        return [*rows, next(row for row in rows if row["race"] == race) | hidden]
-
-    lists = [
-        *hiding("ALL", "37001", county),
-        *hiding("BLACK", "37003", county, is_hidden=False),
-        *hiding("BLACK", "37009", county, voters=50),
-        *hiding("OTHER", "37005", county),
-        # One group alone is left over, so the number that is hidden could be worked out from the rest.
-        *hiding("OTHER", "37007", one_other),
+    others = {**THREE, "OTHER": (500, 45), "AIAN": (500, 35)}
+    hidden = {"change": "inactive_to_removed", "voters": None, "is_hidden": True}
+    # Which groups hide a number, how many more voters left than the other numbers show, and the county's rate and gaps.
+    cases = [
+        ("ALL", hidden, 0, None, NO_GAPS),
+        ("BLACK", hidden | {"is_hidden": False}, 0, 0.1, NO_GAPS),
+        ("BLACK", hidden | {"voters": 50}, 0, 0.1, NO_GAPS),
+        # One group alone is left over, so the number that it hides could be worked out from the rest, small or not.
+        ("OTHER", hidden, 5, 205 / 2005, NO_GAPS),
+        ("OTHER", hidden, 30, 230 / 2030, NO_GAPS),
+        # Two groups hide their numbers behind each other, if there are 11 voters for each.
+        ("OTHER AIAN", hidden, 21, 221 / 2021, NO_GAPS),
+        ("OTHER AIAN", hidden, 22, 222 / 2022, THE_GAPS),
     ]
-    scores = [SCORE | {"county_fips_2022": f"3700{i}"} for i in (1, 3, 5, 7, 9)]
-    assert churn(build, scores, lists, (RATE, *GAPS)) == {
-        (2026, "37001"): (None, *NO_GAPS),
-        (2026, "37003"): (0.1, *NO_GAPS),
-        (2026, "37005"): (0.1, *THE_GAPS),
-        (2026, "37007"): (150 / 1100, *NO_GAPS),
-        (2026, "37009"): (0.1, *NO_GAPS),
-    }
+    scores, lists, expected = [], [], {}
+    for i, (races, row, more, rate, gaps) in enumerate(cases):
+        county = f"37{i:03}"
+        shown = a_list(county, {"ALL": (2000 + more, 200 + more), **others})
+        first = {r["race"]: r for r in reversed(shown)}
+        lists += shown + [first[race] | row for race in races.split()]
+        scores.append(SCORE | {"county_fips_2022": county})
+        expected[2026, county] = (rate, *gaps)
+    assert churn(build, scores, lists, (RATE, *GAPS)) == expected
 
 
 # How many voters the groups that a reader knows least about had on the first copy. The reader knows all about the others.
@@ -164,26 +174,33 @@ UNKNOWN = [
     # 1,004 voters, of which 900 are white or Black.
     {"HISPANIC": 64, "OTHER": 40},
     *({"HISPANIC": h, "OTHER": o} for h, o in [(15, 12), (22, 22), (25, 4), (4, 25), (40, 15), (60, 4)]),
-    *({"HISPANIC": h, "OTHER": o, "AIAN": a} for h, o, a in [(12, 4, 15), (25, 10, 12)]),
+    *({"HISPANIC": h, "OTHER": o, "AIAN": a} for h, o, a in [(12, 4, 15), (25, 10, 12), (12, 12, 14)]),
     *({"OTHER": o, "AIAN": a} for o, a in [(15, 12), (22, 22), (60, 4), (40, 30)]),
     *({"BLACK": b, "HISPANIC": h} for b, h in [(15, 12), (40, 30)]),
     {"BLACK": 15, "HISPANIC": 12, "OTHER": 13},
 ]  # fmt: skip
+# The others are these three large groups, or also some of which a number is too small to show: 2 of 15 stayed, or 5 of 100 left.
+CASES = [(THREE, sizes) for sizes in UNKNOWN] + [
+    (THREE | {"AIAN": (15, 13)}, {"HISPANIC": 60, "OTHER": 20}),
+    (THREE | {"AIAN": (15, 13), "ASIAN_PI": (100, 5)}, {"HISPANIC": 40, "OTHER": 20}),
+]
 
 
 @at_the_source
 def test_a_reader_who_knows_the_rule_cannot_tell_how_many_of_a_small_group_left(hide: bool) -> None:
     """Makes a county for every way in which voters can have left groups of these sizes. Counties that look alike in the table
     are what a reader can't tell apart, who knows how large each group is, how the table is made, and all about the others.
-    That a county has no gaps is something to go by too."""
+    That a county has no gaps is something to go by too. A second reader also has the list of changes, and so each number of the
+    groups in no gap that isn't 1 to 10."""
     counties = [
         (case, dict(zip(sizes, left, strict=True)))
-        for case, sizes in enumerate(UNKNOWN)
+        for case, (_, sizes) in enumerate(CASES)
         for left in product(*(range(n + 1) for n in sizes.values()))
     ]
     lists = []
     for i, (case, left) in enumerate(counties):
-        groups = THREE | {race: (voters, left[race]) for race, voters in UNKNOWN[case].items()}
+        known, sizes = CASES[case]
+        groups = known | {race: (voters, left[race]) for race, voters in sizes.items()}
         whole = tuple(map(sum, zip(*groups.values(), strict=True)))
         lists += a_list(f"{i:05}", {"ALL": whole, **groups}, hide=hide)
     scores = [SCORE | {"county_fips_2022": f"{i:05}"} for i in range(len(counties))]
@@ -195,25 +212,26 @@ def test_a_reader_who_knows_the_rule_cannot_tell_how_many_of_a_small_group_left(
     found = duck(given).execute(f"SELECT {chosen} FROM ({duck_sql('voter_roll_churn')})").fetchall()
     # The counties that look alike by the rate alone, and by the gaps, or that there are none, as well.
     by_rate, alike = defaultdict(list), defaultdict(list)
+    small = set(range(1, 11))
     for county, rate, *gaps in found:
         case, left = counties[int(county)]
-        by_rate[case, rate].append(left)
-        alike[case, rate, *gaps].append(left)
+        # Whoever knows how large a group is needs only one of its two numbers.
+        others = [(n, CASES[case][1][race] - n) for race, n in left.items() if race not in THREE]
+        for seen in (None, tuple(None if {*both} <= small else both for both in others)):
+            by_rate[case, seen, rate].append(left)
+            alike[case, seen, rate, *gaps].append(left)
     blank = 0
-    for (case, rate, *gaps), ways in alike.items():
+    for (case, seen, rate, *gaps), ways in alike.items():
         assert gaps.count(None) != 1, "one gap alone tells that the other group is small"
         blank += None in gaps
-        for race, voters in UNKNOWN[case].items():
-            left, before = ({way[race] for way in some} for some in (ways, by_rate[case, rate]))
+        for race, voters in CASES[case][1].items():
+            left, before = ({w[race] for w in some} for some in (ways, by_rate[case, seen, rate]))
             for possible in (left, {voters - n for n in left}):
-                told = len(possible) == 1 and 1 <= min(possible) <= 10 and len(before) > 1
-                assert not told, (UNKNOWN[case], race, ways)
+                told = len(possible) == 1 and possible <= small and len(before) > 1
+                assert not told, (CASES[case], seen, race, ways)
             # Without gaps, at least the ten small numbers stay possible, or as many as the rate alone allows.
-            assert None not in gaps or len(left) >= min(len(before), 10), (
-                UNKNOWN[case],
-                race,
-                ways,
-            )
+            enough = None not in gaps or len(left) >= min(len(before), 10)
+            assert enough, (CASES[case], seen, race, ways)
     assert len(found) == len(counties) and blank > 50 and len(alike) - blank > 50
 
 
