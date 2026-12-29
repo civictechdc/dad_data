@@ -6,6 +6,47 @@ import { countyPath, statePath } from '../../places';
 import { useArrowKeys } from '../arrow-keys';
 import { PlaceText } from './PlaceText';
 
+/** Anchor the screen-reader text to the link so it stays inside scrolling tables on phones. */
+export function NewTabLink({ href, className, children }: { href: string; className: string; children: React.ReactNode }) {
+  return (
+    <a href={href} target="_blank" rel="noopener noreferrer" className={`relative ${className}`}>
+      {children}{' '}
+      <span aria-hidden="true">↗</span>
+      <span className="sr-only"> (opens in new tab)</span>
+    </a>
+  );
+}
+
+export function Breadcrumb({
+  parents = [],
+  current,
+  dark = false,
+}: {
+  parents?: readonly { to: string; label: string }[];
+  current: string;
+  dark?: boolean;
+}) {
+  return (
+    <nav
+      aria-label="Breadcrumb"
+      className={`mb-4 flex flex-wrap items-center gap-x-2 text-[13px] font-mono-data ${dark ? 'text-[var(--on-night-muted)]' : 'text-[var(--ink-muted)]'}`}
+    >
+      {[{ to: '/', label: 'Home' }, ...parents].map(({ to, label }) => (
+        <React.Fragment key={to}>
+          <Link
+            to={to}
+            className={`inline-flex items-center min-h-[44px] min-w-[44px] ${dark ? 'text-[var(--on-night)] underline' : 'text-[var(--blue)] hover:underline'}`}
+          >
+            {label}
+          </Link>
+          <span aria-hidden="true">/</span>
+        </React.Fragment>
+      ))}
+      <span aria-current="page">{current}</span>
+    </nav>
+  );
+}
+
 export function ShowNumbersToggle({
   open,
   onToggle,

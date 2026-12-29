@@ -685,7 +685,12 @@ async function panelsFor(
             ]),
           },
           note: `Many places opened extra sites or moved voters to mail in ${y0}, because of COVID-19. At a vote center, any voter in the county can vote, so a county may need fewer sites.`,
-          ...(SHOW_LIVE_WAIT_TIMES ? { link: { label: 'How long are the lines right now?', to: '/wait-times' } } : {}),
+          link: {
+            label: SHOW_LIVE_WAIT_TIMES
+              ? 'How long are the lines right now?'
+              : 'See past Election Day busy hours and county portals',
+            to: '/wait-times',
+          },
         },
       ];
     }

@@ -23,7 +23,8 @@ Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curat
   - `site/src/server/findings.ts:buildFindings` (1,278L) — the findings; their cut-offs are in `site/src/server/finding-parts.ts:FINDING_RULES` (62L).
   - `site/src/server/reporting.ts:buildStateReportingSummary` (250L) — each state's reporting score and the finding about the lowest ones. Its check on the election before needs both scores of a state, for more than half of the states listed.
   - `site/src/server/survey-series.ts:reportingTrendPanels` & `site/src/server/survey-series.ts:motorVehiclePanels` (259L) — the two charts that follow the survey over years in which it asked different questions, drawn by `site/src/client/components/TrendChart.tsx:TrendChart` (220L). Its years are buttons, read out above the chart, and a table below holds every number.
-  - `site/src/server/topic-pages.ts:buildTopicCards` (909L) — topic cards, state reporting bars, and plain-language labels.
+  - `site/src/server/topic-pages.ts:buildTopicCards` (909L) — topic cards, state reporting bars, and plain-language labels; `site/src/server/topic-pages.ts:panelsFor` links historical busy hours and county portals while `SHOW_LIVE_WAIT_TIMES` hides live navigation.
+  - `site/src/server/wait-times.ts:summarizeTenexHourlyCheckins` uses the November calendar rule in `functions/election_day` because Tenex supplies dates without election types. It selects the latest general election with positive Election Day counts. The bars and table on `WaitTimesPage` show the same distinct county count for each local time window.
   - `site/src/server/analytics.ts:MUNICIPALITY_EAVS_STATES` (967L) — New England / county+board EAVS geography definitions, `expandSearchQuery` jargon translation, analytical helpers, and `erratumMatchesPlace` re-export.
   - `site/src/server/errata-match.ts:erratumMatchesPlace` & `site/src/server/errata-match.ts:MEASURE_ERRATA_PATTERNS` (108L) — pure browser-safe measure/year/place errata matching across all `MEASURE_SPECS` and `RATES` keys, including `fwab_*` and UOCAVA-only `turnout_uocava` columns. It imports nothing, so a matcher that two modules share belongs here. In one of the two it made them wait for each other.
   - `site/src/server/missing.ts:showCount` & `site/src/server/missing.ts:countMissingReason` (185L) — sentinel-aware count/metric display labels (`Does not apply`, `Not available`, inconsistent filed precedence) and policy-driven non-registration inference shared across state, county, and town pages.
@@ -44,9 +45,9 @@ Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curat
   - `site/src/client/components/CompareTable.tsx:CompareTable` & `site/src/client/components/CompareTable.tsx:onOneBasis` (167L) — the comparison of up to four places, with one turnout for all of them.
   - `site/src/client/arrow-keys.ts:useArrowKeys` (22L) — arrow keys, Home and End for every row of buttons that picks one thing.
   - `site/src/client/components/Charts.tsx:BandChart` (1,295L) — chart primitives (`BandChart`, `BeforeAfterChart`, partial-coverage labels).
-  - `site/src/client/pages/TopicPage.tsx:TopicPage` (746L) — topic and question page view.
+  - `site/src/client/pages/TopicPage.tsx:TopicPage` — topic and question pages share `Breadcrumb` with the data library and wait times.
   - `site/src/static/build.ts:saveAnswers` (281L) — static HTML/JSON/Parquet asset writer using `SITE_URL`.
-- Corrections & E2E: `site/src/data/table_corrections.csv` (1,140L, distinct from `answers/assets/table_corrections.csv`!), `site/e2e/app.e2e.ts` (641L), `site/e2e/smoke.e2e.ts` (191L), `site/e2e/browser.ts` (161L).
+- Corrections & E2E: `site/src/data/table_corrections.csv` (1,140L, distinct from `answers/assets/table_corrections.csv`!), `site/e2e/app.e2e.ts`, `site/e2e/smoke.e2e.ts`, `site/e2e/browser.ts`.
 
 ## Invariants & Gotchas
 

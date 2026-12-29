@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { PlaceText } from './PlaceText';
 import { SortableTable } from './SortableTable';
 import { TrendChart } from './TrendChart';
+import { NewTabLink } from './UiPrimitives';
 import type { SortValue } from '../sort';
 import type { DataPanel, TableSummary } from '../../server/types';
 
@@ -170,14 +171,9 @@ function TableActionLinks({ table }: { table: TableSummary }) {
       <Link to={`/data/${table.alias}`} className="font-medium text-[var(--blue)] hover:underline">
         Table details
       </Link>
-      <a
-        href={table.ddkViewerUrl}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="text-[var(--blue)] hover:underline"
-      >
-        View in DDK ↗
-      </a>
+      <NewTabLink href={table.ddkViewerUrl} className="text-[var(--blue)] hover:underline">
+        View in DDK
+      </NewTabLink>
       {table.parquetUrl ? (
         <a href={table.parquetUrl} download className="text-[var(--blue)] hover:underline">
           Parquet ({size})

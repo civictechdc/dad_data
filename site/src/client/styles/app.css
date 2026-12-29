@@ -218,11 +218,11 @@
 .dd-btn-dark-outline {
   background: transparent;
   color: var(--on-night);
-  border: 1.5px solid var(--night-line);
+  border: 1.5px solid var(--on-night-muted);
 }
 .dd-btn-dark-outline:hover {
   background: var(--night-raised);
-  border-color: var(--on-night-muted);
+  border-color: var(--on-night);
 }
 
 .dd-input::placeholder {

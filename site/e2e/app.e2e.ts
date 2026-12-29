@@ -3,6 +3,14 @@ import fs from 'node:fs';
 import test from 'node:test';
 import { BASE_URL, IS_STATIC, withCleanPage } from './browser.js';
 
+function luminance(rgb: string): number {
+  const channels = rgb.match(/\d+/g)!.map((value) => {
+    const v = Number(value) / 255;
+    return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * channels[0]! + 0.7152 * channels[1]! + 0.0722 * channels[2]!;
+}
+
 test('E2E 1: Home page shows nine topics and the data layers, and the records topic has the reporting scorecard', async () => {
   await withCleanPage(async (page) => {
     await page.goto(`${BASE_URL}/`, { waitUntil: 'domcontentloaded' });
@@ -230,6 +238,64 @@ test('E2E 7: Question legal tab filters court cases by Purcell pill and keyword 
   });
 });
 
+test('Polling places links to historical busy hours while live navigation stays off', async () => {
+  await withCleanPage(async (page) => {
+    await page.goto(`${BASE_URL}/topics/polling-places`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('main h1', { timeout: 15_000 });
+    const archive = page.locator('main a[href="/wait-times"]');
+    assert.equal(await archive.count(), 1);
+    assert.match(await archive.innerText(), /past Election Day busy hours and county portals/i);
+    assert.equal(await page.locator('header a[href="/wait-times"], footer a[href="/wait-times"]').count(), 0);
+    const crumbs = page.getByRole('navigation', { name: 'Breadcrumb' });
+    assert.equal(await crumbs.locator('a[href="/topics"]').innerText(), 'Topics');
+    assert.equal(await crumbs.locator('[aria-current="page"]').innerText(), 'Polling places and lines');
+    await archive.click();
+    await page.waitForSelector('#wait-search');
+    assert.equal(await crumbs.locator('a[href="/places"]').innerText(), 'Places');
+
+    const newTabs = page.locator('main a[target="_blank"]');
+    const cueCount = await newTabs.locator('span.sr-only', { hasText: '(opens in new tab)' }).count();
+    assert.ok(cueCount > 0);
+    assert.equal(cueCount, await newTabs.count());
+    assert.equal(await newTabs.locator('span[aria-hidden="true"]', { hasText: '↗' }).count(), cueCount);
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 720 });
+      const pageWidth = await page.locator('html').evaluateAll(([html]) => html!.scrollWidth);
+      assert.equal(pageWidth, width, 'Only the county table should scroll sideways');
+    }
+    const search = page.locator('#wait-search');
+    const matches = page.locator('#wait-matches[aria-live="polite"]');
+    const feeds = page.locator('section[aria-labelledby="feeds-heading"] tbody tr');
+    const total = await feeds.count();
+    await search.fill('Burlington');
+    assert.equal(await matches.innerText(), `2 of ${total} feeds`);
+    assert.equal(await feeds.count(), 2);
+    const targets = await feeds.locator('a[href^="/places/"]').evaluateAll((links) =>
+      links.map((link) => link.getBoundingClientRect().height),
+    );
+    assert.equal(targets.length, 4);
+    assert.ok(targets.every((height) => height >= 44), `County and state links: ${targets}`);
+    await search.fill('no such county');
+    assert.equal(await matches.innerText(), `0 of ${total} feeds`);
+    await search.fill('');
+    assert.equal(await matches.innerText(), `${total} of ${total} feeds`);
+
+    const chart = page.locator('[data-testid="tenex-hourly-context"]');
+    const toggle = chart.locator('button[aria-controls="hourly-numbers"]');
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+    await toggle.click();
+    await page.waitForSelector('#hourly-numbers table');
+    assert.equal(await page.locator('html').evaluateAll(([html]) => html!.scrollWidth), 320);
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+    assert.match(await toggle.innerText(), /Hide the numbers/);
+    const bars = await chart.locator('li').count();
+    assert.ok(bars > 0);
+    assert.equal(await chart.locator('tbody tr').count(), bars);
+    await toggle.click();
+    await chart.locator('table').waitFor({ state: 'hidden' });
+  });
+});
+
 test('E2E 8: Wait Times, the data library, and Search acronym lookup work end to end', async () => {
   await withCleanPage(async (page) => {
     // Wait Times
@@ -241,10 +307,21 @@ test('E2E 8: Wait Times, the data library, and Search acronym lookup work end to
     const comparedCounties = Number(compared[1]!.replace(',', ''));
     assert.ok(comparedCounties > 0 && comparedCounties < 1000, `Only some counties have 30 answers, got ${compared[1]}`);
 
+    const colors = await page.locator('section[aria-labelledby="where-heading"] .dd-btn-dark-outline')
+      .evaluateAll(([button]) => ({
+        border: getComputedStyle(button!).borderTopColor,
+        background: getComputedStyle(button!.closest('.night-band')!).backgroundColor,
+      }));
+    const contrast = (luminance(colors.border) + 0.05) / (luminance(colors.background) + 0.05);
+    assert.ok(contrast >= 3.5, `Dark button border contrast was ${contrast}:1`);
+
     // The data library lists every table and narrows by layer
     await page.goto(`${BASE_URL}/data`, { waitUntil: 'domcontentloaded' });
     const tables = page.locator('main li[data-table-card]');
     await page.waitForSelector('main li[data-table-card]', { timeout: 15_000 });
+    const crumbs = page.getByRole('navigation', { name: 'Breadcrumb' });
+    assert.equal(await crumbs.locator('a[href="/"]').innerText(), 'Home');
+    assert.equal(await crumbs.locator('[aria-current="page"]').innerText(), 'Data library');
     const headerMatch = (await page.locator('main header').innerText()).match(/All (\d+) tables/);
     assert.ok(headerMatch, 'Data library header must show total table count');
     const totalTables = Number(headerMatch[1]);

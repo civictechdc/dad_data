@@ -3,7 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import type { DataLibraryResponse, TableSummary } from '../../server/types';
 import { TableCards } from '../components/DataPanels';
-import { ErrorState, LoadingState } from '../components/UiPrimitives';
+import { Breadcrumb, ErrorState, LoadingState, NewTabLink } from '../components/UiPrimitives';
 import { CATALOG_PAGE_URL, usePageTitle } from '../site';
 import { useLatest } from '../use-latest';
 
@@ -80,7 +80,7 @@ export function DataLibraryPage({ initialData = null }: { initialData?: DataLibr
       <div className="dd-container space-y-8">
         <header className="flex flex-wrap items-end justify-between gap-4">
           <div>
-            <p className="eyebrow m-0 mb-2">Data library</p>
+            <Breadcrumb current="Data library" />
             <h1 className="font-serif text-[clamp(30px,4vw,42px)] font-semibold m-0">Want the data itself?</h1>
             <p className="text-[17px] text-[var(--ink-soft)] mt-2 mb-0 max-w-[68ch]">
               All {data.tables.length} tables behind this site, free to download. Each one lists its
@@ -88,9 +88,9 @@ export function DataLibraryPage({ initialData = null }: { initialData?: DataLibr
             </p>
           </div>
           <div className="flex flex-wrap gap-2.5">
-            <a href={CATALOG_PAGE_URL} target="_blank" rel="noopener noreferrer" className="dd-btn dd-btn-secondary">
-              Open DDK catalog ↗
-            </a>
+            <NewTabLink href={CATALOG_PAGE_URL} className="dd-btn dd-btn-secondary">
+              Open DDK catalog
+            </NewTabLink>
             <Link to="/explore" className="dd-btn dd-btn-secondary">
               Chart and compare
             </Link>
