@@ -795,3 +795,27 @@ test('A fractional count cannot enter either year of the paired comparison', () 
   assert.equal(group.unreturnedShare2024, 0.2);
   assert.equal(group.unreturnedSensitivity, null);
 });
+
+test('k >= 11 stratum awareness closes a sole residual sibling next to upstream-suppressed rows', async () => {
+  const { k11StratumKey } = await import('./mail-roll-essay.js');
+  const stratumKey = k11StratumKey(2024, '37183', 'domestic_mail');
+  const soleVisible = { ...SAMPLE_NC_RACE_ROWS[0]!, countyFips: '37183' };
+  const res = applyK11CureSuppression([soleVisible], K_SUPPRESSION_THRESHOLD, {
+    upstreamSuppressedByStratum: new Map([[stratumKey, 1]]),
+  });
+  assert.equal(res.collapsedStratumCount, 1);
+  assert.equal(res.rows.length, 1);
+  assert.equal(res.rows[0]!.isSuppressed, true);
+  assert.equal(res.rows[0]!.race, 'ALL_SUPPRESSED');
+
+  // Two clean visible siblings next to an upstream-suppressed row remain visible.
+  const twoVisible = [
+    { ...SAMPLE_NC_RACE_ROWS[0]!, countyFips: '37183' },
+    { ...SAMPLE_NC_RACE_ROWS[1]!, countyFips: '37183' },
+  ];
+  const ok = applyK11CureSuppression(twoVisible, K_SUPPRESSION_THRESHOLD, {
+    upstreamSuppressedByStratum: new Map([[stratumKey, 1]]),
+  });
+  assert.equal(ok.suppressedRowCount, 0);
+  assert.equal(ok.collapsedStratumCount, 0);
+});

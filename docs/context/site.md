@@ -109,6 +109,5 @@ Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curat
 ## Refactor Backlog
 
 - **God-file seam splits:** `site/src/server/data-service.ts` (2,839L, down from 3,422L after extracting `search-index.ts`, `explore.ts`, `peers.ts`, `registry-context.ts`, `auditability.ts` and `site/src/server/missing.ts:shownTotals`) is the top split candidate (Parquet column definitions vs. store builder vs. query facade). Also watch `Charts.tsx` (1,295L) under a no-growth ratchet (`analytics.ts` stays below 1,000L at 987L, `normalize.ts` at 933L).
-- **Ways people voted:** `site/src/server/topic-pages.ts:waysPeopleVoted` reads the survey table too, and still uses offices with a way of voting that `corrections.csv` blanks (106 in 2024, with 1.3% of the ballots). Ask `blankedNumbers` there as well.
 - **Static search chunk weight:** Move `MEASURE_SPECS` out of `site/src/server/core-store.ts` into a leaf module so static `search.ts` bundles do not transitively pull `held-back.ts`.
 - **Playwright local setup DX:** Keep E2E runnable with clear missing-`PLAYWRIGHT_MODULE_PATH` messaging when developers run outside CI.

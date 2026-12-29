@@ -809,3 +809,145 @@ test('State corrections, incomplete office rolls and a real zero remain distinct
   assert.equal(state.before.movedRemovals, 20);
   assert.equal(state.movedRemovalChangePct, -100);
 });
+
+test('NC cell-level null suppression counts honestly, closes residual siblings, and leaves clean strata visible', async () => {
+  const store = makeTestStore();
+  const ncRows = [
+    // County 37183 (Wake): 1 upstream cell-suppressed row (k_suppressed=false, ballots_cured=null)
+    // + 1 visible row -> sole residual sibling must NOT be published!
+    {
+      Year: 2024, county_fips_2022: '37183', county_name: 'Wake County', mail_channel: 'domestic_mail',
+      race: 'ASIAN', ethnicity: 'NOT HISPANIC', k_suppressed: false,
+      ballots_sent: 500, ballots_returned: 400, ballots_accepted: 380, ballots_cured: null,
+      ballots_rejected_total: 20, rej_postal_late: 10, rej_signature_witness_envelope: 10,
+    },
+    {
+      Year: 2024, county_fips_2022: '37183', county_name: 'Wake County', mail_channel: 'domestic_mail',
+      race: 'WHITE', ethnicity: 'NOT HISPANIC', k_suppressed: false,
+      ballots_sent: 1000, ballots_returned: 900, ballots_accepted: 860, ballots_cured: 40,
+      ballots_rejected_total: 40, rej_postal_late: 15, rej_signature_witness_envelope: 25,
+    },
+    // County 37037 (Chatham): 1 upstream cell-suppressed + 1 site-suppressed (cured=3) + 2 healthy
+    // -> site slack hides BLACK, leaving only WHITE -> residual guard closes WHITE too!
+    {
+      Year: 2024, county_fips_2022: '37037', county_name: 'Chatham County', mail_channel: 'domestic_mail',
+      race: 'OTHER', ethnicity: 'NOT HISPANIC', k_suppressed: false,
+      ballots_sent: 400, ballots_returned: 300, ballots_accepted: 280, ballots_cured: null,
+      ballots_rejected_total: 20, rej_postal_late: 10, rej_signature_witness_envelope: 10,
+    },
+    {
+      Year: 2024, county_fips_2022: '37037', county_name: 'Chatham County', mail_channel: 'domestic_mail',
+      race: 'ASIAN', ethnicity: 'NOT HISPANIC', k_suppressed: false,
+      ballots_sent: 300, ballots_returned: 200, ballots_accepted: 180, ballots_cured: 3,
+      ballots_rejected_total: 20, rej_postal_late: 10, rej_signature_witness_envelope: 10,
+    },
+    {
+      Year: 2024, county_fips_2022: '37037', county_name: 'Chatham County', mail_channel: 'domestic_mail',
+      race: 'BLACK', ethnicity: 'NOT HISPANIC', k_suppressed: false,
+      ballots_sent: 600, ballots_returned: 500, ballots_accepted: 470, ballots_cured: 20,
+      ballots_rejected_total: 30, rej_postal_late: 15, rej_signature_witness_envelope: 15,
+    },
+    {
+      Year: 2024, county_fips_2022: '37037', county_name: 'Chatham County', mail_channel: 'domestic_mail',
+      race: 'WHITE', ethnicity: 'NOT HISPANIC', k_suppressed: false,
+      ballots_sent: 1200, ballots_returned: 1000, ballots_accepted: 950, ballots_cured: 50,
+      ballots_rejected_total: 50, rej_postal_late: 20, rej_signature_witness_envelope: 30,
+    },
+    // County 37063 (Durham): clean unaffected stratum stays completely visible!
+    {
+      Year: 2024, county_fips_2022: '37063', county_name: 'Durham County', mail_channel: 'domestic_mail',
+      race: 'WHITE', ethnicity: 'NOT HISPANIC', k_suppressed: false,
+      ballots_sent: 1000, ballots_returned: 900, ballots_accepted: 860, ballots_cured: 40,
+      ballots_rejected_total: 40, rej_postal_late: 15, rej_signature_witness_envelope: 25,
+    },
+    {
+      Year: 2024, county_fips_2022: '37063', county_name: 'Durham County', mail_channel: 'domestic_mail',
+      race: 'BLACK', ethnicity: 'NOT HISPANIC', k_suppressed: false,
+      ballots_sent: 800, ballots_returned: 700, ballots_accepted: 660, ballots_cured: 30,
+      ballots_rejected_total: 40, rej_postal_late: 15, rej_signature_witness_envelope: 25,
+    },
+    // Malformed rows (bad text, bad FIPS, missing race): skipped, NOT counted as suppressed!
+    {
+      Year: 2024, county_fips_2022: '37063', county_name: 'Durham County', mail_channel: 'domestic_mail',
+      race: 'BAD_TEXT', ethnicity: 'ALL', k_suppressed: false,
+      ballots_sent: 500, ballots_returned: 400, ballots_accepted: 380, ballots_cured: 'corrupt',
+      ballots_rejected_total: 20, rej_postal_late: 10, rej_signature_witness_envelope: 10,
+    },
+    {
+      Year: 2024, county_fips_2022: 'BAD', county_name: 'Unknown', mail_channel: 'domestic_mail',
+      race: 'WHITE', ethnicity: 'ALL', k_suppressed: false,
+      ballots_sent: 500, ballots_returned: 400, ballots_accepted: 380, ballots_cured: null,
+      ballots_rejected_total: 20, rej_postal_late: 10, rej_signature_witness_envelope: 10,
+    },
+  ];
+  const loadOptional = (async (table: string) =>
+    table === 'nc-mail-arrival-county-race-k11' ? ncRows : []) as Parameters<typeof buildTopicMailEssayInput>[1];
+  const input = await buildTopicMailEssayInput(store, loadOptional, async () => []);
+  assert.ok(input);
+  assert.deepEqual(input.ncRaceRows.map((r) => `${r.countyFips}:${r.race}`).sort(), ['37063:BLACK', '37063:WHITE']);
+  // 2 from Wake (1 cell-suppressed + 1 residual) + 4 from Chatham (1 cell-suppressed + 1 site-suppressed + 1 slack + 1 residual)
+  assert.equal(input.upstreamSuppressedGroupCount, 6);
+});
+
+test('waysPeopleVoted excludes blanked ways of voting across row/county/state corrections and missing office rows', async () => {
+  const { waysPeopleVoted } = await import('./topic-pages.js');
+  const mkRow = (
+    state: string,
+    county: string,
+    fips10: string,
+    name: string,
+    counts: Partial<Record<string, number>>,
+  ) => ({
+    eavs_row_id: `2024|${state}|${fips10}|${name}|1`,
+    Year: 2024,
+    State_Abbr: state,
+    FIPSCode: fips10,
+    Jurisdiction_Name: name,
+    county_fips: county,
+    turnout_tot: 1000,
+    turnout_ed: 0,
+    turnout_ev: 0,
+    turnout_mail: 0,
+    turnout_allmail: 0,
+    turnout_prov: 0,
+    turnout_uocava: 0,
+    turnout_oth: 0,
+    ...counts,
+  });
+  const tsRows = [
+    mkRow('CO', '08031', '0803100000', 'DENVER', { turnout_ed: 600, turnout_ev: 400 }),
+    mkRow('CO', '08001', '0800100000', 'ADAMS', { turnout_allmail: 1000 }),
+    mkRow('CO', '08005', '0800500000', 'ARAPAHOE', { turnout_prov: 1000 }),
+    mkRow('CO', '08013', '0801300000', 'BOULDER', { turnout_ed: 1000 }),
+    mkRow('CO', '08041', '0804100000', 'EL PASO', { turnout_mail: 1000 }),
+    mkRow('CA', '06037', '0603700000', 'LOS ANGELES', { turnout_oth: 1000 }),
+    mkRow('CO', '08999', '0899900000', 'MISSING OFFICE', { turnout_mail: 1000 }),
+  ];
+  const store = buildCoreStoreFromTables({
+    dimStates: [
+      { State_Abbr: 'CO', state_fips: '08', state_full: 'Colorado', is_territory: false },
+      { State_Abbr: 'CA', state_fips: '06', state_full: 'California', is_territory: false },
+    ],
+    timeseries: tsRows.slice(0, 6), // Omit MISSING OFFICE so officeByRow lookup fails closed!
+    errataRows: [],
+    ericTimeline: [],
+  });
+  const corrections = [
+    { action: 'blank', level: 'row', Year: '2024', State_Abbr: 'CO', FIPSCode: '0800100000', Jurisdiction_Name: 'ADAMS', canonical_geo_id: '08001', columns: 'turnout_allmail' },
+    { action: 'blank', level: 'row', Year: '2024', State_Abbr: 'CO', FIPSCode: '0800500000', Jurisdiction_Name: 'ARAPAHOE', canonical_geo_id: '08005', columns: 'turnout_prov' },
+    { action: 'blank', level: 'row', Year: '2024', State_Abbr: 'CO', FIPSCode: '0801300000', Jurisdiction_Name: 'BOULDER', canonical_geo_id: '08013', columns: 'turnout_ed' },
+    { action: 'blank', level: 'county_total', Year: '2024', State_Abbr: 'CO', FIPSCode: '', Jurisdiction_Name: '', canonical_geo_id: '08041', columns: 'turnout_tot' },
+    { action: 'blank', level: 'state_total', Year: '2024', State_Abbr: 'CA', FIPSCode: '', Jurisdiction_Name: '', canonical_geo_id: 'CA', columns: 'turnout_oth' },
+  ];
+  const loadRows = (async () => tsRows) as Parameters<typeof waysPeopleVoted>[2];
+  const got = await waysPeopleVoted(store, 2024, loadRows, () => corrections);
+  assert.equal(got.covered, 1);
+  assert.deepEqual(got.leftOut, ['California']);
+  assert.deepEqual(
+    got.bars.map((b) => [b.label, b.formatted]),
+    [
+      ['In person on Election Day', '60%'],
+      ['In person before Election Day', '40%'],
+    ],
+  );
+});
