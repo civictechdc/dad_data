@@ -1845,6 +1845,9 @@ def export_partner_churn(
                 protected_t1_entrant_counts=protected_t1_entrant_counts,
             )
 
+            other_split = diagnostics.other_transition_split(
+                t1_counts, match_counts[2], hygiene["t0"].normalized - match_counts[2]
+            )
             linkage_receipt = diagnostics.build_receipt(
                 hygiene,
                 match_counts,
@@ -1854,6 +1857,7 @@ def export_partner_churn(
                 min_k=min_cell_k,
                 needs_secondary=_stratum_needs_secondary,
                 pii_guard=assert_voter_aggregate_pii_clean,
+                other_split=other_split,
             )
 
             if use_probabilistic:

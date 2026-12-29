@@ -224,9 +224,9 @@ def test_receipt_hides_two_party_groups_even_with_a_published_blank_total(tmp_pa
 def test_small_numerator_or_complement_hides_a_second_subgroup(blank_count):
     module = importlib.import_module("linkage_diagnostics")
     groups = {
-        "DEM": (20, blank_count, 20 - blank_count, 0, 0),
-        "REP": (30, 15, 15, 0, 0),
-        "UNA": (50, 0, 50, 0, 0),
+        "DEM": (20, blank_count, 20 - blank_count, 0, 0, 20 - blank_count),
+        "REP": (30, 15, 15, 0, 0, 15),
+        "UNA": (50, 0, 50, 0, 0, 50),
     }
     published = module.suppress_groups(
         groups, min_k=11, needs_secondary=kit._stratum_needs_secondary
@@ -239,7 +239,49 @@ def test_small_numerator_or_complement_hides_a_second_subgroup(blank_count):
 def test_inadequate_sibling_slack_hides_entire_stratum():
     module = importlib.import_module("linkage_diagnostics")
     published = module.suppress_groups(
-        {"DEM": (20, 4, 16, 0, 0), "REP": (20, 5, 15, 0, 0)},
+        {"DEM": (20, 4, 16, 0, 0, 16), "REP": (20, 5, 15, 0, 0, 15)},
+        min_k=11,
+        needs_secondary=kit._stratum_needs_secondary,
+    )
+    assert published == "ALL_SUPPRESSED"
+
+
+def test_other_transition_split_blocks_small_unmatched_recovery(tmp_path):
+    """P0-1 negative control: 15 OTHER->ACTIVE + 1 OTHER->dropped must suppress totals."""
+    active_keep = [_voter(i) for i in range(40)]
+    active_drop = [_voter(i) for i in range(40, 55)]
+    other_keep_t0 = [_voter(i, status="OTHER") for i in range(55, 70)]
+    other_keep_t1 = [_voter(i, status="A") for i in range(55, 70)]
+    other_drop = [_voter(70, status="OTHER")]
+    t0 = active_keep + active_drop + other_keep_t0 + other_drop
+    t1 = active_keep + other_keep_t1
+    _, diagnostics = _export(tmp_path, t0, t1, linkage_engine="exact")
+    assert diagnostics == {"status": "ALL_SUPPRESSED"}
+
+
+def test_subgroup_t1_switcher_cannot_leak_via_parquet_subtraction(tmp_path):
+    """P0-2B negative control: 1 DEM->REP switcher with 20 REP entrants must hide REP & DEM."""
+    dem_stay = [_voter(i, party="D") for i in range(50)]
+    switcher_t0 = [_voter(50, party="D")]
+    switcher_t1 = [_voter(50, party="R")]
+    rep_entrants = [_voter(i, party="R") for i in range(51, 71)]
+    _, diagnostics = _export(
+        tmp_path,
+        dem_stay + switcher_t0,
+        dem_stay + switcher_t1 + rep_entrants,
+        linkage_engine="exact",
+    )
+    assert diagnostics["subgroups"]["t1"]["party"] == "ALL_SUPPRESSED"
+
+
+def test_subgroup_exact_match_subtraction_suppressed():
+    """P0-2A negative control: 16 matched (15 prob + 1 exact) must hide REP & secondary sibling."""
+    module = importlib.import_module("linkage_diagnostics")
+    published = module.suppress_groups(
+        {
+            "DEM": (50, 0, 50, 0, 0, 35),
+            "REP": (36, 0, 36, 0, 15, 16),
+        },
         min_k=11,
         needs_secondary=kit._stratum_needs_secondary,
     )

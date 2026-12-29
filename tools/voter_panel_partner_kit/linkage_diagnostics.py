@@ -16,8 +16,8 @@ CATEGORY_LABELS = {
     "race": {"AIAN", "ASIAN_PI", "BLACK", "HISPANIC", "WHITE", "MULTIRACIAL", "OTHER", "UNKNOWN"},
 }
 DIMENSIONS = {"age": "age_band_5yr", "party": "party_bucket", "race": "self_reported_race"}
-# Raw rows, blank IDs, unique nonblank IDs, missing blocking fields, probabilistic-only links.
-type GroupCounts = tuple[int, int, int, int, int]
+# Raw rows, blank IDs, unique nonblank IDs, missing blocking fields, prob-only links, matched pairs.
+type GroupCounts = tuple[int, int, int, int, int, int]
 
 
 class SnapshotCounts(NamedTuple):
@@ -70,6 +70,24 @@ def snapshot_counts(con: Any, snapshot: str) -> SnapshotCounts:
     return SnapshotCounts(blank, raw - blank - normalized, protected_blank, normalized)
 
 
+def other_transition_split(
+    t1_counts: Mapping[tuple[str, str, str], int],
+    matched: int,
+    unmatched_t0: int,
+) -> tuple[int, int]:
+    """Split statewide other_transition rows into matched vs dropped counts via t1_counts."""
+    explicit_matched = 0
+    explicit_dropped = 0
+    for (_, cohort, transition), count in t1_counts.items():
+        if cohort != "t0_panel" or transition == "other_transition":
+            continue
+        if transition.endswith("_to_dropped_from_file"):
+            explicit_dropped += count
+        else:
+            explicit_matched += count
+    return matched - explicit_matched, unmatched_t0 - explicit_dropped
+
+
 def collect_subgroups(con: Any, pairs_sql: str, *, emit_race: bool) -> dict:
     """Blank IDs use raw rows. Blocking fields and probabilistic links use deduplicated IDs.
 
@@ -85,25 +103,26 @@ def collect_subgroups(con: Any, pairs_sql: str, *, emit_race: bool) -> dict:
             f"""
             WITH observations AS (
                 SELECT {columns}, TRUE AS raw, voter_key = '' AS blank,
-                       FALSE AS missing, FALSE AS probabilistic
+                       FALSE AS missing, FALSE AS probabilistic, FALSE AS matched
                 FROM prepared_{snap}
                 UNION ALL
                 SELECT {", ".join(f"{snap}.{col}" for col in dimensions.values())},
                        FALSE, FALSE, {snap}.missing_blocking_fields,
-                       COALESCE({snap}.voter_key <> {other}.voter_key, FALSE)
+                       COALESCE({snap}.voter_key <> {other}.voter_key, FALSE),
+                       {other}.voter_key IS NOT NULL
                 FROM {pairs_sql}
                 WHERE {snap}.voter_key IS NOT NULL
             )
             SELECT dimension, category,
                    COUNT(*) FILTER (WHERE raw), COUNT(*) FILTER (WHERE blank),
                    COUNT(*) FILTER (WHERE NOT raw), COUNT(*) FILTER (WHERE missing),
-                   COUNT(*) FILTER (WHERE probabilistic)
+                   COUNT(*) FILTER (WHERE probabilistic), COUNT(*) FILTER (WHERE matched)
             FROM observations
             CROSS JOIN LATERAL (VALUES {categories}) AS buckets(dimension, category)
             GROUP BY 1, 2
             """
         ).fetchall()
-        groups = {dim: defaultdict(lambda: (0, 0, 0, 0, 0)) for dim in dimensions}
+        groups = {dim: defaultdict(lambda: (0, 0, 0, 0, 0, 0)) for dim in dimensions}
         for dim, category, *counts in rows:
             if category not in CATEGORY_LABELS[dim]:
                 category = "UNK" if dim == "party" else "UNKNOWN"
@@ -118,7 +137,7 @@ def _small(count: int, min_k: int) -> bool:
 
 
 def _disclosure_counts(group: GroupCounts) -> tuple[int, ...]:
-    raw, blank, normalized, missing, probabilistic = group
+    raw, blank, normalized, missing, probabilistic, matched = group
     return (
         raw,
         blank,
@@ -129,6 +148,9 @@ def _disclosure_counts(group: GroupCounts) -> tuple[int, ...]:
         probabilistic,
         normalized - probabilistic,
         raw - blank - normalized,
+        matched,
+        normalized - matched,
+        matched - probabilistic,
     )
 
 
@@ -177,7 +199,9 @@ def suppress_groups(
             "missing_blocking_fields": rate(missing, normalized),
             "probabilistic_only": rate(probabilistic, normalized),
         }
-        for key, (raw, blank, normalized, missing, probabilistic) in sorted(groups.items())
+        for key, (raw, blank, normalized, missing, probabilistic, _matched) in sorted(
+            groups.items()
+        )
     }
 
 
@@ -202,6 +226,7 @@ def build_receipt(
     min_k: int,
     needs_secondary: Callable[..., bool],
     pii_guard: Callable[..., None],
+    other_split: tuple[int, int] = (0, 0),
 ) -> dict:
     """Gate all algebraically related statewide totals together before receipt assembly."""
     min_k = validate_min_k(min_k)
@@ -226,6 +251,7 @@ def build_receipt(
         or any(details.protected_blank for details in hygiene.values())
         or plan.blackout_t0_counties
         or plan.blackout_t1_entrant_counties
+        or any(_small(n, min_k) for n in other_split)
     )
     # These margins can also complete a county aggregate whose cell or subtotal was hidden.
     county_cells_hidden = plan.t1_roles or any(plan.td_roles.values())
