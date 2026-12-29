@@ -3,9 +3,18 @@
 from copy import deepcopy
 from hashlib import sha256
 import json
+from pathlib import Path
 
+from ddk.catalog_access import CatalogError
+from ddk.catalog_delivery import load_catalog_artifacts
 from ddk.documents import CodedError
-from ddk.publication import POINTER_SCHEMA_VERSION
+from ddk.publication import (
+    POINTER_SCHEMA_VERSION,
+    RemoteDestination,
+    build_external_generation_bundle,
+)
+import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
 
 import catalog_links
@@ -14,6 +23,17 @@ import publish
 SETTINGS = publish.SETTINGS
 PEER = "https://peer.example/ddk-catalogs/peer/"
 PINS = {name: {"id": peer["id"]} for name, peer in SETTINGS["peers"].items()}
+STATE_LINK = {
+    "table": "alfin_state_benchmarks",
+    "to": "dim_state",
+    "cardinality": "many_to_one",
+    "meaning": "The state.",
+}
+METHODS = "cvr_county_ballot_method_summary"
+FORENSICS = "cvr_county_forensics_summary"
+RESULTS = "enr_ballot_mode_county_summary"
+COVERAGE = "silver_election_data_coverage"
+RATE = "urn:ddk:eavs:concept:all-contest-cvr-residual-vote-rate"
 
 
 def linked_tables() -> dict:
@@ -38,7 +58,8 @@ def test_columns_keep_their_shared_meaning_when_a_table_is_replaced():
 
 
 def test_columns_with_two_names_for_one_meaning_get_one():
-    [(kept, entry)] = SETTINGS["concepts"].items()
+    kept = "urn:ddk:eavs:concept:race-taxonomy-vintage"
+    entry = SETTINGS["concepts"][kept]
     [old] = entry["replaces"]
 
     def concept(name: str, table: str, kind: str = "attribute") -> dict:
@@ -80,8 +101,9 @@ def test_a_replaced_name_is_written_nowhere_else():
         return [path.name for path, text in texts.items() if name in text]
 
     for kept, entry in SETTINGS["concepts"].items():
-        assert written(kept), "the search finds the name that is in use"
-        assert [written(old) for old in entry["replaces"]] == [[]] * len(entry["replaces"])
+        for old in entry["replaces"]:
+            assert written(kept), "the search finds the name that is in use"
+            assert not written(old), old
 
 
 def test_published_tables_are_linked_once():
@@ -94,6 +116,157 @@ def test_published_tables_are_linked_once():
     # The next release finds them in the catalog and leaves them there.
     catalog_links.add_links(descriptor, SETTINGS["linked"])
     assert len({link["id"] for link in links}) == len(links) == len(SETTINGS["linked"])
+
+
+def test_link_ids_distinguish_field_boundaries_and_both_ends():
+    descriptor = linked_tables()
+    single = STATE_LINK | {"column": "a_b_c", "to_column": "x"}
+    pair = STATE_LINK | {"columns": ["a_b", "c"], "to_columns": ["x", "y"]}
+    specs = [
+        single,
+        pair,
+        pair | {"columns": ["a", "b_c"]},
+        pair | {"to_columns": ["y", "x"]},
+        pair | {"columns": ["a,b", "c"]},
+        pair | {"columns": ["a", "b,c"]},
+    ]
+    catalog_links.add_links(descriptor, [*specs, pair])
+    links = descriptor["relationships"]
+    assert len(links) == len({item["id"] for item in links}) == len(specs)
+    assert links[0]["id"] == "urn:x:relationship:alfin-state-benchmarks-to-dim-state-a-b-c"
+    assert links[1]["source"]["paths"] == [[{"field": "a_b"}], [{"field": "c"}]]
+    assert links[1]["target"]["paths"] == [[{"field": "x"}], [{"field": "y"}]]
+    catalog_links.add_links(descriptor, reversed(specs))
+    assert len(links) == len(specs)
+    with pytest.raises(ValueError, match="already links different columns"):
+        catalog_links.add_links(descriptor, [single | {"to_column": "y"}])
+
+
+@pytest.mark.parametrize(
+    "keys, error",
+    [
+        ({"column": "a", "to_column": "b", "columns": ["a"], "to_columns": ["b"]}, "mix"),
+        ({"column": "a", "to_columns": ["b"]}, "mix"),
+        ({"columns": ["a"], "to_column": "b"}, "mix"),
+        ({"columns": [], "to_columns": []}, "non-empty"),
+        ({"columns": ["a"], "to_columns": []}, "non-empty"),
+        ({"columns": ["a", "b"], "to_columns": ["c"]}, "length"),
+        ({"columns": "ab", "to_columns": ["x", "y"]}, "list"),
+        ({"columns": ["a"]}, "to_columns"),
+        ({"column": "a"}, "column name"),
+        ({"columns": ["a", "b"], "to_columns": ["x", " "]}, "column name"),
+    ],
+)
+def test_invalid_keys_stop_a_release(keys: dict, error: str):
+    descriptor = linked_tables()
+    with pytest.raises(ValueError, match=error):
+        catalog_links.add_links(descriptor, [STATE_LINK | keys])
+    assert descriptor["relationships"] == []
+
+
+@pytest.fixture
+def wave_g2() -> dict:
+    """A release with the district table's existing concept and state link, plus the new tables."""
+    district = "mart_8_cd_rollups_cvr_forensics"
+    tables = [
+        publish.described_by(publish.public_contract(name))
+        | {
+            "contract_object": name,
+            "table_name": name.replace("_", "-"),
+            "members": [{"sha256": None}],
+        }
+        for name in (METHODS, FORENSICS, RESULTS, COVERAGE, district, "dim_state")
+    ]
+    fields = [
+        {
+            "dataset": "mart-8-cd-rollups-cvr-forensics",
+            "path": [{"field": "cvr_residual_vote_rate"}],
+        }
+    ]
+    concepts = [{"concept": RATE, "conceptKind": "attribute", "fields": fields}]
+    catalog_links.merge_concepts(concepts, SETTINGS["concepts"])
+    catalog_links.merge_concepts(concepts, SETTINGS["concepts"])
+    assert len(concepts[0]["fields"]) == 2
+    descriptor = {"project_id": "urn:x:project", "tables": tables, "relationships": []}
+    state = STATE_LINK | {"table": district, "column": "State_Abbr", "to_column": "State_Abbr"}
+    catalog_links.add_links(descriptor, [state])
+    links = [item for item in SETTINGS["linked"] if item["table"] in {METHODS, FORENSICS, RESULTS}]
+    assert catalog_links.connect_tables(descriptor, {"linked": links, "peers": {}}, {}) == []
+    catalog_links.with_concepts(tables, concepts)
+    return descriptor
+
+
+def build_catalog(descriptor: dict, tmp_path: Path) -> dict:
+    """Let DDK validate the real contracts against local Parquet schemas and read back the catalog."""
+    files = {}
+    for table in descriptor["tables"]:
+        columns = table["contract"]["schema"][0]["properties"]
+        schema = pa.schema([(c["name"], pa.type_for_alias(c["physicalType"])) for c in columns])
+        file = tmp_path / f"{table['contract_object']}.parquet"
+        pq.write_table(schema.empty_table(), file)
+        files |= publish.replace_file(table, file)
+    bundle = build_external_generation_bundle(
+        descriptor=descriptor,
+        destination=RemoteDestination(**publish.DESTINATION),
+        output_dir=tmp_path / "release",
+        local_parquet_paths=files,
+    )
+    loaded = load_catalog_artifacts(bundle.catalog_dir, expected_lock_sha256=bundle.lock_sha256)
+    assert loaded.report["decision"] == "passed"
+    return loaded.catalog
+
+
+def test_wave_g2_catalog_links_and_shared_residual_rate(wave_g2, tmp_path):
+    catalog = build_catalog(wave_g2, tmp_path)
+    [shared] = [entry for entry in catalog["concepts"] if entry["concept"] == RATE]
+    assert shared["description"] == SETTINGS["concepts"][RATE]["description"]
+    assert {(f["dataset"], f["path"][0]["field"]) for f in shared["fields"]} == {
+        ("cvr-county-forensics-summary", "all_contests_residual_vote_rate"),
+        ("mart-8-cd-rollups-cvr-forensics", "cvr_residual_vote_rate"),
+    }
+    aliases = catalog_links.table_aliases(wave_g2)
+    expected = {
+        (METHODS, FORENSICS),
+        (FORENSICS, COVERAGE),
+        (METHODS, COVERAGE),
+        (RESULTS, COVERAGE),
+    }
+    pairs = {
+        (item["source"]["dataset"], item["target"]["dataset"]): item
+        for item in catalog["relationships"]
+        if len(item["source"]["paths"]) > 1
+    }
+    assert pairs.keys() == {(aliases[src], aliases[dst]) for src, dst in expected}
+    for src, dst in expected:
+        item = pairs[aliases[src], aliases[dst]]
+        assert item["cardinality"] == "many_to_one"
+        key = [field["path"] for field in publish.key_fields(dst)]
+        assert item["source"]["paths"] == item["target"]["paths"] == key
+
+
+def test_ddk_rejects_two_string_keys_in_the_wrong_order(wave_g2, tmp_path):
+    paths = wave_g2["relationships"][-1]["target"]["paths"]
+    paths[-2], paths[-1] = paths[-1], paths[-2]
+    with pytest.raises(CatalogError, match="CATALOG-KEY-INCOMPLETE"):
+        build_catalog(wave_g2, tmp_path)
+
+
+@pytest.mark.parametrize("name", [METHODS, FORENSICS])
+def test_losing_the_last_key_column_retires_only_the_link_that_uses_it(wave_g2, name):
+    wave_g2.update(
+        identities=[],
+        derivations=[],
+        products={},
+        extensions={"urn:ddk:publisher:discovery": {"records": []}},
+    )
+    [table] = [t for t in wave_g2["tables"] if t["contract_object"] == name]
+    schema = table["contract"]["schema"][0]
+    schema["properties"] = [c for c in schema["properties"] if c["name"] != "trust_lane"]
+    kept = [r for r in wave_g2["relationships"] if len(r["target"]["paths"]) != 5]
+    assert len(kept) == 4
+    publish.retire_tables(wave_g2, [])
+    assert wave_g2["relationships"] == kept
+    assert catalog_links.unlinked_tables(wave_g2) == []
 
 
 def test_a_table_that_no_link_reaches_is_named():

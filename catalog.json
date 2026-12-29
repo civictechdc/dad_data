@@ -95,6 +95,13 @@
     }
   },
   "concepts": {
+    "urn:ddk:eavs:concept:all-contest-cvr-residual-vote-rate": {
+      "replaces": [],
+      "also": {
+        "cvr_county_forensics_summary": "all_contests_residual_vote_rate"
+      },
+      "description": "Share of ballot-contest evaluations across ALL contests (including down-ballot races) recorded as undervotes, overvotes, or non-valid - NOT comparable to single benchmark-contest residual vote rates. Filter by cvr_contest_scope (top_federal_only vs. all_contests vs. mixed) before comparing across districts."
+    },
     "urn:ddk:eavs:concept:race-taxonomy-vintage": {
       "replaces": ["urn:ddk:eavs:concept:race-schema-vintage"],
       "also": {
@@ -129,6 +136,38 @@
       "table": "usps_spm_zcta3", "column": "district_name",
       "to": "dim_postal_district", "to_column": "postal_district", "cardinality": "many_to_one",
       "meaning": "The postal district that the ZIP Code area is in."
+    },
+    {
+      "table": "cvr_county_ballot_method_summary",
+      "columns": ["Year", "State_Abbr", "geo_code", "election_type", "trust_lane"],
+      "to": "cvr_county_forensics_summary",
+      "to_columns": ["Year", "State_Abbr", "geo_code", "election_type", "trust_lane"],
+      "cardinality": "many_to_one",
+      "meaning": "The summary of blank and overmarked votes for the same place, year, election type and kind of source. Official records, civic references and third-party copies stay separate."
+    },
+    {
+      "table": "cvr_county_forensics_summary",
+      "columns": ["Year", "State_Abbr", "geo_code", "election_type"],
+      "to": "silver_election_data_coverage",
+      "to_columns": ["Year", "State_Abbr", "geo_code", "election_type"],
+      "cardinality": "many_to_one",
+      "meaning": "Which ballot records, results feeds and official reports the archive holds for the same place, year and type of election."
+    },
+    {
+      "table": "cvr_county_ballot_method_summary",
+      "columns": ["Year", "State_Abbr", "geo_code", "election_type"],
+      "to": "silver_election_data_coverage",
+      "to_columns": ["Year", "State_Abbr", "geo_code", "election_type"],
+      "cardinality": "many_to_one",
+      "meaning": "The records on file for the place, year and type of election behind these ballot counts by voting method."
+    },
+    {
+      "table": "enr_ballot_mode_county_summary",
+      "columns": ["Year", "State_Abbr", "geo_code", "election_type"],
+      "to": "silver_election_data_coverage",
+      "to_columns": ["Year", "State_Abbr", "geo_code", "election_type"],
+      "cardinality": "many_to_one",
+      "meaning": "The records on file for the same place, year and type of election as these results. Several election dates can share one inventory row."
     }
   ],
   "peers": {
