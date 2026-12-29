@@ -39,7 +39,7 @@ test('Every group of held-back numbers has a line in the known-error list, and p
 });
 
 test('A place whose numbers another row held shows its own', async () => {
-  // The survey build puts these back (eavs/assets/moved_rows.csv). Each is close to the place's other years.
+  // The survey build puts these back (sources/survey_moved_rows.csv). Each is close to the place's other years.
   for (const [id, year, low, high] of [['2300310565', 2012, 5000, 7000], ['5001161675', 2024, 5000, 6500]] as const) {
     const town = await getTownDetail(id, year);
     assert.ok(town!.registeredVoters! > low && town!.registeredVoters! < high, `${town!.name}: ${town!.registeredVoters}`);

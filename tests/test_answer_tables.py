@@ -796,9 +796,9 @@ def test_a_lost_answer_counts_only_for_a_question_of_the_scorecards() -> None:
     ]
     con.execute(f"""
         CREATE TABLE timeseries ({", ".join(f'"{name}" VARCHAR' for name in names)}, "Year" INTEGER, {numbers});
-        CREATE TABLE timeseries_sentinels (eavs_row_id VARCHAR, {numbers});
+        CREATE TABLE timeseries_codes (eavs_row_id VARCHAR, {numbers});
         INSERT INTO timeseries (eavs_row_id, "State_Abbr", "Year") VALUES ('office', 'IN', 2024);
-        CREATE TABLE timeseries_missingness AS
+        CREATE TABLE survey_missing_answers AS
           SELECT 'IN' AS "State_Abbr", 2024 AS "Year", variable, 1 AS total_jurisdictions, 0 AS reported,
                  0 AS not_available, 0 AS not_applicable, 0 AS valid_skip, 0 AS not_asked,
                  0 AS negative_anomaly, 1 AS blank

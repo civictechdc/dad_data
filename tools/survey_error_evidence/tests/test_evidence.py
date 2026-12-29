@@ -267,7 +267,7 @@ def test_readme_records_dynamic_date_and_input_sha256_and_writes_xlsx(tmp_path: 
 def test_vendored_moved_rows_integrity_and_schema() -> None:
     path = evidence.DEFAULT_MOVED_ROWS
     assert path.exists()
-    assert path.name == "moved_rows.csv"
+    assert path.name == "survey_moved_rows.csv"
     raw = path.read_bytes()
     assert len(raw) == 503524
     assert (

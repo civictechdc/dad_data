@@ -509,7 +509,7 @@ def town_provisional(*towns: tuple) -> list[tuple]:
         CREATE TABLE town_reports ({place}, code VARCHAR, town VARCHAR, kind VARCHAR, county VARCHAR, measure VARCHAR, value DOUBLE);
         CREATE TABLE towns ({place}, code VARCHAR, town VARCHAR, kind VARCHAR, county VARCHAR, canonical_geo_id VARCHAR);
         CREATE TABLE language_coverage (eavs_row_id VARCHAR, level VARCHAR, language VARCHAR);
-        CREATE TABLE timeseries_sentinels (eavs_row_id VARCHAR, turnout_ed DOUBLE, turnout_ev DOUBLE);
+        CREATE TABLE timeseries_codes (eavs_row_id VARCHAR, turnout_ed DOUBLE, turnout_ev DOUBLE);
         CREATE TABLE state_errors ("Year" BIGINT, "State_Abbr" VARCHAR, any_error BOOLEAN, turnout_error BOOLEAN,
           mail_swap BOOLEAN, zero_mail_rejections BOOLEAN, zero_removals BOOLEAN, pollworker_floor BOOLEAN,
           pollworker_swap BOOLEAN, zero_pollworkers BOOLEAN);

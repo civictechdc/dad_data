@@ -7,7 +7,7 @@
 
 ## Mental Model
 
-`answers.py` (986L) compiles SQL and job definitions under `answers/tables/` (136 files: 132 `.sql`, 4 `.json`), metadata in `answers/sources.json` (4,230L, 168 entries), and contracts under `answers/contracts/` (44 files; 41 matching `answers/tables/`) into a single DocSpec job writing Parquet tables to `out/answers/`.
+`answers.py` (982L) compiles SQL and job definitions under `answers/tables/` (137 files: 133 `.sql`, 4 `.json`), metadata in `answers/sources.json` (4,170L, 168 entries), and contracts under `answers/contracts/` (44 files; 41 matching `answers/tables/`) into a single DocSpec job writing Parquet tables to `out/answers/`.
 When every table builds from every source and passes rules, `answers.py` writes `out/answers/finished.json` containing table checksums and a code checksum so `publish.py` can verify completeness.
 `--allow-missing` lets CI (`check.yml`) verify SQL syntax on public sources while leaving private-source columns empty (skipping strict rule failures on absent inputs). It names every row that looks wrong, not only 20 for each rule, and leaves out unused reasons. `scripts/new_wrong_rows.py` compares two such lists.
 `publish.py` reads visitor copy from `columns.json`, `plain_words.json`, `questions.json` and `wording.json`. Each approved change in `expected_changes.json` applies to specific file checksums.
@@ -31,7 +31,7 @@ When every table builds from every source and passes rules, `answers.py` writes 
 - `answers/tables/district_rates.sql` (178L) — applies `state_errors`, `county_errors` (`is_whole_county`-scoped), `office_errors` (single-town `registration_error`/`mail_swap`/`turnout_error`), and `excluded_share >= 0.10` across county, town, and at-large state branches; `state_agg` / `state_counts` enforces pairwise non-null matching and `few_answered` `90%` coverage on at-large state rates; `town_cds` and `county_states` `LEFT ANTI JOIN` guards block coarser-grain fallback (`choice=1->3`, `choice=3->4`) from resurrecting suppressed metrics.
 - `answers.ddk.json` (54L, 44 artifacts) — DDK manifest checked in CI (`ddk check answers.ddk.json`).
 - `scripts/run_check_tests.py:evaluate_checks` & `scripts/run_check_tests.py:PlantedError` — synthetic DuckDB fault-injection harness verifying survey rules catch planted bugs.
-- `answers/sources.json` (4,230L, 168 entries) — maps answer table inputs to source contracts and schemas. `numbers_of` gives a source every number that other sources declare, such as `timeseries_codes`, which holds the code for each number that an office didn't give. `timeseries_other_answers` names the 79 numbers in the survey file that neither `timeseries` nor `timeseries_details` declares, so that a table about every question can read them.
+- `answers/sources.json` (4,170L, 168 entries) — maps answer table inputs to source contracts and schemas. `answers/tables/timeseries_codes.sql` holds the code for each number that an office didn't give (normalizing `-99999` to `-99`). `timeseries_other_answers` names the 79 numbers in the survey file that neither `timeseries` nor `timeseries_details` declares, so that a table about every question can read them.
 - `answers/tables/survey_answer_codes.sql` (8L) — publishes those codes for the counts behind the website's rates. Without them an office that a question doesn't apply to (`-88`) looks like one that left it blank.
 - `publish.py:add_sources` takes public warnings and publisher keys from `wording.json` and looks up credits and license terms in `publishers.json`.
 - `expected_changes.json` (1L when empty) — checksum-pinned `ddk compare --accept` overrides; clear after publishing.
@@ -86,6 +86,6 @@ When every table builds from every source and passes rules, `answers.py` writes 
 
 ## Refactor Backlog
 
-- **Large metadata file:** `answers/sources.json` (4,230L) is hard to review in diffs — consider verifying schema invariants via a concise validator or grouping cleanly when touching entries.
-- **`answers.py` growth watch (986L):** Keep below ~1,000L; carve recipe assembly vs. verification/checksum helpers if adding new CLI modes.
+- **Large metadata file:** `answers/sources.json` (4,170L) is hard to review in diffs — consider verifying schema invariants via a concise validator or grouping cleanly when touching entries.
+- **`answers.py` growth watch (982L):** Keep below ~1,000L; carve recipe assembly vs. verification/checksum helpers if adding new CLI modes.
 - **Test file sizing:** `tests/test_answer_tables.py` (1,821L) is the largest root test file; avoid adding unrelated table suites there when a focused `test_*.py` module fits better.

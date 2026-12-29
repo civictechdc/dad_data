@@ -14,8 +14,10 @@ from read import survey_inputs_digest
 SURVEY_FILES = {
     "timeseries": "survey_counts",
     "eavs_geo_bridge": "survey_place_codes",
-    "survey_changed_values": "survey_changed_values",
+    "survey_changed_values": "survey_filed",
 }
+# `ddk run` makes this one itself, from the government's file.
+SURVEY_TABLES_MADE_HERE = frozenset({"survey_changed_values"})
 VALUE_RULES = frozenset(
     {
         "IMPACT-DATA-BLANK",
@@ -98,6 +100,22 @@ def check_survey_freshness(
         return [f"the last run read another {survey.name}"]
     if survey_sha is None:
         survey_sha = file_sha256(survey)
+    if survey.stem in SURVEY_TABLES_MADE_HERE:
+        made = data / survey.name
+        if not made.is_file() or file_sha256(made) != survey_sha:
+            return [f"the last run made another {survey.name}"]
+        survey_sha = next(
+            (
+                digest
+                for f in read
+                if isinstance(f, dict)
+                and isinstance((digest := f.get("sha256")), str)
+                and digest.strip()
+            ),
+            None,
+        )
+        if survey_sha is None:
+            return [f"the last run read another {survey.name}"]
     matching = [f for f in read if isinstance(f, dict) and f.get("sha256") == survey_sha]
     if not matching:
         return [f"the last run read another {survey.name}"]

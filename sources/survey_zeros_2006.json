@@ -1,0 +1,36 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:survey_zeros_2006",
+  "version": "1.0.0",
+  "name": "Zeros that the survey's 2006 answers mix up",
+  "status": "active",
+  "description": {
+    "purpose": "The questions of 2006 where the government's 2004 to 2024 file mixes up a 0 with no answer. Only the offices listed gave a 0. The government's file for 2006 alone says which.",
+    "limitations": "Only questions that the file for 2006 alone has too."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://github.com/civictechdc/dad_data/blob/main/sources/survey_zeros_2006.csv"}],
+  "servers": [
+    {"server": "list", "type": "local", "path": "sources/survey_zeros_2006.csv", "format": "csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "line": true}}]}
+  ],
+  "schema": [
+    {
+      "id": "survey_zeros_2006",
+      "name": "survey_zeros_2006",
+      "logicalType": "object",
+      "physicalType": "table",
+      "dataGranularityDescription": "One question in one state, or one question where no office gave a 0.",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
+      "quality": [
+        {"id": "known_counties", "description": "Each county has a row in the government's file.", "type": "sql", "mustBe": 0, "query": "SELECT COUNT(*) FROM (SELECT listed.question, listed.\"State_Abbr\", listed.county FROM (SELECT question, \"State_Abbr\", unnest(string_to_array(counties, ' ')) AS county FROM ${object} WHERE counties <> '*') listed LEFT JOIN survey_offices office ON office.\"Year\" = 2006 AND office.\"State_Abbr\" = listed.\"State_Abbr\" AND substr(office.\"FIPSCode\", 3, 3) = listed.county AND right(office.\"FIPSCode\", 5) = '00000' WHERE office.line IS NULL) AS wrong_rows", "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["survey_offices"]}}]},
+        {"id": "states_have_offices", "description": "Only a question that nobody answered with 0 has no state.", "type": "sql", "mustBe": 0, "query": "SELECT COUNT(*) FROM ${object} WHERE (\"State_Abbr\" IS NULL) <> (counties IS NULL)"}
+      ],
+      "properties": [
+        {"name": "place_in_list", "logicalType": "integer", "physicalType": "Int64", "description": "The row's place in the list, with 1 for the first row under the heading.", "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "whole(raw.line)"},
+        {"name": "question", "logicalType": "string", "physicalType": "Utf8", "description": "The survey's own name for the question.", "required": true, "transformLogic": "raw.\"column\""},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "transformLogic": "raw.state"},
+        {"name": "counties", "logicalType": "string", "physicalType": "Utf8", "description": "The last three digits of the code of each county that gave a 0, or `*` for every office of the state without a number."}
+      ]
+    }
+  ]
+}

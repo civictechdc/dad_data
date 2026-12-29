@@ -5,6 +5,7 @@ on:
       - tools/**
       - site/src/normalize.ts
       - site/src/data/feeds.json
+      - sources/survey_moved_rows.csv
       - .github/workflows/tools.yml
   push:
     branches: [main]
@@ -86,6 +87,9 @@ jobs:
                       return all_tools
                   if path in ("site/src/normalize.ts", "site/src/data/feeds.json"):
                       matched.add("wait_time_poller")
+                      continue
+                  if path == "sources/survey_moved_rows.csv":
+                      matched.add("survey_error_evidence")
                       continue
                   if path.startswith("tools/"):
                       parts = path.split("/")

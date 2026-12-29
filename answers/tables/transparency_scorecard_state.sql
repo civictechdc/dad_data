@@ -5,7 +5,7 @@ WITH counted AS (
          sum(total_jurisdictions) AS total_cells, sum(reported) AS reported, sum(not_available) AS not_available,
          sum(not_applicable) AS not_applicable, sum(valid_skip) AS valid_skip, sum(not_asked) AS not_asked,
          sum(negative_anomaly) AS negative_anomaly, sum(blank) AS blank
-  FROM timeseries_missingness
+  FROM survey_missing_answers
   WHERE "Year" IN (2020, 2022, 2024) AND variable IN (SELECT variable FROM scorecard_questions)
   GROUP BY "State_Abbr", "Year"
 ), lost AS (

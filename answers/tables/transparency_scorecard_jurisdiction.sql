@@ -19,7 +19,7 @@ WITH cells AS (
            s.confnotc_tot, s.confnotc_udeliv, s.confnotc_unret, s.confnotc_nochange, s.confnotc_update, s.sdr_tot, s.sdr_ed,
            s.sdr_noed, s.pworker_tot, s.pworker_new, s.drenovvpat_use, s.epb_use) AS reasons
     FROM timeseries t
-    LEFT JOIN timeseries_sentinels s ON s.eavs_row_id = t.eavs_row_id
+    LEFT JOIN timeseries_codes s ON s.eavs_row_id = t.eavs_row_id
     WHERE t."Year" IN (2020, 2022, 2024)
   ) wide
 ), counted AS (

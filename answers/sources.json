@@ -108,73 +108,23 @@
       "pollplace_ev_tot": "number"
     }
   },
-  "timeseries_sentinels": {
-    "path": "cleaned/timeseries_sentinels.parquet",
+  "survey_offices": {
+    "files": ["survey_offices.parquet"],
     "columns": {
+      "line": "number",
       "eavs_row_id": "text",
       "Year": "year",
       "State_Abbr": "state",
       "FIPSCode": "text",
-      "Jurisdiction_Name": "text",
-      "trans_tot": "number",
-      "retrn_tot": "number",
-      "count_tot": "number",
-      "rej_tot": "number",
-      "rej_late_tot": "number",
-      "rej_sign_tot": "number",
-      "fpca_tot": "number",
-      "fpca_rej_tot": "number",
-      "sdr_tot": "number",
-      "sdr_ed": "number",
-      "sdr_noed": "number",
-      "turnout_tot": "number",
-      "mail_ret": "number",
-      "mail_cure_tot": "number",
-      "mail_cure_count": "number",
-      "mail_cure_rej": "number",
-      "regist_tot": "number",
-      "regist_actv": "number",
-      "confnotc_tot": "number",
-      "confnotc_udeliv": "number",
-      "confnotc_unret": "number",
-      "confnotc_nochange": "number",
-      "confnotc_update": "number",
-      "confrsn_undeliv": "number",
-      "confrsn_moved": "number",
-      "confrsn_novote": "number",
-      "confrsn_convic": "number",
-      "confrsn_voterreq": "number",
-      "confrsn_incomp": "number",
-      "confrsn_death": "number",
-      "confrsn_license": "number",
-      "confrsn_nocontct": "number",
-      "confrsn_routine": "number",
-      "confrsn_duplicate": "number",
-      "confrsn_oth1": "number",
-      "confrsn_oth2": "number",
-      "confrsn_oth3": "number",
-      "dropbox_tot": "number",
-      "mail_ret_dropbox_tot": "number",
-      "turnout_ed": "number",
-      "turnout_ev": "number",
-      "pworker_tot": "number",
-      "pworker_new": "number",
-      "drenovvpat_use": "number",
-      "epb_use": "number",
-      "reg_tot": "number",
-      "reg_valid": "number",
-      "reg_updt": "number",
-      "reg_rej": "number",
-      "remov_tot": "number",
-      "mail_trans_tot": "number",
-      "mail_rej_tot": "number",
-      "prov_tot": "number",
-      "prov_countfull": "number",
-      "prov_countpart": "number",
-      "prov_rej": "number",
-      "prov_oth": "number",
-      "dropbox_ed_tot": "number",
-      "dropbox_ev_tot": "number"
+      "Jurisdiction_Name": "text"
+    }
+  },
+  "survey_final_answers": {
+    "files": ["survey_final_answers.parquet"],
+    "columns": {
+      "question": "text",
+      "line": "number",
+      "answer": "number"
     }
   },
   "eavs_geo_bridge": {
@@ -2963,8 +2913,8 @@
       "trans_fax_us": "number"
     }
   },
-  "timeseries_missingness": {
-    "path": "cleaned/timeseries_missingness.parquet",
+  "survey_missing_answers": {
+    "files": ["survey_missing_answers.parquet"],
     "columns": {
       "Year": "year",
       "State_Abbr": "state",
@@ -3712,16 +3662,6 @@
           "total_returned"
         ]
       }
-    }
-  },
-  "timeseries_codes": {
-    "path": "cleaned/timeseries_sentinels.parquet",
-    "numbers_of": ["timeseries", "timeseries_details", "timeseries_other_answers"],
-    "columns": {
-      "eavs_row_id": "text",
-      "Year": "year",
-      "State_Abbr": "state",
-      "FIPSCode": "text"
     }
   },
   "timeseries_details": {

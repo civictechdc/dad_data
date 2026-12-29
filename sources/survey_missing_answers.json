@@ -1,0 +1,39 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:survey_missing_answers",
+  "version": "1.0.0",
+  "name": "How many election offices answered each question of the federal survey",
+  "status": "active",
+  "description": {
+    "purpose": "For each state, year and question of the federal election survey, how many offices gave a number, how many said why they have none, and how many left it blank.",
+    "limitations": "Counts what offices filed, also where the number is wrong. An office that has no row in the government's file isn't counted."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.eac.gov/research-and-data/studies-and-reports"}],
+  "schema": [
+    {
+      "id": "survey_missing_answers",
+      "name": "survey_missing_answers",
+      "logicalType": "object",
+      "physicalType": "table",
+      "dataGranularityDescription": "One question in one state and election year.",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"sql": "survey_missing_answers.sql", "from": ["survey_offices", "survey_final_answers"]}}],
+      "quality": [
+        {"id": "row_count", "description": "At least 200,000 rows.", "type": "library", "metric": "rowCount", "mustBeGreaterOrEqualTo": 200000}
+      ],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "variable", "logicalType": "string", "physicalType": "Utf8", "description": "The survey's own name for the question, such as turnout_tot for ballots cast.", "required": true, "primaryKey": true, "primaryKeyPosition": 3},
+        {"name": "total_jurisdictions", "logicalType": "integer", "physicalType": "Int64", "description": "The state's offices in the survey.", "required": true, "logicalTypeOptions": {"minimum": 0}},
+        {"name": "reported", "logicalType": "integer", "physicalType": "Int64", "description": "Offices that gave a number.", "required": true, "logicalTypeOptions": {"minimum": 0}},
+        {"name": "not_available", "logicalType": "integer", "physicalType": "Int64", "description": "Offices that said they don't have the number (code -99).", "required": true, "logicalTypeOptions": {"minimum": 0}},
+        {"name": "not_applicable", "logicalType": "integer", "physicalType": "Int64", "description": "Offices that said the question doesn't apply to them (code -88).", "required": true, "logicalTypeOptions": {"minimum": 0}},
+        {"name": "valid_skip", "logicalType": "integer", "physicalType": "Int64", "description": "Offices that the survey let skip the question (code -77).", "required": true, "logicalTypeOptions": {"minimum": 0}},
+        {"name": "not_asked", "logicalType": "integer", "physicalType": "Int64", "description": "Offices that weren't asked the question that year (code -66).", "required": true, "logicalTypeOptions": {"minimum": 0}},
+        {"name": "negative_anomaly", "logicalType": "integer", "physicalType": "Int64", "description": "Offices with a negative number that is no code.", "required": true, "logicalTypeOptions": {"minimum": 0}},
+        {"name": "blank", "logicalType": "integer", "physicalType": "Int64", "description": "Offices that left the question blank.", "required": true, "logicalTypeOptions": {"minimum": 0}}
+      ]
+    }
+  ]
+}

@@ -18,7 +18,7 @@ WITH estimates AS (
          (c.turnout_tot IS NULL AND s.turnout_tot = -88 AND c.regist_tot IS NOT NULL
           AND (s.regist_tot = -99 OR s.regist_actv = -99) IS NOT TRUE) IS TRUE AS votes_elsewhere
   FROM county_rows c
-  LEFT JOIN timeseries_sentinels s ON s.eavs_row_id = c.eavs_row_id
+  LEFT JOIN timeseries_codes s ON s.eavs_row_id = c.eavs_row_id
 ), counties AS (
   SELECT "Year", "State_Abbr", county_fips_2022,
          county_fips_2022 IN (SELECT county_fips_2022 FROM split_cities WHERE total_is_off) AS is_off,

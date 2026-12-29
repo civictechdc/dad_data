@@ -102,6 +102,8 @@ jobs:
           key: published-parquets-${{ steps.published-key.outputs.manifest_sha }}
           restore-keys: |
             published-parquets-
+      # The codes for missing answers aren't published, so the answer tables need this build of them.
+      - run: uv run ddk run project.ddk.json survey_offices survey_final_answers survey_missing_answers --output out --docspec "$HOME/.cargo/bin/docspec" --limits limits.json
       - name: Build public answer tables
         shell: bash # stops at an error before the pipe too
         run: uv run python answers.py --allow-missing | tee after.txt
