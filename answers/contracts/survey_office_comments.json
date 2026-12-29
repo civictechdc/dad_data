@@ -123,6 +123,15 @@
           "logicalTypeOptions": {
             "minimum": 0
           }
+        },
+        {
+          "name": "numbers_unusual",
+          "logicalType": "integer",
+          "physicalType": "Int64",
+          "description": "How many of them are in survey_unusual_numbers. The office may say here why its number is unusual. Empty where the office has no row.",
+          "logicalTypeOptions": {
+            "minimum": 0
+          }
         }
       ],
       "quality": [
