@@ -1,7 +1,7 @@
 # Dad Site Pod Brief (`docs/context/site.md`)
 
 - **Owned paths:** `site/**` (203 files / 98,905 LOC in `site/src/`, 41 test files, `site/e2e/`, `site/scripts/`, `site/design/`, `site/public/`, `site/package.json`)
-- **Last verified commit:** `c468a30` (2026-12-29, refined)
+- **Last verified commit:** `aa19771` (2026-12-29, refined)
 - **Expert pod:** `expert-site`
 - **Related briefs:** [INDEX.md](INDEX.md) · [TRADEOFFS.md](TRADEOFFS.md) · [tools.md](tools.md) · [quality-publish.md](quality-publish.md) · [answers.md](answers.md) · [devops-infra.md](devops-infra.md)
 
@@ -50,6 +50,7 @@ Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curat
   - `site/src/data/feeds.json` (1,550L) — live ArcGIS and Tenex polling-place feed registry.
 - Client UI & static exporter:
   - `site/src/client/components/CompareTable.tsx:CompareTable` & `site/src/client/components/CompareTable.tsx:onOneBasis` (167L) — the comparison of up to four places, with one turnout for all of them.
+  - `site/src/client/components/OffTheList.tsx:OffTheList` (52L) — what the address of a county finding shows once the county has left the list. Only listed counties get a finding page, so a change to the rules ends old links.
   - `site/src/client/arrow-keys.ts:useArrowKeys` (22L) — arrow keys, Home and End for every row of buttons that picks one thing.
   - `site/src/client/components/Charts.tsx:BandChart` (1,295L) — chart primitives (`BandChart`, `BeforeAfterChart`, partial-coverage labels).
   - `site/src/client/pages/TopicPage.tsx:TopicPage` — topic and question pages share `Breadcrumb` with the data library and wait times.

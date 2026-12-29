@@ -10,6 +10,7 @@ import { ExplorePage } from './pages/ExplorePage';
 import { FindingDetailPage } from './pages/FindingDetailPage';
 import { DistrictPage } from './pages/DistrictPage';
 import { DataTablePage } from './pages/DataTablePage';
+import { countyIn, countyOfFinding, OffTheList } from './components/OffTheList';
 import { compareSortValues } from './sort';
 
 function renderAt(element: React.ReactElement, initialEntry = '/', path = '*') {
@@ -330,4 +331,22 @@ test('DataTablePage renders BigInt cells cleanly and numeric sort preserves nega
       : String(v);
   const sorted = [...rawBigInts].sort((a, b) => compareSortValues(toSortable(a), toSortable(b), 'asc'));
   assert.deepEqual(sorted, [-99n, -88n, -1n, 0n, 2n, 10n]);
+});
+
+test('The address of a finding that left the list leads to its county, and only to that county', () => {
+  assert.equal(countyOfFinding('provisional-37051-2024'), '37051');
+  assert.equal(countyOfFinding('pattern-eric-removals-2024'), null);
+  assert.equal(countyOfFinding('mail-370-2024'), null);
+
+  const bestMatch = { kind: 'county', title: 'Cumberland County, NC', subtitle: '', to: '/places/nc/37051', badge: '' };
+  const county = countyIn({ bestMatch }, '37051');
+  assert.deepEqual(county, { title: 'Cumberland County, NC', to: '/places/nc/37051' });
+  assert.equal(countyIn({ bestMatch }, '37053'), null);
+  assert.equal(countyIn({ bestMatch: null }, '37051'), null);
+
+  const html = renderAt(<OffTheList fips="37051" initialCounty={county} />);
+  assert.match(html, /on our list now/);
+  assert.match(html, /href="\/places\/nc\/37051"/);
+  // A code that is no county's gets the plain message.
+  assert.match(renderAt(<OffTheList fips="99999" initialCounty={null} />), /find that page/);
 });
