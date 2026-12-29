@@ -6,7 +6,7 @@
   "name": "What election offices wrote about their own numbers in the federal survey",
   "status": "active",
   "description": {
-    "purpose": "The comments in the federal Election Administration and Voting Survey, one row for each comment that an office gave with a group of questions. The survey tells offices to use them to explain numbers that don't add up.",
+    "purpose": "The comments in the federal Election Administration and Voting Survey, one row for each comment that an office gave with a group of questions or, at the end, on the election as a whole. The survey tells offices to use them to explain numbers that don't add up.",
     "limitations": "The comments of 2010 and 2012 about military and overseas voters are missing, and so are those from before 2010. A comment that only holds a code, a number or a word such as 'none' is left out. Phone numbers and e-mail addresses are replaced with a note that says so. In 2016 most comments are in capital letters, since 2018 all are, because the government's file has them so. Many states wrote one text for all their offices."
   },
   "authoritativeDefinitions": [
@@ -119,12 +119,12 @@
             "format": "excel",
             "sheet": "Section F",
             "member": "*Section F.xlsx",
-            "columns": ["FIPSCode", "Jurisdiction", "QF1_Comment", "QF2_Comment", "QF3_Comment", "QF4_Comment", "QF5_Comment", "QF6_Comment"],
+            "columns": ["FIPSCode", "Jurisdiction", "QF1_Comment", "QF2_Comment", "QF3_Comment", "QF4_Comment", "QF5_Comment", "QF6_Comment", "QF8"],
             "add": {
               "year": 2010
             },
             "stack": {
-              "field": ["QF1_Comment", "QF2_Comment", "QF3_Comment", "QF4_Comment", "QF5_Comment", "QF6_Comment"]
+              "field": ["QF1_Comment", "QF2_Comment", "QF3_Comment", "QF4_Comment", "QF5_Comment", "QF6_Comment", "QF8"]
             }
           }
         }
@@ -233,12 +233,12 @@
             "format": "excel",
             "sheet": "Section F",
             "member": "*Section F.xls",
-            "columns": ["FIPSCode", "Jurisdiction", "QF1_Comment", "QF2_Comment", "QF3_Comment", "QF4_Comment", "QF5_Comment", "QF6_Comment"],
+            "columns": ["FIPSCode", "Jurisdiction", "QF1_Comment", "QF2_Comment", "QF3_Comment", "QF4_Comment", "QF5_Comment", "QF6_Comment", "QF8"],
             "add": {
               "year": 2012
             },
             "stack": {
-              "field": ["QF1_Comment", "QF2_Comment", "QF3_Comment", "QF4_Comment", "QF5_Comment", "QF6_Comment"]
+              "field": ["QF1_Comment", "QF2_Comment", "QF3_Comment", "QF4_Comment", "QF5_Comment", "QF6_Comment", "QF8"]
             }
           }
         }
@@ -371,12 +371,12 @@
             "format": "excel",
             "sheet": "EAVS_Section_F",
             "member": "*EAVS_Section_F.xlsx",
-            "columns": ["FIPSCode", "Jurisdiction", "QF1_Comment", "QF2_Comment", "QF3_Comment", "QF4_Comment", "QF5_Comment", "QF6_Comment", "QF7a_Comment", "QF7b_Comment", "QF7c_Comment", "QF7d_Comment", "QF7e_Comment", "QF7f_Comment", "QF7g_Comment", "QF7h_Comment", "QF7i_Comment"],
+            "columns": ["FIPSCode", "Jurisdiction", "QF1_Comment", "QF2_Comment", "QF3_Comment", "QF4_Comment", "QF5_Comment", "QF6_Comment", "QF7a_Comment", "QF7b_Comment", "QF7c_Comment", "QF7d_Comment", "QF7e_Comment", "QF7f_Comment", "QF7g_Comment", "QF7h_Comment", "QF7i_Comment", "QF8"],
             "add": {
               "year": 2014
             },
             "stack": {
-              "field": ["QF1_Comment", "QF2_Comment", "QF3_Comment", "QF4_Comment", "QF5_Comment", "QF6_Comment", "QF7a_Comment", "QF7b_Comment", "QF7c_Comment", "QF7d_Comment", "QF7e_Comment", "QF7f_Comment", "QF7g_Comment", "QF7h_Comment", "QF7i_Comment"]
+              "field": ["QF1_Comment", "QF2_Comment", "QF3_Comment", "QF4_Comment", "QF5_Comment", "QF6_Comment", "QF7a_Comment", "QF7b_Comment", "QF7c_Comment", "QF7d_Comment", "QF7e_Comment", "QF7f_Comment", "QF7g_Comment", "QF7h_Comment", "QF7i_Comment", "QF8"]
             }
           }
         }
@@ -394,12 +394,12 @@
             "format": "csv",
             "member": "*.csv",
             "encoding": "cp1252",
-            "columns": ["FIPSCode", "JurisdictionName", "A1Comments", "A2_Comments", "A3Comments", "A4Comments", "A5Comments", "A6Comments", "A7Comments", "A8Comments", "A9Comments", "A10Comments", "A11Comments", "B1_Comments", "B2_Comments", "B3_Comments", "B4_7Comments", "B8Comments", "B9_12Comments", "B13Comments", "B14Comments", "B15_18Comments", "C1Comments", "C2Comments", "C3Comments", "C4Comments", "C5Comments", "D1Comments", "D2Comments", "D3Comments", "D4Comments", "D5Comments", "E1Comments", "E2Comments", "F1Comments", "F2Comments", "F3Comments", "F4Comments", "F5Comments", "F6Comments", "F7a_Comments", "F7b_Comments", "F7c_Comments", "F7d_Comments", "F7e_Comments", "F7f_Comments", "F7g_Comments", "F7h_Comments", "F7i_Comments"],
+            "columns": ["FIPSCode", "JurisdictionName", "A1Comments", "A2_Comments", "A3Comments", "A4Comments", "A5Comments", "A6Comments", "A7Comments", "A8Comments", "A9Comments", "A10Comments", "A11Comments", "B1_Comments", "B2_Comments", "B3_Comments", "B4_7Comments", "B8Comments", "B9_12Comments", "B13Comments", "B14Comments", "B15_18Comments", "C1Comments", "C2Comments", "C3Comments", "C4Comments", "C5Comments", "D1Comments", "D2Comments", "D3Comments", "D4Comments", "D5Comments", "E1Comments", "E2Comments", "F1Comments", "F2Comments", "F3Comments", "F4Comments", "F5Comments", "F6Comments", "F7a_Comments", "F7b_Comments", "F7c_Comments", "F7d_Comments", "F7e_Comments", "F7f_Comments", "F7g_Comments", "F7h_Comments", "F7i_Comments", "F8"],
             "add": {
               "year": 2016
             },
             "stack": {
-              "field": ["A1Comments", "A2_Comments", "A3Comments", "A4Comments", "A5Comments", "A6Comments", "A7Comments", "A8Comments", "A9Comments", "A10Comments", "A11Comments", "B1_Comments", "B2_Comments", "B3_Comments", "B4_7Comments", "B8Comments", "B9_12Comments", "B13Comments", "B14Comments", "B15_18Comments", "C1Comments", "C2Comments", "C3Comments", "C4Comments", "C5Comments", "D1Comments", "D2Comments", "D3Comments", "D4Comments", "D5Comments", "E1Comments", "E2Comments", "F1Comments", "F2Comments", "F3Comments", "F4Comments", "F5Comments", "F6Comments", "F7a_Comments", "F7b_Comments", "F7c_Comments", "F7d_Comments", "F7e_Comments", "F7f_Comments", "F7g_Comments", "F7h_Comments", "F7i_Comments"]
+              "field": ["A1Comments", "A2_Comments", "A3Comments", "A4Comments", "A5Comments", "A6Comments", "A7Comments", "A8Comments", "A9Comments", "A10Comments", "A11Comments", "B1_Comments", "B2_Comments", "B3_Comments", "B4_7Comments", "B8Comments", "B9_12Comments", "B13Comments", "B14Comments", "B15_18Comments", "C1Comments", "C2Comments", "C3Comments", "C4Comments", "C5Comments", "D1Comments", "D2Comments", "D3Comments", "D4Comments", "D5Comments", "E1Comments", "E2Comments", "F1Comments", "F2Comments", "F3Comments", "F4Comments", "F5Comments", "F6Comments", "F7a_Comments", "F7b_Comments", "F7c_Comments", "F7d_Comments", "F7e_Comments", "F7f_Comments", "F7g_Comments", "F7h_Comments", "F7i_Comments", "F8"]
             }
           }
         }
@@ -416,12 +416,12 @@
           "value": {
             "format": "csv",
             "encoding": "utf8",
-            "columns": ["FIPSCode", "Jurisdiction_Name", "A1Comments", "A2Comments", "A3Comments", "A4_A7Comments", "A8Comments", "A9Comments", "B1Comments", "B2Comments", "B3Comments", "B4Comments", "B5_B8Comments", "B9_B12Comments", "B13Comments", "B14_B17Comments", "B18_B22Comments", "B23_B26Comments", "C1Comments", "C2Comments", "C3Comments", "C4Comments", "D1Comments", "D2Comments", "D3Comments", "D4_D5Comments", "D6_D7Comments", "D8Comments", "D9Comments", "E1Comments", "E2Comments", "F1Comments", "F2Comments", "F3_F4Comments", "F5_F11Comments", "F12Comments"],
+            "columns": ["FIPSCode", "Jurisdiction_Name", "A1Comments", "A2Comments", "A3Comments", "A4_A7Comments", "A8Comments", "A9Comments", "B1Comments", "B2Comments", "B3Comments", "B4Comments", "B5_B8Comments", "B9_B12Comments", "B13Comments", "B14_B17Comments", "B18_B22Comments", "B23_B26Comments", "C1Comments", "C2Comments", "C3Comments", "C4Comments", "D1Comments", "D2Comments", "D3Comments", "D4_D5Comments", "D6_D7Comments", "D8Comments", "D9Comments", "E1Comments", "E2Comments", "F1Comments", "F2Comments", "F3_F4Comments", "F5_F11Comments", "F12Comments", "F13"],
             "add": {
               "year": 2018
             },
             "stack": {
-              "field": ["A1Comments", "A2Comments", "A3Comments", "A4_A7Comments", "A8Comments", "A9Comments", "B1Comments", "B2Comments", "B3Comments", "B4Comments", "B5_B8Comments", "B9_B12Comments", "B13Comments", "B14_B17Comments", "B18_B22Comments", "B23_B26Comments", "C1Comments", "C2Comments", "C3Comments", "C4Comments", "D1Comments", "D2Comments", "D3Comments", "D4_D5Comments", "D6_D7Comments", "D8Comments", "D9Comments", "E1Comments", "E2Comments", "F1Comments", "F2Comments", "F3_F4Comments", "F5_F11Comments", "F12Comments"]
+              "field": ["A1Comments", "A2Comments", "A3Comments", "A4_A7Comments", "A8Comments", "A9Comments", "B1Comments", "B2Comments", "B3Comments", "B4Comments", "B5_B8Comments", "B9_B12Comments", "B13Comments", "B14_B17Comments", "B18_B22Comments", "B23_B26Comments", "C1Comments", "C2Comments", "C3Comments", "C4Comments", "D1Comments", "D2Comments", "D3Comments", "D4_D5Comments", "D6_D7Comments", "D8Comments", "D9Comments", "E1Comments", "E2Comments", "F1Comments", "F2Comments", "F3_F4Comments", "F5_F11Comments", "F12Comments", "F13"]
             }
           }
         }
@@ -439,12 +439,12 @@
             "format": "csv",
             "member": "*.csv",
             "encoding": "utf8",
-            "columns": ["FIPSCode", "Jurisdiction_Name", "A1Comments", "A2Comments", "A3Comments", "A4_A7Comments", "A8Comments", "A9Comments", "B1Comments", "B2Comments", "B3Comments", "B4Comments", "B5_B8Comments", "B9_B12Comments", "B13Comments", "B14_B17Comments", "B18_B22Comments", "B23_B27Comments", "C1Comments", "C2Comments", "C3Comments", "C4Comments", "D1Comments", "D2Comments", "D3_D4Comments", "D5_D6Comments", "D7Comments", "D8Comments", "E1Comments", "E2Comments", "F1Comments", "F2Comments", "F3_F4Comments", "F5_F11Comments", "F12Comments"],
+            "columns": ["FIPSCode", "Jurisdiction_Name", "A1Comments", "A2Comments", "A3Comments", "A4_A7Comments", "A8Comments", "A9Comments", "B1Comments", "B2Comments", "B3Comments", "B4Comments", "B5_B8Comments", "B9_B12Comments", "B13Comments", "B14_B17Comments", "B18_B22Comments", "B23_B27Comments", "C1Comments", "C2Comments", "C3Comments", "C4Comments", "D1Comments", "D2Comments", "D3_D4Comments", "D5_D6Comments", "D7Comments", "D8Comments", "E1Comments", "E2Comments", "F1Comments", "F2Comments", "F3_F4Comments", "F5_F11Comments", "F12Comments", "F13"],
             "add": {
               "year": 2020
             },
             "stack": {
-              "field": ["A1Comments", "A2Comments", "A3Comments", "A4_A7Comments", "A8Comments", "A9Comments", "B1Comments", "B2Comments", "B3Comments", "B4Comments", "B5_B8Comments", "B9_B12Comments", "B13Comments", "B14_B17Comments", "B18_B22Comments", "B23_B27Comments", "C1Comments", "C2Comments", "C3Comments", "C4Comments", "D1Comments", "D2Comments", "D3_D4Comments", "D5_D6Comments", "D7Comments", "D8Comments", "E1Comments", "E2Comments", "F1Comments", "F2Comments", "F3_F4Comments", "F5_F11Comments", "F12Comments"]
+              "field": ["A1Comments", "A2Comments", "A3Comments", "A4_A7Comments", "A8Comments", "A9Comments", "B1Comments", "B2Comments", "B3Comments", "B4Comments", "B5_B8Comments", "B9_B12Comments", "B13Comments", "B14_B17Comments", "B18_B22Comments", "B23_B27Comments", "C1Comments", "C2Comments", "C3Comments", "C4Comments", "D1Comments", "D2Comments", "D3_D4Comments", "D5_D6Comments", "D7Comments", "D8Comments", "E1Comments", "E2Comments", "F1Comments", "F2Comments", "F3_F4Comments", "F5_F11Comments", "F12Comments", "F13"]
             }
           }
         }
@@ -462,12 +462,12 @@
             "format": "csv",
             "member": "*.csv",
             "encoding": "utf8",
-            "columns": ["FIPSCode", "Jurisdiction_Name", "A1Comments", "A2Comments", "A3Comments", "A4_A7Comments", "A8Comments", "A9Comments", "B1Comments", "B2Comments", "B3Comments", "B4Comments", "B5_B8Comments", "B9_B12Comments", "B13Comments", "B14_B17Comments", "B18_B22Comments", "B23_B27Comments", "C1Comments", "C2Comments", "C3Comments", "C4_C5Comments", "C6Comments", "C7Comments", "C8Comments", "C9Comments", "D1Comments", "D2Comments", "D3_D4Comments", "D5_D6Comments", "D7Comments", "D8Comments", "D9Comments", "E1Comments", "E2Comments", "E3Comments", "F1Comments", "F2Comments", "F3_F4Comments", "F5_F9Comments", "F10Comments"],
+            "columns": ["FIPSCode", "Jurisdiction_Name", "A1Comments", "A2Comments", "A3Comments", "A4_A7Comments", "A8Comments", "A9Comments", "B1Comments", "B2Comments", "B3Comments", "B4Comments", "B5_B8Comments", "B9_B12Comments", "B13Comments", "B14_B17Comments", "B18_B22Comments", "B23_B27Comments", "C1Comments", "C2Comments", "C3Comments", "C4_C5Comments", "C6Comments", "C7Comments", "C8Comments", "C9Comments", "D1Comments", "D2Comments", "D3_D4Comments", "D5_D6Comments", "D7Comments", "D8Comments", "D9Comments", "E1Comments", "E2Comments", "E3Comments", "F1Comments", "F2Comments", "F3_F4Comments", "F5_F9Comments", "F10Comments", "F11"],
             "add": {
               "year": 2022
             },
             "stack": {
-              "field": ["A1Comments", "A2Comments", "A3Comments", "A4_A7Comments", "A8Comments", "A9Comments", "B1Comments", "B2Comments", "B3Comments", "B4Comments", "B5_B8Comments", "B9_B12Comments", "B13Comments", "B14_B17Comments", "B18_B22Comments", "B23_B27Comments", "C1Comments", "C2Comments", "C3Comments", "C4_C5Comments", "C6Comments", "C7Comments", "C8Comments", "C9Comments", "D1Comments", "D2Comments", "D3_D4Comments", "D5_D6Comments", "D7Comments", "D8Comments", "D9Comments", "E1Comments", "E2Comments", "E3Comments", "F1Comments", "F2Comments", "F3_F4Comments", "F5_F9Comments", "F10Comments"]
+              "field": ["A1Comments", "A2Comments", "A3Comments", "A4_A7Comments", "A8Comments", "A9Comments", "B1Comments", "B2Comments", "B3Comments", "B4Comments", "B5_B8Comments", "B9_B12Comments", "B13Comments", "B14_B17Comments", "B18_B22Comments", "B23_B27Comments", "C1Comments", "C2Comments", "C3Comments", "C4_C5Comments", "C6Comments", "C7Comments", "C8Comments", "C9Comments", "D1Comments", "D2Comments", "D3_D4Comments", "D5_D6Comments", "D7Comments", "D8Comments", "D9Comments", "E1Comments", "E2Comments", "E3Comments", "F1Comments", "F2Comments", "F3_F4Comments", "F5_F9Comments", "F10Comments", "F11"]
             }
           }
         }
@@ -485,12 +485,12 @@
             "format": "csv",
             "member": "*.csv",
             "encoding": "utf8",
-            "columns": ["FIPSCode", "Jurisdiction_Name", "A1Comments", "A2Comments", "A3Comments", "A4_A9Comments", "A10Comments", "A11Comments", "A12Comments", "A13Comments", "B1Comments", "B2Comments", "B3Comments", "B4Comments", "B5_B10Comments", "B11_B16Comments", "B17Comments", "B18_B23Comments", "B24_B28Comments", "B29_B33Comments", "C1Comments", "C2Comments", "C3Comments", "C4_C5Comments", "C6Comments", "C7Comments", "C8Comments", "C9Comments", "D1Comments", "D2Comments", "D3_D4Comments", "D5_D6Comments", "D7Comments", "D8Comments", "D9Comments", "E1Comments", "E2Comments", "E3Comments", "F1Comments", "F2Comments", "F3_F8Comments", "F9_F10Comments", "F11Comments", "F12Comments"],
+            "columns": ["FIPSCode", "Jurisdiction_Name", "A1Comments", "A2Comments", "A3Comments", "A4_A9Comments", "A10Comments", "A11Comments", "A12Comments", "A13Comments", "B1Comments", "B2Comments", "B3Comments", "B4Comments", "B5_B10Comments", "B11_B16Comments", "B17Comments", "B18_B23Comments", "B24_B28Comments", "B29_B33Comments", "C1Comments", "C2Comments", "C3Comments", "C4_C5Comments", "C6Comments", "C7Comments", "C8Comments", "C9Comments", "D1Comments", "D2Comments", "D3_D4Comments", "D5_D6Comments", "D7Comments", "D8Comments", "D9Comments", "E1Comments", "E2Comments", "E3Comments", "F1Comments", "F2Comments", "F3_F8Comments", "F9_F10Comments", "F11Comments", "F12Comments", "F13"],
             "add": {
               "year": 2024
             },
             "stack": {
-              "field": ["A1Comments", "A2Comments", "A3Comments", "A4_A9Comments", "A10Comments", "A11Comments", "A12Comments", "A13Comments", "B1Comments", "B2Comments", "B3Comments", "B4Comments", "B5_B10Comments", "B11_B16Comments", "B17Comments", "B18_B23Comments", "B24_B28Comments", "B29_B33Comments", "C1Comments", "C2Comments", "C3Comments", "C4_C5Comments", "C6Comments", "C7Comments", "C8Comments", "C9Comments", "D1Comments", "D2Comments", "D3_D4Comments", "D5_D6Comments", "D7Comments", "D8Comments", "D9Comments", "E1Comments", "E2Comments", "E3Comments", "F1Comments", "F2Comments", "F3_F8Comments", "F9_F10Comments", "F11Comments", "F12Comments"]
+              "field": ["A1Comments", "A2Comments", "A3Comments", "A4_A9Comments", "A10Comments", "A11Comments", "A12Comments", "A13Comments", "B1Comments", "B2Comments", "B3Comments", "B4Comments", "B5_B10Comments", "B11_B16Comments", "B17Comments", "B18_B23Comments", "B24_B28Comments", "B29_B33Comments", "C1Comments", "C2Comments", "C3Comments", "C4_C5Comments", "C6Comments", "C7Comments", "C8Comments", "C9Comments", "D1Comments", "D2Comments", "D3_D4Comments", "D5_D6Comments", "D7Comments", "D8Comments", "D9Comments", "E1Comments", "E2Comments", "E3Comments", "F1Comments", "F2Comments", "F3_F8Comments", "F9_F10Comments", "F11Comments", "F12Comments", "F13"]
             }
           }
         }

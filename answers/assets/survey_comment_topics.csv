@@ -46,6 +46,7 @@ first_year,last_year,questions,topic,numbers,comments
 2014,2016,F7g,Paper ballots counted by hand,handcount_*,
 2014,2016,F7h,Other voting equipment,,
 2014,2016,F7i,Other voting equipment,,
+2010,2016,F8,The election as a whole,,generalcomments_com
 2018,2024,A1,Registered voters,regist_*,regist_com
 2018,2024,A2,Voters who registered and voted on the same day,sdr_*,sdr_com
 2018,2024,A3,Registration forms received,reg_*,reg_com
@@ -76,6 +77,7 @@ first_year,last_year,questions,topic,numbers,comments
 2018,2022,F3 to F4,What poll books are used for,epb_*;pb_*,pbepb_com
 2018,2020,F5 to F11,Voting equipment,drenovvpat_*;drevvpat_*;bmd_*;scanner_*;handcount_*;punchcard_*;lever_*,votingtech_com
 2018,2020,F12,Where votes are counted,,votetally_com
+2018,2020,F13,The election as a whole,,generalcomments_com
 2020,2022,B23 to B27,Federal write-in ballots of military and overseas voters,fwab_*,fwab_rej_com
 2020,2020,D1,"People who voted in person, on Election Day and before it",turnout_ed;turnout_ev,
 2020,2020,D2,Precincts,precinct_tot,precinct_com
@@ -96,6 +98,7 @@ first_year,last_year,questions,topic,numbers,comments
 2022,2024,E3,Why provisional ballots were rejected,prov_rej_*,prov_rej_com
 2022,2022,F5 to F9,Voting equipment,drenovvpat_*;drevvpat_*;bmd_*;scanner_*;handcount_*,votingtech_com
 2022,2022,F10,Where votes are counted,,votetally_com
+2022,2022,F11,The election as a whole,,generalcomments_com
 2024,2024,A4 to A9,"Registration forms, by where they came from",regtot_*;regnew_*;regdup_*;regrej_*;regupd_*;regoth_*,regsource_com
 2024,2024,A10,Notices sent to confirm an address,confnotc_*,confnotc_com
 2024,2024,A11,Why notices to confirm an address were sent,confrsn_*,confrsn_com
@@ -111,3 +114,4 @@ first_year,last_year,questions,topic,numbers,comments
 2024,2024,F9 to F10,What poll books are used for,epb_*;pb_*,pbepb_com
 2024,2024,F11,Use of the voter list at polling places,vrs_count,vrs_com
 2024,2024,F12,Where votes are counted,,votetally_com
+2024,2024,F13,The election as a whole,,generalcomments_com
