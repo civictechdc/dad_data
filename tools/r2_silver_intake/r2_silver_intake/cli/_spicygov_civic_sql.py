@@ -137,18 +137,24 @@ SELECT
     END AS county_token,
     CASE
         -- Match VA/MD/MO/NV independent cities strictly from organization_name.
-        WHEN domain_type_raw = 'City'
+        -- Allow County-typed consolidated cities (e.g. Carson City, NV) while protecting
+        -- counties containing "City" in their name (e.g. James City County, VA).
+        WHEN domain_type_raw IN ('City', 'County')
          AND State_Abbr IN ('VA', 'MD', 'MO', 'NV')
          AND NOT regexp_matches(org_clean, '\b(COUNTY|TOWN OF)\b') THEN
             CASE
                 WHEN regexp_matches(org_clean, '^CITY OF ([A-Z0-9 \-]+)') THEN
-                    trim(regexp_replace(
-                        regexp_extract(org_clean, '^CITY OF ([A-Z0-9 \-]+)', 1),
-                        '"""
+                    regexp_replace(
+                        trim(regexp_replace(
+                            regexp_extract(org_clean, '^CITY OF ([A-Z0-9 \-]+)', 1),
+                            '"""
     + _INDEP_CITY_TAIL_RE
     + r"""',
+                            ''
+                        )),
+                        '\s+CITY$',
                         ''
-                    )) || ' CITY'
+                    ) || ' CITY'
                 WHEN regexp_matches(org_clean, '^([A-Z0-9 \-]+?)\s+CITY\b') THEN
                     trim(regexp_extract(org_clean, '^([A-Z0-9 \-]+?)\s+CITY\b', 1)) || ' CITY'
                 ELSE NULL

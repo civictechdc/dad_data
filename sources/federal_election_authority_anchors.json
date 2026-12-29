@@ -6,8 +6,8 @@
   "name": "RefSpec federal election authority anchors (OMB, agencies, CISA, Title 52, ECRA, CFR)",
   "status": "active",
   "description": {
-    "purpose": "Curated, live-RefSpec-verified bridge table linking dad_data election tables to canonical federal OMB Paperwork Reduction Act control numbers (3265-0006 EAVS, 3265-0015 NVRA, 3265-0024 EAC testing, 0607-0466 CPS Voting, 0607-0585 Census of Governments ALFIN), RefSpec agency slugs, the CISA federal-hierarchy component, Public Laws, U.S. Code sections, and CFR parts.",
-    "limitations": "Records only authoritative federal anchors verified against the live RefSpec catalog so cross-catalog eavs-clc <-> refspec peer edges can bind cleanly without inventing unverified identifiers."
+    "purpose": "Curated, live-RefSpec-verified bridge table linking dad_data election tables to canonical federal OMB Paperwork Reduction Act control numbers (3265-0006 EAVS, 3265-0015 NVRA, 3265-0024 EAC testing, 0607-0466 CPS Voting, 0607-0585 Census of Governments ALFIN), RefSpec agency slugs, the CISA federal-hierarchy component, Public Laws, U.S. Code sections, and CFR parts. Exposes native composite join columns (refspec_title_num, refspec_section_or_part) for usc-oracle-sections (title, section) and cfr-part-agencies (cfr_title, cfr_part).",
+    "limitations": "Records only authoritative federal anchors verified against the live RefSpec catalog so cross-catalog eavs-clc <-> refspec peer edges can bind cleanly without inventing unverified identifiers or string-splitting composite keys."
   },
   "authoritativeDefinitions": [
     {"type": "canonicalUrl", "url": "https://data.spicygov.ai/ddk-catalogs/refspec/current.json"}
@@ -29,14 +29,17 @@
       "physicalType": "table",
       "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
       "quality": [
-        {"id": "rows", "type": "library", "metric": "rowCount", "mustBeGreaterOrEqualTo": 20, "description": "Contains verified OMB, agency, component, statute, and CFR anchors."}
+        {"id": "rows", "type": "library", "metric": "rowCount", "mustBeGreaterOrEqualTo": 20, "description": "Contains verified OMB, agency, component, statute, and CFR anchors."},
+        {"id": "composite_keys_populated", "description": "Every usc_section and cfr_part anchor must populate refspec_title_num and refspec_section_or_part.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT * FROM ${object} WHERE anchor_kind IN ('usc_section', 'cfr_part') AND (refspec_title_num IS NULL OR nullif(trim(refspec_section_or_part), '') IS NULL)) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}
       ],
       "properties": [
         {"name": "anchor_id", "logicalType": "string", "physicalType": "Utf8", "description": "Stable scoped identifier (for example omb:3265-0006, agency:election-assistance-commission, law:107-252).", "required": true, "primaryKey": true, "primaryKeyPosition": 1},
         {"name": "anchor_kind", "logicalType": "string", "physicalType": "Utf8", "logicalTypeOptions": {"pattern": "^(omb_control_number|refspec_agency|refspec_component|public_law|usc_section|cfr_part)$"}, "description": "Kind of federal authority anchor.", "required": true},
-        {"name": "identifier", "logicalType": "string", "physicalType": "Utf8", "description": "Canonical RefSpec join key or statutory/regulatory citation.", "required": true},
+        {"name": "identifier", "logicalType": "string", "physicalType": "Utf8", "description": "Canonical RefSpec single-column key or display statutory/regulatory citation.", "required": true},
         {"name": "refspec_table", "logicalType": "string", "physicalType": "Utf8", "description": "Target table in the RefSpec catalog.", "required": true},
-        {"name": "refspec_key_column", "logicalType": "string", "physicalType": "Utf8", "description": "Join column in the RefSpec target table.", "required": true},
+        {"name": "refspec_key_column", "logicalType": "string", "physicalType": "Utf8", "description": "Exact join column or comma-separated composite key column pair in the RefSpec target table (e.g. title,section or cfr_title,cfr_part).", "required": true},
+        {"name": "refspec_title_num", "logicalType": "integer", "logicalTypeOptions": {"minimum": 1}, "physicalType": "Int64", "description": "Numeric U.S.C. title (matching usc-oracle-sections.title) or C.F.R. title (matching cfr-part-agencies.cfr_title) for native composite joins; empty for single-key tables.", "transformLogic": "whole(raw.refspec_title_num)"},
+        {"name": "refspec_section_or_part", "logicalType": "string", "physicalType": "Utf8", "description": "U.S.C. section (matching usc-oracle-sections.section) or C.F.R. part (matching cfr-part-agencies.cfr_part) for native composite joins; empty for single-key tables."},
         {"name": "refspec_iri", "logicalType": "string", "physicalType": "Utf8", "description": "Canonical RefSpec URN or official federal reference URL.", "required": true},
         {"name": "short_label", "logicalType": "string", "physicalType": "Utf8", "description": "Plain-English short label for the authority.", "required": true},
         {"name": "official_title", "logicalType": "string", "physicalType": "Utf8", "description": "Official title from RefSpec, RegInfo, or the U.S. Code.", "required": true},

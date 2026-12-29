@@ -24,8 +24,8 @@
           "value": {
             "by_hand": true,
             "format": "parquet",
-            "sha256": "677561b75bbe815ff31dd7d656a8c442aa786521b2f42fa70b70daacc6d50396",
-            "mirror_key": "raw/dad_data_mirrors/677561b75bbe815ff31dd7d656a8c442aa786521b2f42fa70b70daacc6d50396/federated_cisa_dotgov_coverage.parquet"
+            "sha256": "23ddd5db3d31377d35589f6be521035fb8fa7bb65c9e697568d06681bff92220",
+            "mirror_key": "raw/dad_data_mirrors/23ddd5db3d31377d35589f6be521035fb8fa7bb65c9e697568d06681bff92220/federated_cisa_dotgov_coverage.parquet"
           }
         }
       ]

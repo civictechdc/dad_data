@@ -308,7 +308,13 @@ def _normalize_refspec_key(kind: str, canonical_key: str) -> str:
         stripped = re.sub(r"^(?:eo|executive_order)[:\-\s]*", "", cleaned, flags=re.IGNORECASE)
         return stripped.lstrip("0") or "0"
     if kind == "public_law":
-        return re.sub(r"^(?:pl|pub\.?l\.?|public_law)[:\-\s]*", "", cleaned, flags=re.IGNORECASE)
+        stripped = re.sub(
+            r"^(?:pl|pub\.?l\.?|public_law)[:\-\s]*", "", cleaned, flags=re.IGNORECASE
+        )
+        pub_match = re.fullmatch(r"(\d+)-public-(\d+)", stripped, flags=re.IGNORECASE)
+        if pub_match:
+            return f"{pub_match.group(1)}-{pub_match.group(2)}"
+        return stripped
     return cleaned
 
 
