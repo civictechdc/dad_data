@@ -91,8 +91,11 @@ export const turnoutKpis = ({ value, denominatorBasis }: Pick<Metric, 'value'> &
   turnoutRateCvap: denominatorBasis === 'uf_vep' ? value : null,
 });
 
-/** The same from an answer that any version of the site saved. An older one has the former name alone, and didn't say more than "eligible voters". */
+/** Whose turnout a rate is in an older answer, which had either kind and didn't say which. */
+export const EITHER_BASIS = 'eligible or voting-age citizens';
+
+/** The same from an answer that any version of the site saved. An older one has the former name alone. */
 export const readTurnoutKpis = <K extends Partial<TurnoutKpis>>(saved: K): K & TurnoutKpis => {
-  const [turnoutRate = saved.turnoutRateCvap ?? null, turnoutOf = 'eligible voters', turnoutRateCvap = null] = [saved.turnoutRate, saved.turnoutOf, saved.turnoutRateCvap];
+  const [turnoutRate = saved.turnoutRateCvap ?? null, turnoutOf = EITHER_BASIS, turnoutRateCvap = null] = [saved.turnoutRate, saved.turnoutOf, saved.turnoutRateCvap];
   return { ...saved, turnoutRate, turnoutOf, turnoutRateCvap };
 };

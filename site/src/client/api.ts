@@ -21,7 +21,7 @@ import type {
   ZipPlace,
   TownDetailResponse,
 } from '../server/types';
-import { readTurnoutKpis, type WithBasis } from '../server/turnout';
+import { EITHER_BASIS, readTurnoutKpis, type WithBasis } from '../server/turnout';
 import type { WaitTimesPayload } from '../server/wait-times';
 import { fetchJson } from './transport';
 
@@ -144,7 +144,7 @@ export interface ExploreQueryParams {
 
 // The static site's answers keep their address from one version to the next, so a page can get one that an older version
 // saved. That one doesn't say whose turnout a rate is, and has no second rate to compare with.
-export const readAllStates = (saved: AllStatesSummaryResponse): AllStatesSummaryResponse => ({ ...saved, turnoutLabel: saved.turnoutLabel ?? 'Turnout of eligible voters' });
+export const readAllStates = (saved: AllStatesSummaryResponse): AllStatesSummaryResponse => ({ ...saved, turnoutLabel: saved.turnoutLabel ?? `Turnout of ${EITHER_BASIS}` });
 export const readStateDetail = (saved: StateDetailResponse): StateDetailResponse => ({ ...saved, kpis: readTurnoutKpis(saved.kpis), turnouts: saved.turnouts ?? [] });
 
 export type ZipLookup = ZipPlace & Pick<ZipAreaResponse, 'electionMail'>;

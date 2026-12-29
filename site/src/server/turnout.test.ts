@@ -135,10 +135,11 @@ test('a place without a rate on the common basis has no rank for it either, so t
 
 test('an answer that another version of the site saved never gives "NaN%" or "undefined"', () => {
   const sentence = ({ kpis }: Pick<StateDetailResponse, 'kpis'>) => (kpis.turnoutRate === null ? null : `${(kpis.turnoutRate * 100).toFixed(1)}% of ${kpis.turnoutOf}`);
-  // A new page and an old answer, which has the rate's former name and no second rate.
+  // A new page and an old answer, which has the rate's former name and no second rate. The rate was of eligible citizens, or
+  // of voting-age citizens where there was no other, as for Puerto Rico. It doesn't say which, so the page doesn't either.
   const old = (turnoutRateCvap: number | null) => readStateDetail({ kpis: { turnoutTotal: 5, turnoutRateCvap } } as unknown as StateDetailResponse);
-  assert.deepEqual([sentence(old(0.484)), sentence(old(null)), old(0.484).turnouts], ['48.4% of eligible voters', null, []]);
-  assert.equal(readAllStates({ states: [] } as unknown as AllStatesSummaryResponse).turnoutLabel, 'Turnout of eligible voters');
+  assert.deepEqual([sentence(old(0.484)), sentence(old(null)), old(0.484).turnouts], ['48.4% of eligible or voting-age citizens', null, []]);
+  assert.equal(readAllStates({ states: [] } as unknown as AllStatesSummaryResponse).turnoutLabel, 'Turnout of eligible or voting-age citizens');
 
   // A new answer says whose turnout it is. An old page reads the former name, writes "of eligible voters" after the rate, and nothing where it is null.
   const now = (abbr: State) => readStateDetail({ kpis: turnoutKpis(ownStateMetric(store, abbr, 2022, 'turnout_rate')) } as StateDetailResponse);
