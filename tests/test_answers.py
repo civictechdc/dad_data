@@ -569,7 +569,7 @@ def test_main_unlinks_stale_unused_corrections_when_not_planned(tmp_path, monkey
     monkeypatch.setattr(answers, "OUT", out_dir)
     monkeypatch.setattr(answers, "WORK", work_dir)
     monkeypatch.setattr(answers, "job", lambda *args, **kwargs: {"outputs": []})
-    monkeypatch.setattr(answers, "wrong_rows", lambda folder: [])
+    monkeypatch.setattr(answers, "wrong_rows", lambda *_: [])
     monkeypatch.setattr(
         subprocess,
         "run",

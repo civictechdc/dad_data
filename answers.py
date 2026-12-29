@@ -870,8 +870,12 @@ def _open_check_duckdb(spill_parent: Path | None = None) -> Iterator[duckdb.Duck
         yield con
 
 
-def wrong_rows(folder: Path) -> list[str]:
-    """What the rules in `answers/contracts` find in the finished tables, one line each."""
+def wrong_rows(folder: Path, some_missing: bool = False) -> list[str]:
+    """What the rules in `answers/contracts` find in the finished tables, one line each.
+
+    With `some_missing`, many rows look wrong only because a file was left out. Then every row is
+    named, so that two builds can be compared, and no reason counts as unused.
+    """
     # With more threads, sums and row order differ from build to build. DocSpec has one too.
     with _open_check_duckdb() as con:
         for name in CONTRACTS:
@@ -902,13 +906,16 @@ def wrong_rows(folder: Path) -> list[str]:
         for found in report["violations"]:
             lines.append(f"{found['table_name']}.{found['rule_id']} ({found['observed']})")
             if rows := listed.get((found["alias"], found["rule_id"])):
-                result = con.execute(f"SELECT * FROM ({rows}) r ORDER BY ALL LIMIT 20")
+                limit = "" if some_missing else "LIMIT 20"
+                result = con.execute(f"SELECT * FROM ({rows}) r ORDER BY ALL {limit}")
                 names = [column[0] for column in result.description]
                 lines += [
                     "  "
                     + ", ".join(f"{name} {value}" for name, value in zip(names, row, strict=True))
                     for row in result.fetchall()
                 ]
+        if some_missing:
+            return lines
         answered = [(rule, rows) for (_, rule), rows in listed.items() if "checked_answers" in rows]
         return lines + unused_reasons(con, answered)
 
@@ -949,7 +956,10 @@ def main() -> None:
         return
     has_unused = any(table["name"] == UNUSED for table in planned["outputs"])
     unused = pq.read_table(unused_path)["line"].to_pylist() if has_unused else []
-    if found := wrong_rows(folder) + [f"table_corrections.csv: nothing needs {u}" for u in unused]:
+    found = wrong_rows(folder, args.allow_missing)
+    if not args.allow_missing:
+        found += [f"table_corrections.csv: nothing needs {line}" for line in unused]
+    if found:
         print("\nThese rows look wrong:", *found, sep="\n")
         # Numbers that need a missing file are empty, which can look wrong.
         if not args.allow_missing:
