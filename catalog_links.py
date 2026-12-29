@@ -108,8 +108,18 @@ def link_columns(item: dict) -> tuple[list[str], list[str]]:
             raise ValueError(f"{where}: columns and to_columns must be non-empty lists")
         if len(left) != len(right):
             raise ValueError(f"{where}: columns and to_columns must have the same length")
-    if not all(isinstance(name, str) and name.strip() for name in (*left, *right)):
-        raise ValueError(f"{where}: each column name must be a non-empty string")
+        if len(left) < 2:
+            raise ValueError(
+                f"{where}: composite keys need at least two columns. Use column/to_column for one."
+            )
+    for field, key in (("columns", left), ("to_columns", right)):
+        if not all(isinstance(name, str) and bool(name) and name == name.strip() for name in key):
+            raise ValueError(
+                f"{where}: each column name must be a non-empty string "
+                "without leading or trailing whitespace"
+            )
+        if len(set(key)) != len(key):
+            raise ValueError(f"{where}: duplicate column names in {field}")
     return left, right
 
 

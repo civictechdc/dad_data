@@ -100,7 +100,7 @@
       "also": {
         "cvr_county_forensics_summary": "all_contests_residual_vote_rate"
       },
-      "description": "Share of ballot-contest evaluations across ALL contests (including down-ballot races) recorded as undervotes, overvotes, or non-valid - NOT comparable to single benchmark-contest residual vote rates. Filter by cvr_contest_scope (top_federal_only vs. all_contests vs. mixed) before comparing across districts."
+      "description": "Share of ballot-contest evaluations across ALL contests (including down-ballot races) recorded as undervotes, overvotes, or non-valid - NOT comparable to single benchmark-contest residual vote rates. Filter by cvr_contest_scope (top_federal_only vs. all_contests vs. mixed) before comparing across districts or places."
     },
     "urn:ddk:eavs:concept:race-taxonomy-vintage": {
       "replaces": ["urn:ddk:eavs:concept:race-schema-vintage"],

@@ -1,7 +1,7 @@
 # Quality & Publish Pod Brief (`docs/context/quality-publish.md`)
 
 - **Owned paths:** `publish.py`, `publish_gates.py`, `catalog_links.py`, `catalog.json`, `publishers.json`, `sources/survey_*` (85 files), `answers/assets/**`, `tests/test_publish.py`, `tests/test_publish_gates.py`, `tests/test_catalog_links.py`, `tests/test_survey_rules.py`, `tests/test_survey_136_138.py`, `tests/test_odd_survey_numbers.py`, `tests/test_corrections.py`, `tests/test_wrong_rows.py`, `tests/test_survey_oom_parity.py`, `tests/test_survey_oom_twins.py`, `tests/test_survey_odd_offices_oom.py`, `tests/broken_rows.json`
-- **Last verified commit:** `4f95e44` (2026-12-29)
+- **Last verified commit:** `bf74bb5` (2026-12-29)
 - **Expert pod:** `expert-quality-publish`
 - **Related briefs:** [INDEX.md](INDEX.md) · [TRADEOFFS.md](TRADEOFFS.md) · [answers.md](answers.md) · [ingestion.md](ingestion.md) · [site.md](site.md) · [devops-infra.md](devops-infra.md)
 
@@ -22,7 +22,7 @@ DocSpec and the site build both read the corrections and evidence in `answers/as
 - `publish.py:unchecked_survey` — delegates to `publish_gates.check_survey_freshness` with optional `root`/`inputs_digest` DI; fails closed on unreadable/non-list `*.downloads.json`, mismatched `inputs_sha256` (embedded preferred over sidecar), missing/non-file/stale (`st_mtime_ns < record`) parquets, or non-empty/non-dir/symlink sibling `failed/`.
 - `publish.py:release` — reads `release.manifest.json` and `catalog.ddk.json` for a published release ID.
 - `catalog.json` sets the destination, `added` and `retired` tables, `linked` relationships, `peers` and shared `concepts`. With `replaces: []`, `catalog_links.py:merge_concepts` adds the columns in `also` to an existing concept, as it does for the county and district residual vote rates.
-- `catalog_links.py:add_links` accepts `column`/`to_column` or ordered `columns`/`to_columns`. For a many-to-one link, match the full target key in order. The two ballot summaries match on `trust_lane` as well as year, state, place and election type. The coverage inventory uses only the latter four.
+- `catalog_links.py:add_links` requires `column`/`to_column` for a single field. For a composite key, use `columns`/`to_columns` with at least two names per list, no repeats and no surrounding whitespace. For a many-to-one link, match the full target key in order. The two ballot summaries match on `trust_lane` as well as year, state, place and election type. The coverage inventory uses only the latter four.
 - `publish.py:retire_tables` drops links that lose any key column. After `read_peers` pins the other catalogs, `catalog_links.py:connect_tables` adds local and peer links before checking for unlinked tables.
 - `publishers.json` (174L) — publisher URLs/licenses (`own` = CC BY 4.0 for compiled tables; upstream source licenses retained).
 - Survey rules & assets: `sources/survey_numbers.json` (part of 85 `sources/survey_*` files: 46 `.json` plus `.sql`/`.csv`), `answers/assets/corrections.csv` (43,555L), `answers/assets/upstream_errata.csv` (3,934L), `answers/assets/maine_places.csv` (930L), `answers/assets/doubtful_numbers.csv` (511L, disjoint from `corrections.csv`), `answers/assets/ct_town_planning_region_fips.csv` (170L, vendored verbatim from `eavs_clc@b670ddbd07`), `answers/assets/historical_geo_overrides.csv` (95L, vendored verbatim from `eavs_clc@b670ddbd07`), `answers/assets/table_corrections.csv` (93L), `answers/assets/check_tests.csv` (10L), `answers/assets/state_files.csv` (2L).

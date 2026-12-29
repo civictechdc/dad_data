@@ -73,8 +73,6 @@ def test_columns_with_two_names_for_one_meaning_get_one():
     assert merged.keys() == {kept, "urn:x:other"} and merged["urn:x:other"] is other
     new = [table.replace("_", "-") for table in entry["also"]]
     assert [field["dataset"] for field in merged[kept]["fields"]] == ["a", "b", *new]
-    for table, column in entry["also"].items():
-        assert column in {item["name"] for item in publish.contract_columns(table)}
     assert merged[kept]["description"] == entry["description"]
     # The next release starts from the merged one and changes nothing.
     again = deepcopy(concepts)
@@ -84,6 +82,12 @@ def test_columns_with_two_names_for_one_meaning_get_one():
         catalog_links.merge_concepts(
             [concept(old, "a"), concept(kept, "b", "identifier")], {kept: entry}
         )
+
+
+def test_every_added_concept_field_exists_in_its_contract():
+    for entry in SETTINGS["concepts"].values():
+        for table, column in entry.get("also", {}).items():
+            assert column in {item["name"] for item in publish.contract_columns(table)}, table
 
 
 def test_a_replaced_name_is_written_nowhere_else():
@@ -151,9 +155,14 @@ def test_link_ids_distinguish_field_boundaries_and_both_ends():
         ({"columns": [], "to_columns": []}, "non-empty"),
         ({"columns": ["a"], "to_columns": []}, "non-empty"),
         ({"columns": ["a", "b"], "to_columns": ["c"]}, "length"),
+        ({"columns": ["a"], "to_columns": ["x"]}, "at least two"),
+        ({"columns": ["a", "a"], "to_columns": ["x", "y"]}, "duplicate column names in columns"),
+        ({"columns": ["a", "b"], "to_columns": ["x", "x"]}, "duplicate column names in to_columns"),
         ({"columns": "ab", "to_columns": ["x", "y"]}, "list"),
         ({"columns": ["a"]}, "to_columns"),
         ({"column": "a"}, "column name"),
+        ({"column": " a", "to_column": "x"}, "whitespace"),
+        ({"columns": ["a", "b"], "to_columns": ["x", "y "]}, "whitespace"),
         ({"columns": ["a", "b"], "to_columns": ["x", " "]}, "column name"),
     ],
 )
