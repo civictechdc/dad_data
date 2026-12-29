@@ -135,10 +135,10 @@ export async function buildStateLegislationPanel(
   return {
     id: 'state-election-legislation',
     eyebrow: `LegiScan (CC BY 4.0) and NCSL, ${chosenYear}`,
-    heading: 'Election bills proposed and enacted by state',
-    text: `Proposed bills and enacted laws appear in separate columns, with LegiScan (CC BY 4.0) and the National Conference of State Legislatures (NCSL) shown side by side for ${chosenYear}.`,
+    heading: 'Which states passed the most election bills?',
+    text: `Election bills introduced in ${chosenYear}, and the ones that became law. Two groups count them: LegiScan and the National Conference of State Legislatures (NCSL).`,
     table: {
-      columns: ['State', 'LegiScan proposed', 'LegiScan enacted', 'NCSL proposed', 'NCSL enacted'],
+      columns: ['State', 'Bills, LegiScan', 'Became law, LegiScan', 'Bills, NCSL', 'Became law, NCSL'],
       rows: entries.map((e) => [
         { text: nameOf(store, e.abbr), to: statePath(e.abbr) },
         countCell(e.lsProposed),
@@ -147,8 +147,8 @@ export async function buildStateLegislationPanel(
         countCell(e.ncslEnacted),
       ]),
     },
-    note: 'An introduced or proposed bill is not enacted law. LegiScan (CC BY 4.0) and NCSL choose election bills with different rules, so both counts appear side by side. Empty cells mean a source has no count for that year, not zero bills; federal Congress rows appear separately under US in the full table.',
-    link: { label: 'Open state election legislation table', to: '/data/state-election-legislation' },
+    note: 'An introduced bill is not enacted law. The two groups choose election bills by different rules, and LegiScan’s numbers put all bills of a two-year session in its first year, so the two can be far apart. “Not recorded” means a group has no count for that year, not that there were no bills. LegiScan’s data is under the CC BY 4.0 license.',
+    link: { label: 'Open the table on election bills', to: '/data/state-election-legislation' },
   };
 }
 
@@ -224,10 +224,10 @@ export async function buildFederalBenchPanel(
   return {
     id: 'federal-voting-judges',
     eyebrow: `Federal Judicial Center, ${chosenYear}`,
-    heading: 'Federal trial-court bench alongside voting-rights filings',
-    text: `Article III active and senior district judge counts and appointing-president party shares shown alongside federal voting-rights filings (FJC NOS 441) in ${chosenYear}, where filings appeared.`,
+    heading: 'Voting-rights lawsuits and federal judges by state',
+    text: `Voting-rights lawsuits filed in federal trial courts in ${chosenYear}, alongside the state’s federal trial judges and the party of the president who appointed the active ones.`,
     table: {
-      columns: ['State', 'Voting-rights filings', 'Active judges', 'Senior judges', 'Dem-appointed share', 'Rep-appointed share'],
+      columns: ['State', 'Lawsuits filed', 'Active judges', 'Semi-retired judges', 'Appointed by a Democrat', 'Appointed by a Republican'],
       rows: entries.map((g) => [
         { text: nameOf(store, g.abbr), to: statePath(g.abbr) },
         countCell(g.filings),
@@ -237,8 +237,8 @@ export async function buildFederalBenchPanel(
         pctCell(g.repShare),
       ]),
     },
-    note: 'Covers Article III U.S. District Courts from the Federal Judicial Center (public domain). Bench counts appear alongside filings as court context only, never as an explanation for why cases were filed or how courts ruled. Territorial courts (AS, GU, MP, VI) and Supreme Court Database records are excluded, and multi-state appeals circuit counts are never summed across states.',
-    link: { label: 'Open federal judges and voting filings table', to: '/data/federal-voting-judges-summary' },
+    note: 'The judges are here as context only. The numbers don’t say why a lawsuit was filed or how a court ruled. Judges of the appeals courts, the Supreme Court and the courts of the territories aren’t counted. From the Federal Judicial Center.',
+    link: { label: 'Open the table on lawsuits and judges', to: '/data/federal-voting-judges-summary' },
   };
 }
 

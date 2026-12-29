@@ -3,10 +3,10 @@
   "kind": "DataContract",
   "id": "urn:dad-data:contract:state_election_legislation",
   "version": "1.0.0",
-  "name": "Election legislation counts by jurisdiction and year (LegiScan and NCSL)",
+  "name": "Election bills by state and year, counted by LegiScan and NCSL",
   "status": "active",
   "description": {
-    "purpose": "Annual state and federal election-related bills, enactments, rollcall votes, sponsor-party totals, and 2025-2026 bill-text index counts from LegiScan GAITS Pro (2007-2027, CC BY 4.0) placed transparently alongside National Conference of State Legislatures (NCSL, 2001-2026) bill counts.",
+    "purpose": "Bills about elections in each state and in Congress: how many were introduced, how many became law, and how many had a recorded vote, and the party of the main sponsor. The counts of LegiScan (2007 to 2027) stand next to those of the National Conference of State Legislatures (NCSL, 2001 to 2026).",
     "limitations": "LegiScan counts reflect keyword and subject-filtered election legislation from LegiScan GAITS Pro sessions under CC BY 4.0 attribution; NCSL counts reflect expert-curated state election bills compiled by Joseph Loffredo and leave out federal Congress. The two series use different inclusion criteria and session-year definitions, so both counts and their explicit difference are shown side by side without dropping unmatched years or sessions or coercing missing counts to zero. Federal Congress rows (LegiScan state_id = 52) set State_Abbr to NULL, jurisdiction_code to 'US', and is_federal_congress to TRUE."
   },
   "schema": [

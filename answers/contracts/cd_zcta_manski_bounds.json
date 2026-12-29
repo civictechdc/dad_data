@@ -3,10 +3,10 @@
   "kind": "DataContract",
   "id": "urn:dad-data:contract:cd_zcta_manski_bounds",
   "version": "1.0.0",
-  "name": "Congressional district ZCTA block-VAP Manski bounds (CD-118 to CD-120)",
+  "name": "How well ZIP codes fit congressional districts (118th to 120th Congress)",
   "status": "active",
   "description": {
-    "purpose": "Exact block-level 2020 Census voting-age population (VAP 18+) structural Manski [lower, upper] identification bounds for aggregating ZCTA-level rates into U.S. Congressional Districts across the 118th, 119th, and 120th Congresses, paired with HUD ZIP-CD vs. Census contradiction exposure.",
+    "purpose": "How many adults of each congressional district live in ZIP code areas that lie wholly in it, and the lowest and highest share that a number by ZIP code can mean for the district. ZIP code areas and adults are those of the 2020 Census. It also counts the ZIP codes where the housing department's list doesn't fit the Census.",
     "limitations": "Weighted strictly by Census 2020 PL 94-171 voting-age population (adults 18+, never housing units or land area) and excluding Census ZZ water slivers. Covers the 50 states, D.C., and Puerto Rico (437 congressional districts per Congress); island territories AS, GU, MP, and VI lack 2020 Census PL block files. Reports sharp no-assumption Fréchet-Hoeffding / Manski [LB, UB] bounds (per arxiv_2601_07668) rather than naive proportional point estimates. HUD contradiction flags come from the 2026Q3 HUD ZIP-CD119 vs. Census/HUD-Tract audit."
   },
   "schema": [

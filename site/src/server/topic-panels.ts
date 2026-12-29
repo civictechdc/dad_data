@@ -91,14 +91,43 @@ const DRE_STATUS_LABELS: ReadonlyArray<[key: string, label: string]> = [
   ['eavs_only_paperless_dre', 'Federal survey only (no paper)'],
 ];
 
-const WASHOE_METRIC_LABELS: Record<string, string> = {
-  cure_status: 'Signature-fix status',
-  transit_bucket: 'Days from mailing to return',
-  uocava_flag: 'Military and overseas ballots',
+/** Washoe County's three ways of counting the same ballots, and the groups of each, in the order to show them. */
+const WASHOE_GROUPS: Record<string, { label: string; groups: Record<string, string> }> = {
+  cure_status: {
+    label: 'Signature problem',
+    groups: { CURED: 'Fixed', CURE_NEEDED: 'Not fixed', NONE: 'None on record' },
+  },
+  transit_bucket: {
+    label: 'Days from mailing to return',
+    groups: {
+      '0_3_days': 'Up to 3 days',
+      '4_7_days': '4 to 7 days',
+      '8_14_days': '8 to 14 days',
+      '15_30_days': '15 to 30 days',
+      '31_plus_days': 'More than 30 days',
+      negative_date_order: 'Returned before it was mailed, so a date is wrong',
+      missing_mail_or_return_date: 'Not returned, or a date is missing',
+    },
+  },
+  uocava_flag: {
+    label: 'Voter in the military or overseas',
+    groups: { true: 'Yes', false: 'No', unknown: 'Not recorded' },
+  },
+};
+
+/** Maine's codes, read as `answers/tables/mail_ballots_by_status.sql` reads them. */
+const MAINE_STATUS: Record<string, string> = {
+  ACT: 'Accepted (ACT)',
+  ACU: 'Accepted after a problem was fixed (ACU)',
+  ACH: 'Accepted (ACH)',
+  RNC: 'Returned, not counted (RNC)',
+  REJ: 'Rejected or replaced (REJ)',
 };
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-const HIDDEN_GROUP_LABEL = 'Hidden small groups (< 11)';
+const HIDDEN_GROUP_LABEL = 'Small groups, put together';
+/** Not "under 11": a large group is hidden too where it would give a small one away. */
+const HIDDEN_CELL = { text: 'Hidden', missing: true as const };
 
 function latestIsoSnapshot(rows: readonly Row[], year: number): string | undefined {
   return rows
@@ -395,7 +424,8 @@ export async function darkGoldMailPanels(
     for (const r of meScoped) {
       if (cleanNumeric(r.Year) !== latestYear) continue;
       if (latestSnapshot && str(r.snapshot_date) !== latestSnapshot) continue;
-      const status = plainCohortLabel(r.ballot_status);
+      const code = plainCohortLabel(r.ballot_status);
+      const status = MAINE_STATUS[code] ?? code;
       const g = byStatus.get(status) ?? { status, visibleRecords: 0, visibleCells: 0, hiddenCells: 0 };
       const suppressed = boolVal(r.k_suppressed) === true;
       const count = suppressed ? null : cleanNumeric(r.panel_ballot_records);
@@ -411,21 +441,21 @@ export async function darkGoldMailPanels(
     if (rows.length > 0) {
       panels.push({
         id: 'me-absentee-panel-cohorts',
-        eyebrow: `Maine absentee snapshot cohorts${latestSnapshot ? `, ${latestSnapshot}` : `, ${latestYear}`}`,
-        heading: 'Maine absentee status snapshots (separate cohort panel)',
-        text: 'Tracks Maine absentee ballot status snapshots by county, party, and status reason with groups under 11 ballots hidden.',
+        eyebrow: `Maine, ${latestSnapshot ? `state file of ${latestSnapshot}` : latestYear}`,
+        heading: 'What happened to absentee ballots in Maine?',
+        text: 'We counted ballots by county, party, status and reason, hid the groups under 11, and added up the rest by status.',
         table: {
-          columns: ['Ballot status', 'Visible snapshot records', 'Hidden cells (< 11)'],
+          columns: ['Ballot status', 'Ballots in groups we can show', 'Groups we hide'],
           rows: rows.slice(0, MAX_ROWS).map((g) => [
             { text: g.status },
             g.visibleCells > 0
               ? { text: n(g.visibleRecords), sort: g.visibleRecords }
-              : { text: 'Hidden (< 11)', missing: true as const },
+              : HIDDEN_CELL,
             { text: n(g.hiddenCells), sort: g.hiddenCells },
           ]),
         },
-        note: 'Covers Maine only. Never add these snapshot cohort counts to Maine’s official county absentee totals, because both track the same ballots. Groups under 11 ballots and cells that could reveal them by subtraction stay hidden and are never shown as zero.',
-        link: { label: 'Open Maine absentee cohort table', to: '/data/me-absentee-panel-cohorts' },
+        note: 'Never add these to Maine’s official county absentee totals, because both count the same ballots. We hide groups under 11, and groups that would reveal them by subtraction, to protect voters. So the ballots here are fewer than all ballots.',
+        link: { label: 'Open the table on Maine’s absentee ballots', to: '/data/me-absentee-panel-cohorts' },
       });
     }
   }
@@ -436,42 +466,36 @@ export async function darkGoldMailPanels(
   if (washoeScoped.length > 0) {
     const latestYear = Math.max(...washoeScoped.map((r) => cleanNumeric(r.Year) ?? 0));
     const latestElection = pickWashoeElection(washoeScoped, latestYear);
-    const byKind = new Map<string, { kind: string; visibleRecords: number; visibleCells: number; hiddenCells: number }>();
-    for (const r of washoeScoped) {
-      if (cleanNumeric(r.Year) !== latestYear) continue;
-      if (latestElection && str(r.election_id) !== latestElection) continue;
-      const kind = str(r.metric_kind);
-      if (!WASHOE_METRIC_LABELS[kind]) continue;
-      const g = byKind.get(kind) ?? { kind, visibleRecords: 0, visibleCells: 0, hiddenCells: 0 };
-      const suppressed = boolVal(r.k_suppressed) === true;
-      const count = suppressed ? null : cleanNumeric(r.ballot_records);
-      if (suppressed || count === null) {
-        g.hiddenCells += 1;
-      } else {
-        g.visibleRecords += count;
-        g.visibleCells += 1;
-      }
-      byKind.set(kind, g);
-    }
-    const rows = [...byKind.values()].sort((a, b) => a.kind.localeCompare(b.kind));
+    const ballots = washoeScoped.filter(
+      (r) => cleanNumeric(r.Year) === latestYear && (!latestElection || str(r.election_id) === latestElection),
+    );
+    const rows = Object.entries(WASHOE_GROUPS).flatMap(([kind, { label, groups }]) => {
+      const order = Object.keys(groups);
+      const place = (r: Row) => (order.indexOf(str(r.metric_value)) + 1 || order.length + 1);
+      return ballots
+        .filter((r) => str(r.metric_kind) === kind)
+        .sort((a, b) => place(a) - place(b))
+        .map((r) => {
+          const count = boolVal(r.k_suppressed) === true ? null : cleanNumeric(r.ballot_records);
+          return [
+            { text: label },
+            { text: groups[str(r.metric_value)] ?? plainCohortLabel(r.metric_value) },
+            count === null ? HIDDEN_CELL : { text: n(count), sort: count },
+          ];
+        });
+    });
     if (rows.length > 0) {
       panels.push({
         id: 'nv-washoe-mail-cure-transit',
         eyebrow: `Washoe County, Nevada, ${plainWashoeElectionLabel(latestElection, latestYear)}`,
-        heading: 'Washoe County mail signature fixes and return timing',
-        text: 'Disclosure-controlled counts of signature-fix status, days from mailing to return, and military or overseas mail ballots in Washoe County, Nevada.',
+        heading: 'Mail ballots in Washoe County: signature problems and days to come back',
+        text: 'The same ballots, counted in three ways.',
         table: {
-          columns: ['Breakdown', 'Visible ballot records', 'Hidden cells (< 11)'],
-          rows: rows.map((g) => [
-            { text: WASHOE_METRIC_LABELS[g.kind]! },
-            g.visibleCells > 0
-              ? { text: n(g.visibleRecords), sort: g.visibleRecords }
-              : { text: 'Hidden (< 11)', missing: true as const },
-            { text: n(g.hiddenCells), sort: g.hiddenCells },
-          ]),
+          columns: ['Counted by', 'Group', 'Ballots'],
+          rows,
         },
-        note: 'Covers Washoe County, Nevada only. Groups under 11 records and cells that could reveal them by subtraction stay hidden and are never shown as zero. Days from mailing to return include time a ballot spent at a voter’s home, not mail transit time alone.',
-        link: { label: 'Open Washoe County mail cure & transit table', to: '/data/nv-washoe-mail-cure-transit' },
+        note: 'The days include the time a ballot spent at the voter’s home, not only in the mail. We hide groups under 11, and groups that would reveal them by subtraction, to protect voters.',
+        link: { label: 'Open the table on Washoe County’s mail ballots', to: '/data/nv-washoe-mail-cure-transit' },
       });
     }
   }
@@ -526,21 +550,21 @@ export async function darkGoldVoterRollPanels(
   return [
     {
       id: 'ut-nvra-panel-cohorts',
-      eyebrow: `Utah voter-removal snapshots${latestSnapshot ? `, ${latestSnapshot}` : `, ${latestYear}`}`,
-      heading: 'Utah voter-removal reasons (separate cohort panel)',
-      text: 'Snapshot counts of Utah voter-list removals by county and removal reason, with groups under 11 removals hidden.',
+      eyebrow: `Utah, ${latestSnapshot ? `state file of ${latestSnapshot}` : latestYear}`,
+      heading: 'Why were voters taken off the list in Utah?',
+      text: 'We counted voters taken off the list by county and reason, hid the groups under 11, and added up the rest by reason.',
       table: {
-        columns: ['Removal reason', 'Visible snapshot records', 'Hidden cells (< 11)'],
+        columns: ['Reason', 'Voters in groups we can show', 'Groups we hide'],
         rows: rows.map((g) => [
           { text: g.reason },
           g.visibleCells > 0
             ? { text: n(g.visibleRecords), sort: g.visibleRecords }
-            : { text: 'Hidden (< 11)', missing: true as const },
+            : HIDDEN_CELL,
           { text: n(g.hiddenCells), sort: g.hiddenCells },
         ]),
       },
-      note: 'Covers Utah only. Never add these snapshot cohort counts to Utah’s official monthly voter-removal totals, because both track the same removals. Groups under 11 removals and cells that could reveal them by subtraction stay hidden and are never shown as zero.',
-      link: { label: 'Open Utah removal cohort table', to: '/data/ut-nvra-panel-cohorts' },
+      note: 'Never add these to Utah’s official monthly voter-removal totals, because both count the same voters. We hide groups under 11, and groups that would reveal them by subtraction, to protect voters. So the voters here are fewer than all voters taken off.',
+      link: { label: 'Open the table on Utah’s removals', to: '/data/ut-nvra-panel-cohorts' },
     },
   ];
 }
