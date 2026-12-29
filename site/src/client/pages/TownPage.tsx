@@ -12,7 +12,7 @@ import { ErrorState, LoadingState, ShowNumbersToggle } from '../components/UiPri
 import { usePageTitle } from '../site';
 import { useLatest } from '../use-latest';
 
-const linkClass = 'text-[var(--blue)] hover:underline';
+const linkClass = 'text-[var(--blue)] underline underline-offset-2';
 
 /** One city, town or other office that runs its own elections and reports on its own. */
 export function TownPage() {

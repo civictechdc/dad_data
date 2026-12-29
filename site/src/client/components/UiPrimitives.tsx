@@ -36,7 +36,7 @@ export function Breadcrumb({
         <React.Fragment key={to}>
           <Link
             to={to}
-            className={`inline-flex items-center min-h-[44px] min-w-[44px] ${dark ? 'text-[var(--on-night)] underline' : 'text-[var(--blue)] hover:underline'}`}
+            className={`inline-flex items-center min-h-[44px] min-w-[44px] ${dark ? 'text-[var(--on-night)] underline' : 'text-[var(--blue)] underline underline-offset-2'}`}
           >
             {label}
           </Link>

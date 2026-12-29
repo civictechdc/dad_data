@@ -221,7 +221,7 @@ export function CountyBroadsheet({
                   </span>
                   <a
                     href={allCountiesHref}
-                    className="inline-flex items-center min-h-[44px] text-[var(--blue)] hover:underline"
+                    className="inline-flex items-center min-h-[44px] text-[var(--blue)] underline underline-offset-2"
                   >
                     See all {counties.length.toLocaleString('en-US')} counties below
                   </a>

@@ -57,11 +57,11 @@ export function DistrictPage({ initialData = null }: { initialData?: DistrictDet
       <header className="border-b border-[var(--line)] py-10 sm:py-12">
         <div className="dd-container">
           <nav aria-label="Breadcrumb" className="text-[13px] font-mono-data text-[var(--ink-muted)] mb-4 flex flex-wrap gap-2">
-            <Link to="/places" className="text-[var(--blue)] hover:underline">
+            <Link to="/places" className="text-[var(--blue)] underline underline-offset-2">
               Places
             </Link>
             <span aria-hidden="true">/</span>
-            <Link to={statePath} className="text-[var(--blue)] hover:underline">
+            <Link to={statePath} className="text-[var(--blue)] underline underline-offset-2">
               {data.stateName}
             </Link>
             <span aria-hidden="true">/</span>

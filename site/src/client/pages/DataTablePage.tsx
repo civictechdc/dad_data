@@ -557,7 +557,7 @@ export function DataTablePage({
       <div className="dd-container space-y-10">
         <header>
           <nav aria-label="Breadcrumb" className="text-[13px] font-mono-data text-[var(--ink-muted)] mb-4 flex flex-wrap gap-2">
-            <Link to="/data" className="text-[var(--blue)] hover:underline">
+            <Link to="/data" className="text-[var(--blue)] underline underline-offset-2">
               Data library
             </Link>
             <span aria-hidden="true">/</span>
