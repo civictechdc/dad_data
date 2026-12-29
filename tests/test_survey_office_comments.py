@@ -16,8 +16,9 @@ CONTRACT = json.loads(
 RULES = {rule["id"]: rule for rule in CONTRACT["schema"][0]["quality"]}
 
 
-def table(*comments: tuple) -> duckdb.DuckDBPyConnection:
-    """The answer table for these comments: year, code, questions, office name and words."""
+def table(*comments: tuple, moved: tuple = ()) -> duckdb.DuckDBPyConnection:
+    """The answer table for these comments: year, code, questions, office name and words. `moved` has the words that our
+    survey table moved: row, question, words, and the row they are on in the government's file."""
     con = duckdb.connect()
     con.execute(
         "CREATE MACRO regexp_like(text, pattern, flags := '') AS regexp_matches(text, pattern, flags)"
@@ -37,7 +38,13 @@ def table(*comments: tuple) -> duckdb.DuckDBPyConnection:
           ('2018|CA|0608100000|SAN MATEO COUNTY|1', 'rej_tot'), ('2018|CA|0608100000|SAN MATEO COUNTY|1', 'rej_us'),
           ('2018|CA|0608100000|SAN MATEO COUNTY|1', 'mail_rej_tot'), (NULL, 'rej_tot')) n (eavs_row_id, question);
         CREATE TABLE survey_unanswered_numbers AS SELECT * FROM (VALUES
-          ('2018|CA|608300000|SANTA BARBARA COUNTY|1', 'mail_rej_tot')) n (eavs_row_id, question)""")
+          ('2018|CA|608300000|SANTA BARBARA COUNTY|1', 'mail_rej_tot')) n (eavs_row_id, question);
+        CREATE TABLE survey_changed_words ("Year" BIGINT, eavs_row_id VARCHAR, question VARCHAR, words VARCHAR, filed_on VARCHAR)""")
+    if moved:
+        con.executemany(
+            "INSERT INTO survey_changed_words VALUES (split_part($1, '|', 1)::BIGINT, $1, $2, $3, $4)",
+            moved,
+        )
     if comments:
         con.executemany("INSERT INTO survey_comments VALUES (?, ?, ?, ?, ?)", comments)
     con.execute(f"CREATE TABLE survey_office_comments AS {duck_sql('survey_office_comments')}")
@@ -62,6 +69,29 @@ def test_a_comment_stands_next_to_the_numbers_it_is_about():
         ),
         ("2018|CA|0608100000|SAN MATEO COUNTY|1", "Mail ballots counted", 0, 0),
         ("2018|CA|608300000|SANTA BARBARA COUNTY|1", "Mail ballots rejected", 0, 1),
+    ]
+
+
+def test_a_comment_on_the_wrong_row_goes_to_the_office_that_wrote_it():
+    mateo, barbara = (
+        "2018|CA|0608100000|SAN MATEO COUNTY|1",
+        "2018|CA|608300000|SANTA BARBARA COUNTY|1",
+    )
+    comments = [
+        (2018, "0608100000", "C4", "San Mateo", "SANTA BARBARA DOESN'T COUNT THESE."),
+        (2018, "0608100000", "C3", "San Mateo", "Santa Barbara doesn't count these"),
+        (2018, "0608300000", "C3", "Santa Barbara", "All of them."),
+    ]
+    moved = [
+        (barbara, question, "Santa Barbara doesn't count these.", mateo)
+        for question in ("mail_rej_com", "mail_count_com")
+    ]
+    rows = "SELECT questions, survey_code, eavs_row_id, place_name, numbers_unanswered FROM survey_office_comments ORDER BY 1, 2"
+    # In the file for that year, C3 is right: Santa Barbara's own row has a comment there.
+    assert table(*comments, moved=moved).sql(rows).fetchall() == [
+        ("C3", "0608100000", mateo, "SAN MATEO COUNTY", 0),
+        ("C3", "0608300000", barbara, "SANTA BARBARA COUNTY", 0),
+        ("C4", "0608300000", barbara, "SANTA BARBARA COUNTY", 1),
     ]
 
 
@@ -238,6 +268,23 @@ def test_a_state_whose_offices_are_not_found_breaks_the_rule():
     unknown = [(2018, f"06888{n:05}", "C3", "Nowhere", "Words") for n in range(151)]
     assert broken(table(*known, *unknown), "offices_are_found") == 1
     assert broken(table(*known, *unknown[:140]), "offices_are_found") == 0
+
+
+@pytest.mark.parametrize(("moved_down", "found"), [(6, 1), (5, 0)])
+def test_a_list_of_comments_on_the_wrong_rows_breaks_the_rule(moved_down, found):
+    """Each office names its own township, and in one year some of them stand one row too low."""
+    comments = [
+        (
+            year,
+            f"06999{n + (year == 2020 and n < 2 * moved_down):05}",
+            "F1",
+            "Office",
+            f"Includes township {n}",
+        )
+        for year in (2018, 2020, 2022)
+        for n in range(0, 40, 2)
+    ]
+    assert broken(table(*comments), "comments_stand_at_their_office") == found
 
 
 def test_every_topic_names_numbers_that_the_survey_table_has_and_no_question_has_two():
