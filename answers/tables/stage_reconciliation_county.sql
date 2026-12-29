@@ -21,6 +21,12 @@ WITH enr AS (
          count(DISTINCT election_date) AS enr_election_date_count
   FROM enr
   GROUP BY 1, 2, 3, 4, 5
+), categories AS (
+  -- The ballot total spans categories and counts only first choices in ranked races.
+  SELECT "Year", "State_Abbr", geo_code, election_date, election_type, trust_lane,
+         count(DISTINCT contest_category) AS enr_contest_category_count
+  FROM enr
+  GROUP BY 1, 2, 3, 4, 5, 6
 ), methods AS (
   -- Each method repeats the same public total. Never reconstruct it from the visible parts.
   SELECT "Year", "State_Abbr", geo_code, election_type, trust_lane,
@@ -30,7 +36,8 @@ WITH enr AS (
   FROM cvr_county_ballot_method_summary
   GROUP BY 1, 2, 3, 4, 5
 ), counts AS (
-  SELECT e.*, d.enr_election_date_count, (e.enr_n_contests = 1) IS TRUE AS enr_is_single_contest,
+  SELECT e.*, d.enr_election_date_count, g.enr_contest_category_count,
+         (e.enr_n_contests = 1) IS TRUE AS enr_is_single_contest,
          c.trust_lane AS cvr_trust_lane,
          c.trust_lane IS NOT NULL AND c.top_contest_ballots_evaluated IS NULL AS cvr_is_privacy_masked,
          c.top_contest_ballots_evaluated AS cvr_top_contest_ballots_evaluated,
@@ -42,6 +49,7 @@ WITH enr AS (
               THEN m.reported_total END AS cvr_county_total_ballots,
          CASE WHEN e.election_type = 'general'
                    AND (c.trust_lane IS NULL OR c.top_contest_ballots_evaluated IS NOT NULL)
+                   AND se.turnout_error IS NOT TRUE AND ce.turnout_error IS NOT TRUE
               THEN CASE e.geo_grain WHEN 'county' THEN k.eavs_turnout_tot
                                     WHEN 'state' THEN s.turnout_tot END
          END AS benchmark_eavs_turnout_tot,
@@ -50,6 +58,9 @@ WITH enr AS (
   FROM enr e
   LEFT JOIN dates d ON d."Year" = e."Year" AND d."State_Abbr" = e."State_Abbr"
     AND d.geo_code = e.geo_code AND d.election_type = e.election_type AND d.trust_lane = e.trust_lane
+  LEFT JOIN categories g ON g."Year" = e."Year" AND g."State_Abbr" = e."State_Abbr"
+    AND g.geo_code = e.geo_code AND g.election_date = e.election_date
+    AND g.election_type = e.election_type AND g.trust_lane = e.trust_lane
   LEFT JOIN cvr_county_forensics_summary c
     ON c."Year" = e."Year" AND c."State_Abbr" = e."State_Abbr" AND c.geo_code = e.geo_code
    AND c.election_type = e.election_type AND c.trust_lane = e.trust_lane
@@ -60,6 +71,9 @@ WITH enr AS (
     AND k."State_Abbr" = e."State_Abbr" AND k.county_fips_2022 = e.county_fips_2022
   LEFT JOIN state_totals s ON e.geo_grain = 'state' AND s."Year" = e."Year"
     AND s."State_Abbr" = e."State_Abbr"
+  LEFT JOIN county_errors ce ON e.geo_grain = 'county' AND ce."Year" = e."Year"
+    AND ce."State_Abbr" = e."State_Abbr" AND ce.county_fips_2022 = e.county_fips_2022
+  LEFT JOIN state_errors se ON se."Year" = e."Year" AND se."State_Abbr" = e."State_Abbr"
 ), ratios AS (
   SELECT *,
          CASE WHEN enr_is_single_contest AND contest_category = 'candidate'
@@ -71,6 +85,7 @@ WITH enr AS (
                    AND election_type = 'general' AND NOT cvr_is_privacy_masked
               THEN share(enr_total_votes, benchmark_eavs_turnout_tot) END AS enr_vs_eavs_turnout_ratio,
          CASE WHEN enr_n_contests = cvr_n_contests AND enr_election_date_count = 1
+                   AND enr_contest_category_count = 1 AND contest_category <> 'ranked_choice'
                    AND election_date <> 'unknown' AND NOT cvr_is_privacy_masked
               THEN share(enr_total_votes, cvr_all_contests_ballot_evaluations) END AS enr_vs_cvr_all_contests_ratio
   FROM counts

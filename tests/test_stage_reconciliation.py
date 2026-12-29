@@ -141,6 +141,11 @@ def inputs() -> dict[str, pa.Table]:
     add("01017", votes=105, lane="third_party_mirror")
     add("01019", votes=100, turnout=120)
     add("01021", category="ranked_choice")
+    add("01033", turnout=120)
+    add("04001", state="AZ", turnout=120, cvr_lane="third_party_mirror")
+    add("STATE:AZ", state="AZ", grain="state")
+    add("01035")
+    results.append(results[-1] | {"contest_category": "ballot_measure", "total_votes": 140})
     add("01023", election="primary")
     add("01025", top=0, turnout=0)
     add("01027", date="unknown")
@@ -172,7 +177,20 @@ def inputs() -> dict[str, pa.Table]:
         "silver_cvr_county_forensics_rollup": source("silver_cvr_county_forensics_rollup", records),
         "silver_cvr_ballot_method_rollup": source("silver_cvr_ballot_method_rollup", methods),
         "county_totals": pa.Table.from_pylist(counties),
-        "state_totals": pa.table({"Year": [2024], "State_Abbr": ["AL"], "turnout_tot": [1000.0]}),
+        "state_totals": pa.table(
+            {"Year": [2024, 2024], "State_Abbr": ["AL", "AZ"], "turnout_tot": [1000.0, 120.0]}
+        ),
+        "county_errors": pa.table(
+            {
+                "Year": [2024],
+                "State_Abbr": ["AL"],
+                "county_fips_2022": ["01033"],
+                "turnout_error": [True],
+            }
+        ),
+        "state_errors": pa.table(
+            {"Year": [2024, 2022], "State_Abbr": ["AZ", "AL"], "turnout_error": [True, True]}
+        ),
     }
 
 
@@ -218,7 +236,9 @@ def test_only_comparable_counts_get_ratios(rows: list[dict]) -> None:
         assert row["enr_election_date_count"] == 2
         assert row[TOP] is row[TURNOUT] is row[ALL] is None
         assert row[STATUS] == "enr_multi_date_ambiguous"
-    assert by_place["01021"][TOP] is by_place["01021"][TURNOUT] is None
+    ranked = by_place["01021"]
+    assert ranked[TOP] is ranked[TURNOUT] is ranked[ALL] is None
+    assert ranked[STATUS] == "no_comparable_counts"
     assert by_place["01023"][TURNOUT] is by_place["01023"]["benchmark_eavs_turnout_tot"] is None
     for code in ("01025", "01027", "01029"):
         row = by_place[code]
@@ -229,6 +249,31 @@ def test_only_comparable_counts_get_ratios(rows: list[dict]) -> None:
     assert by_place["01029"]["enr_n_contests"] is None
     assert by_place["STATE:AL"][TURNOUT] == 1
     assert by_place["CITY:AL"]["benchmark_eavs_turnout_tot"] is None
+
+
+def test_turnout_errors_exclude_only_the_affected_benchmarks(rows: list[dict]) -> None:
+    places = {r["geo_code"]: r for r in rows}
+    for code in ("01033", "04001", "STATE:AZ"):
+        assert places[code]["benchmark_eavs_turnout_tot"] is places[code][TURNOUT] is None
+    # Valid ballot records still stand. Without them a bad survey count cannot decide a match.
+    for code in ("01033", "STATE:AZ"):
+        assert places[code][TOP] == places[code][ALL] == 1
+        assert places[code][STATUS] == "matched_within_5pct"
+    assert places["04001"][STATUS] == "no_comparable_counts"
+    assert places["01019"]["benchmark_eavs_turnout_tot"] == 120
+    assert places["STATE:AL"]["benchmark_eavs_turnout_tot"] == 1000
+
+
+def test_one_category_cannot_stand_in_for_a_mixed_election(rows: list[dict]) -> None:
+    mixed = {r["contest_category"]: r for r in rows if r["geo_code"] == "01035"}
+    assert mixed.keys() == {"candidate", "ballot_measure"}
+    for row in mixed.values():
+        assert row["enr_n_contests"] == row["cvr_n_contests"] == 1
+        assert row[ALL] is None
+        assert row["enr_contest_category_count"] == 2
+    assert mixed["ballot_measure"][STATUS] == "no_comparable_counts"
+    assert mixed["candidate"][TOP] == mixed["candidate"][TURNOUT] == 1
+    assert all(r["enr_contest_category_count"] == 1 for r in rows if r["geo_code"] == "01005")
 
 
 def test_missing_masked_and_separate_sources(rows: list[dict]) -> None:
@@ -293,6 +338,8 @@ def test_contract_rejects_each_planted_violation(rows: list[dict], tmp_path: Pat
             ("01001", ALL, 1),
             ("01005", ALL, 1),
             ("01021", TOP, 1),
+            ("01021", ALL, 1),
+            ("01035", ALL, 1),
             ("01023", TURNOUT, 1),
             ("01013", "enr_n_contests", 2),
         ],
