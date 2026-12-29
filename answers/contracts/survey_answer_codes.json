@@ -6,7 +6,7 @@
   "name": "Why a survey answer is empty",
   "status": "active",
   "description": {
-    "purpose": "The code that an election office gave the federal survey instead of a number, for each count that the website's rates use, since 2020. -88 means that the question doesn't apply to the office, -99 that it has no number, -77 that the survey told it to skip the question, and -66 that the survey didn't ask."
+    "purpose": "The code that an election office gave the federal survey instead of a number, for each count that the website's rates use. -88 means that the question doesn't apply to the office, -99 that it has no number, -77 that the survey told it to skip the question, and -66 that the survey didn't ask."
   },
   "schema": [
     {

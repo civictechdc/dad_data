@@ -1122,6 +1122,7 @@
   "survey_answer_codes": {
     "limitations": [
       "The codes are the offices' own. Some offices use -88 (doesn't apply) and others -99 (no number) for the same situation.",
+      "The first -99 is from 2006, the first -88 from 2014 and the first -77 (told to skip) from 2020. Before that, nothing here tells such an answer from a blank one.",
       "An answer that is empty here and in the survey table (timeseries) was left blank, or is a number that we read as no answer. The table of those numbers (survey_unanswered_numbers) shows them."
     ],
     "publishers": [
