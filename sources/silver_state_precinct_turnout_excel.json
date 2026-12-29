@@ -1,0 +1,57 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:silver_state_precinct_turnout_excel",
+  "version": "1.0.0",
+  "name": "Silver 4-state precinct and ward turnout summary from official Excel workbooks",
+  "status": "active",
+  "description": {
+    "purpose": "County-level turnout and ballots-cast rollups aggregated from official state and county precinct/ward Excel workbooks in Colorado (2024G), Wisconsin (2024G-2026G), Idaho (2024P/G), and El Dorado County, California (2024G).",
+    "limitations": "Read from our SHA-256-pinned Silver-to-Gold mirror Parquet. Coerces float-encoded precinct IDs, strips Countywide/Electionwide/Total subtotals, and content-hash deduplicates identical Wisconsin 2026G workbooks. Wisconsin ward-by-ward sheets report top-contest total votes cast without precinct registration counts, so registered_voters and turnout_rate remain empty for Wisconsin."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://github.com/civictechdc/dad_data#silver_state_precinct_turnout_excel"}],
+  "servers": [
+    {
+      "server": "silver-excel-turnout-mirror",
+      "type": "api",
+      "location": "https://github.com/civictechdc/dad_data#silver_state_precinct_turnout_excel",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "by_hand": true,
+            "format": "parquet",
+            "sha256": "dcdde4261399059dd5ea3081f21b0392026a254c569389fceba9e2cc69346444",
+            "mirror_key": "raw/dad_data_mirrors/dcdde4261399059dd5ea3081f21b0392026a254c569389fceba9e2cc69346444/silver_state_precinct_turnout_excel.parquet"
+          }
+        }
+      ]
+    }
+  ],
+  "schema": [
+    {
+      "id": "silver_state_precinct_turnout_excel",
+      "name": "silver_state_precinct_turnout_excel",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
+      "quality": [
+        {"id": "rows", "type": "library", "metric": "rowCount", "mustBeGreaterOrEqualTo": 1, "description": "At least one row."}
+      ],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "election_type", "logicalType": "string", "physicalType": "Utf8", "description": "Election type (general, primary, spring_general, spring_primary, or partisan_primary).", "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 3, "transformLogic": "raw.state_abbr"},
+        {"name": "county_name", "logicalType": "string", "physicalType": "Utf8", "description": "Uppercase normalized county name (excluding subtotal rows).", "required": true, "primaryKey": true, "primaryKeyPosition": 4},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "transformLogic": "raw.county_fips_2022"},
+        {"name": "n_precincts_or_wards", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "Count of unique precincts or wards aggregated into this county total.", "required": true},
+        {"name": "registered_voters", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Registered voters summed across unique precincts (empty where workbook omits registration)."},
+        {"name": "ballots_cast", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Total ballots or top-contest votes cast across precincts or wards.", "required": true},
+        {"name": "turnout_rate", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "description": "Turnout rate (ballots_cast / registered_voters) when registered_voters is reported and bounds hold."},
+        {"name": "source_r2_key_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "Distinct non-duplicate Silver workbook inputs aggregated into this row.", "required": true},
+        {"name": "deduplicated_duplicate_files", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Count of exact content-hash duplicate workbook files skipped to prevent multi-counting.", "required": true}
+      ]
+    }
+  ]
+}

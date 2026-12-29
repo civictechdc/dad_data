@@ -1,0 +1,51 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:ut_nvra_panel_cohorts",
+  "version": "1.0.0",
+  "name": "Utah NVRA voter-removal panel cohorts (k>=11 companion table)",
+  "status": "active",
+  "description": {
+    "purpose": "Disclosure-controlled (k >= 11) Utah NVRA voter-removal cohort snapshots by county, snapshot date, and removal reason.",
+    "limitations": "This is a separate panel-only companion table for longitudinal removal cohorts. Never add or combine these rows with official Utah monthly voter-removal totals because both track the same removals. Counts in cells with fewer than 11 records or complementary disclosure cells stay empty to protect voter privacy."
+  },
+  "schema": [
+    {
+      "id": "ut_nvra_panel_cohorts",
+      "name": "ut_nvra_panel_cohorts",
+      "physicalName": "ut_nvra_panel_cohorts.parquet",
+      "logicalType": "object",
+      "physicalType": "parquet",
+      "dataGranularityDescription": "One Utah county, snapshot date, and removal reason in one election year.",
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 3},
+        {"name": "snapshot_date", "logicalType": "string", "physicalType": "Utf8", "description": "Panel snapshot date (YYYY-MM-DD or ALL_SUPPRESSED).", "required": true, "primaryKey": true, "primaryKeyPosition": 4},
+        {"name": "removal_reason", "logicalType": "string", "physicalType": "Utf8", "description": "NVRA voter-removal reason category (or ALL_SUPPRESSED).", "required": true, "primaryKey": true, "primaryKeyPosition": 5},
+        {"name": "panel_removal_records", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Count of voter-removal panel records in this cohort cell, left empty when k_suppressed is true."},
+        {"name": "k_suppressed", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when the cell count is hidden under k >= 11 primary or complementary disclosure control.", "required": true},
+        {"name": "suppression_kind", "logicalType": "string", "physicalType": "Utf8", "description": "Opaque disclosure-control token (none or k11_suppressed).", "required": true, "quality": [{"id": "suppression_kind:known", "type": "library", "metric": "invalidValues", "arguments": {"validValues": ["k11_suppressed", "none"]}, "mustBe": 0}]},
+        {"name": "panel_only_dimension", "logicalType": "string", "physicalType": "Utf8", "description": "Dimension available only from the longitudinal panel.", "required": true},
+        {"name": "gold_overlap_guard", "logicalType": "string", "physicalType": "Utf8", "description": "Guard marking this table as strictly separate from ut_nvra_monthly.", "required": true}
+      ],
+      "quality": [
+        {"id": "row_count", "type": "library", "metric": "rowCount", "mustBeGreaterOrEqualTo": 1, "description": "At least one row."},
+        {
+          "id": "k11_suppressed_cells_null",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE (k_suppressed = TRUE AND panel_removal_records IS NOT NULL) OR (k_suppressed = FALSE AND panel_removal_records > 0 AND panel_removal_records < 11)",
+          "mustBe": 0,
+          "description": "Suppressed cells stay empty and published counts satisfy k >= 11."
+        },
+        {
+          "id": "ut_overlap_guard_intact",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE gold_overlap_guard IS DISTINCT FROM 'do_not_union_with_ut_nvra_monthly'",
+          "mustBe": 0,
+          "description": "Every row preserves the do_not_union_with_ut_nvra_monthly guard."
+        }
+      ]
+    }
+  ]
+}

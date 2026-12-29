@@ -1,0 +1,66 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:silver_geojson_precinct_coverage",
+  "version": "1.0.0",
+  "name": "Silver GeoJSON precinct and voting-boundary spatial coverage summary",
+  "status": "active",
+  "description": {
+    "purpose": "Compact spatial coverage summary aggregated across all 473 public Silver GeoJSON boundary and polling-location tables (4.77M features), reporting feature counts, coordinate validity counts, WGS84 bounding boxes, and mean centroids without embedding bulky geometry payloads.",
+    "limitations": "Read from our SHA-256-pinned Silver-to-Gold mirror Parquet built via DuckDB projection pushdown dropping geometry_json and properties_json. National boundary files carry state_abbr = US."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://github.com/civictechdc/dad_data#silver_geojson_precinct_coverage"}],
+  "servers": [
+    {
+      "server": "silver-geojson-coverage-mirror",
+      "type": "api",
+      "location": "https://github.com/civictechdc/dad_data#silver_geojson_precinct_coverage",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "by_hand": true,
+            "format": "parquet",
+            "sha256": "0afa3a9a716dff0761d2dc9e40457ac94b7feb40582b457aa78888a527c58358",
+            "mirror_key": "raw/dad_data_mirrors/0afa3a9a716dff0761d2dc9e40457ac94b7feb40582b457aa78888a527c58358/silver_geojson_precinct_coverage.parquet"
+          }
+        }
+      ]
+    }
+  ],
+  "schema": [
+    {
+      "id": "silver_geojson_precinct_coverage",
+      "name": "silver_geojson_precinct_coverage",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
+      "quality": [
+        {"id": "rows", "type": "library", "metric": "rowCount", "mustBeGreaterOrEqualTo": 1, "description": "At least one row."},
+        {
+          "id": "valid_wgs84_bounds",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE valid_coords_count > 0 AND (min_lon < -180 OR max_lon > 180 OR min_lat < -90 OR max_lat > 90 OR min_lon > max_lon OR min_lat > max_lat)",
+          "mustBe": 0,
+          "description": "Published bounding boxes for valid coordinates must satisfy WGS84 bounds and min <= max."
+        }
+      ],
+      "properties": [
+        {"name": "state_abbr", "logicalType": "string", "physicalType": "Utf8", "logicalTypeOptions": {"pattern": "^[A-Z]{2}$"}, "description": "Two-letter USPS state code, or US for multi-state/national boundary files.", "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "cohort", "logicalType": "string", "physicalType": "Utf8", "description": "Source boundary cohort (e.g., dra2020_vtd, jcervas_2026_precincts, ca_swdb_precincts, census_tiger_blocks).", "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "source_r2_key", "logicalType": "string", "physicalType": "Utf8", "description": "Raw R2 provenance key for the normalized GeoJSON or GIS archive.", "required": true, "primaryKey": true, "primaryKeyPosition": 3},
+        {"name": "geometry_type", "logicalType": "string", "physicalType": "Utf8", "description": "GeoJSON geometry type (Point, Polygon, MultiPolygon, LineString, etc.).", "required": true, "primaryKey": true, "primaryKeyPosition": 4},
+        {"name": "feature_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "Total spatial features in this file and geometry type.", "required": true},
+        {"name": "valid_coords_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Features with valid WGS84 coordinates.", "required": true},
+        {"name": "invalid_coords_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Features flagged with invalid or missing WGS84 coordinates.", "required": true},
+        {"name": "min_lon", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": -180, "maximum": 180}, "description": "Minimum longitude across valid features."},
+        {"name": "min_lat", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": -90, "maximum": 90}, "description": "Minimum latitude across valid features."},
+        {"name": "max_lon", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": -180, "maximum": 180}, "description": "Maximum longitude across valid features."},
+        {"name": "max_lat", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": -90, "maximum": 90}, "description": "Maximum latitude across valid features."},
+        {"name": "centroid_lon_mean", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": -180, "maximum": 180}, "description": "Mean vertex centroid longitude across valid features."},
+        {"name": "centroid_lat_mean", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": -90, "maximum": 90}, "description": "Mean vertex centroid latitude across valid features."}
+      ]
+    }
+  ]
+}

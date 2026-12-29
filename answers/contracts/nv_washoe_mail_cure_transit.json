@@ -1,0 +1,44 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:nv_washoe_mail_cure_transit",
+  "version": "1.0.0",
+  "name": "Washoe County Nevada mail cure, transit-day buckets, and UOCAVA counts (k>=11)",
+  "status": "active",
+  "description": {
+    "purpose": "Disclosure-controlled (k >= 11) signature cure status, send-to-return transit-day buckets, and UOCAVA counts for Washoe County, Nevada mail ballots.",
+    "limitations": "Companion table to mail ballot status counts built from privacy-protected aggregate mirrors with no personal voter records. Transit-day buckets include time a voter held the ballot at home and do not measure postal transit time alone. Counts in cells with fewer than 11 records or complementary disclosure cells stay empty to protect voter privacy."
+  },
+  "schema": [
+    {
+      "id": "nv_washoe_mail_cure_transit",
+      "name": "nv_washoe_mail_cure_transit",
+      "physicalName": "nv_washoe_mail_cure_transit.parquet",
+      "logicalType": "object",
+      "physicalType": "parquet",
+      "dataGranularityDescription": "One Washoe County election, metric kind (cure_status, transit_bucket, or uocava_flag), and metric value.",
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 3},
+        {"name": "election_id", "logicalType": "string", "physicalType": "Utf8", "description": "Washoe County election identifier (e.g., 2026_general, 2026_primary).", "required": true, "primaryKey": true, "primaryKeyPosition": 4},
+        {"name": "metric_kind", "logicalType": "string", "physicalType": "Utf8", "description": "Metric family (cure_status, transit_bucket, or uocava_flag).", "required": true, "primaryKey": true, "primaryKeyPosition": 5, "quality": [{"id": "metric_kind:known", "type": "library", "metric": "invalidValues", "arguments": {"validValues": ["cure_status", "transit_bucket", "uocava_flag"]}, "mustBe": 0}]},
+        {"name": "metric_value", "logicalType": "string", "physicalType": "Utf8", "description": "Category value within metric_kind (e.g., CURED, 4_7_days, true).", "required": true, "primaryKey": true, "primaryKeyPosition": 6},
+        {"name": "ballot_records", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Count of ballot records in the cell, left empty when k_suppressed is true."},
+        {"name": "distinct_voters", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Count of distinct voters in the cell, left empty when k_suppressed is true."},
+        {"name": "k_suppressed", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when counts are hidden under k >= 11 disclosure control.", "required": true},
+        {"name": "suppression_kind", "logicalType": "string", "physicalType": "Utf8", "description": "Opaque disclosure-control token (none or k11_suppressed).", "required": true, "quality": [{"id": "suppression_kind:known", "type": "library", "metric": "invalidValues", "arguments": {"validValues": ["k11_suppressed", "none"]}, "mustBe": 0}]}
+      ],
+      "quality": [
+        {"id": "row_count", "type": "library", "metric": "rowCount", "mustBeGreaterOrEqualTo": 1, "description": "At least one row."},
+        {
+          "id": "k11_suppressed_cells_null",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE (k_suppressed = TRUE AND (ballot_records IS NOT NULL OR distinct_voters IS NOT NULL)) OR (k_suppressed = FALSE AND ((ballot_records > 0 AND ballot_records < 11) OR (distinct_voters > 0 AND distinct_voters < 11)))",
+          "mustBe": 0,
+          "description": "Suppressed cells stay empty and published counts satisfy k >= 11."
+        }
+      ]
+    }
+  ]
+}
