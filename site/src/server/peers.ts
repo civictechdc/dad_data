@@ -30,18 +30,38 @@ function similarGroups(store: CoreStore, year: number): Map<string, CountyYearRe
   return groups;
 }
 
+/** The states and areas where the law has every voter mailed a ballot that year. */
+export function mailingEveryone(store: CoreStore, year: number): ReadonlySet<string> {
+  const counties = store.countiesByYear.get(year) ?? [];
+  const others = new Set(counties.flatMap((c) => (c.lifAllMail ? [] : c.stateAbbr)));
+  return new Set(counties.flatMap((c) => (others.has(c.stateAbbr) ? [] : c.stateAbbr)));
+}
+
+/**
+ * Whether two places can be compared on a measure. Where every voter is mailed a ballot, many go unused, so the share
+ * sent back says how many voted by mail. Elsewhere it says how many used the ballot that they asked for.
+ */
+const isAlike = (measureKey: string, mailed: boolean, otherMailed: boolean): boolean => measureKey !== 'mail_return_rate' || mailed === otherMailed;
+
 /** One comparison for every page that shows a county, so no two pages label the same number differently. */
 export function compareWithSimilar(store: CoreStore, rec: CountyYearRecord, measureKey: string): PeerComparison {
   const unit = MEASURE_SPECS[measureKey]!.unit;
   const metric = getMetricFromCounty(rec, measureKey);
   const tooFew = unit === 'percent' && metric.value !== null && metric.denominator !== null && metric.denominator < MIN_TOWN_BASE;
   // Most counties show their state's average wait, so comparing counties would compare states.
-  const peers = tooFew || measureKey === 'wait_minutes' ? [] : similarCounties(store, rec);
+  const peers = tooFew || measureKey === 'wait_minutes' ? [] : similarCounties(store, rec).filter((p) => isAlike(measureKey, !!rec.lifAllMail, !!p.lifAllMail));
   return classifyVsPeers(
     metric.value,
     peers.map((p) => getMetricFromCounty(p, measureKey).value),
     { minAbsoluteDiff: minGapFor(unit) },
   );
+}
+
+/** One comparison for every page that shows a state: the other states' numbers for the same measure and year. */
+export function compareWithStates(store: CoreStore, abbr: string, year: number, measureKey: string, value: number | null, states: ReadonlyMap<string, Metric>): PeerComparison {
+  const mailed = mailingEveryone(store, year);
+  const peers = [...states].filter(([other]) => other !== abbr && isAlike(measureKey, mailed.has(abbr), mailed.has(other)));
+  return classifyVsPeers(value, peers.map(([, m]) => m.value), { minAbsoluteDiff: minGapFor(MEASURE_SPECS[measureKey]!.unit) });
 }
 
 const townValuesCache = new WeakMap<CoreStore, Map<string, Array<number | null>>>();

@@ -14,7 +14,7 @@ import { DENOMINATOR_BASES, turnoutKpis } from './turnout.js';
 import { dropBoxesCompared, dropBoxNote } from './drop-boxes.js';
 import { comparedFiles, describeFiled, loadMoreAnswers, otherAnswers, votesForPresident, type HeldBackNumbers, type OtherYears } from './compared.js';
 import { exploreCsv, exploreData, resolveExploreTarget, type ExploreQueryParams } from './explore.js';
-import { comparedNumber, compareWithSimilar, compareWithState, similarCounties } from './peers.js';
+import { comparedNumber, compareWithSimilar, compareWithState, compareWithStates, mailingEveryone, similarCounties } from './peers.js';
 import { boxesOfCounty, boxesOfState, boxesOfTown, COUNT_OF, label as countLabel, pagesOfOffices, unansweredCounts } from './changed-numbers.js';
 import { measureUses, notInSummary, placesWithUnusual, tellUnusual, unusualInCounty, unusualInState, unusualInTown } from './unusual-numbers.js';
 import { moveTownsToOwnCounty, ownCode, type MovedTown } from './town-corrections.js';
@@ -27,7 +27,6 @@ import {
   MUNICIPALITY_AND_COUNTY_ADMIN_STATES,
   MUNICIPALITY_EAVS_STATES,
   STATEWIDE_EAVS_STATES,
-  classifyVsPeers,
   cleanNumeric,
   formatCourtDetail,
   formatMeasureValue,
@@ -37,7 +36,6 @@ import {
   formatVcuDisplayName,
   isMaterialPartialCounty,
   MIN_PEERS,
-  minGapFor,
   MIN_WAIT_ANSWERS,
   surveyWait,
   sortEventsNewestFirst,
@@ -1921,8 +1919,7 @@ function measureLine(
 
 /** A state's number for one measure, next to those of the other states. Their turnout is of the same citizens as its own. */
 function stateLine(store: CoreStore, { abbr, name }: StateMeta, key: string, year: number, metric: Metric): StateMeasureCompare {
-  const peers = [...metricsByState(store, year, key, metric.denominatorBasis)].filter(([other]) => other !== abbr).map(([, m]) => m.value);
-  const cmp = classifyVsPeers(metric.value, peers, { minAbsoluteDiff: minGapFor(MEASURE_SPECS[key]!.unit) });
+  const cmp = compareWithStates(store, abbr, year, key, metric.value, metricsByState(store, year, key, metric.denominatorBasis));
   const offices = store.officesByStateYear.get(`${year}:${abbr}`) ?? [];
   const more = key === 'turnout_rate' ? behindTurnout(metric, stateTotals(store, abbr, year).turnoutTotal) : key === 'dropboxes_per_100k' ? dropBoxNote(offices, 'state') : '';
   return measureLine(store, key, year, metric, cmp, 'state', name, null, more, { spread: spreadLine(metric, key), data: dataBehindState(store, abbr, year, key, metric) });
@@ -2003,10 +2000,10 @@ export async function getStateDetail(
   const totals = stateTotals(store, abbr, year);
   const turnout = ownStateMetric(store, abbr, year, 'turnout_rate');
   const unusual = await unusualInState(store, abbr, st.name, year);
-  const isAllMail = eavsStateCounties.length > 0 && eavsStateCounties.every((c) => c.lifAllMail);
+  const isAllMail = mailingEveryone(store, year).has(abbr);
   const { measures, doubtful } = tellUnusual(measureKeys.map((mk) => {
     const line = stateLine(store, st, mk, year, ownStateMetric(store, abbr, year, mk));
-    return isAllMail && mk === 'mail_return_rate' && line.value !== null ? { ...line, plainSentence: sayEveryoneMailed(line.plainSentence) } : line;
+    return isAllMail && mk === 'mail_return_rate' && line.value !== null ? { ...line, plainSentence: sayEveryoneMailed(line) } : line;
   }), unusual.total);
 
   // County grid for the chosen measure. Each county is compared with similar counties in every state.
@@ -2257,7 +2254,7 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
     const behind = { countyRollupCompletenessTier: rec.countyRollupCompletenessTier, partialAnswersExcluded, data: dataBehindCounty(store, rec, mk, metric) };
     const line = measureLine(store, mk, rec.year, metric, compareWithSimilar(store, rec, mk), 'county', rec.countyName, rec.heldBack, mk === 'dropboxes_per_100k' ? dropBoxNote(offices, 'county') : '', behind);
     if (line.value === null && statewideEavsOnly) return { ...line, plainSentence: `${st?.name ?? rec.stateAbbr} reports this as a whole, not area by area.` };
-    if (mk === 'mail_return_rate' && line.value !== null && rec.lifAllMail) return { ...line, plainSentence: sayEveryoneMailed(line.plainSentence) };
+    if (mk === 'mail_return_rate' && line.value !== null && rec.lifAllMail) return { ...line, plainSentence: sayEveryoneMailed(line) };
     if (mk === 'wait_minutes' && line.value !== null) return { ...line, ...sayWhoseWait(line, store.waitsByFips.get(fips), st?.name ?? rec.stateAbbr) };
     return line;
   }), unusual);
