@@ -36,6 +36,36 @@ CVR_BALLOT_METHOD_FILENAME = "silver_cvr_ballot_method_rollup.parquet"
 ENR_BALLOT_MODE_FILENAME = "silver_enr_ballot_mode_rollup.parquet"
 COVERAGE_FILENAME = "silver_coverage_rollup.parquet"
 
+ENR_ALL_PRECINCTS_REPORTED_COL = "all_precincts_reported"
+COVERAGE_ENR_ALL_PRECINCTS_REPORTED_COL = "enr_all_precincts_reported"
+# Read-only legacy aliases for previously published historical Tier-C mirror Parquets (dwg-s565).
+LEGACY_ENR_ALL_PRECINCTS_REPORTED_COL = "is_certified_complete"
+LEGACY_COVERAGE_ENR_ALL_PRECINCTS_REPORTED_COL = "enr_is_certified_complete"
+
+
+def read_reporting_flag(
+    row: Mapping[str, Any],
+    primary_col: str,
+    legacy_col: str,
+) -> bool:
+    """Read a precinct-reporting flag with fail-closed fallback for historical Parquets."""
+    has_primary = primary_col in row
+    has_legacy = legacy_col in row
+    if has_primary and has_legacy:
+        primary_val = row[primary_col] is True
+        legacy_val = row[legacy_col] is True
+        if primary_val != legacy_val:
+            raise ValueError(
+                f"Conflicting {primary_col}={primary_val} and legacy {legacy_col}={legacy_val}"
+            )
+        return primary_val
+    if has_primary:
+        return row[primary_col] is True
+    if has_legacy:
+        return row[legacy_col] is True
+    raise KeyError(f"Row missing {primary_col!r} (and legacy fallback {legacy_col!r})")
+
+
 CVR_FORENSICS_TABLE = "silver_cvr_county_forensics_rollup"
 CVR_BALLOT_METHOD_TABLE = "silver_cvr_ballot_method_rollup"
 ENR_BALLOT_MODE_TABLE = "silver_enr_ballot_mode_rollup"
@@ -137,7 +167,7 @@ ENR_BALLOT_MODE_SCHEMA = pa.schema(
         ("n_contests", pa.int64()),
         ("precincts_participating", pa.int64()),
         ("precincts_reported", pa.int64()),
-        ("is_certified_complete", pa.bool_()),
+        (ENR_ALL_PRECINCTS_REPORTED_COL, pa.bool_()),
         ("source_r2_key_count", pa.int64()),
     ]
 )
@@ -156,7 +186,7 @@ COVERAGE_SCHEMA = pa.schema(
         ("cvr_residual_reporting_mode", pa.string()),
         ("cvr_reconciliation_grade", pa.string()),
         ("has_enr", pa.bool_()),
-        ("enr_is_certified_complete", pa.bool_()),
+        (COVERAGE_ENR_ALL_PRECINCTS_REPORTED_COL, pa.bool_()),
         ("enr_has_ballot_modes", pa.bool_()),
         ("official_pdf_doc_count", pa.int64()),
         ("official_audit_pdf_count", pa.int64()),

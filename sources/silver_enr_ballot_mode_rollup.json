@@ -55,7 +55,7 @@
         {"name": "n_contests", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "Number of distinct contests aggregated into this row.", "required": true},
         {"name": "precincts_participating", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Participating precincts in the largest contest with incomplete reporting, or the largest contest if all are complete."},
         {"name": "precincts_reported", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Precincts that reported results for the same contest as precincts_participating."},
-        {"name": "is_certified_complete", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether every contest in this row reports results from all participating precincts. This flag does not establish legal certification.", "required": true},
+        {"name": "all_precincts_reported", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether every contest in this row reports results from all participating precincts. This flag does not establish legal certification.", "required": true, "transformLogic": "yes(raw.is_certified_complete)"},
         {"name": "source_r2_key_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "Number of archived Silver input files aggregated into this row.", "required": true}
       ]
     }

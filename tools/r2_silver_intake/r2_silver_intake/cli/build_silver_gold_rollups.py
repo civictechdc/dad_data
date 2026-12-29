@@ -162,6 +162,7 @@ def validate_rollups_and_gates(
     max_full_parquet_bytes: int | None = None,
     max_canary_parquet_bytes: int | None = None,
     max_election_year: int | None = None,
+    allow_legacy_reporting_columns: bool = False,
 ) -> dict[str, dict[str, Any]]:
     """Run all 10 fail-closed gates on staged Parquets and manifest."""
     return _validate_rollups_and_gates(
@@ -178,6 +179,7 @@ def validate_rollups_and_gates(
             else max_canary_parquet_bytes
         ),
         max_election_year=max_election_year,
+        allow_legacy_reporting_columns=allow_legacy_reporting_columns,
     )
 
 
