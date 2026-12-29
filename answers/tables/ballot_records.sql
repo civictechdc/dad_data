@@ -47,10 +47,10 @@ WITH county_lookup AS (
   FROM existing_resolved
   WHERE kind = 'state' AND "State_Abbr" IS NOT NULL
 ), silver_admitted AS (
-  -- Admit only official, reconciled general-election county CVRs whose (Year, county) and (Year, state)
-  -- are not already covered by a legacy stream above.
-  SELECT 'silver_official_' || s.canonical_source_group AS source, 'county' AS kind, s."Year", s."State_Abbr",
-         s.county_fips_2022 AS place,
+  -- Legacy statewide records take precedence over both levels. Only at-large districts
+  -- can use a statewide total when district_ballot_records applies the crosswalk.
+  SELECT 'silver_official_' || s.canonical_source_group AS source, s.geo_grain AS kind, s."Year", s."State_Abbr",
+         CASE s.geo_grain WHEN 'state' THEN s."State_Abbr" ELSE s.county_fips_2022 END AS place,
          s.all_contests_ballot_evaluations AS ballots,
          CASE WHEN s.residual_reporting_mode = 'separable_explicit' THEN s.all_contests_undervotes END AS under,
          CASE WHEN s.residual_reporting_mode = 'separable_explicit' THEN s.all_contests_overvotes END AS over,
@@ -59,7 +59,7 @@ WITH county_lookup AS (
          false AS is_only_ranked,
          CASE WHEN s.cvr_contest_scope = 'top_federal_only' THEN 'top_federal_only' ELSE 'all_contests' END AS scope
   FROM silver_cvr_county_forensics_rollup s
-  LEFT JOIN existing_county_keys ec ON ec."Year" = s."Year" AND ec.place = s.county_fips_2022
+  LEFT JOIN existing_county_keys ec ON s.geo_grain = 'county' AND ec."Year" = s."Year" AND ec.place = s.county_fips_2022
   LEFT JOIN existing_state_keys es ON es."Year" = s."Year" AND es."State_Abbr" = s."State_Abbr"
   WHERE s.trust_lane = 'official'
     AND s.source_trust = 'official_or_primary'
@@ -67,9 +67,8 @@ WITH county_lookup AS (
     AND s.reconciliation_grade IN ('reconciled_strict_1pct', 'reconciled_within_5pct')
     AND s.residual_reporting_mode IN ('separable_explicit', 'combined_residual_only')
     AND s.cvr_contest_scope IN ('all', 'all_contests', 'top_federal_only')
-    AND s.partial_cvr_coverage IS NOT TRUE
-    AND s.geo_grain = 'county'
-    AND s.county_fips_2022 IS NOT NULL
+    AND s.partial_cvr_coverage IS FALSE
+    AND ((s.geo_grain = 'county' AND s.county_fips_2022 IS NOT NULL) OR s.geo_grain = 'state')
     AND s.election_type = 'general'
     AND s."Year" % 2 = 0
     AND s.all_contests_ballot_evaluations > 0

@@ -7,6 +7,22 @@ WITH equipment AS (
          count(*) FILTER (WHERE verifier_all_mail_ballot) AS all_mail
   FROM verified_voting_equipment
   GROUP BY "Year", "State_Abbr"
+), general_places AS (
+  -- Count a repeated inventory entry once. Different places can have identical counts.
+  SELECT DISTINCT "Year", "State_Abbr", geo_code, official_audit_pdf_count,
+         official_canvass_pdf_count, has_official_cvr
+  FROM silver_election_data_coverage
+  WHERE election_type = 'general'
+), archives AS (
+  SELECT "Year", "State_Abbr",
+         sum(official_audit_pdf_count) AS audit_pdfs,
+         sum(official_canvass_pdf_count) AS canvass_pdfs,
+         count(*) FILTER (WHERE has_official_cvr) AS official_cvr_places,
+         bool_or(has_official_cvr) AS has_official_cvr
+  FROM general_places
+  GROUP BY "Year", "State_Abbr"
+  -- If a place still appears twice, the inventory disagrees. Leave the totals blank.
+  HAVING count(*) = count(DISTINCT geo_code)
 )
 SELECT s."Year", s."State_Abbr",
        s.jurisdictions AS eavs_jurisdiction_count,
@@ -44,7 +60,11 @@ SELECT s."Year", s."State_Abbr",
        r.variance AS state_rla_total_abs_variance,
        r.source AS state_rla_source,
        r."Year" IS NOT NULL AS has_state_rla_audit_data,
-       s.has_state_rates
+       s.has_state_rates,
+       g.audit_pdfs AS silver_official_audit_pdf_count,
+       g.canvass_pdfs AS silver_official_canvass_pdf_count,
+       g.official_cvr_places AS silver_official_cvr_jurisdiction_count,
+       g.has_official_cvr AS has_silver_official_cvr
 FROM state_totals s
 LEFT JOIN equipment v ON v."Year" = s."Year" AND v."State_Abbr" = s."State_Abbr"
 LEFT JOIN verified_voting_audit_laws a ON a."Year" = s."Year" AND a."State_Abbr" = s."State_Abbr"
@@ -53,3 +73,4 @@ LEFT JOIN test_labs l ON l."Year" = s."Year" AND l."State_Abbr" = s."State_Abbr"
 LEFT JOIN state_recount_audits r ON r."Year" = s."Year" AND r."State_Abbr" = s."State_Abbr"
 LEFT JOIN state_survey_ratios q ON q."Year" = s."Year" AND q."State_Abbr" = s."State_Abbr"
 LEFT JOIN state_errors e ON e."Year" = s."Year" AND e."State_Abbr" = s."State_Abbr"
+LEFT JOIN archives g ON g."Year" = s."Year" AND g."State_Abbr" = s."State_Abbr"

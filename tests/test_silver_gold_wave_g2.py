@@ -1,4 +1,4 @@
-"""Wave G2a + G2b tests: Silver-to-Gold contracts, quality rules, and mart_8 CVR admission."""
+"""Check Silver-to-Gold quality, district ballot counts and state archive coverage."""
 
 from __future__ import annotations
 
@@ -616,3 +616,145 @@ def test_overlapping_county_and_direct_cvr_use_one_grain_per_measure() -> None:
         SELECT congress, cd_aggregation_grain, cvr_ballot_contest_evaluations, cvr_rcv_exhausted_ballots
         FROM ({_duck_sql("district_ballot_records")}) WHERE "Year" = 2024 AND cd_geoid = '2700'
     """).fetchall() == [(0, "state_fallback", 500000, 5000)]
+
+
+def test_official_state_cvrs_route_only_to_at_large_districts() -> None:
+    con = _build_mart8_cvr_db()
+    con.execute("""
+        CREATE TABLE county_district_people AS
+        SELECT 119 AS congress, 100.0 AS adults, 1.0 AS share_of_adults, * FROM (VALUES
+            ('AK', '02020', '0200'), ('DC', '11001', '1198'), ('DE', '10001', '1000'),
+            ('DE', '10003', '1000'), ('ND', '38017', '3800'), ('SD', '46099', '4600'),
+            ('VT', '50007', '5000'), ('WY', '56021', '5600'),
+            ('RI', '44001', '4401'), ('RI', '44003', '4402')
+        ) p("State_Abbr", county_fips_2022, cd_geoid);
+        INSERT INTO kuriwaki_ballots VALUES
+            (2020, 'DC', NULL, 'Statewide', 800, 5, 1, 6),
+            (2020, 'RI', NULL, 'Statewide', 900, 7, 1, 8);
+        INSERT INTO silver_cvr_county_forensics_rollup
+        SELECT yr, st, 'STATE:' || st, 'general', 'official', NULL, 'state', 'official_or_primary',
+               true, 'statewide', CASE WHEN st = 'DE' THEN 'combined_residual_only'
+                    ELSE 'separable_explicit' END, 'all', false, 10000, 90, 10, 100, 'reconciled_strict_1pct'
+        FROM (
+          SELECT DISTINCT 2024 AS yr, "State_Abbr" AS st FROM county_district_people
+          UNION ALL
+          SELECT 2020, st FROM (VALUES ('AK'), ('DC'), ('RI')) legacy(st)
+        ) candidates;
+    """)
+    _build_ballot_tables(con)
+    assert con.execute("""
+        SELECT "State_Abbr", place, ballots, sources FROM ballot_records
+        WHERE kind = 'state' AND "Year" = 2020 ORDER BY 1
+    """).fetchall() == [
+        ("AK", "AK", 300000, ["ak_cvr"]),
+        ("DC", "DC", 800, ["kuriwaki_2020"]),
+        ("RI", "RI", 900, ["kuriwaki_2020"]),
+    ]
+    assert con.execute("""
+        SELECT place, under, over, residual FROM ballot_records
+        WHERE kind = 'state' AND "Year" = 2024 AND place IN ('DE', 'VT') ORDER BY 1
+    """).fetchall() == [("DE", None, None, 100), ("VT", 90, 10, 100)]
+    at_large = ["0200", "1000", "1198", "3800", "4600", "5000", "5600"]
+    assert con.execute("""
+        SELECT cd_geoid, cd_aggregation_grain, cvr_observed_vap_share,
+               cvr_ballot_contest_evaluations, cvr_undervotes, cvr_overvotes, cvr_residual_votes
+        FROM district_ballot_records ORDER BY cd_geoid
+    """).fetchall() == [
+        (
+            cd,
+            "statewide_at_large",
+            1,
+            10000,
+            None if cd == "1000" else 90,
+            None if cd == "1000" else 10,
+            100,
+        )
+        for cd in at_large
+    ]
+
+
+def test_ineligible_state_cvrs_cannot_enter_ballot_records() -> None:
+    con = _build_mart8_cvr_db()
+    # Vary one guard at a time. A mislabeled lane or source alone must block admission.
+    changes = (
+        "true AS partial_cvr_coverage",
+        "NULL AS partial_cvr_coverage",
+        "'candidate_selections_only' AS residual_reporting_mode",
+        "false AS reconciled_vs_official",
+        "'unbenchmarked' AS reconciliation_grade",
+        "'third_party_mirror' AS trust_lane",
+        "'civic_reference' AS trust_lane",
+        "'civic_or_academic_reference' AS source_trust",
+        "'unverified_third_party_mirror' AS source_trust",
+        "'primary' AS election_type",
+    )
+    for change in changes:
+        con.execute(f"""
+            INSERT INTO silver_cvr_county_forensics_rollup
+            SELECT * REPLACE ('VT' AS "State_Abbr", 'STATE:VT' AS geo_code, 'state' AS geo_grain,
+                              NULL AS county_fips_2022, {change})
+            FROM silver_cvr_county_forensics_rollup WHERE "Year" = 2024 AND geo_code = '24001'
+        """)
+    assert con.execute("""
+        SELECT count(*) FROM silver_cvr_county_forensics_rollup WHERE geo_grain = 'state'
+    """).fetchone() == (len(changes),)
+    assert con.execute(f"""
+        SELECT "Year", place FROM ({_duck_sql("ballot_records")}) WHERE kind = 'state'
+    """).fetchall() == [(2020, "AK")]
+
+
+def test_mart5_general_archive_counts_preserve_state_years() -> None:
+    """Exact repeats, other elections and mirror-only places must not inflate the counts."""
+    con = duckdb.connect(config={"threads": 1})
+    _add_functions(con, "unless")
+    con.execute("""
+        CREATE TABLE state_totals AS
+        SELECT *, 1 AS jurisdictions, 100 AS turnout_tot, 0 AS paperless_dre,
+               0 AS electronic_poll_books, true AS has_state_rates
+        FROM (VALUES (2024, 'MN'), (2022, 'MN'), (2024, 'RI'), (2024, 'VT')) s("Year", "State_Abbr");
+        CREATE TABLE verified_voting_equipment ("Year" INT, "State_Abbr" VARCHAR,
+            verifier_has_paperless_dre BOOLEAN, verifier_has_standalone_paperless_dre BOOLEAN,
+            verifier_has_hybrid_paperless_dre BOOLEAN, verifier_all_mail_ballot BOOLEAN);
+        CREATE TABLE verified_voting_audit_laws ("Year" INT, "State_Abbr" VARCHAR,
+            has_audit_law BOOLEAN, has_rla BOOLEAN, is_binding BOOLEAN,
+            all_ballots_audited BOOLEAN, audit_main_text VARCHAR);
+        CREATE TABLE certified_equipment ("Year" INT, systems INT, vvsg_2 INT, notices INT);
+        CREATE TABLE test_labs ("Year" INT, "State_Abbr" VARCHAR, total INT, in_state INT);
+        CREATE TABLE state_recount_audits ("Year" INT, "State_Abbr" VARCHAR, contests INT,
+            batches INT, variance DOUBLE, source VARCHAR);
+        CREATE TABLE state_survey_ratios ("Year" INT, "State_Abbr" VARCHAR,
+            in_person_turnout DOUBLE, pworker_tot DOUBLE, pworker_new DOUBLE,
+            in_person_voters_per_pollworker DOUBLE, new_pollworker_share DOUBLE,
+            paperless_dre_voter_share DOUBLE, epb_voter_share DOUBLE,
+            pworker_recruit_difficult_jurisdiction_share DOUBLE,
+            pworker_recruit_difficult_voter_share DOUBLE, pworker_recruit_response_share DOUBLE);
+        CREATE TABLE state_errors ("Year" INT, "State_Abbr" VARCHAR, pollworker_floor BOOLEAN);
+        CREATE TABLE silver_election_data_coverage AS SELECT * FROM (VALUES
+            (2024, 'MN', '27053', 'general', 2, 1, true, false),
+            (2024, 'MN', '27053', 'general', 2, 1, true, false),
+            (2024, 'MN', '27003', 'general', 2, 1, true, true),
+            (2024, 'MN', 'STATE:MN', 'general', 0, 3, false, true),
+            (2024, 'MN', '27053', 'primary', 20, 30, true, false),
+            (2022, 'MN', '27053', 'general', 0, 0, false, true),
+            -- Conflicting inventories for the same place cannot support a state total.
+            (2024, 'RI', 'STATE:RI', 'general', 1, 3, true, false),
+            (2024, 'RI', 'STATE:RI', 'general', 2, 3, true, false),
+            (2024, 'VT', 'STATE:VT', 'special', 9, 9, true, false),
+            (2024, 'DE', 'STATE:DE', 'general', 5, 5, true, false)
+        ) t("Year", "State_Abbr", geo_code, election_type, official_audit_pdf_count,
+            official_canvass_pdf_count, has_official_cvr, has_mirror_cvr);
+    """)
+    name = "mart_5_tech_audits_certification"
+    con.execute(f"CREATE TABLE mart AS {_duck_sql(name)}")
+    assert con.table("mart").columns == [c["name"] for c in answers.contract_columns(name)]
+    assert con.execute("""
+        SELECT "Year", "State_Abbr", silver_official_audit_pdf_count,
+               silver_official_canvass_pdf_count, silver_official_cvr_jurisdiction_count,
+               has_silver_official_cvr
+        FROM mart ORDER BY 1, 2
+    """).fetchall() == [
+        (2022, "MN", 0, 0, 0, False),
+        (2024, "MN", 4, 5, 2, True),
+        (2024, "RI", None, None, None, None),
+        (2024, "VT", None, None, None, None),
+    ]
