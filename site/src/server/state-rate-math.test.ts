@@ -89,6 +89,22 @@ test("a state's voters per poll worker divides by the workers of offices that ga
   // It has none only where it said that the question doesn't apply (-88), or was told to skip it (-77).
   for (const code of [-88, -77]) assert.deepEqual(state({ turnout_ev: null }, code), [2500 / 30, 2500, 30, 2]);
 
+  // An all-mail state says "does not apply" for a blank Election Day, but that isn't the office's word for having no such voters.
+  const allMail = (code?: number) => {
+    const counties = ['01001', '01003'].map((county_fips_2022) => ({ Year: 2024, State_Abbr: 'AL', county_fips_2022, lif_all_mail_voting_flag: true }));
+    const [first, second, other] = ['0100100000', '0100100001', '0100300000'];
+    const store = alabama(2024, [[first, 1000], [second, 1000], [other, 500]].map(([FIPSCode, voters]) => ({ FIPSCode: String(FIPSCode), turnout_tot: voters, turnout_ev: voters, pworker_tot: 10 })), {
+      mart2: counties,
+      mart4: counties.map((c, i) => ({ ...c, eavs_turnout_tot: [2000, 500][i], eavs_pworker_tot: [20, 10][i], eavs_voters_per_pollworker: [100, 50][i] })),
+      answerCodes: [[first, -88], [second, code], [other, -88]].map(([id, turnout_ed]) => ({ eavs_row_id: `2024|AL|${id}|OFFICE ${id}|1`, turnout_ed })),
+    });
+    assert.deepEqual(store.officesByStateYear.get('2024:AL')!.map((o) => o.notApplicable!.has('electionDay')), [true, code !== -99, true]);
+    const { value, numerator, denominator } = computeStateMetric(store, 'AL', 2024, 'voters_per_pollworker');
+    return [value, numerator, denominator];
+  };
+  for (const code of [undefined, -99]) assert.deepEqual(allMail(code), [75, 1500, 20], String(code));
+  for (const code of [-88, -77]) assert.deepEqual(allMail(code), [2500 / 30, 2500, 30], String(code));
+
   // Offices whose numbers don't give the table's ratio can't say what it divides by.
   assert.equal(workersWithVoters([{ pollWorkers: 10, electionDay: 1000, earlyVoting: 0 }], 100), 10);
   assert.equal(workersWithVoters([{ pollWorkers: 10, electionDay: 900, earlyVoting: 0 }], 100), null);

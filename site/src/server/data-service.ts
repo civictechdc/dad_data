@@ -1309,6 +1309,11 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     for (const key of Object.keys(rates) as RateKey[]) if ((office[RATES[key].whole] ?? 0) < MIN_TOWN_BASE) delete rates[key];
     rejectWithTables([office], rates);
   });
+  // This comes before the marks below: a blank is no voters only where the office itself said that the question doesn't apply.
+  for (const [key, inCounty] of officesByCounty) {
+    const rec = countyYearMap.get(key);
+    if (rec && rec.votersPerPollworker !== null) rec.workersWithVoters = workersWithVoters(inCounty, rec.votersPerPollworker);
+  }
   // Mark Election Day items as not_applicable (-88 equivalent) strictly for all-mail states
   // where every county has lif_all_mail_voting_flag = true AND zero offices report any
   // Election Day turnout value (so OR/WA are distinct from HI, which reports genuine 0s).
@@ -1323,14 +1328,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
       stateOffices.every((o) => o.electionDay == null)
     ) {
       for (const o of stateOffices) {
-        if (o.electionDay == null && !o.notAvailable?.has('electionDay')) {
-          o.notApplicable ??= new Set();
-          o.notApplicable.add('electionDay');
-        }
-        if (o.pollWorkers == null && !o.notAvailable?.has('pollWorkers')) {
-          o.notApplicable ??= new Set();
-          o.notApplicable.add('pollWorkers');
-        }
+        for (const count of ['electionDay', 'pollWorkers'] as const) if (o[count] == null && !o.notAvailable?.has(count)) (o.notApplicable ??= new Set()).add(count);
       }
     }
   }
@@ -1343,7 +1341,6 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
       for (const rate of Object.keys(RATES) as RateKey[]) rec.rates[rate] = addUp(inCounty, rate);
       // The reasons are known for the whole county only, so those of an office whose counts contradict each other can't be left out.
       if (inCounty.some((o) => o.rejected.has('mail_rejection_rate'))) rec.mailRejLate = rec.mailRejNoSig = rec.mailRejMismatch = rec.mailRejReasons = null;
-      rec.workersWithVoters = rec.votersPerPollworker === null ? null : workersWithVoters(inCounty, rec.votersPerPollworker);
       if (
         rec.votersPerPollworker === null &&
         inCounty.length > 0 &&
