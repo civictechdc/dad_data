@@ -134,7 +134,7 @@ export function MeasureList({
                 {m.countyRollupCompletenessTier === 'partial_dropped_mcds_material'
                   ? ' · missing whole towns'
                   : m.countyRollupCompletenessTier === 'partial_intra_county'
-                    ? ' · all local offices included (some skipped items)'
+                    ? ` · all local offices included (${m.partialAnswersExcluded ? 'some answers missing or left out' : 'some skipped items'})`
                     : ''}
               </p>
             )}

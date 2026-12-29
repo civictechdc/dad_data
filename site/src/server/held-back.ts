@@ -55,12 +55,14 @@ export const wrongCounts = (heldBack: Pick<HeldBack, 'counts' | 'official'> | nu
   new Set(heldBack?.counts.filter((count) => heldBack.official?.[count as keyof OfficialCounts] === undefined));
 
 /** A local error can leave an answer out without spoiling the whole county total. */
-export function partialAnswersNote(
-  countyName: string,
+export function hasExcludedLocalAnswers(
   offices: readonly Pick<Office, 'held'>[],
   towns: readonly { heldBack: HeldBack | null }[],
-): string {
-  const excluded = offices.some((o) => o.held.size > 0) || towns.some((t) => t.heldBack && wrongCounts(t.heldBack).size > 0);
+): boolean {
+  return offices.some((o) => o.held.size > 0) || towns.some((t) => t.heldBack && wrongCounts(t.heldBack).size > 0);
+}
+
+export function partialAnswersNote(countyName: string, excluded: boolean): string {
   const reason = excluded
     ? 'some of their answers are missing or left out because we found them wrong'
     : 'some skipped individual survey questions';

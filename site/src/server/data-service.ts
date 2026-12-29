@@ -1,4 +1,4 @@
-import { COUNT_WORDS, erratumAppliesTo, heldBackForCounty, heldBackForOffice, heldBackForTown, isOnPlacePages, listOf, OWN_COUNT, partialAnswersNote, reasonsFor, withRatesOfState, wrongCounts, wrongInState, type HeldBack, type HeldCount, type OfficialCounts } from './held-back.js';
+import { COUNT_WORDS, erratumAppliesTo, hasExcludedLocalAnswers, heldBackForCounty, heldBackForOffice, heldBackForTown, isOnPlacePages, listOf, OWN_COUNT, partialAnswersNote, reasonsFor, withRatesOfState, wrongCounts, wrongInState, type HeldBack, type HeldCount, type OfficialCounts } from './held-back.js';
 import { extractRegistryMetrics, REGISTRY_COLUMNS, registryLocalContextFacts, registryPartialFeedWarning } from './registry-context.js';
 import { countMissingReason, earliestSameDayRegistrationRule, isNoRegistrationRule, partialNote, showCount, showMetric, shownTotals, whyMissing, workersWorkedOut } from './missing.js';
 import { allTableCorrectionSummaries } from './table-corrections-meta.js';
@@ -2339,17 +2339,19 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
   const availableYears = statewideEavsOnly ? [store.waitYear] : ownYears;
   const year = yearParam && availableYears.includes(yearParam) ? yearParam : availableYears[0]!;
   const missingYear = yearParam && yearParam !== year ? yearParam : null;
-  const rec: CountyYearRecord =
-    store.countyYearMap.get(`${year}:${fips}`) ?? buildSyntheticCountyRecord(store, meta, year);
+  const rec = store.countyYearMap.get(`${year}:${fips}`) ?? buildSyntheticCountyRecord(store, meta, year);
 
   const st = store.statesByAbbr.get(rec.stateAbbr);
   const peers = similarCounties(store, rec);
 
   const pressKit = countyPressKitFields(store.catalog);
+  const offices = officesInCounty(store, rec.year, rec.stateAbbr, fips);
+  const towns = store.vcuByCountyYear.get(`${rec.year}:${fips}`) ?? [];
+  const partialAnswersExcluded = rec.countyRollupCompletenessTier === 'partial_intra_county' ? hasExcludedLocalAnswers(offices, towns) : undefined;
   const unusual = await unusualInCounty(store, rec);
   const { measures, doubtful } = tellUnusual(COUNTY_MEASURE_KEYS.map((mk) => {
     const metric = getMetricFromCounty(rec, mk);
-    const behind = { countyRollupCompletenessTier: rec.countyRollupCompletenessTier, data: dataBehindCounty(store, rec, mk, metric) };
+    const behind = { countyRollupCompletenessTier: rec.countyRollupCompletenessTier, partialAnswersExcluded, data: dataBehindCounty(store, rec, mk, metric) };
     const line = measureLine(store, mk, rec.year, metric, compareWithSimilar(store, rec, mk), 'county', rec.countyName, rec.heldBack, '', behind);
     if (line.value === null && statewideEavsOnly) return { ...line, plainSentence: `${st?.name ?? rec.stateAbbr} reports this as a whole, not area by area.` };
     if (mk === 'wait_minutes' && line.value !== null) return { ...line, plainSentence: `${line.plainSentence} ${waitSource(store.waitsByFips.get(fips))}.` };
@@ -2383,8 +2385,7 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
       source: e.source_reference || 'Our list of known reporting errors',
     }));
 
-  const constituentVcus = (store.vcuByCountyYear.get(`${rec.year}:${fips}`) ?? [])
-    .slice()
+  const constituentVcus = towns.slice()
     .sort(
       (a, b) =>
         (b.registeredVoters ?? -1) - (a.registeredVoters ?? -1) ||
@@ -2392,7 +2393,6 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
     )
     .map((v) => ({ ...v, shown: shownInTown(v, store.officeOfTown.has(v) ? [store.officeOfTown.get(v)!] : []) }));
 
-  const offices = officesInCounty(store, rec.year, rec.stateAbbr, fips);
   const unknowns: string[] = [];
   if (rec.isStatisticalCountyRollup) {
     const officeCount = constituentVcus.length > 0 ? constituentVcus.length : rec.eavsJurisdictionCount;
@@ -2438,8 +2438,8 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
     unknowns.push(
       `County totals here leave out offices that the survey doesn't place in one county${share}.${listed ? ' Chart and compare lists each of them under Cities and towns.' : ''}`,
     );
-  } else if (rec.isPartial && rec.countyRollupCompletenessTier === 'partial_intra_county') {
-    unknowns.push(partialAnswersNote(rec.countyName, offices, constituentVcus));
+  } else if (rec.isPartial && partialAnswersExcluded !== undefined) {
+    unknowns.push(partialAnswersNote(rec.countyName, partialAnswersExcluded));
   }
   if (fips === '32003') {
     unknowns.push(

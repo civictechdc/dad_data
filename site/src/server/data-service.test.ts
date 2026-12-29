@@ -1,7 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { MemoryRouter } from 'react-router-dom';
+import { MeasureList } from '../client/components/PlaceSections.js';
 import { findStates } from '../places.js';
 import { datasetLayer } from './catalog.js';
+import type { CountyDetailResponse } from './types.js';
 import {
   exportExploreCsv,
   exportFindingCsv,
@@ -61,17 +66,29 @@ test('Only a visible city count gets a city warning, including on historical cou
   }
 });
 
-test('All offices reported, but Greater Bridgeport excludes a wrong answer and Cook County has no such mark', async () => {
+test('Show the numbers and the county note agree on exclusions in Greater Bridgeport and skips in Cook County', async () => {
+  const showNumbers = (county: CountyDetailResponse) => renderToStaticMarkup(
+    createElement(MemoryRouter, null, createElement(MeasureList, {
+      measures: county.measures, showNumbers: true, typicalLabel: 'Typical similar county',
+      view: { level: 'county', state: county.stateAbbr, year: county.year },
+    })),
+  );
   const bridgeport = await getCountyDetail('09120', 2024);
   assert.equal(bridgeport?.countyRollupCompletenessTier, 'partial_intra_county');
   const stratford = bridgeport.constituentVcus?.find((v) => v.canonicalGeoId === '0900174190');
   assert.ok(stratford?.heldBack?.counts.includes('registered'));
   assert.match(bridgeport.unknowns!.join(' '), /All local offices inside Greater Bridgeport Planning Region are included, though some of their answers are missing or left out because we found them wrong/);
   assert.doesNotMatch(bridgeport.unknowns!.join(' '), /skipped individual survey questions/);
+  const excluded = showNumbers(bridgeport);
+  assert.match(excluded, /all local offices included \(some answers missing or left out\)/);
+  assert.doesNotMatch(excluded, /some skipped items/);
 
   const cook = await getCountyDetail('17031', 2024);
   assert.equal(cook?.countyRollupCompletenessTier, 'partial_intra_county');
   assert.ok(cook.unknowns?.includes('All local offices inside Cook County are included, though some skipped individual survey questions. That is different from counties missing whole towns.'));
+  const skipped = showNumbers(cook);
+  assert.match(skipped, /all local offices included \(some skipped items\)/);
+  assert.doesNotMatch(skipped, /some answers missing or left out/);
 });
 
 test('mail question counts ballot-curing states accurately (33 states and D.C., not 0)', async () => {

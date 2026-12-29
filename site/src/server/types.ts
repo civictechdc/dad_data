@@ -656,8 +656,10 @@ export interface StateMeasureCompare extends WithBasis {
   spread?: DataLine | null;
   /** What "Show the numbers" lists behind the number. */
   data?: DataLine[];
-  /** Distinguishes minor intra-county skips from material missing municipalities. */
+  /** Distinguishes gaps in individual answers from missing whole towns. */
   countyRollupCompletenessTier?: string | null;
+  /** When all offices are included, did we leave out a wrong answer without a replacement? */
+  partialAnswersExcluded?: boolean;
 }
 
 export interface CountyGridTile {

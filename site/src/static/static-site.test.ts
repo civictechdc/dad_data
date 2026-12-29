@@ -49,8 +49,12 @@ test('Saved county answers keep the 2026 list, its scope and the reason for miss
   assert.match(sites.detail, /city of Milwaukee.*saved.*Dec(?:ember)? 24, 2026/i);
   assert.ok(milwaukee.unknowns?.some((s) => /only the city of Milwaukee/.test(s)));
   assert.doesNotMatch(county('25025').unknowns!.join(' '), /registry feeds|2026 list/i);
-  assert.match(county('09120').unknowns!.join(' '), /left out because we found them wrong/);
-  assert.match(county('17031').unknowns!.join(' '), /skipped individual survey questions/);
+  for (const [fips, excluded] of [['09120', true], ['17031', false]] as const) {
+    const place = county(fips);
+    assert.match(place.unknowns!.join(' '), excluded ? /left out because we found them wrong/ : /skipped individual survey questions/);
+    assert.ok(place.measures.length > 0);
+    for (const measure of place.measures) assert.equal(measure.partialAnswersExcluded, excluded);
+  }
   assert.match(read('/api/topics/equal-access.json').about.limitations.join(' '), /Virginia.*2026.*133/);
   assert.match(read('/api/topics/polling-places.json').about.sources.join(' '), /Official 2026 lists.*414/);
 });

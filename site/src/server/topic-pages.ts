@@ -30,7 +30,7 @@ import { companionTablesFor, tablesForTopic } from './data-library.js';
 import { loadParquetTable } from './sources.js';
 import { countOf, countStates, joinWords, perHundred, yearSpan } from './narrative.js';
 import { buildStateReportingSummary } from './reporting.js';
-import { registrySources } from './registry-context.js';
+import { registryAdaLimitation, registrySources } from './registry-context.js';
 import { motorVehiclePanels, reportingTrendPanels } from './survey-series.js';
 import { buildPage, buildQuestionOverviews, nationalTotals, provisionalKpi, questionPageSpec, type Kpis, type PageConfig, type PageSpec } from './question-pages.js';
 import { ELECTION_RESULTS_TOPIC, SHOW_ELECTION_RESULTS, SHOW_LIVE_WAIT_TIMES, TOPIC_BY_SLUG, TOPIC_COMPANION_TABLES, TOPICS } from './topics.js';
@@ -177,9 +177,9 @@ const CONFIGS: Record<string, PageConfig> = {
       'Census list of places that must offer help in another language',
       'Census maps of tribal land',
     ],
-    limitations: [
+    limitations: (store) => [
       'Turnout by disability is an estimate from a survey. In small states it can move a lot from one election to the next.',
-      'No national record says which polling places a wheelchair user can enter. Virginia’s 2026 list counts polling places marked wheelchair-accessible in all 133 localities.',
+      registryAdaLimitation(store.countiesByYear.get(store.latestYear) ?? []),
       'A gap shows that something differs between groups. It does not show the cause.',
     ],
     methodNote:
