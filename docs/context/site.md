@@ -51,7 +51,8 @@ Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curat
   - `site/src/client/arrow-keys.ts:useArrowKeys` (22L) — arrow keys, Home and End for every row of buttons that picks one thing.
   - `site/src/client/components/Charts.tsx:BandChart` (1,295L) — chart primitives (`BandChart`, `BeforeAfterChart`, partial-coverage labels).
   - `site/src/client/pages/TopicPage.tsx:TopicPage` — topic and question pages share `Breadcrumb` with the data library and wait times.
-  - `site/src/static/build.ts:saveAnswers` (281L) — static HTML/JSON/Parquet asset writer using `SITE_URL`.
+  - `site/src/static/build.ts:saveAnswers` (315L) — static HTML/JSON/Parquet asset writer using `SITE_URL`.
+  - `site/src/static/past-years.ts:packYears` & `site/src/static/past-years.ts:answerFrom` — one `<place>~past.json.gz` per county, town, state and district with all its earlier elections (about 90 MB in all). `site/src/client/transport.ts:savedPastYear` reads it before the browser data engine, which needs about 9 MB of tables and 6 to 8 seconds. `site/src/static/build.ts:savePastYears` goes year by year within a state, because `site/src/server/data-service.ts:recentStateDetail` keeps only eight state-years.
 - Corrections & E2E: `site/src/data/table_corrections.csv` (1,140L, distinct from `answers/assets/table_corrections.csv`!), `site/e2e/app.e2e.ts`, `site/e2e/smoke.e2e.ts`, `site/e2e/browser.ts`.
 
 ## Invariants & Gotchas

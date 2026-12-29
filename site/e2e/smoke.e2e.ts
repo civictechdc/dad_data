@@ -37,10 +37,13 @@ const PAGES = [
   '/search?q=mail',
 ];
 
-/** These have no saved answer, so the static site works them out in the browser. */
-const WORKED_OUT = ['/places/tx/48201?year=2016', '/places/ga?year=2020&measure=purge_rate', '/explore?measure=purge_rate&state=TX&page=2', '/explore?level=town&state=MA', '/places/ma/towns/2501711000?year=2020'];
+/** Earlier elections. The static site opens them from one small file for each place. */
+const PAST_YEARS = ['/places/tx?year=2016', '/places/tx/48201?year=2016', '/places/ma/towns/2501711000?year=2020', '/places/tx/districts/22?year=2016'];
 
-for (const address of [...PAGES, ...WORKED_OUT]) {
+/** These have no saved answer, so the static site works them out in the browser. */
+const WORKED_OUT = ['/places/ga?year=2020&measure=purge_rate', '/explore?measure=purge_rate&state=TX&page=2', '/explore?level=town&state=MA'];
+
+for (const address of [...PAGES, ...PAST_YEARS, ...WORKED_OUT]) {
   test(`${address} opens`, async () => {
     await withCleanPage(async (page) => {
       await page.goto(`${BASE_URL}${address}`, { waitUntil: 'domcontentloaded' });
@@ -52,6 +55,18 @@ for (const address of [...PAGES, ...WORKED_OUT]) {
     });
   });
 }
+
+test('Pages for earlier elections open without the full tables', { skip: !IS_STATIC && 'only the static site has saved files' }, async () => {
+  for (const address of PAST_YEARS) {
+    await withCleanPage(async (page) => {
+      const tables: string[] = [];
+      page.on('request', (r) => { if (r.url().includes('/engine/')) tables.push(r.url()); });
+      await page.goto(`${BASE_URL}${address}`, { waitUntil: 'networkidle' });
+      await page.waitForSelector('main h1', { timeout: 20_000 });
+      assert.deepEqual(tables, [], `${address} downloaded the tables`);
+    });
+  }
+});
 
 test('The browser tab shows the site icon, on inner pages too', async () => {
   const html = await (await fetch(`${BASE_URL}/places/ma/25017`)).text();

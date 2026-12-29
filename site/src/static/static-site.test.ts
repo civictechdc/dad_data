@@ -10,6 +10,7 @@ import test from 'node:test';
 import { townPath } from '../places.js';
 import type { CountyDetailResponse } from '../server/types.js';
 import { fits, savedAnswer } from './files.js';
+import { answerFrom, pastYearsFile, readPastYears } from './past-years.js';
 
 const SITE = path.resolve('dist/site');
 const read = (file: string) => JSON.parse(fs.readFileSync(path.join(SITE, file), 'utf-8'));
@@ -36,6 +37,30 @@ test('An answer for another year or measure is never shown in place of the one a
   assert.equal(fits(read(latest.file), latest.mustMatch), true);
   assert.equal(file('/api/explore?measure=purge_rate&state=TX'), null);
   assert.equal(file('/api/explore?measure=purge_rate&page=2'), null);
+});
+
+test('Every earlier election a place page offers opens from a saved file', async () => {
+  const index = read('/api/search-index.json');
+  const places = [
+    ...[...new Set<string>(index.counties.map((c: any) => c.stateAbbr.toLowerCase()))].map((abbr) => `state/${abbr}`),
+    ...index.counties.map((c: any) => `county/${c.fips}`),
+    ...index.vcus.map((t: any) => `town/${t.geoId}`),
+    ...index.districts.map((d: any) => `district/${d.stateAbbr.toLowerCase()}/${d.code}`),
+  ];
+  let checked = 0;
+  for (const place of places) {
+    const latest = read(file(`/api/places/${place}`)!.file);
+    const earlier = (latest.availableYears as number[]).filter((year) => year !== latest.year);
+    if (earlier.length === 0) continue;
+    const packed = fs.readFileSync(path.join(SITE, pastYearsFile(file(`/api/places/${place}?year=${earlier[0]}`)!)!));
+    const past = await readPastYears(new Uint8Array(packed));
+    for (const year of earlier) {
+      const answer = answerFrom(past, { year: String(year) });
+      assert.equal(answer?.year, year, `${place} has no saved answer for ${year}`);
+      checked++;
+    }
+  }
+  assert.ok(checked > 40_000, `only ${checked} past years checked`);
 });
 
 test('Saved county answers keep the 2026 list, its scope and the reason for missing survey answers', () => {

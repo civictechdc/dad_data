@@ -5,7 +5,8 @@ import { useSyncExternalStore } from 'react';
 import type { ApiResult } from '../server/api-routes';
 import { createDdkSearchClient, isLiveDdkSearchEnabled } from '../server/ddk-search-client';
 import type { SearchIndex } from '../server/search';
-import { fits, savedAnswer } from '../static/files';
+import { fits, savedAnswer, type SavedAnswer } from '../static/files';
+import { answerFrom, pastYearsFile, readPastYears } from '../static/past-years';
 
 export const IS_STATIC = import.meta.env?.MODE === 'static';
 
@@ -30,6 +31,19 @@ async function savedFile<T>(file: string, fetchImpl: typeof fetch): Promise<T | 
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`Request failed (${res.status})`);
   return (await res.json()) as T;
+}
+
+/** A place's answer for an earlier election, or null when it has to be worked out. */
+async function savedPastYear(saved: SavedAnswer, fetchImpl: typeof fetch): Promise<unknown> {
+  const file = pastYearsFile(saved);
+  if (!file) return null;
+  try {
+    const res = await fetchImpl(file);
+    return res.ok ? answerFrom(await readPastYears(new Uint8Array(await res.arrayBuffer())), saved.mustMatch) : null;
+  } catch {
+    // An older browser can't unpack it. The tables give the same answer, only slower.
+    return null;
+  }
 }
 
 let working = 0;
@@ -141,6 +155,8 @@ export function createStaticTransport(options: StaticOptions = {}) {
       if (answer && fits(answer, saved.mustMatch)) return answer;
       // Every place, topic, finding and table has a file, so one without a file doesn't exist.
       if (!answer && url.search === '') throw new Error('Not found');
+      const past = await savedPastYear(saved, fetchImpl);
+      if (past) return past as T;
     }
 
     const result = await workOut(url);

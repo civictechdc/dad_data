@@ -10,6 +10,7 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { gzipSync } from 'node:zlib';
 import { build } from 'vite';
 import { handleApi } from '../server/api-routes.js';
 import { SHOW_LIVE_WAIT_TIMES } from '../server/topics.js';
@@ -20,7 +21,8 @@ import { loadMoreAnswers } from '../server/compared.js';
 import { loadUnusual } from '../server/unusual-numbers.js';
 import { getDdkCatalog, loadedTables } from '../server/ddk-client.js';
 import type { SearchIndex } from '../server/search.js';
-import { catalogFile, savedAnswer, tableFile, type SavedTable } from './files.js';
+import { catalogFile, fits, savedAnswer, tableFile, type SavedTable } from './files.js';
+import { packYears, pastYearsFile } from './past-years.js';
 
 const OUT = path.resolve('dist/site');
 const SITE_NAME = 'Data and Democracy';
@@ -40,6 +42,28 @@ async function save<T>(address: string): Promise<T> {
   if (!saved || Object.keys(saved.mustMatch).length > 0) throw new Error(`The browser would not look for ${address}`);
   await write(saved.file, JSON.stringify(result.json));
   return result.json as T;
+}
+
+/**
+ * Saves the answers for a place's other elections, one file for each place. The year its page opens with has its own
+ * file already: the latest for most, an earlier one for a few towns. Years without an answer are left out.
+ * It goes year by year, because places of one state and year share most of the work.
+ */
+async function savePastYears(places: ReadonlyMap<string, number>, years: readonly number[]): Promise<void> {
+  const files = new Map<string, Map<number, Record<string, unknown>>>();
+  for (const year of years) {
+    for (const [address, openingYear] of places) {
+      if (year === openingYear) continue;
+      const url = new URL(`${address}?year=${year}`, 'http://localhost');
+      const saved = savedAnswer(url.pathname, url.searchParams);
+      const file = saved && pastYearsFile(saved);
+      if (!file) throw new Error(`The browser would not look for past years of ${address}`);
+      const result = await handleApi(url.pathname, url.searchParams);
+      if (!result || !('json' in result) || !fits(result.json, saved.mustMatch)) continue;
+      files.set(file, (files.get(file) ?? new Map()).set(year, result.json));
+    }
+  }
+  for (const [file, answers] of files) await write(file, gzipSync(JSON.stringify(packYears(answers))));
 }
 
 interface Page {
@@ -141,7 +165,7 @@ async function saveAnswers(): Promise<Page[]> {
     '/api/places/states',
   );
   for (const year of map.availableYears) {
-    // Pages for older elections are put together in the browser, from the tables read here.
+    // Lists and charts for older elections are put together in the browser, from the tables read here.
     await loadChanges(year);
     await loadUnusual(year);
     await loadMoreAnswers(year);
@@ -169,30 +193,40 @@ async function saveAnswers(): Promise<Page[]> {
   for (const year of results.years) await save(`/api/background/president?year=${year}`);
 
   const { districts } = await save<{ districts: DistrictSummary[] }>('/api/places/districts');
+  const districtPages = new Map<string, number>();
   for (const d of districts) {
     const place = `${d.stateAbbr.toLowerCase()}/${d.code}`;
-    await save(`/api/places/district/${place}`);
+    const address = `/api/places/district/${place}`;
+    districtPages.set(address, (await save<{ year: number }>(address)).year);
     pages.push({ path: `/places/${place.replace('/', '/districts/')}`, title: d.name });
   }
+  await savePastYears(districtPages, map.availableYears);
   // One small file for each first three digits, so looking up a ZIP code downloads only its neighbors.
   for (let n = 0; n < 1000; n++) await save(`/api/places/zips/${String(n).padStart(3, '0')}`);
 
   // The map shows the 50 states and D.C. Search also finds places in the territories, so they need pages too.
   const index = await save<SearchIndex>('/api/search-index');
-  const allStates = [...new Set([...map.states.map((s) => s.stateAbbr), ...index.counties.map((c) => c.stateAbbr)])];
+  const allStates = [...new Set([...map.states.map((s) => s.stateAbbr), ...index.counties.map((c) => c.stateAbbr), ...(index.vcus ?? []).map((v) => v.stateAbbr)])];
   for (const stateAbbr of allStates) {
     const abbr = stateAbbr.toLowerCase();
-    const state = await save<StateDetailResponse>(`/api/places/state/${abbr}`);
+    const opensWith = new Map<string, number>();
+    const savePlace = async <T extends { year: number }>(address: string): Promise<T> => {
+      const answer = await save<T>(address);
+      opensWith.set(address, answer.year);
+      return answer;
+    };
+    const state = await savePlace<StateDetailResponse>(`/api/places/state/${abbr}`);
     await save(`/api/places/state/${abbr}/vcus`);
     pages.push({ path: `/places/${abbr}`, title: state.stateName, description: state.summarySentence });
     for (const c of state.countyGrid) {
-      const county = await save<{ summarySentence: string }>(`/api/places/county/${c.fips}`);
+      const county = await savePlace<{ year: number; summarySentence: string }>(`/api/places/county/${c.fips}`);
       pages.push({ path: `/places/${abbr}/${c.fips}`, title: `${c.countyName}, ${stateAbbr}`, description: county.summarySentence });
     }
-  }
-  for (const t of index.vcus ?? []) {
-    const town = await save<{ summarySentence: string }>(`/api/places/town/${t.geoId}`);
-    pages.push({ path: townPath(t.stateAbbr, t.geoId), title: `${t.name}, ${t.stateAbbr}`, description: town.summarySentence });
+    for (const t of (index.vcus ?? []).filter((v) => v.stateAbbr === stateAbbr)) {
+      const town = await savePlace<{ year: number; summarySentence: string }>(`/api/places/town/${t.geoId}`);
+      pages.push({ path: townPath(t.stateAbbr, t.geoId), title: `${t.name}, ${t.stateAbbr}`, description: town.summarySentence });
+    }
+    await savePastYears(opensWith, map.availableYears);
   }
   return pages;
 }
