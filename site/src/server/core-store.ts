@@ -65,7 +65,7 @@ export const MEASURE_SPECS: Record<string, MeasureSpec> = {
     shortLabel: 'Mail return',
     unit: 'percent',
     topicSlug: 'mail-voting',
-    description: 'Of the mail ballots sent to voters, the share that came back.',
+    description: 'Of the mail ballots sent to voters, the share that came back. Places that mail every voter a ballot are compared only with each other, because many of those ballots go unused.',
     formula: 'Returned mail ballots ÷ Transmitted mail ballots (C1b ÷ C1a)',
     eavsItems: 'C1a, C1b',
     source: 'Federal election survey (EAVS)',

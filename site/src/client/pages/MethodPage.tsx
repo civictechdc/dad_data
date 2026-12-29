@@ -66,7 +66,7 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
     {
       title: 'Compare fairly',
       body: 'Each county is compared with similar counties, with the rest of its state, and with its own past.',
-      detail: `Similar means about as many registered voters and about as rural or urban. “Its own past” is the last ${r.historyElections} elections of the same kind that it reported: presidential years with presidential years, midterms with midterms.`,
+      detail: `Similar means about as many registered voters and about as rural or urban. “Its own past” is the last ${r.historyElections} elections of the same kind that it reported: presidential years with presidential years, midterms with midterms. For the share of mail ballots sent back, places that mail every voter a ballot are compared only with each other.`,
     },
     {
       title: 'Check it other ways',
