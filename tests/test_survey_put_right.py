@@ -7,9 +7,11 @@ import subprocess
 
 from ddk.contract_run import plan_tables, write_job
 from ddk.core import load_project
+import duckdb
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
+from test_answer_guards import _run_docspec
 
 import answers
 
@@ -205,3 +207,125 @@ def test_a_lost_answer_stops_the_build(project, tmp_path) -> None:
         "survey_put_right_sums_were_mixed",
         "survey_final_answers_published_table_agrees",
     }
+
+
+def test_timeseries_codes_normalizes_minus_99999_to_minus_99(built) -> None:
+    tables, _ = built
+    sql = answers.expand((answers.HERE / "tables" / "timeseries_codes.sql").read_text())
+    con = duckdb.connect()
+    con.register("survey_offices", pa.Table.from_pylist(tables["survey_offices"]))
+    con.register("survey_final_answers", pa.Table.from_pylist(tables["survey_final_answers"]))
+    rows = {row["eavs_row_id"]: row for row in con.sql(sql).to_arrow_table().to_pylist()}
+    assert rows[DELTA]["sdr_tot"] == -99
+    assert rows[DELTA]["turnout_tot"] is None
+    assert rows[CHARLIE]["turnout_tot"] == -99
+    assert rows["2016|CT|0900100000|ABLE|1"]["turnout_mail"] == -88
+    bounds = json.loads((ROOT / "shared" / "answer_code.json").read_text())["logicalTypeOptions"]
+    for row in rows.values():
+        for key, value in row.items():
+            if key not in ("eavs_row_id", "Year", "State_Abbr", "FIPSCode", "Jurisdiction_Name"):
+                assert value is None or bounds["minimum"] <= value <= bounds["maximum"]
+
+
+def test_office_ids_trim_and_coalesce_null_with_na(tmp_path: Path) -> None:
+    contract = json.loads((ROOT / "sources" / "survey_offices.json").read_text())
+    expr = next(
+        c["transformLogic"]
+        for c in contract["schema"][0]["properties"]
+        if c["name"] == "eavs_row_id"
+    )
+    raw = pa.table(
+        {
+            "line": ["1", "2"],
+            "year": ["2018", "2018"],
+            "state_abbr": ["CT", "CT"],
+            "fipscode": [None, "NA"],
+            "jurisdiction_name": ["  DELTA  TOWN  ", "DELTA TOWN"],
+        }
+    )
+    sql = f"SELECT {expr} AS eavs_row_id FROM raw ORDER BY whole(raw.line)"
+    # `whole()` is a DocSpec catalog function, so test with CAST in DocSpec directly.
+    sql = sql.replace("whole(raw.line)", "CAST(raw.line AS BIGINT)")
+    out = _run_docspec(
+        tmp_path,
+        {"raw": raw},
+        [{"name": "out", "sql": sql}],
+        [("out", ["eavs_row_id"], ["eavs_row_id"])],
+    )
+    assert [row["eavs_row_id"] for row in out["out"]] == [
+        "2018|CT|NA|DELTA TOWN|1",
+        "2018|CT|NA|DELTA TOWN|2",
+    ]
+
+
+def test_put_right_guards_negative_sentinels_and_null_filed_total(tmp_path: Path) -> None:
+    sql = (ROOT / "sources" / "survey_put_right.sql").read_text()
+    offices = pa.table(
+        {
+            "line": [1, 2, 3],
+            "Year": [2018, 2018, 2018],
+            "State_Abbr": ["CT", "CT", "CT"],
+            "FIPSCode": ["0900100000", "0900300000", "0900500000"],
+        }
+    )
+    filed = pa.table(
+        {
+            "line": [1, 2, 2, 3, 3, 3],
+            "question": [
+                "turnout_ed",
+                "turnout_ed",
+                "turnout_tot",
+                "turnout_ed",
+                "turnout_mail",
+                "turnout_tot",
+            ],
+            "number": [10.0, 5.0, 5.0, 0.0, 5.0, -5.0],
+        }
+    )
+    # Line 1 has a lost part and no filed total, yet receives line 2's total (matching line 2's filed_sum = 5).
+    # Line 3 uses `-turnout_mail` so filed_sum = -5, matching its negative sentinel total (-5).
+    moved = pa.table(
+        {
+            "line": [1, 1, 3],
+            "question": ["turnout_ed", "turnout_tot", "turnout_mail"],
+            "source_line": pa.array([None, 2, None], type=pa.int64()),
+        }
+    )
+    sums = pa.table(
+        {
+            "Year": [2018],
+            "State_Abbr": ["CT"],
+            "total": ["turnout_tot"],
+            "parts": ["turnout_ed;-turnout_mail"],
+        }
+    )
+    zeros = pa.table(
+        {
+            "question": pa.array([], type=pa.string()),
+            "State_Abbr": pa.array([], type=pa.string()),
+            "counties": pa.array([], type=pa.string()),
+        }
+    )
+    out = _run_docspec(
+        tmp_path,
+        {
+            "survey_offices": offices,
+            "survey_filed": filed,
+            "survey_moved_answers": moved,
+            "survey_added_up_again": sums,
+            "survey_zeros_2006": zeros,
+        },
+        [{"name": "survey_put_right", "sql": sql}],
+        [
+            (
+                "survey_put_right",
+                ["question", "line", "filed_number", "number", "reason", "source_line"],
+                ["question", "line"],
+            )
+        ],
+    )["survey_put_right"]
+    by_key = {(r["line"], r["question"]): r for r in out}
+    assert by_key[1, "turnout_tot"]["reason"] == "added_up_again"
+    assert by_key[1, "turnout_tot"]["filed_number"] is None
+    assert by_key[1, "turnout_tot"]["number"] is None
+    assert (3, "turnout_tot") not in by_key

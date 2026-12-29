@@ -29,7 +29,8 @@ WITH moved AS (
   LEFT JOIN survey_filed f ON f.line = h.line AND f.question = h.total
   LEFT JOIN moved m ON m.line = h.line AND m.question = h.total
   JOIN summed s ON s.line = coalesce(m.source_line, h.line) AND s.total = h.total
-  WHERE CASE WHEN m.line IS NULL THEN f.number ELSE m.number END = s.filed_sum
+  WHERE CASE WHEN m.line IS NULL THEN f.number ELSE m.number END >= 0
+    AND CASE WHEN m.line IS NULL THEN f.number ELSE m.number END = s.filed_sum
     AND s.filed_sum IS DISTINCT FROM h.right_sum
 ), zeros AS (
   -- Whether each office gave a 0 in 2006. `*` is every office of the state without a number.
@@ -55,4 +56,5 @@ WITH moved AS (
 SELECT l.question, l.line, f.number AS filed_number, l.number, l.reason, l.source_line
 FROM last l
 LEFT JOIN survey_filed f ON f.line = l.line AND f.question = l.question
-WHERE l.nth = 1 AND l.number IS DISTINCT FROM f.number
+WHERE l.nth = 1
+  AND (l.number IS DISTINCT FROM f.number OR (l.reason = 'added_up_again' AND l.number IS NULL))

@@ -178,6 +178,12 @@ def test_the_list_of_changed_numbers_must_be_the_one_that_the_last_run_made(tmp_
     assert check(b"other") == ["the last run made another survey_changed_values.parquet"]
     assert "survey rules or assets changed" in check(b"rows", "newer inputs")[0]
 
+    for bad_record in ({}, {"sha256": None}, {"sha256": ""}, {"sha256": "   "}):
+        (data / "survey_filed.downloads.json").write_text(
+            json.dumps([bad_record | {"inputs_sha256": "inputs"}]), encoding="utf-8"
+        )
+        assert check(b"rows") == ["the last run read another survey_changed_values.parquet"]
+
 
 def test_unchecked_survey_freshness_json_precedence_and_failed_dir(tmp_path: Path) -> None:
     run = tmp_path / "run"

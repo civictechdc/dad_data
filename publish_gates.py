@@ -104,7 +104,18 @@ def check_survey_freshness(
         made = data / survey.name
         if not made.is_file() or file_sha256(made) != survey_sha:
             return [f"the last run made another {survey.name}"]
-        survey_sha = next((f.get("sha256") for f in read if isinstance(f, dict)), None)
+        survey_sha = next(
+            (
+                digest
+                for f in read
+                if isinstance(f, dict)
+                and isinstance((digest := f.get("sha256")), str)
+                and digest.strip()
+            ),
+            None,
+        )
+        if survey_sha is None:
+            return [f"the last run read another {survey.name}"]
     matching = [f for f in read if isinstance(f, dict) and f.get("sha256") == survey_sha]
     if not matching:
         return [f"the last run read another {survey.name}"]
