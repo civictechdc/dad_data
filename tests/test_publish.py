@@ -286,7 +286,9 @@ def test_plain_words_are_sentences_and_replace_each_text_once():
 def test_a_reworded_contract_keeps_its_plain_words():
     """The list finds a text by its exact words, so a change in the contract would undo it."""
     plain = json.loads((publish.ROOT / "plain_words.json").read_text())
-    for_analysts = re.compile(r"UOCAVA|state-year|NULL|jurisdiction-level|quarantine|denominator")
+    for_analysts = re.compile(
+        r"UOCAVA|[Ss]tate-year|matched-coverage|pairwise|BIRDIE|NULL|non-null|jurisdiction-level|quarantine|denominator"
+    )
     for name, path in publish.CONTRACTS.items():
         table = {"contract_object": name, "contract": json.loads(path.read_text())}
         publish.use_plain_words([table], plain)
