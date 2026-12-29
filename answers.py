@@ -873,6 +873,12 @@ def unused_reasons(
     return lines
 
 
+def empty_tables(folder: Path, names: Iterable[str] | None = None) -> list[str]:
+    """Contract tables that built with zero rows."""
+    target = CONTRACTS if names is None else names
+    return [name for name in target if pq.read_metadata(folder / f"{name}.parquet").num_rows == 0]
+
+
 def wrong_rows(folder: Path, some_missing: bool = False) -> list[str]:
     """What the rules in `answers/contracts` find in the finished tables, one line each.
 
@@ -954,6 +960,8 @@ def main() -> None:
     if set(names) != set(CONTRACTS):
         print("The rules run only when every table is built.")
         return
+    if not args.allow_missing and (empty := empty_tables(folder, names)):
+        sys.exit(f"Full build produced 0 rows for: {', '.join(empty)}")
     has_unused = any(table["name"] == UNUSED for table in planned["outputs"])
     unused = pq.read_table(unused_path)["line"].to_pylist() if has_unused else []
     found = wrong_rows(folder, args.allow_missing)

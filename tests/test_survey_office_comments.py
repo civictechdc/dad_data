@@ -129,6 +129,18 @@ def as_published(column: str, year: int, code: str, field: str, name: str, words
             )
         ),
         ("555-123-4567", "[phone number left out]"),
+        (
+            "555-123-4567/555-987-6543",
+            "[phone number left out]/[phone number left out]",
+        ),
+        (
+            "555-123-4567,555-987-6543",
+            "[phone number left out],[phone number left out]",
+        ),
+        (
+            "555-123-4567/555-987-6543/555-222-3333",
+            "[phone number left out]/[phone number left out]/[phone number left out]",
+        ),
         ("Write to jo.doe@co.adams.wi.us.", "Write to [e-mail address left out]."),
         ("1295+1190+144 = 2629", "1295+1190+144 = 2629"),
         ("Status is 225292  4606 pending", "Status is 225292 4606 pending"),
@@ -139,6 +151,53 @@ def as_published(column: str, year: int, code: str, field: str, name: str, words
 )
 def test_phone_numbers_and_addresses_are_left_out_and_counts_are_kept(words, published):
     assert as_published("comment", 2018, "0608100000", "C3", "Office", words) == published
+
+
+def keeps_comment(words: str | None) -> bool:
+    """Whether the source's `where` filter keeps this comment text."""
+    source = json.loads((answers.ROOT / "sources" / "survey_comments.json").read_text())
+    where = source["schema"][0]["customProperties"][0]["value"]["where"]
+    con = duckdb.connect()
+    con.execute(
+        "CREATE MACRO regexp_like(text, pattern, flags := '') AS regexp_matches(text, pattern, flags)"
+    )
+    return con.execute(
+        f"SELECT {where} FROM (SELECT $1::VARCHAR AS value) raw", [words]
+    ).fetchall()[0][0]
+
+
+@pytest.mark.parametrize(
+    ("words", "kept"),
+    [
+        (None, False),
+        ("N/A", False),
+        ("DNA", False),
+        ("none", False),
+        ("No comments needed.", False),
+        ("Does not apply", False),
+        ("valid skip", False),
+        ("22Other: ; B18_22Comments:", False),
+        ("Counted by hand.", True),
+        ("All zeros are true zeros.", True),
+    ],
+)
+def test_noise_comments_are_dropped_and_real_ones_are_kept(words, kept):
+    assert keeps_comment(words) is kept
+
+
+@pytest.mark.parametrize(
+    ("field", "questions"),
+    [
+        ("B4567", "B4 to B7"),
+        ("QB9101112_Comment", "B9 to B12"),
+        ("B15161718", "B15 to B18"),
+        ("A4_A7Comments", "A4 to A7"),
+        ("C1", "C1"),
+        ("QF1Comments", "F1"),
+    ],
+)
+def test_question_field_names_normalize_to_plain_ranges(field, questions):
+    assert as_published("questions", 2018, "0608100000", field, "Office", "Words") == questions
 
 
 @pytest.mark.parametrize(
