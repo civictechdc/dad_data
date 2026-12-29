@@ -17,7 +17,6 @@ FUNCTIONS = (
     "election_kind",
     "enough_voters",
     "enough_left_over",
-    "enough_for_each",
     "share",
     "sort_key",
     "unless",

@@ -31,23 +31,29 @@ SCORE = {
 }
 SHOWN, WITHHELD = (0.045, 1.0, False), (None, None, None)
 A_MONTH = ("2026-11-14", "2026-12-14")
+HIDDEN = {"voters": None, "is_hidden": True}
+IN_A_GAP = ("ALL", "WHITE", "BLACK", "HISPANIC")
 
 
 def a_list(
-    county: str, groups: dict[str, tuple[int, int]], dates=A_MONTH, hide=False
+    county: str, groups: dict[str, tuple[int, int]], dates=A_MONTH, hide: str = ""
 ) -> list[dict]:
     """A county's rows: for all its voters and for each race, how many were on the first copy, and how many had left the last.
-    The source itself hides every number from 1 to 10, as these rows do with `hide`."""
+    The source itself hides every number from 1 to 10, as these rows do with `hide`. It also hides larger ones that would give
+    a small one away. With "small and next to it" these are the numbers of all other groups in no gap for the same change."""
     row = {"county_fips_2022": county, "first_date": dates[0], "last_date": dates[1]}
     row |= {"license": "CC0-1.0"}
-    return [
+    rows = [
         row
         | {"race": race, "change": f"active_to_{change}"}
-        | {"voters": None if hide and n < 11 else n, "is_hidden": hide and n < 11}
+        | (HIDDEN if hide and n < 11 else {"voters": n, "is_hidden": False})
         for race, (voters, removed) in groups.items()
         for change, n in (("removed", removed), ("active", voters - removed))
         if n
     ]
+    others = [r for r in rows if r["race"] not in IN_A_GAP]
+    few = {r["change"] for r in others if r["is_hidden"] and hide == "small and next to it"}
+    return [r | HIDDEN if r in others and r["change"] in few else r for r in rows]
 
 
 def churn(build, scores: list[dict], lists: list[dict], columns: tuple, *tables: str) -> dict:
@@ -126,11 +132,11 @@ COUNTIES = {
     "a county of 10": ({"ALL": (10, 0)}, None, NO_GAPS),
     "a county of 11 that nobody left": ({"ALL": (11, 0)}, 0.0, NO_GAPS),
 }  # fmt: skip
-at_the_source = pytest.mark.parametrize("hide", [True, False], ids=["hidden", "not hidden"])
+at_the_source = pytest.mark.parametrize("hide", ["", "small", "small and next to it"])
 
 
 @at_the_source
-def test_no_gap_gives_a_small_group_away(build, hide: bool) -> None:
+def test_no_gap_gives_a_small_group_away(build, hide: str) -> None:
     counties = {f"37{i:03}": case for i, case in enumerate(COUNTIES)}
     scores = [SCORE | {"county_fips_2022": county} for county in counties]
     lists = [
@@ -145,18 +151,16 @@ def test_no_gap_gives_a_small_group_away(build, hide: bool) -> None:
 def test_a_number_that_the_source_hides_leaves_no_rate_and_no_gap(build) -> None:
     """Every sum with a hidden number is unknown, however large the rest of it is. A mark or a missing number is enough to hide it."""
     others = {**THREE, "OTHER": (500, 45), "AIAN": (500, 35)}
-    hidden = {"change": "inactive_to_removed", "voters": None, "is_hidden": True}
+    hidden = {"change": "inactive_to_removed", **HIDDEN}
     # Which groups hide a number, how many more voters left than the other numbers show, and the county's rate and gaps.
     cases = [
         ("ALL", hidden, 0, None, NO_GAPS),
         ("BLACK", hidden | {"is_hidden": False}, 0, 0.1, NO_GAPS),
         ("BLACK", hidden | {"voters": 50}, 0, 0.1, NO_GAPS),
-        # One group alone is left over, so the number that it hides could be worked out from the rest, small or not.
         ("OTHER", hidden, 5, 205 / 2005, NO_GAPS),
         ("OTHER", hidden, 30, 230 / 2030, NO_GAPS),
-        # Two groups hide their numbers behind each other, if there are 11 voters for each.
-        ("OTHER AIAN", hidden, 21, 221 / 2021, NO_GAPS),
-        ("OTHER AIAN", hidden, 22, 222 / 2022, THE_GAPS),
+        ("OTHER AIAN", hidden, 500, 700 / 2500, NO_GAPS),
+        ("", hidden, 0, 0.1, THE_GAPS),
     ]
     scores, lists, expected = [], [], {}
     for i, (races, row, more, rate, gaps) in enumerate(cases):
@@ -166,6 +170,35 @@ def test_a_number_that_the_source_hides_leaves_no_rate_and_no_gap(build) -> None
         lists += shown + [first[race] | row for race in races.split()]
         scores.append(SCORE | {"county_fips_2022": county})
         expected[2026, county] = (rate, *gaps)
+    assert churn(build, scores, lists, (RATE, *GAPS)) == expected
+
+
+def test_groups_cannot_hide_their_numbers_behind_each_other(build) -> None:
+    """The source also hides a number of 11 or more that would give a small one away. What it doesn't hide can still tell."""
+    three = {"WHITE": (503, 50), "BLACK": (401, 50), "HISPANIC": (100, 20)}
+    # The other groups. All of their numbers are hidden, but the one that is named.
+    cases = [
+        # All 24 others left the list, so all 4 of the small group did. Or all of them stayed.
+        ({"AIAN": (4, 4), "OTHER": (20, 20)}, None),
+        ({"AIAN": (4, 0), "OTHER": (20, 0)}, None),
+        # 20 of 100 are shown to have stayed, so 80 left, and only 12 are left over for the other two groups.
+        ({"OTHER": (100, 80), "AIAN": (4, 2), "ASIAN_PI": (60, 10)}, ("OTHER", "active_to_active")),
+        # 34 left and 30 stayed, but the list has no row for anyone of the small group who stayed.
+        ({"AIAN": (4, 4), "OTHER": (60, 30)}, None),
+        # 22 left. If only two groups that hide everything had gaps, the gaps would tell that 1 of these 2 did.
+        ({"AIAN": (2, 1), "OTHER": (60, 21)}, None),
+    ]
+    scores, lists, expected = [], [], {}
+    for i, (others, shown) in enumerate(cases):
+        county = f"37{i:03}"
+        voters, removed = map(sum, zip(*three.values(), *others.values(), strict=True))
+        rows = a_list(county, {"ALL": (voters, removed), **three, **others})
+        lists += [
+            r | HIDDEN if r["race"] in others and (r["race"], r["change"]) != shown else r
+            for r in rows
+        ]
+        scores.append(SCORE | {"county_fips_2022": county})
+        expected[2026, county] = (removed / voters, *NO_GAPS)
     assert churn(build, scores, lists, (RATE, *GAPS)) == expected
 
 
@@ -187,7 +220,7 @@ CASES = [(THREE, sizes) for sizes in UNKNOWN] + [
 
 
 @at_the_source
-def test_a_reader_who_knows_the_rule_cannot_tell_how_many_of_a_small_group_left(hide: bool) -> None:
+def test_a_reader_who_knows_the_rule_cannot_tell_how_many_of_a_small_group_left(hide: str) -> None:
     """Makes a county for every way in which voters can have left groups of these sizes. Counties that look alike in the table
     are what a reader can't tell apart, who knows how large each group is, how the table is made, and all about the others.
     That a county has no gaps is something to go by too. A second reader also has the list of changes, and so each number of the
