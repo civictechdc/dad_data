@@ -1,5 +1,6 @@
 """Rates that the answer tables work out from many counties: a district's, and the adjusted one of a small county."""
 
+from conftest import source
 import duckdb
 import pandas as pd
 import pytest
@@ -12,9 +13,10 @@ NO_ERRORS = """
     CREATE TABLE IF NOT EXISTS office_errors ("Year" BIGINT, "State_Abbr" VARCHAR, fips_10_digit VARCHAR,
       registration_error BOOLEAN, mail_swap BOOLEAN, turnout_error BOOLEAN);
     CREATE TABLE IF NOT EXISTS county_errors ("Year" BIGINT, "State_Abbr" VARCHAR, county_fips_2022 VARCHAR,
-      any_error BOOLEAN, turnout_error BOOLEAN, mail_swap BOOLEAN, registration_error BOOLEAN);
+      any_error BOOLEAN, turnout_error BOOLEAN, mail_swap BOOLEAN, registration_error BOOLEAN, pollworker_swap BOOLEAN);
     CREATE TABLE IF NOT EXISTS state_errors ("Year" BIGINT, "State_Abbr" VARCHAR, any_error BOOLEAN, turnout_error BOOLEAN,
-      mail_swap BOOLEAN, zero_mail_rejections BOOLEAN, zero_removals BOOLEAN);"""
+      mail_swap BOOLEAN, zero_mail_rejections BOOLEAN, zero_removals BOOLEAN, pollworker_floor BOOLEAN, pollworker_swap BOOLEAN,
+      zero_pollworkers BOOLEAN);"""
 
 
 def sql_of(name: str) -> str:
@@ -139,12 +141,25 @@ def add_counties(con: duckdb.DuckDBPyConnection, offices: list[dict]) -> None:
         con.execute(f"CREATE TABLE {name} AS {sql_of(name)}")
 
 
+def with_counties(offices: list[dict]) -> duckdb.DuckDBPyConnection:
+    """What the mail and the polling table share: the counties of these offices and the functions."""
+    con = duckdb.connect(config={"threads": 1})
+    con.execute("CREATE MACRO array_has_any(a, b) AS list_has_any(a, b)")
+    functions = """unless steady share proportion reported weight partly_reported few_answered too_few county_completeness code
+        provisional_outcomes impossible_mail counted_as_sent mail_rejections_unsure prior_weight adjusted_rate wilson_bound"""
+    add_functions(con, *functions.split())
+    add_counties(con, offices)
+    return con
+
+
 MAIL_RATES = [
     "eavs_mail_rejection_rate",
     "eavs_mail_rejection_rate_low",
     "eavs_mail_rejection_rate_high",
     "eavs_mail_rejection_rate_adjusted",
     "eavs_mail_return_rate",
+    "eavs_unreturned_mail_count",
+    "eavs_unreturned_mail_rate",
     "eavs_cured_share_of_returned_mail",
     "estimated_unreturned_plus_rejected_mail",
 ]
@@ -156,14 +171,8 @@ def mail_rates(offices: list[tuple]) -> dict[str, dict]:
     An office is its county's name, the year, how many ballots it sent, got back, counted and rejected, and its voters if not
     1,000. Two voters in each fixed theirs.
     """
-    con = duckdb.connect(config={"threads": 1})
-    con.execute("CREATE MACRO array_has_any(a, b) AS list_has_any(a, b)")
-    functions = """unless steady share proportion reported weight partly_reported few_answered too_few county_completeness
-        provisional_outcomes impossible_mail counted_as_sent mail_rejections_unsure prior_weight adjusted_rate wilson_bound"""
-    add_functions(con, *functions.split())
     questions = ("mail_trans_tot", "mail_ret", "mail_count", "mail_rej_tot", "mail_cure_count")
-    add_counties(
-        con,
+    con = with_counties(
         [
             {
                 "county_fips_2022": name,
@@ -172,7 +181,7 @@ def mail_rates(offices: list[tuple]) -> dict[str, dict]:
                 **dict(zip(questions, [*counts, 2], strict=True)),
             }
             for name, year, *counts, voters in ((*office[:6], office[6:]) for office in offices)
-        ],
+        ]
     )
     key = '"Year" BIGINT, county_fips_2022 VARCHAR'
     con.execute(f"""
@@ -272,6 +281,84 @@ def test_an_office_whose_mail_counts_contradict_each_other_is_left_out_of_its_co
     # With a fifth of the county's voters in that office there is no rate.
     big = mail_rates([*ORDINARY, sound, ("two offices", 2024, 120, 100, 100, 20, 2250)])
     assert set(big["two offices"].values()) == {None}
+
+
+@pytest.mark.parametrize(
+    ("left_out", "sent", "returned", "counted", "rejected"),
+    [
+        ("counted all 100 that came back, and rejected 20 of them", 520, 100, 100, 20),
+        ("counted more than came back", 520, 100, 110, 0),
+        ("never said how many came back", 420, None, None, None),
+        ("never said how many it sent", None, 100, 90, 10),
+    ],
+)
+def test_ballots_that_never_came_back_are_the_ones_of_the_offices_in_the_rate(
+    left_out, sent, returned, counted, rejected
+):
+    """One office got 1,000 of 1,200 ballots back. With the other office's numbers the county would have 620 that didn't come back."""
+    sound = ("two offices", 2024, 1200, 1000, 900, 50, 9000)
+    other = ("two offices", 2024, sent, returned, counted, rejected, 900)
+    county = mail_rates([sound, other])["two offices"]
+    assert county["eavs_mail_return_rate"] == pytest.approx(1000 / 1200), left_out
+    assert county["eavs_unreturned_mail_count"] == 200, left_out
+    assert county["eavs_unreturned_mail_rate"] == pytest.approx(200 / 1200), left_out
+    assert county["estimated_unreturned_plus_rejected_mail"] is None, left_out
+
+
+def test_nobody_sent_a_mail_ballot_so_none_failed_to_come_back():
+    """A true zero, though there is no rate of nothing. An office that says 400 people voted by mail contradicts its own 0 and 0."""
+    none = ("none", 2024, 0, 0, 0, 0)
+    assert mail_rates([none])["none"]["eavs_unreturned_mail_count"] == 0
+    with_doubt = mail_rates([("doubt", 2024, 0, 0, 0, 5), ("doubt", 2024, 0, 0, 0, 0)])["doubt"]
+    assert with_doubt["eavs_unreturned_mail_count"] is None
+
+
+def dropbox_shares(offices: list[dict]) -> dict[str, float | None]:
+    """Each county's share of the mail ballots that came back by drop box, by the whole of the polling table's own SQL."""
+    con = with_counties(offices)
+    for name in [
+        "census_commuting",
+        "ces_state",
+        "election_weather",
+        "nc_polling_places",
+        "smartphone_wait_times_2016",
+        "spae_county",
+        "spae_state",
+        "tenex_checkins",
+    ]:
+        con.register(name, source(name, []))
+    key = '"Year" BIGINT, county_fips_2022 VARCHAR'
+    con.execute(f"""
+        CREATE TABLE listed_polling_places ("Year" BIGINT, "State_Abbr" VARCHAR, distinct_site_count BIGINT, distinct_precinct_count BIGINT);
+        CREATE TABLE state_survey_ratios ("Year" BIGINT, "State_Abbr" VARCHAR, dropbox_mail_return_share DOUBLE,
+          dropboxes_per_100k_registered DOUBLE);
+        CREATE TABLE in_person_voters ({key}, "State_Abbr" VARCHAR, voters DOUBLE, matched_voters DOUBLE, workers DOUBLE);
+        CREATE TABLE ces_county_rates ({key}, ces_county_vv_turnout_rate DOUBLE, ces_is_split BOOLEAN);
+        CREATE TABLE polling_shocks ({key}, shock_is_split BOOLEAN);
+        CREATE TABLE registry_sites (county_fips_2022 VARCHAR);
+        CREATE TABLE polling_place_lists ({key});
+        CREATE TABLE live_wait_times ({key});
+        CREATE TABLE county_rurality ({key})""")
+    rows = con.sql(sql_of("mart_4_polling_access_voter_exp"))
+    return dict(rows.select("county_fips_2022", "eavs_dropbox_mail_return_share").fetchall())
+
+
+def test_a_county_whose_totals_contradict_each_other_has_no_share_of_the_returned_ballots():
+    """One office gave the 300 ballots it counted and not how many came back, so its county counted 1,200 of 1,000."""
+    no_returns = (None, None, 300, None)
+    sound, partial = ("sound", 2024, 1200, 1000, 900, 50, 9000), ("off", 2024, *no_returns, 900)
+    rates = mail_rates([sound, ("off", *sound[1:]), partial])
+    assert rates["sound"]["eavs_cured_share_of_returned_mail"] == 0.002
+    assert rates["off"]["eavs_cured_share_of_returned_mail"] is None
+
+    whole = {"voters": 9000, "mail_trans_tot": 1200, "mail_ret": 1000, "mail_count": 900}
+    whole |= {"mail_rej_tot": 50, "mail_ret_dropbox_tot": 400}
+    offices = [
+        {"county_fips_2022": "sound"} | whole,
+        {"county_fips_2022": "off"} | whole,
+        {"county_fips_2022": "off", "voters": 900, "mail_count": 300},
+    ]
+    assert dropbox_shares(offices) == {"sound": 0.4, "off": None}
 
 
 def one_district(offices: list[dict]) -> duckdb.DuckDBPyConnection:

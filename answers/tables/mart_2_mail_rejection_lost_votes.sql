@@ -2,6 +2,7 @@
 WITH rates AS (
   SELECT "Year", "State_Abbr", county_fips_2022, bool_or(is_partial) AS rate_is_partial, bool_or(has_unsure_office) AS has_unsure_office,
          max(value) FILTER (WHERE rate = 'returned') AS return_rate,
+         max(whole - part) FILTER (WHERE rate = 'returned') AS unreturned,
          max(value) FILTER (WHERE rate = 'rejected') AS rejection_rate,
          max(part) FILTER (WHERE rate = 'rejected') AS rejected_part,
          max(whole) FILTER (WHERE rate = 'rejected') AS rejected_whole,
@@ -22,7 +23,7 @@ WITH rates AS (
   WHERE total > 0 AND fixed BETWEEN 0 AND total
   GROUP BY "Year", "State_Abbr", county_fips_2022
 ), joined AS (
-  SELECT c.*, r.* EXCEPT ("Year", "State_Abbr", county_fips_2022), k.eavs_mail_cure_rate,
+  SELECT c.*, r.* EXCEPT ("Year", "State_Abbr", county_fips_2022, unreturned), k.eavs_mail_cure_rate,
          q.mail_cure_success_rate AS state_mail_cure_success_rate,
          q.mail_cure_rejection_rate AS state_mail_cure_rejection_rate,
          q.cured_share_of_returned_mail AS state_cured_share_of_returned_mail,
@@ -32,7 +33,8 @@ WITH rates AS (
          o.res_weighted_dist_to_hub_miles AS usps_rto_mean_hub_distance_miles, o.is_rto_gt50mi_majority_county AS usps_rto_majority_gt50mi_flag,
          o.imb_probe_sampling_stratum AS usps_rto_imb_probe_stratum,
          w.* EXCEPT ("Year", "State_Abbr"), e.zero_mail_rejections, e.mail_swap OR x.mail_swap IS TRUE AS mail_swap,
-         CASE WHEN c.eavs_mail_trans_tot >= c.eavs_mail_ret THEN c.eavs_mail_trans_tot - c.eavs_mail_ret END AS unreturned,
+         -- Of the offices in the return rate. Where nobody was sent a ballot there is no rate, and none that didn't come back.
+         coalesce(r.unreturned, CASE WHEN c.eavs_mail_trans_tot = 0 AND c.eavs_mail_ret = 0 AND NOT r.has_unsure_office THEN 0.0 END) AS unreturned,
          -- Rhode Island gave its 2020 counted ballots as its sent ballots, so none of its ballots count as lost.
          counted_as_sent(c."Year", c."State_Abbr", c.eavs_mail_trans_tot, c.eavs_mail_ret, c.eavs_mail_count, c.eavs_mail_rej_tot) AS counted_as_sent
   FROM county_totals c
@@ -63,7 +65,8 @@ WITH rates AS (
   SELECT * REPLACE (unless(is_impossible, eavs_cured_share_of_returned_mail) AS eavs_cured_share_of_returned_mail),
          is_impossible OR is_over_sent OR counted_as_sent AS hide_return,
          unless(mail_swap OR zero_mail_rejections OR mail_rejections_unsure("Year", "State_Abbr", eavs_mail_trans_tot, eavs_mail_ret, eavs_mail_count, eavs_mail_rej_tot, eavs_turnout_mail), rejection_rate) AS eavs_mail_rejection_rate,
-         unless(is_impossible OR is_over_sent OR counted_as_sent OR has_unsure_office
+         -- The rejected ballots are the whole county's, so the ones that didn't come back have to be too.
+         unless(is_impossible OR is_over_sent OR counted_as_sent OR has_unsure_office OR unreturned IS DISTINCT FROM eavs_mail_trans_tot - eavs_mail_ret
                 OR (eavs_mail_count + eavs_mail_rej_tot > eavs_mail_ret) IS TRUE, unreturned + eavs_mail_rej_tot) AS lost_ballots
   FROM tested
 ), typical AS (
