@@ -42,7 +42,7 @@ Treat every government dataset as an institutional artifact filled out under rea
 
 - **Never coerce missingness to `0`.** Keep EAVS sentinels (`-88` inapplicable, `-99` unreported transparency gap, `-77` valid skip, `-66` item not covered in year), Policy Survey sentinels (`-100` refused, `-66` no applicable election, `-55` item not covered), rare EAC subtraction-residual negatives/concatenated ward-merge strings, and blank/unfiled strictly distinct. Reconcile `-88` to `0` only under auditable same-row accounting identities corroborated by numeric peers.
 - **Preserve institutional context:** Retain substantive jurisdiction comment fields (`*_com`) alongside clean analytical values; comments routinely explain anomalies outright. Report non-reporting shares next to every published estimate.
-- **Separate open statuses from final rejections:** On state mail/absentee feeds, never collapse cure-pending statuses into `is_rejected` or assign residual `returned - recorded` gaps to rejection.
+- **Separate open statuses from final rejections & preserve partial-state scope:** On state mail/absentee feeds, never collapse cure-pending statuses into `is_rejected`, assign residual `returned - recorded` gaps to rejection, present a single-county feed (e.g., Washoe County NV) as a statewide figure, or replace unobserved/suppressed rejection counts with `0` instead of `NULL` (`bb17a02a`).
 
 ### Denominator, coverage & cross-cycle discipline
 
@@ -55,7 +55,7 @@ Treat every government dataset as an institutional artifact filled out under rea
 
 - **Preserve full identifier strings:** Keep 2-, 5-, and 10-digit `FIPSCode` values as nullable strings (leading zeros intact—never auto-typed integers or CSV auto-casts).
 - **Handle statutory exceptions explicitly:** Crosswalk CT's 169 towns at 10-digit COUSUB grain between legacy counties (`09001`–`09015`) and post-2022 Planning Regions (`09110`–`09190`). Map PLACE-coded IL independent city boards (6 cities in 2024 EAVS; up to 8 historically) and Kansas City MO via explicit override tables (`county_fips` never `FIPS[:5]`). Guard WI 5-digit MCDs (`State_Abbr != 'WI'`), ME townships (`answers/assets/maine_places.csv`), AK statewide rows, and synthetic/null pre-2022 FIPS. Use `IS NOT TRUE` for SQL exclusions over nullable keys so `NULL` rows (`AK`, `GA`, `RI`, `KCMO`) are never silently dropped.
-- **Never infer scope from regex shortcuts:** Never classify `statewide` or single-office counties solely from FIPS length or trailing zeros. Measure join match rates and unmatched voter/population share before approving any merge, and use population/VAP-weighted block crosswalks (never equal splits or land-area weights) when disaggregating to districts.
+- **Never infer scope from regex shortcuts:** Never classify `statewide` or single-office counties solely from FIPS length or trailing zeros. Measure join match rates and unmatched voter/population share before approving any merge, and use population/VAP-weighted block crosswalks—filtering 0-VAP uninhabited Census water/park slivers before classifying split geography (`2484ae1`, CA-47 `0647 = 0.9054`)—never equal splits or land-area weights.
 
 ### Closed-world validation & signal-vs-noise triage
 
