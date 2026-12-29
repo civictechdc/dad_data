@@ -91,9 +91,9 @@ function validateRowAccounting(row: NcMailRaceInputRow, idx: number): void {
       `Accounting contradiction at row ${idx}: accepted + rejected (${row.ballotsAccepted + row.ballotsRejected}) > ballotsReturned (${row.ballotsReturned})`,
     );
   }
-  if (row.ballotsCured > row.ballotsFlagged) {
+  if (row.ballotsFlagged !== row.ballotsCured + row.rejSignatureWitness) {
     throw new RangeError(
-      `Accounting contradiction at row ${idx}: ballotsCured (${row.ballotsCured}) > ballotsFlagged (${row.ballotsFlagged})`,
+      `Accounting contradiction at row ${idx}: flagged ballots must equal fixes plus signature, witness or envelope rejections`,
     );
   }
   if (row.ballotsCured > row.ballotsAccepted) {
@@ -108,53 +108,37 @@ function validateRowAccounting(row: NcMailRaceInputRow, idx: number): void {
   }
 }
 
-interface CountCheck {
-  readonly getter: (r: NcMailRaceInputRow) => number;
-  readonly requireAllRowsMinOne: boolean;
-}
-
-const RAW_AND_COMPLEMENT_CHECKS: readonly CountCheck[] = [
-  { getter: (r) => r.ballotsSent, requireAllRowsMinOne: true },
-  { getter: (r) => r.ballotsReturned, requireAllRowsMinOne: false },
-  { getter: (r) => r.ballotsAccepted, requireAllRowsMinOne: false },
-  { getter: (r) => r.ballotsFlagged, requireAllRowsMinOne: false },
-  { getter: (r) => r.ballotsCured, requireAllRowsMinOne: false },
-  { getter: (r) => r.ballotsRejected, requireAllRowsMinOne: false },
-  { getter: (r) => r.rejPostalLate, requireAllRowsMinOne: false },
-  { getter: (r) => r.rejSignatureWitness, requireAllRowsMinOne: false },
-  // Derived within-row complements that could leak [1, k - 1] via subtraction:
-  { getter: (r) => r.ballotsSent - r.ballotsReturned, requireAllRowsMinOne: false },
-  { getter: (r) => r.ballotsReturned - r.ballotsRejected, requireAllRowsMinOne: false },
-  { getter: (r) => r.ballotsFlagged - r.ballotsCured, requireAllRowsMinOne: false },
-  { getter: (r) => r.ballotsAccepted - r.ballotsCured, requireAllRowsMinOne: false },
-  {
-    getter: (r) => r.ballotsRejected - (r.rejPostalLate + r.rejSignatureWitness),
-    requireAllRowsMinOne: false,
-  },
+// Apply the same residual rule to direct counts and differences a reader can compute.
+const RAW_AND_COMPLEMENT_CHECKS: readonly ((r: NcMailRaceInputRow) => number)[] = [
+  (r) => r.ballotsSent,
+  (r) => r.ballotsReturned,
+  (r) => r.ballotsAccepted,
+  (r) => r.ballotsFlagged,
+  (r) => r.ballotsCured,
+  (r) => r.ballotsRejected,
+  (r) => r.rejPostalLate,
+  (r) => r.rejSignatureWitness,
+  (r) => r.ballotsSent - r.ballotsReturned,
+  (r) => r.ballotsReturned - r.ballotsAccepted,
+  (r) => r.ballotsReturned - r.ballotsAccepted - r.ballotsRejected,
+  (r) => r.ballotsReturned - r.ballotsRejected,
+  (r) => r.ballotsFlagged - r.ballotsCured,
+  (r) => r.ballotsAccepted - r.ballotsCured,
+  (r) => r.ballotsRejected - r.rejPostalLate - r.rejSignatureWitness,
 ];
 
 function isPrimaryRowSuppressed(row: NcMailRaceInputRow, threshold: number): boolean {
-  return RAW_AND_COMPLEMENT_CHECKS.some(({ getter }) => {
-    const val = getter(row);
+  return row.ballotsSent < threshold || RAW_AND_COMPLEMENT_CHECKS.some((get) => {
+    const val = get(row);
     return val > 0 && val < threshold;
   });
 }
 
-/**
- * Residual-slack check matching `tools/nc_mail_arrival/suppression.py`:
- * ignores true-zero rows (never lets a 0-count sibling inflate hidden count `nEff`).
- */
-function needsSlackSuppression(
-  hiddenVals: readonly number[],
-  threshold: number,
-  requireAllRowsMinOne: boolean,
-): boolean {
-  const positiveHidden = hiddenVals.filter((v) => v > 0);
-  if (positiveHidden.length === 0) return false;
-  if (positiveHidden.length === 1) return true;
-  const residual = positiveHidden.reduce((acc, v) => acc + v, 0);
-  const lbCount = requireAllRowsMinOne ? positiveHidden.length : positiveHidden.length;
-  return residual - Math.max(0, lbCount - 1) < threshold;
+/** A zero sibling can't hide a small count. Each other positive sibling accounts for at least one. */
+function needsSlackSuppression(hiddenVals: readonly number[], threshold: number): boolean {
+  const positive = hiddenVals.filter((v) => v > 0);
+  if (positive.length < 2) return positive.length === 1;
+  return positive.reduce((sum, v) => sum + v, 0) - (positive.length - 1) < threshold;
 }
 
 function makeOpaqueSuppressedRow(
@@ -220,12 +204,12 @@ export function applyK11CureSuppression(
       for (const check of RAW_AND_COMPLEMENT_CHECKS) {
         const hiddenVals = stratumRows
           .filter((_, i) => suppressed[i])
-          .map((r) => check.getter(r));
-        if (!needsSlackSuppression(hiddenVals, k, check.requireAllRowsMinOne)) continue;
+          .map((r) => check(r));
+        if (!needsSlackSuppression(hiddenVals, k)) continue;
 
         // Require val > 0 strictly so zero-count siblings can never satisfy complementary slack.
         const candidates = stratumRows
-          .map((r, idx) => ({ r, idx, val: check.getter(r) }))
+          .map((r, idx) => ({ r, idx, val: check(r) }))
           .filter((item) => !suppressed[item.idx] && item.val > 0)
           .sort(
             (a, b) =>
@@ -246,8 +230,8 @@ export function applyK11CureSuppression(
     const anyLeaky = RAW_AND_COMPLEMENT_CHECKS.some((check) => {
       const hiddenVals = stratumRows
         .filter((_, i) => suppressed[i])
-        .map((r) => check.getter(r));
-      return needsSlackSuppression(hiddenVals, k, check.requireAllRowsMinOne);
+        .map((r) => check(r));
+      return needsSlackSuppression(hiddenVals, k);
     });
 
     if (anyLeaky) {

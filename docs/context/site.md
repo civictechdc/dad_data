@@ -46,15 +46,17 @@ Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curat
   - `site/src/client/components/Charts.tsx:BandChart` (1,295L) — chart primitives (`BandChart`, `BeforeAfterChart`, partial-coverage labels).
   - `site/src/client/pages/TopicPage.tsx:TopicPage` (746L) — topic and question page view.
   - `site/src/static/build.ts:saveAnswers` (281L) — static HTML/JSON/Parquet asset writer using `SITE_URL`.
-- Corrections & E2E: `site/src/data/table_corrections.csv` (1,140L, distinct from `answers/assets/table_corrections.csv`!), `site/e2e/app.e2e.ts` (564L), `site/e2e/smoke.e2e.ts` (191L), `site/e2e/browser.ts` (161L).
+- Corrections & E2E: `site/src/data/table_corrections.csv` (1,140L, distinct from `answers/assets/table_corrections.csv`!), `site/e2e/app.e2e.ts` (641L), `site/e2e/smoke.e2e.ts` (191L), `site/e2e/browser.ts` (161L).
 
 ## Invariants & Gotchas
 
 - **Shared files trigger `tools.yml`:** Any edit to `site/src/normalize.ts` or `site/src/data/feeds.json` impacts `tools/wait_time_poller` — keep `ALLOWED_TELEMETRY_KEYS` strictly positive-allowlist and run poller tests too.
 - **Two distinct `table_corrections.csv` files:** `site/src/data/table_corrections.csv` (1,140L, `site_overlay`) is site-owned; `answers/assets/table_corrections.csv` (93L, `build_applied`) is owned by `expert-quality-publish` and copied to `dist/data/answers_table_corrections.csv` (never overwriting `dist/data/table_corrections.csv`).
 - **Build-time asset copy:** `npm run build` copies `corrections.csv`, `upstream_errata.csv`, `check_tests.csv`, `state_files.csv`, and `table_corrections.csv` (as `answers_table_corrections.csv`) from `../answers/assets/` into `dist/data/`. Changes to `answers/assets/**` trigger `site.yml`.
-- `site/src/server/county-press-kit.ts:countyMeasureSource` pairs each county measure with its published table and SHA-256. A missing digest stays missing. The drawer, Markdown and CSV share the evidence in `site/src/server/press-kit-integrity.ts:integrityNotices`. County pages keep each reporting error in the download even when a warning already covers it on screen.
+- `site/src/server/county-press-kit.ts:countyMeasureSource` pairs each county measure with its published table and SHA-256. Survey rates cite the paired office counts in `timeseries`. Partial coverage or a missing digest prevents publication as an unqualified fact. The drawer, Markdown and CSV share the evidence in `site/src/server/press-kit-integrity.ts:integrityNotices`. County pages keep each reporting error in the download even when a warning already covers it on screen.
 - `site/src/server/topic-essays.ts:buildTopicVendorLedgerPayload` counts distinct named portals and keeps payee spellings, portal links, payments and contract limits separate. When the ledger is present, `site/src/server/topic-pages.ts:visibleTopicPanels` omits the duplicate vendor panel.
+- `site/src/server/mail-essay-act1.ts:buildDeadlineCells` pairs each rejection reason with mail returns separately. The ranking switch changes only the county list. `site/src/server/topic-essays.ts:buildTopicMailEssayInput` uses election-year rules and applies `site/src/server/k11-suppression.ts:applyK11CureSuppression` before serving any North Carolina counts.
+- `site/src/server/topic-essays.ts:buildTopicVoterRollEssayInput` pairs notices sent with registered voters. The unanswered share uses only offices with both notice counts. `site/src/server/notice-pairs.ts:matchMovedCounties` compares the same counties in both years. The Ohio switch leaves the original filings visible.
 - **Dual-mode parity:** Routes/APIs added to `src/server.ts` or `src/server/api-routes.ts` must also work in `src/static/build.ts` (or be explicitly server-only with clean fallbacks), verified by `test:e2e:static` and `test:smoke:static`.
 - **Test env nuance:** `npm test` splits into `test:unit` (pure) and `test:live` (contracts/reconciliation/findings); Playwright E2E reads `PLAYWRIGHT_MODULE_PATH` and `E2E_STATIC=1` / `E2E_BASE_URL`.
 - **One coverage rule:** a rate needs offices with 80% of the voters (`site/src/server/state-rate-math.ts:MIN_COVERAGE`), and a state also none missing that holds over 15% of them (`site/src/server/state-rate-math.ts:MAX_MISSING_COUNTY_SHARE`), except where one row covers the whole state. Such a row speaks for its own state only, so the country's coverage counts what the others left out. A state notes its coverage below 85% and a county below 95%; above that the page says nothing.
@@ -76,7 +78,7 @@ Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curat
 - Opt-in `DAD_PARQUET_CACHE_DIR` caches SHA-256-verified immutable Parquet bytes across `test:live` and `build:static` processes (disabled by default; zero disk writes when unset).
 - Pure tests (`npm run typecheck && npm run test:unit`) run fast with `tsx --test` (27 files listed in `site/package.json`).
 - Live/contract tests (`npm run test:live`, 8 files) + static test (`npm run test:static`, 1 file).
-- Full CI parity: `cd site && npm run typecheck && npm test && npm run build && npm start & npm run test:e2e` and `SITE_URL=https://vote.civictechdc.org npm run build:static && npm run test:static` (+ static E2E/smoke with Playwright).
+- Full CI parity: `cd site && npm run typecheck && npm test && npm run build && npm start & npm run test:e2e` and `(export SITE_URL=https://vote.civictechdc.org && npm run build:static && npm run test:static)` (+ static E2E/smoke with Playwright).
 
 ## Prior Decisions & Tradeoffs
 

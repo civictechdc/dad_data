@@ -1,36 +1,216 @@
-/**
- * Two-Act Mail & Voter-Roll Visual Essay components (dd-nw0l).
- * Plain-English archival-paper UI with useId() scoping, 44px mobile touch targets,
- * 390px ZIP Checker + Top-15 lollipop, unadjusted-vs-controlled dumbbell, de-overlapped
- * SVG slopegraph, compact ERIC-exit sparklines, and mandatory Ohio accounting toggle.
- */
 import React, { useId, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { INCONSISTENT } from '../../inconsistent';
+import { countyPath, statePath } from '../../places';
 import {
-  ACT1_COPY,
-  ACT2_COPY,
-  buildAct1MailEssay,
-  buildAct2VoterRollEssay,
-  lookupZipMailExposure,
-  type Act1MailEssayInput,
-  type Act2VoterRollInput,
-  type CureAdjustmentMode,
-  type MailExposureMode,
+  ACT1_COPY, ACT2_COPY, buildAct1MailEssay, buildAct2VoterRollEssay, buildDeadlineCells, lookupZipMailExposure,
+  type Act1MailEssayInput, type Act1MailEssayModel, type Act2VoterRollInput, type Act2VoterRollModel,
+  type CureAdjustmentMode, type DeadlineDistanceCell, type MailExposureMode,
 } from '../../server/mail-roll-essay';
+import { count, CountyLink, CountyNumbers, dropBox, ExitNumbers, pct, RaceNumbers } from './EssayNumbers';
+import { UnknownsBox } from './UiPrimitives';
 
-const fmtPct = (v: number | null, digits = 1): string =>
-  v === null || !Number.isFinite(v) ? 'No number' : `${(v * 100).toFixed(digits)}%`;
+const subheading = 'font-serif text-[21px] font-semibold m-0';
+const card = 'dd-card p-4 sm:p-5 space-y-3 min-w-0';
+const detail = 'text-[14px] text-[var(--ink-soft)] m-0';
+const lead = 'text-[16px] bg-[var(--paper-sunk)] border-l-4 border-[var(--orange)] rounded-r-[6px] p-4 m-0 max-w-[75ch]';
+const button = (active: boolean) => `dd-btn min-h-[44px] py-2 ${active ? 'dd-btn-primary' : 'dd-btn-secondary'}`;
 
-/** Separates SVG right-side slope labels vertically by at least `minGap` px to prevent overlap. */
-function deOverlapLabelY(rawYs: readonly number[], minGap = 20, minY = 26, maxY = 172): number[] {
-  const indexed = rawYs.map((y, idx) => ({ y, idx })).sort((a, b) => a.y - b.y || a.idx - b.idx);
-  const placed = new Array<number>(rawYs.length);
-  let cursor = minY;
-  for (const item of indexed) {
-    const y = Math.min(maxY, Math.max(item.y, cursor));
-    placed[item.idx] = y;
-    cursor = y + minGap;
-  }
-  return placed;
+function RejectionRates({ cells, outcome, heading }: {
+  cells: readonly DeadlineDistanceCell[];
+  outcome: 'lateCoverage' | 'signatureCoverage';
+  heading: string;
+}) {
+  return (
+    <section className={card}>
+      <h3 className={subheading}>{heading}</h3>
+      <ul className="list-none m-0 p-0 divide-y divide-[var(--line)]">
+        {cells.map(cell => {
+          const c = cell[outcome];
+          return (
+            <li key={cell.id} className="py-3 space-y-1">
+              <div className="flex justify-between gap-2 text-[15px]">
+                <span>{cell.label}</span>
+                <strong className="font-mono-data">{pct(c.rate, 2)}</strong>
+              </div>
+              {c.wilsonCI && (
+                <p className={detail}>
+                  {count(c.numerator)} out of {count(c.denominator)} returned ballots.
+                  {' '}95% margin (Wilson) {pct(c.wilsonCI.low, 2)} to {pct(c.wilsonCI.high, 2)}.
+                </p>
+              )}
+              <p className={detail}>
+                {count(c.matchedCount)} of {count(c.totalCount)} {c.totalCount === 1 ? 'county' : 'counties'} reported both counts.
+                {c.mailBallotShare !== null && ` That covers ${pct(c.mailBallotShare)} of known mail returns.`}
+              </p>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+function DeadlineComparison({ model }: { model: Act1MailEssayModel }) {
+  const [state, setState] = useState('');
+  const counties = model.allCountiesRanked;
+  const states = useMemo(() => [...new Set(counties.map(c => c.stateAbbr))].sort(), [counties]);
+  const cells = state ? buildDeadlineCells(counties.filter(c => c.stateAbbr === state)).filter(c => c.countyCount) : model.cells;
+  return (
+    <section className="space-y-3">
+      <label className="flex flex-wrap items-center gap-3 font-semibold">
+        Compare counties in the same state
+        <select className="min-h-[44px] border border-[var(--ink-muted)] rounded px-3" value={state}
+          onChange={e => setState(e.target.value)}>
+          <option value="">All states</option>
+          {states.map(st => <option key={st}>{st}</option>)}
+        </select>
+      </label>
+      <p className={detail}>
+        We group a county with longer trips if its average exceeds 50 miles or at least half its residents live
+        over 50 miles from a hub. A signature mismatch can happen at any speed. Compare both reasons for rejection
+        to see whether the same pattern appears.
+      </p>
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4" aria-live="polite">
+        {cells.length ? <>
+          <RejectionRates heading="How often did ballots arrive too late to count?" cells={cells} outcome="lateCoverage" />
+          <RejectionRates heading={model.signatureCheckHeading} cells={cells} outcome="signatureCoverage" />
+        </> : <p>No deadline data for this state.</p>}
+      </div>
+    </section>
+  );
+}
+
+function CountyLookup({ model, initialQuery }: { model: Act1MailEssayModel; initialQuery: string }) {
+  const [query, setQuery] = useState(initialQuery);
+  const matches = lookupZipMailExposure(model.allCountiesRanked, query);
+  return (
+    <div className={card}>
+      <label className="block space-y-2">
+        <span className={subheading}>Find your ZIP code or county</span>
+        <input className="block w-full min-h-[44px] border border-[var(--ink-muted)] rounded px-3 text-[16px]"
+          type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder="ZIP code or county name" />
+      </label>
+      <div role="region" aria-live="polite" aria-label="ZIP exposure results" className="space-y-2">
+        {query.trim() && !matches.length && <p>No matching county. Try a county name or a five-digit ZIP code.</p>}
+        {matches.length > 5 && <p>Showing 5 of {count(matches.length)} matches. Enter more of the name to narrow the list.</p>}
+        {matches.slice(0, 5).map(c => (
+          <div key={c.countyFips}>
+            <strong><CountyLink row={c} /></strong>
+            <p className={detail}>
+              {Math.round(c.distanceMiles)} miles to a mail hub on average · {dropBox(c.hasDropboxAccess)} ·{' '}
+              {c.deadlineRule === null ? 'Deadline not reported' : c.deadlineRule === 'receipt'
+                ? 'Due on or before Election Day' : 'Later arrival allowed with a timely postmark'}
+            </p>
+            <p className={detail}>Share voting by mail · {pct(c.mailBallotShare)}. Rejected as late · {pct(c.lateRejectionRate, 2)}.</p>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function CountyRanking({ model, change }: { model: Act1MailEssayModel; change: (mode: MailExposureMode) => void }) {
+  const rows = model.top15Lollipop;
+  const caption = `Top ${rows.length} counties by ${model.exposureModeHeadingLabel}`;
+  return (
+    <section className={card}>
+      <h3 className={subheading}>{rows.length ? caption : 'Which counties have the longest mail routes?'}</h3>
+      <div className="flex flex-wrap gap-2" role="group" aria-label="Mail exposure weighting">
+        {(['mail_weighted', 'raw_route'] as const).map(mode => (
+          <button type="button" key={mode} aria-pressed={mode === model.exposureMode}
+            className={button(mode === model.exposureMode)} onClick={() => change(mode)}>{ACT1_COPY.exposureModes[mode]}</button>
+        ))}
+      </div>
+      <p className={detail}>
+        {model.exposureMode === 'raw_route'
+          ? 'The score is the share of residents who live over 50 miles from a mail hub.'
+          : 'We multiply the share of residents over 50 miles from a mail hub by the share voting by mail.'}
+        {' '}The score ranks counties. It cannot predict whether a ballot will arrive late.
+      </p>
+      {!rows.length ? <p>No counties reported all the numbers for this ranking.</p> : <>
+        <ol className="list-none p-0 m-0 divide-y divide-[var(--line)]">
+          {rows.map(r => (
+            <li key={r.countyFips} className="grid sm:grid-cols-2 gap-2 py-2 items-center">
+              <div className="flex justify-between gap-2 text-[15px]">
+                <CountyLink row={r} /><span className="font-mono-data">{pct(r.exposureScore, 2)}</span>
+              </div>
+              <div className="relative h-3 mx-1.5" aria-hidden="true">
+                <span className="absolute top-1/2 h-0.5 bg-[var(--ink-muted)]" style={{ width: pct(r.exposureScore, 3) }} />
+                <span className="absolute -translate-x-1/2 size-3 rounded-full bg-[var(--blue-deep)]"
+                  style={{ left: pct(r.exposureScore, 3) }} />
+              </div>
+            </li>
+          ))}
+        </ol>
+        <CountyNumbers caption={caption} rows={rows} />
+      </>}
+    </section>
+  );
+}
+
+const circle = 'inline-block size-3 rounded-full border-2 border-[var(--ink)] bg-[var(--surface)]';
+const square = 'inline-block size-3 bg-[var(--blue-deep)]';
+
+function NorthCarolina({ model, change }: { model: Act1MailEssayModel; change: (mode: CureAdjustmentMode) => void }) {
+  const rows = model.cureDumbbellRows;
+  const adjusted = rows.some(r => r.hasControlledRate);
+  return (
+    <section className={card}>
+      <p className="eyebrow m-0">North Carolina</p>
+      <h3 className={subheading}>Who gets a flagged mail ballot fixed in time?{model.ncElectionYear && ` (${model.ncElectionYear})`}</h3>
+      <p className={detail}>
+        We count ballots voters fixed plus ballots rejected for a signature, witness or envelope problem as flagged.
+        The share fixed is the number voters fixed divided by all those flagged ballots.
+      </p>
+      <p className={detail}>
+        <strong>Unsuppressed counties only.</strong> We hide small groups to protect voters.
+        Different counties contribute to each row, so these rates may differ from statewide rates.
+      </p>
+      {adjusted && (
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Choose how to compare ballot fixes">
+          {(['unadjusted', 'controlled'] as const).map(mode => (
+            <button key={mode} type="button" aria-pressed={mode === model.adjustmentMode}
+              className={button(mode === model.adjustmentMode)} onClick={() => change(mode)}>{ACT1_COPY.adjustmentModes[mode]}</button>
+          ))}
+        </div>
+      )}
+      {rows.length > 0 ? <>
+        <div className="flex flex-wrap gap-4 items-center text-[14px]">
+          <span><i aria-hidden="true" className={circle} /> Reported share fixed</span>
+          {adjusted && <span><i aria-hidden="true" className={square} /> Adjusted for county and first-time mail voting</span>}
+        </div>
+        <ul className="list-none m-0 p-0 divide-y divide-[var(--line)]">
+          {rows.map(r => (
+            <li key={r.race} className="space-y-1 py-3">
+              <div className="flex flex-wrap justify-between gap-2 text-[15px]">
+                <strong>{r.groupLabel} · {pct(model.adjustmentMode === 'controlled' && adjusted ? r.controlledCureRate : r.unadjustedCureRate)}</strong>
+                <span>{r.unsuppressedCountyCount} {r.unsuppressedCountyCount === 1 ? 'county' : 'counties'} shown</span>
+              </div>
+              <div className="relative mx-1.5 h-4 flex items-center" aria-hidden="true">
+                <span className="w-full h-px bg-[var(--ink-muted)]" />
+                {r.controlledCureRate !== null && <span className="absolute h-0.5 bg-[var(--ink-muted)]" style={{
+                  left: pct(Math.min(r.unadjustedCureRate, r.controlledCureRate), 3),
+                  width: pct(Math.abs(r.unadjustedCureRate - r.controlledCureRate), 3),
+                }} />}
+                <span className={`absolute -translate-x-1/2 ${circle}`} style={{ left: pct(r.unadjustedCureRate, 3) }} />
+                {r.controlledCureRate !== null && (
+                  <span className={`absolute -translate-x-1/2 ${square}`} style={{ left: pct(r.controlledCureRate, 3) }} />
+                )}
+              </div>
+              <p className={detail}>
+                {count(r.curedCount)} of {count(r.flaggedCount)} fixed
+                {adjusted && ` · Reported ${pct(r.unadjustedCureRate)} · Adjusted ${pct(r.controlledCureRate)}`}
+              </p>
+            </li>
+          ))}
+        </ul>
+      </> : <p>No groups with publishable counts of flagged ballots.</p>}
+      {model.suppressedGroupCount > 0 && <p className={detail}><strong>{model.privacyHeading}.</strong></p>}
+      <p className={detail}>{model.raceFooter}</p>
+      <RaceNumbers rows={rows} adjusted={adjusted} />
+    </section>
+  );
 }
 
 export interface MailEssayAct1Props {
@@ -39,305 +219,152 @@ export interface MailEssayAct1Props {
 }
 
 export function MailEssayAct1({ input, initialZipQuery = '' }: MailEssayAct1Props) {
-  const uid = useId();
-  const headingId = `${uid}-act1-heading`;
-  const zipInputId = `${uid}-zip-input`;
-
-  const [exposureMode, setExposureMode] = useState<MailExposureMode>(
-    input.exposureMode ?? 'mail_weighted',
-  );
-  const [adjustmentMode, setAdjustmentMode] = useState<CureAdjustmentMode>(
-    input.adjustmentMode ?? 'unadjusted',
-  );
-  const [zipQuery, setZipQuery] = useState(initialZipQuery);
-
-  const model = useMemo(
-    () => buildAct1MailEssay({ ...input, exposureMode, adjustmentMode }),
-    [input, exposureMode, adjustmentMode],
-  );
-
-  const zipMatches = useMemo(
-    () => lookupZipMailExposure(model.allCountiesRanked, zipQuery).slice(0, 5),
-    [model.allCountiesRanked, zipQuery],
-  );
-  const maxScore = Math.max(...model.top15Lollipop.map((c) => c.exposureScore), 0.01);
-
+  const id = useId();
+  const [exposureMode, setExposure] = useState<MailExposureMode>(input.exposureMode ?? 'mail_weighted');
+  const [adjustmentMode, setAdjustment] = useState<CureAdjustmentMode>(input.adjustmentMode ?? 'unadjusted');
+  const model = useMemo(() => buildAct1MailEssay({ ...input, exposureMode, adjustmentMode }),
+    [input, exposureMode, adjustmentMode]);
+  const national = model.nationalNoCureSummary;
   return (
-    <section
-      aria-labelledby={headingId}
-      className="space-y-6 min-w-0"
-      data-testid="mail-essay-act1"
-    >
-      <header className="space-y-2">
-        <p className="eyebrow m-0">Act 1 · Mail delivery &amp; ballot curing</p>
-        <h2 id={headingId} className="font-serif text-[26px] sm:text-[30px] font-semibold m-0">
-          {model.heading}
-        </h2>
-        <p
-          data-lead-insight="mail-essay-act1"
-          className="text-[16px] text-[var(--ink)] bg-[var(--paper-sunk)] border-l-4 border-[var(--orange)] rounded-r-[6px] p-4 m-0 max-w-[75ch]"
-        >
-          {model.leadInsight}
+    <section aria-labelledby={id} className="space-y-6 min-w-0" data-testid="mail-essay-act1">
+      <header className="space-y-3">
+        <p className="eyebrow m-0">Act 1 · Mail delivery and ballot problems</p>
+        <h2 id={id} className="font-serif text-[26px] sm:text-[30px] font-semibold m-0">{model.heading}</h2>
+        <p data-lead-insight="mail-essay-act1" className={lead}>
+          {model.leadInsight}{national && <> {national.witnessNotaryCaveat}</>}
         </p>
-      </header>
-
-      <div className="flex flex-wrap gap-2" role="group" aria-label="Mail exposure weighting">
-        {(['mail_weighted', 'raw_route'] as const).map((mode) => {
-          const active = exposureMode === mode;
-          return (
-            <button
-              key={mode}
-              type="button"
-              aria-pressed={active}
-              onClick={() => setExposureMode(mode)}
-              className={`dd-btn min-h-[44px] ${active ? 'dd-btn-primary' : 'dd-btn-secondary'}`}
-            >
-              {ACT1_COPY.exposureModes[mode]}
-            </button>
-          );
-        })}
-      </div>
-
-      {/* 390px-friendly ZIP Checker Card */}
-      <div className="dd-card p-4 sm:p-5 space-y-3 min-w-0">
-        <h3 className="font-serif text-[20px] font-semibold m-0">Check a ZIP code or county</h3>
-        <div className="flex flex-wrap sm:flex-nowrap gap-2">
-          <label htmlFor={zipInputId} className="sr-only">
-            ZIP code or county name
-          </label>
-          <input
-            id={zipInputId}
-            type="search"
-            value={zipQuery}
-            onChange={(e) => setZipQuery(e.target.value)}
-            placeholder="Enter a 5-digit ZIP or county"
-            className="dd-input flex-1 min-w-0 w-full"
-          />
-        </div>
-        {zipQuery.trim().length > 0 && (
-          <div className="space-y-2" role="region" aria-live="polite" aria-label="ZIP exposure results">
-            {zipMatches.length === 0 ? (
-              <p className="text-[14px] text-[var(--ink-muted)] m-0">
-                No matching county in this sample for “{zipQuery.trim()}”.
-              </p>
-            ) : (
-              zipMatches.map((c) => (
-                <div
-                  key={c.countyFips}
-                  className="p-3 rounded bg-[var(--paper)] border border-[var(--line)] flex flex-wrap justify-between gap-2 text-[14px]"
-                >
-                  <div className="min-w-0">
-                    <div className="font-semibold text-[var(--ink)]">
-                      {c.countyName}, {c.stateAbbr}
-                    </div>
-                    <div className="text-[var(--ink-soft)]">
-                      {Math.round(c.distanceMiles)} mi to mail hub ·{' '}
-                      {c.deadlineRule === 'receipt' ? 'Must arrive by Election Day' : 'Postmark grace period'} ·{' '}
-                      Mail vote share {fmtPct(c.mailBallotShare, 0)} ·{' '}
-                      {c.hasDropboxAccess ? 'Drop boxes available' : 'No drop-box access listed'}
-                    </div>
-                  </div>
-                  <div className="font-mono-data text-[13px] text-[var(--ink)] shrink-0">
-                    Late rej: {fmtPct(c.lateRejectionRate, 2)}
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
-        )}
-      </div>
-
-      {/* Deadline x Distance + Signature Control Check */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 min-w-0">
-        <div className="dd-card p-4 sm:p-5 space-y-3 min-w-0">
-          <h3 className="font-serif text-[20px] font-semibold m-0">Late-mail rejection by distance &amp; deadline</h3>
-          <ul className="list-none m-0 p-0 divide-y divide-[var(--line)]">
-            {model.cells.map((cell) => (
-              <li key={cell.id} className="py-2.5 flex items-baseline justify-between gap-3">
-                <span className="text-[14px] text-[var(--ink-soft)]">{cell.label}</span>
-                <span className="font-mono-data text-[14px] font-semibold text-[var(--ink)] shrink-0">
-                  {fmtPct(cell.weightedLateRejectionRate, 2)}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </div>
-
-        <div className="dd-card p-4 sm:p-5 space-y-3 min-w-0">
-          <h3 className="font-serif text-[20px] font-semibold m-0">{model.signatureCheckHeading}</h3>
-          <p className="text-[14px] text-[var(--ink-soft)] m-0">
-            Comparing signature rejections inside the same distance groups checks whether slower mail—rather than local ballot-review rules—drives late-arrival differences.
+        {national && <>
+          <p className={detail}>
+            Without a rule to fix problems, {count(national.withoutFix.matchedCount)} of {count(national.withoutFix.totalCount)} counties
+            reported both counts ({count(national.withoutFix.numerator)} rejected out of {count(national.withoutFix.denominator)} returned).
+            {' '}With that option, {count(national.withFix.matchedCount)} of {count(national.withFix.totalCount)} reported both
+            ({count(national.withFix.numerator)} out of {count(national.withFix.denominator)}).
           </p>
-          <ul className="list-none m-0 p-0 divide-y divide-[var(--line)]">
-            {model.cells.map((cell) => (
-              <li key={`${cell.id}-sig`} className="py-2.5 flex items-baseline justify-between gap-3">
-                <span className="text-[14px] text-[var(--ink-soft)]">{cell.label}</span>
-                <span className="font-mono-data text-[14px] font-semibold text-[var(--blue-deep)] shrink-0">
-                  {fmtPct(cell.weightedSignatureMismatchRate, 2)}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      </div>
+          {national.uncuredShare !== null && <p className={detail}>
+            In {count(national.cureReportingCounties)} counties that reported both counts, voters had
+            {' '}{count(national.offeredCures)} chances to fix a ballot problem. {pct(national.uncuredShare)} remained unresolved.
+          </p>}
+        </>}
+      </header>
+      {input.counties.length > 0 && <>
+        <p className={detail}>We compare 2026 Postal Service routes with {input.electionYear} election reports. Routes may have changed since the election.</p>
+        <CountyLookup model={model} initialQuery={initialZipQuery} />
+        <DeadlineComparison model={model} />
+        <CountyRanking model={model} change={setExposure} />
+      </>}
+      <NorthCarolina model={model} change={setAdjustment} />
+      <UnknownsBox items={[model.lostVotesUnderstatementNote,
+        'These comparisons cannot tell us whether distance, deadlines or local ballot reviews explain the differences.']} />
+    </section>
+  );
+}
 
-      {/* Top-15 Lollipop list (stem + endpoint dot, 0% width for zero score, 390px safe) */}
-      {model.top15Lollipop.length > 0 && (
-        <div className="dd-card p-4 sm:p-5 space-y-3 min-w-0">
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h3 className="font-serif text-[20px] font-semibold m-0">
-              Top {model.top15Lollipop.length} counties by {model.exposureModeHeadingLabel}
-            </h3>
-            <span className="font-mono-data text-[12px] text-[var(--ink-muted)]">
-              Includes county mail-ballot share &amp; drop-box context
-            </span>
-          </div>
-          <ol className="list-none m-0 p-0 space-y-2.5">
-            {model.top15Lollipop.map((c) => {
-              const pctPos =
-                c.exposureScore <= 0
-                  ? 0
-                  : Math.max(2, Math.min(100, (c.exposureScore / maxScore) * 100));
+/** Reserve space for the remaining labels, even when several rates coincide at the bottom. */
+function labelPositions(values: number[]) {
+  const result: number[] = [];
+  let next = 41;
+  values.map((y, i) => ({ y, i })).sort((a, b) => a.y - b.y).forEach(({ y, i }, index) => {
+    const position = Math.min(172 - 22 * (values.length - index - 1), Math.max(next, y));
+    result[i] = position;
+    next = position + 22;
+  });
+  return result;
+}
+
+function AddressChecks({ model }: { model: Act2VoterRollModel }) {
+  const pairs = model.slopeGroups.flatMap(group => group.noticeRate2020 === null || group.noticeRate2024 === null
+    ? [] : [{ group, start: group.noticeRate2020, end: group.noticeRate2024 }]);
+  const max = Math.max(0.01, ...pairs.flatMap(p => [p.start, p.end]));
+  const y = (v: number) => 166 - v / max * 124;
+  const left = labelPositions(pairs.map(p => y(p.start)));
+  const right = labelPositions(pairs.map(p => y(p.end)));
+  return (
+    <section className={card}>
+      <h3 className={subheading}>How many address checks did offices send per 100 registered voters?</h3>
+      <p className={detail}>
+        The Electronic Registration Information Center (ERIC) helps states compare voter lists.
+        Each group includes the same states in both elections. For the unanswered share, we use only offices
+        that reported both how many notices they sent and how many went unanswered.
+      </p>
+      {pairs.length > 0 && (
+        <div className="hidden md:block max-w-[680px] mx-auto">
+          <svg viewBox="0 0 680 190" className="w-full" fontSize="16" fill="var(--ink)" role="img"
+            aria-label="2020 to 2024 address-check notice rates by ERIC membership group">
+            {[106, 332].map((x, i) => (
+              <g key={x}>
+                <text x={x} y={21} textAnchor="middle">{i === 0 ? '2020' : '2024'}</text>
+                <line x1={x} x2={x} y1={32} y2={176} stroke="var(--ink-muted)" />
+              </g>
+            ))}
+            {pairs.map(({ group, start, end }, i) => {
+              const ink = group.group === 'eric_exit' ? 'var(--blue-deep)' : 'var(--ink-muted)';
               return (
-                <li key={c.countyFips} className="space-y-1 min-w-0">
-                  <div className="flex flex-wrap items-baseline justify-between gap-2 text-[14px]">
-                    <span className="font-medium text-[var(--ink)] break-words">
-                      {c.countyName}, {c.stateAbbr}{' '}
-                      <span className="text-[12px] text-[var(--ink-muted)]">
-                        ({Math.round(c.distanceMiles)} mi · {c.mailBallotShare === null ? 'no mail count' : `mail ${fmtPct(c.mailBallotShare, 0)}`} ·{' '}
-                        {c.hasDropboxAccess ? 'drop box' : 'no drop box'})
-                      </span>
-                    </span>
-                    <span className="font-mono-data text-[13px] text-[var(--ink-soft)] shrink-0">
-                      {fmtPct(c.exposureScore, 1)}
-                    </span>
-                  </div>
-                  <div className="relative h-3 flex items-center" aria-hidden="true">
-                    <div className="w-full h-[2px] bg-[var(--paper-sunk)] rounded" />
-                    <div
-                      className="absolute left-0 h-[3px] bg-[var(--orange)] rounded"
-                      style={{ width: `${pctPos}%` }}
-                    />
-                    <span
-                      className="absolute w-2.5 h-2.5 rounded-full bg-[var(--orange)] -translate-x-1/2"
-                      style={{ left: `${pctPos}%` }}
-                    />
-                  </div>
-                </li>
+                <g key={group.group}>
+                  <line x1={106} x2={332} y1={y(start)} y2={y(end)} stroke={ink}
+                    strokeWidth={group.group === 'eric_exit' ? 4 : 2}
+                    strokeDasharray={group.group === 'never_eric' ? '6 4' : undefined} />
+                  <circle cx={106} cy={y(start)} r={4} fill={ink} />
+                  <circle cx={332} cy={y(end)} r={4} fill={ink} />
+                  <text x={94} y={left[i]} dy="0.33em" textAnchor="end">{(start * 100).toFixed(2)}</text>
+                  <text x={345} y={right[i]} dy="0.33em">{(end * 100).toFixed(2)} · {group.label}</text>
+                </g>
               );
             })}
-          </ol>
+          </svg>
         </div>
       )}
+      <ul className="list-none p-0 m-0 divide-y divide-[var(--line)]">
+        {model.slopeGroups.map(g => (
+          <li key={g.group} className="py-3 space-y-1">
+            <strong>{g.label} ({g.stateCount})</strong>
+            {g.noticeRate2020 !== null && g.noticeRate2024 !== null ? <>
+              <p className={detail}>Sent per 100 voters · {(g.noticeRate2020 * 100).toFixed(2)} in 2020 and {(g.noticeRate2024 * 100).toFixed(2)} in 2024.</p>
+              <p className={detail}>Unanswered in 2020 · {pct(g.unreturnedShare2020)}
+                {g.pairedSent2020 > 0 && ` (${count(g.pairedUnreturned2020)} of ${count(g.pairedSent2020)})`}.
+                {' '}In 2024 · {pct(g.unreturnedShare2024)}
+                {g.pairedSent2024 > 0 && ` (${count(g.pairedUnreturned2024)} of ${count(g.pairedSent2024)})`}.
+              </p>
+            </> : <p className={detail}>No comparable reports.</p>}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
 
-      {/* NC Self-Reported Cure-Gap Dumbbell */}
-      {(() => {
-        const hasAnyControlled = model.cureDumbbellRows.some((r) => r.hasControlledRate);
-        const yearSuffix = model.ncElectionYear ? ` (${model.ncElectionYear})` : '';
-        return (
-          <div className="dd-card p-4 sm:p-5 space-y-4 min-w-0">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <h3 className="font-serif text-[20px] font-semibold m-0">
-                  Who gets a flagged mail ballot fixed in time?{yearSuffix}
-                </h3>
-                <p className="text-[14px] text-[var(--ink-soft)] m-0 mt-1">
-                  {hasAnyControlled
-                    ? `North Carolina${yearSuffix} voter-file curing rates by self-reported group (unadjusted vs. controlled).`
-                    : `North Carolina${yearSuffix} voter-file curing rates by self-reported group (unadjusted counts from state voter files).`}
-                </p>
-              </div>
-              {hasAnyControlled && (
-                <div className="flex flex-wrap gap-2" role="group" aria-label="Cure rate adjustment">
-                  {(['unadjusted', 'controlled'] as const).map((mode) => {
-                    const active = adjustmentMode === mode;
-                    return (
-                      <button
-                        key={mode}
-                        type="button"
-                        aria-pressed={active}
-                        onClick={() => setAdjustmentMode(mode)}
-                        className={`dd-btn min-h-[44px] text-[13px] ${active ? 'dd-btn-primary' : 'dd-btn-secondary'}`}
-                      >
-                        {ACT1_COPY.adjustmentModes[mode]}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
+function ExitStates({ model }: { model: Act2VoterRollModel }) {
+  const rows = model.exitStateSparklines;
+  const max = Math.max(0.01, ...rows.flatMap(r => [r.noticeRate2020, r.noticeRate2024]));
+  const y = (v: number) => 31 - v / max * 26;
+  return (
+    <section className={card}>
+      <h3 className={subheading}>What changed in each state that left ERIC?</h3>
+      <p className={detail}>
+        The lines show notices per 100 registered voters. For changes in the number taken off the voter list
+        after moving, we compare only counties reporting that count in both years.
+      </p>
+      <ul className="list-none p-0 m-0 divide-y divide-[var(--line)]">
+        {rows.map(r => (
+          <li key={r.stateAbbr} className="py-3">
+            <div className="flex flex-wrap justify-between items-center gap-2">
+              <Link to={statePath(r.stateAbbr)} className="font-semibold">{r.stateName}</Link>
+              <svg width="84" height="36" viewBox="0 0 84 36" aria-hidden="true">
+                <line x1="5" x2="79" y1={y(r.noticeRate2020)} y2={y(r.noticeRate2024)} stroke="var(--ink-muted)" strokeWidth={2} />
+                <circle cx={5} cy={y(r.noticeRate2020)} r={4} fill="var(--ink)" />
+                <circle cx={79} cy={y(r.noticeRate2024)} r={4} fill="var(--blue-deep)" />
+              </svg>
             </div>
-
-        {model.cureDumbbellRows.length > 0 ? (
-          <ul className="list-none m-0 p-0 space-y-3">
-            {model.cureDumbbellRows.map((row) => {
-              const unadjPct = Math.max(0, Math.min(100, row.unadjustedCureRate * 100));
-              const ctrlPct =
-                row.controlledCureRate !== null
-                  ? Math.max(0, Math.min(100, row.controlledCureRate * 100))
-                  : null;
-              const lo = ctrlPct !== null ? Math.min(unadjPct, ctrlPct) : unadjPct;
-              const span = ctrlPct !== null ? Math.abs(ctrlPct - unadjPct) : 0;
-              return (
-                <li key={row.race} className="space-y-1">
-                  <div className="flex flex-wrap items-baseline justify-between gap-2 text-[14px]">
-                    <span className="font-medium text-[var(--ink)]">{row.groupLabel}</span>
-                    <span className="font-mono-data text-[13px] text-[var(--ink-soft)] shrink-0">
-                      {fmtPct(row.activeCureRate, 1)} cured ({row.curedCount.toLocaleString('en-US')} /{' '}
-                      {row.flaggedCount.toLocaleString('en-US')})
-                      {adjustmentMode === 'controlled' && !row.hasControlledRate && ' · unadjusted only'}
-                    </span>
-                  </div>
-                  <div className="relative h-4 flex items-center" aria-hidden="true">
-                    <div className="w-full h-[2px] bg-[var(--paper-sunk)] rounded" />
-                    {ctrlPct !== null && (
-                      <div
-                        className="absolute h-[3px] bg-[var(--line-strong)] rounded"
-                        style={{ left: `${lo}%`, width: `${span}%` }}
-                      />
-                    )}
-                    <span
-                      className={`absolute w-3 h-3 rounded-full -translate-x-1/2 border-2 ${
-                        adjustmentMode === 'unadjusted'
-                          ? 'bg-[var(--blue)] border-[var(--blue-deep)] z-10'
-                          : 'bg-[var(--surface)] border-[var(--ink-muted)]'
-                      }`}
-                      style={{ left: `${unadjPct}%` }}
-                    />
-                    {ctrlPct !== null && (
-                      <span
-                        className={`absolute w-3 h-3 rounded-full -translate-x-1/2 border-2 ${
-                          adjustmentMode === 'controlled'
-                            ? 'bg-[var(--orange)] border-[var(--orange-deep)] z-10'
-                            : 'bg-[var(--surface)] border-[var(--orange)]'
-                        }`}
-                        style={{ left: `${ctrlPct}%` }}
-                      />
-                    )}
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-        ) : (
-          <p className="text-[14px] text-[var(--ink-muted)] m-0">{model.privacyHeading}.</p>
-        )}
-
-        {(model.suppressedGroupCount > 0 || model.collapsedStratumCount > 0) && (
-          <p className="text-[13px] text-[var(--ink-muted)] m-0">
-            <strong>{model.privacyHeading}:</strong> {model.suppressedGroupCount} small group
-            {model.suppressedGroupCount === 1 ? ' row is' : ' rows are'} hidden so no voter can be
-            identified from small counts or subtraction.
-          </p>
-        )}
-
-        <div className="pt-3 border-t border-[var(--line)] space-y-1.5 text-[13px] text-[var(--ink-muted)]">
-          <p className="m-0">{model.nationalNoCureSummary.witnessNotaryCaveat}</p>
-          <p className="m-0">{model.lostVotesUnderstatementNote}</p>
-          <p className="m-0 font-mono-data text-[12px] text-[var(--ink-soft)]">{model.raceFooter}</p>
-        </div>
-          </div>
-        );
-      })()}
+            <p className={detail}>{(r.noticeRate2020 * 100).toFixed(2)} in 2020 and {(r.noticeRate2024 * 100).toFixed(2)} in 2024.</p>
+            <p className={detail}>
+              Taken off after moving · {r.movedRemovalChangePct === null ? 'No comparable percentage'
+                : `${r.movedRemovalChangePct > 0 ? '+' : ''}${r.movedRemovalChangePct.toFixed(1)}%`}.
+              {' '}{r.movedTotalCountyCount > 0 ? `${r.movedMatchedCountyCount} of ${r.movedTotalCountyCount} counties reported both years.`
+                : 'County coverage unavailable.'}
+            </p>
+          </li>
+        ))}
+      </ul>
+      <ExitNumbers rows={rows} />
     </section>
   );
 }
@@ -347,182 +374,44 @@ export interface EricEssayAct2Props {
 }
 
 export function EricEssayAct2({ input }: EricEssayAct2Props) {
-  const uid = useId();
-  const headingId = `${uid}-act2-heading`;
-  const [hideOhio, setHideOhio] = useState(input.hideOhio === true);
-
-  const model = useMemo(
-    () => buildAct2VoterRollEssay({ ...input, hideOhio }),
-    [input, hideOhio],
-  );
-
-  const maxRate = Math.max(
-    ...model.slopeGroups.flatMap((g) => [g.noticeRate2020 ?? 0, g.noticeRate2024 ?? 0]),
-    0.05,
-  );
-  const rawY24 = model.slopeGroups.map((g) => 160 - ((g.noticeRate2024 ?? 0) / maxRate) * 125);
-  const placedLabelY24 = deOverlapLabelY(rawY24, 20, 26, 174);
-
+  const id = useId();
+  const [hideOhio, setHideOhio] = useState(input.hideOhio ?? false);
+  const model = useMemo(() => buildAct2VoterRollEssay({ ...input, hideOhio }), [input, hideOhio]);
   return (
-    <section
-      aria-labelledby={headingId}
-      className="space-y-6 min-w-0"
-      data-testid="voter-roll-essay-act2"
-    >
-      <header className="space-y-2">
-        <p className="eyebrow m-0">Act 2 · Voter-roll address checks</p>
-        <h2 id={headingId} className="font-serif text-[26px] sm:text-[30px] font-semibold m-0">
-          {model.heading}
-        </h2>
-        <p
-          data-lead-insight="voter-roll-essay-act2"
-          className="text-[16px] text-[var(--ink)] bg-[var(--paper-sunk)] border-l-4 border-[var(--blue)] rounded-r-[6px] p-4 m-0 max-w-[75ch]"
-        >
-          {model.leadInsight} {model.federalTwoCycleNote}
-        </p>
-      </header>
-
-      <div className="flex flex-wrap items-center gap-3">
-        <button
-          type="button"
-          role="switch"
-          aria-checked={hideOhio}
-          onClick={() => setHideOhio((prev) => !prev)}
-          className={`dd-btn min-h-[44px] ${hideOhio ? 'dd-btn-primary' : 'dd-btn-secondary'}`}
-        >
-          {ACT2_COPY.hideOhioToggle}
-        </button>
-        {model.replicatesWithoutOhio && (
-          <span className="text-[13px] font-mono-data text-[var(--ink-soft)]">
-            Pattern holds across all remaining exit states without Ohio
-          </span>
+    <section aria-labelledby={id} className="space-y-6 min-w-0" data-testid="voter-roll-essay-act2">
+      <header className="space-y-3">
+        <p className="eyebrow m-0">Act 2 · Voter lists</p>
+        <h2 id={id} className="font-serif text-[26px] sm:text-[30px] font-semibold m-0">{model.heading}</h2>
+        <p data-lead-insight="voter-roll-essay-act2" className={lead} aria-live="polite" aria-atomic="true">{model.leadInsight}</p>
+        {model.excludedExitStates.length > 0 && (
+          <p className={detail}>We lack comparable notice counts for both years in {model.excludedExitStates.join(', ')}.</p>
         )}
-      </div>
-
-      {/* EAVS 3-Rule Anomaly Receipts */}
+      </header>
+      {input.rows.some(r => r.stateAbbr === 'OH') && (
+        <div className="flex flex-wrap items-center gap-3">
+          <button type="button" role="switch" aria-checked={hideOhio} aria-live="polite" aria-label={model.toggleLabel}
+            onClick={() => setHideOhio(!hideOhio)} className={button(hideOhio)}>
+            {model.toggleLabel} <span aria-hidden="true">· {hideOhio ? 'On' : 'Off'}</span>
+          </button>
+          {model.replicatesWithoutOhio && <span className={detail}>The rate rose in every other state shown that left ERIC.</span>}
+        </div>
+      )}
       {model.anomalies.length > 0 && (
-        <aside
-          aria-label="Inconsistent filing notice"
-          className="bg-[var(--orange-soft)] border-l-4 border-[var(--orange)] rounded-r-[6px] p-4 space-y-1.5 text-[14px] text-[var(--ink)]"
-        >
-          <div className="font-semibold">What was filed vs. what we include in totals</div>
-          {model.anomalies.map((a) => (
-            <p key={`${a.stateAbbr}-${a.countyFips}-${a.year}`} className="m-0 text-[var(--ink-soft)]">
-              {a.plainExplanation}
+        <aside aria-label="Inconsistent filing notice"
+          className="bg-[var(--orange-soft)] border-l-4 border-[var(--orange)] rounded-r-[6px] p-4 space-y-3">
+          <strong className="inline-block rounded border border-[var(--orange-deep)] px-2 py-1 text-[var(--orange-deep)]">{INCONSISTENT}</strong>
+          {model.anomalies.map(a => (
+            <p className={detail} key={`${a.stateAbbr}-${a.countyFips}-${a.year}`}>
+              {a.plainExplanation}{' '}
+              {/^\d{5}$/.test(a.countyFips) && <Link to={countyPath(a.stateAbbr, a.countyFips)}>See {a.countyName}, {a.stateAbbr}</Link>}
             </p>
           ))}
+          <Link to="/how-we-know#errata">Read how we handle inconsistent filings</Link>
         </aside>
       )}
-
-      {/* Paired 2020 -> 2024 Slopegraph (Desktop, wide viewBox with label de-overlap) + Summary Cards */}
-      <div className="dd-card p-4 sm:p-5 space-y-4 min-w-0">
-        <h3 className="font-serif text-[20px] font-semibold m-0">
-          Address-check notices sent, 2020 to 2024
-        </h3>
-
-        <div className="hidden sm:block">
-          <svg
-            viewBox="0 0 680 190"
-            className="w-full h-auto max-w-[680px]"
-            role="img"
-            aria-label="2020 to 2024 address-check notice rates by ERIC membership group"
-          >
-            <line x1="115" y1="22" x2="115" y2="165" stroke="var(--line-strong)" strokeWidth="1" />
-            <line x1="365" y1="22" x2="365" y2="165" stroke="var(--line-strong)" strokeWidth="1" />
-            <text x="115" y="14" textAnchor="middle" fontSize="12" fill="var(--ink-muted)">
-              2020
-            </text>
-            <text x="365" y="14" textAnchor="middle" fontSize="12" fill="var(--ink-muted)">
-              2024
-            </text>
-            {model.slopeGroups.map((g, idx) => {
-              const r20 = g.noticeRate2020 ?? 0;
-              const y20 = 160 - (r20 / maxRate) * 125;
-              const y24 = rawY24[idx]!;
-              const labelY24 = placedLabelY24[idx]!;
-              const stroke =
-                g.group === 'eric_exit'
-                  ? 'var(--orange)'
-                  : g.group === 'eric_stayed'
-                    ? 'var(--blue)'
-                    : 'var(--ink-muted)';
-              return (
-                <g key={g.group}>
-                  <line x1="115" y1={y20} x2="365" y2={y24} stroke={stroke} strokeWidth={g.group === 'eric_exit' ? 3 : 2} />
-                  <circle cx="115" cy={y20} r="4" fill={stroke} />
-                  <circle cx="365" cy={y24} r="4" fill={stroke} />
-                  <text x="106" y={y20 + 4} textAnchor="end" fontSize="11" fill="var(--ink-soft)">
-                    {fmtPct(g.noticeRate2020, 1)}
-                  </text>
-                  <text x="376" y={labelY24 + 4} textAnchor="start" fontSize="12" fill="var(--ink)">
-                    {fmtPct(g.noticeRate2024, 1)} · {g.label}
-                  </text>
-                </g>
-              );
-            })}
-          </svg>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          {model.slopeGroups.map((g) => (
-            <div key={g.group} className="p-3 rounded bg-[var(--paper)] border border-[var(--line)]">
-              <div className="text-[13px] font-semibold text-[var(--ink)]">{g.label}</div>
-              <div className="font-mono-data text-[18px] font-semibold mt-1">
-                {fmtPct(g.noticeRate2020, 2)} → {fmtPct(g.noticeRate2024, 2)}
-              </div>
-              <div className="font-mono-data text-[12px] text-[var(--ink-muted)] mt-0.5">
-                {g.stateCount} states ·{' '}
-                {g.deltaPp !== null ? `${g.deltaPp >= 0 ? '+' : ''}${g.deltaPp.toFixed(1)} pp` : '—'}
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* Compact 390px-safe Sparklines for Exit States */}
-      <div className="space-y-3 min-w-0">
-        <h3 className="font-serif text-[20px] font-semibold m-0">
-          Each state that left ERIC ({model.exitStateSparklines.length} shown)
-        </h3>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-          {model.exitStateSparklines.map((st) => {
-            const r20 = st.noticeRate2020 ?? 0;
-            const r24 = st.noticeRate2024 ?? 0;
-            const peak = Math.max(r20, r24, 0.2);
-            const y1 = 26 - (r20 / peak) * 20;
-            const y2 = 26 - (r24 / peak) * 20;
-            return (
-              <div key={st.stateAbbr} className="dd-card p-3.5 flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <div className="font-semibold text-[15px] text-[var(--ink)]">
-                    {st.stateName} ({st.stateAbbr})
-                  </div>
-                  <div className="font-mono-data text-[13px] text-[var(--ink-soft)]">
-                    {fmtPct(st.noticeRate2020, 2)} → {fmtPct(st.noticeRate2024, 2)}
-                  </div>
-                  {st.movedRemovalChangePct !== null && (
-                    <div className="text-[12px] text-[var(--ink-muted)]">
-                      Moved removals: {st.movedRemovalChangePct >= 0 ? '+' : ''}
-                      {Math.round(st.movedRemovalChangePct)}%
-                    </div>
-                  )}
-                </div>
-                <svg
-                  width="64"
-                  height="32"
-                  viewBox="0 0 64 32"
-                  aria-hidden="true"
-                  className="shrink-0"
-                >
-                  <line x1="6" y1={y1} x2="58" y2={y2} stroke="var(--orange)" strokeWidth="2.5" />
-                  <circle cx="6" cy={y1} r="3" fill="var(--ink-muted)" />
-                  <circle cx="58" cy={y2} r="3.5" fill="var(--orange)" />
-                </svg>
-              </div>
-            );
-          })}
-        </div>
-      </div>
+      <AddressChecks model={model} />
+      <ExitStates model={model} />
+      <UnknownsBox items={[ACT2_COPY.competingExplanation, model.federalTwoCycleNote]} />
     </section>
   );
 }
@@ -532,7 +421,6 @@ export interface MailVoterRollEssayProps {
   readonly act2: Act2VoterRollInput;
 }
 
-/** Combined Two-Act Mail & Voter-Roll Visual Essay. */
 export function MailVoterRollEssay({ act1, act2 }: MailVoterRollEssayProps) {
   return (
     <div className="space-y-12 min-w-0">

@@ -2,6 +2,8 @@
  * Act 1 (Mail Voting — postal hub distance, ballot deadlines, signature-mismatch check,
  * and self-reported NC cure-gap dumbbell) pure functional builder (dd-nw0l).
  */
+import { cleanNumeric, sumPairedRatio, wilsonInterval } from './analytics.js';
+import type { CountyYearRecord } from './core-store.js';
 import {
   applyK11CureSuppression,
   K_SUPPRESSION_THRESHOLD,
@@ -16,14 +18,14 @@ export const BANNED_ESSAY_JARGON_RE =
 export const SELF_REPORTED_RACE_FOOTER = 'Self-reported race · Zero algorithmic guessing';
 
 export const LOST_VOTES_UNDERSTATEMENT_NOTE =
-  'Documented mail ballot rejections understate true lost votes by mail because unreturned requested ballots, undeliverable mail, and uncounted late arrivals often sit outside rejection counts. Send-to-return days also include time at home before mailing, not postal transit alone.';
+  'Rejection counts can miss ballots that never came back, went to the wrong address or arrived too late to be recorded. Time before voters mailed their ballots also affects delivery dates.';
 
 export const WITNESS_NOTARY_CAVEAT =
-  'Some states without ballot curing (including Oklahoma, South Carolina, and Alaska) also require witness or notary signatures, which can raise rejections separately from curing rules.';
+  'Other rules differ too. Oklahoma, South Carolina and Alaska required a witness or notary signature. These figures cannot separate the effects of those rules.';
 
 export const ACT1_COPY = {
   heading: 'Longer mail-hub trips & tight ballot deadlines',
-  signatureCheckHeading: 'Check: ballots rejected for signature issues (not mail speed)',
+  signatureCheckHeading: 'How often did signatures fail to match?',
   privacyHeading: 'Small groups hidden to protect voter privacy',
   exposureModes: {
     mail_weighted: 'Mail-weighted risk (Default)',
@@ -34,8 +36,8 @@ export const ACT1_COPY = {
     raw_route: 'raw route exposure',
   },
   adjustmentModes: {
-    unadjusted: 'Unadjusted',
-    controlled: 'First-time mail & county-controlled',
+    unadjusted: 'Show reported rates',
+    controlled: 'Account for county and first-time mail voting',
   },
 } as const;
 
@@ -48,18 +50,22 @@ export interface CountyMailExposureRow {
   readonly countyName: string;
   readonly stateAbbr: string;
   readonly zipPrefixes: readonly string[];
+  readonly zipCodes?: readonly string[];
   readonly distanceMiles: number;
   readonly rtoGt50MiShare: number;
   /** Null where the county gave no usable number of mail ballots or voters. */
   readonly mailBallotShare: number | null;
-  readonly hasDropboxAccess: boolean;
-  readonly deadlineRule: MailDeadlineRule;
+  readonly mailReturnedCount: number | null;
+  readonly mailLateRejectedCount: number | null;
+  readonly mailSignatureRejectedCount: number | null;
+  readonly hasDropboxAccess: boolean | null;
+  readonly deadlineRule: MailDeadlineRule | null;
   readonly lateRejectionRate: number | null;
   readonly signatureMismatchRate: number | null;
 }
 
 export interface RankedCountyMailExposure extends CountyMailExposureRow {
-  readonly exposureScore: number;
+  readonly exposureScore: number | null;
   readonly isOver50Miles: boolean;
 }
 
@@ -69,6 +75,8 @@ export interface DeadlineDistanceCell {
   readonly distanceBand: 'over_50mi' | 'under_or_50mi';
   readonly label: string;
   readonly countyCount: number;
+  readonly lateCoverage: ReturnType<typeof rejectionCoverage>;
+  readonly signatureCoverage: ReturnType<typeof rejectionCoverage>;
   readonly weightedLateRejectionRate: number | null;
   readonly weightedSignatureMismatchRate: number | null;
 }
@@ -80,20 +88,59 @@ export interface CureGapDumbbellRow {
   readonly controlledCureRate: number | null;
   readonly hasControlledRate: boolean;
   readonly activeCureRate: number;
+  readonly unsuppressedCountyCount: number;
   readonly flaggedCount: number;
   readonly curedCount: number;
 }
 
 export interface NationalNoCureSummary {
+  readonly year: number;
   readonly noCureStateCount: number;
+  readonly cureStateCount: number;
   readonly noCureRejectionRate: number;
   readonly cureStateRejectionRate: number;
-  readonly noCureRatio: number;
-  readonly missingSignatureRatio: number;
-  readonly cureReportingOffices: number;
+  readonly noCureRatio: number | null;
+  readonly missingSignatureRatio: number | null;
+  readonly cureReportingCounties: number;
   readonly offeredCures: number;
-  readonly uncuredShare: number;
+  readonly uncuredShare: number | null;
   readonly witnessNotaryCaveat: string;
+  readonly withFix: ReturnType<typeof rejectionTotals>;
+  readonly withoutFix: ReturnType<typeof rejectionTotals>;
+}
+
+function rejectionTotals(rows: CountyYearRecord[]) {
+  const matched = rows.filter((r) => validPair(r.mailRej, r.mailRet));
+  return {
+    ...sumPairedRatio(matched, (r) => r.mailRej, (r) => r.mailRet),
+    stateCount: new Set(matched.map((r) => r.stateAbbr)).size,
+    totalCount: rows.length,
+    unsignedRate: sumPairedRatio(rows, (r) => cleanNumeric(r.mailRejNoSig), (r) => cleanNumeric(r.mailRet)).rate,
+  };
+}
+
+/** Use every county with a known election rule, including counties missing postal-distance data. */
+export function nationalMailComparison(
+  year: number, rows: CountyYearRecord[], rules: ReadonlyMap<string, boolean>,
+): NationalNoCureSummary | null {
+  const withoutFix = rejectionTotals(rows.filter((r) => rules.get(r.stateAbbr) === false));
+  const withFix = rejectionTotals(rows.filter((r) => rules.get(r.stateAbbr) === true));
+  if (withoutFix.rate === null || withFix.rate === null) return null;
+  const fixed = sumPairedRatio(rows, (r) => cleanNumeric(r.mailCureCount), (r) => cleanNumeric(r.mailCureTot));
+  return {
+    year, withoutFix, withFix,
+    noCureStateCount: withoutFix.stateCount,
+    cureStateCount: withFix.stateCount,
+    noCureRejectionRate: withoutFix.rate,
+    cureStateRejectionRate: withFix.rate,
+    noCureRatio: withFix.rate > 0 ? withoutFix.rate / withFix.rate : null,
+    missingSignatureRatio: withoutFix.unsignedRate !== null && withFix.unsignedRate !== null && withFix.unsignedRate > 0
+      ? withoutFix.unsignedRate / withFix.unsignedRate : null,
+    cureReportingCounties: fixed.matchedCount,
+    offeredCures: fixed.denominator,
+    uncuredShare: fixed.rate === null ? null : 1 - fixed.rate,
+    witnessNotaryCaveat: WITNESS_NOTARY_CAVEAT,
+  };
 }
 
 export interface Act1MailEssayInput {
@@ -103,7 +150,8 @@ export interface Act1MailEssayInput {
   readonly upstreamSuppressedGroupCount?: number;
   readonly exposureMode?: MailExposureMode;
   readonly adjustmentMode?: CureAdjustmentMode;
-  readonly nationalNoCureSummary?: NationalNoCureSummary;
+  readonly nationalNoCureSummary?: NationalNoCureSummary | null;
+  readonly electionYear?: number;
 }
 
 export interface Act1MailEssayModel {
@@ -127,20 +175,8 @@ export interface Act1MailEssayModel {
   readonly lostVotesUnderstatementFlag: true;
   readonly lostVotesUnderstatementNote: string;
   readonly raceFooter: string;
-  readonly nationalNoCureSummary: NationalNoCureSummary;
+  readonly nationalNoCureSummary: NationalNoCureSummary | null;
 }
-
-export const DEFAULT_NATIONAL_NO_CURE_SUMMARY: NationalNoCureSummary = {
-  noCureStateCount: 7,
-  noCureRejectionRate: 0.02163,
-  cureStateRejectionRate: 0.01184,
-  noCureRatio: 1.83,
-  missingSignatureRatio: 2.43,
-  cureReportingOffices: 1_489,
-  offeredCures: 578_326,
-  uncuredShare: 0.466,
-  witnessNotaryCaveat: WITNESS_NOTARY_CAVEAT,
-};
 
 /** Fails closed if banned jargon slips into any user-facing essay text. */
 export function assertPlainEnglishEssayCopy(text: string): void {
@@ -155,12 +191,15 @@ function clampUnit(value: number): number {
   return Math.max(0, Math.min(1, value));
 }
 
-function cleanRate(value: number | null): number | null {
-  if (value === null || !Number.isFinite(value) || value < 0 || value > 1) return null;
-  return value;
+function validPair(n: number | null, d: number | null): boolean {
+  return n !== null && Number.isSafeInteger(n) && n >= 0 && d !== null && Number.isSafeInteger(d) && d > 0 && n <= d;
 }
 
-/** Looks up county mail-hub exposure by 5-digit ZIP, 3-digit prefix, FIPS, or county name. */
+export function pairedBallotRate(n: number | null, d: number | null): number | null {
+  return validPair(n, d) ? n! / d! : null;
+}
+
+/** Looks up county mail-hub exposure by 5-digit ZIP, 3-digit prefix or county name. */
 export function lookupZipMailExposure(
   counties: readonly RankedCountyMailExposure[],
   rawQuery: string,
@@ -170,7 +209,8 @@ export function lookupZipMailExposure(
   const digits = q.replace(/\D/g, '');
   const prefix3 = digits.length >= 3 ? digits.slice(0, 3) : null;
   return counties.filter((c) => {
-    if (digits && c.zipPrefixes.some((p) => digits.startsWith(p) || p === prefix3)) return true;
+    if (digits.length === 5 && c.zipCodes) return c.zipCodes.includes(digits);
+    if (prefix3 && c.zipPrefixes.includes(prefix3)) return true;
     return (
       c.countyName.toLowerCase().includes(q) ||
       `${c.countyName}, ${c.stateAbbr}`.toLowerCase().includes(q) ||
@@ -179,48 +219,20 @@ export function lookupZipMailExposure(
   });
 }
 
-function weightedAverage(
-  rows: readonly RankedCountyMailExposure[],
-  valueOf: (r: RankedCountyMailExposure) => number | null,
-  weightOf: (r: RankedCountyMailExposure) => number,
-): number | null {
-  let num = 0;
-  let den = 0;
-  for (const r of rows) {
-    const v = valueOf(r);
-    const w = weightOf(r);
-    if (v !== null && Number.isFinite(v) && Number.isFinite(w) && w > 0) {
-      num += v * w;
-      den += w;
-    }
-  }
-  return den > 0 ? num / den : null;
+/** Missing outcomes can differ by reason. Coverage uses all known returned ballots in this cell. */
+function rejectionCoverage(rows: RankedCountyMailExposure[], field: 'mailLateRejectedCount' | 'mailSignatureRejectedCount') {
+  const valid = rows.filter((r) => validPair(r[field], r.mailReturnedCount));
+  const paired = sumPairedRatio(valid, (r) => r[field], (r) => r.mailReturnedCount);
+  const totalReturned = rows.reduce((sum, r) => sum + (validPair(0, r.mailReturnedCount) ? r.mailReturnedCount! : 0), 0);
+  return {
+    ...paired, totalCount: rows.length, totalReturned,
+    mailBallotShare: totalReturned > 0 ? paired.denominator / totalReturned : null,
+    wilsonCI: wilsonInterval(paired.numerator, paired.denominator),
+  };
 }
 
-/** Builds the complete Act 1 (Mail Voting) view model from county exposure and NC race rows. */
-export function buildAct1MailEssay(input: Act1MailEssayInput): Act1MailEssayModel {
-  const exposureMode: MailExposureMode = input.exposureMode ?? 'mail_weighted';
-  const adjustmentMode: CureAdjustmentMode = input.adjustmentMode ?? 'unadjusted';
-  const national = input.nationalNoCureSummary ?? DEFAULT_NATIONAL_NO_CURE_SUMMARY;
-
-  const ranked: RankedCountyMailExposure[] = input.counties
-    .map((c) => {
-      const distanceMiles = Number.isFinite(c.distanceMiles) && c.distanceMiles >= 0 ? c.distanceMiles : 0;
-      const rtoShare = clampUnit(c.rtoGt50MiShare);
-      const mailShare = c.mailBallotShare === null ? null : clampUnit(c.mailBallotShare);
-      return {
-        ...c,
-        distanceMiles,
-        rtoGt50MiShare: rtoShare,
-        mailBallotShare: mailShare,
-        lateRejectionRate: cleanRate(c.lateRejectionRate),
-        signatureMismatchRate: cleanRate(c.signatureMismatchRate),
-        isOver50Miles: distanceMiles > 50 || rtoShare >= 0.5,
-        exposureScore: exposureMode === 'mail_weighted' ? rtoShare * (mailShare ?? 0) : rtoShare,
-      };
-    })
-    .sort((a, b) => b.exposureScore - a.exposureScore || a.countyFips.localeCompare(b.countyFips));
-
+/** The same comparisons work within a state and across all reporting counties. */
+export function buildDeadlineCells(ranked: readonly RankedCountyMailExposure[]): DeadlineDistanceCell[] {
   const cellDefs: ReadonlyArray<{
     readonly id: string;
     readonly deadlineRule: MailDeadlineRule;
@@ -231,54 +243,81 @@ export function buildAct1MailEssay(input: Act1MailEssayInput): Act1MailEssayMode
       id: 'receipt_over_50mi',
       deadlineRule: 'receipt',
       distanceBand: 'over_50mi',
-      label: 'Over 50 miles from hub · Must arrive by Election Day',
+      label: 'Over 50 miles from hub · Due on or before Election Day',
     },
     {
       id: 'receipt_under_50mi',
       deadlineRule: 'receipt',
       distanceBand: 'under_or_50mi',
-      label: '50 miles or closer · Must arrive by Election Day',
+      label: '50 miles or closer · Due on or before Election Day',
     },
     {
       id: 'postmark_over_50mi',
       deadlineRule: 'postmark',
       distanceBand: 'over_50mi',
-      label: 'Over 50 miles from hub · Postmark grace period',
+      label: 'Over 50 miles from hub · Later arrival allowed with a timely postmark',
     },
     {
       id: 'postmark_under_50mi',
       deadlineRule: 'postmark',
       distanceBand: 'under_or_50mi',
-      label: '50 miles or closer · Postmark grace period',
+      label: '50 miles or closer · Later arrival allowed with a timely postmark',
     },
   ];
 
-  const weightOf = (r: RankedCountyMailExposure) =>
-    exposureMode === 'mail_weighted' ? Math.max(r.mailBallotShare ?? 0, 0.001) : 1;
-
-  const cells: DeadlineDistanceCell[] = cellDefs.map((def) => {
+  return cellDefs.map((def) => {
     const subset = ranked.filter(
       (r) =>
         r.deadlineRule === def.deadlineRule &&
         (def.distanceBand === 'over_50mi' ? r.isOver50Miles : !r.isOver50Miles),
     );
+    const lateCoverage = rejectionCoverage(subset, 'mailLateRejectedCount');
+    const signatureCoverage = rejectionCoverage(subset, 'mailSignatureRejectedCount');
     return {
-      ...def,
+      ...def, lateCoverage, signatureCoverage,
       countyCount: subset.length,
-      weightedLateRejectionRate: weightedAverage(subset, (r) => r.lateRejectionRate, weightOf),
-      weightedSignatureMismatchRate: weightedAverage(subset, (r) => r.signatureMismatchRate, weightOf),
+      weightedLateRejectionRate: lateCoverage.rate,
+      weightedSignatureMismatchRate: signatureCoverage.rate,
     };
   });
+}
+
+/** Builds the complete Act 1 (Mail Voting) view model from county exposure and NC race rows. */
+export function buildAct1MailEssay(input: Act1MailEssayInput): Act1MailEssayModel {
+  const exposureMode: MailExposureMode = input.exposureMode ?? 'mail_weighted';
+  const adjustmentMode: CureAdjustmentMode = input.adjustmentMode ?? 'unadjusted';
+  const national = input.nationalNoCureSummary ?? null;
+
+  const ranked: RankedCountyMailExposure[] = input.counties
+    .map((c) => {
+      const distanceMiles = Number.isFinite(c.distanceMiles) && c.distanceMiles >= 0 ? c.distanceMiles : 0;
+      const rtoShare = clampUnit(c.rtoGt50MiShare);
+      const mailShare = cleanNumeric(c.mailBallotShare, { maxRate: 1 });
+      return {
+        ...c,
+        distanceMiles,
+        rtoGt50MiShare: rtoShare,
+        mailBallotShare: mailShare,
+        lateRejectionRate: pairedBallotRate(c.mailLateRejectedCount, c.mailReturnedCount),
+        signatureMismatchRate: pairedBallotRate(c.mailSignatureRejectedCount, c.mailReturnedCount),
+        isOver50Miles: distanceMiles > 50 || rtoShare >= 0.5,
+        exposureScore: exposureMode === 'raw_route' ? rtoShare : mailShare === null ? null : rtoShare * mailShare,
+      };
+    })
+    .sort((a, b) => (b.exposureScore ?? -1) - (a.exposureScore ?? -1) || a.countyFips.localeCompare(b.countyFips));
+
+  const cells = buildDeadlineCells(ranked);
 
   const suppression = applyK11CureSuppression(input.ncRaceRows, K_SUPPRESSION_THRESHOLD);
   const byRace = new Map<
     string,
-    { flagged: number; cured: number; controlledNum: number; controlledDen: number }
+    { counties: Set<string>; flagged: number; cured: number; controlledNum: number; controlledDen: number }
   >();
   for (const row of suppression.rows) {
     if (row.isSuppressed || row.race === 'ALL_SUPPRESSED') continue;
     if (row.ballotsFlagged === null || row.ballotsCured === null || row.ballotsFlagged <= 0) continue;
-    const agg = byRace.get(row.race) ?? { flagged: 0, cured: 0, controlledNum: 0, controlledDen: 0 };
+    const agg = byRace.get(row.race) ?? { counties: new Set<string>(), flagged: 0, cured: 0, controlledNum: 0, controlledDen: 0 };
+    agg.counties.add(row.countyFips);
     agg.flagged += row.ballotsFlagged;
     agg.cured += row.ballotsCured;
     if (row.controlledCureRate !== null && Number.isFinite(row.controlledCureRate)) {
@@ -292,7 +331,7 @@ export function buildAct1MailEssay(input: Act1MailEssayInput): Act1MailEssayMode
     .map(([race, agg]) => {
       const unadjustedCureRate = agg.cured / agg.flagged;
       const controlledCureRate =
-        agg.controlledDen > 0 ? agg.controlledNum / agg.controlledDen : null;
+        agg.controlledDen === agg.flagged ? agg.controlledNum / agg.controlledDen : null;
       const hasControlledRate = controlledCureRate !== null;
       const activeCureRate =
         adjustmentMode === 'controlled' && hasControlledRate
@@ -305,18 +344,19 @@ export function buildAct1MailEssay(input: Act1MailEssayInput): Act1MailEssayMode
         controlledCureRate,
         hasControlledRate,
         activeCureRate,
+        unsuppressedCountyCount: agg.counties.size,
         flaggedCount: agg.flagged,
         curedCount: agg.cured,
       };
     })
     .sort((a, b) => a.activeCureRate - b.activeCureRate || a.race.localeCompare(b.race));
 
-  const leadInsight =
-    `Counties more than 50 miles from a regional mail hub face tighter delivery margins when ballots must arrive by Election Day. ` +
-    `Across ${national.noCureStateCount} states without ballot curing, mail ballots are rejected ${national.noCureRatio.toFixed(2)}× more often ` +
-    `(${(national.noCureRejectionRate * 100).toFixed(2)}% vs ${(national.cureStateRejectionRate * 100).toFixed(2)}%), and even across ` +
-    `${national.cureReportingOffices.toLocaleString('en-US')} cure-reporting offices offering ${national.offeredCures.toLocaleString('en-US')} cures, ` +
-    `${(national.uncuredShare * 100).toFixed(1)}% went uncured.`;
+  const leadInsight = national
+    ? `In ${national.year}, offices in ${national.noCureStateCount} states without a rule letting voters fix a ballot problem rejected ` +
+      `${(national.noCureRejectionRate * 100).toFixed(2)}% of returned mail ballots. ` +
+      `Where voters could fix a problem, offices rejected ${(national.cureStateRejectionRate * 100).toFixed(2)}%. ` +
+      (national.noCureRatio === null ? '' : `The first rate was ${national.noCureRatio.toFixed(2)}× the second.`)
+    : 'We lack comparable reports for states with and without a rule letting voters fix a ballot problem.';
 
   const ncElectionYear =
     input.ncElectionYear ?? (input.ncRaceRows.length > 0 ? input.ncRaceRows[0]!.year : null);
@@ -334,7 +374,7 @@ export function buildAct1MailEssay(input: Act1MailEssayInput): Act1MailEssayMode
     adjustmentModeLabel: ACT1_COPY.adjustmentModes[adjustmentMode],
     leadInsight,
     cells,
-    top15Lollipop: ranked.filter((c) => exposureMode === 'raw_route' || c.mailBallotShare !== null).slice(0, 15),
+    top15Lollipop: ranked.filter((c) => c.exposureScore !== null).slice(0, 15),
     allCountiesRanked: ranked,
     cureDumbbellRows,
     suppressedRaceRows: suppression.rows,

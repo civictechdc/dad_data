@@ -562,3 +562,78 @@ test('E2E 15: The years of a chart can be picked by keyboard and by touch, with 
     assert.equal(await panel.locator('table tbody tr').count(), 6);
   });
 });
+
+test('E2E 16: Mail comparisons keep paired rates, link ZIP and ranked counties, and disclose safe counts on phones', async () => {
+  await withCleanPage(async (page) => {
+    await page.setViewportSize({ width: 320, height: 760 });
+    await page.goto(`${BASE_URL}/topics/mail-voting`, { waitUntil: 'domcontentloaded' });
+    const essay = page.locator('[data-testid="mail-essay-act1"]');
+    await essay.waitFor({ timeout: 30_000 });
+    await essay.locator('input').fill('27601');
+    await essay.locator('[aria-label="ZIP exposure results"] a[href="/places/nc/37183"]').waitFor();
+    assert.equal(await essay.locator('ol li a[href^="/places/"]').count(), 15);
+    const cells = essay.locator('section > div[aria-live="polite"]');
+    const all = await cells.innerText();
+    assert.match(all, /signatures fail to match/);
+    assert.match(all, /95% margin \(Wilson\)/);
+    await essay.locator('button', { hasText: 'Raw route exposure' }).click();
+    assert.equal(await cells.innerText(), all, 'County ranking must not change the rate denominators');
+    await essay.locator('select').selectOption('NC');
+    assert.notEqual(await cells.innerText(), all);
+    assert.match(await cells.innerText(), /signatures fail to match/);
+    assert.match(await cells.innerText(), /reported both counts/);
+
+    const toggles = essay.locator('button[aria-expanded]');
+    assert.equal(await toggles.count(), 2);
+    for (let i = 0; i < 2; i++) {
+      await toggles.nth(i).click();
+      assert.match(await toggles.nth(i).innerText(), /Hide the numbers/);
+    }
+    assert.equal(await essay.locator('table:visible caption').count(), 2);
+    const groups = await essay.locator('table').nth(1).locator('tbody tr').evaluateAll(rows =>
+      rows.map(row => Array.from(row.querySelectorAll('td')).slice(0, 3).map(c => Number(c.textContent?.replace(/,/g, '')))));
+    assert.ok(groups.length > 0);
+    for (const [counties, fixed, flagged] of groups) {
+      assert.ok(counties! > 0 && flagged! >= 11 && (fixed === 0 || fixed! >= 11) && flagged! >= fixed!);
+      assert.ok(flagged === fixed || flagged! - fixed! >= 11);
+    }
+    assert.match(await essay.innerText(), /Unsuppressed counties only/);
+    assert.doesNotMatch(await essay.innerText(), /ALL_SUPPRESSED/);
+    assert.deepEqual(await essay.evaluateAll(els => els.map(el => el.scrollWidth <= el.clientWidth + 1)), [true]);
+    await toggles.nth(0).click();
+    assert.equal(await essay.locator('table:visible').count(), 1);
+  });
+});
+
+test('E2E 17: Excluding Ohio recalculates the address-check comparison and keeps the filing evidence', async () => {
+  await withCleanPage(async (page) => {
+    await page.setViewportSize({ width: 390, height: 800 });
+    await page.goto(`${BASE_URL}/topics/voter-rolls`, { waitUntil: 'domcontentloaded' });
+    const essay = page.locator('[data-testid="voter-roll-essay-act2"]');
+    await essay.waitFor({ timeout: 30_000 });
+    const toggle = page.getByRole('switch', { name: 'Exclude Ohio' });
+    assert.equal(await toggle.getAttribute('aria-live'), 'polite');
+    const lead = essay.locator('[data-lead-insight]');
+    const initial = await lead.innerText();
+    await essay.locator('button[aria-expanded]').click();
+    const rows = essay.locator('table tbody tr');
+    const initialRows = await rows.count();
+    const total = async () => rows.evaluateAll(els => els.reduce((sum, el) => {
+      const cells = el.querySelectorAll('td');
+      return cells[0]?.textContent === '2024' ? sum + Number(cells[2]?.textContent?.replace(/,/g, '')) : sum;
+    }, 0));
+    const before = await total();
+    assert.ok(initial.includes(before.toLocaleString('en-US')));
+    await toggle.click();
+    assert.equal(await toggle.getAttribute('aria-checked'), 'true');
+    assert.equal(await rows.count(), initialRows - 2);
+    assert.equal(await essay.locator('table a[href="/places/oh"]').count(), 0);
+    const after = await total();
+    assert.ok(after > 0 && after < before && (await lead.innerText()).includes(after.toLocaleString('en-US')));
+    assert.match(await essay.locator('aside').innerText(), /Inconsistent[\s\S]*Montgomery County/);
+    assert.equal(await essay.locator('aside a[href="/places/oh/39113"]').count(), 1);
+    assert.deepEqual(await essay.evaluateAll(els => els.map(el => el.scrollWidth <= el.clientWidth + 1)), [true]);
+    await toggle.click();
+    assert.equal(await lead.innerText(), initial);
+  });
+});

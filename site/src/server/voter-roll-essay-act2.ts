@@ -1,26 +1,11 @@
-/**
- * Act 2 (Voter Rolls — ERIC-exit address-check notice surge & EAVS 3-rule Ohio accounting
- * guard) pure functional builder (dd-nw0l). Zero I/O; guards non-finite inputs and derives
- * anomalies and exclusion strictly from observed impossible filings.
- */
-
+/** Compare address-check notices for the same states in both elections. */
 export const ACT2_COPY = {
-  heading:
-    'Surge in address-check notices — why voter-roll removals could rise in 2026–2028 (federal 2-cycle rule)',
-  hideOhioToggle: 'Hide Ohio (Montgomery County filed an impossible count)',
+  heading: 'How did address checks change after states left ERIC?',
+  hideOhioToggle: 'Exclude Ohio',
   federalTwoCycleNote:
-    'Under federal law, voters who do not answer an address-check notice and do not vote across two straight federal general elections can be removed from the rolls, meaning 2024 notices can drive removals in 2026–2028.',
-} as const;
-
-export const OH_MONTGOMERY_VIOLATION = {
-  countyFips: '39113',
-  countyName: 'Montgomery County',
-  stateAbbr: 'OH',
-  year: 2024,
-  filedUnreturned: 219_845,
-  filedTotalSent: 114_322,
-  plainExplanation:
-    'Montgomery County, Ohio filed 219,845 unreturned address-check notices out of only 114,322 notices sent in 2024. Because unreturned notices cannot exceed total notices sent, we show what was filed, exclude that impossible count from totals, and let you hide Ohio to verify the trend across the other six exit states.',
+    'In most states, an unanswered notice alone does not take someone off the voter list. Federal law also requires waiting through two federal general elections without voting. These counts cannot tell us who will be taken off in 2026 or 2028.',
+  competingExplanation:
+    'A pause in address checks in 2020, National Change of Address updates and schedules set by state law could also explain the difference.',
 } as const;
 
 export type EricGroup = 'eric_exit' | 'eric_stayed' | 'never_eric';
@@ -40,7 +25,12 @@ export interface EricNoticeStateRow {
   readonly registeredVoters: number;
   readonly confnotcTot: number | null;
   readonly confnotcUnret: number | null;
+  /** Only offices with both counts contribute to this pair. Missing metadata cannot establish a denominator. */
+  readonly pairedUnretNum?: number | null;
+  readonly pairedUnretDen?: number | null;
   readonly movedRemovals: number | null;
+  readonly movedMatchedCountyCount?: number;
+  readonly movedTotalCountyCount?: number;
   readonly impossibleCounties?: readonly ImpossibleCountyNoticeFiling[];
 }
 
@@ -64,22 +54,32 @@ export interface EricSlopeGroupSummary {
   readonly unreturnedShare2020: number | null;
   readonly unreturnedShare2024: number | null;
   readonly unreturnedDeltaPp: number | null;
+  readonly totalNotices2020: number;
   readonly totalNotices2024: number;
+  readonly pairedSent2020: number;
+  readonly pairedSent2024: number;
+  readonly pairedUnreturned2020: number;
+  readonly pairedUnreturned2024: number;
 }
 
 export interface EricExitStateSparkline {
   readonly stateAbbr: string;
   readonly stateName: string;
-  readonly noticeRate2020: number | null;
-  readonly noticeRate2024: number | null;
+  readonly noticeRate2020: number;
+  readonly noticeRate2024: number;
   readonly deltaPp: number | null;
   readonly movedRemovalChangePct: number | null;
+  readonly movedMatchedCountyCount: number;
+  readonly movedTotalCountyCount: number;
+  readonly before: EricNoticeStateRow;
+  readonly after: EricNoticeStateRow;
   readonly hasImpossibleFiling: boolean;
 }
 
 export interface Act2VoterRollInput {
   readonly rows: readonly EricNoticeStateRow[];
   readonly hideOhio?: boolean;
+  readonly excludedExitStates?: readonly string[];
 }
 
 export interface Act2VoterRollModel {
@@ -91,13 +91,14 @@ export interface Act2VoterRollModel {
   readonly slopeGroups: readonly EricSlopeGroupSummary[];
   readonly exitStateSparklines: readonly EricExitStateSparkline[];
   readonly includedExitStates: readonly string[];
+  readonly excludedExitStates: readonly string[];
   readonly replicatesWithoutOhio: boolean;
   readonly anomalies: readonly NoticeAccountingAnomaly[];
 }
 
 const ERIC_GROUP_LABELS: Readonly<Record<EricGroup, string>> = {
   eric_exit: 'States that left ERIC',
-  eric_stayed: 'States that stayed in ERIC',
+  eric_stayed: 'States in ERIC in 2024',
   never_eric: 'States that never joined ERIC',
 };
 
@@ -135,11 +136,31 @@ function rowHasImpossibleNoticeFiling(row: EricNoticeStateRow): boolean {
   );
 }
 
-/**
- * Builds the Act 2 (Voter Rolls / ERIC-Exit Address-Check Notice Surge) view model.
- * Enforces EAVS 3-rule integrity: impossible filings are detected strictly from observed data,
- * displayed in `anomalies`, excluded from unreturned-share numerators, and Ohio can be hidden cleanly.
- */
+function hasNoticeRate(r: EricNoticeStateRow): r is EricNoticeStateRow & { confnotcTot: number } {
+  return isFiniteNonNeg(r.confnotcTot) && isFiniteNonNeg(r.registeredVoters) && r.registeredVoters > 0;
+}
+
+function pairedNotices(rows: readonly EricNoticeStateRow[]) {
+  let registered = 0, sent = 0, unreturned = 0, pairedSent = 0;
+  for (const r of rows) {
+    if (!hasNoticeRate(r)) continue;
+    sent += r.confnotcTot;
+    registered += r.registeredVoters;
+    // An impossible county is already outside this pair. Keep its clean siblings.
+    const { pairedUnretNum: n, pairedUnretDen: d } = r;
+    if (!isImpossibleNoticeFiling(r) && isFiniteNonNeg(n) && isFiniteNonNeg(d) && d > 0 &&
+      n <= d && d <= r.confnotcTot && n === r.confnotcUnret) {
+      unreturned += n;
+      pairedSent += d;
+    }
+  }
+  return {
+    sent, pairedSent, unreturned,
+    rate: registered ? sent / registered : null,
+    unreturnedShare: pairedSent ? unreturned / pairedSent : null,
+  };
+}
+
 export function buildAct2VoterRollEssay(input: Act2VoterRollInput): Act2VoterRollModel {
   const hideOhio = input.hideOhio === true;
 
@@ -179,149 +200,68 @@ export function buildAct2VoterRollEssay(input: Act2VoterRollInput): Act2VoterRol
         year: row.year,
         filedUnreturned: c.filedUnreturned,
         filedTotalSent: c.filedTotalSent,
-        plainExplanation:
-          c.countyFips === OH_MONTGOMERY_VIOLATION.countyFips && row.stateAbbr === 'OH'
-            ? OH_MONTGOMERY_VIOLATION.plainExplanation
-            : `${c.countyName}, ${row.stateAbbr} reported ${c.filedUnreturned.toLocaleString('en-US')} unreturned notices out of ${c.filedTotalSent.toLocaleString('en-US')} notices sent in ${row.year}. We keep what was filed visible and exclude the impossible subitem from totals.`,
+        plainExplanation: `${c.countyName}, ${row.stateName} reported ${c.filedUnreturned.toLocaleString('en-US')} unanswered notices out of ${c.filedTotalSent.toLocaleString('en-US')} sent in ${row.year}. We leave both counts out of the unanswered share.`,
       });
     }
   }
 
-  const activeRows = hideOhio ? input.rows.filter((r) => r.stateAbbr !== 'OH') : input.rows;
-
-  const summarizeGroup = (group: EricGroup): EricSlopeGroupSummary => {
-    const groupRows = activeRows.filter((r) => r.ericGroup === group);
-    const states = new Set(groupRows.map((r) => r.stateAbbr));
-    const calcYear = (yr: 2020 | 2024) => {
-      let noticeSum = 0;
-      let regSum = 0;
-      let unretNum = 0;
-      let unretDen = 0;
-      for (const r of groupRows) {
-        if (r.year !== yr) continue;
-        if (isFiniteNonNeg(r.confnotcTot) && isFiniteNonNeg(r.registeredVoters) && r.registeredVoters > 0) {
-          noticeSum += r.confnotcTot;
-          regSum += r.registeredVoters;
-        }
-        if (
-          !rowHasImpossibleNoticeFiling(r) &&
-          isFiniteNonNeg(r.confnotcUnret) &&
-          isFiniteNonNeg(r.confnotcTot) &&
-          r.confnotcTot > 0
-        ) {
-          unretNum += r.confnotcUnret;
-          unretDen += r.confnotcTot;
-        }
-      }
-      return {
-        noticeRate: regSum > 0 ? noticeSum / regSum : null,
-        unreturnedShare: unretDen > 0 ? unretNum / unretDen : null,
-        totalNotices: noticeSum,
-      };
-    };
-
-    const y20 = calcYear(2020);
-    const y24 = calcYear(2024);
-    return {
-      group,
-      label: ERIC_GROUP_LABELS[group],
-      stateCount: states.size,
-      noticeRate2020: y20.noticeRate,
-      noticeRate2024: y24.noticeRate,
-      deltaPp:
-        y20.noticeRate !== null && y24.noticeRate !== null
-          ? (y24.noticeRate - y20.noticeRate) * 100
-          : null,
-      unreturnedShare2020: y20.unreturnedShare,
-      unreturnedShare2024: y24.unreturnedShare,
-      unreturnedDeltaPp:
-        y20.unreturnedShare !== null && y24.unreturnedShare !== null
-          ? (y24.unreturnedShare - y20.unreturnedShare) * 100
-          : null,
-      totalNotices2024: y24.totalNotices,
-    };
-  };
-
-  const slopeGroups: EricSlopeGroupSummary[] = [
-    summarizeGroup('eric_exit'),
-    summarizeGroup('eric_stayed'),
-    summarizeGroup('never_eric'),
-  ];
-
-  const exitByState = new Map<string, { r20?: EricNoticeStateRow; r24?: EricNoticeStateRow }>();
-  for (const r of activeRows) {
-    if (r.ericGroup !== 'eric_exit') continue;
-    const entry = exitByState.get(r.stateAbbr) ?? {};
-    if (r.year === 2020) entry.r20 = r;
-    if (r.year === 2024) entry.r24 = r;
-    exitByState.set(r.stateAbbr, entry);
+  const excluded = new Set(input.excludedExitStates);
+  const records = new Map(input.rows.map((r) => [`${r.year}:${r.stateAbbr}`, r]));
+  const paired = [];
+  for (const state of new Set(input.rows.map((r) => r.stateAbbr))) {
+    const before = records.get(`2020:${state}`);
+    const after = records.get(`2024:${state}`);
+    if (!before || !after || !hasNoticeRate(before) || !hasNoticeRate(after)) {
+      const single = after ?? before;
+      if (single?.ericGroup === 'eric_exit') excluded.add(single.stateName);
+      continue;
+    }
+    paired.push({ before, after });
   }
-
-  const exitStateSparklines: EricExitStateSparkline[] = [...exitByState.entries()]
-    .map(([stateAbbr, pair]) => {
-      const r20 = pair.r20;
-      const r24 = pair.r24;
-      const rate20 =
-        r20 && isFiniteNonNeg(r20.confnotcTot) && isFiniteNonNeg(r20.registeredVoters) && r20.registeredVoters > 0
-          ? r20.confnotcTot / r20.registeredVoters
-          : null;
-      const rate24 =
-        r24 && isFiniteNonNeg(r24.confnotcTot) && isFiniteNonNeg(r24.registeredVoters) && r24.registeredVoters > 0
-          ? r24.confnotcTot / r24.registeredVoters
-          : null;
-      const movedChange =
-        r20 &&
-        r24 &&
-        isFiniteNonNeg(r20.movedRemovals) &&
-        r20.movedRemovals > 0 &&
-        isFiniteNonNeg(r24.movedRemovals)
-          ? ((r24.movedRemovals - r20.movedRemovals) / r20.movedRemovals) * 100
-          : null;
-      const hasImpossible =
-        (r20 ? rowHasImpossibleNoticeFiling(r20) : false) ||
-        (r24 ? rowHasImpossibleNoticeFiling(r24) : false);
+  const active = paired.filter(({ after }) => !hideOhio || after.stateAbbr !== 'OH');
+  const difference = (a: number | null, b: number | null) => a === null || b === null ? null : (b - a) * 100;
+  function summarizeGroup(group: EricGroup): EricSlopeGroupSummary {
+    const states = active.filter(({ after }) => after.ericGroup === group);
+    const a = pairedNotices(states.map((pair) => pair.before));
+    const b = pairedNotices(states.map((pair) => pair.after));
+    return {
+      group, label: ERIC_GROUP_LABELS[group], stateCount: states.length,
+      noticeRate2020: a.rate, noticeRate2024: b.rate, deltaPp: difference(a.rate, b.rate),
+      unreturnedShare2020: a.unreturnedShare, unreturnedShare2024: b.unreturnedShare,
+      unreturnedDeltaPp: difference(a.unreturnedShare, b.unreturnedShare),
+      totalNotices2020: a.sent, totalNotices2024: b.sent,
+      pairedSent2020: a.pairedSent, pairedSent2024: b.pairedSent,
+      pairedUnreturned2020: a.unreturned, pairedUnreturned2024: b.unreturned,
+    };
+  }
+  const slopeGroups = [summarizeGroup('eric_exit'), summarizeGroup('eric_stayed'), summarizeGroup('never_eric')];
+  const exitStateSparklines = active.filter(({ after }) => after.ericGroup === 'eric_exit')
+    .map(({ before, after }) => {
+      const rate20 = before.confnotcTot / before.registeredVoters;
+      const rate24 = after.confnotcTot / after.registeredVoters;
+      const matched = after.movedMatchedCountyCount ?? 0;
+      const total = after.movedTotalCountyCount ?? 0;
+      const consistent = matched > 0 && matched <= total && before.movedMatchedCountyCount === matched &&
+        before.movedTotalCountyCount === total;
+      const change = consistent && isFiniteNonNeg(before.movedRemovals) && before.movedRemovals > 0 &&
+        isFiniteNonNeg(after.movedRemovals)
+        ? 100 * (after.movedRemovals - before.movedRemovals) / before.movedRemovals : null;
       return {
-        stateAbbr,
-        stateName: r24?.stateName ?? r20?.stateName ?? stateAbbr,
-        noticeRate2020: rate20,
-        noticeRate2024: rate24,
-        deltaPp: rate20 !== null && rate24 !== null ? (rate24 - rate20) * 100 : null,
-        movedRemovalChangePct: movedChange,
-        hasImpossibleFiling: hasImpossible,
+        before, after, stateAbbr: after.stateAbbr, stateName: after.stateName,
+        noticeRate2020: rate20, noticeRate2024: rate24, deltaPp: difference(rate20, rate24),
+        movedRemovalChangePct: change, movedMatchedCountyCount: matched, movedTotalCountyCount: total,
+        hasImpossibleFiling: rowHasImpossibleNoticeFiling(before) || rowHasImpossibleNoticeFiling(after),
       };
-    })
-    .sort((a, b) => (b.noticeRate2024 ?? -1) - (a.noticeRate2024 ?? -1) || a.stateAbbr.localeCompare(b.stateAbbr));
+    }).sort((a, b) => b.noticeRate2024 - a.noticeRate2024 || a.stateAbbr.localeCompare(b.stateAbbr));
 
-  const nonOhExits = [...input.rows]
-    .filter((r) => r.ericGroup === 'eric_exit' && r.stateAbbr !== 'OH')
-    .reduce((map, r) => {
-      const entry = map.get(r.stateAbbr) ?? {};
-      if (r.year === 2020) entry.r20 = r;
-      if (r.year === 2024) entry.r24 = r;
-      map.set(r.stateAbbr, entry);
-      return map;
-    }, new Map<string, { r20?: EricNoticeStateRow; r24?: EricNoticeStateRow }>());
-
-  const replicatesWithoutOhio =
-    nonOhExits.size > 0 &&
-    [...nonOhExits.values()].every(({ r20, r24 }) => {
-      if (!r20 || !r24 || !isFiniteNonNeg(r20.confnotcTot) || !isFiniteNonNeg(r24.confnotcTot)) {
-        return false;
-      }
-      if (!isFiniteNonNeg(r20.registeredVoters) || r20.registeredVoters <= 0) return false;
-      if (!isFiniteNonNeg(r24.registeredVoters) || r24.registeredVoters <= 0) return false;
-      return r24.confnotcTot / r24.registeredVoters > r20.confnotcTot / r20.registeredVoters;
-    });
-
-  const exitSummary = slopeGroups[0]!;
-  const rate20Str =
-    exitSummary.noticeRate2020 !== null ? `${(exitSummary.noticeRate2020 * 100).toFixed(2)}%` : '—';
-  const rate24Str =
-    exitSummary.noticeRate2024 !== null ? `${(exitSummary.noticeRate2024 * 100).toFixed(2)}%` : '—';
-  const scopePhrase = hideOhio
-    ? `Across the ${exitSummary.stateCount} remaining states that left ERIC (Ohio hidden)`
-    : `Across ${exitSummary.stateCount} comparable states that left ERIC`;
-  const leadInsight = `${scopePhrase}, address-check notices rose from ${rate20Str} of registered voters in 2020 to ${rate24Str} in 2024 (${exitSummary.totalNotices2024.toLocaleString('en-US')} notices sent).`;
+  const others = exitStateSparklines.filter((s) => s.stateAbbr !== 'OH');
+  const replicatesWithoutOhio = others.length > 0 && others.every((s) => s.noticeRate2024 > s.noticeRate2020);
+  const summary = slopeGroups[0]!;
+  const leadInsight = summary.noticeRate2020 === null || summary.noticeRate2024 === null
+    ? 'No states that left ERIC have comparable address checks in this selection.'
+    : `In the ${summary.stateCount} states shown that left ERIC${hideOhio ? ' (Ohio excluded)' : ''}, offices sent ` +
+      `${(summary.noticeRate2020 * 100).toFixed(2)} address checks per 100 registered voters in 2020 and ` +
+      `${(summary.noticeRate2024 * 100).toFixed(2)} in 2024. They sent ${summary.totalNotices2024.toLocaleString('en-US')} notices in 2024.`;
 
   return {
     heading: ACT2_COPY.heading,
@@ -332,6 +272,7 @@ export function buildAct2VoterRollEssay(input: Act2VoterRollInput): Act2VoterRol
     slopeGroups,
     exitStateSparklines,
     includedExitStates: exitStateSparklines.map((s) => s.stateAbbr),
+    excludedExitStates: [...excluded].sort(),
     replicatesWithoutOhio,
     anomalies,
   };

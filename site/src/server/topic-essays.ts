@@ -4,9 +4,8 @@
  * Enforces EAVS 3-Rule integrity (`answers/assets/corrections.csv` blanking, paired denominators,
  * impossible-filing separation), `law-in-force-elections` deadline alignment, and validated outbound links.
  */
-import { cleanNumeric } from './analytics.js';
-import { blankedNumbers } from './blanked-numbers.js';
-import { boolVal, is50StateOrDc, str, type CoreStore } from './core-store.js';
+import { cleanNumeric, hasBallotCuring } from './analytics.js';
+import { boolVal, is50StateOrDc, normalizeFips, str, type CoreStore } from './core-store.js';
 import {
   buildCourtCaseUrl,
   buildGrantEntityLinks,
@@ -15,6 +14,7 @@ import {
   type GrantEntityLinks,
   type VendorPaymentInputRow,
 } from './county-press-kit.js';
+import { applyK11CureSuppression, pairedBallotRate, nationalMailComparison } from './mail-roll-essay.js';
 import type {
   Act1MailEssayInput,
   Act2VoterRollInput,
@@ -24,39 +24,50 @@ import type {
   ImpossibleCountyNoticeFiling,
   MailDeadlineRule,
   NcMailRaceInputRow,
+  NcMailRaceSuppressedRow,
 } from './mail-roll-essay.js';
+import { buildCorrectionBlankIndex, isFieldBlanked, matchMovedCounties, type NoticeField } from './notice-pairs.js';
 import { loadCorrections, loadOptionalParquetTable, loadZipPlaces } from './sources.js';
 import type { MoneyTables, Row } from './topic-panels.js';
 import type { TopicVendorLedgerPayload } from './types.js';
 
 function intOrNull(v: unknown): number | null {
   const num = cleanNumeric(v);
-  if (num === null || !Number.isFinite(num) || num < 0) return null;
-  return Math.round(num);
+  return num !== null && Number.isSafeInteger(num) ? num : null;
 }
 
 /**
  * Resolves each state's mail receipt deadline rule (`postmark` vs `receipt`) for `targetYear`
  * from `law-in-force-elections`, falling back to `store.lawEvents` (`policy` / `value` active on Election Day).
  */
-async function deadlineByState(
+async function mailRulesByState(
   store: CoreStore,
   targetYear: number,
   loadOptional: typeof loadOptionalParquetTable,
-): Promise<Map<string, MailDeadlineRule>> {
-  const map = new Map<string, MailDeadlineRule>();
+) {
+  const deadlines = new Map<string, MailDeadlineRule>();
+  const fixes = new Map<string, boolean>();
   const electionRows = await loadOptional<Row>(
     'law-in-force-elections',
-    ['State_Abbr', 'Year', 'mail_receipt_deadline'],
+    ['State_Abbr', 'Year', 'mail_receipt_deadline', 'mail_cure'],
     { year: targetYear },
   );
   for (const r of electionRows) {
     const st = str(r.State_Abbr).toUpperCase();
+    if (!st || Number(r.Year) !== targetYear) continue;
+    const rule = str(r.mail_cure).toLowerCase();
+    if (hasBallotCuring(rule)) fixes.set(st, true);
+    else if (rule === 'no_notice' || rule === 'notice_only') fixes.set(st, false);
     const val = str(r.mail_receipt_deadline).toLowerCase();
-    if (!st || !val) continue;
-    map.set(st, val.includes('postmark') ? 'postmark' : 'receipt');
+    if (!val) continue;
+    deadlines.set(st, val.includes('postmark') ? 'postmark' : 'receipt');
   }
-  if (map.size > 0) return map;
+  if (fixes.size === 0) {
+    for (const c of store.countiesByYear.get(targetYear) ?? []) {
+      if (c.lifMailCure !== null) fixes.set(c.stateAbbr, c.lifMailCure);
+    }
+  }
+  if (deadlines.size > 0) return { deadlines, fixes };
 
   const electionCutoff = `${targetYear}-11-08`;
   const sorted = [...store.lawEvents]
@@ -75,9 +86,9 @@ async function deadlineByState(
     const st = str(e.State_Abbr).toUpperCase();
     const val = `${str(e.value) || str(e.policy_value)} ${str(e.notes)}`.toLowerCase();
     if (!st) continue;
-    map.set(st, val.includes('postmark') ? 'postmark' : 'receipt');
+    deadlines.set(st, val.includes('postmark') ? 'postmark' : 'receipt');
   }
-  return map;
+  return { deadlines, fixes };
 }
 
 /** Builds Act 1 (`MailEssayAct1`) input from `usps-rto-county-exposure-2026`, `nc-mail-arrival-county-race-k11`, `law-in-force-elections`, and `CoreStore`. */
@@ -86,7 +97,7 @@ export async function buildTopicMailEssayInput(
   loadOptional: typeof loadOptionalParquetTable = loadOptionalParquetTable,
   loadZips: typeof loadZipPlaces = loadZipPlaces,
 ): Promise<Act1MailEssayInput | null> {
-  const [rtoRows, ncRows, zipRows, deadlines] = await Promise.all([
+  const [rtoRows, ncRows, zipRows, { deadlines, fixes }] = await Promise.all([
     loadOptional<Row>('usps-rto-county-exposure-2026', [
       'county_fips_2022', 'State_Abbr', 'county_name',
       'res_weighted_dist_to_hub_miles', 'rto_gt50mi_res_share',
@@ -97,23 +108,22 @@ export async function buildTopicMailEssayInput(
       'ballots_rejected_total', 'rej_postal_late', 'rej_signature_witness_envelope',
     ]),
     loadZips().catch(() => [] as Array<Record<string, string>>),
-    deadlineByState(store, store.latestYear, loadOptional),
+    mailRulesByState(store, store.latestYear, loadOptional),
   ]);
 
-  const zipPrefixesByFips = new Map<string, Set<string>>();
+  const zipsByFips = new Map<string, Set<string>>();
   for (const zr of zipRows) {
-    const z5 = str(zr.zip5).replace(/\D/g, '').padStart(5, '0');
-    const prefix3 = z5.slice(0, 3);
-    if (z5.length !== 5 || !/^\d{3}$/.test(prefix3)) continue;
+    const z5 = str(zr.zip5);
+    if (!/^\d{5}$/.test(z5)) continue;
     for (const part of str(zr.counties).split(' ')) {
       const fips = part.split(':')[0]?.trim() ?? '';
       if (!/^\d{5}$/.test(fips)) continue;
-      let set = zipPrefixesByFips.get(fips);
+      let set = zipsByFips.get(fips);
       if (!set) {
         set = new Set<string>();
-        zipPrefixesByFips.set(fips, set);
+        zipsByFips.set(fips, set);
       }
-      set.add(prefix3);
+      set.add(z5);
     }
   }
 
@@ -127,31 +137,40 @@ export async function buildTopicMailEssayInput(
   const counties: CountyMailExposureRow[] = [];
   for (const r of rtoRows) {
     const abbr = str(r.State_Abbr).toUpperCase();
-    const fips = str(r.county_fips_2022).padStart(5, '0');
+    const fips = normalizeFips(r.county_fips_2022);
     if (!is50StateOrDc(store, abbr) || !/^\d{5}$/.test(fips)) continue;
     const distanceMiles = cleanNumeric(r.res_weighted_dist_to_hub_miles);
     const rtoShare = cleanNumeric(r.rto_gt50mi_res_share, { maxRate: 1 });
     if (distanceMiles === null || rtoShare === null) continue;
 
     const rec = store.countyYearMap.get(`${store.latestYear}:${fips}`);
-    const returned = contradicted.has(fips) ? null : (rec?.mailRet ?? null);
-    // As on the county's own page, a county without a share of rejected ballots has none of late ones.
-    const shareOfReturned = (rejected: number | null | undefined) =>
-      rec?.rates.mail_rejection_rate?.value != null && rejected != null && returned ? Math.min(1, rejected / returned) : null;
-    const hasDropboxAccess = Boolean((rec?.dropboxes ?? 0) > 0 || (rec?.dropboxShare ?? 0) > 0);
+    // Keep contradictory offices and counties without a usable rejection rate out of every mail share.
+    const mailReturnedCount = contradicted.has(fips) ? null : (rec?.mailRet ?? null);
+    const hasRejectionRate = rec?.rates.mail_rejection_rate?.value != null;
+    const mailLateRejectedCount = hasRejectionRate ? (rec?.mailRejLate ?? null) : null;
+    const mailSignatureRejectedCount = hasRejectionRate ? (rec?.mailRejMismatch ?? null) : null;
+    const mailBallotShare = pairedBallotRate(mailReturnedCount, rec?.turnoutTot ?? null);
+    // A zero share of returns via drop box alone says nothing about availability.
+    const count = cleanNumeric(rec?.dropboxes);
+    const hasDropboxAccess = count != null ? count > 0 : (rec?.dropboxShare ?? 0) > 0 ? true : null;
+    const zipCodes = [...(zipsByFips.get(fips) ?? [])].sort();
 
     counties.push({
       countyFips: fips,
       countyName: store.countiesByFips.get(fips)?.name ?? str(r.county_name) ?? fips,
       stateAbbr: abbr,
-      zipPrefixes: [...(zipPrefixesByFips.get(fips) ?? [])].sort(),
+      zipCodes,
+      zipPrefixes: [...new Set(zipCodes.map((zip) => zip.slice(0, 3)))],
+      mailReturnedCount,
+      mailLateRejectedCount,
+      mailSignatureRejectedCount,
       distanceMiles,
       rtoGt50MiShare: rtoShare,
-      mailBallotShare: returned !== null && rec?.turnoutTot ? Math.min(1, returned / rec.turnoutTot) : null,
+      mailBallotShare,
       hasDropboxAccess,
-      deadlineRule: deadlines.get(abbr) ?? 'receipt',
-      lateRejectionRate: shareOfReturned(rec?.mailRejLate),
-      signatureMismatchRate: shareOfReturned(rec?.mailRejMismatch),
+      deadlineRule: deadlines.get(abbr) ?? null,
+      lateRejectionRate: pairedBallotRate(mailLateRejectedCount, mailReturnedCount),
+      signatureMismatchRate: pairedBallotRate(mailSignatureRejectedCount, mailReturnedCount),
     });
   }
 
@@ -173,13 +192,14 @@ export async function buildTopicMailEssayInput(
   for (const r of ncRows) {
     const yr = intOrNull(r.Year);
     if (!chosenNcYear || yr !== chosenNcYear) continue;
-    if (boolVal(r.k_suppressed) === true || str(r.race) === 'ALL_SUPPRESSED') {
+    if (boolVal(r.k_suppressed) !== false || str(r.race) === 'ALL_SUPPRESSED') {
       upstreamSuppressedGroupCount += 1;
       continue;
     }
     const race = str(r.race);
     const ethnicity = str(r.ethnicity) || 'ALL';
-    if (!race) continue;
+    const countyFips = normalizeFips(r.county_fips_2022);
+    if (!race || !/^\d{5}$/.test(countyFips)) continue;
 
     const ballotsSent = intOrNull(r.ballots_sent);
     const ballotsReturned = intOrNull(r.ballots_returned);
@@ -204,7 +224,7 @@ export async function buildTopicMailEssayInput(
 
     ncRaceRows.push({
       year: yr,
-      countyFips: str(r.county_fips_2022).padStart(5, '0'),
+      countyFips,
       countyName: str(r.county_name) || str(r.county_fips_2022),
       mailChannel: str(r.mail_channel) || 'domestic_mail',
       race,
@@ -220,12 +240,19 @@ export async function buildTopicMailEssayInput(
     });
   }
 
-  if (counties.length === 0 && ncRaceRows.length === 0) return null;
+  // Never serialize a small count to the browser, even when the chart would hide it.
+  const safe = applyK11CureSuppression(ncRaceRows);
+  const publicRows = safe.rows.filter((r): r is NcMailRaceSuppressedRow & NcMailRaceInputRow => !r.isSuppressed);
+  const reports = (store.countiesByYear.get(store.latestYear) ?? []).filter((r) => is50StateOrDc(store, r.stateAbbr));
+  const nationalNoCureSummary = nationalMailComparison(store.latestYear, reports, fixes);
+  if (!counties.length && !ncRaceRows.length && !nationalNoCureSummary && !upstreamSuppressedGroupCount) return null;
   return {
     counties,
-    ncRaceRows,
+    electionYear: store.latestYear,
+    nationalNoCureSummary,
+    ncRaceRows: publicRows,
     ncElectionYear: chosenNcYear,
-    upstreamSuppressedGroupCount,
+    upstreamSuppressedGroupCount: upstreamSuppressedGroupCount + ncRaceRows.length - publicRows.length,
   };
 }
 
@@ -245,8 +272,6 @@ function classifyEricGroup(store: CoreStore, stateAbbr: string): EricGroup {
   return joinedBy2024 ? 'eric_stayed' : 'never_eric';
 }
 
-const NOTICE_COUNTS = ['regist_tot', 'confnotc_tot', 'confnotc_unret', 'remov_moved'] as const;
-
 /**
  * Builds Act 2 (`EricEssayAct2`) input from 2020 & 2024 `timeseries` confirmation notices and `ericTimeline`.
  * Applies `answers/assets/corrections.csv` Rule 3 blanking, strictly pairs `regist_tot` with `confnotc_tot`,
@@ -258,7 +283,10 @@ export async function buildTopicVoterRollEssayInput(
   loadOptional: typeof loadOptionalParquetTable = loadOptionalParquetTable,
   loadCorrectionsFn: typeof loadCorrections = loadCorrections,
 ): Promise<Act2VoterRollInput | null> {
-  const tsCols = ['Year', 'State_Abbr', 'FIPSCode', 'Jurisdiction_Name', ...NOTICE_COUNTS];
+  const tsCols = [
+    'Year', 'State_Abbr', 'FIPSCode', 'Jurisdiction_Name', 'county_fips',
+    'regist_tot', 'confnotc_tot', 'confnotc_unret', 'remov_moved',
+  ];
   const [ts2020, ts2024] = await Promise.all([
     loadOptional<Row>('timeseries', tsCols, { year: 2020 }),
     loadOptional<Row>('timeseries', tsCols, { year: 2024 }),
@@ -266,121 +294,102 @@ export async function buildTopicVoterRollEssayInput(
   const tsRows = [...ts2020, ...ts2024];
   if (tsRows.length === 0) return null;
 
-  const blanked = blankedNumbers(loadCorrectionsFn(), NOTICE_COUNTS);
+  const blanks = buildCorrectionBlankIndex(loadCorrectionsFn());
 
-  const agg = new Map<
-    string,
-    {
-      year: 2020 | 2024;
-      stateAbbr: string;
-      pairedRegisteredVoters: number;
-      pairedConfnotcTot: number;
-      hasPairedTot: boolean;
-      cleanConfnotcUnret: number;
-      hasCleanUnret: boolean;
-      movedRemovals: number;
-      hasMoved: boolean;
-      impossibleCounties: ImpossibleCountyNoticeFiling[];
-    }
-  >();
+  const officeCounty = new Map<string, string>();
+  for (const [key, offices] of store.officesByStateYear) {
+    for (const o of offices) if (o.countyFips) officeCounty.set(`${key}:${o.code}`, o.countyFips);
+  }
+  const agg = new Map<string, {
+    registered: number;
+    sent: number;
+    pairedUnretNum: number;
+    pairedUnretDen: number;
+    moved: Map<string, number | null>;
+    impossibleCounties: ImpossibleCountyNoticeFiling[];
+  }>();
 
   for (const r of tsRows) {
     const yr = Number(r.Year);
     if (yr !== 2020 && yr !== 2024) continue;
     const abbr = str(r.State_Abbr).toUpperCase();
     if (!is50StateOrDc(store, abbr)) continue;
-
+    const key = `${yr}:${abbr}`;
     const rawFips = str(r.FIPSCode);
     const rawName = str(r.Jurisdiction_Name);
+    const officeKey = `${key}:${rawFips}`;
+    const county = officeCounty.get(officeKey) ?? blanks.officeCounty.get(officeKey) ?? normalizeFips(r.county_fips);
+    const field = (name: NoticeField) =>
+      isFieldBlanked(blanks, yr, abbr, rawFips, rawName, county, name) ? null : cleanNumeric(r[name]);
+    const reg = field('regist_tot');
+    const tot = field('confnotc_tot');
+    const unret = field('confnotc_unret');
     const rawTot = cleanNumeric(r.confnotc_tot);
     const rawUnret = cleanNumeric(r.confnotc_unret);
-
-    const leftOut = new Set([...blanked.onRow(r), ...blanked.inTotal(yr, rawFips.slice(0, 5))]);
-    const kept = (count: (typeof NOTICE_COUNTS)[number]) => (leftOut.has(count) ? null : cleanNumeric(r[count]));
-    const [reg, tot, unret, moved] = [kept('regist_tot'), kept('confnotc_tot'), kept('confnotc_unret'), kept('remov_moved')];
-
-    const key = `${yr}:${abbr}`;
     const entry = agg.get(key) ?? {
-      year: yr,
-      stateAbbr: abbr,
-      pairedRegisteredVoters: 0,
-      pairedConfnotcTot: 0,
-      hasPairedTot: false,
-      cleanConfnotcUnret: 0,
-      hasCleanUnret: false,
-      movedRemovals: 0,
-      hasMoved: false,
-      impossibleCounties: [],
+      registered: 0, sent: 0, pairedUnretNum: 0, pairedUnretDen: 0,
+      moved: new Map<string, number | null>(), impossibleCounties: [] as ImpossibleCountyNoticeFiling[],
     };
-
-    // Strict paired numerator/denominator: only sum regist_tot on offices reporting valid confnotc_tot.
-    if (reg !== null && reg > 0 && tot !== null && tot >= 0) {
-      entry.pairedRegisteredVoters += reg;
-      entry.pairedConfnotcTot += tot;
-      entry.hasPairedTot = true;
-    }
-
-    // Rule 1 + Rule 3: detect impossible filings from as-filed counts (before corrections blanking)
-    // so as-filed evidence stays visible in `impossibleCounties`, while excluding them from totals.
+    // Keep evidence from the original columns even when a correction removes the value.
     const isAsFiledImpossible = rawTot !== null && rawUnret !== null && rawUnret > rawTot;
     if (isAsFiledImpossible) {
-      const fipsDigits = rawFips.replace(/\D/g, '');
       entry.impossibleCounties.push({
-        countyFips: fipsDigits.length >= 5 ? fipsDigits.slice(0, 5) : `${abbr}_OFFICE`,
-        countyName: rawName || fipsDigits || abbr,
-        filedUnreturned: Math.round(rawUnret),
-        filedTotalSent: Math.round(rawTot),
+        countyFips: county || rawFips || rawName,
+        countyName: store.countiesByFips.get(county)?.name || rawName || abbr,
+        filedUnreturned: rawUnret,
+        filedTotalSent: rawTot,
       });
-    } else if (unret !== null && unret >= 0 && tot !== null && tot >= 0) {
-      entry.cleanConfnotcUnret += unret;
-      entry.hasCleanUnret = true;
     }
-
-    if (moved !== null && moved >= 0) {
-      entry.movedRemovals += moved;
-      entry.hasMoved = true;
+    if (reg !== null && reg > 0 && tot !== null) {
+      entry.registered += reg;
+      entry.sent += tot;
+      if (unret !== null && unret >= 0 && tot > 0 && !isAsFiledImpossible) {
+        entry.pairedUnretNum += unret;
+        entry.pairedUnretDen += tot;
+      }
+    }
+    if (/^\d{5}$/.test(county)) {
+      const moved = blanks.stateTotal.get(key)?.has('remov_moved') ? null : field('remov_moved');
+      const prior = entry.moved.get(county);
+      entry.moved.set(county, moved === null || prior === null ? null : (prior ?? 0) + moved);
     }
     agg.set(key, entry);
   }
 
   const rows: EricNoticeStateRow[] = [];
-  const stateUsable = (yr: 2020 | 2024, abbr: string): boolean => {
-    const leftOut = blanked.inTotal(yr, abbr);
-    if (leftOut.has('regist_tot') || leftOut.has('confnotc_tot')) return false;
-    const e = agg.get(`${yr}:${abbr}`);
-    return Boolean(e && e.hasPairedTot && e.pairedRegisteredVoters > 0);
+  const excludedExitStates: string[] = [];
+  const usable = (key: string) => {
+    const fields = blanks.stateTotal.get(key);
+    return !fields?.has('regist_tot') && !fields?.has('confnotc_tot') && (agg.get(key)?.registered ?? 0) > 0;
   };
-
-  const statesWithBothYears = new Set(
-    [...agg.values()]
-      .filter((e) => e.year === 2024 && stateUsable(2024, e.stateAbbr) && stateUsable(2020, e.stateAbbr))
-      .map((e) => e.stateAbbr),
-  );
-
-  for (const abbr of [...statesWithBothYears].sort()) {
+  for (const [abbr, state] of store.statesByAbbr) {
+    if (state.isTerritory) continue;
     const ericGroup = classifyEricGroup(store, abbr);
-    const stateName = store.statesByAbbr.get(abbr)?.name ?? abbr;
-    for (const yr of [2020, 2024] as const) {
-      const e = agg.get(`${yr}:${abbr}`)!;
-      const leftOut = blanked.inTotal(yr, abbr);
-      const unretBlanked = leftOut.has('confnotc_unret');
-      const movedBlanked = leftOut.has('remov_moved');
+    const before = `2020:${abbr}`;
+    const after = `2024:${abbr}`;
+    if (!usable(before) || !usable(after)) {
+      if (ericGroup === 'eric_exit') excludedExitStates.push(state.name);
+      continue;
+    }
+    const moved = matchMovedCounties(agg.get(before)!.moved, agg.get(after)!.moved);
+    for (const year of [2020, 2024] as const) {
+      const key = `${year}:${abbr}`;
+      const e = agg.get(key)!;
+      const paired = e.pairedUnretDen > 0 && !blanks.stateTotal.get(key)?.has('confnotc_unret');
       rows.push({
-        year: yr,
-        stateAbbr: abbr,
-        stateName,
-        ericGroup,
-        registeredVoters: Math.round(e.pairedRegisteredVoters),
-        confnotcTot: e.hasPairedTot ? Math.round(e.pairedConfnotcTot) : null,
-        confnotcUnret: !unretBlanked && e.hasCleanUnret ? Math.round(e.cleanConfnotcUnret) : null,
-        movedRemovals: !movedBlanked && e.hasMoved ? Math.round(e.movedRemovals) : null,
+        year, stateAbbr: abbr, stateName: state.name, ericGroup,
+        registeredVoters: e.registered, confnotcTot: e.sent,
+        confnotcUnret: paired ? e.pairedUnretNum : null,
+        pairedUnretNum: paired ? e.pairedUnretNum : null,
+        pairedUnretDen: paired ? e.pairedUnretDen : null,
+        movedRemovals: moved.matchedCount ? (year === 2020 ? moved.moved2020 : moved.moved2024) : null,
+        movedMatchedCountyCount: moved.matchedCount,
+        movedTotalCountyCount: moved.totalCount,
         ...(e.impossibleCounties.length > 0 ? { impossibleCounties: e.impossibleCounties } : {}),
       });
     }
   }
-
-  if (rows.length === 0) return null;
-  return { rows, hideOhio: false };
+  return rows.length ? { rows, hideOhio: false, excludedExitStates: excludedExitStates.sort() } : null;
 }
 
 function vendorReference(row: Row): Se2EntityRef | undefined {
