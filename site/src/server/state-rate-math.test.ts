@@ -192,6 +192,22 @@ test('an office that the question does not apply to is told apart from a blank o
   assert.deepEqual(withCode(null), { state: [null, 0.8, 'few_counties'], county: 'not_reported' });
 });
 
+test("the few offices that a question applies to can't speak for their state", () => {
+  // As in Alabama in 2016: 66 of 67 counties said that voters taken off for not voting didn't apply to them, and the state had the 0 of the last.
+  const applies = office(400, { registered: 400, removedNotVoting: 0 });
+  const not = (size: number) => office(size, { registered: size, removedNotVoting: null, notApplicable: new Set(['removedNotVoting']) });
+  const state = (...others: Office[]) => {
+    const { value, missing } = addUp([applies, ...others], 'nonvoting_removal_rate', 'state');
+    return [value, missing];
+  };
+  assert.deepEqual(state(not(400)), [0, null], 'half of the voters is enough');
+  assert.deepEqual(state(not(401)), [null, 'mostly_not_applicable']);
+  assert.match(whyMissing('mostly_not_applicable', 'nonvoting_removal_rate', 2016, 'Alabama').sentence, /most of the voters in Alabama answered that this question does not apply/);
+  // Where nobody has a number, the question just doesn't apply. And a county's towns skip it where they had nothing to count.
+  assert.equal(addUp([not(400), not(401)], 'nonvoting_removal_rate', 'state').missing, 'not_applicable');
+  assert.equal(addUp([applies, not(401)], 'nonvoting_removal_rate').value, 0);
+});
+
 test('a code stays with its own row where two rows have the same code and name, whichever comes first', () => {
   const small = (n: number, voters: number, counts: Record<string, number> = {}) =>
     ({ eavs_row_id: `2024|AL|0100300000|SMALL|${n}`, FIPSCode: '0100300000', Jurisdiction_Name: 'SMALL', regist_tot: voters, ...counts });
@@ -486,7 +502,7 @@ test('"Show the numbers" opens the formulas, the codes and the technical terms, 
   assert.equal(value(/^EAC formula/), '14.63% (1,200 ÷ 8,200)');
   assert.equal(value(/^CLC formula/), '12.77% (1,200 ÷ 9,400)');
   assert.equal(value(/A1b/), '17.14% (1,200 ÷ 7,000)');
-  assert.equal(value(/^Office did not report \(−99\)$/), '10.0% of voters');
+  assert.equal(value(/^Office has no number for this \(−99\)$/), '10.0% of voters');
   assert.equal(value(/^Left blank in the survey file$/), '8.0% of voters');
   assert.equal(value(/^Largest county without a number$/), 'County 5, 10.0% of voters');
   assert.equal(value(/−88/), undefined);

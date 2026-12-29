@@ -36,6 +36,7 @@ places_still_there,transparency_scorecard_jurisdiction survey_answer_codes,2024,
 places_still_there,mart_8_cd_rollups_cvr_forensics,2024,CT,0901 0902 0903 0904 0905,"The federal survey file has no answer on mail ballots returned for any town, so there is no rejection rate."
 places_still_there,mart_8_cd_rollups_cvr_forensics,2024,HI,1501 1502,"The counties in the district had no provisional ballots, so there is no rejection rate."
 places_still_there,mart_8_cd_rollups_cvr_forensics,2024,MI,2607 2610 2611,"The counties in the district had no provisional ballots, so there is no rejection rate."
+places_still_there,mart_8_cd_rollups_cvr_forensics,2024,FL,1220 1225,"Broward County, the only one in the district, counted 269,777 mail ballots but reported only 266,208 sent back, so there is no rejection rate."
 places_still_there,mart_8_cd_rollups_cvr_forensics,2024,UT,4901,"The federal survey file has no answer on voters removed for Salt Lake County, the only one in the district."
 places_still_there,mart_8_cd_rollups_cvr_forensics,2024,CA,0633,Left out on purpose. San Bernardino County took far fewer people off its list than usual.
 places_still_there,mart_8_cd_rollups_cvr_forensics,2024,TX,4816,"Left out on purpose. El Paso County's ballots are 14,000 above its votes for president."

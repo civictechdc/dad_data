@@ -165,8 +165,9 @@ test('Invariant 3: Every Finding is internally mathematically self-consistent', 
     assert.equal(f.checksAgree, actualAgree, `${f.id}: checksAgree mismatch`);
     assert.equal(f.checksTotal, f.checks.length, `${f.id}: checksTotal mismatch`);
 
-    // Headline value matches latest point in trend series when both exist
-    if (f.value !== null && f.series.length > 0) {
+    // Headline value matches latest point in trend series when both exist. The one on missing answers draws only the
+    // questions that every survey asked, and says so: its headline counts all of the newest survey's.
+    if (f.value !== null && f.series.length > 0 && !f.id.startsWith('pattern-missing-reporting-')) {
       const last = f.series[f.series.length - 1];
       if (last && last.value !== null) {
         assert.ok(

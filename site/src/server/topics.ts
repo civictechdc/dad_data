@@ -259,6 +259,7 @@ export const DATA_LIBRARY_THEMES: CuratedThemeDef[] = [
       'sentinel-voter-churn-k11',
       'mcdonald-eric-ebu-rct-summary',
       'mart-3-list-maintenance-policy',
+      'continuity-series-state',
     ],
   },
   {
@@ -313,11 +314,13 @@ export const DATA_LIBRARY_THEMES: CuratedThemeDef[] = [
     aliases: [
       'transparency-scorecard-state',
       'transparency-scorecard-jurisdiction',
+      'transparency-trend-state',
       'timeseries',
       'policy-survey',
       'survey-inconsistent-numbers',
       'survey-changed-values',
       'survey-unanswered-numbers',
+      'survey-answer-codes',
       'survey-unusual-numbers',
       ELECTION_RECORD_TABLES.results,
       ELECTION_RECORD_TABLES.coverage,

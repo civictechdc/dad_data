@@ -11,6 +11,7 @@ import { MAX_MISSING_COUNTY_SHARE, MIN_COVERAGE, partialShare, type Area } from 
 export const MISSING_LABEL: Record<Missing, string> = {
   not_reported: 'No number',
   not_applicable: EAVS_SENTINEL_LABELS.not_applicable,
+  mostly_not_applicable: 'Does not apply in most places',
   not_available: EAVS_SENTINEL_LABELS.not_available,
   inconsistent: INCONSISTENT,
   worked_out: 'Not a real count',
@@ -67,6 +68,11 @@ export function whyMissing(missing: Missing, key: string, year: number, place: s
       return {
         label,
         sentence: `This question does not apply to ${place} in ${year}. That is not the same as zero, or as no answer.`,
+      };
+    case 'mostly_not_applicable':
+      return {
+        label,
+        sentence: `Offices with most of the voters in ${place} answered that this question does not apply to them in ${year}. The rest are too few to give one number for all of it.`,
       };
     case 'not_available':
       return {

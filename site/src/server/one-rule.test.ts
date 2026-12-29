@@ -131,9 +131,10 @@ test('a state is not said to have sent no poll workers when its offices did', as
     const key = 'voters_per_pollworker';
     if (computeStateMetric(store, abbr, year, key).missing !== 'not_reported') continue;
     const [counties, towns] = [(store.countiesByYear.get(year) ?? []).filter((c) => c.stateAbbr === abbr), store.vcuByStateYear.get(`${year}:${abbr}`) ?? []];
-    // Places where almost everyone votes by mail take nothing away from the state's number.
-    for (const c of counties) assert.match(getMetricFromCounty(c, key).missing!, /not_reported|none_to_count/, `${where} ${c.fips}`);
-    for (const v of towns) assert.match(getMetricFromVcu(v, key).missing!, /not_reported|none_to_count/, `${where} ${v.canonicalGeoId}`);
+    // Places where almost everyone votes by mail take nothing away from the state's number. Nor is a code a number: -99 or -88.
+    const sentNone = /^(not_reported|not_available|not_applicable|none_to_count)$/;
+    for (const c of counties) assert.match(getMetricFromCounty(c, key).missing!, sentNone, `${where} ${c.fips}`);
+    for (const v of towns) assert.match(getMetricFromVcu(v, key).missing!, sentNone, `${where} ${v.canonicalGeoId}`);
   }
   const mississippi = (await getStateDetail('MS', 2022))!.measures.find((m) => m.key === 'voters_per_pollworker')!;
   assert.equal(mississippi.formattedValue, 'Not a real count');
