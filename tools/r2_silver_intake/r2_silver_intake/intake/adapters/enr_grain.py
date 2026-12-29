@@ -84,13 +84,15 @@ def _boolean_flags(column: pd.Series, default: bool | pd.Series) -> pd.Series:
         return column.fillna(default).astype(bool)
     if pd.api.types.is_numeric_dtype(column):
         # A missing cell can promote an integer 0/1 column to floating point.
+        missing = column.isna()
         flags = column.map({1: True, 0: False})
     else:
         tokens = column.astype("string").str.strip().str.lower()
+        missing = column.isna() | tokens.eq("")
         flags = tokens.map({"true": True, "1": True, "false": False, "0": False})
-    if (column.notna() & flags.isna()).any():
+    if (~missing & flags.isna()).any():
         raise ValueError(f"Invalid {column.name} flag, expected true, false, 1 or 0")
-    return flags.where(flags.notna(), default).astype(bool)
+    return flags.where(~missing, default).astype(bool)
 
 
 def normalize_reporting_grain(df: pd.DataFrame) -> None:
@@ -162,12 +164,12 @@ def _infer_jurisdiction_level(
     ).strip()
     if st in ("IL", "MO") and (jlow in _IL_MO_INDEP_BOARDS or board_key in _IL_MO_INDEP_BOARDS):
         return "local"
+    if jlow.endswith(" county") or " and county " in jlow:
+        return "county"
     if jlow.startswith(_LOCAL_JUR_PREFIXES) or jlow.endswith(
         (" city", " township", " town", " village", " borough")
     ):
         return "local"
-    if jlow.endswith(" county"):
-        return "county"
     if st in _NEW_ENGLAND_STATES:
         return "local"
     return "county"
@@ -267,17 +269,28 @@ def mark_enhancedvoting_summaries(sections: list[EnhancedVotingSection]) -> None
 
     results = [s for s in sections if not s.from_local_results]
     local = [s for s in sections if s.from_local_results]
-    for section in sections:
+    result_names: dict[str, set[str]] = defaultdict(set)
+    for section in results:
+        result_names[section.level].add(_norm(section.name))
+    for section in results:
+        for scope in _parent_scopes(section, result_names, multiple_results=len(results) > 1):
+            index_detail(scope, section)
+    for section in local:
         for scope in _parent_scopes(section, names, multiple_results=len(results) > 1):
             index_detail(scope, section)
     # A jurisdiction can be repeated verbatim in localResults. Only the copy in
     # results is a rollup, so finish flagging localResults before indexing those copies.
     for section in local:
         flag(section)
-    result_scopes = {s.scope for s in results}
-    for section in local:
-        if section.scope in result_scopes:
-            index_detail(section.scope, section)
+    if len(results) == 1:
+        # In single-results EnhancedVoting exports, every localResults entry is subordinate.
+        for section in local:
+            index_detail(results[0].scope, section)
+    else:
+        result_scopes = {s.scope for s in results}
+        for section in local:
+            if section.scope in result_scopes:
+                index_detail(section.scope, section)
     for section in results:
         flag(section)
 

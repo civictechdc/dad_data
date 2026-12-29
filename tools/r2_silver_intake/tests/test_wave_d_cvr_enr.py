@@ -883,3 +883,69 @@ def test_underscore_write_in_ids_and_reporting_view_export() -> None:
     assert df.choice_id.str.startswith("writein:").tolist() == [True, True, False, False]
     assert reporting_view(df).jurisdiction_level.tolist() == ["municipality"] * 4
     assert df.jurisdiction_level.tolist() == ["local"] * 4
+
+
+def test_single_results_parent_covers_unnamed_same_level_and_local_parents() -> None:
+    unnamed_parent = _section("", 500)
+    del unnamed_parent["name"]
+    unnamed = parse_enhancedvoting_json(
+        {
+            "results": unnamed_parent,
+            "localResults": [_section("Fulton", 300), _section("DeKalb", 200)],
+        },
+        state_abbr="GA",
+        source_r2_key="raw/ga_unnamed.json",
+    )
+    assert unnamed.loc[~unnamed.is_summary, "votes"].sum() == 500
+    assert unnamed.loc[unnamed.jurisdiction_name == "", "is_summary"].all()
+
+    same_level = parse_enhancedvoting_json(
+        {
+            "results": _section("Fulton County", 500),
+            "localResults": [_section("Atlanta", 300), _section("Roswell", 200)],
+        },
+        state_abbr="GA",
+        source_r2_key="raw/ga_same_level.json",
+    )
+    assert same_level.loc[~same_level.is_summary, "votes"].sum() == 500
+    assert same_level.loc[same_level.jurisdiction_name == "Fulton County", "is_summary"].all()
+
+    local_parent = parse_enhancedvoting_json(
+        {
+            "results": _section("City of Detroit", 500),
+            "localResults": [_section("Absentee Counting Board", 500)],
+        },
+        state_abbr="MI",
+        source_r2_key="raw/mi_detroit.json",
+    )
+    assert local_parent.loc[local_parent.jurisdiction_name == "City of Detroit", "is_summary"].all()
+    assert not local_parent.loc[
+        local_parent.jurisdiction_name == "Absentee Counting Board", "is_summary"
+    ].any()
+
+
+def test_consolidated_city_counties_stay_county_and_blank_flags_default() -> None:
+    for label, st in (
+        ("City and County of San Francisco", "CA"),
+        ("City and County of Denver", "CO"),
+        ("City and County of Honolulu", "HI"),
+        ("City and County of Broomfield", "CO"),
+    ):
+        parsed = parse_enhancedvoting_json(
+            {"results": _section(label, 120)}, state_abbr=st, source_r2_key=f"raw/{st}.json"
+        )
+        assert parsed.jurisdiction_level.item() == "county", label
+
+    df = finalize_enr_frame(
+        [
+            dict(
+                vendor="clarity_summary_json",
+                choice_name="Alice",
+                votes=1,
+                is_summary="",
+                is_virtual_precinct="   ",
+            )
+        ]
+    )
+    assert df.is_summary.item() is True
+    assert df.is_virtual_precinct.item() is False
