@@ -28,7 +28,7 @@
         {"name": "canonical_geo_label", "logicalType": "string", "physicalType": "Utf8", "description": "Name of the county, city, or state.", "required": true},
         {"name": "election_label", "logicalType": "string", "physicalType": "Utf8", "description": "Election title recorded in the source file, when given."},
         {"name": "source_trust", "logicalType": "string", "physicalType": "Utf8", "description": "Provenance tier of the ballot-record archive.", "required": true, "quality": [{"id": "source_trust:known", "type": "library", "metric": "invalidValues", "arguments": {"validValues": ["civic_or_academic_reference", "official_or_primary", "unverified_third_party_mirror"]}, "mustBe": 0}]},
-        {"name": "reconciled_vs_official", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether ballot totals agreed closely with official vote totals.", "required": true},
+        {"name": "reconciled_vs_official", "logicalType": "boolean", "physicalType": "Boolean", "description": "True only for a published count from an official or primary source within 5% of the official benchmark. Always false when the count is hidden for privacy.", "required": true},
         {"name": "canonical_source_group", "logicalType": "string", "physicalType": "Utf8", "description": "Source group that supplied the archived ballot records.", "required": true},
         {"name": "residual_reporting_mode", "logicalType": "string", "physicalType": "Utf8", "description": "Whether the file separates blank and over-marked votes, combines them, or lists only candidate selections.", "required": true, "quality": [{"id": "residual_reporting_mode:known", "type": "library", "metric": "invalidValues", "arguments": {"validValues": ["candidate_selections_only", "combined_residual_only", "separable_explicit"]}, "mustBe": 0}]},
         {"name": "cvr_contest_scope", "logicalType": "string", "physicalType": "Utf8", "description": "Which contests appear in the ballot-record file.", "required": true},
@@ -47,7 +47,7 @@
         {"name": "n_contests", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "Number of distinct contests in the ballot records, including those excluded from the single-winner totals.", "required": true},
         {"name": "official_benchmark_votes", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0}, "description": "Official certified vote total used to check the ballot records."},
         {"name": "benchmark_eavs_turnout_tot", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0}, "description": "Federal election survey turnout count for the same place and year."},
-        {"name": "reconciliation_grade", "logicalType": "string", "physicalType": "Utf8", "description": "Agreement grade comparing ballot-record totals with official certified results.", "required": true, "quality": [{"id": "reconciliation_grade:known", "type": "library", "metric": "invalidValues", "arguments": {"validValues": ["overcount_quarantined", "partial_cvr", "reconciled_strict_1pct", "reconciled_within_5pct", "unbenchmarked", "undercount_partial_masked"]}, "mustBe": 0}]},
+        {"name": "reconciliation_grade", "logicalType": "string", "physicalType": "Utf8", "description": "How closely the ballot count agrees with official results, left empty when the count is hidden for privacy.", "quality": [{"id": "reconciliation_grade:known", "type": "library", "metric": "invalidValues", "arguments": {"validValues": ["overcount_quarantined", "partial_cvr", "reconciled_strict_1pct", "reconciled_within_5pct", "unbenchmarked", "undercount_partial_masked"]}, "mustBe": 0}]},
         {"name": "cvr_vs_official_ratio", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0}, "description": "Ratio of top-contest ballot evaluations to the official certified vote total."},
         {"name": "source_r2_key_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "Number of archived source files combined into this row.", "required": true}
       ],
@@ -65,6 +65,13 @@
           "query": "SELECT COUNT(*) FROM ${object} WHERE residual_reporting_mode = 'candidate_selections_only' AND (top_contest_residual_votes IS NOT NULL OR top_contest_residual_vote_rate IS NOT NULL OR all_contests_residual_votes IS NOT NULL OR all_contests_residual_vote_rate IS NOT NULL OR all_contests_undervotes IS NOT NULL OR all_contests_overvotes IS NOT NULL)",
           "mustBe": 0,
           "description": "Files that record only candidate selections leave blank and over-marked vote counts and rates empty."
+        },
+        {
+          "id": "privacy_masked_row_clean",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE top_contest_ballots_evaluated IS NULL AND (top_contest_residual_votes IS NOT NULL OR top_contest_residual_vote_rate IS NOT NULL OR writein_votes IS NOT NULL OR cvr_vs_official_ratio IS NOT NULL OR official_benchmark_votes IS NOT NULL OR benchmark_eavs_turnout_tot IS NOT NULL OR reconciliation_grade IS NOT NULL OR reconciled_vs_official IS DISTINCT FROM FALSE OR all_contests_ballot_evaluations IS NOT NULL OR all_contests_undervotes IS NOT NULL OR all_contests_overvotes IS NOT NULL OR all_contests_residual_votes IS NOT NULL OR all_contests_residual_vote_rate IS NOT NULL)",
+          "mustBe": 0,
+          "description": "When the top-contest total is hidden, leave related counts, rates, benchmarks and grades empty and mark the agreement flag false."
         }
       ]
     }

@@ -188,8 +188,8 @@
     "limitations": [
       "Ballot records from 38 states and D.C. do not represent the whole country. Voters may choose to skip a race farther down the ballot. Mail voters may get no scanner warning about too many marks.",
       "We keep official county records, civic references and third-party mirrors separate. Never add their counts together. They can cover the same ballots.",
-      "Some files list only candidate choices. Blank counts in those files mean we cannot tell how many contests voters skipped or over-marked. When the voting-method table hides a total for privacy, we also hide related counts, rates and benchmark figures here.",
-      "Check for incomplete records and differences from official vote totals. Unlabeled files that add ranks together are excluded when their ballot counts run more than 10% above official totals (or 15% above the common contest count without one). We flag rates or leave them blank when the counts disagree."
+      "Some files list only candidate choices. Blank counts in those files mean we cannot tell how many contests voters skipped or over-marked. When the voting-method table hides a total for privacy, we also hide related counts, rates, benchmarks and agreement grades here.",
+      "Check for incomplete records and differences from official vote totals. Unlabeled files that add ranks together are excluded when their ballot counts run more than 10% above official totals (or 15% above the common contest count without one). We flag rates or leave them blank when the counts disagree. For hidden totals, a false agreement flag protects privacy and does not indicate a mismatch."
     ],
     "publishers": ["state_county_cvrs", "third_party_cvr_mirrors", "eavs", "mit_county"]
   },

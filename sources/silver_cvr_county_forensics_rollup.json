@@ -50,7 +50,7 @@
         {"name": "canonical_geo_label", "logicalType": "string", "physicalType": "Utf8", "description": "Display name of the county, city, or state.", "required": true},
         {"name": "election_label", "logicalType": "string", "physicalType": "Utf8", "description": "Source election label when recorded."},
         {"name": "source_trust", "logicalType": "string", "physicalType": "Utf8", "description": "Provenance tier of the source archive.", "required": true},
-        {"name": "reconciled_vs_official", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether ballot totals reconciled within tolerance of official vote benchmarks.", "required": true},
+        {"name": "reconciled_vs_official", "logicalType": "boolean", "physicalType": "Boolean", "description": "True only for a published count from an official or primary source within 5% of the official benchmark. Always false when the count is hidden for privacy.", "required": true},
         {"name": "canonical_source_group", "logicalType": "string", "physicalType": "Utf8", "description": "Canonical source family for the archived cast vote records.", "required": true},
         {"name": "residual_reporting_mode", "logicalType": "string", "physicalType": "Utf8", "description": "Whether the file reports separate undervotes and overvotes, combined residuals, or candidate selections only.", "required": true},
         {"name": "cvr_contest_scope", "logicalType": "string", "physicalType": "Utf8", "description": "Which contests appear in the ballot-record file.", "required": true},
@@ -69,7 +69,7 @@
         {"name": "n_contests", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "Number of distinct contests in the ballot-record file.", "required": true},
         {"name": "official_benchmark_votes", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0}, "description": "Official certified benchmark vote count used for reconciliation."},
         {"name": "benchmark_eavs_turnout_tot", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0}, "description": "Federal survey turnout benchmark for comparison."},
-        {"name": "reconciliation_grade", "logicalType": "string", "physicalType": "Utf8", "description": "Agreement grade comparing ballot-record totals to official vote benchmarks.", "required": true},
+        {"name": "reconciliation_grade", "logicalType": "string", "physicalType": "Utf8", "description": "How closely the ballot count agrees with official results, left empty when the count is hidden for privacy."},
         {"name": "cvr_vs_official_ratio", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0}, "description": "Ratio of top-contest ballot evaluations to the official vote benchmark."},
         {"name": "source_r2_key_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "Number of archived Silver input files aggregated into this row.", "required": true}
       ]

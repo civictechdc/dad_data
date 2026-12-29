@@ -1,7 +1,7 @@
 # Ingestion Pod Brief (`docs/context/ingestion.md`)
 
 - **Owned paths:** `read.py`, `sources/*` (excl. `survey_*`), `shared/`, `functions/`, `project.ddk.json`, `sources.odps.json`, `limits.json`, `pyproject.toml`, `uv.lock`, `tests/test_read.py`, `tests/test_read_privacy.py`, `tests/test_contracts.py`, `tests/test_eric_membership.py`, `tests/test_precinct_towns.py`, `tests/test_notice_reason_shares.py`, `tests/test_state_survey_ratios.py`
-- **Last verified commit:** `4f95e44` with `dd-0rg5` (2026-12-29); counts of functions and tests at `0d5f8bb`
+- **Last verified commit:** `7f8edfa` with `dd-0rg5` review fixes (2026-12-29); counts of functions and tests at `0d5f8bb`
 - **Expert pod:** `expert-ingestion`
 - **Related briefs:** [INDEX.md](INDEX.md) · [TRADEOFFS.md](TRADEOFFS.md) · [answers.md](answers.md) · [quality-publish.md](quality-publish.md) · [eavs-upstream.md](eavs-upstream.md)
 
@@ -34,7 +34,7 @@ Shared SQL/metadata fragments live in `shared/` (28 files), and `limits.json` ca
 ## Invariants & Gotchas
 
 - **Zero value mutation in `read.py`:** Never add statistical cleaning, sentinel mapping, or type coercion inside `read.py`; encode cleaning in contract SQL.
-- **Ballot privacy.** The [method](../../sources/silver_cvr_ballot_method_rollup.json) and [forensics](../../sources/silver_cvr_county_forensics_rollup.json) mirrors can both have empty totals. Preserve those blanks through ingestion. The reader converts an empty `suppression_reason` to null.
+- **Ballot privacy.** A [method](../../sources/silver_cvr_ballot_method_rollup.json) total of zero is a reported value. A hidden total stays null, as do its agreement grades in the [ballot records](../../sources/silver_cvr_county_forensics_rollup.json) and [coverage](../../sources/silver_coverage_rollup.json) mirrors. The reader converts an empty `suppression_reason` to null.
 - **Fail-closed PII stop:** `refuse_private_file` normalizes incoming names with `column_name()` and refuses the entire file even when a contract selects only non-PII columns (or when keys appear in inactive `ranked_votes` `Original`/`Modified` dicts). Do not weaken `read.py:PRIVATE`.
 - **Wildcard ZIP hygiene:** `files_inside()` and `read_ranked_votes()` share `_matching_zip_members` / `_is_ignored_zip_member`, normalizing `\` -> `/` and skipping directories, `__MACOSX/`, `._*`, and `.DS_Store`, and raising `ValueError` when no real data member matches.
 - **Pre-commit `sha256` verification & missing-`raw` recovery:** `fetch()` rejects invalid/null/empty `sha256` pins before I/O, validates pinned `sha256` before committing `raw` (for non-`by_hand` downloads, via sibling temp staging + `os.replace`) or writing `record_file` (including `by_hand` files), and re-fetches/prompts whenever `raw` is missing even if `record_file` exists.

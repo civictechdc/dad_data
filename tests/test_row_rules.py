@@ -39,6 +39,9 @@ TABLES = {
             "SELECT * FROM right_rows UNION ALL SELECT * REPLACE (NULL AS county_total_ballots) FROM right_rows",
             """SELECT * REPLACE (111 AS county_total_ballots) FROM right_rows UNION ALL
                SELECT * REPLACE (false AS is_suppressed, 50 AS ballots_cast, 111 AS county_total_ballots) FROM right_rows""",
+            # Both counts and their complements are safe, but 50 + 50 is not 120.
+            """SELECT * REPLACE (false AS is_suppressed, 50 AS ballots_cast,
+               120 AS county_total_ballots) FROM right_rows""",
         ],
     ),
     "dim_cd_118.cd_name:unique": (

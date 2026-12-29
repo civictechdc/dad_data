@@ -194,7 +194,7 @@ def _finalize_cvr_tables(
         tuple(r[c] for c in CVR_FORENSICS_PK) for r in methods if r["county_total_ballots"] is None
     }
     if hidden:
-        mask = dict.fromkeys(CVR_TOTAL_MASK_COLUMNS)
+        mask = dict.fromkeys(CVR_TOTAL_MASK_COLUMNS) | {"reconciled_vs_official": False}
         forensics_rows = [
             r | mask if tuple(r[c] for c in CVR_FORENSICS_PK) in hidden else r
             for r in forensics_rows

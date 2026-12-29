@@ -1,7 +1,7 @@
-"""What can a reader deduce from the two published ballot tables?
+"""What can a reader deduce from ballot summaries, coverage and public benchmarks?
 
-Only the fixture calls the builder. The reader uses published values, no production
-guards, and the fact that every synthetic ballot appears in both contests.
+Only the fixture calls the builder. The reader knows the public turnout benchmark
+and that every synthetic ballot appears in both contests. It imports no guards.
 """
 
 from __future__ import annotations
@@ -12,16 +12,20 @@ import math
 import random
 from typing import Any
 
+import pyarrow as pa
 import pytest
 
 from r2_silver_intake.cli.silver_gold_rollup_cvr import _finalize_cvr_tables
+from r2_silver_intake.cli.silver_gold_rollup_enr_cov import _build_coverage_rollup
 
 Row = dict[str, Any]
 METHODS = ("mail_absentee", "provisional", "early_in_person", "in_person_ed", "other_or_all")
 KEY = ("Year", "State_Abbr", "geo_code", "election_type", "trust_lane")
 
 
-def readable_totals(methods: list[Row], county: Row | None) -> set[int]:
+def readable_totals(
+    methods: list[Row], county: Row | None, benchmark: float | None = None
+) -> set[int]:
     """Read totals directly or invert a published share, rate or turnout ratio."""
     totals = {m["county_total_ballots"] for m in methods if m["county_total_ballots"] is not None}
     for m in methods:
@@ -32,13 +36,9 @@ def readable_totals(methods: list[Row], county: Row | None) -> set[int]:
     if (top := county.get("top_contest_ballots_evaluated")) is not None:
         totals.add(round(top))
     if (ratio := county.get("cvr_vs_official_ratio")) is not None:
-        totals.add(round(ratio * county["official_benchmark_votes"]))
-    if county.get("reconciliation_grade") == "reconciled_strict_1pct":
-        benchmark = county.get("official_benchmark_votes") or county.get(
-            "benchmark_eavs_turnout_tot"
-        )
-        if benchmark and math.ceil(0.99 * benchmark) == math.floor(1.01 * benchmark):
-            totals.add(round(benchmark))
+        reference = benchmark if benchmark is not None else county["official_benchmark_votes"]
+        if reference is not None:
+            totals.add(round(ratio * reference))
     if (evaluations := county.get("all_contests_ballot_evaluations")) is not None:
         totals.add(round(evaluations / county["n_contests"]))
     for prefix, repeats in (("top_contest", 1), ("all_contests", county["n_contests"])):
@@ -49,7 +49,24 @@ def readable_totals(methods: list[Row], county: Row | None) -> set[int]:
     return totals
 
 
-def exposed_methods(methods: list[Row], county: Row | None = None) -> set[str]:
+def benchmark_ceiling(county: Row, benchmark: float, coverage_grade: str | None) -> int | None:
+    """Bound the integer total using a benchmark published outside the CVR tables."""
+    grades = {county.get("reconciliation_grade"), coverage_grade}
+    if "undercount_partial_masked" in grades:
+        return math.ceil(95 * benchmark / 100) - 1
+    if "reconciled_strict_1pct" in grades:
+        return math.floor(101 * benchmark / 100)
+    if "reconciled_within_5pct" in grades or county.get("reconciled_vs_official"):
+        return math.floor(105 * benchmark / 100)
+    return None
+
+
+def exposed_methods(
+    methods: list[Row],
+    county: Row | None = None,
+    benchmark: float | None = None,
+    coverage_grade: str | None = None,
+) -> set[str]:
     """Find small counts, or hidden counts pinned down exactly by subtraction."""
     exposed = set()
     known = {}
@@ -61,25 +78,37 @@ def exposed_methods(methods: list[Row], county: Row | None = None) -> set[str]:
         if known[name] is not None and 1 <= known[name] <= 10:
             exposed.add(name)
 
-    for total in readable_totals(methods, county):
+    totals = readable_totals(methods, county, benchmark)
+    bounds = set(totals)
+    if benchmark is None and county:
+        benchmark = county.get("official_benchmark_votes") or county.get(
+            "benchmark_eavs_turnout_tot"
+        )
+    if benchmark is not None:
+        ceiling = benchmark_ceiling(county or {}, benchmark, coverage_grade)
+        if ceiling is not None:
+            bounds.add(ceiling)
+    for total in bounds:
+        exact = total in totals
+        available = known.copy()
         for row in methods:
-            if row["ballot_share"] is not None:
-                known[row["voting_method_group"]] = round(total * row["ballot_share"])
-        for name, count in known.items():
-            others = [n for method, n in known.items() if method != name]
+            if exact and row["ballot_share"] is not None:
+                available[row["voting_method_group"]] = round(total * row["ballot_share"])
+        for name, count in available.items():
+            others = [n for method, n in available.items() if method != name]
             if count is None:
                 # Give every other unseen method one ballot. Could this one still have 11?
                 # A visible zero costs nothing. Count every hidden row, even a hidden zero.
                 most = total - sum(n if n is not None else 1 for n in others)
-                if None not in others or most < 11:
+                if (exact and None not in others) or most < 11:
                     exposed.add(name)
-            elif 1 <= count <= 10 or 1 <= total - count <= 10:
+            elif 1 <= count <= 10 or (exact and 1 <= total - count <= 10):
                 exposed.add(name)
     return exposed
 
 
 def published(
-    groups: list[tuple[int, ...]], *, benchmark: int = 1000
+    groups: list[tuple[int, ...]], *, benchmark: float = 1000, grades: tuple[str, ...] = ()
 ) -> list[tuple[list[Row], Row]]:
     """Build both Arrow outputs in one batch, pairing different trust lanes in each place."""
     raw, counties = [], []
@@ -102,9 +131,14 @@ def published(
             )
         total = sum(counts)
         residual = int(total > 0)
+        grade = grades[index] if grades else "unbenchmarked"
         counties.append(
             key
             | {
+                "source_trust": "official_or_primary"
+                if index % 2 == 0
+                else "civic_or_academic_reference",
+                "residual_reporting_mode": "separable_explicit",
                 "n_contests": 2,
                 "top_contest_name": "President",
                 "top_contest_ballots_evaluated": total,
@@ -119,7 +153,9 @@ def published(
                 "official_benchmark_votes": benchmark,
                 "benchmark_eavs_turnout_tot": benchmark,
                 "cvr_vs_official_ratio": total / benchmark,
-                "reconciliation_grade": "reconciled_strict_1pct" if total == benchmark else None,
+                "reconciliation_grade": grade,
+                "reconciled_vs_official": key["trust_lane"] == "official"
+                and grade.startswith("reconciled_"),
             }
         )
     forensics, methods = _finalize_cvr_tables(counties, raw)
@@ -175,12 +211,48 @@ def test_a_zero_can_remain_visible_and_a_share_can_undo_a_mask() -> None:
     assert "early_in_person" in exposed_methods(rows)
 
 
-def test_a_close_match_to_a_small_benchmark_gives_an_exact_total() -> None:
-    [(rows, county)] = published([(5, 6)], benchmark=11)
-    assert county["reconciliation_grade"] == "reconciled_strict_1pct"
-    assert not exposed_methods(rows, county)
+@pytest.mark.parametrize(
+    ("counts", "benchmark", "grade", "ceiling"),
+    [
+        ((5, 6), 11, "reconciled_strict_1pct", 11),
+        # A fractional benchmark puts 11 in the 5% band outside the 1% band.
+        ((5, 6), 11.25, "reconciled_within_5pct", 11),
+        ((7,), 11, "undercount_partial_masked", 10),
+    ],
+)
+def test_public_benchmark_can_bound_a_hidden_total_without_either_local_copy(
+    counts: tuple[int, ...], benchmark: float, grade: str, ceiling: int
+) -> None:
+    other_grade = "reconciled_strict_1pct" if benchmark == 11 else "reconciled_within_5pct"
+    [(rows, county), (_, other)] = published(
+        [counts, (11,)], benchmark=benchmark, grades=(grade, other_grade)
+    )
+    assert county["official_benchmark_votes"] is county["benchmark_eavs_turnout_tot"] is None
+    # Coverage selects the official lane even when a lower-ranked archive has a grade.
+    assert other["reconciliation_grade"] == other_grade
+    for candidates in ([county, other], [other, county]):
+        [coverage] = _build_coverage_rollup(
+            pa.Table.from_pylist(candidates), pa.table({}), []
+        ).to_pylist()
+        assert not exposed_methods(rows, county, benchmark, coverage["cvr_reconciliation_grade"])
+        assert coverage["cvr_reconciliation_grade"] is None
+    assert county["reconciliation_grade"] is None
+    assert county["reconciled_vs_official"] is False
+    restored = county | {"reconciliation_grade": grade}
+    assert benchmark_ceiling(restored, benchmark, None) == ceiling
+    names = set(METHODS[: len(counts)])
+    assert exposed_methods(rows, restored, benchmark) == names
     for column in ("official_benchmark_votes", "benchmark_eavs_turnout_tot"):
-        assert exposed_methods(rows, county | {column: 11}) == {"mail_absentee", "provisional"}
+        assert exposed_methods(rows, restored | {column: benchmark}) == names
+    assert exposed_methods(rows, county, benchmark, coverage_grade=grade) == names
+    assert (
+        exposed_methods(
+            rows, county | {"cvr_vs_official_ratio": sum(counts) / benchmark}, benchmark
+        )
+        == names
+    )
+    if grade.startswith("reconciled_"):
+        assert exposed_methods(rows, county | {"reconciled_vs_official": True}, benchmark) == names
 
 
 def test_reader_finds_no_small_method_alone_or_with_forensics() -> None:
@@ -192,7 +264,7 @@ def test_reader_finds_no_small_method_alone_or_with_forensics() -> None:
     for counts, (rows, county) in zip(groups, published(groups), strict=True):
         assert len(rows) == len(counts)
         assert not exposed_methods(rows), counts
-        assert not exposed_methods(rows, county), counts
+        assert not exposed_methods(rows, county, benchmark=1000), counts
         assert county["n_contests"] == 2
         totals = readable_totals(rows, None)
         assert totals == readable_totals(rows, county), counts

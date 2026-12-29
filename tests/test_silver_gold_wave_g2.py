@@ -108,13 +108,14 @@ def _make_silver_fixtures(folder: Path, n_rows: int = 104) -> None:
         2: (None, [None]),
         3: (80, [80]),
         4: (320, [None, None]),
+        5: (0, [0]),
     }
     for i in range(n_rows):
         total, counts = examples.get(i, (1000, [1000]))
         grain = grains[i % len(grains)]
         lane, trust = lanes[i % len(lanes)]
         mode = modes[i % len(modes)]
-        grade = grades[i % len(grades)]
+        grade = grades[i % len(grades)] if total is not None else None
         st = "AK" if (grain == "state" and i == 3) else states[i % len(states)]
         yr = 2004 + 2 * (i // len(states))
         fips = f"24{i + 1:03d}" if grain == "county" else None
@@ -129,7 +130,7 @@ def _make_silver_fixtures(folder: Path, n_rows: int = 104) -> None:
             "trust_lane": lane,
             "county_fips_2022": fips,
         }
-        report_residuals = total is not None and mode != "candidate_selections_only"
+        report_residuals = total not in (0, None) and mode != "candidate_selections_only"
         separate = report_residuals and mode == "separable_explicit"
         forensics_rows.append(
             {
@@ -221,26 +222,21 @@ def _make_silver_fixtures(folder: Path, n_rows: int = 104) -> None:
 
     # 4. silver_coverage_rollup: city/county/state rows + PDF count conservation.
     cov_rows = []
-    for i in range(n_rows):
-        grain = grains[i % len(grains)]
-        st = "AK" if (grain == "state" and i == 3) else states[i % len(states)]
-        yr = 2004 + 2 * (i // len(states))
-        fips = f"24{i + 1:03d}" if grain == "county" else None
+    for county in forensics_rows:
+        official = county["trust_lane"] == "official"
         cov_rows.append(
             {
-                "Year": yr,
-                "State_Abbr": "MD" if grain == "county" else st,
-                "geo_code": fips
-                if fips
-                else (f"STATE:{st}" if grain == "state" else f"CITY:{i:03d}"),
-                "election_type": "general",
-                "county_fips_2022": fips,
-                "geo_grain": grain,
-                "canonical_geo_label": f"Place {i}",
-                "has_official_cvr": i % 2 == 0,
-                "has_mirror_cvr": i % 3 == 0,
-                "cvr_residual_reporting_mode": modes[i % len(modes)] if i % 2 == 0 else None,
-                "cvr_reconciliation_grade": grades[i % len(grades)] if i % 2 == 0 else None,
+                "Year": county["Year"],
+                "State_Abbr": county["State_Abbr"],
+                "geo_code": county["geo_code"],
+                "election_type": county["election_type"],
+                "county_fips_2022": county["county_fips_2022"],
+                "geo_grain": county["geo_grain"],
+                "canonical_geo_label": county["canonical_geo_label"],
+                "has_official_cvr": official,
+                "has_mirror_cvr": not official,
+                "cvr_residual_reporting_mode": county["residual_reporting_mode"],
+                "cvr_reconciliation_grade": county["reconciliation_grade"],
                 "has_enr": True,
                 "enr_is_certified_complete": True,
                 "enr_has_ballot_modes": True,
@@ -285,8 +281,13 @@ def test_cvr_privacy_columns_agree_across_source_and_answer_contracts() -> None:
         (
             "silver_cvr_county_forensics_rollup",
             "cvr_county_forensics_summary",
-            ["top_contest_ballots_evaluated", "all_contests_ballot_evaluations"],
+            [
+                "top_contest_ballots_evaluated",
+                "all_contests_ballot_evaluations",
+                "reconciliation_grade",
+            ],
         ),
+        ("silver_coverage_rollup", "silver_election_data_coverage", ["cvr_reconciliation_grade"]),
     ]:
         for path in (answers.ROOT / "sources" / f"{source}.json", answers.CONTRACTS[answer]):
             schema = json.loads(path.read_text())["schema"][0]
@@ -294,7 +295,7 @@ def test_cvr_privacy_columns_agree_across_source_and_answer_contracts() -> None:
             for name in nullable:
                 assert not props[name].get("required", False), (path, name)
             if "suppression_reason" in props:
-                assert props["county_total_ballots"]["logicalTypeOptions"]["minimum"] == 1
+                assert props["county_total_ballots"]["logicalTypeOptions"]["minimum"] == 0
                 rules = {r["id"]: r for r in props["suppression_reason"]["quality"]}
                 assert rules["suppression_reason:known"]["arguments"]["validValues"] == [
                     "k11_suppressed",
@@ -378,11 +379,16 @@ def test_wave_g2a_gold_tables_build_and_enforce_quality_gates(tmp_path: Path) ->
     assert any(r["geo_grain"] == "city" and r["county_fips_2022"] is None for r in forensics)
     methods = pq.read_table(out_dir / "cvr_county_ballot_method_summary.parquet").to_pylist()
     assert any(r["ballots_cast"] == 0 and r["ballot_share"] == 0 for r in methods)
+    [zero] = [r for r in methods if r["county_total_ballots"] == 0]
+    assert zero["ballots_cast"] == 0 and zero["ballot_share"] is None
+    assert not zero["is_suppressed"] and zero["suppression_reason"] == "rate_total_lt_100"
     hidden = [r for r in methods if r["county_total_ballots"] is None]
     assert len(hidden) == 3
     assert all(r["is_suppressed"] and r["suppression_reason"] == "k11_suppressed" for r in hidden)
     key = ("Year", "State_Abbr", "geo_code", "election_type", "trust_lane")
     by_key = {tuple(r[k] for k in key): r for r in forensics}
+    coverage = pq.read_table(out_dir / "silver_election_data_coverage.parquet").to_pylist()
+    grades = {tuple(r[k] for k in key[:-1]): r["cvr_reconciliation_grade"] for r in coverage}
     for row in hidden:
         county = by_key[tuple(row[k] for k in key)]
         assert county["n_contests"] == 5
@@ -390,6 +396,9 @@ def test_wave_g2a_gold_tables_build_and_enforce_quality_gates(tmp_path: Path) ->
         assert county["all_contests_ballot_evaluations"] is None
         assert county["cvr_vs_official_ratio"] is None
         assert county["official_benchmark_votes"] is county["benchmark_eavs_turnout_tot"] is None
+        assert county["reconciled_vs_official"] is False
+        assert county["reconciliation_grade"] is grades[tuple(row[k] for k in key[:-1])] is None
+    assert by_key[tuple(zero[k] for k in key)]["top_contest_ballots_evaluated"] == 0
     enr = pq.read_table(out_dir / "enr_ballot_mode_county_summary.parquet").to_pylist()
     assert len(enr) == 104
     assert any(r["source_trust"] == "civic_or_academic_reference" for r in enr)
@@ -445,6 +454,16 @@ def test_wave_g2a_gold_tables_build_and_enforce_quality_gates(tmp_path: Path) ->
     )
     bad_rate = _eval_quality({"cvr_county_forensics_summary": bad_rate_path})
     assert any(v["rule_id"] == "no_fake_zero_residual" for v in bad_rate["violations"])
+
+    # A grade alone gives away the total when the official benchmark is public.
+    name = "cvr_county_forensics_summary"
+    con.execute(
+        "COPY (SELECT * REPLACE (coalesce(reconciliation_grade, 'reconciled_strict_1pct') "
+        "AS reconciliation_grade) FROM read_parquet(?)) TO ?",
+        [str(gold_map[name]), str(bad_forensics_path)],
+    )
+    violations = _eval_quality({name: bad_forensics_path})["violations"]
+    assert {v["rule_id"] for v in violations} == {"privacy_masked_row_clean"}
 
     bad_method_path = tmp_path / "bad_method.parquet"
     con.execute(

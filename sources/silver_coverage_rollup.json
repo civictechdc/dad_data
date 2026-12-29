@@ -50,7 +50,7 @@
         {"name": "has_official_cvr", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether an official cast vote record archive exists for this place and election.", "required": true},
         {"name": "has_mirror_cvr", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether a third-party or civic cast vote record archive exists for this place and election.", "required": true},
         {"name": "cvr_residual_reporting_mode", "logicalType": "string", "physicalType": "Utf8", "description": "Residual-vote reporting mode of the best available ballot-record archive."},
-        {"name": "cvr_reconciliation_grade", "logicalType": "string", "physicalType": "Utf8", "description": "Benchmark agreement grade of the best available ballot-record archive."},
+        {"name": "cvr_reconciliation_grade", "logicalType": "string", "physicalType": "Utf8", "description": "How closely the best available ballot-record archive agrees with official results, left empty when no archive is available or its total is hidden for privacy."},
         {"name": "has_enr", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether a structured election-results feed exists for this place and election.", "required": true},
         {"name": "enr_is_certified_complete", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether all archived results for this place and election show complete precinct reporting. This flag does not establish legal certification.", "required": true},
         {"name": "enr_has_ballot_modes", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether the archived election-results feed splits votes by voting method.", "required": true},

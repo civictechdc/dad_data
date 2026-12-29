@@ -296,34 +296,64 @@ def test_gate_06_checks_slack_even_when_no_method_is_shown(
 
 
 @pytest.mark.parametrize(
-    "column",
+    ("column", "value"),
     [
-        "top_contest_ballots_evaluated",
-        "top_contest_residual_votes",
-        "top_contest_residual_vote_rate",
-        "writein_votes",
-        "cvr_vs_official_ratio",
-        "official_benchmark_votes",
-        "benchmark_eavs_turnout_tot",
-        "all_contests_ballot_evaluations",
-        "all_contests_undervotes",
-        "all_contests_overvotes",
-        "all_contests_residual_votes",
-        "all_contests_residual_vote_rate",
+        ("top_contest_ballots_evaluated", 7),
+        ("top_contest_residual_votes", 1),
+        ("top_contest_residual_vote_rate", 1 / 7),
+        ("writein_votes", 0),
+        ("cvr_vs_official_ratio", 0.7),
+        ("official_benchmark_votes", 10),
+        ("benchmark_eavs_turnout_tot", 10),
+        ("reconciliation_grade", "undercount_partial_masked"),
+        ("reconciled_vs_official", True),
+        ("reconciled_vs_official", None),
+        ("all_contests_ballot_evaluations", 7),
+        ("all_contests_undervotes", 1),
+        ("all_contests_overvotes", 1),
+        ("all_contests_residual_votes", 1),
+        ("all_contests_residual_vote_rate", 1 / 7),
     ],
 )
-def test_gate_06_rejects_each_forensics_leak_only_on_the_matching_key(column: str) -> None:
+def test_gate_06_rejects_each_forensics_leak_only_on_the_matching_key(
+    column: str, value: Any
+) -> None:
     raw = _method_in("mail_absentee", 7)
     methods = _mtbl(mod._apply_k11_and_complementary_suppression([raw]))
     key = {col: raw[col] for col in mod.CVR_FORENSICS_PK}
-    # Even a zero write-in count must not escape via the old zero fast path.
-    leak = {column: 0.0 if column == "writein_votes" else 7.0}
-    other = key | leak | {"trust_lane": "civic_reference"}
-    safe = pa.Table.from_pylist([other, key], schema=mod.CVR_FORENSICS_SCHEMA)
+    masked = key | {"n_contests": 1, "reconciled_vs_official": False}
+    other = masked | {
+        "trust_lane": "civic_reference",
+        "top_contest_ballots_evaluated": 100,
+        "reconciliation_grade": "reconciled_strict_1pct",
+    }
+    safe = pa.Table.from_pylist([other, masked], schema=mod.CVR_FORENSICS_SCHEMA)
     assert mod.validate_gate_06_k11_and_complementary_suppression(methods, safe) == []
-    bad = pa.Table.from_pylist([other, key | leak], schema=mod.CVR_FORENSICS_SCHEMA)
-    errors = mod.validate_gate_06_k11_and_complementary_suppression(methods, bad)
-    assert any(column in error for error in errors)
+    assert mod.validate_gate_06_k11_and_complementary_suppression(None, safe) == []
+    bad = pa.Table.from_pylist([other, masked | {column: value}], schema=mod.CVR_FORENSICS_SCHEMA)
+    for companion in (methods, None):
+        errors = mod.validate_gate_06_k11_and_complementary_suppression(companion, bad)
+        if companion is None and column == "top_contest_ballots_evaluated":
+            # Only the method table identifies a total that should have been hidden.
+            assert not errors
+        else:
+            assert any(column in error for error in errors)
+
+
+def test_zero_top_count_is_not_a_privacy_mask() -> None:
+    raw = _method_in("mail_absentee", 0)
+    methods = _mtbl(mod._apply_k11_and_complementary_suppression([raw]))
+    assert methods["county_total_ballots"].to_pylist() == [0]
+    row = raw | {
+        "top_contest_ballots_evaluated": 0,
+        "all_contests_ballot_evaluations": 0,
+        "reconciliation_grade": "unbenchmarked",
+        "reconciled_vs_official": False,
+        "n_contests": 1,
+    }
+    forensics = pa.Table.from_pylist([row], schema=mod.CVR_FORENSICS_SCHEMA)
+    assert mod.validate_gate_06_k11_and_complementary_suppression(methods, forensics) == []
+    assert mod.validate_gate_06_k11_and_complementary_suppression(None, forensics) == []
 
 
 def test_gate_06_requires_a_forensics_row_for_each_hidden_total() -> None:

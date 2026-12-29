@@ -582,14 +582,15 @@ def _build_coverage_rollup(
             b["has_mirror_cvr"] = True
         else:
             raise ValueError(f"Unknown CVR trust_lane={lane!r} for {pk!r}")
+        grade = row["reconciliation_grade"]
         rank = (
             _TRUST_RANK.get(str(row["source_trust"]), 0),
-            _RECON_RANK.get(str(row["reconciliation_grade"]), 0),
+            _RECON_RANK.get(grade, 0),
         )
         if rank > b["_cvr_best_rank"]:
             b["_cvr_best_rank"] = rank
             b["cvr_residual_reporting_mode"] = str(row["residual_reporting_mode"])
-            b["cvr_reconciliation_grade"] = str(row["reconciliation_grade"])
+            b["cvr_reconciliation_grade"] = grade
 
     for row in iter_table_rows(enr_table):
         pk = (

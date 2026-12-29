@@ -569,7 +569,10 @@ def test_hidden_method_total_stays_hidden_in_both_parquets(
     assert set(table["suppression_reason"].to_pylist()) == {"k11_suppressed"}
     assert county["n_contests"] == (2 if len(counts) == 3 else 1)
     assert county["source_trust"] == "official_or_primary"
-    assert county["reconciliation_grade"] == "undercount_partial_masked"
+    assert county["reconciliation_grade"] is None
+    assert county["reconciled_vs_official"] is False
+    [coverage] = pq.read_table(tmp_path / "stage" / mod.COVERAGE_FILENAME).to_pylist()
+    assert coverage["has_official_cvr"] and coverage["cvr_reconciliation_grade"] is None
     assert county["top_contest_ballots_evaluated"] is None
     assert county["official_benchmark_votes"] is county["benchmark_eavs_turnout_tot"] is None
     assert county["cvr_vs_official_ratio"] is None
@@ -1547,24 +1550,16 @@ def test_k11_suppression_rejects_negative_ballots_cast() -> None:
 
 @pytest.mark.parametrize("top_eval", [0.0, None])
 def test_gate_06_writein_uses_top_contest_denom_only(top_eval: float | None) -> None:
-    ftbl = pa.Table.from_pylist(
-        [
-            {
-                "writein_votes": 25.0,
-                "top_contest_ballots_evaluated": top_eval,
-                "all_contests_ballot_evaluations": 1000.0,
-            }
-        ],
-        schema=pa.schema(
-            [
-                ("writein_votes", pa.float64()),
-                ("top_contest_ballots_evaluated", pa.float64()),
-                ("all_contests_ballot_evaluations", pa.float64()),
-            ]
-        ),
-    )
+    row = {
+        "writein_votes": 25.0,
+        "top_contest_ballots_evaluated": top_eval,
+        "all_contests_ballot_evaluations": 1000.0,
+        "reconciled_vs_official": False,
+        "n_contests": 1,
+    }
+    ftbl = pa.Table.from_pylist([row], schema=mod.CVR_FORENSICS_SCHEMA)
     errs = mod.validate_gate_06_k11_and_complementary_suppression(None, ftbl)
-    assert any("unmasked writein_votes=25.0 vs denom=0.0" in e for e in errs)
+    assert any("writein_votes" in e for e in errs)
 
 
 def test_gate_06_rejects_writein_ge_top_contest_denom() -> None:

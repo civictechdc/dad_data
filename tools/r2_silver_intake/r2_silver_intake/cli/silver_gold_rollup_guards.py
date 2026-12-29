@@ -30,9 +30,10 @@ CVR_TOTAL_MASK_COLUMNS = (
     "top_contest_residual_vote_rate",
     "writein_votes",
     "cvr_vs_official_ratio",
-    # A 1% match against 11 allows exactly one integer total: 11.
+    # The benchmark is public elsewhere. Even a grade alone can bound the total.
     "official_benchmark_votes",
     "benchmark_eavs_turnout_tot",
+    "reconciliation_grade",
     "all_contests_ballot_evaluations",
     "all_contests_undervotes",
     "all_contests_overvotes",
@@ -392,60 +393,44 @@ def validate_gate_06_k11_and_complementary_suppression(
                         )
                         break
     if ftbl is not None:
-        f_cols = (
-            [*group_cols, *CVR_TOTAL_MASK_COLUMNS]
-            if hidden_totals
-            else ["writein_votes", "top_contest_ballots_evaluated"]
-        )
-        missing_f = [c for c in f_cols if c not in ftbl.column_names]
-        if missing_f:
-            g6_errors.append(f"forensics table missing required columns {missing_f}")
-        else:
-            missing_keys = hidden_totals.copy()
-            for idx, r in enumerate(iter_table_rows(ftbl.select(f_cols))):
-                if hidden_totals and (gk := tuple(r[c] for c in group_cols)) in hidden_totals:
-                    missing_keys.discard(gk)
-                    leaks = [c for c in CVR_TOTAL_MASK_COLUMNS if r[c] is not None]
-                    if leaks:
-                        g6_errors.append(f"forensics leaks {leaks} for hidden total in {gk}")
-                        break
-                wi = r["writein_votes"]
-                if wi is None:
-                    continue
-                if isinstance(wi, bool):
-                    g6_errors.append(f"forensics row {idx} boolean writein_votes={wi!r}")
-                    break
-                wi_f = float(wi)
-                if not math.isfinite(wi_f):
-                    g6_errors.append(f"forensics row {idx} non-finite writein_votes={wi!r}")
-                    break
-                if wi_f == 0.0:
-                    continue
-                denom_raw = r["top_contest_ballots_evaluated"]
-                if denom_raw is None or isinstance(denom_raw, bool):
-                    g6_errors.append(
-                        f"forensics row {idx} unmasked writein_votes={wi} vs denom=0.0"
-                    )
-                    break
-                denom = float(denom_raw)
-                if (
-                    not math.isfinite(denom)
-                    or wi_f < 0
-                    or wi_f < min_k
-                    or denom <= 0
-                    or (denom - wi_f) < min_k
-                    or wi_f >= denom
-                ):
-                    g6_errors.append(
-                        f"forensics row {idx} unmasked writein_votes={wi} vs denom={denom}"
-                    )
-                    break
-            else:
-                if missing_keys:
-                    g6_errors.append(
-                        f"missing forensics rows for {len(missing_keys)} hidden totals"
-                    )
+        g6_errors.extend(_forensics_privacy_errors(ftbl, hidden_totals, group_cols, min_k))
     return g6_errors
+
+
+def _forensics_privacy_errors(
+    table: pa.Table,
+    hidden_totals: set[tuple[Any, ...]],
+    group_cols: Sequence[str],
+    min_k: int,
+) -> list[str]:
+    """A null top count signals a privacy mask even without the method table."""
+    top = "top_contest_ballots_evaluated"
+    columns = ["writein_votes", top]
+    if hidden_totals or (top in table.column_names and table[top].null_count):
+        columns = [*CVR_TOTAL_MASK_COLUMNS, "reconciled_vs_official"]
+    if hidden_totals:
+        columns.extend(group_cols)
+    missing = [c for c in columns if c not in table.column_names]
+    if missing:
+        return [f"forensics table missing required columns {missing}"]
+
+    missing_keys = hidden_totals.copy()
+    for idx, row in enumerate(iter_table_rows(table.select(columns))):
+        key = tuple(row[c] for c in group_cols) if hidden_totals else ()
+        if key in hidden_totals or row[top] is None:
+            missing_keys.discard(key)
+            leaks = [c for c in CVR_TOTAL_MASK_COLUMNS if row[c] is not None]
+            if row["reconciled_vs_official"] is not False:
+                leaks.append("reconciled_vs_official")
+            if leaks:
+                return [f"forensics row {idx} leaks {leaks} for hidden total"]
+            continue
+        wi = row["writein_votes"]
+        if wi is not None and mask_writein_votes_k11(wi, row[top], min_k=min_k) is None:
+            return [f"forensics row {idx} unmasked writein_votes={wi} vs denom={row[top]}"]
+    if missing_keys:
+        return [f"missing forensics rows for {len(missing_keys)} hidden totals"]
+    return []
 
 
 def validate_gate_09_private_enclave_and_nationscape(

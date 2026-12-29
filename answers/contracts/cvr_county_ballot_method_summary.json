@@ -26,7 +26,7 @@
         {"name": "voting_method_group", "logicalType": "string", "physicalType": "Utf8", "description": "Grouped voting method (Election Day in person, early in person, mail, provisional, or other).", "required": true, "primaryKey": true, "primaryKeyPosition": 6, "quality": [{"id": "voting_method_group:known", "type": "library", "metric": "invalidValues", "arguments": {"validValues": ["early_in_person", "in_person_ed", "mail_absentee", "other_or_all", "provisional"]}, "mustBe": 0}]},
         {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/county_fips_2022.json"}]},
         {"name": "ballots_cast", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Ballots cast by this voting method, left empty when hidden to protect voter privacy."},
-        {"name": "county_total_ballots", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "Total ballots in the file for this place and election, left empty when the total itself is hidden for privacy."},
+        {"name": "county_total_ballots", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Total ballots in the file for this place and election, left empty when the total itself is hidden for privacy."},
         {"name": "ballot_share", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "description": "Share of ballots cast by this voting method, from 0 to 1, left empty when hidden for privacy or small totals."},
         {"name": "is_suppressed", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether the count and share are hidden to protect voter privacy.", "required": true},
         {"name": "suppression_reason", "logicalType": "string", "physicalType": "Utf8", "description": "Reason a count or share was left empty.", "quality": [{"id": "suppression_reason:known", "type": "library", "metric": "invalidValues", "arguments": {"validValues": ["k11_suppressed", "rate_total_lt_100"]}, "mustBe": 0}]}
@@ -49,9 +49,9 @@
         {
           "id": "k11_stratum_slack",
           "type": "sql",
-          "query": "SELECT COUNT(*) FROM (SELECT COUNT(*) AS methods, COUNT(CASE WHEN is_suppressed THEN 1 END) AS hidden, COUNT(county_total_ballots) AS totals, MIN(county_total_ballots) AS total, MAX(county_total_ballots) AS largest, COALESCE(SUM(ballots_cast), 0) AS shown FROM ${object} GROUP BY \"Year\", \"State_Abbr\", geo_code, election_type, trust_lane) AS strata WHERE totals NOT IN (0, methods) OR total <> largest OR (hidden = 1 AND (methods > 1 OR totals > 0)) OR (hidden > 0 AND total - shown - (hidden - 1) < 11)",
+          "query": "SELECT COUNT(*) FROM (SELECT COUNT(*) AS methods, COUNT(CASE WHEN is_suppressed THEN 1 END) AS hidden, COUNT(county_total_ballots) AS totals, MIN(county_total_ballots) AS total, MAX(county_total_ballots) AS largest, COALESCE(SUM(ballots_cast), 0) AS shown FROM ${object} GROUP BY \"Year\", \"State_Abbr\", geo_code, election_type, trust_lane) AS strata WHERE totals NOT IN (0, methods) OR total <> largest OR (hidden = 1 AND (methods > 1 OR totals > 0)) OR (hidden > 0 AND total - shown - (hidden - 1) < 11) OR (hidden = 0 AND shown <> total)",
           "mustBe": 0,
-          "description": "Each group shares one total or leaves it empty. A visible total must leave room for at least 11 ballots in any hidden method after allowing one for each other hidden method."
+          "description": "Each group shares one total or leaves it empty. Fully visible counts must add up to that total. A visible total must leave room for at least 11 ballots in any hidden method after allowing one for each other hidden method."
         }
       ]
     }
