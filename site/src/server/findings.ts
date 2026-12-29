@@ -63,7 +63,7 @@ import {
 import { buildPatternFindings } from './pattern-findings.js';
 import { fixRuleSentence, notAskedYet } from './place-notes.js';
 import { adjustedValue, isAdjustable, lowEnd, typicalCounty } from './small-counties.js';
-import { MIN_FULL_COVERAGE, partialShare } from './state-rate-math.js';
+import { MIN_FULL_STATE_COVERAGE, partialShare } from './state-rate-math.js';
 import type { BasisNote, CheckItem, ContextNote, FindingAction, FindingDetail, PeerComparison, TimeSeriesPoint } from './types.js';
 
 type Metric = keyof typeof PLACE_LIMITS;
@@ -227,7 +227,7 @@ function bareRate(rate: number): string {
 function stateRate(store: CoreStore, p: PlaceContext, key: Metric): { value: number; covers: string } | null {
   const { value, coverage } = computeStateMetric(store, p.c.stateAbbr, p.c.year, key);
   if (value === null) return null;
-  return { value, covers: coverage < MIN_FULL_COVERAGE ? ` (covering about ${Math.round(coverage * 100)}% of its voters)` : '' };
+  return { value, covers: coverage < MIN_FULL_STATE_COVERAGE ? ` (covering about ${Math.round(coverage * 100)}% of its voters)` : '' };
 }
 
 /** Rejection reasons the county itself gave, largest first, each as a share of its rejected ballots. */
@@ -358,7 +358,7 @@ function mailRule(store: CoreStore): PlaceRule {
         notes.push({
           id: 'fix-rule',
           source: 'State law',
-          plainSummary: fixRuleSentence(c.stateAbbr, stateName, c.year, law.tpm_mail_cure, days),
+          plainSummary: fixRuleSentence(stateName, c.year, law.tpm_mail_cure, days),
           technicalDetail: `tpm_mail_cure=${String(law.tpm_mail_cure)}, tpm_mail_cure_days=${days ?? 'n/a'}.`,
         });
       }
@@ -415,7 +415,7 @@ function removalsRule(store: CoreStore): PlaceRule {
         notVoting > 0
           ? `About ${notVoting} of the ${Math.round(p.value * 100)} were removed after not answering a mailed address check and not voting in two federal general elections.`
           : '',
-        past.typical !== null ? `In ${span}, the county's typical figure was about ${bareRate(Math.round(past.typical * 100) / 100)} in 100.` : '',
+        past.typical !== null ? `In ${span}, the county's typical figure was about ${bareRate(past.typical)} in 100.` : '',
       ]
         .filter(Boolean)
         .join(' ');

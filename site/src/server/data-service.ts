@@ -96,7 +96,7 @@ import { plainErratum, withBasis } from './errata-text.js';
 import { evidenceInBrief } from './erratum-parts.js';
 import { FINDING_RULES, findingsNote, isListed, PLACE_LIMITS } from './finding-rules.js';
 import { buildFindings } from './findings.js';
-import { fixRule, joinMeasures, sayEveryoneMailed, sayWhoseWait, withArticle } from './place-notes.js';
+import { joinMeasures, sayEveryoneMailed, sayWhoseWait, withArticle } from './place-notes.js';
 import { countOf, capitalize, fractionWords, joinWithLimit, joinWords, perHundredNextTo, perHundredShort, shareOf, yearSpan } from './narrative.js';
 import { buildQuestionDetail, buildQuestionOverviews } from './question-pages.js';
 import { buildDataLibrary, buildTableDetail, companionTablesFor, loadCompanionCoverage } from './data-library.js';
@@ -2114,7 +2114,7 @@ export async function getStateDetail(
   const onRecord: Array<{ label: string; value: string; source: string }> = lp
     ? [
         { label: 'Who can vote by mail', value: formatPolicyRuleValue(lp.tpm_mail_eligibility, undefined, 'mail_eligibility'), source: 'State voting rules' },
-        fixRule(abbr, year, lp.tpm_mail_cure, lp.tpm_mail_cure_days),
+        { label: 'Fixing a mail ballot problem', value: formatPolicyRuleValue(lp.tpm_mail_cure, lp.tpm_mail_cure_days, 'mail_cure'), source: 'State voting rules' },
         {
           // The table's number of days counts different things in different states, so the page leaves it out.
           label: 'Early in-person voting',

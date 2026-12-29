@@ -1,4 +1,4 @@
-import { checksWords } from '../../checks-words';
+import { notListedWords } from '../../checks-words';
 import React, { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api } from '../api';
@@ -240,9 +240,7 @@ export function TopicPage({
                       <Link to={`/findings/${f.id}`} className="text-[var(--blue)] underline">
                         {f.title}
                       </Link>
-                      {f.checksAgree * 2 > f.checksTotal
-                        ? '. Beyond the headline’s own number we have only one check, so we don’t count it as a finding.'
-                        : `. Only ${checksWords(f)}, so we don’t count it as a finding.`}
+                      {`. ${notListedWords(f)}`}
                     </li>
                   ))}
                 </ul>
@@ -450,7 +448,6 @@ export function TopicPage({
               id="topic-companion-tables"
               tables={topic.companionTables}
               heading="More tables on this topic"
-              brief
             />
           )}
 

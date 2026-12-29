@@ -190,7 +190,7 @@ export async function darkGoldMailPanels(store: CoreStore): Promise<DataPanel[]>
             ];
           }),
         },
-        note: badTotal > 0 ? `${capitalize(countOf(badTotal, 'county row'))} had counts that did not add up exactly and are flagged in the file.` : undefined,
+        note: `Rejected ballots understate lost votes by mail because unreturned ballots, undeliverable envelopes and late arrivals are not all counted here.${badTotal > 0 ? ` ${countOf(badTotal, 'county row')} had counts that did not add up exactly and are flagged in the file.` : ''}`,
         link: { label: 'Open the full mail-tracking table', to: '/data/mail-lifecycle-funnel-7state' },
       });
     }

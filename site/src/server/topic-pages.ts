@@ -456,6 +456,7 @@ async function newTopicSpec(
       const spends = t.counties.flatMap((c) => (c.spendingPerVoter !== null ? [c] : []));
       const typical = computeQuantiles(spends.map((c) => c.spendingPerVoter))?.median ?? null;
       const states = [...new Set(spends.map((c) => nameOf(store, c.stateAbbr)))].sort();
+      const paid = payments.reduce((sum, r) => sum + (cleanNumeric(r.award_or_paid_usd) ?? 0), 0);
       const payers = new Set(payments.map((r) => str(r.jurisdiction_name))).size;
       const byYear = groupSum(grants, (r) => str(r.tax_year), (r) => cleanNumeric(r.total_grant_usd));
       const top = byYear[0];
@@ -475,13 +476,13 @@ async function newTopicSpec(
           {
             label: 'Counties we can compare',
             value: n(spends.length),
-            detail: `In ${countOf(states.length, 'state')} with budgets through ${t.yr}`,
+            detail: `In ${countOf(states.length, 'state')} that publish election budgets`,
             technical: states.join(', '),
           },
           {
-            label: 'Offices with a public checkbook',
-            value: n(payers),
-            detail: `Show what they paid election vendors, budget years ${yearSpan(payments.map((r) => Number(r.Year)))}`,
+            label: 'Paid to election vendors',
+            value: usd(paid),
+            detail: `By ${countOf(payers, 'office')} with a public checkbook, budget years ${yearSpan(payments.map((r) => Number(r.Year)))}`,
             technical: 'award_or_paid_basis = cash_disbursement; contract ceilings left out',
           },
           {

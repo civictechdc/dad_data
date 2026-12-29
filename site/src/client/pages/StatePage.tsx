@@ -12,7 +12,7 @@ import {
   ShowNumbersToggle,
   StatusChip,
 } from '../components/UiPrimitives';
-import { DataLibraryLink } from '../components/DataPanels';
+import { CompanionDatasets } from '../components/DataPanels';
 import { ChangesCard, KnownErrors, MeasureList, RulesCard, VoterLinks, YearNotice } from '../components/PlaceSections';
 import { EAVS_SENTINEL_LABELS } from '../../server/analytics';
 import { SHOW_LIVE_WAIT_TIMES, TOPIC_BY_SLUG } from '../../server/topics';
@@ -402,7 +402,12 @@ export function StatePage({ initialData = null }: { initialData?: StateDetailRes
 
         <KnownErrors place={data.stateName} errata={data.errata} />
 
-        <DataLibraryLink />
+        <CompanionDatasets
+          id="state-companion-tables"
+          tables={data.companionTables}
+          heading={`More tables covering ${data.stateName}`}
+          intro="Published datasets that include this state, alongside the federal survey records above. Narrow multi-state tables appear only for states they cover."
+        />
 
         <section aria-labelledby="state-next-heading" className="border-t border-[var(--line)] pt-8">
           <h2 id="state-next-heading" className="font-serif text-[24px] font-semibold m-0 mb-4">Where next?</h2>

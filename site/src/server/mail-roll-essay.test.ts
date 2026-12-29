@@ -25,7 +25,7 @@ import {
   type EricNoticeStateRow,
   type NcMailRaceInputRow,
 } from './mail-roll-essay.js';
-import { MailEssayAct1, MailVoterRollEssay } from '../client/components/MailVoterRollEssay.js';
+import { MailVoterRollEssay } from '../client/components/MailVoterRollEssay.js';
 
 const SAMPLE_COUNTIES: readonly CountyMailExposureRow[] = [
   {
@@ -419,7 +419,7 @@ test('k >= 11 blocks zero-sibling exploit, otherRejected/acceptedNotCured leaks,
 });
 
 test('Act 1 switches modes, guards NaN inputs, preserves caveats, and filters ZIP lookup', () => {
-  const plain = buildAct1MailEssay({
+  const weighted = buildAct1MailEssay({
     counties: [
       ...SAMPLE_COUNTIES,
       {
@@ -438,25 +438,30 @@ test('Act 1 switches modes, guards NaN inputs, preserves caveats, and filters ZI
       },
     ],
     ncRaceRows: SAMPLE_NC_RACE_ROWS,
+    exposureMode: 'mail_weighted',
     adjustmentMode: 'unadjusted',
   });
-  assert.ok(plain.allCountiesRanked.every((c) => Number.isFinite(c.distanceMiles)));
-  assert.equal(plain.raceFooter, SELF_REPORTED_RACE_FOOTER);
-  assert.equal(plain.lostVotesUnderstatementFlag, true);
-  assert.equal(plain.nationalNoCureSummary, null);
-  assert.doesNotMatch(plain.leadInsight, /1\.83|×/);
-  assert.ok(!plain.cureDumbbellRows.some((r) => r.race === 'ALL_SUPPRESSED' || r.race === 'American Indian'));
+  assert.equal(weighted.top15Lollipop[0]!.countyFips, '12001');
+  assert.ok(weighted.top15Lollipop.every((c) => Number.isFinite(c.exposureScore)));
+  assert.equal(weighted.exposureModeHeadingLabel, 'mail-weighted risk');
+  assert.equal(weighted.raceFooter, SELF_REPORTED_RACE_FOOTER);
+  assert.equal(weighted.lostVotesUnderstatementFlag, true);
+  assert.equal(weighted.nationalNoCureSummary, null);
+  assert.doesNotMatch(weighted.leadInsight, /1\.83|×/);
+  assert.ok(!weighted.cureDumbbellRows.some((r) => r.race === 'ALL_SUPPRESSED' || r.race === 'American Indian'));
 
-  const controlled = buildAct1MailEssay({
+  const raw = buildAct1MailEssay({
     counties: SAMPLE_COUNTIES,
     ncRaceRows: SAMPLE_NC_RACE_ROWS,
+    exposureMode: 'raw_route',
     adjustmentMode: 'controlled',
   });
-  const whiteControlled = controlled.cureDumbbellRows.find((r) => r.race === 'White')!;
+  assert.equal(raw.top15Lollipop[0]!.countyFips, '54001');
+  const whiteControlled = raw.cureDumbbellRows.find((r) => r.race === 'White')!;
   assert.equal(whiteControlled.activeCureRate, 0.58);
   assert.equal(whiteControlled.hasControlledRate, true);
 
-  const zipHit = lookupZipMailExposure(plain.allCountiesRanked, '27601');
+  const zipHit = lookupZipMailExposure(weighted.allCountiesRanked, '27601');
   assert.equal(zipHit.length, 1);
   assert.equal(zipHit[0]!.countyFips, '37183');
 });
@@ -515,21 +520,21 @@ test('MailVoterRollEssay SSR markup enforces plain English (incl. Unicode k>=11 
     })),
   );
 
-  assert.match(html, /Where were more mail ballots rejected\?/);
-  // No score of our own: distance and mail use are shown for each county, never multiplied into a ranking.
-  assert.doesNotMatch(html, /weighted risk|Raw route|Top \d+ counties|Act [12]\b/i);
+  assert.match(html, /Longer mail-hub trips &amp; tight ballot deadlines/);
+  assert.match(html, /Top 4 counties by mail-weighted risk/);
+  assert.doesNotMatch(html, /by mail-weighted risk \(default\)/i);
   assert.match(html, /How often did signatures fail to match/);
-  assert.match(html, /Small groups are hidden to protect voters’ privacy/);
+  assert.match(html, /Small groups hidden to protect voter privacy/);
+  assert.match(html, /Mail-weighted risk \(Default\)/);
+  assert.match(html, /Raw route exposure/);
   assert.match(html, /Account for county and first-time mail voting/);
-  assert.match(html, /Race is what voters wrote on their own registration\. We don’t guess it\./);
+  assert.match(html, /Self-reported race · Zero algorithmic guessing/);
   assert.match(html, /How did address checks change after states left ERIC/);
   assert.match(html, /role="switch" aria-checked="false" aria-live="polite" aria-label="Exclude Ohio"/);
-  assert.equal(html.match(/Show the numbers/g)?.length, 2);
-  assert.equal(html.match(/<caption /g)?.length, 2);
+  assert.equal(html.match(/Show the numbers/g)?.length, 3);
+  assert.equal(html.match(/<caption /g)?.length, 3);
   assert.equal(html.match(/What don&#x27;t we know\?<\/h2>/g)?.length, 2);
-  const lookup = renderToStaticMarkup(React.createElement(MemoryRouter, null,
-    React.createElement(MailEssayAct1, { input: { counties: SAMPLE_COUNTIES, ncRaceRows: [] }, initialZipQuery: SAMPLE_COUNTIES.find((c) => c.countyFips === '12001')!.countyName })));
-  assert.match(lookup, /href="\/places\/fl\/12001"/);
+  assert.match(html, /href="\/places\/fl\/12001"/);
   assert.match(html, /href="\/places\/oh\/39113"/);
   assert.match(html, /href="\/how-we-know#errata"/);
   assert.match(html, />Inconsistent<\/strong>/);
@@ -558,7 +563,7 @@ test('MailVoterRollEssay SSR markup enforces plain English (incl. Unicode k>=11 
   assert.doesNotMatch(visibleText, /\/Users\//);
 });
 
-test('Each outcome uses its own paired ballot volume, including zero rejections', () => {
+test('Each outcome uses its own paired ballot volume in both ranking modes, including zero rejections', () => {
   const sample = SAMPLE_COUNTIES[0]!;
   const county = (returned: number | null, late: number | null, signature: number | null, share = 0.25) => ({
     ...sample, mailReturnedCount: returned, mailLateRejectedCount: late, mailSignatureRejectedCount: signature,
@@ -568,21 +573,23 @@ test('Each outcome uses its own paired ballot volume, including zero rejections'
     county(50, 25, null, 0.95), county(300_000, 300, 0), county(1_000, null, 11),
     county(60, 61, -99), county(0, 0, 0), county(null, 10, 10), county(100, -88, Number.NaN),
   ];
-  const model = buildAct1MailEssay({ counties, ncRaceRows: [] });
-  const cell = model.cells.find((c) => c.id === 'receipt_over_50mi')!;
-  assert.equal(cell.weightedLateRejectionRate, 325 / 300_050);
-  assert.equal(cell.weightedSignatureMismatchRate, 11 / 301_000);
-  assert.equal(cell.lateCoverage.matchedCount, 2);
-  assert.equal(cell.lateCoverage.totalCount, 7);
-  assert.equal(cell.lateCoverage.mailBallotShare, 300_050 / 301_210);
-  assert.equal(cell.signatureCoverage.mailBallotShare, 301_000 / 301_210);
-  assert.equal(cell.lateCoverage.wilsonCI?.n, 300_050);
-  assert.equal(cell.signatureCoverage.wilsonCI?.n, 301_000);
-  assert.ok(cell.lateCoverage.wilsonCI!.low < 325 / 300_050 && cell.lateCoverage.wilsonCI!.high > 325 / 300_050);
-  const empty = model.cells.find((c) => c.id === 'postmark_over_50mi')!;
-  assert.equal(empty.weightedLateRejectionRate, null);
-  assert.equal(empty.lateCoverage.wilsonCI, null);
-  assert.equal(empty.signatureCoverage.mailBallotShare, null);
+  for (const exposureMode of ['mail_weighted', 'raw_route'] as const) {
+    const model = buildAct1MailEssay({ counties, ncRaceRows: [], exposureMode });
+    const cell = model.cells.find((c) => c.id === 'receipt_over_50mi')!;
+    assert.equal(cell.weightedLateRejectionRate, 325 / 300_050);
+    assert.equal(cell.weightedSignatureMismatchRate, 11 / 301_000);
+    assert.equal(cell.lateCoverage.matchedCount, 2);
+    assert.equal(cell.lateCoverage.totalCount, 7);
+    assert.equal(cell.lateCoverage.mailBallotShare, 300_050 / 301_210);
+    assert.equal(cell.signatureCoverage.mailBallotShare, 301_000 / 301_210);
+    assert.equal(cell.lateCoverage.wilsonCI?.n, 300_050);
+    assert.equal(cell.signatureCoverage.wilsonCI?.n, 301_000);
+    assert.ok(cell.lateCoverage.wilsonCI!.low < 325 / 300_050 && cell.lateCoverage.wilsonCI!.high > 325 / 300_050);
+    const empty = model.cells.find((c) => c.id === 'postmark_over_50mi')!;
+    assert.equal(empty.weightedLateRejectionRate, null);
+    assert.equal(empty.lateCoverage.wilsonCI, null);
+    assert.equal(empty.signatureCoverage.mailBallotShare, null);
+  }
 });
 
 test('Returned minus accepted and the remaining pending count both protect groups below eleven', () => {

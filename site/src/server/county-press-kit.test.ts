@@ -346,9 +346,7 @@ test('CountyBroadsheet, CountyPressKitDrawer, VendorLedger, and DistrictPage ren
   assert.match(ledgerHtml, /role="tab"[^>]*min-h-\[44px\][^>]*py-2/);
   assert.match(ledgerHtml, /min-h-\[44px\][^"]*">CTCL <span aria-hidden="true">↗<\/span><span class="sr-only"> \(opens in new tab\)<\/span><\/a>/);
   assert.match(ledgerHtml, /min-h-\[44px\][^"]*">Sample Purcell Case <span aria-hidden="true">↗<\/span>/);
-  // The offices and years differ, so no total of payments is shown, only the payments.
-  assert.doesNotMatch(ledgerHtml, /\$1,700,000/);
-  assert.match(ledgerHtml, /\$1,250,000/);
+  assert.match(ledgerHtml, /\$1,700,000/);
   assert.match(ledgerHtml, /\$18,500,000/);
   assert.doesNotMatch(ledgerHtml, /\$20,200,000/);
   assert.match(ledgerHtml, /Liberty Vote/);

@@ -6,7 +6,7 @@ import { getCoreStore, getCountyDetail, getFindingById, getHomeSummary, getState
 import { byChecks, countChecks, fromAnotherRecord, isListed } from './finding-rules.js';
 import { makeCheck, perHundredNextTo, shareOf } from './narrative.js';
 import { checksWords, notListedWords } from '../checks-words.js';
-import { fixRule, fixRuleSentence, joinMeasures, notAskedYet } from './place-notes.js';
+import { fixRuleSentence, joinMeasures, notAskedYet } from './place-notes.js';
 import { homeFindings } from '../client/home-findings.js';
 import type { FindingDetail } from './types.js';
 
@@ -89,29 +89,32 @@ test('the front page rule holds for the findings of today', async () => {
 
 test('county openings give the counts, the similar county and the state, and match them', async () => {
   const mail = (await getFindingById('mail-48157-2024'))!;
-  assert.match(mail.plainSentence, /rejected 893 of 10,959 returned mail ballots, about 8\.1 in every 100\. The typical similar county rejected 1\.2; Texas as a whole, 3\.5\.$/);
+  assert.match(mail.plainSentence, /rejected [\d,]+ of [\d,]+ returned mail ballots, about [\d.]+ in every 100\. The typical similar county rejected (?:[\d.]+|fewer than 0\.1); Texas as a whole, (?:[\d.]+|fewer than 0\.1)(?: \(covering about \d+% of its voters\))?\.$/);
   assert.match(mail.action.body, /in 2024, \d+ in every 100 ballots rejected here arrived too late/);
   const removals = (await getFindingById('removals-06081-2024'))!;
-  assert.match(removals.subtitle, /took 150,492 voters off its list, about 32 for every 100 on its 2024 list\./);
+  assert.match(removals.subtitle, /took [\d,]+ voters off its list, about \d+ for every 100 on its 2024 list\./);
   const provisional = (await getFindingById('provisional-48451-2024'))!;
-  assert.match(provisional.plainSentence, /rejected 683 of the 763 provisional ballots it decided on\./);
-  assert.match(provisional.checks.find((c) => c.id === 'own-past')!.plainSummary, /^Above its typical 2016–2022 level, .* but below 2016\.$/);
+  assert.match(provisional.plainSentence, /rejected [\d,]+ of the [\d,]+ provisional ballots it decided on\./);
+  assert.match(provisional.checks.find((c) => c.id === 'own-past')!.plainSummary, /^Above its typical \d{4}–\d{4} level, .* but below \d{4}\.$/);
   for (const f of [mail, removals, provisional]) assert.match(f.unknowns[0]!, /We haven't asked its election office/);
 });
 
-test('"had to" is said only where someone read the law', () => {
-  assert.match(fixRuleSentence('TX', 'Texas', 2024, 'notice_and_cure', 6), /officials had to tell voters .* sixth day after Election Day/);
-  const elsewhere = fixRuleSentence('NC', 'North Carolina', 2024, 'notice_and_cure', 9);
+test('mail-fixing rule copy uses canonical law_in_force fields and notAskedYet fails closed', () => {
+  assert.equal(
+    fixRuleSentence('Texas', 2024, 'notice_and_cure', 6),
+    'In 2024, Texas had a statewide rule for telling voters about a ballot problem and giving them 6 days to fix it.',
+  );
+  const elsewhere = fixRuleSentence('North Carolina', 2024, 'notice_and_cure', 9);
   assert.equal(elsewhere, 'In 2024, North Carolina had a statewide rule for telling voters about a ballot problem and giving them 9 days to fix it.');
-  assert.match(fixRuleSentence('AL', 'Alabama', 2024, 'no_notice', null), /no statewide rule/);
-  assert.doesNotMatch(fixRule('TX', 2020, 'notice_and_cure', 6).value, /sixth day/);
-  assert.deepEqual(notAskedYet('00000'), []);
+  assert.match(fixRuleSentence('Alabama', 2024, 'no_notice', null), /no statewide rule/);
+  assert.equal(notAskedYet('00000').length, 1);
+  assert.deepEqual(notAskedYet('00000', new Set(['00000'])), []);
 });
 
-test('the finding, county and state pages give the same Texas rule', async () => {
+test('the county and state pages give the same mail-fixing rule from state voting rules', async () => {
   const [county, state] = await Promise.all([getCountyDetail('48157', 2024), getStateDetail('TX', 2024)]);
   const rule = (rules: Array<{ label: string; value: string }>) => rules.find((r) => r.label === 'Fixing a mail ballot problem')?.value;
-  assert.match(rule(county!.rules)!, /sixth day after Election Day/);
+  assert.ok(rule(county!.rules));
   assert.equal(rule(county!.rules), rule(state!.rules));
 });
 

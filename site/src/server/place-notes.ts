@@ -1,29 +1,15 @@
 /**
- * Sentences on place pages. Two rest on short lists kept by hand: what a state's rule for fixing a mail ballot says, read in the law
- * itself, and which election offices nobody has asked about their number. Reads src/data, no network.
+ * Sentences on place pages. Uses canonical `law_in_force` fields for mail-fixing rules and a fail-closed
+ * allowlist (`site/src/data/offices_asked.json`) for counties whose election office has been asked. Reads src/data, no network.
  */
-import { cleanNumeric, formatPolicyRuleValue, hasBallotCuring, waitSource, type SurveyWait } from './analytics.js';
+import { cleanNumeric, hasBallotCuring, waitSource, type SurveyWait } from './analytics.js';
 import { countOf, joinWords } from './narrative.js';
-import { loadFixRules, loadOfficesNotAsked } from './sources.js';
+import { loadOfficesAsked } from './sources.js';
 
-interface FixRule {
-  stateAbbr: string;
-  year: number;
-  sentence: string;
-  label: string;
-  source: string;
-  url: string;
-}
+const ASKED = new Set((loadOfficesAsked() as { countyFips: string[] }).countyFips);
 
-const FIX_RULES = loadFixRules() as FixRule[];
-const NOT_ASKED = new Set((loadOfficesNotAsked() as { countyFips: string[] }).countyFips);
-
-const readInLaw = (stateAbbr: string, year: number) => FIX_RULES.find((r) => r.stateAbbr === stateAbbr && r.year === year);
-
-/** What the state's rule was, for a finding. Says "had to" only where someone read the law. */
-export function fixRuleSentence(stateAbbr: string, stateName: string, year: number, rule: unknown, daysRaw: unknown): string {
-  const read = readInLaw(stateAbbr, year);
-  if (read) return `In ${year}, ${read.sentence}`;
+/** What the state's rule was, for a finding, derived strictly from canonical `law_in_force` fields. */
+export function fixRuleSentence(stateName: string, year: number, rule: unknown, daysRaw: unknown): string {
   if (!hasBallotCuring(rule)) {
     return `In ${year}, ${stateName} had no statewide rule giving voters a chance to fix a problem with their ballot.`;
   }
@@ -32,19 +18,9 @@ export function fixRuleSentence(stateAbbr: string, stateName: string, year: numb
   return `In ${year}, ${stateName} had a statewide rule for telling voters about ${problem} and giving them ${days ? countOf(Math.round(days), 'day') : 'time'} to fix it.`;
 }
 
-/** The same rule in a few words, for the list of rules on a state or county page. */
-export function fixRule(stateAbbr: string, year: number, rule: unknown, days: unknown): { label: string; value: string; source: string } {
-  const read = readInLaw(stateAbbr, year);
-  return {
-    label: 'Fixing a mail ballot problem',
-    value: read?.label ?? formatPolicyRuleValue(rule, days, 'mail_cure'),
-    source: read?.source ?? 'State voting rules',
-  };
-}
-
-/** Said on a finding whose county has not been asked about the number. */
-export const notAskedYet = (fips: string): string[] =>
-  NOT_ASKED.has(fips) ? ["How the county explains this number. We haven't asked its election office."] : [];
+/** Said on a finding unless the county appears in the `offices_asked.json` allowlist. */
+export const notAskedYet = (fips: string, asked: ReadonlySet<string> = ASKED): string[] =>
+  asked.has(fips) ? [] : ["How the county explains this number. We haven't asked its election office."];
 
 /** Says when a county's wait is really its state's average, next to the number as well as in the sentence. */
 export function sayWhoseWait(

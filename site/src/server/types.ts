@@ -113,11 +113,11 @@ export interface FindingCardSummary {
   year: number;
   checksAgree: number;
   checksTotal: number;
-  /** Agreeing checks that use a record other than the one the headline comes from. */
   /** Checks with nothing to compare. They neither agree nor disagree, so the count says so. */
   checksNoData: number;
   /** False for a page we keep though too few checks agree. Set once the findings are ranked. */
   listed?: boolean;
+  /** Agreeing checks that use a record other than the one the headline comes from. */
   outsideAgree: number;
   /** Abbreviations of every state the finding is about. */
   statesNamed: string[];

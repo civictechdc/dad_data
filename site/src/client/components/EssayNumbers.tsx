@@ -30,6 +30,32 @@ function Numbers({ caption, children }: { caption: string; children: React.React
   );
 }
 
+export function CountyNumbers({ rows, caption }: { rows: readonly RankedCountyMailExposure[]; caption: string }) {
+  return (
+    <Numbers caption={caption}>
+      <SortableTable caption={caption} rows={[...rows]} columns={[
+        { label: 'County', value: r => r.countyName },
+        { label: 'Score', value: r => r.exposureScore },
+        { label: 'Residents over 50 miles from a hub', value: r => r.rtoGt50MiShare },
+        { label: 'Share voting by mail', value: r => r.mailBallotShare },
+        { label: 'Drop boxes', value: r => dropBox(r.hasDropboxAccess) },
+        { label: 'Mail ballots returned', value: r => r.mailReturnedCount },
+        { label: 'Rejected as late', value: r => r.mailLateRejectedCount },
+        { label: 'Signature did not match', value: r => r.mailSignatureRejectedCount },
+      ]}>
+        {r => (
+          <tr key={r.countyFips}>
+            <th scope="row"><CountyLink row={r} /></th>
+            <td>{pct(r.exposureScore, 2)}</td><td>{pct(r.rtoGt50MiShare, 2)}</td><td>{pct(r.mailBallotShare, 2)}</td>
+            <td>{dropBox(r.hasDropboxAccess)}</td><td>{count(r.mailReturnedCount)}</td>
+            <td>{count(r.mailLateRejectedCount)}</td><td>{count(r.mailSignatureRejectedCount)}</td>
+          </tr>
+        )}
+      </SortableTable>
+    </Numbers>
+  );
+}
+
 export function RaceNumbers({ rows, adjusted }: { rows: readonly CureGapDumbbellRow[]; adjusted: boolean }) {
   const caption = 'North Carolina mail ballot fixes by self-reported race, unsuppressed counties only';
   return (

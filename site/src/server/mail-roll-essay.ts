@@ -31,6 +31,7 @@ export {
   type CureGapDumbbellRow,
   type DeadlineDistanceCell,
   type MailDeadlineRule,
+  type MailExposureMode,
   type NationalNoCureSummary,
   type RankedCountyMailExposure,
 } from './mail-essay-act1.js';

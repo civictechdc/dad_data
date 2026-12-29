@@ -474,6 +474,9 @@ export function VendorLedger({ rows, portalCount, grantLinks = [], courtCases = 
                 {model.actualPayments.label}
               </h3>
             </div>
+            <div className="font-mono-data text-[20px] font-semibold text-[var(--ink)]">
+              {fmtUsd(model.actualPayments.totalUsd)}
+            </div>
           </div>
           <VendorRowsTable rows={model.actualPayments.rows} caption={model.actualPayments.label} />
         </section>
@@ -492,6 +495,9 @@ export function VendorLedger({ rows, portalCount, grantLinks = [], courtCases = 
               <h3 id={ceilingHeadingId} className="font-serif text-[20px] font-semibold m-0">
                 {model.contractCeilings.label}
               </h3>
+            </div>
+            <div className="font-mono-data text-[20px] font-semibold text-[var(--orange-deep)]">
+              {fmtUsd(model.contractCeilings.totalUsd)}
             </div>
           </div>
           <VendorRowsTable

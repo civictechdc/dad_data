@@ -86,7 +86,13 @@ export function ChecksAgree({
   dark?: boolean;
 }) {
   const { checksAgree: agree, outsideAgree } = finding;
-  if (finding.listed === false) return <span className="font-mono-data text-[12px] text-[var(--ink-soft)]">{notListedWords(finding)}</span>;
+  if (finding.listed === false) {
+    return (
+      <span className={`font-mono-data text-[12px] ${dark ? 'text-[var(--on-night-muted)]' : 'text-[var(--ink-soft)]'}`}>
+        {notListedWords(finding)}
+      </span>
+    );
+  }
   // A check without data gets no dot: an empty one would read as a check that disagrees.
   const dots = Array.from({ length: finding.checksTotal - finding.checksNoData }, (_, i) => i < agree);
   return (

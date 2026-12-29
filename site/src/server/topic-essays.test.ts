@@ -293,7 +293,11 @@ test('the mail essay works nothing out from mail counts that contradict each oth
   assert.deepEqual(input.counties.map((c) => [c.countyFips, [c.mailBallotShare, c.lateRejectionRate, c.signatureMismatchRate]]), cases.map(([fips, , , shares]) => [fips, shares]));
   // More ballots back in the town that is left out move nothing.
   assert.deepEqual((await essay({ ...filed, 50903: [[9000, 900, 890, 10], [1000, 400, 410, 2]] })).input, input);
-  assert.equal(buildAct1MailEssay(input).cells.find((c) => c.id === 'receipt_over_50mi')!.weightedLateRejectionRate, 0.02);
+  // A missing share isn't one of 0%, so it can't rank a county by its mail. The distance alone still can.
+  const ranked = (exposureMode: 'mail_weighted' | 'raw_route') => buildAct1MailEssay({ ...input, exposureMode });
+  assert.deepEqual(ranked('mail_weighted').top15Lollipop.map((c) => c.countyFips), ['12901', '50905']);
+  assert.deepEqual(ranked('raw_route').top15Lollipop.map((c) => [c.countyFips, c.mailBallotShare]), cases.map(([fips, , , [share]]) => [fips, share]));
+  assert.equal(ranked('raw_route').cells.find((c) => c.id === 'receipt_over_50mi')!.weightedLateRejectionRate, 0.02);
   // Headline cure-vs-no-cure totals exclude contradicted (incl. small-town 50903) and few_offices (50901) counties
   // while keeping each group's full county count and using paired office numerator/denominator counts.
   const summary = input.nationalNoCureSummary!;

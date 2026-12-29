@@ -15,7 +15,7 @@ import {
 export const BANNED_ESSAY_JARGON_RE =
   /\b(time\s*bomb|purge\s*fuse|a12e|bivariate|placebo|2d[- ]disclosure)\b|\bk\s*(?:>=|≥)\s*11\b/i;
 
-export const SELF_REPORTED_RACE_FOOTER = 'Race is what voters wrote on their own registration. We don’t guess it.';
+export const SELF_REPORTED_RACE_FOOTER = 'Self-reported race · Zero algorithmic guessing';
 
 export const LOST_VOTES_UNDERSTATEMENT_NOTE =
   'Rejection counts can miss ballots that never came back, went to the wrong address or arrived too late to be recorded. Time before voters mailed their ballots also affects delivery dates.';
@@ -24,15 +24,24 @@ export const WITNESS_NOTARY_CAVEAT =
   'Other rules differ too. Oklahoma, South Carolina and Alaska required a witness or notary signature. These figures cannot separate the effects of those rules.';
 
 export const ACT1_COPY = {
-  heading: 'Where were more mail ballots rejected?',
+  heading: 'Longer mail-hub trips & tight ballot deadlines',
   signatureCheckHeading: 'How often did signatures fail to match?',
-  privacyHeading: 'Small groups are hidden to protect voters’ privacy',
+  privacyHeading: 'Small groups hidden to protect voter privacy',
+  exposureModes: {
+    mail_weighted: 'Mail-weighted risk (Default)',
+    raw_route: 'Raw route exposure',
+  },
+  exposureHeadingLabels: {
+    mail_weighted: 'mail-weighted risk',
+    raw_route: 'raw route exposure',
+  },
   adjustmentModes: {
     unadjusted: 'Show reported rates',
     controlled: 'Account for county and first-time mail voting',
   },
 } as const;
 
+export type MailExposureMode = 'mail_weighted' | 'raw_route';
 export type CureAdjustmentMode = 'unadjusted' | 'controlled';
 export type MailDeadlineRule = 'receipt' | 'postmark';
 
@@ -56,6 +65,7 @@ export interface CountyMailExposureRow {
 }
 
 export interface RankedCountyMailExposure extends CountyMailExposureRow {
+  readonly exposureScore: number | null;
   readonly isOver50Miles: boolean;
 }
 
@@ -152,6 +162,7 @@ export interface Act1MailEssayInput {
   readonly ncRaceRows: readonly NcMailRaceInputRow[];
   readonly ncElectionYear?: number | null;
   readonly upstreamSuppressedGroupCount?: number;
+  readonly exposureMode?: MailExposureMode;
   readonly adjustmentMode?: CureAdjustmentMode;
   readonly nationalNoCureSummary?: NationalNoCureSummary | null;
   readonly electionYear?: number;
@@ -162,10 +173,14 @@ export interface Act1MailEssayModel {
   readonly signatureCheckHeading: string;
   readonly privacyHeading: string;
   readonly ncElectionYear: number | null;
+  readonly exposureMode: MailExposureMode;
   readonly adjustmentMode: CureAdjustmentMode;
+  readonly exposureModeLabel: string;
+  readonly exposureModeHeadingLabel: string;
   readonly adjustmentModeLabel: string;
   readonly leadInsight: string;
   readonly cells: readonly DeadlineDistanceCell[];
+  readonly top15Lollipop: readonly RankedCountyMailExposure[];
   readonly allCountiesRanked: readonly RankedCountyMailExposure[];
   readonly cureDumbbellRows: readonly CureGapDumbbellRow[];
   readonly suppressedRaceRows: readonly NcMailRaceSuppressedRow[];
@@ -283,6 +298,7 @@ export function buildDeadlineCells(ranked: readonly RankedCountyMailExposure[]):
 
 /** Builds the complete Act 1 (Mail Voting) view model from county exposure and NC race rows. */
 export function buildAct1MailEssay(input: Act1MailEssayInput): Act1MailEssayModel {
+  const exposureMode: MailExposureMode = input.exposureMode ?? 'mail_weighted';
   const adjustmentMode: CureAdjustmentMode = input.adjustmentMode ?? 'unadjusted';
   const national = input.nationalNoCureSummary ?? null;
 
@@ -299,9 +315,10 @@ export function buildAct1MailEssay(input: Act1MailEssayInput): Act1MailEssayMode
         lateRejectionRate: pairedBallotRate(c.mailLateRejectedCount, c.mailReturnedCount),
         signatureMismatchRate: pairedBallotRate(c.mailSignatureRejectedCount, c.mailReturnedCount),
         isOver50Miles: distanceMiles > 50 || rtoShare >= 0.5,
+        exposureScore: exposureMode === 'raw_route' ? rtoShare : mailShare === null ? null : rtoShare * mailShare,
       };
     })
-    .sort((a, b) => b.distanceMiles - a.distanceMiles || a.countyFips.localeCompare(b.countyFips));
+    .sort((a, b) => (b.exposureScore ?? -1) - (a.exposureScore ?? -1) || a.countyFips.localeCompare(b.countyFips));
 
   const cells = buildDeadlineCells(ranked);
 
@@ -364,10 +381,14 @@ export function buildAct1MailEssay(input: Act1MailEssayInput): Act1MailEssayMode
     signatureCheckHeading: ACT1_COPY.signatureCheckHeading,
     privacyHeading: ACT1_COPY.privacyHeading,
     ncElectionYear,
+    exposureMode,
     adjustmentMode,
+    exposureModeLabel: ACT1_COPY.exposureModes[exposureMode],
+    exposureModeHeadingLabel: ACT1_COPY.exposureHeadingLabels[exposureMode],
     adjustmentModeLabel: ACT1_COPY.adjustmentModes[adjustmentMode],
     leadInsight,
     cells,
+    top15Lollipop: ranked.filter((c) => c.exposureScore !== null).slice(0, 15),
     allCountiesRanked: ranked,
     cureDumbbellRows,
     suppressedRaceRows: suppression.rows,

@@ -5,9 +5,9 @@ import { countyPath, statePath } from '../../places';
 import {
   ACT1_COPY, ACT2_COPY, buildAct1MailEssay, buildAct2VoterRollEssay, buildDeadlineCells, lookupZipMailExposure,
   type Act1MailEssayInput, type Act1MailEssayModel, type Act2VoterRollInput, type Act2VoterRollModel,
-  type CureAdjustmentMode, type DeadlineDistanceCell,
+  type CureAdjustmentMode, type DeadlineDistanceCell, type MailExposureMode,
 } from '../../server/mail-roll-essay';
-import { count, CountyLink, dropBox, ExitNumbers, pct, RaceNumbers } from './EssayNumbers';
+import { count, CountyLink, CountyNumbers, dropBox, ExitNumbers, pct, RaceNumbers } from './EssayNumbers';
 import { UnknownsBox } from './UiPrimitives';
 
 const subheading = 'font-serif text-[21px] font-semibold m-0';
@@ -110,6 +110,45 @@ function CountyLookup({ model, initialQuery }: { model: Act1MailEssayModel; init
   );
 }
 
+function CountyRanking({ model, change }: { model: Act1MailEssayModel; change: (mode: MailExposureMode) => void }) {
+  const rows = model.top15Lollipop;
+  const caption = `Top ${rows.length} counties by ${model.exposureModeHeadingLabel}`;
+  return (
+    <section className={card}>
+      <h3 className={subheading}>{rows.length ? caption : 'Which counties have the longest mail routes?'}</h3>
+      <div className="flex flex-wrap gap-2" role="group" aria-label="Mail exposure weighting">
+        {(['mail_weighted', 'raw_route'] as const).map(mode => (
+          <button type="button" key={mode} aria-pressed={mode === model.exposureMode}
+            className={button(mode === model.exposureMode)} onClick={() => change(mode)}>{ACT1_COPY.exposureModes[mode]}</button>
+        ))}
+      </div>
+      <p className={detail}>
+        {model.exposureMode === 'raw_route'
+          ? 'The score is the share of residents who live over 50 miles from a mail hub.'
+          : 'We multiply the share of residents over 50 miles from a mail hub by the share voting by mail.'}
+        {' '}The score ranks counties. It cannot predict whether a ballot will arrive late.
+      </p>
+      {!rows.length ? <p>No counties reported all the numbers for this ranking.</p> : <>
+        <ol className="list-none p-0 m-0 divide-y divide-[var(--line)]">
+          {rows.map(r => (
+            <li key={r.countyFips} className="grid sm:grid-cols-2 gap-2 py-2 items-center">
+              <div className="flex justify-between gap-2 text-[15px]">
+                <CountyLink row={r} /><span className="font-mono-data">{pct(r.exposureScore, 2)}</span>
+              </div>
+              <div className="relative h-3 mx-1.5" aria-hidden="true">
+                <span className="absolute top-1/2 h-0.5 bg-[var(--ink-muted)]" style={{ width: pct(r.exposureScore, 3) }} />
+                <span className="absolute -translate-x-1/2 size-3 rounded-full bg-[var(--blue-deep)]"
+                  style={{ left: pct(r.exposureScore, 3) }} />
+              </div>
+            </li>
+          ))}
+        </ol>
+        <CountyNumbers caption={caption} rows={rows} />
+      </>}
+    </section>
+  );
+}
+
 const circle = 'inline-block size-3 rounded-full border-2 border-[var(--ink)] bg-[var(--surface)]';
 const square = 'inline-block size-3 bg-[var(--blue-deep)]';
 
@@ -181,14 +220,15 @@ export interface MailEssayAct1Props {
 
 export function MailEssayAct1({ input, initialZipQuery = '' }: MailEssayAct1Props) {
   const id = useId();
+  const [exposureMode, setExposure] = useState<MailExposureMode>(input.exposureMode ?? 'mail_weighted');
   const [adjustmentMode, setAdjustment] = useState<CureAdjustmentMode>(input.adjustmentMode ?? 'unadjusted');
-  const model = useMemo(() => buildAct1MailEssay({ ...input, adjustmentMode }),
-    [input, adjustmentMode]);
+  const model = useMemo(() => buildAct1MailEssay({ ...input, exposureMode, adjustmentMode }),
+    [input, exposureMode, adjustmentMode]);
   const national = model.nationalNoCureSummary;
   return (
     <section aria-labelledby={id} className="space-y-6 min-w-0" data-testid="mail-essay-act1">
       <header className="space-y-3">
-        <p className="eyebrow m-0">Mail delivery and ballot problems</p>
+        <p className="eyebrow m-0">Act 1 · Mail delivery and ballot problems</p>
         <h2 id={id} className="font-serif text-[26px] sm:text-[30px] font-semibold m-0">{model.heading}</h2>
         <p data-lead-insight="mail-essay-act1" className={lead}>
           {model.leadInsight}{national && <> {national.witnessNotaryCaveat}</>}
@@ -212,6 +252,7 @@ export function MailEssayAct1({ input, initialZipQuery = '' }: MailEssayAct1Prop
           <p className={detail}>We compare 2026 Postal Service routes with {reportYear ? `${reportYear} ` : ''}election reports. Routes may have changed since the election.</p>
           <CountyLookup model={model} initialQuery={initialZipQuery} />
           <DeadlineComparison model={model} />
+          <CountyRanking model={model} change={setExposure} />
         </>;
       })()}
       <NorthCarolina model={model} change={setAdjustment} />
@@ -344,7 +385,7 @@ export function EricEssayAct2({ input }: EricEssayAct2Props) {
   return (
     <section aria-labelledby={id} className="space-y-6 min-w-0" data-testid="voter-roll-essay-act2">
       <header className="space-y-3">
-        <p className="eyebrow m-0">Voter lists</p>
+        <p className="eyebrow m-0">Act 2 · Voter lists</p>
         <h2 id={id} className="font-serif text-[26px] sm:text-[30px] font-semibold m-0">{model.heading}</h2>
         <p data-lead-insight="voter-roll-essay-act2" className={lead} aria-live="polite" aria-atomic="true">{model.leadInsight}</p>
         {model.excludedExitStates.length > 0 && (

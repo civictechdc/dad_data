@@ -22,9 +22,10 @@ export function isListed(f: Pick<FindingDetail, 'kind' | 'checksAgree' | 'checks
 
 /** Most agreeing checks first, then the larger share. Counties then go by distance from similar ones, patterns by how many states they name. */
 export function byChecks(a: FindingDetail, b: FindingDetail): number {
+  const share = (f: FindingDetail) => (f.checksTotal > 0 ? f.checksAgree / f.checksTotal : 0);
   return (
     b.checksAgree - a.checksAgree ||
-    b.checksAgree / b.checksTotal - a.checksAgree / a.checksTotal ||
+    share(b) - share(a) ||
     Math.abs(b.zScore ?? 0) - Math.abs(a.zScore ?? 0) ||
     b.statesNamed.length - a.statesNamed.length
   );

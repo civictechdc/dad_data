@@ -13,7 +13,7 @@ import {
   ShowNumbersToggle,
   UnknownsBox,
 } from '../components/UiPrimitives';
-import { DataLibraryLink } from '../components/DataPanels';
+import { CompanionDatasets } from '../components/DataPanels';
 import { CountyPressKitDrawer } from '../components/CountyPressKit';
 import { ChangesCard, KnownErrors, MeasureList, RulesCard, VoterLinks } from '../components/PlaceSections';
 import { ZipDetails, ZipNote } from '../components/ZipDetails';
@@ -460,7 +460,12 @@ export function CountyPage({ initialData = null }: { initialData?: CountyDetailR
 
         <KnownErrors place={data.countyName} errata={data.errata.filter((e) => !e.shownInNotice)} />
 
-        <DataLibraryLink />
+        <CompanionDatasets
+          id="county-companion-tables"
+          tables={data.companionTables}
+          heading={`More tables for ${data.stateName} counties`}
+          intro="Mail exposure, equipment checks, reporting scores, budgets and wait-time records that cover part or all of this state. Not every table includes every county — check each table's coverage notes before comparing."
+        />
 
         <section aria-labelledby="county-next-heading" className="border-t border-[var(--line)] pt-8">
           <h2 id="county-next-heading" className="font-serif text-[24px] font-semibold m-0 mb-4">Where next?</h2>

@@ -23,6 +23,7 @@ export function toCardSummary(f: FindingDetail): FindingCardSummary {
     checksAgree: f.checksAgree,
     checksTotal: f.checksTotal,
     checksNoData: f.checksNoData,
+    listed: f.listed,
     outsideAgree: f.outsideAgree,
     statesNamed: f.statesNamed,
     status: f.status,
