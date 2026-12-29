@@ -92,8 +92,13 @@ export function buildMissingFinding(store: CoreStore): FindingDetail | null {
     .map((s) => median((store.countiesByYear.get(year) ?? []).filter((c) => c.stateAbbr === s.stateAbbr).map((c) => c.reportingPct)))
     .filter(isPresent);
   const lowCountyStates = countyMedians.filter((m) => m < LOW_REPORTING_THRESHOLD).length;
-  const priorScores = priorYear === null ? [] : low.map((s) => comparable(s.stateAbbr, priorYear)).filter(isPresent);
-  const lowBefore = priorScores.filter((v) => v < LOW_REPORTING_THRESHOLD).length;
+  // Each state's card and the check on the election before have the same two scores. A state without both agrees with nothing,
+  // and most of the states need both before the check can tell.
+  const compared = low.map((s) => ({ ...s, before: priorYear === null ? null : comparable(s.stateAbbr, priorYear), now: comparable(s.stateAbbr, year) }));
+  const isLow = (score: number | null) => score !== null && score < LOW_REPORTING_THRESHOLD;
+  const withBoth = compared.filter((s) => s.before !== null && s.now !== null).length;
+  const lowBoth = compared.filter((s) => isLow(s.before) && isLow(s.now)).length;
+  const canTell = withBoth * 2 > low.length;
   const canCompare = low.some((s) => years.some((yr) => comparable(s.stateAbbr, yr) !== null));
   const withErrata = low.filter((s) =>
     (store.errataByState.get(s.stateAbbr) ?? []).some((e) => erratumMatchesPlace(e, { stateAbbr: s.stateAbbr, year })),
@@ -117,11 +122,11 @@ export function buildMissingFinding(store: CoreStore): FindingDetail | null {
     makeCheck(
       'election-before',
       priorYear === null ? 'The election before' : `State reporting scores, ${priorYear}`,
-      priorScores.length === 0 ? null : lowBefore * 2 > priorScores.length,
-      priorScores.length === 0
-        ? 'There is no earlier score on the same questions to compare with.'
-        : `${lowBefore} of these states ${lowBefore === 1 ? 'was' : 'were'} also below ${cutPct} in ${priorYear}, on the questions that every survey asked.`,
-      `n=${priorScores.length} with a ${priorYear ?? 'prior'} score on those questions.`,
+      canTell ? lowBoth * 2 > low.length : null,
+      canTell
+        ? `${lowBoth} of these ${low.length} states ${lowBoth === 1 ? 'was' : 'were'} below ${cutPct} in both ${priorYear} and ${year}, on the questions that every survey asked.`
+        : 'Too few of these states have two scores on the same questions to compare.',
+      `n=${withBoth} with a ${priorYear ?? 'prior'} and a ${year} score on those questions.`,
     ),
     makeCheck(
       'known-errors',
@@ -189,12 +194,10 @@ export function buildMissingFinding(store: CoreStore): FindingDetail | null {
         (canCompare ? `Its line shows how it moved since ${years[0]} on ${sameOnes}.` : `${longerSurvey} We have no scores on those for these states.`),
       unit: 'score',
       initialVisibleCount: 8,
-      items: low.map((s) => {
+      items: compared.map(({ before, now, ...s }) => {
         const pts = years.map((yr) => ({ year: yr, value: comparable(s.stateAbbr, yr) }));
-        const before = priorYear === null ? null : comparable(s.stateAbbr, priorYear);
-        const now = comparable(s.stateAbbr, year);
-        const onlyNewer = now !== null && now >= LOW_REPORTING_THRESHOLD;
-        const dropped = before !== null && before >= LOW_REPORTING_THRESHOLD;
+        const onlyNewer = now !== null && !isLow(now);
+        const dropped = before !== null && !isLow(before);
         const improved = now !== null && before !== null && !dropped && now - before > 0.02;
         return {
           stateAbbr: s.stateAbbr,
