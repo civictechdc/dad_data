@@ -10,7 +10,7 @@
 `site/` builds and serves `vote.civictechdc.org` using React 19, TypeScript 5.8, Vite 8, Tailwind v4, Express 5, and `hyparquet` (`hyparquet-compressors`).
 The site runs in two modes from the same data core: a live Express 5 server (`dist/server.js`) and a plain-file static export (`site/src/static/build.ts` -> `dist/site/`).
 Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curated CSVs from `answers/assets/` during `npm run build`.
-`site/src/server/data-service.ts` (2,803L) is the central loader/query facade building the in-memory `CoreStore` consumed by findings, topic pages, analytics, search index, and static generation.
+`site/src/server/data-service.ts` (2,800L) is the central loader/query facade building the in-memory `CoreStore` consumed by findings, topic pages, analytics, search index, and static generation.
 `site/src/normalize.ts` (933L, with `site/src/tenex-text.ts`) and `site/src/data/feeds.json` (1,550L) are the **canonical wait-time feed contract** shared with `tools/wait_time_poller` (`expert-silver-tools`).
 `.github/workflows/site.yml` gates `site/**` and every file outside it that the site's tests read (`answers/assets/**`, `answers/contracts/**`, `functions/**`, `catalog.json`, `wording.json`) with `tsc --noEmit`, unit + live tests, Express Playwright E2E, static build/tests, and static Playwright E2E + smoke checks.
 
@@ -18,10 +18,10 @@ Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curat
 
 - `site/package.json` — scripts (`dev`, `build`, `build:static`, `typecheck`, `test`, `test:unit`, `test:live`, `test:static`, `test:e2e`, `test:e2e:static`, `test:smoke:static`).
 - Server data & analytics layer:
-  - `site/src/server/data-service.ts:buildCoreStoreFromTables` & `site/src/server/data-service.ts:withCoreStoreForTest` (2,803L) — Parquet column projections, `CoreStore` assembly, and test injection seam.
+  - `site/src/server/data-service.ts:buildCoreStoreFromTables` & `site/src/server/data-service.ts:withCoreStoreForTest` (2,800L) — Parquet column projections, `CoreStore` assembly, and test injection seam.
   - `site/src/server/auditability.ts:indexAuditability` & `site/src/server/epistemic-signals.ts:possibleExplanations` — election auditability backdrop (`AuditabilityBackdrop.tsx`) and epistemic signal tiers surfaced across state, county, and finding pages.
   - `site/src/server/registry-context.ts:registryLocalContextFacts` (83L) — County pages for 2024 and later show official 2026 lists as background. Only a reported count can carry city coverage. Milwaukee’s saved date applies only to polling places. The equal access topic counts Virginia localities with a reported accessibility share and omits the claim when none qualify.
-  - `site/src/server/explore.ts:exploreData` (526L) — the "Chart and compare" ranking, its filters and its download; `site/src/server/peers.ts:compareWithSimilar` (73L) — the one comparison of a place with others like it.
+  - `site/src/server/explore.ts:exploreData` (522L) — the "Chart and compare" ranking, its filters and its download; `site/src/server/peers.ts:compareWithSimilar` (93L) — the one comparison of a place with others like it. The share of mail ballots sent back is compared only among places that mail every voter one (`mailingEveryone`), or among the rest.
   - `site/src/server/findings.ts:buildFindings` (890L) — the counties' findings; `site/src/server/pattern-findings.ts:buildPatternFindings` (545L) — those seen across states. The cut-offs are in `site/src/server/finding-parts.ts:FINDING_RULES` (91L), and what gets listed, in which order, in `site/src/server/finding-rules.ts:isListed` (58L).
   - `site/src/server/place-notes.ts:fixRuleSentence` (47L) — sentences about a place's canonical `law_in_force` mail-fixing rule and fail-closed `site/src/data/offices_asked.json` allowlist; `site/src/checks-words.ts:checksWords` (27L) — the one wording for what a finding's comparisons came to. A county "stands out in" them, a pattern "holds up in" them, and one without data is never read as one that disagrees.
   - `site/src/server/state-rules.ts:rulesOfState` (76L) — a state's voting rules at one election and what replaced them since. A rule on hold, not yet in force or worded the same replaces nothing. `site/src/server/election-kind.ts:isSameKindOfElection` keeps presidential years and midterms apart. `site/src/server/paperless.ts:paperlessSeries` gives the finding and the topic page one share.
@@ -96,7 +96,7 @@ Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curat
 
 - `site/src/server/data-service.ts:withCoreStoreForTest` injects synthetic `CoreStore` inputs without hitting network Parquet downloads; `site/src/server/search-index.ts:buildSearchIndex` injects `loadDistricts` for offline search-index tests, and `site/src/server/survey-series.ts:motorVehiclePanels` its table; `site/src/server/ddk-client.ts:configureDdkClientForTest` injects `fetchFn`, `nowFn`, `diskCache`, and `retryWaitsMs` without monkey-patching globals.
 - Opt-in `DAD_PARQUET_CACHE_DIR` caches SHA-256-verified immutable Parquet bytes across `test:live` and `build:static` processes (disabled by default; zero disk writes when unset).
-- Pure tests (`npm run typecheck && npm run test:unit`) run fast with `tsx --test` (37 files listed in `site/package.json`).
+- Pure tests (`npm run typecheck && npm run test:unit`) run fast with `tsx --test` (38 files listed in `site/package.json`).
 - Live/contract tests (`npm run test:live`, 9 files) + static test (`npm run test:static`, 1 file).
 - Full CI parity: `cd site && npm run typecheck && npm test && npm run build && npm start & npm run test:e2e` and `(export SITE_URL=https://vote.civictechdc.org && npm run build:static && npm run test:static)` (+ static E2E/smoke with Playwright).
 
@@ -112,6 +112,6 @@ Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curat
 
 ## Refactor Backlog
 
-- **God-file seam splits:** `site/src/server/data-service.ts` (2,803L, down from 3,422L after extracting `search-index.ts`, `explore.ts`, `peers.ts`, `registry-context.ts`, `auditability.ts` and `site/src/server/missing.ts:shownTotals`) is the top split candidate (Parquet column definitions vs. store builder vs. query facade). Also watch `Charts.tsx` (1,295L) under a no-growth ratchet (`analytics.ts` stays below 1,000L at 987L, `normalize.ts` at 933L).
+- **God-file seam splits:** `site/src/server/data-service.ts` (2,800L, down from 3,422L after extracting `search-index.ts`, `explore.ts`, `peers.ts`, `registry-context.ts`, `auditability.ts` and `site/src/server/missing.ts:shownTotals`) is the top split candidate (Parquet column definitions vs. store builder vs. query facade). Also watch `Charts.tsx` (1,295L) under a no-growth ratchet (`analytics.ts` stays below 1,000L at 987L, `normalize.ts` at 933L).
 - **Static search chunk weight:** Move `MEASURE_SPECS` out of `site/src/server/core-store.ts` into a leaf module so static `search.ts` bundles do not transitively pull `held-back.ts`.
 - **Playwright local setup DX:** Keep E2E runnable with clear missing-`PLAYWRIGHT_MODULE_PATH` messaging when developers run outside CI.
