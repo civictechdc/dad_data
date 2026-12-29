@@ -137,6 +137,27 @@
           "physicalType": "Utf8",
           "description": "What is unusual about the number, and what we could compare it with.",
           "required": true
+        },
+        {
+          "name": "signal_tier",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "How this unusual number was flagged: tier_2a_single_source_outlier (federal survey alone), tier_2b_cross_source_divergence (differs from an outside source), or tier_2c_human_reviewed_unresolved (checked one by one without resolving which answer is wrong; review records do not separate human from automated checks).",
+          "required": true
+        },
+        {
+          "name": "corroboration_anchor",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "Which comparison raised the flag: state_admin_mail, census_deaths, manual_review, eavs_internal_ratio, eavs_peer_size, or eavs_longitudinal.",
+          "required": true
+        },
+        {
+          "name": "evidence_grade",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "Evidence tier for the comparison behind this row: E2 (state administrative file), E3 (Census death estimate), E4 (one-by-one review), or E5 (federal survey statistical check).",
+          "required": true
         }
       ],
       "quality": [
@@ -157,9 +178,9 @@
         {
           "id": "known_words",
           "type": "sql",
-          "query": "SELECT COUNT(*) FROM ${object} WHERE level NOT IN ('office', 'state') OR reason NOT IN ('far_from_other_surveys', 'far_from_deaths', 'far_from_state_count', 'active_voters_near_ballots', 'zero_unlike_other_surveys', 'zero_unlike_similar_offices', 'state_far_from_other_surveys', 'checked_one_by_one') OR (level = 'office') <> (eavs_row_id IS NOT NULL) OR (reason = 'far_from_other_surveys' AND usual_number IS NULL)",
+          "query": "SELECT COUNT(*) FROM ${object} s WHERE s.level IS NULL OR s.level NOT IN ('office', 'state') OR (s.level = 'office') <> (s.eavs_row_id IS NOT NULL) OR (s.reason = 'far_from_other_surveys' AND s.usual_number IS NULL) OR NOT EXISTS (SELECT 1 FROM (VALUES\n  ('far_from_state_count', 'tier_2b_cross_source_divergence', 'state_admin_mail', 'E2'),\n  ('far_from_deaths', 'tier_2b_cross_source_divergence', 'census_deaths', 'E3'),\n  ('checked_one_by_one', 'tier_2c_human_reviewed_unresolved', 'manual_review', 'E4'),\n  ('active_voters_near_ballots', 'tier_2a_single_source_outlier', 'eavs_internal_ratio', 'E5'),\n  ('zero_unlike_similar_offices', 'tier_2a_single_source_outlier', 'eavs_peer_size', 'E5'),\n  ('far_from_other_surveys', 'tier_2a_single_source_outlier', 'eavs_longitudinal', 'E5'),\n  ('zero_unlike_other_surveys', 'tier_2a_single_source_outlier', 'eavs_longitudinal', 'E5'),\n  ('state_far_from_other_surveys', 'tier_2a_single_source_outlier', 'eavs_longitudinal', 'E5')\n) AS expected(reason, tier, anchor, grade) WHERE s.reason = expected.reason AND s.signal_tier = expected.tier AND s.corroboration_anchor = expected.anchor AND s.evidence_grade = expected.grade)",
           "mustBe": 0,
-          "description": "The level and the reason are known words, and only an office has a survey row."
+          "description": "Only an office has a survey row. Every reason has its assigned signal, comparison and evidence code."
         }
       ]
     }

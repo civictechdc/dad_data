@@ -846,14 +846,25 @@ def test_mart5_general_archive_counts_preserve_state_years() -> None:
         FROM (VALUES (2024, 'MN'), (2022, 'MN'), (2024, 'RI'), (2024, 'VT')) s("Year", "State_Abbr");
         CREATE TABLE verified_voting_equipment ("Year" INT, "State_Abbr" VARCHAR,
             verifier_has_paperless_dre BOOLEAN, verifier_has_standalone_paperless_dre BOOLEAN,
-            verifier_has_hybrid_paperless_dre BOOLEAN, verifier_all_mail_ballot BOOLEAN);
+            verifier_has_hybrid_paperless_dre BOOLEAN, verifier_all_mail_ballot BOOLEAN,
+            verifier_ed_marking_method VARCHAR, verifier_ed_tabulation VARCHAR, verifier_has_barcode BOOLEAN,
+            verifier_has_day_standard BOOLEAN, verifier_has_early_standard BOOLEAN);
+        CREATE TABLE verified_voting_marking AS SELECT * FROM (VALUES
+            (2022, 'MN', NULL),
+            (2024, 'MN', 'Hand marked paper ballots and BMDs'),
+            (2024, 'MN', 'Ballot Marking Devices for all voters'),
+            (2024, 'RI', 'DREs with VVPAT for all voters')
+        ) m("Year", "State_Abbr", verifier_ed_marking_method);
         CREATE TABLE verified_voting_audit_laws ("Year" INT, "State_Abbr" VARCHAR,
             has_audit_law BOOLEAN, has_rla BOOLEAN, is_binding BOOLEAN,
-            all_ballots_audited BOOLEAN, audit_main_text VARCHAR);
+            all_ballots_audited BOOLEAN, audit_main_text VARCHAR, audit_main_code VARCHAR);
+        INSERT INTO verified_voting_audit_laws VALUES (2022, 'MN', true, false, true, true, 'Traditional audit', 'ATRA');
         CREATE TABLE certified_equipment ("Year" INT, systems INT, vvsg_2 INT, notices INT);
         CREATE TABLE test_labs ("Year" INT, "State_Abbr" VARCHAR, total INT, in_state INT);
         CREATE TABLE state_recount_audits ("Year" INT, "State_Abbr" VARCHAR, contests INT,
-            batches INT, variance DOUBLE, source VARCHAR);
+            batches INT, variance DOUBLE, source VARCHAR, manifest_abs_variance DOUBLE,
+            tally_abs_variance DOUBLE, margin_abs_variance DOUBLE);
+        INSERT INTO state_recount_audits VALUES (2024, 'RI', 1, 1, 2.0, 'ri_rla', NULL, NULL, 2.0);
         CREATE TABLE state_survey_ratios ("Year" INT, "State_Abbr" VARCHAR,
             in_person_turnout DOUBLE, pworker_tot DOUBLE, pworker_new DOUBLE,
             in_person_voters_per_pollworker DOUBLE, new_pollworker_share DOUBLE,
@@ -889,4 +900,15 @@ def test_mart5_general_archive_counts_preserve_state_years() -> None:
         (2024, "MN", 4, 5, 2, True),
         (2024, "RI", None, None, None, None),
         (2024, "VT", None, None, None, None),
+    ]
+    assert con.execute("""
+        SELECT "Year", "State_Abbr", vv_hmpb_jurisdiction_count, vv_universal_bmd_jurisdiction_count,
+               vv_audit_main_code, state_rla_manifest_abs_variance, state_rla_tally_abs_variance,
+               state_rla_margin_abs_variance
+        FROM mart ORDER BY 1, 2
+    """).fetchall() == [
+        (2022, "MN", None, None, "ATRA", None, None, None),
+        (2024, "MN", 1, 1, None, None, None, None),
+        (2024, "RI", 0, 0, None, None, None, 2.0),
+        (2024, "VT", None, None, None, None, None, None),
     ]

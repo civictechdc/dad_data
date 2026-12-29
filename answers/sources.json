@@ -336,7 +336,22 @@
       "verifier_all_mail_ballot": "flag",
       "fips_10_digit": "text",
       "verifier_jurisdiction": "text",
-      "verifier_dre_models": "text"
+      "verifier_dre_models": "text",
+      "verifier_ed_marking_method": {"rule": "text", "missing": "NULL"},
+      "verifier_ed_tabulation": {"rule": "text", "missing": "NULL"},
+      "verifier_has_barcode": {"rule": "yes_no", "missing": "NULL"},
+      "verifier_has_day_standard": {"rule": "yes_no", "missing": "NULL"},
+      "verifier_has_early_standard": {"rule": "yes_no", "missing": "NULL"}
+    }
+  },
+  "verified_voting_marking": {
+    "files": ["verified_voting_2024.parquet", "verified_voting_panel.parquet", "verified_voting_2*.parquet", "verifier_*.parquet"],
+    "except": ["*audit_laws*", "*dre_audit*"],
+    "all": true,
+    "columns": {
+      "Year": {"rule": "year", "from": ["Year", "year"]},
+      "State_Abbr": {"rule": "state", "from": ["State_Abbr", "state_abbr", "state"]},
+      "verifier_ed_marking_method": {"rule": "text", "missing": "NULL"}
     }
   },
   "verified_voting_audit_laws": {
@@ -350,7 +365,8 @@
       "has_rla": "yes_no",
       "is_binding": "yes_no",
       "all_ballots_audited": "yes_no",
-      "audit_main_text": "text"
+      "audit_main_text": "text",
+      "audit_main_code": {"rule": "text", "missing": "NULL"}
     }
   },
   "eac_voting_systems": {

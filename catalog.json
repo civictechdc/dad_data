@@ -115,6 +115,38 @@
         "mart_7_equity_disability_tribal_litigation": "svra_race_taxonomy_vintage"
       },
       "description": "Which list of race and ethnicity groups the numbers follow. Two lists are federal standards (OMB Statistical Policy Directive 15): omb_1997 and spd15_1997 both name the one of 1997, and omb_2024_spd15 and spd15_2024 both name the one of 2024, which asks about race and ethnicity in one question and adds a Middle Eastern or North African group. spd15_2024_mixed_5yr is a five-year survey that used both. The others are not federal: state_voter_file_legacy is the list on a state's own voter registration form, and bisg_2020_5cat is five groups that a model estimates from people's surnames and where they live. Don't join or compare numbers that follow different lists."
+    },
+    "urn:ddk:eavs:concept:epistemic-signal-tier": {
+      "conceptKind": "attribute",
+      "also": {
+        "survey_unusual_numbers": "signal_tier"
+      },
+      "closeMatch": ["http://www.w3.org/ns/prov#wasDerivedFrom"],
+      "description": "Separates single-source survey outliers from cross-source differences and unresolved one-by-one reviews. An unusual number is not proven wrong and is never evidence of wrongdoing."
+    },
+    "urn:ddk:eavs:concept:corroboration-anchor": {
+      "conceptKind": "attribute",
+      "also": {
+        "survey_unusual_numbers": "corroboration_anchor"
+      },
+      "closeMatch": ["http://www.w3.org/ns/prov#hadPrimarySource"],
+      "description": "Names the outside file, estimate, review, or survey baseline used to flag an unusual survey number."
+    },
+    "urn:ddk:eavs:concept:evidence-grade": {
+      "conceptKind": "attribute",
+      "also": {
+        "survey_unusual_numbers": "evidence_grade"
+      },
+      "closeMatch": ["http://www.w3.org/ns/prov#qualifiedDerivation"],
+      "description": "Ranks the strength of the comparison behind an unusual survey number from E2 (state administrative file) through E5 (single-survey statistical check)."
+    },
+    "urn:ddk:eavs:concept:auditability-paper-type": {
+      "conceptKind": "attribute",
+      "also": {
+        "mart_5_tech_audits_certification": "vv_hmpb_jurisdiction_count"
+      },
+      "closeMatch": ["http://www.w3.org/2004/02/skos/core#Concept"],
+      "description": "Counts election offices using hand-marked paper ballots for standard Election Day voting, separate from offices requiring ballot-marking machines for all voters."
     }
   },
   "linked": [
