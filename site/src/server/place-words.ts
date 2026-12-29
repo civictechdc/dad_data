@@ -32,7 +32,7 @@ const SAYS_WHAT: ReadonlySet<MeasureUnit> = new Set(['percent', 'score', 'ratio'
 /** "About 16 in every 100 ... were taken off the list. The typical similar county: 7.9 in 100." without how many it is from. */
 function sayWithTypical(m: StateMeasureCompare): string {
   const [own = '', typical = ''] = m.plainSentence.split(/\.\s(?=The typical )/);
-  const said = `${own[0]?.toLowerCase() ?? ''}${own.slice(1)}${countsOf(m)}.`;
+  const said = `${own[0]?.toLowerCase() ?? ''}${own.slice(1).replace(/\.$/, '')}${countsOf(m)}.`;
   return typical ? `${said} ${typical.replace(/, from [\d,]+ with a number\..*$/s, '.')}` : said;
 }
 
