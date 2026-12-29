@@ -1,0 +1,63 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:federated_cisa_dotgov_coverage",
+  "version": "1.0.0",
+  "name": "Verified CISA .gov domain registration coverage by county and town",
+  "status": "active",
+  "description": {
+    "purpose": "Summarizes verified CISA .gov domain registration counts across U.S. counties, independent cities (VA, MD, MO, NV), and unambiguously matched New England and Wisconsin voting municipalities, built offline from SpicyGov cisa-dotgov-domains with zero email PII.",
+    "limitations": "Measures verified CISA .gov domain registration only; it is a public domain-registry count and does not evaluate office security or official standing. Many local election offices share a county or town .gov domain or operate on .us, .org, or state portals (notably in CT, RI, DE, AL, WV, and U.S. territories), and ambiguous New Hampshire multi-ward cities and same-name Wisconsin town/city pairs are excluded rather than guessed."
+  },
+  "authoritativeDefinitions": [
+    {"type": "canonicalUrl", "url": "https://data.spicygov.ai/ddk-catalogs/spicy-regs/current.json"}
+  ],
+  "servers": [
+    {
+      "server": "federated-mirror",
+      "type": "api",
+      "location": "https://github.com/civictechdc/dad_data#federated_cisa_dotgov_coverage",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "by_hand": true,
+            "format": "parquet",
+            "sha256": "23ddd5db3d31377d35589f6be521035fb8fa7bb65c9e697568d06681bff92220",
+            "mirror_key": "raw/dad_data_mirrors/23ddd5db3d31377d35589f6be521035fb8fa7bb65c9e697568d06681bff92220/federated_cisa_dotgov_coverage.parquet"
+          }
+        }
+      ]
+    }
+  ],
+  "schema": [
+    {
+      "id": "federated_cisa_dotgov_coverage",
+      "name": "federated_cisa_dotgov_coverage",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
+      "quality": [
+        {"id": "rows", "type": "library", "metric": "rowCount", "mustBeGreaterOrEqualTo": 3235, "description": "Covers all 3,235 counties plus matched NE/WI sub-county VCUs."},
+        {"id": "no_email_pii", "description": "Zero '@' email characters in domain lists.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT * FROM ${object} WHERE coalesce(sample_domains, '') LIKE '%@%') AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]},
+        {"id": "scope_label_honest", "description": "Every row carries the non-evaluative verified CISA .gov domain registration label.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT * FROM ${object} WHERE registration_scope_label <> 'verified CISA .gov domain registration') AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}
+      ],
+      "properties": [
+        {"name": "geo_grain", "logicalType": "string", "physicalType": "Utf8", "logicalTypeOptions": {"pattern": "^(county|vcu_muni)$"}, "description": "Geographic grain of the row: county (including independent cities) or vcu_muni (unambiguously matched NE/WI municipality).", "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "geo_code", "logicalType": "string", "physicalType": "Utf8", "description": "Five-digit county_fips_2022 for county rows, or canonical_geo_id for vcu_muni rows.", "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "transformLogic": "raw.state_abbr"},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "transformLogic": "raw.county_fips_2022"},
+        {"name": "jurisdiction_name", "logicalType": "string", "physicalType": "Utf8", "description": "County, independent city, or municipal VCU name.", "required": true},
+        {"name": "dotgov_domain_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Count of unambiguously matched CISA .gov domains for this place.", "required": true, "transformLogic": "whole(raw.dotgov_domain_count)"},
+        {"name": "has_dotgov_registration", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether at least one verified CISA .gov domain registration matched this place.", "required": true, "transformLogic": "yes(raw.has_dotgov_registration)"},
+        {"name": "election_keyword_domain_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Matched .gov domains whose domain or organization name references elections, voters, ballots, or registrars.", "required": true, "transformLogic": "whole(raw.election_keyword_domain_count)"},
+        {"name": "security_contact_configured_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Count of matched .gov domains where CISA records a security contact (boolean count only; zero email addresses stored).", "required": true, "transformLogic": "whole(raw.security_contact_configured_count)"},
+        {"name": "sample_domains", "logicalType": "string", "physicalType": "Utf8", "description": "Up to five alphabetically sorted matched .gov domain names separated by semicolons."},
+        {"name": "primary_match_tier", "logicalType": "string", "physicalType": "Utf8", "logicalTypeOptions": {"pattern": "^(county_exact|independent_city|vcu_town_unique|none)$"}, "description": "Crosswalk match tier used for this row.", "required": true},
+        {"name": "registration_scope_label", "logicalType": "string", "physicalType": "Utf8", "description": "Non-evaluative plain-English scope label: verified CISA .gov domain registration.", "required": true},
+        {"name": "observed_at", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}, "physicalType": "Utf8", "description": "Source observation date from SpicyGov cisa-dotgov-domains (year-month-day).", "required": true}
+      ]
+    }
+  ]
+}
