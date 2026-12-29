@@ -1,0 +1,339 @@
+"""Unit tests for safe bounded `.tar.gz` CVR bundle recovery and planted negative controls."""
+
+from __future__ import annotations
+
+import gzip
+import io
+import json
+from pathlib import Path
+import tarfile
+
+import pytest
+
+from r2_silver_intake.intake.adapters.cvr_canonical import CVR_CANONICAL_COLUMNS
+from r2_silver_intake.intake.tar_cvr_recovery import (
+    _validate_tar_member,
+    aggregate_hart_tx_crystal_jbc_lines,
+    is_hart_tx_crystal_jbc_rows,
+    recover_tar_cvr_bundle,
+)
+
+
+def _build_tar_gz_bytes(
+    members: list[tuple[str, bytes]],
+    *,
+    symlinks: list[tuple[str, str]] = (),
+) -> bytes:
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+        for name, data in members:
+            info = tarfile.TarInfo(name=name)
+            info.size = len(data)
+            tf.addfile(info, io.BytesIO(data))
+        for link_name, target in symlinks:
+            linfo = tarfile.TarInfo(name=link_name)
+            linfo.type = tarfile.SYMTYPE
+            linfo.linkname = target
+            tf.addfile(linfo)
+    return buf.getvalue()
+
+
+def test_dominion_json_tar_gz_two_pass_manifest_resolution_and_imagemask_strip(
+    tmp_path: Path,
+) -> None:
+    """Verify Glenn-style Dominion JSON tar resolves manifests placed AFTER CvrExport files."""
+    cvr_export = {
+        "Version": "5.10.50.85",
+        "Sessions": [
+            {
+                "TabulatorId": 1,
+                "BatchId": 1,
+                "RecordId": 1,
+                "CountingGroupId": 1,
+                "ImageMask": r"C:\NAS\Glenn\2024\ballot1.tif",
+                "Original": {
+                    "PrecinctPortionId": 10,
+                    "Cards": [
+                        {
+                            "Id": 1,
+                            "Contests": [
+                                {
+                                    "Id": 1,
+                                    "Overvotes": 0,
+                                    "Undervotes": 0,
+                                    "Marks": [{"CandidateId": 1, "IsVote": True}],
+                                }
+                            ],
+                        }
+                    ],
+                },
+            },
+            {
+                "TabulatorId": 1,
+                "BatchId": 1,
+                "RecordId": 2,
+                "CountingGroupId": 2,
+                "Original": {
+                    "PrecinctPortionId": 10,
+                    "Cards": [
+                        {
+                            "Id": 1,
+                            "Contests": [
+                                {
+                                    "Id": 1,
+                                    "Overvotes": 0,
+                                    "Undervotes": 1,
+                                    "Marks": [],
+                                }
+                            ],
+                        }
+                    ],
+                },
+            },
+        ],
+    }
+    # Deliberately place PrecinctPortionManifest & ElectionEventManifest AFTER CvrExport_0.json.
+    tar_bytes = _build_tar_gz_bytes(
+        [
+            ("_bundle_manifest.json", json.dumps({"member_count": 6}).encode("utf-8")),
+            ("Configuration.json", json.dumps({"Version": "5.10.50.85"}).encode("utf-8")),
+            ("CvrExport_0.json", json.dumps(cvr_export).encode("utf-8")),
+            (
+                "ContestManifest.json",
+                json.dumps({"List": [{"Id": 1, "Description": "President"}]}).encode("utf-8"),
+            ),
+            (
+                "CandidateManifest.json",
+                json.dumps({"List": [{"Id": 1, "Description": "Alice Candidate"}]}).encode("utf-8"),
+            ),
+            (
+                "CountingGroupManifest.json",
+                json.dumps(
+                    {"List": [{"Id": 1, "Description": "Mail"}, {"Id": 2, "Description": "Polls"}]}
+                ).encode("utf-8"),
+            ),
+            (
+                "PrecinctPortionManifest.json",
+                json.dumps({"List": [{"Id": 10, "Description": "Precinct 010"}]}).encode("utf-8"),
+            ),
+            (
+                "ElectionEventManifest.json",
+                json.dumps(
+                    {"List": [{"Description": "Glenn County 2024 General", "Id": 1}]}
+                ).encode("utf-8"),
+            ),
+        ]
+    )
+    tar_path = tmp_path / "2024_glenn_json_bundle.tar.gz"
+    tar_path.write_bytes(tar_bytes)
+
+    # Default fails closed on oracle-quarantined EXACT_INNER_DUPLICATE Glenn mirror key.
+    glenn_key = "raw/fetched-tier-bc/votedatabase_cvr_mirror/ca/2024_glenn_json_bundle.tar.gz"
+    with pytest.raises(ValueError, match="EXACT_INNER_DUPLICATE"):
+        recover_tar_cvr_bundle(tar_path, source_r2_key=glenn_key)
+
+    # Explicit recovery parity run (allow_quarantined=True) or fresh non-duplicate key succeeds.
+    res = recover_tar_cvr_bundle(
+        tar_path,
+        source_r2_key=glenn_key,
+        jurisdiction_name="Glenn County, CA",
+        allow_quarantined=True,
+    )
+    assert res.bundle_kind == "dominion_json_tar"
+    assert res.members_parsed == ("CvrExport_0.json",)
+    assert res.total_votes == 2
+    df = res.cvr_df
+    assert tuple(df.columns) == CVR_CANONICAL_COLUMNS
+    assert set(df["precinct_name"]) == {"Precinct 010"}
+    assert set(df["contest_name"]) == {"President"}
+    assert set(df["selection_name"]) == {"Alice Candidate", "UNDERVOTE"}
+    assert set(df["ballot_type"]) == {"Mail", "Polls"}
+    assert "C:\\NAS" not in df.to_json(orient="records")
+
+
+def test_montgomery_tx_crystal_jbc_csv_tar_gz_skips_macos_junk_and_conserves_votes() -> None:
+    """Verify Montgomery-style 2/4/5/7-col Crystal Reports Hart JBC CSV tar recovery."""
+    csv_body = "\r\n".join(
+        [
+            '"March 1 Primary Election ED JBC","Votes by Precinct"',
+            '"Contest Title","Candidate/Option"',
+            '"President || D","Hillary Clinton","","9/8/2022  9:36:46AM","Page -1 of 1"',
+            (
+                '"March 1 Primary Election ED JBC","Votes by Precinct",'
+                '"Justice, Supreme Court,|Place 3 || D","Mike Westergren","",'
+                '"9/8/2022  9:36:46AM","Page -1 of 1"'
+            ),
+            (
+                '"March 1 Primary Election ED JBC","Votes by Precinct",'
+                '"Contest Title","Candidate/Option"'
+            ),
+            '"President || R","Ted Cruz","","9/8/2022  9:36:46AM","Page -1 of 1"',
+            (
+                '"March 1 Primary Election ED JBC","Votes by Precinct",'
+                '"President || R","Write-in","Jane Writein",'
+                '"9/8/2022  9:36:46AM","Page -1 of 1"'
+            ),
+            (
+                '"March 1 Primary Election ED JBC","Votes by Precinct",'
+                '"President || R","Undervote","",'
+                '"9/8/2022  9:36:46AM","Page -1 of 1"'
+            ),
+        ]
+    ).encode("utf-8")
+
+    apple_double = b"\x00\x05\x16\x07\x00\x02\x00\x00Mac OS X        "
+    tar_bytes = _build_tar_gz_bytes(
+        [
+            ("._.", apple_double),
+            ("./._Montgomery_2015_-_2022_CVRs_march2016ed.csv", apple_double),
+            ("./Montgomery_2015_-_2022_CVRs_march2016ed.csv", csv_body),
+        ]
+    )
+
+    assert is_hart_tx_crystal_jbc_rows(
+        [
+            ["March 1 Primary Election ED JBC", "Votes by Precinct"],
+            ["Contest Title", "Candidate/Option"],
+            ["President || D", "Hillary Clinton", "", "9/8/2022  9:36:46AM", "Page -1 of 1"],
+        ]
+    )
+
+    res = recover_tar_cvr_bundle(
+        tar_bytes,
+        source_r2_key="raw/fetched-tier-bc/votedatabase_cvr_mirror/tx/montgomery__2015_2022_csvs.tar.gz",
+        jurisdiction_name="Montgomery County, TX",
+    )
+    assert res.bundle_kind == "delimited_csv_tar"
+    assert res.members_parsed == ("Montgomery_2015_-_2022_CVRs_march2016ed.csv",)
+    assert res.total_votes == 5
+    df = res.cvr_df
+    assert tuple(df.columns) == CVR_CANONICAL_COLUMNS
+    assert set(df["vendor_format"]) == {"hart_tx_jbc_csv"}
+    assert set(df["ballot_type"]) == {"Election Day"}
+    assert set(df["election_label"]) == {"March 1 Primary Election ED JBC"}
+    assert set(df["party"]) == {"D", "R"}
+    assert "Justice, Supreme Court, Place 3" in set(df["contest_name"])
+    assert int(df["is_writein"].sum()) == 1
+    assert int(df["is_undervote"].sum()) == 1
+
+    # Direct streaming helper also conserves votes cleanly.
+    direct = aggregate_hart_tx_crystal_jbc_lines(
+        csv_body.decode("utf-8").splitlines(),
+        source_r2_key="raw/test/montgomery.csv",
+    )
+    assert int(direct["votes"].sum()) == 5
+
+
+@pytest.mark.parametrize(
+    "bad_member_name",
+    [
+        "../evil.json",
+        "subdir/../../etc/passwd",
+        "/etc/passwd",
+        "C:/Windows/evil.csv",
+    ],
+)
+def test_planted_negative_control_path_traversal_blocked(bad_member_name: str) -> None:
+    tar_bytes = _build_tar_gz_bytes([(bad_member_name, b'{"Sessions":[]}')])
+    with pytest.raises(ValueError, match="Unsafe archive member path blocked"):
+        recover_tar_cvr_bundle(
+            tar_bytes,
+            source_r2_key="raw/fetched-tier-bc/votedatabase_cvr_mirror/ca/evil.tar.gz",
+        )
+
+
+def test_planted_negative_control_nul_byte_member_name_blocked() -> None:
+    info = tarfile.TarInfo(name="good\x00evil.csv")
+    info.size = 16
+    with pytest.raises(ValueError, match="Unsafe archive member path blocked"):
+        _validate_tar_member(
+            info,
+            source_r2_key="raw/fetched-tier-bc/votedatabase_cvr_mirror/ca/evil.tar.gz",
+            max_member_bytes=4096,
+        )
+
+
+def test_planted_negative_control_symlink_blocked() -> None:
+    tar_bytes = _build_tar_gz_bytes(
+        [("CvrExport_0.json", b'{"Sessions":[]}')],
+        symlinks=[("escape_link.json", "/etc/passwd")],
+    )
+    with pytest.raises(ValueError, match="Unsafe tar member type blocked"):
+        recover_tar_cvr_bundle(
+            tar_bytes,
+            source_r2_key="raw/fetched-tier-bc/votedatabase_cvr_mirror/ca/symlink.tar.gz",
+        )
+
+
+def test_planted_negative_control_decompression_caps_enforced() -> None:
+    # 1. Per-member cap exceeded.
+    big_csv = (
+        '"March 1 Primary Election ED JBC","Votes by Precinct"\n'
+        '"Contest Title","Candidate/Option"\n'
+        + ('"President || D","Hillary Clinton","","9/8/2022 9:36:46AM","Page -1 of 1"\n' * 80)
+    ).encode("utf-8")
+    tar_bytes = _build_tar_gz_bytes([("member.csv", big_csv)])
+    with pytest.raises(ValueError, match="decompression_limit_exceeded"):
+        recover_tar_cvr_bundle(
+            tar_bytes,
+            source_r2_key="raw/fetched-tier-bc/votedatabase_cvr_mirror/tx/big.tar.gz",
+            max_member_bytes=512,
+        )
+
+    # 2. Total multi-member cap exceeded even when each individual member fits under member cap.
+    small_chunk = (
+        '"March 1 Primary Election ED JBC","Votes by Precinct"\n'
+        '"Contest Title","Candidate/Option"\n'
+        + ('"President || D","Hillary Clinton","","9/8/2022 9:36:46AM","Page -1 of 1"\n' * 10)
+    ).encode("utf-8")
+    multi_tar = _build_tar_gz_bytes(
+        [(f"part_{i}.csv", small_chunk) for i in range(5)],
+    )
+    with pytest.raises(ValueError, match="decompression_limit_exceeded"):
+        recover_tar_cvr_bundle(
+            multi_tar,
+            source_r2_key="raw/fetched-tier-bc/votedatabase_cvr_mirror/tx/multi.tar.gz",
+            max_member_bytes=len(small_chunk) + 128,
+            max_total_bytes=len(small_chunk) * 2,
+        )
+
+    # 3. Inner .csv.gz decompression bomb inside tar exceeds cap fail-closed.
+    bomb_inner = gzip.compress(b"A,B\n" + (b"1,2\n" * 20_000))
+    bomb_tar = _build_tar_gz_bytes([("bomb.csv.gz", bomb_inner)])
+    with pytest.raises(ValueError, match="decompression_limit_exceeded"):
+        recover_tar_cvr_bundle(
+            bomb_tar,
+            source_r2_key="raw/fetched-tier-bc/votedatabase_cvr_mirror/tx/bomb.tar.gz",
+            max_member_bytes=4096,
+            max_total_bytes=4096,
+        )
+
+
+def test_planted_negative_control_pii_in_json_and_csv_members_fails_closed() -> None:
+    # 1. Dominion JSON containing voter PII key fails closed.
+    pii_json = json.dumps({"Sessions": [{"VoterName": "Jane Voter", "SSN": "123-45-6789"}]}).encode(
+        "utf-8"
+    )
+    tar_json_pii = _build_tar_gz_bytes([("CvrExport_0.json", pii_json)])
+    with pytest.raises(ValueError, match="pii|PII|forbidden|SSN|VoterName"):
+        recover_tar_cvr_bundle(
+            tar_json_pii,
+            source_r2_key="raw/fetched-tier-bc/votedatabase_cvr_mirror/ca/pii_json.tar.gz",
+        )
+
+    # 2. CSV member containing voter_id / dob header fails closed.
+    pii_csv = b"voter_id,dob,precinct,President\nV123,1980-01-01,P1,Alice\n"
+    tar_csv_pii = _build_tar_gz_bytes([("county_cvr.csv", pii_csv)])
+    with pytest.raises(ValueError, match="pii_col_gate"):
+        recover_tar_cvr_bundle(
+            tar_csv_pii,
+            source_r2_key="raw/fetched-tier-bc/votedatabase_cvr_mirror/tx/pii_csv.tar.gz",
+        )
+
+    # 3. Hard-blocked member filename (voter_roll.csv) smuggled inside tar fails closed.
+    tar_voter_roll = _build_tar_gz_bytes([("voter_roll_2024.csv", b"county,votes\nAda,10\n")])
+    with pytest.raises(ValueError, match="pii_hard_blocked_tar_member"):
+        recover_tar_cvr_bundle(
+            tar_voter_roll,
+            source_r2_key="raw/fetched-tier-bc/votedatabase_cvr_mirror/tx/smuggled.tar.gz",
+        )

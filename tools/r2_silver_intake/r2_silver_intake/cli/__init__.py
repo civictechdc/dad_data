@@ -338,6 +338,13 @@ def derive_category_and_source_group(
         if len(parts) >= 3 and parts[0] != "votedatabase_cvr_mirror":
             return "raw_tier_bc_fetched", f"{parts[0]}/{parts[1]}"
         return "raw_tier_bc_fetched", parts[0]
+    from r2_silver_intake.cli.raw_disposition_taxonomy import (
+        derive_extended_category_and_source_group,
+    )
+
+    extended = derive_extended_category_and_source_group(r2_key, existing_entry)
+    if extended is not None:
+        return extended
     raise ValueError(f"Unrecognized R2 archive key prefix: {r2_key}")
 
 
