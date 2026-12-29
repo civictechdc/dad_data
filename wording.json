@@ -967,7 +967,7 @@
   },
   "purcell_litigation_cases": {
     "title": "Lawsuits over voting and elections",
-    "description": "Election and voting rights cases from four public trackers, with the court, any emergency request, and signs that the closeness of the election mattered. Links to court orders where available. Cases may be missing.",
+    "description": "Election and voting rights cases from four public trackers, with the court, any emergency request, and whether the case mentions the rule that courts shouldn't change election rules close to an election. Links to court orders where available. Cases may be missing.",
     "row_meaning": "One lawsuit.",
     "limitations": [
       "One case can appear in several trackers, so counting rows overstates the number of lawsuits.",
@@ -1202,8 +1202,8 @@
   },
   "timeseries": {
     "limitations": [
-      "Local offices reported these numbers themselves, and some conflict with other records. They are here as reported. The table of inconsistent numbers (survey_inconsistent_numbers) lists the ones we found, with the evidence.",
-      "The government's file has some numbers on the wrong office's row, and it mixes up zeros and missing answers in 2006. We put these right. The table of changed numbers (survey_changed_values) lists each one, with the number as the government has it. A few answers in words were on the wrong row too, and the table of moved words (survey_changed_words) lists those.",
+      "Local offices reported these numbers themselves, and some conflict with other records. We leave those as the offices reported them. The table of inconsistent numbers (survey_inconsistent_numbers) lists the ones we found, with the evidence.",
+      "We changed only numbers that went wrong in the government's file: those on the wrong office's row, the totals that add them up, and the zeros and missing answers that it mixes up in 2006. The table of changed numbers (survey_changed_values) lists each one, with the number as the government has it. A few answers in words were on the wrong row too, and the table of moved words (survey_changed_words) lists those.",
       "An empty cell means the office gave no number. It doesn't mean zero.",
       "In some early years, a zero can also mean that the number is missing.",
       "Questions and definitions change over time, so check a jump before you call it a trend.",
