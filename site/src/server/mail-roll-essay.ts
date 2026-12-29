@@ -6,8 +6,10 @@
 export {
   applyK11CureSuppression,
   K_SUPPRESSION_THRESHOLD,
+  k11StratumKey,
   validateKThreshold,
   type K11CureSuppressionResult,
+  type K11SuppressionOptions,
   type NcMailRaceInputRow,
   type NcMailRaceSuppressedRow,
 } from './k11-suppression.js';

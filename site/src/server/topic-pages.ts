@@ -12,12 +12,14 @@ import {
   MIN_WAIT_ANSWERS,
   sumPairedRatio,
 } from './analytics.js';
+import { blankedNumbers, unexplainedTotalBlanks } from './blanked-numbers.js';
 import {
   boolVal,
   getMetricFromCounty,
   is50StateOrDc,
   getTypicalWait,
   metricsByState,
+  normalizeFips,
   str,
   wordsFor,
   type CoreStore,
@@ -27,7 +29,7 @@ import {
 import { officeRow, POLLING_PLACE_YEARS } from './offices.js';
 import { MAIL_REASONS, type MailReason } from './mail-reasons.js';
 import { companionTablesFor, tablesForTopic } from './data-library.js';
-import { loadParquetTable } from './sources.js';
+import { loadCorrections, loadParquetTable } from './sources.js';
 import { countOf, countStates, joinWords, perHundred, yearSpan } from './narrative.js';
 import { buildStateReportingSummary } from './reporting.js';
 import { registryAdaLimitation, registrySources } from './registry-context.js';
@@ -254,16 +256,31 @@ const nameOf = (store: CoreStore, abbr: string) => store.statesByAbbr.get(abbr)?
 
 /** How far an office's ways of voting may add up from its total before we leave the office out. */
 const WAYS_TOLERANCE = 0.05;
+const WAYS_COLUMNS = [
+  'turnout_tot',
+  'turnout_ed',
+  'turnout_ev',
+  'turnout_mail',
+  'turnout_allmail',
+  'turnout_prov',
+  'turnout_uocava',
+  'turnout_oth',
+] as const;
 
 /**
  * Ballots by how they were cast. The county tables leave out all-mail places, so this reads the
  * survey itself. Some offices skip a way of voting or count a ballot twice, so only offices whose
- * ways add up to their total are used, and `covered` says what share of ballots that is.
+ * ways add up to their total and have no blanked correction are used; `covered` says what share of ballots that is.
  */
-async function waysPeopleVoted(store: CoreStore, year: number) {
+export async function waysPeopleVoted(
+  store: CoreStore,
+  year: number,
+  loadRows: typeof loadParquetTable = loadParquetTable,
+  loadCorrectionsFn: typeof loadCorrections = loadCorrections,
+) {
   const rows = (
-    await loadParquetTable<Row>('timeseries', [
-      'eavs_row_id', 'Year', 'State_Abbr', 'turnout_tot', 'turnout_ed', 'turnout_ev', 'turnout_mail', 'turnout_allmail', 'turnout_prov', 'turnout_uocava', 'turnout_oth',
+    await loadRows<Row>('timeseries', [
+      'eavs_row_id', 'Year', 'State_Abbr', 'FIPSCode', 'Jurisdiction_Name', 'county_fips', ...WAYS_COLUMNS,
     ])
   ).filter((r) => Number(r.Year) === year && is50StateOrDc(store, str(r.State_Abbr)));
   const officeByRow = new Map<string, (typeof store.officesByStateYear extends Map<string, infer V> ? V : never)[number]>();
@@ -271,24 +288,41 @@ async function waysPeopleVoted(store: CoreStore, year: number) {
     if (st.isTerritory) continue;
     for (const o of store.officesByStateYear.get(`${year}:${st.abbr}`) ?? []) officeByRow.set(o.surveyRow, o);
   }
+  const corrections = rows.length ? loadCorrectionsFn() : [];
+  const blanked = blankedNumbers(corrections, WAYS_COLUMNS);
+  const unexplained = unexplainedTotalBlanks(corrections, WAYS_COLUMNS);
+  const totalBlanksOf = (r: Row, o: NonNullable<ReturnType<typeof officeByRow.get>>) => {
+    const abbr = str(r.State_Abbr).toUpperCase();
+    const county = o.countyFips ?? normalizeFips(r.county_fips);
+    return {
+      stateU: unexplained(year, abbr),
+      countyU: /^\d{5}$/.test(county) ? unexplained(year, county) : null,
+    };
+  };
   const count = (r: Row, ...keys: string[]) => keys.reduce((total, k) => total + Math.max(0, cleanNumeric(r[k]) ?? 0), 0);
   const totalOf = (r: Row) => {
     const o = officeByRow.get(officeRow(r));
-    if (o?.heldInState.has('ballots')) return 0;
-    return o?.ballots ?? count(r, 'turnout_tot');
+    if (!o || o.heldInState.has('ballots') || blanked.onRow(r).has('turnout_tot')) return 0;
+    const { stateU, countyU } = totalBlanksOf(r, o);
+    if (stateU.has('turnout_tot') || countyU?.has('turnout_tot')) return 0;
+    return o.ballots ?? count(r, 'turnout_tot');
   };
   const usable = rows.filter((r) => {
     const o = officeByRow.get(officeRow(r));
-    if (!o) return true;
-    return (
-      !o.heldInState.has('ballots') &&
-      !o.heldInState.has('election_day') &&
-      !o.heldInState.has('early_voting') &&
-      !o.heldInState.has('mail_returned') &&
-      !o.heldInState.has('mail')
-    );
+    if (!o) return false;
+    if (
+      o.heldInState.has('ballots') ||
+      o.heldInState.has('election_day') ||
+      o.heldInState.has('early_voting') ||
+      o.heldInState.has('mail_returned') ||
+      o.heldInState.has('mail')
+    ) return false;
+    if (blanked.onRow(r).size > 0) return false;
+    const { stateU, countyU } = totalBlanksOf(r, o);
+    if (stateU.size > 0 || (countyU !== null && countyU.size > 0)) return false;
+    return true;
   });
-  const all = usable.reduce((total, r) => total + totalOf(r), 0);
+  const all = rows.reduce((total, r) => total + totalOf(r), 0);
 
   const ways = [
     { label: 'In person on Election Day', keys: ['turnout_ed'] },
