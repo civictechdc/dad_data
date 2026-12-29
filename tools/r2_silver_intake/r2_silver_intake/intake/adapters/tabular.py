@@ -6,7 +6,6 @@ from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
 import csv
 from dataclasses import asdict, dataclass
-import gzip
 import io
 from itertools import batched, chain, islice
 import json
@@ -49,6 +48,20 @@ from r2_silver_intake.intake.adapters.tabular_header_guard import (
 )
 from r2_silver_intake.intake.adapters.tabular_header_guard import (
     split_arlo_sections as split_arlo_sections,
+)
+from r2_silver_intake.intake.archive_safety import (
+    MAX_DECOMPRESSED_XML_BYTES as MAX_DECOMPRESSED_XML_BYTES,
+)
+from r2_silver_intake.intake.archive_safety import (
+    MAX_TAR_BUNDLE_TOTAL_BYTES,
+    MAX_TAR_MEMBER_BYTES,
+    TarArchiveBudget,
+    check_ooxml_zip_budget,
+    combine_or_fold_wide_frames,
+    is_archive_safety_error,
+)
+from r2_silver_intake.intake.archive_safety import (
+    _decompress_gzip_bounded as _decompress_gzip_bounded,
 )
 from r2_silver_intake.intake.pii_policy import (
     classify_pii_columns,
@@ -2093,24 +2106,22 @@ def stream_tar_csv_bundle(
     max_members: int = 0,
     max_bad_rows: int = 0,
     max_parquet_rows: int = 250_000,
+    max_total_bytes: int = MAX_TAR_BUNDLE_TOTAL_BYTES,
+    max_member_bytes: int = MAX_TAR_MEMBER_BYTES,
     drop_subtotals: bool = True,
     stats_out: dict[str, int] | None = None,
 ) -> tuple[pd.DataFrame, list[dict[str, Any]]]:
-    """Stream tabular members inside ``.tar`` / ``.tar.gz`` without unpacking the whole archive.
+    """Stream tabular members inside ``.tar`` / ``.tar.gz`` with bounded ``TarMemberBudget`` caps.
 
-    Supports ``.csv``/``.tsv``/``.parquet``, POSIX 100-char tar-truncated or extensionless
-    delimited text members (detected via sniffing the first 4 KiB), Arlo ``########``
-    multi-section CSVs, BOM-less UTF-16LE/BE text, and ``.xlsx``/``.xls``/``.xlsm`` workbooks
-    (with documentation sheets isolated and identifiers preserved as strings).
-
-    Drops subtotal rows per member before provenance attachment when ``drop_subtotals`` is True
-    (recording dropped counts in ``stats_out["subtotals_dropped"]`` when provided), adds
-    ``_source_bundle_key``, ``_source_member``, and ``_source_cols_json`` provenance columns,
-    and returns ``(combined_df, skipped_log)``. Never silently skips ragged CSV rows.
+    Supports ``.csv``/``.tsv`` (incl. ``.gz``/``.bz2``), ``.parquet``, POSIX 100-char truncated
+    delimited text members, Arlo ``########`` multi-section CSVs, BOM-less UTF-16, and Excel
+    workbooks; folds wide heterogeneous unions losslessly into JSON rows while preserving typed
+    columns on narrow homogeneous tars.
     """
     frames: list[pd.DataFrame] = []
     skipped: list[dict[str, Any]] = []
     seen = 0
+    tar_budget = TarArchiveBudget(max_total_bytes, max_member_bytes)
     if stats_out is not None:
         stats_out.setdefault("subtotals_dropped", 0)
 
@@ -2122,32 +2133,38 @@ def stream_tar_csv_bundle(
         for idx, member in enumerate(tf):
             if not member.isfile():
                 continue
+            if max_members and seen >= max_members:
+                break
+            member_budget = tar_budget.reserve(member)
             if _is_hidden_tar_member(member.name):
                 continue
             if member_filter is not None and not member_filter(member.name):
                 continue
-            if max_members and seen >= max_members:
-                break
 
             low = member.name.lower()
-            is_explicit_delim = low.endswith((".csv", ".tsv"))
+            is_explicit_delim = low.endswith(
+                (".csv", ".tsv", ".csv.gz", ".tsv.gz", ".csv.bz2", ".tsv.bz2")
+            )
             is_excel = low.endswith((".xlsx", ".xls", ".xlsm"))
             is_parquet = low.endswith(".parquet")
-
-            if not is_explicit_delim and not is_excel and not is_parquet:
-                if low.endswith(_NON_TABULAR_TAR_EXTS):
-                    continue
-                fh = tf.extractfile(member)
-                if fh is None:
-                    continue
-                raw = fh.read()
-                if not _looks_like_delimited_text_bytes(raw):
-                    continue
-            else:
-                fh = tf.extractfile(member)
-                if fh is None:
-                    continue
-                raw = fh.read()
+            is_unknown = not (is_explicit_delim or is_excel or is_parquet)
+            if is_unknown and low.endswith(_NON_TABULAR_TAR_EXTS):
+                continue
+            try:
+                raw = tar_budget.read_member(
+                    tf,
+                    member,
+                    member_budget,
+                    decompress=not (is_excel or is_parquet),
+                    sniff_head_fn=_looks_like_delimited_text_bytes if is_unknown else None,
+                )
+            except Exception as exc:
+                if is_archive_safety_error(exc):
+                    raise
+                skipped.append({"member": member.name, "reason": str(exc)[:120]})
+                continue
+            if raw is None:
+                continue
 
             if not raw.strip():
                 skipped.append({"member": member.name, "reason": "empty"})
@@ -2157,10 +2174,7 @@ def stream_tar_csv_bundle(
                 base_name = member.name.replace("\\", "/").rsplit("/", 1)[-1]
                 if _CVR_MEMBER_BASENAME_RE.search(base_name):
                     skipped.append(
-                        {
-                            "member": member.name,
-                            "reason": "ballot_level_cvr_parquet_blocked",
-                        }
+                        {"member": member.name, "reason": "ballot_level_cvr_parquet_blocked"}
                     )
                     continue
                 try:
@@ -2174,19 +2188,27 @@ def stream_tar_csv_bundle(
                         or ("sheet_id" in col_norm and (col_norm & _PARQUET_SHEET_ID_COOCCUR_COLS))
                     ):
                         skipped.append(
-                            {
-                                "member": member.name,
-                                "reason": "ballot_level_cvr_parquet_blocked",
-                            }
+                            {"member": member.name, "reason": "ballot_level_cvr_parquet_blocked"}
                         )
                         continue
                     num_rows = int(pf.metadata.num_rows) if pf.metadata is not None else 0
+                    pq_bytes = (
+                        sum(
+                            pf.metadata.row_group(i).total_byte_size
+                            for i in range(pf.metadata.num_row_groups)
+                        )
+                        if pf.metadata is not None
+                        else 0
+                    )
+                    if pq_bytes > member_budget.cap:
+                        raise ValueError(
+                            f"decompression_limit_exceeded({member.name}): "
+                            f"{pq_bytes} > {member_budget.cap}"
+                        )
+                    tar_budget.charge_extra(member, member_budget, pq_bytes)
                     if max_parquet_rows > 0 and num_rows > max_parquet_rows:
                         skipped.append(
-                            {
-                                "member": member.name,
-                                "reason": f"parquet_exceeds_row_cap:{num_rows}",
-                            }
+                            {"member": member.name, "reason": f"parquet_exceeds_row_cap:{num_rows}"}
                         )
                         continue
                     if num_rows == 0:
@@ -2199,9 +2221,7 @@ def stream_tar_csv_bundle(
                     str_df = _frame_to_str_cells(pdf)
                     member_ctx = f"{source_r2_key}::{member.name}"
                     pol = classify_pii_columns(
-                        list(str_df.columns),
-                        r2_key=member_ctx,
-                        allowlist_key=member.name,
+                        list(str_df.columns), r2_key=member_ctx, allowlist_key=member.name
                     )
                     if not pol["admissible"]:
                         skipped.append({"member": member.name, "reason": "pii_member_blocked"})
@@ -2211,6 +2231,8 @@ def stream_tar_csv_bundle(
                             str_df, pol, entity_grain="voter_aggregate", context=member_ctx
                         )
                 except Exception as exc:
+                    if is_archive_safety_error(exc):
+                        raise
                     skipped.append({"member": member.name, "reason": str(exc)[:120]})
                     continue
                 prepared = _prepare_tar_member_frame(
@@ -2237,12 +2259,12 @@ def stream_tar_csv_bundle(
                     base_name = member.name.replace("\\", "/").rsplit("/", 1)[-1]
                     if _CVR_MEMBER_BASENAME_RE.search(base_name):
                         skipped.append(
-                            {
-                                "member": member.name,
-                                "reason": "ballot_level_cvr_excel_blocked",
-                            }
+                            {"member": member.name, "reason": "ballot_level_cvr_excel_blocked"}
                         )
                         continue
+                    if raw[:4] in (b"PK\x03\x04", b"PK00"):
+                        xlsx_exp = check_ooxml_zip_budget(tmp_xlsx, max_bytes=member_budget.cap)
+                        tar_budget.charge_extra(member, member_budget, xlsx_exp)
                     sheets = read_excel_workbook_calamine(tmp_xlsx)
                     sheet_frames: list[pd.DataFrame] = []
                     for sname, sdf in sheets.items():
@@ -2278,6 +2300,8 @@ def stream_tar_csv_bundle(
                         if prepared is not None:
                             sheet_frames.append(prepared)
                 except Exception as exc:
+                    if is_archive_safety_error(exc):
+                        raise
                     skipped.append({"member": member.name, "reason": str(exc)[:120]})
                     continue
                 finally:
@@ -2295,12 +2319,7 @@ def stream_tar_csv_bundle(
                 continue
 
             if _CVR_MEMBER_BASENAME_RE.search(member.name.replace("\\", "/").rsplit("/", 1)[-1]):
-                skipped.append(
-                    {
-                        "member": member.name,
-                        "reason": "ballot_level_cvr_csv_blocked",
-                    }
-                )
+                skipped.append({"member": member.name, "reason": "ballot_level_cvr_csv_blocked"})
                 continue
 
             try:
@@ -2372,6 +2391,8 @@ def stream_tar_csv_bundle(
                     max_bad_rows=max_bad_rows,
                 )
             except Exception as exc:
+                if is_archive_safety_error(exc):
+                    raise
                 skipped.append({"member": member.name, "reason": str(exc)[:180]})
                 continue
             if df.empty:
@@ -2408,7 +2429,13 @@ def stream_tar_csv_bundle(
 
     if not frames:
         return pd.DataFrame(), skipped
-    return pd.concat(frames, ignore_index=True, sort=False), skipped
+    combined = combine_or_fold_wide_frames(
+        frames,
+        provenance_cols=("_source_bundle_key", "_source_member"),
+        cols_json_col="_source_cols_json",
+        existing_cols_json_col="_source_cols_json",
+    )
+    return combined, skipped
 
 
 parse_tar_bundle_tabular = stream_tar_csv_bundle
@@ -2640,42 +2667,6 @@ def _escape_interior_unescaped_quotes(text: str, delimiter: str) -> str:
 
 
 MAX_DECOMPRESSED_CSV_BYTES: int = 512 * 1024 * 1024
-MAX_DECOMPRESSED_XML_BYTES: int = 256 * 1024 * 1024
-
-
-def _decompress_gzip_bounded(
-    raw: bytes,
-    *,
-    max_bytes: int,
-    context: str = "",
-) -> bytes:
-    """Decompress gzip bytes with a hard streaming byte cap (fail-closed on zip bombs)."""
-    if raw[:2] != b"\x1f\x8b":
-        return bytes(raw)
-    chunks: list[bytes] = []
-    total = 0
-    chunk_size = 1 << 20
-    with gzip.GzipFile(fileobj=io.BytesIO(raw)) as gzf:
-        while True:
-            remaining = max_bytes - total
-            to_read = min(chunk_size, remaining + 1)
-            buf = gzf.read(to_read)
-            if not buf:
-                break
-            total += len(buf)
-            if total > max_bytes:
-                raise ValueError(
-                    f"decompressed_gzip_size_exceeded: exceeded {max_bytes} bytes"
-                    + (f" in {context!r}" if context else "")
-                )
-            chunks.append(buf)
-    out = b"".join(chunks)
-    if out[:2] == b"\x1f\x8b":
-        raise ValueError(
-            "nested_gzip_not_allowed: refusing nested gzip stream"
-            + (f" in {context!r}" if context else "")
-        )
-    return out
 
 
 def normalize_empty_strings_to_null(

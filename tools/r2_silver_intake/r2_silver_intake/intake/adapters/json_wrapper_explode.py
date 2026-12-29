@@ -8,10 +8,9 @@ from collections.abc import Iterable, Iterator, Sequence
 import json
 from typing import Any
 
+from r2_silver_intake.intake.archive_safety import MAX_TABLE_CELLS as MAX_TABLE_CELLS
 from r2_silver_intake.intake.json_pii_scan import detect_json_pii_key_hits
 from r2_silver_intake.intake.pii_policy import classify_pii_columns, normalize_policy_col_name
-
-MAX_TABLE_CELLS = 15_000_000
 
 _TABULAR_WRAPPER_KEYS: tuple[str, ...] = (
     "results",

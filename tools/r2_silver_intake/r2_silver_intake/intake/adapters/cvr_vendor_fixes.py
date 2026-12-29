@@ -11,17 +11,20 @@ import re
 import xml.etree.ElementTree as ET
 import zipfile
 
-from r2_silver_intake.compression_utils import (
-    DEFAULT_MAX_DECOMPRESSED_BYTES,
-    CorruptCompressedStreamError,
-    decompress_bytes_if_needed,
-)
+from r2_silver_intake.compression_utils import DEFAULT_MAX_DECOMPRESSED_BYTES
 from r2_silver_intake.intake.adapters.tabular import (
     MAX_DECOMPRESSED_XML_BYTES,
     _decode_and_guard_xml_bytes,
     prepare_xml_text_for_et,
     unwrap_excel_formula_literal,
 )
+from r2_silver_intake.intake.archive_safety import (
+    UnsafeElectionMember as UnsafeElectionMember,
+)
+from r2_silver_intake.intake.archive_safety import (
+    UnsafeElectionXML as UnsafeElectionXML,
+)
+from r2_silver_intake.intake.archive_safety import read_bounded_zip_member
 
 ACTIVE_MARKS = frozenset({"1", "x", "yes", "y", "true", "selected"})
 INACTIVE_MARKS = frozenset({"0", "no", "n", "false", ""})
@@ -55,16 +58,6 @@ _MARK_FIELDS = {
 }
 
 
-class UnsafeElectionMember(ValueError):
-    """Preserve guard refusals across archive handlers that skip corrupt members."""
-
-
-class UnsafeElectionXML(UnsafeElectionMember):
-    def __init__(self, reason: str) -> None:
-        # The file-based archive reader propagates ValueErrors starting with "Unsafe".
-        super().__init__(f"Unsafe election XML: {reason}")
-
-
 def read_election_member(
     zf: zipfile.ZipFile,
     name: str,
@@ -73,22 +66,14 @@ def read_election_member(
     decompress: bool = False,
 ) -> bytes:
     """Bound the declared size, the ZIP stream and any inner gzip or bzip2 stream."""
-    if name.lower().endswith((".xml", ".xml.gz", ".xml.bz2")):
-        limit = min(limit, MAX_DECOMPRESSED_XML_BYTES)
-    info = zf.getinfo(name)
-    error = f"Unsafe election ZIP: zip_member_size_exceeded:{limit}"
-    if info.file_size > limit:
-        raise UnsafeElectionMember(error)
-    with zf.open(info) as member:
-        data = member.read(limit + 1)
-    if len(data) > limit:
-        raise UnsafeElectionMember(error)
-    if not decompress:
-        return data
-    try:
-        return decompress_bytes_if_needed(data, max_bytes=limit)
-    except CorruptCompressedStreamError as exc:
-        raise UnsafeElectionMember(error) from exc
+    return read_bounded_zip_member(
+        zf,
+        name,
+        limit=limit,
+        decompress=decompress,
+        xml_cap=True,
+        raise_unsafe=True,
+    )
 
 
 def guarded_xml_root(data: bytes, source: str) -> ET.Element:

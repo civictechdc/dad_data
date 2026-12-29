@@ -31,7 +31,6 @@ from pathlib import Path
 import re
 import tempfile
 from typing import Any
-import zipfile
 
 import pandas as pd
 
@@ -44,6 +43,7 @@ from r2_silver_intake.cli import (
     load_r2_token,
     resolve_catalog_row_source_trust,
 )
+from r2_silver_intake.cli._cvr_archive_helpers import read_rescued_zip_payload
 from r2_silver_intake.cli._runner_common import (
     adapter_parser_version,
     add_selective_replay_args,
@@ -70,6 +70,7 @@ from r2_silver_intake.cli.normalize_r2_silver import (
 )
 from r2_silver_intake.cli.probe_r2_archive import load_extra_quarantine_keys
 from r2_silver_intake.common import assert_disk_headroom, verify_parquet_receipt
+from r2_silver_intake.compression_utils import DEFAULT_MAX_DECOMPRESSED_BYTES
 from r2_silver_intake.intake.adapters.enr import (
     ELECTION_RESULTS_ARROW_SCHEMA,
     ELECTION_RESULTS_COLUMNS,
@@ -96,6 +97,7 @@ from r2_silver_intake.intake.adapters.tabular import (
     read_excel_workbook_calamine,
     stream_tar_csv_bundle,
 )
+from r2_silver_intake.intake.archive_safety import MAX_ARCHIVE_BYTES
 from r2_silver_intake.intake.oracle import (
     RemapDirective,
     detect_pii_zip_members,
@@ -1109,6 +1111,8 @@ def _read_rescued_tabular_file(
     encoding: str,
     pre_drop_cols: Sequence[str] = (),
     stats_out: dict[str, Any] | None = None,
+    max_member_bytes: int = DEFAULT_MAX_DECOMPRESSED_BYTES,
+    max_total_bytes: int = MAX_ARCHIVE_BYTES,
 ) -> tuple[str, pd.DataFrame | bytes, bytes | None]:
     """Read a rescued non-private raw file, returning ``('gis'|'tab', payload, json_raw)``."""
     raw = raw_path.read_bytes()
@@ -1168,43 +1172,21 @@ def _read_rescued_tabular_file(
         return ("tab", df, None)
 
     if fmt == "zip" or raw[:4] in (b"PK\x03\x04", b"PK00") or low_key.endswith(".zip"):
-        with zipfile.ZipFile(raw_path) as zf:
-            names = [m for m in zf.namelist() if not _is_appledouble_member(m)]
-            pii_mem = detect_pii_zip_members(names)
-            if pii_mem:
-                raise PermissionError(f"pii_zip_members:{','.join(pii_mem[:3])}")
-            for name in names:
-                nl = name.lower()
-                if nl.endswith((".geojson", ".esri.json")):
-                    return ("gis", zf.read(name), None)
-            frames: list[pd.DataFrame] = []
-            for name in names:
-                nl = name.lower()
-                if nl.endswith((".csv", ".tsv", ".txt")):
-                    member_bytes = zf.read(name)
-                    mdf = _read_delimited_bytes(
-                        member_bytes, delimiter="", header_row_index=0, r2_key=r2_key
-                    )
-                    if not mdf.empty:
-                        mdf = _coerce_frame_to_arrow_strings(mdf)
-                        mdf["_source_member"] = name
-                        frames.append(mdf)
-                elif nl.endswith((".json", ".jsonl")):
-                    member_bytes = zf.read(name)
-                    mdf = parse_structured_json_table(
-                        member_bytes,
-                        source_r2_key=r2_key,
-                        source_sha256=sha256,
-                        source_group=source_group,
-                        source_trust=source_trust,
-                        drop_cols=pre_drop_cols,
-                    )
-                    if not mdf.empty:
-                        frames.append(mdf)
-            combined = (
-                pd.concat(frames, ignore_index=True, sort=False) if frames else pd.DataFrame()
-            )
-            return ("tab", combined, None)
+        return read_rescued_zip_payload(
+            raw_path,
+            r2_key=r2_key,
+            sha256=sha256,
+            source_group=source_group,
+            source_trust=source_trust,
+            pre_drop_cols=pre_drop_cols,
+            max_member_bytes=max_member_bytes,
+            max_total_bytes=max_total_bytes,
+            is_appledouble=_is_appledouble_member,
+            detect_pii_members=detect_pii_zip_members,
+            read_delimited=_read_delimited_bytes,
+            coerce_strings=_coerce_frame_to_arrow_strings,
+            parse_json_table=parse_structured_json_table,
+        )
 
     if fmt in ("csv", "tsv", "txt_tabular") or low_key.endswith(
         (".csv", ".csv.gz", ".tsv", ".tsv.gz", ".txt", ".txt.gz", ".dat", ".tab")
