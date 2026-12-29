@@ -220,12 +220,13 @@ jobs:
             chmod 0755 "$TMP_DEBS"
             cp "$APT_CACHE_DIR"/*.deb "$TMP_DEBS"/
             chmod 0644 "$TMP_DEBS"/*.deb
-            if sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-download --no-install-recommends "$TMP_DEBS"/*.deb \
+            if sudo env DEBIAN_FRONTEND=noninteractive dpkg -i "$TMP_DEBS"/*.deb \
               && dpkg -s "${PKGS[@]}" >/dev/null 2>&1 \
               && command -v pdftotext tesseract qpdf unzip >/dev/null; then
               APT_INSTALLED=true
             else
               echo "Cached .deb install incomplete for current runner image; falling back to apt-get" >&2
+              sudo env DEBIAN_FRONTEND=noninteractive dpkg --configure -a || true
             fi
             rm -rf "$TMP_DEBS"
           fi
@@ -233,7 +234,7 @@ jobs:
             sudo rm -f /var/cache/apt/archives/*.deb
             apt_download_debs() {
               sudo env DEBIAN_FRONTEND=noninteractive timeout -k 10 120 apt-get "${APT_OPTS[@]}" update -qq \
-                && sudo env DEBIAN_FRONTEND=noninteractive timeout -k 10 "$1" apt-get "${APT_OPTS[@]}" install -d -y -qq --no-install-recommends "${PKGS[@]}"
+                && sudo env DEBIAN_FRONTEND=noninteractive timeout -k 10 "$1" apt-get "${APT_OPTS[@]}" -f install -d -y -qq --no-install-recommends "${PKGS[@]}"
             }
             if ! apt_download_debs 150; then
               echo "Primary Ubuntu mirror stalled/failed; switching to archive.ubuntu.com" >&2
@@ -244,9 +245,11 @@ jobs:
               done
               apt_download_debs 240
             fi
-            sudo env DEBIAN_FRONTEND=noninteractive apt-get -o APT::Keep-Downloaded-Packages=true install -y -qq --no-download --no-install-recommends "${PKGS[@]}"
-            rm -rf "$APT_CACHE_DIR" && mkdir -p "$APT_CACHE_DIR"
-            find /var/cache/apt/archives -maxdepth 1 -name '*.deb' -exec cp -t "$APT_CACHE_DIR" {} +
+            sudo env DEBIAN_FRONTEND=noninteractive apt-get -o APT::Keep-Downloaded-Packages=true -f install -y -qq --no-download --no-install-recommends "${PKGS[@]}"
+            if [ -n "$(find /var/cache/apt/archives -maxdepth 1 -name '*.deb' -print -quit)" ]; then
+              rm -rf "$APT_CACHE_DIR" && mkdir -p "$APT_CACHE_DIR"
+              find /var/cache/apt/archives -maxdepth 1 -name '*.deb' -exec cp -t "$APT_CACHE_DIR" {} +
+            fi
           fi
           dpkg -s "${PKGS[@]}" >/dev/null 2>&1
           command -v pdftotext tesseract qpdf unzip >/dev/null

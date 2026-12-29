@@ -1,0 +1,44 @@
+name: Prune closed PR caches
+
+on:
+  pull_request:
+    types: [closed]
+
+permissions:
+  actions: write
+
+concurrency:
+  group: ${{ github.workflow }}-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  prune-pr-caches:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Delete GitHub Actions caches for closed PR ref
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          if ! [[ "$PR_NUMBER" =~ ^[0-9]+$ ]]; then
+            echo "Invalid PR_NUMBER: $PR_NUMBER" >&2
+            exit 1
+          fi
+          TARGET_REF="refs/pull/${PR_NUMBER}/merge"
+          CACHE_IDS=$(gh cache list --repo "$GH_REPO" --ref "$TARGET_REF" --limit 100 --json id --jq '.[].id' || true)
+          if [ -z "$CACHE_IDS" ]; then
+            echo "No caches found for $TARGET_REF"
+            exit 0
+          fi
+          DELETED=0
+          while IFS= read -r cache_id; do
+            [ -n "$cache_id" ] || continue
+            if gh cache delete "$cache_id" --repo "$GH_REPO"; then
+              DELETED=$((DELETED + 1))
+            else
+              echo "Ignoring delete failure for cache $cache_id (already evicted or raced)" >&2
+            fi
+          done <<< "$CACHE_IDS"
+          echo "Deleted $DELETED cache(s) for $TARGET_REF"
