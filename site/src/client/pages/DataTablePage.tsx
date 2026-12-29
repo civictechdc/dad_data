@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api } from '../api';
+import { publicText, tableLabel } from '../../server/catalog';
 import type { TableDetailResponse } from '../../server/types';
 import { formatFileSize } from '../components/DataPanels';
 import { ErrorState, LoadingState } from '../components/UiPrimitives';
@@ -115,6 +116,69 @@ function SourceList({ data }: { data: TableDetailResponse }) {
         <p className="text-[15px] mt-4 mb-0 max-w-[75ch] break-words">
           <span className="font-semibold">To cite it:</span> {data.citation}
         </p>
+      )}
+    </section>
+  );
+}
+
+const JOIN_COUNTS: Record<string, string> = {
+  many_to_one: 'Several rows here can match one row there.',
+  one_to_many: 'One row here can match several rows there.',
+  many_to_many: 'Several rows on each side can match.',
+  one_to_one: 'Each row can match at most one row on the other side.',
+};
+
+function catalogLabel(id: string) {
+  const name = id.split(':').filter((part) => !/^(urn|ddk|catalog)$/i.test(part)).at(-1);
+  return name && publicText(name) ? `${tableLabel(name)} catalog` : 'Another catalog';
+}
+
+function JoinedTables({ joins }: Pick<TableDetailResponse, 'joins'>) {
+  if (!joins?.length) return null;
+  const first = 5;
+  const list = (items: typeof joins) => (
+    <ul className="list-none m-0 p-0 divide-y divide-[var(--line)] text-[15px] [overflow-wrap:anywhere]">
+      {items.map((join, i) => (
+        <li key={i} className="pb-3 max-w-[72ch]">
+          {join.name ? (
+            <Link to={`/data/${encodeURIComponent(join.alias)}`}
+              className="inline-flex items-center min-h-[44px] min-w-11 max-w-full text-[var(--blue)] font-semibold underline">
+              {publicText(join.name) || tableLabel(join.alias)}
+            </Link>
+          ) : (
+            <p className="m-0 py-3 font-semibold">
+              {join.alias && `${tableLabel(join.alias)} · `}
+              {join.externalCatalog ? catalogLabel(join.externalCatalog) : 'Outside this release'}
+            </p>
+          )}
+          {join.meaning && <p className="m-0 mb-1">{publicText(join.meaning)}</p>}
+          <div className="text-[14px] text-[var(--ink-soft)]">
+            {join.otherColumns.length ? (
+              <>Match <code>{join.columns.join(', ')}</code> here with <code>{join.otherColumns.join(', ')}</code> there. </>
+            ) : (
+              <>This table uses <code>{join.columns.join(', ')}</code>. The other catalog does not list its columns. </>
+            )}
+            {Object.hasOwn(JOIN_COUNTS, join.cardinality) && JOIN_COUNTS[join.cardinality]}
+            {join.condition && <> Only use rows here where <code>{join.condition}</code>.</>}
+            {join.otherCondition && <> Only use rows there where <code>{join.otherCondition}</code>.</>}
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
+  return (
+    <section aria-labelledby="joins-heading" className="dd-card p-5 sm:p-6">
+      <h2 id="joins-heading" className="font-serif text-[24px] font-semibold m-0 mb-2">
+        Tables that join to this one
+      </h2>
+      {list(joins.slice(0, first))}
+      {joins.length > first && (
+        <details>
+          <summary className="cursor-pointer min-h-[44px] py-3 text-[15px] font-medium text-[var(--blue)]">
+            {joins.length - first} more ways to join tables
+          </summary>
+          {list(joins.slice(first))}
+        </details>
       )}
     </section>
   );
@@ -541,6 +605,7 @@ export function DataTablePage({
         <SourceList data={data} />
         <Warnings data={data} />
         <TableCorrectionsSection info={data.tableCorrections} />
+        <JoinedTables joins={data.joins} />
         {firstFile && <FirstRows data={data} file={firstFile} initialRows={initialRows} />}
 
         <section aria-labelledby="download-heading" className="dd-card p-5 sm:p-6">

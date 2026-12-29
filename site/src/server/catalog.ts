@@ -7,6 +7,16 @@ export type CatalogLayer = (typeof CATALOG_LAYERS)[number] | 'unlabeled';
 export const DDK_VIEWER_ORIGIN = 'https://ddk.spicygov.ai';
 export const DDK_CATALOG_ID = 'eavs-clc';
 
+/** Search snippets and catalog labels sometimes contain internal record identifiers. */
+export function publicText(value: string | null | undefined): string {
+  return (value ?? '').replace(/\b(?:urn:[^\s]+|sha256:[^\s]+|[0-9a-f]{32,})\b/gi, '').trim();
+}
+
+export function tableLabel(alias: string): string {
+  const words = publicText(alias).replace(/[-_]/g, ' ');
+  return words ? words[0]!.toUpperCase() + words.slice(1) : 'Data table';
+}
+
 /** Direct web-viewer link for a published table in the DDK catalog. */
 export function ddkDatasetUrl(alias: string): string {
   return `${DDK_VIEWER_ORIGIN}/dataset?catalog=${encodeURIComponent(DDK_CATALOG_ID)}&dataset=${encodeURIComponent(alias)}`;
@@ -24,6 +34,19 @@ export interface CatalogPublisher {
   name: string;
   url?: string;
   license?: { name: string; url?: string };
+}
+
+/** Columns and cardinality read from the open table toward the other table. */
+export interface CatalogJoin {
+  direction: 'outgoing' | 'incoming';
+  alias: string;
+  columns: string[];
+  otherColumns: string[];
+  cardinality: string;
+  meaning: string;
+  condition?: string;
+  otherCondition?: string;
+  externalCatalog?: string;
 }
 
 export interface CatalogDatasetMeta {
@@ -44,6 +67,8 @@ export interface CatalogDatasetMeta {
   publishers: CatalogPublisher[];
   /** The tables in this catalog that it was made from. */
   madeFrom: string[];
+  /** Resolve only for table details. JSON serialization skips this lookup in the static engine catalog. */
+  joins?: () => readonly CatalogJoin[];
   /** The places and years that it covers. */
   geography: string;
   years: string;
@@ -73,10 +98,75 @@ export interface DdkCatalogState {
 
 type Json = Record<string, any>;
 
+const text = (value: unknown) => typeof value === 'string' ? value.trim() : '';
+
+/** A path is a sequence of field steps. Never shorten a malformed compound key. */
+function pathName(path: unknown): string {
+  if (typeof path === 'string') return path.trim();
+  if (!Array.isArray(path) || !path.length) return '';
+  const parts = path.map((step) => step?.each === true ? '[]' : text(step?.field));
+  return parts.every(Boolean) ? parts.join('.').replaceAll('.[]', '[]') : '';
+}
+
+function joinEndpoint(raw: Json | undefined, catalogId: string) {
+  if (!raw || typeof raw !== 'object') return null;
+  const peer = text(raw.external ?? raw.catalog ?? raw.externalCatalog);
+  if (!peer && ('external' in raw || 'catalog' in raw || 'externalCatalog' in raw)) return null;
+  const externalCatalog = peer && peer !== catalogId && peer !== DDK_CATALOG_ID ? peer : undefined;
+  const alias = text(raw.dataset) || text(raw.externalDataset);
+  const paths: unknown = raw.paths ?? raw.externalKeyFields;
+  // An external reference may name only its catalog. Preserve the source key without guessing the target.
+  if (raw.external && externalCatalog && paths === undefined) {
+    return { alias, columns: [], externalCatalog, condition: undefined };
+  }
+  if ((!alias && !externalCatalog) || !Array.isArray(paths) || !paths.length) return null;
+  const columns = paths.map(pathName);
+  if (columns.some((column) => !column)) return null;
+  const clauses: string[] = [];
+  if (raw.when !== undefined) {
+    const conditions = raw.when?.all ?? [raw.when];
+    if (!Array.isArray(conditions) || conditions.length === 0) return null;
+    for (const rule of conditions) {
+      const field = text(rule?.field);
+      if (!field || !['boolean', 'number', 'string'].includes(typeof rule.equals)) return null;
+      clauses.push(`${field} = ${JSON.stringify(rule.equals)}`);
+    }
+  }
+  return { alias, columns, externalCatalog, condition: clauses.join(' and ') || undefined };
+}
+
+/** Index each published equality once. A peer catalog can reuse a local alias. */
+function joinsByTable(catalog: Json) {
+  const index = new Map<string, CatalogJoin[]>();
+  if (!Array.isArray(catalog.relationships)) return index;
+  for (const link of catalog.relationships) {
+    if (!link || (link.match !== undefined && link.match !== 'equal')) continue;
+    const source = joinEndpoint(link.source, text(catalog.id));
+    const target = joinEndpoint(link.target, text(catalog.id));
+    if (!source || !target || !source.columns.length) continue;
+    if (target.columns.length && source.columns.length !== target.columns.length) continue;
+    const cardinality = text(link.cardinality);
+    const reverse = cardinality === 'many_to_one' ? 'one_to_many' : cardinality === 'one_to_many' ? 'many_to_one' : cardinality;
+    for (const direction of ['outgoing', 'incoming'] as const) {
+      const [here, other] = direction === 'outgoing' ? [source, target] : [target, source];
+      if (here.externalCatalog) continue;
+      const joins = index.get(here.alias) ?? [];
+      joins.push({
+        direction, alias: other.alias, columns: here.columns, otherColumns: other.columns,
+        cardinality: direction === 'outgoing' ? cardinality : reverse,
+        meaning: text(link.meaning),
+        condition: here.condition, otherCondition: other.condition, externalCatalog: other.externalCatalog,
+      });
+      index.set(here.alias, joins);
+    }
+  }
+  return index;
+}
+
 /** What the catalog says about where each table came from, by the table's id. */
 export function catalogRecords(catalog: Json): (id: string, alias: string, limitations: string) => Pick<
   CatalogDatasetMeta,
-  'warnings' | 'technicalNotes' | 'publishers' | 'madeFrom' | 'geography' | 'years' | 'citation'
+  'warnings' | 'technicalNotes' | 'publishers' | 'madeFrom' | 'joins' | 'geography' | 'years' | 'citation'
 > {
   const extensions: Json = catalog?.extensions?.['urn:ddk:catalog:assembly']?.projectExtensions?.[0]?.extensions ?? {};
   const discovery: Json = extensions['urn:ddk:publisher:discovery'] ?? {};
@@ -84,9 +174,11 @@ export function catalogRecords(catalog: Json): (id: string, alias: string, limit
   // Older releases name the catalog's own makers where they don't know who published the original.
   const makers = new Set((discovery.guides ?? []).map((g: Json) => g.author?.url).filter(Boolean));
   const links: Json[] = extensions['urn:ddk:lineage:derivations'] ?? [];
+  const joins = joinsByTable(catalog);
 
   return (id, alias, limitations) => {
     const record = records.get(id) ?? {};
+    const related = joins.get(alias);
     const isPlain = typeof record.technicalNotes === 'string';
     const [start, end] = [record.coverage?.period?.start, record.coverage?.period?.end].map((d) => String(d ?? '').slice(0, 4));
     return {
@@ -94,6 +186,7 @@ export function catalogRecords(catalog: Json): (id: string, alias: string, limit
       technicalNotes: isPlain ? record.technicalNotes : limitations,
       publishers: (record.publishers ?? []).filter((p: Json) => p.name && !makers.has(p.url)),
       madeFrom: links.filter((l) => l.downstream === alias).map((l) => String(l.upstream)),
+      ...(related ? { joins: () => related } : {}),
       geography: String(record.coverage?.geography ?? ''),
       years: start && end && start !== end ? `${start} to ${end}` : start || end || '',
       citation: isPlain ? String(record.citation?.text ?? '') : '',
