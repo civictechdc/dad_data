@@ -101,6 +101,10 @@ WITH places AS (
   SELECT DISTINCT "Year", congress, cd_geoid FROM towns WHERE covered >= 0.95
 ), county_states AS (
   SELECT DISTINCT "Year", "State_Abbr" FROM county_totals
+), territory_delegates AS (
+  -- Non-voting U.S. territory delegates absent from Census PL county_districts keep exact SS98 GEOIDs (never SS00).
+  SELECT cd_geoid, "State_Abbr"
+  FROM (VALUES ('6098', 'AS'), ('6698', 'GU'), ('6998', 'MP'), ('7298', 'PR'), ('7898', 'VI')) td (cd_geoid, "State_Abbr")
 ), shares AS (
   SELECT 1 AS choice, 'vcu_town' AS grain, 'vcu_block_vap_2020' AS weight_basis, 'town' AS unit_kind, "Year", congress, cd_geoid,
          canonical_geo_id AS unit, share, adults AS weight, is_split OR share < 1 - 1e-9 AS is_split, is_small
@@ -124,6 +128,12 @@ WITH places AS (
   LEFT ANTI JOIN town_cds t ON t."Year" = y."Year" AND t.congress = c.congress AND t.cd_geoid = c.cd_geoid
   LEFT ANTI JOIN county_states cs ON cs."Year" = y."Year" AND cs."State_Abbr" = c."State_Abbr"
   WHERE c.is_whole_state
+  UNION ALL
+  SELECT DISTINCT 4, 'statewide_at_large', 'statewide_at_large', 'state', y."Year", cg.congress, td.cd_geoid, td."State_Abbr", 1.0, 1.0, false, false
+  FROM territory_delegates td
+  CROSS JOIN (SELECT DISTINCT congress FROM county_districts) cg
+  CROSS JOIN years y
+  LEFT ANTI JOIN county_districts c ON c.congress = cg.congress AND c.cd_geoid = td.cd_geoid
 ), districts AS (
   -- Sums add decimals from here on, because a sum of doubles changes its last digits with the order they are added in.
   SELECT choice, grain, weight_basis, "Year", congress, cd_geoid, count(*) AS units, count(*) FILTER (WHERE is_split) AS split_units,
