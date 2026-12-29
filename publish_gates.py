@@ -1,10 +1,14 @@
 """Acceptance-scoping and survey-freshness gates for `publish.py`."""
 
+from __future__ import annotations
+
 from collections.abc import Callable
-from hashlib import sha256
 import json
 from pathlib import Path
 from typing import Any
+
+from answers_io import file_sha256
+from read import survey_inputs_digest
 
 # The survey's own files, and the contract in `sources/` that reads each one.
 SURVEY_FILES = {
@@ -75,7 +79,12 @@ def validate_acceptance_caps(
 
 
 def check_survey_freshness(
-    survey: Path, data: Path, *, root: Path, inputs_digest: Callable[[Path], str]
+    survey: Path,
+    data: Path,
+    *,
+    root: Path,
+    inputs_digest: Callable[[Path], str] | None = None,
+    survey_sha: str | None = None,
 ) -> list[str]:
     """What is missing or stale from a run of the survey rules on this survey file."""
     record = data / f"{SURVEY_FILES[survey.stem]}.downloads.json"
@@ -87,11 +96,16 @@ def check_survey_freshness(
         return [f"the last run left an unreadable {record.name}"]
     if not isinstance(read, list):
         return [f"the last run read another {survey.name}"]
-    survey_sha = sha256(survey.read_bytes()).hexdigest()
+    if survey_sha is None:
+        survey_sha = file_sha256(survey)
     matching = [f for f in read if isinstance(f, dict) and f.get("sha256") == survey_sha]
     if not matching:
         return [f"the last run read another {survey.name}"]
-    expected_inputs = inputs_digest(survey)
+    expected_inputs = (
+        inputs_digest(survey)
+        if inputs_digest is not None
+        else survey_inputs_digest(survey_sha, root)
+    )
     sidecar = data / f"{SURVEY_FILES[survey.stem]}.inputs.sha256"
     embedded_inputs = next((f.get("inputs_sha256") for f in matching if "inputs_sha256" in f), None)
     recorded_inputs = (
