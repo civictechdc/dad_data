@@ -8,16 +8,10 @@ from pathlib import Path
 from typing import Any
 
 from answers_io import file_sha256
-from read import survey_inputs_digest
+from read import SURVEY_FILE_TABLE, survey_inputs_digest
 
-# The survey's own files, and the contract in `sources/` that reads each one.
-SURVEY_FILES = {
-    "timeseries": "survey_counts",
-    "eavs_geo_bridge": "survey_place_codes",
-    "survey_changed_values": "survey_filed",
-}
-# `ddk run` makes this one itself, from the government's file.
-SURVEY_TABLES_MADE_HERE = frozenset({"survey_changed_values"})
+# The survey tables to publish. `ddk run` makes all three from the government's file.
+SURVEY_TABLES = ("timeseries", "eavs_geo_bridge", "survey_changed_values")
 VALUE_RULES = frozenset(
     {
         "IMPACT-DATA-BLANK",
@@ -88,50 +82,31 @@ def check_survey_freshness(
     inputs_digest: Callable[[Path], str] | None = None,
     survey_sha: str | None = None,
 ) -> list[str]:
-    """What is missing or stale from a run of the survey rules on this survey file."""
-    record = data / f"{SURVEY_FILES[survey.stem]}.downloads.json"
-    if not record.is_file():
-        return [f"the last run read another {survey.name}"]
+    """What is missing or stale from the run of the survey rules that made this survey table."""
+    made, record = data / survey.name, data / f"{SURVEY_FILE_TABLE}.downloads.json"
+    if not made.is_file() or not record.is_file():
+        return [f"the last run made no {survey.name}"]
     try:
         read = json.loads(record.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return [f"the last run left an unreadable {record.name}"]
-    if not isinstance(read, list):
-        return [f"the last run read another {survey.name}"]
-    if survey_sha is None:
-        survey_sha = file_sha256(survey)
-    if survey.stem in SURVEY_TABLES_MADE_HERE:
-        made = data / survey.name
-        if not made.is_file() or file_sha256(made) != survey_sha:
-            return [f"the last run made another {survey.name}"]
-        survey_sha = next(
-            (
-                digest
-                for f in read
-                if isinstance(f, dict)
-                and isinstance((digest := f.get("sha256")), str)
-                and digest.strip()
-            ),
-            None,
-        )
-        if survey_sha is None:
-            return [f"the last run read another {survey.name}"]
-    matching = [f for f in read if isinstance(f, dict) and f.get("sha256") == survey_sha]
-    if not matching:
-        return [f"the last run read another {survey.name}"]
+    # It has one file: the government's, with its checksum.
+    if (
+        not isinstance(read, list)
+        or len(read) != 1
+        or not isinstance(read[0], dict)
+        or not str(read[0].get("sha256") or "").strip()
+    ):
+        return [f"the last run left an unreadable {record.name}"]
+    if file_sha256(made) != (survey_sha or file_sha256(survey)):
+        return [f"the last run made another {survey.name}"]
+    [read] = read
     expected_inputs = (
         inputs_digest(survey)
         if inputs_digest is not None
-        else survey_inputs_digest(survey_sha, root)
+        else survey_inputs_digest(read["sha256"], root)
     )
-    sidecar = data / f"{SURVEY_FILES[survey.stem]}.inputs.sha256"
-    embedded_inputs = next((f.get("inputs_sha256") for f in matching if "inputs_sha256" in f), None)
-    recorded_inputs = (
-        embedded_inputs
-        if embedded_inputs is not None
-        else (sidecar.read_text(encoding="utf-8").strip() if sidecar.is_file() else None)
-    )
-    if recorded_inputs != expected_inputs:
+    if read.get("inputs_sha256") != expected_inputs:
         msg = f"the survey rules or assets changed since the last run on {survey.name}"
         return [f"{msg} (expected inputs digest {expected_inputs[:12]})"]
     issues: list[str] = []
@@ -141,8 +116,8 @@ def check_survey_freshness(
     ):
         issues.append(f"previous survey run left failed tables in {failed_dir.name}/")
     record_mtime_ns = record.stat().st_mtime_ns
-    names = [path.stem for path in (root / "sources").glob("survey_*.json")] + ["split_cities"]
-    for name in sorted(names):
+    names = [path.stem for path in (root / "sources").glob("survey_*.json")]
+    for name in sorted({*names, "split_cities", survey.stem}):
         table = data / f"{name}.parquet"
         if not table.is_file():
             issues.append(f"{name} was not built from it")

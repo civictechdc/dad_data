@@ -5,7 +5,7 @@ WITH patterns AS (
   -- `regist_*` names every question that starts with it. One with a `!` in front stays on its own row.
   SELECT p.columns, q.question
   FROM patterns p
-  JOIN (SELECT DISTINCT question FROM survey_filed) q ON regexp_like(q.question, concat('^', replace(ltrim(p.pattern, '!'), '*', '.*'), '$'))
+  JOIN (SELECT DISTINCT question FROM survey_filed UNION SELECT DISTINCT question FROM survey_filed_words) q ON regexp_like(q.question, concat('^', replace(ltrim(p.pattern, '!'), '*', '.*'), '$'))
   GROUP BY p.columns, q.question
   HAVING NOT bool_or(starts_with(p.pattern, '!'))
 ), moves AS (

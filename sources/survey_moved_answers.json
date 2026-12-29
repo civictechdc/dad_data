@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "The list of answers that stand on another office's row, written out for each question. Each one can be used once, and none may get lost on the way.",
-    "limitations": "Only questions that ask for a number. A question that the office's row has no answer to is in it too."
+    "limitations": "A question that the office's row has no answer to is in it too."
   },
   "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://github.com/civictechdc/dad_data/blob/main/sources/survey_moved_rows.csv"}],
   "schema": [
@@ -17,10 +17,11 @@
       "logicalType": "object",
       "physicalType": "table",
       "dataGranularityDescription": "One question on one office's row.",
-      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"sql": "survey_moved_answers.sql", "from": ["survey_moved_rows", "survey_offices", "survey_filed"]}}],
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"sql": "survey_moved_answers.sql", "from": ["survey_moved_rows", "survey_offices", "survey_filed", "survey_filed_words"]}}],
       "quality": [
         {"id": "used_once", "description": "No answer is given to two offices.", "type": "sql", "mustBe": 0, "query": "SELECT COUNT(*) FROM (SELECT moved.question, moved.source_line FROM ${object} moved LEFT JOIN ${object} own ON own.question = moved.question AND own.line = moved.source_line WHERE moved.source_line IS NOT NULL GROUP BY moved.question, moved.source_line HAVING COUNT(*) > 1 OR COUNT(own.line) = 0) AS wrong_rows", "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]},
         {"id": "nothing_lost", "description": "A number that no office gets is one that the list drops, a 0, or a repeat of a number that another office gets.", "type": "sql", "mustBe": 0, "query": "SELECT COUNT(*) FROM (SELECT own.question, own.line, filed.number FROM ${object} own JOIN survey_filed filed ON filed.question = own.question AND filed.line = own.line LEFT JOIN ${object} used ON used.question = own.question AND used.source_line = own.line LEFT JOIN (SELECT DISTINCT other.question, answer.number FROM ${object} other JOIN survey_filed answer ON answer.question = other.question AND answer.line = other.source_line) again ON again.question = own.question AND again.number = filed.number WHERE used.line IS NULL AND again.number IS NULL AND NOT own.is_dropped AND filed.number <> 0) AS wrong_rows", "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["survey_filed"]}}]},
+        {"id": "no_words_lost", "description": "Words that no office gets are ones that the list drops, that say there is no answer, or that another office gets too.", "type": "sql", "mustBe": 0, "query": "SELECT COUNT(*) FROM (SELECT own.question, own.line, filed.words FROM ${object} own JOIN survey_filed_words filed ON filed.question = own.question AND filed.line = own.line LEFT JOIN ${object} used ON used.question = own.question AND used.source_line = own.line LEFT JOIN (SELECT DISTINCT other.question, answer.words FROM ${object} other JOIN survey_filed_words answer ON answer.question = other.question AND answer.line = other.source_line) again ON again.question = own.question AND again.words = filed.words WHERE used.line IS NULL AND again.words IS NULL AND NOT own.is_dropped AND NOT says_no_answer(filed.words)) AS wrong_rows", "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["survey_filed_words"]}}]},
         {"id": "row_count", "description": "At least 150,000 answers.", "type": "library", "metric": "rowCount", "mustBeGreaterOrEqualTo": 150000}
       ],
       "properties": [

@@ -29,7 +29,7 @@ Shared SQL/metadata fragments live in `shared/` (28 files), and `limits.json` ca
 - `functions/notice_reason_shares/rules.py:compute_confirmation_notice_reason_shares` — native 2024+ 12-reason notice share rules (`functions/notice_reason_shares/run.py:notice_reason_shares`, 0 `eavs` imports; `290L` rules + `15L` thin DocSpec shell, shares `functions/_eavs_core/{io_helpers,fips_helpers,sentinels,coverage,topic_helpers}.py`).
 - `functions/precinct_towns/rules.py:load_ct_town_table` & `functions/precinct_towns/assets/ct_town_planning_region_fips.csv` — native precinct-to-town matching and 169-town CT crosswalk (0 `eavs` imports; `546L` rules + `10L` thin DocSpec shell + `170L` 3-col CSV, exposes pure `run_precinct_towns`, shares `functions/_eavs_core/{io_helpers,fips_helpers}.py`).
 - `functions/eric_membership/rules.py:derive_eric_cycle_membership` & `functions/eric_membership/eric_membership_timeline.csv` — native pure-Python/Arrow bitemporal ERIC timeline rules (`functions/eric_membership/run.py:eric_membership`, 0 `eavs` imports; `418L` rules + `19L` thin shell + `38L` CSV, MIT-derived per `LICENSES/eavs_clc-MIT.txt`).
-- Config files: `project.ddk.json` (260L, 234 artifacts), `sources.odps.json` (231L), `limits.json` (`compute_threads: 4`, `batch_rows: 8192`).
+- Config files: `project.ddk.json` (276L, 250 artifacts), `sources.odps.json` (247L), `limits.json` (`compute_threads: 4`, `batch_rows: 8192`).
 
 ## Invariants & Gotchas
 
@@ -46,7 +46,7 @@ Shared SQL/metadata fragments live in `shared/` (28 files), and `limits.json` ca
 ## DI Seams & Test Surface
 
 - Pure-Python dispatch: `READERS` maps format names to standalone readers accepting `(bytes | Path, read)`; `derive_eric_cycle_membership(..., timeline_path=...)`, `load_ct_town_table(ct_crosswalk_path=...)`, `run_notice_reason_shares`, and `run_state_survey_ratios` inject inputs directly with zero monkey-patching.
-- Fast tests (`tests/test_read.py`, 1,838L, 77 test functions / 107 items; `tests/test_read_privacy.py`, 112L, 5 test functions / 8 items; `tests/test_contracts.py`, 415L, 7 test functions / 7 items; `tests/test_eric_membership.py`, 629L, 10 test functions / 37 items; `tests/test_precinct_towns.py`, 664L, 6 test functions / 6 items; `tests/test_notice_reason_shares.py`, 731L, 6 test functions / 6 items; `tests/test_state_survey_ratios.py`, 676L, 5 test functions / 6 items; total 116 test functions / 177 parametrized pytest items):
+- Fast tests (`tests/test_read.py`, 1,838L, 77 test functions / 107 items; `tests/test_read_privacy.py`, 112L, 5 test functions / 8 items; `tests/test_contracts.py`, 453L, 8 test functions / 8 items; `tests/test_eric_membership.py`, 629L, 10 test functions / 37 items; `tests/test_precinct_towns.py`, 664L, 6 test functions / 6 items; `tests/test_notice_reason_shares.py`, 731L, 6 test functions / 6 items; `tests/test_state_survey_ratios.py`, 676L, 5 test functions / 6 items; total 116 test functions / 177 parametrized pytest items):
   - `uv run pytest tests/test_read.py tests/test_read_privacy.py tests/test_contracts.py tests/test_eric_membership.py tests/test_precinct_towns.py tests/test_notice_reason_shares.py tests/test_state_survey_ratios.py`
   - `uv run ddk check project.ddk.json && uv run ddk check answers.ddk.json`
   - `uv run docspec --limits limits.json test-functions --catalog functions` (all 55/55 functions tested & passing; requires `docspec` binary).

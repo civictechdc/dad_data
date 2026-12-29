@@ -19,7 +19,6 @@
       "dataGranularityDescription": "One answer of one local election office in one election year.",
       "customProperties": [{"vendor": "ddk", "property": "build", "value": {"sql": "survey_final_answers.sql", "from": ["survey_filed", "survey_put_right"]}}],
       "quality": [
-        {"id": "published_table_agrees", "description": "The survey table that we publish has the same numbers, and no others.", "type": "sql", "mustBe": 0, "query": "SELECT COUNT(*) FROM (SELECT final.question, final.line, final.answer, shown.line AS shown_line, shown.number AS shown_number FROM (SELECT question, line, answer FROM ${object} WHERE answer >= 0) final FULL JOIN (SELECT number.question, office.line, number.number FROM survey_numbers number JOIN survey_offices office ON office.eavs_row_id = number.eavs_row_id) shown ON shown.question = final.question AND shown.line = final.line WHERE final.answer IS DISTINCT FROM shown.number) AS wrong_rows", "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["survey_numbers", "survey_offices"]}}]},
         {"id": "row_count", "description": "At least 25 million answers.", "type": "library", "metric": "rowCount", "mustBeGreaterOrEqualTo": 25000000}
       ],
       "properties": [

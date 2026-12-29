@@ -1253,7 +1253,7 @@ def download_with_retries(address: str, read: dict) -> bytes:
     return _with_retries(lambda: download(address, read))
 
 
-SURVEY_INPUT_TABLES = ("survey_counts", "survey_place_codes", "survey_filed")
+SURVEY_FILE_TABLE = "survey_filed"
 
 
 def survey_inputs_digest(survey_sha: str, root: Path | None = None) -> str:
@@ -1264,10 +1264,13 @@ def survey_inputs_digest(survey_sha: str, root: Path | None = None) -> str:
     files = [
         base / "answers" / "assets" / "corrections.csv",
         base / "answers" / "assets" / "upstream_errata.csv",
+        base / "answers" / "assets" / "historical_geo_overrides.csv",
         *sorted((base / "sources").glob("survey_*.sql")),
         *sorted((base / "sources").glob("survey_*.json")),
         *sorted((base / "sources").glob("survey_*.csv")),
         *sorted((base / "sources").glob("split_cities.*")),
+        *sorted((base / "sources").glob("timeseries.*")),
+        *sorted((base / "sources").glob("eavs_geo_bridge.*")),
     ]
     for path in files:
         if path.is_file():
@@ -1484,7 +1487,7 @@ def main() -> None:
         writer, records = None, []
         for address, read in files:
             raw, record = found[request(address, read)]
-            if file["table"] in SURVEY_INPUT_TABLES:
+            if file["table"] == SURVEY_FILE_TABLE:
                 record = record | {
                     "inputs_sha256": survey_inputs_digest(record["sha256"], CONTRACTS.parent)
                 }

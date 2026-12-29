@@ -12,6 +12,7 @@ import pyarrow.parquet as pq
 from answers import CONTRACTS, ROOT, contract_columns, contract_path
 from answers_io import file_sha256
 from catalog_links import column_of, link, link_id, with_concepts
+from publish_gates import SURVEY_TABLES
 
 SETTINGS = json.loads((ROOT / "catalog.json").read_text(encoding="utf-8"))
 SITE = SETTINGS["destination"]["properties"]["public_base_url"]
@@ -131,7 +132,7 @@ def add_sources(descriptor: dict, wording: dict[str, dict], sources: dict[str, d
         name, record = table["contract_object"], records[table["catalog_id"]]
         words, description = wording[name], table["contract"]["description"]
         # A table built here comes with its technical text each time, any other only the first time.
-        if name in CONTRACTS or "technicalNotes" not in record:
+        if name in CONTRACTS or name in SURVEY_TABLES or "technicalNotes" not in record:
             record["technicalNotes"] = description.get("limitations", "")
         description["limitations"] = "\n".join(words["limitations"])
         record["cautions"] = [{"summary": warning} for warning in words["limitations"]]
@@ -229,13 +230,18 @@ def replace_file(
 def replace_carried(
     descriptor: dict, files: Iterable[Path], *, digests: dict[Path, str] | None = None
 ) -> dict[str, Path]:
-    """Correct tables made elsewhere. Each file is named after its table and keeps its columns."""
+    """Correct tables made elsewhere, and put in those of the survey that `ddk run` made.
+
+    Each file is named after its table and keeps its columns.
+    """
     tables = {table["contract_object"]: table for table in descriptor["tables"]}
     new = {}
     for file in files:
         table = tables[file.stem]
         if file.stem in CONTRACTS or len(table["members"]) != 1:
             raise ValueError(f"{file.stem} can't be replaced by one file")
+        if file.stem in SURVEY_TABLES:
+            describe(table, public_contract(file.stem))
         new |= replace_file(table, file, digests=digests)
     return new
 
@@ -253,7 +259,8 @@ def public_contract(name: str) -> dict:
         {k: v for k, v in column.items() if k not in ("authoritativeDefinitions", "transformLogic")}
         for column in contract_columns(name)
     ]
-    if contract.pop("servers", None):
+    contract.pop("servers", None)
+    if name not in CONTRACTS:
         for key in ("quality", "customProperties"):
             schema.pop(key, None)
     return contract
@@ -267,6 +274,14 @@ def described_by(contract: dict) -> dict:
         "description": contract["description"]["purpose"],
         "row_meaning": contract["schema"][0]["dataGranularityDescription"],
     }
+
+
+def describe(table: dict, contract: dict) -> None:
+    """Describe a table that the catalog has already by this contract."""
+    # Readers and products know the table by the contract it had, so its name stays.
+    contract["id"], contract["version"] = table["contract"]["id"], table["contract"]["version"]
+    contract["tags"] = table["contract"].get("tags", [])
+    table |= described_by(contract)
 
 
 def key_field(column: dict) -> dict:
@@ -324,11 +339,7 @@ def replace_tables(
     new = {}
     for name in contracts:
         table, file = tables[name], folder / f"{name}.parquet"
-        contract = public_contract(name)
-        # Readers and products know the table by the contract it had, so its name stays.
-        contract["id"], contract["version"] = table["contract"]["id"], table["contract"]["version"]
-        contract["tags"] = table["contract"].get("tags", [])
-        table |= described_by(contract)
+        describe(table, public_contract(name))
         new |= replace_file(table, file, digests=digests)
     return new
 

@@ -16,6 +16,8 @@ WITH errors AS (
          max(nullif(trim(county_fips_2022), '')) AS county_fips_2022,
          max(code(geo_resolution)) AS geo_resolution
   FROM historical_places
+  -- Maine's office for voters overseas answers for the state, but not for all its voters.
+  WHERE canonical_geo_id <> 'ME_NAME_UOCAVA_ME'
   GROUP BY canonical_geo_id
 ), bridge_counties AS (
   SELECT canonical_geo_id, min(county_fips_2022) AS county_fips_2022

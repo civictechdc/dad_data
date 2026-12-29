@@ -1,7 +1,6 @@
 """DI-driven unit and contract tests for `publish_gates.py` and `publish.py` gates."""
 
 import ast
-from hashlib import sha256
 import inspect
 import json
 import os
@@ -12,6 +11,7 @@ from ddk.platform import LocalFilesystemStorageAdapter
 from ddk.table_compare import table_sha256
 import pyarrow as pa
 import pyarrow.parquet as pq
+import pytest
 
 import publish
 import publish_gates
@@ -159,39 +159,41 @@ def test_expected_changes_enforces_scoping_malformed_accept_and_non_dict_entries
     assert accept({"rule": "IMPACT-DATA-TYPE", "column": "ballots", "reason": "Text."}) == []
 
 
-def test_the_list_of_changed_numbers_must_be_the_one_that_the_last_run_made(tmp_path: Path) -> None:
-    """`ddk run` makes it from the government's file, so the download's checksum isn't the list's own."""
+@pytest.mark.parametrize("name", publish.SURVEY_TABLES)
+def test_a_survey_table_must_be_the_one_that_the_last_run_made(tmp_path: Path, name: str) -> None:
+    """`ddk run` makes it from the government's file, so the download's checksum isn't the table's own."""
     data, root = tmp_path / "data", tmp_path / "root"
     data.mkdir()
     (root / "sources").mkdir(parents=True)
     record = {"sha256": "the government's file", "inputs_sha256": "inputs"}
     (data / "survey_filed.downloads.json").write_text(json.dumps([record]), encoding="utf-8")
-    for name in ("survey_changed_values", "split_cities"):
-        (data / f"{name}.parquet").write_bytes(b"rows")
-    copy = tmp_path / "survey_changed_values.parquet"
+    for made in (name, "split_cities"):
+        (data / f"{made}.parquet").write_bytes(b"rows")
+    copy = tmp_path / f"{name}.parquet"
 
     def check(rows: bytes, inputs: str = "inputs") -> list[str]:
         copy.write_bytes(rows)
         return publish.unchecked_survey(copy, data, root=root, inputs_digest=lambda _: inputs)
 
     assert check(b"rows") == []
-    assert check(b"other") == ["the last run made another survey_changed_values.parquet"]
+    assert check(b"other") == [f"the last run made another {name}.parquet"]
     assert "survey rules or assets changed" in check(b"rows", "newer inputs")[0]
-
     for bad_record in ({}, {"sha256": None}, {"sha256": ""}, {"sha256": "   "}):
         (data / "survey_filed.downloads.json").write_text(
             json.dumps([bad_record | {"inputs_sha256": "inputs"}]), encoding="utf-8"
         )
-        assert check(b"rows") == ["the last run read another survey_changed_values.parquet"]
+        assert check(b"rows") == ["the last run left an unreadable survey_filed.downloads.json"]
+    (data / f"{name}.parquet").unlink()
+    assert check(b"rows") == [f"the last run made no {name}.parquet"]
 
 
-def test_unchecked_survey_freshness_json_precedence_and_failed_dir(tmp_path: Path) -> None:
+def test_unchecked_survey_freshness_and_failed_dir(tmp_path: Path) -> None:
     run = tmp_path / "run"
     data = run / "data"
     data.mkdir(parents=True)
     survey = tmp_path / "timeseries.parquet"
     survey.write_bytes(b"rows")
-    digest = sha256(b"rows").hexdigest()
+    (data / survey.name).write_bytes(b"rows")
     expected_inputs = "expected-inputs-digest"
     root = tmp_path / "fake_root"
     (root / "sources").mkdir(parents=True)
@@ -203,35 +205,23 @@ def test_unchecked_survey_freshness_json_precedence_and_failed_dir(tmp_path: Pat
             survey, data, root=root, inputs_digest=lambda _: expected_inputs
         )
 
-    record = data / "survey_counts.downloads.json"
-    sidecar = data / "survey_counts.inputs.sha256"
-    record.write_text(json.dumps([{"sha256": digest}]), encoding="utf-8")
-    sidecar.write_text(expected_inputs, encoding="utf-8")
+    record = data / "survey_filed.downloads.json"
+    valid = {"sha256": "the government's file", "inputs_sha256": expected_inputs}
+    record.write_text(json.dumps([valid]), encoding="utf-8")
     record_ns = record.stat().st_mtime_ns
-    for name in ("survey_counts", "survey_parts", "split_cities"):
+    for name in ("survey_counts", "survey_parts", "split_cities", "timeseries"):
         table = data / f"{name}.parquet"
         table.touch()
         os.utime(table, ns=(record_ns, record_ns))
     assert check() == []
 
-    # Embedded inputs_sha256 takes precedence over a sidecar (fresh or stale).
-    record.write_text(
-        json.dumps([{"sha256": digest, "inputs_sha256": expected_inputs}]), encoding="utf-8"
-    )
-    os.utime(record, ns=(record_ns, record_ns))
-    sidecar.write_text("stale-sidecar", encoding="utf-8")
-    assert check() == []
-    record.write_text(
-        json.dumps([{"sha256": digest, "inputs_sha256": "stale-embedded"}]), encoding="utf-8"
-    )
-    os.utime(record, ns=(record_ns, record_ns))
-    sidecar.write_text(expected_inputs, encoding="utf-8")
-    assert any("survey rules or assets changed" in line for line in check())
+    for inputs in ({"inputs_sha256": "stale"}, {}):
+        record.write_text(json.dumps([{"sha256": valid["sha256"]} | inputs]), encoding="utf-8")
+        os.utime(record, ns=(record_ns, record_ns))
+        assert any("survey rules or assets changed" in line for line in check())
 
-    # Restore valid record, then test stale parquet, directory spoofing, failed/, and bad JSON.
-    record.write_text(
-        json.dumps([{"sha256": digest, "inputs_sha256": expected_inputs}]), encoding="utf-8"
-    )
+    # Restore the valid record, then test stale parquet, directory spoofing, failed/, and bad JSON.
+    record.write_text(json.dumps([valid]), encoding="utf-8")
     os.utime(record, ns=(record_ns, record_ns))
     parts = data / "survey_parts.parquet"
     os.utime(parts, ns=(record_ns - 1_000_000_000, record_ns - 1_000_000_000))
@@ -256,7 +246,6 @@ def test_unchecked_survey_freshness_json_precedence_and_failed_dir(tmp_path: Pat
     parts.touch()
     os.utime(parts, ns=(record_ns, record_ns))
 
-    record.write_text("{corrupt", encoding="utf-8")
-    assert any("unreadable" in line for line in check())
-    record.write_text("{}", encoding="utf-8")
-    assert any("another timeseries.parquet" in line for line in check())
+    for broken in ("{corrupt", "{}", "[]"):
+        record.write_text(broken, encoding="utf-8")
+        assert check() == ["the last run left an unreadable survey_filed.downloads.json"]

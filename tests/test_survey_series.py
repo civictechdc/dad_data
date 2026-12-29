@@ -168,9 +168,8 @@ def write_survey(folder: Path, **asked_too: int) -> None:
         | {name: counts[place, name] for name in names}
         for place in sorted({place for place, _ in counts})
     ]
-    for made in ("cleaned", "external"):
-        (folder / made).mkdir(parents=True)
-    pq.write_table(part(lambda value: value >= 0), folder / "cleaned" / "timeseries.parquet")
+    (folder / "external").mkdir(parents=True)
+    pq.write_table(part(lambda value: value >= 0), folder / "external" / "timeseries.parquet")
     # The survey table can have a number that the office's own row skipped, taken from the row it was filed in.
     offices[0]["regist_tot"] = SKIPPED
     lines = [{"line": line} | {name: one[name] for name in IDS} for line, one in enumerate(offices)]
