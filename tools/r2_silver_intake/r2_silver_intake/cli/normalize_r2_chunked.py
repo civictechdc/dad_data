@@ -111,6 +111,7 @@ from r2_silver_intake.compression_utils import (
     CorruptCompressedStreamError,
     read_decompressed_head,
 )
+from r2_silver_intake.intake.adapters.archive_unpacker import _text_sample_pii_columns
 from r2_silver_intake.intake.adapters.cvr_canonical import (
     CVR_CANONICAL_ARROW_SCHEMA,
     CVR_CANONICAL_COLUMNS,
@@ -171,6 +172,7 @@ from r2_silver_intake.intake.archive_safety import (
     check_ooxml_zip_budget,
     copy_stream_bounded,
     is_archive_safety_error,
+    is_pdf_magic_bytes,
     is_real_pdf_bytes,
     is_real_pdf_path,
     is_real_pdf_zip_member,
@@ -1257,6 +1259,11 @@ def _aggregate_cvr_delimited_stream(
     first_stripped = head_lines[0].lstrip()
     chained = itertools.chain(head_lines, line_iter)
 
+    if not first_stripped.startswith("{"):
+        pii_hits = _text_sample_pii_columns("".join(head_lines[:20]))
+        if pii_hits:
+            raise ValueError(f"pii_columns_in_cvr:{','.join(pii_hits[:3])}")
+
     if require_dominion and sniff_cvr_vendor_and_delimiter(head_lines)[0] != "dominion_csv_4row":
         return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
 
@@ -1286,7 +1293,9 @@ def _aggregate_cvr_delimited_stream(
             jurisdiction_name=jurisdiction_name,
             reconciled_vs_official=False,
         )
-    except ValueError:
+    except ValueError as exc:
+        if is_pii_refusal_error(exc) or is_archive_safety_error(exc):
+            raise
         return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
 
 
@@ -1649,9 +1658,9 @@ def _stream_cvr_tar_path(
 
     with tarfile.open(tar_path, "r:*") as tf:
         for idx, member in enumerate(tf):
+            mbudget = tar_budget.reserve(member)
             if not member.isfile():
                 continue
-            mbudget = tar_budget.reserve(member)
             nl = member.name.replace("\\", "/").lower()
             base = _member_basename_lower(member.name)
             if base.startswith(".") or detect_pii_zip_members([member.name]):
@@ -1683,7 +1692,7 @@ def _stream_cvr_tar_path(
                         sniff_head_fn=lambda head: not is_real_pdf_bytes(head),
                         sniff_bytes=PDF_SNIFF_BYTES,
                     )
-                    if raw_pdf is not None:
+                    if raw_pdf is not None and not is_pdf_magic_bytes(raw_pdf):
                         part_df = _aggregate_cvr_delimited_stream(
                             io.BytesIO(raw_pdf),
                             source_r2_key=source_r2_key,
@@ -1834,7 +1843,7 @@ def _parse_cvr_file_path(
     with path.open("rb") as fh:
         head = fh.read(PDF_SNIFF_BYTES)
     nl = declared_name.lower()
-    if is_real_pdf_bytes(head):
+    if is_real_pdf_path(path):
         return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
 
     if head[:4] in (b"PK\x03\x04", b"PK00") or nl.endswith(".zip"):
@@ -1947,6 +1956,7 @@ def _parse_cvr_file_path(
                     source_sha256=source_sha256,
                     source_trust=source_trust,
                     jurisdiction_name=jurisdiction_name,
+                    require_dominion=nl.endswith((".pdf", ".pdf.gz", ".pdf.bz2")),
                 )
             ]
         )

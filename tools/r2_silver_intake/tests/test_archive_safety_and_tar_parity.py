@@ -8,6 +8,7 @@ propagation. Uses pure DI and ``tmp_path`` fixtures (zero monkey-patching, zero 
 
 from __future__ import annotations
 
+import bz2
 import csv
 import gzip
 import hashlib
@@ -20,8 +21,10 @@ import zipfile
 import pandas as pd
 import pytest
 
+from r2_silver_intake.cli._cvr_archive_helpers import _magic_sniff_kind
 from r2_silver_intake.cli._runner_common import sniff_cvr_zip_vendor_format
 from r2_silver_intake.cli.normalize_r2_chunked import (
+    _parse_cvr_file_path,
     _stream_cvr_tar_path,
     _stream_cvr_zip_path,
 )
@@ -44,6 +47,8 @@ from r2_silver_intake.intake.archive_safety import (
     combine_or_fold_wide_frames,
     is_hart_or_nist_cvr_xml_head,
     is_real_pdf_bytes,
+    is_real_pdf_path,
+    is_real_pdf_zip_member,
     read_bounded_zip_member,
 )
 
@@ -267,13 +272,31 @@ def test_narrow_homogeneous_tar_preserves_typed_columns_in_both_runners(tmp_path
 
 
 def test_combine_or_fold_wide_frames_respects_cell_threshold_and_single_frame_guard() -> None:
-    f1 = pd.DataFrame({"a": [1, 2, 3], "b": [4, 5, 6], "_source_member": ["m1"] * 3})
-    f2 = pd.DataFrame({"a": [7, 8, 9], "c": [10, 11, 12], "_source_member": ["m2"] * 3})
+    f1 = pd.DataFrame(
+        {
+            "a": pd.Series([1, pd.NA, 3], dtype="Int64"),
+            "b": pd.Series([True, pd.NA, False], dtype="boolean"),
+            "_source_member": ["m1"] * 3,
+        }
+    )
+    f2 = pd.DataFrame(
+        {
+            "a": pd.Series([7, 8, 9], dtype="Int64"),
+            "c": pd.Series([10, pd.NA, 12], dtype="Int64"),
+            "_source_member": ["m2"] * 3,
+        }
+    )
+    # Actual cells = 9 + 9 = 18 <= 20; union cells = 4 * 6 = 24 > 20 -> folds cleanly with Int64/NA.
     folded = combine_or_fold_wide_frames([f1, f2], wide_col_threshold=120, max_table_cells=20)
     assert "row_json" in folded.columns
     assert len(folded) == 6
-    assert json.loads(folded.loc[0, "row_json"]) == {"a": "1", "b": "4"}
-    assert json.loads(folded.loc[3, "row_json"]) == {"a": "7", "c": "10"}
+    assert json.loads(folded.loc[0, "row_json"]) == {"a": "1", "b": "True"}
+    assert json.loads(folded.loc[1, "row_json"]) == {"a": "", "b": ""}
+    assert json.loads(folded.loc[4, "row_json"]) == {"a": "8", "c": ""}
+
+    # Non-sparse multi-frame actual cells exceeding max_table_cells must still fail closed.
+    with pytest.raises(ValueError, match="tar_bundle_exceeds_cell_limit"):
+        combine_or_fold_wide_frames([f1, f2], wide_col_threshold=120, max_table_cells=15)
 
     with pytest.raises(ValueError, match="tar_bundle_exceeds_cell_limit"):
         combine_or_fold_wide_frames([f1], wide_col_threshold=120, max_table_cells=5)
@@ -575,6 +598,9 @@ def test_bounded_member_reads_refuse_bombs_across_all_cli_runners(tmp_path: Path
         ('<Cvr xmlns="urn:hart"><Contest/></Cvr>'.encode("utf-16"), True),
         (b"<CvrSummary><Count>5</Count></CvrSummary>", False),
         (b"<Metadata><Title>Election</Title></Metadata>", False),
+        (b"<!-- mentions <Cvr> tag --><Other/>", False),
+        (b"<?xml-stylesheet <Cvr> ?><Other/>", False),
+        (b'<!-- intro --><Cvr xmlns="urn:hart"><Contest/></Cvr>', True),
         (b"", False),
     ],
 )
@@ -727,4 +753,176 @@ def test_xxe_unsafe_election_xml_propagates_across_chunked_and_private_enclave(
             source_trust="official_or_primary",
             tmp_root=tmp_path,
             jurisdiction_name="TX",
+        )
+
+
+def test_standalone_disguised_pdf_pii_and_require_dominion_guards(tmp_path: Path) -> None:
+    """P0-1: Standalone non-PDF .pdf blocks voter PII and enforces require_dominion."""
+    pii_pdf = tmp_path / "voter_list.pdf"
+    pii_pdf.write_bytes(b"VoterName,SSN,Precinct,Mayor\nAlice,123-45-6789,P1,Bob\n")
+    with pytest.raises(ValueError, match="pii_columns_in_cvr"):
+        _parse_cvr_file_path(
+            pii_pdf,
+            declared_name="voter_list.pdf",
+            source_r2_key="raw/chunk/voter_list.pdf",
+            source_sha256="1" * 64,
+            source_trust="official_or_primary",
+            tmp_root=tmp_path,
+            jurisdiction_name="OR",
+        )
+
+    # Non-Dominion flat CSV with .pdf suffix must not be parsed as CVR when disguised as .pdf.
+    non_dom_pdf = tmp_path / "flat_summary.pdf"
+    non_dom_pdf.write_bytes(b"Cast Vote Record,Precinct,Mayor\n1,P1,Alice\n2,P1,Bob\n")
+    df_flat = _parse_cvr_file_path(
+        non_dom_pdf,
+        declared_name="flat_summary.pdf",
+        source_r2_key="raw/chunk/flat_summary.pdf",
+        source_sha256="2" * 64,
+        source_trust="official_or_primary",
+        tmp_root=tmp_path,
+        jurisdiction_name="OR",
+    )
+    assert df_flat.empty
+
+    # Legitimate standalone disguised Dominion 4-row CSV with .pdf suffix ingests cleanly.
+    dom_pdf = tmp_path / "dominion_export.pdf"
+    dom_pdf.write_bytes(_dominion_4row_csv_bytes("5.19.7.5"))
+    df_dom = _parse_cvr_file_path(
+        dom_pdf,
+        declared_name="dominion_export.pdf",
+        source_r2_key="raw/chunk/dominion_export.pdf",
+        source_sha256="3" * 64,
+        source_trust="official_or_primary",
+        tmp_root=tmp_path,
+        jurisdiction_name="OR",
+    )
+    assert _vote_map(df_dom) == {("Question 1", "Yes"): 1, ("Question 1", "No"): 2}
+
+
+def test_large_bzip2_pdf_and_bom_prefixed_pdf_sniff_as_real_pdf(tmp_path: Path) -> None:
+    """P1-1: >10 KiB .pdf.bz2 blocks and BOM/whitespace-prefixed PDFs sniff as real PDFs."""
+    # High-entropy body ensures compressed bzip2 stream is >10 KiB (>1 KiB first chunk).
+    body = b"".join(hashlib.sha256(f"page-{i}".encode()).digest() for i in range(600))
+    raw_pdf = b"%PDF-1.7\n" + body + b"\n%%EOF\n"
+    bz_pdf = bz2.compress(raw_pdf)
+    assert len(bz_pdf) > 10 * 1024
+
+    bz_path = tmp_path / "official_report.pdf.bz2"
+    bz_path.write_bytes(bz_pdf)
+    assert is_real_pdf_path(bz_path) is True
+    assert is_real_pdf_bytes(bz_pdf) is True
+    assert _magic_sniff_kind(bz_path, declared_name="official_report.pdf.bz2") == "pdf"
+
+    bom_pdf_path = tmp_path / "bom_report.pdf"
+    bom_pdf_path.write_bytes(b"\xef\xbb\xbf   %PDF-1.7\n%%EOF\n")
+    assert is_real_pdf_path(bom_pdf_path) is True
+    assert _magic_sniff_kind(bom_pdf_path, declared_name="bom_report.pdf") == "pdf"
+
+    zip_path = _write_zip(tmp_path / "bz_pdf.zip", {"official_report.pdf.bz2": bz_pdf})
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        assert is_real_pdf_zip_member(zf, "official_report.pdf.bz2") is True
+
+
+def test_zip_budget_traversal_and_private_csv_budget_negative_controls(tmp_path: Path) -> None:
+    """P1-2: Traversal in reserve() and CSV/OOXML budget caps fail closed across runners."""
+    # 1. ../escape.zip inside _parse_private_cvr_zip fails closed on traversal.
+    esc_priv = _write_zip(
+        tmp_path / "esc_priv.zip",
+        {"../escape.zip": _zip_bytes({"ballot.xml": b"<Cvr/>"})},
+    )
+    with pytest.raises(UnsafeElectionMember, match="Unsafe archive member path"):
+        _parse_private_cvr_zip(
+            esc_priv,
+            source_r2_key="raw/priv/esc_priv.zip",
+            source_sha256="4" * 64,
+            state_abbr="TX",
+            cycle=2024,
+            source_trust="official_or_primary",
+            tmp_root=tmp_path,
+        )
+
+    # 2. ../escape.xlsx inside _stream_cvr_zip_path fails closed on traversal.
+    esc_xlsx = _write_zip(
+        tmp_path / "esc_xlsx.zip",
+        {"../escape.xlsx": _minimal_xlsx_bytes()},
+    )
+    with pytest.raises(UnsafeElectionMember, match="Unsafe archive member path"):
+        _stream_cvr_zip_path(
+            esc_xlsx,
+            source_r2_key="raw/chunk/esc_xlsx.zip",
+            source_sha256="5" * 64,
+            source_trust="official_or_primary",
+            tmp_root=tmp_path,
+            jurisdiction_name="TX",
+        )
+
+    # 3. CSV member exceeding ZipMemberBudget inside _parse_private_cvr_zip fails closed.
+    big_csv = b"Cast Vote Record,Precinct,Mayor\n" + b"1,P1,Alice\n" * 40
+    priv_csv_zip = _write_zip(tmp_path / "priv_csv.zip", {"ballots.csv": big_csv})
+    with pytest.raises(UnsafeElectionMember, match="zip_member_size_exceeded"):
+        _parse_private_cvr_zip(
+            priv_csv_zip,
+            source_r2_key="raw/priv/priv_csv.zip",
+            source_sha256="6" * 64,
+            state_abbr="TX",
+            cycle=2024,
+            source_trust="official_or_primary",
+            tmp_root=tmp_path,
+            budget=ZipMemberBudget(remaining=128, member_limit=128, raise_unsafe=True),
+        )
+
+    # 4. OOXML .xlsx zip bomb inside _parse_private_cvr_zip fails closed before Calamine.
+    priv_xlsx_bomb = _write_zip(
+        tmp_path / "priv_xlsx_bomb.zip",
+        {"ballots.xlsx": _minimal_xlsx_bytes(pad_bytes=20_000)},
+    )
+    with pytest.raises(UnsafeElectionMember, match="zip_member_size_exceeded"):
+        _parse_private_cvr_zip(
+            priv_xlsx_bomb,
+            source_r2_key="raw/priv/priv_xlsx_bomb.zip",
+            source_sha256="7" * 64,
+            state_abbr="TX",
+            cycle=2024,
+            source_trust="official_or_primary",
+            tmp_root=tmp_path,
+            budget=ZipMemberBudget(remaining=8192, member_limit=4096, raise_unsafe=True),
+        )
+
+
+def test_non_file_tar_member_is_charged_against_tar_budget(tmp_path: Path) -> None:
+    """P1-3: Non-file tar members cannot bypass TarArchiveBudget or member-name validation."""
+    tar_path = tmp_path / "nonfile_bomb.tar.gz"
+    csv_body = b"precinct,office,votes\n001,Mayor,10\n"
+    with tarfile.open(tar_path, "w:gz") as tf:
+        non_file = tarfile.TarInfo(name="opaque_blob")
+        non_file.type = b"A"
+        non_file.size = 204_800
+        tf.addfile(non_file, io.BytesIO(b"\x00" * 204_800))
+        good = tarfile.TarInfo(name="good.csv")
+        good.size = len(csv_body)
+        tf.addfile(good, io.BytesIO(csv_body))
+
+    with pytest.raises(ValueError, match="decompression_limit_exceeded"):
+        stream_tar_csv_bundle(
+            tar_path,
+            source_r2_key="raw/nonfile_bomb.tar.gz",
+            max_total_bytes=64 * 1024,
+        )
+
+    with pytest.raises(ValueError, match="decompression_limit_exceeded"):
+        unpack_openelections_tar_bundle(
+            tar_path,
+            source_r2_key="raw/nonfile_bomb.tar.gz",
+            max_total_bytes=64 * 1024,
+        )
+
+    with pytest.raises(UnsafeElectionMember, match="zip_member_size_exceeded"):
+        _stream_cvr_tar_path(
+            tar_path,
+            source_r2_key="raw/nonfile_bomb.tar.gz",
+            source_sha256="7" * 64,
+            source_trust="official_or_primary",
+            tmp_root=tmp_path,
+            max_total_bytes=64 * 1024,
         )

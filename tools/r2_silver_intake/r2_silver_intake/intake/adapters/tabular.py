@@ -2131,11 +2131,11 @@ def stream_tar_csv_bundle(
     ):
         xlsx_root = Path(xlsx_td)
         for idx, member in enumerate(tf):
-            if not member.isfile():
-                continue
             if max_members and seen >= max_members:
                 break
             member_budget = tar_budget.reserve(member)
+            if not member.isfile():
+                continue
             if _is_hidden_tar_member(member.name):
                 continue
             if member_filter is not None and not member_filter(member.name):

@@ -37,11 +37,13 @@ MAX_TABLE_CELLS: int = 15_000_000
 WIDE_UNION_COL_THRESHOLD: int = 120
 PDF_MAGIC_PREFIX: bytes = b"%PDF-"
 PDF_SNIFF_BYTES: int = 1024
+PDF_COMPRESSED_SNIFF_LIMIT: int = 1024 * 1024
 
 _HART_NIST_CVR_TAG_RE = re.compile(
     r"<\s*(?:[A-Za-z_][\w.-]*:)?(?:castvoterecord(?:report)?|hartcvr|cvr)(?=[\s/>])",
     re.IGNORECASE,
 )
+_XML_COMMENT_OR_PI_RE = re.compile(r"<!--[\s\S]*?(?:-->|$)|<\?[\s\S]*?(?:\?>|$)")
 
 
 class UnsafeElectionMember(ValueError):
@@ -263,8 +265,9 @@ class ZipMemberBudget:
         xml_cap: bool = False,
         raise_unsafe: bool | None = None,
     ) -> int:
-        """Check the outer size before opening the member and return its expansion cap."""
+        """Validate path, check outer size before opening, and return expansion cap."""
         unsafe = self.raise_unsafe if raise_unsafe is None else raise_unsafe
+        validate_member_name(info.filename, raise_unsafe=unsafe)
         eff_limit = self.member_limit if limit is None else min(limit, self.member_limit)
         if xml_cap and _is_xml_member_name(info.filename):
             eff_limit = min(eff_limit, MAX_DECOMPRESSED_XML_BYTES)
@@ -410,8 +413,16 @@ class TarArchiveBudget:
     raise_unsafe: bool = False
 
     def reserve(self, member: tarfile.TarInfo) -> TarMemberBudget:
-        """Validate member path and reserve outer tar size against the cumulative archive cap."""
+        """Validate member path, reject negative size, and charge outer tar size to budget."""
         validate_member_name(member.name, raise_unsafe=self.raise_unsafe)
+        if member.size < 0:
+            raise _limit_error(
+                member.name,
+                f"negative_size:{member.size}",
+                cap=self.remaining,
+                raise_unsafe=self.raise_unsafe,
+                kind="TAR",
+            )
         if member.size > self.remaining:
             raise _limit_error(
                 member.name,
@@ -499,33 +510,59 @@ def is_pdf_magic_bytes(head: bytes) -> bool:
     return PDF_MAGIC_PREFIX in head[:PDF_SNIFF_BYTES]
 
 
-def is_real_pdf_bytes(head: bytes) -> bool:
-    """Detect genuine PDF payloads (including gzip/bz2-wrapped PDFs) without full expansion."""
-    prefix = head[:PDF_SNIFF_BYTES]
-    if is_pdf_magic_bytes(prefix):
+def is_real_pdf_stream(fh: Any, *, max_compressed_bytes: int = PDF_COMPRESSED_SNIFF_LIMIT) -> bool:
+    """Sniff a binary stream (plain, gzip, or bzip2) for ``%PDF-`` with bounded reads.
+
+    Feeds compressed blocks in 64 KiB chunks (up to ``max_compressed_bytes``) into
+    ``zlib`` / ``bz2`` decompressors capped to ``PDF_SNIFF_BYTES`` of output so >1 KiB
+    ``.pdf.bz2`` blocks decompress enough output to inspect while bombs stay bounded.
+    """
+    first = fh.read(PDF_SNIFF_BYTES)
+    if not first:
+        return False
+    if is_pdf_magic_bytes(first):
         return True
+    is_gz = first[:2] == b"\x1f\x8b"
+    is_bz = first[:3] == b"BZh"
+    if not (is_gz or is_bz):
+        return False
     try:
-        if prefix[:2] == b"\x1f\x8b":
-            inner = zlib.decompressobj(16 + zlib.MAX_WBITS).decompress(prefix, PDF_SNIFF_BYTES)
-            return is_pdf_magic_bytes(inner)
-        if prefix[:3] == b"BZh":
-            inner = bz2.BZ2Decompressor().decompress(prefix, max_length=PDF_SNIFF_BYTES)
-            return is_pdf_magic_bytes(inner)
+        dec: Any = zlib.decompressobj(16 + zlib.MAX_WBITS) if is_gz else bz2.BZ2Decompressor()
+        out = bytearray()
+        chunk = first
+        consumed = len(first)
+        while chunk and len(out) < PDF_SNIFF_BYTES:
+            need = PDF_SNIFF_BYTES - len(out)
+            piece = dec.decompress(chunk, need) if is_gz else dec.decompress(chunk, max_length=need)
+            if piece:
+                out.extend(piece)
+                if is_pdf_magic_bytes(bytes(out)):
+                    return True
+            if dec.eof or len(out) >= PDF_SNIFF_BYTES or consumed >= max_compressed_bytes:
+                break
+            to_read = min(65_536, max_compressed_bytes - consumed)
+            chunk = fh.read(to_read)
+            consumed += len(chunk)
+        return is_pdf_magic_bytes(bytes(out))
     except (OSError, EOFError, zlib.error, ValueError):
         return False
-    return False
+
+
+def is_real_pdf_bytes(head: bytes) -> bool:
+    """Detect genuine PDF payloads (including gzip/bz2-wrapped PDFs) without full expansion."""
+    return is_real_pdf_stream(io.BytesIO(head))
 
 
 def is_real_pdf_path(path: Path) -> bool:
-    """Sniff the first 1024 bytes of a file to separate genuine PDFs from disguised text."""
+    """Sniff a local file (plain, gzip, or bzip2) to separate genuine PDFs from disguised text."""
     with path.open("rb") as fh:
-        return is_real_pdf_bytes(fh.read(PDF_SNIFF_BYTES))
+        return is_real_pdf_stream(fh)
 
 
 def is_real_pdf_zip_member(zf: zipfile.ZipFile, name: str | zipfile.ZipInfo) -> bool:
-    """Peek up to 1024 bytes of a ZIP member without expanding genuine PDF attachments."""
+    """Peek a ZIP member (plain, gzip, or bzip2) without expanding genuine PDF attachments."""
     with zf.open(name, "r") as member:
-        return is_real_pdf_bytes(member.read(PDF_SNIFF_BYTES))
+        return is_real_pdf_stream(member)
 
 
 def is_hart_or_nist_cvr_xml_head(raw_xml: bytes, *, scan_bytes: int = 16_384) -> bool:
@@ -542,7 +579,8 @@ def is_hart_or_nist_cvr_xml_head(raw_xml: bytes, *, scan_bytes: int = 16_384) ->
         text = head.decode("utf-16-be" if even_nulls > odd_nulls else "utf-16-le", errors="ignore")
     else:
         text = head.decode("utf-8", errors="ignore")
-    return bool(_HART_NIST_CVR_TAG_RE.search(text))
+    cleaned = _XML_COMMENT_OR_PI_RE.sub(" ", text)
+    return bool(_HART_NIST_CVR_TAG_RE.search(cleaned))
 
 
 def combine_or_fold_wide_frames(
@@ -561,10 +599,12 @@ def combine_or_fold_wide_frames(
     if not non_empty:
         return pd.DataFrame()
 
+    actual_cells = sum(len(f) * len(f.columns) for f in non_empty)
+    if actual_cells > max_table_cells:
+        raise ValueError("tar_bundle_exceeds_cell_limit")
+
     union_cols = set().union(*(f.columns for f in non_empty))
     total_rows = sum(len(f) for f in non_empty)
-    if len(non_empty) == 1 and (len(union_cols) * total_rows) > max_table_cells:
-        raise ValueError("tar_bundle_exceeds_cell_limit")
 
     if len(non_empty) > 1 and (
         len(union_cols) > wide_col_threshold or (len(union_cols) * total_rows) > max_table_cells
@@ -589,7 +629,11 @@ def combine_or_fold_wide_frames(
                 col: (frame[col].tolist() if col in frame.columns else [None] * len(frame))
                 for col in active_carry
             }
-            str_data = frame[data_cols].fillna("").astype(str) if data_cols else None
+            str_data = (
+                frame[data_cols].astype(object).where(frame[data_cols].notna(), "").astype(str)
+                if data_cols
+                else None
+            )
             row_iter = (
                 str_data.itertuples(index=False, name=None)
                 if str_data is not None

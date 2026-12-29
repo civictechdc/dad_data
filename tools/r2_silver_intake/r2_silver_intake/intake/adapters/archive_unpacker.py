@@ -1472,7 +1472,9 @@ def parse_cvr_zip(
                         if not nested_df.empty:
                             frames.append(nested_df)
                     except ValueError as exc:
-                        if any(tok in str(exc) for tok in ("pii", "Refusing", "Unsafe")):
+                        if is_archive_safety_error(exc) or any(
+                            tok in str(exc) for tok in ("pii", "Refusing", "Unsafe")
+                        ):
                             raise
                         continue
                     except Exception:
@@ -6071,12 +6073,12 @@ def unpack_openelections_tar_bundle(
     with tarfile.open(p, "r:*") as tf, tempfile.TemporaryDirectory(prefix="oe_tar_") as td:
         td_root = Path(td)
         for member in tf:
+            # Charge every tar member (including non-file entries) against the stream budget.
+            budget = tar_budget.reserve(member)
             if not member.isfile():
                 continue
             name = member.name
             _validate_archive_member_path(td_root, name)
-            # A compressed tar has to expand past skipped files too.
-            budget = tar_budget.reserve(member)
             if is_macos_junk_member(name):
                 continue
             kind = tar_member_kind(name)

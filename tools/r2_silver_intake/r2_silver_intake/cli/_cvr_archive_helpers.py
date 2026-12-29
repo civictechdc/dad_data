@@ -14,6 +14,8 @@ from contextlib import ExitStack
 import gzip
 import io
 from pathlib import Path
+import shutil
+import tarfile
 from typing import Any
 import zipfile
 import zlib
@@ -23,6 +25,7 @@ import pandas as pd
 from r2_silver_intake.compression_utils import CorruptCompressedStreamError
 from r2_silver_intake.intake.adapters.archive_unpacker import (
     MAX_ZIP_GZ_UNCOMPRESSED_BYTES,
+    is_macos_junk_member,
     open_zip_or_zip_gz,
     read_zip_member_head_bytes,
 )
@@ -31,10 +34,14 @@ from r2_silver_intake.intake.adapters.cvr_canonical import (
     sniff_cvr_vendor_and_delimiter,
 )
 from r2_silver_intake.intake.archive_safety import (
+    PDF_SNIFF_BYTES,
     UnsafeElectionMember,
     ZipMemberBudget,
     decompress_bounded_member_bytes,
+    is_pdf_magic_bytes,
+    is_real_pdf_path,
     read_bounded_zip_member,
+    validate_member_name,
 )
 from r2_silver_intake.intake.json_pii_scan import is_pii_refusal_error
 from r2_silver_intake.intake.schema_probe import probe_csv_dialect_and_header
@@ -214,12 +221,12 @@ def _iter_text_lines_from_binary_stream(
 def _magic_sniff_kind(path: Path, *, declared_name: str) -> str:
     """Sniff true payload kind from magic bytes before trusting extensions (incl. ``.dat``)."""
     with path.open("rb") as fh:
-        head = fh.read(512)
+        head = fh.read(PDF_SNIFF_BYTES)
     if not head:
         return "empty"
     low = declared_name.lower()
 
-    if head[:4] == b"%PDF":
+    if is_pdf_magic_bytes(head):
         return "pdf"
     if head[:4] == b"PAR1":
         return "parquet"
@@ -241,10 +248,10 @@ def _magic_sniff_kind(path: Path, *, declared_name: str) -> str:
             return "tar"
         try:
             with gzip.open(path, "rb") as gzf:
-                inner = gzf.read(512)
+                inner = gzf.read(PDF_SNIFF_BYTES)
             if len(inner) >= 262 and inner[257:262] == b"ustar":
                 return "tar"
-            if inner[:4] == b"%PDF":
+            if is_pdf_magic_bytes(inner):
                 return "pdf"
             if inner[:4] in (b"PK\x03\x04", b"PK00"):
                 return "zip_gz"
@@ -262,6 +269,8 @@ def _magic_sniff_kind(path: Path, *, declared_name: str) -> str:
     if head[:3] == b"BZh":
         if low.endswith(".tar.bz2"):
             return "tar"
+        if is_real_pdf_path(path):
+            return "pdf"
         return "delimited"
     if low.endswith((".tar.xz", ".xz")):
         return "tar"
@@ -277,6 +286,68 @@ def _magic_sniff_kind(path: Path, *, declared_name: str) -> str:
     if head_nobom.lstrip().startswith((b"{", b"[")) and low.endswith(".dat"):
         return "json"
     return "delimited"
+
+
+def _iter_private_archive_members(
+    archive_path: Path,
+    *,
+    tmp_root: Path,
+    prefix: str = "pmem",
+) -> Iterator[tuple[str, Path]]:
+    """Yield ``(member_name, temp_path)`` one member at a time from ZIP/TAR, cleaning up each."""
+    with archive_path.open("rb") as fh:
+        head = fh.read(512)
+
+    if head[:4] in (b"PK\x03\x04", b"PK00"):
+        with zipfile.ZipFile(archive_path, "r") as zf:
+            for idx, info in enumerate(zf.infolist()):
+                validate_member_name(info.filename, raise_unsafe=True)
+                if info.is_dir():
+                    continue
+                mname = info.filename
+                if is_macos_junk_member(mname):
+                    continue
+                ml = mname.lower()
+                base = ml.rsplit("/", 1)[-1]
+                if "/.git/" in ml or ml.startswith(".git/") or base.startswith("."):
+                    continue
+                ext = Path(base).suffix
+                if ext in _SKIP_ARCHIVE_MEMBER_EXTS:
+                    continue
+                dest = tmp_root / f"{prefix}_z_{idx}{ext or '.bin'}"
+                try:
+                    with zf.open(info, "r") as src_fh, dest.open("wb") as dst_fh:
+                        shutil.copyfileobj(src_fh, dst_fh, length=4 * 1024 * 1024)
+                    yield mname, dest
+                finally:
+                    dest.unlink(missing_ok=True)
+        return
+
+    with tarfile.open(archive_path, "r:*") as tf:
+        for idx, member in enumerate(tf):
+            validate_member_name(member.name, raise_unsafe=True)
+            if not member.isfile():
+                continue
+            mname = member.name
+            if is_macos_junk_member(mname):
+                continue
+            ml = mname.lower()
+            base = ml.rsplit("/", 1)[-1]
+            if "/.git/" in ml or ml.startswith(".git/") or base.startswith("."):
+                continue
+            ext = Path(base).suffix
+            if ext in _SKIP_ARCHIVE_MEMBER_EXTS:
+                continue
+            fh = tf.extractfile(member)
+            if fh is None:
+                continue
+            dest = tmp_root / f"{prefix}_t_{idx}{ext or '.bin'}"
+            try:
+                with fh, dest.open("wb") as dst_fh:
+                    shutil.copyfileobj(fh, dst_fh, length=4 * 1024 * 1024)
+                yield mname, dest
+            finally:
+                dest.unlink(missing_ok=True)
 
 
 def sniff_cvr_format_from_lines(lines: Sequence[str], *, r2_key: str = "") -> tuple[str, str]:
