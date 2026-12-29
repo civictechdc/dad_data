@@ -1,11 +1,12 @@
 /**
  * Unit & SSR tests for County Broadsheet, County Press Kit, verified sister links,
- * 15-portal Cash-vs-Ceiling archival Vendor Ledger, and DistrictPage/CountyPage wiring (dd-fiqc).
+ * Cash-vs-Ceiling archival Vendor Ledger, and DistrictPage/CountyPage wiring (dd-fiqc).
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { parseCsv } from '../csv-parse.js';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import {
   buildCountyPressKit,
@@ -143,13 +144,14 @@ test('Verified SpicyGov, Congress, SE2 entity, IRS 990 funder/recipient EIN, and
 
   const links = buildDistrictSisterLinks('OH', '3', 119)!;
   assert.equal(links.spicyGovDistrictUrl, 'https://spicygov.ai/#/entity/place-district/OH-03');
-  assert.equal(links.spicyGovCongressUrl, 'https://congress.spicygov.ai/?district=OH-03&congress=119');
+  assert.equal(links.spicyGovCongressUrl, 'https://congress.spicygov.ai/lawmakers/?state=OH');
+  assert.ok(links.federationFooterLinks.some((l) => l.href === 'https://ddk.spicygov.ai/find?catalog=eavs-clc'));
   assert.ok(links.federationFooterLinks.every((l) => !l.href.includes('house.gov')));
 
   const se2IdUrl = buildSe2EntityUrl({ entityId: 'org-runbeck' });
-  assert.equal(se2IdUrl, 'https://spicygov.ai/#/entity/org-runbeck');
+  assert.equal(se2IdUrl, 'https://spicygov.ai/#/entities/org-runbeck');
   const se2SchemeUrl = buildSe2EntityUrl({ scheme: 'ein', identifierValue: '26-3416210' });
-  assert.equal(se2SchemeUrl, 'https://spicygov.ai/#/entities?scheme=ein&identifier_value=26-3416210');
+  assert.equal(se2SchemeUrl, 'https://spicygov.ai/#/entity/nonprofit/263416210');
   assert.ok(!se2SchemeUrl!.includes('organization-crosswalk'));
 
   const grant = buildGrantEntityLinks({
@@ -160,10 +162,18 @@ test('Verified SpicyGov, Congress, SE2 entity, IRS 990 funder/recipient EIN, and
   });
   assert.equal(grant.funderEin, '47-2158694');
   assert.equal(grant.recipientEin, '36-1234567');
-  assert.equal(grant.funderUrl, 'https://spicygov.ai/#/entities?scheme=ein&identifier_value=47-2158694');
-  assert.equal(grant.recipientUrl, 'https://spicygov.ai/#/entities?scheme=ein&identifier_value=36-1234567');
+  assert.equal(grant.funderUrl, 'https://spicygov.ai/#/entity/nonprofit/472158694');
+  assert.equal(grant.recipientUrl, 'https://spicygov.ai/#/entity/nonprofit/361234567');
 
-  assert.equal(buildCourtCaseUrl(998877), 'https://spicygov.ai/#/entity/court-opinion/998877');
+  assert.equal(buildCourtCaseUrl(998877), 'https://spicygov.ai/#/search?q=998877');
+  assert.equal(buildCourtCaseUrl('courtlistener:123', 'https://example.org/ruling'), 'https://example.org/ruling');
+  for (const bad of ['http://example.org', 'https://fake@example.org', 'https:broken', 'javascript:void(0)']) {
+    assert.equal(buildCourtCaseUrl('Smith & Co.', bad), 'https://spicygov.ai/#/search?q=Smith%20%26%20Co.');
+  }
+  assert.equal(buildSe2EntityUrl({ entityId: 'org/a?1' }), 'https://spicygov.ai/#/entities/org%2Fa%3F1');
+  assert.equal(buildSe2EntityUrl({ scheme: 'ein', identifierValue: '12-3456?' }), 'https://spicygov.ai/#/search?q=12-3456%3F');
+  assert.equal(buildSe2EntityUrl({ scheme: 'uei', identifierValue: 'AA & 1' }), 'https://spicygov.ai/#/search?q=AA%20%26%201');
+  assert.equal(buildSe2EntityUrl({ scheme: 'ein', identifierValue: ' ' }), null);
   assert.equal(buildCourtCaseUrl('   '), null);
 });
 
@@ -182,7 +192,7 @@ test('County Press Kit computes 95% Wilson CI, rejects Infinity counts, escapes 
   // Null SHA-256 must point honestly to the active release manifest (never "unverified-local-snapshot").
   const unpinned = buildCountyPressKit({ ...SAMPLE_PRESS_KIT_INPUT, datasetSha256: null });
   assert.equal(unpinned.hasVerifiedSha256, false);
-  assert.match(unpinned.datasetSha256, /dad\.spicygov\.ai\/current\.json/);
+  assert.match(unpinned.datasetSha256, /dad\.spicygov\.ai\/ddk-catalogs\/eavs-clc\/current\.json/);
 
   const md = formatPressKitMarkdown(packet);
   assert.match(md, /Franklin County, OH \(2024\)/);
@@ -194,7 +204,7 @@ test('County Press Kit computes 95% Wilson CI, rejects Infinity counts, escapes 
 
   const csv = formatPressKitCsv(packet);
   assert.match(csv, /'=SUM\(A1:A2\) Check/);
-  assert.match(csv, /errata_summary,wording_limitations,dataset_alias,dataset_sha256,active_release_id/);
+  assert.match(csv, /errata_summary,wording_limitations,source_table_alias,source_table_sha256,active_release_id/);
   assert.match(csv, /Counts reflect official filings as reported to the EAC\./);
   assert.match(csv, /3de84c1f6087f0bd/);
 
@@ -213,8 +223,8 @@ test('County Press Kit computes 95% Wilson CI, rejects Infinity counts, escapes 
 test('Vendor ledger strictly separates actual payments from contract ceilings, validates portalCount, and flags Liberty Vote & Chicago BOEC', () => {
   const ledger = buildVendorLedger(SAMPLE_VENDOR_ROWS, 15);
   assert.equal(ledger.exceptionPill, '15-portal sample');
-  assert.equal(ledger.scopeSentence, 'Covers 15 local checkbook portals — not national market share.');
-  assert.equal(ledger.actualPayments.label, 'Actual payments made');
+  assert.match(ledger.scopeSentence, /cannot show national market share/);
+  assert.equal(ledger.actualPayments.label, 'Money actually paid');
   assert.equal(ledger.contractCeilings.label, 'Maximum contract value (not actual spending)');
   assert.equal(ledger.actualPayments.totalUsd, 1_700_000);
   assert.equal(ledger.contractCeilings.totalUsd, 18_500_000);
@@ -228,7 +238,9 @@ test('Vendor ledger strictly separates actual payments from contract ceilings, v
   const dominionOnly = buildVendorLedger([SAMPLE_VENDOR_ROWS[0]!], 15);
   assert.equal(dominionOnly.hasLibertyVoteRebrand, true);
 
-  assert.throws(() => buildVendorLedger(SAMPLE_VENDOR_ROWS, 0), RangeError);
+  assert.throws(() => buildVendorLedger(SAMPLE_VENDOR_ROWS, -1), RangeError);
+  assert.equal(buildVendorLedger(SAMPLE_VENDOR_ROWS).portalCount, 0);
+  assert.doesNotMatch(buildVendorLedger(SAMPLE_VENDOR_ROWS).exceptionPill, /15-portal|0-portal/);
   assert.throws(() => buildVendorLedger(SAMPLE_VENDOR_ROWS, Number.NaN), RangeError);
   assert.throws(
     () => buildVendorLedger([{ ...SAMPLE_VENDOR_ROWS[0]!, amountUsd: -10 }]),
@@ -269,10 +281,13 @@ test('CountyBroadsheet, CountyPressKitDrawer, VendorLedger, and DistrictPage ren
   assert.match(broadsheetHtml, /My Ballot/);
   assert.match(broadsheetHtml, /My Congress/);
   assert.match(broadsheetHtml, /https:\/\/spicygov\.ai\/#\/entity\/place-district\/OH-03/);
-  assert.match(broadsheetHtml, /https:\/\/congress\.spicygov\.ai\/\?district=OH-03&amp;congress=119/);
+  assert.match(broadsheetHtml, /https:\/\/congress\.spicygov\.ai\/lawmakers\/\?state=OH/);
   assert.doesNotMatch(broadsheetHtml, /house\.gov/);
-  // Responsive mobile tabs pair aria-controls with role="tabpanel" labeled by always-visible headings.
-  assert.match(broadsheetHtml, /role="tabpanel"/);
+  assert.doesNotMatch(broadsheetHtml, /role="tabpanel"|#district-counties-heading/);
+  assert.equal((broadsheetHtml.match(/href="https:\/\/congress\.spicygov\.ai/g) ?? []).length, 1);
+  assert.equal((broadsheetHtml.match(/href="https:\/\/spicygov\.ai/g) ?? []).length, 1);
+  assert.match(broadsheetHtml, /Find .*lawmakers/);
+  assert.match(broadsheetHtml, /aria-hidden="true">↗<\/span><span class="sr-only"> \(opens in new tab\)/);
   assert.match(broadsheetHtml, /Local election offices here/);
   assert.match(broadsheetHtml, /min-h-\[44px\][^>]*>Franklin County, OH<\/a>/);
 
@@ -289,7 +304,12 @@ test('CountyBroadsheet, CountyPressKitDrawer, VendorLedger, and DistrictPage ren
   assert.match(pressKitHtml, /<caption class="sr-only">Press kit measure receipts for Franklin County, OH \(2024\)<\/caption>/);
   assert.match(pressKitHtml, /<th scope="col">Measure<\/th>/);
   assert.match(pressKitHtml, /1,500 \/ 100,000/);
-  assert.match(pressKitHtml, /95% Wilson CI/);
+  assert.match(pressKitHtml, /Count \(out of total\)/);
+  assert.match(pressKitHtml, /95% margin \(Wilson\)/);
+  assert.match(pressKitHtml, /Typical similar county/);
+  assert.match(pressKitHtml, /What don&#x27;t we know\?/);
+  assert.match(pressKitHtml, /<textarea[^>]*border-\[var\(--ink-muted\)\]/);
+  assert.doesNotMatch(pressKitHtml, /shadow-2xl/);
   assert.match(pressKitHtml, /Download CSV/);
 
   const ledgerHtml = renderToStaticMarkup(
@@ -298,6 +318,7 @@ test('CountyBroadsheet, CountyPressKitDrawer, VendorLedger, and DistrictPage ren
       null,
       React.createElement(VendorLedger, {
         rows: SAMPLE_VENDOR_ROWS,
+        portalCount: 15,
         grantLinks: [
           buildGrantEntityLinks({
             funderName: 'CTCL',
@@ -313,16 +334,17 @@ test('CountyBroadsheet, CountyPressKitDrawer, VendorLedger, and DistrictPage ren
     ),
   );
   assert.match(ledgerHtml, /15-portal sample/);
-  assert.match(ledgerHtml, /Covers 15 local checkbook portals — not national market share\./);
-  assert.match(ledgerHtml, /Actual payments made/);
+  assert.match(ledgerHtml, /cannot show national market share\./);
+  assert.match(ledgerHtml, /Money actually paid/);
   assert.match(ledgerHtml, /Maximum contract value \(not actual spending\)/);
-  assert.match(ledgerHtml, /<caption class="sr-only">Actual payments made<\/caption>/);
+  assert.match(ledgerHtml, /<caption class="sr-only">Money actually paid<\/caption>/);
   assert.match(ledgerHtml, /<th scope="col"[^>]*>.*Sort by Vendor/);
   assert.match(ledgerHtml, /aria-sort="descending"/);
   assert.match(ledgerHtml, /href="\/places\/il\/17031"[^>]*>Cook County, IL<\/a>/);
-  assert.match(ledgerHtml, /role="tabpanel"/);
-  assert.match(ledgerHtml, /min-h-\[44px\][^"]*">CTCL ↗<\/a>/);
-  assert.match(ledgerHtml, /min-h-\[44px\][^"]*">Sample Purcell Case ↗<\/a>/);
+  assert.doesNotMatch(ledgerHtml, /role="tabpanel"/);
+  assert.match(ledgerHtml, /role="tab"[^>]*min-h-\[44px\][^>]*py-2/);
+  assert.match(ledgerHtml, /min-h-\[44px\][^"]*">CTCL <span aria-hidden="true">↗<\/span><span class="sr-only"> \(opens in new tab\)<\/span><\/a>/);
+  assert.match(ledgerHtml, /min-h-\[44px\][^"]*">Sample Purcell Case <span aria-hidden="true">↗<\/span>/);
   assert.match(ledgerHtml, /\$1,700,000/);
   assert.match(ledgerHtml, /\$18,500,000/);
   assert.doesNotMatch(ledgerHtml, /\$20,200,000/);
@@ -451,7 +473,7 @@ test('CountyBroadsheet, CountyPressKitDrawer, VendorLedger, and DistrictPage ren
     realSha,
   );
 
-  // Markdown source-table list renders escaped table digests when multiple source tables are present.
+  // Markdown includes only the digests for measures in the packet.
   const multiMd = formatPressKitMarkdown(
     buildCountyPressKit({
       ...SAMPLE_PRESS_KIT_INPUT,
@@ -461,8 +483,9 @@ test('CountyBroadsheet, CountyPressKitDrawer, VendorLedger, and DistrictPage ren
       sourceDatasets: provenance.sourceDatasets,
     }),
   );
-  assert.match(multiMd, /\*\*Source tables:\*\*/);
-  assert.match(multiMd, new RegExp(secondSha));
+  assert.match(multiMd, /Source table/);
+  assert.match(multiMd, new RegExp(realSha));
+  assert.doesNotMatch(multiMd, new RegExp(secondSha)); // No polling measure in this packet.
 
   // CountyBroadsheet with >6 counties displays truncation note and jump link to the full counties table.
   const manyCountiesHtml = renderToStaticMarkup(
@@ -474,6 +497,7 @@ test('CountyBroadsheet, CountyPressKitDrawer, VendorLedger, and DistrictPage ren
         stateName: 'Texas',
         districtCode: '13',
         districtName: 'Texas District 13',
+        allCountiesHref: '#district-counties-heading',
         congress: 119,
         year: 2024,
         hasSplitCounties: true,
@@ -588,4 +612,131 @@ test('CountyBroadsheet, CountyPressKitDrawer, VendorLedger, and DistrictPage ren
   assert.doesNotMatch(combinedText, BANNED_ESSAY_JARGON_RE);
   assert.doesNotMatch(combinedText, /\bNaN\b/);
   assert.doesNotMatch(combinedText, /\/Users\//);
+});
+
+test('Press kit binds every county measure to its table, never borrowing another digest', () => {
+  const groups = [
+    ['mart-2-mail-rejection-lost-votes', 'mail_rejection_rate', 'mail_return_rate'],
+    ['mart-3-list-maintenance-policy', 'purge_rate', 'nonvoting_removal_rate'],
+    ['mart-4-polling-access-voter-exp', 'voters_per_polling_place', 'voters_per_pollworker', 'dropboxes_per_100k'],
+    ['mart-6-governance-finance-shocks', 'spending_per_voter'],
+    ['mart-7-equity-disability-tribal-litigation', 'provisional_rejection_per_1k'],
+    ['polling-wait-times-mrp-county', 'wait_minutes'],
+    ['transparency-scorecard-jurisdiction', 'reporting_score'],
+  ] as const;
+  const sourceDatasets = groups.map(([alias], i) => ({ alias, sha256: String(i + 1).repeat(64) }));
+  const measures = groups.flatMap(([, ...keys]) => keys.map((key) => ({ ...SAMPLE_PRESS_KIT_INPUT.measures[0]!, key, label: key })));
+  const input = { ...SAMPLE_PRESS_KIT_INPUT, measures, sourceDatasets: [...sourceDatasets].reverse(), errata: [] };
+  const packet = buildCountyPressKit(input);
+  const csv = parseCsv(formatPressKitCsv(packet));
+  const md = formatPressKitMarkdown(packet).split('\n');
+  assert.equal(csv.length, 11);
+  for (const [i, [alias, ...keys]] of groups.entries()) {
+    for (const key of keys) {
+      const row = csv.find((r) => r.measure_key === key)!;
+      const sha = sourceDatasets[i]!.sha256;
+      assert.equal(row.source_table_alias, alias);
+      assert.equal(row.source_table_sha256, sha);
+      assert.equal(row.publishable_as_fact, 'true');
+      assert.ok(md.some((line) => line.startsWith('| ' + key + ' |') && line.includes(alias) && line.includes(sha)));
+    }
+  }
+  const mismatched = buildCountyPressKit({
+    ...input, datasetAlias: sourceDatasets[0]!.alias, datasetSha256: sourceDatasets[0]!.sha256,
+    sourceDatasets: [sourceDatasets[0]!, { alias: sourceDatasets[1]!.alias, sha256: 'malformed' }],
+  });
+  assert.equal(mismatched.measures[2]!.sourceTableSha256, null);
+  assert.equal(mismatched.measures[4]!.sourceTableSha256, null);
+  assert.equal(parseCsv(formatPressKitCsv(mismatched))[2]!.source_table_sha256, '');
+  assert.doesNotMatch(formatPressKitMarkdown(mismatched), /malformed/);
+});
+
+test('Drawer and both exports keep the filed number, correction, anomaly, reasons and basis together', () => {
+  const input: CountyPressKitInput = {
+    ...SAMPLE_PRESS_KIT_INPUT,
+    measures: [{ ...SAMPLE_PRESS_KIT_INPUT.measures[0]!, value: null, statusLabel: 'Inconsistent', formattedValue: 'Inconsistent' }],
+    inconsistent: {
+      note: 'The records disagree.', files: [], reasons: ['More rejections than returns.'],
+      numbers: [{ label: 'Rejected mail ballots', filed: '140', others: [{ label: 'Returned', value: '120' }] }],
+    },
+    changed: {
+      note: 'The filing was corrected.', files: [], reasons: ['The rows were switched.'], places: [], tables: ['survey-changed-values'],
+      numbers: [{ label: 'Ballots cast', filed: '238', others: [{ label: 'What we use', value: '283' }] }],
+    },
+    unusual: {
+      note: 'This office reported a large change.', counts: ['registered'], reasons: ['Other surveys were lower.'],
+      places: [], files: [], numbers: [{ label: 'Registered voters', filed: '951', others: [] }],
+    },
+    errata: [
+      { year: '2024', item: 'mail_trans_tot;mail_ret;mail_rej_tot;turnout_mail', issue: 'Filed counts conflict.', basis: 'contradiction', source: 'Survey; eavs/aggregate.py; companions/mart.py' },
+      { year: '2024', item: 'regist_tot', issue: 'Review the count.', basis: 'judgment', source: 'answers/assets/upstream_errata.csv' },
+    ],
+  };
+  const packet = buildCountyPressKit(input);
+  const html = renderToStaticMarkup(React.createElement(CountyPressKitDrawer, { input, defaultOpen: true })).split('<textarea')[0]!;
+  const csv = formatPressKitCsv(packet);
+  const md = formatPressKitMarkdown(packet);
+  for (const output of [html, md, csv]) {
+    for (const text of ['Inconsistent', '140', '120', 'More rejections than returns.', 'Changed', '238', '283', 'The rows were switched.',
+      'Unusual, not proven wrong', '951', 'Other surveys were lower.', 'judgment', 'contradiction', '/how-we-know#errata']) {
+      assert.ok(output.includes(text), text);
+    }
+    assert.doesNotMatch(output, /\.py\b|upstream_errata\.csv|wording\.json|mail_trans_tot/);
+    assert.match(output, /mail ballots sent out, mail ballots sent back, mail ballots rejected/);
+  }
+  assert.match(md, /## Data integrity notices/);
+  assert.match(html, /Data integrity notices/);
+  assert.match(html, /href="\/how-we-know#errata"/);
+  assert.match(md, /\]\(https:\/\/vote\.civictechdc\.org\/how-we-know#errata\)/);
+  const [row] = parseCsv(csv);
+  assert.match(row!.filing_status!, /inconsistent/i);
+  assert.equal(row!.publishable_as_fact, 'false');
+  assert.match(row!.errata_basis!, /contradiction/);
+  assert.equal(row!.wilson_ci_95, '');
+  assert.doesNotMatch(md, /1\.43%/);
+  assert.match(formatPressKitCsv(buildCountyPressKit({ ...input, measures: [] })), /Other surveys were lower/);
+});
+
+test('Missing counts never become Wilson intervals or claims of fact', () => {
+  const measures = [-66, -77, -88, -99].map((denominator) => ({
+    ...SAMPLE_PRESS_KIT_INPUT.measures[0]!, value: null, denominator, numerator: null,
+    formattedValue: 'Missing', wilsonCI: { rate: 1, low: 1, high: 1, n: 42 },
+  }));
+  const packet = buildCountyPressKit({ ...SAMPLE_PRESS_KIT_INPUT, measures, errata: [] });
+  const rows = parseCsv(formatPressKitCsv(packet));
+  assert.equal(rows.length, 4);
+  assert.deepEqual(rows.map((r) => r.formatted_value), ['Not asked', 'Valid skip', 'Does not apply', 'Not available']);
+  for (const row of rows) {
+    assert.equal(row.denominator_n, '');
+    assert.equal(row.wilson_ci_95, '');
+    assert.equal(row.publishable_as_fact, 'false');
+  }
+});
+
+test('A usable value still carries a notice when its filing changed or relied on an unusual count', () => {
+  const original = SAMPLE_PRESS_KIT_INPUT.measures[0]!;
+  const rows = parseCsv(formatPressKitCsv(buildCountyPressKit({
+    ...SAMPLE_PRESS_KIT_INPUT,
+    sourceDatasets: COUNTY_PRESS_KIT_SOURCE_ALIASES.map((alias) => ({ alias, sha256: '0'.repeat(64) })),
+    measures: [
+      { ...original, usesChanged: true },
+      { ...original, key: 'purge_rate', usesUnusual: true },
+      { ...original, key: 'mail_return_rate' },
+      { ...original, key: 'nonvoting_removal_rate' },
+      { ...original, key: 'provisional_rejection_per_1k', usesHeldCount: true },
+      { ...original, numerator: 12, denominator: 5 },
+      { ...original, numerator: 0, denominator: 0 },
+    ],
+    errata: [{ year: '2024', item: 'mail_trans_tot', issue: 'Sent count disputed.', source: 'Survey', basis: 'judgment' }],
+  })));
+  assert.deepEqual(rows.map((r) => r.filing_status), [
+    'Changed', 'Unusual, not proven wrong', 'Reporting error', 'No notice', 'Inconsistent', 'Inconsistent', 'Inconsistent',
+  ]);
+  assert.deepEqual(rows.map((r) => r.publishable_as_fact), ['false', 'false', 'false', 'true', 'false', 'false', 'false']);
+  assert.equal(rows[0]!.formatted_value, '1.5%');
+  assert.equal(rows[1]!.formatted_value, '1.5%');
+  for (const row of rows.slice(-2)) {
+    assert.equal(row.formatted_value, 'Inconsistent');
+    assert.equal(row.wilson_ci_95, '');
+  }
 });

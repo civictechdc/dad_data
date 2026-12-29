@@ -4,10 +4,13 @@
  * Mobile (390px): sticky 2-tab switcher ("My Ballot" | "My Congress") with WAI-ARIA keyboard
  * navigation, 44px touch targets, verified SpicyGov / Congress sister links, and Federation Footer.
  */
-import React, { useEffect, useId, useMemo, useState } from 'react';
+import React, { useId, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { buildDistrictSisterLinks } from '../../server/county-press-kit';
+import { STATE_NAME_BY_ABBR } from '../../places';
 import { useArrowKeys } from '../arrow-keys';
+import { useMobileTabs } from '../use-mobile-tabs';
+import { RecordLink } from './RecordLink';
 
 const MAX_BROADSHEET_COUNTIES = 6;
 
@@ -39,6 +42,8 @@ export interface CountyBroadsheetProps {
   readonly representativeName?: string | null;
   readonly localMetrics: readonly BroadsheetMetricItem[];
   readonly counties?: readonly BroadsheetCountyLink[];
+  readonly allCountiesHref?: string;
+  readonly postal?: { zip: string; districts: readonly { stateAbbr: string; code: string }[] };
   readonly ballotSlot?: React.ReactNode;
 }
 
@@ -54,6 +59,8 @@ export function CountyBroadsheet({
   representativeName = null,
   localMetrics,
   counties = [],
+  allCountiesHref,
+  postal,
   ballotSlot,
 }: CountyBroadsheetProps) {
   const uid = useId();
@@ -64,21 +71,14 @@ export function CountyBroadsheet({
   const congressPanelId = `${uid}-congress-panel`;
 
   const [activeTab, setActiveTab] = useState<'ballot' | 'congress'>('ballot');
-  const [isMobileTabs, setIsMobileTabs] = useState(true);
-
-  useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
-    const mq = window.matchMedia('(max-width: 767px)');
-    const update = () => setIsMobileTabs(mq.matches);
-    update();
-    mq.addEventListener('change', update);
-    return () => mq.removeEventListener('change', update);
-  }, []);
-
-  const sisterLinks = useMemo(
-    () => buildDistrictSisterLinks(stateAbbr, districtCode, congress),
-    [stateAbbr, districtCode, congress],
-  );
+  const isMobileTabs = useMobileTabs(767);
+  const districts = postal?.districts ?? [{ stateAbbr, code: districtCode }];
+  const multiple = postal && districts.length > 1;
+  const links = districts.flatMap((d) => {
+    const record = buildDistrictSisterLinks(d.stateAbbr, d.code, congress);
+    return record ? [{ ...record, state: STATE_NAME_BY_ABBR.get(d.stateAbbr) ?? d.stateAbbr }] : [];
+  });
+  const lawmakers = new Map(links.map((link) => [link.spicyGovCongressUrl, link.state]));
 
   const tabs: ReadonlyArray<{ id: 'ballot' | 'congress'; label: string; controls: string }> = [
     { id: 'ballot', label: 'My Ballot', controls: ballotPanelId },
@@ -97,12 +97,12 @@ export function CountyBroadsheet({
         <div>
           <p className="eyebrow m-0 mb-1">My County · My Ballot · My Congress</p>
           <h2 id={sectionHeadingId} className="font-serif text-[26px] font-semibold m-0">
-            Local elections &amp; federal representation for {districtName}
+            Local elections &amp; federal representation for {postal ? `ZIP ${postal.zip}` : districtName}
           </h2>
         </div>
-        {hasSplitCounties && (
+        {(postal || hasSplitCounties) && (
           <span className="inline-flex items-center font-mono-data text-[12px] font-medium px-2 py-0.5 rounded bg-[var(--paper-sunk)] text-[var(--ink-soft)] border border-[var(--line)]">
-            Estimated district range
+            {postal ? 'ZIP-level postal data' : 'Estimated district range'}
           </span>
         )}
       </div>
@@ -150,14 +150,18 @@ export function CountyBroadsheet({
           className={`dd-card p-4 sm:p-5 space-y-4 min-w-0 ${activeTab === 'ballot' ? 'block' : 'hidden md:block'}`}
         >
           <header className="border-b border-[var(--line)] pb-3">
-            <p className="eyebrow m-0 mb-1">My Ballot · {year} election</p>
+            <p className="eyebrow m-0 mb-1">My Ballot · {postal ? `ZIP ${postal.zip}` : `${year} election`}</p>
             <h3 id={ballotHeadingId} className="font-serif text-[21px] font-semibold m-0">
               Run by your county &amp; state
             </h3>
             <p className="text-[14px] text-[var(--ink-soft)] m-0 mt-1">
-              {hasSplitCounties
-                ? 'Local election offices report by county or town, so split boundaries show an estimated district range.'
-                : `Local administration metrics filed for ${stateName} offices in ${year}.`}
+              {postal
+                ? localMetrics.length
+                  ? 'The Postal Service reports these figures by mail delivery area.'
+                  : 'We have no postal figures for this ZIP code.'
+                : hasSplitCounties
+                  ? 'Local election offices report by county or town, so split boundaries show an estimated district range.'
+                  : `Local election offices in ${stateName} reported these numbers for ${year}.`}
             </p>
           </header>
 
@@ -167,7 +171,7 @@ export function CountyBroadsheet({
                 <div key={m.key} className="py-2.5 flex flex-wrap items-baseline justify-between gap-2">
                   <dt className="text-[14px] text-[var(--ink-soft)]">
                     {m.label}
-                    {m.isEstimatedRange && (
+                    {!postal && m.isEstimatedRange && (
                       <span className="ml-1.5 text-[12px] font-mono-data text-[var(--ink-muted)]">
                         (Estimated district range)
                       </span>
@@ -182,7 +186,7 @@ export function CountyBroadsheet({
                     )}
                     {m.peerMedian && (
                       <div className="text-[12px] font-normal text-[var(--ink-muted)]">
-                        Typical: {m.peerMedian}
+                        Typical district: {m.peerMedian}
                       </div>
                     )}
                   </dd>
@@ -209,13 +213,13 @@ export function CountyBroadsheet({
                   </li>
                 ))}
               </ul>
-              {counties.length > MAX_BROADSHEET_COUNTIES && (
+              {allCountiesHref && counties.length > MAX_BROADSHEET_COUNTIES && (
                 <p className="m-0 text-[13px] text-[var(--ink-muted)] flex flex-wrap items-center gap-x-2">
                   <span>
                     Showing {MAX_BROADSHEET_COUNTIES} of {counties.length.toLocaleString('en-US')} counties.
                   </span>
                   <a
-                    href="#district-counties-heading"
+                    href={allCountiesHref}
                     className="inline-flex items-center min-h-[44px] text-[var(--blue)] hover:underline"
                   >
                     See all {counties.length.toLocaleString('en-US')} counties below
@@ -238,12 +242,14 @@ export function CountyBroadsheet({
           <header className="border-b border-[var(--line)] pb-3">
             <p className="eyebrow m-0 mb-1">My Congress · {congress}th Congress</p>
             <h3 id={congressHeadingId} className="font-serif text-[21px] font-semibold m-0">
-              Your federal representative in Congress
+              {multiple ? `Federal representatives covering parts of ZIP ${postal.zip}` : 'Your federal representative in Congress'}
             </h3>
             <p className="text-[14px] text-[var(--ink-soft)] m-0 mt-1">
-              {representativeName
-                ? `${representativeName} represents ${districtName} in the ${congress}th Congress.`
-                : `Inspect the sitting Representative, committee assignments, bills, and voting-rights hearings for ${districtName}.`}
+              {multiple
+                ? 'Your street address determines your district. Find lawmakers by state or open a district record below.'
+                : representativeName
+                  ? `${representativeName} represents ${districtName} in the ${congress}th Congress.`
+                  : `Find the representative for ${districtName} and see their committees, bills and hearings.`}
             </p>
           </header>
 
@@ -254,44 +260,18 @@ export function CountyBroadsheet({
             </p>
           )}
 
-          {sisterLinks ? (
-            <div className="space-y-3">
-              <div className="flex flex-col sm:flex-row flex-wrap gap-2.5">
-                <a
-                  href={sisterLinks.spicyGovCongressUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="dd-btn dd-btn-primary min-h-[44px]"
-                >
-                  Representative, committees &amp; bills ↗
-                </a>
-                <a
-                  href={sisterLinks.spicyGovDistrictUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="dd-btn dd-btn-secondary min-h-[44px]"
-                >
-                  Open {sisterLinks.slug} on SpicyGov ↗
-                </a>
-              </div>
-
-              <div className="pt-3 border-t border-[var(--line)] space-y-1">
-                <p className="eyebrow m-0">Next questions across the public record</p>
-                <ul className="list-none m-0 p-0 divide-y divide-[var(--line)] text-[14px]">
-                  {sisterLinks.nextQuestions.map((q) => (
-                    <li key={q.href}>
-                      <a
-                        href={q.href}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center min-h-[44px] text-[var(--blue)] hover:underline"
-                      >
-                        {q.label} ↗
-                      </a>
-                    </li>
-                  ))}
-                </ul>
-              </div>
+          {links.length > 0 ? (
+            <div className="flex flex-col sm:flex-row flex-wrap gap-2.5">
+              {[...lawmakers].map(([href, state]) => (
+                <RecordLink key={href} href={href} className="dd-btn dd-btn-primary min-h-[44px]">
+                  Find {state} lawmakers
+                </RecordLink>
+              ))}
+              {links.map((link) => (
+                <RecordLink key={link.slug} href={link.spicyGovDistrictUrl} className="dd-btn dd-btn-secondary min-h-[44px]">
+                  Open {link.slug} on SpicyGov
+                </RecordLink>
+              ))}
             </div>
           ) : (
             <p className="text-[14px] text-[var(--ink-muted)] m-0">
@@ -302,7 +282,7 @@ export function CountyBroadsheet({
       </div>
 
       {/* Shared Federation Footer (replaces 28px top bar to preserve 44px mobile ergonomics) */}
-      {sisterLinks && (
+      {links[0] && (
         <footer
           aria-label="Federation sister sites"
           className="border-t border-[var(--line)] pt-3 flex flex-wrap items-center gap-x-5 gap-y-2 text-[13px] text-[var(--ink-muted)]"
@@ -310,16 +290,8 @@ export function CountyBroadsheet({
           <span className="font-mono-data text-[12px] uppercase tracking-wider text-[var(--ink-soft)]">
             Across the SpicyGov network:
           </span>
-          {sisterLinks.federationFooterLinks.map((link) => (
-            <a
-              key={link.href}
-              href={link.href}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center min-h-[44px] text-[var(--blue)] hover:underline"
-            >
-              {link.label} ↗
-            </a>
+          {links[0].federationFooterLinks.map((link) => (
+            <RecordLink key={link.href} href={link.href}>{link.label}</RecordLink>
           ))}
         </footer>
       )}

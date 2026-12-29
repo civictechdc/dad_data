@@ -1,6 +1,6 @@
 /**
  * Live-table adapters powering the mounted Two-Act Mail & Voter-Roll Visual Essay (`dd-nw0l`)
- * and 15-portal Cash-vs-Ceiling archival Vendor Ledger (`dd-fiqc`) on `/topics/{mail-voting,voter-rolls,money}`.
+ * and Cash-vs-Ceiling archival Vendor Ledger (`dd-fiqc`) on `/topics/{mail-voting,voter-rolls,money}`.
  * Enforces EAVS 3-Rule integrity (`answers/assets/corrections.csv` blanking, paired denominators,
  * impossible-filing separation), `law-in-force-elections` deadline alignment, and validated outbound links.
  */
@@ -10,7 +10,8 @@ import { boolVal, is50StateOrDc, str, type CoreStore } from './core-store.js';
 import {
   buildCourtCaseUrl,
   buildGrantEntityLinks,
-  VENDOR_LEDGER_PORTAL_COUNT,
+  validatedSourceUrl,
+  type Se2EntityRef,
   type GrantEntityLinks,
   type VendorPaymentInputRow,
 } from './county-press-kit.js';
@@ -32,18 +33,6 @@ function intOrNull(v: unknown): number | null {
   const num = cleanNumeric(v);
   if (num === null || !Number.isFinite(num) || num < 0) return null;
   return Math.round(num);
-}
-
-function validateHttpsUrl(rawUrl: string | null | undefined): string | null {
-  const trimmed = rawUrl?.trim();
-  if (!trimmed) return null;
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return null;
-    return parsed.toString();
-  } catch {
-    return null;
-  }
 }
 
 /**
@@ -394,11 +383,13 @@ export async function buildTopicVoterRollEssayInput(
   return { rows, hideOhio: false };
 }
 
-function formatVendorAsFiledName(vendorParent: string, vendorCanonical: string, isRebrand: boolean): string {
-  if (/dominion|liberty vote/i.test(`${vendorParent} ${vendorCanonical}`)) {
-    return isRebrand ? 'Dominion / Liberty Vote (post-Oct 2025)' : 'Dominion Voting Systems';
-  }
-  return vendorParent;
+function vendorReference(row: Row): Se2EntityRef | undefined {
+  const entityId = str(row.vendor_entity_id) || str(row.entity_id);
+  if (entityId) return { entityId };
+  const ein = str(row.vendor_ein) || str(row.ein);
+  if (ein) return { scheme: 'ein', identifierValue: ein };
+  const uei = str(row.vendor_uei) || str(row.uei);
+  return uei ? { scheme: 'uei', identifierValue: uei } : undefined;
 }
 
 /** Builds the strictly separated Cash-vs-Ceiling archival Vendor Ledger payload for `/topics/money`. */
@@ -406,7 +397,7 @@ export function buildTopicVendorLedgerPayload(
   store: CoreStore,
   money: MoneyTables,
 ): TopicVendorLedgerPayload | null {
-  const grouped = new Map<string, VendorPaymentInputRow & { amountUsd: number; isLibertyVoteRebrand?: boolean }>();
+  const grouped = new Map<string, VendorPaymentInputRow & { amountUsd: number }>();
   const portals = new Set<string>();
 
   for (const r of money.allVendorRows) {
@@ -417,18 +408,20 @@ export function buildTopicVendorLedgerPayload(
     const payer = str(r.jurisdiction_name);
     const stateAbbr = str(r.State_Abbr).toUpperCase();
     const vendorParent = str(r.vendor_parent_lineage);
-    if (amount === null || amount <= 0 || !year || !payer || !stateAbbr || !vendorParent) continue;
-
     const vendorCanonical = str(r.vendor_canonical) || vendorParent;
+    const vendorName = str(r.vendor_raw) ? String(r.vendor_raw) : vendorCanonical;
+    if (amount === null || amount <= 0 || !year || !payer || !stateAbbr || !vendorName) continue;
+
     const isRebrand = boolVal(r.rebrand_post_oct2025_flag) === true;
-    const vendorName = formatVendorAsFiledName(vendorParent, vendorCanonical, isRebrand);
-    const portal = str(r.source_portal);
-    portals.add(portal || `${stateAbbr}|${payer.toLowerCase()}`);
+    const se2Ref = vendorReference(r);
+    const sourcePortal = str(r.source_portal) || null;
+    const sourcePortalUrl = validatedSourceUrl(r.source_portal_url) ?? validatedSourceUrl(r.source_url) ?? validatedSourceUrl(sourcePortal);
+    if (sourcePortal) portals.add(sourcePortal);
     const rawFips = str(r.county_fips_2022).replace(/\D/g, '');
     const countyFips = rawFips.length === 5 ? rawFips : null;
 
-    // Keep pre- and post-Oct 2025 rebrand entries distinct as filed (matching LIBERTY_VOTE_REBRAND_FOOTNOTE).
-    const key = `${year}|${stateAbbr}|${payer}|${vendorCanonical}|${isRebrand ? 'rebrand' : 'orig'}|${basis}`;
+    // Never assign one portal's link or one payee's spelling to another record.
+    const key = JSON.stringify([year, stateAbbr, countyFips, payer, vendorCanonical, vendorName, isRebrand, basis, sourcePortal, sourcePortalUrl, se2Ref]);
     const existing = grouped.get(key);
     if (existing) {
       existing.amountUsd += amount;
@@ -439,7 +432,10 @@ export function buildTopicVendorLedgerPayload(
         stateAbbr,
         countyFips,
         vendorName,
-        canonicalCompany: vendorParent,
+        canonicalCompany: vendorParent || vendorCanonical,
+        sourcePortal,
+        sourcePortalUrl,
+        se2Ref,
         amountKind: basis,
         amountUsd: amount,
         ...(isRebrand ? { isLibertyVoteRebrand: true } : {}),
@@ -471,13 +467,9 @@ export function buildTopicVendorLedgerPayload(
     const text = `${str(c.case_name)} ${str(c.case_parties)} ${str(c.topics)}`;
     if (!/fund(ing|ed) election|private (grant|fund)|ctcl|vendor/i.test(text)) continue;
     const uid = str(c.case_uid);
-    // Only link SpicyGov court-opinion entities for genuine CourtListener opinion IDs;
-    // use validated https:// source_url for other case trackers so no broken entity URLs are emitted.
-    const href = uid.startsWith('courtlistener:')
-      ? buildCourtCaseUrl(uid)
-      : validateHttpsUrl(str(c.source_url));
-    if (!href) continue;
     const title = str(c.case_name) || str(c.case_parties) || uid;
+    const href = buildCourtCaseUrl(title, str(c.source_url));
+    if (!href || !title) continue;
     const dedupKey = title.toLowerCase().replace(/\s+/g, ' ');
     if (seenCases.has(dedupKey)) continue;
     seenCases.add(dedupKey);
@@ -491,7 +483,7 @@ export function buildTopicVendorLedgerPayload(
 
   return {
     rows,
-    portalCount: Math.max(VENDOR_LEDGER_PORTAL_COUNT, portals.size),
+    portalCount: portals.size,
     grantLinks,
     courtCases,
   };

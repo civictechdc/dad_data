@@ -130,9 +130,12 @@ export function CountyPage({ initialData = null }: { initialData?: CountyDetailR
                   peerGroupLabel: data.peerGroupLabel,
                   peerCount: data.peerCount,
                   measures: data.measures,
+                  inconsistent: data.inconsistent,
+                  unusual: data.unusual,
+                  changed: data.changed,
                   errata: data.errata,
                   wordingLimitations: data.unknowns ?? [],
-                  datasetAlias: data.pressKitProvenance?.datasetAlias ?? 'mart-2-mail-rejection-lost-votes',
+                  datasetAlias: data.pressKitProvenance?.datasetAlias ?? '',
                   datasetSha256: data.pressKitProvenance?.datasetSha256 ?? null,
                   activeReleaseId: data.pressKitProvenance?.activeReleaseId ?? data.activeReleaseId ?? null,
                   sourceDatasets: data.pressKitProvenance?.sourceDatasets,
@@ -444,7 +447,7 @@ export function CountyPage({ initialData = null }: { initialData?: CountyDetailR
           <ChangesCard stateName={data.stateName} changes={data.changeLog} courtCaseTotal={data.courtCaseTotal} />
         </div>
 
-        <KnownErrors place={data.countyName} errata={data.errata} />
+        <KnownErrors place={data.countyName} errata={data.errata.filter((e) => !e.shownInNotice)} />
 
         <CompanionDatasets
           id="county-companion-tables"

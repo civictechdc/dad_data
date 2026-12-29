@@ -10,8 +10,8 @@ import { DENOMINATOR_BASES, turnoutKpis } from './turnout.js';
 import { comparedFiles, loadMoreAnswers, otherAnswers, votesForPresident } from './compared.js';
 import { exploreCsv, exploreData, type ExploreQueryParams } from './explore.js';
 import { comparedNumber, compareWithSimilar, compareWithState, similarCounties } from './peers.js';
-import { boxesOfCounty, boxesOfState, boxesOfTown, COUNT_OF, pagesOfOffices, unansweredCounts } from './changed-numbers.js';
-import { notInSummary, tellUnusual, unusualInCounty, unusualInState, unusualInTown } from './unusual-numbers.js';
+import { boxesOfCounty, boxesOfState, boxesOfTown, COUNT_OF, label as countLabel, pagesOfOffices, unansweredCounts } from './changed-numbers.js';
+import { measureUses, notInSummary, tellUnusual, unusualInCounty, unusualInState, unusualInTown } from './unusual-numbers.js';
 import { moveTownsToOwnCounty, ownCode, type MovedTown } from './town-corrections.js';
 import { rulesNoLongerInForce, wasInEric } from './law-status.js';
 import { oncePerLawsuit } from './lawsuits.js';
@@ -106,7 +106,7 @@ import { buildElectionResults } from './election-results.js';
 import { buildTopicCards, buildTopicDetail, plainLanguage, reportingBars } from './topic-pages.js';
 import { companionAliasesForCounty, companionAliasesForState } from './topics.js';
 import { buildWaitTimesPayload } from './wait-times.js';
-import { countyPressKitFields } from './county-press-kit.js';
+import { COUNTY_MEASURE_KEYS, countyMeasureSource, countyPressKitFields } from './county-press-kit.js';
 import { searchIndex, type SearchIndex } from './search.js';
 import { buildSearchIndex } from './search-index.js';
 import { buildStateTileMap, toCardSummary } from './views.js';
@@ -2351,22 +2351,9 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
   const st = store.statesByAbbr.get(rec.stateAbbr);
   const peers = similarCounties(store, rec);
 
-  const measureKeys = [
-    'mail_rejection_rate',
-    'mail_return_rate',
-    'purge_rate',
-    'nonvoting_removal_rate',
-    'voters_per_polling_place',
-    'dropboxes_per_100k',
-    'wait_minutes',
-    'voters_per_pollworker',
-    'provisional_rejection_per_1k',
-    'spending_per_voter',
-    'reporting_score',
-  ];
-
+  const pressKit = countyPressKitFields(store.catalog);
   const unusual = await unusualInCounty(store, rec);
-  const { measures, doubtful } = tellUnusual(measureKeys.map((mk) => {
+  const { measures, doubtful } = tellUnusual(COUNTY_MEASURE_KEYS.map((mk) => {
     const metric = getMetricFromCounty(rec, mk);
     const behind = { countyRollupCompletenessTier: rec.countyRollupCompletenessTier, data: dataBehindCounty(store, rec, mk, metric) };
     const line = measureLine(store, mk, rec.year, metric, compareWithSimilar(store, rec, mk), 'county', rec.countyName, rec.heldBack, '', behind);
@@ -2392,9 +2379,10 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
 
   // Errors in other counties of the state don't belong here
   const countyErrata = (store.errataByState.get(rec.stateAbbr) ?? [])
-    // The box about inconsistent numbers tells the ones that it covers.
-    .filter((e) => erratumAppliesTo(e, rec) && !rec.heldBack?.erratumIds.includes(e.erratum_id ?? ''))
+    .filter((e) => erratumAppliesTo(e, rec))
     .map((e) => ({
+      shownInNotice: rec.heldBack?.erratumIds.includes(e.erratum_id ?? '') ?? false,
+      basis: e.basis || null,
       year: e.years || 'All',
       item: e.affected_columns || e.erratum_id || 'Survey item',
       issue: reasonsFor(rec.year, rec.stateAbbr, fips, { erratumIds: [e.erratum_id ?? ''] })[0] ?? plainErratum(e.pipeline_handling || 'A known problem in the federal survey data'),
@@ -2529,6 +2517,13 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
           ? `In ${rec.year}, ${rec.countyName} looked typical next to similar counties on everything else. ${setAside}`
           : `In ${rec.year}, ${rec.countyName} looked typical next to similar counties on everything we could compare.`;
 
+  const boxes = await boxesOfCounty(store, rec, await inconsistentIn(
+    store,
+    rec.heldBack,
+    { year, stateAbbr: rec.stateAbbr, id: fips, path: countyPath(rec.stateAbbr, fips), offices, towns: markedTowns(store, rec) },
+    new Map((store.countyHistoryByFips.get(fips) ?? []).map((h) => [h.year, { ...numbersOfOffices(officesInCounty(store, h.year, h.stateAbbr, fips)), ...countyNumbers(h) }])),
+    { ballots: rec.heldBack?.counts.includes('ballots') ? await votesForPresident(fips, year) : [] },
+  ));
   return {
     fips,
     countyName: rec.countyName,
@@ -2550,13 +2545,7 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
     districtCongress: await newestCongress(store),
     registeredVoters: rec.registTot,
     heldBack: rec.heldBack,
-    ...(await boxesOfCounty(store, rec, await inconsistentIn(
-      store,
-      rec.heldBack,
-      { year, stateAbbr: rec.stateAbbr, id: fips, path: countyPath(rec.stateAbbr, fips), offices, towns: markedTowns(store, rec) },
-      new Map((store.countyHistoryByFips.get(fips) ?? []).map((h) => [h.year, { ...numbersOfOffices(officesInCounty(store, h.year, h.stateAbbr, fips)), ...countyNumbers(h) }])),
-      { ballots: rec.heldBack?.counts.includes('ballots') ? await votesForPresident(fips, year) : [] },
-    ))),
+    ...boxes,
     unusual,
     shown: shownInCounty(rec, offices),
     turnoutTotal: rec.turnoutTot,
@@ -2581,7 +2570,12 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
     hasLiveWaitFeed: Boolean(matchingFeed),
     liveWaitFeedId: matchingFeed?.feed_id ?? null,
     summarySentence,
-    measures,
+    measures: measures.map((m) => ({
+      ...m, ...countyMeasureSource(m.key, pressKit.pressKitProvenance.sourceDatasets),
+      usesHeldCount: measureUses(m.key, (c) => rec.heldBack?.counts.includes(kindOf(c)) ?? false),
+      usesUnusual: doubtful.has(m.key),
+      usesChanged: measureUses(m.key, (c) => boxes.changed?.numbers.some((n) => n.label === countLabel(c)) ?? false),
+    })),
     history,
     localContext: localContextFor(store, rec),
     findings: store.findings.filter((f) => f.countyFips === fips).map(toCardSummary),
@@ -2589,7 +2583,7 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
     changeLog: stateDetail?.changeLog ?? [],
     courtCaseTotal: stateDetail?.courtCaseTotal ?? 0,
     companionTables: companionTablesFor(store.catalog, companionAliasesForCounty(rec.stateAbbr, fips)),
-    ...countyPressKitFields(store.catalog),
+    ...pressKit,
     errata: countyErrata,
   };
 }

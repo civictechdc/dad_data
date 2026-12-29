@@ -1,0 +1,19 @@
+// Shared new-tab cue for links to public records and related sites.
+import React from 'react';
+
+export function RecordLink({ href, className, children }: {
+  href: string;
+  className?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      className={className ?? 'inline-flex items-center min-h-[44px] min-w-[44px] gap-1 text-[var(--blue)] hover:underline'}
+    >
+      {children} <span aria-hidden="true">↗</span><span className="sr-only"> (opens in new tab)</span>
+    </a>
+  );
+}

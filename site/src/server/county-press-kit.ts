@@ -1,24 +1,45 @@
 /**
  * Pure functional core for verified SpicyGov / SpicyGov Congress / SE2 sister links,
- * County Press Kit citation/Markdown/CSV export, and 15-portal Cash-vs-Ceiling vendor
+ * County Press Kit citation/Markdown/CSV export, and Cash-vs-Ceiling vendor
  * ledger (dd-fiqc). Reuses Wilson CI and formula-safe CSV helpers from `analytics.ts`.
  */
-import { formatMeasureValue, formatWilsonCI, toCsv, wilsonInterval } from './analytics.js';
-import type { DdkCatalogState } from './catalog.js';
+import { classifyEavsSentinel, EAVS_SENTINEL_LABELS, formatMeasureValue, formatWilsonCI, toCsv, wilsonInterval } from './analytics.js';
+import { DDK_CATALOG_ID, DDK_VIEWER_ORIGIN, type DdkCatalogState } from './catalog.js';
+import { STATE_NAME_BY_ABBR } from '../places.js';
+import { INCONSISTENT, UNUSUAL } from '../inconsistent.js';
+import { plainErratum } from './errata-text.js';
+import { erratumMatchesPlace, MEASURE_ERRATA_PATTERNS } from './errata-match.js';
+import {
+  ERRATA_PATH, INTEGRITY_HEADING, NO_NOTICES, integrityNotices, publicEvidence,
+  type CountyFiling, type IntegrityNotice,
+} from './press-kit-integrity.js';
 import type { MeasureUnit, WilsonCI } from './types.js';
 
-export const COUNTY_PRESS_KIT_SOURCE_ALIASES = [
-  'mart-2-mail-rejection-lost-votes',
-  'mart-3-list-maintenance-policy',
-  'mart-4-polling-access-voter-exp',
-  'mart-6-governance-finance-shocks',
-  'mart-7-equity-disability-tribal-litigation',
-  'polling-wait-times-mrp-county',
-  'transparency-scorecard-jurisdiction',
-] as const;
+// County page order and the primary published table behind each measure.
+const MAIL = 'mart-2-mail-rejection-lost-votes';
+const ROLLS = 'mart-3-list-maintenance-policy';
+const POLLS = 'mart-4-polling-access-voter-exp';
+const COUNTY_MEASURE_TABLES: Readonly<Record<string, string>> = {
+  mail_rejection_rate: MAIL,
+  mail_return_rate: MAIL,
+  purge_rate: ROLLS,
+  nonvoting_removal_rate: ROLLS,
+  voters_per_polling_place: POLLS,
+  dropboxes_per_100k: POLLS,
+  wait_minutes: 'polling-wait-times-mrp-county',
+  voters_per_pollworker: POLLS,
+  provisional_rejection_per_1k: 'mart-7-equity-disability-tribal-litigation',
+  spending_per_voter: 'mart-6-governance-finance-shocks',
+  reporting_score: 'transparency-scorecard-jurisdiction',
+};
+export const COUNTY_MEASURE_KEYS = Object.keys(COUNTY_MEASURE_TABLES);
+export const COUNTY_PRESS_KIT_SOURCE_ALIASES = [...new Set(Object.values(COUNTY_MEASURE_TABLES))];
+
+export const PRESS_KIT_SOURCE_NOTE =
+  'Each SHA-256 identifies the published table for that measure. We calculate survey rates from offices that reported both counts.';
 
 export const PRESS_KIT_FALLBACK_MANIFEST_NOTE =
-  'See active release manifest at https://dad.spicygov.ai/current.json';
+  'See active release manifest at https://dad.spicygov.ai/ddk-catalogs/eavs-clc/current.json';
 
 export interface CountyPressKitSourceDigest {
   readonly alias: string;
@@ -32,7 +53,16 @@ export interface CountyPressKitProvenance {
   readonly sourceDatasets: readonly CountyPressKitSourceDigest[];
 }
 
-const HEX_SHA256_RE = /^[0-9a-f]{64}$/i;
+function validSha(raw?: string | null): string | null {
+  const sha = raw?.trim() ?? '';
+  return /^[0-9a-f]{64}$/i.test(sha) ? sha : null;
+}
+
+export function countyMeasureSource(key: string, sources: readonly CountyPressKitSourceDigest[]) {
+  const sourceTableAlias = Object.hasOwn(COUNTY_MEASURE_TABLES, key) ? COUNTY_MEASURE_TABLES[key]! : null;
+  const sourceTableSha256 = validSha(sources.find((d) => d.alias === sourceTableAlias)?.sha256);
+  return { sourceTableAlias, sourceTableSha256 };
+}
 
 export function normalizeReleaseId(raw?: string | null): string | null {
   const trimmed = raw?.trim() ?? '';
@@ -51,13 +81,12 @@ export function resolveCountyPressKitProvenance(
   for (const alias of COUNTY_PRESS_KIT_SOURCE_ALIASES) {
     const entry = catalog.tableMap.get(alias);
     if (!entry) continue;
-    const sha = entry.sha256?.trim() ?? '';
-    sourceDatasets.push({ alias, sha256: HEX_SHA256_RE.test(sha) ? sha : null });
+    sourceDatasets.push({ alias, sha256: validSha(entry.sha256) });
   }
   const primary = sourceDatasets.find((d) => d.sha256 !== null) ?? sourceDatasets[0];
   return {
     activeReleaseId,
-    datasetAlias: primary?.alias ?? COUNTY_PRESS_KIT_SOURCE_ALIASES[0],
+    datasetAlias: primary?.alias ?? MAIL,
     datasetSha256: primary?.sha256 ?? null,
     sourceDatasets,
   };
@@ -74,25 +103,11 @@ export function countyPressKitFields(catalog: Pick<DdkCatalogState, 'activeRelea
 
 export const SPICYGOV_BASE_URL = 'https://spicygov.ai';
 export const CONGRESS_BASE_URL = 'https://congress.spicygov.ai';
-export const DDK_CATALOG_BASE_URL = 'https://ddk.spicygov.ai';
-
-export const VENDOR_LEDGER_PORTAL_COUNT = 15;
-export const VENDOR_LEDGER_EXCEPTION_PILL = '15-portal sample';
-export const VENDOR_LEDGER_SCOPE_SENTENCE =
-  'Covers 15 local checkbook portals — not national market share.';
-export const VENDOR_CASH_LABEL = 'Actual payments made';
+export const VENDOR_CASH_LABEL = 'Money actually paid';
 export const VENDOR_CEILING_LABEL = 'Maximum contract value (not actual spending)';
 export const LIBERTY_VOTE_REBRAND_FOOTNOTE =
-  'Dominion Voting Systems rebranded as Liberty Vote in October 2025; earlier and later entries are kept distinct as filed.';
+  'Dominion Voting Systems became Liberty Vote in October 2025. Some portals also changed the name on older payments.';
 
-const VALID_US_STATES: ReadonlySet<string> = new Set([
-  'AL', 'AK', 'AZ', 'AR', 'CA', 'CO', 'CT', 'DE', 'FL', 'GA',
-  'HI', 'ID', 'IL', 'IN', 'IA', 'KS', 'KY', 'LA', 'ME', 'MD',
-  'MA', 'MI', 'MN', 'MS', 'MO', 'MT', 'NE', 'NV', 'NH', 'NJ',
-  'NM', 'NY', 'NC', 'ND', 'OH', 'OK', 'OR', 'PA', 'RI', 'SC',
-  'SD', 'TN', 'TX', 'UT', 'VT', 'VA', 'WA', 'WV', 'WI', 'WY',
-  'DC', 'AS', 'GU', 'MP', 'PR', 'VI',
-]);
 const DELEGATE_JURISDICTIONS: ReadonlySet<string> = new Set(['DC', 'AS', 'GU', 'MP', 'PR', 'VI']);
 const VALID_EIN_RE = /^\d{2}-?\d{7}$/;
 
@@ -107,7 +122,6 @@ export interface DistrictSisterLinks {
   readonly spicyGovDistrictUrl: string;
   readonly spicyGovCongressUrl: string;
   readonly federationFooterLinks: readonly SisterLink[];
-  readonly nextQuestions: readonly SisterLink[];
 }
 
 export interface Se2EntityRef {
@@ -131,7 +145,7 @@ export interface GrantEntityLinks {
  */
 export function formatDistrictSlug(stateAbbr: string, districtCode: string): string | null {
   const st = stateAbbr.trim().toUpperCase();
-  if (!VALID_US_STATES.has(st)) return null;
+  if (!STATE_NAME_BY_ABBR.has(st) && !DELEGATE_JURISDICTIONS.has(st)) return null;
   const raw = districtCode.trim().toLowerCase();
   if (raw === 'at-large' || raw === 'al' || raw === '0' || raw === '00') {
     return DELEGATE_JURISDICTIONS.has(st) ? `${st}-98` : `${st}-00`;
@@ -147,51 +161,23 @@ export function formatDistrictSlug(stateAbbr: string, districtCode: string): str
 
 /**
  * Builds verified SpicyGov district entity & SpicyGov Congress sister links plus
- * Federation Footer and Next Questions links (never bare house.gov dead ends).
+ * the catalog search. Congress lists lawmakers by state, not by district or session.
  */
 export function buildDistrictSisterLinks(
   stateAbbr: string,
   districtCode: string,
-  congress?: number,
+  _congress?: number,
 ): DistrictSisterLinks | null {
   const slug = formatDistrictSlug(stateAbbr, districtCode);
   if (!slug) return null;
   const encodedSlug = encodeURIComponent(slug);
   const spicyGovDistrictUrl = `${SPICYGOV_BASE_URL}/#/entity/place-district/${encodedSlug}`;
-  const congressParams = new URLSearchParams({ district: slug });
-  if (congress && Number.isInteger(congress) && congress >= 118) {
-    congressParams.set('congress', String(congress));
-  }
-  const spicyGovCongressUrl = `${CONGRESS_BASE_URL}/?${congressParams.toString()}`;
-
+  const spicyGovCongressUrl = `${CONGRESS_BASE_URL}/lawmakers/?state=${stateAbbr.trim().toUpperCase()}`;
   const federationFooterLinks: SisterLink[] = [
     {
-      label: 'SpicyGov',
-      href: spicyGovDistrictUrl,
-      description: 'Federal laws, agencies, and district oversight records',
-    },
-    {
-      label: 'SpicyGov Congress',
-      href: spicyGovCongressUrl,
-      description: 'Sitting Representative, committees, bills, and hearings',
-    },
-    {
-      label: 'Data Design Kit Catalog',
-      href: `${DDK_CATALOG_BASE_URL}/dataset?catalog=eavs-clc`,
+      label: 'Find election data in the Data Design Kit catalog',
+      href: `${DDK_VIEWER_ORIGIN}/find?catalog=${encodeURIComponent(DDK_CATALOG_ID)}`,
       description: 'Inspect source contracts and Parquet tables',
-    },
-  ];
-
-  const nextQuestions: SisterLink[] = [
-    {
-      label: `See ${slug} representative, committees & bills on SpicyGov Congress`,
-      href: spicyGovCongressUrl,
-      description: 'Federal legislative profile and voting-rights hearings',
-    },
-    {
-      label: `Open ${slug} district record on SpicyGov`,
-      href: spicyGovDistrictUrl,
-      description: 'Cross-government district dossier and court records',
     },
   ];
 
@@ -200,7 +186,6 @@ export function buildDistrictSisterLinks(
     spicyGovDistrictUrl,
     spicyGovCongressUrl,
     federationFooterLinks,
-    nextQuestions,
   };
 }
 
@@ -211,15 +196,15 @@ export function buildDistrictSisterLinks(
 export function buildSe2EntityUrl(ref: Se2EntityRef): string | null {
   const entityId = ref.entityId?.trim();
   if (entityId) {
-    return `${SPICYGOV_BASE_URL}/#/entity/${encodeURIComponent(entityId)}`;
+    return `${SPICYGOV_BASE_URL}/#/entities/${encodeURIComponent(entityId)}`;
   }
   const scheme = ref.scheme?.trim().toLowerCase();
   const identifierValue = ref.identifierValue?.trim();
-  if (scheme && identifierValue) {
-    const params = new URLSearchParams({ scheme, identifier_value: identifierValue });
-    return `${SPICYGOV_BASE_URL}/#/entities?${params.toString()}`;
+  if (!scheme || !identifierValue) return null;
+  if (scheme === 'ein' && VALID_EIN_RE.test(identifierValue)) {
+    return `${SPICYGOV_BASE_URL}/#/entity/nonprofit/${identifierValue.replace('-', '')}`;
   }
-  return null;
+  return searchUrl(identifierValue);
 }
 
 /** Builds verified SE2 EIN links for both `funder_ein` and `recipient_ein` on IRS 990 grants. */
@@ -249,14 +234,37 @@ export function buildGrantEntityLinks(grant: {
   };
 }
 
-/** Builds a verified SpicyGov court-case URL for Purcell / voting-rights opinions (fails closed on empty ID). */
-export function buildCourtCaseUrl(opinionId: string | number): string | null {
-  const trimmed = String(opinionId).trim();
-  if (!trimmed) return null;
-  return `${SPICYGOV_BASE_URL}/#/entity/court-opinion/${encodeURIComponent(trimmed)}`;
+function searchUrl(query: string): string {
+  return `${SPICYGOV_BASE_URL}/#/search?q=${encodeURIComponent(query)}`;
 }
 
-export interface PressKitMeasureInput {
+/** Only use absolute, credential-free HTTPS links supplied with a public record. */
+export function validatedSourceUrl(raw?: string | null): string | null {
+  const text = raw?.trim() ?? '';
+  if (!/^https:\/\/[^/\\\s]/i.test(text) || /[\\\s]/.test(text)) return null;
+  try {
+    const url = new URL(text);
+    return url.username || url.password ? null : url.href;
+  } catch {
+    return null;
+  }
+}
+
+/** A tracker or opinion ID is not a CourtListener docket ID. */
+export function buildCourtCaseUrl(caseNameOrId: string | number, sourceUrl?: string | null): string | null {
+  const query = String(caseNameOrId).trim();
+  return validatedSourceUrl(sourceUrl) ?? (query ? searchUrl(query) : null);
+}
+
+export interface PressKitMeasureSource {
+  readonly sourceTableAlias?: string | null;
+  readonly sourceTableSha256?: string | null;
+  readonly usesHeldCount?: boolean;
+  readonly usesUnusual?: boolean;
+  readonly usesChanged?: boolean;
+}
+
+export interface PressKitMeasureInput extends PressKitMeasureSource {
   readonly key: string;
   readonly label: string;
   readonly unit: MeasureUnit;
@@ -272,13 +280,14 @@ export interface PressKitMeasureInput {
 }
 
 export interface PressKitErratumInput {
+  readonly basis?: string | null;
   readonly year: string;
   readonly item: string;
   readonly issue: string;
   readonly source: string;
 }
 
-export interface CountyPressKitInput {
+export interface CountyPressKitInput extends CountyFiling {
   readonly countyFips: string;
   readonly countyName: string;
   readonly stateAbbr: string;
@@ -297,6 +306,10 @@ export interface CountyPressKitInput {
 }
 
 export interface PressKitMeasureReceipt {
+  readonly sourceTableAlias: string | null;
+  readonly sourceTableSha256: string | null;
+  readonly filingStatus: string;
+  readonly publishableAsFact: boolean;
   readonly key: string;
   readonly label: string;
   readonly formattedValue: string;
@@ -311,6 +324,8 @@ export interface PressKitMeasureReceipt {
 }
 
 export interface CountyPressKitPacket {
+  readonly siteUrl: string;
+  readonly notices: readonly IntegrityNotice[];
   readonly title: string;
   readonly citationLine: string;
   readonly countyFips: string;
@@ -336,43 +351,71 @@ const finiteCount = (v: number | null): number | null =>
 /** Assembles a verified County Press Kit packet with 95% Wilson CI, peer medians, errata, and SHA-256. */
 export function buildCountyPressKit(input: CountyPressKitInput): CountyPressKitPacket {
   const siteUrl = (input.siteUrl ?? 'https://vote.civictechdc.org').replace(/\/+$/, '');
-  const trimmedSha = input.datasetSha256?.trim() ?? '';
-  const hasVerifiedSha256 = HEX_SHA256_RE.test(trimmedSha);
-  const datasetSha256 = hasVerifiedSha256 ? trimmedSha : PRESS_KIT_FALLBACK_MANIFEST_NOTE;
+  const sha = validSha(input.datasetSha256);
+  const sourceDatasets = (input.sourceDatasets ?? []).map((d) => ({ alias: d.alias, sha256: validSha(d.sha256) }));
+  const notices = integrityNotices(input);
+  const errata = input.errata.map((e) => ({
+    ...e,
+    source: publicEvidence(e.source),
+    issue: publicEvidence(e.issue),
+    item: publicEvidence(plainErratum(e.item.replace(/;\s*/g, ', '))),
+  }));
 
   const measures: PressKitMeasureReceipt[] = input.measures.map((m) => {
+    const source = countyMeasureSource(m.key, sourceDatasets);
+    // Old snapshots can have only one digest. Use it solely for its own table.
+    if (!input.sourceDatasets && source.sourceTableAlias) {
+      if (source.sourceTableAlias === m.sourceTableAlias) source.sourceTableSha256 = validSha(m.sourceTableSha256);
+      else if (source.sourceTableAlias === input.datasetAlias) source.sourceTableSha256 = sha;
+    }
+    const sentinel = classifyEavsSentinel(m.value) ?? classifyEavsSentinel(m.numerator) ?? classifyEavsSentinel(m.denominator);
     const num = finiteCount(m.numerator);
     const den = finiteCount(m.denominator);
-    const computedCi =
-      m.wilsonCI ??
-      (PROPORTION_UNITS.has(m.unit) && num !== null && den !== null && den > 0
-        ? wilsonInterval(num, den)
-        : null);
-    const formattedWilsonCI = computedCi ? formatWilsonCI(computedCi, m.unit) : null;
-    const exactFraction =
-      num !== null && den !== null
-        ? `${num.toLocaleString('en-US')} / ${den.toLocaleString('en-US')}`
-        : 'Not reported';
-
+    const proportion = PROPORTION_UNITS.has(m.unit);
+    const inconsistent = m.statusLabel === INCONSISTENT || m.statusLabel === "Doesn't add up" ||
+      (proportion && den !== null && ((num !== null && num > den) || (den === 0 && m.value !== null)));
+    const missing = sentinel !== null || finiteCount(m.value) === null || inconsistent;
+    const ci = !missing && proportion && num !== null && den !== null && den > 0
+      ? m.wilsonCI ?? wilsonInterval(num, den) : null;
+    // County records are already filtered by place and year. Match the original column names before display.
+    const hasErratum = Object.hasOwn(MEASURE_ERRATA_PATTERNS, m.key) && input.errata.some((e) =>
+      erratumMatchesPlace(
+        { state_abbr: input.stateAbbr, affected_columns: e.item, evidence_summary: e.issue },
+        { stateAbbr: input.stateAbbr, measureKey: m.key },
+      ),
+    );
+    const flags = [
+      (inconsistent || m.usesHeldCount) && INCONSISTENT,
+      m.usesUnusual && UNUSUAL,
+      m.usesChanged && 'Changed',
+      hasErratum && 'Reporting error',
+    ].filter(Boolean);
+    const formattedValue = sentinel ? EAVS_SENTINEL_LABELS[sentinel] : inconsistent ? INCONSISTENT :
+      m.formattedValue || formatMeasureValue(m.value, m.unit);
     return {
+      ...source,
+      filingStatus: flags.join(' | ') || (missing ? formattedValue : 'No notice'),
+      publishableAsFact: !missing && flags.length === 0 && source.sourceTableSha256 !== null,
       key: m.key,
       label: m.label,
-      formattedValue: m.formattedValue || formatMeasureValue(m.value, m.unit),
-      exactFraction,
+      formattedValue,
+      exactFraction: num !== null && den !== null
+        ? `${num.toLocaleString('en-US')} / ${den.toLocaleString('en-US')}`
+        : sentinel ? EAVS_SENTINEL_LABELS[sentinel] : 'Not reported',
       numerator: num,
       denominator: den,
-      wilsonCI: computedCi,
-      formattedWilsonCI,
+      wilsonCI: ci,
+      formattedWilsonCI: formatWilsonCI(ci, m.unit),
       formattedPeerMedian: m.formattedPeerMedian,
-      statusLabel: m.statusLabel,
-      source: m.source,
+      statusLabel: missing ? formattedValue : m.statusLabel,
+      source: publicEvidence(m.source),
     };
   });
 
   const peerSummary =
     Number.isFinite(input.peerCount) && input.peerCount > 0 && input.peerGroupLabel
-      ? `Compared against ${input.peerCount.toLocaleString('en-US')} ${input.peerGroupLabel}`
-      : 'No peer comparison available';
+      ? `Compared with ${input.peerCount.toLocaleString('en-US')} ${input.peerGroupLabel}`
+      : 'No comparison with similar counties is available.';
 
   return {
     title: `${input.countyName}, ${input.stateAbbr} (${input.year}) — Election Data Press Kit`,
@@ -384,13 +427,15 @@ export function buildCountyPressKit(input: CountyPressKitInput): CountyPressKitP
     year: input.year,
     peerSummary,
     measures,
-    errata: input.errata,
-    wordingLimitations: input.wordingLimitations,
-    datasetAlias: input.datasetAlias.trim() || COUNTY_PRESS_KIT_SOURCE_ALIASES[0],
-    datasetSha256,
-    hasVerifiedSha256,
+    siteUrl,
+    notices,
+    errata,
+    wordingLimitations: input.wordingLimitations.map(publicEvidence),
+    datasetAlias: input.datasetAlias.trim() || MAIL,
+    datasetSha256: sha ?? PRESS_KIT_FALLBACK_MANIFEST_NOTE,
+    hasVerifiedSha256: sha !== null,
     activeReleaseId: normalizeReleaseId(input.activeReleaseId),
-    sourceDatasets: input.sourceDatasets ?? [],
+    sourceDatasets,
   };
 }
 
@@ -405,94 +450,57 @@ export function formatPressKitMarkdown(packet: CountyPressKitPacket): string {
     `# ${mdInline(packet.title)}`,
     '',
     `**Citation:** ${mdInline(packet.citationLine)}`,
-    `**Peer baseline:** ${mdInline(packet.peerSummary)}`,
-    `**Dataset:** \`${mdCode(packet.datasetAlias)}\` · **SHA-256:** \`${mdCode(packet.datasetSha256)}\`${packet.activeReleaseId ? ` · **Release:** \`${mdCode(packet.activeReleaseId)}\`` : ''}`,
-    ...(packet.sourceDatasets.length > 1
-      ? [
-          `**Source tables:** ${packet.sourceDatasets.map((d) => `\`${mdCode(d.alias)}\`${d.sha256 ? ` (\`${mdCode(d.sha256)}\`)` : ''}`).join(', ')}`,
-        ]
-      : []),
+    mdInline(packet.peerSummary),
+    ...(packet.activeReleaseId ? [`**Release:** \`${mdCode(packet.activeReleaseId)}\``] : []),
     '',
-    '## Measures & 95% Wilson Confidence Intervals',
+    `## ${INTEGRITY_HEADING}`,
     '',
-    '| Measure | Value | Exact Count (k / n) | 95% Wilson CI | Peer Median | Standing | Source |',
-    '| --- | --- | --- | --- | --- | --- | --- |',
   ];
+  for (const n of packet.notices) {
+    lines.push(`- **[${n.label}](${packet.siteUrl}${n.path})**`);
+    for (const detail of n.details) lines.push(`  - ${mdInline(detail)}`);
+  }
+  for (const e of packet.errata) {
+    lines.push(`- [${mdInline(e.year)} (${mdInline(e.item)})](${packet.siteUrl}${ERRATA_PATH}) — ${mdInline(e.issue)} (${mdInline(e.basis || 'Basis unavailable')}). Source: ${mdInline(e.source)}`);
+  }
+  if (!packet.notices.length && !packet.errata.length) lines.push(NO_NOTICES);
 
+  lines.push('', '## Measures', '', PRESS_KIT_SOURCE_NOTE, '',
+    '| Measure | Value | Count (out of total) | 95% margin (Wilson) | Typical similar county | Standing | Filing status | Source | Source table | SHA-256 |',
+    '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+  );
   for (const m of packet.measures) {
-    lines.push(
-      `| ${mdCell(m.label)} | ${mdCell(m.formattedValue)} | ${mdCell(m.exactFraction)} | ${mdCell(m.formattedWilsonCI ?? '—')} | ${mdCell(m.formattedPeerMedian)} | ${mdCell(m.statusLabel)} | ${mdCell(m.source)} |`,
-    );
+    const cells = [
+      m.label, m.formattedValue, m.exactFraction, m.formattedWilsonCI ?? '—', m.formattedPeerMedian,
+      m.statusLabel, m.filingStatus, m.source, m.sourceTableAlias ?? 'Unavailable', m.sourceTableSha256 ?? PRESS_KIT_FALLBACK_MANIFEST_NOTE,
+    ];
+    lines.push(`| ${cells.map(mdCell).join(' | ')} |`);
   }
-
-  lines.push('', '## Known Filing Errata (`upstream_errata.csv`)', '');
-  if (packet.errata.length === 0) {
-    lines.push('No recorded upstream errata match this county and year.');
-  } else {
-    for (const e of packet.errata) {
-      lines.push(`- **${mdInline(e.year)} (${mdInline(e.item)}):** ${mdInline(e.issue)} _(Source: ${mdInline(e.source)})_`);
-    }
-  }
-
   if (packet.wordingLimitations.length > 0) {
-    lines.push('', '## Data Limitations (`wording.json`)', '');
-    for (const note of packet.wordingLimitations) {
-      lines.push(`- ${mdInline(note)}`);
-    }
+    lines.push('', "## What don't we know?", '', ...packet.wordingLimitations.map((note) => `- ${mdInline(note)}`));
   }
-
   return lines.join('\n') + '\n';
 }
 
-/** Formats a County Press Kit packet as RFC-4180 formula-safe CSV including errata and limitations. */
+/** Preserve county-wide evidence even when there are no usable measures. */
 export function formatPressKitCsv(packet: CountyPressKitPacket): string {
   const headers = [
-    'county_fips',
-    'county_name',
-    'state_abbr',
-    'year',
-    'measure_key',
-    'measure_label',
-    'formatted_value',
-    'numerator_k',
-    'denominator_n',
-    'wilson_ci_95',
-    'peer_median',
-    'standing',
-    'source',
-    'errata_count',
-    'errata_summary',
-    'wording_limitations',
-    'dataset_alias',
-    'dataset_sha256',
-    'active_release_id',
+    'county_fips', 'county_name', 'state_abbr', 'year', 'measure_key', 'measure_label', 'formatted_value',
+    'numerator_k', 'denominator_n', 'wilson_ci_95', 'peer_median', 'standing', 'source', 'errata_count',
+    'errata_summary', 'wording_limitations', 'source_table_alias', 'source_table_sha256', 'active_release_id',
+    'filing_status', 'publishable_as_fact', 'errata_basis', 'errata_url', 'data_integrity_notices',
   ];
-  const errataSummary = packet.errata
-    .map((e) => `${e.year} (${e.item}): ${e.issue} [${e.source}]`)
-    .join(' | ');
-  const limitationsSummary = packet.wordingLimitations.join(' | ');
-  const rows = packet.measures.map((m) => [
-    packet.countyFips,
-    packet.countyName,
-    packet.stateAbbr,
-    packet.year,
-    m.key,
-    m.label,
-    m.formattedValue,
-    m.numerator,
-    m.denominator,
-    m.formattedWilsonCI ?? '',
-    m.formattedPeerMedian,
-    m.statusLabel,
-    m.source,
-    packet.errata.length,
-    errataSummary,
-    limitationsSummary,
-    packet.datasetAlias,
-    packet.datasetSha256,
-    packet.activeReleaseId ?? '',
-  ]);
-  return toCsv(headers, rows);
+  const errata = packet.errata.map((e) => `${e.year} (${e.item}): ${e.issue} [${e.basis || 'Basis unavailable'} · ${e.source}]`).join(' | ');
+  const basis = [...new Set(packet.errata.map((e) => e.basis).filter(Boolean))].join(' | ');
+  const notices = packet.notices.map((n) => `${n.label}: ${n.details.join(' · ')} ${packet.siteUrl}${n.path}`).join(' | ');
+  const measures = packet.measures.length ? packet.measures : [null];
+  return toCsv(headers, measures.map((m) => [
+    packet.countyFips, packet.countyName, packet.stateAbbr, packet.year, m?.key, m?.label, m?.formattedValue,
+    m?.numerator, m?.denominator, m?.formattedWilsonCI, m?.formattedPeerMedian, m?.statusLabel, m?.source,
+    packet.errata.length, errata, packet.wordingLimitations.join(' | '), m?.sourceTableAlias, m?.sourceTableSha256,
+    packet.activeReleaseId, m?.filingStatus ?? 'No measures', m?.publishableAsFact ?? false, basis,
+    packet.errata.length ? packet.siteUrl + ERRATA_PATH : '', notices,
+  ]));
 }
 
 export type VendorAmountKind = 'cash_disbursement' | 'contract_ceiling_award';
@@ -506,6 +514,8 @@ export interface VendorPaymentInputRow {
   readonly canonicalCompany: string;
   readonly amountKind: VendorAmountKind;
   readonly amountUsd: number;
+  readonly sourcePortal?: string | null;
+  readonly sourcePortalUrl?: string | null;
   readonly se2Ref?: Se2EntityRef;
   readonly isLibertyVoteRebrand?: boolean;
 }
@@ -542,15 +552,15 @@ const LIBERTY_VOTE_RE = /\b(dominion|liberty\s*vote)\b/i;
 const CHICAGO_BOARD_RE = /\bchicago\b/i;
 
 /**
- * Builds the 15-portal archival vendor ledger with strict structural separation between
+ * Builds the archival vendor ledger with strict structural separation between
  * actual cash disbursements and contract ceiling maximums (never summed).
  */
 export function buildVendorLedger(
   rows: readonly VendorPaymentInputRow[],
-  portalCount = VENDOR_LEDGER_PORTAL_COUNT,
+  portalCount = new Set(rows.map((r) => r.sourcePortal).filter(Boolean)).size,
 ): VendorLedgerModel {
-  if (!Number.isInteger(portalCount) || portalCount < 1) {
-    throw new RangeError(`portalCount must be a positive integer, got ${String(portalCount)}`);
+  if (!Number.isInteger(portalCount) || portalCount < 0) {
+    throw new RangeError(`portalCount must be a nonnegative integer, got ${String(portalCount)}`);
   }
 
   const cashRows: VendorLedgerEntry[] = [];
@@ -597,11 +607,8 @@ export function buildVendorLedger(
 
   return {
     portalCount,
-    exceptionPill: `${portalCount}-portal sample`,
-    scopeSentence:
-      portalCount === VENDOR_LEDGER_PORTAL_COUNT
-        ? VENDOR_LEDGER_SCOPE_SENTENCE
-        : `Covers ${portalCount} local checkbook portals — not national market share.`,
+    exceptionPill: portalCount ? `${portalCount}-portal sample` : 'Portal count unavailable',
+    scopeSentence: 'These records cover a sample of state and local spending. They cannot show national market share.',
     cashLabel: VENDOR_CASH_LABEL,
     ceilingLabel: VENDOR_CEILING_LABEL,
     actualPayments: {

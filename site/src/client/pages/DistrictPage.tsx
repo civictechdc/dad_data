@@ -112,6 +112,7 @@ export function DistrictPage({ initialData = null }: { initialData?: DistrictDet
           congress={data.congress}
           year={data.year}
           hasSplitCounties={split > 0}
+          allCountiesHref="#district-counties-heading"
           usesLaterLines={data.usesLaterLines}
           localMetrics={data.measures.map((m) => ({
             key: m.key,

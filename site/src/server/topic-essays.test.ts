@@ -21,6 +21,8 @@ import {
   buildTopicVendorLedgerPayload,
   buildTopicVoterRollEssayInput,
 } from './topic-essays.js';
+import { buildVendorLedger } from './county-press-kit.js';
+import { VendorLedger } from '../client/components/CountyPressKit.js';
 import type { MoneyTables } from './topic-panels.js';
 import type { TopicDetailResponse } from './types.js';
 
@@ -349,15 +351,15 @@ test('buildTopicVendorLedgerPayload keeps Cash vs Ceiling and Dominion pre/post-
   const store = makeTestStore();
   const money: MoneyTables = {
     payments: [
-      { Year: 2024, State_Abbr: 'IL', jurisdiction_name: 'City of Chicago', vendor_canonical: 'DOMINION', vendor_parent_lineage: 'Dominion / Liberty Vote', rebrand_post_oct2025_flag: false, award_or_paid_basis: 'cash_disbursement', award_or_paid_usd: 1_000_000 },
-      { Year: 2024, State_Abbr: 'IL', jurisdiction_name: 'City of Chicago', vendor_canonical: 'DOMINION', vendor_parent_lineage: 'Dominion / Liberty Vote', rebrand_post_oct2025_flag: true, award_or_paid_basis: 'cash_disbursement', award_or_paid_usd: 250_000 },
+      { Year: 2024, State_Abbr: 'IL', jurisdiction_name: 'City of Chicago', vendor_raw: 'DOMINION VOTING SYSTEMS, INC.', source_portal: 'City ledger', vendor_canonical: 'DOMINION', vendor_parent_lineage: 'Dominion / Liberty Vote', rebrand_post_oct2025_flag: false, award_or_paid_basis: 'cash_disbursement', award_or_paid_usd: 1_000_000 },
+      { Year: 2024, State_Abbr: 'IL', jurisdiction_name: 'City of Chicago', vendor_raw: 'Liberty Vote LLC', source_portal: 'City ledger', vendor_canonical: 'DOMINION', vendor_parent_lineage: 'Dominion / Liberty Vote', rebrand_post_oct2025_flag: true, award_or_paid_basis: 'cash_disbursement', award_or_paid_usd: 250_000 },
     ],
     ceilings: [
       { Year: 2024, State_Abbr: 'IL', jurisdiction_name: 'Cook County', vendor_canonical: 'ES&S', vendor_parent_lineage: 'ES&S', rebrand_post_oct2025_flag: false, award_or_paid_basis: 'contract_ceiling_award', award_or_paid_usd: 9_000_000 },
     ],
     allVendorRows: [
-      { Year: 2024, State_Abbr: 'IL', jurisdiction_name: 'City of Chicago', vendor_canonical: 'DOMINION', vendor_parent_lineage: 'Dominion / Liberty Vote', rebrand_post_oct2025_flag: false, award_or_paid_basis: 'cash_disbursement', award_or_paid_usd: 1_000_000 },
-      { Year: 2024, State_Abbr: 'IL', jurisdiction_name: 'City of Chicago', vendor_canonical: 'DOMINION', vendor_parent_lineage: 'Dominion / Liberty Vote', rebrand_post_oct2025_flag: true, award_or_paid_basis: 'cash_disbursement', award_or_paid_usd: 250_000 },
+      { Year: 2024, State_Abbr: 'IL', jurisdiction_name: 'City of Chicago', vendor_raw: 'DOMINION VOTING SYSTEMS, INC.', source_portal: 'City ledger', vendor_canonical: 'DOMINION', vendor_parent_lineage: 'Dominion / Liberty Vote', rebrand_post_oct2025_flag: false, award_or_paid_basis: 'cash_disbursement', award_or_paid_usd: 1_000_000 },
+      { Year: 2024, State_Abbr: 'IL', jurisdiction_name: 'City of Chicago', vendor_raw: 'Liberty Vote LLC', source_portal: 'City ledger', vendor_canonical: 'DOMINION', vendor_parent_lineage: 'Dominion / Liberty Vote', rebrand_post_oct2025_flag: true, award_or_paid_basis: 'cash_disbursement', award_or_paid_usd: 250_000 },
       { Year: 2024, State_Abbr: 'IL', jurisdiction_name: 'Cook County', vendor_canonical: 'ES&S', vendor_parent_lineage: 'ES&S', rebrand_post_oct2025_flag: false, award_or_paid_basis: 'contract_ceiling_award', award_or_paid_usd: 9_000_000 },
       { Year: 2024, State_Abbr: 'IL', jurisdiction_name: 'Cook County', vendor_canonical: 'ES&S', vendor_parent_lineage: 'ES&S', award_or_paid_basis: 'unknown_basis', award_or_paid_usd: 500_000 },
     ],
@@ -370,22 +372,24 @@ test('buildTopicVendorLedgerPayload keeps Cash vs Ceiling and Dominion pre/post-
   assert.ok(payload);
   // Dominion pre- and post-Oct 2025 MUST stay two distinct rows (never merged!)
   assert.equal(payload.rows.length, 3);
-  const preDom = payload.rows.find((r) => r.vendorName === 'Dominion Voting Systems')!;
-  const postDom = payload.rows.find((r) => r.vendorName === 'Dominion / Liberty Vote (post-Oct 2025)')!;
+  assert.equal(payload.portalCount, 1); // A payer without a portal is not another portal.
+  const preDom = payload.rows.find((r) => r.vendorName === 'DOMINION VOTING SYSTEMS, INC.')!;
+  const postDom = payload.rows.find((r) => r.vendorName === 'Liberty Vote LLC')!;
   assert.equal(preDom.amountUsd, 1_000_000);
   assert.equal(postDom.amountUsd, 250_000);
   assert.equal(postDom.isLibertyVoteRebrand, true);
 
   // Grant EIN links target SE2
   assert.equal(payload.grantLinks.length, 1);
-  assert.equal(payload.grantLinks[0]!.funderUrl, 'https://spicygov.ai/#/entities?scheme=ein&identifier_value=47-2158694');
+  assert.equal(payload.grantLinks[0]!.funderUrl, 'https://spicygov.ai/#/entity/nonprofit/472158694');
 
-  // Court cases: CourtListener uses SpicyGov court-opinion entity; Healthy Elections uses validated https source_url; duplicate deduped; insecure http:// dropped
-  assert.equal(payload.courtCases.length, 2);
-  assert.equal(payload.courtCases[0]!.href, 'https://spicygov.ai/#/entity/court-opinion/courtlistener%3A987654');
+  // No fabricated opinion or docket links. The case name is searchable when the source is missing or unsafe.
+  assert.equal(payload.courtCases.length, 3);
+  assert.equal(payload.courtCases[0]!.href, 'https://spicygov.ai/#/search?q=Civic%20Voters%20v.%20State%20Election%20Funding%20Board');
   assert.equal(payload.courtCases[1]!.href, 'https://healthyelections-case-tracker.stanford.edu/');
   assert.equal(payload.courtCases.some((c) => c.href.includes('healthy_elections_2020')), false);
-  assert.equal(payload.courtCases.some((c) => c.title.includes('Bad URL')), false);
+  assert.equal(payload.courtCases[2]!.href, 'https://spicygov.ai/#/search?q=Bad%20URL%20Funding%20Case');
+  assert.ok(payload.courtCases.every((c) => !c.href.includes('court-opinion') && !c.href.includes('insecure.example')));
 });
 
 test('TopicPage SSR mounts MailEssayAct1 (2024, no inert toggle), EricEssayAct2, and paginated VendorLedger cleanly', async () => {
@@ -503,7 +507,11 @@ test('TopicPage SSR mounts MailEssayAct1 (2024, no inert toggle), EricEssayAct2,
   assert.match(moneyHtml, /data-testid="vendor-ledger"/);
   assert.match(moneyHtml, /Show all 18/);
   assert.match(moneyHtml, /aria-sort="descending"/);
-  assert.match(moneyHtml, /Actual payments made/);
+  assert.match(moneyHtml, /Money actually paid/);
+  assert.doesNotMatch(moneyHtml, /15-portal sample/);
+  assert.match(moneyHtml, /Portal count unavailable/);
+  assert.match(moneyHtml, /odd year.*next federal election cycle/);
+  assert.match(moneyHtml, /Connecticut, Delaware and New Jersey.*left out of county totals/);
   assert.match(moneyHtml, /Maximum contract value \(not actual spending\)/);
   assert.equal(BANNED_ESSAY_JARGON_RE.test(moneyHtml), false);
 });
@@ -545,8 +553,28 @@ test('ZipPage SSR mounts CountyBroadsheet, discloses multi-district split ZIP co
   );
 
   assert.match(html, /Which county do you live in\?/);
+  assert.equal((html.match(/href="\/places\/nc\/37183\?zip=27511"/g) ?? []).length, 1);
+  assert.equal((html.match(/href="\/places\/nc\/37037\?zip=27511"/g) ?? []).length, 1);
   assert.match(html, /data-testid="split-zip-districts-note"/);
   assert.match(html, /crosses 2 congressional districts/);
+  assert.match(html, /Federal representatives covering parts of ZIP 27511/);
+  assert.match(html, /ZIP-level postal data/);
+  assert.match(html, /ZIP codes starting with 275/);
+  assert.doesNotMatch(html, /estimated district range|your federal representative|district-counties-heading|largest share|role="tabpanel"/i);
+  assert.equal((html.match(/href="https:\/\/congress\.spicygov\.ai\/lawmakers\/\?state=NC"/g) ?? []).length, 1);
+  assert.match(html, /entity\/place-district\/NC-09/);
+  const oneCounty = renderToStaticMarkup(React.createElement(MemoryRouter, null, React.createElement(ZipComp, {
+    initialPlace: { ...splitPlace, counties: [{ ...splitPlace.counties[0]!, share: 1, districts: splitPlace.counties.flatMap((c) => c.districts) }] },
+    initialZip: splitPlace.zip,
+  })));
+  assert.match(oneCounty, /Federal representatives covering parts of ZIP 27511/);
+  assert.doesNotMatch(oneCounty, /crosses county lines|Which county do you live in/);
+  const manyCounties = renderToStaticMarkup(React.createElement(MemoryRouter, null, React.createElement(ZipComp, {
+    initialPlace: { ...splitPlace, counties: Array.from({ length: 7 }, (_, i) => ({ ...splitPlace.counties[0]!, fips: String(37001 + i), share: 1 / 7 })) },
+    initialZip: splitPlace.zip,
+  })));
+  assert.doesNotMatch(manyCounties, /district-counties-heading|estimated district range|Federal representatives covering parts/i);
+  assert.match(manyCounties, /Your federal representative in Congress/);
   assert.match(html, /\/places\/nc\/districts\/04/);
   assert.match(html, /\/places\/nc\/districts\/09/);
   assert.match(html, /data-testid="county-broadsheet"/);
@@ -555,4 +583,47 @@ test('ZipPage SSR mounts CountyBroadsheet, discloses multi-district split ZIP co
   assert.doesNotMatch(html, /\bNaN\b/);
   assert.doesNotMatch(html, /\/Users\//);
   assert.equal(BANNED_ESSAY_JARGON_RE.test(html), false);
+});
+
+test('Ledger keeps portal, as-filed payee and vendor identifiers through grouping and rendering', () => {
+  const store = makeTestStore();
+  const row = {
+    Year: 2025, State_Abbr: 'IL', jurisdiction_name: 'City of Chicago',
+    vendor_parent_lineage: 'Dominion / Liberty Vote', vendor_canonical: 'DOMINION',
+    vendor_raw: 'DOMINION, Inc.', source_portal: 'Checks', source_url: 'https://example.org/ledger',
+    award_or_paid_basis: 'cash_disbursement', award_or_paid_usd: 500, vendor_entity_id: 'org/1',
+  };
+  const allVendorRows = [
+    row, { ...row, award_or_paid_usd: 200 },
+    { ...row, vendor_raw: 'Dominion Inc', vendor_entity_id: null, vendor_ein: '01-2345678' },
+    { ...row, vendor_entity_id: null, vendor_uei: 'ABC123', source_portal: 'Awards', source_url: 'http://insecure.example.org/' },
+    { ...row, vendor_entity_id: null, source_portal: '', source_url: 'javascript:void(0)' },
+    { ...row, source_portal: 'Spurious', award_or_paid_basis: 'unknown' },
+    { ...row, source_portal: 'Spurious', award_or_paid_usd: -99 },
+  ];
+  const payload = buildTopicVendorLedgerPayload(store, { payments: allVendorRows, ceilings: [], allVendorRows, grants: [] })!;
+  assert.equal(payload.portalCount, 2);
+  assert.equal(payload.rows.length, 4);
+  const model = buildVendorLedger(payload.rows, payload.portalCount);
+  assert.equal(model.actualPayments.totalUsd, 2200);
+  assert.equal(model.actualPayments.rows[0]!.amountUsd, 700);
+  assert.equal(model.actualPayments.rows[0]!.sourcePortal, 'Checks');
+  assert.equal(model.actualPayments.rows[0]!.sourcePortalUrl, 'https://example.org/ledger');
+  const html = renderToStaticMarkup(React.createElement(MemoryRouter, null, React.createElement(VendorLedger, payload)));
+  for (const text of ['2-portal sample', 'Source portal', 'Checks', 'Awards', 'https://example.org/ledger',
+    'DOMINION, Inc.', 'Dominion Inc', 'October 2025', '#/entities/org%2F1', '#/entity/nonprofit/012345678', '#/search?q=ABC123']) {
+    assert.ok(html.includes(text), text);
+  }
+  assert.doesNotMatch(html, /15-portal|insecure\.example|javascript:|Spurious|post-Oct/);
+  assert.equal((html.match(/target="_blank"/g) ?? []).length, (html.match(/aria-hidden="true">↗/g) ?? []).length);
+  assert.equal((html.match(/target="_blank"/g) ?? []).length, (html.match(/\(opens in new tab\)/g) ?? []).length);
+});
+
+test('The checkbook summary stays available only when the full ledger is absent', async () => {
+  const { visibleTopicPanels } = await import('./topic-pages.js');
+  const panels = ['vendors', 'grants', 'empty'].map((id) => ({
+    id, heading: id, eyebrow: '', text: '', bars: id === 'empty' ? [] : [{ label: 'Test', value: 1, formatted: '1' }],
+  }));
+  assert.deepEqual(visibleTopicPanels(panels, true).map((p) => p.id), ['grants']);
+  assert.deepEqual(visibleTopicPanels(panels, false).map((p) => p.id), ['vendors', 'grants']);
 });
