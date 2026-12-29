@@ -1,0 +1,71 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:legiscan_election_rollcalls",
+  "version": "1.0.0",
+  "name": "LegiScan election bill rollcall votes (2009 to 2027)",
+  "status": "active",
+  "description": {
+    "purpose": "65,955 recorded legislative rollcall vote tallies on election-related bills across all 50 states, D.C., and the U.S. Congress from LegiScan GAITS Pro under CC BY 4.0 attribution.",
+    "limitations": "Read from our SHA-256-pinned offline DuckDB Parquet mirror derived from LegiScan GAITS Pro (CC BY 4.0 attribution to LegiScan, https://legiscan.com/). Drops verbose external URL columns to stay within the 5 MB mirror ceiling. Federal Congress rows (LegiScan state_id = 52) keep State_Abbr NULL, jurisdiction_code = 'US', and is_federal_congress = TRUE."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://legiscan.com/datasets"}],
+  "servers": [
+    {
+      "server": "legiscan-mirror",
+      "type": "api",
+      "location": "https://legiscan.com/datasets#legiscan_election_rollcalls",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "by_hand": true,
+            "format": "parquet",
+            "sha256": "80cb2ebe69cf46415ffa4cdb962205c59173d72afc9ffa3f841ed7f3276939a3",
+            "mirror_key": "raw/dad_data_mirrors/80cb2ebe69cf46415ffa4cdb962205c59173d72afc9ffa3f841ed7f3276939a3/legiscan_election_rollcalls.parquet"
+          }
+        }
+      ]
+    }
+  ],
+  "schema": [
+    {
+      "id": "legiscan_election_rollcalls",
+      "name": "legiscan_election_rollcalls",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
+      "quality": [
+        {"id": "rows", "type": "library", "metric": "rowCount", "mustBeGreaterOrEqualTo": 1, "description": "At least one rollcall row."},
+        {"id": "federal_state_abbr_guard", "type": "sql", "query": "SELECT COUNT(*) FROM ${object} WHERE upper(coalesce(\"State_Abbr\", '')) = 'US' OR (is_federal_congress AND (\"State_Abbr\" IS NOT NULL OR jurisdiction_code <> 'US')) OR (NOT is_federal_congress AND (\"State_Abbr\" IS NULL OR jurisdiction_code = 'US'))", "mustBe": 0, "description": "Federal Congress (state_id=52) keeps State_Abbr NULL and jurisdiction_code = 'US'."}
+      ],
+      "properties": [
+        {"name": "roll_call_id", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "LegiScan numeric rollcall identifier.", "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "bill_id", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "LegiScan numeric bill identifier.", "required": true},
+        {"name": "session_id", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "LegiScan numeric session identifier.", "required": true},
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true},
+        {"name": "year_end", "logicalType": "integer", "physicalType": "Int64", "description": "Session ending year."},
+        {"name": "jurisdiction_code", "logicalType": "string", "physicalType": "Utf8", "logicalTypeOptions": {"pattern": "^[A-Z]{2}$"}, "description": "Two-letter jurisdiction code: state/D.C. postal code or 'US' for federal Congress.", "required": true},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "description": "Two-letter state or D.C. postal code; NULL for federal Congress ('US').", "transformLogic": "raw.state_abbr"},
+        {"name": "is_federal_congress", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when the rollcall belongs to the federal U.S. Congress.", "required": true},
+        {"name": "congress", "logicalType": "integer", "physicalType": "Int64", "description": "U.S. Congress number for federal bills; NULL for state legislatures."},
+        {"name": "congress_bill_id", "logicalType": "string", "physicalType": "Utf8", "description": "Canonical congress.gov bill identifier (e.g., '119-hr-1') for federal bills."},
+        {"name": "bill_number", "logicalType": "string", "physicalType": "Utf8", "description": "Legislative bill number (e.g., 'HB101', 'SB20')."},
+        {"name": "bill_title", "logicalType": "string", "physicalType": "Utf8", "description": "Official bill title."},
+        {"name": "bill_status", "logicalType": "integer", "physicalType": "Int64", "description": "LegiScan numeric bill status code (4 = Passed/Enacted)."},
+        {"name": "bill_enacted", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when the bill reached enacted/passed status.", "required": true},
+        {"name": "vote_date", "logicalType": "string", "physicalType": "Utf8", "description": "ISO date of the rollcall vote when recorded."},
+        {"name": "vote_desc", "logicalType": "string", "physicalType": "Utf8", "description": "Motion or vote description."},
+        {"name": "yea", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Count of Yea votes."},
+        {"name": "nay", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Count of Nay votes."},
+        {"name": "nv", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Count of Not Voting members."},
+        {"name": "absent", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Count of absent or excused members."},
+        {"name": "total", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Total members counted on the rollcall."},
+        {"name": "passed", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when the rollcall motion passed."},
+        {"name": "chamber", "logicalType": "string", "physicalType": "Utf8", "description": "Chamber name or code where the vote occurred."},
+        {"name": "chamber_id", "logicalType": "integer", "physicalType": "Int64", "description": "LegiScan numeric chamber identifier."}
+      ]
+    }
+  ]
+}

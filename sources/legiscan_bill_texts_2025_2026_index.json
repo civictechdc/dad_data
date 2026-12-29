@@ -1,0 +1,67 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:legiscan_bill_texts_2025_2026_index",
+  "version": "1.0.0",
+  "name": "LegiScan 2025 to 2026 election bill texts archive index",
+  "status": "active",
+  "description": {
+    "purpose": "Verified metadata index of 3,621 archived 2025-2026 election bill text documents across all 50 states, D.C., and the U.S. Congress, explicitly flagging the 1,419 non-PDF HTML documents under CC BY 4.0 attribution.",
+    "limitations": "Read from our SHA-256-pinned offline DuckDB Parquet mirror derived from LegiScan GAITS Pro (CC BY 4.0 attribution to LegiScan, https://legiscan.com/). Indexes decoded full-text documents stored in the private raw archive with MD5/SHA-256 digests and relative paths (no local host paths). Federal Congress rows keep State_Abbr NULL, jurisdiction_code = 'US', and is_federal_congress = TRUE."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://legiscan.com/datasets"}],
+  "servers": [
+    {
+      "server": "legiscan-mirror",
+      "type": "api",
+      "location": "https://legiscan.com/datasets#legiscan_bill_texts_2025_2026_index",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "by_hand": true,
+            "format": "parquet",
+            "sha256": "75dbc9b87194e3b097f18abcc1462c0ca435f576a57ec02ed5b4413b93a395ee",
+            "mirror_key": "raw/dad_data_mirrors/75dbc9b87194e3b097f18abcc1462c0ca435f576a57ec02ed5b4413b93a395ee/legiscan_bill_texts_2025_2026_index.parquet"
+          }
+        }
+      ]
+    }
+  ],
+  "schema": [
+    {
+      "id": "legiscan_bill_texts_2025_2026_index",
+      "name": "legiscan_bill_texts_2025_2026_index",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
+      "quality": [
+        {"id": "rows", "type": "library", "metric": "rowCount", "mustBeGreaterOrEqualTo": 1, "description": "At least one indexed bill text document."},
+        {"id": "federal_state_abbr_guard", "type": "sql", "query": "SELECT COUNT(*) FROM ${object} WHERE upper(coalesce(\"State_Abbr\", '')) = 'US' OR (is_federal_congress AND (\"State_Abbr\" IS NOT NULL OR jurisdiction_code <> 'US')) OR (NOT is_federal_congress AND (\"State_Abbr\" IS NULL OR jurisdiction_code = 'US'))", "mustBe": 0, "description": "Federal Congress keeps State_Abbr NULL and jurisdiction_code = 'US'."}
+      ],
+      "properties": [
+        {"name": "doc_id", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "LegiScan numeric document identifier.", "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "bill_id", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "LegiScan numeric bill identifier.", "required": true},
+        {"name": "session_id", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "LegiScan numeric session identifier.", "required": true},
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true},
+        {"name": "jurisdiction_code", "logicalType": "string", "physicalType": "Utf8", "logicalTypeOptions": {"pattern": "^[A-Z]{2}$"}, "description": "Two-letter jurisdiction code: state/D.C. postal code or 'US' for federal Congress.", "required": true},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "description": "Two-letter state or D.C. postal code; NULL for federal Congress ('US').", "transformLogic": "raw.state_abbr"},
+        {"name": "is_federal_congress", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when the bill text belongs to the federal U.S. Congress.", "required": true},
+        {"name": "bill_number", "logicalType": "string", "physicalType": "Utf8", "description": "Legislative bill number."},
+        {"name": "enacted", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when the bill reached enacted/passed status.", "required": true},
+        {"name": "status", "logicalType": "integer", "physicalType": "Int64", "description": "LegiScan numeric bill status code."},
+        {"name": "text_type", "logicalType": "string", "physicalType": "Utf8", "description": "Bill text version stage (e.g., Introduced, Enrolled, Chaptered)."},
+        {"name": "text_date", "logicalType": "string", "physicalType": "Utf8", "description": "Document publication date when recorded."},
+        {"name": "mime", "logicalType": "string", "physicalType": "Utf8", "description": "MIME type of the archived bill text document (application/pdf or text/html)."},
+        {"name": "mime_id", "logicalType": "integer", "physicalType": "Int64", "description": "LegiScan numeric MIME identifier."},
+        {"name": "is_non_pdf_html", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when the archived bill text is non-PDF HTML (text/html or .html/.htm).", "required": true},
+        {"name": "decoded_bytes", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Decoded byte size of the archived document."},
+        {"name": "md5", "logicalType": "string", "physicalType": "Utf8", "description": "Hex MD5 digest of the archived document."},
+        {"name": "md5_matches_api", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when the decoded document MD5 matches the LegiScan API digest."},
+        {"name": "sha256", "logicalType": "string", "physicalType": "Utf8", "description": "Hex SHA-256 digest of the archived document."},
+        {"name": "rel_path", "logicalType": "string", "physicalType": "Utf8", "description": "Relative archive path of the decoded document within the LegiScan bill-text shard."}
+      ]
+    }
+  ]
+}

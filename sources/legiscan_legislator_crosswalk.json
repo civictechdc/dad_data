@@ -1,0 +1,74 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:legiscan_legislator_crosswalk",
+  "version": "1.0.0",
+  "name": "LegiScan public legislator identifier crosswalk (2007 to 2027)",
+  "status": "active",
+  "description": {
+    "purpose": "Deduplicated crosswalk of 22,830 public elected legislators (zero voter PII) bridging LegiScan people_id to Bioguide, OpenSecrets, VoteSmart, FollowTheMoney, KnowWho, and Ballotpedia identifiers across all 50 states, D.C., and the U.S. Congress under CC BY 4.0 attribution.",
+    "limitations": "Read from our SHA-256-pinned offline DuckDB Parquet mirror derived from LegiScan GAITS Pro (CC BY 4.0 attribution to LegiScan, https://legiscan.com/). Public officeholders only (no private voter records); raw bio_json and individual name-part columns are stripped. Federal Congress members (LegiScan state_id = 52) keep State_Abbr NULL, jurisdiction_code = 'US', and is_federal_congress = TRUE."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://legiscan.com/datasets"}],
+  "servers": [
+    {
+      "server": "legiscan-mirror",
+      "type": "api",
+      "location": "https://legiscan.com/datasets#legiscan_legislator_crosswalk",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "by_hand": true,
+            "format": "parquet",
+            "sha256": "7d8a8cfc8d0d1fd1b7ad22a0698925ec5e193fa3e8a46926abe6afe090c90b00",
+            "mirror_key": "raw/dad_data_mirrors/7d8a8cfc8d0d1fd1b7ad22a0698925ec5e193fa3e8a46926abe6afe090c90b00/legiscan_legislator_crosswalk.parquet"
+          }
+        }
+      ]
+    }
+  ],
+  "schema": [
+    {
+      "id": "legiscan_legislator_crosswalk",
+      "name": "legiscan_legislator_crosswalk",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
+      "quality": [
+        {"id": "rows", "type": "library", "metric": "rowCount", "mustBeGreaterOrEqualTo": 1, "description": "At least one legislator row."},
+        {"id": "federal_state_abbr_guard", "type": "sql", "query": "SELECT COUNT(*) FROM ${object} WHERE upper(coalesce(\"State_Abbr\", '')) = 'US' OR (is_federal_congress AND (\"State_Abbr\" IS NOT NULL OR jurisdiction_code <> 'US')) OR (NOT is_federal_congress AND (\"State_Abbr\" IS NULL OR jurisdiction_code = 'US'))", "mustBe": 0, "description": "Federal Congress (state_id=52) keeps State_Abbr NULL and jurisdiction_code = 'US'."}
+      ],
+      "properties": [
+        {"name": "people_id", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "LegiScan numeric public legislator identifier.", "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "person_hash", "logicalType": "string", "physicalType": "Utf8", "description": "LegiScan person hash."},
+        {"name": "bioguide_id", "logicalType": "string", "physicalType": "Utf8", "description": "Biographical Directory of the United States Congress identifier (federal lawmakers)."},
+        {"name": "opensecrets_id", "logicalType": "string", "physicalType": "Utf8", "description": "OpenSecrets candidate identifier."},
+        {"name": "votesmart_id", "logicalType": "integer", "physicalType": "Int64", "description": "VoteSmart public official identifier."},
+        {"name": "ftm_eid", "logicalType": "integer", "physicalType": "Int64", "description": "FollowTheMoney entity identifier."},
+        {"name": "knowwho_pid", "logicalType": "integer", "physicalType": "Int64", "description": "KnowWho public official identifier."},
+        {"name": "ballotpedia", "logicalType": "string", "physicalType": "Utf8", "description": "Ballotpedia page slug for the public official."},
+        {"name": "state_id", "logicalType": "integer", "physicalType": "Int64", "description": "LegiScan numeric state identifier (52 = U.S. Congress)."},
+        {"name": "jurisdiction_code", "logicalType": "string", "physicalType": "Utf8", "logicalTypeOptions": {"pattern": "^[A-Z]{2}$"}, "description": "Two-letter jurisdiction code: state/D.C. postal code or 'US' for federal Congress.", "required": true},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "description": "Two-letter state or D.C. postal code; NULL for federal Congress ('US').", "transformLogic": "raw.state_abbr"},
+        {"name": "is_federal_congress", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when the legislator serves in the federal U.S. Congress (state_id = 52).", "required": true},
+        {"name": "party_id", "logicalType": "integer", "physicalType": "Int64", "description": "LegiScan numeric party code."},
+        {"name": "party", "logicalType": "string", "physicalType": "Utf8", "description": "Most recent party abbreviation."},
+        {"name": "role_id", "logicalType": "integer", "physicalType": "Int64", "description": "LegiScan numeric legislative role code."},
+        {"name": "role", "logicalType": "string", "physicalType": "Utf8", "description": "Most recent legislative role (e.g., Rep, Sen)."},
+        {"name": "legislator_name", "logicalType": "string", "physicalType": "Utf8", "description": "Public display name of the elected official or legislative committee sponsor."},
+        {"name": "district", "logicalType": "string", "physicalType": "Utf8", "description": "Most recent legislative district label."},
+        {"name": "state_federal", "logicalType": "integer", "physicalType": "Int64", "description": "LegiScan state vs. federal office indicator."},
+        {"name": "committee_sponsor", "logicalType": "integer", "physicalType": "Int64", "description": "1 when the sponsor row represents a legislative committee rather than an individual lawmaker."},
+        {"name": "committee_id", "logicalType": "integer", "physicalType": "Int64", "description": "LegiScan committee identifier when applicable."},
+        {"name": "first_seen_year", "logicalType": "integer", "physicalType": "Int64", "description": "Earliest legislative session start year observed."},
+        {"name": "last_seen_year", "logicalType": "integer", "physicalType": "Int64", "description": "Latest legislative session end year observed."},
+        {"name": "sessions_seen_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "Number of distinct LegiScan sessions in which the official appears.", "required": true},
+        {"name": "parties_seen", "logicalType": "string", "physicalType": "Utf8", "description": "Pipe-delimited distinct party labels observed across sessions."},
+        {"name": "roles_seen", "logicalType": "string", "physicalType": "Utf8", "description": "Pipe-delimited distinct roles observed across sessions."},
+        {"name": "districts_seen", "logicalType": "string", "physicalType": "Utf8", "description": "Pipe-delimited distinct legislative district labels observed across sessions."}
+      ]
+    }
+  ]
+}
