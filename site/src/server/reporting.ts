@@ -71,18 +71,20 @@ export function buildMissingFinding(store: CoreStore): FindingDetail | null {
   if (low.length === 0) return null;
 
   const cutPct = Math.round(LOW_REPORTING_THRESHOLD * 100);
-  const scoreOf = (abbr: string, yr: number) =>
-    cleanNumeric(store.scoreStateByStateYear.get(`${yr}:${abbr}`)?.reported_of_applicable_share, { maxRate: 1 });
   // Surveys add questions, so scores of different years can be compared only on the questions that all of them asked. A state
   // without a score on those has none to compare. Its whole score is of other questions, and would look like a fall.
-  const [same] = low.flatMap((s) => sameQuestions(store, s.stateAbbr, year) ?? []);
-  const comparable = same ? (abbr: string, yr: number) => sameQuestions(store, abbr, yr)?.mainAnswered ?? null : scoreOf;
-  const longerSurvey = 'Later surveys have more questions, so a lower score can also come from that.';
+  const comparable = (abbr: string, yr: number) => sameQuestions(store, abbr, yr)?.mainAnswered ?? null;
+  const [same] = store.reportingTrend.same.values();
+  const sameOnes = `the ${same ? `${same.mainQuestions} ` : ''}main questions that every survey asked`;
+  const longerSurvey = 'Later surveys have more questions, so years can be compared only on the ones that every survey asked.';
   const pct = (v: number | null) => (v === null ? 'No score' : formatMeasureValue(v, 'score'));
   const priorYear = [...years].reverse().find((y) => y < year) ?? null;
 
-  const series: TimeSeriesPoint[] = years.map((yr) => {
-    const q = computeQuantiles(rep.states.map((s) => comparable(s.stateAbbr, yr)));
+  // The same states every year, so that the typical one doesn't move because a state has no score in one of them.
+  const inEveryYear = rep.states.filter((s) => years.every((yr) => comparable(s.stateAbbr, yr) !== null));
+  const hasTrend = inEveryYear.length >= FINDING_RULES.minYearCoverage * rep.states.length;
+  const series: TimeSeriesPoint[] = (hasTrend ? years : []).map((yr) => {
+    const q = computeQuantiles(inEveryYear.map((s) => comparable(s.stateAbbr, yr)));
     return { year: yr, value: q?.median ?? null, peerMedian: null, peerP25: q?.p25 ?? null, peerP75: q?.p75 ?? null };
   });
 
@@ -90,7 +92,7 @@ export function buildMissingFinding(store: CoreStore): FindingDetail | null {
     .map((s) => median((store.countiesByYear.get(year) ?? []).filter((c) => c.stateAbbr === s.stateAbbr).map((c) => c.reportingPct)))
     .filter(isPresent);
   const lowCountyStates = countyMedians.filter((m) => m < LOW_REPORTING_THRESHOLD).length;
-  const priorScores = priorYear === null ? [] : low.map((s) => scoreOf(s.stateAbbr, priorYear)).filter(isPresent);
+  const priorScores = priorYear === null ? [] : low.map((s) => comparable(s.stateAbbr, priorYear)).filter(isPresent);
   const lowBefore = priorScores.filter((v) => v < LOW_REPORTING_THRESHOLD).length;
   const withErrata = low.filter((s) =>
     (store.errataByState.get(s.stateAbbr) ?? []).some((e) => erratumMatchesPlace(e, { stateAbbr: s.stateAbbr, year })),
@@ -116,9 +118,9 @@ export function buildMissingFinding(store: CoreStore): FindingDetail | null {
       priorYear === null ? 'The election before' : `State reporting scores, ${priorYear}`,
       priorScores.length === 0 ? null : lowBefore * 2 > priorScores.length,
       priorScores.length === 0
-        ? 'There is no earlier score to compare with.'
-        : `${lowBefore} of these states were also below ${cutPct} in ${priorYear}.`,
-      `n=${priorScores.length} with a ${priorYear ?? 'prior'} score.`,
+        ? 'There is no earlier score on the same questions to compare with.'
+        : `${lowBefore} of these states ${lowBefore === 1 ? 'was' : 'were'} also below ${cutPct} in ${priorYear}, on the questions that every survey asked.`,
+      `n=${priorScores.length} with a ${priorYear ?? 'prior'} score on those questions.`,
     ),
     makeCheck(
       'known-errors',
@@ -174,15 +176,16 @@ export function buildMissingFinding(store: CoreStore): FindingDetail | null {
     denominator: null,
     reportingScore: rep.median,
     series,
-    seriesLabel: same ? 'Typical state, same questions each year' : 'Median state reporting score',
-    seriesDescription:
-      (same
-        ? `The typical state's reporting score, ${yearSpan(years)}, on the ${same.mainQuestions} main questions that every one of these surveys asked. We leave newer ones out, so that a longer survey doesn't look like a fall.`
-        : `The typical state's reporting score, ${yearSpan(years)}. ${longerSurvey}`) + ' The band shows where the middle half of states fall.',
+    seriesLabel: 'Typical state, same questions each year',
+    seriesDescription: hasTrend
+      ? `The typical state's reporting score, ${yearSpan(years)}, on ${sameOnes}. We leave newer ones out, so that a longer survey doesn't look like a fall. The band shows where the middle half of states fall.`
+      : `${longerSurvey} We have scores on those for too few states.`,
     csvExportUrl: `/api/findings/${id}/export.csv`,
     stateMultiples: {
       heading: 'Which states left the most out?',
-      description: `Each state below ${cutPct} in every 100 in ${year}, and how its score moved since ${years[0]}${same ? ` on the ${same.mainQuestions} questions that every survey asked` : ''}.${same ? '' : ` ${longerSurvey}`}`,
+      description:
+        `Each state below ${cutPct} in every 100 in ${year}, with its score. ` +
+        (low.some((s) => years.some((yr) => comparable(s.stateAbbr, yr) !== null)) ? `Its line shows how it moved since ${years[0]} on ${sameOnes}.` : `${longerSurvey} We have no scores on those for these states.`),
       unit: 'score',
       initialVisibleCount: 8,
       items: low.map((s) => {
@@ -195,6 +198,7 @@ export function buildMissingFinding(store: CoreStore): FindingDetail | null {
         return {
           stateAbbr: s.stateAbbr,
           stateName: s.stateName,
+          headline: pct(s.reported),
           eventYear: null,
           tag: now === null ? 'NO SCORE ON THE SAME QUESTIONS' : onlyNewer ? 'LOW ON NEWER QUESTIONS' : dropped ? `FELL BELOW ${cutPct}%` : improved ? 'ROSE, STILL LOW' : before === null ? 'NO EARLIER SCORE' : `STAYED BELOW ${cutPct}%`,
           tone: now === null || onlyNewer || before === null ? ('neutral' as const) : improved ? ('blue' as const) : ('orange' as const),

@@ -5,6 +5,7 @@ import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
+import { StateMultiplesGrid } from '../client/components/Charts.js';
 import { DataPanels } from '../client/components/DataPanels.js';
 import { buildCoreStoreFromTables, type CoreStoreTableInputs } from './data-service.js';
 import { buildMissingFinding } from './reporting.js';
@@ -110,9 +111,14 @@ const SCORES: Array<[state: State, before: number, now: number, sameBefore: numb
   ['IA', 0.7, 0.5, 0.71, 0.56],
   ['OH', 0.95, 0.95, 0.95, 0.95],
 ];
+/** Each state has one county, with the state's score. */
+const countyOf = (State_Abbr: State) => ({ State_Abbr, county_fips_2022: `${fipsOf[State_Abbr]}001` });
 const scored = {
-  timeseries: SCORES.map(([State_Abbr]) => ({ Year: 2024, State_Abbr, FIPSCode: `${fipsOf[State_Abbr]}00100000`, county_fips: `${fipsOf[State_Abbr]}001`, regist_tot: 1000 })),
-  scoreState: SCORES.flatMap(([State_Abbr, before, now]) => [{ Year: 2022, State_Abbr, reported_of_applicable_share: before }, { Year: 2024, State_Abbr, reported_of_applicable_share: now }]),
+  dimCounties: SCORES.map(([abbr]) => ({ ...countyOf(abbr), county_name: `${NAMES[abbr]} County` })),
+  mart3: SCORES.map(([abbr]) => ({ ...countyOf(abbr), Year: 2024 })),
+  scoreJuris: SCORES.map(([abbr, , now]) => ({ ...countyOf(abbr), Year: 2024, reported_of_applicable_share: now })),
+  // Planted: a territory with the lowest score, which no list or typical state has.
+  scoreState: [...SCORES, ['PR', 0.1, 0.1] as const].flatMap(([State_Abbr, before, now]) => [{ Year: 2022, State_Abbr, reported_of_applicable_share: before }, { Year: 2024, State_Abbr, reported_of_applicable_share: now }]),
 };
 
 test('a longer survey never reads as a fall in the finding about missing answers', () => {
@@ -122,13 +128,16 @@ test('a longer survey never reads as a fall in the finding about missing answers
     reportingTrend: SCORES.flatMap(([abbr, , , before, now]) => [trendRow('every_survey', 2022, abbr, 0.1, 0, before), trendRow('every_survey', 2024, abbr, 0.1, 0, now)]),
   }))!;
   const { items, description } = finding.stateMultiples!;
-  assert.deepEqual(items.map((i) => [i.stateAbbr, i.tag, i.beforeValue, i.afterValue]), [
-    ['IA', 'STAYED BELOW 80%', 0.71, 0.56],
-    ['AL', 'FELL BELOW 80%', 0.83, 0.67],
-    ['GA', 'LOW ON NEWER QUESTIONS', 0.99, 0.985],
+  assert.deepEqual(items.map((i) => [i.stateAbbr, i.headline, i.tag, i.beforeValue, i.afterValue]), [
+    ['IA', '50%', 'STAYED BELOW 80%', 0.71, 0.56],
+    ['AL', '60%', 'FELL BELOW 80%', 0.83, 0.67],
+    ['GA', '75%', 'LOW ON NEWER QUESTIONS', 0.99, 0.985],
   ]);
+  // Two of the three had a score below 80 in 2022, but only Iowa on the questions of every survey.
+  const before = finding.checks.find((c) => c.id === 'election-before')!;
+  assert.deepEqual([before.verdict, before.plainSummary], ['differs', '1 of these states was also below 80 in 2022, on the questions that every survey asked.']);
   assert.deepEqual(finding.series.map((p) => p.value!.toFixed(2)), ['0.89', '0.81']);
-  assert.match(description, /on the 31 questions that every survey asked/);
+  assert.match(description, /on the 31 main questions that every survey asked/);
   assert.match(finding.seriesDescription!, /We leave newer ones out/);
   // The score itself still counts every main question of its year.
   assert.match(finding.title, /^3 states left more than a fifth of the federal election survey's main questions unanswered in 2024$/);
@@ -155,15 +164,44 @@ test('a state without a score on the same questions is not compared by its score
   assert.deepEqual(items.map((i) => [i.stateAbbr, i.tag, i.afterValue]), [
     ['IA', 'NO SCORE ON THE SAME QUESTIONS', null], ['AL', 'FELL BELOW 80%', 0.6], ['GA', 'LOW ON NEWER QUESTIONS', 0.985],
   ]);
-  assert.match(description, /on the 31 questions that every survey asked/);
+  assert.match(description, /on the 31 main questions that every survey asked/);
 });
 
-test('until the table is out, the finding says that the survey also got longer', () => {
-  const finding = buildMissingFinding(storeWith(scored))!;
-  for (const text of [finding.seriesDescription!, finding.stateMultiples!.description]) {
-    assert.match(text, /Later surveys have more questions, so a lower score can also come from that\./);
+test("a state's comparison comes from its own scores on the same questions, whatever other states have", () => {
+  const rows = (abbr: State, ...scores: Array<[year: number, share: number]>) => scores.map(([year, share]) => trendRow('every_survey', year, abbr, share));
+  const findingWith = (reportingTrend: ReturnType<typeof rows>) => buildMissingFinding(storeWith({
+    ...scored,
+    scoreState: [...scored.scoreState.filter((r) => r.State_Abbr !== 'AL'), ...[[2022, 0.92], [2024, 0.65]].map(([Year, share]) => ({ Year: Year!, State_Abbr: 'AL' as const, reported_of_applicable_share: share! }))],
+    reportingTrend,
+  }))!;
+  const alabama = rows('AL', [2022, 0.86]);
+  // Its score on all questions fell from 92% to 65%, and this year's survey was longer. That is never shown as a fall.
+  for (const others of [[], rows('GA', [2024, 0.985]), rows('GA', [2022, 0.99], [2024, 0.985]), [...rows('IA', [2022, 0.71], [2024, 0.56]), ...rows('OH', [2022, 0.95], [2024, 0.95])]]) {
+    const { stateMultiples } = findingWith([...alabama, ...others]);
+    const { stateName, headline, tag, tone, formattedBefore, formattedAfter, points } = stateMultiples!.items.find((i) => i.stateAbbr === 'AL')!;
+    assert.deepEqual([headline, tag, tone, formattedBefore, formattedAfter, points.map((p) => p.value)], ['65%', 'NO SCORE ON THE SAME QUESTIONS', 'neutral', '86%', 'No score', [0.86, null]]);
+    const card = renderToStaticMarkup(<MemoryRouter><StateMultiplesGrid section={stateMultiples!} /></MemoryRouter>).split('<a ').find((a) => a.includes(stateName))!;
+    assert.match(card, /Alabama<\/span><span[^>]*>65%<\/span>.*Before: 86%<\/span><span>Latest: No score/);
   }
-  assert.equal(finding.seriesLabel, 'Median state reporting score');
+
+  // The typical state is of the same states in every year, and of most states: one state alone isn't typical.
+  const line = (trend: ReturnType<typeof rows>) => findingWith(trend).series.map((p) => [p.year, p.value]);
+  assert.deepEqual(line(alabama), []);
+  assert.deepEqual(line([...alabama, ...rows('GA', [2022, 0.99], [2024, 0.985])]), []);
+  const both = [...rows('GA', [2022, 0.9], [2024, 0.8]), ...rows('OH', [2022, 0.7], [2024, 0.6]), ...rows('PR', [2022, 0.1], [2024, 0.1])];
+  assert.deepEqual(line(both), [[2022, 0.8], [2024, 0.7]]);
+  assert.deepEqual(line([...alabama, ...both, ...rows('IA', [2024, 0.1])]), [[2022, 0.8], [2024, 0.7]]);
+});
+
+test('without the table, the finding lists the states with their scores and compares no years', () => {
+  const finding = buildMissingFinding(storeWith(scored))!;
+  const { description, items } = finding.stateMultiples!;
+  assert.deepEqual(items.map((i) => [i.stateAbbr, i.headline, i.beforeValue, i.afterValue]), [['IA', '50%', null, null], ['AL', '60%', null, null], ['GA', '75%', null, null]]);
+  assert.deepEqual(finding.series, []);
+  for (const text of [finding.seriesDescription!, description]) {
+    assert.match(text, /Later surveys have more questions, so years can be compared only on the ones that every survey asked/);
+  }
+  assert.equal(finding.checks.find((c) => c.id === 'election-before')!.verdict, 'no_data');
 });
 
 /** The offices that gave both parts: their voters, all their registrations, the ones of both parts, and the automatic ones. */

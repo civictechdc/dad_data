@@ -99,10 +99,8 @@ test('missing data question & finding exclude territories consistently (50 state
   const below80Kpi = missing.kpis.find((k) => k.label === 'States below 80%');
   assert.ok(below80Kpi);
   assert.equal(below80Kpi.value, `${home.reportingSummary.statesBelow80} states`);
-  // 2022 50-states+DC median is ~0.8707 vs 0.8663 with territories
-  const pt2022 = finding.series.find((s) => s.year === 2022);
-  assert.ok(pt2022 && pt2022.value !== null && pt2022.value > 0.869, `expected 50+DC 2022 median >0.869, got ${pt2022?.value}`);
-  assert.ok(finding.seriesLabel && /median/i.test(finding.seriesLabel));
+  assert.equal(finding.peerCount, 51);
+  assert.equal(Math.round(finding.value! * 1000) / 10, home.reportingSummary.medianPct);
 });
 
 test('equipment question RLA count aligns with authorized-or-required statute panel and excludes territories from breakdown', async () => {

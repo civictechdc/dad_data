@@ -115,6 +115,8 @@ export interface FindingCardSummary {
 export interface StateMultipleItem {
   stateAbbr: string;
   stateName: string;
+  /** The number beside the name, where it isn't the line's latest one. */
+  headline?: string;
   eventYear: number | null;
   tag: string;
   tone: 'orange' | 'blue' | 'neutral';

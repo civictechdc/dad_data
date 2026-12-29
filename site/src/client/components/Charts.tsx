@@ -1195,7 +1195,7 @@ export function StateMultiplesGrid({ section }: { section: StateMultiplesSection
                     {item.stateName}
                   </span>
                   <span className="font-mono-data text-[12px] font-semibold text-[var(--ink)] shrink-0">
-                    {item.formattedAfter}
+                    {item.headline ?? item.formattedAfter}
                   </span>
                 </div>
 
