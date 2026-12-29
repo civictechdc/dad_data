@@ -25,7 +25,7 @@ import {
   type EricNoticeStateRow,
   type NcMailRaceInputRow,
 } from './mail-roll-essay.js';
-import { MailVoterRollEssay } from '../client/components/MailVoterRollEssay.js';
+import { EricEssayAct2, MailVoterRollEssay } from '../client/components/MailVoterRollEssay.js';
 
 const SAMPLE_COUNTIES: readonly CountyMailExposureRow[] = [
   {
@@ -669,10 +669,137 @@ test('Act 2 compares unanswered notices in the same states without narrowing the
     assert.equal(group.unreturnedShare2020, 20 / 200);
     assert.equal(group.unreturnedShare2024, 90 / 300);
     assert.equal(group.unreturnedStateCount, 2);
+    assert.deepEqual(group.unreturnedSensitivity?.states.map(s => s.stateAbbr), ['FL', 'TX']);
+    assert.deepEqual(group.unreturnedSensitivity?.drivers.map(d => d.stateAbbr), ['FL']);
     assert.ok(Math.abs(group.unreturnedDeltaPp! - 20) < 1e-10);
     const html = renderToStaticMarkup(React.createElement(MemoryRouter, null,
       React.createElement(MailVoterRollEssay, { act1: { counties: [], ncRaceRows: [] }, act2: input })));
     assert.ok(html.includes(`Unanswered notices (2 of ${states} states)`));
     assert.match(html, /10\.0% \(20 of 200\) in 2020 and 30\.0% \(90 of 300\) in 2024/);
   }
+});
+
+type Report = [unanswered: number, pairedSent: number, registered?: number, allSent?: number];
+
+function noticePair(stateAbbr: string, stateName: string, first: Report, last: Report): EricNoticeStateRow[] {
+  return ([2020, 2024] as const).map(year => {
+    const [unanswered, sent, registeredVoters = 1_000, confnotcTot = sent] = year === 2020 ? first : last;
+    return {
+      year, stateAbbr, stateName, ericGroup: 'never_eric', registeredVoters, confnotcTot,
+      confnotcUnret: unanswered, pairedUnretNum: unanswered, pairedUnretDen: sent, movedRemovals: null,
+    };
+  });
+}
+
+function renderNotices(rows: EricNoticeStateRow[]) {
+  return renderToStaticMarkup(React.createElement(MemoryRouter, null,
+    React.createElement(EricEssayAct2, { input: { rows } })));
+}
+
+test('The eight matched never-ERIC states reverse direction without Montana in both years', () => {
+  // Topic loader, release 3de84c1f6087. Some offices in Arkansas and South Dakota reported only sent counts.
+  const rows = [
+    ...noticePair('AR', 'Arkansas', [263149, 432798, 1738614], [357629, 484452, 1809896, 491074]),
+    ...noticePair('MT', 'Montana', [69633, 107111, 747439], [754068, 781886, 777956]),
+    ...noticePair('NC', 'North Carolina', [563120, 873911, 7372608], [424361, 707618, 7854464]),
+    ...noticePair('NE', 'Nebraska', [87110, 160117, 1266730], [68111, 123673, 1263487]),
+    ...noticePair('NH', 'New Hampshire', [10234, 15180, 1087145], [9649, 11521, 1008952]),
+    ...noticePair('OK', 'Oklahoma', [131617, 181034, 2259107], [227222, 326603, 2442211]),
+    ...noticePair('SD', 'South Dakota', [5084, 17744, 632968], [5604, 18394, 683847, 18449]),
+    ...noticePair('TN', 'Tennessee', [92832, 137130, 4436727], [114820, 280046, 4825601]),
+  ];
+  const group = buildAct2VoterRollEssay({ rows }).slopeGroups.find(g => g.group === 'never_eric')!;
+  const check = group.unreturnedSensitivity;
+  assert.ok(check);
+  assert.equal(check.pooledShare2020, 1_222_779 / 1_925_025);
+  assert.equal(check.pooledShare2024, 1_961_464 / 2_734_193);
+  assert.deepEqual(check.states.map(s => s.stateAbbr), ['AR', 'MT', 'NC', 'NE', 'NH', 'OK', 'SD', 'TN']);
+  // Leaving out North Carolina amplifies the rise. It does not account for the rise.
+  assert.deepEqual(check.drivers.map(d => d.stateAbbr), ['MT']);
+  const driver = check.drivers[0]!;
+  assert.equal(driver.stateName, 'Montana');
+  assert.equal(driver.reversesDirection, true);
+  assert.equal(driver.withoutShare2020, 1_153_146 / 1_817_914);
+  assert.equal(driver.withoutShare2024, 1_207_396 / 1_952_307);
+  assert.equal(driver.sentShare2020, 107_111 / 1_925_025);
+  assert.equal(driver.unansweredShare2020, 69_633 / 1_222_779);
+  assert.equal(driver.sentShare2024, 781_886 / 2_734_193);
+  assert.equal(driver.unansweredShare2024, 754_068 / 1_961_464);
+
+  const html = renderNotices(rows);
+  const text = html.replace(/<[^>]+>/g, '');
+  assert.match(text, /63\.5% \(1,222,779 of 1,925,025\) in 2020 and 71\.7% \(1,961,464 of 2,734,193\) in 2024/);
+  assert.match(text, /Without Montana, the unanswered share fell from 63\.4% in 2020 to 61\.8% in 2024/);
+  assert.match(text, /Montana offices included in the 2024 address-check rate reported 781,886 notices sent and 777,956 registered voters/);
+  assert.match(text, /Unusual, not proven wrong/);
+  assert.doesNotMatch(text, /Inconsistent|Without North Carolina/);
+  const details = html.match(/<details\b[\s\S]*?<\/details>/g) ?? [];
+  assert.equal(details.length, 1);
+  assert.match(details[0]!, /Show the numbers by state/);
+  assert.match(details[0]!, /Montana accounted for 28\.6% of notices sent and 38\.4% of unanswered notices/);
+  assert.match(details[0]!, /Montana.*69,633 of 107,111.*754,068 of 781,886/);
+  assert.match(details[0]!, /Arkansas.*357,629 of 484,452/);
+  assert.match(details[0]!, /href="\/data\/timeseries"/);
+  assert.match(details[0]!, /href="\/how-we-know#errata"/);
+  assertPlainEnglishEssayCopy(text);
+});
+
+test('A decline can depend on one state without reversing, even with zero unanswered at the end', () => {
+  const rows = [
+    ...noticePair('NV', 'Nevada', [90, 100], [0, 100]),
+    ...noticePair('MD', 'Maryland', [10, 100], [0, 100]),
+  ].map(r => ({ ...r, ericGroup: 'eric_stayed' as const }));
+  const group = buildAct2VoterRollEssay({ rows }).slopeGroups.find(g => g.group === 'eric_stayed')!;
+  const check = group.unreturnedSensitivity;
+  assert.ok(check);
+  assert.deepEqual(check.drivers.map(d => d.stateAbbr), ['NV']);
+  const driver = check.drivers[0]!;
+  assert.equal(driver.reversesDirection, false);
+  assert.equal(driver.withoutShare2020, 0.1);
+  assert.equal(driver.withoutShare2024, 0);
+  assert.equal(driver.unansweredShare2024, null);
+  assert.doesNotMatch(renderNotices(rows), /NaN|Infinity/);
+});
+
+test('Each qualifying state is omitted independently and shares a single breakdown', () => {
+  const rows = [
+    ...noticePair('AR', 'Arkansas', [10, 100], [50, 100]),
+    ...noticePair('NC', 'North Carolina', [10, 100], [60, 100]),
+    ...noticePair('NE', 'Nebraska', [80, 100], [40, 100]),
+  ];
+  const html = renderNotices(rows);
+  const text = html.replace(/<[^>]+>/g, '');
+  assert.match(text, /Without Arkansas, the unanswered share rose from 45\.0% in 2020 to 50\.0% in 2024/);
+  assert.match(text, /Without North Carolina, the unanswered share was 45\.0% in both years/);
+  assert.doesNotMatch(text, /Without Nebraska/);
+  assert.equal(html.match(/<details\b/g)?.length, 1);
+});
+
+test('No driver for a shared trend, exactly half, no net change or just one matched state', () => {
+  const first = noticePair('AR', 'Arkansas', [10, 100], [40, 100]);
+  for (const rows of [
+    [...first, ...noticePair('NC', 'North Carolina', [30, 100], [60, 100])],
+    // 10% to 30% pooled, 20% to 30% without Arkansas. Subtracting rounded floats can flag this tie.
+    [...noticePair('AR', 'Arkansas', [0, 100], [30, 100]), ...noticePair('NC', 'North Carolina', [20, 100], [30, 100])],
+    [...first, ...noticePair('NC', 'North Carolina', [40, 100], [10, 100])],
+    first,
+  ]) {
+    const group = buildAct2VoterRollEssay({ rows }).slopeGroups.find(g => g.group === 'never_eric')!;
+    assert.equal(group.unreturnedStateCount, rows.length / 2);
+    assert.equal(group.unreturnedSensitivity, null);
+    assert.doesNotMatch(renderNotices(rows), /Without |NaN|Infinity/);
+  }
+});
+
+test('A fractional count cannot enter either year of the paired comparison', () => {
+  const rows = [
+    ...noticePair('AR', 'Arkansas', [10, 100], [20, 100]),
+    ...noticePair('NC', 'North Carolina', [0, 100], [99.5, 100]),
+  ];
+  const group = buildAct2VoterRollEssay({ rows }).slopeGroups.find(g => g.group === 'never_eric')!;
+  assert.equal(group.stateCount, 2);
+  assert.equal(group.unreturnedStateCount, 1);
+  assert.equal(group.unreturnedShare2020, 0.1);
+  assert.equal(group.unreturnedShare2024, 0.2);
+  assert.equal(group.unreturnedSensitivity, null);
 });

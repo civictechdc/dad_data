@@ -46,6 +46,35 @@ export interface NoticeAccountingAnomaly {
   readonly plainExplanation: string;
 }
 
+interface NoticeCounts {
+  readonly unanswered: number;
+  readonly sent: number;
+}
+
+interface MatchedNoticeState {
+  readonly stateAbbr: string;
+  readonly stateName: string;
+  readonly before: NoticeCounts;
+  readonly after: NoticeCounts;
+  readonly totalSent2024: number;
+  readonly registeredVoters2024: number;
+}
+
+interface NoticeSensitivity {
+  readonly pooledShare2020: number;
+  readonly pooledShare2024: number;
+  readonly states: readonly MatchedNoticeState[];
+  readonly drivers: readonly (MatchedNoticeState & {
+    readonly reversesDirection: boolean;
+    readonly withoutShare2020: number;
+    readonly withoutShare2024: number;
+    readonly sentShare2020: number;
+    readonly sentShare2024: number;
+    readonly unansweredShare2020: number | null;
+    readonly unansweredShare2024: number | null;
+  })[];
+}
+
 export interface EricSlopeGroupSummary {
   readonly group: EricGroup;
   readonly label: string;
@@ -57,6 +86,7 @@ export interface EricSlopeGroupSummary {
   readonly unreturnedShare2020: number | null;
   readonly unreturnedShare2024: number | null;
   readonly unreturnedDeltaPp: number | null;
+  readonly unreturnedSensitivity: NoticeSensitivity | null;
   readonly totalNotices2020: number;
   readonly totalNotices2024: number;
   readonly pairedSent2020: number | null;
@@ -145,12 +175,50 @@ function hasNoticeRate(r: EricNoticeStateRow): r is NoticeRateRow {
   return isFiniteNonNeg(r.confnotcTot) && isFiniteNonNeg(r.registeredVoters) && r.registeredVoters > 0;
 }
 
-function unansweredCounts(r: NoticeRateRow) {
+function unansweredCounts(r: NoticeRateRow): NoticeCounts | null {
   // An impossible county is already outside this pair. Keep its clean siblings.
   const { pairedUnretNum: n, pairedUnretDen: d } = r;
   if (isImpossibleNoticeFiling(r) || !isFiniteNonNeg(n) || !isFiniteNonNeg(d) ||
+    !Number.isSafeInteger(n) || !Number.isSafeInteger(d) ||
     d === 0 || n > d || d > r.confnotcTot || n !== r.confnotcUnret) return null;
   return { unanswered: n, sent: d };
+}
+
+// Compare fractions exactly. A floating-point subtraction can push an exact half over the threshold.
+function shareChange(before: NoticeCounts, after: NoticeCounts) {
+  const a = BigInt(before.sent), b = BigInt(after.sent);
+  return { numerator: BigInt(after.unanswered) * a - BigInt(before.unanswered) * b, denominator: a * b };
+}
+
+function noticeSensitivity(
+  states: readonly MatchedNoticeState[], before: NoticeCounts, after: NoticeCounts,
+): NoticeSensitivity | null {
+  if (states.length < 2) return null;
+  const pooled = shareChange(before, after);
+  if (pooled.numerator === 0n) return null;
+  const omit = (total: NoticeCounts, part: NoticeCounts) =>
+    ({ unanswered: total.unanswered - part.unanswered, sent: total.sent - part.sent });
+  const drivers = states.flatMap(state => {
+    const first = omit(before, state.before);
+    const last = omit(after, state.after);
+    const rest = shareChange(first, last);
+    // Less than half the original change remains in its original direction, including a reversal.
+    const twiceRemaining = 2n * rest.numerator * pooled.denominator;
+    const original = pooled.numerator * rest.denominator;
+    if (original > 0n ? twiceRemaining >= original : twiceRemaining <= original) return [];
+    return [{
+      ...state,
+      reversesDirection: rest.numerator * pooled.numerator < 0n,
+      withoutShare2020: first.unanswered / first.sent, withoutShare2024: last.unanswered / last.sent,
+      sentShare2020: state.before.sent / before.sent, sentShare2024: state.after.sent / after.sent,
+      unansweredShare2020: before.unanswered ? state.before.unanswered / before.unanswered : null,
+      unansweredShare2024: after.unanswered ? state.after.unanswered / after.unanswered : null,
+    }];
+  });
+  return drivers.length ? {
+    pooledShare2020: before.unanswered / before.sent, pooledShare2024: after.unanswered / after.sent,
+    states, drivers,
+  } : null;
 }
 
 export function buildAct2VoterRollEssay(input: Act2VoterRollInput): Act2VoterRollModel {
@@ -219,14 +287,18 @@ export function buildAct2VoterRollEssay(input: Act2VoterRollInput): Act2VoterRol
     const matched = states.flatMap(({ before, after }) => {
       const first = unansweredCounts(before);
       const last = unansweredCounts(after);
-      return first && last ? [{ before: first, after: last }] : [];
+      return first && last ? [{
+        stateAbbr: after.stateAbbr, stateName: after.stateName, before: first, after: last,
+        totalSent2024: after.confnotcTot, registeredVoters2024: after.registeredVoters,
+      }] : [];
     });
     function totals(side: 'before' | 'after') {
       const sent = states.reduce((sum, state) => sum + state[side].confnotcTot, 0);
       const registered = states.reduce((sum, state) => sum + state[side].registeredVoters, 0);
       const { numerator: unreturned, denominator: pairedSent, rate: unreturnedShare } =
         sumPairedRatio(matched, state => state[side].unanswered, state => state[side].sent);
-      return { sent, rate: registered ? sent / registered : null, unreturned, pairedSent, unreturnedShare };
+      const counts = unreturned === null || pairedSent === null ? null : { unanswered: unreturned, sent: pairedSent };
+      return { sent, rate: registered ? sent / registered : null, counts, unreturnedShare };
     }
     const a = totals('before');
     const b = totals('after');
@@ -235,9 +307,10 @@ export function buildAct2VoterRollEssay(input: Act2VoterRollInput): Act2VoterRol
       noticeRate2020: a.rate, noticeRate2024: b.rate, deltaPp: difference(a.rate, b.rate),
       unreturnedShare2020: a.unreturnedShare, unreturnedShare2024: b.unreturnedShare,
       unreturnedDeltaPp: difference(a.unreturnedShare, b.unreturnedShare),
+      unreturnedSensitivity: a.counts && b.counts ? noticeSensitivity(matched, a.counts, b.counts) : null,
       totalNotices2020: a.sent, totalNotices2024: b.sent,
-      pairedSent2020: a.pairedSent, pairedSent2024: b.pairedSent,
-      pairedUnreturned2020: a.unreturned, pairedUnreturned2024: b.unreturned,
+      pairedSent2020: a.counts?.sent ?? null, pairedSent2024: b.counts?.sent ?? null,
+      pairedUnreturned2020: a.counts?.unanswered ?? null, pairedUnreturned2024: b.counts?.unanswered ?? null,
     };
   }
   const slopeGroups = [summarizeGroup('eric_exit'), summarizeGroup('eric_stayed'), summarizeGroup('never_eric')];

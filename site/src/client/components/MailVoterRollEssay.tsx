@@ -1,11 +1,11 @@
 import React, { useId, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { INCONSISTENT } from '../../inconsistent';
+import { INCONSISTENT, UNUSUAL } from '../../inconsistent';
 import { countyPath, statePath } from '../../places';
 import {
   ACT1_COPY, ACT2_COPY, buildAct1MailEssay, buildAct2VoterRollEssay, buildDeadlineCells, lateByDistance, lookupZipMailExposure,
   type Act1MailEssayInput, type Act1MailEssayModel, type Act2VoterRollInput, type Act2VoterRollModel,
-  type CureAdjustmentMode, type DeadlineDistanceCell, type MailExposureMode,
+  type CureAdjustmentMode, type DeadlineDistanceCell, type EricSlopeGroupSummary, type MailExposureMode,
 } from '../../server/mail-roll-essay';
 import { count, CountyLink, CountyNumbers, dropBox, ExitNumbers, pct, RaceNumbers } from './EssayNumbers';
 import { UnknownsBox } from './UiPrimitives';
@@ -282,6 +282,65 @@ function labelPositions(values: number[]) {
   return result;
 }
 
+function shareChangeText(before: number, after: number) {
+  const digits = before !== after && pct(before) === pct(after) ? 2 : 1;
+  const start = pct(before, digits), end = pct(after, digits);
+  if (start === end) return `was ${start} in both years`;
+  return `${after > before ? 'rose' : 'fell'} from ${start} in 2020 to ${end} in 2024`;
+}
+
+function UnansweredNotices({ group: g }: { group: EricSlopeGroupSummary }) {
+  if (!g.unreturnedStateCount) return <p className={detail}>No states in this group reported comparable unanswered counts in both years.</p>;
+  const check = g.unreturnedSensitivity;
+  return <>
+    <p className={detail}>
+      Unanswered notices ({g.unreturnedStateCount} of {g.stateCount} {g.stateCount === 1 ? 'state' : 'states'}) ·{' '}
+      {pct(g.unreturnedShare2020)} ({count(g.pairedUnreturned2020)} of {count(g.pairedSent2020)}) in 2020 and{' '}
+      {pct(g.unreturnedShare2024)} ({count(g.pairedUnreturned2024)} of {count(g.pairedSent2024)}) in 2024.
+    </p>
+    {check && <div className="border-l-2 border-dashed border-[var(--ink-muted)] pl-3 space-y-1 text-[14px]">
+      {check.drivers.map(d => (
+        <p className="m-0" key={d.stateAbbr}>
+          <strong>Without {d.stateName},</strong> the unanswered share {shareChangeText(d.withoutShare2020, d.withoutShare2024)}.
+          {d.totalSent2024 > d.registeredVoters2024 && <>
+            {' '}The {d.stateName} offices included in the 2024 address-check rate reported {count(d.totalSent2024)} notices sent and {count(d.registeredVoters2024)} registered voters.
+            {' '}<em>{UNUSUAL}.</em>
+          </>}
+        </p>
+      ))}
+      <details className="group">
+        <summary className="cursor-pointer min-h-[44px] py-3 font-medium text-[var(--blue)]">
+          <span className="group-open:hidden">Show the numbers by state</span>
+          <span className="hidden group-open:inline">Hide the numbers by state</span>
+          <span className="sr-only"> for {g.label}</span>
+        </summary>
+        <p className={detail}>
+          We left out one state at a time in both years. We show when that reverses the change or reduces it by more than half.
+        </p>
+        {check.drivers.map(d => d.unansweredShare2024 !== null && (
+          <p key={d.stateAbbr} className={detail}>
+            In 2024, {d.stateName} accounted for {pct(d.sentShare2024)} of notices sent and {pct(d.unansweredShare2024)} of unanswered notices in this comparison.
+          </p>
+        ))}
+        <p className="mt-3 mb-0 font-medium">Unanswered notices out of notices sent by offices that reported both counts</p>
+        <dl className="m-0 divide-y divide-[var(--line)]">
+          {check.states.map(s => (
+            <div key={s.stateAbbr} className="grid gap-x-3 py-2 lg:grid-cols-[1fr_2fr_2fr]">
+              <dt className="font-semibold">{s.stateName}</dt>
+              <dd>2020 · {count(s.before.unanswered)} of {count(s.before.sent)} ({pct(s.before.unanswered / s.before.sent)})</dd>
+              <dd>2024 · {count(s.after.unanswered)} of {count(s.after.sent)} ({pct(s.after.unanswered / s.after.sent)})</dd>
+            </div>
+          ))}
+        </dl>
+        <div className="flex flex-wrap gap-x-4">
+          <Link className="inline-flex items-center min-h-[44px]" to="/data/timeseries">See the original office reports</Link>
+          <Link className="inline-flex items-center min-h-[44px]" to="/how-we-know#errata">See which counts we leave out</Link>
+        </div>
+      </details>
+    </div>}
+  </>;
+}
+
 function AddressChecks({ model }: { model: Act2VoterRollModel }) {
   const pairs = model.slopeGroups.flatMap(group => group.noticeRate2020 === null || group.noticeRate2024 === null
     ? [] : [{ group, start: group.noticeRate2020, end: group.noticeRate2024 }]);
@@ -330,13 +389,7 @@ function AddressChecks({ model }: { model: Act2VoterRollModel }) {
             <strong>{g.label} ({g.stateCount})</strong>
             {g.noticeRate2020 !== null && g.noticeRate2024 !== null ? <>
               <p className={detail}>Sent per 100 voters · {(g.noticeRate2020 * 100).toFixed(2)} in 2020 and {(g.noticeRate2024 * 100).toFixed(2)} in 2024.</p>
-              {g.unreturnedStateCount > 0 ? (
-                <p className={detail}>
-                  Unanswered notices ({g.unreturnedStateCount} of {g.stateCount} {g.stateCount === 1 ? 'state' : 'states'}) ·{' '}
-                  {pct(g.unreturnedShare2020)} ({count(g.pairedUnreturned2020)} of {count(g.pairedSent2020)}) in 2020 and{' '}
-                  {pct(g.unreturnedShare2024)} ({count(g.pairedUnreturned2024)} of {count(g.pairedSent2024)}) in 2024.
-                </p>
-              ) : <p className={detail}>No states in this group reported comparable unanswered counts in both years.</p>}
+              <UnansweredNotices group={g} />
             </> : <p className={detail}>No comparable reports.</p>}
           </li>
         ))}
