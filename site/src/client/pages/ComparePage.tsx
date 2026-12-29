@@ -2,10 +2,9 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api, type CountyOption } from '../api';
 import { TOPICS } from '../../server/topics';
-import { CompareTable, onOneBasis, type Group, type Place } from '../components/CompareTable';
+import { CompareTable, onOneBasis, sortMeasures, type Group, type Place } from '../components/CompareTable';
 import { ErrorState, LoadingState } from '../components/UiPrimitives';
-import { compareSortValues, nextSort, type SortState } from '../sort';
-import { standing } from '../../server/analytics';
+import { nextSort, type SortState } from '../sort';
 import { usePageTitle } from '../site';
 import { useLatest } from '../use-latest';
 
@@ -128,19 +127,8 @@ export function ComparePage() {
     for (const p of places) for (const m of p.measures) if (m.topicSlug === t.slug) labels.set(m.key, m.label);
     return { topic: t, rows: [...labels.entries()] };
   }).filter((g) => g.rows.length > 0);
-  // Measures come in different units, so a place's column sorts by how far each one is from typical there.
   const sortPlace = places.find((p) => p.id === sort?.key);
-  const sortedRows =
-    sort && (sortPlace || sort.key === 'measure')
-      ? rowsByTopic
-          .flatMap((g) => g.rows)
-          .map(([mk, label]) => {
-            const m = sortPlace?.measures.find((x) => x.key === mk);
-            return { row: [mk, label] as [string, string], by: sortPlace ? (m ? standing(m) : null) : label };
-          })
-          .sort((a, b) => compareSortValues(a.by, b.by, sort.dir))
-          .map((x) => x.row)
-      : null;
+  const sortedRows = sort && (sortPlace || sort.key === 'measure') ? sortMeasures(rowsByTopic.flatMap((g) => g.rows), sortPlace, sort.dir) : null;
   const groups: Group[] = sortedRows
     ? [{ topic: null, rows: sortedRows }]
     : rowsByTopic;

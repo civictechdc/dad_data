@@ -6,7 +6,7 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { readAllStates, readStateDetail, type AllStatesSummaryResponse } from '../client/api.js';
-import { CompareTable, onOneBasis, type Place } from '../client/components/CompareTable.js';
+import { CompareTable, onOneBasis, sortMeasures, type Place } from '../client/components/CompareTable.js';
 import { computeStateMetric, metricsByState, ownStateMetric } from './core-store.js';
 import { buildCoreStoreFromTables, stateTurnouts } from './data-service.js';
 import { exploreCsv, exploreData } from './explore.js';
@@ -113,6 +113,24 @@ test('places that a reader compares have one basis, though each state shows its 
   const apart = onOneBasis([compared('AL', 2024, 'uf_vep'), compared('GA', 2024)]);
   assert.deepEqual(apart.map((p) => p.measures[0]!.formattedValue), ['70.0%', 'No rate of eligible citizens']);
   assert.doesNotMatch(table(apart), /64\.0%|voting-age/);
+});
+
+test('a place without a rate on the common basis has no rank for it either, so the blank cell sorts last', () => {
+  // Georgia's rate of voting-age citizens is the highest of all states. Only Alabama has one of eligible citizens.
+  const georgia = compared('GA', 2024);
+  const [turnout] = georgia.measures;
+  const measure = (key: string, status: 'higher' | 'lower' | 'not_reported', zScore: number | null) => ({ ...turnout!, key, status, zScore, value: status === 'not_reported' ? null : 0.64 });
+  const place = { ...georgia, measures: [measure('purge_rate', 'lower', -3), measure('turnout_rate', 'higher', 3), measure('rate_without_a_number', 'not_reported', null)] };
+  const order = (p: Place, dir: 'asc' | 'desc') => sortMeasures(p.measures.map((m) => [m.key, m.label]), p, dir).map(([key]) => key);
+  assert.deepEqual([order(place, 'desc'), order(place, 'asc')], [['turnout_rate', 'purge_rate', 'rate_without_a_number'], ['purge_rate', 'turnout_rate', 'rate_without_a_number']]);
+
+  const [, blank] = onOneBasis([compared('AL', 2024, 'uf_vep'), place]);
+  assert.deepEqual([order(blank!, 'desc'), order(blank!, 'asc')].map((o) => o[0]), ['purge_rate', 'purge_rate']);
+  // Nothing in the cell comes from the rate that is left out.
+  const cell = blank!.measures.find((m) => m.key === 'turnout_rate')!;
+  assert.equal(cell.formattedValue, 'No rate of eligible citizens');
+  assert.doesNotMatch(JSON.stringify(cell), /\d|voting-age|Census|higher/i);
+  assert.deepEqual(blank!.measures.filter((m) => m !== cell), place.measures.filter((m) => m.key !== 'turnout_rate'));
 });
 
 test('an answer that another version of the site saved never gives "NaN%" or "undefined"', () => {

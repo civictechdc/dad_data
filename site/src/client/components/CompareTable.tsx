@@ -2,13 +2,17 @@
 
 import React from 'react';
 import { Link } from 'react-router-dom';
+import { standing } from '../../server/analytics';
 import type { TOPICS } from '../../server/topics';
 import { BASIS_WORDS, commonBasis } from '../../server/turnout';
 import type { StateMeasureCompare } from '../../server/types';
-import type { SortState } from '../sort';
+import { compareSortValues, type SortDir, type SortState } from '../sort';
 import { MeasureLink } from './PlaceText';
 import { SortHeader } from './SortableTable';
 import { StatusChip } from './UiPrimitives';
+
+/** What this page uses of a place's measure. */
+type Cell = Pick<StateMeasureCompare, 'key' | 'topicSlug' | 'label' | 'value' | 'formattedValue' | 'status' | 'statusLabel' | 'zScore' | 'denominatorBasis' | 'partialCoverage' | 'coverageNote'>;
 
 export interface Place {
   id: string;
@@ -16,9 +20,9 @@ export interface Place {
   to: string;
   year: number;
   comparedWith: string;
-  measures: StateMeasureCompare[];
+  measures: Cell[];
   /** A state's turnout on each basis that it has a number for. Counties have none. */
-  turnouts: StateMeasureCompare[];
+  turnouts: Cell[];
 }
 
 /** A topic with its measures, each by its key and name. There is no topic where the reader sorted the measures. */
@@ -30,13 +34,25 @@ export interface Group {
 /**
  * Puts the turnouts of these places on one basis. On its own page a state shows the best rate that it has, and in some years
  * that is of eligible citizens for one state and of voting-age citizens for the next. A state without a rate on the common
- * basis gets none here, because its other rate would only look like a higher or lower turnout.
+ * basis gets none here, because its other rate would only look like a higher or lower turnout. Its rank goes too, because the
+ * page sorts by that.
  */
 export function onOneBasis(places: Place[]): Place[] {
   const basis = commonBasis((b) => places.flatMap((p) => p.turnouts.filter((t) => t.denominatorBasis === b)));
-  const same = (p: Place, own: StateMeasureCompare): StateMeasureCompare =>
-    p.turnouts.find((t) => t.denominatorBasis === basis) ?? { ...own, value: null, formattedValue: `No rate of ${BASIS_WORDS[basis].nounPlural}` };
+  const why = `No rate of ${BASIS_WORDS[basis].nounPlural}`;
+  const same = (p: Place, { key, topicSlug, label }: Cell): Cell =>
+    p.turnouts.find((t) => t.denominatorBasis === basis) ?? { key, topicSlug, label, value: null, formattedValue: why, status: 'not_reported', statusLabel: why, zScore: null };
   return places.map((p) => ({ ...p, measures: p.measures.map((m) => (m.key === 'turnout_rate' && m.value !== null ? same(p, m) : m)) }));
+}
+
+/**
+ * The measures by name, or by how far a place is from typical in each, because they come in different units. One without a
+ * number there goes last either way.
+ */
+export function sortMeasures(rows: Group['rows'], place: Place | undefined, dir: SortDir): Group['rows'] {
+  const standings = new Map(place?.measures.map((m) => [m.key, standing(m)]));
+  const by = ([key, label]: [string, string]) => (place ? (standings.get(key) ?? null) : label);
+  return [...rows].sort((a, b) => compareSortValues(by(a), by(b), dir));
 }
 
 interface Props {
