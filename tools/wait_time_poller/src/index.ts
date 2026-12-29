@@ -17,22 +17,15 @@ import {
   FEED_REGISTRY,
   type FeedPollOutcome,
   MAX_CONCURRENCY_CAP,
-  PLACEHOLDER_D1_DATABASE_ID,
-  type PollTierMode,
   type SubrequestBudget,
   type TriggerMode,
-  USER_AGENT,
-  VALID_POLL_TIER_MODES,
-  assertDeployableWranglerConfig,
   parsePositiveInt,
   pollSingleFeed,
-  readJsonBounded,
-  readTextBounded,
-  resolveArcGisOrderByField,
   resolvePollTierMode,
   runWithConcurrencyLimit,
   timingSafeEqualStrings,
 } from "./http";
+import { type SnapshotBucket, latestResponse, updateLatest } from "./latest";
 import {
   checkActiveElectionWindow,
   loadFeedHealthMap,
@@ -59,7 +52,7 @@ export {
   type PollTierMode,
   type SubrequestBudget,
   type TriggerMode,
-};
+} from "./http";
 
 export interface PollTickResult {
   status: "completed" | "skipped_off_cycle" | "skipped_existing";
@@ -82,6 +75,7 @@ export interface PollTickOptions {
   electionIdOverride?: string;
   feedsOverride?: readonly FeedConfig[];
   fetchFn?: typeof fetch;
+  logger?: Pick<Console, "error">;
   timeoutMsOverride?: number;
   concurrencyOverride?: number;
   maxResponseBytesOverride?: number;
@@ -92,7 +86,11 @@ export interface PollTickOptions {
   tenexDashboardKindOverride?: TenexDashboardKind;
 }
 
-export interface CanaryAuthEnv extends Env {
+interface PollEnv extends Omit<Env, "WAIT_TIMES_BUCKET"> {
+  WAIT_TIMES_BUCKET: SnapshotBucket & Pick<R2Bucket, "head">;
+}
+
+export interface CanaryAuthEnv extends PollEnv {
   readonly MANUAL_CANARY_TOKEN?: string;
 }
 
@@ -109,7 +107,7 @@ function getConfiguredCanarySecret(env: CanaryAuthEnv): string | null {
   return typeof secret === "string" && secret.trim().length > 0 ? secret.trim() : null;
 }
 
-export async function runPollTick(env: Env, options: PollTickOptions): Promise<PollTickResult> {
+export async function runPollTick(env: PollEnv, options: PollTickOptions): Promise<PollTickResult> {
   const now = options.now ?? new Date();
   const polledUtc = now.toISOString();
   const fetchFn = options.fetchFn ?? fetch;
@@ -160,7 +158,8 @@ export async function runPollTick(env: Env, options: PollTickOptions): Promise<P
   };
 
   const r2Key = buildTickR2Key(electionId, now);
-  const existingObj = await env.WAIT_TIMES_BUCKET.head(r2Key);
+  const bucket = env.WAIT_TIMES_BUCKET;
+  const existingObj = await bucket.head(r2Key);
   if (existingObj !== null) {
     const reconciled = await reconcilePollTickFromR2Object(env.WAIT_TIMES_DB, r2Key, existingObj, {
       electionId,
@@ -272,7 +271,7 @@ export async function runPollTick(env: Env, options: PollTickOptions): Promise<P
   const gzipped = await gzipUtf8(ndjson);
 
   // Immutable per-tick write: guard against race overwrite via conditional etagDoesNotMatch.
-  const putResult = await env.WAIT_TIMES_BUCKET.put(r2Key, gzipped, {
+  const putResult = await bucket.put(r2Key, gzipped, {
     onlyIf: { etagDoesNotMatch: "*" },
     httpMetadata: {
       contentType: "application/x-ndjson",
@@ -291,7 +290,7 @@ export async function runPollTick(env: Env, options: PollTickOptions): Promise<P
   });
 
   if (putResult === null) {
-    const winningObj = await env.WAIT_TIMES_BUCKET.head(r2Key);
+    const winningObj = await bucket.head(r2Key);
     const reconciled =
       winningObj !== null
         ? await reconcilePollTickFromR2Object(env.WAIT_TIMES_DB, r2Key, winningObj, {
@@ -324,18 +323,16 @@ export async function runPollTick(env: Env, options: PollTickOptions): Promise<P
     };
   }
 
+  function logFailure(event: string, error: unknown): void {
+    const message = error instanceof Error ? error.message : String(error);
+    (options.logger ?? console).error(
+      JSON.stringify({ event, election_id: electionId, r2_key: r2Key, error: message }),
+    );
+  }
   try {
     await persistFeedHealth(env.WAIT_TIMES_DB, outcomes, now);
-  } catch (healthErr) {
-    const message = healthErr instanceof Error ? healthErr.message : String(healthErr);
-    console.error(
-      JSON.stringify({
-        event: "persist_feed_health_error",
-        election_id: electionId,
-        r2_key: r2Key,
-        error: message,
-      }),
-    );
+  } catch (error) {
+    logFailure("persist_feed_health_error", error);
   }
   await recordPollTick(env.WAIT_TIMES_DB, {
     r2Key,
@@ -349,24 +346,13 @@ export async function runPollTick(env: Env, options: PollTickOptions): Promise<P
     triggerMode: options.triggerMode,
   });
 
-  console.log(
-    JSON.stringify({
-      event: "poll_tick_completed",
-      election_id: electionId,
-      r2_key: r2Key,
-      polled_utc: polledUtc,
-      feeds_attempted: outcomes.length,
-      feeds_succeeded: feedsSucceeded,
-      feeds_failed: feedsFailed,
-      total_records: allRecords.length,
-      gzip_bytes: gzipped.byteLength,
-      subrequests_used: subrequestBudget.used,
-    }),
-  );
+  try {
+    await updateLatest(bucket, activeWindow, electionId, polledUtc, candidateFeeds, outcomes);
+  } catch (error) {
+    logFailure("update_latest_error", error);
+  }
 
-  return {
-    status: "completed",
-    trigger_mode: options.triggerMode,
+  const tickSummary = {
     election_id: electionId,
     polled_utc: polledUtc,
     r2_key: r2Key,
@@ -376,6 +362,12 @@ export async function runPollTick(env: Env, options: PollTickOptions): Promise<P
     total_records: allRecords.length,
     gzip_bytes: gzipped.byteLength,
     subrequests_used: subrequestBudget.used,
+  };
+  console.log(JSON.stringify({ event: "poll_tick_completed", ...tickSummary }));
+  return {
+    status: "completed",
+    trigger_mode: options.triggerMode,
+    ...tickSummary,
     outcomes: outcomes.map(({ records: _drop, ...summary }) => summary),
   };
 }
@@ -388,6 +380,10 @@ export async function handleFetchRequest(
 ): Promise<Response> {
   try {
     const url = new URL(request.url);
+    if (request.method === "GET" && url.pathname === "/latest") {
+      const feeds = options?.feedsOverride ?? FEED_REGISTRY.feeds;
+      return latestResponse(env, options?.now ?? new Date(), feeds);
+    }
     if (request.method === "GET" && url.pathname === "/health") {
       const nowIso = (options?.now ?? new Date()).toISOString();
       const effectiveTierMode = resolvePollTierMode(env.POLL_TIER_MODE);

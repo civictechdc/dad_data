@@ -9,6 +9,7 @@ import {
   type FeedRegistry,
   type TenexUrlContext,
   type WaitTimeRecord,
+  WAIT_TIME_POLLER_USER_AGENT as USER_AGENT,
   assertSafeOutFields,
   isEmptyShellRecord,
   normalizeFeature,
@@ -17,7 +18,7 @@ import {
 } from "../../../site/src/normalize";
 
 export const FEED_REGISTRY: FeedRegistry = rawRegistry as FeedRegistry;
-export const USER_AGENT = "dad-data-wait-time-poller/0.1 (+https://github.com/civictechdc/dad_data)";
+export { USER_AGENT };
 export const MAX_CONCURRENCY_CAP = 10;
 export const DEFAULT_TIMEOUT_MS = 5000;
 export const DEFAULT_MAX_RESPONSE_BYTES = 4 * 1024 * 1024;

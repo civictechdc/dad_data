@@ -803,9 +803,8 @@ describe("Cloudflare Worker chaos hardening suite (C1-C12)", () => {
     const expectedKey = buildTickR2Key(electionId, now);
     const singleFeed = [REGISTRY.feeds.find((f) => f.feed_id === "adams_co")!];
 
-    // Wrap the REAL Miniflare R2 bucket with a 2-party async barrier in head() so BOTH
-    // concurrent ticks observe head(r2Key) === null, and serialize put() deterministically
-    // so Tick A writes first and Tick B hits real Miniflare onlyIf:{etagDoesNotMatch:"*"} -> null!
+    // Both ticks see the raw key missing. Serialize only the archive puts so tick B hits
+    // Miniflare's real etagDoesNotMatch:"*" check after tick A wins.
     const realBucket = env.WAIT_TIMES_BUCKET;
     let headArrivals = 0;
     let releaseHeads!: () => void;
@@ -835,6 +834,7 @@ describe("Cloudflare Worker chaos hardening suite (C1-C12)", () => {
         value: Parameters<R2Bucket["put"]>[1],
         options?: Parameters<R2Bucket["put"]>[2],
       ) {
+        if (key === "latest.json") return realBucket.put(key, value, options);
         putCalls += 1;
         const myOrder = putCalls;
         if (myOrder === 2) {

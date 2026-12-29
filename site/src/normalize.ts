@@ -1,4 +1,8 @@
 import { gzipSync } from "node:zlib";
+import { isPublicSiteId, sanitizeTelemetryText, sanitizeTenexText } from "./tenex-text.js";
+
+export const WAIT_TIME_POLLER_USER_AGENT =
+  "dad-data-wait-time-poller/0.1 (+https://github.com/civictechdc/dad_data)";
 
 export const ALLOWED_TELEMETRY_KEYS = [
   "site_id",
@@ -150,11 +154,10 @@ function pickFirstNonEmpty(attrs: Record<string, unknown>, candidates: readonly 
   return null;
 }
 
-function buildSiteToken(
+function pickSiteToken(
   attrs: Record<string, unknown>,
   fieldMap: FeedFieldMap,
-  fallbackIndex: number,
-): string {
+): string | null {
   if (fieldMap.site_id_composite && fieldMap.site_id_composite.length > 0) {
     const parts: string[] = [];
     for (const key of fieldMap.site_id_composite) {
@@ -171,7 +174,7 @@ function buildSiteToken(
     }
   }
   const rawSiteId = pickFirstNonEmpty(attrs, fieldMap.site_id);
-  return rawSiteId !== null ? String(rawSiteId).trim() : `row_${fallbackIndex}`;
+  return rawSiteId !== null ? String(rawSiteId).trim() : null;
 }
 
 export function parseWaitMinutes(raw: unknown): number | null {
@@ -216,13 +219,13 @@ export function parseWaitCategory(
   }
   if (waitCodeLabels && Object.prototype.hasOwnProperty.call(waitCodeLabels, key)) {
     const label = waitCodeLabels[key];
-    return label ? label.trim() : null;
+    return label ? sanitizeTelemetryText(label, 120) : null;
   }
   if (typeof raw === "string") {
     if (SINGLE_MINUTES_RE.test(key)) {
       return null;
     }
-    return key.slice(0, 120);
+    return sanitizeTelemetryText(key, 120);
   }
   return null;
 }
@@ -256,9 +259,9 @@ export function parseSiteStatus(
   }
   if (statusCodeLabels && Object.prototype.hasOwnProperty.call(statusCodeLabels, key)) {
     const label = statusCodeLabels[key];
-    return label ? label.trim() : null;
+    return label ? sanitizeTelemetryText(label, 120) : null;
   }
-  return key.slice(0, 120);
+  return sanitizeTelemetryText(key, 120);
 }
 
 export function parseSourceEditUtc(raw: unknown): string | null {
@@ -339,7 +342,8 @@ export function normalizeFeature(
   const attrs: Record<string, unknown> =
     feature.attributes && typeof feature.attributes === "object" ? feature.attributes : {};
 
-  const siteToken = buildSiteToken(attrs, feed.field_map, fallbackIndex);
+  const token = pickSiteToken(attrs, feed.field_map);
+  const siteId = token && `${feed.feed_id}:${token}`;
   const rawName = pickFirstNonEmpty(attrs, feed.field_map.facility_name);
   const rawWaitMin = pickFirstNonEmpty(attrs, feed.field_map.wait_minutes);
   const rawWaitCat = pickFirstNonEmpty(attrs, feed.field_map.wait_category);
@@ -349,8 +353,8 @@ export function normalizeFeature(
   const { lat, lon } = parseCoordinates(feature.geometry);
 
   return {
-    site_id: `${feed.feed_id}:${siteToken}`,
-    facility_name: rawName !== null ? String(rawName).trim().slice(0, 200) : null,
+    site_id: siteId && isPublicSiteId(siteId) ? siteId : `${feed.feed_id}:row_${fallbackIndex}`,
+    facility_name: rawName !== null ? sanitizeTelemetryText(String(rawName), 200) : null,
     county_fips_2022: feed.county_fips_2022,
     state_abbr: feed.state_abbr,
     lat,
@@ -381,29 +385,23 @@ export function buildTickR2Key(electionId: string, polledAt: Date): string {
   return `raw/${safeElection}/${yyyy}/${mm}/${dd}/${hh}_${min}.ndjson.gz`;
 }
 
+// Rebuild each row so extra properties never cross either R2 boundary.
+export function projectTelemetry(record: WaitTimeRecord): WaitTimeRecord {
+  const row = {} as Pick<WaitTimeRecord, AllowedTelemetryKey>;
+  function copy<K extends AllowedTelemetryKey>(key: K) {
+    row[key] = record[key];
+  }
+  ALLOWED_TELEMETRY_KEYS.forEach(copy);
+  return row;
+}
+
 export function serializeAllowlistedNdjson(records: readonly WaitTimeRecord[]): string {
   if (records.length === 0) {
     return "";
   }
   const lines: string[] = new Array(records.length);
   for (let i = 0; i < records.length; i++) {
-    const rec = records[i]!;
-    const projected: Record<AllowedTelemetryKey, string | number | null> = {
-      site_id: rec.site_id,
-      facility_name: rec.facility_name,
-      county_fips_2022: rec.county_fips_2022,
-      state_abbr: rec.state_abbr,
-      lat: rec.lat,
-      lon: rec.lon,
-      wait_minutes: rec.wait_minutes,
-      wait_category: rec.wait_category,
-      wait_measurement_type: rec.wait_measurement_type,
-      people_in_line: rec.people_in_line,
-      site_status: rec.site_status,
-      source_edit_utc: rec.source_edit_utc,
-      polled_utc: rec.polled_utc,
-    };
-    lines[i] = JSON.stringify(projected);
+    lines[i] = JSON.stringify(projectTelemetry(records[i]!));
   }
   return `${lines.join("\n")}\n`;
 }
@@ -413,8 +411,6 @@ export async function gzipUtf8(text: string): Promise<Uint8Array> {
   return new Uint8Array(compressed.buffer, compressed.byteOffset, compressed.byteLength);
 }
 
-const TENEX_EMAIL_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
-const TENEX_PHONE_RE = /(?:\+?1[-.\s]?)?(?:\(\d{3}\)|\d{3})[-.\s]\d{3}[-.\s]\d{4}\b/g;
 const TENEX_NO_DATA_RE = /^(?:na|n\/a|none|no\s*data(?:\s*available(?:\s*today)?)?|-+)$/i;
 const TENEX_VALID_WAIT_TEXT_RE =
   /^(?:[<>]=?\s*\d{1,3}|\d{1,3}\s*(?:-|to)\s*\d{1,3}|\d{1,3}\+?)(?:\s*(?:min|mins|minute|minutes))?$/i;
@@ -491,97 +487,6 @@ function unescapeJsString(raw: string): string {
     .replace(/\\\\/g, "\\");
 }
 
-function decodeHtmlEntities(raw: string): string {
-  return raw
-    .replace(/&nbsp;/gi, " ")
-    .replace(/&amp;/gi, "&")
-    .replace(/&lt;/gi, "<")
-    .replace(/&gt;/gi, ">")
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;|&apos;/gi, "'")
-    .replace(/&#(\d+);/g, (_m, dec: string) => {
-      const code = Number.parseInt(dec, 10);
-      return Number.isFinite(code) && code >= 32 && code <= 0x10ffff
-        ? String.fromCodePoint(code)
-        : " ";
-    })
-    .replace(/&#x([0-9a-f]+);/gi, (_m, hex: string) => {
-      const code = Number.parseInt(hex, 16);
-      return Number.isFinite(code) && code >= 32 && code <= 0x10ffff
-        ? String.fromCodePoint(code)
-        : " ";
-    });
-}
-
-function stripHtmlBlockLinear(input: string, tagName: string): string {
-  const lower = input.toLowerCase();
-  const openNeedle = `<${tagName}`;
-  const closeNeedle = `</${tagName}`;
-  let cursor = 0;
-  const parts: string[] = [];
-
-  while (cursor < input.length) {
-    const start = lower.indexOf(openNeedle, cursor);
-    if (start === -1) {
-      parts.push(input.slice(cursor));
-      break;
-    }
-    const nextChar = lower[start + openNeedle.length];
-    if (nextChar !== undefined && /[a-z0-9_-]/.test(nextChar)) {
-      parts.push(input.slice(cursor, start + openNeedle.length));
-      cursor = start + openNeedle.length;
-      continue;
-    }
-    parts.push(input.slice(cursor, start));
-    const closeStart = lower.indexOf(closeNeedle, start + openNeedle.length);
-    if (closeStart === -1) {
-      break;
-    }
-    const closeEnd = lower.indexOf(">", closeStart + closeNeedle.length);
-    if (closeEnd === -1) {
-      break;
-    }
-    parts.push(" ");
-    cursor = closeEnd + 1;
-  }
-  return parts.join("");
-}
-
-function stripHtmlTagsLinear(input: string): string {
-  let cursor = 0;
-  const parts: string[] = [];
-  while (cursor < input.length) {
-    const lt = input.indexOf("<", cursor);
-    if (lt === -1) {
-      parts.push(input.slice(cursor));
-      break;
-    }
-    parts.push(input.slice(cursor, lt));
-    const gt = input.indexOf(">", lt + 1);
-    if (gt === -1) {
-      break;
-    }
-    parts.push(" ");
-    cursor = gt + 1;
-  }
-  return parts.join("");
-}
-
-function sanitizeTenexText(raw: string, maxLen: number): string | null {
-  const noScript = stripHtmlBlockLinear(raw, "script");
-  const noStyle = stripHtmlBlockLinear(noScript, "style");
-  const stripped = decodeHtmlEntities(stripHtmlTagsLinear(noStyle));
-  const scrubbed = stripped
-    .replace(TENEX_EMAIL_RE, " ")
-    .replace(TENEX_PHONE_RE, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-  if (!scrubbed) {
-    return null;
-  }
-  return scrubbed.slice(0, maxLen);
-}
-
 function readJsStringLiteral(
   source: string,
   startIdx: number,
@@ -637,7 +542,7 @@ export function parseTenexLegend(
     }
   }
   const legendRe =
-    /Marker(Green|Yellow|Red|Blue)\.png['"][^>]{0,200}>\s*(?:<\/td>\s*)?<td[^>]{0,200}>([^<]{1,120})</gi;
+    /Marker(Green|Yellow|Red|Blue)\.png['"][^>]{0,200}>\s*(?:<\/td>\s*)?<td[^>]{0,200}>((?:[^<]|<(?=[\d=\s])){1,120})</gi;
   let match: RegExpExecArray | null;
   while ((match = legendRe.exec(html)) !== null) {
     const color = match[1]!.toLowerCase();
@@ -733,6 +638,11 @@ function buildTenexWaitFields(
   const validRawWait =
     rawWaitText !== null && TENEX_VALID_WAIT_TEXT_RE.test(rawWaitText) ? rawWaitText : null;
 
+  // A posted upper bound is more specific than the marker's default color range.
+  if (validRawWait?.startsWith("<")) {
+    return { wait_minutes: null, wait_category: validRawWait, site_status: "Active" };
+  }
+
   if (!isKnownWaitColor) {
     if (!validRawWait) {
       return {
@@ -769,9 +679,8 @@ function buildTenexWaitFields(
   };
 }
 
-function extractMapboxPopupsLinear(html: string): Map<string, string> {
+function extractMapboxPopupsLinear(html: string, lower: string): Map<string, string> {
   const popups = new Map<string, string>();
-  const lower = html.toLowerCase();
   const needle = "new mapboxgl.popup(";
   let cursor = 0;
 
@@ -802,20 +711,19 @@ function extractMapboxPopupsLinear(html: string): Map<string, string> {
 }
 
 function extractMapboxMarkersLinear(
-  html: string,
+  lower: string,
 ): Array<{ idx: string; lng: number; lat: number }> {
   const markers: Array<{ idx: string; lng: number; lat: number }> = [];
-  const lower = html.toLowerCase();
   const needle = "new mapboxgl.marker(";
   let cursor = 0;
 
-  while (cursor < html.length) {
+  while (cursor < lower.length) {
     const pos = lower.indexOf(needle, cursor);
     if (pos === -1) {
       break;
     }
     cursor = pos + needle.length;
-    const slice = html.slice(cursor, Math.min(html.length, cursor + 260));
+    const slice = lower.slice(cursor, cursor + 260);
     const elMatch = /^\s*el(\d+)\s*\)/i.exec(slice);
     if (!elMatch) {
       continue;
@@ -836,7 +744,10 @@ function extractMapboxMarkersLinear(
 
 function extractGmapsMarkersLinear(
   html: string,
+  lower: string,
 ): Array<{ lat: number; lng: number; color: string; title: string | null; popupHtml: string }> {
+  // Each Google marker requires a closed options object.
+  if (!html.includes("}")) return [];
   const markers: Array<{
     lat: number;
     lng: number;
@@ -844,7 +755,6 @@ function extractGmapsMarkersLinear(
     title: string | null;
     popupHtml: string;
   }> = [];
-  const lower = html.toLowerCase();
   const needle = "new google.maps.marker(";
   let cursor = 0;
 
@@ -933,6 +843,12 @@ export function parseTenexDashboardHtml(
     return [];
   }
 
+  // Only parse labels and popups if the dashboard has markers to attach them to.
+  const lower = html.toLowerCase();
+  const mapboxMarkers = extractMapboxMarkersLinear(lower);
+  const gmapsMarkers = mapboxMarkers.length ? [] : extractGmapsMarkersLinear(html, lower);
+  if (!mapboxMarkers.length && !gmapsMarkers.length) return [];
+
   const legend = parseTenexLegend(html, feed.wait_code_labels);
   const records: WaitTimeRecord[] = [];
   const slugCounts = new Map<string, number>();
@@ -945,7 +861,7 @@ export function parseTenexDashboardHtml(
     return `${feed.feed_id}:${token}`;
   };
 
-  const popupByIdx = extractMapboxPopupsLinear(html);
+  const popupByIdx = mapboxMarkers.length ? extractMapboxPopupsLinear(html, lower) : null;
   const colorByIdx = new Map<string, string>();
   const classRe =
     /el(\d+)\.(?:classList\.add\(\s*|className\s*=\s*)['"](green|yellow|red|blue)-marker['"]/gi;
@@ -954,11 +870,10 @@ export function parseTenexDashboardHtml(
     colorByIdx.set(cm[1]!, cm[2]!.toLowerCase());
   }
 
-  const mapboxMarkers = extractMapboxMarkersLinear(html);
   for (let i = 0; i < mapboxMarkers.length; i++) {
     const m = mapboxMarkers[i]!;
     const coords = parseCoordinates({ x: m.lng, y: m.lat });
-    const popupHtml = popupByIdx.get(m.idx) ?? "";
+    const popupHtml = popupByIdx?.get(m.idx) ?? "";
     const { facilityName, rawWaitText } = extractTenexPopupParts(popupHtml);
     const color = colorByIdx.get(m.idx) ?? "unknown";
     const { wait_minutes, wait_category, site_status } = buildTenexWaitFields(
@@ -985,11 +900,6 @@ export function parseTenexDashboardHtml(
     });
   }
 
-  if (records.length > 0) {
-    return records;
-  }
-
-  const gmapsMarkers = extractGmapsMarkersLinear(html);
   for (let i = 0; i < gmapsMarkers.length; i++) {
     const gm = gmapsMarkers[i]!;
     const coords = parseCoordinates({ x: gm.lng, y: gm.lat });

@@ -8,6 +8,7 @@ import {
   type TenexDashboardKind,
   type TenexUrlContext,
   type WaitTimeRecord,
+  WAIT_TIME_POLLER_USER_AGENT as USER_AGENT,
   assertSafeOutFields,
   buildTickR2Key,
   gzipUtf8,
@@ -22,7 +23,6 @@ import {
 
 export const FEED_REGISTRY: FeedRegistry = loadJsonFile<FeedRegistry>("feeds.json");
 
-const USER_AGENT = "eavs-clc-wait-time-poller/0.1 (+https://github.com/civictechdc/eavs_clc)";
 const MAX_CONCURRENCY_CAP = 10;
 const DEFAULT_TIMEOUT_MS = 5000;
 const DEFAULT_MAX_RESPONSE_BYTES = 4 * 1024 * 1024;

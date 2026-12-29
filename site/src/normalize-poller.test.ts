@@ -29,6 +29,7 @@ import {
   runWithConcurrencyLimit,
   timingSafeEqualStrings,
 } from './poller.js';
+import { sanitizeTenexText } from './tenex-text.js';
 
 const SAMPLE_ARCGIS_FEED: FeedConfig = {
   feed_id: 'test_county_ga',
@@ -198,6 +199,54 @@ test('normalizeFeature and serializeAllowlistedNdjson project ONLY allowlisted t
   assert.equal(gunzipSync(gz).toString('utf-8'), ndjson);
 });
 
+test('ArcGIS keeps site codes and standalone @ signs while removing contacts from public labels', () => {
+  for (const id of ['2026110301', '446655440000', '100-2000']) {
+    const attributes = {
+      SITE_ID: id,
+      SITE_NAME: 'Library @ Oak St clerk@county.gov (703) 555-0199 555-0199',
+      WAIT_CAT: '< 15 min mailto:a@b.org 703-555-0199',
+      STATUS: 'Open https://example.gov/?token=private 703   555  0199',
+    };
+    const row = normalizeFeature({ attributes }, SAMPLE_ARCGIS_FEED, '2026-11-03T16:00:00.000Z', 0);
+    assert.equal(row.site_id, 'test_county_ga:' + id);
+    assert.equal(row.facility_name, 'Library @ Oak St');
+    assert.equal(row.wait_category, '< 15 min');
+    assert.equal(row.site_status, 'Open');
+    assert.doesNotMatch(serializeAllowlistedNdjson([row]), /clerk|mailto|555-0199|https:|private/);
+  }
+});
+
+test('ArcGIS uses the missing-ID fallback for contacts and removes long emails before truncation', () => {
+  for (const id of ['clerk@county.gov', 'mailto:a@b.org', '703-555-0199', 'https://example.gov/?token=private']) {
+    const attributes = {
+      SITE_ID: id,
+      SITE_NAME: 'Hall ' + 'x'.repeat(250) + '@example.gov',
+      STATUS: '555-0199',
+    };
+    const row = normalizeFeature({ attributes }, SAMPLE_ARCGIS_FEED, '2026-11-03T16:00:00.000Z', 4);
+    assert.equal(row.site_id, 'test_county_ga:row_4');
+    assert.equal(row.facility_name, 'Hall');
+    assert.equal(row.site_status, null);
+  }
+});
+
+test('Tenex strips raw attributes before decoding entities and discards encoded tags', () => {
+  const cases = [
+    ['<img alt="&quot;>alert(1)" onerror="alert(2)" src=x>', null],
+    ['<div data-poc="Clerk: &quot;>Jane Doe">Hall</div>', 'Hall'],
+    ["<div title='O&#39;Brien > Main'>Hall</div>", 'Hall'],
+    ['<span data-x=a&gt;b>Hall</span>', 'Hall'],
+    ['&lt;script&gt;alert(1)&lt;/script&gt;Community Center @ Oak Park', 'Community Center @ Oak Park'],
+    ['Hall MAILTO:clerk (703)   555-0199 Clerk@County.GOV', 'Hall'],
+    ['Hall @ 5th St +1 703.555.0199', 'Hall @ 5th St'],
+    ['<td>< 15 min</td>', '< 15 min'],
+    ['<td>&lt; 15 min</td>', '< 15 min'],
+  ] as const;
+  for (const [raw, expected] of cases) {
+    assert.equal(sanitizeTenexText(raw, 200), expected, raw);
+  }
+});
+
 test('parseTenexDashboardHtml extracts Mapbox markers, scrubs embedded emails/phones/scripts, and handles malformed HTML', () => {
   const html = `
     <html>
@@ -237,6 +286,56 @@ test('parseTenexDashboardHtml extracts Mapbox markers, scrubs embedded emails/ph
 
   assert.deepEqual(parseTenexDashboardHtml('', SAMPLE_TENEX_FEED, '2026-11-03T16:00:00.000Z'), []);
   assert.deepEqual(parseTenexDashboardHtml('<div>unclosed', SAMPLE_TENEX_FEED, '2026-11-03T16:00:00.000Z'), []);
+});
+
+test('Tenex keeps literal wait comparisons while removing markup and contact details', () => {
+  const cases = [
+    ['< 15 min', 'Hall<script>alert(1)</script><img onerror="alert(2)" src=x>'],
+    ['<= 10', 'Hall <ScRiPt data-secret="hidden"'],
+    ['<5 min', 'Hall <style>hidden</style> clerk@example.gov (704) 555-0199'],
+    ['<= 30', 'Hall <STYLE>hidden'],
+    ['<= 10 min', '<!DOCTYPE html><div title="a > b">Hall</div><!-- > hidden -->'],
+  ] as const;
+  for (const [comparison, name] of cases) {
+    const html = `
+      var popup1 = new mapboxgl.Popup().setHTML('<td>${name}</td><td>${comparison}</td>');
+      el1.classList.add('green-marker');
+      new mapboxgl.Marker(el1).setLngLat([-80, 35]).setPopup(popup1);`;
+    const rows = parseTenexDashboardHtml(html, SAMPLE_TENEX_FEED, '2026-11-03T16:00:00.000Z');
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0]?.facility_name, 'Hall');
+    assert.equal(rows[0]?.wait_category, comparison);
+    assert.equal(rows[0]?.wait_minutes, null);
+    assert.doesNotMatch(JSON.stringify(rows), /alert|onerror|script|style|hidden|@|555-0199/i);
+  }
+});
+
+test('Tenex preserves comparisons in county legends and in popups without a marker color', () => {
+  const html = `
+    <td><img src="MarkerGreen.png"></td><td>< 15 min</td>
+    var popup1 = new mapboxgl.Popup().setHTML('<td>School</td><td>10</td>');
+    el1.classList.add('green-marker');
+    new mapboxgl.Marker(el1).setLngLat([-80, 35]);
+    var popup2 = new mapboxgl.Popup().setHTML('<td>Hall</td><td><b><5 min</b><script>x</script></td>');
+    new mapboxgl.Marker(el2).setLngLat([-80, 35]);`;
+  const rows = parseTenexDashboardHtml(html, SAMPLE_TENEX_FEED, '2026-11-03T16:00:00.000Z');
+  assert.deepEqual(rows.map((row) => row.wait_category), ['< 15 min', '<5 min']);
+});
+
+test('both site adapters identify dad_data on outbound requests', async () => {
+  const agents: string[] = [];
+  for (const feed of [SAMPLE_ARCGIS_FEED, SAMPLE_TENEX_FEED]) {
+    const result = await pollSingleFeed(feed, '2026-11-03T16:00:00.000Z', 2000, 1024, async (_, init) => {
+      agents.push(new Headers(init?.headers).get('User-Agent') ?? '');
+      return feed === SAMPLE_ARCGIS_FEED ? Response.json({ features: [] }) : new Response('<html></html>');
+    });
+    assert.equal(result.ok, true);
+  }
+  assert.equal(agents.length, 2);
+  for (const agent of agents) {
+    assert.doesNotMatch(agent, /eavs_clc/);
+    assert.equal(agent, 'dad-data-wait-time-poller/0.1 (+https://github.com/civictechdc/dad_data)');
+  }
 });
 
 test('Tenex URL resolution and R2 key generation are deterministic and sanitized', () => {
