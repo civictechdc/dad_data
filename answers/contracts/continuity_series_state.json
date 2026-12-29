@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "Two series that the 2024 federal election survey broke: registrations from motor vehicle offices, and notices that voters answered. Only that year asked for a part of each apart, so its numbers alone look like a sudden fall. This adds the parts up again.",
-    "limitations": "Some offices couldn't tell the two parts apart in 2024 and gave one number for both. It counts only where everything the office listed still adds up to exactly its total, so that nothing is missing. One form more or less, or an inconsistent number on that list, leaves the office out like any other gap. It is never counted as zero, and coverage_share says how many of the state's voters the others serve. To compare the two parts with each other, use the columns for offices that gave both (voters_split, total_split, combined_split and asked_apart)."
+    "limitations": "Some offices couldn't tell the two parts apart in 2024 and gave one number for both. It counts only where everything the office listed still adds up to exactly its total, with at most a tenth of it under \"other\", where the missing part could be. One form more or less, or an inconsistent number on that list, leaves the office out like any other gap. It is never counted as zero, and coverage_share says how many of the state's voters the others serve. To compare the two parts with each other, use the columns for offices that gave both (voters_split, total_split, combined_split and asked_apart)."
   },
   "schema": [
     {
@@ -89,7 +89,7 @@
           "name": "offices_with_one_number",
           "logicalType": "integer",
           "physicalType": "Int64",
-          "description": "Of the offices counted in 2024, those that gave one number and said that the other part isn't available. All that they listed adds up to exactly their total without it, so the one number stands for both. Always 0 in other years.",
+          "description": "Of the offices counted in 2024, those that gave one number and said that the other part isn't available. All that they listed adds up to exactly their total without it, and at most a tenth of that is under \"other\", so the one number stands for both. Always 0 in other years.",
           "logicalTypeOptions": {
             "minimum": 0
           },

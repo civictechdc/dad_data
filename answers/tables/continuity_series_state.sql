@@ -6,8 +6,9 @@
 -- An office counts only where its sum is known: it gave both parts, or says that one of them doesn't apply to it. An
 -- office that can't tell them apart gives one number and says that the other isn't available. That number stands for
 -- both if everything the office listed, such as all the ways to register, adds up to exactly its total without the
--- other part, because then nothing is missing. One form more or less, or an inconsistent number on that list, and it
--- proves nothing. Any other gap leaves the office out. It is never a zero.
+-- other part, and at most a tenth of it is under "other". The missing part could be there: Wisconsin put 81% of its
+-- notices of 2024 there, as "unknown if returned". One form more or less, or an inconsistent number on that list, and
+-- it proves nothing. Any other gap leaves the office out. It is never a zero.
 WITH inconsistent AS (
   SELECT eavs_row_id, question FROM survey_inconsistent_numbers WHERE level = 'office'
 ), marked AS (
@@ -23,7 +24,8 @@ WITH inconsistent AS (
   WHERE t."Year" = 2024
 ), listed AS (
   -- What an office's list adds up to: the ways to register, or what became of the notices. It is the list with the part.
-  SELECT g.eavs_row_id, part.question AS part, CASE WHEN count(i.question) = 0 THEN sum(g.number) END AS added
+  SELECT g.eavs_row_id, part.question AS part, CASE WHEN count(i.question) = 0 THEN sum(g.number) END AS added,
+         coalesce(sum(g.number) FILTER (WHERE regexp_like(g.question, '_oth[0-9]*$')), 0) AS other
   FROM survey_lists part
   JOIN survey_lists other ON other.total = part.total AND other.list = part.list
   JOIN given g ON g.question = other.question
@@ -45,7 +47,7 @@ WITH inconsistent AS (
          is_split AND (a.answer['part'] IS NOT NULL OR a.answer['part_code'] IS NOT DISTINCT FROM -88)
                   AND (a.answer['apart'] IS NOT NULL OR a.answer['apart_code'] IS NOT DISTINCT FROM -88) AS has_both,
          is_split AND (a.answer['part_code'] IS NOT DISTINCT FROM -99 OR a.answer['apart_code'] IS NOT DISTINCT FROM -99)
-                  AND coalesce(l.added = a.answer['total'], false) AS is_one_number
+                  AND coalesce(l.added = a.answer['total'] AND l.other <= 0.1 * l.added, false) AS is_one_number
   FROM answers a
   LEFT JOIN marked m ON m.eavs_row_id = a.eavs_row_id AND m.series = a.answer['series']
   LEFT JOIN listed l ON l.eavs_row_id = a.eavs_row_id AND l.part = a.answer['question']

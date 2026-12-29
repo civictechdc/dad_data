@@ -107,6 +107,23 @@ SERIES = [
         regtot_online=60,
         turnout_ed=50,
     ),
+    # Two that can't tell the parts apart in either series, and put 10 and 11 of each 100 under "other".
+    one_office(
+        *(2024, "NM", "3500100000", "10 OTHER", 100, 40, NOT_AVAILABLE, 100, 12, NOT_AVAILABLE),
+        regtot_online=50,
+        regtot_oth1=10,
+        confnotc_unret=78,
+        confnotc_oth2=10,
+    ),
+    one_office(
+        *(2024, "WI", "5500100000", "11 OTHER", 100, 40, NOT_AVAILABLE, 100, 12, NOT_AVAILABLE),
+        regtot_online=49,
+        regtot_oth1=6,
+        regtot_oth3=5,
+        confnotc_unret=77,
+        confnotc_oth1=6,
+        confnotc_oth2=5,
+    ),
 ]
 
 
@@ -301,6 +318,14 @@ def test_a_missing_part_is_not_a_zero(built) -> None:
     cars = {state: row for state in ONE_OFFICE for row in found[state] if row[1] == CARS}
     left_out = dict.fromkeys(ONE_OFFICE, (2024, CARS, 1, 0, 0, None, None, 0))
     assert cars == left_out | {"VT": (2024, CARS, 1, 1, 1, 40, 0.4, 1)}
+
+
+def test_over_a_tenth_under_other_could_be_the_missing_part(built) -> None:
+    """In 2024 Wisconsin put 81% of its notices there, as "unknown if returned". Its list added up, and its share was 1%."""
+    names = ("series", "offices_with_one_number", "combined_share", "coverage_share")
+    found = series(built, *names)
+    assert found["NM"] == [(NOTICES, 1, 0.12, 1), (CARS, 1, 0.4, 1)]
+    assert found["WI"] == [(NOTICES, 0, None, 0), (CARS, 0, None, 0)]
 
 
 def test_the_parts_are_compared_only_at_offices_that_gave_both(built) -> None:
