@@ -170,30 +170,28 @@
     ]
   },
   "cvr_county_ballot_method_summary": {
+    "title": "Ballots by voting method",
+    "description": "Ballot records show the count and share for each voting method, such as mail or early in-person voting.",
+    "row_meaning": "One voting method in one place, for one year, type of election and kind of source.",
     "limitations": [
-      "Covers only places and elections where archived cast vote records include voting-method fields, not the whole country.",
-      "Groups under 11 ballots and companion cells are hidden to protect voter privacy, so visible rows may not add up to the county total.",
-      "Shares are left empty when total ballots are below 100.",
-      "Official county records, civic references, and third-party mirrors stay in separate trust_lane rows. Filter by trust_lane before comparing or summing."
+      "Records from 38 states and D.C. include voting methods for some elections. They do not represent the whole country.",
+      "Groups under 11 ballots are hidden, along with other counts that could reveal them by subtraction. Visible counts may not add up to the total.",
+      "We leave shares blank for totals below 100 ballots.",
+      "We keep official county records, civic references and third-party mirrors separate. Never add their counts together. They can cover the same ballots."
     ],
-    "publishers": [
-      "state_county_cvrs",
-      "third_party_cvr_mirrors"
-    ]
+    "publishers": ["state_county_cvrs", "third_party_cvr_mirrors"]
   },
   "cvr_county_forensics_summary": {
+    "title": "Blank and over-marked ballots",
+    "description": "How often a ballot showed no choice or too many choices for a contest. Each contest on a ballot counts separately.",
+    "row_meaning": "One county, city or state, for one year, type of election and kind of source.",
     "limitations": [
-      "Covers 38 U.S. states and D.C. where cast vote records are archived; this is not a nationally representative sample.",
-      "Official records, civic references, and third-party mirrors stay in separate trust_lane rows. Keep them apart.",
-      "Files that record only candidate selections leave blank and over-marked vote counts empty rather than writing zero.",
-      "Check reconciliation_grade and partial_cvr_coverage before using residual rates; rows that do not reconcile against official vote totals leave rates empty or marked."
+      "Ballot records from 38 states and D.C. do not represent the whole country. Voters may choose to skip a race farther down the ballot. Mail voters may get no scanner warning about too many marks.",
+      "We keep official county records, civic references and third-party mirrors separate. Never add their counts together. They can cover the same ballots.",
+      "Some files list only candidate choices. Blank counts in those files mean we cannot tell how many contests voters skipped or over-marked.",
+      "Check for incomplete records and differences from official vote totals. We flag rates or leave them blank when the counts disagree."
     ],
-    "publishers": [
-      "state_county_cvrs",
-      "third_party_cvr_mirrors",
-      "eavs",
-      "mit_county"
-    ]
+    "publishers": ["state_county_cvrs", "third_party_cvr_mirrors", "eavs", "mit_county"]
   },
   "dataverse_hill_ca_election_finance": {
     "title": "California county election spending, 1992 to 2003",
@@ -341,15 +339,16 @@
     ]
   },
   "enr_ballot_mode_county_summary": {
+    "title": "Votes by contest and voting method",
+    "description": "Election results show how many votes each type of contest received by mail, in person and by other methods.",
+    "row_meaning": "One type of contest and voting method in one place, for one election and kind of source.",
     "limitations": [
-      "Covers 22 states where structured election-results feeds are archived, not the whole country.",
-      "Total votes sum across contests in each category rather than counting unique voters.",
-      "Complete reporting means every participating precinct reported results for each contest in this row. The election-night reporting flag does not show whether officials certified the results after the canvass."
+      "Covers 22 states where structured election-results feeds are archived, not the whole country. It includes unofficial election-night results.",
+      "Total votes sum across contests in each category rather than counting unique voters. One voter can cast votes in several contests.",
+      "Complete reporting means every participating precinct reported results for each contest in this row. The election-night reporting flag does not show whether officials certified the results after the canvass.",
+      "We keep official county records, civic references and third-party mirrors separate. Never add their counts together. They can cover the same votes."
     ],
-    "publishers": [
-      "official_enr_and_reports",
-      "third_party_cvr_mirrors"
-    ]
+    "publishers": ["official_enr_and_reports", "third_party_cvr_mirrors"]
   },
   "eric_exit_multistate_panel_2009_2026": {
     "title": "Voter roll changes after leaving ERIC",
@@ -1378,17 +1377,16 @@
     ]
   },
   "silver_election_data_coverage": {
+    "title": "Which election records are available",
+    "description": "Find places with archived ballot records, election results or official reports on audits and the final count (the canvass).",
+    "row_meaning": "One county, city or state for one type of election in one year.",
     "limitations": [
       "Covers 42 U.S. states and D.C. where election archives have been indexed so far.",
       "Absence from this table means an archive has not been ingested yet, not that the election office published no public record.",
-      "Official, civic/academic reference, and third-party ballot records appear here. Civic and academic records share a column with third-party copies.",
+      "Official, civic/academic reference, and third-party ballot records appear here. Civic and academic records share a column with third-party copies. They may cover the same ballots.",
       "The election-night reporting flag shows whether all participating precincts reported results for every archived contest. It does not show whether officials certified the results after the canvass."
     ],
-    "publishers": [
-      "state_county_cvrs",
-      "third_party_cvr_mirrors",
-      "official_enr_and_reports"
-    ]
+    "publishers": ["state_county_cvrs", "third_party_cvr_mirrors", "official_enr_and_reports"]
   },
   "verified_voting_2024": {
     "title": "Voting equipment used in 2024",

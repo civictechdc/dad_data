@@ -100,9 +100,9 @@ export const ANALYTICAL_MARTS: readonly MartCatalogEntry[] = [
   {
     id: "mart_8",
     table: "mart_8_cd_rollups_cvr_forensics.parquet",
-    domain: "CD Rollups & CVR Forensics",
+    domain: "District estimates & ballot records",
     description:
-      "CD118/CD119/CD120 county-to-district rollups via sharp Manski bounds + bitemporal precinct-to-block spine + Open CVR ballot forensics.",
+      "Low and high estimates for congressional districts, with ballot records where available. County and district boundaries can differ.",
   },
   {
     id: "mart_9",

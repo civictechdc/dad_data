@@ -1,7 +1,7 @@
 /** The data library: every table in the live catalog, grouped by layer, topic and theme. */
 import { CATALOG_LAYERS, ddkDatasetUrl, type CatalogDatasetMeta, type DdkCatalogState } from './catalog.js';
 import { tableCorrectionsForAlias } from './table-corrections-meta.js';
-import { DATA_LIBRARY_THEMES, LAYER_LABELS, PLACE_TABLES, TOPIC_BY_SLUG, TOPICS, topicsOfTable } from './topics.js';
+import { DATA_LIBRARY_THEMES, ELECTION_RECORD_TABLES, LAYER_LABELS, PLACE_TABLES, TOPIC_BY_SLUG, TOPICS, topicsOfTable, type CompanionCoverage } from './topics.js';
 import type { DataLibraryResponse, DataLibraryTheme, TableDetailResponse, TableSummary } from './types.js';
 
 /** Ready-made tables first, the way a reader would want them. */
@@ -128,6 +128,27 @@ export function tablesForTopic(catalog: DdkCatalogState, slug: string): TableSum
     .map(summarize)
     .filter((t) => t.topics.some((x) => x.slug === slug))
     .sort(byLayer);
+}
+
+/** Index only published place keys, once per release. A city or statewide row has no county match. */
+export async function loadCompanionCoverage(
+  catalog: DdkCatalogState,
+  read: (alias: string, columns: string[]) => Promise<Record<string, unknown>[]>,
+): Promise<CompanionCoverage> {
+  const aliases = Object.values(ELECTION_RECORD_TABLES).filter((alias) => catalog.tableMap.has(alias));
+  const entries = await Promise.all(aliases.map(async (alias) => {
+    const rows = await read(alias, ['State_Abbr', 'county_fips_2022']);
+    const places = new Set<string>();
+    for (const row of rows) {
+      const state = String(row.State_Abbr ?? '').trim().toUpperCase();
+      if (!/^[A-Z]{2}$/.test(state)) continue;
+      places.add(state);
+      const fips = String(row.county_fips_2022 ?? '').trim();
+      if (/^\d{5}$/.test(fips)) places.add(`${state}:${fips}`);
+    }
+    return [alias, places] as const;
+  }));
+  return new Map(entries);
 }
 
 /** Looks up live catalog summaries in curated order, silently omitting aliases absent from the catalog. */

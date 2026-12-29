@@ -99,7 +99,7 @@ import { buildFindings, isListed } from './findings.js';
 import { buildStateReportingSummary } from './reporting.js';
 import { countOf, capitalize, fractionWords, joinWithLimit, joinWords, perHundredShort, shareOf, yearSpan } from './narrative.js';
 import { buildQuestionDetail, buildQuestionOverviews } from './question-pages.js';
-import { buildDataLibrary, buildTableDetail, companionTablesFor } from './data-library.js';
+import { buildDataLibrary, buildTableDetail, companionTablesFor, loadCompanionCoverage } from './data-library.js';
 import { allDistricts, buildDistrictDetail, districtsInCounty, districtsInState, newestCongress } from './districts.js';
 import { buildZipArea } from './zip-codes.js';
 import { buildElectionResults } from './election-results.js';
@@ -490,6 +490,7 @@ export const PARQUET_TABLE_COLUMNS = {
 
 export interface CoreStoreTableInputs {
   catalog?: DdkCatalogState;
+  companionCoverage?: CoreStore['companionCoverage'];
   equipmentYear?: number;
   dimStates?: Array<Record<string, any>>;
   dimCounties?: Array<Record<string, any>>;
@@ -1432,6 +1433,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
   const store: CoreStore = {
     loadedAt: Date.now(),
     catalog,
+    companionCoverage: inputs.companionCoverage ?? new Map(),
     statesByAbbr,
     countiesByFips,
     countyYearMap,
@@ -1481,12 +1483,8 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
 }
 
 export async function getCoreStore(): Promise<CoreStore> {
-  if (testStoreOverride) {
-    return testStoreOverride;
-  }
-  if (storeCache && Date.now() - storeCache.loadedAt < 60 * 60 * 1000) {
-    return storeCache;
-  }
+  if (testStoreOverride) return testStoreOverride;
+  if (storeCache && Date.now() - storeCache.loadedAt < 60 * 60 * 1000) return storeCache;
   if (storePromise) return storePromise;
 
   storePromise = (async () => {
@@ -1519,6 +1517,7 @@ export async function getCoreStore(): Promise<CoreStore> {
       unanswered,
       answerCodes,
       reportingTrend,
+      companionCoverage,
     ] = await Promise.all([
       loadParquetTable('dim-state', [...PARQUET_TABLE_COLUMNS['dim-state']]),
       loadParquetTable('dim-county-2022', [...PARQUET_TABLE_COLUMNS['dim-county-2022']]),
@@ -1545,6 +1544,7 @@ export async function getCoreStore(): Promise<CoreStore> {
       loadOptionalParquetTable('survey-unanswered-numbers', ['eavs_row_id', 'question'], { questions: [...COUNT_OF.keys()] }),
       loadOptionalParquetTable('survey-answer-codes', ['eavs_row_id', ...Object.values(OFFICE_COLUMNS)]),
       loadReportingTrend(),
+      loadCompanionCoverage(catalog, loadParquetTable),
     ]);
 
     const mailReasonsYear = Math.max(...mart2.map((r) => cleanNumeric(r.Year) ?? 0));
@@ -1552,6 +1552,7 @@ export async function getCoreStore(): Promise<CoreStore> {
 
     const store = buildCoreStoreFromTables({
       catalog,
+      companionCoverage,
       equipmentYear,
       dimStates,
       dimCounties,
@@ -1581,9 +1582,7 @@ export async function getCoreStore(): Promise<CoreStore> {
       mailReasonRows,
       mailReasonsYear,
     });
-    if (store.availableYears.length === 0) {
-      throw new Error('No election years found in the county tables');
-    }
+    if (store.availableYears.length === 0) throw new Error('No election years found in the county tables');
     storeCache = store;
     return store;
   })();
@@ -2269,7 +2268,7 @@ export async function getStateDetail(
     rules,
     changeLog,
     courtCaseTotal: stateCases.length,
-    companionTables: companionTablesFor(store.catalog, companionAliasesForState(abbr)),
+    companionTables: companionTablesFor(store.catalog, companionAliasesForState(abbr, store.companionCoverage)),
     errata: stateErrata.map((e) => ({
       year: e.years || 'All',
       item: e.affected_columns || e.erratum_id || 'Survey item',
@@ -2582,7 +2581,7 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
     rules: stateDetail?.rules ?? [],
     changeLog: stateDetail?.changeLog ?? [],
     courtCaseTotal: stateDetail?.courtCaseTotal ?? 0,
-    companionTables: companionTablesFor(store.catalog, companionAliasesForCounty(rec.stateAbbr, fips)),
+    companionTables: companionTablesFor(store.catalog, companionAliasesForCounty(rec.stateAbbr, fips, store.companionCoverage)),
     ...pressKit,
     errata: countyErrata,
   };

@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import test, { after, before } from 'node:test';
 import { createApp } from '../server.js';
-import { DATA_LIBRARY_THEMES, TOPIC_COMPANION_TABLES, WAIT_TIME_COMPANION_TABLES, companionAliasesForCounty, companionAliasesForState } from './topics.js';
+import { DATA_LIBRARY_THEMES, ELECTION_RECORD_TABLES, TOPIC_COMPANION_TABLES, WAIT_TIME_COMPANION_TABLES, companionAliasesForCounty, companionAliasesForState } from './topics.js';
+import type { DataLibraryResponse, TopicDetailResponse } from './types.js';
 
 let server: http.Server;
 let baseUrl = '';
@@ -136,20 +137,29 @@ test('No district is shown a range too wide to mean anything', async () => {
 });
 
 test('The data library lists every catalog table, each with a page and a download', async () => {
-  const { body: library } = await getJson('/api/data');
+  const { body: library } = await getJson<DataLibraryResponse>('/api/data');
   const { body: home } = await getJson('/api/ddk/summary');
   assert.equal(library.tables.length, home.datasetCount);
-  assert.ok(library.tables.every((t: any) => t.topics.length > 0 && t.description));
+  assert.ok(library.tables.every((t) => t.topics.length > 0 && t.description));
   assert.ok(library.themes.length >= 6);
 
-  const liveAliases = new Set<string>(library.tables.map((t: any) => t.alias));
+  const liveAliases = new Set(library.tables.map((t) => t.alias));
+  // Only the staged election records may be absent. No response may link to an unpublished table.
+  const pending = new Set<string>(Object.values(ELECTION_RECORD_TABLES).filter((alias) => !liveAliases.has(alias)));
+  const published = (alias: string) => !pending.has(alias);
   for (const theme of DATA_LIBRARY_THEMES) {
-    for (const alias of theme.aliases) {
+    const expected = theme.aliases.filter(published);
+    assert.deepEqual(library.themes.find((t) => t.slug === theme.slug)?.aliases ?? [], expected);
+    for (const alias of expected) {
       assert.ok(liveAliases.has(alias), `theme ${theme.slug} references missing alias ${alias}`);
     }
   }
   for (const [slug, aliases] of Object.entries(TOPIC_COMPANION_TABLES)) {
-    for (const alias of aliases) {
+    const expected = aliases.filter(published);
+    const topic = await getJson<TopicDetailResponse>(`/api/topics/${slug}`);
+    assert.equal(topic.status, 200);
+    assert.deepEqual(topic.body.companionTables.map((t) => t.alias), expected, slug);
+    for (const alias of expected) {
       assert.ok(liveAliases.has(alias), `topic ${slug} companion references missing alias ${alias}`);
     }
   }
@@ -160,7 +170,7 @@ test('The data library lists every catalog table, each with a page and a downloa
     ...companionAliasesForState('TX'),
     ...companionAliasesForState('WA'),
     ...companionAliasesForCounty('NC'),
-  ]) {
+  ].filter(published)) {
     assert.ok(liveAliases.has(alias), `companion references missing alias ${alias}`);
   }
   for (const t of library.tables) {

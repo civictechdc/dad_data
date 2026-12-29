@@ -3,8 +3,11 @@ import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import catalogSettings from '../../../catalog.json' with { type: 'json' };
+import wording from '../../../wording.json' with { type: 'json' };
+import { ANALYTICAL_MARTS } from '../csv-data.js';
 import { ddkDatasetUrl, type CatalogDatasetMeta, type DdkCatalogState } from './catalog.js';
-import { buildDataLibrary, buildTableDetail, companionTablesFor } from './data-library.js';
+import { buildDataLibrary, buildTableDetail, companionTablesFor, loadCompanionCoverage, tablesForTopic } from './data-library.js';
 import {
   buildCoreStoreFromTables,
   getCountyDetail,
@@ -91,6 +94,110 @@ const HIGHLIGHTED_DATASETS = [
   'transparency-scorecard-state',
   'transparency-scorecard-jurisdiction',
 ] as const;
+
+// Use the publisher's real aliases and subject tags, independently of the site's curated lists.
+const electionRecords = Object.entries(catalogSettings.added)
+  .filter(([, spec]) => 'coverage' in spec)
+  .map(([key, spec]) => {
+    const words = wording[key as keyof typeof wording];
+    return makeDataset({
+      alias: key.replaceAll('_', '-'),
+      name: 'title' in words ? words.title : '',
+      description: 'description' in words ? words.description : '',
+      rowMeaning: 'row_meaning' in words ? words.row_meaning : '',
+      warnings: words.limitations,
+      subjects: spec.topics,
+      layer: 'answers',
+    });
+  });
+
+test('Election records appear once in the library and under their published topics, including partial releases', () => {
+  assert.equal(electionRecords.length, 4);
+  for (const datasets of [electionRecords, ...electionRecords.map((table) => [table]), []]) {
+    const catalog = makeCatalog(datasets);
+    const expected = datasets.map((d) => d.alias).sort();
+    const library = buildDataLibrary(catalog);
+    assert.deepEqual(library.themes.flatMap((theme) => theme.aliases).sort(), expected);
+    for (const slug of ['votes', 'machines', 'records']) {
+      const cards = companionTablesFor(catalog, TOPIC_COMPANION_TABLES[slug]!);
+      assert.deepEqual(cards.map((d) => d.alias).sort(), tablesForTopic(catalog, slug).map((d) => d.alias).sort(), slug);
+      const html = renderAt(<CompanionDatasets tables={cards} />);
+      for (const { alias } of electionRecords) {
+        assert.equal(html.includes(`href="/data/${alias}"`), cards.some((card) => card.alias === alias));
+      }
+    }
+    for (const aliases of [companionAliasesForState('NC'), companionAliasesForCounty('NC', '37183')]) {
+      assert.deepEqual(companionTablesFor(catalog, aliases).map((d) => d.alias).sort(), expected);
+    }
+    for (const { alias } of electionRecords) {
+      assert.equal(buildTableDetail(catalog, alias)?.alias ?? null, expected.includes(alias) ? alias : null);
+    }
+  }
+});
+
+test('Election record links follow each published table’s place keys without treating statewide rows as county data', async () => {
+  const catalog = makeCatalog(electionRecords);
+  const aliases = electionRecords.map((d) => d.alias);
+  const requests: string[] = [];
+  const read = async (alias: string, columns: string[]) => {
+    requests.push(alias);
+    assert.deepEqual(columns, ['State_Abbr', 'county_fips_2022']);
+    return [
+      { State_Abbr: 'NC', county_fips_2022: alias === aliases[0] ? '37183' : null },
+      { State_Abbr: 'OH', county_fips_2022: null },
+    ];
+  };
+  const empty = await loadCompanionCoverage(makeCatalog([]), read);
+  assert.deepEqual(requests, []);
+  const coverage = await loadCompanionCoverage(catalog, read);
+  assert.deepEqual(requests.sort(), [...aliases].sort());
+  const linked = (list: string[]) => companionTablesFor(catalog, list).map((d) => d.alias).sort();
+  assert.deepEqual(linked(companionAliasesForState('NC', empty)), []);
+  assert.deepEqual(linked(companionAliasesForState('nc', coverage)), [...aliases].sort());
+  assert.deepEqual(linked(companionAliasesForState('TX', coverage)), []);
+  assert.deepEqual(linked(companionAliasesForCounty('NC', '37183', coverage)), [aliases[0]]);
+  assert.deepEqual(linked(companionAliasesForCounty('NC', '37001', coverage)), []);
+  assert.deepEqual(linked(companionAliasesForCounty('OH', '39049', coverage)), []);
+  assert.deepEqual(linked(companionAliasesForCounty('OH', '37183', coverage)), []);
+});
+
+test('Election record titles, row descriptions and warnings use reader language and keep machine names in links', () => {
+  const internal = /forensics|[a-z0-9]+_[a-z0-9_]+/i;
+  for (const planted of ['CVR Forensics', 'trust_lane', 'partial_cvr_coverage', 'is_certified_complete']) {
+    assert.match(planted, internal);
+  }
+  for (const table of electionRecords) {
+    for (const text of [table.name, table.description, table.rowMeaning, ...table.warnings]) {
+      assert.ok(text.trim(), table.alias);
+      assert.doesNotMatch(text, internal);
+    }
+  }
+  const mart = ANALYTICAL_MARTS.find((m) => m.id === 'mart_8')!;
+  assert.equal(mart.domain, 'District estimates & ballot records');
+  assert.doesNotMatch(mart.description, internal);
+  assert.equal(wording.cvr_county_forensics_summary.title, 'Blank and over-marked ballots');
+});
+
+test('Election record notes explain missing votes, partial coverage, privacy and certification limits', () => {
+  const blank = wording.cvr_county_forensics_summary.limitations.join(' ');
+  const methods = wording.cvr_county_ballot_method_summary.limitations.join(' ');
+  for (const text of [blank, methods]) {
+    assert.match(text, /38 (?:U\.S\. )?states and D\.C\./i);
+    assert.match(text, /nation|whole country/i);
+    assert.match(text, /official county records.*civic references.*third-party mirrors/i);
+    assert.match(text, /never add|never sum/i);
+  }
+  assert.match(blank, /skip.*(?:purpose|intentionally)|choose to skip/i);
+  assert.match(blank, /mail.*scanner.*warn/i);
+  assert.match(blank, /incomplete|partial/i);
+  assert.match(methods, /under 11|fewer than 11/i);
+  assert.match(methods, /below 100|fewer than 100/i);
+  const results = wording.enr_ballot_mode_county_summary.limitations.join(' ');
+  assert.match(results, /precincts.*report/i);
+  assert.match(results, /county or state.*canvass/i);
+  assert.match(results, /votes.*contests/i);
+  assert.match(wording.silver_election_data_coverage.limitations.join(' '), /missing|absence/i);
+});
 
 test('ddkDatasetUrl builds live viewer URLs and encodes dataset aliases', () => {
   assert.equal(
@@ -302,6 +409,7 @@ test('State and county companion lists scope narrow multi-state tables honestly 
 
   const store = buildCoreStoreFromTables({
     catalog,
+    companionCoverage: await loadCompanionCoverage(catalog, async () => [{ State_Abbr: 'NC', county_fips_2022: '37183' }]),
     dimStates: [
       { State_Abbr: 'NC', state_fips: '37', state_full: 'North Carolina', is_territory: false },
       { State_Abbr: 'OH', state_fips: '39', state_full: 'Ohio', is_territory: false },
@@ -328,6 +436,11 @@ test('State and county companion lists scope narrow multi-state tables honestly 
 
     const franklin = (await getCountyDetail('39049', 2024))!;
     assert.ok(!franklin.companionTables.some((t) => t.alias === 'mail-lifecycle-birdie-disparities-k11'));
+    for (const { alias } of electionRecords) {
+      assert.ok(nc.companionTables.some((t) => t.alias === alias), alias);
+      assert.ok(wake.companionTables.some((t) => t.alias === alias), alias);
+      assert.ok(!franklin.companionTables.some((t) => t.alias === alias), alias);
+    }
 
     const waits = await getWaitTimesPayload();
     assert.ok(waits.companionTables.some((t) => t.alias === 'chen-2016-county-wait-times'));
