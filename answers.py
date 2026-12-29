@@ -872,8 +872,12 @@ def unused_reasons(
     return lines
 
 
-def wrong_rows(folder: Path) -> list[str]:
-    """What the rules in `answers/contracts` find in the finished tables, one line each."""
+def wrong_rows(folder: Path, some_missing: bool = False) -> list[str]:
+    """What the rules in `answers/contracts` find in the finished tables, one line each.
+
+    With `some_missing`, many rows look wrong only because a file was left out. Then every row is
+    named, so that two builds can be compared, and no reason counts as unused.
+    """
     with _open_check_duckdb() as con:
         for name in CONTRACTS:
             con.read_parquet(str(folder / f"{name}.parquet")).create_view(name)
@@ -904,10 +908,13 @@ def wrong_rows(folder: Path) -> list[str]:
         for found in report["violations"]:
             lines.append(f"{found['table_name']}.{found['rule_id']} ({found['observed']})")
             if rows := listed.get((found["alias"], found["rule_id"])):
-                result = con.sql(f"SELECT * FROM ({rows}) r ORDER BY ALL LIMIT 20")
+                limit = "" if some_missing else "LIMIT 20"
+                result = con.sql(f"SELECT * FROM ({rows}) r ORDER BY ALL {limit}")
                 for row in result.fetchall():
                     pairs = zip(result.columns, row, strict=True)
                     lines.append("  " + ", ".join(f"{name} {value}" for name, value in pairs))
+        if some_missing:
+            return lines
         answered = [(rule, rows) for (_, rule), rows in listed.items() if "checked_answers" in rows]
         return lines + unused_reasons(con, answered, reasons=reasons)
 
@@ -948,7 +955,10 @@ def main() -> None:
         return
     has_unused = any(table["name"] == UNUSED for table in planned["outputs"])
     unused = pq.read_table(unused_path)["line"].to_pylist() if has_unused else []
-    if found := wrong_rows(folder) + [f"table_corrections.csv: nothing needs {u}" for u in unused]:
+    found = wrong_rows(folder, args.allow_missing)
+    if not args.allow_missing:
+        found += [f"table_corrections.csv: nothing needs {line}" for line in unused]
+    if found:
         print("\nThese rows look wrong:", *found, sep="\n")
         # Numbers that need a missing file are empty, which can look wrong.
         if not args.allow_missing:

@@ -1,0 +1,90 @@
+"""A build with files missing names many rows. Only those that came with the change count."""
+
+import importlib.util
+from pathlib import Path
+
+PATH = Path(__file__).parents[1] / "scripts" / "new_wrong_rows.py"
+SPEC = importlib.util.spec_from_file_location("new_wrong_rows", PATH)
+script = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(script)
+
+RULE = "numbers_by_state.counties_fit_state"
+OTHER_RULE = "numbers_by_state.numbers_still_there"
+HEADER_ONLY = "cvr_county_ballot_method_summary.k11_suppressed_masked"
+WISCONSIN = "  table mart_3, Year 2016, State_Abbr WI, item eavs_regist_tot, total"
+RHODE_ISLAND = "  table mart_4, Year 2020, State_Abbr RI, item eavs_turnout_tot, total"
+
+
+def output(*lines: str) -> str:
+    return "\n".join(["Built 43 tables in out/answers.", "", "These rows look wrong:", *lines])
+
+
+def test_only_a_row_that_was_not_there_before_is_new():
+    before = output(f"{RULE} (1)", f"{WISCONSIN} 3157619.0")
+    after = output(f"{RULE} (2)", f"{WISCONSIN} 3157000.0", f"{RHODE_ISLAND} 349192.0")
+    assert script.new_rows(before, after) == [f"{RULE} (2)", RHODE_ISLAND]
+    assert script.new_rows(after, before) == []
+
+
+def test_the_first_row_that_looks_wrong_is_new():
+    nothing_wrong = "Built 43 tables in out/answers.\n"
+    after = output(f"{RULE} (1)", f"{RHODE_ISLAND} 349192.0")
+    assert script.new_rows(nothing_wrong, after) == [f"{RULE} (1)", RHODE_ISLAND]
+    assert script.new_rows(after, nothing_wrong) == []
+
+
+def test_decimal_drift_alone_is_not_new():
+    before = output(f"{RULE} (1)", f"{WISCONSIN} 3157619.0")
+    after = output(f"{RULE} (1)", f"{WISCONSIN} 3157000.5")
+    assert script.new_rows(before, after) == []
+
+
+def test_header_only_count_growth_fails_and_unchanged_or_smaller_passes():
+    before = output(f"{HEADER_ONLY} (1)")
+    grew = output(f"{HEADER_ONLY} (500)")
+    same = output(f"{HEADER_ONLY} (1)")
+    shrunk = output(f"{HEADER_ONLY} (1)")
+    assert script.new_rows(before, grew) == [f"{HEADER_ONLY} (1 -> 500)"]
+    assert script.new_rows(before, same) == []
+    assert script.new_rows(grew, shrunk) == []
+    assert script.new_rows("Built 43 tables in out/answers.\n", before) == [f"{HEADER_ONLY} (1)"]
+
+
+def test_same_detail_row_under_different_rule_is_caught():
+    before = output(f"{RULE} (1)", f"{WISCONSIN} 3157619.0")
+    after_new_rule = output(
+        f"{RULE} (1)",
+        f"{WISCONSIN} 3157619.0",
+        f"{OTHER_RULE} (1)",
+        f"{WISCONSIN} 3157619.0",
+    )
+    assert script.new_rows(before, after_new_rule) == [f"{OTHER_RULE} (1)", WISCONSIN]
+
+    before_both = output(
+        f"{RULE} (1)",
+        f"{WISCONSIN} 3157619.0",
+        f"{OTHER_RULE} (1)",
+        f"{RHODE_ISLAND} 349192.0",
+    )
+    after_collision = output(
+        f"{RULE} (1)",
+        f"{WISCONSIN} 3157619.0",
+        f"{OTHER_RULE} (2)",
+        f"{RHODE_ISLAND} 349192.0",
+        f"{WISCONSIN} 3157619.0",
+    )
+    assert script.new_rows(before_both, after_collision) == [f"{OTHER_RULE} (2)", WISCONSIN]
+
+
+def test_count_growth_with_identical_normalized_detail_rows_is_caught():
+    before = output(f"{RULE} (1)", f"{WISCONSIN} 1.1")
+    after = output(f"{RULE} (2)", f"{WISCONSIN} 1.1", f"{WISCONSIN} 1.2")
+    assert script.new_rows(before, after) == [f"{RULE} (1 -> 2)"]
+
+
+def test_header_and_detail_transitions_fail_closed():
+    header_only = output(f"{RULE} (1)")
+    with_details = output(f"{RULE} (1)", f"{WISCONSIN} 3157619.0")
+    assert script.new_rows(header_only, with_details) == [f"{RULE} (1)", WISCONSIN]
+    assert script.new_rows(with_details, header_only) == [f"{RULE} (1)"]
+    assert script.new_rows(with_details, output(f"{RULE} (3)")) == [f"{RULE} (1 -> 3)"]
