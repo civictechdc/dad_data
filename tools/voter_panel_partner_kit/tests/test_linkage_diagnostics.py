@@ -288,6 +288,25 @@ def test_subgroup_exact_match_subtraction_suppressed():
     assert published == "ALL_SUPPRESSED"
 
 
+def test_probabilistic_mixed_other_transition_suppresses_receipt():
+    """P0-3 negative control: mixed other_transition under prob links blocks subgroup leak."""
+    module = importlib.import_module("linkage_diagnostics")
+    hygiene = {snap: module.SnapshotCounts(0, 0, False, 141) for snap in ("t0", "t1")}
+    plan = kit.SuppressionPlan({}, {}, set())
+    receipt = module.build_receipt(
+        hygiene,
+        (40, 55, 95),
+        lambda: pytest.fail("Mixed probabilistic other_transition must skip subgroup collection."),
+        plan,
+        ({}, {}, False),
+        min_k=11,
+        needs_secondary=kit._stratum_needs_secondary,
+        pii_guard=kit.assert_voter_aggregate_pii_clean,
+        other_split=(15, 16),
+    )
+    assert receipt == {"status": "ALL_SUPPRESSED"}
+
+
 @pytest.mark.parametrize("threshold", [10, True, 11.0])
 def test_invalid_threshold_fails_closed(threshold):
     module = importlib.import_module("linkage_diagnostics")

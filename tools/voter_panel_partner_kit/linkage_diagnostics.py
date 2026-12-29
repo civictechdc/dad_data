@@ -243,6 +243,7 @@ def build_receipt(
     }
     totals = {"blank_id_drops": blank, "dup_id_collapses": duplicates, "matches": matches}
     validate_counts(totals)
+    validate_counts({"other_split": dict(enumerate(other_split))})
     blackout = (
         unassigned
         or any(
@@ -252,6 +253,7 @@ def build_receipt(
         or plan.blackout_t0_counties
         or plan.blackout_t1_entrant_counties
         or any(_small(n, min_k) for n in other_split)
+        or (probabilistic > 0 and all(n > 0 for n in other_split))
     )
     # These margins can also complete a county aggregate whose cell or subtotal was hidden.
     county_cells_hidden = plan.t1_roles or any(plan.td_roles.values())
