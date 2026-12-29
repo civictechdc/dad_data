@@ -372,7 +372,8 @@ def test_mart5_archive_coverage_can_change_without_exempting_survey_counts(
             CREATE TABLE {name} AS
             SELECT "Year", 'MN' AS "State_Abbr", n AS eavs_pworker_tot,
                    n AS silver_official_audit_pdf_count, n AS silver_official_canvass_pdf_count,
-                   n AS silver_official_cvr_jurisdiction_count
+                   n AS silver_official_cvr_jurisdiction_count,
+                   CASE WHEN n IS NOT NULL THEN (n > 0) END AS has_silver_official_cvr
             FROM (VALUES (2020, 1), (2022, 2), (2024, ?)) t("Year", n)
         """,
             [latest],
