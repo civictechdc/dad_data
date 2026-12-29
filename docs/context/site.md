@@ -12,7 +12,7 @@ The site runs in two modes from the same data core: a live Express 5 server (`di
 Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curated CSVs from `answers/assets/` during `npm run build`.
 `site/src/server/data-service.ts` (2,803L) is the central loader/query facade building the in-memory `CoreStore` consumed by findings, topic pages, analytics, search index, and static generation.
 `site/src/normalize.ts` (933L, with `site/src/tenex-text.ts`) and `site/src/data/feeds.json` (1,550L) are the **canonical wait-time feed contract** shared with `tools/wait_time_poller` (`expert-silver-tools`).
-`.github/workflows/site.yml` gates `site/**` and `answers/assets/**` with `tsc --noEmit`, unit + live tests, Express Playwright E2E, static build/tests, and static Playwright E2E + smoke checks.
+`.github/workflows/site.yml` gates `site/**` and every file outside it that the site's tests read (`answers/assets/**`, `answers/contracts/**`, `functions/**`, `catalog.json`, `wording.json`) with `tsc --noEmit`, unit + live tests, Express Playwright E2E, static build/tests, and static Playwright E2E + smoke checks.
 
 ## Architecture & Key Anchors
 

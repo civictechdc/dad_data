@@ -88,3 +88,18 @@ def test_header_and_detail_transitions_fail_closed():
     assert script.new_rows(header_only, with_details) == [f"{RULE} (1)", WISCONSIN]
     assert script.new_rows(with_details, header_only) == [f"{RULE} (1)"]
     assert script.new_rows(with_details, output(f"{RULE} (3)")) == [f"{RULE} (1 -> 3)"]
+
+
+def test_a_new_table_whose_file_is_missing_may_be_empty_but_an_old_one_may_not():
+    empty = f"{script.EMPTY} stage_reconciliation_county"
+    after = f"{empty}\n{output('stage_reconciliation_county.row_count (1)')}"
+    without_it = f"{script.FILLED} dim_state mart_3\n{output()}"
+    with_it = f"{script.FILLED} dim_state stage_reconciliation_county\n{output()}"
+    assert script.new_rows(without_it, after) == []
+    assert script.new_rows(with_it, after) == ["stage_reconciliation_county.row_count (1)"]
+
+    # Nothing is missing for this one, or another rule finds something.
+    unexplained = f"{script.EMPTY}\n{output('stage_reconciliation_county.row_count (1)')}"
+    assert script.new_rows(without_it, unexplained) == ["stage_reconciliation_county.row_count (1)"]
+    broken = f"{empty}\n{output('stage_reconciliation_county.Year:required (1)')}"
+    assert script.new_rows(without_it, broken) == ["stage_reconciliation_county.Year:required (1)"]
