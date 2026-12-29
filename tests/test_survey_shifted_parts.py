@@ -10,8 +10,10 @@ HERE = Path(__file__).parent.parent / "sources"
 OFFICES = 20
 
 
-def found(filed: dict[int, int], change: str = "SELECT 1", mark: str = "false") -> list[str]:
-    """Offices named when office n has n % 4 forms from another source, and `filed` instead."""
+def built(
+    filed: dict[int, int], change: str = "SELECT 1", mark: str = "false"
+) -> duckdb.DuckDBPyConnection:
+    """The table when office n has n % 4 forms from another source, and `filed` instead."""
     con = duckdb.connect()
     forms = [n % 4 for n in range(OFFICES)]
     rows = []
@@ -30,7 +32,12 @@ def found(filed: dict[int, int], change: str = "SELECT 1", mark: str = "false") 
         CREATE TABLE survey_unmarked_numbers AS SELECT * FROM survey_numbers WHERE NOT ({mark});
         CREATE TABLE survey_lists AS SELECT * FROM read_csv('{HERE / "survey_lists.csv"}');
         CREATE TABLE survey_shifted_parts AS {(HERE / "survey_shifted_parts.sql").read_text()}""")
-    return sorted(row[1] for row in wrong_rows(con, "survey_shifted_parts"))
+    return con
+
+
+def found(filed: dict[int, int], change: str = "SELECT 1", mark: str = "false") -> list[str]:
+    """The offices that the rule names."""
+    return sorted(row[1] for row in wrong_rows(built(filed, change, mark), "survey_shifted_parts"))
 
 
 @pytest.mark.parametrize(
@@ -49,6 +56,16 @@ def found(filed: dict[int, int], change: str = "SELECT 1", mark: str = "false") 
 )
 def test_parts_on_other_rows_are_named_and_other_mistakes_are_not(filed, names):
     assert found(filed) == names
+
+
+def test_offices_that_only_do_not_add_up_stay_in_the_table():
+    con = built({1: 7, 10: 9, 19: 8})
+    query = "SELECT office_name, number, own_number, on_other_row FROM survey_shifted_parts WHERE question = 'regdup_oth1' ORDER BY 1"
+    assert con.sql(query).fetchall() == [
+        ("01", 7, 1, False),
+        ("10", 9, 2, False),
+        ("19", 8, 3, False),
+    ]
 
 
 def test_one_number_that_got_lost_does_not_hide_the_others():

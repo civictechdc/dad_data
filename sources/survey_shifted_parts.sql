@@ -47,8 +47,8 @@ shifted AS (
 )
 SELECT off.eavs_row_id, off.total, off.parts, off.question, CAST(off."Year" AS BIGINT) AS "Year", off."State_Abbr",
   split_part(off.eavs_row_id, '|', 4) AS office_name, off.number, off.own_number, shifted.exchanged, shifted.on_next_row, off.offices_off,
+  shifted.exchanged OR (shifted.on_next_row >= 3 AND 2 * shifted.on_next_row >= off.offices_off) AS on_other_row,
   unmarked.eavs_row_id IS NULL AS marked
 FROM off JOIN shifted ON shifted."Year" = off."Year" AND shifted."State_Abbr" = off."State_Abbr" AND shifted.total = off.total
   AND shifted.parts = off.parts AND shifted.question = off.question
 LEFT JOIN survey_unmarked_numbers unmarked ON unmarked.eavs_row_id = off.eavs_row_id AND unmarked.question = off.question
-WHERE shifted.exchanged OR (shifted.on_next_row >= 3 AND 2 * shifted.on_next_row >= off.offices_off)
