@@ -21,14 +21,13 @@ WITH changes AS (
          count(*) OVER (PARTITION BY "Year", county_fips_2022, days) AS same_days,
          max(voters) FILTER (WHERE is_all AND is_enough) AS voters,
          max(removed) FILTER (WHERE is_all AND is_enough) AS removed,
-         max(removed / voters) FILTER (WHERE race = 'WHITE' AND is_enough) AS white,
-         max(removed / voters) FILTER (WHERE race = 'BLACK' AND is_enough) AS black,
-         max(removed / voters) FILTER (WHERE race = 'HISPANIC' AND is_enough) AS hispanic,
-         coalesce(sum(voters) FILTER (WHERE is_compared AND is_enough), 0.0) AS compared_voters,
-         coalesce(sum(removed) FILTER (WHERE is_compared AND is_enough), 0.0) AS compared_removed,
-         coalesce(sum(voters) FILTER (WHERE NOT is_all AND NOT is_compared), 0.0) AS never_compared_voters,
+         max(removed / voters) FILTER (WHERE race = 'WHITE') AS white,
+         max(removed / voters) FILTER (WHERE race = 'BLACK') AS black,
+         max(removed / voters) FILTER (WHERE race = 'HISPANIC') AS hispanic,
+         count(*) FILTER (WHERE is_compared AND is_enough) = 3 AS are_compared,
+         sum(voters) FILTER (WHERE is_compared) AS compared_voters, sum(removed) FILTER (WHERE is_compared) AS compared_removed,
          -- How many groups are in no gap, if one of them is hidden. A reader can't tell which, so each may be.
-         CASE WHEN bool_or(NOT is_all AND NOT is_enough) THEN count(*) FILTER (WHERE NOT is_all AND NOT (is_compared AND is_enough)) ELSE 0 END AS hidden_groups
+         CASE WHEN bool_or(NOT is_all AND NOT is_compared AND NOT is_enough) THEN count(*) FILTER (WHERE NOT is_all AND NOT is_compared) ELSE 0 END AS hidden_groups
   FROM screened
   GROUP BY "Year", county_fips_2022, first_date, last_date, days
 ), scores AS (
@@ -37,19 +36,16 @@ WITH changes AS (
   -- rate. They stay out unless voters left the list, and that rate stands for just as many.
   SELECT s.*, s.source = 'sentinel_roll_panel' AS is_from_lists, l.first_date, l.last_date, l.license, l.removed / l.voters AS list_rate,
          s.source <> 'sentinel_roll_panel' OR (l.removed > 0 AND abs(s.removal_rate * l.voters - l.removed) < 0.5) IS TRUE AS is_confirmed,
-         -- Few whole numbers fit a gap, so a reader can find how many voters of each group in it left the list and how many
-         -- stayed, and take them from the county's. What is left over has to be enough voters too, and not one hidden group.
-         -- A missing gap tells that its group is small. So everyone left over who left could be of a race that is never compared.
+         -- A county has both gaps or neither. One gap alone would tell that the other group is small, and next to the county's
+         -- rate that can be enough to find how small. Few whole numbers fit a gap, so a reader can find how many voters of each
+         -- group in it left the list and how many stayed, and take them from the county's. What is left over has to be enough
+         -- voters too, and not one hidden group.
          l.white, l.black, l.hispanic,
-         l.hidden_groups <> 1 AND l.removed - l.compared_removed <= l.never_compared_voters
-           AND enough_left_over(l.removed - l.compared_removed, l.hidden_groups)
+         l.are_compared AND l.hidden_groups <> 1 AND enough_left_over(l.removed - l.compared_removed, l.hidden_groups)
            AND enough_left_over(l.voters - l.compared_voters - (l.removed - l.compared_removed), l.hidden_groups) AS has_gaps
   FROM voter_removal_scores s
   LEFT JOIN lists l
     ON s.source = 'sentinel_roll_panel' AND l."Year" = s."Year" AND l.county_fips_2022 = s.county_fips_2022 AND l.days = s.days AND l.same_days = 1
-), gaps AS (
-  SELECT *, CASE WHEN has_gaps THEN (black - white) * 100.0 END AS black_gap, CASE WHEN has_gaps THEN (hispanic - white) * 100.0 END AS hispanic_gap
-  FROM scores
 )
 SELECT "Year", county_fips_2022,
        CASE WHEN is_from_lists THEN list_rate ELSE removal_rate END AS voter_churn_rate,
@@ -60,9 +56,10 @@ SELECT "Year", county_fips_2022,
        CASE WHEN is_confirmed AND unusual_score IS NOT NULL THEN is_unusual END AS sentinel_churn_anomaly_flag,
        source AS sentinel_data_source_tier, eric_status AS sentinel_eric_status, days AS sentinel_interval_days,
        first_date AS sentinel_snapshot_t0_date, last_date AS sentinel_snapshot_t1_date,
-       black_gap AS sentinel_black_vs_white_removal_gap_pp, hispanic_gap AS sentinel_hisp_vs_white_removal_gap_pp,
-       CASE WHEN coalesce(black_gap, hispanic_gap) IS NOT NULL THEN 'self_reported' END AS sentinel_race_disparity_source,
-       CASE WHEN coalesce(black_gap, hispanic_gap) IS NOT NULL THEN 'state_voter_file_legacy' END AS sentinel_race_taxonomy_vintage,
+       CASE WHEN has_gaps THEN (black - white) * 100.0 END AS sentinel_black_vs_white_removal_gap_pp,
+       CASE WHEN has_gaps THEN (hispanic - white) * 100.0 END AS sentinel_hisp_vs_white_removal_gap_pp,
+       CASE WHEN has_gaps THEN 'self_reported' END AS sentinel_race_disparity_source,
+       CASE WHEN has_gaps THEN 'state_voter_file_legacy' END AS sentinel_race_taxonomy_vintage,
        -- The lists' own terms, or none where we don't have them, or have two. They are never the survey's.
        CASE WHEN is_from_lists THEN license ELSE 'EAVS_PUBLIC_DOMAIN' END AS sentinel_source_license
-FROM gaps
+FROM scores

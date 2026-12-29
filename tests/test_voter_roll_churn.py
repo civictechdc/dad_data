@@ -33,12 +33,17 @@ SHOWN, WITHHELD = (0.045, 1.0, False), (None, None, None)
 A_MONTH = ("2026-11-14", "2026-12-14")
 
 
-def a_list(county: str, groups: dict[str, tuple[int, int]], dates=A_MONTH) -> list[dict]:
-    """A county's rows: for all its voters and for each race, how many were on the first copy, and how many had left the last."""
+def a_list(
+    county: str, groups: dict[str, tuple[int, int]], dates=A_MONTH, hide=False
+) -> list[dict]:
+    """A county's rows: for all its voters and for each race, how many were on the first copy, and how many had left the last.
+    The source itself hides every number from 1 to 10, as these rows do with `hide`."""
     row = {"county_fips_2022": county, "first_date": dates[0], "last_date": dates[1]}
-    row |= {"is_hidden": False, "license": "CC0-1.0"}
+    row |= {"license": "CC0-1.0"}
     return [
-        row | {"race": race, "change": f"active_to_{change}", "voters": n}
+        row
+        | {"race": race, "change": f"active_to_{change}"}
+        | {"voters": None if hide and n < 11 else n, "is_hidden": hide and n < 11}
         for race, (voters, removed) in groups.items()
         for change, n in (("removed", removed), ("active", voters - removed))
         if n
@@ -64,63 +69,62 @@ def in_points(white: str, *others: str | None) -> tuple:
 
 
 NO_GAPS = (None, None)
-ALL_BUT = {"WHITE": (500, 50), "BLACK": (400, 50)}
+TWO = {"WHITE": (500, 50), "BLACK": (400, 50)}
+THREE = TWO | {"HISPANIC": (100, 20)}
+THE_GAPS = in_points("50/500", "50/400", "20/100")
 # Voters on the first copy and how many of them left, for the county and by race, with the county's rate and its two gaps.
 COUNTIES = {
     # What the lists show, however few or many voters are in a group.
-    "every group is large": (
-        {"ALL": (1000, 115), "WHITE": (500, 50), "BLACK": (300, 30), "HISPANIC": (100, 20), "ASIAN_PI": (100, 15)},
-        0.115, in_points("50/500", "30/300", "20/100"),
+    "every group is large": ({"ALL": (1100, 135), **THREE, "ASIAN_PI": (100, 15)}, 135 / 1100, THE_GAPS),
+    "nobody is left over": ({"ALL": (1000, 120), **THREE}, 0.12, THE_GAPS),
+    "no one white left": (
+        {"ALL": (210, 22), "WHITE": (60, 0), "BLACK": (50, 11), "HISPANIC": (100, 11)}, 22 / 210, in_points("0/60", "11/50", "11/100"),
     ),
-    "nobody is left over": ({"ALL": (110, 11), "WHITE": (60, 0), "BLACK": (50, 11)}, 0.1, in_points("0/60", "11/50", None)),
-    "no one else left the list": (
-        {"ALL": (1000, 100), "WHITE": (500, 50), "BLACK": (400, 50), "OTHER": (100, 0)},
-        0.1, in_points("50/500", "50/400", None),
-    ),
-    "a small group hides among others": (
-        {"ALL": (1000, 50), "WHITE": (515, 15), "BLACK": (315, 15), "ASIAN_PI": (135, 15), "AIAN": (35, 5)},
-        0.05, in_points("15/515", "15/315", None),
-    ),
-    "too few removals in one of the two gaps": (
-        {"ALL": (1000, 105), "WHITE": (500, 50), "BLACK": (300, 30), "HISPANIC": (50, 5), "ASIAN_PI": (150, 20)},
-        0.105, in_points("50/500", "30/300", None),
-    ),
-    "of two that add up to 12 one could be 11": (
-        {"ALL": (1000, 112), **ALL_BUT, "HISPANIC": (50, 6), "ASIAN_PI": (50, 6)}, 0.112, in_points("50/500", "50/400", None),
-    ),
+    "no one else left the list": ({"ALL": (1100, 120), **THREE, "OTHER": (100, 0)}, 120 / 1100, THE_GAPS),
+    "a small group hides among others": ({"ALL": (1170, 140), **THREE, "ASIAN_PI": (135, 15), "AIAN": (35, 5)}, 140 / 1170, THE_GAPS),
+    "of two that add up to 12 one could be 11": ({"ALL": (1100, 132), **THREE, "OTHER": (50, 6), "ASIAN_PI": (50, 6)}, 0.12, THE_GAPS),
     # What a reader could work out from the county's total and a gap.
     "7 removals, as 50/401 and 50/503 are the only whole numbers that fit the gap": (
-        {"ALL": (1000, 107), "WHITE": (503, 50), "BLACK": (401, 50), "HISPANIC": (50, 3), "ASIAN_PI": (46, 4)}, 0.107, NO_GAPS,
+        {"ALL": (1100, 127), **THREE, "WHITE": (503, 50), "BLACK": (401, 50), "OTHER": (50, 3), "ASIAN_PI": (46, 4)}, 127 / 1100, NO_GAPS,
     ),
-    "7 removals in two hidden groups": ({"ALL": (1000, 107), **ALL_BUT, "HISPANIC": (50, 3), "ASIAN_PI": (50, 4)}, 0.107, NO_GAPS),
-    "a group that nobody left hides nothing": ({"ALL": (1000, 103), **ALL_BUT, "HISPANIC": (50, 3), "OTHER": (50, 0)}, 0.103, NO_GAPS),
-    "two that add up to 11 are each under 11": ({"ALL": (1000, 111), **ALL_BUT, "HISPANIC": (50, 6), "ASIAN_PI": (50, 5)}, 0.111, NO_GAPS),
-    "one group alone is what is left over": ({"ALL": (1000, 105), **ALL_BUT, "HISPANIC": (100, 5)}, 0.105, NO_GAPS),
-    "14 left, and only 4 of them can be of the other race, so 10 or more were Hispanic": (
-        {"ALL": (964, 114), **ALL_BUT, "HISPANIC": (60, 10), "OTHER": (4, 4)}, 114 / 964, NO_GAPS,
-    ),
+    "7 removals in two hidden groups": ({"ALL": (1100, 127), **THREE, "OTHER": (50, 3), "ASIAN_PI": (50, 4)}, 127 / 1100, NO_GAPS),
+    "a group that nobody left hides nothing": ({"ALL": (1100, 123), **THREE, "AIAN": (50, 3), "OTHER": (50, 0)}, 123 / 1100, NO_GAPS),
+    "two that add up to 11 are each under 11": ({"ALL": (1100, 131), **THREE, "OTHER": (50, 6), "ASIAN_PI": (50, 5)}, 131 / 1100, NO_GAPS),
+    "one group alone is what is left over": ({"ALL": (1100, 125), **THREE, "OTHER": (100, 5)}, 125 / 1100, NO_GAPS),
     "everyone in a small group left, as did everyone else left over": (
-        {"ALL": (924, 124), **ALL_BUT, "AIAN": (4, 4), "OTHER": (20, 20)}, 124 / 924, NO_GAPS,
+        {"ALL": (1024, 144), **THREE, "AIAN": (4, 4), "OTHER": (20, 20)}, 144 / 1024, NO_GAPS,
     ),
-    "8 voters are left over": ({"ALL": (908, 100), **ALL_BUT, "OTHER": (8, 0)}, 100 / 908, NO_GAPS),
-    "5 voters who stayed are left over": ({"ALL": (940, 135), **ALL_BUT, "HISPANIC": (20, 18), "OTHER": (20, 17)}, 135 / 940, NO_GAPS),
-    "the groups have more voters than the county": ({"ALL": (800, 107), **ALL_BUT}, 107 / 800, NO_GAPS),
+    "8 voters are left over": ({"ALL": (1008, 120), **THREE, "OTHER": (8, 0)}, 120 / 1008, NO_GAPS),
+    "5 voters who stayed are left over": ({"ALL": (1040, 155), **THREE, "AIAN": (20, 18), "OTHER": (20, 17)}, 155 / 1040, NO_GAPS),
+    "the groups have more voters than the county": ({"ALL": (800, 120), **THREE}, 0.15, NO_GAPS),
+    # What the Black gap alone would tell. Of the 40 ways in which 39 others can have left this county, 10 Hispanic voters and 29 of
+    # the other race is the only one that gave it a Black gap and no Hispanic one, while each of the two gaps was held back by itself.
+    "1,004 voters, 139 left, and the Black gap alone": ({"ALL": (1004, 139), **TWO, "HISPANIC": (64, 10), "OTHER": (40, 29)}, 139 / 1004, NO_GAPS),
+    "14 others left, and only 4 of them can be of the other race": (
+        {"ALL": (964, 114), **TWO, "HISPANIC": (60, 10), "OTHER": (4, 4)}, 114 / 964, NO_GAPS,
+    ),
+    "too few Hispanic voters left, and enough others": ({"ALL": (1100, 125), **TWO, "HISPANIC": (50, 5), "ASIAN_PI": (150, 20)}, 125 / 1100, NO_GAPS),
+    "no Hispanic voters on the lists": ({"ALL": (1000, 120), **TWO, "ASIAN_PI": (100, 20)}, 0.12, NO_GAPS),
     # Groups that are too small themselves.
     "4 white voters": ({"ALL": (1000, 110), "WHITE": (4, 0), "BLACK": (496, 60), "HISPANIC": (500, 50)}, 0.11, NO_GAPS),
-    "5 Black voters left": ({"ALL": (1000, 105), "WHITE": (500, 100), "BLACK": (500, 5)}, 0.105, NO_GAPS),
-    "3 Black voters stayed": ({"ALL": (1000, 62), "WHITE": (985, 50), "BLACK": (15, 12)}, 0.062, NO_GAPS),
+    "5 Black voters left": ({"ALL": (1000, 105), "WHITE": (400, 80), "BLACK": (400, 5), "HISPANIC": (200, 20)}, 0.105, NO_GAPS),
+    "3 Black voters stayed": ({"ALL": (1000, 62), "WHITE": (785, 30), "BLACK": (15, 12), "HISPANIC": (200, 20)}, 0.062, NO_GAPS),
     "a county that 5 voters left": ({"ALL": (100, 5), "WHITE": (100, 5)}, None, NO_GAPS),
     "a county that 95 of 100 left": ({"ALL": (100, 95), "WHITE": (60, 60), "BLACK": (40, 35)}, None, NO_GAPS),
     "a county where 3 stayed": ({"ALL": (15, 12)}, None, NO_GAPS),
     "a county of 10": ({"ALL": (10, 0)}, None, NO_GAPS),
     "a county of 11 that nobody left": ({"ALL": (11, 0)}, 0.0, NO_GAPS),
 }  # fmt: skip
+at_the_source = pytest.mark.parametrize("hide", [True, False], ids=["hidden", "not hidden"])
 
 
-def test_no_gap_gives_a_small_group_away(build) -> None:
+@at_the_source
+def test_no_gap_gives_a_small_group_away(build, hide: bool) -> None:
     counties = {f"37{i:03}": case for i, case in enumerate(COUNTIES)}
     scores = [SCORE | {"county_fips_2022": county} for county in counties]
-    lists = [r for county, case in counties.items() for r in a_list(county, COUNTIES[case][0])]
+    lists = [
+        r for county, case in counties.items() for r in a_list(county, COUNTIES[case][0], hide=hide)
+    ]
     found = churn(build, scores, lists, (RATE, *GAPS))
     assert {counties[county]: row for (_, county), row in found.items()} == {
         case: (rate and pytest.approx(rate), *gaps) for case, (_, rate, gaps) in COUNTIES.items()
@@ -129,14 +133,8 @@ def test_no_gap_gives_a_small_group_away(build) -> None:
 
 def test_a_number_that_the_source_hides_leaves_no_rate_and_no_gap(build) -> None:
     """Every sum with a hidden number is unknown, however large the rest of it is. A mark or a missing number is enough to hide it."""
-    county = {
-        "ALL": (2000, 200),
-        **ALL_BUT,
-        "HISPANIC": (100, 20),
-        "OTHER": (500, 45),
-        "AIAN": (500, 35),
-    }
-    one_other = {"ALL": (1000, 130), **ALL_BUT, "OTHER": (100, 30)}
+    county = {"ALL": (2000, 200), **THREE, "OTHER": (500, 45), "AIAN": (500, 35)}
+    one_other = {"ALL": (1100, 150), **THREE, "OTHER": (100, 30)}
 
     def hiding(race: str, fips: str, groups: dict, voters=None, is_hidden=True) -> list[dict]:
         rows = a_list(fips, groups)
@@ -154,24 +152,40 @@ def test_a_number_that_the_source_hides_leaves_no_rate_and_no_gap(build) -> None
     scores = [SCORE | {"county_fips_2022": f"3700{i}"} for i in (1, 3, 5, 7, 9)]
     assert churn(build, scores, lists, (RATE, *GAPS)) == {
         (2026, "37001"): (None, *NO_GAPS),
-        (2026, "37003"): (0.1, *in_points("50/500", None, "20/100")),
-        (2026, "37005"): (0.1, *in_points("50/500", "50/400", "20/100")),
-        (2026, "37007"): (0.13, *NO_GAPS),
-        (2026, "37009"): (0.1, *in_points("50/500", None, "20/100")),
+        (2026, "37003"): (0.1, *NO_GAPS),
+        (2026, "37005"): (0.1, *THE_GAPS),
+        (2026, "37007"): (150 / 1100, *NO_GAPS),
+        (2026, "37009"): (0.1, *NO_GAPS),
     }
 
 
-def test_a_reader_who_knows_the_rule_cannot_tell_how_many_of_a_small_group_left() -> None:
+# How many voters the groups that a reader knows least about had on the first copy. The reader knows all about the others.
+UNKNOWN = [
+    # 1,004 voters, of which 900 are white or Black.
+    {"HISPANIC": 64, "OTHER": 40},
+    *({"HISPANIC": h, "OTHER": o} for h, o in [(15, 12), (22, 22), (25, 4), (4, 25), (40, 15), (60, 4)]),
+    *({"HISPANIC": h, "OTHER": o, "AIAN": a} for h, o, a in [(12, 4, 15), (25, 10, 12)]),
+    *({"OTHER": o, "AIAN": a} for o, a in [(15, 12), (22, 22), (60, 4), (40, 30)]),
+    *({"BLACK": b, "HISPANIC": h} for b, h in [(15, 12), (40, 30)]),
+    {"BLACK": 15, "HISPANIC": 12, "OTHER": 13},
+]  # fmt: skip
+
+
+@at_the_source
+def test_a_reader_who_knows_the_rule_cannot_tell_how_many_of_a_small_group_left(hide: bool) -> None:
     """Makes a county for every way in which voters can have left groups of these sizes. Counties that look alike in the table
-    are what a reader can't tell apart, who knows how large each group is, how the table is made, and all about the others."""
-    compared, others = {"WHITE": (100, 20), "BLACK": (100, 30)}, ("HISPANIC", "OTHER", "AIAN")
-    sizes = [(15, 12), (22, 22), (25, 4), (40, 15), (60, 4), (60, 40), (12, 4, 15), (25, 10, 12)]
-    counties = [(size, left) for size in sizes for left in product(*(range(n + 1) for n in size))]
+    are what a reader can't tell apart, who knows how large each group is, how the table is made, and all about the others.
+    That a county has no gaps is something to go by too."""
+    counties = [
+        (case, dict(zip(sizes, left, strict=True)))
+        for case, sizes in enumerate(UNKNOWN)
+        for left in product(*(range(n + 1) for n in sizes.values()))
+    ]
     lists = []
-    for i, (size, left) in enumerate(counties):
-        groups = compared | dict(zip(others, zip(size, left, strict=True), strict=False))
+    for i, (case, left) in enumerate(counties):
+        groups = THREE | {race: (voters, left[race]) for race, voters in UNKNOWN[case].items()}
         whole = tuple(map(sum, zip(*groups.values(), strict=True)))
-        lists += a_list(f"{i:05}", {"ALL": whole, **groups})
+        lists += a_list(f"{i:05}", {"ALL": whole, **groups}, hide=hide)
     scores = [SCORE | {"county_fips_2022": f"{i:05}"} for i in range(len(counties))]
     given = {
         "voter_removal_scores": source("voter_removal_scores", scores),
@@ -179,19 +193,28 @@ def test_a_reader_who_knows_the_rule_cannot_tell_how_many_of_a_small_group_left(
     }
     chosen = ", ".join((KEYS[1], RATE, *GAPS))
     found = duck(given).execute(f"SELECT {chosen} FROM ({duck_sql('voter_roll_churn')})").fetchall()
-    alike = defaultdict(list)
+    # The counties that look alike by the rate alone, and by the gaps, or that there are none, as well.
+    by_rate, alike = defaultdict(list), defaultdict(list)
     for county, rate, *gaps in found:
-        size, left = counties[int(county)]
-        if gaps != [None, None]:
-            alike[size, rate, *gaps].append(left)
-    for (size, *_), ways in alike.items():
-        for voters, left in zip(size, map(set, zip(*ways, strict=True)), strict=True):
+        case, left = counties[int(county)]
+        by_rate[case, rate].append(left)
+        alike[case, rate, *gaps].append(left)
+    blank = 0
+    for (case, rate, *gaps), ways in alike.items():
+        assert gaps.count(None) != 1, "one gap alone tells that the other group is small"
+        blank += None in gaps
+        for race, voters in UNKNOWN[case].items():
+            left, before = ({way[race] for way in some} for some in (ways, by_rate[case, rate]))
             for possible in (left, {voters - n for n in left}):
-                assert len(possible) > 1 or not 1 <= min(possible) <= 10, (size, ways)
-    # A missing Hispanic gap tells that few left, or few stayed. That still leaves ten numbers or more to choose from.
-    choices = [len({left for left, *_ in ways}) for (*_, gap), ways in alike.items() if gap is None]
-    assert min(choices) >= 10
-    assert len(found) == len(counties) and len(choices) > 50 and len(alike) - len(choices) > 50
+                told = len(possible) == 1 and 1 <= min(possible) <= 10 and len(before) > 1
+                assert not told, (UNKNOWN[case], race, ways)
+            # Without gaps, at least the ten small numbers stay possible, or as many as the rate alone allows.
+            assert None not in gaps or len(left) >= min(len(before), 10), (
+                UNKNOWN[case],
+                race,
+                ways,
+            )
+    assert len(found) == len(counties) and blank > 50 and len(alike) - blank > 50
 
 
 def test_every_way_off_the_list_counts_as_a_removal(build) -> None:
@@ -260,9 +283,9 @@ def test_one_voter_more_or_less_is_another_rate(build) -> None:
 
 
 def test_a_score_is_checked_only_against_lists_as_many_days_apart(build) -> None:
-    county = {"ALL": (1000, 50), "WHITE": (500, 25), "BLACK": (500, 25)}
+    county = {"ALL": (1000, 50), "WHITE": (400, 20), "BLACK": (300, 15), "HISPANIC": (300, 15)}
     last_year = ("2025-12-14", "2026-12-14")
-    earlier = {"ALL": (1000, 200), "WHITE": (500, 100), "BLACK": (500, 100)}
+    earlier = {race: (voters, 4 * left) for race, (voters, left) in county.items()}
     lists = [
         # Thirty days can't confirm a score that covers a year.
         *a_list("37001", county),
@@ -282,7 +305,7 @@ def test_a_score_is_checked_only_against_lists_as_many_days_apart(build) -> None
     nothing = (None, *NO_GAPS, *WITHHELD, None, None, None)
     assert found == {
         (2026, "37001"): nothing,
-        (2026, "37003"): (0.05, 0.0, None, *SHOWN, *last_year, "CC0-1.0"),
+        (2026, "37003"): (0.05, 0.0, 0.0, *SHOWN, *last_year, "CC0-1.0"),
         (2026, "37005"): nothing,
         (2026, "37007"): nothing,
     }
@@ -312,9 +335,9 @@ def test_lists_with_two_sets_of_terms_name_neither(build) -> None:
 
 def test_a_row_from_the_survey_takes_nothing_from_a_voter_list_of_the_same_year(build) -> None:
     """The survey is in the public domain. A list has its own terms, so none of its numbers may stand under the survey's."""
-    groups = {"ALL": (1000, 115), **ALL_BUT, "HISPANIC": (100, 15)}
+    groups = {"ALL": (1000, 120), **THREE}
     survey = SCORE | {"source": "eavs_a12_national", "county_fips_2022": "37001"}
-    scores = [survey, SCORE | {"county_fips_2022": "37003", "removal_rate": 0.115}]
+    scores = [survey, SCORE | {"county_fips_2022": "37003", "removal_rate": 0.12}]
     lists = a_list("37001", groups) + a_list("37003", groups)
     columns = (
         *GAPS,
@@ -326,8 +349,7 @@ def test_a_row_from_the_survey_takes_nothing_from_a_voter_list_of_the_same_year(
         TERMS,
     )
     found = churn(build, scores, lists, columns)
-    gaps = in_points("50/500", "50/400", "15/100")
     assert found == {
         (2026, "37001"): (*[None] * 6, 0.05, "EAVS_PUBLIC_DOMAIN"),
-        (2026, "37003"): (*gaps, "self_reported", "state_voter_file_legacy", *A_MONTH, 0.115, "CC0-1.0"),
+        (2026, "37003"): (*THE_GAPS, "self_reported", "state_voter_file_legacy", *A_MONTH, 0.12, "CC0-1.0"),
     }  # fmt: skip
