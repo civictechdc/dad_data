@@ -440,6 +440,8 @@ def _run_tar_cvr_recovery_keys(
 
 
 def _default_cli_runner(runner: RunnerKind, argv: list[str]) -> int:
+    if "--upload" in argv:
+        raise PermissionError("Read-only Wave D backfill forbids --upload")
     if runner in ("silver_cvr", "silver_tar_bundle", "silver_tabular_excel"):
         from r2_silver_intake.cli import normalize_r2_silver
 
@@ -714,6 +716,7 @@ def run_wave_d_backfill(
         len(non_replay_p0) == 0
         and len(regressions) == 0
         and len(missing_raw_keys) == 0
+        and not (replay_report.get("comparison_errors") or {})
         and odcs_ok
         and len(table_deltas) > 0
     )

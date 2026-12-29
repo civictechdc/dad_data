@@ -4168,7 +4168,7 @@
       "n_contests": "number",
       "precincts_participating": "number",
       "precincts_reported": "number",
-      "all_precincts_reported": "flag",
+      "all_precincts_reported": {"rule": "flag", "from": ["all_precincts_reported", "is_certified_complete"]},
       "source_r2_key_count": "number"
     }
   },
@@ -4193,7 +4193,7 @@
       "cvr_residual_reporting_mode": "text",
       "cvr_reconciliation_grade": "text",
       "has_enr": "flag",
-      "enr_all_precincts_reported": "flag",
+      "enr_all_precincts_reported": {"rule": "flag", "from": ["enr_all_precincts_reported", "enr_is_certified_complete"]},
       "enr_has_ballot_modes": "flag",
       "official_pdf_doc_count": "number",
       "official_audit_pdf_count": "number",

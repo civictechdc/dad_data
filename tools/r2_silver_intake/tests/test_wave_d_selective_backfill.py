@@ -19,6 +19,7 @@ from r2_silver_intake.cli.wave_d_selective_backfill import (
     ReadOnlyR2Client,
     RunnerKind,
     WaveDTargetGroup,
+    _default_cli_runner,
     resolve_baseline_silver_keys,
     run_wave_d_backfill,
     slice_schema_catalog,
@@ -485,3 +486,76 @@ def test_run_wave_d_backfill_distinguishes_retagged_signature_from_missing_raw_k
     assert dropped["summary"]["verdict"] == "FAIL"
     assert dropped["summary"]["regression_count"] == 1
     assert dropped["baseline_raw_keys_missing"] == [sj_key]
+
+
+def test_default_cli_runner_rejects_upload_flag_and_comparison_errors_fail_verdict(
+    tmp_path: Path,
+) -> None:
+    """Planted negative controls: --upload raises PermissionError; comparison_errors fails PASS."""
+    with pytest.raises(PermissionError, match="forbids --upload"):
+        _default_cli_runner("silver_cvr", ["--schema-catalog", "x.parquet", "--upload"])
+
+    sj_key = "raw/fetched-tier-bc/tier4_serp_ca/cvr_mirror/ca_sanjoaquin_2024_cvr.zip"
+    base_silver_key = "silver/v1/cvr_canonical/arch_cvr_ca_sanjoaquin_2024.parquet"
+    seed_dir = tmp_path / "seed"
+    seed_pq = _write_cvr_fixture(seed_dir / "arch_cvr_ca_sanjoaquin_2024.parquet", r2_key=sj_key)
+    seed_rec = Path(str(seed_pq) + ".sha256.json")
+
+    catalog_path = tmp_path / "schema_catalog.parquet"
+    pd.DataFrame([_catalog_row(sj_key, route="unmapped", source_group="tier4_serp_ca")]).to_parquet(
+        catalog_path, index=False
+    )
+    lineage_path = tmp_path / "silver_lineage.v1.json"
+    lineage_path.write_text(
+        json.dumps({"entries": {base_silver_key: {"raw_r2_keys": [sj_key]}}}),
+        encoding="utf-8",
+    )
+
+    def _copy_runner(runner: RunnerKind, argv: list[str]) -> int:
+        stage = Path(argv[argv.index("--stage-dir") + 1])
+        dest_pq = stage / base_silver_key
+        dest_pq.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(seed_pq, dest_pq)
+        shutil.copy2(seed_rec, Path(str(dest_pq) + ".sha256.json"))
+        return 0
+
+    def _audit_with_comparison_error(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        return {
+            "verdict": "FAIL",
+            "parquets_audited": 1,
+            "p0_failure_count": 1,
+            "p0_failures": [{"gate": "replay_diff", "reason": "table_comparison_failed"}],
+            "p1_warning_count": 0,
+            "p1_warning_counts_by_gate": {},
+            "family_stats": {},
+            "replay_diff": {
+                "verdict": "FAIL",
+                "tables_compared": 0,
+                "missing_tables": [],
+                "added_tables": [],
+                "comparison_errors": {
+                    "cvr_canonical/arch_cvr_ca_sanjoaquin_2024.parquet": "IOError"
+                },
+                "tables": {},
+            },
+        }
+
+    receipt = run_wave_d_backfill(
+        schema_catalog_path=catalog_path,
+        lineage_path=lineage_path,
+        work_dir=tmp_path / "work_cmp_err",
+        r2_store=_FakeR2Store({base_silver_key: seed_pq.read_bytes()}),
+        groups=(
+            WaveDTargetGroup(
+                group_id="test_cmp_err",
+                description="Comparison error negative control",
+                runner="archives",
+                raw_keys=(sj_key,),
+            ),
+        ),
+        cli_runner=_copy_runner,
+        audit_fn=_audit_with_comparison_error,
+    )
+    assert receipt["summary"]["verdict"] == "FAIL"
+    assert receipt["summary"]["regression_count"] == 0
+    assert receipt["summary"]["odcs_verdict"] == "PASS"

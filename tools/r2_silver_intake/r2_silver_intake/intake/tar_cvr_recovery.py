@@ -236,6 +236,7 @@ def _iter_bounded_text_lines(
     *,
     member_name: str,
     tracker: _TarByteTracker,
+    chunk_size: int = 262_144,
 ) -> Iterator[str]:
     """Stream BOM/UTF-16/cp1252-aware text lines from a tar CSV member under exact byte ceilings."""
     member_read = 0
@@ -251,7 +252,7 @@ def _iter_bounded_text_lines(
         )
         if cap_rem < 0:
             raise ValueError(f"decompression_limit_exceeded({member_name}): budget exhausted")
-        chunk = fh.read(min(262_144, cap_rem + 1))
+        chunk = fh.read(min(chunk_size, cap_rem + 1))
         if not chunk:
             break
         member_read += len(chunk)
@@ -266,7 +267,7 @@ def _iter_bounded_text_lines(
                 continue
             combined = leftover_text + text_chunk
             lines = combined.splitlines(keepends=True)
-            if lines and not lines[-1].endswith(("\n", "\r")):
+            if lines and not lines[-1].endswith("\n"):
                 leftover_text = lines.pop()
             else:
                 leftover_text = ""
@@ -274,7 +275,7 @@ def _iter_bounded_text_lines(
         else:
             combined_b = leftover_bytes + chunk
             raw_lines = combined_b.splitlines(keepends=True)
-            if raw_lines and not raw_lines[-1].endswith((b"\n", b"\r")):
+            if raw_lines and not raw_lines[-1].endswith(b"\n"):
                 leftover_bytes = raw_lines.pop()
             else:
                 leftover_bytes = b""

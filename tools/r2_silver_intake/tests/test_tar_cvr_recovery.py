@@ -14,6 +14,8 @@ from r2_silver_intake.intake.adapters.cvr_canonical import CVR_CANONICAL_COLUMNS
 from r2_silver_intake.intake.pii_policy import PRIVATE_RESTRICTED_LICENSE
 from r2_silver_intake.intake.tar_cvr_recovery import (
     _check_output_contests_pii,
+    _iter_bounded_text_lines,
+    _TarByteTracker,
     _validate_tar_member,
     aggregate_hart_tx_crystal_jbc_lines,
     is_hart_tx_crystal_jbc_rows,
@@ -489,3 +491,57 @@ def test_utf16le_bom_uncompressed_csv_in_tar_gz_recovers_cleanly() -> None:
     )
     assert res.total_votes == 2
     assert set(res.cvr_df["selection_name"]) == {"Hillary Clinton", "Ted Cruz"}
+
+
+def test_iter_bounded_text_lines_preserves_multibyte_utf8_and_crlf_across_chunk_boundaries() -> (
+    None
+):
+    """Multi-byte UTF-8 chars and CRLF sequences split across chunks decode cleanly."""
+    line1 = b"0123456789abcde\r\n"  # byte 15 is '\r', byte 16 is '\n'
+    line2 = (b"A" * 14) + "ñ".encode() + b"X\r\n"  # 'ñ' spans bytes 31..32
+    line3 = "Julián Castro\r\n".encode()
+    payload = line1 + line2 + line3
+    assert payload[15:17] == b"\r\n"
+    assert payload[31:33] == "ñ".encode()
+
+    tracker = _TarByteTracker(max_member_bytes=4096, max_total_bytes=4096)
+    lines = list(
+        _iter_bounded_text_lines(
+            io.BytesIO(payload),
+            member_name="boundary.csv",
+            tracker=tracker,
+            chunk_size=16,
+        )
+    )
+    assert lines == ["0123456789abcde\r\n", ("A" * 14) + "ñX\r\n", "Julián Castro\r\n"]
+    assert all("\ufffd" not in ln for ln in lines)
+
+    # End-to-end check across the real 262_144-byte streaming boundary in recover_tar_cvr_bundle.
+    header = (
+        b'"March 1 Primary Election ED JBC","Votes by Precinct"\r\n'
+        b'"Contest Title","Candidate/Option"\r\n'
+    )
+    pad_row = b'"President || D","Voter Row","","9/8/2022  9:36:46AM","Page -1 of 1"\r\n'
+    n_pad = (262_144 - len(header)) // len(pad_row)
+    body = header + (pad_row * n_pad)
+    prefix_row = b'"President || D","'
+    suffix_row = b'","","9/8/2022  9:36:46AM","Page -1 of 1"\r\n'
+    rem = 262_144 - len(body)
+    if rem <= len(prefix_row) + len(suffix_row):
+        body = body[: -len(pad_row)]
+        rem = 262_144 - len(body)
+    fill_len = rem - len(prefix_row) - len(suffix_row) + 1
+    boundary_row = prefix_row + (b"B" * fill_len) + suffix_row
+    tail_row = (
+        '"Railroad Commissioner || D","Chrysta Castañeda","",'
+        '"9/8/2022  9:36:46AM","Page -1 of 1"\r\n'
+    ).encode()
+    full_body = body + boundary_row + tail_row
+    assert full_body[262_143:262_145] == b"\r\n"
+    res = recover_tar_cvr_bundle(
+        _build_tar_gz_bytes([("boundary_256k.csv", full_body)]),
+        source_r2_key="raw/fetched-tier-bc/votedatabase_cvr_mirror/tx/boundary_256k.tar.gz",
+        jurisdiction_name="Montgomery County, TX",
+    )
+    assert "Chrysta Castañeda" in set(res.cvr_df["selection_name"])
+    assert all("\ufffd" not in s for s in res.cvr_df["selection_name"].astype(str))
