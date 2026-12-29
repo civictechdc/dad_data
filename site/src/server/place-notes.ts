@@ -38,8 +38,8 @@ export function sayWhoseWait(
 }
 
 /** Where everyone gets a ballot in the mail, a low share sent back is normal, not a sign that ballots went missing. */
-export const sayEveryoneMailed = ({ plainSentence, peerMedian }: { plainSentence: string; peerMedian: number | null }): string =>
-  `${plainSentence} Every voter here is mailed a ballot, so many go unused. ${peerMedian === null ? 'Too few similar places do the same to compare it with.' : 'We compare it only with places that do the same.'}`;
+export const sayEveryoneMailed = ({ plainSentence, peerMedian }: { plainSentence: string; peerMedian: number | null }, tooFew = false): string =>
+  `${plainSentence} Every voter here is mailed a ballot, so many go unused.${tooFew ? '' : ` ${peerMedian === null ? 'Too few similar places do the same to compare it with.' : 'We compare it only with places that do the same.'}`}`;
 
 export { withArticle } from '../place-name.js';
 
