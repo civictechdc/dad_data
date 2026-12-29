@@ -1,7 +1,7 @@
 # Dad Site Pod Brief (`docs/context/site.md`)
 
 - **Owned paths:** `site/**` (201 files / 98,394 LOC in `site/src/`, 39 test files, `site/e2e/`, `site/scripts/`, `site/design/`, `site/public/`, `site/package.json`)
-- **Last verified commit:** `27dc506` (2026-12-29)
+- **Last verified commit:** `8f1d5f8` (2026-12-29)
 - **Expert pod:** `expert-site`
 - **Related briefs:** [INDEX.md](INDEX.md) · [TRADEOFFS.md](TRADEOFFS.md) · [tools.md](tools.md) · [quality-publish.md](quality-publish.md) · [answers.md](answers.md) · [devops-infra.md](devops-infra.md)
 
