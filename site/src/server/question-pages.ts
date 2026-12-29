@@ -35,6 +35,7 @@ import {
   usableIn,
 } from './core-store.js';
 import { caseSummary } from './case-summaries.js';
+import { MISSING_LABEL } from './missing.js';
 import type { RateKey } from './offices.js';
 import { loadCheckTests } from './sources.js';
 import { buildStateReportingSummary } from './reporting.js';
@@ -193,8 +194,8 @@ export function nationalTotals(store: CoreStore) {
   // The same places as in the national rate, so that a part is never counted where its whole is not.
   const usable = (key: RateKey) => counties.filter((c) => getMetricFromCounty(c, key).value !== null && usableIn(store, c.stateAbbr, yr, key) !== null);
   const national = (key: RateKey) => {
-    const { value, numerator, denominator, counties } = nationalRate(store, yr, key);
-    return { rate: value, numerator, denominator, matchedCount: counties };
+    const { value, numerator, denominator, coverage, offices, counties } = nationalRate(store, yr, key);
+    return { rate: value, numerator, denominator, coverage, offices, matchedCount: counties };
   };
   return {
     yr,
@@ -222,12 +223,15 @@ export function nationalTotals(store: CoreStore) {
 export type Totals = ReturnType<typeof nationalTotals>;
 
 /** The country's rejected provisional ballots, out of the ones that offices decided on (EAC Appendix D). */
-export const provisionalKpi = ({ yr, provisionalShare: { rate, numerator, denominator } }: Totals): Kpis[number] => ({
-  label: 'Provisional ballots rejected',
-  value: rate === null ? 'No usable number' : formatCompactNumber(numerator),
-  detail: rate === null ? `No office gave usable numbers of the backup ballots that it decided on, ${yr}` : `Of ${formatCompactNumber(denominator)} backup ballots that offices decided on, ${yr}`,
-  technical: `${formatCounts(numerator, denominator, 'percent')} (EAVS ${SURVEY_ITEM_YEAR} E1d ÷ (E1b + E1c + E1d + E1e))`,
-});
+export function provisionalKpi({ yr, provisionalShare: { rate, numerator, denominator, coverage, offices } }: Totals): Kpis[number] {
+  const [value, detail, counts] =
+    rate !== null
+      ? [formatCompactNumber(numerator), `Of ${formatCompactNumber(denominator)} backup ballots that offices decided on`, formatCounts(numerator, denominator, 'percent')]
+      : offices > 0
+        ? [MISSING_LABEL.few_offices, 'Too few offices gave usable numbers of the backup ballots that they decided on', `No number: ${countOf(offices, 'office')} with ${Math.round(coverage * 100)}% of voters gave usable ones`]
+        : ['No usable number', 'No office gave usable numbers of the backup ballots that it decided on', 'No number'];
+  return { label: 'Provisional ballots rejected', value, detail: `${detail}, ${yr}`, technical: `${counts} (EAVS ${SURVEY_ITEM_YEAR} E1d ÷ (E1b + E1c + E1d + E1e))` };
+}
 
 /** One or two sentences that open a page, built from the national totals. */
 function introFor(slug: string, t: Totals, store: CoreStore): string {

@@ -233,7 +233,7 @@ test('an office that gave only its rejected ballots has no share of them, and ne
 test('where every office gave only its rejected ballots, a page has no number of decided ones, and never says 0', () => {
   const store = alabama(2024, ['01001', '01003'].map((fips) => ({ FIPSCode: `${fips}00000`, regist_tot: 1000, turnout_tot: 800, prov_rej: 40 })));
   const totals = nationalTotals(store);
-  assert.deepEqual(totals.provisionalShare, { rate: null, numerator: null, denominator: null, matchedCount: 0 });
+  assert.deepEqual(totals.provisionalShare, { rate: null, numerator: null, denominator: null, coverage: 0, offices: 0, matchedCount: 0 });
   const kpi = provisionalKpi(totals);
   assert.deepEqual([kpi.value, kpi.detail], ['No usable number', 'No office gave usable numbers of the backup ballots that it decided on, 2024']);
   assert.match(kpi.technical, /^No number \(EAVS/);
@@ -242,6 +242,20 @@ test('where every office gave only its rejected ballots, a page has no number of
     const { kpis } = questionPageSpec(store, slug)!;
     assert.doesNotMatch(JSON.stringify(kpis), /\b0 (of|÷) 0\b|\bOf 0 (backup|ballots)|null|undefined|NaN/, slug);
   }
+});
+
+test('where some offices gave usable numbers and they are too few for the country, a page says so, and not that no office did', () => {
+  // Ten counties with 1,000 voters each. The rest gave only their rejected ballots.
+  const card = (usable: number, theirVoters: number | null = 1000) =>
+    provisionalKpi(nationalTotals(alabama(2024, Array.from({ length: 10 }, (_, i) => ({ FIPSCode: `010${String(2 * i + 1).padStart(2, '0')}00000`, regist_tot: 1000, prov_rej: 10, ...(i < usable && { prov_tot: 100, prov_countfull: 90, regist_tot: theirVoters }) })))));
+  const tooFew = card(7);
+  assert.deepEqual([tooFew.value, tooFew.detail], ['Too few reported', 'Too few offices gave usable numbers of the backup ballots that they decided on, 2024']);
+  assert.match(tooFew.technical, /^No number: 7 offices with 70% of voters gave usable ones \(EAVS/);
+  assert.match(card(1).detail, /^Too few offices/);
+  assert.match(card(0).detail, /^No office gave/);
+  assert.deepEqual([card(8).value, card(8).detail], ['80', 'Of 800 backup ballots that offices decided on, 2024']);
+  // Offices whose voters are unknown gave usable numbers too, though no share of voters shows it.
+  assert.match(card(7, null).detail, /^Too few offices/);
 });
 
 test('the answer tables work out the provisional ballots decided on in the same way', () => {

@@ -839,11 +839,11 @@ export function usableIn(store: CoreStore, stateAbbr: string, year: number, key:
   return RATES[key].uses.some((count) => unknown.has(count)) ? null : (store.officesByStateYear.get(`${year}:${stateAbbr}`) ?? []);
 }
 
-/** The country's rate: every office in the 50 states and D.C. that a state's rate would count, and how many counties they are in. */
-export function nationalRate(store: CoreStore, year: number, key: RateKey): Metric & { counties: number } {
+/** The country's rate, and how many offices in the 50 states and D.C. gave numbers that a state's rate would count, in how many counties. */
+export function nationalRate(store: CoreStore, year: number, key: RateKey): Metric & { offices: number; counties: number } {
   const offices = [...store.statesByAbbr.values()].flatMap((st) => (st.isTerritory ? [] : (usableIn(store, st.abbr, year, key) ?? [])));
   const counted = offices.filter((o) => whyUnusable(o, key, o.heldInState, o.rejected) === null);
-  return { ...addUp(offices, key, 'state'), counties: new Set(counted.flatMap((o) => o.countyFips ?? [])).size };
+  return { ...addUp(offices, key, 'state'), offices: counted.length, counties: new Set(counted.flatMap((o) => o.countyFips ?? [])).size };
 }
 
 export function buildSyntheticCountyRecord(
