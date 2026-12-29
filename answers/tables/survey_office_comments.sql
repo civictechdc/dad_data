@@ -4,46 +4,60 @@
 -- their size multiplies until the build runs out.
 WITH topics AS (
   SELECT *, '^(' || replace(replace(numbers, '*', '.*'), ';', '|') || ')$' AS pattern FROM survey_comment_topics
-), moved AS (
-  -- Comments that are on the wrong row in the file for that year too. `survey_changed_words` says whose they are.
-  SELECT DISTINCT c."Year", c.survey_code, c.questions, w.own_code
-  FROM (
-    SELECT t.questions, m."Year", lpad(split_part(m.eavs_row_id, '|', 3), 10, '0') AS own_code,
-           lpad(split_part(m.filed_on, '|', 3), 10, '0') AS filed_code, regexp_replace(upper(m.words), '[^A-Z0-9]', '', 'g') AS letters
-    FROM survey_changed_words m JOIN topics t ON m."Year" BETWEEN t.first_year AND t.last_year AND regexp_like(m.question, t.pattern)
-    WHERE m.words IS NOT NULL AND m.filed_on IS NOT NULL
-  ) w
-  JOIN survey_comments c ON c."Year" = w."Year" AND c.survey_code = w.filed_code AND c.questions = w.questions
-    AND regexp_replace(upper(c.comment), '[^A-Z0-9]', '', 'g') = w.letters
-  LEFT JOIN (SELECT "Year", survey_code, questions FROM survey_comments) own
-    ON own."Year" = w."Year" AND own.survey_code = w.own_code AND own.questions = w.questions
-  WHERE own.survey_code IS NULL
-), written AS (
-  SELECT c."Year", coalesce(m.own_code, c.survey_code) AS survey_code, c.questions, CASE WHEN m.own_code IS NULL THEN c.office_name END AS office_name, c.comment
-  FROM moved m RIGHT JOIN survey_comments c ON m."Year" = c."Year" AND m.survey_code = c.survey_code AND m.questions = c.questions
 ), places AS (
   SELECT eavs_row_id, "Year", "State_Abbr", "Jurisdiction_Name", canonical_geo_id,
          CASE
-           -- In 2010 Wisconsin's counties have no code, only a name.
-           WHEN "State_Abbr" = 'WI' AND "Year" = 2010 THEN upper(replace("Jurisdiction_Name", ' COUNTY', ''))
-           -- In 2014 its towns have only the last five digits here, and the county's before them in the comments. Not in 2012: the
-           -- wards of that year have numbers of their own, and 72 of them end like another town's code.
+           -- A few offices have no code here, only a name, such as Puerto Rico and in 2010 Wisconsin's counties.
+           WHEN split_part(eavs_row_id, '|', 3) = 'NA' THEN county_key(regexp_replace("Jurisdiction_Name", ' 00$', ''))
+           -- In 2014 Wisconsin's towns have only the last five digits here, and the county's before them in the comments. Not in 2012:
+           -- the wards of that year have numbers of their own, and 72 of them end like another town's code.
            WHEN "State_Abbr" = 'WI' AND "Year" = 2014 THEN right(split_part(eavs_row_id, '|', 3), 5)
            ELSE lpad(split_part(eavs_row_id, '|', 3), 10, '0')
          END AS place_key
   FROM jurisdictions
   -- A place with two rows in one year has its comments on the first.
-  WHERE split_part(eavs_row_id, '|', 5) = '1' AND (split_part(eavs_row_id, '|', 3) <> 'NA' OR ("State_Abbr" = 'WI' AND "Year" = 2010))
+  WHERE split_part(eavs_row_id, '|', 5) = '1'
 ), names AS (
-  SELECT "Year", survey_code, coalesce(max(office_name), 'Office ' || survey_code) AS office_name FROM written GROUP BY "Year", survey_code
+  SELECT "Year", survey_code, max(office_name) AS office_name FROM survey_comments GROUP BY "Year", survey_code
+), offices AS (
+  -- Each office that wrote a comment, with its row in the survey table: by its code, or else by its name.
+  SELECT o."Year", o.survey_code, o.office_name, o."State_Abbr", coalesce(coded.eavs_row_id, named.eavs_row_id) AS eavs_row_id
+  FROM (
+    SELECT n.*, s."State_Abbr", CASE WHEN s."State_Abbr" = 'WI' AND n."Year" = 2014 THEN right(n.survey_code, 5) ELSE n.survey_code END AS place_key,
+           county_key(regexp_replace(n.office_name, ' 00$', '')) AS name_key
+    -- Wisconsin's towns have codes that start with 00000 in some years.
+    FROM dim_state s JOIN names n ON s.state_fips = CASE WHEN n.survey_code LIKE '00000%' THEN '55' ELSE left(n.survey_code, 2) END
+  ) o
+  LEFT JOIN places coded ON coded."Year" = o."Year" AND coded."State_Abbr" = o."State_Abbr" AND coded.place_key = o.place_key
+  LEFT JOIN places named ON named."Year" = o."Year" AND named."State_Abbr" = o."State_Abbr" AND named.place_key = o.name_key
+), strayed AS (
+  -- Comments that are on the wrong row in the file for that year too. `survey_changed_words` says whose they are.
+  SELECT DISTINCT c."Year", c.survey_code, c.questions, w.eavs_row_id, w.filed_on
+  FROM (
+    SELECT t.questions, m."Year", m.eavs_row_id, m.filed_on, filed.survey_code, regexp_replace(upper(m.words), '[^A-Z0-9]', '', 'g') AS letters
+    FROM survey_changed_words m
+    JOIN topics t ON m."Year" BETWEEN t.first_year AND t.last_year AND regexp_like(m.question, t.pattern)
+    JOIN offices filed ON filed.eavs_row_id = m.filed_on
+    WHERE m.words IS NOT NULL
+  ) w
+  JOIN survey_comments c ON c."Year" = w."Year" AND c.survey_code = w.survey_code AND c.questions = w.questions
+    AND regexp_replace(upper(c.comment), '[^A-Z0-9]', '', 'g') = w.letters
+), moved AS (
+  -- They go to their office, unless it has a comment there that isn't another office's too.
+  SELECT s."Year", s.survey_code, s.questions, s.eavs_row_id
+  FROM strayed s
+  LEFT JOIN strayed gone ON gone.filed_on = s.eavs_row_id AND gone.questions = s.questions
+  LEFT JOIN (
+    SELECT o.eavs_row_id, c.questions FROM offices o JOIN (SELECT "Year", survey_code, questions FROM survey_comments) c
+      ON o."Year" = c."Year" AND o.survey_code = c.survey_code
+  ) own ON own.eavs_row_id = s.eavs_row_id AND own.questions = s.questions
+  WHERE own.eavs_row_id IS NULL OR gone.eavs_row_id IS NOT NULL
 ), comments AS (
-  SELECT c."Year", c.survey_code, c.questions, coalesce(c.office_name, n.office_name) AS office_name, c.comment, s."State_Abbr",
-         CASE WHEN s."State_Abbr" = 'WI' AND c."Year" = 2010 THEN upper(replace(c.office_name, ' COUNTY', ''))
-              WHEN s."State_Abbr" = 'WI' AND c."Year" = 2014 THEN right(c.survey_code, 5) ELSE c.survey_code END AS place_key
-  -- Wisconsin's towns have codes that start with 00000 in some years.
-  FROM dim_state s JOIN (
-    names n JOIN written c ON n."Year" = c."Year" AND n.survey_code = c.survey_code
-  ) ON s.state_fips = CASE WHEN c.survey_code LIKE '00000%' THEN '55' ELSE left(c.survey_code, 2) END
+  SELECT c."Year", coalesce(lpad(split_part(m.eavs_row_id, '|', 3), 10, '0'), c.survey_code) AS survey_code, c.questions, o."State_Abbr",
+         coalesce(m.eavs_row_id, o.eavs_row_id) AS eavs_row_id, coalesce(c.office_name, o.office_name, 'Office ' || c.survey_code) AS office_name, c.comment
+  FROM offices o JOIN (
+    moved m RIGHT JOIN survey_comments c ON m."Year" = c."Year" AND m.survey_code = c.survey_code AND m.questions = c.questions
+  ) ON o."Year" = c."Year" AND o.survey_code = c.survey_code
 ), judged AS (
   SELECT eavs_row_id, question, 1 AS marked, 0 AS unanswered FROM survey_inconsistent_numbers WHERE eavs_row_id IS NOT NULL
   UNION ALL SELECT eavs_row_id, question, 0, 1 FROM survey_unanswered_numbers
@@ -57,10 +71,10 @@ WITH topics AS (
     AND CAST(split_part(j.eavs_row_id, '|', 1) AS BIGINT) BETWEEN t.first_year AND t.last_year
   GROUP BY j.eavs_row_id, t.questions
 ), placed AS (
-  SELECT c."Year", c.survey_code, c.questions, c."State_Abbr", p.eavs_row_id, p.canonical_geo_id AS place_id,
+  SELECT c."Year", c.survey_code, c.questions, c."State_Abbr", c.eavs_row_id, p.canonical_geo_id AS place_id,
          coalesce(p."Jurisdiction_Name", c.office_name) AS place_name, c.comment,
          count(*) OVER (PARTITION BY c."Year", c."State_Abbr", c.questions, md5(c.comment)) AS offices_with_same_comment
-  FROM places p RIGHT JOIN comments c ON p."Year" = c."Year" AND p."State_Abbr" = c."State_Abbr" AND p.place_key = c.place_key
+  FROM places p RIGHT JOIN comments c ON p.eavs_row_id = c.eavs_row_id
 ), described AS (
   SELECT t.topic, t.numbers, c.* FROM topics t JOIN placed c ON t.questions = c.questions AND c."Year" BETWEEN t.first_year AND t.last_year
 )

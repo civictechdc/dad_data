@@ -5,7 +5,7 @@ import re
 
 import duckdb
 import pytest
-from test_answer_tables import duck_sql
+from test_answer_tables import add_functions, duck_sql
 
 import answers
 
@@ -23,15 +23,17 @@ def table(*comments: tuple, moved: tuple = ()) -> duckdb.DuckDBPyConnection:
     con.execute(
         "CREATE MACRO regexp_like(text, pattern, flags := '') AS regexp_matches(text, pattern, flags)"
     )
+    add_functions(con, "county_key")
     con.execute(f"""
         CREATE TABLE survey_comments ("Year" BIGINT, survey_code VARCHAR, questions VARCHAR, office_name VARCHAR, comment VARCHAR);
         CREATE TABLE survey_comment_topics AS SELECT * FROM read_csv('{ASSETS / "survey_comment_topics.csv"}');
-        CREATE TABLE dim_state AS SELECT * FROM (VALUES ('CA', '06'), ('WI', '55')) s ("State_Abbr", state_fips);
+        CREATE TABLE dim_state AS SELECT * FROM (VALUES ('CA', '06'), ('PR', '72'), ('WI', '55')) s ("State_Abbr", state_fips);
         CREATE TABLE jurisdictions AS SELECT split_part(id, '|', 1)::BIGINT AS "Year", split_part(id, '|', 2) AS "State_Abbr",
           split_part(id, '|', 4) AS "Jurisdiction_Name", id AS eavs_row_id, split_part(id, '|', 3) AS canonical_geo_id
           FROM (SELECT unnest(['2018|CA|0608100000|SAN MATEO COUNTY|1', '2018|CA|608300000|SANTA BARBARA COUNTY|1',
             '2010|WI|NA|ADAMS COUNTY|1', '2010|WI|NA|DANE COUNTY|1', '2012|WI|00100|CITY OF ABBOTSFORD|1',
             '2014|WI|00100|CITY OF ABBOTSFORD|1',
+            '2018|PR|NA|PUERTO RICO|1', '2018|PR|7200100000|ADJUNTAS|1',
             '2018|CA|0608100000|SAN MATEO COUNTY|2']) AS id
             UNION ALL SELECT '2018|CA|06999' || lpad(n::VARCHAR, 5, '0') || '|OFFICE|1' FROM range(150) r(n));
         CREATE TABLE survey_inconsistent_numbers AS SELECT * FROM (VALUES
@@ -93,6 +95,40 @@ def test_a_comment_on_the_wrong_row_goes_to_the_office_that_wrote_it():
         ("C3", "0608300000", barbara, "SANTA BARBARA COUNTY", 0),
         ("C4", "0608300000", barbara, "SANTA BARBARA COUNTY", 1),
     ]
+
+
+def test_an_office_without_a_code_is_found_by_its_name_and_so_are_comments_on_its_row():
+    adjuntas, island = "2018|PR|7200100000|ADJUNTAS|1", "2018|PR|NA|PUERTO RICO|1"
+    con = table(
+        (2018, "7200000000", "C3", "Puerto Rico", "Counted by the island."),
+        (2018, "7200000000", "C4", "Puerto Rico", "Adjuntas counts by hand."),
+        moved=[(adjuntas, "mail_rej_com", "Adjuntas counts by hand.", island)],
+    )
+    rows = con.sql(
+        "SELECT questions, survey_code, eavs_row_id, place_name FROM survey_office_comments ORDER BY 1"
+    ).fetchall()
+    assert rows == [
+        ("C3", "7200000000", island, "PUERTO RICO"),
+        ("C4", "7200100000", adjuntas, "ADJUNTAS"),
+    ]
+
+
+def test_an_office_whose_row_has_the_words_of_another_gets_its_own_back():
+    mateo, barbara, office = (
+        "2018|CA|0608100000|SAN MATEO COUNTY|1",
+        "2018|CA|608300000|SANTA BARBARA COUNTY|1",
+        "2018|CA|0699900000|OFFICE|1",
+    )
+    con = table(
+        (2018, "0608300000", "C4", "Santa Barbara", "San Mateo's words."),
+        (2018, "0699900000", "C4", "Office", "Santa Barbara's words."),
+        moved=[
+            (mateo, "mail_rej_com", "San Mateo's words.", barbara),
+            (barbara, "mail_rej_com", "Santa Barbara's words.", office),
+        ],
+    )
+    rows = con.sql("SELECT eavs_row_id, comment FROM survey_office_comments ORDER BY 1").fetchall()
+    assert rows == [(mateo, "San Mateo's words."), (barbara, "Santa Barbara's words.")]
 
 
 def test_wisconsin_offices_are_found_by_name_or_by_the_end_of_their_code():
@@ -224,6 +260,8 @@ def test_noise_comments_are_dropped_and_real_ones_are_kept(words, kept):
         ("A4_A7Comments", "A4 to A7"),
         ("C1", "C1"),
         ("QF1Comments", "F1"),
+        ("QF8", "F8"),
+        ("F13", "F13"),
     ],
 )
 def test_question_field_names_normalize_to_plain_ranges(field, questions):
@@ -287,6 +325,18 @@ def test_a_list_of_comments_on_the_wrong_rows_breaks_the_rule(moved_down, found)
     assert broken(table(*comments), "comments_stand_at_their_office") == found
 
 
+def boxes(year: int) -> set[str]:
+    """The questions of every comment column that we read from the survey's files of a year."""
+    source = json.loads((answers.ROOT / "sources" / "survey_comments.json").read_text())
+    read = [server["customProperties"][0]["value"] for server in source["servers"]]
+    return {
+        as_published("questions", year, "0608100000", field, "Office", "Words")
+        for file in read
+        if file["add"]["year"] == year
+        for field in file["stack"]["field"]
+    }
+
+
 def test_every_topic_names_numbers_that_the_survey_table_has_and_no_question_has_two():
     con = duckdb.connect()
     topics = con.sql(f"FROM read_csv('{ASSETS / 'survey_comment_topics.csv'}')").fetchall()
@@ -300,3 +350,9 @@ def test_every_topic_names_numbers_that_the_survey_table_has_and_no_question_has
     for year in range(2010, 2026, 2):
         named = [questions for first, last, questions, *_ in topics if first <= year <= last]
         assert len(named) == len(set(named)), year
+        # A comment box without a topic would drop out of the table. Each year also has one for the election as a whole.
+        assert boxes(year) <= set(named), year
+        whole = {
+            q for first, last, q, topic, _ in topics if first <= year <= last and "whole" in topic
+        }
+        assert len(whole) == 1 and whole <= boxes(year), year

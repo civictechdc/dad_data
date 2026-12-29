@@ -38,14 +38,13 @@ WITH filed AS (
 ), lists AS (
   SELECT "Year", "State_Abbr", question, count(filed_on) AS offices FROM placed GROUP BY "Year", "State_Abbr", question
 ), one_year AS (
-  -- The government also has a file for each year alone. Its comments can be on another row there. `survey_comments` lacks the general ones.
+  -- The government also has a file for each year alone. Its comments can be on another row there.
   SELECT p.eavs_row_id, p.question,
          bool_or(ltrim(s.survey_code, '0') = ltrim(p."FIPSCode", '0')) AS on_own_row,
          bool_or(ltrim(s.survey_code, '0') = ltrim(p.filed_on_code, '0')) AS on_other_row
   FROM placed p
   JOIN survey_comments s ON s."Year" = p."Year"
     AND regexp_replace(upper(s.comment), '[^A-Z0-9]', '', 'g') = p.letters
-  WHERE p.question <> 'generalcomments_com'
   GROUP BY p.eavs_row_id, p.question
 )
 SELECT p.eavs_row_id, p."Year", p."State_Abbr", p.question, p.filed_words, p.words, p.filed_on,
