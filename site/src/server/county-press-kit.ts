@@ -13,30 +13,29 @@ import {
   ERRATA_PATH, INTEGRITY_HEADING, NO_NOTICES, integrityNotices, publicEvidence,
   type CountyFiling, type IntegrityNotice,
 } from './press-kit-integrity.js';
-import type { MeasureUnit, WilsonCI } from './types.js';
+import { isRateKey } from './offices.js';
+import type { MeasureUnit, StateMeasureCompare, WilsonCI } from './types.js';
 
-// County page order and the primary published table behind each measure.
-const MAIL = 'mart-2-mail-rejection-lost-votes';
-const ROLLS = 'mart-3-list-maintenance-policy';
-const POLLS = 'mart-4-polling-access-voter-exp';
-const COUNTY_MEASURE_TABLES: Readonly<Record<string, string>> = {
-  mail_rejection_rate: MAIL,
-  mail_return_rate: MAIL,
-  purge_rate: ROLLS,
-  nonvoting_removal_rate: ROLLS,
-  voters_per_polling_place: POLLS,
-  dropboxes_per_100k: POLLS,
+// Keep the page order. As in getMetricFromCounty, rates use paired office counts.
+export const COUNTY_MEASURE_KEYS = [
+  'mail_rejection_rate', 'mail_return_rate', 'purge_rate', 'nonvoting_removal_rate',
+  'voters_per_polling_place', 'dropboxes_per_100k', 'wait_minutes', 'voters_per_pollworker',
+  'provisional_rejection_per_1k', 'spending_per_voter', 'reporting_score',
+] as const;
+const OFFICE_COUNTS = 'timeseries';
+const DIRECT_TABLES = {
   wait_minutes: 'polling-wait-times-mrp-county',
-  voters_per_pollworker: POLLS,
-  provisional_rejection_per_1k: 'mart-7-equity-disability-tribal-litigation',
+  voters_per_pollworker: 'mart-4-polling-access-voter-exp',
   spending_per_voter: 'mart-6-governance-finance-shocks',
   reporting_score: 'transparency-scorecard-jurisdiction',
 };
-export const COUNTY_MEASURE_KEYS = Object.keys(COUNTY_MEASURE_TABLES);
-export const COUNTY_PRESS_KIT_SOURCE_ALIASES = [...new Set(Object.values(COUNTY_MEASURE_TABLES))];
+const COUNTY_MEASURE_TABLES = new Map<string, string>(
+  COUNTY_MEASURE_KEYS.map((key) => [key, isRateKey(key) ? OFFICE_COUNTS : DIRECT_TABLES[key]]),
+);
+export const COUNTY_PRESS_KIT_SOURCE_ALIASES = [...new Set(COUNTY_MEASURE_TABLES.values())];
 
 export const PRESS_KIT_SOURCE_NOTE =
-  'Each SHA-256 identifies the published table for that measure. We calculate survey rates from offices that reported both counts.';
+  'Each SHA-256 identifies the table that supplied the numbers. For survey rates, we add up both counts from the same offices in the timeseries table. We leave out rates that fail our checks.';
 
 export const PRESS_KIT_FALLBACK_MANIFEST_NOTE =
   'See active release manifest at https://dad.spicygov.ai/ddk-catalogs/eavs-clc/current.json';
@@ -59,7 +58,7 @@ function validSha(raw?: string | null): string | null {
 }
 
 export function countyMeasureSource(key: string, sources: readonly CountyPressKitSourceDigest[]) {
-  const sourceTableAlias = Object.hasOwn(COUNTY_MEASURE_TABLES, key) ? COUNTY_MEASURE_TABLES[key]! : null;
+  const sourceTableAlias = COUNTY_MEASURE_TABLES.get(key) ?? null;
   const sourceTableSha256 = validSha(sources.find((d) => d.alias === sourceTableAlias)?.sha256);
   return { sourceTableAlias, sourceTableSha256 };
 }
@@ -86,7 +85,7 @@ export function resolveCountyPressKitProvenance(
   const primary = sourceDatasets.find((d) => d.sha256 !== null) ?? sourceDatasets[0];
   return {
     activeReleaseId,
-    datasetAlias: primary?.alias ?? MAIL,
+    datasetAlias: primary?.alias ?? OFFICE_COUNTS,
     datasetSha256: primary?.sha256 ?? null,
     sourceDatasets,
   };
@@ -264,7 +263,7 @@ export interface PressKitMeasureSource {
   readonly usesChanged?: boolean;
 }
 
-export interface PressKitMeasureInput extends PressKitMeasureSource {
+export interface PressKitMeasureInput extends PressKitMeasureSource, Pick<StateMeasureCompare, 'partialCoverage' | 'coverageNote'> {
   readonly key: string;
   readonly label: string;
   readonly unit: MeasureUnit;
@@ -308,6 +307,8 @@ export interface CountyPressKitInput extends CountyFiling {
 export interface PressKitMeasureReceipt {
   readonly sourceTableAlias: string | null;
   readonly sourceTableSha256: string | null;
+  readonly partialCoverage: number | null;
+  readonly coverageNote: string | null;
   readonly filingStatus: string;
   readonly publishableAsFact: boolean;
   readonly key: string;
@@ -344,6 +345,7 @@ export interface CountyPressKitPacket {
   readonly sourceDatasets: readonly CountyPressKitSourceDigest[];
 }
 
+const PARTIAL_COVERAGE = 'Partial coverage';
 const PROPORTION_UNITS = new Set<MeasureUnit>(['percent', 'per1k']);
 const finiteCount = (v: number | null): number | null =>
   v !== null && Number.isFinite(v) && v >= 0 ? v : null;
@@ -384,16 +386,22 @@ export function buildCountyPressKit(input: CountyPressKitInput): CountyPressKitP
         { stateAbbr: input.stateAbbr, measureKey: m.key },
       ),
     );
+    const partialCoverage = m.partialCoverage ?? null;
+    const coverageNote = publicEvidence(m.coverageNote?.trim() ?? '') ||
+      (partialCoverage === null ? null : `This covers about ${Math.round(partialCoverage * 100)}% of voters in ${input.countyName}.`);
     const flags = [
       (inconsistent || m.usesHeldCount) && INCONSISTENT,
       m.usesUnusual && UNUSUAL,
       m.usesChanged && 'Changed',
       hasErratum && 'Reporting error',
+      coverageNote && PARTIAL_COVERAGE,
     ].filter(Boolean);
     const formattedValue = sentinel ? EAVS_SENTINEL_LABELS[sentinel] : inconsistent ? INCONSISTENT :
       m.formattedValue || formatMeasureValue(m.value, m.unit);
     return {
       ...source,
+      partialCoverage,
+      coverageNote,
       filingStatus: flags.join(' | ') || (missing ? formattedValue : 'No notice'),
       publishableAsFact: !missing && flags.length === 0 && source.sourceTableSha256 !== null,
       key: m.key,
@@ -411,6 +419,9 @@ export function buildCountyPressKit(input: CountyPressKitInput): CountyPressKitP
       source: publicEvidence(m.source),
     };
   });
+
+  const partialMeasures = measures.filter((m) => m.coverageNote).map((m) => m.label);
+  if (partialMeasures.length) notices.push({ label: PARTIAL_COVERAGE, details: partialMeasures, path: '/how-we-know#measures' });
 
   const peerSummary =
     Number.isFinite(input.peerCount) && input.peerCount > 0 && input.peerGroupLabel
@@ -431,7 +442,7 @@ export function buildCountyPressKit(input: CountyPressKitInput): CountyPressKitP
     notices,
     errata,
     wordingLimitations: input.wordingLimitations.map(publicEvidence),
-    datasetAlias: input.datasetAlias.trim() || MAIL,
+    datasetAlias: input.datasetAlias.trim() || OFFICE_COUNTS,
     datasetSha256: sha ?? PRESS_KIT_FALLBACK_MANIFEST_NOTE,
     hasVerifiedSha256: sha !== null,
     activeReleaseId: normalizeReleaseId(input.activeReleaseId),
@@ -472,7 +483,8 @@ export function formatPressKitMarkdown(packet: CountyPressKitPacket): string {
   for (const m of packet.measures) {
     const cells = [
       m.label, m.formattedValue, m.exactFraction, m.formattedWilsonCI ?? '—', m.formattedPeerMedian,
-      m.statusLabel, m.filingStatus, m.source, m.sourceTableAlias ?? 'Unavailable', m.sourceTableSha256 ?? PRESS_KIT_FALLBACK_MANIFEST_NOTE,
+      m.statusLabel, [m.filingStatus, m.coverageNote].filter(Boolean).join(' — '),
+      m.source, m.sourceTableAlias ?? 'Unavailable', m.sourceTableSha256 ?? PRESS_KIT_FALLBACK_MANIFEST_NOTE,
     ];
     lines.push(`| ${cells.map(mdCell).join(' | ')} |`);
   }
@@ -489,6 +501,7 @@ export function formatPressKitCsv(packet: CountyPressKitPacket): string {
     'numerator_k', 'denominator_n', 'wilson_ci_95', 'peer_median', 'standing', 'source', 'errata_count',
     'errata_summary', 'wording_limitations', 'source_table_alias', 'source_table_sha256', 'active_release_id',
     'filing_status', 'publishable_as_fact', 'errata_basis', 'errata_url', 'data_integrity_notices',
+    'partial_coverage', 'coverage_note',
   ];
   const errata = packet.errata.map((e) => `${e.year} (${e.item}): ${e.issue} [${e.basis || 'Basis unavailable'} · ${e.source}]`).join(' | ');
   const basis = [...new Set(packet.errata.map((e) => e.basis).filter(Boolean))].join(' | ');
@@ -499,7 +512,7 @@ export function formatPressKitCsv(packet: CountyPressKitPacket): string {
     m?.numerator, m?.denominator, m?.formattedWilsonCI, m?.formattedPeerMedian, m?.statusLabel, m?.source,
     packet.errata.length, errata, packet.wordingLimitations.join(' | '), m?.sourceTableAlias, m?.sourceTableSha256,
     packet.activeReleaseId, m?.filingStatus ?? 'No measures', m?.publishableAsFact ?? false, basis,
-    packet.errata.length ? packet.siteUrl + ERRATA_PATH : '', notices,
+    packet.errata.length ? packet.siteUrl + ERRATA_PATH : '', notices, m?.partialCoverage, m?.coverageNote,
   ]));
 }
 

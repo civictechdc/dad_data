@@ -25,6 +25,7 @@ import {
   type CountyPressKitInput,
   type VendorPaymentInputRow,
 } from './county-press-kit.js';
+import { buildCoreStoreFromTables, getCountyDetail, withCoreStoreForTest } from './data-service.js';
 import { BANNED_ESSAY_JARGON_RE } from './mail-roll-essay.js';
 import { CountyBroadsheet } from '../client/components/CountyBroadsheet.js';
 import { CountyPressKitDrawer, VendorLedger } from '../client/components/CountyPressKit.js';
@@ -420,23 +421,24 @@ test('CountyBroadsheet, CountyPressKitDrawer, VendorLedger, and DistrictPage ren
   assert.match(districtHtml, /https:\/\/spicygov\.ai\/#\/entity\/place-district\/OH-03/);
   assert.doesNotMatch(districtHtml, /house\.gov/);
 
-  // Real catalog provenance resolver picks verified county-grain mart SHA-256, excludes state-only
+  // Real catalog provenance resolver picks the office-count SHA-256, excludes state-only
   // mart-1-turnout-residual-votes, rejects 'unknown'/malformed SHAs, and round-trips through static catalog.json.
   assert.equal((COUNTY_PRESS_KIT_SOURCE_ALIASES as readonly string[]).includes('mart-1-turnout-residual-votes'), false);
   assert.equal((COUNTY_PRESS_KIT_SOURCE_ALIASES as readonly string[]).includes('polling-wait-times-mrp-county'), true);
-  assert.equal((COUNTY_PRESS_KIT_SOURCE_ALIASES as readonly string[]).includes('mart-7-equity-disability-tribal-litigation'), true);
+  assert.equal((COUNTY_PRESS_KIT_SOURCE_ALIASES as readonly string[]).includes('mart-7-equity-disability-tribal-litigation'), false);
+  assert.ok(COUNTY_PRESS_KIT_SOURCE_ALIASES.includes('timeseries'));
 
   const realSha = 'a'.repeat(64);
   const secondSha = 'b'.repeat(64);
   const provenance = resolveCountyPressKitProvenance({
     activeReleaseId: '3de84c1f6087f0bd',
     tableMap: new Map([
-      ['mart-2-mail-rejection-lost-votes', { url: 'https://dad.spicygov.ai/m2.parquet', rows: 100, sizeBytes: 1000, sha256: realSha }],
+      ['timeseries', { url: 'https://dad.spicygov.ai/timeseries.parquet', rows: 100, sizeBytes: 1000, sha256: realSha }],
       ['mart-4-polling-access-voter-exp', { url: 'https://dad.spicygov.ai/m4.parquet', rows: 100, sizeBytes: 1000, sha256: secondSha }],
     ]),
   });
   assert.equal(provenance.activeReleaseId, '3de84c1f6087f0bd');
-  assert.equal(provenance.datasetAlias, 'mart-2-mail-rejection-lost-votes');
+  assert.equal(provenance.datasetAlias, 'timeseries');
   assert.equal(provenance.datasetSha256, realSha);
   assert.equal(provenance.sourceDatasets.length, 2);
 
@@ -444,7 +446,7 @@ test('CountyBroadsheet, CountyPressKitDrawer, VendorLedger, and DistrictPage ren
   const fallbackProv = resolveCountyPressKitProvenance({
     activeReleaseId: 'unknown',
     tableMap: new Map([
-      ['mart-2-mail-rejection-lost-votes', { url: 'https://dad.spicygov.ai/m2.parquet', rows: 100, sizeBytes: 1000, sha256: 'short-bad-sha' }],
+      ['timeseries', { url: 'https://dad.spicygov.ai/timeseries.parquet', rows: 100, sizeBytes: 1000, sha256: 'short-bad-sha' }],
       ['polling-wait-times-mrp-county', { url: 'https://dad.spicygov.ai/w.parquet', rows: 100, sizeBytes: 1000, sha256: secondSha }],
     ]),
   });
@@ -454,14 +456,14 @@ test('CountyBroadsheet, CountyPressKitDrawer, VendorLedger, and DistrictPage ren
   const emptyFields = countyPressKitFields({ activeReleaseId: 'unknown', tableMap: new Map() });
   assert.equal(emptyFields.activeReleaseId, null);
   assert.equal(emptyFields.pressKitProvenance.datasetSha256, null);
-  assert.equal(emptyFields.pressKitProvenance.datasetAlias, 'mart-2-mail-rejection-lost-votes');
+  assert.equal(emptyFields.pressKitProvenance.datasetAlias, 'timeseries');
 
   // Static-build catalog.json strip + browser tableMap reconstruction preserves verified sha256.
   const strippedCatalog = JSON.parse(
     JSON.stringify({
       activeReleaseId: '3de84c1f6087f0bd',
       datasets: [
-        { alias: 'mart-2-mail-rejection-lost-votes', url: 'https://dad.spicygov.ai/m2.parquet', rows: 100, sizeBytes: 1000, sha256: realSha, columnDetails: [], files: [], fileCount: 1 },
+        { alias: 'timeseries', url: 'https://dad.spicygov.ai/timeseries.parquet', rows: 100, sizeBytes: 1000, sha256: realSha, columnDetails: [], files: [], fileCount: 1 },
       ],
     }),
   ) as { activeReleaseId: string; datasets: Array<{ alias: string; url: string; rows: number; sizeBytes: number; sha256?: string | null }> };
@@ -599,7 +601,7 @@ test('CountyBroadsheet, CountyPressKitDrawer, VendorLedger, and DistrictPage ren
       },
     }),
   );
-  assert.match(openCountyDrawerHtml, /mart-2-mail-rejection-lost-votes/);
+  assert.match(openCountyDrawerHtml, /timeseries/);
   assert.match(openCountyDrawerHtml, new RegExp(realSha));
   assert.match(openCountyDrawerHtml, /3de84c1f6087f0bd/);
   assert.match(openCountyDrawerHtml, /All 2 source table digests/);
@@ -614,41 +616,130 @@ test('CountyBroadsheet, CountyPressKitDrawer, VendorLedger, and DistrictPage ren
   assert.doesNotMatch(combinedText, /\/Users\//);
 });
 
-test('Press kit binds every county measure to its table, never borrowing another digest', () => {
-  const groups = [
-    ['mart-2-mail-rejection-lost-votes', 'mail_rejection_rate', 'mail_return_rate'],
-    ['mart-3-list-maintenance-policy', 'purge_rate', 'nonvoting_removal_rate'],
-    ['mart-4-polling-access-voter-exp', 'voters_per_polling_place', 'voters_per_pollworker', 'dropboxes_per_100k'],
+test('County receipts cite the offices that supplied the counts, even when the answer table differs', async () => {
+  const office = {
+    Year: 2024, State_Abbr: 'MA', county_fips: '25001', regist_actv: 160, remov_tot: 24, remov_novote: 12,
+    turnout_tot: 150, turnout_ed: 110, mail_trans_tot: 35, mail_ret: 30, dropbox_tot: 12, pollplace_ed_tot: 15, prov_rej: 12,
+  };
+  const officeSha = 'a'.repeat(64);
+  const martSha = 'b'.repeat(64);
+  const table = { url: '', rows: 2, sizeBytes: 1000 };
+  const store = buildCoreStoreFromTables({
+    catalog: {
+      fetchedAt: 0, catalogVersion: 'test', activeReleaseId: 'test', releaseManifestUrl: '', datasets: [],
+      tableMap: new Map([
+        ['mart-2-mail-rejection-lost-votes', { ...table, sha256: martSha }],
+        ['mart-4-polling-access-voter-exp', { ...table, sha256: 'c'.repeat(64) }],
+        ['timeseries', { ...table, sha256: officeSha }],
+      ]),
+    },
+    dimStates: [{ State_Abbr: 'MA', state_fips: '25', state_full: 'Massachusetts', eavs_reporting_grain: 'municipality' }],
+    dimCounties: [{ county_fips_2022: '25001', State_Abbr: 'MA', county_name: 'BARNSTABLE COUNTY', is_statistical_county_rollup: true }],
+    mart2: [{ Year: 2024, State_Abbr: 'MA', county_fips_2022: '25001', eavs_mail_rej_tot: 33, eavs_mail_ret: 300, eavs_mail_rejection_rate: 0.11 }],
+    timeseries: [
+      { ...office, FIPSCode: '2500100001', regist_tot: 800, mail_rej_tot: 13 },
+      { ...office, FIPSCode: '2500100002', regist_tot: 200, mail_rej_tot: -99 },
+    ],
+    errataRows: [], ericTimeline: [],
+  });
+  const county = await withCoreStoreForTest(store, () => getCountyDetail('25001', 2024));
+  assert.ok(county?.pressKitProvenance);
+  const input: CountyPressKitInput = {
+    ...county, ...county.pressKitProvenance, countyFips: county.fips, wordingLimitations: county.unknowns ?? [],
+  };
+  const packet = buildCountyPressKit(input);
+  const csv = parseCsv(formatPressKitCsv(packet));
+  const md = formatPressKitMarkdown(packet);
+  const html = renderToStaticMarkup(React.createElement(CountyPressKitDrawer, { input, defaultOpen: true })).split('<textarea')[0]!;
+  assert.equal(csv.length, 11);
+  // The second office has returns but no rejection count. Both counts must come from the first office alone.
+  const pairs = county.measures.filter((m) => m.numerator !== null && m.denominator !== null);
+  assert.deepEqual(pairs.map((m) => [m.numerator, m.denominator]), [
+    [13, 30], [60, 70], [48, 1000], [24, 1000], [220, 30], [24, 320], [24, 300],
+  ]);
+  for (const m of pairs) {
+    const row = csv.find((r) => r.measure_key === m.key)!;
+    assert.equal(m.sourceTableAlias, 'timeseries', m.key);
+    assert.equal(m.sourceTableSha256, officeSha, m.key);
+    assert.equal(row.source_table_alias, 'timeseries');
+    assert.equal(row.source_table_sha256, officeSha);
+    assert.equal(row.numerator_k, String(m.numerator));
+    assert.equal(row.denominator_n, String(m.denominator));
+    assert.ok(md.split('\n').some((line) => line.startsWith('| ' + m.label + ' |') && line.includes(officeSha)));
+  }
+  assert.ok(!md.includes(martSha) && !html.includes(martSha));
+  const mail = pairs.find((m) => m.key === 'mail_rejection_rate')!;
+  assert.equal(mail.partialCoverage, 0.8);
+  assert.match(mail.coverageNote!, /about 80% of the voters in Barnstable County/);
+  const row = csv.find((r) => r.measure_key === mail.key)!;
+  assert.equal(row.filing_status, 'Partial coverage');
+  assert.equal(row.publishable_as_fact, 'false');
+  assert.equal(row.partial_coverage, '0.8');
+  assert.equal(row.coverage_note, mail.coverageNote);
+  for (const output of [html, md]) {
+    assert.match(output, /Partial coverage/);
+    assert.ok(output.includes(mail.coverageNote!));
+    assert.doesNotMatch(output, /No notices are recorded/);
+  }
+  const returns = csv.find((r) => r.measure_key === 'mail_return_rate')!;
+  assert.equal(returns.filing_status, 'No notice');
+  assert.equal(returns.publishable_as_fact, 'true');
+  assert.equal(returns.partial_coverage, '');
+  assert.equal(returns.coverage_note, '');
+});
+
+test('Partial coverage blocks unqualified claims even if only the share or the note survives', () => {
+  const mail = SAMPLE_PRESS_KIT_INPUT.measures[0]!;
+  const packet = buildCountyPressKit({
+    ...SAMPLE_PRESS_KIT_INPUT, errata: [], sourceDatasets: [{ alias: 'timeseries', sha256: 'a'.repeat(64) }],
+    measures: [
+      { ...mail, partialCoverage: 0.5 },
+      { ...mail, coverageNote: 'One office did not report.', usesChanged: true },
+      { ...mail, coverageNote: null, partialCoverage: null },
+    ],
+  });
+  const rows = parseCsv(formatPressKitCsv(packet));
+  assert.deepEqual(rows.map((r) => r.publishable_as_fact), ['false', 'false', 'true']);
+  assert.match(rows[0]!.filing_status!, /Partial coverage/);
+  assert.match(rows[0]!.coverage_note!, /50%/);
+  assert.match(rows[1]!.filing_status!, /Changed.*Partial coverage/);
+  assert.equal(rows[1]!.coverage_note, 'One office did not report.');
+  assert.match(formatPressKitMarkdown(packet), /50%/);
+});
+
+test('Direct measures keep their own digests and no measure borrows a missing or malformed digest', () => {
+  const direct = [
+    ['mart-4-polling-access-voter-exp', 'voters_per_pollworker'],
     ['mart-6-governance-finance-shocks', 'spending_per_voter'],
-    ['mart-7-equity-disability-tribal-litigation', 'provisional_rejection_per_1k'],
     ['polling-wait-times-mrp-county', 'wait_minutes'],
     ['transparency-scorecard-jurisdiction', 'reporting_score'],
   ] as const;
-  const sourceDatasets = groups.map(([alias], i) => ({ alias, sha256: String(i + 1).repeat(64) }));
-  const measures = groups.flatMap(([, ...keys]) => keys.map((key) => ({ ...SAMPLE_PRESS_KIT_INPUT.measures[0]!, key, label: key })));
+  const sourceDatasets = direct.map(([alias], i) => ({ alias, sha256: String(i + 1).repeat(64) }));
+  const measures = direct.map(([, key]) => ({ ...SAMPLE_PRESS_KIT_INPUT.measures[0]!, key, label: key }));
   const input = { ...SAMPLE_PRESS_KIT_INPUT, measures, sourceDatasets: [...sourceDatasets].reverse(), errata: [] };
   const packet = buildCountyPressKit(input);
   const csv = parseCsv(formatPressKitCsv(packet));
   const md = formatPressKitMarkdown(packet).split('\n');
-  assert.equal(csv.length, 11);
-  for (const [i, [alias, ...keys]] of groups.entries()) {
-    for (const key of keys) {
-      const row = csv.find((r) => r.measure_key === key)!;
-      const sha = sourceDatasets[i]!.sha256;
-      assert.equal(row.source_table_alias, alias);
-      assert.equal(row.source_table_sha256, sha);
-      assert.equal(row.publishable_as_fact, 'true');
-      assert.ok(md.some((line) => line.startsWith('| ' + key + ' |') && line.includes(alias) && line.includes(sha)));
-    }
+  for (const [i, [alias, key]] of direct.entries()) {
+    const row = csv.find((r) => r.measure_key === key)!;
+    const sha = sourceDatasets[i]!.sha256;
+    assert.equal(row.source_table_alias, alias);
+    assert.equal(row.source_table_sha256, sha);
+    assert.equal(row.publishable_as_fact, 'true');
+    assert.ok(md.some((line) => line.startsWith('| ' + key + ' |') && line.includes(alias) && line.includes(sha)));
   }
-  const mismatched = buildCountyPressKit({
-    ...input, datasetAlias: sourceDatasets[0]!.alias, datasetSha256: sourceDatasets[0]!.sha256,
-    sourceDatasets: [sourceDatasets[0]!, { alias: sourceDatasets[1]!.alias, sha256: 'malformed' }],
-  });
-  assert.equal(mismatched.measures[2]!.sourceTableSha256, null);
-  assert.equal(mismatched.measures[4]!.sourceTableSha256, null);
-  assert.equal(parseCsv(formatPressKitCsv(mismatched))[2]!.source_table_sha256, '');
-  assert.doesNotMatch(formatPressKitMarkdown(mismatched), /malformed/);
+  const oldMart = { alias: 'mart-2-mail-rejection-lost-votes', sha256: 'd'.repeat(64) };
+  const staleRate = { ...SAMPLE_PRESS_KIT_INPUT.measures[0]!, sourceTableAlias: oldMart.alias, sourceTableSha256: oldMart.sha256 };
+  for (const sources of [undefined, [oldMart, { alias: 'timeseries', sha256: 'malformed' }]]) {
+    const mismatched = buildCountyPressKit({
+      ...input, measures: [staleRate, ...measures], datasetAlias: oldMart.alias, datasetSha256: oldMart.sha256, sourceDatasets: sources,
+    });
+    for (const row of parseCsv(formatPressKitCsv(mismatched))) {
+      assert.equal(row.source_table_sha256, '');
+      assert.equal(row.publishable_as_fact, 'false');
+    }
+    assert.doesNotMatch(formatPressKitMarkdown(mismatched), /malformed/);
+  }
 });
 
 test('Drawer and both exports keep the filed number, correction, anomaly, reasons and basis together', () => {

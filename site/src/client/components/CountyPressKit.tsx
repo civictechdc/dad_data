@@ -264,7 +264,10 @@ export function CountyPressKitDrawer({ input, defaultOpen = false }: CountyPress
                       <td className="font-mono-data">{m.exactFraction}</td>
                       <td className="font-mono-data">{m.formattedWilsonCI ?? '—'}</td>
                       <td className="font-mono-data">{m.formattedPeerMedian}</td>
-                      <td>{m.filingStatus}</td>
+                      <td>
+                        {m.filingStatus}
+                        {m.coverageNote && <p className="m-0 mt-1 whitespace-normal">{m.coverageNote}</p>}
+                      </td>
                       <td className="font-mono-data text-[12px]">
                         {m.sourceTableAlias ?? 'Unavailable'}
                         <div className="break-all whitespace-normal min-w-44">{m.sourceTableSha256 ?? PRESS_KIT_FALLBACK_MANIFEST_NOTE}</div>
