@@ -69,6 +69,8 @@ interface RateSpec {
   checkedYears?: string;
   /** The part can't be larger than this count of the same office either, unless that one is known to be wrong. */
   within?: Count;
+  /** Set where every office with the whole has the part too, if only 0. An answer that it does not apply (-88) is then a number that the area lacks. */
+  alwaysApplies?: true;
 }
 
 /**
@@ -85,7 +87,7 @@ const MIN_ELECTION_DAY_SHARE = 0.01;
 export const RATES: Record<RateKey, RateSpec> = {
   mail_rejection_rate: { part: 'mailRejected', whole: 'mailReturned', scale: 1, isShare: true, uses: ['mail_returned', 'mail_rejected'] },
   mail_return_rate: { part: 'mailReturned', whole: 'mailSent', scale: 1, isShare: true, uses: ['mail_sent', 'mail_returned'] },
-  purge_rate: { part: 'removed', whole: 'registered', scale: 1, isShare: true, uses: ['removed', 'registered'] },
+  purge_rate: { part: 'removed', whole: 'registered', scale: 1, isShare: true, uses: ['removed', 'registered'], alwaysApplies: true },
   nonvoting_removal_rate: { part: 'removedNotVoting', whole: 'registered', scale: 1, isShare: true, uses: ['removed_not_voting', 'registered'], within: 'removed' },
   provisional_rejection_per_1k: { part: 'provisionalRejected', whole: 'ballots', scale: 1000, isShare: true, uses: ['ballots', 'provisional'] },
   provisional_share_rejected: { part: 'provisionalRejected', whole: 'provisionalOutcomes', scale: 1, isShare: true, uses: ['provisional', 'provisional_counted', 'provisional_counted_in_part', 'provisional_other'] },
@@ -300,6 +302,7 @@ export const partOf = (o: Office, key: RateKey, area: Area): Part => ({
   size: o.size,
   county: o.countyFips ?? o.code,
   missing: whyUnusable(o, key, heldIn(o, area), o.rejected, o),
+  isNeeded: Boolean(RATES[key].alwaysApplies && !o.notApplicable?.has(RATES[key].whole)),
 });
 
 /** Adds up the offices whose numbers can be used. The part and the whole always come from the same offices. */
