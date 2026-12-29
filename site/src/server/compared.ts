@@ -19,7 +19,7 @@ export interface OtherYears {
 }
 
 /** Counts that follow the voter list or the budget. The rest go up and down between presidential and other elections. */
-const STEADY_COUNTS: ReadonlySet<HeldCount> = new Set(['registered', 'active', 'polling_places', 'poll_workers', 'drop_boxes']);
+const STEADY_COUNTS: ReadonlySet<HeldCount> = new Set(['registered', 'active', 'polling_places', 'poll_workers', 'drop_boxes', 'drop_boxes_early']);
 
 /** The nearest elections before and after that have the number. A total that follows turnout is held against elections of the same kind first. */
 function nearestYears(count: HeldCount, { years, year }: OtherYears): number[] {
@@ -145,7 +145,8 @@ const TOGETHER: Array<{ about: HeldCount[]; answers: Array<Count | More> }> = [
   { about: ['registered', 'active'], answers: ['registered', 'active', 'inactive', 'ballots'] },
   { about: ['mail_sent', 'mail_returned', 'mail_rejected'], answers: ['mailSent', 'mailReturned', 'mailCounted', 'mailRejected', 'mailVoters'] },
   { about: ['removed', 'removed_not_voting'], answers: ['registered', 'removed', 'removedNotVoting'] },
-  { about: ['polling_places', 'poll_workers', 'drop_boxes'], answers: ['ballots', 'electionDay', 'pollingPlaces', 'pollWorkers'] },
+  { about: ['polling_places', 'poll_workers'], answers: ['ballots', 'electionDay', 'pollingPlaces', 'pollWorkers'] },
+  { about: ['drop_boxes', 'drop_boxes_early'], answers: ['pollingPlaces', 'dropBoxes', 'dropBoxesEarly'] },
   { about: ['provisional'], answers: ['ballots', 'provisionalCast', 'provisionalRejected'] },
 ];
 
@@ -163,6 +164,8 @@ const KIND_OF: Partial<Record<Count, HeldCount>> = {
   mailRejected: 'mail_rejected',
   pollingPlaces: 'polling_places',
   pollWorkers: 'poll_workers',
+  dropBoxes: 'drop_boxes',
+  dropBoxesEarly: 'drop_boxes_early',
   provisionalRejected: 'provisional',
 };
 const isMore = (answer: Count | More): answer is More => answer in MORE_ANSWERS;

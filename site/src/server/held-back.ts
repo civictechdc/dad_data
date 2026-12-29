@@ -28,6 +28,7 @@ export type HeldCount =
   | 'polling_places'
   | 'poll_workers'
   | 'drop_boxes'
+  | 'drop_boxes_early'
   | 'provisional'
   | StateOnly;
 
@@ -112,6 +113,7 @@ const COUNT_COLUMNS: Record<HeldCount, string[]> = {
   polling_places: ['pollplace_ed_tot'],
   poll_workers: ['pworker_tot'],
   drop_boxes: ['dropbox_tot'],
+  drop_boxes_early: ['dropbox_ev_tot'],
   provisional: ['prov_rej'],
   abroad_sent: ['trans_tot'],
   abroad_returned: ['retrn_tot'],
@@ -213,6 +215,7 @@ export const COUNT_WORDS: Record<HeldCount, string> = {
   removed_not_voting: 'people taken off the voter list after no reply and no vote',
   mail_sent: 'mail ballots sent out',
   drop_boxes: 'drop boxes',
+  drop_boxes_early: 'drop boxes before Election Day',
   provisional: 'rejected provisional ballots',
   election_day: 'people who voted in person on Election Day',
   early_voting: 'people who voted early in person',

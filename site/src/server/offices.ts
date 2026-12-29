@@ -33,11 +33,11 @@ export const OFFICE_COLUMNS = {
   pollWorkers: 'pworker_tot',
 } as const;
 
-/** Two answers that no page shows. They tell whether an office's mail ballots contradict each other. */
-export const CHECK_COLUMNS = { mailCounted: 'mail_count', mailVoters: 'turnout_mail' } as const;
+/** Answers with no line of their own on a page. Two tell whether an office's mail ballots contradict each other, and `drop-boxes.ts` uses the third. */
+export const CHECK_COLUMNS = { mailCounted: 'mail_count', mailVoters: 'turnout_mail', dropBoxesEarly: 'dropbox_ev_tot' } as const;
 
-/** The survey's counts, and `provisionalOutcomes`, which `state-rate-math.ts` works out from five of them. */
-export type Count = keyof typeof OFFICE_COLUMNS | keyof typeof CHECK_COLUMNS | 'provisionalOutcomes';
+/** The survey's counts, and two that are worked out: `provisionalOutcomes` in `state-rate-math.ts` and `dropBoxesCompared` in `drop-boxes.ts`. */
+export type Count = keyof typeof OFFICE_COLUMNS | keyof typeof CHECK_COLUMNS | 'provisionalOutcomes' | 'dropBoxesCompared';
 export type OfficeCounts = Partial<Record<Count, number | null>>;
 
 export type RateKey =
@@ -95,7 +95,7 @@ export const RATES: Record<RateKey, RateSpec> = {
   uocava_return_rate: { part: 'abroadReturned', whole: 'abroadSent', scale: 1, isShare: true, uses: ['abroad_sent', 'abroad_returned'], checked: (year) => year >= ABROAD_CHECKED_SINCE, checkedYears: `${ABROAD_CHECKED_SINCE} and later` },
   uocava_rejection_rate: { part: 'abroadRejected', whole: 'abroadReturned', scale: 1, isShare: true, uses: ['abroad_returned', 'abroad_rejected'], checked: (year) => year >= ABROAD_CHECKED_SINCE, checkedYears: `${ABROAD_CHECKED_SINCE} and later` },
   voters_per_polling_place: { part: 'electionDay', whole: 'pollingPlaces', scale: 1, isShare: false, uses: ['election_day', 'polling_places'], checked: (year) => POLLING_PLACE_YEARS.includes(year), checkedYears: POLLING_PLACE_YEARS.join(' and '), tooFew: (c) => (c.electionDay ?? 0) <= MIN_ELECTION_DAY_SHARE * (c.ballots ?? 0) },
-  dropboxes_per_100k: { part: 'dropBoxes', whole: 'active', scale: 100_000, isShare: true, uses: ['active', 'drop_boxes'] },
+  dropboxes_per_100k: { part: 'dropBoxesCompared', whole: 'active', scale: 100_000, isShare: true, uses: ['active', 'drop_boxes', 'drop_boxes_early'] },
 };
 
 /** Whether that election's answers were checked for mistakes, so that the rate can be shown. */
@@ -204,6 +204,14 @@ export function readCounts(row: Record<string, unknown>, codes?: Record<string, 
     counts[countKey] = cleanNumeric(raw);
   }
   for (const [name, column] of Object.entries(CHECK_COLUMNS)) counts[name as Count] = cleanNumeric(row[column]);
+  const earlySentinel = classifyEavsSentinel(row.dropbox_ev_tot ?? codes?.dropbox_ev_tot);
+  if (earlySentinel === 'not_applicable' || earlySentinel === 'valid_skip') notApplicable.add('dropBoxesEarly');
+  else if (earlySentinel === 'not_available') notAvailable.add('dropBoxesEarly');
+  if (counts.dropBoxesEarly == null && counts.dropBoxes == null) {
+    for (const said of [notApplicable, notAvailable]) {
+      if (said.has('dropBoxesEarly') || said.has('dropBoxes')) said.add('dropBoxesCompared');
+    }
+  }
   const zeros = NEVER_ZERO.filter((count) => counts[count] === 0);
   counts.registered ||= null;
   counts.active ||= null;
@@ -219,7 +227,7 @@ export function isStatewideForRate(o: Pick<Office, 'statewide' | 'stateAbbr' | '
 
 /** The kind that the list of wrong numbers files a count under: `mailReturned` is `mail_returned`. */
 export const kindOf = (count: Count) =>
-  (/^provisional(Cast|Rejected|Outcomes)$/.test(count) ? 'provisional' : count.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`)) as HeldCount;
+  (/^provisional(Cast|Rejected|Outcomes)$/.test(count) ? 'provisional' : count === 'dropBoxesCompared' ? 'drop_boxes_early' : count.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`)) as HeldCount;
 
 /** The answer behind each kind of number. "mail" and "polling" are groups, and their parts are here one by one. */
 const FILED: ReadonlyArray<[HeldCount, Count]> = [
@@ -236,6 +244,7 @@ const FILED: ReadonlyArray<[HeldCount, Count]> = [
   ['polling_places', 'pollingPlaces'],
   ['poll_workers', 'pollWorkers'],
   ['drop_boxes', 'dropBoxes'],
+  ['drop_boxes_early', 'dropBoxesEarly'],
   ['provisional', 'provisionalRejected'],
   ['provisional_counted', 'provisionalCounted'],
   ['provisional_counted_in_part', 'provisionalCountedInPart'],
@@ -307,7 +316,7 @@ export const partOf = (o: Office, key: RateKey, area: Area): Part => ({
 
 /** Adds up the offices whose numbers can be used. The part and the whole always come from the same offices. */
 export function addUp(offices: Iterable<Office>, key: RateKey, area: Area = 'county'): Metric {
-  const { part, whole, scale } = RATES[key];
+  const { part, whole, scale, uses } = RATES[key];
   const parts: Array<Part & Pick<Office, 'stateAbbr'>> = [];
   const inOneRow = new Set<string>();
   let [numerator, denominator, filed, filedBy, voters, isTownState] = [0, 0, 0, 0, 0, false];
@@ -317,7 +326,7 @@ export function addUp(offices: Iterable<Office>, key: RateKey, area: Area = 'cou
     parts.push({ ...mine, stateAbbr: o.stateAbbr });
     voters += o.size;
     isTownState = MUNICIPALITY_EAVS_STATES.has(o.stateAbbr);
-    if (o[part] != null && !heldIn(o, area).has(kindOf(part))) [filed, filedBy] = [filed + o[part], filedBy + o.size];
+    if (o[part] != null && !uses.some((u) => u !== kindOf(whole) && heldIn(o, area).has(u))) [filed, filedBy] = [filed + o[part], filedBy + o.size];
     if (mine.missing !== null) continue;
     numerator += o[part]!;
     denominator += o[whole]!;

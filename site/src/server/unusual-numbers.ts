@@ -35,7 +35,7 @@ const stateRow = (stateAbbr: string) => `state|${stateAbbr}`;
 const OPTIONAL = ['signal_tier', 'corroboration_anchor'] as const;
 const BASE_COLUMNS = ['Year', 'level', 'eavs_row_id', 'State_Abbr', 'place_id', 'question', 'number',
   'lowest_other', 'highest_other', 'other_surveys', 'reason', 'evidence'];
-export const UNUSUAL_QUESTIONS = [...SITE_QUESTIONS.questions, 'mail_count', 'remov_death'];
+export const UNUSUAL_QUESTIONS = [...SITE_QUESTIONS.questions, 'mail_count', 'dropbox_ev_tot', 'remov_death'];
 
 const filed = new WeakMap<Row[], Map<string, Unusual[]>>();
 
@@ -93,7 +93,10 @@ const QUIET = UNUSUAL.toLowerCase();
 
 // Rates and worker ratios share these dependencies for unusual and corrected counts.
 export function measureUses(key: string, matches: (count: Count) => boolean): boolean {
-  if (isRateKey(key)) return matches(RATES[key].part) || matches(RATES[key].whole);
+  if (isRateKey(key)) {
+    const { part, whole } = RATES[key];
+    return (part === 'dropBoxesCompared' ? matches('dropBoxes') || matches('dropBoxesEarly') : matches(part)) || matches(whole);
+  }
   return key === 'voters_per_pollworker' && (['pollWorkers', 'electionDay', 'earlyVoting', 'ballots'] as const).some(matches);
 }
 
