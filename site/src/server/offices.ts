@@ -164,7 +164,9 @@ export interface Office extends OfficeCounts {
   statewide: boolean;
   /** Numbers that are wrong for this office. */
   held: ReadonlySet<HeldCount>;
-  /** Of those, the numbers that are wrong for the state too. The rest only sit on another office's row. */
+  /** Of those, the numbers that are wrong for its county too. The rest only sit on the row of another office there. */
+  heldInCounty: ReadonlySet<HeldCount>;
+  /** And those that are wrong for the state too. */
   heldInState: ReadonlySet<HeldCount>;
   /** Numbers where the state's own count takes the place of the survey's. */
   official: ReadonlySet<HeldCount>;
@@ -269,8 +271,8 @@ export function filedCounts(offices: readonly Office[], kinds: readonly HeldCoun
   return filed;
 }
 
-/** An office's numbers that are wrong for this area. Some only sit on another office's row, so the state's total still holds. */
-export const heldIn = (o: Pick<Office, 'held' | 'heldInState'>, area: Area): ReadonlySet<HeldCount> => (area === 'state' ? o.heldInState : o.held);
+/** An office's numbers that are wrong for this area. Some only sit on another office's row, so the area's total still holds. */
+export const heldIn = (o: Pick<Office, 'heldInCounty' | 'heldInState'>, area: Area): ReadonlySet<HeldCount> => (area === 'state' ? o.heldInState : o.heldInCounty);
 
 /** Whether one office's numbers can be used for a rate, and the reason when they can't. */
 export function whyUnusable(

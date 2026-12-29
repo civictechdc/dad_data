@@ -5,6 +5,7 @@ import type { Missing } from './offices.js';
 import type { CountyPressKitProvenance, PressKitErratumInput, PressKitMeasureSource } from './county-press-kit.js';
 import type { TrendView } from './survey-series.js';
 import type { TurnoutKpis, WithBasis } from './turnout.js';
+import type { DistrictSummary } from './types-companions.js';
 
 /** How a measure's value is written. `points` is a gap between two shares. */
 export type MeasureUnit =
@@ -412,14 +413,12 @@ export interface TopicDetailResponse extends QuestionDetailResponse {
   notListed: FindingCardSummary[];
 }
 
-export interface DistrictSummary {
-  geoid: string;
-  stateAbbr: string;
-  stateName: string;
-  name: string;
-  /** The part of the address after /districts/. */
-  code: string;
-}
+export type {
+  DistrictDetailResponse,
+  DistrictManskiBounds,
+  DistrictMeasure,
+  DistrictSummary,
+} from './types-companions.js';
 
 export interface ZipPlace {
   zip: string;
@@ -447,51 +446,6 @@ export interface ZipAreaResponse {
   /** Lowest and highest weekly share of election mail delivered on time, in percent. */
   electionMail: { from: string; to: string; weeks: number; lowPct: number; highPct: number } | null;
   zips: Record<string, ZipPlace>;
-}
-
-export interface DistrictMeasure {
-  key: string;
-  topicSlug: string;
-  label: string;
-  /** The estimate, or null when only a range can be given. */
-  formattedValue: string | null;
-  formattedRange: string | null;
-  isExact: boolean;
-  status: PeerStatus;
-  statusLabel: string;
-  formattedMedian: string;
-  value: number | null;
-  low: number | null;
-  high: number | null;
-  median: number | null;
-  p25: number | null;
-  p75: number | null;
-  plainSentence: string;
-}
-
-export interface DistrictDetailResponse extends DistrictSummary {
-  congress: number;
-  year: number;
-  availableYears: number[];
-  /** True when the election was held under older district lines. */
-  usesLaterLines: boolean;
-  /** The offices whose reports make up the numbers. `whole` is a state with one district. */
-  offices: { kind: 'county' | 'town' | 'whole'; count: number | null; splitCount: number | null };
-  /** Counties with adults in the district, most adults first. Rates are for the whole county. */
-  counties: Array<{
-    fips: string;
-    name: string;
-    /** The share of the district's adults who live in this county. */
-    shareOfDistrict: number;
-    /** The share of the county's adults who live in this district. */
-    shareOfCounty: number;
-    mailRejectionRate: number | null;
-    purgeRate: number | null;
-    /** The numbers as a table writes them, with the reason where one is missing. */
-    shown: Record<string, string>;
-  }>;
-  measures: DistrictMeasure[];
-  neighbors: DistrictSummary[];
 }
 
 export interface ElectionResultsResponse {
