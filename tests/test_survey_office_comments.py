@@ -45,8 +45,6 @@ def table(*comments: tuple, moved: tuple = ()) -> duckdb.DuckDBPyConnection:
           ('2018|CA|0608100000|SAN MATEO COUNTY|1', 'mail_rej_tot'), (NULL, 'rej_tot')) n (eavs_row_id, question);
         CREATE TABLE survey_unanswered_numbers AS SELECT * FROM (VALUES
           ('2018|CA|608300000|SANTA BARBARA COUNTY|1', 'mail_rej_tot')) n (eavs_row_id, question);
-        CREATE TABLE survey_unusual_numbers AS SELECT * FROM (VALUES
-          ('2018|CA|0608100000|SAN MATEO COUNTY|1', 'mail_count'), (NULL, 'mail_count')) n (eavs_row_id, question);
         CREATE TABLE survey_changed_words ("Year" BIGINT, eavs_row_id VARCHAR, question VARCHAR, words VARCHAR, filed_on VARCHAR)""")
     if moved:
         con.executemany(
@@ -66,7 +64,7 @@ def test_a_comment_stands_next_to_the_numbers_it_is_about():
         (2018, "0608300000", "C4", "Santa Barbara", "Not tracked."),
     )
     rows = con.sql(
-        "SELECT eavs_row_id, topic, numbers_marked, numbers_unanswered, numbers_unusual FROM survey_office_comments ORDER BY questions"
+        "SELECT eavs_row_id, topic, numbers_marked, numbers_unanswered FROM survey_office_comments ORDER BY questions"
     ).fetchall()
     assert rows == [
         (
@@ -74,10 +72,9 @@ def test_a_comment_stands_next_to_the_numbers_it_is_about():
             "Rejected ballots of military and overseas voters",
             2,
             0,
-            0,
         ),
-        ("2018|CA|0608100000|SAN MATEO COUNTY|1", "Mail ballots counted", 0, 0, 1),
-        ("2018|CA|608300000|SANTA BARBARA COUNTY|1", "Mail ballots rejected", 0, 1, 0),
+        ("2018|CA|0608100000|SAN MATEO COUNTY|1", "Mail ballots counted", 0, 0),
+        ("2018|CA|608300000|SANTA BARBARA COUNTY|1", "Mail ballots rejected", 0, 1),
     ]
 
 

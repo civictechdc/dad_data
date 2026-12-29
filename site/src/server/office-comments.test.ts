@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { InconsistentBox, UnusualBox } from '../client/components/Inconsistent.js';
 import { columnsBehind } from './held-back.js';
-import { commentsForAsked, commentsForInconsistent, commentsOn, type Asked } from './office-comments.js';
+import { commentsForAsked, commentsForInconsistent, commentsOn, isNeeded, type Asked } from './office-comments.js';
 import type { Office } from './offices.js';
 import { integrityNotices } from './press-kit-integrity.js';
 import type { InconsistentNumbers, OfficeComment, UnusualNumbers } from './types.js';
@@ -28,6 +28,18 @@ test('a page gets the comments on the questions behind its marked numbers, the o
   assert.deepEqual(commentsOn(all, [asked('a', 'Flagler County', columnsBehind(['mail_returned']))], true).map((c) => c.questions), ['C1']);
   assert.deepEqual(commentsOn(all, [asked('a', 'Flagler County', columnsBehind(['ballots']))], true), []);
   assert.deepEqual(commentsOn(new Map(), [asked('a', 'Flagler County', ['remov_tot'])], true), [], 'A release without the table shows nothing.');
+});
+
+test('only the comments next to a marked or an unusual number are read', () => {
+  // The state's own total has no office, and neither have some comments.
+  const keeps = isNeeded([{ eavs_row_id: 'a', question: 'remov_death' }, { eavs_row_id: 'a', question: 'mail_ret' }, { eavs_row_id: null, question: 'remov_tot' }]);
+  const comment = (eavs_row_id: string | null, numbers: string, numbers_marked: number | null) => ({ eavs_row_id, numbers, numbers_marked });
+  assert.ok(keeps(comment('a', 'remov_*', 0)));
+  assert.ok(keeps(comment('a', 'mail_trans_tot;mail_ret', 0)));
+  assert.ok(!keeps(comment('a', 'regist_*', 0)));
+  assert.ok(!keeps(comment('b', 'remov_*', 0)));
+  assert.ok(keeps(comment('b', 'remov_*', 2)));
+  assert.ok(!keeps(comment(null, 'remov_*', null)));
 });
 
 test('the same words of several offices stand once, with the offices that wrote them', () => {

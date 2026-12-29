@@ -17,19 +17,31 @@ interface Comment extends Omit<OfficeComment, 'offices'> {
 }
 
 const COLUMNS = ['eavs_row_id', 'questions', 'topic', 'numbers', 'comment', 'offices_with_same_comment'];
-/** The table has a row for each of 460,000 comments. A page needs only those next to a marked or unusual number. */
-const NEXT_TO_A_MARK = { above: ['numbers_marked', 'numbers_unusual'] };
 
 const read = new WeakMap<Row[], Map<string, Comment[]>>();
 
+const patternsOf = (r: Row): string[] => str(r.numbers).split(';');
+const isAbout = (patterns: readonly string[], columns: readonly string[]) => columns.some((column) => patterns.some((pattern) => covers(pattern, column)));
+
+/** Whether a comment stands next to a marked or an unusual number. The table has 460,000 comments, and a page needs only those. */
+export function isNeeded(unusual: Row[]): (comment: Row) => boolean {
+  const columns = new Map<string, string[]>();
+  for (const r of unusual.filter((u) => u.eavs_row_id != null)) columns.set(officeRow(r), [...(columns.get(officeRow(r)) ?? []), str(r.question)]);
+  return (r) => Number(r.numbers_marked) > 0 || isAbout(patternsOf(r), columns.get(officeRow(r)) ?? []);
+}
+
 /** One election's comments by survey row. Empty where the release has no such table. */
 export async function loadComments(year: number): Promise<Map<string, Comment[]>> {
-  const rows = await loadOptionalParquetTable('survey-office-comments', COLUMNS, { ...NEXT_TO_A_MARK, year });
+  const unusual = await loadOptionalParquetTable('survey-unusual-numbers', ['eavs_row_id', 'question'], { year });
+  const rows = await loadOptionalParquetTable('survey-office-comments', COLUMNS, {
+    year,
+    only: { name: 'next to a marked or unusual number', needs: ['eavs_row_id', 'numbers', 'numbers_marked'], keeps: isNeeded(unusual) },
+  });
   const last = read.get(rows);
   if (last) return last;
   const byOffice = new Map<string, Comment[]>();
   for (const r of rows) {
-    const comment = { questions: str(r.questions), topic: str(r.topic), numbers: str(r.numbers).split(';'), words: str(r.comment), alike: cleanNumeric(r.offices_with_same_comment) ?? 1 };
+    const comment = { questions: str(r.questions), topic: str(r.topic), numbers: patternsOf(r), words: str(r.comment), alike: cleanNumeric(r.offices_with_same_comment) ?? 1 };
     const before = byOffice.get(officeRow(r));
     if (before) before.push(comment);
     else byOffice.set(officeRow(r), [comment]);
@@ -49,7 +61,7 @@ export function commentsOn(all: Map<string, Comment[]>, asked: readonly Asked[],
   const found = new Map<string, OfficeComment>();
   for (const { office, columns } of asked) {
     for (const { numbers, ...comment } of all.get(office.surveyRow) ?? []) {
-      if (!columns.some((column) => numbers.some((pattern) => covers(pattern, column)))) continue;
+      if (!isAbout(numbers, columns)) continue;
       const key = `${comment.questions}|${comment.words}`;
       const same = found.get(key) ?? { ...comment, offices: [] };
       if (!isOneOffice && !same.offices.includes(office.name)) same.offices.push(office.name);
