@@ -833,12 +833,12 @@ def test_mail_ballots_by_status_totals_state_mail_and_town_reports() -> None:
           ('NV', '2024_general', '2024_general', DATE '2024-11-05', 2024),
           ('CA', '2024_november-general-2024', '2024_general', DATE '2024-11-05', 2024)
         ) t("State_Abbr", label, election_id, election_date, "Year");
-        CREATE TABLE washoe_mail_ballots AS SELECT * FROM (VALUES
-          ('2024_general', 'v1', '2024-11-10', 'mail_ballot_detail', 'Mail', false, 'Signature Cure Needed', 'CURE_NEEDED', 'Signature mismatch', DATE '2024-10-10', DATE '2024-11-04'),
-          ('2024_general', 'v2', '2024-11-10', 'mail_ballot_detail', 'Mail', false, 'Contact County Clerk', 'CURE_NEEDED', 'Missing ID', DATE '2024-10-10', DATE '2024-11-04'),
-          ('2024_general', 'v3', '2024-11-10', 'mail_ballot_detail', 'Mail', false, 'Rejected', 'UNCURED', 'Ballot received after deadline', DATE '2024-10-10', DATE '2024-11-09'),
-          ('2024_general', 'v4', '2024-11-10', 'mail_ballot_detail', 'Mail', false, 'Accepted', 'CURED', NULL, DATE '2024-10-10', DATE '2024-11-02')
-        ) t(election, voter_hmac, last_snapshot_date, report_type, voting_method, uocava_flag, ballot_status, cure_status, status_reason, ballot_mail_date, ballot_returned_date);
+        CREATE TABLE nv_washoe_mail_k11_rollup AS SELECT * FROM (VALUES
+          (2024, 'NV', '32031', '2024_general', 'Mail', 'Signature Cure Needed', 25, 25, false, 'none'),
+          (2024, 'NV', '32031', '2024_general', 'Mail', 'Contact County Clerk', 15, 15, false, 'none'),
+          (2024, 'NV', '32031', '2024_general', 'Mail', 'Rejected', 20, 20, false, 'none'),
+          (2024, 'NV', '32031', '2024_general', 'Mail', 'Accepted', 40, 40, false, 'none')
+        ) t("Year", "State_Abbr", county_fips_2022, election, voting_method, ballot_status, ballot_records, distinct_voters, k_suppressed, suppression_kind);
         CREATE TABLE maine_ballots_by_county AS SELECT * FROM (VALUES
           (2024, '23005', 'Portland', 'MA', 'MV', '', '', 'ACT', '', 100.0),
           (2024, '23005', 'Portland', 'MA', 'MV', '', '', 'RNC', '', 5.0),
@@ -904,7 +904,7 @@ def test_mail_ballots_by_status_totals_state_mail_and_town_reports() -> None:
                sum(ballots) FILTER (WHERE is_returned)
         FROM mail_ballots_by_status WHERE "State_Abbr" = 'NV'
     """).fetchone()
-    assert nv == (2.0, 4.0, 1.0, 4.0)
+    assert nv == (40.0, 60.0, 20.0, 100.0)
     me = con.execute("""
         SELECT sum(ballots) FILTER (WHERE is_returned),
                sum(ballots) FILTER (WHERE is_flagged),
@@ -1484,12 +1484,12 @@ def test_b09_m20_m22_mail_lifecycle_statuses_filters_and_precedence() -> None:
           ('NV', '2024_general', '2024_general', DATE '2024-11-05', 2024),
           ('CA', '2024_november-general-2024', '2024_general', DATE '2024-11-05', 2024)
         ) t("State_Abbr", label, election_id, election_date, "Year");
-        CREATE TABLE washoe_mail_ballots AS SELECT * FROM (VALUES
-          ('2024_general', 'v1', '2024-11-10', 'mail_ballot_detail', 'Mail', false, 'Signature Cure Needed', 'CURE_NEEDED', 'Signature mismatch', DATE '2024-10-10', DATE '2024-11-04'),
-          ('2024_general', 'v2', '2024-11-10', 'mail_ballot_detail', 'Mail', false, 'Contact County Clerk', 'CURE_NEEDED', 'Missing ID', DATE '2024-10-10', DATE '2024-11-04'),
-          ('2024_general', 'v3', '2024-11-10', 'mail_ballot_detail', 'Mail', false, 'Rejected', 'UNCURED', 'Ballot received after deadline', DATE '2024-10-10', DATE '2024-11-09'),
-          ('2024_general', 'v4', '2024-11-10', 'mail_ballot_detail', 'Mail', false, 'Accepted', 'CURED', NULL, DATE '2024-10-10', DATE '2024-11-02')
-        ) t(election, voter_hmac, last_snapshot_date, report_type, voting_method, uocava_flag, ballot_status, cure_status, status_reason, ballot_mail_date, ballot_returned_date);
+        CREATE TABLE nv_washoe_mail_k11_rollup AS SELECT * FROM (VALUES
+          (2024, 'NV', '32031', '2024_general', 'Mail', 'Signature Cure Needed', 25, 25, false, 'none'),
+          (2024, 'NV', '32031', '2024_general', 'Mail', 'Contact County Clerk', 15, 15, false, 'none'),
+          (2024, 'NV', '32031', '2024_general', 'Mail', 'Rejected', 20, 20, false, 'none'),
+          (2024, 'NV', '32031', '2024_general', 'Mail', 'Accepted', 40, 40, false, 'none')
+        ) t("Year", "State_Abbr", county_fips_2022, election, voting_method, ballot_status, ballot_records, distinct_voters, k_suppressed, suppression_kind);
         CREATE TABLE maine_ballots_by_county AS SELECT * FROM (VALUES
           (2024, '23005', 'Portland', 'MA', 'MV', '', '', 'ACT', '', 100.0),
           (2024, '23005', 'Portland', 'MA', 'MV', '', '', 'RNC', '', 5.0),
@@ -1571,7 +1571,7 @@ def test_b09_m20_m22_mail_lifecycle_statuses_filters_and_precedence() -> None:
                sum(ballots) FILTER (WHERE is_rejected),
                sum(ballots) FILTER (WHERE is_returned)
         FROM mail_ballots_by_status WHERE "State_Abbr" = 'NV'
-    """).fetchone() == (2.0, 4.0, 1.0, 4.0)
+    """).fetchone() == (40.0, 60.0, 20.0, 100.0)
     assert con.execute("""
         SELECT sum(ballots) FILTER (WHERE is_returned),
                sum(ballots) FILTER (WHERE is_flagged),

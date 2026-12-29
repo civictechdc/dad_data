@@ -1,0 +1,74 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:silver_ces_state_year",
+  "version": "1.0.0",
+  "name": "Silver Cooperative Election Study (CES) state-year voter experience and mode benchmarks",
+  "status": "active",
+  "description": {
+    "purpose": "State-by-year Cooperative Election Study (CES) weighted estimates of validated turnout, voting mode shares, party identification, demographics, and voter-file match rates across 2006 to 2025.",
+    "limitations": "Read from our SHA-256-pinned Silver-to-Gold mirror Parquet. Survey estimates carry sampling uncertainty governed by effective_n; all share and rate columns are verified within [0, 1]."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://cces.gov.harvard.edu/#silver_ces_state_year"}],
+  "servers": [
+    {
+      "server": "silver-ces-mirror",
+      "type": "api",
+      "location": "https://cces.gov.harvard.edu/#silver_ces_state_year",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "by_hand": true,
+            "format": "parquet",
+            "sha256": "87fecfd078b1d39c28bb9ef92c8455d4da9eef73619a2a55bd8a0de2b9f02edc",
+            "mirror_key": "raw/dad_data_mirrors/87fecfd078b1d39c28bb9ef92c8455d4da9eef73619a2a55bd8a0de2b9f02edc/silver_ces_state_year.parquet"
+          }
+        }
+      ]
+    }
+  ],
+  "schema": [
+    {
+      "id": "silver_ces_state_year",
+      "name": "silver_ces_state_year",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
+      "quality": [
+        {"id": "rows", "type": "library", "metric": "rowCount", "mustBeGreaterOrEqualTo": 1, "description": "At least one row."}
+      ],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2, "transformLogic": "raw.state_abbr"},
+        {"name": "county_fips_coverage_share", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "description": "Share of respondents matched to a valid county FIPS code."},
+        {"name": "unweighted_n", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Unweighted survey respondent count.", "required": true},
+        {"name": "weighted_n", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0}, "description": "Sum of survey weights."},
+        {"name": "effective_n", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0}, "description": "Kish effective sample size."},
+        {"name": "vv_turnout_valid_n", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Respondents with non-missing validated turnout."},
+        {"name": "vv_turnout_rate", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "description": "Validated voter turnout rate across all respondents."},
+        {"name": "vv_turnout_matched_rate", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "description": "Validated voter turnout rate among voter-file-matched respondents."},
+        {"name": "vv_file_match_share", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "description": "Share of respondents matched to a state voter file."},
+        {"name": "vv_reg_active_share", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "description": "Share of respondents recorded as active registered voters."},
+        {"name": "self_turnout_valid_n", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Respondents with non-missing self-reported turnout."},
+        {"name": "self_turnout_rate", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "description": "Self-reported turnout rate."},
+        {"name": "mode_valid_n", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Respondents reporting voting mode."},
+        {"name": "mode_in_person_ed_share", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "description": "Share of voters reporting Election Day in-person voting."},
+        {"name": "mode_early_in_person_share", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "description": "Share of voters reporting early in-person voting."},
+        {"name": "mode_mail_absentee_share", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "description": "Share of voters reporting mail or absentee voting."},
+        {"name": "pid3_dem_share", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "description": "Weighted Democratic 3-point party-ID share."},
+        {"name": "pid3_rep_share", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "description": "Weighted Republican 3-point party-ID share."},
+        {"name": "pid3_ind_share", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "description": "Weighted Independent 3-point party-ID share."},
+        {"name": "race_white_share", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "description": "Weighted white respondent share."},
+        {"name": "race_black_share", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "description": "Weighted Black respondent share."},
+        {"name": "race_hispanic_share", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "description": "Weighted Hispanic respondent share."},
+        {"name": "race_asian_share", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "description": "Weighted Asian respondent share."},
+        {"name": "race_other_share", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "description": "Weighted other-race respondent share."},
+        {"name": "gender_female_share", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "description": "Weighted female respondent share."},
+        {"name": "educ_ba_plus_share", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "description": "Weighted share holding a bachelor's degree or higher."},
+        {"name": "mean_age", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 18}, "description": "Weighted mean respondent age."}
+      ]
+    }
+  ]
+}

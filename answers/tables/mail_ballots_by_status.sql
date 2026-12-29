@@ -1,45 +1,42 @@
 -- Mail ballots in the four states that list each ballot, or count ballots by status, in one shape.
 -- Every row says what happened to its ballots. An empty answer means the state doesn't say.
 WITH nevada AS (
-  SELECT *, coalesce(ballot_status, '') AS status, coalesce(voting_method, '') AS method,
-         bool_or(coalesce(cure_status, '') IN ('CURE_NEEDED', 'CURED') OR coalesce(ballot_status, '') IN ('Signature Cure Needed', 'Contact County Clerk', 'Rejected'))
-           OVER voter AS was_flagged,
-         bool_or(ballot_mail_date IS NOT NULL
-                 OR coalesce(ballot_status, '') NOT IN ('', 'Voted In Person', 'Canceled', 'Created but not yet Mailed', 'Queued'))
-           OVER voter AS was_mailed,
-         -- A voter has a row for each daily report. The last one counts, and the furthest status on a tie.
-         row_number() OVER (PARTITION BY election, voter_hmac ORDER BY coalesce(last_snapshot_date, '') DESC,
-           coalesce(array_position(['Queued', 'Created but not yet Mailed', 'Canceled', 'Sent', 'Mailed', 'Returned Undeliverable', 'Received', 'Returned',
-             'Under Review', 'Contact County Clerk', 'Signature Cure Needed', 'Voted In Person', 'Surrendered and Voted in Person', 'Rejected', 'Accepted'], ballot_status), 0) DESC,
-           coalesce(cure_status = 'CURED', false) DESC, ballot_returned_date DESC NULLS LAST, ballot_mail_date DESC NULLS LAST) AS place
-  FROM washoe_mail_ballots
-  WHERE report_type IS NULL OR report_type = 'mail_ballot_detail'
-  WINDOW voter AS (PARTITION BY election, voter_hmac)
+  -- Read Washoe County from the zero-PII k >= 11 mirror instead of unshared voter-level rows.
+  -- Suppressed cells (k_suppressed = true or ALL_SUPPRESSED) stay NULL so totals never sum hidden counts.
+  SELECT coalesce(n.ballot_status, '') AS status,
+         coalesce(n.voting_method, '') AS method,
+         n.election,
+         coalesce(n.county_fips_2022, '32031') AS county_fips_2022,
+         CASE WHEN NOT coalesce(n.k_suppressed, false)
+                   AND coalesce(n.voting_method, '') <> 'ALL_SUPPRESSED'
+                   AND coalesce(n.ballot_status, '') <> 'ALL_SUPPRESSED'
+              THEN CAST(n.distinct_voters AS DOUBLE) END AS ballots,
+         coalesce(n.ballot_status, '') NOT IN ('', 'Voted In Person', 'Canceled', 'Created but not yet Mailed', 'Queued') AS was_mailed,
+         coalesce(n.ballot_status, '') IN ('Signature Cure Needed', 'Contact County Clerk', 'Rejected') AS was_flagged
+  FROM nv_washoe_mail_k11_rollup n
 ), nevada_channels AS (
   SELECT n.*, coalesce(e."Year", TRY_CAST(left(n.election, 4) AS BIGINT)) AS "Year", e.election_date,
          method = 'Surrendered_In_Person' OR status = 'Surrendered and Voted in Person' AS voted_in_person,
          CASE WHEN method = 'Drop Box' THEN 'drop box'
-              WHEN uocava_flag OR method IN ('Mail_UOCAVA', 'EASE Military Domestic', 'EASE Military Overseas', 'EASE Overseas Citizen') THEN 'uocava_mail'
+              WHEN method IN ('Mail_UOCAVA', 'EASE Military Domestic', 'EASE Military Overseas', 'EASE Overseas Citizen') THEN 'uocava_mail'
               WHEN method IN ('Mail', 'Surrendered_In_Person') THEN 'domestic_mail'
-              WHEN method IN ('EASE ADA', 'EASE Tribal Member', 'Email') THEN 'electronic_accessible_other' END AS channel,
-         CASE WHEN abs(CAST(ballot_returned_date - e.election_date AS BIGINT)) <= 180 THEN CAST(ballot_returned_date - e.election_date AS BIGINT) END AS days
+              WHEN method IN ('EASE ADA', 'EASE Tribal Member', 'Email') THEN 'electronic_accessible_other' END AS channel
   FROM nevada n
   LEFT JOIN mail_elections e ON e."State_Abbr" = 'NV' AND e.label = n.election
-  WHERE place = 1
 ), nevada_ballots AS (
-  SELECT 'NV' AS "State_Abbr", "Year", election AS election_id, CAST(election_date AS VARCHAR) AS election_date, '32031' AS county_fips_2022, 'WASHOE' AS county_name,
-         channel AS mail_channel, 'universal_mail' AS issuance_regime, 'ballot_level_panel' AS source_granularity,
-         concat('nv_washoe_mail_panel_', election) AS source_dataset_id, 1.0 AS ballots, true AS is_requested, true AS is_issued, was_mailed AS is_mailed,
+  SELECT 'NV' AS "State_Abbr", "Year", election AS election_id, CAST(election_date AS VARCHAR) AS election_date, county_fips_2022, 'WASHOE' AS county_name,
+         channel AS mail_channel, 'universal_mail' AS issuance_regime, 'county_k11_aggregate' AS source_granularity,
+         concat('nv_washoe_mail_k11_', election) AS source_dataset_id, ballots, true AS is_requested, true AS is_issued, was_mailed AS is_mailed,
          NOT voted_in_person AND status IN ('Accepted', 'Rejected', 'Signature Cure Needed', 'Contact County Clerk', 'Returned', 'Received', 'Under Review') AS is_returned,
          NOT voted_in_person AND was_flagged AS is_flagged,
          NOT voted_in_person AND status IN ('Signature Cure Needed', 'Contact County Clerk') AS is_cure_pending,
-         NOT voted_in_person AND status = 'Accepted' AND coalesce(cure_status, '') = 'CURED' AS is_cured,
+         CAST(NULL AS BOOLEAN) AS is_cured,
          voted_in_person AS is_substituted, NOT voted_in_person AND status = 'Accepted' AS is_counted,
          NOT voted_in_person AND status = 'Rejected' AS is_rejected,
          NOT voted_in_person AND status = 'Returned Undeliverable' AS is_undeliverable, NOT voted_in_person AND status = 'Canceled' AS is_spoiled,
          CAST(NULL AS BOOLEAN) AS is_cancelled_other,
-         CAST(NULL AS BOOLEAN) AS is_outstanding, false AS is_excluded_dropbox, false AS is_excluded_uocava, mail_defect(status_reason) AS defect,
-         days, CASE WHEN CAST(ballot_returned_date - ballot_mail_date AS BIGINT) BETWEEN 0 AND 180 THEN CAST(ballot_returned_date - ballot_mail_date AS BIGINT) END AS days_out
+         CAST(NULL AS BOOLEAN) AS is_outstanding, false AS is_excluded_dropbox, false AS is_excluded_uocava, CAST(NULL AS VARCHAR) AS defect,
+         CAST(NULL AS BIGINT) AS days, CAST(NULL AS BIGINT) AS days_out
   FROM nevada_channels
   WHERE channel IS NOT NULL
 ), maine AS (
