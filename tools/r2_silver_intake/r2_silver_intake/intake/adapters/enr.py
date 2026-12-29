@@ -8,44 +8,21 @@ verify internal sum-to-total vote conservation before writing.
 from __future__ import annotations
 
 from collections.abc import Sequence
-import hashlib
 import io
 import json
 import re
 from typing import Any
-import xml.etree.ElementTree as ET
 import zipfile
 
 import pandas as pd
 import pyarrow as pa
 
-from r2_silver_intake.intake.oracle import STATE_NAME_TO_ABBR
-
-ELECTION_RESULTS_COLUMNS: tuple[str, ...] = (
-    "vendor",
-    "source_r2_key",
-    "source_sha256",
-    "source_trust",
-    "election_name",
-    "election_date",
-    "state_abbr",
-    "jurisdiction_name",
-    "precinct_name",
-    "contest_id",
-    "contest_name",
-    "contest_type",
-    "vote_for",
-    "choice_id",
-    "choice_name",
-    "party",
-    "vote_type",
-    "votes",
-    "precincts_participating",
-    "precincts_reported",
-    "vendor_total_votes",
-    "is_virtual_precinct",
-    "jurisdiction_level",
-    "is_summary",
+from r2_silver_intake.intake.adapters.cvr_vendor_fixes import guarded_xml_root
+from r2_silver_intake.intake.adapters.enr_grain import (
+    _infer_jurisdiction_level,
+    assign_choice_ids,
+    mark_enhancedvoting_summaries,
+    normalize_reporting_grain,
 )
 
 ELECTION_RESULTS_ARROW_SCHEMA: pa.Schema = pa.schema(
@@ -77,53 +54,9 @@ ELECTION_RESULTS_ARROW_SCHEMA: pa.Schema = pa.schema(
     ]
 )
 
+ELECTION_RESULTS_COLUMNS: tuple[str, ...] = tuple(ELECTION_RESULTS_ARROW_SCHEMA.names)
+
 _TRAILING_PARTY_RE = re.compile(r"\s*\(([A-Z]{2,5})\)\s*$")
-_NEW_ENGLAND_STATES: frozenset[str] = frozenset({"CT", "MA", "ME", "NH", "RI", "VT"})
-_VALID_JURISDICTION_LEVELS: frozenset[str] = frozenset(
-    {"statewide", "county", "local", "precinct", "unknown"}
-)
-_LOCAL_JUR_PREFIXES: tuple[str, ...] = ("city of ", "town of ", "village of ", "borough of ")
-_STATEWIDE_PREFIX_RE = re.compile(r"^(?:state|commonwealth)\s+of\s+", re.IGNORECASE)
-_CT_PLANNING_REGION_RE = re.compile(r"\bplanning\s+region\b", re.IGNORECASE)
-_AK_DISTRICT_RE = re.compile(r"^(?:house\s+district|district)\s+\d+", re.IGNORECASE)
-_LEGISLATIVE_DIST_RE = re.compile(
-    r"\b(?:house|senate|congressional|legislative|council|board|school|assembly|"
-    r"commissioner|supervisor|judicial|fire|water|utility|hospital|library|park|"
-    r"community\s+college)\s+district\b",
-    re.IGNORECASE,
-)
-_PRECINCT_LABEL_RE = re.compile(
-    r"(?:^(?:precinct|pct\.?|election\s+district|e\.?d\.?|voting\s+district)\b[\s#:.-]*\d*)"
-    r"|(?:^ward\b[\s#:.-]*\d+[a-z]?)"
-    r"|(?:\b(?:precinct|pct\.?|election\s+district|voting\s+district)\s*#?\s*[a-z0-9-]+)"
-    r"|(?:\bward\s+\d+\s+(?:district|dist\.?|precinct|pct\.?)\s*\d+)"
-    r"|(?:\b(?:twp|township|borough|city|town)\s+\d+[a-z]?$)"
-    r"|(?:^[a-z][a-z .'-]+?\s+(?:north|south|east|west|central)?"
-    r"\s*(?:dist(?:rict)?\s*)?\d{1,4}[a-z]?$)"
-    r"|(?:^[a-z][a-z .'-]+?\s+provisional$)",
-    re.IGNORECASE,
-)
-_IL_MO_INDEP_BOARDS: frozenset[str] = frozenset(
-    {
-        "chicago",
-        "bloomington",
-        "danville",
-        "east st. louis",
-        "east st louis",
-        "galesburg",
-        "rockford",
-        "kceb",
-        "kansas city election board",
-        "kansas city board of election commissioners",
-    }
-)
-_NY_BOROUGHS: frozenset[str] = frozenset(
-    {"bronx", "kings", "new york", "queens", "richmond", "manhattan", "brooklyn", "staten island"}
-)
-_COUNTY_EQUIV_CITIES: frozenset[str] = frozenset(
-    {"baltimore city", "st. louis city", "st louis city", "saint louis city", "carson city"}
-)
-_SUMMARY_VENDORS: frozenset[str] = frozenset({"clarity_summary_csv", "clarity_summary_json"})
 _ENR_STRIP_COLS: tuple[str, ...] = (
     "vendor",
     "source_r2_key",
@@ -165,22 +98,6 @@ def _empty_results_df() -> pd.DataFrame:
     return pd.DataFrame(columns=list(ELECTION_RESULTS_COLUMNS))
 
 
-def _synthesize_choice_id(choice_name: str, party: str = "") -> str:
-    """Synthesize a deterministic non-empty choice_id when upstream omits an option ID."""
-    cname = (choice_name or "").strip()
-    pnorm = (party or "").strip()
-    low = cname.lower()
-    digest = hashlib.sha256(f"{cname}|{pnorm}".encode("utf-8")).hexdigest()
-    if "write" in low and ("in" in low or low.startswith("write")):
-        slug = re.sub(r"[^a-z0-9]+", "-", low).strip("-") or "writein"
-        if pnorm:
-            pslug = re.sub(r"[^a-z0-9]+", "-", pnorm.lower()).strip("-")
-            if pslug:
-                return f"writein:{slug}:{pslug}:{digest[:8]}"
-        return f"writein:{slug}:{digest[:8]}"
-    return f"synth:{digest[:12]}"
-
-
 def finalize_enr_frame(rows_or_df: pd.DataFrame | Sequence[dict[str, Any]]) -> pd.DataFrame:
     """Normalize, fill fallback IDs, strip whitespace, dedup blank zeros, and align to 24 cols."""
     if isinstance(rows_or_df, pd.DataFrame):
@@ -192,7 +109,6 @@ def finalize_enr_frame(rows_or_df: pd.DataFrame | Sequence[dict[str, Any]]) -> p
             return _empty_results_df()
         df = pd.DataFrame(rows_or_df)
 
-    has_is_summary_col = "is_summary" in df.columns
     for col in ELECTION_RESULTS_COLUMNS:
         if col not in df.columns:
             if col == "jurisdiction_level":
@@ -216,23 +132,7 @@ def finalize_enr_frame(rows_or_df: pd.DataFrame | Sequence[dict[str, Any]]) -> p
     for col in _ENR_STRIP_COLS:
         df[col] = df[col].fillna("").astype(str).str.strip()
 
-    df["jurisdiction_level"] = (
-        df["jurisdiction_level"]
-        .fillna("unknown")
-        .astype(str)
-        .str.strip()
-        .str.lower()
-        .map(lambda v: v if v in _VALID_JURISDICTION_LEVELS else "unknown")
-    )
-    if has_is_summary_col:
-        missing_summary = df["is_summary"].isna()
-        if missing_summary.any():
-            df.loc[missing_summary, "is_summary"] = df.loc[missing_summary, "vendor"].isin(
-                _SUMMARY_VENDORS
-            )
-    else:
-        df["is_summary"] = df["vendor"].isin(_SUMMARY_VENDORS)
-    df["is_summary"] = df["is_summary"].fillna(False).astype(bool)
+    normalize_reporting_grain(df)
     df["is_virtual_precinct"] = df["is_virtual_precinct"].fillna(False).astype(bool)
 
     empty_choice = df["choice_name"].fillna("").astype(str).str.strip() == ""
@@ -244,138 +144,8 @@ def finalize_enr_frame(rows_or_df: pd.DataFrame | Sequence[dict[str, Any]]) -> p
         if empty_choice.any():
             df.loc[empty_choice, "choice_name"] = "(unspecified choice)"
 
-    empty_choice_id = df["choice_id"] == ""
-    if empty_choice_id.any():
-        df.loc[empty_choice_id, "choice_id"] = [
-            _synthesize_choice_id(cn, pt)
-            for cn, pt in zip(
-                df.loc[empty_choice_id, "choice_name"],
-                df.loc[empty_choice_id, "party"],
-                strict=False,
-            )
-        ]
-
-    df = df.reindex(columns=list(ELECTION_RESULTS_COLUMNS))
-
-    # Deterministically disambiguate duplicate (choice_id, choice_name, party) within the same
-    # reporting grain + vote_type using #dup2, #dup3, ... suffixes.
-    disambig_key = [
-        "source_r2_key",
-        "jurisdiction_level",
-        "is_summary",
-        "jurisdiction_name",
-        "precinct_name",
-        "contest_id",
-        "contest_name",
-        "vote_type",
-        "choice_id",
-        "choice_name",
-        "party",
-    ]
-    dup_rank = df.groupby(disambig_key, dropna=False, sort=False).cumcount()
-    has_dup = dup_rank > 0
-    if has_dup.any():
-        df.loc[has_dup, "choice_id"] = [
-            f"{cid}#dup{r + 1}"
-            for cid, r in zip(
-                df.loc[has_dup, "choice_id"],
-                dup_rank.loc[has_dup],
-                strict=False,
-            )
-        ]
-    return df
-
-
-def _infer_jurisdiction_level(
-    jname: str,
-    *,
-    state_abbr: str = "",
-    section_key: str = "",
-    has_local_results: bool = False,
-    precinct_name: str = "",
-) -> str:
-    """Infer institutional geographic reporting level within the canonical ENR enum."""
-    if (precinct_name or "").strip():
-        return "precinct"
-    raw = re.sub(r"\s+", " ", (jname or "").strip())
-    if not raw:
-        return "unknown"
-    st = (state_abbr or "").strip().upper()
-    jlow = raw.lower()
-    stripped_state = _STATEWIDE_PREFIX_RE.sub("", jlow).strip()
-    is_local_section = section_key == "localResults"
-
-    if stripped_state in ("statewide", "state total", "all counties", "state"):
-        return "statewide"
-    # Never infer "statewide" on localResults matching state name (guards ID/UT/HI/IA/NY/AR/OK).
-    if not is_local_section and (
-        stripped_state in STATE_NAME_TO_ABBR or (st and jlow == st.lower())
-    ):
-        return "statewide"
-    if st == "AK" and _AK_DISTRICT_RE.match(jlow):
-        return "local"
-    # CT 9 Planning Regions are county-equivalents (check before New England town fallback).
-    if _CT_PLANNING_REGION_RE.search(jlow):
-        return "county"
-    if not _LEGISLATIVE_DIST_RE.search(raw) and _PRECINCT_LABEL_RE.search(raw):
-        return "precinct"
-    if " borough" in jlow or " census area" in jlow:
-        if st == "AK" or jlow.endswith(" census area"):
-            return "county"
-        if st in ("PA", "NJ", "CT") or jlow.startswith("borough of "):
-            return "local"
-        if jlow.endswith(" borough"):
-            return "county" if not st else "local"
-    if (
-        jlow.endswith(" parish")
-        or jlow.endswith(" municipio")
-        or (st == "PR" and jlow.startswith("municipio de "))
-    ):
-        return "county"
-    if jlow in _COUNTY_EQUIV_CITIES:
-        return "county"
-    if st == "VA" and (jlow.endswith(" city") or jlow.startswith("city of ")):
-        return "county"
-    if st == "NY" and jlow in _NY_BOROUGHS:
-        return "county"
-    if jlow == "new york city":
-        return "local"
-    board_key = re.sub(r"^(?:city\s+of\s+)", "", jlow)
-    board_key = re.sub(
-        r"\s+(?:board\s+of\s+election(?:\s+commissioners)?|election\s+board|city)$",
-        "",
-        board_key,
-    ).strip()
-    if st in ("IL", "MO") and (jlow in _IL_MO_INDEP_BOARDS or board_key in _IL_MO_INDEP_BOARDS):
-        return "local"
-    if jlow.startswith(_LOCAL_JUR_PREFIXES) or jlow.endswith(
-        (" city", " township", " town", " village", " borough")
-    ):
-        return "local"
-    if jlow.endswith(" county"):
-        return "county"
-    if st in _NEW_ENGLAND_STATES:
-        return "local"
-    return "county"
-
-
-def _infer_enhancedvoting_grain(
-    *,
-    section_key: str,
-    has_local_results: bool,
-    state_abbr: str,
-    jurisdiction_name: str,
-    precinct_name: str = "",
-) -> tuple[str, bool]:
-    j_level = _infer_jurisdiction_level(
-        jurisdiction_name,
-        state_abbr=state_abbr,
-        section_key=section_key,
-        has_local_results=has_local_results,
-        precinct_name=precinct_name,
-    )
-    is_summary = section_key == "results" and has_local_results
-    return j_level, is_summary
+    assign_choice_ids(df)
+    return df.reindex(columns=list(ELECTION_RESULTS_COLUMNS))
 
 
 def parse_enhancedvoting_json(
@@ -394,18 +164,12 @@ def parse_enhancedvoting_json(
 
     e_name = str(obj.get("electionName") or "").strip()
     e_date = str(obj.get("electionDate") or "").strip()
-    local_raw = obj.get("localResults")
-    if isinstance(local_raw, dict):
-        has_local_results = bool(local_raw.get("ballotItems"))
-    elif isinstance(local_raw, list):
-        has_local_results = any(
-            isinstance(sec, dict) and bool(sec.get("ballotItems")) for sec in local_raw
-        )
-    else:
-        has_local_results = False
     rows: list[dict[str, Any]] = []
 
+    parent_count = 0
     for section_key in ("results", "localResults"):
+        if section_key == "localResults":
+            parent_count = len(rows)
         section = obj.get(section_key)
         if isinstance(section, dict):
             sections: Sequence[dict[str, Any]] = [section]
@@ -416,21 +180,17 @@ def parse_enhancedvoting_json(
         for sec in sections:
             if not isinstance(sec, dict):
                 continue
-            if section_key == "localResults":
+            if section_key == "localResults" or len(sections) > 1:
                 jname = str(sec.get("name") or "").strip() or jurisdiction_name.strip()
             else:
                 jname = (jurisdiction_name or str(sec.get("name") or "")).strip()
-            j_level, is_summary = _infer_enhancedvoting_grain(
-                section_key=section_key,
-                has_local_results=has_local_results,
-                state_abbr=state_abbr,
-                jurisdiction_name=jname,
-                precinct_name="",
+            j_level = _infer_jurisdiction_level(
+                jname, section_key=section_key, state_abbr=state_abbr
             )
             for item in sec.get("ballotItems") or []:
                 if not isinstance(item, dict):
                     continue
-                c_id = str(item.get("id") or "")
+                c_id = "" if item.get("id") is None else str(item["id"]).strip()
                 c_name = str(item.get("name") or "")
                 c_type = str(item.get("contestType") or item.get("type") or "")
                 vote_for = _opt_int(item.get("voteFor"))
@@ -439,11 +199,9 @@ def parse_enhancedvoting_json(
                 for opt in item.get("ballotOptions") or []:
                     if not isinstance(opt, dict):
                         continue
-                    ch_id = str(opt.get("id") or "").strip()
+                    ch_id = "" if opt.get("id") is None else str(opt["id"]).strip()
                     ch_name = str(opt.get("name") or "").strip()
                     party = str(opt.get("politicalParty") or "").strip()
-                    if not ch_id:
-                        ch_id = _synthesize_choice_id(ch_name, party)
                     total_v = _opt_int(opt.get("voteCount"))
                     group_res = opt.get("groupResults") or []
                     group_sum = sum(
@@ -482,7 +240,7 @@ def parse_enhancedvoting_json(
                                     "vendor_total_votes": total_v,
                                     "is_virtual_precinct": bool(gr.get("isFromVirtualPrecinct")),
                                     "jurisdiction_level": j_level,
-                                    "is_summary": is_summary,
+                                    "is_summary": False,
                                 }
                             )
                     else:
@@ -511,9 +269,10 @@ def parse_enhancedvoting_json(
                                 "vendor_total_votes": total_v,
                                 "is_virtual_precinct": False,
                                 "jurisdiction_level": j_level,
-                                "is_summary": is_summary,
+                                "is_summary": False,
                             }
                         )
+    mark_enhancedvoting_summaries(rows, parent_count)
     return finalize_enr_frame(rows)
 
 
@@ -534,7 +293,7 @@ def parse_clarity_detail_xml(
                 return _empty_results_df()
             xml_bytes = zf.read(xml_name)
 
-    root = ET.fromstring(xml_bytes)
+    root = guarded_xml_root(xml_bytes, source_r2_key)
     e_name = (root.findtext("ElectionName") or "").strip()
     e_date = (root.findtext("ElectionDate") or "").strip()
     region = (root.findtext("Region") or "").strip()

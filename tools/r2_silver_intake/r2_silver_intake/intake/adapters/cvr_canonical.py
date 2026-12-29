@@ -42,6 +42,23 @@ import pyarrow as pa
 
 from r2_silver_intake.compression_utils import decompress_bytes_if_needed, try_decompress_bytes
 from r2_silver_intake.excel_helpers import list_excel_sheets_calamine, read_excel_calamine
+from r2_silver_intake.intake.adapters.cvr_vendor_fixes import (
+    ACTIVE_MARKS,
+    DOMINION_VERSION,
+    INACTIVE_MARKS,
+    WRITE_IN,
+    DominionHeaderSpec,
+    UnsafeElectionXML,
+    ess_contest_columns,
+    guarded_xml_root,
+    has_dominion_meta_header,
+    is_continuation_header,
+    reject_incomplete_dominion,
+    standard_dominion_header,
+    xml_contest_votes,
+    xml_tag,
+)
+from r2_silver_intake.intake.adapters.cvr_vendor_fixes import unwrap_cell as _unwrap_excel_formula
 from r2_silver_intake.intake.json_pii_scan import (
     assert_dominion_json_pii_clean,
     is_pii_refusal_error,
@@ -97,14 +114,12 @@ CVR_CANONICAL_ARROW_SCHEMA: pa.Schema = pa.schema(
     ]
 )
 
-_ACTIVE_MARK_TOKENS = frozenset({"1", "x", "yes", "y", "true", "selected"})
 # Empty "" is intentionally EXCLUDED from _UNDERVOTE_TOKENS: in wide county/statewide
 # ES&S matrices an empty cell means "contest not on this ballot style", not an undervote!
 _UNDERVOTE_TOKENS = frozenset(
     {"undervote", "undervotes", "under vote", "blank", "blank vote", "none"}
 )
 _OVERVOTE_TOKENS = frozenset({"overvote", "overvotes", "over vote", "multiple"})
-_WRITEIN_RE = re.compile(r"\bwrite[\s\-]?in\b", re.I)
 
 _META_COLS = frozenset(
     {
@@ -307,12 +322,7 @@ _REPEATED_HDR_CONTEST_TOKENS = frozenset(
 
 
 def _strip_header_bom(header: Sequence[str]) -> list[str]:
-    return [
-        _normalize_cell_ws(_unwrap_excel_formula(c)).lstrip("\ufeff")
-        if idx == 0
-        else _normalize_cell_ws(_unwrap_excel_formula(c))
-        for idx, c in enumerate(header)
-    ]
+    return [_normalize_cell_ws(_unwrap_excel_formula(c.lstrip("\ufeff"))) for c in header]
 
 
 def _is_repeated_cvr_header_row(
@@ -398,7 +408,6 @@ CVR_META_CONTEST_RE = re.compile(
     re.IGNORECASE,
 )
 
-_EXCEL_FORMULA_RE = re.compile(r'^=\s*"(.*)"$', re.DOTALL)
 _DOMINION_MARK_DENSITY_RE = re.compile(r"\s*\(\s*\d+(?:\.\d+)?%\s*\)$")
 _RCV_CONTEST_RE = re.compile(
     r"(?<![A-Za-z0-9])(?:rcv|ranked[\s\-_]?choice|rank)(?![A-Za-z])", re.IGNORECASE
@@ -449,6 +458,8 @@ def _strip_redacted_suffix(name: str) -> str:
 def _ensure_line_endings(lines: Iterable[str]) -> Iterator[str]:
     """Yield lines with line endings preserved so ``csv.reader`` handles multiline quotes."""
     for ln in lines:
+        # Strip before csv.reader so a quoted first field can still contain commas.
+        ln = ln.removeprefix("\ufeff")
         if ln.endswith(("\n", "\r")):
             yield ln
         else:
@@ -467,16 +478,6 @@ def _iter_logical_csv_rows(lines: Iterable[str], delimiter: str = ",") -> Iterat
 def _norm_header_key(name: str) -> str:
     """Normalize a header token for fuzzy metadata/schema matching."""
     return re.sub(r"[^a-z0-9]+", "", _strip_redacted_suffix(name).lower())
-
-
-def _unwrap_excel_formula(val: str) -> str:
-    """Strip Excel string formula wrappers such as ``=\"1\"`` -> ``1``."""
-    s = (val or "").strip()
-    if s.startswith("="):
-        m = _EXCEL_FORMULA_RE.match(s)
-        if m:
-            return m.group(1).replace('""', '"').strip()
-    return s
 
 
 def _normalize_cvr_mark_value(val: str) -> str:
@@ -745,17 +746,6 @@ def _rows_from_counter(
     return pd.DataFrame(rows, columns=list(CVR_CANONICAL_COLUMNS))
 
 
-@dataclass(frozen=True)
-class _DominionHeaderSpec:
-    version_idx: int
-    contest_idx: int
-    choice_idx: int
-    party_idx: int | None
-    meta_idx: int
-    header_row_indices: frozenset[int]
-    header_end_idx: int
-
-
 def _row_is_dominion_version(row: Sequence[str]) -> bool:
     """Return True when a row is a Dominion election/version banner row."""
     non_empty = [
@@ -765,7 +755,7 @@ def _row_is_dominion_version(row: Sequence[str]) -> bool:
     ]
     if not (1 <= len(non_empty) <= 5) or max(i for i, _ in non_empty) > 8:
         return False
-    return any(_DOMINION_VERSION_RE.match(v) for _, v in non_empty)
+    return any(DOMINION_VERSION.match(v) for _, v in non_empty)
 
 
 def _row_is_dominion_versionless_banner(row: Sequence[str]) -> bool:
@@ -831,12 +821,15 @@ def _classify_dominion_header_block(
     block: Sequence[Sequence[str]],
     *,
     base_offset: int = 0,
-) -> _DominionHeaderSpec | None:
+) -> DominionHeaderSpec | None:
     """Match a 4-row or 5-row Dominion header block in ANY row permutation."""
     n = len(block)
     if n not in (4, 5):
         return None
-    meta_candidates = [i for i, r in enumerate(block) if _has_dominion_meta_header_row(r)]
+    ordered = standard_dominion_header(block, base_offset)
+    if ordered is not None:
+        return ordered
+    meta_candidates = [i for i, r in enumerate(block) if has_dominion_meta_header(r)]
     if not meta_candidates:
         return None
     # Prefer the row with the strongest metadata token count.
@@ -970,7 +963,7 @@ def _classify_dominion_header_block(
         if not any(any(ch.isalpha() for ch in v) for v in ch_non_empty):
             return None
 
-    return _DominionHeaderSpec(
+    return DominionHeaderSpec(
         version_idx=base_offset + version_idx,
         contest_idx=base_offset + contest_idx,
         choice_idx=base_offset + choice_idx,
@@ -985,7 +978,7 @@ def _extract_dominion_4row_header_block(
     rows: Sequence[Sequence[str]],
     *,
     allow_tail: bool = True,
-) -> _DominionHeaderSpec | None:
+) -> DominionHeaderSpec | None:
     """Locate a 4-row or 5-row Dominion header block (any permutation) at head or tail."""
     if len(rows) < 4:
         return None
@@ -1021,7 +1014,7 @@ def _meta_cell_as_party(raw_val: str) -> str:
 
 def _aggregate_dominion_with_spec(
     parsed_rows: Iterable[list[str]],
-    spec: _DominionHeaderSpec,
+    spec: DominionHeaderSpec,
     header_rows_map: dict[int, list[str]],
     *,
     source_r2_key: str,
@@ -1031,27 +1024,15 @@ def _aggregate_dominion_with_spec(
     election_label: str,
     reconciled_vs_official: bool,
 ) -> pd.DataFrame:
-    """Aggregate Dominion CVR rows given a resolved ``_DominionHeaderSpec``."""
-    v_row = [
-        _normalize_cell_ws(_unwrap_excel_formula(c)) for c in header_rows_map[spec.version_idx]
-    ]
-    c_row = [
-        _normalize_cell_ws(_unwrap_excel_formula(c)) for c in header_rows_map[spec.contest_idx]
-    ]
-    ch_row = [
-        _normalize_cell_ws(_unwrap_excel_formula(c)) for c in header_rows_map[spec.choice_idx]
-    ]
-    p_row = (
-        [_normalize_cell_ws(_unwrap_excel_formula(c)) for c in header_rows_map[spec.party_idx]]
-        if spec.party_idx is not None
-        else []
-    )
-    meta_row = [
-        _normalize_cell_ws(_unwrap_excel_formula(c)) for c in header_rows_map[spec.meta_idx]
-    ]
+    """Aggregate Dominion CVR rows given a resolved ``DominionHeaderSpec``."""
+    v_row = _strip_header_bom(header_rows_map[spec.version_idx])
+    c_row = _strip_header_bom(header_rows_map[spec.contest_idx])
+    ch_row = _strip_header_bom(header_rows_map[spec.choice_idx])
+    p_row = _strip_header_bom(header_rows_map[spec.party_idx]) if spec.party_idx is not None else []
+    meta_row = _strip_header_bom(header_rows_map[spec.meta_idx])
 
     eff_election = election_label or next(
-        (c.strip() for c in v_row if c.strip() and not _DOMINION_VERSION_RE.match(c.strip())),
+        (c.strip() for c in v_row if c.strip() and not DOMINION_VERSION.match(c.strip())),
         "",
     )
     meta_norm = [c.strip().lower() for c in meta_row]
@@ -1075,7 +1056,7 @@ def _aggregate_dominion_with_spec(
             continue
         raw_contest = c_row[i] if i < len(c_row) else ""
         choice = ch_row[i] if i < len(ch_row) else ""
-        if not raw_contest or _is_continuation_header(raw_contest):
+        if not raw_contest or is_continuation_header(raw_contest):
             if not last_contest or not choice:
                 continue
             contest = last_contest
@@ -1099,7 +1080,7 @@ def _aggregate_dominion_with_spec(
         _norm_header_key(c.lstrip("\ufeff") if idx == 0 else c) for idx, c in enumerate(meta_row)
     ]
     for row_idx, row in enumerate(parsed_rows):
-        if row_idx in skip_indices or not row:
+        if row_idx in skip_indices or not row or row in header_rows_map.values():
             continue
         prec = (
             _normalize_cell_ws(_unwrap_excel_formula(row[prec_idx]))
@@ -1126,7 +1107,9 @@ def _aggregate_dominion_with_spec(
             ch_low = m.choice.lower()
             is_over = ch_low in _OVERVOTE_TOKENS or low in _OVERVOTE_TOKENS
             is_under = ch_low in _UNDERVOTE_TOKENS or low in _UNDERVOTE_TOKENS
-            is_wi = bool(_WRITEIN_RE.search(m.choice) or _WRITEIN_RE.search(val))
+            if not (m.choice or is_over or is_under) and (low in ACTIVE_MARKS or val.isdigit()):
+                raise ValueError("missing_dominion_candidate_headers")
+            is_wi = bool(WRITE_IN.search(m.choice) or WRITE_IN.search(val))
             if is_over or is_under:
                 key = (
                     prec,
@@ -1147,7 +1130,7 @@ def _aggregate_dominion_with_spec(
                     prec,
                     btype,
                     m.contest,
-                    m.choice or val,
+                    m.choice,
                     m.party,
                     False,
                     False,
@@ -1155,8 +1138,8 @@ def _aggregate_dominion_with_spec(
                     norm_digit,
                 )
                 raw_counts[key] += 1
-            elif low in _ACTIVE_MARK_TOKENS:
-                key = (prec, btype, m.contest, m.choice or val, m.party, False, False, is_wi, None)
+            elif low in ACTIVE_MARKS:
+                key = (prec, btype, m.contest, m.choice, m.party, False, False, is_wi, None)
                 raw_counts[key] += 1
         for cname, rset in ranks_on_ballot.items():
             if len(rset) >= 2 and not _CUMULATIVE_CONTEST_RE.search(cname):
@@ -1230,6 +1213,9 @@ def aggregate_dominion_4row_csv(
         except StopIteration:
             break
     if len(head_rows) < 4:
+        reject_incomplete_dominion(head_rows)
+        if is_unlabeled_binary_cvr_rows(head_rows):
+            raise ValueError("headerless_unlabeled_binary_cvr")
         return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
 
     # Re-detect delimiter when streaming iterator wasn't a Sequence.
@@ -1268,7 +1254,7 @@ def aggregate_dominion_4row_csv(
         if tail_spec is not None:
             hdr_map_local = {i: tail_rows[i] for i in tail_spec.header_row_indices}
             hdr_sigs = {tuple(_normalize_cell_ws(c) for c in r) for r in hdr_map_local.values()}
-            shifted_spec = _DominionHeaderSpec(
+            shifted_spec = DominionHeaderSpec(
                 version_idx=tail_spec.version_idx,
                 contest_idx=tail_spec.contest_idx,
                 choice_idx=tail_spec.choice_idx,
@@ -1311,7 +1297,7 @@ def aggregate_dominion_4row_csv(
             if tail_spec is not None:
                 hdr_map_local = {i: tail_rows[i] for i in tail_spec.header_row_indices}
                 hdr_sigs = {tuple(_normalize_cell_ws(c) for c in r) for r in hdr_map_local.values()}
-                shifted_spec = _DominionHeaderSpec(
+                shifted_spec = DominionHeaderSpec(
                     version_idx=tail_spec.version_idx,
                     contest_idx=tail_spec.contest_idx,
                     choice_idx=tail_spec.choice_idx,
@@ -1339,6 +1325,7 @@ def aggregate_dominion_4row_csv(
                 )
         raise ValueError("headerless_unlabeled_binary_cvr")
 
+    reject_incomplete_dominion(head_rows)
     if is_unlabeled_binary_cvr_rows(head_rows):
         raise ValueError("headerless_unlabeled_binary_cvr")
 
@@ -1418,24 +1405,11 @@ def is_dominion_manifest_or_config_key(name: str) -> bool:
     return extract_dominion_manifest_name(name) is not None
 
 
-_CONTINUATION_HEADER_RE = re.compile(
-    r"^(?:unnamed(?::\s*|\s+|_)?\d*|column\s*\d+)$",
-    re.IGNORECASE,
-)
-_DOMINION_VERSION_RE = re.compile(r"^\d+\.\d+\.\d+\.\d+$")
 _CVR_LOOKUP_MEMBER_RE = re.compile(
     r"(?:candidacy[\s_]?id[\s_]?to[\s_]?name|candidate[\s_]?id[\s_]?to[\s_]?name|"
     r"lookup[\s_]?table|id[\s_]?mapping)[^/]*\.(?:xlsx|xls|xlsm|csv|tsv|json)$",
     re.IGNORECASE,
 )
-
-
-def _is_continuation_header(raw_header: str) -> bool:
-    """Return True for blank, ``Unnamed:*``, or ``ColumnN`` multi-seat continuation headers."""
-    cleaned = (raw_header or "").strip()
-    if not cleaned:
-        return True
-    return bool(_CONTINUATION_HEADER_RE.match(cleaned))
 
 
 def is_cvr_lookup_member(name: str) -> bool:
@@ -1587,7 +1561,7 @@ def apply_candidacy_id_lookup(df: pd.DataFrame, lookup: dict[str, str]) -> pd.Da
     out["selection_name"] = mapped
     if "is_writein" in out.columns:
         out["is_writein"] = out["is_writein"].astype(bool) | mapped.map(
-            lambda v: bool(_WRITEIN_RE.search(str(v)))
+            lambda v: bool(WRITE_IN.search(str(v)))
         )
     return out
 
@@ -1723,7 +1697,7 @@ def aggregate_clearballot_1row_csv(
             if not low or low == "0" or (val.isdigit() and int(val) == 0):
                 continue
             eff_rank = rank_str
-            is_active = low in _ACTIVE_MARK_TOKENS
+            is_active = low in ACTIVE_MARKS
             if not is_active and val.isdigit() and 0 < int(val) <= 10:
                 eff_rank = eff_rank or str(int(val))
                 is_active = True
@@ -1732,7 +1706,7 @@ def aggregate_clearballot_1row_csv(
             sel_low = sel.lower()
             is_over = sel_low in _OVERVOTE_TOKENS
             is_under = sel_low in _UNDERVOTE_TOKENS
-            is_wi = bool(_WRITEIN_RE.search(sel))
+            is_wi = bool(WRITE_IN.search(sel))
             eff_sel = "OVERVOTE" if is_over else ("UNDERVOTE" if is_under else sel)
             eff_btype = (
                 (f"{btype}|rcv_rank_{eff_rank}" if btype else f"rcv_rank_{eff_rank}")
@@ -1926,7 +1900,7 @@ def aggregate_clearballot_2row_csv(
             if k1 in _CLEARBALLOT_2ROW_META_KEYS:
                 last_contest = ""
             continue
-        if raw_contest and not _is_continuation_header(raw_contest):
+        if raw_contest and not is_continuation_header(raw_contest):
             if is_cvr_meta_column(raw_contest):
                 last_contest = ""
                 continue
@@ -1961,12 +1935,12 @@ def aggregate_clearballot_2row_csv(
             if i >= len(row):
                 continue
             val = _normalize_cvr_mark_value(row[i]).lower()
-            if not val or val == "0" or val not in _ACTIVE_MARK_TOKENS:
+            if not val or val == "0" or val not in ACTIVE_MARKS:
                 continue
             sel_low = sel.lower()
             is_over = sel_low in _OVERVOTE_TOKENS
             is_under = sel_low in _UNDERVOTE_TOKENS
-            is_wi = bool(_WRITEIN_RE.search(sel))
+            is_wi = bool(WRITE_IN.search(sel))
             eff_sel = "OVERVOTE" if is_over else ("UNDERVOTE" if is_under else sel)
             counts[(prec, btype, contest, eff_sel, "", is_over, is_under, is_wi)] += 1
 
@@ -2029,9 +2003,9 @@ def is_dominion_long_header(header: Sequence[str]) -> bool:
 def _truthy_count(raw_val: str) -> int:
     s = _normalize_cell_ws(_unwrap_excel_formula(raw_val))
     low = s.lower()
-    if not low or low in _FALSY_VOTE_TOKENS:
+    if not low or low in INACTIVE_MARKS:
         return 0
-    if low in _TRUTHY_VOTE_TOKENS:
+    if low in ACTIVE_MARKS:
         return 1
     if s.isdigit():
         return int(s)
@@ -2141,14 +2115,14 @@ def aggregate_dominion_long_csv(
         )
         if n_over > 0:
             counts[(prec, btype, contest, "OVERVOTE", party, True, False, False)] += n_over
-            if not (cand and is_vote_val in _TRUTHY_VOTE_TOKENS):
+            if not (cand and is_vote_val in ACTIVE_MARKS):
                 continue
         if n_under > 0:
             counts[(prec, btype, contest, "UNDERVOTE", party, False, True, False)] += n_under
-            if not (cand and is_vote_val in _TRUTHY_VOTE_TOKENS):
+            if not (cand and is_vote_val in ACTIVE_MARKS):
                 continue
         if is_vote_idx is not None and is_vote_idx < len(row):
-            if is_vote_val in _FALSY_VOTE_TOKENS:
+            if is_vote_val in INACTIVE_MARKS:
                 continue
         if not cand:
             continue
@@ -2158,9 +2132,9 @@ def aggregate_dominion_long_csv(
         flag_wi = (
             is_wi_idx is not None
             and is_wi_idx < len(row)
-            and row[is_wi_idx].strip().lower() in _TRUTHY_VOTE_TOKENS
+            and row[is_wi_idx].strip().lower() in ACTIVE_MARKS
         )
-        is_wi = flag_wi or bool(_WRITEIN_RE.search(cand))
+        is_wi = flag_wi or bool(WRITE_IN.search(cand))
         eff_cand = "OVERVOTE" if is_over else ("UNDERVOTE" if is_under else cand)
         counts[(prec, btype, contest, eff_cand, party, is_over, is_under, is_wi)] += 1
 
@@ -2333,9 +2307,9 @@ def _aggregate_tidy_long_rows(
         flag_wi = (
             is_wi_idx is not None
             and is_wi_idx < len(row)
-            and _unwrap_excel_formula(row[is_wi_idx]).strip().lower() in _TRUTHY_VOTE_TOKENS
+            and _unwrap_excel_formula(row[is_wi_idx]).strip().lower() in ACTIVE_MARKS
         )
-        is_wi = flag_wi or bool(_WRITEIN_RE.search(cand))
+        is_wi = flag_wi or bool(WRITE_IN.search(cand))
         eff_cand = "OVERVOTE" if is_over else ("UNDERVOTE" if is_under else cand)
         counts[(prec, btype, contest, eff_cand, party, is_over, is_under, is_wi)] += weight
 
@@ -2444,12 +2418,12 @@ def aggregate_hart_tx_5col_csv(
             continue
         if not sel_raw and extra:
             sel_raw = f"Write-in: {extra}"
-        elif extra and _WRITEIN_RE.search(sel_raw) and extra.lower() not in sel_raw.lower():
+        elif extra and WRITE_IN.search(sel_raw) and extra.lower() not in sel_raw.lower():
             sel_raw = f"{sel_raw}: {extra}"
         sel_low = sel_raw.lower()
         is_under = sel_low in _UNDERVOTE_TOKENS or sel_low in ("no selection", "no choice")
         is_over = sel_low in _OVERVOTE_TOKENS
-        is_wi = bool(_WRITEIN_RE.search(sel_raw) or _WRITEIN_RE.search(extra))
+        is_wi = bool(WRITE_IN.search(sel_raw) or WRITE_IN.search(extra))
         eff_sel = "UNDERVOTE" if is_under else ("OVERVOTE" if is_over else sel_raw)
         counts[("", "", contest, eff_sel, "", is_over, is_under, is_wi)] += 1
 
@@ -2904,6 +2878,8 @@ def is_unlabeled_binary_cvr_rows(rows: Sequence[Sequence[str]]) -> bool:
     if len(rows) < 2:
         return False
     r0 = [_normalize_cell_ws(_unwrap_excel_formula(c)) for c in rows[0]]
+    if r0 and all(c in ("", "0", "1") for c in r0) and any(r0):
+        return True
     if len(r0) < 6:
         return False
     # If row 0 contains alphabetic contest/header names (not just Early/Mail/etc. in a single col),
@@ -3060,6 +3036,21 @@ def aggregate_ess_flat_csv(
 
     if is_non_cvr_summary_or_log_rows(parsed_head):
         return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
+    # Some callers route directly to ES&S based on a clipped archive preview.
+    spec = _extract_dominion_4row_header_block(parsed_head, allow_tail=False)
+    if spec is not None:
+        return _aggregate_dominion_with_spec(
+            itertools.chain(parsed_head, row_iter),
+            spec,
+            {i: parsed_head[i] for i in spec.header_row_indices},
+            source_r2_key=source_r2_key,
+            source_sha256=source_sha256,
+            source_trust=source_trust,
+            jurisdiction_name=jurisdiction_name,
+            election_label=election_label,
+            reconciled_vs_official=reconciled_vs_official,
+        )
+    reject_incomplete_dominion(parsed_head)
     if is_unlabeled_binary_cvr_rows(parsed_head):
         raise ValueError("headerless_unlabeled_binary_cvr")
 
@@ -3092,30 +3083,7 @@ def aggregate_ess_flat_csv(
         None,
     )
 
-    # Forward-fill blank / Unnamed / ColumnN multi-seat continuation headers from the immediately
-    # preceding valid contest header (e.g., Wood WV -23,123 dropped votes & SD Column1..6).
-    contest_cols: list[tuple[int, str]] = []
-    last_contest = ""
-    for i, raw_col in enumerate(header):
-        cleaned = raw_col.strip()
-        if not cleaned or _is_continuation_header(cleaned):
-            # Ignore a trailing blank '' header column after a single-seat (Vote For 1)
-            # contest (e.g., Milwaukee 'Marked Sheet' trailing blank column), while preserving
-            # multi-seat continuation columns (e.g., Wood WV / SD Column1..6).
-            is_trailing_blank = not cleaned and i == len(header) - 1
-            if is_trailing_blank and re.search(
-                r"\bvote\s+for\s*=\s*1\b|\bvote\s+for\s+1\b", last_contest, re.IGNORECASE
-            ):
-                continue
-            if last_contest:
-                contest_cols.append((i, last_contest))
-            continue
-        if is_cvr_meta_column(cleaned):
-            last_contest = ""
-            continue
-        last_contest = cleaned
-        contest_cols.append((i, cleaned))
-
+    contest_cols = list(ess_contest_columns(header, is_cvr_meta_column))
     if not contest_cols:
         return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
 
@@ -3147,7 +3115,7 @@ def aggregate_ess_flat_csv(
             low = val.lower()
             is_under = low in _UNDERVOTE_TOKENS
             is_over = low in _OVERVOTE_TOKENS
-            is_wi = bool(_WRITEIN_RE.search(val))
+            is_wi = bool(WRITE_IN.search(val))
             sel = "UNDERVOTE" if is_under else ("OVERVOTE" if is_over else val)
             counts[(prec, btype, c_name, sel, "", is_over, is_under, is_wi)] += 1
 
@@ -3221,14 +3189,6 @@ def aggregate_ess_flat_csv(
     )
 
 
-def _strip_ns(tag: str) -> str:
-    return tag.rsplit("}", 1)[-1] if "}" in tag else tag
-
-
-_TRUTHY_VOTE_TOKENS = frozenset({"1", "yes", "y", "true", "x", "selected"})
-_FALSY_VOTE_TOKENS = frozenset({"0", "no", "n", "false", ""})
-
-
 def _member_basename_lower(name: str) -> str:
     """Return lowercased archive member basename, normalizing Windows backslashes."""
     return name.replace("\\", "/").rsplit("/", 1)[-1].lower()
@@ -3251,20 +3211,10 @@ def _parse_nonneg_int(raw_val: Any) -> int:
     return parsed if parsed > 0 else 0
 
 
-def _iter_contest_entries(contest: ET.Element) -> Iterable[ET.Element]:
-    """Yield direct contest children, descending into Options/Selections container wrappers."""
-    for child in contest:
-        tag = _strip_ns(child.tag).lower()
-        if tag in ("options", "selections", "cvrcontestselections"):
-            yield from _iter_contest_entries(child)
-        else:
-            yield child
-
-
 def _elem_attr_ci(elem: ET.Element, *names: str) -> str:
     targets = {n.lower() for n in names}
     for k, v in elem.attrib.items():
-        if _strip_ns(k).lower() in targets:
+        if xml_tag(k) in targets:
             val = (v or "").strip()
             if val:
                 return val
@@ -3273,13 +3223,13 @@ def _elem_attr_ci(elem: ET.Element, *names: str) -> str:
 
 def _select_active_cvr_snapshot(cvr: ET.Element) -> ET.Element:
     """Select the single active ``<CVRSnapshot>`` inside ``<CVR>`` to prevent double-counting."""
-    snapshots = [el for el in cvr.iter() if _strip_ns(el.tag).lower() == "cvrsnapshot"]
+    snapshots = [el for el in cvr.iter() if xml_tag(el.tag) == "cvrsnapshot"]
     if not snapshots:
         return cvr
     current_snap_id = _elem_attr_ci(cvr, "currentsnapshotid")
     if not current_snap_id:
         for el in cvr.iter():
-            if _strip_ns(el.tag).lower() == "currentsnapshotid" and (el.text or "").strip():
+            if xml_tag(el.tag) == "currentsnapshotid" and (el.text or "").strip():
                 current_snap_id = el.text.strip()
                 break
     if current_snap_id:
@@ -3292,7 +3242,7 @@ def _select_active_cvr_snapshot(cvr: ET.Element) -> ET.Element:
         if t:
             return t.lower()
         for ch in snap:
-            if _strip_ns(ch.tag).lower() == "type" and (ch.text or "").strip():
+            if xml_tag(ch.tag) == "type" and (ch.text or "").strip():
                 return ch.text.strip().lower()
         return ""
 
@@ -3303,175 +3253,6 @@ def _select_active_cvr_snapshot(cvr: ET.Element) -> ET.Element:
     if orig_snaps:
         return orig_snaps[0]
     return snapshots[-1]
-
-
-def _extract_xml_selection_votes(sel_elem: ET.Element) -> tuple[str, bool, int]:
-    """Extract ``(selection_name, is_writein, vote_count)`` from a Hart/NIST selection node.
-
-    Honors explicit voted indicators (``Value``, ``IsVote``, ``HasIndication``,
-    ``IsAllocable``, ``SelectionPosition/NumberVotes``) on both element children and attributes
-    so unvoted or non-allocable options are never counted, while preserving backward compatibility
-    for flat NIST ``<CVRContestSelection>`` nodes that omit explicit indicators.
-    """
-    display_name = _elem_attr_ci(sel_elem, "name")
-    fallback_id = _elem_attr_ci(sel_elem, "contestselectionid", "selectionid", "optionid", "id")
-    is_wi = False
-    has_indicator = False
-    direct_value: str | None = None
-    direct_is_vote: str | None = None
-    direct_has_ind: str | None = None
-    direct_is_alloc: str | None = None
-    direct_num_votes: str | None = None
-    pos_elems: list[ET.Element] = []
-
-    for attr_k, attr_v in sel_elem.attrib.items():
-        ak = _strip_ns(attr_k).lower()
-        if ak == "value":
-            has_indicator = True
-            direct_value = attr_v
-        elif ak == "isvote":
-            has_indicator = True
-            direct_is_vote = attr_v
-        elif ak == "hasindication":
-            has_indicator = True
-            direct_has_ind = attr_v
-        elif ak == "isallocable":
-            has_indicator = True
-            direct_is_alloc = attr_v
-        elif ak == "numbervotes":
-            has_indicator = True
-            direct_num_votes = attr_v
-        elif ak == "iswritein" and (attr_v or "").strip().lower() in _TRUTHY_VOTE_TOKENS:
-            is_wi = True
-
-    def _walk_sel(node: ET.Element) -> None:
-        nonlocal display_name, fallback_id, is_wi, has_indicator
-        nonlocal direct_value, direct_is_vote, direct_has_ind, direct_is_alloc, direct_num_votes
-        for ssub in node:
-            sst = _strip_ns(ssub.tag).lower()
-            txt = (ssub.text or "").strip()
-            if sst == "selectionposition":
-                pos_elems.append(ssub)
-                has_indicator = True
-                continue
-            if sst in ("name", "description", "text") and txt:
-                if not display_name:
-                    display_name = txt
-            elif sst in ("contestselectionid", "selectionid", "optionid", "id") and txt:
-                if not fallback_id:
-                    fallback_id = txt
-            elif sst == "value":
-                has_indicator = True
-                direct_value = txt
-            elif sst == "isvote":
-                has_indicator = True
-                direct_is_vote = txt
-            elif sst == "hasindication":
-                has_indicator = True
-                direct_has_ind = txt
-            elif sst == "isallocable":
-                has_indicator = True
-                direct_is_alloc = txt
-            elif sst == "numbervotes":
-                has_indicator = True
-                if direct_num_votes is None:
-                    direct_num_votes = txt
-            elif sst in ("iswritein", "writein") and txt.lower() in _TRUTHY_VOTE_TOKENS:
-                is_wi = True
-            elif sst == "writeindata":
-                is_wi = True
-            if len(ssub):
-                _walk_sel(ssub)
-
-    _walk_sel(sel_elem)
-
-    s_name = display_name or fallback_id
-    is_wi = is_wi or bool(_WRITEIN_RE.search(s_name))
-    if not s_name and is_wi:
-        s_name = "WRITE-IN"
-
-    if not has_indicator:
-        return s_name, is_wi, (1 if s_name else 0)
-
-    # Selection-level explicit falsy overrides any NumberVotes/child position tally.
-    if (
-        (direct_is_alloc is not None and direct_is_alloc.strip().lower() in _FALSY_VOTE_TOKENS)
-        or (direct_has_ind is not None and direct_has_ind.strip().lower() in _FALSY_VOTE_TOKENS)
-        or (direct_is_vote is not None and direct_is_vote.strip().lower() in _FALSY_VOTE_TOKENS)
-    ):
-        return s_name, is_wi, 0
-
-    if pos_elems:
-        pos_votes = 0
-        for pos in pos_elems:
-            p_num: str | None = None
-            p_ind: str | None = None
-            p_is_vote: str | None = None
-            p_is_alloc: str | None = None
-            p_is_wi = False
-            for attr_k, attr_v in pos.attrib.items():
-                ak = _strip_ns(attr_k).lower()
-                if ak == "numbervotes":
-                    p_num = attr_v
-                elif ak == "hasindication":
-                    p_ind = attr_v
-                elif ak == "isvote":
-                    p_is_vote = attr_v
-                elif ak == "isallocable":
-                    p_is_alloc = attr_v
-                elif ak == "iswritein" and (attr_v or "").strip().lower() in _TRUTHY_VOTE_TOKENS:
-                    p_is_wi = True
-            for psub in pos.iter():
-                if psub is pos:
-                    continue
-                pst = _strip_ns(psub.tag).lower()
-                ptxt = (psub.text or "").strip()
-                if pst == "numbervotes":
-                    p_num = ptxt
-                elif pst == "hasindication":
-                    p_ind = ptxt
-                elif pst == "isvote":
-                    p_is_vote = ptxt
-                elif pst == "isallocable":
-                    p_is_alloc = ptxt
-                elif pst == "writeindata":
-                    p_is_wi = True
-                elif pst in ("iswritein", "writein") and ptxt.lower() in _TRUTHY_VOTE_TOKENS:
-                    p_is_wi = True
-            if (
-                (p_is_alloc is not None and p_is_alloc.strip().lower() in _FALSY_VOTE_TOKENS)
-                or (p_ind is not None and p_ind.strip().lower() in _FALSY_VOTE_TOKENS)
-                or (p_is_vote is not None and p_is_vote.strip().lower() in _FALSY_VOTE_TOKENS)
-            ):
-                continue
-            num_val = _parse_nonneg_int(p_num) if p_num is not None else 0
-            has_pos_ind = (
-                (p_ind is not None and p_ind.strip().lower() in _TRUTHY_VOTE_TOKENS)
-                or (p_is_vote is not None and p_is_vote.strip().lower() in _TRUTHY_VOTE_TOKENS)
-                or num_val > 0
-            )
-            if has_pos_ind:
-                if p_is_wi:
-                    is_wi = True
-                pos_votes += num_val if p_num is not None else 1
-        if not s_name and is_wi:
-            s_name = "WRITE-IN"
-        return s_name, is_wi, pos_votes
-
-    if direct_num_votes is not None:
-        return s_name, is_wi, _parse_nonneg_int(direct_num_votes)
-    if direct_value is not None:
-        vlow = direct_value.strip().lower()
-        if vlow in _FALSY_VOTE_TOKENS:
-            return s_name, is_wi, 0
-        if vlow in _TRUTHY_VOTE_TOKENS:
-            return s_name, is_wi, 1
-        return s_name, is_wi, _parse_nonneg_int(direct_value)
-    if direct_is_vote is not None:
-        return s_name, is_wi, (1 if direct_is_vote.strip().lower() in _TRUTHY_VOTE_TOKENS else 0)
-    if direct_has_ind is not None:
-        return s_name, is_wi, (1 if direct_has_ind.strip().lower() in _TRUTHY_VOTE_TOKENS else 0)
-    return s_name, is_wi, 0
 
 
 _XML_METADATA_SKIP_TAGS = frozenset(
@@ -3487,7 +3268,7 @@ def _extract_xml_node_label(node: ET.Element) -> str:
         return direct
     fallback_id = ""
     for ch in node:
-        ct = _strip_ns(ch.tag).lower()
+        ct = xml_tag(ch.tag)
         txt = (ch.text or "").strip()
         if not txt:
             continue
@@ -3508,13 +3289,13 @@ def _extract_xml_ballot_metadata(
 ) -> tuple[str, str, str]:
     """Scan non-contest metadata children of ``root`` for precinct, ballot type, and party."""
     for child in root:
-        ct = _strip_ns(child.tag).lower()
+        ct = xml_tag(child.tag)
         if ct in skip_direct_tags:
             continue
         stack = [child]
         while stack:
             node = stack.pop()
-            t = _strip_ns(node.tag).lower()
+            t = xml_tag(node.tag)
             if t in _XML_METADATA_SKIP_TAGS:
                 continue
             if not prec and t in ("precinct", "gpunitid", "precinctsplit"):
@@ -3535,9 +3316,9 @@ def accumulate_nist_or_hart_xml_into(
     counts: Counter[tuple[str, str, str, str, str, bool, bool, bool]],
 ) -> None:
     """Parse NIST SP 1500-103 / Hart Verity CVR XML and accumulate directly into ``counts``."""
-    root = ET.fromstring(xml_bytes)
+    root = guarded_xml_root(xml_bytes, "CVR")
     for cvr in root.iter():
-        if _strip_ns(cvr.tag).lower() not in ("cvr", "castvoterecord"):
+        if xml_tag(cvr.tag) not in ("cvr", "castvoterecord"):
             continue
         prec, btype, ballot_party = _extract_xml_ballot_metadata(
             cvr,
@@ -3564,43 +3345,21 @@ def accumulate_nist_or_hart_xml_into(
         else:
             eff_btype = btype
         for contest in active_snap.iter():
-            if _strip_ns(contest.tag).lower() not in ("cvrcontest", "contest"):
+            if xml_tag(contest.tag) not in ("cvrcontest", "contest"):
                 continue
-            c_display = ""
-            c_id = contest.attrib.get("id") or ""
-            sels: list[tuple[str, bool, bool, bool, int]] = []
-            for sub in _iter_contest_entries(contest):
-                st = _strip_ns(sub.tag).lower()
-                if st in ("name", "description") and (sub.text or "").strip():
-                    c_display = c_display or sub.text.strip()
-                elif st in ("contestid", "id") and (sub.text or "").strip():
-                    c_id = c_id or sub.text.strip()
-                elif st in ("cvrcontestselection", "selection", "option"):
-                    s_name, is_wi, n_votes = _extract_xml_selection_votes(sub)
-                    if n_votes > 0 and s_name:
-                        sels.append((s_name, False, False, is_wi, n_votes))
-                elif st == "overvotes":
-                    n_over = _parse_nonneg_int(sub.text)
-                    if n_over > 0:
-                        sels.append(("OVERVOTE", True, False, False, n_over))
-                elif st == "undervotes":
-                    n_under = _parse_nonneg_int(sub.text)
-                    if n_under > 0:
-                        sels.append(("UNDERVOTE", False, True, False, n_under))
-            c_name = _normalize_cell_ws(c_display or c_id)
-            for s_name, is_over, is_under, is_wi, n_votes in sels:
+            for name, selection, over, under, write_in, votes in xml_contest_votes(contest):
                 counts[
                     (
                         prec,
                         eff_btype,
-                        c_name,
-                        _normalize_cell_ws(s_name),
+                        _normalize_cell_ws(name),
+                        _normalize_cell_ws(selection),
                         "",
-                        is_over,
-                        is_under,
-                        is_wi,
+                        over,
+                        under,
+                        write_in,
                     )
-                ] += n_votes
+                ] += votes
 
 
 def finalize_nist_or_hart_xml_counts(
@@ -3828,7 +3587,7 @@ def accumulate_dominion_json_cvr_into(
                     is_wi = bool(
                         mark.get("WriteinIndex") is not None
                         or mark.get("IsWriteIn")
-                        or _WRITEIN_RE.search(sel_name)
+                        or WRITE_IN.search(sel_name)
                     )
                     raw_rank = mark.get("Rank")
                     rank_val: int | None = None
@@ -4142,7 +3901,7 @@ def aggregate_macomb_jsonl_cvr(
                     ).strip()
                 else:
                     party_s = str(party_raw or "").strip()
-                is_wi = bool(cand.get("isWriteIn") or _WRITEIN_RE.search(dname))
+                is_wi = bool(cand.get("isWriteIn") or WRITE_IN.search(dname))
                 if cid and cand_id:
                     cand_names[(cid, cand_id)] = (dname, is_wi, party_s)
 
@@ -4176,7 +3935,7 @@ def aggregate_macomb_jsonl_cvr(
                 cand_id = str(item[3]) if item[3] is not None else ""
                 fallback_name = str(item[4]) if len(item) >= 5 and item[4] is not None else cand_id
                 fallback_wi = (bool(item[5]) if len(item) >= 6 else False) or bool(
-                    _WRITEIN_RE.search(fallback_name)
+                    WRITE_IN.search(fallback_name)
                 )
                 dname, is_wi, cand_party = cand_names.get(
                     (cid, cand_id), (fallback_name, fallback_wi, "")
@@ -4211,7 +3970,7 @@ def aggregate_macomb_jsonl_cvr(
                     continue
                 cand_id = str(cic.get("id") or "")
                 fallback_name = str(cic.get("displayName") or cand_id)
-                fallback_wi = bool(cic.get("isWriteIn") or _WRITEIN_RE.search(fallback_name))
+                fallback_wi = bool(cic.get("isWriteIn") or WRITE_IN.search(fallback_name))
                 dname, is_wi, party = cand_names.get(
                     (cid, cand_id), (fallback_name, fallback_wi, "")
                 )
@@ -4233,19 +3992,6 @@ def aggregate_macomb_jsonl_cvr(
     )
 
 
-_DOMINION_META_HEADER_TOKENS: tuple[str, ...] = (
-    "cvrnumber",
-    "tabulatornum",
-    "batchid",
-    "recordid",
-    "imprintedid",
-    "countinggroup",
-    "precinctportion",
-    "ballottype",
-    "cast vote record",
-)
-
-
 def _safe_parse_csv_prefix_line(
     line: str,
     delimiter: str,
@@ -4260,19 +4006,6 @@ def _safe_parse_csv_prefix_line(
         return [c.strip().strip('"') for c in clipped.split(delimiter)]
 
 
-def _has_dominion_meta_header_row(row: Sequence[str]) -> bool:
-    """Return True when the first 12 cells contain >= 2 Dominion metadata header columns."""
-    head_low = [re.sub(r"\s+", " ", c.strip()).lower() for c in row[:12]]
-    hits = 0
-    for tok in _DOMINION_META_HEADER_TOKENS:
-        tok_compact = tok.replace(" ", "")
-        if any(tok in cell or tok_compact in cell.replace(" ", "") for cell in head_low):
-            hits += 1
-            if hits >= 2:
-                return True
-    return False
-
-
 def has_dominion_version_header_cue(
     lines: Sequence[str],
     *,
@@ -4281,7 +4014,7 @@ def has_dominion_version_header_cue(
     """Return True when leading lines carry a Dominion version string plus structural cues.
 
     Prevents IPv4 / non-CVR lines like ``Scanner1,192.168.1.10,OK`` from matching
-    ``_DOMINION_VERSION_RE`` without confirming Dominion multi-row structure across rows 1..5.
+    ``DOMINION_VERSION`` without confirming Dominion multi-row structure across rows 1..5.
     """
     non_empty = [ln for ln in lines[:10] if ln.strip()]
     if len(non_empty) < 4:
@@ -4822,13 +4555,18 @@ def aggregate_cvr_zip_bytes(
                 except (ValueError, json.JSONDecodeError, OSError, UnicodeDecodeError):
                     continue
 
-        def _append_delimited_member(raw_member: bytes) -> None:
+        def _append_delimited_member(raw_member: bytes, *, require_dominion: bool = False) -> None:
             try:
                 text = decode_text_bytes(raw_member)
                 lines = text.splitlines(keepends=True)
             except (ValueError, OSError, EOFError):
                 return
             try:
+                if (
+                    require_dominion
+                    and sniff_cvr_vendor_and_delimiter(lines)[0] != "dominion_csv_4row"
+                ):
+                    return
                 if vendor_format == "dominion_csv_4row" and _sheet_looks_dominion_4row(lines):
                     frames.append(
                         aggregate_dominion_4row_csv(
@@ -4912,7 +4650,7 @@ def aggregate_cvr_zip_bytes(
                     if not nested_df.empty:
                         frames.append(nested_df)
                 except ValueError as exc:
-                    if is_pii_refusal_error(exc):
+                    if isinstance(exc, UnsafeElectionXML) or is_pii_refusal_error(exc):
                         raise
                     continue
                 except (OSError, EOFError, zlib.error, zipfile.BadZipFile):
@@ -4966,7 +4704,7 @@ def aggregate_cvr_zip_bytes(
                     raw_xml = decompress_bytes_if_needed(zf.read(name))
                     accumulate_nist_or_hart_xml_into(raw_xml, xml_counts)
                 except ValueError as exc:
-                    if is_pii_refusal_error(exc):
+                    if isinstance(exc, UnsafeElectionXML) or is_pii_refusal_error(exc):
                         raise
                     continue
                 except (ET.ParseError, OSError, EOFError, zlib.error, zipfile.BadZipFile):
@@ -5009,6 +4747,7 @@ def aggregate_cvr_zip_bytes(
                     ".csv.bz2",
                     ".tsv.bz2",
                     ".txt.bz2",
+                    ".pdf",
                 )
             ):
                 # Skip VoteKit non-CVR pref-profile text files, pytest fixtures, and ClearBallot
@@ -5016,10 +4755,15 @@ def aggregate_cvr_zip_bytes(
                 if is_votekit_non_cvr_member(name) or is_clearballot_sidecar_member(name):
                     continue
                 try:
+                    if nl.endswith(".pdf"):
+                        # Do not expand entire genuine PDF attachments just to classify them.
+                        with zf.open(name) as member:
+                            if b"%PDF-" in member.read(1024):
+                                continue
                     raw_member = decompress_bytes_if_needed(zf.read(name))
                 except (ValueError, OSError, EOFError, zlib.error):
                     continue
-                _append_delimited_member(raw_member)
+                _append_delimited_member(raw_member, require_dominion=nl.endswith(".pdf"))
     if xml_counts:
         frames.append(
             finalize_nist_or_hart_xml_counts(
@@ -5417,9 +5161,9 @@ def parse_la_vsap_cvr_bytes(
             # Case 1: Column header itself is a candidate code with binary mark cell (0/1/X).
             if hdr_code_match is not None:
                 low_c = raw_cell.lower()
-                if low_c == "0" or low_c in _FALSY_VOTE_TOKENS:
+                if low_c == "0" or low_c in INACTIVE_MARKS:
                     continue
-                if low_c in _ACTIVE_MARK_TOKENS:
+                if low_c in ACTIVE_MARKS:
                     c_name, s_name, party = hdr_code_match
                     eff_contest = c_name or col_clean
                     if not eff_contest or is_cvr_meta_column(eff_contest):
@@ -5427,7 +5171,7 @@ def parse_la_vsap_cvr_bytes(
                     s_low = s_name.lower()
                     is_over = s_low in _OVERVOTE_TOKENS
                     is_under = s_low in _UNDERVOTE_TOKENS
-                    is_wi = bool(_WRITEIN_RE.search(s_name))
+                    is_wi = bool(WRITE_IN.search(s_name))
                     eff_sel = "OVERVOTE" if is_over else ("UNDERVOTE" if is_under else s_name)
                     counts[
                         (prec, btype, eff_contest, eff_sel, party, is_over, is_under, is_wi)
@@ -5464,7 +5208,7 @@ def parse_la_vsap_cvr_bytes(
                     s_low = s_name.lower()
                     is_over = s_low in _OVERVOTE_TOKENS
                     is_under = s_low in _UNDERVOTE_TOKENS
-                    is_wi = bool(_WRITEIN_RE.search(s_name))
+                    is_wi = bool(WRITE_IN.search(s_name))
                     eff_sel = "OVERVOTE" if is_over else ("UNDERVOTE" if is_under else s_name)
                     counts[
                         (prec, btype, eff_contest, eff_sel, party, is_over, is_under, is_wi)
@@ -5477,7 +5221,7 @@ def parse_la_vsap_cvr_bytes(
                     eff_contest = col_clean if not is_generic else "UNMAPPED_VSAP_CONTEST"
                     if is_cvr_meta_column(eff_contest):
                         continue
-                    is_wi = bool(_WRITEIN_RE.search(tok))
+                    is_wi = bool(WRITE_IN.search(tok))
                     counts[(prec, btype, eff_contest, tok, "", False, False, is_wi)] += 1
                     non_special_votes += 1
                     if eff_contest == "UNMAPPED_VSAP_CONTEST" or _is_la_vsap_numeric_code(tok):
@@ -5821,7 +5565,7 @@ def parse_wy_dem_ballots_json(
             elif low in _WY_RCV_OVERVOTE_TOKENS:
                 counts[(prec, btype, contest_name, "OVERVOTE", "", True, False, False)] += 1
             else:
-                is_wi = bool(_WRITEIN_RE.search(choice))
+                is_wi = bool(WRITE_IN.search(choice))
                 counts[(prec, btype, contest_name, choice, "", False, False, is_wi)] += 1
 
     return _rows_from_counter(
