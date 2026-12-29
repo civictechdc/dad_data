@@ -631,7 +631,7 @@ def _state_of(offices: list[dict[str, object]], table: str) -> pd.Series:
     names = [*dict.fromkeys([*(name for name, _ in survey), "wrong_answer"])]
     rows = pd.DataFrame(offices).reindex(columns=names).astype(numbers | {"wrong_answer": "string"})
     con.register("state_rows", rows)
-    con.execute(f"CREATE TABLE state_rate_rows AS {answer_sql('state_rate_rows')}")
+    con.execute(f"CREATE TABLE state_unmarked_rows AS {answer_sql('state_unmarked_rows')}")
     call = json.loads((HERE / "answers" / "tables" / f"{table}.json").read_text(encoding="utf-8"))
     given = con.sql(call["inputs"]["survey"]).df()
     return run_state_survey_ratios(given, pd.DataFrame(), call["parameters"]["columns"]).iloc[0]

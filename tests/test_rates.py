@@ -137,7 +137,7 @@ def add_counties(con: duckdb.DuckDBPyConnection, offices: list[dict]) -> None:
     con.register("filed", filed)
     con.execute("INSERT INTO county_rows BY NAME FROM filed")
     con.execute("CREATE VIEW jurisdictions AS FROM county_rows")
-    for name in ("county_totals", "county_rate_rows", "county_rates"):
+    for name in ("county_totals", "county_unmarked_rows", "county_rate_rows", "county_rates"):
         con.execute(f"CREATE TABLE {name} AS {sql_of(name)}")
 
 
@@ -349,7 +349,8 @@ def dropbox_shares(offices: list[dict]) -> dict[str, float | None]:
         CREATE TABLE listed_polling_places ("Year" BIGINT, "State_Abbr" VARCHAR, distinct_site_count BIGINT, distinct_precinct_count BIGINT);
         CREATE TABLE state_survey_ratios ("Year" BIGINT, "State_Abbr" VARCHAR, dropbox_mail_return_share DOUBLE,
           dropboxes_per_100k_registered DOUBLE);
-        CREATE TABLE in_person_voters ({key}, "State_Abbr" VARCHAR, voters DOUBLE, matched_voters DOUBLE, workers DOUBLE);
+        CREATE TABLE in_person_voters ({key}, "State_Abbr" VARCHAR, voters DOUBLE, matched_voters DOUBLE, workers DOUBLE,
+          has_wrong_answer BOOLEAN);
         CREATE TABLE ces_county_rates ({key}, ces_county_vv_turnout_rate DOUBLE, ces_is_split BOOLEAN);
         CREATE TABLE polling_shocks ({key}, shock_is_split BOOLEAN);
         CREATE TABLE registry_sites (county_fips_2022 VARCHAR);
@@ -485,6 +486,25 @@ def test_a_countys_share_leaves_out_a_towns_marked_answer():
         [(True,)],
         [(True,)],
     ]
+
+
+def test_voters_per_poll_worker_leave_out_a_towns_marked_answer():
+    """One town wrote the year, 2,024, as its poll workers. The other had 1,000 voters and 10 workers."""
+    offices = [
+        {"county_fips_2022": "55001", "eavs_row_id": f"2024-{row}", "voters": 2000}
+        | {"turnout_ed": 800, "turnout_ev": 200, "pworker_tot": workers}
+        for row, workers in enumerate([10, 2024])
+    ]
+    counted = "SELECT voters, matched_voters, workers, has_wrong_answer FROM in_person_voters"
+    results = []
+    for mark in (None, "^(pworker_tot)$"):
+        con = with_counties([offices[0], offices[1] | {"wrong_answer": mark}])
+        con.execute(
+            "CREATE TABLE timeseries_codes AS SELECT eavs_row_id, turnout_ed, turnout_ev FROM county_rows"
+        )
+        con.execute(f"CREATE TABLE in_person_voters AS {sql_of('in_person_voters')}")
+        results += con.sql(counted).fetchall()
+    assert results == [(2000, 2000, 2034, None), (2000, 1000, 10, True)]
 
 
 def test_a_share_of_the_returned_ballots_needs_mail_counts_that_agree():

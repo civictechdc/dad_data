@@ -690,7 +690,8 @@
       "People tend to say they voted when they didn't, so use the turnout checked against voter records.",
       "More voters per polling place doesn't prove longer lines.",
       "In some cities the list of polling places covers only the city, not the whole county.",
-      "An empty survey number can be one that conflicts with other records, or a 0 that stands for no answer. The tables survey_inconsistent_numbers and survey_unanswered_numbers have them as filed, with the evidence."
+      "An empty survey number can be one that conflicts with other records, or a 0 that stands for no answer. The tables survey_inconsistent_numbers and survey_unanswered_numbers have them as filed, with the evidence.",
+      "Where one of a county's offices gave a number that we mark as wrong, the county's rate is worked out without it. It can then differ from the counts in the same row."
     ],
     "publishers": [
       "eavs",

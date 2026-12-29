@@ -1,6 +1,6 @@
 -- One row per office and rate: the two counts behind it. `since` is the first year of the question.
 -- A share can't be over 1. A ratio can. `is_unsure` marks a share of the mail ballots where an office's own counts
--- contradict each other. An office's number that is marked as wrong is left out, such as a 0 that means no answer.
+-- contradict each other.
 SELECT "Year", "State_Abbr", county_fips_2022, voters,
        pair['topic'] AS topic, pair['rate'] AS rate, pair['part'] AS part, pair['whole'] AS whole,
        pair['is_ratio'] AS is_ratio,
@@ -27,6 +27,6 @@ FROM (
   )) AS pair
   FROM (SELECT *, impossible_mail(mail_trans_tot, mail_ret, mail_count, mail_rej_tot, turnout_mail) AS mail_impossible,
                mail_rejections_unsure("Year", "State_Abbr", mail_trans_tot, mail_ret, mail_count, mail_rej_tot, turnout_mail) AS mail_unsure
-        FROM (SELECT * REPLACE ({each number in timeseries: unless(regexp_like('$c', wrong_answer), $c) AS $c}) FROM county_rows) a) o
+        FROM county_unmarked_rows a) o
 ) r
 WHERE "Year" >= pair['since'] AND NOT (registration_error AND pair['topic'] = 'registration')
