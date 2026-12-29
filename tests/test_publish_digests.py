@@ -150,12 +150,15 @@ def test_publish_hashes_each_private_copy_once_and_reads_only_upload_payloads(tm
     assert staged(reads) == expected
 
 
-@pytest.mark.parametrize("claim_is_live", [False, True])
-def test_build_receipt_cannot_substitute_for_hashing_the_copy(tmp_path, claim_is_live):
+@pytest.mark.parametrize(
+    "claim_is_live, state_full", [(False, "Ohio"), (True, "Ohio"), (False, "Changed after build")]
+)
+def test_build_receipt_cannot_substitute_for_hashing_the_copy(tmp_path, claim_is_live, state_full):
     storage, built, inputs = stage_release(tmp_path, changed=not claim_is_live)
-    # A false claim of unchanged bytes must not bypass local verification. A false
-    # claim of changed bytes must fail against the digest streamed by DDK.
-    (built / "dim_state.parquet").write_bytes(state_bytes(version="unrecorded"))
+    # A stale receipt takes priority even when DDK also finds a changed row.
+    (built / "dim_state.parquet").write_bytes(
+        state_bytes(version="unrecorded", state_full=state_full)
+    )
     with pytest.raises(SystemExit, match="finished build"):
         publish.publish(storage, built, tmp_path / "release", inputs=inputs)
     assert not list(storage.root.iterdir())

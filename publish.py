@@ -37,7 +37,7 @@ import tempfile
 from threading import Lock
 from typing import Any
 
-from ddk.catalog_access import CatalogError, _norm_etag
+from ddk.catalog_access import CatalogError, _norm_etag, _strong_etags_match
 from ddk.platform import (
     CloudflareR2StorageAdapter,
     LocalFilesystemStorageAdapter,
@@ -291,9 +291,11 @@ class Rehearsal(LocalFilesystemStorageAdapter):
                 if error.code != "CATALOG-OBJECT-MISSING":
                     raise
             else:
-                if options.get("if_none_match") or options.get("if_match") != live["etag"]:
+                if options.get("if_none_match") or not _strong_etags_match(
+                    live.get("etag"), options.get("if_match")
+                ):
                     raise CatalogError("CATALOG-REMOTE-CONFLICT", f"{key} is already online")
-                options.pop("if_match")
+                options.pop("if_match", None)
         return super().put_bytes(key, data, **options)
 
 
@@ -327,7 +329,11 @@ def reader(storage: ObjectStoragePort) -> Callable:
         return _read_version(source, key)
 
     fetch.head_object = source.head_object
-    fetch.thread_safe = True
+    fetch.thread_safe = (
+        source is ONLINE
+        or isinstance(source, LocalFilesystemStorageAdapter)
+        or bool(getattr(source, "thread_safe", False))
+    )
     return fetch
 
 
@@ -415,15 +421,16 @@ def _checked_files(
                 sys.exit(_UNFINISHED)
         else:
             compare.append(file)
-    if found := unexpected_changes(
+    found = unexpected_changes(
         storage, before, compare, keys, expected_path=inputs.root / EXPECTED.name, digests=digests
-    ):
+    )
+    if any(file in digests and digests[file] != sha for file, sha in recorded.items()):
+        sys.exit(_UNFINISHED)
+    if found:
         advice = f"Correct each one, or give its reason in {EXPECTED.name}."
         sys.exit(
             "\n".join(["Nothing was published. These changes have no reason:", *found, advice])
         )
-    if any(digests.get(file) != sha for file, sha in recorded.items()):
-        sys.exit(_UNFINISHED)
     for file in carried:
         if file.stem in SURVEY_FILES:
             issues = unchecked_survey(
@@ -509,7 +516,7 @@ def publish_copies(
         verify_parquet_schema_parity(
             file, table["contract"], table_name=table["table_name"], check_order=True
         )
-    if _etag(storage, POINTER) != pointer_etag:
+    if not _strong_etags_match(_etag(storage, POINTER), pointer_etag):
         raise CatalogError(
             "CATALOG-REMOTE-CONFLICT",
             f"{POINTER} changed before upload. Rebuild from the live release.",

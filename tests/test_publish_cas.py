@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
 import json
 from pathlib import Path
-from threading import Thread
+from threading import Barrier, Thread
 
 from botocore.exceptions import ClientError
 from ddk.catalog_access import CatalogError
@@ -77,6 +78,34 @@ def test_injected_client_keeps_headers_and_per_request_timeouts():
     assert calls[1].headers["if-match"] == '"one"'
 
 
+def test_whole_answer_overlaps_requests_on_one_client():
+    ready = Barrier(4, timeout=5)
+
+    def respond(request):
+        ready.wait()
+        return httpx.Response(200, content=request.url.path.encode())
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+
+        def fetch(index):
+            url = f"https://public.example/{index}"
+            return publish.whole_answer("GET", url, {}, None, 5, client=client)[2]
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            assert list(pool.map(fetch, range(4))) == [b"/0", b"/1", b"/2", b"/3"]
+
+
+def test_reader_only_parallelizes_known_or_opted_in_sources(tmp_path):
+    class Concurrent(CloudflareR2StorageAdapter):
+        thread_safe = True
+
+    config = {"bucket": "public", "public_base_url": "https://public.example"}
+    assert not publish.reader(CloudflareR2StorageAdapter(**config)).thread_safe
+    assert publish.reader(Concurrent(**config)).thread_safe
+    assert publish.reader(LocalFilesystemStorageAdapter(tmp_path)).thread_safe
+    assert publish.reader(publish.ONLINE).thread_safe
+
+
 @pytest.mark.parametrize("status, tag", [(200, '"one"'), (412, '"two"'), (200, '"two"')])
 def test_readback_requires_the_version_seen_by_head(status, tag):
     methods = []
@@ -140,8 +169,32 @@ def test_missing_live_pointer_cannot_start_a_release(tmp_path):
     assert not list(storage.root.iterdir())
 
 
-def state_bytes(*, version: str = "base", wrong_schema: bool = False) -> bytes:
-    """Same rows, different bytes. A format-only change needs no acceptance."""
+@pytest.mark.parametrize("metadata, options", [({}, {}), ({"etag": None}, {"if_match": None})])
+def test_rehearsal_refuses_an_unversioned_overwrite(tmp_path, metadata, options):
+    class NoVersion(LocalFilesystemStorageAdapter):
+        def head_object(self, key):
+            return metadata
+
+    store = publish.Rehearsal(tmp_path / "here", online=NoVersion(tmp_path / "origin"))
+    with pytest.raises(CatalogError) as error:
+        store.put_bytes(publish.POINTER, b"new", **options)
+    assert error.value.code == "CATALOG-REMOTE-CONFLICT"
+    assert not list(store.root.iterdir())
+
+
+def test_rehearsal_accepts_the_same_strong_tag_without_quotes(tmp_path):
+    online = LocalFilesystemStorageAdapter(tmp_path / "origin")
+    tag = online.put_bytes(publish.POINTER, b"old")["etag"]
+    store = publish.Rehearsal(tmp_path / "here", online=online)
+    store.put_bytes(publish.POINTER, b"new", if_match=tag.strip('"'))
+    assert store.get_bytes(publish.POINTER) == b"new"
+    assert online.get_bytes(publish.POINTER) == b"old"
+
+
+def state_bytes(
+    *, version: str = "base", wrong_schema: bool = False, state_full: str = "Ohio"
+) -> bytes:
+    """Vary Parquet metadata independently of the row and schema."""
     columns = publish.public_contract("dim_state")["schema"][0]["properties"]
     schema = pa.schema([(c["name"], pa.type_for_alias(c["physicalType"])) for c in columns])
     if wrong_schema:
@@ -150,7 +203,7 @@ def state_bytes(*, version: str = "base", wrong_schema: bool = False) -> bytes:
     row = {
         "State_Abbr": "OH",
         "state_fips": "39",
-        "state_full": "Ohio",
+        "state_full": state_full,
         "ocd_id": "ocd-division/country:us/state:oh",
         "is_territory": False,
         "eavs_reporting_grain": "county",
