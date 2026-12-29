@@ -40,53 +40,51 @@ from r2_silver_intake.intake.gold_bridge import (
 )
 
 
-def _select_top_contest(
+def _contest_pools(
     contests: Sequence[dict[str, Any]],
     *,
     bench_f: float | None,
-) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """Isolate multi-seat and multi-rank-summed RCV contests; rank top-of-ticket cleanly."""
-    non_pat = [c for c in contests if not c["is_multi_seat_pattern"]]
-    base_pool = non_pat if non_pat else list(contests)
-
+) -> tuple[Sequence[dict[str, Any]], Sequence[dict[str, Any]]]:
+    """Return candidates for the turnout check and single-winner contests for residual totals."""
+    single_seat = [c for c in contests if not c["is_multi_seat_pattern"]]
+    candidates = single_seat or contests
+    ceiling = None
     if bench_f is not None and bench_f > 0:
-        within_bench = [c for c in base_pool if c["contest_ballots"] <= 1.10 * bench_f]
-        pool = within_bench if within_bench else base_pool
-    else:
-        pool = base_pool
-        # Detect multi-rank-summed RCV exports lacking rcv_rank_ tags (e.g., AK 2024/2026
-        # dominion_json_cvr where 3-6 statewide BM/judicial contests tie at 1x ballot sheet
-        # count while summed RCV contests reach 1.7x-2.36x).
-        if len(pool) >= 4:
-            sorted_vals = sorted((c["contest_ballots"] for c in pool), reverse=True)
-            clusters: list[tuple[float, int]] = []
-            for v in sorted_vals:
-                if v <= 0:
-                    continue
-                if clusters and abs(v - clusters[-1][0]) <= 0.001 * max(v, clusters[-1][0]):
-                    prev_v, prev_n = clusters[-1]
-                    clusters[-1] = (max(prev_v, v), prev_n + 1)
-                else:
-                    clusters.append((v, 1))
-            repeated = [(val, cnt) for val, cnt in clusters if cnt >= 3]
-            if repeated:
-                cluster_ballots = max(repeated, key=lambda t: (t[0], t[1]))[0]
-                if sorted_vals[0] > 1.15 * cluster_ballots:
-                    filtered = [c for c in pool if c["contest_ballots"] <= 1.15 * cluster_ballots]
-                    if filtered:
-                        pool = filtered
+        ceiling = 1.10 * bench_f
+    elif len(candidates) >= 4:
+        # The largest count shared by three contests (within 0.1%) estimates the sheet
+        # count when unlabeled ranked-choice exports sum multiple ranks per ballot.
+        counts = sorted((c["contest_ballots"] for c in candidates), reverse=True)
+        sheet_count, matches = counts[0], 0
+        for count in counts:
+            if count <= 0:
+                break
+            if sheet_count - count > 0.001 * sheet_count:
+                sheet_count, matches = count, 0
+            matches += 1
+            if matches == 3:
+                ceiling = 1.15 * sheet_count
+                break
 
+    screened = candidates
+    if ceiling is not None:
+        screened = [c for c in candidates if c["contest_ballots"] <= ceiling]
+    # Preserve the turnout comparison if every contest fails either screen. Never
+    # include its fallback in the single-winner numerator or denominator.
+    return screened or candidates, screened if single_seat else []
+
+
+def _select_top_contest(pool: Sequence[dict[str, Any]]) -> dict[str, Any]:
+    """Prefer a top-of-ticket contest among those within 2% of the largest count."""
     max_ballots = max(c["contest_ballots"] for c in pool)
-    close_pool = [c for c in pool if c["contest_ballots"] >= 0.98 * max_ballots]
-    top_c = max(
-        close_pool,
+    return max(
+        (c for c in pool if c["contest_ballots"] >= 0.98 * max_ballots),
         key=lambda c: (
             _top_of_ticket_priority(c["contest_name"]),
             c["contest_ballots"],
             -len(c["contest_name"]),
         ),
     )
-    return top_c, non_pat
 
 
 def _canonical_source_group(r2_key: str) -> str:
@@ -643,18 +641,19 @@ def _build_cvr_rollups(
         partial_reason = ";".join(str(r) for r in (partial_reasons_list or []) if r)
 
         bench_f = float(bench_official) if bench_official is not None else None
-        top_c, non_pat = _select_top_contest(contests, bench_f=bench_f)
-        if top_c["is_multi_seat_pattern"] and non_pat:
+        top_pool, single_winners = _contest_pools(contests, bench_f=bench_f)
+        top_c = _select_top_contest(top_pool)
+        if top_c["is_multi_seat_pattern"] and single_winners:
             multiseat_violations += 1
         top_contest_rows.append((*gk, top_c["contest_name"]))
 
         top_name: str = top_c["contest_name"]
         top_ballots: float = top_c["contest_ballots"]
         top_res: float | None = top_c["contest_res"]
-        all_eval: float = sum(c["contest_ballots"] for c in contests)
-        all_uv: float | None = sum(c["contest_uv"] for c in contests)
-        all_ov: float | None = sum(c["contest_ov"] for c in contests)
-        all_res: float | None = sum(c["contest_res"] for c in contests)
+        all_eval: float = sum(c["contest_ballots"] for c in single_winners)
+        all_uv: float | None = sum(c["contest_uv"] for c in single_winners)
+        all_ov: float | None = sum(c["contest_ov"] for c in single_winners)
+        all_res: float | None = sum(c["contest_res"] for c in single_winners)
         # Scope write-in votes to top_contest to match top_contest_ballots_evaluated denominator.
         writein_votes = mask_writein_votes_k11(top_c["contest_wi"], top_ballots)
         top_res_rate: float | None = (top_res / top_ballots) if top_ballots > 0 else None

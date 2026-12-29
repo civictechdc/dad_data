@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import partial
 import json
 from pathlib import Path
 from typing import Any
@@ -10,6 +11,7 @@ import duckdb
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
+from silver_gold_benchmarks import write_benchmarks
 
 from r2_silver_intake.cli import build_silver_gold_rollups as mod
 from r2_silver_intake.cli.silver_gold_rollup_enr_cov import (
@@ -103,131 +105,12 @@ def _pdf_row(**overrides: Any) -> dict[str, Any]:
     return base
 
 
-def _write_benchmarks(bench_dir: Path) -> dict[str, Path]:
-    bench_dir.mkdir(parents=True, exist_ok=True)
-    # Two sub-county rows for Eaton MI (26045) verify 1:1 pre-aggregation prevents fanout.
-    m4 = pa.Table.from_pylist(
-        [
-            {
-                "Year": 2024,
-                "State_Abbr": "MI",
-                "county_fips_2022": "26045",
-                "eavs_turnout_tot": 600.0,
-            },
-            {
-                "Year": 2024,
-                "State_Abbr": "MI",
-                "county_fips_2022": "26045",
-                "eavs_turnout_tot": 400.0,
-            },
-            {
-                "Year": 2024,
-                "State_Abbr": "CO",
-                "county_fips_2022": "08013",
-                "eavs_turnout_tot": 1000.0,
-            },
-            {
-                "Year": 2024,
-                "State_Abbr": "TX",
-                "county_fips_2022": "48113",
-                "eavs_turnout_tot": 5000.0,
-            },
-            {
-                "Year": 2020,
-                "State_Abbr": "PA",
-                "county_fips_2022": "42003",
-                "eavs_turnout_tot": 1000.0,
-            },
-            {
-                "Year": 2024,
-                "State_Abbr": "NJ",
-                "county_fips_2022": "34021",
-                "eavs_turnout_tot": 1000.0,
-            },
-            {
-                "Year": 2024,
-                "State_Abbr": "GA",
-                "county_fips_2022": "13121",
-                "eavs_turnout_tot": 1000.0,
-            },
-            {
-                "Year": 2024,
-                "State_Abbr": "GA",
-                "county_fips_2022": "13001",
-                "eavs_turnout_tot": 500.0,
-            },
-            {
-                "Year": 2024,
-                "State_Abbr": "NV",
-                "county_fips_2022": "32003",
-                "eavs_turnout_tot": 1000.0,
-            },
-            {
-                "Year": 2024,
-                "State_Abbr": "OR",
-                "county_fips_2022": "41051",
-                "eavs_turnout_tot": 1000.0,
-            },
-            {
-                "Year": 2024,
-                "State_Abbr": "OH",
-                "county_fips_2022": "39049",
-                "eavs_turnout_tot": 1000.0,
-            },
-            {
-                "Year": 2024,
-                "State_Abbr": "WI",
-                "county_fips_2022": "55025",
-                "eavs_turnout_tot": 70.0,
-            },
-        ]
-    )
-    m1 = pa.Table.from_pylist(
-        [
-            {
-                "Year": 2024,
-                "State_Abbr": "AK",
-                "eavs_turnout_tot": 300.0,
-                "uf_total_ballots_counted": 300.0,
-                "medsl_pres_total_votes": 300.0,
-            }
-        ]
-    )
-    mp = pa.Table.from_pylist(
-        [
-            {
-                "year": 2024,
-                "state_po": "MI",
-                "medsl_join_fips": "26045",
-                "total_pres_votes": 1000.0,
-            },
-            {
-                "year": 2024,
-                "state_po": "OH",
-                "medsl_join_fips": "39049",
-                "total_pres_votes": 1000.0,
-            },
-        ]
-    )
-    p4 = bench_dir / "mart-4-polling-access-voter-exp.parquet"
-    p1 = bench_dir / "mart-1-turnout-residual-votes.parquet"
-    pm = bench_dir / "medsl-countypres-clean.parquet"
-    pq.write_table(m4, p4)
-    pq.write_table(m1, p1)
-    pq.write_table(mp, pm)
-    return {
-        "mart-4-polling-access-voter-exp": p4,
-        "mart-1-turnout-residual-votes": p1,
-        "medsl-countypres-clean": pm,
-    }
-
-
 def _build_synthetic_fixture(
     tmp_path: Path,
 ) -> tuple[list[tuple[str, Path]], list[Path], list[Path], dict[str, Path]]:
     in_dir = tmp_path / "inputs"
     in_dir.mkdir(parents=True, exist_ok=True)
-    bench_paths = _write_benchmarks(tmp_path / "benchmarks")
+    bench_paths = write_benchmarks(tmp_path / "benchmarks")
 
     cvr_rows = [
         # 1. Official MI Eaton (26045): benchmark=1000 (600+400 fanout test), top=1000 (strict 1%).
@@ -563,6 +446,83 @@ def _build_synthetic_fixture(
     )
 
 
+def _county_rollup(tmp_path: Path, rows: list[dict[str, Any]]) -> dict[str, Any]:
+    path = tmp_path / "county.parquet"
+    pq.write_table(pa.Table.from_pylist(rows, schema=CVR_SCHEMA), path)
+    stage = tmp_path / "stage"
+    mod.build_rollups_from_local_files(
+        cvr_files=[("silver/v1/cvr_canonical/county.parquet", path)],
+        enr_files=[],
+        pdf_summary_files=[],
+        benchmark_paths=write_benchmarks(tmp_path / "benchmarks"),
+        mirror_stage_dir=stage,
+        canary_targets=True,
+    )
+    (county,) = pq.read_table(stage / mod.CVR_FORENSICS_FILENAME).to_pylist()
+    return county
+
+
+@pytest.mark.parametrize(
+    ("contest", "evaluations"),
+    [("School Board (Vote for 3)", 900), ("Mayor", 2000)],
+    ids=["multi-seat-below-sheet-count", "untagged-rcv-double-sheet-count"],
+)
+def test_single_winner_residuals_exclude_extra_slots_and_ranks(
+    tmp_path: Path, contest: str, evaluations: int
+) -> None:
+    # No official benchmark. Three 1,000-ballot contests establish the sheet count.
+    row = partial(
+        _cvr_row,
+        source_r2_key="raw/fetched-tier-bc/tier4_serp_nj/nj_camden_2024g_cvr.csv.gz",
+        jurisdiction_name="Camden County, NJ",
+    )
+    county = _county_rollup(
+        tmp_path,
+        [
+            row(votes=940),
+            row(selection_name="UNDERVOTE", is_undervote=True, votes=60),
+            row(contest_name="Senator", votes=1000),
+            row(contest_name="Governor", votes=1000),
+            row(contest_name="Ward Clerk", votes=375),
+            row(contest_name="Ward Clerk", selection_name="OVERVOTE", is_overvote=True, votes=25),
+            row(contest_name=contest, votes=evaluations - 500),
+            row(contest_name=contest, selection_name="UNDERVOTE", is_undervote=True, votes=450),
+            row(contest_name=contest, selection_name="OVERVOTE", is_overvote=True, votes=50),
+        ],
+    )
+    assert county["official_benchmark_votes"] is None
+    assert county["n_contests"] == 5
+    assert county["top_contest_name"] == "President"
+    assert county["all_contests_ballot_evaluations"] == 3400
+    assert county["all_contests_undervotes"] == 60
+    assert county["all_contests_overvotes"] == 25
+    assert county["all_contests_residual_votes"] == 85
+    assert county["all_contests_residual_vote_rate"] == pytest.approx(85 / 3400)
+
+
+@pytest.mark.parametrize(("contest", "count"), [("Council (Vote for 2)", 1000), ("Mayor", 2000)])
+def test_no_eligible_contests_preserves_turnout_check_only(
+    tmp_path: Path, contest: str, count: int
+) -> None:
+    # The turnout check prefers an unlabeled contest or, when all are multi-seat,
+    # the count within the 1,000-ballot benchmark. Neither fallback enters the totals.
+    county = _county_rollup(
+        tmp_path,
+        [
+            _cvr_row(contest_name="School Board (Vote for 3)", votes=3000),
+            _cvr_row(contest_name=contest, votes=count - 300),
+            _cvr_row(
+                contest_name=contest, selection_name="UNDERVOTE", is_undervote=True, votes=300
+            ),
+        ],
+    )
+    assert county["n_contests"] == 2
+    assert county["top_contest_name"] == contest
+    assert county["top_contest_ballots_evaluated"] == count
+    assert county["all_contests_ballot_evaluations"] == 0
+    assert county["all_contests_residual_vote_rate"] is None
+
+
 def test_end_to_end_synthetic_and_determinism(tmp_path: Path) -> None:
     cvr_files, enr_files, pdf_files, bench_paths = _build_synthetic_fixture(tmp_path)
     stage_a = tmp_path / "stage_a"
@@ -607,6 +567,8 @@ def test_end_to_end_synthetic_and_determinism(tmp_path: Path) -> None:
     mi = frows[("26045", "official")]
     assert mi["official_benchmark_votes"] == 1000.0  # 600 + 400 pre-aggregated, zero fanout!
     assert mi["top_contest_name"] == "President"  # isolated from School Board (Vote for 3)
+    assert mi["all_contests_ballot_evaluations"] == 1000
+    assert mi["all_contests_residual_vote_rate"] == pytest.approx(35 / 1000)
     assert mi["reconciliation_grade"] == "reconciled_strict_1pct"
     assert mi["reconciled_vs_official"] is True
     assert mi["writein_votes"] == 20.0
@@ -648,12 +610,14 @@ def test_end_to_end_synthetic_and_determinism(tmp_path: Path) -> None:
 
     nv = frows[("32003", "official")]
     assert nv["reconciliation_grade"] == "overcount_quarantined"
+    assert nv["all_contests_ballot_evaluations"] == 0
     assert nv["top_contest_residual_votes"] is None
     assert nv["all_contests_undervotes"] is None
     assert nv["reconciled_vs_official"] is False
 
     ak = frows[("STATE:AK", "official")]
     assert ak["top_contest_ballots_evaluated"] == 300.0  # rank 2 (999) dropped!
+    assert ak["all_contests_ballot_evaluations"] == 300
     assert ak["all_contests_undervotes"] == 0.0  # RCV exhaustion excluded from UV/OV!
     assert m_a["metrics"]["rcv_rank_non1_rows_excluded"] == 1
 
@@ -663,6 +627,8 @@ def test_end_to_end_synthetic_and_determinism(tmp_path: Path) -> None:
     assert oh["all_contests_undervotes"] is None
     assert oh["all_contests_overvotes"] is None
     assert oh["all_contests_residual_votes"] == 20.0
+    assert oh["all_contests_ballot_evaluations"] == 1000
+    assert oh["all_contests_residual_vote_rate"] == pytest.approx(20 / 1000)
 
     # Check ballot-method 2D complementary suppression on MI (Provisional=5, Mail=315, ED=680).
     mrows = [
@@ -1121,7 +1087,7 @@ def test_p0_p1_review_regressions(tmp_path: Path) -> None:
 
     in_dir = tmp_path / "inputs"
     in_dir.mkdir(parents=True, exist_ok=True)
-    bench_paths = _write_benchmarks(tmp_path / "benchmarks")
+    bench_paths = write_benchmarks(tmp_path / "benchmarks")
 
     cvr_rows = [
         # P0 #1: Metadata leaks ('Counting', 'District', '5.11.3.1', 'Write-in Type') excluded
