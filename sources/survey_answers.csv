@@ -76,11 +76,6 @@ same_as_original,2020,CO,08065,LAKE COUNTY,"The 2020 file has the poll workers o
 same_as_original,2020,CO,08067,LA PLATA COUNTY,"The 2020 file has the poll workers of El Paso and Elbert, and of La Plata and Lake, on each other's rows. Ours fit the county's other years.",upstream_resubmission
 same_as_original,2020,CT,0900387000,WINDSOR TOWN,"The 2020 file has the poll workers, polling places and precincts of Windsor and Windsor Locks on each other's rows. Ours fit the town's other years.",upstream_resubmission
 same_as_original,2020,CT,0900387070,WINDSOR LOCKS TOWN,"The 2020 file has the poll workers, polling places and precincts of Windsor and Windsor Locks on each other's rows. Ours fit the town's other years.",upstream_resubmission
-same_as_original,2020,KY,21149,MCLEAN COUNTY,"The 2020 file has the poll workers of Marion, Mason and McLean on each other's rows. Ours fit the county's size.",upstream_resubmission
-same_as_original,2020,KY,21155,MARION COUNTY,"The 2020 file has the poll workers of Marion, Mason and McLean on each other's rows. Ours fit the county's size.",upstream_resubmission
-same_as_original,2020,KY,21161,MASON COUNTY,"The 2020 file has the poll workers of Marion, Mason and McLean on each other's rows. Ours fit the county's size.",upstream_resubmission
-same_as_original,2020,MT,30055,MCCONE COUNTY,The 2020 file has the poll workers of Madison and McCone on each other's rows. Ours fit the county's size.,upstream_resubmission
-same_as_original,2020,MT,30057,MADISON COUNTY,The 2020 file has the poll workers of Madison and McCone on each other's rows. Ours fit the county's size.,upstream_resubmission
 same_as_original,2024,NY,36019,CLINTON COUNTY,The county's mail ballots sent out are missing from the 2024 file. Ours fit its other elections.,upstream_resubmission
 same_as_original,2024,NY,36069,ONTARIO COUNTY,The county's mail ballots sent out are missing from the 2024 file. Ours fit its other elections.,upstream_resubmission
 same_as_original,2024,NY,36071,ORANGE COUNTY,The county's mail ballots sent out are missing from the 2024 file. Ours fit its other elections.,upstream_resubmission
