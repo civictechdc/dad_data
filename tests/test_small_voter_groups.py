@@ -100,6 +100,27 @@ def test_every_state_follows_the_same_rule(build) -> None:
     assert found == expected | {"12003": (0.25, 0.75, None)}
 
 
+@pytest.mark.parametrize("state", ["al", "sc"])
+def test_groups_that_add_up_to_more_than_the_whole_have_no_shares(build, state: str) -> None:
+    """Every voter is in one group on these states' forms, so one of the numbers is wrong. The small groups count too."""
+    # Of 100 voters: white, Black, Hispanic and Asian.
+    counties = {
+        "the large ones are the whole, and 5 more are Hispanic": (60, 40, 5, 0),
+        "the large ones leave 5, and 17 are in small groups": (60, 35, 8, 9),
+        "one number is a code": (60, 50, -99, 0),
+        "all four fit": (60, 29, 11, 0),
+    }
+    groups = [f"voters_{race}" for race in ("white", "black", "hispanic", "asian")]
+    rows = [
+        {"Year": 2024, "county_fips_2022": county, "registered_voters": 100}
+        | dict(zip(groups, voters, strict=True))
+        for county, voters in counties.items()
+    ]
+    found = shares_by_race(build, **{f"{state}_voters_by_race": rows})
+    nothing = dict.fromkeys(counties, (None, None, None))
+    assert found == nothing | {"all four fit": (0.29, 0.6, 0.0)}
+
+
 def test_each_group_in_floridas_workbook_is_counted_once(build) -> None:
     """The state writes "White, Not Hispanic", and our copy of its newest file has short codes instead."""
     workbook = json.loads((answers.ROOT / "sources/fl_bookclosing_race_party.json").read_text())

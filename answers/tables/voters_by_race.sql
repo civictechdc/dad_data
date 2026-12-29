@@ -1,6 +1,6 @@
 -- The share of registered voters by race, in states that ask voters their race. The groups are the ones
 -- on each state's own form, not the federal ones. Louisiana counts only white, Black and other voters.
--- A group of 1 to 10 voters gets no share, and the other shares never give its size away.
+-- Everyone is in one group. A group of 1 to 10 voters gets no share, and the other shares never give its size away.
 WITH florida AS (
   -- Only the latest count of each year is used, and rows that add up other rows are left out.
   SELECT *, regexp_replace(code(race_group), '\s+', ' ', 'g') AS race,
@@ -40,14 +40,16 @@ WITH florida AS (
 ), counted AS (
   -- Anyone can take the groups that have a share from the whole. That leaves the small groups, and voters of every other race.
   SELECT *, voters - coalesce(sum(n) FILTER (WHERE enough_voters(n)) OVER county, 0.0) AS left_over,
+         coalesce(sum(n) FILTER (WHERE n > 0) OVER county, 0.0) <= voters AS fits,
          count(n) FILTER (WHERE NOT enough_voters(n)) OVER county AS small_groups,
          min(n) FILTER (WHERE n > 0 AND enough_voters(n)) OVER county AS smallest
   FROM by_group
   WINDOW county AS (PARTITION BY source, "Year", county_fips_2022)
 ), screened AS (
+  -- Groups that add up to more than the whole, small ones too, have a wrong number among them, so none has a share.
   -- Where too few are left over, the smallest group with a share loses it too, and joins them.
-  SELECT *, enough_voters(voters) AND voters > 0 AND enough_voters(n)
-            AND (n = 0 OR left_over = 0 OR enough_left_over(left_over, small_groups) OR left_over > 0 AND n > smallest) AS is_shown
+  SELECT *, fits AND enough_voters(voters) AND voters > 0 AND enough_voters(n)
+            AND (n = 0 OR enough_left_over(left_over, small_groups) OR n > smallest) AS is_shown
   FROM counted
 )
 SELECT "Year", county_fips_2022, source AS svra_source,
