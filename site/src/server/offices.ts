@@ -303,24 +303,25 @@ export const partOf = (o: Office, key: RateKey, area: Area): Part => ({
 /** Adds up the offices whose numbers can be used. The part and the whole always come from the same offices. */
 export function addUp(offices: Iterable<Office>, key: RateKey, area: Area = 'county'): Metric {
   const { part, whole, scale } = RATES[key];
-  const parts: Part[] = [];
-  let [numerator, denominator, isWhole, isTownState] = [0, 0, false, false];
-  let [filed, filedBy, voters] = [0, 0, 0];
+  const parts: Array<Part & Pick<Office, 'stateAbbr'>> = [];
+  const inOneRow = new Set<string>();
+  let [numerator, denominator, filed, filedBy, voters, isTownState] = [0, 0, 0, 0, 0, false];
   for (const o of offices) {
     if (!isChecked(key, o.year)) return noMetric('other_years');
     const mine = partOf(o, key, area);
-    parts.push(mine);
+    parts.push({ ...mine, stateAbbr: o.stateAbbr });
     voters += o.size;
     isTownState = MUNICIPALITY_EAVS_STATES.has(o.stateAbbr);
     if (o[part] != null && !heldIn(o, area).has(kindOf(part))) [filed, filedBy] = [filed + o[part], filedBy + o.size];
     if (mine.missing !== null) continue;
     numerator += o[part]!;
     denominator += o[whole]!;
-    isWhole ||= isStatewideForRate(o, key);
+    if (isStatewideForRate(o, key)) inOneRow.add(o.stateAbbr);
   }
-  const coverage = coverageOf(parts);
-  if (denominator > 0 && (isWhole || isEnough(coverage, area))) {
-    return { value: (numerator / denominator) * scale, numerator, denominator, coverage: isWhole ? 1 : coverage.share, missing: null };
+  // A row for a whole state speaks for all of that state's voters, and for no other's in the country's rate.
+  const coverage = coverageOf(parts.filter((p) => p.missing === null || !inOneRow.has(p.stateAbbr)));
+  if (denominator > 0 && isEnough(coverage, area)) {
+    return { value: (numerator / denominator) * scale, numerator, denominator, coverage: coverage.share, missing: null };
   }
   const missing = whyTooLittle(coverage, area === 'county' ? null : isTownState ? 'town' : 'county');
   return { ...noMetric(missing, coverage.share), ...(missing === 'incomplete' && filedBy > 0 && filedBy >= voters * MIN_FULL_COVERAGE && { filed }) };

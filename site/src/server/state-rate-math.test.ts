@@ -131,7 +131,15 @@ test('one county without a number may not hold more than 15% of the voters of a 
   assert.equal(state([80, '48201'], [80, '48113']).value, 0.02);
   assert.equal(state([80, '48201'], [80, '48201']).value, null);
   // One row for the whole state covers everyone, whatever else is listed.
-  assert.equal(addUp([office(10, { statewide: true, ...reported }), office(990, blank)], 'mail_rejection_rate', 'state').coverage, 1);
+  const alaska = office(10, { stateAbbr: 'AK', statewide: true, ...reported });
+  assert.equal(addUp([alaska, office(990, { stateAbbr: 'AK', ...blank })], 'mail_rejection_rate', 'state').coverage, 1);
+  // It says nothing about the voters of other states, which the country's rate adds up too.
+  const country = (...others: Office[]) => {
+    const { value, coverage } = addUp([alaska, ...others], 'mail_rejection_rate', 'state');
+    return [value, coverage];
+  };
+  assert.deepEqual(country(office(990, blank)), [null, 0.01]);
+  assert.deepEqual(country(office(890, reported), office(100, blank)), [0.02, 0.9]);
   // Where towns run elections, that is what the state lacks.
   assert.equal(addUp([office(600, { stateAbbr: 'VT', ...reported }), office(400, { stateAbbr: 'VT', ...blank })], 'mail_rejection_rate', 'state').missing, 'few_towns');
 });
