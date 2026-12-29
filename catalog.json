@@ -386,6 +386,54 @@
           "meaning": "The organization on file with the grant maker's tax number (EIN). Separate organizations can share a tax number, so a match doesn't show that two are the same."
         }
       ]
+    },
+    "refspec": {
+      "id": "urn:refspec:catalog:public",
+      "current": "https://data.spicygov.ai/ddk-catalogs/refspec/current.json",
+      "links": []
+    },
+    "spicygov": {
+      "id": "urn:spicy-regs:catalog:public",
+      "current": "https://data.spicygov.ai/ddk-catalogs/spicy-regs/current.json",
+      "links": [
+        {
+          "table": "irs_990_election_grants_2021_2025", "column": "funder_ein",
+          "to": "irs-eo-bmf", "to_column": "ein",
+          "cardinality": "many_to_one",
+          "meaning": "The IRS tax-exempt organization record for the grant maker's tax number (EIN)."
+        },
+        {
+          "table": "irs_990_funder_filings_summary", "column": "funder_ein",
+          "to": "irs-eo-bmf", "to_column": "ein",
+          "cardinality": "many_to_one",
+          "meaning": "The IRS tax-exempt organization record for the grant maker's tax number (EIN)."
+        },
+        {
+          "table": "purcell_litigation_cases", "column": "source_case_id",
+          "source_when": {"source_feed": "scdb_2026_01"},
+          "to": "scdb-cases", "to_column": "case_id",
+          "cardinality": "many_to_one",
+          "meaning": "The Supreme Court Database record for this Supreme Court voting decision. Its CC BY-NC 3.0 US noncommercial terms stay isolated in the peer catalog rather than copying rows here."
+        },
+        {
+          "table": "dim_state", "column": "State_Abbr",
+          "to": "cisa-dotgov-domains", "to_column": "state",
+          "cardinality": "one_to_many",
+          "meaning": "Registered .gov domains whose listed state matches this state or territory."
+        },
+        {
+          "table": "dim_state", "column": "State_Abbr",
+          "to": "openstates-people", "to_column": "state_code",
+          "cardinality": "one_to_many",
+          "when": {"record_status": "active"},
+          "meaning": "Active state legislators in OpenStates whose state code matches this state or territory."
+        }
+      ]
+    },
+    "congressional-tech": {
+      "id": "urn:congressional-tech:catalog:archive",
+      "current": "https://congressional-data.spicygov.ai/ddk-catalogs/congressional-tech/current.json",
+      "links": []
     }
   },
   "retired": {
