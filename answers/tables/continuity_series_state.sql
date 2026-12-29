@@ -5,14 +5,16 @@
 --
 -- An office counts only where its sum is known: it gave both parts, or says that one of them doesn't apply to it. An
 -- office that can't tell them apart gives one number and says that the other isn't available. That number stands for
--- both if everything the office listed, such as all the ways to register, adds up to its total without the other part,
--- because then nothing is missing. Any other gap leaves the office out. It is never a zero.
-WITH marked AS (
+-- both if everything the office listed, such as all the ways to register, adds up to exactly its total without the
+-- other part, because then nothing is missing. One form more or less, or an inconsistent number on that list, and it
+-- proves nothing. Any other gap leaves the office out. It is never a zero.
+WITH inconsistent AS (
+  SELECT eavs_row_id, question FROM survey_inconsistent_numbers WHERE level = 'office'
+), marked AS (
   -- An office with an inconsistent number in a series is left out of it.
   SELECT DISTINCT eavs_row_id, CASE WHEN question LIKE 'reg%' THEN 'motor_vehicle_registrations' ELSE 'answered_notices' END AS series
-  FROM survey_inconsistent_numbers
-  WHERE level = 'office'
-    AND question IN ('reg_tot', 'regtot_dmv', 'regtot_automatic', 'confnotc_tot', 'confnotc_nochange', 'confnotc_update')
+  FROM inconsistent
+  WHERE question IN ('reg_tot', 'regtot_dmv', 'regtot_automatic', 'confnotc_tot', 'confnotc_nochange', 'confnotc_update')
 ), given AS (
   SELECT t.eavs_row_id, unnest(make_array({each number in timeseries: '$c'}, {each number in timeseries_details: '$c'})) AS question,
          unnest(make_array({each number in timeseries: t.$c}, {each number in timeseries_details: d.$c})) AS number
@@ -21,10 +23,11 @@ WITH marked AS (
   WHERE t."Year" = 2024
 ), listed AS (
   -- What an office's list adds up to: the ways to register, or what became of the notices. It is the list with the part.
-  SELECT g.eavs_row_id, part.question AS part, sum(g.number) AS added
+  SELECT g.eavs_row_id, part.question AS part, CASE WHEN count(i.question) = 0 THEN sum(g.number) END AS added
   FROM survey_lists part
   JOIN survey_lists other ON other.total = part.total AND other.list = part.list
   JOIN given g ON g.question = other.question
+  LEFT JOIN inconsistent i ON i.eavs_row_id = g.eavs_row_id AND i.question = g.question
   WHERE part.question IN ('regtot_dmv', 'confnotc_nochange')
   GROUP BY g.eavs_row_id, part.question
 ), answers AS (
@@ -42,7 +45,7 @@ WITH marked AS (
          is_split AND (a.answer['part'] IS NOT NULL OR a.answer['part_code'] IS NOT DISTINCT FROM -88)
                   AND (a.answer['apart'] IS NOT NULL OR a.answer['apart_code'] IS NOT DISTINCT FROM -88) AS has_both,
          is_split AND (a.answer['part_code'] IS NOT DISTINCT FROM -99 OR a.answer['apart_code'] IS NOT DISTINCT FROM -99)
-                  AND coalesce(abs(l.added - a.answer['total']) <= 0.01 * a.answer['total'], false) AS is_one_number
+                  AND coalesce(l.added = a.answer['total'], false) AS is_one_number
   FROM answers a
   LEFT JOIN marked m ON m.eavs_row_id = a.eavs_row_id AND m.series = a.answer['series']
   LEFT JOIN listed l ON l.eavs_row_id = a.eavs_row_id AND l.part = a.answer['question']

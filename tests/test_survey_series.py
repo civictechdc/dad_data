@@ -89,12 +89,28 @@ SERIES = [
     one_office(2024, "IL", "1714500000", "PERRY COUNTY", 100, 40, 30),
     # From 2026 on the motor vehicle offices' number holds the automatic ones again.
     one_office(2026, "IL", "1799100000", "A", 100, 40, 30, 100, 12, 7),
-    # Four states whose one office gave 40 motor vehicle registrations in 100, and nothing usable on automatic ones.
+    # States whose one office gave 40 motor vehicle registrations in 100, and nothing usable on automatic ones.
     one_office(2024, "DE", "1000100000", "BLANK", 100, 40, None, regtot_online=60),
     one_office(2024, "ID", "1600100000", "SKIPPED", 100, 40, SKIPPED, regtot_online=60),
     one_office(2024, "MT", "3000100000", "NOT ASKED", 100, 40, NOT_ASKED, regtot_online=60),
     one_office(2024, "WY", "5600100000", "60 MISSING", 100, 40, NOT_AVAILABLE, regtot_online=1),
+    one_office(2024, "ND", "3800100000", "1 MISSING", 100, 40, NOT_AVAILABLE, regtot_online=59),
+    one_office(2024, "RI", "4400100000", "1 TOO MANY", 100, 40, NOT_AVAILABLE, regtot_online=61),
+    # `corrections.csv` marks this online number, and this zero for another agency. Both lists add up only with them.
+    one_office(
+        2024, "UT", "4902700000", "MILLARD COUNTY", 100, 40, NOT_AVAILABLE, regtot_online=60
+    ),
+    one_office(2024, "MI", "2601700000", "BAY COUNTY", 100, 100, NOT_AVAILABLE, regtot_nvra=0),
+    # This one gave a list of all 100. What `corrections.csv` marks is its number of voters on election day.
+    one_office(
+        *(2024, "VT", "5002303175", "BARRE CITY", 100, 40, NOT_AVAILABLE),
+        regtot_online=60,
+        turnout_ed=50,
+    ),
 ]
+
+
+ONE_OFFICE = ("DE", "ID", "MI", "MT", "ND", "RI", "UT", "VT", "WY")
 
 
 def write_survey(folder: Path, **asked_too: int) -> None:
@@ -277,11 +293,14 @@ def test_two_answers_are_added_up_only_in_the_year_that_split_them(built) -> Non
 
 
 def test_a_missing_part_is_not_a_zero(built) -> None:
-    """40 in 100 with an unknown number on top isn't 40%, and that office doesn't count as covered."""
-    names = ("Year", "series", "offices", "offices_counted", "combined", "combined_share")
-    found = series(built, *names, "coverage_share")
-    for state in ("DE", "ID", "MT", "WY"):
-        assert (2024, CARS, 1, 0, None, None, 0) in found[state], state
+    """40 in 100 with an unknown number on top isn't 40%, and that office doesn't count as covered. One form too few or
+    too many on its list is enough to say so, and so is an inconsistent number on it. Only a sound list of all 100 leaves
+    nothing for the part that it can't tell."""
+    names = ("Year", "series", "offices", "offices_counted", "offices_with_one_number")
+    found = series(built, *names, "combined", "combined_share", "coverage_share")
+    cars = {state: row for state in ONE_OFFICE for row in found[state] if row[1] == CARS}
+    left_out = dict.fromkeys(ONE_OFFICE, (2024, CARS, 1, 0, 0, None, None, 0))
+    assert cars == left_out | {"VT": (2024, CARS, 1, 1, 1, 40, 0.4, 1)}
 
 
 def test_the_parts_are_compared_only_at_offices_that_gave_both(built) -> None:
