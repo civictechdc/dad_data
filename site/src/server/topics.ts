@@ -270,7 +270,7 @@ export const DATA_LIBRARY_THEMES: CuratedThemeDef[] = [
   {
     slug: 'laws-and-courts',
     name: 'Voting laws & court fights',
-    description: 'Rules in force on Election Day, state election bills, federal trial-court bench counts, court opinions citing Purcell, and urgent Supreme Court orders.',
+    description: 'Rules in force on Election Day, state election bills, federal trial judges, court opinions citing Purcell, and urgent Supreme Court orders.',
     aliases: [
       'law-in-force-elections',
       'state-election-legislation',
@@ -289,7 +289,7 @@ export const DATA_LIBRARY_THEMES: CuratedThemeDef[] = [
   {
     slug: 'voter-rolls-eric',
     name: 'Voter lists & ERIC departures',
-    description: 'Multistate roll changes after states left ERIC, outlier removal scores, self-reported race churn, Utah removal cohorts, and registration-mailer tests.',
+    description: 'Multistate roll changes after states left ERIC, outlier removal scores, self-reported race churn, removals in Utah by reason, and registration-mailer tests.',
     aliases: [
       'eric-exit-multistate-panel-2009-2026',
       'sentinel-churn-anomaly-scores',
@@ -303,7 +303,7 @@ export const DATA_LIBRARY_THEMES: CuratedThemeDef[] = [
   {
     slug: 'mail-and-usps',
     name: 'Mail ballots & Postal Service',
-    description: 'Distance from mail plants, county and district delivery scores, multi-state mail funnels, state cohort panels, and signature-rejection records.',
+    description: 'Distance from mail plants, county and district delivery scores, multi-state mail funnels, mail ballots in Maine and Washoe County, and signature-rejection records.',
     aliases: [
       'usps-rto-county-exposure-2026',
       'usps-spm-county-rollup',
@@ -356,7 +356,7 @@ export const DATA_LIBRARY_THEMES: CuratedThemeDef[] = [
   {
     slug: 'reporting-and-core',
     name: 'Reporting scores, errors & core survey',
-    description: 'State and local answer-rate scorecards, verified .gov domain counts, ZIP-to-district Manski bounds, state turnout archives, the federal survey, and our error logs.',
+    description: 'State and local answer-rate scorecards, verified .gov domain counts, how well ZIP codes fit congressional districts, state turnout archives, the federal survey, and our error logs.',
     aliases: [
       'transparency-scorecard-state',
       'transparency-scorecard-jurisdiction',

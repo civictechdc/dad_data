@@ -3,10 +3,10 @@
   "kind": "DataContract",
   "id": "urn:dad-data:contract:ut_nvra_panel_cohorts",
   "version": "1.0.0",
-  "name": "Utah NVRA voter-removal panel cohorts (k>=11 companion table)",
+  "name": "Voters taken off the list in Utah by county, date and reason",
   "status": "active",
   "description": {
-    "purpose": "Disclosure-controlled (k >= 11) Utah NVRA voter-removal cohort snapshots by county, snapshot date, and removal reason.",
+    "purpose": "Voters taken off the list in Utah by county and reason, on each date the state published its file. Groups under 11 voters are hidden.",
     "limitations": "This is a separate panel-only companion table for longitudinal removal cohorts. Never add or combine these rows with official Utah monthly voter-removal totals because both track the same removals. Counts in cells with fewer than 11 records or complementary disclosure cells stay empty to protect voter privacy."
   },
   "schema": [
@@ -16,7 +16,7 @@
       "physicalName": "ut_nvra_panel_cohorts.parquet",
       "logicalType": "object",
       "physicalType": "parquet",
-      "dataGranularityDescription": "One Utah county, snapshot date, and removal reason in one election year.",
+      "dataGranularityDescription": "One Utah county, file date and reason in one election year.",
       "properties": [
         {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
         {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},

@@ -3,10 +3,10 @@
   "kind": "DataContract",
   "id": "urn:dad-data:contract:me_absentee_panel_cohorts",
   "version": "1.0.0",
-  "name": "Maine absentee panel party and snapshot cohorts (k>=11 companion table)",
+  "name": "Absentee ballots in Maine by county, party and date",
   "status": "active",
   "description": {
-    "purpose": "Disclosure-controlled (k >= 11) Maine absentee ballot panel slices by county, party, ballot status, status reason, and snapshot trajectory.",
+    "purpose": "Absentee ballots in Maine by county, party, status and reason, on each date the state published its file. Groups under 11 ballots are hidden.",
     "limitations": "This is a separate panel-only companion table for party, reason, and snapshot slices. Never add or combine these rows with official Maine county absentee totals because both track the same ballots. Counts in cells with fewer than 11 records or complementary disclosure cells stay empty to protect voter privacy."
   },
   "schema": [
@@ -16,7 +16,7 @@
       "physicalName": "me_absentee_panel_cohorts.parquet",
       "logicalType": "object",
       "physicalType": "parquet",
-      "dataGranularityDescription": "One Maine county, snapshot date, cohort view, ballot status, party, and status reason in one election year.",
+      "dataGranularityDescription": "One Maine county, file date, kind of count, ballot status, party and reason in one election year.",
       "properties": [
         {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
         {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},

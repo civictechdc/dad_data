@@ -274,16 +274,17 @@ test('TABLE_EXTRA_WARNINGS attaches plain-English overlap, k>=11, .gov, enacted-
   assert.match(warningsFor('nv-washoe-mail-cure-transit'), /under 11.*hidden/i);
   assert.match(warningsFor('federated-cisa-dotgov-coverage'), /verified CISA \.gov domain registration only/i);
   assert.match(warningsFor('federated-cisa-dotgov-coverage'), /never a cybersecurity score/i);
-  assert.match(warningsFor('state-election-legislation'), /Proposed bills and enacted laws stay strictly separate/i);
+  assert.match(warningsFor('state-election-legislation'), /introduced bill is not enacted law/i);
+  assert.match(warningsFor('state-election-legislation'), /two-year session in its first year/i);
   assert.match(warningsFor('state-election-legislation'), /LegiScan \(CC BY 4\.0\).*National Conference of State Legislatures/i);
-  assert.match(warningsFor('federal-voting-judges-summary'), /alongside federal voting-rights filings/i);
+  assert.match(warningsFor('federal-voting-judges-summary'), /alongside federal voting-rights lawsuits.*context only/i);
   assert.doesNotMatch(warningsFor('federal-voting-judges-summary'), /\bcaused\b/i);
 
   // Critical warnings stay surfaced on CompanionDatasets cards even when listed after a generic warning.
   const cardsHtml = renderAt(React.createElement(CompanionDatasets, { tables: lib.tables }));
-  assert.match(cardsHtml, /Never add these snapshot cohort counts to Maine/);
+  assert.match(cardsHtml, /Never add these to Maine/);
   assert.match(cardsHtml, /never a cybersecurity score/);
-  assert.match(cardsHtml, /Proposed bills and enacted laws stay strictly separate/);
+  assert.match(cardsHtml, /introduced bill is not enacted law/);
 });
 
 test('Laws panels separate proposed vs enacted bills, frame FJC bench non-causally without double-counting, and handle pre-cutover absence', async () => {
@@ -311,7 +312,7 @@ test('Laws panels separate proposed vs enacted bills, frame FJC bench non-causal
     ];
   });
   assert.ok(legPanel);
-  assert.deepEqual(legPanel.table?.columns, ['State', 'LegiScan proposed', 'LegiScan enacted', 'NCSL proposed', 'NCSL enacted']);
+  assert.deepEqual(legPanel.table?.columns, ['State', 'Bills, LegiScan', 'Became law, LegiScan', 'Bills, NCSL', 'Became law, NCSL']);
   assert.equal(legPanel.table?.rows.length, 2, 'Federal Congress US row excluded from state rows');
   assert.equal(legPanel.table?.rows[0]![0]!.text, 'California');
   assert.equal(legPanel.table?.rows[0]![1]!.text, '140');
@@ -322,6 +323,7 @@ test('Laws panels separate proposed vs enacted bills, frame FJC bench non-causal
   assert.equal(legPanel.table?.rows[1]![3]!.text, 'Not recorded');
   assert.equal(legPanel.table?.rows[1]![3]!.missing, true);
   assert.match(legPanel.note ?? '', /not enacted law/i);
+  assert.match(legPanel.note ?? '', /two-year session in its first year/i);
 
   const benchPanel = await buildFederalBenchPanel(store, async (alias) => {
     assert.equal(alias, 'federal-voting-judges-summary');
@@ -349,6 +351,7 @@ test('Laws panels separate proposed vs enacted bills, frame FJC bench non-causal
   assert.equal(benchPanel.table?.rows[0]![1]!.text, '15', 'filings summed across circuit + UNKNOWN rows');
   assert.equal(benchPanel.table?.rows[0]![2]!.text, '18', 'active judge count not double-counted');
   assert.equal(benchPanel.table?.rows[0]![3]!.text, '11');
+  assert.deepEqual(benchPanel.table?.columns.slice(4), ['Share appointed by a Democrat', 'Share appointed by a Republican']);
   assert.match(benchPanel.text, /alongside/i);
   assert.doesNotMatch(`${benchPanel.heading} ${benchPanel.text} ${benchPanel.note}`, /\bcaused\b/i);
 });
@@ -375,6 +378,16 @@ test('Mail and voter-roll cohort panels enforce k>=11 suppression, ISO snapshot 
           cohort_view: 'county_party_status_reason', ballot_status: 'ACC',
           panel_ballot_records: 1500, k_suppressed: false, gold_overlap_guard: 'do_not_union_with_me_absentee_summary',
         },
+        {
+          Year: 2024, State_Abbr: 'ME', county_fips_2022: '23005', snapshot_date: '2024-11-05',
+          cohort_view: 'county_party_status_reason', ballot_status: 'ACH',
+          panel_ballot_records: 42, k_suppressed: false, gold_overlap_guard: 'do_not_union_with_me_absentee_summary',
+        },
+        {
+          Year: 2024, State_Abbr: 'ME', county_fips_2022: '23005', snapshot_date: '2024-11-05',
+          cohort_view: 'county_party_status_reason', ballot_status: 'RNC',
+          panel_ballot_records: 19, k_suppressed: false, gold_overlap_guard: 'do_not_union_with_me_absentee_summary',
+        },
         // Planted negative control: k_suppressed = true WITH leaked value 7 must NEVER be summed or shown as 0
         {
           Year: 2024, State_Abbr: 'ME', county_fips_2022: '23005', snapshot_date: '2024-11-05',
@@ -400,20 +413,29 @@ test('Mail and voter-roll cohort panels enforce k>=11 suppression, ISO snapshot 
         // Planted negative control: '2024_primary' sorts > '2024_general' lexicographically ('p' > 'g')
         {
           Year: 2024, State_Abbr: 'NV', county_fips_2022: '32031', election_id: '2024_primary',
-          metric_kind: 'cure_status', metric_value: 'cured', ballot_records: 9999, k_suppressed: false,
+          metric_kind: 'cure_status', metric_value: 'CURED', ballot_records: 9999, k_suppressed: false,
         },
         {
           Year: 2024, State_Abbr: 'NV', county_fips_2022: '32031', election_id: '2024_general',
-          metric_kind: 'cure_status', metric_value: 'cured', ballot_records: 420, k_suppressed: false,
+          metric_kind: 'cure_status', metric_value: 'CURED', ballot_records: 420, k_suppressed: false,
+        },
+        // Every group has its own row: added up, the three ways of counting would all give the same total.
+        {
+          Year: 2024, State_Abbr: 'NV', county_fips_2022: '32031', election_id: '2024_general',
+          metric_kind: 'transit_bucket', metric_value: '8_14_days', ballot_records: 3100, k_suppressed: false,
         },
         {
           Year: 2024, State_Abbr: 'NV', county_fips_2022: '32031', election_id: '2024_general',
-          metric_kind: 'uocava_flag', metric_value: 'military', ballot_records: null, k_suppressed: true,
+          metric_kind: 'transit_bucket', metric_value: '4_7_days', ballot_records: 5200, k_suppressed: false,
+        },
+        {
+          Year: 2024, State_Abbr: 'NV', county_fips_2022: '32031', election_id: '2024_general',
+          metric_kind: 'uocava_flag', metric_value: 'true', ballot_records: 7, k_suppressed: true,
         },
         // Planted non-Washoe county row must be ignored
         {
           Year: 2024, State_Abbr: 'NV', county_fips_2022: '32003', election_id: '2024_general',
-          metric_kind: 'cure_status', metric_value: 'cured', ballot_records: 50000, k_suppressed: false,
+          metric_kind: 'cure_status', metric_value: 'CURED', ballot_records: 50000, k_suppressed: false,
         },
       ];
     }
@@ -424,14 +446,16 @@ test('Mail and voter-roll cohort panels enforce k>=11 suppression, ISO snapshot 
   assert.ok(mePanel);
   assert.match(mePanel.eyebrow, /2024-11-05/, 'ISO snapshot date must win over ALL_SUPPRESSED');
   assert.doesNotMatch(JSON.stringify(mePanel), /ALL_SUPPRESSED/, 'raw ALL_SUPPRESSED sentinel must never appear in panel text');
-  assert.equal(mePanel.table?.rows.length, 3, 'invalid gold_overlap_guard and non-ISO rollover excluded');
-  const rejRow = mePanel.table!.rows.find((r) => r[0]!.text === 'REJ')!;
-  assert.equal(rejRow[1]!.text, 'Hidden (< 11)', 'suppressed cell must never render as 0');
+  assert.equal(mePanel.table?.rows.length, 5, 'invalid gold_overlap_guard and non-ISO rollover excluded');
+  assert.ok(mePanel.table!.rows.some((r) => r[0]!.text === 'Accepted, challenged (ACH)'), 'ACH stays distinct from plain Accepted');
+  assert.ok(mePanel.table!.rows.some((r) => r[0]!.text === 'Returned, not fixed or counted (RNC)'));
+  const rejRow = mePanel.table!.rows.find((r) => r[0]!.text === 'Rejected or replaced (REJ)')!;
+  assert.equal(rejRow[1]!.text, 'Hidden', 'suppressed cell must never render as 0');
   assert.equal(rejRow[1]!.missing, true);
   assert.equal(rejRow[2]!.text, '1');
-  const hiddenGroupRow = mePanel.table!.rows.find((r) => r[0]!.text === 'Hidden small groups (< 11)')!;
+  const hiddenGroupRow = mePanel.table!.rows.find((r) => r[0]!.text === 'Small groups, put together')!;
   assert.ok(hiddenGroupRow, 'ALL_SUPPRESSED ballot_status translates to plain English');
-  assert.equal(hiddenGroupRow[1]!.text, 'Hidden (< 11)');
+  assert.equal(hiddenGroupRow[1]!.text, 'Hidden');
   assert.match(mePanel.note ?? '', /Never add.*official county absentee totals/i);
   assert.doesNotMatch(mePanel.note ?? '', /gold_overlap_guard/, 'no raw machine key leaked in visitor prose');
 
@@ -439,11 +463,17 @@ test('Mail and voter-roll cohort panels enforce k>=11 suppression, ISO snapshot 
   assert.ok(washoePanel);
   assert.equal(washoePanel.eyebrow, 'Washoe County, Nevada, 2024 general', 'general election wins over primary with plain-English eyebrow');
   assert.doesNotMatch(JSON.stringify(washoePanel), /2024_general|2024_primary/, 'raw snake_case election_id never leaks');
-  const cureRow = washoePanel.table!.rows.find((r) => r[0]!.text === 'Signature-fix status')!;
-  assert.equal(cureRow[1]!.text, '420', '2024_general wins over 2024_primary and excludes Clark County 32003');
-  const uocavaRow = washoePanel.table!.rows.find((r) => r[0]!.text === 'Military and overseas ballots')!;
-  assert.equal(uocavaRow[1]!.text, 'Hidden (< 11)');
-  assert.equal(uocavaRow[1]!.missing, true);
+  assert.deepEqual(
+    washoePanel.table!.rows.map((row) => row.map((c) => c.text)),
+    [
+      ['Signature problem', 'Fixed', '420'],
+      ['Days from mailing to return', '4 to 7 days', '5,200'],
+      ['Days from mailing to return', '8 to 14 days', '3,100'],
+      ['Voter in the military or overseas', 'Yes', 'Hidden'],
+    ],
+    '2024_general wins over 2024_primary, Clark County 32003 is left out, and a hidden 7 never shows',
+  );
+  assert.equal(washoePanel.table!.rows.at(-1)![2]!.missing, true);
 
   // Primary-only fallback prints plain English "primary" in eyebrow
   const washoePrimaryOnly = await darkGoldMailPanels(store, async (alias) =>
@@ -451,7 +481,7 @@ test('Mail and voter-roll cohort panels enforce k>=11 suppression, ISO snapshot 
       ? [
           {
             Year: 2024, State_Abbr: 'NV', county_fips_2022: '32031', election_id: '2024_primary',
-            metric_kind: 'cure_status', metric_value: 'cured', ballot_records: 88, k_suppressed: false,
+            metric_kind: 'cure_status', metric_value: 'CURED', ballot_records: 88, k_suppressed: false,
           },
         ]
       : [],
@@ -488,9 +518,9 @@ test('Mail and voter-roll cohort panels enforce k>=11 suppression, ISO snapshot 
   assert.match(utPanels[0]!.eyebrow, /2024-10-01/, 'ISO snapshot date wins over ALL_SUPPRESSED');
   assert.doesNotMatch(JSON.stringify(utPanels[0]), /ALL_SUPPRESSED/, 'raw ALL_SUPPRESSED sentinel must never appear in UT panel text');
   const smallRow = utPanels[0]!.table!.rows.find((r) => r[0]!.text === 'OTHER_SMALL')!;
-  assert.equal(smallRow[1]!.text, 'Hidden (< 11)');
+  assert.equal(smallRow[1]!.text, 'Hidden');
   assert.equal(smallRow[1]!.missing, true);
-  assert.ok(utPanels[0]!.table!.rows.some((r) => r[0]!.text === 'Hidden small groups (< 11)'));
+  assert.ok(utPanels[0]!.table!.rows.some((r) => r[0]!.text === 'Small groups, put together'));
   assert.match(utPanels[0]!.note ?? '', /Never add.*official monthly voter-removal totals/i);
 });
 
@@ -602,16 +632,17 @@ test('District detail & DistrictPage render Manski bounds, ShowNumbersToggle, Co
   );
   assert.match(defaultHtml, /Show the numbers/);
   assert.match(defaultHtml, /119th Congress/);
-  assert.match(defaultHtml, /2020 Census voting-age population \(18\+\)/);
+  assert.match(defaultHtml, /ZIP code areas and adults from the 2020 Census/);
   assert.match(defaultHtml, /72\.5%/);
   assert.match(defaultHtml, /36\.2% to 63\.8%/);
-  assert.match(defaultHtml, /3 ZIP code areas here disagreed between 2020 Census block counts and HUD/);
+  assert.match(defaultHtml, /72\.5% of its adults live in ZIP codes that lie wholly inside it\. But 14 ZIP codes cross its border, and 2\.00% of its adults live outside any ZIP code area/);
+  assert.match(defaultHtml, /For 3 ZIP codes here, the housing department’s list and the 2020 Census don’t agree/);
   assert.match(defaultHtml, /href="\/data\/cd-zcta-manski-bounds"/);
   assert.match(defaultHtml, /href="\/data\/mart-8-cd-rollups-cvr-forensics"/);
   assert.doesNotMatch(defaultHtml, /data-testid="district-manski-numbers"/);
   assert.doesNotMatch(defaultHtml, /\bNaN\b|\bundefined\b/);
 
-  // Expanded Show the numbers reveals technical Manski numbers and source table details
+  // Show the numbers adds the counts behind the card and the name of the table
   const expandedHtml = renderAt(
     React.createElement<DistrictPageProps>(DistrictPage, { initialData: detail, initialShowNumbers: true }),
     '/places/ca/districts/1',
@@ -620,6 +651,8 @@ test('District detail & DistrictPage render Manski bounds, ShowNumbersToggle, Co
   assert.match(expandedHtml, /Hide the numbers/);
   assert.match(expandedHtml, /data-testid="district-manski-numbers"/);
   assert.match(expandedHtml, /590,000/);
+  const words = expandedHtml.replace(/<[^>]*>/g, ' ');
+  assert.doesNotMatch(words.replace(/cd-zcta-manski-bounds/g, '').replace('ZIP-to-district Manski bounds', ''), /Manski|ZCTA|\bVAP\b|identification bounds|point estimate/i, 'plain words only');
   assert.match(expandedHtml, /Source: mart-8-cd-rollups-cvr-forensics/);
 
   // Pre-cutover graceful fallback: cd-zcta-manski-bounds absent in catalog and loader returns []
@@ -686,9 +719,8 @@ test('District detail & DistrictPage render Manski bounds, ShowNumbersToggle, Co
     '/places/ak/districts/at-large',
     '/places/:state/districts/:code',
   );
-  assert.match(akHtml, /2020 Census blocks outside ZIP code areas/);
-  assert.match(akHtml, /no ZIP code area crosses this district’s border/);
-  assert.doesNotMatch(akHtml, /Because ZIP code areas cross congressional district lines/);
+  assert.match(akHtml, /No ZIP code crosses its border\. But 8\.00% of its adults live outside any ZIP code area on the Census map/);
+  assert.doesNotMatch(akHtml, /ZIP codes? cross(es)? its border, and/);
 
   const dcDetail = await buildDistrictDetail(postStore, 'DC', 'at-large', 2024, atLargeLoader);
   assert.ok(dcDetail);
@@ -703,8 +735,8 @@ test('District detail & DistrictPage render Manski bounds, ShowNumbersToggle, Co
     '/places/dc/districts/at-large',
     '/places/:state/districts/:code',
   );
-  assert.match(dcHtml, /All 53 ZIP code areas covering District of Columbia, at large sit wholly inside it/);
-  assert.doesNotMatch(dcHtml, /cross congressional district lines|outside ZIP code areas/);
+  assert.match(dcHtml, /No ZIP code crosses its border\. So numbers by ZIP code add up exactly\./);
+  assert.doesNotMatch(dcHtml, /outside any ZIP code area|A number by ZIP code can’t say/);
 });
 
 test('Express sources.ts and static sources.ts export identical symbols including loadOptionalParquetTable', () => {

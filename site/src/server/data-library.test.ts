@@ -203,7 +203,7 @@ test('TABLE_EXTRA_WARNINGS does not duplicate warnings already present in catalo
   ]);
   assert.equal(buildTableDetail(catalog, 'me-absentee-panel-cohorts')!.warnings.length, 1);
   assert.equal(buildTableDetail(catalog, 'federated-cisa-dotgov-coverage')!.warnings.length, 1);
-  // Existing LegiScan/NCSL note lacks proposed-vs-enacted separation, so the extra warning is appended.
+  // Existing LegiScan/NCSL note doesn't say that a bill isn't a law, so the extra warning is appended.
   assert.equal(buildTableDetail(catalog, 'state-election-legislation')!.warnings.length, 2);
-  assert.match(buildTableDetail(catalog, 'state-election-legislation')!.warnings[1]!, /Proposed bills and enacted laws stay strictly separate/);
+  assert.match(buildTableDetail(catalog, 'state-election-legislation')!.warnings[1]!, /introduced bill is not enacted law/);
 });

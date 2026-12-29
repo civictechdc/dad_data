@@ -27,15 +27,15 @@ const TABLE_EXTRA_WARNINGS: Record<string, { match: RegExp; text: string }> = {
   },
   'me-absentee-panel-cohorts': {
     match: /never add.*official.*absentee|do_not_union_with_me_absentee_summary/i,
-    text: 'Never add these snapshot cohort counts to Maine’s official county absentee totals, because both track the same ballots. Groups under 11 ballots and cells that could reveal them by subtraction stay hidden, never shown as zero.',
+    text: 'Never add these to Maine’s official county absentee totals, because both count the same ballots. Groups under 11, and groups that would reveal them by subtraction, are hidden and never shown as zero.',
   },
   'ut-nvra-panel-cohorts': {
     match: /never add.*official.*removal|do_not_union_with_ut_nvra_monthly/i,
-    text: 'Never add these snapshot cohort counts to Utah’s official monthly voter-removal totals, because both track the same removals. Groups under 11 removals and cells that could reveal them by subtraction stay hidden, never shown as zero.',
+    text: 'Never add these to Utah’s official monthly voter-removal totals, because both count the same voters. Groups under 11, and groups that would reveal them by subtraction, are hidden and never shown as zero.',
   },
   'nv-washoe-mail-cure-transit': {
     match: /under 11.*hidden|k_suppressed/i,
-    text: 'Covers Washoe County, Nevada only. Groups under 11 records and cells that could reveal them by subtraction stay hidden, never shown as zero, and send-to-return days include time a ballot spent at a voter’s home.',
+    text: 'Covers Washoe County, Nevada only. Groups under 11, and groups that would reveal them by subtraction, are hidden and never shown as zero. The days include the time a ballot spent at the voter’s home.',
   },
   'federated-cisa-dotgov-coverage': {
     match: /cybersecurity score|does not (?:measure|evaluate) (?:website |office )?(?:cyber)?security/i,
@@ -43,11 +43,11 @@ const TABLE_EXTRA_WARNINGS: Record<string, { match: RegExp; text: string }> = {
   },
   'state-election-legislation': {
     match: /proposed.*enacted|introduced bill is not (?:enacted )?law/i,
-    text: 'Proposed bills and enacted laws stay strictly separate — an introduced bill is not enacted law. LegiScan (CC BY 4.0) and the National Conference of State Legislatures (NCSL) choose election bills with different rules, so both counts appear side by side.',
+    text: 'An introduced bill is not enacted law. LegiScan (CC BY 4.0) and the National Conference of State Legislatures (NCSL) choose election bills by different rules, and LegiScan’s numbers put all bills of a two-year session in its first year. So the two can be far apart.',
   },
   'federal-voting-judges-summary': {
     match: /alongside.*(?:never|not).*explanation|court context only/i,
-    text: 'Shows Article III active and senior judge counts and appointing-president party shares alongside federal voting-rights filings (FJC NOS 441) as court context only, never as an explanation for why cases were filed or how courts ruled.',
+    text: 'Shows how many judges there are, and which party’s president appointed them, alongside federal voting-rights lawsuits. The judges are context only. The numbers don’t say why a lawsuit was filed or how a court ruled.',
   },
 };
 
