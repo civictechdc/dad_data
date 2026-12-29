@@ -48,6 +48,11 @@ WORDS = [
     (2, "turnout_com", "Able counts by hand"),
     (3, "turnout_com", "None"),
 ]
+# The comments in the government's file for one year alone, where Able's stands on its own row.
+COMMENTS = (
+    "year fipscode field value jurisdiction jurisdictionname jurisdiction_name",
+    [(2018, "0900100000", "F1Comments", "ABLE COUNTS  BY HAND.", None, None, "ABLE")],
+)
 PLACES = {
     "survey_listed_places": (
         (
@@ -109,7 +114,7 @@ def project():
     return load_project(ROOT / "project.ddk.json")
 
 
-CHANGES = ["survey_changed_values", "survey_missing_answers"]
+CHANGES = ["survey_changed_values", "survey_changed_words", "survey_missing_answers"]
 
 
 def build(project, folder: Path, made=CHANGES, moved=MOVED, sums=SUMS, zeros=ZEROS):
@@ -125,6 +130,7 @@ def build(project, folder: Path, made=CHANGES, moved=MOVED, sums=SUMS, zeros=ZER
         "survey_moved_rows": ("line eavs_row_id numbers_are_on columns", numbered(moved)),
         "survey_added_up_again": ("year state total parts", sums),
         "survey_zeros_2006": ("line column state counties", numbered(zeros)),
+        "survey_comments": COMMENTS,
     } | PLACES
     files = {}
     for name, (columns, rows) in raw.items():
@@ -271,6 +277,30 @@ def test_each_change_says_where_the_number_was_and_why(built) -> None:
     )
     # Echo has no code either, but it is another place.
     assert "2016" not in changed[DELTA, "remov_tot"]["evidence"]
+
+
+def test_each_moved_text_says_where_it_was_and_whose_it_is(built) -> None:
+    tables, _ = built
+    changed = {row["eavs_row_id"]: row for row in tables["survey_changed_words"]}
+    found = {
+        key: (row["question"], row["filed_words"], row["words"], row["filed_on"], row["belongs_to"])
+        for key, row in changed.items()
+    }
+    # Able's own row says N/A, which is no answer.
+    assert found == {
+        ABLE: ("turnout_com", None, "Able counts by hand", BAKER, None),
+        BAKER: ("turnout_com", "Able counts by hand", None, ABLE, ABLE),
+    }
+    assert changed[ABLE]["evidence"] == (
+        "The federal file has this office's words on the row of Baker. "
+        "That row also has 1 of this office's numbers. "
+        "The federal file for 2018 alone has the words on this office's row."
+    )
+    assert changed[BAKER]["evidence"] == (
+        "The words on this office's row belong to Able. "
+        "This office's own answers are on the row of Able, which has no words here. "
+        "That row also has 1 of this office's numbers."
+    )
 
 
 def test_missing_answers_are_counted_by_reason(built) -> None:

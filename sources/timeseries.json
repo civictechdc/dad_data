@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "What each local election office told the federal Election Administration and Voting Survey from 2004 to 2024, with one row for each office and election and one column for each question.",
-    "limitations": "A question that an office didn't answer is empty. survey_missing_answers counts why. The numbers are as filed, except those that survey_changed_values lists. Numbers that look wrong are in it too."
+    "limitations": "A question that an office didn't answer is empty. survey_missing_answers counts why. The numbers are as filed, except those that survey_changed_values lists, and so are the words, except those in survey_changed_words. Numbers that look wrong are in it too."
   },
   "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.eac.gov/research-and-data/studies-and-reports"}],
   "schema": [
