@@ -223,84 +223,113 @@ def build_fl_evid_hourly_checkins(
                 f"sqlite={sq_tot} vs 5min={evid_tot}"
             )
 
-    by_day: dict[tuple[int, str, str], list[tuple[Any, ...]]] = {}
-    for row in hourly_rows:
-        by_day.setdefault((int(row[0]), str(row[2]), str(row[5])), []).append(row)
+    by_day: dict[tuple[int, str, str], list[int]] = {}
+    by_cy: dict[tuple[int, str], list[int]] = {}
+    for idx, row in enumerate(hourly_rows):
+        by_day.setdefault((int(row[0]), str(row[2]), str(row[5])), []).append(idx)
+        by_cy.setdefault((int(row[0]), str(row[2])), []).append(idx)
 
-    out_rows: list[dict[str, Any]] = []
-    for day_key in sorted(by_day.keys()):
-        grp = sorted(by_day[day_key], key=lambda r: int(r[6]))
-        tots = [int(r[9]) for r in grp]
-        suppressed = [0 < t < min_k for t in tots]
-        if sum(suppressed) == 1 and len(grp) > 1:
-            cands = [(t, i) for i, t in enumerate(tots) if t > 0 and not suppressed[i]]
+    suppressed = [0 < int(r[9]) < min_k for r in hourly_rows]
+    # Pass 1: county-day complementary suppression (no multi-hour day left with n_sup == 1).
+    for idxs in by_day.values():
+        if len(idxs) > 1 and sum(suppressed[i] for i in idxs) == 1:
+            cands = [
+                (int(hourly_rows[i][9]), i)
+                for i in idxs
+                if int(hourly_rows[i][9]) > 0 and not suppressed[i]
+            ]
             if cands:
                 suppressed[min(cands)[1]] = True
 
-        for r, is_sup in zip(grp, suppressed, strict=True):
-            yr, st, fips, ccode, cname, vdate, hr = (
-                int(r[0]),
-                str(r[1]),
-                str(r[2]),
-                str(r[3]),
-                str(r[4]),
-                str(r[5]),
-                int(r[6]),
-            )
-            n_loc, n_5m, raw_tot, raw_a7 = int(r[7]), int(r[8]), int(r[9]), int(r[10])
-            any_demo_sup = bool(r[11]) or is_sup
-            raw_demos = [r[12], r[13], r[14], r[15]]
-
-            if is_sup:
-                pub_tot, pub_a7, demo_sup = None, None, True
-                pub_demos: list[int | None] = [None, None, None, None]
-            else:
-                pub_tot = raw_tot
-                a7_ok = raw_a7 == 0 or (
-                    raw_a7 >= min_k and (raw_tot - raw_a7 == 0 or raw_tot - raw_a7 >= min_k)
+    # Pass 2: county-year complementary suppression (no county-year left with n_sup == 1,
+    # e.g., when a single 1-hour day is the sole suppressed hour in that county-year).
+    for idxs in by_cy.values():
+        if len(idxs) > 1 and sum(suppressed[i] for i in idxs) == 1:
+            cands = [
+                (int(hourly_rows[i][9]), i)
+                for i in idxs
+                if int(hourly_rows[i][9]) > 0 and not suppressed[i]
+            ]
+            if cands:
+                pick = min(cands)[1]
+                suppressed[pick] = True
+                # If the chosen complementary hour sits on a multi-hour day that now has n_sup == 1,
+                # suppress one more hour on that day so multi-hour day marginals also stay safe.
+                pick_day = (
+                    int(hourly_rows[pick][0]),
+                    str(hourly_rows[pick][2]),
+                    str(hourly_rows[pick][5]),
                 )
-                pub_a7 = raw_a7 if a7_ok else None
-                demo_ok = not any_demo_sup and all(
-                    v is not None
-                    and (
-                        int(v) == 0
-                        or (
-                            int(v) >= min_k and (raw_tot - int(v) == 0 or raw_tot - int(v) >= min_k)
-                        )
-                    )
-                    for v in raw_demos
-                )
-                demo_sup = not demo_ok
-                pub_demos = [int(v) for v in raw_demos] if demo_ok else [None, None, None, None]
+                day_idxs = by_day[pick_day]
+                if len(day_idxs) > 1 and sum(suppressed[i] for i in day_idxs) == 1:
+                    day_cands = [
+                        (int(hourly_rows[i][9]), i)
+                        for i in day_idxs
+                        if int(hourly_rows[i][9]) > 0 and not suppressed[i]
+                    ]
+                    if day_cands:
+                        suppressed[min(day_cands)[1]] = True
 
-            sq_tot = sqlite_by_cy.get((yr, ccode))
-            ev_tot = evid_by_cy.get((yr, ccode))
-            out_rows.append(
-                {
-                    "election_year": yr,
-                    "state_abbr": st,
-                    "county_fips_2022": fips,
-                    "county_code": ccode,
-                    "county_name": cname,
-                    "voting_date": vdate,
-                    "bucket_hour_local": hr,
-                    "n_polling_locations": n_loc,
-                    "n_5min_buckets": n_5m,
-                    "total_checkins": pub_tot,
-                    "after_7pm_checkins": pub_a7,
-                    "k_suppressed": bool(is_sup),
-                    "suppression_kind": "k11_suppressed" if is_sup else "none",
-                    "demographic_suppressed": bool(demo_sup),
-                    "white_checkins_k11": pub_demos[0],
-                    "black_checkins_k11": pub_demos[1],
-                    "hispanic_checkins_k11": pub_demos[2],
-                    "asian_other_unknown_checkins_k11": pub_demos[3],
-                    "sqlite_county_year_total": sq_tot,
-                    "sqlite_county_year_diff": (
-                        sq_tot - ev_tot if sq_tot is not None and ev_tot is not None else None
-                    ),
-                }
+    out_rows: list[dict[str, Any]] = []
+    for r, is_sup in zip(hourly_rows, suppressed, strict=True):
+        yr, st, fips, ccode, cname, vdate, hr = (
+            int(r[0]),
+            str(r[1]),
+            str(r[2]),
+            str(r[3]),
+            str(r[4]),
+            str(r[5]),
+            int(r[6]),
+        )
+        n_loc, n_5m, raw_tot, raw_a7 = int(r[7]), int(r[8]), int(r[9]), int(r[10])
+        any_demo_sup = bool(r[11]) or is_sup
+        raw_demos = [r[12], r[13], r[14], r[15]]
+
+        if is_sup:
+            pub_n5m, pub_tot, pub_a7, demo_sup = None, None, None, True
+            pub_demos: list[int | None] = [None, None, None, None]
+        else:
+            pub_n5m = n_5m
+            pub_tot = raw_tot
+            a7_ok = raw_a7 == 0 or (
+                raw_a7 >= min_k and (raw_tot - raw_a7 == 0 or raw_tot - raw_a7 >= min_k)
             )
+            pub_a7 = raw_a7 if a7_ok else None
+            demo_ok = not any_demo_sup and all(
+                v is not None
+                and (
+                    int(v) == 0
+                    or (int(v) >= min_k and (raw_tot - int(v) == 0 or raw_tot - int(v) >= min_k))
+                )
+                for v in raw_demos
+            )
+            demo_sup = not demo_ok
+            pub_demos = [int(v) for v in raw_demos] if demo_ok else [None, None, None, None]
+
+        sq_tot = sqlite_by_cy.get((yr, ccode))
+        out_rows.append(
+            {
+                "election_year": yr,
+                "state_abbr": st,
+                "county_fips_2022": fips,
+                "county_code": ccode,
+                "county_name": cname,
+                "voting_date": vdate,
+                "bucket_hour_local": hr,
+                "n_polling_locations": n_loc,
+                "n_5min_buckets": pub_n5m,
+                "total_checkins": pub_tot,
+                "after_7pm_checkins": pub_a7,
+                "k_suppressed": bool(is_sup),
+                "suppression_kind": "k11_suppressed" if is_sup else "none",
+                "demographic_suppressed": bool(demo_sup),
+                "white_checkins_k11": pub_demos[0],
+                "black_checkins_k11": pub_demos[1],
+                "hispanic_checkins_k11": pub_demos[2],
+                "asian_other_unknown_checkins_k11": pub_demos[3],
+                "sqlite_county_year_total": sq_tot,
+            }
+        )
 
     tbl = table_from_rows(out_rows, FL_EVID_HOURLY_CHECKINS_SCHEMA)
     _write_table_deterministic(tbl, out_path, FL_EVID_HOURLY_CHECKINS_SCHEMA)

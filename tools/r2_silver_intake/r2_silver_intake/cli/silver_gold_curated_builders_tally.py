@@ -74,11 +74,19 @@ def _parse_openelections_member(
     return None
 
 
+def _classify_openelections_trust(source_r2_key: str, pq_name: str) -> str:
+    """Classify OpenElections / jcervas tar bundles cleanly as civic_or_academic_reference."""
+    combined = f"{source_r2_key} {pq_name}".lower()
+    if any(tok in combined for tok in ("openelections", "openelex", "jcervas")):
+        return "civic_or_academic_reference"
+    return infer_source_trust(source_r2_key or pq_name)
+
+
 def build_openelections_county_summary(
     tar_bundle_paths: Sequence[Path], out_path: Path
 ) -> dict[str, Any]:
     """Build cleaned, deduplicated OpenElections + House county summary from curated tar_bundles."""
-    seen_jcervas_members: set[str] = set()
+    seen_leaf_members: set[str] = set()
     buckets: dict[tuple[Any, ...], dict[str, Any]] = {}
 
     with open_curated_duckdb() as con:
@@ -111,21 +119,23 @@ def build_openelections_county_summary(
                 WHERE {" AND ".join(where_parts)}
                 GROUP BY 1, 2, 3, 4, 5, 6, 7
             """
-            file_jcervas_seen: set[str] = set()
+            file_leaves_seen: set[str] = set()
             for src_r2, src_mem, raw_st, raw_cty, raw_off, raw_pty, raw_v, n_rows in con.execute(
                 sql
             ).fetchall():
-                if is_jcervas and src_mem in seen_jcervas_members:
+                leaf = str(src_mem).replace("\\", "/").rsplit("/", 1)[-1].lower()
+                if leaf and leaf in seen_leaf_members:
                     continue
                 parsed = _parse_openelections_member(str(src_mem), fallback_state=str(raw_st))
                 if parsed is None:
                     continue
-                if is_jcervas:
-                    file_jcervas_seen.add(str(src_mem))
+                if leaf:
+                    file_leaves_seen.add(leaf)
                 yr, st, ekey, etype, grain = parsed
                 if is_non_contest_office(raw_off):
                     continue
-                cty_clean = re.sub(r"\s+", " ", str(raw_cty or "").strip())
+                cty_clean = re.sub(r"[_]+", " ", str(raw_cty or ""))
+                cty_clean = re.sub(r"\s+", " ", cty_clean).strip()
                 if (
                     not cty_clean
                     or is_subtotal_label(cty_clean)
@@ -135,6 +145,8 @@ def build_openelections_county_summary(
                 cty_norm = re.sub(
                     r"\s+(?:County|Parish|Borough)$", "", cty_clean, flags=re.I
                 ).upper()
+                if st == "TX" and cty_norm == "LASALLE":
+                    cty_norm = "LA SALLE"
                 votes_int = parse_clean_votes(raw_v)
                 if votes_int is None:
                     continue
@@ -148,7 +160,8 @@ def build_openelections_county_summary(
                     grain,
                     normalize_office_canonical(raw_off),
                     normalize_party_canonical(raw_pty),
-                    infer_source_trust(str(src_r2) or pq_path.name),
+                    _classify_openelections_trust(str(src_r2), pq_path.name),
+                    is_jcervas,
                 )
                 cur = buckets.get(bkey)
                 if cur is None:
@@ -161,13 +174,25 @@ def build_openelections_county_summary(
                     cur["votes"] += tot_v
                     cur["members"].add(str(src_mem))
                     cur["r2_keys"].add(str(src_r2) or pq_path.name)
-            seen_jcervas_members.update(file_jcervas_seen)
+            seen_leaf_members.update(file_leaves_seen)
 
-    county_grain_present = {(k[0], k[1], k[2], k[4]) for k in buckets if k[5] == "county"}
+    county_grain_present = {
+        (k[0], k[1], k[2], k[4]) for k in buckets if k[5] == "county" and not k[9]
+    }
+    oe_general_house_present = {
+        (k[0], k[1], k[4]) for k in buckets if not k[9] and k[3] == "general" and k[6] == "US_HOUSE"
+    }
     final_agg: dict[tuple[int, str, str, str, str, str], dict[str, Any]] = {}
     for bkey, info in buckets.items():
-        yr, st, ekey, etype, cty_norm, grain, off_can, pty_can, trust = bkey
-        if grain == "precinct" and (yr, st, ekey, cty_norm) in county_grain_present:
+        yr, st, ekey, etype, cty_norm, grain, off_can, pty_can, trust, is_jc = bkey
+        if not is_jc and grain == "precinct" and (yr, st, ekey, cty_norm) in county_grain_present:
+            continue
+        if (
+            is_jc
+            and etype == "general"
+            and off_can == "US_HOUSE"
+            and (yr, st, cty_norm) in oe_general_house_present
+        ):
             continue
         pk = (yr, st, cty_norm, off_can, pty_can, trust)
         cur = final_agg.setdefault(

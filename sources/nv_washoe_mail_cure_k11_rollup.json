@@ -22,8 +22,8 @@
           "value": {
             "by_hand": true,
             "format": "parquet",
-            "sha256": "870ea887d137356d9ba48e3b6226918b579813d301a28c02809c1ea6882c29c0",
-            "mirror_key": "raw/dad_data_mirrors/870ea887d137356d9ba48e3b6226918b579813d301a28c02809c1ea6882c29c0/nv_washoe_election_cure_status_k11.parquet"
+            "sha256": "ae4b8866b1ff84e30725e900a552ad6e946589f397def24a5ba0994d3c4ca95b",
+            "mirror_key": "raw/dad_data_mirrors/ae4b8866b1ff84e30725e900a552ad6e946589f397def24a5ba0994d3c4ca95b/nv_washoe_election_cure_status_k11.parquet"
           }
         }
       ]

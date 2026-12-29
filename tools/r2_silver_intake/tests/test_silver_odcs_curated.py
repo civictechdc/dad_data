@@ -554,8 +554,218 @@ def test_tx_vtd_and_geojson_and_ces_and_ga_rla_and_fl_evid_offline_builders(tmp_
     ev_by_hr = {r["bucket_hour_local"]: r for r in pq.read_table(ev_out).to_pylist()}
     # Hour 7 (5 < 11) -> primary suppressed; Hour 8 (50, next smallest) -> complementary suppressed!
     assert ev_by_hr[7]["k_suppressed"] is True and ev_by_hr[7]["total_checkins"] is None
+    assert ev_by_hr[7]["n_5min_buckets"] is None
     assert ev_by_hr[8]["k_suppressed"] is True and ev_by_hr[8]["total_checkins"] is None
+    assert ev_by_hr[8]["n_5min_buckets"] is None
     assert ev_by_hr[9]["k_suppressed"] is False and ev_by_hr[9]["total_checkins"] == 120
+    assert ev_by_hr[9]["n_5min_buckets"] == 1
+    assert "sqlite_county_year_diff" not in pq.read_schema(ev_out).names
+
+
+def test_p0_1_openelections_leaf_dedup_underscore_counties_and_jcervas_overlap(
+    tmp_path: Path,
+) -> None:
+    """P0-1 planted controls: cross-bundle leaf dedup, underscore/LaSalle, jcervas US_HOUSE."""
+    # Bundle A & Bundle B carry the same TX county CSV under different directory prefixes.
+    oe_a = _write_pq(
+        tmp_path / "openelections_2025_2026_delta__a841e878b890.parquet",
+        {
+            "county": ["LaSalle", "Jim_Hogg", "La Salle"],
+            "office": ["Governor", "U.S. Representative", "U.S. Representative"],
+            "party": ["REP", "DEM", "REP"],
+            "votes": ["1000", "400", "700"],
+            "source_member": ["tx/2026/20261103__tx__general__county.csv"] * 3,
+            "source_r2_key": ["raw/openelections_2025_2026_top_level_delta.tar.gz"] * 3,
+        },
+    )
+    oe_b = _write_pq(
+        tmp_path / "openelections_dec24_delta_tx_2026__dd8933dad35c.parquet",
+        {
+            "county": ["LaSalle", "Jim_Hogg", "La Salle"],
+            "office": ["Governor", "U.S. Representative", "U.S. Representative"],
+            "party": ["REP", "DEM", "REP"],
+            "votes": ["1000", "400", "700"],
+            "source_member": ["2026/20261103__tx__general__county.csv"] * 3,
+            "source_r2_key": ["raw/openelections_2026_12_24/oe_tx_2026_dec24.tar.gz"] * 3,
+        },
+    )
+    # UT bundle with Box_Elder underscore county & both county + precinct CSVs (precinct must drop!)
+    oe_ut = _write_pq(
+        tmp_path / "openelections_dec24_delta_ut_2026__0a883b7cc6a0.parquet",
+        {
+            "county": ["Box_Elder", "Box Elder"],
+            "office": ["U.S. House", "U.S. House"],
+            "party": ["REP", "REP"],
+            "votes": ["500", "500"],
+            "source_member": [
+                "2026/20261103__ut__general__county.csv",
+                "2026/20261103__ut__general__box_elder__precinct.csv",
+            ],
+            "source_r2_key": ["raw/openelections_2026_12_24/oe_ut_2026_dec23.tar.gz"] * 2,
+        },
+    )
+    # jcervas overlapping TX/UT US_HOUSE (must be suppressed!) + non-overlapping KY (must stay!)
+    jc = _write_pq(
+        tmp_path / "tier17_github_tally_ncs3_jcervas_202__b031b44897b2.parquet",
+        {
+            "state": ["TX", "UT", "KY"],
+            "county": ["Jim Hogg", "Box Elder", "Fayette"],
+            "office": ["US House", "US House", "US House"],
+            "party": ["DEM", "REP", "DEM"],
+            "votes": ["400", "500", "9000"],
+            "source_member": [
+                "TX_2026_house_precinct.csv",
+                "UT_2026_house_precinct.csv",
+                "KY_2026_house_precinct.csv",
+            ],
+            "source_r2_key": ["raw/tier17_github_tally_ncs3/jcervas_2026_37states/jc.tar.gz"] * 3,
+        },
+    )
+    out = tmp_path / "silver_openelections_county_summary.parquet"
+    build_openelections_county_summary([oe_a, oe_b, oe_ut, jc], out)
+    rows = pq.read_table(out).to_pylist()
+    by_key = {(r["State_Abbr"], r["county_name"], r["office_canonical"]): r for r in rows}
+
+    # Every row classified as civic_or_academic_reference (never official_or_primary!)
+    assert {r["source_trust"] for r in rows} == {"civic_or_academic_reference"}
+    # Leaf dedup prevents 2x inflation on TX Governor; LaSalle -> LA SALLE!
+    assert by_key[("TX", "LA SALLE", "GOVERNOR")]["total_votes"] == 1000
+    assert by_key[("TX", "LA SALLE", "US_HOUSE")]["total_votes"] == 700
+    # Jim_Hogg -> JIM HOGG and jcervas overlapping TX US_HOUSE suppressed (1x = 400, not 800)!
+    assert by_key[("TX", "JIM HOGG", "US_HOUSE")]["total_votes"] == 400
+    # Box_Elder -> BOX ELDER, precinct CSV suppressed by county CSV, and jcervas suppressed (500)!
+    assert by_key[("UT", "BOX ELDER", "US_HOUSE")]["total_votes"] == 500
+    # Non-overlapping jcervas KY US_HOUSE preserved cleanly!
+    assert by_key[("KY", "FAYETTE", "US_HOUSE")]["total_votes"] == 9000
+
+
+def test_p1_1_fl_evid_county_year_complementary_and_gate_hardening(tmp_path: Path) -> None:
+    """P1-1 planted negative controls: 1-hour-day county-year suppression + hardened validator."""
+    from r2_silver_intake.cli.silver_gold_curated_schemas import (
+        FL_EVID_HOURLY_CHECKINS_SCHEMA,
+        validate_curated_topic_parquet,
+    )
+
+    # County-year with a 1-hour day (5 check-ins, primary suppressed) + a 2nd day with 3 hours.
+    # County-year Pass 2 MUST suppress a second hour (and a third on that multi-hour day) so neither
+    # county-year nor any multi-hour county-day has n_sup == 1!
+    ev5 = _write_pq(
+        tmp_path / "evid_1hr.parquet",
+        {
+            "county_fips_2022": ["12001"] * 4,
+            "state_abbr": ["FL"] * 4,
+            "county_code": ["ALA"] * 4,
+            "county_name": ["Alachua County"] * 4,
+            "election_year": [2016] * 4,
+            "voting_date": ["2016-10-24", "2016-10-25", "2016-10-25", "2016-10-25"],
+            "polling_location": ["Lib"] * 4,
+            "bucket_5min_local": ["07:55", "08:00", "09:00", "19:05"],
+            "bucket_hour_local": [7, 8, 9, 19],
+            "after_7pm_flag": [False, False, False, True],
+            "total_checkins": [5, 30, 80, 100],
+            "after_7pm_checkins": [0, 0, 0, 4],  # 4 in [1, 10] MUST be masked to NULL!
+            "white_checkins_k11": [None, 20, 50, 60],
+            "black_checkins_k11": [None, 10, 30, 40],
+            "hispanic_checkins_k11": [None, 0, 0, 0],
+            "asian_other_unknown_checkins_k11": [None, 0, 0, 0],
+            "demographic_suppressed_flag": [True, False, False, False],
+        },
+    )
+    evsq = _write_pq(
+        tmp_path / "evid_sq.parquet",
+        {
+            "source_r2_key": ["raw/fl/evid.sqlite3"],
+            "source_sha256": ["a" * 64],
+            "source_table": ["evid"],
+            "county": ["ALA"],
+            "location_or_precinct": ["Lib"],
+            "election_label": ["2016"],
+            "time_bucket_5min": ["2000-01-01 08:00:00"],
+            "status_label": [""],
+            "checkin_count": [215],
+        },
+    )
+    ev_out = tmp_path / "silver_fl_evid_hourly_checkins.parquet"
+    build_fl_evid_hourly_checkins(ev5, evsq, ev_out)
+    rows = pq.read_table(ev_out).to_pylist()
+    assert sum(1 for r in rows if r["k_suppressed"]) >= 2
+    by_dh = {(r["voting_date"], r["bucket_hour_local"]): r for r in rows}
+    assert by_dh[("2016-10-24", 7)]["k_suppressed"] is True
+    assert by_dh[("2016-10-24", 7)]["n_5min_buckets"] is None
+    # Hour 19 had after_7pm_checkins=4 (in [1, 10]), so after_7pm_checkins MUST stay NULL!
+    assert by_dh[("2016-10-25", 19)]["k_suppressed"] is False
+    assert by_dh[("2016-10-25", 19)]["after_7pm_checkins"] is None
+
+    # Validator negative controls: after_7pm_checkins=4, non-null n_5min_buckets, n_sup=1.
+    bad_rows = [dict(r) for r in rows]
+    bad_rows[-1]["after_7pm_checkins"] = 4
+    bad_pq = tmp_path / "bad_a7.parquet"
+    pq.write_table(pa.Table.from_pylist(bad_rows, schema=FL_EVID_HOURLY_CHECKINS_SCHEMA), bad_pq)
+    with pytest.raises(ValueError, match="after_7pm_checkins"):
+        validate_curated_topic_parquet("silver_fl_evid_hourly_checkins", bad_pq)
+
+    bad_n5m = [dict(r) for r in rows]
+    bad_n5m[0]["n_5min_buckets"] = 5
+    bad_n5m_pq = tmp_path / "bad_n5m.parquet"
+    pq.write_table(pa.Table.from_pylist(bad_n5m, schema=FL_EVID_HOURLY_CHECKINS_SCHEMA), bad_n5m_pq)
+    with pytest.raises(ValueError, match="n_5min_buckets"):
+        validate_curated_topic_parquet("silver_fl_evid_hourly_checkins", bad_n5m_pq)
+
+    bad_nsup = [dict(r) for r in rows]
+    for r in bad_nsup[1:]:
+        r["k_suppressed"] = False
+        r["suppression_kind"] = "none"
+        r["n_5min_buckets"] = 1
+        r["total_checkins"] = 50
+        r["after_7pm_checkins"] = 0
+    bad_nsup_pq = tmp_path / "bad_nsup.parquet"
+    pq.write_table(
+        pa.Table.from_pylist(bad_nsup, schema=FL_EVID_HOURLY_CHECKINS_SCHEMA), bad_nsup_pq
+    )
+    with pytest.raises(ValueError, match="n_sup=1"):
+        validate_curated_topic_parquet("silver_fl_evid_hourly_checkins", bad_nsup_pq)
+
+
+def test_p2_exact_duplicate_columns_and_heterogeneous_failed_rule_count(tmp_path: Path) -> None:
+    """P2-1 & P2-2: exact duplicate columns fail closed AND gate failed_rule_count counts them."""
+    silver = tmp_path / "silver" / "v1"
+    _write_pq(
+        silver / "geojson" / "g.parquet",
+        {
+            "source_r2_key": ["raw/nc/p.geojson"],
+            "source_sha256": ["a" * 64],
+            "feature_index": [0],
+            "feature_id": ["f0"],
+            "geometry_type": ["Point"],
+            "lon_min": [-78.6],
+            "lat_min": [35.7],
+            "lon_max": [-78.6],
+            "lat_max": [35.7],
+            "centroid_lon": [-78.6],
+            "centroid_lat": [35.7],
+            "coords_valid": [True],
+            "properties_json": ["{}"],
+            "geometry_json": ['{"type":"Point","coordinates":[-78.6,35.7]}'],
+        },
+    )
+    # Write a tabular Parquet with exact duplicate column names ["votes", "votes"]!
+    dup_tbl = pa.table(
+        [pa.array(["raw/dup.csv"]), pa.array([10]), pa.array([20])],
+        names=["source_r2_key", "votes", "votes"],
+    )
+    dup_path = silver / "tabular" / "dup_cols.parquet"
+    dup_path.parent.mkdir(parents=True, exist_ok=True)
+    pq.write_table(dup_tbl, dup_path)
+
+    res = validate_heterogeneous_silver_families(silver, families=("tabular",))
+    assert res["verdict"] == "FAIL"
+    assert any(f["check_id"] == "hetero:no-case-collision" for f in res["failures"])
+
+    receipt = run_silver_odcs_quality_gate(
+        silver, engine="duckdb-python", families=["geojson"], include_curated=True
+    )
+    assert receipt["verdict"] == "FAIL"
+    assert receipt["failed_rule_count"] >= 1
 
 
 def test_silver_odcs_gate_include_curated_wiring(tmp_path: Path) -> None:

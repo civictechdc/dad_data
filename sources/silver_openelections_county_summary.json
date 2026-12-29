@@ -22,8 +22,8 @@
           "value": {
             "by_hand": true,
             "format": "parquet",
-            "sha256": "53d1a9a792fc55b71c6569e5a4d80d771ff0326ccb6779d33c19913fe9d2ed86",
-            "mirror_key": "raw/dad_data_mirrors/53d1a9a792fc55b71c6569e5a4d80d771ff0326ccb6779d33c19913fe9d2ed86/silver_openelections_county_summary.parquet"
+            "sha256": "41c1049f3031e65e68c5f4f070967609214f520e4e7e0a865266d44a56f363bf",
+            "mirror_key": "raw/dad_data_mirrors/41c1049f3031e65e68c5f4f070967609214f520e4e7e0a865266d44a56f363bf/silver_openelections_county_summary.parquet"
           }
         }
       ]

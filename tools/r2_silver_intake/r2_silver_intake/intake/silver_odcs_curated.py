@@ -199,11 +199,11 @@ def validate_single_silver_parquet(
             )
         )
 
-    # 1. Per-file case-collision check (DuckDB treats differently cased names as colliding).
+    # 1. Per-file case-collision and exact-duplicate column check.
     seen_lower: dict[str, str] = {}
     for name in col_names:
         low = name.lower()
-        if low in seen_lower and seen_lower[low] != name:
+        if low in seen_lower:
             failures.append(
                 _fail(
                     family,
@@ -212,7 +212,7 @@ def validate_single_silver_parquet(
                     "schema",
                     1,
                     0,
-                    f"{fname} has case-colliding columns {seen_lower[low]!r} and {name!r}.",
+                    f"{fname} has duplicate/case-colliding columns {seen_lower[low]!r} & {name!r}.",
                 )
             )
         else:

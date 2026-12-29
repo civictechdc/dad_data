@@ -110,6 +110,9 @@ def test_curated_and_panel_contracts_are_pinned_leak_free_and_zero_overlap() -> 
             assert not _FORBIDDEN_HOME_RE.search(p.read_text(encoding="utf-8")), f"Leak in {p.name}"
         cdoc = json.loads(contract_path.read_text(encoding="utf-8"))
         assert "_" not in cdoc["description"]["limitations"], f"Underscore in {ans} limitations"
+        if ans == "nv_washoe_mail_cure_transit":
+            assert "UOCAVA" not in cdoc["name"]
+            assert "UOCAVA" not in cdoc["description"]["purpose"]
 
 
 def test_all_new_contracts_pass_ddk_check_project_in_temp_stitch(tmp_path: Path) -> None:
@@ -277,6 +280,128 @@ def test_washoe_mail_ballots_by_status_uses_k11_mirror_and_never_sums_suppressed
         con.execute("SELECT count(*) FROM mail_ballots_by_status WHERE ballots = 9.0").fetchone()[0]
         == 0
     )
+
+
+def test_washoe_mailed_to_accepted_transition_counted_once_end_to_end(tmp_path: Path) -> None:
+    """P0-2 planted regression: multi-snapshot Mailed -> Accepted transitions NEVER 2x inflate."""
+    import pyarrow as pa
+
+    from tools.panel_k11_rollups.exporters import export_nv_washoe_rollups
+
+    # Plant 15 voters who each have BOTH an early Mailed snapshot AND a later Accepted snapshot
+    # (plus a signature_cure row that must be excluded), plus 12 voters who remained Mailed only.
+    rows: list[dict[str, object]] = []
+    for i in range(15):
+        vh = f"{i + 1:064x}"
+        rows.append(
+            {
+                "voter_hmac": vh,
+                "state_abbr": "NV",
+                "county_fips_2022": "32031",
+                "election": "2026_general",
+                "report_type": "mail_ballot_detail",
+                "last_snapshot_date": "2026-10-15",
+                "uocava_flag": False,
+                "voting_method": "Mail",
+                "ballot_status": "Mailed",
+                "cure_status": "NONE",
+                "ballot_mail_date": "2026-10-10",
+                "ballot_returned_date": None,
+            }
+        )
+        rows.append(
+            {
+                "voter_hmac": vh,
+                "state_abbr": "NV",
+                "county_fips_2022": "32031",
+                "election": "2026_general",
+                "report_type": "mail_ballot_detail",
+                "last_snapshot_date": "2026-11-03",
+                "uocava_flag": False,
+                "voting_method": "Mail",
+                "ballot_status": "Accepted",
+                "cure_status": "NONE",
+                "ballot_mail_date": "2026-10-10",
+                "ballot_returned_date": "2026-10-25",
+            }
+        )
+        # Non-detail report_type row for the same voter must be ignored!
+        rows.append(
+            {
+                "voter_hmac": vh,
+                "state_abbr": "NV",
+                "county_fips_2022": "32031",
+                "election": "2026_general",
+                "report_type": "signature_cure",
+                "last_snapshot_date": "2026-11-04",
+                "uocava_flag": False,
+                "voting_method": "Mail",
+                "ballot_status": "Signature Cure Needed",
+                "cure_status": "CURE_NEEDED",
+                "ballot_mail_date": "2026-10-10",
+                "ballot_returned_date": "2026-10-25",
+            }
+        )
+    for i in range(12):
+        vh = f"{i + 100:064x}"
+        rows.append(
+            {
+                "voter_hmac": vh,
+                "state_abbr": "NV",
+                "county_fips_2022": "32031",
+                "election": "2026_general",
+                "report_type": "mail_ballot_detail",
+                "last_snapshot_date": "2026-10-15",
+                "uocava_flag": False,
+                "voting_method": "Mail",
+                "ballot_status": "Mailed",
+                "cure_status": "NONE",
+                "ballot_mail_date": "2026-10-10",
+                "ballot_returned_date": None,
+            }
+        )
+
+    panel_pq = tmp_path / "nv_washoe_mail_panel.parquet"
+    pq.write_table(pa.Table.from_pylist(rows), panel_pq)
+    out_dir = tmp_path / "out"
+    export_nv_washoe_rollups(panel_pq, out_dir)
+
+    ms_pq = out_dir / "nv_washoe_election_method_status_k11.parquet"
+    ms_rows = {r["ballot_status"]: r for r in pq.read_table(ms_pq).to_pylist()}
+    # 15 Accepted + 12 Mailed = 27 total unique voters (NOT 15 + 27 = 42!)
+    assert ms_rows["Accepted"]["distinct_voters"] == 15
+    assert ms_rows["Mailed"]["distinct_voters"] == 12
+    assert ms_rows["Accepted"]["ballot_records"] == 15
+    assert ms_rows["Mailed"]["ballot_records"] == 12
+
+    # Feed directly into answers/tables/mail_ballots_by_status.sql and verify total = 27 (1x)!
+    con = duckdb.connect()
+    _add_duckdb_helpers(con)
+    con.execute(
+        f"""
+        CREATE TABLE dim_county_2022 (county_fips_2022 VARCHAR, county_name VARCHAR);
+        CREATE TABLE mail_elections AS SELECT 'NV' AS "State_Abbr", '2026_general' AS label,
+          '2026_general' AS election_id, DATE '2026-11-03' AS election_date, 2026 AS "Year";
+        CREATE TABLE nv_washoe_mail_k11_rollup AS
+          SELECT TRY_CAST(left(election, 4) AS BIGINT) AS "Year", state_abbr AS "State_Abbr",
+                 county_fips_2022, election, voting_method, ballot_status,
+                 ballot_records, distinct_voters, k_suppressed, suppression_kind
+          FROM read_parquet('{ms_pq}');
+        CREATE TABLE maine_ballots_by_county ("Year" INT, county_fips_2022 VARCHAR, municipality VARCHAR, rec_type VARCHAR, issued_type VARCHAR, req_type VARCHAR, ballot_type VARCHAR, ballot_status VARCHAR, rejection_reason VARCHAR, ballot_count DOUBLE);
+        CREATE TABLE georgia_mail_ballots ("Year" INT, county_fips_2022 VARCHAR, county_name VARCHAR, ballot_style VARCHAR, ballot_status VARCHAR, status_reason VARCHAR, voter_count DOUBLE);
+        CREATE TABLE pa_mail_ballots_by_status ("Year" INT, county_fips_2022 VARCHAR, county_name VARCHAR, application VARCHAR, status VARCHAR, reason VARCHAR, ballots DOUBLE);
+        """
+    )
+    con.execute(f"CREATE TABLE mail_ballots_by_status AS {_answer_sql('mail_ballots_by_status')}")
+    totals = con.execute(
+        """
+        SELECT sum(ballots) FILTER (WHERE is_requested),
+               sum(ballots) FILTER (WHERE is_mailed),
+               sum(ballots) FILTER (WHERE is_counted)
+        FROM mail_ballots_by_status WHERE "State_Abbr" = 'NV'
+        """
+    ).fetchone()
+    assert totals == (27.0, 27.0, 15.0)
 
 
 def test_me_and_ut_panel_cohorts_zero_double_counting_and_fail_closed_masking() -> None:

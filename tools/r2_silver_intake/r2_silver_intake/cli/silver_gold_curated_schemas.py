@@ -5,6 +5,7 @@ Dependency tier: stdlib + PyArrow + ``pii_policy`` + ``gold_bridge``; zero DuckD
 
 from __future__ import annotations
 
+from collections import defaultdict
 import math
 from pathlib import Path
 import re
@@ -150,7 +151,6 @@ FL_EVID_HOURLY_CHECKINS_SCHEMA = pa.schema(
         ("hispanic_checkins_k11", pa.int64()),
         ("asian_other_unknown_checkins_k11", pa.int64()),
         ("sqlite_county_year_total", pa.int64()),
-        ("sqlite_county_year_diff", pa.int64()),
     ]
 )
 
@@ -625,10 +625,16 @@ def validate_curated_topic_parquet(
                     errors.append(f"{fname}.{col} out of [0, 1]: {val}")
                     break
     elif table_name == "silver_fl_evid_hourly_checkins":
+        day_counts: dict[tuple[int, str, str], list[bool]] = defaultdict(list)
+        cy_counts: dict[tuple[int, str], list[bool]] = defaultdict(list)
         for idx, row in enumerate(
             iter_table_rows(
                 tbl.select(
                     [
+                        "election_year",
+                        "county_fips_2022",
+                        "voting_date",
+                        "n_5min_buckets",
                         "k_suppressed",
                         "total_checkins",
                         "after_7pm_checkins",
@@ -641,15 +647,35 @@ def validate_curated_topic_parquet(
                 )
             )
         ):
-            if row["k_suppressed"]:
-                if row["total_checkins"] is not None or row["after_7pm_checkins"] is not None:
-                    errors.append(f"{fname} row {idx} suppressed cell leaks check-in counts")
+            is_sup = bool(row["k_suppressed"])
+            day_counts[
+                (int(row["election_year"]), str(row["county_fips_2022"]), str(row["voting_date"]))
+            ].append(is_sup)
+            cy_counts[(int(row["election_year"]), str(row["county_fips_2022"]))].append(is_sup)
+            if is_sup:
+                if (
+                    row["total_checkins"] is not None
+                    or row["after_7pm_checkins"] is not None
+                    or row["n_5min_buckets"] is not None
+                ):
+                    errors.append(
+                        f"{fname} row {idx} suppressed cell leaks check-in counts or n_5min_buckets"
+                    )
                     break
             else:
                 tot = row["total_checkins"]
                 if tot is None or (0 < tot < DEFAULT_MIN_CELL_K):
                     errors.append(f"{fname} row {idx} unmasked k<{DEFAULT_MIN_CELL_K}: {tot}")
                     break
+                a7 = row["after_7pm_checkins"]
+                if a7 is not None:
+                    if 0 < int(a7) < DEFAULT_MIN_CELL_K:
+                        errors.append(f"{fname} row {idx} leaks small after_7pm_checkins={a7}")
+                        break
+                    rem = int(tot) - int(a7)
+                    if 0 < rem < DEFAULT_MIN_CELL_K:
+                        errors.append(f"{fname} row {idx} leaks small (total-after_7pm)={rem}")
+                        break
             for dcol in (
                 "white_checkins_k11",
                 "black_checkins_k11",
@@ -662,6 +688,14 @@ def validate_curated_topic_parquet(
                 ):
                     errors.append(f"{fname} row {idx} leaks suppressed {dcol}={dv}")
                     break
+        for cy_key, flags in cy_counts.items():
+            if sum(flags) == 1:
+                errors.append(f"{fname} county-year {cy_key} has single suppressed hour (n_sup=1)")
+                break
+        for day_key, flags in day_counts.items():
+            if len(flags) > 1 and sum(flags) == 1:
+                errors.append(f"{fname} county-day {day_key} has single suppressed hour (n_sup=1)")
+                break
     elif table_name == "silver_ga_rla_audit_summary":
         for idx, row in enumerate(iter_table_rows(tbl.select(["n_batches", "abs_diff"]))):
             if int(row["n_batches"]) < 1 or int(row["abs_diff"]) < 0:

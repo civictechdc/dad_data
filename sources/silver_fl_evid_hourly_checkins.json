@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "Hourly early-voting electronic pollbook (EViD) check-ins across 12 Florida counties in 2012 and 2016, rolled up from 5-minute buckets and cross-checked against the Silver SQLite EViD archive.",
-    "limitations": "Read from our SHA-256-pinned Silver-to-Gold mirror Parquet. Hourly check-in counts with fewer than 11 check-ins and complementary disclosure cells are left empty (k_suppressed = true); demographic counts remain hidden whenever any underlying 5-minute bucket is suppressed."
+    "limitations": "Read from our SHA-256-pinned Silver-to-Gold mirror Parquet. Hourly check-in counts and 5-minute bucket counts with fewer than 11 check-ins and complementary disclosure cells (enforced across both county-day and county-year marginals) are left empty (k_suppressed = true); demographic counts remain hidden whenever any underlying 5-minute bucket is suppressed."
   },
   "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://doi.org/10.15139/S3/IOMJDG#silver_fl_evid_hourly_checkins"}],
   "servers": [
@@ -22,8 +22,8 @@
           "value": {
             "by_hand": true,
             "format": "parquet",
-            "sha256": "378c4f184cfda1abd91feaec6973f70f861f6a7587c60c987414e68cfc3e34a4",
-            "mirror_key": "raw/dad_data_mirrors/378c4f184cfda1abd91feaec6973f70f861f6a7587c60c987414e68cfc3e34a4/silver_fl_evid_hourly_checkins.parquet"
+            "sha256": "1ce878f179783a65c8d31c85010bc0a396d1f48ece626b175957f36ec0e6da15",
+            "mirror_key": "raw/dad_data_mirrors/1ce878f179783a65c8d31c85010bc0a396d1f48ece626b175957f36ec0e6da15/silver_fl_evid_hourly_checkins.parquet"
           }
         }
       ]
@@ -41,9 +41,9 @@
         {
           "id": "k11_suppressed_cells_null",
           "type": "sql",
-          "query": "SELECT COUNT(*) FROM ${object} WHERE (k_suppressed = TRUE AND (total_checkins IS NOT NULL OR after_7pm_checkins IS NOT NULL)) OR (k_suppressed = FALSE AND total_checkins > 0 AND total_checkins < 11)",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE (k_suppressed = TRUE AND (total_checkins IS NOT NULL OR after_7pm_checkins IS NOT NULL OR n_5min_buckets IS NOT NULL)) OR (k_suppressed = FALSE AND ((total_checkins > 0 AND total_checkins < 11) OR (after_7pm_checkins > 0 AND after_7pm_checkins < 11) OR ((total_checkins - after_7pm_checkins) > 0 AND (total_checkins - after_7pm_checkins) < 11)))",
           "mustBe": 0,
-          "description": "Suppressed hourly cells stay empty and published totals satisfy k >= 11."
+          "description": "Suppressed hourly cells hide check-in and 5-minute bucket counts, and published counts and complements satisfy k >= 11."
         }
       ],
       "properties": [
@@ -55,7 +55,7 @@
         {"name": "voting_date", "logicalType": "string", "physicalType": "Utf8", "logicalTypeOptions": {"pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}, "description": "Local early-voting calendar date (YYYY-MM-DD).", "required": true, "primaryKey": true, "primaryKeyPosition": 4},
         {"name": "bucket_hour_local", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0, "maximum": 23}, "description": "Local clock hour (0 to 23) of check-ins.", "required": true, "primaryKey": true, "primaryKeyPosition": 5},
         {"name": "n_polling_locations", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "Distinct early-voting sites active during this county-hour.", "required": true},
-        {"name": "n_5min_buckets", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "Count of 5-minute site buckets rolled into this county-hour.", "required": true},
+        {"name": "n_5min_buckets", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "Count of 5-minute site buckets rolled into this county-hour, left empty when k_suppressed is true."},
         {"name": "total_checkins", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Total EViD check-ins during this county-hour, left empty when k_suppressed is true."},
         {"name": "after_7pm_checkins", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Check-ins recorded after 7:00 PM local time, left empty when suppressed."},
         {"name": "k_suppressed", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when hourly totals are hidden under k >= 11 primary or complementary disclosure control.", "required": true},
@@ -65,8 +65,7 @@
         {"name": "black_checkins_k11", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Black voter check-ins when every underlying bucket satisfies k >= 11."},
         {"name": "hispanic_checkins_k11", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Hispanic voter check-ins when every underlying bucket satisfies k >= 11."},
         {"name": "asian_other_unknown_checkins_k11", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Asian, other, or unknown voter check-ins when every underlying bucket satisfies k >= 11."},
-        {"name": "sqlite_county_year_total", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Cross-check county-year total from the Silver SQLite EViD aggregate."},
-        {"name": "sqlite_county_year_diff", "logicalType": "integer", "physicalType": "Int64", "description": "Signed difference between the SQLite EViD county-year total and the 5-minute check-in table."}
+        {"name": "sqlite_county_year_total", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Cross-check county-year total from the Silver SQLite EViD aggregate."}
       ]
     }
   ]

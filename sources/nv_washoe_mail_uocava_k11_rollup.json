@@ -22,8 +22,8 @@
           "value": {
             "by_hand": true,
             "format": "parquet",
-            "sha256": "b3e35ec5ffa50e51726de2bed2e1fbe27f68fbc3b2c32cc55d5fba662d807490",
-            "mirror_key": "raw/dad_data_mirrors/b3e35ec5ffa50e51726de2bed2e1fbe27f68fbc3b2c32cc55d5fba662d807490/nv_washoe_election_uocava_k11.parquet"
+            "sha256": "bbd5c48e201363b9a9886dea1c3fcf94c33289d833c3a1275156e5a021cace8f",
+            "mirror_key": "raw/dad_data_mirrors/bbd5c48e201363b9a9886dea1c3fcf94c33289d833c3a1275156e5a021cace8f/nv_washoe_election_uocava_k11.parquet"
           }
         }
       ]

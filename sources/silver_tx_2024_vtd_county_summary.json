@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "County-level vote summaries across all 254 Texas counties from the 2024 General Election VTD returns file, separating geographic VTDs from non-geographic, early, or mail VTD buckets.",
-    "limitations": "Read from our SHA-256-pinned Silver-to-Gold mirror Parquet. Filters strictly to 2024_General_Election_Returns.csv inside the multi-year Texas Legislative Council VTD archive so historical 2012-2022 elections never pool into 2024."
+    "limitations": "Read from our SHA-256-pinned Silver-to-Gold mirror Parquet. Filters strictly to 2024_General_Election_Returns.csv inside the multi-year Texas Legislative Council VTD archive so historical 2012-2022 elections never pool into 2024. In 2024_General_Election_Returns.csv, non_geo_early_mail_votes is 0 because Texas Legislative Council maps early and mail votes into numbered geographic VTDs with populated vtdkeyvalue (not zero early or mail voting)."
   },
   "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://data.capitol.texas.gov/dataset/2024_general#silver_tx_2024_vtd_county_summary"}],
   "servers": [

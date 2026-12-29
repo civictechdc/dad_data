@@ -695,7 +695,9 @@ def run_silver_odcs_quality_gate(
         sq = curated_report["sqlite_evid"]
         total_rules += int(sq["total_rule_count"])
         passed_rules += int(sq["passed_rule_count"])
-        failed_rules += int(sq["failed_rule_count"])
+        failed_rules += int(sq["failed_rule_count"]) + len(
+            curated_report["heterogeneous"]["failures"]
+        )
     verdict = (
         "PASS"
         if not failed_rules

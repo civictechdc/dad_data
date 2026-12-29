@@ -3,10 +3,10 @@
   "kind": "DataContract",
   "id": "urn:dad-data:contract:nv_washoe_mail_cure_transit",
   "version": "1.0.0",
-  "name": "Washoe County Nevada mail cure, transit-day buckets, and UOCAVA counts (k>=11)",
+  "name": "Washoe County Nevada mail cure, transit-day buckets, and military and overseas counts (k>=11)",
   "status": "active",
   "description": {
-    "purpose": "Disclosure-controlled (k >= 11) signature cure status, send-to-return transit-day buckets, and UOCAVA counts for Washoe County, Nevada mail ballots.",
+    "purpose": "Disclosure-controlled (k >= 11) signature cure status, send-to-return transit-day buckets, and military and overseas counts for Washoe County, Nevada mail ballots.",
     "limitations": "Companion table to mail ballot status counts built from privacy-protected aggregate mirrors with no personal voter records. Transit-day buckets include time a voter held the ballot at home and do not measure postal transit time alone. Counts in cells with fewer than 11 records or complementary disclosure cells stay empty to protect voter privacy."
   },
   "schema": [
