@@ -5,7 +5,7 @@ import re
 
 import duckdb
 import pytest
-from test_answer_tables import duck_sql
+from test_answer_tables import add_functions, duck_sql
 
 import answers
 
@@ -23,15 +23,21 @@ def table(*comments: tuple, moved: tuple = ()) -> duckdb.DuckDBPyConnection:
     con.execute(
         "CREATE MACRO regexp_like(text, pattern, flags := '') AS regexp_matches(text, pattern, flags)"
     )
+    add_functions(con, "county_key")
     con.execute(f"""
         CREATE TABLE survey_comments ("Year" BIGINT, survey_code VARCHAR, questions VARCHAR, office_name VARCHAR, comment VARCHAR);
         CREATE TABLE survey_comment_topics AS SELECT * FROM read_csv('{ASSETS / "survey_comment_topics.csv"}');
-        CREATE TABLE dim_state AS SELECT * FROM (VALUES ('CA', '06'), ('WI', '55')) s ("State_Abbr", state_fips);
+        CREATE TABLE dim_state AS SELECT * FROM (VALUES ('CA', '06'), ('PR', '72'), ('WI', '55')) s ("State_Abbr", state_fips);
         CREATE TABLE jurisdictions AS SELECT split_part(id, '|', 1)::BIGINT AS "Year", split_part(id, '|', 2) AS "State_Abbr",
           split_part(id, '|', 4) AS "Jurisdiction_Name", id AS eavs_row_id, split_part(id, '|', 3) AS canonical_geo_id
           FROM (SELECT unnest(['2018|CA|0608100000|SAN MATEO COUNTY|1', '2018|CA|608300000|SANTA BARBARA COUNTY|1',
+            '2018|CA|NA|SAN MATEO COUNTY|1',
             '2010|WI|NA|ADAMS COUNTY|1', '2010|WI|NA|DANE COUNTY|1', '2012|WI|00100|CITY OF ABBOTSFORD|1',
             '2014|WI|00100|CITY OF ABBOTSFORD|1',
+            '2018|PR|NA|PUERTO RICO|1', '2018|PR|7200100000|ADJUNTAS|1',
+            '2018|PR|NA|CULEBRA|1', '2018|PR|7200300000|RINCON|1',
+            '2018|PR|NA|DUPE|1', '2018|PR|NA|DUPE COUNTY|1',
+            '2018|PR|NA|UNMATCHED|1',
             '2018|CA|0608100000|SAN MATEO COUNTY|2']) AS id
             UNION ALL SELECT '2018|CA|06999' || lpad(n::VARCHAR, 5, '0') || '|OFFICE|1' FROM range(150) r(n));
         CREATE TABLE survey_inconsistent_numbers AS SELECT * FROM (VALUES
@@ -101,6 +107,153 @@ def test_a_comment_on_the_wrong_row_goes_to_the_office_that_wrote_it():
     ]
     assert table(*c4_comments, moved=moved_c4).sql(rows).fetchall() == [
         ("C4", "0608300000", barbara, "SANTA BARBARA COUNTY", 1),
+    ]
+
+
+def test_an_office_without_a_code_is_found_by_its_name_and_so_are_comments_on_its_row():
+    adjuntas, island = "2018|PR|7200100000|ADJUNTAS|1", "2018|PR|NA|PUERTO RICO|1"
+    con = table(
+        (2018, "7200000000", "C3", "Puerto Rico", "Counted by the island."),
+        (2018, "7200000000", "C4", "Puerto Rico", "Adjuntas counts by hand."),
+        moved=[(adjuntas, "mail_rej_com", "Adjuntas counts by hand.", island)],
+    )
+    rows = con.sql(
+        "SELECT questions, survey_code, eavs_row_id, place_name FROM survey_office_comments ORDER BY 1"
+    ).fetchall()
+    assert rows == [
+        ("C3", "7200000000", island, "PUERTO RICO"),
+        ("C4", "7200100000", adjuntas, "ADJUNTAS"),
+    ]
+
+
+def test_two_na_code_moved_comment_owners_resolve_real_survey_codes():
+    island, culebra = "2018|PR|NA|PUERTO RICO|1", "2018|PR|NA|CULEBRA|1"
+    unmatched = "2018|PR|NA|UNMATCHED|1"
+    adjuntas, rincon = "2018|PR|7200100000|ADJUNTAS|1", "2018|PR|7200300000|RINCON|1"
+    third = "2018|CA|0699900001|OFFICE|1"
+    con = table(
+        (2018, "7200000000", "C3", "Puerto Rico", "Island C3."),
+        (2018, "7204900000", "C3", "Culebra", "Culebra C3."),
+        (2018, "7200100000", "F13", "Adjuntas", "Puerto Rico general note."),
+        (2018, "7200300000", "F13", "Rincon", "Culebra general note."),
+        (2018, "0699900001", "F13", "Office", "Unmatched owner note."),
+        moved=(
+            (island, "generalcomments_com", "Puerto Rico general note.", adjuntas),
+            (culebra, "generalcomments_com", "Culebra general note.", rincon),
+            (unmatched, "generalcomments_com", "Unmatched owner note.", third),
+        ),
+    )
+    rows = con.sql(
+        'SELECT "Year", survey_code, questions, eavs_row_id, place_name FROM survey_office_comments'
+        " WHERE questions = 'F13' ORDER BY survey_code"
+    ).fetchall()
+    assert all(code != "00000000NA" for _, code, *_ in rows)
+    assert len({(yr, code, q) for yr, code, q, *_ in rows}) == len(rows)
+    assert rows == [
+        (2018, "0699900001", "F13", third, "OFFICE"),
+        (2018, "7200000000", "F13", island, "PUERTO RICO"),
+        (2018, "7204900000", "F13", culebra, "CULEBRA"),
+    ]
+
+
+def test_an_office_whose_row_has_the_words_of_another_gets_its_own_back():
+    mateo, barbara, office = (
+        "2018|CA|0608100000|SAN MATEO COUNTY|1",
+        "2018|CA|608300000|SANTA BARBARA COUNTY|1",
+        "2018|CA|0699900000|OFFICE|1",
+    )
+    con = table(
+        (2018, "0608300000", "C4", "Santa Barbara", "San Mateo's words."),
+        (2018, "0699900000", "C4", "Office", "Santa Barbara's words."),
+        moved=[
+            (mateo, "mail_rej_com", "San Mateo's words.", barbara),
+            (barbara, "mail_rej_com", "Santa Barbara's words.", office),
+        ],
+    )
+    rows = con.sql(
+        "SELECT eavs_row_id, place_name, comment FROM survey_office_comments ORDER BY 1"
+    ).fetchall()
+    assert rows == [
+        (mateo, "SAN MATEO COUNTY", "San Mateo's words."),
+        (barbara, "SANTA BARBARA COUNTY", "Santa Barbara's words."),
+    ]
+
+
+def test_blocked_and_unblocked_shift_chains():
+    a = "2018|CA|0608100000|SAN MATEO COUNTY|1"
+    b = "2018|CA|608300000|SANTA BARBARA COUNTY|1"
+    c = "2018|CA|0699900000|OFFICE|1"
+    query = "SELECT survey_code, eavs_row_id, place_name, comment FROM survey_office_comments ORDER BY survey_code"
+    chain = (
+        (a, "mail_rej_com", "A words.", b),
+        (b, "mail_rej_com", "B words.", c),
+    )
+    # Blocked chain: A already holds an unmoved comment, so neither B->A nor C->B moves (0 PK duplicates).
+    blocked_rows = (
+        table(
+            (2018, "0608100000", "C4", "San Mateo", "Existing A."),
+            (2018, "0608300000", "C4", "Santa Barbara", "A words."),
+            (2018, "0699900000", "C4", "Office", "B words."),
+            moved=chain,
+        )
+        .sql(query)
+        .fetchall()
+    )
+    assert blocked_rows == [
+        ("0608100000", a, "SAN MATEO COUNTY", "Existing A."),
+        ("0608300000", b, "SANTA BARBARA COUNTY", "A words."),
+        ("0699900000", c, "OFFICE", "B words."),
+    ]
+    # Unblocked chain: A is empty, so both C->B and B->A move cleanly with owner names.
+    unblocked_rows = (
+        table(
+            (2018, "0608300000", "C4", "Santa Barbara", "A words."),
+            (2018, "0699900000", "C4", "Office", "B words."),
+            moved=chain,
+        )
+        .sql(query)
+        .fetchall()
+    )
+    assert unblocked_rows == [
+        ("0608100000", a, "SAN MATEO COUNTY", "A words."),
+        ("0608300000", b, "SANTA BARBARA COUNTY", "B words."),
+    ]
+    # Clean 2-cycle swap A <-> B: both move simultaneously with 0 PK duplicates.
+    swapped_rows = (
+        table(
+            (2018, "0608100000", "C4", "San Mateo", "B words."),
+            (2018, "0608300000", "C4", "Santa Barbara", "A words."),
+            moved=(
+                (a, "mail_rej_com", "A words.", b),
+                (b, "mail_rej_com", "B words.", a),
+            ),
+        )
+        .sql(query)
+        .fetchall()
+    )
+    assert swapped_rows == [
+        ("0608100000", a, "SAN MATEO COUNTY", "A words."),
+        ("0608300000", b, "SANTA BARBARA COUNTY", "B words."),
+    ]
+
+
+def test_coded_offices_never_collide_with_na_places_and_duplicate_na_keys_do_not_fan_out():
+    mateo = "2018|CA|0608100000|SAN MATEO COUNTY|1"
+    rows = (
+        table(
+            (2018, "0608100000", "C3", "San Mateo County", "Coded office note."),
+            (2018, "7299000000", "C3", "Dupe", "Ambiguous NA name."),
+            (2018, "7299100000", "C3", None, "No office name."),
+        )
+        .sql(
+            "SELECT survey_code, eavs_row_id, place_name FROM survey_office_comments ORDER BY survey_code"
+        )
+        .fetchall()
+    )
+    assert rows == [
+        ("0608100000", mateo, "SAN MATEO COUNTY"),
+        ("7299000000", None, "Dupe"),
+        ("7299100000", None, "Office 7299100000"),
     ]
 
 
@@ -273,6 +426,8 @@ def test_noise_comments_are_dropped_and_real_ones_are_kept(words, kept):
         ("A4_A7Comments", "A4 to A7"),
         ("C1", "C1"),
         ("QF1Comments", "F1"),
+        ("QF8", "F8"),
+        ("F13", "F13"),
     ],
 )
 def test_question_field_names_normalize_to_plain_ranges(field, questions):
@@ -336,6 +491,18 @@ def test_a_list_of_comments_on_the_wrong_rows_breaks_the_rule(moved_down, found)
     assert broken(table(*comments), "comments_stand_at_their_office") == found
 
 
+def boxes(year: int) -> set[str]:
+    """The questions of every comment column that we read from the survey's files of a year."""
+    source = json.loads((answers.ROOT / "sources" / "survey_comments.json").read_text())
+    read = [server["customProperties"][0]["value"] for server in source["servers"]]
+    return {
+        as_published("questions", year, "0608100000", field, "Office", "Words")
+        for file in read
+        if file["add"]["year"] == year
+        for field in file["stack"]["field"]
+    }
+
+
 def test_every_topic_names_numbers_that_the_survey_table_has_and_no_question_has_two():
     con = duckdb.connect()
     topics = con.sql(f"FROM read_csv('{ASSETS / 'survey_comment_topics.csv'}')").fetchall()
@@ -345,7 +512,7 @@ def test_every_topic_names_numbers_that_the_survey_table_has_and_no_question_has
     all_comments = {
         col
         for col in filed_words["servers"][0]["customProperties"][0]["value"]["stack"]["question"]
-        if col.endswith("_com") and col != "generalcomments_com"
+        if col.endswith("_com")
     }
     survey_comments = json.loads((answers.ROOT / "sources" / "survey_comments.json").read_text())
     comments_by_year: dict[int, set[str]] = {}
@@ -377,13 +544,23 @@ def test_every_topic_names_numbers_that_the_survey_table_has_and_no_question_has
     for year in range(2010, 2026, 2):
         named = [questions for first, last, questions, *_ in topics if first <= year <= last]
         assert len(named) == len(set(named)), year
+        # A comment box without a topic would drop out of the table. Each year also has one for the election as a whole.
+        assert boxes(year) <= set(named), year
+        whole = {
+            (q, numbers, comment_col)
+            for first, last, q, topic, numbers, comment_col in topics
+            if first <= year <= last and "whole" in topic
+        }
+        assert len(whole) == 1
+        [(whole_q, whole_numbers, whole_col)] = whole
+        assert whole_q in boxes(year) and not whole_numbers and whole_col == "generalcomments_com"
         cols = [
             comment_col
             for first, last, _, _, _, comment_col in topics
             if first <= year <= last and comment_col
         ]
         assert len(cols) == len(set(cols)), year
-    # Every non-general *_com column in survey_moved_rows.csv must map in its row's year.
+    # Every *_com column in survey_moved_rows.csv must map in its row's year.
     moved_rows = con.sql(
         f"FROM read_csv('{answers.ROOT / 'sources' / 'survey_moved_rows.csv'}')"
     ).fetchall()
@@ -391,7 +568,7 @@ def test_every_topic_names_numbers_that_the_survey_table_has_and_no_question_has
         yr = int((eavs_row_id or numbers_are_on).split("|")[0])
         for col in (columns or "").split(";"):
             col = col.lstrip("!")
-            if col.endswith("_com") and col != "generalcomments_com":
+            if col.endswith("_com"):
                 hits = [
                     questions
                     for first, last, questions, _, _, comment_col in topics
