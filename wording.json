@@ -1139,6 +1139,7 @@
   "survey_office_comments": {
     "limitations": [
       "These are the offices' own words, copied from the government's files. We didn't check them, and some are wrong or were written for another year.",
+      "The government's file has a few comments next to another office's name. Here they stand next to the office that wrote them, and the table of moved words (survey_changed_words) lists them.",
       "States often gave all their offices the same comment. offices_with_same_comment says how many have it.",
       "Comments that say nothing, such as \"N/A\", \"none\" or a single number, are left out, and so are phone numbers and e-mail addresses. The surveys of 2004 to 2008 have no comments in this form.",
       "A comment belongs to a group of questions, not to one number. So a marked number in the same row isn't always the one that the comment explains."
