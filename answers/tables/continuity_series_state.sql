@@ -2,6 +2,8 @@
 -- years. That year, registrations through an automatic program left the motor vehicle offices' number, and notices
 -- that voters answered with a new address left the number of those who confirmed. The 2026 survey moves both back
 -- (questions A4e and A11b), and its count of automatic registrations (A10a) is a part of them, not an addition.
+-- Alaska's program never was a part of them. It signs up people who apply for the state's yearly dividend, and until
+-- 2022 the state listed those under "other" (760,797 that year), so its automatic ones aren't added here.
 --
 -- An office counts only where its sum is known: it gave both parts, or says that one of them doesn't apply to it. An
 -- office that can't tell them apart gives one number and says that the other isn't available. That number stands for
@@ -34,8 +36,9 @@ WITH inconsistent AS (
   GROUP BY g.eavs_row_id, part.question
 ), answers AS (
   SELECT j.eavs_row_id, j."Year", j."State_Abbr", j.voters, j."Year" = 2024 AS is_split, unnest(make_array(
-           named_struct('series', 'motor_vehicle_registrations', 'total', j.reg_tot, 'part', d.regtot_dmv, 'apart', d.regtot_automatic,
-                        'part_code', c.regtot_dmv, 'apart_code', c.regtot_automatic, 'question', 'regtot_dmv'),
+           named_struct('series', 'motor_vehicle_registrations', 'total', j.reg_tot, 'part', d.regtot_dmv,
+                        'apart', CASE WHEN j."State_Abbr" <> 'AK' THEN d.regtot_automatic END, 'part_code', c.regtot_dmv,
+                        'apart_code', CASE WHEN j."State_Abbr" = 'AK' THEN -88 ELSE c.regtot_automatic END, 'question', 'regtot_dmv'),
            named_struct('series', 'answered_notices', 'total', j.confnotc_tot, 'part', j.confnotc_nochange, 'apart', j.confnotc_update,
                         'part_code', c.confnotc_nochange, 'apart_code', c.confnotc_update, 'question', 'confnotc_nochange'))) AS answer
   FROM jurisdictions j

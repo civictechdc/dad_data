@@ -255,6 +255,7 @@ test('registrations of a year that asked for automatic ones apart are added up b
   // Only offices that gave both numbers can say what the automatic ones add: 600 of their 1,000 with them, and 300 without. The
   // other 14 offices gave one number. Counting those too would give (1,200 − 300) of 2,000, or 45%.
   assert.match(panel!.trend![0]!.note!, /gave both numbers, which serve 55% of registered voters, the share is 60% with them and 30% without them\. Another 14 offices gave one number for both\./);
+  assert.match(panel!.trend![0]!.note!, /The share never includes Alaska's automatic registrations/);
   assert.doesNotMatch(panel!.trend![0]!.note!, /45%/);
 
   // The line joins 2018 and 2024 only: it doesn't cross the gap back to 2014.

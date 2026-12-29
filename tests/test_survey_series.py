@@ -89,6 +89,9 @@ SERIES = [
     one_office(2024, "IL", "1714500000", "PERRY COUNTY", 100, 40, 30),
     # From 2026 on the motor vehicle offices' number holds the automatic ones again.
     one_office(2026, "IL", "1799100000", "A", 100, 40, 30, 100, 12, 7),
+    # Alaska's program isn't the motor vehicle offices'. Before 2024 the state listed it under "other".
+    one_office(2022, "AK", "0200000000", "ALASKA", 100, 8, NOT_ASKED, regtot_oth1=74),
+    one_office(2024, "AK", "0200000000", "ALASKA", 100, 9, 75),
     # States whose one office gave 40 motor vehicle registrations in 100, and nothing usable on automatic ones.
     one_office(2024, "DE", "1000100000", "BLANK", 100, 40, None, regtot_online=60),
     one_office(2024, "ID", "1600100000", "SKIPPED", 100, 40, SKIPPED, regtot_online=60),
@@ -339,6 +342,13 @@ def test_the_parts_are_compared_only_at_offices_that_gave_both(built) -> None:
         (2026, NOTICES, None, None, None, None),
         (2026, CARS, None, None, None, None),
     ]
+
+
+def test_alaskas_automatic_program_was_never_in_the_motor_vehicle_offices_number(built) -> None:
+    """It signs up people who apply for the state's dividend. Added to 90,747 others in 2024, it made 8% look like 84%."""
+    names = ("Year", "series", "combined", "total_split", "combined_split", "asked_apart")
+    cars = [row for row in series(built, *names)["AK"] if row[1] == CARS]
+    assert cars == [(2022, CARS, 8, None, None, None), (2024, CARS, 9, 100, 9, None)]
 
 
 def test_the_survey_split_those_answers_in_2024_only() -> None:

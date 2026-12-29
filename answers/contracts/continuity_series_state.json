@@ -46,7 +46,7 @@
           "name": "series",
           "logicalType": "string",
           "physicalType": "Utf8",
-          "description": "motor_vehicle_registrations: registrations that came through motor vehicle offices or an automatic program. answered_notices: confirmation notices that voters sent back to say that they are still eligible, with the same or a new address.",
+          "description": "motor_vehicle_registrations: registrations that came through motor vehicle offices or an automatic program. Alaska's program is left out, because it signs up people who apply for the state's yearly dividend. answered_notices: confirmation notices that voters sent back to say that they are still eligible, with the same or a new address.",
           "required": true,
           "primaryKey": true,
           "primaryKeyPosition": 3,

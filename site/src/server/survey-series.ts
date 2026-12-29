@@ -229,7 +229,7 @@ export async function motorVehiclePanels(store: CoreStore, load = loadSeries): P
     .map(([year, s]) =>
       `The ${year} survey asked for automatic registrations on their own. At the offices that gave both numbers, which serve ${pct(s.splitVoters / s.voters)} of registered voters, the share is ${pct(s.splitCombined / s.splitTotal)} with them and ${pct((s.splitCombined - s.apart) / s.splitTotal)} without them.` +
       (s.oneNumber > 0 ? ` Another ${countOf(s.oneNumber, 'office')} gave one number for both.` : '') +
-      ' Compare only the sum with other years.');
+      " Compare only the sum with other years. The share never includes Alaska's automatic registrations, because they come from people who apply for the state's yearly dividend.");
   return [
     {
       id: 'motor-vehicle-trend',
