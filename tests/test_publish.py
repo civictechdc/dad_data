@@ -411,11 +411,11 @@ def test_election_archive_copy_reaches_the_catalog_without_changing_table_keys()
             assert text.strip() and not internal.search(text), (name, text)
 
         if name == "enr_ballot_mode_county_summary":
-            for text in (descriptions["is_certified_complete"], record["technicalNotes"]):
+            for text in (descriptions["all_precincts_reported"], record["technicalNotes"]):
                 assert "precinct" in text and "report" in text
                 assert "does not show whether officials certified" in text
         if name == "silver_election_data_coverage":
-            flag = descriptions["enr_is_certified_complete"]
+            flag = descriptions["enr_all_precincts_reported"]
             assert "all archived results" in flag and "precinct" in flag and "report" in flag
             assert "does not show whether officials certified" in flag
 

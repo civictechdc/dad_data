@@ -719,7 +719,7 @@ def test_end_to_end_synthetic_and_determinism(tmp_path: Path) -> None:
     assert m_a["gates_report"]["gate_03_trust_and_non_pooling"]["passed"]
     [civic] = [r for r in erows if r["source_trust"] == "civic_or_academic_reference"]
     assert civic["n_contests"] == 2
-    assert civic["is_certified_complete"] is False
+    assert civic["all_precincts_reported"] is False
     assert (civic["precincts_participating"], civic["precincts_reported"]) == (100, 40)
     ny_votes = {
         (r["vote_type_canonical"]): r["total_votes"] for r in erows if r["State_Abbr"] == "NY"
@@ -730,14 +730,14 @@ def test_end_to_end_synthetic_and_determinism(tmp_path: Path) -> None:
     tn_rows = [r for r in erows if r["State_Abbr"] == "TN"]
     assert len(tn_rows) == 1
     assert tn_rows[0]["total_votes"] == 500  # deduped across enr_1 & enr_2!
-    assert tn_rows[0]["is_certified_complete"] is False  # precincts_participating=0!
+    assert tn_rows[0]["all_precincts_reported"] is False  # precincts_participating=0!
 
     # Check coverage rollup & Nationscape/PDF dedup.
     crows = {
         (r["Year"], r["State_Abbr"], r["geo_code"]): r
         for r in pq.read_table(stage_a / mod.COVERAGE_FILENAME).to_pylist()
     }
-    assert crows[(2026, "NY", "36071")]["enr_is_certified_complete"] is False
+    assert crows[(2026, "NY", "36071")]["enr_all_precincts_reported"] is False
     mi_cov = crows[(2024, "MI", "26045")]
     assert mi_cov["has_official_cvr"] is True
     assert mi_cov["official_pdf_doc_count"] == 2  # audit deduped + canvass!
@@ -768,7 +768,7 @@ def test_incomplete_contest_keeps_its_precinct_pair(
         table, _ = _build_enr_rollup(con, [path])
     [row] = table.to_pylist()
     assert row["n_contests"] == len(contests)
-    assert row["is_certified_complete"] is False
+    assert row["all_precincts_reported"] is False
     assert (row["precincts_participating"], row["precincts_reported"]) == expected
 
 
@@ -987,7 +987,7 @@ def test_all_10_gates_fail_closed(
         rows = etbl.to_pylist()
         for r in rows:
             if r["State_Abbr"] == "TN":
-                r["is_certified_complete"] = True
+                r["all_precincts_reported"] = True
                 break
         rewrite_rows(mod.ENR_BALLOT_MODE_TABLE, rows)
     elif mutator == "private_key":

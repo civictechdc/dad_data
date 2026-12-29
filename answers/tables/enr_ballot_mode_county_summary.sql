@@ -2,5 +2,5 @@
 SELECT "Year", "State_Abbr", geo_code, coalesce(election_date, 'unknown') AS election_date,
        election_type, contest_category, vote_type_canonical, source_trust, county_fips_2022,
        geo_grain, canonical_geo_label, total_votes, n_contests, precincts_participating,
-       precincts_reported, is_certified_complete, source_r2_key_count
+       precincts_reported, all_precincts_reported, source_r2_key_count
 FROM silver_enr_ballot_mode_rollup

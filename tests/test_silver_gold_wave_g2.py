@@ -214,7 +214,7 @@ def _make_silver_fixtures(folder: Path, n_rows: int = 104) -> None:
                 "n_contests": 3,
                 "precincts_participating": 20,
                 "precincts_reported": 20,
-                "is_certified_complete": i % 2 == 0,
+                "all_precincts_reported": i % 2 == 0,
                 "source_r2_key_count": 1,
             }
         )
@@ -238,7 +238,7 @@ def _make_silver_fixtures(folder: Path, n_rows: int = 104) -> None:
                 "cvr_residual_reporting_mode": county["residual_reporting_mode"],
                 "cvr_reconciliation_grade": county["reconciliation_grade"],
                 "has_enr": True,
-                "enr_is_certified_complete": True,
+                "enr_all_precincts_reported": True,
                 "enr_has_ballot_modes": True,
                 "official_pdf_doc_count": 5,
                 "official_audit_pdf_count": 2,
@@ -401,6 +401,8 @@ def test_wave_g2a_gold_tables_build_and_enforce_quality_gates(tmp_path: Path) ->
     assert by_key[tuple(zero[k] for k in key)]["top_contest_ballots_evaluated"] == 0
     enr = pq.read_table(out_dir / "enr_ballot_mode_county_summary.parquet").to_pylist()
     assert len(enr) == 104
+    assert all("all_precincts_reported" in r for r in enr)
+    assert all("enr_all_precincts_reported" in r for r in coverage)
     assert any(r["source_trust"] == "civic_or_academic_reference" for r in enr)
     assert any(r["geo_code"] == "STATE:AK" and r["election_date"] == "unknown" for r in enr)
 
