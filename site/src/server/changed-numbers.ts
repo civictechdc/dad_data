@@ -7,7 +7,7 @@ import { comparedFiles } from './compared.js';
 import type { CoreStore, CountyYearRecord } from './core-store.js';
 import { countyPath, townPath } from '../places.js';
 import { COUNT_WORDS, listOf, OWN_COUNT } from './held-back.js';
-import { CHECK_COLUMNS, kindOf, OFFICE_COLUMNS, surveyNumber, type Count, type Office } from './offices.js';
+import { CHECK_COLUMNS, kindOf, OFFICE_COLUMNS, officeRow, surveyNumber, type Count, type Office } from './offices.js';
 import { loadOptionalParquetTable } from './sources.js';
 import type { ChangedNumbers, ChangeList, InconsistentNumbers, VcuJurisdictionRow } from './types.js';
 
@@ -59,9 +59,6 @@ export async function loadChanges(year: number): Promise<Changes> {
 }
 
 export type Row = Record<string, unknown>;
-
-/** The row's name ends in a number that tells rows with the same code and name apart. */
-export const officeRow = (r: Row) => String(r.eavs_row_id).replace(/\|\d+$/, '');
 
 /** The counts that the answer tables read as no answer, by survey row. */
 export function unansweredCounts(rows: Row[]): Map<string, Count[]> {

@@ -24,7 +24,7 @@ import {
   type CountyYearRecord,
   SURVEY_ITEM_YEAR,
 } from './core-store.js';
-import { POLLING_PLACE_YEARS } from './offices.js';
+import { officeRow, POLLING_PLACE_YEARS } from './offices.js';
 import { MAIL_REASONS, type MailReason } from './mail-reasons.js';
 import { companionTablesFor, tablesForTopic } from './data-library.js';
 import { loadParquetTable } from './sources.js';
@@ -261,7 +261,7 @@ const WAYS_TOLERANCE = 0.05;
 async function waysPeopleVoted(store: CoreStore, year: number) {
   const rows = (
     await loadParquetTable<Row>('timeseries', [
-      'Year', 'State_Abbr', 'FIPSCode', 'Jurisdiction_Name', 'turnout_tot', 'turnout_ed', 'turnout_ev', 'turnout_mail', 'turnout_allmail', 'turnout_prov', 'turnout_uocava', 'turnout_oth',
+      'eavs_row_id', 'Year', 'State_Abbr', 'turnout_tot', 'turnout_ed', 'turnout_ev', 'turnout_mail', 'turnout_allmail', 'turnout_prov', 'turnout_uocava', 'turnout_oth',
     ])
   ).filter((r) => Number(r.Year) === year && is50StateOrDc(store, str(r.State_Abbr)));
   const officeByRow = new Map<string, (typeof store.officesByStateYear extends Map<string, infer V> ? V : never)[number]>();
@@ -271,12 +271,12 @@ async function waysPeopleVoted(store: CoreStore, year: number) {
   }
   const count = (r: Row, ...keys: string[]) => keys.reduce((total, k) => total + Math.max(0, cleanNumeric(r[k]) ?? 0), 0);
   const totalOf = (r: Row) => {
-    const o = officeByRow.get(`${year}|${str(r.State_Abbr).toUpperCase()}|${str(r.FIPSCode) || 'NA'}|${str(r.Jurisdiction_Name)}`);
+    const o = officeByRow.get(officeRow(r));
     if (o?.heldInState.has('ballots')) return 0;
     return o?.ballots ?? count(r, 'turnout_tot');
   };
   const usable = rows.filter((r) => {
-    const o = officeByRow.get(`${year}|${str(r.State_Abbr).toUpperCase()}|${str(r.FIPSCode) || 'NA'}|${str(r.Jurisdiction_Name)}`);
+    const o = officeByRow.get(officeRow(r));
     if (!o) return true;
     return (
       !o.heldInState.has('ballots') &&

@@ -28,7 +28,10 @@ function alabama(year: number, rows: Array<{ FIPSCode: string } & Record<string,
   return buildCoreStoreFromTables({
     dimStates: [{ State_Abbr: 'AL', state_fips: '01', state_full: 'Alabama', is_territory: false }],
     dimCounties: counties.map((c) => ({ ...c, county_name: `COUNTY ${Number(c.county_fips_2022.slice(2))}` })),
-    timeseries: rows.map((r) => ({ Year: year, State_Abbr: 'AL', county_fips: r.FIPSCode.slice(0, 5), Jurisdiction_Name: `OFFICE ${r.FIPSCode}`, ...r })),
+    timeseries: rows.map((r) => {
+      const name = r.Jurisdiction_Name ?? `OFFICE ${r.FIPSCode}`;
+      return { eavs_row_id: `${year}|AL|${r.FIPSCode}|${name}|1`, Year: year, State_Abbr: 'AL', county_fips: r.FIPSCode.slice(0, 5), Jurisdiction_Name: name, ...r };
+    }),
     mart3: counties.map((c) => ({ Year: year, ...c })),
     errataRows: [],
     ericTimeline: [],
@@ -165,6 +168,45 @@ test('an office that the question does not apply to is told apart from a blank o
   assert.deepEqual(withCode(null), { state: [null, 0.8, 'few_counties'], county: 'not_reported' });
 });
 
+test('a code stays with its own row where two rows have the same code and name, whichever comes first', () => {
+  const small = (n: number, voters: number, counts: Record<string, number> = {}) =>
+    ({ eavs_row_id: `2024|AL|0100300000|SMALL|${n}`, FIPSCode: '0100300000', Jurisdiction_Name: 'SMALL', regist_tot: voters, ...counts });
+  const rows = [{ FIPSCode: '0100100000', regist_tot: 8000, mail_ret: 100, mail_rej_tot: 2 }, small(1, 1500), small(2, 500)];
+  const codes = [[1, -88], [2, -99]].map(([n, code]) => ({ eavs_row_id: small(n!, 0).eavs_row_id, mail_ret: code, mail_rej_tot: code }));
+  for (const survey of [rows, rows.toReversed()]) {
+    for (const answerCodes of [codes, codes.toReversed()]) {
+      // Only the 500 voters of the second row are missing. By name alone, both rows had the last code: 80% and no rate, or 100%.
+      const { value, coverage } = computeStateMetric(alabama(2024, survey, { answerCodes }), 'AL', 2024, 'mail_rejection_rate');
+      assert.deepEqual([value, coverage], [0.02, 8000 / 8500]);
+    }
+  }
+  // The same goes for a 0 that our tables read as no answer.
+  const store = alabama(2024, [small(1, 1500, { mail_ret: 0 }), small(2, 500, { mail_ret: 0 })], { unanswered: [{ eavs_row_id: small(1, 0).eavs_row_id, question: 'mail_ret' }] });
+  assert.deepEqual(store.officesByStateYear.get('2024:AL')!.map((o) => o.mailReturned), [null, 0]);
+});
+
+test('a town that the survey lists twice has the row that gives its voters, as in the town table, and then the first', () => {
+  // As two townships in New Hampshire in 2012, one with a code and one that goes by its name.
+  for (const [FIPSCode, code] of [['3300776580', '3300776580'], [null, 'NA']] as const) {
+    const town = { Year: 2012, State_Abbr: 'NH', FIPSCode, county_fips: '33007', Jurisdiction_Name: 'LOW & BURBANKS GRANT 00' };
+    const row = (n: number, regist_tot: number | null) => ({ ...town, regist_tot, eavs_row_id: `2012|NH|${code}|${town.Jurisdiction_Name}|${n}` });
+    const used = (timeseries: Array<ReturnType<typeof row>>) => {
+      const { officeOfTown } = buildCoreStoreFromTables({
+        dimStates: [{ State_Abbr: 'NH', state_fips: '33', state_full: 'New Hampshire', is_territory: false }],
+        dimCounties: [{ county_fips_2022: '33007', State_Abbr: 'NH', county_name: 'COOS COUNTY' }],
+        timeseries,
+        mart9: [{ ...town, canonical_geo_id: '3300776580', county_fips_2022: '33007' }],
+        errataRows: [],
+        ericTimeline: [],
+      });
+      return [...officeOfTown.values()].map((o) => o.surveyRow.at(-1));
+    };
+    for (const [rows, n] of [[[row(1, null), row(2, 12)], '2'], [[row(1, 12), row(2, null)], '1'], [[row(1, 12), row(2, 12)], '1'], [[row(1, null), row(2, null)], '1']] as const) {
+      assert.deepEqual([used([...rows]), used(rows.toReversed())], [[n], [n]]);
+    }
+  }
+});
+
 test("Missouri's 2020 share of rejected provisional ballots follows EAC Appendix D", () => {
   const missouri = (cast: number | null, inFull: number, rejected: number, other: number) => {
     const counts = { provisionalCast: cast, provisionalCounted: inFull, provisionalCountedInPart: null, provisionalRejected: rejected, provisionalOther: other };
@@ -271,7 +313,7 @@ test("a county's missing rate counts against an office only where no other offic
 test("a town's page has no mail rate that the town's own counts rule out, though an older table still gives one", () => {
   // Ballots counted and rejected can't both be all 100 and 20 of the 100 that came back.
   const rates = (mail_count: number, FIPSCode: string | null) => {
-    const town = { Year: 2024, State_Abbr: 'WI', FIPSCode, county_fips: '55001', Jurisdiction_Name: 'TOWN OF ADAMS' };
+    const town = { eavs_row_id: `2024|WI|${FIPSCode ?? 'NA'}|TOWN OF ADAMS|1`, Year: 2024, State_Abbr: 'WI', FIPSCode, county_fips: '55001', Jurisdiction_Name: 'TOWN OF ADAMS' };
     const { vcuRows } = buildCoreStoreFromTables({
       dimStates: [{ State_Abbr: 'WI', state_fips: '55', state_full: 'Wisconsin', is_territory: false }],
       dimCounties: [{ county_fips_2022: '55001', State_Abbr: 'WI', county_name: 'ADAMS COUNTY' }],

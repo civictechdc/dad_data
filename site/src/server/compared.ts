@@ -5,7 +5,7 @@
 import { cleanNumeric } from './analytics.js';
 import type { DdkCatalogState } from './catalog.js';
 import { COUNT_WORDS, listOf, type HeldCount } from './held-back.js';
-import { kindOf, surveyNumber, type Count, type Office } from './offices.js';
+import { kindOf, officeRow, surveyNumber, type Count, type Office } from './offices.js';
 import { loadErrata, loadOptionalParquetTable, loadSurveyFiles } from './sources.js';
 import type { ComparedFile, InconsistentNumber } from './types.js';
 
@@ -46,7 +46,7 @@ function inCatalog(catalog: DdkCatalogState, alias: string, publisher: string | 
 }
 
 /** An office's row in the survey, as the file names it: year, state, code and name. */
-const rowName = (o: Office) => o.surveyRow.split('|').filter((part) => part !== 'NA').join(', ');
+const rowName = (o: Office) => o.surveyRow.split('|').slice(0, -1).filter((part) => part !== 'NA').join(', ');
 const ROWS_SHOWN = 3;
 
 let references: Map<string, string> | null = null;
@@ -78,7 +78,7 @@ const MORE_ANSWERS = {
 type More = keyof typeof MORE_ANSWERS;
 type MoreAnswers = Partial<Record<More, number | null>>;
 
-const MORE_COLUMNS = ['Year', 'State_Abbr', 'FIPSCode', 'Jurisdiction_Name', ...Object.values(MORE_ANSWERS).map(([column]) => column)];
+const MORE_COLUMNS = ['eavs_row_id', ...Object.values(MORE_ANSWERS).map(([column]) => column)];
 
 const loaded = new Map<number, { rows: unknown[]; answers: Map<string, MoreAnswers> }>();
 
@@ -89,7 +89,7 @@ export async function loadMoreAnswers(year: number): Promise<Map<string, MoreAns
   if (last?.rows === rows) return last.answers;
   const answers = new Map(
     rows.map((r) => [
-      `${year}|${r.State_Abbr}|${r.FIPSCode || 'NA'}|${r.Jurisdiction_Name ?? ''}`,
+      officeRow(r),
       Object.fromEntries(Object.entries(MORE_ANSWERS).map(([key, [column]]) => [key, cleanNumeric(r[column])])) as MoreAnswers,
     ]),
   );

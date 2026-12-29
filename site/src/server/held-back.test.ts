@@ -9,7 +9,7 @@ import { describe, loadUnusual, notInSummary, ofOffice, tellUnusual } from './un
 import { filesNamed } from './compared.js';
 import { evidenceFor, evidenceInBrief } from './erratum-parts.js';
 import { COUNT_WORDS, HELD_BACK, heldBackForCounty, heldBackForState, unexplainedInState, withRatesOfState, type HeldCount } from './held-back.js';
-import { kindOf, type Missing } from './offices.js';
+import { kindOf, officeRow, type Missing } from './offices.js';
 import { loadCorrections, loadErrata, loadOptionalParquetTable } from './sources.js';
 
 test('Every group of held-back numbers has a line in the known-error list, and points at real places', async () => {
@@ -257,8 +257,9 @@ test('A county or town without voters per poll worker gets a reason that fits wh
   });
   const stillLeftOut = new Set(
     released
-      .map((r) => [String(r.eavs_row_id).replace(/\|\d+$/, ''), String(r.question)] as const)
-      .filter(([surveyRow, question]) => !matchesLocal(surveyRow, question))
+      .map((r) => [officeRow(r), String(r.question)] as const)
+      // The local list names an office without the number that ends its row's id.
+      .filter(([surveyRow, question]) => !matchesLocal(surveyRow.replace(/\|\d+$/, ''), question))
       .map(([surveyRow]) => surveyRow),
   );
   const seen: Partial<Record<Missing, number>> = {};
@@ -362,7 +363,9 @@ test('A page shows the numbers we changed, as the federal file has them, with th
 
 test('Every changed number belongs to an office that the site knows', async () => {
   const store = await getCoreStore();
-  const rows = new Set([...store.officesByStateYear.values()].flat().map((o) => o.surveyRow));
+  const offices = [...store.officesByStateYear.values()].flat();
+  const rows = new Set(offices.map((o) => o.surveyRow));
+  assert.equal(rows.size, offices.length, 'two offices share a row');
   let changed = 0;
   for (const year of store.availableYears) {
     for (const row of (await loadChanges(year)).keys()) {
@@ -377,14 +380,14 @@ test('A number that was moved and then read as no answer shows both reasons', ()
   const row = { eavs_row_id: '2012|ME|2301758270|PERU|1', question: 'remov_tot' };
   const moved = [{ ...row, filed_number: 12, number: 0, reason: 'other_row', evidence: 'It sat on another row.' }];
   const unanswered = [{ ...row, filed_number: 0, reason: 'other_numbers', evidence: 'The 0 stands for no answer.' }];
-  assert.deepEqual(mergeChanges(moved, unanswered).get('2012|ME|2301758270|PERU')?.get('removed'), {
+  assert.deepEqual(mergeChanges(moved, unanswered).get(row.eavs_row_id)?.get('removed'), {
     filed: 12,
     number: null,
     reasons: ['other_row', 'other_numbers'],
     evidence: 'It sat on another row. The 0 stands for no answer.',
     tables: ['survey-changed-values', 'survey-unanswered-numbers'],
   });
-  assert.deepEqual(unansweredCounts(unanswered).get('2012|ME|2301758270|PERU'), ['removed']);
+  assert.deepEqual(unansweredCounts(unanswered).get(row.eavs_row_id), ['removed']);
   // The file has nothing there, and neither do we.
   assert.equal(mergeChanges([{ ...moved[0]!, filed_number: null }], unanswered).size, 0);
 });

@@ -22,7 +22,7 @@ function makeOffice(overrides: Partial<Office> = {}): Office {
     year: 2024,
     stateAbbr: 'WI',
     code: '01001',
-    surveyRow: '2024|WI|01001|TEST',
+    surveyRow: '2024|WI|01001|TEST|1',
     name: 'Test Town',
     countyFips: '55001',
     statewide: false,

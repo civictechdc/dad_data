@@ -47,7 +47,7 @@ function makeOffice(overrides: Partial<Office> = {}): Office {
     year: 2024,
     stateAbbr: 'ND',
     code: '3801700000',
-    surveyRow: '2024|ND|3801700000|Cass County',
+    surveyRow: '2024|ND|3801700000|Cass County|1',
     name: 'Cass County',
     countyFips: '38017',
     statewide: false,

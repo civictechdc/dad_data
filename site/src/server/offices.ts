@@ -143,12 +143,15 @@ export interface Metric extends WithBasis {
   spread?: Spread;
 }
 
+/** The id of an office's row in the survey table. Use it whole: it ends in a number because two rows can have the same code and name. */
+export const officeRow = (r: Record<string, unknown>) => String(r.eavs_row_id);
+
 export interface Office extends OfficeCounts {
   year: number;
   stateAbbr: string;
   /** The survey's code for the office. */
   code: string;
-  /** The survey table's name for the row, without the number at its end. */
+  /** Its row in the survey table, as `officeRow` has it. */
   surveyRow: string;
   name: string;
   /** Null where the office covers more than one county, or its county isn't known. */

@@ -1,7 +1,7 @@
 import { COUNT_WORDS, erratumAppliesTo, heldBackForCounty, heldBackForOffice, heldBackForTown, isOnPlacePages, listOf, OWN_COUNT, reasonsFor, withRatesOfState, wrongCounts, wrongInState, type HeldBack, type HeldCount, type OfficialCounts } from './held-back.js';
 import { countMissingReason, earliestSameDayRegistrationRule, isNoRegistrationRule, partialNote, showCount, showMetric, shownTotals, whyMissing, workersWorkedOut } from './missing.js';
 import { allTableCorrectionSummaries } from './table-corrections-meta.js';
-import { addUp, CHECK_COLUMNS, filedCounts, isChecked, isRateKey, kindOf, MIN_FULL_COVERAGE, noMetric, OFFICE_COLUMNS, POLLING_PLACE_YEARS, RATES, readCounts, whyUnusable, type Count, type Metric, type Missing, type Office, type RateKey } from './offices.js';
+import { addUp, CHECK_COLUMNS, filedCounts, isChecked, isRateKey, kindOf, MIN_FULL_COVERAGE, noMetric, OFFICE_COLUMNS, officeRow, POLLING_PLACE_YEARS, RATES, readCounts, whyUnusable, type Count, type Metric, type Missing, type Office, type RateKey } from './offices.js';
 import { dataBehindCounty, dataBehindState, spreadLine } from './show-data.js';
 import { MIN_CASES } from './small-counties.js';
 import { loadReportingTrend, readReportingTrend } from './survey-series.js';
@@ -10,7 +10,7 @@ import { DENOMINATOR_BASES, turnoutKpis } from './turnout.js';
 import { comparedFiles, loadMoreAnswers, otherAnswers, votesForPresident } from './compared.js';
 import { exploreCsv, exploreData, type ExploreQueryParams } from './explore.js';
 import { comparedNumber, compareWithSimilar, compareWithState, similarCounties } from './peers.js';
-import { boxesOfCounty, boxesOfState, boxesOfTown, COUNT_OF, officeRow, pagesOfOffices, unansweredCounts } from './changed-numbers.js';
+import { boxesOfCounty, boxesOfState, boxesOfTown, COUNT_OF, pagesOfOffices, unansweredCounts } from './changed-numbers.js';
 import { notInSummary, tellUnusual, unusualInCounty, unusualInState, unusualInTown } from './unusual-numbers.js';
 import { moveTownsToOwnCounty, ownCode, type MovedTown } from './town-corrections.js';
 import { rulesNoLongerInForce, wasInEric } from './law-status.js';
@@ -203,7 +203,7 @@ export const PARQUET_TABLE_COLUMNS = {
     'vcu_admin_grain',
     'is_multi_county_vcu',
   ],
-  timeseries: ['Year', 'State_Abbr', 'FIPSCode', 'Jurisdiction_Name', 'county_fips', ...Object.values(OFFICE_COLUMNS), ...Object.values(CHECK_COLUMNS)],
+  timeseries: ['eavs_row_id', 'Year', 'State_Abbr', 'FIPSCode', 'Jurisdiction_Name', 'county_fips', ...Object.values(OFFICE_COLUMNS), ...Object.values(CHECK_COLUMNS)],
   'mart-1-turnout-residual-votes': [
     'Year',
     'State_Abbr',
@@ -560,7 +560,7 @@ export function readOffices(
     const code = str(r.FIPSCode) || (inCounty ?? '');
     const townCounty = townCounties.get(`${year}:${stateAbbr}:${code}`);
     const { official, ...wrong } = heldBackForOffice(year, stateAbbr, str(r.FIPSCode) || name);
-    const surveyRow = `${year}|${stateAbbr}|${str(r.FIPSCode) || 'NA'}|${name}`;
+    const surveyRow = officeRow(r);
     const survey = readCounts(r, codes.get(surveyRow));
     const notApplicable = new Set<Count>(survey.notApplicable ?? []);
     const notAvailable = new Set<Count>(survey.notAvailable ?? []);
@@ -622,6 +622,13 @@ export function readOffices(
     }
   }
   return offices;
+}
+
+/** Of two rows for one office, the one that gives its voters counts, as in the town table, and then the first. */
+function addOffice(offices: Map<string, Office>, key: string, o: Office): void {
+  const other = offices.get(key);
+  const isAlike = (other?.registered == null) === (o.registered == null);
+  if (!other || (isAlike ? o.surveyRow < other.surveyRow : other.registered == null)) offices.set(key, o);
 }
 
 /** The value for the year closest to this one. */
@@ -1283,8 +1290,8 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
   for (const o of offices) {
     push(officesByStateYear, `${o.year}:${o.stateAbbr}`, o);
     if (o.countyFips) push(officesByCounty, `${o.year}:${o.countyFips}`, o);
-    officeByCode.set(`${o.year}:${o.stateAbbr}:${o.code}`, o);
-    if (o.surveyRow.includes('|NA|')) officeByName.set(`${o.year}:${o.stateAbbr}:${o.name.toUpperCase()}`, o);
+    addOffice(officeByCode, `${o.year}:${o.stateAbbr}:${o.code}`, o);
+    if (o.surveyRow.includes('|NA|')) addOffice(officeByName, `${o.year}:${o.stateAbbr}:${o.name.toUpperCase()}`, o);
   }
   vcuRows.forEach((row, i) => {
     const { code, rates } = townTables[i]!;
