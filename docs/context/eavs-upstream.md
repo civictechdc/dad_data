@@ -1,7 +1,7 @@
 # `eavs_clc` Upstream Parity & Native-DDK Migration Brief (`docs/context/eavs-upstream.md`)
 
 - **Owned paths:** Sibling reference repo `$HOME/Work/eavs_clc` (upstream `civictechdc/eavs_clc`, fork `mikewolfd/eavs_clc`, 17 Python files / 1,957 LOC non-venv across `eavs/`, `usda_ers/`, `tests/`, `run_pipeline.py`), `docs/context/eavs-upstream.md`, and cross-pod migration tracking in `dad_data` via `tk` tags `eavs-migration` and `eavs-upstream`
-- **Last verified commit:** `233a1ba` (2026-12-28); sibling `eavs_clc` `7150dac`
+- **Last verified commit:** `7548c46` (2026-12-28); sibling `eavs_clc` `7150dac`
 - **Expert pod:** `expert-eavs-upstream`
 - **Related briefs:** [INDEX.md](INDEX.md) · [TRADEOFFS.md](TRADEOFFS.md) · [ingestion.md](ingestion.md) · [answers.md](answers.md) · [tools.md](tools.md) · [quality-publish.md](quality-publish.md)
 
@@ -9,15 +9,14 @@
 
 This pod holds a **dual mission**: (1) keep `$HOME/Work/eavs_clc` strictly aligned with upstream `civictechdc/eavs_clc` plus open upstream PRs (zero `dad_data`-only drift), and (2) drive native-DDK migration of every remaining fork dependency inside `dad_data`.
 Wave 5 live verification (2026-12-28) confirmed upstream `civictechdc/eavs_clc` `main` is unchanged at `7c90f64` and all 6 stacked PRs (`#39`..`#42`, `#44`, `#45`; heads `15a5148..71a677a`; `#43` `CLOSED`) remain `OPEN`; local `$HOME/Work/eavs_clc` (`7150dac`) is clean (0-byte diff vs `71a677a`, `15/15` `pytest`), and candidate USDA/download PR `767e2d6` remains ready (0-conflict `merge-tree`, `30/30` `pytest`, `ruff` green).
-Inside `dad_data` at `233a1ba`, all 4 `functions/` migrations (`seeufdd-v8sa`, `seeufdd-ryit`, `seeufdd-9nd1`, `seeufdd-zuxy`), `tools/survey_error_evidence/moved_rows.csv` (`seeufdd-so92`), `segewfdd-f90l`, and both `answers/assets/` geo CSVs have landed — leaving **ZERO** `from eavs` / `import eavs` imports anywhere in `*.py`.
-ONLY **one** P1 blocker remains before `seeufdd-k5bb` drops `eavs` from `pyproject.toml` and `uv.lock`: `seeufdd-159w`, now reduced to removing the dead `resources.files("eavs")` fallback in `answers.py:346-347` (`answers.py:29`) and `_load_eavs_asset_rows` in `tests/test_known_errors.py:110-112` (`:253-254`, `:369-370`), plus pruning 4 `pytest.importorskip("eavs...")` parity tests in `seeufdd-k5bb`.
+Inside `dad_data`, all 4 `functions/` migrations (`seeufdd-v8sa`, `seeufdd-ryit`, `seeufdd-9nd1`, `seeufdd-zuxy`), `tools/survey_error_evidence/moved_rows.csv` (`seeufdd-so92`), `segewfdd-f90l`, `seeufdd-159w`, and `seeufdd-k5bb` have landed — leaving **ZERO** `eavs` package dependency in `pyproject.toml`/`uv.lock` and **ZERO** `from eavs` / `import eavs` / `resources.files("eavs")` references anywhere in `*.py`.
 This pod edits only `docs/context/eavs-upstream.md` and local upstream-PR audits/branches in `$HOME/Work/eavs_clc` (never pushing unasked) and routes every `dad_data` code change to its owning pod via `tk`.
 
 ## Architecture & Key Anchors
 
-- Sole remaining `pyproject.toml` fork-pin blocker (`eavs @ mikewolfd/eavs_clc@b670ddbd07`, 0 `from eavs` / `import eavs` left in `*.py`):
-  - `answers.py:asset_file` (`answers.py:343-350`; dead fallback at `answers.py:346-347`, unused `importlib.resources` at `answers.py:29`) & `tests/test_known_errors.py:_load_eavs_asset_rows` (`tests/test_known_errors.py:110-112`, called at `tests/test_known_errors.py:253-254` and `tests/test_known_errors.py:369-370`) — both CSVs are already vendored byte-identically at `answers/assets/ct_town_planning_region_fips.csv` (`170`L, `5,361`B, `fb9fe5fd...`) and `answers/assets/historical_geo_overrides.csv` (`95`L, `11,925`B, `5cd2a489...`); all 6/6 `answers/sources.json` `"asset"` entries exist locally (`expert-answers`, `seeufdd-159w`).
-  - Four temporary `pytest.importorskip("eavs...")` parity tests removable in `seeufdd-k5bb`: `tests/test_eric_membership.py:125-127`, `tests/test_precinct_towns.py:81-84`, `tests/test_notice_reason_shares.py:329-333`, and `tests/test_state_survey_ratios.py:459-461`.
+- Completed `pyproject.toml` unpin (`seeufdd-159w` + `seeufdd-k5bb`; 0 `eavs` entries in `pyproject.toml`/`uv.lock`, 0 `eavs` imports in `*.py`):
+  - `answers.py:asset_file` now loads all 6/6 `"asset"` CSVs strictly from `answers/assets/` (including vendored `answers/assets/ct_town_planning_region_fips.csv` `170`L / `5,361`B / `fb9fe5fd...` and `answers/assets/historical_geo_overrides.csv` `95`L / `11,925`B / `5cd2a489...`) and fails closed with `FileNotFoundError` when missing; `tests/test_known_errors.py:_load_asset_rows` reads both CSVs directly from `answers/assets/`.
+  - All 4 temporary `pytest.importorskip("eavs...")` parity tests in `tests/test_eric_membership.py`, `tests/test_precinct_towns.py`, `tests/test_notice_reason_shares.py`, and `tests/test_state_survey_ratios.py` have been removed.
 - Completed native migrations (Wave 2–4, closed): `functions/eric_membership/rules.py` (`seeufdd-v8sa`), `functions/precinct_towns/rules.py` (`seeufdd-ryit`), `functions/notice_reason_shares/run.py` (`seeufdd-9nd1`), `functions/state_survey_ratios/run.py` (`seeufdd-zuxy`), `tools/survey_error_evidence/moved_rows.csv` (`3,813`L, `503,524`B, `2b8a8c56...` from `76fff60`, `seeufdd-so92`), and `sources/law_in_force_events.json` + `sources/purcell_litigation_cases.json` (`segewfdd-f90l`).
 - Non-blocking legacy `eavs_clc` touchpoints in `dad_data` (do NOT block `seeufdd-k5bb`):
   - `answers/sources.json` & `publish.py:release` — 7 direct `path` survey inputs (3 still built by `7150dac`: `timeseries`, `timeseries_details`, `state_rates`; 4 deleted in `3a441c4`: `timeseries_sentinels` [6 tables], `eavs_geo_bridge` [5 tables], `timeseries_missingness` [1 table], `policy_survey` [1 table, already falls back to native `eric_membership`]), 23 `made_by` inputs (18 in `eavs_clc@652605c`, 5 `"not recorded"`; `north_carolina_mail_ballots` already migrated to `tools/nc_mail_arrival/reingest_nc_mail_dates.py`), and `49` carried-over `wording.json` tables (`98` total: `36` in `answers/tables/`, `13` in `sources/`, `49` without local contracts; `expert-answers`, `seeufdd-dz38`).
@@ -32,9 +31,9 @@ This pod edits only `docs/context/eavs-upstream.md` and local upstream-PR audits
 
 - **Zero `dad_data`-only drift in `eavs_clc`:** Reject any commit in `$HOME/Work/eavs_clc` that isn't a minimal upstream PR for `civictechdc/eavs_clc`; never push upstream or fork PRs without explicit user request.
 - **Do not break live R2/catalog readers:** Keep `ddk-catalogs/eavs-clc/` (`catalog.json`), `DEFAULT_CATALOG_DATASET = "eavs-clc"`, `eavs-clc-raw`, and `DDK_CATALOG_ID = 'eavs-clc'` intact unless a coordinated dual-publish migration is approved.
-- **Do not drop `pyproject.toml`'s `eavs` pin before `seeufdd-159w`:** Dropping `eavs` while `tests/test_known_errors.py:111` still calls `resources.files("eavs")` breaks `tests/test_known_errors.py` (and leaves dead `answers.py:347` fallback); clear `seeufdd-159w` first, then run `seeufdd-k5bb`.
+- **Keep `pyproject.toml` free of `eavs`:** Never re-introduce a `mikewolfd/eavs_clc` pin or `resources.files("eavs")` fallback; new reference assets belong under `answers/assets/`.
 - **2-column vs 3-column CT CSV trap (`b670ddbd07` != `7150dac`):** `$HOME/Work/eavs_clc` `HEAD` (`7150dac`) ships a **2-column** `ct_town_planning_region_fips.csv` (`2,913`B, SHA-256 `d3429510...`, no `town_name`); keep the vendored 3-column `b670ddbd07` copy (`5,361`B, 170L, SHA-256 `fb9fe5fd...`) in `answers/assets/ct_town_planning_region_fips.csv` (currently mirrored byte-identically in `functions/precinct_towns/assets/ct_town_planning_region_fips.csv`).
-- **Safe `answers/assets/` vendoring (`seeufdd-159w`):** `answers.py:recipe` (`answers.py:705-727`) auto-hashes every file in `answers/assets/`, while `site/package.json:10` copies only an explicit 4-file allowlist, so the two vendored CSVs do not pollute `site/dist/data/`.
+- **Safe `answers/assets/` vendoring (`seeufdd-159w`):** `answers.py:recipe` (`answers.py:737-760`) auto-hashes every file in `answers/assets/`, while `site/package.json:10` copies only an explicit 4-file allowlist, so the two vendored CSVs do not pollute `site/dist/data/`.
 - **DocSpec cache invalidation & MIT attribution:** Keep every imported local helper module and vendored CSV listed in `functions/*/function.json` `files` so DocSpec and `answers.py:recipe()` hash them; keep `LICENSES/eavs_clc-MIT.txt` intact (`SHA-256 2e4ac217...`, MIT -> AGPL-3.0-only / CC BY 4.0 compatible) and cite `eavs_clc@b670ddbd07` (or `76fff60`/`652605c`) in ported docstrings/notes.
 
 ## DI Seams & Test Surface
@@ -44,7 +43,7 @@ This pod edits only `docs/context/eavs-upstream.md` and local upstream-PR audits
   - `git -C "$HOME/Work/eavs_clc" status --short` (must be empty) && `git -C "$HOME/Work/eavs_clc" diff 71a677a 7150dac` (0 bytes)
   - `(cd "$HOME/Work/eavs_clc" && .venv/bin/pytest -v)` (`test_aggregate.py`, `test_fips_and_dtypes.py`, `test_pipeline_integration.py`, `test_sentinels_and_schema.py`)
 - `dad_data` coupling audit:
-  - `git grep -n 'from eavs\|import eavs\|resources.files("eavs")' -- '*.py'` (currently ONLY 2 files: `answers.py:347` and `tests/test_known_errors.py:111`, plus 4 `pytest.importorskip("eavs...")` parity tests -> target 0 before `seeufdd-k5bb`)
+  - `git grep -n 'from eavs\|import eavs\|resources.files("eavs")' -- '*.py'` (0 matches across the repo)
   - `git grep -n "urn:eavs-clc" -- tools/` (8 files tracked in `seeufdd-9jwt`)
 
 ## Prior Decisions & Tradeoffs
@@ -57,9 +56,6 @@ This pod edits only `docs/context/eavs-upstream.md` and local upstream-PR audits
 
 ## Refactor Backlog
 
-- **P1 — Unpin `eavs` from `pyproject.toml` (`seeufdd-k5bb`, `expert-ingestion`):** Gated on ONLY **1** remaining P1 blocker (`seeufdd-v8sa`, `seeufdd-ryit`, `seeufdd-9nd1`, `seeufdd-zuxy`, `seeufdd-so92`, and `segewfdd-f90l` all closed!):
-  - `seeufdd-159w` (`expert-answers`, CSVs already vendored in `answers/assets/`): drop `answers.py:29,346-347` `resources.files("eavs")` fallback, switch `tests/test_known_errors.py:4,110-112,253-254,369-370` to local `answers/assets/`, and add local-load + `FileNotFoundError` tests in `tests/test_answers.py`.
-  - Then execute `seeufdd-k5bb`: remove `eavs` from `pyproject.toml` + `uv.lock`, prune the 4 temporary `pytest.importorskip("eavs...")` parity tests (`test_eric_membership`, `test_precinct_towns`, `test_notice_reason_shares`, `test_state_survey_ratios`), and optionally unify duplicate `ct_town_planning_region_fips.csv`.
 - **P2 — Non-blocking legacy touchpoints & carried-over inputs:**
   - `seeufdd-dz38` (`expert-answers` + `expert-quality-publish`): classify 7 `path` (4 deleted from `7150dac`), 23 `made_by` (`north_carolina_mail_ballots` already native in `tools/nc_mail_arrival/`), and 49 carried-over `wording.json` tables.
   - `seeufdd-55az` (`expert-silver-tools`): decide migration (`555`L `d669e84a...` + `431`L test `0d0e17de...` at `652605c`) or retirement of `wait_times_ingest` in `tools/wait_time_poller/README.md`.

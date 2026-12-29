@@ -20,7 +20,6 @@ from functions.eric_membership.rules import (
     ERIC_DERIVED_COLUMNS,
     ERIC_INTERCYCLE_STATUSES,
     ERIC_TIMELINE_COLUMNS,
-    ERIC_TIMELINE_PATH,
     derive_eric_cycle_membership,
     federal_general_election_day,
     load_eric_timeline,
@@ -119,45 +118,6 @@ def test_eric_modules_have_no_eavs_imports_and_function_json_files_exist():
 def test_eavs_state_abbrs_ground_truth():
     assert len(EAVS_STATE_ABBRS) == 56
     assert {"DC", "AS", "GU", "MP", "PR", "VI"} <= EAVS_STATE_ABBRS
-
-
-# Removable once ticket seeufdd-k5bb drops the pinned `eavs` dependency.
-def test_parity_with_installed_eavs_policy_survey():
-    eavs = pytest.importorskip("eavs")
-    ps = pytest.importorskip("eavs.policy_survey")
-
-    eavs_csv = Path(eavs.__file__).parent / "assets" / "eric_membership_timeline.csv"
-    assert ERIC_TIMELINE_PATH.read_bytes() == eavs_csv.read_bytes()
-    assert EAVS_STATE_ABBRS == ps.EAVS_STATE_ABBRS
-
-    pd.testing.assert_frame_equal(
-        load_eric_timeline(),
-        ps.load_eric_timeline(),
-        check_exact=True,
-        check_dtype=True,
-    )
-
-    years = (2008, 2010, 2012, 2014, 2016, 2018, 2020, 2022, 2024, 2026)
-    all_states = sorted(EAVS_STATE_ABBRS)
-    for use_op in (True, False):
-        pd.testing.assert_frame_equal(
-            derive_eric_cycle_membership(
-                years=years, states=all_states, use_operational_exit=use_op
-            ),
-            ps.derive_eric_cycle_membership(
-                years=years, states=all_states, use_operational_exit=use_op
-            ),
-            check_exact=True,
-            check_dtype=True,
-        )
-
-    for empty_years, empty_states in (([], []), ([], ["VA"]), ([2024], [])):
-        pd.testing.assert_frame_equal(
-            derive_eric_cycle_membership(years=empty_years, states=empty_states),
-            ps.derive_eric_cycle_membership(years=empty_years, states=empty_states),
-            check_exact=True,
-            check_dtype=True,
-        )
 
 
 def test_federal_general_election_day_ground_truth_and_rejects_invalid():

@@ -14,13 +14,11 @@ import pytest
 
 from functions._eavs_core.fips_helpers import (
     align_by_eavs_row_id_or_4tuple,
-    has_valid_eavs_row_id,
     make_normalized_4tuple_key,
     normalize_fips_scalar,
     normalize_fips_series,
 )
 from functions._eavs_core.io_helpers import (
-    clean_opt_str,
     clean_opt_str_scalar,
     col_nonneg,
     extract_value,
@@ -77,111 +75,12 @@ def test_no_eavs_imports_and_function_json_files_exist():
         assert (HERE / rel).is_file(), f"Missing listed file: {rel}"
 
 
-# Removable once ticket seeufdd-k5bb drops the pinned `eavs` dependency.
-def test_parity_with_installed_eavs():
-    eavs = pytest.importorskip("eavs")
-    eavs_fips = pytest.importorskip("eavs.fips")
-    eavs_io = pytest.importorskip("eavs.io")
-
-    eavs_csv = Path(eavs.__file__).parent / "assets" / "ct_town_planning_region_fips.csv"
+def test_vendored_ct_town_csv_sha256_and_completeness():
     local_bytes = CT_TOWN_CROSSWALK_PATH.read_bytes()
-    assert local_bytes == eavs_csv.read_bytes()
     assert hashlib.sha256(local_bytes).hexdigest() == EXPECTED_CT_CSV_SHA256
-
-    str_samples = [
-        None,
-        pd.NA,
-        float("nan"),
-        "",
-        "   ",
-        "nan",
-        "None",
-        "<NA>",
-        "  hello  ",
-        42,
-        pa.scalar(None, type=pa.string()),
-        pa.scalar("  world  "),
-    ]
-    for sample in str_samples:
-        assert clean_opt_str_scalar(sample) == eavs_io.clean_opt_str_scalar(sample)
-    pd.testing.assert_series_equal(
-        clean_opt_str(pd.Series(str_samples, dtype=object)),
-        eavs_io.clean_opt_str(pd.Series(str_samples, dtype=object)),
-        check_exact=True,
-    )
-
-    fips_samples = [
-        None,
-        pd.NA,
-        "",
-        "  ",
-        "<NA>",
-        "0<NA>",
-        "nan",
-        "null",
-        "NA",
-        "None",
-        "09",
-        "501",
-        "1234",
-        "1234.0",
-        "09120",
-        "900108070",
-        "0900108070.0",
-        "WI_31525",
-    ]
-    for sample in fips_samples:
-        assert normalize_fips_scalar(sample) == eavs_fips.normalize_fips_scalar(sample)
-    pd.testing.assert_series_equal(
-        normalize_fips_series(pd.Series(fips_samples, dtype=object)),
-        eavs_fips.normalize_fips_series(pd.Series(fips_samples, dtype=object)),
-        check_exact=True,
-    )
-
-    left_df = pd.DataFrame(
-        {
-            "Year": [2024, 2024, 2024],
-            "State_Abbr": ["ct", "wi", "me"],
-            "FIPSCode": ["900108070", "55087", "2300560545.0"],
-            "Jurisdiction_Name": [" Bridgeport   Town ", "Greenville", "Portland City"],
-            "eavs_row_id": ["r1", "r2", "r3"],
-        }
-    )
-    right_df = pd.DataFrame(
-        {
-            "Year": [2024, 2024, 2024],
-            "State_Abbr": ["WI", "CT", "ME"],
-            "FIPSCode": ["55087", "0900108070", "2300560545"],
-            "Jurisdiction_Name": ["GREENVILLE", "BRIDGEPORT TOWN", "PORTLAND CITY"],
-            "eavs_row_id": ["r2", "r1", "r3"],
-            "val": [10, 20, 30],
-        }
-    )
-    for req_u in (True, False):
-        assert has_valid_eavs_row_id(left_df, require_unique=req_u) == (
-            eavs_fips.has_valid_eavs_row_id(left_df, require_unique=req_u)
-        )
-    pd.testing.assert_series_equal(
-        make_normalized_4tuple_key(left_df),
-        eavs_fips.make_normalized_4tuple_key(left_df),
-        check_exact=True,
-    )
-    pd.testing.assert_frame_equal(
-        align_by_eavs_row_id_or_4tuple(left_df, right_df, value_cols=["val"]),
-        eavs_fips.align_by_eavs_row_id_or_4tuple(left_df, right_df, value_cols=["val"]),
-        check_exact=True,
-    )
-    left_no_id = left_df.drop(columns=["eavs_row_id"])
-    right_no_id = right_df.drop(columns=["eavs_row_id"])
-    pd.testing.assert_frame_equal(
-        align_by_eavs_row_id_or_4tuple(left_no_id, right_no_id, value_cols=["val"]),
-        eavs_fips.align_by_eavs_row_id_or_4tuple(left_no_id, right_no_id, value_cols=["val"]),
-        check_exact=True,
-    )
-
+    answers_ct = HERE / "answers" / "assets" / "ct_town_planning_region_fips.csv"
+    assert local_bytes == answers_ct.read_bytes()
     native_ct = load_ct_town_table()
-    eavs_pr_map = eavs_fips.load_ct_planning_region_map()
-    assert {k: v[0] for k, v in native_ct.items()} == eavs_pr_map
     assert len(native_ct) == 169
     assert all(name for _, name in native_ct.values())
 

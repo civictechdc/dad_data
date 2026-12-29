@@ -1,7 +1,6 @@
 """Regression tests for error placement in known_errors, state_errors, county_errors, and office_errors."""
 
 import csv
-from importlib import resources
 import json
 from pathlib import Path
 import shutil
@@ -104,12 +103,6 @@ def _build_error_views(con: duckdb.DuckDBPyConnection) -> None:
 
 def _load_asset_rows(path: Path) -> list[dict[str, str]]:
     with path.open(newline="", encoding="utf-8") as handle:
-        return list(csv.DictReader(handle))
-
-
-def _load_eavs_asset_rows(name: str) -> list[dict[str, str]]:
-    asset = resources.files("eavs") / "assets" / name
-    with asset.open(newline="", encoding="utf-8") as handle:
         return list(csv.DictReader(handle))
 
 
@@ -250,8 +243,8 @@ def test_empty_places_local_errors_do_not_escalate_to_statewide() -> None:
 
 def test_place_coded_boards_and_geo_overrides() -> None:
     con = _new_duckdb_conn()
-    board_rows = _load_eavs_asset_rows("historical_geo_overrides.csv")
-    ct_rows = _load_eavs_asset_rows("ct_town_planning_region_fips.csv")
+    board_rows = _load_asset_rows(ASSETS / "historical_geo_overrides.csv")
+    ct_rows = _load_asset_rows(ASSETS / "ct_town_planning_region_fips.csv")
     con.executemany(
         "INSERT INTO historical_places VALUES (?, ?, ?)",
         [
@@ -366,8 +359,8 @@ def test_live_assets_no_bogus_counties_or_false_statewide_escalations() -> None:
     con = _new_duckdb_conn()
     errata = _load_asset_rows(ASSETS / "upstream_errata.csv")
     corrections = _load_asset_rows(ASSETS / "corrections.csv")
-    hist_rows = _load_eavs_asset_rows("historical_geo_overrides.csv")
-    ct_rows = _load_eavs_asset_rows("ct_town_planning_region_fips.csv")
+    hist_rows = _load_asset_rows(ASSETS / "historical_geo_overrides.csv")
+    ct_rows = _load_asset_rows(ASSETS / "ct_town_planning_region_fips.csv")
     valid_counties = {r["county"] for r in _load_asset_rows(COUNTY_DISTRICTS)}
 
     def _load_table(name: str, rows: list[dict[str, object]], schema: pa.Schema) -> None:

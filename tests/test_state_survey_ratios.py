@@ -13,33 +13,21 @@ import pytest
 
 from functions._eavs_core.topic_helpers import (
     LIST_MAINTENANCE_METHODOLOGY_NOTE,
-    drop_empty_data_columns,
     extract_valid_years,
 )
 from functions.state_survey_ratios.equipment import (
     _compute_in_person_turnout,
-    compute_equipment_and_pollworker_metrics,
 )
 from functions.state_survey_ratios.rules import (
-    COUNTS,
     KEYS,
     MIN_ANSWERED,
-    MIN_ANSWERED_OVERSEAS,
-    OVERSEAS_COUNTS,
-    RATES,
     run_state_survey_ratios,
     without_partial_counts,
 )
 from functions.state_survey_ratios.topics import (
-    CONFIRMATION_NOTICE_STATE_RATIO_COLUMNS,
     compute_confirmation_notice_state_ratios,
-    compute_dropbox_metrics,
-    compute_mail_curing_metrics,
-    compute_sdr_metrics,
 )
 from functions.state_survey_ratios.uocava import (
-    UOCAVA_QUARANTINE_REASON,
-    UOCAVA_QUARANTINE_THRESHOLD,
     _is_statewide_uocava_geo,
     compute_uocava_metrics,
     detect_uocava_cross_item_anomalies,
@@ -453,84 +441,6 @@ def test_no_eavs_or_loguru_imports_and_function_json_completeness() -> None:
         assert required.issubset(listed), f"{fn_dir.name} missing files: {required - listed}"
         for rel in listed:
             assert (HERE / rel).is_file(), f"{fn_dir.name} lists missing file: {rel}"
-
-
-# Removable in seeufdd-k5bb once eavs pin is dropped.
-def test_full_parity_with_installed_eavs_state_topic_metrics() -> None:
-    eavs_stm = pytest.importorskip("eavs.state_topic_metrics")
-    eavs_prov = pytest.importorskip("eavs.provenance")
-
-    assert UOCAVA_QUARANTINE_THRESHOLD == eavs_prov.UOCAVA_QUARANTINE_THRESHOLD
-    assert UOCAVA_QUARANTINE_REASON == eavs_prov.UOCAVA_QUARANTINE_REASON
-    assert LIST_MAINTENANCE_METHODOLOGY_NOTE == eavs_prov.LIST_MAINTENANCE_METHODOLOGY_NOTE
-    assert (
-        CONFIRMATION_NOTICE_STATE_RATIO_COLUMNS == eavs_stm.CONFIRMATION_NOTICE_STATE_RATIO_COLUMNS
-    )
-
-    survey, sentinels = _build_full_fixture()
-    clean = drop_empty_data_columns(survey)
-    years_all, years_recent = (2020, 2022, 2024), (2022, 2024)
-
-    n_uoc, n_anom = compute_uocava_metrics(clean, sentinels=sentinels, years=years_all)
-    r_uoc, r_anom = eavs_stm.compute_uocava_metrics(clean, sentinels=sentinels, years=years_all)
-    pd.testing.assert_frame_equal(n_uoc, r_uoc, check_exact=False, rtol=1e-12, atol=1e-12)
-    pd.testing.assert_frame_equal(n_anom, r_anom, check_exact=False, rtol=1e-12, atol=1e-12)
-
-    for native_fn, ref_fn in (
-        (compute_mail_curing_metrics, eavs_stm.compute_mail_curing_metrics),
-        (compute_dropbox_metrics, eavs_stm.compute_dropbox_metrics),
-        (compute_sdr_metrics, eavs_stm.compute_sdr_metrics),
-        (
-            compute_equipment_and_pollworker_metrics,
-            eavs_stm.compute_equipment_and_pollworker_metrics,
-        ),
-    ):
-        pd.testing.assert_frame_equal(
-            native_fn(clean, sentinels=sentinels, years=years_all),
-            ref_fn(clean, sentinels=sentinels, years=years_all),
-            check_exact=False,
-            rtol=1e-12,
-            atol=1e-12,
-        )
-
-    n_conf = compute_confirmation_notice_state_ratios(clean, sentinels=sentinels, years=years_all)
-    r_conf = eavs_stm.compute_confirmation_notice_state_ratios(
-        clean, sentinels=sentinels, years=years_all
-    )
-    pd.testing.assert_frame_equal(n_conf, r_conf, check_exact=False, rtol=1e-12, atol=1e-12)
-    assert n_conf.attrs == r_conf.attrs
-
-    n_ip, n_ip_s = _compute_in_person_turnout(clean, sentinels=sentinels)
-    r_ip, r_ip_s = eavs_stm._compute_in_person_turnout(clean, sentinels=sentinels)
-    pd.testing.assert_series_equal(n_ip, r_ip)
-    pd.testing.assert_series_equal(n_ip_s, r_ip_s)
-
-    native_full = run_state_survey_ratios(survey, sentinels, TABLE_COLUMNS)
-    ref_parts = [
-        eavs_stm.compute_uocava_metrics(clean, sentinels=sentinels, years=list(years_all))[0],
-        eavs_stm.compute_sdr_metrics(clean, sentinels=sentinels, years=list(years_all)),
-        eavs_stm.compute_equipment_and_pollworker_metrics(
-            clean, sentinels=sentinels, years=list(years_all)
-        ),
-        eavs_stm.compute_confirmation_notice_state_ratios(
-            clean, sentinels=sentinels, years=list(years_all)
-        ).reset_index(),
-        eavs_stm.compute_mail_curing_metrics(clean, sentinels=sentinels, years=list(years_recent)),
-        eavs_stm.compute_dropbox_metrics(clean, sentinels=sentinels, years=list(years_recent)),
-    ]
-    ref_full = clean.loc[clean["Year"].isin(years_all), KEYS].drop_duplicates()
-    for part in ref_parts:
-        new_cols = [c for c in part.columns if c not in ref_full.columns]
-        ref_full = ref_full.merge(part[[*KEYS, *new_cols]], on=KEYS, how="left")
-    ref_survey = clean.assign(in_person_turnout=r_ip)
-    ref_full = without_partial_counts(
-        ref_full, ref_survey, {name: name for name in COUNTS}, MIN_ANSWERED
-    )
-    ref_full = without_partial_counts(ref_full, ref_survey, OVERSEAS_COUNTS, MIN_ANSWERED_OVERSEAS)
-    for name in RATES:
-        ref_full[name] = ref_full[name].where(ref_full[name] <= 1)
-    ref_full = ref_full.reindex(columns=[*KEYS, *TABLE_COLUMNS])
-    pd.testing.assert_frame_equal(native_full, ref_full, check_exact=False, rtol=1e-12, atol=1e-12)
 
 
 def test_standalone_rules_and_quarantine_warning(caplog: pytest.LogCaptureFixture) -> None:

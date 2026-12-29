@@ -13,10 +13,7 @@ import pyarrow as pa
 import pytest
 
 from functions._eavs_core.coverage import (
-    MIN_COVERAGE_SHARE,
     build_matched_state_rate,
-    combine_dual_voter_base_coverage,
-    combine_rate_sentinels,
     verified_zero_denom_mask,
 )
 from functions._eavs_core.fips_helpers import align_by_eavs_row_id_or_4tuple
@@ -323,73 +320,6 @@ def test_no_eavs_or_loguru_imports_and_function_json_files_exist():
         assert rel in listed
     for rel in listed:
         assert (HERE / rel).is_file(), f"Missing listed file: {rel}"
-
-
-# Removable once ticket seeufdd-k5bb drops the pinned `eavs` dependency.
-def test_parity_with_installed_eavs():
-    eavs_agg = pytest.importorskip("eavs.aggregate")
-    eavs_prov = pytest.importorskip("eavs.provenance")
-    eavs_sent = pytest.importorskip("eavs.sentinels")
-    eavs_stm = pytest.importorskip("eavs.state_topic_metrics")
-
-    assert MIN_COVERAGE_SHARE == eavs_agg.MIN_COVERAGE_SHARE
-    assert LIST_MAINTENANCE_METHODOLOGY_NOTE == eavs_prov.LIST_MAINTENANCE_METHODOLOGY_NOTE
-    assert CONFRSN_SPECS == eavs_stm.CONFRSN_SPECS
-    assert CONFIRMATION_NOTICE_REASON_COLUMNS == eavs_stm.CONFIRMATION_NOTICE_REASON_COLUMNS
-
-    survey, sentinels = _build_multi_state_fixture()
-    survey_clean = survey.dropna(axis=1, how="all")
-
-    for years in ((2024,), (2022,), None):
-        native = compute_confirmation_notice_reason_shares(
-            survey_clean, sentinels=sentinels, years=years
-        )
-        ref = eavs_stm.compute_confirmation_notice_reason_shares(
-            survey_clean, sentinels=sentinels, years=years
-        )
-        pd.testing.assert_frame_equal(
-            native, ref, check_exact=False, rtol=1e-12, atol=1e-12, check_dtype=True
-        )
-        assert native.attrs == ref.attrs
-
-    text_samples = [
-        "DATA NOT AVAILABLE",
-        "DNA",
-        "DNA (Data Not Available)",
-        "DOES NOT APPLY",
-        "N/A",
-        "VALID SKIP",
-        "ITEM NOT COVERED IN EAVS YEAR",
-        "-99.0",
-        "-88.0",
-        "-77.0",
-        "-66.0",
-        "DNA / N/A",
-        "N/A / VALID SKIP",
-        "42",
-        "other",
-        "",
-    ]
-    for sample in text_samples:
-        assert _parse_string_sentinel_code(sample) == eavs_sent._parse_string_sentinel_code(sample)
-
-    # Confirm exact dual-coverage helper parity.
-    p = pd.Series([0.9, 0.7, 0.8], dtype="float64")
-    rt_c = pd.Series([90.0, 0.0, 80.0], dtype="float64")
-    rt_t = pd.Series([100.0, 0.0, 100.0], dtype="float64")
-    tt_c = pd.Series([85.0, 0.0, 75.0], dtype="float64")
-    tt_t = pd.Series([100.0, 0.0, 100.0], dtype="float64")
-    n_vb, n_eff = combine_dual_voter_base_coverage(p, rt_c, rt_t, tt_c, tt_t)
-    r_vb, r_eff = eavs_agg.combine_dual_voter_base_coverage(p, rt_c, rt_t, tt_c, tt_t)
-    pd.testing.assert_series_equal(n_vb, r_vb)
-    pd.testing.assert_series_equal(n_eff, r_eff)
-
-    ns = pd.Series([-77.0, -99.0, np.nan, -77.0], dtype="float64")
-    ds = pd.Series([-88.0, -88.0, -99.0, -99.0], dtype="float64")
-    pd.testing.assert_series_equal(
-        combine_rate_sentinels(ns, ds),
-        eavs_agg.combine_rate_sentinels(ns, ds),
-    )
 
 
 def test_standalone_ground_truth_rules_and_sentinels():

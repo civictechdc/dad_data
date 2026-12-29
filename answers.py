@@ -28,7 +28,6 @@ from email.utils import parsedate_to_datetime
 import fnmatch
 from functools import cache
 from hashlib import sha256
-from importlib import resources
 from itertools import product
 import json
 import os
@@ -354,12 +353,20 @@ def source_files(name: str, data: Path) -> list[Path]:
     return newest(source, data_files(data))
 
 
-def asset_file(name: str, work: Path) -> Path:
-    """A reference list kept as CSV, here or in the eavs package, copied to Parquet for DocSpec."""
-    path, asset = work / f"{name}.parquet", HERE / "assets" / SOURCES[name]["asset"]
-    if not asset.exists():
-        asset = resources.files("eavs") / "assets" / asset.name
-    with asset.open() as file:
+def asset_file(
+    name: str,
+    work: Path,
+    *,
+    assets_dir: Path | None = None,
+    sources: Mapping[str, Mapping] | None = None,
+) -> Path:
+    """A reference list kept as CSV under `answers/assets/`, copied to Parquet for DocSpec."""
+    src_map = SOURCES if sources is None else sources
+    base_dir = (HERE / "assets") if assets_dir is None else assets_dir
+    path, asset = work / f"{name}.parquet", base_dir / src_map[name]["asset"]
+    if not asset.is_file():
+        raise FileNotFoundError(f"missing local asset for {name}: {asset}")
+    with asset.open(encoding="utf-8") as file:
         pq.write_table(pa.Table.from_pandas(pd.read_csv(file, dtype=str)), path)
     return path
 

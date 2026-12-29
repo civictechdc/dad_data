@@ -268,9 +268,16 @@ def test_a_source_reads_the_newest_file(folders) -> None:
 
 def test_every_reference_list_is_found(tmp_path) -> None:
     lists = [name for name, source in answers.SOURCES.items() if "asset" in source]
-    assert lists
+    assert {"ct_towns", "historical_places"} <= set(lists)
     for name in lists:
+        csv_path = answers.HERE / "assets" / answers.SOURCES[name]["asset"]
+        assert csv_path.is_file(), f"missing local asset {csv_path}"
         assert pq.read_metadata(answers.asset_file(name, tmp_path)).num_rows > 0
+
+    empty_assets = tmp_path / "empty_assets"
+    empty_assets.mkdir()
+    with pytest.raises(FileNotFoundError, match="missing local asset for ct_towns"):
+        answers.asset_file("ct_towns", tmp_path, assets_dir=empty_assets)
 
 
 def test_a_source_that_was_built_here_is_used_before_an_older_one(tmp_path, monkeypatch) -> None:
