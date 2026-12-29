@@ -628,8 +628,9 @@ def _state_of(offices: list[dict[str, object]], table: str) -> pd.Series:
     add_functions(con, "impossible_mail", "unless")
     survey = answers.SOURCES["timeseries"]["columns"].items()
     numbers = {name: "float64" for name, rule in survey if rule == "number"}
-    names = [*dict.fromkeys([*(name for name, _ in survey), "wrong_answer"])]
-    rows = pd.DataFrame(offices).reindex(columns=names).astype(numbers | {"wrong_answer": "string"})
+    names = [*dict.fromkeys([*(name for name, _ in survey), "wrong_row", "wrong_answer"])]
+    text_cols = {"wrong_row": "string", "wrong_answer": "string"}
+    rows = pd.DataFrame(offices).reindex(columns=names).astype(numbers | text_cols)
     con.register("state_rows", rows)
     con.execute(f"CREATE TABLE state_unmarked_rows AS {answer_sql('state_unmarked_rows')}")
     call = json.loads((HERE / "answers" / "tables" / f"{table}.json").read_text(encoding="utf-8"))
@@ -649,6 +650,35 @@ def test_a_number_marked_as_wrong_counts_in_a_states_total_and_not_in_its_ratio(
     assert _state_of([sound, marked], "state_survey_ratios")[ratio] == pytest.approx(500 / 5)
     counts = _state_of([sound, marked], "state_survey_counts")
     assert (counts["pworker_tot"], counts["in_person_turnout"]) == (2029.0, 1000.0)
+
+
+@pytest.mark.parametrize(
+    ("year", "state", "fips", "place", "bad_cols"),
+    [
+        (2020, "WV", "5402900000", "HANCOCK COUNTY", "^(pworker_tot)$"),  # WV_2020_HANCOCK_COPIED
+        (
+            2020,
+            "CO",
+            "0800100000",
+            "ADAMS COUNTY",
+            "^(pworker_tot)$",
+        ),  # CO_2020_POLL_WORKERS_ONE_ROW_OFF
+        (2024, "SD", "4601700000", "BUFFALO COUNTY", "^(pworker_tot)$"),  # SD_2024_BUFFALO_OLD_YEAR
+    ],
+)
+def test_state_ratios_mask_wrong_row_even_when_wrong_answer_is_null(
+    year: int, state: str, fips: str, place: str, bad_cols: str
+) -> None:
+    """`state_unmarked_rows` masks `wrong_row`, so copied/old-year/shifted rows never distort state ratios."""
+    sound = _row(
+        year, state, f"{state}_OK", "SOUND COUNTY", regist_tot=9e3, turnout_tot=9e3, pworker_tot=5.0
+    )
+    copied = _row(year, state, fips, place, regist_tot=1e3, turnout_tot=1e3, pworker_tot=200.0)
+    marked = copied | {"wrong_row": bad_cols, "wrong_answer": None}
+    ratio = "in_person_voters_per_pollworker"
+    assert _state_of([sound, marked], "state_survey_ratios")[ratio] == pytest.approx(500 / 5)
+    counts = _state_of([sound, marked], "state_survey_counts")
+    assert (counts["pworker_tot"], counts["in_person_turnout"]) == (205.0, 1000.0)
 
 
 @pytest.mark.parametrize(

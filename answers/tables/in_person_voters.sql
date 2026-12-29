@@ -5,7 +5,7 @@ WITH offices AS (
   SELECT r."Year", r."State_Abbr", r.county_fips_2022, r.pworker_tot AS workers,
          coalesce(r.turnout_ed, CASE WHEN s.turnout_ed IN (-88, -77) THEN 0.0 END) +
          coalesce(r.turnout_ev, CASE WHEN s.turnout_ev IN (-88, -77) THEN 0.0 END) AS voters,
-         regexp_like('pworker_tot', wrong_answer) OR regexp_like('turnout_ed', wrong_answer) OR regexp_like('turnout_ev', wrong_answer) AS has_wrong_answer
+         array_has_any(r.blanked, make_array('pworker_tot', 'turnout_ed', 'turnout_ev')) IS TRUE AS has_wrong_answer
   FROM county_unmarked_rows r
   LEFT JOIN timeseries_codes s ON s.eavs_row_id = r.eavs_row_id
 )

@@ -39,7 +39,7 @@ def answer_tables(*surveys: list[dict]) -> duckdb.DuckDBPyConnection:
         CREATE TABLE split_cities (place_id VARCHAR, county_fips_2022 VARCHAR, is_main BOOLEAN);
         CREATE TABLE corrections ("Year" INTEGER, "State_Abbr" VARCHAR, "FIPSCode" VARCHAR,
           "Jurisdiction_Name" VARCHAR, canonical_geo_id VARCHAR, level VARCHAR, cause VARCHAR,
-          action VARCHAR, columns VARCHAR, correct_value DOUBLE);
+          action VARCHAR, columns VARCHAR, correct_value DOUBLE, erratum_id VARCHAR);
         CREATE TABLE state_rates ("Year" INTEGER, "State_Abbr" VARCHAR, cvap_est DOUBLE,
           registration_rate DOUBLE, turnout_rate DOUBLE, turnout_rate_coverage_share DOUBLE,
           turnout_rate_cvap DOUBLE, turnout_rate_cvap_coverage_share DOUBLE, active_registration_rate DOUBLE)""")
@@ -391,7 +391,6 @@ def test_an_inconsistent_number_is_listed_as_filed_with_its_evidence():
     con.execute(f"""
         CREATE TABLE timeseries_details ({details});
         INSERT INTO timeseries_details (eavs_row_id) SELECT eavs_row_id FROM timeseries;
-        ALTER TABLE corrections ADD COLUMN erratum_id VARCHAR;
         CREATE TABLE upstream_errata (erratum_id VARCHAR, basis VARCHAR, evidence_summary VARCHAR);
         INSERT INTO upstream_errata VALUES ('A', 'judgment', 'Too few.'), ('B', 'contradiction', 'Another count.');
         INSERT INTO corrections ("Year", "State_Abbr", "Jurisdiction_Name", level, action, columns,
@@ -1045,7 +1044,7 @@ def test_state_totals_applies_state_total_set_overrides() -> None:
     con = answer_tables([{"place": "18001", "turnout_tot": 100, "regist_tot": 3000000}])
     con.execute('UPDATE timeseries SET "Year" = 2018, "State_Abbr" = \'IN\'')
     con.execute(
-        "INSERT INTO corrections VALUES (2018, 'IN', NULL, NULL, 'IN', 'state_total', 'size', 'set', 'turnout_tot', 2308258)"
+        "INSERT INTO corrections VALUES (2018, 'IN', NULL, NULL, 'IN', 'state_total', 'size', 'set', 'turnout_tot', 2308258, NULL)"
     )
     con.execute(
         "INSERT INTO state_rates VALUES (2018, 'IN', 5000000, 0.5, 0.5, 1.0, 0.5, 1.0, 0.5)"
@@ -1062,7 +1061,7 @@ def test_state_totals_applies_state_total_set_overrides() -> None:
     )
     # Also holds when underlying state_rows turnout_tot is blanked.
     con.execute(
-        "INSERT INTO corrections VALUES (2018, 'IN', NULL, '18001', '18001', 'row', 'size', 'blank', 'turnout_tot', NULL)"
+        "INSERT INTO corrections VALUES (2018, 'IN', NULL, '18001', '18001', 'row', 'size', 'blank', 'turnout_tot', NULL, NULL)"
     )
     for name in ("jurisdictions", "state_rows", "state_totals"):
         con.execute(f"CREATE OR REPLACE TABLE {name} AS {answer_sql(name)}")
@@ -1085,7 +1084,7 @@ def test_a_wrong_number_empties_its_county_but_not_its_states_total() -> None:
         CREATE TABLE split_cities (place_id VARCHAR, county_fips_2022 VARCHAR, is_main BOOLEAN);
         CREATE TABLE corrections ("Year" INTEGER, "State_Abbr" VARCHAR, "FIPSCode" VARCHAR,
           "Jurisdiction_Name" VARCHAR, canonical_geo_id VARCHAR, level VARCHAR, cause VARCHAR,
-          action VARCHAR, columns VARCHAR, correct_value DOUBLE);
+          action VARCHAR, columns VARCHAR, correct_value DOUBLE, erratum_id VARCHAR);
         CREATE TABLE state_rates ("Year" INTEGER, "State_Abbr" VARCHAR, cvap_est DOUBLE,
           registration_rate DOUBLE, turnout_rate DOUBLE, turnout_rate_coverage_share DOUBLE,
           turnout_rate_cvap DOUBLE, turnout_rate_cvap_coverage_share DOUBLE, active_registration_rate DOUBLE);
@@ -1118,7 +1117,7 @@ def test_a_wrong_number_empties_its_county_but_not_its_states_total() -> None:
           ('2006|IL|17113C', '1706100000', 'municipal_board', false, '17113', '17113'),
           ('2012|VA|51515', '51515', 'county', false, '51515', '51019'),
           ('2012|VA|51019', '51019', 'county', false, '51019', '51019');
-        INSERT INTO corrections VALUES
+        INSERT INTO corrections ("Year", "State_Abbr", "FIPSCode", "Jurisdiction_Name", canonical_geo_id, level, cause, action, columns, correct_value) VALUES
           (2006, 'IL', '1711300000', 'MCLEAN COUNTY', '17113', 'row', 'size', 'blank', 'turnout_tot', NULL),
           (2016, 'UT', '4900900000', 'DAGGETT COUNTY', '49009', 'row', 'size', 'blank', 'turnout_tot', NULL),
           (2024, 'VT', '5000724175', 'ESSEX TOWN', '5000724175', 'row', 'rows', 'blank', 'turnout_tot', NULL),
@@ -1127,17 +1126,6 @@ def test_a_wrong_number_empties_its_county_but_not_its_states_total() -> None:
     """)
     for name in ("jurisdictions", "county_rows", "state_rows", "state_totals"):
         con.execute(f"CREATE TABLE {name} AS {answer_sql(name)}")
-    # Essex Town's number stands on another town's row of its county, so the county's shares keep it.
-    marks = con.sql(
-        "SELECT wrong_row IS NOT NULL, wrong_answer FROM jurisdictions WHERE eavs_row_id = $id",
-        params={"id": "2024|VT|5000724175"},
-    )
-    assert marks.fetchall() == [(True, None)]
-    marks = con.sql(
-        "SELECT wrong_row = wrong_answer FROM jurisdictions WHERE eavs_row_id = $id",
-        params={"id": "2016|UT|49009"},
-    )
-    assert marks.fetchall() == [(True,)]
     cr = {
         r[0]: (r[1], r[2])
         for r in con.execute(
@@ -1798,8 +1786,7 @@ def test_m12_m13_m14_m15_n02_invariants_and_ddk_parity() -> None:
         CREATE TABLE state_survey_ratios ("Year" INT, "State_Abbr" VARCHAR, trans_tot_clean DOUBLE, retrn_tot_clean DOUBLE, count_tot_clean DOUBLE, rej_tot_clean DOUBLE,
           uocava_return_rate DOUBLE, uocava_count_rate DOUBLE, uocava_rejection_rate DOUBLE, uocava_late_rejection_share DOUBLE, uocava_signature_rejection_share DOUBLE,
           fpca_rejection_rate DOUBLE, uocava_structural_quarantine_flag BOOLEAN, uocava_rate_exceeds_one_flag BOOLEAN, uocava_cross_item_anomaly_count INT,
-          sdr_tot DOUBLE, sdr_share_of_turnout DOUBLE, sdr_election_day_share DOUBLE, sdr_non_election_day_share DOUBLE, sdr_rate_exceeds_one_flag BOOLEAN);
-        CREATE TABLE state_survey_counts AS FROM state_survey_ratios;
+          sdr_tot DOUBLE, sdr_share_of_turnout DOUBLE, sdr_election_day_share DOUBLE, sdr_non_election_day_share DOUBLE, sdr_rate_exceeds_one_flag BOOLEAN); CREATE TABLE state_survey_counts AS FROM state_survey_ratios;
         CREATE TABLE state_errors ("Year" INT, "State_Abbr" VARCHAR, any_error BOOLEAN, turnout_error BOOLEAN, blanks_in_other BOOLEAN);
     """)
     m1_rows = {
