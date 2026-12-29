@@ -6,7 +6,7 @@ import { MEASURE_SPECS, ratioPlaces, usableIn, wordsFor, type CoreStore, type Co
 import { isSurvey, MISSING_LABEL } from './missing.js';
 import { capitalize } from './narrative.js';
 import { heldIn, isChecked, isRateKey, partOf, type Metric, type Missing, type Office } from './offices.js';
-import { coverageOf, partOfPlace, purgeRates, takesNothingAway, type Area, type Part, type Spread, type Unit } from './state-rate-math.js';
+import { coverageOf, partOfPlace, purgeRates, type Area, type Part, type Spread, type Unit } from './state-rate-math.js';
 
 export interface DataLine {
   label: string;
@@ -56,7 +56,7 @@ function coverageLines(parts: readonly Part[], metric: Metric, key: string, area
   return [
     { label: 'Places with a number we can use', value: ofVoters(used / voters) },
     ...reasons.map(([why, size]) => ({ label: label(why), value: ofVoters(size / voters) })),
-    ...(used && reasons.some(([why]) => takesNothingAway(why)) ? [{ label: 'Covered, leaving out places with nothing to count', value: ofVoters(share) }] : []),
+    ...(used && share !== used / voters ? [{ label: 'Covered, leaving out places with nothing to count', value: ofVoters(share) }] : []),
     ...(area === 'state' && used && largestMissing.share > 0
       ? [{ label: 'Largest county without a number', value: `${nameOf(largestMissing.county) ?? 'One office'}, ${ofVoters(largestMissing.share)}` }]
       : []),
