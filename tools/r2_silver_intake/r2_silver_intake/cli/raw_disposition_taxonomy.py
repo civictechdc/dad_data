@@ -35,6 +35,7 @@ from r2_silver_intake.intake.gold_bridge_trust import infer_source_trust
 from r2_silver_intake.intake.json_pii_scan import normalize_r2_key_path
 from r2_silver_intake.intake.oracle import (
     KNOWN_DUPLICATE_MIRROR_KEYS,
+    KNOWN_MIRROR_INNER_DUPLICATES,
     KNOWN_MISLABELED_MIRROR_KEYS,
     STATE_NAME_TO_ABBR,
     strip_part_suffix,
@@ -427,7 +428,11 @@ def _extract_state_and_county(r2_key: str) -> tuple[str | None, str | None]:
     return None, None
 
 
-def _survivor_sort_key(r2_key: str) -> tuple[int, int, int, str]:
+def _survivor_sort_key(
+    r2_key: str,
+    *,
+    lineage_keys: frozenset[str] = frozenset(),
+) -> tuple[int, int, int, int, str]:
     norm = normalize_r2_key_path(r2_key)
     base = strip_part_suffix(norm)
     is_mislabeled = int(
@@ -435,10 +440,18 @@ def _survivor_sort_key(r2_key: str) -> tuple[int, int, int, str]:
         or base in KNOWN_MISLABELED_MIRROR_KEYS
         or norm in MISFILED_NJ_MD_CUMBERLAND_KEYS
     )
-    is_known_dup = int(norm in KNOWN_DUPLICATE_MIRROR_KEYS or base in KNOWN_DUPLICATE_MIRROR_KEYS)
+    is_known_dup = int(
+        norm in KNOWN_DUPLICATE_MIRROR_KEYS
+        or base in KNOWN_DUPLICATE_MIRROR_KEYS
+        or norm in KNOWN_MIRROR_INNER_DUPLICATES
+        or base in KNOWN_MIRROR_INNER_DUPLICATES
+    )
+    not_in_lineage = int(
+        bool(lineage_keys) and norm not in lineage_keys and base not in lineage_keys
+    )
     trust = infer_source_trust(norm)
     trust_rank = _TRUST_SORT_RANK.get(trust, 2)
-    return (is_mislabeled, is_known_dup, trust_rank, norm)
+    return (is_mislabeled, is_known_dup, not_in_lineage, trust_rank, norm)
 
 
 def compute_etag_duplicate_groups(
@@ -463,7 +476,10 @@ def compute_etag_duplicate_groups(
     ):
         if len(members) < 2:
             continue
-        sorted_keys = sorted((m.key for m in members), key=_survivor_sort_key)
+        sorted_keys = sorted(
+            (m.key for m in members),
+            key=lambda k: _survivor_sort_key(k, lineage_keys=lineage_keys),
+        )
         canonical_survivor = sorted_keys[0]
         redundant_keys = sorted_keys[1:]
 

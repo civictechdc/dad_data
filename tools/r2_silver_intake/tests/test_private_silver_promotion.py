@@ -14,6 +14,7 @@ from r2_silver_intake.cli.private_silver_promotion import (
     ParquetInspection,
     audit_private_silver_catalog,
     inspect_local_parquet,
+    make_r2_parquet_inspector,
 )
 from r2_silver_intake.intake.adapters.cvr_canonical import CVR_CANONICAL_COLUMNS
 
@@ -322,3 +323,72 @@ def test_private_silver_promotion_dryrun_2ring_routing_and_planted_controls(tmp_
     assert blocked_by_key["silver_private/v1/tabular/priv_tab_planted_ssn.parquet"][
         "ssn_columns"
     ] == ["notes"]
+
+
+def test_private_silver_p2_holds_missing_coords_valid_empty_raw_keys_and_sanitizes_tmp_err(
+    tmp_path: Path,
+) -> None:
+    # (a) GeoJSON missing coords_valid column fails closed to hold_explicit_review.
+    no_coords_gis = _write_pq(
+        tmp_path / "no_coords.parquet",
+        pd.DataFrame({"feature_name": ["Site A"], "lon_min": [-87.0], "lat_min": [41.0]}),
+    )
+    # (b) Clean tabular Parquet with empty raw_r2_keys=[] fails closed to hold_explicit_review.
+    no_raw_tab = _write_pq(
+        tmp_path / "no_raw.parquet",
+        pd.DataFrame({"county": ["Ada"], "votes": [100]}),
+    )
+    pq_map = {
+        "silver_private/v1/geojson/priv_gis_no_coords_valid.parquet": no_coords_gis,
+        "silver_private/v1/tabular/priv_tab_no_raw_keys.parquet": no_raw_tab,
+    }
+    catalog = {
+        "families": {
+            "geojson": {
+                "artifacts": [
+                    _artifact(
+                        "geojson",
+                        "priv_gis_no_coords_valid.parquet",
+                        ["raw/fetched-tier-bc/tier26a_cloud_unicorns/in_vote_centers/a.geojson"],
+                    )
+                ]
+            },
+            "tabular": {
+                "artifacts": [
+                    _artifact("tabular", "priv_tab_no_raw_keys.parquet", []),
+                ]
+            },
+        }
+    }
+    report = audit_private_silver_catalog(
+        catalog,
+        parquet_inspector=lambda art, fam: inspect_local_parquet(
+            pq_map[art["silver_r2_key"]], family=fam
+        ),
+        max_workers=1,
+    )
+    assert report["summary"]["promote_candidate_count"] == 0
+    held = {r["silver_r2_key"]: r["reason"] for r in report["held_for_review"]}
+    assert held == {
+        "silver_private/v1/geojson/priv_gis_no_coords_valid.parquet": (
+            "hold_geojson_missing_coords_valid"
+        ),
+        "silver_private/v1/tabular/priv_tab_no_raw_keys.parquet": "hold_missing_raw_provenance",
+    }
+
+    # (c) make_r2_parquet_inspector sanitizes temp dir paths in OSError messages.
+    class _FailingClient:
+        def download_to_file(self, key: str, dest: Path, **_: Any) -> None:
+            raise OSError(f"Permission denied writing {dest}")
+
+    inspector = make_r2_parquet_inspector(_FailingClient())  # type: ignore[arg-type]
+    res = inspector(
+        {
+            "silver_r2_key": "silver_private/v1/tabular/broken.parquet",
+            "row_count": 5,
+        },
+        "tabular",
+    )
+    assert res.inspection_error
+    assert "<tmp>" in res.inspection_error or "path redacted" in res.inspection_error
+    assert_no_private_leaks({"err": res.inspection_error}, label="sanitized_inspection_error")

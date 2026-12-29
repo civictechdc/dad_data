@@ -11,6 +11,7 @@ from r2_silver_intake.cli import (
     R2ObjectInfo,
     StreamVerificationResult,
     assert_no_private_leaks,
+    classify_license,
     derive_category_and_source_group,
     verify_etag_and_size,
 )
@@ -212,6 +213,7 @@ def test_extended_raw_prefixes_reconcile_with_zero_drift() -> None:
     for rk, expected_pair, expected_lic in cases:
         assert derive_category_and_source_group(rk) == expected_pair
         assert classify_extended_raw_license(rk) == expected_lic
+        assert classify_license(rk) == expected_lic
         payload = f"payload-for-{rk}".encode("utf-8")
         _, md5_hex, sz = _hashes(payload)
         blobs[rk] = payload
@@ -315,3 +317,37 @@ def test_etag_duplicate_groups_separate_mislabeled_collisions_from_canonical_dup
     assert sf_plan_grp["referenced_in_silver_lineage_count"] == 1
     assert_no_private_leaks(plan, label="test_dedup_plan")
     json.dumps(plan)
+
+
+def test_survivor_prefers_canonical_keeper_over_inner_duplicate_and_prefers_lineage() -> None:
+    # Oracle KNOWN_MIRROR_INNER_DUPLICATES key sorts lexicographically BEFORE the canonical
+    # keeper ("2022_primaries/" < "ca/"), so canonical keeper MUST win despite sort order.
+    inner_dup = (
+        "raw/fetched-tier-bc/votedatabase_cvr_mirror/2022_primaries/ca/"
+        "glenn__2022_Primary_CVR_Export_Glenn_2022.zip"
+    )
+    canonical_keeper = (
+        "raw/fetched-tier-bc/votedatabase_cvr_mirror/ca/"
+        "pre2024__glenn__2022_Primary_CVR_Export_Glenn_2022.zip"
+    )
+    # Two clean keys where the lexicographically later key is actively referenced in lineage.
+    unref_a = "raw/fetched-tier-bc/tier4_serp_ca/cvr_mirror/a_copy.zip"
+    lineage_b = "raw/fetched-tier-bc/tier4_serp_ca/cvr_mirror/z_active_lineage.zip"
+
+    live = [
+        R2ObjectInfo(key=inner_dup, size=500_000, etag="a" * 32),
+        R2ObjectInfo(key=canonical_keeper, size=500_000, etag="a" * 32),
+        R2ObjectInfo(key=unref_a, size=250_000, etag="b" * 32),
+        R2ObjectInfo(key=lineage_b, size=250_000, etag="b" * 32),
+    ]
+    groups = compute_etag_duplicate_groups(live, lineage_keys=frozenset({lineage_b}))
+    by_etag = {g["etag"]: g for g in groups}
+
+    assert by_etag["a" * 32]["canonical_survivor"] == canonical_keeper
+    assert by_etag["a" * 32]["redundant_keys"] == [inner_dup]
+    assert by_etag["b" * 32]["canonical_survivor"] == lineage_b
+    assert by_etag["b" * 32]["redundant_keys"] == [unref_a]
+    assert (
+        classify_license("raw/legiscan-gaits-pro-2007-2027/docs_shards/part01of03.tar.zst")
+        == PRIVATE_RESTRICTED_LICENSE
+    )

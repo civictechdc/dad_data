@@ -116,6 +116,7 @@ class ParquetInspection:
     row_count: int
     sample_rows: tuple[Mapping[str, Any], ...] = ()
     invalid_coord_rows: int = 0
+    missing_coords_valid: bool = False
     inspection_error: str = ""
 
 
@@ -147,7 +148,8 @@ def inspect_local_parquet(
                 break
 
     invalid_coords = 0
-    if family == "geojson" and "coords_valid" in cols and num_rows > 0:
+    missing_coords_valid = family == "geojson" and "coords_valid" not in cols
+    if family == "geojson" and not missing_coords_valid and num_rows > 0:
         for batch in pf.iter_batches(columns=["coords_valid"], batch_size=65_536):
             for val in batch.column(0).to_pylist():
                 if not bool(val):
@@ -158,6 +160,7 @@ def inspect_local_parquet(
         row_count=num_rows,
         sample_rows=tuple(samples),
         invalid_coord_rows=invalid_coords,
+        missing_coords_valid=missing_coords_valid,
     )
 
 
@@ -187,10 +190,17 @@ def make_r2_parquet_inspector(
                     sample_rows_limit=sample_rows_limit,
                 )
             except Exception as exc:
+                raw_err = f"{type(exc).__name__}: {exc}"
+                resolved_td = str(Path(td).resolve())
+                clean_err = raw_err.replace(resolved_td, "<tmp>").replace(str(td), "<tmp>")
+                try:
+                    assert_no_private_leaks(clean_err, label="inspection_error")
+                except ValueError:
+                    clean_err = f"{type(exc).__name__}: parquet inspection failed (path redacted)"
                 return ParquetInspection(
                     columns=(),
                     row_count=int(artifact.get("row_count") or 0),
-                    inspection_error=f"{type(exc).__name__}: {exc}"[:200],
+                    inspection_error=clean_err[:200],
                 )
             finally:
                 dest.unlink(missing_ok=True)
@@ -249,6 +259,11 @@ def _detect_quality_hold(
         return ("hold_inspection_error", inspection.inspection_error)
     if inspection.row_count <= 0:
         return ("hold_empty_parquet", "Parquet contains 0 rows.")
+    if family == "geojson" and inspection.missing_coords_valid:
+        return (
+            "hold_geojson_missing_coords_valid",
+            "GeoJSON Parquet is missing required coords_valid column; failing closed to hold.",
+        )
     if family == "geojson" and inspection.invalid_coord_rows > 0:
         return (
             "hold_geojson_invalid_coords_reparse",
@@ -444,6 +459,19 @@ def evaluate_private_silver_artifact(
             "disposition": "hold_explicit_review",
             "reason": explicit_hold[0],
             "detail": explicit_hold[1],
+            "pii_columns": [],
+            "ssn_columns": [],
+        }
+
+    # 5b. Missing raw_r2_keys provenance fails closed to explicit review hold.
+    if not raw_keys:
+        return {
+            **base,
+            "row_count": inspection.row_count,
+            "col_count": len(inspection.columns),
+            "disposition": "hold_explicit_review",
+            "reason": "hold_missing_raw_provenance",
+            "detail": "Enclave artifact lacks raw_r2_keys provenance; failing closed to hold.",
             "pii_columns": [],
             "ssn_columns": [],
         }

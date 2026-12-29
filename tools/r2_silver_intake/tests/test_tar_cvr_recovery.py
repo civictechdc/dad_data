@@ -11,7 +11,9 @@ import tarfile
 import pytest
 
 from r2_silver_intake.intake.adapters.cvr_canonical import CVR_CANONICAL_COLUMNS
+from r2_silver_intake.intake.pii_policy import PRIVATE_RESTRICTED_LICENSE
 from r2_silver_intake.intake.tar_cvr_recovery import (
+    _check_output_contests_pii,
     _validate_tar_member,
     aggregate_hart_tx_crystal_jbc_lines,
     is_hart_tx_crystal_jbc_rows,
@@ -337,3 +339,128 @@ def test_planted_negative_control_pii_in_json_and_csv_members_fails_closed() -> 
             tar_voter_roll,
             source_r2_key="raw/fetched-tier-bc/votedatabase_cvr_mirror/tx/smuggled.tar.gz",
         )
+
+
+def test_planted_negative_control_banner_row1_pii_tsv_gt80_ssn_and_output_contests() -> None:
+    import pandas as pd
+
+    # (a) 1-row banner + row-1 PII headers (comma-delimited).
+    banner_pii_csv = (
+        "County General Election Official Cast Vote Record\n"
+        "voter_id,dob,first_name,last_name,precinct,President\n"
+        "V100,1985-05-05,Jane,Voter,P1,Alice\n"
+    ).encode("utf-8")
+    with pytest.raises(ValueError, match="pii_col_gate"):
+        recover_tar_cvr_bundle(
+            _build_tar_gz_bytes([("banner_pii.csv", banner_pii_csv)]),
+            source_r2_key="raw/fetched-tier-bc/votedatabase_cvr_mirror/tx/banner_pii.tar.gz",
+        )
+
+    # (b) >80-char TSV header line (must sniff '\t' before splitting and never drop >80 chars).
+    tsv_header = (
+        "voter_id\tdob\tssn\tfirst_name\tlast_name\tresidential_address\t"
+        "precinct\tballot_style\tPresident\tGovernor"
+    )
+    assert len(tsv_header) > 80
+    tsv_pii = (
+        f"{tsv_header}\nV100\t1985-05-05\t123-45-6789\tJane\tVoter\t123 Main St\tP1\tS1\tA\tB\n"
+    ).encode("utf-8")
+    with pytest.raises(ValueError, match="pii_col_gate"):
+        recover_tar_cvr_bundle(
+            _build_tar_gz_bytes([("wide_pii.tsv", tsv_pii)]),
+            source_r2_key="raw/fetched-tier-bc/votedatabase_cvr_mirror/tx/wide_pii.tar.gz",
+        )
+
+    # (c) Clean headers but embedded SSN in row values fails closed.
+    ssn_csv = ("Precinct,Ballot Style,President,Notes\nP1,Mail,Alice,Ref 123-45-6789\n").encode(
+        "utf-8"
+    )
+    with pytest.raises(ValueError, match="pii_col_gate"):
+        recover_tar_cvr_bundle(
+            _build_tar_gz_bytes([("embedded_ssn.csv", ssn_csv)]),
+            source_r2_key="raw/fetched-tier-bc/votedatabase_cvr_mirror/tx/embedded_ssn.tar.gz",
+        )
+
+    # (d) Final output contest_name PII check fails closed if a PII header survives into df.
+    tainted_df = pd.DataFrame({"contest_name": ["President", "voter_id", "dob"]})
+    with pytest.raises(ValueError, match="pii_col_gate.*contest_name"):
+        _check_output_contests_pii(
+            tainted_df,
+            source_r2_key="raw/fetched-tier-bc/votedatabase_cvr_mirror/tx/tainted.tar.gz",
+            member_name="tainted.csv",
+        )
+
+
+def test_planted_negative_control_tar_bomb_appledouble_skipped_bins_and_nonzero_dir() -> None:
+    # (a) Oversized macOS AppleDouble ._apple_bomb.csv must fail closed before junk skip.
+    apple_bomb = _build_tar_gz_bytes([("._apple_bomb.csv", b"X" * 2048)])
+    with pytest.raises(ValueError, match="decompression_limit_exceeded"):
+        recover_tar_cvr_bundle(
+            apple_bomb,
+            source_r2_key="raw/fetched-tier-bc/votedatabase_cvr_mirror/tx/apple_bomb.tar.gz",
+            max_member_bytes=512,
+        )
+
+    # (b) Cumulative skipped .bin members exceeding max_total_bytes must fail closed.
+    skipped_bins = _build_tar_gz_bytes(
+        [
+            ("junk_0.bin", b"A" * 400),
+            ("junk_1.bin", b"B" * 400),
+            ("junk_2.bin", b"C" * 400),
+            ("valid.csv", b'"Contest Title","Candidate/Option"\n'),
+        ]
+    )
+    with pytest.raises(ValueError, match="decompression_limit_exceeded"):
+        recover_tar_cvr_bundle(
+            skipped_bins,
+            source_r2_key="raw/fetched-tier-bc/votedatabase_cvr_mirror/tx/bin_bomb.tar.gz",
+            max_member_bytes=1024,
+            max_total_bytes=1000,
+        )
+
+    # (c) Directory TarInfo with non-zero size fails closed.
+    dir_info = tarfile.TarInfo(name="weird_dir/")
+    dir_info.type = tarfile.DIRTYPE
+    dir_info.size = 128
+    with pytest.raises(ValueError, match="Unsafe tar directory member with non-zero size"):
+        _validate_tar_member(
+            dir_info,
+            source_r2_key="raw/fetched-tier-bc/votedatabase_cvr_mirror/tx/dir_bomb.tar.gz",
+            max_member_bytes=4096,
+        )
+
+
+def test_planted_negative_control_allow_quarantined_never_bypasses_license_or_hard_block() -> None:
+    tar_bytes = _build_tar_gz_bytes([("CvrExport_0.json", b'{"Sessions":[]}')])
+    with pytest.raises(ValueError, match="PII-restricted CVR"):
+        recover_tar_cvr_bundle(
+            tar_bytes,
+            source_r2_key="raw/fetched-tier-bc/votedatabase_cvr_mirror/ca/2024_glenn_json_bundle.tar.gz",
+            license_class=PRIVATE_RESTRICTED_LICENSE,
+            enforce_license_gate=True,
+            allow_quarantined=True,
+        )
+    with pytest.raises(ValueError, match="hard-blocked PII path"):
+        recover_tar_cvr_bundle(
+            tar_bytes,
+            source_r2_key="raw/fetched-tier-bc/tier5_county_tx/voter_roll_2024.tar.gz",
+            allow_quarantined=True,
+        )
+
+
+def test_utf16le_bom_uncompressed_csv_in_tar_gz_recovers_cleanly() -> None:
+    csv_text = (
+        '"March 1 Primary Election ED JBC","Votes by Precinct"\r\n'
+        '"Contest Title","Candidate/Option"\r\n'
+        '"President || D","Hillary Clinton","","9/8/2022  9:36:46AM","Page -1 of 1"\r\n'
+        '"March 1 Primary Election ED JBC","Votes by Precinct",'
+        '"President || R","Ted Cruz","","9/8/2022  9:36:46AM","Page -1 of 1"\r\n'
+    )
+    utf16_bytes = csv_text.encode("utf-16")  # includes UTF-16LE BOM
+    res = recover_tar_cvr_bundle(
+        _build_tar_gz_bytes([("utf16_montgomery.csv", utf16_bytes)]),
+        source_r2_key="raw/fetched-tier-bc/votedatabase_cvr_mirror/tx/utf16_test.tar.gz",
+        jurisdiction_name="Montgomery County, TX",
+    )
+    assert res.total_votes == 2
+    assert set(res.cvr_df["selection_name"]) == {"Hillary Clinton", "Ted Cruz"}

@@ -282,6 +282,11 @@ def _iter_file_chunks(path: Path, chunk_bytes: int = 1 << 20) -> Iterator[bytes]
 
 def classify_license(rel_key: str) -> str:
     """Infer archive license_class consistently from an R2 key prefix or marker."""
+    from r2_silver_intake.cli.raw_disposition_taxonomy import classify_extended_raw_license
+
+    extended_lic = classify_extended_raw_license(rel_key)
+    if extended_lic is not None:
+        return extended_lic
     low = rel_key.lower()
     if any(rel_key.startswith(pref) for pref in STATE_PUBLIC_PREFIXES):
         return "public_domain_state"

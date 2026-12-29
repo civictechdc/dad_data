@@ -8,6 +8,7 @@ PII, and decompression-cap fail-closed guards.
 
 from __future__ import annotations
 
+import codecs
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator, Sequence
 import csv
@@ -31,6 +32,7 @@ from r2_silver_intake.intake.adapters.archive_member_rules import (
 )
 from r2_silver_intake.intake.adapters.cvr_canonical import (
     CVR_CANONICAL_COLUMNS,
+    _detect_delimiter,
     accumulate_dominion_json_cvr_into,
     aggregate_cvr_delimited_lines,
     assert_cvr_source_allowed,
@@ -41,7 +43,12 @@ from r2_silver_intake.intake.adapters.cvr_canonical import (
 )
 from r2_silver_intake.intake.adapters.cvr_vendor_fixes import WRITE_IN
 from r2_silver_intake.intake.json_pii_scan import is_pii_refusal_error, normalize_r2_key_path
-from r2_silver_intake.intake.pii_policy import classify_pii_columns, is_path_hard_blocked
+from r2_silver_intake.intake.pii_policy import (
+    classify_pii_columns,
+    evaluate_ring_routing,
+    is_license_restricted,
+    is_path_hard_blocked,
+)
 from r2_silver_intake.io_utils import decode_text_bytes
 
 DEFAULT_MAX_TAR_MEMBERS: int = 10_000
@@ -125,14 +132,22 @@ def _validate_tar_member(
     source_r2_key: str,
     max_member_bytes: int,
 ) -> tuple[bool, str]:
-    """Validate path safety, member type, macOS junk, PII hard-blocks, and header size."""
+    """Validate path safety, member type, header size, macOS junk, and PII hard-blocks."""
     validate_member_name(member.name)
     if member.issym() or member.islnk():
         raise ValueError(f"Unsafe tar member type blocked (link): {member.name!r}")
-    if member.isdir():
-        return False, "directory"
-    if not member.isfile():
+    if not (member.isfile() or member.isdir()):
         raise ValueError(f"Unsafe tar member type blocked (special file): {member.name!r}")
+    if member.size < 0 or member.size > max_member_bytes:
+        raise ValueError(
+            f"decompression_limit_exceeded({member.name}): {member.size} > {max_member_bytes}"
+        )
+    if member.isdir():
+        if member.size != 0:
+            raise ValueError(
+                f"Unsafe tar directory member with non-zero size: {member.name!r} ({member.size})"
+            )
+        return False, "directory"
     if is_macos_junk_member(member.name):
         return False, "macos_junk"
     clean_name = _clean_tar_member_name(member.name)
@@ -141,10 +156,6 @@ def _validate_tar_member(
     path_block = is_path_hard_blocked(source_r2_key, allowlist_key=clean_name)
     if path_block is not None:
         raise ValueError(f"pii_hard_blocked_tar_member({clean_name}): {path_block}")
-    if member.size < 0 or member.size > max_member_bytes:
-        raise ValueError(
-            f"decompression_limit_exceeded({clean_name}): {member.size} > {max_member_bytes}"
-        )
     return True, clean_name
 
 
@@ -192,16 +203,32 @@ def _read_member_bytes_bounded(
     return raw
 
 
+def _detect_stream_encoding(head: bytes) -> str:
+    """Detect UTF-16 BOM / BOM-less UTF-16LE / UTF-8-sig from the leading chunk."""
+    if head.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return "utf-16"
+    if len(head) >= 4:
+        sample = head[: min(len(head), 1024)]
+        even_nuls = sum(1 for i in range(0, len(sample), 2) if sample[i] == 0)
+        odd_nuls = sum(1 for i in range(1, len(sample), 2) if sample[i] == 0)
+        pairs = max(len(sample) // 2, 1)
+        if odd_nuls / pairs >= 0.35 and even_nuls / pairs <= 0.05:
+            return "utf-16-le"
+        if even_nuls / pairs >= 0.35 and odd_nuls / pairs <= 0.05:
+            return "utf-16-be"
+    return "utf-8-sig"
+
+
 def _iter_bounded_text_lines(
     fh: Any,
     *,
     member_name: str,
     tracker: _TarByteTracker,
 ) -> Iterator[str]:
-    """Stream text lines from a tar CSV member while enforcing exact byte ceilings."""
+    """Stream BOM/UTF-16-aware text lines from a tar CSV member under exact byte ceilings."""
     member_read = 0
-    leftover = b""
-    first_chunk = True
+    leftover_text = ""
+    decoder: codecs.IncrementalDecoder | None = None
     while True:
         cap_rem = min(
             tracker.max_member_bytes - member_read,
@@ -214,18 +241,25 @@ def _iter_bounded_text_lines(
             break
         member_read += len(chunk)
         tracker.charge(len(chunk), member_name=member_name, member_total=member_read)
-        data = leftover + chunk
-        lines = data.splitlines(keepends=True)
-        if lines and not lines[-1].endswith((b"\n", b"\r")):
-            leftover = lines.pop()
+        if decoder is None:
+            enc = _detect_stream_encoding(chunk)
+            decoder = codecs.getincrementaldecoder(enc)(errors="replace")
+        text_chunk = decoder.decode(chunk, final=False)
+        if not text_chunk:
+            continue
+        combined = leftover_text + text_chunk
+        lines = combined.splitlines(keepends=True)
+        if lines and not lines[-1].endswith(("\n", "\r")):
+            leftover_text = lines.pop()
         else:
-            leftover = b""
-        for raw_ln in lines:
-            text = raw_ln.decode("utf-8-sig" if first_chunk else "utf-8", errors="replace")
-            first_chunk = False
-            yield text
-    if leftover:
-        yield leftover.decode("utf-8-sig" if first_chunk else "utf-8", errors="replace")
+            leftover_text = ""
+        yield from lines
+    if decoder is not None:
+        tail = decoder.decode(b"", final=True)
+        if tail:
+            leftover_text += tail
+    if leftover_text:
+        yield from leftover_text.splitlines(keepends=True)
 
 
 def _clean_hart_label(raw: str) -> str:
@@ -366,26 +400,48 @@ def _check_delimited_header_pii(
     source_r2_key: str,
     member_name: str,
 ) -> None:
-    """Fail closed if a generic delimited CVR member exposes real individual voter PII columns."""
+    """Fail closed if any leading header row or sampled row exposes voter PII or SSNs."""
     if not head_rows:
         return
-    header_candidates = [c for row in head_rows[:4] for c in row if str(c).strip()]
-    # Only evaluate short plausible header tokens (< 80 chars) so ballot prose isn't misread.
-    header_tokens = [str(c).strip() for c in head_rows[0] if 0 < len(str(c).strip()) <= 80]
-    if not header_tokens and header_candidates:
-        header_tokens = [
-            str(c).strip() for c in header_candidates[:40] if len(str(c).strip()) <= 80
-        ]
-    if not header_tokens:
+    sample_row_dicts: list[dict[str, str]] = [
+        {f"col_{idx}": str(val).strip() for idx, val in enumerate(row) if str(val).strip()}
+        for row in head_rows[:16]
+    ]
+    for row_idx, row in enumerate(head_rows[:6]):
+        tokens = [str(c).strip() for c in row if str(c).strip()]
+        if not tokens:
+            continue
+        ring = evaluate_ring_routing(
+            tokens,
+            sample_rows=sample_row_dicts if row_idx == 0 else None,
+            r2_key=source_r2_key,
+            allowlist_key=member_name,
+            enforce_license_gate=False,
+        )
+        if ring["has_pii"] or ring["ring"] != "ring0_public":
+            raise ValueError(f"pii_col_gate({member_name}): {ring['reason']}")
+
+
+def _check_output_contests_pii(
+    df: pd.DataFrame,
+    *,
+    source_r2_key: str,
+    member_name: str,
+) -> None:
+    """Fail closed if aggregated canonical CVR ``contest_name`` labels expose PII headers."""
+    if df.empty or "contest_name" not in df.columns:
+        return
+    contests = [str(c).strip() for c in df["contest_name"].dropna().unique() if str(c).strip()]
+    if not contests:
         return
     policy = classify_pii_columns(
-        header_tokens,
+        contests,
         r2_key=source_r2_key,
         allowlist_key=member_name,
         enforce_license_gate=False,
     )
     if not policy["admissible"]:
-        raise ValueError(f"pii_col_gate({member_name}): {policy['reason']}")
+        raise ValueError(f"pii_col_gate({member_name}:contest_name): {policy['reason']}")
 
 
 def _recover_dominion_json_tar(
@@ -407,6 +463,7 @@ def _recover_dominion_json_tar(
     parsed_members: list[str] = []
 
     # Pass 1: validate every member & collect all *Manifest.json payloads regardless of tar order.
+    declared_total = 0
     with _open_tar_source(source) as tf:
         member_seen = 0
         for member in tf:
@@ -420,8 +477,16 @@ def _recover_dominion_json_tar(
                 source_r2_key=source_r2_key,
                 max_member_bytes=max_member_bytes,
             )
+            declared_total += member.size
+            if declared_total > max_total_bytes:
+                raise ValueError(
+                    f"decompression_limit_exceeded({member.name}): "
+                    f"total {declared_total} > {max_total_bytes}"
+                )
             if not ok:
                 skipped.append({"member": member.name, "reason": info})
+                if member.size > 0:
+                    tracker.charge(member.size, member_name=member.name, member_total=member.size)
                 continue
             clean_name = info
             if extract_dominion_manifest_name(clean_name) is not None:
@@ -459,9 +524,13 @@ def _recover_dominion_json_tar(
                 or base_uncomp in _DOMINION_SIDECAR_NAMES
             ):
                 skipped.append({"member": clean_name, "reason": "dominion_manifest_or_sidecar"})
+                if extract_dominion_manifest_name(clean_name) is None and member.size > 0:
+                    tracker.charge(member.size, member_name=clean_name, member_total=member.size)
                 continue
             if not base_uncomp.endswith(".json"):
                 skipped.append({"member": clean_name, "reason": "non_json_member"})
+                if member.size > 0:
+                    tracker.charge(member.size, member_name=clean_name, member_total=member.size)
                 continue
             fh = tf.extractfile(member)
             if fh is None:
@@ -547,11 +616,15 @@ def _recover_delimited_csv_tar(
             )
             if not ok:
                 skipped.append({"member": member.name, "reason": info})
+                if member.size > 0:
+                    tracker.charge(member.size, member_name=member.name, member_total=member.size)
                 continue
             clean_name = info
             low = clean_name.lower()
             if not low.endswith((".csv", ".tsv", ".txt", ".csv.gz", ".tsv.gz", ".csv.bz2")):
                 skipped.append({"member": clean_name, "reason": "non_delimited_member"})
+                if member.size > 0:
+                    tracker.charge(member.size, member_name=clean_name, member_total=member.size)
                 continue
             fh = tf.extractfile(member)
             if fh is None:
@@ -565,7 +638,7 @@ def _recover_delimited_csv_tar(
             else:
                 line_iter = _iter_bounded_text_lines(fh, member_name=clean_name, tracker=tracker)
 
-            # Peek up to 16 non-empty physical lines to detect Hart TX Crystal JBC vs generic CVR.
+            # Peek up to 16 non-empty physical lines to sniff delimiter and CVR dialect.
             head_lines: list[str] = []
             for ln in line_iter:
                 head_lines.append(ln)
@@ -575,7 +648,9 @@ def _recover_delimited_csv_tar(
                 skipped.append({"member": clean_name, "reason": "empty_member"})
                 continue
 
-            head_rows = list(csv.reader(head_lines))
+            non_empty_head = [ln for ln in head_lines if ln.strip()]
+            eff_delim = _detect_delimiter(non_empty_head) if non_empty_head else ","
+            head_rows = list(csv.reader(head_lines, delimiter=eff_delim))
 
             def _chained_lines(prefix: list[str], rest: Iterator[str]) -> Iterator[str]:
                 yield from prefix
@@ -606,7 +681,13 @@ def _recover_delimited_csv_tar(
                     source_trust=source_trust,
                     jurisdiction_name=jurisdiction_name,
                     election_label=election_label,
+                    delimiter=eff_delim,
                     reconciled_vs_official=reconciled_vs_official,
+                )
+                _check_output_contests_pii(
+                    df,
+                    source_r2_key=source_r2_key,
+                    member_name=clean_name,
                 )
 
             if not df.empty:
@@ -649,6 +730,15 @@ def recover_tar_cvr_bundle(
     max_total_bytes: int = DEFAULT_MAX_TOTAL_DECOMPRESSED_BYTES,
 ) -> TarCvrRecoveryResult:
     """Safely extract and canonically aggregate a `.tar.gz` / `.tar` JSON or CSV CVR bundle."""
+    # Enforce license and hard-path blocks unconditionally before assert_cvr_source_allowed
+    # so allow_quarantined=True can never bypass privacy/license gates.
+    if enforce_license_gate and is_license_restricted(license_class):
+        raise ValueError(f"Refusing PII-restricted CVR input {source_r2_key!r}")
+    path_block = is_path_hard_blocked(source_r2_key)
+    if path_block is not None:
+        raise ValueError(
+            f"Refusing hard-blocked PII path CVR input {source_r2_key!r}: {path_block}"
+        )
     assert_cvr_source_allowed(
         source_r2_key,
         license_class=license_class,
@@ -656,9 +746,10 @@ def recover_tar_cvr_bundle(
         enforce_license_gate=enforce_license_gate,
     )
 
-    # Pre-scan member table once to validate path/type safety and choose JSON vs CSV dispatch.
+    # Pre-scan member table once to validate path/type/size safety and choose JSON vs CSV dispatch.
     json_count = 0
     csv_count = 0
+    declared_total = 0
     with _open_tar_source(source) as tf:
         seen = 0
         for member in tf:
@@ -672,6 +763,12 @@ def recover_tar_cvr_bundle(
                 source_r2_key=source_r2_key,
                 max_member_bytes=max_member_bytes,
             )
+            declared_total += member.size
+            if declared_total > max_total_bytes:
+                raise ValueError(
+                    f"decompression_limit_exceeded({member.name}): "
+                    f"total {declared_total} > {max_total_bytes}"
+                )
             if not ok:
                 continue
             low = info.lower()
