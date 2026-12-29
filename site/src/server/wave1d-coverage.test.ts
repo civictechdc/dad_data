@@ -121,10 +121,14 @@ test('All five dark Gold tables map to owning topics even without catalog tags, 
       { State_Abbr: 'ME', state_fips: '23', state_full: 'Maine', is_territory: false },
       { State_Abbr: 'NC', state_fips: '37', state_full: 'North Carolina', is_territory: false },
       { State_Abbr: 'ND', state_fips: '38', state_full: 'North Dakota', is_territory: false },
+      { State_Abbr: 'NV', state_fips: '32', state_full: 'Nevada', is_territory: false },
       { State_Abbr: 'PA', state_fips: '42', state_full: 'Pennsylvania', is_territory: false },
       { State_Abbr: 'VA', state_fips: '51', state_full: 'Virginia', is_territory: false },
     ],
-    dimCounties: [{ county_fips_2022: '42003', State_Abbr: 'PA', county_name: 'ALLEGHENY COUNTY' }],
+    dimCounties: [
+      { county_fips_2022: '32031', State_Abbr: 'NV', county_name: 'WASHOE COUNTY' },
+      { county_fips_2022: '42003', State_Abbr: 'PA', county_name: 'ALLEGHENY COUNTY' },
+    ],
     errataRows: [],
     ericTimeline: [],
   });
@@ -156,7 +160,8 @@ test('All five dark Gold tables map to owning topics even without catalog tags, 
     const stateName = row[0]!.text;
     assert.ok(!seenStates.has(stateName), `duplicate state row ${stateName}`);
     seenStates.add(stateName);
-    if (['North Carolina', 'Georgia', 'Maine'].includes(stateName)) {
+    assert.notEqual(stateName, 'Nevada', 'only Washoe County is in the file');
+    if (['North Carolina', 'Georgia', 'Maine', 'Washoe County, Nevada'].includes(stateName)) {
       assert.equal(row[5]!.text, 'Mail incl. military/overseas; drop box separated', stateName);
     } else {
       assert.equal(row[5]!.text, 'Mail and drop box combined', stateName);
@@ -174,7 +179,7 @@ test('All five dark Gold tables map to owning topics even without catalog tags, 
 
   const budgetPanel = money.panels.find((p) => p.id === 'county-budgets-harmonized')!;
   assert.ok(budgetPanel.table);
-  assert.match(budgetPanel.text, /^6 states have county election budgets we can compare for some years, and 1 of them for the four years to 2024\./);
+  assert.match(budgetPanel.text, /^7 states have county election budgets we can compare for some years, and 1 of them for the four years to 2024\./);
   assert.equal(budgetPanel.table.columns[1], 'Years we can compare');
   assert.doesNotMatch(JSON.stringify(budgetPanel.table.rows), /2014–2025/);
 

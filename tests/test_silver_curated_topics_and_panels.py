@@ -274,12 +274,52 @@ def test_washoe_mail_ballots_by_status_uses_k11_mirror_and_never_sums_suppressed
         FROM mail_ballots_by_status
         WHERE "State_Abbr" = 'NV'
     """).fetchone()
-    assert res == (95.0, 20.0, None, 50.0, 1)
+    # ALL_SUPPRESSED rollover row forces gives_rejected false so is_rejected stays NULL (never hides suppressed rejections).
+    assert res == (95.0, None, None, 50.0, 1)
     # Zero rows from ALL_SUPPRESSED leak into mail_ballots_by_status.
     assert (
         con.execute("SELECT count(*) FROM mail_ballots_by_status WHERE ballots = 9.0").fetchone()[0]
         == 0
     )
+
+
+def test_washoe_rejected_ballots_are_unknown_where_its_file_gives_no_number() -> None:
+    """In November 2026, 360 returned ballots weren't counted, and the file gives no number of rejected ones."""
+    con = duckdb.connect()
+    _add_duckdb_helpers(con)
+    con.execute("""
+        CREATE TABLE mail_elections AS SELECT * FROM (VALUES
+          ('NV', '2024_general', '2024_general', DATE '2024-11-05', 2024),
+          ('NV', '2026_primary', '2026_primary', DATE '2026-06-09', 2026),
+          ('NV', '2026_general', '2026_general', DATE '2026-11-03', 2026),
+          ('NV', '2028_general', '2028_general', DATE '2028-11-07', 2028)
+        ) t("State_Abbr", label, election_id, election_date, "Year");
+        CREATE TABLE nv_washoe_mail_k11_rollup AS SELECT * FROM (VALUES
+          (2024, '32031', '2024_general', 'Mail', 'Accepted', 95, false),
+          (2024, '32031', '2024_general', 'Mail', 'Rejected', 20, false),
+          (2024, '32031', '2024_general', 'Mail_UOCAVA', 'Accepted', 30, false),
+          (2026, '32031', '2026_primary', 'Mail', 'Accepted', 95, false),
+          (2026, '32031', '2026_primary', 'Mail', 'Rejected', NULL, true),
+          (2026, '32031', '2026_general', 'Mail', 'Accepted', 95, false),
+          (2026, '32031', '2026_general', 'Mail', 'Signature Cure Needed', 20, false),
+          (2028, '32031', '2028_general', 'Mail', 'Accepted', 95, false),
+          (2028, '32031', '2028_general', 'Mail', 'ALL_SUPPRESSED', NULL, true)
+        ) t("Year", county_fips_2022, election, voting_method, ballot_status, distinct_voters, k_suppressed);
+    """)
+    nevada = _answer_sql("mail_ballots_by_status").split("), maine AS (")[0]
+    rows = con.execute(f"""
+        {nevada})
+        SELECT election_id, mail_channel, sum(CASE WHEN is_returned THEN ballots END),
+               sum(CASE WHEN is_rejected THEN ballots WHEN NOT is_rejected THEN 0 END)
+        FROM nevada_ballots GROUP BY 1, 2 ORDER BY 1, 2
+    """).fetchall()
+    assert rows == [
+        ("2024_general", "domestic_mail", 115.0, 20.0),
+        ("2024_general", "uocava_mail", 30.0, 0.0),
+        ("2026_general", "domestic_mail", 115.0, None),
+        ("2026_primary", "domestic_mail", 95.0, None),
+        ("2028_general", "domestic_mail", 95.0, None),
+    ]
 
 
 def test_washoe_mailed_to_accepted_transition_counted_once_end_to_end(tmp_path: Path) -> None:
