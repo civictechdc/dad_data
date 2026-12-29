@@ -333,8 +333,8 @@ function UnansweredNotices({ group: g }: { group: EricSlopeGroupSummary }) {
           ))}
         </dl>
         <div className="flex flex-wrap gap-x-4">
-          <Link className="inline-flex items-center min-h-[44px]" to="/data/timeseries">See the original office reports</Link>
-          <Link className="inline-flex items-center min-h-[44px]" to="/how-we-know#errata">See which counts we leave out</Link>
+          <Link className="inline-flex items-center min-h-[44px] text-[var(--blue)] underline" to="/data/timeseries">See the original office reports</Link>
+          <Link className="inline-flex items-center min-h-[44px] text-[var(--blue)] underline" to="/how-we-know#errata">See which counts we leave out</Link>
         </div>
       </details>
     </div>}

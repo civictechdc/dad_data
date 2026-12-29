@@ -291,7 +291,7 @@ export function buildAct2VoterRollEssay(input: Act2VoterRollInput): Act2VoterRol
         stateAbbr: after.stateAbbr, stateName: after.stateName, before: first, after: last,
         totalSent2024: after.confnotcTot, registeredVoters2024: after.registeredVoters,
       }] : [];
-    });
+    }).sort((a, b) => a.stateName.localeCompare(b.stateName) || a.stateAbbr.localeCompare(b.stateAbbr));
     function totals(side: 'before' | 'after') {
       const sent = states.reduce((sum, state) => sum + state[side].confnotcTot, 0);
       const registered = states.reduce((sum, state) => sum + state[side].registeredVoters, 0);

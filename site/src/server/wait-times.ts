@@ -226,10 +226,12 @@ export function summarizeTenexHourlyCheckins(
     if (date !== electionDate) continue;
     if (count === 0) {
       const meta = countiesByFips?.get(fips);
+      const prev = zeros.get(fips);
+      const prevName = prev && prev.countyName !== fips ? prev.countyName : '';
       zeros.set(fips, {
-        fips, countyName: meta?.name || str(row.jurisdiction_name) || fips,
-        state: meta?.stateAbbr || str(row.state_abbr),
-        rowCount: (zeros.get(fips)?.rowCount ?? 0) + 1,
+        fips, countyName: meta?.name || str(row.jurisdiction_name) || prevName || fips,
+        state: meta?.stateAbbr || str(row.state_abbr) || prev?.state || '',
+        rowCount: (prev?.rowCount ?? 0) + 1,
       });
       continue;
     }
