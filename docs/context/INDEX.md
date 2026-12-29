@@ -3,7 +3,7 @@
 60-second onboarding map for `dad_data`, `site/`, `tools/`, and sibling `eavs_clc`. Read this index, [TRADEOFFS.md](TRADEOFFS.md), and the single matching pod brief *before* editing so you start with verified invariants, seams, and fast checks.
 
 - **Last verified commit:** `17f101c` (2026-12-28; `eavs_clc` `7150dac`) · **Curator:** `verifier-docs`
-- **Governing guides:** [Code Style](../CODE_STYLE.md) · [Test Planning](../TEST_PLANNING.md) · [Documentation Standard](../DOC_STANDARD.md) · [Data Guidelines](../DATA_GUIDELINES.md) · [Design Guidelines](../DESIGN_GUIDELINES.md) · [Swarm Mission](SWARM_MISSION.md)
+- **Governing guides:** [Code Style](../CODE_STYLE.md) · [Test Planning](../TEST_PLANNING.md) · [Documentation Standard](../DOC_STANDARD.md) · [Data Guidelines](../DATA_GUIDELINES.md) · [Epistemic Methodology](../EPISTEMIC_METHODOLOGY.md) · [Design Guidelines](../DESIGN_GUIDELINES.md) · [Swarm Mission](SWARM_MISSION.md)
 - **Cross-cutting decisions:** [TRADEOFFS.md](TRADEOFFS.md)
 
 ## 7 Domain Pod Briefs
