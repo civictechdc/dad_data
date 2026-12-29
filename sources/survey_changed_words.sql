@@ -22,14 +22,15 @@ WITH filed AS (
 ), kept AS (
   -- The government's own rows, for each answer in words that we didn't move.
   SELECT o."Year", o."State_Abbr", ltrim(o."FIPSCode", '0') AS code, regexp_replace(upper(f.words), '[^A-Z0-9]', '', 'g') AS letters
-  FROM survey_filed_words f
-  LEFT JOIN survey_moved_answers m ON m.question = f.question AND m.line = f.line
+  FROM survey_moved_answers m
+  RIGHT JOIN survey_filed_words f ON f.question = m.question AND f.line = m.line
   JOIN survey_offices o ON o.line = f.line
-  WHERE m.line IS NULL
+  WHERE m.line IS NULL AND NOT says_no_answer(f.words)
 ), written AS (
   SELECT p.eavs_row_id, p.question, k."Year", count(DISTINCT k.code) AS offices, bool_or(k.code = ltrim(p."FIPSCode", '0')) AS by_this_office
   FROM placed p
   JOIN kept k ON k."State_Abbr" = p."State_Abbr" AND k.letters = p.letters
+  WHERE p.letters <> ''
   GROUP BY p.eavs_row_id, p.question, k."Year"
 ), own_words AS (
   -- The same words in another answer on the office's own row. Words that many offices of a state share don't say whose they are.
