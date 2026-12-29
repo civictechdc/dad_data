@@ -288,24 +288,8 @@
         "type": "Float64"
       },
       {
-        "name": "mail_count",
-        "type": "Float64"
-      },
-      {
-        "name": "mail_rej_tot",
-        "type": "Float64"
-      },
-      {
-        "name": "mail_rej_late",
-        "type": "Float64"
-      },
-      {
-        "name": "mail_rej_novotersign",
-        "type": "Float64"
-      },
-      {
-        "name": "mail_rej_nomatchsign",
-        "type": "Float64"
+        "name": "mail_impossible",
+        "type": "Boolean"
       },
       {
         "name": "regist_inctv",
@@ -821,6 +805,7 @@
             "turnout_ev": 100.0,
             "turnout_mail": 100.0,
             "mail_ret": 100.0,
+            "mail_impossible": false,
             "trans_tot": 10.0,
             "retrn_tot": 16.0,
             "count_tot": 8.0,
@@ -1064,6 +1049,7 @@
             "regist_tot": 1000.0,
             "turnout_tot": 500.0,
             "mail_trans_tot": 200.0,
+            "mail_impossible": false,
             "trans_tot": 200.0,
             "retrn_tot": null
           }

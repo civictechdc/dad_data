@@ -76,6 +76,11 @@ def _child_sent(
     )
 
 
+def _where_mail_fits(sub: pd.DataFrame, part: pd.Series) -> pd.Series:
+    """A part of the returned ballots, without offices whose mail counts contradict each other."""
+    return part.where(sub["mail_impossible"].eq(False))
+
+
 def _sum_and_rates(
     sub: pd.DataFrame,
     gcols: list[str],
@@ -167,7 +172,7 @@ def compute_mail_curing_metrics(
         ),
         RateSpec(
             "cured_share_of_returned_mail",
-            cure_cnt,
+            _where_mail_fits(sub, cure_cnt),
             mail_ret,
             zd_kind="mail",
             sent=eff_cnt,
@@ -218,7 +223,7 @@ def compute_dropbox_metrics(
     specs = (
         RateSpec(
             "dropbox_mail_return_share",
-            db_ret,
+            _where_mail_fits(sub, db_ret),
             mail_ret,
             w=mail_ret,
             zd_kind="mail",
