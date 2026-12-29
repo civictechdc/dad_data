@@ -206,7 +206,37 @@ WITH died AS (
   SELECT 'state', NULL, question, "Year", "State_Abbr", "State_Abbr" AS place_id, NULL AS place_name, number, NULL AS usual_number, NULL AS lowest_other, NULL AS highest_other, NULL AS other_surveys,
          'state_far_from_other_surveys', evidence FROM unusual_states
 )
-SELECT concat_ws('|', l.level, coalesce(l.eavs_row_id, concat_ws('|', l."Year", l.place_id)), l.question) AS number_id, l.*
+SELECT concat_ws('|', l.level, coalesce(l.eavs_row_id, concat_ws('|', l."Year", l.place_id)), l.question) AS number_id, l.*,
+       CASE l.reason
+         WHEN 'far_from_state_count' THEN 'tier_2b_cross_source_divergence'
+         WHEN 'far_from_deaths' THEN 'tier_2b_cross_source_divergence'
+         WHEN 'checked_one_by_one' THEN 'tier_2c_human_reviewed_unresolved'
+         WHEN 'active_voters_near_ballots' THEN 'tier_2a_single_source_outlier'
+         WHEN 'zero_unlike_similar_offices' THEN 'tier_2a_single_source_outlier'
+         WHEN 'far_from_other_surveys' THEN 'tier_2a_single_source_outlier'
+         WHEN 'zero_unlike_other_surveys' THEN 'tier_2a_single_source_outlier'
+         WHEN 'state_far_from_other_surveys' THEN 'tier_2a_single_source_outlier'
+       END AS signal_tier,
+       CASE l.reason
+         WHEN 'far_from_state_count' THEN 'state_admin_mail'
+         WHEN 'far_from_deaths' THEN 'census_deaths'
+         WHEN 'checked_one_by_one' THEN 'manual_review'
+         WHEN 'active_voters_near_ballots' THEN 'eavs_internal_ratio'
+         WHEN 'zero_unlike_similar_offices' THEN 'eavs_peer_size'
+         WHEN 'far_from_other_surveys' THEN 'eavs_longitudinal'
+         WHEN 'zero_unlike_other_surveys' THEN 'eavs_longitudinal'
+         WHEN 'state_far_from_other_surveys' THEN 'eavs_longitudinal'
+       END AS corroboration_anchor,
+       CASE l.reason
+         WHEN 'far_from_state_count' THEN 'E2'
+         WHEN 'far_from_deaths' THEN 'E3'
+         WHEN 'checked_one_by_one' THEN 'E4'
+         WHEN 'active_voters_near_ballots' THEN 'E5'
+         WHEN 'zero_unlike_similar_offices' THEN 'E5'
+         WHEN 'far_from_other_surveys' THEN 'E5'
+         WHEN 'zero_unlike_other_surveys' THEN 'E5'
+         WHEN 'state_far_from_other_surveys' THEN 'E5'
+       END AS evidence_grade
 FROM listed l
 LEFT JOIN (SELECT DISTINCT level, eavs_row_id, "Year", place_id, question FROM survey_inconsistent_numbers) marked
   ON marked.level = l.level AND marked.question = l.question AND marked."Year" = l."Year"

@@ -982,7 +982,11 @@ def _load_pinned_refspec_definitions(
     doc = json.loads(data)
     if not isinstance(doc, dict) or "schemaVersion" not in doc:
         raise ValueError("Definitions bundle is missing schemaVersion")
-    if type(doc["schemaVersion"]) is not int or doc["schemaVersion"] != 1:
+    if (
+        not isinstance(doc["schemaVersion"], int)
+        or isinstance(doc["schemaVersion"], bool)
+        or doc["schemaVersion"] != 1
+    ):
         raise ValueError("Unsupported definitions bundle version")
     definitions = doc.get("definitions")
     if not isinstance(definitions, dict):

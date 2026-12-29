@@ -1,3 +1,5 @@
+import { possibleExplanations, voteCountExplanation } from '../../server/epistemic-signals';
+import { AuditabilityBackdrop } from '../components/AuditabilityBackdrop';
 import { withArticle } from '../../place-name';
 import React, { useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
@@ -11,6 +13,7 @@ import {
   LoadingState,
   ShowNumbersToggle,
   StatusChip,
+  UnknownsBox,
 } from '../components/UiPrimitives';
 import { CompanionDatasets } from '../components/DataPanels';
 import { ChangesCard, KnownErrors, MeasureList, RulesCard, VoterLinks, YearNotice } from '../components/PlaceSections';
@@ -59,6 +62,13 @@ export function StatePage({ initialData = null }: { initialData?: StateDetailRes
     if (next.measure) sp.set('measure', next.measure);
     setSearchParams(sp);
   };
+
+  const explanations = [...new Set([
+    ...voteCountExplanation(data.auditability),
+    ...possibleExplanations(data.measures.some((measure) => measure.key === data.measureKey && measure.value !== null) ? data.measureKey : ''),
+    ...(data.unusual?.explanations ?? []),
+    ...(data.unusualTotal?.explanations ?? []),
+  ])];
 
   return (
     <div>
@@ -404,6 +414,10 @@ export function StatePage({ initialData = null }: { initialData?: StateDetailRes
           <RulesCard stateName={data.stateName} rules={data.rules} year={data.year} />
           <ChangesCard stateName={data.stateName} changes={data.changeLog} courtCaseTotal={data.courtCaseTotal} />
         </div>
+
+        <AuditabilityBackdrop data={data.auditability} year={data.year} />
+
+        {explanations.length > 0 && <UnknownsBox items={[]} explanations={explanations} except={data.stateAbbr} />}
 
         <KnownErrors place={data.stateName} errata={data.errata} />
 
