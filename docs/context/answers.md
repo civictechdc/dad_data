@@ -7,9 +7,9 @@
 
 ## Mental Model
 
-`answers.py` (968L) compiles SQL under `answers/tables/` (135 files), metadata in `answers/sources.json` (4,203L, 166 entries), and contracts under `answers/contracts/` (43 files) into a single DocSpec job writing Parquet tables to `out/answers/`.
+`answers.py` (977L) compiles SQL under `answers/tables/` (135 files), metadata in `answers/sources.json` (4,203L, 166 entries), and contracts under `answers/contracts/` (43 files) into a single DocSpec job writing Parquet tables to `out/answers/`.
 When every table builds from every source and passes rules, `answers.py` writes `out/answers/finished.json` containing table checksums and a code checksum so `publish.py` can verify completeness.
-`--allow-missing` lets CI (`check.yml`) verify SQL syntax on public sources while leaving private-source columns empty (skipping strict rule failures on absent inputs).
+`--allow-missing` lets CI (`check.yml`) verify SQL syntax on public sources while leaving private-source columns empty (skipping strict rule failures on absent inputs). It names every row that looks wrong, not only 20 for each rule, and leaves out unused reasons. `scripts/new_wrong_rows.py` compares two such lists.
 `publish.py` reads visitor copy from `columns.json`, `plain_words.json` and `wording.json`. Each approved change in `expected_changes.json` applies to specific file checksums.
 `scripts/run_check_tests.py` (674L) plants synthetic errors into a DuckDB panel to prove survey check SQL catches known defect classes without relying on real-world data alone. `scripts/audit_table_checks.py` (725L) does the same for the three published lists of survey numbers.
 `answers/limits.json` pins `compute_threads: 1` (8 GiB memory/scratch, `batch_rows: 8192`) for deterministic, low-RAM answer builds.
@@ -17,7 +17,7 @@ When every table builds from every source and passes rules, `answers.py` writes 
 ## Architecture & Key Anchors
 
 - `answers.py:job` / `answers.py:recipe` — `job` compiles the DocSpec job from `answers/tables/`, `answers/sources.json`, and `answers/contracts/`; `recipe` hashes all build code, SQL, assets, contracts, and `uv.lock` for `finished.json`.
-- `answers.py:unused_corrections` — detects stale entries in `answers/assets/table_corrections.csv` (93L), never `answers/assets/corrections.csv` (43,555L, checked by `tests/test_corrections.py` / survey rules); `main()` unlinks stale `unused_corrections.parquet` pre-run and skips reading it when not planned.
+- `answers.py:unused_corrections` — detects stale entries in `answers/assets/table_corrections.csv` (93L), never `answers/assets/corrections.csv` (43,612L, checked by `tests/test_corrections.py` / survey rules); `main()` unlinks stale `unused_corrections.parquet` pre-run and skips reading it when not planned.
 - `answers.py:literal` / `answers.py:_column_kind` — cached schema-aware fail-closed SQL literal quoting for `SOURCES` and `CONTRACTS` (rejecting unknown columns/kinds and splitting `integer` vs. `number` so string FIPS codes like `'09110'`/`'18141'` stay quoted and floats never truncate integers), with untyped leading-zero-safe fallback for uncontracted intermediate `TABLES`.
 - `answers.py:expand` — expands `{each RULE in SOURCE: ...}` across both string and dict-configured column specs in `answers/sources.json`, raising `ValueError` on empty matches.
 - `answers.py:REASONS` — loads `answers/checked_answers.csv` (pod-owned review justifications for answered check exceptions). A full build stops on every row that a rule finds, until the row is corrected or has its reason there. A new table or column needs its own reasons. CI builds with `--allow-missing`, which only prints what is missing.
@@ -86,5 +86,5 @@ When every table builds from every source and passes rules, `answers.py` writes 
 ## Refactor Backlog
 
 - **Large metadata file:** `answers/sources.json` (4,203L) is hard to review in diffs — consider verifying schema invariants via a concise validator or grouping cleanly when touching entries.
-- **`answers.py` growth watch (968L):** Keep below ~1,000L; carve recipe assembly vs. verification/checksum helpers if adding new CLI modes.
+- **`answers.py` growth watch (977L):** Keep below ~1,000L; carve recipe assembly vs. verification/checksum helpers if adding new CLI modes.
 - **Test file sizing:** `tests/test_answer_tables.py` (1,821L) is the largest root test file; avoid adding unrelated table suites there when a focused `test_*.py` module fits better.

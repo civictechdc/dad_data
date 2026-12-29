@@ -26,12 +26,15 @@ jobs:
       - run: python3 -S -B .agents/skills/dad-data-expert-refactor-swarm/scripts/audit_context_briefs.py --repo-root "$PWD"
       - run: python3 -S -B -m unittest discover -s .agents/skills/dad-data-expert-refactor-swarm/scripts -p 'test_*.py' -v
   # Builds the answer tables from the public sources, so their SQL is known to run. Numbers that need
-  # a source that isn't public are empty, so the rows that the rules name don't stop it.
+  # a source that isn't public are empty, so the rules name many rows every time. Only a row that they
+  # don't name in the build of the commit before stops the job. That one came with the change.
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
@@ -100,7 +103,22 @@ jobs:
           restore-keys: |
             published-parquets-
       - name: Build public answer tables
-        run: uv run python answers.py --allow-missing
+        shell: bash # stops at an error before the pipe too
+        run: uv run python answers.py --allow-missing | tee after.txt
+      - name: Find the commit before this change
+        id: before
+        env:
+          PUSHED_FROM: ${{ github.event_name == 'push' && github.event.before || '' }}
+        run: echo "sha=${PUSHED_FROM:-$(git rev-parse HEAD^1)}" >> "$GITHUB_OUTPUT"
+      - name: Get the rows that looked wrong before
+        id: rows-before
+        if: steps.published-key.outputs.manifest_sha != ''
+        uses: actions/cache/restore@v4
+        with:
+          path: before.txt
+          key: wrong-rows-${{ steps.published-key.outputs.manifest_sha }}-${{ steps.before.outputs.sha }}
+          restore-keys: |
+            wrong-rows-${{ steps.published-key.outputs.manifest_sha }}-
       - name: Prune stale published Parquet cache entries
         if: steps.published-key.outputs.manifest_sha != '' && steps.published-cache.outputs.cache-hit != 'true'
         env:
@@ -140,3 +158,20 @@ jobs:
           except Exception as exc:
               print(f"Skipping cache prune after non-fatal error: {exc}", file=sys.stderr)
           PY
+      # Compare before saving so a broken push to main can never poison the baseline cache.
+      - name: Name the rows that look wrong since this change
+        run: |
+          if [ -s before.txt ]; then
+            python3 scripts/new_wrong_rows.py before.txt after.txt
+          else
+            echo "::notice::No verified baseline list for this release, so new rows that look wrong aren't told apart."
+          fi
+      - name: Stage verified wrong-rows baseline
+        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.published-key.outputs.manifest_sha != ''
+        run: cp after.txt before.txt
+      - name: Keep the verified rows that look wrong for the next commit
+        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.published-key.outputs.manifest_sha != ''
+        uses: actions/cache/save@v4
+        with:
+          path: before.txt
+          key: wrong-rows-${{ steps.published-key.outputs.manifest_sha }}-${{ github.sha }}
