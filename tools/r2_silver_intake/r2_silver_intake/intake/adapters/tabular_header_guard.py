@@ -11,7 +11,9 @@ from typing import Any
 
 import pandas as pd
 
+from r2_silver_intake.intake.gold_bridge_geo_tables import VALID_STATE_ABBRS
 from r2_silver_intake.intake.pii_policy import normalize_policy_col_name
+from r2_silver_intake.intake.schema_probe import probe_csv_dialect_and_header
 
 SAMPLE_ROWS = 20
 _GHCN_COLUMNS = (
@@ -24,8 +26,22 @@ _GHCN_COLUMNS = (
     "s_flag",
     "obs_time",
 )
-_ZONE_RE = re.compile(r"[A-Z]{2}[0-9]+")
-_ARLO_BANNER = re.compile(r"#{4,}(?:[ \t]+(.+?)[ \t]+#{4,})?")
+NYC_EDLEVEL_FIELDS = (
+    "ad",
+    "ed",
+    "county",
+    "edad_status",
+    "event",
+    "party_independent_body",
+    "office_position_title",
+    "district_key",
+    "vote_for",
+    "unit_name",
+    "tally",
+)
+_EDLEVEL_LABELS = frozenset(NYC_EDLEVEL_FIELDS) | {"status", "party", "office", "district", "unit"}
+_ZONE_RE = re.compile(r"[A-Z]{2}[0-9]{3}")
+_ARLO_BANNER = re.compile(r'#{4,}([^#"\r\n]*)(?:#{4,})?')
 
 
 _CENSUS_GEOID_RE = re.compile(r"^(?:\d{11,15}|\d{5})$")
@@ -59,6 +75,9 @@ _SEMANTIC_HEADER_TOKENS: frozenset[str] = frozenset(
         "district",
         "party",
         "state",
+        "jurisdiction",
+        "town",
+        "ward",
     }
 )
 
@@ -169,7 +188,7 @@ def _coarse_val_type(cell: str) -> str:
     s = cell.strip()
     if not s:
         return "empty"
-    if _ZONE_RE.fullmatch(s):
+    if _ZONE_RE.fullmatch(s) and s[:2] in VALID_STATE_ABBRS:
         return "zone"
     if _CENSUS_GEOID_RE.match(s):
         return "geoid"
@@ -178,6 +197,15 @@ def _coarse_val_type(cell: str) -> str:
     if _is_pure_number_cell(s):
         return "num"
     return "text"
+
+
+def is_numbered_header(row: Sequence[str]) -> bool:
+    """Keep schema labels paired with short codes, even if the probe saw numeric data."""
+    cells = [c.strip() for c in row if c.strip()]
+    labels = [c for c in cells if not re.fullmatch(r"(?:[A-Z]{2})?\d{1,4}", c)]
+    return 0 < len(labels) < len(cells) and all(
+        normalize_policy_col_name(c) in _SEMANTIC_HEADER_TOKENS for c in labels
+    )
 
 
 def is_headerless_first_row(
@@ -191,15 +219,14 @@ def is_headerless_first_row(
     - ``2 <= len(row0) <= 3``, ``row1`` is provided, col 0 is a Census GEOID
       (``^\\d{11,15}$`` or ``^\\d{5}$``), pure number (excluding distinct 4-digit year headers),
       or NOAA station token, and ``row1`` shares ``row0``'s column type signature; or
-    - ``len(row0) >= 4`` (with at least 4 non-empty cells) and either ``>= 40%`` of ``row0``
-      cells parse as pure numbers, or ``row0`` contains numeric cells whose positions match
-      ``row1``'s numeric columns (alongside repeated literal code tokens).
+    - Wide records with at least four populated cells and dense or aligned numbers.
+      A sparse row with a single count needs two repeated dimensions and an aligned count.
 
     Guards against false positives on year-indexed column headers like
     ``County, State, 2018, 2020, 2022, 2024``.
     """
     r0 = ["" if (v is None or pd.isna(v)) else str(v).strip() for v in row0]
-    if len(r0) < 2:
+    if len(r0) < 2 or is_numbered_header(r0):
         return False
 
     r1: list[str] | None = None
@@ -233,13 +260,12 @@ def is_headerless_first_row(
         if any(_is_pure_number_cell(c) and not _is_year_header_token(c) for c in r0[1:]):
             return True
 
-    if sum(1 for c in r0 if c) < 4:
-        return False
-
     num_flags0 = [_is_pure_number_cell(c) for c in r0]
     num_cells0 = [c for c, flag in zip(r0, num_flags0, strict=True) if flag]
     num_count0 = len(num_cells0)
-    if num_count0 == 0:
+    # A sparse record with a lone count still needs two repeated dimensions
+    # and the same numeric column below. Density alone cannot establish it.
+    if num_count0 == 0 or (num_count0 > 1 and sum(bool(c) for c in r0) < 4):
         return False
 
     # Guard against year-column headers (e.g., County, State, 2018, 2020, 2022, 2024).
@@ -302,23 +328,29 @@ def _is_daily_observation(row: Sequence[str]) -> bool:
 
 
 def _matches_data_signature(rows: Sequence[Sequence[str]]) -> bool:
-    """Require a data token and agreement across sampled records, including narrow zone files."""
+    """Require strong data evidence and matching, nonempty observations per column."""
     first = rows[0]
-    if len(first) < 2 or len(rows) < 2:
+    if len(first) < 2 or len(rows) < 2 or any(len(r) != len(first) for r in rows[1:]):
         return False
     kinds = [_coarse_val_type(c) for c in first]
-    if not any(
-        kind in {"zone", "geoid"} or (kind == "num" and not _is_year_header_token(cell))
-        for kind, cell in zip(kinds, first, strict=True)
-    ):
-        return False
-    if is_sequential_ordinal_header(first, rows[1]):
-        return False
-    return all(
-        len(row) == len(first)
-        and all(_coarse_val_type(cell) == k for cell, k in zip(row, kinds, strict=True))
-        for row in rows[1:]
+    numbers = [
+        c.strip()
+        for c, kind in zip(first, kinds, strict=True)
+        if kind == "num" and not _is_year_header_token(c)
+    ]
+    strong_token = any(k in {"zone", "geoid", "station"} for k in kinds) or any(
+        _DATE_CELL_RE.fullmatch(c) or re.fullmatch(r"[+-]?\d+\.\d+|\d{5,}", c) for c in numbers
     )
+    if not strong_token and (len(numbers) < 2 or len(numbers) * 5 < len(first) * 2):
+        return False
+    if is_numbered_header(first) or is_sequential_ordinal_header(first, rows[1]):
+        return False
+    for i, kind in enumerate(kinds):
+        if kind != "empty":
+            observed = {_coarse_val_type(row[i]) for row in rows[1:] if row[i].strip()}
+            if observed != {kind}:
+                return False
+    return True
 
 
 @dataclass(frozen=True)
@@ -343,9 +375,15 @@ def detect_headerless_layout(rows: Sequence[Sequence[str]]) -> HeaderlessLayout 
     if k >= 2 and width == 2 * k and len(sample) > 1:
         keys = tuple(first[:k])
         labels = tuple(key.strip() for key in keys)
+        fields = tuple(map(normalize_policy_col_name, labels))
+        # A sorted export can repeat every dimension for the entire sample. Require
+        # actual EDLevel labels, or the exact two-label AD/ED numeric lookup.
+        known_keys = (k >= 4 and set(fields) <= _EDLEVEL_LABELS) or (
+            fields == ("ad", "ed") and all(c.strip().isdigit() for r in sample for c in r[k:])
+        )
         if (
-            all(any(c.isalpha() for c in key) and not _ZONE_RE.fullmatch(key) for key in labels)
-            and len(set(labels)) == k
+            known_keys
+            and len(set(fields)) == k
             and all(len(r) == width and tuple(r[:k]) == keys for r in sample[1:])
             and any(r[k:] != first[k:] for r in sample[1:])
         ):
@@ -353,6 +391,27 @@ def detect_headerless_layout(rows: Sequence[Sequence[str]]) -> HeaderlessLayout 
     if _matches_data_signature(sample):
         return HeaderlessLayout(tuple(f"col_{i}" for i in range(width)))
     return None
+
+
+def infer_csv_header(
+    rows: Sequence[Sequence[str]], *, probe_has_header: bool
+) -> tuple[bool, HeaderlessLayout | None]:
+    """Recheck the physical-line probe against complete records before promoting row zero."""
+    if not rows:
+        return probe_has_header, None
+    if is_numbered_header(rows[0]):
+        return True, None
+    layout = detect_headerless_layout(rows)
+    if layout is not None or not probe_has_header:
+        return False, layout
+    if (
+        len(rows) >= 2
+        and len(rows[0]) >= 4
+        and len(rows[0]) == len(rows[1])
+        and is_headerless_first_row(rows[0], rows[1])
+    ):
+        return False, None
+    return True, None
 
 
 def decode_positional_frame(df: pd.DataFrame) -> pd.DataFrame:
@@ -386,7 +445,7 @@ def iter_csv_lines(text: str) -> Iterator[str]:
         yield text[start:]
 
 
-def _arlo_markers(text: str, delimiter: str) -> Iterator[tuple[int, int, str]]:
+def _arlo_markers(text: str, delimiter: str, **options: Any) -> Iterator[tuple[int, int, str]]:
     """Yield source offsets only for unquoted, whole-record section markers."""
     if "####" not in text:
         return
@@ -399,21 +458,22 @@ def _arlo_markers(text: str, delimiter: str) -> Iterator[tuple[int, int, str]]:
             yield line
 
     start = 0
-    for row in csv.reader(lines(), delimiter=delimiter):
-        if len(row) == 1 and row[0].lstrip().startswith("####"):
-            # Match the source record so that even a quoted single-field comment is safe.
+    for row in csv.reader(lines(), delimiter=delimiter, **options):
+        if row and row[0].lstrip().startswith("####"):
+            # A banner may contain the delimiter. Match the whole physical line
+            # at a CSV record boundary, excluding quoted and multiline records.
             match = _ARLO_BANNER.fullmatch(text[start:end].strip())
             if match:
-                name = re.sub(r"[^A-Za-z0-9_-]+", "_", match[1] or "").strip("_")
+                name = re.sub(r"[^A-Za-z0-9_-]+", "_", match[1]).strip("_")
                 yield start, end, name
         start = end
 
 
-def iter_arlo_sections(text: str, delimiter: str) -> Iterator[tuple[str, str]]:
+def iter_arlo_sections(text: str, delimiter: str, **options: Any) -> Iterator[tuple[str, str]]:
     """Yield a preamble and successive bodies only when there is a real section marker."""
     start = 0
     name = ""
-    for i, (pos, end, label) in enumerate(_arlo_markers(text, delimiter), start=1):
+    for i, (pos, end, label) in enumerate(_arlo_markers(text, delimiter, **options), start=1):
         yield name, text[start:pos]
         name = label or f"section_{i}"
         start = end
@@ -423,7 +483,8 @@ def iter_arlo_sections(text: str, delimiter: str) -> Iterator[tuple[str, str]]:
 
 def split_arlo_sections(text: str) -> list[tuple[str, str]]:
     """Return nonempty named CSV sections for callers that handle provenance per member."""
-    sections = list(iter_arlo_sections(text, ","))
+    delimiter = probe_csv_dialect_and_header(text).delimiter if "####" in text else ","
+    sections = list(iter_arlo_sections(text, delimiter))
     if not sections and text.strip():
         return [("section_0", text)]
     return [(n or "section_0", body) for n, body in sections if body.strip()]
@@ -437,8 +498,11 @@ def read_arlo_sections(
     delimiter: str | None,
     has_header: bool | None,
     max_bad_rows: int,
+    index_sections: bool = False,
+    **options: Any,
 ) -> tuple[pd.DataFrame, dict[str, Any]] | None:
     """Parse heterogeneous sections independently, with one file-wide rejection budget."""
+    delimiter = delimiter or probe_csv_dialect_and_header(text).delimiter
     counts = dict.fromkeys(
         (
             "raw_rows",
@@ -453,7 +517,8 @@ def read_arlo_sections(
     )
     frames: list[pd.DataFrame] = []
     trailing = False
-    for name, body in iter_arlo_sections(text, delimiter or ","):
+    section_col = "_section_index" if index_sections else "_section"
+    for name, body in iter_arlo_sections(text, delimiter, **options):
         counts["banner_rows"] += int(bool(name))
         if not body.strip():
             counts["blank_rows"] += sum(1 for _ in iter_csv_lines(body))
@@ -469,16 +534,16 @@ def read_arlo_sections(
         for key in counts:
             counts[key] += stats.get(key, 0)
         trailing |= stats["has_trailing_comma"]
-        if "_section" in frame:
-            raise ValueError("arlo_section_column_conflict: source already contains _section")
-        frame["_section"] = section
+        if section_col in frame:
+            raise ValueError(f"arlo_section_column_conflict: source already contains {section_col}")
+        frame[section_col] = str(len(frames)) if index_sections else section
         frames.append(frame)
     if not counts["banner_rows"]:
         return None
     data = pd.concat(frames, ignore_index=True, sort=False) if frames else pd.DataFrame()
     return data, {
         **counts,
-        "delimiter": delimiter or ",",
+        "delimiter": delimiter,
         "has_header": counts["header_rows"] > 0,
         "has_trailing_comma": trailing,
         "is_multi_section": True,

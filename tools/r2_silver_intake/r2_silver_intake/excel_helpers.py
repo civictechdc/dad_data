@@ -18,33 +18,23 @@ except ImportError:  # pragma: no cover - defensive fallback
     CalamineError = ()  # type: ignore[assignment,misc]
 
 _DOCUMENTATION_PREFIX = re.compile(
-    r"^(?:documentation|codebook|overview|metadata|notes|read\s*me|definitions|"
+    r"^(?:documentation|codebook|metadata|notes|read\s*me|definitions|"
     r"contents|legend|methodology)(?![a-z])",
     re.IGNORECASE,
 )
-_IDENTIFIER_NAMES = frozenset(
-    {
-        "fips",
-        "countyfips",
-        "statefips",
-        "geoid",
-        "zip",
-        "zip5",
-        "zcta",
-        "precinct",
-        "precinctid",
-        "vtd",
-        "tract",
-        "block",
-        "districtid",
-    }
+_IDENTIFIER_RE = re.compile(
+    r".*fips.*|(?:county|state)code|district(?:id|code)|"
+    r"(?:geoid|zip|zcta|precinct|vtd|tract|block)(?:\d*(?:code|id|ce|st|no|num|number|group))?\d*"
 )
 _OOXML_ZIP_MAGIC = b"PK\x03\x04"
 
 
 def is_documentation_name(name: str) -> bool:
     """Recognize publisher cover tabs, including versioned names such as Codebook2024."""
-    return _DOCUMENTATION_PREFIX.match(name.strip()) is not None
+    return (
+        name.strip().casefold() == "overview"
+        or _DOCUMENTATION_PREFIX.match(name.strip()) is not None
+    )
 
 
 def _identifier_text(value: Any, name: str) -> str | None:
@@ -54,12 +44,12 @@ def _identifier_text(value: Any, name: str) -> str | None:
     if isinstance(value, Real) and not isinstance(value, bool) and float(value).is_integer():
         digits = str(int(value))
         if digits.isdecimal():
-            if name in {"zip", "zip5", "zcta"}:
+            if name in {"zip", "zip5", "zipcode", "zcta", "zcta5"}:
                 return digits.zfill(5)
-            if name == "statefips":
+            if name in {"statefips", "statefipscode"}:
                 return digits.zfill(2)
             # A bare FIPS label can also denote a state or subdivision.
-            if name in {"fips", "countyfips"} and len(digits) == 4:
+            if name in {"fips", "fipscode", "countyfips", "countyfipscode"} and len(digits) == 4:
                 return digits.zfill(5)
         return digits
     return str(value)
@@ -67,12 +57,17 @@ def _identifier_text(value: Any, name: str) -> str | None:
 
 def type_excel_columns(frame: pd.DataFrame) -> pd.DataFrame:
     """Type a sheet after assigning its real headers, before combining it with other sheets."""
-    for col in frame.columns:
-        name = re.sub(r"[^a-z0-9]", "", str(col).casefold())
-        if name in _IDENTIFIER_NAMES:
-            frame[col] = frame[col].map(lambda v: _identifier_text(v, name)).astype("string")
+    typed = frame.copy()
+    for i in range(frame.shape[1]):
+        col = frame.columns[i]
+        leaf = col[-1] if isinstance(col, tuple) else str(col).rsplit(" - ", 1)[-1]
+        base = re.sub(r"\.\d+$", "", str(leaf).strip())
+        name = re.sub(r"[^a-z0-9]", "", base.casefold())
+        if _IDENTIFIER_RE.fullmatch(name):
+            values = frame.iloc[:, i].map(lambda v: _identifier_text(v, name))
+            typed.isetitem(i, values.astype("string"))
     # infer_objects respects numbers stored as text and never reparses identifier strings.
-    return frame.infer_objects(copy=False)
+    return typed.infer_objects(copy=False)
 
 
 def _is_ooxml_zip(path: Path) -> bool:
@@ -99,7 +94,7 @@ def _openpyxl_sheet_names(path: Path) -> list[str]:
 
 
 def _cell_for_dtype(val: Any, *, as_str: bool) -> Any:
-    if val is None:
+    if val is None or val == "":
         return np.nan if as_str else None
     if as_str:
         return val if isinstance(val, str) else str(val)

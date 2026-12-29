@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 import gzip
 import hashlib
 import io
+from itertools import islice
 import json
 import os
 from pathlib import Path
@@ -57,6 +58,13 @@ from r2_silver_intake.intake.adapters.tabular import (
     strip_leading_hash_header,
     unwrap_dataframe_formula_literals,
 )
+from r2_silver_intake.intake.adapters.tabular_header_guard import (
+    NYC_EDLEVEL_FIELDS,
+    SAMPLE_ROWS,
+    decode_positional_frame,
+    infer_csv_header,
+    iter_csv_lines,
+)
 from r2_silver_intake.intake.overrides import (
     IntakeOverride,
     load_intake_overrides,
@@ -87,7 +95,6 @@ PRIVATE_SILVER_PREFIX: str = "silver_private/v1"
 ARCHIVE_COMPLETION_MANIFEST_VERSION: str = "archive_completion_manifest.v1"
 DUCKDB_MAX_LINE_SIZE: int = 10_485_760
 
-_ARLO_SECTION_RE = re.compile(r"^\s*#{4,}\s*")
 _GIS_FEATURE_ID_CANDS: tuple[str, ...] = (
     "id",
     "feature_id",
@@ -279,30 +286,7 @@ FL_DOS_PRECINCT_19_HEADERS: tuple[str, ...] = (
     "doe_can_id",
     "votes",
 )
-NYC_EDLEVEL_22_HEADERS: tuple[str, ...] = (
-    "label_ad",
-    "label_ed",
-    "label_county",
-    "label_edad_status",
-    "label_event",
-    "label_party_independent_body",
-    "label_office_position_title",
-    "label_district_key",
-    "label_vote_for",
-    "label_unit_name",
-    "label_tally",
-    "ad",
-    "ed",
-    "county",
-    "edad_status",
-    "event",
-    "party_independent_body",
-    "office_position_title",
-    "district_key",
-    "vote_for",
-    "unit_name",
-    "tally",
-)
+NYC_EDLEVEL_22_HEADERS = tuple(f"label_{key}" for key in NYC_EDLEVEL_FIELDS) + NYC_EDLEVEL_FIELDS
 _PROVENANCE_NULL_EXCLUDE_COLS: frozenset[str] = frozenset(
     {
         "source_r2_key",
@@ -856,23 +840,6 @@ def sample_has_quoted_fields(head_text: str, delim: str) -> bool:
     return False
 
 
-def _split_multi_section_blocks(text: str) -> list[list[str]]:
-    """Split Arlo ``########`` multi-section CSV text into non-empty line blocks."""
-    blocks: list[list[str]] = []
-    current: list[str] = []
-    for ln in text.splitlines():
-        if _ARLO_SECTION_RE.match(ln):
-            if current:
-                blocks.append(current)
-                current = []
-            continue
-        if ln.strip():
-            current.append(ln)
-    if current:
-        blocks.append(current)
-    return blocks
-
-
 def _read_csv_checked_once(
     text: str,
     *,
@@ -1070,8 +1037,10 @@ def read_delimited_text_checked(
             )
             quoting_mode = csv.QUOTE_NONE if use_quote_none else csv.QUOTE_MINIMAL
 
-    def _fallback_strict(
-        orig_exc: BaseException,
+    def _read_strict(
+        orig_exc: BaseException | None = None,
+        *,
+        skiprows: int = 0,
     ) -> pd.DataFrame | tuple[pd.DataFrame, dict[str, Any]]:
         strict_delim = (
             eff_delim if ((ov is not None and ov.delimiter is not None) or delimiter) else None
@@ -1083,7 +1052,9 @@ def read_delimited_text_checked(
                 r2_key=r2_key,
                 delimiter=strict_delim,
                 has_header=strict_has_hdr,
+                header_row_index=skiprows,
                 max_bad_rows=bad_rows_allowed,
+                index_sections=True,
             )
         except ValueError:
             if isinstance(orig_exc, ValueError) and "csv_bad_lines_blocked" in str(orig_exc):
@@ -1094,7 +1065,6 @@ def read_delimited_text_checked(
         stats_s["banner_rows"] = int(stats_s.get("banner_rows", 0)) + pre_banner_rows
         if int(stats_s.get("header_rows", 0)) > 0:
             df_s = drop_empty_placeholder_columns(df_s)
-        df_s = unwrap_dataframe_formula_literals(df_s)
         return (df_s, stats_s) if return_stats else df_s
 
     def _is_ragged_or_empty_err(exc: BaseException) -> bool:
@@ -1103,117 +1073,46 @@ def read_delimited_text_checked(
         err_s = str(exc)
         return "csv_bad_lines_blocked" in err_s or "Expected " in err_s or "saw " in err_s
 
-    # Handle Arlo multi-section ######## exports cleanly.
-    if probe.is_multi_section:
-        blocks = _split_multi_section_blocks(text)
-        sec_frames: list[pd.DataFrame] = []
-        total_bad = 0
-        total_hdr = 0
-        for s_idx, block_lines in enumerate(blocks):
-            block_txt = "\n".join(block_lines)
-            sec_probe = probe_csv_dialect_and_header(
-                block_txt[:32_768], r2_key=r2_key, delimiter=eff_delim
-            )
-            sec_has_hdr = sec_probe.has_header
-            sec_skip = max(int(sec_probe.header_row_index), 0) if sec_has_hdr else 0
-            if sec_has_hdr:
-                sdf, b_n = _read_csv_checked_once(
-                    block_txt,
-                    sep=eff_delim,
-                    header=0,
-                    names=None,
-                    skiprows=sec_skip,
-                    quoting=quoting_mode,
-                    bad_rows_allowed=max(bad_rows_allowed - total_bad, 0),
-                )
-                total_hdr += 1
-            else:
-                sdf, b_n = _read_csv_checked_once(
-                    block_txt,
-                    sep=eff_delim,
-                    header=None,
-                    names=None,
-                    skiprows=0,
-                    quoting=quoting_mode,
-                    bad_rows_allowed=max(bad_rows_allowed - total_bad, 0),
-                )
-                sdf.columns = [f"col_{i}" for i in range(len(sdf.columns))]
-            total_bad += b_n
-            if not sdf.empty:
-                sdf = sdf.copy()
-                sdf["_section_index"] = str(s_idx)
-                sec_frames.append(sdf)
-        out_df = (
-            pd.concat(sec_frames, ignore_index=True, sort=False) if sec_frames else pd.DataFrame()
-        )
-        out_df = unwrap_dataframe_formula_literals(out_df)
-        stats = {
-            "bad_rows": total_bad,
-            "bad_rows_allowed": bad_rows_allowed,
-            "header_rows": total_hdr,
-            "banner_rows": pre_banner_rows + max(len(blocks) - 1, 0),
-            "blank_rows": pre_blank_rows,
-            "raw_rows": len(out_df) + total_bad + total_hdr,
-        }
-        return (out_df, stats) if return_stats else out_df
+    # Resolve possible Arlo markers and post-banner headers on complete records.
+    # Physical line offsets are unreliable when the first value spans lines.
+    if "####" in text or (probe.header_row_index and not (ov and ov.header_rows)):
+        return _read_strict()
 
+    records = csv.reader(
+        iter_csv_lines(text), delimiter=eff_delim, quoting=quoting_mode, strict=True
+    )
+    try:
+        sample = list(islice((r for r in records if any(c.strip() for c in r)), SAMPLE_ROWS + 1))
+    except csv.Error:
+        return _read_strict()
     if ov is not None and ov.has_header is not None:
-        has_header = bool(ov.has_header)
+        has_header = ov.has_header
     else:
-        has_header = bool(probe.has_header)
+        has_header, _ = infer_csv_header(sample, probe_has_header=probe.has_header)
 
+    eff_skip = 0
     if ov is not None and ov.header_rows:
         eff_skip = max(int(ov.header_rows[0]), 0)
-    elif has_header:
-        raw_lines_all = text.splitlines()
-        raw_non_empty_indices = [i for i, ln in enumerate(raw_lines_all) if ln.strip()]
-        probe_idx = max(int(probe.header_row_index), 0)
-        if probe_idx > 0 or caller_idx == 0:
-            eff_skip = (
-                raw_non_empty_indices[probe_idx]
-                if probe_idx < len(raw_non_empty_indices)
-                else probe_idx
-            )
-        else:
-            use_caller = False
-            if caller_idx < len(raw_lines_all) and raw_lines_all[caller_idx].strip():
-                cand_row = next(csv.reader([raw_lines_all[caller_idx]], delimiter=eff_delim), [])
-                next_row: list[str] | None = None
-                for j in range(caller_idx + 1, len(raw_lines_all)):
-                    if raw_lines_all[j].strip():
-                        next_row = next(csv.reader([raw_lines_all[j]], delimiter=eff_delim), [])
-                        break
-                row0_parsed = (
-                    next(
-                        csv.reader([raw_lines_all[raw_non_empty_indices[0]]], delimiter=eff_delim),
-                        [],
-                    )
-                    if raw_non_empty_indices
-                    else []
-                )
-                cand_has_num = any(
-                    _is_pure_number_cell(c) and not _is_year_header_token(c)
-                    for c in cand_row
-                    if str(c).strip()
-                )
-                row0_has_num = any(
-                    _is_pure_number_cell(c) and not _is_year_header_token(c)
-                    for c in row0_parsed
-                    if str(c).strip()
-                )
-                if (
-                    cand_row
-                    and not is_headerless_first_row(cand_row, next_row)
-                    and not (cand_has_num and not row0_has_num)
-                ):
-                    use_caller = True
-            eff_skip = (
-                caller_idx
-                if use_caller
-                else (raw_non_empty_indices[0] if raw_non_empty_indices else 0)
-            )
-    else:
-        eff_skip = 0
+    elif has_header and caller_idx and sample:
+        # The caller may have sampled stale physical offsets. Check the suggested
+        # header against its next complete record without splitting the entire file.
+        candidates = csv.reader(
+            islice(iter_csv_lines(text), caller_idx, None),
+            delimiter=eff_delim,
+            quoting=quoting_mode,
+        )
+        candidate = next(candidates, [])
+        following = next((row for row in candidates if any(c.strip() for c in row)), None)
+
+        def has_count(row: Sequence[str]) -> bool:
+            return any(_is_pure_number_cell(c) and not _is_year_header_token(c) for c in row)
+
+        if (
+            any(c.strip() for c in candidate)
+            and not is_headerless_first_row(candidate, following)
+            and not (has_count(candidate) and not has_count(sample[0]))
+        ):
+            eff_skip = caller_idx
 
     if not has_header:
         names: list[str] | None = None
@@ -1246,11 +1145,11 @@ def read_delimited_text_checked(
             )
         except (ValueError, pd.errors.EmptyDataError) as exc:
             if _is_ragged_or_empty_err(exc):
-                return _fallback_strict(exc)
+                return _read_strict(exc)
             raise
         if names is None:
             df.columns = [f"col_{i}" for i in range(len(df.columns))]
-        df = unwrap_dataframe_formula_literals(df)
+        df = unwrap_dataframe_formula_literals(decode_positional_frame(df))
         stats = {
             "bad_rows": bad_rows,
             "bad_rows_allowed": bad_rows_allowed,
@@ -1261,59 +1160,12 @@ def read_delimited_text_checked(
         }
         return (df, stats) if return_stats else df
 
-    # Handle uniform trailing comma (N header fields, N+1 data fields ending in empty string).
-    if probe.has_trailing_comma:
-        raw_lines = text.splitlines()
-        hdr_idx = eff_skip
-        while hdr_idx < len(raw_lines) and not raw_lines[hdr_idx].strip():
-            hdr_idx += 1
-        if hdr_idx < len(raw_lines):
-            hdr_line = re.sub(r'^\s*#+(?=")', "", raw_lines[hdr_idx], count=1)
-            hdr_rows = list(csv.reader([hdr_line], delimiter=eff_delim))
-            hdr_cols = [c.strip() for c in (hdr_rows[0] if hdr_rows else [])]
-            if hdr_cols:
-                hdr_cols[0] = strip_leading_hash_header(hdr_cols[0])
-                synth_col = "__r2_trailing_empty__"
-                body_lines = [ln for ln in raw_lines[hdr_idx + 1 :] if ln.strip()]
-                body_txt = "\n".join(body_lines)
-                if not body_txt.strip():
-                    df = pd.DataFrame(columns=hdr_cols)
-                    stats = {
-                        "bad_rows": 0,
-                        "bad_rows_allowed": bad_rows_allowed,
-                        "header_rows": 1,
-                        "banner_rows": pre_banner_rows + hdr_idx,
-                        "blank_rows": pre_blank_rows,
-                        "raw_rows": 0,
-                    }
-                    return (df, stats) if return_stats else df
-                try:
-                    df, bad_rows = _read_csv_checked_once(
-                        body_txt,
-                        sep=eff_delim,
-                        header=None,
-                        names=[*hdr_cols, synth_col],
-                        skiprows=0,
-                        quoting=quoting_mode,
-                        bad_rows_allowed=bad_rows_allowed,
-                    )
-                except (ValueError, pd.errors.EmptyDataError) as exc:
-                    if _is_ragged_or_empty_err(exc):
-                        return _fallback_strict(exc)
-                    raise
-                if synth_col in df.columns and df[synth_col].astype(str).str.strip().eq("").all():
-                    df = df.drop(columns=[synth_col])
-                df = drop_empty_placeholder_columns(df)
-                df = unwrap_dataframe_formula_literals(df)
-                stats = {
-                    "bad_rows": bad_rows,
-                    "bad_rows_allowed": bad_rows_allowed,
-                    "header_rows": 1,
-                    "banner_rows": pre_banner_rows + hdr_idx,
-                    "blank_rows": pre_blank_rows,
-                    "raw_rows": len(df) + bad_rows,
-                }
-                return (df, stats) if return_stats else df
+    # A probe is only a hint. The strict reader enforces the 90% threshold
+    # on complete records and checks every subsequent extra field before trimming.
+    if probe.has_trailing_comma or any(
+        len(row) > len(sample[eff_skip]) and not row[-1].strip() for row in sample[eff_skip + 1 :]
+    ):
+        return _read_strict(skiprows=eff_skip)
 
     try:
         df, bad_rows = _read_csv_checked_once(
@@ -1327,7 +1179,7 @@ def read_delimited_text_checked(
         )
     except (ValueError, pd.errors.EmptyDataError) as exc:
         if _is_ragged_or_empty_err(exc):
-            return _fallback_strict(exc)
+            return _read_strict(exc, skiprows=eff_skip)
         raise
     df = drop_empty_placeholder_columns(df)
     df = unwrap_dataframe_formula_literals(df)

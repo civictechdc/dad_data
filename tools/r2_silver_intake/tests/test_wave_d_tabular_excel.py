@@ -9,21 +9,34 @@ import shutil
 import tarfile
 
 import openpyxl
+from openpyxl.cell.rich_text import CellRichText
 import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
+from r2_silver_intake.cli._runner_common import read_delimited_text_checked
 from r2_silver_intake.cli.normalize_r2_silver import run_tabular_cluster_family
-from r2_silver_intake.excel_helpers import _read_excel_openpyxl, read_excel_calamine
+from r2_silver_intake.excel_helpers import (
+    _read_excel_openpyxl,
+    read_excel_calamine,
+    type_excel_columns,
+)
 from r2_silver_intake.intake.adapters.tabular import (
     _normalize_excel_sheet_df,
+    detect_excel_header_row,
     is_headerless_first_row,
     read_csv_bytes_strict,
     read_csv_text_strict,
     read_excel_workbook_with_receipts,
     split_arlo_sections,
     stream_tar_csv_bundle,
+    unwrap_dataframe_formula_literals,
+)
+from r2_silver_intake.intake.adapters.tabular_header_guard import (
+    _matches_data_signature,
+    detect_headerless_layout,
+    read_arlo_sections,
 )
 
 _GHCN = "US1MNDK0233,20260101,PRCP,20,,,N,0700\nCA001234567,20260102,TMIN,-14,T,,7,\n"
@@ -363,8 +376,288 @@ def test_silver_excel_parquet_preserves_utf8_ids_and_numeric_metrics(tmp_path: P
 def test_runner_names_headerless_frames_before_silver(
     key: str, raw: str, names: list[str], first: str
 ) -> None:
-    from r2_silver_intake.cli._runner_common import read_delimited_text_checked
-
     df, stats = read_delimited_text_checked(raw.encode(), r2_key=key, return_stats=True)
     assert list(df) == names and df.iat[0, 0] == first
     assert stats["raw_rows"] == len(df) == 2 and stats["header_rows"] == 0
+
+
+def _runner(text: str) -> tuple[pd.DataFrame, dict]:
+    return read_delimited_text_checked(text.encode(), return_stats=True)
+
+
+@pytest.mark.parametrize("read", [read_csv_text_strict, _runner])
+@pytest.mark.parametrize("width,switch", [(4, False), (4, True), (6, False), (6, True), (8, True)])
+def test_sorted_dimensions_are_never_repeated_keys(read, width: int, switch: bool) -> None:
+    rows = []
+    for i in range(26):
+        county = "Baldwin" if switch and i >= 20 else "Autauga"
+        if width == 4:
+            row = ["AL", county, f"Precinct {i + 1}"]
+        else:
+            row = ["Alabama", county, "President", "Alice", "DEM"]
+            if width == 8:
+                row.extend(["General", "In person"])
+        rows.append([*row, str(142 + i)])
+    df, stats = read("".join(",".join(row) + "\n" for row in rows))
+    assert list(df) == [f"col_{i}" for i in range(width)]
+    assert df.values.tolist() == rows and stats["header_rows"] == 0
+
+
+@pytest.mark.parametrize("read", [read_csv_text_strict, _runner])
+@pytest.mark.parametrize(
+    "header,body",
+    [
+        ("Precinct,1", "West,32\nEast,23"),
+        ("Jurisdiction,State,District,15", "Adams,CO,West,14\nBaker,OR,East,38"),
+        ("Town,Ward,1", "Albany,First,9\nHudson,South,5"),
+        ("Jurisdiction,1,2024", "Adams,4,51\nBoone,8,12"),
+        ("County,01,02,03", "Adams,4,9,14\nBoone,0,2,12"),
+        ("PC01,Name", "PC02,Alice\nPC03,Bob"),
+        ("PS001,Description", "PS002,East\nPS003,West"),
+    ],
+)
+def test_numbered_labels_survive_matching_body_types(read, header: str, body: str) -> None:
+    rows = [line.split(",") for line in body.splitlines()]
+    labels = header.split(",")
+    assert not is_headerless_first_row(labels, rows[0])
+    assert not _matches_data_signature([labels, *rows])
+    df, stats = read(f"{header}\n{body}\n")
+    assert list(df) == labels and stats["header_rows"] == 1
+    assert df.values.tolist() == rows
+
+
+@pytest.mark.parametrize("read", [read_csv_text_strict, _runner])
+def test_sparse_zones_require_nonempty_agreement(read) -> None:
+    rows = [["NM201", "Northwest Plateau"], ["AZ204", "Plateau"], ["CO101", ""]]
+    df, stats = read("".join("|".join(row) + "\n" for row in rows))
+    assert list(df) == ["col_0", "col_1"] and df.values.tolist() == rows
+    assert stats["header_rows"] == 0 and stats["raw_rows"] == 3
+    assert detect_headerless_layout([rows[0], ["", "Plateau"], ["", "Hills"]]) is None
+    assert detect_headerless_layout([*rows, ["Unknown", "Hills"]]) is None
+
+
+@pytest.mark.parametrize("read", [read_csv_text_strict, _runner])
+@pytest.mark.parametrize("banner", ["", "Report title\n", "Report title,,,,\n"])
+def test_headerless_fallback_uses_complete_records_after_banners(read, banner: str) -> None:
+    raw = banner + 'AL,Autauga,"Precinct 1\nAnnex",,142\nAL,Autauga,School,North,12\n'
+    df, stats = read(raw)
+    assert stats["banner_rows"] == int(bool(banner)) and stats["header_rows"] == 0
+    assert df.values.tolist() == [
+        ["AL", "Autauga", "Precinct 1\nAnnex", "", "142"],
+        ["AL", "Autauga", "School", "North", "12"],
+    ]
+
+
+def test_probe_cannot_skip_sparse_record_in_favor_of_fuller_record() -> None:
+    raw = "Report title\nAL,Autauga,,,142\nAL,Autauga,,North,12\n"
+    df, stats = read_csv_text_strict(raw)
+    assert stats["banner_rows"] == 1 and stats["header_rows"] == 0
+    assert df.values.tolist() == [
+        ["AL", "Autauga", "", "", "142"],
+        ["AL", "Autauga", "", "North", "12"],
+    ]
+
+
+def test_formula_cleanup_and_runner_preserve_real_positional_headers() -> None:
+    labels = [f"col_{i}" for i in range(8)]
+    frame = pd.DataFrame([line.split(",") for line in _GHCN.splitlines()], columns=labels)
+    pd.testing.assert_frame_equal(unwrap_dataframe_formula_literals(frame), frame)
+    raw = (",".join(labels) + "\n" + _GHCN).encode()
+    # This key explicitly declares a header in the checked-in intake overrides.
+    df = read_delimited_text_checked(raw, r2_key="raw/arlo_results.csv")
+    pd.testing.assert_frame_equal(df, frame)
+
+
+@pytest.mark.parametrize(
+    "banner,section,sep",
+    [
+        ("######## AUDIT SETTINGS", "AUDIT_SETTINGS", ","),
+        ("########AUDIT SETTINGS########", "AUDIT_SETTINGS", ","),
+        ("######## CONTESTS, ROUNDS ########", "CONTESTS_ROUNDS", ","),
+        ("######## AUDIT SETTINGS ########", "AUDIT_SETTINGS", "\t"),
+        ("######## AUDIT SETTINGS ########", "AUDIT_SETTINGS", "|"),
+    ],
+)
+def test_arlo_banner_variants_and_actual_dialect(banner: str, section: str, sep: str) -> None:
+    raw = f"{banner}\nField{sep}Value\nLimit{sep}5%\n#### ROUNDS ####\nRound{sep}Count\n1{sep}80\n"
+    df, stats = read_csv_text_strict(raw)
+    assert df["_section"].tolist() == [section, "ROUNDS"]
+    assert df.at[0, "Value"] == "5%" and df.at[1, "Count"] == "80"
+    assert stats["delimiter"] == sep and stats["banner_rows"] == 2
+
+
+def test_section_reader_can_detect_a_missing_delimiter_hint() -> None:
+    report = read_arlo_sections(
+        "#### SETTINGS ####\nField\tValue\nLimit\t5%\n",
+        read_section=read_csv_text_strict,
+        r2_key="settings.tsv",
+        delimiter=None,
+        has_header=None,
+        max_bad_rows=0,
+    )
+    assert report is not None
+    frame, stats = report
+    assert stats["delimiter"] == "\t" and frame["Value"].tolist() == ["5%"]
+
+
+def test_hash_text_does_not_bypass_lossless_quote_recovery() -> None:
+    raw = 'id,comment\n1,"ticket ####123"\n2,"fix \\"this\\" today"\n'
+    df, stats = read_csv_text_strict(raw)
+    assert stats["quote_recovery"] == "escapechar_backslash"
+    assert stats["banner_rows"] == stats["bad_rows"] == 0
+    assert df["comment"].tolist() == ["ticket ####123", 'fix "this" today']
+
+
+@pytest.mark.parametrize("sep", [",", "\t", "|"])
+def test_runner_ignores_quoted_banners_and_finds_real_ones_past_line_40(sep: str) -> None:
+    notes = (
+        f'id{sep}comment\n1{sep}"Suite ####4"\n2{sep}"line one\n#### COMMENT ####\nline three"\n'
+    )
+    assert split_arlo_sections(notes) == [("section_0", notes)]
+    df, stats = _runner(notes)
+    assert list(df) == ["id", "comment"] and stats["banner_rows"] == 0
+    assert df["comment"].tolist() == ["Suite ####4", "line one\n#### COMMENT ####\nline three"]
+    raw = notes + f"3{sep}ok\n" * 45 + f"####AUDIT SETTINGS####\nField{sep}Value\nLimit{sep}5%\n"
+    sections, stats = _runner(raw)
+    assert sections["_section_index"].tolist() == ["0"] * 47 + ["1"]
+    assert sections.at[1, "comment"] == df.at[1, "comment"]
+    assert sections.at[47, "Value"] == "5%"
+    assert stats["header_rows"] == 2 and stats["banner_rows"] == 1
+
+
+@pytest.mark.parametrize("extra", ["unexpected", '" "', "S"])
+def test_runner_rejects_late_nonempty_trailer(extra: str) -> None:
+    with pytest.raises(ValueError, match="csv_bad_rows_exceeded|csv_bad_lines_blocked"):
+        _runner("RaceID,Votes\n" + "01,2,\n" * 21 + f"02,3,{extra}\n")
+
+
+def test_runner_trailer_threshold_counts_logical_records() -> None:
+    header = "RaceID,Votes\n"
+    extra = '"A\nB",2,\n'
+    normal = "02,3\n"
+    df, stats = _runner(header + extra * 9 + normal)
+    assert list(df) == ["RaceID", "Votes"] and stats["raw_rows"] == 10
+    assert df["RaceID"].tolist() == ["A\nB"] * 9 + ["02"]
+    with pytest.raises(ValueError, match="csv_bad_rows_exceeded|csv_bad_lines_blocked"):
+        _runner(header + extra * 8 + normal * 2)
+
+
+def test_runner_trailer_check_uses_validated_caller_header() -> None:
+    raw = b"Election Summary,Official\nCounty,Office\nAdams,Mayor,\nBaker,Clerk,\n"
+    df, stats = read_delimited_text_checked(raw, header_row_index=1, return_stats=True)
+    assert stats["banner_rows"] == 1 and stats["has_trailing_comma"]
+    assert df.to_dict("list") == {"County": ["Adams", "Baker"], "Office": ["Mayor", "Clerk"]}
+
+
+def test_excel_census_and_eavs_labels_preserve_nullable_ids(tmp_path: Path) -> None:
+    ids = [
+        "FIPSCode",
+        "fips_code",
+        "county_fips_code",
+        "state_fips_code",
+        "jurisdiction_fips",
+        "geoid20",
+        "geoid10",
+        "zip_code",
+        "zipcode",
+        "zcta5",
+        "precinct_code",
+        "precinct_id",
+        "vtdst20",
+        "tractce",
+        "blockce",
+        "county_code",
+        "state_code",
+        "district_code",
+        "district_id",
+        "Location - FIPS",
+        "FIPS.1",
+    ]
+    measures = [
+        "votes",
+        "population_2020",
+        "turnout_total",
+        "registered_voters",
+        "precincts_reporting",
+        "tract_population",
+        "block_count",
+    ]
+    rows = [
+        [*ids, *measures],
+        *[[v] * len(ids) + [i] * len(measures) for i, v in enumerate((1001, 1003, None))],
+    ]
+    path = _workbook(tmp_path / "codes.xlsx", {"Data": rows})
+    tables, _ = read_excel_workbook_with_receipts(path)
+    fallback = _read_excel_openpyxl(path, header=None, dtype=object)
+    for df in (read_excel_calamine(path), tables["Data"], _normalize_excel_sheet_df(fallback)):
+        for key in ids:
+            assert isinstance(df[key].dtype, pd.StringDtype), key
+            assert df[key].str.lstrip("0").iloc[:2].tolist() == ["1001", "1003"]
+            assert pd.isna(df.at[2, key])
+        assert df.at[0, "Location - FIPS"] == df.at[0, "zip_code"] == "01001"
+        assert all(pd.api.types.is_numeric_dtype(df[col]) for col in measures)
+        assert df["votes"].tolist() == [0, 1, 2]
+
+
+def test_duplicate_identifier_columns_are_typed_independently_on_a_copy() -> None:
+    raw = pd.DataFrame(
+        [[1001, "00222", 0], [None, 1003, 1]], columns=["FIPS", "FIPS", "votes"], dtype=object
+    )
+    before = raw.copy()
+    typed = type_excel_columns(raw)
+    pd.testing.assert_frame_equal(raw, before)
+    assert typed.iloc[0].tolist() == ["01001", "00222", 0]
+    assert pd.isna(typed.iat[1, 0]) and typed.iat[1, 1] == "01003"
+    assert pd.api.types.is_numeric_dtype(typed["votes"])
+
+
+def test_merged_header_leaf_and_duplicate_suffix_preserve_ids() -> None:
+    raw = pd.DataFrame(
+        [
+            ["Location", None, "Results"],
+            ["FIPS", "FIPS", "votes"],
+            [1001, 1003, 0],
+            [1005, None, 14],
+        ],
+        dtype=object,
+    )
+    typed = _normalize_excel_sheet_df(raw)
+    assert list(typed) == ["Location - FIPS", "Location - FIPS.1", "Results - votes"]
+    assert typed.iloc[0].tolist() == ["01001", "01003", 0]
+    assert pd.isna(typed.iat[1, 1]) and typed.iat[1, 2] == 14
+
+
+def test_openpyxl_literal_empty_string_matches_calamine_numeric_inference(tmp_path: Path) -> None:
+    # A rich text cell stores an explicit empty string, unlike an omitted cell.
+    rows = [["FIPS", "votes"], ["01001", 17], ["01003", CellRichText([""])]]
+    path = _workbook(tmp_path / "empty.xlsx", {"Data": rows})
+    fallback = type_excel_columns(_read_excel_openpyxl(path, dtype=object))
+    assert pd.api.types.is_numeric_dtype(fallback["votes"]) and pd.isna(fallback.at[1, "votes"])
+    pd.testing.assert_frame_equal(fallback, read_excel_calamine(path))
+
+
+@pytest.mark.parametrize("title", [[], [["Report title", None, None]]])
+@pytest.mark.parametrize("labels", [["County", "1", "2"], ["County", "Votes", "Votes"]])
+def test_excel_year_like_counts_do_not_displace_earlier_headers(
+    title: list, labels: list[str]
+) -> None:
+    body = [["Autauga", 1950, 2024], ["Baldwin", 18, 36]]
+    raw = pd.DataFrame([*title, labels, *body], dtype=object)
+    assert detect_excel_header_row(raw) == len(title)
+    assert _normalize_excel_sheet_df(raw).values.tolist() == body
+
+
+def test_overview_data_tabs_receive_structural_inspection(tmp_path: Path) -> None:
+    rows = [["County", "Votes"], ["Autauga", 42], ["Baldwin", 23]]
+    sheets = {
+        "Data": rows,
+        "Overview by County": rows,
+        "Overview 2024": rows,
+        "Overview notes": [["Read these instructions"]],
+    }
+    tables, receipt = read_excel_workbook_with_receipts(
+        _workbook(tmp_path / "overview.xlsx", sheets)
+    )
+    assert list(tables) == ["Data", "Overview by County", "Overview 2024"]
+    assert receipt["doc_sheets_skipped"] == ["Overview notes"]
+    assert all(df["Votes"].tolist() == [42, 23] for df in tables.values())
