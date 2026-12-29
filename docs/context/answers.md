@@ -38,6 +38,7 @@ When every table builds from every source and passes rules, `answers.py` writes 
 
 ## Invariants & Gotchas
 
+- **Precinct reporting:** In `answers/contracts/enr_ballot_mode_county_summary.json`, `is_certified_complete` compares precinct counts. In `answers/contracts/silver_election_data_coverage.json`, `enr_is_certified_complete` is true if any matching results row meets that test. Neither flag establishes certification. `publish.py:add_sources` carries the original limitations into the catalog's technical notes.
 - **Cross-pod asset boundary:** `answers/assets/**` is owned by `expert-quality-publish` even though `answers/` holds the directory — coordinate corrections/errata changes via `tk` tickets instead of editing `answers/assets/**` directly.
 - **`finished.json` integrity gate:** Rebuilding a single table or editing code without running a full build invalidates `finished.json` and causes `publish.py` (including rehearsals) to fail closed.
 - **Deterministic single-threaded build:** Keep `answers/limits.json` at `compute_threads: 1` unless full reproducibility and peak-RAM measurements pass on CI (`ubuntu-latest`, 45m cap).

@@ -326,18 +326,43 @@ def test_every_table_has_a_name_of_its_own_warnings_and_known_sources():
 
 def test_election_archive_copy_reaches_the_catalog_without_changing_table_keys():
     words = json.loads((publish.ROOT / "wording.json").read_text())
+    sources = json.loads((publish.ROOT / "publishers.json").read_text())
+    plain = json.loads((publish.ROOT / "plain_words.json").read_text())
+    internal = re.compile(r"forensics|\w+_\w+", re.IGNORECASE)
     archives = [name for name, spec in publish.SETTINGS["added"].items() if "coverage" in spec]
     assert len(archives) == 4
     for name in archives:
         contract = publish.public_contract(name)
-        table = {"contract_object": name, **publish.described_by(contract)}
+        table = {"contract_object": name, "catalog_id": name, **publish.described_by(contract)}
+        record = {"target": {"datasetId": name}}
+        descriptor = {
+            "tables": [table],
+            "extensions": {"urn:ddk:publisher:discovery": {"records": [record]}},
+        }
         publish.add_wording([table], words)
+        publish.add_sources(descriptor, words, sources)
+        publish.drop_placeholders([table])
+        publish.use_plain_words([table], plain)
         assert table["contract_object"] == name
         assert table["title"] == contract["schema"][0]["businessName"] == words[name]["title"]
         assert (
             table["description"] == contract["description"]["purpose"] == words[name]["description"]
         )
         assert table["row_meaning"] == words[name]["row_meaning"]
+        descriptions = {
+            col["name"]: col["description"] for col in contract["schema"][0]["properties"]
+        }
+        for text in (*descriptions.values(), record["technicalNotes"]):
+            assert text.strip() and not internal.search(text), (name, text)
+
+        if name == "enr_ballot_mode_county_summary":
+            for text in (descriptions["is_certified_complete"], record["technicalNotes"]):
+                assert "precinct" in text and "report" in text
+                assert "does not show whether officials certified" in text
+        if name == "silver_election_data_coverage":
+            flag = descriptions["enr_is_certified_complete"]
+            assert "all archived results" in flag and "precinct" in flag and "report" in flag
+            assert "does not show whether officials certified" in flag
 
 
 def test_a_new_table_gets_a_place_in_the_catalog(monkeypatch):

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -167,9 +168,20 @@ test('Election record titles, row descriptions and warnings use reader language 
     assert.match(planted, internal);
   }
   for (const table of electionRecords) {
-    for (const text of [table.name, table.description, table.rowMeaning, ...table.warnings]) {
+    const key = table.alias.replaceAll('-', '_');
+    const path = new URL(`../../../answers/contracts/${key}.json`, import.meta.url);
+    const contract = JSON.parse(readFileSync(path, 'utf8'));
+    // The publisher resolves shared columns and moves the original limitations to technical notes.
+    const columns: { description?: string }[] = contract.schema[0].properties;
+    const descriptions = columns.flatMap((column) => column.description ?? []);
+    assert.ok(descriptions.length, table.alias);
+    for (const text of [
+      table.name, table.description, table.rowMeaning, ...table.warnings,
+      ...descriptions, contract.description.limitations,
+    ]) {
       assert.ok(text.trim(), table.alias);
       assert.doesNotMatch(text, internal);
+      assert.doesNotMatch(text, /marked certified|uncertified snapshots/i);
     }
   }
   const mart = ANALYTICAL_MARTS.find((m) => m.id === 'mart_8')!;
