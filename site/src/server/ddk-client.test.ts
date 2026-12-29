@@ -249,6 +249,22 @@ test('filters options.year and options.questions before projecting safeColumns',
   assert.deepEqual(Object.keys(rows[0]!).sort(), ['State_Abbr', 'value']);
 });
 
+test('options.above keeps the rows with a number above zero in one of its columns, and needs one of them', async (t) => {
+  const originalFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+    clearDdkCacheForTest();
+  });
+  clearDdkCacheForTest();
+  globalThis.fetch = makeFetchRouter({}) as typeof fetch;
+
+  const read = (above: string[]) => loadParquetTable('sample-metrics', ['State_Abbr'], { above });
+  assert.deepEqual(await read(['newer_column', 'value']), [{ State_Abbr: 'OH' }, { State_Abbr: 'PA' }, { State_Abbr: 'MI' }]);
+  // Words aren't a number, so no row has one above zero.
+  assert.deepEqual(await read(['question']), []);
+  await assert.rejects(read(['newer_column']), /missing filter column\(s\) "newer_column"/);
+});
+
 test('namespaces tableCache by activeReleaseId, invalidates on rotation, and serves stale-while-error', async (t) => {
   const originalFetch = globalThis.fetch;
   const realDateNow = Date.now;

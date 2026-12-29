@@ -1,9 +1,10 @@
 import { auditabilityFor, auditabilityForFinding, byStateYear, indexAuditability, INVENTORY_COLUMNS, loadAuditabilityInputs, MART5_COLUMNS, MART5_OPTIONAL_COLUMNS } from './auditability.js';
 import { buildStateReportingSummary } from './reporting.js';
-import { COUNT_WORDS, erratumAppliesTo, hasExcludedLocalAnswers, heldBackForCounty, heldBackForOffice, heldBackForTown, isOnPlacePages, listOf, OWN_COUNT, partialAnswersNote, reasonsFor, withRatesOfState, wrongCounts, wrongInState, type HeldBack, type HeldCount, type OfficialCounts } from './held-back.js';
+import { columnsBehind, COUNT_WORDS, erratumAppliesTo, hasExcludedLocalAnswers, heldBackForCounty, heldBackForOffice, heldBackForTown, isOnPlacePages, listOf, OWN_COUNT, partialAnswersNote, reasonsFor, withRatesOfState, wrongCounts, wrongInState, type HeldBack, type HeldCount, type OfficialCounts } from './held-back.js';
 import { extractRegistryMetrics, REGISTRY_COLUMNS, registryLocalContextFacts, registryPartialFeedWarning } from './registry-context.js';
 import { countMissingReason, earliestSameDayRegistrationRule, isNoRegistrationRule, partialNote, showCount, showMetric, shownTotals, whyMissing, workersWorkedOut } from './missing.js';
 import { allTableCorrectionSummaries } from './table-corrections-meta.js';
+import { commentsOn, loadComments } from './office-comments.js';
 import { addUp, CHECK_COLUMNS, filedCounts, isChecked, isRateKey, kindOf, MIN_FULL_COVERAGE, noMetric, OFFICE_COLUMNS, officeRow, POLLING_PLACE_YEARS, RATES, readCounts, whyUnusable, type Count, type Metric, type Missing, type Office, type RateKey } from './offices.js';
 import { dataBehindCounty, dataBehindState, spreadLine } from './show-data.js';
 import { MIN_CASES } from './small-counties.js';
@@ -1846,11 +1847,18 @@ async function inconsistentIn(
   const numbers = describeFiled(heldBack, { years: others, year }, place.path, outside);
   const reasons = reasonsFor(year, place.stateAbbr, place.id, heldBack);
   const mentions = [...reasons, ...numbers.flatMap((n) => n.others.map((o) => o.label))].join(' ').replace('Votes for president', 'votes for president');
+  const isOneOffice = offices.length === 1;
+  // A state's page names the places whose numbers are marked, and their pages have the comments.
+  const asked = isOneOffice || place.id !== place.stateAbbr
+    ? offices.map((office) => ({ office, columns: columnsBehind(isOneOffice ? heldBack.counts : heldBack.counts.filter((count) => office.held.has(count))) }))
+    : [];
+  const comments = commentsOn(await loadComments(year), asked, isOneOffice);
   return {
     note: heldBack.note,
     numbers,
     reasons,
     answers: otherAnswers(offices, await loadMoreAnswers(year), heldBack.counts),
+    ...(comments.length && { comments }),
     ...(place.towns?.length && { towns: place.towns }),
     files: comparedFiles(store.catalog, year, heldBack.erratumIds, mentions, offices),
   };

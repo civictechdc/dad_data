@@ -109,13 +109,14 @@ WITH RECURSIVE topics AS (
     moved m RIGHT JOIN survey_comments c ON m."Year" = c."Year" AND m.survey_code = c.survey_code AND m.questions = c.questions
   ) ON o."Year" = c."Year" AND o.survey_code = c.survey_code
 ), judged AS (
-  SELECT eavs_row_id, question, 1 AS marked, 0 AS unanswered FROM survey_inconsistent_numbers WHERE eavs_row_id IS NOT NULL
-  UNION ALL SELECT eavs_row_id, question, 0, 1 FROM survey_unanswered_numbers
+  SELECT eavs_row_id, question, 1 AS marked, 0 AS unanswered, 0 AS unusual FROM survey_inconsistent_numbers WHERE eavs_row_id IS NOT NULL
+  UNION ALL SELECT eavs_row_id, question, 0, 1, 0 FROM survey_unanswered_numbers
+  UNION ALL SELECT eavs_row_id, question, 0, 0, 1 FROM survey_unusual_numbers WHERE eavs_row_id IS NOT NULL
 ), topics_of_numbers AS (
   SELECT j.question, t.questions, t.first_year, t.last_year
   FROM (SELECT DISTINCT question FROM judged) j JOIN topics t ON regexp_like(j.question, t.pattern)
 ), judged_topics AS (
-  SELECT j.eavs_row_id, t.questions, sum(j.marked) AS numbers_marked, sum(j.unanswered) AS numbers_unanswered
+  SELECT j.eavs_row_id, t.questions, sum(j.marked) AS numbers_marked, sum(j.unanswered) AS numbers_unanswered, sum(j.unusual) AS numbers_unusual
   FROM judged j
   JOIN topics_of_numbers t ON t.question = j.question
     AND CAST(split_part(j.eavs_row_id, '|', 1) AS BIGINT) BETWEEN t.first_year AND t.last_year
@@ -129,5 +130,6 @@ WITH RECURSIVE topics AS (
   SELECT t.topic, t.numbers, c.* FROM topics t JOIN placed c ON t.questions = c.questions AND c."Year" BETWEEN t.first_year AND t.last_year
 )
 SELECT c.*, CASE WHEN c.eavs_row_id IS NOT NULL THEN coalesce(j.numbers_marked, 0) END AS numbers_marked,
-       CASE WHEN c.eavs_row_id IS NOT NULL THEN coalesce(j.numbers_unanswered, 0) END AS numbers_unanswered
+       CASE WHEN c.eavs_row_id IS NOT NULL THEN coalesce(j.numbers_unanswered, 0) END AS numbers_unanswered,
+       CASE WHEN c.eavs_row_id IS NOT NULL THEN coalesce(j.numbers_unusual, 0) END AS numbers_unusual
 FROM judged_topics j RIGHT JOIN described c ON j.eavs_row_id = c.eavs_row_id AND j.questions = c.questions

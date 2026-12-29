@@ -1,0 +1,74 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { MemoryRouter } from 'react-router-dom';
+import { InconsistentBox, UnusualBox } from '../client/components/Inconsistent.js';
+import { columnsBehind } from './held-back.js';
+import { commentsOn, type Asked } from './office-comments.js';
+import { integrityNotices } from './press-kit-integrity.js';
+import type { InconsistentNumbers, OfficeComment, UnusualNumbers } from './types.js';
+
+const removals = { questions: 'A9', topic: 'Voters taken off the list', numbers: ['remov_*'], words: 'WE JOINED ERIC.', alike: 1 };
+const everyone = { ...removals, words: 'ONLY VOTERS WHO REMAIN REMOVED ARE INCLUDED.', alike: 1850 };
+const mail = { questions: 'C1', topic: 'Mail ballots sent out and sent back', numbers: ['mail_trans_tot', 'mail_ret'], words: 'Did not send any.', alike: 1 };
+const all = new Map([
+  ['a', [everyone, removals, mail]],
+  ['b', [everyone]],
+]);
+const asked = (row: string, name: string, columns: string[]): Asked => ({ office: { surveyRow: row, name }, columns });
+
+test('a page gets the comments on the questions behind its marked numbers, the office’s own words first', () => {
+  const found = commentsOn(all, [asked('a', 'Flagler County', columnsBehind(['removed']))], true);
+  assert.deepEqual(found.map((c) => [c.words, c.offices, c.alike]), [
+    [removals.words, [], 1],
+    [everyone.words, [], 1850],
+  ]);
+  assert.deepEqual(commentsOn(all, [asked('a', 'Flagler County', columnsBehind(['mail_returned']))], true).map((c) => c.questions), ['C1']);
+  assert.deepEqual(commentsOn(all, [asked('a', 'Flagler County', columnsBehind(['ballots']))], true), []);
+  assert.deepEqual(commentsOn(new Map(), [asked('a', 'Flagler County', ['remov_tot'])], true), [], 'A release without the table shows nothing.');
+});
+
+test('the same words of several offices stand once, with the offices that wrote them', () => {
+  const found = commentsOn(all, [asked('a', 'Town of Albion', ['remov_tot']), asked('b', 'Town of Berry', ['remov_tot']), asked('b', 'Not marked', [])], false);
+  assert.deepEqual(found.map((c) => c.offices), [['Town of Albion'], ['Town of Albion', 'Town of Berry']]);
+});
+
+const box: InconsistentNumbers = { note: 'One number is inconsistent.', numbers: [], reasons: [], files: [] };
+const unusual: UnusualNumbers = { note: 'One number is unusual.', counts: [], numbers: [], reasons: [], places: [], files: [] };
+const said = (over: Partial<OfficeComment>): OfficeComment => ({ questions: 'A9', topic: 'Voters taken off the list', words: 'We joined <ERIC>.', offices: [], alike: 1, ...over });
+const show = (element: React.ReactElement) => renderToStaticMarkup(React.createElement(MemoryRouter, null, element));
+const text = (html: string) => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
+
+test('both boxes quote the office and say that its words are unchecked', () => {
+  for (const html of [
+    show(React.createElement(InconsistentBox, { data: { ...box, comments: [said({})] }, year: 2022 })),
+    show(React.createElement(UnusualBox, { data: { ...unusual, comments: [said({})] }, year: 2022 })),
+  ]) {
+    assert.match(html, /<blockquote[^>]*>“We joined &lt;ERIC&gt;\.”<\/blockquote>/);
+    assert.match(html, /href="\/data\/survey-office-comments"/);
+    assert.match(text(html), /What the office wrote .*about the whole group, and we haven’t checked it\..* On question A9 \(Voters taken off the list\), 2022 survey\. /);
+    assert.doesNotMatch(text(html), /same words/);
+  }
+  assert.doesNotMatch(show(React.createElement(InconsistentBox, { data: box, year: 2022 })), /wrote|blockquote|survey-office-comments/);
+});
+
+test('a sentence of the whole state is told apart, and long lists stay short', () => {
+  const comments = [
+    said({ offices: ['Town of Albion'] }),
+    said({ words: 'Two.', offices: ['Town of Albion', 'Town of Berry'], alike: 2, questions: 'B5 to B8' }),
+    said({ words: 'State.', offices: Array.from({ length: 60 }, (_, i) => `Town ${i}`), alike: 1850 }),
+    said({ words: 'Fourth.' }),
+  ];
+  const html = show(React.createElement(InconsistentBox, { data: { ...box, comments }, year: 2022 }));
+  const shown = text(html);
+  assert.match(shown, /What the offices wrote/);
+  assert.match(shown, /Town of Albion, Town of Berry, on questions B5 to B8 \(.*?\), 2022 survey\. 2 offices of the state filed the same words\. /);
+  assert.match(shown, /60 offices here, on question A9 .*? 1,850 offices of the state filed the same words, so the state may have written them\./);
+  assert.match(html, /<summary[^>]*>Show 1 more comment<\/summary>.*Fourth\./);
+});
+
+test('the press kit quotes the office too', () => {
+  const [notice] = integrityNotices({ inconsistent: { ...box, comments: [said({ words: 'Not tracked.' })] } });
+  assert.ok(notice!.details.includes('On question A9 (Voters taken off the list), the office wrote: “Not tracked.”'));
+});

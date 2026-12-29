@@ -7,6 +7,14 @@ export const UNUSUAL = 'Unusual, not proven wrong';
 export const JUDGMENT_NOTE = "This is our judgment call: we can't prove that this number is the wrong one.";
 const MARK = ` (${INCONSISTENT.toLowerCase()})`;
 
+/** "question A9 (Voters taken off the list)", for the questions that an office's comment is about. */
+export const questionsOf = ({ questions, topic }: { questions: string; topic: string }): string =>
+  `${questions.includes(' to ') ? 'questions' : 'question'} ${questions} (${topic})`;
+
+/** An office's comment on one line, for texts without a layout. */
+export const quoteOf = (comment: { questions: string; topic: string; words: string; offices: string[] }): string =>
+  `On ${questionsOf(comment)}, ${comment.offices.join(', ') || 'the office'} wrote: “${comment.words}”`;
+
 /** A number as the federal file has it, marked. */
 export const markInconsistent = (count: number): string => `${count.toLocaleString('en-US')}${MARK}`;
 
