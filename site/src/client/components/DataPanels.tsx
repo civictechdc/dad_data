@@ -224,7 +224,7 @@ export function TableCards({ tables, showTopics = false }: { tables: TableSummar
                   {more > 0 && (
                     <>
                       {' '}
-                      <Link to={`/data/${t.alias}#limits-heading`} className="text-[var(--blue)] hover:underline whitespace-nowrap">
+                      <Link to={`/data/${t.alias}#limits-heading`} className="text-[var(--blue)] underline underline-offset-2 whitespace-nowrap">
                         +{more} more note{more === 1 ? '' : 's'}
                       </Link>
                     </>
@@ -237,7 +237,7 @@ export function TableCards({ tables, showTopics = false }: { tables: TableSummar
                   {t.topics.map((x, i) => (
                     <React.Fragment key={x.slug}>
                       {i > 0 && ' · '}
-                      <Link to={x.slug === 'places' ? '/data?topic=places' : `/topics/${x.slug}`} className="text-[var(--blue)] hover:underline">
+                      <Link to={x.slug === 'places' ? '/data?topic=places' : `/topics/${x.slug}`} className="text-[var(--blue)] underline underline-offset-2">
                         {x.name}
                       </Link>
                     </React.Fragment>
@@ -315,7 +315,7 @@ export function CompanionDatasets({
                     {more > 0 && (
                       <>
                         {' '}
-                        <Link to={`/data/${t.alias}#limits-heading`} className="text-[var(--blue)] hover:underline whitespace-nowrap">
+                        <Link to={`/data/${t.alias}#limits-heading`} className="text-[var(--blue)] underline underline-offset-2 whitespace-nowrap">
                           +{more} more note{more === 1 ? '' : 's'}
                         </Link>
                       </>

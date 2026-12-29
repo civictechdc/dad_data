@@ -10,6 +10,14 @@ import { ExplorePage } from './pages/ExplorePage';
 import { FindingDetailPage } from './pages/FindingDetailPage';
 import { DistrictPage } from './pages/DistrictPage';
 import { DataTablePage } from './pages/DataTablePage';
+import { StateTileMap } from './components/Charts';
+import { TableCards } from './components/DataPanels';
+import { ChangesCard } from './components/PlaceSections';
+import { MeasureLink } from './components/PlaceText';
+import { RecordLink } from './components/RecordLink';
+import { Breadcrumb } from './components/UiPrimitives';
+import { EricEssayAct2 } from './components/MailVoterRollEssay';
+import { CountyLink, ExitNumbers } from './components/EssayNumbers';
 import { countyIn, countyOfFinding, OffTheList } from './components/OffTheList';
 import { compareSortValues } from './sort';
 
@@ -349,4 +357,138 @@ test('The address of a finding that left the list leads to its county, and only 
   assert.match(html, /href="\/places\/nc\/37051"/);
   // A code that is no county's gets the plain message.
   assert.match(renderAt(<OffTheList fips="99999" initialCounty={null} />), /find that page/);
+});
+
+test('StateTileMap aria-label begins with normalized visible tile text and includes state name (WCAG 2.5.3)', () => {
+  const html = renderAt(
+    <StateTileMap
+      measureLabel="Mail ballots rejected"
+      states={[
+        { stateAbbr: 'AK', stateName: 'Alaska', value: 0.0176, formattedValue: '1.76%', level: 2, statusLabel: 'Typical', partialCoverage: null },
+        { stateAbbr: 'VT', stateName: 'Vermont', value: 0.042, formattedValue: '4.2%', level: 3, statusLabel: 'Higher', partialCoverage: 0.8 },
+        { stateAbbr: 'CA', stateName: 'California', value: 12.3, formattedValue: '12.3 per 1,000', level: 1, statusLabel: 'Lower', partialCoverage: null },
+        { stateAbbr: 'SD', stateName: 'South Dakota', value: null, formattedValue: 'No usable number', level: 0, statusLabel: 'No data', partialCoverage: null },
+      ]}
+    />,
+  );
+  const anchorFor = (markup: string, href: string) => {
+    const escaped = href.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const match = [...markup.matchAll(/<a\b([^>]*)>/g)].find((m) => new RegExp(`href="${escaped}"`).test(m[1]!));
+    assert.ok(match, `missing link for ${href}`);
+    return match[1]!;
+  };
+  const labelFor = (abbr: string) => {
+    const attrs = anchorFor(html, `/places/${abbr.toLowerCase()}`);
+    const match = attrs.match(/aria-label="([^"]+)"/);
+    assert.ok(match, `missing aria-label for ${abbr}`);
+    return match[1]!;
+  };
+  assert.match(labelFor('AK'), /^AK 1\.76% — Alaska$/);
+  assert.match(labelFor('VT'), /^VT\* 4\.2% — Vermont, from offices with 80% of its voters$/);
+  assert.match(labelFor('CA'), /^CA 12\.3 — California, 12\.3 per 1,000$/);
+  assert.match(labelFor('SD'), /^SD — South Dakota: No usable number$/);
+});
+
+test('Inline links inside muted text blocks carry default underlines (WCAG 1.4.1)', () => {
+  const anchorClass = (markup: string, href: string) => {
+    const escaped = href.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const match = [...markup.matchAll(/<a\b([^>]*)>/g)].find((m) => new RegExp(`href="${escaped}"`).test(m[1]!));
+    assert.ok(match, `missing link for ${href}`);
+    return match[1]!.match(/class="([^"]+)"/)?.[1] ?? '';
+  };
+  const tableCardsHtml = renderAt(
+    <TableCards
+      showTopics
+      tables={[{
+        alias: 'sample-tbl',
+        name: 'Sample Table',
+        layer: 'source',
+        layerName: 'Original records',
+        description: 'Description.',
+        topics: [{ slug: 'mail-voting', name: 'Mail voting' }, { slug: 'places', name: 'Places' }],
+        rows: 10,
+        sizeBytes: 1024,
+        columnCount: 2,
+        publishers: ['EAC'],
+        rowMeaning: 'One row.',
+        warnings: ['First note.', 'Second note.', 'Third note.'],
+        geography: 'US',
+        years: '2024',
+        origin: 'publisher',
+        fileCount: 1,
+        parquetUrl: 'https://example.invalid/sample.parquet',
+        ddkViewerUrl: 'https://ddk.spicygov.ai/dataset?dataset=sample-tbl',
+      }]}
+    />,
+  );
+  assert.match(anchorClass(tableCardsHtml, '/data/sample-tbl#limits-heading'), /\bunderline\b/);
+  assert.match(anchorClass(tableCardsHtml, '/topics/mail-voting'), /\bunderline\b/);
+  assert.match(anchorClass(tableCardsHtml, '/data?topic=places'), /\bunderline\b/);
+
+  const changesHtml = renderAt(
+    <ChangesCard
+      stateName="Ohio"
+      courtCaseTotal={0}
+      changes={[{ date: '2024-01-01', category: 'law', title: 'Rule change', detail: 'Details.' }]}
+    />,
+  );
+  assert.match(changesHtml, /<a [^>]*class="[^"]*\bunderline\b[^"]*"[^>]*>[^<]+<\/a>/);
+
+  const measureHtml = renderAt(<MeasureLink measure="mail_rejection_rate" view={{ level: 'county' }}>Mail rejected</MeasureLink>);
+  assert.match(measureHtml, /class="[^"]*\bunderline\b/);
+
+  const recordHtml = renderAt(<RecordLink href="https://example.invalid/r">Source</RecordLink>);
+  assert.match(recordHtml, /class="[^"]*\bunderline\b/);
+
+  const crumbHtml = renderAt(<Breadcrumb current="Current" />);
+  assert.match(anchorClass(crumbHtml, '/'), /\bunderline\b/);
+
+  const act2Html = renderAt(
+    <EricEssayAct2
+      input={{
+        rows: [
+          {
+            year: 2020, stateAbbr: 'OH', stateName: 'Ohio', ericGroup: 'eric_exit',
+            registeredVoters: 1000, confnotcTot: 100, confnotcUnret: 50,
+            pairedUnretNum: 50, pairedUnretDen: 100, movedRemovals: 20,
+          },
+          {
+            year: 2024, stateAbbr: 'OH', stateName: 'Ohio', ericGroup: 'eric_exit',
+            registeredVoters: 1000, confnotcTot: 100, confnotcUnret: 200,
+            pairedUnretNum: null, pairedUnretDen: null, movedRemovals: 10,
+            impossibleCounties: [{ countyFips: '39113', countyName: 'Montgomery County', filedUnreturned: 200, filedTotalSent: 100 }],
+          },
+        ],
+      }}
+    />,
+  );
+  assert.match(anchorClass(act2Html, '/places/oh/39113'), /\bunderline\b/);
+  assert.match(anchorClass(act2Html, '/how-we-know#errata'), /\bunderline\b/);
+  assert.match(anchorClass(act2Html, '/places/oh'), /\bunderline\b/);
+
+  const countyLinkHtml = renderAt(
+    <CountyLink
+      row={{
+        countyFips: '39113', countyName: 'Montgomery County', stateAbbr: 'OH', zipPrefixes: [],
+        distanceMiles: 10, rtoGt50MiShare: 0.1, mailBallotShare: 0.2, hasDropboxAccess: true,
+        deadlineRule: 'receipt', mailReturnedCount: 100, mailLateRejectedCount: 1,
+        mailSignatureRejectedCount: 1, lateRejectionRate: 0.01, signatureMismatchRate: 0.01,
+        isOver50Miles: false,
+      }}
+    />,
+  );
+  assert.match(anchorClass(countyLinkHtml, '/places/oh/39113'), /\bunderline\b/);
+
+  const exitNumbersHtml = renderAt(
+    <ExitNumbers
+      rows={[{
+        stateAbbr: 'OH', stateName: 'Ohio', noticeRate2020: 0.1, noticeRate2024: 0.2, deltaPp: 10,
+        movedRemovalChangePct: -10, movedMatchedCountyCount: 1, movedTotalCountyCount: 1,
+        hasImpossibleFiling: false,
+        before: { year: 2020, stateAbbr: 'OH', stateName: 'Ohio', ericGroup: 'eric_exit', registeredVoters: 1000, confnotcTot: 100, confnotcUnret: 50, movedRemovals: 20 },
+        after: { year: 2024, stateAbbr: 'OH', stateName: 'Ohio', ericGroup: 'eric_exit', registeredVoters: 1000, confnotcTot: 100, confnotcUnret: 50, movedRemovals: 18 },
+      }]}
+    />,
+  );
+  assert.match(anchorClass(exitNumbersHtml, '/places/oh'), /\bunderline\b/);
 });
