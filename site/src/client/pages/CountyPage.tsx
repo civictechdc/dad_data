@@ -421,7 +421,7 @@ export function CountyPage({ initialData = null }: { initialData?: CountyDetailR
               {data.stateName} reports as a whole, not area by area.{' '}
               <Link
                 to={`/places/${data.stateAbbr.toLowerCase()}?year=${data.year}`}
-                className="font-semibold text-[var(--blue)] hover:underline"
+                className="font-semibold text-[var(--blue)] underline underline-offset-2"
               >
                 See {data.stateName}
               </Link>

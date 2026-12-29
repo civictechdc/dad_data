@@ -16,6 +16,8 @@ import { ChangesCard } from './components/PlaceSections';
 import { MeasureLink } from './components/PlaceText';
 import { RecordLink } from './components/RecordLink';
 import { Breadcrumb } from './components/UiPrimitives';
+import { EricEssayAct2 } from './components/MailVoterRollEssay';
+import { CountyLink, ExitNumbers } from './components/EssayNumbers';
 import { countyIn, countyOfFinding, OffTheList } from './components/OffTheList';
 import { compareSortValues } from './sort';
 
@@ -440,4 +442,53 @@ test('Inline links inside muted text blocks carry default underlines (WCAG 1.4.1
 
   const crumbHtml = renderAt(<Breadcrumb current="Current" />);
   assert.match(anchorClass(crumbHtml, '/'), /\bunderline\b/);
+
+  const act2Html = renderAt(
+    <EricEssayAct2
+      input={{
+        rows: [
+          {
+            year: 2020, stateAbbr: 'OH', stateName: 'Ohio', ericGroup: 'eric_exit',
+            registeredVoters: 1000, confnotcTot: 100, confnotcUnret: 50,
+            pairedUnretNum: 50, pairedUnretDen: 100, movedRemovals: 20,
+          },
+          {
+            year: 2024, stateAbbr: 'OH', stateName: 'Ohio', ericGroup: 'eric_exit',
+            registeredVoters: 1000, confnotcTot: 100, confnotcUnret: 200,
+            pairedUnretNum: null, pairedUnretDen: null, movedRemovals: 10,
+            impossibleCounties: [{ countyFips: '39113', countyName: 'Montgomery County', filedUnreturned: 200, filedTotalSent: 100 }],
+          },
+        ],
+      }}
+    />,
+  );
+  assert.match(anchorClass(act2Html, '/places/oh/39113'), /\bunderline\b/);
+  assert.match(anchorClass(act2Html, '/how-we-know#errata'), /\bunderline\b/);
+  assert.match(anchorClass(act2Html, '/places/oh'), /\bunderline\b/);
+
+  const countyLinkHtml = renderAt(
+    <CountyLink
+      row={{
+        countyFips: '39113', countyName: 'Montgomery County', stateAbbr: 'OH', zipPrefixes: [],
+        distanceMiles: 10, rtoGt50MiShare: 0.1, mailBallotShare: 0.2, hasDropboxAccess: true,
+        deadlineRule: 'receipt', mailReturnedCount: 100, mailLateRejectedCount: 1,
+        mailSignatureRejectedCount: 1, lateRejectionRate: 0.01, signatureMismatchRate: 0.01,
+        isOver50Miles: false,
+      }}
+    />,
+  );
+  assert.match(anchorClass(countyLinkHtml, '/places/oh/39113'), /\bunderline\b/);
+
+  const exitNumbersHtml = renderAt(
+    <ExitNumbers
+      rows={[{
+        stateAbbr: 'OH', stateName: 'Ohio', noticeRate2020: 0.1, noticeRate2024: 0.2, deltaPp: 10,
+        movedRemovalChangePct: -10, movedMatchedCountyCount: 1, movedTotalCountyCount: 1,
+        hasImpossibleFiling: false,
+        before: { year: 2020, stateAbbr: 'OH', stateName: 'Ohio', ericGroup: 'eric_exit', registeredVoters: 1000, confnotcTot: 100, confnotcUnret: 50, movedRemovals: 20 },
+        after: { year: 2024, stateAbbr: 'OH', stateName: 'Ohio', ericGroup: 'eric_exit', registeredVoters: 1000, confnotcTot: 100, confnotcUnret: 50, movedRemovals: 18 },
+      }]}
+    />,
+  );
+  assert.match(anchorClass(exitNumbersHtml, '/places/oh'), /\bunderline\b/);
 });
