@@ -22,7 +22,7 @@ NO_ERRORS = """
 def sql_of(name: str) -> str:
     """A table's own SQL, in DuckDB's spelling."""
     sql = duck_sql(name).replace("LEFT ANTI JOIN", "ANTI JOIN")
-    return sql.replace("* EXCEPT", "* EXCLUDE")
+    return sql.replace("* EXCEPT", "* EXCLUDE").replace("make_array(", "list_value(")
 
 
 def district_tables(order: str = "ASC") -> duckdb.DuckDBPyConnection:
@@ -126,7 +126,7 @@ def add_counties(con: duckdb.DuckDBPyConnection, offices: list[dict]) -> None:
         CREATE TABLE county_rows ({columns}, county_fips_2022 VARCHAR, county_fips_2020 VARCHAR, voters DOUBLE,
           regist_tot_filed DOUBLE, geo_resolution VARCHAR, has_town_code BOOLEAN, any_error BOOLEAN DEFAULT false,
           registration_error BOOLEAN DEFAULT false,
-          canonical_geo_id VARCHAR, wrong_row VARCHAR);
+          canonical_geo_id VARCHAR, wrong_row VARCHAR, wrong_answer VARCHAR);
         CREATE TABLE split_cities (county_fips_2022 VARCHAR, total_is_off BOOLEAN)""")
     filed = pd.DataFrame(
         {"Year": 2024, "State_Abbr": "AL", "regist_tot": office["voters"]}
@@ -137,7 +137,7 @@ def add_counties(con: duckdb.DuckDBPyConnection, offices: list[dict]) -> None:
     con.register("filed", filed)
     con.execute("INSERT INTO county_rows BY NAME FROM filed")
     con.execute("CREATE VIEW jurisdictions AS FROM county_rows")
-    for name in ("county_totals", "county_rate_rows", "county_rates"):
+    for name in ("county_totals", "county_unmarked_rows", "county_rate_rows", "county_rates"):
         con.execute(f"CREATE TABLE {name} AS {sql_of(name)}")
 
 
@@ -349,7 +349,8 @@ def dropbox_shares(offices: list[dict]) -> dict[str, float | None]:
         CREATE TABLE listed_polling_places ("Year" BIGINT, "State_Abbr" VARCHAR, distinct_site_count BIGINT, distinct_precinct_count BIGINT);
         CREATE TABLE state_survey_ratios ("Year" BIGINT, "State_Abbr" VARCHAR, dropbox_mail_return_share DOUBLE,
           dropboxes_per_100k_registered DOUBLE);
-        CREATE TABLE in_person_voters ({key}, "State_Abbr" VARCHAR, voters DOUBLE, matched_voters DOUBLE, workers DOUBLE);
+        CREATE TABLE in_person_voters ({key}, "State_Abbr" VARCHAR, voters DOUBLE, matched_voters DOUBLE, workers DOUBLE,
+          has_wrong_answer BOOLEAN);
         CREATE TABLE ces_county_rates ({key}, ces_county_vv_turnout_rate DOUBLE, ces_is_split BOOLEAN);
         CREATE TABLE polling_shocks ({key}, shock_is_split BOOLEAN);
         CREATE TABLE registry_sites (county_fips_2022 VARCHAR);
@@ -463,6 +464,49 @@ def test_a_district_takes_a_countys_mail_rate_without_the_office_that_contradict
     assert one_district(offices).sql(MAIL).fetchall() == [("county", 0.05, 1000, 1)]
 
 
+def test_a_countys_share_leaves_out_a_towns_marked_answer():
+    """One town sent 200 ballots and wrote 0 returned. With it the county would get 80 of 300 back."""
+    offices = [mail_office("55001", 9000, 100, 80, 72, 8), mail_office("55001", 900, 200, 0, 0, 0)]
+    returned = "SELECT part, whole FROM county_rates WHERE rate = 'returned'"
+    totals = "SELECT eavs_mail_trans_tot, eavs_mail_ret FROM county_totals"
+    as_filed = one_district(offices)
+    offices[1] |= {"wrong_row": "^(mail_ret)$"}
+    traded = one_district(offices)  # Only stands on another town's row of the same county.
+    offices[1] |= {"wrong_answer": "^(mail_ret)$"}
+    marked = one_district(offices)
+    assert as_filed.sql(returned).fetchall() == traded.sql(returned).fetchall() == [(80, 300)]
+    assert marked.sql(returned).fetchall() == [(80, 100)]
+    assert marked.sql(totals).fetchall() == as_filed.sql(totals).fetchall() == [(300, 80)]
+    offices[1] |= {"wrong_answer": "^(mail_ret|mail_trans_tot)$"}
+    both_marked = one_district(offices)
+    assert both_marked.sql(returned).fetchall() == [(80, 100)]
+    partial = "SELECT is_partial FROM county_rates WHERE rate = 'returned'"
+    assert [con.sql(partial).fetchall() for con in (as_filed, marked, both_marked)] == [
+        [(False,)],
+        [(True,)],
+        [(True,)],
+    ]
+
+
+def test_voters_per_poll_worker_leave_out_a_towns_marked_answer():
+    """One town wrote the year, 2,024, as its poll workers. The other had 1,000 voters and 10 workers."""
+    offices = [
+        {"county_fips_2022": "55001", "eavs_row_id": f"2024-{row}", "voters": 2000}
+        | {"turnout_ed": 800, "turnout_ev": 200, "pworker_tot": workers}
+        for row, workers in enumerate([10, 2024])
+    ]
+    counted = "SELECT voters, matched_voters, workers, has_wrong_answer FROM in_person_voters"
+    results = []
+    for mark in (None, "^(pworker_tot)$"):
+        con = with_counties([offices[0], offices[1] | {"wrong_answer": mark}])
+        con.execute(
+            "CREATE TABLE timeseries_codes AS SELECT eavs_row_id, turnout_ed, turnout_ev FROM county_rows"
+        )
+        con.execute(f"CREATE TABLE in_person_voters AS {sql_of('in_person_voters')}")
+        results += con.sql(counted).fetchall()
+    assert results == [(2000, 2000, 2034, False), (2000, 1000, 10, True)]
+
+
 def test_a_share_of_the_returned_ballots_needs_mail_counts_that_agree():
     """Both counties got 40 of 100 ballots back from drop boxes. The second one counted all 100 and rejected 20 of them."""
     from_boxes = {"mail_ret_dropbox_tot": 40, "mail_cure_count": 10}
@@ -540,3 +584,197 @@ def test_a_town_says_that_its_rate_is_left_out_for_too_few_ballots():
     ]
     # Nobody reported how many were counted: no rate, and not for a small number.
     assert town_provisional((None, None, 40)) == [(False, None, None)]
+
+
+def test_unrelated_wrong_answer_leaves_other_county_rates_complete():
+    """A blank on `turnout_ed` does not mark mail rates partial when mail columns were already empty."""
+    offices = [
+        mail_office("55001", 9000, 100, 80, 72, 8) | {"turnout_ed": 4000.0},
+        {
+            "State_Abbr": "WI",
+            "county_fips_2022": "55001",
+            "eavs_row_id": "2024-blank",
+            "voters": 500,
+            "turnout_ed": 500.0,
+            "wrong_answer": "^(turnout_ed)$",
+        },
+    ]
+    con = one_district(offices)
+    mail_rows = con.sql("""
+        SELECT rate, has_wrong_answer FROM county_rate_rows
+        WHERE topic = 'mail' AND part IS NULL AND whole IS NULL
+    """).fetchall()
+    assert mail_rows and all(flag is False for _, flag in mail_rows)
+    assert con.sql(
+        "SELECT is_partial FROM county_rates WHERE rate IN ('returned', 'rejected') ORDER BY rate"
+    ).fetchall() == [(False,), (False,)]
+    # In `in_person_voters`, a mark on an already-NULL column does not set `has_wrong_answer`.
+    ip_offices = [
+        {"county_fips_2022": "55001", "eavs_row_id": "2024-ok", "voters": 2000}
+        | {"turnout_ed": 800.0, "turnout_ev": 200.0, "pworker_tot": 10.0},
+        {"county_fips_2022": "55001", "eavs_row_id": "2024-null", "voters": 500}
+        | {
+            "turnout_ed": None,
+            "turnout_ev": 100.0,
+            "pworker_tot": 5.0,
+            "wrong_answer": "^(turnout_ed)$",
+        },
+    ]
+    con_ip = with_counties(ip_offices)
+    con_ip.execute(
+        "CREATE TABLE timeseries_codes AS SELECT eavs_row_id, turnout_ed, turnout_ev FROM county_rows"
+    )
+    con_ip.execute(f"CREATE TABLE in_person_voters AS {sql_of('in_person_voters')}")
+    assert con_ip.sql("SELECT has_wrong_answer FROM in_person_voters").fetchall() == [(False,)]
+
+
+def test_jurisdictions_keeps_only_same_county_swaps_out_of_wrong_answer():
+    """Only multi-town swaps inside one county leave `wrong_answer`; copies, old years, and shifts stay marked."""
+    con = duckdb.connect(config={"threads": 1})
+    con.execute("CREATE MACRO regexp_like(a, b) AS regexp_matches(a, b)")
+    con.execute("CREATE MACRO array_has_any(a, b) AS list_has_any(a, b)")
+    con.execute("CREATE MACRO code(x) AS lower(trim(x))")
+    add_functions(
+        con,
+        "unless",
+        "total_of",
+        "weight",
+        "partly_reported",
+        "few_answered",
+        "impossible_mail",
+        "counted_as_sent",
+        "mail_rejections_unsure",
+    )
+    kinds = {"number": "DOUBLE", "year": "BIGINT"}
+    cols = answers.SOURCES["timeseries"]["columns"].items()
+    con.execute(f"""{NO_ERRORS}
+        ALTER TABLE office_errors ADD COLUMN any_error BOOLEAN;
+        CREATE TABLE timeseries ({", ".join(f'"{c}" {kinds.get(k, "VARCHAR")}' for c, k in cols)});
+        CREATE TABLE eavs_geo_bridge (eavs_row_id VARCHAR, canonical_geo_id VARCHAR, geo_resolution VARCHAR,
+          regist_tot_jump_flag BOOLEAN, county_fips_2020 VARCHAR, county_fips_2022 VARCHAR);
+        CREATE TABLE split_cities (place_id VARCHAR, county_fips_2022 VARCHAR, is_main BOOLEAN);
+        CREATE TABLE corrections ("Year" INTEGER, "State_Abbr" VARCHAR, "FIPSCode" VARCHAR,
+          "Jurisdiction_Name" VARCHAR, canonical_geo_id VARCHAR, level VARCHAR, cause VARCHAR,
+          action VARCHAR, columns VARCHAR, correct_value DOUBLE, erratum_id VARCHAR);
+        INSERT INTO timeseries (eavs_row_id, "Year", "State_Abbr", "FIPSCode", "Jurisdiction_Name",
+          regist_tot, turnout_tot, mail_trans_tot, mail_ret, mail_count, mail_rej_tot, pworker_tot) VALUES
+          ('2024|VT|5000724175', 2024, 'VT', '5000724175', 'ESSEX TOWN', 5000, 3000, NULL, NULL, NULL, NULL, NULL),
+          ('2024|VT|5000724400', 2024, 'VT', '5000724400', 'ESSEX JUNCTION', 4000, 2500, NULL, NULL, NULL, NULL, NULL),
+          ('2016|UT|49009', 2016, 'UT', '4900900000', 'DAGGETT COUNTY', 1000, 900, NULL, NULL, NULL, NULL, NULL),
+          ('2016|MA|2502753120', 2016, 'MA', '2502753120', 'PETERSHAM TOWN', 800, 500, 200, 50, 50, 0, NULL),
+          ('2016|MA|2502799999', 2016, 'MA', '2502799999', 'WORCESTER CITY', 10000, 6000, 1000, 800, 750, 50, NULL),
+          ('2020|WV|54029', 2020, 'WV', '5402900000', 'HANCOCK COUNTY', 12000, 8000, NULL, NULL, NULL, NULL, 90),
+          ('2020|CO|08001', 2020, 'CO', '0800100000', 'ADAMS COUNTY', 300000, 200000, NULL, NULL, NULL, NULL, 400),
+          ('2020|CO|08003', 2020, 'CO', '0800300000', 'ALAMOSA COUNTY', 10000, 7000, NULL, NULL, NULL, NULL, 50);
+        INSERT INTO eavs_geo_bridge VALUES
+          ('2024|VT|5000724175', '5000724175', 'municipality_single_county', false, '50007', '50007'),
+          ('2024|VT|5000724400', '5000724400', 'municipality_single_county', false, '50007', '50007'),
+          ('2016|UT|49009', '49009', 'county', false, '49009', '49009'),
+          ('2016|MA|2502753120', '2502753120', 'municipality_single_county', false, '25027', '25027'),
+          ('2016|MA|2502799999', '2502799999', 'municipality_single_county', false, '25027', '25027'),
+          ('2020|WV|54029', '54029', 'county', false, '54029', '54029'),
+          ('2020|CO|08001', '08001', 'county', false, '08001', '08001'),
+          ('2020|CO|08003', '08003', 'county', false, '08003', '08003');
+        INSERT INTO corrections VALUES
+          (2024, 'VT', '5000724175', 'ESSEX TOWN', '5000724175', 'row', 'rows', 'blank', 'turnout_tot', NULL, 'VT_2024_ESSEX_NUMBERS_ON_OTHER_ROW'),
+          (2024, 'VT', '5000724400', 'ESSEX JUNCTION', '5000724400', 'row', 'rows', 'blank', 'turnout_tot', NULL, 'VT_2024_ESSEX_NUMBERS_ON_OTHER_ROW'),
+          (2016, 'UT', '4900900000', 'DAGGETT COUNTY', '49009', 'row', 'size', 'blank', 'turnout_tot', NULL, 'UT_2016_DAGGETT'),
+          (2016, 'MA', '2502753120', 'PETERSHAM TOWN', '2502753120', 'row', 'rows', 'blank', 'mail_ret', NULL, 'MA_2016_PETERSHAM_OLD_YEAR'),
+          (2020, 'WV', '5402900000', 'HANCOCK COUNTY', '54029', 'row', 'rows', 'blank', 'pworker_tot', NULL, 'WV_2020_HANCOCK_COPIED'),
+          (2020, 'CO', '0800100000', 'ADAMS COUNTY', '08001', 'row', 'rows', 'blank', 'pworker_tot', NULL, 'CO_2020_POLL_WORKERS_ONE_ROW_OFF'),
+          (2020, 'CO', '0800300000', 'ALAMOSA COUNTY', '08003', 'row', 'rows', 'blank', 'pworker_tot', NULL, 'CO_2020_POLL_WORKERS_ONE_ROW_OFF');
+    """)
+    for name in (
+        "jurisdictions",
+        "county_rows",
+        "county_unmarked_rows",
+        "county_rate_rows",
+        "county_rates",
+    ):
+        con.execute(f"CREATE TABLE {name} AS {sql_of(name)}")
+    rows = {
+        r[0]: (r[1], r[2])
+        for r in con.sql(
+            "SELECT eavs_row_id, wrong_row IS NOT NULL, wrong_answer FROM jurisdictions"
+        ).fetchall()
+    }
+    assert rows["2024|VT|5000724175"] == (True, None)
+    assert rows["2024|VT|5000724400"] == (True, None)
+    assert rows["2016|UT|49009"] == (True, "^(turnout_tot)$")
+    assert rows["2016|MA|2502753120"] == (True, "^(mail_ret)$")
+    assert rows["2020|WV|54029"] == (True, "^(pworker_tot)$")
+    assert rows["2020|CO|08001"] == (True, "^(pworker_tot)$")
+    assert rows["2020|CO|08003"] == (True, "^(pworker_tot)$")
+    # Petersham's old-year mail_ret is excluded from Worcester County's returned rate.
+    assert con.sql("""
+        SELECT part, whole, is_partial FROM county_rates
+        WHERE county_fips_2022 = '25027' AND rate = 'returned'
+    """).fetchall() == [(800.0, 1000.0, True)]
+
+
+def test_mart3_drops_nonvoting_rate_above_removed_rate():
+    """Blanking `remov_tot` on one town must not let `eavs_a12e_nonvoting_removal_rate` exceed `eavs_purge_rate_tot`."""
+    import json
+
+    offices = [
+        {
+            "county_fips_2022": "55001",
+            "eavs_row_id": "2024-a",
+            "voters": 9500,
+            "regist_tot": 9500,
+            "remov_tot": 95,
+            "remov_novote": 10,
+        },
+        {
+            "county_fips_2022": "55001",
+            "eavs_row_id": "2024-b",
+            "voters": 500,
+            "regist_tot": 500,
+            "remov_tot": 300,
+            "remov_novote": 300,
+            "wrong_answer": "^(remov_tot)$",
+        },
+    ]
+    con = with_counties(offices)
+    key = '"Year" BIGINT, county_fips_2022 VARCHAR'
+    st = '"Year" BIGINT, "State_Abbr" VARCHAR'
+    con.execute(f"""
+        ALTER TABLE state_errors ADD COLUMN zero_notices BOOLEAN;
+        ALTER TABLE county_errors ADD COLUMN voter_roll_error BOOLEAN;
+        CREATE TABLE state_survey_ratios ({st}, confnotc_rate_of_registered DOUBLE,
+          confnotc_unreturned_share DOUBLE, confnotc_undeliverable_share DOUBLE,
+          confnotc_update_share DOUBLE, confnotc_nochange_share DOUBLE,
+          confnotc_share_sum_exceeds_one_flag BOOLEAN);
+        CREATE TABLE notice_reasons ({st});
+        CREATE TABLE policy_survey ({st}, eric_member_election_day BOOLEAN, eric_member_intercycle BOOLEAN);
+        CREATE TABLE eric_membership ({st}, eric_member_election_day BOOLEAN, eric_member_intercycle BOOLEAN);
+        CREATE TABLE covi ({st});
+        CREATE TABLE sdi_2_0 ({st});
+        CREATE TABLE map_policy_scores ("State_Abbr" VARCHAR, overall DOUBLE, most_possible DOUBLE, year_read BIGINT);
+        CREATE TABLE jloffredo ({st});
+        CREATE TABLE state_removals ({key}, county_source VARCHAR);
+        CREATE TABLE ky_removals_monthly ({st}, total_removals DOUBLE);
+        CREATE TABLE expected_churn ({key}, churn_components_complete BOOLEAN, expected_natural_churn_rate DOUBLE);
+        CREATE TABLE voter_roll_churn ({key}, sentinel_data_source_tier VARCHAR, voter_churn_rate DOUBLE,
+          sentinel_expected_churn_rate DOUBLE, sentinel_eb_posterior_churn_rate DOUBLE,
+          sentinel_churn_anomaly_z DOUBLE, sentinel_nmf_residual DOUBLE, sentinel_churn_anomaly_flag BOOLEAN);
+        CREATE TABLE law_in_force ({st});
+        CREATE TABLE difficulty_of_registration_index ({st}, score DOUBLE);
+        CREATE TABLE eric_panel_county ({key}, county_status VARCHAR);
+        CREATE TABLE eric_exit_registration ({key}, "State_Abbr" VARCHAR, eric_status VARCHAR);
+    """)
+    con.execute(f"CREATE TABLE mart AS {sql_of('mart_3_list_maintenance_policy')}")
+    assert con.sql(
+        "SELECT eavs_remov_tot, eavs_remov_novote, eavs_purge_rate_tot, eavs_a12e_nonvoting_removal_rate FROM mart"
+    ).fetchall() == [(395.0, 310.0, pytest.approx(0.01), None)]
+    contract = json.loads(
+        (answers.HERE / "contracts" / "mart_3_list_maintenance_policy.json").read_text()
+    )
+    check = next(
+        c
+        for item in contract["schema"]
+        for c in item.get("quality", [])
+        if c["id"] == "mart3-a12e-rate-le-purge-rate"
+    )
+    query = check["query"].replace("${object}", "mart")
+    assert con.sql(query).fetchall() == [(0,)]

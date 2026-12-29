@@ -863,16 +863,10 @@ def test_mart5_general_archive_counts_preserve_state_years() -> None:
         INSERT INTO verified_voting_audit_laws VALUES (2022, 'MN', true, false, true, true, 'Traditional audit', 'ATRA');
         CREATE TABLE certified_equipment ("Year" INT, systems INT, vvsg_2 INT, notices INT);
         CREATE TABLE test_labs ("Year" INT, "State_Abbr" VARCHAR, total INT, in_state INT);
-        CREATE TABLE state_recount_audits ("Year" INT, "State_Abbr" VARCHAR, contests INT,
-            batches INT, variance DOUBLE, source VARCHAR, manifest_abs_variance DOUBLE,
-            tally_abs_variance DOUBLE, margin_abs_variance DOUBLE);
+        CREATE TABLE state_recount_audits ("Year" INT, "State_Abbr" VARCHAR, contests INT, batches INT, variance DOUBLE, source VARCHAR, manifest_abs_variance DOUBLE, tally_abs_variance DOUBLE, margin_abs_variance DOUBLE);
         INSERT INTO state_recount_audits VALUES (2024, 'RI', 1, 1, 2.0, 'ri_rla', NULL, NULL, 2.0);
-        CREATE TABLE state_survey_ratios ("Year" INT, "State_Abbr" VARCHAR,
-            in_person_turnout DOUBLE, pworker_tot DOUBLE, pworker_new DOUBLE,
-            in_person_voters_per_pollworker DOUBLE, new_pollworker_share DOUBLE,
-            paperless_dre_voter_share DOUBLE, epb_voter_share DOUBLE,
-            pworker_recruit_difficult_jurisdiction_share DOUBLE,
-            pworker_recruit_difficult_voter_share DOUBLE, pworker_recruit_response_share DOUBLE);
+        CREATE TABLE state_survey_ratios ("Year" INT, "State_Abbr" VARCHAR, in_person_voters_per_pollworker DOUBLE, new_pollworker_share DOUBLE, paperless_dre_voter_share DOUBLE, epb_voter_share DOUBLE, pworker_recruit_difficult_jurisdiction_share DOUBLE, pworker_recruit_difficult_voter_share DOUBLE, pworker_recruit_response_share DOUBLE);
+        CREATE TABLE state_survey_counts ("Year" INT, "State_Abbr" VARCHAR, in_person_turnout DOUBLE, pworker_tot DOUBLE, pworker_new DOUBLE);
         CREATE TABLE state_errors ("Year" INT, "State_Abbr" VARCHAR, pollworker_floor BOOLEAN);
         CREATE TABLE silver_election_data_coverage AS SELECT * FROM (VALUES
             (2024, 'MN', '27053', 'general', 2, 1, true, false),

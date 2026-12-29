@@ -21,11 +21,11 @@ WITH overseas_national AS (
          c.matched, c.votes AS county_votes,
          d.total, d.total_pct, d.category, d.black, d.latino,
          n.records AS national_records, n.series AS national_series, o.records AS state_records,
-         q.trans_tot_clean, q.retrn_tot_clean, q.count_tot_clean, q.rej_tot_clean,
+         w.trans_tot_clean, w.retrn_tot_clean, w.count_tot_clean, w.rej_tot_clean,
          q.uocava_return_rate, q.uocava_count_rate, q.uocava_rejection_rate,
          q.uocava_late_rejection_share, q.uocava_signature_rejection_share, q.fpca_rejection_rate,
-         q.uocava_structural_quarantine_flag, q.uocava_rate_exceeds_one_flag,
-         q.uocava_cross_item_anomaly_count, q.sdr_tot, q.sdr_share_of_turnout,
+         w.uocava_structural_quarantine_flag, q.uocava_rate_exceeds_one_flag,
+         w.uocava_cross_item_anomaly_count, w.sdr_tot, q.sdr_share_of_turnout,
          q.sdr_election_day_share, q.sdr_non_election_day_share, q.sdr_rate_exceeds_one_flag,
          e.any_error IS TRUE AS any_error,
          e.turnout_error IS TRUE AS turnout_error,
@@ -45,6 +45,7 @@ WITH overseas_national AS (
   LEFT JOIN overseas_national n ON n."Year" = s."Year"
   LEFT JOIN overseas_state o ON o."Year" = s."Year" AND o.place = s."State_Abbr"
   LEFT JOIN state_survey_ratios q ON q."Year" = s."Year" AND q."State_Abbr" = s."State_Abbr"
+  LEFT JOIN state_survey_counts w ON w."Year" = s."Year" AND w."State_Abbr" = s."State_Abbr"
   LEFT JOIN state_errors e ON e."Year" = s."Year" AND e."State_Abbr" = s."State_Abbr"
 )
 SELECT "Year", "State_Abbr",

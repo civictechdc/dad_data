@@ -1623,7 +1623,7 @@ def test_nd_2006_zero_registration_keeps_turnout_voters_and_flags_zero_ballots()
         ALTER TABLE timeseries_ext RENAME TO timeseries;
         CREATE TABLE eavs_geo_bridge (eavs_row_id VARCHAR, canonical_geo_id VARCHAR, geo_resolution VARCHAR, regist_tot_jump_flag BOOLEAN, county_fips_2022 VARCHAR, county_fips_2020 VARCHAR);
         CREATE TABLE split_cities (place_id VARCHAR, county_fips_2022 VARCHAR, is_main BOOLEAN);
-        CREATE TABLE corrections ("Year" BIGINT, "State_Abbr" VARCHAR, "FIPSCode" VARCHAR, "Jurisdiction_Name" VARCHAR, canonical_geo_id VARCHAR, level VARCHAR, cause VARCHAR, action VARCHAR, columns VARCHAR, correct_value DOUBLE);
+        CREATE TABLE corrections ("Year" BIGINT, "State_Abbr" VARCHAR, "FIPSCode" VARCHAR, "Jurisdiction_Name" VARCHAR, canonical_geo_id VARCHAR, level VARCHAR, cause VARCHAR, action VARCHAR, columns VARCHAR, correct_value DOUBLE, erratum_id VARCHAR);
         CREATE TABLE jurisdictions AS {jsql}
     """)
     rows = {
