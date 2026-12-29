@@ -2,6 +2,7 @@
  * Shared money loaders and dark-gold topic panel builders carved cleanly out of `topic-pages.ts`
  * so `topic-pages.ts` stays well below the 1,000-line god-file threshold (`CODE_STYLE.md#7`).
  */
+import { countyPath } from '../places.js';
 import { cleanNumeric, formatMeasureValue } from './analytics.js';
 import { boolVal, is50StateOrDc, str, type CoreStore } from './core-store.js';
 import { capitalize, countOf } from './narrative.js';
@@ -128,6 +129,7 @@ const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const HIDDEN_GROUP_LABEL = 'Small groups, put together';
 /** Not "under 11": a large group is hidden too where it would give a small one away. */
 const HIDDEN_CELL = { text: 'Hidden', missing: true as const };
+const NOT_SAID_CELL = { text: 'Not given', missing: true as const };
 
 function latestIsoSnapshot(rows: readonly Row[], year: number): string | undefined {
   return rows
@@ -181,8 +183,10 @@ export async function darkGoldMailPanels(
       'Year',
       'election_id',
       'State_Abbr',
+      'county_fips_2022',
       'mail_channel',
       'stage_4_returned',
+      'stage_7_counted',
       'stage_8_rejected_total',
       'funnel_identity_ok',
     ]),
@@ -245,7 +249,7 @@ export async function darkGoldMailPanels(
     }
     const byState = new Map<
       string,
-      { abbr: string; year: number; returned: number; rejected: number; badIdentity: number; channels: Set<string> }
+      { abbr: string; year: number; returned: number; counted: number; rejected: number; badIdentity: number; channels: Set<string>; counties: Set<string> }
     >();
     for (const r of funnel) {
       const abbr = str(r.State_Abbr).toUpperCase();
@@ -255,47 +259,73 @@ export async function darkGoldMailPanels(
         abbr,
         year: chosen.year,
         returned: 0,
+        counted: 0,
         rejected: 0,
         badIdentity: 0,
         channels: new Set<string>(),
+        counties: new Set<string>(),
       };
       target.returned += cleanNumeric(r.stage_4_returned) ?? 0;
+      target.counted += cleanNumeric(r.stage_7_counted) ?? 0;
       target.rejected += cleanNumeric(r.stage_8_rejected_total) ?? 0;
       if (boolVal(r.funnel_identity_ok) === false) target.badIdentity += 1;
       const ch = str(r.mail_channel);
       if (ch) target.channels.add(ch);
+      target.counties.add(str(r.county_fips_2022));
       byState.set(abbr, target);
     }
     const rows = [...byState.values()]
       .filter((s) => s.returned > 0)
-      .sort((a, b) => b.rejected / b.returned - a.rejected / a.returned);
+      .map((s) => {
+        // Only one county of the state is in the file (Washoe in Nevada), so its numbers aren't the state's.
+        const isCounty = s.counties.size === 1;
+        const county = isCounty ? store.countiesByFips.get([...s.counties][0]!) : undefined;
+        // No ballot is listed as rejected, and some that came back weren't counted: the file doesn't say.
+        const rejectedKnown = s.rejected > 0 || s.counted >= s.returned;
+        return {
+          ...s,
+          name: `${isCounty ? `${county?.name ?? 'One county'}, ` : ''}${nameOf(store, s.abbr)}`,
+          to: county ? countyPath(s.abbr, county.fips) : statePath(s.abbr),
+          isCounty,
+          rate: rejectedKnown ? s.rejected / s.returned : null,
+        };
+      })
+      .sort((a, b) => (b.rate ?? -1) - (a.rate ?? -1));
+    const places = [
+      countOf(rows.filter((s) => !s.isCounty).length, 'state'),
+      ...rows.filter((s) => s.isCounty).map((s) => s.name),
+    ].join(' and ');
+    const unsaid = rows
+      .filter((s) => s.rate === null)
+      .map((s) => ` The file of ${s.name} doesn’t say how many were rejected. ${n(s.returned - s.counted)} of the returned ballots there weren’t counted.`)
+      .join('');
     const badTotal = rows.reduce((sum, s) => sum + s.badIdentity, 0);
     if (rows.length > 0) {
       panels.push({
         id: 'mail-lifecycle-7state',
         eyebrow: 'State ballot files',
         heading: 'What happened to mail ballots in states with full tracking?',
-        text: `Latest general election tracked for ${countOf(rows.length, 'state')}, showing returned ballots and rejected ballots.`,
+        text: `Latest general election tracked for ${places}, showing returned ballots and rejected ballots.`,
         table: {
-          columns: ['State', 'Year', 'Returned', 'Rejected', 'Rejected share', 'What is counted'],
+          columns: ['Place', 'Year', 'Returned', 'Rejected', 'Rejected share', 'What is counted'],
           rows: rows.map((s) => {
-            const rate = s.rejected / s.returned;
             const channelText = s.channels.has('mail_combined_unsplit')
               ? 'Mail and drop box combined'
               : s.channels.has('uocava_mail')
                 ? 'Mail incl. military/overseas; drop box separated'
                 : 'Mail only (drop box separated)';
             return [
-              { text: nameOf(store, s.abbr), to: statePath(s.abbr) },
+              { text: s.name, to: s.to },
               { text: String(s.year), sort: s.year },
               { text: n(s.returned), sort: s.returned },
-              { text: n(s.rejected), sort: s.rejected },
-              { text: pct(rate), sort: rate },
+              ...(s.rate === null
+                ? [NOT_SAID_CELL, NOT_SAID_CELL]
+                : [{ text: n(s.rejected), sort: s.rejected }, { text: pct(s.rate), sort: s.rate }]),
               { text: channelText },
             ];
           }),
         },
-        note: `Rejected ballots understate lost votes by mail because unreturned ballots, undeliverable envelopes and late arrivals are not all counted here.${badTotal > 0 ? ` ${countOf(badTotal, 'county row')} had counts that did not add up exactly and are flagged in the file.` : ''}`,
+        note: `Rejected ballots understate lost votes by mail because unreturned ballots, undeliverable envelopes and late arrivals are not all counted here.${unsaid}${badTotal > 0 ? ` ${countOf(badTotal, 'county row')} had counts that did not add up exactly and are flagged in the file.` : ''}`,
         link: { label: 'Open the full mail-tracking table', to: '/data/mail-lifecycle-funnel-7state' },
       });
     }
