@@ -1406,6 +1406,18 @@
     ],
     "publishers": ["state_county_cvrs", "third_party_cvr_mirrors", "official_enr_and_reports"]
   },
+  "stage_reconciliation_county": {
+    "title": "How do votes compare with ballots and turnout?",
+    "description": "Compare reported votes with ballot counts for the most widely voted race or across all races, and with turnout from the federal election survey. A ratio of 1 means the two counts agree.",
+    "row_meaning": "One kind of contest in a county, city or state for one election date, election type and kind of source.",
+    "limitations": [
+      "The archive covers some elections in 22 states and includes unofficial election-night results. Never add rows across sources or contest types. They can cover the same ballots.",
+      "We compare one candidate race with the top race or survey turnout only for a general election with one known date. We leave comparisons blank when voting methods could cover different races or when ballot totals are hidden for privacy.",
+      "Equal numbers of contests do not prove the races match. A voter can skip a race, and ballot records can cover only part of an election. A gap above 5% calls for review.",
+      "North Carolina adds small random changes to precinct reports to protect voters. The flag alone cannot explain a particular gap."
+    ],
+    "publishers": ["official_enr_and_reports", "state_county_cvrs", "third_party_cvr_mirrors", "eavs"]
+  },
   "verified_voting_2024": {
     "title": "Voting equipment used in 2024",
     "description": "The voting machines and ballot scanners each local office used in 2024, from the nonprofit Verified Voting.",

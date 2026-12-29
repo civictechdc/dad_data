@@ -44,6 +44,23 @@ def linked_tables() -> dict:
     return {"project_id": "urn:x:project", "tables": tables, "relationships": []}
 
 
+def test_reconciliation_links_use_the_full_ballot_and_coverage_keys():
+    descriptor = linked_tables()
+    catalog_links.add_links(descriptor, SETTINGS["linked"])
+    aliases = catalog_links.table_aliases(descriptor)
+    links = {
+        link["target"]["dataset"]: link
+        for link in descriptor["relationships"]
+        if link["source"]["dataset"] == aliases["stage_reconciliation_county"]
+    }
+    assert links.keys() == {aliases[FORENSICS], aliases[COVERAGE]}
+    for target in (FORENSICS, COVERAGE):
+        link = links[aliases[target]]
+        assert link["cardinality"] == "many_to_one"
+        key = [field["path"] for field in publish.key_fields(target)]
+        assert link["source"]["paths"] == link["target"]["paths"] == key
+
+
 def test_columns_keep_their_shared_meaning_when_a_table_is_replaced():
     column = {"name": "Year"}
     tables = [{"table_name": "t", "contract": {"schema": [{"properties": [column]}]}}]
@@ -534,7 +551,7 @@ def test_a_table_that_no_link_reaches_is_named():
     assert catalog_links.unlinked_tables(descriptor) == everything
     assert catalog_links.connect_tables(descriptor, SETTINGS, PINS) == []
     peer_links = sum("catalog" in item["target"] for item in descriptor["relationships"])
-    assert (len(descriptor["relationships"]) - peer_links, peer_links) == (23, 2)
+    assert (len(descriptor["relationships"]) - peer_links, peer_links) == (25, 2)
     first = json.dumps(descriptor)
     assert catalog_links.connect_tables(descriptor, SETTINGS, PINS) == []
     assert json.dumps(descriptor) == first

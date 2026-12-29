@@ -88,6 +88,16 @@
         "period": {"start": "2000-01-01", "end": "2030-12-31"}
       }
     },
+    "stage_reconciliation_county": {
+      "like": "mail_lifecycle_funnel_7state",
+      "topics": ["turnout-benchmarks", "data-transparency"],
+      "links": {"State_Abbr": "dim_state", "county_fips_2022": "dim_county_2022"},
+      "made_from": ["enr_ballot_mode_county_summary", "cvr_county_forensics_summary", "cvr_county_ballot_method_summary", "timeseries"],
+      "coverage": {
+        "geography": "Places in the 22 states with archived election results. Ballot records and federal survey turnout cover some of these elections.",
+        "period": {"start": "2020-01-01", "end": "2026-12-31"}
+      }
+    },
     "transparency_trend_state": {
       "like": "transparency_scorecard_state",
       "topics": ["data-transparency"],
@@ -257,6 +267,22 @@
       "to_columns": ["Year", "State_Abbr", "geo_code", "election_type"],
       "cardinality": "many_to_one",
       "meaning": "The records on file for the place, year and type of election behind these ballot counts by voting method."
+    },
+    {
+      "table": "stage_reconciliation_county",
+      "columns": ["Year", "State_Abbr", "geo_code", "election_type", "trust_lane"],
+      "to": "cvr_county_forensics_summary",
+      "to_columns": ["Year", "State_Abbr", "geo_code", "election_type", "trust_lane"],
+      "cardinality": "many_to_one",
+      "meaning": "Ballot records for the same place, year, election type and kind of source. The records do not distinguish election dates or contest categories."
+    },
+    {
+      "table": "stage_reconciliation_county",
+      "columns": ["Year", "State_Abbr", "geo_code", "election_type"],
+      "to": "silver_election_data_coverage",
+      "to_columns": ["Year", "State_Abbr", "geo_code", "election_type"],
+      "cardinality": "many_to_one",
+      "meaning": "Which records the archive holds for this place, year and election type across all dates and sources."
     },
     {
       "table": "enr_ballot_mode_county_summary",
