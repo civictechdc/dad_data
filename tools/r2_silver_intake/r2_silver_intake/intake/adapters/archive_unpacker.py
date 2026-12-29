@@ -34,7 +34,36 @@ import zlib
 import pandas as pd
 
 from r2_silver_intake.common import assert_entity_grain_pii_clean
-from r2_silver_intake.compression_utils import decompress_member_bytes
+from r2_silver_intake.compression_utils import (
+    DEFAULT_MAX_DECOMPRESSED_BYTES,
+    decompress_member_bytes,
+)
+from r2_silver_intake.intake.adapters.archive_member_rules import (
+    _CENSUS_CD_GEO_RE,
+    _CENSUS_CD_SEGMENT_RE,
+    MAX_ARCHIVE_BYTES,
+    MAX_JSON_MEMBERS,
+    ArchiveXmlVotes,
+    JsonPartition,
+    ZipMemberBudget,
+    _classify_json_member_partition,
+    _copy_stream_bounded,
+    _decompress_member_bytes,
+    _is_legiscan_people_member,
+    _read_stream_bounded,
+    _safe_rel_path,
+    _validate_archive_member_path,
+    census_members,
+    check_workbook_members,
+    is_file_list,
+    is_json_sidecar,
+    is_macos_junk_member,
+    read_bounded_path,
+    read_member_parquet,
+    read_tar_tables,
+    tar_member_kind,
+    validate_member_name,
+)
 from r2_silver_intake.intake.adapters.cvr_canonical import (
     CVR_CANONICAL_COLUMNS,
     _detect_delimiter,
@@ -73,10 +102,30 @@ from r2_silver_intake.intake.adapters.enr import (
 )
 from r2_silver_intake.intake.adapters.geojson import (
     GEOJSON_FEATURES_COLUMNS,
+    _bbox_in_state,
     _iter_geom_coords,
     compute_antimeridian_safe_centroid,
     extract_source_crs_from_meta,
     parse_geojson_features,
+)
+from r2_silver_intake.intake.adapters.geojson_crs import (
+    MAX_PRJ_BYTES,
+    arcgis_gap_metadata,
+    combine_gis_frames,
+    detect_arcgis_truncation,
+    with_local_prj,
+    with_prj,
+)
+from r2_silver_intake.intake.adapters.json_structured import (
+    _is_big_local_election_results,
+    extract_json_property_keys,
+    parse_esri_json_to_geojson_df,
+    topojson_to_geojson,
+)
+from r2_silver_intake.intake.adapters.json_wrapper_explode import (
+    MAX_TABLE_CELLS,
+    assert_records_clean,
+    select_wrapper_records,
 )
 from r2_silver_intake.intake.adapters.pdf_tables import (
     PdfExtractionResult,
@@ -86,6 +135,7 @@ from r2_silver_intake.intake.adapters.tabular import (
     ACS_20191_SEQ0178_23_HEADERS,
     MAX_DECOMPRESSED_XML_BYTES,
     _decode_and_guard_xml_bytes,
+    _is_cvr_member_name_or_cols,
     _looks_like_delimited_text_bytes,
     _looks_like_non_tabular_text_header,
     drop_subtotal_rows,
@@ -104,7 +154,7 @@ from r2_silver_intake.intake.pii_policy import (
 )
 from r2_silver_intake.intake.registry import detect_pii_columns, normalize_col_name
 from r2_silver_intake.intake.schema_probe import sanitize_preview_text, sniff_csv_header_and_dialect
-from r2_silver_intake.io_utils import detect_bomless_utf16
+from r2_silver_intake.io_utils import detect_bomless_utf16, open_bounded_duckdb
 
 # Re-export canonical GIS/GeoJSON schema alias matching silver/v1/geojson/.
 GEOJSON_CANONICAL_COLUMNS: tuple[str, ...] = GEOJSON_FEATURES_COLUMNS
@@ -162,8 +212,6 @@ _PREFLIB_TITLE_RE = re.compile(r"^#\s*TITLE\s*:\s*(.*)$", re.IGNORECASE)
 _PREFLIB_DATE_RE = re.compile(
     r"^#\s*(?:PUBLICATION|MODIFICATION)\s+DATE\s*:\s*(.*)$", re.IGNORECASE
 )
-_CENSUS_CD_GEO_RE = re.compile(r"geo2020\.(?:cd\d+|pl)$", re.IGNORECASE)
-_CENSUS_CD_SEGMENT_RE = re.compile(r"(\d{5})2020\.(?:cd\d+|pl)$", re.IGNORECASE)
 _PROSE_TXT_MARKERS: tuple[str, ...] = (
     "readme",
     "license",
@@ -606,114 +654,13 @@ def classify_empty_cvr_zip_reason(zip_path: Path, *, _depth: int = 0) -> str:
     return "empty_cvr_zip"
 
 
-def is_macos_junk_member(member_name: str) -> bool:
-    """Return True for archive directories, ``__MACOSX/`` forks, and AppleDouble ``._*`` files."""
-    if not member_name or member_name.endswith("/"):
-        return True
-    norm = member_name.replace("\\", "/")
-    parts = [p for p in norm.split("/") if p]
-    if not parts:
-        return True
-    if any(p == "__MACOSX" for p in parts):
-        return True
-    base = parts[-1]
-    if base.startswith("._") or base in (".DS_Store", "Thumbs.db", "desktop.ini"):
-        return True
-    return False
-
-
 def _clean_text_token(text: str) -> str:
     """Strip control/replacement characters and collapse outer whitespace."""
     return _CTRL_OR_REPL_RE.sub("", text or "").strip()
 
 
-def _safe_rel_path(member_name: str) -> Path:
-    """Sanitize an archive member path to prevent zip-slip/tar-slip traversal."""
-    norm = member_name.replace("\\", "/")
-    parts = [p for p in norm.split("/") if p not in ("", ".", "..")]
-    if not parts:
-        return Path("member.bin")
-    safe_parts = [re.sub(r"[^A-Za-z0-9._\- ]+", "_", p) or "_" for p in parts]
-    return Path(*safe_parts)
-
-
-def _validate_archive_member_path(dest_dir: Path, member_name: str) -> None:
-    """Reject traversal segments before reading or streaming an archive member."""
-    norm = member_name.replace("\\", "/")
-    if norm.startswith("/") or ".." in norm.split("/"):
-        raise ValueError(f"Unsafe archive member path blocked: {member_name!r}")
-    rel = _safe_rel_path(member_name)
-    out = (dest_dir / rel).resolve()
-    root = dest_dir.resolve()
-    if root not in out.parents and out != root:
-        raise ValueError(f"Unsafe archive member path blocked: {member_name!r}")
-
-
 MAX_GIS_UNCOMPRESSED_BYTES: int = 512 * 1024 * 1024  # 512 MiB
-MAX_TAR_BUNDLE_TOTAL_BYTES: int = 1024 * 1024 * 1024  # 1 GiB cumulative tar cap
-
-
-def _read_stream_bounded(
-    src_fh: Any,
-    *,
-    max_bytes: int,
-    context: str = "",
-) -> bytes:
-    """Read a binary stream in bounded 1 MiB chunks, failing closed above ``max_bytes``."""
-    if max_bytes <= 0:
-        raise ValueError(f"decompression_limit_exceeded({context}): budget exhausted")
-    chunks: list[bytes] = []
-    total = 0
-    while True:
-        chunk = src_fh.read(min(1 << 20, max_bytes - total + 1))
-        if not chunk:
-            break
-        total += len(chunk)
-        if total > max_bytes:
-            raise ValueError(f"decompression_limit_exceeded({context}): > {max_bytes}")
-        chunks.append(chunk)
-    return b"".join(chunks)
-
-
-def _copy_stream_bounded(
-    src_fh: Any,
-    dst_fh: Any,
-    *,
-    max_bytes: int,
-    context: str = "",
-    error_prefix: str = "decompression_limit_exceeded",
-) -> int:
-    """Copy binary stream to ``dst_fh`` bounded by ``max_bytes``; return bytes written."""
-    if max_bytes <= 0:
-        raise ValueError(f"{error_prefix}({context}): budget exhausted")
-    written = 0
-    while True:
-        chunk = src_fh.read(min(1 << 20, max_bytes - written + 1))
-        if not chunk:
-            break
-        written += len(chunk)
-        if written > max_bytes:
-            raise ValueError(f"{error_prefix}({context}): > {max_bytes}")
-        dst_fh.write(chunk)
-    return written
-
-
-def _decompress_member_bytes(
-    raw: bytes,
-    *,
-    max_bytes: int = 256 * 1024 * 1024,
-    context: str = "",
-) -> bytes:
-    """Stream-decompress gzip or bzip2 member bytes bounded by ``max_bytes``."""
-    if raw[:2] == b"\x1f\x8b":
-        with gzip.GzipFile(fileobj=io.BytesIO(raw), mode="rb") as gzf:
-            return _read_stream_bounded(gzf, max_bytes=max_bytes, context=context or "gzip_member")
-    if raw[:3] == b"BZh":
-        with bz2.BZ2File(io.BytesIO(raw), mode="rb") as bzf:
-            return _read_stream_bounded(bzf, max_bytes=max_bytes, context=context or "bz2_member")
-    if len(raw) > max_bytes:
-        raise ValueError(f"decompression_limit_exceeded({context}): {len(raw)} > {max_bytes}")
-    return raw
+MAX_TAR_BUNDLE_TOTAL_BYTES = MAX_ARCHIVE_BYTES
 
 
 def _write_stream_to_safe_path(
@@ -724,12 +671,7 @@ def _write_stream_to_safe_path(
     max_bytes: int = 1024 * 1024 * 1024,
 ) -> Path:
     """Validate path safety and stream an archive member boundedly inside ``dest_dir``."""
-    _validate_archive_member_path(dest_dir, member_name)
-    rel = _safe_rel_path(member_name)
-    out = (dest_dir / rel).resolve()
-    root = dest_dir.resolve()
-    if root not in out.parents and out != root:
-        raise ValueError(f"Unsafe archive member path blocked: {member_name!r}")
+    out = _validate_archive_member_path(dest_dir, member_name)
     out.parent.mkdir(parents=True, exist_ok=True)
     with out.open("wb") as dst:
         _copy_stream_bounded(src_fh, dst, max_bytes=max_bytes, context=member_name)
@@ -1234,7 +1176,7 @@ def parse_cvr_path(
     # 1. PrefLib RCV ranking files
     base_no_comp = re.sub(r"\.(?:gz|bz2)$", "", low_name)
     if any(base_no_comp.endswith(ext) for ext in PREFLIB_EXTS):
-        raw = decompress_member_bytes(p.read_bytes())
+        raw = read_bounded_path(p)
         df = parse_preflib_toi_bytes(
             raw,
             source_r2_key=source_r2_key,
@@ -1287,7 +1229,7 @@ def parse_cvr_path(
     if base_no_comp.endswith(".lst") or _is_el155_non_ballot_log_name(low_name):
         if _is_el155_non_ballot_log_name(low_name):
             return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
-        raw_lst = _decompress_member_bytes(p.read_bytes())
+        raw_lst = read_bounded_path(p)
         txt_lst = decode_text_bytes(raw_lst)
         if not is_ivotronic_el155_text(txt_lst):
             return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
@@ -1304,7 +1246,7 @@ def parse_cvr_path(
 
     # 4. XML CVR (Hart Verity / NIST SP 1500-103)
     if base_no_comp.endswith(".xml"):
-        raw = decompress_member_bytes(p.read_bytes())
+        raw = read_bounded_path(p)
         df = aggregate_nist_or_hart_xml(
             raw,
             source_r2_key=source_r2_key,
@@ -1320,7 +1262,7 @@ def parse_cvr_path(
     if base_no_comp.endswith((".json", ".jsonl", ".ndjson")):
         if "manifest" in base_no_comp:
             return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
-        raw = decompress_member_bytes(p.read_bytes())
+        raw = read_bounded_path(p)
         head_txt = raw[:8192].decode("utf-8-sig", errors="replace")
         if (
             base_no_comp.endswith((".jsonl", ".ndjson"))
@@ -1441,7 +1383,7 @@ def parse_cvr_zip(
     eff_reconciled = (
         False if source_trust == "unverified_third_party_mirror" else bool(reconciled_vs_official)
     )
-    xml_counts: Counter[tuple[str, str, str, str, str, bool, bool, bool]] = Counter()
+    xml_votes = ArchiveXmlVotes()
     dom_raw_counts: Counter[tuple[str, str, str, str, str, bool, bool, bool, int | None]] = (
         Counter()
     )
@@ -1455,21 +1397,18 @@ def parse_cvr_zip(
         if pii_hits:
             raise ValueError(f"pii_zip_members_blocked:{','.join(pii_hits[:3])}")
 
-        # Pass 1: recursively load Dominion JSON manifest lookups across root & nested ZIPs
-        # so manifests in sibling nested archives (e.g., Archive 2/57.zip) resolve Archive 3/55!
-        (lc, lcand, lp, lcg), (ev_label, ev_jur) = load_dominion_manifest_bundle_from_zip(
-            zf, _depth=_depth, _max_depth=2
-        )
-        contests.update(lc)
-        candidates.update(lcand)
-        precincts.update(lp)
-        groups.update(lcg)
-        if ev_label and not dom_election_hint:
-            dom_election_hint = ev_label
-        if ev_jur and not dom_jur_hint:
-            dom_jur_hint = ev_jur
+        # Plain XML ballot archives have no Dominion manifests or nested ZIPs.
+        if any(not name.lower().endswith(".xml") for name in all_names):
+            (lc, lcand, lp, lcg), (dom_election_hint, dom_jur_hint) = (
+                load_dominion_manifest_bundle_from_zip(zf, _depth=_depth, _max_depth=2)
+            )
+            contests.update(lc)
+            candidates.update(lcand)
+            precincts.update(lp)
+            groups.update(lcg)
 
         target_names = list(members) if members is not None else all_names
+        inline_budget = ZipMemberBudget()
         with tempfile.TemporaryDirectory(prefix="cvr_zip_mem_") as td:
             td_root = Path(td)
             for name in target_names:
@@ -1479,25 +1418,7 @@ def parse_cvr_zip(
                 base_no_comp = re.sub(r"\.(?:gz|bz2)$", "", base)
                 if _is_cvr_manifest_or_config_member(name) or _is_non_cvr_summary_member(name):
                     continue
-                if any(
-                    base_no_comp.endswith(skip_ext)
-                    for skip_ext in (
-                        ".pdf",
-                        ".png",
-                        ".jpg",
-                        ".jpeg",
-                        ".tif",
-                        ".tiff",
-                        ".md",
-                        ".html",
-                        ".htm",
-                        ".py",
-                        ".r",
-                        ".sh",
-                        ".doc",
-                        ".docx",
-                    )
-                ):
+                if base_no_comp.endswith(_CVR_SKIP_NON_DATA_EXTS):
                     continue
                 if is_votekit_non_cvr_member(name):
                     continue
@@ -1540,36 +1461,18 @@ def parse_cvr_zip(
                     continue
                 if _is_el155_non_ballot_log_name(name):
                     continue
-                if not any(
-                    base_no_comp.endswith(ext)
-                    for ext in (
-                        ".csv",
-                        ".tsv",
-                        ".txt",
-                        ".lst",
-                        ".xlsx",
-                        ".xls",
-                        ".json",
-                        ".jsonl",
-                        ".ndjson",
-                        ".xml",
-                        ".cvr",
-                        *PREFLIB_EXTS,
-                    )
-                ):
+                if not base_no_comp.endswith(_CVR_DATA_MEMBER_EXTS):
                     continue
 
                 tmp_member: Path | None = None
                 try:
-                    _validate_archive_member_path(td_root, name)
                     if base_no_comp.endswith(".xml"):
-                        raw_xml = _decompress_member_bytes(zf.read(name))
-                        accumulate_nist_or_hart_xml_into(raw_xml, xml_counts)
+                        xml_votes.add(inline_budget.read(zf, name))
                         continue
                     if base_no_comp.endswith((".json", ".jsonl", ".ndjson")):
                         if "manifest" in base_no_comp:
                             continue
-                        raw_j = _decompress_member_bytes(zf.read(name))
+                        raw_j = inline_budget.read(zf, name)
                         head_txt = raw_j[:8192].decode("utf-8-sig", errors="replace")
                         if (
                             base_no_comp.endswith((".jsonl", ".ndjson"))
@@ -1625,7 +1528,10 @@ def parse_cvr_zip(
                         frames.append(part)
                 except ValueError as exc:
                     msg = str(exc)
-                    if any(tok in msg for tok in ("pii", "Refusing", "Unsafe")):
+                    if any(
+                        tok in msg
+                        for tok in ("pii", "Refusing", "Unsafe", "decompression_limit_exceeded")
+                    ):
                         raise
                     continue
                 except Exception:
@@ -1634,9 +1540,9 @@ def parse_cvr_zip(
                     if tmp_member is not None:
                         tmp_member.unlink(missing_ok=True)
 
-    if xml_counts:
+    if xml_votes.totals:
         xml_df = finalize_nist_or_hart_xml_counts(
-            xml_counts,
+            xml_votes.totals,
             source_r2_key=source_r2_key,
             source_sha256=source_sha256,
             source_trust=source_trust,
@@ -1725,7 +1631,7 @@ def parse_rcv_tar_xz(
                 try:
                     fh = tf.extractfile(member)
                     if fh is not None:
-                        raw_m = fh.read()
+                        raw_m = _read_stream_bounded(fh, max_bytes=DEFAULT_MAX_DECOMPRESSED_BYTES)
                         if base == "contestmanifest.json":
                             _merge_dominion_manifest_dict(raw_m, contests)
                         elif base == "candidatemanifest.json":
@@ -1747,7 +1653,9 @@ def parse_rcv_tar_xz(
                 fh = tf.extractfile(member)
                 if fh is None:
                     continue
-                raw_toi = decompress_member_bytes(fh.read())
+                raw_toi = decompress_member_bytes(
+                    _read_stream_bounded(fh, max_bytes=DEFAULT_MAX_DECOMPRESSED_BYTES)
+                )
                 part = parse_preflib_toi_bytes(
                     raw_toi,
                     source_r2_key=source_r2_key,
@@ -1789,13 +1697,17 @@ def parse_rcv_tar_xz(
             try:
                 _validate_archive_member_path(td_root, member.name)
                 if base_no_comp.endswith(".xml"):
-                    raw_xml = _decompress_member_bytes(fh.read())
+                    raw_xml = _decompress_member_bytes(
+                        _read_stream_bounded(fh, max_bytes=DEFAULT_MAX_DECOMPRESSED_BYTES)
+                    )
                     accumulate_nist_or_hart_xml_into(raw_xml, xml_counts)
                     continue
                 if base_no_comp.endswith((".json", ".jsonl", ".ndjson")):
                     if "manifest" in base_no_comp:
                         continue
-                    raw_j = _decompress_member_bytes(fh.read())
+                    raw_j = _decompress_member_bytes(
+                        _read_stream_bounded(fh, max_bytes=DEFAULT_MAX_DECOMPRESSED_BYTES)
+                    )
                     head_txt = raw_j[:8192].decode("utf-8-sig", errors="replace")
                     if (
                         base_no_comp.endswith((".jsonl", ".ndjson"))
@@ -2134,6 +2046,10 @@ def _convert_single_gis_file_duckdb(
                         part_df.at[ridx, "geometry_type"] = ""
                         part_df.at[ridx, "coords_valid"] = False
                         continue
+                    if part_df.at[ridx, "geometry_type"] == "Point" and not _bbox_in_state(
+                        lo0, part_df.at[ridx, "lat_min"], lo1, part_df.at[ridx, "lat_max"], ""
+                    ):
+                        part_df.at[ridx, "coords_valid"] = False
                     if (float(lo1) - float(lo0)) > 180.0:
                         gjson = part_df.at[ridx, "geometry_json"]
                         try:
@@ -2157,6 +2073,41 @@ def _convert_single_gis_file_duckdb(
     return combined.loc[:, list(GEOJSON_FEATURES_COLUMNS)]
 
 
+def _parse_archive_features(
+    obj: dict[str, Any], source_r2_key: str, source_sha256: str
+) -> pd.DataFrame:
+    keys = extract_json_property_keys(obj)
+    dropped = [k for k in keys if normalize_col_name(k) in _GIS_AUDIT_STRIP_COLS]
+    kept = [k for k in keys if k not in dropped]
+    hits = detect_pii_columns(kept, entity_grain="public_facility")
+    if hits:
+        raise ValueError(f"pii_columns_in_geojson:{','.join(hits[:5])}")
+    assert_entity_grain_pii_clean(
+        pd.DataFrame(columns=kept), entity_grain="public_facility", context=source_r2_key
+    )
+    if obj.get("type") == "FeatureCollection":
+        if dropped:
+            obj = {
+                **obj,
+                "features": [
+                    {
+                        **feat,
+                        "properties": {
+                            k: v
+                            for k, v in (feat.get("properties") or {}).items()
+                            if k not in dropped
+                        },
+                    }
+                    for feat in obj.get("features") or []
+                    if isinstance(feat, dict)
+                ],
+            }
+        return parse_geojson_features(obj, source_r2_key=source_r2_key, source_sha256=source_sha256)
+    return parse_esri_json_to_geojson_df(
+        obj, source_r2_key=source_r2_key, source_sha256=source_sha256, drop_cols=dropped
+    )
+
+
 def convert_gis_to_geojson_silver(
     gis_path: Path,
     *,
@@ -2176,26 +2127,12 @@ def convert_gis_to_geojson_silver(
     p = Path(gis_path)
     low = p.name.lower()
 
-    # Handle .geojson / .geojson.gz directly via pure-Python parser with PII gate.
-    if low.endswith((".geojson", ".geojson.gz")):
-        raw = decompress_member_bytes(p.read_bytes())
+    # Use explicit JSON metadata before validating coordinates and the property schema.
+    if low.endswith((".geojson", ".geojson.gz", ".json", ".json.gz")):
+        raw = read_bounded_path(p)
         obj = json.loads(raw.decode("utf-8-sig", errors="replace"))
-        feats = obj.get("features") if isinstance(obj, dict) else []
-        if feats and isinstance(feats[0], dict):
-            prop_keys = [
-                str(k)
-                for k in (feats[0].get("properties") or {}).keys()
-                if normalize_col_name(str(k)) not in _GIS_AUDIT_STRIP_COLS
-            ]
-            pii_hits = detect_pii_columns(prop_keys, entity_grain="public_facility")
-            if pii_hits:
-                raise ValueError(f"pii_columns_in_geojson:{','.join(pii_hits[:5])}")
-            assert_entity_grain_pii_clean(
-                pd.DataFrame(columns=prop_keys),
-                entity_grain="public_facility",
-                context=source_r2_key,
-            )
-        return parse_geojson_features(obj, source_r2_key=source_r2_key, source_sha256=source_sha256)
+        obj = with_local_prj(obj, p)
+        return _parse_archive_features(obj, source_r2_key, source_sha256)
 
     # Handle gzipped GIS payloads (.gpkg.gz, .kml.gz, .fgb.gz, .zip.gz) via bounded temp unpack.
     if low.endswith(".gz"):
@@ -2295,13 +2232,8 @@ def convert_gis_to_geojson_silver(
                         source_sha256=source_sha256,
                         layer_name=layer_name,
                     )
-                if not part.empty:
-                    frames.append(part)
-            if not frames:
-                return pd.DataFrame(columns=list(GEOJSON_FEATURES_COLUMNS))
-            combined = pd.concat(frames, ignore_index=True)
-            combined["feature_index"] = range(len(combined))
-            return combined.loc[:, list(GEOJSON_FEATURES_COLUMNS)]
+                frames.append(part)
+            return combine_gis_frames(frames, GEOJSON_FEATURES_COLUMNS)
 
     return _convert_single_gis_file_duckdb(
         p,
@@ -2862,7 +2794,7 @@ def _zip_txt_member_looks_tabular(zf: zipfile.ZipFile, member_name: str) -> bool
     except Exception:
         return False
     lines = [ln for ln in text.splitlines()[:20] if ln.strip()]
-    if len(lines) < 2:
+    if is_file_list(text) or len(lines) < 2:
         return False
     delim, _, _, cols, _ = sniff_csv_header_and_dialect(text)
     if len(cols) >= 2:
@@ -2973,14 +2905,18 @@ def inspect_and_classify_zip(zip_path: Path, *, r2_key: str) -> dict[str, Any]:
     with open_zip_or_zip_gz(zip_path) as eff_zip_path, zipfile.ZipFile(eff_zip_path, "r") as zf:
         clean_members = [m for m in zf.namelist() if not is_macos_junk_member(m)]
         pii_member_hits = detect_pii_zip_members(clean_members)
+        clean_members = [
+            name
+            for name in clean_members
+            if not _is_legiscan_people_member(name) and not is_json_sidecar(name)
+        ]
 
         ext_counts: Counter[str] = Counter()
         shp_members: list[str] = []
         dbf_members: list[str] = []
         gpkg_members: list[str] = []
         kml_members: list[str] = []
-        census_cd_members: list[str] = []
-        census_segment_members: list[str] = []
+        census_cd_members, census_segment_members = census_members(clean_members)
         pdf_members: list[str] = []
         tabular_members: list[str] = []
         json_members: list[str] = []
@@ -2992,16 +2928,13 @@ def inspect_and_classify_zip(zip_path: Path, *, r2_key: str) -> dict[str, Any]:
         has_dominion_manifest = False
 
         for name in clean_members:
+            validate_member_name(name)
             low = name.lower()
             base = low.rsplit("/", 1)[-1]
             base_no_comp = re.sub(r"\.(?:gz|bz2)$", "", base)
             ext = ("." + base.rsplit(".", 1)[1]) if "." in base else ""
             ext_counts[ext] += 1
 
-            if _CENSUS_CD_GEO_RE.search(base):
-                census_cd_members.append(name)
-            elif _CENSUS_CD_SEGMENT_RE.search(base):
-                census_segment_members.append(name)
             if base.endswith(".shp"):
                 shp_members.append(name)
             elif base.endswith(".dbf"):
@@ -3188,9 +3121,9 @@ def inspect_and_classify_zip(zip_path: Path, *, r2_key: str) -> dict[str, Any]:
     )
 
     selected_members: list[str] = []
-    if census_cd_members:
+    if census_cd_members or census_segment_members:
         kind = "census_cd_pl_zip"
-        selected_members = sorted(census_cd_members)
+        selected_members = census_cd_members + census_segment_members
     elif (shp_members and dbf_members) or gpkg_members or kml_members:
         kind = "shapefile_zip"
         selected_members = sorted(shp_members or gpkg_members or kml_members)
@@ -3209,7 +3142,7 @@ def inspect_and_classify_zip(zip_path: Path, *, r2_key: str) -> dict[str, Any]:
         len(json_members) >= 10 and len(json_members) > 5 * len(tabular_members)
     ):
         kind = "json_zip"
-        selected_members = sorted(geojson_members or json_members)
+        selected_members = sorted(set(geojson_members + json_members))
     elif (
         is_cvr_key
         and not has_cvr_payload
@@ -3225,7 +3158,7 @@ def inspect_and_classify_zip(zip_path: Path, *, r2_key: str) -> dict[str, Any]:
         selected_members = sorted(tabular_members)
     elif geojson_members or json_members:
         kind = "json_zip"
-        selected_members = sorted(geojson_members or json_members)
+        selected_members = sorted(set(geojson_members + json_members))
     elif pdf_members:
         kind = "pdf_bundle_zip"
         selected_members = sorted(pdf_members)
@@ -3239,8 +3172,8 @@ def inspect_and_classify_zip(zip_path: Path, *, r2_key: str) -> dict[str, Any]:
         "members": clean_members[:200],
         "pii_member_hits": pii_member_hits,
         "selected_members": selected_members,
-        "census_segment_members": sorted(census_segment_members),
-        "census_all_members": sorted(census_cd_members) + sorted(census_segment_members),
+        "census_segment_members": census_segment_members,
+        "census_all_members": census_cd_members + census_segment_members,
         "cvr_members": sorted(set(cvr_members)),
         "tabular_members": sorted(tabular_members),
         "pdf_members": sorted(pdf_members),
@@ -3597,9 +3530,12 @@ def _build_census_varchar_types(
     """
     n_cols = 0
     with member_path.open("r", encoding="utf-8-sig", errors="replace", newline="") as fh:
-        for line_idx, raw_line in enumerate(fh):
-            if line_idx >= sample_lines:
+        for _ in range(sample_lines):
+            raw_line = fh.readline((1 << 20) + 1)
+            if not raw_line:
                 break
+            if len(raw_line) > 1 << 20:
+                raise ValueError("census_header_row_exceeds_limit")
             line = raw_line.rstrip("\r\n")
             if not line:
                 continue
@@ -3643,8 +3579,6 @@ def stream_census_cd_pl_zip_duckdb(
     ``all_varchar=true`` fallback when col count differs) into a ZSTD-3 Parquet, and immediately
     unlinks the extracted member and DuckDB spill directory before moving to the next segment.
     """
-    import duckdb
-
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     emitted: list[dict[str, Any]] = []
@@ -3657,15 +3591,8 @@ def stream_census_cd_pl_zip_duckdb(
         if zip_pii:
             raise ValueError(f"pii_zip_members_blocked:{','.join(zip_pii[:3])}")
 
-        geo_members: list[str] = []
-        seg_members: list[str] = []
-        for name in all_clean:
-            base = name.rsplit("/", 1)[-1].lower()
-            if _CENSUS_CD_GEO_RE.search(base):
-                geo_members.append(name)
-            elif _CENSUS_CD_SEGMENT_RE.search(base):
-                seg_members.append(name)
-        targets = sorted(geo_members) + sorted(seg_members)
+        geo_members, seg_members = census_members(all_clean)
+        targets = geo_members + seg_members
 
         for member_name in targets:
             base = member_name.rsplit("/", 1)[-1]
@@ -3684,10 +3611,6 @@ def stream_census_cd_pl_zip_duckdb(
             out_pq = out_dir / f"{safe_stem}.parquet"
 
             member_td = Path(tempfile.mkdtemp(prefix="census_seg_"))
-            spill_dir = member_td / "spill"
-            spill_dir.mkdir(parents=True, exist_ok=True)
-            tmp_member: Path | None = None
-            con = None
             try:
                 info = zf.getinfo(member_name)
                 raw_uncompressed = int(info.file_size)
@@ -3701,66 +3624,65 @@ def stream_census_cd_pl_zip_duckdb(
                     skipped.append({"member": member_name, "reason": "empty_member"})
                     continue
 
-                con = duckdb.connect(":memory:")
-                con.execute(
-                    f"SET memory_limit = {_sql_quote(memory_limit)};\n"
-                    f"SET threads = {int(threads)};\n"
-                    f"SET max_temp_directory_size = {_sql_quote(max_temp_directory_size)};\n"
-                    f"SET temp_directory = {_sql_quote(str(spill_dir.resolve()))};\n"
-                    "SET preserve_insertion_order = false;\n"
-                )
-                src_sql = _sql_quote(str(tmp_member.resolve()))
-                dst_sql = _sql_quote(str(out_pq.resolve()))
-                enc = _detect_census_member_encoding(tmp_member)
-                if use_all_varchar:
-                    csv_opts = (
-                        f"    delim={_sql_quote(delim)},\n"
-                        "    header=false,\n"
-                        "    quote='',\n"
-                        "    escape='',\n"
-                        "    all_varchar=true,\n"
-                        f"    sample_size={int(sample_size)},\n"
-                        f"    encoding={_sql_quote(enc)},\n"
-                        "    nullstr=['', '.', '-']\n"
-                    )
-                else:
-                    names_sql = "[" + ", ".join(_sql_quote(c) for c in col_names) + "]"
-                    types_sql = (
-                        "{"
-                        + ", ".join(
-                            f"{_sql_quote(col)}: {_sql_quote(typ)}"
-                            for col, typ in types_map.items()
+                with open_bounded_duckdb(
+                    memory_limit=memory_limit,
+                    threads=threads,
+                    max_temp_directory_size=max_temp_directory_size,
+                    preserve_insertion_order=False,
+                    spill_parent=member_td,
+                ) as con:
+                    src_sql = _sql_quote(str(tmp_member.resolve()))
+                    dst_sql = _sql_quote(str(out_pq.resolve()))
+                    enc = _detect_census_member_encoding(tmp_member)
+                    if use_all_varchar:
+                        csv_opts = (
+                            f"    delim={_sql_quote(delim)},\n"
+                            "    header=false,\n"
+                            "    quote='',\n"
+                            "    escape='',\n"
+                            "    all_varchar=true,\n"
+                            f"    sample_size={int(sample_size)},\n"
+                            f"    encoding={_sql_quote(enc)},\n"
+                            "    nullstr=['', '.', '-']\n"
                         )
-                        + "}"
+                    else:
+                        names_sql = "[" + ", ".join(_sql_quote(c) for c in col_names) + "]"
+                        types_sql = (
+                            "{"
+                            + ", ".join(
+                                f"{_sql_quote(col)}: {_sql_quote(typ)}"
+                                for col, typ in types_map.items()
+                            )
+                            + "}"
+                        )
+                        csv_opts = (
+                            f"    delim={_sql_quote(delim)},\n"
+                            "    header=false,\n"
+                            "    quote='',\n"
+                            "    escape='',\n"
+                            "    auto_detect=true,\n"
+                            f"    sample_size={int(sample_size)},\n"
+                            f"    encoding={_sql_quote(enc)},\n"
+                            "    nullstr=['', '.', '-'],\n"
+                            f"    names={names_sql},\n"
+                            f"    types={types_sql}\n"
+                        )
+                    con.execute(
+                        f"COPY (\n"
+                        f"  SELECT * FROM read_csv(\n"
+                        f"    {src_sql},\n"
+                        f"{csv_opts}"
+                        f"  )\n"
+                        f") TO {dst_sql} (\n"
+                        f"  FORMAT PARQUET,\n"
+                        f"  COMPRESSION ZSTD,\n"
+                        f"  COMPRESSION_LEVEL {int(compression_level)}\n"
+                        f");\n"
                     )
-                    csv_opts = (
-                        f"    delim={_sql_quote(delim)},\n"
-                        "    header=false,\n"
-                        "    quote='',\n"
-                        "    escape='',\n"
-                        "    auto_detect=true,\n"
-                        f"    sample_size={int(sample_size)},\n"
-                        f"    encoding={_sql_quote(enc)},\n"
-                        "    nullstr=['', '.', '-'],\n"
-                        f"    names={names_sql},\n"
-                        f"    types={types_sql}\n"
+                    desc = con.execute(f"DESCRIBE SELECT * FROM read_parquet({dst_sql})").fetchall()
+                    row_count = int(
+                        con.execute(f"SELECT COUNT(*) FROM read_parquet({dst_sql})").fetchone()[0]
                     )
-                con.execute(
-                    f"COPY (\n"
-                    f"  SELECT * FROM read_csv(\n"
-                    f"    {src_sql},\n"
-                    f"{csv_opts}"
-                    f"  )\n"
-                    f") TO {dst_sql} (\n"
-                    f"  FORMAT PARQUET,\n"
-                    f"  COMPRESSION ZSTD,\n"
-                    f"  COMPRESSION_LEVEL {int(compression_level)}\n"
-                    f");\n"
-                )
-                desc = con.execute(f"DESCRIBE SELECT * FROM read_parquet({dst_sql})").fetchall()
-                row_count = int(
-                    con.execute(f"SELECT COUNT(*) FROM read_parquet({dst_sql})").fetchone()[0]
-                )
                 col_types = [(str(r[0]), str(r[1])) for r in desc]
                 type_hist = dict(Counter(t for _, t in col_types))
                 schema_sig = hashlib.sha256(
@@ -3798,10 +3720,6 @@ def stream_census_cd_pl_zip_duckdb(
                     }
                 )
             finally:
-                if con is not None:
-                    con.close()
-                if tmp_member is not None:
-                    tmp_member.unlink(missing_ok=True)
                 shutil.rmtree(member_td, ignore_errors=True)
 
     return {
@@ -3863,7 +3781,7 @@ def unpack_bz2_tabular_or_cvr(
         return "cvr_canonical", cvr_df, 0, ""
 
     with bz2.open(bz2_path, "rb") as fh:
-        full_raw = fh.read()
+        full_raw = _read_stream_bounded(fh, max_bytes=DEFAULT_MAX_DECOMPRESSED_BYTES)
     text = decode_text_bytes(full_raw)
     try:
         df = _read_delimited_text_to_df(text)
@@ -3912,6 +3830,8 @@ def unpack_tabular_zip(
     members: Sequence[str] | None = None,
     is_census_geo: bool = False,
     bad_rows_allowed: int = 0,
+    max_member_bytes: int = DEFAULT_MAX_DECOMPRESSED_BYTES,
+    max_total_bytes: int = MAX_ARCHIVE_BYTES,
 ) -> dict[str, Any]:
     """Unpack tabular members from a ZIP, failing closed on PII/bad rows and rerouting CVRs.
 
@@ -3920,6 +3840,7 @@ def unpack_tabular_zip(
     ``cvr_df``, ``subtotals_dropped``, ``bad_rows``, ``pii_blocked_members``,
     ``cvr_rerouted_members``, ``skipped_members``, and ``conservation``.
     """
+    budget = ZipMemberBudget(max_total_bytes, max_member_bytes)
     tabular_frames: list[pd.DataFrame] = []
     cvr_frames: list[pd.DataFrame] = []
     subtotals_dropped = 0
@@ -3973,10 +3894,12 @@ def unpack_tabular_zip(
                         continue
             members_total += 1
 
+            info = zf.getinfo(name)
+            cap = budget.reserve(info)
             tmp_member: Path | None = None
             try:
-                with zf.open(name, "r") as zfh:
-                    tmp_member = _write_stream_to_safe_path(zfh, td_root, name)
+                with zf.open(info, "r") as zfh:
+                    tmp_member = _write_stream_to_safe_path(zfh, td_root, name, max_bytes=cap)
 
                 if not magic_fmt:
                     with tmp_member.open("rb") as mfh:
@@ -3988,7 +3911,8 @@ def unpack_tabular_zip(
                         )
 
                 if base.endswith(".parquet") or magic_fmt == "parquet":
-                    pq_df = pd.read_parquet(tmp_member)
+                    pq_df, expanded = read_member_parquet(tmp_member, max_bytes=cap)
+                    budget.charge_expansion(info, expanded)
                     clean_pq, dropped_pq, reason_pq = _prepare_clean_tabular_df(
                         pq_df,
                         source_r2_key=source_r2_key,
@@ -4010,6 +3934,9 @@ def unpack_tabular_zip(
                     continue
 
                 if base.endswith((".xlsx", ".xls")) or magic_fmt in ("xlsx", "xls"):
+                    if magic_fmt == "xlsx" or base.endswith(".xlsx"):
+                        expanded = check_workbook_members(tmp_member, max_bytes=cap)
+                        budget.charge_expansion(info, expanded)
                     sheets = read_excel_workbook_calamine(tmp_member)
                     is_cvr_wb = False
                     sheet_frames: list[pd.DataFrame] = []
@@ -4082,8 +4009,12 @@ def unpack_tabular_zip(
                     continue
 
                 # Delimited or fixed-width text member (.csv, .tsv, .txt, .gz, .bz2, or Census geo)
-                raw_bytes = decompress_member_bytes(tmp_member.read_bytes())
+                raw_bytes = read_bounded_path(tmp_member, max_bytes=cap)
+                budget.charge_expansion(info, len(raw_bytes))
                 text = decode_text_bytes(raw_bytes)
+                if is_file_list(text[:4096]):
+                    skipped_members.append({"member": name, "reason": "ffmpeg_file_list"})
+                    continue
 
                 pii_head = _text_sample_pii_columns(text[:32_768])
                 if pii_head:
@@ -4114,12 +4045,7 @@ def unpack_tabular_zip(
                             )
                             if geo_cand is not None:
                                 _validate_archive_member_path(td_root, geo_cand)
-                                with zf.open(geo_cand, "r") as gfh:
-                                    geo_bytes = _read_stream_bounded(
-                                        gfh,
-                                        max_bytes=MAX_TAR_MEMBER_BYTES,
-                                        context=geo_cand,
-                                    )
+                                geo_bytes = budget.read(zf, geo_cand)
                         acs_df = parse_acs_20191_seq0178_csv(
                             raw_bytes,
                             member_name=name,
@@ -4197,6 +4123,12 @@ def unpack_tabular_zip(
                 else:
                     skipped_members.append({"member": name, "reason": reason})
             except Exception as exc:
+                if str(exc).startswith(
+                    ("decompression_limit_exceeded", "Unsafe archive member path")
+                ):
+                    raise
+                if str(exc).startswith("pii_"):
+                    pii_blocked.append(name)
                 skipped_members.append(
                     {"member": name, "reason": sanitize_preview_text(str(exc))[:120]}
                 )
@@ -4208,7 +4140,7 @@ def unpack_tabular_zip(
         union_cols = set().union(*(f.columns for f in tabular_frames))
         total_rows = sum(len(f) for f in tabular_frames)
         if len(tabular_frames) > 1 and (
-            len(union_cols) > 120 or (len(union_cols) * total_rows) > 15_000_000
+            len(union_cols) > 120 or (len(union_cols) * total_rows) > MAX_TABLE_CELLS
         ):
             # Heterogeneous multi-schema ZIP (e.g. GitHub repo dumps): avoid O(rows * union_cols)
             # sparse NaN explosion by packing each member's rows into lossless JSON payloads.
@@ -4283,27 +4215,6 @@ def _flatten_json_record(obj: dict[str, Any]) -> dict[str, str]:
     return out
 
 
-def _is_legiscan_people_member(member_name: str) -> bool:
-    norm = "/" + member_name.replace("\\", "/").lstrip("/").lower()
-    return "/people/" in norm and norm.endswith((".json", ".json.gz", ".json.bz2"))
-
-
-def _classify_json_member_partition(member_name: str, obj: Any) -> str:
-    """Partition LegiScan-style JSON members into ``bills``, ``rollcalls``, or ``other``."""
-    norm = "/" + member_name.replace("\\", "/").lstrip("/").lower()
-    if "/rollcall/" in norm or "/vote/" in norm:
-        return "rollcalls"
-    if "/bill/" in norm:
-        return "bills"
-    if isinstance(obj, dict) and len(obj) == 1:
-        sole_key = next(iter(obj.keys())).lower()
-        if sole_key in ("roll_call", "rollcall", "vote"):
-            return "rollcalls"
-        if sole_key == "bill":
-            return "bills"
-    return "other"
-
-
 def _collect_nested_dict_keys(val: Any, out: set[str]) -> None:
     """Collect stringified keys from any nested dicts inside ``val`` iteratively."""
     stack = [val]
@@ -4341,24 +4252,19 @@ def unpack_json_zip(
     *,
     source_r2_key: str,
     source_sha256: str = "",
-    max_members: int | None = None,
+    max_members: int | None = MAX_JSON_MEMBERS,
+    max_member_bytes: int = DEFAULT_MAX_DECOMPRESSED_BYTES,
+    max_total_bytes: int = MAX_ARCHIVE_BYTES,
 ) -> dict[str, Any]:
-    """Unpack GeoJSON or flat JSON members from a ZIP with no default member cap.
+    """Unpack GeoJSON or flat JSON under member, expanded byte and table cell budgets.
 
     Filters LegiScan ``/people/*.json`` members BEFORE counting any optional ``max_members``
     limit and partitions heterogeneous ``bills`` vs ``rollcalls`` vs ``other`` schemas cleanly.
     """
     geo_frames: list[pd.DataFrame] = []
-    partition_rows: dict[str, list[dict[str, str]]] = {
-        "bills": [],
-        "rollcalls": [],
-        "other": [],
-    }
-    partition_members: dict[str, list[str]] = {
-        "bills": [],
-        "rollcalls": [],
-        "other": [],
-    }
+    tabular_gaps: list[dict[str, Any]] = []
+    partitions = {name: JsonPartition() for name in ("bills", "rollcalls", "other")}
+    budget = ZipMemberBudget(max_total_bytes, max_member_bytes)
     pii_blocked: list[str] = []
     skipped_members: list[dict[str, str]] = []
     people_filtered = 0
@@ -4368,33 +4274,31 @@ def unpack_json_zip(
     with (
         open_zip_or_zip_gz(zip_path) as eff_zip_path,
         zipfile.ZipFile(eff_zip_path, "r") as zf,
-        tempfile.TemporaryDirectory(prefix="json_zip_chk_") as td_chk,
     ):
-        td_chk_root = Path(td_chk)
         clean_members = [m for m in zf.namelist() if not is_macos_junk_member(m)]
         zip_pii = detect_pii_zip_members(clean_members)
         if zip_pii:
             raise ValueError(f"pii_zip_members_blocked:{','.join(zip_pii[:3])}")
 
-        seen = 0
+        sidecars = {name.lower(): name for name in clean_members if name.lower().endswith(".prj")}
         for name in clean_members:
-            _validate_archive_member_path(td_chk_root, name)
-            low = name.lower()
-            base_no_comp = re.sub(r"\.(?:gz|bz2)$", "", low.rsplit("/", 1)[-1])
-            if not base_no_comp.endswith((".json", ".geojson")):
+            validate_member_name(name)
+            low = re.sub(r"\.(?:gz|bz2)$", "", name.lower())
+            if not low.endswith((".json", ".geojson")) or is_json_sidecar(name):
                 continue
-            members_total += 1
-            # Filter LegiScan /people/*.json BEFORE counting any limit!
             if _is_legiscan_people_member(name):
                 people_filtered += 1
-                skipped_members.append({"member": name, "reason": "legiscan_people_filtered"})
                 continue
-            if max_members is not None and max_members > 0 and seen >= max_members:
+            members_total += 1
+            if max_members and max_members > 0 and members_ingested >= max_members:
                 skipped_members.append({"member": name, "reason": "max_members_limit"})
                 continue
-            seen += 1
             try:
-                raw = decompress_member_bytes(zf.read(name))
+                raw = budget.read(zf, name)
+            except (OSError, zipfile.BadZipFile) as exc:
+                skipped_members.append({"member": name, "reason": type(exc).__name__})
+                continue
+            try:
                 obj = json.loads(raw.decode("utf-8-sig", errors="replace"))
                 obj = strip_dominion_image_mask_fields(obj)
             except Exception as exc:
@@ -4408,49 +4312,48 @@ def unpack_json_zip(
                 and obj.get("type") == "Topology"
                 and isinstance(obj.get("objects"), dict)
             ):
-                from r2_silver_intake.intake.adapters.json_structured import topojson_to_geojson
-
                 obj = topojson_to_geojson(obj)
 
-            if isinstance(obj, dict) and obj.get("type") == "FeatureCollection":
-                feats = obj.get("features") or []
-                all_pkeys: set[str] = set()
-                for feat in feats:
-                    if isinstance(feat, dict) and isinstance(feat.get("properties"), dict):
-                        all_pkeys.update(
-                            str(k)
-                            for k in feat["properties"]
-                            if normalize_col_name(str(k)) not in _GIS_AUDIT_STRIP_COLS
-                        )
-                pkeys = sorted(all_pkeys)
-                if pkeys:
-                    pii_hits = detect_pii_columns(pkeys, entity_grain="public_facility")
-                    if pii_hits:
-                        pii_blocked.append(name)
-                        skipped_members.append(
-                            {"member": name, "reason": f"pii_col_gate:{','.join(pii_hits[:3])}"}
-                        )
-                        continue
-                    try:
-                        assert_entity_grain_pii_clean(
-                            pd.DataFrame(columns=pkeys),
-                            entity_grain="public_facility",
-                            context=f"{source_r2_key}:{name}",
-                        )
-                    except ValueError:
-                        pii_blocked.append(name)
-                        skipped_members.append({"member": name, "reason": "pii_entity_grain_gate"})
-                        continue
-                gdf = parse_geojson_features(
-                    obj, source_r2_key=source_r2_key, source_sha256=source_sha256
+            if (
+                isinstance(obj, dict)
+                and isinstance(obj.get("features"), list)
+                and (
+                    obj.get("type") == "FeatureCollection"
+                    or any(isinstance(f, dict) and "geometry" in f for f in obj["features"])
                 )
-                if not gdf.empty:
-                    geo_frames.append(gdf)
-                    members_ingested += 1
-                else:
+            ):
+                sidecar = sidecars.get(low.rsplit(".", 1)[0] + ".prj")
+                if sidecar:
+                    validate_member_name(sidecar)
+                    info = zf.getinfo(sidecar)
+                    if info.file_size > MAX_PRJ_BYTES:
+                        raise ValueError("prj_size_exceeds_limit")
+                    budget.reserve(info)
+                    with zf.open(info) as stream:
+                        obj = with_prj(obj, stream.read(MAX_PRJ_BYTES + 1))
+                try:
+                    gdf = _parse_archive_features(obj, source_r2_key, source_sha256)
+                except ValueError as exc:
+                    if "pii" not in str(exc).lower():
+                        raise
+                    pii_blocked.append(name)
+                    skipped_members.append({"member": name, "reason": "pii_col_gate"})
+                    continue
+                for gap in gdf.attrs.get("source_gaps", []):
+                    gap["source_member"] = name
+                geo_frames.append(gdf)
+                if gdf.empty:
                     skipped_members.append({"member": name, "reason": "empty_geojson"})
+                else:
+                    members_ingested += 1
                 continue
 
+            if isinstance(obj, dict) and isinstance(obj.get("features"), list):
+                gap = detect_arcgis_truncation(
+                    obj, source_r2_key=source_r2_key, feature_count=len(obj["features"])
+                )
+                if gap:
+                    tabular_gaps.append({**gap, "source_member": name})
             part_name = _classify_json_member_partition(name, obj)
             # Buffer ALL records of this member locally so a PII hit on record N
             # atomically rejects records 0..N-1 as well.
@@ -4480,11 +4383,20 @@ def unpack_json_zip(
                             break
                         member_rows.append(row)
             else:
-                records: list[dict[str, Any]] = []
+                records = []
                 if isinstance(obj, dict):
-                    records = [obj]
+                    nested = None
+                    if part_name == "other" and not _is_big_local_election_results(obj):
+                        nested = select_wrapper_records(obj)
+                    records = [obj] if nested is None else nested
                 elif isinstance(obj, list):
                     records = [r for r in obj if isinstance(r, dict)]
+                try:
+                    assert_records_clean(records)
+                except ValueError:
+                    pii_blocked.append(name)
+                    skipped_members.append({"member": name, "reason": "pii_col_gate"})
+                    continue
                 for rec in records:
                     flat = _flatten_json_record(rec)
                     if not flat:
@@ -4501,32 +4413,23 @@ def unpack_json_zip(
                 pii_blocked.append(name)
                 skipped_members.append({"member": name, "reason": member_blocked_reason})
             elif member_rows:
-                partition_rows[part_name].extend(member_rows)
-                partition_members[part_name].extend([name] * len(member_rows))
+                partitions[part_name].add(name, member_rows)
                 members_ingested += 1
             else:
                 skipped_members.append({"member": name, "reason": "empty_json_records"})
 
-    geo_out = (
-        pd.concat(geo_frames, ignore_index=True)
-        if geo_frames
-        else pd.DataFrame(columns=list(GEOJSON_FEATURES_COLUMNS))
-    )
-    if not geo_out.empty:
-        geo_out["feature_index"] = range(len(geo_out))
-
+    geo_out = combine_gis_frames(geo_frames, GEOJSON_FEATURES_COLUMNS)
     partitioned_tables: dict[str, pd.DataFrame] = {}
-    for pname in ("bills", "rollcalls", "other"):
-        rows_p = partition_rows[pname]
-        if not rows_p:
-            partitioned_tables[pname] = pd.DataFrame()
+    for pname, partition in partitions.items():
+        raw_tab = partition.finish()
+        if raw_tab.empty:
+            partitioned_tables[pname] = raw_tab
             continue
-        raw_tab = pd.DataFrame(rows_p)
         clean_tab, _, reason = _prepare_clean_tabular_df(
             raw_tab,
             source_r2_key=source_r2_key,
             source_sha256=source_sha256,
-            row_source_members=partition_members[pname],
+            row_source_members=partition.members,
         )
         if clean_tab is not None:
             partitioned_tables[pname] = clean_tab
@@ -4538,6 +4441,7 @@ def unpack_json_zip(
     bills_df = partitioned_tables["bills"]
     rollcalls_df = partitioned_tables["rollcalls"]
     other_df = partitioned_tables["other"]
+    other_df.attrs.update(arcgis_gap_metadata(tabular_gaps))
     non_empty_parts = [p for p in (bills_df, rollcalls_df, other_df) if not p.empty]
     if len(non_empty_parts) == 1:
         tab_out = non_empty_parts[0]
@@ -4548,7 +4452,15 @@ def unpack_json_zip(
     else:
         tab_out = other_df
 
+    counts = {
+        "archive_members_total": members_total,
+        "archive_members_ingested": members_ingested,
+        "archive_members_skipped": len(skipped_members),
+        "people_filtered_count": people_filtered,
+    }
+    gaps = [*geo_out.attrs.get("source_gaps", []), *tabular_gaps]
     return {
+        "receipt_meta": {**counts, **arcgis_gap_metadata(gaps)},
         "geojson_df": geo_out,
         "tabular_df": tab_out,
         "bills_df": bills_df,
@@ -4559,10 +4471,7 @@ def unpack_json_zip(
         "people_filtered_count": people_filtered,
         "skipped_members": skipped_members,
         "conservation": {
-            "archive_members_total": members_total,
-            "archive_members_ingested": members_ingested,
-            "archive_members_skipped": len(skipped_members),
-            "people_filtered_count": people_filtered,
+            **counts,
             "skipped_members_summary": [
                 f"{s['member']}:{s['reason']}" for s in skipped_members[:20]
             ],
@@ -4677,7 +4586,7 @@ def extract_pdf_bundle_archive(
 
 MAX_ZIP_GZ_UNCOMPRESSED_BYTES: int = 1024 * 1024 * 1024  # 1 GiB
 MAX_SQLITE_DECOMPRESSED_BYTES: int = 256 * 1024 * 1024  # 256 MiB
-MAX_TAR_MEMBER_BYTES: int = 256 * 1024 * 1024  # 256 MiB per tar member
+MAX_TAR_MEMBER_BYTES = DEFAULT_MAX_DECOMPRESSED_BYTES
 
 
 @contextmanager
@@ -6208,7 +6117,7 @@ def unpack_openelections_tar_bundle(
     source_trust: str = "open_academic_civic",
     max_total_bytes: int = MAX_TAR_BUNDLE_TOTAL_BYTES,
 ) -> dict[str, Any]:
-    """Unpack compact OpenElections CSV tar bundles (skipping ``.md``, gating ``oe_sources_*``).
+    """Read compact tabular tars, including OpenElections bundles and truncated names.
 
     Explicitly tags summary rows (``Ballots Cast``, ``Registered Voters``, ``Over Votes``,
     ``Under Votes``) with ``is_summary_row=True`` and enforces cumulative byte caps and
@@ -6226,90 +6135,85 @@ def unpack_openelections_tar_bundle(
 
     with tarfile.open(p, "r:*") as tf, tempfile.TemporaryDirectory(prefix="oe_tar_") as td:
         td_root = Path(td)
-        for member in tf.getmembers():
-            if not member.isfile() or is_macos_junk_member(member.name):
+        for member in tf:
+            if not member.isfile():
                 continue
-            _validate_archive_member_path(td_root, member.name)
-            base = member.name.replace("\\", "/").rsplit("/", 1)[-1].lower()
-            if base.endswith((".md", ".rst", ".txt", ".json", ".yml", ".yaml", ".py", ".sh")) or (
-                base in ("readme", "license", "notice") or base.startswith(".")
-            ):
-                skipped_members.append({"member": member.name, "reason": "oe_non_csv_doc"})
+            name = member.name
+            _validate_archive_member_path(td_root, name)
+            # A compressed tar has to expand past skipped files too.
+            cap = min(MAX_TAR_MEMBER_BYTES, max_total_bytes - cumulative_bytes)
+            if member.size > cap:
+                raise ValueError(f"decompression_limit_exceeded({name}): {member.size} > {cap}")
+            cumulative_bytes += member.size
+            if is_macos_junk_member(name):
                 continue
-            if not base.endswith((".csv", ".csv.gz")):
-                skipped_members.append({"member": member.name, "reason": "oe_unsupported_ext"})
+            kind = tar_member_kind(name)
+            if not kind or not member.size:
+                skipped_members.append({"member": name, "reason": "non_tabular_member"})
                 continue
-            if member.size > MAX_TAR_MEMBER_BYTES:
-                skipped_members.append({"member": member.name, "reason": "member_exceeds_limit"})
+            if detect_pii_zip_members([name]):
+                pii_blocked.append(name)
+                skipped_members.append({"member": name, "reason": "pii_member_gate"})
                 continue
             fh = tf.extractfile(member)
             if fh is None:
-                continue
-            rem = max_total_bytes - cumulative_bytes
-            raw_m = _read_stream_bounded(
-                fh, max_bytes=min(MAX_TAR_MEMBER_BYTES, rem), context=member.name
-            )
-            raw_b = _decompress_member_bytes(
-                raw_m,
-                max_bytes=min(MAX_TAR_MEMBER_BYTES, rem),
-                context=member.name,
-            )
-            cumulative_bytes += len(raw_b)
-            text = decode_text_bytes(raw_b)
-            if not text.strip():
-                skipped_members.append({"member": member.name, "reason": "empty_csv"})
-                continue
+                raise ValueError("tar_member_unreadable")
             try:
-                raw_df = pd.read_csv(
-                    io.StringIO(text),
-                    dtype=str,
-                    keep_default_na=False,
-                )
-            except Exception as exc:
-                skipped_members.append(
-                    {"member": member.name, "reason": sanitize_preview_text(str(exc))[:100]}
-                )
+                with fh:
+                    sheets, expanded = read_tar_tables(
+                        fh, kind=kind, name=name, size=member.size, scratch=td_root, cap=cap
+                    )
+            except ValueError as exc:
+                if not str(exc).startswith("pii_"):
+                    raise
+                pii_blocked.append(name)
+                skipped_members.append({"member": name, "reason": "pii_col_gate"})
                 continue
-            if raw_df.empty:
-                skipped_members.append({"member": member.name, "reason": "empty_csv"})
-                continue
-            raw_df.columns = [
-                normalize_col_name(str(c)) or f"col_{i}" for i, c in enumerate(raw_df.columns)
-            ]
-            pii_dec = classify_pii_columns(
-                list(raw_df.columns),
-                r2_key=source_r2_key,
-                allowlist_key=member.name,
-                enforce_license_gate=False,
-            )
-            indiv_pii = has_individual_pii(
-                list(raw_df.columns),
-                r2_key=source_r2_key,
-                allowlist_key=member.name,
-                enforce_license_gate=False,
-            )
-            if not pii_dec.get("admissible") or indiv_pii.get("has_pii"):
-                blocked_c = list(pii_dec.get("real_pii_cols") or indiv_pii.get("pii_columns") or [])
-                pii_blocked.append(member.name)
-                skipped_members.append(
-                    {
-                        "member": member.name,
-                        "reason": f"pii_col_gate:{','.join(blocked_c[:3])}",
-                    }
+            cumulative_bytes += max(0, expanded - member.size)
+            member_frames = []
+            reason = ""
+            for sheet, frame in sheets.items():
+                if frame.empty:
+                    continue
+                frame.columns = _dedupe_norm_cols(list(frame.columns))
+                cols = list(frame.columns)
+                if _is_cvr_member_name_or_cols(
+                    name, cols, sheet_name=sheet
+                ) or is_ballot_level_cvr_dataframe(frame):
+                    reason = "ballot_level_cvr"
+                    break
+                policy = classify_pii_columns(cols, r2_key=source_r2_key, allowlist_key=name)
+                if (
+                    not policy["admissible"]
+                    or has_individual_pii(cols, r2_key=source_r2_key, allowlist_key=name)["has_pii"]
+                    or _dataframe_has_ssn_values(frame, sample_rows=len(frame))
+                ):
+                    pii_blocked.append(name)
+                    reason = "pii_col_gate"
+                    break
+                frame, _ = sanitize_dataframe_for_silver(
+                    frame, policy, context=f"{source_r2_key}::{name}"
                 )
+                frame = tag_openelections_summary_rows(frame)
+                frame = normalize_empty_strings_to_null(frame, exclude_cols=["is_summary_row"])
+                frame["_source_r2_key"] = source_r2_key
+                frame["_source_sha256"] = source_sha256
+                frame["_source_member"] = name
+                if sheet:
+                    frame["_source_sheet"] = sheet
+                frame["_source_trust"] = source_trust
+                member_frames.append(frame)
+            if reason or not member_frames:
+                skipped_members.append({"member": name, "reason": reason or "empty_or_non_tabular"})
                 continue
-            raw_df, _ = sanitize_dataframe_for_silver(
-                raw_df, pii_dec, context=f"{source_r2_key}::{member.name}"
-            )
-            raw_df = tag_openelections_summary_rows(raw_df)
-            raw_df = normalize_empty_strings_to_null(raw_df, exclude_cols=["is_summary_row"])
-            raw_df["_source_r2_key"] = source_r2_key
-            raw_df["_source_sha256"] = source_sha256
-            raw_df["_source_member"] = member.name
-            raw_df["_source_trust"] = source_trust
-            frames.append(raw_df)
+            frames.extend(member_frames)
             members_ingested += 1
 
+    if (
+        frames
+        and sum(map(len, frames)) * len(set().union(*(f.columns for f in frames))) > MAX_TABLE_CELLS
+    ):
+        raise ValueError("tar_bundle_exceeds_cell_limit")
     combined = pd.concat(frames, ignore_index=True, sort=False) if frames else pd.DataFrame()
     return {
         "tabular_df": combined,

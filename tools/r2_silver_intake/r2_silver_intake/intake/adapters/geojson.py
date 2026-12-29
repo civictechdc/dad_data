@@ -17,15 +17,26 @@ import io
 import json
 import math
 from pathlib import Path
-import re
 import tempfile
 from typing import Any
 
 import pandas as pd
 import pyarrow as pa
 
+from r2_silver_intake.intake.adapters.geojson_crs import (
+    _iter_geom_coords,
+    _sql_quote,
+    annotate_arcgis_truncation,
+    detect_arcgis_truncation,
+    extract_geojson_crs,
+    extract_source_crs_from_meta,
+    normalize_crs_string,
+    prepare_feature_geometries,
+    reproject_geojson_geometries_duckdb,
+    validate_and_repair_geojson_geometries_duckdb,
+)
 from r2_silver_intake.intake.pii_policy import normalize_policy_col_name
-from r2_silver_intake.io_utils import bounded_duckdb_pragmas, open_bounded_duckdb
+from r2_silver_intake.io_utils import bounded_duckdb_pragmas
 
 GEOJSON_FEATURES_COLUMNS: tuple[str, ...] = (
     "source_r2_key",
@@ -61,19 +72,6 @@ GEOJSON_FEATURES_ARROW_SCHEMA: pa.Schema = pa.schema(
         ("properties_json", pa.string()),
         ("geometry_json", pa.string()),
     ]
-)
-
-_WGS84_CODES: frozenset[tuple[str, str]] = frozenset(
-    {
-        ("EPSG", "4326"),
-        ("OGC", "CRS84"),
-        ("CRS", "84"),
-    }
-)
-_LEGACY_WEB_MERCATOR_WKIDS: frozenset[int] = frozenset({3857, 102100, 102113, 900913})
-_URN_CRS_RE = re.compile(
-    r"(?:urn:ogc:def:crs:)?([A-Za-z]+)::?(\d+|CRS84)",
-    re.IGNORECASE,
 )
 
 # Generous (~0.5-1.0 deg buffered) WGS84 bounding boxes (lon_min, lat_min, lon_max, lat_max).
@@ -156,270 +154,8 @@ _US_MULTI_STATE_BBOXES: tuple[tuple[float, float, float, float], ...] = (
 )
 
 
-def _sql_quote(value: str) -> str:
-    return "'" + value.replace("'", "''") + "'"
-
-
 def _sql_ident(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
-
-
-def normalize_crs_string(raw: Any) -> str:
-    """Normalize an authority/URN/WKID CRS identifier; return ``''`` for WGS84."""
-    if raw is None:
-        return ""
-    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
-        wkid = int(raw)
-        if wkid == 4326:
-            return ""
-        if wkid in _LEGACY_WEB_MERCATOR_WKIDS:
-            return "EPSG:3857"
-        return f"EPSG:{wkid}"
-    text = str(raw).strip()
-    if not text:
-        return ""
-    if text.isdigit():
-        return normalize_crs_string(int(text))
-    m = _URN_CRS_RE.search(text)
-    if m and (
-        "urn:ogc:def:crs:" in text.lower()
-        or text.strip().upper().startswith(("EPSG:", "ESRI:", "OGC:", "CRS:", "NAD"))
-    ):
-        auth = m.group(1).upper()
-        code = m.group(2).upper()
-        if (auth, code) in _WGS84_CODES:
-            return ""
-        if auth in ("EPSG", "ESRI") and code.isdigit():
-            wkid = int(code)
-            if wkid in _LEGACY_WEB_MERCATOR_WKIDS:
-                return "EPSG:3857"
-            return f"{auth}:{wkid}"
-        return f"{auth}:{code}"
-    if "Web_Mercator" in text or "Pseudo_Mercator" in text:
-        return "EPSG:3857"
-    if 'AUTHORITY["EPSG","4326"]' in text and "PROJCS[" not in text and "PROJCRS[" not in text:
-        return ""
-    low = text.lower()
-    if "+proj=longlat" in low and "+datum=wgs84" in low:
-        return ""
-    return text
-
-
-def extract_source_crs_from_meta(layer_meta: dict[str, Any]) -> str:
-    """Resolve source CRS string from DuckDB ``ST_Read_Meta`` layer; ``''`` when WGS84."""
-    gfields = layer_meta.get("geometry_fields") or []
-    if not gfields or not isinstance(gfields[0], dict):
-        return ""
-    crs = gfields[0].get("crs")
-    if not isinstance(crs, dict):
-        return ""
-    auth_name = str(crs.get("auth_name") or "").strip()
-    auth_code = str(crs.get("auth_code") or "").strip()
-    if auth_name and auth_code:
-        if (auth_name.upper(), auth_code.upper()) in _WGS84_CODES:
-            return ""
-        return normalize_crs_string(f"{auth_name}:{auth_code}")
-    proj4 = str(crs.get("proj4") or "").strip()
-    if proj4:
-        return normalize_crs_string(proj4)
-    wkt = str(crs.get("wkt") or "").strip()
-    if wkt:
-        return normalize_crs_string(wkt)
-    return ""
-
-
-def extract_geojson_crs(obj: dict[str, Any]) -> str:
-    """Extract non-WGS84 CRS from Esri ``spatialReference`` or GeoJSON ``crs`` member."""
-    if not isinstance(obj, dict):
-        return ""
-    sr = obj.get("spatialReference")
-    if isinstance(sr, dict):
-        for key in ("latestWkid", "wkid"):
-            val = sr.get(key)
-            if val is not None:
-                try:
-                    return normalize_crs_string(int(val))
-                except (TypeError, ValueError):
-                    pass
-        for key in ("wkt", "name"):
-            val = sr.get(key)
-            if val:
-                return normalize_crs_string(str(val))
-    crs = obj.get("crs")
-    if isinstance(crs, dict):
-        props = crs.get("properties")
-        name = props.get("name") if isinstance(props, dict) else crs.get("name")
-        if name:
-            return normalize_crs_string(str(name))
-    return ""
-
-
-def validate_and_repair_geojson_geometries_duckdb(
-    geometries: Sequence[dict[str, Any]],
-    *,
-    source_crs: str = "",
-    repair_invalid: bool = True,
-    memory_limit: str = "1GB",
-    threads: int = 2,
-) -> tuple[list[dict[str, Any]], dict[str, int]]:
-    """Reproject (if needed), validate, and repair GeoJSON geometries via DuckDB Spatial.
-
-    Uses ``SET geometry_always_xy = true``, optional ``ST_Transform(..., 'EPSG:4326', true)``,
-    ``ST_IsValid``, and ``ST_MakeValid`` in one vectorized in-memory DuckDB query (zero Shapely
-    dependency). Valid non-empty geometries are returned unchanged; invalid geometries are
-    repaired via ``ST_MakeValid`` and kept iff the repaired geometry is non-empty and valid.
-    Unrepairable non-empty inputs return ``{}`` and increment ``unrepairable_count``.
-    """
-    norm_crs = normalize_crs_string(source_crs)
-    if not geometries:
-        return [], {"repaired_count": 0, "unrepairable_count": 0}
-
-    non_empty_idx: list[int] = []
-    non_empty_json: list[str] = []
-    for idx, geom in enumerate(geometries):
-        if isinstance(geom, dict) and geom.get("type") and _iter_geom_coords(geom):
-            non_empty_idx.append(idx)
-            non_empty_json.append(json.dumps(geom))
-
-    out: list[dict[str, Any]] = [{} for _ in geometries]
-    stats = {"repaired_count": 0, "unrepairable_count": 0}
-    if not non_empty_idx:
-        return out, stats
-
-    table = pa.table(
-        {
-            "idx": pa.array(non_empty_idx, type=pa.int64()),
-            "geom_json": pa.array(non_empty_json, type=pa.string()),
-        }
-    )
-    raw_expr = (
-        f"TRY(ST_Transform(TRY(ST_Force2D(TRY(ST_GeomFromGeoJSON(geom_json)))), "
-        f"{_sql_quote(norm_crs)}, 'EPSG:4326', true))"
-        if norm_crs
-        else "TRY(ST_Force2D(TRY(ST_GeomFromGeoJSON(geom_json))))"
-    )
-    if repair_invalid:
-        sql = (
-            f"WITH raw AS (SELECT idx, {raw_expr} AS g FROM _geom_repair_in), "
-            "checked AS ("
-            "  SELECT idx, g, "
-            "    (g IS NOT NULL AND NOT ST_IsEmpty(g)) AS has_g, "
-            "    CASE WHEN g IS NOT NULL AND NOT ST_IsEmpty(g) "
-            "         THEN COALESCE(TRY(ST_IsValid(g)), FALSE) ELSE FALSE END AS is_val "
-            "  FROM raw"
-            "), "
-            "repaired AS ("
-            "  SELECT idx, g, has_g, is_val, "
-            "    CASE WHEN has_g AND NOT is_val THEN TRY(ST_MakeValid(g)) ELSE NULL END AS rg "
-            "  FROM checked"
-            "), "
-            "classified AS ("
-            "  SELECT idx, g, is_val, rg, "
-            "    (rg IS NOT NULL AND NOT ST_IsEmpty(rg) "
-            "     AND COALESCE(TRY(ST_IsValid(rg)), FALSE)) AS rep_ok "
-            "  FROM repaired"
-            ") "
-            "SELECT idx, "
-            "CASE "
-            "  WHEN is_val THEN CAST(ST_AsGeoJSON(g) AS VARCHAR) "
-            "  WHEN rep_ok THEN CAST(ST_AsGeoJSON(rg) AS VARCHAR) "
-            "  ELSE '{}' "
-            "END AS out_geom, "
-            "CASE "
-            "  WHEN is_val THEN 'valid' "
-            "  WHEN rep_ok THEN 'repaired' "
-            "  ELSE 'unrepairable' "
-            "END AS status "
-            "FROM classified "
-            "ORDER BY idx"
-        )
-    else:
-        sql = (
-            f"WITH raw AS (SELECT idx, {raw_expr} AS g FROM _geom_repair_in) "
-            "SELECT idx, "
-            "CASE WHEN g IS NULL OR ST_IsEmpty(g) THEN '{}' "
-            "ELSE CAST(ST_AsGeoJSON(g) AS VARCHAR) END AS out_geom, "
-            "CASE WHEN g IS NULL OR ST_IsEmpty(g) THEN 'unrepairable' ELSE 'valid' END "
-            "AS status "
-            "FROM raw "
-            "ORDER BY idx"
-        )
-    try:
-        with open_bounded_duckdb(
-            memory_limit=memory_limit,
-            threads=threads,
-            load_spatial=True,
-            spill_prefix="geojson_duckdb_",
-        ) as con:
-            con.register("_geom_repair_in", table)
-            rows = con.execute(sql).fetchall()
-    except Exception as exc:
-        label = f"CRS {norm_crs!r}" if norm_crs else "WGS84 validation/repair"
-        raise RuntimeError(f"DuckDB spatial geometry processing failed for {label}: {exc}") from exc
-
-    for idx, out_geom_str, status in rows:
-        if status == "repaired":
-            stats["repaired_count"] += 1
-        elif status == "unrepairable":
-            stats["unrepairable_count"] += 1
-        if out_geom_str and out_geom_str != "{}":
-            parsed = json.loads(out_geom_str)
-            out[int(idx)] = parsed if isinstance(parsed, dict) else {}
-    return out, stats
-
-
-def reproject_geojson_geometries_duckdb(
-    geometries: Sequence[dict[str, Any]],
-    source_crs: str,
-    *,
-    repair_invalid: bool = True,
-    memory_limit: str = "1GB",
-    threads: int = 2,
-) -> list[dict[str, Any]]:
-    """Reproject GeoJSON geometry dicts from ``source_crs`` to WGS84 via DuckDB Spatial.
-
-    Uses ``SET geometry_always_xy = true`` and ``ST_Transform(..., 'EPSG:4326', true)`` in a
-    single vectorized in-memory DuckDB query preserving input order, repairing invalid rings via
-    ``ST_MakeValid`` when ``repair_invalid`` is True.
-    """
-    norm_crs = normalize_crs_string(source_crs)
-    if not norm_crs or not geometries:
-        return [dict(g) if isinstance(g, dict) else {} for g in geometries]
-
-    out, _ = validate_and_repair_geojson_geometries_duckdb(
-        geometries,
-        source_crs=norm_crs,
-        repair_invalid=repair_invalid,
-        memory_limit=memory_limit,
-        threads=threads,
-    )
-    return out
-
-
-def _iter_coords(node: Any) -> list[tuple[float, float]]:
-    if not isinstance(node, (list, tuple)):
-        return []
-    if len(node) >= 2 and isinstance(node[0], (int, float)) and isinstance(node[1], (int, float)):
-        x, y = float(node[0]), float(node[1])
-        if math.isfinite(x) and math.isfinite(y):
-            return [(x, y)]
-        return []
-    pts: list[tuple[float, float]] = []
-    for child in node:
-        pts.extend(_iter_coords(child))
-    return pts
-
-
-def _iter_geom_coords(geom: Any) -> list[tuple[float, float]]:
-    """Extract all finite (lon, lat) vertices from any GeoJSON geometry (incl. collections)."""
-    if not isinstance(geom, dict):
-        return []
-    if geom.get("type") == "GeometryCollection":
-        pts: list[tuple[float, float]] = []
-        for sub in geom.get("geometries") or []:
-            pts.extend(_iter_geom_coords(sub))
-        return pts
-    return _iter_coords(geom.get("coordinates"))
 
 
 def compute_antimeridian_safe_centroid(
@@ -709,28 +445,6 @@ def deduplicate_gis_features(df: pd.DataFrame) -> tuple[pd.DataFrame, int]:
     return out.loc[:, list(GEOJSON_FEATURES_COLUMNS)], removed
 
 
-def detect_arcgis_truncation(
-    obj: Any,
-    *,
-    source_r2_key: str,
-    feature_count: int,
-) -> dict[str, Any] | None:
-    """Return a ``ddk.source_gaps``-compatible record when ArcGIS sets ``exceededTransferLimit``."""
-    if not isinstance(obj, dict) or obj.get("exceededTransferLimit") is not True:
-        return None
-    return {
-        "source_r2_key": source_r2_key,
-        "gap_reason": "incomplete_acquisition",
-        "observed_status": "incomplete_acquisition",
-        "expected_count": None,
-        "observed_count": int(feature_count),
-        "exceeded_transfer_limit": True,
-        "detail": (
-            f"ArcGIS response reported exceededTransferLimit=true after {feature_count} features."
-        ),
-    }
-
-
 _ARCGIS_SYSTEM_PROP_KEYS: frozenset[str] = frozenset(
     {
         "objectid",
@@ -795,21 +509,12 @@ def parse_geojson_features(
         return pd.DataFrame(columns=list(GEOJSON_FEATURES_COLUMNS))
 
     raw_features = [f for f in (obj.get("features") or []) if isinstance(f, dict)]
-    if not raw_features:
-        return pd.DataFrame(columns=list(GEOJSON_FEATURES_COLUMNS))
-
-    src_crs = extract_geojson_crs(obj)
-    raw_geoms: list[dict[str, Any]] = [
+    raw_geoms = [
         feat.get("geometry") if isinstance(feat.get("geometry"), dict) else {}
         for feat in raw_features
     ]
-    had_non_empty_geom = [
-        bool(isinstance(g, dict) and g.get("type") and _iter_geom_coords(g)) for g in raw_geoms
-    ]
-    geoms, repair_stats = validate_and_repair_geojson_geometries_duckdb(
-        raw_geoms,
-        source_crs=src_crs,
-        repair_invalid=True,
+    geoms, had_non_empty_geom, repair_stats = prepare_feature_geometries(
+        obj, raw_features, raw_geoms
     )
 
     rows: list[dict[str, Any]] = []
@@ -824,50 +529,16 @@ def parse_geojson_features(
         if _is_empty_arcgis_ghost_feature(feat, geom):
             dropped_empty_null_geoms += 1
             continue
-        gtype = str(geom.get("type") or "") if isinstance(geom, dict) else ""
-        coords = _iter_geom_coords(geom) if isinstance(geom, dict) else []
-        if coords:
-            lons = [p[0] for p in coords]
-            lats = [p[1] for p in coords]
-            lon_min, lon_max = min(lons), max(lons)
-            lat_min, lat_max = min(lats), max(lats)
-            c_lon, c_lat = compute_antimeridian_safe_centroid(lons, lats)
-            valid = (
-                all(math.isfinite(v) for v in (lon_min, lon_max, lat_min, lat_max))
-                and (-180.0 <= lon_min <= lon_max <= 180.0)
-                and (-90.0 <= lat_min <= lat_max <= 90.0)
-            )
-        else:
-            gtype = ""
-            lon_min = lat_min = lon_max = lat_max = c_lon = c_lat = None
-            valid = False
         rows.append(
-            {
-                "source_r2_key": source_r2_key,
-                "source_sha256": source_sha256,
-                "feature_index": idx,
-                "feature_id": "" if feat.get("id") is None else str(feat.get("id")).strip(),
-                "geometry_type": gtype,
-                "lon_min": lon_min,
-                "lat_min": lat_min,
-                "lon_max": lon_max,
-                "lat_max": lat_max,
-                "centroid_lon": c_lon,
-                "centroid_lat": c_lat,
-                "coords_valid": valid,
-                "properties_json": json.dumps(feat.get("properties") or {}),
-                "geometry_json": json.dumps(geom),
-            }
+            _build_geojson_feature_row(
+                source_r2_key=source_r2_key,
+                source_sha256=source_sha256,
+                feature_index=idx,
+                feature_id="" if feat.get("id") is None else str(feat.get("id")).strip(),
+                geom=geom,
+                properties=feat.get("properties") or {},
+            )
         )
-    if not rows:
-        out_df = pd.DataFrame(columns=list(GEOJSON_FEATURES_COLUMNS))
-        if dropped_empty_null_geoms > 0:
-            out_df.attrs["dropped_empty_null_geometry_features"] = dropped_empty_null_geoms
-        if repair_stats["repaired_count"] > 0:
-            out_df.attrs["repaired_invalid_geometries"] = repair_stats["repaired_count"]
-        if dropped_unrepairable_geoms > 0:
-            out_df.attrs["dropped_unrepairable_geometries"] = dropped_unrepairable_geoms
-        return out_df
     out_df = pd.DataFrame(rows, columns=list(GEOJSON_FEATURES_COLUMNS))
     if dropped_empty_null_geoms > 0:
         out_df.attrs["dropped_empty_null_geometry_features"] = dropped_empty_null_geoms
@@ -875,13 +546,7 @@ def parse_geojson_features(
         out_df.attrs["repaired_invalid_geometries"] = repair_stats["repaired_count"]
     if dropped_unrepairable_geoms > 0:
         out_df.attrs["dropped_unrepairable_geometries"] = dropped_unrepairable_geoms
-    truncation_gap = detect_arcgis_truncation(
-        obj, source_r2_key=source_r2_key, feature_count=len(raw_features)
-    )
-    if truncation_gap is not None:
-        out_df.attrs["source_gaps"] = [truncation_gap]
-        out_df.attrs["exceeded_transfer_limit"] = True
-    return out_df
+    return annotate_arcgis_truncation(out_df, obj, source_r2_key, len(raw_features))
 
 
 _GPKG_FID_CANDIDATES: tuple[str, ...] = (
@@ -929,10 +594,12 @@ def _build_geojson_feature_row(
         lon_min, lon_max = min(lons), max(lons)
         lat_min, lat_max = min(lats), max(lats)
         c_lon, c_lat = compute_antimeridian_safe_centroid(lons, lats)
+        # A US facility point must land in the country or its territories. A regional
+        # polygon can span multiple disjoint boxes, so validate its extent separately.
         valid = (
-            all(math.isfinite(v) for v in (lon_min, lon_max, lat_min, lat_max))
-            and (-180.0 <= lon_min <= lon_max <= 180.0)
-            and (-90.0 <= lat_min <= lat_max <= 90.0)
+            _bbox_in_state(lon_min, lat_min, lon_max, lat_max, "")
+            if gtype == "Point"
+            else -180 <= lon_min <= lon_max <= 180 and -90 <= lat_min <= lat_max <= 90
         )
     else:
         gtype = ""

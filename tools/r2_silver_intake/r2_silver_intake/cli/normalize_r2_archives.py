@@ -49,6 +49,7 @@ from r2_silver_intake.cli._runner_common import (
     assert_r2_keys_group_closure,
     duckdb_stream_csv_to_parquet,
     emit_census_cd_pl_zip_parquets,
+    extract_df_gap_meta,
     is_output_fresh,
     load_r2_keys_file,
     matches_selective_filters,
@@ -72,7 +73,15 @@ from r2_silver_intake.common import (
 )
 from r2_silver_intake.compression_utils import try_decompress_bytes
 from r2_silver_intake.intake.adapters import cvr_canonical
+from r2_silver_intake.intake.adapters.archive_member_rules import (
+    ZipMemberBudget,
+    _classify_json_member_partition,
+    _is_legiscan_people_member,
+    _read_stream_bounded,
+    is_json_sidecar,
+)
 from r2_silver_intake.intake.adapters.archive_unpacker import (
+    MAX_TAR_MEMBER_BYTES,
     _detect_census_member_encoding,
     _validate_archive_member_path,
     _write_stream_to_safe_path,
@@ -153,6 +162,7 @@ ALL_ARCHIVE_KINDS: tuple[str, ...] = (
     "el155_tar",
     "clarity_tar",
     "oe_tar",
+    "tar",
 )
 UNMAPPED_TARGET_EXTS: frozenset[str] = frozenset({".zip", ".zip.gz", ".xz", ".gpkg.gz", ".bz2"})
 MIN_ARCHIVE_FREE_DISK_GIB: float = 25.0
@@ -288,12 +298,7 @@ def archive_output_slug(r2_key: str, source_group: str = "") -> str:
 
 
 def _is_appledouble_or_macos_member(member_name: str) -> bool:
-    """Return True for macOS AppleDouble forks (``._*``), ``.DS_Store``, or ``__MACOSX/``."""
-    norm = member_name.replace("\\", "/")
-    if "__MACOSX/" in norm or norm.startswith("__MACOSX/"):
-        return True
-    base = Path(norm).name
-    return base.startswith("._") or base == ".DS_Store"
+    return not member_name.endswith("/") and is_macos_junk_member(member_name)
 
 
 def _count_appledouble_members_in_zip(zip_path: Path) -> int:
@@ -461,6 +466,7 @@ def _extract_wy_dem_ballots_from_tar(
                 if _is_appledouble_or_macos_member(member.name):
                     appledouble_skipped += 1
                     continue
+                _validate_archive_member_path(archive_path.parent, member.name)
                 if detect_pii_zip_members([member.name]):
                     raise ValueError(f"pii_tar_member_blocked:{member.name}")
                 base = Path(member.name.replace("\\", "/")).name.lower()
@@ -487,12 +493,15 @@ def _extract_wy_dem_ballots_from_tar(
                         if other_members_tar_path is not None:
                             fh_other = tf.extractfile(member)
                             if fh_other is not None:
-                                _stash_other_member(member.name, fh_other.read())
+                                _stash_other_member(
+                                    member.name,
+                                    _read_stream_bounded(fh_other, max_bytes=MAX_TAR_MEMBER_BYTES),
+                                )
                     continue
                 fh = tf.extractfile(member)
                 if fh is None:
                     continue
-                orig_b = fh.read()
+                orig_b = _read_stream_bounded(fh, max_bytes=MAX_TAR_MEMBER_BYTES)
                 if "manifest" in base_no_comp:
                     _stash_other_member(member.name, orig_b)
                     continue
@@ -632,6 +641,8 @@ def classify_catalog_row_kind(row: dict[str, Any]) -> str | None:
         return "clarity_tar"
     if _is_compact_oe_tar_key(rk):
         return "oe_tar"
+    if route == "unmapped" and _is_tar_archive_key(low_rk) and not is_gated_oe_sources_tar(low_rk):
+        return "tar"
 
     # Disjoint 1:1 ownership: .kml/.kml.gz (geojson) and .sqlite* (sqlite) belong solely
     # to normalize_r2_silver.py so neither can double-ingest or collide under Gate-7.
@@ -915,7 +926,8 @@ def _read_dominion_event_meta_from_zip(zip_path: Path) -> tuple[str, str]:
                 if _is_appledouble_or_macos_member(mname):
                     continue
                 if mname.rsplit("/", 1)[-1].lower() == "electioneventmanifest.json":
-                    return parse_dominion_election_event_manifest(zf.read(mname))
+                    _validate_archive_member_path(zip_path.parent, mname)
+                    return parse_dominion_election_event_manifest(ZipMemberBudget().read(zf, mname))
     except (zipfile.BadZipFile, OSError, KeyError, ValueError):
         return "", ""
     return "", ""
@@ -1094,15 +1106,18 @@ def _try_parse_enhancedvoting_zip_enr(
     frames: list[pd.DataFrame] = []
     state_abbr = _infer_state_abbr(source_r2_key)
     with open_zip_or_zip_gz(zip_path) as eff_zip, zipfile.ZipFile(eff_zip, "r") as zf:
-        json_members = [
-            m
-            for m in zf.namelist()
-            if not _is_appledouble_or_macos_member(m) and m.lower().endswith(".json")
-        ]
-        if not json_members:
-            return None
-        for mname in json_members:
-            raw = zf.read(mname)
+        budget = ZipMemberBudget()
+        for mname in zf.namelist():
+            if (
+                not mname.lower().endswith(".json")
+                or is_macos_junk_member(mname)
+                or is_json_sidecar(mname)
+                or _is_legiscan_people_member(mname)
+                or _classify_json_member_partition(mname, None) != "other"
+            ):
+                continue
+            _validate_archive_member_path(zip_path.parent, mname)
+            raw = budget.read(zf, mname)
             try:
                 probe = json.loads(raw.decode("utf-8-sig", errors="replace"))
             except json.JSONDecodeError:
@@ -1314,7 +1329,10 @@ def _emit_gis_parquet(
         "source_group": source_group,
         "source_file_count": 1,
         "invalid_coord_rows": int((~df["coords_valid"]).sum()),
+        **extract_df_gap_meta(df),
     }
+    if df.attrs.get("truncated_upstream"):
+        extra_meta["truncated_upstream"] = True
     if extra_meta_updates:
         extra_meta.update(extra_meta_updates)
     pq_path, rec_path = write_silver_parquet(
@@ -1706,12 +1724,17 @@ def _process_one_archive(
                 )
                 outputs.append(("enr", art))
 
-            elif kind == "oe_tar":
+            elif kind in ("oe_tar", "tar"):
                 ores = unpack_openelections_tar_bundle(
                     archive_path,
                     source_r2_key=rk,
                     source_sha256=sha,
                     source_trust=source_trust,
+                )
+                pii_blocked_members = list(ores["pii_blocked_members"])
+                common_extra_meta.update(
+                    archive_members_ingested=ores["members_ingested"],
+                    archive_members_skipped=len(ores["skipped_members"]),
                 )
                 oe_df = ores["tabular_df"]
                 if oe_df.empty:
@@ -1732,7 +1755,7 @@ def _process_one_archive(
                     sha256=sha,
                     source_group=source_group,
                     subtotals_dropped=0,
-                    archive_kind="oe_tar",
+                    archive_kind=kind,
                     client=client,
                     upload=upload,
                     keep_local=keep_local,
@@ -2138,10 +2161,13 @@ def _process_one_archive(
                         )
                         pii_blocked_members = list(jres["pii_blocked_members"])
                         gdf: pd.DataFrame = jres["geojson_df"]
-                        tdf: pd.DataFrame = jres["tabular_df"]
-                        part_tables: dict[str, pd.DataFrame] = dict(
-                            jres.get("partitioned_tables") or {}
-                        )
+                        if any(
+                            skip["reason"] == "max_members_limit"
+                            for skip in jres["skipped_members"]
+                        ):
+                            raise ValueError("json_zip_max_members_limit")
+                        common_extra_meta.update(jres["receipt_meta"])
+                        part_tables = jres["partitioned_tables"]
                         if not gdf.empty:
                             art_g = _emit_gis_parquet(
                                 gdf,
@@ -2157,7 +2183,6 @@ def _process_one_archive(
                                 extra_meta_updates=common_extra_meta or None,
                             )
                             outputs.append(("geojson", art_g))
-                        emitted_part = False
                         for part_name, part_df in sorted(part_tables.items()):
                             if part_df is None or part_df.empty:
                                 continue
@@ -2195,39 +2220,6 @@ def _process_one_archive(
                                 extra_meta_updates=part_meta or None,
                             )
                             outputs.append(("tabular", art_p))
-                            emitted_part = True
-                        if not emitted_part and not pii_blocked_members and not tdf.empty:
-                            tdf, bl_exploded, bl_pii_blocked = _maybe_explode_big_local_df(
-                                tdf,
-                                source_r2_key=rk,
-                                source_sha256=sha,
-                                source_group=source_group,
-                                source_trust=source_trust,
-                                license_class=_clean_str(row.get("license_class")),
-                                enforce_license_gate=enforce_license_gate,
-                            )
-                            if bl_pii_blocked:
-                                pii_blocked_members.append(f"{rk}::big_local_exploded")
-                            elif not tdf.empty:
-                                tdf_meta = dict(common_extra_meta)
-                                if bl_exploded:
-                                    tdf_meta["big_local_exploded"] = True
-                                art_t = _emit_tabular_parquet(
-                                    tdf,
-                                    stage_dir=stage_dir,
-                                    slug=slug,
-                                    r2_key=rk,
-                                    sha256=sha,
-                                    source_group=source_group,
-                                    subtotals_dropped=0,
-                                    archive_kind="json_zip",
-                                    client=client,
-                                    upload=upload,
-                                    keep_local=keep_local,
-                                    bucket=bucket,
-                                    extra_meta_updates=tdf_meta or None,
-                                )
-                                outputs.append(("tabular", art_t))
                     if not outputs:
                         return {
                             "r2_key": rk,
@@ -2235,6 +2227,7 @@ def _process_one_archive(
                             "zip_class": zip_class,
                             "status": "skipped",
                             "reason": "pii_col_gate" if pii_blocked_members else "empty_json_zip",
+                            **common_extra_meta,
                             "pii_blocked_count": len(pii_blocked_members),
                             "appledouble_members_skipped": appledouble_skipped,
                         }

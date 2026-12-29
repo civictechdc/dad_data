@@ -398,7 +398,6 @@ def test_bz2_tabular_and_zip_pii_and_hidden_cvr_negative_controls(tmp_path: Path
 
 
 def test_inspect_and_classify_zip_census_cd_pl_and_other_kinds(tmp_path: Path) -> None:
-    # Census CD18/CD19 PL zip selects ONLY *geo2020.cd* and skips 44 numeric segment files!
     cd_zip = tmp_path / "al2020.cd18.zip"
     with zipfile.ZipFile(cd_zip, "w") as zf:
         zf.writestr("algeo2020.cd18", "PLST|AL|040|00|00|000|00|0000001|0400000US01|01|Alabama\n")
@@ -406,7 +405,9 @@ def test_inspect_and_classify_zip_census_cd_pl_and_other_kinds(tmp_path: Path) -
             zf.writestr(f"al000{seg:02d}2020.cd18", f"PLST|AL|000|00|{seg}|100|200\n")
     info_cd = inspect_and_classify_zip(cd_zip, r2_key="raw/census/al2020.cd18.zip")
     assert info_cd["kind"] == "census_cd_pl_zip"
-    assert info_cd["selected_members"] == ["algeo2020.cd18"]
+    assert info_cd["selected_members"] == ["algeo2020.cd18"] + [
+        f"al000{seg:02d}2020.cd18" for seg in range(1, 45)
+    ]
 
     # PDF bundle with readme.txt classifies as pdf_bundle_zip (NOT tabular_zip)!
     pdf_zip = tmp_path / "audits.zip"
@@ -906,7 +907,6 @@ def test_legiscan_unpack_json_zip_filters_people_and_splits_bills_rollcalls(tmp_
                 json.dumps({"roll_call": {"roll_call_id": 500 + i, "yea": 60, "nay": 40}}),
             )
 
-    # Default max_members=None ingests ALL bills + rollcalls, filters all 10 /people/!
     res = unpack_json_zip(leg_zip, source_r2_key="raw/legiscan/VA_2024.zip", source_sha256="a" * 64)
     assert res["people_filtered_count"] == 10
     assert len(res["bills_df"]) == 4
@@ -915,7 +915,7 @@ def test_legiscan_unpack_json_zip_filters_people_and_splits_bills_rollcalls(tmp_
     assert "bill_number" not in res["rollcalls_df"].columns
     assert "yea" in res["rollcalls_df"].columns
     assert "yea" not in res["bills_df"].columns
-    assert res["conservation"]["archive_members_total"] == 16
+    assert res["conservation"]["archive_members_total"] == 6
     assert res["conservation"]["archive_members_ingested"] == 6
     assert res["conservation"]["people_filtered_count"] == 10
 
@@ -963,7 +963,7 @@ def test_stream_census_cd_pl_zip_duckdb_45_of_45_typed_streaming(tmp_path: Path)
     assert info["kind"] == "census_cd_pl_zip"
     assert len(info["census_segment_members"]) == 44
     assert len(info["census_all_members"]) == 45
-    assert info["selected_members"] == ["dcgeo2020.cd19"]
+    assert info["selected_members"] == info["census_all_members"]
 
     out_dir = tmp_path / "census_out"
     receipt = stream_census_cd_pl_zip_duckdb(

@@ -36,12 +36,21 @@ from r2_silver_intake.intake.adapters.enr import (
 from r2_silver_intake.intake.adapters.geojson import (
     GEOJSON_FEATURES_ARROW_SCHEMA,
     GEOJSON_FEATURES_COLUMNS,
-    _iter_geom_coords,
-    compute_antimeridian_safe_centroid,
+    _build_geojson_feature_row,
     detect_arcgis_truncation,
-    extract_geojson_crs,
-    normalize_crs_string,
-    validate_and_repair_geojson_geometries_duckdb,
+)
+from r2_silver_intake.intake.adapters.geojson_crs import (
+    annotate_arcgis_truncation,
+    prepare_feature_geometries,
+)
+from r2_silver_intake.intake.adapters.json_wrapper_explode import (
+    MAX_TABLE_CELLS,
+    _flatten_row_dicts,
+    _maybe_parse_json_cell,
+    _scrub_nested_drop_keys,
+    _try_unwrap_singleton_row,
+    assert_records_clean,
+    select_wrapper_records,
 )
 from r2_silver_intake.intake.oracle import STATE_NAME_TO_ABBR
 from r2_silver_intake.intake.pii_policy import normalize_policy_col_name
@@ -85,39 +94,6 @@ _CONTROL_EXACT_NAMES: frozenset[str] = frozenset(
         "appconfig.json",
         "getelectioninfo.json",
     }
-)
-
-_TABULAR_WRAPPER_KEYS: tuple[str, ...] = (
-    "results",
-    "data",
-    "items",
-    "records",
-    "rows",
-    "features",
-    "filings",
-    "bills",
-    "locations",
-    "elections",
-    "candidates",
-    "entries",
-    "objects",
-    "values",
-    "output",
-    "history",
-    "d",
-    "feeds",
-    "grants",
-    "awards",
-    "organizations",
-    "sites",
-    "dropboxes",
-    "polling_places",
-    "precincts",
-    "counties",
-    "states",
-    "jurisdictions",
-    "planning_region_index",
-    "docs",
 )
 
 _ESRI_FEATURE_ID_KEYS: tuple[str, ...] = (
@@ -1143,24 +1119,6 @@ def parse_tally_enr_json(
     return _finalize_enr_df(rows)
 
 
-def _extract_esri_sr_crs(sr: Any) -> str:
-    """Resolve an Esri ``spatialReference`` dict to a normalized CRS string ('' for WGS84)."""
-    if not isinstance(sr, dict):
-        return ""
-    for key in ("latestWkid", "wkid"):
-        val = sr.get(key)
-        if val is not None:
-            try:
-                return normalize_crs_string(int(val))
-            except (TypeError, ValueError):
-                pass
-    for key in ("wkt", "name"):
-        val = sr.get(key)
-        if val:
-            return normalize_crs_string(str(val))
-    return ""
-
-
 def _ring_signed_area(ring: Sequence[Sequence[float]]) -> float:
     if len(ring) < 3:
         return 0.0
@@ -1172,22 +1130,21 @@ def _ring_signed_area(ring: Sequence[Sequence[float]]) -> float:
     return 0.5 * area
 
 
-def _esri_geom_to_geojson_raw(geom: Any) -> tuple[dict[str, Any], str]:
-    """Convert an Esri/GeoJSON geometry dict to raw GeoJSON + optional per-geometry CRS."""
+def _esri_geom_to_geojson_raw(geom: Any) -> dict[str, Any]:
+    """Convert an Esri/GeoJSON geometry dict to raw GeoJSON."""
     if not isinstance(geom, dict) or not geom:
-        return {}, ""
-    geom_crs = _extract_esri_sr_crs(geom.get("spatialReference"))
+        return {}
 
     # Already a GeoJSON geometry object (incl. GeometryCollection)
     if "type" in geom and "coordinates" in geom:
-        return {"type": str(geom["type"]), "coordinates": geom["coordinates"]}, geom_crs
+        return {"type": str(geom["type"]), "coordinates": geom["coordinates"]}
     if geom.get("type") == "GeometryCollection" and isinstance(geom.get("geometries"), list):
         sub_geoms: list[dict[str, Any]] = []
         for sub in geom["geometries"]:
-            conv_sub, _ = _esri_geom_to_geojson_raw(sub)
+            conv_sub = _esri_geom_to_geojson_raw(sub)
             if conv_sub:
                 sub_geoms.append(conv_sub)
-        return ({"type": "GeometryCollection", "geometries": sub_geoms}, geom_crs)
+        return {"type": "GeometryCollection", "geometries": sub_geoms}
 
     # Esri Point
     if "x" in geom and "y" in geom:
@@ -1195,29 +1152,29 @@ def _esri_geom_to_geojson_raw(geom: Any) -> tuple[dict[str, Any], str]:
         if isinstance(x_raw, (int, float)) and isinstance(y_raw, (int, float)):
             x, y = float(x_raw), float(y_raw)
             if math.isfinite(x) and math.isfinite(y):
-                return {"type": "Point", "coordinates": [x, y]}, geom_crs
-        return {}, geom_crs
+                return {"type": "Point", "coordinates": [x, y]}
+        return {}
 
     # Esri MultiPoint
     if isinstance(geom.get("points"), list):
-        return {"type": "MultiPoint", "coordinates": geom["points"]}, geom_crs
+        return {"type": "MultiPoint", "coordinates": geom["points"]}
 
     # Esri Polyline
     if isinstance(geom.get("paths"), list):
         paths = geom["paths"]
         if not paths:
-            return {}, geom_crs
+            return {}
         if len(paths) == 1:
-            return {"type": "LineString", "coordinates": paths[0]}, geom_crs
-        return {"type": "MultiLineString", "coordinates": paths}, geom_crs
+            return {"type": "LineString", "coordinates": paths[0]}
+        return {"type": "MultiLineString", "coordinates": paths}
 
     # Esri Polygon (rings)
     if isinstance(geom.get("rings"), list):
         rings = geom["rings"]
         if not rings:
-            return {}, geom_crs
+            return {}
         if len(rings) == 1:
-            return {"type": "Polygon", "coordinates": rings}, geom_crs
+            return {"type": "Polygon", "coordinates": rings}
         # In Esri JSON, exterior shells are clockwise (negative signed area) and holes CCW (> 0).
         polygons: list[list[Any]] = []
         for ring in rings:
@@ -1226,10 +1183,10 @@ def _esri_geom_to_geojson_raw(geom: Any) -> tuple[dict[str, Any], str]:
             else:
                 polygons[-1].append(ring)
         if len(polygons) == 1:
-            return {"type": "Polygon", "coordinates": polygons[0]}, geom_crs
-        return {"type": "MultiPolygon", "coordinates": polygons}, geom_crs
+            return {"type": "Polygon", "coordinates": polygons[0]}
+        return {"type": "MultiPolygon", "coordinates": polygons}
 
-    return {}, geom_crs
+    return {}
 
 
 def _decode_topojson_arc(
@@ -1390,23 +1347,10 @@ def topojson_to_geojson(obj: dict[str, Any]) -> dict[str, Any]:
                 feat["id"] = gnode["id"]
             features.append(feat)
     fc: dict[str, Any] = {"type": "FeatureCollection", "features": features}
-    if "crs" in obj:
-        fc["crs"] = obj["crs"]
+    for key in ("crs", "spatialReference", "exceededTransferLimit"):
+        if key in obj:
+            fc[key] = obj[key]
     return fc
-
-
-def _scrub_nested_drop_keys(value: Any, drop_norm: frozenset[str]) -> Any:
-    if not drop_norm:
-        return value
-    if isinstance(value, dict):
-        return {
-            k: _scrub_nested_drop_keys(v, drop_norm)
-            for k, v in value.items()
-            if normalize_policy_col_name(k) not in drop_norm
-        }
-    if isinstance(value, list):
-        return [_scrub_nested_drop_keys(item, drop_norm) for item in value]
-    return value
 
 
 def _extract_feature_id(feat: dict[str, Any], props: dict[str, Any]) -> str:
@@ -1485,8 +1429,9 @@ def _extract_nested_area_feature_collection(
         if v is None or isinstance(v, (str, int, float, bool)):
             meta[k] = v
     normalized_fc: dict[str, Any] = {"type": "FeatureCollection", "features": feat_list}
-    if "crs" in area_obj:
-        normalized_fc["crs"] = area_obj["crs"]
+    for key in ("crs", "spatialReference", "exceededTransferLimit"):
+        if key in area_obj or key in obj:
+            normalized_fc[key] = area_obj.get(key, obj.get(key))
     return normalized_fc, meta
 
 
@@ -1505,13 +1450,10 @@ def parse_esri_json_to_geojson_df(
     drop_norm = frozenset(normalize_policy_col_name(c) for c in drop_cols if str(c).strip())
 
     features: list[tuple[dict[str, Any], dict[str, Any], dict[str, Any]]] = []
-    top_crs = ""
-    truncation_gap: dict[str, Any] | None = None
 
     nested_fc, nested_meta = _extract_nested_area_feature_collection(obj)
     if nested_fc is not None:
         clean_meta = _scrub_nested_drop_keys(nested_meta, drop_norm)
-        top_crs = extract_geojson_crs(nested_fc)
         for feat in nested_fc["features"]:
             raw_p = feat.get("properties") if isinstance(feat.get("properties"), dict) else {}
             merged_p = {**clean_meta, **raw_p} if isinstance(clean_meta, dict) else dict(raw_p)
@@ -1526,7 +1468,6 @@ def parse_esri_json_to_geojson_df(
         obj = topojson_to_geojson(obj)
 
     if isinstance(obj, dict) and not features:
-        top_crs = extract_geojson_crs(obj)
         if obj.get("type") == "FeatureCollection" and isinstance(obj.get("features"), list):
             for feat in obj["features"]:
                 if not isinstance(feat, dict):
@@ -1547,9 +1488,6 @@ def parse_esri_json_to_geojson_df(
                 )
                 geom = feat.get("geometry") if isinstance(feat.get("geometry"), dict) else {}
                 features.append((feat, props, geom))
-        truncation_gap = detect_arcgis_truncation(
-            obj, source_r2_key=source_r2_key, feature_count=len(features)
-        )
     elif isinstance(obj, list) and obj:
         first = next((it for it in obj if isinstance(it, dict)), None)
         if first is not None and ("attributes" in first or "geometry" in first):
@@ -1584,94 +1522,29 @@ def parse_esri_json_to_geojson_df(
                     props = {k: v for k, v in row.items() if k != socrata_gk}
                     features.append((row, props, geom))
 
-    if not features:
-        empty_df = pd.DataFrame(columns=list(GEOJSON_FEATURES_COLUMNS))
-        if truncation_gap is not None:
-            empty_df.attrs["source_gaps"] = [truncation_gap]
-            empty_df.attrs["exceeded_transfer_limit"] = True
-        return empty_df
-
-    # Convert Esri/GeoJSON geometries to raw GeoJSON dicts and validate/repair/reproject via
-    # vectorized DuckDB Spatial (supports EPSG:3857, 26915, 26986, 6428, 2264, 2868, 3424, etc.).
-    raw_geoms: list[dict[str, Any]] = []
-    crs_buckets: dict[str, list[int]] = {}
-    had_non_empty_geom: list[bool] = []
-    for idx, (_, _, raw_geom) in enumerate(features):
-        gj, geom_crs = _esri_geom_to_geojson_raw(raw_geom)
-        raw_geoms.append(gj)
-        non_empty = bool(isinstance(gj, dict) and gj.get("type") and _iter_geom_coords(gj))
-        had_non_empty_geom.append(non_empty)
-        if non_empty:
-            eff_crs = geom_crs or top_crs
-            crs_buckets.setdefault(eff_crs, []).append(idx)
-
-    total_repaired = 0
-    total_unrepairable = 0
-    for src_crs, indices in crs_buckets.items():
-        subset = [raw_geoms[i] for i in indices]
-        repaired_sub, rstats = validate_and_repair_geojson_geometries_duckdb(
-            subset,
-            source_crs=src_crs,
-            repair_invalid=True,
+    geometries, present, stats = prepare_feature_geometries(
+        obj,
+        [feat for feat, _, _ in features],
+        [_esri_geom_to_geojson_raw(geom) for _, _, geom in features],
+    )
+    rows = [
+        _build_geojson_feature_row(
+            source_r2_key=source_r2_key,
+            source_sha256=source_sha256,
+            feature_index=i,
+            feature_id=_extract_feature_id(feat, props),
+            geom=geometries[i],
+            properties=_scrub_nested_drop_keys(props, drop_norm),
         )
-        total_repaired += rstats["repaired_count"]
-        total_unrepairable += rstats["unrepairable_count"]
-        for i, new_g in zip(indices, repaired_sub, strict=True):
-            raw_geoms[i] = new_g
-
-    rows: list[dict[str, Any]] = []
-    for idx, ((raw_feat, raw_props, _), geojson_geom, was_non_empty) in enumerate(
-        zip(features, raw_geoms, had_non_empty_geom, strict=True)
-    ):
-        if was_non_empty and not geojson_geom:
-            continue
-        clean_props = _scrub_nested_drop_keys(raw_props, drop_norm)
-        gtype = str(geojson_geom.get("type") or "")
-        coords = _iter_geom_coords(geojson_geom) if geojson_geom else []
-        if coords:
-            lons = [p[0] for p in coords]
-            lats = [p[1] for p in coords]
-            lon_min, lon_max = min(lons), max(lons)
-            lat_min, lat_max = min(lats), max(lats)
-            c_lon, c_lat = compute_antimeridian_safe_centroid(lons, lats)
-            valid = (
-                all(math.isfinite(v) for v in (lon_min, lon_max, lat_min, lat_max))
-                and (-180.0 <= lon_min <= lon_max <= 180.0)
-                and (-90.0 <= lat_min <= lat_max <= 90.0)
-            )
-        else:
-            gtype = ""
-            lon_min = lat_min = lon_max = lat_max = c_lon = c_lat = None
-            valid = False
-
-        rows.append(
-            {
-                "source_r2_key": source_r2_key,
-                "source_sha256": source_sha256,
-                "feature_index": idx,
-                "feature_id": _extract_feature_id(raw_feat, raw_props),
-                "geometry_type": gtype,
-                "lon_min": lon_min,
-                "lat_min": lat_min,
-                "lon_max": lon_max,
-                "lat_max": lat_max,
-                "centroid_lon": c_lon,
-                "centroid_lat": c_lat,
-                "coords_valid": valid,
-                "properties_json": json.dumps(clean_props, ensure_ascii=False, sort_keys=True),
-                "geometry_json": json.dumps(geojson_geom, ensure_ascii=False),
-            }
-        )
-
+        for i, (feat, props, _) in enumerate(features)
+        if not present[i] or geometries[i]
+    ]
     out_df = pd.DataFrame(rows, columns=list(GEOJSON_FEATURES_COLUMNS))
-    if total_repaired > 0:
-        out_df.attrs["repaired_invalid_geometries"] = total_repaired
-    if total_unrepairable > 0:
-        out_df.attrs["dropped_unrepairable_geometries"] = total_unrepairable
-    if truncation_gap is not None:
-        out_df.attrs["source_gaps"] = [truncation_gap]
-        out_df.attrs["exceeded_transfer_limit"] = True
-    return out_df
+    if stats["repaired_count"]:
+        out_df.attrs["repaired_invalid_geometries"] = stats["repaired_count"]
+    if stats["unrepairable_count"]:
+        out_df.attrs["dropped_unrepairable_geometries"] = stats["unrepairable_count"]
+    return annotate_arcgis_truncation(out_df, obj, source_r2_key, len(features))
 
 
 def _dedup_table_columns(raw_cols: Sequence[Any]) -> list[str]:
@@ -1699,197 +1572,6 @@ def _serialize_cell(val: Any, drop_norm: frozenset[str]) -> str:
     if isinstance(val, float) and math.isnan(val):
         return ""
     return str(val)
-
-
-def _flatten_row_dicts(
-    records: Sequence[dict[str, Any]],
-    *,
-    drop_norm: frozenset[str],
-) -> list[dict[str, Any]]:
-    """Unwrap Esri/JSON:API ``attributes`` dicts when rows are wrapper envelopes."""
-    out: list[dict[str, Any]] = []
-    for rec in records:
-        if not isinstance(rec, dict):
-            continue
-        if isinstance(rec.get("attributes"), dict) and set(rec.keys()).issubset(
-            {"attributes", "geometry", "id", "type", "links", "relationships"}
-        ):
-            flat: dict[str, Any] = {}
-            if "id" in rec:
-                flat["id"] = rec["id"]
-            if "type" in rec:
-                flat["type"] = rec["type"]
-            flat.update(rec["attributes"])
-            if "relationships" in rec:
-                flat["relationships"] = rec["relationships"]
-            out.append(_scrub_nested_drop_keys(flat, drop_norm))
-        else:
-            out.append(_scrub_nested_drop_keys(rec, drop_norm))
-    return out
-
-
-def _maybe_parse_json_cell(val: Any) -> Any:
-    """Decode JSON-encoded dict/list string values cleanly, leaving other values unchanged."""
-    if not isinstance(val, str):
-        return val
-    stripped = val.strip()
-    if len(stripped) < 2 or stripped[0] not in ("{", "["):
-        return val
-    try:
-        return json.loads(stripped)
-    except json.JSONDecodeError:
-        return val
-
-
-def _unwrap_nested_dict_to_rows(
-    val: dict[str, Any],
-    *,
-    drop_norm: frozenset[str],
-    _depth: int,
-) -> list[dict[str, Any]] | None:
-    """Unwrap a nested dict that is a map-of-records, dict-of-lists, or wrapper dict."""
-    if not val or _depth >= 4:
-        return None
-    # 1. Map-of-records: {"SITE_1": {"name": ...}, "SITE_2": {"name": ...}}
-    dict_vals = [(k, v) for k, v in val.items() if isinstance(v, dict) and v]
-    if len(dict_vals) >= 2 and (len(dict_vals) / max(len(val), 1)) >= 0.6:
-        first_keys = set(dict_vals[0][1].keys())
-        overlap = sum(1 for _, v in dict_vals[1:12] if set(v.keys()) & first_keys)
-        if overlap >= max(1, min(len(dict_vals) - 1, 11) // 2):
-            return _flatten_row_dicts(
-                [{"_record_key": str(k), **v} for k, v in dict_vals],
-                drop_norm=drop_norm,
-            )
-
-    # 2. Homogeneous dict-of-list[dict] partitions: {"Kent": [{...}], "Sussex": [{...}]}
-    list_entries: list[tuple[str, list[dict[str, Any]]]] = []
-    for k, v in val.items():
-        if isinstance(v, list) and v:
-            dict_items = [r for r in v if isinstance(r, dict)]
-            if dict_items and len(dict_items) >= len(v) // 2:
-                list_entries.append((str(k), dict_items))
-    if len(list_entries) >= 2:
-        ref_keys = set(list_entries[0][1][0].keys())
-        compat = [
-            entry
-            for entry in list_entries
-            if ref_keys
-            and (
-                len(ref_keys & set(entry[1][0].keys()))
-                / max(len(ref_keys | set(entry[1][0].keys())), 1)
-            )
-            >= 0.5
-        ]
-        if len(compat) >= 2:
-            merged: list[dict[str, Any]] = []
-            for part_k, items in compat:
-                for rec in _flatten_row_dicts(items, drop_norm=drop_norm):
-                    merged.append(
-                        {"_partition_key": part_k, **rec} if "_partition_key" not in rec else rec
-                    )
-            if len(merged) >= 2:
-                return merged
-
-    # 3. Recursive wrapper dict (e.g. {"meta": ..., "payload": {"history": [...]}})
-    rec = _try_unwrap_singleton_row([val], drop_norm=drop_norm, _depth=_depth + 1)
-    if rec is not None and len(rec[1]) >= 2:
-        return rec[1]
-    return None
-
-
-def _try_unwrap_singleton_row(
-    flat_rows: list[dict[str, Any]],
-    *,
-    drop_norm: frozenset[str],
-    _depth: int,
-) -> tuple[list[str], list[dict[str, Any]]] | None:
-    """Unwrap a 1-row wrapper dict by selecting its largest nested relational child table.
-
-    Evaluates ALL candidate nested ``list[dict]``, array-of-arrays, map-of-records ``dict``,
-    nested wrapper ``dict``, and JSON-stringified collection keys in ``only_row`` (never
-    short-circuiting on ``_TABULAR_WRAPPER_KEYS`` order) and breaks ties by
-    ``_TABULAR_WRAPPER_KEYS`` rank, then dict order. Attaches scalar parent fields onto each
-    child row (prefixing ``parent_`` on key collision). Leaves plain ``list[scalar]`` and
-    unstructured scalar dicts untouched so oversized blobs still fail closed.
-    """
-    if len(flat_rows) != 1 or not isinstance(flat_rows[0], dict) or _depth >= 4:
-        return None
-    only_row = flat_rows[0]
-    wrapper_rank_map = {k: idx for idx, k in enumerate(_TABULAR_WRAPPER_KEYS)}
-    fallback_rank = len(_TABULAR_WRAPPER_KEYS)
-
-    best_score: tuple[int, int, int] | None = None
-    best_rows: list[dict[str, Any]] | None = None
-
-    for ord_idx, (k, raw_val) in enumerate(only_row.items()):
-        val = (
-            _scrub_nested_drop_keys(_maybe_parse_json_cell(raw_val), drop_norm)
-            if isinstance(raw_val, str)
-            else raw_val
-        )
-        cand_rows: list[dict[str, Any]] | None = None
-
-        if isinstance(val, list) and val:
-            dict_items = [r for r in val if isinstance(r, dict)]
-            if dict_items and len(dict_items) >= len(val) // 2:
-                flat_cand = _flatten_row_dicts(dict_items, drop_norm=drop_norm)
-                if len(flat_cand) == 1:
-                    rec = _try_unwrap_singleton_row(
-                        flat_cand, drop_norm=drop_norm, _depth=_depth + 1
-                    )
-                    if rec is not None:
-                        cand_rows = rec[1]
-                elif len(flat_cand) >= 2:
-                    cand_rows = flat_cand
-            elif (
-                len(val) >= 3
-                and all(isinstance(r, list) for r in val[: min(5, len(val))])
-                and val[0]
-                and all(isinstance(h, str) and h.strip() for h in val[0])
-            ):
-                headers = [str(h).strip() for h in val[0]]
-                cand_rows = [
-                    {
-                        headers[i]: (row[i] if i < len(row) else "")
-                        for i in range(len(headers))
-                        if normalize_policy_col_name(headers[i]) not in drop_norm
-                    }
-                    for row in val[1:]
-                    if isinstance(row, list)
-                ]
-        elif isinstance(val, dict) and val:
-            cand_rows = _unwrap_nested_dict_to_rows(val, drop_norm=drop_norm, _depth=_depth)
-
-        if cand_rows is None or len(cand_rows) < 2:
-            continue
-        rank = wrapper_rank_map.get(str(k), fallback_rank)
-        score = (len(cand_rows), -rank, -ord_idx)
-        if best_score is None or score > best_score:
-            best_score = score
-            best_rows = cand_rows
-
-    if best_rows is None:
-        return None
-
-    parent_scalars = {
-        k: v
-        for k, v in only_row.items()
-        if not isinstance(v, (dict, list))
-        and not (isinstance(v, str) and v.lstrip().startswith(("{", "[")))
-    }
-    if not parent_scalars:
-        cols = list(dict.fromkeys(k for r in best_rows for k in r))
-        return cols, best_rows
-    enriched: list[dict[str, Any]] = []
-    for child in best_rows:
-        merged = dict(child)
-        for pk, pv in parent_scalars.items():
-            dest_k = pk if pk not in merged else f"parent_{pk}"
-            if dest_k not in merged:
-                merged[dest_k] = pv
-        enriched.append(merged)
-    cols = list(dict.fromkeys(k for r in enriched for k in r))
-    return cols, enriched
 
 
 def _is_big_local_snapshot_dict(rec: dict[str, Any]) -> bool:
@@ -2314,69 +1996,9 @@ def _extract_tabular_records(
             cols = list(dict.fromkeys(k for r in topo_rows for k in r))
             return cols, topo_rows, False
 
-    # 3. BEA API JSON: {"BEAAPI": {"Results": {"Data"|"ParamValue": [...] | {...}}}}
-    bea = cleaned_obj.get("BEAAPI")
-    if isinstance(bea, dict):
-        res = bea.get("Results")
-        if isinstance(res, dict):
-            for bea_key in ("Data", "ParamValue"):
-                raw_bea = res.get(bea_key)
-                if isinstance(raw_bea, dict):
-                    raw_bea = [raw_bea]
-                if isinstance(raw_bea, list):
-                    dict_rows = [r for r in raw_bea if isinstance(r, dict)]
-                    if dict_rows:
-                        cols = list(dict.fromkeys(k for r in dict_rows for k in r))
-                        return cols, dict_rows, False
-        elif isinstance(res, list):
-            bea_rows: list[dict[str, Any]] = []
-            for block in res:
-                if isinstance(block, dict):
-                    for bea_key in ("Data", "ParamValue"):
-                        raw_bea = block.get(bea_key)
-                        if isinstance(raw_bea, dict):
-                            raw_bea = [raw_bea]
-                        if isinstance(raw_bea, list):
-                            bea_rows.extend(r for r in raw_bea if isinstance(r, dict))
-            if bea_rows:
-                cols = list(dict.fromkeys(k for r in bea_rows for k in r))
-                return cols, bea_rows, False
-
-    # 4. Nested envelopes: HUD USPS crosswalk, FVAP reportsData.data, CKAN, Solr, etc.
-    for outer_k, inner_k in (
-        ("data", "results"),
-        ("data", "records"),
-        ("data", "items"),
-        ("data", "rows"),
-        ("reportsData", "data"),
-        ("result", "records"),
-        ("result", "resources"),
-        ("result", "results"),
-        ("response", "docs"),
-        ("response", "results"),
-    ):
-        outer = cleaned_obj.get(outer_k)
-        if isinstance(outer, dict) and isinstance(outer.get(inner_k), list):
-            dict_rows = [r for r in outer[inner_k] if isinstance(r, dict)]
-            if dict_rows:
-                flat_rows = _flatten_row_dicts(dict_rows, drop_norm=drop_norm)
-                unwrapped = _try_unwrap_singleton_row(flat_rows, drop_norm=drop_norm, _depth=_depth)
-                if unwrapped is not None:
-                    return unwrapped[0], unwrapped[1], False
-                cols = list(dict.fromkeys(k for r in flat_rows for k in r))
-                return cols, flat_rows, False
-
-    # 5. Dominant named list[dict] wrapper (incl. "history" for DE traffic)
-    for key in _TABULAR_WRAPPER_KEYS:
-        val = cleaned_obj.get(key)
-        if isinstance(val, list) and val and isinstance(val[0], dict):
-            dict_rows = [r for r in val if isinstance(r, dict)]
-            flat_rows = _flatten_row_dicts(dict_rows, drop_norm=drop_norm)
-            unwrapped = _try_unwrap_singleton_row(flat_rows, drop_norm=drop_norm, _depth=_depth)
-            if unwrapped is not None:
-                return unwrapped[0], unwrapped[1], False
-            cols = list(dict.fromkeys(k for r in flat_rows for k in r))
-            return cols, flat_rows, False
+    named = select_wrapper_records(cleaned_obj, drop_norm=drop_norm, depth=_depth)
+    if named is not None:
+        return list(dict.fromkeys(k for row in named for k in row)), named, False
 
     # 5b. Concatenate homogeneous multi-state / partitioned dicts of list[dict]
     # (groups ALL compatible entries by schema Jaccard >= 0.5 and picks the largest group,
@@ -2572,49 +2194,39 @@ def parse_structured_json_table(
         if drop_norm and raw_cols:
             raw_cols = [k for k in raw_cols if normalize_policy_col_name(k) not in drop_norm]
     if not records or not raw_cols:
-        return pd.DataFrame()
+        return annotate_arcgis_truncation(pd.DataFrame(), obj, source_r2_key, 0)
 
-    serialized_rows = [
-        {col: _serialize_cell(rec.get(col), drop_norm) for col in raw_cols} for rec in records
-    ]
+    # Flat row lists already go through the runner's column policy. Unwrapping can expose
+    # additional keys inside nested values that would otherwise become opaque JSON strings.
     if (
-        len(serialized_rows) == 1
-        and reject_oversized_single_row_bytes is not None
-        and reject_oversized_single_row_bytes > 0
+        isinstance(obj, dict)
+        or len(records) != len(obj)
+        or any(isinstance(v, (dict, list)) for row in records for v in row.values())
     ):
-        for col, cell_val in serialized_rows[0].items():
-            rec_val = records[0].get(col)
-            if isinstance(rec_val, (dict, list)):
-                byte_len = len(cell_val.encode("utf-8"))
-                if byte_len > reject_oversized_single_row_bytes:
+        assert_records_clean(records)
+
+    if len(records) * len(raw_cols) > MAX_TABLE_CELLS:
+        raise ValueError("json_table_exceeds_cell_limit")
+    # Build columns directly instead of duplicating every observation as another record dict.
+    df = pd.DataFrame(
+        {col: [_serialize_cell(rec.get(col), drop_norm) for rec in records] for col in raw_cols}
+    )
+    if len(df) == 1 and reject_oversized_single_row_bytes:
+        for col in raw_cols:
+            if isinstance(records[0].get(col), (dict, list)):
+                byte_len = len(df.at[0, col].encode("utf-8"))
+                if 0 < reject_oversized_single_row_bytes < byte_len:
                     raise ValueError(
                         f"oversized_single_row_json_blob:col={col}:bytes={byte_len}"
                         f">{reject_oversized_single_row_bytes}:{source_r2_key}"
                     )
 
-    df = pd.DataFrame(serialized_rows, columns=raw_cols)
-    df.columns = _dedup_table_columns(list(df.columns))
-
-    # Attach standardized provenance columns cleanly without overwriting data columns.
-    prov = pd.DataFrame(
-        {
-            "_source_r2_key": [source_r2_key] * len(df),
-            "_source_sha256": [source_sha256] * len(df),
-            "_source_group": [source_group] * len(df),
-            "_source_trust": [source_trust] * len(df),
-        }
-    )
-    existing_prov = [c for c in prov.columns if c in df.columns]
-    if existing_prov:
-        df = df.drop(columns=existing_prov)
-    out_df = pd.concat([df.reset_index(drop=True), prov], axis=1)
-    truncation_gap = detect_arcgis_truncation(
-        obj, source_r2_key=source_r2_key, feature_count=len(out_df)
-    )
-    if truncation_gap is not None:
-        out_df.attrs["source_gaps"] = [truncation_gap]
-        out_df.attrs["exceeded_transfer_limit"] = True
-    return out_df
+    df.columns = _dedup_table_columns(raw_cols)
+    df["_source_r2_key"] = source_r2_key
+    df["_source_sha256"] = source_sha256
+    df["_source_group"] = source_group
+    df["_source_trust"] = source_trust
+    return annotate_arcgis_truncation(df, obj, source_r2_key, len(df))
 
 
 def _is_arcgis_service_catalog(obj: Any) -> bool:
