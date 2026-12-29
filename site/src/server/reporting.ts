@@ -216,6 +216,7 @@ export function buildMissingFinding(store: CoreStore): FindingDetail | null {
     },
     basis,
     checks,
+    secondSource: null,
     context: [
       {
         id: 'known-errors',

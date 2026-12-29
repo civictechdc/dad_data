@@ -471,16 +471,11 @@ export function VendorLedger({ rows, portalCount, grantLinks = [], courtCases = 
           className={`dd-card p-4 sm:p-5 space-y-3 border-l-4 border-l-[var(--blue)] ${mobileTab === 'cash' ? 'block' : 'hidden sm:block'}`}
           data-testid="vendor-cash-panel"
         >
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <div>
-              <p className="eyebrow m-0 mb-0.5">From public checkbooks</p>
-              <h3 id={cashHeadingId} className="font-serif text-[20px] font-semibold m-0">
-                {model.actualPayments.label}
-              </h3>
-            </div>
-            <div className="font-mono-data text-[20px] font-semibold text-[var(--ink)]">
-              {fmtUsd(model.actualPayments.totalUsd)}
-            </div>
+          <div>
+            <p className="eyebrow m-0 mb-0.5">From public checkbooks</p>
+            <h3 id={cashHeadingId} className="font-serif text-[20px] font-semibold m-0">
+              {model.actualPayments.label}
+            </h3>
           </div>
           <VendorRowsTable rows={model.actualPayments.rows} caption={model.actualPayments.label} />
         </section>
@@ -493,16 +488,11 @@ export function VendorLedger({ rows, portalCount, grantLinks = [], courtCases = 
           className={`dd-card p-4 sm:p-5 space-y-3 border-l-4 border-l-[var(--orange)] ${mobileTab === 'ceiling' ? 'block' : 'hidden sm:block'}`}
           data-testid="vendor-ceiling-panel"
         >
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <div>
-              <p className="eyebrow m-0 mb-0.5">The most a contract allows</p>
-              <h3 id={ceilingHeadingId} className="font-serif text-[20px] font-semibold m-0">
-                {model.contractCeilings.label}
-              </h3>
-            </div>
-            <div className="font-mono-data text-[20px] font-semibold text-[var(--orange-deep)]">
-              {fmtUsd(model.contractCeilings.totalUsd)}
-            </div>
+          <div>
+            <p className="eyebrow m-0 mb-0.5">The most a contract allows</p>
+            <h3 id={ceilingHeadingId} className="font-serif text-[20px] font-semibold m-0">
+              {model.contractCeilings.label}
+            </h3>
           </div>
           <VendorRowsTable
             rows={model.contractCeilings.rows}

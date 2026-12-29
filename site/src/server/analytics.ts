@@ -801,7 +801,8 @@ export function formatPolicyRuleValue(raw: unknown, daysRaw?: unknown, policyKey
   const days = cleanNumeric(daysRaw);
   if (days !== null && days > 0) {
     const count = `${Math.round(days)} ${Math.round(days) === 1 ? 'day' : 'days'}`;
-    return `${base} (${count})`;
+    // The days to fix a ballot run from Election Day. Nothing says what other counts of days run from.
+    return /cure/.test(key) ? `${base}, until ${count} after Election Day` : `${base} (${count})`;
   }
   return base;
 }

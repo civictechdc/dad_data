@@ -27,21 +27,12 @@ export const ACT1_COPY = {
   heading: 'Did ballots from far away arrive late?',
   signatureCheckHeading: 'How often did signatures fail to match?',
   privacyHeading: 'Small groups hidden to protect voter privacy',
-  exposureModes: {
-    mail_weighted: 'Distance and mail use',
-    raw_route: 'Distance only',
-  },
-  exposureHeadingLabels: {
-    mail_weighted: 'distance from a mail plant and mail use',
-    raw_route: 'distance from a mail plant',
-  },
   adjustmentModes: {
     unadjusted: 'Show reported rates',
     controlled: 'Account for county and first-time mail voting',
   },
 } as const;
 
-export type MailExposureMode = 'mail_weighted' | 'raw_route';
 export type CureAdjustmentMode = 'unadjusted' | 'controlled';
 export type MailDeadlineRule = 'receipt' | 'postmark';
 
@@ -64,8 +55,7 @@ export interface CountyMailExposureRow {
   readonly signatureMismatchRate: number | null;
 }
 
-export interface RankedCountyMailExposure extends CountyMailExposureRow {
-  readonly exposureScore: number | null;
+export interface CountyMailTrip extends CountyMailExposureRow {
   readonly isOver50Miles: boolean;
 }
 
@@ -162,7 +152,6 @@ export interface Act1MailEssayInput {
   readonly ncRaceRows: readonly NcMailRaceInputRow[];
   readonly ncElectionYear?: number | null;
   readonly upstreamSuppressedGroupCount?: number;
-  readonly exposureMode?: MailExposureMode;
   readonly adjustmentMode?: CureAdjustmentMode;
   readonly nationalNoCureSummary?: NationalNoCureSummary | null;
   readonly electionYear?: number;
@@ -173,15 +162,11 @@ export interface Act1MailEssayModel {
   readonly signatureCheckHeading: string;
   readonly privacyHeading: string;
   readonly ncElectionYear: number | null;
-  readonly exposureMode: MailExposureMode;
   readonly adjustmentMode: CureAdjustmentMode;
-  readonly exposureModeLabel: string;
-  readonly exposureModeHeadingLabel: string;
   readonly adjustmentModeLabel: string;
   readonly leadInsight: string;
   readonly cells: readonly DeadlineDistanceCell[];
-  readonly top15Lollipop: readonly RankedCountyMailExposure[];
-  readonly allCountiesRanked: readonly RankedCountyMailExposure[];
+  readonly countiesByName: readonly CountyMailTrip[];
   readonly cureDumbbellRows: readonly CureGapDumbbellRow[];
   readonly suppressedRaceRows: readonly NcMailRaceSuppressedRow[];
   readonly suppressedGroupCount: number;
@@ -200,6 +185,10 @@ export function assertPlainEnglishEssayCopy(text: string): void {
   }
 }
 
+/** Two rates this close together, as a share of the lower one, say little about a rule. */
+const SMALL_GAP = 0.25;
+const per100 = (rate: number) => (rate * 100).toFixed(1);
+
 function clampUnit(value: number): number {
   if (!Number.isFinite(value)) return 0;
   return Math.max(0, Math.min(1, value));
@@ -215,9 +204,9 @@ export function pairedBallotRate(n: number | null, d: number | null): number | n
 
 /** Looks up county mail-hub exposure by 5-digit ZIP, 3-digit prefix or county name. */
 export function lookupZipMailExposure(
-  counties: readonly RankedCountyMailExposure[],
+  counties: readonly CountyMailTrip[],
   rawQuery: string,
-): readonly RankedCountyMailExposure[] {
+): readonly CountyMailTrip[] {
   const q = rawQuery.trim().toLowerCase();
   if (!q) return [];
   const digits = q.replace(/\D/g, '');
@@ -234,7 +223,7 @@ export function lookupZipMailExposure(
 }
 
 /** Missing outcomes can differ by reason. Coverage uses all known returned ballots in this cell. */
-function rejectionCoverage(rows: RankedCountyMailExposure[], field: 'mailLateRejectedCount' | 'mailSignatureRejectedCount') {
+function rejectionCoverage(rows: CountyMailTrip[], field: 'mailLateRejectedCount' | 'mailSignatureRejectedCount') {
   const valid = rows.filter((r) => validPair(r[field], r.mailReturnedCount));
   const paired = sumPairedRatio(valid, (r) => r[field], (r) => r.mailReturnedCount);
   const totalReturned = rows.reduce((sum, r) => sum + (validPair(0, r.mailReturnedCount) ? r.mailReturnedCount! : 0), 0);
@@ -246,7 +235,7 @@ function rejectionCoverage(rows: RankedCountyMailExposure[], field: 'mailLateRej
 }
 
 /** The same comparisons work within a state and across all reporting counties. */
-export function buildDeadlineCells(ranked: readonly RankedCountyMailExposure[]): DeadlineDistanceCell[] {
+export function buildDeadlineCells(ranked: readonly CountyMailTrip[]): DeadlineDistanceCell[] {
   const cellDefs: ReadonlyArray<{
     readonly id: string;
     readonly deadlineRule: MailDeadlineRule;
@@ -333,11 +322,10 @@ export function lateByDistance(cells: readonly DeadlineDistanceCell[]): string |
 
 /** Builds the complete Act 1 (Mail Voting) view model from county exposure and NC race rows. */
 export function buildAct1MailEssay(input: Act1MailEssayInput): Act1MailEssayModel {
-  const exposureMode: MailExposureMode = input.exposureMode ?? 'mail_weighted';
   const adjustmentMode: CureAdjustmentMode = input.adjustmentMode ?? 'unadjusted';
   const national = input.nationalNoCureSummary ?? null;
 
-  const ranked: RankedCountyMailExposure[] = input.counties
+  const counties: CountyMailTrip[] = input.counties
     .map((c) => {
       const distanceMiles = Number.isFinite(c.distanceMiles) && c.distanceMiles >= 0 ? c.distanceMiles : 0;
       const rtoShare = clampUnit(c.rtoGt50MiShare);
@@ -350,12 +338,11 @@ export function buildAct1MailEssay(input: Act1MailEssayInput): Act1MailEssayMode
         lateRejectionRate: pairedBallotRate(c.mailLateRejectedCount, c.mailReturnedCount),
         signatureMismatchRate: pairedBallotRate(c.mailSignatureRejectedCount, c.mailReturnedCount),
         isOver50Miles: distanceMiles > 50 || rtoShare >= 0.5,
-        exposureScore: exposureMode === 'raw_route' ? rtoShare : mailShare === null ? null : rtoShare * mailShare,
       };
     })
-    .sort((a, b) => (b.exposureScore ?? -1) - (a.exposureScore ?? -1) || a.countyFips.localeCompare(b.countyFips));
+    .sort((a, b) => a.countyName.localeCompare(b.countyName) || a.stateAbbr.localeCompare(b.stateAbbr) || a.countyFips.localeCompare(b.countyFips));
 
-  const cells = buildDeadlineCells(ranked);
+  const cells = buildDeadlineCells(counties);
 
   const suppression = applyK11CureSuppression(input.ncRaceRows, K_SUPPRESSION_THRESHOLD);
   const byRace = new Map<
@@ -401,10 +388,10 @@ export function buildAct1MailEssay(input: Act1MailEssayInput): Act1MailEssayMode
     .sort((a, b) => a.activeCureRate - b.activeCureRate || a.race.localeCompare(b.race));
 
   const leadInsight = national
-    ? `In ${national.year}, offices in ${national.noCureStateCount} states without a rule letting voters fix a ballot problem rejected ` +
-      `${(national.noCureRejectionRate * 100).toFixed(2)}% of returned mail ballots. ` +
-      `Where voters could fix a problem, offices rejected ${(national.cureStateRejectionRate * 100).toFixed(2)}%. ` +
-      (national.noCureRatio === null ? '' : `The first rate was ${national.noCureRatio.toFixed(2)}× the second.`)
+    ? `In ${national.year}, offices rejected ${per100(national.noCureRejectionRate)} of every 100 returned mail ballots in the ` +
+      `${national.noCureStateCount} states without a rule letting voters fix a ballot problem. ` +
+      `In the states that let voters fix one, they rejected ${per100(national.cureStateRejectionRate)}.` +
+      (national.noCureRatio !== null && Math.abs(national.noCureRatio - 1) < SMALL_GAP ? ' That is a small difference.' : '')
     : 'We lack comparable reports for states with and without a rule letting voters fix a ballot problem.';
 
   const ncElectionYear =
@@ -416,15 +403,11 @@ export function buildAct1MailEssay(input: Act1MailEssayInput): Act1MailEssayMode
     signatureCheckHeading: ACT1_COPY.signatureCheckHeading,
     privacyHeading: ACT1_COPY.privacyHeading,
     ncElectionYear,
-    exposureMode,
     adjustmentMode,
-    exposureModeLabel: ACT1_COPY.exposureModes[exposureMode],
-    exposureModeHeadingLabel: ACT1_COPY.exposureHeadingLabels[exposureMode],
     adjustmentModeLabel: ACT1_COPY.adjustmentModes[adjustmentMode],
     leadInsight,
     cells,
-    top15Lollipop: ranked.filter((c) => c.exposureScore !== null).slice(0, 15),
-    allCountiesRanked: ranked,
+    countiesByName: counties,
     cureDumbbellRows,
     suppressedRaceRows: suppression.rows,
     suppressedGroupCount: upstreamSuppressed + suppression.suppressedRowCount,

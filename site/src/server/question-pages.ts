@@ -35,7 +35,9 @@ import {
   usableIn,
 } from './core-store.js';
 import { caseSummary } from './case-summaries.js';
+import { FINDING_RULES } from './finding-parts.js';
 import { MISSING_LABEL } from './missing.js';
+import { paperlessSeries } from './paperless.js';
 import type { RateKey } from './offices.js';
 import { loadCheckTests } from './sources.js';
 import { buildStateReportingSummary } from './reporting.js';
@@ -245,6 +247,15 @@ export function provisionalSentence({ yr, provisional, provisionalShare }: Total
 }
 
 /** One or two sentences that open a page, built from the national totals. */
+/** How common paperless machines were at the start of the survey's recent years and are now. Only two real shares make a comparison. */
+export function paperlessThenAndNow(store: Pick<CoreStore, 'statesByAbbr' | 'mart5ByStateYear' | 'availableYears' | 'equipmentYear'>): string {
+  const years = store.availableYears.filter((y) => y <= store.equipmentYear).slice(0, FINDING_RULES.patternElections).sort((a, b) => a - b);
+  const known = paperlessSeries(store, years).filter((s) => s.value !== null);
+  const [first, last] = [known[0], known.at(-1)];
+  if (!first || !last || first === last) return '';
+  return `Of the offices that answered the federal survey, ${perHundredShort(first.value!)} had such machines in ${first.year} and ${perHundredShort(last.value!)} in ${last.year}.`;
+}
+
 function introFor(slug: string, t: Totals, store: CoreStore): string {
   switch (slug) {
     case 'mail':
@@ -255,7 +266,8 @@ function introFor(slug: string, t: Totals, store: CoreStore): string {
       return t.removed.rate === null
         ? 'See how many people were taken off the voter list, and where.'
         : `In the two years before the ${t.yr} election, ${perHundred(t.removed.rate)} registered voters were taken off the list.` +
-            (t.movedOrDied.rate !== null ? ` Of those, ${perHundredShort(t.movedOrDied.rate)} had moved or died, where offices gave that reason.` : '');
+            (t.movedOrDied.rate !== null ? ` Of those, ${perHundredShort(t.movedOrDied.rate)} had moved or died, where offices gave that reason.` : '') +
+            (t.notVoting.rate !== null ? ` About ${perHundredShort(t.notVoting.rate)} hadn't answered a mailed address check and then hadn't voted, where offices gave that one.` : '');
     case 'provisional': {
       const prov = provisionalSentence(t);
       return prov
@@ -275,8 +287,9 @@ function introFor(slug: string, t: Totals, store: CoreStore): string {
       return [
         load !== null ? `In ${t.yr}, the typical county had one poll worker for every ${Math.round(load)} people who voted in person.` : '',
         t.dre.standaloneTotal > 0
-          ? `In ${store.equipmentYear}, ${countOf(t.dre.standaloneTotal, 'election office')} in ${joinWithLimit(names, 3)} still used machines that keep no paper record.`
+          ? `${load !== null && store.equipmentYear === t.yr ? 'That year' : `In ${store.equipmentYear}`}, ${countOf(t.dre.standaloneTotal, 'election office')} in ${joinWithLimit(names, 3)} still used machines that keep no paper record.`
           : `In ${store.equipmentYear}, no place relied on machines that keep no paper record.`,
+        paperlessThenAndNow(store),
       ]
         .filter(Boolean)
         .join(' ');

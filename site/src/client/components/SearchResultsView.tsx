@@ -62,7 +62,7 @@ export function SearchResultsView({ data }: { data: SearchResponse }) {
       {data.query && data.totalCount === 0 && !(data.liveRows?.rows.length) && (
         <div className="dd-card p-6">
           <p className="m-0 text-[16px] text-[var(--ink-soft)]">
-            Nothing matched “{data.query}”. Try a county or state name, or one word such as{' '}
+            Nothing matched “{data.query}”. Try a county or state name, a city's ZIP code, or one word such as{' '}
             <em>mail</em> or <em>removed</em>.
           </p>
         </div>
@@ -77,6 +77,7 @@ export function SearchResultsView({ data }: { data: SearchResponse }) {
           <h2 id="res-places" className="font-serif text-[24px] font-semibold m-0 mb-3">
             Places ({data.groups.places.length})
           </h2>
+          {data.placesNote && <p className="text-[15px] text-[var(--ink-soft)] mt-0 mb-3">{data.placesNote}</p>}
           <div className="tile-grid-responsive">
             {data.groups.places.map((p) => (
               <Link

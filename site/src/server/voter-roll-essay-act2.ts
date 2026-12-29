@@ -248,7 +248,7 @@ export function buildAct2VoterRollEssay(input: Act2VoterRollInput): Act2VoterRol
         year: row.year,
         filedUnreturned: row.confnotcUnret,
         filedTotalSent: row.confnotcTot,
-        plainExplanation: `${row.stateName} reported ${row.confnotcUnret.toLocaleString('en-US')} unreturned notices out of ${row.confnotcTot.toLocaleString('en-US')} notices sent in ${row.year}. We keep the filed count visible and exclude it from unreturned-share totals.`,
+        plainExplanation: `${row.stateName} reported ${row.confnotcUnret.toLocaleString('en-US')} unreturned notices out of ${row.confnotcTot.toLocaleString('en-US')} notices sent in ${row.year}.`,
       });
     }
     for (const c of row.impossibleCounties ?? []) {
@@ -260,7 +260,7 @@ export function buildAct2VoterRollEssay(input: Act2VoterRollInput): Act2VoterRol
         year: row.year,
         filedUnreturned: c.filedUnreturned,
         filedTotalSent: c.filedTotalSent,
-        plainExplanation: `${c.countyName}, ${row.stateName} reported ${c.filedUnreturned.toLocaleString('en-US')} unanswered notices out of ${c.filedTotalSent.toLocaleString('en-US')} sent in ${row.year}. We leave both counts out of the unanswered share.`,
+        plainExplanation: `${c.countyName}, ${row.stateName} reported ${c.filedUnreturned.toLocaleString('en-US')} unanswered notices out of ${c.filedTotalSent.toLocaleString('en-US')} sent in ${row.year}.`,
       });
     }
   }

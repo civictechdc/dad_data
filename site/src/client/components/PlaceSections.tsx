@@ -185,7 +185,7 @@ export function RulesCard({
   return (
     <section aria-labelledby="rules-heading" className="dd-card p-6">
       <h2 id="rules-heading" className="font-serif text-[24px] font-semibold m-0 mb-4">
-        What are the rules here?
+        What were the rules in {year}?
       </h2>
       {rules.length === 0 ? (
         <p className="text-[14px] text-[var(--ink-soft)] m-0">We have no record of {stateName}'s voting rules for the {year} election.</p>
@@ -195,12 +195,15 @@ export function RulesCard({
             {rules.map((r) => (
               <div key={r.label} className="py-3 flex flex-col sm:flex-row sm:justify-between gap-1">
                 <dt className="text-[14px] font-medium text-[var(--ink-soft)]">{r.label}</dt>
-                <dd className="m-0 text-[14px] text-[var(--ink)] sm:text-right sm:max-w-[55%]">{r.value}</dd>
+                <dd className="m-0 text-[14px] text-[var(--ink)] sm:text-right sm:max-w-[55%]">
+                  {r.value}
+                  {r.since && <span className="block mt-1 font-medium text-[var(--orange-deep)]">{r.since}</span>}
+                </dd>
               </div>
             ))}
           </dl>
           <p className="text-[13px] text-[var(--ink-muted)] mt-4 mb-0">
-            {stateName} rules in effect for the {year} general election. Sources:{' '}
+            {stateName} rules in effect for the {year} general election{rules.some((r) => r.since) ? ', and what has changed since' : ''}. Sources:{' '}
             {[...new Set(rules.map((r) => r.source))].join(', ')}.{' '}
             <Link to="/topics/laws" className="text-[var(--blue)] underline">
               Rules and court cases in every state

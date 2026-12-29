@@ -82,7 +82,7 @@ export function ChecksAgree({
   finding,
   dark = false,
 }: {
-  finding: Pick<FindingCardSummary, 'checksAgree' | 'checksTotal' | 'checksNoData' | 'outsideAgree' | 'listed'>;
+  finding: Pick<FindingCardSummary, 'kind' | 'checksAgree' | 'checksTotal' | 'checksNoData' | 'outsideAgree' | 'listed'>;
   dark?: boolean;
 }) {
   const { checksAgree: agree, outsideAgree } = finding;

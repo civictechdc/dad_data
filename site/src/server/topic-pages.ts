@@ -457,7 +457,6 @@ async function newTopicSpec(
       const spends = t.counties.flatMap((c) => (c.spendingPerVoter !== null ? [c] : []));
       const typical = computeQuantiles(spends.map((c) => c.spendingPerVoter))?.median ?? null;
       const states = [...new Set(spends.map((c) => nameOf(store, c.stateAbbr)))].sort();
-      const paid = payments.reduce((sum, r) => sum + (cleanNumeric(r.award_or_paid_usd) ?? 0), 0);
       const payers = new Set(payments.map((r) => str(r.jurisdiction_name))).size;
       const byYear = groupSum(grants, (r) => str(r.tax_year), (r) => cleanNumeric(r.total_grant_usd));
       const top = byYear[0];
@@ -481,9 +480,10 @@ async function newTopicSpec(
             technical: states.join(', '),
           },
           {
-            label: 'Paid to election vendors',
-            value: usd(paid),
-            detail: `By ${countOf(payers, 'office')} with a public checkbook, budget years ${yearSpan(payments.map((r) => Number(r.Year)))}`,
+            // Each checkbook covers its own years, so their total means nothing.
+            label: 'Offices with a public checkbook',
+            value: n(payers),
+            detail: `Their payments to election companies are listed below, for budget years ${yearSpan(payments.map((r) => Number(r.Year)))}`,
             technical: 'award_or_paid_basis = cash_disbursement; contract ceilings left out',
           },
           {
@@ -640,9 +640,8 @@ async function panelsFor(
           id: 'mail-speed',
           eyebrow: `Postal Service, matched to ${t.yr}`,
           heading: 'Where did the mail take longest?',
-          text: 'Average days to deliver first-class mail, in the typical county of each state.',
+          text: 'Average days to deliver election mail, in the typical county of each state.',
           bars: onTime.map((s) => ({ label: s.name, value: s.days, formatted: `${s.days.toFixed(1)} days`, to: statePath(s.abbr) })),
-          note: 'This is all first-class mail, not only ballots.',
         },
         ...extraPanels,
       ];
