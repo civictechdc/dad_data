@@ -40,7 +40,11 @@ import zlib
 import pandas as pd
 import pyarrow as pa
 
-from r2_silver_intake.compression_utils import decompress_bytes_if_needed, try_decompress_bytes
+from r2_silver_intake.compression_utils import (
+    DEFAULT_MAX_DECOMPRESSED_BYTES,
+    decompress_bytes_if_needed,
+    try_decompress_bytes,
+)
 from r2_silver_intake.excel_helpers import list_excel_sheets_calamine, read_excel_calamine
 from r2_silver_intake.intake.adapters.cvr_vendor_fixes import (
     ACTIVE_MARKS,
@@ -48,11 +52,14 @@ from r2_silver_intake.intake.adapters.cvr_vendor_fixes import (
     INACTIVE_MARKS,
     WRITE_IN,
     DominionHeaderSpec,
-    UnsafeElectionXML,
+    UnsafeElectionMember,
     ess_contest_columns,
+    ess_header_index,
     guarded_xml_root,
     has_dominion_meta_header,
     is_continuation_header,
+    looks_like_ballot_data,
+    read_election_member,
     reject_incomplete_dominion,
     standard_dominion_header,
     xml_contest_votes,
@@ -802,21 +809,6 @@ def _peek_logical_csv_rows(
     return head_rows, itertools.chain(buf, lines)
 
 
-def _row_looks_like_ballot_data(row: Sequence[str]) -> bool:
-    """Return True when a row looks like ballot-level data (digits/0-1 marks), not a header."""
-    non_empty = [_normalize_cell_ws(_unwrap_excel_formula(c)) for c in row if _normalize_cell_ws(c)]
-    if not non_empty:
-        return False
-    bin_hits = sum(1 for v in non_empty if v in ("0", "1"))
-    if bin_hits >= 2:
-        return True
-    head_digits = sum(1 for c in row[:8] if _normalize_cell_ws(_unwrap_excel_formula(c)).isdigit())
-    if head_digits >= 3:
-        return True
-    num_hits = sum(1 for v in non_empty if v.isdigit())
-    return (num_hits / len(non_empty)) >= 0.50
-
-
 def _classify_dominion_header_block(
     block: Sequence[Sequence[str]],
     *,
@@ -862,12 +854,6 @@ def _classify_dominion_header_block(
     if len(rem2) < 2:
         return None
 
-    # Never allow a ballot data row inside a 5-row header block (e.g., 4-row SLO/El Dorado/Wood
-    # where row 4 is already ballot 1 with digits + 'Vote by Mail' + 0/1 marks!).
-    if n == 5:
-        if any(_row_looks_like_ballot_data(block[i]) for i in rem2):
-            return None
-
     # Score remaining rows to identify contest_row, choice_row, and optional party_row.
     def _vote_for_hits(r: Sequence[str]) -> int:
         return sum(1 for c in r if "vote for=" in c.lower())
@@ -893,9 +879,7 @@ def _classify_dominion_header_block(
         vals = _non_empty_after_meta(block[idx])
         if not vals:
             return None
-        if all(_SHORT_NUM_OR_BIN_RE.match(v) for v in vals) or _row_looks_like_ballot_data(
-            block[idx]
-        ):
+        if all(_SHORT_NUM_OR_BIN_RE.match(v) for v in vals) or looks_like_ballot_data(block[idx]):
             return None
 
     # For 5-row blocks, identify party_row FIRST so repeated short codes ("DEM", "REP", "NON")
@@ -1367,7 +1351,7 @@ def extract_dominion_manifest_prefix(name: str) -> tuple[str, str] | None:
         return None
     if base.endswith((".gz", ".bz2")):
         base = base.rsplit(".", 1)[0]
-    if not base:
+    if not base.endswith(".json"):
         return None
     if "__" in base:
         prefix, tail = base.rsplit("__", 1)
@@ -3054,11 +3038,7 @@ def aggregate_ess_flat_csv(
     if is_unlabeled_binary_cvr_rows(parsed_head):
         raise ValueError("headerless_unlabeled_binary_cvr")
 
-    # Pick first row with >=2 non-empty cells as header (skips single-cell election title banners).
-    hdr_idx = next(
-        (i for i, r in enumerate(parsed_head[:5]) if sum(1 for c in r if c.strip()) >= 2),
-        0,
-    )
+    hdr_idx = ess_header_index(parsed_head)
     header = _strip_header_bom(parsed_head[hdr_idx])
     header_norm = [_norm_header_key(c) for c in header]
     if is_tidy_long_cvr_header(header):
@@ -3473,7 +3453,7 @@ def _load_dominion_event_metadata(zf: zipfile.ZipFile) -> tuple[str, str]:
         base = _member_basename_lower(mname)
         if base == "electioneventmanifest.json":
             try:
-                return parse_dominion_election_event_manifest(zf.read(mname))
+                return parse_dominion_election_event_manifest(read_election_member(zf, mname))
             except KeyError:
                 return "", ""
     return "", ""
@@ -4365,7 +4345,7 @@ def load_dominion_manifest_bundle_from_zip(
     skipped_members: list[dict[str, Any]] | None = None,
     _depth: int = 0,
     _max_depth: int = 2,
-    _max_nested_bytes: int = 256 * 1024 * 1024,
+    _max_nested_bytes: int = DEFAULT_MAX_DECOMPRESSED_BYTES,
 ) -> tuple[tuple[dict[str, str], dict[str, str], dict[str, str], dict[str, str]], tuple[str, str]]:
     """Recursively load Dominion ``*Manifest.json`` lookups + event metadata from a ZIP."""
     contests: dict[str, str] = {}
@@ -4378,7 +4358,7 @@ def load_dominion_manifest_bundle_from_zip(
 
     def _safe_read_manifest(mname: str) -> bytes | None:
         try:
-            return zf.read(mname)
+            return read_election_member(zf, mname)
         except (KeyError, OSError, EOFError, zlib.error, zipfile.BadZipFile) as exc:
             if skipped_members is not None:
                 skipped_members.append({"member": mname, "error": str(exc)})
@@ -4424,10 +4404,8 @@ def load_dominion_manifest_bundle_from_zip(
             if not nl.endswith(".zip"):
                 continue
             try:
-                info = zf.getinfo(mname)
-                if info.file_size > _max_nested_bytes:
-                    continue
-                with zipfile.ZipFile(io.BytesIO(zf.read(mname))) as nzf:
+                nested = read_election_member(zf, mname, limit=_max_nested_bytes)
+                with zipfile.ZipFile(io.BytesIO(nested)) as nzf:
                     (nc, ncand, np, ncg), (nel, nej) = load_dominion_manifest_bundle_from_zip(
                         nzf,
                         skipped_members=skipped_members,
@@ -4471,7 +4449,6 @@ def open_text_lines_from_bytes(data: bytes, *, hint_encoding: str = "") -> list[
     return decode_text_bytes(data, hint_encoding=hint_encoding).splitlines()
 
 
-_MAX_NESTED_ZIP_BYTES = 256 * 1024 * 1024
 _MAX_NESTED_ZIP_DEPTH = 2
 
 
@@ -4551,7 +4528,11 @@ def aggregate_cvr_zip_bytes(
                 continue
             if is_cvr_lookup_member(name):
                 try:
-                    candidacy_lookup.update(load_candidacy_id_lookup(zf.read(name)))
+                    candidacy_lookup.update(
+                        load_candidacy_id_lookup(read_election_member(zf, name))
+                    )
+                except UnsafeElectionMember:
+                    raise
                 except (ValueError, json.JSONDecodeError, OSError, UnicodeDecodeError):
                     continue
 
@@ -4606,10 +4587,7 @@ def aggregate_cvr_zip_bytes(
                 continue
             if nl.endswith(".zip") and _depth < _MAX_NESTED_ZIP_DEPTH:
                 try:
-                    info = zf.getinfo(name)
-                    if info.file_size > _MAX_NESTED_ZIP_BYTES:
-                        continue
-                    nested_bytes = zf.read(name)
+                    nested_bytes = read_election_member(zf, name)
                     # Re-detect nested ZIP vendor format (e.g., San Bernardino Dominion JSON inside
                     # nested Archive NN.zip!).
                     nested_vfmt = vendor_format
@@ -4650,7 +4628,7 @@ def aggregate_cvr_zip_bytes(
                     if not nested_df.empty:
                         frames.append(nested_df)
                 except ValueError as exc:
-                    if isinstance(exc, UnsafeElectionXML) or is_pii_refusal_error(exc):
+                    if isinstance(exc, UnsafeElectionMember) or is_pii_refusal_error(exc):
                         raise
                     continue
                 except (OSError, EOFError, zlib.error, zipfile.BadZipFile):
@@ -4672,7 +4650,9 @@ def aggregate_cvr_zip_bytes(
                 )
             ):
                 try:
-                    raw_member = decompress_bytes_if_needed(zf.read(name))
+                    raw_member = read_election_member(zf, name, decompress=True)
+                except UnsafeElectionMember:
+                    raise
                 except (ValueError, OSError, EOFError, zlib.error, zipfile.BadZipFile):
                     continue
                 if is_excel_payload_bytes(raw_member[:8], r2_key=name):
@@ -4701,10 +4681,10 @@ def aggregate_cvr_zip_bytes(
                 (".xml", ".xml.gz", ".xml.bz2")
             ):
                 try:
-                    raw_xml = decompress_bytes_if_needed(zf.read(name))
+                    raw_xml = read_election_member(zf, name, decompress=True)
                     accumulate_nist_or_hart_xml_into(raw_xml, xml_counts)
                 except ValueError as exc:
-                    if isinstance(exc, UnsafeElectionXML) or is_pii_refusal_error(exc):
+                    if isinstance(exc, UnsafeElectionMember) or is_pii_refusal_error(exc):
                         raise
                     continue
                 except (ET.ParseError, OSError, EOFError, zlib.error, zipfile.BadZipFile):
@@ -4716,7 +4696,7 @@ def aggregate_cvr_zip_bytes(
                 if "manifest" in base:
                     continue
                 try:
-                    raw_json = decompress_bytes_if_needed(zf.read(name))
+                    raw_json = read_election_member(zf, name, decompress=True)
                     hint_label, hint_jur = accumulate_dominion_json_cvr_into(
                         raw_json,
                         dom_raw_counts,
@@ -4727,7 +4707,7 @@ def aggregate_cvr_zip_bytes(
                         counting_group_lookup=cg_map,
                     )
                 except ValueError as exc:
-                    if is_pii_refusal_error(exc):
+                    if isinstance(exc, UnsafeElectionMember) or is_pii_refusal_error(exc):
                         raise
                     continue
                 except (json.JSONDecodeError, OSError, EOFError, zlib.error, zipfile.BadZipFile):
@@ -4760,7 +4740,9 @@ def aggregate_cvr_zip_bytes(
                         with zf.open(name) as member:
                             if b"%PDF-" in member.read(1024):
                                 continue
-                    raw_member = decompress_bytes_if_needed(zf.read(name))
+                    raw_member = read_election_member(zf, name, decompress=True)
+                except UnsafeElectionMember:
+                    raise
                 except (ValueError, OSError, EOFError, zlib.error):
                     continue
                 _append_delimited_member(raw_member, require_dominion=nl.endswith(".pdf"))

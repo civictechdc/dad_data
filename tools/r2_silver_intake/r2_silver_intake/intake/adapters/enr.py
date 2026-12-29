@@ -17,13 +17,16 @@ import zipfile
 import pandas as pd
 import pyarrow as pa
 
-from r2_silver_intake.intake.adapters.cvr_vendor_fixes import guarded_xml_root
+from r2_silver_intake.intake.adapters.cvr_vendor_fixes import guarded_xml_root, read_election_member
 from r2_silver_intake.intake.adapters.enr_grain import (
+    SUBORDINATE_LEVELS,
+    EnhancedVotingSection,
     _infer_jurisdiction_level,
     assign_choice_ids,
     mark_enhancedvoting_summaries,
     normalize_reporting_grain,
 )
+from r2_silver_intake.intake.adapters.enr_grain import reporting_view as reporting_view
 
 ELECTION_RESULTS_ARROW_SCHEMA: pa.Schema = pa.schema(
     [
@@ -103,7 +106,7 @@ def finalize_enr_frame(rows_or_df: pd.DataFrame | Sequence[dict[str, Any]]) -> p
     if isinstance(rows_or_df, pd.DataFrame):
         if rows_or_df.empty:
             return _empty_results_df()
-        df = rows_or_df.copy()
+        df = rows_or_df.reset_index(drop=True)
     else:
         if not rows_or_df:
             return _empty_results_df()
@@ -133,7 +136,6 @@ def finalize_enr_frame(rows_or_df: pd.DataFrame | Sequence[dict[str, Any]]) -> p
         df[col] = df[col].fillna("").astype(str).str.strip()
 
     normalize_reporting_grain(df)
-    df["is_virtual_precinct"] = df["is_virtual_precinct"].fillna(False).astype(bool)
 
     empty_choice = df["choice_name"].fillna("").astype(str).str.strip() == ""
     if empty_choice.any():
@@ -164,12 +166,8 @@ def parse_enhancedvoting_json(
 
     e_name = str(obj.get("electionName") or "").strip()
     e_date = str(obj.get("electionDate") or "").strip()
-    rows: list[dict[str, Any]] = []
-
-    parent_count = 0
+    reporting_sections: list[EnhancedVotingSection] = []
     for section_key in ("results", "localResults"):
-        if section_key == "localResults":
-            parent_count = len(rows)
         section = obj.get(section_key)
         if isinstance(section, dict):
             sections: Sequence[dict[str, Any]] = [section]
@@ -180,6 +178,7 @@ def parse_enhancedvoting_json(
         for sec in sections:
             if not isinstance(sec, dict):
                 continue
+            rows: list[dict[str, Any]] = []
             if section_key == "localResults" or len(sections) > 1:
                 jname = str(sec.get("name") or "").strip() or jurisdiction_name.strip()
             else:
@@ -211,39 +210,10 @@ def parse_enhancedvoting_json(
                     )
                     # Guard against counties that emit all-zero placeholder groupResults while
                     # reporting actual votes only on top-level voteCount (e.g., GA Bartow County).
-                    if group_res and (group_sum > 0 or (total_v or 0) == 0):
-                        for gr in group_res:
-                            if not isinstance(gr, dict):
-                                continue
-                            rows.append(
-                                {
-                                    "vendor": "enhancedvoting",
-                                    "source_r2_key": source_r2_key,
-                                    "source_sha256": source_sha256,
-                                    "source_trust": source_trust,
-                                    "election_name": e_name,
-                                    "election_date": e_date,
-                                    "state_abbr": state_abbr,
-                                    "jurisdiction_name": jname,
-                                    "precinct_name": "",
-                                    "contest_id": c_id,
-                                    "contest_name": c_name,
-                                    "contest_type": c_type,
-                                    "vote_for": vote_for,
-                                    "choice_id": ch_id,
-                                    "choice_name": ch_name,
-                                    "party": party,
-                                    "vote_type": str(gr.get("groupName") or "UNKNOWN"),
-                                    "votes": _opt_int(gr.get("voteCount")) or 0,
-                                    "precincts_participating": p_part,
-                                    "precincts_reported": p_rep,
-                                    "vendor_total_votes": total_v,
-                                    "is_virtual_precinct": bool(gr.get("isFromVirtualPrecinct")),
-                                    "jurisdiction_level": j_level,
-                                    "is_summary": False,
-                                }
-                            )
-                    else:
+                    split = bool(group_res) and (group_sum > 0 or (total_v or 0) == 0)
+                    for gr in group_res if split else (opt,):
+                        if not isinstance(gr, dict):
+                            continue
                         rows.append(
                             {
                                 "vendor": "enhancedvoting",
@@ -262,18 +232,31 @@ def parse_enhancedvoting_json(
                                 "choice_id": ch_id,
                                 "choice_name": ch_name,
                                 "party": party,
-                                "vote_type": "TOTAL",
-                                "votes": total_v or 0,
+                                "vote_type": str(gr.get("groupName") or "UNKNOWN")
+                                if split
+                                else "TOTAL",
+                                "votes": (_opt_int(gr.get("voteCount")) if split else total_v) or 0,
                                 "precincts_participating": p_part,
                                 "precincts_reported": p_rep,
                                 "vendor_total_votes": total_v,
-                                "is_virtual_precinct": False,
-                                "jurisdiction_level": j_level,
-                                "is_summary": False,
+                                "is_virtual_precinct": gr.get("isFromVirtualPrecinct")
+                                if split
+                                else False,
                             }
                         )
-    mark_enhancedvoting_summaries(rows, parent_count)
-    return finalize_enr_frame(rows)
+            if rows:
+                reporting_sections.append(
+                    EnhancedVotingSection(
+                        jname,
+                        j_level,
+                        rows,
+                        county=str(sec.get("countyName") or ""),
+                        municipality=str(sec.get("municipalityName") or ""),
+                        from_local_results=section_key == "localResults",
+                    )
+                )
+    mark_enhancedvoting_summaries(reporting_sections)
+    return finalize_enr_frame([row for section in reporting_sections for row in section.rows])
 
 
 def parse_clarity_detail_xml(
@@ -291,7 +274,7 @@ def parse_clarity_detail_xml(
             xml_name = next((n for n in zf.namelist() if n.lower().endswith(".xml")), None)
             if xml_name is None:
                 return _empty_results_df()
-            xml_bytes = zf.read(xml_name)
+            xml_bytes = read_election_member(zf, xml_name)
 
     root = guarded_xml_root(xml_bytes, source_r2_key)
     e_name = (root.findtext("ElectionName") or "").strip()
@@ -396,7 +379,7 @@ def parse_clarity_summary_csv(
             cname = next((n for n in zf.namelist() if n.lower().endswith(".csv")), None)
             if cname is None:
                 return _empty_results_df()
-            csv_bytes = zf.read(cname)
+            csv_bytes = read_election_member(zf, cname)
     try:
         df = pd.read_csv(io.BytesIO(csv_bytes), dtype=str, keep_default_na=False, index_col=False)
     except Exception:
@@ -1242,11 +1225,7 @@ def parse_vt_electionresults_json(
         else:
             lvls = levels_by_cid_name[(cid, cname_norm)]
         lvl = str(r["jurisdiction_level"])
-        if lvl == "statewide" and (lvls & {"county", "local", "precinct"}):
-            r["is_summary"] = True
-        elif lvl == "county" and (lvls & {"local", "precinct"}):
-            r["is_summary"] = True
-        elif lvl == "local" and ("precinct" in lvls):
+        if lvls & SUBORDINATE_LEVELS.get(lvl, set()):
             r["is_summary"] = True
 
     raw_df = pd.DataFrame(rows)

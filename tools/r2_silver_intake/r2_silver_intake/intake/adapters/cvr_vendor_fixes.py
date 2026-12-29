@@ -1,6 +1,6 @@
 """Interpret Hart/NIST contest marks and Dominion/ES&S headers before CVR aggregation.
 
-Only ballot labels, counts and flags leave the XML reader. Never traverse write-in content.
+Only ballot labels, counts and flags leave the XML reader. Never retain write-in text.
 """
 
 from __future__ import annotations
@@ -9,7 +9,13 @@ from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 import re
 import xml.etree.ElementTree as ET
+import zipfile
 
+from r2_silver_intake.compression_utils import (
+    DEFAULT_MAX_DECOMPRESSED_BYTES,
+    CorruptCompressedStreamError,
+    decompress_bytes_if_needed,
+)
 from r2_silver_intake.intake.adapters.tabular import (
     MAX_DECOMPRESSED_XML_BYTES,
     _decode_and_guard_xml_bytes,
@@ -19,7 +25,7 @@ from r2_silver_intake.intake.adapters.tabular import (
 
 ACTIVE_MARKS = frozenset({"1", "x", "yes", "y", "true", "selected"})
 INACTIVE_MARKS = frozenset({"0", "no", "n", "false", ""})
-WRITE_IN = re.compile(r"\bwrite[\s\-]?in\b", re.I)
+WRITE_IN = re.compile(r"(?<![a-z0-9])write[\s_-]?in(?![a-z0-9])", re.I)
 _CONTAINERS = {
     "options",
     "selections",
@@ -38,14 +44,51 @@ _SELECTIONS = {
 _OVER = {"overvote", "overvoted"}
 _UNDER = {"undervote", "undervoted", "not-indicated"}
 _UNRESOLVED = {"invalidated-rules", "invalid", "needs-adjudication", "unknown"}
+_MARK_FIELDS = {
+    "value",
+    "mark",
+    "isvote",
+    "hasindication",
+    "isallocable",
+    "numbervotes",
+    "iswritein",
+}
 
 
-class UnsafeElectionXML(ValueError):
+class UnsafeElectionMember(ValueError):
     """Preserve guard refusals across archive handlers that skip corrupt members."""
 
+
+class UnsafeElectionXML(UnsafeElectionMember):
     def __init__(self, reason: str) -> None:
         # The file-based archive reader propagates ValueErrors starting with "Unsafe".
         super().__init__(f"Unsafe election XML: {reason}")
+
+
+def read_election_member(
+    zf: zipfile.ZipFile,
+    name: str,
+    *,
+    limit: int = DEFAULT_MAX_DECOMPRESSED_BYTES,
+    decompress: bool = False,
+) -> bytes:
+    """Bound the declared size, the ZIP stream and any inner gzip or bzip2 stream."""
+    if name.lower().endswith((".xml", ".xml.gz", ".xml.bz2")):
+        limit = min(limit, MAX_DECOMPRESSED_XML_BYTES)
+    info = zf.getinfo(name)
+    error = f"Unsafe election ZIP: zip_member_size_exceeded:{limit}"
+    if info.file_size > limit:
+        raise UnsafeElectionMember(error)
+    with zf.open(info) as member:
+        data = member.read(limit + 1)
+    if len(data) > limit:
+        raise UnsafeElectionMember(error)
+    if not decompress:
+        return data
+    try:
+        return decompress_bytes_if_needed(data, max_bytes=limit)
+    except CorruptCompressedStreamError as exc:
+        raise UnsafeElectionMember(error) from exc
 
 
 def guarded_xml_root(data: bytes, source: str) -> ET.Element:
@@ -93,7 +136,16 @@ def _fields(node: ET.Element) -> dict[str, str]:
         elif key == "status":
             fields[key] = f"{fields.get(key, '')} {text}".strip()
         elif key == "mark" and (len(child) or child.attrib):
-            fields.update(_fields(child))
+            nested = _fields(child)
+            for prop in _MARK_FIELDS & nested.keys():
+                fields[prop] = nested[prop]
+            if text:
+                fields["mark"] = text
+            if "status" in nested:
+                fields["status"] = f"{fields.get('status', '')} {nested['status']}".strip()
+        elif key in ("overvote", "undervote") and not text:
+            flags = _fields(child)
+            fields[key] = flags.get("value") or flags.get("isvote") or "1"
         elif key not in _CONTAINERS and key not in _SELECTIONS:
             fields[key] = text
     return fields
@@ -134,11 +186,14 @@ def _selection_votes(node: ET.Element) -> tuple[str, bool, int | None]:
     tag = xml_tag(node.tag)
     write_in = tag == "writein" or fields.get("iswritein", "").lower() in ACTIVE_MARKS
     label = fields.get("name") or fields.get("description")
+    # Legacy flat selections can represent a vote by ID alone. A bare option cannot.
+    implicit_vote = tag in ("selection", "cvrcontestselection", "contestselection")
     if tag == "writein":
         label = "WRITE-IN"
-        flag = (node.text or "").strip().lower()
-        if flag and (flag in ACTIVE_MARKS or flag in INACTIVE_MARKS):
-            fields.setdefault("value", flag)
+        text = (node.text or "").strip() or fields.pop("text", "")
+        implicit_vote = text.lower() not in INACTIVE_MARKS and not any(
+            xml_tag(child.tag) == "mark" for child in node
+        )
     elif not write_in:
         label = label or fields.get("text")
     if not label and not write_in:
@@ -151,9 +206,16 @@ def _selection_votes(node: ET.Element) -> tuple[str, bool, int | None]:
             "",
         )
     positions = [child for child in _children(node) if xml_tag(child.tag) == "selectionposition"]
-    # Legacy flat selections can represent a vote by ID alone. A bare option or position cannot.
-    flat = tag in ("selection", "cvrcontestselection", "contestselection")
-    votes = _mark_votes(fields, default=int(flat or bool(positions)))
+    if positions:
+        # Position counts take precedence over the selection total. Only an explicit
+        # parent veto can prevent inspecting the marks, including unresolved ones.
+        fields = {
+            key: value
+            for key, value in fields.items()
+            if key in ("status", "isallocable")
+            or (key in ("hasindication", "isvote") and value.lower() in INACTIVE_MARKS)
+        }
+    votes = _mark_votes(fields, default=int(implicit_vote or bool(positions)))
     if votes and positions:
         votes = 0
         unresolved = False
@@ -233,8 +295,14 @@ _DOMINION_META = {
     "castvoterecord",
 }
 _CONTINUATION = re.compile(r"(?:unnamed(?::\s*|\s+|_)?\d*|column\s*\d+)", re.I)
-_SEATS = re.compile(r"\bvote\s+for\s*(?:=|up\s+to|not\s+more\s+than)?\s*(\d+)\b", re.I)
-_TOTALS = re.compile(r"(?:(?:grand|sub|ballot|contest)[ _-]?)?totals?(?:[ _-]?votes?)?", re.I)
+_SEATS = re.compile(
+    r"\b(?:vote\s+for\s*[:=]?\s*(?:up\s+to\s*)?|not?\s+more\s+than\s+)(\d+)\b", re.I
+)
+_TOTALS = re.compile(
+    r"(?:(?:grand|sub|ballot|contest|row|column)[ _-]?)?totals?"
+    r"(?:[ _-]?(?:votes?|ballots?))?(?:[ _-]?cast)?",
+    re.I,
+)
 
 
 def unwrap_cell(value: str) -> str:
@@ -249,6 +317,18 @@ def is_continuation_header(value: str) -> bool:
     return not value.strip() or bool(_CONTINUATION.fullmatch(value.strip()))
 
 
+def ess_header_index(rows: Sequence[Sequence[str]]) -> int:
+    """Prefer an explicit ballot header over an election title with a separate date cell."""
+    fallback = None
+    for i, row in enumerate(rows[:5]):
+        labels = {unwrap_cell(c.lstrip("\ufeff")).lower() for c in row if c.strip()}
+        if "cast vote record" in labels and "precinct" in labels:
+            return i
+        if fallback is None and sum(bool(c.strip()) for c in row) >= 2:
+            fallback = i
+    return fallback or 0
+
+
 def ess_contest_columns(
     header: Sequence[str], is_metadata: Callable[[str], bool]
 ) -> Iterator[tuple[int, str]]:
@@ -256,16 +336,17 @@ def ess_contest_columns(
     contest = ""
     remaining: int | None = None
     for i, name in enumerate(header):
-        if is_continuation_header(name):
-            if not contest or remaining == 0:
+        name = name.strip()
+        if not is_continuation_header(name):
+            if is_metadata(name) or _TOTALS.fullmatch(name):
+                contest = ""
+                remaining = None
                 continue
-        elif is_metadata(name) or _TOTALS.fullmatch(name):
-            contest = ""
-            continue
-        else:
             contest = name
             seats = _SEATS.search(name)
             remaining = int(seats[1]) if seats else None
+        if not contest or (remaining is not None and remaining <= 0):
+            continue
         yield i, contest
         if remaining is not None:
             remaining -= 1
@@ -306,6 +387,18 @@ def reject_incomplete_dominion(rows: Sequence[Sequence[str]]) -> None:
         raise ValueError("missing_dominion_candidate_headers")
 
 
+def looks_like_ballot_data(row: Sequence[str]) -> bool:
+    """Reject numeric ballot identifiers and binary marks in proposed header rows."""
+    values = [unwrap_cell(c) for c in row if c.strip()]
+    if not values:
+        return False
+    return (
+        sum(v in ("0", "1") for v in values) >= 2
+        or sum(unwrap_cell(c).isdigit() for c in row[:8]) >= 3
+        or sum(v.isdigit() for v in values) * 2 >= len(values)
+    )
+
+
 def standard_dominion_header(
     block: Sequence[Sequence[str]], offset: int
 ) -> DominionHeaderSpec | None:
@@ -313,13 +406,15 @@ def standard_dominion_header(
     banner, contests, choices, *rest = block
     meta = rest[-1]
     versioned = has_version_token(banner)
-    known_meta = has_dominion_meta_header(meta)
-    if not (versioned or known_meta):
-        return None
     # Require aligned contest and choice labels, not just an IPv4-like version or a
     # repeated flat header. The first columns below the banner hold ballot metadata.
     first = next((i for i, c in enumerate(contests) if unwrap_cell(c)), None)
     if not first or any(unwrap_cell(c) for c in choices[:first]):
+        return None
+    known_meta = has_dominion_meta_header(meta[:first])
+    if not versioned and (
+        not known_meta or looks_like_ballot_data(contests) or looks_like_ballot_data(choices)
+    ):
         return None
     labels = (unwrap_cell(c) for c in choices[first:] if c)
     if not any(label and not label.isdigit() for label in labels):

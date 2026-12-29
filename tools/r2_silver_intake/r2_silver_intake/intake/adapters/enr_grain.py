@@ -5,6 +5,9 @@ Silver uses the ODCS labels statewide/local. reporting_view exposes state/munici
 
 from __future__ import annotations
 
+from collections import defaultdict
+from collections.abc import Iterator
+from dataclasses import dataclass
 from functools import cache
 import hashlib
 import json
@@ -13,13 +16,14 @@ from typing import Any
 
 import pandas as pd
 
+from r2_silver_intake.intake.adapters.cvr_vendor_fixes import WRITE_IN
 from r2_silver_intake.intake.oracle import STATE_NAME_TO_ABBR
 
 _NEW_ENGLAND_STATES: frozenset[str] = frozenset({"CT", "MA", "ME", "NH", "RI", "VT"})
 _VALID_JURISDICTION_LEVELS: frozenset[str] = frozenset(
     {"statewide", "county", "local", "precinct", "unknown"}
 )
-_LOCAL_JUR_PREFIXES: tuple[str, ...] = ("city of ", "town of ", "village of ", "borough of ")
+_LOCAL_JUR_PREFIXES: tuple[str, ...] = ("city ", "town ", "village ", "borough of ")
 _STATEWIDE_PREFIX_RE = re.compile(r"^(?:state|commonwealth)\s+of\s+", re.IGNORECASE)
 _CT_PLANNING_REGION_RE = re.compile(r"\bplanning\s+region\b", re.IGNORECASE)
 _AK_DISTRICT_RE = re.compile(r"^(?:house\s+district|district)\s+\d+", re.IGNORECASE)
@@ -62,6 +66,11 @@ _COUNTY_EQUIV_CITIES: frozenset[str] = frozenset(
 )
 _SUMMARY_VENDORS: frozenset[str] = frozenset({"clarity_summary_csv", "clarity_summary_json"})
 _REPORTING_LABELS = {"statewide": "state", "local": "municipality"}
+SUBORDINATE_LEVELS = {
+    "statewide": {"county", "local", "precinct"},
+    "county": {"local", "precinct"},
+    "local": {"precinct"},
+}
 
 
 def reporting_view(frame: pd.DataFrame) -> pd.DataFrame:
@@ -69,15 +78,28 @@ def reporting_view(frame: pd.DataFrame) -> pd.DataFrame:
     return frame.assign(jurisdiction_level=frame["jurisdiction_level"].replace(_REPORTING_LABELS))
 
 
+def _boolean_flags(column: pd.Series, default: bool | pd.Series) -> pd.Series:
+    """Use the vendor default only for missing flags. Reject unrecognized spellings."""
+    if pd.api.types.is_bool_dtype(column):
+        return column.fillna(default).astype(bool)
+    if pd.api.types.is_numeric_dtype(column):
+        # A missing cell can promote an integer 0/1 column to floating point.
+        flags = column.map({1: True, 0: False})
+    else:
+        tokens = column.astype("string").str.strip().str.lower()
+        flags = tokens.map({"true": True, "1": True, "false": False, "0": False})
+    if (column.notna() & flags.isna()).any():
+        raise ValueError(f"Invalid {column.name} flag, expected true, false, 1 or 0")
+    return flags.where(flags.notna(), default).astype(bool)
+
+
 def normalize_reporting_grain(df: pd.DataFrame) -> None:
     """Normalize reader aliases and fill missing flags using the vendor's reporting format."""
     levels = df["jurisdiction_level"].fillna("unknown").astype(str).str.strip().str.lower()
     levels = levels.replace({label: key for key, label in _REPORTING_LABELS.items()})
     df["jurisdiction_level"] = levels.where(levels.isin(_VALID_JURISDICTION_LEVELS), "unknown")
-    summary = df["is_summary"]
-    df["is_summary"] = summary.where(summary.notna(), df["vendor"].isin(_SUMMARY_VENDORS)).astype(
-        bool
-    )
+    df["is_summary"] = _boolean_flags(df["is_summary"], df["vendor"].isin(_SUMMARY_VENDORS))
+    df["is_virtual_precinct"] = _boolean_flags(df["is_virtual_precinct"], False)
 
 
 def _infer_jurisdiction_level(
@@ -85,7 +107,6 @@ def _infer_jurisdiction_level(
     *,
     state_abbr: str = "",
     section_key: str = "",
-    has_local_results: bool = False,
     precinct_name: str = "",
 ) -> str:
     """Infer institutional geographic reporting level within the canonical ENR enum."""
@@ -102,9 +123,8 @@ def _infer_jurisdiction_level(
     if stripped_state in ("statewide", "state total", "all counties", "state"):
         return "statewide"
     # Never infer "statewide" on localResults matching state name (guards ID/UT/HI/IA/NY/AR/OK).
-    if not is_local_section and (
-        stripped_state in STATE_NAME_TO_ABBR or (st and jlow == st.lower())
-    ):
+    state = STATE_NAME_TO_ABBR.get(stripped_state)
+    if not is_local_section and ((state and (not st or state == st)) or jlow == st.lower()):
         return "statewide"
     if st == "AK" and _AK_DISTRICT_RE.match(jlow):
         return "local"
@@ -153,39 +173,120 @@ def _infer_jurisdiction_level(
     return "county"
 
 
-def mark_enhancedvoting_summaries(rows: list[dict[str, Any]], parent_count: int) -> None:
-    """Flag overlapping parent choices only. Vote modes may differ between levels."""
-    if not parent_count:
+def _norm(label: str) -> str:
+    return " ".join(label.lower().split())
+
+
+@dataclass
+class EnhancedVotingSection:
+    """Keep section boundaries until namesakes and geographic overlap are resolved."""
+
+    name: str
+    level: str
+    rows: list[dict[str, Any]]
+    county: str
+    municipality: str
+    from_local_results: bool
+
+    @property
+    def scope(self) -> tuple[str, str]:
+        return self.level, _norm(self.name)
+
+
+def _resolve_namesakes(sections: list[EnhancedVotingSection]) -> None:
+    # Sum the emitted vote modes once. vendor_total_votes is repeated on every mode.
+    states = [s for s in sections if s.level == "statewide"]
+    if len(states) < 2:
         return
+    rollup = max(states, key=lambda s: sum(row["votes"] for row in s.rows))
+    for section in states:
+        if section is not rollup and _norm(section.name) in STATE_NAME_TO_ABBR:
+            section.level = "county"
 
-    def key(row: dict[str, Any]) -> tuple[str, str, str]:
-        return (
-            row["contest_id"] or row["contest_name"].strip(),
-            row["choice_name"],
-            row["party"],
-        )
 
-    # Most exports separate results from localResults. Some list all jurisdictions in results.
-    local = set()
-    breakdown = set()
-    for i, row in enumerate(rows):
-        if i >= parent_count:
-            local.add(key(row))
-        elif row["jurisdiction_level"] in ("county", "local", "precinct"):
-            breakdown.add(key(row))
-    for i in range(parent_count):
-        row = rows[i]
-        choice = key(row)
-        row["is_summary"] = choice in local or (
-            row["jurisdiction_level"] == "statewide" and choice in breakdown
-        )
+def _parent_scopes(
+    section: EnhancedVotingSection, names: dict[str, set[str]], *, multiple_results: bool
+) -> Iterator[tuple[str, str]]:
+    """A lone parent can cover unlabeled details. Multiple parents need a geographic link."""
+    for level, subordinate in SUBORDINATE_LEVELS.items():
+        if section.level not in subordinate or not names.get(level):
+            continue
+        candidates = names[level]
+        if level != "statewide":
+            explicit = section.county if level == "county" else section.municipality
+            if explicit:
+                candidates = candidates & {_norm(explicit)}
+            elif len(candidates) > 1 or (section.from_local_results and multiple_results):
+                # Prefer "Lake View" over "Lake" in "Lake View Precinct 1".
+                label = _norm(section.name)
+                while label and label not in candidates:
+                    label = label.rpartition(" ")[0]
+                candidates = {label} if label else set()
+        for name in candidates:
+            yield level, name
+
+
+def _choice_keys(row: dict[str, Any]) -> Iterator[tuple[str, str, str]]:
+    """County exports can omit or localize contest IDs. Keep IDs separate from titles."""
+    choice = _norm(row["choice_name"])
+    for field in ("contest_id", "contest_name"):
+        contest = _norm(row[field])
+        if contest:
+            yield field, contest, choice
+
+
+def mark_enhancedvoting_summaries(sections: list[EnhancedVotingSection]) -> None:
+    """Match each rollup against subordinate choices, independent of vote mode and order."""
+    _resolve_namesakes(sections)
+    names: dict[str, set[str]] = defaultdict(set)
+    for section in sections:
+        names[section.level].add(_norm(section.name))
+
+    # Index parties by geography and choice. A missing party can match either side,
+    # but two different named fusion lines for a candidate are distinct votes.
+    coverage: dict[tuple[str, str], dict[tuple[str, str, str], set[str]]] = defaultdict(
+        lambda: defaultdict(set)
+    )
+
+    def index_detail(scope: tuple[str, str], detail: EnhancedVotingSection) -> None:
+        parties = coverage[scope]
+        for row in detail.rows:
+            party = _norm(row["party"])
+            for key in _choice_keys(row):
+                parties[key].add(party)
+
+    def flag(section: EnhancedVotingSection) -> None:
+        parties = coverage.get(section.scope, {})
+        for row in section.rows:
+            row["jurisdiction_level"] = section.level
+            party = _norm(row["party"])
+            row["is_summary"] = bool(parties) and any(
+                key in parties and (not party or "" in parties[key] or party in parties[key])
+                for key in _choice_keys(row)
+            )
+
+    results = [s for s in sections if not s.from_local_results]
+    local = [s for s in sections if s.from_local_results]
+    for section in sections:
+        for scope in _parent_scopes(section, names, multiple_results=len(results) > 1):
+            index_detail(scope, section)
+    # A jurisdiction can be repeated verbatim in localResults. Only the copy in
+    # results is a rollup, so finish flagging localResults before indexing those copies.
+    for section in local:
+        flag(section)
+    result_scopes = {s.scope for s in results}
+    for section in local:
+        if section.scope in result_scopes:
+            index_detail(section.scope, section)
+    for section in results:
+        flag(section)
 
 
 def _synthesize_choice_id(contest: str, name: str, party: str) -> str:
     """Hash separate fields so punctuation in the ballot labels cannot merge identities."""
     key = json.dumps([contest, name, party], ensure_ascii=False, separators=(",", ":"))
     digest = hashlib.sha256(key.encode("utf-8")).hexdigest()
-    if re.search(r"\bwrite[\s-]?in\b", name, re.I):
+    if WRITE_IN.search(name):
         slug = re.sub(r"[^a-z0-9]+", "-", f"{name} {party}".lower()).strip("-")
         return f"writein:{slug}:{digest[:8]}"
     return f"synth:{digest[:16]}"

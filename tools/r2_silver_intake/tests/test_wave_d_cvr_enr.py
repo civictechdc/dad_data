@@ -4,14 +4,17 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 import csv
+import gzip
 import io
 from pathlib import Path
+import struct
 import zipfile
 
 import duckdb
 import pandas as pd
 import pytest
 
+from r2_silver_intake.compression_utils import DEFAULT_MAX_DECOMPRESSED_BYTES
 from r2_silver_intake.intake.adapters.archive_unpacker import parse_cvr_zip
 from r2_silver_intake.intake.adapters.cvr_canonical import (
     aggregate_cvr_delimited_lines,
@@ -20,15 +23,21 @@ from r2_silver_intake.intake.adapters.cvr_canonical import (
     aggregate_nist_or_hart_xml,
     sniff_cvr_vendor_and_delimiter,
 )
+from r2_silver_intake.intake.adapters.cvr_vendor_fixes import (
+    ess_contest_columns,
+    read_election_member,
+    standard_dominion_header,
+)
 from r2_silver_intake.intake.adapters.enr import (
     ELECTION_RESULTS_ARROW_SCHEMA,
     ELECTION_RESULTS_COLUMNS,
     finalize_enr_frame,
     parse_clarity_detail_xml,
+    parse_clarity_summary_csv,
     parse_enhancedvoting_json,
     reconcile_vote_type_totals,
+    reporting_view,
 )
-from r2_silver_intake.intake.adapters.enr_grain import reporting_view
 from r2_silver_intake.intake.writers import write_silver_parquet
 
 
@@ -100,6 +109,83 @@ def test_blank_and_invalid_contests_are_counted_once(body: str, expected: str) -
     assert bool(df.iloc[0].is_overvote) == (expected == "OVERVOTE")
 
 
+@pytest.mark.parametrize(
+    "body, expected",
+    [
+        ('<Option Name="Alice"><Mark Density="98.5"> 1 </Mark></Option>', "Alice"),
+        ("<Option><Id>OPT-1</Id><Mark><Id>M1</Id><Value>1</Value></Mark></Option>", "OPT-1"),
+        ('<Option Name="Alice"><Mark Name="mark label" IsVote="yes"/></Option>', "Alice"),
+        ('<Option Status="invalid" Name="A"><Mark Status="ok" Value="1"/></Option>', None),
+        ('<Option Status="ok" Name="A"><Mark Status="invalid" Value="1"/></Option>', None),
+        ('<Option Name="Alice"><Mark Density="98.5">0</Mark></Option>', "UNDERVOTE"),
+    ],
+)
+def test_hart_mark_cannot_replace_option_identity_or_status(
+    body: str, expected: str | None
+) -> None:
+    xml = f"<Cvr><Contest><Name>Mayor</Name>{body}</Contest></Cvr>".encode()
+    df = aggregate_nist_or_hart_xml(xml, source_r2_key="raw/hart.xml")
+    assert _votes(df) == ({("Mayor", expected): 1} if expected else {})
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [
+        '<Overvote Value="0"/><Undervote Value="0"/>',
+        "<Overvote><Value>0</Value></Overvote><Undervote><Value>0</Value></Undervote>",
+        '<Overvote IsVote="false"/><Undervote><IsVote>no</IsVote></Undervote>',
+        '<Overvote><IsVote>0</IsVote></Overvote><Undervote IsVote="0"/>',
+    ],
+)
+def test_zero_contest_flags_do_not_erase_votes_or_add_blanks(flags: str) -> None:
+    xml = f"""<Cvr><Contest><Name>Mayor</Name>{flags}
+      <Option Name="Alice" Value="1"/></Contest></Cvr>""".encode()
+    assert _votes(aggregate_nist_or_hart_xml(xml, source_r2_key="raw/hart.xml")) == {
+        ("Mayor", "Alice"): 1
+    }
+
+
+def test_bare_write_in_text_counts_once_without_retaining_transcriptions() -> None:
+    xml = b"""<Cvr><Contest Name="Board">
+      <WriteIn>John Doe</WriteIn><WriteIn><Text>Jane Doe</Text></WriteIn>
+      <WriteIn>0</WriteIn><WriteIn>false</WriteIn><WriteIn>  </WriteIn>
+      <WriteIn><Text>  </Text></WriteIn>
+      <WriteIn Value="0">John Doe</WriteIn>
+      <WriteIn><Text>Jane Doe</Text><Mark>0</Mark></WriteIn>
+      <WriteIn><Text>Jane Doe</Text><Mark Density="0"/></WriteIn>
+      <WriteIn Status="invalid">John Doe</WriteIn>
+    </Contest></Cvr>"""
+    df = aggregate_nist_or_hart_xml(xml, source_r2_key="raw/hart.xml")
+    assert _votes(df) == {("Board", "WRITE-IN"): 2}
+    assert df.is_writein.all() and "Doe" not in df.to_json()
+
+
+@pytest.mark.parametrize(
+    "parent, indication, expected",
+    [
+        ("", "unknown", None),
+        ("", "yes", "A"),
+        ('Status="invalidated-rules"', "yes", None),
+        ('Status="overvoted"', "yes", None),
+        ('Status="not-indicated"', "yes", "UNDERVOTE"),
+        ('HasIndication="no"', "yes", "UNDERVOTE"),
+        ('IsVote="false"', "yes", "UNDERVOTE"),
+        ('IsAllocable="unknown"', "yes", None),
+    ],
+)
+def test_nist_positions_override_zero_total_but_respect_explicit_vetoes(
+    parent: str, indication: str, expected: str | None
+) -> None:
+    xml = f"""<CVR><CVRContest ContestId="Clerk">
+      <CVRContestSelection ContestSelectionId="A" {parent}>
+        <TotalNumberVotes>0</TotalNumberVotes>
+        <SelectionPosition HasIndication="{indication}" IsAllocable="{indication}" NumberVotes="1"/>
+      </CVRContestSelection>
+    </CVRContest></CVR>""".encode()
+    df = aggregate_nist_or_hart_xml(xml, source_r2_key="raw/nist.xml")
+    assert _votes(df) == ({("Clerk", expected): 1} if expected else {})
+
+
 def test_nist_allocable_positions_only_and_no_invented_blank_for_unresolved_marks() -> None:
     xml = b"""<CVR xmlns="urn:nist"><CVRSnapshot>
       <CVRContest><ContestId>Board</ContestId>
@@ -166,6 +252,78 @@ def test_nested_zip_cannot_silently_skip_forbidden_xml(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="unsafe_xml_entity_or_doctype_blocked"):
         parse_cvr_zip(
             path, source_r2_key="raw/cvr.zip", source_sha256="9" * 64, state_abbr="TX", cycle=2024
+        )
+
+
+@pytest.mark.parametrize(
+    "member",
+    [
+        "detail.xml",
+        "summary.csv",
+        "ballot.xml",
+        "ballot.xml.gz",
+        "cast.csv",
+        "cast.pdf",
+        "cast.xlsx",
+        "CvrExport.json",
+        "ContestManifest.json",
+        "CandidacyIDToName.csv",
+        "nested.zip",
+    ],
+)
+def test_oversized_declared_zip_member_is_refused_before_parsing(member: str) -> None:
+    data = _oversized_member(member)
+    with pytest.raises(ValueError, match="zip_member_size_exceeded"):
+        if member == "detail.xml":
+            parse_clarity_detail_xml(data, source_r2_key="raw/detail.zip")
+        elif member == "summary.csv":
+            parse_clarity_summary_csv(data, source_r2_key="raw/summary.zip")
+        else:
+            vendor = "dominion_json_cvr" if member.endswith(".json") else "hart_or_nist_xml"
+            aggregate_cvr_zip_bytes(data, source_r2_key="raw/cvr.zip", vendor_format=vendor)
+
+
+def _oversized_member(name: str) -> bytes:
+    # Change only the central directory's uncompressed size. Keep the actual payload tiny.
+    data = bytearray(_archive(**{name: b"<Cvr/>"}))
+    directory = data.index(b"PK\x01\x02")
+    struct.pack_into("<I", data, directory + 24, DEFAULT_MAX_DECOMPRESSED_BYTES + 1)
+    return bytes(data)
+
+
+def test_zip_stream_cannot_exceed_limit_even_if_size_is_understated() -> None:
+    class BoundedStream(io.BytesIO):
+        def read(self, size: int = -1) -> bytes:
+            assert 0 < size <= 5, "ZIP member read must be bounded"
+            return super().read(size)
+
+    class LongerStream(zipfile.ZipFile):
+        def open(self, *args, **kwargs) -> BoundedStream:
+            assert self.getinfo("sample.csv").file_size <= 4, "opened an oversized ZIP member"
+            return BoundedStream(b"excess")
+
+    data = _archive(**{"sample.csv": b"okay"})
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        assert read_election_member(archive, "sample.csv", limit=4) == b"okay"
+    with LongerStream(io.BytesIO(data)) as archive:
+        with pytest.raises(ValueError, match="zip_member_size_exceeded"):
+            read_election_member(archive, "sample.csv", limit=4)
+    with LongerStream(io.BytesIO(_oversized_member("sample.csv"))) as archive:
+        with pytest.raises(ValueError, match="zip_member_size_exceeded"):
+            read_election_member(archive, "sample.csv", limit=4)
+
+
+def test_nested_compression_and_nested_zip_propagate_size_refusals() -> None:
+    data = _archive(**{"sample.csv.gz": gzip.compress(b"x" * 65)})
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        assert archive.getinfo("sample.csv.gz").file_size < 64
+        with pytest.raises(ValueError, match="zip_member_size_exceeded"):
+            read_election_member(archive, "sample.csv.gz", limit=64, decompress=True)
+    with pytest.raises(ValueError, match="zip_member_size_exceeded"):
+        aggregate_cvr_zip_bytes(
+            _archive(**{"inner.zip": _oversized_member("ballot.xml")}),
+            source_r2_key="raw/cvr.zip",
+            vendor_format="hart_or_nist_xml",
         )
 
 
@@ -256,6 +414,59 @@ def test_ess_names_and_literal_expressions_survive_and_binary_has_no_fake_votes(
             aggregate_cvr_delimited_lines(iter(unlabeled), source_r2_key="raw/binary.csv")
 
 
+@pytest.mark.parametrize("repeated", [False, True])
+def test_blank_prefix_ess_titles_and_paginated_ballots_are_not_dominion(repeated: bool) -> None:
+    header = ",Cast Vote Record,Precinct,Ballot Type,Mayor"
+    first = ",1,P01,Mail,Alice"
+    if repeated:
+        lines = [header, first, ",2,P02,Early,Bob", header, ",3,P01,Mail,Alice"]
+        expected = {("Mayor", "Alice"): 2, ("Mayor", "Bob"): 1}
+    else:
+        lines = [",General Election,,,", ",Test County,,,", ",Official CVR,,,", header, first]
+        expected = {("Mayor", "Alice"): 1}
+    assert sniff_cvr_vendor_and_delimiter(lines) == ("ess_cvr_csv", ",")
+    for source in (lines, iter(lines)):
+        df = aggregate_cvr_delimited_lines(source, source_r2_key="raw/ess.csv")
+        assert set(df.vendor_format) == {"ess_cvr_csv"}
+        assert _votes(df) == expected
+
+
+@pytest.mark.parametrize("row", [1, 2])
+def test_versionless_dominion_rejects_ballots_in_either_label_row(row: int) -> None:
+    block = list(csv.reader(_dominion("")))[:4]
+    block[row] = [""] * 8 + ["1", "0", "Alice"]
+    assert standard_dominion_header(block, 0) is None
+
+
+def test_ess_title_with_date_does_not_become_the_contest_header() -> None:
+    lines = [
+        ",General Election,Nov 5,,,",
+        ",County Results,,,",
+        ",Official CVR,,,",
+        ",Cast Vote Record,Precinct,Ballot Type,Mayor",
+        ",1,P01,Mail,Alice",
+    ]
+    df = aggregate_cvr_delimited_lines(lines, source_r2_key="raw/ess.csv")
+    assert _votes(df) == {("Mayor", "Alice"): 1}
+
+
+@pytest.mark.parametrize(
+    "seats", ["Vote for: 3", "Vote for no more than 3", "Vote for not more than 3"]
+)
+def test_ess_seat_limits_stop_at_zero_totals_and_metadata(seats: str) -> None:
+    contest = f"Board ({seats})"
+    header = ["Void (Vote for 0)", "", contest, "", "Unnamed: 4", "", "Clerk", "Precinct", ""]
+    for total in ("Total Ballots", "Total Cast", "Total Votes Cast", "Row Total", "Column Total"):
+        header.extend(["Mayor", f"  {total}  ", ""])
+    assert list(ess_contest_columns(header, lambda name: name == "Precinct")) == [
+        (2, contest),
+        (3, contest),
+        (4, contest),
+        (6, "Clerk"),
+        *((i, "Mayor") for i in range(9, len(header), 3)),
+    ]
+
+
 def test_wood_multi_seat_conserves_exact_continuation_votes_and_stops_at_metadata() -> None:
     def ballots() -> Iterable[str]:
         yield (
@@ -332,6 +543,181 @@ def test_county_and_parent_only_choices_survive_partial_local_results() -> None:
     assert df.loc[~df.is_summary, "votes"].sum() == 445
     assert df.loc[df.is_summary, "votes"].tolist() == [300]
     assert df.loc[df.choice_name == "Alice", "choice_id"].nunique() == 2
+
+
+@pytest.mark.parametrize(
+    "state_id, county_id, county_title, state_party, county_party",
+    [
+        ("100", "100-121", "STATE  SENATOR", "Dem", ""),
+        ("100", None, "State Senator", "", "DEM"),
+        (None, "100-121", "State Senator", "DEM", "dem"),
+        ("Race  1", "RACE 1", "Senate", "D", "d"),
+    ],
+)
+def test_enhancedvoting_matches_drifting_labels_without_changing_filed_values(
+    state_id: str | None,
+    county_id: str | None,
+    county_title: str,
+    state_party: str,
+    county_party: str,
+) -> None:
+    state, county = _section("Georgia", 42), _section("Fulton", 42)
+    for section, cid, title, label, party in (
+        (state, state_id, "State Senator", "Alice  Jones", state_party),
+        (county, county_id, county_title, "ALICE Jones", county_party),
+    ):
+        item = section["ballotItems"][0]
+        item.update(id=cid, name=title)
+        item["ballotOptions"][0].update(name=label, politicalParty=party)
+    df = parse_enhancedvoting_json(
+        {"results": state, "localResults": county}, source_r2_key="raw/ga.json", state_abbr="GA"
+    )
+    assert df.is_summary.tolist() == [True, False]
+    assert df.loc[~df.is_summary, "votes"].sum() == 42
+    assert df.choice_name.tolist() == ["Alice  Jones", "ALICE Jones"]
+    assert df.party.tolist() == [state_party, county_party]
+
+
+def test_enhancedvoting_does_not_cross_fusion_parties_or_match_blank_contest_ids() -> None:
+    state, county = _section("New York", 40), _section("Albany", 40)
+    for section, party in ((state, "DEM"), (county, "dem")):
+        item = section["ballotItems"][0]
+        item["id"] = None
+        item["ballotOptions"][0]["politicalParty"] = party
+    state["ballotItems"][0]["ballotOptions"].append(
+        {"name": "Alice", "politicalParty": "WFP", "voteCount": 9}
+    )
+    state["ballotItems"].append(
+        {"name": "Mayor", "ballotOptions": [{"name": "Alice", "voteCount": 2}]}
+    )
+    df = parse_enhancedvoting_json(
+        {"results": [state, county]}, source_r2_key="raw/ny.json", state_abbr="NY"
+    )
+    assert df.is_summary.tolist() == [True, False, False, False]
+    assert df.loc[~df.is_summary, "votes"].sum() == 51
+
+
+@pytest.mark.parametrize(
+    "abbr, name",
+    [
+        ("NY", "New York"),
+        ("ID", "Idaho"),
+        ("UT", "Utah"),
+        ("IA", "Iowa"),
+        ("OK", "Oklahoma"),
+        ("HI", "Hawaii"),
+        ("AR", "Arkansas"),
+    ],
+)
+def test_namesake_county_survives_flat_state_rollup(abbr: str, name: str) -> None:
+    state, county = _section(name, 100), _section(name, 70)
+    other = _section("Albany" if abbr == "NY" else "Other County", 30)
+    state["ballotItems"][0]["ballotOptions"][0]["groupResults"] = [
+        {"groupName": "Mail", "voteCount": 45},
+        {"groupName": "Early", "voteCount": 55},
+    ]
+    for sections in ([state, other, county], [county, other, state]):
+        df = parse_enhancedvoting_json(
+            {"results": sections}, source_r2_key="raw/flat.json", state_abbr=abbr
+        )
+        assert df.loc[df.is_summary, "jurisdiction_level"].tolist() == ["statewide"] * 2
+        detail = df.loc[~df.is_summary]
+        assert detail.jurisdiction_level.tolist() == ["county", "county"]
+        assert detail.set_index("jurisdiction_name").votes.to_dict() == {
+            other["name"]: 30,
+            name: 70,
+        }
+
+
+def test_tied_namesakes_use_first_section_and_respect_supplied_state() -> None:
+    df = parse_enhancedvoting_json(
+        {
+            "results": [
+                _section("New York", 10),
+                _section("Washington", 0),
+                _section("NEW  YORK", 10),
+            ]
+        },
+        source_r2_key="raw/ny.json",
+        state_abbr="NY",
+    )
+    assert df.jurisdiction_level.tolist() == ["statewide", "county", "county"]
+    assert df.is_summary.tolist() == [True, False, False]
+
+
+@pytest.mark.parametrize(
+    "parents",
+    [
+        ["Fulton County"],
+        ["Town of Union"],
+        ["Georgia", "Fulton County", "Town of Union"],
+    ],
+)
+def test_flat_county_and_local_rollups_cover_only_lower_levels(parents: list[str]) -> None:
+    sections = [_section(name, 90) for name in parents]
+    sections += [_section("Precinct 1", 30), _section("Precinct 2", 60)]
+    df = parse_enhancedvoting_json(
+        {"results": sections}, source_r2_key="raw/ga.json", state_abbr="GA"
+    )
+    assert df.is_summary.tolist() == [True] * len(parents) + [False, False]
+    assert df.loc[~df.is_summary, "jurisdiction_level"].tolist() == ["precinct"] * 2
+    assert df.loc[~df.is_summary, "votes"].sum() == 90
+
+
+def test_town_results_cannot_displace_an_unrelated_county() -> None:
+    counties = [_section("County A", 60), _section("County B", 40)]
+    town = dict(_section("Town A1", 60), countyName="County A")
+    df = parse_enhancedvoting_json(
+        {"results": counties, "localResults": [town]}, source_r2_key="raw/counties.json"
+    )
+    assert df.jurisdiction_level.tolist() == ["county", "county", "local"]
+    assert df.is_summary.tolist() == [True, False, False]
+    assert df.loc[~df.is_summary, "votes"].sum() == 100
+    del town["countyName"]
+    ambiguous = parse_enhancedvoting_json(
+        {"results": counties, "localResults": [town]}, source_r2_key="raw/counties.json"
+    )
+    assert not ambiguous.loc[ambiguous.jurisdiction_name == "County B", "is_summary"].item()
+
+
+def test_repeated_local_section_matches_only_its_own_jurisdiction() -> None:
+    df = parse_enhancedvoting_json(
+        {
+            "results": [_section("County A", 60), _section("County B", 40)],
+            "localResults": [_section("COUNTY  A", 60)],
+        },
+        source_r2_key="raw/counties.json",
+    )
+    assert df.is_summary.tolist() == [True, False, False]
+    assert df.loc[~df.is_summary, "votes"].sum() == 100
+
+
+def test_unlinked_local_results_do_not_imply_coverage_of_a_single_listed_county() -> None:
+    df = parse_enhancedvoting_json(
+        {
+            "results": [_section("Georgia", 100), _section("County B", 40)],
+            "localResults": [_section("Town A1", 60)],
+        },
+        source_r2_key="raw/ga.json",
+        state_abbr="GA",
+    )
+    assert df.is_summary.tolist() == [True, False, False]
+    assert df.loc[~df.is_summary, "votes"].sum() == 100
+
+
+def test_precinct_prefix_identifies_only_the_most_specific_parent() -> None:
+    df = parse_enhancedvoting_json(
+        {
+            "results": [
+                _section("Lake", 7),
+                _section("Lake View", 5),
+                _section("Lake View Precinct 1", 5),
+            ]
+        },
+        source_r2_key="raw/counties.json",
+    )
+    assert df.is_summary.tolist() == [False, True, False]
+    assert df.loc[~df.is_summary, "votes"].sum() == 12
 
 
 def test_choice_collisions_are_stable_across_counties_modes_and_input_order() -> None:
@@ -437,3 +823,63 @@ def test_repeated_choice_suffix_cannot_shadow_a_vendor_id() -> None:
     df = finalize_enr_frame(rows)
     assert df.choice_id.nunique() == 3
     assert df.loc[df.choice_name == "Other", "choice_id"].item() == "wi#dup2"
+
+
+def test_finalize_duplicate_indices_preserve_all_identical_choices_and_input_frame() -> None:
+    batch = pd.DataFrame([{"choice_name": "Alice", "choice_id": "a", "votes": 2}])
+    source = pd.concat([batch, batch, batch])
+    df = finalize_enr_frame(source)
+    assert df.index.tolist() == [0, 1, 2]
+    assert df.choice_id.tolist() == ["a", "a#dup2", "a#dup3"]
+    assert df.votes.sum() == 6
+    assert source.index.tolist() == [0, 0, 0] and source.choice_id.tolist() == ["a"] * 3
+
+
+def test_textual_flags_are_strict_and_missing_summary_uses_vendor_default() -> None:
+    rows = [
+        dict(
+            vendor="clarity_summary_json",
+            choice_name="Alice",
+            votes=1,
+            is_summary=flag,
+            is_virtual_precinct=flag,
+        )
+        for flag in ("false", "0", " True ", "1", None)
+    ]
+    df = finalize_enr_frame(rows)
+    assert df.is_summary.tolist() == [False, False, True, True, True]
+    assert df.is_virtual_precinct.tolist() == [False, False, True, True, False]
+    section = _section("Fulton", 42)
+    section["ballotItems"][0]["ballotOptions"][0]["groupResults"] = [
+        {"groupName": "Mail", "voteCount": 42, "isFromVirtualPrecinct": "false"}
+    ]
+    parsed = parse_enhancedvoting_json({"results": section}, source_r2_key="raw/group.json")
+    assert not parsed.is_virtual_precinct.item()
+    for column in ("is_summary", "is_virtual_precinct"):
+        with pytest.raises(ValueError, match=column):
+            finalize_enr_frame([dict(rows[0], **{column: "maybe"})])
+
+
+def test_missing_numeric_flags_do_not_invalidate_zero_and_one() -> None:
+    source = pd.DataFrame(
+        {
+            "choice_name": ["A", "B", "C"],
+            "is_summary": [0, 1, None],
+            "is_virtual_precinct": [1, None, 0],
+        }
+    )
+    df = finalize_enr_frame(source)
+    assert df.is_summary.tolist() == [False, True, False]
+    assert df.is_virtual_precinct.tolist() == [True, False, False]
+
+
+def test_underscore_write_in_ids_and_reporting_view_export() -> None:
+    df = finalize_enr_frame(
+        [
+            dict(choice_name=name, jurisdiction_level="local", votes=1)
+            for name in ("Write_In", "Ballot_WRITE_IN_A", "Overwrite_In", "Write_Inner")
+        ]
+    )
+    assert df.choice_id.str.startswith("writein:").tolist() == [True, True, False, False]
+    assert reporting_view(df).jurisdiction_level.tolist() == ["municipality"] * 4
+    assert df.jurisdiction_level.tolist() == ["local"] * 4
