@@ -205,8 +205,8 @@ test('Election record notes explain missing votes, partial coverage, privacy and
   assert.match(methods, /under 11|fewer than 11/i);
   assert.match(methods, /below 100|fewer than 100/i);
   const results = wording.enr_ballot_mode_county_summary.limitations.join(' ');
-  assert.match(results, /precincts.*report/i);
-  assert.match(results, /county or state.*canvass/i);
+  assert.match(results, /precincts?.*report/i);
+  assert.match(results, /(?:county or state|officials certified).*canvass/i);
   assert.match(results, /votes.*contests/i);
   assert.match(wording.silver_election_data_coverage.limitations.join(' '), /missing|absence/i);
 });

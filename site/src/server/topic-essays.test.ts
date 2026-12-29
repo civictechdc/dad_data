@@ -258,7 +258,9 @@ test('the mail essay works nothing out from mail counts that contradict each oth
     const loadOptional = (async (table: string) =>
       table === 'usps-rto-county-exposure-2026'
         ? places.map(({ offices: _, ...place }) => ({ ...place, res_weighted_dist_to_hub_miles: 64, rto_gt50mi_res_share: 0.7 }))
-        : []) as unknown as Parameters<typeof buildTopicMailEssayInput>[1];
+        : table === 'law-in-force-elections'
+          ? ['FL', 'KS', 'VT'].map((State_Abbr) => ({ Year: 2024, State_Abbr, mail_receipt_deadline: 'election_day' }))
+          : []) as unknown as Parameters<typeof buildTopicMailEssayInput>[1];
     return { store, input: (await buildTopicMailEssayInput(store, loadOptional, async () => []))! };
   };
   const [sound, nothing] = [[0.2, 0.02, 0.01], [null, null, null]];
@@ -667,13 +669,17 @@ test('A blanked unreturned count loses its own denominator, and changes compare 
 test('Mail receipts use the election rules and county counts, distinguish missing drop boxes, and filter unsafe public rows', async () => {
   const store = buildCoreStoreFromTables({
     dimStates: [{ State_Abbr: 'NC', state_full: 'North Carolina' }, { State_Abbr: 'FL', state_full: 'Florida' }],
+    timeseries: [
+      { eavs_row_id: '2024|NC|3718300000|WAKE COUNTY|1', Year: 2024, State_Abbr: 'NC', FIPSCode: '3718300000', county_fips: '37183', Jurisdiction_Name: 'WAKE COUNTY', regist_tot: 10_000, turnout_tot: 5000, mail_ret: 1000, mail_count: 980, mail_rej_tot: 20 },
+      { eavs_row_id: '2024|FL|1201100000|BROWARD COUNTY|1', Year: 2024, State_Abbr: 'FL', FIPSCode: '1201100000', county_fips: '12011', Jurisdiction_Name: 'BROWARD COUNTY', regist_tot: 20_000, turnout_tot: 10_000, mail_ret: 2000, mail_count: 1980, mail_rej_tot: 20 },
+    ],
     mart2: [
       { Year: 2024, State_Abbr: 'NC', county_fips_2022: '37183', eavs_mail_ret: 1000, eavs_mail_rej_tot: 20,
         eavs_mail_rej_late: 12, eavs_mail_rej_nomatchsign: 5, eavs_mail_rej_novotersign: 3,
-        eavs_mail_cure_tot: 60, eavs_mail_cure_count: 45 },
+        eavs_mail_rejection_rate: 0.02, eavs_mail_cure_tot: 60, eavs_mail_cure_count: 45 },
       { Year: 2024, State_Abbr: 'FL', county_fips_2022: '12011', eavs_mail_ret: 2000, eavs_mail_rej_tot: 20,
         eavs_mail_rej_late: -88, eavs_mail_rej_nomatchsign: 0, eavs_mail_rej_novotersign: 1,
-        eavs_mail_cure_tot: 300, eavs_mail_cure_count: null },
+        eavs_mail_rejection_rate: 0.01, eavs_mail_cure_tot: 300, eavs_mail_cure_count: null },
     ],
     mart4: [{ Year: 2024, State_Abbr: 'FL', county_fips_2022: '12011', eavs_dropbox_tot: 0 }],
     errataRows: [], ericTimeline: [],

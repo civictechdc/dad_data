@@ -102,7 +102,7 @@ export interface NationalNoCureSummary {
   readonly noCureRatio: number | null;
   readonly missingSignatureRatio: number | null;
   readonly cureReportingCounties: number;
-  readonly offeredCures: number;
+  readonly offeredCures: number | null;
   readonly uncuredShare: number | null;
   readonly witnessNotaryCaveat: string;
   readonly withFix: ReturnType<typeof rejectionTotals>;
@@ -226,7 +226,7 @@ function rejectionCoverage(rows: RankedCountyMailExposure[], field: 'mailLateRej
   const totalReturned = rows.reduce((sum, r) => sum + (validPair(0, r.mailReturnedCount) ? r.mailReturnedCount! : 0), 0);
   return {
     ...paired, totalCount: rows.length, totalReturned,
-    mailBallotShare: totalReturned > 0 ? paired.denominator / totalReturned : null,
+    mailBallotShare: totalReturned > 0 && paired.denominator !== null ? paired.denominator / totalReturned : null,
     wilsonCI: wilsonInterval(paired.numerator, paired.denominator),
   };
 }

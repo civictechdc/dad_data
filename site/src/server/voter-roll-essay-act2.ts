@@ -59,10 +59,10 @@ export interface EricSlopeGroupSummary {
   readonly unreturnedDeltaPp: number | null;
   readonly totalNotices2020: number;
   readonly totalNotices2024: number;
-  readonly pairedSent2020: number;
-  readonly pairedSent2024: number;
-  readonly pairedUnreturned2020: number;
-  readonly pairedUnreturned2024: number;
+  readonly pairedSent2020: number | null;
+  readonly pairedSent2024: number | null;
+  readonly pairedUnreturned2020: number | null;
+  readonly pairedUnreturned2024: number | null;
 }
 
 export interface EricExitStateSparkline {
