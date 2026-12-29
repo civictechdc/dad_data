@@ -865,10 +865,10 @@ def unused_reasons(
         lists = [c for c in REASON_LISTS if counts.at[line, c] > 1]
         if len(lists) > 1:
             keys = group[["rule", *REASON_LISTS]].itertuples(index=False, name=None)
-            lines.extend(f"{prefix} {' '.join(key)}" for key in sorted(keys))
+            lines.extend(f"{prefix} {' '.join(key)}" for key in sorted(set(keys)))
         else:
             for column in lists or REASON_LISTS:
-                lines.extend(f"{prefix} {word} in {column}" for word in sorted(group[column]))
+                lines.extend(f"{prefix} {word} in {column}" for word in sorted(set(group[column])))
     return lines
 
 

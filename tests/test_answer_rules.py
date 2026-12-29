@@ -368,6 +368,24 @@ def test_unused_reasons_finds_crossed_pairs_on_the_same_line(tmp_path, m6_used, 
     ]
 
 
+def test_unused_reasons_warns_once_per_line_for_repeated_tokens(tmp_path):
+    path = tmp_path / "checked_answers.csv"
+    path.write_text(
+        "rule,table,years,state_abbr,item,reason\n"
+        "missing,m2,2024,CT,a b b,Checked.\n"
+        "missing,m2 m6,2024,CT,a b b,Checked.\n",
+        encoding="utf-8",
+    )
+    rows = """SELECT *, 2024 AS "Year", 'CT' AS "State_Abbr"
+              FROM (VALUES ('m2', 'a'), ('m6', 'a'), ('m6', 'b')) AS t ("table", item)"""
+    with duckdb.connect() as con:
+        got = answers.unused_reasons(con, [("missing", rows)], reasons=answers.given_reasons(path))
+    assert got == [
+        "checked_answers.csv line 2: nothing needs b in item",
+        "checked_answers.csv line 3: nothing needs missing m2 2024 CT b",
+    ]
+
+
 def test_unused_reasons_matches_wildcards_and_each_listed_year(tmp_path):
     path = tmp_path / "checked_answers.csv"
     path.write_text(

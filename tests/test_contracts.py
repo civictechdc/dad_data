@@ -338,7 +338,7 @@ def test_law_and_purcell_contracts_cover_site_columns_and_execute_in_docspec(tmp
                         "termdate": "03/03/2025",
                         "disp": disp,
                     }
-                    for disp in ("14", "02")
+                    for disp in (None, " 14 ", "02")
                 ],
             )
         ],
@@ -416,5 +416,6 @@ def test_law_and_purcell_contracts_cover_site_columns_and_execute_in_docspec(tmp
     fjc = by_uid["fjc_idb_nos_441:FL 2024-08-08 1"]
     assert (fjc["federal_circuit"], fjc["ends_kind"]) == ("11", "fjc_disp_2")
     assert by_uid["fjc_idb_nos_441:FL 2024-08-08 2"]["ends_kind"] == "fjc_disp_14"
+    assert by_uid["fjc_idb_nos_441:FL 2024-08-08 3"]["ends_kind"] == "terminated"
     assert fjc["status"] == "terminated"
     assert fjc["Year"] == 2024
