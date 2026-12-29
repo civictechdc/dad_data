@@ -1,0 +1,165 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:survey_shifted_parts",
+  "version": "1.0.0",
+  "name": "Survey numbers on another office's row, found by their total",
+  "status": "active",
+  "description": {
+    "purpose": "Each part of a total that stands on another office's row, however small it is, in states where four in five offices add up exactly. There the total and the other parts say which number the part should be. In 2022, ten counties of Georgia have the next county's 0, 1 or 2 duplicate forms.",
+    "limitations": "Finds a part only where at least three offices don't add up. `own_number` takes the other parts as right, so it is wrong where two parts of the same total have moved. Says nothing where the total moved along with its parts, or where two lists of the same row were mixed."
+  },
+  "authoritativeDefinitions": [
+    {
+      "type": "canonicalUrl",
+      "url": "https://www.eac.gov/research-and-data/studies-and-reports"
+    }
+  ],
+  "schema": [
+    {
+      "id": "survey_shifted_parts",
+      "name": "survey_shifted_parts",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "build",
+          "value": {
+            "sql": "survey_shifted_parts.sql",
+            "from": [
+              "survey_numbers",
+              "survey_unmarked_numbers",
+              "survey_lists"
+            ]
+          }
+        }
+      ],
+      "quality": [
+        {
+          "id": "parts_are_on_their_own_row",
+          "description": "Every number that stands on another office's row is marked as wrong in corrections.csv.",
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (SELECT eavs_row_id, office_name, question, number, own_number FROM ${object} WHERE NOT marked) AS wrong_rows",
+          "customProperties": [
+            {
+              "vendor": "ddk",
+              "property": "wrongRows",
+              "value": {
+                "from": []
+              }
+            }
+          ]
+        }
+      ],
+      "properties": [
+        {
+          "name": "eavs_row_id",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "One answer to the survey: one office in one year.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 1
+        },
+        {
+          "name": "total",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The survey's own name for the total.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 2
+        },
+        {
+          "name": "parts",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The list in `survey_lists` that makes up the total. Some totals have two, such as `kind` and `source`.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 3
+        },
+        {
+          "name": "question",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The survey's own name for the part that is on another row.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 4
+        },
+        {
+          "name": "Year",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/Year.json"
+            }
+          ],
+          "required": true
+        },
+        {
+          "name": "State_Abbr",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/State_Abbr.json"
+            }
+          ],
+          "required": true
+        },
+        {
+          "name": "office_name",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The office's name in the survey.",
+          "required": true
+        },
+        {
+          "name": "number",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "The part as our tables have it. 0 where the office gives none.",
+          "required": true
+        },
+        {
+          "name": "own_number",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "What the total and the other parts leave for it.",
+          "required": true
+        },
+        {
+          "name": "exchanged",
+          "logicalType": "boolean",
+          "physicalType": "Boolean",
+          "description": "Whether the offices that don't add up have exactly each other's numbers.",
+          "required": true
+        },
+        {
+          "name": "on_next_row",
+          "logicalType": "integer",
+          "physicalType": "Int64",
+          "description": "How many of them find their number, if it is above 0, on the next row of the state's list.",
+          "required": true
+        },
+        {
+          "name": "offices_off",
+          "logicalType": "integer",
+          "physicalType": "Int64",
+          "description": "Offices of the state whose parts don't add up to this total that year.",
+          "required": true
+        },
+        {
+          "name": "marked",
+          "logicalType": "boolean",
+          "physicalType": "Boolean",
+          "description": "Whether the number is marked as wrong in corrections.csv.",
+          "required": true
+        }
+      ]
+    }
+  ]
+}
