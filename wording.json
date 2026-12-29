@@ -623,7 +623,7 @@
     "limitations": [
       "Rejected ballots don't show every lost vote. Ballots that voters never received or never sent back aren't counted as rejected.",
       "Some counties' mail numbers contradict each other, such as more ballots accepted than returned. Rates are left out there.",
-      "Where only one of a county's offices gave such numbers, the county's rate is worked out without that office. It can then differ from the counts in the same row.",
+      "Where one of a county's offices gave such numbers, or a number that we mark as wrong, the county's rate is worked out without that office. It can then differ from the counts in the same row.",
       "The late mail risk and the county mail scores are estimates.",
       "State laws and state averages are repeated on every county's row. Don't add them up.",
       "An empty survey number can be one that conflicts with other records, or a 0 that stands for no answer. The tables survey_inconsistent_numbers and survey_unanswered_numbers have them as filed, with the evidence."
@@ -658,7 +658,7 @@
       "Some people who don't answer a mailed notice still live at their address, so removal numbers don't show how accurate a list is.",
       "The scores for unusual changes are estimates. They are a reason to look closer, not evidence of wrongdoing.",
       "State figures are repeated on every county's row. Don't add them up.",
-      "Rates are left out where the reported numbers conflict with other records.",
+      "Rates are left out where the reported numbers conflict with other records. Where they come from only one of a county's offices, the county's rate is worked out without that office. It can then differ from the counts in the same row.",
       "An empty survey number can be one that conflicts with other records, or a 0 that stands for no answer. The tables survey_inconsistent_numbers and survey_unanswered_numbers have them as filed, with the evidence."
     ],
     "publishers": [

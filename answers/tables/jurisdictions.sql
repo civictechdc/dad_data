@@ -123,7 +123,10 @@ WITH worker_ratios AS (
          max(correct_value) FILTER (WHERE columns = 'mail_rej_tot') AS mail_rej_tot
   FROM corrections WHERE action = 'set' AND level = 'row' GROUP BY "Year", "State_Abbr", "FIPSCode", "Jurisdiction_Name"
 ), wrong_rows AS (
-  SELECT "Year", "State_Abbr", "FIPSCode", "Jurisdiction_Name", string_agg(names, '|') AS names
+  -- `answers` leaves out numbers that only stand on another office's row. Where they belong to another county,
+  -- `wrong_counties` has them.
+  SELECT "Year", "State_Abbr", "FIPSCode", "Jurisdiction_Name", string_agg(names, '|') AS names,
+         string_agg(names, '|') FILTER (WHERE cause <> 'rows') AS answers
   FROM wrong WHERE level = 'row' GROUP BY "Year", "State_Abbr", "FIPSCode", "Jurisdiction_Name"
 ), wrong_counties AS (
   -- A county that reports as one row has no line of its own for the total. Where a city's office counts too, the
@@ -140,7 +143,7 @@ SELECT p.* EXCEPT (no_kinds)
                   unless(ballots_unanswered AND no_kinds, turnout_ed) AS turnout_ed,
                   unless(ballots_unanswered AND no_kinds, turnout_ev) AS turnout_ev,
                   unless(ballots_unanswered AND no_kinds, turnout_allmail) AS turnout_allmail),
-       r.names AS wrong_row, c.names AS wrong_county, s.names AS wrong_state
+       r.names AS wrong_row, r.answers AS wrong_answer, c.names AS wrong_county, s.names AS wrong_state
 FROM weighed p
 LEFT JOIN wrong_rows r
   ON r."Year" IS NOT DISTINCT FROM p."Year" AND r."State_Abbr" IS NOT DISTINCT FROM p."State_Abbr"

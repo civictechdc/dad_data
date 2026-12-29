@@ -1127,6 +1127,17 @@ def test_a_wrong_number_empties_its_county_but_not_its_states_total() -> None:
     """)
     for name in ("jurisdictions", "county_rows", "state_rows", "state_totals"):
         con.execute(f"CREATE TABLE {name} AS {answer_sql(name)}")
+    # Essex Town's number stands on another town's row of its county, so the county's shares keep it.
+    marks = con.sql(
+        "SELECT wrong_row IS NOT NULL, wrong_answer FROM jurisdictions WHERE eavs_row_id = $id",
+        params={"id": "2024|VT|5000724175"},
+    )
+    assert marks.fetchall() == [(True, None)]
+    marks = con.sql(
+        "SELECT wrong_row = wrong_answer FROM jurisdictions WHERE eavs_row_id = $id",
+        params={"id": "2016|UT|49009"},
+    )
+    assert marks.fetchall() == [(True,)]
     cr = {
         r[0]: (r[1], r[2])
         for r in con.execute(
@@ -1176,7 +1187,7 @@ def test_county_rows_keep_a_towns_wrong_number_unless_the_county_is_marked() -> 
           eavs_row_id VARCHAR, "Year" INTEGER, "State_Abbr" VARCHAR, "FIPSCode" VARCHAR, canonical_geo_id VARCHAR,
           "Jurisdiction_Name" VARCHAR, county_fips_2022 VARCHAR, county_fips_2020 VARCHAR,
           geo_resolution VARCHAR, regist_tot_jump_flag BOOLEAN, voters DOUBLE,
-          workers_are_minimum BOOLEAN, wrong_row VARCHAR, wrong_county VARCHAR,
+          workers_are_minimum BOOLEAN, wrong_row VARCHAR, wrong_answer VARCHAR, wrong_county VARCHAR,
           {", ".join(f'"{c}" DOUBLE' for c in num_cols)}
         );
         CREATE TABLE office_errors ("Year" INTEGER, "State_Abbr" VARCHAR, canonical_geo_id VARCHAR, fips_10_digit VARCHAR,

@@ -126,7 +126,7 @@ def add_counties(con: duckdb.DuckDBPyConnection, offices: list[dict]) -> None:
         CREATE TABLE county_rows ({columns}, county_fips_2022 VARCHAR, county_fips_2020 VARCHAR, voters DOUBLE,
           regist_tot_filed DOUBLE, geo_resolution VARCHAR, has_town_code BOOLEAN, any_error BOOLEAN DEFAULT false,
           registration_error BOOLEAN DEFAULT false,
-          canonical_geo_id VARCHAR, wrong_row VARCHAR);
+          canonical_geo_id VARCHAR, wrong_row VARCHAR, wrong_answer VARCHAR);
         CREATE TABLE split_cities (county_fips_2022 VARCHAR, total_is_off BOOLEAN)""")
     filed = pd.DataFrame(
         {"Year": 2024, "State_Abbr": "AL", "regist_tot": office["voters"]}
@@ -461,6 +461,30 @@ def test_a_district_takes_a_countys_mail_rate_without_the_office_that_contradict
         mail_office("55001", 900, 120, 100, 100, 20),
     ]
     assert one_district(offices).sql(MAIL).fetchall() == [("county", 0.05, 1000, 1)]
+
+
+def test_a_countys_share_leaves_out_a_towns_marked_answer():
+    """One town sent 200 ballots and wrote 0 returned. With it the county would get 80 of 300 back."""
+    offices = [mail_office("55001", 9000, 100, 80, 72, 8), mail_office("55001", 900, 200, 0, 0, 0)]
+    returned = "SELECT part, whole FROM county_rates WHERE rate = 'returned'"
+    totals = "SELECT eavs_mail_trans_tot, eavs_mail_ret FROM county_totals"
+    as_filed = one_district(offices)
+    offices[1] |= {"wrong_row": "^(mail_ret)$"}
+    traded = one_district(offices)  # Only stands on another town's row of the same county.
+    offices[1] |= {"wrong_answer": "^(mail_ret)$"}
+    marked = one_district(offices)
+    assert as_filed.sql(returned).fetchall() == traded.sql(returned).fetchall() == [(80, 300)]
+    assert marked.sql(returned).fetchall() == [(80, 100)]
+    assert marked.sql(totals).fetchall() == as_filed.sql(totals).fetchall() == [(300, 80)]
+    offices[1] |= {"wrong_answer": "^(mail_ret|mail_trans_tot)$"}
+    both_marked = one_district(offices)
+    assert both_marked.sql(returned).fetchall() == [(80, 100)]
+    partial = "SELECT is_partial FROM county_rates WHERE rate = 'returned'"
+    assert [con.sql(partial).fetchall() for con in (as_filed, marked, both_marked)] == [
+        [(False,)],
+        [(True,)],
+        [(True,)],
+    ]
 
 
 def test_a_share_of_the_returned_ballots_needs_mail_counts_that_agree():
