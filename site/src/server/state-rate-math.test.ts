@@ -324,6 +324,20 @@ test('an office whose mail counts contradict each other is in no rate of its cou
   assert.deepEqual([9, 10].map((rejected) => read(sound!, [1200, 1000, 1000, rejected, 900]).county.denominator), [2000, 1000]);
 });
 
+test('an office that says 400 people voted by mail and nobody was sent a ballot contradicts itself, and is not one with nothing to count', () => {
+  const read = (turnout_mail: number, voters: number) => {
+    const zeros = { ...mailRow('0100100001', [0, 0, 0, 0, voters]), turnout_mail };
+    const store = alabama(2024, [mailRow('0100100000', [1200, 1000, 950, 50, 9000]), zeros]);
+    return (['mail_rejection_rate', 'mail_return_rate'] as const).flatMap((key) =>
+      [store.countyYearMap.get('2024:01001')!.rates[key]!, computeStateMetric(store, 'AL', 2024, key)].map((m) => [m.value ?? m.missing, m.coverage]));
+  };
+  const [rejected, returned] = [50 / 1000, 1000 / 1200];
+  // It has half of the voters, then a tenth. If nobody voted by mail, its zeros take nothing away.
+  assert.deepEqual(read(400, 9000), [['few_offices', 0.5], ['few_counties', 0.5], ['few_offices', 0.5], ['few_counties', 0.5]]);
+  assert.deepEqual(read(400, 1000), [[rejected, 0.9], [rejected, 0.9], [returned, 0.9], [returned, 0.9]]);
+  assert.deepEqual(read(0, 9000), [[rejected, 1], [rejected, 1], [returned, 1], [returned, 1]]);
+});
+
 test('the reasons for rejection leave out a county where the mail counts of one office contradict each other', () => {
   // They are known for the whole county only. In the second one, 20 of the 40 late ballots are from the office that can't be right.
   const offices = ([['0100100000', [1200, 1000, 950, 50, 9000]], ['0100300000', [1200, 1000, 950, 50, 9000]], ['0100300001', [120, 100, 100, 20, 900]]] satisfies Array<[string, MailOffice]>)

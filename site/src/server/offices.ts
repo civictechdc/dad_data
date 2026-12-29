@@ -282,7 +282,7 @@ export function whyUnusable(
     return 'inconsistent';
   }
   const [n, of] = [c[part], c[whole]];
-  if (of === 0) return n ? 'mismatch' : 'none_to_count';
+  if (of === 0) return n || rejected?.has(key) ? 'mismatch' : 'none_to_count';
   if (sentinels?.notApplicable?.has(part) || sentinels?.notApplicable?.has(whole)) return 'not_applicable';
   if (n == null) return sentinels?.notAvailable?.has(part) ? 'not_available' : 'not_reported';
   if (of == null) return 'incomplete';
