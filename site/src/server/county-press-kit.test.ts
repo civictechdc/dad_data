@@ -212,8 +212,8 @@ test('County Press Kit computes 95% Wilson CI, rejects Infinity counts, escapes 
 
 test('Vendor ledger strictly separates actual payments from contract ceilings, validates portalCount, and flags Liberty Vote & Chicago BOEC', () => {
   const ledger = buildVendorLedger(SAMPLE_VENDOR_ROWS, 15);
-  assert.equal(ledger.exceptionPill, '15-portal sample');
-  assert.equal(ledger.scopeSentence, 'Covers 15 local checkbook portals — not national market share.');
+  assert.equal(ledger.exceptionPill, '15 public spending websites');
+  assert.equal(ledger.scopeSentence, 'Covers 15 state and local spending websites, not the whole country.');
   assert.equal(ledger.actualPayments.label, 'Actual payments made');
   assert.equal(ledger.contractCeilings.label, 'Maximum contract value (not actual spending)');
   assert.equal(ledger.actualPayments.totalUsd, 1_700_000);
@@ -312,8 +312,8 @@ test('CountyBroadsheet, CountyPressKitDrawer, VendorLedger, and DistrictPage ren
       }),
     ),
   );
-  assert.match(ledgerHtml, /15-portal sample/);
-  assert.match(ledgerHtml, /Covers 15 local checkbook portals — not national market share\./);
+  assert.match(ledgerHtml, /15 public spending websites/);
+  assert.match(ledgerHtml, /Covers 15 state and local spending websites, not the whole country\./);
   assert.match(ledgerHtml, /Actual payments made/);
   assert.match(ledgerHtml, /Maximum contract value \(not actual spending\)/);
   assert.match(ledgerHtml, /<caption class="sr-only">Actual payments made<\/caption>/);
@@ -323,7 +323,9 @@ test('CountyBroadsheet, CountyPressKitDrawer, VendorLedger, and DistrictPage ren
   assert.match(ledgerHtml, /role="tabpanel"/);
   assert.match(ledgerHtml, /min-h-\[44px\][^"]*">CTCL ↗<\/a>/);
   assert.match(ledgerHtml, /min-h-\[44px\][^"]*">Sample Purcell Case ↗<\/a>/);
-  assert.match(ledgerHtml, /\$1,700,000/);
+  // The offices and years differ, so no total of payments is shown, only the payments.
+  assert.doesNotMatch(ledgerHtml, /\$1,700,000/);
+  assert.match(ledgerHtml, /\$1,250,000/);
   assert.match(ledgerHtml, /\$18,500,000/);
   assert.doesNotMatch(ledgerHtml, /\$20,200,000/);
   assert.match(ledgerHtml, /Liberty Vote/);

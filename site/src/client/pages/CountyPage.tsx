@@ -1,3 +1,4 @@
+import { withArticle } from '../../place-name';
 import React, { useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { api, type ZipLookup } from '../api';
@@ -12,7 +13,7 @@ import {
   ShowNumbersToggle,
   UnknownsBox,
 } from '../components/UiPrimitives';
-import { CompanionDatasets } from '../components/DataPanels';
+import { DataLibraryLink } from '../components/DataPanels';
 import { CountyPressKitDrawer } from '../components/CountyPressKit';
 import { ChangesCard, KnownErrors, MeasureList, RulesCard, VoterLinks } from '../components/PlaceSections';
 import { ZipDetails, ZipNote } from '../components/ZipDetails';
@@ -98,7 +99,7 @@ export function CountyPage({ initialData = null }: { initialData?: CountyDetailR
               {place && <ZipNote place={place} county={county} />}
               {data.missingYear !== null && (
                 <p className="text-[15px] text-[var(--ink-soft)] mt-3 mb-0" role="status">
-                  We have no data for {data.countyName} in {data.missingYear}. This is {data.year}.
+                  We have no data for {withArticle(data.countyName)} in {data.missingYear}. This is {data.year}.
                 </p>
               )}
             </div>
@@ -174,7 +175,6 @@ export function CountyPage({ initialData = null }: { initialData?: CountyDetailR
           </div>
 
           {data.inconsistent && <InconsistentBox data={data.inconsistent} year={data.year} />}
-          {data.unusual && <UnusualBox data={data.unusual} year={data.year} />}
           {data.changed && <ChangedBox data={data.changed} year={data.year} />}
 
           {data.crossingCity && (
@@ -195,7 +195,7 @@ export function CountyPage({ initialData = null }: { initialData?: CountyDetailR
               className="mt-5 bg-[var(--paper-sunk)] border-l-4 border-[var(--blue)] p-4 rounded-r-[6px] text-[14px] text-[var(--ink-soft)]"
             >
               Cities and towns run elections in {data.stateName} and file separate federal reports.
-              Numbers on this page group local reports inside {data.countyName} and compare them
+              Numbers on this page group local reports inside {withArticle(data.countyName)} and compare them
               only with other town-grouped county areas.
             </div>
           )}
@@ -205,9 +205,31 @@ export function CountyPage({ initialData = null }: { initialData?: CountyDetailR
       <div className="dd-container py-10 space-y-12">
         {place && <ZipDetails place={place} county={county} />}
 
+        {data.findings.length > 0 && (
+          <section aria-labelledby="county-findings-heading">
+            <h2 id="county-findings-heading" className="font-serif text-[26px] font-semibold m-0 mb-4">
+              What stands out in {withArticle(data.countyName)}?
+            </h2>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+              {data.findings.map((f) => (
+                <FindingCard key={f.id} finding={f} showNumbers={showNumbers} />
+              ))}
+            </div>
+          </section>
+        )}
+
+        {data.findings.length === 0 && (
+          <p className="text-[15px] text-[var(--ink-soft)] m-0">
+            No finding on our list is about {withArticle(data.countyName)}.{' '}
+            <Link to="/how-we-know" className="text-[var(--blue)] underline">
+              How we choose
+            </Link>
+          </p>
+        )}
+
         <section aria-labelledby="county-compare-heading">
           <h2 id="county-compare-heading" className="font-serif text-[28px] font-semibold m-0 mb-2">
-            How does {data.countyName} compare in {data.year}?
+            How does {withArticle(data.countyName)} compare in {data.year}?
           </h2>
           <p className="text-[15px] text-[var(--ink-soft)] m-0 mb-5">
             {data.statewideEavsOnly
@@ -246,18 +268,7 @@ export function CountyPage({ initialData = null }: { initialData?: CountyDetailR
           )}
         </section>
 
-        {data.findings.length > 0 && (
-          <section aria-labelledby="county-findings-heading">
-            <h2 id="county-findings-heading" className="font-serif text-[26px] font-semibold m-0 mb-4">
-              What stands out in {data.countyName}?
-            </h2>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-              {data.findings.map((f) => (
-                <FindingCard key={f.id} finding={f} showNumbers={showNumbers} />
-              ))}
-            </div>
-          </section>
-        )}
+        {data.unusual && <UnusualBox data={data.unusual} year={data.year} />}
 
         {data.unknowns && data.unknowns.length > 0 && (
           <UnknownsBox
@@ -346,7 +357,7 @@ export function CountyPage({ initialData = null }: { initialData?: CountyDetailR
         {data.districts.length > 0 && (
           <section id="districts" aria-labelledby="county-districts-heading">
             <h2 id="county-districts-heading" className="font-serif text-[26px] font-semibold m-0 mb-2">
-              Which congressional {data.districts.length > 1 ? 'districts' : 'district'} is {data.countyName} in?
+              Which congressional {data.districts.length > 1 ? 'districts' : 'district'} is {withArticle(data.countyName)} in?
             </h2>
             <p className="text-[15px] text-[var(--ink-soft)] m-0 mb-4 max-w-[72ch]">
               {data.districts.length > 1 && "Shares are of the county's people 18 and older in the 2020 Census. "}
@@ -368,7 +379,7 @@ export function CountyPage({ initialData = null }: { initialData?: CountyDetailR
         {data.localContext.length > 0 && (
           <section aria-labelledby="county-context-heading">
             <h2 id="county-context-heading" className="font-serif text-[26px] font-semibold m-0 mb-2">
-              What is {data.countyName} like?
+              What is {withArticle(data.countyName)} like?
             </h2>
             <p className="text-[15px] text-[var(--ink-soft)] m-0 mb-4">
               Background that helps read the numbers. We never rank places by it.
@@ -388,7 +399,7 @@ export function CountyPage({ initialData = null }: { initialData?: CountyDetailR
         {/* Historical cycles table */}
         <section aria-labelledby="county-history-heading">
           <h2 id="county-history-heading" className="font-serif text-[26px] font-semibold m-0 mb-4">
-            How has {data.countyName} changed over time?
+            How has {withArticle(data.countyName)} changed over time?
           </h2>
           {data.history.length === 0 ? (
             <div className="dd-card p-5 text-[15px] text-[var(--ink-soft)]">
@@ -446,12 +457,7 @@ export function CountyPage({ initialData = null }: { initialData?: CountyDetailR
 
         <KnownErrors place={data.countyName} errata={data.errata} />
 
-        <CompanionDatasets
-          id="county-companion-tables"
-          tables={data.companionTables}
-          heading={`More tables for ${data.stateName} counties`}
-          intro="Mail exposure, equipment checks, reporting scores, budgets and wait-time records that cover part or all of this state. Not every table includes every county — check each table's coverage notes before comparing."
-        />
+        <DataLibraryLink />
 
         <section aria-labelledby="county-next-heading" className="border-t border-[var(--line)] pt-8">
           <h2 id="county-next-heading" className="font-serif text-[24px] font-semibold m-0 mb-4">Where next?</h2>
@@ -460,10 +466,10 @@ export function CountyPage({ initialData = null }: { initialData?: CountyDetailR
               to={`/places/${data.stateAbbr.toLowerCase()}?year=${data.year}`}
               className="dd-btn dd-btn-secondary"
             >
-              See every county in {data.stateName}
+              See every county in {withArticle(data.stateName)}
             </Link>
             <Link to={`/places/compare?p=${data.fips}&year=${data.year}`} className="dd-btn dd-btn-secondary">
-              Compare {data.countyName} with other places
+              Compare {withArticle(data.countyName)} with other places
             </Link>
             <VoterLinks />
             <ApiLink to={`/api/places/county/${data.fips}?year=${data.year}`} className="dd-btn dd-btn-secondary">

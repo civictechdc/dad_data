@@ -2,6 +2,7 @@ import React, { useRef } from 'react';
 import { Link } from 'react-router-dom';
 import type { FindingCardSummary, PeerStatus, QuestionOverview, TopicCardData } from '../../server/types';
 import { questionPath } from '../../server/topics';
+import { checksWords, notListedWords } from '../../checks-words';
 import { countyPath, statePath } from '../../places';
 import { PlaceText } from './PlaceText';
 
@@ -36,15 +37,16 @@ export function ShowNumbersToggle({
 }
 
 export function ChecksAgree({
-  agree,
-  total,
+  finding,
   dark = false,
 }: {
-  agree: number;
-  total: number;
+  finding: Pick<FindingCardSummary, 'checksAgree' | 'checksTotal' | 'checksNoData' | 'outsideAgree' | 'listed'>;
   dark?: boolean;
 }) {
-  const dots = Array.from({ length: total }, (_, i) => i < agree);
+  const { checksAgree: agree, outsideAgree } = finding;
+  if (finding.listed === false) return <span className="font-mono-data text-[12px] text-[var(--ink-soft)]">{notListedWords(finding)}</span>;
+  // A check without data gets no dot: an empty one would read as a check that disagrees.
+  const dots = Array.from({ length: finding.checksTotal - finding.checksNoData }, (_, i) => i < agree);
   return (
     <span className="inline-flex items-center gap-2 font-mono-data text-[12px]">
       <span className="inline-flex items-center gap-1" aria-hidden="true">
@@ -65,7 +67,7 @@ export function ChecksAgree({
         ))}
       </span>
       <span className={dark ? 'text-[var(--on-night-muted)]' : 'text-[var(--ink-soft)]'}>
-        {agree} of {total} checks agree
+        {checksWords(finding)}{agree > 0 && outsideAgree === 0 ? ', all from one survey' : ''}
       </span>
     </span>
   );
@@ -220,7 +222,7 @@ export function FindingCard({
       </div>
 
       <div className={`pt-3 border-t flex flex-wrap items-center justify-between gap-2 ${dark ? 'border-[var(--night-line)]' : 'border-[var(--line)]'}`}>
-        <ChecksAgree agree={finding.checksAgree} total={finding.checksTotal} dark={dark} />
+        <ChecksAgree finding={finding} dark={dark} />
         <Link
           to={`/findings/${finding.id}`}
           className={`inline-flex items-center min-h-[44px] text-[14px] font-semibold no-underline hover:underline ${

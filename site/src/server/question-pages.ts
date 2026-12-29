@@ -226,12 +226,12 @@ function introFor(slug: string, t: Totals, store: CoreStore): string {
     case 'mail':
       return t.mail.rate === null
         ? 'See where voters were more likely to have a mail ballot rejected.'
-        : `In ${t.yr}, ${perHundred(t.mail.rate)} mail ballots sent back were not counted. See where voters were more likely to have a ballot rejected, and whether they could fix a problem in time.`;
+        : `${t.mail.rate < 0.05 ? 'Nearly all the ones sent back did. ' : ''}In ${t.yr}, about ${(Math.round(t.mail.numerator / 1000) * 1000).toLocaleString('en-US')}, or ${perHundred(t.mail.rate).replace(/^about /, '')}, were rejected in the ${t.mail.matchedCount.toLocaleString('en-US')} counties that reported. See where voters were more likely to have a ballot rejected, and whether they could fix a problem in time.`;
     case 'removals':
       return t.removed.rate === null
         ? 'See how many people were taken off the voter list, and where.'
         : `In the two years before the ${t.yr} election, ${perHundred(t.removed.rate)} registered voters were taken off the list.` +
-            (t.movedOrDied.rate !== null ? ` Of those, ${perHundredShort(t.movedOrDied.rate)} had moved or died.` : '');
+            (t.movedOrDied.rate !== null ? ` Of those, ${perHundredShort(t.movedOrDied.rate)} had moved or died, where offices gave that reason.` : '');
     case 'provisional':
       return t.provisional.rate === null
         ? 'See where backup ballots at the polls were not counted.'
@@ -249,7 +249,7 @@ function introFor(slug: string, t: Totals, store: CoreStore): string {
       return [
         load !== null ? `In ${t.yr}, the typical county had one poll worker for every ${Math.round(load)} people who voted in person.` : '',
         t.dre.standaloneTotal > 0
-          ? `In ${store.equipmentYear}, ${countOf(t.dre.standaloneTotal, 'place')} in ${joinWithLimit(names, 3)} still used machines that keep no paper record.`
+          ? `In ${store.equipmentYear}, ${countOf(t.dre.standaloneTotal, 'election office')} in ${joinWithLimit(names, 3)} still used machines that keep no paper record.`
           : `In ${store.equipmentYear}, no place relied on machines that keep no paper record.`,
       ]
         .filter(Boolean)
@@ -276,7 +276,7 @@ function headlineFor(slug: string, t: Totals): string {
     case 'uocava':
       return t.abroadRejected.rate !== null ? `${formatMeasureValue(t.abroadRejected.rate, 'percent')} rejected in ${t.yr}` : none;
     case 'equipment':
-      return `${countOf(t.dre.standaloneTotal, 'place')} without a paper record`;
+      return `${countOf(t.dre.standaloneTotal, 'election office')} without a paper record`;
     default:
       return t.reporting.median !== null ? `Typical state answered ${Math.round(t.reporting.median * 100)}%` : none;
   }
@@ -352,9 +352,9 @@ function buildKpis(slug: string, t: Totals, store: CoreStore): Kpis {
         technical: `${n(t.removed.numerator)} of ${n(t.removed.denominator)} registered (EAVS ${SURVEY_ITEM_YEAR} A12a ÷ A1a)`,
       },
       {
-        label: 'Removed for not voting',
+        label: 'Removed after no reply and no vote',
         value: formatCompactNumber(t.notVoting.numerator),
-        detail: t.notVoting.rate !== null ? `${capitalize(perHundredShort(t.notVoting.rate))} people taken off` : 'No usable number',
+        detail: t.notVoting.rate !== null ? `${capitalize(perHundredShort(t.notVoting.rate))} people taken off, where offices gave this reason` : 'No usable number',
         technical: `${n(t.notVoting.numerator)} of ${n(t.notVoting.denominator)} removals (EAVS ${SURVEY_ITEM_YEAR} A12e ÷ A12a)`,
       },
       {
@@ -366,7 +366,7 @@ function buildKpis(slug: string, t: Totals, store: CoreStore): Kpis {
       {
         label: 'Far above expected',
         value: countOf(flagged, 'county', 'counties'),
-        detail: 'Removed many more people than we would expect from moves and deaths',
+        detail: 'Nationwide. Took off more than twice as many people as moves and deaths would explain',
         technical: 'excess_purge_anomaly_flag = true',
       },
     ];
@@ -432,7 +432,7 @@ function buildKpis(slug: string, t: Totals, store: CoreStore): Kpis {
     const list = (rows: Array<{ stateAbbr: string }>) => rows.map((s) => s.stateAbbr).join(', ');
     return [
       {
-        label: 'Places without a paper record',
+        label: 'Offices with paperless machines',
         value: String(t.dre.standaloneTotal),
         detail: `In ${joinWithLimit(t.dre.standaloneStates.map((s) => s.stateName), 3)}, ${store.equipmentYear}`,
         technical: `Verified Voting ${store.equipmentYear}: ${t.dre.standaloneTotal} standalone paperless DRE (${list(t.dre.standaloneStates)}); ${t.dre.hybridTotal} hybrid assistive counted separately (${list(t.dre.hybridStates)})`,
@@ -613,8 +613,7 @@ export function buildPage(store: CoreStore, page: PageSpec): QuestionDetailRespo
     }
     const markingMethods = Array.from(methodCounts.entries())
       .map(([label, count]) => ({ label, count, sharePct: Math.round((count / Math.max(1, totalJ)) * 1000) / 10 }))
-      .sort((a, b) => b.count - a.count)
-      .slice(0, 6);
+      .sort((a, b) => b.count - a.count);
     const manufacturers = Array.from(mfgCounts.entries())
       .map(([label, count]) => ({ label, count, sharePct: Math.round((count / Math.max(1, totalJ)) * 1000) / 10 }))
       .sort((a, b) => b.count - a.count)

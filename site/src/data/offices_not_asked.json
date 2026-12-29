@@ -1,0 +1,5 @@
+{
+  "about": "Counties whose number is a finding and whose election office nobody from this site has asked about it. Remove a county once its office has been asked.",
+  "asOf": "2026-12-29",
+  "countyFips": ["48451", "06081", "48157"]
+}

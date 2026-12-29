@@ -4,7 +4,7 @@
  */
 import { cleanNumeric, formatMeasureValue } from './analytics.js';
 import { boolVal, is50StateOrDc, str, type CoreStore } from './core-store.js';
-import { countOf } from './narrative.js';
+import { capitalize, countOf } from './narrative.js';
 import { loadOptionalParquetTable, loadParquetTable } from './sources.js';
 import type { DataPanel } from './types.js';
 
@@ -93,13 +93,6 @@ export function groupSum<T>(
   }
   return [...groups.values()].sort((a, b) => b.sum - a.sum);
 }
-
-const RTO_TIER_LABELS: ReadonlyArray<[key: string, label: string]> = [
-  ['critical', 'Highest exposure'],
-  ['high', 'High exposure'],
-  ['elevated', 'Elevated exposure'],
-  ['low', 'Low exposure'],
-];
 
 const DRE_STATUS_LABELS: ReadonlyArray<[key: string, label: string]> = [
   ['agree_no_paperless_dre', 'Both say paper record used'],
@@ -191,7 +184,7 @@ export async function darkGoldMailPanels(store: CoreStore): Promise<DataPanel[]>
         heading: 'What happened to mail ballots in states with full tracking?',
         text: `Latest general election tracked for ${countOf(rows.length, 'state')}, showing returned ballots and rejected ballots.`,
         table: {
-          columns: ['State', 'Year', 'Returned', 'Rejected', 'Rejected share', 'Channel tracked'],
+          columns: ['State', 'Year', 'Returned', 'Rejected', 'Rejected share', 'What is counted'],
           rows: rows.map((s) => {
             const rate = s.rejected / s.returned;
             const channelText = s.channels.has('mail_combined_unsplit')
@@ -209,7 +202,7 @@ export async function darkGoldMailPanels(store: CoreStore): Promise<DataPanel[]>
             ];
           }),
         },
-        note: `Rejected ballots understate lost votes by mail because unreturned ballots, undeliverable envelopes and late arrivals are not all counted here.${badTotal > 0 ? ` ${countOf(badTotal, 'county row')} had counts that did not add up exactly and are flagged in the file.` : ''}`,
+        note: badTotal > 0 ? `${capitalize(countOf(badTotal, 'county row'))} had counts that did not add up exactly and are flagged in the file.` : undefined,
         link: { label: 'Open the full mail-tracking table', to: '/data/mail-lifecycle-funnel-7state' },
       });
     }
@@ -279,7 +272,7 @@ export async function darkGoldMailPanels(store: CoreStore): Promise<DataPanel[]>
         heading: 'How often did election mail arrive on time?',
         text: 'County-week averages before Election Day across the 50 states and D.C., separating election mail from regular first-class letters.',
         table: {
-          columns: ['Year', 'Mail type', 'On time', 'Average days', 'Local ZIP-area share'],
+          columns: ['Year', 'Mail type', 'On time', 'Average days', 'Share scored by ZIP area'],
           rows: entries.map((g) => {
             const onTime = g.onTimeSum / g.onTimeN;
             const days = g.daysN > 0 ? g.daysSum / g.daysN : 0;
@@ -308,10 +301,10 @@ export async function darkGoldMailPanels(store: CoreStore): Promise<DataPanel[]>
   if (rto.length > 0) {
     const counties = rto.filter((r) => is50StateOrDc(store, str(r.State_Abbr)));
     const majority = counties.filter((r) => boolVal(r.is_rto_gt50mi_majority_county) === true).length;
-    const bars = RTO_TIER_LABELS.map(([tier, label]) => {
-      const count = counties.filter((r) => str(r.rto_postmark_lag_risk_tier) === tier).length;
-      return { label, value: count, formatted: countOf(count, 'county', 'counties') };
-    }).filter((b) => b.value > 0);
+    const bars = [
+      { label: 'Most residents live more than 50 miles away', value: majority },
+      { label: 'Most residents live closer', value: counties.length - majority },
+    ].flatMap((b) => (b.value > 0 ? [{ ...b, formatted: countOf(b.value, 'county', 'counties') }] : []));
     if (bars.length > 0) {
       panels.push({
         id: 'usps-rto-exposure',
@@ -342,7 +335,7 @@ export async function darkGoldMoneyPanel(store: CoreStore): Promise<DataPanel[]>
   if (preferred.length === 0) return [];
   const byState = new Map<
     string,
-    { abbr: string; compMinY: number; compMaxY: number; preferred: number; comparable: number }
+    { abbr: string; compMinY: number; compMaxY: number; preferred: number; comparable: number; latest: boolean }
   >();
   for (const r of preferred) {
     const abbr = str(r.State_Abbr).toUpperCase();
@@ -354,6 +347,7 @@ export async function darkGoldMoneyPanel(store: CoreStore): Promise<DataPanel[]>
       compMaxY: -Infinity,
       preferred: 0,
       comparable: 0,
+      latest: false,
     };
     g.preferred += 1;
     if (
@@ -361,12 +355,14 @@ export async function darkGoldMoneyPanel(store: CoreStore): Promise<DataPanel[]>
       cleanNumeric(r.cycle4_total_spend_per_active_voter) !== null
     ) {
       g.comparable += 1;
+      g.latest ||= yr === store.latestYear;
       g.compMinY = Math.min(g.compMinY, yr);
       g.compMaxY = Math.max(g.compMaxY, yr);
     }
     byState.set(abbr, g);
   }
   const comparableStates = [...byState.values()].filter((s) => s.comparable > 0);
+  const upToDate = comparableStates.filter((s) => s.latest).length;
   const rows = comparableStates
     .sort((a, b) => b.compMaxY - a.compMaxY || b.comparable - a.comparable)
     .slice(0, MAX_ROWS);
@@ -374,11 +370,11 @@ export async function darkGoldMoneyPanel(store: CoreStore): Promise<DataPanel[]>
   return [
     {
       id: 'county-budgets-harmonized',
-      eyebrow: 'Harmonized county budgets',
-      heading: 'Which states have comparable multi-year election budgets?',
-      text: `Across ${countOf(byState.size, 'state')} with preferred budget records (${countOf(comparableStates.length, 'state')} with comparable four-year election-only budgets), this table keeps one best source per county-year.`,
+      eyebrow: 'County budgets',
+      heading: 'Which states have budgets we can compare?',
+      text: `${capitalize(countOf(comparableStates.length, 'state'))} ${comparableStates.length === 1 ? 'has' : 'have'} county election budgets we can compare for some years, and ${upToDate} of them for the four years to ${store.latestYear}. We count each county once a year, from its best source.`,
       table: {
-        columns: ['State', 'Comparable years', 'Comparable county-years', 'Preferred county-years'],
+        columns: ['State', 'Years we can compare', 'County budgets we can compare', 'All county budgets'],
         rows: rows.map((s) => [
           { text: nameOf(store, s.abbr), to: statePath(s.abbr) },
           { text: s.compMinY === s.compMaxY ? String(s.compMinY) : `${s.compMinY}–${s.compMaxY}`, sort: s.compMaxY },

@@ -1,3 +1,4 @@
+import { checksWords } from '../../checks-words';
 import React, { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api } from '../api';
@@ -107,7 +108,9 @@ export function TopicPage({
   const hasLaws = data.lawsAndCourts.lawEvents.length > 0;
 
   const tabs = [
-    { id: 'stands-out', label: 'What stands out', count: data.findings.length },
+    data.findings.length > 0
+      ? { id: 'stands-out', label: 'What stands out', count: data.findings.length }
+      : { id: 'stands-out', label: 'What the records show' },
     ...(data.measures.length > 0 ? [{ id: 'measures', label: 'Measures', count: data.measures.length }] : []),
     {
       id: 'laws',
@@ -201,14 +204,15 @@ export function TopicPage({
           hidden={activeTab !== 'stands-out'}
           className="py-8 space-y-10"
         >
+          {/* Laws are listed, not measured, so nothing on that page could stand out. */}
+          {(data.findings.length > 0 || data.measures.length > 0) && (
           <section aria-labelledby="question-findings-heading">
             <h2 id="question-findings-heading" className="font-serif text-[26px] font-semibold m-0 mb-4">
-              What stands out?
+              {data.findings.length > 0 ? 'What stands out?' : 'What do the records show?'}
             </h2>
             {data.findings.length === 0 ? (
-              <p className="dd-card p-6 text-[15px] text-[var(--ink-soft)] m-0">
-                Nothing here has enough checks behind it to call a finding. What we do know
-                is below.
+              <p className="text-[16px] text-[var(--ink-soft)] m-0">
+                We have too few checks to say that any place stands out, so here are the numbers we have.
               </p>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
@@ -226,13 +230,16 @@ export function TopicPage({
                       <Link to={`/findings/${f.id}`} className="text-[var(--blue)] underline">
                         {f.title}
                       </Link>
-                      . Only {f.checksAgree} of {f.checksTotal} checks agree, so we don't count it as a finding.
+                      {f.checksAgree * 2 > f.checksTotal
+                        ? '. Beyond the headline’s own number we have only one check, so we don’t count it as a finding.'
+                        : `. Only ${checksWords(f)}, so we don’t count it as a finding.`}
                     </li>
                   ))}
                 </ul>
               </div>
             )}
           </section>
+          )}
 
           {topic && topic.reportingBars.length > 0 && (
             <section aria-labelledby="reporting-heading">
@@ -276,6 +283,8 @@ export function TopicPage({
 
           {topic?.mailEssay && <MailEssayAct1 input={topic.mailEssay} />}
           {topic?.voterRollEssay && <EricEssayAct2 input={topic.voterRollEssay} />}
+          {topic && <DataPanels panels={topic.panels} />}
+
           {topic?.vendorLedger && (
             <VendorLedger
               rows={topic.vendorLedger.rows}
@@ -284,8 +293,6 @@ export function TopicPage({
               courtCases={topic.vendorLedger.courtCases}
             />
           )}
-
-          {topic && <DataPanels panels={topic.panels} />}
 
           {data.equipmentBreakdown && (
             <section aria-labelledby="equip-share-heading" className="space-y-6">
@@ -296,7 +303,8 @@ export function TopicPage({
                     What did people vote on?
                   </h2>
                   <p className="text-[14px] text-[var(--ink-soft)] m-0 mb-4">
-                    How most voters mark their ballots in {data.equipmentBreakdown.totalJurisdictions.toLocaleString('en-US')} places.
+                    How most voters mark their ballots in {data.equipmentBreakdown.totalJurisdictions.toLocaleString('en-US')} places. Some places have
+                    other machines too, so machines without paper are in more places than their rows show.
                   </p>
                   <div className="space-y-3">
                     {data.equipmentBreakdown.markingMethods.map((m) => (
@@ -432,7 +440,7 @@ export function TopicPage({
               id="topic-companion-tables"
               tables={topic.companionTables}
               heading="More tables on this topic"
-              intro="Companion datasets with row counts, coverage notes, and direct links to Parquet downloads and the DDK viewer."
+              brief
             />
           )}
 

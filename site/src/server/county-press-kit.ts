@@ -77,13 +77,13 @@ export const CONGRESS_BASE_URL = 'https://congress.spicygov.ai';
 export const DDK_CATALOG_BASE_URL = 'https://ddk.spicygov.ai';
 
 export const VENDOR_LEDGER_PORTAL_COUNT = 15;
-export const VENDOR_LEDGER_EXCEPTION_PILL = '15-portal sample';
+export const VENDOR_LEDGER_EXCEPTION_PILL = '15 public spending websites';
 export const VENDOR_LEDGER_SCOPE_SENTENCE =
-  'Covers 15 local checkbook portals — not national market share.';
+  'Covers 15 state and local spending websites, not the whole country.';
 export const VENDOR_CASH_LABEL = 'Actual payments made';
 export const VENDOR_CEILING_LABEL = 'Maximum contract value (not actual spending)';
 export const LIBERTY_VOTE_REBRAND_FOOTNOTE =
-  'Dominion Voting Systems rebranded as Liberty Vote in October 2025; earlier and later entries are kept distinct as filed.';
+  'Dominion Voting Systems became Liberty Vote in October 2025. Some records use the new name for earlier payments too.';
 
 const VALID_US_STATES: ReadonlySet<string> = new Set([
   'AL', 'AK', 'AZ', 'AR', 'CA', 'CO', 'CT', 'DE', 'FL', 'GA',
@@ -597,11 +597,11 @@ export function buildVendorLedger(
 
   return {
     portalCount,
-    exceptionPill: `${portalCount}-portal sample`,
+    exceptionPill: `${portalCount} public spending websites`,
     scopeSentence:
       portalCount === VENDOR_LEDGER_PORTAL_COUNT
         ? VENDOR_LEDGER_SCOPE_SENTENCE
-        : `Covers ${portalCount} local checkbook portals — not national market share.`,
+        : `Covers ${portalCount} state and local spending websites, not the whole country.`,
     cashLabel: VENDOR_CASH_LABEL,
     ceilingLabel: VENDOR_CEILING_LABEL,
     actualPayments: {

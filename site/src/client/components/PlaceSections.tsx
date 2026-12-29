@@ -1,3 +1,4 @@
+import { withArticle } from '../../place-name';
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { TOPICS } from '../../server/topics';
@@ -222,11 +223,11 @@ export function ChangesCard({
   return (
     <section aria-labelledby="changes-heading" className="dd-card p-6">
       <h2 id="changes-heading" className="font-serif text-[24px] font-semibold m-0 mb-4">
-        What changed here?
+        Rule changes and court cases in {withArticle(stateName)}
       </h2>
       {changes.length === 0 ? (
         <p className="text-[14px] text-[var(--ink-soft)] m-0">
-          We have no rule changes or court cases on record for {stateName}.
+          We have no rule changes or court cases on record for {withArticle(stateName)}.
         </p>
       ) : (
         <ol className="list-none p-0 m-0 divide-y divide-[var(--line)]">

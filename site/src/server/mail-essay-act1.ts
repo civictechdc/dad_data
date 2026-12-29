@@ -1,6 +1,6 @@
 /**
- * Act 1 (Mail Voting — postal hub distance, ballot deadlines, signature-mismatch check,
- * and self-reported NC cure-gap dumbbell) pure functional builder (dd-nw0l).
+ * The mail voting topic's section on distance, deadlines and fixed ballots. Pure, no I/O.
+ * Its sentences are chosen by the numbers, so a heading can't say something the bars below it don't.
  */
 import {
   applyK11CureSuppression,
@@ -13,33 +13,23 @@ import {
 export const BANNED_ESSAY_JARGON_RE =
   /\b(time\s*bomb|purge\s*fuse|a12e|bivariate|placebo|2d[- ]disclosure)\b|\bk\s*(?:>=|≥)\s*11\b/i;
 
-export const SELF_REPORTED_RACE_FOOTER = 'Self-reported race · Zero algorithmic guessing';
+export const SELF_REPORTED_RACE_FOOTER = 'Race is what voters wrote on their registration form. We don’t guess it.';
 
 export const LOST_VOTES_UNDERSTATEMENT_NOTE =
-  'Documented mail ballot rejections understate true lost votes by mail because unreturned requested ballots, undeliverable mail, and uncounted late arrivals often sit outside rejection counts. Send-to-return days also include time at home before mailing, not postal transit alone.';
-
-export const WITNESS_NOTARY_CAVEAT =
-  'Some states without ballot curing (including Oklahoma, South Carolina, and Alaska) also require witness or notary signatures, which can raise rejections separately from curing rules.';
+  "Rejected ballots aren't every vote lost by mail. Some ballots are never delivered or never sent back.";
 
 export const ACT1_COPY = {
-  heading: 'Longer mail-hub trips & tight ballot deadlines',
-  signatureCheckHeading: 'Check: ballots rejected for signature issues (not mail speed)',
-  privacyHeading: 'Small groups hidden to protect voter privacy',
-  exposureModes: {
-    mail_weighted: 'Mail-weighted risk (Default)',
-    raw_route: 'Raw route exposure',
-  },
-  exposureHeadingLabels: {
-    mail_weighted: 'mail-weighted risk',
-    raw_route: 'raw route exposure',
-  },
+  heading: 'Were more mail ballots late far from a mail hub?',
+  signatureCheckHeading: 'Ballots rejected for a signature that didn’t match',
+  signatureCheckNote:
+    'Distance can’t cause a signature problem. A gap here means the two groups of counties also differ in other ways.',
+  privacyHeading: 'Small groups are hidden to protect voters’ privacy',
   adjustmentModes: {
-    unadjusted: 'Unadjusted',
-    controlled: 'First-time mail & county-controlled',
+    unadjusted: 'Plain counts',
+    controlled: 'Same county, same experience with mail',
   },
 } as const;
 
-export type MailExposureMode = 'mail_weighted' | 'raw_route';
 export type CureAdjustmentMode = 'unadjusted' | 'controlled';
 export type MailDeadlineRule = 'receipt' | 'postmark';
 
@@ -55,10 +45,11 @@ export interface CountyMailExposureRow {
   readonly deadlineRule: MailDeadlineRule;
   readonly lateRejectionRate: number | null;
   readonly signatureMismatchRate: number | null;
+  /** Mail ballots sent back. Counties are added up, so a small one doesn't count as much as a large one. */
+  readonly mailReturned: number | null;
 }
 
 export interface RankedCountyMailExposure extends CountyMailExposureRow {
-  readonly exposureScore: number;
   readonly isOver50Miles: boolean;
 }
 
@@ -83,16 +74,15 @@ export interface CureGapDumbbellRow {
   readonly curedCount: number;
 }
 
-export interface NationalNoCureSummary {
-  readonly noCureStateCount: number;
-  readonly noCureRejectionRate: number;
-  readonly cureStateRejectionRate: number;
-  readonly noCureRatio: number;
-  readonly missingSignatureRatio: number;
-  readonly cureReportingOffices: number;
-  readonly offeredCures: number;
-  readonly uncuredShare: number;
-  readonly witnessNotaryCaveat: string;
+/** Rejected and returned mail ballots, added up over the states with and without a rule for fixing a problem. */
+export interface FixRuleTotals {
+  readonly states: number;
+  readonly rejected: number;
+  readonly returned: number;
+}
+export interface FixRuleComparison {
+  readonly withRule: FixRuleTotals;
+  readonly withoutRule: FixRuleTotals;
 }
 
 export interface Act1MailEssayInput {
@@ -100,9 +90,10 @@ export interface Act1MailEssayInput {
   readonly ncRaceRows: readonly NcMailRaceInputRow[];
   readonly ncElectionYear?: number | null;
   readonly upstreamSuppressedGroupCount?: number;
-  readonly exposureMode?: MailExposureMode;
+  /** The election the late ballots are from. */
+  readonly year?: number;
   readonly adjustmentMode?: CureAdjustmentMode;
-  readonly nationalNoCureSummary?: NationalNoCureSummary;
+  readonly fixRule?: FixRuleComparison | null;
 }
 
 export interface Act1MailEssayModel {
@@ -110,14 +101,11 @@ export interface Act1MailEssayModel {
   readonly signatureCheckHeading: string;
   readonly privacyHeading: string;
   readonly ncElectionYear: number | null;
-  readonly exposureMode: MailExposureMode;
   readonly adjustmentMode: CureAdjustmentMode;
-  readonly exposureModeLabel: string;
-  readonly exposureModeHeadingLabel: string;
   readonly adjustmentModeLabel: string;
-  readonly leadInsight: string;
+  readonly leadInsight: string | null;
+  readonly fixRuleNote: string | null;
   readonly cells: readonly DeadlineDistanceCell[];
-  readonly top15Lollipop: readonly RankedCountyMailExposure[];
   readonly allCountiesRanked: readonly RankedCountyMailExposure[];
   readonly cureDumbbellRows: readonly CureGapDumbbellRow[];
   readonly suppressedRaceRows: readonly NcMailRaceSuppressedRow[];
@@ -126,20 +114,7 @@ export interface Act1MailEssayModel {
   readonly lostVotesUnderstatementFlag: true;
   readonly lostVotesUnderstatementNote: string;
   readonly raceFooter: string;
-  readonly nationalNoCureSummary: NationalNoCureSummary;
 }
-
-export const DEFAULT_NATIONAL_NO_CURE_SUMMARY: NationalNoCureSummary = {
-  noCureStateCount: 7,
-  noCureRejectionRate: 0.02163,
-  cureStateRejectionRate: 0.01184,
-  noCureRatio: 1.83,
-  missingSignatureRatio: 2.43,
-  cureReportingOffices: 1_489,
-  offeredCures: 578_326,
-  uncuredShare: 0.466,
-  witnessNotaryCaveat: WITNESS_NOTARY_CAVEAT,
-};
 
 /** Fails closed if banned jargon slips into any user-facing essay text. */
 export function assertPlainEnglishEssayCopy(text: string): void {
@@ -196,11 +171,42 @@ function weightedAverage(
   return den > 0 ? num / den : null;
 }
 
+const per1000 = (rate: number) => (rate * 1000).toFixed(1);
+
+/** Answers the heading from the two bars of each deadline. Null when a bar is missing. */
+export function lateByDistance(cells: readonly DeadlineDistanceCell[]): string | null {
+  const pair = (rule: MailDeadlineRule) => {
+    const rate = (band: DeadlineDistanceCell['distanceBand']) =>
+      cells.find((c) => c.deadlineRule === rule && c.distanceBand === band)?.weightedLateRejectionRate ?? null;
+    const far = rate('over_50mi');
+    const near = rate('under_or_50mi');
+    return far === null || near === null ? null : { far: per1000(far), near: per1000(near), more: Number(per1000(far)) > Number(per1000(near)) };
+  };
+  const receipt = pair('receipt');
+  const postmark = pair('postmark');
+  if (!receipt || !postmark) return null;
+  const answer = receipt.more === postmark.more ? (receipt.more ? 'Yes.' : 'No.') : 'It depends on the deadline.';
+  return (
+    `${answer} Where ballots had to arrive by Election Day, ${receipt.far} in every 1,000 were rejected as late in counties more than 50 miles from a mail hub, and ${receipt.near} in closer ones. ` +
+    `Where a postmark by Election Day was enough, it was ${postmark.far} and ${postmark.near}.`
+  );
+}
+
+/** What was rejected in states with and without a rule, and why that alone proves nothing. */
+export function fixRuleNote(rule: FixRuleComparison | null): string | null {
+  if (!rule || rule.withRule.returned <= 0 || rule.withoutRule.returned <= 0) return null;
+  const per100 = (t: FixRuleTotals) => ((t.rejected / t.returned) * 100).toFixed(1);
+  const [withRule, without] = [Number(per100(rule.withRule)), Number(per100(rule.withoutRule))];
+  const answer = withRule === without ? 'No, about the same.' : withRule < without ? 'Yes.' : 'No, more were.';
+  return (
+    `${answer} Among places with usable numbers, ${per100(rule.withoutRule)} in every 100 mail ballots were rejected in the ${rule.withoutRule.states} states without a statewide rule for fixing a problem` +
+    `, and ${per100(rule.withRule)} in the ${rule.withRule.states} with a rule. The rule may not be the reason: states also differ in what a ballot needs, such as a witness.`
+  );
+}
+
 /** Builds the complete Act 1 (Mail Voting) view model from county exposure and NC race rows. */
 export function buildAct1MailEssay(input: Act1MailEssayInput): Act1MailEssayModel {
-  const exposureMode: MailExposureMode = input.exposureMode ?? 'mail_weighted';
   const adjustmentMode: CureAdjustmentMode = input.adjustmentMode ?? 'unadjusted';
-  const national = input.nationalNoCureSummary ?? DEFAULT_NATIONAL_NO_CURE_SUMMARY;
 
   const ranked: RankedCountyMailExposure[] = input.counties
     .map((c) => {
@@ -215,10 +221,9 @@ export function buildAct1MailEssay(input: Act1MailEssayInput): Act1MailEssayMode
         lateRejectionRate: cleanRate(c.lateRejectionRate),
         signatureMismatchRate: cleanRate(c.signatureMismatchRate),
         isOver50Miles: distanceMiles > 50 || rtoShare >= 0.5,
-        exposureScore: exposureMode === 'mail_weighted' ? rtoShare * mailShare : rtoShare,
       };
     })
-    .sort((a, b) => b.exposureScore - a.exposureScore || a.countyFips.localeCompare(b.countyFips));
+    .sort((a, b) => b.distanceMiles - a.distanceMiles || a.countyFips.localeCompare(b.countyFips));
 
   const cellDefs: ReadonlyArray<{
     readonly id: string;
@@ -230,30 +235,30 @@ export function buildAct1MailEssay(input: Act1MailEssayInput): Act1MailEssayMode
       id: 'receipt_over_50mi',
       deadlineRule: 'receipt',
       distanceBand: 'over_50mi',
-      label: 'Over 50 miles from hub · Must arrive by Election Day',
+      label: 'Over 50 miles · must arrive by Election Day',
     },
     {
       id: 'receipt_under_50mi',
       deadlineRule: 'receipt',
       distanceBand: 'under_or_50mi',
-      label: '50 miles or closer · Must arrive by Election Day',
+      label: '50 miles or closer · must arrive by Election Day',
     },
     {
       id: 'postmark_over_50mi',
       deadlineRule: 'postmark',
       distanceBand: 'over_50mi',
-      label: 'Over 50 miles from hub · Postmark grace period',
+      label: 'Over 50 miles · postmark by Election Day is enough',
     },
     {
       id: 'postmark_under_50mi',
       deadlineRule: 'postmark',
       distanceBand: 'under_or_50mi',
-      label: '50 miles or closer · Postmark grace period',
+      label: '50 miles or closer · postmark by Election Day is enough',
     },
   ];
 
   const weightOf = (r: RankedCountyMailExposure) =>
-    exposureMode === 'mail_weighted' ? Math.max(r.mailBallotShare, 0.001) : 1;
+    r.mailReturned !== null && Number.isFinite(r.mailReturned) ? r.mailReturned : 0;
 
   const cells: DeadlineDistanceCell[] = cellDefs.map((def) => {
     const subset = ranked.filter(
@@ -310,13 +315,6 @@ export function buildAct1MailEssay(input: Act1MailEssayInput): Act1MailEssayMode
     })
     .sort((a, b) => a.activeCureRate - b.activeCureRate || a.race.localeCompare(b.race));
 
-  const leadInsight =
-    `Counties more than 50 miles from a regional mail hub face tighter delivery margins when ballots must arrive by Election Day. ` +
-    `Across ${national.noCureStateCount} states without ballot curing, mail ballots are rejected ${national.noCureRatio.toFixed(2)}× more often ` +
-    `(${(national.noCureRejectionRate * 100).toFixed(2)}% vs ${(national.cureStateRejectionRate * 100).toFixed(2)}%), and even across ` +
-    `${national.cureReportingOffices.toLocaleString('en-US')} cure-reporting offices offering ${national.offeredCures.toLocaleString('en-US')} cures, ` +
-    `${(national.uncuredShare * 100).toFixed(1)}% went uncured.`;
-
   const ncElectionYear =
     input.ncElectionYear ?? (input.ncRaceRows.length > 0 ? input.ncRaceRows[0]!.year : null);
   const upstreamSuppressed = Math.max(0, Math.round(input.upstreamSuppressedGroupCount ?? 0));
@@ -326,14 +324,11 @@ export function buildAct1MailEssay(input: Act1MailEssayInput): Act1MailEssayMode
     signatureCheckHeading: ACT1_COPY.signatureCheckHeading,
     privacyHeading: ACT1_COPY.privacyHeading,
     ncElectionYear,
-    exposureMode,
     adjustmentMode,
-    exposureModeLabel: ACT1_COPY.exposureModes[exposureMode],
-    exposureModeHeadingLabel: ACT1_COPY.exposureHeadingLabels[exposureMode],
     adjustmentModeLabel: ACT1_COPY.adjustmentModes[adjustmentMode],
-    leadInsight,
+    leadInsight: lateByDistance(cells),
+    fixRuleNote: fixRuleNote(input.fixRule ?? null),
     cells,
-    top15Lollipop: ranked.slice(0, 15),
     allCountiesRanked: ranked,
     cureDumbbellRows,
     suppressedRaceRows: suppression.rows,
@@ -342,6 +337,5 @@ export function buildAct1MailEssay(input: Act1MailEssayInput): Act1MailEssayMode
     lostVotesUnderstatementFlag: true,
     lostVotesUnderstatementNote: LOST_VOTES_UNDERSTATEMENT_NOTE,
     raceFooter: SELF_REPORTED_RACE_FOOTER,
-    nationalNoCureSummary: national,
   };
 }

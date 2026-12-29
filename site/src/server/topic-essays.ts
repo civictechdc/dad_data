@@ -4,7 +4,7 @@
  * Enforces EAVS 3-Rule integrity (`answers/assets/corrections.csv` blanking, paired denominators,
  * impossible-filing separation), `law-in-force-elections` deadline alignment, and validated outbound links.
  */
-import { cleanNumeric } from './analytics.js';
+import { cleanNumeric, hasBallotCuring } from './analytics.js';
 import { boolVal, is50StateOrDc, str, type CoreStore } from './core-store.js';
 import {
   buildCourtCaseUrl,
@@ -19,6 +19,7 @@ import type {
   CountyMailExposureRow,
   EricGroup,
   EricNoticeStateRow,
+  FixRuleComparison,
   ImpossibleCountyNoticeFiling,
   MailDeadlineRule,
   NcMailRaceInputRow,
@@ -88,6 +89,24 @@ async function deadlineByState(
     map.set(st, val.includes('postmark') ? 'postmark' : 'receipt');
   }
   return map;
+}
+
+/** Rejected and returned mail ballots in states with and without a statewide rule for fixing a ballot problem. */
+export function compareFixRules(store: CoreStore): FixRuleComparison {
+  const total = () => ({ states: new Set<string>(), rejected: 0, returned: 0 });
+  const groups = { withRule: total(), withoutRule: total() };
+  for (const c of store.countyYearMap.values()) {
+    if (c.year !== store.latestYear || !is50StateOrDc(store, c.stateAbbr)) continue;
+    const rule = store.lawPanelByStateYear.get(`${c.year}:${c.stateAbbr}`);
+    // A state's rule is unknown when the law table has no row for it, and that is not "no rule".
+    if (!rule?.tpm_mail_cure || c.rates.mail_rejection_rate?.value == null || c.mailRej === null || !c.mailRet) continue;
+    const g = groups[hasBallotCuring(rule.tpm_mail_cure) ? 'withRule' : 'withoutRule'];
+    g.states.add(c.stateAbbr);
+    g.rejected += c.mailRej;
+    g.returned += c.mailRet;
+  }
+  const sum = (g: ReturnType<typeof total>) => ({ states: g.states.size, rejected: g.rejected, returned: g.returned });
+  return { withRule: sum(groups.withRule), withoutRule: sum(groups.withoutRule) };
 }
 
 /** Builds Act 1 (`MailEssayAct1`) input from `usps-rto-county-exposure-2026`, `nc-mail-arrival-county-race-k11`, `law-in-force-elections`, and `CoreStore`. */
@@ -175,6 +194,7 @@ export async function buildTopicMailEssayInput(
       deadlineRule: deadlines.get(abbr) ?? 'receipt',
       lateRejectionRate,
       signatureMismatchRate,
+      mailReturned: rec?.mailRet ?? null,
     });
   }
 
@@ -245,6 +265,8 @@ export async function buildTopicMailEssayInput(
 
   if (counties.length === 0 && ncRaceRows.length === 0) return null;
   return {
+    year: store.latestYear,
+    fixRule: compareFixRules(store),
     counties,
     ncRaceRows,
     ncElectionYear: chosenNcYear,
@@ -493,7 +515,7 @@ export async function buildTopicVoterRollEssayInput(
 
 function formatVendorAsFiledName(vendorParent: string, vendorCanonical: string, isRebrand: boolean): string {
   if (/dominion|liberty vote/i.test(`${vendorParent} ${vendorCanonical}`)) {
-    return isRebrand ? 'Dominion / Liberty Vote (post-Oct 2025)' : 'Dominion Voting Systems';
+    return isRebrand ? 'Dominion, listed as Liberty Vote' : 'Dominion Voting Systems';
   }
   return vendorParent;
 }

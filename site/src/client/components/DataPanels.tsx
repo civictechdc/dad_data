@@ -232,13 +232,28 @@ export function TableCards({ tables, showTopics = false }: { tables: TableSummar
   );
 }
 
+/** The one link that place pages give to the tables, which have their own pages in the library. */
+export function DataLibraryLink() {
+  return (
+    <p className="text-[16px] m-0">
+      Want the tables behind this page?{' '}
+      <Link to="/data" className="text-[var(--blue)] underline font-semibold">
+        Open the data library
+      </Link>
+    </p>
+  );
+}
+
 /** Compact contextual links to companion datasets surfaced on topic, place, and wait-time pages. */
 export function CompanionDatasets({
   tables,
   heading = 'Related datasets',
   intro,
+  brief = false,
   id = 'companion-datasets',
 }: {
+  /** Title, one line, and only the cautions nobody should miss. The rest is on the table's own page. */
+  brief?: boolean;
   tables: TableSummary[];
   heading?: string;
   intro?: string;
@@ -260,7 +275,7 @@ export function CompanionDatasets({
       </div>
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {tables.map((t) => {
-          const { shown, more } = cardWarnings(t.warnings);
+          const { shown, more } = brief ? { shown: t.warnings.filter((w) => CRITICAL_WARNING.test(w)), more: 0 } : cardWarnings(t.warnings);
           return (
             <article key={t.alias} className="dd-card p-4 sm:p-5 flex flex-col justify-between gap-2 min-w-0">
               <div className="min-w-0">
@@ -271,11 +286,11 @@ export function CompanionDatasets({
                   >
                     {t.name}
                   </Link>
-                  <span className="font-mono-data text-[12px] text-[var(--ink-muted)] shrink-0">
+                  {!brief && <span className="font-mono-data text-[12px] text-[var(--ink-muted)] shrink-0">
                     {t.rows.toLocaleString('en-US')} rows · {t.layerName}
-                  </span>
+                  </span>}
                 </div>
-                {(t.years || t.geography) && (
+                {!brief && (t.years || t.geography) && (
                   <p className="font-mono-data text-[12px] text-[var(--ink-muted)] m-0 mb-1.5 break-words">
                     {[t.years, t.geography].filter(Boolean).join(' · ')}
                   </p>
@@ -295,7 +310,18 @@ export function CompanionDatasets({
                   </p>
                 )}
               </div>
-              <TableActionLinks table={t} />
+              {brief ? (
+                <a
+                  href={t.ddkViewerUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center min-h-[44px] self-start text-[13px] text-[var(--blue)] hover:underline"
+                >
+                  View in DDK ↗
+                </a>
+              ) : (
+                <TableActionLinks table={t} />
+              )}
             </article>
           );
         })}

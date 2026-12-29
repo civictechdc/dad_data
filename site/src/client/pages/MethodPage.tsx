@@ -69,13 +69,13 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
     },
     {
       title: 'Check it other ways',
-      body: 'Do other comparisons point the same way? Some use the same federal survey. Others use separate records, such as state files, the Postal Service, moves and deaths, and voting machine inventories. Each comparison is a “check.”',
-      detail: 'A check can come out either way. If we have no record for a check, we say so, and it does not count as agreeing.',
+      body: 'The headline is always a comparison with similar counties or other states. Do other comparisons point the same way? Some use the same federal survey. Others use separate records, such as state files, the Postal Service, moves and deaths, and voting machine inventories. Each comparison is a “check.”',
+      detail: 'A number can’t check itself, so we show what the headline is based on but don’t count it. A check can come out either way. If we have no record for a check, we say so, and it does not count as agreeing.',
     },
     {
       title: 'Count the checks that agree',
       body: 'Findings are ranked by how many checks agree, then by what share of them do.',
-      detail: `A finding is listed only if more than half of its checks agree, and a pattern also needs at least ${r.minPatternChecks}. State rules and reporting scores are shown for context and never counted.`,
+      detail: `A finding is listed only if more than half of its checks agree, and a pattern also needs at least ${r.minPatternChecks}. State rules and reporting scores are shown for context and never counted. When counties tie, we first list the one where the parts of its number stand out too, then the one furthest from similar counties. When patterns tie, the one that covers more states comes first. We list at most ${r.maxPlacesPerQuestion} counties for each question, from different states. The front page shows the first two counties, on different topics, that have a check from outside the federal survey, and the first pattern.`,
     },
     {
       title: 'Show our work',
@@ -100,6 +100,11 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
       body: "The office filed a number that can't be an answer, most often a 0 where it reports voters or ballots elsewhere. We treat it as a blank, and list it with the reason.",
     },
     {
+      name: 'Changed',
+      table: 'survey-changed-values',
+      body: 'We put another value in place of the one in the file. Most of these numbers were on another office’s row, or were a 0 in 2006 that stands for no answer. The list has what the file says, what we show and why.',
+    },
+    {
       name: UNUSUAL,
       table: 'survey-unusual-numbers',
       body: "The number is at least 5 times above or below what the office usually reports, and far outside all its other surveys, but nothing we found proves it wrong. It can be real: a new law, a one-time cleanup of the voter list, or the 2020 pandemic. We say so on the place's page, and keep the number as reported. If another answer of the office contradicts a number, it doesn't get this label by itself. We read some of those one by one. Where we couldn't tell which answer is wrong, the label stands with what we compared. A number also gets this label if the state's own file has a very different count of mail ballots, or if the office itself called it an estimate. So does a 0 if the office gave at least 20 in the surveys before and after, or if at most one in a hundred offices with about as many voters gave 0. A state's total gets it if it is more than 5 times above or below all of the state's other surveys.",
@@ -122,9 +127,10 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
           <p className="eyebrow m-0 mb-2">How we know</p>
           <h1 className="font-serif text-[clamp(32px,4.5vw,48px)] font-semibold m-0 mb-4">How do we know?</h1>
           <p className="text-[18px] text-[var(--ink-soft)] m-0 max-w-[70ch] leading-relaxed">
-            Here's how a finding reaches the front page. We don't rank findings by the most shocking
+            Here's how a finding gets on our list. We don't rank findings by the most shocking
             number. A finding moves up when more checks point the same way. It is left out when
             the records behind it are thin or known to have errors.
+            {test && ` To test how well we spot mistakes, we put ${test.planted} made-up ones into a copy of the survey. Our checks caught ${test.caught}.`}
           </p>
         </header>
 
@@ -239,9 +245,9 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
               if (reviewedKept !== null) summaryParts.push(`${n(reviewedKept)} were reviewed one by one and kept`);
               if (newlyMarked !== null) summaryParts.push(`${n(newlyMarked)} were newly marked as inconsistent`);
               const markUpdates: string[] = [];
-              if (retracted !== null) markUpdates.push(`take back ${n(retracted)} marks cleanly`);
+              if (retracted !== null) markUpdates.push(`remove ${n(retracted)} marks`);
               if (reattributed !== null) {
-                markUpdates.push(`re-attribute or replace ${n(reattributed)} marks with official counts`);
+                markUpdates.push(`correct ${n(reattributed)} others using official counts`);
               }
               return (
                 <li>
@@ -285,7 +291,7 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
             'Blank is not zero. “Not available” and blank answers lower the reporting score. Questions that do not apply are kept separate from both zero and “not available”, and are left out of the score and every rate.',
             `A rate counts only the offices whose numbers fit together. We show one for a county or state when those offices have at least ${Math.round(MIN_COVERAGE * 100)}% of its voters, and say how many when they have less than ${Math.round(MIN_FULL_COVERAGE * 100)}%. A rate above 100% is a mistake, so we show none.`,
             'We use neutral words about voter lists. Removals are shown next to how many we would expect from people moving or dying, not as accusations.',
-            `Wait times are direct weighted averages from a survey of about 200 voters per state (not modeled estimates; the table keeps “mrp” in its code name only so links keep working). We show an average only when at least ${r.minWaitAnswers} voters answered. Where fewer did in a county, we show its state's average.`,
+            `Wait times are direct weighted averages from a survey of about 200 voters per state (not modeled estimates). We show an average only when at least ${r.minWaitAnswers} voters answered. Where fewer did in a county, we show its state's average.`,
           ]}
         />
 
@@ -449,7 +455,7 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
             Where does the data come from?
           </h2>
           <p className="text-[15px] text-[var(--ink-soft)] m-0 mb-4 max-w-[70ch]">
-            From {data.datasetCount} public tables. The data library lists every one, says what it holds and
+            From {data.datasetCount} tables, all free to download. The data library lists every one, says what it holds and
             what to watch for, and lets you download it.
           </p>
           <div className="flex flex-wrap gap-3">

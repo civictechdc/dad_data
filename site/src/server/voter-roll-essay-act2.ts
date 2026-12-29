@@ -1,17 +1,18 @@
 /**
- * Act 2 (Voter Rolls — ERIC-exit address-check notice surge & EAVS 3-rule Ohio accounting
- * guard) pure functional builder (dd-nw0l). Zero I/O; guards non-finite inputs and derives
- * anomalies and exclusion strictly from observed impossible filings.
+ * The voter rolls topic's section on address-check notices in states that left ERIC. Pure, no I/O.
+ * Impossible counts are found in the filed numbers, listed, and left out of totals.
  */
-
 export const ACT2_COPY = {
-  heading:
-    'Surge in address-check notices — why voter-roll removals could rise in 2026–2028 (federal 2-cycle rule)',
-  hideOhioToggle: 'Hide Ohio (Montgomery County filed an impossible count)',
-  federalTwoCycleNote:
-    'Under federal law, voters who do not answer an address-check notice and do not vote across two straight federal general elections can be removed from the rolls, meaning 2024 notices can drive removals in 2026–2028.',
+  heading: 'Did address-check notices rise in states that left ERIC?',
+  hideOhioToggle: 'Leave out Ohio',
+  anomalyNote:
+    'These offices reported more unreturned notices than notices sent, which can’t be right. We show what they filed and leave their unreturned notices out of totals.',
+  /** A voter must miss two federal general elections after the notice, so notices sent before one election count from the next. */
+  federalTwoCycleNote: (year: number) =>
+    `This doesn't show why. Under federal law, people who don't answer a notice and then don't vote in two federal general elections can be taken off the list. For notices sent before the ${year} election, that means after the ${year + 2} election.`,
 } as const;
 
+/** Montgomery County, Ohio, 2024: the impossible count that the tests plant. */
 export const OH_MONTGOMERY_VIOLATION = {
   countyFips: '39113',
   countyName: 'Montgomery County',
@@ -19,8 +20,6 @@ export const OH_MONTGOMERY_VIOLATION = {
   year: 2024,
   filedUnreturned: 219_845,
   filedTotalSent: 114_322,
-  plainExplanation:
-    'Montgomery County, Ohio filed 219,845 unreturned address-check notices out of only 114,322 notices sent in 2024. Because unreturned notices cannot exceed total notices sent, we show what was filed, exclude that impossible count from totals, and let you hide Ohio to verify the trend across the other six exit states.',
 } as const;
 
 export type EricGroup = 'eric_exit' | 'eric_stayed' | 'never_eric';
@@ -95,6 +94,9 @@ export interface Act2VoterRollModel {
   readonly anomalies: readonly NoticeAccountingAnomaly[];
 }
 
+const filedLine = (place: string, year: number, unreturned: number, sent: number) =>
+  `${place}, ${year}: ${unreturned.toLocaleString('en-US')} unreturned, ${sent.toLocaleString('en-US')} sent`;
+
 const ERIC_GROUP_LABELS: Readonly<Record<EricGroup, string>> = {
   eric_exit: 'States that left ERIC',
   eric_stayed: 'States that stayed in ERIC',
@@ -135,6 +137,41 @@ function rowHasImpossibleNoticeFiling(row: EricNoticeStateRow): boolean {
   );
 }
 
+const per100 = (rate: number) => (rate * 100).toFixed(1);
+
+function summarizeRates(pairs: ReadonlyArray<{ r20?: EricNoticeStateRow; r24?: EricNoticeStateRow }>) {
+  const rate = (rows: Array<EricNoticeStateRow | undefined>) => {
+    const ok = rows.filter((r): r is EricNoticeStateRow => r !== undefined && isFiniteNonNeg(r.confnotcTot) && r.registeredVoters > 0);
+    const voters = ok.reduce((sum, r) => sum + r.registeredVoters, 0);
+    return voters > 0 ? ok.reduce((sum, r) => sum + r.confnotcTot!, 0) / voters : null;
+  };
+  return { before: rate(pairs.map((p) => p.r20)), after: rate(pairs.map((p) => p.r24)) };
+}
+
+/** Answers the heading, and gives the figure without Ohio, whose jump is the largest. */
+function noticesSentence(
+  left: EricSlopeGroupSummary,
+  stayed: EricSlopeGroupSummary,
+  withoutOhio: { before: number | null; after: number | null } | null,
+  hideOhio: boolean,
+): string {
+  if (left.noticeRate2020 === null || left.noticeRate2024 === null) return 'Too few of those states gave usable numbers for both years.';
+  const answer = left.noticeRate2024 > left.noticeRate2020 ? 'Yes.' : 'No.';
+  const others =
+    withoutOhio && withoutOhio.before !== null && withoutOhio.after !== null
+      ? ` Without Ohio, it went from ${per100(withoutOhio.before)} to ${per100(withoutOhio.after)}.`
+      : '';
+  const stayedPart =
+    stayed.noticeRate2020 !== null && stayed.noticeRate2024 !== null
+      ? ` In the ${stayed.stateCount} states that stayed, it went from ${per100(stayed.noticeRate2020)} to ${per100(stayed.noticeRate2024)}.`
+      : '';
+  return (
+    `${answer} In the ${left.stateCount}${hideOhio ? ' other' : ''} states that left and gave usable numbers for both elections, offices sent ${per100(left.noticeRate2020)} notices for every 100 registered voters before the 2020 election, and ${per100(left.noticeRate2024)} before 2024.` +
+    others +
+    stayedPart
+  );
+}
+
 /**
  * Builds the Act 2 (Voter Rolls / ERIC-Exit Address-Check Notice Surge) view model.
  * Enforces EAVS 3-rule integrity: impossible filings are detected strictly from observed data,
@@ -167,7 +204,7 @@ export function buildAct2VoterRollEssay(input: Act2VoterRollInput): Act2VoterRol
         year: row.year,
         filedUnreturned: row.confnotcUnret,
         filedTotalSent: row.confnotcTot,
-        plainExplanation: `${row.stateName} reported ${row.confnotcUnret.toLocaleString('en-US')} unreturned notices out of ${row.confnotcTot.toLocaleString('en-US')} notices sent in ${row.year}. We keep the filed count visible and exclude it from unreturned-share totals.`,
+        plainExplanation: filedLine(row.stateName, row.year, row.confnotcUnret, row.confnotcTot),
       });
     }
     for (const c of row.impossibleCounties ?? []) {
@@ -179,10 +216,7 @@ export function buildAct2VoterRollEssay(input: Act2VoterRollInput): Act2VoterRol
         year: row.year,
         filedUnreturned: c.filedUnreturned,
         filedTotalSent: c.filedTotalSent,
-        plainExplanation:
-          c.countyFips === OH_MONTGOMERY_VIOLATION.countyFips && row.stateAbbr === 'OH'
-            ? OH_MONTGOMERY_VIOLATION.plainExplanation
-            : `${c.countyName}, ${row.stateAbbr} reported ${c.filedUnreturned.toLocaleString('en-US')} unreturned notices out of ${c.filedTotalSent.toLocaleString('en-US')} notices sent in ${row.year}. We keep what was filed visible and exclude the impossible subitem from totals.`,
+        plainExplanation: filedLine(`${c.countyName}, ${row.stateAbbr}`, row.year, c.filedUnreturned, c.filedTotalSent),
       });
     }
   }
@@ -313,22 +347,20 @@ export function buildAct2VoterRollEssay(input: Act2VoterRollInput): Act2VoterRol
       return r24.confnotcTot / r24.registeredVoters > r20.confnotcTot / r20.registeredVoters;
     });
 
-  const exitSummary = slopeGroups[0]!;
-  const rate20Str =
-    exitSummary.noticeRate2020 !== null ? `${(exitSummary.noticeRate2020 * 100).toFixed(2)}%` : '—';
-  const rate24Str =
-    exitSummary.noticeRate2024 !== null ? `${(exitSummary.noticeRate2024 * 100).toFixed(2)}%` : '—';
-  const scopePhrase = hideOhio
-    ? `Across the ${exitSummary.stateCount} remaining states that left ERIC (Ohio hidden)`
-    : `Across ${exitSummary.stateCount} comparable states that left ERIC`;
-  const leadInsight = `${scopePhrase}, address-check notices rose from ${rate20Str} of registered voters in 2020 to ${rate24Str} in 2024 (${exitSummary.totalNotices2024.toLocaleString('en-US')} notices sent).`;
+  const withoutOhio = nonOhExits.size > 0 && !hideOhio && input.rows.some((r) => r.ericGroup === 'eric_exit' && r.stateAbbr === 'OH');
+  const leadInsight = noticesSentence(
+    slopeGroups[0]!,
+    slopeGroups[1]!,
+    withoutOhio ? summarizeRates([...nonOhExits.values()]) : null,
+    hideOhio,
+  );
 
   return {
     heading: ACT2_COPY.heading,
     hideOhio,
     toggleLabel: ACT2_COPY.hideOhioToggle,
     leadInsight,
-    federalTwoCycleNote: ACT2_COPY.federalTwoCycleNote,
+    federalTwoCycleNote: ACT2_COPY.federalTwoCycleNote(Math.max(...input.rows.map((r) => r.year), 2024)),
     slopeGroups,
     exitStateSparklines,
     includedExitStates: exitStateSparklines.map((s) => s.stateAbbr),

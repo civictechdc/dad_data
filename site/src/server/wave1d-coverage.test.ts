@@ -174,8 +174,8 @@ test('All five dark Gold tables map to owning topics even without catalog tags, 
 
   const budgetPanel = money.panels.find((p) => p.id === 'county-budgets-harmonized')!;
   assert.ok(budgetPanel.table);
-  assert.match(budgetPanel.text, /Across 7 states with preferred budget records \(6 states with comparable/);
-  assert.equal(budgetPanel.table.columns[1], 'Comparable years');
+  assert.match(budgetPanel.text, /^6 states have county election budgets we can compare for some years, and 1 of them for the four years to 2024\./);
+  assert.equal(budgetPanel.table.columns[1], 'Years we can compare');
   assert.doesNotMatch(JSON.stringify(budgetPanel.table.rows), /2014–2025/);
 
   // Directly confirm VA (only 12 comparable rows, all in 2017) is never inflated to 2014–2025 and ND (0 comparable) stays out of rows
@@ -190,7 +190,7 @@ test('All five dark Gold tables map to owning topics even without catalog tags, 
   });
   const vaNdMoney = (await buildTopicDetail(vaNdStore, 'money'))!;
   const vaNdPanel = vaNdMoney.panels.find((p) => p.id === 'county-budgets-harmonized')!;
-  assert.match(vaNdPanel.text, /Across 2 states with preferred budget records \(1 state with comparable/);
+  assert.match(vaNdPanel.text, /^1 state has county election budgets we can compare for some years, and 0 of them/);
   assert.equal(vaNdPanel.table!.rows.length, 1);
   assert.equal(vaNdPanel.table!.rows[0]![0]!.text, 'Virginia');
   assert.equal(vaNdPanel.table!.rows[0]![1]!.text, '2017');

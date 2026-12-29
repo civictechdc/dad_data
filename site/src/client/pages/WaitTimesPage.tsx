@@ -66,13 +66,12 @@ export function WaitTimesPage({
               : 'We are not following an election right now'}
           </p>
           <h1 className="font-serif text-[clamp(30px,4.5vw,44px)] font-semibold m-0 mb-3">
-            How long are the lines right now?
+            Where can I see live wait times?
           </h1>
           <p className="text-[17px] text-[var(--ink-soft)] m-0 max-w-[66ch]">
-            Some counties post how long people are waiting at each polling place. We track{' '}
-            {data.feeds.length} public feeds across {countyCount} counties in {stateCount} states—with
-            direct links to each county&apos;s live map or election portal, when it updates, and how
-            it reports wait times.
+            Some counties post how long people are waiting at each polling place. We link to{' '}
+            {data.feeds.length} public maps and pages from {countyCount} counties in {stateCount} states, and say when each one
+            updates and how it reports wait times.
           </p>
         </div>
       </section>
@@ -189,9 +188,13 @@ export function WaitTimesPage({
                   </td>
                   <td className="font-mono-data font-semibold">
                     {f.waitMinutes !== null ? `${f.waitMinutes.toFixed(1)} min` : 'No average'}
+                    {f.waitOfState && <span className="block font-normal text-[12px] text-[var(--ink-soft)]">all of {f.waitOfState}</span>}
                   </td>
                   <td className="font-mono-data">
                     {f.over30Share !== null ? `${Math.round(f.over30Share * 100)}%` : 'No average'}
+                    {f.waitOfState && f.over30Share !== null && (
+                      <span className="block font-normal text-[12px] text-[var(--ink-soft)]">all of {f.waitOfState}</span>
+                    )}
                   </td>
                   <td className="text-[13px] text-[var(--ink-soft)]">{f.waitSource}</td>
                 </tr>
@@ -227,11 +230,10 @@ export function WaitTimesPage({
                 data-lead-insight="tenex-hourly"
                 className="text-[15px] text-[var(--ink)] bg-[var(--paper-sunk)] border-l-4 border-[var(--blue)] rounded-r-[6px] p-3.5 m-0 max-w-[75ch]"
               >
-                Across {n(hourly.countyCount)} counties that published Tenex Election Day hourly
-                tables ({n(hourly.totalCheckins)} check-ins across {hourly.electionDates.join(', ')}),
-                check-ins peaked during <strong>{hourly.peakWindow}</strong> (
-                {hourly.peakShare !== null ? `${(hourly.peakShare * 100).toFixed(1)}%` : '—'} of
-                Election Day check-ins).
+                In {n(hourly.countyCount)} counties that posted hourly counts, the busiest hour was{' '}
+                <strong>{hourly.peakWindow}</strong>
+                {hourly.peakShare !== null ? `, with ${(hourly.peakShare * 100).toFixed(1)}% of check-ins` : ''}. That is out
+                of {n(hourly.totalCheckins)} voters checked in on {hourly.electionDates.length} election days.
               </p>
               <ul className="list-none m-0 p-0 space-y-2">
                 {hourly.hours.map((h) => (
@@ -319,7 +321,7 @@ export function WaitTimesPage({
             "This page links to each county's own wait-time map or election portal—it does not mirror each polling place's live times directly yet.",
             "Posted times are the county's own estimate, often from poll workers. Some feeds report exact minutes while others report broad time ranges (such as >60 min).",
             "Most counties don't post times. If yours isn't listed, it doesn't mean there were no lines.",
-            `The ${past.year} averages are direct weighted survey averages from about 200 voters in each state (each bracket counts as 0, 5, 20, 45 or 75 minutes), not statistical-model estimates, so they can be off by several minutes. The file keeps “mrp” in its code name only so existing links keep working.`,
+            `The ${past.year} averages are direct weighted survey averages from about 200 voters in each state (each bracket counts as 0, 5, 20, 45 or 75 minutes), so they can be off by several minutes.`,
             `Where fewer than ${past.minAnswers} voters in a county answered, we show the average for the whole state. If fewer answered in the state too, we show none.`,
           ]}
         />

@@ -17,11 +17,11 @@ export {
   assertPlainEnglishEssayCopy,
   BANNED_ESSAY_JARGON_RE,
   buildAct1MailEssay,
-  DEFAULT_NATIONAL_NO_CURE_SUMMARY,
+  fixRuleNote,
+  lateByDistance,
   lookupZipMailExposure,
   LOST_VOTES_UNDERSTATEMENT_NOTE,
   SELF_REPORTED_RACE_FOOTER,
-  WITNESS_NOTARY_CAVEAT,
   type Act1MailEssayInput,
   type Act1MailEssayModel,
   type CountyMailExposureRow,
@@ -29,8 +29,7 @@ export {
   type CureGapDumbbellRow,
   type DeadlineDistanceCell,
   type MailDeadlineRule,
-  type MailExposureMode,
-  type NationalNoCureSummary,
+  type FixRuleComparison,
   type RankedCountyMailExposure,
 } from './mail-essay-act1.js';
 

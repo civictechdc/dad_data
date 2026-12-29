@@ -319,7 +319,7 @@ test('buildTopicVendorLedgerPayload keeps Cash vs Ceiling and Dominion pre/post-
   // Dominion pre- and post-Oct 2025 MUST stay two distinct rows (never merged!)
   assert.equal(payload.rows.length, 3);
   const preDom = payload.rows.find((r) => r.vendorName === 'Dominion Voting Systems')!;
-  const postDom = payload.rows.find((r) => r.vendorName === 'Dominion / Liberty Vote (post-Oct 2025)')!;
+  const postDom = payload.rows.find((r) => r.vendorName === 'Dominion, listed as Liberty Vote')!;
   assert.equal(preDom.amountUsd, 1_000_000);
   assert.equal(postDom.amountUsd, 250_000);
   assert.equal(postDom.isLibertyVoteRebrand, true);
@@ -377,8 +377,8 @@ test('TopicPage SSR mounts MailEssayAct1 (2024, no inert toggle), EricEssayAct2,
     ),
   );
   assert.match(mailHtml, /data-testid="mail-essay-act1"/);
-  assert.match(mailHtml, /Who gets a flagged mail ballot fixed in time\? \(2024\)/);
-  assert.doesNotMatch(mailHtml, /First-time mail &amp; county-controlled/); // No inert toggle!
+  assert.match(mailHtml, /Who got a problem with their mail ballot fixed\? \(2024\)/);
+  assert.doesNotMatch(mailHtml, /Same county, same experience with mail/); // No inert toggle!
   assert.doesNotMatch(mailHtml, /unadjusted only/);
   assert.equal(BANNED_ESSAY_JARGON_RE.test(mailHtml), false);
 
@@ -414,7 +414,7 @@ test('TopicPage SSR mounts MailEssayAct1 (2024, no inert toggle), EricEssayAct2,
     ),
   );
   assert.match(rollsHtml, /data-testid="voter-roll-essay-act2"/);
-  assert.match(rollsHtml, /Hide Ohio \(Montgomery County filed an impossible count\)/);
+  assert.match(rollsHtml, /Leave out Ohio/);
   assert.equal(BANNED_ESSAY_JARGON_RE.test(rollsHtml), false);
 
   // 3. /topics/money -> VendorLedger with >15 rows renders pagination button

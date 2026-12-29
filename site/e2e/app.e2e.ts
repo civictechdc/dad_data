@@ -142,7 +142,7 @@ test('E2E 5: State & County profiles handle year switching, changelog expand, fu
     await page.waitForSelector('table.dd-table tbody tr', { timeout: 15_000 });
     const fultonText = await page.locator('body').innerText();
     assert.ok(fultonText.includes('2004') && fultonText.includes('2024'), 'County profile must include 2004–2024 cycles');
-    assert.ok(fultonText.includes('What changed here?'), 'County profile must render state rule & court log');
+    assert.ok(fultonText.includes('Rule changes and court cases in Georgia'), 'County profile must render state rule & court log');
 
     // Harris County TX scoped EAVS errata
     await page.goto(`${BASE_URL}/places/tx/48201`, { waitUntil: 'domcontentloaded' });

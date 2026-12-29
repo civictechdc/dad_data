@@ -32,7 +32,6 @@ import {
   normalizeVcuSearchBaseName,
   MIN_WAIT_ANSWERS,
   surveyWait,
-  waitSource,
   sortEventsNewestFirst,
   standing,
   toCsv,
@@ -88,8 +87,10 @@ import {
 } from './core-store.js';
 import { plainErratum, withBasis } from './errata-text.js';
 import { evidenceInBrief } from './erratum-parts.js';
-import { buildFindings, isListed, FINDING_RULES, PLACE_LIMITS } from './findings.js';
-import { countOf, capitalize, fractionWords, joinWithLimit, joinWords, perHundredShort, shareOf, yearSpan } from './narrative.js';
+import { FINDING_RULES, findingsNote, isListed, PLACE_LIMITS } from './finding-rules.js';
+import { buildFindings } from './findings.js';
+import { fixRule, joinMeasures, sayEveryoneMailed, sayWhoseWait, withArticle } from './place-notes.js';
+import { countOf, capitalize, fractionWords, joinWithLimit, joinWords, perHundredNextTo, perHundredShort, shareOf, yearSpan } from './narrative.js';
 import { buildQuestionDetail, buildQuestionOverviews } from './question-pages.js';
 import { buildDataLibrary, buildTableDetail, companionTablesFor } from './data-library.js';
 import { allDistricts, buildDistrictDetail, districtsInCounty, districtsInState, newestCongress } from './districts.js';
@@ -1444,9 +1445,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
 
   const findings = buildFindings(store);
   store.findings = findings.filter(isListed);
-  for (const f of findings) {
-    store.findingsById.set(f.id, f);
-  }
+  for (const f of findings) store.findingsById.set(f.id, Object.assign(f, { listed: isListed(f) }));
 
   return store;
 }
@@ -1925,7 +1924,7 @@ function describeMeasure(spec: MeasureSpec, value: number, cmp: PeerComparison, 
   const say = (v: number, short = false): string => {
     switch (spec.unit) {
       case 'percent':
-        return short ? perHundredShort(v) : `${capitalize(shareOf(v, spec.nounPlural))} ${spec.said}`;
+        return short ? perHundredNextTo(v, value) : `${capitalize(shareOf(v, spec.nounPlural, cmp.peerMedian))} ${spec.said}`;
       case 'score':
         return short ? perHundredShort(v) : `${capitalize(shareOf(v, 'questions'))} answered`;
       case 'per1k':
@@ -2115,7 +2114,7 @@ export async function getStateDetail(
   const reportedCounties = countyGrid.length - countStatus('not_reported');
   const gridSentence =
     reportedCounties === 0
-      ? `We have no usable number for any county in ${st.name} for ${year}.`
+      ? `No county in ${st.name} has a usable number for this measure in ${year}.`
       : `Compared with similar counties in every state, ${joinWords(
           [
             `${countStatus('higher')} of the ${reportedCounties} with a number ${countStatus('higher') === 1 ? 'was' : 'were'} higher than most`,
@@ -2130,11 +2129,7 @@ export async function getStateDetail(
   const onRecord: Array<{ label: string; value: string; source: string }> = lp
     ? [
         { label: 'Who can vote by mail', value: formatPolicyRuleValue(lp.tpm_mail_eligibility, undefined, 'mail_eligibility'), source: 'State voting rules' },
-        {
-          label: 'Fixing a mail ballot problem',
-          value: formatPolicyRuleValue(lp.tpm_mail_cure, lp.tpm_mail_cure_days, 'mail_cure'),
-          source: 'State voting rules',
-        },
+        fixRule(abbr, year, lp.tpm_mail_cure, lp.tpm_mail_cure_days),
         {
           // The table's number of days counts different things in different states, so the page leaves it out.
           label: 'Early in-person voting',
@@ -2265,10 +2260,11 @@ export async function getStateDetail(
     ))),
     unusual: unusual.offices,
     unusualTotal: unusual.total,
+    findingsNote: findingsNote(store, abbr, year),
     districts: await districtsInState(store, abbr),
     measures,
     findings: store.findings
-      .filter((f) => f.stateAbbr === abbr)
+      .filter((f) => f.statesNamed.includes(abbr))
       .map(toCardSummary),
     countyGrid,
     furthestCounties,
@@ -2375,7 +2371,8 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
   const { measures, doubtful } = tellUnusual(measureKeys.map((mk) => {
     const line = measureLine(store, mk, rec.year, getMetricFromCounty(rec, mk), compareWithSimilar(store, rec, mk), 'county', rec.countyName, rec.heldBack, '', rec.countyRollupCompletenessTier);
     if (line.value === null && statewideEavsOnly) return { ...line, plainSentence: `${st?.name ?? rec.stateAbbr} reports this as a whole, not area by area.` };
-    if (mk === 'wait_minutes' && line.value !== null) return { ...line, plainSentence: `${line.plainSentence} ${waitSource(store.waitsByFips.get(fips))}.` };
+    if (mk === 'mail_return_rate' && line.value !== null && rec.lifAllMail) return { ...line, plainSentence: sayEveryoneMailed(line.plainSentence) };
+    if (mk === 'wait_minutes' && line.value !== null) return { ...line, ...sayWhoseWait(line, store.waitsByFips.get(fips), st?.name ?? rec.stateAbbr) };
     return line;
   }), unusual);
 
@@ -2446,7 +2443,7 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
   }
   if (rec.alfinUnitScope === 'all_local_units_combined') {
     unknowns.push(
-      `Local budget denominators for ${rec.countyName} combine all municipal budgets because there is no separate county government budget here.`,
+      `Where we show election spending, it covers all local budgets in ${withArticle(rec.countyName)}, because there is no separate county government.`,
     );
   }
   if (rec.excludedErrataVoterShare !== null && rec.excludedErrataVoterShare > 0) {
@@ -2513,7 +2510,8 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
 
   const reported = measures.filter((m) => m.value !== null);
   const compared = measures.some((m) => m.peerMedian !== null && m.value !== null);
-  const sayList = (status: PeerStatus) => joinWords(measures.filter((m) => m.status === status && !doubtful.has(m.key)).map((m) => m.label.toLowerCase()));
+  const sayList = (status: PeerStatus) => joinMeasures(measures.filter((m) => m.status === status && !doubtful.has(m.key)).map((m) => m.label.toLowerCase()));
+  const here = withArticle(rec.countyName);
   const higherList = sayList('higher');
   const lowerList = sayList('lower');
   const setAside = notInSummary(measures, doubtful);
@@ -2525,13 +2523,13 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
         ? `We have no counties of a similar size to compare ${rec.countyName} with in ${rec.year}.`
       : higherList || lowerList
         ? [
-            higherList ? `In ${rec.year}, ${rec.countyName} was higher than most similar counties on: ${higherList}.` : '',
-            lowerList ? `${higherList ? 'It' : `In ${rec.year}, ${rec.countyName}`} was lower than most on: ${lowerList}.` : '',
+            higherList ? `In ${rec.year}, ${here} was higher than most similar counties on: ${higherList}.` : '',
+            lowerList ? `${higherList ? 'It' : `In ${rec.year}, ${here}`} was lower than most on: ${lowerList}.` : '',
             setAside,
           ].filter(Boolean).join(' ')
         : setAside
-          ? `In ${rec.year}, ${rec.countyName} looked typical next to similar counties on everything else. ${setAside}`
-          : `In ${rec.year}, ${rec.countyName} looked typical next to similar counties on everything we could compare.`;
+          ? `In ${rec.year}, ${here} looked typical next to similar counties on everything else. ${setAside}`
+          : `In ${rec.year}, ${here} looked typical next to similar counties on everything we could compare.`;
 
   return {
     fips,
@@ -2707,7 +2705,7 @@ export async function getTownDetail(idParam: string, yearParam?: number): Promis
 
   const countyFips = town.countyFips ?? town.primaryCountyFips ?? null;
   const name = town.jurisdictionName;
-  const sayList = (status: PeerStatus) => joinWords(measures.filter((m) => m.status === status && !doubtful.has(m.key)).map((m) => m.label.toLowerCase()));
+  const sayList = (status: PeerStatus) => joinMeasures(measures.filter((m) => m.status === status && !doubtful.has(m.key)).map((m) => m.label.toLowerCase()));
   const [higher, lower] = [sayList('higher'), sayList('lower')];
   const setAside = notInSummary(measures, doubtful);
   const summarySentence = measures.every((m) => m.value === null || m.key === 'reporting_score')

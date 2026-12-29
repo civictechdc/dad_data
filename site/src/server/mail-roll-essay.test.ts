@@ -21,7 +21,10 @@ import {
   OH_MONTGOMERY_VIOLATION,
   SELF_REPORTED_RACE_FOOTER,
   validateKThreshold,
+  fixRuleNote,
+  lateByDistance,
   type CountyMailExposureRow,
+  type DeadlineDistanceCell,
   type EricNoticeStateRow,
   type NcMailRaceInputRow,
 } from './mail-roll-essay.js';
@@ -40,6 +43,7 @@ const SAMPLE_COUNTIES: readonly CountyMailExposureRow[] = [
     deadlineRule: 'receipt',
     lateRejectionRate: 0.018,
     signatureMismatchRate: 0.004,
+    mailReturned: 10_000,
   },
   {
     countyFips: '54001',
@@ -53,6 +57,7 @@ const SAMPLE_COUNTIES: readonly CountyMailExposureRow[] = [
     deadlineRule: 'postmark',
     lateRejectionRate: 0.007,
     signatureMismatchRate: 0.003,
+    mailReturned: 10_000,
   },
   {
     countyFips: '37183',
@@ -66,6 +71,7 @@ const SAMPLE_COUNTIES: readonly CountyMailExposureRow[] = [
     deadlineRule: 'receipt',
     lateRejectionRate: 0.006,
     signatureMismatchRate: 0.004,
+    mailReturned: 10_000,
   },
   {
     countyFips: '06037',
@@ -79,6 +85,7 @@ const SAMPLE_COUNTIES: readonly CountyMailExposureRow[] = [
     deadlineRule: 'postmark',
     lateRejectionRate: 0.004,
     signatureMismatchRate: 0.005,
+    mailReturned: 10_000,
   },
 ];
 
@@ -427,27 +434,23 @@ test('Act 1 switches modes, guards NaN inputs, preserves caveats, and filters ZI
         deadlineRule: 'receipt',
         lateRejectionRate: Number.NaN,
         signatureMismatchRate: Number.NaN,
+        mailReturned: Number.NaN,
       },
     ],
     ncRaceRows: SAMPLE_NC_RACE_ROWS,
-    exposureMode: 'mail_weighted',
     adjustmentMode: 'unadjusted',
   });
-  assert.equal(weighted.top15Lollipop[0]!.countyFips, '12001');
-  assert.ok(weighted.top15Lollipop.every((c) => Number.isFinite(c.exposureScore)));
-  assert.equal(weighted.exposureModeHeadingLabel, 'mail-weighted risk');
+  assert.equal(weighted.allCountiesRanked[0]!.countyFips, '54001');
+  assert.ok(weighted.allCountiesRanked.every((c) => Number.isFinite(c.distanceMiles)));
   assert.equal(weighted.raceFooter, SELF_REPORTED_RACE_FOOTER);
   assert.equal(weighted.lostVotesUnderstatementFlag, true);
-  assert.match(weighted.nationalNoCureSummary.witnessNotaryCaveat, /Oklahoma.*South Carolina.*Alaska/);
   assert.ok(!weighted.cureDumbbellRows.some((r) => r.race === 'ALL_SUPPRESSED' || r.race === 'American Indian'));
 
   const raw = buildAct1MailEssay({
     counties: SAMPLE_COUNTIES,
     ncRaceRows: SAMPLE_NC_RACE_ROWS,
-    exposureMode: 'raw_route',
     adjustmentMode: 'controlled',
   });
-  assert.equal(raw.top15Lollipop[0]!.countyFips, '54001');
   const whiteControlled = raw.cureDumbbellRows.find((r) => r.race === 'White')!;
   assert.equal(whiteControlled.activeCureRate, 0.58);
   assert.equal(whiteControlled.hasControlledRate, true);
@@ -511,17 +514,13 @@ test('MailVoterRollEssay SSR markup enforces plain English (incl. Unicode k>=11 
     }),
   );
 
-  assert.match(html, /Longer mail-hub trips &amp; tight ballot deadlines/);
-  assert.match(html, /Top 4 counties by mail-weighted risk/);
-  assert.doesNotMatch(html, /by mail-weighted risk \(default\)/i);
-  assert.match(html, /Check: ballots rejected for signature issues \(not mail speed\)/);
-  assert.match(html, /Small groups hidden to protect voter privacy/);
-  assert.match(html, /Mail-weighted risk \(Default\)/);
-  assert.match(html, /Raw route exposure/);
-  assert.match(html, /First-time mail &amp; county-controlled/);
-  assert.match(html, /Self-reported race · Zero algorithmic guessing/);
-  assert.match(html, /Surge in address-check notices — why voter-roll removals could rise in 2026–2028 \(federal 2-cycle rule\)/);
-  assert.match(html, /Hide Ohio \(Montgomery County filed an impossible count\)/);
+  assert.match(html, /Were more mail ballots late far from a mail hub\?/);
+  assert.doesNotMatch(html, /weighted risk|Act [12]\b|\bpp\b/i);
+  assert.match(html, /Small groups are hidden to protect voters’ privacy/);
+  assert.match(html, /Same county, same experience with mail/);
+  assert.match(html, /We don’t guess it/);
+  assert.match(html, /Did address-check notices rise in states that left ERIC\?/);
+  assert.match(html, /Leave out Ohio/);
   assert.match(html, /viewBox="0 0 680 190"/);
   assert.match(html, /min-h-\[44px\]/);
 
@@ -530,4 +529,44 @@ test('MailVoterRollEssay SSR markup enforces plain English (incl. Unicode k>=11 
   assertPlainEnglishEssayCopy(visibleText);
   assert.doesNotMatch(visibleText, /\bNaN\b/);
   assert.doesNotMatch(visibleText, /\/Users\//);
+});
+
+test('the answer about distance follows the bars, whichever way they point', () => {
+  const cells = (rates: number[]) =>
+    (['receipt', 'postmark'] as const).flatMap((deadlineRule, i) =>
+      (['over_50mi', 'under_or_50mi'] as const).map((distanceBand, j) => ({
+        deadlineRule,
+        distanceBand,
+        weightedLateRejectionRate: rates[i * 2 + j]!,
+      })),
+    ) as unknown as DeadlineDistanceCell[];
+  assert.match(lateByDistance(cells([0.0021, 0.0026, 0.0018, 0.0021]))!, /^No\. .* 2\.1 in every 1,000 .* and 2\.6 in closer ones/);
+  assert.match(lateByDistance(cells([0.003, 0.002, 0.003, 0.002]))!, /^Yes\./);
+  assert.match(lateByDistance(cells([0.003, 0.002, 0.001, 0.002]))!, /^It depends on the deadline\./);
+  assert.equal(lateByDistance([]), null);
+});
+
+test('late ballots are added up, so a tiny county cannot move the bar like a large one', () => {
+  const at = (countyFips: string, mailReturned: number, lateRejectionRate: number) => ({ ...SAMPLE_COUNTIES[0]!, countyFips, mailReturned, lateRejectionRate });
+  const { cells } = buildAct1MailEssay({ counties: [at('00001', 100_000, 0.001), at('00002', 10, 0.5)], ncRaceRows: [] });
+  const bar = cells.find((c) => c.id === 'receipt_over_50mi')!;
+  assert.ok(Math.abs(bar.weightedLateRejectionRate! - 105 / 100_010) < 1e-9);
+});
+
+test('the sentence on rules for fixing a ballot is worked out from the counts, or left out', () => {
+  const note = fixRuleNote({ withRule: { states: 2, rejected: 10, returned: 1000 }, withoutRule: { states: 3, rejected: 25, returned: 1000 } })!;
+  assert.match(note, /^Yes\. Among places with usable numbers, 2\.5 in every 100 .* in the 3 states without .*, and 1\.0 in the 2 with a rule\. The rule may not be the reason/);
+  assert.equal(fixRuleNote(null), null);
+  assert.equal(fixRuleNote({ withRule: { states: 0, rejected: 0, returned: 0 }, withoutRule: { states: 1, rejected: 1, returned: 10 } }), null);
+});
+
+test('the answer about notices also gives the figure without Ohio, and says so when Ohio is left out', () => {
+  const all = buildAct2VoterRollEssay({ rows: SAMPLE_ERIC_ROWS });
+  assert.match(all.leadInsight, /^Yes\. In the 7 states that left .* Without Ohio, it went from \d+\.\d to \d+\.\d\. In the 1 states? that stayed/);
+  assert.match(all.federalTwoCycleNote, /doesn't show why.*after the 2026 election/);
+  const without = buildAct2VoterRollEssay({ rows: SAMPLE_ERIC_ROWS, hideOhio: true });
+  assert.match(without.leadInsight, /^Yes\. In the 6 other states/);
+  assert.doesNotMatch(without.leadInsight, /Without Ohio/);
+  const fell = buildAct2VoterRollEssay({ rows: SAMPLE_ERIC_ROWS.map((r) => ({ ...r, year: (r.year === 2020 ? 2024 : 2020) as 2020 | 2024 })) });
+  assert.match(fell.leadInsight, /^No\./);
 });

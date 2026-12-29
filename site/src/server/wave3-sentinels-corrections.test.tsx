@@ -518,6 +518,7 @@ test('DataTablePage and MethodPage SSR render honest scope warnings, multi-colum
       historyElections: 4,
       minYearCoverage: 0.8,
       minPatternChecks: 2,
+      maxPlacesPerQuestion: 2,
       placeMinimums: { mailBallots: 100, registeredVoters: 1000, votesCast: 1000, pollingPlaces: 2 },
       lowReportingPct: 80,
       minWaitAnswers: 10,
