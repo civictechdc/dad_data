@@ -18,10 +18,14 @@ const count = (n: number) => n.toLocaleString('en-US');
 const exact = (share: number) => `${(share * 100).toFixed(2)}%`;
 const ofVoters = (share: number) => `${(share * 100).toFixed(1)}% of voters`;
 
-/** What an office's answer means for its voters, with the survey's code. A blank has none, so it never passes for a −99. */
+/**
+ * What an office's answer means for its voters, with the survey's code. A blank has none, so it never passes for a −99.
+ * The survey asks for −99 where a question applies but the office can't answer it. −88 says nothing about the law: an
+ * office gives it for whatever doesn't apply to it, or isn't its practice. −77 is a question that it was told to skip.
+ */
 const REASON: Partial<Record<Missing, string>> = {
-  not_available: 'Office did not report (−99)',
-  not_applicable: 'Does not apply under state law (−88)',
+  not_available: 'Office has no number for this (−99)',
+  not_applicable: 'Does not apply to the office (−88 or −77)',
   not_reported: 'Left blank in the survey file',
 };
 

@@ -39,6 +39,8 @@ export interface Coverage {
   share: number;
   /** The share whose offices gave numbers that contradict each other. */
   contradictory: number;
+  /** The share of all voters whose offices answered that the question does not apply to them. */
+  notApplicable: number;
   /** The county without a number that has the most of those voters. */
   largestMissing: { county: string; share: number };
   /** Voters whose offices have no number, by reason. */
@@ -53,8 +55,9 @@ export const takesNothingAway = (missing: Missing): boolean => missing === 'none
 export function coverageOf(parts: readonly Part[]): Coverage {
   const without = new Map<Missing, number>();
   const missingIn = new Map<string, number>();
-  let [used, unused, hasNumbers] = [0, 0, false];
+  let [used, unused, voters, hasNumbers] = [0, 0, 0, false];
   for (const { size, county, missing } of parts) {
+    voters += size;
     if (missing === null) {
       [used, hasNumbers] = [used + size, true];
       continue;
@@ -67,12 +70,28 @@ export function coverageOf(parts: readonly Part[]): Coverage {
   const all = used + unused;
   let largestMissing = { county: '', share: 0 };
   for (const [county, voters] of missingIn) if (voters / all > largestMissing.share) largestMissing = { county, share: voters / all };
-  return { share: all > 0 ? used / all : hasNumbers ? 1 : 0, contradictory: all > 0 ? (without.get('mismatch') ?? 0) / all : 0, largestMissing, without, hasNumbers };
+  return {
+    share: all > 0 ? used / all : hasNumbers ? 1 : 0,
+    contradictory: all > 0 ? (without.get('mismatch') ?? 0) / all : 0,
+    notApplicable: voters > 0 ? (without.get('not_applicable') ?? 0) / voters : 0,
+    largestMissing,
+    without,
+    hasNumbers,
+  };
 }
 
+/**
+ * Whether a question does not apply to offices with most of a state's voters. The few with a number then can't speak for
+ * the state: 1 of Alabama's 67 counties had one for voters taken off for not voting in 2016. A county's towns are often
+ * told to skip a question because they had nothing to count, as Wisconsin's that sent no ballots abroad, so those don't count here.
+ */
+const isMostlyNotApplicable = ({ notApplicable, hasNumbers }: Coverage, area: Area): boolean => area === 'state' && hasNumbers && notApplicable > MOST_VOTERS;
+
 /** Whether the offices with a number can speak for the whole area. */
-export const isEnough = ({ share, contradictory, largestMissing }: Coverage, area: Area): boolean =>
-  share >= MIN_COVERAGE && contradictory < MAX_CONTRADICTORY_SHARE && (area === 'county' || largestMissing.share <= MAX_MISSING_COUNTY_SHARE);
+export const isEnough = (coverage: Coverage, area: Area): boolean =>
+  coverage.share >= MIN_COVERAGE &&
+  coverage.contradictory < MAX_CONTRADICTORY_SHARE &&
+  (area === 'county' || (coverage.largestMissing.share <= MAX_MISSING_COUNTY_SHARE && !isMostlyNotApplicable(coverage, area)));
 
 /** Why an area has no number, from the reasons of its places and the voters behind each: the one with the most voters. */
 export function mainReason(without: ReadonlyMap<Missing, number>, someReported = false): Missing {
@@ -87,7 +106,9 @@ export function mainReason(without: ReadonlyMap<Missing, number>, someReported =
 }
 
 /** Why an area's coverage is not enough for a number. `unit` is given for a state, which names what it lacks. */
-export function whyTooLittle({ share, without, hasNumbers }: Coverage, unit: Unit | null): Missing {
+export function whyTooLittle(coverage: Coverage, unit: Unit | null): Missing {
+  const { share, without, hasNumbers } = coverage;
+  if (unit && isMostlyNotApplicable(coverage, 'state')) return 'mostly_not_applicable';
   // Where offices with most of the voters do have a number, what the rest lack doesn't describe the area.
   const reason = share >= MOST_VOTERS ? 'few_offices' : mainReason(without, hasNumbers);
   if (reason !== 'few_offices' || !unit) return reason;
