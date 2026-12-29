@@ -226,6 +226,14 @@ export interface CuratedThemeDef {
   aliases: string[];
 }
 
+/** These public summaries can arrive in separate catalog releases. */
+export const ELECTION_RECORD_TABLES = {
+  marks: 'cvr-county-forensics-summary',
+  methods: 'cvr-county-ballot-method-summary',
+  results: 'enr-ballot-mode-county-summary',
+  coverage: 'silver-election-data-coverage',
+} as const;
+
 export const DATA_LIBRARY_THEMES: CuratedThemeDef[] = [
   {
     slug: 'laws-and-courts',
@@ -279,6 +287,8 @@ export const DATA_LIBRARY_THEMES: CuratedThemeDef[] = [
       'verified-voting-audit-recount-laws',
       'mart-5-tech-audits-certification',
       'ri-2018-ds200-scanner-calibration',
+      ELECTION_RECORD_TABLES.marks,
+      ELECTION_RECORD_TABLES.methods,
     ],
   },
   {
@@ -309,6 +319,8 @@ export const DATA_LIBRARY_THEMES: CuratedThemeDef[] = [
       'survey-changed-values',
       'survey-unanswered-numbers',
       'survey-unusual-numbers',
+      ELECTION_RECORD_TABLES.results,
+      ELECTION_RECORD_TABLES.coverage,
     ],
   },
 ];
@@ -342,9 +354,14 @@ export const TOPIC_COMPANION_TABLES: Record<string, string[]> = {
     'verified-voting-dre-audit-2024-state',
     'verified-voting-audit-recount-laws',
     'ri-2018-ds200-scanner-calibration',
+    ELECTION_RECORD_TABLES.marks,
+    ELECTION_RECORD_TABLES.coverage,
   ],
   votes: [
     'mart-1-turnout-residual-votes',
+    ELECTION_RECORD_TABLES.marks,
+    ELECTION_RECORD_TABLES.methods,
+    ELECTION_RECORD_TABLES.results,
     'mart-8-cd-rollups-cvr-forensics',
     'mart-9-vcu-jurisdictions',
     'state-cvap-1yr',
@@ -374,6 +391,7 @@ export const TOPIC_COMPANION_TABLES: Record<string, string[]> = {
   records: [
     'transparency-scorecard-state',
     'transparency-scorecard-jurisdiction',
+    ELECTION_RECORD_TABLES.coverage,
     'verified-voting-dre-audit-2024-jurisdiction',
     'verified-voting-dre-audit-2024-state',
     'policy-survey',
@@ -391,8 +409,15 @@ export const WAIT_TIME_COMPANION_TABLES = [
 
 const TERRITORIES = ['AS', 'GU', 'MP', 'PR', 'VI'];
 
+// The catalog describes these tables by state count. Only their rows identify the actual places.
+const ELECTION_RECORD_COMPANIONS = Object.values(ELECTION_RECORD_TABLES).map((alias) => ({
+  alias, excludeStates: TERRITORIES, checkCoverage: true,
+}));
+export type CompanionCoverage = ReadonlyMap<string, ReadonlySet<string>>;
+
 interface ScopedCompanion {
   alias: string;
+  checkCoverage?: boolean;
   /** When set, show only for these states so narrow panels never appear under unrelated states. */
   states?: string[];
   /** When set, omit for jurisdictions missing from the table (e.g., D.C. or territories). */
@@ -403,6 +428,7 @@ interface ScopedCompanion {
 
 const STATE_SCOPED_COMPANIONS: ScopedCompanion[] = [
   { alias: 'transparency-scorecard-state' },
+  ...ELECTION_RECORD_COMPANIONS,
   { alias: 'verified-voting-dre-audit-2024-state' },
   { alias: 'law-in-force-elections', excludeStates: TERRITORIES },
   { alias: 'covi-raw-statutory-1996-2024', excludeStates: ['DC', ...TERRITORIES] },
@@ -424,6 +450,7 @@ const COUNTY_SCOPED_COMPANIONS: ScopedCompanion[] = [
   { alias: 'usps-spm-county-rollup' },
   { alias: 'verified-voting-dre-audit-2024-jurisdiction' },
   { alias: 'transparency-scorecard-jurisdiction' },
+  ...ELECTION_RECORD_COMPANIONS,
   { alias: 'polling-wait-times-mrp-county', excludeStates: TERRITORIES },
   {
     alias: 'county-election-budgets-harmonized',
@@ -443,11 +470,13 @@ const COUNTY_SCOPED_COMPANIONS: ScopedCompanion[] = [
   { alias: 'sentinel-voter-churn-k11', states: ['NC', 'NV'], countiesByState: { NV: ['32031'] } },
 ];
 
-function matchingAliases(list: ScopedCompanion[], stateAbbr: string, countyFips?: string): string[] {
+function matchingAliases(list: ScopedCompanion[], stateAbbr: string, countyFips?: string, coverage?: CompanionCoverage): string[] {
   const abbr = stateAbbr.toUpperCase();
   const normalizedFips = countyFips ? countyFips.padStart(5, '0') : undefined;
+  const place = normalizedFips ? `${abbr}:${normalizedFips}` : abbr;
   return list
     .filter((entry) => {
+      if (entry.checkCoverage && coverage && !coverage.get(entry.alias)?.has(place)) return false;
       if (entry.states && !entry.states.includes(abbr)) return false;
       if (entry.excludeStates && entry.excludeStates.includes(abbr)) return false;
       const allowedCounties = entry.countiesByState?.[abbr];
@@ -457,6 +486,8 @@ function matchingAliases(list: ScopedCompanion[], stateAbbr: string, countyFips?
     .map((entry) => entry.alias);
 }
 
-export const companionAliasesForState = (stateAbbr: string): string[] => matchingAliases(STATE_SCOPED_COMPANIONS, stateAbbr);
-export const companionAliasesForCounty = (stateAbbr: string, countyFips?: string): string[] =>
-  matchingAliases(COUNTY_SCOPED_COMPANIONS, stateAbbr, countyFips);
+/** Without a loaded catalog, callers can enumerate candidates for configuration checks. */
+export const companionAliasesForState = (stateAbbr: string, coverage?: CompanionCoverage): string[] =>
+  matchingAliases(STATE_SCOPED_COMPANIONS, stateAbbr, undefined, coverage);
+export const companionAliasesForCounty = (stateAbbr: string, countyFips?: string, coverage?: CompanionCoverage): string[] =>
+  matchingAliases(COUNTY_SCOPED_COMPANIONS, stateAbbr, countyFips, coverage);

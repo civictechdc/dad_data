@@ -22,8 +22,8 @@
           "value": {
             "by_hand": true,
             "format": "parquet",
-            "sha256": "f9cf876fc6d5d9e8415a9985c7b4ed9ad53307fe5da38c900478f09998ace8ca",
-            "mirror_key": "raw/dad_data_mirrors/f9cf876fc6d5d9e8415a9985c7b4ed9ad53307fe5da38c900478f09998ace8ca/silver_cvr_county_forensics_rollup.parquet"
+            "sha256": "ed7b04df06d7554bea048a7f70f8660400bb39b18520d83327557f28d30fc4c9",
+            "mirror_key": "raw/dad_data_mirrors/ed7b04df06d7554bea048a7f70f8660400bb39b18520d83327557f28d30fc4c9/silver_cvr_county_forensics_rollup.parquet"
           }
         }
       ]
@@ -50,17 +50,17 @@
         {"name": "canonical_geo_label", "logicalType": "string", "physicalType": "Utf8", "description": "Display name of the county, city, or state.", "required": true},
         {"name": "election_label", "logicalType": "string", "physicalType": "Utf8", "description": "Source election label when recorded."},
         {"name": "source_trust", "logicalType": "string", "physicalType": "Utf8", "description": "Provenance tier of the source archive.", "required": true},
-        {"name": "reconciled_vs_official", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether ballot totals reconciled within tolerance of official vote benchmarks.", "required": true},
+        {"name": "reconciled_vs_official", "logicalType": "boolean", "physicalType": "Boolean", "description": "True only for a published count from an official or primary source within 5% of the official benchmark. Always false when the count is hidden for privacy.", "required": true},
         {"name": "canonical_source_group", "logicalType": "string", "physicalType": "Utf8", "description": "Canonical source family for the archived cast vote records.", "required": true},
         {"name": "residual_reporting_mode", "logicalType": "string", "physicalType": "Utf8", "description": "Whether the file reports separate undervotes and overvotes, combined residuals, or candidate selections only.", "required": true},
         {"name": "cvr_contest_scope", "logicalType": "string", "physicalType": "Utf8", "description": "Which contests appear in the ballot-record file.", "required": true},
         {"name": "partial_cvr_coverage", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether the ballot-record file covers only part of the place or election.", "required": true},
         {"name": "partial_reason", "logicalType": "string", "physicalType": "Utf8", "description": "Note explaining why coverage is partial, when known."},
         {"name": "top_contest_name", "logicalType": "string", "physicalType": "Utf8", "description": "Name of the highest-turnout contest evaluated in the file."},
-        {"name": "top_contest_ballots_evaluated", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0}, "description": "Ballots evaluated in the top contest.", "required": true},
+        {"name": "top_contest_ballots_evaluated", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0}, "description": "Ballots evaluated in the top contest, left empty when the ballot total is hidden for privacy."},
         {"name": "top_contest_residual_votes", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0}, "description": "Blank or over-marked ballots in the top contest."},
         {"name": "top_contest_residual_vote_rate", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "description": "Share of top-contest ballots with no countable vote."},
-        {"name": "all_contests_ballot_evaluations", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0}, "description": "Total ballot-contest evaluations across all contests in the file.", "required": true},
+        {"name": "all_contests_ballot_evaluations", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0}, "description": "Ballot evaluations across eligible single-winner contests, left empty when the ballot total is hidden for privacy."},
         {"name": "all_contests_undervotes", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0}, "description": "Total undervotes across all contests when reported separately."},
         {"name": "all_contests_overvotes", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0}, "description": "Total overvotes across all contests when reported separately."},
         {"name": "all_contests_residual_votes", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0}, "description": "Total residual votes across all contests."},
@@ -69,7 +69,7 @@
         {"name": "n_contests", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "Number of distinct contests in the ballot-record file.", "required": true},
         {"name": "official_benchmark_votes", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0}, "description": "Official certified benchmark vote count used for reconciliation."},
         {"name": "benchmark_eavs_turnout_tot", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0}, "description": "Federal survey turnout benchmark for comparison."},
-        {"name": "reconciliation_grade", "logicalType": "string", "physicalType": "Utf8", "description": "Agreement grade comparing ballot-record totals to official vote benchmarks.", "required": true},
+        {"name": "reconciliation_grade", "logicalType": "string", "physicalType": "Utf8", "description": "How closely the ballot count agrees with official results, left empty when the count is hidden for privacy."},
         {"name": "cvr_vs_official_ratio", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0}, "description": "Ratio of top-contest ballot evaluations to the official vote benchmark."},
         {"name": "source_r2_key_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "Number of archived Silver input files aggregated into this row.", "required": true}
       ]

@@ -49,7 +49,7 @@ def _make_silver_fixtures(folder: Path, n_rows: int = 104) -> None:
     ext = folder / "external"
     ext.mkdir(parents=True, exist_ok=True)
 
-    # 1. silver_cvr_county_forensics_rollup: county, city, multi_county_city, state; all enums.
+    # Both CVR summaries use the same places, elections and trust lanes.
     forensics_rows = []
     grades = [
         "reconciled_strict_1pct",
@@ -98,27 +98,43 @@ def _make_silver_fixtures(folder: Path, n_rows: int = 104) -> None:
         "MA",
         "ME",
     ]
+    # One method group per forensics key, including a true zero, a hidden total,
+    # a hidden singleton, a small denominator, and two hidden methods with a safe total.
+    method_rows = []
+    methods = ["in_person_ed", "early_in_person", "mail_absentee", "provisional", "other_or_all"]
+    examples = {
+        0: (1000, [0, 1000]),
+        1: (None, [None, None]),
+        2: (None, [None]),
+        3: (80, [80]),
+        4: (320, [None, None]),
+        5: (0, [0]),
+    }
     for i in range(n_rows):
+        total, counts = examples.get(i, (1000, [1000]))
         grain = grains[i % len(grains)]
         lane, trust = lanes[i % len(lanes)]
         mode = modes[i % len(modes)]
-        grade = grades[i % len(grades)]
+        grade = grades[i % len(grades)] if total is not None else None
         st = "AK" if (grain == "state" and i == 3) else states[i % len(states)]
         yr = 2004 + 2 * (i // len(states))
         fips = f"24{i + 1:03d}" if grain == "county" else None
         geo_code = (
             fips if fips else (f"STATE:{st}" if grain == "state" else f"{grain.upper()}:{i:03d}")
         )
-        is_cand_only = mode == "candidate_selections_only"
-        is_sep = mode == "separable_explicit"
+        key = {
+            "Year": yr,
+            "State_Abbr": "MD" if grain == "county" else st,
+            "geo_code": geo_code,
+            "election_type": "general",
+            "trust_lane": lane,
+            "county_fips_2022": fips,
+        }
+        report_residuals = total not in (0, None) and mode != "candidate_selections_only"
+        separate = report_residuals and mode == "separable_explicit"
         forensics_rows.append(
             {
-                "Year": yr,
-                "State_Abbr": "MD" if grain == "county" else st,
-                "geo_code": geo_code,
-                "election_type": "general",
-                "trust_lane": lane,
-                "county_fips_2022": fips,
+                **key,
                 "geo_grain": grain,
                 "canonical_geo_label": f"Place {i}",
                 "election_label": "" if i % 5 == 0 else "General Election",
@@ -131,50 +147,40 @@ def _make_silver_fixtures(folder: Path, n_rows: int = 104) -> None:
                 "partial_cvr_coverage": grade == "partial_cvr",
                 "partial_reason": "subset" if grade == "partial_cvr" else "",
                 "top_contest_name": "President",
-                "top_contest_ballots_evaluated": 1000.0,
-                "top_contest_residual_votes": None if is_cand_only else 15.0,
-                "top_contest_residual_vote_rate": None if is_cand_only else 0.015,
-                "all_contests_ballot_evaluations": 5000.0,
-                "all_contests_undervotes": 60.0 if is_sep else None,
-                "all_contests_overvotes": 5.0 if is_sep else None,
-                "all_contests_residual_votes": None if is_cand_only else 65.0,
-                "all_contests_residual_vote_rate": None if is_cand_only else 0.013,
-                "writein_votes": 2.0,
+                "top_contest_ballots_evaluated": float(total) if total is not None else None,
+                "top_contest_residual_votes": 15.0 if report_residuals else None,
+                "top_contest_residual_vote_rate": 15 / total if report_residuals else None,
+                "all_contests_ballot_evaluations": 5.0 * total if total is not None else None,
+                "all_contests_undervotes": 60.0 if separate else None,
+                "all_contests_overvotes": 5.0 if separate else None,
+                "all_contests_residual_votes": 65.0 if report_residuals else None,
+                "all_contests_residual_vote_rate": 65 / (5 * total) if report_residuals else None,
+                "writein_votes": 0.0 if total is not None else None,
                 "n_contests": 5,
-                "official_benchmark_votes": 1000.0,
-                "benchmark_eavs_turnout_tot": 1005.0,
+                "official_benchmark_votes": 1000.0 if total is not None else None,
+                "benchmark_eavs_turnout_tot": 1005.0 if total is not None else None,
                 "reconciliation_grade": grade,
-                "cvr_vs_official_ratio": 1.0,
+                "cvr_vs_official_ratio": total / 1000 if total is not None else None,
                 "source_r2_key_count": 1,
             }
         )
+        for j, count in enumerate(counts):
+            method_rows.append(
+                {
+                    **key,
+                    "voting_method_group": methods[(i + j) % len(methods)],
+                    "ballots_cast": count,
+                    "county_total_ballots": total,
+                    "ballot_share": count / total if count is not None and total >= 100 else None,
+                    "is_suppressed": count is None,
+                    "suppression_reason": "k11_suppressed"
+                    if count is None
+                    else ("rate_total_lt_100" if total < 100 else ""),
+                }
+            )
     pq.write_table(
         pa.Table.from_pylist(forensics_rows), ext / "silver_cvr_county_forensics_rollup.parquet"
     )
-
-    # 2. silver_cvr_ballot_method_rollup: k>=11 suppressed + unsuppressed + empty suppression_reason.
-    method_rows = []
-    methods = ["in_person_ed", "early_in_person", "mail_absentee", "provisional", "other_or_all"]
-    reasons = ["", "k11_small_cell", "k11_complement", "rate_total_lt_100"]
-    for i in range(n_rows):
-        reason = reasons[i % len(reasons)]
-        suppressed = reason in ("k11_small_cell", "k11_complement")
-        method_rows.append(
-            {
-                "Year": 2024,
-                "State_Abbr": "AK" if i == 0 else "MD",
-                "geo_code": "STATE:AK" if i == 0 else f"24{i + 1:03d}",
-                "election_type": "general",
-                "trust_lane": "official",
-                "voting_method_group": methods[i % len(methods)],
-                "county_fips_2022": None if i == 0 else f"24{i + 1:03d}",
-                "ballots_cast": None if suppressed else 50,
-                "county_total_ballots": 80 if reason == "rate_total_lt_100" else 500,
-                "ballot_share": None if (suppressed or reason == "rate_total_lt_100") else 0.10,
-                "is_suppressed": suppressed,
-                "suppression_reason": reason,
-            }
-        )
     pq.write_table(
         pa.Table.from_pylist(method_rows), ext / "silver_cvr_ballot_method_rollup.parquet"
     )
@@ -216,26 +222,21 @@ def _make_silver_fixtures(folder: Path, n_rows: int = 104) -> None:
 
     # 4. silver_coverage_rollup: city/county/state rows + PDF count conservation.
     cov_rows = []
-    for i in range(n_rows):
-        grain = grains[i % len(grains)]
-        st = "AK" if (grain == "state" and i == 3) else states[i % len(states)]
-        yr = 2004 + 2 * (i // len(states))
-        fips = f"24{i + 1:03d}" if grain == "county" else None
+    for county in forensics_rows:
+        official = county["trust_lane"] == "official"
         cov_rows.append(
             {
-                "Year": yr,
-                "State_Abbr": "MD" if grain == "county" else st,
-                "geo_code": fips
-                if fips
-                else (f"STATE:{st}" if grain == "state" else f"CITY:{i:03d}"),
-                "election_type": "general",
-                "county_fips_2022": fips,
-                "geo_grain": grain,
-                "canonical_geo_label": f"Place {i}",
-                "has_official_cvr": i % 2 == 0,
-                "has_mirror_cvr": i % 3 == 0,
-                "cvr_residual_reporting_mode": modes[i % len(modes)] if i % 2 == 0 else None,
-                "cvr_reconciliation_grade": grades[i % len(grades)] if i % 2 == 0 else None,
+                "Year": county["Year"],
+                "State_Abbr": county["State_Abbr"],
+                "geo_code": county["geo_code"],
+                "election_type": county["election_type"],
+                "county_fips_2022": county["county_fips_2022"],
+                "geo_grain": county["geo_grain"],
+                "canonical_geo_label": county["canonical_geo_label"],
+                "has_official_cvr": official,
+                "has_mirror_cvr": not official,
+                "cvr_residual_reporting_mode": county["residual_reporting_mode"],
+                "cvr_reconciliation_grade": county["reconciliation_grade"],
                 "has_enr": True,
                 "enr_is_certified_complete": True,
                 "enr_has_ballot_modes": True,
@@ -262,12 +263,44 @@ def test_wave_g2a_source_contracts_plan_and_read_offline(tmp_path: Path) -> None
         assert name in planned
         raw_path = tmp_path / "external" / f"{name}.parquet"
         table = read.raw_table(str(raw_path), {"format": "parquet"}, raw_path.read_bytes())
-        assert table.num_rows == 8
+        assert table.num_rows == (11 if name == "silver_cvr_ballot_method_rollup" else 8)
         assert "year" in table.column_names and "state_abbr" in table.column_names
         contract = json.loads((answers.ROOT / "sources" / f"{name}.json").read_text())
         read.refuse_absent(contract, [(contract["servers"][0], table.column_names)])
         if name == "silver_cvr_ballot_method_rollup":
             assert table["suppression_reason"].null_count > 0
+
+
+def test_cvr_privacy_columns_agree_across_source_and_answer_contracts() -> None:
+    for source, answer, nullable in [
+        (
+            "silver_cvr_ballot_method_rollup",
+            "cvr_county_ballot_method_summary",
+            ["county_total_ballots"],
+        ),
+        (
+            "silver_cvr_county_forensics_rollup",
+            "cvr_county_forensics_summary",
+            [
+                "top_contest_ballots_evaluated",
+                "all_contests_ballot_evaluations",
+                "reconciliation_grade",
+            ],
+        ),
+        ("silver_coverage_rollup", "silver_election_data_coverage", ["cvr_reconciliation_grade"]),
+    ]:
+        for path in (answers.ROOT / "sources" / f"{source}.json", answers.CONTRACTS[answer]):
+            schema = json.loads(path.read_text())["schema"][0]
+            props = {p["name"]: p for p in schema["properties"]}
+            for name in nullable:
+                assert not props[name].get("required", False), (path, name)
+            if "suppression_reason" in props:
+                assert props["county_total_ballots"]["logicalTypeOptions"]["minimum"] == 0
+                rules = {r["id"]: r for r in props["suppression_reason"]["quality"]}
+                assert rules["suppression_reason:known"]["arguments"]["validValues"] == [
+                    "k11_suppressed",
+                    "rate_total_lt_100",
+                ]
 
 
 @pytest.mark.parametrize(
@@ -344,6 +377,28 @@ def test_wave_g2a_gold_tables_build_and_enforce_quality_gates(tmp_path: Path) ->
     assert len(forensics) == 104
     assert any(r["geo_code"] == "STATE:AK" and r["county_fips_2022"] is None for r in forensics)
     assert any(r["geo_grain"] == "city" and r["county_fips_2022"] is None for r in forensics)
+    methods = pq.read_table(out_dir / "cvr_county_ballot_method_summary.parquet").to_pylist()
+    assert any(r["ballots_cast"] == 0 and r["ballot_share"] == 0 for r in methods)
+    [zero] = [r for r in methods if r["county_total_ballots"] == 0]
+    assert zero["ballots_cast"] == 0 and zero["ballot_share"] is None
+    assert not zero["is_suppressed"] and zero["suppression_reason"] == "rate_total_lt_100"
+    hidden = [r for r in methods if r["county_total_ballots"] is None]
+    assert len(hidden) == 3
+    assert all(r["is_suppressed"] and r["suppression_reason"] == "k11_suppressed" for r in hidden)
+    key = ("Year", "State_Abbr", "geo_code", "election_type", "trust_lane")
+    by_key = {tuple(r[k] for k in key): r for r in forensics}
+    coverage = pq.read_table(out_dir / "silver_election_data_coverage.parquet").to_pylist()
+    grades = {tuple(r[k] for k in key[:-1]): r["cvr_reconciliation_grade"] for r in coverage}
+    for row in hidden:
+        county = by_key[tuple(row[k] for k in key)]
+        assert county["n_contests"] == 5
+        assert county["top_contest_ballots_evaluated"] is None
+        assert county["all_contests_ballot_evaluations"] is None
+        assert county["cvr_vs_official_ratio"] is None
+        assert county["official_benchmark_votes"] is county["benchmark_eavs_turnout_tot"] is None
+        assert county["reconciled_vs_official"] is False
+        assert county["reconciliation_grade"] is grades[tuple(row[k] for k in key[:-1])] is None
+    assert by_key[tuple(zero[k] for k in key)]["top_contest_ballots_evaluated"] == 0
     enr = pq.read_table(out_dir / "enr_ballot_mode_county_summary.parquet").to_pylist()
     assert len(enr) == 104
     assert any(r["source_trust"] == "civic_or_academic_reference" for r in enr)
@@ -400,6 +455,16 @@ def test_wave_g2a_gold_tables_build_and_enforce_quality_gates(tmp_path: Path) ->
     bad_rate = _eval_quality({"cvr_county_forensics_summary": bad_rate_path})
     assert any(v["rule_id"] == "no_fake_zero_residual" for v in bad_rate["violations"])
 
+    # A grade alone gives away the total when the official benchmark is public.
+    name = "cvr_county_forensics_summary"
+    con.execute(
+        "COPY (SELECT * REPLACE (coalesce(reconciliation_grade, 'reconciled_strict_1pct') "
+        "AS reconciliation_grade) FROM read_parquet(?)) TO ?",
+        [str(gold_map[name]), str(bad_forensics_path)],
+    )
+    violations = _eval_quality({name: bad_forensics_path})["violations"]
+    assert {v["rule_id"] for v in violations} == {"privacy_masked_row_clean"}
+
     bad_method_path = tmp_path / "bad_method.parquet"
     con.execute(
         f"COPY (SELECT * FROM read_parquet('{gold_map['cvr_county_ballot_method_summary'].as_posix()}') "
@@ -417,6 +482,20 @@ def test_wave_g2a_gold_tables_build_and_enforce_quality_gates(tmp_path: Path) ->
     )
     bad_small_total = _eval_quality({"cvr_county_ballot_method_summary": bad_small_total_path})
     assert any(v["rule_id"] == "k11_suppressed_masked" for v in bad_small_total["violations"])
+
+    method_name = "cvr_county_ballot_method_summary"
+    for change, rule in [
+        ("NULL AS suppression_reason", "k11_suppressed_masked"),
+        ("'k11_suppressed' AS suppression_reason", "k11_suppressed_masked"),
+        ("'k11_complement' AS suppression_reason", "suppression_reason:known"),
+        ("11 AS county_total_ballots", "k11_stratum_slack"),
+    ]:
+        con.execute(
+            f"COPY (SELECT * REPLACE ({change}) FROM read_parquet(?)) TO ?",
+            [str(gold_map[method_name]), str(bad_method_path)],
+        )
+        violations = _eval_quality({method_name: bad_method_path})["violations"]
+        assert rule in {v["rule_id"] for v in violations}, change
 
     bad_cov_path = tmp_path / "bad_cov.parquet"
     con.execute(

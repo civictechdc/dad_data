@@ -1,5 +1,5 @@
 /**
- * County Press Kit ("Verify & cite this data") modal/bottom-sheet drawer and 15-portal
+ * County Press Kit ("Verify & cite this data") modal/bottom-sheet drawer and
  * Cash-vs-Ceiling archival Vendor Ledger components (dd-fiqc).
  * Accessible dialog semantics (Escape dismiss, backdrop, focus restoration), useId() scoping,
  * WAI-ARIA keyboard tablists, and 44px mobile touch targets.
@@ -12,6 +12,7 @@ import {
   formatPressKitCsv,
   formatPressKitMarkdown,
   PRESS_KIT_FALLBACK_MANIFEST_NOTE,
+  PRESS_KIT_SOURCE_NOTE,
   type CountyPressKitInput,
   type GrantEntityLinks,
   type VendorLedgerEntry,
@@ -21,22 +22,15 @@ import { countyPath, statePath } from '../../places';
 import { useArrowKeys } from '../arrow-keys';
 import { SortableTable } from './SortableTable';
 import { useCopy } from '../use-copy';
+import { useMobileTabs } from '../use-mobile-tabs';
+import { RecordLink } from './RecordLink';
+import { ERRATA_PATH, INTEGRITY_HEADING, NO_NOTICES } from '../../server/press-kit-integrity';
+import wording from '../../../../wording.json' with { type: 'json' };
 
 const FOCUSABLE_SELECTOR =
   'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
 
-function useIsMobileTabViewport(maxWidthPx: number): boolean {
-  const [isMobile, setIsMobile] = useState(true);
-  useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
-    const mq = window.matchMedia(`(max-width: ${maxWidthPx}px)`);
-    const update = () => setIsMobile(mq.matches);
-    update();
-    mq.addEventListener('change', update);
-    return () => mq.removeEventListener('change', update);
-  }, [maxWidthPx]);
-  return isMobile;
-}
+const COUNTY_PAYMENT_SCOPE = wording.mart_6_governance_finance_shocks.limitations.find((note) => note.includes('odd year'));
 
 const fmtUsd = (amount: number): string =>
   new Intl.NumberFormat('en-US', {
@@ -81,10 +75,9 @@ export function CountyPressKitDrawer({ input, defaultOpen = false }: CountyPress
   const previewBoxRef = useRef<HTMLTextAreaElement | null>(null);
   const { result: copyResult, copy } = useCopy(previewBoxRef);
 
-  const packet = useMemo(() => buildCountyPressKit(input), [input]);
-  const markdown = useMemo(() => formatPressKitMarkdown(packet), [packet]);
-  const csv = useMemo(() => formatPressKitCsv(packet), [packet]);
-  const fileStem = `press-kit-${packet.stateAbbr.toLowerCase()}-${packet.countyFips}-${packet.year}`;
+  const packet = useMemo(() => open ? buildCountyPressKit(input) : null, [open, input]);
+  const markdown = useMemo(() => packet ? formatPressKitMarkdown(packet) : '', [packet]);
+  const fileStem = `press-kit-${input.stateAbbr.toLowerCase()}-${input.countyFips}-${input.year}`;
 
   const closeDialog = () => setOpen(false);
 
@@ -138,7 +131,7 @@ export function CountyPressKitDrawer({ input, defaultOpen = false }: CountyPress
         Verify &amp; cite this data
       </button>
 
-      {open && (
+      {packet && (
         <div
           className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/45 p-0 sm:p-4"
           onClick={(e) => {
@@ -151,7 +144,7 @@ export function CountyPressKitDrawer({ input, defaultOpen = false }: CountyPress
             role="dialog"
             aria-modal="true"
             aria-labelledby={titleId}
-            className="w-full sm:max-w-3xl max-h-[88dvh] overflow-y-auto overscroll-contain bg-[var(--surface)] border-t-2 border-[var(--ink)] sm:border sm:border-[var(--line-strong)] rounded-t-[12px] sm:rounded-[8px] p-4 sm:p-6 shadow-2xl space-y-4 text-left"
+            className="w-full sm:max-w-3xl max-h-[88dvh] overflow-y-auto overscroll-contain bg-[var(--surface)] border-t-2 border-[var(--ink)] sm:border sm:border-[var(--line-strong)] rounded-t-[12px] sm:rounded-[8px] p-4 sm:p-6 space-y-4 text-left"
           >
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0">
@@ -171,19 +164,38 @@ export function CountyPressKitDrawer({ input, defaultOpen = false }: CountyPress
               </button>
             </div>
 
-            <div className="p-3 rounded bg-[var(--paper)] border border-[var(--line)] font-mono-data text-[12px] text-[var(--ink-soft)] break-all space-y-1">
-              <div>
-                <strong className="text-[var(--ink)]">Dataset:</strong> {packet.datasetAlias}
-              </div>
-              <div>
-                <strong className="text-[var(--ink)]">SHA-256:</strong> {packet.datasetSha256}
-              </div>
+            <section aria-label={INTEGRITY_HEADING} className="space-y-2 text-[14px] wrap-anywhere">
+              <h3 className="font-serif text-[18px] font-semibold m-0">{INTEGRITY_HEADING}</h3>
+              {!packet.notices.length && !packet.errata.length && <p className="m-0">{NO_NOTICES}</p>}
+              {packet.notices.map((notice) => (
+                <div key={notice.label}>
+                  <a href={notice.path} className="inline-flex items-center min-h-[44px] font-semibold underline text-[var(--blue)]">
+                    {notice.label}
+                  </a>
+                  <ul className="m-0 pl-5 space-y-1">
+                    {notice.details.map((detail, i) => <li key={i}>{detail}</li>)}
+                  </ul>
+                </div>
+              ))}
+              {packet.errata.map((e, i) => (
+                <div key={i}>
+                  <a href={ERRATA_PATH} className="inline-flex max-w-full items-center min-h-[44px] underline text-[var(--blue)]">
+                    See the reporting error for {e.year} ({e.item})
+                  </a>
+                  <p className="m-0">{e.issue} ({e.basis || 'Basis unavailable'})</p>
+                  <p className="m-0 text-[var(--ink-soft)]">Source: {e.source}</p>
+                </div>
+              ))}
+            </section>
+
+            <p className="m-0 text-[14px] text-[var(--ink-soft)]">{PRESS_KIT_SOURCE_NOTE}</p>
+            <div className="font-mono-data text-[12px] text-[var(--ink-soft)] break-all">
               {packet.activeReleaseId && (
                 <div>
                   <strong className="text-[var(--ink)]">Release:</strong> {packet.activeReleaseId}
                 </div>
               )}
-              {packet.sourceDatasets.length > 1 && (
+              {packet.sourceDatasets.length > 0 && (
                 <details className="pt-1">
                   <summary className="cursor-pointer text-[var(--ink)] font-medium min-h-[44px] py-3 leading-5">
                     All {packet.sourceDatasets.length} source table digests
@@ -216,7 +228,7 @@ export function CountyPressKitDrawer({ input, defaultOpen = false }: CountyPress
               </button>
               <button
                 type="button"
-                onClick={() => triggerDownload(`${fileStem}.csv`, csv, 'text/csv;charset=utf-8')}
+                onClick={() => triggerDownload(`${fileStem}.csv`, formatPressKitCsv(packet), 'text/csv;charset=utf-8')}
                 className="dd-btn dd-btn-secondary min-h-[44px]"
               >
                 Download CSV
@@ -237,9 +249,11 @@ export function CountyPressKitDrawer({ input, defaultOpen = false }: CountyPress
                   <tr>
                     <th scope="col">Measure</th>
                     <th scope="col">Value</th>
-                    <th scope="col">Exact (k / n)</th>
-                    <th scope="col">95% Wilson CI</th>
-                    <th scope="col">Peer median</th>
+                    <th scope="col">Count (out of total)</th>
+                    <th scope="col">95% margin (Wilson)</th>
+                    <th scope="col">Typical similar county</th>
+                    <th scope="col">Filing status</th>
+                    <th scope="col">Source table and SHA-256</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -250,33 +264,23 @@ export function CountyPressKitDrawer({ input, defaultOpen = false }: CountyPress
                       <td className="font-mono-data">{m.exactFraction}</td>
                       <td className="font-mono-data">{m.formattedWilsonCI ?? '—'}</td>
                       <td className="font-mono-data">{m.formattedPeerMedian}</td>
+                      <td>
+                        {m.filingStatus}
+                        {m.coverageNote && <p className="m-0 mt-1 whitespace-normal">{m.coverageNote}</p>}
+                      </td>
+                      <td className="font-mono-data text-[12px]">
+                        {m.sourceTableAlias ?? 'Unavailable'}
+                        <div className="break-all whitespace-normal min-w-44">{m.sourceTableSha256 ?? PRESS_KIT_FALLBACK_MANIFEST_NOTE}</div>
+                      </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
 
-            {packet.errata.length > 0 && (
-              <div className="space-y-1.5">
-                <h3 className="font-serif text-[16px] font-semibold m-0">
-                  Known filing errata ({packet.errata.length})
-                </h3>
-                <ul className="m-0 pl-5 space-y-1 text-[13px] text-[var(--ink-soft)]">
-                  {packet.errata.map((e, i) => (
-                    <li key={`${e.year}-${e.item}-${i}`}>
-                      <strong>
-                        {e.year} ({e.item}):
-                      </strong>{' '}
-                      {e.issue} ({e.source})
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-
             {packet.wordingLimitations.length > 0 && (
-              <div className="space-y-1.5">
-                <h3 className="font-serif text-[16px] font-semibold m-0">Caveats &amp; limitations</h3>
+              <div className="space-y-1.5 wrap-anywhere">
+                <h3 className="font-serif text-[16px] font-semibold m-0">What don&apos;t we know?</h3>
                 <ul className="m-0 pl-5 space-y-1 text-[13px] text-[var(--ink-soft)]">
                   {packet.wordingLimitations.map((note, idx) => (
                     <li key={idx}>{note}</li>
@@ -294,7 +298,7 @@ export function CountyPressKitDrawer({ input, defaultOpen = false }: CountyPress
               readOnly
               rows={5}
               value={markdown}
-              className="w-full font-mono-data text-[12px] p-2.5 rounded bg-[var(--paper)] border border-[var(--line)] text-[var(--ink-soft)]"
+              className="w-full font-mono-data text-[12px] p-2.5 rounded bg-[var(--paper)] border border-[var(--ink-muted)] text-[var(--ink-soft)]"
             />
           </section>
         </div>
@@ -328,6 +332,7 @@ function VendorRowsTable({
         initialSort={{ key: 'Amount', dir: 'desc' }}
         columns={[
           { label: 'Vendor', value: (r) => r.vendorName },
+          { label: 'Source portal', value: (r) => r.sourcePortal ?? null },
           { label: 'Payer', value: (r) => `${r.payer}, ${r.stateAbbr}` },
           { label: 'Year', value: (r) => r.year },
           { label: 'Amount', value: (r) => r.amountUsd },
@@ -337,19 +342,16 @@ function VendorRowsTable({
         {(r, idx) => (
           <tr key={`${r.vendorName}-${r.payer}-${r.year}-${idx}`}>
             <th scope="row">
-              {r.entityUrl ? (
-                <a
-                  href={r.entityUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center min-h-[44px] min-w-[44px] py-1 text-[var(--blue)] hover:underline"
-                >
-                  {r.vendorName} ↗
-                </a>
-              ) : (
-                r.vendorName
+              {r.entityUrl ? <RecordLink href={r.entityUrl}>{r.vendorName}</RecordLink> : r.vendorName}
+              {r.isLibertyVoteRebrand && (
+                <div className="text-[12px] text-[var(--ink-muted)] font-normal">Name after the October 2025 change</div>
               )}
             </th>
+            <td>
+              {r.sourcePortalUrl
+                ? <RecordLink href={r.sourcePortalUrl}>{r.sourcePortal || 'Open source record'}</RecordLink>
+                : r.sourcePortal || 'Not recorded'}
+            </td>
             <td>
               {VALID_STATE_CODE_RE.test(r.stateAbbr) ? (
                 <Link
@@ -379,8 +381,8 @@ export interface VendorLedgerProps {
 }
 
 /**
- * 15-portal archival Cash-vs-Ceiling vendor ledger.
- * Strictly separates Actual payments made from Maximum contract value (never summed),
+ * Archival vendor ledger.
+ * Strictly separates money paid from contract limits (never summed),
  * with keyboard-accessible mobile tabs (<640px) and inline ↗ entity links.
  */
 export function VendorLedger({ rows, portalCount, grantLinks = [], courtCases = [] }: VendorLedgerProps) {
@@ -392,7 +394,7 @@ export function VendorLedger({ rows, portalCount, grantLinks = [], courtCases = 
   const ceilingPanelId = `${uid}-ceiling-panel`;
 
   const [mobileTab, setMobileTab] = useState<'cash' | 'ceiling'>('cash');
-  const isMobileTabs = useIsMobileTabViewport(639);
+  const isMobileTabs = useMobileTabs(639);
   const model = useMemo(() => buildVendorLedger(rows, portalCount), [rows, portalCount]);
 
   const tabIds: ReadonlyArray<{ id: 'cash' | 'ceiling'; label: string; controls: string }> = [
@@ -424,6 +426,12 @@ export function VendorLedger({ rows, portalCount, grantLinks = [], courtCases = 
         >
           {model.neverSumNotice}
         </p>
+        <p className="text-[14px] text-[var(--ink-soft)] m-0 max-w-[75ch]">
+          This ledger shows the year on each record. In the{' '}
+          <Link to="/data/mart-6-governance-finance-shocks" className="text-[var(--blue)] underline">
+            county totals
+          </Link>, we group records by election cycle. {COUNTY_PAYMENT_SCOPE}
+        </p>
       </header>
 
       {/* Mobile (<640px) keyboard-accessible separated tabs */}
@@ -441,7 +449,7 @@ export function VendorLedger({ rows, portalCount, grantLinks = [], courtCases = 
               aria-controls={t.controls}
               tabIndex={selected ? 0 : -1}
               onClick={() => setMobileTab(t.id)}
-              className={`dd-btn flex-1 min-h-[44px] text-[13px] ${selected ? 'dd-btn-primary' : 'dd-btn-secondary'}`}
+              className={`dd-btn flex-1 min-h-[44px] py-2 min-w-0 whitespace-normal text-[13px] ${selected ? 'dd-btn-primary' : 'dd-btn-secondary'}`}
             >
               {t.label}
             </button>
@@ -509,17 +517,13 @@ export function VendorLedger({ rows, portalCount, grantLinks = [], courtCases = 
             {grantLinks.map((g, idx) => (
               <li key={`${g.funderName}-${g.recipientName}-${idx}`} className="py-1 flex flex-wrap items-center gap-x-2 gap-y-1">
                 {g.funderUrl ? (
-                  <a href={g.funderUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center min-h-[44px] min-w-[44px] text-[var(--blue)] hover:underline">
-                    {g.funderName} ↗
-                  </a>
+                  <RecordLink href={g.funderUrl}>{g.funderName}</RecordLink>
                 ) : (
                   <span className="inline-flex items-center min-h-[44px]">{g.funderName}</span>
                 )}
                 <span aria-hidden="true">→</span>
                 {g.recipientUrl ? (
-                  <a href={g.recipientUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center min-h-[44px] min-w-[44px] text-[var(--blue)] hover:underline">
-                    {g.recipientName} ↗
-                  </a>
+                  <RecordLink href={g.recipientUrl}>{g.recipientName}</RecordLink>
                 ) : (
                   <span className="inline-flex items-center min-h-[44px]">{g.recipientName}</span>
                 )}
@@ -535,9 +539,7 @@ export function VendorLedger({ rows, portalCount, grantLinks = [], courtCases = 
           <ul className="list-none m-0 p-0 divide-y divide-[var(--line)] text-[14px]">
             {courtCases.map((c, idx) => (
               <li key={`${c.title}-${idx}`} className="py-1 flex flex-wrap items-center justify-between gap-2">
-                <a href={c.href} target="_blank" rel="noopener noreferrer" className="inline-flex items-center min-h-[44px] text-[var(--blue)] hover:underline font-medium">
-                  {c.title} ↗
-                </a>
+                <RecordLink href={c.href}>{c.title}</RecordLink>
                 <span className="text-[12px] text-[var(--ink-muted)]">{c.court}</span>
               </li>
             ))}

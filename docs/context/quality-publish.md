@@ -1,7 +1,7 @@
 # Quality & Publish Pod Brief (`docs/context/quality-publish.md`)
 
 - **Owned paths:** `publish.py`, `publish_gates.py`, `catalog_links.py`, `catalog.json`, `publishers.json`, `sources/survey_*` (85 files), `answers/assets/**`, `tests/test_publish.py`, `tests/test_publish_gates.py`, `tests/test_catalog_links.py`, `tests/test_survey_rules.py`, `tests/test_survey_136_138.py`, `tests/test_odd_survey_numbers.py`, `tests/test_corrections.py`, `tests/test_wrong_rows.py`, `tests/test_survey_oom_parity.py`, `tests/test_survey_oom_twins.py`, `tests/test_survey_odd_offices_oom.py`, `tests/broken_rows.json`
-- **Last verified commit:** `7d5f15d` (2026-12-29)
+- **Last verified commit:** `bf74bb5` (2026-12-29)
 - **Expert pod:** `expert-quality-publish`
 - **Related briefs:** [INDEX.md](INDEX.md) · [TRADEOFFS.md](TRADEOFFS.md) · [answers.md](answers.md) · [ingestion.md](ingestion.md) · [site.md](site.md) · [devops-infra.md](devops-infra.md)
 
@@ -21,8 +21,9 @@ DocSpec and the site build both read the corrections and evidence in `answers/as
 - `publish_gates.py` (119L) — pure acceptance-scoping and survey-freshness gates (`VALUE_RULES`, `SCHEMA_COLUMN_RULES`, `ROW_GROUP_RULES`, `SURVEY_FILES`, `validate_acceptance_caps`, `check_survey_freshness`), re-exported by `publish.py`.
 - `publish.py:unchecked_survey` — delegates to `publish_gates.check_survey_freshness` with optional `root`/`inputs_digest` DI; fails closed on unreadable/non-list `*.downloads.json`, mismatched `inputs_sha256` (embedded preferred over sidecar), missing/non-file/stale (`st_mtime_ns < record`) parquets, or non-empty/non-dir/symlink sibling `failed/`.
 - `publish.py:release` — reads `release.manifest.json` and `catalog.ddk.json` for a published release ID.
-- `catalog.json` (157L) — destination (`ddk-catalogs/eavs-clc/releases`, `ddk-catalogs/eavs-clc/current.json`), `added` tables, `linked` cross-table relationships, `concepts` that replace a duplicate name (`also` adds the columns that a release brings), `peers` (links to other catalogs), and `retired` tables (`mail_lifecycle_late_risk`).
-- `catalog_links.py` (172L) — everything `publish.py` does with the last four settings: `merge_concepts`, `read_peers`, and `connect_tables`, which makes a release's links (`add_links`, then `add_peer_links`) and only then names the tables that none reaches (`unlinked_tables`). Tables are retired before that, because a retired one takes its links along.
+- `catalog.json` sets the destination, `added` and `retired` tables, `linked` relationships, `peers` and shared `concepts`. With `replaces: []`, `catalog_links.py:merge_concepts` adds the columns in `also` to an existing concept, as it does for the county and district residual vote rates.
+- `catalog_links.py:add_links` requires `column`/`to_column` for a single field. For a composite key, use `columns`/`to_columns` with at least two names per list, no repeats and no surrounding whitespace. For a many-to-one link, match the full target key in order. The two ballot summaries match on `trust_lane` as well as year, state, place and election type. The coverage inventory uses only the latter four.
+- `publish.py:retire_tables` drops links that lose any key column. After `read_peers` pins the other catalogs, `catalog_links.py:connect_tables` adds local and peer links before checking for unlinked tables.
 - `publishers.json` (174L) — publisher URLs/licenses (`own` = CC BY 4.0 for compiled tables; upstream source licenses retained).
 - Survey rules & assets: `sources/survey_numbers.json` (part of 85 `sources/survey_*` files: 46 `.json` plus `.sql`/`.csv`), `answers/assets/corrections.csv` (43,555L), `answers/assets/upstream_errata.csv` (3,934L), `answers/assets/maine_places.csv` (930L), `answers/assets/doubtful_numbers.csv` (511L, disjoint from `corrections.csv`), `answers/assets/ct_town_planning_region_fips.csv` (170L, vendored verbatim from `eavs_clc@b670ddbd07`), `answers/assets/historical_geo_overrides.csv` (95L, vendored verbatim from `eavs_clc@b670ddbd07`), `answers/assets/table_corrections.csv` (93L), `answers/assets/check_tests.csv` (10L), `answers/assets/state_files.csv` (2L).
 - CI: `.github/workflows/check.yml`, `.github/workflows/survey.yml` (Monday 12:17 UTC, manual runs, and matching changes in PRs and pushes to `main` across 33 `survey_*` targets), `.github/actions/docspec/action.yml` (pinned `docspec-rs` commit `da0b6ff...`).
@@ -48,7 +49,8 @@ DocSpec and the site build both read the corrections and evidence in `answers/as
 ## DI Seams & Test Surface
 
 - Storage adapters (`LocalFilesystemStorageAdapter`, `CloudflareR2StorageAdapter`, `R2S3StorageAdapter`), `http_transport=whole_answer`, and optional `expected_path` / `root` / `inputs_digest` kwargs on `publish.unexpected_changes` / `publish.unchecked_survey` allow offline DI testing without live R2 credentials or monkey-patching.
-- Fast tests (193 test functions across 11 files, 404 pytest items):
+- `tests/test_catalog_links.py` builds and reads a DDK catalog offline with local Parquet files and checks that DDK rejects a reordered target key.
+- Fast tests:
   - `uv run pytest tests/test_publish.py tests/test_publish_gates.py tests/test_catalog_links.py tests/test_survey_rules.py tests/test_survey_136_138.py tests/test_odd_survey_numbers.py tests/test_corrections.py tests/test_wrong_rows.py tests/test_survey_oom_parity.py tests/test_survey_oom_twins.py tests/test_survey_odd_offices_oom.py`
   - `uv run ruff check . && uv run ruff format --check .`
 - Regression fixture: `tests/broken_rows.json` (703L) anchors `tests/test_wrong_rows.py`.

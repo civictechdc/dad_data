@@ -24,29 +24,17 @@ export interface MoneyTables {
 }
 
 export async function loadMoney(): Promise<MoneyTables> {
+  // Older releases omit the payee spelling, portal or identifiers. Never infer an ID from a name.
+  const optionalColumns = [
+    'county_fips_2022', 'source_portal', 'source_url', 'source_portal_url',
+    'vendor_raw', 'vendor_canonical', 'rebrand_post_oct2025_flag',
+    'vendor_entity_id', 'entity_id', 'vendor_ein', 'ein', 'vendor_uei', 'uei',
+  ];
   const [vendor, grants] = await Promise.all([
     loadParquetTable<Row>(
       'election-vendor-checkbooks',
-      [
-        'Year',
-        'State_Abbr',
-        'county_fips_2022',
-        'jurisdiction_name',
-        'source_portal',
-        'vendor_canonical',
-        'vendor_parent_lineage',
-        'rebrand_post_oct2025_flag',
-        'award_or_paid_basis',
-        'award_or_paid_usd',
-      ],
-      {
-        optionalColumns: [
-          'county_fips_2022',
-          'source_portal',
-          'vendor_canonical',
-          'rebrand_post_oct2025_flag',
-        ],
-      },
+      ['Year', 'State_Abbr', 'jurisdiction_name', 'vendor_parent_lineage', 'award_or_paid_basis', 'award_or_paid_usd', ...optionalColumns],
+      { optionalColumns },
     ),
     loadParquetTable<Row>(
       'irs-990-election-grants-2021-2025',

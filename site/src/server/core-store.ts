@@ -18,6 +18,7 @@ import { published, ratioOf, weightedRatio, type Place, type Unit } from './stat
 import type { ReportingTrend } from './survey-series.js';
 import { HIGH_REPORTING_THRESHOLD, LOW_REPORTING_THRESHOLD, SURVEY_ITEM_YEAR } from './thresholds.js';
 import { BASIS_WORDS, commonBasis, turnoutOn, type DenominatorBasis, type TurnoutFacts, type WithBasis } from './turnout.js';
+import type { CompanionCoverage } from './topics.js';
 import type { FindingDetail, MeasureOption, MeasureUnit, VcuJurisdictionRow } from './types.js';
 
 export { HIGH_REPORTING_THRESHOLD, LOW_REPORTING_THRESHOLD, SURVEY_ITEM_YEAR };
@@ -379,6 +380,7 @@ export interface CountyMeta {
 export interface CoreStore {
   loadedAt: number;
   catalog: DdkCatalogState;
+  companionCoverage: CompanionCoverage;
   statesByAbbr: Map<string, StateMeta>;
   countiesByFips: Map<string, CountyMeta>;
   countyYearMap: Map<string, CountyYearRecord>; // key = `${year}:${fips}`

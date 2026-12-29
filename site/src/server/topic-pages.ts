@@ -684,7 +684,12 @@ async function panelsFor(
             ]),
           },
           note: `Many places opened extra sites or moved voters to mail in ${y0}, because of COVID-19. At a vote center, any voter in the county can vote, so a county may need fewer sites.`,
-          ...(SHOW_LIVE_WAIT_TIMES ? { link: { label: 'Where can I see live wait times?', to: '/wait-times' } } : {}),
+          link: {
+            label: SHOW_LIVE_WAIT_TIMES
+              ? 'How long are the lines right now?'
+              : 'See past Election Day busy hours and county portals',
+            to: '/wait-times',
+          },
         },
       ];
     }
@@ -869,6 +874,12 @@ async function panelsFor(
   }
 }
 
+export function visibleTopicPanels(panels: DataPanel[], hasVendorLedger: boolean): DataPanel[] {
+  return panels.filter((p) =>
+    !(hasVendorLedger && p.id === 'vendors') && (Boolean(p.trend) || (p.bars?.length ?? 0) > 0 || (p.table?.rows.length ?? 0) > 0),
+  );
+}
+
 export async function buildTopicDetail(store: CoreStore, slug: string): Promise<TopicDetailResponse | null> {
   const meta = TOPIC_BY_SLUG[slug];
   if (!meta) return null;
@@ -894,7 +905,7 @@ export async function buildTopicDetail(store: CoreStore, slug: string): Promise<
     sources: meta.sources,
     // The laws page has no rate of its own, so its years come from the rules themselves.
     yearSpan: page.measures.length > 0 ? page.yearSpan : yearSpan(ruleChanges(store).years),
-    panels: panels.filter((p) => p.trend || (p.bars?.length ?? 0) > 0 || (p.table?.rows.length ?? 0) > 0),
+    panels: visibleTopicPanels(panels, !!vendorLedger),
     ...(mailEssay ? { mailEssay } : {}),
     ...(voterRollEssay ? { voterRollEssay } : {}),
     ...(vendorLedger ? { vendorLedger } : {}),

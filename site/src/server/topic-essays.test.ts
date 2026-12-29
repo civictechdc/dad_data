@@ -15,12 +15,15 @@ import { TopicPage } from '../client/pages/TopicPage.js';
 import { ZipPage } from '../client/pages/ZipPage.js';
 import type { DdkCatalogState } from './catalog.js';
 import { buildCoreStoreFromTables } from './data-service.js';
-import { BANNED_ESSAY_JARGON_RE, buildAct1MailEssay, lookupZipMailExposure } from './mail-roll-essay.js';
+import { BANNED_ESSAY_JARGON_RE, buildAct1MailEssay, buildAct2VoterRollEssay, lookupZipMailExposure } from './mail-roll-essay.js';
 import {
   buildTopicMailEssayInput,
   buildTopicVendorLedgerPayload,
   buildTopicVoterRollEssayInput,
 } from './topic-essays.js';
+import { buildVendorLedger } from './county-press-kit.js';
+import { MailEssayAct1 } from '../client/components/MailVoterRollEssay.js';
+import { VendorLedger } from '../client/components/CountyPressKit.js';
 import type { MoneyTables } from './topic-panels.js';
 import type { TopicDetailResponse } from './types.js';
 
@@ -247,7 +250,13 @@ test('the mail essay works nothing out from mail counts that contradict each oth
         const [FIPSCode, Jurisdiction_Name] = [`${county_fips}0000${i}`, `OFFICE ${i} OF ${county_fips}`];
         return { eavs_row_id: `2024|${State_Abbr}|${FIPSCode}|${Jurisdiction_Name}|1`, Year: 2024, State_Abbr, FIPSCode, county_fips, Jurisdiction_Name, regist_tot, turnout_tot: regist_tot / 2, mail_ret, mail_count, mail_rej_tot };
       })),
-      mart2: places.map(({ offices, ...place }) => ({ Year: 2024, ...place, eavs_mail_ret: total(offices, 1), eavs_mail_rej_tot: total(offices, 3), eavs_mail_rej_late: 20, eavs_mail_rej_nomatchsign: 10, eavs_mail_rejection_rate: 0.05 })),
+      mart2: places.map(({ offices, ...place }) => ({
+        Year: 2024, ...place,
+        eavs_mail_ret: total(offices, 1), eavs_mail_rej_tot: total(offices, 3),
+        eavs_mail_rej_late: 20, eavs_mail_rej_nomatchsign: 10,
+        eavs_mail_rej_novotersign: place.county_fips_2022 === '12901' || place.county_fips_2022 === '50905' ? 5 : 400,
+        eavs_mail_rejection_rate: 0.05,
+      })),
       mart4: places.map(({ offices, ...place }) => ({ Year: 2024, ...place, eavs_turnout_tot: total(offices, 0)! / 2 })),
       errataRows: [],
       ericTimeline: [],
@@ -255,7 +264,12 @@ test('the mail essay works nothing out from mail counts that contradict each oth
     const loadOptional = (async (table: string) =>
       table === 'usps-rto-county-exposure-2026'
         ? places.map(({ offices: _, ...place }) => ({ ...place, res_weighted_dist_to_hub_miles: 64, rto_gt50mi_res_share: 0.7 }))
-        : []) as unknown as Parameters<typeof buildTopicMailEssayInput>[1];
+        : table === 'law-in-force-elections'
+          ? ['FL', 'KS', 'VT'].map((State_Abbr) => ({
+            Year: 2024, State_Abbr, mail_receipt_deadline: 'election_day',
+            mail_cure: State_Abbr === 'VT' ? 'notice_and_cure' : 'no_notice',
+          }))
+          : []) as unknown as Parameters<typeof buildTopicMailEssayInput>[1];
     return { store, input: (await buildTopicMailEssayInput(store, loadOptional, async () => []))! };
   };
   const [sound, nothing] = [[0.2, 0.02, 0.01], [null, null, null]];
@@ -280,6 +294,21 @@ test('the mail essay works nothing out from mail counts that contradict each oth
   // More ballots back in the town that is left out move nothing.
   assert.deepEqual((await essay({ ...filed, 50903: [[9000, 900, 890, 10], [1000, 400, 410, 2]] })).input, input);
   assert.equal(buildAct1MailEssay(input).cells.find((c) => c.id === 'receipt_over_50mi')!.weightedLateRejectionRate, 0.02);
+  // Headline cure-vs-no-cure totals exclude contradicted (incl. small-town 50903) and few_offices (50901) counties
+  // while keeping each group's full county count and using paired office numerator/denominator counts.
+  const summary = input.nationalNoCureSummary!;
+  assert.equal(summary.withoutFix.totalCount, 5);
+  assert.equal(summary.withoutFix.matchedCount, 1);
+  assert.equal(summary.withoutFix.numerator, 50);
+  assert.equal(summary.withoutFix.denominator, 1000);
+  assert.equal(summary.withoutFix.rate, 0.05);
+  assert.equal(summary.withoutFix.unsignedRate, 0.005);
+  assert.equal(summary.withFix.totalCount, 3);
+  assert.equal(summary.withFix.matchedCount, 1);
+  assert.equal(summary.withFix.numerator, 12);
+  assert.equal(summary.withFix.denominator, 1000);
+  assert.equal(summary.withFix.rate, 0.012);
+  assert.equal(summary.withFix.unsignedRate, 0.005);
 });
 
 test('buildTopicVoterRollEssayInput applies corrections.csv blanking, pairs regist_tot strictly with confnotc_tot, and isolates impossible unret counts', async () => {
@@ -335,6 +364,8 @@ test('buildTopicVoterRollEssayInput applies corrections.csv blanking, pairs regi
   assert.equal(oh24.impossibleCounties?.[0]?.filedUnreturned, 219_845);
   // Impossible Montgomery unreturned count (219,845) must NOT be added into OH's clean confnotcUnret (only Franklin's 80,000)
   assert.equal(oh24.confnotcUnret, 80_000);
+  assert.equal(oh24.pairedUnretDen, 200_000);
+  assert.equal(buildAct2VoterRollEssay(input).slopeGroups[0]!.unreturnedShare2024, 200_000 / 460_000);
 
   const fl20 = input.rows.find((r) => r.stateAbbr === 'FL' && r.year === 2020)!;
   // Blanked FL 2020 remov_moved must be null, never 9,999,999
@@ -345,15 +376,15 @@ test('buildTopicVendorLedgerPayload keeps Cash vs Ceiling and Dominion pre/post-
   const store = makeTestStore();
   const money: MoneyTables = {
     payments: [
-      { Year: 2024, State_Abbr: 'IL', jurisdiction_name: 'City of Chicago', vendor_canonical: 'DOMINION', vendor_parent_lineage: 'Dominion / Liberty Vote', rebrand_post_oct2025_flag: false, award_or_paid_basis: 'cash_disbursement', award_or_paid_usd: 1_000_000 },
-      { Year: 2024, State_Abbr: 'IL', jurisdiction_name: 'City of Chicago', vendor_canonical: 'DOMINION', vendor_parent_lineage: 'Dominion / Liberty Vote', rebrand_post_oct2025_flag: true, award_or_paid_basis: 'cash_disbursement', award_or_paid_usd: 250_000 },
+      { Year: 2024, State_Abbr: 'IL', jurisdiction_name: 'City of Chicago', vendor_raw: 'DOMINION VOTING SYSTEMS, INC.', source_portal: 'City ledger', vendor_canonical: 'DOMINION', vendor_parent_lineage: 'Dominion / Liberty Vote', rebrand_post_oct2025_flag: false, award_or_paid_basis: 'cash_disbursement', award_or_paid_usd: 1_000_000 },
+      { Year: 2024, State_Abbr: 'IL', jurisdiction_name: 'City of Chicago', vendor_raw: 'Liberty Vote LLC', source_portal: 'City ledger', vendor_canonical: 'DOMINION', vendor_parent_lineage: 'Dominion / Liberty Vote', rebrand_post_oct2025_flag: true, award_or_paid_basis: 'cash_disbursement', award_or_paid_usd: 250_000 },
     ],
     ceilings: [
       { Year: 2024, State_Abbr: 'IL', jurisdiction_name: 'Cook County', vendor_canonical: 'ES&S', vendor_parent_lineage: 'ES&S', rebrand_post_oct2025_flag: false, award_or_paid_basis: 'contract_ceiling_award', award_or_paid_usd: 9_000_000 },
     ],
     allVendorRows: [
-      { Year: 2024, State_Abbr: 'IL', jurisdiction_name: 'City of Chicago', vendor_canonical: 'DOMINION', vendor_parent_lineage: 'Dominion / Liberty Vote', rebrand_post_oct2025_flag: false, award_or_paid_basis: 'cash_disbursement', award_or_paid_usd: 1_000_000 },
-      { Year: 2024, State_Abbr: 'IL', jurisdiction_name: 'City of Chicago', vendor_canonical: 'DOMINION', vendor_parent_lineage: 'Dominion / Liberty Vote', rebrand_post_oct2025_flag: true, award_or_paid_basis: 'cash_disbursement', award_or_paid_usd: 250_000 },
+      { Year: 2024, State_Abbr: 'IL', jurisdiction_name: 'City of Chicago', vendor_raw: 'DOMINION VOTING SYSTEMS, INC.', source_portal: 'City ledger', vendor_canonical: 'DOMINION', vendor_parent_lineage: 'Dominion / Liberty Vote', rebrand_post_oct2025_flag: false, award_or_paid_basis: 'cash_disbursement', award_or_paid_usd: 1_000_000 },
+      { Year: 2024, State_Abbr: 'IL', jurisdiction_name: 'City of Chicago', vendor_raw: 'Liberty Vote LLC', source_portal: 'City ledger', vendor_canonical: 'DOMINION', vendor_parent_lineage: 'Dominion / Liberty Vote', rebrand_post_oct2025_flag: true, award_or_paid_basis: 'cash_disbursement', award_or_paid_usd: 250_000 },
       { Year: 2024, State_Abbr: 'IL', jurisdiction_name: 'Cook County', vendor_canonical: 'ES&S', vendor_parent_lineage: 'ES&S', rebrand_post_oct2025_flag: false, award_or_paid_basis: 'contract_ceiling_award', award_or_paid_usd: 9_000_000 },
       { Year: 2024, State_Abbr: 'IL', jurisdiction_name: 'Cook County', vendor_canonical: 'ES&S', vendor_parent_lineage: 'ES&S', award_or_paid_basis: 'unknown_basis', award_or_paid_usd: 500_000 },
     ],
@@ -366,22 +397,24 @@ test('buildTopicVendorLedgerPayload keeps Cash vs Ceiling and Dominion pre/post-
   assert.ok(payload);
   // Dominion pre- and post-Oct 2025 MUST stay two distinct rows (never merged!)
   assert.equal(payload.rows.length, 3);
-  const preDom = payload.rows.find((r) => r.vendorName === 'Dominion Voting Systems')!;
-  const postDom = payload.rows.find((r) => r.vendorName === 'Dominion, listed as Liberty Vote')!;
+  assert.equal(payload.portalCount, 1); // A payer without a portal is not another portal.
+  const preDom = payload.rows.find((r) => r.vendorName === 'DOMINION VOTING SYSTEMS, INC.')!;
+  const postDom = payload.rows.find((r) => r.vendorName === 'Liberty Vote LLC')!;
   assert.equal(preDom.amountUsd, 1_000_000);
   assert.equal(postDom.amountUsd, 250_000);
   assert.equal(postDom.isLibertyVoteRebrand, true);
 
   // Grant EIN links target SE2
   assert.equal(payload.grantLinks.length, 1);
-  assert.equal(payload.grantLinks[0]!.funderUrl, 'https://spicygov.ai/#/entities?scheme=ein&identifier_value=47-2158694');
+  assert.equal(payload.grantLinks[0]!.funderUrl, 'https://spicygov.ai/#/entity/nonprofit/472158694');
 
-  // Court cases: CourtListener uses SpicyGov court-opinion entity; Healthy Elections uses validated https source_url; duplicate deduped; insecure http:// dropped
-  assert.equal(payload.courtCases.length, 2);
-  assert.equal(payload.courtCases[0]!.href, 'https://spicygov.ai/#/entity/court-opinion/courtlistener%3A987654');
+  // No fabricated opinion or docket links. The case name is searchable when the source is missing or unsafe.
+  assert.equal(payload.courtCases.length, 3);
+  assert.equal(payload.courtCases[0]!.href, 'https://spicygov.ai/#/search?q=Civic%20Voters%20v.%20State%20Election%20Funding%20Board');
   assert.equal(payload.courtCases[1]!.href, 'https://healthyelections-case-tracker.stanford.edu/');
   assert.equal(payload.courtCases.some((c) => c.href.includes('healthy_elections_2020')), false);
-  assert.equal(payload.courtCases.some((c) => c.title.includes('Bad URL')), false);
+  assert.equal(payload.courtCases[2]!.href, 'https://spicygov.ai/#/search?q=Bad%20URL%20Funding%20Case');
+  assert.ok(payload.courtCases.every((c) => !c.href.includes('court-opinion') && !c.href.includes('insecure.example')));
 });
 
 test('TopicPage SSR mounts MailEssayAct1 (2024, no inert toggle), EricEssayAct2, and paginated VendorLedger cleanly', async () => {
@@ -425,8 +458,8 @@ test('TopicPage SSR mounts MailEssayAct1 (2024, no inert toggle), EricEssayAct2,
     ),
   );
   assert.match(mailHtml, /data-testid="mail-essay-act1"/);
-  assert.match(mailHtml, /Who got a problem with their mail ballot fixed\? \(2024\)/);
-  assert.doesNotMatch(mailHtml, /Same county, same experience with mail/); // No inert toggle!
+  assert.match(mailHtml, /Who gets a flagged mail ballot fixed in time\? \(2024\)/);
+  assert.doesNotMatch(mailHtml, /Account for county and first-time mail voting|Adjusted for county/); // No inert toggle!
   assert.doesNotMatch(mailHtml, /unadjusted only/);
   assert.equal(BANNED_ESSAY_JARGON_RE.test(mailHtml), false);
 
@@ -462,7 +495,8 @@ test('TopicPage SSR mounts MailEssayAct1 (2024, no inert toggle), EricEssayAct2,
     ),
   );
   assert.match(rollsHtml, /data-testid="voter-roll-essay-act2"/);
-  assert.match(rollsHtml, /Leave out Ohio/);
+  assert.match(rollsHtml, /aria-label="Exclude Ohio"/);
+  assert.match(rollsHtml, /Montgomery County, Ohio reported 219,845 unanswered notices out of 114,322/);
   assert.equal(BANNED_ESSAY_JARGON_RE.test(rollsHtml), false);
 
   // 3. /topics/money -> VendorLedger with >15 rows renders pagination button
@@ -499,7 +533,11 @@ test('TopicPage SSR mounts MailEssayAct1 (2024, no inert toggle), EricEssayAct2,
   assert.match(moneyHtml, /data-testid="vendor-ledger"/);
   assert.match(moneyHtml, /Show all 18/);
   assert.match(moneyHtml, /aria-sort="descending"/);
-  assert.match(moneyHtml, /Actual payments made/);
+  assert.match(moneyHtml, /Money actually paid/);
+  assert.doesNotMatch(moneyHtml, /15-portal sample/);
+  assert.match(moneyHtml, /Number of websites unavailable/);
+  assert.match(moneyHtml, /odd year.*next federal election cycle/);
+  assert.match(moneyHtml, /Connecticut, Delaware and New Jersey.*left out of county totals/);
   assert.match(moneyHtml, /Maximum contract value \(not actual spending\)/);
   assert.equal(BANNED_ESSAY_JARGON_RE.test(moneyHtml), false);
 });
@@ -541,8 +579,28 @@ test('ZipPage SSR mounts CountyBroadsheet, discloses multi-district split ZIP co
   );
 
   assert.match(html, /Which county do you live in\?/);
+  assert.equal((html.match(/href="\/places\/nc\/37183\?zip=27511"/g) ?? []).length, 1);
+  assert.equal((html.match(/href="\/places\/nc\/37037\?zip=27511"/g) ?? []).length, 1);
   assert.match(html, /data-testid="split-zip-districts-note"/);
   assert.match(html, /crosses 2 congressional districts/);
+  assert.match(html, /Federal representatives covering parts of ZIP 27511/);
+  assert.match(html, /ZIP-level postal data/);
+  assert.match(html, /ZIP codes starting with 275/);
+  assert.doesNotMatch(html, /estimated district range|your federal representative|district-counties-heading|largest share|role="tabpanel"/i);
+  assert.equal((html.match(/href="https:\/\/congress\.spicygov\.ai\/lawmakers\/\?state=NC"/g) ?? []).length, 1);
+  assert.match(html, /entity\/place-district\/NC-09/);
+  const oneCounty = renderToStaticMarkup(React.createElement(MemoryRouter, null, React.createElement(ZipComp, {
+    initialPlace: { ...splitPlace, counties: [{ ...splitPlace.counties[0]!, share: 1, districts: splitPlace.counties.flatMap((c) => c.districts) }] },
+    initialZip: splitPlace.zip,
+  })));
+  assert.match(oneCounty, /Federal representatives covering parts of ZIP 27511/);
+  assert.doesNotMatch(oneCounty, /crosses county lines|Which county do you live in/);
+  const manyCounties = renderToStaticMarkup(React.createElement(MemoryRouter, null, React.createElement(ZipComp, {
+    initialPlace: { ...splitPlace, counties: Array.from({ length: 7 }, (_, i) => ({ ...splitPlace.counties[0]!, fips: String(37001 + i), share: 1 / 7 })) },
+    initialZip: splitPlace.zip,
+  })));
+  assert.doesNotMatch(manyCounties, /district-counties-heading|estimated district range|Federal representatives covering parts/i);
+  assert.match(manyCounties, /Your federal representative in Congress/);
   assert.match(html, /\/places\/nc\/districts\/04/);
   assert.match(html, /\/places\/nc\/districts\/09/);
   assert.match(html, /data-testid="county-broadsheet"/);
@@ -551,4 +609,199 @@ test('ZipPage SSR mounts CountyBroadsheet, discloses multi-district split ZIP co
   assert.doesNotMatch(html, /\bNaN\b/);
   assert.doesNotMatch(html, /\/Users\//);
   assert.equal(BANNED_ESSAY_JARGON_RE.test(html), false);
+});
+
+test('Ledger keeps portal, as-filed payee and vendor identifiers through grouping and rendering', () => {
+  const store = makeTestStore();
+  const row = {
+    Year: 2025, State_Abbr: 'IL', jurisdiction_name: 'City of Chicago',
+    vendor_parent_lineage: 'Dominion / Liberty Vote', vendor_canonical: 'DOMINION',
+    vendor_raw: 'DOMINION, Inc.', source_portal: 'Checks', source_url: 'https://example.org/ledger',
+    award_or_paid_basis: 'cash_disbursement', award_or_paid_usd: 500, vendor_entity_id: 'org/1',
+  };
+  const allVendorRows = [
+    row, { ...row, award_or_paid_usd: 200 },
+    { ...row, vendor_raw: 'Dominion Inc', vendor_entity_id: null, vendor_ein: '01-2345678' },
+    { ...row, vendor_entity_id: null, vendor_uei: 'ABC123', source_portal: 'Awards', source_url: 'http://insecure.example.org/' },
+    { ...row, vendor_entity_id: null, source_portal: '', source_url: 'javascript:void(0)' },
+    { ...row, source_portal: 'Spurious', award_or_paid_basis: 'unknown' },
+    { ...row, source_portal: 'Spurious', award_or_paid_usd: -99 },
+  ];
+  const payload = buildTopicVendorLedgerPayload(store, { payments: allVendorRows, ceilings: [], allVendorRows, grants: [] })!;
+  assert.equal(payload.portalCount, 2);
+  assert.equal(payload.rows.length, 4);
+  const model = buildVendorLedger(payload.rows, payload.portalCount);
+  assert.equal(model.actualPayments.totalUsd, 2200);
+  assert.equal(model.actualPayments.rows[0]!.amountUsd, 700);
+  assert.equal(model.actualPayments.rows[0]!.sourcePortal, 'Checks');
+  assert.equal(model.actualPayments.rows[0]!.sourcePortalUrl, 'https://example.org/ledger');
+  const html = renderToStaticMarkup(React.createElement(MemoryRouter, null, React.createElement(VendorLedger, payload)));
+  for (const text of ['2 public spending websites', 'Source portal', 'Checks', 'Awards', 'https://example.org/ledger',
+    'DOMINION, Inc.', 'Dominion Inc', 'October 2025', '#/entities/org%2F1', '#/entity/nonprofit/012345678', '#/search?q=ABC123']) {
+    assert.ok(html.includes(text), text);
+  }
+  assert.doesNotMatch(html, /15-portal|insecure\.example|javascript:|Spurious|post-Oct/);
+  assert.equal((html.match(/target="_blank"/g) ?? []).length, (html.match(/aria-hidden="true">↗/g) ?? []).length);
+  assert.equal((html.match(/target="_blank"/g) ?? []).length, (html.match(/\(opens in new tab\)/g) ?? []).length);
+});
+
+test('The checkbook summary stays available only when the full ledger is absent', async () => {
+  const { visibleTopicPanels } = await import('./topic-pages.js');
+  const panels = ['vendors', 'grants', 'empty'].map((id) => ({
+    id, heading: id, eyebrow: '', text: '', bars: id === 'empty' ? [] : [{ label: 'Test', value: 1, formatted: '1' }],
+  }));
+  assert.deepEqual(visibleTopicPanels(panels, true).map((p) => p.id), ['grants']);
+  assert.deepEqual(visibleTopicPanels(panels, false).map((p) => p.id), ['vendors', 'grants']);
+});
+
+test('A blanked unreturned count loses its own denominator, and changes compare the same counties', async () => {
+  const store = makeTestStore();
+  const office = (year: number, fips: string, sent: number, unreturned: number, moved: number, registered = 1000) => ({
+    Year: year, State_Abbr: 'OH', FIPSCode: fips + '00000', county_fips: fips, Jurisdiction_Name: fips,
+    regist_tot: registered, confnotc_tot: sent, confnotc_unret: unreturned, remov_moved: moved,
+  });
+  const source = [
+    office(2020, '39113', 100, 50, 120), office(2024, '39113', 500, 125, 60),
+    office(2020, '39171', 90, 40, 900), office(2024, '39171', 250, 100, -99),
+    office(2020, '39049', 50, 10, -77), office(2024, '39049', 120, 150, 850),
+    office(2024, '39001', 200, 150, 1200, 0), office(2024, '39005', 0, 0, 0),
+  ];
+  const load = (async (_table: string, _cols: string[], opts: {year: number}) =>
+    source.filter((r) => r.Year === opts.year)) as Parameters<typeof buildTopicVoterRollEssayInput>[1];
+  const input = await buildTopicVoterRollEssayInput(store, load, () => [
+    { action: 'blank', level: 'row', Year: '2024', State_Abbr: 'OH', FIPSCode: '3917100000', Jurisdiction_Name: '39171', columns: 'confnotc_unret' },
+  ]);
+  assert.ok(input);
+  const row = input.rows.find((r) => r.year === 2024)!;
+  assert.equal(row.confnotcTot, 870);
+  assert.equal(row.pairedUnretNum, 125);
+  assert.equal(row.pairedUnretDen, 500);
+  const model = buildAct2VoterRollEssay(input);
+  assert.equal(model.slopeGroups[0]!.unreturnedShare2024, 0.25);
+  assert.equal(model.exitStateSparklines[0]!.movedRemovalChangePct, -50);
+  assert.equal(model.exitStateSparklines[0]!.movedMatchedCountyCount, 1);
+  assert.equal(model.exitStateSparklines[0]!.movedTotalCountyCount, 5);
+  assert.deepEqual(model.excludedExitStates, ['Florida']);
+  assert.equal(model.anomalies.length, 1);
+  assert.ok(!model.anomalies[0]!.plainExplanation.includes('Montgomery'));
+});
+
+test('Mail receipts use the election rules and county counts, distinguish missing drop boxes, and filter unsafe public rows', async () => {
+  const store = buildCoreStoreFromTables({
+    dimStates: [{ State_Abbr: 'NC', state_full: 'North Carolina' }, { State_Abbr: 'FL', state_full: 'Florida' }],
+    timeseries: [
+      { eavs_row_id: '2024|NC|3718300000|WAKE COUNTY|1', Year: 2024, State_Abbr: 'NC', FIPSCode: '3718300000', county_fips: '37183', Jurisdiction_Name: 'WAKE COUNTY', regist_tot: 10_000, turnout_tot: 5000, mail_ret: 1000, mail_count: 980, mail_rej_tot: 20 },
+      { eavs_row_id: '2024|FL|1201100000|BROWARD COUNTY|1', Year: 2024, State_Abbr: 'FL', FIPSCode: '1201100000', county_fips: '12011', Jurisdiction_Name: 'BROWARD COUNTY', regist_tot: 20_000, turnout_tot: 10_000, mail_ret: 2000, mail_count: 1980, mail_rej_tot: 20 },
+    ],
+    mart2: [
+      { Year: 2024, State_Abbr: 'NC', county_fips_2022: '37183', eavs_mail_ret: 1000, eavs_mail_rej_tot: 20,
+        eavs_mail_rej_late: 12, eavs_mail_rej_nomatchsign: 5, eavs_mail_rej_novotersign: 3,
+        eavs_mail_rejection_rate: 0.02, eavs_mail_cure_tot: 60, eavs_mail_cure_count: 45 },
+      { Year: 2024, State_Abbr: 'FL', county_fips_2022: '12011', eavs_mail_ret: 2000, eavs_mail_rej_tot: 20,
+        eavs_mail_rej_late: -88, eavs_mail_rej_nomatchsign: 0, eavs_mail_rej_novotersign: 1,
+        eavs_mail_rejection_rate: 0.01, eavs_mail_cure_tot: 300, eavs_mail_cure_count: null },
+    ],
+    mart4: [{ Year: 2024, State_Abbr: 'FL', county_fips_2022: '12011', eavs_dropbox_tot: 0 }],
+    errataRows: [], ericTimeline: [],
+  });
+  const rules = [
+    { Year: 2024, State_Abbr: 'NC', mail_cure: 'no_notice', mail_receipt_deadline: 'election_day' },
+    { Year: 2024, State_Abbr: 'FL', mail_cure: 'notice_and_cure', mail_receipt_deadline: 'postmark_grace' },
+  ];
+  const loader = (async (table: string) => {
+    if (table === 'law-in-force-elections') return rules;
+    if (table === 'usps-rto-county-exposure-2026') return rules.map((r) => ({
+      ...r, county_fips_2022: r.State_Abbr === 'NC' ? '37183' : '12011', res_weighted_dist_to_hub_miles: 61,
+      rto_gt50mi_res_share: 0.6, county_name: r.State_Abbr === 'NC' ? 'Wake County' : 'Broward County',
+    }));
+    if (table === 'nc-mail-arrival-county-race-k11') return [{
+      Year: 2024, State_Abbr: 'NC', county_fips_2022: '37183', race: 'Group', k_suppressed: false,
+      ballots_sent: 120, ballots_returned: 100, ballots_accepted: 75, ballots_cured: 12,
+      ballots_rejected_total: 20, rej_postal_late: 0, rej_signature_witness_envelope: 20,
+    }];
+    return [];
+  }) as Parameters<typeof buildTopicMailEssayInput>[1];
+  const data = await buildTopicMailEssayInput(store, loader, async () => []);
+  assert.ok(data);
+  assert.equal(data.counties[0]!.hasDropboxAccess, null);
+  assert.equal(data.counties[1]!.hasDropboxAccess, false);
+  assert.equal(data.counties[0]!.mailReturnedCount, 1000);
+  assert.equal(data.counties[0]!.mailLateRejectedCount, 12);
+  assert.equal(data.counties[0]!.mailSignatureRejectedCount, 5);
+  assert.equal(data.counties[1]!.mailLateRejectedCount, null);
+  assert.equal(data.ncRaceRows.length, 0);
+  assert.equal(data.nationalNoCureSummary?.noCureRatio, 2);
+  assert.equal(data.nationalNoCureSummary?.missingSignatureRatio, 6);
+  assert.equal(data.nationalNoCureSummary?.offeredCures, 60);
+  assert.equal(data.nationalNoCureSummary?.uncuredShare, 0.25);
+  const html = renderToStaticMarkup(React.createElement(MemoryRouter, null,
+    React.createElement(MailEssayAct1, { input: data, initialZipQuery: 'Wake County' })));
+  assert.match(html, /data-lead-insight="mail-essay-act1"[^>]*>[^<]*2\.00×[^<]*Oklahoma, South Carolina and Alaska[^<]*<\/p>/);
+  assert.match(html, /href="\/places\/nc\/37183"/);
+  assert.match(html, /Drop-box access not reported/);
+  assert.doesNotMatch(html, /no drop box|1\.83×|>Group<|ALL_SUPPRESSED/i);
+  rules[0]!.mail_cure = 'notice_and_cure';
+  assert.equal((await buildTopicMailEssayInput(store, loader, async () => []))!.nationalNoCureSummary, null);
+});
+
+test('Shared FIPS codes with different jurisdiction names never collide during blanking or county lookup', async () => {
+  const store = buildCoreStoreFromTables({
+    dimStates: [{ State_Abbr: 'OH', state_fips: '39', state_full: 'Ohio', is_territory: false }],
+    dimCounties: [
+      { county_fips_2022: '39049', State_Abbr: 'OH', county_name: 'Franklin County' },
+      { county_fips_2022: '39113', State_Abbr: 'OH', county_name: 'Montgomery County' },
+    ],
+    timeseries: [
+      { eavs_row_id: '2024|OH|NA|TOWN A|1', Year: 2024, State_Abbr: 'OH', FIPSCode: 'NA', county_fips: '39049', Jurisdiction_Name: 'TOWN A', regist_tot: 1000 },
+      { eavs_row_id: '2024|OH|NA|TOWN B|1', Year: 2024, State_Abbr: 'OH', FIPSCode: 'NA', county_fips: '39113', Jurisdiction_Name: 'TOWN B', regist_tot: 1000 },
+    ],
+    errataRows: [],
+    ericTimeline: [{ state_abbr: 'OH', event: 'exit', date: '2023-03-17' }],
+  });
+  const rows = [
+    { Year: 2020, State_Abbr: 'OH', FIPSCode: 'NA', county_fips: '39049', Jurisdiction_Name: 'TOWN A', regist_tot: 1000, confnotc_tot: 100, confnotc_unret: 40, remov_moved: 10 },
+    { Year: 2020, State_Abbr: 'OH', FIPSCode: 'NA', county_fips: '39113', Jurisdiction_Name: 'TOWN B', regist_tot: 1000, confnotc_tot: 100, confnotc_unret: 20, remov_moved: 30 },
+    { Year: 2024, State_Abbr: 'OH', FIPSCode: 'NA', county_fips: '', Jurisdiction_Name: 'TOWN A', regist_tot: 1000, confnotc_tot: 100, confnotc_unret: 90, remov_moved: 20 },
+    { Year: 2024, State_Abbr: 'OH', FIPSCode: 'NA', county_fips: '', Jurisdiction_Name: 'TOWN B', regist_tot: 1000, confnotc_tot: 100, confnotc_unret: 30, remov_moved: 60 },
+  ];
+  const load = (async (_table: string, _cols: string[], { year }: { year: number }) =>
+    rows.filter((r) => r.Year === year)) as Parameters<typeof buildTopicVoterRollEssayInput>[1];
+  const input = await buildTopicVoterRollEssayInput(store, load, () => [
+    { action: 'blank', level: 'row', Year: '2024', State_Abbr: 'OH', FIPSCode: 'NA', Jurisdiction_Name: 'TOWN A', canonical_geo_id: '39049', columns: 'confnotc_unret' },
+  ]);
+  assert.ok(input);
+  const y24 = input.rows.find((r) => r.year === 2024)!;
+  assert.equal(y24.pairedUnretNum, 30);
+  assert.equal(y24.pairedUnretDen, 100);
+  assert.equal(y24.movedMatchedCountyCount, 2);
+  assert.equal(y24.movedRemovals, 80);
+});
+
+test('State corrections, incomplete office rolls and a real zero remain distinct across elections', async () => {
+  const store = makeTestStore();
+  const load = (async (_table: string, _cols: string[], { year }: { year: number }) => [
+    { Year: year, State_Abbr: 'OH', county_fips: '39113', FIPSCode: '3911300000',
+      regist_tot: 500, confnotc_tot: 60, confnotc_unret: 0, remov_moved: 100 },
+    { Year: year, State_Abbr: 'OH', county_fips: '39113', FIPSCode: '3911300001',
+      regist_tot: 500, confnotc_tot: 30, confnotc_unret: -66, remov_moved: year === 2024 ? -88 : 25 },
+    { Year: year, State_Abbr: 'OH', county_fips: '39049', FIPSCode: '3904900000',
+      regist_tot: 1000, confnotc_tot: 200, confnotc_unret: -77, remov_moved: year === 2024 ? 0 : 20 },
+  ]) as Parameters<typeof buildTopicVoterRollEssayInput>[1];
+  const data = await buildTopicVoterRollEssayInput(store, load, () => [
+    { action: 'blank', level: 'state_total', Year: '2024', State_Abbr: 'OH', canonical_geo_id: 'OH', columns: 'confnotc_unret' },
+  ]);
+  assert.ok(data);
+  const model = buildAct2VoterRollEssay(data);
+  const state = model.exitStateSparklines[0]!;
+  assert.equal(state.before.pairedUnretDen, 60);
+  assert.equal(state.after.pairedUnretDen, null);
+  assert.equal(state.before.pairedUnretNum, 0); // The reported zero stays in the table.
+  assert.equal(model.slopeGroups[0]!.unreturnedShare2020, null);
+  assert.equal(model.slopeGroups[0]!.unreturnedStateCount, 0);
+  assert.equal(model.slopeGroups[0]!.unreturnedDeltaPp, null);
+  assert.equal(model.slopeGroups[0]!.unreturnedShare2024, null);
+  assert.equal(state.movedMatchedCountyCount, 1);
+  assert.equal(state.movedTotalCountyCount, 2);
+  assert.equal(state.before.movedRemovals, 20);
+  assert.equal(state.movedRemovalChangePct, -100);
 });

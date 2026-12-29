@@ -44,15 +44,15 @@ export async function loadUnusual(year: number): Promise<Map<string, Unusual[]>>
 
 const QUIET = UNUSUAL.toLowerCase();
 
-/** Whether a measure is worked out from one of the place's unusual numbers. */
-const uses = (key: string, unusual: UnusualNumbers | null) =>
-  (isRateKey(key) ? [RATES[key].part, RATES[key].whole] : key === 'voters_per_pollworker' ? (['pollWorkers', 'electionDay', 'earlyVoting', 'ballots'] as const) : []).some((count) =>
-    unusual?.counts.includes(count),
-  );
+// Rates and worker ratios share these dependencies for unusual and corrected counts.
+export function measureUses(key: string, matches: (count: Count) => boolean): boolean {
+  if (isRateKey(key)) return matches(RATES[key].part) || matches(RATES[key].whole);
+  return key === 'voters_per_pollworker' && (['pollWorkers', 'electionDay', 'earlyVoting', 'ballots'] as const).some(matches);
+}
 
 /** Adds a line to each measure that rests on an unusual number, and lists those that would stand out because of it. */
 export function tellUnusual(measures: StateMeasureCompare[], unusual: UnusualNumbers | null): { measures: StateMeasureCompare[]; doubtful: Set<string> } {
-  const doubtful = new Set(measures.filter((m) => m.value !== null && uses(m.key, unusual)).map((m) => m.key));
+  const doubtful = new Set(measures.filter((m) => m.value !== null && unusual && measureUses(m.key, (count) => unusual.counts.includes(count))).map((m) => m.key));
   return {
     measures: measures.map((m) => (doubtful.has(m.key) ? { ...m, plainSentence: `${m.plainSentence} It uses a number that is ${QUIET}.` } : m)),
     doubtful,

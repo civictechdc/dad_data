@@ -17,6 +17,7 @@ import { usePageTitle } from '../site';
 import { useLatest } from '../use-latest';
 import {
   AccessibleTabs,
+  Breadcrumb,
   ErrorState,
   FindingCard,
   LoadingState,
@@ -104,7 +105,8 @@ export function TopicPage({
   });
 
   const topic = 'panels' in data ? data : null;
-  const topicSlug = topic ? slug : topicOfQuestion(slug).slug;
+  const parentTopic = topic ? null : topicOfQuestion(data.slug);
+  const topicSlug = parentTopic?.slug ?? data.slug;
   const hasLaws = data.lawsAndCourts.lawEvents.length > 0;
 
   const tabs = [
@@ -126,6 +128,14 @@ export function TopicPage({
       {/* Night hero */}
       <section className="night-band py-10 sm:py-12">
         <div className="dd-container">
+          <Breadcrumb
+            dark
+            parents={[
+              { to: '/topics', label: 'Topics' },
+              ...(parentTopic ? [{ to: `/topics/${parentTopic.slug}`, label: parentTopic.name }] : []),
+            ]}
+            current={topic?.name ?? data.title}
+          />
           <nav aria-label="Switch topic" className="flex flex-wrap gap-2 mb-6">
             {TOPICS.map((t) => {
               const current = t.slug === topicSlug;

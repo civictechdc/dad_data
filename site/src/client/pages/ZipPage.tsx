@@ -51,15 +51,26 @@ export function ZipPage({
   if (zip && place === undefined) return <LoadingState message="Looking up your ZIP code..." />;
 
   const countyPath = (c: { stateAbbr: string; fips: string }) => `/places/${c.stateAbbr.toLowerCase()}/${c.fips}?zip=${zip}`;
-  if (counties.length === 1) return <Navigate to={countyPath(counties[0]!)} replace />;
+  const districts = new Map<string, { stateAbbr: string; code: string; name: string }>();
+  for (const county of counties) {
+    for (const district of county.districts) {
+      districts.set(`${county.stateAbbr}-${district.code}`, { ...district, stateAbbr: county.stateAbbr });
+    }
+  }
+  const allDistricts = [...districts.values()];
+  const primaryDistrict = allDistricts[0];
+  const splitDistricts = allDistricts.length > 1;
+  if (counties.length === 1 && !splitDistricts) return <Navigate to={countyPath(counties[0]!)} replace />;
 
   const heading = asking
     ? 'Which county do you live in?'
-    : place
-      ? `We have no election records for ${zip}`
-      : zip
-        ? `We don't know the ZIP code ${zip}`
-        : 'What is your ZIP code?';
+    : splitDistricts
+      ? 'Which district covers your address?'
+      : place
+        ? `We have no election records for ${zip}`
+        : zip
+          ? `We don't know the ZIP code ${zip}`
+          : 'What is your ZIP code?';
 
   return (
     <div className="py-10 sm:py-12">
@@ -81,15 +92,17 @@ export function ZipPage({
           <p className="text-[17px] text-[var(--ink-soft)] mt-3 mb-0 max-w-[66ch]">
             {asking
               ? `${zip} crosses county lines, and our records are kept by county. Pick yours to see everything we have for it.`
-              : place
-                ? 'This ZIP code is in a place our sources do not cover.'
-                : zip
-                  ? 'Check the number, or search for your county by name. Some ZIP codes belong to one building or the military, and those are not on our list.'
-                  : 'We use it to find your county, and we show you everything we have for that county.'}
+              : splitDistricts
+                ? `See local election records for ${counties[0]!.name} or choose a district below.`
+                : place
+                  ? 'This ZIP code is in a place our sources do not cover.'
+                  : zip
+                    ? 'Check the number, or search for your county by name. Some ZIP codes belong to one building or the military, and those are not on our list.'
+                    : 'We use it to find your county, and we show you everything we have for that county.'}
           </p>
         </div>
 
-        {asking && (
+        {(asking || splitDistricts) && (
           <div className="max-w-2xl">
             <ul className="list-none m-0 p-0 border-b border-[var(--line-strong)]">
               {counties.map((c) => (
@@ -125,55 +138,41 @@ export function ZipPage({
           </div>
         )}
 
-        {(() => {
-          const primaryCounty = counties.find((c) => c.districts.length > 0);
-          const primaryDistrict = primaryCounty?.districts[0];
-          if (!asking || !place || !primaryCounty || !primaryDistrict) return null;
-          const allDistricts = Array.from(
-            new Map(
-              counties.flatMap((c) =>
-                c.districts.map((d) => [
-                  `${c.stateAbbr}-${d.code}`,
-                  { stateAbbr: c.stateAbbr, code: d.code, name: d.name },
-                ]),
-              ),
-            ).values(),
-          );
-          return (
-            <div className="space-y-4">
-              {allDistricts.length > 1 && (
-                <div
-                  className="dd-card p-4 text-[14px] text-[var(--ink-soft)] space-y-2"
-                  data-testid="split-zip-districts-note"
-                >
-                  <p className="m-0 font-semibold text-[var(--ink)]">
-                    ZIP {zip} also crosses {allDistricts.length} congressional districts
-                  </p>
-                  <p className="m-0">
-                    The preview below opens with the largest share ({primaryDistrict.name}). Open any
-                    district in this ZIP code directly:
-                  </p>
-                  <div className="flex flex-wrap gap-3">
-                    {allDistricts.map((d) => (
-                      <Link
-                        key={`${d.stateAbbr}-${d.code}`}
-                        to={districtPath(d.stateAbbr, d.code)}
-                        className="inline-flex items-center min-h-[44px] font-medium text-[var(--blue)] underline"
-                      >
-                        {d.name} ({d.stateAbbr}-{d.code})
-                      </Link>
-                    ))}
-                  </div>
+        {place && primaryDistrict && (
+          <div className="space-y-4">
+            {splitDistricts && (
+              <div
+                className="dd-card p-4 text-[14px] text-[var(--ink-soft)] space-y-2"
+                data-testid="split-zip-districts-note"
+              >
+                <p className="m-0 font-semibold text-[var(--ink)]">
+                  ZIP {zip} crosses {allDistricts.length} congressional districts
+                </p>
+                <p className="m-0">
+                  Use your street address to find the district you live in.
+                </p>
+                <div className="flex flex-wrap gap-3">
+                  {allDistricts.map((d) => (
+                    <Link
+                      key={`${d.stateAbbr}-${d.code}`}
+                      to={districtPath(d.stateAbbr, d.code)}
+                      className="inline-flex items-center min-h-[44px] font-medium text-[var(--blue)] underline"
+                    >
+                      See {d.name} ({d.stateAbbr}-{d.code})
+                    </Link>
+                  ))}
                 </div>
-              )}
-              <CountyBroadsheet
-                stateAbbr={primaryCounty.stateAbbr}
-                stateName={STATE_NAME_BY_ABBR.get(primaryCounty.stateAbbr) ?? primaryCounty.stateAbbr}
-                districtCode={primaryDistrict.code}
-                districtName={primaryDistrict.name}
-                congress={MATCHED_CONGRESS}
-                year={SURVEY_ITEM_YEAR}
-                hasSplitCounties={true}
+              </div>
+            )}
+            <CountyBroadsheet
+              stateAbbr={primaryDistrict.stateAbbr}
+              stateName={STATE_NAME_BY_ABBR.get(primaryDistrict.stateAbbr) ?? primaryDistrict.stateAbbr}
+              districtCode={primaryDistrict.code}
+              districtName={primaryDistrict.name}
+              congress={MATCHED_CONGRESS}
+              year={SURVEY_ITEM_YEAR}
+              postal={{ zip: place.zip, districts: allDistricts }}
+              hasSplitCounties={false}
               localMetrics={[
                 ...(place.mail
                   ? [
@@ -192,19 +191,13 @@ export function ZipPage({
                   ? [
                       {
                         key: 'election_mail_ontime',
-                        label: 'Weekly election mail on time',
+                        label: `Weekly election mail on time for ZIP codes starting with ${place.zip.slice(0, 3)}`,
                         formattedValue: `${place.electionMail.lowPct.toFixed(1)}% to ${place.electionMail.highPct.toFixed(1)}%`,
                         formattedRange: `${place.electionMail.weeks} weeks (${place.electionMail.from} to ${place.electionMail.to})`,
                       },
                     ]
                   : []),
               ]}
-              counties={counties.map((c) => ({
-                fips: c.fips,
-                name: c.name,
-                stateAbbr: c.stateAbbr,
-                detail: `${roughShare(c.share)} of ZIP`,
-              }))}
               ballotSlot={
                 <div className="space-y-1.5 text-[14px]">
                   <p className="font-semibold text-[var(--ink)] m-0">
@@ -219,16 +212,15 @@ export function ZipPage({
                     to="/topics/mail-voting"
                     className="inline-flex items-center min-h-[44px] font-semibold text-[var(--blue)] underline"
                   >
-                    Read the Mail Voting analysis →
+                    Read the mail voting analysis <span aria-hidden="true">→</span>
                   </Link>
                 </div>
               }
-              />
-            </div>
-          );
-        })()}
+            />
+          </div>
+        )}
 
-        {!asking && (
+        {!asking && !splitDistricts && (
           <form
             onSubmit={(e) => {
               e.preventDefault();

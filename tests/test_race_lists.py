@@ -58,7 +58,8 @@ def test_every_table_with_numbers_by_race_names_their_list():
 
 def test_the_shared_meaning_explains_every_list_that_a_table_can_name():
     """One meaning covers the federal lists and those on the states' own forms, so it has to tell them apart."""
-    [entry] = json.loads((answers.ROOT / "catalog.json").read_text())["concepts"].values()
+    concepts = json.loads((answers.ROOT / "catalog.json").read_text())["concepts"]
+    entry = concepts["urn:ddk:eavs:concept:race-taxonomy-vintage"]
     federal, others = entry["description"].split("The others are not federal: ")
     named = set()
     for columns in contracts().values():

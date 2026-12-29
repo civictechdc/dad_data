@@ -10,6 +10,7 @@
 
 from collections.abc import Callable, Iterable
 from pathlib import Path
+from urllib.parse import quote
 
 from ddk.federation_refresh import _resolve as save_catalog
 from ddk.federation_refresh import read_public
@@ -60,9 +61,15 @@ def with_concepts(tables: list[dict], concepts: list[dict]) -> None:
                 ]
 
 
-def link_id(descriptor: dict, source: str, target: str, column: str) -> str:
+def link_id(
+    descriptor: dict, source: str, target: str, column: str | tuple[list[str], list[str]]
+) -> str:
     prefix = descriptor["project_id"].removesuffix(":project")
-    return f"{prefix}:relationship:{source}-to-{target}-{column.replace('_', '-').lower()}"
+    if isinstance(column, str):
+        return f"{prefix}:relationship:{source}-to-{target}-{column.replace('_', '-').lower()}"
+    # Preserve case and field boundaries on both sides, even for names containing commas.
+    left, right = (",".join(quote(name, safe="") for name in fields) for fields in column)
+    return f"{prefix}:relationship:{source}:{target}:{left}:{right}"
 
 
 def link(name: str, cardinality: str, meaning: str, source: dict, target: dict) -> dict:
@@ -81,24 +88,60 @@ def link(name: str, cardinality: str, meaning: str, source: dict, target: dict) 
 
 
 def column_of(table: str, column: str) -> dict:
-    return {"dataset": table, "paths": [[{"field": column}]]}
+    return columns_of(table, [column])
+
+
+def columns_of(table: str, columns: list[str]) -> dict:
+    return {"dataset": table, "paths": [[{"field": column}] for column in columns]}
+
+
+def link_columns(item: dict) -> tuple[list[str], list[str]]:
+    """Read exactly one pair of keys, keeping columns in the order in which they match."""
+    where = f"{item['table']} to {item['to']}"
+    if item.keys() & {"column", "to_column"}:
+        if item.keys() & {"columns", "to_columns"}:
+            raise ValueError(f"{where}: cannot mix column/to_column with columns/to_columns")
+        left, right = [item.get("column")], [item.get("to_column")]
+    else:
+        left, right = item.get("columns"), item.get("to_columns")
+        if not all(isinstance(key, list) and key for key in (left, right)):
+            raise ValueError(f"{where}: columns and to_columns must be non-empty lists")
+        if len(left) != len(right):
+            raise ValueError(f"{where}: columns and to_columns must have the same length")
+        if len(left) < 2:
+            raise ValueError(
+                f"{where}: composite keys need at least two columns. Use column/to_column for one."
+            )
+    for field, key in (("columns", left), ("to_columns", right)):
+        if not all(isinstance(name, str) and bool(name) and name == name.strip() for name in key):
+            raise ValueError(
+                f"{where}: each column name must be a non-empty string "
+                "without leading or trailing whitespace"
+            )
+        if len(set(key)) != len(key):
+            raise ValueError(f"{where}: duplicate column names in {field}")
+    return left, right
 
 
 def table_aliases(descriptor: dict) -> dict[str, str]:
     return {table["contract_object"]: table["table_name"] for table in descriptor["tables"]}
 
 
-def add_links(descriptor: dict, links: Iterable[dict[str, str]]) -> None:
+def add_links(descriptor: dict, links: Iterable[dict]) -> None:
     """Link tables that the catalog already has. The next release carries each link over as it is."""
     aliases = table_aliases(descriptor)
-    known = {item["id"] for item in descriptor["relationships"]}
+    known = {item["id"]: item for item in descriptor["relationships"]}
     for item in links:
+        left, right = link_columns(item)
         source, target = aliases[item["table"]], aliases[item["to"]]
-        name = link_id(descriptor, source, target, item["column"])
+        name = link_id(descriptor, source, target, item.get("column", (left, right)))
+        ends = columns_of(source, left), columns_of(target, right)
         if name in known:
+            if (known[name]["source"], known[name]["target"]) != ends:
+                raise ValueError(f"{name} already links different columns")
             continue
-        ends = column_of(source, item["column"]), column_of(target, item["to_column"])
-        descriptor["relationships"].append(link(name, item["cardinality"], item["meaning"], *ends))
+        known[name] = link(name, item["cardinality"], item["meaning"], *ends)
+        descriptor["relationships"].append(known[name])
 
 
 def add_peer_links(descriptor: dict, peers: dict[str, dict], pins: dict[str, dict]) -> None:

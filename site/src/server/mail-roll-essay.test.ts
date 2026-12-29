@@ -8,6 +8,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import React from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import { renderToStaticMarkup } from 'react-dom/server';
 import {
   applyK11CureSuppression,
@@ -18,17 +19,13 @@ import {
   isImpossibleNoticeFiling,
   K_SUPPRESSION_THRESHOLD,
   lookupZipMailExposure,
-  OH_MONTGOMERY_VIOLATION,
   SELF_REPORTED_RACE_FOOTER,
   validateKThreshold,
-  fixRuleNote,
-  lateByDistance,
   type CountyMailExposureRow,
-  type DeadlineDistanceCell,
   type EricNoticeStateRow,
   type NcMailRaceInputRow,
 } from './mail-roll-essay.js';
-import { MailVoterRollEssay } from '../client/components/MailVoterRollEssay.js';
+import { MailEssayAct1, MailVoterRollEssay } from '../client/components/MailVoterRollEssay.js';
 
 const SAMPLE_COUNTIES: readonly CountyMailExposureRow[] = [
   {
@@ -41,9 +38,9 @@ const SAMPLE_COUNTIES: readonly CountyMailExposureRow[] = [
     mailBallotShare: 0.4,
     hasDropboxAccess: true,
     deadlineRule: 'receipt',
+    mailReturnedCount: 1000, mailLateRejectedCount: 18, mailSignatureRejectedCount: 4,
     lateRejectionRate: 0.018,
     signatureMismatchRate: 0.004,
-    mailReturned: 10_000,
   },
   {
     countyFips: '54001',
@@ -55,9 +52,9 @@ const SAMPLE_COUNTIES: readonly CountyMailExposureRow[] = [
     mailBallotShare: 0.04,
     hasDropboxAccess: false,
     deadlineRule: 'postmark',
+    mailReturnedCount: 1000, mailLateRejectedCount: 7, mailSignatureRejectedCount: 3,
     lateRejectionRate: 0.007,
     signatureMismatchRate: 0.003,
-    mailReturned: 10_000,
   },
   {
     countyFips: '37183',
@@ -69,9 +66,9 @@ const SAMPLE_COUNTIES: readonly CountyMailExposureRow[] = [
     mailBallotShare: 0.25,
     hasDropboxAccess: false,
     deadlineRule: 'receipt',
+    mailReturnedCount: 1000, mailLateRejectedCount: 6, mailSignatureRejectedCount: 4,
     lateRejectionRate: 0.006,
     signatureMismatchRate: 0.004,
-    mailReturned: 10_000,
   },
   {
     countyFips: '06037',
@@ -83,9 +80,9 @@ const SAMPLE_COUNTIES: readonly CountyMailExposureRow[] = [
     mailBallotShare: 0.82,
     hasDropboxAccess: true,
     deadlineRule: 'postmark',
+    mailReturnedCount: 1000, mailLateRejectedCount: 4, mailSignatureRejectedCount: 5,
     lateRejectionRate: 0.004,
     signatureMismatchRate: 0.005,
-    mailReturned: 10_000,
   },
 ];
 
@@ -101,7 +98,7 @@ const SAMPLE_NC_RACE_ROWS: readonly NcMailRaceInputRow[] = [
     ballotsSent: 2000,
     ballotsReturned: 1800,
     ballotsAccepted: 1750,
-    ballotsFlagged: 120,
+    ballotsFlagged: 102,
     ballotsCured: 72,
     ballotsRejected: 50,
     rejPostalLate: 20,
@@ -118,7 +115,7 @@ const SAMPLE_NC_RACE_ROWS: readonly NcMailRaceInputRow[] = [
     ballotsSent: 900,
     ballotsReturned: 800,
     ballotsAccepted: 760,
-    ballotsFlagged: 90,
+    ballotsFlagged: 65,
     ballotsCured: 40,
     ballotsRejected: 40,
     rejPostalLate: 15,
@@ -135,7 +132,7 @@ const SAMPLE_NC_RACE_ROWS: readonly NcMailRaceInputRow[] = [
     ballotsSent: 200,
     ballotsReturned: 170,
     ballotsAccepted: 155,
-    ballotsFlagged: 28,
+    ballotsFlagged: 30,
     ballotsCured: 15,
     ballotsRejected: 15,
     rejPostalLate: 0,
@@ -193,7 +190,7 @@ const SAMPLE_NC_RACE_ROWS: readonly NcMailRaceInputRow[] = [
   },
 ];
 
-const SAMPLE_ERIC_ROWS: readonly EricNoticeStateRow[] = [
+const SAMPLE_ERIC_ROWS: readonly EricNoticeStateRow[] = ([
   {
     year: 2020,
     stateAbbr: 'OH',
@@ -215,10 +212,10 @@ const SAMPLE_ERIC_ROWS: readonly EricNoticeStateRow[] = [
     movedRemovals: 110_000,
     impossibleCounties: [
       {
-        countyFips: OH_MONTGOMERY_VIOLATION.countyFips,
-        countyName: OH_MONTGOMERY_VIOLATION.countyName,
-        filedUnreturned: OH_MONTGOMERY_VIOLATION.filedUnreturned,
-        filedTotalSent: OH_MONTGOMERY_VIOLATION.filedTotalSent,
+        countyFips: '39113',
+        countyName: 'Montgomery County',
+        filedUnreturned: 219_845,
+        filedTotalSent: 114_322,
       },
     ],
   },
@@ -238,7 +235,10 @@ const SAMPLE_ERIC_ROWS: readonly EricNoticeStateRow[] = [
   { year: 2024, stateAbbr: 'CO', stateName: 'Colorado', ericGroup: 'eric_stayed', registeredVoters: 4_200_000, confnotcTot: 315_000, confnotcUnret: 140_000, movedRemovals: 145_000 },
   { year: 2020, stateAbbr: 'NC', stateName: 'North Carolina', ericGroup: 'never_eric', registeredVoters: 7_300_000, confnotcTot: 420_000, confnotcUnret: 210_000, movedRemovals: 160_000 },
   { year: 2024, stateAbbr: 'NC', stateName: 'North Carolina', ericGroup: 'never_eric', registeredVoters: 7_600_000, confnotcTot: 490_000, confnotcUnret: 250_000, movedRemovals: 170_000 },
-];
+] satisfies EricNoticeStateRow[]).map((r) => ({
+  ...r, pairedUnretNum: r.impossibleCounties ? null : r.confnotcUnret,
+  pairedUnretDen: r.impossibleCounties ? null : r.confnotcTot,
+}));
 
 test('k >= 11 suppression fails closed on invalid thresholds/contradictions and enforces complementary + ALL_SUPPRESSED rollover', () => {
   assert.equal(validateKThreshold(K_SUPPRESSION_THRESHOLD), 11);
@@ -311,7 +311,7 @@ test('k >= 11 blocks zero-sibling exploit, otherRejected/acceptedNotCured leaks,
       ballotsSent: 200,
       ballotsReturned: 180,
       ballotsAccepted: 158,
-      ballotsFlagged: 30,
+      ballotsFlagged: 26,
       ballotsCured: 15,
       ballotsRejected: 22,
       rejPostalLate: 11,
@@ -366,7 +366,7 @@ test('k >= 11 blocks zero-sibling exploit, otherRejected/acceptedNotCured leaks,
       ballotsSent: 100,
       ballotsReturned: 80,
       ballotsAccepted: 55,
-      ballotsFlagged: 50,
+      ballotsFlagged: 61,
       ballotsCured: 50, // acceptedNotCured = 5 -> primary suppressed
       ballotsRejected: 25,
       rejPostalLate: 11,
@@ -419,7 +419,7 @@ test('k >= 11 blocks zero-sibling exploit, otherRejected/acceptedNotCured leaks,
 });
 
 test('Act 1 switches modes, guards NaN inputs, preserves caveats, and filters ZIP lookup', () => {
-  const weighted = buildAct1MailEssay({
+  const plain = buildAct1MailEssay({
     counties: [
       ...SAMPLE_COUNTIES,
       {
@@ -432,30 +432,31 @@ test('Act 1 switches modes, guards NaN inputs, preserves caveats, and filters ZI
         mailBallotShare: Number.POSITIVE_INFINITY,
         hasDropboxAccess: false,
         deadlineRule: 'receipt',
+        mailReturnedCount: null, mailLateRejectedCount: null, mailSignatureRejectedCount: null,
         lateRejectionRate: Number.NaN,
         signatureMismatchRate: Number.NaN,
-        mailReturned: Number.NaN,
       },
     ],
     ncRaceRows: SAMPLE_NC_RACE_ROWS,
     adjustmentMode: 'unadjusted',
   });
-  assert.equal(weighted.allCountiesRanked[0]!.countyFips, '54001');
-  assert.ok(weighted.allCountiesRanked.every((c) => Number.isFinite(c.distanceMiles)));
-  assert.equal(weighted.raceFooter, SELF_REPORTED_RACE_FOOTER);
-  assert.equal(weighted.lostVotesUnderstatementFlag, true);
-  assert.ok(!weighted.cureDumbbellRows.some((r) => r.race === 'ALL_SUPPRESSED' || r.race === 'American Indian'));
+  assert.ok(plain.allCountiesRanked.every((c) => Number.isFinite(c.distanceMiles)));
+  assert.equal(plain.raceFooter, SELF_REPORTED_RACE_FOOTER);
+  assert.equal(plain.lostVotesUnderstatementFlag, true);
+  assert.equal(plain.nationalNoCureSummary, null);
+  assert.doesNotMatch(plain.leadInsight, /1\.83|×/);
+  assert.ok(!plain.cureDumbbellRows.some((r) => r.race === 'ALL_SUPPRESSED' || r.race === 'American Indian'));
 
-  const raw = buildAct1MailEssay({
+  const controlled = buildAct1MailEssay({
     counties: SAMPLE_COUNTIES,
     ncRaceRows: SAMPLE_NC_RACE_ROWS,
     adjustmentMode: 'controlled',
   });
-  const whiteControlled = raw.cureDumbbellRows.find((r) => r.race === 'White')!;
+  const whiteControlled = controlled.cureDumbbellRows.find((r) => r.race === 'White')!;
   assert.equal(whiteControlled.activeCureRate, 0.58);
   assert.equal(whiteControlled.hasControlledRate, true);
 
-  const zipHit = lookupZipMailExposure(weighted.allCountiesRanked, '27601');
+  const zipHit = lookupZipMailExposure(plain.allCountiesRanked, '27601');
   assert.equal(zipHit.length, 1);
   assert.equal(zipHit[0]!.countyFips, '37183');
 });
@@ -508,65 +509,163 @@ test('MailVoterRollEssay SSR markup enforces plain English (incl. Unicode k>=11 
   assert.throws(() => assertPlainEnglishEssayCopy('Purge Fuse warning'));
 
   const html = renderToStaticMarkup(
-    React.createElement(MailVoterRollEssay, {
+    React.createElement(MemoryRouter, null, React.createElement(MailVoterRollEssay, {
       act1: { counties: SAMPLE_COUNTIES, ncRaceRows: SAMPLE_NC_RACE_ROWS },
       act2: { rows: SAMPLE_ERIC_ROWS, hideOhio: false },
-    }),
+    })),
   );
 
-  assert.match(html, /Were more mail ballots late far from a mail hub\?/);
-  assert.doesNotMatch(html, /weighted risk|Act [12]\b|\bpp\b/i);
+  assert.match(html, /Where were more mail ballots rejected\?/);
+  // No score of our own: distance and mail use are shown for each county, never multiplied into a ranking.
+  assert.doesNotMatch(html, /weighted risk|Raw route|Top \d+ counties|Act [12]\b/i);
+  assert.match(html, /How often did signatures fail to match/);
   assert.match(html, /Small groups are hidden to protect voters’ privacy/);
-  assert.match(html, /Same county, same experience with mail/);
-  assert.match(html, /We don’t guess it/);
-  assert.match(html, /Did address-check notices rise in states that left ERIC\?/);
-  assert.match(html, /Leave out Ohio/);
+  assert.match(html, /Account for county and first-time mail voting/);
+  assert.match(html, /Race is what voters wrote on their own registration\. We don’t guess it\./);
+  assert.match(html, /How did address checks change after states left ERIC/);
+  assert.match(html, /role="switch" aria-checked="false" aria-live="polite" aria-label="Exclude Ohio"/);
+  assert.equal(html.match(/Show the numbers/g)?.length, 2);
+  assert.equal(html.match(/<caption /g)?.length, 2);
+  assert.equal(html.match(/What don&#x27;t we know\?<\/h2>/g)?.length, 2);
+  const lookup = renderToStaticMarkup(React.createElement(MemoryRouter, null,
+    React.createElement(MailEssayAct1, { input: { counties: SAMPLE_COUNTIES, ncRaceRows: [] }, initialZipQuery: SAMPLE_COUNTIES.find((c) => c.countyFips === '12001')!.countyName })));
+  assert.match(lookup, /href="\/places\/fl\/12001"/);
+  assert.match(html, /href="\/places\/oh\/39113"/);
+  assert.match(html, /href="\/how-we-know#errata"/);
+  assert.match(html, />Inconsistent<\/strong>/);
+  assert.match(html, /2020, National Change of Address updates and schedules set by state law/);
+  assert.match(html, /Unsuppressed counties only/);
+  assert.match(html, /1 county shown/);
+  assert.match(html, /voters fixed plus ballots rejected for a signature, witness or envelope problem/);
+  assert.match(html, /Reported share fixed/);
+  assert.match(html, /Adjusted for county and first-time mail voting/);
+  assert.match(html, /rounded-full border-2/);
+  assert.match(html, /size-3 bg-\[var\(--blue-deep\)\]/);
+  assert.match(html, /mx-1\.5/);
+  assert.match(html, /stroke-dasharray="6 4"/);
+  assert.match(html, /stroke="var\(--ink-muted\)"/);
+  assert.doesNotMatch(html, /line-strong|font-size="(?:[0-9]|1[01])"|American Indian|ALL_SUPPRESSED/);
+  assert.match(html, /95% margin \(Wilson\)/);
+  assert.match(html, /1 of 1 county reported both counts/);
   assert.match(html, /viewBox="0 0 680 190"/);
   assert.match(html, /min-h-\[44px\]/);
 
   const visibleText = html.replace(/<[^>]+>/g, ' ');
   assert.doesNotMatch(visibleText, BANNED_ESSAY_JARGON_RE);
   assertPlainEnglishEssayCopy(visibleText);
+  assert.doesNotMatch(visibleText, /surge|can drive removals|late rej:|\bcuring\b|moved removals|unadjusted vs\. controlled/i);
   assert.doesNotMatch(visibleText, /\bNaN\b/);
   assert.doesNotMatch(visibleText, /\/Users\//);
 });
 
-test('the answer about distance follows the bars, whichever way they point', () => {
-  const cells = (rates: number[]) =>
-    (['receipt', 'postmark'] as const).flatMap((deadlineRule, i) =>
-      (['over_50mi', 'under_or_50mi'] as const).map((distanceBand, j) => ({
-        deadlineRule,
-        distanceBand,
-        weightedLateRejectionRate: rates[i * 2 + j]!,
-      })),
-    ) as unknown as DeadlineDistanceCell[];
-  assert.match(lateByDistance(cells([0.0021, 0.0026, 0.0018, 0.0021]))!, /^No\. .* 2\.1 in every 1,000 .* and 2\.6 in closer ones/);
-  assert.match(lateByDistance(cells([0.003, 0.002, 0.003, 0.002]))!, /^Yes\./);
-  assert.match(lateByDistance(cells([0.003, 0.002, 0.001, 0.002]))!, /^It depends on the deadline\./);
-  assert.equal(lateByDistance([]), null);
+test('Each outcome uses its own paired ballot volume, including zero rejections', () => {
+  const sample = SAMPLE_COUNTIES[0]!;
+  const county = (returned: number | null, late: number | null, signature: number | null, share = 0.25) => ({
+    ...sample, mailReturnedCount: returned, mailLateRejectedCount: late, mailSignatureRejectedCount: signature,
+    mailBallotShare: share, lateRejectionRate: 0.99, signatureMismatchRate: 0.99,
+  });
+  const counties = [
+    county(50, 25, null, 0.95), county(300_000, 300, 0), county(1_000, null, 11),
+    county(60, 61, -99), county(0, 0, 0), county(null, 10, 10), county(100, -88, Number.NaN),
+  ];
+  const model = buildAct1MailEssay({ counties, ncRaceRows: [] });
+  const cell = model.cells.find((c) => c.id === 'receipt_over_50mi')!;
+  assert.equal(cell.weightedLateRejectionRate, 325 / 300_050);
+  assert.equal(cell.weightedSignatureMismatchRate, 11 / 301_000);
+  assert.equal(cell.lateCoverage.matchedCount, 2);
+  assert.equal(cell.lateCoverage.totalCount, 7);
+  assert.equal(cell.lateCoverage.mailBallotShare, 300_050 / 301_210);
+  assert.equal(cell.signatureCoverage.mailBallotShare, 301_000 / 301_210);
+  assert.equal(cell.lateCoverage.wilsonCI?.n, 300_050);
+  assert.equal(cell.signatureCoverage.wilsonCI?.n, 301_000);
+  assert.ok(cell.lateCoverage.wilsonCI!.low < 325 / 300_050 && cell.lateCoverage.wilsonCI!.high > 325 / 300_050);
+  const empty = model.cells.find((c) => c.id === 'postmark_over_50mi')!;
+  assert.equal(empty.weightedLateRejectionRate, null);
+  assert.equal(empty.lateCoverage.wilsonCI, null);
+  assert.equal(empty.signatureCoverage.mailBallotShare, null);
 });
 
-test('late ballots are added up, so a tiny county cannot move the bar like a large one', () => {
-  const at = (countyFips: string, mailReturned: number, lateRejectionRate: number) => ({ ...SAMPLE_COUNTIES[0]!, countyFips, mailReturned, lateRejectionRate });
-  const { cells } = buildAct1MailEssay({ counties: [at('00001', 100_000, 0.001), at('00002', 10, 0.5)], ncRaceRows: [] });
-  const bar = cells.find((c) => c.id === 'receipt_over_50mi')!;
-  assert.ok(Math.abs(bar.weightedLateRejectionRate! - 105 / 100_010) < 1e-9);
+test('Returned minus accepted and the remaining pending count both protect groups below eleven', () => {
+  const row = { ...SAMPLE_NC_RACE_ROWS[0]!, ballotsReturned: 1800, ballotsAccepted: 1795, ballotsRejected: 0,
+    ballotsFlagged: 72, rejPostalLate: 0, rejSignatureWitness: 0 };
+  const pending = { ...SAMPLE_NC_RACE_ROWS[0]!, ballotsAccepted: 1745 };
+  for (const small of [row, pending]) {
+    const hidden = applyK11CureSuppression([small]);
+    assert.equal(hidden.collapsedStratumCount, 1);
+    assert.equal(hidden.rows[0]!.race, 'ALL_SUPPRESSED');
+    assert.equal(hidden.rows[0]!.ballotsReturned, null);
+    assert.equal(hidden.rows[0]!.ballotsAccepted, null);
+  }
+  assert.equal(applyK11CureSuppression([{ ...pending, ballotsAccepted: 1739 }]).suppressedRowCount, 0);
+  const groups = buildAct1MailEssay({
+    counties: [], ncRaceRows: [pending, ...['A', 'B'].map((ethnicity) => ({
+      ...SAMPLE_NC_RACE_ROWS[0]!, countyFips: '37001', ethnicity, ballotsFlagged: 102,
+    }))],
+  });
+  assert.equal(groups.cureDumbbellRows[0]!.unsuppressedCountyCount, 1);
+  assert.equal(groups.cureDumbbellRows[0]!.flaggedCount, 204);
 });
 
-test('the sentence on rules for fixing a ballot is worked out from the counts, or left out', () => {
-  const note = fixRuleNote({ withRule: { states: 2, rejected: 10, returned: 1000 }, withoutRule: { states: 3, rejected: 25, returned: 1000 } })!;
-  assert.match(note, /^Yes\. Among places with usable numbers, 2\.5 in every 100 .* in the 3 states without .*, and 1\.0 in the 2 with a rule\. The rule may not be the reason/);
-  assert.equal(fixRuleNote(null), null);
-  assert.equal(fixRuleNote({ withRule: { states: 0, rejected: 0, returned: 0 }, withoutRule: { states: 1, rejected: 1, returned: 10 } }), null);
+test('Unpaired totals and unmatched moves stay unknown, with evidence named for the actual state', () => {
+  const rows = SAMPLE_ERIC_ROWS.filter(r => r.stateAbbr === 'FL').map(r => ({
+    ...r, pairedUnretDen: null,
+    impossibleCounties: r.year === 2024 ? [{
+      countyFips: '12001', countyName: 'Alachua County', filedUnreturned: 301, filedTotalSent: 200,
+    }] : [],
+  }));
+  const model = buildAct2VoterRollEssay({ rows });
+  assert.equal(model.slopeGroups[0]!.unreturnedShare2024, null);
+  assert.equal(model.exitStateSparklines[0]!.movedRemovalChangePct, null);
+  assert.match(model.anomalies[0]!.plainExplanation, /Alachua County, Florida reported 301.*200/);
+  const html = renderToStaticMarkup(React.createElement(MemoryRouter, null, React.createElement(MailVoterRollEssay, {
+    act1: { counties: [], ncRaceRows: [] }, act2: { rows, excludedExitStates: ['Iowa'] },
+  })));
+  assert.match(html, /href="\/places\/fl\/12001"/);
+  assert.match(html, /comparable notice counts for both years in Iowa/);
+  assert.match(html, /No states in this group reported comparable unanswered counts in both years/);
+  assert.doesNotMatch(html, /Ohio|Montgomery|stroke-dasharray|NaN|Infinity/);
 });
 
-test('the answer about notices also gives the figure without Ohio, and says so when Ohio is left out', () => {
-  const all = buildAct2VoterRollEssay({ rows: SAMPLE_ERIC_ROWS });
-  assert.match(all.leadInsight, /^Yes\. In the 7 states that left .* Without Ohio, it went from \d+\.\d to \d+\.\d\. In the 1 states? that stayed/);
-  assert.match(all.federalTwoCycleNote, /doesn't show why.*after the 2026 election/);
-  const without = buildAct2VoterRollEssay({ rows: SAMPLE_ERIC_ROWS, hideOhio: true });
-  assert.match(without.leadInsight, /^Yes\. In the 6 other states/);
-  assert.doesNotMatch(without.leadInsight, /Without Ohio/);
-  const fell = buildAct2VoterRollEssay({ rows: SAMPLE_ERIC_ROWS.map((r) => ({ ...r, year: (r.year === 2020 ? 2024 : 2020) as 2020 | 2024 })) });
-  assert.match(fell.leadInsight, /^No\./);
+test('Flagged counts must match the stated formula and a partial adjustment cannot stand in for the group', () => {
+  const row = SAMPLE_NC_RACE_ROWS[0]!;
+  assert.throws(() => applyK11CureSuppression([{ ...row, ballotsFlagged: row.ballotsFlagged + 11 }]), /flagged ballots/);
+  const model = buildAct1MailEssay({ counties: [], adjustmentMode: 'controlled',
+    ncRaceRows: [row, { ...row, countyFips: '37001', controlledCureRate: null }] });
+  const group = model.cureDumbbellRows[0]!;
+  assert.equal(group.unsuppressedCountyCount, 2);
+  assert.equal(group.controlledCureRate, null);
+  assert.equal(group.unadjustedCureRate, 72 / (72 + 30));
+});
+
+test('Act 2 compares unanswered notices in the same states without narrowing the notices-sent group', () => {
+  type Pair = [unanswered: number, sent: number] | null;
+  const reports = (abbr: string, first: Pair, last: Pair) =>
+    SAMPLE_ERIC_ROWS.filter(r => r.stateAbbr === abbr).map(r => {
+      const pair = r.year === 2020 ? first : last;
+      return {
+        ...r, registeredVoters: 10_000, confnotcTot: 1_000, confnotcUnret: pair?.[0] ?? null,
+        pairedUnretNum: pair?.[0] ?? null, pairedUnretDen: pair?.[1] ?? null,
+      };
+    });
+  const rows = [
+    ...reports('FL', [0, 50], [80, 100]), ...reports('TX', [20, 150], [10, 200]),
+    ...reports('OH', [900, 950], null), ...reports('WV', null, [700, 850]),
+    ...reports('VA', [50, 100], [12, 10]), // Both counts exist but the 2024 pair is impossible.
+  ];
+  for (const hideOhio of [false, true]) {
+    const input = { rows, hideOhio };
+    const group = buildAct2VoterRollEssay(input).slopeGroups[0]!;
+    const states = hideOhio ? 4 : 5;
+    assert.equal(group.stateCount, states);
+    assert.equal(group.totalNotices2020, states * 1_000);
+    assert.equal(group.totalNotices2024, states * 1_000);
+    assert.equal(group.unreturnedShare2020, 20 / 200);
+    assert.equal(group.unreturnedShare2024, 90 / 300);
+    assert.equal(group.unreturnedStateCount, 2);
+    assert.ok(Math.abs(group.unreturnedDeltaPp! - 20) < 1e-10);
+    const html = renderToStaticMarkup(React.createElement(MemoryRouter, null,
+      React.createElement(MailVoterRollEssay, { act1: { counties: [], ncRaceRows: [] }, act2: input })));
+    assert.ok(html.includes(`Unanswered notices (2 of ${states} states)`));
+    assert.match(html, /10\.0% \(20 of 200\) in 2020 and 30\.0% \(90 of 300\) in 2024/);
+  }
 });

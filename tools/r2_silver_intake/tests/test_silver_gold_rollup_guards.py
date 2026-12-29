@@ -62,16 +62,8 @@ def _mtbl(rows: list[dict[str, Any]]) -> pa.Table:
     return pa.Table.from_pylist(rows, schema=mod.CVR_BALLOT_METHOD_SCHEMA)
 
 
-@pytest.mark.parametrize(
-    ("reasons", "total"),
-    [
-        (("k11_small_cell", "k11_complement"), 111),
-        (("k11_complement", "k11_complement"), 111),
-    ],
-)
-def test_gate_06_catches_full_suppressed_count_slack_two_rows(
-    reasons: tuple[str, str], total: int
-) -> None:
+def test_gate_06_catches_full_suppressed_count_slack_two_rows() -> None:
+    total = 111
     rows = [
         _method_out(
             "provisional",
@@ -79,7 +71,7 @@ def test_gate_06_catches_full_suppressed_count_slack_two_rows(
             county_total_ballots=total,
             ballot_share=None,
             is_suppressed=True,
-            suppression_reason=reasons[0],
+            suppression_reason="k11_suppressed",
         ),
         _method_out(
             "other_or_all",
@@ -87,7 +79,7 @@ def test_gate_06_catches_full_suppressed_count_slack_two_rows(
             county_total_ballots=total,
             ballot_share=None,
             is_suppressed=True,
-            suppression_reason=reasons[1],
+            suppression_reason="k11_suppressed",
         ),
         _method_out(
             "mail_absentee",
@@ -111,7 +103,7 @@ def test_gate_06_catches_full_suppressed_count_slack_two_rows(
 
 
 def test_gate_06_catches_three_suppressed_slack_10() -> None:
-    # 4 + 4 + 4 = 12 across 2 k11_small_cell + 1 k11_complement -> slack = 12 - 2 = 10 < 11.
+    # Three hidden methods share 12 ballots, so none could have more than 10.
     rows = [
         _method_out(
             "provisional",
@@ -119,7 +111,7 @@ def test_gate_06_catches_three_suppressed_slack_10() -> None:
             county_total_ballots=112,
             ballot_share=None,
             is_suppressed=True,
-            suppression_reason="k11_small_cell",
+            suppression_reason="k11_suppressed",
         ),
         _method_out(
             "other_or_all",
@@ -127,7 +119,7 @@ def test_gate_06_catches_three_suppressed_slack_10() -> None:
             county_total_ballots=112,
             ballot_share=None,
             is_suppressed=True,
-            suppression_reason="k11_small_cell",
+            suppression_reason="k11_suppressed",
         ),
         _method_out(
             "early_in_person",
@@ -135,7 +127,7 @@ def test_gate_06_catches_three_suppressed_slack_10() -> None:
             county_total_ballots=112,
             ballot_share=None,
             is_suppressed=True,
-            suppression_reason="k11_complement",
+            suppression_reason="k11_suppressed",
         ),
         _method_out(
             "mail_absentee",
@@ -181,8 +173,10 @@ def test_suppression_engine_satisfies_full_suppressed_count_slack() -> None:
     [
         (True, "", None, None),
         (True, "rate_total_lt_100", None, None),
-        (False, "k11_small_cell", 50, 0.5),
-        (False, "k11_complement", 50, 0.5),
+        (True, "k11_small_cell", None, None),
+        (True, "k11_complement", None, None),
+        (False, "k11_suppressed", 50, 0.5),
+        (False, "rate_total_lt_100", 50, 0.5),
     ],
 )
 def test_gate_06_enforces_suppression_flag_reason_bijection(
@@ -206,7 +200,7 @@ def test_gate_06_enforces_suppression_flag_reason_bijection(
             county_total_ballots=100,
             ballot_share=None if is_suppressed else 0.5,
             is_suppressed=is_suppressed,
-            suppression_reason="k11_complement" if is_suppressed else "",
+            suppression_reason="k11_suppressed" if is_suppressed else "",
         ),
     ]
     errs = guards.validate_gate_06_k11_and_complementary_suppression(_mtbl(rows), None)
@@ -275,6 +269,98 @@ def test_sub_k11_county_total_masked_and_gate_06_total_checks() -> None:
     ]
     errs_null = guards.validate_gate_06_k11_and_complementary_suppression(_mtbl(null_unsup), None)
     assert any("null county_total_ballots with 1 unsuppressed rows" in e for e in errs_null)
+
+
+@pytest.mark.parametrize(
+    ("counts", "k", "expected"),
+    [
+        ((5, 6), 11, None),
+        ((3, 4, 5), 11, None),
+        ((0, 5, 6), 11, None),
+        ((5, 7), 11, 12),
+        ((3, 4, 6), 11, 13),
+        ((5, 7), 12, None),
+    ],
+)
+def test_gate_06_checks_slack_even_when_no_method_is_shown(
+    counts: tuple[int, ...], k: int, expected: int | None
+) -> None:
+    rows = mod._apply_k11_and_complementary_suppression(
+        [_method_in(str(i), count) for i, count in enumerate(counts)], min_k=k
+    )
+    assert all(r["is_suppressed"] and r["county_total_ballots"] == expected for r in rows)
+    assert mod.validate_gate_06_k11_and_complementary_suppression(_mtbl(rows), None, min_k=k) == []
+    unsafe = [r | {"county_total_ballots": k + len(rows) - 2} for r in rows]
+    errors = mod.validate_gate_06_k11_and_complementary_suppression(_mtbl(unsafe), None, min_k=k)
+    assert any("slack" in e for e in errors)
+
+
+@pytest.mark.parametrize(
+    ("column", "value"),
+    [
+        ("top_contest_ballots_evaluated", 7),
+        ("top_contest_residual_votes", 1),
+        ("top_contest_residual_vote_rate", 1 / 7),
+        ("writein_votes", 0),
+        ("cvr_vs_official_ratio", 0.7),
+        ("official_benchmark_votes", 10),
+        ("benchmark_eavs_turnout_tot", 10),
+        ("reconciliation_grade", "undercount_partial_masked"),
+        ("reconciled_vs_official", True),
+        ("reconciled_vs_official", None),
+        ("all_contests_ballot_evaluations", 7),
+        ("all_contests_undervotes", 1),
+        ("all_contests_overvotes", 1),
+        ("all_contests_residual_votes", 1),
+        ("all_contests_residual_vote_rate", 1 / 7),
+    ],
+)
+def test_gate_06_rejects_each_forensics_leak_only_on_the_matching_key(
+    column: str, value: Any
+) -> None:
+    raw = _method_in("mail_absentee", 7)
+    methods = _mtbl(mod._apply_k11_and_complementary_suppression([raw]))
+    key = {col: raw[col] for col in mod.CVR_FORENSICS_PK}
+    masked = key | {"n_contests": 1, "reconciled_vs_official": False}
+    other = masked | {
+        "trust_lane": "civic_reference",
+        "top_contest_ballots_evaluated": 100,
+        "reconciliation_grade": "reconciled_strict_1pct",
+    }
+    safe = pa.Table.from_pylist([other, masked], schema=mod.CVR_FORENSICS_SCHEMA)
+    assert mod.validate_gate_06_k11_and_complementary_suppression(methods, safe) == []
+    assert mod.validate_gate_06_k11_and_complementary_suppression(None, safe) == []
+    bad = pa.Table.from_pylist([other, masked | {column: value}], schema=mod.CVR_FORENSICS_SCHEMA)
+    for companion in (methods, None):
+        errors = mod.validate_gate_06_k11_and_complementary_suppression(companion, bad)
+        if companion is None and column == "top_contest_ballots_evaluated":
+            # Only the method table identifies a total that should have been hidden.
+            assert not errors
+        else:
+            assert any(column in error for error in errors)
+
+
+def test_zero_top_count_is_not_a_privacy_mask() -> None:
+    raw = _method_in("mail_absentee", 0)
+    methods = _mtbl(mod._apply_k11_and_complementary_suppression([raw]))
+    assert methods["county_total_ballots"].to_pylist() == [0]
+    row = raw | {
+        "top_contest_ballots_evaluated": 0,
+        "all_contests_ballot_evaluations": 0,
+        "reconciliation_grade": "unbenchmarked",
+        "reconciled_vs_official": False,
+        "n_contests": 1,
+    }
+    forensics = pa.Table.from_pylist([row], schema=mod.CVR_FORENSICS_SCHEMA)
+    assert mod.validate_gate_06_k11_and_complementary_suppression(methods, forensics) == []
+    assert mod.validate_gate_06_k11_and_complementary_suppression(None, forensics) == []
+
+
+def test_gate_06_requires_a_forensics_row_for_each_hidden_total() -> None:
+    methods = _mtbl(mod._apply_k11_and_complementary_suppression([_method_in("mail_absentee", 7)]))
+    empty = pa.Table.from_pylist([], schema=mod.CVR_FORENSICS_SCHEMA)
+    errors = mod.validate_gate_06_k11_and_complementary_suppression(methods, empty)
+    assert any("missing forensics rows" in error for error in errors)
 
 
 @pytest.mark.parametrize(

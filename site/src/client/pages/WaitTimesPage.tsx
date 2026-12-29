@@ -1,13 +1,30 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { countOf } from '../../server/narrative';
 import { api, type WaitTimesPayload } from '../api';
 import { CompanionDatasets } from '../components/DataPanels';
-import { ErrorState, LoadingState, UnknownsBox } from '../components/UiPrimitives';
+import { Breadcrumb, ErrorState, LoadingState, NewTabLink, ShowNumbersToggle, UnknownsBox } from '../components/UiPrimitives';
 import { SortableTable } from '../components/SortableTable';
 import { usePageTitle } from '../site';
 import { useLatest } from '../use-latest';
 
 const ELECTION_OFFICE_URL = 'https://www.usa.gov/state-election-office';
+const PLACE_LINK = 'inline-flex items-center min-h-[44px] min-w-[44px] text-[var(--blue)] hover:underline';
+const n = (v: number) => v.toLocaleString('en-US');
+const shareLabel = (share: number) => share > 0 && share < 0.001 ? '<0.1%' : `${(share * 100).toFixed(1)}%`;
+
+type Feed = WaitTimesPayload['feeds'][number];
+const electionDayDashboard = (feed: Feed) =>
+  feed.adapter === 'tenex_mapbox_html' && feed.pollSchedule === 'disabled_off_cycle';
+
+function portalLabel(feed: Feed, active: boolean): string {
+  if (!active) {
+    return electionDayDashboard(feed) ? 'Open county dashboard (Election Day only)' : 'Open county election portal';
+  }
+  return feed.adapter === 'tenex_mapbox_html' || feed.portalUrl?.includes('locator.')
+    ? 'Open county live map'
+    : 'Open county portal';
+}
 
 export function WaitTimesPage({
   initialData = null,
@@ -32,9 +49,8 @@ export function WaitTimesPage({
   if (error) return <ErrorState message={error} onRetry={load} />;
   if (!data) return <LoadingState message="Loading wait times..." />;
 
-  const n = (v: number) => v.toLocaleString('en-US');
   const past = data.pastWaits;
-  const hourly = data.historicalHourlyContext;
+  const dashboardCount = data.feeds.filter(electionDayDashboard).length;
   const countyCount = new Set(data.feeds.map((f) => f.countyFips || f.feedId)).size;
   const stateCount = new Set(data.feeds.map((f) => f.stateAbbr)).size;
   const q = query.trim().toLowerCase();
@@ -43,12 +59,12 @@ export function WaitTimesPage({
       .toLowerCase()
       .includes(q),
   );
-  const maxHourShare = Math.max(...(hourly?.hours.map((h) => h.share) ?? []), 0.01);
 
   return (
     <div>
       <section className="border-b border-[var(--line)] py-10 sm:py-12">
         <div className="dd-container">
+          <Breadcrumb parents={[{ to: '/places', label: 'Places' }]} current="Live wait times" />
           <p
             className="inline-flex items-center gap-2 px-3 py-1.5 rounded m-0 mb-4 font-mono-data text-[12px] font-medium"
             style={{
@@ -66,12 +82,16 @@ export function WaitTimesPage({
               : 'We are not following an election right now'}
           </p>
           <h1 className="font-serif text-[clamp(30px,4.5vw,44px)] font-semibold m-0 mb-3">
-            Where can I see live wait times?
+            {data.activeElection ? 'How long are the lines right now?' : 'Where can I see live wait times?'}
           </h1>
           <p className="text-[17px] text-[var(--ink-soft)] m-0 max-w-[66ch]">
             Some counties post how long people are waiting at each polling place. We link to{' '}
             {data.feeds.length} public maps and pages from {countyCount} counties in {stateCount} states, and say when each one
             updates and how it reports wait times.
+            {dashboardCount > 0 && (
+              <> These include {countOf(dashboardCount, 'county dashboard')} built on Tenex ElectionLink.
+                They show wait times only on Election Day.</>
+            )}
           </p>
         </div>
       </section>
@@ -87,7 +107,7 @@ export function WaitTimesPage({
             <p className="text-[16px] text-[var(--ink-soft)] m-0">
               {data.activeElection
                 ? 'Find your county below and open its live map for the newest polling-place times.'
-                : `Counties turn live wait-time maps on during early voting or Election Day. Between elections, use the county portal links, ${past.year} survey averages, and Election Day check-in hours below.`}
+                : `Some counties also post wait times during early voting. Between elections, see county portals, ${past.year} survey averages and past Election Day check-ins below.`}
             </p>
           </section>
           <section aria-labelledby="where-heading" className="night-band rounded-[6px] p-6">
@@ -121,23 +141,28 @@ export function WaitTimesPage({
               </label>
               <input
                 id="wait-search"
+                aria-describedby="wait-matches"
                 type="search"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="County, state, or schedule"
                 className="dd-input w-full"
               />
+              <p id="wait-matches" className="mt-1 mb-0 text-[13px] text-[var(--ink-muted)]" aria-live="polite" aria-atomic="true">
+                {visibleFeeds.length} of {data.feeds.length} feeds
+              </p>
             </div>
           </div>
 
           <div className="table-scroll" tabIndex={0} role="region" aria-label="Counties that post wait times">
             <SortableTable
+              caption="County wait times, update schedules and election portals"
               columns={[
                 { label: 'County', value: (f) => f.displayName },
                 { label: 'State', value: (f) => f.stateName },
                 { label: 'When it updates', value: (f) => f.pollScheduleLabel },
                 { label: 'How waits are reported', value: (f) => f.waitMeasurementLabel },
-                { label: 'Live map', value: (f) => (f.portalUrl ? 1 : 0) },
+                { label: data.activeElection ? 'Live map' : 'County map or portal', value: (f) => (f.portalUrl ? 1 : 0) },
                 { key: 'wait', label: `Average wait in ${past.year}`, value: (f) => f.waitMinutes },
                 { label: 'Waited over 30 minutes', value: (f) => f.over30Share },
                 { label: 'Where that comes from', value: (f) => f.waitSource },
@@ -151,7 +176,7 @@ export function WaitTimesPage({
                     {f.countyFips ? (
                       <Link
                         to={`/places/${f.stateAbbr.toLowerCase()}/${f.countyFips}`}
-                        className="font-medium text-[var(--blue)] hover:underline"
+                        className={`${PLACE_LINK} font-medium`}
                       >
                         {f.displayName}
                       </Link>
@@ -160,7 +185,7 @@ export function WaitTimesPage({
                     )}
                   </td>
                   <td>
-                    <Link to={`/places/${f.stateAbbr.toLowerCase()}`} className="text-[var(--blue)] hover:underline">
+                    <Link to={`/places/${f.stateAbbr.toLowerCase()}`} className={PLACE_LINK}>
                       {f.stateName}
                     </Link>
                   </td>
@@ -172,16 +197,12 @@ export function WaitTimesPage({
                   </td>
                   <td className="whitespace-nowrap">
                     {f.portalUrl ? (
-                      <a
+                      <NewTabLink
                         href={f.portalUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center min-h-[44px] text-[13px] font-medium text-[var(--blue)] hover:underline"
+                        className="inline-flex items-center gap-1 min-h-[44px] text-[13px] font-medium text-[var(--blue)] hover:underline"
                       >
-                        {f.adapter === 'tenex_mapbox_html' || f.portalUrl.includes('locator.')
-                          ? 'Open county live map ↗'
-                          : 'Open county portal ↗'}
-                      </a>
+                        {portalLabel(f, data.activeElection)}
+                      </NewTabLink>
                     ) : (
                       <span className="text-[13px] text-[var(--ink-muted)]">Not listed</span>
                     )}
@@ -203,72 +224,7 @@ export function WaitTimesPage({
           </div>
         </section>
 
-        {/* Off-season historical Tenex Election Day hourly check-in context */}
-        <section
-          aria-labelledby="hourly-context-heading"
-          className="dd-card p-5 sm:p-6 space-y-4 min-w-0"
-          data-testid="tenex-hourly-context"
-        >
-          <div className="flex flex-wrap items-baseline justify-between gap-3">
-            <div>
-              <p className="eyebrow m-0 mb-1">Between elections · Historical Election Day check-ins</p>
-              <h2 id="hourly-context-heading" className="font-serif text-[24px] font-semibold m-0">
-                When are polling places busiest on Election Day?
-              </h2>
-            </div>
-            <Link
-              to="/data/tenex-hourly-checkins-2024-2026"
-              className="inline-flex items-center min-h-[44px] text-[14px] font-semibold text-[var(--blue)] underline"
-            >
-              Inspect hourly check-in table
-            </Link>
-          </div>
-
-          {hourly?.available && hourly.hours.length > 0 ? (
-            <>
-              <p
-                data-lead-insight="tenex-hourly"
-                className="text-[15px] text-[var(--ink)] bg-[var(--paper-sunk)] border-l-4 border-[var(--blue)] rounded-r-[6px] p-3.5 m-0 max-w-[75ch]"
-              >
-                In {n(hourly.countyCount)} counties that posted hourly counts, the busiest hour was{' '}
-                <strong>{hourly.peakWindow}</strong>
-                {hourly.peakShare !== null ? `, with ${(hourly.peakShare * 100).toFixed(1)}% of check-ins` : ''}. That is out
-                of {n(hourly.totalCheckins)} voters checked in on {hourly.electionDates.length} election days.
-              </p>
-              <ul className="list-none m-0 p-0 space-y-2">
-                {hourly.hours.map((h) => (
-                  <li key={h.timeWindow} className="space-y-1">
-                    <div className="flex items-baseline justify-between gap-2 text-[13px]">
-                      <span className="font-mono-data text-[var(--ink)]">{h.timeWindow}</span>
-                      <span className="font-mono-data text-[var(--ink-soft)]">
-                        {(h.share * 100).toFixed(1)}% ({n(h.checkins)})
-                      </span>
-                    </div>
-                    <div className="h-2 rounded bg-[var(--paper-sunk)] overflow-hidden" aria-hidden="true">
-                      <div
-                        className="h-full rounded bg-[var(--ink)]"
-                        style={{
-                          width: `${h.checkins <= 0 ? 0 : Math.max(2, (h.share / maxHourShare) * 100)}%`,
-                        }}
-                      />
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            </>
-          ) : (
-            <p className="text-[15px] text-[var(--ink-soft)] m-0 max-w-[72ch]">
-              Between elections, live county wait-time maps go offline—especially the 24 ElectionLink
-              dashboards that only publish on Election Day. Our archive includes historical Election
-              Day hourly check-in counts from participating Tenex counties (2024–2026) so voters and
-              reporters can see when polling-place traffic typically peaks.
-            </p>
-          )}
-          <p className="text-[13px] text-[var(--ink-muted)] m-0 max-w-[75ch]">
-            {hourly?.note ??
-              'Unofficial Election Day check-ins from counties that publish Tenex ElectionLink hourly tables.'}
-          </p>
-        </section>
+        <HourlyCheckins hourly={data.historicalHourlyContext} />
 
         <section aria-labelledby="past-heading">
           <h2 id="past-heading" className="font-serif text-[26px] font-semibold m-0 mb-2">
@@ -321,11 +277,97 @@ export function WaitTimesPage({
             "This page links to each county's own wait-time map or election portal—it does not mirror each polling place's live times directly yet.",
             "Posted times are the county's own estimate, often from poll workers. Some feeds report exact minutes while others report broad time ranges (such as >60 min).",
             "Most counties don't post times. If yours isn't listed, it doesn't mean there were no lines.",
-            `The ${past.year} averages are direct weighted survey averages from about 200 voters in each state (each bracket counts as 0, 5, 20, 45 or 75 minutes), so they can be off by several minutes.`,
+            `The ${past.year} figures are direct weighted averages of survey answers from about 200 voters per state. We count each time range as 0, 5, 20, 45 or 75 minutes. The averages can be off by several minutes.`,
             `Where fewer than ${past.minAnswers} voters in a county answered, we show the average for the whole state. If fewer answered in the state too, we show none.`,
           ]}
         />
       </div>
     </div>
+  );
+}
+
+function HourlyCheckins({ hourly }: { hourly: WaitTimesPayload['historicalHourlyContext'] }) {
+  const [showNumbers, setShowNumbers] = useState(false);
+  const day = hourly.electionDates[0];
+  const date = day && new Date(day).toLocaleDateString('en-US', { dateStyle: 'long', timeZone: 'UTC' });
+  const peakShare = hourly.peakShare;
+  const hours = hourly.hours.map((h, order) => ({ ...h, order, percent: shareLabel(h.share) }));
+
+  return (
+    <section
+      aria-labelledby="hourly-context-heading"
+      className="dd-card p-5 sm:p-6 space-y-4 min-w-0"
+      data-testid="tenex-hourly-context"
+    >
+      <div>
+        <p className="eyebrow m-0 mb-1">Historical Election Day check-ins</p>
+        <h2 id="hourly-context-heading" className="font-serif text-[24px] font-semibold m-0">
+          When did the most people check in to vote?
+        </h2>
+      </div>
+      {hourly.available && date && peakShare && hours.length > 0 ? (
+        <>
+          <p
+            data-lead-insight="tenex-hourly"
+            className="text-[15px] text-[var(--ink)] bg-[var(--paper-sunk)] border-l-4 border-[var(--blue)] rounded-r-[6px] p-3.5 m-0 max-w-[75ch]"
+          >
+            In the {date} general election, {countOf(hourly.countyCount, 'county', 'counties')} recorded{' '}
+            {n(hourly.totalCheckins)} check-ins. The most check-ins were from <strong>{hourly.peakWindow}</strong>{' '}
+            ({shareLabel(peakShare)} of those check-ins).
+          </p>
+          <p className="text-[15px] text-[var(--ink-soft)] m-0">
+            The county count includes only places with check-ins during that hour. Fewer counties
+            may report late in the day. These counts can’t tell us how long people waited.
+          </p>
+          <p className="text-[13px] text-[var(--ink-muted)] m-0">{hourly.note}</p>
+          <ul className="list-none m-0 p-0 space-y-2">
+            {hours.map((h) => (
+              <li key={h.timeWindow} className="space-y-1">
+                <div className="flex flex-wrap items-baseline justify-between gap-x-2 text-[13px] font-mono-data">
+                  <span>{h.timeWindow}</span>
+                  <span className="text-[var(--ink-soft)]">
+                    {h.percent} ({n(h.checkins)}) · {countOf(h.countyCount, 'county', 'counties')}
+                  </span>
+                </div>
+                <div className="h-2 rounded bg-[var(--paper-sunk)] overflow-hidden" aria-hidden="true">
+                  <div className="h-full rounded bg-[var(--ink)]" style={{ width: `${(h.share / peakShare) * 100}%` }} />
+                </div>
+              </li>
+            ))}
+          </ul>
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
+            <ShowNumbersToggle open={showNumbers} onToggle={() => setShowNumbers((open) => !open)} controlsId="hourly-numbers" />
+            <Link to={`/data/${hourly.datasetAlias}`} className="inline-flex items-center min-h-[44px] text-[14px] text-[var(--blue)] underline">
+              See the source table for all elections
+            </Link>
+          </div>
+          <div id="hourly-numbers" hidden={!showNumbers} className="table-scroll" tabIndex={0} role="region" aria-label="Hourly check-ins">
+            <SortableTable
+              caption={`Election Day check-ins on ${date}, in local polling-place time`}
+              columns={[
+                { label: 'Time', value: (h) => h.order },
+                { label: 'Check-ins', value: (h) => h.checkins },
+                { label: 'Share of check-ins', value: (h) => h.share },
+                { label: 'Counties with check-ins', value: (h) => h.countyCount },
+              ]}
+              rows={hours}
+            >
+              {(h) => (
+                <tr key={h.timeWindow}>
+                  <th scope="row">{h.timeWindow}</th>
+                  <td>{n(h.checkins)}</td>
+                  <td>{h.percent}</td>
+                  <td>{n(h.countyCount)}</td>
+                </tr>
+              )}
+            </SortableTable>
+          </div>
+        </>
+      ) : (
+        <p className="text-[15px] text-[var(--ink-soft)] m-0">
+          No hourly check-ins are available for a general election. You can still check the county portals above.
+        </p>
+      )}
+    </section>
   );
 }

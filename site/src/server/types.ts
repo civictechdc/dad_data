@@ -2,7 +2,7 @@ import type { CatalogPublisher } from './catalog.js';
 import type { HeldBack, HeldCount } from './held-back.js';
 import type { DataLine } from './show-data.js';
 import type { Missing } from './offices.js';
-import type { CountyPressKitProvenance } from './county-press-kit.js';
+import type { CountyPressKitProvenance, PressKitErratumInput, PressKitMeasureSource } from './county-press-kit.js';
 import type { TrendView } from './survey-series.js';
 import type { TurnoutKpis, WithBasis } from './turnout.js';
 
@@ -893,7 +893,7 @@ export interface CountyDetailResponse {
   summarySentence: string;
   /** Facts about the place, shown as background and never ranked. */
   localContext: Array<{ label: string; value: string; detail: string }>;
-  measures: StateMeasureCompare[];
+  measures: Array<StateMeasureCompare & PressKitMeasureSource>;
   history: Array<{
     year: number;
     mailRejectionRate: number | null;
@@ -920,12 +920,7 @@ export interface CountyDetailResponse {
   companionTables: TableSummary[];
   activeReleaseId?: string | null;
   pressKitProvenance?: CountyPressKitProvenance;
-  errata: Array<{
-    year: string;
-    item: string;
-    issue: string;
-    source: string;
-  }>;
+  errata: Array<PressKitErratumInput & { shownInNotice?: boolean }>;
 }
 
 export type { ExploreLevel, ExploreResponse, ExploreRow } from './explore.js';

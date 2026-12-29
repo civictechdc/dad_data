@@ -19,6 +19,7 @@ import { WAIT_TIME_COMPANION_TABLES } from './topics.js';
 import type { TableSummary } from './types.js';
 
 const RAW_ARCGIS_API_RE = /\/(?:feature|map)server(?:\/\d+)?(?:\/|$)|\/rest\/services\/|[?&]f=p?json(?:&|$)/i;
+const TENEX_HOURLY_TABLE = 'tenex-hourly-checkins-2024-2026';
 
 export interface WaitTimesFeedItem {
   readonly feedId: string;
@@ -45,12 +46,14 @@ export interface WaitTimesFeedItem {
 export interface TenexHourlyBucket {
   readonly timeWindow: string;
   readonly checkins: number;
+  /** Distinct counties with at least one check-in during this window. */
+  readonly countyCount: number;
   readonly share: number;
 }
 
 export interface TenexHourlyContext {
   readonly available: boolean;
-  readonly datasetAlias: 'tenex-hourly-checkins-2024-2026';
+  readonly datasetAlias: typeof TENEX_HOURLY_TABLE;
   readonly countyCount: number;
   readonly electionDates: readonly string[];
   readonly totalCheckins: number;
@@ -176,67 +179,69 @@ function normalizeTimeWindow(raw: string): string {
   return raw.replace(/:00\b/g, '').replace(/\s+/g, ' ').trim();
 }
 
-const TENEX_HOURLY_NOTE =
-  'Unofficial Election Day check-ins from counties that publish Tenex ElectionLink hourly tables. Excludes voters who checked in at early-voting sites on Election Day, and some counties stopped updating before polls closed.';
+// Tenex supplies dates, not election types. Match functions/election_day for even-year federal general elections.
+function isNovemberGeneralElection(date: string): boolean {
+  return /^\d{4}-11-0[2-8]$/.test(date) && Number(date.slice(0, 4)) % 2 === 0 && new Date(date).getUTCDay() === 2;
+}
 
-/** Summarizes historical Election Day hourly check-in patterns from `tenex-hourly-checkins-2024-2026`. */
+/** Keep one general election, even when county files arrive out of date order. */
 export function summarizeTenexHourlyCheckins(
   rows: readonly Record<string, unknown>[],
 ): TenexHourlyContext {
   const counties = new Set<string>();
-  const dates = new Set<string>();
-  const byWindow = new Map<string, number>();
+  const byWindow = new Map<string, { checkins: number; counties: Set<string> }>();
+  let electionDate = '';
   let totalCheckins = 0;
 
   for (const r of rows) {
     const phase = str(r.voting_phase).toLowerCase();
     if (phase && phase !== 'election_day') continue;
-    const fips = str(r.county_fips_2022);
     const date = str(r.election_date);
-    const rawWin = str(r.time_window) || str(r.time_window_label);
-    const win = rawWin ? normalizeTimeWindow(rawWin) : '';
+    if (date < electionDate || !isNovemberGeneralElection(date)) continue;
+    const fips = normalizeFips(r.county_fips_2022);
+    const win = normalizeTimeWindow(str(r.time_window) || str(r.time_window_label));
     const count = cleanNumeric(r.checkins_count);
-    if (!win || count === null || count <= 0) continue;
-    if (fips) counties.add(fips);
-    if (date) dates.add(date);
-    byWindow.set(win, (byWindow.get(win) ?? 0) + count);
-    totalCheckins += count;
-  }
+    if (!/^\d{5}$/.test(fips) || !win || count === null || count <= 0 || !Number.isSafeInteger(count)) continue;
 
-  if (totalCheckins <= 0 || byWindow.size === 0) {
-    return {
-      available: false,
-      datasetAlias: 'tenex-hourly-checkins-2024-2026',
-      countyCount: 0,
-      electionDates: [],
-      totalCheckins: 0,
-      peakWindow: null,
-      peakShare: null,
-      hours: [],
-      note: TENEX_HOURLY_NOTE,
-    };
+    // Only a usable observation can replace an earlier election.
+    if (date > electionDate) {
+      electionDate = date;
+      counties.clear();
+      byWindow.clear();
+      totalCheckins = 0;
+    }
+    const bucket = byWindow.get(win) ?? { checkins: 0, counties: new Set<string>() };
+    bucket.checkins += count;
+    bucket.counties.add(fips);
+    byWindow.set(win, bucket);
+    counties.add(fips);
+    totalCheckins += count;
   }
 
   const hours: TenexHourlyBucket[] = [...byWindow.entries()]
     .sort((a, b) => openingHour24(a[0]) - openingHour24(b[0]) || a[0].localeCompare(b[0]))
-    .map(([timeWindow, checkins]) => ({
+    .map(([timeWindow, bucket]) => ({
       timeWindow,
-      checkins,
-      share: checkins / totalCheckins,
+      checkins: bucket.checkins,
+      countyCount: bucket.counties.size,
+      share: bucket.checkins / totalCheckins,
     }));
 
-  const peak = [...hours].sort((a, b) => b.checkins - a.checkins)[0]!;
+  let peak: TenexHourlyBucket | undefined;
+  for (const hour of hours) {
+    if (!peak || hour.checkins > peak.checkins) peak = hour;
+  }
 
   return {
-    available: true,
-    datasetAlias: 'tenex-hourly-checkins-2024-2026',
+    available: !!peak,
+    datasetAlias: TENEX_HOURLY_TABLE,
     countyCount: counties.size,
-    electionDates: [...dates].sort(),
+    electionDates: electionDate ? [electionDate] : [],
     totalCheckins,
-    peakWindow: peak.timeWindow,
-    peakShare: peak.share,
+    peakWindow: peak?.timeWindow ?? null,
+    peakShare: peak?.share ?? null,
     hours,
-    note: TENEX_HOURLY_NOTE,
+    note: 'Each hour uses local polling-place time. These unofficial Tenex counts leave out check-ins at early voting sites. Some counties stopped updating before polls closed.',
   };
 }
 
@@ -245,7 +250,7 @@ export async function buildWaitTimesPayload(
   store: CoreStore,
   mockStore: InMemoryWaitTimesStore,
   nowIso = new Date().toISOString(),
-  loadOptional: typeof loadOptionalParquetTable = loadOptionalParquetTable,
+  loadOptional: typeof loadOptionalParquetTable<Record<string, unknown>> = loadOptionalParquetTable,
 ): Promise<WaitTimesPayload> {
   const activeWindow = mockStore.getActiveWindow(nowIso);
 
@@ -288,8 +293,8 @@ export async function buildWaitTimesPayload(
     };
   });
 
-  const hourlyRows = await loadOptional<Record<string, unknown>>(
-    'tenex-hourly-checkins-2024-2026',
+  const hourlyRows = await loadOptional(
+    TENEX_HOURLY_TABLE,
     ['county_fips_2022', 'election_date', 'voting_phase', 'time_window', 'time_window_label', 'checkins_count'],
     { optionalColumns: ['voting_phase', 'time_window', 'time_window_label'] },
   );

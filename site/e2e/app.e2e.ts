@@ -3,6 +3,14 @@ import fs from 'node:fs';
 import test from 'node:test';
 import { BASE_URL, IS_STATIC, withCleanPage } from './browser.js';
 
+function luminance(rgb: string): number {
+  const channels = rgb.match(/\d+/g)!.map((value) => {
+    const v = Number(value) / 255;
+    return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * channels[0]! + 0.7152 * channels[1]! + 0.0722 * channels[2]!;
+}
+
 test('E2E 1: Home page shows nine topics and the data layers, and the records topic has the reporting scorecard', async () => {
   await withCleanPage(async (page) => {
     await page.goto(`${BASE_URL}/`, { waitUntil: 'domcontentloaded' });
@@ -230,6 +238,64 @@ test('E2E 7: Question legal tab filters court cases by Purcell pill and keyword 
   });
 });
 
+test('Polling places links to historical busy hours while live navigation stays off', async () => {
+  await withCleanPage(async (page) => {
+    await page.goto(`${BASE_URL}/topics/polling-places`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('main h1', { timeout: 15_000 });
+    const archive = page.locator('main a[href="/wait-times"]');
+    assert.equal(await archive.count(), 1);
+    assert.match(await archive.innerText(), /past Election Day busy hours and county portals/i);
+    assert.equal(await page.locator('header a[href="/wait-times"], footer a[href="/wait-times"]').count(), 0);
+    const crumbs = page.getByRole('navigation', { name: 'Breadcrumb' });
+    assert.equal(await crumbs.locator('a[href="/topics"]').innerText(), 'Topics');
+    assert.equal(await crumbs.locator('[aria-current="page"]').innerText(), 'Polling places and lines');
+    await archive.click();
+    await page.waitForSelector('#wait-search');
+    assert.equal(await crumbs.locator('a[href="/places"]').innerText(), 'Places');
+
+    const newTabs = page.locator('main a[target="_blank"]');
+    const cueCount = await newTabs.locator('span.sr-only', { hasText: '(opens in new tab)' }).count();
+    assert.ok(cueCount > 0);
+    assert.equal(cueCount, await newTabs.count());
+    assert.equal(await newTabs.locator('span[aria-hidden="true"]', { hasText: '↗' }).count(), cueCount);
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 720 });
+      const pageWidth = await page.locator('html').evaluateAll(([html]) => html!.scrollWidth);
+      assert.equal(pageWidth, width, 'Only the county table should scroll sideways');
+    }
+    const search = page.locator('#wait-search');
+    const matches = page.locator('#wait-matches[aria-live="polite"]');
+    const feeds = page.locator('section[aria-labelledby="feeds-heading"] tbody tr');
+    const total = await feeds.count();
+    await search.fill('Burlington');
+    assert.equal(await matches.innerText(), `2 of ${total} feeds`);
+    assert.equal(await feeds.count(), 2);
+    const targets = await feeds.locator('a[href^="/places/"]').evaluateAll((links) =>
+      links.map((link) => link.getBoundingClientRect().height),
+    );
+    assert.equal(targets.length, 4);
+    assert.ok(targets.every((height) => height >= 44), `County and state links: ${targets}`);
+    await search.fill('no such county');
+    assert.equal(await matches.innerText(), `0 of ${total} feeds`);
+    await search.fill('');
+    assert.equal(await matches.innerText(), `${total} of ${total} feeds`);
+
+    const chart = page.locator('[data-testid="tenex-hourly-context"]');
+    const toggle = chart.locator('button[aria-controls="hourly-numbers"]');
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+    await toggle.click();
+    await page.waitForSelector('#hourly-numbers table');
+    assert.equal(await page.locator('html').evaluateAll(([html]) => html!.scrollWidth), 320);
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+    assert.match(await toggle.innerText(), /Hide the numbers/);
+    const bars = await chart.locator('li').count();
+    assert.ok(bars > 0);
+    assert.equal(await chart.locator('tbody tr').count(), bars);
+    await toggle.click();
+    await chart.locator('table').waitFor({ state: 'hidden' });
+  });
+});
+
 test('E2E 8: Wait Times, the data library, and Search acronym lookup work end to end', async () => {
   await withCleanPage(async (page) => {
     // Wait Times
@@ -241,10 +307,21 @@ test('E2E 8: Wait Times, the data library, and Search acronym lookup work end to
     const comparedCounties = Number(compared[1]!.replace(',', ''));
     assert.ok(comparedCounties > 0 && comparedCounties < 1000, `Only some counties have 30 answers, got ${compared[1]}`);
 
+    const colors = await page.locator('section[aria-labelledby="where-heading"] .dd-btn-dark-outline')
+      .evaluateAll(([button]) => ({
+        border: getComputedStyle(button!).borderTopColor,
+        background: getComputedStyle(button!.closest('.night-band')!).backgroundColor,
+      }));
+    const contrast = (luminance(colors.border) + 0.05) / (luminance(colors.background) + 0.05);
+    assert.ok(contrast >= 3.5, `Dark button border contrast was ${contrast}:1`);
+
     // The data library lists every table and narrows by layer
     await page.goto(`${BASE_URL}/data`, { waitUntil: 'domcontentloaded' });
     const tables = page.locator('main li[data-table-card]');
     await page.waitForSelector('main li[data-table-card]', { timeout: 15_000 });
+    const crumbs = page.getByRole('navigation', { name: 'Breadcrumb' });
+    assert.equal(await crumbs.locator('a[href="/"]').innerText(), 'Home');
+    assert.equal(await crumbs.locator('[aria-current="page"]').innerText(), 'Data library');
     const headerMatch = (await page.locator('main header').innerText()).match(/All (\d+) tables/);
     assert.ok(headerMatch, 'Data library header must show total table count');
     const totalTables = Number(headerMatch[1]);
@@ -560,5 +637,75 @@ test('E2E 15: The years of a chart can be picked by keyboard and by touch, with 
     await page.getByRole('button', { name: /Show the numbers/i }).first().click();
     assert.equal(await panel.locator('table caption').textContent(), 'A planted chart Share, by year');
     assert.equal(await panel.locator('table tbody tr').count(), 6);
+  });
+});
+
+test('E2E 16: Mail comparisons keep paired rates, link ZIP matches, and disclose safe counts on phones', async () => {
+  await withCleanPage(async (page) => {
+    await page.setViewportSize({ width: 320, height: 760 });
+    await page.goto(`${BASE_URL}/topics/mail-voting`, { waitUntil: 'domcontentloaded' });
+    const essay = page.locator('[data-testid="mail-essay-act1"]');
+    await essay.waitFor({ timeout: 30_000 });
+    await essay.locator('input').fill('27601');
+    await essay.locator('[aria-label="ZIP exposure results"] a[href="/places/nc/37183"]').waitFor();
+    const cells = essay.locator('section > div[aria-live="polite"]');
+    const all = await cells.innerText();
+    assert.match(all, /signatures fail to match/);
+    assert.match(all, /95% margin \(Wilson\)/);
+    await essay.locator('select').selectOption('NC');
+    assert.notEqual(await cells.innerText(), all);
+    assert.match(await cells.innerText(), /signatures fail to match/);
+    assert.match(await cells.innerText(), /reported both counts/);
+
+    const toggles = essay.locator('button[aria-expanded]');
+    assert.equal(await toggles.count(), 1);
+    await toggles.nth(0).click();
+    assert.match(await toggles.nth(0).innerText(), /Hide the numbers/);
+    assert.equal(await essay.locator('table:visible caption').count(), 1);
+    const groups = await essay.locator('table').nth(0).locator('tbody tr').evaluateAll(rows =>
+      rows.map(row => Array.from(row.querySelectorAll('td')).slice(0, 3).map(c => Number(c.textContent?.replace(/,/g, '')))));
+    assert.ok(groups.length > 0);
+    for (const [counties, fixed, flagged] of groups) {
+      assert.ok(counties! > 0 && flagged! >= 11 && (fixed === 0 || fixed! >= 11) && flagged! >= fixed!);
+      assert.ok(flagged === fixed || flagged! - fixed! >= 11);
+    }
+    assert.match(await essay.innerText(), /Unsuppressed counties only/);
+    assert.doesNotMatch(await essay.innerText(), /ALL_SUPPRESSED/);
+    assert.deepEqual(await essay.evaluateAll(els => els.map(el => el.scrollWidth <= el.clientWidth + 1)), [true]);
+    await toggles.nth(0).click();
+    assert.equal(await essay.locator('table:visible').count(), 0);
+  });
+});
+
+test('E2E 17: Excluding Ohio recalculates the address-check comparison and keeps the filing evidence', async () => {
+  await withCleanPage(async (page) => {
+    await page.setViewportSize({ width: 390, height: 800 });
+    await page.goto(`${BASE_URL}/topics/voter-rolls`, { waitUntil: 'domcontentloaded' });
+    const essay = page.locator('[data-testid="voter-roll-essay-act2"]');
+    await essay.waitFor({ timeout: 30_000 });
+    const toggle = page.getByRole('switch', { name: 'Exclude Ohio' });
+    assert.equal(await toggle.getAttribute('aria-live'), 'polite');
+    const lead = essay.locator('[data-lead-insight]');
+    const initial = await lead.innerText();
+    await essay.locator('button[aria-expanded]').click();
+    const rows = essay.locator('table tbody tr');
+    const initialRows = await rows.count();
+    const total = async () => rows.evaluateAll(els => els.reduce((sum, el) => {
+      const cells = el.querySelectorAll('td');
+      return cells[0]?.textContent === '2024' ? sum + Number(cells[2]?.textContent?.replace(/,/g, '')) : sum;
+    }, 0));
+    const before = await total();
+    assert.ok(initial.includes(before.toLocaleString('en-US')));
+    await toggle.click();
+    assert.equal(await toggle.getAttribute('aria-checked'), 'true');
+    assert.equal(await rows.count(), initialRows - 2);
+    assert.equal(await essay.locator('table a[href="/places/oh"]').count(), 0);
+    const after = await total();
+    assert.ok(after > 0 && after < before && (await lead.innerText()).includes(after.toLocaleString('en-US')));
+    assert.match(await essay.locator('aside').innerText(), /Inconsistent[\s\S]*Montgomery County/);
+    assert.equal(await essay.locator('aside a[href="/places/oh/39113"]').count(), 1);
+    assert.deepEqual(await essay.evaluateAll(els => els.map(el => el.scrollWidth <= el.clientWidth + 1)), [true]);
+    await toggle.click();
+    assert.equal(await lead.innerText(), initial);
   });
 });
