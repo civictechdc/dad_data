@@ -367,6 +367,7 @@ def test_official_ballots_require_every_office_after_blanking(engine: str, tmp_p
     inputs = {
         "jurisdictions": filed,
         "state_rows": pa.Table.from_pylist(counted),
+        "state_unmarked_rows": pa.Table.from_pylist(counted),
         "state_rates": guards._empty(
             ints="Year",
             strs="State_Abbr",

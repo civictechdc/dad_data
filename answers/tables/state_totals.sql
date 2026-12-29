@@ -10,6 +10,7 @@ WITH totals AS (
          unless(few_answered(sum(voters) FILTER (WHERE turnout_tot IS NOT NULL), sum(voters)), sum(turnout_tot)) AS turnout_tot,
          unless(few_answered(sum(voters) FILTER (WHERE regist_tot IS NOT NULL), sum(voters)), sum(regist_tot)) AS regist_tot,
          unless(few_answered(sum(voters) FILTER (WHERE regist_actv IS NOT NULL), sum(voters)), sum(regist_actv)) AS regist_actv,
+         count(regist_tot) = count(*) AND count(turnout_tot) = count(*) AS all_paired,
          -- Empty when no jurisdiction answered the question.
          CASE WHEN count(drenovvpat_use) > 0 THEN count(*) FILTER (WHERE drenovvpat_use > 0) END AS paperless_dre,
          CASE WHEN count(epb_use) > 0 THEN count(*) FILTER (WHERE epb_use > 0) END AS electronic_poll_books,
@@ -22,7 +23,7 @@ WITH totals AS (
   GROUP BY "Year", "State_Abbr"
 ), paired AS (
   -- Ballots and voters of the offices that gave both, without numbers that are marked as wrong.
-  -- `registered` is empty unless every office gave its voters.
+  -- `registered` is empty if an office's voters are missing or marked.
   SELECT "Year", "State_Abbr",
          share(sum(turnout_tot) FILTER (WHERE regist_tot IS NOT NULL),
                sum(regist_tot) FILTER (WHERE turnout_tot IS NOT NULL)) AS rate,
@@ -44,10 +45,10 @@ WITH totals AS (
   FROM corrections WHERE action = 'set' AND level = 'state_total' AND columns = 'turnout_tot'
   GROUP BY "Year", "State_Abbr"
 ), counted AS (
-  -- The official count covers every office, so its rate needs every office's voters.
-  SELECT t.* REPLACE (coalesce(o.turnout_tot, t.turnout_tot) AS turnout_tot,
+  -- The official count covers every office. Use it in the rate only if every office gave both numbers.
+  SELECT t.* EXCEPT (all_paired) REPLACE (coalesce(o.turnout_tot, t.turnout_tot) AS turnout_tot,
                       t.is_turnout_all_zero AND o.turnout_tot IS NULL AS is_turnout_all_zero),
-         coalesce(share(o.turnout_tot, p.registered), p.rate) AS rate,
+         coalesce(CASE WHEN t.all_paired THEN share(o.turnout_tot, p.registered) END, p.rate) AS rate,
          a.regist_coverage, a.turnout_coverage
   FROM totals t
   JOIN answered a ON a."Year" = t."Year" AND a."State_Abbr" = t."State_Abbr"
