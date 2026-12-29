@@ -33,3 +33,6 @@ export function loadSiteTableCorrections() {
 export function loadBuildTableCorrections() {
   return loadSharedCsvFile('table_corrections.csv', 'answers_table_corrections.csv');
 }
+/** Optional HTTPS `GET /latest` endpoint for the live wait-time poller Worker (`WAIT_TIME_POLLER_LATEST_URL`). */
+export const getWaitTimePollerLatestUrl = (): string | null =>
+  process.env.WAIT_TIME_POLLER_LATEST_URL?.trim() || null;
