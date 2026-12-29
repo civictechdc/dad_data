@@ -199,13 +199,44 @@ def _coarse_val_type(cell: str) -> str:
     return "text"
 
 
-def is_numbered_header(row: Sequence[str]) -> bool:
-    """Keep schema labels paired with short codes, even if the probe saw numeric data."""
+_NUMBERED_HEADER_DATA_VALUES: frozenset[str] = frozenset(
+    {"democratic", "republican", "undeclared", "total", "totals"}
+)
+_NUMBERED_HEADER_LABELS: frozenset[str] = _SEMANTIC_HEADER_TOKENS - _NUMBERED_HEADER_DATA_VALUES
+_SHORT_CODE_RE = re.compile(r"^(?:[A-Z]{2})?\d{1,4}$")
+
+
+def _is_plausible_header_code(token: str) -> bool:
+    if token.isdigit():
+        return _is_year_header_token(token) or int(token) <= 200
+    # Reject 5-char US state + 3-digit NWS forecast zone codes (e.g. NM201, AZ204).
+    return not (len(token) == 5 and token[:2] in VALID_STATE_ABBRS)
+
+
+def is_numbered_header(row: Sequence[str], row1: Sequence[str] | None = None) -> bool:
+    """Keep schema labels paired with distinct short codes without eating vote/zone rows."""
     cells = [c.strip() for c in row if c.strip()]
-    labels = [c for c in cells if not re.fullmatch(r"(?:[A-Z]{2})?\d{1,4}", c)]
-    return 0 < len(labels) < len(cells) and all(
-        normalize_policy_col_name(c) in _SEMANTIC_HEADER_TOKENS for c in labels
-    )
+    codes = [c for c in cells if _SHORT_CODE_RE.fullmatch(c)]
+    labels = [c for c in cells if not _SHORT_CODE_RE.fullmatch(c)]
+    if not (
+        0 < len(labels) < len(cells)
+        and len(set(codes)) == len(codes)
+        and all(normalize_policy_col_name(c) in _NUMBERED_HEADER_LABELS for c in labels)
+        and all(_is_plausible_header_code(c) for c in codes)
+    ):
+        return False
+    if row1 is not None:
+        r0 = [str(c).strip() for c in row]
+        r1 = [str(c).strip() for c in row1]
+        if r0 and r1 and r0[0] and r0[0] == r1[0]:
+            return False
+        m = min(len(r0), len(r1))
+        repeated_non_num = sum(
+            1 for i in range(m) if r0[i] and not _is_pure_number_cell(r0[i]) and r0[i] == r1[i]
+        )
+        if repeated_non_num >= 2:
+            return False
+    return True
 
 
 def is_headerless_first_row(
@@ -226,12 +257,11 @@ def is_headerless_first_row(
     ``County, State, 2018, 2020, 2022, 2024``.
     """
     r0 = ["" if (v is None or pd.isna(v)) else str(v).strip() for v in row0]
-    if len(r0) < 2 or is_numbered_header(r0):
-        return False
-
     r1: list[str] | None = None
     if row1 is not None:
         r1 = ["" if (v is None or pd.isna(v)) else str(v).strip() for v in row1]
+    if len(r0) < 2 or is_numbered_header(r0, r1):
+        return False
 
     if _is_daily_observation(r0) or (r1 and _matches_data_signature([r0, r1])):
         return True
@@ -399,7 +429,8 @@ def infer_csv_header(
     """Recheck the physical-line probe against complete records before promoting row zero."""
     if not rows:
         return probe_has_header, None
-    if is_numbered_header(rows[0]):
+    row1 = rows[1] if len(rows) >= 2 else None
+    if is_numbered_header(rows[0], row1):
         return True, None
     layout = detect_headerless_layout(rows)
     if layout is not None or not probe_has_header:

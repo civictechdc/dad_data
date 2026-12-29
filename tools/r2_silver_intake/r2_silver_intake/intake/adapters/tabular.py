@@ -1900,6 +1900,11 @@ def _read_csv_records(
                 eff_has_header, layout = infer_csv_header(
                     non_blank_rows[start:], probe_has_header=True
                 )
+                if eff_has_header and 0 < titles < hdr_idx:
+                    start = hdr_idx
+                    eff_has_header, layout = infer_csv_header(
+                        non_blank_rows[start:], probe_has_header=True
+                    )
                 if not eff_has_header:
                     pre_banner_rows += start
                     non_blank_rows = non_blank_rows[start:]

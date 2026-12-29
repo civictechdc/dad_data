@@ -661,3 +661,36 @@ def test_overview_data_tabs_receive_structural_inspection(tmp_path: Path) -> Non
     assert list(tables) == ["Data", "Overview by County", "Overview 2024"]
     assert receipt["doc_sheets_skipped"] == ["Overview notes"]
     assert all(df["Votes"].tolist() == [42, 23] for df in tables.values())
+
+
+@pytest.mark.parametrize(
+    ("text", "first_val"),
+    [
+        ("Democratic,120,450,900\nRepublican,98,410,800\n", "Democratic"),
+        ("Total,120,450,900\nAdams,60,200,400\n", "Total"),
+        ("Democratic,450\nRepublican,410\n", "Democratic"),
+        ("Democratic,0,0,0\nRepublican,1,2,3\n", "Democratic"),
+        ("NM201|Total|42\nAZ204|West|18\n", "NM201"),
+    ],
+)
+def test_numbered_header_never_eats_party_total_or_zone_data_rows(
+    text: str, first_val: str
+) -> None:
+    df, _ = read_csv_text_strict(text)
+    assert len(df) == 2
+    assert df.iloc[0, 0] == first_val
+    assert list(df.columns)[0] == "col_0"
+
+
+def test_multiline_banner_above_headerless_data_preserves_first_data_row() -> None:
+    text = (
+        "Report Title,,,,\n"
+        "Election Date,2024-11-05,,,\n"
+        "AL,Autauga,Precinct 1,North,142\n"
+        "AL,Autauga,Precinct 2,South,12\n"
+    )
+    df, stats = read_csv_text_strict(text)
+    assert stats["banner_rows"] == 2
+    assert len(df) == 2
+    assert df.iloc[0].tolist() == ["AL", "Autauga", "Precinct 1", "North", "142"]
+    assert list(df.columns) == ["col_0", "col_1", "col_2", "col_3", "col_4"]
