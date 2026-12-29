@@ -5,6 +5,7 @@ import type { Missing } from './offices.js';
 import type { CountyPressKitProvenance, PressKitErratumInput, PressKitMeasureSource } from './county-press-kit.js';
 import type { TrendView } from './survey-series.js';
 import type { TurnoutKpis, WithBasis } from './turnout.js';
+import type { DistrictSummary } from './types-companions.js';
 
 /** How a measure's value is written. `points` is a gap between two shares. */
 export type MeasureUnit =
@@ -412,14 +413,12 @@ export interface TopicDetailResponse extends QuestionDetailResponse {
   notListed: FindingCardSummary[];
 }
 
-export interface DistrictSummary {
-  geoid: string;
-  stateAbbr: string;
-  stateName: string;
-  name: string;
-  /** The part of the address after /districts/. */
-  code: string;
-}
+export type {
+  DistrictDetailResponse,
+  DistrictManskiBounds,
+  DistrictMeasure,
+  DistrictSummary,
+} from './types-companions.js';
 
 export interface ZipPlace {
   zip: string;
@@ -447,51 +446,6 @@ export interface ZipAreaResponse {
   /** Lowest and highest weekly share of election mail delivered on time, in percent. */
   electionMail: { from: string; to: string; weeks: number; lowPct: number; highPct: number } | null;
   zips: Record<string, ZipPlace>;
-}
-
-export interface DistrictMeasure {
-  key: string;
-  topicSlug: string;
-  label: string;
-  /** The estimate, or null when only a range can be given. */
-  formattedValue: string | null;
-  formattedRange: string | null;
-  isExact: boolean;
-  status: PeerStatus;
-  statusLabel: string;
-  formattedMedian: string;
-  value: number | null;
-  low: number | null;
-  high: number | null;
-  median: number | null;
-  p25: number | null;
-  p75: number | null;
-  plainSentence: string;
-}
-
-export interface DistrictDetailResponse extends DistrictSummary {
-  congress: number;
-  year: number;
-  availableYears: number[];
-  /** True when the election was held under older district lines. */
-  usesLaterLines: boolean;
-  /** The offices whose reports make up the numbers. `whole` is a state with one district. */
-  offices: { kind: 'county' | 'town' | 'whole'; count: number | null; splitCount: number | null };
-  /** Counties with adults in the district, most adults first. Rates are for the whole county. */
-  counties: Array<{
-    fips: string;
-    name: string;
-    /** The share of the district's adults who live in this county. */
-    shareOfDistrict: number;
-    /** The share of the county's adults who live in this district. */
-    shareOfCounty: number;
-    mailRejectionRate: number | null;
-    purgeRate: number | null;
-    /** The numbers as a table writes them, with the reason where one is missing. */
-    shown: Record<string, string>;
-  }>;
-  measures: DistrictMeasure[];
-  neighbors: DistrictSummary[];
 }
 
 export interface ElectionResultsResponse {
@@ -618,6 +572,20 @@ export interface ComparedFile {
   rows: string[];
 }
 
+/** What offices wrote into the survey about the questions behind a box's numbers. */
+export interface OfficeComment {
+  /** The survey's numbers for the questions, such as "A9" or "B5 to B8". */
+  questions: string;
+  /** What the questions are about. */
+  topic: string;
+  /** The comment as the office wrote it. */
+  words: string;
+  /** The offices of this page with these words. Empty where the page is about one office. */
+  offices: string[];
+  /** How many offices of the state have the same words there, these included. */
+  alike: number;
+}
+
 /** What a place's page says about its inconsistent numbers. */
 export interface InconsistentNumbers {
   /** What is wrong, and what the page does about it. */
@@ -627,6 +595,8 @@ export interface InconsistentNumbers {
   reasons: string[];
   /** The office's answers to related questions in the same survey. */
   answers?: string | null;
+  /** What the offices wrote about these numbers in the same survey. */
+  comments?: OfficeComment[];
   /** The places whose inconsistent numbers are in this total. */
   towns?: Array<{ name: string; path: string }>;
   /** Where to look the numbers up. */
@@ -650,6 +620,8 @@ export interface UnusualNumbers {
   numbers: InconsistentNumber[];
   /** What we found for the numbers that we read one by one. */
   reasons: string[];
+  /** What the offices wrote about these numbers in the same survey. */
+  comments?: OfficeComment[];
   /** The offices behind a county or a state, with the numbers' names. */
   places: Array<{ name: string; path: string | null; numbers: string }>;
   /** Where to look the numbers up. */

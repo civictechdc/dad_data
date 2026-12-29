@@ -27,6 +27,7 @@ function makeOffice(overrides: Partial<Office> = {}): Office {
     countyFips: '55001',
     statewide: false,
     held: new Set(),
+    heldInCounty: new Set(),
     heldInState: new Set(),
     official: new Set(),
     replaced: {},

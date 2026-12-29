@@ -38,6 +38,20 @@
       "eavs"
     ]
   },
+  "cd_zcta_manski_bounds": {
+    "limitations": [
+      "Covers the 50 states, D.C. and Puerto Rico. American Samoa, Guam, the Northern Mariana Islands and the U.S. Virgin Islands lack 2020 Census block files.",
+      "Because ZIP code areas cross congressional district lines, these figures give the lowest and highest values possible rather than a single estimate.",
+      "Weights use voting-age adults from the 2020 Census and leave out open-water areas.",
+      "Housing department disagreement flags come from the third-quarter 2026 ZIP-to-district file."
+    ],
+    "publishers": [
+      "census_blocks",
+      "census_districts",
+      "census_relationships",
+      "hud"
+    ]
+  },
   "census_rdo_2027_bef_cd120_sld26": {
     "title": "Census blocks in new congressional and legislative districts",
     "description": "Shows which 120th Congress district and 2026 state legislative districts each 2020 census block falls in. From the Census Bureau.",
@@ -363,6 +377,67 @@
       "md_voters",
       "co_voters",
       "eric"
+    ]
+  },
+  "federal_election_authority_anchors": {
+    "title": "Federal election laws, agencies and survey approvals",
+    "description": "Reference list linking election datasets here to verified federal laws, regulations, agencies and Paperwork Reduction Act survey approval numbers.",
+    "row_meaning": "One verified federal legal, agency or survey-approval anchor.",
+    "limitations": [
+      "Includes only federal authorities verified against the RefSpec reference catalog.",
+      "This is a reference list of citations, not legal advice."
+    ],
+    "publishers": [
+      "refspec"
+    ]
+  },
+  "federal_voting_judges_summary": {
+    "limitations": [
+      "Covers federal trial and appeals courts under Article III of the Constitution. American Samoa, Guam, the Northern Mariana Islands and the U.S. Virgin Islands have territorial courts and no district bench rows here.",
+      "Supreme Court Database records carry noncommercial terms and are left out of this table.",
+      "Appeals court judge counts cover an entire multi-state circuit and repeat on every state in that circuit. Never add them across states.",
+      "Case rows whose circuit code was left blank appear under an unknown circuit label and stay separate from bench counts."
+    ],
+    "publishers": [
+      "fjc"
+    ]
+  },
+  "federated_cisa_dotgov_coverage": {
+    "title": "Verified .gov domains by county and town",
+    "description": "How many official .gov domains are registered to each county, independent city, or matched New England and Wisconsin municipality, from the Cybersecurity and Infrastructure Security Agency.",
+    "row_meaning": "One county, independent city, or matched town.",
+    "limitations": [
+      "Counts registered .gov domains only and does not measure website security or official standing.",
+      "Many local election offices share a county or town domain or use .us, .org, or state portals, so zero means no matched .gov domain.",
+      "No personal names or e-mail addresses are included."
+    ],
+    "publishers": [
+      "cisa_dotgov"
+    ]
+  },
+  "federated_irs_election_finance": {
+    "title": "Election nonprofits and political groups reported to the IRS",
+    "description": "Annual revenue, spending, grants, and political contributions reported to the IRS by selected election-focused charities and Section 527 political organizations.",
+    "row_meaning": "One tax-exempt or political organization in one tax year and filing stream.",
+    "limitations": [
+      "Charity rows cover only selected election and civic organizations, not every nonprofit.",
+      "Amended tax returns replace earlier filings for the same year, and all officer, donor and street-address details are left out."
+    ],
+    "publishers": [
+      "irs_990",
+      "irs_527"
+    ]
+  },
+  "federated_openstates_summary": {
+    "title": "Active state officials and election committees",
+    "description": "Counts of active state legislators, state executives, and legislative committees handling elections, voting, or redistricting in each state, D.C. and Puerto Rico, from OpenStates.",
+    "row_meaning": "One state, D.C. or Puerto Rico.",
+    "limitations": [
+      "Covers the 50 states, D.C. and Puerto Rico. American Samoa, Guam, the Northern Mariana Islands and the U.S. Virgin Islands are not included.",
+      "Excludes federal Congress and retired officials, and holds no personal contact details."
+    ],
+    "publishers": [
+      "openstates"
     ]
   },
   "fl_2012_2016_evid_5min_checkins": {
@@ -724,6 +799,7 @@
       "sc_ballots",
       "tx_voters",
       "courtlistener",
+      "fjc",
       "umich",
       "sentencing",
       "urban"
@@ -735,7 +811,7 @@
       "Offices whose mail numbers contradict each other aren't in the mail rates.",
       "Ballot records come from a few places that publish them. They don't represent the country.",
       "A ballot record counts each contest on a ballot, so its totals are higher than the number of voters.",
-      "Districts in the territories aren't included.",
+      "Non-voting delegate districts in the territories are included where the federal survey has usable counts.",
       "Clark County, Nevada's ballot records come from a copy that we saved on December 24, 2026, because the county's site asks programs to stay out."
     ],
     "publishers": [
@@ -788,6 +864,16 @@
     ],
     "publishers": [
       "mcdonald"
+    ]
+  },
+  "me_absentee_panel_cohorts": {
+    "limitations": [
+      "Covers Maine only, split by party, status reason and snapshot date from the state's absentee ballot files.",
+      "Never add these counts to Maine's official county absentee totals, because both track the same ballots.",
+      "Groups under 11 ballots are hidden, along with other cells that could reveal them by subtraction. Visible counts may not add up to a county total."
+    ],
+    "publishers": [
+      "me_ballots"
     ]
   },
   "medsl_countypres_clean": {
@@ -853,6 +939,16 @@
     ],
     "publishers": [
       "nc_ballots"
+    ]
+  },
+  "nv_washoe_mail_cure_transit": {
+    "limitations": [
+      "Covers Washoe County, Nevada only, with signature-fix counts, days from mailing to return, and military or overseas ballot counts.",
+      "Days from mailing to return include the time a ballot sat at a voter's home, not mail delivery time alone.",
+      "Groups under 11 records are hidden, along with other cells that could reveal them by subtraction. Visible counts may not add up to the county total."
+    ],
+    "publishers": [
+      "washoe"
     ]
   },
   "openfema_disasters": {
@@ -967,7 +1063,7 @@
   },
   "purcell_litigation_cases": {
     "title": "Lawsuits over voting and elections",
-    "description": "Election and voting rights cases from four public trackers, with the court, any emergency request, and signs that the closeness of the election mattered. Links to court orders where available. Cases may be missing.",
+    "description": "Election and voting rights cases from four public trackers, with the court, any emergency request, and whether the case mentions the rule that courts shouldn't change election rules close to an election. Links to court orders where available. Cases may be missing.",
     "row_meaning": "One lawsuit.",
     "limitations": [
       "One case can appear in several trackers, so counting rows overstates the number of lawsuits.",
@@ -1079,6 +1175,19 @@
     ],
     "publishers": [
       "census_acs"
+    ]
+  },
+  "state_election_legislation": {
+    "limitations": [
+      "An introduced bill is not enacted law, so the table counts the two apart.",
+      "LegiScan and the National Conference of State Legislatures choose election bills by different rules, so the table has both counts and their difference.",
+      "LegiScan's numbers put all bills of a two-year session in its first year. In a state with such sessions, one year can look very busy and the next almost empty.",
+      "Federal Congress rows appear under US with an empty state code and no state-legislature counts from the National Conference of State Legislatures.",
+      "Territories are not covered, and an empty cell means a source has no count for that year, not zero bills."
+    ],
+    "publishers": [
+      "legiscan",
+      "bills"
     ]
   },
   "street_50state_sigrej_2010_2022": {
@@ -1202,8 +1311,8 @@
   },
   "timeseries": {
     "limitations": [
-      "Local offices reported these numbers themselves, and some conflict with other records. They are here as reported. The table of inconsistent numbers (survey_inconsistent_numbers) lists the ones we found, with the evidence.",
-      "The government's file has some numbers on the wrong office's row, and it mixes up zeros and missing answers in 2006. We put these right. The table of changed numbers (survey_changed_values) lists each one, with the number as the government has it. A few answers in words were on the wrong row too, and the table of moved words (survey_changed_words) lists those.",
+      "Local offices reported these numbers themselves, and some conflict with other records. We leave those as the offices reported them. The table of inconsistent numbers (survey_inconsistent_numbers) lists the ones we found, with the evidence.",
+      "We changed only numbers that went wrong in the government's file: those on the wrong office's row, the totals that add them up, and the zeros and missing answers that it mixes up in 2006. The table of changed numbers (survey_changed_values) lists each one, with the number as the government has it. A few answers in words were on the wrong row too, and the table of moved words (survey_changed_words) lists those.",
       "An empty cell means the office gave no number. It doesn't mean zero.",
       "In some early years, a zero can also mean that the number is missing.",
       "Questions and definitions change over time, so check a jump before you call it a trend.",
@@ -1405,6 +1514,28 @@
       "The election-night reporting flag shows whether all participating precincts reported results for every archived contest. It does not show whether officials certified the results after the canvass."
     ],
     "publishers": ["state_county_cvrs", "third_party_cvr_mirrors", "official_enr_and_reports"]
+  },
+  "stage_reconciliation_county": {
+    "title": "How do votes compare with ballots and turnout?",
+    "description": "Compare reported votes with ballot counts for the most widely voted race or across all races, and with turnout from the federal election survey. A ratio of 1 means the two counts agree.",
+    "row_meaning": "One kind of contest in a county, city or state for one election date, election type and kind of source.",
+    "limitations": [
+      "The archive covers some elections in 22 states and includes unofficial election-night results. Never add rows across sources or contest types. They can cover the same ballots.",
+      "We compare one candidate race with the top race or survey turnout only for a general election with one known date. We leave comparisons blank when voting methods could cover different races or when ballot totals are hidden for privacy.",
+      "Equal numbers of contests do not prove the races match. A voter can skip a race, and ballot records can cover only part of an election. A gap above 5% calls for review.",
+      "North Carolina adds small random changes to precinct reports to protect voters. The flag alone cannot explain a particular gap."
+    ],
+    "publishers": ["official_enr_and_reports", "state_county_cvrs", "third_party_cvr_mirrors", "eavs"]
+  },
+  "ut_nvra_panel_cohorts": {
+    "limitations": [
+      "Covers Utah only, split by snapshot date and voter-removal reason.",
+      "Never add these counts to Utah's official monthly voter-removal totals, because both track the same removals.",
+      "Groups under 11 removals are hidden, along with other cells that could reveal them by subtraction. Visible counts may not add up to a county total."
+    ],
+    "publishers": [
+      "ut_ballots"
+    ]
   },
   "verified_voting_2024": {
     "title": "Voting equipment used in 2024",

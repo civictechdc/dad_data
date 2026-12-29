@@ -1,0 +1,54 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:eac_eavs_2026_crosswalk",
+  "version": "1.0.0",
+  "name": "2024 to 2026 EAVS instrument crosswalk and double-count guards",
+  "status": "active",
+  "description": {
+    "purpose": "Maps verified 2024 EAVS Section A items whose definitions move, merge, or retire in the 2026 EAVS instrument (OMB Control No. 3265-0006; Federal Register 2026-00303 / EAC-2026-0001 60-day notice and 2026-07930 / EAC-2026-0166 30-day notice), documenting the A9.5/A10a automatic-registration double-count guard, A10c-to-A10b/A11b merge, and A11k/A13 -66 retirements.",
+    "limitations": "Covers only verified structural breaks anchored to Federal Register 2026-00303 (91 FR 1179, 2026-01-12), Federal Register 2026-07930 (91 FR 21802, 2026-04-23), sources/survey_lists.csv, and answers/tables/continuity_series_state.sql. Unchanged items are omitted rather than guessing unverified sub-item suffixes."
+  },
+  "authoritativeDefinitions": [
+    {"type": "canonicalUrl", "url": "https://www.federalregister.gov/documents/2026/01/12/2026-00303/agency-information-collection-activities-proposals-submissions-and-approvals-2026-election"},
+    {"type": "canonicalUrl", "url": "https://www.federalregister.gov/documents/2026/04/23/2026-07930/agency-information-collection-activities-2026-election-administration-and-voting-survey"}
+  ],
+  "servers": [
+    {
+      "server": "list",
+      "type": "local",
+      "path": "sources/eac_eavs_2026_crosswalk.csv",
+      "format": "csv",
+      "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv"}}]
+    }
+  ],
+  "schema": [
+    {
+      "id": "eac_eavs_2026_crosswalk",
+      "name": "eac_eavs_2026_crosswalk",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
+      "quality": [
+        {"id": "rows", "type": "library", "metric": "rowCount", "mustBeGreaterOrEqualTo": 10, "description": "Covers the verified 2024-to-2026 Section A breaks."},
+        {"id": "retired_uses_sentinel_66", "description": "Every retired item must declare sentinel -66 (not asked).", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT * FROM ${object} WHERE change_kind = 'retired_not_asked' AND retired_sentinel_code IS DISTINCT FROM -66) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}
+      ],
+      "properties": [
+        {"name": "timeseries_column", "logicalType": "string", "physicalType": "Utf8", "description": "Stable EAVS time-series column stem from sources/timeseries.json.", "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "eavs_2024_code", "logicalType": "string", "physicalType": "Utf8", "description": "2024 EAVS item code or verified Section A group.", "required": true},
+        {"name": "eavs_2026_draft_code_0001", "logicalType": "string", "physicalType": "Utf8", "description": "2026 60-day draft code under docket EAC-2026-0001 (FR 2026-00303), or RETIRED.", "required": true},
+        {"name": "eavs_2026_final_code_0166", "logicalType": "string", "physicalType": "Utf8", "description": "2026 30-day final submission code under docket EAC-2026-0166 (FR 2026-07930), or RETIRED.", "required": true},
+        {"name": "change_kind", "logicalType": "string", "physicalType": "Utf8", "logicalTypeOptions": {"pattern": "^(moved_to_subset_nonadditive|reabsorbed_avr_from_2024|merged_into_peer|reabsorbed_peer_from_2024|retired_not_asked)$"}, "description": "Category of cross-cycle instrument change.", "required": true},
+        {"name": "last_year_in_additive_list", "logicalType": "integer", "physicalType": "Int64", "description": "Last survey year in which this column adds into its parent total (2024 when retired or moved to a non-additive subset).", "transformLogic": "whole(raw.last_year_in_additive_list)"},
+        {"name": "double_count_risk", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether summing this item with its peer in 2026 would double-count voters.", "required": true, "transformLogic": "yes(raw.double_count_risk)"},
+        {"name": "retired_sentinel_code", "logicalType": "integer", "physicalType": "Int64", "description": "EAVS missingness sentinel (-66 not asked) for retired items, empty when still asked.", "transformLogic": "whole(raw.retired_sentinel_code)"},
+        {"name": "omb_control_number", "logicalType": "string", "physicalType": "Utf8", "logicalTypeOptions": {"pattern": "^[0-9]{4}-[0-9]{4}$"}, "description": "OMB Paperwork Reduction Act control number (3265-0006).", "required": true},
+        {"name": "fr_60day_doc_number", "logicalType": "string", "physicalType": "Utf8", "description": "Federal Register document number for the 60-day PRA notice (2026-00303).", "required": true},
+        {"name": "fr_60day_docket", "logicalType": "string", "physicalType": "Utf8", "description": "Regulations.gov docket ID for the 60-day notice (EAC-2026-0001).", "required": true},
+        {"name": "fr_30day_doc_number", "logicalType": "string", "physicalType": "Utf8", "description": "Federal Register document number for the 30-day PRA notice (2026-07930).", "required": true},
+        {"name": "fr_30day_docket", "logicalType": "string", "physicalType": "Utf8", "description": "Regulations.gov docket ID for the 30-day notice (EAC-2026-0166).", "required": true},
+        {"name": "continuity_rule", "logicalType": "string", "physicalType": "Utf8", "description": "Plain-English cross-cycle rule preventing silent breaks or double-counting.", "required": true}
+      ]
+    }
+  ]
+}

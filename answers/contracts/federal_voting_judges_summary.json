@@ -1,0 +1,68 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:federal_voting_judges_summary",
+  "version": "1.0.0",
+  "name": "Voting-rights lawsuits and federal judges by state and year",
+  "status": "active",
+  "description": {
+    "purpose": "Voting-rights lawsuits filed in federal trial courts each year, next to the number of judges on the trial and appeals courts and the party of the president who appointed them.",
+    "limitations": "Strictly U.S. government public-domain Federal Judicial Center data only (derived from purcell_litigation_cases rows with source_feed='fjc_idb_nos_441' and federated_fjc_judges); Supreme Court Database (SCDB, CC BY-NC 3.0 US) records are excluded from this CC BY 4.0 table and stay federated via catalog.json peers. Unmatched case keys (such as rows with blank CIRCUIT labeled 'UNKNOWN' or territorial Article IV courts without Article III district bench rows) stay visible with has_fjc_district_bench_row=False. Circuit-level appellate bench columns (circuit_*) repeat the multi-state circuit bench across every state in that circuit and MUST NEVER be summed across states."
+  },
+  "schema": [
+    {
+      "id": "federal_voting_judges_summary",
+      "name": "federal_voting_judges_summary",
+      "physicalName": "federal_voting_judges_summary.parquet",
+      "logicalType": "object",
+      "physicalType": "parquet",
+      "dataGranularityDescription": "One state and federal judicial circuit in one calendar year.",
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "federal_circuit", "logicalType": "string", "physicalType": "Utf8", "description": "Federal judicial circuit code ('1'..'11', 'DC', or 'UNKNOWN' when omitted on an unmatched case filing).", "required": true, "primaryKey": true, "primaryKeyPosition": 2, "logicalTypeOptions": {"pattern": "^([1-9]|10|11|DC|UNKNOWN)$"}},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 3},
+        {"name": "fjc_voting_cases_filed_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Count of FJC Integrated Database civil voting-rights cases (NOS=441) filed in this state, circuit, and year.", "required": true},
+        {"name": "fjc_voting_cases_terminated_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Count of those filed FJC NOS=441 voting-rights cases that have a recorded closing date.", "required": true},
+        {"name": "purcell_fjc_case_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Count of purcell_litigation_cases rows from source_feed='fjc_idb_nos_441' in this state, circuit, and year.", "required": true},
+        {"name": "purcell_fjc_mentioned_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Count of fjc_idb_nos_441 litigation rows flagged as mentioning the Purcell principle.", "required": true},
+        {"name": "purcell_fjc_emergency_relief_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Count of fjc_idb_nos_441 litigation rows flagged as requesting or involving emergency relief.", "required": true},
+        {"name": "has_fjc_district_bench_row", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when an Article III federal district bench snapshot from federated_fjc_judges matched this state, circuit, and year.", "required": true},
+        {"name": "district_active_judge_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Active Article III U.S. District Court judges serving in this state on Election Day of Year."},
+        {"name": "district_senior_judge_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Senior-status Article III U.S. District Court judges serving in this state on Election Day of Year."},
+        {"name": "district_total_serving_judge_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Total active plus senior Article III U.S. District Court judges serving in this state on Election Day of Year."},
+        {"name": "district_active_dem_appointed_share", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "description": "Share of active U.S. District Court judges in this state appointed by a Democratic president (0 to 1; left empty when no active judges)."},
+        {"name": "district_active_rep_appointed_share", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "description": "Share of active U.S. District Court judges in this state appointed by a Republican president (0 to 1; left empty when no active judges)."},
+        {"name": "district_senior_status_transitions_in_year", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "U.S. District Court judges in this state assuming senior status during Year."},
+        {"name": "district_vacancy_events_in_year", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Active-seat U.S. District Court vacancy or senior-status transition events in this state during Year."},
+        {"name": "circuit_active_judge_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Active Article III judges on the U.S. Court of Appeals for this federal_circuit (circuit-wide context repeated across states in the circuit; non-summable)."},
+        {"name": "circuit_senior_judge_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Senior-status Article III judges on the U.S. Court of Appeals for this federal_circuit (circuit-wide context; non-summable)."},
+        {"name": "circuit_active_dem_appointed_share", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "description": "Share of active U.S. Court of Appeals judges for this circuit appointed by a Democratic president (circuit-wide context; non-summable)."},
+        {"name": "circuit_active_rep_appointed_share", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "description": "Share of active U.S. Court of Appeals judges for this circuit appointed by a Republican president (circuit-wide context; non-summable)."},
+        {"name": "data_license", "logicalType": "string", "physicalType": "Utf8", "description": "Public-domain U.S. government reuse terms; guarantees zero CC BY-NC 3.0 US SCDB records.", "required": true, "logicalTypeOptions": {"pattern": "^Public domain, as a U\\.S\\. government work$"}}
+      ],
+      "quality": [
+        {
+          "id": "row_count",
+          "type": "library",
+          "metric": "rowCount",
+          "mustBeGreaterOrEqualTo": 100,
+          "description": "At least 100 state-circuit-year rows."
+        },
+        {
+          "id": "fjc_judge_counts_fit",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE (has_fjc_district_bench_row AND (district_active_judge_count IS NULL OR district_senior_judge_count IS NULL OR district_total_serving_judge_count IS NULL OR district_active_judge_count + district_senior_judge_count <> district_total_serving_judge_count)) OR (NOT has_fjc_district_bench_row AND district_total_serving_judge_count IS NOT NULL) OR fjc_voting_cases_terminated_count > fjc_voting_cases_filed_count",
+          "mustBe": 0,
+          "description": "District active + senior counts equal total serving when matched, and terminated cases never exceed filed cases."
+        },
+        {
+          "id": "fjc_party_shares_fit",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE (district_active_dem_appointed_share IS NOT NULL AND district_active_rep_appointed_share IS NOT NULL AND district_active_dem_appointed_share + district_active_rep_appointed_share > 1.0001) OR (circuit_active_dem_appointed_share IS NOT NULL AND circuit_active_rep_appointed_share IS NOT NULL AND circuit_active_dem_appointed_share + circuit_active_rep_appointed_share > 1.0001)",
+          "mustBe": 0,
+          "description": "Democratic plus Republican appointing-president shares never exceed 1.0."
+        }
+      ]
+    }
+  ]
+}

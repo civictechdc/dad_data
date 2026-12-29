@@ -230,10 +230,12 @@ export interface RowChoice {
   year?: number;
   /** Only the rows about these survey questions. */
   questions?: readonly string[];
+  /** Only the rows that `keeps` lets through, which looks at the columns in `needs`. The name tells this read from others. */
+  only?: { name: string; needs: readonly string[]; keeps: (row: Record<string, unknown>) => boolean };
 }
 
 /** Names one read of a table: the table, the columns and, if only some were asked for, the rows. */
-export function tableKey(tableName: string, columns?: string[], { year, questions }: RowChoice = {}): string {
+export function tableKey(tableName: string, columns?: string[], { year, questions, only }: RowChoice = {}): string {
   const key = columns && columns.length > 0 ? `${tableName}::${columns.join(',')}` : tableName;
-  return [key, ...(year === undefined ? [] : [year]), ...(questions ? [questions.join(',')] : [])].join('::');
+  return [key, ...(year === undefined ? [] : [year]), ...(questions ? [questions.join(',')] : []), ...(only ? [only.name] : [])].join('::');
 }

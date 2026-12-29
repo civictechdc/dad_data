@@ -113,7 +113,7 @@ const electionRecords = Object.entries(catalogSettings.added)
   });
 
 test('Election records appear once in the library and under their published topics, including partial releases', () => {
-  assert.equal(electionRecords.length, 4);
+  assert.equal(electionRecords.length, 5);
   for (const datasets of [electionRecords, ...electionRecords.map((table) => [table]), []]) {
     const catalog = makeCatalog(datasets);
     const expected = datasets.map((d) => d.alias).sort();
@@ -164,7 +164,7 @@ test('Election record links follow each published table’s place keys without t
 
 test('Election record titles, row descriptions and warnings use reader language and keep machine names in links', () => {
   const internal = /forensics|[a-z0-9]+_[a-z0-9_]+/i;
-  for (const planted of ['CVR Forensics', 'trust_lane', 'partial_cvr_coverage', 'is_certified_complete']) {
+  for (const planted of ['CVR Forensics', 'trust_lane', 'partial_cvr_coverage', 'all_precincts_reported']) {
     assert.match(planted, internal);
   }
   for (const table of electionRecords) {

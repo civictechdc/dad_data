@@ -26,8 +26,12 @@ from r2_silver_intake.cli.silver_gold_rollup_schemas import (
     _RECON_RANK,
     _TRUST_RANK,
     _YEAR_IN_JSON_RE,
+    COVERAGE_ENR_ALL_PRECINCTS_REPORTED_COL,
     COVERAGE_SCHEMA,
+    ENR_ALL_PRECINCTS_REPORTED_COL,
     ENR_BALLOT_MODE_SCHEMA,
+    LEGACY_ENR_ALL_PRECINCTS_REPORTED_COL,
+    read_reporting_flag,
 )
 from r2_silver_intake.intake.gold_bridge import infer_source_trust, resolve_silver_geo
 from r2_silver_intake.intake.gold_bridge_cycle import (
@@ -366,7 +370,7 @@ def _build_enr_rollup(
             FIRST(precincts_reported ORDER BY fully_reported, precincts_participating DESC,
                   CASE WHEN fully_reported THEN -precincts_reported ELSE precincts_reported END
                   NULLS LAST) AS precincts_reported,
-            BOOL_AND(fully_reported) AS is_certified_complete,
+            BOOL_AND(fully_reported) AS all_precincts_reported,
             CAST(COUNT(DISTINCT source_r2_key) AS BIGINT) AS source_r2_key_count
         FROM _enr_clean
         GROUP BY 1, 2, 3, 4, 5, 6, 7, 8
@@ -392,7 +396,7 @@ def _build_enr_rollup(
                 "n_contests": int(r[12]),
                 "precincts_participating": int(r[13]) if r[13] is not None else None,
                 "precincts_reported": int(r[14]) if r[14] is not None else None,
-                "is_certified_complete": bool(r[15]),
+                ENR_ALL_PRECINCTS_REPORTED_COL: bool(r[15]),
                 "source_r2_key_count": int(r[16]),
             }
             for r in enr_rows
@@ -581,7 +585,7 @@ def _build_coverage_rollup(
                 "cvr_residual_reporting_mode": None,
                 "cvr_reconciliation_grade": None,
                 "has_enr": False,
-                "enr_is_certified_complete": False,
+                COVERAGE_ENR_ALL_PRECINCTS_REPORTED_COL: False,
                 "enr_has_ballot_modes": False,
                 "official_pdf_doc_count": 0,
                 "official_audit_pdf_count": 0,
@@ -634,9 +638,14 @@ def _build_coverage_rollup(
         b = _ensure_bucket(
             pk, row["county_fips_2022"], str(row["geo_grain"]), str(row["canonical_geo_label"])
         )
-        b["enr_is_certified_complete"] = (
-            not b["has_enr"] or b["enr_is_certified_complete"]
-        ) and row["is_certified_complete"] is True
+        row_all_reported = read_reporting_flag(
+            row,
+            ENR_ALL_PRECINCTS_REPORTED_COL,
+            LEGACY_ENR_ALL_PRECINCTS_REPORTED_COL,
+        )
+        b[COVERAGE_ENR_ALL_PRECINCTS_REPORTED_COL] = (
+            not b["has_enr"] or b[COVERAGE_ENR_ALL_PRECINCTS_REPORTED_COL]
+        ) and row_all_reported
         b["has_enr"] = True
         if str(row["vote_type_canonical"]) != "all_modes_unsplit":
             b["enr_has_ballot_modes"] = True

@@ -1,0 +1,120 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import type { CoreStore, CountyYearRecord } from './core-store.js';
+import type { Metric } from './offices.js';
+import { allMailByState, compareWithSimilar, compareWithStates, mailingEveryone } from './peers.js';
+import { sayEveryoneMailed } from './place-notes.js';
+
+const share = (value: number) => ({ value, numerator: value * 1000, denominator: 1000, missing: null }) as unknown as Metric;
+
+/** Twelve places in California that mail everyone a ballot, twelve in Texas that don't, alike in all else. */
+function counties(): CountyYearRecord[] {
+  const of = (stateAbbr: string, code: number, lifAllMail: boolean, value: number) =>
+    Array.from({ length: 12 }, (_, i) => ({
+      fips: `${code}${String(i).padStart(3, '0')}`,
+      year: 2024,
+      stateAbbr,
+      lifAllMail,
+      groupVoters: 50_000,
+      ruralPct: 0.2,
+      rates: { mail_return_rate: share(value + i / 1000), mail_rejection_rate: share(value + i / 1000) },
+    }));
+  return [...of('CA', 6, true, 0.6), ...of('TX', 48, false, 0.9)] as unknown as CountyYearRecord[];
+}
+
+const storeOf = (all: CountyYearRecord[]) =>
+  ({
+    countiesByYear: new Map([[2024, all]]),
+    statesByAbbr: new Map(['CA', 'TX'].map((abbr) => [abbr, { abbr, isTerritory: false }])),
+  }) as unknown as CoreStore;
+
+test('the share of mail ballots sent back is compared only among places that mail everyone one, or among the rest', () => {
+  const all = counties();
+  const store = storeOf(all);
+  for (const [rec, typical] of [[all[0]!, 0.606], [all[12]!, 0.906]] as const) {
+    const cmp = compareWithSimilar(store, rec, 'mail_return_rate');
+    assert.equal(cmp.peerCount, 11);
+    assert.equal(cmp.peerMedian, typical);
+  }
+  // How many were rejected doesn't depend on who got one, so every similar county counts.
+  assert.equal(compareWithSimilar(store, all[0]!, 'mail_rejection_rate').peerCount, 23);
+});
+
+test('a state that mails everyone a ballot is compared with the states that do the same, if there are enough', () => {
+  const states = Array.from({ length: 24 }, (_, i) => `S${i}`);
+  const all = states.map((stateAbbr, i) => ({ stateAbbr, lifAllMail: i < 12 })) as unknown as CountyYearRecord[];
+  const store = storeOf(all);
+  const metrics = new Map(states.map((abbr, i) => [abbr, share(i < 12 ? 0.6 : 0.9)]));
+  assert.equal(compareWithStates(store, 'S0', 2024, 'mail_return_rate', 0.6, metrics).peerMedian, 0.6);
+  assert.equal(compareWithStates(store, 'S20', 2024, 'mail_return_rate', 0.9, metrics).peerMedian, 0.9);
+  assert.equal(compareWithStates(store, 'S0', 2024, 'purge_rate', 0.6, metrics).peerCount, 23);
+
+  const few = storeOf(all.map((c, i) => ({ ...c, lifAllMail: i < 8 })));
+  assert.equal(compareWithStates(few, 'S0', 2024, 'mail_return_rate', 0.6, metrics).status, 'no_comparison');
+});
+
+test('a state counts as mailing everyone a ballot only if the law says so for all of it', () => {
+  const of = (stateAbbr: string, lifAllMail: boolean | null) => ({ stateAbbr, lifAllMail });
+  const store = storeOf([of('CA', true), of('CA', true), of('MT', true), of('MT', false), of('TX', null)] as unknown as CountyYearRecord[]);
+  assert.deepEqual([...mailingEveryone(store, 2024)], ['CA']);
+  assert.deepEqual([...mailingEveryone(store, 1990)], []);
+});
+
+test('unknown all-mail law (null) never compares with opt-in mail, and statewide-only states use lawPanelByStateYear', () => {
+  const base = counties();
+  const withUnknown = [
+    ...base,
+    {
+      fips: '41001',
+      year: 2024,
+      stateAbbr: 'OR',
+      lifAllMail: null,
+      groupVoters: 50_000,
+      ruralPct: 0.2,
+      rates: { mail_return_rate: share(0.55), mail_rejection_rate: share(0.01) },
+    },
+  ] as unknown as CountyYearRecord[];
+  const countyStore = storeOf(withUnknown);
+  const unknownCounty = withUnknown.at(-1)!;
+  assert.equal(compareWithSimilar(countyStore, unknownCounty, 'mail_return_rate').status, 'no_comparison');
+  assert.equal(compareWithSimilar(countyStore, base[12]!, 'mail_return_rate').peerCount, 11, 'null county must not join opt-in peers');
+  assert.equal(compareWithSimilar(countyStore, unknownCounty, 'mail_rejection_rate').peerCount, 24);
+
+  const states = Array.from({ length: 12 }, (_, i) => `S${i}`);
+  const optInRows = states.map((stateAbbr) => ({ stateAbbr, lifAllMail: false })) as unknown as CountyYearRecord[];
+  const akStore = {
+    countiesByYear: new Map([[2024, optInRows]]),
+    statesByAbbr: new Map([...states, 'AK', 'WA'].map((abbr) => [abbr, { abbr, isTerritory: false }])),
+    lawPanelByStateYear: new Map([
+      ['2024:AK', { tpm_mail_automatic: 'none', covi_no_all_mail_voting: 1 }],
+      ['2024:WA', { tpm_mail_automatic: 'ballots_mailed', covi_no_all_mail_voting: 0 }],
+    ]),
+  } as unknown as CoreStore;
+  const metrics = new Map([...states, 'AK', 'WA'].map((abbr) => [abbr, share(0.8)]));
+  assert.equal(allMailByState(akStore, 2024).get('AK'), false);
+  assert.equal(allMailByState(akStore, 2024).get('WA'), true);
+  assert.equal(compareWithStates(akStore, 'AK', 2024, 'mail_return_rate', 0.8, metrics).peerCount, 12);
+  // Missing law-panel row (e.g. 2014) stays null and returns no_comparison.
+  assert.equal(allMailByState(akStore, 2014).get('AK'), null);
+  assert.equal(compareWithStates(akStore, 'AK', 2014, 'mail_return_rate', 0.8, metrics).status, 'no_comparison');
+  // Partial/null state rows never join opt-in peers either.
+  const mixed = storeOf([...optInRows, { stateAbbr: 'DC', lifAllMail: null } as unknown as CountyYearRecord]);
+  const mixedMetrics = new Map([...states, 'DC'].map((abbr) => [abbr, share(0.8)]));
+  assert.equal(compareWithStates(mixed, 'DC', 2024, 'mail_return_rate', 0.8, mixedMetrics).status, 'no_comparison');
+  assert.equal(compareWithStates(mixed, 'S0', 2024, 'mail_return_rate', 0.8, mixedMetrics).peerCount, 11);
+});
+
+test('sayEveryoneMailed omits the peer-count sentence when the county itself had too few ballots', () => {
+  assert.equal(
+    sayEveryoneMailed({ plainSentence: '12 of 20 returned. That is too few to compare.', peerMedian: null }, true),
+    '12 of 20 returned. That is too few to compare. Every voter here is mailed a ballot, so many go unused.',
+  );
+  assert.equal(
+    sayEveryoneMailed({ plainSentence: '600 of 1,000 returned.', peerMedian: null }, false),
+    '600 of 1,000 returned. Every voter here is mailed a ballot, so many go unused. Too few similar places do the same to compare it with.',
+  );
+  assert.equal(
+    sayEveryoneMailed({ plainSentence: '600 of 1,000 returned.', peerMedian: 0.6 }, false),
+    '600 of 1,000 returned. Every voter here is mailed a ballot, so many go unused. We compare it only with places that do the same.',
+  );
+});

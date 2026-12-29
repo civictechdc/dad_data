@@ -360,7 +360,7 @@
         {"name": "mail_com", "logicalType": "string", "physicalType": "Utf8", "description": "The office's comments on mail ballots, in its own words."},
         {"name": "mail_trans_perm", "logicalType": "integer", "physicalType": "Int64", "description": "Mail ballots sent to voters who signed up to get one for every election."},
         {"name": "mail_trans_perm_com", "logicalType": "string", "physicalType": "Utf8", "description": "The office's comments on permanent mail voters, in its own words."},
-        {"name": "dropbox_tot", "logicalType": "integer", "physicalType": "Int64", "description": "Drop boxes for mail ballots, each counted once. From 2022 on."},
+        {"name": "dropbox_tot", "logicalType": "integer", "physicalType": "Int64", "description": "Drop boxes for mail ballots, each counted once. Some offices, such as all of Virginia's, include a box at each polling place on Election Day, so the number for early voting (dropbox_ev_tot) is better for comparing places. From 2022 on."},
         {"name": "dropbox_com", "logicalType": "string", "physicalType": "Utf8", "description": "The office's comments on drop boxes, in its own words. From 2022 on."},
         {"name": "dropbox_ed_tot", "logicalType": "integer", "physicalType": "Int64", "description": "Drop boxes used on Election Day. From 2022 on."},
         {"name": "dropbox_ed_eo", "logicalType": "integer", "physicalType": "Int64", "description": "Drop boxes at election offices on Election Day. From 2022 on."},

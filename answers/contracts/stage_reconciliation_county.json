@@ -1,0 +1,94 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:stage_reconciliation_county",
+  "version": "1.0.0",
+  "name": "Results, ballot records and turnout by place",
+  "status": "active",
+  "description": {
+    "purpose": "Compare votes in archived results with ballot counts and federal survey turnout for the same place and election. Keep official records, civic references and third-party copies separate.",
+    "limitations": "Coverage starts with archived election results. Voting methods can cover different contests, so their counts alone cannot identify distinct races. Even equal contest counts do not prove the races are the same. Ballot records can cover only part of an election and can include ballots with no vote in a race. The survey covers general elections in counties and states. The North Carolina flag describes privacy protection in precinct reports and cannot establish the cause of a gap."
+  },
+  "schema": [
+    {
+      "id": "stage_reconciliation_county",
+      "name": "stage_reconciliation_county",
+      "physicalName": "stage_reconciliation_county.parquet",
+      "logicalType": "object",
+      "physicalType": "parquet",
+      "dataGranularityDescription": "One kind of contest in one place, year, election date, election type and kind of source.",
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "geo_code", "logicalType": "string", "physicalType": "Utf8", "description": "Place code for the county, city or state in the results.", "required": true, "primaryKey": true, "primaryKeyPosition": 3},
+        {"name": "election_date", "logicalType": "string", "physicalType": "Utf8", "description": "Election date in the results, or unknown if the source did not give a date.", "required": true, "primaryKey": true, "primaryKeyPosition": 4, "logicalTypeOptions": {"pattern": "^(?:[0-9]{4}-[0-9]{2}-[0-9]{2}|unknown)$"}},
+        {"name": "election_type", "logicalType": "string", "physicalType": "Utf8", "description": "Kind of election, such as a general election or a primary.", "required": true, "primaryKey": true, "primaryKeyPosition": 5},
+        {"name": "trust_lane", "logicalType": "string", "physicalType": "Utf8", "description": "Which sources the comparison uses. Official records, civic or academic references and third-party copies stay separate.", "required": true, "primaryKey": true, "primaryKeyPosition": 6},
+        {"name": "contest_category", "logicalType": "string", "physicalType": "Utf8", "description": "Whether the results cover candidate races, ballot measures or ranked choices.", "required": true, "primaryKey": true, "primaryKeyPosition": 7, "quality": [{"id": "contest_category:known", "type": "library", "metric": "invalidValues", "arguments": {"validValues": ["ballot_measure", "candidate", "ranked_choice"]}, "mustBe": 0}]},
+        {"name": "source_trust", "logicalType": "string", "physicalType": "Utf8", "description": "Original source classification from the election results.", "required": true},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/county_fips_2022.json"}]},
+        {"name": "geo_grain", "logicalType": "string", "physicalType": "Utf8", "description": "Whether the results cover a county, a city, a city spanning several counties or a state.", "required": true},
+        {"name": "canonical_geo_label", "logicalType": "string", "physicalType": "Utf8", "description": "Name of the place in the results.", "required": true},
+        {"name": "enr_total_votes", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Votes across voting methods for this kind of contest. A voter can vote in several races.", "required": true},
+        {"name": "enr_vote_method_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "Number of voting method groups in the results. A combined total counts as one group.", "required": true},
+        {"name": "enr_n_contests", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "Number of contests in the results. Left empty when several voting methods could include the same contests."},
+        {"name": "enr_election_date_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "Distinct dates across all contest categories for this place, year, election type and kind of source. Unknown dates count as one group.", "required": true},
+        {"name": "enr_contest_category_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "Number of contest categories in results for this place, election date, election type and kind of source.", "required": true},
+        {"name": "enr_is_single_contest", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether the results identify exactly one contest in this category.", "required": true},
+        {"name": "cvr_trust_lane", "logicalType": "string", "physicalType": "Utf8", "description": "Kind of source for the ballot records. Empty if no matching records are on file."},
+        {"name": "cvr_is_privacy_masked", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether the matching ballot records hide the top contest count for privacy. Missing records alone do not set this flag.", "required": true},
+        {"name": "cvr_top_contest_ballots_evaluated", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0}, "description": "Ballots checked in the contest with the most ballots in the matching records."},
+        {"name": "cvr_n_contests", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "Number of contests in the ballot records, including any left out of the single-winner counts."},
+        {"name": "cvr_all_contests_ballot_evaluations", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0}, "description": "Ballots checked across eligible single-winner contests. A ballot counts once for each such contest on it."},
+        {"name": "cvr_county_total_ballots", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Total ballots for this place from the breakdown by voting method. Hidden totals stay empty."},
+        {"name": "benchmark_eavs_turnout_tot", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0}, "description": "Federal survey turnout for a county or state in a general election. We leave it empty for cities, for inconsistent turnout counts and when ballot counts are hidden."},
+        {"name": "statutory_noise_regime", "logicalType": "string", "physicalType": "Utf8", "description": "Whether the state uses the North Carolina privacy safeguard for small precincts. The flag cannot tell us why counts differ.", "required": true},
+        {"name": "enr_vs_cvr_top_ratio", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0}, "description": "Votes in one candidate race divided by ballots checked in the most widely voted contest. A value of 1 means the counts agree."},
+        {"name": "enr_vs_eavs_turnout_ratio", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0}, "description": "Votes in one candidate race divided by federal survey turnout for the general election."},
+        {"name": "enr_vs_cvr_all_contests_ratio", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0}, "description": "Votes divided by ballots checked across contests when both sources list the same number of contests. We exclude ranked choices and elections with more than one contest category."},
+        {"name": "stage_reconciliation_status", "logicalType": "string", "physicalType": "Utf8", "description": "Whether the available comparisons fall within 5%, show a wider gap or need a caution about privacy or coverage.", "required": true}
+      ],
+      "quality": [
+        {
+          "id": "row_count",
+          "type": "library",
+          "metric": "rowCount",
+          "mustBeGreaterOrEqualTo": 1,
+          "description": "At least one archived result is available."
+        },
+        {
+          "id": "privacy_masked_clean",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM (SELECT \"Year\", \"State_Abbr\", geo_code, election_date, election_type, trust_lane, contest_category FROM ${object} WHERE cvr_is_privacy_masked IS DISTINCT FROM (cvr_trust_lane IS NOT NULL AND cvr_top_contest_ballots_evaluated IS NULL) OR cvr_is_privacy_masked IS DISTINCT FROM (stage_reconciliation_status = 'masked_for_privacy') OR (cvr_is_privacy_masked AND (cvr_top_contest_ballots_evaluated IS NOT NULL OR cvr_n_contests IS NOT NULL OR cvr_all_contests_ballot_evaluations IS NOT NULL OR cvr_county_total_ballots IS NOT NULL OR benchmark_eavs_turnout_tot IS NOT NULL OR enr_vs_cvr_top_ratio IS NOT NULL OR enr_vs_eavs_turnout_ratio IS NOT NULL OR enr_vs_cvr_all_contests_ratio IS NOT NULL))) AS wrong_rows",
+          "mustBe": 0,
+          "description": "A hidden ballot total also hides every related count, survey benchmark and comparison.",
+          "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]
+        },
+        {
+          "id": "n_contests_guard_enforced",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM (SELECT \"Year\", \"State_Abbr\", geo_code, election_date, election_type, trust_lane, contest_category FROM ${object} WHERE enr_is_single_contest IS DISTINCT FROM ((enr_n_contests = 1) IS TRUE) OR (enr_vote_method_count > 1 AND enr_n_contests IS NOT NULL) OR ((enr_vs_cvr_top_ratio IS NOT NULL OR enr_vs_eavs_turnout_ratio IS NOT NULL) AND (enr_is_single_contest AND contest_category = 'candidate' AND enr_election_date_count = 1 AND election_date <> 'unknown' AND election_type = 'general' AND NOT cvr_is_privacy_masked) IS NOT TRUE) OR (enr_vs_cvr_all_contests_ratio IS NOT NULL AND (enr_n_contests = cvr_n_contests AND enr_election_date_count = 1 AND enr_contest_category_count = 1 AND contest_category <> 'ranked_choice' AND election_date <> 'unknown' AND NOT cvr_is_privacy_masked AND cvr_all_contests_ballot_evaluations > 0) IS NOT TRUE) OR (enr_vs_cvr_top_ratio IS NOT NULL AND (cvr_top_contest_ballots_evaluated > 0) IS NOT TRUE) OR (enr_vs_eavs_turnout_ratio IS NOT NULL AND (benchmark_eavs_turnout_tot > 0) IS NOT TRUE)) AS wrong_rows",
+          "mustBe": 0,
+          "description": "Compare a single candidate race with turnout or top contest ballots only on one known general election date. Comparisons across all contests require equal contest counts, one known date and a single category other than ranked choice.",
+          "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]
+        },
+        {
+          "id": "trust_lane_unpooled",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM (SELECT \"Year\", \"State_Abbr\", geo_code, election_date, election_type, trust_lane, contest_category FROM ${object} WHERE trust_lane IS DISTINCT FROM CASE source_trust WHEN 'official_or_primary' THEN 'official' WHEN 'civic_or_academic_reference' THEN 'civic_reference' WHEN 'unverified_third_party_mirror' THEN 'third_party_mirror' END OR (cvr_trust_lane IS NOT NULL AND cvr_trust_lane <> trust_lane) OR (cvr_trust_lane IS NULL AND (cvr_n_contests IS NOT NULL OR cvr_top_contest_ballots_evaluated IS NOT NULL OR cvr_all_contests_ballot_evaluations IS NOT NULL OR cvr_county_total_ballots IS NOT NULL))) AS wrong_rows",
+          "mustBe": 0,
+          "description": "Each kind of results source maps to one group. Any matching ballot records must belong to the same group.",
+          "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]
+        },
+        {
+          "id": "nc_statutory_noise_labeled",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM (SELECT \"Year\", \"State_Abbr\", geo_code, election_date, election_type, trust_lane, contest_category FROM ${object} WHERE statutory_noise_regime IS DISTINCT FROM CASE WHEN \"State_Abbr\" = 'NC' THEN 'nc_gs_163_132_5g_small_precinct_masking' ELSE 'none_known' END OR (\"State_Abbr\" = 'NC' AND stage_reconciliation_status = 'mismatch_gt_5pct') OR (stage_reconciliation_status = 'statutory_privacy_noise_present') IS DISTINCT FROM (\"State_Abbr\" = 'NC' AND (enr_vs_cvr_top_ratio NOT BETWEEN 0.95 AND 1.05 OR enr_vs_eavs_turnout_ratio NOT BETWEEN 0.95 AND 1.05 OR enr_vs_cvr_all_contests_ratio NOT BETWEEN 0.95 AND 1.05) IS TRUE)) AS wrong_rows",
+          "mustBe": 0,
+          "description": "Flag North Carolina privacy protection and distinguish gaps above 5% there from gaps in other states.",
+          "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]
+        }
+      ]
+    }
+  ]
+}

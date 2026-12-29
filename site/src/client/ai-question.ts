@@ -1,3 +1,4 @@
+import { quoteOf } from '../inconsistent';
 import type { CountyDetailResponse, InconsistentNumbers, StateDetailResponse, StateMeasureCompare } from '../server/types';
 import { countyPath, statePath } from '../places';
 
@@ -41,7 +42,7 @@ export function countyFacts(c: CountyDetailResponse): PlaceFacts {
 function filedNotes(data: InconsistentNumbers | null): string[] {
   if (!data) return [];
   const numbers = data.numbers.map((n) => `${n.label}: ${[`${n.filed} in the federal file`, ...n.others.map((o) => `${o.label}: ${o.value}`)].join('; ')}`);
-  return [data.note, ...numbers, ...data.reasons];
+  return [data.note, ...numbers, ...data.reasons, ...(data.comments ?? []).map(quoteOf)];
 }
 
 export function stateFacts(s: StateDetailResponse): PlaceFacts {

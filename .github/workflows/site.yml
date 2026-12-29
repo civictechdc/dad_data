@@ -1,10 +1,10 @@
 name: Site
 on:
   pull_request:
-    paths: [site/**, answers/assets/**, .github/workflows/site.yml, .github/actions/setup-site/action.yml]
+    paths: [site/**, answers/assets/**, answers/contracts/**, functions/**, catalog.json, wording.json, .github/workflows/site.yml, .github/actions/setup-site/action.yml]
   push:
     branches: [main]
-    paths: [site/**, answers/assets/**, .github/workflows/site.yml, .github/actions/setup-site/action.yml]
+    paths: [site/**, answers/assets/**, answers/contracts/**, functions/**, catalog.json, wording.json, .github/workflows/site.yml, .github/actions/setup-site/action.yml]
 permissions:
   contents: read
 concurrency:

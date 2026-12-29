@@ -1,18 +1,21 @@
 import { auditabilityFor, auditabilityForFinding, byStateYear, indexAuditability, INVENTORY_COLUMNS, loadAuditabilityInputs, MART5_COLUMNS, MART5_OPTIONAL_COLUMNS } from './auditability.js';
+import { MART7_BASE_COLUMNS, MART7_FJC_OPTIONAL_COLUMNS } from './bench-context.js';
 import { buildStateReportingSummary } from './reporting.js';
-import { COUNT_WORDS, erratumAppliesTo, hasExcludedLocalAnswers, heldBackForCounty, heldBackForOffice, heldBackForTown, isOnPlacePages, listOf, OWN_COUNT, partialAnswersNote, reasonsFor, withRatesOfState, wrongCounts, wrongInState, type HeldBack, type HeldCount, type OfficialCounts } from './held-back.js';
+import { COUNT_WORDS, erratumAppliesTo, hasExcludedLocalAnswers, heldBackForCounty, heldBackForOffice, heldBackForTown, isOnPlacePages, listOf, partialAnswersNote, reasonsFor, withRatesOfState, wrongCounts, wrongInState, type HeldBack, type HeldCount, type OfficialCounts } from './held-back.js';
 import { extractRegistryMetrics, REGISTRY_COLUMNS, registryLocalContextFacts, registryPartialFeedWarning } from './registry-context.js';
 import { countMissingReason, earliestSameDayRegistrationRule, isNoRegistrationRule, partialNote, showCount, showMetric, shownTotals, whyMissing, workersWorkedOut } from './missing.js';
 import { allTableCorrectionSummaries } from './table-corrections-meta.js';
+import { commentsForInconsistent } from './office-comments.js';
 import { addUp, CHECK_COLUMNS, filedCounts, isChecked, isRateKey, kindOf, MIN_FULL_COVERAGE, noMetric, OFFICE_COLUMNS, officeRow, POLLING_PLACE_YEARS, RATES, readCounts, whyUnusable, type Count, type Metric, type Missing, type Office, type RateKey } from './offices.js';
 import { dataBehindCounty, dataBehindState, spreadLine } from './show-data.js';
 import { MIN_CASES } from './small-counties.js';
 import { loadReportingTrend, readReportingTrend } from './survey-series.js';
 import { MOST_VOTERS, partialShare, provisionalOutcomes, unsureMailRates, workersWithVoters } from './state-rate-math.js';
 import { DENOMINATOR_BASES, turnoutKpis } from './turnout.js';
-import { comparedFiles, loadMoreAnswers, otherAnswers, votesForPresident } from './compared.js';
+import { dropBoxesCompared, dropBoxNote } from './drop-boxes.js';
+import { comparedFiles, describeFiled, loadMoreAnswers, otherAnswers, votesForPresident, type HeldBackNumbers, type OtherYears } from './compared.js';
 import { exploreCsv, exploreData, resolveExploreTarget, type ExploreQueryParams } from './explore.js';
-import { comparedNumber, compareWithSimilar, compareWithState, similarCounties } from './peers.js';
+import { comparedNumber, compareWithSimilar, compareWithState, compareWithStates, mailingEveryone, similarCounties } from './peers.js';
 import { boxesOfCounty, boxesOfState, boxesOfTown, COUNT_OF, label as countLabel, pagesOfOffices, unansweredCounts } from './changed-numbers.js';
 import { measureUses, notInSummary, placesWithUnusual, tellUnusual, unusualInCounty, unusualInState, unusualInTown } from './unusual-numbers.js';
 import { moveTownsToOwnCounty, ownCode, type MovedTown } from './town-corrections.js';
@@ -25,7 +28,6 @@ import {
   MUNICIPALITY_AND_COUNTY_ADMIN_STATES,
   MUNICIPALITY_EAVS_STATES,
   STATEWIDE_EAVS_STATES,
-  classifyVsPeers,
   cleanNumeric,
   formatCourtDetail,
   formatMeasureValue,
@@ -35,7 +37,6 @@ import {
   formatVcuDisplayName,
   isMaterialPartialCounty,
   MIN_PEERS,
-  minGapFor,
   MIN_WAIT_ANSWERS,
   surveyWait,
   sortEventsNewestFirst,
@@ -97,7 +98,7 @@ import { plainErratum, withBasis } from './errata-text.js';
 import { evidenceInBrief } from './erratum-parts.js';
 import { FINDING_RULES, findingsNote, isListed, PLACE_LIMITS } from './finding-rules.js';
 import { buildFindings } from './findings.js';
-import { answeredWords, areaOfStatewideReport, defaultGridMeasure, measureOfCounties, perMany, sayYears, stateSummary, summaryOf, tooFewToCompare } from './place-words.js';
+import { answeredWords, areaOfStatewideReport, behindTurnout, defaultGridMeasure, measureOfCounties, perMany, sayYears, stateSummary, summaryOf, tooFewToCompare } from './place-words.js';
 import { sayEveryoneMailed, sayWhoseWait, withArticle } from './place-notes.js';
 import { countOf, capitalize, fractionWords, joinWithLimit, joinWords, perHundredNextTo, perHundredShort, shareOf, yearSpan } from './narrative.js';
 import { buildQuestionDetail, buildQuestionOverviews } from './question-pages.js';
@@ -315,23 +316,7 @@ export const PARQUET_TABLE_COLUMNS = {
     'alfin_has_county_gov',
     'alfin_unit_scope',
   ],
-  'mart-7-equity-disability-tribal-litigation': [
-    'Year',
-    'State_Abbr',
-    'county_fips_2022',
-    'eavs_turnout_tot',
-    'eavs_regist_tot',
-    'eavs_prov_rej',
-    'pdb_pct_rural_pop_cen_2020',
-    'svi_rpl_themes',
-    'acs_b18101_adult_disability_rate',
-    'state_vra_case_count',
-    'acs_adult_18plus_lep_share',
-    'acs_no_internet_share',
-    'has_aiannh_overlap',
-    'cps_raked_disability_turnout_rate',
-    'cps_raked_nondisability_turnout_rate',
-  ],
+  'mart-7-equity-disability-tribal-litigation': MART7_BASE_COLUMNS,
   'mart-9-vcu-jurisdictions': [
     'Year',
     'State_Abbr',
@@ -405,7 +390,7 @@ export const PARQUET_TABLE_COLUMNS = {
   'law-in-force-master-panel': [
     'State_Abbr',
     'Year',
-    'tpm_mail_eligibility',
+    'tpm_mail_eligibility', 'tpm_mail_automatic', 'covi_no_all_mail_voting',
     'tpm_mail_cure',
     'tpm_mail_cure_days',
     'tpm_voter_identification',
@@ -541,7 +526,7 @@ export function readOffices(
     const name = str(r.Jurisdiction_Name);
     const code = str(r.FIPSCode) || (inCounty ?? '');
     const townCounty = townCounties.get(`${year}:${stateAbbr}:${code}`);
-    const { official, ...wrong } = heldBackForOffice(year, stateAbbr, str(r.FIPSCode) || name);
+    const { official, ...wrong } = heldBackForOffice(year, stateAbbr, str(r.FIPSCode) || name, townCounty);
     const surveyRow = officeRow(r);
     const survey = readCounts(r, codes.get(surveyRow));
     const notApplicable = new Set<Count>(survey.notApplicable ?? []);
@@ -554,7 +539,7 @@ export function readOffices(
       notApplicable.add('removedNotVoting');
     }
     if (law?.tpm_drop_boxes === 'prohibited') {
-      notApplicable.add('dropBoxes');
+      notApplicable.add('dropBoxes').add('dropBoxesCompared');
     }
     // A number that is also listed as inconsistent keeps its own box, which shows it as filed.
     for (const count of noAnswer.get(surveyRow) ?? []) if (!wrong.held.has(kindOf(count))) survey[count] = null;
@@ -563,6 +548,7 @@ export function readOffices(
     const office: Office = {
       ...counts,
       provisionalOutcomes: provisionalOutcomes(counts),
+      dropBoxesCompared: dropBoxesCompared(counts, notApplicable),
       year,
       stateAbbr,
       code,
@@ -1487,7 +1473,7 @@ export async function getCoreStore(): Promise<CoreStore> {
       loadParquetTable('mart-3-list-maintenance-policy', [...PARQUET_TABLE_COLUMNS['mart-3-list-maintenance-policy']]),
       loadParquetTable('mart-4-polling-access-voter-exp', [...PARQUET_TABLE_COLUMNS['mart-4-polling-access-voter-exp']], { optionalColumns: [...REGISTRY_COLUMNS] }),
       loadParquetTable('mart-5-tech-audits-certification', [...MART5_COLUMNS, ...MART5_OPTIONAL_COLUMNS], { optionalColumns: [...MART5_OPTIONAL_COLUMNS] }),
-      loadParquetTable('mart-7-equity-disability-tribal-litigation', [...PARQUET_TABLE_COLUMNS['mart-7-equity-disability-tribal-litigation']]),
+      loadParquetTable('mart-7-equity-disability-tribal-litigation', [...MART7_BASE_COLUMNS, ...MART7_FJC_OPTIONAL_COLUMNS], { optionalColumns: [...MART7_FJC_OPTIONAL_COLUMNS] }),
       loadOptionalParquetTable('mart-9-vcu-jurisdictions', [...PARQUET_TABLE_COLUMNS['mart-9-vcu-jurisdictions']]),
       loadParquetTable('transparency-scorecard-state', [...PARQUET_TABLE_COLUMNS['transparency-scorecard-state']]),
       loadParquetTable('transparency-scorecard-jurisdiction', [...PARQUET_TABLE_COLUMNS['transparency-scorecard-jurisdiction']]),
@@ -1501,9 +1487,9 @@ export async function getCoreStore(): Promise<CoreStore> {
       loadParquetTable('county-polling-shock-features', [...PARQUET_TABLE_COLUMNS['county-polling-shock-features']]),
       loadParquetTable('vra-sec203', [...PARQUET_TABLE_COLUMNS['vra-sec203']]),
       loadOptionalParquetTable('survey-unanswered-numbers', ['eavs_row_id', 'question'], { questions: [...COUNT_OF.keys()] }),
-      loadOptionalParquetTable('survey-answer-codes', ['eavs_row_id', ...Object.values(OFFICE_COLUMNS)]),
+      loadOptionalParquetTable('survey-answer-codes', ['eavs_row_id', ...Object.values(OFFICE_COLUMNS), 'dropbox_ev_tot'], { optionalColumns: ['dropbox_ev_tot'] }),
       loadReportingTrend(),
-      loadCompanionCoverage(catalog, loadParquetTable),
+      loadCompanionCoverage(catalog, loadOptionalParquetTable),
       loadAuditabilityInputs(equipmentYear),
     ]);
 
@@ -1709,42 +1695,6 @@ export async function getAllStatesSummary(yearParam?: number, measureParam?: str
   };
 }
 
-type HeldBackNumbers = Pick<HeldBack, 'counts' | 'filed' | 'official'>;
-
-/** The same place's number in the elections before and after, where that number isn't inconsistent too. */
-interface OtherYears {
-  years: ReadonlyMap<number, Partial<Record<HeldCount, number | null>>>;
-  year: number;
-}
-
-/** Counts that follow the voter list or the budget. The rest go up and down between presidential and other elections. */
-const STEADY_COUNTS: ReadonlySet<HeldCount> = new Set(['registered', 'active', 'polling_places', 'poll_workers', 'drop_boxes']);
-
-/** The nearest elections before and after that have the number. A total that follows turnout is held against elections of the same kind first. */
-function nearestYears(count: HeldCount, { years, year }: OtherYears): number[] {
-  const has = [...years].filter(([y, counts]) => y !== year && counts[count]).map(([y]) => y);
-  const nearest = (list: number[]) => [Math.max(...list.filter((y) => y < year)), Math.min(...list.filter((y) => y > year))].filter(Number.isFinite);
-  const same = STEADY_COUNTS.has(count) ? [] : nearest(has.filter((y) => (y - year) % 4 === 0));
-  return same.length ? same : nearest(has);
-}
-
-/** Each inconsistent number of a place, as the federal file has it, next to what the same place reported in other years. */
-function describeFiled(held: HeldBackNumbers, others: OtherYears, path: string, outside: Partial<Record<HeldCount, InconsistentNumber['others']>> = {}): InconsistentNumber[] {
-  return (Object.entries(held.filed ?? {}) as Array<[HeldCount, number]>).map(([count, filed]) => {
-    const near = nearestYears(count, others).map((y) => ({ label: `In ${y}`, value: others.years.get(y)![count]!.toLocaleString('en-US'), path: `${path}?year=${y}` }));
-    const official = held.official?.[count as keyof OfficialCounts];
-    return {
-      label: capitalize(COUNT_WORDS[count]),
-      filed: filed.toLocaleString('en-US'),
-      others: [
-        ...(official !== undefined ? [{ label: OWN_COUNT, value: official.toLocaleString('en-US') }] : []),
-        ...(outside[count] ?? []),
-        ...near,
-      ],
-    };
-  });
-}
-
 const countyNumbers = (c: CountyYearRecord): Partial<Record<HeldCount, number | null>> => ({
   registered: c.registTot,
   active: c.registActv,
@@ -1774,7 +1724,7 @@ const townNumbers = (v: VcuJurisdictionRow): Partial<Record<HeldCount, number | 
 
 /** Numbers that the place tables don't have, from the offices' own rows, unless one of them is marked too. */
 function numbersOfOffices(offices: readonly Office[]): Partial<Record<HeldCount, number | null>> {
-  const kinds = (['election_day', 'early_voting', 'poll_workers'] as const).filter((kind) => !offices.some((o) => o.held.has(kind)));
+  const kinds = (['election_day', 'early_voting', 'poll_workers', 'drop_boxes_early'] as const).filter((kind) => !offices.some((o) => o.held.has(kind)));
   return filedCounts(offices, kinds);
 }
 
@@ -1846,11 +1796,13 @@ async function inconsistentIn(
   const numbers = describeFiled(heldBack, { years: others, year }, place.path, outside);
   const reasons = reasonsFor(year, place.stateAbbr, place.id, heldBack);
   const mentions = [...reasons, ...numbers.flatMap((n) => n.others.map((o) => o.label))].join(' ').replace('Votes for president', 'votes for president');
+  const comments = await commentsForInconsistent(year, offices, heldBack.counts, place.id === place.stateAbbr);
   return {
     note: heldBack.note,
     numbers,
     reasons,
     answers: otherAnswers(offices, await loadMoreAnswers(year), heldBack.counts),
+    ...(comments.length && { comments }),
     ...(place.towns?.length && { towns: place.towns }),
     files: comparedFiles(store.catalog, year, heldBack.erratumIds, mentions, offices),
   };
@@ -1910,12 +1862,6 @@ function filedBehind(key: string, held: HeldBackNumbers | null | undefined): str
   return listOf(RATES[key].uses.flatMap((count) => (held.filed![count] === undefined || held.official?.[count as keyof OfficialCounts] !== undefined ? [] : [`${held.filed![count]!.toLocaleString('en-US')} for ${COUNT_WORDS[count]}`])));
 }
 
-/** Whose turnout a state's is where nobody has estimated the eligible citizens, and whose count of ballots it uses where that isn't the total at the top of the page. */
-const behindTurnout = ({ numerator, denominatorBasis }: Metric, surveyTotal: number | null): string =>
-  denominatorBasis === 'acs_cvap'
-    ? 'This counts every citizen old enough to vote, because the UF Election Lab has no estimate of the eligible ones here. We compare it only with rates worked out the same way.'
-    : numerator && numerator !== surveyTotal ? `This uses the UF Election Lab's count of ballots, ${numerator.toLocaleString('en-US')}${surveyTotal ? `, and not the survey's total above, ${surveyTotal.toLocaleString('en-US')}` : ''}.` : '';
-
 /** One line of a place's list of measures: the number, how it compares, and why it is missing or partial. */
 function measureLine(
   store: CoreStore,
@@ -1958,9 +1904,9 @@ function measureLine(
 
 /** A state's number for one measure, next to those of the other states. Their turnout is of the same citizens as its own. */
 function stateLine(store: CoreStore, { abbr, name }: StateMeta, key: string, year: number, metric: Metric): StateMeasureCompare {
-  const peers = [...metricsByState(store, year, key, metric.denominatorBasis)].filter(([other]) => other !== abbr).map(([, m]) => m.value);
-  const cmp = classifyVsPeers(metric.value, peers, { minAbsoluteDiff: minGapFor(MEASURE_SPECS[key]!.unit) });
-  const more = key === 'turnout_rate' ? behindTurnout(metric, stateTotals(store, abbr, year).turnoutTotal) : '';
+  const cmp = compareWithStates(store, abbr, year, key, metric.value, metricsByState(store, year, key, metric.denominatorBasis));
+  const offices = store.officesByStateYear.get(`${year}:${abbr}`) ?? [];
+  const more = key === 'turnout_rate' ? behindTurnout(metric, stateTotals(store, abbr, year).turnoutTotal) : key === 'dropboxes_per_100k' ? dropBoxNote(offices, 'state') : '';
   return measureLine(store, key, year, metric, cmp, 'state', name, null, more, { spread: spreadLine(metric, key), data: dataBehindState(store, abbr, year, key, metric) });
 }
 
@@ -2039,10 +1985,10 @@ export async function getStateDetail(
   const totals = stateTotals(store, abbr, year);
   const turnout = ownStateMetric(store, abbr, year, 'turnout_rate');
   const unusual = await unusualInState(store, abbr, st.name, year);
-  const isAllMail = eavsStateCounties.length > 0 && eavsStateCounties.every((c) => c.lifAllMail);
+  const isAllMail = mailingEveryone(store, year).has(abbr);
   const { measures, doubtful } = tellUnusual(measureKeys.map((mk) => {
     const line = stateLine(store, st, mk, year, ownStateMetric(store, abbr, year, mk));
-    return isAllMail && mk === 'mail_return_rate' && line.value !== null ? { ...line, plainSentence: sayEveryoneMailed(line.plainSentence) } : line;
+    return isAllMail && mk === 'mail_return_rate' && line.value !== null ? { ...line, plainSentence: sayEveryoneMailed(line) } : line;
   }), unusual.total);
 
   // County grid for the chosen measure. Each county is compared with similar counties in every state.
@@ -2077,7 +2023,7 @@ export async function getStateDetail(
   const gridSentence =
     reportedCounties === 0
       ? `No county in ${st.name} has a usable number for this measure in ${year}.`
-      : `Compared with similar counties in every state, ${joinWords(
+      : `Compared with ${measureKey === 'mail_return_rate' ? 'similar counties that send mail ballots the same way' : 'similar counties in every state'}, ${joinWords(
           [
             `${countStatus('higher')} of the ${reportedCounties} with a number ${countStatus('higher') === 1 ? 'was' : 'were'} higher than most`,
             `${countStatus('lower')} lower than most`,
@@ -2291,9 +2237,9 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
   const { measures, doubtful } = tellUnusual(COUNTY_MEASURE_KEYS.map((mk) => {
     const metric = getMetricFromCounty(rec, mk);
     const behind = { countyRollupCompletenessTier: rec.countyRollupCompletenessTier, partialAnswersExcluded, data: dataBehindCounty(store, rec, mk, metric) };
-    const line = measureLine(store, mk, rec.year, metric, compareWithSimilar(store, rec, mk), 'county', rec.countyName, rec.heldBack, '', behind);
+    const line = measureLine(store, mk, rec.year, metric, compareWithSimilar(store, rec, mk), 'county', rec.countyName, rec.heldBack, mk === 'dropboxes_per_100k' ? dropBoxNote(offices, 'county') : '', behind);
     if (line.value === null && statewideEavsOnly) return { ...line, plainSentence: `${st?.name ?? rec.stateAbbr} reports this as a whole, not area by area.` };
-    if (mk === 'mail_return_rate' && line.value !== null && rec.lifAllMail) return { ...line, plainSentence: sayEveryoneMailed(line.plainSentence) };
+    if (mk === 'mail_return_rate' && line.value !== null && rec.lifAllMail) return { ...line, plainSentence: sayEveryoneMailed(line, line.denominator !== null && line.denominator < MIN_TOWN_BASE) };
     if (mk === 'wait_minutes' && line.value !== null) return { ...line, ...sayWhoseWait(line, store.waitsByFips.get(fips), st?.name ?? rec.stateAbbr) };
     return line;
   }), unusual);

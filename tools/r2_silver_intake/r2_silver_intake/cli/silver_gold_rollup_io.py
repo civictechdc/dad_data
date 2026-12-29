@@ -6,6 +6,7 @@ Dependency tier 2: imports guards, schemas, and ``r2_silver_intake.cli`` verific
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
+import fnmatch
 import json
 import os
 from pathlib import Path
@@ -275,13 +276,34 @@ def _matches_canary_cvr(silver_r2_key: str, raw_r2_keys: Sequence[str]) -> bool:
     return any(pat.search(haystack) for _, pat in CANARY_CVR_PATTERNS)
 
 
+def _matches_allowlist(
+    silver_r2_key: str,
+    allowlist: Sequence[str] | Callable[[Mapping[str, Any]], bool],
+    artifact: Mapping[str, Any],
+) -> bool:
+    if callable(allowlist):
+        return bool(allowlist(artifact))
+    leaf = silver_r2_key.rsplit("/", 1)[-1]
+    return any(
+        fnmatch.fnmatch(silver_r2_key, pat) or fnmatch.fnmatch(leaf, pat) for pat in allowlist
+    )
+
+
 def select_catalog_artifacts(
     catalog: Mapping[str, Any],
     lineage: Mapping[str, Any],
     *,
     canary_targets: bool = False,
+    curated_allowlist: Mapping[str, Sequence[str] | Callable[[Mapping[str, Any]], bool]]
+    | None = None,
 ) -> dict[str, list[dict[str, Any]]]:
-    """Select verified public artifacts from ``silver_catalog.v1.json`` and hydrate lineage."""
+    """Select verified public artifacts from ``silver_catalog.v1.json`` and hydrate lineage.
+
+    Preserves the default 3-family selection (``cvr_canonical``, ``enr``, ``pdf_reports``) when
+    ``curated_allowlist`` is omitted, and optionally appends explicitly allowlisted families
+    (such as ``geojson``, ``tabular``, ``tar_bundle``, ``excel``, or ``pre_normalized_parquets``)
+    without admitting private-enclave keys.
+    """
     ordinal = int(catalog.get("release_ordinal") or 0)
     if ordinal < MIN_CATALOG_RELEASE_ORDINAL:
         raise ValueError(
@@ -310,4 +332,40 @@ def select_catalog_artifacts(
             item["hydrated_raw_r2_keys"] = raw_keys
             selected[fam].append(item)
         selected[fam].sort(key=lambda a: str(a.get("silver_r2_key") or ""))
+
+    if curated_allowlist:
+        pre_norm = (catalog.get("pre_normalized_parquets") or {}).get("entries") or []
+        for fam, matcher in curated_allowlist.items():
+            if fam == "pre_normalized_parquets":
+                chosen: list[dict[str, Any]] = []
+                for entry in pre_norm:
+                    rk = str(entry.get("r2_key") or entry.get("silver_r2_key") or "").strip()
+                    if not rk:
+                        continue
+                    if is_private_enclave_r2_key(rk):
+                        raise ValueError(f"Refusing private-enclave key in public catalog: {rk}")
+                    if _matches_allowlist(rk, matcher, entry):
+                        item = dict(entry)
+                        item.setdefault("silver_r2_key", rk)
+                        chosen.append(item)
+                chosen.sort(key=lambda a: str(a.get("silver_r2_key") or ""))
+                selected[fam] = chosen
+                continue
+
+            fam_info = families.get(fam) or {}
+            chosen = []
+            for art in fam_info.get("artifacts") or []:
+                sk = str(art.get("silver_r2_key") or "").strip()
+                if not sk:
+                    continue
+                if is_private_enclave_r2_key(sk):
+                    raise ValueError(f"Refusing private-enclave key in public catalog: {sk}")
+                if not _matches_allowlist(sk, matcher, art):
+                    continue
+                raw_keys = _hydrate_raw_keys(art, lineage_entries)
+                item = dict(art)
+                item["hydrated_raw_r2_keys"] = raw_keys
+                chosen.append(item)
+            chosen.sort(key=lambda a: str(a.get("silver_r2_key") or ""))
+            selected[fam] = chosen
     return selected

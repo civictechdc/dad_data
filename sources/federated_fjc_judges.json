@@ -1,0 +1,66 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:federated_fjc_judges",
+  "version": "1.0.0",
+  "name": "Federal Article III judicial bench composition by year, circuit, state, and court level",
+  "status": "active",
+  "description": {
+    "purpose": "Public-domain Federal Judicial Center counts of active and senior Article III judges, appointing-president party shares, and annual senior-status/vacancy transitions from 1988 through 2026 across U.S. District Courts, U.S. Courts of Appeals, and the Supreme Court.",
+    "limitations": "Read from our SHA-256-pinned federated rollup mirror Parquet built from spicygov release 1c306c21d1f12126a3ec4305dd3fef286b49075cc119a87c2257fe6e8e88b569. Contains strictly U.S. government public-domain FJC biographical directory records; Supreme Court Database (SCDB, CC BY-NC 3.0 US) tables are strictly excluded and stay federated via catalog.json peers. Evaluated as of November general-election Tuesday (as_of_election_day) in each calendar year 1988–2026. Multi-state federal_appellate and scotus rows use State_Abbr='US' and MUST NOT be summed with federal_district rows. Territorial Article IV district courts (GU, MP, VI) are outside FJC's Article III biographical directory."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.fjc.gov/history/judges/biographical-directory-article-iii-federal-judges-export"}],
+  "servers": [
+    {
+      "server": "federated-mirror",
+      "type": "api",
+      "location": "https://data.spicygov.ai/ddk-catalogs/spicy-regs/current.json#federated_fjc_judges",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "by_hand": true,
+            "format": "parquet",
+            "sha256": "5fef2c6526efa0e921f39f718d5e566a0e383cf640adc4be8b6ec44f25ecf650",
+            "mirror_key": "raw/dad_data_mirrors/5fef2c6526efa0e921f39f718d5e566a0e383cf640adc4be8b6ec44f25ecf650/federated_fjc_judges.parquet"
+          }
+        }
+      ]
+    }
+  ],
+  "schema": [
+    {
+      "id": "federated_fjc_judges",
+      "name": "federated_fjc_judges",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
+      "quality": [
+        {"id": "rows", "type": "library", "metric": "rowCount", "mustBeGreaterOrEqualTo": 1000, "description": "At least 1,000 year-circuit-state-court rows across 1988-2026."}
+      ],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "federal_circuit", "logicalType": "string", "physicalType": "Utf8", "logicalTypeOptions": {"pattern": "^([1-9]|10|11|DC|FED|SCOTUS)$"}, "description": "Statutory federal judicial circuit ('1'..'11', 'DC', 'FED', or 'SCOTUS').", "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 3, "transformLogic": "raw.state_abbr"},
+        {"name": "court_level", "logicalType": "string", "physicalType": "Utf8", "logicalTypeOptions": {"pattern": "^(federal_district|federal_appellate|scotus)$"}, "description": "Article III court tier: federal_district, federal_appellate, or scotus.", "required": true, "primaryKey": true, "primaryKeyPosition": 4},
+        {"name": "is_federal_election_year", "logicalType": "boolean", "physicalType": "Boolean", "description": "True for even-numbered federal election years.", "required": true},
+        {"name": "as_of_election_day", "logicalType": "string", "physicalType": "Utf8", "logicalTypeOptions": {"pattern": "^[0-9]{4}-11-[0-9]{2}$"}, "description": "November general-election Tuesday snapshot date on which active vs. senior status is evaluated.", "required": true},
+        {"name": "active_judge_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Distinct active (non-senior) Article III judges serving on as_of_election_day.", "required": true},
+        {"name": "senior_judge_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Distinct senior-status Article III judges serving on as_of_election_day.", "required": true},
+        {"name": "total_serving_judge_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Total active plus senior Article III judges serving on as_of_election_day.", "required": true},
+        {"name": "active_dem_appointed_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Active Article III judges originally appointed by a Democratic president.", "required": true},
+        {"name": "active_rep_appointed_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Active Article III judges originally appointed by a Republican president.", "required": true},
+        {"name": "active_other_party_appointed_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Active Article III judges without Democratic or Republican appointing-president party.", "required": true},
+        {"name": "active_dem_appointed_share", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "description": "Share of active Article III judges appointed by a Democratic president (0 to 1; left empty when active_judge_count=0)."},
+        {"name": "active_rep_appointed_share", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "description": "Share of active Article III judges appointed by a Republican president (0 to 1; left empty when active_judge_count=0)."},
+        {"name": "serving_dem_appointed_share", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "description": "Share of all serving (active + senior) Article III judges appointed by a Democratic president."},
+        {"name": "serving_rep_appointed_share", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "description": "Share of all serving (active + senior) Article III judges appointed by a Republican president."},
+        {"name": "senior_status_transitions_in_year", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Count of Article III judges assuming senior status during Year.", "required": true},
+        {"name": "vacancy_events_in_year", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Count of active-seat judicial vacancies or senior-status transitions occurring during Year.", "required": true},
+        {"name": "new_commissions_in_year", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Count of new Article III judicial commissions (or recess appointments) beginning during Year.", "required": true},
+        {"name": "data_license", "logicalType": "string", "physicalType": "Utf8", "logicalTypeOptions": {"pattern": "^Public domain, as a U\\.S\\. government work$"}, "description": "Public-domain U.S. government reuse terms; guarantees zero CC BY-NC 3.0 US SCDB records.", "required": true}
+      ]
+    }
+  ]
+}

@@ -1,0 +1,59 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:silver_openelections_county_summary",
+  "version": "1.0.0",
+  "name": "Silver OpenElections and U.S. House 2025-2026 county vote summary",
+  "status": "active",
+  "description": {
+    "purpose": "Cleaned and deduplicated county-level vote summaries across 2025-2026 OpenElections deltas and 37-state U.S. House precinct mirrors, separated by canonical office, canonical party, and source trust.",
+    "limitations": "Read from our SHA-256-pinned Silver-to-Gold mirror Parquet. Strips README/metadata rows, non-contest rows (Registered Voters, Ballots Cast), bymode duplicates, and overlapping county-plus-precinct CSVs. Keeps general, primary, and special vote totals in separate columns alongside total_votes."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://github.com/civictechdc/dad_data#silver_openelections_county_summary"}],
+  "servers": [
+    {
+      "server": "silver-openelections-mirror",
+      "type": "api",
+      "location": "https://github.com/civictechdc/dad_data#silver_openelections_county_summary",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "by_hand": true,
+            "format": "parquet",
+            "sha256": "41c1049f3031e65e68c5f4f070967609214f520e4e7e0a865266d44a56f363bf",
+            "mirror_key": "raw/dad_data_mirrors/41c1049f3031e65e68c5f4f070967609214f520e4e7e0a865266d44a56f363bf/silver_openelections_county_summary.parquet"
+          }
+        }
+      ]
+    }
+  ],
+  "schema": [
+    {
+      "id": "silver_openelections_county_summary",
+      "name": "silver_openelections_county_summary",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
+      "quality": [
+        {"id": "rows", "type": "library", "metric": "rowCount", "mustBeGreaterOrEqualTo": 1, "description": "At least one row."}
+      ],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2, "transformLogic": "raw.state_abbr"},
+        {"name": "county_name", "logicalType": "string", "physicalType": "Utf8", "description": "Uppercase normalized county, parish, or borough name.", "required": true, "primaryKey": true, "primaryKeyPosition": 3},
+        {"name": "office_canonical", "logicalType": "string", "physicalType": "Utf8", "description": "Canonical office bucket (US_HOUSE, US_SENATE, GOVERNOR, STATE_HOUSE, etc.).", "required": true, "primaryKey": true, "primaryKeyPosition": 4},
+        {"name": "party_canonical", "logicalType": "string", "physicalType": "Utf8", "description": "Canonical political party bucket (DEM, REP, LIB, GRN, IND_OR_UNA, NONPARTISAN, WRITEIN, RESIDUAL, OTHER, UNKNOWN).", "required": true, "primaryKey": true, "primaryKeyPosition": 5},
+        {"name": "source_trust", "logicalType": "string", "physicalType": "Utf8", "description": "Provenance trust tier (official_or_primary, civic_or_academic_reference, or unverified_third_party_mirror).", "required": true, "primaryKey": true, "primaryKeyPosition": 6},
+        {"name": "general_votes", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Votes cast in general elections.", "required": true},
+        {"name": "primary_votes", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Votes cast in primary elections.", "required": true},
+        {"name": "special_votes", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Votes cast in special elections.", "required": true},
+        {"name": "total_votes", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Sum of general, primary, and special votes for this county, office, party, and trust tier.", "required": true},
+        {"name": "n_elections", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "Distinct election dates/types contributing to this row.", "required": true},
+        {"name": "n_source_members", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "Distinct archive CSV members aggregated into this row.", "required": true},
+        {"name": "source_r2_key_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "Distinct Silver archive inputs aggregated into this row.", "required": true}
+      ]
+    }
+  ]
+}

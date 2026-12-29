@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import date
 import json
 from pathlib import Path
+import re
 from typing import Any
 
 import pyarrow as pa
@@ -24,6 +25,7 @@ from r2_silver_intake.cli.silver_gold_rollup_schemas import (
 from r2_silver_intake.intake.adapters import CVR_CANONICAL_ARROW_SCHEMA as CVR_SCHEMA
 from r2_silver_intake.intake.adapters import ELECTION_RESULTS_ARROW_SCHEMA as ENR_SCHEMA
 from r2_silver_intake.intake.adapters import PDF_DOCUMENT_SUMMARY_ARROW_SCHEMA as PDF_SUMMARY_SCHEMA
+from r2_silver_intake.intake.adapters.cvr_canonical import aggregate_dominion_4row_csv
 from r2_silver_intake.intake.gold_bridge_cycle import (
     default_max_election_year,
     is_multi_year_cvr_bundle,
@@ -408,6 +410,158 @@ def test_rollup_guards_and_pdf_detected_years_filter(tmp_path: Path) -> None:
     }
 
 
+def _stage_cvr(stage: Path, *rows: dict[str, Any]) -> dict[str, Any]:
+    cvr = stage / "cvr.parquet"
+    if rows:
+        pq.write_table(pa.Table.from_pylist(list(rows), schema=CVR_SCHEMA), cvr)
+    manifest = mod.build_rollups_from_local_files(
+        cvr_files=[("silver/v1/cvr_canonical/cvr.parquet", cvr)] if rows else [],
+        enr_files=[],
+        pdf_summary_files=[],
+        benchmark_paths=write_benchmarks(stage / "bench"),
+        mirror_stage_dir=stage,
+    )
+    saved = json.loads((stage / "mirror_manifest.json").read_text(encoding="utf-8"))
+    assert saved == manifest
+    return saved
+
+
+@pytest.mark.parametrize("votes, expected", [(5, None), (25, 25)])
+def test_rcv_manifest_follows_county_mask(tmp_path: Path, votes: int, expected: int | None) -> None:
+    saved = _stage_cvr(tmp_path, _cvr_row(ballot_type="rcv_rank_1", votes=votes))
+    [county] = pq.read_table(tmp_path / CVR_FORENSICS_FILENAME).to_pylist()
+    [method] = pq.read_table(tmp_path / mod.CVR_BALLOT_METHOD_FILENAME).to_pylist()
+    assert county["top_contest_ballots_evaluated"] == expected
+    assert county["all_contests_ballot_evaluations"] == expected
+    assert method["county_total_ballots"] == method["ballots_cast"] == expected
+    assert method["is_suppressed"] is (expected is None)
+    metrics = saved["metrics"]
+    for field in ("rcv_rank1_raw_votes", "rcv_rank1_retained_votes"):
+        assert metrics[field] == expected
+        assert type(metrics[field]) is type(expected)
+    assert metrics["rcv_rank1_conserved"] is True
+    assert metrics["rcv_k11_masked"] is (expected is None)
+    if expected is None:
+        assert not re.search(r"\b5\b", json.dumps([metrics, saved["gates_report"]]))
+
+
+@pytest.mark.parametrize("small_type, expected", [("rcv_rank_1", None), ("Election Day", 25)])
+def test_rcv_total_hidden_only_if_masked_county_contributes(
+    tmp_path: Path, small_type: str, expected: int | None
+) -> None:
+    small = _cvr_row(ballot_type=small_type, votes=5)
+    visible = _cvr_row(
+        source_r2_key="raw/fetched-tier-bc/tier4_serp_nj/nj_hudson_2024_general_cvr.csv",
+        source_sha256="2" * 64,
+        ballot_type="rcv_rank_1",
+        votes=25,
+    )
+    metrics = _stage_cvr(tmp_path, small, visible)["metrics"]
+    methods = pq.read_table(tmp_path / mod.CVR_BALLOT_METHOD_FILENAME)
+    assert methods["county_total_ballots"].to_pylist() == [None, 25]
+    assert metrics["rcv_k11_masked"] is (expected is None)
+    assert metrics["rcv_rank1_raw_votes"] == metrics["rcv_rank1_retained_votes"] == expected
+
+
+def test_no_cvr_files_preserve_zero_counts(tmp_path: Path) -> None:
+    metrics = _stage_cvr(tmp_path)["metrics"]
+    assert metrics["rcv_rank1_raw_votes"] == metrics["rcv_rank1_retained_votes"] == 0
+    assert metrics["rcv_k11_masked"] is False
+    assert metrics["rcv_rank1_conserved"] is True
+
+
+@pytest.mark.parametrize(
+    "ranked, plain, votes, early",
+    [
+        ("Mail", "Provisional", 50, 0),
+        ("Provisional", "Election Day", 5, 0),
+        ("Mail", "Provisional", 50, 200),
+    ],
+)
+def test_dominion_rcv_manifest_protects_hidden_methods_with_visible_total(
+    tmp_path: Path, ranked: str, plain: str, votes: int, early: int
+) -> None:
+    lines = [
+        "2024 General Election,5.17.18.1,,,",
+        ",,,Mayor (RCV),Mayor (RCV)",
+        ",,,Alice,Undervote",
+        "CvrNumber,Precinct,Ballot Type,ColA,ColB",
+        *(f"{i},P01,{ranked},1,0" for i in range(votes)),
+        *(f"{i},P01,{plain},0,1" for i in range(votes, 55)),
+        *(f"{i},P01,Early,0,1" for i in range(55, 55 + early)),
+    ]
+    rows = aggregate_dominion_4row_csv(lines, source_r2_key=_cvr_row()["source_r2_key"])
+    assert rows.set_index("ballot_type").at[f"{ranked}|rcv_rank_1", "votes"] == votes
+    saved = _stage_cvr(tmp_path, *rows.to_dict("records"))
+    methods = pq.read_table(tmp_path / mod.CVR_BALLOT_METHOD_FILENAME).to_pylist()
+    assert [m["ballots_cast"] for m in methods if m["is_suppressed"]] == [None, None]
+    assert {m["county_total_ballots"] for m in methods} == {55 + early}
+    [county] = pq.read_table(tmp_path / CVR_FORENSICS_FILENAME).to_pylist()
+    assert county["top_contest_ballots_evaluated"] == 55 + early
+    metrics = saved["metrics"]
+    assert metrics["rcv_k11_masked"] is True
+    assert metrics["rcv_rank1_raw_votes"] is metrics["rcv_rank1_retained_votes"] is None
+    mismatch = dict(metrics, rcv_rank1_raw_votes=votes, rcv_rank1_retained_votes=votes - 1)
+    with pytest.raises(RollupGateError, match="gate_05") as failure:
+        mod.validate_rollups_and_gates(tmp_path, saved, build_metrics=mismatch)
+    assert not re.search(rf"\b({votes}|{votes - 1})\b", json.dumps(failure.value.gates_report))
+
+
+def test_small_rcv_total_hidden_even_when_county_excluded(tmp_path: Path) -> None:
+    row = _cvr_row(
+        source_r2_key="raw/fetched-tier-bc/tier4_serp_nj/nj_camden_2022_general_cvr.csv",
+        election_label="2022 General",
+        ballot_type="rcv_rank_1",
+        votes=5,
+    )
+    metrics = _stage_cvr(tmp_path, row)["metrics"]
+    assert metrics["cvr_exclusions_by_reason"]["impossible_presidential_year"] == 1
+    assert pq.read_table(tmp_path / mod.CVR_BALLOT_METHOD_FILENAME).num_rows == 0
+    assert metrics["rcv_k11_masked"] is True
+    assert metrics["rcv_rank1_raw_votes"] is metrics["rcv_rank1_retained_votes"] is None
+
+
+@pytest.mark.parametrize("bad", [None, [], "invalid", object()])
+def test_gate_6_rejects_malformed_manifest_metrics(tmp_path: Path, bad: Any) -> None:
+    saved = _stage_cvr(tmp_path)
+    with pytest.raises(RollupGateError, match="gate_06"):
+        mod.validate_rollups_and_gates(
+            tmp_path, saved | {"metrics": bad}, build_metrics=saved["metrics"]
+        )
+
+
+@pytest.mark.parametrize("bad", [1, 5, 10, -1, False, True, 25.0, "25"])
+def test_gate_6_checks_unmasked_manifest_independently(tmp_path: Path, bad: Any) -> None:
+    saved = _stage_cvr(tmp_path, _cvr_row(ballot_type="rcv_rank_1", votes=25))
+    clean = saved["metrics"]
+    saved["metrics"] = dict(clean, rcv_rank1_raw_votes=bad)
+    with pytest.raises(RollupGateError, match="gate_06"):
+        mod.validate_rollups_and_gates(tmp_path, saved, build_metrics=clean)
+
+
+def test_masked_rcv_mismatch_fails_without_disclosing_counts(tmp_path: Path) -> None:
+    saved = _stage_cvr(tmp_path, _cvr_row(ballot_type="rcv_rank_1", votes=5))
+    metrics = dict(saved["metrics"], rcv_rank1_raw_votes=5, rcv_rank1_retained_votes=4)
+    with pytest.raises(RollupGateError, match="gate_05") as failure:
+        mod.validate_rollups_and_gates(tmp_path, saved, build_metrics=metrics)
+    report = failure.value.gates_report
+    assert "conservation mismatch" in report["gate_05_rcv_conservation_and_multiseat"]["errors"][0]
+    assert not re.search(r"\b[45]\b", json.dumps(report))
+
+
+@pytest.mark.parametrize(
+    "field, value",
+    [("rcv_rank1_raw_votes", 5), ("rcv_rank1_retained_votes", 5), ("rcv_k11_masked", False)],
+)
+def test_gate_6_rejects_exposed_rcv_count(tmp_path: Path, field: str, value: int | bool) -> None:
+    saved = _stage_cvr(tmp_path, _cvr_row(ballot_type="rcv_rank_1", votes=5))
+    metrics = dict(saved["metrics"], rcv_rank1_raw_votes=5, rcv_rank1_retained_votes=5)
+    saved["metrics"][field] = value
+    with pytest.raises(RollupGateError, match="gate_06") as failure:
+        mod.validate_rollups_and_gates(tmp_path, saved, build_metrics=metrics)
+    assert not re.search(r"\b5\b", json.dumps(failure.value.gates_report))
+
+
 def _rewrite_forensics_and_manifest(
     stage: Path,
     manifest: dict[str, Any],
@@ -454,46 +608,31 @@ def test_planted_negative_controls_gate1_year_bounds_and_gate3_impossible_presid
         max_election_year=2026,
     )
 
-    # Planted negative control 1: future Year > max_election_year trips Gate 1.
-    m_future = _rewrite_forensics_and_manifest(stage, base_manifest, {"Year": 2027})
-    with pytest.raises(RollupGateError, match="gate_01_schema_and_pks"):
-        mod.validate_rollups_and_gates(
-            stage,
-            m_future,
-            build_metrics=m_future["metrics"],
-            canary_targets=True,
-            max_election_year=2026,
-        )
-
-    # Planted negative control 2: pre-2000 Year < MIN_ELECTION_YEAR trips Gate 1.
-    m_old = _rewrite_forensics_and_manifest(stage, base_manifest, {"Year": 1999})
-    with pytest.raises(RollupGateError, match="gate_01_schema_and_pks"):
-        mod.validate_rollups_and_gates(
-            stage,
-            m_old,
-            build_metrics=m_old["metrics"],
-            canary_targets=True,
-            max_election_year=2026,
-        )
-
-    # Planted negative control 3: non-presidential Year with Presidential contest trips Gate 3.
-    m_pres = _rewrite_forensics_and_manifest(
-        stage,
-        base_manifest,
-        {"Year": 2022, "top_contest_name": "President and Vice President"},
-    )
-    with pytest.raises(RollupGateError, match="gate_03_trust_and_non_pooling"):
-        mod.validate_rollups_and_gates(
-            stage,
-            m_pres,
-            build_metrics=m_pres["metrics"],
-            canary_targets=True,
-            max_election_year=2026,
-        )
+    for changes, gate in (
+        ({"Year": 2027}, "gate_01_schema_and_pks"),
+        ({"Year": 1999}, "gate_01_schema_and_pks"),
+        (
+            {"Year": 2022, "top_contest_name": "President and Vice President"},
+            "gate_03_trust_and_non_pooling",
+        ),
+    ):
+        tampered = _rewrite_forensics_and_manifest(stage, base_manifest, changes)
+        with pytest.raises(RollupGateError, match=gate):
+            mod.validate_rollups_and_gates(
+                stage,
+                tampered,
+                build_metrics=tampered["metrics"],
+                canary_targets=True,
+                max_election_year=2026,
+            )
 
 
 def test_contest_pools_does_not_collapse_primaries_but_still_screens_multiseat() -> None:
     """_contest_pools never collapses to down-ballot tie clusters yet still caps >=1.5x outliers."""
+
+    def contest(name: str, ballots: float) -> dict[str, Any]:
+        return {"contest_name": name, "contest_ballots": ballots, "is_multi_seat_pattern": False}
+
     # Branch County MI pattern (candidate_selections_only): 7,520 top vs 4 tiny races tied at 5.
     branch_contests = [
         {
@@ -503,14 +642,7 @@ def test_contest_pools_does_not_collapse_primaries_but_still_screens_multiseat()
         },
         {"contest_name": "US House REP", "contest_ballots": 6301.0, "is_multi_seat_pattern": False},
         {"contest_name": "Governor REP", "contest_ballots": 6273.0, "is_multi_seat_pattern": False},
-        *(
-            {
-                "contest_name": f"Bethel Twp {i}",
-                "contest_ballots": 5.0,
-                "is_multi_seat_pattern": False,
-            }
-            for i in range(4)
-        ),
+        *(contest(f"Bethel Twp {i}", 5.0) for i in range(4)),
     ]
     pool, _ = _contest_pools(branch_contests, bench_f=None)
     assert max(c["contest_ballots"] for c in pool) == 7520.0
@@ -518,14 +650,7 @@ def test_contest_pools_does_not_collapse_primaries_but_still_screens_multiseat()
     # Dade County GA primary pattern: 2,477 nonpartisan vs 3 REP at 2,007 (1.23x).
     dade_contests = [
         {"contest_name": "SPLOST", "contest_ballots": 2477.0, "is_multi_seat_pattern": False},
-        *(
-            {
-                "contest_name": f"REP Race {i}",
-                "contest_ballots": 2007.0,
-                "is_multi_seat_pattern": False,
-            }
-            for i in range(3)
-        ),
+        *(contest(f"REP Race {i}", 2007.0) for i in range(3)),
     ]
     pool_dade, _ = _contest_pools(dade_contests, bench_f=None, election_type="primary")
     assert max(c["contest_ballots"] for c in pool_dade) == 2477.0
@@ -543,14 +668,7 @@ def test_contest_pools_does_not_collapse_primaries_but_still_screens_multiseat()
             "contest_ballots": 985.0,
             "is_multi_seat_pattern": False,
         },
-        *(
-            {
-                "contest_name": f"DEM Race {i}",
-                "contest_ballots": 111.0,
-                "is_multi_seat_pattern": False,
-            }
-            for i in range(3)
-        ),
+        *(contest(f"DEM Race {i}", 111.0) for i in range(3)),
     ]
     pool_prim, _ = _contest_pools(partisan_primary, bench_f=None, election_type="primary")
     assert max(c["contest_ballots"] for c in pool_prim) == 1020.0
@@ -574,14 +692,7 @@ def test_contest_pools_does_not_collapse_primaries_but_still_screens_multiseat()
             "contest_ballots": 3000.0,
             "is_multi_seat_pattern": False,
         },
-        *(
-            {
-                "contest_name": f"Statewide {i}",
-                "contest_ballots": 1000.0,
-                "is_multi_seat_pattern": False,
-            }
-            for i in range(3)
-        ),
+        *(contest(f"Statewide {i}", 1000.0) for i in range(3)),
     ]
     pool_ms, _ = _contest_pools(multiseat, bench_f=None)
     assert max(c["contest_ballots"] for c in pool_ms) == 1000.0
@@ -633,14 +744,7 @@ def test_contest_pools_does_not_collapse_primaries_but_still_screens_multiseat()
             "contest_ballots": 50760.0,
             "is_multi_seat_pattern": False,
         },
-        *(
-            {
-                "contest_name": f"State {i}",
-                "contest_ballots": 34206.0,
-                "is_multi_seat_pattern": False,
-            }
-            for i in range(3)
-        ),
+        *(contest(f"State {i}", 34206.0) for i in range(3)),
     ]
     pool_ch, _ = _contest_pools(charlevoix, bench_f=None, election_type="unknown")
     assert max(c["contest_ballots"] for c in pool_ch) == 34206.0
@@ -654,14 +758,7 @@ def test_contest_pools_does_not_collapse_primaries_but_still_screens_multiseat()
             "contest_ballots": 27564.0,
             "is_multi_seat_pattern": False,
         },
-        *(
-            {
-                "contest_name": f"REP State {i}",
-                "contest_ballots": 9188.0,
-                "is_multi_seat_pattern": False,
-            }
-            for i in range(3)
-        ),
+        *(contest(f"REP State {i}", 9188.0) for i in range(3)),
     ]
     pool_ba, _ = _contest_pools(bastrop, bench_f=None, election_type="primary")
     assert max(c["contest_ballots"] for c in pool_ba) == 9188.0
@@ -698,14 +795,7 @@ def test_contest_pools_does_not_collapse_primaries_but_still_screens_multiseat()
             "contest_ballots": 1370000.0,
             "is_multi_seat_pattern": False,
         },
-        *(
-            {
-                "contest_name": f"Prop {i}",
-                "contest_ballots": 342827.0,
-                "is_multi_seat_pattern": False,
-            }
-            for i in range(3)
-        ),
+        *(contest(f"Prop {i}", 342827.0) for i in range(3)),
     ]
     pool_sf, _ = _contest_pools(sf_2024, bench_f=None, election_type="unknown")
     assert max(c["contest_ballots"] for c in pool_sf) == 342827.0
@@ -721,14 +811,7 @@ def test_contest_pools_does_not_collapse_primaries_but_still_screens_multiseat()
             "contest_ballots": 580500.0,
             "is_multi_seat_pattern": False,
         },
-        *(
-            {
-                "contest_name": f"BM#{i}",
-                "contest_ballots": 290217.0,
-                "is_multi_seat_pattern": False,
-            }
-            for i in range(3)
-        ),
+        *(contest(f"BM#{i}", 290217.0) for i in range(3)),
     ]
     pool_ak, _ = _contest_pools(ak_2026, bench_f=None, election_type="general")
     assert max(c["contest_ballots"] for c in pool_ak) == 290217.0
@@ -751,14 +834,7 @@ def test_contest_pools_does_not_collapse_primaries_but_still_screens_multiseat()
             }
             for i in range(12)
         ),
-        *(
-            {
-                "contest_name": f"Olmos Park Place {i}",
-                "contest_ballots": 241.0,
-                "is_multi_seat_pattern": False,
-            }
-            for i in range(3)
-        ),
+        *(contest(f"Olmos Park Place {i}", 241.0) for i in range(3)),
     ]
     pool_bx, _ = _contest_pools(bexar_2025, bench_f=None, election_type="unknown")
     assert max(c["contest_ballots"] for c in pool_bx) == 244314.0
@@ -777,14 +853,7 @@ def test_contest_pools_does_not_collapse_primaries_but_still_screens_multiseat()
             }
             for i in range(12)
         ),
-        *(
-            {
-                "contest_name": f"Wayland School {i}",
-                "contest_ballots": 4440.0,
-                "is_multi_seat_pattern": False,
-            }
-            for i in range(3)
-        ),
+        *(contest(f"Wayland School {i}", 4440.0) for i in range(3)),
     ]
     pool_al, _ = _contest_pools(allegan_2022, bench_f=None, election_type="primary")
     assert max(c["contest_ballots"] for c in pool_al) == 27228.0
@@ -828,14 +897,7 @@ def test_contest_pools_does_not_collapse_primaries_but_still_screens_multiseat()
             "contest_ballots": 600382.0,
             "is_multi_seat_pattern": False,
         },
-        *(
-            {
-                "contest_name": f"Statewide {i}",
-                "contest_ballots": 543072.0,
-                "is_multi_seat_pattern": False,
-            }
-            for i in range(4)
-        ),
+        *(contest(f"Statewide {i}", 543072.0) for i in range(4)),
     ]
     pool_bx22, _ = _contest_pools(bexar_2022, bench_f=None, election_type="unknown")
     assert max(c["contest_ballots"] for c in pool_bx22) == 602713.0

@@ -2,6 +2,15 @@
   "bridge_county_2020_2022.ct-town-count-scope": [
     {"row": {"bitemporal_relation_type": "split_m2m_ct_towns", "ct_town_count": 1}, "wrong": {"bitemporal_relation_type": "other", "ct_town_count": null}}
   ],
+  "cd_zcta_manski_bounds.manski_bounds_ordered": [
+    {"row": {"manski_lb_p50": 0.4, "manski_ub_p50": 0.6, "manski_width_p50": 0.2, "manski_max_sharp_width": 0.3, "hud_contradicted_manski_lb": 0.05, "hud_contradicted_manski_ub": 0.1}, "wrong": {"manski_lb_p50": 0.55, "manski_ub_p50": 0.45, "manski_width_p50": 0.25, "manski_max_sharp_width": 0.1, "hud_contradicted_manski_lb": 0.2, "hud_contradicted_manski_ub": 0.01}}
+  ],
+  "cd_zcta_manski_bounds.vap_conservation": [
+    {"row": {"cd_unsplit_zcta_vap": 400000, "cd_split_zcta_vap": 150000, "cd_zcta_covered_vap": 550000, "cd_total_vap": 560000}, "wrong": {"cd_unsplit_zcta_vap": 400001, "cd_split_zcta_vap": 150001, "cd_zcta_covered_vap": 549999, "cd_total_vap": 500000}}
+  ],
+  "cd_zcta_manski_bounds.zcta_counts_add_up": [
+    {"row": {"n_zctas_total": 30, "n_unsplit_zctas": 20, "n_split_zctas": 10}, "wrong": {"n_zctas_total": 29, "n_unsplit_zctas": 19, "n_split_zctas": 11}}
+  ],
   "continuity_series_state.combined_share:fits_counts": [
     {"row": {"total_counted": 300.0, "combined": 110.0, "combined_share": 0.36666666666666664}, "wrong": {"total_counted": 100.0, "combined": 30.0, "combined_share": 0.5}}
   ],
@@ -87,6 +96,12 @@
   ],
   "dim_vcu_jurisdiction.years_fit_list": [
     {"row": {"first_eavs_year": 2004, "last_eavs_year": 2004, "reporting_years_csv": "2004"}, "wrong": {"first_eavs_year": -1, "last_eavs_year": -1, "reporting_years_csv": "other"}}
+  ],
+  "federal_voting_judges_summary.fjc_judge_counts_fit": [
+    {"row": {"has_fjc_district_bench_row": true, "district_active_judge_count": 8, "district_senior_judge_count": 4, "district_total_serving_judge_count": 12, "fjc_voting_cases_filed_count": 3, "fjc_voting_cases_terminated_count": 2}, "wrong": {"has_fjc_district_bench_row": false, "district_active_judge_count": 7, "district_senior_judge_count": 5, "district_total_serving_judge_count": 11, "fjc_voting_cases_filed_count": 1, "fjc_voting_cases_terminated_count": 4}}
+  ],
+  "federal_voting_judges_summary.fjc_party_shares_fit": [
+    {"row": {"district_active_dem_appointed_share": 0.6, "district_active_rep_appointed_share": 0.4, "circuit_active_dem_appointed_share": 0.5, "circuit_active_rep_appointed_share": 0.5}, "wrong": {"district_active_dem_appointed_share": 0.8, "district_active_rep_appointed_share": 0.8, "circuit_active_dem_appointed_share": 0.8, "circuit_active_rep_appointed_share": 0.8}}
   ],
   "law_in_force_master_panel.election_date:in_its_year": [
     {"row": {"Year": 1996, "election_date": "1996-11-05"}, "wrong": {"Year": -1, "election_date": "other"}}
@@ -454,6 +469,9 @@
   "mart_7_equity_disability_tribal_litigation.mart7-ecological-fallacy-guard": [
     {"row": {"State_Abbr": "AR", "is_self_reported_race_state": false, "ecological_fallacy_guard_flag": true, "svra_black_share": null}, "wrong": {"State_Abbr": "AL", "is_self_reported_race_state": true, "ecological_fallacy_guard_flag": false, "svra_black_share": 0.0}}
   ],
+  "mart_7_equity_disability_tribal_litigation.mart7-fjc-party-shares-bound": [
+    {"row": {"state_fjc_district_active_judges": 10, "state_fjc_district_dem_appointed_share": 0.6, "state_fjc_district_rep_appointed_share": 0.4}, "wrong": {"state_fjc_district_active_judges": 0, "state_fjc_district_dem_appointed_share": 0.8, "state_fjc_district_rep_appointed_share": 0.8}}
+  ],
   "mart_7_equity_disability_tribal_litigation.mart7-modern-snapshot-vintage-gate": [
     {"row": {"Year": 2004, "svi_rpl_themes": null, "svi_vintage_year": null, "acs_b18101_adult_disability_rate": null, "acs_s1810_adult_disability_share": null, "acs_mobility_rate_1yr": null, "has_aiannh_overlap": null, "pdb_self_response_rate_cen_2020": null, "urban_ed_n_leas": null}, "wrong": {"svi_rpl_themes": 0.0, "svi_vintage_year": -1, "acs_b18101_adult_disability_rate": 0.0, "acs_s1810_adult_disability_share": 0.0, "acs_mobility_rate_1yr": 0.0, "has_aiannh_overlap": true, "pdb_self_response_rate_cen_2020": 0.0, "urban_ed_n_leas": -1}},
     {"row": {"Year": 2020, "svi_rpl_themes": 0.0, "svi_vintage_year": 2022, "acs_b18101_adult_disability_rate": 0.08674783423085929, "acs_s1810_adult_disability_share": 0.08674783423085929, "acs_mobility_rate_1yr": 0.10117070083847493, "has_aiannh_overlap": false, "pdb_self_response_rate_cen_2020": 77.4408422120751, "urban_ed_n_leas": 1}, "wrong": {"Year": -1}}
@@ -562,6 +580,18 @@
   "mart_9_vcu_jurisdictions.state_counts_fit_survey": [
     {"row": {"eavs_regist_tot": 9000.0, "ma_sec_registered_voters": 9100, "eavs_turnout_tot": 7000.0, "ma_sec_ballots_cast": 7000}, "wrong": {"ma_sec_registered_voters": 5000, "ma_sec_ballots_cast": 9100}}
   ],
+  "me_absentee_panel_cohorts.k11_suppressed_cells_null": [
+    {"row": {"k_suppressed": true, "panel_ballot_records": null}, "wrong": {"panel_ballot_records": 5}},
+    {"row": {"k_suppressed": false, "panel_ballot_records": 11}, "wrong": {"k_suppressed": true, "panel_ballot_records": 10}}
+  ],
+  "me_absentee_panel_cohorts.me_overlap_guard_intact": [
+    {"row": {"gold_overlap_guard": "do_not_union_with_me_absentee_summary"}, "wrong": {"gold_overlap_guard": "other"}},
+    {"row": {"gold_overlap_guard": "do_not_union_with_me_absentee_summary"}, "wrong": {"gold_overlap_guard": null}}
+  ],
+  "nv_washoe_mail_cure_transit.k11_suppressed_cells_null": [
+    {"row": {"k_suppressed": true, "ballot_records": null, "distinct_voters": null}, "wrong": {"ballot_records": 5, "distinct_voters": 5}},
+    {"row": {"k_suppressed": false, "ballot_records": 12, "distinct_voters": 11}, "wrong": {"k_suppressed": true, "ballot_records": 10, "distinct_voters": 10}}
+  ],
   "polling_wait_times_mrp_county.enough_waits": [
     {"row": {"spae_direct_wait_valid_n": 10, "spae_direct_wait_mean_minutes": 12.5, "spae_direct_wait_over_30m_share": 0.1, "spae_state_wait_valid_n": 150, "spae_state_wait_mean_minutes": 11.0, "spae_state_wait_over_30m_share": 0.12}, "wrong": {"spae_direct_wait_mean_minutes": null, "spae_direct_wait_over_30m_share": null, "spae_state_wait_mean_minutes": null, "spae_state_wait_over_30m_share": null}}
   ],
@@ -578,6 +608,13 @@
   ],
   "silver_election_data_coverage.pdf_counts_fit": [
     {"row": {"official_pdf_doc_count": 3, "official_audit_pdf_count": 1, "official_canvass_pdf_count": 2}, "wrong": {"official_pdf_doc_count": 2, "official_audit_pdf_count": 2, "official_canvass_pdf_count": 3}}
+  ],
+  "state_election_legislation.enacted_within_bills": [
+    {"row": {"legiscan_bill_count": 20, "legiscan_enacted_count": 5, "ncsl_bill_count": 15, "ncsl_enacted_count": 4, "legiscan_bill_text_doc_count": 10, "legiscan_bill_text_html_doc_count": 6}, "wrong": {"legiscan_bill_count": 4, "legiscan_enacted_count": 21, "ncsl_bill_count": 3, "ncsl_enacted_count": 16, "legiscan_bill_text_doc_count": 5, "legiscan_bill_text_html_doc_count": 11}}
+  ],
+  "state_election_legislation.federal_state_abbr_guard": [
+    {"row": {"is_federal_congress": true, "jurisdiction_code": "US", "State_Abbr": null}, "wrong": {"is_federal_congress": false, "jurisdiction_code": "CA", "State_Abbr": "US"}},
+    {"row": {"is_federal_congress": false, "jurisdiction_code": "CA", "State_Abbr": "CA"}, "wrong": {"is_federal_congress": null, "jurisdiction_code": "US", "State_Abbr": null}}
   ],
   "survey_inconsistent_numbers.known_words": [
     {"row": {"level": "office", "reason": "conflicts", "basis": "judgment", "eavs_row_id": "KS-20051-2004"}, "wrong": {"level": "town", "reason": "typing_mistake", "basis": "guess", "eavs_row_id": null}},
@@ -691,6 +728,14 @@
   ],
   "usps_spm_county_rollup.usps-spm-no-00xxx-pseudo-county": [
     {"row": {"county_fips_2022": "01001"}, "wrong": {"county_fips_2022": null}}
+  ],
+  "ut_nvra_panel_cohorts.k11_suppressed_cells_null": [
+    {"row": {"k_suppressed": true, "panel_removal_records": null}, "wrong": {"panel_removal_records": 5}},
+    {"row": {"k_suppressed": false, "panel_removal_records": 11}, "wrong": {"k_suppressed": true, "panel_removal_records": 10}}
+  ],
+  "ut_nvra_panel_cohorts.ut_overlap_guard_intact": [
+    {"row": {"gold_overlap_guard": "do_not_union_with_ut_nvra_monthly"}, "wrong": {"gold_overlap_guard": "other"}},
+    {"row": {"gold_overlap_guard": "do_not_union_with_ut_nvra_monthly"}, "wrong": {"gold_overlap_guard": null}}
   ],
   "verified_voting_dre_audit_2024_jurisdiction.vv-dre-hybrid-only-null-honest": [
     {"row": {"verifier_has_paperless_dre": false, "verifier_has_standalone_paperless_dre": false, "hybrid_only_paperless_dre": false}, "wrong": {"verifier_has_paperless_dre": true, "verifier_has_standalone_paperless_dre": null, "hybrid_only_paperless_dre": true}}

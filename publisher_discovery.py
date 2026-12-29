@@ -143,9 +143,14 @@ def apply_review(discovery: dict, review: dict, previous: dict[str, dict]) -> di
         approved = remaining.pop(key, None)
         if approved is not None:
             expected = approved["target"]
-            if "terms" in defaults:
-                # DDK rebinds the digest on a later build, never the contract identity.
-                digest = target["definition"]["sourceSha256"]
+            # DDK rebinds sourceSha256 whenever a contract changes, never the contract identity.
+            defn = target.get("definition")
+            digest = defn.get("sourceSha256") if isinstance(defn, dict) else None
+            if (
+                isinstance(digest, str)
+                and len(digest) == 64
+                and all(ch in "0123456789abcdef" for ch in digest)
+            ):
                 expected = expected | {
                     "definition": expected["definition"] | {"sourceSha256": digest}
                 }

@@ -33,7 +33,7 @@
         {"name": "n_contests", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "Number of distinct contests included in this row.", "required": true},
         {"name": "precincts_participating", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Participating precincts in the largest contest with incomplete reporting, or the largest contest if all are complete."},
         {"name": "precincts_reported", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Precincts that reported results for that same contest."},
-        {"name": "is_certified_complete", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether every contest in this row reports results from all participating precincts. This flag does not show whether officials certified the results.", "required": true},
+        {"name": "all_precincts_reported", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether every contest in this row reports results from all participating precincts. This flag does not show whether officials certified the results.", "required": true},
         {"name": "source_r2_key_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "Number of archived source files combined into this row.", "required": true}
       ],
       "quality": [

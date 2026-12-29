@@ -53,7 +53,7 @@ test('a finding whose only other number is its own, split by county, is not list
 
 test('where every voter is mailed a ballot, the share sent back says so', async () => {
   const said = async (fips: string) => (await getCountyDetail(fips, 2024))!.measures.find((m) => m.key === 'mail_return_rate')!.plainSentence;
-  assert.match(await said('06081'), /Every voter here is mailed a ballot, so many go unused\.$/);
+  assert.match(await said('06081'), /Every voter here is mailed a ballot, so many go unused\. We compare it only with places that do the same\.$/);
   assert.doesNotMatch(await said('48157'), /is mailed a ballot/);
 });
 

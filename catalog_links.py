@@ -121,8 +121,13 @@ def link_id(
     return f"{prefix}:relationship:{source}:{target}:{left}:{right}"
 
 
+CARDINALITIES = frozenset({"one_to_one", "one_to_many", "many_to_one", "many_to_many", "unknown"})
+
+
 def link(name: str, cardinality: str, meaning: str, source: dict, target: dict) -> dict:
     """A link between equal values. An empty value is no value, and a value may have no match."""
+    if cardinality not in CARDINALITIES:
+        raise ValueError(f"{name}: invalid cardinality {cardinality!r}")
     return {
         "id": name,
         "cardinality": cardinality,
@@ -176,8 +181,8 @@ def table_aliases(descriptor: dict) -> dict[str, str]:
     return {table["contract_object"]: table["table_name"] for table in descriptor["tables"]}
 
 
-def guard_clauses(guard: object, where: str) -> list[dict]:
-    """Read exact field conditions in the order declared in the settings."""
+def link_guard(guard: object, where: str) -> dict:
+    """Use one condition directly or require all conditions in the declared order."""
     if not isinstance(guard, Mapping) or not guard:
         raise ValueError(f"{where} must be a non-empty mapping of field names to values")
     clauses = []
@@ -192,7 +197,7 @@ def guard_clauses(guard: object, where: str) -> list[dict]:
                 f"{where}: {field!r} needs a string, integer or boolean value"
             )
         clauses.append({"field": field, "equals": value})
-    return clauses
+    return clauses[0] if len(clauses) == 1 else {"all": clauses}
 
 
 def check_local_link_guards(relationships: Iterable[dict]) -> None:
@@ -226,8 +231,7 @@ def add_links(descriptor: dict, links: Iterable[dict]) -> None:
         ends = columns_of(source, left), columns_of(target, right)
         for endpoint, key in zip(ends, ("when", "to_when"), strict=True):
             if key in item:
-                clauses = guard_clauses(item[key], f"{name} {key}")
-                endpoint["when"] = clauses[0] if len(clauses) == 1 else {"all": clauses}
+                endpoint["when"] = link_guard(item[key], f"{name} {key}")
         if name in known:
             existing = known[name]["source"], known[name]["target"]
             # Compare JSON values so a boolean condition cannot match an integer condition.
@@ -244,23 +248,33 @@ def add_links(descriptor: dict, links: Iterable[dict]) -> None:
 
 
 def add_peer_links(descriptor: dict, peers: dict[str, dict], pins: dict[str, dict]) -> None:
-    """Link tables to other catalogs, for the copies in `pins`. Each release makes the links in `peers` again.
+    """Rebuild configured links to pinned catalogs.
 
+    Optional `source_when` guards the local source endpoint and `when` guards the peer target.
     A link that it doesn't make stays as it is, such as one by the tax number of whoever got a grant.
     """
-    aliases, links = table_aliases(descriptor), []
+    aliases, links, made = table_aliases(descriptor), [], set()
     for peer, settings in peers.items():
         for item in settings["links"]:
+            left, right = link_columns(item)
             source = aliases[item["table"]]
-            name = link_id(descriptor, source, f"{peer}-{item['to']}", item["column"])
-            only = guard_clauses(item["when"], f"{name} target when")
-            target = {"catalog": peer, **column_of(item["to"], item["to_column"])}
-            ends = column_of(source, item["column"]), target | {"when": {"all": only}}
-            links.append(
-                link(name, "many_to_one", item["meaning"], *ends)
-                | {"unresolvedReason": "scope_boundary"}
+            name = link_id(
+                descriptor, source, f"{peer}-{item['to']}", item.get("column", (left, right))
             )
-    made = {item["id"] for item in links}
+            source_end = columns_of(source, left)
+            if "source_when" in item:
+                source_end["when"] = link_guard(item["source_when"], f"{name} source_when")
+            target = {"catalog": peer, **columns_of(item["to"], right)}
+            if "when" in item:
+                target["when"] = link_guard(item["when"], f"{name} target when")
+            cardinality = item.get("cardinality", "many_to_one")
+            built = link(name, cardinality, item["meaning"], source_end, target) | {
+                "unresolvedReason": "scope_boundary"
+            }
+            if name in made:
+                raise ValueError(f"{name}: duplicate peer relationship")
+            links.append(built)
+            made.add(name)
     kept = [item for item in descriptor["relationships"] if item["id"] not in made]
     for item in kept:
         peer = item["target"].get("catalog")

@@ -18,6 +18,7 @@ import type { HomeSummaryResponse, StateDetailResponse, DataLibraryResponse, Dis
 import { townPath } from '../places.js';
 import { loadChanges } from '../server/changed-numbers.js';
 import { loadMoreAnswers } from '../server/compared.js';
+import { loadComments } from '../server/office-comments.js';
 import { loadUnusual } from '../server/unusual-numbers.js';
 import { getDdkCatalog, loadedTables } from '../server/ddk-client.js';
 import type { SearchIndex } from '../server/search.js';
@@ -169,6 +170,7 @@ async function saveAnswers(): Promise<Page[]> {
     await loadChanges(year);
     await loadUnusual(year);
     await loadMoreAnswers(year);
+    await loadComments(year);
     await save(`/api/places/states?year=${year}`);
     for (const m of map.measureOptions) await save(`/api/places/states?year=${year}&measure=${m.key}`);
   }

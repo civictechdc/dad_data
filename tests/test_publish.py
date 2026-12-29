@@ -385,7 +385,7 @@ def test_election_archive_copy_reaches_the_catalog_without_changing_table_keys()
     plain = json.loads((publish.ROOT / "plain_words.json").read_text())
     internal = re.compile(r"forensics|\w+_\w+", re.IGNORECASE)
     archives = [name for name, spec in publish.SETTINGS["added"].items() if "coverage" in spec]
-    assert len(archives) == 4
+    assert len(archives) == 5
     for name in archives:
         contract = publish.public_contract(name)
         table = {"contract_object": name, "catalog_id": name, **publish.described_by(contract)}
@@ -411,11 +411,11 @@ def test_election_archive_copy_reaches_the_catalog_without_changing_table_keys()
             assert text.strip() and not internal.search(text), (name, text)
 
         if name == "enr_ballot_mode_county_summary":
-            for text in (descriptions["is_certified_complete"], record["technicalNotes"]):
+            for text in (descriptions["all_precincts_reported"], record["technicalNotes"]):
                 assert "precinct" in text and "report" in text
                 assert "does not show whether officials certified" in text
         if name == "silver_election_data_coverage":
-            flag = descriptions["enr_is_certified_complete"]
+            flag = descriptions["enr_all_precincts_reported"]
             assert "all archived results" in flag and "precinct" in flag and "report" in flag
             assert "does not show whether officials certified" in flag
 

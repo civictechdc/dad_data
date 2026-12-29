@@ -1,0 +1,70 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:me_absentee_panel_trajectory_k11_rollup",
+  "version": "1.0.0",
+  "name": "Maine absentee panel snapshot trajectories (k>=11, incremental panel only)",
+  "status": "active",
+  "description": {
+    "purpose": "Zero-PII k>=11 disclosure-controlled Maine absentee ballot snapshot-date trajectories by county and ballot status (strictly incremental_panel_only; never unioned with state_mail_ballots or me_absentee_summary).",
+    "limitations": "Read from our SHA-256-pinned k>=11 mirror Parquet. Every row carries gold_overlap_guard = do_not_union_with_me_absentee_summary."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.maine.gov/sos/#me_absentee_panel_trajectory_k11_rollup"}],
+  "servers": [
+    {
+      "server": "me-absentee-trajectory-k11-mirror",
+      "type": "api",
+      "location": "https://www.maine.gov/sos/#me_absentee_panel_trajectory_k11_rollup",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "by_hand": true,
+            "format": "parquet",
+            "sha256": "38593923cc22e07b50887a27288367799efb0227c80d5b4a0a7240158b643c90",
+            "mirror_key": "raw/dad_data_mirrors/38593923cc22e07b50887a27288367799efb0227c80d5b4a0a7240158b643c90/me_absentee_panel_snapshot_trajectory_k11.parquet"
+          }
+        }
+      ]
+    }
+  ],
+  "schema": [
+    {
+      "id": "me_absentee_panel_trajectory_k11_rollup",
+      "name": "me_absentee_panel_trajectory_k11_rollup",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
+      "quality": [
+        {"id": "rows", "type": "library", "metric": "rowCount", "mustBeGreaterOrEqualTo": 1, "description": "At least one row."},
+        {
+          "id": "k11_suppressed_cells_null",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE (k_suppressed = TRUE AND panel_ballot_records IS NOT NULL) OR (k_suppressed = FALSE AND panel_ballot_records > 0 AND panel_ballot_records < 11)",
+          "mustBe": 0,
+          "description": "Suppressed cells must stay empty and published counts must satisfy k >= 11."
+        },
+        {
+          "id": "incremental_panel_guard_enforced",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE gold_overlap_guard IS DISTINCT FROM 'do_not_union_with_me_absentee_summary'",
+          "mustBe": 0,
+          "description": "Every row must preserve the overlap guard preventing double-counting with me_absentee_summary."
+        }
+      ],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "raw.election_year"},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2, "transformLogic": "raw.state_abbr"},
+        {"name": "snapshot_date", "logicalType": "string", "physicalType": "Utf8", "description": "Panel snapshot date (YYYY-MM-DD).", "required": true, "primaryKey": true, "primaryKeyPosition": 3},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 4, "transformLogic": "raw.county_fips_2022"},
+        {"name": "ballot_status", "logicalType": "string", "physicalType": "Utf8", "description": "Absentee ballot status code (ACH, ACT, ACU, REJ, RNC).", "required": true, "primaryKey": true, "primaryKeyPosition": 5},
+        {"name": "panel_ballot_records", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Count of absentee panel ballot records in the trajectory cell, left empty when suppressed."},
+        {"name": "k_suppressed", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when the cell count is hidden under k >= 11 disclosure control.", "required": true},
+        {"name": "suppression_kind", "logicalType": "string", "physicalType": "Utf8", "description": "Opaque disclosure-control token (none or k11_suppressed).", "required": true},
+        {"name": "panel_only_dimension", "logicalType": "string", "physicalType": "Utf8", "description": "Panel-exclusive trajectory dimension.", "required": true},
+        {"name": "gold_overlap_guard", "logicalType": "string", "physicalType": "Utf8", "description": "Guard label prohibiting union with me_absentee_summary.", "required": true}
+      ]
+    }
+  ]
+}

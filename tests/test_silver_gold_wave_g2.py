@@ -214,7 +214,7 @@ def _make_silver_fixtures(folder: Path, n_rows: int = 104) -> None:
                 "n_contests": 3,
                 "precincts_participating": 20,
                 "precincts_reported": 20,
-                "is_certified_complete": i % 2 == 0,
+                "all_precincts_reported": i % 2 == 0,
                 "source_r2_key_count": 1,
             }
         )
@@ -238,7 +238,7 @@ def _make_silver_fixtures(folder: Path, n_rows: int = 104) -> None:
                 "cvr_residual_reporting_mode": county["residual_reporting_mode"],
                 "cvr_reconciliation_grade": county["reconciliation_grade"],
                 "has_enr": True,
-                "enr_is_certified_complete": True,
+                "enr_all_precincts_reported": True,
                 "enr_has_ballot_modes": True,
                 "official_pdf_doc_count": 5,
                 "official_audit_pdf_count": 2,
@@ -401,6 +401,8 @@ def test_wave_g2a_gold_tables_build_and_enforce_quality_gates(tmp_path: Path) ->
     assert by_key[tuple(zero[k] for k in key)]["top_contest_ballots_evaluated"] == 0
     enr = pq.read_table(out_dir / "enr_ballot_mode_county_summary.parquet").to_pylist()
     assert len(enr) == 104
+    assert all("all_precincts_reported" in r for r in enr)
+    assert all("enr_all_precincts_reported" in r for r in coverage)
     assert any(r["source_trust"] == "civic_or_academic_reference" for r in enr)
     assert any(r["geo_code"] == "STATE:AK" and r["election_date"] == "unknown" for r in enr)
 
@@ -912,3 +914,95 @@ def test_mart5_general_archive_counts_preserve_state_years() -> None:
         (2024, "RI", 0, 0, None, None, None, 2.0),
         (2024, "VT", None, None, None, None, None, None),
     ]
+
+
+def test_precinct_reporting_flags_map_directly_and_keep_answer_fallback(
+    tmp_path: Path,
+) -> None:
+    """Source contracts map native flags directly; answers.py still reads legacy names."""
+    from ddk.contract_run import write_job
+
+    data_dir, raw_dir, src_out = tmp_path / "data", tmp_path / "raw_text", tmp_path / "src_out"
+    _make_silver_fixtures(data_dir, n_rows=4)
+    raw_dir.mkdir()
+    src_out.mkdir()
+    raw_paths: dict[str, list[Path]] = {}
+    for name, new_col, old_col in (
+        ("silver_enr_ballot_mode_rollup", "all_precincts_reported", "is_certified_complete"),
+        ("silver_coverage_rollup", "enr_all_precincts_reported", "enr_is_certified_complete"),
+    ):
+        pq_path = data_dir / "external" / f"{name}.parquet"
+        txt = read.raw_table(str(pq_path), {"format": "parquet"}, pq_path.read_bytes())
+        contract = json.loads((answers.ROOT / "sources" / f"{name}.json").read_text())
+        read.refuse_absent(contract, [(contract["servers"][0], txt.column_names)])
+        pq.write_table(txt, raw_out := raw_dir / f"{name}_raw.parquet")
+        raw_paths[name] = [raw_out]
+        tbl = pq.read_table(pq_path)
+        pq.write_table(
+            tbl.rename_columns([old_col if c == new_col else c for c in tbl.column_names]), pq_path
+        )
+
+    inv = load_project(answers.ROOT / "project.ddk.json")
+    src_job, _ = write_job(
+        inv, [t for t in plan_tables(inv) if t.name in raw_paths], raw_paths, src_out
+    )
+    sql = {step["name"]: step["sql"] for step in src_job["steps"]}
+    assert "is_certified_complete" not in sql["silver_enr_ballot_mode_rollup"]
+    assert 'AS "all_precincts_reported"' in sql["silver_enr_ballot_mode_rollup"]
+    assert "enr_is_certified_complete" not in sql["silver_coverage_rollup"]
+    assert 'AS "enr_all_precincts_reported"' in sql["silver_coverage_rollup"]
+
+    docspec_bin = shutil.which(answers.DOCSPEC) or (
+        str(p) if (p := Path.home() / ".cargo" / "bin" / "docspec").is_file() else None
+    )
+    if docspec_bin is None:
+        pytest.skip("docspec binary not available")
+
+    ans_job = answers.job(
+        data_dir,
+        tmp_path / "ans_out",
+        tmp_path / "ans_work",
+        ["enr_ballot_mode_county_summary", "silver_election_data_coverage"],
+    )
+    for spec, job_name, limits, enr_name, cov_name in (
+        (
+            src_job,
+            "src_job.json",
+            answers.ROOT / "limits.json",
+            "silver_enr_ballot_mode_rollup",
+            "silver_coverage_rollup",
+        ),
+        (
+            ans_job,
+            "ans_job.json",
+            answers.HERE / "limits.json",
+            "enr_ballot_mode_county_summary",
+            "silver_election_data_coverage",
+        ),
+    ):
+        for out_spec in spec["outputs"]:
+            Path(out_spec["path"]).parent.mkdir(parents=True, exist_ok=True)
+        (job_path := tmp_path / job_name).write_text(json.dumps(spec), encoding="utf-8")
+        res = subprocess.run(
+            [docspec_bin, "--limits", str(limits), "job", "--spec", str(job_path)],
+            cwd=answers.ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert res.returncode == 0, res.stderr + res.stdout
+        out = {o["name"]: Path(o["path"]) for o in spec["outputs"]}
+        enr = pq.read_table(out[enr_name]).to_pylist()
+        cov = pq.read_table(out[cov_name]).to_pylist()
+        assert {r["geo_code"]: r["all_precincts_reported"] for r in enr} == {
+            "STATE:AK": True,
+            "39002": False,
+            "39003": True,
+            "39004": False,
+        }
+        assert {r["geo_code"]: r["enr_all_precincts_reported"] for r in cov} == {
+            "STATE:AK": True,
+            "CITY:001": True,
+            "MULTI_COUNTY_CITY:002": True,
+            "24001": True,
+        }

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { StateMeasureCompare } from '../server/types';
+import { quoteOf } from '../inconsistent';
 import { aiMessage, type PlaceFacts } from './ai-question';
 
 const measure = (over: Partial<StateMeasureCompare>) =>
@@ -33,4 +34,20 @@ test('the message holds the question, the numbers, where they come from and how 
 test('a heading with nothing under it is left out', () => {
   const text = aiMessage({ ...place, rules: [] }, 'Why?', 'https://example.org');
   assert.doesNotMatch(text, /rules in effect|Earlier elections|What to know/);
+});
+
+test('quoteOf caps long office lists and labels comments as unchecked', () => {
+  assert.equal(
+    quoteOf({
+      questions: 'A9',
+      topic: 'Voters taken off the list',
+      words: 'Standard note.',
+      offices: ['Town 1', 'Town 2', 'Town 3', 'Town 4', 'Town 5', 'Town 6'],
+    }),
+    'On question A9 (Voters taken off the list), 6 offices here wrote: “Standard note.” (unchecked comment on the whole group of questions)',
+  );
+  assert.equal(
+    quoteOf({ questions: 'B5 to B8', topic: 'Mail ballots', words: 'See note.', offices: ['Town A', 'Town B'] }),
+    'On questions B5 to B8 (Mail ballots), Town A, Town B wrote: “See note.” (unchecked comment on the whole group of questions)',
+  );
 });

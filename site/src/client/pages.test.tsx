@@ -383,10 +383,24 @@ test('StateTileMap aria-label begins with normalized visible tile text and inclu
     assert.ok(match, `missing aria-label for ${abbr}`);
     return match[1]!;
   };
+  const visibleTextFor = (abbr: string) => {
+    const escaped = `/places/${abbr.toLowerCase()}`.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const match = [...html.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/g)].find((m) => new RegExp(`href="${escaped}"`).test(m[1]!));
+    assert.ok(match, `missing link body for ${abbr}`);
+    return match[2]!.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+  };
   assert.match(labelFor('AK'), /^AK 1\.76% — Alaska$/);
+  assert.equal(visibleTextFor('AK'), 'AK 1.76%');
+  assert.ok(labelFor('AK').startsWith(visibleTextFor('AK')));
   assert.match(labelFor('VT'), /^VT\* 4\.2% — Vermont, from offices with 80% of its voters$/);
+  assert.equal(visibleTextFor('VT'), 'VT* 4.2%');
+  assert.ok(labelFor('VT').startsWith(visibleTextFor('VT')));
   assert.match(labelFor('CA'), /^CA 12\.3 — California, 12\.3 per 1,000$/);
+  assert.equal(visibleTextFor('CA'), 'CA 12.3');
+  assert.ok(labelFor('CA').startsWith(visibleTextFor('CA')));
   assert.match(labelFor('SD'), /^SD — South Dakota: No usable number$/);
+  assert.equal(visibleTextFor('SD'), 'SD —');
+  assert.ok(labelFor('SD').startsWith(visibleTextFor('SD')));
 });
 
 test('Inline links inside muted text blocks carry default underlines (WCAG 1.4.1)', () => {

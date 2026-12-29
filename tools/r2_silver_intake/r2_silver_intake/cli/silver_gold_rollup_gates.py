@@ -5,7 +5,7 @@ Dependency tier 3: delegates Gates 6 & 9 to ``silver_gold_rollup_guards``.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 import json
 from pathlib import Path
 from typing import Any
@@ -15,6 +15,7 @@ import pyarrow.parquet as pq
 
 from r2_silver_intake.cli import assert_no_private_leaks, sha256_and_md5_file
 from r2_silver_intake.cli.silver_gold_rollup_guards import (
+    DEFAULT_MIN_CELL_K,
     validate_gate_06_k11_and_complementary_suppression,
     validate_gate_09_private_enclave_and_nationscape,
 )
@@ -22,9 +23,14 @@ from r2_silver_intake.cli.silver_gold_rollup_schemas import (
     _ENR_DATE_RE,
     _EXTRA_LEAK_TOKENS,
     _TRUST_TO_LANE,
+    COVERAGE_ENR_ALL_PRECINCTS_REPORTED_COL,
+    COVERAGE_TABLE,
     CVR_BALLOT_METHOD_TABLE,
     CVR_FORENSICS_TABLE,
+    ENR_ALL_PRECINCTS_REPORTED_COL,
     ENR_BALLOT_MODE_TABLE,
+    LEGACY_COVERAGE_ENR_ALL_PRECINCTS_REPORTED_COL,
+    LEGACY_ENR_ALL_PRECINCTS_REPORTED_COL,
     MAX_CANARY_PARQUET_BYTES,
     MAX_FULL_PARQUET_BYTES,
     MIRROR_KEY_RE,
@@ -53,11 +59,66 @@ def _check_value_leaks(val: Any, label: str) -> list[str]:
         assert_no_private_leaks(val, label=label)
     except ValueError as exc:
         hits.append(str(exc))
-    raw = val if isinstance(val, str) else json.dumps(val, sort_keys=True)
+    try:
+        raw = val if isinstance(val, str) else json.dumps(val, sort_keys=True)
+    except TypeError:
+        # Keep malformed metrics in the structured gate report without echoing their values.
+        hits.append(f"{label} cannot be serialized as JSON")
+        return hits
     tok = _contains_forbidden_path_token(raw)
     if tok is not None:
         hits.append(f"{label} contains forbidden host-path token {tok!r}")
     return hits
+
+
+def _public_rcv_count(value: Any) -> bool:
+    return type(value) is int and (value == 0 or value >= DEFAULT_MIN_CELL_K)
+
+
+def _matching_schema_columns(
+    table_name: str,
+    actual_cols: Sequence[str],
+    expected_cols: Sequence[str],
+    *,
+    allow_legacy_reporting_columns: bool,
+) -> bool:
+    actual = list(actual_cols)
+    expected = list(expected_cols)
+    if actual == expected:
+        return True
+    if not allow_legacy_reporting_columns:
+        return False
+    if table_name == ENR_BALLOT_MODE_TABLE:
+        legacy_expected = [
+            LEGACY_ENR_ALL_PRECINCTS_REPORTED_COL if c == ENR_ALL_PRECINCTS_REPORTED_COL else c
+            for c in expected
+        ]
+        return actual == legacy_expected
+    if table_name == COVERAGE_TABLE:
+        legacy_expected = [
+            LEGACY_COVERAGE_ENR_ALL_PRECINCTS_REPORTED_COL
+            if c == COVERAGE_ENR_ALL_PRECINCTS_REPORTED_COL
+            else c
+            for c in expected
+        ]
+        return actual == legacy_expected
+    return False
+
+
+def _resolve_enr_reporting_column(
+    columns: Sequence[str],
+    *,
+    allow_legacy_reporting_columns: bool,
+) -> str | None:
+    has_primary = ENR_ALL_PRECINCTS_REPORTED_COL in columns
+    has_legacy = LEGACY_ENR_ALL_PRECINCTS_REPORTED_COL in columns
+    if has_primary and has_legacy:
+        return None
+    if has_primary:
+        return ENR_ALL_PRECINCTS_REPORTED_COL
+    if allow_legacy_reporting_columns and has_legacy:
+        return LEGACY_ENR_ALL_PRECINCTS_REPORTED_COL
+    return None
 
 
 def validate_rollups_and_gates(
@@ -69,6 +130,7 @@ def validate_rollups_and_gates(
     max_full_parquet_bytes: int = MAX_FULL_PARQUET_BYTES,
     max_canary_parquet_bytes: int = MAX_CANARY_PARQUET_BYTES,
     max_election_year: int | None = None,
+    allow_legacy_reporting_columns: bool = False,
 ) -> dict[str, dict[str, Any]]:
     """Run all 10 fail-closed gates on staged Parquets and manifest; raise ``RollupGateError``."""
     eff_max_year = default_max_election_year() if max_election_year is None else max_election_year
@@ -90,7 +152,12 @@ def validate_rollups_and_gates(
             g1_errors.append(f"unreadable parquet {fname}: {type(exc).__name__}")
             continue
         tables_by_name[tname] = tbl
-        if tbl.column_names != expected_schema.names:
+        if not _matching_schema_columns(
+            tname,
+            tbl.column_names,
+            expected_schema.names,
+            allow_legacy_reporting_columns=allow_legacy_reporting_columns,
+        ):
             g1_errors.append(
                 f"{fname} columns mismatch: got {tbl.column_names}, "
                 f"expected {expected_schema.names}"
@@ -247,14 +314,20 @@ def validate_rollups_and_gates(
 
     # Gate 5: RCV rank-1 conservation & multi-seat isolation.
     g5_errors: list[str] = []
-    if int(build_metrics.get("rcv_rank1_raw_votes", 0)) != int(
-        build_metrics.get("rcv_rank1_retained_votes", 0)
-    ):
-        g5_errors.append(
-            "RCV rank-1 conservation mismatch: "
-            f"raw={build_metrics.get('rcv_rank1_raw_votes')} vs "
-            f"retained={build_metrics.get('rcv_rank1_retained_votes')}"
-        )
+    persisted_metrics = manifest.get("metrics")
+    persisted_mask = (
+        persisted_metrics.get("rcv_k11_masked") if isinstance(persisted_metrics, Mapping) else None
+    )
+    rcv_masked = build_metrics.get("rcv_k11_masked") or persisted_mask
+    raw_votes = build_metrics.get("rcv_rank1_raw_votes")
+    retained_votes = build_metrics.get("rcv_rank1_retained_votes")
+    if type(raw_votes) is not int or type(retained_votes) is not int:
+        g5_errors.append("RCV rank-1 conservation requires exact in-memory integer counts")
+    elif raw_votes != retained_votes:
+        message = "RCV rank-1 conservation mismatch"
+        if not rcv_masked and _public_rcv_count(raw_votes) and _public_rcv_count(retained_votes):
+            message += f": raw={raw_votes} vs retained={retained_votes}"
+        g5_errors.append(message)
     if int(build_metrics.get("multiseat_violations", 0)) > 0:
         g5_errors.append(f"multiseat_violations={build_metrics.get('multiseat_violations')}")
     gates["gate_05_rcv_conservation_and_multiseat"] = {"passed": not g5_errors, "errors": g5_errors}
@@ -262,6 +335,19 @@ def validate_rollups_and_gates(
     # Gate 6: Two-sided k>=11 + multi-row complementary suppression.
     mtbl = tables_by_name.get(CVR_BALLOT_METHOD_TABLE)
     g6_errors = validate_gate_06_k11_and_complementary_suppression(mtbl, ftbl)
+    if not isinstance(persisted_metrics, Mapping):
+        g6_errors.append("Manifest metrics must be an object")
+    else:
+        if build_metrics.get("rcv_k11_masked") and persisted_mask is not True:
+            g6_errors.append("Manifest omits or contradicts the RCV suppression flag")
+        for key, value in persisted_metrics.items():
+            if value is None or not isinstance(key, str):
+                continue
+            if not (key.startswith("rcv_rank1_") and key.endswith("_votes")):
+                continue
+            if rcv_masked or not _public_rcv_count(value):
+                g6_errors.append("Manifest exposes masked or invalid RCV rank-1 vote counts")
+                break
     gates["gate_06_k11_and_complementary_suppression"] = {
         "passed": not g6_errors,
         "errors": g6_errors,
@@ -329,7 +415,7 @@ def validate_rollups_and_gates(
         "errors": g7_errors,
     }
 
-    # Gate 8: ENR no-double-count & certification.
+    # Gate 8: ENR no-double-count & precinct reporting consistency.
     g8_errors: list[str] = []
     if int(build_metrics.get("summary_rows_retained", 0)) > 0:
         g8_errors.append(f"ENR retained is_summary rows: {build_metrics['summary_rows_retained']}")
@@ -345,21 +431,32 @@ def validate_rollups_and_gates(
         )
     etbl = tables_by_name.get(ENR_BALLOT_MODE_TABLE)
     if etbl is not None:
-        g8_cols = ["precincts_participating", "precincts_reported", "is_certified_complete"]
+        flag_col = _resolve_enr_reporting_column(
+            etbl.column_names,
+            allow_legacy_reporting_columns=allow_legacy_reporting_columns,
+        )
+        g8_cols = [
+            "precincts_participating",
+            "precincts_reported",
+            flag_col or ENR_ALL_PRECINCTS_REPORTED_COL,
+        ]
         missing_g8 = [c for c in g8_cols if c not in etbl.column_names]
-        if missing_g8:
-            g8_errors.append(f"{ENR_BALLOT_MODE_TABLE} missing required columns {missing_g8}")
+        if flag_col is None or missing_g8:
+            g8_errors.append(
+                f"{ENR_BALLOT_MODE_TABLE} missing or conflicting reporting columns "
+                f"{missing_g8 or [ENR_ALL_PRECINCTS_REPORTED_COL]}"
+            )
         else:
             for idx, r in enumerate(iter_table_rows(etbl.select(g8_cols))):
                 pp = r["precincts_participating"]
                 pr = r["precincts_reported"]
-                cert = bool(r["is_certified_complete"])
-                expected_cert = (
+                all_reported = bool(r[flag_col])
+                expected_reported = (
                     pp is not None and int(pp) > 0 and pr is not None and int(pr) >= int(pp)
                 )
-                if cert != expected_cert:
+                if all_reported != expected_reported:
                     g8_errors.append(
-                        f"ENR row {idx} bad is_certified_complete={cert} for pp={pp}, pr={pr}"
+                        f"ENR row {idx} bad {flag_col}={all_reported} for pp={pp}, pr={pr}"
                     )
                     break
     gates["gate_08_enr_no_double_count_and_cert"] = {

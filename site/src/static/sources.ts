@@ -43,6 +43,8 @@ export function loadSiteTableCorrections() {
 export function loadBuildTableCorrections() {
   return parseCsv(answersTableCorrectionsCsv);
 }
+/** Static builds stay in standby unless live wait-time snapshots are injected directly. */
+export const getWaitTimePollerLatestUrl = (): string | null => null;
 
 type Row = Record<string, unknown>;
 

@@ -182,3 +182,28 @@ test('Older catalogs and malformed or mismatched paths do not invent joins or re
     assert.doesNotMatch(renderTable(detail), /Tables that join/);
   }
 });
+
+test('TABLE_EXTRA_WARNINGS does not duplicate warnings already present in catalog metadata', () => {
+  const catalog = makeCatalog([
+    makeDataset({
+      alias: 'me-absentee-panel-cohorts',
+      name: 'Maine absentee cohorts',
+      warnings: ['Never add these counts to Maine’s official county absentee totals, because both track the same ballots.'],
+    }),
+    makeDataset({
+      alias: 'federated-cisa-dotgov-coverage',
+      name: 'Verified .gov domains',
+      warnings: ['Counts registered .gov domains only and does not measure website security or official standing.'],
+    }),
+    makeDataset({
+      alias: 'state-election-legislation',
+      name: 'State election legislation',
+      warnings: ['LegiScan and NCSL choose election bills with different rules.'],
+    }),
+  ]);
+  assert.equal(buildTableDetail(catalog, 'me-absentee-panel-cohorts')!.warnings.length, 1);
+  assert.equal(buildTableDetail(catalog, 'federated-cisa-dotgov-coverage')!.warnings.length, 1);
+  // Existing LegiScan/NCSL note doesn't say that a bill isn't a law, so the extra warning is appended.
+  assert.equal(buildTableDetail(catalog, 'state-election-legislation')!.warnings.length, 2);
+  assert.match(buildTableDetail(catalog, 'state-election-legislation')!.warnings[1]!, /introduced bill is not enacted law/);
+});
