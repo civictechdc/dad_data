@@ -227,7 +227,7 @@ export async function buildFederalBenchPanel(
     heading: 'Voting-rights lawsuits and federal judges by state',
     text: `Voting-rights lawsuits filed in federal trial courts in ${chosenYear}, alongside the state’s federal trial judges and the party of the president who appointed the active ones.`,
     table: {
-      columns: ['State', 'Lawsuits filed', 'Active judges', 'Semi-retired judges', 'Appointed by a Democrat', 'Appointed by a Republican'],
+      columns: ['State', 'Lawsuits filed', 'Active judges', 'Semi-retired judges', 'Share appointed by a Democrat', 'Share appointed by a Republican'],
       rows: entries.map((g) => [
         { text: nameOf(store, g.abbr), to: statePath(g.abbr) },
         countCell(g.filings),

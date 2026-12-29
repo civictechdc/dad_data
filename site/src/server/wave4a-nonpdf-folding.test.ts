@@ -351,6 +351,7 @@ test('Laws panels separate proposed vs enacted bills, frame FJC bench non-causal
   assert.equal(benchPanel.table?.rows[0]![1]!.text, '15', 'filings summed across circuit + UNKNOWN rows');
   assert.equal(benchPanel.table?.rows[0]![2]!.text, '18', 'active judge count not double-counted');
   assert.equal(benchPanel.table?.rows[0]![3]!.text, '11');
+  assert.deepEqual(benchPanel.table?.columns.slice(4), ['Share appointed by a Democrat', 'Share appointed by a Republican']);
   assert.match(benchPanel.text, /alongside/i);
   assert.doesNotMatch(`${benchPanel.heading} ${benchPanel.text} ${benchPanel.note}`, /\bcaused\b/i);
 });
@@ -376,6 +377,16 @@ test('Mail and voter-roll cohort panels enforce k>=11 suppression, ISO snapshot 
           Year: 2024, State_Abbr: 'ME', county_fips_2022: '23005', snapshot_date: '2024-11-05',
           cohort_view: 'county_party_status_reason', ballot_status: 'ACC',
           panel_ballot_records: 1500, k_suppressed: false, gold_overlap_guard: 'do_not_union_with_me_absentee_summary',
+        },
+        {
+          Year: 2024, State_Abbr: 'ME', county_fips_2022: '23005', snapshot_date: '2024-11-05',
+          cohort_view: 'county_party_status_reason', ballot_status: 'ACH',
+          panel_ballot_records: 42, k_suppressed: false, gold_overlap_guard: 'do_not_union_with_me_absentee_summary',
+        },
+        {
+          Year: 2024, State_Abbr: 'ME', county_fips_2022: '23005', snapshot_date: '2024-11-05',
+          cohort_view: 'county_party_status_reason', ballot_status: 'RNC',
+          panel_ballot_records: 19, k_suppressed: false, gold_overlap_guard: 'do_not_union_with_me_absentee_summary',
         },
         // Planted negative control: k_suppressed = true WITH leaked value 7 must NEVER be summed or shown as 0
         {
@@ -435,7 +446,9 @@ test('Mail and voter-roll cohort panels enforce k>=11 suppression, ISO snapshot 
   assert.ok(mePanel);
   assert.match(mePanel.eyebrow, /2024-11-05/, 'ISO snapshot date must win over ALL_SUPPRESSED');
   assert.doesNotMatch(JSON.stringify(mePanel), /ALL_SUPPRESSED/, 'raw ALL_SUPPRESSED sentinel must never appear in panel text');
-  assert.equal(mePanel.table?.rows.length, 3, 'invalid gold_overlap_guard and non-ISO rollover excluded');
+  assert.equal(mePanel.table?.rows.length, 5, 'invalid gold_overlap_guard and non-ISO rollover excluded');
+  assert.ok(mePanel.table!.rows.some((r) => r[0]!.text === 'Accepted, challenged (ACH)'), 'ACH stays distinct from plain Accepted');
+  assert.ok(mePanel.table!.rows.some((r) => r[0]!.text === 'Returned, not fixed or counted (RNC)'));
   const rejRow = mePanel.table!.rows.find((r) => r[0]!.text === 'Rejected or replaced (REJ)')!;
   assert.equal(rejRow[1]!.text, 'Hidden', 'suppressed cell must never render as 0');
   assert.equal(rejRow[1]!.missing, true);

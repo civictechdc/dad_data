@@ -119,8 +119,8 @@ const WASHOE_GROUPS: Record<string, { label: string; groups: Record<string, stri
 const MAINE_STATUS: Record<string, string> = {
   ACT: 'Accepted (ACT)',
   ACU: 'Accepted after a problem was fixed (ACU)',
-  ACH: 'Accepted (ACH)',
-  RNC: 'Returned, not counted (RNC)',
+  ACH: 'Accepted, challenged (ACH)',
+  RNC: 'Returned, not fixed or counted (RNC)',
   REJ: 'Rejected or replaced (REJ)',
 };
 
