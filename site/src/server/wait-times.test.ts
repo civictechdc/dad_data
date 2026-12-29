@@ -592,6 +592,15 @@ test('validateWaitTimePollerUrl enforces strict HTTPS /latest origins and explic
     'https://2130706433/latest',
     'https://poller.localhost/latest',
     'https://internal/latest',
+    'https://metadata.google.internal/latest',
+    'https://poller.local/latest',
+    'https://host.home.arpa/latest',
+    'https://svc.corp/latest',
+    'https://wait.private/latest',
+    'https://box.localdomain/latest',
+    'https://router.lan/latest',
+    'https://portal.intranet/latest',
+    'https://node.home/latest',
     'file:///etc/passwd',
   ]) {
     assert.equal(validateWaitTimePollerUrl(bad), null, `expected rejection for ${String(bad)}`);
@@ -701,7 +710,7 @@ test('dd-oddw active snapshot renders live state, separates Burlington NJ 34005 
     medianWaitMinutes: null,
     maxWaitMinutes: null,
     sitesWithWaitMinutes: 0,
-    categoryCounts: { '< 15 min': 1, '30-60 minutes': 1 },
+    categoryCounts: Object.assign(Object.create(null), { '< 15 min': 1, '30-60 minutes': 1 }),
   });
   assert.equal(browardItem.lastStatus, 'error');
   assert.equal(browardItem.liveRecordCount, 0);
@@ -855,6 +864,115 @@ test('dd-oddw fails closed to standby on bad origin, malformed/PII payloads, pro
     assert.deepEqual(parseLatestWaitTimesSnapshot(variant, FEED_REGISTRY.feeds, polledUtc), STANDBY_WAIT_TIMES_SNAPSHOT);
   }
   assert.equal(Object.hasOwn(Object.prototype, 'polluted'), false);
+});
+
+test('dd-oddw prototype-key wait_category labels and NaN timeoutMs/maxBytes fail safely', async () => {
+  const polledUtc = '2026-11-03T14:00:00.000Z';
+  const protoLabels = ['toString', 'constructor', '__proto__'] as const;
+  const tenexProtoRows: WaitTimeRecord[] = protoLabels.map((label, idx) => ({
+    site_id: `tenex_burlingtonnj:site_${idx}`,
+    facility_name: `Site ${idx}`,
+    county_fips_2022: '34005',
+    state_abbr: 'NJ',
+    lat: 40.05,
+    lon: -74.76,
+    wait_minutes: null,
+    wait_category: label,
+    wait_measurement_type: 'coded_interval_right_censored',
+    people_in_line: null,
+    site_status: 'Active',
+    source_edit_utc: null,
+    polled_utc: polledUtc,
+  }));
+  const protoSnapshot: WaitTimesActiveSnapshot = {
+    schema_version: 1,
+    status: 'active',
+    active_election_id: '2026-11-03_general',
+    polled_utc: polledUtc,
+    feeds: {
+      tenex_burlingtonnj: {
+        feed_id: 'tenex_burlingtonnj',
+        county_fips_2022: '34005',
+        state_abbr: 'NJ',
+        wait_measurement_type: 'coded_interval_right_censored',
+        status: 'ok',
+        record_count: tenexProtoRows.length,
+        last_success_utc: polledUtc,
+      },
+    },
+    records: {
+      tenex_burlingtonnj: tenexProtoRows,
+    },
+  };
+  const store = buildCoreStoreFromTables({
+    catalog: emptyCatalog(),
+    dimStates: [{ State_Abbr: 'NJ', state_fips: '34', state_full: 'New Jersey', is_territory: false }],
+    dimCounties: [{ county_fips_2022: '34005', State_Abbr: 'NJ', county_name: 'Burlington County' }],
+    errataRows: [],
+    ericTimeline: [],
+  });
+  const payload = await buildWaitTimesPayload(
+    store,
+    new InMemoryWaitTimesStore(),
+    polledUtc,
+    async () => [],
+    async () => protoSnapshot,
+  );
+  const tenex = payload.feeds.find((f) => f.feedId === 'tenex_burlingtonnj')!;
+  assert.ok(tenex.liveSummary);
+  assert.equal(tenex.liveSummary.recordCount, 3);
+  assert.equal(Object.getPrototypeOf(tenex.liveSummary.categoryCounts), null);
+  assert.equal(tenex.liveSummary.categoryCounts?.toString, 1);
+  assert.equal(tenex.liveSummary.categoryCounts?.constructor, 1);
+  assert.equal(tenex.liveSummary.categoryCounts?.['__proto__'], 1);
+  assert.equal(Object.getPrototypeOf(payload.liveSnapshot.feedsById), null);
+  assert.equal(Object.getPrototypeOf(payload.liveSnapshot.recordsByFeedId), null);
+  assert.equal(Object.hasOwn(tenex.liveSummary.categoryCounts!, '__proto__'), true);
+  assert.equal(Object.hasOwn(Object.prototype, 'polluted'), false);
+  const roundTripped = JSON.parse(JSON.stringify(payload)) as typeof payload;
+  const rtTenex = roundTripped.feeds.find((f) => f.feedId === 'tenex_burlingtonnj')!;
+  assert.equal(rtTenex.liveSummary?.categoryCounts?.toString, 1);
+  assert.equal(rtTenex.liveSummary?.categoryCounts?.constructor, 1);
+
+  // NaN / non-finite timeoutMs and maxBytes fall back to safe defaults (never disable cap/timeout).
+  let oversizedCancelled = 0;
+  let sawValidSignal = false;
+  const nanOversized = await fetchLatestWaitTimesSnapshot('https://wait-times.civictechdc.org/latest', {
+    nowIso: polledUtc,
+    timeoutMs: Number.NaN,
+    maxBytes: Number.NaN,
+    fetchFn: async (_input, init) => {
+      sawValidSignal = init?.signal instanceof AbortSignal;
+      return new Response(
+        new ReadableStream({
+          cancel() {
+            oversizedCancelled += 1;
+          },
+        }),
+        {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', 'Content-Length': String(16 * 1024 * 1024 + 1) },
+        },
+      );
+    },
+  });
+  assert.equal(sawValidSignal, true);
+  assert.equal(oversizedCancelled, 1);
+  assert.deepEqual(nanOversized, STANDBY_WAIT_TIMES_SNAPSHOT);
+
+  // Finite valid response succeeds even when NaN/Infinity options are supplied (defaults apply).
+  const nanOk = await fetchLatestWaitTimesSnapshot('https://wait-times.civictechdc.org/latest', {
+    nowIso: polledUtc,
+    timeoutMs: Number.POSITIVE_INFINITY,
+    maxBytes: Number.NaN,
+    fetchFn: async () =>
+      new Response(JSON.stringify(protoSnapshot), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+  });
+  assert.equal(nanOk.status, 'active');
+  assert.equal(nanOk.records.tenex_burlingtonnj?.length, 3);
 });
 
 test('server/sources.ts and static/sources.ts maintain 100% export parity', () => {

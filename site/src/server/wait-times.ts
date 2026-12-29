@@ -33,6 +33,17 @@ const IPV4_RE = /^(?:\d{1,3}\.){3}\d{1,3}$/;
 const NUMERIC_HOST_RE = /^(?:\d+|0x[0-9a-f]+)$/i;
 const DNS_LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const PUBLIC_TLD_RE = /^[a-z]{2,63}$/;
+const RESERVED_NON_PUBLIC_TLDS: ReadonlySet<string> = new Set([
+  'internal',
+  'local',
+  'localdomain',
+  'arpa',
+  'lan',
+  'home',
+  'intranet',
+  'corp',
+  'private',
+]);
 const MAX_CLOCK_SKEW_MS = 60_000;
 
 export const DEFAULT_WAIT_TIMES_TIMEOUT_MS = 3_000;
@@ -409,10 +420,12 @@ export function validateWaitTimePollerUrl(
       return null;
     }
     const labels = host.split('.');
+    const tld = labels[labels.length - 1]!;
     if (
       labels.length < 2 ||
       !labels.every((label) => DNS_LABEL_RE.test(label)) ||
-      !PUBLIC_TLD_RE.test(labels[labels.length - 1]!)
+      !PUBLIC_TLD_RE.test(tld) ||
+      RESERVED_NON_PUBLIC_TLDS.has(tld)
     ) {
       return null;
     }
@@ -500,8 +513,8 @@ export function parseLatestWaitTimesSnapshot(
   }
 
   const registry = new Map(feeds.map((feed) => [feed.feed_id, feed]));
-  const parsedFeeds: Record<string, WaitTimesLatestFeed> = {};
-  const parsedRecords: Record<string, readonly WaitTimeRecord[]> = {};
+  const parsedFeeds: Record<string, WaitTimesLatestFeed> = Object.create(null);
+  const parsedRecords: Record<string, readonly WaitTimeRecord[]> = Object.create(null);
 
   for (const id of feedIds) {
     const feed = registry.get(id);
@@ -642,14 +655,16 @@ export async function fetchLatestWaitTimesSnapshot(
   if (!validUrl) return STANDBY_WAIT_TIMES_SNAPSHOT;
 
   const fetchFn = options.fetchFn ?? fetch;
-  const timeoutMs = Math.max(
-    50,
-    Math.min(15_000, Math.trunc(options.timeoutMs ?? DEFAULT_WAIT_TIMES_TIMEOUT_MS)),
-  );
-  const maxBytes = Math.max(
-    128,
-    Math.min(MAX_WAIT_TIMES_SNAPSHOT_BYTES, Math.trunc(options.maxBytes ?? MAX_WAIT_TIMES_SNAPSHOT_BYTES)),
-  );
+  const rawTimeoutMs = options.timeoutMs;
+  const timeoutMs =
+    typeof rawTimeoutMs === 'number' && Number.isFinite(rawTimeoutMs)
+      ? Math.max(50, Math.min(15_000, Math.trunc(rawTimeoutMs)))
+      : DEFAULT_WAIT_TIMES_TIMEOUT_MS;
+  const rawMaxBytes = options.maxBytes;
+  const maxBytes =
+    typeof rawMaxBytes === 'number' && Number.isFinite(rawMaxBytes)
+      ? Math.max(128, Math.min(MAX_WAIT_TIMES_SNAPSHOT_BYTES, Math.trunc(rawMaxBytes)))
+      : MAX_WAIT_TIMES_SNAPSHOT_BYTES;
   const deadlineMs = Date.now() + timeoutMs;
 
   try {
@@ -709,7 +724,7 @@ function summarizeLiveFeedRecords(
       categoryCounts: null,
     };
   }
-  const counts: Record<string, number> = {};
+  const counts: Record<string, number> = Object.create(null);
   for (const r of records) {
     const bucket = r.wait_category ?? r.site_status ?? 'Unknown';
     counts[bucket] = (counts[bucket] ?? 0) + 1;

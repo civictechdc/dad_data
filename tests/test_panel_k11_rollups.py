@@ -29,6 +29,7 @@ from tools.panel_k11_rollups import (
     ROLLOVER_LABEL,
     assert_zero_pii_columns,
     export_all_local_panels,
+    export_me_absentee_incremental_rollups,
     suppress_2d_k11,
     validate_k_threshold,
 )
@@ -69,6 +70,7 @@ def find_k11_leaks(
     count_cols: Sequence[str],
     marginal_axes: Sequence[Sequence[str]] = (),
     parent_bounds: Mapping[str, str] | None = None,
+    cumulative_snapshot_col: str | None = None,
     k: int = 11,
 ) -> list[str]:
     """Independent adversary checking whether `pub_df` leaks any count in [1, k - 1].
@@ -156,8 +158,15 @@ def find_k11_leaks(
 
     # 3. Check residual slack & single-hidden-cell exposure on EVERY axis (coarsest + 2D marginals).
     # Note: rollover rows (`ALL_SUPPRESSED`) pool dropped categories within their coarsest stratum,
-    # so they count as opaque hidden mass in the coarsest stratum and are excluded from finer
-    # category keys.
+    # so they count as opaque hidden mass in the coarsest stratum and are accounted for as at most
+    # one pooled slot when checking post-collapse residuals on finer axes.
+    raw_axis_row_counts: dict[tuple[str, ...], dict[tuple[Any, ...], int]] = {}
+    for axis in all_axes:
+        cnts: dict[tuple[Any, ...], int] = defaultdict(int)
+        for idx in range(len(raw_df)):
+            cnts[tuple(raw_df.at[idx, c] for c in axis)] += 1
+        raw_axis_row_counts[axis] = cnts
+
     for axis in all_axes:
         pub_groups: dict[tuple[Any, ...], list[int]] = defaultdict(list)
         for idx in range(len(pub_df)):
@@ -170,20 +179,24 @@ def find_k11_leaks(
         for akey, idxs in pub_groups.items():
             vis_idxs = [i for i in idxs if not bool(pub_df.at[i, "k_suppressed"])]
             hid_idxs = [i for i in idxs if bool(pub_df.at[i, "k_suppressed"])]
-            if not hid_idxs:
+            has_collapsed_from_slice = axis != tuple(stratum_cols) and raw_axis_row_counts[
+                axis
+            ].get(akey, 0) > len(idxs)
+            if not hid_idxs and not has_collapsed_from_slice:
                 continue
-            has_rollover = any(
+            has_rollover = has_collapsed_from_slice or any(
                 all(pub_df.at[i, c] == "ALL_SUPPRESSED" for c in breakdown_cols) for i in hid_idxs
             )
             # If the entire stratum collapsed into ONE opaque ALL_SUPPRESSED row, the adversary
             # cannot know how many original categories or cells were pooled inside it.
-            if len(idxs) == 1 and has_rollover:
+            if len(idxs) == 1 and has_rollover and not has_collapsed_from_slice:
                 continue
 
             axis_tot = raw_axis_totals[axis].get(akey)
             if axis_tot is None:
                 continue
 
+            n_hid_slots = len(hid_idxs) + (1 if has_collapsed_from_slice else 0)
             for m in measure_names:
                 vis_sum = 0
                 for i in vis_idxs:
@@ -195,16 +208,16 @@ def find_k11_leaks(
                 residual = axis_tot[m] - vis_sum
                 if residual == 0:
                     continue
-                if len(hid_idxs) == 1:
+                if n_hid_slots == 1:
                     leaks.append(
                         f"single_hidden_cell:axis={axis}:key={akey}:measure={m}:residual={residual}"
                     )
                     continue
                 if m == primary_col and not has_rollover:
-                    if (residual - (len(hid_idxs) - 1)) < k:
+                    if (residual - (n_hid_slots - 1)) < k:
                         leaks.append(
                             f"zero_free_slack_leak:axis={axis}:key={akey}:measure={m}:"
-                            f"n_hid={len(hid_idxs)}:residual={residual}"
+                            f"n_hid={n_hid_slots}:residual={residual}"
                         )
                 else:
                     if residual < k:
@@ -213,16 +226,60 @@ def find_k11_leaks(
                             f"residual={residual}"
                         )
                     else:
-                        # Count positive hidden rows (for non-rollover exact cells).
+                        # Count positive hidden rows (exact hidden cells + positive collapsed part).
+                        hid_sum = 0
                         n_pos = 0
                         for i in hid_idxs:
                             rkey = tuple(pub_df.at[i, c] for c in key_cols)
-                            if rkey in raw_truth and raw_truth[rkey][m] > 0:
-                                n_pos += 1
+                            if rkey in raw_truth:
+                                val = raw_truth[rkey][m]
+                                hid_sum += val
+                                if val > 0:
+                                    n_pos += 1
+                        if has_collapsed_from_slice and (residual - hid_sum) > 0:
+                            n_pos += 1
                         if n_pos > 0 and (residual - (n_pos - 1)) < k:
                             leaks.append(
                                 f"positive_slack_leak:axis={axis}:key={akey}:measure={m}:"
                                 f"n_pos={n_pos}:residual={residual}"
+                            )
+
+    # 3b. Independent pairwise-snapshot differencing attack on cumulative snapshot panels.
+    if cumulative_snapshot_col is not None:
+        series_cols = [
+            c
+            for c in dict.fromkeys([*stratum_cols, *breakdown_cols])
+            if c != cumulative_snapshot_col
+        ]
+        by_series: dict[tuple[Any, ...], list[int]] = defaultdict(list)
+        for idx in range(len(pub_df)):
+            if bool(pub_df.at[idx, "k_suppressed"]):
+                continue
+            if all(pub_df.at[idx, c] == "ALL_SUPPRESSED" for c in breakdown_cols):
+                continue
+            skey = tuple(pub_df.at[idx, c] for c in series_cols)
+            by_series[skey].append(idx)
+        for skey, idxs in by_series.items():
+            if len(idxs) < 2:
+                continue
+            idxs.sort(key=lambda i: str(pub_df.at[i, cumulative_snapshot_col]))
+            for pos_a in range(len(idxs)):
+                for pos_b in range(pos_a + 1, len(idxs)):
+                    prev_i, curr_i = idxs[pos_a], idxs[pos_b]
+                    for m in measure_names:
+                        if "__minus__" in m:
+                            p, c = m.split("__minus__", 1)
+                            prev_v = int(pub_df.at[prev_i, p]) - int(pub_df.at[prev_i, c])
+                            curr_v = int(pub_df.at[curr_i, p]) - int(pub_df.at[curr_i, c])
+                        else:
+                            prev_v = int(pub_df.at[prev_i, m])
+                            curr_v = int(pub_df.at[curr_i, m])
+                        delta = abs(curr_v - prev_v)
+                        if 1 <= delta < k:
+                            leaks.append(
+                                f"consecutive_snapshot_diff_leak:series={skey}:measure={m}:"
+                                f"snaps=({pub_df.at[prev_i, cumulative_snapshot_col]}->"
+                                f"{pub_df.at[curr_i, cumulative_snapshot_col]}):delta={delta}"
                             )
 
     # 4. Exact 2D linear interval propagation across non-collapsed rows & all axes.
@@ -722,6 +779,7 @@ def _check_all_exported_parquets_with_independent_attacker(
             tuple[tuple[str, ...], ...],
             dict[str, str],
             str | None,
+            str | None,
         ]
     ] = [
         (
@@ -746,6 +804,7 @@ def _check_all_exported_parquets_with_independent_attacker(
             ),
             {"distinct_voters": "ballot_records"},
             None,
+            None,
         ),
         (
             "nv_washoe_election_cure_status_k11",
@@ -765,6 +824,7 @@ def _check_all_exported_parquets_with_independent_attacker(
             (),
             {"distinct_voters": "ballot_records"},
             None,
+            None,
         ),
         (
             "nv_washoe_election_uocava_k11",
@@ -783,6 +843,7 @@ def _check_all_exported_parquets_with_independent_attacker(
             ("ballot_records", "distinct_voters"),
             (),
             {"distinct_voters": "ballot_records"},
+            None,
             None,
         ),
         (
@@ -818,6 +879,7 @@ def _check_all_exported_parquets_with_independent_attacker(
             (),
             {"distinct_voters": "ballot_records"},
             None,
+            None,
         ),
         (
             "me_absentee_panel_snapshot_trajectory_k11",
@@ -837,6 +899,7 @@ def _check_all_exported_parquets_with_independent_attacker(
             (("state_abbr", "election_year", "snapshot_date", "ballot_status"),),
             {},
             "me_absentee_summary",
+            "snapshot_date",
         ),
         (
             "me_absentee_panel_county_party_status_reason_k11",
@@ -845,16 +908,25 @@ def _check_all_exported_parquets_with_independent_attacker(
                    CAST(election_year AS BIGINT) AS election_year,
                    COALESCE(NULLIF(TRIM(CAST(snapshot_date AS VARCHAR)), ''), 'UNKNOWN') AS snapshot_date,
                    COALESCE(NULLIF(TRIM(CAST(county_fips_2022 AS VARCHAR)), ''), '23000') AS county_fips_2022,
+                   COALESCE(NULLIF(TRIM(CAST(ballot_status AS VARCHAR)), ''), 'UNKNOWN') AS ballot_status,
                    COALESCE(NULLIF(TRIM(CAST(party AS VARCHAR)), ''), 'UNKNOWN') AS party,
                    COALESCE(NULLIF(TRIM(CAST(status_reason AS VARCHAR)), ''), 'NONE_OR_ACCEPTED') AS status_reason,
                    COUNT(*)::BIGINT AS panel_ballot_records
             FROM read_parquet('{panel_dir / "me_absentee_panel.parquet"}')
-            GROUP BY 1, 2, 3, 4, 5, 6
+            GROUP BY 1, 2, 3, 4, 5, 6, 7
             """,
             ("state_abbr", "election_year", "snapshot_date", "county_fips_2022"),
-            ("party", "status_reason"),
+            ("ballot_status", "party", "status_reason"),
             ("panel_ballot_records",),
             (
+                (
+                    "state_abbr",
+                    "election_year",
+                    "snapshot_date",
+                    "county_fips_2022",
+                    "ballot_status",
+                ),
+                ("state_abbr", "election_year", "snapshot_date", "ballot_status"),
                 (
                     "state_abbr",
                     "election_year",
@@ -867,6 +939,7 @@ def _check_all_exported_parquets_with_independent_attacker(
             ),
             {},
             "me_absentee_summary",
+            "snapshot_date",
         ),
         (
             "ut_nvra_panel_cohort_removals_k11",
@@ -890,11 +963,12 @@ def _check_all_exported_parquets_with_independent_attacker(
             ),
             {},
             "ut_nvra_monthly",
+            None,
         ),
     ]
 
     try:
-        for name, sql, stratum, breakdown, counts, axes, bounds, gold_guard in specs:
+        for name, sql, stratum, breakdown, counts, axes, bounds, gold_guard, snap_col in specs:
             pq_path = output_dir / f"{name}.parquet"
             assert pq_path.is_file(), f"Missing output Parquet: {pq_path}"
             tbl = pq.read_table(pq_path)
@@ -930,6 +1004,7 @@ def _check_all_exported_parquets_with_independent_attacker(
                 count_cols=counts,
                 marginal_axes=axes,
                 parent_bounds=bounds,
+                cumulative_snapshot_col=snap_col,
             )
             assert leaks == [], f"{name} failed independent attacker: {leaks[:10]}"
             stats[name] = (len(pub_df), int(pub_df["k_suppressed"].sum()))
@@ -958,9 +1033,106 @@ def _check_all_exported_parquets_with_independent_attacker(
                     assert residual - (len(hid) - 1) >= 11, (
                         f"Cross-table slack leak in {sib} {election}: R={residual}, |S|={len(hid)}"
                     )
+
+        # Cross-table Maine attack (P0-2): for every visible `(year, snapshot, county, ballot_status)`
+        # in `snapshot_trajectory`, subtract visible `county_party_status_reason` rows in that exact
+        # bucket and verify zero small/single/slack leaks!
+        me_traj = pq.read_table(
+            output_dir / "me_absentee_panel_snapshot_trajectory_k11.parquet"
+        ).to_pandas()
+        me_pr = pq.read_table(
+            output_dir / "me_absentee_panel_county_party_status_reason_k11.parquet"
+        ).to_pandas()
+        _assert_me_cross_table_ballot_status_safe(me_traj, me_pr)
     finally:
         con.close()
     return stats
+
+
+def _assert_me_cross_table_ballot_status_safe(
+    me_traj: pd.DataFrame,
+    me_pr: pd.DataFrame,
+    *,
+    k: int = 11,
+) -> None:
+    """Verify visible Maine trajectory `ballot_status` totals never leak party/reason cells."""
+    for idx in range(len(me_traj)):
+        if bool(me_traj.at[idx, "k_suppressed"]):
+            continue
+        ey = me_traj.at[idx, "election_year"]
+        sd = me_traj.at[idx, "snapshot_date"]
+        cf = me_traj.at[idx, "county_fips_2022"]
+        bs = me_traj.at[idx, "ballot_status"]
+        traj_total = int(me_traj.at[idx, "panel_ballot_records"])
+
+        county_slice = me_pr[
+            (me_pr["election_year"] == ey)
+            & (me_pr["snapshot_date"] == sd)
+            & (me_pr["county_fips_2022"] == cf)
+        ]
+        bs_slice = county_slice[county_slice["ballot_status"] == bs]
+        has_county_rollover = bool((county_slice["ballot_status"] == ROLLOVER_LABEL).any())
+
+        vis_rows = bs_slice[~bs_slice["k_suppressed"]]
+        vis_cnt = len(vis_rows)
+        vis_sum = int(vis_rows["panel_ballot_records"].sum())
+        residual = traj_total - vis_sum
+        if residual == 0:
+            continue
+        assert residual >= k, (
+            f"ME cross-table small residual for ({ey}, {sd}, {cf}, {bs}): "
+            f"traj={traj_total}, vis={vis_sum}, residual={residual}"
+        )
+        explicit_hid = int(bs_slice["k_suppressed"].sum())
+        # When an entire (county, ballot_status) slice is completely withheld and pooled into the
+        # opaque county ALL_SUPPRESSED rollover (0 visible rows, 0 explicit hidden rows for `bs`),
+        # `me_pr` publishes zero breakdown keys for `bs` and residual == traj_total >= k.
+        if vis_cnt == 0 and explicit_hid == 0 and has_county_rollover:
+            assert residual == traj_total >= k
+            continue
+        n_hid_slots = explicit_hid + (1 if has_county_rollover else 0)
+        assert n_hid_slots >= 2, (
+            f"ME cross-table single hidden slot for ({ey}, {sd}, {cf}, {bs}): "
+            f"vis_cnt={vis_cnt}, explicit_hid={explicit_hid}, rollover={has_county_rollover}, "
+            f"residual={residual}"
+        )
+        assert (residual - (n_hid_slots - 1)) >= k, (
+            f"ME cross-table slack leak for ({ey}, {sd}, {cf}, {bs}): "
+            f"residual={residual}, n_hid_slots={n_hid_slots}"
+        )
+
+    # Statewide cross-table check: whenever every county for `(year, snapshot, ballot_status)` is
+    # visible in `me_traj`, verify statewide `traj_total - sum(visible me_pr)` is also safe.
+    for (ey, sd, bs), grp in me_traj.groupby(
+        ["election_year", "snapshot_date", "ballot_status"], sort=False
+    ):
+        if grp["k_suppressed"].any():
+            continue
+        state_traj_total = int(grp["panel_ballot_records"].sum())
+        snap_pr = me_pr[(me_pr["election_year"] == ey) & (me_pr["snapshot_date"] == sd)]
+        bs_pr = snap_pr[snap_pr["ballot_status"] == bs]
+        vis_pr = bs_pr[~bs_pr["k_suppressed"]]
+        vis_sum = int(vis_pr["panel_ballot_records"].sum())
+        residual = state_traj_total - vis_sum
+        if residual == 0:
+            continue
+        assert residual >= k, (
+            f"ME statewide cross-table small residual for ({ey}, {sd}, {bs}): "
+            f"traj={state_traj_total}, vis={vis_sum}, residual={residual}"
+        )
+        explicit_hid = int(bs_pr["k_suppressed"].sum())
+        n_rollovers = int((snap_pr["ballot_status"] == ROLLOVER_LABEL).sum())
+        if len(vis_pr) == 0 and explicit_hid == 0 and n_rollovers > 0:
+            continue
+        n_hid_slots = explicit_hid + (1 if n_rollovers > 0 else 0)
+        assert n_hid_slots >= 2, (
+            f"ME statewide cross-table single hidden slot for ({ey}, {sd}, {bs}): "
+            f"explicit_hid={explicit_hid}, rollovers={n_rollovers}, residual={residual}"
+        )
+        assert (residual - (n_hid_slots - 1)) >= k, (
+            f"ME statewide cross-table slack leak for ({ey}, {sd}, {bs}): "
+            f"residual={residual}, n_hid_slots={n_hid_slots}"
+        )
 
 
 def test_synthetic_end_to_end_exporters_and_cli_pass_independent_attacker(
@@ -987,6 +1159,236 @@ def test_synthetic_end_to_end_exporters_and_cli_pass_independent_attacker(
         ["--panel-dir", str(panel_dir), "--output-dir", str(out_dir), "--threshold", "10"]
     )
     assert bad_rc == 1
+
+
+def test_cumulative_snapshot_differencing_blocks_small_inter_snapshot_deltas(
+    tmp_path: Path,
+) -> None:
+    """P0-1 regression: cumulative Maine snapshots with 1..4 daily deltas cannot be differenced."""
+    me_rows = []
+    vid = 0
+    plan = [
+        ("2026-10-30", "23005", "ACT", "D", None, 200),
+        ("2026-10-30", "23005", "ACT", "R", None, 150),
+        ("2026-10-30", "23005", "REJ", "D", "BND", 40),
+        ("2026-10-30", "23005", "REJ", "R", "BND", 30),
+        ("2026-10-31", "23005", "ACT", "D", None, 201),  # +1 delta!
+        ("2026-10-31", "23005", "ACT", "R", None, 152),  # +2 delta!
+        ("2026-10-31", "23005", "REJ", "D", "BND", 43),  # +3 delta!
+        ("2026-10-31", "23005", "REJ", "R", "BND", 34),  # +4 delta!
+        ("2026-11-02", "23005", "ACT", "D", None, 240),  # +40 vs 10-30 (safe!)
+        ("2026-11-02", "23005", "ACT", "R", None, 180),  # +30 vs 10-30 (safe!)
+        ("2026-11-02", "23005", "REJ", "D", "BND", 65),  # +25 vs 10-30 (safe!)
+        ("2026-11-02", "23005", "REJ", "R", "BND", 55),  # +25 vs 10-30 (safe!)
+    ]
+    for snap, county, status, party, reason, count in plan:
+        for _ in range(count):
+            vid += 1
+            me_rows.append(
+                {
+                    "voter_hmac": f"{vid:064x}",
+                    "state_abbr": "ME",
+                    "election_year": 2026,
+                    "snapshot_date": snap,
+                    "county_name": "CUMBERLAND",
+                    "county_fips_2022": county,
+                    "party": party,
+                    "ballot_style": "RB",
+                    "ballot_status": status,
+                    "status_reason": reason,
+                    "source_dataset_id": "st_me_absentee_2026g",
+                    "precinct": "WARD_1",
+                }
+            )
+    in_pq = tmp_path / "me_absentee_panel.parquet"
+    out_dir = tmp_path / "out"
+    pq.write_table(pa.Table.from_pylist(me_rows), in_pq)
+
+    con = duckdb.connect(":memory:")
+    raw_traj = con.execute(
+        f"""
+        SELECT state_abbr, CAST(election_year AS BIGINT) AS election_year, snapshot_date,
+               county_fips_2022, ballot_status, COUNT(*)::BIGINT AS panel_ballot_records
+        FROM read_parquet('{in_pq}') GROUP BY 1, 2, 3, 4, 5
+        """
+    ).df()
+    raw_pr = con.execute(
+        f"""
+        SELECT state_abbr, CAST(election_year AS BIGINT) AS election_year, snapshot_date,
+               county_fips_2022, ballot_status, party,
+               COALESCE(status_reason, 'NONE_OR_ACCEPTED') AS status_reason,
+               COUNT(*)::BIGINT AS panel_ballot_records
+        FROM read_parquet('{in_pq}') GROUP BY 1, 2, 3, 4, 5, 6, 7
+        """
+    ).df()
+    con.close()
+
+    # Non-vacuity: independent attacker catches the planted deltas BEFORE suppression!
+    unmasked_traj = raw_traj.copy()
+    unmasked_traj["k_suppressed"] = False
+    unmasked_traj["suppression_kind"] = "none"
+    pre_leaks = find_k11_leaks(
+        raw_traj,
+        unmasked_traj,
+        stratum_cols=("state_abbr", "election_year", "snapshot_date", "county_fips_2022"),
+        breakdown_cols=("ballot_status",),
+        count_cols=("panel_ballot_records",),
+        marginal_axes=(("state_abbr", "election_year", "snapshot_date", "ballot_status"),),
+        cumulative_snapshot_col="snapshot_date",
+    )
+    assert any("consecutive_snapshot_diff_leak" in x for x in pre_leaks)
+
+    export_me_absentee_incremental_rollups(in_pq, out_dir)
+    pub_traj = pq.read_table(
+        out_dir / "me_absentee_panel_snapshot_trajectory_k11.parquet"
+    ).to_pandas()
+    pub_pr = pq.read_table(
+        out_dir / "me_absentee_panel_county_party_status_reason_k11.parquet"
+    ).to_pandas()
+
+    assert (
+        find_k11_leaks(
+            raw_traj,
+            pub_traj,
+            stratum_cols=("state_abbr", "election_year", "snapshot_date", "county_fips_2022"),
+            breakdown_cols=("ballot_status",),
+            count_cols=("panel_ballot_records",),
+            marginal_axes=(("state_abbr", "election_year", "snapshot_date", "ballot_status"),),
+            cumulative_snapshot_col="snapshot_date",
+        )
+        == []
+    )
+    assert (
+        find_k11_leaks(
+            raw_pr,
+            pub_pr,
+            stratum_cols=("state_abbr", "election_year", "snapshot_date", "county_fips_2022"),
+            breakdown_cols=("ballot_status", "party", "status_reason"),
+            count_cols=("panel_ballot_records",),
+            marginal_axes=(
+                (
+                    "state_abbr",
+                    "election_year",
+                    "snapshot_date",
+                    "county_fips_2022",
+                    "ballot_status",
+                ),
+                ("state_abbr", "election_year", "snapshot_date", "ballot_status"),
+                (
+                    "state_abbr",
+                    "election_year",
+                    "snapshot_date",
+                    "county_fips_2022",
+                    "status_reason",
+                ),
+                ("state_abbr", "election_year", "snapshot_date", "county_fips_2022", "party"),
+                ("state_abbr", "election_year", "snapshot_date", "party", "status_reason"),
+            ),
+            cumulative_snapshot_col="snapshot_date",
+        )
+        == []
+    )
+    _assert_me_cross_table_ballot_status_safe(pub_traj, pub_pr)
+    assert pub_traj.loc[pub_traj["snapshot_date"] == "2026-10-31", "k_suppressed"].all()
+    assert (~pub_traj.loc[pub_traj["snapshot_date"] == "2026-10-30", "k_suppressed"]).all()
+    assert (~pub_traj.loc[pub_traj["snapshot_date"] == "2026-11-02", "k_suppressed"]).all()
+
+
+def test_me_cross_table_ballot_status_attack_closed(tmp_path: Path) -> None:
+    """P0-2 regression: RNC=405 with (D,ENS)=150, (U,ENS)=250, (R,CNC)=5 cannot leak via trajectory."""
+    me_rows = []
+    vid = 0
+    for county, cname, status, party, reason, count in [
+        ("23005", "CUMBERLAND", "ACT", "D", None, 500),
+        ("23005", "CUMBERLAND", "ACT", "R", None, 400),
+        ("23005", "CUMBERLAND", "ACT", "U", None, 300),
+        ("23005", "CUMBERLAND", "REJ", "D", "BND", 80),
+        ("23005", "CUMBERLAND", "REJ", "R", "BND", 60),
+        ("23005", "CUMBERLAND", "REJ", "U", "BND", 50),
+        ("23005", "CUMBERLAND", "RNC", "D", "ENS", 150),
+        ("23005", "CUMBERLAND", "RNC", "U", "ENS", 250),
+        ("23005", "CUMBERLAND", "RNC", "R", "CNC", 5),
+        # Second county provides realistic multi-county cross-axis support so 23005 keeps utility.
+        ("23019", "PENOBSCOT", "ACT", "D", None, 420),
+        ("23019", "PENOBSCOT", "ACT", "R", None, 380),
+        ("23019", "PENOBSCOT", "ACT", "U", None, 290),
+        ("23019", "PENOBSCOT", "REJ", "D", "BND", 75),
+        ("23019", "PENOBSCOT", "REJ", "R", "BND", 65),
+        ("23019", "PENOBSCOT", "REJ", "U", "BND", 55),
+        ("23019", "PENOBSCOT", "RNC", "D", "ENS", 120),
+        ("23019", "PENOBSCOT", "RNC", "U", "ENS", 180),
+        ("23019", "PENOBSCOT", "RNC", "R", "CNC", 25),
+    ]:
+        for _ in range(count):
+            vid += 1
+            me_rows.append(
+                {
+                    "voter_hmac": f"{vid:064x}",
+                    "state_abbr": "ME",
+                    "election_year": 2026,
+                    "snapshot_date": "2026-11-03",
+                    "county_name": cname,
+                    "county_fips_2022": county,
+                    "party": party,
+                    "ballot_style": "RB",
+                    "ballot_status": status,
+                    "status_reason": reason,
+                    "source_dataset_id": "st_me_absentee_2026g",
+                    "precinct": "WARD_1",
+                }
+            )
+    in_pq = tmp_path / "me_absentee_panel.parquet"
+    out_dir = tmp_path / "out"
+    pq.write_table(pa.Table.from_pylist(me_rows), in_pq)
+
+    export_me_absentee_incremental_rollups(in_pq, out_dir)
+    pub_traj = pq.read_table(
+        out_dir / "me_absentee_panel_snapshot_trajectory_k11.parquet"
+    ).to_pandas()
+    pub_pr = pq.read_table(
+        out_dir / "me_absentee_panel_county_party_status_reason_k11.parquet"
+    ).to_pandas()
+
+    assert "ballot_status" in pub_pr.columns
+    _assert_me_cross_table_ballot_status_safe(pub_traj, pub_pr)
+
+    # Cumberland RNC=405 stays visible in trajectory, while party_reason pairs (R,CNC)=5 with
+    # a complementary RNC partner so subtracting visible RNC cells cannot isolate 5.
+    cumb_rnc_traj = pub_traj[
+        (pub_traj["county_fips_2022"] == "23005") & (pub_traj["ballot_status"] == "RNC")
+    ]
+    assert int(cumb_rnc_traj["panel_ballot_records"].iloc[0]) == 405
+    cumb_pr = pub_pr[pub_pr["county_fips_2022"] == "23005"]
+    assert int((~cumb_pr["k_suppressed"]).sum()) > 0
+    cumb_rnc_vis = int(
+        cumb_pr[(cumb_pr["ballot_status"] == "RNC") & (~cumb_pr["k_suppressed"])][
+            "panel_ballot_records"
+        ].sum()
+    )
+    assert 405 - cumb_rnc_vis >= 155
+
+    # Non-vacuity check: verify our cross-table attacker CATCHES a naive table lacking ballot_status
+    # complementary pairing (e.g. if only (R, CNC)=5 were hidden leaving residual=5).
+    bad_pr = pub_pr.copy()
+    mask_d_ens = (
+        (bad_pr["county_fips_2022"] == "23005")
+        & (bad_pr["ballot_status"] == "RNC")
+        & (bad_pr["party"] == "D")
+        & (bad_pr["status_reason"] == "ENS")
+    )
+    mask_u_ens = (
+        (bad_pr["county_fips_2022"] == "23005")
+        & (bad_pr["ballot_status"] == "RNC")
+        & (bad_pr["party"] == "U")
+        & (bad_pr["status_reason"] == "ENS")
+    )
+    if mask_d_ens.any() and mask_u_ens.any():
+        bad_pr.loc[mask_d_ens, "k_suppressed"] = False
+        bad_pr.loc[mask_d_ens, "panel_ballot_records"] = 150
+        bad_pr.loc[mask_u_ens, "k_suppressed"] = False
+        bad_pr.loc[mask_u_ens, "panel_ballot_records"] = 250
+        with pytest.raises(AssertionError, match="small residual"):
+            _assert_me_cross_table_ballot_status_safe(pub_traj, bad_pr)
 
 
 @pytest.mark.skipif(

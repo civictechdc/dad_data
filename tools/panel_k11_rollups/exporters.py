@@ -106,6 +106,7 @@ def _export_table(
     excludes_gold_double_count_of: str | None,
     do_not_sum_with: str | None,
     threshold: int,
+    cumulative_snapshot_col: str | None = None,
     extra_static_cols: Mapping[str, str] | None = None,
 ) -> PanelExportArtifact:
     suppressed_df = suppress_2d_k11(
@@ -115,6 +116,7 @@ def _export_table(
         count_cols=count_cols,
         marginal_axes=marginal_axes,
         parent_bounds=parent_bounds,
+        cumulative_snapshot_col=cumulative_snapshot_col,
         threshold=threshold,
     )
     for col, val in (extra_static_cols or {}).items():
@@ -380,13 +382,15 @@ def export_me_absentee_incremental_rollups(
                     AS snapshot_date,
                 COALESCE(NULLIF(TRIM(CAST(county_fips_2022 AS VARCHAR)), ''), '23000')
                     AS county_fips_2022,
+                COALESCE(NULLIF(TRIM(CAST(ballot_status AS VARCHAR)), ''), 'UNKNOWN')
+                    AS ballot_status,
                 COALESCE(NULLIF(TRIM(CAST(party AS VARCHAR)), ''), 'UNKNOWN') AS party,
                 COALESCE(NULLIF(TRIM(CAST(status_reason AS VARCHAR)), ''), 'NONE_OR_ACCEPTED')
                     AS status_reason,
                 COUNT(*)::BIGINT AS panel_ballot_records
             FROM read_parquet('{quoted}')
-            GROUP BY 1, 2, 3, 4, 5, 6
-            ORDER BY 1, 2, 3, 4, 5, 6
+            GROUP BY 1, 2, 3, 4, 5, 6, 7
+            ORDER BY 1, 2, 3, 4, 5, 6, 7
             """
         ).df()
     finally:
@@ -411,6 +415,7 @@ def export_me_absentee_incremental_rollups(
             excludes_gold_double_count_of="me_absentee_summary",
             do_not_sum_with="mail_ballots_by_status,state_mail_ballots",
             threshold=threshold,
+            cumulative_snapshot_col="snapshot_date",
             extra_static_cols={
                 "panel_only_dimension": "snapshot_date_trajectory",
                 "gold_overlap_guard": "do_not_union_with_me_absentee_summary",
@@ -422,9 +427,17 @@ def export_me_absentee_incremental_rollups(
             source_panel="me_absentee_panel.parquet",
             output_dir=output_dir,
             stratum_cols=("state_abbr", "election_year", "snapshot_date", "county_fips_2022"),
-            breakdown_cols=("party", "status_reason"),
+            breakdown_cols=("ballot_status", "party", "status_reason"),
             count_cols=counts,
             marginal_axes=(
+                (
+                    "state_abbr",
+                    "election_year",
+                    "snapshot_date",
+                    "county_fips_2022",
+                    "ballot_status",
+                ),
+                ("state_abbr", "election_year", "snapshot_date", "ballot_status"),
                 (
                     "state_abbr",
                     "election_year",
@@ -440,8 +453,9 @@ def export_me_absentee_incremental_rollups(
             excludes_gold_double_count_of="me_absentee_summary",
             do_not_sum_with="mail_ballots_by_status,state_mail_ballots",
             threshold=threshold,
+            cumulative_snapshot_col="snapshot_date",
             extra_static_cols={
-                "panel_only_dimension": "county_x_party_x_status_reason",
+                "panel_only_dimension": "county_x_ballot_status_x_party_x_status_reason",
                 "gold_overlap_guard": "do_not_union_with_me_absentee_summary",
             },
         ),
