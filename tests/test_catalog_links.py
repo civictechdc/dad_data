@@ -52,12 +52,21 @@ def test_columns_keep_their_shared_meaning_when_a_table_is_replaced():
         {"dataset": "t", "path": [{"field": "a column that is gone"}]},
     ]
     catalog_links.with_concepts(
-        tables, [{"concept": "urn:x:year", "conceptKind": "identifier", "fields": fields}]
+        tables,
+        [
+            {"concept": "urn:x:year", "conceptKind": "identifier", "fields": fields},
+            {
+                "concept": "urn:x:peer-year",
+                "conceptKind": "identifier",
+                "fields": [fields[0] | {"catalog": "peer"}],
+            },
+        ],
     )
     assert [item["value"] for item in column["customProperties"]] == ["urn:x:year", "identifier"]
 
 
-def test_columns_with_two_names_for_one_meaning_get_one():
+@pytest.mark.parametrize("canonical_first", [False, True])
+def test_columns_with_two_names_for_one_meaning_get_one(canonical_first):
     kept = "urn:ddk:eavs:concept:race-taxonomy-vintage"
     entry = SETTINGS["concepts"][kept]
     [old] = entry["replaces"]
@@ -66,17 +75,30 @@ def test_columns_with_two_names_for_one_meaning_get_one():
         fields = [{"dataset": table, "path": [{"field": "vintage"}]}]
         return {"concept": name, "conceptKind": kind, "description": name, "fields": fields}
 
+    canonical = concept(kept, "b") | {
+        "exactMatch": ["urn:x:canonical", "urn:x:shared"],
+        "closeMatch": ["urn:x:near-canonical"],
+    }
+    alias = concept(old, "a") | {
+        "exactMatch": ["urn:x:shared"],
+        "closeMatch": "urn:x:near-alias",
+    }
     other = concept("urn:x:other", "c")
-    concepts = [concept(old, "a"), other, concept(kept, "b")]
-    catalog_links.merge_concepts(concepts, SETTINGS["concepts"])
+    concepts = [canonical, other, alias] if canonical_first else [alias, other, canonical]
+    settings = {kept: entry}
+    catalog_links.merge_concepts(concepts, settings)
     merged = {item["concept"]: item for item in concepts}
     assert merged.keys() == {kept, "urn:x:other"} and merged["urn:x:other"] is other
     new = [table.replace("_", "-") for table in entry["also"]]
-    assert [field["dataset"] for field in merged[kept]["fields"]] == ["a", "b", *new]
+    assert [field["dataset"] for field in merged[kept]["fields"]] == (
+        ["b", "a", *new] if canonical_first else ["a", "b", *new]
+    )
     assert merged[kept]["description"] == entry["description"]
+    assert merged[kept]["exactMatch"] == ["urn:x:canonical", "urn:x:shared"]
+    assert merged[kept]["closeMatch"] == ["urn:x:near-alias", "urn:x:near-canonical"]
     # The next release starts from the merged one and changes nothing.
     again = deepcopy(concepts)
-    catalog_links.merge_concepts(again, SETTINGS["concepts"])
+    catalog_links.merge_concepts(again, settings)
     assert again == concepts
     with pytest.raises(ValueError, match="another kind"):
         catalog_links.merge_concepts(
@@ -85,6 +107,25 @@ def test_columns_with_two_names_for_one_meaning_get_one():
     with pytest.raises(ValueError, match="another kind"):
         catalog_links.merge_concepts(concepts, {kept: {"conceptKind": "identifier"}})
     assert concepts == again
+
+
+def test_legacy_and_new_concept_settings_work_in_one_release():
+    concepts = [{"concept": RATE, "conceptKind": "attribute", "fields": []}]
+    new = "urn:x:trust-lane"
+    settings = {
+        RATE: SETTINGS["concepts"][RATE],
+        new: {"conceptKind": "attribute", "also": {FORENSICS: "trust_lane"}},
+    }
+    catalog_links.merge_concepts(concepts, settings)
+    assert {row["concept"]: row["fields"] for row in concepts} == {
+        RATE: [
+            {
+                "dataset": "cvr-county-forensics-summary",
+                "path": [{"field": "all_contests_residual_vote_rate"}],
+            }
+        ],
+        new: [{"dataset": "cvr-county-forensics-summary", "path": [{"field": "trust_lane"}]}],
+    }
 
 
 def test_every_added_concept_field_exists_in_its_contract():
@@ -133,7 +174,7 @@ def test_link_ids_distinguish_field_boundaries_and_both_ends():
         single,
         pair,
         pair | {"columns": ["a", "b_c"]},
-        pair | {"to_columns": ["y", "x"]},
+        pair | {"to_columns": ["y", "x"], "when": {"Year": 2024}},
         pair | {"columns": ["a,b", "c"]},
         pair | {"columns": ["a", "b,c"]},
     ]
@@ -211,6 +252,20 @@ def test_a_carried_link_cannot_change_its_guard(existing, replacement):
     before = deepcopy(descriptor["relationships"])
     with pytest.raises(ValueError, match="different conditions"):
         catalog_links.add_links(descriptor, [spec | guards[1]])
+    assert descriptor["relationships"] == before
+
+
+@pytest.mark.parametrize("carried_is_guarded", [False, True])
+def test_a_different_relationship_id_cannot_bypass_a_guard(carried_is_guarded):
+    descriptor = linked_tables()
+    spec = STATE_LINK | {"column": "State_Abbr", "to_column": "State_Abbr"}
+    guarded = spec | {"when": {"Year": 2024}}
+    carried, configured = (guarded, spec) if carried_is_guarded else (spec, guarded)
+    catalog_links.add_links(descriptor, [carried])
+    descriptor["relationships"][0]["id"] = "urn:x:relationship:old-state-link"
+    before = deepcopy(descriptor["relationships"])
+    with pytest.raises(ValueError, match="old-state-link.*same endpoints"):
+        catalog_links.add_links(descriptor, [configured])
     assert descriptor["relationships"] == before
 
 

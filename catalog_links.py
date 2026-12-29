@@ -9,6 +9,7 @@
 """
 
 from collections.abc import Callable, Iterable, Mapping
+from itertools import chain
 import json
 from pathlib import Path
 from urllib.parse import quote
@@ -38,7 +39,11 @@ def merge_concepts(concepts: list[dict], kept: dict[str, dict]) -> None:
             continue
 
         [kind] = kinds
-        merged = found[0] if found else {"conceptKind": kind}
+        merged = (
+            min(found, key=lambda c: (c["concept"] != name, c["concept"]))
+            if found
+            else {"conceptKind": kind}
+        )
         fields = [field for concept in found for field in concept["fields"]]
         for table, column in entry.get("also", {}).items():
             field = {"dataset": table.replace("_", "-"), "path": [{"field": column}]}
@@ -49,9 +54,18 @@ def merge_concepts(concepts: list[dict], kept: dict[str, dict]) -> None:
             merged["description"] = entry["conceptDescription"]
         elif "description" in entry:
             merged["description"] = entry["description"]
-        for key in ("exactMatch", "closeMatch", "iriTemplate"):
+        for key in ("exactMatch", "closeMatch"):
             if key in entry:
                 merged[key] = entry[key]
+            elif len(found) > 1:
+                matches = set()
+                for concept in found:
+                    values = concept.get(key) or ()
+                    matches.update((values,) if isinstance(values, str) else values)
+                if matches:
+                    merged[key] = sorted(matches)
+        if "iriTemplate" in entry:
+            merged["iriTemplate"] = entry["iriTemplate"]
         if found:
             concepts[:] = [c for c in concepts if c["concept"] not in names or c is merged]
         else:
@@ -85,6 +99,8 @@ def with_concepts(tables: list[dict], concepts: list[dict]) -> None:
         ):
             links["iriTemplate"] = template
         for field in concept["fields"]:
+            if "catalog" in field:
+                continue
             [name] = [step["field"] for step in field["path"]]
             if column := columns.get((field["dataset"], name)):
                 column["customProperties"] = [
@@ -179,6 +195,25 @@ def guard_clauses(guard: object, where: str) -> list[dict]:
     return clauses
 
 
+def check_local_link_guards(relationships: Iterable[dict]) -> None:
+    """Reject a qualified link if an unconditional link connects the same ordered keys."""
+    seen: dict[str, tuple[str, bool]] = {}
+    for relationship in relationships:
+        ends = relationship["source"], relationship["target"]
+        if any("catalog" in end or "external" in end for end in ends):
+            continue
+        pair = json.dumps([(end["dataset"], end["paths"]) for end in ends], sort_keys=True)
+        guarded = any(end.get("when") for end in ends)
+        if pair in seen:
+            other_id, other_guarded = seen[pair]
+            if guarded != other_guarded:
+                raise ValueError(
+                    f"{other_id} and {relationship['id']} have the same endpoints. "
+                    "An unguarded relationship would bypass the guarded one."
+                )
+        seen[pair] = relationship["id"], guarded
+
+
 def add_links(descriptor: dict, links: Iterable[dict]) -> None:
     """Link tables already in the catalog. `when` guards the source and `to_when` the target."""
     aliases = table_aliases(descriptor)
@@ -203,6 +238,7 @@ def add_links(descriptor: dict, links: Iterable[dict]) -> None:
             continue
         known[name] = link(name, item["cardinality"], item["meaning"], *ends)
         added.append(known[name])
+    check_local_link_guards(chain(descriptor["relationships"], added))
     if added:
         descriptor["relationships"].extend(added)
 
