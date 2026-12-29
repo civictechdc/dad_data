@@ -547,3 +547,72 @@ def test_wave_g2b_selective_admission_antijoin_scope_and_congress_guard() -> Non
     assert dbr[(2022, "1202")]["under"] is None
     assert dbr[(2022, "1202")]["over"] is None
     assert dbr[(2022, "1202")]["residual"] == 1200.0
+
+
+def _build_ballot_tables(con: duckdb.DuckDBPyConnection) -> None:
+    for name in ("county_districts", "ballot_records", "district_ballot_records"):
+        con.execute(f"CREATE OR REPLACE TABLE {name} AS {_duck_sql(name)}")
+
+
+def test_overlapping_county_and_direct_cvr_use_one_grain_per_measure() -> None:
+    """Hennepin covers 75% of MN-05's adults. Anoka has no records in either year."""
+    con = _build_mart8_cvr_db()
+    con.execute("""
+        INSERT INTO dim_state VALUES ('27', 'MN');
+        CREATE TABLE county_district_people AS
+        SELECT 'MN' AS "State_Abbr", * FROM
+          (VALUES (118), (119)) c(congress) CROSS JOIN (VALUES
+            ('27053', '2705', 300000, 0.6), ('27053', '2703', 200000, 0.4),
+            ('27003', '2705', 100000, 0.5), ('27003', '2706', 100000, 0.5)
+          ) p(county_fips_2022, cd_geoid, adults, share_of_adults);
+        INSERT INTO ballots_by_contest VALUES
+            (2022, 'MN', NULL, 100000, 1000, 100, 5000),
+            (2024, 'MN', NULL, 100000, 1000, 100, 5000);
+        INSERT INTO silver_cvr_county_forensics_rollup VALUES
+            (2024, 'MN', '27053', 'general', 'official', '27053', 'county', 'official_or_primary',
+             true, 'mn_hennepin', 'separable_explicit', 'all', false, 500000, 4000, 1000, 5000,
+             'reconciled_strict_1pct');
+    """)
+    _build_ballot_tables(con)
+    direct, overlap = (
+        con.sql("""
+        SELECT * FROM district_ballot_records WHERE cd_geoid = '2705' ORDER BY "Year"
+    """)
+        .to_arrow_table()
+        .to_pylist()
+    )
+    assert (direct["Year"], direct["congress"], direct["cd_aggregation_grain"]) == (
+        2022,
+        118,
+        "precinct",
+    )
+    assert direct["cvr_observed_vap_share"] == 1
+    assert direct["cvr_ballot_contest_evaluations"] == 100000
+    assert direct["cvr_residual_votes"] == 1100
+    assert direct["cvr_sources"] == "minneapolis_rcv_cvr"
+
+    assert (overlap["Year"], overlap["congress"], overlap["cd_aggregation_grain"]) == (
+        2024,
+        119,
+        "county",
+    )
+    assert overlap["cvr_observed_vap_share"] == 0.75
+    assert overlap["exact_share"] == 0
+    assert overlap["requires_manski_bounds"] is True
+    assert overlap["cvr_ballot_contest_evaluations"] == 300000
+    assert overlap["cvr_undervotes"] == 2400
+    assert overlap["cvr_overvotes"] == 600
+    assert overlap["cvr_residual_votes"] == 3000
+    assert overlap["cvr_residual_vote_rate"] == 0.01
+    assert overlap["cvr_sources"] == "minneapolis_rcv_cvr;silver_official_mn_hennepin"
+    for row in (direct, overlap):
+        assert row["cvr_rcv_ballots_cast"] == 100000
+        assert row["cvr_rcv_exhausted_ballots"] == 5000
+        assert row["cvr_rcv_exhaustion_rate"] == 0.05
+
+    # With no map, the fallback must not add the overlapping district back in.
+    con.execute("DELETE FROM county_districts")
+    assert con.execute(f"""
+        SELECT congress, cd_aggregation_grain, cvr_ballot_contest_evaluations, cvr_rcv_exhausted_ballots
+        FROM ({_duck_sql("district_ballot_records")}) WHERE "Year" = 2024 AND cd_geoid = '2700'
+    """).fetchall() == [(0, "state_fallback", 500000, 5000)]
