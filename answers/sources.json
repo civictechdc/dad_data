@@ -3965,7 +3965,8 @@
       "last_year": "year",
       "questions": "text",
       "topic": "text",
-      "numbers": "text"
+      "numbers": "text",
+      "comments": "text"
     }
   },
   "corrections": {

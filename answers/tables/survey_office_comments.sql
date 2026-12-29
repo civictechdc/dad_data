@@ -6,18 +6,34 @@ WITH topics AS (
   SELECT *, '^(' || replace(replace(numbers, '*', '.*'), ';', '|') || ')$' AS pattern FROM survey_comment_topics
 ), moved AS (
   -- Comments that are on the wrong row in the file for that year too. `survey_changed_words` says whose they are.
-  SELECT DISTINCT c."Year", c.survey_code, c.questions, w.own_code
+  -- Keep only non-empty, unambiguous one-to-one moves so no source row maps to two owners and no two source rows
+  -- land on the same destination (Year, survey_code, questions).
+  SELECT "Year", survey_code, questions, own_code
   FROM (
-    SELECT t.questions, m."Year", lpad(split_part(m.eavs_row_id, '|', 3), 10, '0') AS own_code,
-           lpad(split_part(m.filed_on, '|', 3), 10, '0') AS filed_code, regexp_replace(upper(m.words), '[^A-Z0-9]', '', 'g') AS letters
-    FROM survey_changed_words m JOIN topics t ON m."Year" BETWEEN t.first_year AND t.last_year AND regexp_like(m.question, t.pattern)
-    WHERE m.words IS NOT NULL AND m.filed_on IS NOT NULL
-  ) w
-  JOIN survey_comments c ON c."Year" = w."Year" AND c.survey_code = w.filed_code AND c.questions = w.questions
-    AND regexp_replace(upper(c.comment), '[^A-Z0-9]', '', 'g') = w.letters
-  LEFT JOIN (SELECT "Year", survey_code, questions FROM survey_comments) own
-    ON own."Year" = w."Year" AND own.survey_code = w.own_code AND own.questions = w.questions
-  WHERE own.survey_code IS NULL
+    SELECT "Year", survey_code, questions, own_code,
+           count(*) OVER (PARTITION BY "Year", own_code, questions) AS moved_to_same_office
+    FROM (
+      SELECT c."Year", c.survey_code, c.questions, min(w.own_code) AS own_code
+      FROM (
+        SELECT t.questions, m."Year", lpad(split_part(m.eavs_row_id, '|', 3), 10, '0') AS own_code,
+               lpad(split_part(m.filed_on, '|', 3), 10, '0') AS filed_code,
+               regexp_replace(upper(m.words), '[^A-Z0-9]', '', 'g') AS letters
+        FROM survey_changed_words m
+        JOIN topics t ON m."Year" BETWEEN t.first_year AND t.last_year
+          AND t.comments <> '' AND m.question = t.comments
+        WHERE m.words IS NOT NULL AND m.filed_on IS NOT NULL
+          AND regexp_replace(upper(m.words), '[^A-Z0-9]', '', 'g') <> ''
+      ) w
+      JOIN survey_comments c ON c."Year" = w."Year" AND c.survey_code = w.filed_code AND c.questions = w.questions
+        AND regexp_replace(upper(c.comment), '[^A-Z0-9]', '', 'g') = w.letters
+      LEFT JOIN (SELECT "Year", survey_code, questions FROM survey_comments) own
+        ON own."Year" = w."Year" AND own.survey_code = w.own_code AND own.questions = w.questions
+      WHERE own.survey_code IS NULL
+      GROUP BY c."Year", c.survey_code, c.questions
+      HAVING count(DISTINCT w.own_code) = 1
+    ) one_owner
+  ) one_to_one
+  WHERE moved_to_same_office = 1
 ), written AS (
   SELECT c."Year", coalesce(m.own_code, c.survey_code) AS survey_code, c.questions, CASE WHEN m.own_code IS NULL THEN c.office_name END AS office_name, c.comment
   FROM moved m RIGHT JOIN survey_comments c ON m."Year" = c."Year" AND m.survey_code = c.survey_code AND m.questions = c.questions

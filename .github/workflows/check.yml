@@ -103,7 +103,7 @@ jobs:
           restore-keys: |
             published-parquets-
       # The answer tables start from the survey, so build it the way this commit does.
-      - run: uv run ddk run project.ddk.json timeseries eavs_geo_bridge survey_missing_answers survey_changed_words --output out --docspec "$HOME/.cargo/bin/docspec" --limits limits.json
+      - run: uv run ddk run project.ddk.json timeseries eavs_geo_bridge survey_missing_answers --output out --docspec "$HOME/.cargo/bin/docspec" --limits limits.json
       - name: Build public answer tables
         shell: bash # stops at an error before the pipe too
         run: uv run python answers.py --allow-missing | tee after.txt

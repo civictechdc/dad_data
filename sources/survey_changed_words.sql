@@ -22,10 +22,13 @@ WITH filed AS (
 ), kept AS (
   -- The government's own rows, for each answer in words that we didn't move.
   SELECT o."Year", o."State_Abbr", ltrim(o."FIPSCode", '0') AS code, regexp_replace(upper(f.words), '[^A-Z0-9]', '', 'g') AS letters
-  FROM survey_moved_answers m
-  RIGHT JOIN survey_filed_words f ON f.question = m.question AND f.line = m.line
-  JOIN survey_offices o ON o.line = f.line
-  WHERE m.line IS NULL AND NOT says_no_answer(f.words)
+  FROM survey_offices o
+  JOIN (
+    SELECT f.line, f.words
+    FROM survey_moved_answers m
+    RIGHT JOIN survey_filed_words f ON f.question = m.question AND f.line = m.line
+    WHERE m.line IS NULL AND NOT says_no_answer(f.words)
+  ) f ON o.line = f.line
 ), written AS (
   SELECT p.eavs_row_id, p.question, k."Year", count(DISTINCT k.code) AS offices, bool_or(k.code = ltrim(p."FIPSCode", '0')) AS by_this_office
   FROM placed p
@@ -46,7 +49,7 @@ WITH filed AS (
   FROM placed p
   JOIN survey_comments s ON s."Year" = p."Year"
     AND regexp_replace(upper(s.comment), '[^A-Z0-9]', '', 'g') = p.letters
-  WHERE p.question <> 'generalcomments_com'
+  WHERE p.question <> 'generalcomments_com' AND p.letters <> ''
   GROUP BY p.eavs_row_id, p.question
 )
 SELECT p.eavs_row_id, p."Year", p."State_Abbr", p.question, p.filed_words, p.words, p.filed_on,
