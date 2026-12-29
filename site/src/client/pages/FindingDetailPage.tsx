@@ -5,6 +5,7 @@ import { Link, useParams } from 'react-router-dom';
 import { api } from '../api';
 import { formatMeasureValue, formatWilsonCI } from '../../server/analytics';
 import { countyPath } from '../../places';
+import { countyOfFinding, OffTheList } from '../components/OffTheList';
 import { PlaceText } from '../components/PlaceText';
 import { usePageTitle } from '../site';
 import { useLatest } from '../use-latest';
@@ -70,6 +71,8 @@ export function FindingDetailPage({
     load();
   }, [id]);
 
+  const fips = countyOfFinding(id);
+  if (error && fips && /not found$/i.test(error)) return <OffTheList key={fips} fips={fips} />;
   if (error) return <ErrorState message={error} onRetry={load} />;
   if (!finding) return <LoadingState message="Loading this finding..." />;
 
