@@ -7,26 +7,18 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Sequence
 import csv
-from dataclasses import dataclass
 import hashlib
 from pathlib import Path
 import re
 from typing import Any
-import zipfile
 
 import pandas as pd
 import pyarrow.parquet as pq
 
-from r2_silver_intake.compression_utils import (
-    DEFAULT_MAX_DECOMPRESSED_BYTES,
-    CorruptCompressedStreamError,
-    decompress_member_bytes,
-)
 from r2_silver_intake.intake.adapters.cvr_canonical import (
     accumulate_nist_or_hart_xml_into,
     decode_text_bytes,
 )
-from r2_silver_intake.intake.adapters.json_wrapper_explode import MAX_TABLE_CELLS
 from r2_silver_intake.intake.adapters.tabular import (
     _BINARY_MAGIC_PREFIXES,
     _NON_TABULAR_TAR_EXTS,
@@ -35,10 +27,35 @@ from r2_silver_intake.intake.adapters.tabular import (
     read_csv_text_strict,
     read_excel_workbook_calamine,
 )
+from r2_silver_intake.intake.archive_safety import (
+    MAX_ARCHIVE_BYTES as MAX_ARCHIVE_BYTES,
+)
+from r2_silver_intake.intake.archive_safety import (
+    MAX_TABLE_CELLS,
+    check_ooxml_zip_budget,
+    validate_member_name,
+)
+from r2_silver_intake.intake.archive_safety import (
+    TarMemberBudget as TarMemberBudget,
+)
+from r2_silver_intake.intake.archive_safety import (
+    ZipMemberBudget as ZipMemberBudget,
+)
+from r2_silver_intake.intake.archive_safety import (
+    copy_stream_bounded as _copy_stream_bounded,
+)
+from r2_silver_intake.intake.archive_safety import (
+    decompress_bounded_member_bytes as _decompress_member_bytes,
+)
+from r2_silver_intake.intake.archive_safety import (
+    read_bounded_path as read_bounded_path,
+)
+from r2_silver_intake.intake.archive_safety import (
+    read_stream_bounded as _read_stream_bounded,
+)
 from r2_silver_intake.intake.pii_policy import classify_pii_columns
 
 MAX_JSON_MEMBERS = 100_000
-MAX_ARCHIVE_BYTES = 1024 * 1024 * 1024
 MAX_PARQUET_ROWS = 250_000
 TAR_SNIFF_BYTES = 64 * 1024
 _CENSUS_CD_GEO_RE = re.compile(r"geo2020\.(?:cd\d+|pl)$", re.IGNORECASE)
@@ -53,18 +70,6 @@ def _safe_rel_path(member_name: str) -> Path:
         return Path("member.bin")
     safe_parts = [re.sub(r"[^A-Za-z0-9._\- ]+", "_", p) or "_" for p in parts]
     return Path(*safe_parts)
-
-
-def validate_member_name(member_name: str) -> None:
-    """Reject absolute paths, traversal and NUL bytes even when reading only in memory."""
-    norm = member_name.replace("\\", "/")
-    if (
-        norm.startswith("/")
-        or ".." in norm.split("/")
-        or re.match(r"^[A-Za-z]:", norm)
-        or "\x00" in norm
-    ):
-        raise ValueError(f"Unsafe archive member path blocked: {member_name!r}")
 
 
 def _validate_archive_member_path(dest_dir: Path, member_name: str) -> Path:
@@ -92,65 +97,6 @@ def is_macos_junk_member(member_name: str) -> bool:
     if base.startswith("._") or base in (".DS_Store", "Thumbs.db", "desktop.ini"):
         return True
     return False
-
-
-def _copy_stream_bounded(
-    src_fh: Any,
-    dst_fh: Any,
-    *,
-    max_bytes: int,
-    context: str = "",
-    error_prefix: str = "decompression_limit_exceeded",
-) -> int:
-    """Copy binary stream to ``dst_fh`` bounded by ``max_bytes``; return bytes written."""
-    if max_bytes <= 0:
-        raise ValueError(f"{error_prefix}({context}): budget exhausted")
-    written = 0
-    while True:
-        chunk = src_fh.read(min(1 << 20, max_bytes - written + 1))
-        if not chunk:
-            break
-        written += len(chunk)
-        if written > max_bytes:
-            raise ValueError(f"{error_prefix}({context}): > {max_bytes}")
-        dst_fh.write(chunk)
-    return written
-
-
-def _decompress_member_bytes(
-    raw: bytes, *, max_bytes: int = DEFAULT_MAX_DECOMPRESSED_BYTES, context: str = ""
-) -> bytes:
-    """Keep the archive error type for exhausted budgets at either compression layer."""
-    if len(raw) > max_bytes:
-        raise ValueError(f"decompression_limit_exceeded({context}): {len(raw)} > {max_bytes}")
-    try:
-        return decompress_member_bytes(raw, max_bytes=max_bytes)
-    except CorruptCompressedStreamError as exc:
-        if "exceeds_limit" in str(exc):
-            raise ValueError(f"decompression_limit_exceeded({context}): > {max_bytes}") from exc
-        raise
-
-
-def _read_stream_bounded(
-    src_fh: Any,
-    *,
-    max_bytes: int,
-    context: str = "",
-) -> bytes:
-    """Read a binary stream in bounded 1 MiB chunks, failing closed above ``max_bytes``."""
-    if max_bytes <= 0:
-        raise ValueError(f"decompression_limit_exceeded({context}): budget exhausted")
-    chunks: list[bytes] = []
-    total = 0
-    while True:
-        chunk = src_fh.read(min(1 << 20, max_bytes - total + 1))
-        if not chunk:
-            break
-        total += len(chunk)
-        if total > max_bytes:
-            raise ValueError(f"decompression_limit_exceeded({context}): > {max_bytes}")
-        chunks.append(chunk)
-    return b"".join(chunks)
 
 
 def _is_legiscan_people_member(member_name: str) -> bool:
@@ -194,44 +140,6 @@ def census_members(names: Sequence[str]) -> tuple[list[str], list[str]]:
     return sorted(geo), sorted(segments)
 
 
-def read_bounded_path(path: Path, *, max_bytes: int = DEFAULT_MAX_DECOMPRESSED_BYTES) -> bytes:
-    with path.open("rb") as stream:
-        raw = _read_stream_bounded(stream, max_bytes=max_bytes, context=path.name)
-    return _decompress_member_bytes(raw, max_bytes=max_bytes, context=path.name)
-
-
-@dataclass
-class ZipMemberBudget:
-    """Charge both the ZIP layer and any inner compression to a per-archive byte budget."""
-
-    remaining: int = MAX_ARCHIVE_BYTES
-    member_limit: int = DEFAULT_MAX_DECOMPRESSED_BYTES
-
-    def reserve(self, info: zipfile.ZipInfo) -> int:
-        """Check the outer size before opening the member and return its expansion cap."""
-        cap = min(self.member_limit, self.remaining, DEFAULT_MAX_DECOMPRESSED_BYTES)
-        if info.file_size > cap:
-            raise ValueError(
-                f"decompression_limit_exceeded({info.filename}): {info.file_size} > {cap}"
-            )
-        self.remaining -= info.file_size
-        return cap
-
-    def charge_expansion(self, info: zipfile.ZipInfo, expanded: int) -> None:
-        self.remaining -= max(0, expanded - info.file_size)
-
-    def read(self, archive: zipfile.ZipFile, name: str) -> bytes:
-        validate_member_name(name)
-        info = archive.getinfo(name)
-        cap = self.reserve(info)
-        with archive.open(info) as stream:
-            # Avoid a chunk list and a second read for the common small JSON/XML member.
-            data = stream.read(cap + 1)
-        raw = _decompress_member_bytes(data, max_bytes=cap, context=name)
-        self.charge_expansion(info, len(raw))
-        return raw
-
-
 _VoteCounts = Counter[tuple[str, str, str, str, str, bool, bool, bool]]
 
 
@@ -264,18 +172,7 @@ class ArchiveXmlVotes:
 
 def check_workbook_members(path: Path, *, max_bytes: int) -> int:
     """Reject path traversal and oversized OOXML packages before handing them to Calamine."""
-    total = 0
-    with zipfile.ZipFile(path) as book:
-        for info in book.infolist():
-            _validate_archive_member_path(path.parent, info.filename)
-            if info.is_dir():
-                continue
-            total += info.file_size
-            if total > max_bytes:
-                raise ValueError(f"decompression_limit_exceeded(xlsx): > {max_bytes}")
-        if not any(info.filename.startswith("xl/") for info in book.infolist()):
-            raise zipfile.BadZipFile("missing Excel workbook contents")
-    return total
+    return check_ooxml_zip_budget(path, max_bytes=max_bytes)
 
 
 def read_member_parquet(
@@ -420,14 +317,6 @@ def sniff_tar_delimiter(head: bytes, *, partial: bool = False, min_fields: int =
 def is_file_list(text: str) -> bool:
     """Recognize ffmpeg concat inputs even if a filename contains delimiters."""
     return text.lstrip().lower().startswith(("file '", 'file "', "ffconcat version "))
-
-
-@dataclass
-class TarMemberBudget:
-    """Keep expansion charges even when a subsequent parse fails."""
-
-    cap: int
-    expanded: int = 0
 
 
 def read_tar_tables(

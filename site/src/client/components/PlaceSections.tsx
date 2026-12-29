@@ -246,7 +246,7 @@ export function ChangesCard({
             <li key={idx} className="py-3">
               <div className="font-mono-data text-[12px] text-[var(--ink-muted)]">
                 {isFutureDate(ev.date) ? `Takes effect ${ev.date}` : ev.date} ·{' '}
-                <Link to={CHANGE_KIND[ev.category].to} className="text-[var(--blue)] hover:underline">
+                <Link to={CHANGE_KIND[ev.category].to} className="text-[var(--blue)] underline underline-offset-2">
                   {ev.byCourt ? 'Court ruling' : CHANGE_KIND[ev.category].label}
                 </Link>
               </div>

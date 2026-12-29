@@ -47,7 +47,6 @@ from r2_silver_intake.intake.adapters.archive_member_rules import (
     MAX_JSON_MEMBERS,
     ArchiveXmlVotes,
     JsonPartition,
-    TarMemberBudget,
     ZipMemberBudget,
     _classify_json_member_partition,
     _copy_stream_bounded,
@@ -126,7 +125,6 @@ from r2_silver_intake.intake.adapters.json_structured import (
     topojson_to_geojson,
 )
 from r2_silver_intake.intake.adapters.json_wrapper_explode import (
-    MAX_TABLE_CELLS,
     JsonPiiError,
     assert_records_clean,
     select_wrapper_records,
@@ -149,6 +147,13 @@ from r2_silver_intake.intake.adapters.tabular import (
     parse_acs_20191_seq0178_csv,
     prepare_xml_text_for_et,
     read_excel_workbook_calamine,
+)
+from r2_silver_intake.intake.archive_safety import (
+    TarArchiveBudget,
+    combine_or_fold_wide_frames,
+    is_archive_safety_error,
+    is_real_pdf_path,
+    is_real_pdf_zip_member,
 )
 from r2_silver_intake.intake.oracle import detect_pii_zip_members, extract_election_years
 from r2_silver_intake.intake.pii_policy import (
@@ -561,7 +566,6 @@ def _is_non_cvr_summary_member(member_name: str) -> bool:
 
 
 _CVR_SKIP_NON_DATA_EXTS: tuple[str, ...] = (
-    ".pdf",
     ".png",
     ".jpg",
     ".jpeg",
@@ -612,6 +616,12 @@ def classify_empty_cvr_zip_reason(zip_path: Path, *, _depth: int = 0) -> str:
                         continue
                     if base_no_comp.endswith(_CVR_SKIP_NON_DATA_EXTS):
                         continue
+                    if base_no_comp.endswith(".pdf"):
+                        try:
+                            if is_real_pdf_zip_member(zf, name):
+                                continue
+                        except (OSError, zipfile.BadZipFile, zlib.error, EOFError):
+                            continue
                     if is_votekit_non_cvr_member(name):
                         continue
                     if base_no_comp.endswith(".txt") and any(m in base for m in _PROSE_TXT_MARKERS):
@@ -637,9 +647,12 @@ def classify_empty_cvr_zip_reason(zip_path: Path, *, _depth: int = 0) -> str:
                             if nested_tmp is not None:
                                 nested_tmp.unlink(missing_ok=True)
                         continue
-                    if not base_no_comp.endswith(_CVR_DATA_MEMBER_EXTS):
+                    if not (
+                        base_no_comp.endswith(_CVR_DATA_MEMBER_EXTS)
+                        or base_no_comp.endswith(".pdf")
+                    ):
                         continue
-                    if base_no_comp.endswith((".csv", ".tsv", ".txt")):
+                    if base_no_comp.endswith((".csv", ".tsv", ".txt", ".pdf")):
                         try:
                             raw_head = read_zip_member_head_bytes(zf, name)
                             txt = decode_text_bytes(raw_head)
@@ -1299,7 +1312,9 @@ def parse_cvr_path(
             )
         return _sanitize_cvr_frame(df, source_trust=source_trust)
 
-    # 6. Delimited CSV/TSV/TXT (streaming line-by-line for bounded RAM)
+    # 6. Delimited CSV/TSV/TXT or disguised Dominion .pdf (streaming line-by-line for bounded RAM)
+    if base_no_comp.endswith(".pdf") and is_real_pdf_path(p):
+        return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
     head_lines, line_stream = _iter_decoded_text_lines_from_path(p)
     if not head_lines:
         return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
@@ -1310,11 +1325,14 @@ def parse_cvr_path(
     if is_non_cvr_summary_or_log_csv(head_lines):
         return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
     delim, _, hdr_span, _, vendor = sniff_csv_header_and_dialect(head_block)
-    if (
+    is_dom = (
         hdr_span >= 3
         or vendor == "dominion_csv_4row"
         or _looks_dominion_4row_lines(head_lines, delimiter=delim)
-    ):
+    )
+    if base_no_comp.endswith(".pdf") and not is_dom:
+        return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
+    if is_dom:
         df = aggregate_dominion_4row_csv(
             line_stream,
             source_r2_key=source_r2_key,
@@ -1454,7 +1472,9 @@ def parse_cvr_zip(
                         if not nested_df.empty:
                             frames.append(nested_df)
                     except ValueError as exc:
-                        if any(tok in str(exc) for tok in ("pii", "Refusing", "Unsafe")):
+                        if is_archive_safety_error(exc) or any(
+                            tok in str(exc) for tok in ("pii", "Refusing", "Unsafe")
+                        ):
                             raise
                         continue
                     except Exception:
@@ -1465,11 +1485,15 @@ def parse_cvr_zip(
                     continue
                 if _is_el155_non_ballot_log_name(name):
                     continue
-                if not base_no_comp.endswith(_CVR_DATA_MEMBER_EXTS):
+                if not (
+                    base_no_comp.endswith(_CVR_DATA_MEMBER_EXTS) or base_no_comp.endswith(".pdf")
+                ):
                     continue
 
                 tmp_member: Path | None = None
                 try:
+                    if base_no_comp.endswith(".pdf") and is_real_pdf_zip_member(zf, name):
+                        continue
                     if base_no_comp.endswith(".xml"):
                         xml_votes.add(inline_budget.read(zf, name))
                         continue
@@ -4101,42 +4125,12 @@ def unpack_tabular_zip(
                 if tmp_member is not None:
                     tmp_member.unlink(missing_ok=True)
 
-    if tabular_frames:
-        union_cols = set().union(*(f.columns for f in tabular_frames))
-        total_rows = sum(len(f) for f in tabular_frames)
-        if len(tabular_frames) > 1 and (
-            len(union_cols) > 120 or (len(union_cols) * total_rows) > MAX_TABLE_CELLS
-        ):
-            # Heterogeneous multi-schema ZIP (e.g. GitHub repo dumps): avoid O(rows * union_cols)
-            # sparse NaN explosion by packing each member's rows into lossless JSON payloads.
-            folded_rows: list[dict[str, str]] = []
-            prov_cols = {"_source_r2_key", "_source_sha256", "_source_member"}
-            for frame in tabular_frames:
-                data_cols = [c for c in frame.columns if c not in prov_cols]
-                cols_json = json.dumps(data_cols, ensure_ascii=False)
-                src_rk = str(frame["_source_r2_key"].iloc[0]) if "_source_r2_key" in frame else ""
-                src_sha = str(frame["_source_sha256"].iloc[0]) if "_source_sha256" in frame else ""
-                src_mem = str(frame["_source_member"].iloc[0]) if "_source_member" in frame else ""
-                for rec in frame[data_cols].fillna("").astype(str).to_dict(orient="records"):
-                    folded_rows.append(
-                        {
-                            "_source_r2_key": src_rk,
-                            "_source_sha256": src_sha,
-                            "_source_member": src_mem,
-                            "source_cols_json": cols_json,
-                            "row_json": json.dumps(rec, ensure_ascii=False),
-                        }
-                    )
-            tab_out = pd.DataFrame(folded_rows)
-        else:
-            tab_out = pd.concat(tabular_frames, ignore_index=True, sort=False)
-            for col in tab_out.columns:
-                if pd.api.types.is_object_dtype(tab_out[col]) or pd.api.types.is_string_dtype(
-                    tab_out[col]
-                ):
-                    tab_out[col] = tab_out[col].fillna("").astype(str)
-    else:
-        tab_out = pd.DataFrame()
+    tab_out = combine_or_fold_wide_frames(
+        tabular_frames,
+        provenance_cols=("_source_r2_key", "_source_sha256", "_source_member"),
+        cols_json_col="source_cols_json",
+        coerce_str_nulls=True,
+    )
     cvr_out = (
         _sanitize_cvr_frame(pd.concat(cvr_frames, ignore_index=True), source_trust=source_trust)
         if cvr_frames
@@ -6074,22 +6068,17 @@ def unpack_openelections_tar_bundle(
     pii_blocked: list[str] = []
     skipped_members: list[dict[str, str]] = []
     members_ingested = 0
-    cumulative_bytes = 0
+    tar_budget = TarArchiveBudget(max_total_bytes, max_member_bytes)
 
     with tarfile.open(p, "r:*") as tf, tempfile.TemporaryDirectory(prefix="oe_tar_") as td:
         td_root = Path(td)
         for member in tf:
+            # Charge every tar member (including non-file entries) against the stream budget.
+            budget = tar_budget.reserve(member)
             if not member.isfile():
                 continue
             name = member.name
             _validate_archive_member_path(td_root, name)
-            # A compressed tar has to expand past skipped files too.
-            remaining = max_total_bytes - cumulative_bytes
-            if member.size > remaining:
-                raise ValueError(
-                    f"decompression_limit_exceeded({name}): {member.size} > {remaining}"
-                )
-            cumulative_bytes += member.size
             if is_macos_junk_member(name):
                 continue
             kind = tar_member_kind(name)
@@ -6100,7 +6089,6 @@ def unpack_openelections_tar_bundle(
                 pii_blocked.append(name)
                 skipped_members.append({"member": name, "reason": "pii_member_gate"})
                 continue
-            budget = TarMemberBudget(min(MAX_TAR_MEMBER_BYTES, max_member_bytes, remaining))
             fh = tf.extractfile(member)
             if fh is None:
                 skipped_members.append({"member": name, "reason": "tar_member_unreadable"})
@@ -6123,23 +6111,16 @@ def unpack_openelections_tar_bundle(
                 CorruptCompressedStreamError,
             ) as exc:
                 # ArrowInvalid and UnicodeDecodeError are ValueError subclasses.
-                detail = str(exc)
-                if (
-                    detail.startswith(
-                        ("decompression_limit_exceeded", "Unsafe archive member path")
-                    )
-                    or "cell_limit" in detail
-                    or "zip bomb" in detail.lower().replace("_", " ")
-                ):
+                if is_archive_safety_error(exc):
                     raise
                 reason = f"parse_error:{type(exc).__name__}"
-                if detail.startswith("pii_"):
+                if str(exc).startswith("pii_"):
                     pii_blocked.append(name)
                     reason = "pii_col_gate"
                 skipped_members.append({"member": name, "reason": reason})
                 continue
             finally:
-                cumulative_bytes += max(0, budget.expanded - member.size)
+                tar_budget.charge(member, budget)
             member_frames = []
             reason = ""
             for sheet, frame in sheets.items():
@@ -6179,12 +6160,19 @@ def unpack_openelections_tar_bundle(
             frames.extend(member_frames)
             members_ingested += 1
 
-    if (
-        frames
-        and sum(map(len, frames)) * len(set().union(*(f.columns for f in frames))) > MAX_TABLE_CELLS
-    ):
-        raise ValueError("tar_bundle_exceeds_cell_limit")
-    combined = pd.concat(frames, ignore_index=True, sort=False) if frames else pd.DataFrame()
+    combined = combine_or_fold_wide_frames(
+        frames,
+        provenance_cols=(
+            "_source_r2_key",
+            "_source_sha256",
+            "_source_member",
+            "_source_sheet",
+            "_source_trust",
+        ),
+        carry_row_cols=("is_summary_row",),
+        cols_json_col="source_cols_json",
+        coerce_str_nulls=False,
+    )
     return {
         "tabular_df": combined,
         "members_ingested": members_ingested,

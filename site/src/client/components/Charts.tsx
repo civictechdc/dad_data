@@ -599,7 +599,7 @@ export function StateTileMap({
                     onMouseLeave={() => setPointedAt(null)}
                     onBlur={() => setPointedAt(null)}
                     title={isPartial && datum ? coverageNote(datum).replace(/^, /, '') : undefined}
-                    aria-label={`${datum?.stateName ?? cell.abbr}: ${datum?.formattedValue ?? 'No usable number'}${datum ? coverageNote(datum) : ''}`}
+                    aria-label={`${cell.abbr}${isPartial ? '*' : ''} ${datum?.value !== null && datum ? `${datum.formattedValue.replace(' per 1,000', '')} — ${datum.stateName}${datum.formattedValue.includes(' per 1,000') ? `, ${datum.formattedValue}` : ''}${coverageNote(datum)}` : `— ${datum?.stateName ?? cell.abbr}: ${datum?.formattedValue ?? 'No usable number'}${datum ? coverageNote(datum) : ''}`}`}
                     className="flex flex-col items-center justify-center min-h-[46px] rounded-[4px] no-underline state-tile transition-transform hover:scale-[1.04]"
                     style={{
                       gridColumn: cell.col,

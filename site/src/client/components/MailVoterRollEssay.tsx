@@ -375,7 +375,7 @@ function ExitStates({ model }: { model: Act2VoterRollModel }) {
         {rows.map(r => (
           <li key={r.stateAbbr} className="py-3">
             <div className="flex flex-wrap justify-between items-center gap-2">
-              <Link to={statePath(r.stateAbbr)} className="font-semibold">{r.stateName}</Link>
+              <Link to={statePath(r.stateAbbr)} className="font-semibold text-[var(--blue)] underline underline-offset-2">{r.stateName}</Link>
               <svg width="84" height="36" viewBox="0 0 84 36" aria-hidden="true">
                 <line x1="5" x2="79" y1={y(r.noticeRate2020)} y2={y(r.noticeRate2024)} stroke="var(--ink-muted)" strokeWidth={2} />
                 <circle cx={5} cy={y(r.noticeRate2020)} r={4} fill="var(--ink)" />
@@ -441,12 +441,12 @@ export function EricEssayAct2({ input }: EricEssayAct2Props) {
               {model.anomalies.map(a => (
                 <li className={detail} key={`${a.stateAbbr}-${a.countyFips}-${a.year}`}>
                   {a.plainExplanation}{' '}
-                  {/^\d{5}$/.test(a.countyFips) && <Link to={countyPath(a.stateAbbr, a.countyFips)}>See {a.countyName}, {a.stateAbbr}</Link>}
+                  {/^\d{5}$/.test(a.countyFips) && <Link className="text-[var(--blue)] underline underline-offset-2" to={countyPath(a.stateAbbr, a.countyFips)}>See {a.countyName}, {a.stateAbbr}</Link>}
                 </li>
               ))}
             </ul>
           </details>
-          <Link to="/how-we-know#errata">Read how we handle inconsistent filings</Link>
+          <Link className="inline-flex items-center min-h-[44px] text-[var(--blue)] underline underline-offset-2" to="/how-we-know#errata">Read how we handle inconsistent filings</Link>
         </aside>
       )}
       <AddressChecks model={model} />

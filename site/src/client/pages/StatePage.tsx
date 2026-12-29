@@ -76,7 +76,7 @@ export function StatePage({ initialData = null }: { initialData?: StateDetailRes
       <header className="border-b border-[var(--line)] py-10 sm:py-12">
         <div className="dd-container">
           <nav aria-label="Breadcrumb" className="text-[13px] font-mono-data text-[var(--ink-muted)] mb-4 flex gap-2">
-            <Link to="/places" className="text-[var(--blue)] hover:underline">
+            <Link to="/places" className="text-[var(--blue)] underline underline-offset-2">
               Places
             </Link>
             <span aria-hidden="true">/</span>

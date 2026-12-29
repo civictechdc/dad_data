@@ -1,7 +1,7 @@
 # Dad Site Pod Brief (`docs/context/site.md`)
 
 - **Owned paths:** `site/**` (203 files / 98,905 LOC in `site/src/`, 41 test files, `site/e2e/`, `site/scripts/`, `site/design/`, `site/public/`, `site/package.json`)
-- **Last verified commit:** `c468a30` (2026-12-29, refined)
+- **Last verified commit:** `aa19771` (2026-12-29, refined)
 - **Expert pod:** `expert-site`
 - **Related briefs:** [INDEX.md](INDEX.md) · [TRADEOFFS.md](TRADEOFFS.md) · [tools.md](tools.md) · [quality-publish.md](quality-publish.md) · [answers.md](answers.md) · [devops-infra.md](devops-infra.md)
 
@@ -37,6 +37,7 @@ Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curat
   - `site/src/server/search.ts:searchIndex` & `site/src/server/search.ts:parseDistrictQuery` (598L) — pure browser-safe Stage-0 exact-pinned search across states, congressional districts, counties/FIPS, VCUs, all 9 topics (deduped against `leadQuestion`), findings, questions, measures, datasets, and underscore-normalized EAVS jargon queries. Places that share a name go by size and none is the best match, because most cities have no election office of their own. `CITY_BY_ZIP` then points to the ZIP search.
   - `site/src/server/search-index.ts:buildSearchIndex` (87L) — server-side `/api/search-index` builder (injectable `loadDistricts` seam) populating 435+ districts and all 9 `TOPICS` for Express and static builds.
   - `site/src/client/transport.ts:createStaticTransport` keeps saved search results in their original order. Set `VITE_DDK_LIVE_SEARCH=1` at build time to add matching records, related records and exact-key lookups. A blank `VITE_DDK_SEARCH_API_BASE` uses `https://ddk.spicygov.ai`. An unapproved origin disables live requests. Express uses `DDK_LIVE_SEARCH`.
+  - `site/src/server/catalog.ts:catalogRecords` reads both legacy election metadata and D36 source notes. Keep license links, warnings, citations and overflow credits visible when changing the publisher format.
   - `site/src/server/catalog.ts:joinsByTable` reads catalog relationships in both directions. `site/src/server/data-library.ts:buildTableDetail` supplies the matching columns and conditions to `DataTablePage`. Only tables in the same release get local links.
   - `site/src/server/ddk-client.ts:loadParquetTable` & `site/src/server/ddk-client.ts:configureDdkClientForTest` (475L) — DDK manifest/Parquet loader with strict SHA-256 verification, per-URL in-flight download deduplication, opt-in `DAD_PARQUET_CACHE_DIR` disk cache, and test DI seam.
   - `site/src/server/parquet-disk-cache.ts:createDiskParquetCache` & `site/src/server/parquet-disk-cache.ts:verifySha256Hex` (214L) — Node-only content-addressed Parquet byte cache (atomic `wx` temp-file rename, `O_NOFOLLOW` + `realpath` release-dir symlink containment, strict release/SHA-256 path guards, bounded mtime eviction).
@@ -50,6 +51,7 @@ Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curat
   - `site/src/data/feeds.json` (1,550L) — live ArcGIS and Tenex polling-place feed registry.
 - Client UI & static exporter:
   - `site/src/client/components/CompareTable.tsx:CompareTable` & `site/src/client/components/CompareTable.tsx:onOneBasis` (167L) — the comparison of up to four places, with one turnout for all of them.
+  - `site/src/client/components/OffTheList.tsx:OffTheList` (52L) — what the address of a county finding shows once the county has left the list. Only listed counties get a finding page, so a change to the rules ends old links.
   - `site/src/client/arrow-keys.ts:useArrowKeys` (22L) — arrow keys, Home and End for every row of buttons that picks one thing.
   - `site/src/client/components/Charts.tsx:BandChart` (1,295L) — chart primitives (`BandChart`, `BeforeAfterChart`, partial-coverage labels).
   - `site/src/client/pages/TopicPage.tsx:TopicPage` — topic and question pages share `Breadcrumb` with the data library and wait times.
@@ -109,6 +111,5 @@ Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curat
 ## Refactor Backlog
 
 - **God-file seam splits:** `site/src/server/data-service.ts` (2,839L, down from 3,422L after extracting `search-index.ts`, `explore.ts`, `peers.ts`, `registry-context.ts`, `auditability.ts` and `site/src/server/missing.ts:shownTotals`) is the top split candidate (Parquet column definitions vs. store builder vs. query facade). Also watch `Charts.tsx` (1,295L) under a no-growth ratchet (`analytics.ts` stays below 1,000L at 987L, `normalize.ts` at 933L).
-- **Ways people voted:** `site/src/server/topic-pages.ts:waysPeopleVoted` reads the survey table too, and still uses offices with a way of voting that `corrections.csv` blanks (106 in 2024, with 1.3% of the ballots). Ask `blankedNumbers` there as well.
 - **Static search chunk weight:** Move `MEASURE_SPECS` out of `site/src/server/core-store.ts` into a leaf module so static `search.ts` bundles do not transitively pull `held-back.ts`.
 - **Playwright local setup DX:** Keep E2E runnable with clear missing-`PLAYWRIGHT_MODULE_PATH` messaging when developers run outside CI.

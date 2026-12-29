@@ -33,6 +33,12 @@ from r2_silver_intake.cli import (
     sha256_and_md5_file,
     verify_etag_and_size,
 )
+from r2_silver_intake.cli.raw_disposition_taxonomy import (
+    build_etag_duplicate_summary,
+    classify_extended_raw_license,
+    classify_raw_object_disposition,
+    verify_cumberland_nj_2024_pii_guard,
+)
 from r2_silver_intake.intake.path_safety import run_checked_cli, safe_files
 
 EXCLUDED_SCRATCH_JSONS = frozenset(
@@ -695,13 +701,15 @@ def reconcile_raw_archive(
             (old_obj or {}).get("license_class")
             or (rep_obj or {}).get("license_class")
             or (sinfo or {}).get("license_class")
+            or classify_extended_raw_license(rk)
             or classify_license(rk)
         )
-
+        disp = classify_raw_object_disposition(rk)
         rec: dict[str, Any] = {
             "r2_key": rk,
             "category": category,
             "source_group": source_group,
+            "disposition": disp.disposition,
             "license_class": lic,
             "bytes": int(res["bytes"]),
             "sha256": str(res["sha256"]),
@@ -787,6 +795,7 @@ def reconcile_raw_archive(
 
     by_category: dict[str, dict[str, int]] = defaultdict(lambda: {"files": 0, "bytes": 0})
     by_license: dict[str, dict[str, int]] = defaultdict(lambda: {"files": 0, "bytes": 0})
+    by_disposition: dict[str, dict[str, int]] = defaultdict(lambda: {"files": 0, "bytes": 0})
     seen_sha: set[str] = set()
     dup_files = 0
     dup_bytes = 0
@@ -797,6 +806,8 @@ def reconcile_raw_archive(
         total_bytes += sz
         by_category[rec["category"]]["files"] += 1
         by_category[rec["category"]]["bytes"] += sz
+        by_disposition[rec["disposition"]]["files"] += 1
+        by_disposition[rec["disposition"]]["bytes"] += sz
         by_license[rec["license_class"]]["files"] += 1
         by_license[rec["license_class"]]["bytes"] += sz
         if rec["sha256"] in seen_sha:
@@ -818,7 +829,10 @@ def reconcile_raw_archive(
             "duplicate_file_copies": dup_files,
             "duplicate_bytes": dup_bytes,
             "by_category": dict(sorted(by_category.items())),
+            "by_disposition": dict(sorted(by_disposition.items())),
             "by_license_class": dict(sorted(by_license.items())),
+            "etag_duplicate_summary": build_etag_duplicate_summary(data_objects.values()),
+            "cumberland_nj_2024_pii_guard": verify_cumberland_nj_2024_pii_guard(),
             "excluded_control_plane_keys": sorted(excluded_control_plane_objects),
             "excluded_control_plane_objects": excluded_control_plane_objects,
             "excluded_control_plane_bytes": excluded_bytes,

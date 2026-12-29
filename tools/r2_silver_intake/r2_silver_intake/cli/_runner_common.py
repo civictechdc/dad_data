@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Collection, Iterable, Mapping, Sequence
-from contextlib import ExitStack
 import csv
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -25,6 +24,12 @@ import warnings
 import pandas as pd
 import pyarrow.parquet as pq
 
+from r2_silver_intake.cli._cvr_archive_helpers import (
+    sniff_cvr_format_from_lines as sniff_cvr_format_from_lines,
+)
+from r2_silver_intake.cli._cvr_archive_helpers import (
+    sniff_cvr_zip_vendor_format as sniff_cvr_zip_vendor_format,
+)
 from r2_silver_intake.common import (
     ENCLAVE_CLASSIFICATION,
     RECEIPT_VERSION_V2,
@@ -34,17 +39,9 @@ from r2_silver_intake.common import (
     verify_parquet_receipt,
 )
 from r2_silver_intake.intake.adapters.archive_unpacker import (
-    MAX_ZIP_GZ_UNCOMPRESSED_BYTES,
-    _decompress_member_bytes,
     _extract_source_crs_from_meta,
     census_segment_column_names,
-    open_zip_or_zip_gz,
-    read_zip_member_head_bytes,
     stream_census_cd_pl_zip_duckdb,
-)
-from r2_silver_intake.intake.adapters.cvr_canonical import (
-    is_dominion_4row_header_lines,
-    sniff_cvr_vendor_and_delimiter,
 )
 from r2_silver_intake.intake.adapters.tabular import (
     _RLA_BALLOT_SERIAL_COLS,
@@ -1976,102 +1973,6 @@ def emit_census_cd_pl_zip_parquets(
             )
             results.append((pq_p, rec_p, silver_key, item))
     return results, stream_res
-
-
-def sniff_cvr_format_from_lines(lines: Sequence[str], *, r2_key: str = "") -> tuple[str, str]:
-    """Re-sniff downloaded CVR header lines at intake time -> ``(vendor_format, delimiter)``."""
-    vfmt, eff_delim = sniff_cvr_vendor_and_delimiter(lines, r2_key=r2_key)
-    if vfmt != "ess_cvr_csv":
-        return vfmt, eff_delim
-    non_empty = [ln[:16_384] for ln in lines[:12] if ln.strip()][:8]
-    if is_dominion_4row_header_lines(lines, delimiter=eff_delim):
-        return "dominion_csv_4row", eff_delim
-    head = "\n".join(non_empty)
-    probe = probe_csv_dialect_and_header(head, r2_key=r2_key)
-    delim = probe.delimiter or eff_delim or ","
-    if probe.vendor_hint == "dominion_csv_4row" or probe.header_row_span >= 3:
-        return "dominion_csv_4row", delim
-    return "ess_cvr_csv", delim
-
-
-def sniff_cvr_zip_vendor_format(
-    zip_path_or_bytes: Path | bytes,
-    *,
-    _depth: int = 0,
-    _max_depth: int = 2,
-) -> str:
-    """Re-sniff CVR archive member contents at intake time (ignores stale ``vendor_hint``)."""
-    import zipfile
-
-    try:
-        with ExitStack() as stack:
-            if isinstance(zip_path_or_bytes, (bytes, bytearray)):
-                raw_z = bytes(zip_path_or_bytes)
-                if raw_z[:2] == b"\x1f\x8b":
-                    raw_z = _decompress_member_bytes(
-                        raw_z,
-                        max_bytes=MAX_ZIP_GZ_UNCOMPRESSED_BYTES,
-                        context="sniff_cvr_zip",
-                    )
-                zf = stack.enter_context(zipfile.ZipFile(io.BytesIO(raw_z), "r"))
-            else:
-                eff_zip = stack.enter_context(open_zip_or_zip_gz(Path(zip_path_or_bytes)))
-                zf = stack.enter_context(zipfile.ZipFile(eff_zip, "r"))
-            names = [
-                n
-                for n in zf.namelist()
-                if not n.endswith("/")
-                and not n.lower().startswith("__macosx/")
-                and not n.replace("\\", "/").rsplit("/", 1)[-1].startswith("._")
-            ]
-            low_names = [n.lower() for n in names]
-            if any(n.endswith("manifest.json") or n.endswith("cvrexport.json") for n in low_names):
-                return "dominion_json_cvr"
-            if any(n.endswith(".xml") for n in low_names):
-                return "hart_or_nist_xml"
-            delim_names = [
-                n
-                for n in names
-                if n.lower().endswith((".csv", ".tsv", ".txt", ".csv.gz", ".csv.bz2"))
-            ]
-            for name in delim_names[:15]:
-                try:
-                    sample = read_zip_member_head_bytes(zf, name)
-                    txt = decode_text_bytes(sample)
-                    vfmt, _ = sniff_cvr_format_from_lines(
-                        txt.splitlines(keepends=True), r2_key=name
-                    )
-                    if vfmt in (
-                        "dominion_csv_4row",
-                        "clearballot_csv",
-                        "clearballot_2row_csv",
-                        "dominion_long_csv",
-                        "hart_tx_5col_csv",
-                    ):
-                        return vfmt
-                except Exception:
-                    continue
-            # Peek up to 3 nested ZIPs (filter by .zip BEFORE slicing!; bounded depth).
-            if _depth < _max_depth:
-                nested_zips = [n for n in names if n.lower().endswith(".zip")]
-                for name in nested_zips[:3]:
-                    try:
-                        info = zf.getinfo(name)
-                        if info.file_size <= 64 * 1024 * 1024:
-                            nested_vfmt = sniff_cvr_zip_vendor_format(
-                                zf.read(name),
-                                _depth=_depth + 1,
-                                _max_depth=_max_depth,
-                            )
-                            if nested_vfmt != "ess_cvr_csv":
-                                return nested_vfmt
-                    except Exception:
-                        continue
-            if any(n.endswith(".json") for n in low_names):
-                return "dominion_json_cvr"
-    except (zipfile.BadZipFile, OSError, ValueError):
-        pass
-    return "ess_cvr_csv"
 
 
 def build_pdf_source_urls(

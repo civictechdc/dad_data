@@ -1,0 +1,226 @@
+"""Offline D36 acceptance against the D3_CLEAR_430_D36_REVIEWS discovery and grant pins."""
+
+from copy import deepcopy
+from hashlib import sha256
+import json
+from pathlib import Path
+import re
+
+import pytest
+
+from publish_catalog import ROOT, SETTINGS
+from publisher_discovery import (
+    ASSEMBLY,
+    DISCOVERY,
+    apply_review,
+    check_disclosure,
+    reviewed_discovery,
+)
+
+PROJECT = {"id": "urn:eavs-clc:project", "version": "1.0.0"}
+UCS = "urn:eavs-clc:dataset:ucs-7county-precinct-rejections"
+
+
+def review(root=ROOT):
+    return reviewed_discovery(root, PROJECT, SETTINGS["discovery_sha256"])
+
+
+def stage(data):
+    return apply_review(data, review(), {r["target"]["datasetId"]: r for r in data["records"]})
+
+
+def test_exact_review_and_grant_are_public_only():
+    for filename, digest in (
+        (
+            "eavs-clc.discovery.json",
+            "8eae89b487d81691d1301c992d153bf707ec8073078e327da3133b4d434dd8ed",
+        ),
+        (
+            "eavs-clc.policy_grant.json",
+            "35dcdf39b579996ff07be82e413f22f2dbdfb561d5857ef8ececfe3d7be67c1d",
+        ),
+    ):
+        path = ROOT / filename
+        raw = path.read_bytes()
+        assert not path.is_symlink() and sha256(raw).hexdigest() == digest
+        assert str(Path.home()).encode() + b"/" not in raw
+        assert not re.search(
+            rb"(?i)file://|https?://[^/\s]+@|[?&](?:api[_-]?key|token|signature)=", raw
+        )
+
+
+def test_review_restores_all_exceptions_and_holds_without_overwriting_catalog_fields():
+    expected = review()
+    before = deepcopy(expected)
+    del before["defaults"]
+    for record in before["records"]:
+        record.pop("terms", None)
+        record.pop("unknowns", None)
+    after = stage(before)
+    assert after == expected
+    assert stage(after) == after
+    assert "No open license" in after["defaults"]["terms"][0]["label"]
+    held = {
+        r["target"]["datasetId"]: r
+        for r in after["records"]
+        if any(u["fact"] == "Redistribution clearance" for u in r.get("unknowns", []))
+    }
+    assert len(after["records"]) == 94
+    assert sum("terms" in r for r in after["records"]) == 84
+    assert len(held) == 53
+    assert "CC BY-NC 4.0" in held[UCS]["terms"][0]["label"]
+    assert held[UCS]["terms"][0]["url"] == "https://creativecommons.org/licenses/by-nc/4.0/"
+
+
+def test_legacy_credits_and_long_notes_survive_the_viewer_limits():
+    data = review()
+    record = data["records"][0]
+    record["technicalNotes"] = "t" * 4200
+    sources = [
+        {"name": f"Source {i}", "url": f"https://example.org/{i}", "license": {"name": "Ask"}}
+        for i in range(23)
+    ]
+    record["publishers"] = sources
+    record["cautions"] = [{"summary": "w" * 300}]
+    out = stage(data)["records"][0]
+    assert len(out["publishers"]) == 20
+    assert out["cautions"][0]["details"] == "w" * 300
+    assert [e["url"] for c in out["cautions"] for e in c.get("evidence", [])] == [
+        p["url"] for p in sources
+    ]
+    notes = "\n".join(c["details"] for c in out["cautions"])
+    assert all(p["name"] + " — Ask" in notes for p in sources)
+    assert "".join(c["details"] for c in out["cautions"][-2:]) == "t" * 4200
+
+
+@pytest.mark.parametrize("damage", ["drop", "default", "grant"])
+def test_a_changed_review_stops_the_publisher(tmp_path, damage):
+    data = review()
+    ucs = next(r for r in data["records"] if r["target"]["datasetId"] == UCS)
+    grant = json.loads((ROOT / "eavs-clc.policy_grant.json").read_bytes())
+    if damage == "grant":
+        grant["projectExtensions"].clear()
+    elif damage == "drop":
+        del ucs["terms"]
+    else:
+        ucs["terms"] = data["defaults"]["terms"]
+    raw = json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n"
+    (tmp_path / "eavs-clc.discovery.json").write_text(raw, encoding="utf-8")
+    (tmp_path / "eavs-clc.policy_grant.json").write_text(json.dumps(grant), encoding="utf-8")
+    with pytest.raises(
+        ValueError, match="discovery grant" if damage == "grant" else "terms or holds"
+    ):
+        review(tmp_path)
+
+
+def test_missing_exception_on_a_repeat_publish_and_missing_target_both_stop():
+    data = review()
+    ucs = next(r for r in data["records"] if r["target"]["datasetId"] == UCS)
+    del ucs["terms"]
+    with pytest.raises(ValueError, match="Missing or changed election terms"):
+        stage(data)
+    data["records"].remove(ucs)
+    with pytest.raises(ValueError, match="Missing reviewed election datasets"):
+        stage(data)
+
+
+@pytest.fixture
+def assembled_discovery(tmp_path):
+    data = review()
+    descriptor = {
+        "project_id": PROJECT["id"],
+        "version": PROJECT["version"],
+        "extensions": {DISCOVERY: data},
+    }
+    row = {
+        "namespace": "",
+        "project": PROJECT,
+        "extensions": {DISCOVERY: deepcopy(data), "other": []},
+    }
+    datasets = []
+    for record in data["records"]:
+        target = record["target"]
+        definition = target["definition"].copy()
+        definition["source"] = {"sha256": definition.pop("sourceSha256")}
+        datasets.append({"id": target["datasetId"], "definition": definition})
+    catalog = {
+        "project": PROJECT,
+        "datasets": datasets,
+        "extensions": {ASSEMBLY: {"projectExtensions": [row]}},
+    }
+
+    # DDK supplies missing bindings and refreshes guide links after adding concept links.
+    del data["records"][0]["target"]["definition"]
+    data["guides"][0]["links"][0]["target"]["definition"]["sourceSha256"] = "1" * 64
+
+    def check():
+        (tmp_path / "catalog.ddk.json").write_text(json.dumps(catalog), encoding="utf-8")
+        check_disclosure(tmp_path, descriptor)
+
+    check()
+    return data, row["extensions"], check
+
+
+def test_disclosure_is_checked_after_ddk_assembly(assembled_discovery):
+    _, extensions, check = assembled_discovery
+    records = extensions[DISCOVERY]["records"]
+    ucs = next(r for r in records if r["target"]["datasetId"] == UCS)
+    del ucs["terms"]
+    with pytest.raises(ValueError, match="discovery notices"):
+        check()
+    del extensions[DISCOVERY]
+    with pytest.raises(ValueError, match="discovery grant"):
+        check()
+
+
+@pytest.mark.parametrize(
+    "damage", ["drop_guides", "link_digest", "extra_key", "version", "boolean"]
+)
+def test_changed_discovery_stops_upload(assembled_discovery, damage):
+    _, extensions, check = assembled_discovery
+    emitted = extensions[DISCOVERY]
+    if damage == "drop_guides":
+        emitted["guides"] = []
+    elif damage == "link_digest":
+        emitted["guides"][0]["links"][0]["target"]["definition"]["sourceSha256"] = "0" * 64
+    elif damage == "extra_key":
+        emitted["unsupported"] = True
+    else:
+        emitted["schemaVersion"] = True if damage == "boolean" else 2
+    with pytest.raises(ValueError, match="discovery notices"):
+        check()
+
+
+def test_final_utf8_size_includes_late_dataset_bindings(assembled_discovery):
+    staged, extensions, check = assembled_discovery
+    emitted = extensions[DISCOVERY]
+    limit = 512 * 1024
+
+    def size(value):
+        return len(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode())
+
+    # Keep each notice within its own limit. Only the final binding crosses the byte cap.
+    for before, after in zip(staged["records"], emitted["records"], strict=True):
+        notice = {"summary": "Source note", "details": ""}
+        before["cautions"].append(notice)
+        after["cautions"].append(notice)
+        gap = limit - size(emitted)
+        notice["details"] = "é" * min(gap // 2, 2000) + "a" * (gap % 2)
+        if gap <= 4000:
+            break
+    assert size(emitted) == limit
+    check()
+    notice["details"] += "a"
+    assert size(staged) < limit < size(emitted)
+    with pytest.raises(ValueError, match="metadata limit"):
+        check()
+
+
+def test_changed_definition_and_open_default_are_refused():
+    data = review()
+    data["records"][0]["target"]["definition"]["object"] = "unreviewed"
+    with pytest.raises(ValueError, match="changed election definition"):
+        stage(data)
+    data["defaults"]["terms"][0]["label"] = "Unrestricted"
+    with pytest.raises(ValueError, match="default terms changed"):
+        stage(data)

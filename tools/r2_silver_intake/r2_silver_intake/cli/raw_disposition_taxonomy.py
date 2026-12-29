@@ -1,0 +1,831 @@
+#!/usr/bin/env python3
+"""Deterministic raw-object disposition taxonomy, extended prefix routing, and R2 dedup planner.
+
+Pure-stdlib + local intake policy/oracle rules (read-only R2 CLI entrypoint; zero R2 writes).
+Encodes permanent rind skips, Ring-1 enclave boundaries, misfiled NJ/MD quarantines, the
+Cumberland NJ 2024 fail-closed PII guard, recoverable ``.tar.gz`` CVR targets, extended
+``raw/*`` prefix mapping, and exact ``(etag, bytes)`` duplicate-group classification.
+"""
+
+from __future__ import annotations
+
+import argparse
+from collections import Counter, defaultdict
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+import re
+from typing import Any, Literal
+
+from r2_silver_intake.cli import (
+    DEFAULT_ACCOUNT_ID,
+    DEFAULT_RAW_BUCKET,
+    DEFAULT_USER_AGENT,
+    R2Client,
+    R2ObjectInfo,
+    assert_no_private_leaks,
+    is_control_plane_key,
+    is_silver_key,
+    load_r2_token,
+)
+from r2_silver_intake.intake.adapters.cvr_canonical import CVR_CANONICAL_COLUMNS
+from r2_silver_intake.intake.gold_bridge_trust import infer_source_trust
+from r2_silver_intake.intake.json_pii_scan import normalize_r2_key_path
+from r2_silver_intake.intake.oracle import (
+    KNOWN_DUPLICATE_MIRROR_KEYS,
+    KNOWN_MIRROR_INNER_DUPLICATES,
+    KNOWN_MISLABELED_MIRROR_KEYS,
+    STATE_NAME_TO_ABBR,
+    strip_part_suffix,
+)
+from r2_silver_intake.intake.path_safety import run_checked_cli
+from r2_silver_intake.intake.pii_policy import (
+    PRIVATE_RESTRICTED_LICENSE,
+    classify_pii_columns,
+    has_individual_pii,
+    is_path_hard_blocked,
+)
+
+DEDUP_PLAN_SCHEMA_VERSION = "eavs_r2_dedup_dryrun_plan.v1"
+
+RawDispositionKind = Literal[
+    "permanent_rind_skip",
+    "ring1_enclave_permanent",
+    "quarantine_misfiled",
+    "pii_fail_closed_verified",
+    "recoverable_tar_cvr",
+    "standard_raw",
+]
+
+# Extended live raw/* prefixes beyond original core-and-tier-a / tier-bc-harvests / fetched-tier-bc.
+# Tuple fields: (prefix, category, source_group, default_license_class)
+EXTENDED_RAW_PREFIX_SPECS: tuple[tuple[str, str, str, str], ...] = (
+    ("raw/dad_data_mirrors/", "raw_dad_data_mirror", "dad_data_mirrors", "open_academic_civic"),
+    (
+        "raw/legiscan-gaits-pro-2007-2027/",
+        "raw_legiscan_gaits",
+        "legiscan-gaits-pro-2007-2027",
+        PRIVATE_RESTRICTED_LICENSE,
+    ),
+    (
+        "raw/census-cd-zcta-crosswalks-2026/",
+        "raw_census_crosswalks",
+        "census-cd-zcta-crosswalks-2026",
+        "public_domain_federal",
+    ),
+    (
+        "raw/congress-legislators-term-dates-2026-10-05/",
+        "raw_congress_legislators",
+        "congress-legislators-term-dates-2026-10-05",
+        "public_domain_federal",
+    ),
+    (
+        "raw/eavs_marts_and_odcs_2026/",
+        "raw_eavs_marts_odcs",
+        "eavs_marts_and_odcs_2026",
+        "open_academic_civic",
+    ),
+)
+
+# Exact 3 Maryland-named Cumberland CVR files misfiled under votedatabase_cvr_mirror/nj/.
+MISFILED_NJ_MD_CUMBERLAND_KEYS: frozenset[str] = frozenset(
+    {
+        "raw/fetched-tier-bc/votedatabase_cvr_mirror/nj/"
+        "pre2024__cumberland__CumberlandMDCVRHouse.csv.gz",
+        "raw/fetched-tier-bc/votedatabase_cvr_mirror/nj/"
+        "pre2024__cumberland__CumberlandMDCVRPresident.csv.gz",
+        "raw/fetched-tier-bc/votedatabase_cvr_mirror/nj/"
+        "pre2024__cumberland__CumberlandMDCVRSenator.csv.gz",
+    }
+)
+
+CUMBERLAND_NJ_2024_CVR_KEY = (
+    "raw/fetched-tier-bc/votedatabase_cvr_mirror/nj/2024__cumberland__CumberlandNJ2024CVR.csv.gz"
+)
+
+RECOVERABLE_TAR_CVR_KEYS: frozenset[str] = frozenset(
+    {
+        "raw/fetched-tier-bc/votedatabase_cvr_mirror/ca/2024_glenn_json_bundle.tar.gz",
+        "raw/fetched-tier-bc/votedatabase_cvr_mirror/tx/montgomery__2015_2022_csvs.tar.gz",
+    }
+)
+
+# Verified Ring-1 individual voter/absentee/roster/pollbook raw prefixes (fail-closed enclave).
+RING1_PERMANENT_RAW_PREFIXES: tuple[str, ...] = (
+    "raw/fetched-tier-bc/d6_voter_panel/",
+    "raw/fetched-tier-bc/pa_voter_file/",
+    "raw/fetched-tier-bc/p2/5f_voter_roll_aggs/",
+    "raw/fetched-tier-bc/browser_harvest/ga_absentee/",
+    "raw/fetched-tier-bc/browser_harvest/oh_absentee/",
+    "raw/fetched-tier-bc/tier1_pa/mail_ballots/",
+    "raw/fetched-tier-bc/tier10_hcr_crm_ae/hcr_tx_dallas_pii/",
+    "raw/fetched-tier-bc/tier2_me/me_2024_2025_ab_voter_files.tar.gz",
+    "raw/fetched-tier-bc/tier2_me/me_2026_primary_special_ab_voter_files.tar.gz",
+    "raw/fetched-tier-bc/tier4_serp_tx/tx_bandera_2026_voter_rosters_pii.tar.gz",
+    "raw/fetched-tier-bc/tier4_serp_tx/tx_lubbock_2026_08_ev_rosters_pii.tar.gz",
+    "raw/fetched-tier-bc/tier4_serp_tx/tx_tarrant_2026_voter_rosters_pii.tar.gz",
+    "raw/fetched-tier-bc/votedatabase_cvr_mirror/oh/pre2024__geauga__voterfile.csv.gz",
+    "raw/fetched-tier-bc/votedatabase_cvr_mirror/nj/"
+    "pre2024__mercer__2022__Mercer_County_NJ_TENEX_ePollBook_",
+    "raw/fetched-tier-bc/votedatabase_cvr_mirror/2022_primaries/fl/"
+    "2022_Primary_Election_-_City_of_Port_St._Lucie_Voter_List.xlsx",
+    "raw/fetched-tier-bc/votedatabase_cvr_mirror/2022_primaries/fl/"
+    "osceola__Osceola_FL_Removed_Voters.xlsx",
+)
+
+_TARRANT_BALLOTS_RE = re.compile(
+    r"^raw/fetched-tier-bc/tier9_tarrant_2024g_ballots/ballots_[^/]+\.zip(?:\.part\d+|\.parts\.json)?$",
+    re.IGNORECASE,
+)
+_OPENSTATES_PGDUMP_RE = re.compile(
+    r"^raw/fetched-tier-bc/openstates_pgdump/",
+    re.IGNORECASE,
+)
+_DAS_PPMF_RE = re.compile(r"^raw/.*ppmf20_.*_per", re.IGNORECASE)
+
+_US_STATE_CODES: frozenset[str] = frozenset(STATE_NAME_TO_ABBR.values()) | frozenset(
+    {"AS", "GU", "MP", "PR", "VI"}
+)
+_TIER_STATE_RE = re.compile(r"(?:^|/)(?:tier\d+_(?:serp_|county_)?|aud_)([a-z]{2})(?:/|_|$)", re.I)
+_MIRROR_STATE_RE = re.compile(
+    r"votedatabase_cvr_mirror/(?:20\d{2}_primaries/)?([a-z]{2})/([^/]+)$",
+    re.I,
+)
+_MIRROR_COUNTY_RE = re.compile(r"^(?:(?:20\d{2}|pre20\d{2})__)?([a-z][a-z0-9_-]{1,30})__", re.I)
+_STATE_COUNTY_LEAF_RE = re.compile(r"^([a-z]{2})_([a-z]{3,24})_(?:20\d\d|cvr|gen|pri)", re.I)
+_TRUST_SORT_RANK: dict[str, int] = {
+    "official_or_primary": 0,
+    "civic_or_academic_reference": 1,
+    "unverified_third_party_mirror": 2,
+}
+
+
+@dataclass(frozen=True)
+class RawDisposition:
+    """Explicit deterministic disposition for one raw R2 object."""
+
+    r2_key: str
+    disposition: RawDispositionKind
+    reason: str
+    allow_public_silver: bool
+    evidence: str = ""
+    canonical_projection_cols: tuple[str, ...] = ()
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def derive_extended_category_and_source_group(
+    r2_key: str,
+    existing_entry: Mapping[str, Any] | None = None,
+) -> tuple[str, str] | None:
+    """Classify newly added live ``raw/*`` prefixes beyond legacy core/tier-bc roots."""
+    norm = normalize_r2_key_path(r2_key)
+    for prefix, category, default_group, _ in EXTENDED_RAW_PREFIX_SPECS:
+        if norm.startswith(prefix):
+            if existing_entry and existing_entry.get("source_group"):
+                return category, str(existing_entry["source_group"])
+            return category, default_group
+    return None
+
+
+def classify_extended_raw_license(r2_key: str) -> str | None:
+    """Return authoritative license_class for extended ``raw/*`` prefixes, or None."""
+    norm = normalize_r2_key_path(r2_key)
+    for prefix, _, _, license_class in EXTENDED_RAW_PREFIX_SPECS:
+        if norm.startswith(prefix):
+            return license_class
+    return None
+
+
+def classify_raw_object_disposition(r2_key: str) -> RawDisposition:
+    """Assign a deterministic disposition to a live R2 raw/companion object key."""
+    norm = normalize_r2_key_path(r2_key)
+    base_norm = strip_part_suffix(norm)
+
+    # 1. Permanent rind skip (72.01 GiB pointer-only non-Silver payloads).
+    if _TARRANT_BALLOTS_RE.match(norm):
+        return RawDisposition(
+            r2_key=norm,
+            disposition="permanent_rind_skip",
+            reason="rind_tarrant_ballot_images",
+            allow_public_silver=False,
+            evidence="Multi-part ballot image archive (49.71 GiB pointer-only rind).",
+        )
+    if _DAS_PPMF_RE.match(norm):
+        return RawDisposition(
+            r2_key=norm,
+            disposition="permanent_rind_skip",
+            reason="rind_census_das_ppmf",
+            allow_public_silver=False,
+            evidence="Census DAS PPMF synthetic person replicate files (12.20 GiB rind).",
+        )
+    if _OPENSTATES_PGDUMP_RE.match(norm):
+        return RawDisposition(
+            r2_key=norm,
+            disposition="permanent_rind_skip",
+            reason="rind_openstates_pgdump",
+            allow_public_silver=False,
+            evidence="PostgreSQL binary dump archive (10.11 GiB pointer-only rind).",
+        )
+
+    # 2. Ring-1 permanent private enclave (raw individual voter/absentee/roster files).
+    if norm.startswith("raw/"):
+        for pref in RING1_PERMANENT_RAW_PREFIXES:
+            if norm.startswith(pref):
+                return RawDisposition(
+                    r2_key=norm,
+                    disposition="ring1_enclave_permanent",
+                    reason=f"ring1_enclave_prefix:{pref.rstrip('/')}",
+                    allow_public_silver=False,
+                    evidence="Verified Ring-1 individual voter/absentee/roster PII prefix.",
+                )
+        hard_block = is_path_hard_blocked(norm)
+        if hard_block is not None:
+            return RawDisposition(
+                r2_key=norm,
+                disposition="ring1_enclave_permanent",
+                reason=hard_block,
+                allow_public_silver=False,
+                evidence="Blocked by pii_policy.is_path_hard_blocked fail-closed gate.",
+            )
+
+    # 3. Quarantine misfiled (explicit 3 MD-named files under nj/ + oracle mislabels).
+    if norm in MISFILED_NJ_MD_CUMBERLAND_KEYS:
+        return RawDisposition(
+            r2_key=norm,
+            disposition="quarantine_misfiled",
+            reason="misfiled_cumberland_md_under_nj_folder",
+            allow_public_silver=False,
+            evidence=(
+                "CumberlandMDCVR{House,President,Senator}.csv.gz filed under "
+                "votedatabase_cvr_mirror/nj/ with state/filename conflict; quarantined."
+            ),
+        )
+    if norm in KNOWN_MISLABELED_MIRROR_KEYS or base_norm in KNOWN_MISLABELED_MIRROR_KEYS:
+        m_entry = KNOWN_MISLABELED_MIRROR_KEYS.get(norm) or KNOWN_MISLABELED_MIRROR_KEYS[base_norm]
+        return RawDisposition(
+            r2_key=norm,
+            disposition="quarantine_misfiled",
+            reason=f"oracle_mislabeled:{m_entry[0]}",
+            allow_public_silver=False,
+            evidence=m_entry[2],
+        )
+
+    # 4. Explicit PII fail-closed verified guard (Cumberland NJ 2024 CVR).
+    if norm == CUMBERLAND_NJ_2024_CVR_KEY:
+        return RawDisposition(
+            r2_key=norm,
+            disposition="pii_fail_closed_verified",
+            reason="cumberland_nj_2024_cvr_canonical_projection_only",
+            allow_public_silver=True,
+            evidence=(
+                "Raw CSV blocked from non-CVR tabular admission (votedatabase_mirror_audit "
+                "ADDRESS:Street hit was candidate 'Joann Thompson Street'); only 16-col "
+                "canonical CVR aggregate projection is admissible."
+            ),
+            canonical_projection_cols=CVR_CANONICAL_COLUMNS,
+        )
+
+    # 5. Recoverable .tar.gz CVR bundles (44.88 MiB).
+    if norm in RECOVERABLE_TAR_CVR_KEYS:
+        glenn_note = (
+            " (note: oracle.py flags exact inner-member duplicate of ca_glenn_2024_cvr.zip)"
+            if "2024_glenn_json_bundle" in norm
+            else ""
+        )
+        return RawDisposition(
+            r2_key=norm,
+            disposition="recoverable_tar_cvr",
+            reason="tar_cvr_recovery_candidate",
+            allow_public_silver=True,
+            evidence=(
+                f"Recoverable .tar.gz CVR bundle handled by intake/tar_cvr_recovery.py.{glenn_note}"
+            ),
+            canonical_projection_cols=CVR_CANONICAL_COLUMNS,
+        )
+
+    return RawDisposition(
+        r2_key=norm,
+        disposition="standard_raw",
+        reason="standard_raw_archive_object",
+        allow_public_silver=True,
+    )
+
+
+def verify_cumberland_nj_2024_pii_guard(
+    *,
+    raw_non_cvr_columns: Sequence[str] | None = None,
+    canonical_columns: Sequence[str] | None = None,
+) -> dict[str, Any]:
+    """Fail-closed verifier asserting Cumberland NJ 2024 raw CSV blocks non-CVR leakage.
+
+    Verifies three invariants simultaneously:
+    1. Raw file remains blocked under default restricted-license tabular gating.
+    2. Raw non-CVR admission with an address/street column fails closed even when
+       ``enforce_license_gate=False`` (pure 2-ring PII check).
+    3. The 16-column canonical CVR projection passes ``pii_policy`` with zero PII columns.
+    """
+    probe_raw_cols = list(
+        raw_non_cvr_columns
+        if raw_non_cvr_columns is not None
+        else (
+            "CvrNumber",
+            "TabulatorNum",
+            "PrecinctPortion",
+            "street_address",
+            "Joann Thompson Street",
+        )
+    )
+    proj_cols = tuple(canonical_columns if canonical_columns is not None else CVR_CANONICAL_COLUMNS)
+
+    raw_license_gate = classify_pii_columns(
+        probe_raw_cols,
+        r2_key=CUMBERLAND_NJ_2024_CVR_KEY,
+        license_class=PRIVATE_RESTRICTED_LICENSE,
+        enforce_license_gate=True,
+    )
+    raw_pure_pii_gate = classify_pii_columns(
+        probe_raw_cols,
+        r2_key=CUMBERLAND_NJ_2024_CVR_KEY,
+        license_class="",
+        enforce_license_gate=False,
+    )
+    canonical_cls = classify_pii_columns(
+        proj_cols,
+        r2_key=CUMBERLAND_NJ_2024_CVR_KEY,
+        license_class="",
+        enforce_license_gate=False,
+    )
+    canonical_pii = has_individual_pii(
+        proj_cols,
+        r2_key=CUMBERLAND_NJ_2024_CVR_KEY,
+        license_class="",
+        enforce_license_gate=False,
+    )
+
+    if raw_license_gate["admissible"]:
+        raise ValueError(
+            "Cumberland NJ 2024 PII guard failed: raw license gate unexpectedly admitted file"
+        )
+    if raw_pure_pii_gate["admissible"]:
+        raise ValueError(
+            "Cumberland NJ 2024 PII guard failed: raw address/street columns were not blocked"
+        )
+    if len(proj_cols) != 16 or tuple(proj_cols) != CVR_CANONICAL_COLUMNS:
+        raise ValueError(
+            f"Cumberland NJ 2024 PII guard failed: expected 16 canonical CVR columns, "
+            f"got {len(proj_cols)}"
+        )
+    if not canonical_cls["admissible"] or canonical_pii["has_pii"]:
+        raise ValueError(
+            "Cumberland NJ 2024 PII guard failed: 16-col canonical CVR projection "
+            f"flagged PII: {canonical_pii['reason']}"
+        )
+
+    return {
+        "r2_key": CUMBERLAND_NJ_2024_CVR_KEY,
+        "disposition": "pii_fail_closed_verified",
+        "raw_non_cvr_license_gate_blocked": True,
+        "raw_non_cvr_address_gate_blocked": True,
+        "raw_blocked_columns": list(raw_pure_pii_gate["real_pii_cols"]),
+        "canonical_cvr_projection_col_count": len(proj_cols),
+        "canonical_cvr_projection_columns": list(proj_cols),
+        "canonical_cvr_projection_pii_clean": True,
+        "audit_adjudication": (
+            "votedatabase_mirror_audit.json ADDRESS:Street hit was candidate name "
+            "'Joann Thompson Street', not a voter address column; raw CSV stays blocked "
+            "from non-CVR tabular ingestion while 16-col canonical CVR aggregates are clean."
+        ),
+    }
+
+
+def _extract_state_and_county(r2_key: str) -> tuple[str | None, str | None]:
+    norm = normalize_r2_key_path(r2_key)
+    m_mir = _MIRROR_STATE_RE.search(norm)
+    if m_mir:
+        st = m_mir.group(1).upper()
+        leaf = m_mir.group(2)
+        if st in _US_STATE_CODES:
+            cm = _MIRROR_COUNTY_RE.match(leaf)
+            county = cm.group(1).lower() if cm else None
+            if county in {"2020", "2022", "2024", "2026", "cvr", "general", "primary"}:
+                county = None
+            return st, county
+
+    leaf_name = norm.rsplit("/", 1)[-1]
+    m_leaf = _STATE_COUNTY_LEAF_RE.match(leaf_name)
+    if m_leaf and m_leaf.group(1).upper() in _US_STATE_CODES:
+        return m_leaf.group(1).upper(), m_leaf.group(2).lower()
+
+    m_tier = _TIER_STATE_RE.search(norm)
+    if m_tier and m_tier.group(1).upper() in _US_STATE_CODES:
+        return m_tier.group(1).upper(), None
+
+    return None, None
+
+
+def _survivor_sort_key(
+    r2_key: str,
+    *,
+    lineage_keys: frozenset[str] = frozenset(),
+) -> tuple[int, int, int, int, str]:
+    norm = normalize_r2_key_path(r2_key)
+    base = strip_part_suffix(norm)
+    is_mislabeled = int(
+        norm in KNOWN_MISLABELED_MIRROR_KEYS
+        or base in KNOWN_MISLABELED_MIRROR_KEYS
+        or norm in MISFILED_NJ_MD_CUMBERLAND_KEYS
+    )
+    is_known_dup = int(
+        norm in KNOWN_DUPLICATE_MIRROR_KEYS
+        or base in KNOWN_DUPLICATE_MIRROR_KEYS
+        or norm in KNOWN_MIRROR_INNER_DUPLICATES
+        or base in KNOWN_MIRROR_INNER_DUPLICATES
+    )
+    not_in_lineage = int(
+        bool(lineage_keys) and norm not in lineage_keys and base not in lineage_keys
+    )
+    trust = infer_source_trust(norm)
+    trust_rank = _TRUST_SORT_RANK.get(trust, 2)
+    return (is_mislabeled, is_known_dup, not_in_lineage, trust_rank, norm)
+
+
+def compute_etag_duplicate_groups(
+    objects: Iterable[R2ObjectInfo],
+    *,
+    manifest_keys: frozenset[str] = frozenset(),
+    lineage_keys: frozenset[str] = frozenset(),
+) -> list[dict[str, Any]]:
+    """Group live raw/companion objects by exact ``(etag, bytes)`` and classify collisions."""
+    buckets: dict[tuple[str, int], list[R2ObjectInfo]] = defaultdict(list)
+    for obj in objects:
+        if obj.size <= 0 or not obj.etag:
+            continue
+        if is_control_plane_key(obj.key) or is_silver_key(obj.key):
+            continue
+        buckets[(obj.etag.lower(), int(obj.size))].append(obj)
+
+    groups: list[dict[str, Any]] = []
+    for (etag, size), members in sorted(
+        buckets.items(),
+        key=lambda kv: (-(len(kv[1]) - 1) * kv[0][1], kv[0][0]),
+    ):
+        if len(members) < 2:
+            continue
+        sorted_keys = sorted(
+            (m.key for m in members),
+            key=lambda k: _survivor_sort_key(k, lineage_keys=lineage_keys),
+        )
+        canonical_survivor = sorted_keys[0]
+        redundant_keys = sorted_keys[1:]
+
+        states: set[str] = set()
+        counties_by_state: dict[str, set[str]] = defaultdict(set)
+        oracle_mislabeled_keys: list[str] = []
+        for rk in sorted_keys:
+            base = strip_part_suffix(rk)
+            if (
+                rk in KNOWN_MISLABELED_MIRROR_KEYS
+                or base in KNOWN_MISLABELED_MIRROR_KEYS
+                or rk in MISFILED_NJ_MD_CUMBERLAND_KEYS
+            ):
+                oracle_mislabeled_keys.append(rk)
+            st, county = _extract_state_and_county(rk)
+            if st:
+                states.add(st)
+                if county:
+                    counties_by_state[st].add(county)
+
+        cross_state_conflict = len(states) > 1
+        cross_county_conflict = any(len(cs) > 1 for cs in counties_by_state.values())
+        is_collision = bool(oracle_mislabeled_keys or cross_state_conflict or cross_county_conflict)
+        group_kind = (
+            "mislabeled_cross_county_collision" if is_collision else "confirmed_canonical_duplicate"
+        )
+        reasons: list[str] = []
+        if oracle_mislabeled_keys:
+            reasons.append("oracle_known_mislabeled")
+        if cross_state_conflict:
+            reasons.append(f"cross_state_conflict:{','.join(sorted(states))}")
+        if cross_county_conflict:
+            conflict_desc = [
+                f"{st}:{'!='.join(sorted(cs))}"
+                for st, cs in sorted(counties_by_state.items())
+                if len(cs) > 1
+            ]
+            reasons.append(f"cross_county_conflict:{';'.join(conflict_desc)}")
+        if not reasons:
+            reasons.append("exact_etag_and_size_same_scope_duplicate")
+
+        redundant_bytes = size * len(redundant_keys)
+        groups.append(
+            {
+                "etag": etag,
+                "bytes": size,
+                "copy_count": len(sorted_keys),
+                "redundant_copy_count": len(redundant_keys),
+                "redundant_bytes": redundant_bytes,
+                "group_kind": group_kind,
+                "classification_reasons": reasons,
+                "canonical_survivor": canonical_survivor,
+                "redundant_keys": redundant_keys,
+                "all_keys": sorted_keys,
+                "oracle_mislabeled_keys": oracle_mislabeled_keys,
+                "referenced_in_raw_manifest_count": (
+                    sum(1 for k in sorted_keys if k in manifest_keys) if manifest_keys else 0
+                ),
+                "referenced_in_silver_lineage_count": (
+                    sum(1 for k in sorted_keys if k in lineage_keys) if lineage_keys else 0
+                ),
+            }
+        )
+    return groups
+
+
+def build_etag_duplicate_summary(
+    objects: Iterable[R2ObjectInfo],
+    *,
+    manifest_keys: frozenset[str] = frozenset(),
+    lineage_keys: frozenset[str] = frozenset(),
+) -> dict[str, Any]:
+    """Compute concise summary counts/bytes separating canonical dupes vs mislabeled collisions."""
+    groups = compute_etag_duplicate_groups(
+        objects,
+        manifest_keys=manifest_keys,
+        lineage_keys=lineage_keys,
+    )
+    canonical = [g for g in groups if g["group_kind"] == "confirmed_canonical_duplicate"]
+    collisions = [g for g in groups if g["group_kind"] == "mislabeled_cross_county_collision"]
+    return {
+        "total_duplicate_groups": len(groups),
+        "total_redundant_copies": sum(int(g["redundant_copy_count"]) for g in groups),
+        "total_redundant_bytes": sum(int(g["redundant_bytes"]) for g in groups),
+        "confirmed_canonical_duplicate_groups": len(canonical),
+        "confirmed_canonical_redundant_copies": sum(
+            int(g["redundant_copy_count"]) for g in canonical
+        ),
+        "confirmed_canonical_redundant_bytes": sum(int(g["redundant_bytes"]) for g in canonical),
+        "mislabeled_cross_county_collision_groups": len(collisions),
+        "mislabeled_cross_county_redundant_copies": sum(
+            int(g["redundant_copy_count"]) for g in collisions
+        ),
+        "mislabeled_cross_county_redundant_bytes": sum(
+            int(g["redundant_bytes"]) for g in collisions
+        ),
+    }
+
+
+def _second_level_prefix(r2_key: str) -> str:
+    parts = r2_key.split("/")
+    if len(parts) >= 2:
+        return f"{parts[0]}/{parts[1]}/"
+    return r2_key
+
+
+def build_r2_dedup_dryrun_plan(
+    *,
+    live_objects: Sequence[R2ObjectInfo],
+    existing_manifest: Mapping[str, Any] | None = None,
+    silver_lineage: Mapping[str, Any] | None = None,
+    bucket: str = DEFAULT_RAW_BUCKET,
+) -> dict[str, Any]:
+    """Build a strictly read-only manifest-drift, disposition, and R2 dedup dry-run plan."""
+    from r2_silver_intake.cli import derive_category_and_source_group
+
+    live_data = [
+        o for o in live_objects if not is_control_plane_key(o.key) and not is_silver_key(o.key)
+    ]
+    live_control = [o for o in live_objects if is_control_plane_key(o.key)]
+    live_silver = [
+        o for o in live_objects if not is_control_plane_key(o.key) and is_silver_key(o.key)
+    ]
+    live_data_by_key = {o.key: o for o in live_data}
+
+    manifest_objs = (existing_manifest or {}).get("objects") or []
+    manifest_by_key = {
+        str(e.get("r2_key") or ""): e for e in manifest_objs if isinstance(e, Mapping)
+    }
+    manifest_keys = frozenset(k for k in manifest_by_key if k)
+
+    # Extract referenced raw keys from silver_lineage.v1.json (handles dict or list layouts).
+    lineage_keys_set: set[str] = set()
+    if isinstance(silver_lineage, Mapping):
+        for field_name in ("by_raw_key", "raw_to_silver", "raw_keys"):
+            val = silver_lineage.get(field_name)
+            if isinstance(val, Mapping):
+                lineage_keys_set.update(str(k) for k in val)
+        for container_field in ("entries", "artifacts", "edges", "tables"):
+            val = silver_lineage.get(container_field)
+            items = (
+                list(val.values())
+                if isinstance(val, Mapping)
+                else (val if isinstance(val, list) else [])
+            )
+            for item in items:
+                if isinstance(item, Mapping):
+                    for kfield in ("raw_r2_key", "source_r2_key"):
+                        if item.get(kfield):
+                            lineage_keys_set.add(str(item[kfield]))
+                    for klist in ("raw_r2_keys", "source_r2_keys"):
+                        for rk in item.get(klist) or ():
+                            if rk:
+                                lineage_keys_set.add(str(rk))
+    lineage_keys = frozenset(lineage_keys_set)
+
+    # Verify 100% prefix coverage across live data keys.
+    unrecognized_keys: list[str] = []
+    by_category: dict[str, dict[str, int]] = defaultdict(lambda: {"files": 0, "bytes": 0})
+    by_disposition: dict[str, dict[str, int]] = defaultdict(lambda: {"files": 0, "bytes": 0})
+    disposition_samples: dict[str, list[str]] = defaultdict(list)
+
+    for obj in sorted(live_data, key=lambda o: o.key):
+        old_entry = manifest_by_key.get(obj.key)
+        try:
+            cat, _ = derive_category_and_source_group(
+                obj.key, dict(old_entry) if isinstance(old_entry, Mapping) else None
+            )
+            by_category[cat]["files"] += 1
+            by_category[cat]["bytes"] += obj.size
+        except ValueError:
+            unrecognized_keys.append(obj.key)
+        disp = classify_raw_object_disposition(obj.key)
+        by_disposition[disp.disposition]["files"] += 1
+        by_disposition[disp.disposition]["bytes"] += obj.size
+        if disp.disposition != "standard_raw" and len(disposition_samples[disp.disposition]) < 20:
+            disposition_samples[disp.disposition].append(obj.key)
+
+    # Manifest drift vs live R2.
+    missing_from_manifest = sorted(set(live_data_by_key) - set(manifest_keys))
+    stale_in_manifest = sorted(set(manifest_keys) - set(live_data_by_key))
+    size_or_etag_mismatches: list[dict[str, Any]] = []
+    for k in sorted(set(live_data_by_key) & set(manifest_keys)):
+        live_o = live_data_by_key[k]
+        man_e = manifest_by_key[k]
+        man_sz = int(man_e.get("bytes") or -1)
+        man_etag = str(man_e.get("etag") or "").lower()
+        if man_sz != live_o.size or (man_etag and man_etag != live_o.etag):
+            size_or_etag_mismatches.append(
+                {
+                    "r2_key": k,
+                    "live_bytes": live_o.size,
+                    "manifest_bytes": man_sz,
+                    "live_etag": live_o.etag,
+                    "manifest_etag": man_etag,
+                }
+            )
+
+    missing_by_prefix = Counter(_second_level_prefix(k) for k in missing_from_manifest)
+    missing_bytes_by_prefix: dict[str, int] = defaultdict(int)
+    for k in missing_from_manifest:
+        missing_bytes_by_prefix[_second_level_prefix(k)] += live_data_by_key[k].size
+
+    dup_groups = compute_etag_duplicate_groups(
+        live_data,
+        manifest_keys=manifest_keys,
+        lineage_keys=lineage_keys,
+    )
+    dup_summary = build_etag_duplicate_summary(
+        live_data,
+        manifest_keys=manifest_keys,
+        lineage_keys=lineage_keys,
+    )
+    cumberland_guard = verify_cumberland_nj_2024_pii_guard()
+
+    plan: dict[str, Any] = {
+        "schema_version": DEDUP_PLAN_SCHEMA_VERSION,
+        "mode": "read_only_dry_run",
+        "mutations_performed": 0,
+        "bucket": bucket,
+        "generated_at_utc": _utc_now(),
+        "live_inventory": {
+            "total_objects": len(live_objects),
+            "total_bytes": sum(o.size for o in live_objects),
+            "data_objects": len(live_data),
+            "data_bytes": sum(o.size for o in live_data),
+            "control_plane_objects": len(live_control),
+            "control_plane_bytes": sum(o.size for o in live_control),
+            "silver_prefix_objects": len(live_silver),
+            "silver_prefix_bytes": sum(o.size for o in live_silver),
+            "unrecognized_prefix_count": len(unrecognized_keys),
+            "unrecognized_prefix_keys": unrecognized_keys[:25],
+            "by_category": dict(sorted(by_category.items())),
+        },
+        "manifest_drift": {
+            "existing_manifest_objects": len(manifest_keys),
+            "missing_from_manifest_count": len(missing_from_manifest),
+            "missing_from_manifest_bytes": sum(
+                live_data_by_key[k].size for k in missing_from_manifest
+            ),
+            "missing_by_prefix": {
+                p: {"files": int(missing_by_prefix[p]), "bytes": int(missing_bytes_by_prefix[p])}
+                for p in sorted(missing_by_prefix)
+            },
+            "stale_in_manifest_count": len(stale_in_manifest),
+            "stale_in_manifest_keys": stale_in_manifest,
+            "size_or_etag_mismatch_count": len(size_or_etag_mismatches),
+            "size_or_etag_mismatches": size_or_etag_mismatches[:50],
+            "reconcilable_to_zero_drift": len(unrecognized_keys) == 0,
+        },
+        "disposition_summary": {
+            "by_disposition": dict(sorted(by_disposition.items())),
+            "sample_keys_by_disposition": dict(sorted(disposition_samples.items())),
+            "misfiled_nj_md_cumberland_keys": sorted(MISFILED_NJ_MD_CUMBERLAND_KEYS),
+            "recoverable_tar_cvr_keys": sorted(RECOVERABLE_TAR_CVR_KEYS),
+        },
+        "cumberland_nj_2024_pii_guard": cumberland_guard,
+        "duplicate_summary": dup_summary,
+        "duplicate_groups": dup_groups,
+    }
+    assert_no_private_leaks(plan, label="r2_dedup_dryrun_plan.json")
+    return plan
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--account-id", default=DEFAULT_ACCOUNT_ID)
+    parser.add_argument("--bucket", default=DEFAULT_RAW_BUCKET)
+    parser.add_argument("--env-file", type=Path, default=None)
+    parser.add_argument("--user-agent", default=DEFAULT_USER_AGENT)
+    parser.add_argument(
+        "--out-plan",
+        type=Path,
+        default=Path.home() / ".cache" / "dad-data-r2-corpora" / "r2_dedup_dryrun_plan.json",
+    )
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    token = load_r2_token(env_file=args.env_file)
+    client = R2Client(
+        account_id=args.account_id,
+        bucket=args.bucket,
+        token=token,
+        user_agent=args.user_agent,
+    )
+    live_objects = client.list_objects()
+    live_keys = {o.key for o in live_objects}
+    existing_manifest: dict[str, Any] | None = None
+    if "manifests/raw_archive_manifest.v1.json" in live_keys:
+        res = client.stream_verify_object(
+            "manifests/raw_archive_manifest.v1.json",
+            capture_max_bytes=32 << 20,
+        )
+        if res.body is not None:
+            existing_manifest = json.loads(res.body.decode("utf-8"))
+    silver_lineage: dict[str, Any] | None = None
+    if "manifests/silver_lineage.v1.json" in live_keys:
+        res = client.stream_verify_object(
+            "manifests/silver_lineage.v1.json",
+            capture_max_bytes=32 << 20,
+        )
+        if res.body is not None:
+            silver_lineage = json.loads(res.body.decode("utf-8"))
+
+    plan = build_r2_dedup_dryrun_plan(
+        live_objects=live_objects,
+        existing_manifest=existing_manifest,
+        silver_lineage=silver_lineage,
+        bucket=args.bucket,
+    )
+    args.out_plan.parent.mkdir(parents=True, exist_ok=True)
+    args.out_plan.write_text(json.dumps(plan, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    summary_out = {
+        "schema_version": plan["schema_version"],
+        "mode": plan["mode"],
+        "live_total_objects": plan["live_inventory"]["total_objects"],
+        "unrecognized_prefix_count": plan["live_inventory"]["unrecognized_prefix_count"],
+        "missing_from_manifest_count": plan["manifest_drift"]["missing_from_manifest_count"],
+        "stale_in_manifest_count": plan["manifest_drift"]["stale_in_manifest_count"],
+        "by_disposition": plan["disposition_summary"]["by_disposition"],
+        "duplicate_summary": plan["duplicate_summary"],
+    }
+    print(json.dumps(summary_out, indent=2, sort_keys=True))
+    return 0
+
+
+__all__ = [
+    "CUMBERLAND_NJ_2024_CVR_KEY",
+    "DEDUP_PLAN_SCHEMA_VERSION",
+    "EXTENDED_RAW_PREFIX_SPECS",
+    "MISFILED_NJ_MD_CUMBERLAND_KEYS",
+    "RECOVERABLE_TAR_CVR_KEYS",
+    "RING1_PERMANENT_RAW_PREFIXES",
+    "RawDisposition",
+    "RawDispositionKind",
+    "build_etag_duplicate_summary",
+    "build_r2_dedup_dryrun_plan",
+    "classify_extended_raw_license",
+    "classify_raw_object_disposition",
+    "compute_etag_duplicate_groups",
+    "derive_extended_category_and_source_group",
+    "verify_cumberland_nj_2024_pii_guard",
+]
+
+
+if __name__ == "__main__":
+    run_checked_cli(main)

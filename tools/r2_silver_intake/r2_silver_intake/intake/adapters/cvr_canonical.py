@@ -66,6 +66,7 @@ from r2_silver_intake.intake.adapters.cvr_vendor_fixes import (
     xml_tag,
 )
 from r2_silver_intake.intake.adapters.cvr_vendor_fixes import unwrap_cell as _unwrap_excel_formula
+from r2_silver_intake.intake.archive_safety import is_real_pdf_zip_member
 from r2_silver_intake.intake.json_pii_scan import (
     assert_dominion_json_pii_clean,
     is_pii_refusal_error,
@@ -4711,24 +4712,22 @@ def aggregate_cvr_zip_bytes(
                     ".tsv.bz2",
                     ".txt.bz2",
                     ".pdf",
+                    ".pdf.gz",
+                    ".pdf.bz2",
                 )
             ):
-                # Skip VoteKit non-CVR pref-profile text files, pytest fixtures, and ClearBallot
-                # lookup sidecars inside CVR/code-repo ZIPs.
                 if is_votekit_non_cvr_member(name) or is_clearballot_sidecar_member(name):
                     continue
+                is_pdf_ext = nl.endswith((".pdf", ".pdf.gz", ".pdf.bz2"))
                 try:
-                    if nl.endswith(".pdf"):
-                        # Do not expand entire genuine PDF attachments just to classify them.
-                        with zf.open(name) as member:
-                            if b"%PDF-" in member.read(1024):
-                                continue
+                    if is_pdf_ext and is_real_pdf_zip_member(zf, name):
+                        continue
                     raw_member = read_election_member(zf, name, decompress=True)
                 except UnsafeElectionMember:
                     raise
                 except (ValueError, OSError, EOFError, zlib.error):
                     continue
-                _append_delimited_member(raw_member, require_dominion=nl.endswith(".pdf"))
+                _append_delimited_member(raw_member, require_dominion=is_pdf_ext)
     if xml_counts:
         frames.append(
             finalize_nist_or_hart_xml_counts(

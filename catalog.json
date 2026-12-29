@@ -1,4 +1,5 @@
 {
+  "discovery_sha256": "8eae89b487d81691d1301c992d153bf707ec8073078e327da3133b4d434dd8ed",
   "destination": {
     "release_prefix": "ddk-catalogs/eavs-clc/releases",
     "pointer_key": "ddk-catalogs/eavs-clc/current.json",

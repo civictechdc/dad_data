@@ -14,7 +14,7 @@ export const dropBox = (available: boolean | null) => available === null
   ? 'Drop-box access not reported' : available ? 'Drop boxes available' : 'Office reported zero drop boxes';
 
 export function CountyLink({ row }: { row: CountyMailTrip }) {
-  return <Link to={countyPath(row.stateAbbr, row.countyFips)}>{row.countyName}, {row.stateAbbr}</Link>;
+  return <Link className="text-[var(--blue)] underline underline-offset-2" to={countyPath(row.stateAbbr, row.countyFips)}>{row.countyName}, {row.stateAbbr}</Link>;
 }
 
 function Numbers({ caption, children }: { caption: string; children: React.ReactNode }) {
@@ -72,7 +72,7 @@ export function ExitNumbers({ rows }: { rows: readonly EricExitStateSparkline[] 
       ]} empty="No states have comparable reports.">
         {r => (
           <tr key={`${r.year}-${r.stateAbbr}`}>
-            <th scope="row"><Link to={statePath(r.stateAbbr)}>{r.stateName}</Link></th>
+            <th scope="row"><Link className="text-[var(--blue)] underline underline-offset-2" to={statePath(r.stateAbbr)}>{r.stateName}</Link></th>
             <td>{r.year}</td><td>{count(r.registeredVoters)}</td><td>{count(r.confnotcTot)}</td>
             <td>{count(r.pairedUnretNum ?? null)}</td><td>{count(r.pairedUnretDen ?? null)}</td>
             <td>{count(r.movedRemovals)}</td><td>{count(r.movedMatchedCountyCount ?? null)}</td>

@@ -2,7 +2,7 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import { findStates, statePath } from '../../places';
 
-const linkClass = 'text-[var(--blue)] hover:underline';
+const linkClass = 'text-[var(--blue)] underline underline-offset-2';
 
 /** A sentence from the data, with a link on each state it names. `except` is the state the page is already about. */
 export function PlaceText({ text, except, dark = false }: { text: string; except?: string | null; dark?: boolean }) {

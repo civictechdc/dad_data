@@ -15,7 +15,13 @@ import {
   type GrantEntityLinks,
   type VendorPaymentInputRow,
 } from './county-press-kit.js';
-import { applyK11CureSuppression, pairedBallotRate, nationalMailComparison } from './mail-roll-essay.js';
+import {
+  applyK11CureSuppression,
+  K_SUPPRESSION_THRESHOLD,
+  k11StratumKey,
+  nationalMailComparison,
+  pairedBallotRate,
+} from './mail-roll-essay.js';
 import type {
   Act1MailEssayInput,
   Act2VoterRollInput,
@@ -188,20 +194,44 @@ export async function buildTopicMailEssayInput(
       : null;
 
   const ncRaceRows: NcMailRaceInputRow[] = [];
+  const upstreamSuppressedByStratum = new Map<string, number>();
   let upstreamSuppressedGroupCount = 0;
+  const recordUpstreamSuppressed = (yr: number, countyFips: string, mailChannel: string) => {
+    upstreamSuppressedGroupCount += 1;
+    if (/^\d{5}$/.test(countyFips)) {
+      const key = k11StratumKey(yr, countyFips, mailChannel);
+      upstreamSuppressedByStratum.set(key, (upstreamSuppressedByStratum.get(key) ?? 0) + 1);
+    }
+  };
+  const isMissingCell = (v: unknown) => v === null || v === undefined || v === '';
 
   for (const r of ncRows) {
     const yr = intOrNull(r.Year);
     if (!chosenNcYear || yr !== chosenNcYear) continue;
+    const countyFips = normalizeFips(r.county_fips_2022);
+    const mailChannel = str(r.mail_channel) || 'domestic_mail';
     if (boolVal(r.k_suppressed) !== false || str(r.race) === 'ALL_SUPPRESSED') {
-      upstreamSuppressedGroupCount += 1;
+      recordUpstreamSuppressed(yr, countyFips, mailChannel);
       continue;
     }
     const race = str(r.race);
     const ethnicity = str(r.ethnicity) || 'ALL';
-    const countyFips = normalizeFips(r.county_fips_2022);
     if (!race || !/^\d{5}$/.test(countyFips)) continue;
 
+    const rawCounts = [
+      r.ballots_sent,
+      r.ballots_returned,
+      r.ballots_accepted,
+      r.ballots_cured,
+      r.ballots_rejected_total,
+      r.rej_postal_late,
+      r.rej_signature_witness_envelope,
+    ];
+    if (rawCounts.some(isMissingCell)) {
+      // Upstream 2D cell-level suppression blanks cells while leaving `k_suppressed === false`.
+      recordUpstreamSuppressed(yr, countyFips, mailChannel);
+      continue;
+    }
     const ballotsSent = intOrNull(r.ballots_sent);
     const ballotsReturned = intOrNull(r.ballots_returned);
     const ballotsAccepted = intOrNull(r.ballots_accepted);
@@ -227,7 +257,7 @@ export async function buildTopicMailEssayInput(
       year: yr,
       countyFips,
       countyName: str(r.county_name) || str(r.county_fips_2022),
-      mailChannel: str(r.mail_channel) || 'domestic_mail',
+      mailChannel,
       race,
       ethnicity,
       ballotsSent,
@@ -242,7 +272,7 @@ export async function buildTopicMailEssayInput(
   }
 
   // Never serialize a small count to the browser, even when the chart would hide it.
-  const safe = applyK11CureSuppression(ncRaceRows);
+  const safe = applyK11CureSuppression(ncRaceRows, K_SUPPRESSION_THRESHOLD, { upstreamSuppressedByStratum });
   const publicRows = safe.rows.filter((r): r is NcMailRaceSuppressedRow & NcMailRaceInputRow => !r.isSuppressed);
   const reports = (store.countiesByYear.get(store.latestYear) ?? []).filter((r) => is50StateOrDc(store, r.stateAbbr));
   const nationalNoCureSummary = nationalMailComparison(store.latestYear, reports, fixes, contradicted);

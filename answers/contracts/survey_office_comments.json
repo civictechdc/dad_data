@@ -6,7 +6,7 @@
   "name": "What election offices wrote about their survey numbers",
   "status": "active",
   "description": {
-    "purpose": "Every comment that an election office or its state wrote into the federal election survey from 2010 to 2024, next to the numbers it is about. An office can say there why its numbers don't add up, what it counted, or that it doesn't keep the number."
+    "purpose": "Every comment that an election office or its state wrote into the federal election survey from 2010 to 2024, next to the numbers it is about. An office can say there why its numbers don't add up, what it counted, or that it doesn't keep the number. The last comment box is for the election as a whole, such as long lines or trouble with voting machines."
   },
   "schema": [
     {
@@ -61,7 +61,7 @@
           "name": "eavs_row_id",
           "logicalType": "string",
           "physicalType": "Utf8",
-          "description": "The office's row in the survey table. Empty for Wisconsin's wards in 2012, since the table has whole towns, and for a few places that have no row."
+          "description": "The office's row in the survey table. Empty for Wisconsin's wards in 2012, since the table has whole towns, and for a few offices that have no row or that we can't match."
         },
         {
           "name": "place_id",
