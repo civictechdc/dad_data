@@ -50,7 +50,8 @@ def write_survey_run(data: Path, root: Path, rows: bytes) -> None:
     record = {"sha256": "raw", "inputs_sha256": survey_inputs_digest("raw", root)}
     (data / "survey_filed.downloads.json").write_text(json.dumps([record]))
     (data / "split_cities.parquet").touch()
-    (data / "timeseries.parquet").write_bytes(rows)
+    for name in publish.SURVEY_TABLES:
+        (data / f"{name}.parquet").write_bytes(rows if name == "timeseries" else b"")
 
 
 def test_survey_record_and_rules_share_one_streamed_digest(tmp_path):

@@ -154,14 +154,20 @@ def test_a_new_survey_file_needs_a_run_of_its_rules(tmp_path):
     with pytest.raises(SystemExit, match="split_cities was not built"):
         run([survey])
     (data / "split_cities.parquet").touch()
+    for sibling in publish.SURVEY_TABLES:
+        if sibling != "timeseries":
+            (data / f"{sibling}.parquet").touch()
     record("stale-inputs-digest")
     with pytest.raises(SystemExit, match="survey rules or assets changed"):
         run([survey])
     record(rules)
     places = tmp_path / "eavs_geo_bridge.parquet"
     places.write_bytes(survey_bytes("eavs_geo_bridge"))
+    (data / "eavs_geo_bridge.parquet").unlink()
     with pytest.raises(SystemExit, match="made no eavs_geo_bridge.parquet"):
         run([places])
+    (data / "eavs_geo_bridge.parquet").touch()
+    record(rules)
     (data / "survey_parts.parquet").unlink()
     with pytest.raises(SystemExit, match="survey_parts was not built"):
         run([survey])
@@ -848,6 +854,8 @@ def test_read_main_inputs_sha256_round_trips_into_unchecked_survey(tmp_path):
     for contract in (publish.ROOT / "sources").glob("survey_*.json"):
         (data / f"{contract.stem}.parquet").touch()
     (data / "split_cities.parquet").touch()
+    for name in publish.SURVEY_TABLES:
+        (data / f"{name}.parquet").touch()
     assert publish.unchecked_survey(survey, data) == []
 
 
@@ -967,3 +975,18 @@ def test_nothing_is_uploaded_when_a_check_finds_something(tmp_path, gate, messag
     with pytest.raises(SystemExit, match=message):
         publish.publish(storage, built, tmp_path / "release", inputs=inputs)
     assert {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()} == online
+
+
+def test_publish_refuses_split_brain_built_survey_digest(tmp_path):
+    storage, built, inputs = stage_release(tmp_path, survey=True)
+    record = built / answers.FINISHED
+    made = json.loads(record.read_text()) | {"built": {"timeseries.parquet": "stale-built-sha"}}
+    record.write_text(json.dumps(made))
+    with pytest.raises(SystemExit, match="timeseries.parquet stale-built-sha"):
+        publish.publish(storage, built, tmp_path / "release", inputs=inputs)
+    assert not list(storage.root.iterdir())
+    made = json.loads(record.read_text()) | {"built": "not-a-dict"}
+    record.write_text(json.dumps(made))
+    with pytest.raises(SystemExit, match="finished build"):
+        publish.publish(storage, built, tmp_path / "release", inputs=inputs)
+    assert not list(storage.root.iterdir())

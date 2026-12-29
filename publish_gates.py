@@ -3,15 +3,43 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+import hashlib
 import json
 from pathlib import Path
 from typing import Any
 
 from answers_io import file_sha256
-from read import SURVEY_FILE_TABLE, survey_inputs_digest
 
+SURVEY_FILE_TABLE = "survey_filed"
 # The survey tables to publish. `ddk run` makes all three from the government's file.
 SURVEY_TABLES = ("timeseries", "eavs_geo_bridge", "survey_changed_values")
+
+
+def survey_inputs_digest(survey_sha: str, root: Path | None = None) -> str:
+    """Hash a survey file's SHA-256 with all local survey rules, assets, and contracts."""
+    base = root or Path(__file__).resolve().parent
+    digest = hashlib.sha256()
+    digest.update(f"survey_sha256 {survey_sha}\n".encode())
+    files = [
+        base / "answers" / "assets" / "corrections.csv",
+        base / "answers" / "assets" / "upstream_errata.csv",
+        base / "answers" / "assets" / "historical_geo_overrides.csv",
+        base / "functions" / "says_no_answer" / "function.json",
+        base / "functions" / "county_key" / "function.json",
+        *sorted((base / "sources").glob("survey_*.sql")),
+        *sorted((base / "sources").glob("survey_*.json")),
+        *sorted((base / "sources").glob("survey_*.csv")),
+        *sorted((base / "sources").glob("split_cities.*")),
+        *sorted((base / "sources").glob("timeseries.*")),
+        *sorted((base / "sources").glob("eavs_geo_bridge.*")),
+    ]
+    for path in files:
+        if path.is_file():
+            rel = path.relative_to(base).as_posix()
+            digest.update(f"{rel}\n".encode() + path.read_bytes())
+    return digest.hexdigest()
+
+
 VALUE_RULES = frozenset(
     {
         "IMPACT-DATA-BLANK",
@@ -95,7 +123,8 @@ def check_survey_freshness(
         not isinstance(read, list)
         or len(read) != 1
         or not isinstance(read[0], dict)
-        or not str(read[0].get("sha256") or "").strip()
+        or not isinstance(read[0].get("sha256"), str)
+        or not read[0]["sha256"].strip()
     ):
         return [f"the last run left an unreadable {record.name}"]
     if file_sha256(made) != (survey_sha or file_sha256(survey)):
@@ -117,7 +146,7 @@ def check_survey_freshness(
         issues.append(f"previous survey run left failed tables in {failed_dir.name}/")
     record_mtime_ns = record.stat().st_mtime_ns
     names = [path.stem for path in (root / "sources").glob("survey_*.json")]
-    for name in sorted({*names, "split_cities", survey.stem}):
+    for name in sorted({*names, "split_cities", *SURVEY_TABLES}):
         table = data / f"{name}.parquet"
         if not table.is_file():
             issues.append(f"{name} was not built from it")

@@ -42,6 +42,8 @@ import pyarrow.csv as pc
 import pyarrow.parquet as pq
 import python_calamine
 
+from publish_gates import SURVEY_FILE_TABLE, survey_inputs_digest
+
 # Some public files list single voters. A name like these stops the build. A count of a place's births
 # in a year, such as `births2020`, is not about a person.
 PRIVATE = re.compile(
@@ -1251,32 +1253,6 @@ def _download_with_retries_to_file(address: str, read: dict, dest: Path) -> tupl
 def download_with_retries(address: str, read: dict) -> bytes:
     """Try again, after a jittered wait, when a publisher drops the connection or is too busy."""
     return _with_retries(lambda: download(address, read))
-
-
-SURVEY_FILE_TABLE = "survey_filed"
-
-
-def survey_inputs_digest(survey_sha: str, root: Path | None = None) -> str:
-    """Hash a survey file's SHA-256 with all local survey rules, assets, and contracts."""
-    base = root or Path(__file__).resolve().parent
-    digest = hashlib.sha256()
-    digest.update(f"survey_sha256 {survey_sha}\n".encode())
-    files = [
-        base / "answers" / "assets" / "corrections.csv",
-        base / "answers" / "assets" / "upstream_errata.csv",
-        base / "answers" / "assets" / "historical_geo_overrides.csv",
-        *sorted((base / "sources").glob("survey_*.sql")),
-        *sorted((base / "sources").glob("survey_*.json")),
-        *sorted((base / "sources").glob("survey_*.csv")),
-        *sorted((base / "sources").glob("split_cities.*")),
-        *sorted((base / "sources").glob("timeseries.*")),
-        *sorted((base / "sources").glob("eavs_geo_bridge.*")),
-    ]
-    for path in files:
-        if path.is_file():
-            rel = path.relative_to(base).as_posix()
-            digest.update(f"{rel}\n".encode() + path.read_bytes())
-    return digest.hexdigest()
 
 
 def _raw_mirror_config() -> tuple[str, str, str] | None:

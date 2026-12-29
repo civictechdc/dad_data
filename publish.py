@@ -386,14 +386,17 @@ def publish(
         if not isinstance(made, dict):
             sys.exit(_UNFINISHED)
         read = made.pop("read", {})
-        made.pop("built", None)
+        built = made.pop("built", {})
         if (
-            made.keys() != {"recipe", "tables"}
+            not isinstance(read, dict)
+            or not isinstance(built, dict)
+            or made.keys() != {"recipe", "tables"}
             or not isinstance(made["tables"], dict)
             or made["tables"].keys() != set(inputs.contracts)
             or made["recipe"] != recipe()
         ):
             sys.exit(_UNFINISHED)
+        read = dict(read) | {k: v for k, v in built.items() if Path(k).stem in SURVEY_TABLES}
         # The receipt predicts which files need comparison. Verify every prediction
         # against the private copies before using it in the catalog.
         digests = {tables / f"{name}.parquet": sha for name, sha in made["tables"].items()}

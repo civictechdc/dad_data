@@ -7,7 +7,7 @@
 
 ## Mental Model
 
-This pod checks 38 survey tables with `survey.yml` and publishes the R2 catalog with `publish.py` (941L), `publish_gates.py` (126L) and `catalog_links.py`.
+This pod checks 38 survey tables with `survey.yml` and publishes the R2 catalog with `publish.py` (609L), `publish_gates.py` (155L) and `catalog_links.py`.
 `publish.py` merges `out/answers/` into the live catalog (carrying over tables built elsewhere, e.g., survey tables), writes content-addressed immutable objects so older releases never break, verifies Parquet schema parity + HTTP readback, and swaps `ddk-catalogs/eavs-clc/current.json` atomically.
 By default, `uv run python publish.py` rehearses the full release locally into `out/rehearsal` without touching live storage; `--publish` and `--restore ID` require R2 credentials.
 Five stop conditions block both rehearsal and `--publish`: missing/stale `finished.json`, non-empty `wrong_rows`, unchecked replacement survey inputs (`survey_inputs_digest`), unaccepted value diffs vs. live (`expected_changes.json`), and a table that no link reaches (`unlinked_tables`).
@@ -17,9 +17,9 @@ DocSpec and the site build both read the corrections and evidence in `answers/as
 
 - `publish.py:whole_answer` — custom `httpx` transport replacing DDK's default HTTP reader (which silently truncates responses at 8 MiB).
 - `publish.py:ONLINE` — public `CloudflareR2StorageAdapter` wired with `whole_answer` and 120s timeout against `https://dad.spicygov.ai`.
-- `publish.py:survey_inputs_digest` — imported from `read.py` to gate the release of `timeseries`, `eavs_geo_bridge` and `survey_changed_values` (`publish_gates.py:SURVEY_TABLES`). `ddk run` makes all three, so each file must equal the one in `out/data`, and the record is that of `survey_filed`.
+- `publish.py:survey_inputs_digest` — delegates to `publish_gates.py:survey_inputs_digest` (re-exported by `read.py`) to gate the release of `timeseries`, `eavs_geo_bridge` and `survey_changed_values` (`publish_gates.py:SURVEY_TABLES`). `publish.py` folds `finished.json["built"]` survey digests into `old_sources` and `check_survey_freshness` verifies all three `SURVEY_TABLES` together so split-brain releases fail closed.
 - `publish.py:with_survey_tables` — adds the three survey tables in `out/data` to a release, because the answer tables were made from them. A file given with `--replace` comes first.
-- `publish_gates.py` (126L) — pure acceptance-scoping and survey-freshness gates (`VALUE_RULES`, `SCHEMA_COLUMN_RULES`, `ROW_GROUP_RULES`, `SURVEY_TABLES`, `validate_acceptance_caps`, `check_survey_freshness`), re-exported by `publish.py`.
+- `publish_gates.py` (155L) — pure acceptance-scoping and survey-freshness gates (`VALUE_RULES`, `SCHEMA_COLUMN_RULES`, `ROW_GROUP_RULES`, `SURVEY_FILE_TABLE`, `SURVEY_TABLES`, `survey_inputs_digest`, `validate_acceptance_caps`, `check_survey_freshness`), re-exported by `publish.py` / `read.py`.
 - `publish.py:unchecked_survey` — delegates to `publish_gates.check_survey_freshness` with optional `root`/`inputs_digest` DI; fails closed on an unreadable `survey_filed.downloads.json`, mismatched `inputs_sha256`, missing/non-file/stale (`st_mtime_ns < record`) parquets, or non-empty/non-dir/symlink sibling `failed/`.
 - `publish.py:release` — reads `release.manifest.json` and `catalog.ddk.json` for a published release ID.
 - `catalog.json` sets the destination, `added` and `retired` tables, `linked` relationships, `peers` and shared `concepts`. With `replaces: []`, `catalog_links.py:merge_concepts` adds the columns in `also` to an existing concept, as it does for the county and district residual vote rates.
@@ -70,6 +70,6 @@ DocSpec and the site build both read the corrections and evidence in `answers/as
 
 ## Refactor Backlog
 
-- **Near-1,000L watch:** `publish.py` (941L, down from 993L after carving `publish_gates.py`) still warrants carving catalog assembly/metadata formatting (`add_texts` and what it calls) vs. R2 verification/pointer-swap helpers on future large edits. Links and concepts are in `catalog_links.py`.
+- **Near-1,000L watch:** `publish.py` (609L, down from 993L after carving `publish_gates.py` and `publish_catalog.py`) still warrants keeping catalog assembly/metadata formatting separated from R2 verification/pointer-swap helpers. Links and concepts are in `catalog_links.py`.
 - **Large rule test files:** `tests/test_survey_rules.py` (1,640L, 48 test functions) and `tests/test_odd_survey_numbers.py` (1,658L, 52 test functions) — prefer new focused modules over appending further monolithic suites.
 - **Asset hygiene:** Audit `answers/assets/table_corrections.csv` (93L) via `answers.py:L95` (`TABLE_CORRECTIONS`), `answers.py:L277-L308` (`corrections`), and `answers.py:L322-L330` (`unused_corrections`) and audit `answers/assets/corrections.csv` (43,612L) separately via `tests/test_corrections.py` / survey rules.
