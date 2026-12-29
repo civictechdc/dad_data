@@ -420,12 +420,13 @@ async function newTopicSpec(
           for (const o of offices) cast += o.ballots ?? 0;
         }
       }
+      const prov = provisionalSentence(t).replace(/^In \d{4},\s+/, '');
+      const provText = prov ? ` ${prov[0]!.toUpperCase()}${prov.slice(1)}` : '';
       return {
         ...base,
         intro:
           typical !== null
-            ? `In ${t.yr}, ${perHundred(typical)} ${nounPlural} voted in the typical state.` +
-              (provisionalSentence(t) && ` ${provisionalSentence(t).replace(/^In \d{4}, o/, 'O')}`)
+            ? `In ${t.yr}, ${perHundred(typical)} ${nounPlural} voted in the typical state.${provText}`
             : 'See how many people voted, and which ballots were not counted.',
         kpis: [
           {

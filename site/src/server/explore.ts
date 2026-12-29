@@ -145,7 +145,7 @@ export interface ExploreQueryParams {
 
 const EXPLORE_LEVELS: ExploreLevel[] = ['county', 'state', 'town'];
 
-function exploreRows(store: CoreStore, params: ExploreQueryParams) {
+export function resolveExploreTarget(store: CoreStore, params: ExploreQueryParams) {
   const measureKey = params.measure && MEASURE_SPECS[params.measure] ? params.measure : 'mail_rejection_rate';
   const level: ExploreLevel = params.level === 'state' || params.level === 'town' ? params.level : 'county';
   const compareWithKey =
@@ -154,6 +154,11 @@ function exploreRows(store: CoreStore, params: ExploreQueryParams) {
       : null;
   const availableYears = getAvailableYearsForMeasure(store, measureKey, level);
   const year = params.year && availableYears.includes(params.year) ? params.year : availableYears[0] ?? store.latestYear;
+  return { measureKey, level, compareWithKey, availableYears, year };
+}
+
+function exploreRows(store: CoreStore, params: ExploreQueryParams) {
+  const { measureKey, level, compareWithKey, availableYears, year } = resolveExploreTarget(store, params);
   const inStates = metricsByState(store, year, measureKey);
   const comparedInStates = compareWithKey ? metricsByState(store, year, compareWithKey) : null;
   const spec = wordsFor(measureKey, inStates.values());
@@ -514,7 +519,7 @@ export function exploreCsv(store: CoreStore, params: ExploreQueryParams, unusual
     r.reportingPct !== null ? Number(r.reportingPct.toFixed(4)) : null,
     r.measureCoverage !== null ? Number(r.measureCoverage.toFixed(4)) : null,
     r.hasErrata,
-    unusual.has(r.id),
+    r.value !== null && unusual.has(r.id),
   ]);
   const filename = `data-and-democracy_${measureKey}_${level}_${year}.csv`;
   return { filename, csv: toCsv(headers, rows) };

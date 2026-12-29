@@ -294,7 +294,7 @@ export function KnownErrors({ place, errata }: { place: string; errata: StateDet
       <ul className="m-0 pl-5 space-y-2 text-[14px] text-[var(--ink-soft)]">
         {(showAll ? errata : errata.slice(0, FIRST_ERRORS)).map((e, i) => (
           <li key={i}>
-            <span className="font-mono-data text-[12px]">{e.year}</span> · {e.issue.replace(JUDGMENT_NOTE, '')}
+            <span className="font-mono-data text-[12px]">{e.year}</span> · {e.issue.replace(JUDGMENT_NOTE, '').trim()}
             {e.issue.includes(JUDGMENT_NOTE) && <em> Our judgment.</em>}
           </li>
         ))}

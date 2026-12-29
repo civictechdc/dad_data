@@ -5,11 +5,15 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { VendorLedger } from '../client/components/CountyPressKit.js';
 import { NotFound } from '../client/components/UiPrimitives.js';
+import { formatMeasureValue } from './analytics.js';
+import { buildCoreStoreFromTables, getCountyDetail, getStateDetail, withCoreStoreForTest } from './data-service.js';
+import { exploreCsv, exploreData, resolveExploreTarget } from './explore.js';
 import { lateByDistance, type DeadlineDistanceCell } from './mail-essay-act1.js';
 import { MIN_TOWN_BASE } from './core-store.js';
 import { timesAs } from './narrative.js';
 import type { Metric } from './offices.js';
 import { areaOfStatewideReport, perMany, sayYears, summaryOf, tooFewToCompare } from './place-words.js';
+import { provisionalSentence, type Totals } from './question-pages.js';
 import type { StateMeasureCompare } from './types.js';
 
 const measure = (key: string, label: string, status: StateMeasureCompare['status']) => ({ key, label, status }) as StateMeasureCompare;
@@ -48,21 +52,16 @@ test('a small rate never reads as zero, and an area of a statewide report says w
 });
 
 test('the not-found page has ways on, and an old Connecticut county gets told why', () => {
-  const html = (path: string) => {
-    const before = Object.getOwnPropertyDescriptor(globalThis, 'window');
-    Object.defineProperty(globalThis, 'window', { value: { location: { pathname: path } }, configurable: true });
-    try {
-      return renderToStaticMarkup(React.createElement(MemoryRouter, null, React.createElement(NotFound)));
-    } finally {
-      if (before) Object.defineProperty(globalThis, 'window', before);
-      else delete (globalThis as { window?: unknown }).window;
-    }
-  };
+  const html = (path: string) =>
+    renderToStaticMarkup(React.createElement(MemoryRouter, { initialEntries: [path] }, React.createElement(NotFound)));
   assert.match(html('/places/ct/09001'), /planning region.*href="\/places\/ct"/);
-  const other = html('/places/tx/99999');
-  assert.match(other, /We can&#x27;t find that page/);
-  assert.match(other, /href="\/places"/);
-  assert.doesNotMatch(other, /planning region/);
+  assert.match(html('/places/ct/09015'), /planning region.*href="\/places\/ct"/);
+  for (const invalid of ['/places/ct/09002', '/places/ct/09017', '/places/tx/99999']) {
+    const other = html(invalid);
+    assert.match(other, /We can&#x27;t find that page/);
+    assert.match(other, /href="\/places"/);
+    assert.doesNotMatch(other, /planning region/);
+  }
 });
 
 test('a payment never names its source by a file code', () => {
@@ -81,12 +80,99 @@ test('years of the survey read as spans', () => {
 });
 
 test('the mail page answers its own question, from the rates it shows', () => {
-  const cell = (deadlineRule: 'receipt' | 'postmark', far: boolean, rate: number | null) =>
-    ({ deadlineRule, distanceBand: far ? 'over_50mi' : 'under_or_50mi', weightedLateRejectionRate: rate }) as DeadlineDistanceCell;
+  const cell = (deadlineRule: 'receipt' | 'postmark', far: boolean, rate: number | null, ci?: [number, number]) =>
+    ({
+      deadlineRule,
+      distanceBand: far ? 'over_50mi' : 'under_or_50mi',
+      weightedLateRejectionRate: rate,
+      ...(ci ? { lateCoverage: { wilsonCI: { rate: rate ?? 0, low: ci[0], high: ci[1] } } } : {}),
+    }) as DeadlineDistanceCell;
   const cells = (a: number, b: number, c: number, d: number | null) => [cell('receipt', true, a), cell('receipt', false, b), cell('postmark', true, c), cell('postmark', false, d)];
   assert.match(lateByDistance(cells(0.2, 0.25, 0.18, 0.21))!, /no more common.*either kind/);
+  assert.match(lateByDistance(cells(0.2005, 0.2, 0.2, 0.2))!, /no more common.*either kind/, 'noise below 0.1pp');
   assert.match(lateByDistance(cells(0.3, 0.25, 0.3, 0.21))!, /were more common.*Other differences/);
-  assert.match(lateByDistance(cells(0.3, 0.25, 0.1, 0.21))!, /one kind of deadline, but not/);
+  const split = lateByDistance(cells(0.3, 0.25, 0.1, 0.21))!;
+  assert.match(split, /due on or before Election Day, but not where later arrival was allowed with a timely postmark/);
+  assert.match(split, /Other differences between the counties could be behind that\./);
+  assert.match(lateByDistance([
+    cell('receipt', true, 0.02, [0.015, 0.025]),
+    cell('receipt', false, 0.015, [0.012, 0.018]),
+  ])!, /no more common/, 'overlapping Wilson CIs');
+  assert.match(lateByDistance([
+    cell('receipt', true, 0.02, [0.018, 0.022]),
+    cell('receipt', false, 0.01, [0.008, 0.012]),
+  ])!, /were more common.*Other differences/, 'non-overlapping Wilson CIs');
   assert.equal(lateByDistance(cells(0.2, 0.25, 0.18, null)), 'Late ballots were no more common in counties with long trips.');
   assert.equal(lateByDistance([]), null);
+});
+
+test('a county with fewer than 30 mail ballots has no comparison on County, State, or Explore pages', async () => {
+  const peerCount = 12;
+  const fips = (i: number) => `17${String(2 * i + 1).padStart(3, '0')}`;
+  const records = [
+    ...Array.from({ length: peerCount }, (_, i) => ({ i, returned: 500, rejected: i % 2 ? 5 : 10 })),
+    { i: peerCount, returned: 1, rejected: 1 },
+    { i: peerCount + 1, returned: 30, rejected: 10 },
+    { i: peerCount + 2, returned: null, rejected: null },
+  ];
+  const store = buildCoreStoreFromTables({
+    dimStates: [{ State_Abbr: 'IL', state_fips: '17', state_full: 'Illinois', is_territory: false }],
+    dimCounties: records.map(({ i }) => ({ county_fips_2022: fips(i), State_Abbr: 'IL', county_name: `COUNTY ${i}` })),
+    timeseries: records.map(({ i, returned, rejected }) => ({
+      Year: 2024, State_Abbr: 'IL', FIPSCode: `${fips(i)}00000`, county_fips: fips(i),
+      regist_tot: 1000, turnout_tot: 600, mail_ret: returned, mail_rej_tot: rejected,
+    })),
+    mart3: records.map(({ i }) => ({
+      Year: 2024, State_Abbr: 'IL', county_fips_2022: fips(i), eavs_regist_tot: 1000,
+    })),
+    mart2: records.map(({ i, returned, rejected }) => ({
+      Year: 2024, State_Abbr: 'IL', county_fips_2022: fips(i),
+      eavs_mail_ret: returned, eavs_mail_rej_tot: rejected,
+      eavs_mail_rejection_rate: returned && rejected !== null ? rejected / returned : null,
+    })),
+    errataRows: [],
+    ericTimeline: [],
+  });
+  const tinyFips = fips(peerCount);
+  const enoughFips = fips(peerCount + 1);
+  const nullFips = fips(peerCount + 2);
+  await withCoreStoreForTest(store, async () => {
+    const [county, state] = await Promise.all([getCountyDetail(tinyFips, 2024), getStateDetail('IL', 2024, 'mail_rejection_rate')]);
+    const countyMeasure = county!.measures.find((m) => m.key === 'mail_rejection_rate')!;
+    const stateTile = state!.countyGrid.find((c) => c.fips === tinyFips)!;
+    const explore = exploreData(store, { measure: 'mail_rejection_rate', level: 'county', year: 2024 });
+    const exploreTiny = explore.rows.find((r) => r.id === tinyFips)!;
+    const exploreEnough = explore.rows.find((r) => r.id === enoughFips)!;
+    assert.deepEqual([countyMeasure.status, stateTile.status, exploreTiny.status], ['no_comparison', 'no_comparison', 'no_comparison']);
+    assert.deepEqual([countyMeasure.statusLabel, stateTile.statusLabel, exploreTiny.statusLabel], ['Too few to compare', 'Too few to compare', 'Too few to compare']);
+    assert.equal(state!.furthestCounties.some((c) => c.fips === tinyFips), false);
+    assert.equal(exploreEnough.status, 'higher');
+    assert.equal(state!.furthestCounties.some((c) => c.fips === enoughFips), true);
+  });
+  const target = resolveExploreTarget(store, { measure: 'mail_rejection_rate', level: 'county', year: 2024 });
+  assert.deepEqual([target.level, target.measureKey, target.year], ['county', 'mail_rejection_rate', 2024]);
+  const lines = exploreCsv(store, { measure: 'mail_rejection_rate', level: 'county', year: 2024 }, new Set([nullFips, enoughFips])).csv.trim().split(/\r?\n/);
+  const parseCsvLine = (line: string) =>
+    line.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/).map((cell) => cell.replace(/^"|"$/g, '').replace(/""/g, '"'));
+  const headers = parseCsvLine(lines[0]!);
+  const idx = (name: string) => headers.indexOf(name);
+  const parsedRows = lines.slice(1).map(parseCsvLine);
+  const rowFor = (id: string) => parsedRows.find((cols) => cols[idx('county_fips')] === id)!;
+  assert.equal(rowFor(nullFips)[idx('uses_unusual_number')], 'false');
+  assert.equal(rowFor(enoughFips)[idx('uses_unusual_number')], 'true');
+  assert.equal(rowFor(tinyFips)[idx('status')], 'Too few to compare');
+});
+
+test('small per100k rates never round to 0.0 and provisionalSentence fallback stays valid', () => {
+  assert.equal(formatMeasureValue(0.02, 'per100k'), 'under 0.1 per 100,000');
+  assert.equal(formatMeasureValue(0, 'per100k'), '0.0 per 100,000');
+  const fallback = provisionalSentence({
+    yr: 2024,
+    provisionalShare: { rate: null, numerator: null, denominator: null },
+    provisional: { rate: 1.4 },
+  } as Totals);
+  assert.equal(fallback, 'In 2024, 1.4 provisional ballots were rejected for every 1,000 votes cast.');
+  const stripped = fallback.replace(/^In \d{4},\s+/, '');
+  assert.equal(`${stripped[0]!.toUpperCase()}${stripped.slice(1)}`, '1.4 provisional ballots were rejected for every 1,000 votes cast.');
+  assert.equal(provisionalSentence({ yr: 2024, provisionalShare: { rate: null, numerator: null, denominator: null }, provisional: { rate: null } } as Totals), '');
 });

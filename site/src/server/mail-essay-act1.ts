@@ -296,22 +296,39 @@ export function buildDeadlineCells(ranked: readonly RankedCountyMailExposure[]):
   });
 }
 
+const LATE_RULE_WORDS: Readonly<Record<MailDeadlineRule, string>> = {
+  receipt: 'where ballots were due on or before Election Day',
+  postmark: 'where later arrival was allowed with a timely postmark',
+};
+const MIN_LATE_DIFF_WITHOUT_CI = 0.001;
+
 /**
  * Whether late ballots were more common far from a mail plant, under each kind of deadline that has both rates. Null
  * where none has. A difference is not a cause, so the page says so next to it.
  */
 export function lateByDistance(cells: readonly DeadlineDistanceCell[]): string | null {
-  const rate = (rule: MailDeadlineRule, band: DeadlineDistanceCell['distanceBand']) =>
-    cells.find((c) => c.deadlineRule === rule && c.distanceBand === band)?.weightedLateRejectionRate ?? null;
+  const cellOf = (rule: MailDeadlineRule, band: DeadlineDistanceCell['distanceBand']) =>
+    cells.find((c) => c.deadlineRule === rule && c.distanceBand === band);
   const pairs = (['receipt', 'postmark'] as const)
-    .map((rule) => ({ far: rate(rule, 'over_50mi'), near: rate(rule, 'under_or_50mi') }))
-    .filter((p): p is { far: number; near: number } => p.far !== null && p.near !== null);
+    .map((rule) => {
+      const farCell = cellOf(rule, 'over_50mi');
+      const nearCell = cellOf(rule, 'under_or_50mi');
+      const far = farCell?.weightedLateRejectionRate ?? null;
+      const near = nearCell?.weightedLateRejectionRate ?? null;
+      if (far === null || near === null) return null;
+      const farCi = farCell?.lateCoverage?.wilsonCI;
+      const nearCi = nearCell?.lateCoverage?.wilsonCI;
+      const isHigher = farCi && nearCi ? farCi.low > nearCi.high : far - near >= MIN_LATE_DIFF_WITHOUT_CI;
+      return { rule, isHigher };
+    })
+    .filter((p): p is { rule: MailDeadlineRule; isHigher: boolean } => p !== null);
   if (pairs.length === 0) return null;
-  const more = pairs.filter((p) => p.far > p.near).length;
+  const higher = pairs.filter((p) => p.isHigher);
   const under = pairs.length === 2 ? ', under either kind of deadline' : '';
-  if (more === 0) return `Late ballots were no more common in counties with long trips${under}.`;
-  if (more === pairs.length) return `Late ballots were more common in counties with long trips${under}. Other differences between the counties could be behind that.`;
-  return 'Late ballots were more common in counties with long trips under one kind of deadline, but not under the other.';
+  if (higher.length === 0) return `Late ballots were no more common in counties with long trips${under}.`;
+  if (higher.length === pairs.length) return `Late ballots were more common in counties with long trips${under}. Other differences between the counties could be behind that.`;
+  const notHigher = pairs.find((p) => !p.isHigher)!;
+  return `Late ballots were more common in counties with long trips ${LATE_RULE_WORDS[higher[0]!.rule]}, but not ${LATE_RULE_WORDS[notHigher.rule]}. Other differences between the counties could be behind that.`;
 }
 
 /** Builds the complete Act 1 (Mail Voting) view model from county exposure and NC race rows. */

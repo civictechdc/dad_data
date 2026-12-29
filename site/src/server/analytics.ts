@@ -526,7 +526,7 @@ export function formatMeasureValue(
     case 'score':
       return `${Math.round(value * 100)}%`;
     case 'per100k':
-      return `${value.toFixed(1)} per 100,000`;
+      return `${value > 0 && value < 0.05 ? 'under 0.1' : value.toFixed(1)} per 100,000`;
     case 'dollars':
       return `$${value.toFixed(2)}`;
     case 'points':

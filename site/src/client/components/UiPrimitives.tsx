@@ -1,5 +1,5 @@
 import React from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import type { FindingCardSummary, PeerStatus, QuestionOverview, TopicCardData } from '../../server/types';
 import { questionPath } from '../../server/topics';
 import { checksWords, notListedWords } from '../../checks-words';
@@ -439,8 +439,9 @@ export function LoadingState({ message = 'Loading election records...' }: { mess
 
 /** Where an address leads nowhere. */
 export function NotFound() {
-  // Connecticut's old counties were real, and links to them are still around.
-  const isOldCounty = typeof window !== 'undefined' && /\/ct\/090\d\d\/?$/i.test(window.location.pathname);
+  const { pathname } = useLocation();
+  // Connecticut's eight old counties were real, and links to them are still around.
+  const isOldCounty = /\/ct\/090(?:0[13579]|1[135])\/?$/i.test(pathname);
   return (
     <div className="dd-container py-16">
       <h1 className="font-serif text-[clamp(30px,4vw,42px)] font-semibold m-0 mb-3">

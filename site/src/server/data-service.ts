@@ -10,7 +10,7 @@ import { loadReportingTrend, readReportingTrend } from './survey-series.js';
 import { MOST_VOTERS, partialShare, provisionalOutcomes, unsureMailRates, workersWithVoters } from './state-rate-math.js';
 import { DENOMINATOR_BASES, turnoutKpis } from './turnout.js';
 import { comparedFiles, loadMoreAnswers, otherAnswers, votesForPresident } from './compared.js';
-import { exploreCsv, exploreData, type ExploreQueryParams } from './explore.js';
+import { exploreCsv, exploreData, resolveExploreTarget, type ExploreQueryParams } from './explore.js';
 import { comparedNumber, compareWithSimilar, compareWithState, similarCounties } from './peers.js';
 import { boxesOfCounty, boxesOfState, boxesOfTown, COUNT_OF, label as countLabel, pagesOfOffices, unansweredCounts } from './changed-numbers.js';
 import { measureUses, notInSummary, placesWithUnusual, tellUnusual, unusualInCounty, unusualInState, unusualInTown } from './unusual-numbers.js';
@@ -1922,7 +1922,7 @@ function describeMeasure(spec: MeasureSpec, value: number, cmp: PeerComparison, 
       case 'dollars':
         return short ? formatMeasureValue(v, 'dollars') : `${formatMeasureValue(v, 'dollars')} a year for each voter`;
       case 'per100k':
-        return short ? v.toFixed(1) : `${capitalize(perMany(v))} for every 100,000 active voters`;
+        return short ? perMany(v) : `${capitalize(perMany(v))} for every 100,000 active voters`;
       case 'points':
         return short
           ? formatMeasureValue(v, 'points')
@@ -2738,7 +2738,7 @@ export async function getExploreData(params: ExploreQueryParams): Promise<Explor
 
 export async function exportExploreCsv(params: ExploreQueryParams): Promise<{ filename: string; csv: string }> {
   const store = await getCoreStore();
-  const { level, measureKey, year } = exploreData(store, { ...params, page: 1, pageSize: 1 });
+  const { level, measureKey, year } = resolveExploreTarget(store, params);
   return exploreCsv(store, params, await placesWithUnusual(store, level, measureKey, year));
 }
 

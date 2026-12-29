@@ -256,10 +256,12 @@ function introFor(slug: string, t: Totals, store: CoreStore): string {
         ? 'See how many people were taken off the voter list, and where.'
         : `In the two years before the ${t.yr} election, ${perHundred(t.removed.rate)} registered voters were taken off the list.` +
             (t.movedOrDied.rate !== null ? ` Of those, ${perHundredShort(t.movedOrDied.rate)} had moved or died, where offices gave that reason.` : '');
-    case 'provisional':
-      return t.provisional.rate === null
-        ? 'See where provisional ballots were not counted.'
-        : provisionalSentence(t) + ' You get a provisional ballot when the polling place can’t confirm that you may vote there.';
+    case 'provisional': {
+      const prov = provisionalSentence(t);
+      return prov
+        ? prov + ' You get a provisional ballot when the polling place can’t confirm that you may vote there.'
+        : 'See where provisional ballots were not counted.';
+    }
     case 'uocava':
       return t.abroadRejected.rate === null
         ? 'See how many ballots from military and overseas voters were counted.'
