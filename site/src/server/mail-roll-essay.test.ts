@@ -808,13 +808,22 @@ test('k >= 11 stratum awareness closes a sole residual sibling next to upstream-
   assert.equal(res.rows[0]!.isSuppressed, true);
   assert.equal(res.rows[0]!.race, 'ALL_SUPPRESSED');
 
-  // Two clean visible siblings next to an upstream-suppressed row remain visible.
+  // Exactly one upstream-suppressed row with two visible siblings must still collapse (H === 1 differencing leak).
   const twoVisible = [
     { ...SAMPLE_NC_RACE_ROWS[0]!, countyFips: '37183' },
     { ...SAMPLE_NC_RACE_ROWS[1]!, countyFips: '37183' },
   ];
-  const ok = applyK11CureSuppression(twoVisible, K_SUPPRESSION_THRESHOLD, {
+  const singleHidden = applyK11CureSuppression(twoVisible, K_SUPPRESSION_THRESHOLD, {
     upstreamSuppressedByStratum: new Map([[stratumKey, 1]]),
+  });
+  assert.equal(singleHidden.collapsedStratumCount, 1);
+  assert.equal(singleHidden.rows.length, 1);
+  assert.equal(singleHidden.rows[0]!.isSuppressed, true);
+  assert.equal(singleHidden.rows[0]!.race, 'ALL_SUPPRESSED');
+
+  // Two upstream-suppressed rows (already closed by upstream 2D slack) leave two clean visible siblings intact.
+  const ok = applyK11CureSuppression(twoVisible, K_SUPPRESSION_THRESHOLD, {
+    upstreamSuppressedByStratum: new Map([[stratumKey, 2]]),
   });
   assert.equal(ok.suppressedRowCount, 0);
   assert.equal(ok.collapsedStratumCount, 0);

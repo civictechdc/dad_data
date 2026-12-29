@@ -174,9 +174,9 @@ test('buildTopicMailEssayInput resolves postmark vs receipt deadlines from law-i
           ballots_sent: 100, ballots_returned: 90, ballots_accepted: 80, ballots_cured: 12,
           ballots_rejected_total: 10, rej_postal_late: 0, rej_signature_witness_envelope: 0,
         },
-        // Upstream suppressed & dirty negative controls
+        // Upstream collapsed stratum (separate county, matching real suppression.py) & dirty negative controls
         {
-          Year: 2024, county_fips_2022: '37183', county_name: 'Wake County', mail_channel: 'domestic_mail',
+          Year: 2024, county_fips_2022: '37005', county_name: 'Alleghany County', mail_channel: 'domestic_mail',
           race: 'ALL_SUPPRESSED', ethnicity: 'ALL', k_suppressed: true,
           ballots_sent: null, ballots_returned: null, ballots_accepted: null, ballots_cured: null,
           ballots_rejected_total: null, rej_postal_late: null, rej_signature_witness_envelope: null,
@@ -921,33 +921,42 @@ test('waysPeopleVoted excludes blanked ways of voting across row/county/state co
     mkRow('CO', '08013', '0801300000', 'BOULDER', { turnout_ed: 1000 }),
     mkRow('CO', '08041', '0804100000', 'EL PASO', { turnout_mail: 1000 }),
     mkRow('CA', '06037', '0603700000', 'LOS ANGELES', { turnout_oth: 1000 }),
+    // Traced (row + state_total) erratum: Comanche is excluded, clean sibling Harris stays included!
+    mkRow('TX', '48093', '4809300000', 'COMANCHE COUNTY', { turnout_prov: 1000 }),
+    mkRow('TX', '48201', '4820100000', 'HARRIS COUNTY', { turnout_ed: 200, turnout_ev: 800 }),
     mkRow('CO', '08999', '0899900000', 'MISSING OFFICE', { turnout_mail: 1000 }),
   ];
   const store = buildCoreStoreFromTables({
     dimStates: [
       { State_Abbr: 'CO', state_fips: '08', state_full: 'Colorado', is_territory: false },
       { State_Abbr: 'CA', state_fips: '06', state_full: 'California', is_territory: false },
+      { State_Abbr: 'TX', state_fips: '48', state_full: 'Texas', is_territory: false },
     ],
-    timeseries: tsRows.slice(0, 6), // Omit MISSING OFFICE so officeByRow lookup fails closed!
+    timeseries: tsRows.slice(0, 8), // Omit MISSING OFFICE so officeByRow lookup fails closed!
     errataRows: [],
     ericTimeline: [],
   });
   const corrections = [
-    { action: 'blank', level: 'row', Year: '2024', State_Abbr: 'CO', FIPSCode: '0800100000', Jurisdiction_Name: 'ADAMS', canonical_geo_id: '08001', columns: 'turnout_allmail' },
-    { action: 'blank', level: 'row', Year: '2024', State_Abbr: 'CO', FIPSCode: '0800500000', Jurisdiction_Name: 'ARAPAHOE', canonical_geo_id: '08005', columns: 'turnout_prov' },
-    { action: 'blank', level: 'row', Year: '2024', State_Abbr: 'CO', FIPSCode: '0801300000', Jurisdiction_Name: 'BOULDER', canonical_geo_id: '08013', columns: 'turnout_ed' },
-    { action: 'blank', level: 'county_total', Year: '2024', State_Abbr: 'CO', FIPSCode: '', Jurisdiction_Name: '', canonical_geo_id: '08041', columns: 'turnout_tot' },
-    { action: 'blank', level: 'state_total', Year: '2024', State_Abbr: 'CA', FIPSCode: '', Jurisdiction_Name: '', canonical_geo_id: 'CA', columns: 'turnout_oth' },
+    { erratum_id: 'CO_ADAMS', action: 'blank', level: 'row', Year: '2024', State_Abbr: 'CO', FIPSCode: '0800100000', Jurisdiction_Name: 'ADAMS', canonical_geo_id: '08001', columns: 'turnout_allmail' },
+    { erratum_id: 'CO_ARAP', action: 'blank', level: 'row', Year: '2024', State_Abbr: 'CO', FIPSCode: '0800500000', Jurisdiction_Name: 'ARAPAHOE', canonical_geo_id: '08005', columns: 'turnout_prov' },
+    { erratum_id: 'CO_BOUL', action: 'blank', level: 'row', Year: '2024', State_Abbr: 'CO', FIPSCode: '0801300000', Jurisdiction_Name: 'BOULDER', canonical_geo_id: '08013', columns: 'turnout_ed' },
+    // Unexplained county_total and state_total blanks (no matching level='row' entry)
+    { erratum_id: 'CO_ELPASO_UNEXP', action: 'blank', level: 'county_total', Year: '2024', State_Abbr: 'CO', FIPSCode: '', Jurisdiction_Name: '', canonical_geo_id: '08041', columns: 'turnout_tot' },
+    { erratum_id: 'CA_UNEXP', action: 'blank', level: 'state_total', Year: '2024', State_Abbr: 'CA', FIPSCode: '', Jurisdiction_Name: '', canonical_geo_id: 'CA', columns: 'turnout_oth' },
+    // Traced TX_2024_COMANCHE-style erratum: row + state_total share erratum_id and column
+    { erratum_id: 'TX_2024_COMANCHE_EARLY_AS_PROVISIONAL', action: 'blank', level: 'row', Year: '2024', State_Abbr: 'TX', FIPSCode: '4809300000', Jurisdiction_Name: 'COMANCHE COUNTY', canonical_geo_id: '48093', columns: 'turnout_prov' },
+    { erratum_id: 'TX_2024_COMANCHE_EARLY_AS_PROVISIONAL', action: 'blank', level: 'state_total', Year: '2024', State_Abbr: 'TX', FIPSCode: '', Jurisdiction_Name: '', canonical_geo_id: 'TX', columns: 'turnout_prov' },
   ];
   const loadRows = (async () => tsRows) as Parameters<typeof waysPeopleVoted>[2];
   const got = await waysPeopleVoted(store, 2024, loadRows, () => corrections);
-  assert.equal(got.covered, 1);
+  // 2 complete (DENVER + HARRIS = 2,000) out of 7 valid-total offices (excludes EL PASO blanked turnout_tot & MISSING OFFICE = 7,000)
+  assert.equal(got.covered, 2000 / 7000);
   assert.deepEqual(got.leftOut, ['California']);
   assert.deepEqual(
     got.bars.map((b) => [b.label, b.formatted]),
     [
-      ['In person on Election Day', '60%'],
-      ['In person before Election Day', '40%'],
+      ['In person before Election Day', '60%'],
+      ['In person on Election Day', '40%'],
     ],
   );
 });

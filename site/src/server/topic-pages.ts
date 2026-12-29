@@ -12,7 +12,7 @@ import {
   MIN_WAIT_ANSWERS,
   sumPairedRatio,
 } from './analytics.js';
-import { blankedNumbers } from './blanked-numbers.js';
+import { blankedNumbers, unexplainedTotalBlanks } from './blanked-numbers.js';
 import {
   boolVal,
   getMetricFromCounty,
@@ -288,11 +288,23 @@ export async function waysPeopleVoted(
     if (st.isTerritory) continue;
     for (const o of store.officesByStateYear.get(`${year}:${st.abbr}`) ?? []) officeByRow.set(o.surveyRow, o);
   }
-  const blanked = blankedNumbers(rows.length ? loadCorrectionsFn() : [], WAYS_COLUMNS);
+  const corrections = rows.length ? loadCorrectionsFn() : [];
+  const blanked = blankedNumbers(corrections, WAYS_COLUMNS);
+  const unexplained = unexplainedTotalBlanks(corrections, WAYS_COLUMNS);
+  const totalBlanksOf = (r: Row, o: NonNullable<ReturnType<typeof officeByRow.get>>) => {
+    const abbr = str(r.State_Abbr).toUpperCase();
+    const county = o.countyFips ?? normalizeFips(r.county_fips);
+    return {
+      stateU: unexplained(year, abbr),
+      countyU: /^\d{5}$/.test(county) ? unexplained(year, county) : null,
+    };
+  };
   const count = (r: Row, ...keys: string[]) => keys.reduce((total, k) => total + Math.max(0, cleanNumeric(r[k]) ?? 0), 0);
   const totalOf = (r: Row) => {
     const o = officeByRow.get(officeRow(r));
-    if (!o || o.heldInState.has('ballots')) return 0;
+    if (!o || o.heldInState.has('ballots') || blanked.onRow(r).has('turnout_tot')) return 0;
+    const { stateU, countyU } = totalBlanksOf(r, o);
+    if (stateU.has('turnout_tot') || countyU?.has('turnout_tot')) return 0;
     return o.ballots ?? count(r, 'turnout_tot');
   };
   const usable = rows.filter((r) => {
@@ -305,14 +317,12 @@ export async function waysPeopleVoted(
       o.heldInState.has('mail_returned') ||
       o.heldInState.has('mail')
     ) return false;
-    const abbr = str(r.State_Abbr).toUpperCase();
-    const county = o.countyFips ?? normalizeFips(r.county_fips);
     if (blanked.onRow(r).size > 0) return false;
-    if (/^\d{5}$/.test(county) && blanked.inTotal(year, county).size > 0) return false;
-    if (blanked.inTotal(year, abbr).size > 0) return false;
+    const { stateU, countyU } = totalBlanksOf(r, o);
+    if (stateU.size > 0 || (countyU !== null && countyU.size > 0)) return false;
     return true;
   });
-  const all = usable.reduce((total, r) => total + totalOf(r), 0);
+  const all = rows.reduce((total, r) => total + totalOf(r), 0);
 
   const ways = [
     { label: 'In person on Election Day', keys: ['turnout_ed'] },

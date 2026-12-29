@@ -238,9 +238,13 @@ export function applyK11CureSuppression(
       }
     }
 
-    // Never leave a single unsuppressed residual sibling in a stratum that already has upstream-suppressed rows.
-    if (upstreamSuppressedCount > 0 && suppressed.filter((s) => !s).length === 1) {
-      suppressed[suppressed.findIndex((s) => !s)] = true;
+    // Never leave exactly one hidden row (County_Total - sum(visible) recovers it) or a single
+    // unsuppressed residual sibling in a stratum that already has upstream-suppressed rows.
+    if (
+      (upstreamSuppressedCount === 1 && suppressed.every((s) => !s)) ||
+      (upstreamSuppressedCount > 0 && suppressed.filter((s) => !s).length === 1)
+    ) {
+      suppressed.fill(true);
     }
 
     const anyLeaky = RAW_AND_COMPLEMENT_CHECKS.some((check) => {
