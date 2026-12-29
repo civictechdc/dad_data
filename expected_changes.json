@@ -1352,7 +1352,7 @@
     ]
   },
   "survey_changed_values": {
-    "base": "46c5112367bc2b85e4bd18ae153c9ad7c8bd472ec27073dce5001785306d3b1b",
+    "base": "95bc4b1802f14a1029242fa2221103d50b796c695db50f7e7f77c4339aae4846",
     "file": "2c50e8a7dcb9362c0eb59e68614440750510553383f077d544a6b9faa8484cb2",
     "accept": [
       {
@@ -1431,40 +1431,10 @@
         "rule": "IMPACT-DATA-CHANGED",
         "column": "evidence",
         "group": {
-          "Year": 2012,
-          "State_Abbr": "ME"
-        },
-        "reason": "These offices have no code in the survey. The old text compared them with all offices of the state that have none, so it doesn't fit (#153).",
-        "max_affected": 1
-      },
-      {
-        "rule": "IMPACT-DATA-CHANGED",
-        "column": "evidence",
-        "group": {
-          "Year": 2012,
-          "State_Abbr": "NH"
-        },
-        "reason": "These offices have no code in the survey. The old text compared them with all offices of the state that have none, so it doesn't fit (#153).",
-        "max_affected": 1
-      },
-      {
-        "rule": "IMPACT-DATA-CHANGED",
-        "column": "evidence",
-        "group": {
           "Year": 2016,
           "State_Abbr": "MA"
         },
         "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#162).",
-        "max_affected": 1
-      },
-      {
-        "rule": "IMPACT-DATA-CHANGED",
-        "column": "evidence",
-        "group": {
-          "Year": 2012,
-          "State_Abbr": "VA"
-        },
-        "reason": "These offices have no code in the survey. The old text compared them with all offices of the state that have none, so it doesn't fit (#153).",
         "max_affected": 1
       },
       {
