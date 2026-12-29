@@ -3,6 +3,7 @@
 import { computeQuantiles } from './analytics.js';
 import { QUESTION_BY_SLUG } from './questions.js';
 import { questionPath, TOPIC_BY_SLUG, topicOfQuestion, type TopicMeta } from './topics.js';
+import type { CheckItem, FindingDetail } from './types.js';
 
 /**
  * The method's cut-offs, in one place. Sentences that mention a cut-off read it from here.
@@ -60,3 +61,24 @@ export function pageOf(slug: string): { slug: string; title: string; shortDesc: 
 
 export const isPresent = (v: number | null): v is number => v !== null;
 export const median = (vals: Array<number | null>): number | null => computeQuantiles(vals)?.median ?? null;
+
+/** The same explanation on every finding page. */
+export const CHECKS_GLOSSARY = {
+  term: 'Checks agree',
+  plain:
+    'Comparisons with other places, other years or other records point the same way. Many use the same federal survey, so they cannot rule out a mistake in what an office reported.',
+};
+
+/** Marks a check that uses a record other than the one the headline comes from. */
+export const fromAnotherRecord = (check: CheckItem): CheckItem => ({ ...check, outside: true });
+
+/** The counts shown with a finding. Only its checks are counted, never what the headline itself is based on. */
+export function countChecks(checks: CheckItem[]): Pick<FindingDetail, 'checksAgree' | 'checksTotal' | 'checksNoData' | 'outsideAgree'> {
+  const agreeing = checks.filter((c) => c.agrees);
+  return {
+    checksAgree: agreeing.length,
+    checksTotal: checks.length,
+    checksNoData: checks.filter((c) => c.verdict === 'no_data').length,
+    outsideAgree: agreeing.filter((c) => c.outside).length,
+  };
+}

@@ -59,6 +59,8 @@ export interface CheckItem {
   source: string;
   verdict: CheckVerdict;
   agrees: boolean;
+  /** Uses a record other than the one the headline comes from. */
+  outside?: boolean;
   plainSummary: string;
   technicalDetail: string;
 }
@@ -69,6 +71,11 @@ export interface ContextNote {
   source: string;
   plainSummary: string;
   technicalDetail: string;
+}
+
+/** Part of the headline's own number. `standsOut` is true when that part is unusual too. */
+export interface BasisNote extends ContextNote {
+  standsOut?: boolean;
 }
 
 export interface FindingAction {
@@ -106,6 +113,14 @@ export interface FindingCardSummary {
   year: number;
   checksAgree: number;
   checksTotal: number;
+  /** Checks with nothing to compare. They neither agree nor disagree, so the count says so. */
+  checksNoData: number;
+  /** False for a page we keep though too few checks agree. Set once the findings are ranked. */
+  listed?: boolean;
+  /** Agreeing checks that use a record other than the one the headline comes from. */
+  outsideAgree: number;
+  /** Abbreviations of every state the finding is about. */
+  statesNamed: string[];
   status: PeerStatus;
   statusLabel: string;
   headlineNumber: string;
@@ -173,6 +188,8 @@ export interface FindingDetail extends FindingCardSummary {
     }>;
   };
   stateMultiples?: StateMultiplesSection;
+  /** The headline's own comparison and the parts of its number. Shown, never counted. */
+  basis: BasisNote[];
   checks: CheckItem[];
   context: ContextNote[];
   unknowns: string[];
@@ -577,6 +594,8 @@ export interface InconsistentNumber {
   others: Array<{ label: string; value: string; /** The page that has this number. */ path?: string }>;
   /** The same office's number in each of its other surveys. */
   years?: Array<{ year: number; value: string; path: string }>;
+  /** The lowest and highest of those, for a one-line summary. */
+  range?: { value: string; surveys: string };
 }
 
 /** A file that a box's numbers come from. */
@@ -795,6 +814,8 @@ export interface StateDetailResponse {
   unusual: UnusualNumbers | null;
   /** The state's own totals that are unusual, apart from those of its offices. */
   unusualTotal: UnusualNumbers | null;
+  /** Said above the state's findings: where the state itself stands, and when no single county is listed. */
+  findingsNote: string | null;
   districts: DistrictSummary[];
   measures: StateMeasureCompare[];
   /** Turnout of eligible citizens and of voting-age citizens, where the state has them. Two states can only be compared on the same one. */

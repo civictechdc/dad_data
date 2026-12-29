@@ -43,7 +43,7 @@ export function TopicsIndexPage() {
         {SHOW_LIVE_WAIT_TIMES && (
           <p className="mt-8 mb-0 text-[16px]">
             <Link to="/wait-times" className="font-semibold text-[var(--blue)] underline">
-              How long are the lines right now?
+              Where can I see live wait times?
             </Link>
           </p>
         )}

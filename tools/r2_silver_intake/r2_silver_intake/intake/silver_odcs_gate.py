@@ -19,6 +19,7 @@ from loguru import logger
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from r2_silver_intake.intake.path_safety import is_safe_dir, run_checked_cli, safe_files
 from r2_silver_intake.io_utils import write_text_atomic
 
 CONTRACTS_DIR: Path = Path(__file__).resolve().parent / "contracts"
@@ -178,13 +179,29 @@ def load_silver_contracts(contracts_dir: Path | None = None) -> dict[str, dict[s
 
 
 def _resolve_silver_v1_root(silver_v1_root: Path | str) -> Path:
-    root = Path(silver_v1_root).resolve()
+    root = Path(silver_v1_root).absolute()
     nested = root / "silver" / "v1"
     return (
         root
-        if any((root / f).is_dir() for f in SILVER_FAMILIES)
-        else (nested if nested.is_dir() else root)
+        if any(is_safe_dir(root / f) for f in SILVER_FAMILIES)
+        else (nested if is_safe_dir(nested) else root)
     )
+
+
+def silver_family_files(
+    root: Path, targets: Sequence[SilverFamilyTarget] = SILVER_FAMILY_TARGETS
+) -> dict[str, list[Path]]:
+    """Use the same checked family inputs for release discovery and the quality gate."""
+    files = {
+        subdir: safe_files(root / subdir, recursive=False, missing_ok=True)
+        for subdir in dict.fromkeys(t.subdir for t in targets)
+    }
+    return {
+        t.target_id: [
+            p for p in files[t.subdir] if not p.name.startswith("_") and p.match(t.file_glob)
+        ]
+        for t in targets
+    }
 
 
 def _build_ddk_catalog_documents(
@@ -505,16 +522,7 @@ def run_silver_odcs_quality_gate(
     dialect = runner._dialect_for_engine(engine_name)
 
     # Discover files BEFORE compiling so multi-file column_types cover every matched Parquet.
-    paths_by_target = {
-        t.target_id: sorted(
-            p.resolve()
-            for p in (root / t.subdir).glob(t.file_glob)
-            if p.is_file() and not p.name.startswith("_")
-        )
-        if (root / t.subdir).is_dir()
-        else []
-        for t in targets
-    }
+    paths_by_target = silver_family_files(root, targets)
     family_reports: dict[str, dict[str, Any]] = {
         fam: dict(
             **_empty_stats(),
@@ -752,4 +760,4 @@ def main(argv: Sequence[str] | None = None) -> None:
 
 
 if __name__ == "__main__":
-    main()
+    run_checked_cli(main)

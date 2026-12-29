@@ -12,6 +12,7 @@ import siteTableCorrectionsCsv from '../data/table_corrections.csv?raw';
 import surveyFilesCsv from '../data/survey_files.csv?raw';
 import errataCsv from '../../../answers/assets/upstream_errata.csv?raw';
 import feeds from '../data/feeds.json';
+import officesAsked from '../data/offices_asked.json';
 import { parseCsv } from '../csv-parse';
 import type { FeedRegistry } from '../normalize';
 import { tableKey, type DdkCatalogState } from '../server/catalog';
@@ -34,6 +35,7 @@ export const loadCertifiedResults = () => parseCsv(certifiedCsv);
 export const loadSurveyFiles = () => parseCsv(surveyFilesCsv);
 export const loadCheckTests = () => parseCsv(checkTestsCsv);
 export const loadStateFiles = () => parseCsv(stateFilesCsv);
+export const loadOfficesAsked = (): unknown => officesAsked;
 export const loadEricTimeline = () => parseCsv(ericCsv);
 export function loadSiteTableCorrections() {
   return parseCsv(siteTableCorrectionsCsv);

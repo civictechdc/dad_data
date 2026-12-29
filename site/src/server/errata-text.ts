@@ -189,7 +189,7 @@ const COLUMN_WORDS: Record<string, string> = {
   remov_death: 'voters removed because they died',
   remov_incomp: 'voters removed because they were declared incompetent to vote',
   remov_moved: 'voters removed because they moved',
-  remov_novote: 'voters removed for not voting',
+  remov_novote: 'voters removed after no reply and no vote',
   remov_oth1: 'voters removed for another reason',
   remov_oth3: 'voters removed for another reason',
   remov_tot: 'voters taken off the list',

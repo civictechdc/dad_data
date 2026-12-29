@@ -1,6 +1,6 @@
 # Recurring Expert `/swarm` Mission Charter
 
-Operating charter for the persistent, recurring **16-worker `dad_data` Expert Refactor & Context Swarm**.
+Operating charter for the persistent, recurring **17-worker `dad_data` Expert Refactor & Context Swarm**.
 
 > **Mission:** Reuse long-lived domain experts across waves so each pod builds deep mastery over its slice of `dad_data`, `site/`, CI/infra, and sibling `eavs_clc`, ships verified bug fixes and evolutionary refactors, keeps CI fast and green via `/etl-workflow`, eliminates custom `eavs_clc` fork drift, and keeps `docs/context/` concise enough for fresh contributors or agents to ramp up in under 60 seconds.
 
@@ -34,10 +34,11 @@ Workers remain alive (`waiting` costs zero idle tokens) and are reused across wa
 | `expert-eavs-upstream` | `share` | Sibling `$HOME/Work/eavs_clc` upstream-PR audits/branches (never push unasked); coordinates `dad_data` migrations via `tk` tickets (`eavs-migration`, `eavs-upstream`) with owning pods → `docs/context/eavs-upstream.md` |
 | `expert-devops-infra` | `share` | `.github/workflows/**`, `.github/actions/**`; live GitHub Actions (`gh`) failure triage/repair + cross-repo `/etl-workflow` resource, caching, and artifact-lifetime efficiency audits (routes non-`.github/**` pipeline fixes via `tk` `ci`/`refactor`) → `docs/context/devops-infra.md` |
 
-### 9 Cross-Cutting, Verification & Ops Specialists
+### 10 Cross-Cutting, Verification & Ops Specialists
 
 | Member | Workspace | Role & Exclusive Write Ownership |
 | --- | --- | --- |
+| `expert-r2-corpora` | `share` | Surveys all live Cloudflare R2 buckets + `$HOME/Work/corpora` (incl. `non-spicyregs`) & civic raw mirrors for unintegrated data, diagnoses blockers, files deduplicated `r2-corpora` `tk` tickets, uploads unique non-PII civic raw datasets to private `dad-spicygov-raw` (`R2Client` + `assert_no_private_leaks`), and executes SHA-256/zero-ref-verified duplicate/dead cleanups with `$HOME/.cache/dad-data-r2-corpora/ledger.jsonl` receipts → `docs/context/r2-corpora.md` |
 | `expert-juice` | `share` | Policy read-only across repo; hunts unwired high-value surface gaps → `docs/context/juice.md` (`tk` tickets only) |
 | `expert-steal` | `share` | Policy read-only across repo; cross-pod bug-twin & pattern harvester → `docs/context/steal.md` (`tk` tickets only) |
 | `expert-graph-explorer` | `share` | Policy read-only over public/Ring-0 data & code; runs `fast-search` / `fast-graph` with online FDR (`InteractiveRadarSession`) → `docs/context/graph-explorer.md` + `graph-insights` `tk` tickets |

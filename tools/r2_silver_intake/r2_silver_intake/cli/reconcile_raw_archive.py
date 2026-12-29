@@ -33,6 +33,7 @@ from r2_silver_intake.cli import (
     sha256_and_md5_file,
     verify_etag_and_size,
 )
+from r2_silver_intake.intake.path_safety import run_checked_cli, safe_files
 
 EXCLUDED_SCRATCH_JSONS = frozenset(
     {
@@ -198,8 +199,8 @@ def load_fetch_report_items(
                 k = _report_dict_key(rec)
                 items_by_key[k] = _merge_report_entry(items_by_key.get(k), rec)
 
-    if scratch_dir and scratch_dir.is_dir():
-        for jp in sorted(scratch_dir.glob("*.json")):
+    if scratch_dir is not None:
+        for jp in safe_files(scratch_dir, "*.json", recursive=False, missing_ok=True):
             if jp.name in EXCLUDED_SCRATCH_JSONS:
                 continue
             try:
@@ -227,23 +228,18 @@ def _scan_local_assets(
     receipt_raw_shas: set[str] = set()
 
     roots: list[tuple[Path, str]] = []
-    if eavs_data_dir and eavs_data_dir.is_dir():
-        if (eavs_data_dir / "raw").is_dir():
-            roots.append((eavs_data_dir / "raw", "raw/core-and-tier-a/raw"))
+    if eavs_data_dir is not None:
+        roots.append((eavs_data_dir / "raw", "raw/core-and-tier-a/raw"))
         usda = eavs_data_dir / "external" / "usda_ers" / "raw"
-        if usda.is_dir():
-            roots.append((usda, "raw/core-and-tier-a/external/usda_ers/raw"))
-    if corpora_root and corpora_root.is_dir():
-        big_h = corpora_root / "eavs_big_harvests"
-        if big_h.is_dir():
-            roots.append((big_h, "LOCAL_HARVEST"))
+        roots.append((usda, "raw/core-and-tier-a/external/usda_ers/raw"))
+    if corpora_root is not None:
+        roots.append((corpora_root / "eavs_big_harvests", "LOCAL_HARVEST"))
         hud = corpora_root / "hud-usps-crosswalks-2026q3"
-        if hud.is_dir():
-            roots.append((hud, "companions-cache/hud-usps-crosswalks-2026q3"))
+        roots.append((hud, "companions-cache/hud-usps-crosswalks-2026q3"))
 
     for root, prefix in roots:
-        for fp in sorted(root.rglob("*")):
-            if not fp.is_file() or fp.name in {".DS_Store", ".gitkeep"}:
+        for fp in safe_files(root, missing_ok=True):
+            if fp.name in {".DS_Store", ".gitkeep"}:
                 continue
             rel = fp.relative_to(root).as_posix()
             if prefix == "LOCAL_HARVEST":
@@ -976,4 +972,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    run_checked_cli(main)

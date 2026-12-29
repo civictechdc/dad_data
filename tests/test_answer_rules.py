@@ -1,8 +1,10 @@
 """The answer tables' rules find mistakes made on purpose, and every contract fits its table."""
 
+from contextlib import closing
 import csv
 import json
 from pathlib import Path
+import sqlite3
 
 from ddk.odcs_sql_counters import row_rule
 from ddk.odcs_sql_runner import evaluate_catalog_quality
@@ -312,6 +314,96 @@ def test_each_answer_names_a_table_and_rule_and_gives_a_reason():
             assert answer["rule"] in rules and answer["reason"].endswith("."), answer
             assert set(answer["table"].split()) <= answers.CONTRACTS.keys() | {"all"}, answer
             assert all(answer[column].split() for column in answers.REASON_LISTS), answer
+
+
+def test_each_reason_names_a_column_or_place_in_its_table():
+    reasons = answers.given_reasons()
+    columns = {t: {c["name"] for c in answers.contract_columns(t)} for t in reasons.table.unique()}
+    place_rules = {
+        "every_county",
+        "places_still_there",
+        "place_fits_its_past",
+        "mail_rejections_fit",
+        "removals_fit",
+    }
+    # SQLite uses the same column names as DocSpec for the VALUES in dim_state.
+    states = answers.TABLES["dim_state"].read_text(encoding="utf-8")
+    with closing(sqlite3.connect(":memory:")) as con:
+        fips = dict(con.execute(f'SELECT "State_Abbr", state_fips FROM ({states})'))
+    for row in reasons.itertuples():
+        if row.item == "all":
+            continue
+        if row.rule not in place_rules:
+            assert row.item in columns[row.table], row
+            continue
+        place = next(name for name in answers.PLACES if name in columns[row.table])
+        if place in {"cd_geoid", "county_fips_2022"}:
+            assert row.item.startswith(fips[row.state_abbr]), row
+            assert len(row.item) == (4 if place == "cd_geoid" else 5), row
+        elif place == "State_Abbr":
+            assert row.item == row.state_abbr, row
+        elif place == "FIPSCode":
+            assert row.item.isdecimal(), row
+        elif place == "canonical_geo_id" and row.state_abbr == "WI":
+            assert row.item.startswith("WI_"), row
+
+
+@pytest.mark.parametrize(("m6_used", "m6_unused"), [("b", "a"), ("a", "b")])
+def test_unused_reasons_finds_crossed_pairs_on_the_same_line(tmp_path, m6_used, m6_unused):
+    path = tmp_path / "checked_answers.csv"
+    path.write_text(
+        "rule,table,years,state_abbr,item,reason\nmissing,m2 m6,2024,CT,a b,Checked.\n",
+        encoding="utf-8",
+    )
+    rows = f"""SELECT * FROM (VALUES ('m2', 2024, 'CT', 'a'), ('m6', 2024, 'CT', '{m6_used}'))
+              AS t ("table", "Year", "State_Abbr", item)"""
+    other = """SELECT 'm2' AS "table", 2024 AS "Year", 'CT' AS "State_Abbr", 'b' AS item"""
+    with duckdb.connect() as con:
+        got = answers.unused_reasons(
+            con, [("missing", rows), ("other", other)], reasons=answers.given_reasons(path)
+        )
+    assert got == [
+        "checked_answers.csv line 2: nothing needs missing m2 2024 CT b",
+        f"checked_answers.csv line 2: nothing needs missing m6 2024 CT {m6_unused}",
+    ]
+
+
+def test_unused_reasons_warns_once_per_line_for_repeated_tokens(tmp_path):
+    path = tmp_path / "checked_answers.csv"
+    path.write_text(
+        "rule,table,years,state_abbr,item,reason\n"
+        "missing,m2,2024,CT,a b b,Checked.\n"
+        "missing,m2 m6,2024,CT,a b b,Checked.\n",
+        encoding="utf-8",
+    )
+    rows = """SELECT *, 2024 AS "Year", 'CT' AS "State_Abbr"
+              FROM (VALUES ('m2', 'a'), ('m6', 'a'), ('m6', 'b')) AS t ("table", item)"""
+    with duckdb.connect() as con:
+        got = answers.unused_reasons(con, [("missing", rows)], reasons=answers.given_reasons(path))
+    assert got == [
+        "checked_answers.csv line 2: nothing needs b in item",
+        "checked_answers.csv line 3: nothing needs missing m2 2024 CT b",
+    ]
+
+
+def test_unused_reasons_matches_wildcards_and_each_listed_year(tmp_path):
+    path = tmp_path / "checked_answers.csv"
+    path.write_text(
+        "rule,table,years,state_abbr,item,reason\n"
+        "missing,m2,all,HI,all,Checked.\n"
+        "missing,m6,2020 2022 2024,all,b,Checked.\n",
+        encoding="utf-8",
+    )
+    rows = """SELECT * FROM (VALUES ('m2', 2024, 'HI', 'a'), ('m6', 2020, 'CT', 'b'),
+              ('m6', 2022, 'MI', 'b'), ('m6', 2024, 'AL', 'b'))
+              AS t ("table", "Year", "State_Abbr", item)"""
+    reasons = answers.given_reasons(path)
+    with duckdb.connect() as con:
+        assert answers.unused_reasons(con, [("missing", rows)], reasons=reasons) == []
+        fewer = rows + ' WHERE "Year" <> 2022'
+        assert answers.unused_reasons(con, [("missing", fewer)], reasons=reasons) == [
+            "checked_answers.csv line 3: nothing needs 2022 in years"
+        ]
 
 
 STATE_TABLE, COUNTY_TABLE = "mart_1_turnout_residual_votes", "mart_4_polling_access_voter_exp"

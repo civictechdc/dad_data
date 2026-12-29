@@ -50,10 +50,11 @@ from r2_silver_intake.cli.normalize_r2_silver import (
     TABULAR_INDEX_ARROW_SCHEMA,
     TABULAR_INDEX_COLUMNS,
 )
+from r2_silver_intake.intake.path_safety import is_safe_dir, run_checked_cli, safe_files
 from r2_silver_intake.intake.registry import canonical_header_sig
 from r2_silver_intake.intake.silver_odcs_gate import (
-    SILVER_FAMILY_TARGETS,
     run_silver_odcs_quality_gate,
+    silver_family_files,
 )
 from r2_silver_intake.intake.writers import write_silver_parquet
 
@@ -1355,14 +1356,15 @@ def _merge_live_cluster_indexes(
     merged_families: list[str] = []
     for family in ("tabular", "excel", "tar_bundle"):
         fdir = silver_v1_root / family
-        if not fdir.is_dir():
+        if not is_safe_dir(fdir):
             continue
         idx_pq = fdir / f"_{family}_cluster_index.parquet"
         idx_key = f"silver/v1/{family}/_{family}_cluster_index.parquet"
         if idx_key not in existing_objects:
             continue
-        if not idx_pq.is_file():
-            if any(p.name != idx_pq.name for p in fdir.glob("*.parquet")):
+        parquets = safe_files(fdir, "*.parquet", recursive=False)
+        if idx_pq not in parquets:
+            if parquets:
                 raise ValueError(
                     f"Cannot merge live cluster index for {family}: staged Parquets exist "
                     f"and {idx_key} is live, but local {idx_pq.name} is missing."
@@ -1689,13 +1691,7 @@ def _commit_catalog_manifest(
 
 
 def _has_odcs_family_parquets(silver_v1_root: Path) -> bool:
-    for target in SILVER_FAMILY_TARGETS:
-        subdir = silver_v1_root / target.subdir
-        if subdir.is_dir() and any(
-            p.is_file() and not p.name.startswith("_") for p in subdir.glob(target.file_glob)
-        ):
-            return True
-    return False
+    return any(silver_family_files(silver_v1_root).values())
 
 
 def _write_table_shards(
@@ -1788,7 +1784,7 @@ def shard_oversized_parquets(
     below Cloudflare R2 REST API v4's single-PUT ceiling with single-part MD5 verification.
     """
     sharded: list[dict[str, Any]] = []
-    for pq_path in sorted(root.rglob("*.parquet")):
+    for pq_path in safe_files(root, "*.parquet"):
         if pq_path.name.startswith("_"):
             continue
         orig_sz = pq_path.stat().st_size
@@ -1905,10 +1901,10 @@ def rebuild_cluster_indexes(
     rebuilt: dict[str, int] = {}
     for family in ("tabular", "excel", "tar_bundle"):
         fdir = silver_v1_root / family
-        if not fdir.is_dir():
+        if not is_safe_dir(fdir):
             continue
         rows: list[dict[str, Any]] = []
-        for pq_path in sorted(fdir.glob("*.parquet")):
+        for pq_path in safe_files(fdir, "*.parquet", recursive=False):
             if pq_path.name.startswith("_"):
                 continue
             sha_hex, _, sz = sha256_and_md5_file(pq_path)
@@ -2054,7 +2050,7 @@ def build_final_silver_catalog(
     derived_rows = 0
     derived_bytes = 0
 
-    for pq_path in sorted(silver_v1_root.rglob("*.parquet")):
+    for pq_path in safe_files(silver_v1_root, "*.parquet"):
         rel = pq_path.relative_to(silver_v1_root).as_posix()
         family = rel.split("/", 1)[0] if "/" in rel else "root"
         silver_key = f"silver/v1/{rel}"
@@ -2204,31 +2200,23 @@ def build_final_silver_catalog(
 
 
 def _stage_dry_run_silver_tree(src_root: Path, dst_root: Path) -> None:
-    """Mirror ``src_root`` into a temp directory without allowing mutation of source files.
+    """Stage checked inputs without symlinks or writes through to the source.
 
-    Cluster index Parquets (and their receipts) are copied so simulated index merges can
-    overwrite them freely; all other files are symlinked (falling back to copy on OS error)
-    so dry-run merge simulations stay lightweight on large Silver trees.
+    Only link data Parquets, which sharding reads and unlinks. Copy mutable
+    indexes, receipts and scratch files, and copy across filesystem boundaries.
     """
+    files = safe_files(src_root)
+    if safe_files(dst_root, missing_ok=True):
+        raise ValueError("Dry-run staging directory must be empty")
     dst_root.mkdir(parents=True, exist_ok=True)
-    for src_path in sorted(src_root.rglob("*")):
-        rel = src_path.relative_to(src_root)
-        dst_path = dst_root / rel
-        if src_path.is_dir():
-            dst_path.mkdir(parents=True, exist_ok=True)
-            continue
-        dst_path.parent.mkdir(parents=True, exist_ok=True)
-        is_cluster_idx = src_path.name.startswith("_") and (
-            src_path.name.endswith("_cluster_index.parquet")
-            or src_path.name.endswith("_cluster_index.parquet.sha256.json")
-        )
-        if is_cluster_idx:
-            shutil.copy2(src_path, dst_path)
-            continue
-        try:
-            dst_path.symlink_to(src_path.resolve())
-        except OSError:
-            shutil.copy2(src_path, dst_path)
+    for src in files:
+        dst = dst_root / src.relative_to(src_root)
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        if src.suffix == ".parquet" and not src.name.startswith("_"):
+            with contextlib.suppress(OSError):
+                dst.hardlink_to(src)
+                continue
+        shutil.copy2(src, dst)
 
 
 def _build_catalog_with_optional_live_merge(
@@ -2385,7 +2373,7 @@ def publish_silver_release(
             sim_td = stack.enter_context(
                 tempfile.TemporaryDirectory(prefix="silver_dry_run_merge_")
             )
-            effective_root = Path(sim_td) / "silver_v1"
+            effective_root = Path(sim_td).resolve(strict=True) / "silver_v1"
             _stage_dry_run_silver_tree(silver_v1_root, effective_root)
 
         # 3. Auto-shard oversized Parquets and rebuild family cluster indexes.
@@ -2447,7 +2435,7 @@ def publish_silver_release(
                 dry_existing = {obj.key: obj for obj in client.list_objects(prefix="silver/v1/")}
                 dry_staged_keys = {
                     f"silver/v1/{p.relative_to(effective_root).as_posix()}"
-                    for p in sorted(effective_root.rglob("*.parquet"))
+                    for p in safe_files(effective_root, "*.parquet")
                 }
                 dry_staged_base_keys = _compute_staged_base_keys(dry_staged_keys)
                 if catalog_key in dry_pre_manifests:
@@ -2555,7 +2543,7 @@ def publish_silver_release(
     existing = {obj.key: obj for obj in client.list_objects(prefix="silver/v1/")}
     staged_keys = {
         f"silver/v1/{p.relative_to(silver_v1_root).as_posix()}"
-        for p in sorted(silver_v1_root.rglob("*.parquet"))
+        for p in safe_files(silver_v1_root, "*.parquet")
     }
     staged_base_keys = _compute_staged_base_keys(staged_keys)
 
@@ -2616,7 +2604,7 @@ def publish_silver_release(
     upload_tasks: list[tuple[str, str, Path | bytes]] = []
     expected_silver: dict[str, tuple[int, str]] = {}
 
-    for pq_path in sorted(silver_v1_root.rglob("*.parquet")):
+    for pq_path in safe_files(silver_v1_root, "*.parquet"):
         rel = pq_path.relative_to(silver_v1_root).as_posix()
         silver_key = f"silver/v1/{rel}"
         pq_sha, pq_md5, pq_sz = sha256_and_md5_file(pq_path)
@@ -2913,8 +2901,8 @@ def publish_silver_private_enclave(
     plus snapshot + CAS/ETag-guarded ``manifests/silver_private_catalog.v1.json`` and verifies
     live R2 ETag/size + per-family SHA-256 readback.
     """
-    if not silver_private_v1_root.is_dir():
-        raise FileNotFoundError(f"silver_private/v1 root missing: {silver_private_v1_root}")
+    if not is_safe_dir(silver_private_v1_root):
+        raise FileNotFoundError("silver_private/v1 root missing")
 
     catalog_key = "manifests/silver_private_catalog.v1.json"
     bucket = getattr(client, "bucket", DEFAULT_RAW_BUCKET)
@@ -2954,7 +2942,7 @@ def publish_silver_private_enclave(
     total_rows = 0
     total_bytes = 0
 
-    for pq_path in sorted(silver_private_v1_root.rglob("*.parquet")):
+    for pq_path in safe_files(silver_private_v1_root, "*.parquet"):
         rel = pq_path.relative_to(silver_private_v1_root).as_posix()
         family = rel.split("/", 1)[0] if "/" in rel else "root"
         silver_key = f"silver_private/v1/{rel}"
@@ -3415,4 +3403,4 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    run_checked_cli(main)

@@ -42,8 +42,16 @@ WITH reports AS (
   -- Where the number of registered voters is missing or left out, the ballots cast show how small the place is.
   SELECT o.*, coalesce(eavs_regist_tot, eavs_turnout_tot) AS voters, n.* EXCEPT ("Year", "State_Abbr", canonical_geo_id), l.vra_sec203_mcd_language_count,
          coalesce(e.pollworker_floor, false) AS pollworker_floor,
-         f.any_error IS TRUE OR e.any_error IS TRUE OR e.pollworker_floor IS TRUE AS has_upstream_errata_flag,
-         f.registration_error IS TRUE AS registration_error, f.any_error IS TRUE AND c.pollworker_swap IS TRUE AS pollworker_swap,
+         f.any_error IS TRUE OR e.any_error IS TRUE OR e.pollworker_floor IS TRUE
+           OR c.turnout_error IS TRUE OR c.mail_swap IS TRUE OR c.registration_error IS TRUE
+           OR c.pollworker_swap IS TRUE AS has_upstream_errata_flag,
+         e.turnout_error IS TRUE OR c.turnout_error IS TRUE OR f.turnout_error IS TRUE AS turnout_error,
+         e.mail_swap IS TRUE OR c.mail_swap IS TRUE OR f.mail_swap IS TRUE AS mail_swap,
+         e.zero_mail_rejections IS TRUE AS zero_mail_rejections,
+         e.zero_removals IS TRUE AS zero_removals,
+         c.registration_error IS TRUE OR f.registration_error IS TRUE AS registration_error,
+         e.pollworker_swap IS TRUE OR c.pollworker_swap IS TRUE OR f.pollworker_swap IS TRUE AS pollworker_swap,
+         e.zero_pollworkers IS TRUE AS zero_pollworkers,
          impossible_mail(eavs_mail_trans_tot, eavs_mail_ret, eavs_mail_count, eavs_mail_rej_tot, eavs_turnout_mail) AS is_impossible,
          (eavs_mail_ret > eavs_mail_trans_tot) IS TRUE AS is_over_sent,
          counted_as_sent(o."Year", o."State_Abbr", eavs_mail_trans_tot, eavs_mail_ret, eavs_mail_count, eavs_mail_rej_tot) AS counted_as_sent,
@@ -61,8 +69,11 @@ WITH reports AS (
   LEFT JOIN verified_voting_dre_audit_2024_jurisdiction w ON w."Year" = o."Year" AND w."State_Abbr" = o."State_Abbr" AND w.fips_10_digit = o.fips_10_digit
   LEFT JOIN languages l ON l.eavs_row_id = o.eavs_row_id
   LEFT JOIN numbers n ON n."Year" = o."Year" AND n."State_Abbr" = o."State_Abbr" AND n.canonical_geo_id = o.canonical_geo_id
+), checked AS (
+  SELECT *, CASE WHEN eavs_pworker_tot >= 1 THEN share(in_person, eavs_pworker_tot) END AS voters_per_worker
+  FROM joined
 )
-SELECT * EXCEPT (voters),
+SELECT * EXCEPT (voters, turnout_error, mail_swap, zero_mail_rejections, zero_removals, zero_pollworkers, voters_per_worker),
        vcu_admin_grain("State_Abbr", "Jurisdiction_Name", geo_resolution) AS vcu_admin_grain,
        geo_resolution = 'multi_county' AS is_multi_county_vcu,
        pollworker_floor AS eavs_pworker_statutory_floor_flag,
@@ -70,15 +81,19 @@ SELECT * EXCEPT (voters),
        (voters < 100) IS TRUE AS das_small_area_risk_flag,
        too_few(voters) OR too_few(eavs_mail_trans_tot) OR too_few(eavs_mail_ret) OR too_few(eavs_prov_tot)
          OR too_few(eavs_prov_outcomes) OR too_few(in_person) AS small_n_suppressed_flag,
-       unless(too_few(voters), proportion(eavs_turnout_tot, eavs_regist_tot)) AS eavs_turnout_rate_registered,
-       unless(too_few(voters) OR too_few(eavs_mail_trans_tot) OR is_impossible OR is_over_sent OR counted_as_sent,
+       unless(too_few(voters) OR turnout_error, proportion(eavs_turnout_tot, eavs_regist_tot)) AS eavs_turnout_rate_registered,
+       unless(too_few(voters) OR too_few(eavs_mail_trans_tot) OR mail_swap OR is_impossible OR is_over_sent OR counted_as_sent,
               proportion(eavs_mail_ret, eavs_mail_trans_tot)) AS eavs_mail_return_rate,
-       unless(too_few(voters) OR too_few(eavs_mail_ret) OR mail_rejections_unsure("Year", "State_Abbr", eavs_mail_trans_tot, eavs_mail_ret, eavs_mail_count, eavs_mail_rej_tot, eavs_turnout_mail),
+       unless(too_few(voters) OR too_few(eavs_mail_ret) OR mail_swap OR zero_mail_rejections
+              OR mail_rejections_unsure("Year", "State_Abbr", eavs_mail_trans_tot, eavs_mail_ret, eavs_mail_count, eavs_mail_rej_tot, eavs_turnout_mail),
               proportion(eavs_mail_rej_tot, eavs_mail_ret)) AS eavs_mail_rejection_rate,
-       unless(too_few(voters) OR registration_error, proportion(eavs_remov_tot, eavs_regist_tot)) AS eavs_purge_rate_tot,
+       unless(too_few(voters) OR registration_error OR zero_removals, proportion(eavs_remov_tot, eavs_regist_tot)) AS eavs_purge_rate_tot,
        unless(too_few(voters) OR too_few(eavs_prov_tot) OR too_few(eavs_prov_outcomes), proportion(eavs_prov_rej, eavs_prov_outcomes)) AS eavs_provisional_rejection_rate,
-       unless(too_few(voters) OR too_few(in_person) OR pollworker_floor OR pollworker_swap OR eavs_pworker_tot < 1,
-              share(in_person, eavs_pworker_tot)) AS eavs_voters_per_pollworker,
+       unless(too_few(voters) OR too_few(in_person) OR pollworker_floor OR pollworker_swap OR zero_pollworkers
+              OR eavs_pworker_tot < 1
+              OR (eavs_turnout_tot > 0 AND in_person / eavs_turnout_tot < 0.02) IS TRUE
+              OR (eavs_pworker_tot <= 5 AND voters_per_worker > 5000) IS TRUE,
+              voters_per_worker) AS eavs_voters_per_pollworker,
        CASE WHEN comptroller_vcu_spend_total_usd IS NOT NULL THEN 'general_admin_proxy' END AS comptroller_vcu_coa_scope_grade,
        vra_sec203_mcd_language_count > 0 AS vra_sec203_mcd_covered,
        -- The New York Times map fills in where the official results have no town.
@@ -86,4 +101,4 @@ SELECT * EXCEPT (voters),
        CASE WHEN medsl_votes IS NULL THEN nyt_votes_dem ELSE medsl_votes_dem END AS precinct_pres_votes_dem,
        CASE WHEN medsl_votes IS NULL THEN nyt_votes_rep ELSE medsl_votes_rep END AS precinct_pres_votes_rep,
        CASE WHEN medsl_votes IS NOT NULL THEN 'medsl_2024_official' WHEN nyt_votes IS NOT NULL THEN 'nyt_2024_pres' END AS precinct_pres_source
-FROM joined
+FROM checked

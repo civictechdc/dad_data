@@ -7,11 +7,12 @@ import { ErrorState, FindingCard, LoadingState, ShowNumbersToggle } from '../com
 import { HomeMap } from '../components/HomeMap';
 import { usePageTitle } from '../site';
 import { useLatest } from '../use-latest';
+import { homeFindings } from '../home-findings';
 import { searchAddress } from '../zip';
 
 const SHORTCUTS = [
   { label: 'Check my county', to: '/places' },
-  { label: 'Will my mail ballot count?', to: '/topics/mail-voting' },
+  { label: 'How often are mail ballots rejected?', to: '/topics/mail-voting' },
   { label: 'What changed in the law?', to: '/topics/laws' },
   { label: 'Browse all the data', to: '/data' },
   { label: 'New here? See how to use this site', to: '/about' },
@@ -25,13 +26,6 @@ const PLACE_KINDS = [
 ];
 
 const LAYER_COLORS = ['var(--orange)', 'var(--blue)', 'var(--ink)'];
-
-/** One finding per topic first, so the front page is not all about one subject. */
-function leadFindings(findings: HomeSummaryResponse['findings'], count: number) {
-  const seen = new Set<string>();
-  const firstOfTopic = findings.filter((f) => !seen.has(f.topicSlug) && seen.add(f.topicSlug));
-  return [...firstOfTopic, ...findings.filter((f) => !firstOfTopic.includes(f))].slice(0, count);
-}
 
 export function HomePage() {
   const navigate = useNavigate();
@@ -54,6 +48,8 @@ export function HomePage() {
   if (error) return <ErrorState message={error} onRetry={load} />;
   if (!data) return <LoadingState message="Loading election records..." />;
 
+  const lead = homeFindings(data.findings);
+
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
     navigate(searchAddress(query));
@@ -71,10 +67,10 @@ export function HomePage() {
               What happened in your local elections?
             </h1>
             <p className="text-[18px] leading-relaxed text-[var(--ink-soft)] m-0 mb-8 max-w-[68ch]">
-              Not who won, but how the election was run. We bring the records together in one place: the
-              federal election survey, state ballot files, the Postal Service, the Census, court
-              records, county budgets and more. Then we compare them, and show you the places and patterns
-              that stand out.
+              Not who won, but how federal elections were run where you live. We bring scattered records
+              together, from the federal election survey to the Postal Service and the courts. We compare
+              each county with others like it, and show what stands out, what was left blank and which
+              numbers conflict.
             </p>
 
             <form
@@ -127,8 +123,9 @@ export function HomePage() {
                 What stands out in the {data.latestYear} election?
               </h2>
               <p className="text-[16px] text-[var(--on-night-muted)] mt-2 mb-0 max-w-[66ch]">
-                The strongest finding from each of three topics. Ranked by how many checks point the same
-                way, not by how big one number is.{' '}
+                {lead.keepsRule
+                  ? 'Two counties with a check from outside the federal survey, and one pattern across states.'
+                  : 'Ranked by how many checks agree, not by how big one number is.'}{' '}
                 <Link to="/how-we-know" className="text-[var(--on-night)] underline">
                   How this works
                 </Link>
@@ -143,7 +140,7 @@ export function HomePage() {
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-            {leadFindings(data.findings, 3).map((f) => (
+            {lead.cards.map((f) => (
               <FindingCard key={f.id} finding={f} dark showNumbers={showNumbers} />
             ))}
           </div>
@@ -225,7 +222,11 @@ export function HomePage() {
               </h2>
               <p className="text-[16px] text-[var(--ink-soft)] mt-2 mb-0 max-w-[68ch]">
                 All {data.datasetCount} tables behind this site are free to download, each with a
-                note on what it holds and what to watch for.
+                note on what it holds and what to watch for. So is our list of{' '}
+                <Link to="/how-we-know#errata" className="text-[var(--blue)] underline">
+                  known errors in the federal survey
+                </Link>
+                .
               </p>
             </div>
             <div className="flex flex-wrap gap-3">
@@ -265,7 +266,7 @@ export function HomePage() {
           {SHOW_LIVE_WAIT_TIMES && data.liveWaitStatus.feedCount > 0 && (
             <p className="mt-8 mb-0 text-[16px]">
               <Link to="/wait-times" className="font-semibold text-[var(--blue)] underline">
-                How long are the lines right now?
+                Where can I see live wait times?
               </Link>{' '}
               <span className="text-[var(--ink-soft)]">
                 {data.liveWaitStatus.activeElection

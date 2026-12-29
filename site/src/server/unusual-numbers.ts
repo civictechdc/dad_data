@@ -85,6 +85,10 @@ function otherYears(store: CoreStore, office: Office, count: Count, path: string
     });
 }
 
+const rangeOf = (o: { lowest: number; highest: number }) => (o.lowest === o.highest ? say(o.lowest) : `${say(o.lowest)} to ${say(o.highest)}`);
+/** Numbers up to nine in words, as in running text. */
+const smallNumber = (n: number) => ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'][n] ?? String(n);
+
 export function describe(found: Unusual[], name: string, files: ComparedFile[] = [], yearsOf?: (count: Count) => InconsistentNumber['years']): UnusualNumbers | null {
   if (!found.length) return null;
   const one = found.length === 1;
@@ -97,8 +101,9 @@ export function describe(found: Unusual[], name: string, files: ComparedFile[] =
       label: label(u.count),
       filed: say(u.number),
       ...(yearsOf && { years: yearsOf(u.count) }),
+      ...(u.others && { range: { value: rangeOf(u.others), surveys: smallNumber(u.others.surveys) } }),
       others: u.others
-        ? [{ label: `In its ${u.others.surveys} other surveys`, value: u.others.lowest === u.others.highest ? say(u.others.lowest) : `${say(u.others.lowest)} to ${say(u.others.highest)}` }]
+        ? [{ label: `In its ${u.others.surveys} other surveys`, value: rangeOf(u.others) }]
         : mixed
           ? [{ label: 'In its other surveys', value: 'See “What we could compare” below' }]
           : [],

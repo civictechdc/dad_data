@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "Court cases about voting from four lists, with marks for emergency orders and for the Purcell rule, which tells courts not to change voting rules close to an election.",
-    "limitations": "The same case can be on more than one list, so count each list on its own. The marks come from words in the publisher's text, so a case can lack one that fits. The Federal Judicial Center extract omits names, circuit codes and disposition codes. It supplies a closing date for terminated cases."
+    "limitations": "The same case can be on more than one list, so count each list on its own. The marks come from words in the publisher's text, so a case can lack one that fits. The Federal Judicial Center extract omits names and docket numbers. It includes circuit and disposition codes when available and a closing date for terminated cases."
   },
   "schema": [
     {
@@ -38,7 +38,7 @@
         {"name": "date_decided", "logicalType": "string", "physicalType": "Utf8", "description": "The day the case was decided or closed, or of its last order, as year-month-day.", "logicalTypeOptions": {"pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}},
         {"name": "effective_date", "logicalType": "string", "physicalType": "Utf8", "description": "The day filed, or for the Supreme Court, decided, as year-month-day.", "logicalTypeOptions": {"pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}, "required": true},
         {"name": "end_date", "logicalType": "string", "physicalType": "Utf8", "description": "The decision, closing or last order date if it falls on or after filing. Empty for Supreme Court Database decisions. A last order need not close a case.", "logicalTypeOptions": {"pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}},
-        {"name": "ends_kind", "logicalType": "string", "physicalType": "Utf8", "description": "What end_date records. Democracy Docket reports a decision and Healthy Elections a last order. Federal trial court cases use fjc_disp_ followed by the disposition code, or terminated when the code is missing.", "logicalTypeOptions": {"pattern": "^(decided|last_order|terminated|fjc_disp_[0-9]+)$"}},
+        {"name": "ends_kind", "logicalType": "string", "physicalType": "Utf8", "description": "What end_date records. Democracy Docket reports a decision and Healthy Elections a last order. Federal trial court cases use fjc_disp_ followed by the disposition code without leading zeros, or terminated when the code is missing.", "logicalTypeOptions": {"pattern": "^(decided|last_order|terminated|fjc_disp_[0-9]+)$"}},
         {"name": "source_type", "logicalType": "string", "physicalType": "Utf8", "description": "The Supreme Court Database lists decisions (court_order). The other three lists track lawsuits (court_case).", "logicalTypeOptions": {"pattern": "^(court_order|court_case)$"}, "required": true},
         {"name": "status", "logicalType": "string", "physicalType": "Utf8", "description": "Case status reported by the tracker (such as filed, decided, active, closed, pending, or terminated)."},
         {"name": "topics", "logicalType": "string", "physicalType": "Utf8", "description": "Election or voting-rights topic labels from the source tracker."},

@@ -6,7 +6,7 @@ import { countyPath } from '../../places';
 import { PlaceText } from '../components/PlaceText';
 import { usePageTitle } from '../site';
 import { useLatest } from '../use-latest';
-import type { CheckVerdict, FindingDetail } from '../../server/types';
+import type { CheckVerdict, ContextNote, FindingDetail } from '../../server/types';
 import { ApiLink } from '../components/ApiLink';
 import {
   ChecksAgree,
@@ -23,6 +23,25 @@ const VERDICTS: Record<CheckVerdict, { label: string; bg: string; fg: string }> 
   differs: { label: 'Differs', bg: 'var(--blue-soft)', fg: 'var(--blue-deep)' },
   no_data: { label: 'No data', bg: 'var(--neutral-tag)', fg: 'var(--ink-soft)' },
 };
+
+/** Facts beside the checks, each with the record it comes from. */
+function Notes({ notes, showNumbers, except }: { notes: readonly ContextNote[]; showNumbers: boolean; except: string | null }) {
+  return (
+    <dl className="dd-card divide-y divide-[var(--line)] m-0">
+      {notes.map((n) => (
+        <div key={n.id} className="p-4 sm:p-5">
+          <dt className="font-mono-data text-[12px] uppercase tracking-wider text-[var(--ink-muted)] mb-1">{n.source}</dt>
+          <dd className="m-0 text-[15px] leading-relaxed">
+            <PlaceText text={n.plainSummary} except={except} />
+            {showNumbers && (
+              <span className="block font-mono-data text-[12px] text-[var(--ink-muted)] mt-2">{n.technicalDetail}</span>
+            )}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
 
 export function FindingDetailPage({
   initialData = null,
@@ -83,9 +102,9 @@ export function FindingDetailPage({
           </nav>
 
           <div className="flex flex-wrap items-center gap-3 mb-3">
-            <span className="eyebrow text-[var(--orange-deep)]">{finding.kindLabel}</span>
+            {finding.listed !== false && <span className="eyebrow text-[var(--orange-deep)]">{finding.kindLabel}</span>}
             {isPlace && <StatusChip status={finding.status} label={finding.statusLabel} />}
-            <ChecksAgree agree={finding.checksAgree} total={finding.checksTotal} />
+            <ChecksAgree finding={finding} />
           </div>
 
           <h1 className="font-serif text-[clamp(30px,4.5vw,44px)] leading-[1.15] font-semibold text-[var(--ink)] m-0 mb-4 max-w-[28ch]">
@@ -207,18 +226,19 @@ export function FindingDetailPage({
         {/* Per-state small multiples ("Did every state follow the pattern?") */}
         {finding.stateMultiples && <StateMultiplesGrid section={finding.stateMultiples} />}
 
-        {/* How sure are we? */}
+        {/* What did we check? */}
         <section aria-labelledby="sure-heading">
           <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
             <h2 id="sure-heading" className="font-serif text-[28px] font-semibold m-0">
-              How sure are we?
+              What did we check?
             </h2>
-            <ChecksAgree agree={finding.checksAgree} total={finding.checksTotal} />
+            <ChecksAgree finding={finding} />
           </div>
           <p className="text-[15px] text-[var(--ink-soft)] m-0 mb-5">
-            One odd number can be a reporting mistake, so we check it other ways. Here,{' '}
-            {finding.checksAgree} of {finding.checksTotal} point the same way.
-            {noData > 0 ? ` For ${noData}, we have too little to go on.` : ''}
+            {isPlace
+              ? "These checks show that the number stands out. They can't rule out a reporting mistake."
+              : "These checks look for the same pattern in other records and other years. They can't show why it happened."}
+            {noData > 0 && finding.checks.length > 1 ? ` We had too little data for ${noData === 1 ? 'one of them' : `${noData} of them`}.` : ''}
           </p>
 
           <ol className="list-none p-0 m-0 space-y-3">
@@ -246,6 +266,16 @@ export function FindingDetailPage({
               </li>
             ))}
           </ol>
+
+          {finding.basis.length > 0 && (
+            <>
+              <h3 className="font-serif text-[19px] font-semibold m-0 mt-8 mb-1">What is the headline based on?</h3>
+              <p className="text-[15px] text-[var(--ink-soft)] m-0 mb-4">
+                A number can't check itself, so we don't count {finding.basis.length === 1 ? 'this' : 'these'}.
+              </p>
+              <Notes notes={finding.basis} showNumbers={showNumbers} except={finding.stateAbbr} />
+            </>
+          )}
         </section>
 
         {finding.context.length > 0 && (
@@ -256,23 +286,7 @@ export function FindingDetailPage({
             <p className="text-[15px] text-[var(--ink-soft)] m-0 mb-4">
               Background for this finding. We don't count these as checks.
             </p>
-            <dl className="dd-card divide-y divide-[var(--line)] m-0">
-              {finding.context.map((n) => (
-                <div key={n.id} className="p-4 sm:p-5">
-                  <dt className="font-mono-data text-[12px] uppercase tracking-wider text-[var(--ink-muted)] mb-1">
-                    {n.source}
-                  </dt>
-                  <dd className="m-0 text-[15px] leading-relaxed">
-                    <PlaceText text={n.plainSummary} except={finding.stateAbbr} />
-                    {showNumbers && (
-                      <span className="block font-mono-data text-[12px] text-[var(--ink-muted)] mt-2">
-                        {n.technicalDetail}
-                      </span>
-                    )}
-                  </dd>
-                </div>
-              ))}
-            </dl>
+            <Notes notes={finding.context} showNumbers={showNumbers} except={finding.stateAbbr} />
           </section>
         )}
 

@@ -469,7 +469,7 @@ export function VendorLedger({ rows, portalCount, grantLinks = [], courtCases = 
         >
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <div>
-              <p className="eyebrow m-0 mb-0.5">Public checkbooks</p>
+              <p className="eyebrow m-0 mb-0.5">From public checkbooks</p>
               <h3 id={cashHeadingId} className="font-serif text-[20px] font-semibold m-0">
                 {model.actualPayments.label}
               </h3>
@@ -491,7 +491,7 @@ export function VendorLedger({ rows, portalCount, grantLinks = [], courtCases = 
         >
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <div>
-              <p className="eyebrow m-0 mb-0.5">Contract limits</p>
+              <p className="eyebrow m-0 mb-0.5">The most a contract allows</p>
               <h3 id={ceilingHeadingId} className="font-serif text-[20px] font-semibold m-0">
                 {model.contractCeilings.label}
               </h3>
@@ -541,7 +541,7 @@ export function VendorLedger({ rows, portalCount, grantLinks = [], courtCases = 
 
       {courtCases.length > 0 && (
         <div className="dd-card p-4 sm:p-5 space-y-2">
-          <h3 className="font-serif text-[18px] font-semibold m-0">Related voting-rights court cases</h3>
+          <h3 className="font-serif text-[18px] font-semibold m-0">Court cases about election funding</h3>
           <ul className="list-none m-0 p-0 divide-y divide-[var(--line)] text-[14px]">
             {courtCases.map((c, idx) => (
               <li key={`${c.title}-${idx}`} className="py-1 flex flex-wrap items-center justify-between gap-2">

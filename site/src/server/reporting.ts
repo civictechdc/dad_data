@@ -3,10 +3,10 @@
 
 import { cleanNumeric, computeQuantiles, erratumMatchesPlace, formatMeasureValue } from './analytics.js';
 import { HIGH_REPORTING_THRESHOLD, LOW_REPORTING_THRESHOLD, MEASURE_SPECS, str, type CoreStore } from './core-store.js';
-import { ELECTION_OFFICE_LINK, FINDING_RULES, isPresent, KIND_LABEL, median, pageOf } from './finding-parts.js';
+import { CHECKS_GLOSSARY, countChecks, ELECTION_OFFICE_LINK, FINDING_RULES, isPresent, KIND_LABEL, median, pageOf } from './finding-parts.js';
 import { countOf, fractionWords, makeCheck, yearSpan } from './narrative.js';
 import { sameQuestions } from './survey-series.js';
-import type { CheckItem, FindingDetail, TimeSeriesPoint } from './types.js';
+import type { CheckItem, ContextNote, FindingDetail, TimeSeriesPoint } from './types.js';
 
 /**
  * Canonical EAVS reporting completeness summary across 50 states + D.C.
@@ -100,25 +100,32 @@ export function buildMissingFinding(store: CoreStore): FindingDetail | null {
   const lowBoth = compared.filter((s) => isLow(s.before) && isLow(s.now)).length;
   const canTell = withBoth * 2 > low.length;
   const canCompare = low.some((s) => years.some((yr) => comparable(s.stateAbbr, yr) !== null));
-  const withErrata = low.filter((s) =>
-    (store.errataByState.get(s.stateAbbr) ?? []).some((e) => erratumMatchesPlace(e, { stateAbbr: s.stateAbbr, year })),
-  ).length;
+  const lowAbbrs = new Set(low.map((s) => s.stateAbbr));
+  const others = rep.states.filter((s) => !lowAbbrs.has(s.stateAbbr));
+  const withErrata = (group: Array<{ stateAbbr: string }>) =>
+    group.filter((s) => (store.errataByState.get(s.stateAbbr) ?? []).some((e) => erratumMatchesPlace(e, { stateAbbr: s.stateAbbr, year }))).length;
+
+  // The headline is this count of states, so neither it nor its counties can check it.
+  const basis: ContextNote[] = [
+    {
+      id: 'state-score',
+      source: `State reporting scores, ${year}`,
+      plainSummary: `${countOf(low.length, 'state')} answered fewer than ${cutPct} in every 100 of the main questions that apply to them. The typical state answered ${rep.median === null ? 'an unknown share' : Math.round(rep.median * 100)}.`,
+      technicalDetail: `Lowest: ${rep.sortedAsc.slice(0, 5).map((s) => `${s.stateAbbr} ${pct(s.reported)}`).join(', ')}.`,
+    },
+    ...(countyMedians.length > 0
+      ? [
+          {
+            id: 'county-scores',
+            source: `County reporting scores, ${year}`,
+            plainSummary: `The typical county was also below ${cutPct} in ${lowCountyStates} of these ${countyMedians.length} states, so the gaps are not from a few large offices.`,
+            technicalDetail: 'Median county reported_of_applicable_share within each listed state.',
+          },
+        ]
+      : []),
+  ];
 
   const checks: CheckItem[] = [
-    makeCheck(
-      'state-score',
-      `State reporting scores, ${year}`,
-      low.length > 0,
-      `${countOf(low.length, 'state')} answered fewer than ${cutPct} in every 100 of the main questions that apply to them. The typical state answered ${rep.median === null ? 'an unknown share' : Math.round(rep.median * 100)}.`,
-      `Lowest: ${rep.sortedAsc.slice(0, 5).map((s) => `${s.stateAbbr} ${pct(s.reported)}`).join(', ')}.`,
-    ),
-    makeCheck(
-      'county-scores',
-      `County reporting scores, ${year}`,
-      countyMedians.length === 0 ? null : lowCountyStates * 2 > countyMedians.length,
-      `The typical county was also below ${cutPct} in ${lowCountyStates} of these ${countyMedians.length} states, so the gaps are not from a few large offices.`,
-      'Median county reported_of_applicable_share within each listed state.',
-    ),
     makeCheck(
       'election-before',
       priorYear === null ? 'The election before' : `State reporting scores, ${priorYear}`,
@@ -128,21 +135,13 @@ export function buildMissingFinding(store: CoreStore): FindingDetail | null {
         : 'Too few of these states have two scores on the same questions to compare.',
       `n=${withBoth} with a ${priorYear ?? 'prior'} and a ${year} score on those questions.`,
     ),
-    makeCheck(
-      'known-errors',
-      'Our list of known reporting errors',
-      withErrata * 2 > low.length,
-      `${withErrata} of these ${low.length} states also have a known reporting error for ${year}.`,
-      `${store.errataRows.length.toLocaleString('en-US')} entries in the public list, all years.`,
-    ),
   ];
-  const agree = checks.filter((c) => c.agrees).length;
-  if (agree < FINDING_RULES.minPatternChecks) return null;
+  const counts = countChecks(checks);
 
   const lowest = rep.lowestState;
   const id = `pattern-missing-reporting-${year}`;
   const sentence =
-    `The typical state answered ${rep.median === null ? 'most' : `${Math.round(rep.median * 100)} in every 100`} of the survey's main questions in ${year}.` +
+    `The typical state answered ${rep.median === null ? 'most' : `${Math.round(rep.median * 100)} in every 100`} of the survey's main questions that apply to it in ${year}.` +
     (lowest ? ` ${lowest.stateName} answered the fewest, at ${Math.round(lowest.reported * 100)}.` : '');
 
   return {
@@ -153,15 +152,15 @@ export function buildMissingFinding(store: CoreStore): FindingDetail | null {
     questionTitle: question.title,
     topicSlug: question.topic.slug,
     topicName: question.topic.name,
-    title: `${countOf(low.length, 'state')} left more than ${fractionWords(1 - LOW_REPORTING_THRESHOLD)} of the federal election survey's main questions unanswered in ${year}`,
+    title: `${countOf(low.length, 'state')} left more than ${fractionWords(1 - LOW_REPORTING_THRESHOLD)} of the ${year} federal election survey's main questions unanswered`,
     subtitle: `${sentence} Where answers are missing, nobody can tell from this survey how those elections ran.`,
     plainSentence: sentence,
     placeName: countOf(low.length, 'state'),
+    statesNamed: low.map((s) => s.stateAbbr),
     stateAbbr: null,
     countyFips: null,
     year,
-    checksAgree: agree,
-    checksTotal: checks.length,
+    ...counts,
     status: 'lower',
     statusLabel: 'Lower than most',
     headlineNumber: countOf(low.length, 'state'),
@@ -215,8 +214,15 @@ export function buildMissingFinding(store: CoreStore): FindingDetail | null {
         };
       }),
     },
+    basis,
     checks,
     context: [
+      {
+        id: 'known-errors',
+        source: 'Our list of known reporting errors',
+        plainSummary: `${withErrata(low)} of these ${low.length} states also have an error on our list for ${year}, and so do ${withErrata(others)} of the ${others.length} others.`,
+        technicalDetail: `${store.errataRows.length.toLocaleString('en-US')} entries in the public list, all years.`,
+      },
       {
         id: 'blank-not-zero',
         source: 'How we handle blanks',
@@ -236,7 +242,7 @@ export function buildMissingFinding(store: CoreStore): FindingDetail | null {
     },
     glossary: [
       { term: 'Reporting score', plain: spec.description },
-      { term: 'Checks agree', plain: 'Comparisons with other places, other years or other records point the same way. Many use the same federal survey, so they cannot rule out a mistake in what an office reported.' },
+      CHECKS_GLOSSARY,
     ],
     nextLinks: [
       { label: question.title, description: question.shortDesc, to: question.path },

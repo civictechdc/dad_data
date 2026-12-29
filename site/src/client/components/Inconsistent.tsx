@@ -199,6 +199,10 @@ export function ChangedBox({ data, year }: { data: ChangedNumbers; year: number 
   );
 }
 
+/** "Mail ballots rejected, 239 in 2024, against 0 to 61 in its 6 other surveys". */
+const unusualLine = (n: UnusualNumbers['numbers'][number], year: number) =>
+  `${n.label}, ${n.filed} in ${year}${n.range ? `, against ${n.range.value} in its ${n.range.surveys} other surveys` : ''}`;
+
 /** Numbers that are far from the office's other surveys, and still used: what is unusual, and where to read how we tell. */
 export function UnusualBox({ data, year }: { data: UnusualNumbers; year: number }) {
   const links = (
@@ -215,12 +219,16 @@ export function UnusualBox({ data, year }: { data: UnusualNumbers; year: number 
   const box = 'mt-5 border border-dashed border-[var(--ink-muted)] p-4 rounded-[6px] text-[15px] text-[var(--ink)]';
   if (!data.places.length) {
     return (
-      <section aria-label={UNUSUAL} className={box}>
-        <p className="m-0 max-w-[80ch]">{data.note}</p>
+      <details className={box}>
+        <summary className="cursor-pointer max-w-[80ch]">
+          <strong>{UNUSUAL}:</strong> {data.numbers.map((n) => unusualLine(n, year)).join('; ')}.{' '}
+          <span className={LINK}>See why.</span>
+        </summary>
+        <p className="m-0 mt-4 max-w-[80ch]">{data.note}</p>
         <FiledNumbers data={data} why="What we could compare" line="border-[var(--line)]" />
         <Files files={data.files} />
         {links}
-      </section>
+      </details>
     );
   }
   return (

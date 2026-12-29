@@ -402,7 +402,7 @@ test('Explore county peer isolation separates statistical rollups from single-cl
     assert.equal(middlesexDetail.measures.find((m) => m.key === 'mail_rejection_rate')?.peerMedian, middlesexRow.peerMedian);
     assert.equal(middlesexDetail.alfinHasCountyGov, false);
     assert.equal(middlesexDetail.alfinUnitScope, 'all_local_units_combined');
-    assert.match((middlesexDetail.unknowns ?? []).join(' '), /no separate county government budget/i);
+    assert.match((middlesexDetail.unknowns ?? []).join(' '), /covers all local budgets in .*no separate county government/i);
 
     const bostonRes = await searchAll('Boston');
     assert.ok(bostonRes.bestMatch);
@@ -568,7 +568,7 @@ test('End-to-end verification against local Tier-C Parquets (when EAVS_VERIFY_TI
     assert.ok(middlesex);
     assert.equal(middlesex.alfinHasCountyGov, false);
     assert.equal(middlesex.alfinUnitScope, 'all_local_units_combined');
-    assert.match((middlesex.unknowns ?? []).join(' '), /no separate county government budget/i);
+    assert.match((middlesex.unknowns ?? []).join(' '), /covers all local budgets in .*no separate county government/i);
 
     const essex = await getCountyDetail('25009', 2024);
     assert.ok(essex?.constituentVcus?.some((v) => v.jurisdictionName === 'Manchester-by-the-Sea Town'));

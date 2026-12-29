@@ -807,21 +807,12 @@ def run_phase_a_json_structured(
                 continue
 
             # Structured tabular JSON / JSONL (including big_local_election_results & VT indexes)
+            source = dict(
+                source_r2_key=rk, source_sha256=sha, source_group=s_group, source_trust=trust
+            )
             try:
-                df_tab = parse_structured_json_table(
-                    raw,
-                    source_r2_key=rk,
-                    source_sha256=sha,
-                    source_group=s_group,
-                    source_trust=trust,
-                )
-                df_tab, _ = _maybe_explode_big_local_df(
-                    df_tab,
-                    source_r2_key=rk,
-                    source_sha256=sha,
-                    source_group=s_group,
-                    source_trust=trust,
-                )
+                df_tab = parse_structured_json_table(raw, **source)
+                df_tab, _ = _maybe_explode_big_local_df(df_tab, **source)
             except JsonPiiError as exc:
                 pii_blocked.append(pii_block_entry(rk, s_group, exc.reason, exc.real_pii_cols))
                 continue
@@ -849,22 +840,16 @@ def run_phase_a_json_structured(
             # Re-parse with drop_cols when present so nested JSON cells are also scrubbed.
             tab_gap_meta = extract_df_gap_meta(df_tab)
             if policy["drop_cols"]:
-                df_tab = parse_structured_json_table(
-                    raw,
-                    source_r2_key=rk,
-                    source_sha256=sha,
-                    source_group=s_group,
-                    source_trust=trust,
-                    drop_cols=policy["drop_cols"],
-                )
-                df_tab, _ = _maybe_explode_big_local_df(
-                    df_tab,
-                    source_r2_key=rk,
-                    source_sha256=sha,
-                    source_group=s_group,
-                    source_trust=trust,
-                    drop_cols=policy["drop_cols"],
-                )
+                try:
+                    df_tab = parse_structured_json_table(
+                        raw, **source, drop_cols=policy["drop_cols"]
+                    )
+                    df_tab, _ = _maybe_explode_big_local_df(
+                        df_tab, **source, drop_cols=policy["drop_cols"]
+                    )
+                except JsonPiiError as exc:
+                    pii_blocked.append(pii_block_entry(rk, s_group, exc.reason, exc.real_pii_cols))
+                    continue
                 if df_tab.empty:
                     skipped.append({"r2_key": rk, "reason": "empty_after_drop_cols"})
                     continue
@@ -1585,14 +1570,20 @@ def run_phase_b_pii_rescues(
             )
             tab_gap_meta = extract_df_gap_meta(df_tab)
             if json_raw_bytes is not None and post_policy["drop_cols"]:
-                df_tab = parse_structured_json_table(
-                    json_raw_bytes,
-                    source_r2_key=rk,
-                    source_sha256=sha,
-                    source_group=s_group,
-                    source_trust=trust,
-                    drop_cols=all_drop_cols,
-                )
+                try:
+                    df_tab = parse_structured_json_table(
+                        json_raw_bytes,
+                        source_r2_key=rk,
+                        source_sha256=sha,
+                        source_group=s_group,
+                        source_trust=trust,
+                        drop_cols=all_drop_cols,
+                    )
+                except JsonPiiError as exc:
+                    still_quarantined_pii.append(
+                        pii_block_entry(rk, s_group, f"post_parse_{exc.reason}", exc.real_pii_cols)
+                    )
+                    continue
                 if df_tab.empty:
                     skipped.append({"r2_key": rk, "reason": "empty_after_drop_cols"})
                     continue

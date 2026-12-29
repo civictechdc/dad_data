@@ -21,7 +21,7 @@ Half our readers need plain words to find what affects them. The other half will
 | Rejected (not counted) | Thrown out, tossed | `mail_rejection_rate` |
 | Fix a ballot problem | Cure (alone) | `cure` / `mail_cure_share` |
 | Taken off the voter list | Purged, scrubbed | `removals` (A12a–h) |
-| Removed for not voting | Purged for inactivity | `remov_novote` (A12e) |
+| Removed after no reply and no vote | Removed for not voting, purged for inactivity | `remov_novote` (A12e) |
 | Similar counties | Peers | RUCC × size-band peer group |
 | Checks agree | Sources converge, signals | convergence score |
 | One place stands out | Local peak, outlier | local maximum |
@@ -38,7 +38,7 @@ Half our readers need plain words to find what affects them. The other half will
 - Finding kinds: One place stands out · Seen across states
 - Status: Higher than most · Lower than most · Typical · Not reported
 - Disclosure: Show the numbers / Hide the numbers
-- Required headings on a finding page: How does this compare? · How sure are we? · What don't we know? · What can I do? (local findings) · Where next?
+- Required headings on a finding page: How does this compare? · What did we check? · What is the headline based on? · What don't we know? · What can I do? (local findings) · Where next?
 - Footer: Found a mistake? Tell us.
 
 ## Buttons and links

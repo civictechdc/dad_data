@@ -16,8 +16,7 @@ healthy AS (
     END AS state_court
   FROM labels
 ),
--- The four-column FJC extract omits CIRCUIT and DISP. Supply their types without
--- adding rows so a fuller extract can pass the reported codes through unchanged.
+-- Older four-column FJC extracts need typed nulls for the two missing codes.
 fjc_fields AS (
   SELECT * FROM federal_voting_cases
   UNION ALL BY NAME
@@ -142,7 +141,9 @@ cases AS (
     END AS federal_circuit,
     date_filed,
     date_decided,
-    CASE WHEN disposition ~ '^[0-9]+$' THEN 'fjc_disp_' || disposition
+    -- Published codes omit padding. Zero is a code, while -8 means missing.
+    CASE WHEN disposition ~ '^[0-9]+$'
+         THEN 'fjc_disp_' || coalesce(nullif(ltrim(disposition, '0'), ''), '0')
          ELSE 'terminated' END AS end_reason,
     CASE WHEN date_decided IS NOT NULL THEN 'terminated' ELSE 'pending' END AS status,
     'fjc_nos_441_civil_rights_voting' AS topics,

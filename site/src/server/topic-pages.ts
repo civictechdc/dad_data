@@ -77,10 +77,10 @@ function leadsLine(store: CoreStore, slug: string): string {
   const places = own.filter((f) => f.kind === 'place').length;
   const patterns = own.length - places;
   const parts = [
-    places > 0 ? `${countOf(places, 'place')} ${places === 1 ? 'stands' : 'stand'} out` : '',
+    places > 0 ? `${countOf(places, 'place')} on our list` : '',
     patterns > 0 ? `${countOf(patterns, 'pattern')} across states` : '',
   ].filter(Boolean);
-  return parts.join(', ') || 'No single place stands out';
+  return parts.join(', ') || 'See what the records show';
 }
 
 export function buildTopicCards(store: CoreStore): TopicCardData[] {
@@ -127,7 +127,7 @@ const CONFIGS: Record<string, PageConfig> = {
     limitations: [
       'Polling places come in different sizes. A big one with many check-in tables can serve more voters without a line.',
       'We do not know how far each voter traveled. The records say how many places opened, not who went where.',
-      'Wait times are direct weighted averages from a survey of about 200 voters per state (not modeled estimates; the file keeps “mrp” in its code name only so links keep working). They do not show one busy polling place.',
+      'Wait times are direct weighted averages from a survey of about 200 voters per state (not modeled estimates). They do not show one busy polling place.',
     ],
     methodNote:
       'We divide the people who voted in person on Election Day by the polling places open that day. Then we compare each county with similar counties, its own state and its own past.',
@@ -398,7 +398,7 @@ async function newTopicSpec(
         kpis,
         intro:
           load !== null && changes.length > 0
-            ? `On Election Day ${t.yr}, the typical county had one polling place for every ${n(load)} people who voted in person. Since ${y0}, ${countOf(fewer, 'county', 'counties')} opened fewer polling places and ${n(more)} opened more.`
+            ? `${wait !== null ? `In the typical state, voters waited about ${Math.round(wait)} minutes on average in ${store.waitYear}, according to a national voter survey. ` : ''}On Election Day ${t.yr}, the typical county had one polling place for every ${n(load)} people who voted in person. Since ${y0}, ${countOf(fewer, 'county', 'counties')} opened fewer polling places and ${n(more)} opened more.`
             : `See how many polling places each county opened in ${y1}.`,
       };
     }
@@ -746,7 +746,7 @@ async function panelsFor(
           id: 'vendors',
           eyebrow: 'Public checkbooks',
           heading: 'Who gets paid?',
-          text: 'What offices with a public checkbook paid to election equipment and service companies.',
+          text: 'What offices with a public checkbook paid to election equipment and service companies. These are the largest totals.',
           table: {
             columns: ['Office', 'Budget years', 'Total paid', 'Paid the most to'],
             rows: payers.map((p) => [

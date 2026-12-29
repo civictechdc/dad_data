@@ -36,6 +36,8 @@ export interface WaitTimesFeedItem {
   readonly portalUrl: string | null;
   readonly waitMinutes: number | null;
   readonly over30Share: number | null;
+  /** The state whose average this is, when too few voters of the county answered. */
+  readonly waitOfState: string | null;
   readonly waitSource: string;
   readonly lastStatus: string;
   readonly lastSuccessUtc: string | null;
@@ -284,6 +286,7 @@ export async function buildWaitTimesPayload(
       portalUrl: resolveFeedPortalUrl(f, activeWindow),
       waitMinutes: wait?.minutes ?? null,
       over30Share: wait?.over30Share ?? null,
+      waitOfState: wait?.of === 'state' ? (store.statesByAbbr.get(f.state_abbr)?.name ?? f.state_abbr) : null,
       waitSource: waitSource(wait),
       lastStatus,
       lastSuccessUtc: health?.last_success_utc ?? null,

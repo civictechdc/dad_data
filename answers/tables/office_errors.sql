@@ -14,6 +14,7 @@ SELECT k."Year", k."State_Abbr", k.canonical_geo_id, max(k.fips_10_digit) AS fip
        true AS any_error,
        bool_or(array_has(k.marks, 'registration') AND NOT coalesce(k.is_whole_county, false)) AS registration_error,
        bool_or(array_has(k.marks, 'mail') AND NOT coalesce(k.is_whole_county, false)) AS mail_swap,
+       bool_or(array_has(k.marks, 'pollworkers') AND NOT coalesce(k.is_whole_county, false)) AS pollworker_swap,
        bool_or(array_has(k.marks, 'turnout') AND NOT coalesce(k.is_whole_county, false) AND r.geo_id IS NULL) AS turnout_error
 FROM known_errors k
 LEFT JOIN repaired_turnout r

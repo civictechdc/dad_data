@@ -348,6 +348,8 @@ class TkClusterTest(unittest.TestCase):
         self.assertNotIn("dd-clean", by_ticket)
         self.assertNotIn("dd-graph-insight", by_ticket)
         self.assertIn("graph-insights", tk_cluster.CANONICAL_TAGS)
+        self.assertIn("r2-corpora", tk_cluster.CANONICAL_TAGS)
+        self.assertIn("etl", tk_cluster.CANONICAL_TAGS)
 
         reminders = {(r["ticket"], r["kind"]) for r in hyg["reminders"]}
         self.assertIn(("dd-fork", "eavs_fork_pin_reminder"), reminders)

@@ -58,6 +58,7 @@ test('MethodPage renders reconciled pre-marking counts, the newest test of the c
       historyElections: 4,
       minYearCoverage: 0.8,
       minPatternChecks: 2,
+      maxPlacesPerQuestion: 2,
       placeMinimums: { mailBallots: 100, registeredVoters: 1000, votesCast: 1000, pollingPlaces: 2 },
       lowReportingPct: 80,
       minWaitAnswers: 10,
@@ -71,8 +72,8 @@ test('MethodPage renders reconciled pre-marking counts, the newest test of the c
   assert.match(html, /16,696/);
   assert.match(html, /159/);
   assert.match(html, /381/);
-  assert.match(html, /94 marks cleanly/);
-  assert.match(html, /117 marks with official counts/);
+  assert.match(html, /remove 94 marks/);
+  assert.match(html, /correct 117 others using official counts/);
   assert.match(html, /we put 50 made-up mistakes into a copy of the survey\. In the newest test \(December 26, 2026\), the checks caught 39\./);
   assert.match(html, /But some are, without a mark\./);
   assert.match(html, /Why it is marked/);
@@ -205,6 +206,10 @@ test('FindingDetailPage formats non-percent units and omits 95% Wilson interval 
     statusLabel: 'Higher than most',
     checksAgree: 3,
     checksTotal: 4,
+    checksNoData: 0,
+    outsideAgree: 1,
+    statesNamed: ["TX"],
+    basis: [],
     peerMedian: 4.2,
     peerP25: 2.1,
     peerP75: 6.0,

@@ -223,7 +223,7 @@ test('County Press Kit computes 95% Wilson CI, rejects Infinity counts, escapes 
 
 test('Vendor ledger strictly separates actual payments from contract ceilings, validates portalCount, and flags Liberty Vote & Chicago BOEC', () => {
   const ledger = buildVendorLedger(SAMPLE_VENDOR_ROWS, 15);
-  assert.equal(ledger.exceptionPill, '15-portal sample');
+  assert.equal(ledger.exceptionPill, '15 public spending websites');
   assert.match(ledger.scopeSentence, /cannot show national market share/);
   assert.equal(ledger.actualPayments.label, 'Money actually paid');
   assert.equal(ledger.contractCeilings.label, 'Maximum contract value (not actual spending)');
@@ -334,7 +334,7 @@ test('CountyBroadsheet, CountyPressKitDrawer, VendorLedger, and DistrictPage ren
       }),
     ),
   );
-  assert.match(ledgerHtml, /15-portal sample/);
+  assert.match(ledgerHtml, /15 public spending websites/);
   assert.match(ledgerHtml, /cannot show national market share\./);
   assert.match(ledgerHtml, /Money actually paid/);
   assert.match(ledgerHtml, /Maximum contract value \(not actual spending\)/);

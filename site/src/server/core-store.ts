@@ -88,8 +88,8 @@ export const MEASURE_SPECS: Record<string, MeasureSpec> = {
   },
   nonvoting_removal_rate: {
     key: 'nonvoting_removal_rate',
-    label: 'Removed for not voting',
-    shortLabel: 'Removed for not voting',
+    label: 'Removed after no reply and no vote',
+    shortLabel: 'Removed after no reply and no vote',
     unit: 'percent',
     topicSlug: 'voter-rolls',
     description: 'Of the people on the voter list, the share taken off after not answering a mailed address check and not voting in two federal general elections.',
@@ -97,7 +97,7 @@ export const MEASURE_SPECS: Record<string, MeasureSpec> = {
     eavsItems: 'A1a, A12e, A10a',
     source: 'Federal election survey (EAVS)',
     nounPlural: 'registered voters',
-    said: 'were taken off the list for not voting',
+    said: 'were taken off after not answering an address check and not voting',
     levelSupport: 'both',
   },
   provisional_rejection_per_1k: {

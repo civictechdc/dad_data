@@ -82,11 +82,12 @@ export function WaitTimesPage({
               : 'We are not following an election right now'}
           </p>
           <h1 className="font-serif text-[clamp(30px,4.5vw,44px)] font-semibold m-0 mb-3">
-            {data.activeElection ? 'How long are the lines right now?' : 'Where can I check polling place wait times?'}
+            {data.activeElection ? 'How long are the lines right now?' : 'Where can I see live wait times?'}
           </h1>
           <p className="text-[17px] text-[var(--ink-soft)] m-0 max-w-[66ch]">
-            Some counties post how long people are waiting at each polling place. We track{' '}
-            {data.feeds.length} public feeds across {countyCount} counties in {stateCount} states.
+            Some counties post how long people are waiting at each polling place. We link to{' '}
+            {data.feeds.length} public maps and pages from {countyCount} counties in {stateCount} states, and say when each one
+            updates and how it reports wait times.
             {dashboardCount > 0 && (
               <> These include {countOf(dashboardCount, 'county dashboard')} built on Tenex ElectionLink.
                 They show wait times only on Election Day.</>
@@ -208,9 +209,13 @@ export function WaitTimesPage({
                   </td>
                   <td className="font-mono-data font-semibold">
                     {f.waitMinutes !== null ? `${f.waitMinutes.toFixed(1)} min` : 'No average'}
+                    {f.waitOfState && <span className="block font-normal text-[12px] text-[var(--ink-soft)]">all of {f.waitOfState}</span>}
                   </td>
                   <td className="font-mono-data">
                     {f.over30Share !== null ? `${Math.round(f.over30Share * 100)}%` : 'No average'}
+                    {f.waitOfState && f.over30Share !== null && (
+                      <span className="block font-normal text-[12px] text-[var(--ink-soft)]">all of {f.waitOfState}</span>
+                    )}
                   </td>
                   <td className="text-[13px] text-[var(--ink-soft)]">{f.waitSource}</td>
                 </tr>

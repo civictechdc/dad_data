@@ -1,7 +1,7 @@
 // Where the data code gets its inputs on a server: live tables, packaged files and the wait-time poller.
 // The static site swaps this file for src/static/sources.ts, which has the same exports.
 
-import { loadCsvFile, loadSharedCsvFile } from '../csv-data.js';
+import { loadCsvFile, loadJsonFile, loadSharedCsvFile } from '../csv-data.js';
 
 export { mockStore } from '../mock-storage.js';
 export { FEED_REGISTRY } from '../poller.js';
@@ -22,6 +22,8 @@ export const loadSurveyFiles = () => loadCsvFile('survey_files.csv');
 export const loadCheckTests = () => loadCsvFile('check_tests.csv');
 /** How many of the survey's numbers fit the counts that some states publish themselves, newest comparison last. */
 export const loadStateFiles = () => loadCsvFile('state_files.csv');
+/** Counties with a finding whose election office has been asked. Unlisted counties fail closed as not asked yet. */
+export const loadOfficesAsked = () => loadJsonFile<unknown>('offices_asked.json');
 export const loadEricTimeline = () => loadCsvFile('eric_membership_timeline.csv');
 /** Primary-source corrections applied when tables load on this site (`src/data/table_corrections.csv`). */
 export function loadSiteTableCorrections() {

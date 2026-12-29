@@ -43,10 +43,11 @@ export function FindingsIndexPage() {
       <div className="dd-container">
         <div className="flex flex-wrap items-end justify-between gap-4 mb-8">
           <div>
-            <p className="eyebrow m-0 mb-2">Where the records agree</p>
+            <p className="eyebrow m-0 mb-2">Where the checks agree</p>
             <h1 className="font-serif text-[clamp(30px,4vw,42px)] font-semibold m-0">What stands out?</h1>
             <p className="text-[16px] text-[var(--ink-soft)] mt-2 mb-0">
-              Ranked by how many checks agree, not by how big one number is.{' '}
+              We list only a few counties for each question, ranked by how many checks agree, not by how big one number
+              is.{' '}
               <Link to="/how-we-know" className="text-[var(--blue)] underline">
                 How this works
               </Link>

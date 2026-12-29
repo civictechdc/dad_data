@@ -1324,7 +1324,7 @@ def _compact_homogeneous_series(
 
         # Stream-write into temp candidate and verify under public audit before replacing.
         with tempfile.TemporaryDirectory() as td:
-            td_path = Path(td)
+            td_path = Path(td).resolve(strict=True)
             cand_dir = td_path / family
             cand_dir.mkdir(parents=True, exist_ok=True)
             prefix = {"tabular": "tab", "geojson": "gis", "cvr_canonical": "cvr"}.get(family, "h1")
@@ -1584,7 +1584,7 @@ def _evaluate_one_enclave_artifact(
 
     # 4. Stream Parquet + sibling receipt into a bounded temp dir (ALWAYS unlinked in finally).
     tmp_dir_obj = tempfile.TemporaryDirectory(prefix="h1_prom_")
-    tmp_dir = Path(tmp_dir_obj.name)
+    tmp_dir = Path(tmp_dir_obj.name).resolve(strict=True)
     try:
         try:
             tmp_pq, enclave_receipt, actual_sha, actual_md5, actual_bytes = (

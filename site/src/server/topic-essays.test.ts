@@ -539,7 +539,7 @@ test('TopicPage SSR mounts MailEssayAct1 (2024, no inert toggle), EricEssayAct2,
   assert.match(moneyHtml, /aria-sort="descending"/);
   assert.match(moneyHtml, /Money actually paid/);
   assert.doesNotMatch(moneyHtml, /15-portal sample/);
-  assert.match(moneyHtml, /Portal count unavailable/);
+  assert.match(moneyHtml, /Number of websites unavailable/);
   assert.match(moneyHtml, /odd year.*next federal election cycle/);
   assert.match(moneyHtml, /Connecticut, Delaware and New Jersey.*left out of county totals/);
   assert.match(moneyHtml, /Maximum contract value \(not actual spending\)/);
@@ -640,7 +640,7 @@ test('Ledger keeps portal, as-filed payee and vendor identifiers through groupin
   assert.equal(model.actualPayments.rows[0]!.sourcePortal, 'Checks');
   assert.equal(model.actualPayments.rows[0]!.sourcePortalUrl, 'https://example.org/ledger');
   const html = renderToStaticMarkup(React.createElement(MemoryRouter, null, React.createElement(VendorLedger, payload)));
-  for (const text of ['2-portal sample', 'Source portal', 'Checks', 'Awards', 'https://example.org/ledger',
+  for (const text of ['2 public spending websites', 'Source portal', 'Checks', 'Awards', 'https://example.org/ledger',
     'DOMINION, Inc.', 'Dominion Inc', 'October 2025', '#/entities/org%2F1', '#/entity/nonprofit/012345678', '#/search?q=ABC123']) {
     assert.ok(html.includes(text), text);
   }

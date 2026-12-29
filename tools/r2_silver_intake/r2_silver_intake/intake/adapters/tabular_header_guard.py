@@ -373,7 +373,7 @@ def _matches_data_signature(rows: Sequence[Sequence[str]]) -> bool:
     )
     if not strong_token and (len(numbers) < 2 or len(numbers) * 5 < len(first) * 2):
         return False
-    if is_numbered_header(first) or is_sequential_ordinal_header(first, rows[1]):
+    if is_numbered_header(first, rows[1]) or is_sequential_ordinal_header(first, rows[1]):
         return False
     for i, kind in enumerate(kinds):
         if kind != "empty":

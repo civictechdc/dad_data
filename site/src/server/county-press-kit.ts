@@ -620,7 +620,7 @@ export function buildVendorLedger(
 
   return {
     portalCount,
-    exceptionPill: portalCount ? `${portalCount}-portal sample` : 'Portal count unavailable',
+    exceptionPill: portalCount ? `${portalCount} public spending ${portalCount === 1 ? 'website' : 'websites'}` : 'Number of websites unavailable',
     scopeSentence: 'These records cover a sample of state and local spending. They cannot show national market share.',
     cashLabel: VENDOR_CASH_LABEL,
     ceilingLabel: VENDOR_CEILING_LABEL,

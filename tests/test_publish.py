@@ -1,10 +1,14 @@
 """The parts of publishing that decide what changes, without a network."""
 
+from dataclasses import replace
+from functools import partial
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 import re
+import subprocess
+import sys
 from threading import Thread
 
 from ddk.catalog_access import CatalogError
@@ -13,24 +17,25 @@ from ddk.table_compare import table_sha256
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
+from test_publish_cas import stage_release, state_bytes
 
 import answers
 import publish
+from read import survey_inputs_digest
 
 
 @pytest.fixture
-def rehearsal(tmp_path, monkeypatch):
+def rehearsal(tmp_path):
     online = LocalFilesystemStorageAdapter(tmp_path / "online")
     online.put_bytes("current.json", b"old")
-    monkeypatch.setattr(publish, "ONLINE", online)
-    return publish.Rehearsal(tmp_path / "here")
+    return publish.Rehearsal(tmp_path / "here", online=online)
 
 
 def test_a_rehearsal_reads_what_is_online_and_keeps_changes_here(rehearsal):
     live = rehearsal.head_object("current.json")["etag"]
     rehearsal.put_bytes("current.json", b"new", if_match=live)
     assert rehearsal.get_bytes("current.json") == b"new"
-    assert publish.ONLINE.get_bytes("current.json") == b"old"
+    assert rehearsal.online.get_bytes("current.json") == b"old"
 
 
 def test_a_rehearsal_refuses_what_the_live_storage_would_refuse(rehearsal):
@@ -46,11 +51,10 @@ def test_a_file_that_is_already_there_must_be_the_same(rehearsal):
         publish.put_once(rehearsal, "current.json", b"different", "application/json")
 
 
-def test_a_built_table_gets_a_new_address_and_keeps_its_place(tmp_path, monkeypatch):
+def test_a_built_table_gets_a_new_address_and_keeps_its_place(tmp_path):
     name = "dim_state"
-    monkeypatch.setattr(publish, "CONTRACTS", {name: publish.CONTRACTS[name]})
-    monkeypatch.setattr(publish.pq, "read_metadata", lambda file: type("M", (), {"num_rows": 5}))
-    (tmp_path / f"{name}.parquet").write_bytes(b"rows")
+    file = tmp_path / f"{name}.parquet"
+    pq.write_table(pa.table({"rows": range(5)}), file)
     old = {"id": "urn:live:dim_state", "version": "1.0.0", "description": {}}
     table = {
         "contract_object": name,
@@ -63,18 +67,17 @@ def test_a_built_table_gets_a_new_address_and_keeps_its_place(tmp_path, monkeypa
         "tables": [table],
         "extensions": {"urn:ddk:publisher:discovery": discovery},
     }
-    digest = sha256(b"rows").hexdigest()
+    digest = table_sha256(file)
     key = f"data/objects/{digest}/{name}.parquet"
-    assert list(publish.replace_tables(descriptor, tmp_path)) == [key]
+    assert list(publish.replace_tables(descriptor, tmp_path, contracts=[name])) == [key]
     assert table["members"][0]["url"] == f"https://dad.spicygov.ai/{key}"
     assert table["contract"]["id"] == "urn:live:dim_state"
     assert table["title"] == json.loads(publish.CONTRACTS[name].read_text())["name"]
 
 
-def test_a_table_made_elsewhere_can_be_corrected_with_one_file(tmp_path, monkeypatch):
-    monkeypatch.setattr(publish.pq, "read_metadata", lambda file: type("M", (), {"num_rows": 5}))
+def test_a_table_made_elsewhere_can_be_corrected_with_one_file(tmp_path):
     file = tmp_path / "timeseries.parquet"
-    file.write_bytes(b"rows")
+    pq.write_table(pa.table({"rows": range(5)}), file)
     tables = [
         {"contract_object": name, "members": [{"sha256": "old"}]}
         for name in ("timeseries", "dim_state")
@@ -87,79 +90,82 @@ def test_a_table_made_elsewhere_can_be_corrected_with_one_file(tmp_path, monkeyp
         publish.replace_carried(descriptor, [tmp_path / "dim_state.parquet"])
 
 
-@pytest.fixture
-def built(tmp_path, monkeypatch) -> Path:
-    """A finished build of one table."""
-    contracts = {"dim_state": answers.CONTRACTS["dim_state"]}
-    monkeypatch.setattr(answers, "CONTRACTS", contracts)
-    monkeypatch.setattr(publish, "CONTRACTS", contracts)
-    folder = tmp_path / "built"
-    folder.mkdir()
-    (folder / "dim_state.parquet").write_bytes(b"rows")
-    made = answers.finished(folder) | {"read": {"timeseries.parquet": "digest"}}
-    (folder / answers.FINISHED).write_text(json.dumps(made))
-    return folder
-
-
-def test_only_a_finished_build_is_published(built, tmp_path, monkeypatch):
+def test_only_a_finished_build_is_published(tmp_path):
+    storage, built, inputs = stage_release(tmp_path)
+    file = built / "dim_state.parquet"
+    original = file.read_bytes()
     seen = []
 
-    def upload(storage, folder, output, carried, read):
-        (built / "dim_state.parquet").write_bytes(b"a build that runs meanwhile")
-        seen.append((folder / "dim_state.parquet").read_bytes())
-        return "id"
+    def check_copies(folder):
+        file.write_bytes(state_bytes(version="a build that runs meanwhile"))
+        seen.append((folder / file.name).read_bytes())
+        return []
 
-    monkeypatch.setattr(publish, "publish_copies", upload)
-    assert publish.publish(None, built, tmp_path / "release") == "id"
-    assert seen == [b"rows"]
+    inputs = replace(inputs, check_rows=check_copies)
+    run = partial(publish.publish, storage, built, tmp_path / "release", inputs=inputs)
+    assert run() == "a" * 64
+    assert seen == [original]
+    assert storage.get_bytes(f"data/objects/{sha256(original).hexdigest()}/{file.name}") == original
     with pytest.raises(SystemExit, match="finished build"):
-        publish.publish(None, built, tmp_path / "release")
+        run()
     (built / answers.FINISHED).unlink()
     with pytest.raises(SystemExit, match="finished build"):
-        publish.publish(None, built, tmp_path / "release")
-    (built / "dim_state.parquet").unlink()
+        run()
+    file.unlink()
     with pytest.raises(FileNotFoundError, match="not built yet: dim_state"):
-        publish.publish(None, built, tmp_path / "release")
+        run()
 
 
-def test_a_new_survey_file_needs_a_run_of_its_rules(built, tmp_path, monkeypatch):
+def test_a_new_survey_file_needs_a_run_of_its_rules(tmp_path):
+    storage, built, inputs = stage_release(tmp_path, survey=True)
     survey = tmp_path / "timeseries.parquet"
-    survey.write_bytes(b"rows")
-    monkeypatch.setattr(publish, "SURVEY_RUN", tmp_path)
-    monkeypatch.setattr(publish, "publish_copies", lambda *_: "id")
+    survey.write_bytes(state_bytes(version="corrected"))
+    data = tmp_path / "out" / "data"
+    data.mkdir(parents=True)
+    (tmp_path / "sources").mkdir()
+    (tmp_path / "sources" / "survey_parts.json").write_text("{}")
+    run = partial(publish.publish, storage, built, tmp_path / "release", inputs=inputs)
     with pytest.raises(SystemExit, match="another timeseries.parquet"):
-        publish.publish(None, built, tmp_path / "release", [survey])
-    digest = sha256(b"rows").hexdigest()
-    (tmp_path / "survey_counts.downloads.json").write_text(json.dumps([{"sha256": digest}]))
-    (tmp_path / "survey_counts.inputs.sha256").write_text(publish.survey_inputs_digest(survey))
-    for contract in (publish.ROOT / "sources").glob("survey_*.json"):
-        (tmp_path / f"{contract.stem}.parquet").touch()
+        run([survey])
+    digest = table_sha256(survey)
+    (data / "survey_counts.downloads.json").write_text(json.dumps([{"sha256": digest}]))
+    sidecar = data / "survey_counts.inputs.sha256"
+    sidecar.write_text(survey_inputs_digest(digest, tmp_path))
+    (data / "survey_parts.parquet").touch()
     with pytest.raises(SystemExit, match="split_cities was not built"):
-        publish.publish(None, built, tmp_path / "release", [survey])
-    (tmp_path / "split_cities.parquet").touch()
-    assert publish.publish(None, built, tmp_path / "release", [survey]) == "id"
-    (tmp_path / "survey_counts.inputs.sha256").write_text("stale-inputs-digest")
+        run([survey])
+    (data / "split_cities.parquet").touch()
+    sidecar.write_text("stale-inputs-digest")
     with pytest.raises(SystemExit, match="survey rules or assets changed"):
-        publish.publish(None, built, tmp_path / "release", [survey])
-    (tmp_path / "survey_counts.inputs.sha256").write_text(publish.survey_inputs_digest(survey))
+        run([survey])
+    sidecar.write_text(survey_inputs_digest(digest, tmp_path))
     places = tmp_path / "eavs_geo_bridge.parquet"
-    places.write_bytes(b"places")
+    places.write_bytes(state_bytes())
     with pytest.raises(SystemExit, match="another eavs_geo_bridge.parquet"):
-        publish.publish(None, built, tmp_path / "release", [places])
-    (tmp_path / "survey_parts.parquet").unlink()
+        run([places])
+    (data / "survey_parts.parquet").unlink()
     with pytest.raises(SystemExit, match="survey_parts was not built"):
-        publish.publish(None, built, tmp_path / "release", [survey])
+        run([survey])
+    assert not list(storage.root.iterdir())
+    (data / "survey_parts.parquet").touch()
+    assert run([survey]) == "a" * 64
 
 
-def test_going_back_keeps_a_way_to_return(tmp_path, monkeypatch):
-    storage = LocalFilesystemStorageAdapter(tmp_path)
-    live, earlier = b'{"release_id": "live"}', b'{"release_id": "earlier"}'
-    storage.put_bytes(publish.POINTER, live)
-    storage.put_bytes(publish.saved_pointer("earlier"), earlier)
-    monkeypatch.setattr(publish, "verify_http_consumer_readback", lambda *args, **kwargs: None)
-    publish.restore(storage, "earlier")
+def test_going_back_keeps_a_way_to_return(tmp_path):
+    storage, built, inputs = stage_release(tmp_path)
+    run = partial(publish.publish, storage, built, tmp_path / "release", inputs=inputs)
+    run()
+    earlier = storage.get_bytes(publish.POINTER)
+    (built / "dim_state.parquet").write_bytes(state_bytes(version="later"))
+    made = answers.finished(built, contracts=inputs.contracts)
+    (built / answers.FINISHED).write_text(json.dumps(made))
+    prior = run()
+    live = storage.get_bytes(publish.POINTER)
+    assert live != earlier
+    publish.restore(storage, prior)
     assert storage.get_bytes(publish.POINTER) == earlier
-    assert storage.get_bytes(publish.saved_pointer("live")) == live
+    assert storage.get_bytes(publish.saved_pointer(json.loads(live)["release_id"])) == live
+    assert json.loads(storage.online.get_bytes(publish.POINTER))["release_id"] == "a" * 64
 
 
 def test_plain_wording_replaces_the_technical_name_once():
@@ -365,23 +371,19 @@ def test_election_archive_copy_reaches_the_catalog_without_changing_table_keys()
             assert "does not show whether officials certified" in flag
 
 
-def test_a_new_table_gets_a_place_in_the_catalog(monkeypatch):
+def test_a_new_table_gets_a_place_in_the_catalog():
     contract = publish.public_contract("survey_place_codes")  # read by ddk, so it has more in it
     assert not contract.keys() & {"servers"}
     assert not contract["schema"][0].keys() & {"quality", "customProperties"}
     assert "transformLogic" not in json.dumps(contract)
     contract["schema"][0]["dataGranularityDescription"] = "One office."
-    monkeypatch.setattr(publish, "public_contract", lambda name: contract)
-    monkeypatch.setattr(
-        publish,
-        "contract_columns",
-        lambda name: [
-            {"name": "Year", "physicalType": "Int64", "primaryKey": True, "primaryKeyPosition": 2},
-            {"name": "office", "physicalType": "Utf8", "primaryKey": True, "primaryKeyPosition": 1},
-            {"name": "votes", "physicalType": "Int64"},
-            {"name": "code", "physicalType": "Utf8", "unique": True},
-        ],
-    )
+    contract["schema"][0]["properties"] = [
+        {"name": "Year", "physicalType": "Int64", "primaryKey": True, "primaryKeyPosition": 2},
+        {"name": "office", "physicalType": "Utf8", "primaryKey": True, "primaryKeyPosition": 1},
+        {"name": "votes", "physicalType": "Int64"},
+        {"name": "code", "physicalType": "Utf8", "unique": True},
+    ]
+    add = partial(publish.add_tables, load_contract=lambda name: contract)
     old = {"table_name": "old-table", "contract_object": "old_table", "title": "Old table"}
     old |= {
         "catalog_id": "urn:x:dataset:old-table",
@@ -406,7 +408,7 @@ def test_a_new_table_gets_a_place_in_the_catalog(monkeypatch):
     ]
     place = {"like": "old_table", "topics": ["waits"], "links": {"office": "old_table"}}
     added = {"new_table": place | {"made_from": ["old_table"]}}
-    publish.add_tables(descriptor, concepts, added)
+    add(descriptor, concepts, added)
     table = descriptor["tables"][1]
     assert (table["catalog_id"], table["layer"]) == ("urn:x:dataset:new-table", "linked")
     assert (table["title"], table["row_meaning"]) == (contract["name"], "One office.")
@@ -424,7 +426,7 @@ def test_a_new_table_gets_a_place_in_the_catalog(monkeypatch):
     assert descriptor["derivations"] == [{"downstream": "new-table", "upstream": "old-table"}]
     assert [len(concept["fields"]) for concept in concepts] == [2, 1]
     # The next release finds it in the catalog and leaves it there.
-    publish.add_tables(descriptor, concepts, added)
+    add(descriptor, concepts, added)
     assert (len(descriptor["tables"]), len(descriptor["identities"])) == (2, 3)
     # An explicit coverage override wins on initial add and updates idempotently on re-add,
     # even when non-dataset discovery records (without target.datasetId) are present.
@@ -439,10 +441,10 @@ def test_a_new_table_gets_a_place_in_the_catalog(monkeypatch):
         "period": {"start": "2000-01-01", "end": "2030-12-31"},
     }
     cov_added = {"cov_table": place | {"made_from": ["old_table"], "coverage": cov_v1}}
-    publish.add_tables(descriptor, concepts, cov_added)
+    add(descriptor, concepts, cov_added)
     assert records[-1]["coverage"] == cov_v1
     n_tables, n_records = len(descriptor["tables"]), len(records)
-    publish.add_tables(
+    add(
         descriptor,
         concepts,
         {"cov_table": place | {"made_from": ["old_table"], "coverage": cov_v2}},
@@ -557,17 +559,18 @@ def test_a_published_table_can_be_published_again():
     assert kept == ["Plain name", "Plain text.", "One place.", "linked", [file]]
 
 
-def test_a_change_needs_a_reason_written_for_the_live_file(tmp_path, monkeypatch):
+def test_a_change_needs_a_reason_written_for_the_live_file(tmp_path):
     storage = LocalFilesystemStorageAdapter(tmp_path / "online")
     new, old = tmp_path / "t.parquet", tmp_path / "online" / "t"
     for path, ballots in ((old, [100, 90]), (new, [100, None])):
         rows = {"State_Abbr": ["OH", "PA"], "Year": [2024, 2024], "ballots": ballots}
         pq.write_table(pa.table(rows), path)
-    monkeypatch.setattr(publish, "EXPECTED", tmp_path / "expected.json")
+    expected_path = tmp_path / "expected.json"
+    compare = partial(publish.unexpected_changes, expected_path=expected_path)
 
     def found(expected: dict) -> list[str]:
-        publish.EXPECTED.write_text(json.dumps(expected))
-        return publish.unexpected_changes(storage, {"t": [{"remote_key": "t"}]}, [new], {})
+        expected_path.write_text(json.dumps(expected))
+        return compare(storage, {"t": [{"remote_key": "t"}]}, [new], {})
 
     place = {"State_Abbr": "PA", "Year": 2024}
     reason = {"rule": "IMPACT-DATA-BLANK", "column": "ballots", "group": place, "reason": "Wrong."}
@@ -590,7 +593,7 @@ def test_a_change_needs_a_reason_written_for_the_live_file(tmp_path, monkeypatch
     same_dir.mkdir()
     same = same_dir / "t.parquet"
     same.write_bytes(old.read_bytes())
-    publish.EXPECTED.write_text(
+    expected_path.write_text(
         json.dumps(
             {
                 "t": {
@@ -601,9 +604,9 @@ def test_a_change_needs_a_reason_written_for_the_live_file(tmp_path, monkeypatch
             }
         )
     )
-    same_err = publish.unexpected_changes(storage, {"t": [{"remote_key": "t"}]}, [same], {})
+    same_err = compare(storage, {"t": [{"remote_key": "t"}]}, [same], {})
     assert any("IMPACT-DATA-ACCEPT-UNUSED" in line for line in same_err)
-    publish.EXPECTED.write_text(
+    expected_path.write_text(
         json.dumps(
             {
                 "t": {
@@ -614,26 +617,27 @@ def test_a_change_needs_a_reason_written_for_the_live_file(tmp_path, monkeypatch
             }
         )
     )
-    exp_err = publish.unexpected_changes(storage, {"t": [{"remote_key": "t"}]}, [same], {})
+    exp_err = compare(storage, {"t": [{"remote_key": "t"}]}, [same], {})
     assert any("IMPACT-DATA-ACCEPT-EXPIRED" in line for line in exp_err)
 
 
-def test_one_changed_number_needs_a_reason(tmp_path, monkeypatch):
+def test_one_changed_number_needs_a_reason(tmp_path):
     storage = LocalFilesystemStorageAdapter(tmp_path / "online")
     new, old = tmp_path / "dim_state.parquet", tmp_path / "online" / "t"
-    monkeypatch.setattr(publish, "EXPECTED", tmp_path / "expected.json")
-    publish.EXPECTED.write_text("{}")
+    expected_path = tmp_path / "expected.json"
+    compare = partial(publish.unexpected_changes, expected_path=expected_path)
+    expected_path.write_text("{}")
     key = [c["name"] for c in publish.contract_columns("dim_state") if c.get("primaryKey")]
     for path, number in ((old, 100), (new, 101)):
         rows = {name: [f"{i}" for i in range(50)] for name in key} | {
             "places": [number] + [100] * 49
         }
         pq.write_table(pa.table(rows), path)
-    [_, line] = publish.unexpected_changes(storage, {"dim_state": [{"remote_key": "t"}]}, [new], {})
+    [_, line] = compare(storage, {"dim_state": [{"remote_key": "t"}]}, [new], {})
     assert "IMPACT-DATA-CHANGED: places" in line and "100 is now 101" in line
 
 
-def test_two_places_that_trade_numbers_need_a_reason(tmp_path, monkeypatch):
+def test_two_places_that_trade_numbers_need_a_reason(tmp_path):
     storage = LocalFilesystemStorageAdapter(tmp_path / "online")
     descriptor = {
         "tables": [{"table_name": "made-elsewhere", "contract_object": "made_elsewhere"}],
@@ -645,28 +649,32 @@ def test_two_places_that_trade_numbers_need_a_reason(tmp_path, monkeypatch):
     keys = publish.live_keys(descriptor)
     assert keys == {"made_elsewhere": ["eavs_row_id"]}
     new, old = tmp_path / "made_elsewhere.parquet", tmp_path / "online" / "t"
-    monkeypatch.setattr(publish, "EXPECTED", tmp_path / "expected.json")
-    publish.EXPECTED.write_text("{}")
+    expected_path = tmp_path / "expected.json"
+    compare = partial(publish.unexpected_changes, expected_path=expected_path)
+    expected_path.write_text("{}")
     for path, ballots in ((old, [100, 90]), (new, [90, 100])):
         rows = {"eavs_row_id": ["a", "b"], "State_Abbr": ["OH", "OH"], "Year": [2024, 2024]}
         pq.write_table(pa.table(rows | {"ballots": ballots}), path)
     live = {"made_elsewhere": [{"remote_key": "t"}]}
-    found = publish.unexpected_changes(storage, live, [new], keys)
+    found = compare(storage, live, [new], keys)
     assert "IMPACT-DATA-CHANGED: ballots" in found[1]
 
 
-def test_a_table_with_a_new_key_is_still_compared_row_by_row(tmp_path, monkeypatch):
+def test_a_table_with_a_new_key_is_still_compared_row_by_row(tmp_path):
     storage = LocalFilesystemStorageAdapter(tmp_path / "online")
     new, old = tmp_path / "dim_state.parquet", tmp_path / "online" / "t"
-    monkeypatch.setattr(publish, "EXPECTED", tmp_path / "expected.json")
-    publish.EXPECTED.write_text("{}")
+    expected_path = tmp_path / "expected.json"
+    compare = partial(publish.unexpected_changes, expected_path=expected_path)
+    expected_path.write_text("{}")
     key = publish.field_names(publish.key_fields("dim_state"))
     pq.write_table(pa.table({"office": ["a", "b", "c"], "ballots": [1, 2, 3]}), old)
     rows = {name: ["1", "2", "3", "4"] for name in key}
     rows |= {"office": ["a", "b", "c", None], "ballots": [1, 2, 4, 9]}
     pq.write_table(pa.table(rows), new)
     live, keys = {"dim_state": [{"remote_key": "t"}]}, {"dim_state": ["office"]}
-    found = publish.unexpected_changes(storage, live, [new], keys)
+    digests = {}
+    found = compare(storage, live, [new], keys, digests=digests)
+    assert digests == {new: table_sha256(new)}  # includes the row with no old key
     assert any("IMPACT-DATA-CHANGED: ballots" in line and "3 is now 4" in line for line in found)
 
 
@@ -702,7 +710,7 @@ def test_a_table_built_here_can_start_from_the_copy_that_it_replaces():
     assert publish.old_sources([[new]], {}) == []
 
 
-def test_old_sources_flags_stale_objects_url_even_for_built_table(tmp_path, monkeypatch):
+def test_old_sources_flags_stale_objects_url_even_for_built_table(tmp_path):
     sources = tmp_path / "sources"
     sources.mkdir()
     (sources / "fake.json").write_text(
@@ -717,9 +725,8 @@ def test_old_sources_flags_stale_objects_url_even_for_built_table(tmp_path, monk
             }
         )
     )
-    monkeypatch.setattr(publish, "ROOT", tmp_path)
     new = {"url": f"{publish.SITE}/data/objects/new/dim_state.parquet", "sha256": "new"}
-    assert publish.old_sources([[new]], {})
+    assert publish.old_sources([[new]], {}, root=tmp_path)
 
 
 def test_old_sources_distinguishes_colliding_partition_basenames():
@@ -752,10 +759,8 @@ def test_old_sources_checks_qualified_local_path_against_unique_object_url():
     assert "cleaned/timeseries.parquet" in stale[0]
 
 
-def test_read_main_inputs_sha256_round_trips_into_unchecked_survey(tmp_path, monkeypatch, capsys):
+def test_read_main_inputs_sha256_round_trips_into_unchecked_survey(tmp_path):
     import io
-
-    import read
 
     survey = tmp_path / "timeseries.parquet"
     buf = io.BytesIO()
@@ -772,10 +777,14 @@ def test_read_main_inputs_sha256_round_trips_into_unchecked_survey(tmp_path, mon
             }
         ],
     }
-    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(asked)))
-    monkeypatch.setattr(read, "CONTRACTS", publish.ROOT / "sources")
-    read.main()
-    [item] = json.loads(capsys.readouterr().out)["files"]
+    result = subprocess.run(
+        [sys.executable, str(publish.ROOT / "read.py")],
+        input=json.dumps(asked),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    [item] = json.loads(result.stdout)["files"]
     data = tmp_path / "out"
     data.mkdir()
     (data / "survey_counts.downloads.json").write_text(json.dumps([item["record"]]))
@@ -785,9 +794,10 @@ def test_read_main_inputs_sha256_round_trips_into_unchecked_survey(tmp_path, mon
     assert publish.unchecked_survey(survey, data) == []
 
 
-def test_max_affected_and_key_migration_guards(tmp_path, monkeypatch):
+def test_max_affected_and_key_migration_guards(tmp_path):
     storage = LocalFilesystemStorageAdapter(tmp_path / "online")
-    monkeypatch.setattr(publish, "EXPECTED", tmp_path / "expected.json")
+    expected_path = tmp_path / "expected.json"
+    compare = partial(publish.unexpected_changes, expected_path=expected_path)
     old, new = tmp_path / "online" / "t", tmp_path / "t.parquet"
     pq.write_table(
         pa.table({"State_Abbr": ["OH", "PA"], "Year": [2024, 2024], "ballots": [10, 20]}), old
@@ -809,8 +819,8 @@ def test_max_affected_and_key_migration_guards(tmp_path, monkeypatch):
         "reason": "One only.",
         "max_affected": 1,
     }
-    publish.EXPECTED.write_text(json.dumps({"t": held | {"accept": [cap_rule]}}))
-    cap_err = publish.unexpected_changes(storage, {"t": [{"remote_key": "t"}]}, [new], {})
+    expected_path.write_text(json.dumps({"t": held | {"accept": [cap_rule]}}))
+    cap_err = compare(storage, {"t": [{"remote_key": "t"}]}, [new], {})
     assert any("exceeding max_affected=1" in line for line in cap_err)
 
     # Missing old key columns and unfiltered group failure on key migration must fail closed.
@@ -820,8 +830,8 @@ def test_max_affected_and_key_migration_guards(tmp_path, monkeypatch):
     pq.write_table(
         pa.table({name: ["1"] for name in key} | {"Year": [2024], "ballots": [10]}), k_new
     )
-    publish.EXPECTED.write_text("{}")
-    miss_err = publish.unexpected_changes(
+    expected_path.write_text("{}")
+    miss_err = compare(
         storage, {"dim_state": [{"remote_key": "d"}]}, [k_new], {"dim_state": ["old_id"]}
     )
     assert any("removed old key columns" in line for line in miss_err)
@@ -833,72 +843,18 @@ def test_max_affected_and_key_migration_guards(tmp_path, monkeypatch):
         ),
         k_new,
     )
-    mig_err = publish.unexpected_changes(
+    mig_err = compare(
         storage, {"dim_state": [{"remote_key": "d"}]}, [k_new], {"dim_state": ["old_id"]}
     )
     assert any("unfiltered group changes" in line for line in mig_err)
 
 
-def test_publish_copies_blocks_put_once_on_schema_parity_failure(tmp_path, monkeypatch):
-    storage = LocalFilesystemStorageAdapter(tmp_path / "online")
-    storage.put_bytes(
-        publish.POINTER,
-        json.dumps({"release_id": "r1", "federation": {"url": "https://x"}}).encode(),
-    )
-    bad = tmp_path / "dim_state.parquet"
-    pq.write_table(pa.table({"wrong_col": [1]}), bad)
-    contracts = {"dim_state": publish.CONTRACTS["dim_state"]}
-    monkeypatch.setattr(publish, "CONTRACTS", contracts)
-    linked = {"table": "dim_state", "to": "dim_state", "cardinality": "one_to_one", "meaning": ""}
-    linked |= {"column": "State_Abbr", "to_column": "State_Abbr"}
-    settings = {"added": {}, "linked": [linked], "retired": {}, "concepts": {}, "peers": {}}
-    monkeypatch.setattr(publish, "SETTINGS", settings)
-    monkeypatch.setattr(publish, "release", lambda *args: ({}, {"concepts": []}))
-    table = {
-        "contract_object": "dim_state",
-        "table_name": "dim-state",
-        "catalog_id": "urn:x",
-        "contract": {
-            "id": "urn:c",
-            "version": "1.0.0",
-            "description": {"purpose": "p", "limitations": ""},
-            "schema": [{"properties": []}],
-        },
-        "members": [{"sha256": "old"}],
-    }
-    monkeypatch.setattr(
-        publish,
-        "live_descriptor",
-        lambda *args: {
-            "project_id": "urn:x:project",
-            "tables": [table],
-            "identities": [],
-            "relationships": [],
-            "derivations": [],
-            "products": {},
-            "extensions": {
-                "urn:ddk:publisher:discovery": {
-                    "records": [{"target": {"datasetId": "urn:x"}, "topics": []}]
-                }
-            },
-        },
-    )
-    monkeypatch.setattr(publish, "old_sources", lambda *args: [])
-    monkeypatch.setattr(publish, "wrong_rows", lambda *args: [])
-    monkeypatch.setattr(publish, "unexpected_changes", lambda *args: [])
-    monkeypatch.setattr(publish, "add_sources", lambda *args: None)
-    monkeypatch.setattr(publish, "describe_columns", lambda *args: None)
-    monkeypatch.setattr(publish, "use_plain_words", lambda *args: None)
-    monkeypatch.setattr(
-        publish,
-        "build_external_generation_bundle",
-        lambda **kwargs: type("B", (), {"release_id": "r2"})(),
-    )
-    uploaded = []
-    monkeypatch.setattr(publish, "put_once", lambda *args: uploaded.append(args[1]))
+def test_publish_copies_blocks_put_once_on_schema_parity_failure(tmp_path):
+    storage, built, inputs = stage_release(tmp_path)
+    (built / "dim_state.parquet").write_bytes(state_bytes(wrong_schema=True))
     with pytest.raises(CatalogError, match="schema parity failed"):
-        publish.publish_copies(storage, tmp_path, tmp_path / "out", [], {})
-    assert uploaded == []
+        publish.publish_copies(storage, built, tmp_path / "out", [], {}, inputs=inputs)
+    assert not list(storage.root.iterdir())
 
 
 def test_a_file_whose_address_has_no_checksum_can_be_the_released_one():
@@ -929,26 +885,28 @@ def test_a_large_public_file_arrives_whole():
 
 
 @pytest.mark.parametrize(
-    "gate", ["old_sources", "wrong_rows", "unexpected_changes", "connect_tables"]
+    ("gate", "message"),
+    [
+        ("old_sources", "read another version"),
+        ("wrong_rows", "Ohio is wrong"),
+        ("unexpected_changes", "orphan entry"),
+        ("connect_tables", "No link reaches"),
+    ],
 )
-def test_nothing_is_uploaded_when_a_check_finds_something(built, tmp_path, monkeypatch, gate):
-    storage = LocalFilesystemStorageAdapter(tmp_path / "online")
-    storage.put_bytes(publish.POINTER, b'{"release_id": "live"}')
+def test_nothing_is_uploaded_when_a_check_finds_something(tmp_path, gate, message):
+    storage, built, inputs = stage_release(tmp_path)
+    if gate == "old_sources":
+        record = built / answers.FINISHED
+        made = json.loads(record.read_text()) | {"read": {"dim_state.parquet": "stale"}}
+        record.write_text(json.dumps(made))
+    elif gate == "wrong_rows":
+        inputs = replace(inputs, check_rows=lambda _: ["Ohio is wrong"])
+    elif gate == "unexpected_changes":
+        (tmp_path / "expected_changes.json").write_text('{"orphan": {}}')
+    elif gate == "connect_tables":
+        inputs = replace(inputs, settings=inputs.settings | {"linked": []})
+
     online = {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
-    fakes = {
-        "release": lambda *args: ({}, {"concepts": []}),
-        "live_descriptor": lambda *args: {"tables": [], "identities": []},
-        "add_tables": lambda *args: None,
-        "replace_tables": lambda *args: {"data/objects/new": tmp_path / "new.parquet"},
-        "old_sources": lambda *args: [],
-        "wrong_rows": lambda *args: [],
-        "unexpected_changes": lambda *args: [],
-        "retire_tables": lambda *args: None,
-        "read_peers": lambda *args: ({}, {}),
-        gate: lambda *args: ["Ohio is wrong"],
-    }
-    for name, fake in fakes.items():
-        monkeypatch.setattr(publish, name, fake)
-    with pytest.raises(SystemExit, match="Ohio is wrong"):
-        publish.publish(storage, built, tmp_path / "release")
+    with pytest.raises(SystemExit, match=message):
+        publish.publish(storage, built, tmp_path / "release", inputs=inputs)
     assert {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()} == online

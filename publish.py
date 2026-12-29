@@ -22,39 +22,50 @@ licenses that it names. `columns.json` describes the columns whose own contract 
 R2_ENDPOINT, R2_BUCKET_NAME, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY.
 """
 
+from __future__ import annotations
+
 import argparse
-from collections import Counter
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
 from hashlib import sha256
 import json
 import os
 from pathlib import Path
-import re
 import shutil
 import sys
 import tempfile
+from threading import Lock
 from typing import Any
 
-from ddk.catalog_access import CatalogError
-from ddk.documents import DocumentError
+from ddk.catalog_access import CatalogError, _norm_etag, _strong_etags_match
 from ddk.platform import (
     CloudflareR2StorageAdapter,
     LocalFilesystemStorageAdapter,
+    ObjectStoragePort,
     R2S3StorageAdapter,
 )
 from ddk.publication import (
+    ExpectedPointer,
     RemoteDestination,
     build_external_generation_bundle,
     publish_and_verify_remote_publication,
     verify_http_consumer_readback,
     verify_parquet_schema_parity,
 )
-from ddk.table_compare import compare_tables, comparison_diagnostics
 import httpx
-import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
-from answers import CONTRACTS, FINISHED, ROOT, contract_columns, contract_path, finished, wrong_rows
+from answers import (
+    CONTRACTS,
+    FINISHED,
+    ROOT,
+    contract_columns,
+    contract_path,
+    finished,
+    recipe,
+    wrong_rows,
+)
+from answers_io import USER_AGENT, file_sha256, http_client
 from catalog_links import (
     column_of,
     connect_tables,
@@ -64,34 +75,154 @@ from catalog_links import (
     read_peers,
     with_concepts,
 )
-import publish_gates
-from publish_gates import SURVEY_FILES, check_survey_freshness
-from publish_gates import validate_acceptance_caps as _validate_acceptance_caps
+from publish_catalog import (
+    ASSEMBLY,
+    BOILERPLATE,
+    PLACEHOLDER,
+    SETTINGS,
+    SITE,
+    UNIT,
+    add_sources,
+    add_tables,
+    add_texts,
+    add_wording,
+    carried_contract,
+    describe_columns,
+    described_by,
+    drop_placeholders,
+    field_names,
+    follow_keys,
+    key_field,
+    key_fields,
+    keys_of,
+    live_descriptor,
+    live_keys,
+    product,
+    public_contract,
+    replace_carried,
+    replace_file,
+    replace_tables,
+    retire_tables,
+    use_plain_words,
+)
+from publish_changes import EXPECTED, GROUPS, old_sources, unexpected_changes
+from publish_gates import (
+    ROW_GROUP_RULES,
+    SCHEMA_COLUMN_RULES,
+    SURVEY_FILES,
+    VALUE_RULES,
+    check_survey_freshness,
+    validate_acceptance_caps,
+)
 from read import survey_inputs_digest as _survey_inputs_digest
 
-SETTINGS = json.loads((ROOT / "catalog.json").read_text())
+# Keep the original import surface for scripts, tests and the quality-publish brief.
+__all__ = [
+    "ASSEMBLY",
+    "BOILERPLATE",
+    "BUCKET",
+    "CONTRACTS",
+    "DESTINATION",
+    "EXPECTED",
+    "FINISHED",
+    "GROUPS",
+    "ONLINE",
+    "PLACEHOLDER",
+    "POINTER",
+    "RELEASES",
+    "ROOT",
+    "ROW_GROUP_RULES",
+    "SCHEMA_COLUMN_RULES",
+    "SETTINGS",
+    "SITE",
+    "SURVEY_FILES",
+    "SURVEY_RUN",
+    "UNIT",
+    "USER_AGENT",
+    "VALUE_RULES",
+    "PublishInputs",
+    "Rehearsal",
+    "add_sources",
+    "add_tables",
+    "add_texts",
+    "add_wording",
+    "carried_contract",
+    "check_survey_freshness",
+    "column_of",
+    "connect_tables",
+    "contract_columns",
+    "contract_path",
+    "describe_columns",
+    "described_by",
+    "drop_placeholders",
+    "field_names",
+    "finished",
+    "follow_keys",
+    "key_field",
+    "key_fields",
+    "keys_of",
+    "link",
+    "link_id",
+    "live_descriptor",
+    "live_keys",
+    "live_storage",
+    "main",
+    "merge_concepts",
+    "old_sources",
+    "pq",
+    "product",
+    "public_contract",
+    "publish",
+    "publish_copies",
+    "put_once",
+    "read_peers",
+    "reader",
+    "release",
+    "replace_carried",
+    "replace_file",
+    "replace_tables",
+    "restore",
+    "retire_tables",
+    "saved_pointer",
+    "survey_inputs_digest",
+    "unchecked_survey",
+    "unexpected_changes",
+    "use_plain_words",
+    "validate_acceptance_caps",
+    "whole_answer",
+    "with_concepts",
+    "wrong_rows",
+]
+
 BUCKET = os.environ.get("R2_BUCKET_NAME", "rehearsal")
 DESTINATION = {"owned_prefix": f"s3://{BUCKET}", **SETTINGS["destination"]}
-SITE = DESTINATION["properties"]["public_base_url"]
 POINTER = DESTINATION["pointer_key"]
 RELEASES = DESTINATION["release_prefix"]
-BOILERPLATE = "Verify Parquet Arrow schema parity"  # what eavs_clc wrote under "usage"
-PLACEHOLDER = re.compile(r"\w+ column '[^']*' \(")  # such as "t column 'x' (x; unit/scale: count)."
-UNIT = re.compile(r" \(unit/scale: [^()]*\)")
-ASSEMBLY = "urn:ddk:catalog:assembly"
-EXPECTED = ROOT / "expected_changes.json"
-SURVEY_RUN = ROOT / "out" / "data"
-GROUPS = ("state_abbr", "state_po", "year")  # every value of these must survive, in any case
-USER_AGENT = "civictechdc/dad_data (+https://dad.spicygov.ai)"
-VALUE_RULES = publish_gates.VALUE_RULES
-SCHEMA_COLUMN_RULES = publish_gates.SCHEMA_COLUMN_RULES
-ROW_GROUP_RULES = publish_gates.ROW_GROUP_RULES
+_SURVEY_DIR = Path("out") / "data"
+SURVEY_RUN = ROOT / _SURVEY_DIR
+_CLIENT_LOCK = Lock()
 
 
-def whole_answer(method: str, url: str, headers: dict, body: bytes | None, timeout: float) -> tuple:
-    """Ask the public site for a file. DDK's own reader cuts it off at 8 MiB and doesn't say so."""
-    headers = {"User-Agent": USER_AGENT} | headers | {"Accept-Encoding": "identity"}
-    answer = httpx.request(method, url, headers=headers, content=body, timeout=timeout)
+def whole_answer(
+    method: str,
+    url: str,
+    headers: dict[str, str],
+    body: bytes | None,
+    timeout: float,
+    *,
+    client: httpx.Client | None = None,
+) -> tuple[int, dict[str, str], bytes]:
+    """Read the entire object through the shared pool. DDK's default reader stops at 8 MiB."""
+    if client is None:
+        # functools.cache alone may run the factory twice on concurrent first use.
+        with _CLIENT_LOCK:
+            client = http_client()
+    request_headers = httpx.Headers(headers)
+    request_headers.setdefault("User-Agent", USER_AGENT)
+    request_headers["Accept-Encoding"] = "identity"
+    answer = client.request(
+        method, url, headers=request_headers, content=body, timeout=timeout, follow_redirects=False
+    )
     return answer.status_code, dict(answer.headers), answer.content
 
 
@@ -100,7 +231,7 @@ ONLINE = CloudflareR2StorageAdapter(
 )
 
 
-def release(storage: Any, release_id: str) -> tuple[dict, dict]:
+def release(storage: ObjectStoragePort, release_id: str) -> tuple[dict, dict]:
     """The file list and the catalog of a published release."""
     folder = f"{RELEASES}/{release_id}/catalog"
     names = ("release.manifest.json", "catalog.ddk.json")
@@ -108,595 +239,9 @@ def release(storage: Any, release_id: str) -> tuple[dict, dict]:
     return manifest, catalog
 
 
-def carried_contract(dataset: dict, definition: dict) -> dict:
-    """The public part of a live table's contract."""
-    return {
-        "apiVersion": "v3.2.0",
-        "kind": "DataContract",
-        "id": dataset["definition"]["contractId"],
-        "version": dataset["definition"]["version"],
-        "status": dataset["status"],
-        **dataset["contract"],
-        "schema": [{**definition, "id": definition["name"], "businessName": dataset["title"]}],
-    }
-
-
-def product(item: dict, contracts: dict[str, dict]) -> dict:
-    ports: dict[str, list] = {"inputPorts": [], "outputPorts": []}
-    for port in item["ports"]:
-        contract = contracts[port["dataset"]]
-        ports[f"{port['direction']}Ports"].append(
-            {"name": port["port"], "version": port["version"], "contractId": contract["id"]}
-        )
-    kept = ("id", "name", "version", "status", "domain", "description")
-    return {
-        "apiVersion": "v1.1.0",
-        "kind": "DataProduct",
-        **{key: item[key] for key in kept if key in item},
-        **{key: value for key, value in ports.items() if value},
-    }
-
-
-def live_descriptor(manifest: dict, catalog: dict) -> dict:
-    """Describe a published release again, in the form that DDK publishes from."""
-    assembly = catalog["extensions"][ASSEMBLY]
-    [project] = assembly["projectExtensions"]
-    files = {table["table_name"]: table for table in manifest["logical_tables"]}
-    contracts = {
-        dataset["alias"]: carried_contract(
-            dataset, assembly["datasetDefinitions"][dataset["alias"]]
-        )
-        for dataset in catalog["datasets"]
-    }
-    member = ("remote_key", "url", "sha256", "size", "rows", "etag", "partition_values")
-    tables = [
-        {
-            "table_name": dataset["alias"],
-            "catalog_id": dataset["id"],
-            "contract": contracts[dataset["alias"]],
-            "contract_object": dataset["definition"]["object"],
-            "title": dataset["title"],
-            "description": contracts[dataset["alias"]]["description"]["purpose"],
-            "role": dataset["role"],
-            "origin": dataset["origin"],
-            "layer": dataset.get("layer"),
-            "row_meaning": dataset.get("rowMeaning"),
-            "partition_keys": files[dataset["alias"]]["partition_keys"],
-            "members": [
-                {key: file[key] for key in member if key in file}
-                for file in files[dataset["alias"]]["members"]
-            ],
-        }
-        for dataset in catalog["datasets"]
-    ]
-    return {
-        "dataset": manifest["dataset"],
-        "catalog_id": catalog["id"],
-        "project_id": catalog["project"]["id"],
-        "version": catalog["project"]["version"],
-        "audience": catalog["audience"],
-        **catalog["currentSelection"],
-        "base_url": SITE,
-        "tables": tables,
-        "identities": catalog["identities"],
-        "relationships": catalog["relationships"],
-        "series": catalog.get("series", []),
-        "derivations": project["extensions"].get("urn:ddk:lineage:derivations", []),
-        "extensions": {
-            key: value
-            for key, value in project["extensions"].items()
-            if key != "urn:ddk:lineage:derivations"
-        },
-        "products": {
-            item["alias"]: product(item, contracts) for item in catalog.get("products", [])
-        },
-    }
-
-
-def add_wording(tables: list[dict], wording: dict[str, dict]) -> None:
-    """Give the tables made elsewhere the plain names and descriptions in `wording.json`."""
-    for table in tables:
-        words = wording.get(table["contract_object"], {})
-        if "title" in words:  # a table built here has these in its contract
-            description = table["contract"]["description"]
-            if description.get("usage", BOILERPLATE).startswith(BOILERPLATE):
-                description["usage"] = description["purpose"]  # keep the technical description
-            description["purpose"] = words["description"]
-            table["contract"]["schema"][0]["businessName"] = words["title"]
-            table |= {key: words[key] for key in ("title", "description", "row_meaning")}
-
-
-def add_sources(descriptor: dict, wording: dict[str, dict], sources: dict[str, dict]) -> None:
-    """Give every table its plain warnings, its original publishers and their licenses.
-
-    The contract's `limitations` hold one plain warning a line. The text for analysts that was there
-    moves to `technicalNotes` in the table's discovery record.
-    """
-    discovery = descriptor["extensions"]["urn:ddk:publisher:discovery"]
-    records = {record["target"]["datasetId"]: record for record in discovery["records"]}
-    for table in descriptor["tables"]:
-        name, record = table["contract_object"], records[table["catalog_id"]]
-        words, description = wording[name], table["contract"]["description"]
-        # A table built here comes with its technical text each time, any other only the first time.
-        if name in CONTRACTS or "technicalNotes" not in record:
-            record["technicalNotes"] = description.get("limitations", "")
-        description["limitations"] = "\n".join(words["limitations"])
-        record["cautions"] = [{"summary": warning} for warning in words["limitations"]]
-        publishers = [sources["publishers"][key] for key in words["publishers"]]
-        record["publishers"] = [
-            publisher | {"license": sources["licenses"][publisher["license"]]}
-            for publisher in publishers
-        ]
-        makers = "; ".join(publisher["name"].rstrip(".") for publisher in publishers)
-        citation = f"Civic Tech DC, Data and Democracy. {table['title']}. Made from: {makers}."
-        if name in CONTRACTS or len(publishers) > 1:  # a table that we compiled
-            record["license"] = own = sources["licenses"][sources["own"]]
-            citation += f" License for our own work: {own['name']} ({own['url']})."
-            citation += " Each source's own terms still apply to its data."
-        record["citation"] = {"text": citation}
-
-
-def drop_placeholders(tables: list[dict]) -> None:
-    """Take out column descriptions that eavs_clc made from the column's name, and their endings."""
-    for table in tables:
-        for column in table["contract"]["schema"][0]["properties"]:
-            text = column.get("description", "")
-            if PLACEHOLDER.match(text):
-                del column["description"]
-            elif text:
-                column["description"] = UNIT.sub("", text)
-
-
-def describe_columns(tables: list[dict], columns: dict[str, dict[str, str]]) -> None:
-    """Describe the columns that `columns.json` names, unless their contract already does."""
-    published = {table["contract_object"]: table for table in tables}
-    for name, texts in columns.items():
-        properties = published[name]["contract"]["schema"][0]["properties"]
-        found = {column["name"]: column for column in properties}
-        for column, text in texts.items():
-            if not found[column].get("description"):
-                found[column]["description"] = text
-
-
-def use_plain_words(tables: list[dict], plain: dict[str, dict]) -> None:
-    """Replace the analysts' descriptions that `plain_words.json` lists. Newer descriptions stay."""
-    for table in tables:
-        own = plain["columns"].get(table["contract_object"], {})
-        for column in table["contract"]["schema"][0]["properties"]:
-            if text := plain["texts"].get(column.get("description")):
-                column["description"] = own.get(column["name"], text)
-
-
-def add_texts(descriptor: dict, concepts: list[dict]) -> None:
-    """Say what every table and column means, in the words that visitors read."""
-    tables = descriptor["tables"]
-    texts = {
-        name: json.loads((ROOT / f"{name}.json").read_text())
-        for name in ("wording", "publishers", "columns", "plain_words")
-    }
-    with_concepts(tables, concepts)
-    add_wording(tables, texts["wording"])
-    add_sources(descriptor, texts["wording"], texts["publishers"])
-    drop_placeholders(tables)
-    describe_columns(tables, texts["columns"])
-    use_plain_words(tables, texts["plain_words"])
-
-
-def replace_file(table: dict, file: Path) -> dict[str, Path]:
-    """Point a table at a new file. Returns the file by its address, or nothing if it is the same."""
-    digest = sha256(file.read_bytes()).hexdigest()
-    if digest == table["members"][0]["sha256"]:
-        return {}
-    key = f"data/objects/{digest}/{file.name}"
-    table["members"] = [
-        {
-            "remote_key": key,
-            "url": f"{SITE}/{key}",
-            "sha256": digest,
-            "size": file.stat().st_size,
-            "rows": pq.read_metadata(file).num_rows,
-        }
-    ]
-    return {key: file}
-
-
-def replace_carried(descriptor: dict, files: Iterable[Path]) -> dict[str, Path]:
-    """Correct tables made elsewhere. Each file is named after its table and keeps its columns."""
-    tables = {table["contract_object"]: table for table in descriptor["tables"]}
-    new = {}
-    for file in files:
-        table = tables[file.stem]
-        if file.stem in CONTRACTS or len(table["members"]) != 1:
-            raise ValueError(f"{file.stem} can't be replaced by one file")
-        new |= replace_file(table, file)
-    return new
-
-
-def public_contract(name: str) -> dict:
-    """The contract of a table, as the catalog shows it.
-
-    The catalog has the shared definitions in place, so it needs no links. How `ddk run` reads a
-    source is of no use to a reader of the table, and neither is a rule that compares two sources.
-    """
-    contract = json.loads(contract_path(name).read_text())
-    schema = contract["schema"][0]
-    schema["businessName"] = contract["name"]
-    schema["properties"] = [
-        {k: v for k, v in column.items() if k not in ("authoritativeDefinitions", "transformLogic")}
-        for column in contract_columns(name)
-    ]
-    if contract.pop("servers", None):
-        for key in ("quality", "customProperties"):
-            schema.pop(key, None)
-    return contract
-
-
-def described_by(contract: dict) -> dict:
-    """What the catalog says about a table, from its contract."""
-    return {
-        "contract": contract,
-        "title": contract["name"],
-        "description": contract["description"]["purpose"],
-        "row_meaning": contract["schema"][0]["dataGranularityDescription"],
-    }
-
-
-def key_field(column: dict) -> dict:
-    return {
-        "path": [{"field": column["name"]}],
-        "physicalType": column["physicalType"],
-        "virtual": False,
-    }
-
-
-def key_fields(name: str) -> list[dict]:
-    """The columns that identify a row in a table, from its contract."""
-    key = sorted(
-        (c for c in contract_columns(name) if c.get("primaryKey")),
-        key=lambda c: c["primaryKeyPosition"],
-    )
-    return [key_field(column) for column in key]
-
-
-def keys_of(name: str) -> list[list[dict]]:
-    """Each set of columns that identifies a row: the table's key, then each other unique column."""
-    others = [c for c in contract_columns(name) if c.get("unique") and not c.get("primaryKey")]
-    return [key_fields(name), *([key_field(column)] for column in others)]
-
-
-def field_names(fields: Iterable[dict]) -> list[str]:
-    return [field["path"][0]["field"] for field in fields]
-
-
-def follow_keys(descriptor: dict) -> None:
-    """Say what identifies a row now, for each table whose contract has a new key."""
-    for table in descriptor["tables"]:
-        if table["contract_object"] not in CONTRACTS:
-            continue
-        fields = key_fields(table["contract_object"])
-        keys = [i for i in descriptor["identities"] if i["dataset"] == table["table_name"]]
-        if keys and not any(
-            set(field_names(k["fields"])) == set(field_names(fields)) for k in keys
-        ):
-            keys[0]["fields"] = fields
-
-
-def replace_tables(descriptor: dict, folder: Path) -> dict[str, Path]:
-    """Put the tables in `folder` in the descriptor. Returns the new files by address."""
-    tables = {table["contract_object"]: table for table in descriptor["tables"]}
-    new = {}
-    for name in CONTRACTS:
-        table, file = tables[name], folder / f"{name}.parquet"
-        contract = public_contract(name)
-        # Readers and products know the table by the contract it had, so its name stays.
-        contract["id"], contract["version"] = table["contract"]["id"], table["contract"]["version"]
-        contract["tags"] = table["contract"].get("tags", [])
-        table |= described_by(contract)
-        new |= replace_file(table, file)
-    return new
-
-
-def add_tables(descriptor: dict, concepts: list[dict], added: dict[str, dict]) -> None:
-    """Make room for the tables that the catalog doesn't have yet. Their files are put in later.
-
-    What a contract can't say, such as the years that a table covers, comes from the table it is `like`.
-    """
-    tables = {table["contract_object"]: table for table in descriptor["tables"]}
-    records = descriptor["extensions"]["urn:ddk:publisher:discovery"]["records"]
-    topics = {topic["id"]: topic for record in records for topic in record["topics"]}
-    new = [name for name in added if name not in tables]
-    for name, place in added.items():
-        if name in tables:
-            if "coverage" in place:
-                [existing] = [
-                    r for r in records if r["target"].get("datasetId") == tables[name]["catalog_id"]
-                ]
-                existing["coverage"] = place["coverage"]
-            continue  # an earlier release added it
-        like, alias = tables[place["like"]], name.replace("_", "-")
-        contract = public_contract(name) | {"tags": place["topics"]}
-        table = like | {
-            "table_name": alias,
-            "catalog_id": like["catalog_id"].removesuffix(like["table_name"]) + alias,
-            "contract_object": name,
-            "partition_keys": [],
-            "members": [{"sha256": None}],
-        }
-        table |= described_by(contract)
-        descriptor["tables"].append(table)
-        tables[name] = table
-        [record] = [r for r in records if r["target"].get("datasetId") == like["catalog_id"]]
-        records.append(
-            {key: record[key] for key in ("coverage", "updateFrequency")}
-            | ({"coverage": place["coverage"]} if "coverage" in place else {})
-            | {"target": {"datasetId": table["catalog_id"], "kind": "dataset"}}
-            | {"topics": [topics[topic] for topic in place["topics"]]}
-        )
-        columns = contract_columns(name)
-        [identity, *_] = [i for i in descriptor["identities"] if i["dataset"] == like["table_name"]]
-        descriptor["identities"] += [
-            identity | {"dataset": alias, "fields": fields} for fields in keys_of(name)
-        ]
-        for concept in concepts:  # a column means the same as in the table that it is like
-            concept["fields"] += [
-                field | {"dataset": alias}
-                for field in concept["fields"]
-                if field["dataset"] == like["table_name"]
-                and field["path"][0]["field"] in {c["name"] for c in columns}
-            ]
-    for name in new:  # a new table may link to another new one, or be made from it
-        alias = tables[name]["table_name"]
-        for column, target in added[name]["links"].items():
-            to = tables[target]["table_name"]
-            descriptor["relationships"].append(
-                link(
-                    link_id(descriptor, alias, to, column),
-                    "many_to_one",
-                    f"The row's match in the table {tables[target]['title']!r}.",
-                    column_of(alias, column),
-                    column_of(to, column),
-                )
-            )
-        descriptor["derivations"] += [
-            {"downstream": alias, "upstream": tables[source]["table_name"]}
-            for source in added[name]["made_from"]
-        ]
-
-
-def retire_tables(descriptor: dict, names: Iterable[str]) -> None:
-    """Leave out tables that we stopped publishing, and links to a table or column that is gone.
-
-    Their files stay online, so older releases and saved addresses keep working.
-    """
-    tables = {table["contract_object"]: table for table in descriptor["tables"]}
-    gone = [tables[name] for name in names if name in tables]
-    aliases = {table["table_name"] for table in gone}
-    datasets = {table["catalog_id"] for table in gone}
-    contracts = {table["contract"]["id"] for table in gone}
-    descriptor["tables"] = [table for table in descriptor["tables"] if table not in gone]
-    columns = {
-        (table["table_name"], column["name"])
-        for table in descriptor["tables"]
-        for column in table["contract"]["schema"][0]["properties"]
-    }
-    descriptor["identities"] = [
-        key for key in descriptor["identities"] if key["dataset"] not in aliases
-    ]
-    descriptor["relationships"] = [
-        link
-        for link in descriptor["relationships"]
-        if all(
-            (end["dataset"], path[0]["field"]) in columns
-            for end in (link["source"], link["target"])
-            if "catalog" not in end  # another catalog has columns of its own
-            for path in end["paths"]
-        )
-    ]
-    descriptor["derivations"] = [
-        step
-        for step in descriptor["derivations"]
-        if aliases.isdisjoint((step["upstream"], step["downstream"]))
-    ]
-    for item in descriptor["products"].values():
-        for ports in item.keys() & {"inputPorts", "outputPorts"}:
-            item[ports] = [port for port in item[ports] if port["contractId"] not in contracts]
-    discovery = descriptor["extensions"]["urn:ddk:publisher:discovery"]
-    discovery["records"] = [
-        record
-        for record in discovery["records"]
-        if record["target"].get("datasetId") not in datasets
-    ]
-
-
-def live_keys(descriptor: dict) -> dict[str, list[str]]:
-    """What identifies a row in each published table, by the table's name."""
-    names = {table["table_name"]: table["contract_object"] for table in descriptor["tables"]}
-    keys: dict[str, list[str]] = {}
-    for key in descriptor["identities"]:
-        # Some tables have a second key, such as a district's name. The first is the contract's.
-        keys.setdefault(names[key["dataset"]], field_names(key["fields"]))
-    return keys
-
-
-def unexpected_changes(
-    storage: Any,
-    live: dict[str, list],
-    files: Iterable[Path],
-    live_keys: dict[str, list[str]],
-    *,
-    expected_path: Path | None = None,
-) -> list[str]:
-    """What each new file lost or changed against the live one, whose address is in `live`."""
-    expected_file = expected_path if expected_path is not None else EXPECTED
-    expected = json.loads(expected_file.read_text())
-    if not isinstance(expected, dict):
-        return [f"{expected_file.name}: must be a JSON object"]
-    file_list = list(files)
-    file_stems = {file.stem for file in file_list}
-    lines = [
-        f"{name}: orphan entry in {expected_file.name} (table is not being updated or is not live)"
-        for name in sorted(set(expected) - (file_stems & set(live)))
-    ]
-    with tempfile.TemporaryDirectory() as folder:
-        for file in file_list:
-            if file.stem not in live:
-                print(f"{file.stem} is a new table with {pq.read_metadata(file).num_rows:,} rows.")
-                continue
-            old = Path(folder) / file.name
-            old.write_bytes(storage.get_bytes(live[file.stem][0]["remote_key"]))
-            old_names, new_names = pq.read_schema(old).names, pq.read_schema(file).names
-            names = [n for n in old_names if n in new_names]
-            groups = [name for name in names if name.lower() in GROUPS]
-            # Without a key, a table gets only the group checks.
-            keys = (
-                [c["name"] for c in contract_columns(file.stem) if c.get("primaryKey")]
-                if file.stem in CONTRACTS
-                else live_keys.get(file.stem, [])
-            )
-            new, migrated_key = file, not set(keys) <= set(names)
-            if migrated_key:
-                # The live file has another key. Check groups on unfiltered rows first, then compare
-                # surviving keyed rows row-by-row if the old key columns are still present.
-                keys = live_keys.get(file.stem, [])
-                missing_old_keys = [name for name in keys if name not in new_names]
-                if missing_old_keys:
-                    lines.append(
-                        f"{file.stem}: removed old key columns {missing_old_keys}; cannot migrate comparison"
-                    )
-                    keys = []
-                else:
-                    rows = pq.read_table(file)
-                    for name in keys:
-                        rows = rows.filter(pc.is_valid(rows[name]))
-                    new = Path(folder) / f"new-{file.name}"
-                    pq.write_table(rows, new)
-            reasons, caps = None, []
-            if file.stem in expected:
-                if not isinstance(raw_reasons := expected[file.stem], dict):
-                    lines.append(f"{file.stem}: expected_changes entry must be a JSON object")
-                    continue
-                # A reason was written next to one new file. After any later change it is read again.
-                reasons, digest = dict(raw_reasons), sha256(file.read_bytes()).hexdigest()
-                if reasons.pop("file", None) != digest:
-                    lines.append(f"{file.stem}: its reasons are not for this new file, {digest}")
-                try:
-                    reasons, caps = _validate_acceptance_caps(file.stem, reasons)
-                except (TypeError, ValueError) as error:
-                    lines.append(str(error))
-                    continue
-            try:
-                found = compare_tables(old, new, groups=groups, keys=keys, acceptances=reasons)
-            except DocumentError as error:
-                if reasons is not None and error.code == "IMPACT-DATA-ACCEPT":
-                    lines.append(f"{file.stem}: {error}")
-                    continue
-                raise
-            if migrated_key:
-                unfiltered = compare_tables(old, file, groups=groups, keys=(), acceptances=None)
-                if unfiltered.findings:
-                    lines.append(
-                        f"{file.stem}, unfiltered group changes against {unfiltered.base_sha256}:"
-                    )
-                    lines += [
-                        f"  {line['code']}: {line['message']}"
-                        for line in comparison_diagnostics(unfiltered, file)
-                    ]
-            if found.accepted:
-                # A reason covers a column and a state, not a number, so say how much it covers.
-                covered = Counter(reason.reason for _, reason in found.accepted)
-                print(f"{file.stem}, changes that have a reason:")
-                print(*(f"  {n}: {reason}" for reason, n in covered.most_common()), sep="\n")
-                if reasons is not None:
-                    raw_accept = reasons.get("accept", [])
-                    for idx, cap in enumerate(caps):
-                        if cap is not None and idx < len(raw_accept):
-                            spec = raw_accept[idx]
-                            hits = sum(
-                                1
-                                for _, matched in found.accepted
-                                if matched.rule == spec.get("rule")
-                                and matched.reason == spec.get("reason")
-                                and matched.column == spec.get("column")
-                                and dict(matched.group) == dict(spec.get("group", {}))
-                            )
-                            if hits > cap:
-                                lines.append(
-                                    f"{file.stem}: acceptance ({spec.get('reason')}) covered "
-                                    f"{hits} findings, exceeding max_affected={cap}"
-                                )
-            diagnostics = comparison_diagnostics(found, file)
-            if found.findings or found.acceptances_expired or found.unused:
-                lines.append(f"{file.stem}, against the live file {found.base_sha256}:")
-                lines += [f"  {line['code']}: {line['message']}" for line in diagnostics]
-    return lines
-
-
-def old_sources(members: Iterable[list[dict]], read: dict[str, str]) -> list[str]:
-    """What was made from another version of a table than the release has.
-
-    `read` holds the checksum of each published file that the answer tables were built from.
-    """
-    all_members = [member for group in members for member in group]
-    by_rel = {
-        f"{Path(member['url']).parent.name}/{Path(member['url']).name}": member
-        for member in all_members
-    }
-    name_counts = Counter(Path(member["url"]).name for member in all_members)
-    released = {
-        Path(member["url"]).name: member
-        for member in all_members
-        if name_counts[Path(member["url"]).name] == 1
-    }
-    lines: list[str] = []
-    for key, digest in sorted(read.items()):
-        if key in by_rel:
-            if digest != by_rel[key]["sha256"]:
-                lines.append(f"the answer tables: {key} {digest}, not {by_rel[key]['sha256']}")
-        elif name_counts[key] > 1:
-            lines.append(
-                f"the answer tables: {key} matches multiple released tables; qualify with parent folder"
-            )
-        elif key in released and digest != released[key]["sha256"]:
-            lines.append(f"the answer tables: {key} {digest}, not {released[key]['sha256']}")
-        elif (
-            "/" in key
-            and (base := Path(key).name) in released
-            and digest != released[base]["sha256"]
-        ):
-            lines.append(f"the answer tables: {key} {digest}, not {released[base]['sha256']}")
-    for path in sorted((ROOT / "sources").glob("*.json")):
-        for server in json.loads(path.read_text()).get("servers", []):
-            address = server.get("location", "")
-            read_cfg = next(
-                (
-                    prop["value"]
-                    for prop in server.get("customProperties", [])
-                    if prop.get("vendor") == "ddk" and prop.get("property") == "read"
-                ),
-                {},
-            )
-            if (
-                Path(address).stem in CONTRACTS
-                and "/data/objects/" not in address
-                and read_cfg.get("sha256")
-            ):
-                continue  # an explicitly sha256-pinned pre-correction raw copy of a table built here
-            rel_key = f"{Path(address).parent.name}/{Path(address).name}"
-            if rel_key in by_rel:
-                current = by_rel[rel_key]["url"]
-            elif name_counts[Path(address).name] > 1:
-                lines.append(f"{path.name}: {address} matches multiple released tables")
-                continue
-            else:
-                current = released.get(Path(address).name, {"url": address})["url"]
-            if address.startswith(f"{SITE}/") and current != address:
-                lines.append(f"{path.name}: {address}, not {current}")
-    return lines
-
-
 def survey_inputs_digest(survey: Path) -> str:
     """Hash the survey file's SHA-256 together with all local survey rules, assets, and contracts."""
-    return _survey_inputs_digest(sha256(survey.read_bytes()).hexdigest(), ROOT)
+    return _survey_inputs_digest(file_sha256(survey), ROOT)
 
 
 def unchecked_survey(
@@ -705,6 +250,7 @@ def unchecked_survey(
     *,
     root: Path | None = None,
     inputs_digest: Callable[[Path], str] | None = None,
+    survey_sha: str | None = None,
 ) -> list[str]:
     """What is missing from a run of the survey rules on this survey file.
 
@@ -714,7 +260,8 @@ def unchecked_survey(
         survey,
         data,
         root=root if root is not None else ROOT,
-        inputs_digest=inputs_digest if inputs_digest is not None else survey_inputs_digest,
+        inputs_digest=inputs_digest,
+        survey_sha=survey_sha,
     )
 
 
@@ -723,26 +270,32 @@ class Rehearsal(LocalFilesystemStorageAdapter):
 
     thread_safe = True
 
+    def __init__(self, root: Path | str, *, online: ObjectStoragePort = ONLINE) -> None:
+        super().__init__(root)
+        self.online = online
+
     def _here(self, key: str) -> bool:
         return self._resolve(key).is_file()
 
     def get_bytes(self, key: str, **options: Any) -> bytes:
-        return (super() if self._here(key) else ONLINE).get_bytes(key, **options)
+        return (super() if self._here(key) else self.online).get_bytes(key, **options)
 
     def head_object(self, key: str) -> dict[str, Any]:
-        return (super() if self._here(key) else ONLINE).head_object(key)
+        return (super() if self._here(key) else self.online).head_object(key)
 
     def put_bytes(self, key: str, data: bytes, **options: Any) -> dict[str, Any]:
         if not self._here(key):
             try:
-                live = ONLINE.head_object(key)
+                live = self.online.head_object(key)
             except CatalogError as error:
                 if error.code != "CATALOG-OBJECT-MISSING":
                     raise
             else:
-                if options.get("if_none_match") or options.get("if_match") != live["etag"]:
+                if options.get("if_none_match") or not _strong_etags_match(
+                    live.get("etag"), options.get("if_match")
+                ):
                     raise CatalogError("CATALOG-REMOTE-CONFLICT", f"{key} is already online")
-                options.pop("if_match")
+                options.pop("if_match", None)
         return super().put_bytes(key, data, **options)
 
 
@@ -756,19 +309,35 @@ def live_storage() -> R2S3StorageAdapter:
     )
 
 
-def reader(storage: Any) -> Callable:
-    """Read files back from the rehearsal, or as any visitor would, without a key."""
-    source = storage if isinstance(storage, Rehearsal) else ONLINE
+def _etag(storage: ObjectStoragePort, key: str) -> str:
+    etag = storage.head_object(key).get("etag")
+    if _norm_etag(etag) is None:
+        raise CatalogError("CATALOG-REMOTE-INTEGRITY", f"{key} has no strong ETag")
+    return etag
 
-    def fetch(key: str) -> tuple[bytes, str | None]:
-        return source.get_bytes(key), source.head_object(key).get("etag")
+
+def _read_version(storage: ObjectStoragePort, key: str) -> tuple[bytes, str]:
+    etag = _etag(storage, key)
+    return storage.get_bytes(key, if_match=etag), etag
+
+
+def reader(storage: ObjectStoragePort) -> Callable:
+    """Read the rehearsal locally and live releases through the public, unsigned endpoint."""
+    source = ONLINE if isinstance(storage, R2S3StorageAdapter) else storage
+
+    def fetch(key: str) -> tuple[bytes, str]:
+        return _read_version(source, key)
 
     fetch.head_object = source.head_object
-    fetch.thread_safe = True
+    fetch.thread_safe = (
+        source is ONLINE
+        or isinstance(source, LocalFilesystemStorageAdapter)
+        or bool(getattr(source, "thread_safe", False))
+    )
     return fetch
 
 
-def put_once(storage: Any, key: str, data: bytes, content_type: str) -> None:
+def put_once(storage: ObjectStoragePort, key: str, data: bytes, content_type: str) -> None:
     """Add a file that never changes. A file that is already there must be the same."""
     try:
         storage.put_bytes(key, data, content_type=content_type, if_none_match=True)
@@ -777,76 +346,160 @@ def put_once(storage: Any, key: str, data: bytes, content_type: str) -> None:
             raise
 
 
-def publish(storage: Any, folder: Path, output: Path, carried: Iterable[Path] = ()) -> str:
-    """Make a release from the live one, the tables in `folder` and the corrected files `carried`.
+@dataclass(frozen=True)
+class PublishInputs:
+    """The catalog files, set of built tables and answer checks for a release."""
 
-    It checks and uploads its own copy of the files, so a build that runs meanwhile changes nothing.
-    """
-    if absent := [name for name in CONTRACTS if not (folder / f"{name}.parquet").exists()]:
+    root: Path = ROOT
+    settings: dict = field(default_factory=lambda: SETTINGS)
+    contracts: tuple[str, ...] = tuple(CONTRACTS)
+    check_rows: Callable[[Path], list[str]] = wrong_rows
+
+
+_UNFINISHED = (
+    "Nothing was published. These tables aren't from a finished build of this version. "
+    "Run answers.py without --allow-missing."
+)
+
+
+def publish(
+    storage: ObjectStoragePort,
+    folder: Path,
+    output: Path,
+    carried: Iterable[Path] = (),
+    *,
+    inputs: PublishInputs = PublishInputs(),
+) -> str:
+    """Check and publish private copies so another build cannot change them mid-release."""
+    if absent := [n for n in inputs.contracts if not (folder / f"{n}.parquet").is_file()]:
         raise FileNotFoundError(f"not built yet: {', '.join(absent)}")
     with tempfile.TemporaryDirectory() as copies:
         tables, others = Path(copies) / "tables", Path(copies) / "others"
         tables.mkdir()
         others.mkdir()
-        for name in CONTRACTS:
+        for name in inputs.contracts:
             shutil.copy(folder / f"{name}.parquet", tables)
         record = folder / FINISHED
-        made = json.loads(record.read_text()) if record.exists() else {}
+        made = json.loads(record.read_text(encoding="utf-8")) if record.is_file() else {}
+        if not isinstance(made, dict):
+            sys.exit(_UNFINISHED)
         read = made.pop("read", {})
         made.pop("built", None)
-        if made != finished(tables):
-            sys.exit(
-                "Nothing was published. These tables aren't from a finished build of this version. "
-                "Run answers.py without --allow-missing."
-            )
+        if (
+            made.keys() != {"recipe", "tables"}
+            or not isinstance(made["tables"], dict)
+            or made["tables"].keys() != set(inputs.contracts)
+            or made["recipe"] != recipe()
+        ):
+            sys.exit(_UNFINISHED)
+        # The receipt predicts which files need comparison. Verify every prediction
+        # against the private copies before using it in the catalog.
+        digests = {tables / f"{name}.parquet": sha for name, sha in made["tables"].items()}
         files = [Path(shutil.copy(file, others)) for file in carried]
-        for file in files:
-            if file.stem in SURVEY_FILES and (found := unchecked_survey(file, SURVEY_RUN)):
-                sys.exit(
-                    "\n".join(["Nothing was published. Run the survey rules on this file:", *found])
-                )
-        return publish_copies(storage, tables, output, files, read)
+        return publish_copies(storage, tables, output, files, read, digests=digests, inputs=inputs)
 
 
-def publish_copies(
-    storage: Any, folder: Path, output: Path, carried: Iterable[Path], read: dict[str, str]
-) -> str:
-    pointer = storage.get_bytes(POINTER)
-    live = json.loads(pointer)
-    manifest, catalog = release(storage, live["release_id"])
-    descriptor = live_descriptor(manifest, catalog)
-    before = {t["contract_object"]: t["members"] for t in descriptor["tables"]}
-    keys = live_keys(descriptor)
-    merge_concepts(catalog["concepts"], SETTINGS["concepts"])
-    add_tables(descriptor, catalog["concepts"], SETTINGS["added"])
-    new = replace_tables(descriptor, folder) | replace_carried(descriptor, carried)
-    follow_keys(descriptor)
-    if found := old_sources((table["members"] for table in descriptor["tables"]), read):
-        sys.exit(
-            "\n".join(["Nothing was published. These read another version of a table:", *found])
-        )
-    if found := wrong_rows(folder):
-        sys.exit("\n".join(["Nothing was published. These rows look wrong:", *found]))
-    if found := unexpected_changes(storage, before, new.values(), keys):
+def _checked_files(
+    storage: ObjectStoragePort,
+    folder: Path,
+    carried: list[Path],
+    before: dict[str, list],
+    keys: dict[str, list[str]],
+    inputs: PublishInputs,
+    recorded: dict[Path, str],
+) -> dict[Path, str]:
+    """Hash new and unchanged copies locally. DDK hashes changed copies while comparing them."""
+    files = [folder / f"{name}.parquet" for name in inputs.contracts]
+    digests: dict[Path, str] = {}
+    compare = []
+    for file in [*files, *carried]:
+        live = before.get(file.stem)
+        if live and file in recorded and recorded[file] == live[0]["sha256"]:
+            # Never skip a comparison based on finished.json alone.
+            digests[file] = file_sha256(file)
+            if digests[file] != recorded[file]:
+                sys.exit(_UNFINISHED)
+        else:
+            compare.append(file)
+    found = unexpected_changes(
+        storage, before, compare, keys, expected_path=inputs.root / EXPECTED.name, digests=digests
+    )
+    if any(file in digests and digests[file] != sha for file, sha in recorded.items()):
+        sys.exit(_UNFINISHED)
+    if found:
         advice = f"Correct each one, or give its reason in {EXPECTED.name}."
         sys.exit(
             "\n".join(["Nothing was published. These changes have no reason:", *found, advice])
         )
-    retire_tables(descriptor, SETTINGS["retired"])
+    for file in carried:
+        if file.stem in SURVEY_FILES:
+            issues = unchecked_survey(
+                file,
+                inputs.root / _SURVEY_DIR,
+                root=inputs.root,
+                survey_sha=digests[file],
+            )
+            if issues:
+                sys.exit(
+                    "\n".join(
+                        ["Nothing was published. Run the survey rules on this file:", *issues]
+                    )
+                )
+    return digests
+
+
+def publish_copies(
+    storage: ObjectStoragePort,
+    folder: Path,
+    output: Path,
+    carried: Iterable[Path],
+    read: dict[str, str],
+    *,
+    digests: dict[Path, str] | None = None,
+    inputs: PublishInputs = PublishInputs(),
+    build_bundle: Callable = build_external_generation_bundle,
+) -> str:
+    """Verify receipt digests, then build and publish against the same pointer version."""
+    pointer, pointer_etag = _read_pointer_with_etag(storage)
+    live = json.loads(pointer)
+    manifest, catalog = release(storage, live["release_id"])
+    descriptor = live_descriptor(manifest, catalog)
+    before = {t["contract_object"]: t["members"] for t in descriptor["tables"]}
+    files = list(carried)
+    verified = _checked_files(
+        storage, folder, files, before, live_keys(descriptor), inputs, digests or {}
+    )
+    settings = inputs.settings
+    merge_concepts(catalog["concepts"], settings["concepts"])
+    add_tables(descriptor, catalog["concepts"], settings["added"])
+    new = replace_tables(descriptor, folder, contracts=inputs.contracts, digests=verified)
+    new |= replace_carried(descriptor, files, digests=verified)
+    follow_keys(descriptor)
+    members = (table["members"] for table in descriptor["tables"])
+    if found := old_sources(members, read, root=inputs.root):
+        sys.exit(
+            "\n".join(["Nothing was published. These read another version of a table:", *found])
+        )
+    if found := inputs.check_rows(folder):
+        sys.exit("\n".join(["Nothing was published. These rows look wrong:", *found]))
+    retire_tables(descriptor, settings["retired"])
     with tempfile.TemporaryDirectory() as copies:
-        pins, peers = read_peers(SETTINGS["peers"], Path(copies))
-        if found := connect_tables(descriptor, SETTINGS, pins):
+        pins, peers = read_peers(settings["peers"], Path(copies))
+        if found := connect_tables(descriptor, settings, pins):
             advice = "Give each one a link in catalog.json, or our catalogs' graph leaves it out."
             sys.exit(
                 "\n".join(["Nothing was published. No link reaches these tables:", *found, advice])
             )
-        add_texts(descriptor, catalog["concepts"])
+        add_texts(descriptor, catalog["concepts"], root=inputs.root)
         shutil.rmtree(output, ignore_errors=True)
-        bundle = build_external_generation_bundle(
+        bundle = build_bundle(
             descriptor=descriptor,
             destination=RemoteDestination(**DESTINATION),
             output_dir=output,
             storage=storage,
+            expected_pointer=ExpectedPointer.present(
+                pointer_etag, sha256(pointer).hexdigest(), len(pointer)
+            ),
             expected_prior_release_id=live["release_id"],
             federation_url=live["federation"]["url"],
             peer_catalogs=peers,
@@ -862,6 +515,11 @@ def publish_copies(
         table = tables_by_key[key]
         verify_parquet_schema_parity(
             file, table["contract"], table_name=table["table_name"], check_order=True
+        )
+    if not _strong_etags_match(_etag(storage, POINTER), pointer_etag):
+        raise CatalogError(
+            "CATALOG-REMOTE-CONFLICT",
+            f"{POINTER} changed before upload. Rebuild from the live release.",
         )
     for key, file in new.items():
         put_once(storage, key, file.read_bytes(), "application/vnd.apache.parquet")
@@ -880,18 +538,12 @@ def saved_pointer(release_id: str) -> str:
     return f"{POINTER.removesuffix('current.json')}pointers/{release_id}.json"
 
 
-def _read_pointer_with_etag(storage: Any) -> tuple[bytes, str]:
-    """Read POINTER bytes bound to a matching ETag, retrying if a concurrent flip occurred."""
-    for _ in range(3):
-        etag_before = storage.head_object(POINTER)["etag"]
-        payload = storage.get_bytes(POINTER)
-        etag_after = storage.head_object(POINTER)["etag"]
-        if etag_before == etag_after:
-            return payload, etag_after
-    raise CatalogError("CATALOG-REMOTE-CONFLICT", f"{POINTER} changed concurrently during read")
+def _read_pointer_with_etag(storage: ObjectStoragePort) -> tuple[bytes, str]:
+    """Every release extends an existing catalog. Missing or changed pointers stop the run."""
+    return _read_version(storage, POINTER)
 
 
-def restore(storage: Any, release_id: str) -> None:
+def restore(storage: ObjectStoragePort, release_id: str) -> None:
     """Make an earlier release live again, after checking that all its files are still online."""
     pointer = storage.get_bytes(saved_pointer(release_id))
     replaced, live = _read_pointer_with_etag(storage)
