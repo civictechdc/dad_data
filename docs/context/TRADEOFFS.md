@@ -2,14 +2,13 @@
 
 Durable tradeoffs and rejected alternatives that span multiple pods in `dad_data`. Update when a cross-pod decision changes; prune obsolete entries instead of appending logs.
 
-- **Last verified commit:** `17f101c` (2026-12-28; `eavs_clc` `7150dac`)
+- **Last verified commit:** `7794205` (2026-12-28; `eavs_clc` `c80a615`)
 
-## 1. Keep `eavs_clc` Equal to Upstream; Migrate Custom Logic Into `dad_data`
+## 1. Keep `dad_data` Unpinned; Use `mikewolfd/eavs_clc` `main` as Active Upstream Integration Branch
 
-- **Decision:** Keep `$HOME/Work/eavs_clc` scoped strictly to upstream `civictechdc/eavs_clc` plus open upstream PRs (`#39, #40, #41, #42, #44, #45`, commit `71a677a`, merge `3a441c4`; `767e2d6`'s USDA fixes were reverted by `3a441c4`), and move `dad_data`-specific logic natively into `dad_data` (`functions/`, `sources/`, `answers/`, `tools/`).
-- **Why:** Long-lived private forks create silent drift (e.g., `eavs.io` and `eavs.policy_survey` were deleted in `3a441c4` while `dad_data` still pins `mikewolfd/eavs_clc@b670ddbd07`). Every change kept in `eavs_clc` must be justifiable as an upstream PR.
-- **Wave 2 progress & parity rule:** `functions/eric_membership/` migrated natively to `functions/eric_membership/rules.py:derive_eric_cycle_membership` + `functions/eric_membership/eric_membership_timeline.csv` (`0b82edf..cd475b8`), preserving byte-for-byte `eavs@b670ddbd07` parity (deferring `MN` join-date unification with `site/src/data/eric_membership_timeline.csv` until `seeufdd-k5bb` drops the `eavs` pin).
-- **Cost:** Temporary pin in `pyproject.toml` until the remaining 3 `functions/` imports (`precinct_towns`, `notice_reason_shares`, `state_survey_ratios`), `answers.py:asset_file` fallback, and carried-over survey tables migrate; tracked by `expert-eavs-upstream`.
+- **Decision:** Keep `dad_data` completely unpinned from `eavs` (`7794205`, closing `seeufdd-159w` & `seeufdd-k5bb`) with all custom logic living natively in `dad_data` (`functions/`, `sources/`, `answers/`, `tools/`), and treat `mikewolfd/eavs_clc` `main` (`c80a615`) as the active integration branch where clean, minimal upstream-targeted PRs (`#39–#45` plus `767e2d6`'s USDA/download fixes) merge to keep `eavs_clc` current while upstream `civictechdc/eavs_clc` PRs await review.
+- **Why:** Eliminates hidden fork-pin coupling in `dad_data` while preventing `eavs_clc` itself from going stale during upstream review; every commit merged into `mikewolfd/eavs_clc` `main` still stays strictly upstream-scoped (zero `dad_data`-only drift).
+- **Status:** All 4 `functions/` migrations (`eric_membership`, `precinct_towns`, `notice_reason_shares`, `state_survey_ratios`), `moved_rows.csv`, and `answers/assets/` geo CSVs landed natively in `dad_data` (`7794205`), and `mikewolfd/eavs_clc` `main` (`c80a615`) passes `30/30` `pytest` + `ruff` cleanly. Non-blocking legacy touchpoints (`seeufdd-dz38`, `seeufdd-55az`, `seeufdd-9jwt`, `seeufdd-ifdw`) stay tracked by `expert-eavs-upstream`.
 
 ## 2. Single Source of Truth for Live Wait-Time Feed Normalization
 

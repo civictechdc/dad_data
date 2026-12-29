@@ -1,16 +1,16 @@
 # `eavs_clc` Upstream Parity & Native-DDK Migration Brief (`docs/context/eavs-upstream.md`)
 
-- **Owned paths:** Sibling reference repo `$HOME/Work/eavs_clc` (upstream `civictechdc/eavs_clc`, fork `mikewolfd/eavs_clc`, 17 Python files / 1,957 LOC non-venv across `eavs/`, `usda_ers/`, `tests/`, `run_pipeline.py`), `docs/context/eavs-upstream.md`, and cross-pod migration tracking in `dad_data` via `tk` tags `eavs-migration` and `eavs-upstream`
-- **Last verified commit:** `7548c46` (2026-12-28); sibling `eavs_clc` `7150dac`
+- **Owned paths:** Sibling reference repo `$HOME/Work/eavs_clc` (upstream `civictechdc/eavs_clc`, active fork integration branch `mikewolfd/eavs_clc` `main`, 20 Python files / 2,182 LOC non-venv across `eavs/`, `usda_ers/`, `tests/`, `run_pipeline.py`), `docs/context/eavs-upstream.md`, and cross-pod migration tracking in `dad_data` via `tk` tags `eavs-migration` and `eavs-upstream`
+- **Last verified commit:** `7794205` (2026-12-28); sibling `eavs_clc` `c80a615`
 - **Expert pod:** `expert-eavs-upstream`
 - **Related briefs:** [INDEX.md](INDEX.md) · [TRADEOFFS.md](TRADEOFFS.md) · [ingestion.md](ingestion.md) · [answers.md](answers.md) · [tools.md](tools.md) · [quality-publish.md](quality-publish.md)
 
 ## Mental Model
 
-This pod holds a **dual mission**: (1) keep `$HOME/Work/eavs_clc` strictly aligned with upstream `civictechdc/eavs_clc` plus open upstream PRs (zero `dad_data`-only drift), and (2) drive native-DDK migration of every remaining fork dependency inside `dad_data`.
-Wave 5 live verification (2026-12-28) confirmed upstream `civictechdc/eavs_clc` `main` is unchanged at `7c90f64` and all 6 stacked PRs (`#39`..`#42`, `#44`, `#45`; heads `15a5148..71a677a`; `#43` `CLOSED`) remain `OPEN`; local `$HOME/Work/eavs_clc` (`7150dac`) is clean (0-byte diff vs `71a677a`, `15/15` `pytest`), and candidate USDA/download PR `767e2d6` remains ready (0-conflict `merge-tree`, `30/30` `pytest`, `ruff` green).
-Inside `dad_data`, all 4 `functions/` migrations (`seeufdd-v8sa`, `seeufdd-ryit`, `seeufdd-9nd1`, `seeufdd-zuxy`), `tools/survey_error_evidence/moved_rows.csv` (`seeufdd-so92`), `segewfdd-f90l`, `seeufdd-159w`, and `seeufdd-k5bb` have landed — leaving **ZERO** `eavs` package dependency in `pyproject.toml`/`uv.lock` and **ZERO** `from eavs` / `import eavs` / `resources.files("eavs")` references anywhere in `*.py`.
-This pod edits only `docs/context/eavs-upstream.md` and local upstream-PR audits/branches in `$HOME/Work/eavs_clc` (never pushing unasked) and routes every `dad_data` code change to its owning pod via `tk`.
+This pod holds a **dual mission**: (1) keep `mikewolfd/eavs_clc` `main` (`$HOME/Work/eavs_clc`) as our active integration branch—merging clean, minimal upstream-targeted PRs there so `eavs_clc` stays current while `civictechdc/eavs_clc` PRs await review, with zero `dad_data`-only drift—and (2) keep `dad_data` unpinned from `eavs` while resolving remaining non-blocking legacy touchpoints.
+Live verification (2026-12-28) confirmed upstream `civictechdc/eavs_clc` `main` is unchanged at `7c90f64` and all 6 stacked PRs (`#39`..`#42`, `#44`, `#45`; heads `15a5148..71a677a`; `#43` `CLOSED`) remain `OPEN`; `mikewolfd/eavs_clc` `main` (`c80a615`) now integrates `#39`..`#45` plus `767e2d6` (checksum-gated downloads, atomic Parquet writes, fixed USDA ERS URLs, 2025 ERSCT; `ruff` clean, `30/30` `pytest`).
+Inside `dad_data`, all 4 `functions/` migrations (`seeufdd-v8sa`, `seeufdd-ryit`, `seeufdd-9nd1`, `seeufdd-zuxy`), `tools/survey_error_evidence/moved_rows.csv` (`seeufdd-so92`), `segewfdd-f90l`, `seeufdd-159w`, and `seeufdd-k5bb` (`7794205`) have landed — leaving **ZERO** `eavs` package dependency in `pyproject.toml`/`uv.lock` and **ZERO** `from eavs` / `import eavs` / `resources.files("eavs")` references anywhere in `*.py`.
+This pod maintains `docs/context/eavs-upstream.md` and `mikewolfd/eavs_clc` `main` (never pushing to upstream `civictechdc/eavs_clc` without explicit user approval) and routes every `dad_data` code change to its owning pod via `tk`.
 
 ## Architecture & Key Anchors
 
@@ -23,13 +23,13 @@ This pod edits only `docs/context/eavs-upstream.md` and local upstream-PR audits
   - `tools/wait_time_poller/README.md` — references deleted `eavs_clc/companions/shocks_polls/wait_times_ingest.py` (`555`L, `23,993`B, SHA-256 `d669e84a...` + `431`L test `0d0e17de...` at `652605c`; feeds `answers/tables/live_wait_times.sql`; `expert-silver-tools`, `seeufdd-55az`); sibling stale `USER_AGENT` in `site/src/poller.ts:USER_AGENT` (`site/src/poller.ts:25` vs canonical `tools/wait_time_poller/src/http.ts:USER_AGENT`; `expert-site`, `seeufdd-ifdw`).
   - Non-live `urn:eavs-clc:*` / `"eavs_clc"` metadata in `tools/r2_silver_intake/r2_silver_intake/intake/silver_odcs_gate.py:load_silver_contracts`, 5 `tools/r2_silver_intake/r2_silver_intake/intake/contracts/*.odcs.json`, `tools/nc_mail_arrival/helpers.py:assert_entity_grain_pii_clean`, and `tools/voter_panel_partner_kit/export_partner_churn.py:build_partner_odcs_contract` (`expert-silver-tools`, `seeufdd-9jwt`).
   - Live R2/catalog keys kept stable: `catalog.json` (`ddk-catalogs/eavs-clc/`), `tools/r2_silver_intake/r2_silver_intake/cli/__init__.py:DEFAULT_CATALOG_DATASET` (`"eavs-clc"`), `tools/r2_silver_intake/r2_silver_intake/cli/_runner_common.py:L2274` (`bucket = "eavs-clc-raw"`), and `site/src/server/catalog.ts:DDK_CATALOG_ID` (dual-URN note in `dd-7dp2`).
-- Verified sibling repo anchors (`$HOME/Work/eavs_clc` at `7150dac`, 17 `.py` / 1,957 LOC non-venv; `LICENSES/eavs_clc-MIT.txt` matches upstream `LICENSE` byte-for-byte, `21`L / `1,070`B, SHA-256 `2e4ac217...`):
-  - `$HOME/Work/eavs_clc/eavs/aggregate.py` (256L), `$HOME/Work/eavs_clc/eavs/clean.py` (240L), `$HOME/Work/eavs_clc/eavs/clean_timeseries.py` (213L), `$HOME/Work/eavs_clc/eavs/sentinels.py` (131L), `$HOME/Work/eavs_clc/eavs/fips.py` (97L), `$HOME/Work/eavs_clc/eavs/download.py` (47L), `$HOME/Work/eavs_clc/eavs/config.py` (29L).
-  - `$HOME/Work/eavs_clc/usda_ers/clean.py` (181L), `$HOME/Work/eavs_clc/usda_ers/download.py` (54L), `$HOME/Work/eavs_clc/usda_ers/config.py` (31L), `$HOME/Work/eavs_clc/run_pipeline.py` (17L).
+- Verified sibling repo anchors (`$HOME/Work/eavs_clc` at `c80a615`, 20 `.py` / 2,182 LOC non-venv; `LICENSES/eavs_clc-MIT.txt` matches upstream `LICENSE` byte-for-byte, `21`L / `1,070`B, SHA-256 `2e4ac217...`):
+  - `$HOME/Work/eavs_clc/eavs/aggregate.py` (256L), `$HOME/Work/eavs_clc/eavs/clean.py` (241L), `$HOME/Work/eavs_clc/eavs/clean_timeseries.py` (205L), `$HOME/Work/eavs_clc/eavs/sentinels.py` (131L), `$HOME/Work/eavs_clc/eavs/fips.py` (97L), `$HOME/Work/eavs_clc/eavs/download.py` (93L), `$HOME/Work/eavs_clc/eavs/io.py` (57L), `$HOME/Work/eavs_clc/eavs/config.py` (29L).
+  - `$HOME/Work/eavs_clc/usda_ers/clean.py` (160L), `$HOME/Work/eavs_clc/usda_ers/config.py` (31L), `$HOME/Work/eavs_clc/usda_ers/download.py` (28L), `$HOME/Work/eavs_clc/run_pipeline.py` (18L).
 
 ## Invariants & Gotchas
 
-- **Zero `dad_data`-only drift in `eavs_clc`:** Reject any commit in `$HOME/Work/eavs_clc` that isn't a minimal upstream PR for `civictechdc/eavs_clc`; never push upstream or fork PRs without explicit user request.
+- **Active fork integration branch, zero `dad_data`-only drift:** Merge clean, minimal upstream-targeted PRs into `mikewolfd/eavs_clc` `main` so `eavs_clc` stays current while `civictechdc/eavs_clc` PRs await review; reject any `dad_data`-only hacks and never push to upstream `civictechdc/eavs_clc` without explicit user approval.
 - **Do not break live R2/catalog readers:** Keep `ddk-catalogs/eavs-clc/` (`catalog.json`), `DEFAULT_CATALOG_DATASET = "eavs-clc"`, `eavs-clc-raw`, and `DDK_CATALOG_ID = 'eavs-clc'` intact unless a coordinated dual-publish migration is approved.
 - **Keep `pyproject.toml` free of `eavs`:** Never re-introduce a `mikewolfd/eavs_clc` pin or `resources.files("eavs")` fallback; new reference assets belong under `answers/assets/`.
 - **2-column vs 3-column CT CSV trap (`b670ddbd07` != `7150dac`):** `$HOME/Work/eavs_clc` `HEAD` (`7150dac`) ships a **2-column** `ct_town_planning_region_fips.csv` (`2,913`B, SHA-256 `d3429510...`, no `town_name`); keep the vendored 3-column `b670ddbd07` copy (`5,361`B, 170L, SHA-256 `fb9fe5fd...`) in `answers/assets/ct_town_planning_region_fips.csv` (currently mirrored byte-identically in `functions/precinct_towns/assets/ct_town_planning_region_fips.csv`).
@@ -38,10 +38,10 @@ This pod edits only `docs/context/eavs-upstream.md` and local upstream-PR audits
 
 ## DI Seams & Test Surface
 
-- Live upstream & sibling `$HOME/Work/eavs_clc` parity checks (last verified `2026-12-28` at `7150dac`, `15/15` passed; `767e2d6` detached check `30/30` passed):
+- Live upstream & sibling `$HOME/Work/eavs_clc` parity checks (last verified `2026-12-28` at `c80a615`, `ruff` clean, `30/30` passed):
   - `gh pr list --repo civictechdc/eavs_clc --state all --limit 15` (confirm `#39..#42`, `#44`, `#45` state vs `71a677a`)
-  - `git -C "$HOME/Work/eavs_clc" status --short` (must be empty) && `git -C "$HOME/Work/eavs_clc" diff 71a677a 7150dac` (0 bytes)
-  - `(cd "$HOME/Work/eavs_clc" && .venv/bin/pytest -v)` (`test_aggregate.py`, `test_fips_and_dtypes.py`, `test_pipeline_integration.py`, `test_sentinels_and_schema.py`)
+  - `git -C "$HOME/Work/eavs_clc" status --short` (must be empty) && `git -C "$HOME/Work/eavs_clc" log --oneline -n 5`
+  - `(cd "$HOME/Work/eavs_clc" && uv run --locked --group dev --group tests ruff check eavs/ usda_ers/ tests/ && uv run --locked --group dev --group tests ruff format --check eavs/ usda_ers/ tests/ && uv run --locked --group dev --group tests pytest -v)` (`test_aggregate.py`, `test_download.py`, `test_fips_and_dtypes.py`, `test_pipeline_integration.py`, `test_sentinels_and_schema.py`, `test_usda_ers.py`)
 - `dad_data` coupling audit:
   - `git grep -n 'from eavs\|import eavs\|resources.files("eavs")' -- '*.py'` (0 matches across the repo)
   - `git grep -n "urn:eavs-clc" -- tools/` (8 files tracked in `seeufdd-9jwt`)
@@ -50,7 +50,7 @@ This pod edits only `docs/context/eavs-upstream.md` and local upstream-PR audits
 
 | Decision | Chosen approach | Rejected alternatives & why | Anchor / evidence |
 | --- | --- | --- | --- |
-| Upstream-parity split | Reset `eavs_clc` (`3a441c4` / `7150dac`) to upstream + open PRs `#39–#45` (`71a677a`); `767e2d6` verified ready as standalone stacked PR #46 when requested | Long-lived diverged fork — unreviewable upstream; 0-byte diff vs `71a677a` & 0-conflict `767e2d6` `merge-tree` verified | [TRADEOFFS.md](TRADEOFFS.md) §1 · `seeufdd-9d6m` |
+| Active fork integration | Keep `mikewolfd/eavs_clc` `main` (`c80a615`) as the active integration branch merging clean upstream-targeted PRs (`#39–#45` + `767e2d6`), while keeping `dad_data` unpinned (`7794205`) | Diverged `dad_data`-only fork or frozen fork main — loses upstream reviewability or leaves `eavs_clc` stale while upstream PRs wait | [TRADEOFFS.md](TRADEOFFS.md) §1 · `seeufdd-9d6m` |
 | Live R2 catalog keys | Retain `eavs-clc` R2 prefixes/buckets while decoupling Python/URN code | Premature bucket/pointer rename — breaks `dad.spicygov.ai` & `vote.civictechdc.org` | [TRADEOFFS.md](TRADEOFFS.md) §4 · `seeufdd-9jwt` · `dd-7dp2` |
 | Modularized native `functions/` ports | Migrated all 4 `functions/` natively via `functions/_eavs_core/` + per-function modules `<= 1,000`L/file | Verbatim 2,152L monolith paste — violated god-file ratchet and added unneeded CSV/ERIC coupling | `seeufdd-9nd1` · `seeufdd-zuxy` |
 
@@ -63,4 +63,4 @@ This pod edits only `docs/context/eavs-upstream.md` and local upstream-PR audits
   - `seeufdd-9jwt` (`expert-silver-tools`): decouple non-live `urn:eavs-clc:*` / `"eavs_clc"` metadata across 8 `tools/` files (keeping live R2 keys untouched).
   - `seeufdd-ifdw` (`expert-site`): update stale `eavs_clc` `USER_AGENT` in `site/src/poller.ts:25` to match `tools/wait_time_poller/src/http.ts:20`.
   - `dd-7dp2` (`expert-quality-publish` + `expert-ingestion`): document or align `project.ddk.json` `urn:dad-data:catalog` vs live `urn:eavs-clc:catalog`.
-- **P2 (Quarantined) — Upstream PR tracking (`seeufdd-9d6m`, `expert-eavs-upstream`):** Track `civictechdc/eavs_clc` PRs `#39, #40, #41, #42, #44, #45` (`71a677a` == `7150dac`, all unchanged `OPEN` as of 2026-12-28); `767e2d6` (USDA links / `combined.parquet` / checksum-gated downloads / 2025 ERSCT) verified ready for stacked PR `#46` when requested.
+- **P2 (Quarantined) — Upstream PR tracking (`seeufdd-9d6m`, `expert-eavs-upstream`):** Track `civictechdc/eavs_clc` PRs `#39, #40, #41, #42, #44, #45` (all `OPEN` as of 2026-12-28); `mikewolfd/eavs_clc` `main` (`c80a615`) now integrates `#39–#45` plus `767e2d6` (USDA links / `combined.parquet` / checksum-gated downloads / 2025 ERSCT, `30/30` pytest green) to stay current and ready for upstream PR `#46` when requested.

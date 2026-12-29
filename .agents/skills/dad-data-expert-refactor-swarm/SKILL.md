@@ -83,8 +83,8 @@ Exits `0` (pass), `1` (violations), or `2` (usage error / missing root). Enforce
 
 Owned by `expert-eavs-upstream` (`docs/context/eavs-upstream.md`, sibling `$HOME/Work/eavs_clc`):
 
-1. **Zero `dad_data`-only drift in `eavs_clc`:** Anything remaining in `$HOME/Work/eavs_clc` must stay a clean, minimal PR targeted to `civictechdc/eavs_clc`.
-2. **Track live blockers in `docs/context/eavs-upstream.md`:** Never hardcode stale import inventories here—read `docs/context/eavs-upstream.md` and run `git grep` to verify remaining `eavs` dependencies and route slices via `tk` (`eavs-migration`, `eavs-upstream`).
+1. **Active fork integration branch, zero `dad_data`-only drift:** Treat `mikewolfd/eavs_clc` `main` as the active integration branch where clean, minimal upstream-targeted PRs merge to stay current while `civictechdc/eavs_clc` PRs await review; never push to upstream `civictechdc/eavs_clc` without explicit user approval.
+2. **Keep `dad_data` unpinned & track live status in `docs/context/eavs-upstream.md`:** Never re-introduce an `eavs` dependency in `pyproject.toml`; read `docs/context/eavs-upstream.md` for live remaining legacy touchpoints (`seeufdd-dz38`, `seeufdd-55az`, `seeufdd-9jwt`, `seeufdd-ifdw`) and route slices via `tk` (`eavs-migration`, `eavs-upstream`).
 3. **Preserve live R2/catalog compatibility:** Never rename live bucket keys (`ddk-catalogs/eavs-clc/...`) without an explicit migration plan and user approval.
 
 ---
