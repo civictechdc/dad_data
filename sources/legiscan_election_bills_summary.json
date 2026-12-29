@@ -38,7 +38,7 @@
       "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
       "quality": [
         {"id": "rows", "type": "library", "metric": "rowCount", "mustBeGreaterOrEqualTo": 1, "description": "At least one summary row."},
-        {"id": "federal_state_abbr_guard", "type": "sql", "query": "SELECT COUNT(*) FROM ${object} WHERE upper(coalesce(\"State_Abbr\", '')) = 'US' OR (is_federal_congress AND (\"State_Abbr\" IS NOT NULL OR jurisdiction_code <> 'US')) OR (NOT is_federal_congress AND (\"State_Abbr\" IS NULL OR jurisdiction_code = 'US'))", "mustBe": 0, "description": "Federal Congress (state_id=52) keeps State_Abbr NULL and jurisdiction_code = 'US'."}
+        {"id": "federal_state_abbr_guard", "type": "sql", "query": "SELECT COUNT(*) FROM ${object} WHERE is_federal_congress IS NULL OR upper(coalesce(\"State_Abbr\", '')) = 'US' OR (is_federal_congress AND (\"State_Abbr\" IS NOT NULL OR jurisdiction_code <> 'US')) OR (NOT is_federal_congress AND (\"State_Abbr\" IS NULL OR jurisdiction_code = 'US'))", "mustBe": 0, "description": "Federal Congress (state_id=52) keeps State_Abbr NULL and jurisdiction_code = 'US'."}
       ],
       "properties": [
         {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},

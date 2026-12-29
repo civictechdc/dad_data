@@ -551,6 +551,97 @@ def test_441_cd_delegate_preservation_in_district_rates_and_mart8(tmp_path: Path
     con.close()
 
 
+def test_zero_vap_sliver_blocks_do_not_mark_zcta_as_split(tmp_path: Path) -> None:
+    """P1-1: 0-VAP sliver blocks in an adjacent CD must NOT mark a 100%-contained ZCTA as split."""
+    blocks_pq = tmp_path / "census_blocks_2020.parquet"
+    pq.write_table(
+        pa.table(
+            {
+                "block_geoid_2020": [
+                    "100010002001001",  # ZCTA 19910 -> CD 1001: 250 VAP
+                    "100010002001002",  # ZCTA 19910 -> CD 1002: 0 VAP uninhabited sliver
+                    "100010002001003",  # ZCTA 19910 -> CD 1002: 5 children, 0 VAP sliver
+                    "100010002001004",  # ZCTA 19911 -> CD 1002: wholly 0-VAP ZCTA
+                    "100010002001005",  # ZCTA 19912 -> CD 1002: 300 VAP (so CD 1002 has VAP > 0)
+                ],
+                "town_fips_2020": ["1000100001"] * 5,
+                "people": [300, 0, 5, 0, 350],
+                "adults": [250, 0, 0, 0, 300],
+            }
+        ),
+        blocks_pq,
+    )
+    cds_pq = tmp_path / "cds.parquet"
+    pq.write_table(
+        pa.table(
+            {
+                "congress": [120] * 5,
+                "block_geoid_2020": [
+                    "100010002001001",
+                    "100010002001002",
+                    "100010002001003",
+                    "100010002001004",
+                    "100010002001005",
+                ],
+                "cd_geoid": ["1001", "1002", "1002", "1002", "1002"],
+            }
+        ),
+        cds_pq,
+    )
+    zcta_pq = tmp_path / "zctas.parquet"
+    pq.write_table(
+        pa.table(
+            {
+                "block_geoid_2020": [
+                    "100010002001001",
+                    "100010002001002",
+                    "100010002001003",
+                    "100010002001004",
+                    "100010002001005",
+                ],
+                "zip5": ["19910", "19910", "19910", "19911", "19912"],
+            }
+        ),
+        zcta_pq,
+    )
+    out_pq = tmp_path / "out_sliver.parquet"
+    build_cd_manski_bounds(
+        output_path=out_pq,
+        blocks_parquet=blocks_pq,
+        block_districts_parquet=cds_pq,
+        block_zcta_path=zcta_pq,
+        states=["10"],
+    )
+    rows = pq.read_table(out_pq).to_pylist()
+    assert {(r["zcta5"], r["cd_geoid"]) for r in rows} == {("19910", "1001"), ("19912", "1002")}
+    z19910 = next(r for r in rows if r["zcta5"] == "19910")
+    assert z19910["vap_in_pair"] == 250
+    assert z19910["zcta_cd_count"] == 1
+    assert z19910["is_split_zcta"] is False
+    assert z19910["zcta_vap_share_in_cd"] == pytest.approx(1.0)
+    assert z19910["zcta_unsplit_vap_share"] == pytest.approx(1.0)
+
+
+@pytest.mark.parametrize("bad_rate", [True, False, float("nan"), float("inf"), -0.01, 1.01])
+def test_compute_manski_bounds_rejects_invalid_rates_before_zero_vap_skip(
+    bad_rate: object,
+) -> None:
+    """P2-2: Invalid or bool ZCTA rates must fail closed even on 0-VAP crosswalk rows."""
+    rows = [
+        {
+            "congress": 119,
+            "zcta5": "19901",
+            "cd_geoid": "1001",
+            "vap_in_pair": 0,
+            "zcta_total_vap": 0,
+            "cd_total_vap": 100,
+            "is_split_zcta": False,
+        }
+    ]
+    with pytest.raises(ValueError, match="finite in \\[0, 1\\]"):
+        compute_zcta_to_cd_manski_bounds(rows, {"19901": bad_rate})  # type: ignore[dict-item]
+
+
 def test_cd_manski_contracts_and_built_mirror_integrity() -> None:
     """Validate ODCS contracts, MIRROR_KEY_RE pinning, zero PII, and built cache mirror if present."""
     src_path = ROOT / "sources" / "census_cd_zcta_manski.json"
@@ -582,10 +673,13 @@ def test_cd_manski_contracts_and_built_mirror_integrity() -> None:
     ]
     assert pks == ["congress", "zcta5", "cd_geoid"]
 
-    # If the Wave 2C cache mirror exists on disk, verify size, zero NaN/ZZ, and contract SHA match.
+    # If the Wave 2C cache mirror exists on disk, verify size, zero NaN/ZZ/0-VAP splits, and SHA pin.
     mirror = Path.home() / ".cache" / "dad-data-wave2c" / "census_cd_zcta_manski.parquet"
     if mirror.is_file():
+        import hashlib
+
         assert mirror.stat().st_size <= MAX_MIRROR_PARQUET_BYTES
+        assert hashlib.sha256(mirror.read_bytes()).hexdigest() == read_cfg["sha256"]
         con = duckdb.connect(config={"threads": 1})
         chk = con.execute(
             f"""
@@ -593,8 +687,12 @@ def test_cd_manski_contracts_and_built_mirror_integrity() -> None:
                    count(DISTINCT (congress, zcta5, cd_geoid)),
                    count(*) FILTER (WHERE ends_with(upper(cd_geoid), 'ZZ')),
                    count(*) FILTER (
-                       WHERE isnan(zcta_vap_share_in_cd) OR zcta_vap_share_in_cd < 0 OR zcta_vap_share_in_cd > 1 + 1e-12
-                          OR isnan(cd_vap_share_from_zcta) OR cd_vap_share_from_zcta < 0 OR cd_vap_share_from_zcta > 1 + 1e-12
+                       WHERE vap_in_pair <= 0
+                          OR zcta_vap_share_in_cd IS NULL
+                          OR isnan(zcta_vap_share_in_cd) OR zcta_vap_share_in_cd <= 0 OR zcta_vap_share_in_cd > 1 + 1e-12
+                          OR cd_vap_share_from_zcta IS NULL
+                          OR isnan(cd_vap_share_from_zcta) OR cd_vap_share_from_zcta <= 0 OR cd_vap_share_from_zcta > 1 + 1e-12
+                          OR (is_split_zcta AND abs(zcta_vap_share_in_cd - 1.0) <= 1e-12)
                    ),
                    count(DISTINCT congress)
             FROM read_parquet('{mirror}')

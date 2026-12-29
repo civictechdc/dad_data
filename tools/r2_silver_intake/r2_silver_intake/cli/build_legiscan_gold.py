@@ -378,17 +378,18 @@ def _validate_gold_parquet(
             SELECT count(*), count(DISTINCT ({pk_expr})),
                    count(*) FILTER (WHERE upper(coalesce("State_Abbr", '')) = 'US'),
                    count(*) FILTER (
-                       WHERE (
-                           is_federal_congress
-                           AND ("State_Abbr" IS NOT NULL OR jurisdiction_code <> 'US')
-                       ) OR (
-                           NOT is_federal_congress
-                           AND (
-                               "State_Abbr" IS NULL
-                               OR jurisdiction_code = 'US'
-                               OR "State_Abbr" <> jurisdiction_code
-                           )
-                       )
+                       WHERE is_federal_congress IS NULL
+                          OR (
+                              is_federal_congress
+                              AND ("State_Abbr" IS NOT NULL OR jurisdiction_code <> 'US')
+                          ) OR (
+                              NOT is_federal_congress
+                              AND (
+                                  "State_Abbr" IS NULL
+                                  OR jurisdiction_code = 'US'
+                                  OR "State_Abbr" <> jurisdiction_code
+                              )
+                          )
                    ),
                    count(*) FILTER (WHERE is_federal_congress)
             FROM read_parquet({_sql_str(str(out_path))})
@@ -430,7 +431,10 @@ def _build_bills_and_rollcalls_from_yearly(
         f"SELECT CAST(people_id AS BIGINT) AS people_id, nullif(trim(party), '') AS party "
         f"FROM read_parquet({_sql_str(str(crosswalk_path))})"
     )
-    fed_cond = f"b.state_id = {FEDERAL_STATE_ID} OR upper(trim(coalesce(b.state_abbr, ''))) = 'US'"
+    fed_cond = (
+        f"coalesce(b.state_id, 0) = {FEDERAL_STATE_ID} "
+        "OR upper(trim(coalesce(b.state_abbr, ''))) = 'US'"
+    )
 
     for year in sorted(yearly_dirs["bills"]):
         bills_file = yearly_dirs["bills"][year]
@@ -623,20 +627,23 @@ def _build_bills_and_rollcalls_from_yearly(
         summary_parts.append(sum_part)
         con.unregister("yr_elec")
 
-    sum_list = ", ".join(_sql_str(str(p)) for p in summary_parts)
-    summary_tbl = _fetch_arrow(
-        con,
-        f"""
-        SELECT "Year", jurisdiction_code, "State_Abbr", is_federal_congress, session_id,
-               primary_sponsor_party, election_match_category,
-               CAST(sum(bill_count) AS BIGINT) AS bill_count,
-               CAST(sum(enacted_count) AS BIGINT) AS enacted_count,
-               CAST(sum(rollcall_bill_count) AS BIGINT) AS rollcall_bill_count,
-               CAST(sum(html_text_count) AS BIGINT) AS html_text_count
-        FROM read_parquet([{sum_list}])
-        GROUP BY 1, 2, 3, 4, 5, 6, 7 ORDER BY 1, 2, 5, 6, 7
-        """,
-    )
+    if summary_parts:
+        sum_list = ", ".join(_sql_str(str(p)) for p in summary_parts)
+        summary_tbl = _fetch_arrow(
+            con,
+            f"""
+            SELECT "Year", jurisdiction_code, "State_Abbr", is_federal_congress, session_id,
+                   primary_sponsor_party, election_match_category,
+                   CAST(sum(bill_count) AS BIGINT) AS bill_count,
+                   CAST(sum(enacted_count) AS BIGINT) AS enacted_count,
+                   CAST(sum(rollcall_bill_count) AS BIGINT) AS rollcall_bill_count,
+                   CAST(sum(html_text_count) AS BIGINT) AS html_text_count
+            FROM read_parquet([{sum_list}])
+            GROUP BY 1, 2, 3, 4, 5, 6, 7 ORDER BY 1, 2, 5, 6, 7
+            """,
+        )
+    else:
+        summary_tbl = pa.Table.from_pylist([], schema=BILLS_SUMMARY_SCHEMA)
     if rollcall_parts:
         rc_list = ", ".join(_sql_str(str(p)) for p in rollcall_parts)
         rollcalls_tbl = _fetch_arrow(
@@ -669,7 +676,8 @@ def build_legiscan_gold(
                 con=con, yearly_dirs=yearly_dirs, crosswalk_path=crosswalk_parquet, work_dir=work
             )
             cw_fed = (
-                f"state_id = {FEDERAL_STATE_ID} OR upper(trim(coalesce(state_abbr, ''))) = 'US'"
+                f"coalesce(state_id, 0) = {FEDERAL_STATE_ID} "
+                "OR upper(trim(coalesce(state_abbr, ''))) = 'US'"
             )
             crosswalk_tbl = _fetch_arrow(
                 con,

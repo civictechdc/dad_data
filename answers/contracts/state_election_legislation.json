@@ -49,7 +49,7 @@
         {
           "id": "federal_state_abbr_guard",
           "type": "sql",
-          "query": "SELECT COUNT(*) FROM ${object} WHERE upper(coalesce(\"State_Abbr\", '')) = 'US' OR (is_federal_congress AND (\"State_Abbr\" IS NOT NULL OR jurisdiction_code <> 'US')) OR (NOT is_federal_congress AND (\"State_Abbr\" IS NULL OR jurisdiction_code = 'US' OR \"State_Abbr\" <> jurisdiction_code))",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE is_federal_congress IS NULL OR upper(coalesce(\"State_Abbr\", '')) = 'US' OR (is_federal_congress AND (\"State_Abbr\" IS NOT NULL OR jurisdiction_code <> 'US')) OR (NOT is_federal_congress AND (\"State_Abbr\" IS NULL OR jurisdiction_code = 'US' OR \"State_Abbr\" <> jurisdiction_code))",
           "mustBe": 0,
           "description": "Federal Congress rows must keep State_Abbr NULL and jurisdiction_code = 'US'; state rows must never set jurisdiction_code = 'US'."
         },

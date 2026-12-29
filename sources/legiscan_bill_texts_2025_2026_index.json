@@ -38,7 +38,7 @@
       "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
       "quality": [
         {"id": "rows", "type": "library", "metric": "rowCount", "mustBeGreaterOrEqualTo": 1, "description": "At least one indexed bill text document."},
-        {"id": "federal_state_abbr_guard", "type": "sql", "query": "SELECT COUNT(*) FROM ${object} WHERE upper(coalesce(\"State_Abbr\", '')) = 'US' OR (is_federal_congress AND (\"State_Abbr\" IS NOT NULL OR jurisdiction_code <> 'US')) OR (NOT is_federal_congress AND (\"State_Abbr\" IS NULL OR jurisdiction_code = 'US'))", "mustBe": 0, "description": "Federal Congress keeps State_Abbr NULL and jurisdiction_code = 'US'."}
+        {"id": "federal_state_abbr_guard", "type": "sql", "query": "SELECT COUNT(*) FROM ${object} WHERE is_federal_congress IS NULL OR upper(coalesce(\"State_Abbr\", '')) = 'US' OR (is_federal_congress AND (\"State_Abbr\" IS NOT NULL OR jurisdiction_code <> 'US')) OR (NOT is_federal_congress AND (\"State_Abbr\" IS NULL OR jurisdiction_code = 'US'))", "mustBe": 0, "description": "Federal Congress keeps State_Abbr NULL and jurisdiction_code = 'US'."}
       ],
       "properties": [
         {"name": "doc_id", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "LegiScan numeric document identifier.", "required": true, "primaryKey": true, "primaryKeyPosition": 1},

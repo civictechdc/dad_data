@@ -395,15 +395,19 @@ def _validate_crosswalk_table(
                    ),
                    count(*) FILTER (WHERE NOT regexp_matches(zcta5, '^[0-9]{{5}}$')),
                    count(*) FILTER (
-                       WHERE vap_in_pair > people_in_pair OR vap_in_pair < 0 OR people_in_pair < 0
+                       WHERE vap_in_pair <= 0 OR vap_in_pair > people_in_pair OR people_in_pair < 0
                    ),
                    count(*) FILTER (
-                       WHERE isnan(zcta_vap_share_in_cd) OR isinf(zcta_vap_share_in_cd)
-                          OR zcta_vap_share_in_cd < 0.0 OR zcta_vap_share_in_cd > 1.0 + 1e-12
+                       WHERE zcta_vap_share_in_cd IS NULL
+                          OR isnan(zcta_vap_share_in_cd) OR isinf(zcta_vap_share_in_cd)
+                          OR zcta_vap_share_in_cd <= 0.0 OR zcta_vap_share_in_cd > 1.0 + 1e-12
+                          OR cd_vap_share_from_zcta IS NULL
                           OR isnan(cd_vap_share_from_zcta) OR isinf(cd_vap_share_from_zcta)
-                          OR cd_vap_share_from_zcta < 0.0 OR cd_vap_share_from_zcta > 1.0 + 1e-12
+                          OR cd_vap_share_from_zcta <= 0.0 OR cd_vap_share_from_zcta > 1.0 + 1e-12
+                          OR zcta_unsplit_vap_share IS NULL
                           OR isnan(zcta_unsplit_vap_share) OR isinf(zcta_unsplit_vap_share)
                           OR zcta_unsplit_vap_share < 0.0 OR zcta_unsplit_vap_share > 1.0 + 1e-12
+                          OR (is_split_zcta AND abs(zcta_vap_share_in_cd - 1.0) <= 1e-12)
                    ),
                    count(DISTINCT cd_geoid), count(DISTINCT zcta5),
                    count(DISTINCT zcta5) FILTER (WHERE hud_contradicted_zip),
@@ -458,10 +462,17 @@ def compute_zcta_to_cd_manski_bounds(
             is_split = bool(r["is_split_zcta"])
             has_split = has_split or is_split
             rate = zcta_rates.get(zcta)
-            if rate is None or zcta_vap <= 0 or vap_pair <= 0:
+            if rate is None:
                 continue
-            if not (0.0 <= rate <= 1.0) or not math.isfinite(rate):
+            if (
+                isinstance(rate, bool)
+                or not isinstance(rate, (int, float))
+                or not math.isfinite(rate)
+                or not (0.0 <= rate <= 1.0)
+            ):
                 raise ValueError(f"Rate for ZCTA {zcta} must be finite in [0, 1], got {rate!r}")
+            if zcta_vap <= 0 or vap_pair <= 0:
+                continue
             obs_vap += vap_pair
             est_mass += rate * vap_pair
             if not is_split:
@@ -654,6 +665,7 @@ def build_cd_manski_bounds(
                         JOIN st_cds d ON d.block_geoid_2020 = b.block_geoid_2020
                         JOIN st_zcta z ON z.block_geoid_2020 = b.block_geoid_2020
                         GROUP BY d.congress, z.zcta5, d.cd_geoid
+                        HAVING sum(b.adults) > 0
                     ) TO {_sql_str(str(pairs_dir / f"{st}.parquet"))}
                     (FORMAT PARQUET, COMPRESSION ZSTD);
                     """
@@ -694,6 +706,7 @@ def build_cd_manski_bounds(
                            CAST(sum(vap_in_pair) AS BIGINT) AS vap_in_pair
                     FROM read_parquet({_sql_str(str(pairs_dir / "*.parquet"))})
                     GROUP BY congress, zcta5, cd_geoid
+                    HAVING sum(vap_in_pair) > 0
                 ), cds AS (
                     SELECT congress, cd_geoid, CAST(sum(cd_total_vap) AS BIGINT) AS cd_total_vap
                     FROM read_parquet({_sql_str(str(cds_dir / "*.parquet"))})

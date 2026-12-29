@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "Exact 2020 Census block voting-age population (adults 18+) crosswalk between 2020 ZCTAs and Congressional Districts for the 118th, 119th, and 120th Congresses, enriched with 2026Q3 HUD ZIP-CD vs. Census/HUD-Tract contradiction audit flags for sharp Manski [LB, UB] bounds.",
-    "limitations": "Read from our SHA-256-pinned offline DuckDB Parquet mirror built from Census 2020 PL 94-171 block VAP (P0030001 adults, never housing units or land area), Census RDO CD118/CD119/CD120 block equivalency files (excluding ZZ water slivers), and Census 2020 block-to-ZCTA5 relationship files. Covers the 50 states, D.C., and Puerto Rico (437 districts per Congress); AS, GU, MP, and VI lack 2020 PL block files. Census top-district audit compares CD118/CD119 land-area relationship files after stripping UTF-8 BOM headers."
+    "limitations": "Read from our SHA-256-pinned offline DuckDB Parquet mirror built from Census 2020 PL 94-171 block VAP (P0030001 adults, never housing units or land area), Census RDO CD118/CD119/CD120 block equivalency files (excluding ZZ water slivers), and Census 2020 block-to-ZCTA5 relationship files, retaining only populated VAP pairs (vap_in_pair > 0) so uninhabited 0-VAP slivers never falsely split a ZCTA. Covers the 50 states, D.C., and Puerto Rico (437 districts per Congress); AS, GU, MP, and VI lack 2020 PL block files. Census top-district audit compares CD118/CD119 land-area relationship files after stripping UTF-8 BOM headers."
   },
   "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.census.gov/programs-surveys/decennial-census/about/rdo/congressional-districts.html"}],
   "servers": [
@@ -22,8 +22,8 @@
           "value": {
             "by_hand": true,
             "format": "parquet",
-            "sha256": "2bc6ae1d195da3e8cb6ec643f7d2af570dd07eb8ca57c2b7c7e769d6f11ea9d9",
-            "mirror_key": "raw/dad_data_mirrors/2bc6ae1d195da3e8cb6ec643f7d2af570dd07eb8ca57c2b7c7e769d6f11ea9d9/census_cd_zcta_manski.parquet"
+            "sha256": "d120319b74debd26f7addbae25d762f9fb15c33d3b9c7d1a71f04785fc625b07",
+            "mirror_key": "raw/dad_data_mirrors/d120319b74debd26f7addbae25d762f9fb15c33d3b9c7d1a71f04785fc625b07/census_cd_zcta_manski.parquet"
           }
         }
       ]
@@ -39,22 +39,23 @@
       "quality": [
         {"id": "rows", "type": "library", "metric": "rowCount", "mustBeGreaterOrEqualTo": 100000, "description": "Covers all ZCTA-CD pairs across CD-118, CD-119, and CD-120."},
         {"id": "no_zz_water_slivers", "type": "sql", "query": "SELECT COUNT(*) FROM ${object} WHERE right(upper(cd_geoid), 2) = 'ZZ'", "mustBe": 0, "description": "Excludes Census ZZ water-sliver districts."},
-        {"id": "vap_within_people", "type": "sql", "query": "SELECT COUNT(*) FROM ${object} WHERE vap_in_pair > people_in_pair OR vap_in_pair < 0 OR people_in_pair < 0", "mustBe": 0, "description": "Voting-age population never exceeds total population or falls below zero."}
+        {"id": "vap_within_people", "type": "sql", "query": "SELECT COUNT(*) FROM ${object} WHERE vap_in_pair <= 0 OR vap_in_pair > people_in_pair OR people_in_pair < 0", "mustBe": 0, "description": "Populated VAP pairs satisfy 0 < vap_in_pair <= people_in_pair."},
+        {"id": "no_zero_vap_sliver_splits", "type": "sql", "query": "SELECT COUNT(*) FROM ${object} WHERE zcta_vap_share_in_cd IS NULL OR (is_split_zcta AND abs(zcta_vap_share_in_cd - 1.0) <= 1e-12)", "mustBe": 0, "description": "Zero-VAP slivers are excluded so no 100%-contained ZCTA is ever marked split."}
       ],
       "properties": [
         {"name": "congress", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 118, "maximum": 120}, "description": "Ordinal U.S. Congress session number (118, 119, or 120).", "required": true, "primaryKey": true, "primaryKeyPosition": 1},
         {"name": "zcta5", "logicalType": "string", "physicalType": "Utf8", "logicalTypeOptions": {"pattern": "^[0-9]{5}$"}, "description": "Five-digit 2020 Census ZIP Code Tabulation Area (ZCTA5).", "required": true, "primaryKey": true, "primaryKeyPosition": 2},
         {"name": "cd_geoid", "logicalType": "string", "physicalType": "Utf8", "logicalTypeOptions": {"pattern": "^[0-9]{4}$"}, "description": "Four-digit Census congressional district GEOID (2-digit state FIPS + 2-digit CD code; excludes ZZ water slivers).", "required": true, "primaryKey": true, "primaryKeyPosition": 3},
         {"name": "block_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "Count of 2020 Census blocks in this (congress, zcta5, cd_geoid) intersection.", "required": true},
-        {"name": "people_in_pair", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Total 2020 Census population (POP100) in blocks assigned to this (zcta5, cd_geoid) pair.", "required": true},
-        {"name": "vap_in_pair", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "2020 Census voting-age population aged 18+ (PL 94-171 P0030001 adults) in this (zcta5, cd_geoid) pair.", "required": true},
-        {"name": "zcta_total_vap", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Total 2020 Census voting-age population across all non-ZZ blocks in this ZCTA5.", "required": true},
-        {"name": "cd_total_vap", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Total 2020 Census voting-age population across all non-ZZ blocks in this congressional district.", "required": true},
-        {"name": "zcta_vap_share_in_cd", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}, "description": "Share of the ZCTA5's voting-age population residing in this congressional district (NULL when zcta_total_vap = 0)."},
-        {"name": "cd_vap_share_from_zcta", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}, "description": "Share of the congressional district's voting-age population residing in this ZCTA5."},
-        {"name": "zcta_cd_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "Number of distinct congressional districts intersecting this ZCTA5 in this Congress.", "required": true},
-        {"name": "is_split_zcta", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when this ZCTA5 spans two or more congressional districts in this Congress.", "required": true},
-        {"name": "zcta_unsplit_vap_share", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}, "description": "1.0 when the ZCTA5 lies wholly inside one congressional district, 0.0 when split (NULL when zcta_total_vap = 0)."},
+        {"name": "people_in_pair", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "Total 2020 Census population (POP100) in blocks assigned to this (zcta5, cd_geoid) pair.", "required": true},
+        {"name": "vap_in_pair", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "2020 Census voting-age population aged 18+ (PL 94-171 P0030001 adults) in this (zcta5, cd_geoid) pair.", "required": true},
+        {"name": "zcta_total_vap", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "Total 2020 Census voting-age population across all non-ZZ blocks in this ZCTA5.", "required": true},
+        {"name": "cd_total_vap", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "Total 2020 Census voting-age population across all non-ZZ blocks in this congressional district.", "required": true},
+        {"name": "zcta_vap_share_in_cd", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}, "description": "Share of the ZCTA5's voting-age population residing in this congressional district.", "required": true},
+        {"name": "cd_vap_share_from_zcta", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}, "description": "Share of the congressional district's voting-age population residing in this ZCTA5.", "required": true},
+        {"name": "zcta_cd_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "Number of distinct populated congressional districts intersecting this ZCTA5 in this Congress.", "required": true},
+        {"name": "is_split_zcta", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when this ZCTA5 has positive voting-age population across two or more congressional districts in this Congress.", "required": true},
+        {"name": "zcta_unsplit_vap_share", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}, "description": "1.0 when the ZCTA5's voting-age population lies wholly inside one congressional district, 0.0 when split.", "required": true},
         {"name": "hud_contradicted_zip", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when this ZCTA5 appears in the 2026Q3 HUD ZIP-CD vs. Census contradiction audit (307 ZIPs).", "required": true},
         {"name": "hud_tract_file_disagrees", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when the 2026Q3 HUD ZIP-CD file disagrees with the HUD ZIP-Tract crosswalk (991 audited ZIPs).", "required": true},
         {"name": "census_top_district_audit", "logicalType": "string", "physicalType": "Utf8", "logicalTypeOptions": {"pattern": "^[0-9]{4}$"}, "description": "Top land-area congressional district for this ZCTA5 in Census tab20_cd{118,119}20_zcta520_natl.txt (NULL for CD-120 or ZCTAs absent from tab20)."}

@@ -31,6 +31,7 @@ from r2_silver_intake.cli.build_legiscan_gold import (
     ROLLCALLS_SCHEMA,
     TEXTS_INDEX_FILENAME,
     TEXTS_INDEX_SCHEMA,
+    _build_bills_and_rollcalls_from_yearly,
     _validate_gold_parquet,
     build_legiscan_gold,
     classify_election_bill,
@@ -390,6 +391,109 @@ def test_negative_controls_us_in_state_abbr_and_bio_json_fail_closed(tmp_path: P
             temp_directory=tmp_path,
             memory_limit="512MB",
         )
+
+    # P2-1: NULL is_federal_congress must fail closed in validator (never slip through 3-valued SQL).
+    bad_null_fed = tmp_path / "bad_null_fed.parquet"
+    pq.write_table(
+        pa.table(
+            {
+                "Year": pa.array([2025], type=pa.int64()),
+                "jurisdiction_code": ["CA"],
+                "State_Abbr": ["CA"],
+                "is_federal_congress": pa.array([None], type=pa.bool_()),
+                "session_id": pa.array([2101], type=pa.int64()),
+                "primary_sponsor_party": ["D"],
+                "election_match_category": ["elections_voting_core"],
+                "bill_count": pa.array([1], type=pa.int64()),
+                "enacted_count": pa.array([0], type=pa.int64()),
+                "rollcall_bill_count": pa.array([0], type=pa.int64()),
+                "html_text_count": pa.array([0], type=pa.int64()),
+            },
+            schema=BILLS_SUMMARY_SCHEMA,
+        ),
+        bad_null_fed,
+    )
+    with pytest.raises(ValueError, match="federal guard"):
+        _validate_gold_parquet(
+            bad_null_fed,
+            (
+                "Year",
+                "jurisdiction_code",
+                "session_id",
+                "primary_sponsor_party",
+                "election_match_category",
+            ),
+            expected_schema=BILLS_SUMMARY_SCHEMA,
+            temp_directory=tmp_path,
+            memory_limit="512MB",
+        )
+
+
+def test_null_state_id_federal_guard_and_zero_match_empty_table(tmp_path: Path) -> None:
+    """P2-1 & P2-2: state_id=None yields non-null False (not NULL); 0-match yields empty schema."""
+    inputs = _build_synthetic_legiscan_inputs(tmp_path)
+    # Plant state_id=None on a state='CA' legislator and bill so 3-valued SQL cannot emit NULL.
+    cw_orig = pq.read_table(inputs["crosswalk"]).to_pydict()
+    cw_orig["state_id"][0] = None
+    cw_null_pq = tmp_path / "crosswalk_null_state_id.parquet"
+    pq.write_table(pa.table(cw_orig, schema=pq.read_schema(inputs["crosswalk"])), cw_null_pq)
+
+    bills_path = inputs["yr_root"] / "bills" / "2025.parquet"
+    b_orig = pq.read_table(bills_path).to_pydict()
+    b_orig["state_id"][0] = None  # CA bill with NULL state_id
+    pq.write_table(pa.table(b_orig, schema=pq.read_schema(bills_path)), bills_path)
+
+    yearly_dirs = {
+        sub: {2025: inputs["yr_root"] / sub / "2025.parquet"}
+        for sub in ("bills", "bill_subjects", "bill_sponsors", "rollcalls", "bill_texts")
+    }
+    out_dir = tmp_path / "gold_null_state_id"
+    build_legiscan_gold(
+        output_dir=out_dir,
+        crosswalk_parquet=cw_null_pq,
+        bill_texts_index_parquet=inputs["texts"],
+        yearly_dirs=yearly_dirs,
+    )
+    for fname in (BILLS_SUMMARY_FILENAME, ROLLCALLS_FILENAME, CROSSWALK_FILENAME):
+        rows = pq.read_table(out_dir / fname).to_pylist()
+        ca_rows = [r for r in rows if r["jurisdiction_code"] == "CA"]
+        assert ca_rows and all(
+            r["is_federal_congress"] is False and r["State_Abbr"] == "CA" for r in ca_rows
+        )
+
+    # P2-2: Zero election-bill match returns cleanly typed empty summary/rollcalls tables.
+    empty_bills = tmp_path / "only_tax_bills.parquet"
+    pq.write_table(
+        pa.table(
+            {
+                "bill_id": pa.array([9999], type=pa.int64()),
+                "session_id": pa.array([2101], type=pa.int32()),
+                "state_id": pa.array([5], type=pa.int32()),
+                "state_abbr": ["CA"],
+                "year_start": pa.array([2025], type=pa.int32()),
+                "year_end": pa.array([2026], type=pa.int32()),
+                "congress": pa.array([None], type=pa.int32()),
+                "congress_bill_id": [None],
+                "bill_number": ["AB99"],
+                "title": ["Pass-through entity tax election"],
+                "description": ["Corporate tax election filing rule"],
+                "status": pa.array([4], type=pa.int32()),
+            }
+        ),
+        empty_bills,
+    )
+    con = duckdb.connect(":memory:")
+    try:
+        empty_sum, empty_rc = _build_bills_and_rollcalls_from_yearly(
+            con=con,
+            yearly_dirs={"bills": {2025: empty_bills}},
+            crosswalk_path=cw_null_pq,
+            work_dir=tmp_path,
+        )
+    finally:
+        con.close()
+    assert empty_sum.num_rows == 0 and empty_sum.schema.names == BILLS_SUMMARY_SCHEMA.names
+    assert empty_rc.num_rows == 0 and empty_rc.schema.names == ROLLCALLS_SCHEMA.names
 
 
 def test_legiscan_odcs_contracts_and_built_mirrors_integrity() -> None:

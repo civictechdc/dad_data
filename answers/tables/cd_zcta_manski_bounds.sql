@@ -36,7 +36,7 @@ WITH cd_rollup AS (
          CAST(coalesce(sum(m.vap_in_pair) FILTER (WHERE m.hud_contradicted_zip), 0) AS BIGINT) AS hud_contradicted_vap_in_cd
   FROM census_cd_zcta_manski m
   JOIN dim_state s ON s.state_fips = left(m.cd_geoid, 2)
-  WHERE NOT ends_with(upper(m.cd_geoid), 'ZZ')
+  WHERE NOT ends_with(upper(m.cd_geoid), 'ZZ') AND m.vap_in_pair > 0
   GROUP BY CAST(m.congress AS BIGINT), m.cd_geoid, s."State_Abbr"
 ), bounded AS (
   SELECT *,
