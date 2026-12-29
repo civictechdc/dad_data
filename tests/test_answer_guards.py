@@ -270,6 +270,7 @@ def _budget_inputs() -> dict[str, pa.Table]:
     def cr(year: int, fips: str, voters: float, active: float | None, turnout: float | None):
         return {
             "Year": year,
+            "State_Abbr": "AL",
             "county_fips_2022": fips,
             "regist_tot_jump_flag": False,
             "voters": voters,
@@ -329,6 +330,12 @@ def _budget_inputs() -> dict[str, pa.Table]:
             bools="alfin_has_county_gov",
         ),
         "county_rows": pa.Table.from_pylist(cr_rows),
+        "state_errors": _empty(ints="Year", strs="State_Abbr", bools="turnout_error"),
+        "county_errors": _empty(
+            ints="Year",
+            strs="State_Abbr county_fips_2022",
+            bools="turnout_error registration_error",
+        ),
     }
 
 
@@ -529,6 +536,7 @@ def _district_inputs() -> dict[str, pa.Table]:
                 {
                     "Year": 2024,
                     "State_Abbr": "ME",
+                    "canonical_geo_id": "2300500001",
                     "fips_10_digit": "2300500001",
                     "registration_error": True,
                     "mail_swap": False,
@@ -537,6 +545,7 @@ def _district_inputs() -> dict[str, pa.Table]:
                 {
                     "Year": 2024,
                     "State_Abbr": "ME",
+                    "canonical_geo_id": "2301300001",
                     "fips_10_digit": "2301300001",
                     "registration_error": True,
                     "mail_swap": False,

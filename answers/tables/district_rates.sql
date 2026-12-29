@@ -27,7 +27,7 @@ WITH places AS (
   FROM (SELECT *, provisional_outcomes(prov_tot, prov_countfull, prov_countpart, prov_rej, prov_oth) AS prov_outcomes,
                mail_rejections_unsure("Year", "State_Abbr", mail_trans_tot, mail_ret, mail_count, mail_rej_tot, turnout_mail) AS mail_unsure
         FROM (SELECT * REPLACE ({each number in timeseries: unless(regexp_like('$c', wrong_row), $c) AS $c}) FROM jurisdictions) r) j
-  LEFT JOIN office_errors e ON e."Year" = j."Year" AND e."State_Abbr" = j."State_Abbr" AND e.fips_10_digit = j."FIPSCode"
+  LEFT JOIN office_errors e ON e."Year" = j."Year" AND e."State_Abbr" = j."State_Abbr" AND e.canonical_geo_id = coalesce(j.canonical_geo_id, j."FIPSCode")
   LEFT JOIN state_errors s ON s."Year" = j."Year" AND s."State_Abbr" = j."State_Abbr"
   LEFT JOIN county_errors c ON c."Year" = j."Year" AND c."State_Abbr" = j."State_Abbr" AND c.county_fips_2022 = j.county_fips_2022
   WHERE j."State_Abbr" IN ('CT', 'MA', 'ME', 'NH', 'RI', 'WI') AND code(j.geo_resolution) IN ('municipality_single_county', 'multi_county', 'municipal_board')

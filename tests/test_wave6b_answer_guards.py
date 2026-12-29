@@ -65,10 +65,17 @@ def _run(
             "budget_rank",
             "mostly_zero",
             "total_of",
+            "steady",
+            "provisional_outcomes",
+            "impossible_mail",
+            "counted_as_sent",
+            "mail_rejections_unsure",
         )
         guards._load_duck(con, inputs)
         for name in steps:
-            con.execute(f"CREATE TABLE {name} AS {answer_sql(name)}")
+            con.execute(
+                f"CREATE TABLE {name} AS {answer_sql(name).replace('LEFT ANTI JOIN', 'ANTI JOIN')}"
+            )
         result = {}
         for name, columns, _ in outputs:
             table = con.table(name).to_arrow_table()
@@ -503,3 +510,171 @@ def test_county_offices_and_statewide_marks(engine: str, tmp_path: Path) -> None
     for year in (2022, 2024):
         assert states["MA", year]["pollworker_floor"] is True
         assert states["MA", year]["pollworker_swap"] is True
+
+
+def test_district_rates_joins_non_fips_office_errors(engine: str, tmp_path: Path) -> None:
+    """Non-10-digit WI/ME office_errors (fips_10_digit IS NULL) must mask district_rates via canonical_geo_id."""
+    inputs = guards._district_inputs()
+    j_schema = inputs["jurisdictions"].schema
+    j_template = inputs["jurisdictions"].to_pylist()[0]
+    extra_towns = [
+        j_template
+        | {
+            "State_Abbr": "WI",
+            "FIPSCode": None,
+            "county_fips_2022": "55087",
+            "canonical_geo_id": "WI_43875",
+        },
+        j_template
+        | {
+            "State_Abbr": "WI",
+            "FIPSCode": None,
+            "county_fips_2022": "55087",
+            "canonical_geo_id": "WI_99999",
+        },
+        j_template
+        | {
+            "State_Abbr": "ME",
+            "FIPSCode": None,
+            "county_fips_2022": "23003",
+            "canonical_geo_id": "ME_NAME_BENEDICTA_TOWNSHIP",
+        },
+    ]
+    inputs["jurisdictions"] = pa.concat_tables(
+        [inputs["jurisdictions"], pa.Table.from_pylist(extra_towns, schema=j_schema)]
+    )
+    oe_schema = pa.schema(
+        [
+            ("Year", pa.int64()),
+            ("State_Abbr", pa.string()),
+            ("canonical_geo_id", pa.string()),
+            ("fips_10_digit", pa.string()),
+            ("registration_error", pa.bool_()),
+            ("mail_swap", pa.bool_()),
+            ("turnout_error", pa.bool_()),
+        ]
+    )
+    inputs["office_errors"] = pa.Table.from_pylist(
+        inputs["office_errors"].to_pylist()
+        + [
+            {
+                "Year": 2024,
+                "State_Abbr": "WI",
+                "canonical_geo_id": "WI_43875",
+                "fips_10_digit": None,
+                "registration_error": True,
+                "mail_swap": True,
+                "turnout_error": True,
+            },
+            {
+                "Year": 2024,
+                "State_Abbr": "ME",
+                "canonical_geo_id": "ME_NAME_BENEDICTA_TOWNSHIP",
+                "fips_10_digit": None,
+                "registration_error": True,
+                "mail_swap": False,
+                "turnout_error": False,
+            },
+        ],
+        schema=oe_schema,
+    )
+    inputs["county_districts"] = pa.concat_tables(
+        [
+            inputs["county_districts"],
+            pa.Table.from_pylist(
+                [
+                    {
+                        "congress": 119,
+                        "cd_geoid": "5501",
+                        "State_Abbr": "WI",
+                        "county": "55087",
+                        "weight_basis": "block_vap_2020",
+                        "share": 1.0,
+                        "weight": 100.0,
+                        "is_split": False,
+                        "is_whole_state": False,
+                    },
+                    {
+                        "congress": 119,
+                        "cd_geoid": "2306",
+                        "State_Abbr": "ME",
+                        "county": "23003",
+                        "weight_basis": "block_vap_2020",
+                        "share": 1.0,
+                        "weight": 100.0,
+                        "is_split": False,
+                        "is_whole_state": False,
+                    },
+                ],
+                schema=inputs["county_districts"].schema,
+            ),
+        ]
+    )
+    inputs["town_districts"] = pa.concat_tables(
+        [
+            inputs["town_districts"],
+            pa.Table.from_pylist(
+                [
+                    {
+                        "congress": 119,
+                        "Year": 2024,
+                        "cd_geoid": "5501",
+                        "canonical_geo_id": "WI_43875",
+                        "share": 1.0,
+                        "adults": 100.0,
+                        "is_split": False,
+                        "is_small": False,
+                    },
+                    {
+                        "congress": 119,
+                        "Year": 2024,
+                        "cd_geoid": "5501",
+                        "canonical_geo_id": "WI_99999",
+                        "share": 1.0,
+                        "adults": 100.0,
+                        "is_split": False,
+                        "is_small": False,
+                    },
+                    {
+                        "congress": 119,
+                        "Year": 2024,
+                        "cd_geoid": "2306",
+                        "canonical_geo_id": "ME_NAME_BENEDICTA_TOWNSHIP",
+                        "share": 1.0,
+                        "adults": 100.0,
+                        "is_split": False,
+                        "is_small": False,
+                    },
+                ],
+                schema=inputs["town_districts"].schema,
+            ),
+        ]
+    )
+    dist_cols = [
+        "Year",
+        "congress",
+        "cd_geoid",
+        "metric_name",
+        "answered_people_share",
+        "cd_metric_point_safe",
+        "cd_aggregation_grain",
+    ]
+    rows = _run(
+        engine,
+        tmp_path,
+        inputs,
+        ["district_rates"],
+        [("district_rates", dist_cols, ["Year", "congress", "cd_geoid", "metric_name"])],
+    )["district_rates"]
+    by_key = {(r["cd_geoid"], r["metric_name"]): r for r in rows}
+    # WI_43875 (fips_10_digit=None) is 50% of CD 5501 -> masks turnout, mail, and purge to 50% coverage.
+    for metric in ("turnout_rate_registered", "mail_rejection_rate", "purge_rate"):
+        assert by_key[("5501", metric)]["answered_people_share"] == pytest.approx(0.5)
+        assert by_key[("5501", metric)]["cd_metric_point_safe"] is None
+    assert by_key[("5501", "provisional_rejection_rate")]["answered_people_share"] == pytest.approx(
+        1.0
+    )
+    assert by_key[("5501", "provisional_rejection_rate")]["cd_metric_point_safe"] is not None
+    # ME_NAME_BENEDICTA_TOWNSHIP (fips_10_digit=None) is 100% of CD 2306 -> purge_rate suppressed cleanly.
+    assert ("2306", "purge_rate") not in by_key
+    assert by_key[("2306", "turnout_rate_registered")]["cd_metric_point_safe"] is not None

@@ -78,7 +78,7 @@ def _build_district_rate_db() -> duckdb.DuckDBPyConnection:
             prov_rej DOUBLE, prov_oth DOUBLE, remov_tot DOUBLE
         );
         CREATE TABLE office_errors (
-            "Year" BIGINT, "State_Abbr" VARCHAR, fips_10_digit VARCHAR,
+            "Year" BIGINT, "State_Abbr" VARCHAR, canonical_geo_id VARCHAR, fips_10_digit VARCHAR,
             registration_error BOOLEAN, mail_swap BOOLEAN, turnout_error BOOLEAN
         );
         CREATE TABLE county_errors (

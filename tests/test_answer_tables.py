@@ -1089,7 +1089,7 @@ def test_a_wrong_number_empties_its_county_but_not_its_states_total() -> None:
         CREATE TABLE state_rates ("Year" INTEGER, "State_Abbr" VARCHAR, cvap_est DOUBLE,
           registration_rate DOUBLE, turnout_rate DOUBLE, turnout_rate_coverage_share DOUBLE,
           turnout_rate_cvap DOUBLE, turnout_rate_cvap_coverage_share DOUBLE, active_registration_rate DOUBLE);
-        CREATE TABLE office_errors ("Year" INTEGER, "State_Abbr" VARCHAR, fips_10_digit VARCHAR,
+        CREATE TABLE office_errors ("Year" INTEGER, "State_Abbr" VARCHAR, canonical_geo_id VARCHAR, fips_10_digit VARCHAR,
           any_error BOOLEAN, registration_error BOOLEAN);
         INSERT INTO timeseries (eavs_row_id, "Year", "State_Abbr", "FIPSCode", "Jurisdiction_Name", regist_tot, turnout_tot) VALUES
           -- UT 2016: a wrong number empties its county. The state's total keeps it, as leaving it out makes a hole.
@@ -1173,13 +1173,13 @@ def test_county_rows_keep_a_towns_wrong_number_unless_the_county_is_marked() -> 
     num_cols = [c for c, r in cols.items() if r == "number"]
     con.execute(f"""
         CREATE TABLE jurisdictions (
-          eavs_row_id VARCHAR, "Year" INTEGER, "State_Abbr" VARCHAR, "FIPSCode" VARCHAR,
+          eavs_row_id VARCHAR, "Year" INTEGER, "State_Abbr" VARCHAR, "FIPSCode" VARCHAR, canonical_geo_id VARCHAR,
           "Jurisdiction_Name" VARCHAR, county_fips_2022 VARCHAR, county_fips_2020 VARCHAR,
           geo_resolution VARCHAR, regist_tot_jump_flag BOOLEAN, voters DOUBLE,
           workers_are_minimum BOOLEAN, wrong_row VARCHAR, wrong_county VARCHAR,
           {", ".join(f'"{c}" DOUBLE' for c in num_cols)}
         );
-        CREATE TABLE office_errors ("Year" INTEGER, "State_Abbr" VARCHAR, fips_10_digit VARCHAR,
+        CREATE TABLE office_errors ("Year" INTEGER, "State_Abbr" VARCHAR, canonical_geo_id VARCHAR, fips_10_digit VARCHAR,
           any_error BOOLEAN, registration_error BOOLEAN);
         INSERT INTO jurisdictions (eavs_row_id, "Year", "State_Abbr", "FIPSCode", "Jurisdiction_Name",
           county_fips_2022, county_fips_2020, geo_resolution, regist_tot, turnout_tot, wrong_row, wrong_county) VALUES

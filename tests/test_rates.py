@@ -10,7 +10,7 @@ import answers
 
 PROVISIONAL_OUTCOMES = ("prov_countfull", "prov_countpart", "prov_rej", "prov_oth")
 NO_ERRORS = """
-    CREATE TABLE IF NOT EXISTS office_errors ("Year" BIGINT, "State_Abbr" VARCHAR, fips_10_digit VARCHAR,
+    CREATE TABLE IF NOT EXISTS office_errors ("Year" BIGINT, "State_Abbr" VARCHAR, canonical_geo_id VARCHAR, fips_10_digit VARCHAR,
       registration_error BOOLEAN, mail_swap BOOLEAN, turnout_error BOOLEAN);
     CREATE TABLE IF NOT EXISTS county_errors ("Year" BIGINT, "State_Abbr" VARCHAR, county_fips_2022 VARCHAR,
       any_error BOOLEAN, turnout_error BOOLEAN, mail_swap BOOLEAN, registration_error BOOLEAN, pollworker_swap BOOLEAN);
