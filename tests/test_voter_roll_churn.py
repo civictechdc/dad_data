@@ -322,15 +322,22 @@ def test_the_surveys_rate_confirms_no_score_from_a_voter_list(build) -> None:
     assert found == {(2024, "37001"): (None, *WITHHELD)}
 
 
-def test_lists_with_two_sets_of_terms_name_neither(build) -> None:
-    """The first one in the alphabet would pass for the terms of all the rows."""
+def test_lists_with_two_sets_of_terms_or_rows_without_any_have_none(build) -> None:
+    """The first one in the alphabet, or the only one there is, would pass for the terms of all the rows."""
     whole, white, other = {"ALL": (1000, 50)}, {"WHITE": (1000, 50)}, {"license": "CC-BY-NC-4.0"}
-    [removed, stayed] = a_list("37001", whole)
-    by_race = [row | other for row in a_list("37003", white)]
-    lists = [removed, stayed | other, *a_list("37003", whole), *by_race]
-    scores = [SCORE | {"county_fips_2022": county} for county in ("37001", "37003")]
+    unknown, blank = {"license": None}, {"license": ""}
+
+    def with_terms(county: str, *terms: dict) -> list[dict]:
+        [removed, stayed] = a_list(county, whole)
+        return [removed, stayed | terms[0], *(row | terms[1] for row in a_list(county, white))]
+
+    cases = [(other, {}), ({}, other), (unknown, {}), ({}, unknown), (blank, {}), ({}, blank)]
+    lists = [r for i, terms in enumerate(cases) for r in with_terms(f"3700{i}", *terms)]
+    lists += [row | unknown for row in a_list("37006", whole)] + with_terms("37007", {}, {})
+    scores = [SCORE | {"county_fips_2022": f"3700{i}"} for i in range(8)]
     found = churn(build, scores, lists, (RATE, TERMS))
-    assert found == dict.fromkeys(((2026, "37001"), (2026, "37003")), (0.05, None))
+    assert found.pop((2026, "37007")) == (0.05, "CC0-1.0")
+    assert found == {(2026, f"3700{i}"): (0.05, None) for i in range(7)}
 
 
 def test_a_row_from_the_survey_takes_nothing_from_a_voter_list_of_the_same_year(build) -> None:
