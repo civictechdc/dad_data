@@ -84,6 +84,7 @@ SQL_TYPES = {
 PLACES = ("canonical_geo_id", "FIPSCode", "cd_geoid", "county_fips_2022", "State_Abbr")
 LISTS_OF_MISTAKES = {
     "survey_inconsistent_numbers",
+    "survey_office_comments",
     "survey_unanswered_numbers",
     "survey_unusual_numbers",
 }

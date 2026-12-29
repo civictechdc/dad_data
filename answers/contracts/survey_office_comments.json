@@ -1,0 +1,171 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:survey_office_comments",
+  "version": "1.0.0",
+  "name": "What election offices wrote about their survey numbers",
+  "status": "active",
+  "description": {
+    "purpose": "Every comment that an election office or its state wrote into the federal election survey from 2010 to 2024, next to the numbers it is about. An office can say there why its numbers don't add up, what it counted, or that it doesn't keep the number."
+  },
+  "schema": [
+    {
+      "id": "survey_office_comments",
+      "name": "survey_office_comments",
+      "physicalName": "survey_office_comments.parquet",
+      "logicalType": "object",
+      "physicalType": "parquet",
+      "dataGranularityDescription": "The comment of one election office on one group of survey questions in one election year.",
+      "properties": [
+        {
+          "name": "Year",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../../shared/Year.json"
+            }
+          ],
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 1
+        },
+        {
+          "name": "survey_code",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The office's ten-digit code in the government's file. Codes that start with 00000 are towns in Wisconsin.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 2
+        },
+        {
+          "name": "questions",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The questions that the comment box belongs to, by their numbers in that year's survey, such as A4 to A7.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 3
+        },
+        {
+          "name": "State_Abbr",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../../shared/State_Abbr.json"
+            }
+          ],
+          "required": true
+        },
+        {
+          "name": "eavs_row_id",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The office's row in the survey table. Empty for the comments of Wisconsin's wards in 2012 and a few places that have no row."
+        },
+        {
+          "name": "place_id",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The place's Census code. Empty where the office has none."
+        },
+        {
+          "name": "place_name",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The office's name in the survey.",
+          "required": true
+        },
+        {
+          "name": "topic",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "What the questions ask about.",
+          "required": true
+        },
+        {
+          "name": "numbers",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The survey table's names for the questions, separated by semicolons. A name that ends in * stands for all names that start that way. Empty where the questions ask for no number."
+        },
+        {
+          "name": "comment",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The comment as written, without its phone numbers and e-mail addresses.",
+          "required": true
+        },
+        {
+          "name": "offices_with_same_comment",
+          "logicalType": "integer",
+          "physicalType": "Int64",
+          "description": "How many offices of the state have the same words on the same questions that year. Above 1, the comment most likely comes from the state.",
+          "required": true,
+          "logicalTypeOptions": {
+            "minimum": 1
+          }
+        },
+        {
+          "name": "numbers_marked",
+          "logicalType": "integer",
+          "physicalType": "Int64",
+          "description": "How many of the office's numbers on these questions are in survey_inconsistent_numbers. Empty where the office has no row.",
+          "logicalTypeOptions": {
+            "minimum": 0
+          }
+        },
+        {
+          "name": "numbers_unanswered",
+          "logicalType": "integer",
+          "physicalType": "Int64",
+          "description": "How many of them are in survey_unanswered_numbers, because we read them as no answer. Empty where the office has no row.",
+          "logicalTypeOptions": {
+            "minimum": 0
+          }
+        }
+      ],
+      "quality": [
+        {
+          "id": "row_count",
+          "type": "library",
+          "metric": "rowCount",
+          "mustBeGreaterOrEqualTo": 400000,
+          "description": "At least 400,000 rows."
+        },
+        {
+          "id": "offices_are_found",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM (SELECT \"Year\", \"State_Abbr\", count(*) AS comments, count(eavs_row_id) AS with_a_row FROM ${object} WHERE NOT (\"Year\" = 2012 AND \"State_Abbr\" = 'WI') GROUP BY \"Year\", \"State_Abbr\" HAVING count(*) > 100 AND 2 * count(eavs_row_id) < count(*)) AS wrong_rows",
+          "mustBe": 0,
+          "description": "In each state and year, most comments belong to an office in the survey table. Wisconsin's wards of 2012 are the exception.",
+          "customProperties": [
+            {
+              "vendor": "ddk",
+              "property": "wrongRows",
+              "value": {
+                "from": []
+              }
+            }
+          ]
+        },
+        {
+          "id": "true_zeros_are_kept",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM (SELECT \"Year\", \"State_Abbr\", place_name, questions, comment FROM ${object} WHERE numbers_unanswered > 0 AND LOWER(comment) LIKE '%true zero%') AS wrong_rows",
+          "mustBe": 0,
+          "description": "We never read a 0 as no answer where the office or its state says that it is a real 0.",
+          "customProperties": [
+            {
+              "vendor": "ddk",
+              "property": "wrongRows",
+              "value": {
+                "from": []
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
