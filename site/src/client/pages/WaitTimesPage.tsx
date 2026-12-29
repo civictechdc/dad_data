@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { UNUSUAL } from '../../inconsistent';
 import { countOf } from '../../server/narrative';
 import { api, type WaitTimesPayload } from '../api';
 import { CompanionDatasets } from '../components/DataPanels';
@@ -299,6 +300,10 @@ function HourlyCheckins({ hourly }: { hourly: WaitTimesPayload['historicalHourly
   const date = day && new Date(day).toLocaleDateString('en-US', { dateStyle: 'long', timeZone: 'UTC' });
   const peakShare = hourly.peakShare;
   const hours = hourly.hours.map((h, order) => ({ ...h, order, percent: shareLabel(h.share) }));
+  const hasHours = hourly.available && date && peakShare !== null && peakShare > 0 && hours.length > 0;
+  const zeroReports = (hourly.zeroReportedCounties ?? []).map(({ countyName, state, rowCount }) =>
+    `${countyName}${state ? `, ${state}` : ''} (${countOf(rowCount, 'row')})`,
+  );
 
   return (
     <section
@@ -312,16 +317,25 @@ function HourlyCheckins({ hourly }: { hourly: WaitTimesPayload['historicalHourly
           When did the most people check in to vote?
         </h2>
       </div>
-      {hourly.available && date && peakShare && hours.length > 0 ? (
+      {hasHours && (
+        <p
+          data-lead-insight="tenex-hourly"
+          className="text-[15px] text-[var(--ink)] bg-[var(--paper-sunk)] border-l-4 border-[var(--blue)] rounded-r-[6px] p-3.5 m-0 max-w-[75ch]"
+        >
+          In the {date} general election, {countOf(hourly.activeCountyCount ?? hourly.countyCount, 'county', 'counties')} recorded{' '}
+          {n(hourly.totalCheckins)} check-ins. The most check-ins were from <strong>{hourly.peakWindow}</strong>{' '}
+          ({shareLabel(peakShare)} of those check-ins).
+        </p>
+      )}
+      {zeroReports.length > 0 && (
+        <p className="border-l-2 border-dashed border-[var(--ink-muted)] pl-3 text-[15px] text-[var(--ink)] m-0 max-w-[75ch]">
+          <em>{UNUSUAL}.</em> The published file shows zero Election Day check-ins for{' '}
+          {new Intl.ListFormat('en-US').format(zeroReports)}. We leave {zeroReports.length === 1 ? 'it' : 'them'} out of each
+          hour’s county count. Those rows may cover only early voting sites.
+        </p>
+      )}
+      {hasHours ? (
         <>
-          <p
-            data-lead-insight="tenex-hourly"
-            className="text-[15px] text-[var(--ink)] bg-[var(--paper-sunk)] border-l-4 border-[var(--blue)] rounded-r-[6px] p-3.5 m-0 max-w-[75ch]"
-          >
-            In the {date} general election, {countOf(hourly.countyCount, 'county', 'counties')} recorded{' '}
-            {n(hourly.totalCheckins)} check-ins. The most check-ins were from <strong>{hourly.peakWindow}</strong>{' '}
-            ({shareLabel(peakShare)} of those check-ins).
-          </p>
           <p className="text-[15px] text-[var(--ink-soft)] m-0">
             The county count includes only places with check-ins during that hour. Fewer counties
             may report late in the day. These counts can’t tell us how long people waited.
@@ -370,6 +384,11 @@ function HourlyCheckins({ hourly }: { hourly: WaitTimesPayload['historicalHourly
             </SortableTable>
           </div>
         </>
+      ) : date ? (
+        <p className="text-[15px] text-[var(--ink-soft)] m-0">
+          We can’t identify a peak hour for {date}.{' '}
+          <Link to={`/data/${hourly.datasetAlias}`} className={PLACE_LINK}>See the source table for all elections</Link>
+        </p>
       ) : (
         <p className="text-[15px] text-[var(--ink-soft)] m-0">
           No hourly check-ins are available for a general election. You can still check the county portals above.

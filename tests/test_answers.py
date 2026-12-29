@@ -927,3 +927,38 @@ def test_unused_reasons_handles_empty_rules(tmp_path, monkeypatch) -> None:
         "checked_answers.csv line 2: nothing needs AL in state_abbr",
         "checked_answers.csv line 2: nothing needs x in item",
     ]
+
+
+def test_full_build_refuses_zero_row_contract_table(tmp_path, monkeypatch) -> None:
+    out_answers = tmp_path / "out" / "answers"
+    work_answers = tmp_path / "work" / "answers"
+    out_answers.mkdir(parents=True)
+    work_answers.mkdir(parents=True)
+    pq.write_table(pa.table({"x": pa.array([], type=pa.int64())}), out_answers / "empty_t.parquet")
+    pq.write_table(pa.table({"x": [1]}), out_answers / "full_t.parquet")
+    assert answers.empty_tables(out_answers, ("empty_t", "full_t")) == ["empty_t"]
+
+    monkeypatch.setattr(answers, "OUT", tmp_path / "out")
+    monkeypatch.setattr(answers, "WORK", tmp_path / "work")
+    monkeypatch.setattr(answers, "CONTRACTS", {"empty_t": tmp_path / "empty_t.json"})
+    monkeypatch.setattr(answers, "recipe", lambda: "recipe-sha")
+    monkeypatch.setattr(
+        answers,
+        "job",
+        lambda *_a, **_kw: {"inputs": [], "outputs": []},
+    )
+    monkeypatch.setattr(
+        answers.subprocess,
+        "run",
+        lambda *_a, **_kw: type("Done", (), {"returncode": 0, "stdout": "{}", "stderr": ""})(),
+    )
+    monkeypatch.setattr(answers, "wrong_rows", lambda *_a, **_kw: [])
+
+    monkeypatch.setattr(answers.sys, "argv", ["answers.py"])
+    with pytest.raises(SystemExit, match="empty_t"):
+        answers.main()
+    assert not (out_answers / answers.FINISHED).exists()
+
+    monkeypatch.setattr(answers.sys, "argv", ["answers.py", "--allow-missing"])
+    answers.main()
+    assert not (out_answers / answers.FINISHED).exists()

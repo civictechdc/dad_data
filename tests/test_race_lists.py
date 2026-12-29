@@ -78,7 +78,8 @@ def test_no_text_says_when_the_new_federal_list_starts():
     promise = re.compile(r"(spd15|taxonomy|SPD ?15)[^.]*([<>]=?\s*202[67]|2027\s*\+|->\s*2027)")
     assert promise.search("spd15_1997 when end_year <= 2026, spd15_2024 when start_year >= 2027")
     texts = [
-        answers.ROOT / f"{name}.json" for name in ("catalog", "columns", "plain_words", "wording")
+        answers.ROOT / f"{name}.json"
+        for name in ("catalog", "columns", "plain_words", "questions", "wording")
     ]
     texts += (answers.ROOT / "answers" / "contracts").glob("*.json")
     assert len(texts) > 40
