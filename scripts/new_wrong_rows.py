@@ -2,6 +2,8 @@
 
 Without the sources that aren't public, `answers.py --allow-missing` names rows on every build that
 only look wrong for that reason. A row or header-only count growth that is new came with the change.
+The one exception is a table that is empty since a file is missing, and that had no rows before
+either: it is new, and its first build can't fill it.
 """
 
 from __future__ import annotations
@@ -11,6 +13,8 @@ import re
 import sys
 
 START = "These rows look wrong:"
+FILLED = "Tables with rows:"
+EMPTY = "Empty, since a file is missing:"
 _COUNT_SUFFIX = re.compile(r" \((\d+)\)$")
 _DECIMAL = re.compile(r" -?\d+\.\d+")
 
@@ -52,10 +56,18 @@ def parse_blocks(output: str) -> dict[str, tuple[int | None, list[str]]]:
     return blocks
 
 
+def tables(output: str, start: str) -> set[str]:
+    """The tables that the build named on the line that begins with `start`."""
+    lines = (line for line in output.splitlines() if line.startswith(start))
+    return set(next(lines, start).removeprefix(start).split())
+
+
 def new_rows(before: str, after: str) -> list[str]:
     """Return rule headers and detail rows that are new or grew relative to `before`."""
     before_blocks = parse_blocks(before)
     after_blocks = parse_blocks(after)
+    for table in tables(after, EMPTY) - tables(before, FILLED):
+        after_blocks.pop(f"{table}.row_count", None)
     found: list[str] = []
 
     for header, (after_count, after_rows) in after_blocks.items():
