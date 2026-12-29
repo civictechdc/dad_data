@@ -45,10 +45,9 @@ WITH florida AS (
   FROM by_group
   WINDOW county AS (PARTITION BY source, "Year", county_fips_2022)
 ), screened AS (
-  -- Each small group has at least one voter, so one of them can have all that is left over but one for each other. If even
-  -- that is under 11, the smallest group with a share loses it too, and joins what is left over.
+  -- Where too few are left over, the smallest group with a share loses it too, and joins them.
   SELECT *, enough_voters(voters) AND voters > 0 AND enough_voters(n)
-            AND (n = 0 OR left_over = 0 OR enough_voters(left_over - greatest(small_groups - 1, 0)) OR left_over > 0 AND n > smallest) AS is_shown
+            AND (n = 0 OR left_over = 0 OR enough_left_over(left_over, small_groups) OR left_over > 0 AND n > smallest) AS is_shown
   FROM counted
 )
 SELECT "Year", county_fips_2022, source AS svra_source,

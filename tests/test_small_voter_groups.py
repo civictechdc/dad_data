@@ -1,63 +1,16 @@
-"""Numbers from voter lists never give away a group of 1 to 10 people. Each case runs in the build's own engine and in DuckDB."""
+"""Shares of voters by race never give away a group of 1 to 10 people. Each case runs in the build's own engine and in DuckDB."""
 
 import json
-from pathlib import Path
 import random
-import shutil
 
-import duckdb
-import pyarrow as pa
+from conftest import KEYS, duck, source
 import pytest
-from test_answer_guards import _run_docspec
-from test_answer_tables import add_functions, duck_sql
+from test_answer_tables import duck_sql
 
 import answers
 
-KINDS = {"year": pa.int64(), "number": pa.float64(), "flag": pa.bool_()}
-FUNCTIONS = ("code", "election_kind", "enough_voters", "share", "sort_key", "unless")
 SHARES = ("svra_black_share", "svra_white_share", "svra_asian_share")
-KEYS = ["Year", "county_fips_2022"]
 RACE_FILES = [name for name in answers.SOURCES if name.endswith("_voters_by_race")]
-
-
-def source(name: str, rows: list[dict]) -> pa.Table:
-    """A source as the build reads it: every column that it declares, with the ones left out empty."""
-    kinds = answers.SOURCES[name]["columns"]
-    assert all(row.keys() <= kinds.keys() for row in rows)
-    rule = {c: kind["rule"] if isinstance(kind, dict) else kind for c, kind in kinds.items()}
-    fields = [(c, KINDS.get(kind, pa.string())) for c, kind in rule.items()]
-    return pa.Table.from_pylist(rows, schema=pa.schema(fields))
-
-
-def duck(given: dict[str, pa.Table]) -> duckdb.DuckDBPyConnection:
-    con = duckdb.connect(config={"threads": 1})
-    con.execute("""CREATE MACRO regexp_like(a, b) AS regexp_matches(a, b),
-        (a, b, c) AS regexp_matches(a, b, c)""")
-    add_functions(con, *FUNCTIONS)
-    for name, table in given.items():
-        con.register(name, table)
-    return con
-
-
-@pytest.fixture(params=["docspec", "duckdb"])
-def build(request, tmp_path: Path):
-    """Builds answer tables in order, each from the given ones and those before it. Returns the last one's rows."""
-
-    def in_docspec(tables: list[str], given: dict[str, pa.Table], columns: list[str]) -> list[dict]:
-        if shutil.which(answers.DOCSPEC) is None:
-            pytest.skip("docspec binary not available")
-        steps = [{"name": t, "sql": answers.table_step(t)[0]["sql"]} for t in tables]
-        return _run_docspec(tmp_path, given, steps, [(tables[-1], columns, KEYS)])[tables[-1]]
-
-    def in_duckdb(tables: list[str], given: dict[str, pa.Table], columns: list[str]) -> list[dict]:
-        con = duck(given)
-        for name in tables:
-            con.execute(f"CREATE TABLE {name} AS {duck_sql(name)}")
-        chosen = ", ".join(f'"{c}"' for c in columns)
-        found = con.execute(f"SELECT {chosen} FROM {tables[-1]} ORDER BY {', '.join(KEYS)}")
-        return found.to_arrow_table().to_pylist()
-
-    return {"docspec": in_docspec, "duckdb": in_duckdb}[request.param]
 
 
 def shares_by_race(build, **files: list[dict]) -> dict[str, tuple]:
@@ -205,78 +158,3 @@ def test_no_sum_that_a_reader_can_do_finds_a_small_group() -> None:
         kind = "some held back" if held_back else "none held back"
         seen[f"some shares, {kind}" if any(shown.values()) else "none"] += 1
     assert len(found) == 3000 and min(seen.values()) > 100, seen
-
-
-CHURN = ("voter_churn_rate", "sentinel_eb_posterior_churn_rate", "sentinel_churn_anomaly_z", "sentinel_churn_anomaly_flag", "sentinel_source_license")  # fmt: skip
-SCORES = (
-    "observed_removal_rate",
-    "eb_posterior_churn_rate",
-    "excess_churn_zscore",
-    "is_churn_anomaly_flag",
-)
-
-
-def voter_lists(counties: dict[str, tuple[int, int]]) -> dict[str, pa.Table]:
-    """A score for each county, all with an upstream rate of 5%, and two copies of the voter list for the ones in `counties`."""
-    score = {
-        "State_Abbr": "NC",
-        "eric_status": "never_eric",
-        "days": 30,
-        "removal_rate": 0.05,
-        "expected_rate": 0.04,
-    }
-    score |= {"modeled_rate": 0.045, "modeled_low": 0.03, "modeled_high": 0.06, "unusual_score": 1.0, "reason_mix_score": 0.1, "is_unusual": False}  # fmt: skip
-    scores = [
-        score | {"Year": 2026, "county_fips_2022": county, "source": "sentinel_roll_panel"}
-        for county in ["37001", *counties]
-    ]
-    scores.append(
-        score | {"Year": 2024, "county_fips_2022": "37001", "source": "eavs_a12_national"}
-    )
-    dates = {
-        "first_date": "2026-11-14",
-        "last_date": "2026-12-14",
-        "race": "ALL",
-        "is_hidden": False,
-        "license": "CC0-1.0",
-    }
-    changes = [
-        dates | {"county_fips_2022": county, "change": f"active_to_{change}", "voters": n}
-        for county, (removed, kept) in counties.items()
-        for change, n in (("removed", removed), ("active", kept))
-    ]
-    survey = {"Year": [2024], "county_fips_2022": ["37001"], "voter_churn_rate": [0.05]}
-    return {
-        "voter_removal_scores": source("voter_removal_scores", scores),
-        "voter_list_changes": source("voter_list_changes", changes),
-        "mart_3_list_maintenance_policy": pa.table(survey),
-    }
-
-
-def test_a_rate_from_voter_lists_needs_the_lists_to_show_enough_voters(build) -> None:
-    """37001 has a rate from its voter list for 2026, but no lists here to check it with, and one from the survey for 2024."""
-    given = voter_lists({"37003": (5, 95), "37005": (50, 950), "37007": (100, 900)})
-    rows = build(["voter_roll_churn"], given, [*KEYS, *CHURN])
-    withheld = (None, None, None, None)
-    assert {(r["Year"], r["county_fips_2022"]): tuple(r[c] for c in CHURN) for r in rows} == {
-        (2026, "37001"): (*withheld, None),
-        (2026, "37003"): (*withheld, "CC0-1.0"),
-        (2026, "37005"): (0.05, 0.045, 1.0, False, "CC0-1.0"),
-        # The lists give 10%, so the model's numbers, made from an upstream 5%, stand for some other count of voters.
-        (2026, "37007"): (0.1, None, None, None, "CC0-1.0"),
-        (2024, "37001"): (0.05, 0.045, 1.0, False, "EAVS_PUBLIC_DOMAIN"),
-    }
-
-
-def test_the_published_scores_show_only_rates_that_the_lists_confirm(build) -> None:
-    given = voter_lists({"37003": (5, 95), "37005": (50, 950), "37007": (100, 900)})
-    tables = ["voter_roll_churn", "sentinel_churn_anomaly_scores"]
-    rows = build(tables, given, [*KEYS, *SCORES])
-    shown, withheld = (0.05, 0.045, 1.0, False), (None, None, None, None)
-    assert {(r["Year"], r["county_fips_2022"]): tuple(r[c] for c in SCORES) for r in rows} == {
-        (2026, "37001"): withheld,
-        (2026, "37003"): withheld,
-        (2026, "37005"): shown,
-        (2026, "37007"): withheld,
-        (2024, "37001"): shown,
-    }
