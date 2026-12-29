@@ -11,8 +11,8 @@ from typing import Any
 from answers_io import file_sha256
 
 SURVEY_FILE_TABLE = "survey_filed"
-# The survey tables to publish. `ddk run` makes all three from the government's file.
-SURVEY_TABLES = ("timeseries", "eavs_geo_bridge", "survey_changed_values")
+# The survey tables to publish. `ddk run` makes all of them from the government's file.
+SURVEY_TABLES = ("timeseries", "eavs_geo_bridge", "survey_changed_values", "survey_changed_words")
 
 
 def survey_inputs_digest(survey_sha: str, root: Path | None = None) -> str:

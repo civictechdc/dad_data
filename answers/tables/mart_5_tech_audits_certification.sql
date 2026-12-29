@@ -7,6 +7,22 @@ WITH equipment AS (
          count(*) FILTER (WHERE verifier_all_mail_ballot) AS all_mail
   FROM verified_voting_equipment
   GROUP BY "Year", "State_Abbr"
+), marking AS (
+  -- The annual file carries marking methods even when the panel supplies the other equipment counts.
+  SELECT "Year", "State_Abbr",
+         CASE WHEN count(verifier_ed_marking_method) > 0 THEN count(*) FILTER (WHERE verifier_ed_marking_method IN (
+           'Hand marked paper ballots and BMDs',
+           'Hand marked paper ballots and DREs with VVPAT',
+           'Hand marked paper ballots and DREs without VVPAT',
+           'Hand marked paper ballots, BMDs and DREs with VVPAT',
+           'Hand marked paper ballots, No accessible equipment',
+           'Hand marked paper ballots; Direct recording assistive interface without VVPAT for accessibility'
+         )) END AS hand_marked,
+         CASE WHEN count(verifier_ed_marking_method) > 0 THEN count(*) FILTER (
+           WHERE verifier_ed_marking_method = 'Ballot Marking Devices for all voters'
+         ) END AS universal_bmd
+  FROM verified_voting_marking
+  GROUP BY "Year", "State_Abbr"
 ), general_places AS (
   -- Count a repeated inventory entry once. Different places can have identical counts.
   SELECT DISTINCT "Year", "State_Abbr", geo_code, official_audit_pdf_count,
@@ -64,9 +80,16 @@ SELECT s."Year", s."State_Abbr",
        g.audit_pdfs AS silver_official_audit_pdf_count,
        g.canvass_pdfs AS silver_official_canvass_pdf_count,
        g.official_cvr_places AS silver_official_cvr_jurisdiction_count,
-       g.has_official_cvr AS has_silver_official_cvr
+       g.has_official_cvr AS has_silver_official_cvr,
+       m.hand_marked AS vv_hmpb_jurisdiction_count,
+       m.universal_bmd AS vv_universal_bmd_jurisdiction_count,
+       a.audit_main_code AS vv_audit_main_code,
+       r.manifest_abs_variance AS state_rla_manifest_abs_variance,
+       r.tally_abs_variance AS state_rla_tally_abs_variance,
+       r.margin_abs_variance AS state_rla_margin_abs_variance
 FROM state_totals s
 LEFT JOIN equipment v ON v."Year" = s."Year" AND v."State_Abbr" = s."State_Abbr"
+LEFT JOIN marking m ON m."Year" = s."Year" AND m."State_Abbr" = s."State_Abbr"
 LEFT JOIN verified_voting_audit_laws a ON a."Year" = s."Year" AND a."State_Abbr" = s."State_Abbr"
 LEFT JOIN certified_equipment c ON c."Year" = s."Year"
 LEFT JOIN test_labs l ON l."Year" = s."Year" AND l."State_Abbr" = s."State_Abbr"

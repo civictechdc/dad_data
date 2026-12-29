@@ -52,12 +52,21 @@ def test_columns_keep_their_shared_meaning_when_a_table_is_replaced():
         {"dataset": "t", "path": [{"field": "a column that is gone"}]},
     ]
     catalog_links.with_concepts(
-        tables, [{"concept": "urn:x:year", "conceptKind": "identifier", "fields": fields}]
+        tables,
+        [
+            {"concept": "urn:x:year", "conceptKind": "identifier", "fields": fields},
+            {
+                "concept": "urn:x:peer-year",
+                "conceptKind": "identifier",
+                "fields": [fields[0] | {"catalog": "peer"}],
+            },
+        ],
     )
     assert [item["value"] for item in column["customProperties"]] == ["urn:x:year", "identifier"]
 
 
-def test_columns_with_two_names_for_one_meaning_get_one():
+@pytest.mark.parametrize("canonical_first", [False, True])
+def test_columns_with_two_names_for_one_meaning_get_one(canonical_first):
     kept = "urn:ddk:eavs:concept:race-taxonomy-vintage"
     entry = SETTINGS["concepts"][kept]
     [old] = entry["replaces"]
@@ -66,22 +75,57 @@ def test_columns_with_two_names_for_one_meaning_get_one():
         fields = [{"dataset": table, "path": [{"field": "vintage"}]}]
         return {"concept": name, "conceptKind": kind, "description": name, "fields": fields}
 
+    canonical = concept(kept, "b") | {
+        "exactMatch": ["urn:x:canonical", "urn:x:shared"],
+        "closeMatch": ["urn:x:near-canonical"],
+    }
+    alias = concept(old, "a") | {
+        "exactMatch": ["urn:x:shared"],
+        "closeMatch": "urn:x:near-alias",
+    }
     other = concept("urn:x:other", "c")
-    concepts = [concept(old, "a"), other, concept(kept, "b")]
-    catalog_links.merge_concepts(concepts, SETTINGS["concepts"])
+    concepts = [canonical, other, alias] if canonical_first else [alias, other, canonical]
+    settings = {kept: entry}
+    catalog_links.merge_concepts(concepts, settings)
     merged = {item["concept"]: item for item in concepts}
     assert merged.keys() == {kept, "urn:x:other"} and merged["urn:x:other"] is other
     new = [table.replace("_", "-") for table in entry["also"]]
-    assert [field["dataset"] for field in merged[kept]["fields"]] == ["a", "b", *new]
+    assert [field["dataset"] for field in merged[kept]["fields"]] == (
+        ["b", "a", *new] if canonical_first else ["a", "b", *new]
+    )
     assert merged[kept]["description"] == entry["description"]
+    assert merged[kept]["exactMatch"] == ["urn:x:canonical", "urn:x:shared"]
+    assert merged[kept]["closeMatch"] == ["urn:x:near-alias", "urn:x:near-canonical"]
     # The next release starts from the merged one and changes nothing.
     again = deepcopy(concepts)
-    catalog_links.merge_concepts(again, SETTINGS["concepts"])
+    catalog_links.merge_concepts(again, settings)
     assert again == concepts
     with pytest.raises(ValueError, match="another kind"):
         catalog_links.merge_concepts(
             [concept(old, "a"), concept(kept, "b", "identifier")], {kept: entry}
         )
+    with pytest.raises(ValueError, match="another kind"):
+        catalog_links.merge_concepts(concepts, {kept: {"conceptKind": "identifier"}})
+    assert concepts == again
+
+
+def test_legacy_and_new_concept_settings_work_in_one_release():
+    concepts = [{"concept": RATE, "conceptKind": "attribute", "fields": []}]
+    new = "urn:x:trust-lane"
+    settings = {
+        RATE: SETTINGS["concepts"][RATE],
+        new: {"conceptKind": "attribute", "also": {FORENSICS: "trust_lane"}},
+    }
+    catalog_links.merge_concepts(concepts, settings)
+    assert {row["concept"]: row["fields"] for row in concepts} == {
+        RATE: [
+            {
+                "dataset": "cvr-county-forensics-summary",
+                "path": [{"field": "all_contests_residual_vote_rate"}],
+            }
+        ],
+        new: [{"dataset": "cvr-county-forensics-summary", "path": [{"field": "trust_lane"}]}],
+    }
 
 
 def test_every_added_concept_field_exists_in_its_contract():
@@ -105,7 +149,7 @@ def test_a_replaced_name_is_written_nowhere_else():
         return [path.name for path, text in texts.items() if name in text]
 
     for kept, entry in SETTINGS["concepts"].items():
-        for old in entry["replaces"]:
+        for old in entry.get("replaces", []):
             assert written(kept), "the search finds the name that is in use"
             assert not written(old), old
 
@@ -130,7 +174,7 @@ def test_link_ids_distinguish_field_boundaries_and_both_ends():
         single,
         pair,
         pair | {"columns": ["a", "b_c"]},
-        pair | {"to_columns": ["y", "x"]},
+        pair | {"to_columns": ["y", "x"], "when": {"Year": 2024}},
         pair | {"columns": ["a,b", "c"]},
         pair | {"columns": ["a", "b,c"]},
     ]
@@ -173,6 +217,58 @@ def test_invalid_keys_stop_a_release(keys: dict, error: str):
     assert descriptor["relationships"] == []
 
 
+@pytest.mark.parametrize("side", ["when", "to_when"])
+@pytest.mark.parametrize(
+    "guard",
+    [
+        None,
+        {},
+        "Year",
+        {"": 2024},
+        {" Year": 2024},
+        {2024: "Year"},
+        {"Year": 2024.0},
+        {"Year": [2024]},
+    ],
+)
+def test_invalid_guards_stop_a_release(side, guard):
+    descriptor = linked_tables()
+    spec = STATE_LINK | {"column": "State_Abbr", "to_column": "State_Abbr", side: guard}
+    valid = STATE_LINK | {"column": "state_name", "to_column": "state_name"}
+    with pytest.raises(ValueError, match=side):
+        catalog_links.add_links(descriptor, [valid, spec])
+    assert descriptor["relationships"] == []
+
+
+@pytest.mark.parametrize("existing, replacement", [(None, True), (True, None), (True, 1)])
+def test_a_carried_link_cannot_change_its_guard(existing, replacement):
+    descriptor = linked_tables()
+    spec = STATE_LINK | {"column": "State_Abbr", "to_column": "State_Abbr"}
+    guards = [
+        {"to_when": {"is_current": value}} if value is not None else {}
+        for value in (existing, replacement)
+    ]
+    catalog_links.add_links(descriptor, [spec | guards[0]])
+    before = deepcopy(descriptor["relationships"])
+    with pytest.raises(ValueError, match="different conditions"):
+        catalog_links.add_links(descriptor, [spec | guards[1]])
+    assert descriptor["relationships"] == before
+
+
+@pytest.mark.parametrize("carried_is_guarded", [False, True])
+def test_a_different_relationship_id_cannot_bypass_a_guard(carried_is_guarded):
+    descriptor = linked_tables()
+    spec = STATE_LINK | {"column": "State_Abbr", "to_column": "State_Abbr"}
+    guarded = spec | {"when": {"Year": 2024}}
+    carried, configured = (guarded, spec) if carried_is_guarded else (spec, guarded)
+    catalog_links.add_links(descriptor, [carried])
+    descriptor["relationships"][0]["id"] = "urn:x:relationship:old-state-link"
+    before = deepcopy(descriptor["relationships"])
+    with pytest.raises(ValueError, match="old-state-link.*same endpoints"):
+        catalog_links.add_links(descriptor, [configured])
+    assert descriptor["relationships"] == before
+
+
 @pytest.fixture
 def wave_g2() -> dict:
     """A release with the district table's existing concept and state link, plus the new tables."""
@@ -205,7 +301,7 @@ def wave_g2() -> dict:
     return descriptor
 
 
-def build_catalog(descriptor: dict, tmp_path: Path) -> dict:
+def build_catalog(descriptor: dict, tmp_path: Path, *, audience: str = "public") -> dict:
     """Let DDK validate the real contracts against local Parquet schemas and read back the catalog."""
     files = {}
     for table in descriptor["tables"]:
@@ -219,8 +315,11 @@ def build_catalog(descriptor: dict, tmp_path: Path) -> dict:
         destination=RemoteDestination(**publish.DESTINATION),
         output_dir=tmp_path / "release",
         local_parquet_paths=files,
+        audience=audience,
     )
-    loaded = load_catalog_artifacts(bundle.catalog_dir, expected_lock_sha256=bundle.lock_sha256)
+    loaded = load_catalog_artifacts(
+        bundle.catalog_dir, expected_lock_sha256=bundle.lock_sha256, audience=audience
+    )
     assert loaded.report["decision"] == "passed"
     return loaded.catalog
 
@@ -251,6 +350,90 @@ def test_wave_g2_catalog_links_and_shared_residual_rate(wave_g2, tmp_path):
         assert item["cardinality"] == "many_to_one"
         key = [field["path"] for field in publish.key_fields(dst)]
         assert item["source"]["paths"] == item["target"]["paths"] == key
+
+
+@pytest.mark.parametrize("year", [2024, "2024"], ids=["integer-year", "string-year"])
+def test_local_link_guards_survive_catalog_build(wave_g2, tmp_path, year):
+    [spec] = [
+        item for item in SETTINGS["linked"] if item["table"] == METHODS and item["to"] == FORENSICS
+    ]
+    source, target = (name.replace("_", "-") for name in (METHODS, FORENSICS))
+    name = catalog_links.link_id(wave_g2, source, target, (spec["columns"], spec["to_columns"]))
+    wave_g2["relationships"] = [item for item in wave_g2["relationships"] if item["id"] != name]
+    guarded = spec | {
+        "when": {"Year": year},
+        "to_when": {"trust_lane": "official", "reconciled_vs_official": True},
+    }
+    catalog_links.add_links(wave_g2, [guarded])
+    if isinstance(year, str):
+        with pytest.raises(CatalogError, match="CATALOG-KEY-TYPE"):
+            build_catalog(wave_g2, tmp_path)
+        return
+
+    catalog = build_catalog(wave_g2, tmp_path)
+    [relationship] = [item for item in catalog["relationships"] if item["id"] == name]
+    key = [field["path"] for field in publish.key_fields(FORENSICS)]
+    assert relationship["source"] == {
+        "dataset": source,
+        "paths": key,
+        "when": {"field": "Year", "equals": 2024},
+    }
+    assert relationship["target"] == {
+        "dataset": target,
+        "paths": key,
+        "when": {
+            "all": [
+                {"field": "trust_lane", "equals": "official"},
+                {"field": "reconciled_vs_official", "equals": True},
+            ]
+        },
+    }
+    carried = wave_g2 | {"relationships": catalog["relationships"]}
+    before = deepcopy(carried["relationships"])
+    catalog_links.add_links(carried, [guarded])
+    assert carried["relationships"] == before
+
+
+@pytest.mark.parametrize("audience", ["public", "local"])
+def test_new_concept_metadata_survives_catalog_build(wave_g2, tmp_path, audience):
+    name = "urn:x:trust-lane"
+    table = FORENSICS.replace("_", "-")
+    metadata = {
+        "conceptKind": "identifier",
+        "exactMatch": ["https://example.org/vocab/source-trust"],
+        "closeMatch": ["https://example.org/vocab/record-origin"],
+    }
+    if audience == "local":
+        # DDK 0.3.4's public policy validates this template as a literal URI.
+        metadata["iriTemplate"] = "https://example.org/trust-lane/{value}"
+    description = "Which source supplied the ballot records."
+    fields = [{"dataset": table, "path": [{"field": "trust_lane"}]}]
+    settings = {
+        name: metadata | {"conceptDescription": description, "also": {FORENSICS: "trust_lane"}}
+    }
+    concepts = []
+    for _ in range(2):
+        catalog_links.merge_concepts(concepts, settings)
+        assert concepts == [
+            metadata | {"concept": name, "description": description, "fields": fields}
+        ]
+
+    concepts[0]["canonicalUrls"] = ["https://example.org/trust-lanes"]
+    catalog_links.with_concepts(wave_g2["tables"], concepts)
+    [contract] = [
+        table["contract"] for table in wave_g2["tables"] if table["contract_object"] == FORENSICS
+    ]
+    [column] = [c for c in contract["schema"][0]["properties"] if c["name"] == "trust_lane"]
+    assert {p["property"]: p["value"] for p in column["customProperties"]} == metadata | {
+        "concept": name,
+        "conceptDescription": description,
+    }
+
+    catalog = build_catalog(wave_g2, tmp_path, audience=audience)
+    [concept] = [entry for entry in catalog["concepts"] if entry["concept"] == name]
+    assert {key: concept[key] for key in metadata} == metadata
+    assert concept["description"] == description
+    assert concept["fields"] == fields
 
 
 def test_ddk_rejects_two_string_keys_in_the_wrong_order(wave_g2, tmp_path):
@@ -284,6 +467,11 @@ def test_a_table_that_no_link_reaches_is_named():
     everything = [table["table_name"] for table in descriptor["tables"]]
     assert catalog_links.unlinked_tables(descriptor) == everything
     assert catalog_links.connect_tables(descriptor, SETTINGS, PINS) == []
+    peer_links = sum("catalog" in item["target"] for item in descriptor["relationships"])
+    assert (len(descriptor["relationships"]) - peer_links, peer_links) == (9, 2)
+    first = json.dumps(descriptor)
+    assert catalog_links.connect_tables(descriptor, SETTINGS, PINS) == []
+    assert json.dumps(descriptor) == first
     grants = "irs-990-funder-filings-summary"
     assert catalog_links.connect_tables(linked_tables(), SETTINGS | {"peers": {}}, {}) == [
         "irs-990-election-grants-2021-2025",

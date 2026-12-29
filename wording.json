@@ -637,6 +637,7 @@
     "limitations": [
       "Counts of certified systems and test labs are for the whole country and are repeated on every state's row. Don't add them up.",
       "States ask for different kinds of audits, so having one says little about how thorough it is.",
+      "Ballot-count manifest differences, hand-versus-machine vote differences, and winning-margin changes measure different things and shouldn't be added across states.",
       "The archive counts cover general elections only. A zero means the archive lists no official audit or canvass PDF of that kind. A blank means the records are missing or disagree.",
       "A zero or blank does not mean the state skipped an audit or canvass.",
       "Some questions were added to the federal survey later. Their columns are empty before that.",
@@ -1102,6 +1103,16 @@
       "eavs"
     ]
   },
+  "survey_changed_words": {
+    "limitations": [
+      "This lists only the words that we moved to another office. The numbers that we changed are in a table of their own (survey_changed_values).",
+      "The words are the offices' own, spelling mistakes too.",
+      "Most of them are from Maine and New Hampshire in 2012, where the government's file has long runs of towns with each other's answers."
+    ],
+    "publishers": [
+      "eavs"
+    ]
+  },
   "survey_inconsistent_numbers": {
     "limitations": [
       "This lists the conflicts we found. A number that isn't here can still be wrong.",
@@ -1152,7 +1163,8 @@
       "A number here isn't a mistake that we found. It can be real, for example after a new law or a one-time cleanup of the voter list. We didn't ask the offices.",
       "The list isn't complete. It leaves out offices with fewer than five other surveys to compare with, small numbers, and questions about \"other\" kinds.",
       "Where several offices of a state are far from their other surveys in the same year, none of them is here for that question, because the state probably did something else that year.",
-      "Numbers that we mark as inconsistent (survey_inconsistent_numbers) or read as no answer (survey_unanswered_numbers) aren't here. Neither are numbers that another answer of the same office contradicts, such as fewer mail ballots sent back than counted. We read some of those one by one. Where we couldn't tell which answer is wrong, the number is here with what we compared."
+      "Numbers that we mark as inconsistent (survey_inconsistent_numbers) or read as no answer (survey_unanswered_numbers) aren't here. Neither are numbers that another answer of the same office contradicts, such as fewer mail ballots sent back than counted. We read some of those one by one. Where we couldn't tell which answer is wrong, the number is here with what we compared.",
+      "The signal, comparison, and evidence-grade columns show what each row was compared against; one-by-one review entries do not separate human from automated checks."
     ],
     "publishers": [
       "eavs"
@@ -1190,7 +1202,7 @@
   "timeseries": {
     "limitations": [
       "Local offices reported these numbers themselves, and some conflict with other records. They are here as reported. The table of inconsistent numbers (survey_inconsistent_numbers) lists the ones we found, with the evidence.",
-      "The government's file has some numbers on the wrong office's row, and it mixes up zeros and missing answers in 2006. We put these right. The table of changed numbers (survey_changed_values) lists each one, with the number as the government has it. A few answers in words were on the wrong row too, and that table doesn't list them yet.",
+      "The government's file has some numbers on the wrong office's row, and it mixes up zeros and missing answers in 2006. We put these right. The table of changed numbers (survey_changed_values) lists each one, with the number as the government has it. A few answers in words were on the wrong row too, and the table of moved words (survey_changed_words) lists those.",
       "An empty cell means the office gave no number. It doesn't mean zero.",
       "In some early years, a zero can also mean that the number is missing.",
       "Questions and definitions change over time, so check a jump before you call it a trend.",

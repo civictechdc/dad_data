@@ -331,11 +331,13 @@ export function QuestionCard({ question, as: Heading = 'h3' }: { question: Quest
 
 export function UnknownsBox({
   items,
+  explanations = [],
   heading = "What don't we know?",
   except,
   link,
 }: {
   items: string[];
+  explanations?: string[];
   heading?: string;
   /** The state the page is about, which needs no link. */
   except?: string | null;
@@ -351,7 +353,7 @@ export function UnknownsBox({
         {heading}
       </h2>
       <ul className="m-0 pl-5 space-y-2 text-[15px] text-[var(--ink-soft)]">
-        {items.map((item, idx) => (
+        {[...items, ...explanations].map((item, idx) => (
           <li key={idx} className="leading-relaxed">
             <PlaceText text={item} except={except} />
           </li>
