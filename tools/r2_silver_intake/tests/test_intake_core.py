@@ -603,7 +603,7 @@ def test_probe_csv_dialect_headerless_noaa_nws_nyc_and_ambiguity() -> None:
 
     df_noaa, stats_noaa = read_csv_text_strict(noaa, r2_key="noaa/2024.csv.gz")
     assert len(df_noaa) == 3  # Row 0 NOT promoted!
-    assert df_noaa.iloc[0]["col_0"] == "US1COAD0001"
+    assert df_noaa.iloc[0]["station_id"] == "US1COAD0001"
     assert stats_noaa["header_rows"] == 0
     assert stats_noaa["bad_rows"] == 0
 

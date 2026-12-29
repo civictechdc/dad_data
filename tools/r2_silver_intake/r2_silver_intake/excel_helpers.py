@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from numbers import Real
 from pathlib import Path
+import re
 from typing import Any
 
 import numpy as np
@@ -15,7 +17,62 @@ try:
 except ImportError:  # pragma: no cover - defensive fallback
     CalamineError = ()  # type: ignore[assignment,misc]
 
+_DOCUMENTATION_PREFIX = re.compile(
+    r"^(?:documentation|codebook|overview|metadata|notes|read\s*me|definitions|"
+    r"contents|legend|methodology)(?![a-z])",
+    re.IGNORECASE,
+)
+_IDENTIFIER_NAMES = frozenset(
+    {
+        "fips",
+        "countyfips",
+        "statefips",
+        "geoid",
+        "zip",
+        "zip5",
+        "zcta",
+        "precinct",
+        "precinctid",
+        "vtd",
+        "tract",
+        "block",
+        "districtid",
+    }
+)
 _OOXML_ZIP_MAGIC = b"PK\x03\x04"
+
+
+def is_documentation_name(name: str) -> bool:
+    """Recognize publisher cover tabs, including versioned names such as Codebook2024."""
+    return _DOCUMENTATION_PREFIX.match(name.strip()) is not None
+
+
+def _identifier_text(value: Any, name: str) -> str | None:
+    """Preserve text verbatim. Only restore fixed widths on unambiguous numeric cells."""
+    if pd.isna(value):
+        return None
+    if isinstance(value, Real) and not isinstance(value, bool) and float(value).is_integer():
+        digits = str(int(value))
+        if digits.isdecimal():
+            if name in {"zip", "zip5", "zcta"}:
+                return digits.zfill(5)
+            if name == "statefips":
+                return digits.zfill(2)
+            # A bare FIPS label can also denote a state or subdivision.
+            if name in {"fips", "countyfips"} and len(digits) == 4:
+                return digits.zfill(5)
+        return digits
+    return str(value)
+
+
+def type_excel_columns(frame: pd.DataFrame) -> pd.DataFrame:
+    """Type a sheet after assigning its real headers, before combining it with other sheets."""
+    for col in frame.columns:
+        name = re.sub(r"[^a-z0-9]", "", str(col).casefold())
+        if name in _IDENTIFIER_NAMES:
+            frame[col] = frame[col].map(lambda v: _identifier_text(v, name)).astype("string")
+    # infer_objects respects numbers stored as text and never reparses identifier strings.
+    return frame.infer_objects(copy=False)
 
 
 def _is_ooxml_zip(path: Path) -> bool:
@@ -59,6 +116,7 @@ def _read_excel_openpyxl(
 ) -> pd.DataFrame:
     """Bounded read-only openpyxl reader mirroring calamine/pandas ``dtype=str`` semantics."""
     as_str = dtype is str or dtype == "str"
+    frame_dtype = object if as_str or dtype is object else None
     skip_set: set[int] = set()
     skip_count = 0
     if isinstance(skiprows, int) and not isinstance(skiprows, bool):
@@ -96,7 +154,7 @@ def _read_excel_openpyxl(
             row.extend([pad_val] * (max_cols - len(row)))
 
     if header is None:
-        return pd.DataFrame(rows, dtype=object if as_str else None)
+        return pd.DataFrame(rows, dtype=frame_dtype)
 
     if isinstance(header, Sequence) and not isinstance(header, (str, bytes)):
         hdr_indices = [int(i) for i in header]
@@ -110,7 +168,7 @@ def _read_excel_openpyxl(
         return pd.DataFrame(
             body,
             columns=pd.MultiIndex.from_tuples(tuples),
-            dtype=object if as_str else None,
+            dtype=frame_dtype,
         )
 
     hdr_idx = int(header)
@@ -130,7 +188,7 @@ def _read_excel_openpyxl(
         used.add(cand)
         cols.append(cand)
     body = rows[hdr_idx + 1 :]
-    return pd.DataFrame(body, columns=cols, dtype=object if as_str else None)
+    return pd.DataFrame(body, columns=cols, dtype=frame_dtype)
 
 
 def list_excel_sheets_calamine(path: Path) -> list[str]:
@@ -155,22 +213,29 @@ def read_excel_calamine(
 ) -> pd.DataFrame:
     """Read an Excel sheet via ``calamine`` with bounded ``openpyxl`` fallback for OOXML ZIPs."""
     target = Path(path)
+    # Delay inference until identifier columns have been separated from measurements.
+    infer = dtype is None and header is not None
+    cell_dtype = object if infer else dtype
     try:
         with pd.ExcelFile(target, engine="calamine") as xf:
-            return pd.read_excel(
+            frame = pd.read_excel(
                 xf,
                 sheet_name=sheet_name,
                 header=header,
                 skiprows=skiprows,
-                dtype=dtype,
+                dtype=cell_dtype,
+                keep_default_na=cell_dtype is not object,
+                na_values=[""] if cell_dtype is object else None,
             )
     except Exception as exc:
         if _is_calamine_error(exc) and _is_ooxml_zip(target):
-            return _read_excel_openpyxl(
+            frame = _read_excel_openpyxl(
                 target,
                 sheet_name=sheet_name,
                 header=header,
                 skiprows=skiprows,
-                dtype=dtype,
+                dtype=cell_dtype,
             )
-        raise
+        else:
+            raise
+    return type_excel_columns(frame) if infer else frame

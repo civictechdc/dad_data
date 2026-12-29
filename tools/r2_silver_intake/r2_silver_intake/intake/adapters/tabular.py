@@ -1,13 +1,14 @@
-"""Reusable Wave 2A adapters: delimited CSV/TSV/TXT, Excel (calamine, dtype=str), tar bundles."""
+"""Reusable Wave 2A adapters: delimited CSV/TSV/TXT, typed Excel sheets and tar bundles."""
 
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 import csv
 from dataclasses import asdict, dataclass
 import gzip
 import io
+from itertools import batched, chain, islice
 import json
 from pathlib import Path
 import re
@@ -20,7 +21,34 @@ import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from r2_silver_intake.excel_helpers import list_excel_sheets_calamine, read_excel_calamine
+from r2_silver_intake.excel_helpers import (
+    is_documentation_name,
+    list_excel_sheets_calamine,
+    read_excel_calamine,
+    type_excel_columns,
+)
+from r2_silver_intake.intake.adapters.tabular_header_guard import (
+    _DATE_CELL_RE,
+    _NUMBERED_FORM_ITEM_RE,
+    _PURE_NUMBER_RE,
+    _SEMANTIC_HEADER_TOKENS,
+    SAMPLE_ROWS,
+    _is_pure_number_cell,
+    _is_year_header_token,
+    decode_positional_frame,
+    detect_headerless_layout,
+    has_uniform_trailer,
+    is_headerless_first_row,
+    iter_arlo_sections,
+    iter_csv_lines,
+    read_arlo_sections,
+)
+from r2_silver_intake.intake.adapters.tabular_header_guard import (
+    is_sequential_ordinal_header as is_sequential_ordinal_header,
+)
+from r2_silver_intake.intake.adapters.tabular_header_guard import (
+    split_arlo_sections as split_arlo_sections,
+)
 from r2_silver_intake.intake.pii_policy import (
     classify_pii_columns,
     normalize_policy_col_name,
@@ -108,47 +136,12 @@ _DIM_COL_NAME_RE = re.compile(
     r"(?:county|precinct|jurisdiction|candidate|office|party|unnamed|col_\d+)",
     re.I,
 )
-_CENSUS_GEOID_RE = re.compile(r"^(?:\d{11,15}|\d{5})$")
-_NOAA_STATION_RE = re.compile(r"^US(?=.*\d)[A-Z0-9]{9}$")
-_PURE_NUMBER_RE = re.compile(
-    r"^[+-]?(?:(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|\d{1,3}(?:,\d{3})+(?:\.\d+)?)$"
-)
-_PLAIN_NONNEG_INT_RE = re.compile(r"^(?:0|[1-9]\d*)$")
 _EXCEL_FORMULA_STR_RE = re.compile(r'^=\s*"((?:[^"]|"")*)"$', re.DOTALL)
-_DATE_CELL_RE = re.compile(
-    r"^(?:\d{4}[-_/]\d{2}[-_/]\d{2}|\d{1,2}[-_/]\d{1,2}[-_/]\d{4}|"
-    r"(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01]))$"
-)
-_NUMBERED_FORM_ITEM_RE = re.compile(r"^\d+[.)]$")
 _STATE_ZIP_TAIL_RE = re.compile(r"\b[A-Z]{2}\s+\d{5}(?:-\d{4})?\s*$")
 _SC_PRECINCT_CONT_RE = re.compile(r"^\s*(?:ward|box)\b", re.IGNORECASE)
 _US_STATE_2_RE = re.compile(r"^[A-Z]{2}$")
 _US_ZIP_RE = re.compile(r"^\d{5}(?:-\d{4})?$")
-_SEMANTIC_HEADER_TOKENS: frozenset[str] = frozenset(
-    {
-        "name",
-        "txt_name",
-        "text",
-        "total",
-        "totals",
-        "democratic",
-        "republican",
-        "undeclared",
-        "round_summary",
-        "ballot_number",
-        "info_supp",
-        "county",
-        "precinct",
-        "office",
-        "candidate",
-        "district",
-        "party",
-        "state",
-    }
-)
 _CTRL_CHAR_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
-_ARLO_BANNER_RE = re.compile(r"^\s*#{4,}\s*(.*?)\s*#{4,}\s*$")
-_ARLO_PREFIX_RE = re.compile(r"^\s*#{4,}\s*(.*)$")
 _DOC_SHEET_NAME_RE = re.compile(
     r"(?:^|[\s_\-/])("
     r"documentation|docs?|overview|codebook|notes?|read\s*me|"
@@ -241,22 +234,6 @@ _BINARY_MAGIC_PREFIXES: tuple[bytes, ...] = (
 )
 
 
-def _is_pure_number_cell(value: Any) -> bool:
-    """Return True when ``value`` parses as a pure number or Census/Stata ``.`` missing token."""
-    if value is None:
-        return False
-    if isinstance(value, bool):
-        return False
-    if isinstance(value, (int, float)):
-        return not pd.isna(value)
-    s = str(value).strip()
-    if not s:
-        return False
-    if s == ".":
-        return True
-    return _PURE_NUMBER_RE.match(s) is not None
-
-
 def unwrap_excel_formula_literal(value: Any) -> Any:
     """Unwrap Excel text-formula wrappers like ``="1322/1322"`` (unescaping ``""`` -> ``"``)."""
     if not isinstance(value, str):
@@ -270,8 +247,8 @@ def unwrap_excel_formula_literal(value: Any) -> Any:
     return m.group(1).replace('""', '"')
 
 
-def unwrap_dataframe_formula_literals(df: pd.DataFrame) -> pd.DataFrame:
-    """Strip Excel ``="..."`` formula wrappers from all string/object columns in ``df``."""
+def _unwrap_formula_literals(df: pd.DataFrame) -> pd.DataFrame:
+    """Unwrap text formulas only in columns that may contain them."""
     if df.empty:
         return df
     out = df
@@ -290,199 +267,9 @@ def unwrap_dataframe_formula_literals(df: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
-def _is_year_header_token(token: str) -> bool:
-    """Return True for clean 4-digit calendar year labels like ``2020`` (avoid headerless FP)."""
-    s = token.strip()
-    return len(s) == 4 and s.isdigit() and 1900 <= int(s) <= 2099
-
-
-def is_sequential_ordinal_header(
-    row0: Sequence[Any],
-    row1: Sequence[Any] | None = None,
-) -> bool:
-    """Return True for headers with sequential small-integer round/district/ballot labels.
-
-    Matches headers like ``['round_summary', '1', '2', '3', '4', 'total']``,
-    ``['ballot_number', '26', ..., '32']``, ``['unnamed:_0', 'democratic', ..., '1', '2', '3']``,
-    or ``['al', 'b', '0', 'name', 'txt_name', 'text', 'info_supp', 'c']`` while continuing to
-    reject numbered form rows (``1)``), comma-formatted counts (``42,474``), and data rows whose
-    col-0 non-numeric label repeats in ``row1``.
-    """
-    r0 = ["" if (v is None or pd.isna(v)) else str(v).strip() for v in row0]
-    if len(r0) < 3:
-        return False
-    if r0[0] and _NUMBERED_FORM_ITEM_RE.match(r0[0]):
-        return False
-
-    non_empty = [c for c in r0 if c]
-    if len(non_empty) < 3:
-        return False
-
-    num_cells = [c for c in non_empty if _is_pure_number_cell(c)]
-    if not num_cells:
-        return False
-    # Reject any row containing date-formatted cells (e.g., data rows with dates + counts).
-    if any(_DATE_CELL_RE.match(c) for c in non_empty):
-        return False
-    # All numeric cells in an ordinal header must be plain non-negative integers <= 200
-    # without leading zeroes ("01", "02", "03" are typically data codes, not ordinal headers).
-    if not all(_PLAIN_NONNEG_INT_RE.match(c) for c in num_cells):
-        return False
-    int_vals = [int(c) for c in num_cells]
-    if any(v > 200 for v in int_vals):
-        return False
-
-    text_cells = [c for c in non_empty if not _is_pure_number_cell(c)]
-    if not text_cells:
-        return False
-
-    r1_cells: list[str] | None = None
-    if row1 is not None and len(row1) > 0:
-        r1_cells = ["" if (v is None or pd.isna(v)) else str(v).strip() for v in row1]
-        if r0[0] and r0[0].lower() == r1_cells[0].lower():
-            return False
-        m_cmp = min(len(r0), len(r1_cells))
-        repeated_non_num = sum(
-            1
-            for i in range(m_cmp)
-            if r0[i] and not _is_pure_number_cell(r0[i]) and r0[i].lower() == r1_cells[i].lower()
-        )
-        if repeated_non_num >= 2:
-            return False
-
-    if len(int_vals) >= 3 and all(b - a == 1 for a, b in zip(int_vals, int_vals[1:], strict=False)):
-        return True
-
-    if (
-        len(int_vals) == 2
-        and int_vals[1] - int_vals[0] == 1
-        and bool(r0[0])
-        and not _is_pure_number_cell(r0[0])
-    ):
-        return True
-
-    if len(int_vals) == 1 and int_vals[0] <= 10:
-        if r1_cells is not None:
-            m_cmp = min(len(r0), len(r1_cells))
-            if any(
-                r0[i] and not _is_pure_number_cell(r0[i]) and r0[i].lower() == r1_cells[i].lower()
-                for i in range(m_cmp)
-            ):
-                return False
-        norm_tokens = {normalize_policy_col_name(c) for c in text_cells}
-        if norm_tokens & _SEMANTIC_HEADER_TOKENS:
-            return True
-
-    return False
-
-
-def _coarse_val_type(cell: str) -> str:
-    s = cell.strip()
-    if not s:
-        return "empty"
-    if _CENSUS_GEOID_RE.match(s):
-        return "geoid"
-    if _NOAA_STATION_RE.match(s):
-        return "station"
-    if _is_pure_number_cell(s):
-        return "num"
-    return "text"
-
-
-def is_headerless_first_row(
-    row0: Sequence[Any],
-    row1: Sequence[Any] | None = None,
-) -> bool:
-    """Conservatively detect when ``row0`` is data rather than a column header row.
-
-    Returns ``True`` when:
-    - ``2 <= len(row0) <= 3``, ``row1`` is provided, col 0 is a Census GEOID
-      (``^\\d{11,15}$`` or ``^\\d{5}$``), pure number (excluding distinct 4-digit year headers),
-      or NOAA station token, and ``row1`` shares ``row0``'s column type signature; or
-    - ``len(row0) >= 4`` (with at least 4 non-empty cells) and either ``>= 40%`` of ``row0``
-      cells parse as pure numbers, or ``row0`` contains numeric cells whose positions match
-      ``row1``'s numeric columns (alongside repeated literal code tokens).
-
-    Guards against false positives on year-indexed column headers like
-    ``County, State, 2018, 2020, 2022, 2024``.
-    """
-    r0 = ["" if (v is None or pd.isna(v)) else str(v).strip() for v in row0]
-    if len(r0) < 2:
-        return False
-
-    r1: list[str] | None = None
-    if row1 is not None:
-        r1 = ["" if (v is None or pd.isna(v)) else str(v).strip() for v in row1]
-
-    if len(r0) < 4:
-        if r1 is None or len(r1) < 2 or not r0[0]:
-            return False
-        t0_first = _coarse_val_type(r0[0])
-        if t0_first not in ("geoid", "num", "station"):
-            return False
-        num_cells_short = [c for c in r0 if _is_pure_number_cell(c)]
-        if (
-            num_cells_short
-            and all(_is_year_header_token(c) for c in num_cells_short)
-            and len(set(num_cells_short)) == len(num_cells_short)
-        ):
-            return False
-        m_s = min(len(r0), len(r1))
-        types0 = [_coarse_val_type(r0[i]) for i in range(m_s)]
-        types1 = [_coarse_val_type(r1[i]) for i in range(m_s)]
-        return types0[0] == types1[0] and all(
-            a == b for a, b in zip(types0, types1, strict=True) if a != "empty" and b != "empty"
-        )
-
-    if r0[0] and _NUMBERED_FORM_ITEM_RE.match(r0[0]):
-        if any(_is_pure_number_cell(c) and not _is_year_header_token(c) for c in r0[1:]):
-            return True
-
-    if sum(1 for c in r0 if c) < 4:
-        return False
-
-    num_flags0 = [_is_pure_number_cell(c) for c in r0]
-    num_cells0 = [c for c, flag in zip(r0, num_flags0, strict=True) if flag]
-    num_count0 = len(num_cells0)
-    if num_count0 == 0:
-        return False
-
-    # Guard against year-column headers (e.g., County, State, 2018, 2020, 2022, 2024).
-    all_distinct_years = all(_is_year_header_token(c) for c in num_cells0) and len(
-        set(num_cells0)
-    ) == len(num_cells0)
-    if all_distinct_years:
-        repeated_code_with_r1 = False
-        if r1 is not None:
-            m_y = min(len(r0), len(r1))
-            repeated_code_with_r1 = any(
-                r0[i] and not num_flags0[i] and r0[i] == r1[i] for i in range(m_y)
-            )
-        if not repeated_code_with_r1:
-            return False
-
-    if is_sequential_ordinal_header(r0, row1=r1):
-        return False
-
-    if (num_count0 / len(r0)) >= 0.40:
-        return True
-
-    if r1 is not None:
-        m = min(len(r0), len(r1))
-        if m >= 4:
-            num_flags1 = [_is_pure_number_cell(r1[i]) for i in range(m)]
-            r0_n = sum(num_flags0[:m])
-            r1_n = sum(num_flags1)
-            both_n = sum(1 for i in range(m) if num_flags0[i] and num_flags1[i])
-            if r0_n >= 2 and r1_n >= 2 and both_n == r0_n and both_n >= max(2, int(0.75 * r1_n)):
-                return True
-            repeated_non_num = sum(
-                1 for i in range(m) if r0[i] and not num_flags0[i] and r0[i] == r1[i]
-            )
-            if r0_n >= 1 and both_n == r0_n and repeated_non_num >= 2:
-                return True
-
-    return False
+def unwrap_dataframe_formula_literals(df: pd.DataFrame) -> pd.DataFrame:
+    """Normalize the pandas CSV reader's positional columns before its column privacy checks."""
+    return _unwrap_formula_literals(decode_positional_frame(df))
 
 
 def _is_hidden_tar_member(member_name: str) -> bool:
@@ -623,6 +410,8 @@ def classify_excel_sheet_role(
 ) -> Literal["data", "doc_sheet"]:
     """Classify an Excel worksheet as ``"data"`` or ``"doc_sheet"`` (Pytheas/Koci gate)."""
     name = str(sheet_name).strip()
+    if is_documentation_name(name):
+        return "doc_sheet"
     name_matches_doc = bool(_DOC_SHEET_NAME_RE.search(name))
     if name_matches_doc and not _is_multi_word_sheet_name(name):
         return "doc_sheet"
@@ -970,7 +759,9 @@ def detect_excel_header_row(raw_df: pd.DataFrame, *, max_scan_rows: int = 25) ->
         cells = [_cell_str(v) for v in raw_df.iloc[i].tolist()]
         non_empty_all = [c for c in cells if c]
         real_non_empty = [c for c in non_empty_all if not _is_banner_placeholder_cell(c)]
-        real_text = [c for c in real_non_empty if not _is_pure_number_cell(c)]
+        real_text = [
+            c for c in real_non_empty if not _is_pure_number_cell(c) or _is_year_header_token(c)
+        ]
         n_real_non_empty = len(real_non_empty)
         n_real_text = len(real_text)
         n_unique_real_text = len({c.lower() for c in real_text})
@@ -1118,7 +909,7 @@ def _normalize_excel_sheet_with_stats(
     *,
     sheet_name: str = "",
 ) -> tuple[pd.DataFrame, ExcelSheetRegionReceipt]:
-    """Slice a ``header=None, dtype=str`` Excel sheet into data + Pytheas/Koci region receipt."""
+    """Slice a ``header=None`` Excel sheet into data + Pytheas/Koci region receipt."""
     if raw_df.empty:
         return (
             pd.DataFrame(),
@@ -1218,7 +1009,7 @@ def _normalize_excel_sheet_with_stats(
         data = data.loc[:, keep_cols]
 
     data, footer_rows = trim_excel_footer_rows(data)
-    data = unwrap_dataframe_formula_literals(data)
+    data = _unwrap_formula_literals(data)
     orphan_dropped = 0
     if not data.empty:
         data, orphan_dropped = drop_orphan_partial_footer_rows(data)
@@ -1234,7 +1025,7 @@ def _normalize_excel_sheet_with_stats(
         silver_rows=len(data),
         col_count=int(data.shape[1]),
     )
-    return data, receipt
+    return type_excel_columns(data), receipt
 
 
 def _normalize_excel_sheet_df(raw_df: pd.DataFrame) -> pd.DataFrame:
@@ -1288,7 +1079,7 @@ def read_excel_workbook_calamine(
     include_doc_sheets: bool = False,
     receipt_out: dict[str, Any] | None = None,
 ) -> dict[str, pd.DataFrame]:
-    """Read workbook sheets strictly via ``python-calamine`` with explicit ``dtype=str``.
+    """Read workbook sheets without inferring numeric types from text identifiers.
 
     Preserves leading-zero FIPS codes (e.g. ``'01001'``) and date strings without float/serial
     mangling. Classifies and separates documentation/overview/codebook/notes/README sheets
@@ -1296,100 +1087,64 @@ def read_excel_workbook_calamine(
     trims trailing total/footnote rows, and optionally populates ``receipt_out``.
     """
     available = list_excel_sheets_calamine(path)
-    targets = list(sheets) if sheets is not None else available
+    targets = available if sheets is None else [s for s in sheets if s in available]
     out: dict[str, pd.DataFrame] = {}
-    doc_sheets_skipped: list[str] = []
-    sheet_receipts: list[dict[str, Any]] = []
-    total_banner = 0
-    total_header = 0
-    total_footer = 0
-    total_blank = 0
+    receipts: dict[str, ExcelSheetRegionReceipt] = {}
 
+    # Defer cover sheets until another sheet has actually yielded data. An empty or
+    # header-only sibling is not evidence that a tab named Overview can be discarded.
     for sname in targets:
-        if sname not in available:
-            continue
-        if (
-            not include_doc_sheets
-            and not _is_multi_word_sheet_name(sname)
-            and classify_excel_sheet_role(sname) == "doc_sheet"
-        ):
-            doc_sheets_skipped.append(sname)
-            sheet_receipts.append(
-                asdict(
-                    ExcelSheetRegionReceipt(
-                        sheet_name=sname,
-                        role="doc_sheet",
-                        banner_rows=0,
-                        header_rows=0,
-                        footer_rows=0,
-                        blank_rows=0,
-                        raw_rows=0,
-                        silver_rows=0,
-                        col_count=0,
-                    )
-                )
+        if not include_doc_sheets and (
+            is_documentation_name(sname)
+            or (
+                not _is_multi_word_sheet_name(sname)
+                and classify_excel_sheet_role(sname) == "doc_sheet"
             )
+        ):
+            receipts[sname] = ExcelSheetRegionReceipt(sname, "doc_sheet", 0, 0, 0, 0, 0, 0, 0)
             continue
-
         if detect_header:
-            raw_df = read_excel_calamine(path, sheet_name=sname, header=None, dtype=str)
+            raw_df = read_excel_calamine(path, sheet_name=sname, header=None, dtype=object)
             if not include_doc_sheets and classify_excel_sheet_role(sname, raw_df) == "doc_sheet":
-                doc_sheets_skipped.append(sname)
-                sheet_receipts.append(
-                    asdict(
-                        ExcelSheetRegionReceipt(
-                            sheet_name=sname,
-                            role="doc_sheet",
-                            banner_rows=0,
-                            header_rows=0,
-                            footer_rows=0,
-                            blank_rows=0,
-                            raw_rows=len(raw_df),
-                            silver_rows=0,
-                            col_count=int(raw_df.shape[1]),
-                        )
-                    )
+                receipts[sname] = ExcelSheetRegionReceipt(
+                    sname, "doc_sheet", 0, 0, 0, 0, len(raw_df), 0, raw_df.shape[1]
                 )
                 continue
             df, srec = _normalize_excel_sheet_with_stats(raw_df, sheet_name=sname)
         else:
-            df = read_excel_calamine(path, sheet_name=sname, dtype=str)
-            orphan_dropped = 0
+            df = read_excel_calamine(path, sheet_name=sname)
+            df, dropped = drop_orphan_partial_footer_rows(df)
             if not df.empty:
-                df, orphan_dropped = drop_orphan_partial_footer_rows(df)
                 df = annotate_early_voting_row_grain(df)
             srec = ExcelSheetRegionReceipt(
-                sheet_name=sname,
-                role="data",
-                banner_rows=0,
-                header_rows=1,
-                footer_rows=orphan_dropped,
-                blank_rows=0,
-                raw_rows=len(df) + orphan_dropped,
-                silver_rows=len(df),
-                col_count=int(df.shape[1]),
+                sname, "data", 0, 1, dropped, 0, len(df) + dropped, len(df), df.shape[1]
             )
+        receipts[sname] = srec
+        if not skip_empty_sheets or not df.empty:
+            out[sname] = df
 
-        sheet_receipts.append(asdict(srec))
-        total_banner += srec.banner_rows
-        total_header += srec.header_rows
-        total_footer += srec.footer_rows
-        total_blank += srec.blank_rows
-
-        if skip_empty_sheets and df.empty:
-            continue
-        out[sname] = df
+    if not any(r.silver_rows for r in receipts.values()) and any(
+        r.role == "doc_sheet" for r in receipts.values()
+    ):
+        return read_excel_workbook_calamine(
+            path,
+            sheets=targets,
+            skip_empty_sheets=skip_empty_sheets,
+            detect_header=detect_header,
+            include_doc_sheets=True,
+            receipt_out=receipt_out,
+        )
 
     if receipt_out is not None:
         receipt_out.clear()
         receipt_out.update(
             {
-                "banner_rows": total_banner,
-                "header_rows": total_header,
-                "footer_rows": total_footer,
-                "blank_rows": total_blank,
-                "doc_sheets_skipped": doc_sheets_skipped,
-                "sheets": sheet_receipts,
+                "banner_rows": sum(r.banner_rows for r in receipts.values()),
+                "header_rows": sum(r.header_rows for r in receipts.values()),
+                "footer_rows": sum(r.footer_rows for r in receipts.values()),
+                "blank_rows": sum(r.blank_rows for r in receipts.values()),
+                "doc_sheets_skipped": [s for s, r in receipts.items() if r.role == "doc_sheet"],
+                "sheets": [asdict(r) for r in receipts.values()],
             }
         )
     return out
@@ -1403,7 +1158,7 @@ def read_excel_workbook_with_receipts(
     detect_header: bool = True,
     include_doc_sheets: bool = False,
 ) -> tuple[dict[str, pd.DataFrame], dict[str, Any]]:
-    """Read Excel workbook via calamine (``dtype=str``) and return ``(sheets, region_receipt)``."""
+    """Read Excel workbook via calamine and return ``(sheets, region_receipt)``."""
     receipt: dict[str, Any] = {}
     parsed = read_excel_workbook_calamine(
         path,
@@ -1417,34 +1172,6 @@ def read_excel_workbook_with_receipts(
 
 
 parse_excel_workbook_tabular = read_excel_workbook_calamine
-
-
-def split_arlo_sections(text: str) -> list[tuple[str, str]]:
-    """Split an Arlo ``######## SECTION ########`` multi-section CSV into named sections."""
-    sections: list[tuple[str, str]] = []
-    cur_name = "section_0"
-    cur_lines: list[str] = []
-    found_banner = False
-
-    for line in text.splitlines():
-        m_full = _ARLO_BANNER_RE.match(line)
-        m_pref = _ARLO_PREFIX_RE.match(line) if m_full is None else None
-        if m_full is not None or m_pref is not None:
-            if cur_lines and any(ln.strip() for ln in cur_lines):
-                sections.append((cur_name, "\n".join(cur_lines)))
-            raw_name = (m_full.group(1) if m_full is not None else m_pref.group(1)).strip()
-            clean_name = re.sub(r"[^A-Za-z0-9_\-]+", "_", raw_name).strip("_")
-            cur_name = clean_name or f"section_{len(sections)}"
-            cur_lines = []
-            found_banner = True
-        else:
-            cur_lines.append(line)
-
-    if cur_lines and any(ln.strip() for ln in cur_lines):
-        sections.append((cur_name, "\n".join(cur_lines)))
-    if not found_banner and not sections and text.strip():
-        sections.append(("section_0", text))
-    return sections
 
 
 _LEADING_HASH_HEADER_RE = re.compile(r'^#+(?:\s*"([A-Za-z_][^"]*)"|([A-Za-z_][A-Za-z0-9_.\-]*))$')
@@ -1613,22 +1340,20 @@ def repair_unquoted_interior_commas(
     return None
 
 
-def _is_multipage_electionware_report(
-    text: str,
-    non_blank_rows: Sequence[Sequence[str]],
-) -> bool:
-    if len(non_blank_rows) < 10:
-        return False
-    widths = {len(r) for r in non_blank_rows}
-    if len(widths) != 2:
-        return False
-    min_w, max_w = min(widths), max(widths)
-    if min_w < 4 or max_w <= min_w:
-        return False
-    first_cell = (non_blank_rows[0][0] if non_blank_rows[0] else "").strip().lower()
-    if "summary results report" not in first_cell:
-        return False
-    return "report generated with electionware" in text.lower()
+def _multipage_electionware_width(records: Iterator[list[str]]) -> int:
+    """Find the two page widths of a summary report without retaining its records."""
+    widths: set[int] = set()
+    count = 0
+    for row in records:
+        if not any(c.strip() for c in row):
+            continue
+        if not count and "summary results report" not in row[0].lower():
+            return 0
+        count += 1
+        widths.add(len(row))
+        if len(row) < 4 or len(widths) > 2:
+            return 0
+    return max(widths) if count >= 10 and len(widths) == 2 else 0
 
 
 _CVR_MEMBER_BASENAME_RE = re.compile(
@@ -1969,6 +1694,10 @@ def drop_orphan_partial_footer_rows(df: pd.DataFrame) -> tuple[pd.DataFrame, int
     return out, dropped
 
 
+class _RaggedCsv(ValueError):
+    """A width mismatch may be recoverable with another quoting convention."""
+
+
 def read_csv_text_strict(
     text: str,
     *,
@@ -1979,14 +1708,14 @@ def read_csv_text_strict(
     header_row_index: int | None = None,
     max_bad_rows: int = 0,
 ) -> tuple[pd.DataFrame, dict[str, Any]]:
-    """Parse one CSV/TSV/pipe section with strict ``bad_rows`` accounting (zero silent skips).
+    """Parse delimited records and sectioned Arlo reports with strict bad-row accounting.
 
     Enforces:
     - Explicit leading banner/blank row skipping when ``header_row_index > 0`` without stripping
       past the requested column header row.
     - All-blank/all-delimiter trailing row trimming + sparse leading banner skipping.
     - Pure-Python :func:`probe_csv_dialect_and_header` dialect and header detection.
-    - Clean synthetic ``col_0, col_1, ...`` names when ``has_header=False`` (never promotes Row 0).
+    - Named GHCN and repeated-label layouts, positional columns for other headerless rows.
     - Uniform trailing-comma alignment (``N+1`` data rows ending in empty field vs ``N`` headers).
     - Lossless unescaped-quote recovery (``QUOTE_NONE``, ``escapechar='\\\\'``, interior quote
       doubling) ONLY when strict RFC 4180 parsing fails AND 100% of rows recover without drops.
@@ -2001,19 +1730,35 @@ def read_csv_text_strict(
     if header_row_index is not None and int(header_row_index) < 0:
         raise ValueError(f"header_row_index={header_row_index} must be >= 0 ({r2_key})")
 
+    if "####" in text:
+        report = read_arlo_sections(
+            text,
+            read_section=read_csv_text_strict,
+            r2_key=r2_key,
+            delimiter=delimiter,
+            has_header=has_header,
+            max_bad_rows=max_bad_rows,
+        )
+        if report is not None:
+            return report
+
     explicit_blank_rows = 0
     explicit_banner_rows = 0
     if explicit_hdr_idx:
         skip_n = int(header_row_index)  # type: ignore[arg-type]
-        raw_lines = text.splitlines(keepends=True)
-        if skip_n >= len(raw_lines):
+        offset = 0
+        for line in islice(iter_csv_lines(text), skip_n):
+            offset += len(line)
+            if line.strip():
+                explicit_banner_rows += 1
+            else:
+                explicit_blank_rows += 1
+        if offset >= len(text):
             raise ValueError(
-                f"header_row_index={skip_n} out of range for {len(raw_lines)} lines ({r2_key})"
+                f"header_row_index={skip_n} out of range for "
+                f"{explicit_banner_rows + explicit_blank_rows} lines ({r2_key})"
             )
-        leading_lines = raw_lines[:skip_n]
-        explicit_blank_rows = sum(1 for ln in leading_lines if not ln.strip())
-        explicit_banner_rows = len(leading_lines) - explicit_blank_rows
-        text = "".join(raw_lines[skip_n:])
+        text = text[offset:]
 
     if (
         not explicit_hdr_idx
@@ -2030,7 +1775,7 @@ def read_csv_text_strict(
         else (info.has_header if has_header is None else has_header)
     )
 
-    is_electionware_text = "report generated with electionware" in text.lower()
+    is_electionware_text = bool(re.search("report generated with electionware", text, re.I))
     allow_banner_strip = (
         (not explicit_hdr_idx)
         and (has_header is None)
@@ -2057,55 +1802,85 @@ def read_csv_text_strict(
         else (info.header_row_index if eff_has_header else 0)
     )
 
-    if eff_has_header:
-        raw_text_lines = text.splitlines(keepends=True)
-        eff_non_empty = [i for i, ln in enumerate(raw_text_lines) if ln.strip()]
-        if hdr_idx < len(eff_non_empty):
-            target_i = eff_non_empty[hdr_idx]
-            if re.match(r'^\s*#+(?=")', raw_text_lines[target_i]):
-                raw_text_lines[target_i] = re.sub(
-                    r'^\s*#+(?=")', "", raw_text_lines[target_i], count=1
-                )
-                text = "".join(raw_text_lines)
+    if eff_has_header and '#"' in text:
+        offset = 0
+        for i, line in enumerate(iter_csv_lines(text)):
+            if i == hdr_idx:
+                cleaned = re.sub(r'^\s*#+(?=")', "", line, count=1)
+                if cleaned != line:
+                    text = text[:offset] + cleaned + text[offset + len(line) :]
+                break
+            offset += len(line)
 
-    try:
-        all_rows = list(csv.reader(io.StringIO(text), delimiter=eff_delim))
-        parse_exc: csv.Error | None = None
-    except csv.Error as exc:
-        all_rows = []
-        parse_exc = exc
-
-    if parse_exc is not None:
-        recovered = _try_lossless_quote_recovery(
-            text,
+    def parse(candidate: str, allowed: int, **options: Any) -> tuple[pd.DataFrame, dict[str, Any]]:
+        records = csv.reader(iter_csv_lines(candidate), delimiter=eff_delim, **options)
+        page_width = 0
+        if is_electionware_text and has_header is None and not explicit_hdr_idx:
+            page_width = _multipage_electionware_width(records)
+            records = csv.reader(iter_csv_lines(candidate), delimiter=eff_delim, **options)
+        return _read_csv_records(
+            records,
+            r2_key=r2_key,
             delimiter=eff_delim,
-            has_header=eff_has_header,
-            hdr_idx=hdr_idx,
-            align_trailing_hint=info.has_trailing_comma,
-            max_bad_rows=max_bad_rows,
+            hdr_idx=0 if page_width else hdr_idx,
+            has_header=True if explicit_hdr_idx and has_header is None else has_header,
+            eff_has_header=eff_has_header and not page_width,
+            page_width=page_width,
             pre_blank_rows=pre_blank_rows,
             pre_banner_rows=pre_banner_rows,
+            max_bad_rows=allowed,
         )
-        if recovered is not None:
-            return recovered
-        raise ValueError(f"csv_parse_error: r2_key={r2_key!r}: {parse_exc}") from parse_exc
 
-    if not all_rows:
-        return pd.DataFrame(), {
-            "raw_rows": 0,
-            "silver_rows": 0,
-            "banner_rows": pre_banner_rows,
-            "header_rows": 0,
-            "blank_rows": pre_blank_rows,
-            "bad_rows": 0,
-            "delimiter": eff_delim,
-            "has_header": eff_has_header,
-            "has_trailing_comma": info.has_trailing_comma,
-        }
+    try:
+        return parse(text, max_bad_rows)
+    except (csv.Error, _RaggedCsv) as exc:
+        # Recovery must account for every row, even when the normal parser allows rejects.
+        if '"' in text or "\\" in text:
+            for name, options in (
+                ("escapechar_backslash", {"escapechar": "\\"}),
+                ("quote_none", {"quoting": csv.QUOTE_NONE}),
+                ("interior_quote_doubling", {}),
+            ):
+                candidate = text if options else _escape_interior_unescaped_quotes(text, eff_delim)
+                try:
+                    df, stats = parse(candidate, 0, **options)
+                except (csv.Error, _RaggedCsv):
+                    continue
+                if not df.empty:
+                    stats["quote_recovery"] = name
+                    return df, stats
+        if isinstance(exc, _RaggedCsv):
+            raise
+        raise ValueError(f"csv_parse_error: r2_key={r2_key!r}: {exc}") from exc
 
-    # Preserve non-blank line mapping consistent with probe_csv_dialect_and_header.
-    non_blank_rows = [r for r in all_rows if any(c.strip() for c in r)]
-    blank_rows = pre_blank_rows + (len(all_rows) - len(non_blank_rows))
+
+def _read_csv_records(
+    records: Iterator[list[str]],
+    *,
+    r2_key: str,
+    delimiter: str,
+    hdr_idx: int,
+    has_header: bool | None,
+    eff_has_header: bool,
+    page_width: int,
+    pre_blank_rows: int,
+    pre_banner_rows: int,
+    max_bad_rows: int,
+) -> tuple[pd.DataFrame, dict[str, Any]]:
+    """Sample complete records, then consume the remaining records once in bounded batches."""
+    blank_rows = pre_blank_rows
+
+    def nonempty() -> Iterator[list[str]]:
+        nonlocal blank_rows
+        for row in records:
+            if any(c.strip() for c in row):
+                yield row
+            else:
+                blank_rows += 1
+
+    remaining = nonempty()
+    # Allow for a header and a possible party subheader before the trailer sample.
+    non_blank_rows = list(islice(remaining, hdr_idx + 2 + SAMPLE_ROWS))
     if not non_blank_rows:
         return pd.DataFrame(), {
             "raw_rows": 0,
@@ -2114,70 +1889,26 @@ def read_csv_text_strict(
             "header_rows": 0,
             "blank_rows": blank_rows,
             "bad_rows": 0,
-            "delimiter": eff_delim,
+            "delimiter": delimiter,
             "has_header": eff_has_header,
-            "has_trailing_comma": info.has_trailing_comma,
-        }
-
-    # Multipage Electionware Summary Results Reports mix page-1 width (e.g. 7) with pages 2+ (14).
-    if (
-        not explicit_hdr_idx
-        and has_header is None
-        and _is_multipage_electionware_report(text, non_blank_rows)
-    ):
-        max_w = max(len(r) for r in non_blank_rows)
-        col_names = [f"col_{i}" for i in range(max_w)]
-        accepted = [
-            [unwrap_excel_formula_literal(c) for c in r] + [""] * (max_w - len(r))
-            for r in non_blank_rows
-        ]
-        return pd.DataFrame(accepted, columns=col_names, dtype=str), {
-            "raw_rows": len(non_blank_rows),
-            "silver_rows": len(accepted),
-            "banner_rows": pre_banner_rows,
-            "header_rows": 0,
-            "blank_rows": blank_rows,
-            "bad_rows": 0,
-            "delimiter": eff_delim,
-            "has_header": False,
             "has_trailing_comma": False,
         }
 
-    # Re-verify row 0 on full multiline CSV records (catches embedded newlines like NYC Recap).
-    if (
-        not explicit_hdr_idx
-        and has_header is None
-        and eff_has_header
-        and len(non_blank_rows) >= 2
-        and len(non_blank_rows[0]) >= 4
-        and len(non_blank_rows[0]) == len(non_blank_rows[1])
-        and is_headerless_first_row(non_blank_rows[0], row1=non_blank_rows[1])
-    ):
-        eff_has_header = False
-        hdr_idx = 0
-
-    if eff_has_header:
-        if hdr_idx >= len(non_blank_rows):
-            raise ValueError(
-                f"header_row_index={hdr_idx} out of range for {len(non_blank_rows)} rows ({r2_key})"
-            )
-        if (
-            not explicit_hdr_idx
-            and has_header is None
-            and hdr_idx > 0
-            and len(non_blank_rows[0]) == len(non_blank_rows[hdr_idx])
-            and not _is_banner_above_header_rows(non_blank_rows, hdr_idx)
-        ):
-            hdr_idx = 0
-        header_row = non_blank_rows[hdr_idx]
-        next_row = non_blank_rows[hdr_idx + 1] if hdr_idx + 1 < len(non_blank_rows) else None
-        if (
-            not explicit_hdr_idx
-            and has_header is None
-            and len(header_row) >= 4
-            and is_headerless_first_row(header_row, row1=next_row)
-        ):
+    # Decide from complete CSV records before promoting anything. A delimiter probe
+    # only sees physical lines and can mistake a multiline value for a header.
+    layout = None
+    if has_header is not True and not page_width:
+        layout = detect_headerless_layout(non_blank_rows)
+        if layout is not None:
             eff_has_header = False
+            hdr_idx = 0
+        elif eff_has_header and hdr_idx > 0 and hdr_idx < len(non_blank_rows):
+            first_width = len(non_blank_rows[0])
+            if has_uniform_trailer(first_width, non_blank_rows[1:]) or (
+                first_width == len(non_blank_rows[hdr_idx])
+                and not _is_banner_above_header_rows(non_blank_rows, hdr_idx)
+            ):
+                hdr_idx = 0
 
     if eff_has_header:
         if hdr_idx >= len(non_blank_rows):
@@ -2225,85 +1956,76 @@ def read_csv_text_strict(
                     header_rows += 1
     else:
         raw_header_for_drop = []
-        banner_rows = pre_banner_rows + (hdr_idx if 0 < hdr_idx < len(non_blank_rows) else 0)
+        banner_rows = pre_banner_rows
         header_rows = 0
-        data_rows = non_blank_rows[hdr_idx if 0 < hdr_idx < len(non_blank_rows) else 0 :]
-        expected_width = len(data_rows[0])
-        col_names = [f"col_{i}" for i in range(expected_width)]
+        data_rows = non_blank_rows
+        expected_width = page_width or len(data_rows[0])
+        col_names = list(layout.columns) if layout else [f"col_{i}" for i in range(expected_width)]
 
-    sample_data = data_rows[:20]
-    match_cnt = sum(1 for r in sample_data if len(r) == expected_width + 1 and r[-1].strip() == "")
-    data_has_trailing_comma = (
-        eff_has_header and bool(sample_data) and match_cnt * 10 >= 9 * len(sample_data)
-    )
-    align_trailing = (info.has_trailing_comma or data_has_trailing_comma) and eff_has_header
-    # Preserve optional trailing single-letter "S" footnote marker on 2-column label lists.
-    preserve_s_footnote = (
-        eff_has_header
-        and expected_width == 2
-        and not align_trailing
-        and any(len(r) == 3 and r[2].strip() == "S" for r in data_rows)
-        and all(len(r) == 2 or (len(r) == 3 and r[2].strip() == "S") for r in data_rows)
-    )
-    if preserve_s_footnote:
-        col_names = _make_unique_col_names([*col_names, "note_flag"])
-
-    accepted: list[list[str]] = []
-    bad_rows = 0
+    align_trailing = eff_has_header and has_uniform_trailer(expected_width, data_rows)
+    # Label lists occasionally append a single S footnote. Preserve its exact position
+    # even if the first flag only appears after the sample or a batch boundary.
+    may_have_note = eff_has_header and expected_width == 2 and not align_trailing
+    note_flags: dict[int, str] = {}
     bad_samples: list[str] = []
+    bad_rows = 0
+    raw_rows = 0
 
-    for r_idx, row in enumerate(data_rows):
-        if preserve_s_footnote:
-            if len(row) == 2:
-                accepted.append([unwrap_excel_formula_literal(c) for c in row] + [""])
+    def accepted_rows() -> Iterator[list[str]]:
+        nonlocal bad_rows, raw_rows
+        for r_idx, row in enumerate(chain(data_rows, remaining)):
+            raw_rows += 1
+            if page_width and len(row) < page_width:
+                row.extend([""] * (page_width - len(row)))
+            elif align_trailing and len(row) == expected_width + 1 and row[-1] == "":
+                row.pop()
+            elif may_have_note and len(row) == 3 and row[-1].strip() == "S":
+                note_flags[r_idx - bad_rows] = row.pop()
+            if eff_has_header and len(row) > expected_width:
+                repaired = repair_unquoted_interior_commas(row, col_names[:expected_width])
+                if repaired is not None:
+                    row = repaired
+            if len(row) != expected_width:
+                bad_rows += 1
+                if len(bad_samples) < 3:
+                    bad_samples.append(f"row={r_idx} got={len(row)} expected={expected_width}")
                 continue
-            if len(row) == 3 and row[2].strip() == "S":
-                accepted.append([unwrap_excel_formula_literal(c) for c in row])
-                continue
-        if align_trailing and len(row) == expected_width + 1 and row[-1].strip() == "":
-            row = row[:-1]
-        if eff_has_header and len(row) > expected_width:
-            repaired = repair_unquoted_interior_commas(row, col_names[:expected_width])
-            if repaired is not None:
-                row = repaired
-        if len(row) != expected_width:
-            bad_rows += 1
-            if len(bad_samples) < 3:
-                bad_samples.append(f"row={r_idx} got={len(row)} expected={expected_width}")
-            continue
-        accepted.append([unwrap_excel_formula_literal(c) for c in row])
+            if layout and layout.keys:
+                k = len(layout.keys)
+                if tuple(row[:k]) != layout.keys:
+                    raise ValueError(f"csv_repeated_key_mismatch: row={r_idx} ({r2_key})")
+                row = row[k:]
+            yield [unwrap_excel_formula_literal(c) for c in row]
 
-    stats: dict[str, Any] = {
-        "raw_rows": len(data_rows),
-        "silver_rows": len(accepted),
-        "banner_rows": banner_rows,
-        "header_rows": header_rows,
-        "blank_rows": blank_rows,
-        "bad_rows": bad_rows,
-        "delimiter": eff_delim,
-        "has_header": eff_has_header,
-        "has_trailing_comma": align_trailing,
-    }
+    batches = [
+        pd.DataFrame(batch, columns=col_names, dtype=str)
+        for batch in batched(accepted_rows(), 8192)
+    ]
     if bad_rows > max_bad_rows:
-        recovered = _try_lossless_quote_recovery(
-            text,
-            delimiter=eff_delim,
-            has_header=eff_has_header,
-            hdr_idx=hdr_idx,
-            align_trailing_hint=align_trailing,
-            max_bad_rows=max_bad_rows,
-            pre_blank_rows=pre_blank_rows,
-            pre_banner_rows=pre_banner_rows,
-        )
-        if recovered is not None:
-            return recovered
         sample_str = "; ".join(bad_samples)
-        raise ValueError(
+        raise _RaggedCsv(
             f"csv_bad_rows_exceeded: r2_key={r2_key!r} bad_rows={bad_rows} "
             f"(max_bad_rows={max_bad_rows}, expected_width={expected_width}; {sample_str})"
         )
 
-    df = pd.DataFrame(accepted, columns=col_names, dtype=str)
+    if len(batches) == 1:
+        df = batches[0]
+    else:
+        df = pd.concat(batches, ignore_index=True) if batches else pd.DataFrame(columns=col_names)
+    del batches
+    if note_flags:
+        note_col = _make_unique_col_names([*col_names, "note_flag"])[-1]
+        df[note_col] = pd.Series(note_flags).reindex(df.index, fill_value="")
+    stats: dict[str, Any] = {
+        "raw_rows": raw_rows,
+        "banner_rows": banner_rows,
+        "header_rows": header_rows,
+        "blank_rows": blank_rows,
+        "bad_rows": bad_rows,
+        "delimiter": delimiter,
+        "has_header": eff_has_header,
+        "has_trailing_comma": align_trailing,
+    }
     if eff_has_header and raw_header_for_drop:
         df = _drop_empty_raw_header_columns(df, raw_header_for_drop)
     orphan_dropped = 0
@@ -2375,7 +2097,7 @@ def stream_tar_csv_bundle(
     Supports ``.csv``/``.tsv``/``.parquet``, POSIX 100-char tar-truncated or extensionless
     delimited text members (detected via sniffing the first 4 KiB), Arlo ``########``
     multi-section CSVs, BOM-less UTF-16LE/BE text, and ``.xlsx``/``.xls``/``.xlsm`` workbooks
-    (with ``doc_sheet`` separation and ``dtype=str`` preservation).
+    (with documentation sheets isolated and identifiers preserved as strings).
 
     Drops subtotal rows per member before provenance attachment when ``drop_subtotals`` is True
     (recording dropped counts in ``stats_out["subtotals_dropped"]`` when provided), adds
@@ -2583,17 +2305,23 @@ def stream_tar_csv_bundle(
                 if probe.header_row_span >= 3:
                     skipped.append({"member": member.name, "reason": "multirow_cvr_header"})
                     continue
-                if probe.is_multi_section:
-                    sections = split_arlo_sections(text)
+                sections = iter_arlo_sections(text, probe.delimiter)
+                first_section = next(sections, None)
+                if first_section is not None:
                     sec_frames: list[pd.DataFrame] = []
                     had_sec_rows = False
                     blocked_sec_reason = ""
-                    for sec_name, sec_text in sections:
-                        sec_df, _ = read_csv_text_strict(
+                    remaining_bad_rows = max_bad_rows
+                    for name, sec_text in chain((first_section,), sections):
+                        if not sec_text.strip():
+                            continue
+                        sec_name = name or "section_0"
+                        sec_df, sec_stats = read_csv_text_strict(
                             sec_text,
                             r2_key=f"{member.name}::{sec_name}",
-                            max_bad_rows=max_bad_rows,
+                            max_bad_rows=remaining_bad_rows,
                         )
+                        remaining_bad_rows -= sec_stats["bad_rows"]
                         if sec_df.empty:
                             continue
                         if _is_cvr_member_name_or_cols(member.name, list(sec_df.columns)):
@@ -2848,30 +2576,37 @@ def strip_all_blank_csv_rows_and_banner(
 
     delim = delimiter or ","
     strip_chars = delim + " \t\r\n"
-    kept_lines: list[str] = []
+    preview: list[str] = []
+    spans: list[str] = []
     blank_stripped = 0
     in_quote = False
+    start = offset = 0
 
-    for line in text.splitlines(keepends=True):
+    for line in iter_csv_lines(text):
+        end = offset + len(line)
         if not in_quote and not line.strip(strip_chars):
+            if start < offset:
+                spans.append(text[start:offset])
+            start = end
             blank_stripped += 1
-            continue
-        kept_lines.append(line)
-        if '"' in line:
+        else:
+            if strip_banner and len(preview) < 10:
+                preview.append(line)
             if line.count('"') % 2 == 1:
                 in_quote = not in_quote
+        offset = end
 
-    if not kept_lines:
-        return "", {"blank_rows_stripped": blank_stripped, "banner_rows_stripped": 0}
+    # Leave the original string untouched for dense files. Store spans between
+    # blank runs, rather than retaining every line of a multi-million-row file.
+    if blank_stripped:
+        spans.append(text[start:])
+        text = "".join(spans)
 
     banner_stripped = 0
-    if strip_banner and len(kept_lines) >= 3:
-        # Inspect up to the first 10 lines for sparse leading metadata banner rows
-        # (<= 2 populated cells on width >= 3) above a wider real header row.
-        preview_n = min(10, len(kept_lines))
+    if len(preview) >= 3:
         parsed_preview: list[list[str]] = []
         ok_preview = True
-        for ln in kept_lines[:preview_n]:
+        for ln in preview:
             if ln.count('"') % 2 == 1:
                 ok_preview = False
                 break
@@ -2887,93 +2622,13 @@ def strip_all_blank_csv_rows_and_banner(
                     best_h = h
                     break
             if best_h is not None:
-                kept_lines = kept_lines[best_h:]
+                text = text[sum(map(len, preview[:best_h])) :]
                 banner_stripped = best_h
 
-    return "".join(kept_lines), {
+    return text, {
         "blank_rows_stripped": blank_stripped,
         "banner_rows_stripped": banner_stripped,
     }
-
-
-def _evaluate_candidate_csv_rows(
-    all_rows: list[list[str]],
-    *,
-    delimiter: str,
-    has_header: bool,
-    hdr_idx: int,
-    align_trailing_hint: bool,
-    max_bad_rows: int,
-    pre_blank_rows: int,
-    pre_banner_rows: int,
-) -> tuple[pd.DataFrame, dict[str, Any]] | None:
-    non_blank_rows = [r for r in all_rows if any(c.strip() for c in r)]
-    blank_rows = pre_blank_rows + (len(all_rows) - len(non_blank_rows))
-    if not non_blank_rows:
-        return None
-    header_row_for_drop: list[str] = []
-    if has_header:
-        if hdr_idx >= len(non_blank_rows):
-            return None
-        header_row = non_blank_rows[hdr_idx]
-        header_row_for_drop = list(header_row)
-        data_rows = non_blank_rows[hdr_idx + 1 :]
-        expected_width = len(header_row)
-        col_names = _make_unique_col_names(header_row)
-        banner_rows = pre_banner_rows + hdr_idx
-        header_rows = 1
-    else:
-        start = hdr_idx if 0 < hdr_idx < len(non_blank_rows) else 0
-        data_rows = non_blank_rows[start:]
-        if not data_rows:
-            return None
-        expected_width = len(data_rows[0])
-        col_names = [f"col_{i}" for i in range(expected_width)]
-        banner_rows = pre_banner_rows + start
-        header_rows = 0
-
-    if not data_rows or expected_width < 1:
-        return None
-
-    sample_data = data_rows[:20]
-    match_cnt = sum(1 for r in sample_data if len(r) == expected_width + 1 and r[-1].strip() == "")
-    align_trailing = (
-        align_trailing_hint or (bool(sample_data) and match_cnt * 10 >= 9 * len(sample_data))
-    ) and has_header
-
-    accepted: list[list[str]] = []
-    bad_rows = 0
-    for row in data_rows:
-        if align_trailing and len(row) == expected_width + 1 and row[-1].strip() == "":
-            row = row[:-1]
-        if has_header and len(row) > expected_width:
-            repaired = repair_unquoted_interior_commas(row, col_names[:expected_width])
-            if repaired is not None:
-                row = repaired
-        if len(row) != expected_width:
-            bad_rows += 1
-            if bad_rows > max_bad_rows:
-                return None
-            continue
-        accepted.append([unwrap_excel_formula_literal(c) for c in row])
-
-    if not accepted:
-        return None
-    stats: dict[str, Any] = {
-        "raw_rows": len(data_rows),
-        "silver_rows": len(accepted),
-        "banner_rows": banner_rows,
-        "header_rows": header_rows,
-        "blank_rows": blank_rows,
-        "bad_rows": bad_rows,
-        "delimiter": delimiter,
-        "has_header": has_header,
-        "has_trailing_comma": align_trailing,
-    }
-    df_out = pd.DataFrame(accepted, columns=col_names, dtype=str)
-    if has_header and header_row_for_drop:
-        df_out = _drop_empty_raw_header_columns(df_out, header_row_for_drop)
-    return df_out, stats
 
 
 def _escape_interior_unescaped_quotes(text: str, delimiter: str) -> str:
@@ -2981,81 +2636,6 @@ def _escape_interior_unescaped_quotes(text: str, delimiter: str) -> str:
     esc_d = re.escape(delimiter)
     pat = re.compile(rf'(?<=[^{esc_d}\r\n"])"(?=[^{esc_d}\r\n"])')
     return pat.sub('""', text)
-
-
-def _try_lossless_quote_recovery(
-    text: str,
-    *,
-    delimiter: str,
-    has_header: bool,
-    hdr_idx: int,
-    align_trailing_hint: bool,
-    max_bad_rows: int,
-    pre_blank_rows: int,
-    pre_banner_rows: int,
-) -> tuple[pd.DataFrame, dict[str, Any]] | None:
-    """Attempt strictly lossless quote-quirk recovery without dropping any rows."""
-    strategies: list[tuple[str, Callable[[], list[list[str]]]]] = [
-        (
-            "escapechar_backslash",
-            lambda: list(
-                csv.reader(
-                    io.StringIO(text),
-                    delimiter=delimiter,
-                    escapechar="\\",
-                    doublequote=True,
-                )
-            ),
-        ),
-        (
-            "quote_none",
-            lambda: list(
-                csv.reader(
-                    io.StringIO(text),
-                    delimiter=delimiter,
-                    quoting=csv.QUOTE_NONE,
-                )
-            ),
-        ),
-        (
-            "interior_quote_doubling",
-            lambda: list(
-                csv.reader(
-                    io.StringIO(_escape_interior_unescaped_quotes(text, delimiter)),
-                    delimiter=delimiter,
-                )
-            ),
-        ),
-    ]
-    _ = max_bad_rows  # Quote recovery is strictly lossless: always enforce bad_rows == 0.
-    for strat_name, reader_fn in strategies:
-        try:
-            cand_rows = reader_fn()
-        except csv.Error:
-            continue
-        res = _evaluate_candidate_csv_rows(
-            cand_rows,
-            delimiter=delimiter,
-            has_header=has_header,
-            hdr_idx=hdr_idx,
-            align_trailing_hint=align_trailing_hint,
-            max_bad_rows=0,
-            pre_blank_rows=pre_blank_rows,
-            pre_banner_rows=pre_banner_rows,
-        )
-        if res is not None:
-            df_rec, stats_rec = res
-            if int(stats_rec.get("bad_rows", 0)) != 0:
-                continue
-            orphan_dropped = 0
-            if has_header and not df_rec.empty:
-                df_rec, orphan_dropped = drop_orphan_partial_footer_rows(df_rec)
-                df_rec = annotate_early_voting_row_grain(df_rec)
-            stats_rec["orphan_footer_rows_dropped"] = orphan_dropped
-            stats_rec["silver_rows"] = len(df_rec)
-            stats_rec["quote_recovery"] = strat_name
-            return df_rec, stats_rec
-    return None
 
 
 MAX_DECOMPRESSED_CSV_BYTES: int = 512 * 1024 * 1024
