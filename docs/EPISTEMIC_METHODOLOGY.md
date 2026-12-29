@@ -80,10 +80,10 @@ flowchart TD
   rules hide additional values when visible totals could reveal a small count.
   [Partner exporter](../tools/voter_panel_partner_kit/export_partner_churn.py)
 
-The linkage branch adds `tools/voter_panel_partner_kit/linkage_diagnostics.py` for statewide diagnostics.
-It checks related counts together, including protected-voter exclusions. The required lint gate failed.
-Use any new linkage fields in churn analysis only after verification passes and a partner re-export supplies
-eligible diagnostics.
+Statewide snapshot diagnostics in [Linkage diagnostics](../tools/voter_panel_partner_kit/linkage_diagnostics.py)
+gate related counts together under the same `k >= 11` rule and suppress the full diagnostic payload whenever
+any protected voters are present, blocking subtraction against public county transition tables. Use linkage
+fields in downstream churn SQL only after a partner re-export supplies eligible diagnostics.
 
 ### Tier 2 — Show what was compared
 
@@ -92,7 +92,7 @@ cycles and offices, state mail files, or Census death estimates. It also records
 excludes entries already marked inconsistent. Keep uncertain values as filed under **Unusual, not proven wrong**.
 [Unusual-number SQL](../answers/tables/survey_unusual_numbers.sql) · [Site labels](../site/src/inconsistent.ts)
 
-The site branch's `site/src/server/epistemic-signals.ts` recognizes eight comparison reasons. Its
+[Site evidence signals](../site/src/server/epistemic-signals.ts) recognizes eight comparison reasons. Its
 `evidenceSignal` uses the reason when classification fields are absent or conflict with it, and returns
 `null` when neither supplies a recognized comparison. For example, `far_from_deaths` retains its Census
 comparison when paired with a conflicting state mail-file classification. The comparison describes the
@@ -102,7 +102,7 @@ evidence behind the flag. Explain the missing evidence and any plausible local m
 ### Tier 3 — Give readers the context to assess an audit
 
 The state and year table joins equipment inventories, audit laws, published checks, and counts of archived
-records. The site branch's `site/src/server/auditability.ts` reads those inputs through `auditabilityFor`
+records. [Site auditability](../site/src/server/auditability.ts) reads those inputs through `auditabilityFor`
 and shows four separate facts. [Audit and certification SQL](../answers/tables/mart_5_tech_audits_certification.sql)
 
 1. **How ballots were marked.** Show hand-marked paper, machine-marked paper, and paperless equipment where
@@ -127,10 +127,9 @@ The ballot-records table admits official rollups that meet its reconciliation th
 summary retains the benchmark and grade so readers can check the scope of agreement.
 [Ballot-records SQL](../answers/tables/ballot_records.sql) · [County summary SQL](../answers/tables/cvr_county_forensics_summary.sql)
 
-The site fixes passed focused checks and await independent re-review. The proposed SQL classifications,
-evidence grades, and split audit differences remain unpublished after the full-data baseline exceeded
-the DataFusion process memory limit. Verify a full build within the limit and read back the release before
-using new SQL fields as required inputs. Check both the Express and static site builds with the release.
+The site requests new SQL classification and split-variance columns as optional inputs so live and static
+builds work cleanly against both older and newly published catalog releases. Run a full release rehearsal and
+read-back check before treating newly published columns as required inputs on both Express and static builds.
 
 ### Tier 4 — Attribute only documented findings
 
@@ -140,8 +139,8 @@ Keep those distinctions in catalog links and graph results too. A guarded link e
 apply to the comparison. It inherits the limits of the records it connects.
 [Editorial voice](../site/design/design-system/voice.md) · [Catalog link rules](../catalog_links.py)
 
-The catalog branch verified that links check the conditions on both tables and that concept mappings
-survive when aliases merge. Public identifier templates still need to clear disclosure validation.
+Guarded catalog links check conditions on both source and target tables and preserve concept mappings when
+aliases merge. Public identifier templates remain omitted until the catalog disclosure policy supports them.
 
 ## Permanently banned shortcuts
 
