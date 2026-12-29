@@ -108,7 +108,7 @@ def resolve_dataset_paths(
                 raise FederatedRollupError(f"Sharded dataset {slug!r} member[{idx}] missing path.")
             out.append(
                 raw
-                if raw.startswith(("http://", "https://", "/"))
+                if raw.startswith(("http://", "https://"))
                 else urljoin(base_url.rstrip("/") + "/", raw.lstrip("/"))
             )
         return out
@@ -118,6 +118,17 @@ def resolve_dataset_paths(
             f"Dataset {slug!r} has bare/empty location {location!r} with no members[]."
         )
     return [location]
+
+
+def open_duckdb(
+    *,
+    temp_dir: Path,
+    user_agent: str = DEFAULT_USER_AGENT,
+) -> duckdb.DuckDBPyConnection:
+    """Open in-memory DuckDB with explicit ``custom_user_agent`` and resource bounds."""
+    con = duckdb.connect(":memory:", config={"custom_user_agent": user_agent})
+    configure_duckdb(con, temp_dir=temp_dir)
+    return con
 
 
 def configure_duckdb(con: duckdb.DuckDBPyConnection, *, temp_dir: Path) -> None:
@@ -379,6 +390,14 @@ def build_all_mirrors(
 ) -> dict[str, Any]:
     """Build selected Wave 3B mirrors locally (zero R2 writes) and write a JSON receipt."""
     t0 = time.monotonic()
+    if not targets:
+        raise FederatedRollupError("Refusing empty targets list; specify at least one mirror.")
+    unknown_targets = sorted(set(targets) - _S.VALID_MIRROR_TARGETS)
+    if unknown_targets:
+        raise FederatedRollupError(
+            f"Unknown mirror target(s): {unknown_targets}; "
+            f"valid targets: {sorted(_S.VALID_MIRROR_TARGETS)}"
+        )
     release_id, resolved_catalog = "offline-injected", catalog
     if resolved_catalog is None and dataset_paths is None:
         release_id, resolved_catalog = load_spicygov_catalog(
@@ -387,9 +406,8 @@ def build_all_mirrors(
 
     artifacts: list[MirrorArtifact] = []
     with tempfile.TemporaryDirectory(prefix="federated_rollups_duckdb_") as spill_td:
-        con = duckdb.connect(":memory:")
+        con = open_duckdb(temp_dir=Path(spill_td))
         try:
-            configure_duckdb(con, temp_dir=Path(spill_td))
             if FEC_MIRROR_NAME in targets:
                 fec_paths = _select_paths(
                     _S.FEC_REQUIRED_DATASETS,

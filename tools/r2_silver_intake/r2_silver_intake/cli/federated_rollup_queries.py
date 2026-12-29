@@ -255,7 +255,7 @@ def fec_summary_sql(
       WHERE nullif(trim(matter_id), '') IS NOT NULL
       GROUP BY 1
     ),
-    state_legal_agg AS (
+    lm_state_matters AS (
       SELECT
         coalesce(
           CAST(lm.reported_cycle AS BIGINT),
@@ -265,19 +265,29 @@ def fec_summary_sql(
           END
         ) AS source_cycle,
         cm.state_abbr,
-        CAST(count(DISTINCT lm.matter_id) AS BIGINT) AS state_fec_legal_matter_count,
-        CAST(sum(coalesce(af.audit_finding_count, 0)) AS BIGINT) AS state_fec_audit_finding_count,
-        sum(
+        trim(lm.matter_id) AS matter_id,
+        max(
           coalesce(
             CAST(lm.final_determination_amount AS DOUBLE),
             CAST(lm.payment_amount AS DOUBLE),
             0.0
           )
-        ) AS state_fec_fine_amount_usd
+        ) AS fine_amount_usd
       FROM {lm} lm
       JOIN cm_base cm ON trim(lm.committee_id) = cm.committee_id
-      LEFT JOIN audit_by_matter af ON trim(lm.matter_id) = af.matter_id
       WHERE coalesce(lm.reported_cycle, lm.report_year) IS NOT NULL
+        AND nullif(trim(lm.matter_id), '') IS NOT NULL
+      GROUP BY 1, 2, 3
+    ),
+    state_legal_agg AS (
+      SELECT
+        m.source_cycle,
+        m.state_abbr,
+        CAST(count(*) AS BIGINT) AS state_fec_legal_matter_count,
+        CAST(sum(coalesce(af.audit_finding_count, 0)) AS BIGINT) AS state_fec_audit_finding_count,
+        sum(m.fine_amount_usd) AS state_fec_fine_amount_usd
+      FROM lm_state_matters m
+      LEFT JOIN audit_by_matter af ON m.matter_id = af.matter_id
       GROUP BY 1, 2
     ),
     all_keys AS (

@@ -68,7 +68,7 @@ def _sample_catalog() -> dict[str, Any]:
                 "location": "https://data.spicygov.ai",
                 "members": [
                     {"path": "https://data.spicygov.ai/generations/fec/ie_0.parquet"},
-                    {"path": "https://data.spicygov.ai/generations/fec/ie_1.parquet"},
+                    {"path": "/generations/fec/ie_1.parquet"},
                 ],
             },
             {
@@ -221,15 +221,17 @@ def _make_fec_fixtures(tmp_path: Path) -> dict[str, list[str]]:
             "total": ["1200000.0"],
         },
     )
+    # Multi-committee legal matter M-1 (2 committees in PA share the same matter_id):
+    # fines and audit findings MUST NOT double-count!
     lm = _write_pq(
         d / "lm.parquet",
         {
-            "matter_id": ["M-1"],
-            "committee_id": ["C00111111"],
-            "reported_cycle": [2024],
-            "report_year": [2024],
-            "final_determination_amount": [15000.0],
-            "payment_amount": [15000.0],
+            "matter_id": ["M-1", "M-1"],
+            "committee_id": ["C00111111", "C00222222"],
+            "reported_cycle": [2024, 2024],
+            "report_year": [2024, 2024],
+            "final_determination_amount": [15000.0, 15000.0],
+            "payment_amount": [15000.0, 15000.0],
         },
     )
     af = _write_pq(
@@ -572,8 +574,16 @@ def test_planted_forbidden_datasets_including_irs990_officers_and_scdb_fail_clos
         "contributor_last_name",
         "payee_first_name",
         "payee_last_name",
+        "recipient_name",
+        "donor_name",
+        "officer_name",
+        "director_name",
+        "candidate_name",
         "person_name",
         "native_entry_json",
+        "contact_phone",
+        "voter_ssn",
+        "dob",
     ],
 )
 def test_planted_pii_column_injection_fails_closed(bad_col: str, tmp_path: Path) -> None:
@@ -710,24 +720,42 @@ def test_fjc_court_mapper_handles_west_virginia_dc_and_appellate() -> None:
     )
 
 
+def test_open_duckdb_sets_custom_user_agent_and_resource_bounds(tmp_path: Path) -> None:
+    con = bfr.open_duckdb(temp_dir=tmp_path)
+    try:
+        assert con.execute("SELECT current_setting('custom_user_agent')").fetchone() == (
+            bfr.DEFAULT_USER_AGENT,
+        )
+        assert con.execute("SELECT current_setting('threads')").fetchone() == (1,)
+        assert con.execute("SELECT current_setting('preserve_insertion_order')").fetchone() == (
+            False,
+        )
+    finally:
+        con.close()
+
+
+def test_build_all_mirrors_rejects_unknown_or_empty_targets(tmp_path: Path) -> None:
+    with pytest.raises(FederatedRollupError, match="Unknown mirror target"):
+        bfr.build_all_mirrors(output_dir=tmp_path, targets=("nonexistent_mirror",))
+    with pytest.raises(FederatedRollupError, match="empty targets"):
+        bfr.build_all_mirrors(output_dir=tmp_path, targets=())
+
+
 def test_gold_federal_voting_judges_summary_sql_isolates_scdb_and_preserves_unmatched() -> None:
     sql = (ROOT / "answers" / "tables" / "federal_voting_judges_summary.sql").read_text(
         encoding="utf-8"
     )
+    assert "federal_voting_cases" not in sql
     con = duckdb.connect(":memory:")
     con.execute(
         """
-        CREATE TABLE federal_voting_cases AS SELECT * FROM (VALUES
-          ('CA', '2024-08-01', 1, '2024-10-15', '09', '14'),
-          ('CA', '2024-09-01', 2, NULL, '09', '-8'),
-          ('FL', '2024-08-10', 1, '2024-09-20', '', '02')
-        ) t("State_Abbr", date_filed, case_number, date_decided, "CIRCUIT", "DISP");
-
         CREATE TABLE purcell_litigation_cases AS SELECT * FROM (VALUES
-          ('fjc_idb_nos_441', 2024, '9', 'CA', false, false),
-          ('fjc_idb_nos_441', 2024, NULL, 'FL', false, false),
-          ('scdb_2026_01', 2024, '9', 'CA', true, true)
-        ) t(source_feed, "Year", federal_circuit, "State_Abbr", purcell_mentioned_flag, emergency_relief_flag);
+          ('fjc_idb_nos_441', 2024, '9', 'CA', '2024-08-01', '2024-10-15', false, false),
+          ('fjc_idb_nos_441', 2024, '9', 'CA', '2024-09-01', NULL, false, false),
+          ('fjc_idb_nos_441', 2024, NULL, 'FL', '2024-08-10', '2024-09-20', false, false),
+          ('scdb_2026_01', 2024, '9', 'CA', NULL, '2024-06-28', true, true)
+        ) t(source_feed, "Year", federal_circuit, "State_Abbr", date_filed, date_decided,
+            purcell_mentioned_flag, emergency_relief_flag);
 
         CREATE TABLE federated_fjc_judges AS SELECT * FROM (VALUES
           (2024, '9', 'CA', 'federal_district', 40::BIGINT, 20::BIGINT, 60::BIGINT, 0.7::DOUBLE, 0.3::DOUBLE, 2::BIGINT, 3::BIGINT),
@@ -739,11 +767,11 @@ def test_gold_federal_voting_judges_summary_sql_isolates_scdb_and_preserves_unma
     )
     rows = con.sql(sql).to_arrow_table().to_pylist()
     by_key = {(r["Year"], r["federal_circuit"], r["State_Abbr"]): r for r in rows}
-    # CA matched both district and circuit bench; planted SCDB row MUST NOT enter purcell_fjc_case_count!
+    # CA matched both district and circuit bench; planted SCDB row MUST NOT enter counts!
     ca = by_key[(2024, "9", "CA")]
     assert ca["fjc_voting_cases_filed_count"] == 2
     assert ca["fjc_voting_cases_terminated_count"] == 1
-    assert ca["purcell_fjc_case_count"] == 1
+    assert ca["purcell_fjc_case_count"] == 2
     assert ca["purcell_fjc_mentioned_count"] == 0
     assert ca["has_fjc_district_bench_row"] is True
     assert ca["district_active_judge_count"] == 40
@@ -753,6 +781,7 @@ def test_gold_federal_voting_judges_summary_sql_isolates_scdb_and_preserves_unma
     # Unmatched blank-circuit FL case stays visible with federal_circuit='UNKNOWN' and bench_row=False!
     fl = by_key[(2024, "UNKNOWN", "FL")]
     assert fl["fjc_voting_cases_filed_count"] == 1
+    assert fl["fjc_voting_cases_terminated_count"] == 1
     assert fl["has_fjc_district_bench_row"] is False
     assert fl["district_active_judge_count"] is None
 

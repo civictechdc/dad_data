@@ -25,6 +25,9 @@ MIRROR_KEY_RE = re.compile(r"\Araw/dad_data_mirrors/([0-9a-f]{64})/[A-Za-z0-9][A
 FEC_MIRROR_NAME = "federated_fec_election_summary"
 IRS_MIRROR_NAME = "federated_irs_election_finance"
 FJC_MIRROR_NAME = "federated_fjc_judges"
+VALID_MIRROR_TARGETS: frozenset[str] = frozenset(
+    {FEC_MIRROR_NAME, IRS_MIRROR_NAME, FJC_MIRROR_NAME}
+)
 
 FEC_MIRROR_FILENAME = f"{FEC_MIRROR_NAME}.parquet"
 IRS_MIRROR_FILENAME = f"{IRS_MIRROR_NAME}.parquet"
@@ -51,7 +54,11 @@ FORBIDDEN_PII_SUBSTRINGS: tuple[str, ...] = (
     "email",
     "custodian",
     "contact_person",
+    "phone",
 )
+
+# Aligned with read.py:PRIVATE token boundaries for short PII identifiers.
+FORBIDDEN_PII_TOKEN_RE = re.compile(r"(^|[^a-z])(dob|ssn|phone)([^a-z]|$)", re.IGNORECASE)
 
 FORBIDDEN_PII_EXACT: frozenset[str] = frozenset(
     {
@@ -63,6 +70,11 @@ FORBIDDEN_PII_EXACT: frozenset[str] = frozenset(
         "payee_first_name",
         "payee_last_name",
         "payee_name",
+        "recipient_name",
+        "donor_name",
+        "officer_name",
+        "director_name",
+        "candidate_name",
         "completing_first_name",
         "completing_last_name",
         "person_name",
@@ -308,7 +320,11 @@ def find_forbidden_pii_columns(column_names: Sequence[str]) -> list[str]:
     bad: list[str] = []
     for name in column_names:
         low = name.strip().lower()
-        if low in FORBIDDEN_PII_EXACT or any(sub in low for sub in FORBIDDEN_PII_SUBSTRINGS):
+        if (
+            low in FORBIDDEN_PII_EXACT
+            or any(sub in low for sub in FORBIDDEN_PII_SUBSTRINGS)
+            or FORBIDDEN_PII_TOKEN_RE.search(low)
+        ):
             bad.append(name)
     return sorted(set(bad))
 

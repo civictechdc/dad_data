@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "Compact public-domain FEC summary combining general-election ballot-line vote totals, Schedule E independent expenditures (support/oppose), electioneering communications, outside-spending and candidate financial profiles, active committee counts, and FEC legal/audit counts by (source_cycle, State_Abbr, office, district).",
-    "limitations": "Read from our SHA-256-pinned federated rollup mirror Parquet built from spicygov release 1c306c21d1f12126a3ec4305dd3fef286b49075cc119a87c2257fe6e8e88b569. Excludes raw donor/payee/treasurer/completing PII columns, fec-inaugural-donations, and fec-election-workbook-rows. General-election votes strictly select stage='general', row_kind='candidate', and vote_basis='ballot_line' so overlapping vote bases are never double-counted. As-filed FEC Schedule E bulk filings include known unverified/fictitious multi-billion-dollar committee entries; ie_has_extreme_outlier_filing flags cells with any single filing above $100M without silently altering as-filed sums. State-level committee and legal/audit columns (state_*) repeat across districts in a state-cycle and MUST NEVER be summed across districts."
+    "limitations": "Read from our SHA-256-pinned federated rollup mirror Parquet built from spicygov release ff9165190032139925d171323053e27c6c1d9551c3e117fc2215287dec7b345e. Excludes raw donor/payee/treasurer/completing PII columns, fec-inaugural-donations, and fec-election-workbook-rows. General-election votes strictly select stage='general', row_kind='candidate', and vote_basis='ballot_line' so overlapping vote bases are never double-counted. As-filed FEC Schedule E bulk filings include known unverified/fictitious multi-billion-dollar committee entries; ie_has_extreme_outlier_filing flags cells with any single filing above $100M without silently altering as-filed sums. Preserves as-filed FEC legacy/territory two-letter state codes (such as 'NB' and 'PW') alongside states, D.C., and 'US' (national presidential rows) without silently rewriting filed codes. State-level committee and legal/audit columns (state_*) repeat across districts in a state-cycle and MUST NEVER be summed across districts."
   },
   "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.fec.gov/data/browse-data/"}],
   "servers": [
@@ -22,8 +22,8 @@
           "value": {
             "by_hand": true,
             "format": "parquet",
-            "sha256": "fbd49de3086184a06a1958a7249b1565f32950e02dd999fdc8e8800cbb1542bf",
-            "mirror_key": "raw/dad_data_mirrors/fbd49de3086184a06a1958a7249b1565f32950e02dd999fdc8e8800cbb1542bf/federated_fec_election_summary.parquet"
+            "sha256": "60692a8be367ed237da4c4d944eb795c8777c8ea46c5594b641fe11ce2a91986",
+            "mirror_key": "raw/dad_data_mirrors/60692a8be367ed237da4c4d944eb795c8777c8ea46c5594b641fe11ce2a91986/federated_fec_election_summary.parquet"
           }
         }
       ]
