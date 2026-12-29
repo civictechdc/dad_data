@@ -285,6 +285,8 @@ test('an office whose mail counts contradict each other is in no rate of its cou
   // With a fifth of the county's voters in that office there is no rate. Just under that there is.
   assert.deepEqual([read(sound!, [120, 100, 100, 20, 2250]).county.value, read(sound!, [120, 100, 100, 20, 2249]).county.value], [null, 0.05]);
   assert.equal(read(sound!, [120, 100, 100, 20, 2250]).county.missing, 'few_offices');
+  // An office whose returned ballots leave out the 9 that it rejected stays in. One more would be 1% too many.
+  assert.deepEqual([9, 10].map((rejected) => read(sound!, [1200, 1000, 1000, rejected, 900]).county.denominator), [2000, 1000]);
 });
 
 test("a county's missing rate counts against an office only where no other office explains it", () => {

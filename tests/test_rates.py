@@ -190,13 +190,16 @@ def mail_rates(offices: list[tuple]) -> dict[str, dict]:
     return {place: dict(zip(MAIL_RATES, rates, strict=True)) for place, *rates in rows}
 
 
+# Forty counties that rejected 5% or 15% of 100 ballots, so 10% is typical.
+ORDINARY = [
+    (f"county {n}", 2024, 120, 100, 95 if n % 2 else 85, 5 if n % 2 else 15) for n in range(40)
+]
+
+
 def test_a_small_countys_rate_moves_toward_the_typical_one():
     """Only counties with 30 ballots or more say what is typical, and only for their own year."""
-    ordinary = [
-        (f"county {n}", 2024, 120, 100, 95 if n % 2 else 85, 5 if n % 2 else 15) for n in range(40)
-    ]
-    rates = mail_rates([*ordinary, ("other year", 2022, 120, 100, 95, 5)])
-    # The typical rate is 10%, and it counts as 52.6 ballots (functions/prior_weight has the same case).
+    rates = mail_rates([*ORDINARY, ("other year", 2022, 120, 100, 95, 5)])
+    # The typical rate counts as 52.6 ballots (functions/prior_weight has the same case).
     weight = 52.601156069364166
     one = rates["county 1"]
     assert one["eavs_mail_rejection_rate_adjusted"] == pytest.approx(
@@ -211,7 +214,7 @@ def test_a_small_countys_rate_moves_toward_the_typical_one():
     assert alone["eavs_mail_rejection_rate_low"] is not None
 
     # Planted: a pile of tiny counties that rejected everything.
-    with_tiny = mail_rates([*ordinary, *((f"tiny {n}", 2024, 29, 29, 0, 29) for n in range(400))])
+    with_tiny = mail_rates([*ORDINARY, *((f"tiny {n}", 2024, 29, 29, 0, 29) for n in range(400))])
     assert with_tiny["county 1"] == one
     tiny = with_tiny["tiny 0"]
     adjusted = tiny["eavs_mail_rejection_rate_adjusted"]
@@ -224,41 +227,41 @@ def test_a_small_countys_rate_moves_toward_the_typical_one():
 
 def test_mail_counts_that_contradict_each_other_give_no_rate_and_move_no_other_county():
     """If all 100 ballots that came back were counted, 20 of them can't also have been rejected."""
-    ordinary = [
-        (f"county {n}", 2024, 120, 100, 95 if n % 2 else 85, 5 if n % 2 else 15) for n in range(40)
-    ]
-    alone = mail_rates(ordinary)
+    alone = mail_rates(ORDINARY)
     planted = mail_rates(
         [
-            *ordinary,
+            *ORDINARY,
             ("all counted, 20 rejected", 2024, 120, 100, 100, 20),
-            ("all counted, 1 rejected", 2024, 1200, 1000, 1000, 1),
+            ("all counted, 1% rejected", 2024, 1200, 1000, 1000, 10),
             ("1% too many", 2024, 1200, 1000, 990, 20),
         ]
     )
-    for place in ("all counted, 20 rejected", "all counted, 1 rejected", "1% too many"):
+    for place in ("all counted, 20 rejected", "all counted, 1% rejected", "1% too many"):
         assert set(planted.pop(place).values()) == {None}, place
     assert planted == alone, "a wrong county must not move what is typical"
 
-    # A few ballots counted twice, as in Oregon in 2022, leave the rate as good as it was. The lost ballots can't be added up.
-    oregon = mail_rates([*ordinary, ("under 1% too many", 2024, 1200, 1000, 990, 19)])[
-        "under 1% too many"
-    ]
-    assert oregon["eavs_mail_rejection_rate"] == 0.019 and oregon[
-        "eavs_mail_return_rate"
-    ] == pytest.approx(1000 / 1200)
-    assert oregon["eavs_mail_rejection_rate_adjusted"] is not None
-    assert oregon["estimated_unreturned_plus_rejected_mail"] is None
+
+@pytest.mark.parametrize(
+    ("place", "counted", "rejected"),
+    [
+        ("a few ballots counted twice, as in Oregon in 2022", 990, 19),
+        ("rejected ballots left out of the returned ones, as in Vermont in 2024", 1000, 9),
+    ],
+)
+def test_counts_that_are_under_1_percent_too_many_keep_their_rates(place, counted, rejected):
+    """The rate is as good as it was, within 1% of itself. The lost ballots can't be added up."""
+    rates = mail_rates([*ORDINARY, (place, 2024, 1200, 1000, counted, rejected)])[place]
+    assert rates["eavs_mail_rejection_rate"] == rejected / 1000
+    assert rates["eavs_mail_return_rate"] == pytest.approx(1000 / 1200)
+    assert rates["eavs_mail_rejection_rate_adjusted"] is not None
+    assert rates["estimated_unreturned_plus_rejected_mail"] is None
 
 
 def test_an_office_whose_mail_counts_contradict_each_other_is_left_out_of_its_countys_rate():
     """Two offices of one county gave 1,000 returned ballots with 50 rejected, and 100 that were all counted with 20 rejected."""
-    ordinary = [
-        (f"county {n}", 2024, 120, 100, 95 if n % 2 else 85, 5 if n % 2 else 15) for n in range(40)
-    ]
     sound = ("two offices", 2024, 1200, 1000, 900, 50, 9000)
-    alone = mail_rates([*ordinary, sound])
-    both = mail_rates([*ordinary, sound, ("two offices", 2024, 120, 100, 100, 20, 900)])
+    alone = mail_rates([*ORDINARY, sound])
+    both = mail_rates([*ORDINARY, sound, ("two offices", 2024, 120, 100, 100, 20, 900)])
     # The county's totals look fine: 1,000 counted and 70 rejected of 1,100. A rate from them would be 6.4%.
     assert both["two offices"]["eavs_mail_rejection_rate"] == 0.05
     # The ballots that were lost are the county's totals, which hold the wrong ones.
@@ -267,7 +270,7 @@ def test_an_office_whose_mail_counts_contradict_each_other_is_left_out_of_its_co
     assert both == alone, "the wrong office moves no rate, and not what is typical"
 
     # With a fifth of the county's voters in that office there is no rate.
-    big = mail_rates([*ordinary, sound, ("two offices", 2024, 120, 100, 100, 20, 2250)])
+    big = mail_rates([*ORDINARY, sound, ("two offices", 2024, 120, 100, 100, 20, 2250)])
     assert set(big["two offices"].values()) == {None}
 
 
