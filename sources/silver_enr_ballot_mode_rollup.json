@@ -22,8 +22,8 @@
           "value": {
             "by_hand": true,
             "format": "parquet",
-            "sha256": "87cc2b56ad4156cb49c8ac17012855d0650be9ac0fea0a5d823d535d8bd23c30",
-            "mirror_key": "raw/dad_data_mirrors/87cc2b56ad4156cb49c8ac17012855d0650be9ac0fea0a5d823d535d8bd23c30/silver_enr_ballot_mode_rollup.parquet"
+            "sha256": "34a2b89c564ef02e60055ee4bf14a35fa3760f7f87ecddf9d2cee962fbc158b5",
+            "mirror_key": "raw/dad_data_mirrors/34a2b89c564ef02e60055ee4bf14a35fa3760f7f87ecddf9d2cee962fbc158b5/silver_enr_ballot_mode_rollup.parquet"
           }
         }
       ]

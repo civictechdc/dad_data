@@ -22,8 +22,8 @@
           "value": {
             "by_hand": true,
             "format": "parquet",
-            "sha256": "ad50a8abdff1da0b7984dd04edbd498cefa5661143d05d610ffc78f9580913dc",
-            "mirror_key": "raw/dad_data_mirrors/ad50a8abdff1da0b7984dd04edbd498cefa5661143d05d610ffc78f9580913dc/silver_cvr_county_forensics_rollup.parquet"
+            "sha256": "f9cf876fc6d5d9e8415a9985c7b4ed9ad53307fe5da38c900478f09998ace8ca",
+            "mirror_key": "raw/dad_data_mirrors/f9cf876fc6d5d9e8415a9985c7b4ed9ad53307fe5da38c900478f09998ace8ca/silver_cvr_county_forensics_rollup.parquet"
           }
         }
       ]
