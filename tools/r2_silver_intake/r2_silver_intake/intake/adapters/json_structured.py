@@ -28,10 +28,12 @@ from r2_silver_intake.intake.adapters.enr import (
     _empty_results_df,
     _opt_int,
     _split_trailing_party,
-    finalize_enr_frame,
+    finalize_enr_json,
     parse_enhancedvoting_json,
     parse_vt_electionresults_json,
-    reconcile_vote_type_totals,
+)
+from r2_silver_intake.intake.adapters.enr_json_grain import (
+    infer_json_jurisdiction_level as _infer_jurisdiction_level,
 )
 from r2_silver_intake.intake.adapters.geojson import (
     GEOJSON_FEATURES_ARROW_SCHEMA,
@@ -52,11 +54,8 @@ from r2_silver_intake.intake.adapters.json_wrapper_explode import (
     select_wrapper_records,
     structured_cell_drops,
 )
-from r2_silver_intake.intake.oracle import STATE_NAME_TO_ABBR
 from r2_silver_intake.intake.pii_policy import normalize_policy_col_name
 from r2_silver_intake.intake.registry import normalize_col_name
-
-_ABBR_TO_STATE_NAME: dict[str, str] = {abbr: name for name, abbr in STATE_NAME_TO_ABBR.items()}
 
 GEOJSON_CANONICAL_COLUMNS = GEOJSON_FEATURES_COLUMNS
 GEOJSON_CANONICAL_ARROW_SCHEMA = GEOJSON_FEATURES_ARROW_SCHEMA
@@ -182,12 +181,6 @@ def _extract_dict_ci(d: dict[str, Any], *keys: str) -> Any:
     return None
 
 
-_NEW_ENGLAND_STATES: frozenset[str] = frozenset({"CT", "ME", "MA", "NH", "RI", "VT"})
-_DISTRICT_LEVEL_RE = re.compile(
-    r"\b(?:house\s+district|senate\s+district|assembly\s+district|congressional\s+district"
-    r"|state\s+(?:house|senate)|legislative\s+district|district|hd|sd|ad|cd)\s*[\-#]?\s*[a-z0-9]+",
-    re.IGNORECASE,
-)
 _ARCGIS_SERVICE_TYPES: frozenset[str] = frozenset(
     {
         "feature service",
@@ -203,132 +196,6 @@ _ARCGIS_SERVICE_TYPES: frozenset[str] = frozenset(
         "wmts",
     }
 )
-
-
-def _infer_jurisdiction_level(
-    jurisdiction_name: str,
-    precinct_name: str,
-    *,
-    state_abbr: str = "",
-    state_name: str = "",
-    default_level: str = "unknown",
-) -> str:
-    if (precinct_name or "").strip():
-        return "precinct"
-    j_raw = (jurisdiction_name or "").strip()
-    j_low = j_raw.lower()
-    if not j_low:
-        return default_level
-    st = (state_abbr or "").strip().upper()
-    st_name_low = (state_name or "").strip().lower()
-    st_expected_name = _ABBR_TO_STATE_NAME.get(st, "")
-    is_subordinate_bucket = default_level in ("county", "local", "precinct")
-
-    if (
-        j_low in ("statewide", "state", "state total", "all counties")
-        or j_low.startswith(("state of ", "commonwealth of "))
-        or (not is_subordinate_bucket and st_name_low and j_low == st_name_low)
-        or (not is_subordinate_bucket and st_expected_name and j_low == st_expected_name)
-    ):
-        return "statewide"
-
-    # Legislative/congressional districts (e.g., AK House District 1, District 12, HD 12)
-    # map to "local" to strictly satisfy silver_enr.odcs.json's 5-value enum.
-    if _DISTRICT_LEVEL_RE.search(j_raw):
-        return "local"
-
-    # CT Planning Regions (county-equivalent COGs) vs CT towns.
-    if "planning region" in j_low:
-        return "county"
-
-    # Alaska organized boroughs, city-and-boroughs, municipality of anchorage, and census areas
-    # are county-equivalents.
-    if st == "AK" and any(
-        tok in j_low for tok in ("borough", "census area", "municipality of anchorage", "anchorage")
-    ):
-        return "county"
-
-    # IL/MO (and similar) municipal election boards vs county election commissions.
-    if "election commission" in j_low or "board of election" in j_low or "election board" in j_low:
-        if "county" in j_low:
-            return "county"
-        return "local"
-
-    # Standard counties and LA parishes.
-    if "county" in j_low or "parish" in j_low:
-        return "county"
-
-    # Virginia independent cities are county-equivalents.
-    if st == "VA" and (j_low.startswith("city of ") or j_low.endswith(" city")):
-        return "county"
-
-    # New England MCDs (towns, cities, plantations) and trailing local-government designations.
-    if st in _NEW_ENGLAND_STATES and (
-        j_low.startswith(("town of ", "city of "))
-        or j_low.endswith((" town", " city", " plantation"))
-    ):
-        return "local"
-
-    if j_low.startswith(("city of ", "town of ", "village of ", "township of ")) or j_low.endswith(
-        (" city", " town", " township", " twp", " village", " borough", " municipality")
-    ):
-        return "local"
-    if "municipality" in j_low or "borough" in j_low or "village" in j_low:
-        return "local"
-    return default_level
-
-
-def _finalize_enr_df(rows: list[dict[str, Any]]) -> pd.DataFrame:
-    if not rows:
-        return _empty_results_df()
-    # Mark higher-level rollup rows as is_summary=True when subordinate rows exist in the
-    # same contest (statewide > county/local/precinct; county > local/precinct; local > precinct).
-    # Group by (contest_id, norm_contest_name) when all rows for a contest carry explicit IDs,
-    # and fall back cleanly to norm_contest_name whenever ContestId was omitted.
-    levels_by_cid_name: dict[tuple[str, str], set[str]] = {}
-    levels_by_name: dict[str, set[str]] = {}
-    has_empty_cid_for_name: set[str] = set()
-    for r in rows:
-        cid = str(r.get("contest_id") or "").strip()
-        cname_norm = re.sub(r"\s+", " ", str(r.get("contest_name") or "").strip()).lower()
-        lvl = str(r.get("jurisdiction_level") or "unknown")
-        levels_by_cid_name.setdefault((cid, cname_norm), set()).add(lvl)
-        levels_by_name.setdefault(cname_norm, set()).add(lvl)
-        if not cid:
-            has_empty_cid_for_name.add(cname_norm)
-    for r in rows:
-        cid = str(r.get("contest_id") or "").strip()
-        cname_norm = re.sub(r"\s+", " ", str(r.get("contest_name") or "").strip()).lower()
-        if not cid or cname_norm in has_empty_cid_for_name:
-            lvls = levels_by_name[cname_norm]
-        else:
-            lvls = levels_by_cid_name[(cid, cname_norm)]
-        lvl = str(r.get("jurisdiction_level") or "unknown")
-        if lvl == "statewide" and (lvls & {"county", "local", "precinct"}):
-            r["is_summary"] = True
-        elif lvl == "county" and (lvls & {"local", "precinct"}):
-            r["is_summary"] = True
-        elif lvl == "local" and ("precinct" in lvls):
-            r["is_summary"] = True
-
-    raw_df = pd.DataFrame(rows)
-    if raw_df.empty:
-        return _empty_results_df()
-    # Reject negative vote totals and skip zero-vote pre-election stubs before finalizing.
-    if (raw_df["votes"] < 0).any():
-        raise ValueError("Negative vote count encountered while parsing ENR JSON.")
-    if int(raw_df["votes"].sum()) <= 0:
-        return _empty_results_df()
-
-    df = finalize_enr_frame(raw_df)
-    if df.empty:
-        return _empty_results_df()
-    mismatches = reconcile_vote_type_totals(df)
-    if mismatches:
-        raise ValueError(
-            f"ENR vote-type conservation failed ({len(mismatches)} mismatches): {mismatches[:2]}"
-        )
-    return df
 
 
 def _extract_choice_vote_types(choice: dict[str, Any]) -> list[tuple[str, int]]:
@@ -401,7 +268,7 @@ def _append_choice_rows(
     raw_party: str,
     total_votes: int | None,
     vote_types: Sequence[tuple[str, int]] = (),
-    jurisdiction_level: str = "",
+    default_level: str = "unknown",
     state_name: str = "",
     is_summary: bool = False,
 ) -> None:
@@ -411,8 +278,12 @@ def _append_choice_rows(
     else:
         ch_clean, party = _split_trailing_party(raw_choice_name)
 
-    eff_level = jurisdiction_level or _infer_jurisdiction_level(
-        jurisdiction_name, precinct_name, state_abbr=state_abbr, state_name=state_name
+    eff_level = _infer_jurisdiction_level(
+        jurisdiction_name,
+        precinct_name,
+        state_abbr=state_abbr,
+        state_name=state_name,
+        default_level=default_level,
     )
     eff_choice_id = (choice_id or "").strip()
 
@@ -550,7 +421,7 @@ def _parse_clarity_summary_list(
                 total_votes=votes,
                 is_summary=True,
             )
-    return _finalize_enr_df(rows)
+    return finalize_enr_json([rows])
 
 
 def is_enhancedvoting_payload(obj: Any) -> bool:
@@ -789,7 +660,7 @@ def parse_tally_enr_json(
                 total_votes=votes,
                 state_name=ca_state_name,
             )
-        return _finalize_enr_df(rows)
+        return finalize_enr_json([rows])
 
     # 3. MO/AR Tally FullDataFile + VT ElectionResults + Clarity Contests JSON
     root = obj
@@ -921,7 +792,7 @@ def parse_tally_enr_json(
             jurisdiction_name=default_juris,
         )
 
-    rows = []
+    buckets: list[list[dict[str, Any]]] = []
     for contest in contests_iter:
         if not isinstance(contest, dict):
             continue
@@ -941,13 +812,16 @@ def parse_tally_enr_json(
         vf = _opt_int(
             _extract_dict_ci(contest, "VoteFor", "NumberToElect", "Seats", "MaxSelections")
         )
+        county = _extract_dict_ci(contest, "CountyName", "County")
         c_juris = str(
-            _extract_dict_ci(contest, "JurisdictionName", "CountyName", "County", "Town", "Region")
+            _extract_dict_ci(contest, "JurisdictionName")
+            or county
+            or _extract_dict_ci(contest, "Town", "Region")
             or default_juris
             or ("STATEWIDE" if contest.get("isStatewide") is True else "")
         ).strip()
         c_precinct = str(_extract_dict_ci(contest, "PrecinctName", "Precinct") or "").strip()
-        contest_default_level = str(contest.get("_default_level") or "").strip()
+        contest_default_level = "county" if county else str(contest.get("_default_level") or "")
         p_part = (
             _opt_int(
                 _extract_dict_ci(
@@ -961,9 +835,7 @@ def parse_tally_enr_json(
             or default_p_rep
         )
 
-        # Support BOTH direct Choices/Candidates (statewide summary) AND nested County/Town/
-        # Precinct sub-buckets on the same contest; _finalize_enr_df marks higher-level rollups
-        # is_summary=True when subordinate levels exist, preventing double-counting.
+        # Keep direct choices and nested units separate until we can compare their totals.
         nested_buckets: list[tuple[str, str, list[Any], str]] = []
         for nested_key, bucket_level in (
             ("Counties", "county"),
@@ -1046,6 +918,8 @@ def parse_tally_enr_json(
         sub_juris_buckets.extend(nested_buckets)
 
         for bucket_juris, bucket_prec, choices_iter, bucket_level in sub_juris_buckets:
+            rows = []
+            buckets.append(rows)
             for choice in choices_iter:
                 if not isinstance(choice, dict):
                     continue
@@ -1077,8 +951,10 @@ def parse_tally_enr_json(
                 vt_pairs = _extract_choice_vote_types(choice)
                 if total_v is None and not vt_pairs:
                     continue
+                choice_county = _extract_dict_ci(choice, "CountyName")
                 eff_j = str(
-                    _extract_dict_ci(choice, "CountyName", "JurisdictionName", "Town")
+                    choice_county
+                    or _extract_dict_ci(choice, "JurisdictionName", "Town")
                     or bucket_juris
                 ).strip()
                 eff_p = str(
@@ -1106,17 +982,11 @@ def parse_tally_enr_json(
                     raw_party=raw_party,
                     total_votes=total_v,
                     vote_types=vt_pairs,
-                    jurisdiction_level=_infer_jurisdiction_level(
-                        eff_j,
-                        eff_p,
-                        state_abbr=state_abbr,
-                        state_name=meta_state_name,
-                        default_level=bucket_level or "unknown",
-                    ),
+                    default_level="county" if choice_county else bucket_level or "unknown",
                     state_name=meta_state_name,
                 )
 
-    return _finalize_enr_df(rows)
+    return finalize_enr_json(buckets)
 
 
 def _ring_signed_area(ring: Sequence[Sequence[float]]) -> float:

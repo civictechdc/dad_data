@@ -3447,18 +3447,6 @@ def parse_dominion_election_event_manifest(
     return (year or desc), jurisdiction
 
 
-def _load_dominion_event_metadata(zf: zipfile.ZipFile) -> tuple[str, str]:
-    """Read ``ElectionEventManifest.json`` from a Dominion CVR ZIP when present."""
-    for mname in zf.namelist():
-        base = _member_basename_lower(mname)
-        if base == "electioneventmanifest.json":
-            try:
-                return parse_dominion_election_event_manifest(read_election_member(zf, mname))
-            except KeyError:
-                return "", ""
-    return "", ""
-
-
 def accumulate_dominion_json_cvr_into(
     payload: bytes | dict[str, Any] | list[Any] | str,
     raw_counts: Counter[tuple[str, str, str, str, str, bool, bool, bool, int | None]],
@@ -4442,11 +4430,6 @@ def _load_dominion_zip_lookups(
     """Read optional Dominion manifest lookup tables inside a CVR ZIP (incl. nested ZIPs)."""
     lookups, _ = load_dominion_manifest_bundle_from_zip(zf, skipped_members=skipped_members)
     return lookups
-
-
-def open_text_lines_from_bytes(data: bytes, *, hint_encoding: str = "") -> list[str]:
-    """Decode raw CSV/gzip-CSV bytes cleanly (UTF-16/UTF-8 safe, fails on binary)."""
-    return decode_text_bytes(data, hint_encoding=hint_encoding).splitlines()
 
 
 _MAX_NESTED_ZIP_DEPTH = 2

@@ -71,6 +71,7 @@ from r2_silver_intake.intake.overrides import (
     load_intake_overrides,
     match_intake_override,
 )
+from r2_silver_intake.intake.path_safety import run_checked_cli, safe_files
 from r2_silver_intake.intake.pii_policy import PRIVATE_RESTRICTED_LICENSE, has_individual_pii
 from r2_silver_intake.intake.registry import canonical_header_sig, normalize_col_name
 
@@ -2482,9 +2483,8 @@ def audit_silver_directory(
             if ext and fmt and fmt not in ("skipped", "binary", "parquet") and fmt not in ext:
                 ext_mismatch_keys.add(str(r["r2_key"]))
 
-    replay = None
     if baseline_dir is None:
-        pq_files = sorted(silver_root.rglob("*.parquet"))
+        pq_files, replay = safe_files(silver_root, "*.parquet"), None
     else:
         from r2_silver_intake.intake.replay_diff import audit_replay_directories
 
@@ -2648,4 +2648,4 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    run_checked_cli(main)
