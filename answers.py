@@ -26,7 +26,6 @@ from collections.abc import Callable, Iterable, Mapping
 from email.utils import parsedate_to_datetime
 import fnmatch
 from functools import cache, partial
-from hashlib import sha256
 from itertools import product
 import json
 import os
@@ -55,9 +54,15 @@ from answers_io import (
     fetch_published_manifest,
     open_check_duckdb,
 )
-from answers_io import file_sha256 as _file_sha256
 from answers_io import http_client as _http_client  # noqa: F401
 from answers_io import sql_quote as _sql_quote
+from answers_receipts import allow_missing_summary
+from answers_receipts import empty_tables as _empty_tables
+from answers_receipts import files_built as _files_built
+from answers_receipts import files_read as _files_read
+from answers_receipts import finished as _finished
+from answers_receipts import recipe as _recipe
+from answers_receipts import without_files as _without_files
 
 ROOT = Path(__file__).resolve().parent
 HERE = ROOT / "answers"
@@ -737,28 +742,7 @@ def write_check_tables(
 
 def recipe() -> str:
     """A checksum of everything here that decides the numbers in the tables."""
-    folders = (
-        HERE / "tables",
-        HERE / "assets",
-        HERE / "contracts",
-        ROOT / "functions",
-        ROOT / "shared",
-        ROOT / "sources",
-    )
-    files = [
-        ROOT / "answers.py",
-        ROOT / "answers_io.py",
-        ROOT / "answers.ddk.json",
-        HERE / "limits.json",
-        ROOT / "read.py",
-        ROOT / "uv.lock",
-        HERE / "sources.json",
-    ]
-    files += [path for folder in folders for path in folder.rglob("*") if path.suffix != ".pyc"]
-    digest = sha256()
-    for path in sorted(path for path in files if path.is_file()):
-        digest.update(f"{path.relative_to(ROOT).as_posix()} ".encode() + path.read_bytes())
-    return digest.hexdigest()
+    return _recipe(root=ROOT, here=HERE)
 
 
 def finished(
@@ -768,41 +752,8 @@ def finished(
     recipe_fn: Callable[[], str] = recipe,
 ) -> dict:
     """What a finished build is made of: how it was made, and the checksum of each table."""
-    names = CONTRACTS if contracts is None else contracts
-    tables = {n: _file_sha256(folder / f"{n}.parquet") for n in names}
-    return {"recipe": recipe_fn(), "tables": tables}
-
-
-def _hash_input_paths(paths: list[Path]) -> dict[str, str]:
-    unique = list(dict.fromkeys(path.resolve() for path in paths))
-    counts = Counter(path.name for path in unique)
-    return {
-        (f"{path.parent.name}/{path.name}" if counts[path.name] > 1 else path.name): _file_sha256(
-            path
-        )
-        for path in unique
-    }
-
-
-def _non_asset_input_paths(planned: dict) -> list[Path]:
-    non_asset = {name for name, source in SOURCES.items() if "asset" not in source}
-    paths: list[Path] = []
-    for table in planned["inputs"]:
-        match = re.fullmatch(r"(.+)_file_\d+", table["name"])
-        if match and match.group(1) in non_asset:
-            paths.append(Path(table["path"]))
-    return paths
-
-
-def _source_contract_stems() -> set[str]:
-    return {path.stem for path in (ROOT / "sources").glob("*.json")}
-
-
-def _is_local_built_input(path: Path, resolved_built: Path | None, stems: set[str]) -> bool:
-    return (
-        resolved_built is not None
-        and path.resolve().is_relative_to(resolved_built)
-        and path.stem in stems
+    return _finished(
+        folder, contracts=CONTRACTS if contracts is None else contracts, recipe_fn=recipe_fn
     )
 
 
@@ -810,28 +761,18 @@ def files_read(
     planned: dict, *, built_dir: Path | None = None, source_stems: set[str] | None = None
 ) -> dict[str, str]:
     """The checksum of every non-asset input Parquet file not built from a local source contract."""
-    resolved_built = built_dir.resolve() if built_dir is not None else None
-    stems = _source_contract_stems() if source_stems is None else source_stems
-    paths = [
-        path
-        for path in _non_asset_input_paths(planned)
-        if not _is_local_built_input(path, resolved_built, stems)
-    ]
-    return _hash_input_paths(paths)
+    return _files_read(
+        planned, root=ROOT, sources=SOURCES, built_dir=built_dir, source_stems=source_stems
+    )
 
 
 def files_built(
     planned: dict, *, built_dir: Path, source_stems: set[str] | None = None
 ) -> dict[str, str]:
     """The checksum of every local `ddk run` input Parquet built in `built_dir` from `sources/`."""
-    resolved_built = built_dir.resolve()
-    stems = _source_contract_stems() if source_stems is None else source_stems
-    paths = [
-        path
-        for path in _non_asset_input_paths(planned)
-        if _is_local_built_input(path, resolved_built, stems)
-    ]
-    return _hash_input_paths(paths)
+    return _files_built(
+        planned, root=ROOT, sources=SOURCES, built_dir=built_dir, source_stems=source_stems
+    )
 
 
 def unused_reasons(
@@ -872,18 +813,14 @@ def unused_reasons(
 
 def empty_tables(folder: Path, names: Iterable[str] | None = None) -> list[str]:
     """Contract tables that built with zero rows."""
-    target = CONTRACTS if names is None else names
-    return [name for name in target if pq.read_metadata(folder / f"{name}.parquet").num_rows == 0]
+    return _empty_tables(folder, CONTRACTS if names is None else names)
 
 
 def without_files(planned: dict) -> set[str]:
     """The tables of a build that read a source without a file, themselves or through a table."""
-    given = {re.sub(r"_file_\d+$", "", table["name"]) for table in planned["inputs"]}
-    found = {name for name in SOURCES.keys() - given if "optional" not in SOURCES[name]}
-    for name in (step["name"] for step in planned["steps"]):  # each one after those it reads
-        if name in TABLES and not found.isdisjoint(table_step(name)[1]):
-            found.add(name)
-    return found & TABLES.keys()
+    return _without_files(
+        planned, sources=SOURCES, tables=TABLES, reads_of=lambda name: table_step(name)[1]
+    )
 
 
 def wrong_rows(folder: Path, some_missing: bool = False) -> list[str]:
@@ -971,11 +908,7 @@ def main() -> None:
     if empty and not args.allow_missing:
         sys.exit(f"Full build produced 0 rows for: {', '.join(empty)}")
     if args.allow_missing:  # `scripts/new_wrong_rows.py` reads these lines
-        print("Tables with rows:", *(name for name in names if name not in empty))
-        lacking = without_files(planned)
-        print("Empty, since a file is missing:", *(name for name in empty if name in lacking))
-        partly = (name for name in names if name in lacking and name not in empty)
-        print("Built without a file:", *partly)
+        print(*allow_missing_summary(names, empty, without_files(planned)), sep="\n")
     has_unused = any(table["name"] == UNUSED for table in planned["outputs"])
     unused = pq.read_table(unused_path)["line"].to_pylist() if has_unused else []
     found = wrong_rows(folder, args.allow_missing)

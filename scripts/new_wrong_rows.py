@@ -65,7 +65,8 @@ def tables(output: str, start: str) -> set[str]:
 
 def new_and_partly_built(before: str, after: str) -> set[str]:
     """New tables with only some of their rows. The rules on `every_` state or county can't judge them yet."""
-    return tables(after, PARTLY) - tables(before, FILLED)
+    filled = tables(before, FILLED)
+    return tables(after, PARTLY) - filled if filled else set()
 
 
 def new_rows(before: str, after: str) -> list[str]:

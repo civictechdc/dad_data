@@ -124,3 +124,19 @@ def test_a_new_table_that_lacks_a_file_may_lack_states_but_an_old_one_may_not():
     assert script.new_rows(known, both) == []
     other = f"{partly}\n{output(f'{OTHER_RULE} (1)', judges)}"
     assert script.new_rows(without_it, other) == [f"{OTHER_RULE} (1)", judges]
+
+
+def test_missing_filled_baseline_fails_closed_for_partly_built_tables():
+    state_rule = "numbers_by_state.every_state_and_year"
+    county_rule = "values_by_place.every_county"
+    judges = "  table federal_voting_judges_summary, Year 2024, State_Abbr AK, item all"
+    partly = f"{script.PARTLY} federal_voting_judges_summary"
+    after = f"{partly}\n{output(f'{state_rule} (1)', judges, f'{county_rule} (1)', judges)}"
+    for baseline in ("", "Built 43 tables in out/answers.\n", f"{script.FILLED}\n{output()}"):
+        assert script.new_and_partly_built(baseline, after) == set()
+        assert script.new_rows(baseline, after) == [
+            f"{state_rule} (1)",
+            judges,
+            f"{county_rule} (1)",
+            judges,
+        ]
