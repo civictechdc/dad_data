@@ -970,10 +970,12 @@ def main() -> None:
     empty = empty_tables(folder, names)
     if empty and not args.allow_missing:
         sys.exit(f"Full build produced 0 rows for: {', '.join(empty)}")
-    if args.allow_missing:  # `scripts/new_wrong_rows.py` reads both lines
+    if args.allow_missing:  # `scripts/new_wrong_rows.py` reads these lines
         print("Tables with rows:", *(name for name in names if name not in empty))
         lacking = without_files(planned)
         print("Empty, since a file is missing:", *(name for name in empty if name in lacking))
+        partly = (name for name in names if name in lacking and name not in empty)
+        print("Built without a file:", *partly)
     has_unused = any(table["name"] == UNUSED for table in planned["outputs"])
     unused = pq.read_table(unused_path)["line"].to_pylist() if has_unused else []
     found = wrong_rows(folder, args.allow_missing)

@@ -103,3 +103,24 @@ def test_a_new_table_whose_file_is_missing_may_be_empty_but_an_old_one_may_not()
     assert script.new_rows(without_it, unexplained) == ["stage_reconciliation_county.row_count (1)"]
     broken = f"{empty}\n{output('stage_reconciliation_county.Year:required (1)')}"
     assert script.new_rows(without_it, broken) == ["stage_reconciliation_county.Year:required (1)"]
+
+
+def test_a_new_table_that_lacks_a_file_may_lack_states_but_an_old_one_may_not():
+    rule = "numbers_by_state.every_state_and_year"
+    judges = "  table federal_voting_judges_summary, Year 2024, State_Abbr AK, item all"
+    turnout = "  table mart_1, Year 2024, State_Abbr AK, item all"
+    partly = f"{script.PARTLY} federal_voting_judges_summary"
+    without_it = f"{script.FILLED} dim_state mart_1\n{output()}"
+    with_it = f"{script.FILLED} dim_state mart_1 federal_voting_judges_summary\n{output()}"
+    after = f"{partly}\n{output(f'{rule} (1)', judges)}"
+    assert script.new_rows(without_it, after) == []
+    assert script.new_rows(with_it, after) == [f"{rule} (1)", judges]
+    assert script.new_rows(without_it, output(f"{rule} (1)", judges)) == [f"{rule} (1)", judges]
+
+    # Another table that lacks a state, now or already before, and another rule.
+    both = f"{partly}\n{output(f'{rule} (2)', judges, turnout)}"
+    assert script.new_rows(without_it, both) == [f"{rule} (1)", turnout]
+    known = f"{script.FILLED} dim_state mart_1\n{output(f'{rule} (1)', turnout)}"
+    assert script.new_rows(known, both) == []
+    other = f"{partly}\n{output(f'{OTHER_RULE} (1)', judges)}"
+    assert script.new_rows(without_it, other) == [f"{OTHER_RULE} (1)", judges]

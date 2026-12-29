@@ -2,8 +2,8 @@
 
 Without the sources that aren't public, `answers.py --allow-missing` names rows on every build that
 only look wrong for that reason. A row or header-only count growth that is new came with the change.
-The one exception is a table that is empty since a file is missing, and that had no rows before
-either: it is new, and its first build can't fill it.
+The one exception is a table that lacks a file and had no rows before: it is new, and its first
+build can't fill it. It may be empty, and it may lack states or counties.
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ import sys
 START = "These rows look wrong:"
 FILLED = "Tables with rows:"
 EMPTY = "Empty, since a file is missing:"
+PARTLY = "Built without a file:"
 _COUNT_SUFFIX = re.compile(r" \((\d+)\)$")
 _DECIMAL = re.compile(r" -?\d+\.\d+")
 
@@ -62,12 +63,24 @@ def tables(output: str, start: str) -> set[str]:
     return set(next(lines, start).removeprefix(start).split())
 
 
+def new_and_partly_built(before: str, after: str) -> set[str]:
+    """New tables with only some of their rows. The rules on `every_` state or county can't judge them yet."""
+    return tables(after, PARTLY) - tables(before, FILLED)
+
+
 def new_rows(before: str, after: str) -> list[str]:
     """Return rule headers and detail rows that are new or grew relative to `before`."""
     before_blocks = parse_blocks(before)
     after_blocks = parse_blocks(after)
     for table in tables(after, EMPTY) - tables(before, FILLED):
         after_blocks.pop(f"{table}.row_count", None)
+    for table in new_and_partly_built(before, after):
+        for header in [header for header in after_blocks if ".every_" in header]:
+            count, rows = after_blocks.pop(header)
+            kept = [row for row in rows if not row.startswith(f"  table {table},")]
+            if kept or not rows:
+                left = count if count is None else count - len(rows) + len(kept)
+                after_blocks[header] = (left, kept)
     found: list[str] = []
 
     for header, (after_count, after_rows) in after_blocks.items():
@@ -108,6 +121,12 @@ def new_rows(before: str, after: str) -> list[str]:
 
 
 if __name__ == "__main__":
-    if found := new_rows(*(Path(name).read_text() for name in sys.argv[1:3])):
+    outputs = [Path(name).read_text() for name in sys.argv[1:3]]
+    if waiting := sorted(new_and_partly_built(*outputs)):
+        print(
+            "New, and not checked for missing states and counties, since a file is missing:",
+            *waiting,
+        )
+    if found := new_rows(*outputs):
         print("These rows look wrong since this change:", *found, sep="\n")
         sys.exit("Correct each one, or give the reason in answers/checked_answers.csv.")
