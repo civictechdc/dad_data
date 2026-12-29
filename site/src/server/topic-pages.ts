@@ -36,10 +36,12 @@ import { registryAdaLimitation, registrySources } from './registry-context.js';
 import { motorVehiclePanels, reportingTrendPanels } from './survey-series.js';
 import { buildPage, buildQuestionOverviews, nationalTotals, provisionalKpi, provisionalSentence, questionPageSpec, type Kpis, type PageConfig, type PageSpec } from './question-pages.js';
 import { ELECTION_RESULTS_TOPIC, SHOW_ELECTION_RESULTS, SHOW_LIVE_WAIT_TIMES, TOPIC_BY_SLUG, TOPIC_COMPANION_TABLES, TOPICS } from './topics.js';
+import { darkGoldLawsPanels } from './bench-context.js';
 import {
   darkGoldDreOfficePanel,
   darkGoldMailPanels,
   darkGoldMoneyPanel,
+  darkGoldVoterRollPanels,
   groupSum,
   loadMoney,
   officesGranted,
@@ -699,6 +701,7 @@ async function panelsFor(
           note: 'Each share covers only counties that reported that reason. Other reasons, such as asking to be removed, are not shown.',
         },
         ...(await motorVehiclePanels(store)),
+        ...(await darkGoldVoterRollPanels(store)),
       ];
 
     case 'polling-places': {
@@ -861,7 +864,8 @@ async function panelsFor(
 
     case 'laws': {
       const rules = stateRules(t);
-      const urgent = urgentRequests(await loadSupremeCourt()).slice(0, MAX_ROWS);
+      const [urgentRows, lawsPanels] = await Promise.all([loadSupremeCourt(), darkGoldLawsPanels(store)]);
+      const urgent = urgentRequests(urgentRows).slice(0, MAX_ROWS);
       return [
         {
           id: 'in-force',
@@ -903,6 +907,7 @@ async function panelsFor(
           },
           note: 'From a research list of Supreme Court orders. A few cases may be missing, mostly recent ones.',
         },
+        ...lawsPanels,
       ];
     }
 

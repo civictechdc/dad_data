@@ -91,9 +91,20 @@ const DRE_STATUS_LABELS: ReadonlyArray<[key: string, label: string]> = [
   ['eavs_only_paperless_dre', 'Federal survey only (no paper)'],
 ];
 
-export async function darkGoldMailPanels(store: CoreStore): Promise<DataPanel[]> {
-  const [funnel, spm, rto] = await Promise.all([
-    loadOptionalParquetTable<Row>('mail-lifecycle-funnel-7state', [
+const WASHOE_METRIC_LABELS: Record<string, string> = {
+  cure_status: 'Signature-fix status',
+  transit_bucket: 'Days from mailing to return',
+  uocava_flag: 'Military and overseas ballots',
+};
+
+export type OptionalPanelLoader = (tableName: string, columns?: string[]) => Promise<Row[]>;
+
+export async function darkGoldMailPanels(
+  store: CoreStore,
+  loadOptional: OptionalPanelLoader = loadOptionalParquetTable,
+): Promise<DataPanel[]> {
+  const [funnel, spm, rto, meCohorts, washoe] = await Promise.all([
+    loadOptional('mail-lifecycle-funnel-7state', [
       'Year',
       'election_id',
       'State_Abbr',
@@ -102,7 +113,7 @@ export async function darkGoldMailPanels(store: CoreStore): Promise<DataPanel[]>
       'stage_8_rejected_total',
       'funnel_identity_ok',
     ]),
-    loadOptionalParquetTable<Row>('usps-spm-county-rollup', [
+    loadOptional('usps-spm-county-rollup', [
       'Year',
       'county_fips_2022',
       'mail_class',
@@ -110,11 +121,32 @@ export async function darkGoldMailPanels(store: CoreStore): Promise<DataPanel[]>
       'weighted_avg_days_to_deliver',
       'native_zcta3_weight_share',
     ]),
-    loadOptionalParquetTable<Row>('usps-rto-county-exposure-2026', [
+    loadOptional('usps-rto-county-exposure-2026', [
       'State_Abbr',
       'rto_gt50mi_res_share',
       'is_rto_gt50mi_majority_county',
       'rto_postmark_lag_risk_tier',
+    ]),
+    loadOptional('me-absentee-panel-cohorts', [
+      'Year',
+      'State_Abbr',
+      'county_fips_2022',
+      'snapshot_date',
+      'cohort_view',
+      'ballot_status',
+      'panel_ballot_records',
+      'k_suppressed',
+      'gold_overlap_guard',
+    ]),
+    loadOptional('nv-washoe-mail-cure-transit', [
+      'Year',
+      'State_Abbr',
+      'county_fips_2022',
+      'election_id',
+      'metric_kind',
+      'metric_value',
+      'ballot_records',
+      'k_suppressed',
     ]),
   ]);
 
@@ -306,7 +338,182 @@ export async function darkGoldMailPanels(store: CoreStore): Promise<DataPanel[]>
     }
   }
 
+  const meScoped = meCohorts.filter(
+    (r) =>
+      str(r.State_Abbr).toUpperCase() === 'ME' &&
+      str(r.gold_overlap_guard) === 'do_not_union_with_me_absentee_summary' &&
+      str(r.cohort_view) === 'county_party_status_reason',
+  );
+  if (meScoped.length > 0) {
+    const latestYear = Math.max(...meScoped.map((r) => cleanNumeric(r.Year) ?? 0));
+    const latestSnapshot = meScoped
+      .filter((r) => cleanNumeric(r.Year) === latestYear)
+      .map((r) => str(r.snapshot_date))
+      .filter(Boolean)
+      .sort()
+      .at(-1);
+    const byStatus = new Map<string, { status: string; visibleRecords: number; visibleCells: number; hiddenCells: number }>();
+    for (const r of meScoped) {
+      if (cleanNumeric(r.Year) !== latestYear) continue;
+      if (latestSnapshot && str(r.snapshot_date) !== latestSnapshot) continue;
+      const status = str(r.ballot_status) || 'Not recorded';
+      const g = byStatus.get(status) ?? { status, visibleRecords: 0, visibleCells: 0, hiddenCells: 0 };
+      const suppressed = boolVal(r.k_suppressed) === true;
+      const count = suppressed ? null : cleanNumeric(r.panel_ballot_records);
+      if (suppressed || count === null) {
+        g.hiddenCells += 1;
+      } else {
+        g.visibleRecords += count;
+        g.visibleCells += 1;
+      }
+      byStatus.set(status, g);
+    }
+    const rows = [...byStatus.values()].sort((a, b) => b.visibleRecords - a.visibleRecords || b.hiddenCells - a.hiddenCells);
+    if (rows.length > 0) {
+      panels.push({
+        id: 'me-absentee-panel-cohorts',
+        eyebrow: `Maine absentee snapshot cohorts${latestSnapshot ? `, ${latestSnapshot}` : `, ${latestYear}`}`,
+        heading: 'Maine absentee status snapshots (separate cohort panel)',
+        text: 'Tracks Maine absentee ballot status snapshots by county, party, and status reason with groups under 11 ballots hidden.',
+        table: {
+          columns: ['Ballot status', 'Visible snapshot records', 'Hidden cells (< 11)'],
+          rows: rows.slice(0, MAX_ROWS).map((g) => [
+            { text: g.status },
+            g.visibleCells > 0
+              ? { text: n(g.visibleRecords), sort: g.visibleRecords }
+              : { text: 'Hidden (< 11)', missing: true as const },
+            { text: n(g.hiddenCells), sort: g.hiddenCells },
+          ]),
+        },
+        note: 'Covers Maine only. Never add these snapshot cohort counts to Maine’s official county absentee totals, because both track the same ballots. Groups under 11 ballots and cells that could reveal them by subtraction stay hidden and are never shown as zero.',
+        link: { label: 'Open Maine absentee cohort table', to: '/data/me-absentee-panel-cohorts' },
+      });
+    }
+  }
+
+  const washoeScoped = washoe.filter(
+    (r) => str(r.State_Abbr).toUpperCase() === 'NV' && str(r.county_fips_2022) === '32031',
+  );
+  if (washoeScoped.length > 0) {
+    const latestYear = Math.max(...washoeScoped.map((r) => cleanNumeric(r.Year) ?? 0));
+    const latestElection = washoeScoped
+      .filter((r) => cleanNumeric(r.Year) === latestYear)
+      .map((r) => str(r.election_id))
+      .filter(Boolean)
+      .sort()
+      .at(-1);
+    const byKind = new Map<string, { kind: string; visibleRecords: number; visibleCells: number; hiddenCells: number }>();
+    for (const r of washoeScoped) {
+      if (cleanNumeric(r.Year) !== latestYear) continue;
+      if (latestElection && str(r.election_id) !== latestElection) continue;
+      const kind = str(r.metric_kind);
+      if (!WASHOE_METRIC_LABELS[kind]) continue;
+      const g = byKind.get(kind) ?? { kind, visibleRecords: 0, visibleCells: 0, hiddenCells: 0 };
+      const suppressed = boolVal(r.k_suppressed) === true;
+      const count = suppressed ? null : cleanNumeric(r.ballot_records);
+      if (suppressed || count === null) {
+        g.hiddenCells += 1;
+      } else {
+        g.visibleRecords += count;
+        g.visibleCells += 1;
+      }
+      byKind.set(kind, g);
+    }
+    const rows = [...byKind.values()].sort((a, b) => a.kind.localeCompare(b.kind));
+    if (rows.length > 0) {
+      panels.push({
+        id: 'nv-washoe-mail-cure-transit',
+        eyebrow: `Washoe County, Nevada, ${latestYear}`,
+        heading: 'Washoe County mail signature fixes and return timing',
+        text: 'Disclosure-controlled counts of signature-fix status, days from mailing to return, and military or overseas mail ballots in Washoe County, Nevada.',
+        table: {
+          columns: ['Breakdown', 'Visible ballot records', 'Hidden cells (< 11)'],
+          rows: rows.map((g) => [
+            { text: WASHOE_METRIC_LABELS[g.kind]! },
+            g.visibleCells > 0
+              ? { text: n(g.visibleRecords), sort: g.visibleRecords }
+              : { text: 'Hidden (< 11)', missing: true as const },
+            { text: n(g.hiddenCells), sort: g.hiddenCells },
+          ]),
+        },
+        note: 'Covers Washoe County, Nevada only. Groups under 11 records and cells that could reveal them by subtraction stay hidden and are never shown as zero. Days from mailing to return include time a ballot spent at a voter’s home, not mail transit time alone.',
+        link: { label: 'Open Washoe County mail cure & transit table', to: '/data/nv-washoe-mail-cure-transit' },
+      });
+    }
+  }
+
   return panels;
+}
+
+export async function darkGoldVoterRollPanels(
+  _store: CoreStore,
+  loadOptional: OptionalPanelLoader = loadOptionalParquetTable,
+): Promise<DataPanel[]> {
+  const utCohorts = await loadOptional('ut-nvra-panel-cohorts', [
+    'Year',
+    'State_Abbr',
+    'county_fips_2022',
+    'snapshot_date',
+    'removal_reason',
+    'panel_removal_records',
+    'k_suppressed',
+    'gold_overlap_guard',
+  ]);
+  const scoped = utCohorts.filter(
+    (r) =>
+      str(r.State_Abbr).toUpperCase() === 'UT' &&
+      str(r.gold_overlap_guard) === 'do_not_union_with_ut_nvra_monthly',
+  );
+  if (scoped.length === 0) return [];
+
+  const latestYear = Math.max(...scoped.map((r) => cleanNumeric(r.Year) ?? 0));
+  const latestSnapshot = scoped
+    .filter((r) => cleanNumeric(r.Year) === latestYear)
+    .map((r) => str(r.snapshot_date))
+    .filter(Boolean)
+    .sort()
+    .at(-1);
+  const byReason = new Map<string, { reason: string; visibleRecords: number; visibleCells: number; hiddenCells: number }>();
+  for (const r of scoped) {
+    if (cleanNumeric(r.Year) !== latestYear) continue;
+    if (latestSnapshot && str(r.snapshot_date) !== latestSnapshot) continue;
+    const reason = str(r.removal_reason) || 'Not recorded';
+    const g = byReason.get(reason) ?? { reason, visibleRecords: 0, visibleCells: 0, hiddenCells: 0 };
+    const suppressed = boolVal(r.k_suppressed) === true;
+    const count = suppressed ? null : cleanNumeric(r.panel_removal_records);
+    if (suppressed || count === null) {
+      g.hiddenCells += 1;
+    } else {
+      g.visibleRecords += count;
+      g.visibleCells += 1;
+    }
+    byReason.set(reason, g);
+  }
+  const rows = [...byReason.values()]
+    .sort((a, b) => b.visibleRecords - a.visibleRecords || b.hiddenCells - a.hiddenCells)
+    .slice(0, MAX_ROWS);
+  if (rows.length === 0) return [];
+
+  return [
+    {
+      id: 'ut-nvra-panel-cohorts',
+      eyebrow: `Utah voter-removal snapshots${latestSnapshot ? `, ${latestSnapshot}` : `, ${latestYear}`}`,
+      heading: 'Utah voter-removal reasons (separate cohort panel)',
+      text: 'Snapshot counts of Utah voter-list removals by county and removal reason, with groups under 11 removals hidden.',
+      table: {
+        columns: ['Removal reason', 'Visible snapshot records', 'Hidden cells (< 11)'],
+        rows: rows.map((g) => [
+          { text: g.reason },
+          g.visibleCells > 0
+            ? { text: n(g.visibleRecords), sort: g.visibleRecords }
+            : { text: 'Hidden (< 11)', missing: true as const },
+          { text: n(g.hiddenCells), sort: g.hiddenCells },
+        ]),
+      },
+      note: 'Covers Utah only. Never add these snapshot cohort counts to Utah’s official monthly voter-removal totals, because both track the same removals. Groups under 11 removals and cells that could reveal them by subtraction stay hidden and are never shown as zero.',
+      link: { label: 'Open Utah removal cohort table', to: '/data/ut-nvra-panel-cohorts' },
+    },
+  ];
 }
 
 export async function darkGoldMoneyPanel(store: CoreStore): Promise<DataPanel[]> {

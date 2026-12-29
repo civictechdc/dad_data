@@ -4,18 +4,99 @@
  */
 import { classifyVsPeers, cleanNumeric, computeQuantiles, formatMeasureValue, minGapFor } from './analytics.js';
 import { boolVal, computeStateMetric, getMetricFromCounty, is50StateOrDc, MEASURE_SPECS, str, type CoreStore } from './core-store.js';
+import { companionTablesFor } from './data-library.js';
 import { listOf } from './held-back.js';
 import { MISSING_LABEL, partialNote, showMetric, whyMissing } from './missing.js';
 import { noMetric, RATES, type RateKey } from './offices.js';
-import { loadCountyDistricts, loadParquetTable } from './sources.js';
+import { loadCountyDistricts, loadOptionalParquetTable, loadParquetTable } from './sources.js';
 import { capitalize } from './narrative.js';
 import { MATCHED_CONGRESS } from './thresholds.js';
-import type { DistrictDetailResponse, DistrictMeasure, DistrictSummary, MeasureUnit, PeerStatus, QuantileSummary } from './types.js';
+import { companionAliasesForDistrict } from './topics.js';
+import type {
+  DistrictDetailResponse,
+  DistrictManskiBounds,
+  DistrictMeasure,
+  DistrictSummary,
+  MeasureUnit,
+  PeerStatus,
+  QuantileSummary,
+} from './types.js';
 
 /** The Congress whose lines the ZIP code and county lists use. Another Congress's districts can't be matched to them. */
 export { MATCHED_CONGRESS };
 
 const ROLLUP_TABLE = 'mart-8-cd-rollups-cvr-forensics';
+const MANSKI_BOUNDS_TABLE = 'cd-zcta-manski-bounds';
+
+export const CD_ZCTA_MANSKI_COLUMNS = [
+  'congress',
+  'cd_geoid',
+  'State_Abbr',
+  'n_zctas_total',
+  'n_unsplit_zctas',
+  'n_split_zctas',
+  'cd_total_vap',
+  'exact_unsplit_vap_share',
+  'split_vap_share',
+  'unassigned_vap_share',
+  'manski_lb_p50',
+  'manski_ub_p50',
+  'manski_width_p50',
+  'manski_max_sharp_width',
+  'requires_manski_bounds',
+  'hud_contradicted_zcta_count',
+  'hud_tract_disagree_zcta_count',
+] as const;
+
+export interface DistrictLoaderDeps {
+  loadParquet?: (tableName: string, columns?: string[]) => Promise<Record<string, unknown>[]>;
+  loadOptionalParquet?: (tableName: string, columns?: string[]) => Promise<Record<string, unknown>[]>;
+  loadDistrictParts?: typeof loadCountyDistricts;
+}
+
+export function congressOrdinal(congress: number): string {
+  const mod100 = congress % 100;
+  const suffix =
+    mod100 >= 11 && mod100 <= 13
+      ? 'th'
+      : congress % 10 === 1
+        ? 'st'
+        : congress % 10 === 2
+          ? 'nd'
+          : congress % 10 === 3
+            ? 'rd'
+            : 'th';
+  return `${congress}${suffix} Congress`;
+}
+
+export function parseManskiBoundsRow(
+  row: Record<string, unknown>,
+  congress: number,
+): DistrictManskiBounds | null {
+  if (Number(row.congress) !== congress) return null;
+  const exactUnsplitVapShare = cleanNumeric(row.exact_unsplit_vap_share, { maxRate: 1 });
+  const manskiLbP50 = cleanNumeric(row.manski_lb_p50, { maxRate: 1 });
+  const manskiUbP50 = cleanNumeric(row.manski_ub_p50, { maxRate: 1 });
+  if (exactUnsplitVapShare === null || manskiLbP50 === null || manskiUbP50 === null) return null;
+  return {
+    congress,
+    congressLabel: congressOrdinal(congress),
+    zctasTotal: cleanNumeric(row.n_zctas_total) ?? 0,
+    unsplitZctas: cleanNumeric(row.n_unsplit_zctas) ?? 0,
+    splitZctas: cleanNumeric(row.n_split_zctas) ?? 0,
+    totalVap: cleanNumeric(row.cd_total_vap) ?? 0,
+    exactUnsplitVapShare,
+    splitVapShare: cleanNumeric(row.split_vap_share, { maxRate: 1 }) ?? 0,
+    unassignedVapShare: cleanNumeric(row.unassigned_vap_share, { maxRate: 1 }) ?? 0,
+    manskiLbP50,
+    manskiUbP50,
+    manskiWidthP50: cleanNumeric(row.manski_width_p50, { maxRate: 1 }) ?? Math.max(0, manskiUbP50 - manskiLbP50),
+    manskiMaxSharpWidth: cleanNumeric(row.manski_max_sharp_width, { maxRate: 1 }) ?? 0,
+    requiresManskiBounds: boolVal(row.requires_manski_bounds) === true,
+    hudContradictedZctaCount: cleanNumeric(row.hud_contradicted_zcta_count) ?? 0,
+    hudTractDisagreeZctaCount: cleanNumeric(row.hud_tract_disagree_zcta_count) ?? 0,
+  };
+}
 
 /** The rollup's rates. Two of them divide by something other than the site's county measures do. */
 const DISTRICT_MEASURES: Array<{ metric: string; key: RateKey; topicSlug: string; label: string; said: string; unit: MeasureUnit }> = [
@@ -56,6 +137,7 @@ interface DistrictStore {
   rollups: RollupRow[];
   rollupsByGeoid: Map<string, RollupRow[]>;
   rollupsByYearMetric: Map<string, RollupRow[]>;
+  manskiByGeoid: Map<string, DistrictManskiBounds>;
   distributionCache: Map<string, DistrictDistribution>;
   /** One entry for each county's part of each district. */
   parts: CountyPart[];
@@ -69,8 +151,8 @@ interface CountyPart {
   shareOfCounty: number;
 }
 
-async function loadCountyParts(): Promise<CountyPart[]> {
-  const rows = (await loadCountyDistricts()).map((r) => ({ fips: str(r.county), geoid: str(r.district), adults: Number(r.adults) }));
+async function loadCountyParts(loadDistrictParts: typeof loadCountyDistricts = loadCountyDistricts): Promise<CountyPart[]> {
+  const rows = (await loadDistrictParts()).map((r) => ({ fips: str(r.county), geoid: str(r.district), adults: Number(r.adults) }));
   const inCounty = new Map<string, number>();
   const inDistrict = new Map<string, number>();
   for (const { fips, geoid, adults } of rows) {
@@ -92,23 +174,26 @@ function districtCode(cd: string): string {
   return Number(cd) > 0 && Number(cd) < 98 ? String(Number(cd)) : 'at-large';
 }
 
-async function loadDistricts(store: CoreStore): Promise<DistrictStore> {
+async function loadDistricts(store: CoreStore, deps?: DistrictLoaderDeps): Promise<DistrictStore> {
+  const loadParquet = deps?.loadParquet ?? loadParquetTable;
+  const loadOptionalParquet = deps?.loadOptionalParquet ?? loadOptionalParquetTable;
   // Use the newest district lines in the catalog.
   const congressNums = store.catalog.datasets.flatMap((d) => {
     const m = /^dim-cd-(\d+)$/.exec(d.alias);
     return m ? [Number(m[1])] : [];
   });
   if (congressNums.length === 0) {
-    return { congress: 0, byGeoid: new Map(), rollups: [], rollupsByGeoid: new Map(), rollupsByYearMetric: new Map(), distributionCache: new Map(), parts: [], partsByGeoid: new Map() };
+    return { congress: 0, byGeoid: new Map(), rollups: [], rollupsByGeoid: new Map(), rollupsByYearMetric: new Map(), manskiByGeoid: new Map(), distributionCache: new Map(), parts: [], partsByGeoid: new Map() };
   }
   const congress = Math.max(...congressNums);
-  const [names, rollup] = await Promise.all([
-    loadParquetTable(`dim-cd-${congress}`),
-    loadParquetTable(ROLLUP_TABLE, [
+  const [names, rollup, manskiRows] = await Promise.all([
+    loadParquet(`dim-cd-${congress}`),
+    loadParquet(ROLLUP_TABLE, [
       'Year', 'congress', 'cd_geoid', 'metric_name', 'n_counties_total', 'n_split_counties',
       'requires_manski_bounds', 'cd_metric_lower', 'cd_metric_weighted_est', 'cd_metric_upper',
       'cd_metric_point_safe', 'is_retrojected_boundary',
     ]),
+    loadOptionalParquet(MANSKI_BOUNDS_TABLE, [...CD_ZCTA_MANSKI_COLUMNS]),
   ]);
   const byGeoid = new Map<string, DistrictSummary>();
   for (const r of names) {
@@ -143,7 +228,7 @@ async function loadDistricts(store: CoreStore): Promise<DistrictStore> {
       splitCounties: cleanNumeric(r.n_split_counties),
       laterLines: boolVal(r.is_retrojected_boundary) === true,
     }));
-  const parts = congress === MATCHED_CONGRESS ? await loadCountyParts() : [];
+  const parts = congress === MATCHED_CONGRESS ? await loadCountyParts(deps?.loadDistrictParts) : [];
   const partsByGeoid = new Map<string, CountyPart[]>();
   for (const part of parts) {
     let list = partsByGeoid.get(part.geoid);
@@ -152,6 +237,13 @@ async function loadDistricts(store: CoreStore): Promise<DistrictStore> {
       partsByGeoid.set(part.geoid, list);
     }
     list.push(part);
+  }
+  const manskiByGeoid = new Map<string, DistrictManskiBounds>();
+  for (const row of manskiRows) {
+    const geoid = str(row.cd_geoid).padStart(4, '0');
+    if (!byGeoid.has(geoid)) continue;
+    const parsed = parseManskiBoundsRow(row, congress);
+    if (parsed) manskiByGeoid.set(geoid, parsed);
   }
   const rollupsByGeoid = new Map<string, RollupRow[]>();
   const rollupsByYearMetric = new Map<string, RollupRow[]>();
@@ -170,12 +262,13 @@ async function loadDistricts(store: CoreStore): Promise<DistrictStore> {
     }
     ymList.push(r);
   }
-  return { congress, byGeoid, rollups, rollupsByGeoid, rollupsByYearMetric, distributionCache: new Map(), parts, partsByGeoid };
+  return { congress, byGeoid, rollups, rollupsByGeoid, rollupsByYearMetric, manskiByGeoid, distributionCache: new Map(), parts, partsByGeoid };
 }
 
 const cache = new WeakMap<CoreStore, Promise<DistrictStore>>();
 
-function districtStore(store: CoreStore): Promise<DistrictStore> {
+function districtStore(store: CoreStore, deps?: DistrictLoaderDeps): Promise<DistrictStore> {
+  if (deps) return loadDistricts(store, deps);
   let pending = cache.get(store);
   if (!pending) {
     pending = loadDistricts(store);
@@ -256,9 +349,12 @@ export async function buildDistrictDetail(
   stateAbbr: string,
   code: string,
   yearParam?: number,
+  deps?: DistrictLoaderDeps,
 ): Promise<DistrictDetailResponse | null> {
-  const ds = await districtStore(store);
-  const neighbors = await districtsInState(store, stateAbbr);
+  const ds = await districtStore(store, deps);
+  const neighbors = [...ds.byGeoid.values()]
+    .filter((d) => d.stateAbbr === stateAbbr.toUpperCase())
+    .sort(byNumber);
   const district = neighbors.find((d) => d.code === code.toLowerCase());
   if (!district) return null;
 
@@ -374,5 +470,7 @@ export async function buildDistrictDetail(
     counties,
     measures,
     neighbors: neighbors.filter((d) => d.geoid !== district.geoid),
+    manskiBounds: ds.manskiByGeoid.get(district.geoid) ?? null,
+    companionTables: companionTablesFor(store.catalog, companionAliasesForDistrict(district.stateAbbr, district.code)),
   };
 }

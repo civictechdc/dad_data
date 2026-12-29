@@ -1,7 +1,8 @@
 /** The data library: every table in the live catalog, grouped by layer, topic and theme. */
 import { CATALOG_LAYERS, ddkDatasetUrl, type CatalogDatasetMeta, type DdkCatalogState } from './catalog.js';
+import { loadOptionalParquetTable } from './sources.js';
 import { tableCorrectionsForAlias } from './table-corrections-meta.js';
-import { DATA_LIBRARY_THEMES, ELECTION_RECORD_TABLES, LAYER_LABELS, PLACE_TABLES, TOPIC_BY_SLUG, TOPICS, topicsOfTable, type CompanionCoverage } from './topics.js';
+import { COMPANION_COVERAGE_SPECS, DATA_LIBRARY_THEMES, LAYER_LABELS, PLACE_TABLES, TOPIC_BY_SLUG, TOPICS, topicsOfTable, type CompanionCoverage } from './topics.js';
 import type { DataLibraryResponse, DataLibraryTheme, TableDetailResponse, TableSummary } from './types.js';
 
 /** Ready-made tables first, the way a reader would want them. */
@@ -23,6 +24,30 @@ const TABLE_EXTRA_WARNINGS: Record<string, { match: RegExp; text: string }> = {
   'nv-ballots-by-county': {
     match: /Confidential/,
     text: 'Clark County’s official public 2026 ballot-record file uses the word “Confidential” in its file name. It is a public release from the county website, not a leaked file. Where few people voted, the county masks counts with a star (*) to protect ballot secrecy.',
+  },
+  'me-absentee-panel-cohorts': {
+    match: /never add.*official.*absentee|do_not_union_with_me_absentee_summary/i,
+    text: 'Never add these snapshot cohort counts to Maine’s official county absentee totals, because both track the same ballots. Groups under 11 ballots and cells that could reveal them by subtraction stay hidden, never shown as zero.',
+  },
+  'ut-nvra-panel-cohorts': {
+    match: /never add.*official.*removal|do_not_union_with_ut_nvra_monthly/i,
+    text: 'Never add these snapshot cohort counts to Utah’s official monthly voter-removal totals, because both track the same removals. Groups under 11 removals and cells that could reveal them by subtraction stay hidden, never shown as zero.',
+  },
+  'nv-washoe-mail-cure-transit': {
+    match: /under 11.*hidden|k_suppressed/i,
+    text: 'Covers Washoe County, Nevada only. Groups under 11 records and cells that could reveal them by subtraction stay hidden, never shown as zero, and send-to-return days include time a ballot spent at a voter’s home.',
+  },
+  'federated-cisa-dotgov-coverage': {
+    match: /cybersecurity score|does not (?:measure|evaluate) (?:website |office )?(?:cyber)?security/i,
+    text: 'Measures verified CISA .gov domain registration only — never a cybersecurity score or a check of whether an election office is official. Many local offices share a county domain or use .us, .org, or state portals.',
+  },
+  'state-election-legislation': {
+    match: /proposed.*enacted|introduced bill is not (?:enacted )?law/i,
+    text: 'Proposed bills and enacted laws stay strictly separate — an introduced bill is not enacted law. LegiScan (CC BY 4.0) and the National Conference of State Legislatures (NCSL) choose election bills with different rules, so both counts appear side by side.',
+  },
+  'federal-voting-judges-summary': {
+    match: /alongside.*(?:never|not).*explanation|court context only/i,
+    text: 'Shows Article III active and senior judge counts and appointing-president party shares alongside federal voting-rights filings (FJC NOS 441) as court context only, never as an explanation for why cases were filed or how courts ruled.',
   },
 };
 
@@ -133,20 +158,22 @@ export function tablesForTopic(catalog: DdkCatalogState, slug: string): TableSum
 /** Index only published place keys, once per release. A city or statewide row has no county match. */
 export async function loadCompanionCoverage(
   catalog: DdkCatalogState,
-  read: (alias: string, columns: string[]) => Promise<Record<string, unknown>[]>,
+  read: (alias: string, columns: string[]) => Promise<Record<string, unknown>[]> = loadOptionalParquetTable,
 ): Promise<CompanionCoverage> {
-  const aliases = Object.values(ELECTION_RECORD_TABLES).filter((alias) => catalog.tableMap.has(alias));
-  const entries = await Promise.all(aliases.map(async (alias) => {
-    const rows = await read(alias, ['State_Abbr', 'county_fips_2022']);
+  const specs = COMPANION_COVERAGE_SPECS.filter((spec) => catalog.tableMap.has(spec.alias));
+  const entries = await Promise.all(specs.map(async (spec) => {
+    const rows = await read(spec.alias, [...spec.columns]);
     const places = new Set<string>();
     for (const row of rows) {
-      const state = String(row.State_Abbr ?? '').trim().toUpperCase();
+      const state = String(row[spec.stateColumn] ?? row.State_Abbr ?? row.state_abbr ?? '').trim().toUpperCase();
       if (!/^[A-Z]{2}$/.test(state)) continue;
       places.add(state);
-      const fips = String(row.county_fips_2022 ?? '').trim();
-      if (/^\d{5}$/.test(fips)) places.add(`${state}:${fips}`);
+      if (spec.countyColumn) {
+        const fips = String(row[spec.countyColumn] ?? '').trim();
+        if (/^\d{5}$/.test(fips)) places.add(`${state}:${fips}`);
+      }
     }
-    return [alias, places] as const;
+    return [spec.alias, places] as const;
   }));
   return new Map(entries);
 }

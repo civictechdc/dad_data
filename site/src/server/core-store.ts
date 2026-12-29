@@ -21,7 +21,7 @@ import type { ReportingTrend } from './survey-series.js';
 import { HIGH_REPORTING_THRESHOLD, LOW_REPORTING_THRESHOLD, SURVEY_ITEM_YEAR } from './thresholds.js';
 import { BASIS_WORDS, commonBasis, turnoutOn, type DenominatorBasis, type TurnoutFacts, type WithBasis } from './turnout.js';
 import type { CompanionCoverage } from './topics.js';
-import type { FindingDetail, MeasureOption, MeasureUnit, RegistryMetrics, VcuJurisdictionRow } from './types.js';
+import type { FindingDetail, MeasureOption, MeasureUnit, RegistryMetrics, StateBenchSnapshot, VcuJurisdictionRow } from './types.js';
 
 export { boolVal, normalizeFips, str } from './analytics.js';
 export { HIGH_REPORTING_THRESHOLD, LOW_REPORTING_THRESHOLD, SURVEY_ITEM_YEAR };
@@ -401,6 +401,8 @@ export interface CoreStore {
   reportingTrend: ReportingTrend;
   /** Turnout with and without a disability, and the gap between them, by state and year. */
   disabilityByStateYear: Map<string, { withDisability: number; without: number; gap: number }>;
+  /** Optional Article III federal district court bench context from `mart_7` FJC columns, by state and year. */
+  benchByStateYear?: ReadonlyMap<string, StateBenchSnapshot>;
   /** Places that must offer voting help in a language, from the Census. */
   languageHelp: Array<Record<string, any>>;
   lawPanelByStateYear: Map<string, Record<string, any>>;
