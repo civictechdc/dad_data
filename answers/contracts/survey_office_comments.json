@@ -173,6 +173,22 @@
               }
             }
           ]
+        },
+        {
+          "id": "comments_stand_at_their_office",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM (WITH wrote AS (SELECT DISTINCT \"Year\", \"State_Abbr\", survey_code, regexp_replace(upper(comment), '[^A-Z0-9]', '', 'g') AS letters FROM ${object} WHERE length(comment) > 9), offices AS (SELECT \"State_Abbr\", letters, survey_code, min(\"Year\") AS \"Year\", count(*) AS years, count(*) OVER (PARTITION BY \"State_Abbr\", letters) AS offices FROM wrote GROUP BY \"State_Abbr\", letters, survey_code) SELECT once.\"Year\", once.\"State_Abbr\", count(DISTINCT once.survey_code) AS comments FROM offices once JOIN offices often ON often.\"State_Abbr\" = once.\"State_Abbr\" AND often.letters = once.letters AND often.years > 1 LEFT JOIN wrote same ON same.\"Year\" = once.\"Year\" AND same.survey_code = often.survey_code AND same.letters = often.letters WHERE once.years = 1 AND once.offices <= 3 AND same.letters IS NULL GROUP BY once.\"Year\", once.\"State_Abbr\" HAVING count(DISTINCT once.survey_code) > 5) AS wrong_rows",
+          "mustBe": 0,
+          "description": "In no state and year do more than five offices have words that another office wrote in other years. That is what a list on the wrong rows looks like, as Maine's was in 2010.",
+          "customProperties": [
+            {
+              "vendor": "ddk",
+              "property": "wrongRows",
+              "value": {
+                "from": []
+              }
+            }
+          ]
         }
       ]
     }
