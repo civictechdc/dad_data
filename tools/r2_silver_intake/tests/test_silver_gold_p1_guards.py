@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import date
 import json
 from pathlib import Path
+import re
 from typing import Any
 
 import pyarrow as pa
@@ -408,6 +409,86 @@ def test_rollup_guards_and_pdf_detected_years_filter(tmp_path: Path) -> None:
     }
 
 
+def _stage_cvr(stage: Path, *rows: dict[str, Any]) -> dict[str, Any]:
+    cvr = stage / "cvr.parquet"
+    if rows:
+        pq.write_table(pa.Table.from_pylist(list(rows), schema=CVR_SCHEMA), cvr)
+    manifest = mod.build_rollups_from_local_files(
+        cvr_files=[("silver/v1/cvr_canonical/cvr.parquet", cvr)] if rows else [],
+        enr_files=[],
+        pdf_summary_files=[],
+        benchmark_paths=write_benchmarks(stage / "bench"),
+        mirror_stage_dir=stage,
+    )
+    saved = json.loads((stage / "mirror_manifest.json").read_text(encoding="utf-8"))
+    assert saved == manifest
+    return saved
+
+
+@pytest.mark.parametrize("votes, expected", [(5, None), (25, 25)])
+def test_rcv_manifest_follows_county_mask(tmp_path: Path, votes: int, expected: int | None) -> None:
+    saved = _stage_cvr(tmp_path, _cvr_row(ballot_type="rcv_rank_1", votes=votes))
+    [county] = pq.read_table(tmp_path / CVR_FORENSICS_FILENAME).to_pylist()
+    [method] = pq.read_table(tmp_path / mod.CVR_BALLOT_METHOD_FILENAME).to_pylist()
+    assert county["top_contest_ballots_evaluated"] == expected
+    assert county["all_contests_ballot_evaluations"] == expected
+    assert method["county_total_ballots"] == method["ballots_cast"] == expected
+    assert method["is_suppressed"] is (expected is None)
+    metrics = saved["metrics"]
+    for field in ("rcv_rank1_raw_votes", "rcv_rank1_retained_votes"):
+        assert metrics[field] == expected
+        assert type(metrics[field]) is type(expected)
+    assert metrics["rcv_rank1_conserved"] is True
+    assert metrics["rcv_k11_masked"] is (expected is None)
+    if expected is None:
+        assert not re.search(r"\b5\b", json.dumps([metrics, saved["gates_report"]]))
+
+
+@pytest.mark.parametrize("small_type, expected", [("rcv_rank_1", None), ("Election Day", 25)])
+def test_rcv_total_hidden_only_if_masked_county_contributes(
+    tmp_path: Path, small_type: str, expected: int | None
+) -> None:
+    small = _cvr_row(ballot_type=small_type, votes=5)
+    visible = _cvr_row(
+        source_r2_key="raw/fetched-tier-bc/tier4_serp_nj/nj_hudson_2024_general_cvr.csv",
+        source_sha256="2" * 64,
+        ballot_type="rcv_rank_1",
+        votes=25,
+    )
+    metrics = _stage_cvr(tmp_path, small, visible)["metrics"]
+    methods = pq.read_table(tmp_path / mod.CVR_BALLOT_METHOD_FILENAME)
+    assert methods["county_total_ballots"].to_pylist() == [None, 25]
+    assert metrics["rcv_k11_masked"] is (expected is None)
+    assert metrics["rcv_rank1_raw_votes"] == metrics["rcv_rank1_retained_votes"] == expected
+
+
+def test_no_cvr_files_preserve_zero_counts(tmp_path: Path) -> None:
+    metrics = _stage_cvr(tmp_path)["metrics"]
+    assert metrics["rcv_rank1_raw_votes"] == metrics["rcv_rank1_retained_votes"] == 0
+    assert metrics["rcv_k11_masked"] is False
+    assert metrics["rcv_rank1_conserved"] is True
+
+
+def test_masked_rcv_mismatch_fails_without_disclosing_counts(tmp_path: Path) -> None:
+    saved = _stage_cvr(tmp_path, _cvr_row(ballot_type="rcv_rank_1", votes=5))
+    metrics = dict(saved["metrics"], rcv_rank1_raw_votes=5, rcv_rank1_retained_votes=4)
+    with pytest.raises(RollupGateError, match="gate_05") as failure:
+        mod.validate_rollups_and_gates(tmp_path, saved, build_metrics=metrics)
+    report = failure.value.gates_report
+    assert "conservation mismatch" in report["gate_05_rcv_conservation_and_multiseat"]["errors"][0]
+    assert not re.search(r"\b[45]\b", json.dumps(report))
+
+
+@pytest.mark.parametrize("field", ["rcv_rank1_raw_votes", "rcv_rank1_retained_votes"])
+def test_gate_6_rejects_exposed_rcv_count(tmp_path: Path, field: str) -> None:
+    saved = _stage_cvr(tmp_path, _cvr_row(ballot_type="rcv_rank_1", votes=5))
+    metrics = dict(saved["metrics"], rcv_rank1_raw_votes=5, rcv_rank1_retained_votes=5)
+    saved["metrics"][field] = 5
+    with pytest.raises(RollupGateError, match="gate_06") as failure:
+        mod.validate_rollups_and_gates(tmp_path, saved, build_metrics=metrics)
+    assert not re.search(r"\b5\b", json.dumps(failure.value.gates_report))
+
+
 def _rewrite_forensics_and_manifest(
     stage: Path,
     manifest: dict[str, Any],
@@ -454,42 +535,23 @@ def test_planted_negative_controls_gate1_year_bounds_and_gate3_impossible_presid
         max_election_year=2026,
     )
 
-    # Planted negative control 1: future Year > max_election_year trips Gate 1.
-    m_future = _rewrite_forensics_and_manifest(stage, base_manifest, {"Year": 2027})
-    with pytest.raises(RollupGateError, match="gate_01_schema_and_pks"):
-        mod.validate_rollups_and_gates(
-            stage,
-            m_future,
-            build_metrics=m_future["metrics"],
-            canary_targets=True,
-            max_election_year=2026,
-        )
-
-    # Planted negative control 2: pre-2000 Year < MIN_ELECTION_YEAR trips Gate 1.
-    m_old = _rewrite_forensics_and_manifest(stage, base_manifest, {"Year": 1999})
-    with pytest.raises(RollupGateError, match="gate_01_schema_and_pks"):
-        mod.validate_rollups_and_gates(
-            stage,
-            m_old,
-            build_metrics=m_old["metrics"],
-            canary_targets=True,
-            max_election_year=2026,
-        )
-
-    # Planted negative control 3: non-presidential Year with Presidential contest trips Gate 3.
-    m_pres = _rewrite_forensics_and_manifest(
-        stage,
-        base_manifest,
-        {"Year": 2022, "top_contest_name": "President and Vice President"},
-    )
-    with pytest.raises(RollupGateError, match="gate_03_trust_and_non_pooling"):
-        mod.validate_rollups_and_gates(
-            stage,
-            m_pres,
-            build_metrics=m_pres["metrics"],
-            canary_targets=True,
-            max_election_year=2026,
-        )
+    for changes, gate in (
+        ({"Year": 2027}, "gate_01_schema_and_pks"),
+        ({"Year": 1999}, "gate_01_schema_and_pks"),
+        (
+            {"Year": 2022, "top_contest_name": "President and Vice President"},
+            "gate_03_trust_and_non_pooling",
+        ),
+    ):
+        tampered = _rewrite_forensics_and_manifest(stage, base_manifest, changes)
+        with pytest.raises(RollupGateError, match=gate):
+            mod.validate_rollups_and_gates(
+                stage,
+                tampered,
+                build_metrics=tampered["metrics"],
+                canary_targets=True,
+                max_election_year=2026,
+            )
 
 
 def test_contest_pools_does_not_collapse_primaries_but_still_screens_multiseat() -> None:

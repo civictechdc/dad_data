@@ -247,14 +247,17 @@ def validate_rollups_and_gates(
 
     # Gate 5: RCV rank-1 conservation & multi-seat isolation.
     g5_errors: list[str] = []
-    if int(build_metrics.get("rcv_rank1_raw_votes", 0)) != int(
-        build_metrics.get("rcv_rank1_retained_votes", 0)
-    ):
-        g5_errors.append(
-            "RCV rank-1 conservation mismatch: "
-            f"raw={build_metrics.get('rcv_rank1_raw_votes')} vs "
-            f"retained={build_metrics.get('rcv_rank1_retained_votes')}"
-        )
+    persisted_metrics = manifest.get("metrics", {})
+    rcv_masked = build_metrics.get("rcv_k11_masked") or persisted_metrics.get("rcv_k11_masked")
+    raw_votes = build_metrics.get("rcv_rank1_raw_votes")
+    retained_votes = build_metrics.get("rcv_rank1_retained_votes")
+    if type(raw_votes) is not int or type(retained_votes) is not int:
+        g5_errors.append("RCV rank-1 conservation requires exact in-memory integer counts")
+    elif raw_votes != retained_votes:
+        message = "RCV rank-1 conservation mismatch"
+        if not rcv_masked:
+            message += f": raw={raw_votes} vs retained={retained_votes}"
+        g5_errors.append(message)
     if int(build_metrics.get("multiseat_violations", 0)) > 0:
         g5_errors.append(f"multiseat_violations={build_metrics.get('multiseat_violations')}")
     gates["gate_05_rcv_conservation_and_multiseat"] = {"passed": not g5_errors, "errors": g5_errors}
@@ -262,6 +265,11 @@ def validate_rollups_and_gates(
     # Gate 6: Two-sided k>=11 + multi-row complementary suppression.
     mtbl = tables_by_name.get(CVR_BALLOT_METHOD_TABLE)
     g6_errors = validate_gate_06_k11_and_complementary_suppression(mtbl, ftbl)
+    if rcv_masked and any(
+        value is not None and key.startswith("rcv_rank1_") and key.endswith("_votes")
+        for key, value in persisted_metrics.items()
+    ):
+        g6_errors.append("Manifest exposes masked RCV rank-1 vote counts")
     gates["gate_06_k11_and_complementary_suppression"] = {
         "passed": not g6_errors,
         "errors": g6_errors,

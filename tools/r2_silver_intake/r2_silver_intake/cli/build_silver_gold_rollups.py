@@ -245,12 +245,17 @@ def build_rollups_from_local_files(
         "input_silver_r2_keys": sorted(str(k) for k in input_silver_r2_keys),
         "determinism_mismatches": [],
     }
+    # A reader could subtract visible counties from either total to recover a hidden count.
+    persisted_metrics = dict(build_metrics)
+    if build_metrics["rcv_k11_masked"]:
+        persisted_metrics["rcv_rank1_raw_votes"] = None
+        persisted_metrics["rcv_rank1_retained_votes"] = None
     manifest: dict[str, Any] = {
         "schema_version": "silver_gold_mirror_manifest.v1",
         "catalog_release_ordinal": int(catalog_release_ordinal),
         "canary_targets": bool(canary_targets),
         "artifacts": artifacts,
-        "metrics": build_metrics,
+        "metrics": persisted_metrics,
     }
     gates_report = validate_rollups_and_gates(
         mirror_stage_dir,
