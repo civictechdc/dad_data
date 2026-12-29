@@ -8,10 +8,12 @@ import { blankedNumbers } from './blanked-numbers.js';
 import { evidenceSignal, plainEvidence, possibleExplanations, type CorroborationAnchor } from './epistemic-signals.js';
 import { COUNT_OF, label, SITE_QUESTIONS, type Row } from './changed-numbers.js';
 import { comparedFiles } from './compared.js';
-import type { CoreStore, CountyYearRecord } from './core-store.js';
+import { MEASURE_SPECS, type CoreStore, type CountyYearRecord } from './core-store.js';
 import { commentsForAsked } from './office-comments.js';
 import { CHECK_COLUMNS, isRateKey, kindOf, OFFICE_COLUMNS, officeRow, RATES, surveyNumber, type Count, type Office } from './offices.js';
-import { listOf, wrongInState } from './held-back.js';
+import { wrongInState } from './held-back.js';
+import { joinMeasures } from './place-notes.js';
+import { inSentence } from './place-words.js';
 import { loadCorrections, loadOptionalParquetTable } from './sources.js';
 import type { ComparedFile, InconsistentNumber, StateMeasureCompare, UnusualNumbers, VcuJurisdictionRow } from './types.js';
 
@@ -126,10 +128,20 @@ export async function placesWithUnusual(store: CoreStore, level: 'county' | 'sta
   return new Set(offices.flatMap((o) => (o.countyFips && uses(ofOffice(all, o)) ? [o.countyFips] : [])));
 }
 
+const RATE_UNITS: ReadonlySet<string> = new Set(['percent', 'per1k']);
+
 /** The sentence of a page's summary about what would stand out because of an unusual number. */
 export function notInSummary(measures: StateMeasureCompare[], doubtful: ReadonlySet<string>): string {
-  const names = measures.filter((m) => doubtful.has(m.key) && (m.status === 'higher' || m.status === 'lower')).map((m) => m.label.toLowerCase());
-  return names.length ? `We leave out ${listOf(names)} here, because a number behind ${names.length === 1 ? 'it' : 'them'} is ${QUIET}.` : '';
+  const picked = measures.filter((m) => doubtful.has(m.key) && (m.status === 'higher' || m.status === 'lower'));
+  if (!picked.length) return '';
+  const isRate = (m: StateMeasureCompare) => RATE_UNITS.has(MEASURE_SPECS[m.key]?.unit ?? m.unit);
+  const rates = picked.filter(isRate).map(inSentence);
+  const other = picked.filter((m) => !isRate(m)).map(inSentence);
+  const parts = [
+    ...(rates.length ? [`the ${rates.length === 1 ? 'rate' : 'rates'} of ${joinMeasures(rates)}`] : []),
+    ...other,
+  ];
+  return `Here we leave out ${joinMeasures(parts)}, because a number behind ${picked.length === 1 ? 'it' : 'them'} is ${QUIET}.`;
 }
 const say = (n: number) => n.toLocaleString('en-US');
 
@@ -196,8 +208,9 @@ function describeOffices(all: Map<string, Unusual[]>, offices: readonly Office[]
     path: pathOf(office),
     numbers: found.map((u) => {
       const comparison = [u.comparison, u.others && `${rangeOf(u.others)} in ${u.others.surveys} other surveys`, u.why].filter(Boolean).join('. ');
-      return `${nameOf(u)}, ${say(u.number)}${comparison ? ` — ${comparison}` : ''}`;
-    }).join('. '),
+      // The evidence comes as whole sentences, the rest without a period.
+      return `${nameOf(u)}, ${say(u.number)}${comparison ? ` — ${comparison}` : ''}`.replace(/\.?$/, '.');
+    }).join(' '),
   }));
   return {
     note: `${one ? 'One office' : `${say(places.length)} offices`} in ${name} reported numbers that are ${QUIET}. They look odd next to ${told.every((u) => u.isAgainstSurveys) ? "the same office's other surveys" : `what we compared them with${told.some((u) => u.isAgainstSurveys) ? ", such as the same office's other surveys" : ''}`}, but nothing we found proves them wrong. So we keep them as reported.`,

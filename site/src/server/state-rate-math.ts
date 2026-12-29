@@ -172,7 +172,8 @@ export const partOfPlace = ({ metric, size, county }: Place): Part => ({ size, c
 
 /**
  * A state's ratio from its counties or towns: all of the one number over all of the other, so that every voter counts
- * once. Only places that gave both numbers are in either sum. `spread` keeps how the places differ.
+ * once. Only places that gave both numbers are in either sum. `spread` keeps how the places differ,
+ * which one place alone can't.
  */
 export function weightedRatio(places: readonly Place[], unit: Unit): Metric {
   if (places.length === 0) return noMetric('no_counties');
@@ -181,7 +182,7 @@ export function weightedRatio(places: readonly Place[], unit: Unit): Metric {
   const paired = places.map((p) => p.metric).filter((m) => m.value !== null && m.denominator);
   const [numerator, denominator] = [paired.reduce((sum, m) => sum + m.numerator!, 0), paired.reduce((sum, m) => sum + m.denominator!, 0)];
   const { p25, median, p75, count } = computeQuantiles(paired.map((m) => m.value))!;
-  return { value: numerator / denominator, numerator, denominator, coverage: coverage.share, missing: null, spread: { p25, median, p75, places: count, unit } };
+  return { value: numerator / denominator, numerator, denominator, coverage: coverage.share, missing: null, ...(count > 1 ? { spread: { p25, median, p75, places: count, unit } } : {}) };
 }
 
 /** Two ways to work out how many voters were taken off the list, and a check against active voters. */

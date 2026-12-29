@@ -55,6 +55,7 @@ test("a state's ratio counts every voter once, and keeps how its counties differ
   assert.deepEqual([texas.numerator, texas.denominator, texas.spread!.places], [4_908_183, 20_030, 12]);
   assert.deepEqual(spreadLine(texas, 'voters_per_pollworker'), { label: 'Typical county range (middle half of offices)', value: '25 to 248' });
   assert.equal(spreadLine({ ...texas, spread: undefined }, 'voters_per_pollworker'), null);
+  assert.equal(ratio([[196_000, 1_719]]).spread, undefined, 'D.C. is one county, so it has no range');
 });
 
 test('only places that gave both numbers are in either sum of a ratio', () => {

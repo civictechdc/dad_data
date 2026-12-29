@@ -1,6 +1,7 @@
 // One row for each lawsuit. The table of court cases joins several trackers, so one lawsuit can be in it
 // more than once: from two trackers, or from the federal courts again when a judge reopens it.
 
+import { formatCourtDetail } from './analytics.js';
 import { str } from './core-store.js';
 
 type Case = Record<string, any>;
@@ -64,6 +65,27 @@ function merge(a: Case, b: Case): Case {
     ...best,
     court_name: best.court_name || other.court_name,
     status: OPEN_IN_2020.test(str(best.status)) ? other.status : best.status,
+  };
+}
+
+/** The federal courts' own list has room for 30 characters of each side, with ", ET AL" in them. */
+const ROOM_FOR_A_NAME = 30;
+
+/** A case's name as a page shows it, and a note where the courts' list may have cut it. */
+export function shownName(c: Case): { name: string; note: string } {
+  const filed = str(c.case_name);
+  const mayBeCut = Boolean(federalDocket(c)) && filed.split(/\s+vs?\.?\s+/i).some((side) => side.length >= ROOM_FOR_A_NAME);
+  return { name: filed.replace(/\s+,/g, ','), note: mayBeCut ? `The courts' list cuts names after ${ROOM_FOR_A_NAME} characters` : '' };
+}
+
+/** Maps a court case row into a chronological changeLog entry. */
+export function courtChangeEvent(pc: Case): { date: string; category: 'court'; title: string; detail: string } {
+  const { name, note } = shownName(pc);
+  return {
+    date: str(pc.date_filed) || `${pc.Year ?? ''}`,
+    category: 'court',
+    title: name,
+    detail: [formatCourtDetail(pc.court_name, pc.status), note].filter(Boolean).join(' · '),
   };
 }
 

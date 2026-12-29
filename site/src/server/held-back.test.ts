@@ -522,8 +522,25 @@ test('A summary never rests on an unusual number, and the measure says so', asyn
   assert.deepEqual([...doubtful], ['mail_rejection_rate']);
   assert.equal(measures[0]!.plainSentence, 'High. It uses a number that is unusual, not proven wrong.');
   assert.equal(measures[1]!.plainSentence, 'High.');
-  assert.equal(notInSummary(measures, doubtful), 'We leave out mail_rejection_rate here, because a number behind it is unusual, not proven wrong.');
+  assert.equal(notInSummary(measures, doubtful), 'Here we leave out the rate of rejected mail ballots, because a number behind it is unusual, not proven wrong.');
   assert.equal(notInSummary([measure('mail_rejection_rate', 'typical')], doubtful), '');
+  // Ratio measures never take "the rate of".
+  const ratio = (key: string, label: string) => ({ ...measure(key, 'higher'), label }) as unknown as StateMeasureCompare;
+  assert.equal(
+    notInSummary([ratio('voters_per_pollworker', 'Voters per poll worker')], new Set(['voters_per_pollworker'])),
+    'Here we leave out voters per poll worker, because a number behind it is unusual, not proven wrong.',
+  );
+  assert.equal(
+    notInSummary([ratio('voters_per_polling_place', 'Voters per polling place')], new Set(['voters_per_polling_place'])),
+    'Here we leave out voters per polling place, because a number behind it is unusual, not proven wrong.',
+  );
+  assert.equal(
+    notInSummary(
+      [measure('mail_rejection_rate', 'higher'), ratio('voters_per_pollworker', 'Voters per poll worker')],
+      new Set(['mail_rejection_rate', 'voters_per_pollworker']),
+    ),
+    'Here we leave out the rate of rejected mail ballots and voters per poll worker, because a number behind them is unusual, not proven wrong.',
+  );
 });
 
 test("A state's page explains every rate that it calls inconsistent", async () => {
@@ -532,6 +549,7 @@ test("A state's page explains every rate that it calls inconsistent", async () =
   for (const year of store.availableYears) {
     for (const abbr of store.statesByAbbr.keys()) {
       const state = (await getStateDetail(abbr, year))!;
+      assert.doesNotMatch(JSON.stringify([state.unusual, state.errata]), /[^.]\.\.(?!\.)/, `${abbr} ${year} has two periods in a row`);
       if (!state.measures.some((m) => m.statusLabel === INCONSISTENT)) continue;
       const box = state.inconsistent;
       assert.ok(box?.reasons.length && box.files.length, `${abbr} ${year} has no reason or file`);

@@ -255,6 +255,8 @@ export function plainErratum(text: string): string {
     // "(2022|TX|4802700000: ..." and "Bexar 2012|TX|4802900000: ..." carry the row's code. The words around it name the place.
     .replace(/ \(\d{4}\|[A-Z]{2}\|\w+\)/g, '')
     .replace(/\(\d{4}\|[A-Z]{2}\|\w+: */g, '(')
+    // A code that stands as a sentence of its own.
+    .replace(/\. \d{4}\|[A-Z]{2}\|\w+(?=\.)/g, '')
     // An office that is named for two reasons has its code before each.
     .replace(/, \d{4}\|[A-Z]{2}\|\w+: */g, ', ')
     .replace(/ \d{4}\|[A-Z]{2}\|\w+/g, '')

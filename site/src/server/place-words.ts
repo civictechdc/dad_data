@@ -24,7 +24,7 @@ const IN_A_SENTENCE: Record<string, string> = {
   turnout_rate: 'turnout',
   dropboxes_per_100k: 'drop boxes open before Election Day',
 };
-const inSentence = (m: StateMeasureCompare) => IN_A_SENTENCE[m.key] ?? m.label.toLowerCase();
+export const inSentence = (m: StateMeasureCompare) => IN_A_SENTENCE[m.key] ?? m.label.toLowerCase();
 
 /** Units whose sentence says by itself what is counted. "7.2 for every 1,000 votes" doesn't. */
 const SAYS_WHAT: ReadonlySet<MeasureUnit> = new Set(['percent', 'score', 'ratio', 'points']);
