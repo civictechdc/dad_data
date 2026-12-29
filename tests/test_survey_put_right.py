@@ -228,6 +228,8 @@ def test_timeseries_codes_normalizes_minus_99999_to_minus_99(built) -> None:
 
 
 def test_office_ids_trim_and_coalesce_null_with_na(tmp_path: Path) -> None:
+    if shutil.which(answers.DOCSPEC) is None:
+        pytest.skip("docspec binary not available")
     contract = json.loads((ROOT / "sources" / "survey_offices.json").read_text())
     expr = next(
         c["transformLogic"]
@@ -259,6 +261,8 @@ def test_office_ids_trim_and_coalesce_null_with_na(tmp_path: Path) -> None:
 
 
 def test_put_right_guards_negative_sentinels_and_null_filed_total(tmp_path: Path) -> None:
+    if shutil.which(answers.DOCSPEC) is None:
+        pytest.skip("docspec binary not available")
     sql = (ROOT / "sources" / "survey_put_right.sql").read_text()
     offices = pa.table(
         {
