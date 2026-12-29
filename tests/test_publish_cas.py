@@ -335,7 +335,7 @@ def stage_release(root: Path, *, changed=True, survey=False):
         settings["linked"].append(link | {"table": "timeseries"})
     (root / "expected_changes.json").write_text("{}")
     (root / "columns.json").write_text("{}")
-    for name in ("wording", "plain_words", "publishers"):
+    for name in ("wording", "plain_words", "publishers", "questions"):
         (root / f"{name}.json").write_bytes((publish.ROOT / f"{name}.json").read_bytes())
     built = root / "built"
     built.mkdir()

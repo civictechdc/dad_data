@@ -1,0 +1,47 @@
+{
+  "guide-turnout-benchmarks": {
+    "title": "Voter turnout and uncounted votes",
+    "question": "How many people voted in each state, and how many ballots had no vote for president?",
+    "summary": "Start with voter turnout and uncounted votes by state. It also covers ballots from overseas and military voters, and people who registered on the day they voted."
+  },
+  "guide-mail-ballot-lifecycle": {
+    "title": "Mail ballots",
+    "question": "Where were mail ballots rejected, fixed or late?",
+    "summary": "Start with mail ballots rejected and fixed, by county. Other tables follow mail ballots through seven states and show how often the mail was on time."
+  },
+  "guide-list-maintenance-eric": {
+    "title": "Voters taken off the lists",
+    "question": "How many people were taken off voter lists in each county, and under which rules?",
+    "summary": "Start with voter roll removals by county. Many removals don't mean something went wrong, because offices must take people off the list when they move or die. Other tables cover state laws and states that left ERIC, a group that shares voter records between states."
+  },
+  "guide-polling-access-waits": {
+    "title": "Polling places, drop boxes and waits",
+    "question": "Where did polling places close, and how long did people wait to vote?",
+    "summary": "Start with polling places, drop boxes and waits by county. Surveys and smartphones measure waits differently, so don't mix them. Our own estimate of waiting times didn't pass its accuracy test, so it isn't shown."
+  },
+  "guide-voting-tech-audits": {
+    "title": "Voting equipment and audits",
+    "question": "Which states still use voting machines without paper records, and which must audit their results?",
+    "summary": "Start with voting equipment and election audits by state, which also covers poll workers. States ask for different kinds of audits, so having one says little about how thorough it is."
+  },
+  "guide-election-finance-vendors": {
+    "title": "Election budgets, companies and grants",
+    "question": "What do counties spend on elections, which companies do they pay, and who gives them grants?",
+    "summary": "Start with election budgets by county. Counties don't all report the same costs, so compare only the rows marked as comparable. Money paid to a company and the most its contract allows are separate, so don't add them together."
+  },
+  "guide-equity-litigation": {
+    "title": "Voting access and lawsuits",
+    "question": "How do disability, tribal land, language help and voting lawsuits vary around the country?",
+    "summary": "Start with voting access, disability and lawsuits by county. Lawsuits are counted for the whole state and repeated on every county's row. Figures for a county can't show how one group in it voted or was treated."
+  },
+  "guide-cd-precincts-cvr": {
+    "title": "Election figures by congressional district",
+    "question": "What do election figures look like in each congressional district?",
+    "summary": "Start with election figures by congressional district. Counties don't follow district lines, so most figures are estimates with a low and a high. Other tables match 2024 voting precincts to census blocks."
+  },
+  "guide-town-vcu-elections": {
+    "title": "Places where towns and cities run elections",
+    "question": "What do election figures look like where towns and cities run elections, not counties?",
+    "summary": "Start with election figures by town, city and local office. It covers New England towns, cities and towns in Wisconsin, and city election boards in Illinois and Missouri."
+  }
+}
