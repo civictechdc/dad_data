@@ -3455,7 +3455,7 @@ def _process_private_archive(
                         source_sha256=source_sha256,
                         source_group=source_group,
                         source_trust=source_trust,
-                        drop_cols=(),
+                        enforce_pii_gate=False,
                     )
                     if not tdf.empty:
                         tdf["_source_member"] = mname
@@ -4305,7 +4305,7 @@ def _process_single_private_file(
             source_sha256=sha,
             source_group=source_group,
             source_trust=source_trust,
-            drop_cols=(),
+            enforce_pii_gate=False,
         )
         if tdf.empty:
             return [], [], "empty_json_table"

@@ -823,3 +823,22 @@ def test_sparse_json_is_refused_before_materializing_the_rectangular_table() -> 
     rows = [{"id": i, f"extra_{i}": "value"} for i in range(4000)]
     with pytest.raises(ValueError, match="cell_limit"):
         parse_structured_json_table({"results": rows}, source_r2_key="raw/results.json")
+
+
+def test_private_enclave_json_retains_pii_and_audit_keys_while_public_default_refuses() -> None:
+    payload = {
+        "results": [
+            {
+                "flng_ent_first_name": "Alex",
+                "voter_id": "V123",
+                "meta": {"editor": "clerk_user", "note": "keep"},
+            }
+        ]
+    }
+    key = "raw/ny/ny_socrata_contributions.json"
+    with pytest.raises(ValueError, match="PII policy"):
+        parse_structured_json_table(payload, source_r2_key=key)
+    enclave_df = parse_structured_json_table(payload, source_r2_key=key, enforce_pii_gate=False)
+    assert enclave_df.loc[0, "flng_ent_first_name"] == "Alex"
+    assert enclave_df.loc[0, "voter_id"] == "V123"
+    assert json.loads(enclave_df.loc[0, "meta"])["editor"] == "clerk_user"

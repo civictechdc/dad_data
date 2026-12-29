@@ -2134,6 +2134,7 @@ def parse_structured_json_table(
     source_trust: str = "official_or_primary",
     drop_cols: Sequence[str] = (),
     reject_oversized_single_row_bytes: int | None = MAX_SINGLE_ROW_JSON_CELL_BYTES,
+    enforce_pii_gate: bool = True,
 ) -> pd.DataFrame:
     """Parse JSONL, Census, BEA, HUD, FVAP, TopoJSON, Socrata, OpenStates, or generic JSON."""
     drop_norm = frozenset(normalize_policy_col_name(c) for c in drop_cols if str(c).strip())
@@ -2196,8 +2197,12 @@ def parse_structured_json_table(
 
     if len(records) * len(raw_cols) > MAX_TABLE_CELLS:
         raise ValueError("json_table_exceeds_cell_limit")
-    cell_drops = structured_cell_drops(
-        records, source_r2_key=source_r2_key, source_group=source_group, drop_norm=drop_norm
+    cell_drops = (
+        structured_cell_drops(
+            records, source_r2_key=source_r2_key, source_group=source_group, drop_norm=drop_norm
+        )
+        if enforce_pii_gate
+        else drop_norm
     )
     # Build columns directly instead of duplicating every observation as another record dict.
     df = pd.DataFrame(
