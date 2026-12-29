@@ -107,6 +107,8 @@ test('a name that the courts cut after 30 characters stands as filed, with a not
   assert.equal(note, "The courts' list cuts names after 30 characters");
   assert.equal(shownName(row('fjc_idb_441:69:3:2201234:2022-06-28:1', 'fjc_idb_nos_441', 'LEAGUE OF WOMEN VOTERS , ET AL v. NOEM, ET AL')).name, 'LEAGUE OF WOMEN VOTERS, ET AL v. NOEM, ET AL');
   assert.equal(shownName(row('fjc_idb_441:70:3:2008222:2020-08-26:1', 'fjc_idb_nos_441', 'YAZZIE, ET AL v. HOBBS')).note, '');
+  assert.equal(shownName(row('fjc_idb_441:70:3:2008222:2020-08-26:2', 'fjc_idb_nos_441', 'SHORT NAME V. OTHER SHORT NAME')).note, '');
+  assert.equal(shownName(row('fjc_idb_441:70:3:2008222:2020-08-26:3', 'fjc_idb_nos_441', 'SHORT NAME VS. OTHER SHORT NAME')).note, '');
   assert.equal(shownName(row('democracy_docket:1', 'democracy_docket', 'Ziccarelli v. Allegheny County Board of Elections')).note, '');
 });
 

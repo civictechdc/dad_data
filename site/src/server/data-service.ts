@@ -21,7 +21,7 @@ import { measureUses, notInSummary, placesWithUnusual, tellUnusual, unusualInCou
 import { moveTownsToOwnCounty, ownCode, type MovedTown } from './town-corrections.js';
 import { rulesNoLongerInForce } from './law-status.js';
 import { rulesOfState } from './state-rules.js';
-import { oncePerLawsuit, shownName } from './lawsuits.js';
+import { courtChangeEvent, oncePerLawsuit } from './lawsuits.js';
 import { MAIL_REASON_COLUMNS, mailReasonsByCounty } from './mail-reasons.js';
 import {
   COUNTY_AND_BOARD_EAVS_STATES,
@@ -29,7 +29,6 @@ import {
   MUNICIPALITY_EAVS_STATES,
   STATEWIDE_EAVS_STATES,
   cleanNumeric,
-  formatCourtDetail,
   formatMeasureValue,
   formatPolicyName,
   formatPolicyRuleValue,
@@ -2065,15 +2064,7 @@ export async function getStateDetail(
     }
   }
   const stateCases = store.purcellCases.filter((x) => str(x.State_Abbr).toUpperCase() === abbr);
-  for (const pc of stateCases.slice(0, CASES_LISTED)) {
-    const { name, note } = shownName(pc);
-    changeLog.push({
-      date: str(pc.date_filed) || `${pc.Year ?? ''}`,
-      category: 'court',
-      title: name,
-      detail: [formatCourtDetail(pc.court_name, pc.status), note].filter(Boolean).join(' · '),
-    });
-  }
+  for (const pc of stateCases.slice(0, CASES_LISTED)) changeLog.push(courtChangeEvent(pc));
   changeLog.sort((a, b) => b.date.localeCompare(a.date));
 
   const heldBack = stateHeldBack(store, abbr, year);

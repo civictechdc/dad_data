@@ -524,6 +524,23 @@ test('A summary never rests on an unusual number, and the measure says so', asyn
   assert.equal(measures[1]!.plainSentence, 'High.');
   assert.equal(notInSummary(measures, doubtful), 'Here we leave out the rate of rejected mail ballots, because a number behind it is unusual, not proven wrong.');
   assert.equal(notInSummary([measure('mail_rejection_rate', 'typical')], doubtful), '');
+  // Ratio measures never take "the rate of".
+  const ratio = (key: string, label: string) => ({ ...measure(key, 'higher'), label }) as unknown as StateMeasureCompare;
+  assert.equal(
+    notInSummary([ratio('voters_per_pollworker', 'Voters per poll worker')], new Set(['voters_per_pollworker'])),
+    'Here we leave out voters per poll worker, because a number behind it is unusual, not proven wrong.',
+  );
+  assert.equal(
+    notInSummary([ratio('voters_per_polling_place', 'Voters per polling place')], new Set(['voters_per_polling_place'])),
+    'Here we leave out voters per polling place, because a number behind it is unusual, not proven wrong.',
+  );
+  assert.equal(
+    notInSummary(
+      [measure('mail_rejection_rate', 'higher'), ratio('voters_per_pollworker', 'Voters per poll worker')],
+      new Set(['mail_rejection_rate', 'voters_per_pollworker']),
+    ),
+    'Here we leave out the rate of rejected mail ballots and voters per poll worker, because a number behind them is unusual, not proven wrong.',
+  );
 });
 
 test("A state's page explains every rate that it calls inconsistent", async () => {
