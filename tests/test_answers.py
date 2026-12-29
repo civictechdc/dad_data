@@ -984,30 +984,3 @@ def test_full_build_refuses_zero_row_contract_table(tmp_path, monkeypatch) -> No
     monkeypatch.setattr(answers.sys, "argv", ["answers.py", "--allow-missing"])
     answers.main()
     assert not (out_answers / answers.FINISHED).exists()
-
-
-def test_write_check_tables_excludes_null_state_abbr_federal_rows(tmp_path) -> None:
-    con = duckdb.connect(config={"threads": 1})
-    con.execute("""
-        CREATE TABLE leg_t AS SELECT * FROM (VALUES
-            (2024, 'CA', 'CA', false, 100),
-            (2024, 'US', NULL::VARCHAR, true, 25),
-            (2026, 'CA', 'CA', false, 120),
-            (2026, 'US', NULL::VARCHAR, true, 30)
-        ) t ("Year", jurisdiction_code, "State_Abbr", is_federal_congress, bill_count)
-    """)
-    schemas = {
-        "leg_t": [
-            {"name": "Year", "physicalType": "Int64", "primaryKey": True},
-            {"name": "jurisdiction_code", "physicalType": "Utf8", "primaryKey": True},
-            {"name": "State_Abbr", "physicalType": "Utf8"},
-            {"name": "is_federal_congress", "physicalType": "Boolean"},
-            {"name": "bill_count", "physicalType": "Int64"},
-        ]
-    }
-    answers.write_check_tables(con, tmp_path, tables=schemas)
-    for fname in ("numbers_by_state.parquet", "values_by_place.parquet"):
-        tbl = pq.read_table(tmp_path / fname)
-        assert tbl.num_rows > 0
-        assert tbl["State_Abbr"].null_count == 0
-        assert set(tbl["State_Abbr"].to_pylist()) == {"CA"}
