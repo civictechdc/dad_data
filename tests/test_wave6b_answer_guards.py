@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 import re
 import shutil
@@ -213,8 +214,8 @@ def _polling() -> dict[str, pa.Table]:
                     active,
                     800.0,
                     400.0,
-                    200.0,
-                    200.0,
+                    160.0,
+                    240.0,
                     True,
                     sites,
                     3.0,
@@ -271,39 +272,67 @@ def _polling() -> dict[str, pa.Table]:
     }
 
 
+def _check_polling_counts(filed: pa.Table, result: list[dict]) -> None:
+    schema = json.loads(answers.contract_path(SHOCKS).read_text())["schema"][0]
+    parity = next(r["query"] for r in schema["quality"] if r["id"] == "fits_mart_4")
+    parity = parity.replace("${object}", SHOCKS)
+    with duckdb.connect(config={"threads": 1}) as con:
+        con.register("filed", filed)
+        con.register("results", pa.Table.from_pylist(result))
+        con.execute(f"CREATE TABLE {SHOCKS} AS SELECT * FROM results")
+        # Mart 4 carries the original counts, independent of the features calculated from them.
+        con.execute("""
+            CREATE VIEW mart_4_polling_access_voter_exp AS
+            SELECT "Year", county_fips_2022, active AS eavs_regist_actv, turnout AS eavs_turnout_tot,
+                   election_day AS eavs_turnout_ed, early AS eavs_turnout_ev, workers AS eavs_pworker_tot
+            FROM filed
+        """)
+        assert con.execute(parity).fetchone() == (0,)
+        for column in schema["properties"]:
+            for rule in column.get("quality", []):
+                if rule["id"].endswith(":fits_counts"):
+                    sql = (
+                        rule["query"]
+                        .replace("${object}", SHOCKS)
+                        .replace("${column}", column["name"])
+                    )
+                    assert con.execute(sql).fetchone() == (0,), rule["id"]
+        con.execute(
+            f"UPDATE {SHOCKS} SET eavs_pworker_tot_2024 = NULL WHERE county_fips_2022 = '25001'"
+        )
+        assert con.execute(parity).fetchone() == (1,)
+
+
 def test_polling_guards_follow_the_measure_and_year(engine: str, tmp_path: Path) -> None:
-    rows = {r["county_fips_2022"]: r for r in _published(engine, tmp_path, _polling(), SHOCKS)}
+    inputs = _polling()
+    result = _published(engine, tmp_path, inputs, SHOCKS)
+    _check_polling_counts(inputs["county_polling_places"], result)
+    rows = {r["county_fips_2022"]: r for r in result}
     assert len(rows) == 9
+    assert all(r["eavs_turnout_mail_2024"] == 240 for r in result)
     good = rows["01001"]
-    turnout = (
-        "eavs_turnout_tot_2024",
-        "eavs_turnout_ed_2024",
-        "eavs_turnout_ev_2024",
-        "eavs_turnout_mail_2024",
+    derived = (
         "eavs_inperson_ed_share_2024",
         "eavs_early_ev_share_2024",
         "eavs_mail_share_2024",
         "inperson_ed_voters_per_site",
     )
-    assert [good[c] for c in turnout] == [800, 400, 200, 200, 0.5, 0.25, 0.25, 100]
+    assert [good[c] for c in derived] == [0.5, 0.2, 0.3, 100]
     assert good["density_calibrated_site_load"] > 100
-    assert good["eavs_pworker_tot_2024"] == 70
     assert good["eavs_site_load_pct_change_2020_2024"] == 200
     assert good["consolidation_load_spike_gt100pct"] is True
     for fips in ("01003", "04001"):
-        assert all(rows[fips][c] is None for c in (*turnout, "density_calibrated_site_load"))
-        assert rows[fips]["eavs_pworker_tot_2024"] == 70
+        assert all(rows[fips][c] is None for c in (*derived, "density_calibrated_site_load"))
         assert rows[fips]["eavs_site_load_pct_change_2020_2024"] == 200
-    for fips in ("01009", "06001", "08001", "25001"):
-        assert rows[fips]["eavs_pworker_tot_2024"] is None
-        assert rows[fips]["eavs_turnout_tot_2024"] == 800
-    for fips, before, after in (("01005", None, 1080), ("01007", 900, None)):
+    for fips in ("01005", "01007"):
         row = rows[fips]
-        assert (row["eavs_active_voters_2020"], row["eavs_active_voters_2024"]) == (before, after)
         assert row["eavs_site_load_pct_change_2020_2024"] is None
-        assert row["consolidation_load_spike_gt100pct"] is None
         assert row["inperson_ed_voters_per_site"] == 100
-    assert rows["01007"]["publici_cycles_observed"] == 3
+    assert rows["01005"]["consolidation_load_spike_gt100pct"] is None
+    publici = rows["01007"]
+    assert publici["site_load_spike_pct"] == 150
+    assert publici["consolidation_load_spike_gt100pct"] is True
+    assert publici["consolidation_shock_source"] == "publici_2012_2020"
     assert good["ces_vv_turnout_rate"] == 0.8
     assert rows["01009"]["ces_vv_turnout_rate"] is None
     for fips in ("04001", "06001", "08001"):

@@ -32,31 +32,23 @@ WITH offices AS (
   WHERE j.county_fips_2022 IS NOT NULL
   GROUP BY j.county_fips_2022
 ), surveys AS (
-  -- The 2020 survey supplies only sites and active voters. Turnout and workers are 2024 measures.
+  -- Keep the counts that Mart 4 reports. Only the EAVS load comparison uses both voter rolls.
   SELECT p.county_fips_2022, d."State_Abbr", n.* EXCEPT ("Year", county_fips_2022), o.active AS active_2020, o.sites AS sites_2020,
-         o.active_per_site AS active_per_site_2020,
-         b.registration_error IS TRUE AS registration_error_2020, e.registration_error IS TRUE AS registration_error_2024,
          s.turnout_error IS TRUE OR e.turnout_error IS TRUE AS turnout_error,
-         s.pollworker_floor IS TRUE OR s.pollworker_swap IS TRUE OR s.zero_pollworkers IS TRUE OR e.pollworker_swap IS TRUE AS worker_error
+         unless(b.registration_error IS TRUE OR e.registration_error IS TRUE,
+                100.0 * (n.active_per_site - o.active_per_site) / nullif(o.active_per_site, 0.0)) AS eavs_jump
   FROM places p
   JOIN dim_state d ON d.state_fips = left(p.county_fips_2022, 2) AND NOT d.is_territory
   LEFT JOIN county_polling_places n ON n.county_fips_2022 = p.county_fips_2022 AND n."Year" = 2024
   LEFT JOIN county_polling_places o ON o.county_fips_2022 = p.county_fips_2022 AND o."Year" = 2020
-  LEFT JOIN state_errors s ON s."Year" = n."Year" AND s."State_Abbr" = d."State_Abbr"
-  LEFT JOIN county_errors e ON e."Year" = n."Year" AND e."State_Abbr" = d."State_Abbr" AND e.county_fips_2022 = p.county_fips_2022
-  LEFT JOIN county_errors b ON b."Year" = o."Year" AND b."State_Abbr" = d."State_Abbr" AND b.county_fips_2022 = p.county_fips_2022
+  LEFT JOIN state_errors s ON s."Year" = 2024 AND s."State_Abbr" = d."State_Abbr"
+  LEFT JOIN county_errors e ON e."Year" = 2024 AND e."State_Abbr" = d."State_Abbr" AND e.county_fips_2022 = p.county_fips_2022
+  LEFT JOIN county_errors b ON b."Year" = 2020 AND b."State_Abbr" = d."State_Abbr" AND b.county_fips_2022 = p.county_fips_2022
 ), counties AS (
-  SELECT p.* REPLACE (
-           unless(p.registration_error_2020, p.active_2020) AS active_2020,
-           unless(p.registration_error_2024, p.active) AS active,
-           unless(p.turnout_error, p.turnout) AS turnout, unless(p.turnout_error, p.election_day) AS election_day,
-           unless(p.turnout_error, p.early) AS early, unless(p.turnout_error, p.mail) AS mail,
-           unless(p.turnout_error, p.voters_per_site) AS voters_per_site, unless(p.worker_error, p.workers) AS workers),
-         -- Keep the independent site-list observations, but withhold the combined comparison for a bad voter roll.
-         unless(p.registration_error_2020 OR p.registration_error_2024,
-                100.0 * (p.active_per_site - p.active_per_site_2020) / nullif(p.active_per_site_2020, 0.0)) AS eavs_jump,
-         m.* EXCEPT (county_fips_2022),
-         unless(p.registration_error_2020 OR p.registration_error_2024, greatest(m.precincts_per_site_jump_pct, m.load_jump_pct)) AS list_jump,
+  SELECT p.* EXCEPT (turnout_error, modes_add_up, voters_per_site),
+         p.modes_add_up AND NOT p.turnout_error AS use_modes,
+         unless(p.turnout_error, p.voters_per_site) AS voters_per_site,
+         m.* EXCEPT (county_fips_2022), greatest(m.precincts_per_site_jump_pct, m.load_jump_pct) AS list_jump,
          s.area_sqmi, s.e_totpop, share(s.e_totpop, s.area_sqmi) AS density, c.resident_workers, c.workers_at_jobs_in_county, c.jobs_to_resident_workers,
          c.work_outside_county_share, c.commute_in_share,
          greatest(m.radius_jump_miles, CASE WHEN s.area_sqmi > 0 AND p.sites_2020 >= 2 AND p.sites >= 1
@@ -68,9 +60,9 @@ WITH offices AS (
 )
 SELECT 2024 AS "Year", c."State_Abbr", c.county_fips_2022, c.active AS eavs_active_voters_2024, c.active_2020 AS eavs_active_voters_2020,
        c.turnout AS eavs_turnout_tot_2024, c.election_day AS eavs_turnout_ed_2024, c.early AS eavs_turnout_ev_2024, c.mail AS eavs_turnout_mail_2024,
-       CASE WHEN c.modes_add_up AND c.election_day IS NOT NULL THEN least(c.election_day / c.turnout, 1.0) END AS eavs_inperson_ed_share_2024,
-       CASE WHEN c.modes_add_up AND c.early IS NOT NULL THEN least(c.early / c.turnout, 1.0) END AS eavs_early_ev_share_2024,
-       CASE WHEN c.modes_add_up AND c.mail IS NOT NULL THEN least(c.mail / c.turnout, 1.0) END AS eavs_mail_share_2024,
+       CASE WHEN c.use_modes AND c.election_day IS NOT NULL THEN least(c.election_day / c.turnout, 1.0) END AS eavs_inperson_ed_share_2024,
+       CASE WHEN c.use_modes AND c.early IS NOT NULL THEN least(c.early / c.turnout, 1.0) END AS eavs_early_ev_share_2024,
+       CASE WHEN c.use_modes AND c.mail IS NOT NULL THEN least(c.mail / c.turnout, 1.0) END AS eavs_mail_share_2024,
        c.sites AS eavs_pollplace_ed_2024, c.sites_2020 AS eavs_pollplace_ed_2020, c.early_sites AS eavs_pollplace_ev_2024, c.precincts AS eavs_precinct_tot_2024,
        c.workers AS eavs_pworker_tot_2024, share(c.precincts, c.sites) AS precincts_per_ed_site_2024,
        CASE WHEN c.sites > 0 AND c.precincts > 0 THEN c.sites < 0.5 * c.precincts END AS vote_center_indicator, c.voters_per_site AS inperson_ed_voters_per_site,
