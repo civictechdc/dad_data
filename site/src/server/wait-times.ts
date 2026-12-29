@@ -51,10 +51,20 @@ export interface TenexHourlyBucket {
   readonly share: number;
 }
 
+interface ZeroReportedCounty {
+  readonly fips: string;
+  readonly countyName: string;
+  readonly state: string;
+  readonly rowCount: number;
+}
+
 export interface TenexHourlyContext {
   readonly available: boolean;
   readonly datasetAlias: typeof TENEX_HOURLY_TABLE;
+  /** Kept for clients of the original wait-times API. */
   readonly countyCount: number;
+  readonly activeCountyCount: number;
+  readonly zeroReportedCounties: readonly ZeroReportedCounty[];
   readonly electionDates: readonly string[];
   readonly totalCheckins: number;
   readonly peakWindow: string | null;
@@ -184,31 +194,44 @@ function isNovemberGeneralElection(date: string): boolean {
   return /^\d{4}-11-0[2-8]$/.test(date) && Number(date.slice(0, 4)) % 2 === 0 && new Date(date).getUTCDay() === 2;
 }
 
-/** Keep one general election, even when county files arrive out of date order. */
+/** Select the latest general election with activity before counting its zero reports. */
 export function summarizeTenexHourlyCheckins(
   rows: readonly Record<string, unknown>[],
+  countiesByFips?: ReadonlyMap<string, { name: string; stateAbbr: string }>,
 ): TenexHourlyContext {
-  const counties = new Set<string>();
-  const byWindow = new Map<string, { checkins: number; counties: Set<string> }>();
-  let electionDate = '';
-  let totalCheckins = 0;
-
+  const reports = [];
+  let latestActive = '';
+  let latestReported = '';
   for (const r of rows) {
     const phase = str(r.voting_phase).toLowerCase();
     if (phase && phase !== 'election_day') continue;
     const date = str(r.election_date);
-    if (date < electionDate || !isNovemberGeneralElection(date)) continue;
+    if (!isNovemberGeneralElection(date)) continue;
     const fips = normalizeFips(r.county_fips_2022);
     const win = normalizeTimeWindow(str(r.time_window) || str(r.time_window_label));
-    const count = cleanNumeric(r.checkins_count);
-    if (!/^\d{5}$/.test(fips) || !win || count === null || count <= 0 || !Number.isSafeInteger(count)) continue;
+    const count = cleanNumeric(str(r.checkins_count));
+    if (!/^\d{5}$/.test(fips) || !win || count === null || !Number.isSafeInteger(count)) continue;
+    if (date > latestReported) latestReported = date;
+    if (count > 0 && date > latestActive) latestActive = date;
+    reports.push({ date, fips, win, count, row: r });
+  }
 
-    // Only a usable observation can replace an earlier election.
-    if (date > electionDate) {
-      electionDate = date;
-      counties.clear();
-      byWindow.clear();
-      totalCheckins = 0;
+  // A file with only zeros still has evidence, but no peak or hourly shares.
+  const electionDate = latestActive || latestReported;
+  const counties = new Set<string>();
+  const zeros = new Map<string, ZeroReportedCounty>();
+  const byWindow = new Map<string, { checkins: number; counties: Set<string> }>();
+  let totalCheckins = 0;
+  for (const { date, fips, win, count, row } of reports) {
+    if (date !== electionDate) continue;
+    if (count === 0) {
+      const meta = countiesByFips?.get(fips);
+      zeros.set(fips, {
+        fips, countyName: meta?.name || str(row.jurisdiction_name) || fips,
+        state: meta?.stateAbbr || str(row.state_abbr),
+        rowCount: (zeros.get(fips)?.rowCount ?? 0) + 1,
+      });
+      continue;
     }
     const bucket = byWindow.get(win) ?? { checkins: 0, counties: new Set<string>() };
     bucket.checkins += count;
@@ -236,12 +259,16 @@ export function summarizeTenexHourlyCheckins(
     available: !!peak,
     datasetAlias: TENEX_HOURLY_TABLE,
     countyCount: counties.size,
+    activeCountyCount: counties.size,
+    zeroReportedCounties: [...zeros.values()]
+      .filter(c => !counties.has(c.fips))
+      .sort((a, b) => a.fips.localeCompare(b.fips)),
     electionDates: electionDate ? [electionDate] : [],
     totalCheckins,
     peakWindow: peak?.timeWindow ?? null,
     peakShare: peak?.share ?? null,
     hours,
-    note: 'Each hour uses local polling-place time. These unofficial Tenex counts leave out check-ins at early voting sites. Some counties stopped updating before polls closed.',
+    note: 'Each hour uses local polling-place time. These unofficial Tenex counts may cover only some voting sites. Some counties stopped updating before polls closed.',
   };
 }
 
@@ -293,12 +320,13 @@ export async function buildWaitTimesPayload(
     };
   });
 
+  const optionalColumns = ['voting_phase', 'time_window', 'time_window_label', 'jurisdiction_name', 'state_abbr'];
   const hourlyRows = await loadOptional(
     TENEX_HOURLY_TABLE,
-    ['county_fips_2022', 'election_date', 'voting_phase', 'time_window', 'time_window_label', 'checkins_count'],
-    { optionalColumns: ['voting_phase', 'time_window', 'time_window_label'] },
+    ['county_fips_2022', 'election_date', 'checkins_count', ...optionalColumns],
+    { optionalColumns },
   );
-  const historicalHourlyContext = summarizeTenexHourlyCheckins(hourlyRows);
+  const historicalHourlyContext = summarizeTenexHourlyCheckins(hourlyRows, store.countiesByFips);
 
   const ownWaits = [...store.waitsByFips]
     .flatMap(([fips, wait]) => (wait?.of === 'county' ? [{ fips, wait }] : []))
