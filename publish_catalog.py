@@ -13,13 +13,19 @@ from answers import CONTRACTS, ROOT, contract_columns, contract_path
 from answers_io import file_sha256
 from catalog_links import column_of, link, link_id, with_concepts
 from publish_gates import SURVEY_TABLES
+from publisher_discovery import (
+    ASSEMBLY,
+    DISCOVERY,
+    apply_review,
+    reviewed_discovery,
+    technical_notes,
+)
 
 SETTINGS = json.loads((ROOT / "catalog.json").read_text(encoding="utf-8"))
 SITE = SETTINGS["destination"]["properties"]["public_base_url"]
 BOILERPLATE = "Verify Parquet Arrow schema parity"  # what eavs_clc wrote under "usage"
 PLACEHOLDER = re.compile(r"\w+ column '[^']*' \(")  # such as "t column 'x' (x; unit/scale: count)."
 UNIT = re.compile(r" \(unit/scale: [^()]*\)")
-ASSEMBLY = "urn:ddk:catalog:assembly"
 
 
 def carried_contract(dataset: dict, definition: dict) -> dict:
@@ -126,14 +132,22 @@ def add_sources(descriptor: dict, wording: dict[str, dict], sources: dict[str, d
     The contract's `limitations` hold one plain warning a line. The text for analysts that was there
     moves to `technicalNotes` in the table's discovery record.
     """
-    discovery = descriptor["extensions"]["urn:ddk:publisher:discovery"]
-    records = {record["target"]["datasetId"]: record for record in discovery["records"]}
+    discovery = descriptor["extensions"][DISCOVERY]
+    records = {
+        r["target"]["datasetId"]: r
+        for r in discovery["records"]
+        if r["target"].get("kind", "dataset") == "dataset"
+    }
     for table in descriptor["tables"]:
         name, record = table["contract_object"], records[table["catalog_id"]]
         words, description = wording[name], table["contract"]["description"]
         # A table built here comes with its technical text each time, any other only the first time.
-        if name in CONTRACTS or name in SURVEY_TABLES or "technicalNotes" not in record:
+        if name in CONTRACTS or name in SURVEY_TABLES:
             record["technicalNotes"] = description.get("limitations", "")
+        elif "terms" in discovery.get("defaults", {}):
+            record["technicalNotes"] = technical_notes(record)
+        else:
+            record.setdefault("technicalNotes", description.get("limitations", ""))
         description["limitations"] = "\n".join(words["limitations"])
         record["cautions"] = [{"summary": warning} for warning in words["limitations"]]
         publishers = [sources["publishers"][key] for key in words["publishers"]]
@@ -191,7 +205,9 @@ def use_plain_words(tables: list[dict], plain: dict[str, dict]) -> None:
                 column["description"] = own.get(column["name"], text)
 
 
-def add_texts(descriptor: dict, concepts: list[dict], *, root: Path = ROOT) -> None:
+def add_texts(
+    descriptor: dict, concepts: list[dict], *, root: Path = ROOT, settings: dict = SETTINGS
+) -> None:
     """Say what every table and column means, in the words that visitors read."""
     tables = descriptor["tables"]
     texts = {
@@ -200,8 +216,17 @@ def add_texts(descriptor: dict, concepts: list[dict], *, root: Path = ROOT) -> N
     }
     with_concepts(tables, concepts)
     add_wording(tables, texts["wording"])
+    project = {"id": descriptor["project_id"], "version": descriptor["version"]}
+    review = reviewed_discovery(root, project, settings["discovery_sha256"])
+    discovery = descriptor["extensions"][DISCOVERY]
+    previous = {
+        r["target"]["datasetId"]: r.copy()
+        for r in discovery["records"]
+        if r["target"]["kind"] == "dataset"
+    }
     add_sources(descriptor, texts["wording"], texts["publishers"])
     ask_plainly(descriptor, texts["questions"])
+    descriptor["extensions"][DISCOVERY] = apply_review(discovery, review, previous)
     drop_placeholders(tables)
     describe_columns(tables, texts["columns"])
     use_plain_words(tables, texts["plain_words"])
@@ -356,8 +381,8 @@ def add_tables(
     What a contract can't say, such as the years that a table covers, comes from the table it is `like`.
     """
     tables = {table["contract_object"]: table for table in descriptor["tables"]}
-    records = descriptor["extensions"]["urn:ddk:publisher:discovery"]["records"]
-    topics = {topic["id"]: topic for record in records for topic in record["topics"]}
+    records = descriptor["extensions"][DISCOVERY]["records"]
+    topics = {topic["id"]: topic for record in records for topic in record.get("topics", [])}
     new = [name for name in added if name not in tables]
     for name, place in added.items():
         if name in tables:
@@ -455,7 +480,7 @@ def retire_tables(descriptor: dict, names: Iterable[str]) -> None:
     for item in descriptor["products"].values():
         for ports in item.keys() & {"inputPorts", "outputPorts"}:
             item[ports] = [port for port in item[ports] if port["contractId"] not in contracts]
-    discovery = descriptor["extensions"]["urn:ddk:publisher:discovery"]
+    discovery = descriptor["extensions"][DISCOVERY]
     discovery["records"] = [
         record
         for record in discovery["records"]
