@@ -1073,7 +1073,8 @@
       "The trackers choose cases in their own way. Democracy Docket was founded by a lawyer whose firm brings many of these cases.",
       "The state is empty when a case covers several states or the whole country.",
       "Democracy Docket doesn't allow its work to be republished without permission.",
-      "The Federal Judicial Center's site asks programs not to read its case file, so we use a copy that we saved on December 24, 2026. Later cases from it are missing."
+      "The Federal Judicial Center's site asks programs not to read its case file, so we use a copy that we saved on December 24, 2026. Later cases from it are missing.",
+      "That file cuts the name of each side after 30 characters, so long names end early."
     ],
     "publishers": [
       "democracy_docket",

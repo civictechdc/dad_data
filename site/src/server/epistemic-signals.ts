@@ -19,7 +19,7 @@ const SIGNALS = {
 const EXPLANATIONS = {
   state_admin_mail: "Differs from the state's own file",
   census_deaths: 'Differs from Census death estimates',
-  manual_review: 'Checked one by one; still unresolved',
+  manual_review: 'We looked into it and could not settle it',
   eavs_internal_ratio: 'Differs from another count in the same survey',
   eavs_peer_size: 'Differs from surveys of similar offices',
   eavs_longitudinal: "Differs from this office's other surveys",

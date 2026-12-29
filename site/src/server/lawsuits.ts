@@ -67,6 +67,16 @@ function merge(a: Case, b: Case): Case {
   };
 }
 
+/** The federal courts' own list has room for 30 characters of each side, with ", ET AL" in them. */
+const ROOM_FOR_A_NAME = 30;
+
+/** A case's name as a page shows it, and a note where the courts' list may have cut it. */
+export function shownName(c: Case): { name: string; note: string } {
+  const filed = str(c.case_name);
+  const mayBeCut = Boolean(federalDocket(c)) && filed.split(' v. ').some((side) => side.length >= ROOM_FOR_A_NAME);
+  return { name: filed.replace(/\s+,/g, ','), note: mayBeCut ? `The courts' list cuts names after ${ROOM_FOR_A_NAME} characters` : '' };
+}
+
 export function oncePerLawsuit(all: Case[]): Case[] {
   // Court clerks file some suits over jobs or contracts under the code for voting.
   const cases = all.filter((c) => c.is_voting_rights_case !== false);

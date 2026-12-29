@@ -99,7 +99,7 @@ test('both unusual-number schemas render the same counts, comparisons and plain-
   assert.match(before, /Differs from this office's other surveys/);
   assert.match(before, /Differs from the state's own file/);
   assert.match(before, /Differs from Census death estimates/);
-  assert.match(before, /Checked one by one; still unresolved/);
+  assert.match(before, /We looked into it and could not settle it/);
   assert.match(before, /750 to 860/);
   assert.match(before, /305/);
   assert.match(before, /46/);

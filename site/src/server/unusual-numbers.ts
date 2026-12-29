@@ -12,6 +12,8 @@ import type { CoreStore, CountyYearRecord } from './core-store.js';
 import { commentsForAsked } from './office-comments.js';
 import { CHECK_COLUMNS, isRateKey, kindOf, OFFICE_COLUMNS, officeRow, RATES, surveyNumber, type Count, type Office } from './offices.js';
 import { listOf, wrongInState } from './held-back.js';
+import { joinMeasures } from './place-notes.js';
+import { inSentence } from './place-words.js';
 import { loadCorrections, loadOptionalParquetTable } from './sources.js';
 import type { ComparedFile, InconsistentNumber, StateMeasureCompare, UnusualNumbers, VcuJurisdictionRow } from './types.js';
 
@@ -128,8 +130,8 @@ export async function placesWithUnusual(store: CoreStore, level: 'county' | 'sta
 
 /** The sentence of a page's summary about what would stand out because of an unusual number. */
 export function notInSummary(measures: StateMeasureCompare[], doubtful: ReadonlySet<string>): string {
-  const names = measures.filter((m) => doubtful.has(m.key) && (m.status === 'higher' || m.status === 'lower')).map((m) => m.label.toLowerCase());
-  return names.length ? `We leave out ${listOf(names)} here, because a number behind ${names.length === 1 ? 'it' : 'them'} is ${QUIET}.` : '';
+  const names = measures.filter((m) => doubtful.has(m.key) && (m.status === 'higher' || m.status === 'lower')).map(inSentence);
+  return names.length ? `Here we leave out the ${names.length === 1 ? 'rate' : 'rates'} of ${joinMeasures(names)}, because a number behind ${names.length === 1 ? 'it' : 'them'} is ${QUIET}.` : '';
 }
 const say = (n: number) => n.toLocaleString('en-US');
 
@@ -196,8 +198,9 @@ function describeOffices(all: Map<string, Unusual[]>, offices: readonly Office[]
     path: pathOf(office),
     numbers: found.map((u) => {
       const comparison = [u.comparison, u.others && `${rangeOf(u.others)} in ${u.others.surveys} other surveys`, u.why].filter(Boolean).join('. ');
-      return `${nameOf(u)}, ${say(u.number)}${comparison ? ` — ${comparison}` : ''}`;
-    }).join('. '),
+      // The evidence comes as whole sentences, the rest without a period.
+      return `${nameOf(u)}, ${say(u.number)}${comparison ? ` — ${comparison}` : ''}`.replace(/\.?$/, '.');
+    }).join(' '),
   }));
   return {
     note: `${one ? 'One office' : `${say(places.length)} offices`} in ${name} reported numbers that are ${QUIET}. They look odd next to ${told.every((u) => u.isAgainstSurveys) ? "the same office's other surveys" : `what we compared them with${told.some((u) => u.isAgainstSurveys) ? ", such as the same office's other surveys" : ''}`}, but nothing we found proves them wrong. So we keep them as reported.`,
