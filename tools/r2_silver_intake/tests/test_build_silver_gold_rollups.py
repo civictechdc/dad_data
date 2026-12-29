@@ -552,6 +552,32 @@ def test_unbenchmarked_multi_seat_contest_has_no_top_residuals(tmp_path: Path) -
     assert county["all_contests_residual_vote_rate"] is None
 
 
+@pytest.mark.parametrize("counts", [(7,), (5, 6), (3, 4, 5)])
+def test_hidden_method_total_stays_hidden_in_both_parquets(
+    tmp_path: Path, counts: tuple[int, ...]
+) -> None:
+    methods = ("Provisional", "Mail", "Early")
+    rows = [
+        _cvr_row(ballot_type=method, votes=n, is_undervote=i == 0)
+        for i, (method, n) in enumerate(zip(methods[: len(counts)], counts, strict=True))
+    ]
+    if len(counts) == 3:
+        rows.append(_cvr_row(contest_name="Governor", votes=sum(counts)))
+    county = _county_rollup(tmp_path, rows)
+    table = pq.read_table(tmp_path / "stage" / mod.CVR_BALLOT_METHOD_FILENAME)
+    assert table.num_rows == len(counts) == table["county_total_ballots"].null_count
+    assert set(table["suppression_reason"].to_pylist()) == {"k11_suppressed"}
+    assert county["n_contests"] == (2 if len(counts) == 3 else 1)
+    assert county["source_trust"] == "official_or_primary"
+    assert county["reconciliation_grade"] == "undercount_partial_masked"
+    assert county["top_contest_ballots_evaluated"] is None
+    assert county["official_benchmark_votes"] is county["benchmark_eavs_turnout_tot"] is None
+    assert county["cvr_vs_official_ratio"] is None
+    assert county["writein_votes"] is None
+    assert all(value is None for key, value in county.items() if key.startswith("all_contests_"))
+    assert county["top_contest_residual_votes"] is county["top_contest_residual_vote_rate"] is None
+
+
 def test_end_to_end_synthetic_and_determinism(tmp_path: Path) -> None:
     cvr_files, enr_files, pdf_files, bench_paths = _build_synthetic_fixture(tmp_path)
     stage_a = tmp_path / "stage_a"
@@ -667,10 +693,11 @@ def test_end_to_end_synthetic_and_determinism(tmp_path: Path) -> None:
     ]
     by_method = {r["voting_method_group"]: r for r in mrows}
     assert by_method["provisional"]["is_suppressed"] is True
-    assert by_method["provisional"]["suppression_reason"] == "k11_small_cell"
+    assert by_method["provisional"]["suppression_reason"] == "k11_suppressed"
     assert by_method["mail_absentee"]["is_suppressed"] is True
-    assert by_method["mail_absentee"]["suppression_reason"] == "k11_complement"
+    assert by_method["mail_absentee"]["suppression_reason"] == "k11_suppressed"
     assert by_method["in_person_ed"]["is_suppressed"] is False
+    assert {r["county_total_ballots"] for r in mrows} == {1000}
 
     # Check total < 100 rate suppression on WI Dane (70 total).
     wi_rows = [
@@ -1407,7 +1434,7 @@ def test_k11_multirow_residual_and_slack_closure_and_gate_06() -> None:
     assert by_m["provisional"]["is_suppressed"] is True
     assert by_m["other_or_all"]["is_suppressed"] is True
     assert by_m["in_person_ed"]["is_suppressed"] is True
-    assert by_m["in_person_ed"]["suppression_reason"] == "k11_complement"
+    assert by_m["in_person_ed"]["suppression_reason"] == "k11_suppressed"
     assert by_m["mail_absentee"]["is_suppressed"] is False
     assert 107 - int(by_m["mail_absentee"]["ballots_cast"]) == 57
     assert (
@@ -1428,7 +1455,7 @@ def test_k11_multirow_residual_and_slack_closure_and_gate_06() -> None:
     )
     slack_by_m = {r["voting_method_group"]: r for r in slack_out}
     assert slack_by_m["in_person_ed"]["is_suppressed"] is True
-    assert slack_by_m["in_person_ed"]["suppression_reason"] == "k11_complement"
+    assert slack_by_m["in_person_ed"]["suppression_reason"] == "k11_suppressed"
     assert slack_by_m["mail_absentee"]["is_suppressed"] is False
     assert (
         mod.validate_gate_06_k11_and_complementary_suppression(
@@ -1445,7 +1472,7 @@ def test_k11_multirow_residual_and_slack_closure_and_gate_06() -> None:
             _method_input_row("mail_absentee", 0),
         ]
     )
-    assert all(r["is_suppressed"] for r in collapse_out)
+    assert all(r["is_suppressed"] and r["county_total_ballots"] is None for r in collapse_out)
     assert (
         mod.validate_gate_06_k11_and_complementary_suppression(
             _tampered_method_table(collapse_out), None
@@ -1462,7 +1489,8 @@ def test_k11_multirow_residual_and_slack_closure_and_gate_06() -> None:
         ]
     )
     assert all(r["is_suppressed"] for r in collapse_slack)
-    assert collapse_slack[0]["suppression_reason"] == "k11_complement"
+    assert all(r["county_total_ballots"] is None for r in collapse_slack)
+    assert all(r["suppression_reason"] == "k11_suppressed" for r in collapse_slack)
     assert (
         mod.validate_gate_06_k11_and_complementary_suppression(
             _tampered_method_table(collapse_slack), None
@@ -1472,62 +1500,16 @@ def test_k11_multirow_residual_and_slack_closure_and_gate_06() -> None:
 
     # Planted negative control: unmasked residual-7 leak fails Gate 6.
     leaked_residual = [
-        {
-            "Year": 2024,
-            "State_Abbr": "MI",
-            "geo_code": "26045",
-            "election_type": "general",
-            "trust_lane": "official",
-            "voting_method_group": "provisional",
-            "county_fips_2022": "26045",
-            "ballots_cast": None,
-            "county_total_ballots": 107,
-            "ballot_share": None,
-            "is_suppressed": True,
-            "suppression_reason": "k11_small_cell",
-        },
-        {
-            "Year": 2024,
-            "State_Abbr": "MI",
-            "geo_code": "26045",
-            "election_type": "general",
-            "trust_lane": "official",
-            "voting_method_group": "other_or_all",
-            "county_fips_2022": "26045",
-            "ballots_cast": None,
-            "county_total_ballots": 107,
-            "ballot_share": None,
-            "is_suppressed": True,
-            "suppression_reason": "k11_small_cell",
-        },
-        {
-            "Year": 2024,
-            "State_Abbr": "MI",
-            "geo_code": "26045",
-            "election_type": "general",
-            "trust_lane": "official",
-            "voting_method_group": "mail_absentee",
-            "county_fips_2022": "26045",
+        r
+        | {
             "ballots_cast": 50,
-            "county_total_ballots": 107,
             "ballot_share": 50 / 107,
             "is_suppressed": False,
             "suppression_reason": "",
-        },
-        {
-            "Year": 2024,
-            "State_Abbr": "MI",
-            "geo_code": "26045",
-            "election_type": "general",
-            "trust_lane": "official",
-            "voting_method_group": "in_person_ed",
-            "county_fips_2022": "26045",
-            "ballots_cast": 50,
-            "county_total_ballots": 107,
-            "ballot_share": 50 / 107,
-            "is_suppressed": False,
-            "suppression_reason": "",
-        },
+        }
+        if r["voting_method_group"] == "in_person_ed"
+        else r
+        for r in repro_out
     ]
     errs_res = mod.validate_gate_06_k11_and_complementary_suppression(
         _tampered_method_table(leaked_residual), None

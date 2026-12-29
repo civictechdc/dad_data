@@ -175,7 +175,7 @@
     "row_meaning": "One voting method in one place, for one year, type of election and kind of source.",
     "limitations": [
       "Records from 38 states and D.C. include voting methods for some elections. They do not represent the whole country.",
-      "Groups under 11 ballots are hidden, along with other counts that could reveal them by subtraction. Visible counts may not add up to the total.",
+      "Groups under 11 ballots are hidden, along with other counts or totals that could reveal them by subtraction. Visible counts may not add up to the total.",
       "We leave shares blank for totals below 100 ballots.",
       "We keep official county records, civic references and third-party mirrors separate. Never add their counts together. They can cover the same ballots."
     ],
@@ -188,7 +188,7 @@
     "limitations": [
       "Ballot records from 38 states and D.C. do not represent the whole country. Voters may choose to skip a race farther down the ballot. Mail voters may get no scanner warning about too many marks.",
       "We keep official county records, civic references and third-party mirrors separate. Never add their counts together. They can cover the same ballots.",
-      "Some files list only candidate choices. Blank counts in those files mean we cannot tell how many contests voters skipped or over-marked.",
+      "Some files list only candidate choices. Blank counts in those files mean we cannot tell how many contests voters skipped or over-marked. When the voting-method table hides a total for privacy, we also hide related counts, rates and benchmark figures here.",
       "Check for incomplete records and differences from official vote totals. Unlabeled files that add ranks together are excluded when their ballot counts run more than 10% above official totals (or 15% above the common contest count without one). We flag rates or leave them blank when the counts disagree."
     ],
     "publishers": ["state_county_cvrs", "third_party_cvr_mirrors", "eavs", "mit_county"]

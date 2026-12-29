@@ -48,10 +48,10 @@
         {"name": "voting_method_group", "logicalType": "string", "physicalType": "Utf8", "description": "Grouped voting method (in_person_ed, early_in_person, mail_absentee, provisional, or other_or_all).", "required": true, "primaryKey": true, "primaryKeyPosition": 6},
         {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "transformLogic": "raw.county_fips_2022"},
         {"name": "ballots_cast", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Ballots cast by this voting method, left empty when hidden for privacy."},
-        {"name": "county_total_ballots", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "Total ballots observed in the ballot-record file for this place and election.", "required": true},
+        {"name": "county_total_ballots", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "Total ballots in the file for this place and election, left empty when the total itself is hidden for privacy."},
         {"name": "ballot_share", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "description": "Share of ballots cast by this voting method, left empty when hidden for privacy or small totals."},
         {"name": "is_suppressed", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether the ballot count and share are hidden to protect voter privacy.", "required": true},
-        {"name": "suppression_reason", "logicalType": "string", "physicalType": "Utf8", "description": "Reason a count or share was hidden (small cell, complementary cell, or small total)."}
+        {"name": "suppression_reason", "logicalType": "string", "physicalType": "Utf8", "description": "Reason a count or share was left empty.", "quality": [{"id": "suppression_reason:known", "type": "library", "metric": "invalidValues", "arguments": {"validValues": ["k11_suppressed", "rate_total_lt_100"]}, "mustBe": 0}]}
       ]
     }
   ]

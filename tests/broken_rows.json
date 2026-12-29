@@ -43,9 +43,10 @@
     {"row": {"spae_wait_valid_n": 9, "spae_wait_over_30m_share": null}, "wrong": {"spae_wait_over_30m_share": 0.1}}
   ],
   "cvr_county_ballot_method_summary.k11_suppressed_masked": [
-    {"row": {"is_suppressed": true, "ballots_cast": null, "ballot_share": null, "county_total_ballots": 500}, "wrong": {"ballots_cast": 5, "ballot_share": 0.01}},
-    {"row": {"is_suppressed": false, "ballots_cast": 11, "ballot_share": 0.25, "county_total_ballots": 500}, "wrong": {"is_suppressed": true, "ballots_cast": 10, "county_total_ballots": 99}},
-    {"row": {"is_suppressed": false, "ballots_cast": 20, "ballot_share": null, "county_total_ballots": 80}, "wrong": {"ballots_cast": null, "ballot_share": 0.25}}
+    {"row": {"is_suppressed": true, "suppression_reason": "k11_suppressed", "ballots_cast": null, "ballot_share": null, "county_total_ballots": null}, "wrong": {"ballots_cast": 5, "ballot_share": 0.01, "suppression_reason": null}},
+    {"row": {"is_suppressed": false, "suppression_reason": null, "ballots_cast": 11, "ballot_share": 0.022, "county_total_ballots": 500}, "wrong": {"is_suppressed": true, "ballots_cast": 10, "county_total_ballots": 99, "suppression_reason": "k11_suppressed"}},
+    {"row": {"is_suppressed": false, "suppression_reason": "rate_total_lt_100", "ballots_cast": 20, "ballot_share": null, "county_total_ballots": 80}, "wrong": {"ballots_cast": null, "ballot_share": 0.25, "suppression_reason": null}},
+    {"row": {"is_suppressed": false, "suppression_reason": null, "ballots_cast": 0, "ballot_share": 0, "county_total_ballots": 105}, "wrong": {"ballots_cast": 100, "county_total_ballots": null}}
   ],
   "cvr_county_forensics_summary.no_fake_zero_residual": [
     {"row": {"residual_reporting_mode": "candidate_selections_only", "top_contest_residual_votes": null, "top_contest_residual_vote_rate": null, "all_contests_residual_votes": null, "all_contests_residual_vote_rate": null, "all_contests_undervotes": null, "all_contests_overvotes": null}, "wrong": {"top_contest_residual_votes": 0.0, "top_contest_residual_vote_rate": 0.0, "all_contests_residual_votes": 0.0, "all_contests_residual_vote_rate": 0.0, "all_contests_undervotes": 0.0, "all_contests_overvotes": 0.0}},

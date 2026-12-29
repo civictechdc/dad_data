@@ -27,6 +27,20 @@ TABLES = {
         "SELECT 169 AS ct_town_count",
         ["SELECT 168 AS ct_town_count"],
     ),
+    "cvr_county_ballot_method_summary.k11_stratum_slack": (
+        """SELECT 2024 AS "Year", 'MI' AS "State_Abbr", '26045' AS geo_code,
+           'general' AS election_type, 'official' AS trust_lane, true AS is_suppressed,
+           NULL::BIGINT AS ballots_cast, 12 AS county_total_ballots FROM range(2)""",
+        [
+            "SELECT * FROM right_rows LIMIT 1",
+            "SELECT * REPLACE (11 AS county_total_ballots) FROM right_rows",
+            "SELECT * FROM right_rows UNION ALL SELECT * FROM right_rows LIMIT 3",
+            "SELECT * FROM right_rows UNION ALL SELECT * REPLACE (13 AS county_total_ballots) FROM right_rows",
+            "SELECT * FROM right_rows UNION ALL SELECT * REPLACE (NULL AS county_total_ballots) FROM right_rows",
+            """SELECT * REPLACE (111 AS county_total_ballots) FROM right_rows UNION ALL
+               SELECT * REPLACE (false AS is_suppressed, 50 AS ballots_cast, 111 AS county_total_ballots) FROM right_rows""",
+        ],
+    ),
     "dim_cd_118.cd_name:unique": (
         "SELECT unnest(['Ohio 1', 'Ohio 2']) AS cd_name",
         ["SELECT unnest(['Ohio 1', 'Ohio 1']) AS cd_name", "SELECT NULL AS cd_name"],

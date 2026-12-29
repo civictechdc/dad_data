@@ -14,6 +14,8 @@ import duckdb
 import pyarrow as pa
 
 from r2_silver_intake.cli.silver_gold_rollup_guards import (
+    CVR_FORENSICS_PK,
+    CVR_TOTAL_MASK_COLUMNS,
     _apply_k11_and_complementary_suppression,
     _map_voting_method_group,
     _top_of_ticket_priority,
@@ -180,6 +182,27 @@ def _load_benchmark_tables(
         ),
         "state_rows": int(con.execute("SELECT COUNT(*) FROM _bench_state").fetchall()[0][0]),
     }
+
+
+def _finalize_cvr_tables(
+    forensics_rows: list[dict[str, Any]],
+    raw_methods: list[dict[str, Any]],
+) -> tuple[pa.Table, pa.Table]:
+    """Apply one privacy decision to both tables before either reaches disk."""
+    methods = _apply_k11_and_complementary_suppression(raw_methods)
+    hidden = {
+        tuple(r[c] for c in CVR_FORENSICS_PK) for r in methods if r["county_total_ballots"] is None
+    }
+    if hidden:
+        mask = dict.fromkeys(CVR_TOTAL_MASK_COLUMNS)
+        forensics_rows = [
+            r | mask if tuple(r[c] for c in CVR_FORENSICS_PK) in hidden else r
+            for r in forensics_rows
+        ]
+    return (
+        pa.Table.from_pylist(forensics_rows, schema=CVR_FORENSICS_SCHEMA),
+        pa.Table.from_pylist(methods, schema=CVR_BALLOT_METHOD_SCHEMA),
+    )
 
 
 def _build_cvr_rollups(
@@ -772,9 +795,9 @@ def _build_cvr_rollups(
             }
         grouped_methods[mgk]["raw_ballots_cast"] += int(ballots)
 
-    method_rows = _apply_k11_and_complementary_suppression(list(grouped_methods.values()))
-    forensics_table = pa.Table.from_pylist(forensics_rows, schema=CVR_FORENSICS_SCHEMA)
-    methods_table = pa.Table.from_pylist(method_rows, schema=CVR_BALLOT_METHOD_SCHEMA)
+    forensics_table, methods_table = _finalize_cvr_tables(
+        forensics_rows, list(grouped_methods.values())
+    )
     metrics = {
         "cvr_files_read": len(cvr_files),
         "cvr_exclusions_by_reason": dict(sorted(exclusion_counts.items())),
