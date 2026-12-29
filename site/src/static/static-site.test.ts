@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { townPath } from '../places.js';
+import type { CountyDetailResponse } from '../server/types.js';
 import { fits, savedAnswer } from './files.js';
 
 const SITE = path.resolve('dist/site');
@@ -35,6 +36,23 @@ test('An answer for another year or measure is never shown in place of the one a
   assert.equal(fits(read(latest.file), latest.mustMatch), true);
   assert.equal(file('/api/explore?measure=purge_rate&state=TX'), null);
   assert.equal(file('/api/explore?measure=purge_rate&page=2'), null);
+});
+
+test('Saved county answers keep the 2026 list, its scope and the reason for missing survey answers', () => {
+  const county = (fips: string): CountyDetailResponse => read(`/api/places/county/${fips}.json`);
+  const fairfax = county('51059');
+  assert.equal(fairfax.registryPollingSiteCount, 230);
+  assert.equal(fairfax.localContext.find((f) => f.label.includes('wheelchair-accessible'))?.value, '99.6%');
+  const milwaukee = county('55079');
+  const sites = milwaukee.localContext.find((f) => f.label === 'Polling places in official 2026 list');
+  assert.equal(sites?.value, '187');
+  assert.match(sites.detail, /city of Milwaukee.*saved.*Dec(?:ember)? 24, 2026/i);
+  assert.ok(milwaukee.unknowns?.some((s) => /only the city of Milwaukee/.test(s)));
+  assert.doesNotMatch(county('25025').unknowns!.join(' '), /registry feeds|2026 list/i);
+  assert.match(county('09120').unknowns!.join(' '), /left out because we found them wrong/);
+  assert.match(county('17031').unknowns!.join(' '), /skipped individual survey questions/);
+  assert.match(read('/api/topics/equal-access.json').about.limitations.join(' '), /Virginia.*2026.*133/);
+  assert.match(read('/api/topics/polling-places.json').about.sources.join(' '), /Official 2026 lists.*414/);
 });
 
 test('Every place, topic, finding and table has a page and an answer', () => {

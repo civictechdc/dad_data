@@ -8,7 +8,7 @@ import { INCONSISTENT } from '../inconsistent.js';
 import { covers, erratumMatchesPlace } from './errata-match.js';
 import { plainErratum, withBasis } from './errata-text.js';
 import { evidenceFor, evidenceInBrief, type ErrorPlace } from './erratum-parts.js';
-import { OFFICE_COLUMNS } from './offices.js';
+import { OFFICE_COLUMNS, type Office } from './offices.js';
 import { loadCorrections, loadErrata } from './sources.js';
 
 /** "removed", "ballots" and so on are one count each. "mail" and "polling" stand for a whole group of them. */
@@ -53,6 +53,19 @@ export interface HeldBack {
 /** The counts of a place that no number stands in for: the wrong ones without the state's own count in their place. */
 export const wrongCounts = (heldBack: Pick<HeldBack, 'counts' | 'official'> | null | undefined): ReadonlySet<HeldCount> =>
   new Set(heldBack?.counts.filter((count) => heldBack.official?.[count as keyof OfficialCounts] === undefined));
+
+/** A local error can leave an answer out without spoiling the whole county total. */
+export function partialAnswersNote(
+  countyName: string,
+  offices: readonly Pick<Office, 'held'>[],
+  towns: readonly { heldBack: HeldBack | null }[],
+): string {
+  const excluded = offices.some((o) => o.held.size > 0) || towns.some((t) => t.heldBack && wrongCounts(t.heldBack).size > 0);
+  const reason = excluded
+    ? 'some of their answers are missing or left out because we found them wrong'
+    : 'some skipped individual survey questions';
+  return `All local offices inside ${countyName} are included, though ${reason}. That is different from counties missing whole towns.`;
+}
 
 export type FiledCounts = Partial<Record<HeldCount, number>>;
 export type OfficialCounts = Partial<Record<'ballots' | 'mail_rejected', number>>;

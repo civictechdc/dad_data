@@ -1,4 +1,5 @@
-import { COUNT_WORDS, erratumAppliesTo, heldBackForCounty, heldBackForOffice, heldBackForTown, isOnPlacePages, listOf, OWN_COUNT, reasonsFor, withRatesOfState, wrongCounts, wrongInState, type HeldBack, type HeldCount, type OfficialCounts } from './held-back.js';
+import { COUNT_WORDS, erratumAppliesTo, heldBackForCounty, heldBackForOffice, heldBackForTown, isOnPlacePages, listOf, OWN_COUNT, partialAnswersNote, reasonsFor, withRatesOfState, wrongCounts, wrongInState, type HeldBack, type HeldCount, type OfficialCounts } from './held-back.js';
+import { extractRegistryMetrics, REGISTRY_COLUMNS, registryLocalContextFacts, registryPartialFeedWarning } from './registry-context.js';
 import { countMissingReason, earliestSameDayRegistrationRule, isNoRegistrationRule, partialNote, showCount, showMetric, shownTotals, whyMissing, workersWorkedOut } from './missing.js';
 import { allTableCorrectionSummaries } from './table-corrections-meta.js';
 import { addUp, CHECK_COLUMNS, filedCounts, isChecked, isRateKey, kindOf, MIN_FULL_COVERAGE, noMetric, OFFICE_COLUMNS, officeRow, POLLING_PLACE_YEARS, RATES, readCounts, whyUnusable, type Count, type Metric, type Missing, type Office, type RateKey } from './offices.js';
@@ -18,7 +19,6 @@ import { oncePerLawsuit } from './lawsuits.js';
 import { MAIL_REASON_COLUMNS, mailReasonsByCounty } from './mail-reasons.js';
 import {
   COUNTY_AND_BOARD_EAVS_STATES,
-  KNOWN_PARTIAL_COUNTY_REGISTRY_FEEDS,
   MUNICIPALITY_AND_COUNTY_ADMIN_STATES,
   MUNICIPALITY_EAVS_STATES,
   STATEWIDE_EAVS_STATES,
@@ -291,8 +291,7 @@ export const PARQUET_TABLE_COLUMNS = {
     'geo_reporting_grain',
     'is_statistical_county_rollup',
     'eavs_pworker_statutory_floor_flag',
-    'registry_is_partial_county_feed',
-    'registry_covered_jurisdiction_name',
+    ...REGISTRY_COLUMNS,
     'eavs_turnout_tot',
     'eavs_turnout_ed',
     'eavs_turnout_ev',
@@ -894,7 +893,6 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
         meta?.isStatisticalCountyRollup !== undefined && meta.isStatisticalCountyRollup !== null
           ? meta.isStatisticalCountyRollup && inferStatisticalCountyRollup(resolvedState, year)
           : inferStatisticalCountyRollup(resolvedState, year);
-      const knownPartialFeedCity = KNOWN_PARTIAL_COUNTY_REGISTRY_FEEDS[fips] ?? null;
       rec = {
         year,
         stateAbbr: resolvedState,
@@ -911,8 +909,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
         excludedErrataVoterShare: null,
         pworkerStatutoryFloorFlag:
           resolvedState === 'MA' && (year === 2022 || year === 2024),
-        registryIsPartialCountyFeed: Boolean(knownPartialFeedCity),
-        registryCoveredJurisdictionName: knownPartialFeedCity,
+        ...extractRegistryMetrics({ county_fips_2022: fips }, year),
         heldBack: null,
         groupVoters: null,
         rates: {},
@@ -1076,10 +1073,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     if (rollupFlag !== null) rec.isStatisticalCountyRollup = rollupFlag;
     const pwFloor = boolVal(r.eavs_pworker_statutory_floor_flag);
     if (pwFloor !== null) rec.pworkerStatutoryFloorFlag = pwFloor;
-    const partialReg = boolVal(r.registry_is_partial_county_feed);
-    if (partialReg !== null) rec.registryIsPartialCountyFeed = partialReg;
-    const coveredName = str(r.registry_covered_jurisdiction_name);
-    if (coveredName) rec.registryCoveredJurisdictionName = coveredName;
+    Object.assign(rec, extractRegistryMetrics(r, yr));
     rec.turnoutTot = cleanNumeric(r.eavs_turnout_tot) ?? rec.turnoutTot;
     rec.dropboxShare = cleanNumeric(r.eavs_dropbox_mail_return_share, { maxRate: 1 });
     // Zero means the county recorded no Election Day voters (all-mail places), not that workers stood idle.
@@ -1526,7 +1520,7 @@ export async function getCoreStore(): Promise<CoreStore> {
       loadParquetTable('mart-1-turnout-residual-votes', [...PARQUET_TABLE_COLUMNS['mart-1-turnout-residual-votes']]),
       loadParquetTable('mart-2-mail-rejection-lost-votes', [...PARQUET_TABLE_COLUMNS['mart-2-mail-rejection-lost-votes']]),
       loadParquetTable('mart-3-list-maintenance-policy', [...PARQUET_TABLE_COLUMNS['mart-3-list-maintenance-policy']]),
-      loadParquetTable('mart-4-polling-access-voter-exp', [...PARQUET_TABLE_COLUMNS['mart-4-polling-access-voter-exp']]),
+      loadParquetTable('mart-4-polling-access-voter-exp', [...PARQUET_TABLE_COLUMNS['mart-4-polling-access-voter-exp']], { optionalColumns: [...REGISTRY_COLUMNS] }),
       loadParquetTable('mart-5-tech-audits-certification', [...PARQUET_TABLE_COLUMNS['mart-5-tech-audits-certification']]),
       loadParquetTable('mart-7-equity-disability-tribal-litigation', [...PARQUET_TABLE_COLUMNS['mart-7-equity-disability-tribal-litigation']]),
       loadOptionalParquetTable('mart-9-vcu-jurisdictions', [...PARQUET_TABLE_COLUMNS['mart-9-vcu-jurisdictions']]),
@@ -2307,6 +2301,7 @@ function localContextFor(store: CoreStore, rec: CountyYearRecord): CountyDetailR
       value: rec.disasterCount === null ? null : String(rec.disasterCount),
       detail: `Federal declarations for disasters that began in the three months before the ${rec.year} election`,
     },
+    ...registryLocalContextFacts(rec),
   ];
   return facts.flatMap((f) => (f.value === null ? [] : [{ ...f, value: f.value }]));
 }
@@ -2397,6 +2392,7 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
     )
     .map((v) => ({ ...v, shown: shownInTown(v, store.officeOfTown.has(v) ? [store.officeOfTown.get(v)!] : []) }));
 
+  const offices = officesInCounty(store, rec.year, rec.stateAbbr, fips);
   const unknowns: string[] = [];
   if (rec.isStatisticalCountyRollup) {
     const officeCount = constituentVcus.length > 0 ? constituentVcus.length : rec.eavsJurisdictionCount;
@@ -2420,13 +2416,8 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
       `We don't work out voters per poll worker. ${workersWorkedOut(rec.year)}`,
     );
   }
-  if (rec.registryIsPartialCountyFeed) {
-    const coveredCity =
-      rec.registryCoveredJurisdictionName ?? KNOWN_PARTIAL_COUNTY_REGISTRY_FEEDS[fips] ?? 'one city';
-    unknowns.push(
-      `Public polling-place registry feeds for this county area cover only ${coveredCity}, not every city or town in ${rec.countyName}.`,
-    );
-  }
+  const registryWarning = registryPartialFeedWarning(rec);
+  if (registryWarning) unknowns.push(registryWarning);
   if (rec.alfinUnitScope === 'all_local_units_combined') {
     unknowns.push(
       `Local budget denominators for ${rec.countyName} combine all municipal budgets because there is no separate county government budget here.`,
@@ -2448,9 +2439,7 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
       `County totals here leave out offices that the survey doesn't place in one county${share}.${listed ? ' Chart and compare lists each of them under Cities and towns.' : ''}`,
     );
   } else if (rec.isPartial && rec.countyRollupCompletenessTier === 'partial_intra_county') {
-    unknowns.push(
-      `All local offices inside ${rec.countyName} are included, though some skipped individual survey questions. That is different from counties missing whole towns.`,
-    );
+    unknowns.push(partialAnswersNote(rec.countyName, offices, constituentVcus));
   }
   if (fips === '32003') {
     unknowns.push(
@@ -2463,7 +2452,6 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
     );
   }
 
-  const offices = officesInCounty(store, rec.year, rec.stateAbbr, fips);
   for (const [what, count, total] of [
     ['registered voters', 'registered', rec.registTot],
     ['ballots cast', 'ballots', rec.turnoutTot],
@@ -2558,6 +2546,10 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
     eavsJurisdictionCount: rec.eavsJurisdictionCount,
     alfinHasCountyGov: rec.alfinHasCountyGov,
     alfinUnitScope: rec.alfinUnitScope,
+    registryPollingSiteCount: rec.registryPollingSiteCount,
+    registryDropboxCount: rec.registryDropboxCount,
+    registryEarlyVoteSiteCount: rec.registryEarlyVoteSiteCount,
+    registryAdaAccessibleShare: rec.registryAdaAccessibleShare,
     registryIsPartialCountyFeed: rec.registryIsPartialCountyFeed,
     registryCoveredJurisdictionName: rec.registryCoveredJurisdictionName,
     pworkerStatutoryFloorFlag: rec.pworkerStatutoryFloorFlag,

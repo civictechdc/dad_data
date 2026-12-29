@@ -533,6 +533,10 @@ test('E2E 13: Statistical-county rollups, Milwaukee multi-county VCU caveats, Ex
     const mkeText = await page.locator('main').innerText();
     assert.match(mkeText, /City of Milwaukee/i);
     assert.match(mkeText, /Crosses county lines/i);
+    assert.match(mkeText, /Polling places in official 2026 list\s+187\s+.*city of Milwaukee.*saved.*Dec 24, 2026/);
+    await page.locator('#county-year').selectOption('2020');
+    await page.locator('#county-compare-heading', { hasText: /2020/ }).waitFor({ timeout: 30_000 });
+    assert.doesNotMatch(await page.locator('main').innerText(), /registry feeds|2026 list|Dec 24, 2026/i);
 
     // Explore -> Cities and towns filters by place name & state
     await page.goto(`${BASE_URL}/explore?level=town&measure=mail_rejection_rate&state=MA&q=Boston`, {

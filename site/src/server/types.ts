@@ -822,7 +822,17 @@ export interface StateDetailResponse {
   }>;
 }
 
-export interface CountyDetailResponse {
+// Official 2026 lists shown as background, separate from the survey for the selected year.
+export interface RegistryMetrics {
+  registryPollingSiteCount: number | null;
+  registryDropboxCount: number | null;
+  registryEarlyVoteSiteCount: number | null;
+  registryAdaAccessibleShare: number | null;
+  registryIsPartialCountyFeed: boolean;
+  registryCoveredJurisdictionName: string | null;
+}
+
+export interface CountyDetailResponse extends RegistryMetrics {
   fips: string;
   countyName: string;
   stateAbbr: string;
@@ -850,8 +860,6 @@ export interface CountyDetailResponse {
   eavsJurisdictionCount?: number | null;
   alfinHasCountyGov?: boolean | null;
   alfinUnitScope?: string | null;
-  registryIsPartialCountyFeed?: boolean;
-  registryCoveredJurisdictionName?: string | null;
   pworkerStatutoryFloorFlag?: boolean;
   heldBack: HeldBack | null;
   inconsistent: InconsistentNumbers | null;
