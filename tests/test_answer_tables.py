@@ -1244,7 +1244,7 @@ def one_county_of_mart_7() -> duckdb.DuckDBPyConnection:
         CREATE TABLE pdb_county AS SELECT '09120' AS county_fips_2022, 20.0::DOUBLE AS low_response_score_pop_wtd, 70.0::DOUBLE AS self_response_rate_cen_2020, 10.0::DOUBLE AS pct_rural_pop_cen_2020, 80000.0::DOUBLE AS med_hhd_inc_acs_20_24;
         CREATE TABLE county_unemployment AS SELECT 2024 AS "Year", '09120' AS county_fips_2022, 4.0::DOUBLE AS bls_unemployment_rate;
         CREATE TABLE umich_vra AS SELECT 2024 AS "Year", 'CT' AS "State_Abbr", 0 AS vra_case_count, 0 AS vra_plaintiff_success_count, 0 AS vra_violation_found_count;
-        CREATE TABLE landmark_voting_citations AS SELECT 2024 AS "Year", 'CT' AS "State_Abbr", 'd1' AS decision_id, true AS is_published WHERE false;
+        CREATE TABLE landmark_voting_citations AS SELECT 2024 AS "Year", 'CT' AS "State_Abbr", 'd1' AS decision_id, true AS is_published WHERE false; CREATE TABLE federated_fjc_judges AS SELECT 2024 AS "Year", 'CT' AS "State_Abbr", 'federal_district' AS court_level, 8::BIGINT AS active_judge_count, 5::BIGINT AS senior_judge_count, 6::BIGINT AS active_dem_appointed_count, 2::BIGINT AS active_rep_appointed_count, 1::BIGINT AS vacancy_events_in_year;
         CREATE TABLE texas_spanish_surnames AS SELECT 2024 AS "Year", '09120' AS county_fips_2022, NULL::DOUBLE AS tx_ssvr_share;
         CREATE TABLE census_poverty AS SELECT '09120' AS county_fips_2022, 0.12::DOUBLE AS school_age_poverty_share;
         CREATE TABLE urban_education_county AS SELECT '09120' AS county_fips_2022, 5 AS n_leas, 20.0::DOUBLE AS number_of_schools, 10000.0::DOUBLE AS ccd_total_enrollment, 0.1::DOUBLE AS enr_locale_rural_share, 0.5::DOUBLE AS enr_locale_city_share, 2023 AS year;

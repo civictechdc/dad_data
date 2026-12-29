@@ -1,0 +1,72 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:federated_irs_election_finance",
+  "version": "1.0.0",
+  "name": "IRS 990 civic/election funders and Section 527 political organization finance",
+  "status": "active",
+  "description": {
+    "purpose": "Compact public-domain IRS finance rollup combining (1) election-grant anchor charities and curated civic/voting NTEE 501(c) organizations from IRS EO BMF, Form 990 filings, and Schedule I grants, and (2) registered IRC Section 527 political organizations from Forms 8871/8872 and pre-aggregated Schedule A/B totals.",
+    "limitations": "Read from our SHA-256-pinned federated rollup mirror Parquet built from spicygov release 1c306c21d1f12126a3ec4305dd3fef286b49075cc119a87c2257fe6e8e88b569. Strictly filters 990 records via a deterministic election/civic-funder EIN allowlist (anchored to sources/election_grants_990.json plus curated W24/R22/election NTEE codes) with explicit SQL residual verification; non-election charities are excluded. Strictly excludes irs990-officers (1.83 GiB), irs527-directors, and all street, mailing/business address, in_care_of_name, custodian, contact, email, and individual donor/recipient PII columns. Form 990 filings are deduplicated to the latest submission_year per (ein, tax_year) so amended returns replace originals without double-counting."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.irs.gov/charities-non-profits/form-990-series-downloads"}],
+  "servers": [
+    {
+      "server": "federated-mirror",
+      "type": "api",
+      "location": "https://data.spicygov.ai/ddk-catalogs/spicy-regs/current.json#federated_irs_election_finance",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "by_hand": true,
+            "format": "parquet",
+            "sha256": "e842131c5aee9e4724ec08e5fa1322c142e386e8ef18e1aec09b3c7d0c0dceef",
+            "mirror_key": "raw/dad_data_mirrors/e842131c5aee9e4724ec08e5fa1322c142e386e8ef18e1aec09b3c7d0c0dceef/federated_irs_election_finance.parquet"
+          }
+        }
+      ]
+    }
+  ],
+  "schema": [
+    {
+      "id": "federated_irs_election_finance",
+      "name": "federated_irs_election_finance",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
+      "quality": [
+        {"id": "rows", "type": "library", "metric": "rowCount", "mustBeGreaterOrEqualTo": 100, "description": "At least 100 EIN-year-stream rows."}
+      ],
+      "properties": [
+        {"name": "ein", "logicalType": "string", "physicalType": "Utf8", "logicalTypeOptions": {"pattern": "^[0-9]{9}$"}, "description": "Nine-digit IRS Employer Identification Number (digits only).", "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "tax_year", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1998}, "description": "Tax year (Form 990) or reporting calendar year (Form 8872 / 527 schedules).", "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "record_stream", "logicalType": "string", "physicalType": "Utf8", "logicalTypeOptions": {"pattern": "^(irs990_civic|irs527_political)$"}, "description": "Stream distinguishing curated 501(c) civic/election charities (irs990_civic) from IRC Section 527 political organizations (irs527_political).", "required": true, "primaryKey": true, "primaryKeyPosition": 3},
+        {"name": "org_name", "logicalType": "string", "physicalType": "Utf8", "description": "Organization name as reported to the IRS (never an individual donor or officer name).", "required": true},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "transformLogic": "raw.state_abbr"},
+        {"name": "seed_tier", "logicalType": "string", "physicalType": "Utf8", "logicalTypeOptions": {"pattern": "^(anchor_election_funder|curated_civic_ntee|irs527_political)$"}, "description": "Deterministic allowlist cohort that admitted this EIN.", "required": true},
+        {"name": "subsection_code", "logicalType": "string", "physicalType": "Utf8", "description": "IRS exempt subsection code (such as '03', '04', or '527')."},
+        {"name": "ntee_code", "logicalType": "string", "physicalType": "Utf8", "description": "IRS EO BMF National Taxonomy of Exempt Entities (NTEE) classification code."},
+        {"name": "bmf_revenue_usd", "logicalType": "number", "physicalType": "Float64", "description": "IRS EO BMF latest reported organization revenue (USD)."},
+        {"name": "bmf_asset_usd", "logicalType": "number", "physicalType": "Float64", "description": "IRS EO BMF latest reported organization assets (USD)."},
+        {"name": "form990_return_type", "logicalType": "string", "physicalType": "Utf8", "description": "Form 990 return type (such as '990', '990EZ', or '990PF')."},
+        {"name": "form990_submission_year", "logicalType": "integer", "physicalType": "Int64", "description": "Latest IRS e-file submission year selected for this (ein, tax_year)."},
+        {"name": "form990_revenue_usd", "logicalType": "number", "physicalType": "Float64", "description": "Form 990 total revenue reported on the selected return (USD)."},
+        {"name": "form990_expenses_usd", "logicalType": "number", "physicalType": "Float64", "description": "Form 990 total expenses reported on the selected return (USD)."},
+        {"name": "form990_grants_paid_usd", "logicalType": "number", "physicalType": "Float64", "description": "Form 990 total grants paid reported on the selected return (USD)."},
+        {"name": "form990_schedule_i_grant_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Count of Schedule I grant rows on the selected Form 990 return."},
+        {"name": "form990_schedule_i_cash_usd", "logicalType": "number", "physicalType": "Float64", "description": "Sum of Schedule I cash grant dollars on the selected Form 990 return (USD)."},
+        {"name": "form990_schedule_i_noncash_usd", "logicalType": "number", "physicalType": "Float64", "description": "Sum of Schedule I non-cash assistance dollars on the selected Form 990 return (USD)."},
+        {"name": "form8871_filing_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Count of distinct IRS Form 8871 political-organization notices filed by this EIN."},
+        {"name": "form8872_filing_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Count of IRS Form 8872 periodic reports filed by this EIN in tax_year."},
+        {"name": "form8872_sched_a_reported_usd", "logicalType": "number", "physicalType": "Float64", "description": "Sum of Form 8872 reported Schedule A contribution totals in tax_year (USD)."},
+        {"name": "form8872_sched_b_reported_usd", "logicalType": "number", "physicalType": "Float64", "description": "Sum of Form 8872 reported Schedule B expenditure totals in tax_year (USD)."},
+        {"name": "irs527_contrib_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Count of itemized Section 527 Schedule A contribution records aggregated for this EIN and year."},
+        {"name": "irs527_contrib_usd", "logicalType": "number", "physicalType": "Float64", "description": "Pre-aggregated sum of Section 527 Schedule A contributions for this EIN and year (USD)."},
+        {"name": "irs527_expend_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Count of itemized Section 527 Schedule B expenditure records aggregated for this EIN and year."},
+        {"name": "irs527_expend_usd", "logicalType": "number", "physicalType": "Float64", "description": "Pre-aggregated sum of Section 527 Schedule B expenditures for this EIN and year (USD)."}
+      ]
+    }
+  ]
+}
