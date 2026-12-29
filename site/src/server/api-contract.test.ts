@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import http from 'node:http';
 import test, { after, before } from 'node:test';
 import { createApp } from '../server.js';
-import { DATA_LIBRARY_THEMES, ELECTION_RECORD_TABLES, TOPIC_COMPANION_TABLES, WAIT_TIME_COMPANION_TABLES, companionAliasesForCounty, companionAliasesForState } from './topics.js';
+import { DATA_LIBRARY_THEMES, TOPIC_COMPANION_TABLES, WAIT_TIME_COMPANION_TABLES, companionAliasesForCounty, companionAliasesForState } from './topics.js';
 import type { DataLibraryResponse, TopicDetailResponse } from './types.js';
 
 let server: http.Server;
@@ -144,8 +145,9 @@ test('The data library lists every catalog table, each with a page and a downloa
   assert.ok(library.themes.length >= 6);
 
   const liveAliases = new Set(library.tables.map((t) => t.alias));
-  // Only the staged election records may be absent. No response may link to an unpublished table.
-  const pending = new Set<string>(Object.values(ELECTION_RECORD_TABLES).filter((alias) => !liveAliases.has(alias)));
+  // Only a table that the next release adds may be absent. No response may link to an unpublished table.
+  const added = Object.keys(JSON.parse(fs.readFileSync('../catalog.json', 'utf8')).added).map((name) => name.replaceAll('_', '-'));
+  const pending = new Set<string>(added.filter((alias) => !liveAliases.has(alias)));
   const published = (alias: string) => !pending.has(alias);
   for (const theme of DATA_LIBRARY_THEMES) {
     const expected = theme.aliases.filter(published);
