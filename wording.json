@@ -335,7 +335,7 @@
     "limitations": [
       "Covers 22 states where structured election-results feeds are archived, not the whole country.",
       "Total votes sum across contests in each category rather than counting unique voters.",
-      "Check is_certified_complete and source_trust before comparing unofficial election-night snapshots with certified totals."
+      "Complete reporting means every participating precinct reported results for each contest in this row. The election-night reporting flag does not show whether officials certified the results after the canvass."
     ],
     "publishers": [
       "official_enr_and_reports",
@@ -631,6 +631,8 @@
     "limitations": [
       "Counts of certified systems and test labs are for the whole country and are repeated on every state's row. Don't add them up.",
       "States ask for different kinds of audits, so having one says little about how thorough it is.",
+      "The archive counts cover general elections only. A zero means the archive lists no official audit or canvass PDF of that kind. A blank means the records are missing or disagree.",
+      "A zero or blank does not mean the state skipped an audit or canvass.",
       "Some questions were added to the federal survey later. Their columns are empty before that.",
       "State rates are left out when the offices that answered cover too few voters."
     ],
@@ -644,7 +646,9 @@
       "ga_ballots",
       "nc_audits",
       "nm_audits",
-      "ri_audits"
+      "ri_audits",
+      "official_enr_and_reports",
+      "state_county_cvrs"
     ]
   },
   "mart_6_governance_finance_shocks": {
@@ -1330,7 +1334,8 @@
     "limitations": [
       "Covers 42 U.S. states and D.C. where election archives have been indexed so far.",
       "Absence from this table means an archive has not been ingested yet, not that the election office published no public record.",
-      "Official ballot records and third-party mirrors are flagged in separate columns so you can filter by provenance."
+      "Official, civic/academic reference, and third-party ballot records appear here. Civic and academic records share a column with third-party copies.",
+      "The election-night reporting flag shows whether all participating precincts reported results for every archived contest. It does not show whether officials certified the results after the canvass."
     ],
     "publishers": [
       "state_county_cvrs",

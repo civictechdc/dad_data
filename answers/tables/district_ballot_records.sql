@@ -68,7 +68,7 @@ WITH records AS (
          CAST(sum(CAST(ranked_share * ranked_ballots AS DECIMAL(28, 12))) AS DOUBLE) AS ranked_ballots,
          CAST(sum(CAST(ranked_share * exhausted AS DECIMAL(28, 12))) AS DOUBLE) AS exhausted,
          array_sort(array_distinct(flatten(array_agg(sources)))) AS sources,
-         array_distinct(flatten(array_agg(scopes) FILTER (WHERE list = first_list))) AS scopes
+         array_distinct(flatten(array_agg(scopes) FILTER (WHERE list = first_list AND ballots IS NOT NULL))) AS scopes
   FROM chosen
   GROUP BY "Year", congress, cd_geoid, "State_Abbr", first_list
 ), placed AS (

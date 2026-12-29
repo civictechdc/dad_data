@@ -359,6 +359,35 @@ def test_totals_fit_other_years_and_tables(change, found):
     assert [name for name in names if rows[name]] == found
 
 
+@pytest.mark.parametrize(
+    ("rule_id", "latest"), [("not_far_above_before", 1000), ("numbers_still_there", None)]
+)
+def test_mart5_archive_coverage_can_change_without_exempting_survey_counts(
+    tmp_path: Path, rule_id: str, latest: int | None
+) -> None:
+    name = "mart_5_tech_audits_certification"
+    with duckdb.connect() as con:
+        con.execute(
+            f"""
+            CREATE TABLE {name} AS
+            SELECT "Year", 'MN' AS "State_Abbr", n AS eavs_pworker_tot,
+                   n AS silver_official_audit_pdf_count, n AS silver_official_canvass_pdf_count,
+                   n AS silver_official_cvr_jurisdiction_count
+            FROM (VALUES (2020, 1), (2022, 2), (2024, ?)) t("Year", n)
+        """,
+            [latest],
+        )
+        measures = con.table(name).columns
+        columns = [c for c in answers.contract_columns(name) if c["name"] in measures]
+        answers.write_check_tables(con, tmp_path, tables={name: columns})
+        con.read_parquet(str(tmp_path / "numbers_by_state.parquet")).create_view("numbers_by_state")
+        con.execute("""CREATE TABLE checked_answers (
+            rule VARCHAR, "table" VARCHAR, years VARCHAR, state_abbr VARCHAR, item VARCHAR)""")
+        [rule] = [r for r in row_rules("numbers_by_state") if r["id"] == rule_id]
+        rows = row_rule(rule)["rows"].replace("${object}", "numbers_by_state")
+        assert con.sql(f"SELECT item FROM ({rows})").fetchall() == [("eavs_pworker_tot",)]
+
+
 @pytest.mark.parametrize(("times", "found"), [(1, 0), (0.001, 1), (100, 1)])
 def test_a_state_that_files_in_thousands_is_found(times, found):
     con = duckdb.connect()

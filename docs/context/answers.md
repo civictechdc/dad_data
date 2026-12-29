@@ -1,7 +1,7 @@
 # Answers Pod Brief (`docs/context/answers.md`)
 
 - **Owned paths:** `answers.py`, `answers/checked_answers.csv`, `answers/sources.json`, `answers/limits.json`, `answers/tables/`, `answers/contracts/`, `answers.ddk.json`, `columns.json`, `plain_words.json`, `wording.json`, `expected_changes.json`, `scripts/run_check_tests.py`, `tests/test_answers.py`, `tests/test_answer_tables.py`, `tests/test_answer_rules.py`, `tests/test_row_rules.py`, `tests/test_known_errors.py`, `tests/test_answer_guards.py`, `tests/test_district_spine_s2.py`, `tests/test_election_vendor_payments.py`
-- **Last verified commit:** `4e3222c` (2026-12-28)
+- **Last verified commit:** `e95108f` (2026-12-28) for Silver coverage and district ballots
 - **Expert pod:** `expert-answers`
 - **Related briefs:** [INDEX.md](INDEX.md) · [TRADEOFFS.md](TRADEOFFS.md) · [ingestion.md](ingestion.md) · [quality-publish.md](quality-publish.md) · [site.md](site.md)
 
@@ -10,7 +10,7 @@
 `answers.py` (917L) compiles SQL under `answers/tables/` (127 files), metadata in `answers/sources.json` (3,976L, 159 entries), and contracts under `answers/contracts/` (35 files) into a single DocSpec job writing Parquet tables to `out/answers/`.
 When every table builds from every source and passes rules, `answers.py` writes `out/answers/finished.json` containing table checksums and a code checksum so `publish.py` can verify completeness.
 `--allow-missing` lets CI (`check.yml`) verify SQL syntax on public sources while leaving private-source columns empty (skipping strict rule failures on absent inputs).
-Human-readable metadata lives in three JSON catalogs: `columns.json` (1,213L), `plain_words.json` (1,417L), and `wording.json` (1,377L); `expected_changes.json` authorizes checksum-scoped diffs for `publish.py`.
+`publish.py` reads visitor copy from `columns.json`, `plain_words.json` and `wording.json`. Each approved change in `expected_changes.json` applies to specific file checksums.
 `scripts/run_check_tests.py` (645L) plants synthetic errors into a DuckDB panel to prove survey check SQL catches known defect classes without relying on real-world data alone.
 `answers/limits.json` pins `compute_threads: 1` (8 GiB memory/scratch, `batch_rows: 8192`) for deterministic, low-RAM answer builds.
 
@@ -31,7 +31,7 @@ Human-readable metadata lives in three JSON catalogs: `columns.json` (1,213L), `
 - `answers.ddk.json` (45L, 35 artifacts) — DDK manifest checked in CI (`ddk check answers.ddk.json`).
 - `scripts/run_check_tests.py:evaluate_checks` & `scripts/run_check_tests.py:PlantedError` — synthetic DuckDB fault-injection harness verifying survey rules catch planted bugs.
 - `answers/sources.json` (3,976L, 159 entries) — maps answer table inputs to source contracts and schemas.
-- `columns.json` (1,213L), `plain_words.json` (1,417L), `wording.json` (1,377L) — visitor-facing descriptions, plain-language rewrites, warnings, and publisher attribution consumed by `publish.py`.
+- `publish.py:add_sources` takes public warnings and publisher keys from `wording.json` and looks up credits and license terms in `publishers.json`.
 - `expected_changes.json` (1L when empty) — checksum-pinned `ddk compare --accept` overrides; clear after publishing.
 
 ## Invariants & Gotchas
@@ -40,6 +40,8 @@ Human-readable metadata lives in three JSON catalogs: `columns.json` (1,213L), `
 - **`finished.json` integrity gate:** Rebuilding a single table or editing code without running a full build invalidates `finished.json` and causes `publish.py` (including rehearsals) to fail closed.
 - **Deterministic single-threaded build:** Keep `answers/limits.json` at `compute_threads: 1` unless full reproducibility and peak-RAM measurements pass on CI (`ubuntu-latest`, 45m cap).
 - **Visitor copy lives in JSON catalogs, not `site/`:** New tables require entries in `wording.json` (and `columns.json` if contracts omit column descriptions); `plain_words.json` maps old contract text -> plain words so updated contract text publishes verbatim.
+- **General election archives.** Coverage varies by election, so `answers/contracts/numbers_by_state.json` excludes the three archive counts in `mart_5_tech_audits_certification` from `not_far_above_before` and `numbers_still_there`. The survey counts still get both checks.
+- **District ballots.** Only rows with general ballots determine contest scope in `answers/tables/district_ballot_records.sql`. A county can still contribute ranked ballots separately. `tests/test_silver_gold_wave_g2.py` covers district totals and public archive warnings.
 - **`expected_changes.json` must stay scoped:** Always bind `base` and `file` SHA-256 hashes (and `group` when restricted to one state/year) and reset `expected_changes.json` after publishing.
 - **Contract count parity:** Every table artifact in `answers.ddk.json` (35) matches `answers/contracts/` (35).
 - **Error-placement invariants:** Keep CTE names lowercase (`[a-z]\w*`) in `answers/tables/known_errors.sql` so `answers.py:table_step` discovers leaf sources, normalize `code(scope)`, keep exact `array_has(string_to_array(marks, ';'), 'answers_lost')` spelling for `tests/test_corrections.py:MARKS`, exclude `NULL` `marks`, never escalate empty-`places` local errata (or `level='county_total'` / municipal-board / merged-city overrides like VA `51515->51019`) to `answers/tables/state_errors.sql` or `is_whole_county=true`, and keep `true AS any_error` on `answers/tables/county_errors.sql` / `answers/tables/office_errors.sql` for `mart_9_vcu_jurisdictions.sql` parity.

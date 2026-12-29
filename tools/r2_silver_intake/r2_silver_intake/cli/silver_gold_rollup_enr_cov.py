@@ -346,11 +346,12 @@ def _build_enr_rollup(
             CAST(SUM(votes) AS BIGINT) AS total_votes,
             CAST(COUNT(DISTINCT contest_key) AS BIGINT) AS n_contests,
             -- Keep a matched pair from the largest incomplete contest, if any.
-            -- Independent maxima can hide a shortfall and mislead Gate 8.
+            -- For equally large incomplete contests, show the biggest reporting gap.
             FIRST(precincts_participating ORDER BY fully_reported, precincts_participating DESC)
                 AS precincts_participating,
             FIRST(precincts_reported ORDER BY fully_reported, precincts_participating DESC,
-                  precincts_reported DESC) AS precincts_reported,
+                  CASE WHEN fully_reported THEN -precincts_reported ELSE precincts_reported END
+                  NULLS LAST) AS precincts_reported,
             BOOL_AND(fully_reported) AS is_certified_complete,
             CAST(COUNT(DISTINCT source_r2_key) AS BIGINT) AS source_r2_key_count
         FROM _enr_clean

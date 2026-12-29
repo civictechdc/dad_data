@@ -6,83 +6,24 @@ import json
 from pathlib import Path
 from typing import Any
 
+import duckdb
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
 from r2_silver_intake.cli import build_silver_gold_rollups as mod
-from r2_silver_intake.cli.silver_gold_rollup_enr_cov import _build_coverage_rollup
+from r2_silver_intake.cli.silver_gold_rollup_enr_cov import (
+    _build_coverage_rollup,
+    _build_enr_rollup,
+    _build_pdf_summary_agg,
+)
 from r2_silver_intake.cli.silver_gold_rollup_schemas import _TRUST_TO_LANE
+from r2_silver_intake.intake.adapters import CVR_CANONICAL_ARROW_SCHEMA as CVR_SCHEMA
+from r2_silver_intake.intake.adapters import ELECTION_RESULTS_ARROW_SCHEMA as ENR_SCHEMA
+from r2_silver_intake.intake.adapters import PDF_DOCUMENT_SUMMARY_ARROW_SCHEMA as PDF_SUMMARY_SCHEMA
 from r2_silver_intake.intake.gold_bridge import VALID_SOURCE_TRUST_VALUES
 
-CVR_SCHEMA = pa.schema(
-    [
-        ("vendor_format", pa.string()),
-        ("source_r2_key", pa.string()),
-        ("source_sha256", pa.string()),
-        ("source_trust", pa.string()),
-        ("reconciled_vs_official", pa.bool_()),
-        ("jurisdiction_name", pa.string()),
-        ("election_label", pa.string()),
-        ("precinct_name", pa.string()),
-        ("ballot_type", pa.string()),
-        ("contest_name", pa.string()),
-        ("selection_name", pa.string()),
-        ("party", pa.string()),
-        ("is_overvote", pa.bool_()),
-        ("is_undervote", pa.bool_()),
-        ("is_writein", pa.bool_()),
-        ("votes", pa.int64()),
-    ]
-)
-
-ENR_SCHEMA = pa.schema(
-    [
-        ("vendor", pa.string()),
-        ("source_r2_key", pa.string()),
-        ("source_sha256", pa.string()),
-        ("source_trust", pa.string()),
-        ("election_name", pa.string()),
-        ("election_date", pa.string()),
-        ("state_abbr", pa.string()),
-        ("jurisdiction_name", pa.string()),
-        ("precinct_name", pa.string()),
-        ("contest_id", pa.string()),
-        ("contest_name", pa.string()),
-        ("contest_type", pa.string()),
-        ("vote_for", pa.int64()),
-        ("choice_id", pa.string()),
-        ("choice_name", pa.string()),
-        ("party", pa.string()),
-        ("vote_type", pa.string()),
-        ("votes", pa.int64()),
-        ("precincts_participating", pa.int64()),
-        ("precincts_reported", pa.int64()),
-        ("vendor_total_votes", pa.int64()),
-        ("is_virtual_precinct", pa.bool_()),
-        ("jurisdiction_level", pa.string()),
-        ("is_summary", pa.bool_()),
-    ]
-)
-
-PDF_SUMMARY_SCHEMA = pa.schema(
-    [
-        ("source_r2_key", pa.string()),
-        ("source_sha256", pa.string()),
-        ("source_group", pa.string()),
-        ("source_trust", pa.string()),
-        ("doc_category", pa.string()),
-        ("page_count", pa.int64()),
-        ("extracted_pages", pa.int64()),
-        ("mean_chars_per_page", pa.float64()),
-        ("needs_ocr", pa.bool_()),
-        ("pii_flagged", pa.bool_()),
-        ("detected_years_json", pa.string()),
-        ("table_rows_extracted", pa.int64()),
-        ("title_preview", pa.string()),
-        ("extractor_tool", pa.string()),
-    ]
-)
+PrecinctPair = tuple[int | None, int | None]
 
 
 def _cvr_row(**overrides: Any) -> dict[str, Any]:
@@ -779,6 +720,46 @@ def test_end_to_end_synthetic_and_determinism(tmp_path: Path) -> None:
     assert mi_cov["official_canvass_pdf_count"] == 1
     assert m_a["metrics"]["nationscape_rows_excluded"] == 1
     assert m_a["metrics"]["pdf_dups_removed"] == 1
+
+
+@pytest.mark.parametrize(
+    ("contests", "expected"),
+    [
+        ([(100, 95), (100, 40), (50, 5)], (100, 40)),
+        ([(100, 100), (0, 0)], (0, 0)),
+        ([(100, 100), (None, None)], (None, None)),
+    ],
+)
+def test_incomplete_contest_keeps_its_precinct_pair(
+    tmp_path: Path, contests: list[PrecinctPair], expected: PrecinctPair
+) -> None:
+    path = tmp_path / "results.parquet"
+    rows = [
+        _enr_row(contest_name=f"Race {i}", precincts_participating=total, precincts_reported=count)
+        for i, (total, count) in enumerate(contests)
+    ]
+    pq.write_table(pa.Table.from_pylist(rows, schema=ENR_SCHEMA), path)
+    with duckdb.connect() as con:
+        table, _ = _build_enr_rollup(con, [path])
+    [row] = table.to_pylist()
+    assert row["n_contests"] == len(contests)
+    assert row["is_certified_complete"] is False
+    assert (row["precincts_participating"], row["precincts_reported"]) == expected
+
+
+@pytest.mark.parametrize("category", ["official_election_pdf", ""])
+def test_ambiguous_pdf_path_counts_once_without_a_category(tmp_path: Path, category: str) -> None:
+    path = tmp_path / "reports_summary.parquet"
+    pdf = _pdf_row(
+        source_r2_key="raw/fetched-tier-bc/tier4_serp_mi/mi_eaton_2024g_audit_canvass.pdf",
+        doc_category=category,
+    )
+    pq.write_table(pa.Table.from_pylist([pdf], schema=PDF_SUMMARY_SCHEMA), path)
+    with duckdb.connect() as con:
+        [row], _ = _build_pdf_summary_agg(con, [path])
+    audits, canvasses = row["official_audit_pdf_count"], row["official_canvass_pdf_count"]
+    assert audits == 1
+    assert audits + canvasses == row["official_pdf_doc_count"] == 1
 
 
 def test_coverage_classifies_every_cvr_lane_and_refuses_unknowns() -> None:

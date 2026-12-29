@@ -17,6 +17,7 @@ import pyarrow.parquet as pq
 import pytest
 
 import answers
+import publish
 import read
 
 
@@ -267,6 +268,43 @@ def test_wave_g2a_source_contracts_plan_and_read_offline(tmp_path: Path) -> None
         read.refuse_absent(contract, [(contract["servers"][0], table.column_names)])
         if name == "silver_cvr_ballot_method_rollup":
             assert table["suppression_reason"].null_count > 0
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "enr_ballot_mode_county_summary",
+        "silver_election_data_coverage",
+        "mart_5_tech_audits_certification",
+    ],
+)
+def test_silver_cautions_and_sources_reach_the_catalog(name: str) -> None:
+    words = json.loads((answers.ROOT / "wording.json").read_text())
+    sources = json.loads((answers.ROOT / "publishers.json").read_text())
+    table = publish.described_by(publish.public_contract(name))
+    table.update(contract_object=name, catalog_id=name)
+    record = {"target": {"datasetId": name}}
+    descriptor = {
+        "tables": [table],
+        "extensions": {"urn:ddk:publisher:discovery": {"records": [record]}},
+    }
+    publish.add_sources(descriptor, words, sources)
+    warnings = "\n".join(c["summary"] for c in record["cautions"])
+    assert warnings == table["contract"]["description"]["limitations"]
+    assert "_" not in warnings
+    if name == "mart_5_tech_audits_certification":
+        assert "general election" in warnings and "official audit or canvass PDF" in warnings
+        assert "zero or blank" in warnings and "does not mean the state skipped" in warnings
+        for key in ("official_enr_and_reports", "state_county_cvrs"):
+            source = sources["publishers"][key]
+            assert source["name"] in record["citation"]["text"]
+            license_terms = sources["licenses"][source["license"]]
+            assert (source | {"license": license_terms}) in record["publishers"]
+    else:
+        assert "election-night" in warnings and "precinct" in warnings
+        assert "does not show whether officials certified" in warnings and "canvass" in warnings
+        if name == "silver_election_data_coverage":
+            assert "civic/academic reference" in warnings and "third-party" in warnings
 
 
 def test_wave_g2a_gold_tables_build_and_enforce_quality_gates(tmp_path: Path) -> None:
@@ -547,6 +585,21 @@ def test_wave_g2b_selective_admission_antijoin_scope_and_congress_guard() -> Non
     assert dbr[(2022, "1202")]["under"] is None
     assert dbr[(2022, "1202")]["over"] is None
     assert dbr[(2022, "1202")]["residual"] == 1200.0
+
+
+def test_ranked_only_county_does_not_widen_general_contest_scope() -> None:
+    con = _build_mart8_cvr_db()
+    con.execute(f"CREATE TABLE ballot_records AS {_duck_sql('ballot_records')}")
+    # Harris has federal contests. Give Montague ranked ballots only, with a different scope.
+    con.execute("""
+        UPDATE ballot_records SET ballots = NULL, under = NULL, over = NULL, residual = NULL,
+            ranked_ballots = 1000, exhausted = 25 WHERE place = '48337'
+    """)
+    assert con.execute(f"""
+        SELECT cvr_contest_scope, cvr_ballot_contest_evaluations, cvr_rcv_ballots_cast,
+               cvr_rcv_exhausted_ballots, cvr_observed_vap_share
+        FROM ({_duck_sql("district_ballot_records")}) WHERE cd_geoid = '4813'
+    """).fetchall() == [("top_federal_only", 100000, 1000, 25, 0.6)]
 
 
 def _build_ballot_tables(con: duckdb.DuckDBPyConnection) -> None:
