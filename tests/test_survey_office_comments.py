@@ -16,8 +16,9 @@ CONTRACT = json.loads(
 RULES = {rule["id"]: rule for rule in CONTRACT["schema"][0]["quality"]}
 
 
-def table(*comments: tuple) -> duckdb.DuckDBPyConnection:
-    """The answer table for these comments: year, code, questions, office name and words."""
+def table(*comments: tuple, moved: tuple = ()) -> duckdb.DuckDBPyConnection:
+    """The answer table for these comments: year, code, questions, office name and words. `moved` has the words that our
+    survey table moved: row, question, words, and the row they are on in the government's file."""
     con = duckdb.connect()
     con.execute(
         "CREATE MACRO regexp_like(text, pattern, flags := '') AS regexp_matches(text, pattern, flags)"
@@ -37,7 +38,13 @@ def table(*comments: tuple) -> duckdb.DuckDBPyConnection:
           ('2018|CA|0608100000|SAN MATEO COUNTY|1', 'rej_tot'), ('2018|CA|0608100000|SAN MATEO COUNTY|1', 'rej_us'),
           ('2018|CA|0608100000|SAN MATEO COUNTY|1', 'mail_rej_tot'), (NULL, 'rej_tot')) n (eavs_row_id, question);
         CREATE TABLE survey_unanswered_numbers AS SELECT * FROM (VALUES
-          ('2018|CA|608300000|SANTA BARBARA COUNTY|1', 'mail_rej_tot')) n (eavs_row_id, question)""")
+          ('2018|CA|608300000|SANTA BARBARA COUNTY|1', 'mail_rej_tot')) n (eavs_row_id, question);
+        CREATE TABLE survey_changed_words ("Year" BIGINT, eavs_row_id VARCHAR, question VARCHAR, words VARCHAR, filed_on VARCHAR)""")
+    if moved:
+        con.executemany(
+            "INSERT INTO survey_changed_words VALUES (split_part($1, '|', 1)::BIGINT, $1, $2, $3, $4)",
+            moved,
+        )
     if comments:
         con.executemany("INSERT INTO survey_comments VALUES (?, ?, ?, ?, ?)", comments)
     con.execute(f"CREATE TABLE survey_office_comments AS {duck_sql('survey_office_comments')}")
@@ -62,6 +69,78 @@ def test_a_comment_stands_next_to_the_numbers_it_is_about():
         ),
         ("2018|CA|0608100000|SAN MATEO COUNTY|1", "Mail ballots counted", 0, 0),
         ("2018|CA|608300000|SANTA BARBARA COUNTY|1", "Mail ballots rejected", 0, 1),
+    ]
+
+
+def test_a_comment_on_the_wrong_row_goes_to_the_office_that_wrote_it():
+    mateo, barbara = (
+        "2018|CA|0608100000|SAN MATEO COUNTY|1",
+        "2018|CA|608300000|SANTA BARBARA COUNTY|1",
+    )
+    rows = "SELECT questions, survey_code, eavs_row_id, place_name, numbers_unanswered FROM survey_office_comments ORDER BY 1, 2"
+    # Same (topic, question) C3 / mail_count_com: moves when own is absent, stays put when own is present.
+    moved_c3 = [(barbara, "mail_count_com", "Santa Barbara doesn't count these.", mateo)]
+    absent = [
+        (2018, "0608100000", "C3", "San Mateo", "SANTA BARBARA DOESN'T COUNT THESE."),
+    ]
+    assert table(*absent, moved=moved_c3).sql(rows).fetchall() == [
+        ("C3", "0608300000", barbara, "SANTA BARBARA COUNTY", 0),
+    ]
+    present = [
+        *absent,
+        (2018, "0608300000", "C3", "Santa Barbara", "All of them."),
+    ]
+    assert table(*present, moved=moved_c3).sql(rows).fetchall() == [
+        ("C3", "0608100000", mateo, "SAN MATEO COUNTY", 0),
+        ("C3", "0608300000", barbara, "SANTA BARBARA COUNTY", 0),
+    ]
+    # Also check a comment with unanswered numbers on its owner's row moves with its counts (C4 / mail_rej_com).
+    moved_c4 = [(barbara, "mail_rej_com", "Santa Barbara doesn't count these.", mateo)]
+    c4_comments = [
+        (2018, "0608100000", "C4", "San Mateo", "SANTA BARBARA DOESN'T COUNT THESE."),
+    ]
+    assert table(*c4_comments, moved=moved_c4).sql(rows).fetchall() == [
+        ("C4", "0608300000", barbara, "SANTA BARBARA COUNTY", 1),
+    ]
+
+
+def test_empty_letters_and_ambiguous_moves_do_not_move_or_fan_out():
+    mateo = "2018|CA|0608100000|SAN MATEO COUNTY|1"
+    barbara = "2018|CA|608300000|SANTA BARBARA COUNTY|1"
+    third = "2018|CA|0699900001|OFFICE|1"
+    fourth = "2018|CA|0699900002|OFFICE|1"
+    rows = "SELECT questions, survey_code, eavs_row_id FROM survey_office_comments ORDER BY 1, 2"
+
+    # Punctuation-only comments must not match empty-letters rows.
+    assert table(
+        (2018, "0608100000", "C3", "San Mateo", "..."),
+        moved=((barbara, "mail_count_com", "---", mateo),),
+    ).sql(rows).fetchall() == [
+        ("C3", "0608100000", mateo),
+    ]
+
+    # 1-to-many: one source comment claimed by two owners must neither fan out nor move.
+    assert table(
+        (2018, "0608100000", "C3", "San Mateo", "Same note."),
+        moved=(
+            (barbara, "mail_count_com", "Same note.", mateo),
+            (third, "mail_count_com", "Same note.", mateo),
+        ),
+    ).sql(rows).fetchall() == [
+        ("C3", "0608100000", mateo),
+    ]
+
+    # Many-to-1: two source comments targeting the same (Year, own_code, questions) must not collide.
+    assert table(
+        (2018, "0608100000", "C3", "San Mateo", "Note A."),
+        (2018, "0699900002", "C3", "Other", "Note B."),
+        moved=(
+            (barbara, "mail_count_com", "Note A.", mateo),
+            (barbara, "mail_count_com", "Note B.", fourth),
+        ),
+    ).sql(rows).fetchall() == [
+        ("C3", "0608100000", mateo),
+        ("C3", "0699900002", fourth),
     ]
 
 
@@ -240,16 +319,82 @@ def test_a_state_whose_offices_are_not_found_breaks_the_rule():
     assert broken(table(*known, *unknown[:140]), "offices_are_found") == 0
 
 
+@pytest.mark.parametrize(("moved_down", "found"), [(6, 1), (5, 0)])
+def test_a_list_of_comments_on_the_wrong_rows_breaks_the_rule(moved_down, found):
+    """Each office names its own township, and in one year some of them stand one row too low."""
+    comments = [
+        (
+            year,
+            f"06999{n + (year == 2020 and n < 2 * moved_down):05}",
+            "F1",
+            "Office",
+            f"Includes township {n}",
+        )
+        for year in (2018, 2020, 2022)
+        for n in range(0, 40, 2)
+    ]
+    assert broken(table(*comments), "comments_stand_at_their_office") == found
+
+
 def test_every_topic_names_numbers_that_the_survey_table_has_and_no_question_has_two():
     con = duckdb.connect()
     topics = con.sql(f"FROM read_csv('{ASSETS / 'survey_comment_topics.csv'}')").fetchall()
     survey = json.loads((answers.ROOT / "sources" / "timeseries.json").read_text())
     names = {column["name"] for column in survey["schema"][0]["properties"]}
-    for first, last, questions, topic, numbers in topics:
+    filed_words = json.loads((answers.ROOT / "sources" / "survey_filed_words.json").read_text())
+    all_comments = {
+        col
+        for col in filed_words["servers"][0]["customProperties"][0]["value"]["stack"]["question"]
+        if col.endswith("_com") and col != "generalcomments_com"
+    }
+    survey_comments = json.loads((answers.ROOT / "sources" / "survey_comments.json").read_text())
+    comments_by_year: dict[int, set[str]] = {}
+    for server in survey_comments["servers"]:
+        val = server["customProperties"][0]["value"]
+        yr = val["add"]["year"]
+        for field in val["stack"]["field"]:
+            norm = re.sub(r"^Q", "", field)
+            norm = re.sub(r"_?Comments?$", "", norm).rstrip("_")
+            norm = re.sub(r"^([A-F])(\d+)_(?:[A-F])?(\d+)$", r"\1\2 to \1\3", norm)
+            norm = {
+                "B4567": "B4 to B7",
+                "B9101112": "B9 to B12",
+                "B15161718": "B15 to B18",
+            }.get(norm, norm)
+            comments_by_year.setdefault(yr, set()).add(norm)
+    mapped_comments = set()
+    for first, last, questions, topic, numbers, comment_col in topics:
         assert first <= last and topic, questions
         for pattern in (numbers or "").split(";"):
             found = [name for name in names if re.fullmatch(pattern.replace("*", ".*"), name)]
             assert found or not pattern, f"{questions} {first}: {pattern}"
+        if comment_col:
+            assert comment_col in all_comments, f"{questions} {first}: {comment_col}"
+            mapped_comments.add(comment_col)
+            for yr in range(first, last + 1, 2):
+                assert questions in comments_by_year[yr], f"{yr} {questions}: {comment_col}"
+    assert mapped_comments == all_comments
     for year in range(2010, 2026, 2):
         named = [questions for first, last, questions, *_ in topics if first <= year <= last]
         assert len(named) == len(set(named)), year
+        cols = [
+            comment_col
+            for first, last, _, _, _, comment_col in topics
+            if first <= year <= last and comment_col
+        ]
+        assert len(cols) == len(set(cols)), year
+    # Every non-general *_com column in survey_moved_rows.csv must map in its row's year.
+    moved_rows = con.sql(
+        f"FROM read_csv('{answers.ROOT / 'sources' / 'survey_moved_rows.csv'}')"
+    ).fetchall()
+    for eavs_row_id, numbers_are_on, columns in moved_rows:
+        yr = int((eavs_row_id or numbers_are_on).split("|")[0])
+        for col in (columns or "").split(";"):
+            col = col.lstrip("!")
+            if col.endswith("_com") and col != "generalcomments_com":
+                hits = [
+                    questions
+                    for first, last, questions, _, _, comment_col in topics
+                    if first <= yr <= last and comment_col == col
+                ]
+                assert len(hits) == 1, f"{yr} {col}: {hits}"

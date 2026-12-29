@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "Which offices have their answers on another office's row in the government's 2004 to 2024 file, and for which questions. The file was made by joining tables on their row order. Where one table sorted the places another way, a run of places holds each other's numbers.",
-    "limitations": "Found by comparing the file with the government's own files for each year, with the states' files and with the same office's other years. Some may still be missing. survey_changed_values gives the evidence for each number that moved."
+    "limitations": "Found by comparing the file with the government's own files for each year, with the states' files and with the same office's other years. Some may still be missing. survey_changed_values gives the evidence for each number that moved, and survey_changed_words for each answer in words."
   },
   "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://github.com/civictechdc/dad_data/blob/main/sources/survey_moved_rows.csv"}],
   "servers": [
@@ -28,7 +28,7 @@
       "properties": [
         {"name": "place_in_list", "logicalType": "integer", "physicalType": "Int64", "description": "The row's place in the list, with 1 for the first row under the heading.", "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "whole(raw.line)"},
         {"name": "eavs_row_id", "logicalType": "string", "physicalType": "Utf8", "description": "The office's own row. Empty where the number on the other row can't be given to an office, so it is dropped."},
-        {"name": "numbers_are_on", "logicalType": "string", "physicalType": "Utf8", "description": "The row that has this office's answers. Empty where the file lost them."},
+        {"name": "numbers_are_on", "logicalType": "string", "physicalType": "Utf8", "description": "The row that has this office's answers. Empty where the file doesn't have them."},
         {"name": "columns", "logicalType": "string", "physicalType": "Utf8", "description": "The questions, by the survey's own names, with `;` between them. `regist_*` stands for every name that starts with `regist_`, and one with a `!` in front stayed on its own row.", "required": true}
       ]
     }

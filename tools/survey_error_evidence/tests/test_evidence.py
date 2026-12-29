@@ -274,7 +274,7 @@ def test_moved_rows_schema() -> None:
     assert len(df) > 3700
     assert (df["columns"].str.strip() == "").sum() == 0
     assert (df["eavs_row_id"] == "").sum() == 7
-    assert (df["numbers_are_on"] == "").sum() == 38
+    assert (df["numbers_are_on"] == "").sum() == 48
 
     five_part_re = re.compile(r"\A\d{4}\|[A-Z]{2}\|[^|\r\n]+\|[^|\r\n]+\|[^|\r\n]+\Z")
     for col in ("eavs_row_id", "numbers_are_on"):

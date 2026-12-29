@@ -42,11 +42,12 @@ FILED = [
     ("2020", "WI", "77300", "TOWN OF STETTIN - MARATHON COUNTY", {}),
     ("2020", "ME", "2300000000", "UOCAVA-ME", {}),
 ]
-# The answers in words, by line of the file. The first two offices have each other's comments too.
+# The answers in words, by line of the file. The first two offices have each other's comments too. Able wrote the same in 2016.
 WORDS = [
     (1, "turnout_com", "N/A"),
     (2, "turnout_com", "Able counts by hand"),
     (3, "turnout_com", "None"),
+    (5, "turnout_com", "Able counts by hand!"),
 ]
 # The comments in the government's file for one year alone, where Able's stands on its own row.
 COMMENTS = (
@@ -117,15 +118,24 @@ def project():
 CHANGES = ["survey_changed_values", "survey_changed_words", "survey_missing_answers"]
 
 
-def build(project, folder: Path, made=CHANGES, moved=MOVED, sums=SUMS, zeros=ZEROS):
+def build(
+    project,
+    folder: Path,
+    made=CHANGES,
+    moved=MOVED,
+    sums=SUMS,
+    zeros=ZEROS,
+    filed=FILED,
+    words=WORDS,
+):
     """Every table that starts from the government's file, and the rows that break a rule."""
     offices, given = [], []
-    for line, (year, state, code, name, found) in enumerate(FILED, start=1):
+    for line, (year, state, code, name, found) in enumerate(filed, start=1):
         offices.append((line, year, state, code, name))
         given += [(line, question, value) for question, value in found.items()]
     raw = {
         "survey_filed": ("line question value", given),
-        "survey_filed_words": ("line question value", WORDS),
+        "survey_filed_words": ("line question value", words),
         "survey_offices": ("line year state_abbr fipscode jurisdiction_name", offices),
         "survey_moved_rows": ("line eavs_row_id numbers_are_on columns", numbered(moved)),
         "survey_added_up_again": ("year state total parts", sums),
@@ -210,6 +220,7 @@ def test_the_published_table_has_a_column_for_each_question(built) -> None:
         (AUTAUGA, "pworker_tot"): 2.5,
         # The words move with the numbers. "None" is an answer, and N/A isn't.
         (ABLE, "turnout_com"): "Able counts by hand",
+        (EARLIER_ABLE, "turnout_com"): "Able counts by hand!",
         (CHARLIE, "turnout_com"): "None",
     }
     assert (
@@ -292,14 +303,48 @@ def test_each_moved_text_says_where_it_was_and_whose_it_is(built) -> None:
         BAKER: ("turnout_com", "Able counts by hand", None, ABLE, ABLE),
     }
     assert changed[ABLE]["evidence"] == (
-        "The federal file has this office's words on the row of Baker. "
+        "The federal file has this office's words on the row of Baker, the next one. "
         "That row also has 1 of this office's numbers. "
+        "The federal file has the same words on this office's own row in other answers (2016). "
         "The federal file for 2018 alone has the words on this office's row."
     )
     assert changed[BAKER]["evidence"] == (
         "The words on this office's row belong to Able. "
         "This office's own answers are on the row of Able, which has no words here. "
         "That row also has 1 of this office's numbers."
+    )
+
+
+@pytest.mark.parametrize("towns", [3, 8])
+def test_words_move_without_numbers_only_with_another_reason(project, tmp_path, towns) -> None:
+    """All towns have their comments one row too low. For a few of them that can be chance."""
+    ids = [f"2010|ME|23001{n:05}|TOWN {n}|1" for n in range(1, towns + 1)]
+    tables, broken = build(
+        project,
+        tmp_path,
+        moved=[*MOVED, *zip(ids, [*ids[1:], None], ["sdr_com"] * towns, strict=True)],
+        filed=[*FILED, *(("2010", "ME", *town.split("|")[2:4], {}) for town in ids)],
+        words=[
+            *WORDS,
+            *((len(FILED) + n, "sdr_com", f"Town {n - 1}") for n in range(2, towns + 1)),
+        ],
+    )
+    if towns == 3:
+        assert broken.keys() == {"survey_changed_words_shown_whose_they_are"}
+        return
+    assert not broken
+    evidence = {
+        row["eavs_row_id"]: row["evidence"]
+        for row in tables["survey_changed_words"]
+        if row["question"] == "sdr_com"
+    }
+    assert evidence[ids[0]] == (
+        "The federal file has this office's words on the row of Town 2, the next one. "
+        "For 6 more offices of the state, this question's answers are on another row too."
+    )
+    assert evidence[ids[-1]] == (
+        "The words on this office's row belong to Town 7. "
+        "If this office wrote an answer of its own, the federal file doesn't have it."
     )
 
 

@@ -3925,6 +3925,22 @@
       "regupd_stagncy": "number"
     }
   },
+  "survey_changed_words": {
+    "files": [
+      "survey_changed_words.parquet"
+    ],
+    "keys": [
+      "eavs_row_id",
+      "question"
+    ],
+    "columns": {
+      "eavs_row_id": "text",
+      "Year": "year",
+      "question": "text",
+      "words": "text",
+      "filed_on": "text"
+    }
+  },
   "survey_comments": {
     "files": [
       "survey_comments.parquet"
@@ -3949,7 +3965,8 @@
       "last_year": "year",
       "questions": "text",
       "topic": "text",
-      "numbers": "text"
+      "numbers": "text",
+      "comments": "text"
     }
   },
   "corrections": {
