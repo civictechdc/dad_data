@@ -1,0 +1,66 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:state_election_legislation",
+  "version": "1.0.0",
+  "name": "Election legislation counts by jurisdiction and year (LegiScan and NCSL)",
+  "status": "active",
+  "description": {
+    "purpose": "Annual state and federal election-related bills, enactments, rollcall votes, sponsor-party totals, and 2025-2026 bill-text index counts from LegiScan GAITS Pro (2007-2027, CC BY 4.0) placed transparently alongside National Conference of State Legislatures (NCSL, 2001-2026) bill counts.",
+    "limitations": "LegiScan counts reflect keyword and subject-filtered election legislation from LegiScan GAITS Pro sessions under CC BY 4.0 attribution; NCSL counts reflect expert-curated state election bills compiled by Joseph Loffredo and leave out federal Congress. The two series use different inclusion criteria and session-year definitions, so both counts and their explicit difference are shown side by side without dropping unmatched years or sessions or coercing missing counts to zero. Federal Congress rows (LegiScan state_id = 52) set State_Abbr to NULL, jurisdiction_code to 'US', and is_federal_congress to TRUE."
+  },
+  "schema": [
+    {
+      "id": "state_election_legislation",
+      "name": "state_election_legislation",
+      "physicalName": "state_election_legislation.parquet",
+      "logicalType": "object",
+      "physicalType": "parquet",
+      "dataGranularityDescription": "One U.S. state, D.C., or federal Congress ('US') in one legislative year.",
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "jurisdiction_code", "logicalType": "string", "physicalType": "Utf8", "logicalTypeOptions": {"pattern": "^[A-Z]{2}$"}, "description": "Two-letter jurisdiction code: state/D.C. postal code or 'US' for federal Congress.", "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/State_Abbr.json"}], "description": "Two-letter state or D.C. postal code; NULL for federal Congress ('US')."},
+        {"name": "is_federal_congress", "logicalType": "boolean", "physicalType": "Boolean", "description": "True for federal U.S. Congress rows (LegiScan state_id = 52, jurisdiction_code = 'US', State_Abbr = NULL).", "required": true},
+        {"name": "legiscan_session_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Distinct LegiScan legislative sessions with election bills starting in this year."},
+        {"name": "legiscan_bill_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Election-related bills identified in LegiScan GAITS Pro for this jurisdiction and year."},
+        {"name": "legiscan_enacted_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "LegiScan election-related bills reaching enacted/passed status (status = 4)."},
+        {"name": "legiscan_rollcall_bill_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "LegiScan election-related bills with at least one recorded rollcall vote."},
+        {"name": "legiscan_html_text_bill_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "LegiScan election-related bills whose latest bill text MIME type is text/html."},
+        {"name": "legiscan_dem_sponsor_bill_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "LegiScan election-related bills with a Democratic primary sponsor."},
+        {"name": "legiscan_rep_sponsor_bill_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "LegiScan election-related bills with a Republican primary sponsor."},
+        {"name": "legiscan_rollcall_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Recorded election-bill rollcall votes in LegiScan for this jurisdiction and year."},
+        {"name": "legiscan_bill_text_doc_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Archived 2025-2026 election bill text documents indexed for this jurisdiction and year."},
+        {"name": "legiscan_bill_text_html_doc_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Archived 2025-2026 election bill text documents stored as non-PDF HTML."},
+        {"name": "ncsl_bill_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "State election bills tracked by NCSL (NULL for federal Congress and uncovered years)."},
+        {"name": "ncsl_enacted_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "State election bills enacted according to NCSL."},
+        {"name": "legiscan_vs_ncsl_bill_diff", "logicalType": "integer", "physicalType": "Int64", "description": "Difference legiscan_bill_count minus ncsl_bill_count where both series report."},
+        {"name": "legiscan_vs_ncsl_enacted_diff", "logicalType": "integer", "physicalType": "Int64", "description": "Difference legiscan_enacted_count minus ncsl_enacted_count where both series report."},
+        {"name": "source_coverage", "logicalType": "string", "physicalType": "Utf8", "description": "Which legislative series cover this (Year, jurisdiction_code) row.", "required": true, "quality": [{"id": "source_coverage:known", "type": "library", "metric": "invalidValues", "arguments": {"validValues": ["both", "legiscan_only", "ncsl_only"]}, "mustBe": 0}]}
+      ],
+      "quality": [
+        {
+          "id": "row_count",
+          "type": "library",
+          "metric": "rowCount",
+          "mustBeGreaterOrEqualTo": 1,
+          "description": "At least one jurisdiction-year row."
+        },
+        {
+          "id": "federal_state_abbr_guard",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE is_federal_congress IS NULL OR upper(coalesce(\"State_Abbr\", '')) = 'US' OR (is_federal_congress AND (\"State_Abbr\" IS NOT NULL OR jurisdiction_code <> 'US')) OR (NOT is_federal_congress AND (\"State_Abbr\" IS NULL OR jurisdiction_code = 'US' OR \"State_Abbr\" <> jurisdiction_code))",
+          "mustBe": 0,
+          "description": "Federal Congress rows must keep State_Abbr NULL and jurisdiction_code = 'US'; state rows must never set jurisdiction_code = 'US'."
+        },
+        {
+          "id": "enacted_within_bills",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE (legiscan_enacted_count IS NOT NULL AND legiscan_enacted_count > legiscan_bill_count) OR (ncsl_enacted_count IS NOT NULL AND ncsl_enacted_count > ncsl_bill_count) OR (legiscan_bill_text_html_doc_count IS NOT NULL AND legiscan_bill_text_html_doc_count > legiscan_bill_text_doc_count)",
+          "mustBe": 0,
+          "description": "Enacted counts and HTML document counts must never exceed their parent totals."
+        }
+      ]
+    }
+  ]
+}

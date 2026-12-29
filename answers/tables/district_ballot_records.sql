@@ -35,7 +35,7 @@ WITH records AS (
   JOIN choices c ON c.choice = 1 AND c."Year" = p."Year" AND c."State_Abbr" = p."State_Abbr" AND c.congress = p.congress
   UNION ALL
   -- Apply the same precedence to the state summary when no district map is available.
-  SELECT 0, CASE r."State_Abbr" WHEN 'DC' THEN '1198' ELSE s.state_fips || '00' END,
+  SELECT 0, CASE WHEN r."State_Abbr" IN ('DC', 'AS', 'GU', 'MP', 'PR', 'VI') THEN s.state_fips || '98' ELSE s.state_fips || '00' END,
          'state_fallback', 'state_fallback', 1.0, false, 1.0, r.*
   FROM records r
   JOIN dim_state s ON s."State_Abbr" = r."State_Abbr"
