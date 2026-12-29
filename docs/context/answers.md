@@ -7,9 +7,9 @@
 
 ## Mental Model
 
-`answers.py` (982L) compiles SQL and job definitions under `answers/tables/` (137 files: 133 `.sql`, 4 `.json`), metadata in `answers/sources.json` (4,170L, 168 entries), and contracts under `answers/contracts/` (44 files; 41 matching `answers/tables/`) into a single DocSpec job writing Parquet tables to `out/answers/`.
+`answers.py` (997L) compiles SQL and job definitions under `answers/tables/` (137 files: 133 `.sql`, 4 `.json`), metadata in `answers/sources.json` (4,170L, 168 entries), and contracts under `answers/contracts/` (44 files; 41 matching `answers/tables/`) into a single DocSpec job writing Parquet tables to `out/answers/`.
 When every table builds from every source and passes rules, `answers.py` writes `out/answers/finished.json` containing table checksums and a code checksum so `publish.py` can verify completeness.
-`--allow-missing` lets CI (`check.yml`) verify SQL syntax on public sources while leaving private-source columns empty (skipping strict rule failures on absent inputs). It names every row that looks wrong, not only 20 for each rule, and leaves out unused reasons. `scripts/new_wrong_rows.py` compares two such lists.
+`--allow-missing` lets CI (`check.yml`) verify SQL syntax on public sources while leaving private-source columns empty (skipping strict rule failures on absent inputs). It names every row that looks wrong, not only 20 for each rule, and leaves out unused reasons. `scripts/new_wrong_rows.py` compares two such lists. It lets a new table be empty while `answers.py:without_files` finds that a file it needs is missing; a table that had rows before may not become empty.
 `publish.py` reads visitor copy from `columns.json`, `plain_words.json`, `questions.json` and `wording.json`. Each approved change in `expected_changes.json` applies to specific file checksums.
 `scripts/run_check_tests.py` (674L) plants synthetic errors into a DuckDB panel to prove survey check SQL catches known defect classes without relying on real-world data alone. `scripts/audit_table_checks.py` (725L) does the same for the three published lists of survey numbers.
 `answers/limits.json` pins `compute_threads: 1` (8 GiB memory/scratch, `batch_rows: 8192`) for deterministic, low-RAM answer builds.
@@ -87,5 +87,5 @@ When every table builds from every source and passes rules, `answers.py` writes 
 ## Refactor Backlog
 
 - **Large metadata file:** `answers/sources.json` (4,170L) is hard to review in diffs — consider verifying schema invariants via a concise validator or grouping cleanly when touching entries.
-- **`answers.py` growth watch (982L):** Keep below ~1,000L; carve recipe assembly vs. verification/checksum helpers if adding new CLI modes.
+- **`answers.py` growth watch (997L):** Keep below ~1,000L; carve recipe assembly vs. verification/checksum helpers if adding new CLI modes.
 - **Test file sizing:** `tests/test_answer_tables.py` (1,821L) is the largest root test file; avoid adding unrelated table suites there when a focused `test_*.py` module fits better.

@@ -232,6 +232,7 @@ export const ELECTION_RECORD_TABLES = {
   methods: 'cvr-county-ballot-method-summary',
   results: 'enr-ballot-mode-county-summary',
   coverage: 'silver-election-data-coverage',
+  comparison: 'stage-reconciliation-county',
 } as const;
 
 export const DATA_LIBRARY_THEMES: CuratedThemeDef[] = [
@@ -325,6 +326,7 @@ export const DATA_LIBRARY_THEMES: CuratedThemeDef[] = [
       'survey-office-comments',
       ELECTION_RECORD_TABLES.results,
       ELECTION_RECORD_TABLES.coverage,
+      ELECTION_RECORD_TABLES.comparison,
     ],
   },
 ];
@@ -366,6 +368,7 @@ export const TOPIC_COMPANION_TABLES: Record<string, string[]> = {
     ELECTION_RECORD_TABLES.marks,
     ELECTION_RECORD_TABLES.methods,
     ELECTION_RECORD_TABLES.results,
+    ELECTION_RECORD_TABLES.comparison,
     'mart-8-cd-rollups-cvr-forensics',
     'mart-9-vcu-jurisdictions',
     'state-cvap-1yr',
@@ -396,6 +399,7 @@ export const TOPIC_COMPANION_TABLES: Record<string, string[]> = {
     'transparency-scorecard-state',
     'transparency-scorecard-jurisdiction',
     ELECTION_RECORD_TABLES.coverage,
+    ELECTION_RECORD_TABLES.comparison,
     'verified-voting-dre-audit-2024-jurisdiction',
     'verified-voting-dre-audit-2024-state',
     'policy-survey',

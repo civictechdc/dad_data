@@ -113,7 +113,7 @@ const electionRecords = Object.entries(catalogSettings.added)
   });
 
 test('Election records appear once in the library and under their published topics, including partial releases', () => {
-  assert.equal(electionRecords.length, 4);
+  assert.equal(electionRecords.length, 5);
   for (const datasets of [electionRecords, ...electionRecords.map((table) => [table]), []]) {
     const catalog = makeCatalog(datasets);
     const expected = datasets.map((d) => d.alias).sort();
