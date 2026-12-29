@@ -1102,6 +1102,16 @@
       "eavs"
     ]
   },
+  "survey_changed_words": {
+    "limitations": [
+      "This lists only the words that we moved to another office. The numbers that we changed are in a table of their own (survey_changed_values).",
+      "The words are the offices' own, spelling mistakes too.",
+      "Most of them are from Maine and New Hampshire in 2012, where the government's file has long runs of towns with each other's answers."
+    ],
+    "publishers": [
+      "eavs"
+    ]
+  },
   "survey_inconsistent_numbers": {
     "limitations": [
       "This lists the conflicts we found. A number that isn't here can still be wrong.",
@@ -1190,7 +1200,7 @@
   "timeseries": {
     "limitations": [
       "Local offices reported these numbers themselves, and some conflict with other records. They are here as reported. The table of inconsistent numbers (survey_inconsistent_numbers) lists the ones we found, with the evidence.",
-      "The government's file has some numbers on the wrong office's row, and it mixes up zeros and missing answers in 2006. We put these right. The table of changed numbers (survey_changed_values) lists each one, with the number as the government has it. A few answers in words were on the wrong row too, and that table doesn't list them yet.",
+      "The government's file has some numbers on the wrong office's row, and it mixes up zeros and missing answers in 2006. We put these right. The table of changed numbers (survey_changed_values) lists each one, with the number as the government has it. A few answers in words were on the wrong row too, and the table of moved words (survey_changed_words) lists those.",
       "An empty cell means the office gave no number. It doesn't mean zero.",
       "In some early years, a zero can also mean that the number is missing.",
       "Questions and definitions change over time, so check a jump before you call it a trend.",

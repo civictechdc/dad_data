@@ -192,6 +192,7 @@
     {"name": "survey_final_answers", "contractId": "urn:dad-data:contract:survey_final_answers", "version": "1.0.0"},
     {"name": "survey_missing_answers", "contractId": "urn:dad-data:contract:survey_missing_answers", "version": "1.0.0"},
     {"name": "survey_changed_values", "contractId": "urn:dad-data:contract:survey_changed_values", "version": "1.0.0"},
+    {"name": "survey_changed_words", "contractId": "urn:dad-data:contract:survey_changed_words", "version": "1.0.0"},
     {"name": "survey_numbers", "contractId": "urn:dad-data:contract:survey_numbers", "version": "1.0.0"},
     {"name": "survey_comments", "contractId": "urn:dad-data:contract:survey_comments", "version": "1.0.0"},
     {"name": "survey_sums", "contractId": "urn:dad-data:contract:survey_sums", "version": "1.0.0"},

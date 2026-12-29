@@ -150,6 +150,7 @@
     "survey-final-answers": {"kind": "dataset", "path": "sources/survey_final_answers.json", "object": "survey_final_answers", "catalogId": "urn:dad-data:dataset:survey_final_answers", "role": "derived", "origin": "rule"},
     "survey-missing-answers": {"kind": "dataset", "path": "sources/survey_missing_answers.json", "object": "survey_missing_answers", "catalogId": "urn:dad-data:dataset:survey_missing_answers", "role": "derived", "origin": "rule"},
     "survey-changed-values": {"kind": "dataset", "path": "sources/survey_changed_values.json", "object": "survey_changed_values", "catalogId": "urn:dad-data:dataset:survey_changed_values", "role": "derived", "origin": "rule"},
+    "survey-changed-words": {"kind": "dataset", "path": "sources/survey_changed_words.json", "object": "survey_changed_words", "catalogId": "urn:dad-data:dataset:survey_changed_words", "role": "derived", "origin": "rule"},
     "survey-numbers": {"kind": "dataset", "path": "sources/survey_numbers.json", "object": "survey_numbers", "catalogId": "urn:dad-data:dataset:survey_numbers", "role": "derived", "origin": "rule"},
     "survey-comments": {"kind": "dataset", "path": "sources/survey_comments.json", "object": "survey_comments", "catalogId": "urn:dad-data:dataset:survey_comments", "role": "source_record", "origin": "publisher"},
     "survey-sums": {"kind": "dataset", "path": "sources/survey_sums.json", "object": "survey_sums", "catalogId": "urn:dad-data:dataset:survey_sums", "role": "derived", "origin": "rule"},
