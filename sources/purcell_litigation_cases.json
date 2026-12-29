@@ -18,7 +18,7 @@
       "customProperties": [{"vendor": "ddk", "property": "build", "value": {"sql": "purcell_litigation_cases.sql", "from": ["democracy_docket_cases", "healthy_elections_cases", "supreme_court_voting_cases", "federal_voting_cases"]}}],
       "quality": [
         {"id": "every_list", "description": "Each of the four lists must have cases.", "type": "sql", "query": "SELECT COUNT(DISTINCT source_feed) FROM ${object}", "mustBe": 4},
-        {"id": "reporter_citations", "description": "Every Supreme Court Database decision has a U.S. Reports citation. The other lists supply none.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT * FROM ${object} WHERE (source_feed = 'scdb_2026_01') <> (nullif(trim(citation_primary), '') IS NOT NULL)) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}
+        {"id": "reporter_citations", "description": "Every Supreme Court Database decision has a U.S. Reports or Supreme Court Reporter citation. The other lists supply none.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT * FROM ${object} WHERE (source_feed = 'scdb_2026_01') <> (nullif(trim(citation_primary), '') IS NOT NULL)) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}
       ],
       "properties": [
         {"name": "case_uid", "logicalType": "string", "physicalType": "Utf8", "description": "Stable unique identifier combining source_feed and case_id.", "required": true},
@@ -44,7 +44,7 @@
         {"name": "topics", "logicalType": "string", "physicalType": "Utf8", "description": "Election or voting-rights topic labels from the source tracker."},
         {"name": "purcell_mentioned_flag", "logicalType": "boolean", "physicalType": "Boolean", "description": "The text mentions the Purcell rule or the case it comes from.", "required": true},
         {"name": "emergency_relief_flag", "logicalType": "boolean", "physicalType": "Boolean", "description": "The text mentions an emergency order, such as a stay or a preliminary injunction.", "required": true},
-        {"name": "citation_primary", "logicalType": "string", "physicalType": "Utf8", "description": "The U.S. Reports citation as printed in the Supreme Court Database, such as 549 U.S. 1. Empty for the other lists."},
+        {"name": "citation_primary", "logicalType": "string", "physicalType": "Utf8", "description": "The U.S. Reports citation as printed in the Supreme Court Database, such as 549 U.S. 1, or the Supreme Court Reporter citation (such as 141 S. Ct. 2321) when U.S. Reports has not yet assigned a volume and page. Empty for the other lists."},
         {"name": "summary_excerpt", "logicalType": "string", "physicalType": "Utf8", "description": "Short plain-text summary or metadata excerpt from the source tracker."},
         {"name": "data_license", "logicalType": "string", "physicalType": "Utf8", "description": "The reuse terms for the original list, as recorded in publishers.json.", "required": true}
       ]
