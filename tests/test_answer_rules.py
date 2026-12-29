@@ -512,3 +512,71 @@ def test_no_two_answers_excuse_the_same_number():
     reasons = answers.given_reasons()
     twice = reasons[reasons.duplicated(["rule", *answers.REASON_LISTS], keep=False)]
     assert twice.empty, twice["line"].tolist()
+
+
+def test_new_2026_companions_do_not_break_eavs_newest_year_or_county_rules(tmp_path):
+    """2026 non-EAVS tables pass check-table rules while EAVS marts stay pinned to 2024."""
+    con = duckdb.connect(config={"threads": 1})
+    states = ["AL", "CA", "FL", "GA", "ME", "NV", "NY", "OH", "PA", "TX", "UT", "WA"]
+    territories = ["AS", "GU", "MP", "PR", "VI"]
+    all_places = states + territories
+    values_sql = ", ".join(f"('{s}')" for s in all_places)
+    con.execute(f"""
+        CREATE TABLE dim_state AS SELECT s AS "State_Abbr" FROM (VALUES {values_sql}) t(s);
+        CREATE TABLE dim_county_2022 AS SELECT * FROM (VALUES
+            ('ME', '23001', 'Androscoggin County'), ('ME', '23005', 'Cumberland County'),
+            ('NV', '32003', 'Clark County'), ('NV', '32031', 'Washoe County'),
+            ('UT', '49035', 'Salt Lake County'), ('UT', '49049', 'Utah County')
+        ) t("State_Abbr", county_fips_2022, county_name);
+        CREATE TABLE mart_1_turnout_residual_votes AS
+            SELECT 2024 AS "Year", "State_Abbr", 100.0 AS eavs_turnout_tot FROM dim_state;
+        CREATE TABLE state_election_legislation AS
+            SELECT 2026 AS "Year", "State_Abbr" AS jurisdiction_code, "State_Abbr",
+                   false AS is_federal_congress, 10 AS legiscan_bill_count
+            FROM dim_state WHERE "State_Abbr" NOT IN ('AS', 'GU', 'MP', 'PR', 'VI')
+            UNION ALL SELECT 2026, 'US', NULL::VARCHAR, true, 50;
+        CREATE TABLE federal_voting_judges_summary AS
+            SELECT 2026 AS "Year", '1' AS federal_circuit, "State_Abbr", 5 AS fjc_voting_cases_filed_count
+            FROM dim_state WHERE "State_Abbr" NOT IN ('AS', 'GU', 'MP', 'VI');
+        CREATE TABLE me_absentee_panel_cohorts AS SELECT 2026 AS "Year", 'ME' AS "State_Abbr",
+            '23005' AS county_fips_2022, '2026-10-01' AS snapshot_date, 'snapshot_trajectory' AS cohort_view,
+            'ACT' AS ballot_status, 'ALL_PARTIES_UNSPLIT' AS party, 'ALL_REASONS_UNSPLIT' AS status_reason,
+            50 AS panel_ballot_records;
+        CREATE TABLE ut_nvra_panel_cohorts AS SELECT 2026 AS "Year", 'UT' AS "State_Abbr",
+            '49035' AS county_fips_2022, '2026-10-01' AS snapshot_date, 'MOVED' AS removal_reason,
+            50 AS panel_removal_records;
+        CREATE TABLE nv_washoe_mail_cure_transit AS SELECT 2026 AS "Year", 'NV' AS "State_Abbr",
+            '32031' AS county_fips_2022, '2026_general' AS election_id, 'cure_status' AS metric_kind,
+            'CURED' AS metric_value, 50 AS ballot_records;
+    """)
+    table_names = [
+        "mart_1_turnout_residual_votes",
+        "state_election_legislation",
+        "federal_voting_judges_summary",
+        "me_absentee_panel_cohorts",
+        "ut_nvra_panel_cohorts",
+        "nv_washoe_mail_cure_transit",
+    ]
+    tables = {}
+    for name in table_names:
+        cols = {row[0] for row in con.execute(f"DESCRIBE {name}").fetchall()}
+        tables[name] = [c for c in answers.contract_columns(name) if c["name"] in cols]
+    answers.write_check_tables(con, tmp_path, tables=tables)
+    con.register("checked_answers", answers.given_reasons())
+    con.read_parquet(str(tmp_path / "numbers_by_state.parquet")).create_view("numbers_by_state")
+    con.read_parquet(str(tmp_path / "values_by_place.parquet")).create_view("values_by_place")
+    assert con.execute(
+        'SELECT count(*) FROM numbers_by_state WHERE "State_Abbr" IS NULL'
+    ).fetchone() == (0,)
+    assert con.execute(
+        'SELECT count(*) FROM values_by_place WHERE "State_Abbr" IS NULL'
+    ).fetchone() == (0,)
+    for rule_id in ("same_newest_year", "every_state_and_year"):
+        [rule] = [r for r in row_rules("numbers_by_state") if r["id"] == rule_id]
+        assert con.execute(rule["query"].replace("${object}", "numbers_by_state")).fetchone() == (
+            0,
+        ), rule_id
+    [every_county] = [r for r in row_rules("values_by_place") if r["id"] == "every_county"]
+    assert con.execute(
+        every_county["query"].replace("${object}", "values_by_place")
+    ).fetchone() == (0,)
