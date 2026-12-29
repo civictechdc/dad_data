@@ -173,22 +173,21 @@ test("a state's rules are the ones in force that year, or none", async () => {
 
 test('sentences about a place are whole, and say how much they rest on', async () => {
   let partial = 0;
-  for (const year of [2024, 2020, 2008]) {
-    for (const s of states) {
-      const state = (await getStateDetail(s.abbr, year))!;
-      for (const m of state.measures) {
-        const where = `${s.abbr} ${year} ${m.key}: ${m.plainSentence}`;
-        assert.doesNotMatch(m.plainSentence, /^None\b|\b1 voters\b|—|undefined|null/, where);
-        assert.notEqual(m.plainSentence, '', where);
-        if (m.peerMedian !== null) assert.ok(m.value === null || Number(/from (\d+) with a number/.exec(m.plainSentence)?.[1]) >= MIN_PEERS, where);
-        const { coverage } = computeStateMetric(store, s.abbr, year, m.key);
-        const covers = m.value !== null && coverage < MIN_FULL_STATE_COVERAGE;
-        assert.equal(/This covers about \d+% of the voters in/.test(m.plainSentence), covers, where);
-        if (covers) partial += 1;
-      }
+  // Every election, because only a rate that covers 80% to 85% of a state's voters says how many it covers.
+  for (const { year, abbr } of everyStateYear()) {
+    const state = (await getStateDetail(abbr, year))!;
+    for (const m of state.measures) {
+      const where = `${abbr} ${year} ${m.key}: ${m.plainSentence}`;
+      assert.doesNotMatch(m.plainSentence, /^None\b|\b1 voters\b|—|undefined|null/, where);
+      assert.notEqual(m.plainSentence, '', where);
+      if (m.peerMedian !== null) assert.ok(m.value === null || Number(/from (\d+) with a number/.exec(m.plainSentence)?.[1]) >= MIN_PEERS, where);
+      const { coverage } = computeStateMetric(store, abbr, year, m.key);
+      const covers = m.value !== null && coverage < MIN_FULL_STATE_COVERAGE;
+      assert.equal(/This covers about \d+% of the voters in/.test(m.plainSentence), covers, where);
+      if (covers) partial += 1;
     }
   }
-  assert.ok(partial >= 10, String(partial));
+  assert.ok(partial > 50, String(partial));
 });
 
 test('a county of unknown size is not compared with any group', async () => {
