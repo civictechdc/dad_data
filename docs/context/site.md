@@ -1,7 +1,7 @@
 # Dad Site Pod Brief (`docs/context/site.md`)
 
-- **Owned paths:** `site/**` (189 files / 97,022 LOC in `site/src/`, 36 test files, `site/e2e/`, `site/scripts/`, `site/design/`, `site/public/`, `site/package.json`)
-- **Last verified commit:** `d8750db` (2026-12-29)
+- **Owned paths:** `site/**` (191 files / 97,295 LOC in `site/src/`, 37 test files, `site/e2e/`, `site/scripts/`, `site/design/`, `site/public/`, `site/package.json`)
+- **Last verified commit:** `2ebbdfd` (2026-12-29)
 - **Expert pod:** `expert-site`
 - **Related briefs:** [INDEX.md](INDEX.md) · [TRADEOFFS.md](TRADEOFFS.md) · [tools.md](tools.md) · [quality-publish.md](quality-publish.md) · [answers.md](answers.md) · [devops-infra.md](devops-infra.md)
 
@@ -10,7 +10,7 @@
 `site/` builds and serves `vote.civictechdc.org` using React 19, TypeScript 5.8, Vite 8, Tailwind v4, Express 5, and `hyparquet` (`hyparquet-compressors`).
 The site runs in two modes from the same data core: a live Express 5 server (`dist/server.js`) and a plain-file static export (`site/src/static/build.ts` -> `dist/site/`).
 Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curated CSVs from `answers/assets/` during `npm run build`.
-`site/src/server/data-service.ts` (2,925L) is the central loader/query facade building the in-memory `CoreStore` consumed by findings, topic pages, analytics, search index, and static generation.
+`site/src/server/data-service.ts` (2,917L) is the central loader/query facade building the in-memory `CoreStore` consumed by findings, topic pages, analytics, search index, and static generation.
 `site/src/normalize.ts` (933L, with `site/src/tenex-text.ts`) and `site/src/data/feeds.json` (1,550L) are the **canonical wait-time feed contract** shared with `tools/wait_time_poller` (`expert-silver-tools`).
 `.github/workflows/site.yml` gates `site/**` and `answers/assets/**` with `tsc --noEmit`, unit + live tests, Express Playwright E2E, static build/tests, and static Playwright E2E + smoke checks.
 
@@ -18,7 +18,8 @@ Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curat
 
 - `site/package.json` — scripts (`dev`, `build`, `build:static`, `typecheck`, `test`, `test:unit`, `test:live`, `test:static`, `test:e2e`, `test:e2e:static`, `test:smoke:static`).
 - Server data & analytics layer:
-  - `site/src/server/data-service.ts:buildCoreStoreFromTables` & `site/src/server/data-service.ts:withCoreStoreForTest` (2,925L) — Parquet column projections, `CoreStore` assembly, and test injection seam.
+  - `site/src/server/data-service.ts:buildCoreStoreFromTables` & `site/src/server/data-service.ts:withCoreStoreForTest` (2,917L) — Parquet column projections, `CoreStore` assembly, and test injection seam.
+  - `site/src/server/registry-context.ts:registryLocalContextFacts` (83L) — County pages for 2024 and later show official 2026 lists as background. Missing columns stay blank. A city warning needs a visible count. Milwaukee’s polling count includes the date we saved the list.
   - `site/src/server/explore.ts:exploreData` (517L) — the "Chart and compare" ranking, its filters and its download; `site/src/server/peers.ts:compareWithSimilar` (71L) — the one comparison of a place with others like it.
   - `site/src/server/findings.ts:buildFindings` (1,278L) — the findings; their cut-offs are in `site/src/server/finding-parts.ts:FINDING_RULES` (62L).
   - `site/src/server/reporting.ts:buildStateReportingSummary` (250L) — each state's reporting score and the finding about the lowest ones. Its check on the election before needs both scores of a state, for more than half of the states listed.
@@ -26,7 +27,7 @@ Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curat
   - `site/src/server/topics.ts:ELECTION_RECORD_TABLES` groups four election archives under existing themes and topics. `site/src/server/data-library.ts:loadCompanionCoverage` reads only `State_Abbr` and `county_fips_2022` from published tables. Place pages link each table only where it has records. `wording.json` supplies the public labels and caveats.
   - `site/src/server/topic-pages.ts:buildTopicCards` (920L) — topic cards, state reporting bars, and plain-language labels; `site/src/server/topic-pages.ts:panelsFor` links historical busy hours and county portals while `SHOW_LIVE_WAIT_TIMES` hides live navigation.
   - `site/src/server/wait-times.ts:summarizeTenexHourlyCheckins` uses the even-year November calendar rule in `functions/election_day` because Tenex supplies dates without election types. It selects the latest federal general election with positive Election Day counts. The bars and table on `WaitTimesPage` show the same distinct county count for each local time window.
-  - `site/src/server/analytics.ts:MUNICIPALITY_EAVS_STATES` (967L) — New England / county+board EAVS geography definitions, `expandSearchQuery` jargon translation, analytical helpers, and `erratumMatchesPlace` re-export.
+  - `site/src/server/analytics.ts:MUNICIPALITY_EAVS_STATES` (966L) — New England / county+board EAVS geography definitions, `expandSearchQuery` jargon translation, analytical helpers, and `erratumMatchesPlace` re-export.
   - `site/src/server/errata-match.ts:erratumMatchesPlace` & `site/src/server/errata-match.ts:MEASURE_ERRATA_PATTERNS` (108L) — pure browser-safe measure/year/place errata matching across all `MEASURE_SPECS` and `RATES` keys, including `fwab_*` and UOCAVA-only `turnout_uocava` columns. It imports nothing, so a matcher that two modules share belongs here. In one of the two it made them wait for each other.
   - `site/src/server/missing.ts:showCount` & `site/src/server/missing.ts:countMissingReason` (185L) — sentinel-aware count/metric display labels (`Does not apply`, `Not available`, inconsistent filed precedence) and policy-driven non-registration inference shared across state, county, and town pages.
   - `site/src/server/table-corrections-meta.ts:tableCorrectionsForAlias` & `site/src/server/table-corrections-meta.ts:allTableCorrectionSummaries` (207L) — dual-source (`site_overlay`, `build_applied`, raw-source `applied_downstream`) primary-source table-correction metadata surfaced on `/data/:alias` and `/how-we-know`.
@@ -36,7 +37,7 @@ Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curat
   - `site/src/server/catalog.ts:joinsByTable` reads catalog relationships in both directions. `site/src/server/data-library.ts:buildTableDetail` supplies the matching columns and conditions to `DataTablePage`. Only tables in the same release get local links.
   - `site/src/server/ddk-client.ts:loadParquetTable` & `site/src/server/ddk-client.ts:configureDdkClientForTest` (475L) — DDK manifest/Parquet loader with strict SHA-256 verification, per-URL in-flight download deduplication, opt-in `DAD_PARQUET_CACHE_DIR` disk cache, and test DI seam.
   - `site/src/server/parquet-disk-cache.ts:createDiskParquetCache` & `site/src/server/parquet-disk-cache.ts:verifySha256Hex` (214L) — Node-only content-addressed Parquet byte cache (atomic `wx` temp-file rename, `O_NOFOLLOW` + `realpath` release-dir symlink containment, strict release/SHA-256 path guards, bounded mtime eviction).
-  - `site/src/server/core-store.ts:MEASURE_SPECS` (964L) — typed measure specs and county-year store records.
+  - `site/src/server/core-store.ts:MEASURE_SPECS` (945L) — typed measure specs and county-year store records.
   - `site/src/server/state-rate-math.ts:coverageOf` & `site/src/server/state-rate-math.ts:weightedRatio` (239L) — pure arithmetic and every coverage threshold behind a rate; `site/src/server/offices.ts:addUp` (328L) adds up survey offices with it.
   - `site/src/server/small-counties.ts:typicalCounty` (96L) — empirical Bayes rates that keep small counties from leading a ranking by chance; `site/src/client/components/AdjustedRate.tsx:AdjustedRate` (149L) draws them.
   - `site/src/server/turnout.ts:turnoutOn` & `site/src/server/turnout.ts:commonBasis` (101L) — a state's turnout, tagged with the people it divides by, and the one basis for numbers set side by side.
@@ -64,6 +65,7 @@ Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curat
 - **Dual-mode parity:** Routes/APIs added to `src/server.ts` or `src/server/api-routes.ts` must also work in `src/static/build.ts` (or be explicitly server-only with clean fallbacks), verified by `test:e2e:static` and `test:smoke:static`.
 - **Test env nuance:** `npm test` splits into `test:unit` (pure) and `test:live` (contracts/reconciliation/findings); Playwright E2E reads `PLAYWRIGHT_MODULE_PATH` and `E2E_STATIC=1` / `E2E_BASE_URL`.
 - **One coverage rule:** a rate needs offices with 80% of the voters (`site/src/server/state-rate-math.ts:MIN_COVERAGE`), and a state also none missing that holds over 15% of them (`site/src/server/state-rate-math.ts:MAX_MISSING_COUNTY_SHARE`), except where one row covers the whole state. Such a row speaks for its own state only, so the country's coverage counts what the others left out. A state notes its coverage below 85% and a county below 95%; above that the page says nothing.
+- **Missing survey answers** — `site/src/server/held-back.ts:partialAnswersNote` checks both the county’s survey offices and its towns for the selected year. Some offices have no town page. An official replacement keeps a wrong answer from leaving a gap.
 - **One list of causes:** `site/src/server/core-store.ts:BEHIND_WORKER_RATE` names the counts that spoil the voters per poll worker. A county loses its number by this list, and the state's box explains it by the same one, so every rate called inconsistent has a reason (`site/src/server/held-back.test.ts`).
 - **A state's ratio is a sum over a sum:** voters per poll worker and spending per voter add up only counties (or towns) that gave both numbers (`site/src/server/core-store.ts:ratioPlaces`). Voters per poll worker divides by the workers of the offices that also said how many people voted in person, on Election Day and early (`site/src/server/state-rate-math.ts:workersWithVoters`), not by all workers. A blank for either way is none only with `-88` or `-77`, as in `answers/tables/in_person_voters.sql`. So `site/src/server/data-service.ts` works this out before it marks Election Day as not applying in all-mail states. The middle county appears only as a spread.
 - **An adjusted rate never stands alone:** in "Chart and compare", counties rank by a rate adjusted for their size (`sortBy=value`), or by the raw one (`sortBy=raw`). The raw rate and its two counts always show next to it. It is an estimate, never a correction, and place pages, totals and state rates don't use it. A finding also needs the low end of its adjusted rate above nine in ten similar counties (`site/src/server/small-counties.ts:lowEnd`). `functions/prior_weight` and `functions/adjusted_rate` are the same rules in SQL, and `site/src/server/small-counties.test.ts` runs their cases.
@@ -80,7 +82,7 @@ Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curat
 
 - `site/src/server/data-service.ts:withCoreStoreForTest` injects synthetic `CoreStore` inputs without hitting network Parquet downloads; `site/src/server/search-index.ts:buildSearchIndex` injects `loadDistricts` for offline search-index tests, and `site/src/server/survey-series.ts:motorVehiclePanels` its table; `site/src/server/ddk-client.ts:configureDdkClientForTest` injects `fetchFn`, `nowFn`, `diskCache`, and `retryWaitsMs` without monkey-patching globals.
 - Opt-in `DAD_PARQUET_CACHE_DIR` caches SHA-256-verified immutable Parquet bytes across `test:live` and `build:static` processes (disabled by default; zero disk writes when unset).
-- Pure tests (`npm run typecheck && npm run test:unit`) run fast with `tsx --test` (27 files listed in `site/package.json`).
+- Pure tests (`npm run typecheck && npm run test:unit`) run fast with `tsx --test` (28 files listed in `site/package.json`).
 - Live/contract tests (`npm run test:live`, 8 files) + static test (`npm run test:static`, 1 file).
 - Full CI parity: `cd site && npm run typecheck && npm test && npm run build && npm start & npm run test:e2e` and `(export SITE_URL=https://vote.civictechdc.org && npm run build:static && npm run test:static)` (+ static E2E/smoke with Playwright).
 
@@ -96,7 +98,7 @@ Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curat
 
 ## Refactor Backlog
 
-- **God-file seam splits:** `site/src/server/data-service.ts` (2,925L, down from 3,422L after extracting `search-index.ts`, `explore.ts`, `peers.ts` and `site/src/server/missing.ts:shownTotals`) is the top split candidate (Parquet column definitions vs. store builder vs. query facade). Also watch `findings.ts` (1,278L, down from 1,513L) and `Charts.tsx` (1,295L) under a no-growth ratchet (`analytics.ts` stays below 1,000L at 967L, `normalize.ts` at 933L).
+- **God-file seam splits:** `site/src/server/data-service.ts` (2,917L, down from 3,422L after extracting `search-index.ts`, `explore.ts`, `peers.ts`, `registry-context.ts` and `site/src/server/missing.ts:shownTotals`) is the top split candidate (Parquet column definitions vs. store builder vs. query facade). Also watch `findings.ts` (1,278L, down from 1,513L) and `Charts.tsx` (1,295L) under a no-growth ratchet (`analytics.ts` stays below 1,000L at 966L, `normalize.ts` at 933L).
 - **Ways people voted:** `site/src/server/topic-pages.ts:waysPeopleVoted` reads the survey table too, and still uses offices with a way of voting that `corrections.csv` blanks (106 in 2024, with 1.3% of the ballots). Ask `blankedNumbers` there as well.
 - **After the next release:** list `transparency-trend-state`, `continuity-series-state` and `survey-answer-codes` in `site/src/server/topics.ts:DATA_LIBRARY_THEMES`. The live test refuses names that no release has.
 - **Static search chunk weight:** Move `MEASURE_SPECS` out of `site/src/server/core-store.ts` into a leaf module so static `search.ts` bundles do not transitively pull `held-back.ts`.
