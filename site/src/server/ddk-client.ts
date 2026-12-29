@@ -388,7 +388,8 @@ export async function loadParquetTable<T extends RawRow = RawRow>(
     const meta = parquetMetadata(buffer);
     const schemaColumns = meta.schema.map((s) => s.name);
     const safeColumns = validateParquetColumns(tableName, schemaColumns, columns, options);
-    const { year, questions } = options ?? {};
+    const { year, questions, above } = options ?? {};
+    const counts = above?.filter((c) => schemaColumns.includes(c)) ?? [];
     const filterColumns: string[] = [];
     if (year !== undefined) {
       if (!schemaColumns.includes('Year')) {
@@ -401,6 +402,12 @@ export async function loadParquetTable<T extends RawRow = RawRow>(
         throw new Error(`Parquet table "${tableName}" is missing filter column "question"`);
       }
       filterColumns.push('question');
+    }
+    if (above) {
+      if (!counts.length) {
+        throw new Error(`Parquet table "${tableName}" is missing filter column(s) "${above.join('", "')}"`);
+      }
+      filterColumns.push(...counts);
     }
     if (columns && columns.length > 0 && safeColumns && safeColumns.length === 0 && filterColumns.length === 0) {
       const emptyRows = Array.from({ length: Number(meta.num_rows) }, () => ({}));
@@ -427,7 +434,10 @@ export async function loadParquetTable<T extends RawRow = RawRow>(
       console.warn(`Correction to ${tableName} no longer matches, so remove it:`, JSON.stringify(c.key));
     }
     const filtered = read.filter(
-      (r) => (year === undefined || Number(r.Year) === year) && (!questions || questions.includes(String(r.question))),
+      (r) =>
+        (year === undefined || Number(r.Year) === year) &&
+        (!questions || questions.includes(String(r.question))) &&
+        (!above || counts.some((c) => Number(r[c]) > 0)),
     );
     const clean = safeColumns
       ? safeColumns.length > 0

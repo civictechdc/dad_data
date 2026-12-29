@@ -1,5 +1,5 @@
 // Browser-safe evidence shared by the county drawer, Markdown and CSV downloads.
-import { INCONSISTENT, UNUSUAL } from '../inconsistent.js';
+import { INCONSISTENT, quoteOf, UNUSUAL } from '../inconsistent.js';
 import type { ChangedNumbers, InconsistentNumbers, UnusualNumbers } from './types.js';
 
 export const ERRATA_PATH = '/how-we-know#errata';
@@ -40,6 +40,7 @@ export function integrityNotices(filing: CountyFiling): IntegrityNotice[] {
       ].join(' · ')),
       ...data.reasons,
       ...('answers' in data && data.answers ? [data.answers] : []),
+      ...('comments' in data && data.comments ? data.comments.map(quoteOf) : []),
       ...('towns' in data && data.towns ? data.towns.map((t) => t.name) : []),
       ...('places' in data ? data.places.map((p) => 'numbers' in p ? `${p.name}: ${p.numbers}` : p.name) : []),
       ...data.files.map((f) => [f.name, f.url, ...f.rows].filter(Boolean).join(' · ')),

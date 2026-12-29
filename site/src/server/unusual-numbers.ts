@@ -9,7 +9,8 @@ import { evidenceSignal, plainEvidence, possibleExplanations, type Corroboration
 import { COUNT_OF, label, SITE_QUESTIONS, type Row } from './changed-numbers.js';
 import { comparedFiles } from './compared.js';
 import type { CoreStore, CountyYearRecord } from './core-store.js';
-import { isRateKey, kindOf, officeRow, RATES, surveyNumber, type Count, type Office } from './offices.js';
+import { commentsForAsked } from './office-comments.js';
+import { CHECK_COLUMNS, isRateKey, kindOf, OFFICE_COLUMNS, officeRow, RATES, surveyNumber, type Count, type Office } from './offices.js';
 import { listOf, wrongInState } from './held-back.js';
 import { loadCorrections, loadOptionalParquetTable } from './sources.js';
 import type { ComparedFile, InconsistentNumber, StateMeasureCompare, UnusualNumbers, VcuJurisdictionRow } from './types.js';
@@ -206,22 +207,37 @@ function describeOffices(all: Map<string, Unusual[]>, offices: readonly Office[]
   };
 }
 
+const COLUMN_OF: Partial<Record<Count, string>> = { ...OFFICE_COLUMNS, ...CHECK_COLUMNS };
+
+/** Adds what the offices wrote about their unusual numbers. */
+async function withComments(told: UnusualNumbers | null, all: Map<string, Unusual[]>, offices: readonly Office[], year: number): Promise<UnusualNumbers | null> {
+  if (!told) return null;
+  const asked = offices.map((office) => ({ office, columns: ofOffice(all, office).flatMap((u) => u.question ?? COLUMN_OF[u.count] ?? []) }));
+  const comments = await commentsForAsked(asked, year, offices.length === 1);
+  return comments.length ? { ...told, comments } : told;
+}
+
 const townsOf = (store: CoreStore, year: number, stateAbbr: string) =>
   new Map((store.vcuByStateYear.get(`${year}:${stateAbbr}`) ?? []).flatMap((t) => (store.officeOfTown.has(t) ? [[store.officeOfTown.get(t)!, t] as const] : [])));
 
 export async function unusualInTown(store: CoreStore, town: VcuJurisdictionRow): Promise<UnusualNumbers | null> {
   const office = store.officeOfTown.get(town);
-  return office ? describe(ofOffice(await loadUnusual(town.year), office), town.jurisdictionName, comparedFiles(store.catalog, town.year, [], '', [office]), (count) =>
-    otherYears(store, office, count, townPath(town.stateAbbr, town.canonicalGeoId))) : null;
+  if (!office) return null;
+  const all = await loadUnusual(town.year);
+  const told = describe(ofOffice(all, office), town.jurisdictionName, comparedFiles(store.catalog, town.year, [], '', [office]), (count) =>
+    otherYears(store, office, count, townPath(town.stateAbbr, town.canonicalGeoId)));
+  return withComments(told, all, [office], town.year);
 }
 
 export async function unusualInCounty(store: CoreStore, county: CountyYearRecord): Promise<UnusualNumbers | null> {
   const offices = (store.officesByStateYear.get(`${county.year}:${county.stateAbbr}`) ?? []).filter((o) => o.countyFips === county.fips);
   const all = await loadUnusual(county.year);
   const files = comparedFiles(store.catalog, county.year, [], '', offices);
-  if (offices.length === 1) return describe(ofOffice(all, offices[0]!), county.countyName, files, (count) => otherYears(store, offices[0]!, count, countyPath(county.stateAbbr, county.fips)));
   const towns = townsOf(store, county.year, county.stateAbbr);
-  return describeOffices(all, offices, county.countyName, files, (o) => (towns.has(o) ? townPath(o.stateAbbr, towns.get(o)!.canonicalGeoId) : null));
+  const told = offices.length === 1
+    ? describe(ofOffice(all, offices[0]!), county.countyName, files, (count) => otherYears(store, offices[0]!, count, countyPath(county.stateAbbr, county.fips)))
+    : describeOffices(all, offices, county.countyName, files, (o) => (towns.has(o) ? townPath(o.stateAbbr, towns.get(o)!.canonicalGeoId) : null));
+  return withComments(told, all, offices, county.year);
 }
 
 export async function unusualInState(store: CoreStore, stateAbbr: string, stateName: string, year: number): Promise<{ offices: UnusualNumbers | null; total: UnusualNumbers | null }> {

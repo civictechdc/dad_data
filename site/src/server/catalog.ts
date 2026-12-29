@@ -230,10 +230,12 @@ export interface RowChoice {
   year?: number;
   /** Only the rows about these survey questions. */
   questions?: readonly string[];
+  /** Only the rows with a number above zero in one of these columns. An older release can lack some of them, but not all. */
+  above?: readonly string[];
 }
 
 /** Names one read of a table: the table, the columns and, if only some were asked for, the rows. */
-export function tableKey(tableName: string, columns?: string[], { year, questions }: RowChoice = {}): string {
+export function tableKey(tableName: string, columns?: string[], { year, questions, above }: RowChoice = {}): string {
   const key = columns && columns.length > 0 ? `${tableName}::${columns.join(',')}` : tableName;
-  return [key, ...(year === undefined ? [] : [year]), ...(questions ? [questions.join(',')] : [])].join('::');
+  return [key, ...(year === undefined ? [] : [year]), ...(questions ? [questions.join(',')] : []), ...(above ? [`above ${above.join(',')}`] : [])].join('::');
 }

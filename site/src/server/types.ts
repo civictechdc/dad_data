@@ -618,6 +618,20 @@ export interface ComparedFile {
   rows: string[];
 }
 
+/** What offices wrote into the survey about the questions behind a box's numbers. */
+export interface OfficeComment {
+  /** The survey's numbers for the questions, such as "A9" or "B5 to B8". */
+  questions: string;
+  /** What the questions are about. */
+  topic: string;
+  /** The comment as the office wrote it. */
+  words: string;
+  /** The offices of this page with these words. Empty where the page is about one office. */
+  offices: string[];
+  /** How many offices of the state have the same words there, these included. */
+  alike: number;
+}
+
 /** What a place's page says about its inconsistent numbers. */
 export interface InconsistentNumbers {
   /** What is wrong, and what the page does about it. */
@@ -627,6 +641,8 @@ export interface InconsistentNumbers {
   reasons: string[];
   /** The office's answers to related questions in the same survey. */
   answers?: string | null;
+  /** What the offices wrote about these numbers in the same survey. */
+  comments?: OfficeComment[];
   /** The places whose inconsistent numbers are in this total. */
   towns?: Array<{ name: string; path: string }>;
   /** Where to look the numbers up. */
@@ -650,6 +666,8 @@ export interface UnusualNumbers {
   numbers: InconsistentNumber[];
   /** What we found for the numbers that we read one by one. */
   reasons: string[];
+  /** What the offices wrote about these numbers in the same survey. */
+  comments?: OfficeComment[];
   /** The offices behind a county or a state, with the numbers' names. */
   places: Array<{ name: string; path: string | null; numbers: string }>;
   /** Where to look the numbers up. */

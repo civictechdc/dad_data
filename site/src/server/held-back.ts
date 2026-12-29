@@ -123,6 +123,9 @@ const COUNT_COLUMNS: Record<HeldCount, string[]> = {
   mail_voters: ['turnout_mail'],
 };
 
+/** The survey columns behind these counts. */
+export const columnsBehind = (counts: Iterable<HeldCount>): string[] => [...new Set([...counts].flatMap((count) => COUNT_COLUMNS[count]))];
+
 const isStateOnly = (count: HeldCount) => (STATE_ONLY as readonly HeldCount[]).includes(count);
 
 function countsIn(patterns: string[]): HeldCount[] {
