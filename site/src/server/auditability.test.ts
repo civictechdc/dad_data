@@ -156,3 +156,19 @@ test('each ineligible archive row leaves county ballot records unconfirmed', () 
   }
   assert.match(onPage(county), /records are in the archive for this county/);
 });
+
+test('universal ballot-marking machine jurisdictions stay distinct from accessible-option BMDs', () => {
+  const place = { Year: 2024, State_Abbr: 'TX' };
+  const store = buildCoreStoreFromTables({
+    vvInventory: [
+      { State_Abbr: 'TX', fips_10_digit: '4800100000', verifier_ed_marking_method: 'Ballot Marking Devices for all voters' },
+      { State_Abbr: 'TX', fips_10_digit: '4800300000', verifier_ed_marking_method: 'Hand marked paper ballots and BMDs' },
+    ],
+    mart5: [{ ...place }],
+  });
+  const text = render(auditabilityFor(store, 2024, 'TX'));
+  assert.match(text, /Hand-marked paper ballots: 1 of 2/);
+  assert.match(text, /Ballot-marking machines: 2 of 2/);
+  assert.match(text, /Ballot-marking machines for all voters: 1 of 2/);
+  assertPlain(text);
+});

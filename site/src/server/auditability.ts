@@ -50,6 +50,7 @@ export function byStateYear(rows: Row[]) {
 const LABELS = {
   hand: 'Hand-marked paper ballots',
   machine: 'Ballot-marking machines',
+  universalMachine: 'Ballot-marking machines for all voters',
   paperless: 'Paperless touch-screen machines',
   paperRecord: 'Touch-screen machines with a paper record',
   mail: 'Every voter is mailed a ballot',
@@ -63,6 +64,7 @@ function methodsOf(row: Row): Method[] {
   const methods: Method[] = [];
   if (method.startsWith('Hand marked paper ballots')) methods.push('hand');
   if (/Ballot Marking Devices|\bBMDs\b/.test(method)) methods.push('machine');
+  if (/^Ballot Marking Devices for all voters$/i.test(method)) methods.push('universalMachine');
   // The equipment flag can cover machines omitted from the office's marking description.
   if (boolVal(row.verifier_has_paperless_dre) || /DREs without VVPAT|Direct recording assistive interface without VVPAT/.test(method)) methods.push('paperless');
   if (/DREs with VVPAT/.test(method)) methods.push('paperRecord');

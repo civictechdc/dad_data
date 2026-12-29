@@ -8,8 +8,8 @@ import { MemoryRouter } from 'react-router-dom';
 import { UnusualBox } from '../client/components/Inconsistent.js';
 import { UnknownsBox } from '../client/components/UiPrimitives.js';
 import { buildCoreStoreFromTables } from './data-service.js';
-import { evidenceSignal } from './epistemic-signals.js';
-import { describe, indexUnusual, ofOffice, UNUSUAL_QUESTIONS } from './unusual-numbers.js';
+import { evidenceSignal, plainEvidence } from './epistemic-signals.js';
+import { describe, indexUnusual, ofOffice, UNUSUAL_QUESTIONS, usesUnusualMeasure } from './unusual-numbers.js';
 import type { UnusualNumbers } from './types.js';
 
 const LEGACY = 'H4sIAAAAAAACE4WVMW/TQBTHz07qWm0KqOpZtchwQqpVJGq5paUdWKpmQapEBV2QKiwnvmBDYoc7x1VRhwp1ZqwEn4GZgZmhSB0Q' +
@@ -126,4 +126,17 @@ test('a death-removal comparison with earlier surveys makes no Census claim', ()
     assert.match(text, /28 in 2012, against 252 to 656 in its five other surveys/);
     assert.doesNotMatch(text, /Census/);
   }
+});
+
+test('death-removal anomalies do not flag total purge_rate in place tables and plainEvidence avoids double-s', () => {
+  const deathOnly = indexUnusual(
+    [{ ...place, question: 'remov_death', level: 'office', number: 46, reason: 'far_from_deaths', evidence: '46 vs 12' }],
+    [{ ...place, remov_death: 46 }],
+  ).get('county')!;
+  assert.equal(usesUnusualMeasure(deathOnly, 'purge_rate'), false);
+  const totalRemoved = indexUnusual(
+    [{ ...place, question: 'remov_tot', level: 'office', number: 500, reason: 'far_from_other_surveys', lowest_other: 100, highest_other: 200, other_surveys: 3 }],
+  ).get('county')!;
+  assert.equal(usesUnusualMeasure(totalRemoved, 'purge_rate'), true);
+  assert.equal(plainEvidence('HMPBs and BMDs'), 'hand-marked paper ballots and ballot-marking machines');
 });

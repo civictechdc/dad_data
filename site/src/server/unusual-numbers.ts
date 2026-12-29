@@ -105,10 +105,14 @@ export function tellUnusual(measures: StateMeasureCompare[], unusual: UnusualNum
   };
 }
 
+/** Whether a place's unusual numbers affect the given rate or ratio (excluding partial sub-counts like death removals). */
+export const usesUnusualMeasure = (found: readonly Unusual[], key: string) =>
+  found.some((u) => !u.question && measureUses(key, (count) => count === u.count));
+
 /** The ids of the places whose number for this measure rests on an unusual one, for tables that compare many places. */
 export async function placesWithUnusual(store: CoreStore, level: 'county' | 'state' | 'town', key: string, year: number): Promise<Set<string>> {
   const all = await loadUnusual(year);
-  const uses = (found: Unusual[]) => found.some((u) => measureUses(key, (count) => count === u.count));
+  const uses = (found: Unusual[]) => usesUnusualMeasure(found, key);
   if (level === 'state') return new Set([...store.statesByAbbr.keys()].filter((abbr) => uses((all.get(stateRow(abbr)) ?? []).filter((u) => !wrongInState(year, abbr).has(kindOf(u.count))))));
   if (level === 'town') {
     const towns = [...store.statesByAbbr.keys()].flatMap((abbr) => store.vcuByStateYear.get(`${year}:${abbr}`) ?? []);

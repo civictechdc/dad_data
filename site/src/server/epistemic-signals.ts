@@ -46,7 +46,7 @@ export function evidenceSignal(row: Record<string, unknown>): { tier: Signal[0];
 }
 
 const PLAIN_WORDS: Record<string, string> = {
-  HMPB: 'hand-marked paper ballots',
+  HMPB: 'hand-marked paper ballot',
   BMD: 'ballot-marking machine',
   DRE: 'direct-recording voting machine',
   RLA: 'risk-limiting hand check',
