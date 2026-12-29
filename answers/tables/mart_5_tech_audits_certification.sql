@@ -43,10 +43,10 @@ WITH equipment AS (
 SELECT s."Year", s."State_Abbr",
        s.jurisdictions AS eavs_jurisdiction_count,
        s.turnout_tot AS eavs_turnout_tot,
-       q.in_person_turnout AS eavs_in_person_turnout,
-       q.pworker_tot AS eavs_pworker_tot,
-       q.pworker_new AS eavs_pworker_new,
-       unless(e.pollworker_floor OR q.in_person_turnout IS NULL, q.in_person_voters_per_pollworker) AS eavs_in_person_voters_per_pollworker,
+       w.in_person_turnout AS eavs_in_person_turnout,
+       w.pworker_tot AS eavs_pworker_tot,
+       w.pworker_new AS eavs_pworker_new,
+       unless(e.pollworker_floor OR w.in_person_turnout IS NULL, q.in_person_voters_per_pollworker) AS eavs_in_person_voters_per_pollworker,
        e.pollworker_floor IS TRUE AS eavs_pworker_statutory_floor_flag,
        q.new_pollworker_share AS eavs_new_pollworker_share,
        s.paperless_dre AS eavs_paperless_dre_jurisdictions,
@@ -95,5 +95,6 @@ LEFT JOIN certified_equipment c ON c."Year" = s."Year"
 LEFT JOIN test_labs l ON l."Year" = s."Year" AND l."State_Abbr" = s."State_Abbr"
 LEFT JOIN state_recount_audits r ON r."Year" = s."Year" AND r."State_Abbr" = s."State_Abbr"
 LEFT JOIN state_survey_ratios q ON q."Year" = s."Year" AND q."State_Abbr" = s."State_Abbr"
+LEFT JOIN state_survey_counts w ON w."Year" = s."Year" AND w."State_Abbr" = s."State_Abbr"
 LEFT JOIN state_errors e ON e."Year" = s."Year" AND e."State_Abbr" = s."State_Abbr"
 LEFT JOIN archives g ON g."Year" = s."Year" AND g."State_Abbr" = s."State_Abbr"

@@ -1799,6 +1799,7 @@ def test_m12_m13_m14_m15_n02_invariants_and_ddk_parity() -> None:
           uocava_return_rate DOUBLE, uocava_count_rate DOUBLE, uocava_rejection_rate DOUBLE, uocava_late_rejection_share DOUBLE, uocava_signature_rejection_share DOUBLE,
           fpca_rejection_rate DOUBLE, uocava_structural_quarantine_flag BOOLEAN, uocava_rate_exceeds_one_flag BOOLEAN, uocava_cross_item_anomaly_count INT,
           sdr_tot DOUBLE, sdr_share_of_turnout DOUBLE, sdr_election_day_share DOUBLE, sdr_non_election_day_share DOUBLE, sdr_rate_exceeds_one_flag BOOLEAN);
+        CREATE TABLE state_survey_counts AS FROM state_survey_ratios;
         CREATE TABLE state_errors ("Year" INT, "State_Abbr" VARCHAR, any_error BOOLEAN, turnout_error BOOLEAN, blanks_in_other BOOLEAN);
     """)
     m1_rows = {

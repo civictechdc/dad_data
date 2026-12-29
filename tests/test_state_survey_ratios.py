@@ -6,14 +6,14 @@ import ast
 import json
 import logging
 from pathlib import Path
-import re
 
 import duckdb
 import numpy as np
 import pandas as pd
 import pytest
-from test_answer_tables import add_functions
+from test_answer_tables import add_functions, answer_sql
 
+import answers
 from functions._eavs_core.topic_helpers import (
     LIST_MAINTENANCE_METHODOLOGY_NOTE,
     extract_valid_years,
@@ -621,6 +621,36 @@ def test_negative_controls_and_partial_counts_fail_closed() -> None:
     assert detect_uocava_cross_item_anomalies(pd.DataFrame()).empty
 
 
+def _state_of(offices: list[dict[str, object]], table: str) -> pd.Series:
+    """What a table that calls the function says about a state of these offices, by the tables' own SQL."""
+    con = duckdb.connect()
+    con.execute("CREATE MACRO regexp_like(text, pattern) AS regexp_matches(text, pattern)")
+    add_functions(con, "impossible_mail", "unless")
+    survey = answers.SOURCES["timeseries"]["columns"].items()
+    numbers = {name: "float64" for name, rule in survey if rule == "number"}
+    names = [*dict.fromkeys([*(name for name, _ in survey), "wrong_answer"])]
+    rows = pd.DataFrame(offices).reindex(columns=names).astype(numbers | {"wrong_answer": "string"})
+    con.register("state_rows", rows)
+    con.execute(f"CREATE TABLE state_rate_rows AS {answer_sql('state_rate_rows')}")
+    call = json.loads((HERE / "answers" / "tables" / f"{table}.json").read_text(encoding="utf-8"))
+    given = con.sql(call["inputs"]["survey"]).df()
+    return run_state_survey_ratios(given, pd.DataFrame(), call["parameters"]["columns"]).iloc[0]
+
+
+def test_a_number_marked_as_wrong_counts_in_a_states_total_and_not_in_its_ratio() -> None:
+    """Flagler County, Florida wrote the year, 2024, as its number of poll workers."""
+    sound = _row(
+        2024, "FL", "1200100000", "ALACHUA", regist_tot=9e3, turnout_tot=9e3, pworker_tot=5.0
+    )
+    flagler = _row(2024, "FL", "1203500000", "FLAGLER", pworker_tot=2024.0)
+    marked = flagler | {"wrong_row": "^(pworker_tot)$", "wrong_answer": "^(pworker_tot)$"}
+    ratio = "in_person_voters_per_pollworker"
+    assert _state_of([sound, flagler], "state_survey_ratios")[ratio] == pytest.approx(1000 / 2029)
+    assert _state_of([sound, marked], "state_survey_ratios")[ratio] == pytest.approx(500 / 5)
+    counts = _state_of([sound, marked], "state_survey_counts")
+    assert (counts["pworker_tot"], counts["in_person_turnout"]) == (2029.0, 1000.0)
+
+
 @pytest.mark.parametrize(
     ("returned", "cured", "by_dropbox"),
     [
@@ -663,12 +693,7 @@ def test_a_state_share_takes_no_office_whose_mail_counts_contradict_each_other(
             mail_ret_dropbox_tot=20.0,
         ),
     ]
-    con = duckdb.connect()
-    add_functions(con, "impossible_mail")
-    query = TABLE["inputs"]["survey"]
-    read = dict.fromkeys(re.findall(r'"(\w+)"', query))
-    con.register("state_rows", pd.DataFrame(offices).reindex(columns=list(read)))
-    state = run_state_survey_ratios(con.sql(query).df(), pd.DataFrame(), TABLE_COLUMNS).iloc[0]
+    state = _state_of(offices, "state_survey_ratios")
 
     assert state["cured_share_of_returned_mail"] == pytest.approx(cured, nan_ok=True)
     assert state["dropbox_mail_return_share"] == pytest.approx(by_dropbox, nan_ok=True)
