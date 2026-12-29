@@ -178,6 +178,30 @@ def test_plain_wording_replaces_the_technical_name_once():
     assert contract["description"] == {"purpose": "Plain text.", "usage": "Technical."}
 
 
+def test_a_question_gets_plain_words_and_its_tables_own_names():
+    questions = json.loads((publish.ROOT / "questions.json").read_text())
+    assert not re.search(r"\bMart\b|kill-gate|Manski|\w_\w", json.dumps(list(questions.values())))
+    old = {"id": "guide-polling-access-waits", "question": "Old?", "reviewedOn": "2026-12-23"}
+    links = [
+        {"label": "Mart 4", "purpose": "Mart.", "target": {"datasetId": name}}
+        for name in ("waits", "elsewhere")
+    ]
+    guide = old | {"links": links}
+    table = {"catalog_id": "waits", "title": "Waits", "description": "How long people waited."}
+    discovery = {"guides": [guide], "records": []}
+    descriptor = {
+        "tables": [table],
+        "extensions": {"urn:ddk:publisher:discovery": discovery},
+    }
+    publish.ask_plainly(descriptor, questions)
+    assert guide == old | questions[old["id"]] | {"links": links}
+    assert [link["label"] for link in links] == ["Waits", "Mart 4"]
+    assert links[0]["purpose"] == "How long people waited."
+    guide["id"] = "guide-new"
+    with pytest.raises(KeyError, match="guide-new"):
+        publish.ask_plainly(descriptor, questions)
+
+
 @pytest.mark.parametrize("name", ["made_elsewhere", next(iter(publish.CONTRACTS))])
 def test_a_table_gets_its_warnings_and_sources_and_keeps_its_technical_notes(name):
     description = {"limitations": "Analyst text."}
