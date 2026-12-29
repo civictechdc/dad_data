@@ -1,0 +1,255 @@
+"""The comments of election offices: next to the right office, the right numbers, and none changed."""
+
+import json
+import re
+
+import duckdb
+import pytest
+from test_answer_tables import duck_sql
+
+import answers
+
+ASSETS = answers.ROOT / "answers" / "assets"
+CONTRACT = json.loads(
+    (answers.ROOT / "answers" / "contracts" / "survey_office_comments.json").read_text()
+)
+RULES = {rule["id"]: rule for rule in CONTRACT["schema"][0]["quality"]}
+
+
+def table(*comments: tuple) -> duckdb.DuckDBPyConnection:
+    """The answer table for these comments: year, code, questions, office name and words."""
+    con = duckdb.connect()
+    con.execute(
+        "CREATE MACRO regexp_like(text, pattern, flags := '') AS regexp_matches(text, pattern, flags)"
+    )
+    con.execute(f"""
+        CREATE TABLE survey_comments ("Year" BIGINT, survey_code VARCHAR, questions VARCHAR, office_name VARCHAR, comment VARCHAR);
+        CREATE TABLE survey_comment_topics AS SELECT * FROM read_csv('{ASSETS / "survey_comment_topics.csv"}');
+        CREATE TABLE dim_state AS SELECT * FROM (VALUES ('CA', '06'), ('WI', '55')) s ("State_Abbr", state_fips);
+        CREATE TABLE jurisdictions AS SELECT split_part(id, '|', 1)::BIGINT AS "Year", split_part(id, '|', 2) AS "State_Abbr",
+          split_part(id, '|', 4) AS "Jurisdiction_Name", id AS eavs_row_id, split_part(id, '|', 3) AS canonical_geo_id
+          FROM (SELECT unnest(['2018|CA|0608100000|SAN MATEO COUNTY|1', '2018|CA|608300000|SANTA BARBARA COUNTY|1',
+            '2010|WI|NA|ADAMS COUNTY|1', '2010|WI|NA|DANE COUNTY|1', '2012|WI|00100|CITY OF ABBOTSFORD|1',
+            '2014|WI|00100|CITY OF ABBOTSFORD|1',
+            '2018|CA|0608100000|SAN MATEO COUNTY|2']) AS id
+            UNION ALL SELECT '2018|CA|06999' || lpad(n::VARCHAR, 5, '0') || '|OFFICE|1' FROM range(150) r(n));
+        CREATE TABLE survey_inconsistent_numbers AS SELECT * FROM (VALUES
+          ('2018|CA|0608100000|SAN MATEO COUNTY|1', 'rej_tot'), ('2018|CA|0608100000|SAN MATEO COUNTY|1', 'rej_us'),
+          ('2018|CA|0608100000|SAN MATEO COUNTY|1', 'mail_rej_tot'), (NULL, 'rej_tot')) n (eavs_row_id, question);
+        CREATE TABLE survey_unanswered_numbers AS SELECT * FROM (VALUES
+          ('2018|CA|608300000|SANTA BARBARA COUNTY|1', 'mail_rej_tot')) n (eavs_row_id, question)""")
+    if comments:
+        con.executemany("INSERT INTO survey_comments VALUES (?, ?, ?, ?, ?)", comments)
+    con.execute(f"CREATE TABLE survey_office_comments AS {duck_sql('survey_office_comments')}")
+    return con
+
+
+def test_a_comment_stands_next_to_the_numbers_it_is_about():
+    con = table(
+        (2018, "0608100000", "B18 to B22", "San Mateo", "Should be 36, 0, 36."),
+        (2018, "0608100000", "C3", "San Mateo", "All of them."),
+        (2018, "0608300000", "C4", "Santa Barbara", "Not tracked."),
+    )
+    rows = con.sql(
+        "SELECT eavs_row_id, topic, numbers_marked, numbers_unanswered FROM survey_office_comments ORDER BY questions"
+    ).fetchall()
+    assert rows == [
+        (
+            "2018|CA|0608100000|SAN MATEO COUNTY|1",
+            "Rejected ballots of military and overseas voters",
+            2,
+            0,
+        ),
+        ("2018|CA|0608100000|SAN MATEO COUNTY|1", "Mail ballots counted", 0, 0),
+        ("2018|CA|608300000|SANTA BARBARA COUNTY|1", "Mail ballots rejected", 0, 1),
+    ]
+
+
+def test_wisconsin_offices_are_found_by_name_or_by_the_end_of_their_code():
+    con = table(
+        (2010, "5500100000", "A1", "ADAMS", "Counted by the towns."),
+        (2010, "5502500000", "A1", "DANE", "Counted by the towns."),
+        (2014, "5500100100", "A1", "CITY OF ABBOTSFORD - 10201", "In two counties."),
+        (2012, "5500171370", "A1", "TOWN OF QUINCY - Ward 1", "A ward has no row."),
+        (2012, "5500300100", "A1", "CITY OF ASHLAND - Ward 7", "Nor does one with a town's end."),
+    )
+    rows = con.sql(
+        "SELECT place_name, eavs_row_id IS NULL, offices_with_same_comment, numbers_marked FROM survey_office_comments ORDER BY 1"
+    ).fetchall()
+    assert rows == [
+        ("ADAMS COUNTY", False, 2, 0),
+        ("CITY OF ABBOTSFORD", False, 1, 0),
+        ("CITY OF ASHLAND - Ward 7", True, 1, None),
+        ("DANE COUNTY", False, 2, 0),
+        ("TOWN OF QUINCY - Ward 1", True, 1, None),
+    ]
+
+
+def test_an_office_without_a_row_keeps_a_name_that_is_sure():
+    con = table(
+        (2012, "0600000001", "A1", None, "The file's name belongs to another row."),
+        (2012, "0600000001", "F1", "Farmington", "Here it is right."),
+        (2012, "0600000002", "A1", None, "No other name."),
+    )
+    rows = con.sql(
+        "SELECT survey_code, place_name FROM survey_office_comments ORDER BY 1, 2"
+    ).fetchall()
+    assert rows == [
+        ("0600000001", "Farmington"),
+        ("0600000001", "Farmington"),
+        ("0600000002", "Office 0600000002"),
+    ]
+
+
+def as_published(column: str, year: int, code: str, field: str, name: str, words: str) -> str:
+    """What the survey's file becomes in one column of our table."""
+    source = json.loads((answers.ROOT / "sources" / "survey_comments.json").read_text())
+    columns = {c["name"]: c.get("transformLogic") for c in source["schema"][0]["properties"]}
+    query = f"""SELECT {columns[column]} FROM (SELECT $1::BIGINT AS year, $2 AS fipscode, $3 AS field,
+        $4 AS jurisdiction, NULL AS jurisdictionname, NULL AS jurisdiction_name, $5 AS value) raw"""
+    return duckdb.connect().execute(query, [year, code, field, name, words]).fetchall()[0][0]
+
+
+@pytest.mark.parametrize(
+    ("words", "published"),
+    [
+        *(
+            (f"Call {number} with questions.", "Call [phone number left out] with questions.")
+            for number in (
+                "555-123-4567",
+                "555.123.4567",
+                "555 123 4567",
+                "555/123-4567",
+                "(555)123-4567",
+                "(555) 123 4567",
+                "(555) 123-4567",
+                "1-800-555-1234",
+                "+1 555 123 4567",
+                "1 (555) 123-4567",
+            )
+        ),
+        ("555-123-4567", "[phone number left out]"),
+        (
+            "555-123-4567/555-987-6543",
+            "[phone number left out]/[phone number left out]",
+        ),
+        (
+            "555-123-4567,555-987-6543",
+            "[phone number left out],[phone number left out]",
+        ),
+        (
+            "555-123-4567/555-987-6543/555-222-3333",
+            "[phone number left out]/[phone number left out]/[phone number left out]",
+        ),
+        ("Write to jo.doe@co.adams.wi.us.", "Write to [e-mail address left out]."),
+        ("1295+1190+144 = 2629", "1295+1190+144 = 2629"),
+        ("Status is 225292  4606 pending", "Status is 225292 4606 pending"),
+        ("S/N-0065200510260557", "S/N-0065200510260557"),
+        ("1,102,456 voters, 11/08/2016", "1,102,456 voters, 11/08/2016"),
+        ("F.S. 101.6952(4)", "F.S. 101.6952(4)"),
+    ],
+)
+def test_phone_numbers_and_addresses_are_left_out_and_counts_are_kept(words, published):
+    assert as_published("comment", 2018, "0608100000", "C3", "Office", words) == published
+
+
+def keeps_comment(words: str | None) -> bool:
+    """Whether the source's `where` filter keeps this comment text."""
+    source = json.loads((answers.ROOT / "sources" / "survey_comments.json").read_text())
+    where = source["schema"][0]["customProperties"][0]["value"]["where"]
+    con = duckdb.connect()
+    con.execute(
+        "CREATE MACRO regexp_like(text, pattern, flags := '') AS regexp_matches(text, pattern, flags)"
+    )
+    return con.execute(
+        f"SELECT {where} FROM (SELECT $1::VARCHAR AS value) raw", [words]
+    ).fetchall()[0][0]
+
+
+@pytest.mark.parametrize(
+    ("words", "kept"),
+    [
+        (None, False),
+        ("N/A", False),
+        ("DNA", False),
+        ("none", False),
+        ("No comments needed.", False),
+        ("Does not apply", False),
+        ("valid skip", False),
+        ("22Other: ; B18_22Comments:", False),
+        ("Counted by hand.", True),
+        ("All zeros are true zeros.", True),
+    ],
+)
+def test_noise_comments_are_dropped_and_real_ones_are_kept(words, kept):
+    assert keeps_comment(words) is kept
+
+
+@pytest.mark.parametrize(
+    ("field", "questions"),
+    [
+        ("B4567", "B4 to B7"),
+        ("QB9101112_Comment", "B9 to B12"),
+        ("B15161718", "B15 to B18"),
+        ("A4_A7Comments", "A4 to A7"),
+        ("C1", "C1"),
+        ("QF1Comments", "F1"),
+    ],
+)
+def test_question_field_names_normalize_to_plain_ranges(field, questions):
+    assert as_published("questions", 2018, "0608100000", field, "Office", "Words") == questions
+
+
+@pytest.mark.parametrize(
+    ("year", "code", "field", "name"),
+    [
+        (2012, "2300310565", "QA1_Comment", None),
+        (2012, "2300310565", "QF1_Comment", "BRIDGEWATER"),
+        (2010, "2300310565", "QA1_Comment", "BRIDGEWATER"),
+        (2012, "0900310565", "QA1_Comment", "BRIDGEWATER"),
+    ],
+)
+def test_names_on_other_rows_of_the_file_are_left_out(year, code, field, name):
+    assert as_published("office_name", year, code, field, "BRIDGEWATER", "Words") == name
+
+
+def test_a_build_without_the_comments_passes_and_one_that_lost_some_does_not():
+    assert broken(table(), "comments_are_not_lost") == 0
+    lost = table((2018, "0608100000", "C3", "San Mateo", "The only one left."))
+    assert broken(lost, "comments_are_not_lost") == 1
+
+
+def broken(con: duckdb.DuckDBPyConnection, rule: str) -> int:
+    query = RULES[rule]["query"].replace("${object}", "survey_office_comments")
+    con.execute("DROP MACRO regexp_like")  # answers.py runs the rules in plain DuckDB
+    return con.sql(query).fetchall()[0][0]
+
+
+@pytest.mark.parametrize(
+    ("words", "found"), [("All zeros are true zeros.", 1), ("We don't keep this.", 0)]
+)
+def test_a_zero_that_the_office_confirms_may_not_be_read_as_no_answer(words, found):
+    con = table((2018, "0608300000", "C4", "Santa Barbara", words))
+    assert broken(con, "true_zeros_are_kept") == found
+
+
+def test_a_state_whose_offices_are_not_found_breaks_the_rule():
+    known = [(2018, f"06999{n:05}", "C3", "Office", "Words") for n in range(150)]
+    unknown = [(2018, f"06888{n:05}", "C3", "Nowhere", "Words") for n in range(151)]
+    assert broken(table(*known, *unknown), "offices_are_found") == 1
+    assert broken(table(*known, *unknown[:140]), "offices_are_found") == 0
+
+
+def test_every_topic_names_numbers_that_the_survey_table_has_and_no_question_has_two():
+    con = duckdb.connect()
+    topics = con.sql(f"FROM read_csv('{ASSETS / 'survey_comment_topics.csv'}')").fetchall()
+    # The reader of the survey lists every column of its table.
+    names = set(re.findall(r"\w+", (answers.ROOT / "sources" / "survey_numbers.json").read_text()))
+    for first, last, questions, topic, numbers in topics:
+        assert first <= last and topic, questions
+        for pattern in (numbers or "").split(";"):
+            found = [name for name in names if re.fullmatch(pattern.replace("*", ".*"), name)]
+            assert found or not pattern, f"{questions} {first}: {pattern}"
+    for year in range(2010, 2026, 2):
+        named = [questions for first, last, questions, *_ in topics if first <= year <= last]
+        assert len(named) == len(set(named)), year

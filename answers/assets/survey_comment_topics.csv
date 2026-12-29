@@ -1,0 +1,113 @@
+first_year,last_year,questions,topic,numbers
+2010,2016,A1,Registered voters,regist_tot
+2010,2016,A2,Whether inactive voters count as registered,regist_tot
+2010,2016,A3,Active and inactive voters,regist_actv;regist_inctv
+2010,2016,A4,Voters who registered and voted on the same day,sdr_*
+2010,2016,A5,Registration forms received,reg_*
+2010,2016,A6,"All registration forms, by where they came from",regtot_*
+2010,2016,A7,"New registrations, by where they came from",regnew_*
+2010,2016,A8,"Duplicate registration forms, by where they came from",regdup_*
+2010,2016,A9,"Rejected registration forms, by where they came from",regrej_*
+2010,2016,A10,Notices sent to confirm an address,confnotc_*
+2010,2016,A11,Voters taken off the list,remov_*
+2014,2016,B1,Ballots sent to military and overseas voters,trans_tot;trans_us;trans_oc;trans_oth
+2014,2016,B2,What became of the ballots sent to military and overseas voters,retrn_tot;retrn_undel_*;trans_spoiled;trans_unknown;trans_other
+2014,2016,B3,Ballots that military and overseas voters sent back,retrn_tot
+2014,2016,B4 to B7,"Ballots that military and overseas voters sent back, by kind of ballot",retrn_us;retrn_oc;retrn_oth;fwab_rec_*
+2014,2016,B8,Ballots of military and overseas voters that were counted,count_tot
+2014,2016,B9 to B12,"Ballots of military and overseas voters that were counted, by kind of ballot",count_us;count_oc;count_oth;fwab_count_*
+2014,2016,B13,Rejected ballots of military and overseas voters,rej_tot
+2014,2016,B14,Why ballots of military and overseas voters were rejected,rej_late_*;rej_sign_*;rej_postmark_*;rej_oth_*
+2014,2016,B15 to B18,"Rejected ballots of military and overseas voters, by kind of ballot",rej_us;rej_oc;rej_oth;fwab_rej_*
+2010,2016,C1,Mail ballots sent out and sent back,mail_trans_tot;mail_ret;mail_undel;mail_spoil;mail_unret;mail_oth1;mail_oth2;mail_oth3
+2010,2016,C2,Whether voters can ask for a mail ballot for every election,mail_trans_perm
+2010,2016,C3,Mail ballots sent to voters who get one for every election,mail_trans_perm
+2010,2016,C4,Mail ballots counted and rejected,mail_count;mail_rej_tot
+2010,2016,C5,Why mail ballots were rejected,mail_rej_*
+2010,2016,D1,Precincts,precinct_tot
+2010,2016,D2,Polling places,pollplace_*
+2010,2016,D3,Poll workers,pworker_tot
+2010,2016,D4,Ages of the poll workers,pworker_under18;pworker_18to25;pworker_26to40;pworker_41to60;pworker_61to70;pworker_over70
+2010,2016,D5,How hard it was to find poll workers,
+2010,2024,E1,Provisional ballots,prov_tot;prov_countfull;prov_countpart;prov_rej;prov_oth
+2010,2020,E2,Why provisional ballots were rejected,prov_rej_*
+2010,2024,F1,"Ballots cast, by way of voting",turnout_*
+2010,2024,F2,Where the number of ballots cast comes from,source_*
+2010,2016,F3,New voters who had to show an ID,
+2010,2016,F4,Electronic poll books,epb_*
+2010,2016,F5,Printed poll books,pb_*
+2010,2016,F6,Who prints the poll books,
+2014,2016,F7a,Touchscreen machines without a paper record,drenovvpat_*
+2014,2016,F7b,Touchscreen machines with a paper record,drevvpat_*
+2014,2016,F7c,Machines that mark a paper ballot,bmd_*
+2014,2016,F7d,Scanners,scanner_*
+2014,2016,F7e,Punch card machines,punchcard_*
+2014,2016,F7f,Lever machines,lever_*
+2014,2016,F7g,Paper ballots counted by hand,handcount_*
+2014,2016,F7h,Other voting equipment,
+2014,2016,F7i,Other voting equipment,
+2018,2024,A1,Registered voters,regist_*
+2018,2024,A2,Voters who registered and voted on the same day,sdr_*
+2018,2024,A3,Registration forms received,reg_*
+2018,2022,A4 to A7,"Registration forms, by where they came from",regtot_*;regnew_*;regdup_*;regrej_*
+2018,2022,A8,Notices sent to confirm an address,confnotc_*
+2018,2022,A9,Voters taken off the list,remov_*
+2018,2024,B1,Registered military and overseas voters,uocv_regist_*
+2018,2024,B2,Ballot requests from military and overseas voters,fpca_tot;fpca_us;fpca_oc;fpca_oth
+2018,2024,B3,Rejected ballot requests from military and overseas voters,fpca_rej_tot;fpca_rej_us;fpca_rej_oc;fpca_rej_oth
+2018,2024,B4,Ballot requests from military and overseas voters that came too late,fpca_rej_late
+2018,2022,B5 to B8,Ballots sent to military and overseas voters,trans_*
+2018,2022,B9 to B12,Ballots that military and overseas voters sent back,retrn_tot;retrn_us;retrn_oc;retrn_oth;retrn_mail_*;retrn_email_*;retrn_fax_*;retrn_online_*;retrn_oth_*
+2018,2022,B13,Ballots to military and overseas voters that could not be delivered,retrn_undel_*
+2018,2022,B14 to B17,Ballots of military and overseas voters that were counted,count_*
+2018,2022,B18 to B22,Rejected ballots of military and overseas voters,rej_*
+2018,2018,B23 to B26,Federal write-in ballots of military and overseas voters,fwab_*
+2018,2024,C1,Mail ballots sent out and sent back,mail_trans_tot;mail_ret;mail_undel;mail_spoil;mail_unret;mail_inperprov;mail_oth1;mail_oth2;mail_oth3
+2018,2024,C2,Mail ballots sent to voters who get one for every election,mail_trans_perm
+2018,2020,C3,Mail ballots counted,mail_count
+2018,2020,C4,Mail ballots rejected,mail_rej_*
+2018,2018,D1,People who voted,turnout_tot
+2018,2018,D2,"People who voted in person, on Election Day and before it",turnout_ed;turnout_ev
+2018,2018,D3,Precincts,precinct_tot
+2018,2018,D4 to D5,Polling places on Election Day and before it,pollplace_ed_*;pollplace_ev_*
+2018,2018,D6 to D7,Poll workers on Election Day and before it,pworker_ed;pworker_ev
+2018,2018,D8,Poll workers and their ages,pworker_tot;pworker_under18;pworker_18to25;pworker_26to40;pworker_41to60;pworker_61to70;pworker_over70
+2018,2018,D9,How hard it was to find poll workers,
+2018,2022,F3 to F4,What poll books are used for,epb_*;pb_*
+2018,2020,F5 to F11,Voting equipment,drenovvpat_*;drevvpat_*;bmd_*;scanner_*;handcount_*;punchcard_*;lever_*
+2018,2020,F12,Where votes are counted,
+2020,2022,B23 to B27,Federal write-in ballots of military and overseas voters,fwab_*
+2020,2020,D1,"People who voted in person, on Election Day and before it",turnout_ed;turnout_ev
+2020,2020,D2,Precincts,precinct_tot
+2020,2024,D3 to D4,Polling places on Election Day and before it,pollplace_ed_*;pollplace_ev_*
+2020,2024,D5 to D6,Poll workers on Election Day and before it,pworker_ed;pworker_ev
+2020,2024,D7,Poll workers and their ages,pworker_tot;pworker_under18;pworker_18to25;pworker_26to40;pworker_41to60;pworker_61to70;pworker_over70
+2020,2024,D8,How hard it was to find poll workers,
+2022,2024,C3,Ballot drop boxes,dropbox_tot
+2022,2024,C4 to C5,Ballot drop boxes on Election Day and before it,dropbox_ed_*;dropbox_ev_*
+2022,2024,C6,Mail ballots sent back in a drop box,mail_ret_dropbox_tot
+2022,2024,C7,Mail ballots with a mistake that voters could fix,mail_cure_*
+2022,2024,C8,Mail ballots counted,mail_count
+2022,2024,C9,Mail ballots rejected,mail_rej_*
+2022,2024,D1,Precincts,precinct_tot
+2022,2024,D2,Polling places,pollplace_tot
+2022,2024,D9,New poll workers,pworker_new
+2022,2024,E2,Why voters got a provisional ballot,provrsn_*
+2022,2024,E3,Why provisional ballots were rejected,prov_rej_*
+2022,2022,F5 to F9,Voting equipment,drenovvpat_*;drevvpat_*;bmd_*;scanner_*;handcount_*
+2022,2022,F10,Where votes are counted,
+2024,2024,A4 to A9,"Registration forms, by where they came from",regtot_*;regnew_*;regdup_*;regrej_*;regupd_*;regoth_*
+2024,2024,A10,Notices sent to confirm an address,confnotc_*
+2024,2024,A11,Why notices to confirm an address were sent,confrsn_*
+2024,2024,A12,Voters taken off the list,remov_*
+2024,2024,A13,Records merged because one voter had two,regmerged_tot
+2024,2024,B5 to B10,Ballots sent to military and overseas voters,trans_*
+2024,2024,B11 to B16,Ballots that military and overseas voters sent back,retrn_tot;retrn_us;retrn_oc;retrn_oth;retrn_mail_*;retrn_email_*;retrn_fax_*;retrn_online_*;retrn_oth_*
+2024,2024,B17,Ballots to military and overseas voters that could not be delivered,retrn_undel_*
+2024,2024,B18 to B23,Ballots of military and overseas voters that were counted,count_*
+2024,2024,B24 to B28,Rejected ballots of military and overseas voters,rej_*
+2024,2024,B29 to B33,Federal write-in ballots of military and overseas voters,fwab_*
+2024,2024,F3 to F8,Voting equipment and electronic poll books,drenovvpat_*;drevvpat_*;bmd_*;scanner_*;handcount_*;epb_use;epb_count1;epb_count2;epb_count3
+2024,2024,F9 to F10,What poll books are used for,epb_*;pb_*
+2024,2024,F11,Use of the voter list at polling places,vrs_count
+2024,2024,F12,Where votes are counted,

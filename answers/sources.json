@@ -3969,6 +3969,33 @@
       "regupd_stagncy": "number"
     }
   },
+  "survey_comments": {
+    "files": [
+      "survey_comments.parquet"
+    ],
+    "keys": [
+      "Year",
+      "survey_code",
+      "questions"
+    ],
+    "columns": {
+      "Year": "year",
+      "survey_code": "text",
+      "questions": "text",
+      "office_name": "text",
+      "comment": "text"
+    }
+  },
+  "survey_comment_topics": {
+    "asset": "survey_comment_topics.csv",
+    "columns": {
+      "first_year": "year",
+      "last_year": "year",
+      "questions": "text",
+      "topic": "text",
+      "numbers": "text"
+    }
+  },
   "corrections": {
     "asset": "corrections.csv",
     "columns": {

@@ -322,6 +322,7 @@ export const DATA_LIBRARY_THEMES: CuratedThemeDef[] = [
       'survey-unanswered-numbers',
       'survey-answer-codes',
       'survey-unusual-numbers',
+      'survey-office-comments',
       ELECTION_RECORD_TABLES.results,
       ELECTION_RECORD_TABLES.coverage,
     ],
