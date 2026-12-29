@@ -35,7 +35,7 @@
         {"name": "is_judicial_override", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether a court made the change.", "required": true, "transformLogic": "code(raw.source_type) IN ('court_order', 'court_stay', 'consent_decree')"},
         {"name": "source_type", "logicalType": "string", "physicalType": "Utf8", "description": "What made the change, such as a statute or a court order.", "required": true, "transformLogic": "code(raw.source_type)"},
         {"name": "citation_raw", "logicalType": "string", "physicalType": "Utf8", "description": "The legal citation as published in the source file.", "transformLogic": "raw.citation"},
-        {"name": "citation_normalized", "logicalType": "string", "physicalType": "Utf8", "description": "Normalized legal citation text (populated directly from the published citation).", "transformLogic": "raw.citation"},
+        {"name": "citation_normalized", "logicalType": "string", "physicalType": "Utf8", "description": "Currently a copy of citation_raw. The import preserves the publisher's spelling and formatting.", "transformLogic": "raw.citation"},
         {"name": "source_url", "logicalType": "string", "physicalType": "Utf8", "description": "Primary document or statutory URL from the publisher.", "transformLogic": "raw.url"},
         {"name": "enacted_date", "logicalType": "string", "physicalType": "Utf8", "description": "The date the law or order was enacted, when recorded.", "transformLogic": "raw.enacted"},
         {"name": "first_election", "logicalType": "string", "physicalType": "Utf8", "description": "First general election cycle affected by the rule change, when recorded.", "transformLogic": "raw.first_election"},

@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "Court cases about voting from four lists, with marks for emergency orders and for the Purcell rule, which tells courts not to change voting rules close to an election.",
-    "limitations": "The same case can be on more than one list, so count each list on its own. The marks come from words in the publisher's text, so a case can lack one that fits. Federal trial court cases have no names or marks."
+    "limitations": "The same case can be on more than one list, so count each list on its own. The marks come from words in the publisher's text, so a case can lack one that fits. The Federal Judicial Center extract omits names, circuit codes and disposition codes. It supplies a closing date for terminated cases."
   },
   "schema": [
     {
@@ -17,7 +17,8 @@
       "physicalType": "table",
       "customProperties": [{"vendor": "ddk", "property": "build", "value": {"sql": "purcell_litigation_cases.sql", "from": ["democracy_docket_cases", "healthy_elections_cases", "supreme_court_voting_cases", "federal_voting_cases"]}}],
       "quality": [
-        {"id": "every_list", "description": "Each of the four lists must have cases.", "type": "sql", "query": "SELECT COUNT(DISTINCT source_feed) FROM ${object}", "mustBe": 4}
+        {"id": "every_list", "description": "Each of the four lists must have cases.", "type": "sql", "query": "SELECT COUNT(DISTINCT source_feed) FROM ${object}", "mustBe": 4},
+        {"id": "reporter_citations", "description": "Every Supreme Court Database decision has a U.S. Reports citation. The other lists supply none.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT * FROM ${object} WHERE (source_feed = 'scdb_2026_01') <> (nullif(trim(citation_primary), '') IS NOT NULL)) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}
       ],
       "properties": [
         {"name": "case_uid", "logicalType": "string", "physicalType": "Utf8", "description": "Stable unique identifier combining source_feed and case_id.", "required": true},
@@ -25,7 +26,9 @@
         {"name": "case_id", "logicalType": "string", "physicalType": "Utf8", "description": "Tells the list's cases apart.", "required": true, "primaryKey": true, "primaryKeyPosition": 2},
         {"name": "source_url", "logicalType": "string", "physicalType": "Utf8", "description": "URL for the case page or upstream source tracker."},
         {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}]},
+        {"name": "federal_circuit", "logicalType": "string", "physicalType": "Utf8", "description": "Federal Judicial Center circuit code, with leading zeros removed and 0 written as DC. Empty when the source omits the code.", "logicalTypeOptions": {"pattern": "^([1-9]|10|11|DC)$"}},
         {"name": "court_name", "logicalType": "string", "physicalType": "Utf8", "description": "Court name when reported by the source tracker."},
+        {"name": "court_level", "logicalType": "string", "physicalType": "Utf8", "description": "The kind of court, identified by the Supreme Court or federal trial court list or by a recognized Healthy Elections court name. Empty for Democracy Docket and unrecognized names.", "logicalTypeOptions": {"pattern": "^(scotus|federal_appellate|federal_district|state_supreme|state_appellate|state_trial)$"}},
         {"name": "case_name", "logicalType": "string", "physicalType": "Utf8", "description": "The name of the case."},
         {"name": "case_parties", "logicalType": "string", "physicalType": "Utf8", "description": "Case parties or caption when reported by the source tracker."},
         {"name": "docket_number", "logicalType": "string", "physicalType": "Utf8", "description": "Court docket number when reported by the source tracker."},
@@ -34,11 +37,16 @@
         {"name": "date_filed", "logicalType": "string", "physicalType": "Utf8", "description": "The day the case was filed. Empty for Supreme Court decisions, as year-month-day.", "logicalTypeOptions": {"pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}},
         {"name": "date_decided", "logicalType": "string", "physicalType": "Utf8", "description": "The day the case was decided or closed, or of its last order, as year-month-day.", "logicalTypeOptions": {"pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}},
         {"name": "effective_date", "logicalType": "string", "physicalType": "Utf8", "description": "The day filed, or for the Supreme Court, decided, as year-month-day.", "logicalTypeOptions": {"pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}, "required": true},
+        {"name": "end_date", "logicalType": "string", "physicalType": "Utf8", "description": "The decision, closing or last order date if it falls on or after filing. Empty for Supreme Court Database decisions. A last order need not close a case.", "logicalTypeOptions": {"pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}},
+        {"name": "ends_kind", "logicalType": "string", "physicalType": "Utf8", "description": "What end_date records. Democracy Docket reports a decision and Healthy Elections a last order. Federal trial court cases use fjc_disp_ followed by the disposition code, or terminated when the code is missing.", "logicalTypeOptions": {"pattern": "^(decided|last_order|terminated|fjc_disp_[0-9]+)$"}},
+        {"name": "source_type", "logicalType": "string", "physicalType": "Utf8", "description": "The Supreme Court Database lists decisions (court_order). The other three lists track lawsuits (court_case).", "logicalTypeOptions": {"pattern": "^(court_order|court_case)$"}, "required": true},
         {"name": "status", "logicalType": "string", "physicalType": "Utf8", "description": "Case status reported by the tracker (such as filed, decided, active, closed, pending, or terminated)."},
         {"name": "topics", "logicalType": "string", "physicalType": "Utf8", "description": "Election or voting-rights topic labels from the source tracker."},
         {"name": "purcell_mentioned_flag", "logicalType": "boolean", "physicalType": "Boolean", "description": "The text mentions the Purcell rule or the case it comes from.", "required": true},
         {"name": "emergency_relief_flag", "logicalType": "boolean", "physicalType": "Boolean", "description": "The text mentions an emergency order, such as a stay or a preliminary injunction.", "required": true},
-        {"name": "summary_excerpt", "logicalType": "string", "physicalType": "Utf8", "description": "Short plain-text summary or metadata excerpt from the source tracker."}
+        {"name": "citation_primary", "logicalType": "string", "physicalType": "Utf8", "description": "The U.S. Reports citation as printed in the Supreme Court Database, such as 549 U.S. 1. Empty for the other lists."},
+        {"name": "summary_excerpt", "logicalType": "string", "physicalType": "Utf8", "description": "Short plain-text summary or metadata excerpt from the source tracker."},
+        {"name": "data_license", "logicalType": "string", "physicalType": "Utf8", "description": "The reuse terms for the original list, as recorded in publishers.json.", "required": true}
       ]
     }
   ]
