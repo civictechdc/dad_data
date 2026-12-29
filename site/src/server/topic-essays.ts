@@ -128,6 +128,13 @@ export async function buildTopicMailEssayInput(
     }
   }
 
+  // Where one office's mail ballots contradict each other, nobody knows how many came back to the whole county.
+  const contradicted = new Set(
+    [...store.officesByStateYear.values()].flat()
+      .filter((o) => o.year === store.latestYear && (o.rejected.has('mail_return_rate') || o.rejected.has('mail_rejection_rate')))
+      .map((o) => o.countyFips),
+  );
+
   const counties: CountyMailExposureRow[] = [];
   for (const r of rtoRows) {
     const abbr = str(r.State_Abbr).toUpperCase();
@@ -138,12 +145,10 @@ export async function buildTopicMailEssayInput(
     if (distanceMiles === null || rtoShare === null) continue;
 
     const rec = store.countyYearMap.get(`${store.latestYear}:${fips}`);
-    // As on the county's own page, nothing is worked out from mail ballots that contradict each other, and a county without
-    // a share of rejected ballots has none of late ones.
-    const rejection = rec?.rates.mail_rejection_rate;
-    const returned = rejection?.missing === 'mismatch' ? null : (rec?.mailRet ?? null);
+    const returned = contradicted.has(fips) ? null : (rec?.mailRet ?? null);
+    // As on the county's own page, a county without a share of rejected ballots has none of late ones.
     const shareOfReturned = (rejected: number | null | undefined) =>
-      rejection?.value != null && rejected != null && returned ? Math.min(1, rejected / returned) : null;
+      rec?.rates.mail_rejection_rate?.value != null && rejected != null && returned ? Math.min(1, rejected / returned) : null;
     const hasDropboxAccess = Boolean((rec?.dropboxes ?? 0) > 0 || (rec?.dropboxShare ?? 0) > 0);
 
     counties.push({
