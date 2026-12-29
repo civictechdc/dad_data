@@ -283,8 +283,8 @@ function AddressChecks({ model }: { model: Act2VoterRollModel }) {
       <h3 className={subheading}>How many address checks did offices send per 100 registered voters?</h3>
       <p className={detail}>
         The Electronic Registration Information Center (ERIC) helps states compare voter lists.
-        Each group includes the same states in both elections. For the unanswered share, we use only offices
-        that reported both how many notices they sent and how many went unanswered.
+        Each comparison uses the same states in both elections. Fewer states may have reports on unanswered notices.
+        For that share, we use only offices that reported how many notices they sent and how many went unanswered that year.
       </p>
       {pairs.length > 0 && (
         <div className="hidden md:block max-w-[680px] mx-auto">
@@ -319,11 +319,13 @@ function AddressChecks({ model }: { model: Act2VoterRollModel }) {
             <strong>{g.label} ({g.stateCount})</strong>
             {g.noticeRate2020 !== null && g.noticeRate2024 !== null ? <>
               <p className={detail}>Sent per 100 voters · {(g.noticeRate2020 * 100).toFixed(2)} in 2020 and {(g.noticeRate2024 * 100).toFixed(2)} in 2024.</p>
-              <p className={detail}>Unanswered in 2020 · {pct(g.unreturnedShare2020)}
-                {g.pairedSent2020 > 0 && ` (${count(g.pairedUnreturned2020)} of ${count(g.pairedSent2020)})`}.
-                {' '}In 2024 · {pct(g.unreturnedShare2024)}
-                {g.pairedSent2024 > 0 && ` (${count(g.pairedUnreturned2024)} of ${count(g.pairedSent2024)})`}.
-              </p>
+              {g.unreturnedStateCount > 0 ? (
+                <p className={detail}>
+                  Unanswered notices ({g.unreturnedStateCount} of {g.stateCount} {g.stateCount === 1 ? 'state' : 'states'}) ·{' '}
+                  {pct(g.unreturnedShare2020)} ({count(g.pairedUnreturned2020)} of {count(g.pairedSent2020)}) in 2020 and{' '}
+                  {pct(g.unreturnedShare2024)} ({count(g.pairedUnreturned2024)} of {count(g.pairedSent2024)}) in 2024.
+                </p>
+              ) : <p className={detail}>No states in this group reported comparable unanswered counts in both years.</p>}
             </> : <p className={detail}>No comparable reports.</p>}
           </li>
         ))}

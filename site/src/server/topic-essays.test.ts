@@ -736,7 +736,10 @@ test('State corrections, incomplete office rolls and a real zero remain distinct
   const state = model.exitStateSparklines[0]!;
   assert.equal(state.before.pairedUnretDen, 60);
   assert.equal(state.after.pairedUnretDen, null);
-  assert.equal(model.slopeGroups[0]!.unreturnedShare2020, 0);
+  assert.equal(state.before.pairedUnretNum, 0); // The reported zero stays in the table.
+  assert.equal(model.slopeGroups[0]!.unreturnedShare2020, null);
+  assert.equal(model.slopeGroups[0]!.unreturnedStateCount, 0);
+  assert.equal(model.slopeGroups[0]!.unreturnedDeltaPp, null);
   assert.equal(model.slopeGroups[0]!.unreturnedShare2024, null);
   assert.equal(state.movedMatchedCountyCount, 1);
   assert.equal(state.movedTotalCountyCount, 2);

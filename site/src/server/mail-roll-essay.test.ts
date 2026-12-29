@@ -629,6 +629,7 @@ test('Unpaired totals and unmatched moves stay unknown, with evidence named for 
   })));
   assert.match(html, /href="\/places\/fl\/12001"/);
   assert.match(html, /comparable notice counts for both years in Iowa/);
+  assert.match(html, /No states in this group reported comparable unanswered counts in both years/);
   assert.doesNotMatch(html, /Ohio|Montgomery|stroke-dasharray|NaN|Infinity/);
 });
 
@@ -641,4 +642,37 @@ test('Flagged counts must match the stated formula and a partial adjustment cann
   assert.equal(group.unsuppressedCountyCount, 2);
   assert.equal(group.controlledCureRate, null);
   assert.equal(group.unadjustedCureRate, 72 / (72 + 30));
+});
+
+test('Act 2 compares unanswered notices in the same states without narrowing the notices-sent group', () => {
+  type Pair = [unanswered: number, sent: number] | null;
+  const reports = (abbr: string, first: Pair, last: Pair) =>
+    SAMPLE_ERIC_ROWS.filter(r => r.stateAbbr === abbr).map(r => {
+      const pair = r.year === 2020 ? first : last;
+      return {
+        ...r, registeredVoters: 10_000, confnotcTot: 1_000, confnotcUnret: pair?.[0] ?? null,
+        pairedUnretNum: pair?.[0] ?? null, pairedUnretDen: pair?.[1] ?? null,
+      };
+    });
+  const rows = [
+    ...reports('FL', [0, 50], [80, 100]), ...reports('TX', [20, 150], [10, 200]),
+    ...reports('OH', [900, 950], null), ...reports('WV', null, [700, 850]),
+    ...reports('VA', [50, 100], [12, 10]), // Both counts exist but the 2024 pair is impossible.
+  ];
+  for (const hideOhio of [false, true]) {
+    const input = { rows, hideOhio };
+    const group = buildAct2VoterRollEssay(input).slopeGroups[0]!;
+    const states = hideOhio ? 4 : 5;
+    assert.equal(group.stateCount, states);
+    assert.equal(group.totalNotices2020, states * 1_000);
+    assert.equal(group.totalNotices2024, states * 1_000);
+    assert.equal(group.unreturnedShare2020, 20 / 200);
+    assert.equal(group.unreturnedShare2024, 90 / 300);
+    assert.equal(group.unreturnedStateCount, 2);
+    assert.ok(Math.abs(group.unreturnedDeltaPp! - 20) < 1e-10);
+    const html = renderToStaticMarkup(React.createElement(MemoryRouter, null,
+      React.createElement(MailVoterRollEssay, { act1: { counties: [], ncRaceRows: [] }, act2: input })));
+    assert.ok(html.includes(`Unanswered notices (2 of ${states} states)`));
+    assert.match(html, /10\.0% \(20 of 200\) in 2020 and 30\.0% \(90 of 300\) in 2024/);
+  }
 });

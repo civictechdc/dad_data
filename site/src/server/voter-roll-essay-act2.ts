@@ -1,4 +1,6 @@
 /** Compare address-check notices for the same states in both elections. */
+import { sumPairedRatio } from './analytics.js';
+
 export const ACT2_COPY = {
   heading: 'How did address checks change after states left ERIC?',
   hideOhioToggle: 'Exclude Ohio',
@@ -48,6 +50,7 @@ export interface EricSlopeGroupSummary {
   readonly group: EricGroup;
   readonly label: string;
   readonly stateCount: number;
+  readonly unreturnedStateCount: number;
   readonly noticeRate2020: number | null;
   readonly noticeRate2024: number | null;
   readonly deltaPp: number | null;
@@ -136,29 +139,18 @@ function rowHasImpossibleNoticeFiling(row: EricNoticeStateRow): boolean {
   );
 }
 
-function hasNoticeRate(r: EricNoticeStateRow): r is EricNoticeStateRow & { confnotcTot: number } {
+type NoticeRateRow = EricNoticeStateRow & { confnotcTot: number };
+
+function hasNoticeRate(r: EricNoticeStateRow): r is NoticeRateRow {
   return isFiniteNonNeg(r.confnotcTot) && isFiniteNonNeg(r.registeredVoters) && r.registeredVoters > 0;
 }
 
-function pairedNotices(rows: readonly EricNoticeStateRow[]) {
-  let registered = 0, sent = 0, unreturned = 0, pairedSent = 0;
-  for (const r of rows) {
-    if (!hasNoticeRate(r)) continue;
-    sent += r.confnotcTot;
-    registered += r.registeredVoters;
-    // An impossible county is already outside this pair. Keep its clean siblings.
-    const { pairedUnretNum: n, pairedUnretDen: d } = r;
-    if (!isImpossibleNoticeFiling(r) && isFiniteNonNeg(n) && isFiniteNonNeg(d) && d > 0 &&
-      n <= d && d <= r.confnotcTot && n === r.confnotcUnret) {
-      unreturned += n;
-      pairedSent += d;
-    }
-  }
-  return {
-    sent, pairedSent, unreturned,
-    rate: registered ? sent / registered : null,
-    unreturnedShare: pairedSent ? unreturned / pairedSent : null,
-  };
+function unansweredCounts(r: NoticeRateRow) {
+  // An impossible county is already outside this pair. Keep its clean siblings.
+  const { pairedUnretNum: n, pairedUnretDen: d } = r;
+  if (isImpossibleNoticeFiling(r) || !isFiniteNonNeg(n) || !isFiniteNonNeg(d) ||
+    d === 0 || n > d || d > r.confnotcTot || n !== r.confnotcUnret) return null;
+  return { unanswered: n, sent: d };
 }
 
 export function buildAct2VoterRollEssay(input: Act2VoterRollInput): Act2VoterRollModel {
@@ -222,10 +214,24 @@ export function buildAct2VoterRollEssay(input: Act2VoterRollInput): Act2VoterRol
   const difference = (a: number | null, b: number | null) => a === null || b === null ? null : (b - a) * 100;
   function summarizeGroup(group: EricGroup): EricSlopeGroupSummary {
     const states = active.filter(({ after }) => after.ericGroup === group);
-    const a = pairedNotices(states.map((pair) => pair.before));
-    const b = pairedNotices(states.map((pair) => pair.after));
+    // The notice rate needs only sent and registered counts. The unanswered share
+    // also needs a valid office-level pair in the same state in both elections.
+    const matched = states.flatMap(({ before, after }) => {
+      const first = unansweredCounts(before);
+      const last = unansweredCounts(after);
+      return first && last ? [{ before: first, after: last }] : [];
+    });
+    function totals(side: 'before' | 'after') {
+      const sent = states.reduce((sum, state) => sum + state[side].confnotcTot, 0);
+      const registered = states.reduce((sum, state) => sum + state[side].registeredVoters, 0);
+      const { numerator: unreturned, denominator: pairedSent, rate: unreturnedShare } =
+        sumPairedRatio(matched, state => state[side].unanswered, state => state[side].sent);
+      return { sent, rate: registered ? sent / registered : null, unreturned, pairedSent, unreturnedShare };
+    }
+    const a = totals('before');
+    const b = totals('after');
     return {
-      group, label: ERIC_GROUP_LABELS[group], stateCount: states.length,
+      group, label: ERIC_GROUP_LABELS[group], stateCount: states.length, unreturnedStateCount: matched.length,
       noticeRate2020: a.rate, noticeRate2024: b.rate, deltaPp: difference(a.rate, b.rate),
       unreturnedShare2020: a.unreturnedShare, unreturnedShare2024: b.unreturnedShare,
       unreturnedDeltaPp: difference(a.unreturnedShare, b.unreturnedShare),
