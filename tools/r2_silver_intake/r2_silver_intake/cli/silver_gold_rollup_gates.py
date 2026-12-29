@@ -15,6 +15,7 @@ import pyarrow.parquet as pq
 
 from r2_silver_intake.cli import assert_no_private_leaks, sha256_and_md5_file
 from r2_silver_intake.cli.silver_gold_rollup_guards import (
+    DEFAULT_MIN_CELL_K,
     validate_gate_06_k11_and_complementary_suppression,
     validate_gate_09_private_enclave_and_nationscape,
 )
@@ -58,11 +59,20 @@ def _check_value_leaks(val: Any, label: str) -> list[str]:
         assert_no_private_leaks(val, label=label)
     except ValueError as exc:
         hits.append(str(exc))
-    raw = val if isinstance(val, str) else json.dumps(val, sort_keys=True)
+    try:
+        raw = val if isinstance(val, str) else json.dumps(val, sort_keys=True)
+    except TypeError:
+        # Keep malformed metrics in the structured gate report without echoing their values.
+        hits.append(f"{label} cannot be serialized as JSON")
+        return hits
     tok = _contains_forbidden_path_token(raw)
     if tok is not None:
         hits.append(f"{label} contains forbidden host-path token {tok!r}")
     return hits
+
+
+def _public_rcv_count(value: Any) -> bool:
+    return type(value) is int and (value == 0 or value >= DEFAULT_MIN_CELL_K)
 
 
 def _matching_schema_columns(
@@ -304,14 +314,20 @@ def validate_rollups_and_gates(
 
     # Gate 5: RCV rank-1 conservation & multi-seat isolation.
     g5_errors: list[str] = []
-    if int(build_metrics.get("rcv_rank1_raw_votes", 0)) != int(
-        build_metrics.get("rcv_rank1_retained_votes", 0)
-    ):
-        g5_errors.append(
-            "RCV rank-1 conservation mismatch: "
-            f"raw={build_metrics.get('rcv_rank1_raw_votes')} vs "
-            f"retained={build_metrics.get('rcv_rank1_retained_votes')}"
-        )
+    persisted_metrics = manifest.get("metrics")
+    persisted_mask = (
+        persisted_metrics.get("rcv_k11_masked") if isinstance(persisted_metrics, Mapping) else None
+    )
+    rcv_masked = build_metrics.get("rcv_k11_masked") or persisted_mask
+    raw_votes = build_metrics.get("rcv_rank1_raw_votes")
+    retained_votes = build_metrics.get("rcv_rank1_retained_votes")
+    if type(raw_votes) is not int or type(retained_votes) is not int:
+        g5_errors.append("RCV rank-1 conservation requires exact in-memory integer counts")
+    elif raw_votes != retained_votes:
+        message = "RCV rank-1 conservation mismatch"
+        if not rcv_masked and _public_rcv_count(raw_votes) and _public_rcv_count(retained_votes):
+            message += f": raw={raw_votes} vs retained={retained_votes}"
+        g5_errors.append(message)
     if int(build_metrics.get("multiseat_violations", 0)) > 0:
         g5_errors.append(f"multiseat_violations={build_metrics.get('multiseat_violations')}")
     gates["gate_05_rcv_conservation_and_multiseat"] = {"passed": not g5_errors, "errors": g5_errors}
@@ -319,6 +335,19 @@ def validate_rollups_and_gates(
     # Gate 6: Two-sided k>=11 + multi-row complementary suppression.
     mtbl = tables_by_name.get(CVR_BALLOT_METHOD_TABLE)
     g6_errors = validate_gate_06_k11_and_complementary_suppression(mtbl, ftbl)
+    if not isinstance(persisted_metrics, Mapping):
+        g6_errors.append("Manifest metrics must be an object")
+    else:
+        if build_metrics.get("rcv_k11_masked") and persisted_mask is not True:
+            g6_errors.append("Manifest omits or contradicts the RCV suppression flag")
+        for key, value in persisted_metrics.items():
+            if value is None or not isinstance(key, str):
+                continue
+            if not (key.startswith("rcv_rank1_") and key.endswith("_votes")):
+                continue
+            if rcv_masked or not _public_rcv_count(value):
+                g6_errors.append("Manifest exposes masked or invalid RCV rank-1 vote counts")
+                break
     gates["gate_06_k11_and_complementary_suppression"] = {
         "passed": not g6_errors,
         "errors": g6_errors,

@@ -88,6 +88,16 @@
         "period": {"start": "2000-01-01", "end": "2030-12-31"}
       }
     },
+    "stage_reconciliation_county": {
+      "like": "mail_lifecycle_funnel_7state",
+      "topics": ["turnout-benchmarks", "data-transparency"],
+      "links": {"State_Abbr": "dim_state", "county_fips_2022": "dim_county_2022"},
+      "made_from": ["enr_ballot_mode_county_summary", "cvr_county_forensics_summary", "cvr_county_ballot_method_summary", "timeseries"],
+      "coverage": {
+        "geography": "Places in the 22 states with archived election results. Ballot records and federal survey turnout cover some of these elections.",
+        "period": {"start": "2020-01-01", "end": "2026-12-31"}
+      }
+    },
     "transparency_trend_state": {
       "like": "transparency_scorecard_state",
       "topics": ["data-transparency"],
@@ -154,6 +164,58 @@
       },
       "closeMatch": ["http://www.w3.org/2004/02/skos/core#Concept"],
       "description": "Counts election offices using hand-marked paper ballots for standard Election Day voting, separate from offices requiring ballot-marking machines for all voters."
+    },
+    "urn:ddk:eavs:concept:eac-eavs-survey-collection": {
+      "conceptKind": "attribute",
+      "also": {"timeseries": "turnout_tot"},
+      "closeMatch": [
+        "urn:ref:federal-register-agency:127",
+        "https://www.reginfo.gov/public/do/PRAOMBHistory?ombControlNumber=3265-0006",
+        "https://www.govinfo.gov/link/uscode/52/20901"
+      ],
+      "description": "Voters whose ballots counted, as election offices reported to the U.S. Election Assistance Commission in the Election Administration and Voting Survey. The survey uses OMB control number 3265-0006."
+    },
+    "urn:ddk:eavs:concept:eac-certification-authority": {
+      "conceptKind": "attribute",
+      "also": {"mart_5_tech_audits_certification": "eac_certified_systems_total"},
+      "closeMatch": [
+        "urn:ref:federal-register-agency:127",
+        "https://www.reginfo.gov/public/do/PRAOMBHistory?ombControlNumber=3265-0024",
+        "https://www.govinfo.gov/link/uscode/52/21081"
+      ],
+      "description": "National count of active voting systems certified by the U.S. Election Assistance Commission. Count it once per election cycle. OMB control number 3265-0024 covers manufacturer registration, testing applications and reporting."
+    },
+    "urn:ddk:eavs:concept:fec-certified-federal-votes": {
+      "conceptKind": "attribute",
+      "also": {"mart_1_turnout_residual_votes": "fec_pres_total_votes"},
+      "closeMatch": ["urn:ref:federal-register-agency:165"],
+      "description": "Statewide presidential vote total from certified general election results compiled by the Federal Election Commission."
+    },
+    "urn:ddk:eavs:concept:usps-election-mail-service": {
+      "conceptKind": "attribute",
+      "also": {"usps_spm_county_rollup": "weighted_on_time_pct"},
+      "closeMatch": ["urn:ref:federal-register-agency:410"],
+      "description": "Estimated percentage of mail delivered on time in a county for a given week and mail class. The estimate weights U.S. Postal Service scores for three-digit ZIP areas by population."
+    },
+    "urn:ddk:eavs:concept:vra-language-assistance-authority": {
+      "conceptKind": "attribute",
+      "also": {"mart_7_equity_disability_tribal_litigation": "vra_sec203_covered"},
+      "closeMatch": [
+        "urn:ref:federal-register-agency:268",
+        "urn:ref:federal-register-agency:42",
+        "https://www.govinfo.gov/link/uscode/52/10503"
+      ],
+      "description": "Whether Section 203 of the Voting Rights Act requires the county to provide language assistance. The Census Bureau determines coverage and the Department of Justice enforces the requirement."
+    },
+    "urn:ddk:eavs:concept:nvra-removal-nonvoting-a12e": {
+      "conceptKind": "attribute",
+      "replaces": [],
+      "closeMatch": [
+        "urn:ref:federal-register-agency:127",
+        "https://www.reginfo.gov/public/do/PRAOMBHistory?ombControlNumber=3265-0015",
+        "https://www.govinfo.gov/link/uscode/52/20507"
+      ],
+      "description": "Survey item A12e counts removals under Section 8(d) of the National Voter Registration Act when a voter neither answered a confirmation notice nor voted during the required period. Item A12d separately counts removals for convictions. The Election Assistance Commission's related OMB control number 3265-0015 covers the voter registration application."
     }
   },
   "linked": [
@@ -207,12 +269,103 @@
       "meaning": "The records on file for the place, year and type of election behind these ballot counts by voting method."
     },
     {
+      "table": "stage_reconciliation_county",
+      "columns": ["Year", "State_Abbr", "geo_code", "election_type", "trust_lane"],
+      "to": "cvr_county_forensics_summary",
+      "to_columns": ["Year", "State_Abbr", "geo_code", "election_type", "trust_lane"],
+      "cardinality": "many_to_one",
+      "meaning": "Ballot records for the same place, year, election type and kind of source. The records do not distinguish election dates or contest categories."
+    },
+    {
+      "table": "stage_reconciliation_county",
+      "columns": ["Year", "State_Abbr", "geo_code", "election_type"],
+      "to": "silver_election_data_coverage",
+      "to_columns": ["Year", "State_Abbr", "geo_code", "election_type"],
+      "cardinality": "many_to_one",
+      "meaning": "Which records the archive holds for this place, year and election type across all dates and sources."
+    },
+    {
       "table": "enr_ballot_mode_county_summary",
       "columns": ["Year", "State_Abbr", "geo_code", "election_type"],
       "to": "silver_election_data_coverage",
       "to_columns": ["Year", "State_Abbr", "geo_code", "election_type"],
       "cardinality": "many_to_one",
       "meaning": "The records on file for the same place, year and type of election as these results. Several election dates can share one inventory row."
+    },
+    {
+      "table": "usda_ers_ersct_2025", "column": "county_fips",
+      "when": {"geo_vintage": "2022_modern"},
+      "to": "dim_county_2022", "to_column": "county_fips_2022", "cardinality": "many_to_one",
+      "meaning": "The county or county equivalent for a USDA county type reported on 2022 boundaries, including Connecticut planning regions."
+    },
+    {
+      "table": "usda_ers_ersct_2025", "column": "county_fips",
+      "when": {"geo_vintage": "2020_legacy"},
+      "to": "dim_county_2020", "to_column": "county_fips_2020", "cardinality": "many_to_one",
+      "meaning": "The former Connecticut county for a USDA county type reported on 2020 boundaries."
+    },
+    {
+      "table": "alfin_county_units", "column": "county_fips_2020",
+      "to": "dim_county_2020", "to_column": "county_fips_2020", "cardinality": "many_to_one",
+      "meaning": "The county for this local government on 2020 boundaries. Alaska's former Valdez-Cordova Census Area (02261) has no match because it split into Chugach and Copper River in 2019."
+    },
+    {
+      "table": "usps_spm_zcta3", "column": "zcta3",
+      "to": "usps_fast_facility_routing_2026", "to_column": "zip3", "cardinality": "many_to_many",
+      "meaning": "The 2026 routing records for all ZIP codes sharing the mail service area's three-digit prefix. The placeholder 888 has no match."
+    },
+    {
+      "table": "usps_spm_zcta3",
+      "columns": ["Year", "week", "mail_class", "primary_county_fips_2022"],
+      "to": "usps_spm_county_rollup",
+      "to_columns": ["Year", "week", "mail_class", "county_fips_2022"],
+      "cardinality": "many_to_one",
+      "meaning": "The delivery estimate for the ZIP area's primary county in the same year, week and mail class. A ZIP area can span several counties."
+    },
+    {
+      "table": "nc_2020_2026_polling_places", "column": "zip_code",
+      "to": "usps_fast_facility_routing_2026", "to_column": "zip5", "cardinality": "many_to_one",
+      "meaning": "The 2026 postal routing record for the North Carolina polling place's five-digit ZIP code."
+    },
+    {
+      "table": "socrata_county_polls_dropboxes_w7d", "column": "zip_code",
+      "to": "usps_fast_facility_routing_2026", "to_column": "zip5", "cardinality": "many_to_one",
+      "meaning": "The 2026 postal routing record for the polling place or drop box's five-digit ZIP code, where reported."
+    },
+    {
+      "table": "chen_2016_polling_buildings", "column": "zip_code",
+      "to": "usps_fast_facility_routing_2026", "to_column": "zip5", "cardinality": "many_to_one",
+      "meaning": "The 2026 postal routing record for the building's 2016 ZIP code. Routing may have changed since that election."
+    },
+    {
+      "table": "irs_990_election_grants_2021_2025", "column": "recipient_zip5",
+      "to": "usps_fast_facility_routing_2026", "to_column": "zip5", "cardinality": "many_to_one",
+      "meaning": "The 2026 postal routing record for the grant recipient's five-digit ZIP code."
+    },
+    {
+      "table": "eavs_geo_bridge", "column": "canonical_geo_id",
+      "to": "dim_vcu_jurisdiction", "to_column": "canonical_geo_id", "cardinality": "many_to_one",
+      "meaning": "The jurisdiction identified by the survey geography crosswalk, including places that lack a survey FIPS code."
+    },
+    {
+      "table": "timeseries", "column": "FIPSCode",
+      "to": "dim_vcu_jurisdiction", "to_column": "fips_10_digit", "cardinality": "many_to_many",
+      "meaning": "Jurisdictions with the same survey office code. The code can be missing and does not serve as the jurisdiction's unique key."
+    },
+    {
+      "table": "eavs_geo_bridge", "column": "FIPSCode",
+      "to": "dim_vcu_jurisdiction", "to_column": "fips_10_digit", "cardinality": "many_to_many",
+      "meaning": "Jurisdictions matching the survey code in the geography crosswalk. Use the canonical geography ID to identify a single jurisdiction."
+    },
+    {
+      "table": "transparency_scorecard_jurisdiction", "column": "FIPSCode",
+      "to": "dim_vcu_jurisdiction", "to_column": "fips_10_digit", "cardinality": "many_to_many",
+      "meaning": "Jurisdictions with the survey office code on the transparency scorecard. Offices without a code have no match."
+    },
+    {
+      "table": "verified_voting_2024", "column": "fips_10_digit",
+      "to": "dim_vcu_jurisdiction", "to_column": "fips_10_digit", "cardinality": "many_to_many",
+      "meaning": "Jurisdictions with the same code as the voting equipment record. In Wisconsin, Verified Voting's 10-digit Census county subdivision (COUSUB) codes do not match the 5-digit municipal codes in the jurisdiction table."
     }
   ],
   "peers": {

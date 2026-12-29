@@ -5,7 +5,7 @@ description = "Election data tables built from contracts, SQL and settings"
 license = "AGPL-3.0-only"
 requires-python = "~=3.12.0"
 dependencies = [
-    "data-design-kit[rdf,s3] @ git+https://github.com/mikewolfd/data-design-kit@c299ddd27a1e8b3650c6cb631015586d98cc0434",
+    "data-design-kit[rdf,s3] @ git+https://github.com/mikewolfd/data-design-kit@a941c7ddb907722aec943ff47b6cd76f12a80612",
     "duckdb",
     "httpx",
     "pandas>=2.2,<3",
