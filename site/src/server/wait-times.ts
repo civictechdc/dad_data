@@ -177,9 +177,9 @@ function normalizeTimeWindow(raw: string): string {
   return raw.replace(/:00\b/g, '').replace(/\s+/g, ' ').trim();
 }
 
-// Tenex supplies dates, not election types. Match functions/election_day: Tuesday after November's first Monday.
+// Tenex supplies dates, not election types. Match functions/election_day for even-year federal general elections.
 function isNovemberGeneralElection(date: string): boolean {
-  return /^\d{4}-11-0[2-8]$/.test(date) && new Date(date).getUTCDay() === 2;
+  return /^\d{4}-11-0[2-8]$/.test(date) && Number(date.slice(0, 4)) % 2 === 0 && new Date(date).getUTCDay() === 2;
 }
 
 /** Keep one general election, even when county files arrive out of date order. */

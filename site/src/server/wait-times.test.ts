@@ -143,15 +143,19 @@ test('Tenex uses only the latest general election with usable Election Day check
     { ...morning, election_date: '' },
   ];
   const recent = { ...morning, election_date: '2026-11-03', checkins_count: 100 };
+  const oddYear = { ...morning, election_date: '2025-11-04', checkins_count: 777 }; // odd-year November Tuesday
   const earlier = { ...morning, election_date: '2024-11-05', county_fips_2022: '48453' };
-  const rows = [earlier, recent, ...otherDates];
+  const rows = [earlier, oddYear, recent, ...otherDates];
   const summary = summarizeTenexHourlyCheckins(rows);
   assert.deepEqual(summary, summarizeTenexHourlyCheckins(rows.reverse()));
   assert.deepEqual(summary.electionDates, ['2026-11-03']);
   assert.equal(summary.totalCheckins, 100);
   assert.equal(summary.countyCount, 1);
   assert.equal(summary.peakShare, 1);
-  const noGeneral = summarizeTenexHourlyCheckins(otherDates);
+  const evenVsOdd = summarizeTenexHourlyCheckins([earlier, oddYear]);
+  assert.deepEqual(evenVsOdd.electionDates, ['2024-11-05']);
+  assert.equal(evenVsOdd.totalCheckins, 900);
+  const noGeneral = summarizeTenexHourlyCheckins([...otherDates, oddYear]);
   assert.equal(noGeneral.available, false);
   assert.deepEqual(noGeneral.hours, []);
   assert.deepEqual(noGeneral.electionDates, []);

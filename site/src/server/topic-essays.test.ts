@@ -250,7 +250,13 @@ test('the mail essay works nothing out from mail counts that contradict each oth
         const [FIPSCode, Jurisdiction_Name] = [`${county_fips}0000${i}`, `OFFICE ${i} OF ${county_fips}`];
         return { eavs_row_id: `2024|${State_Abbr}|${FIPSCode}|${Jurisdiction_Name}|1`, Year: 2024, State_Abbr, FIPSCode, county_fips, Jurisdiction_Name, regist_tot, turnout_tot: regist_tot / 2, mail_ret, mail_count, mail_rej_tot };
       })),
-      mart2: places.map(({ offices, ...place }) => ({ Year: 2024, ...place, eavs_mail_ret: total(offices, 1), eavs_mail_rej_tot: total(offices, 3), eavs_mail_rej_late: 20, eavs_mail_rej_nomatchsign: 10, eavs_mail_rejection_rate: 0.05 })),
+      mart2: places.map(({ offices, ...place }) => ({
+        Year: 2024, ...place,
+        eavs_mail_ret: total(offices, 1), eavs_mail_rej_tot: total(offices, 3),
+        eavs_mail_rej_late: 20, eavs_mail_rej_nomatchsign: 10,
+        eavs_mail_rej_novotersign: place.county_fips_2022 === '12901' || place.county_fips_2022 === '50905' ? 5 : 400,
+        eavs_mail_rejection_rate: 0.05,
+      })),
       mart4: places.map(({ offices, ...place }) => ({ Year: 2024, ...place, eavs_turnout_tot: total(offices, 0)! / 2 })),
       errataRows: [],
       ericTimeline: [],
@@ -259,7 +265,10 @@ test('the mail essay works nothing out from mail counts that contradict each oth
       table === 'usps-rto-county-exposure-2026'
         ? places.map(({ offices: _, ...place }) => ({ ...place, res_weighted_dist_to_hub_miles: 64, rto_gt50mi_res_share: 0.7 }))
         : table === 'law-in-force-elections'
-          ? ['FL', 'KS', 'VT'].map((State_Abbr) => ({ Year: 2024, State_Abbr, mail_receipt_deadline: 'election_day' }))
+          ? ['FL', 'KS', 'VT'].map((State_Abbr) => ({
+            Year: 2024, State_Abbr, mail_receipt_deadline: 'election_day',
+            mail_cure: State_Abbr === 'VT' ? 'notice_and_cure' : 'no_notice',
+          }))
           : []) as unknown as Parameters<typeof buildTopicMailEssayInput>[1];
     return { store, input: (await buildTopicMailEssayInput(store, loadOptional, async () => []))! };
   };
@@ -289,6 +298,21 @@ test('the mail essay works nothing out from mail counts that contradict each oth
   assert.deepEqual(ranked('mail_weighted').top15Lollipop.map((c) => c.countyFips), ['12901', '50905']);
   assert.deepEqual(ranked('raw_route').top15Lollipop.map((c) => [c.countyFips, c.mailBallotShare]), cases.map(([fips, , , [share]]) => [fips, share]));
   assert.equal(ranked('raw_route').cells.find((c) => c.id === 'receipt_over_50mi')!.weightedLateRejectionRate, 0.02);
+  // Headline cure-vs-no-cure totals exclude contradicted (incl. small-town 50903) and few_offices (50901) counties
+  // while keeping each group's full county count and using paired office numerator/denominator counts.
+  const summary = input.nationalNoCureSummary!;
+  assert.equal(summary.withoutFix.totalCount, 5);
+  assert.equal(summary.withoutFix.matchedCount, 1);
+  assert.equal(summary.withoutFix.numerator, 50);
+  assert.equal(summary.withoutFix.denominator, 1000);
+  assert.equal(summary.withoutFix.rate, 0.05);
+  assert.equal(summary.withoutFix.unsignedRate, 0.005);
+  assert.equal(summary.withFix.totalCount, 3);
+  assert.equal(summary.withFix.matchedCount, 1);
+  assert.equal(summary.withFix.numerator, 12);
+  assert.equal(summary.withFix.denominator, 1000);
+  assert.equal(summary.withFix.rate, 0.012);
+  assert.equal(summary.withFix.unsignedRate, 0.005);
 });
 
 test('buildTopicVoterRollEssayInput applies corrections.csv blanking, pairs regist_tot strictly with confnotc_tot, and isolates impossible unret counts', async () => {
@@ -649,7 +673,7 @@ test('A blanked unreturned count loses its own denominator, and changes compare 
   const load = (async (_table: string, _cols: string[], opts: {year: number}) =>
     source.filter((r) => r.Year === opts.year)) as Parameters<typeof buildTopicVoterRollEssayInput>[1];
   const input = await buildTopicVoterRollEssayInput(store, load, () => [
-    { action: 'blank', level: 'row', Year: '2024', State_Abbr: 'OH', FIPSCode: '3917100000', columns: 'confnotc_unret' },
+    { action: 'blank', level: 'row', Year: '2024', State_Abbr: 'OH', FIPSCode: '3917100000', Jurisdiction_Name: '39171', columns: 'confnotc_unret' },
   ]);
   assert.ok(input);
   const row = input.rows.find((r) => r.year === 2024)!;
@@ -724,6 +748,39 @@ test('Mail receipts use the election rules and county counts, distinguish missin
   assert.equal((await buildTopicMailEssayInput(store, loader, async () => []))!.nationalNoCureSummary, null);
 });
 
+test('Shared FIPS codes with different jurisdiction names never collide during blanking or county lookup', async () => {
+  const store = buildCoreStoreFromTables({
+    dimStates: [{ State_Abbr: 'OH', state_fips: '39', state_full: 'Ohio', is_territory: false }],
+    dimCounties: [
+      { county_fips_2022: '39049', State_Abbr: 'OH', county_name: 'Franklin County' },
+      { county_fips_2022: '39113', State_Abbr: 'OH', county_name: 'Montgomery County' },
+    ],
+    timeseries: [
+      { eavs_row_id: '2024|OH|NA|TOWN A|1', Year: 2024, State_Abbr: 'OH', FIPSCode: 'NA', county_fips: '39049', Jurisdiction_Name: 'TOWN A', regist_tot: 1000 },
+      { eavs_row_id: '2024|OH|NA|TOWN B|1', Year: 2024, State_Abbr: 'OH', FIPSCode: 'NA', county_fips: '39113', Jurisdiction_Name: 'TOWN B', regist_tot: 1000 },
+    ],
+    errataRows: [],
+    ericTimeline: [{ state_abbr: 'OH', event: 'exit', date: '2023-03-17' }],
+  });
+  const rows = [
+    { Year: 2020, State_Abbr: 'OH', FIPSCode: 'NA', county_fips: '39049', Jurisdiction_Name: 'TOWN A', regist_tot: 1000, confnotc_tot: 100, confnotc_unret: 40, remov_moved: 10 },
+    { Year: 2020, State_Abbr: 'OH', FIPSCode: 'NA', county_fips: '39113', Jurisdiction_Name: 'TOWN B', regist_tot: 1000, confnotc_tot: 100, confnotc_unret: 20, remov_moved: 30 },
+    { Year: 2024, State_Abbr: 'OH', FIPSCode: 'NA', county_fips: '', Jurisdiction_Name: 'TOWN A', regist_tot: 1000, confnotc_tot: 100, confnotc_unret: 90, remov_moved: 20 },
+    { Year: 2024, State_Abbr: 'OH', FIPSCode: 'NA', county_fips: '', Jurisdiction_Name: 'TOWN B', regist_tot: 1000, confnotc_tot: 100, confnotc_unret: 30, remov_moved: 60 },
+  ];
+  const load = (async (_table: string, _cols: string[], { year }: { year: number }) =>
+    rows.filter((r) => r.Year === year)) as Parameters<typeof buildTopicVoterRollEssayInput>[1];
+  const input = await buildTopicVoterRollEssayInput(store, load, () => [
+    { action: 'blank', level: 'row', Year: '2024', State_Abbr: 'OH', FIPSCode: 'NA', Jurisdiction_Name: 'TOWN A', canonical_geo_id: '39049', columns: 'confnotc_unret' },
+  ]);
+  assert.ok(input);
+  const y24 = input.rows.find((r) => r.year === 2024)!;
+  assert.equal(y24.pairedUnretNum, 30);
+  assert.equal(y24.pairedUnretDen, 100);
+  assert.equal(y24.movedMatchedCountyCount, 2);
+  assert.equal(y24.movedRemovals, 80);
+});
+
 test('State corrections, incomplete office rolls and a real zero remain distinct across elections', async () => {
   const store = makeTestStore();
   const load = (async (_table: string, _cols: string[], { year }: { year: number }) => [
@@ -735,7 +792,7 @@ test('State corrections, incomplete office rolls and a real zero remain distinct
       regist_tot: 1000, confnotc_tot: 200, confnotc_unret: -77, remov_moved: year === 2024 ? 0 : 20 },
   ]) as Parameters<typeof buildTopicVoterRollEssayInput>[1];
   const data = await buildTopicVoterRollEssayInput(store, load, () => [
-    { action: 'blank', level: 'state_total', Year: '2024', State_Abbr: 'OH', columns: 'confnotc_unret' },
+    { action: 'blank', level: 'state_total', Year: '2024', State_Abbr: 'OH', canonical_geo_id: 'OH', columns: 'confnotc_unret' },
   ]);
   assert.ok(data);
   const model = buildAct2VoterRollEssay(data);

@@ -183,13 +183,13 @@
   },
   "cvr_county_forensics_summary": {
     "title": "Blank and over-marked ballots",
-    "description": "How often a ballot showed no choice or too many choices for a contest. Each contest on a ballot counts separately.",
+    "description": "How often a ballot showed no choice or too many choices in eligible single-winner contests (multi-seat contests excluded). For ranked-choice contests with labeled ranks, only the first choice counts. Each contest on a ballot counts separately.",
     "row_meaning": "One county, city or state, for one year, type of election and kind of source.",
     "limitations": [
       "Ballot records from 38 states and D.C. do not represent the whole country. Voters may choose to skip a race farther down the ballot. Mail voters may get no scanner warning about too many marks.",
       "We keep official county records, civic references and third-party mirrors separate. Never add their counts together. They can cover the same ballots.",
       "Some files list only candidate choices. Blank counts in those files mean we cannot tell how many contests voters skipped or over-marked.",
-      "Check for incomplete records and differences from official vote totals. We flag rates or leave them blank when the counts disagree."
+      "Check for incomplete records and differences from official vote totals. Unlabeled files that add ranks together are excluded when their ballot counts run more than 10% above official totals (or 15% above the common contest count without one). We flag rates or leave them blank when the counts disagree."
     ],
     "publishers": ["state_county_cvrs", "third_party_cvr_mirrors", "eavs", "mit_county"]
   },

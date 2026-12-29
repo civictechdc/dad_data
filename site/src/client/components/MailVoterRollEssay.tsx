@@ -246,12 +246,15 @@ export function MailEssayAct1({ input, initialZipQuery = '' }: MailEssayAct1Prop
           </p>}
         </>}
       </header>
-      {input.counties.length > 0 && <>
-        <p className={detail}>We compare 2026 Postal Service routes with {input.electionYear} election reports. Routes may have changed since the election.</p>
-        <CountyLookup model={model} initialQuery={initialZipQuery} />
-        <DeadlineComparison model={model} />
-        <CountyRanking model={model} change={setExposure} />
-      </>}
+      {input.counties.length > 0 && (() => {
+        const reportYear = input.electionYear ?? national?.year;
+        return <>
+          <p className={detail}>We compare 2026 Postal Service routes with {reportYear ? `${reportYear} ` : ''}election reports. Routes may have changed since the election.</p>
+          <CountyLookup model={model} initialQuery={initialZipQuery} />
+          <DeadlineComparison model={model} />
+          <CountyRanking model={model} change={setExposure} />
+        </>;
+      })()}
       <NorthCarolina model={model} change={setAdjustment} />
       <UnknownsBox items={[model.lostVotesUnderstatementNote,
         'These comparisons cannot tell us whether distance, deadlines or local ballot reviews explain the differences.']} />

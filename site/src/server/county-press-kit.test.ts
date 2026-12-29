@@ -831,3 +831,33 @@ test('A usable value still carries a notice when its filing changed or relied on
     assert.equal(row.wilson_ci_95, '');
   }
 });
+
+test('Official state-replaced counts (action=set) are marked Changed, not Inconsistent', async () => {
+  // Uses real answers/assets/corrections.csv row IN_2018_EARLY_BALLOTS_TWICE (action=set, turnout_tot=7920).
+  const store = buildCoreStoreFromTables({
+    catalog: {
+      activeReleaseId: 'rel-set-test',
+      datasets: [],
+      tableMap: new Map([['mart-7-equity-disability-tribal-litigation', { sha256: '0'.repeat(64) }]]),
+    } as unknown as Parameters<typeof buildCoreStoreFromTables>[0]['catalog'],
+    dimStates: [{ State_Abbr: 'IN', state_fips: '18', state_full: 'Indiana', is_territory: false }],
+    dimCounties: [{ county_fips_2022: '18143', State_Abbr: 'IN', county_name: 'Scott County' }],
+    timeseries: [
+      { eavs_row_id: '2018|IN|1814300000|SCOTT COUNTY|1', Year: 2018, State_Abbr: 'IN', FIPSCode: '1814300000', county_fips: '18143', Jurisdiction_Name: 'SCOTT COUNTY', regist_tot: 15_000, turnout_tot: 7920, prov_cast: 100, prov_rej_tot: 10 },
+    ],
+    mart4: [{ Year: 2018, State_Abbr: 'IN', county_fips_2022: '18143', eavs_turnout_tot: 7920 }],
+    mart7: [{ Year: 2018, State_Abbr: 'IN', county_fips_2022: '18143', eavs_prov_rej_per_1k: 1000 * 10 / 7920 }],
+    errataRows: [], ericTimeline: [],
+  });
+  const county = await withCoreStoreForTest(store, () => getCountyDetail('18143', 2018));
+  assert.ok(county?.heldBack?.official?.ballots === 7920);
+  const prov = county.measures.find((m) => m.key === 'provisional_rejection_per_1k')!;
+  assert.equal(prov.usesHeldCount, false);
+  const rows = parseCsv(formatPressKitCsv(buildCountyPressKit({
+    ...county, ...county.pressKitProvenance!, countyFips: county.fips,
+    measures: [{ ...prov, usesChanged: true }],
+    errata: [],
+    wordingLimitations: county.unknowns ?? [],
+  })));
+  assert.equal(rows[0]!.filing_status, 'Changed');
+});

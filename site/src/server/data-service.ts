@@ -2571,7 +2571,7 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
     summarySentence,
     measures: measures.map((m) => ({
       ...m, ...countyMeasureSource(m.key, pressKit.pressKitProvenance.sourceDatasets),
-      usesHeldCount: measureUses(m.key, (c) => rec.heldBack?.counts.includes(kindOf(c)) ?? false),
+      usesHeldCount: measureUses(m.key, (c) => wrongCounts(rec.heldBack).has(kindOf(c))),
       usesUnusual: doubtful.has(m.key),
       usesChanged: measureUses(m.key, (c) => boxes.changed?.numbers.some((n) => n.label === countLabel(c)) ?? false),
     })),

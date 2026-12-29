@@ -109,22 +109,36 @@ export interface NationalNoCureSummary {
   readonly withoutFix: ReturnType<typeof rejectionTotals>;
 }
 
-function rejectionTotals(rows: CountyYearRecord[]) {
-  const matched = rows.filter((r) => validPair(r.mailRej, r.mailRet));
+function rejectionTotals(rows: CountyYearRecord[], contradicted: ReadonlySet<string>) {
+  // Match county pages: drop any county with a contradicted office or no usable rejection rate,
+  // and sum paired office numerator/denominator counts for multi-town counties.
+  const usable = rows.filter((r) => !contradicted.has(r.fips) && r.rates.mail_rejection_rate?.value != null);
+  const paired = sumPairedRatio(
+    usable,
+    (r) => r.rates.mail_rejection_rate?.numerator ?? null,
+    (r) => r.rates.mail_rejection_rate?.denominator ?? null,
+  );
   return {
-    ...sumPairedRatio(matched, (r) => r.mailRej, (r) => r.mailRet),
-    stateCount: new Set(matched.map((r) => r.stateAbbr)).size,
+    ...paired,
+    stateCount: new Set(
+      usable
+        .filter((r) => validPair(r.rates.mail_rejection_rate?.numerator ?? null, r.rates.mail_rejection_rate?.denominator ?? null))
+        .map((r) => r.stateAbbr),
+    ).size,
     totalCount: rows.length,
-    unsignedRate: sumPairedRatio(rows, (r) => cleanNumeric(r.mailRejNoSig), (r) => cleanNumeric(r.mailRet)).rate,
+    unsignedRate: sumPairedRatio(usable, (r) => cleanNumeric(r.mailRejNoSig), (r) => cleanNumeric(r.mailRet)).rate,
   };
 }
 
-/** Use every county with a known election rule, including counties missing postal-distance data. */
+/** Use every county with a known election rule, excluding contradicted or incomplete rejection rates. */
 export function nationalMailComparison(
-  year: number, rows: CountyYearRecord[], rules: ReadonlyMap<string, boolean>,
+  year: number,
+  rows: CountyYearRecord[],
+  rules: ReadonlyMap<string, boolean>,
+  contradicted: ReadonlySet<string> = new Set(),
 ): NationalNoCureSummary | null {
-  const withoutFix = rejectionTotals(rows.filter((r) => rules.get(r.stateAbbr) === false));
-  const withFix = rejectionTotals(rows.filter((r) => rules.get(r.stateAbbr) === true));
+  const withoutFix = rejectionTotals(rows.filter((r) => rules.get(r.stateAbbr) === false), contradicted);
+  const withFix = rejectionTotals(rows.filter((r) => rules.get(r.stateAbbr) === true), contradicted);
   if (withoutFix.rate === null || withFix.rate === null) return null;
   const fixed = sumPairedRatio(rows, (r) => cleanNumeric(r.mailCureCount), (r) => cleanNumeric(r.mailCureTot));
   return {
