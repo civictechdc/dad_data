@@ -3,7 +3,7 @@
 // browser. `offices.ts` adds up survey offices with it, and `core-store.ts` the ratios that the tables give per county.
 
 import { computeQuantiles } from './analytics.js';
-import type { Metric, Missing, OfficeCounts } from './offices.js';
+import type { Metric, Missing, OfficeCounts, RateKey } from './offices.js';
 
 export type Area = 'county' | 'state';
 /** What runs elections in a state, and so what its rate is added up from. */
@@ -17,6 +17,8 @@ export const MIN_FULL_COVERAGE = 0.95;
 export const MIN_FULL_STATE_COVERAGE = 0.85;
 /** A state gets no rate where one county without a number has more than this share of its voters, as in MIT's Elections Performance Index. */
 export const MAX_MISSING_COUNTY_SHARE = 0.15;
+/** An area gets no rate where offices whose numbers contradict each other have at least this share of its voters. */
+const MAX_CONTRADICTORY_SHARE = 0.2;
 /** From this share on, what the offices have in common describes the area. */
 export const MOST_VOTERS = 0.5;
 
@@ -35,6 +37,8 @@ export interface Part {
 export interface Coverage {
   /** The share of voters whose offices have a number. Offices with nothing to count don't lower it. */
   share: number;
+  /** The share whose offices gave numbers that contradict each other. */
+  contradictory: number;
   /** The county without a number that has the most of those voters. */
   largestMissing: { county: string; share: number };
   /** Voters whose offices have no number, by reason. */
@@ -63,12 +67,12 @@ export function coverageOf(parts: readonly Part[]): Coverage {
   const all = used + unused;
   let largestMissing = { county: '', share: 0 };
   for (const [county, voters] of missingIn) if (voters / all > largestMissing.share) largestMissing = { county, share: voters / all };
-  return { share: all > 0 ? used / all : hasNumbers ? 1 : 0, largestMissing, without, hasNumbers };
+  return { share: all > 0 ? used / all : hasNumbers ? 1 : 0, contradictory: all > 0 ? (without.get('mismatch') ?? 0) / all : 0, largestMissing, without, hasNumbers };
 }
 
 /** Whether the offices with a number can speak for the whole area. */
-export const isEnough = ({ share, largestMissing }: Coverage, area: Area): boolean =>
-  share >= MIN_COVERAGE && (area === 'county' || largestMissing.share <= MAX_MISSING_COUNTY_SHARE);
+export const isEnough = ({ share, contradictory, largestMissing }: Coverage, area: Area): boolean =>
+  share >= MIN_COVERAGE && contradictory < MAX_CONTRADICTORY_SHARE && (area === 'county' || largestMissing.share <= MAX_MISSING_COUNTY_SHARE);
 
 /** Why an area has no number, from the reasons of its places and the voters behind each: the one with the most voters. */
 export function mainReason(without: ReadonlyMap<Missing, number>, someReported = false): Missing {
@@ -202,3 +206,30 @@ export function provisionalOutcomes(c: OfficeCounts): number | null {
   const zeroIsAnswer = rejected === 0 || all > rejected;
   return inFull || all >= (cast ?? (zeroIsAnswer ? inFull : null) ?? Infinity) ? all : null;
 }
+
+/** What an office said about its mail ballots. Null where it gave no number that can be used. */
+export type MailCounts = Record<'sent' | 'returned' | 'counted' | 'rejected' | 'voters', number | null>;
+
+/** Whether mail ballot counts contradict each other. The answer tables have the same rule in `functions/impossible_mail`. */
+export function impossibleMail({ sent, returned, counted, rejected, voters }: MailCounts): boolean {
+  if (returned === null) return false;
+  if (Math.max(counted ?? 0, rejected ?? 0) > returned || (sent === 0 && returned === 0 && (voters ?? 0) > 0)) return true;
+  if (counted === null || rejected === null) return false;
+  // A few ballots are counted twice, as in Oregon in 2022, so the two may add up to a little more than came back.
+  const outcomes = counted + rejected;
+  return outcomes > returned && (counted === returned || outcomes >= 1.01 * returned);
+}
+
+/** Whether an office gave its counted ballots as its sent ones, as Rhode Island did in 2020. `functions/counted_as_sent` in SQL. */
+export const countedAsSent = (year: number, stateAbbr: string, { sent, returned, counted, rejected }: MailCounts): boolean =>
+  year === 2020 && stateAbbr === 'RI' && sent !== null && sent === counted && rejected !== null && returned === counted + rejected;
+
+/** Whether the counts leave the share of rejected ballots unsure. `functions/mail_rejections_unsure` in SQL. */
+export const mailRejectionsUnsure = (year: number, stateAbbr: string, c: MailCounts): boolean =>
+  impossibleMail(c) || (c.sent !== null && c.returned !== null && c.returned > c.sent && !countedAsSent(year, stateAbbr, c));
+
+/** The mail rates that an office's own counts rule out, for its county, its state and the country. */
+export const unsureMailRates = (year: number, stateAbbr: string, c: MailCounts): RateKey[] => [
+  ...(mailRejectionsUnsure(year, stateAbbr, c) ? ['mail_rejection_rate' as const] : []),
+  ...(impossibleMail(c) || countedAsSent(year, stateAbbr, c) ? ['mail_return_rate' as const] : []),
+];

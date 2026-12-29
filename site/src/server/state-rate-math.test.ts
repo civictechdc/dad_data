@@ -1,19 +1,19 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
 import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
+import { sameAsSql } from '../__tests__/sql-cases.js';
 import { MeasureList } from '../client/components/PlaceSections.js';
-import { computeStateMetric } from './core-store.js';
+import { computeStateMetric, getMetricFromVcu } from './core-store.js';
 import { buildCoreStoreFromTables } from './data-service.js';
+import { exploreData } from './explore.js';
 import { missingTag, partialNote, showMetric, whyMissing } from './missing.js';
 import { addUp, whyUnusable, type Office } from './offices.js';
 import { nationalTotals, provisionalKpi, questionPageSpec } from './question-pages.js';
 import { QUESTIONS } from './questions.js';
 import { dataBehindCounty, dataBehindState, spreadLine } from './show-data.js';
-import { coverageOf, partialShare, provisionalOutcomes, purgeRates, ratioOf, weightedRatio, workersWithVoters } from './state-rate-math.js';
+import { countedAsSent, coverageOf, impossibleMail, mailRejectionsUnsure, partialShare, provisionalOutcomes, purgeRates, ratioOf, weightedRatio, workersWithVoters, type MailCounts } from './state-rate-math.js';
 import type { StateMeasureCompare } from './types.js';
 
 const office = (size: number, counts: Partial<Office> = {}): Office => ({
@@ -192,18 +192,90 @@ test('where every office gave only its rejected ballots, a page has no number of
 });
 
 test('the answer tables work out the provisional ballots decided on in the same way', () => {
-  const file = path.resolve(import.meta.dirname, '../../../functions/provisional_outcomes/function.json');
-  const { arguments: names, tests } = JSON.parse(fs.readFileSync(file, 'utf8')) as { arguments: Array<{ name: string }>; tests: Array<{ name: string; arguments: Array<Array<number | null>>; expected: Array<number | null> }> };
-  assert.deepEqual(names.map((a) => a.name), ['ballots', 'in_full', 'in_part', 'rejected', 'other']);
-  let checked = 0;
-  for (const { name, arguments: rows, expected } of tests) {
-    rows.forEach(([provisionalCast, provisionalCounted, provisionalCountedInPart, provisionalRejected, provisionalOther], i) => {
-      const found = provisionalOutcomes({ provisionalCast, provisionalCounted, provisionalCountedInPart, provisionalRejected, provisionalOther });
-      assert.equal(found, expected[i], `${name}: ${JSON.stringify(rows[i])}`);
-      checked += 1;
+  const cases = sameAsSql('provisional_outcomes', ['ballots', 'in_full', 'in_part', 'rejected', 'other'], ([provisionalCast, provisionalCounted, provisionalCountedInPart, provisionalRejected, provisionalOther]) =>
+    provisionalOutcomes({ provisionalCast, provisionalCounted, provisionalCountedInPart, provisionalRejected, provisionalOther }));
+  assert.ok(cases >= 15, String(cases));
+});
+
+test('the answer tables tell in the same way whether mail ballot counts contradict each other', () => {
+  type Row = [...Array<number | null>];
+  const counts = ([sent, returned, counted, rejected, voters = null]: Row) => ({ sent, returned, counted, rejected, voters }) as MailCounts;
+  const names = ['sent', 'returned', 'counted', 'rejected'];
+  const contradictions = sameAsSql('impossible_mail', [...names, 'voted'], (row) => impossibleMail(counts(row)));
+  const asSent = sameAsSql<[number, string, ...Row]>('counted_as_sent', ['year', 'state', ...names], ([year, state, ...row]) => countedAsSent(year, state, counts(row)));
+  const unsure = sameAsSql<[number, string, ...Row]>('mail_rejections_unsure', ['year', 'state', ...names, 'voted'], ([year, state, ...row]) => mailRejectionsUnsure(year, state, counts(row)));
+  assert.ok(contradictions >= 11 && asSent >= 4 && unsure >= 6, [contradictions, asSent, unsure].join());
+});
+
+/** One office's mail ballots: sent, returned, counted and rejected, and its registered voters. */
+type MailOffice = [sent: number, returned: number, counted: number, rejected: number, voters: number];
+const mailRow = (FIPSCode: string, [sent, returned, counted, rejected, voters]: MailOffice) =>
+  ({ FIPSCode, mail_trans_tot: sent, mail_ret: returned, mail_count: counted, mail_rej_tot: rejected, regist_tot: voters, turnout_tot: voters / 2 });
+
+test('an office whose mail counts contradict each other is in no rate of its county or state, as in the answer tables', () => {
+  // tests/test_rates.py has the same offices. If all 100 ballots that came back were counted, 20 can't have been rejected.
+  const [sound, wrong]: MailOffice[] = [[1200, 1000, 900, 50, 9000], [120, 100, 100, 20, 900]];
+  const ordinary = Array.from({ length: 40 }, (_, i) => mailRow(`010${String(2 * i + 3).padStart(2, '0')}00000`, [120, 100, i % 2 ? 95 : 85, i % 2 ? 5 : 15, 900]));
+  const read = (...offices: MailOffice[]) => {
+    const store = alabama(2024, [...ordinary, ...offices.map((o, i) => mailRow(`010010000${i}`, o))]);
+    const { rows } = exploreData(store, { measure: 'mail_rejection_rate', level: 'county', year: 2024 });
+    return { county: store.countyYearMap.get('2024:01001')!.rates.mail_rejection_rate!, rows, state: computeStateMetric(store, 'AL', 2024, 'mail_rejection_rate') };
+  };
+  const [alone, both] = [read(sound!), read(sound!, wrong!)];
+  assert.deepEqual([both.county.numerator, both.county.denominator, both.county.value], [50, 1000, 0.05], 'not 70 of 1,100');
+  // The rates, adjusted rates and likely ranges of all 41 counties, and their order, are as if the office weren't there.
+  assert.equal(both.rows.length, 41);
+  const numbers = ({ rows }: typeof both) => rows.map((r) => [r.id, r.value, r.adjusted, r.wilsonLow, r.wilsonHigh, r.status]);
+  assert.deepEqual(numbers(both), numbers(alone));
+  assert.deepEqual(both.rows.flatMap((r) => r.coverageNote ?? []), ['This covers about 91% of the voters in County 1. We have no usable number for the rest.']);
+  assert.deepEqual([both.state.numerator, both.state.denominator], [450, 5000]);
+  // With a fifth of the county's voters in that office there is no rate. Just under that there is.
+  assert.deepEqual([read(sound!, [120, 100, 100, 20, 2250]).county.value, read(sound!, [120, 100, 100, 20, 2249]).county.value], [null, 0.05]);
+  assert.equal(read(sound!, [120, 100, 100, 20, 2250]).county.missing, 'few_offices');
+});
+
+test("a county's missing rate counts against an office only where no other office explains it", () => {
+  // Bloomington runs its own elections beside McLean County, which gives 100 and 20 of the 100 ballots that came back.
+  const [sound, contradictory] = [{ mail_ret: 1000, mail_count: 950, mail_rej_tot: 50 }, { mail_ret: 100, mail_count: 100, mail_rej_tot: 20 }];
+  const read = (mclean: Record<string, number>, elsewhere: number | null) => {
+    const office = (code: string, county: string, voters: number, counts: Record<string, number>) => ({ Year: 2024, State_Abbr: 'IL', FIPSCode: code, county_fips: county, Jurisdiction_Name: code, regist_tot: voters, mail_trans_tot: 1200, turnout_mail: counts.mail_count, ...counts });
+    const store = buildCoreStoreFromTables({
+      dimStates: [{ State_Abbr: 'IL', state_fips: '17', state_full: 'Illinois', is_territory: false }],
+      dimCounties: ['17001', '17113'].map((fips) => ({ county_fips_2022: fips, State_Abbr: 'IL', county_name: `COUNTY ${fips}` })),
+      timeseries: [office('1700100000', '17001', 90_000, sound), office('1711300000', '17113', 4000, mclean), office('1706613000', '17113', 6000, sound)],
+      mart2: [['17001', elsewhere], ['17113', null]].map(([county_fips_2022, eavs_mail_rejection_rate]) => ({ Year: 2024, State_Abbr: 'IL', county_fips_2022, eavs_mail_rejection_rate })),
+      errataRows: [],
+      ericTimeline: [],
     });
+    const { value, denominator, coverage } = computeStateMetric(store, 'IL', 2024, 'mail_rejection_rate');
+    return [value, denominator, coverage];
+  };
+  assert.deepEqual(read(contradictory, 0.05), [0.05, 2000, 0.96]);
+  // Where nothing in the counts explains the gap, the tables know of an error that the counts don't show.
+  assert.deepEqual(read(sound, 0.05), [0.05, 1000, 0.9]);
+  // The same goes for a gap in all of the state's counties.
+  assert.deepEqual(read(contradictory, null), [null, null, 0]);
+});
+
+test("a town's page has no mail rate that the town's own counts rule out, though an older table still gives one", () => {
+  // Ballots counted and rejected can't both be all 100 and 20 of the 100 that came back.
+  const rates = (mail_count: number, FIPSCode: string | null) => {
+    const town = { Year: 2024, State_Abbr: 'WI', FIPSCode, county_fips: '55001', Jurisdiction_Name: 'TOWN OF ADAMS' };
+    const { vcuRows } = buildCoreStoreFromTables({
+      dimStates: [{ State_Abbr: 'WI', state_fips: '55', state_full: 'Wisconsin', is_territory: false }],
+      dimCounties: [{ county_fips_2022: '55001', State_Abbr: 'WI', county_name: 'ADAMS COUNTY' }],
+      timeseries: [{ ...town, regist_tot: 900, mail_trans_tot: 120, mail_ret: 100, mail_count, mail_rej_tot: 20, turnout_mail: mail_count }],
+      mart9: [{ ...town, canonical_geo_id: 'WI_00275', county_fips_2022: '55001', eavs_regist_tot: 900, eavs_mail_trans_tot: 120, eavs_mail_ret: 100, eavs_mail_rej_tot: 20, eavs_mail_rejection_rate: 0.2, eavs_mail_return_rate: 100 / 120 }],
+      errataRows: [],
+      ericTimeline: [],
+    });
+    return ['mail_rejection_rate', 'mail_return_rate'].map((key) => getMetricFromVcu(vcuRows[0]!, key)).map((m) => m.value ?? m.missing);
+  };
+  // An office without a code goes by its name.
+  for (const code of ['00275', null]) {
+    assert.deepEqual(rates(80, code), [0.2, 100 / 120]);
+    assert.deepEqual(rates(100, code), ['mismatch', 'mismatch']);
   }
-  assert.ok(checked >= 15, String(checked));
 });
 
 test('both removal formulas come from the same counts, and R/T is never below R/(T+R)', () => {

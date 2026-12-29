@@ -33,8 +33,11 @@ export const OFFICE_COLUMNS = {
   pollWorkers: 'pworker_tot',
 } as const;
 
+/** Two answers that no page shows. They tell whether an office's mail ballots contradict each other. */
+export const CHECK_COLUMNS = { mailCounted: 'mail_count', mailVoters: 'turnout_mail' } as const;
+
 /** The survey's counts, and `provisionalOutcomes`, which `state-rate-math.ts` works out from five of them. */
-export type Count = keyof typeof OFFICE_COLUMNS | 'provisionalOutcomes';
+export type Count = keyof typeof OFFICE_COLUMNS | keyof typeof CHECK_COLUMNS | 'provisionalOutcomes';
 export type OfficeCounts = Partial<Record<Count, number | null>>;
 
 export type RateKey =
@@ -160,7 +163,7 @@ export interface Office extends OfficeCounts {
   official: ReadonlySet<HeldCount>;
   /** The survey's own numbers in those places. */
   replaced: OfficialCounts;
-  /** Rates that the published answer tables reject for a reason that these counts alone don't show. */
+  /** Rates that its mail ballots contradict, or that the published answer tables reject for a reason that isn't in these counts. */
   rejected: Set<RateKey>;
   /** Counts that do not apply by statute or EAVS -88 ("does not apply"), kept distinct from -99 ("not available") and genuine 0. */
   notApplicable?: Set<Count>;
@@ -193,6 +196,7 @@ export function readCounts(row: Record<string, unknown>, codes?: Record<string, 
     else if (sentinel === 'not_available') notAvailable.add(countKey);
     counts[countKey] = cleanNumeric(raw);
   }
+  for (const [name, column] of Object.entries(CHECK_COLUMNS)) counts[name as Count] = cleanNumeric(row[column]);
   const zeros = NEVER_ZERO.filter((count) => counts[count] === 0);
   counts.registered ||= null;
   counts.active ||= null;

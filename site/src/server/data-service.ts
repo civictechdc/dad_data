@@ -1,16 +1,16 @@
 import { COUNT_WORDS, erratumAppliesTo, heldBackForCounty, heldBackForOffice, heldBackForTown, isOnPlacePages, listOf, OWN_COUNT, reasonsFor, withRatesOfState, wrongCounts, wrongInState, type HeldBack, type HeldCount, type OfficialCounts } from './held-back.js';
 import { countMissingReason, earliestSameDayRegistrationRule, isNoRegistrationRule, partialNote, showCount, showMetric, shownTotals, whyMissing, workersWorkedOut } from './missing.js';
 import { allTableCorrectionSummaries } from './table-corrections-meta.js';
-import { addUp, filedCounts, isChecked, isRateKey, kindOf, MIN_FULL_COVERAGE, noMetric, OFFICE_COLUMNS, POLLING_PLACE_YEARS, RATES, readCounts, whyUnusable, type Count, type Metric, type Missing, type Office, type RateKey } from './offices.js';
+import { addUp, CHECK_COLUMNS, filedCounts, isChecked, isRateKey, kindOf, MIN_FULL_COVERAGE, noMetric, OFFICE_COLUMNS, POLLING_PLACE_YEARS, RATES, readCounts, whyUnusable, type Count, type Metric, type Missing, type Office, type RateKey } from './offices.js';
 import { dataBehindCounty, dataBehindState, spreadLine } from './show-data.js';
 import { MIN_CASES } from './small-counties.js';
 import { loadReportingTrend, readReportingTrend } from './survey-series.js';
-import { MOST_VOTERS, partialShare, provisionalOutcomes, workersWithVoters } from './state-rate-math.js';
+import { MOST_VOTERS, partialShare, provisionalOutcomes, unsureMailRates, workersWithVoters } from './state-rate-math.js';
 import { DENOMINATOR_BASES, turnoutKpis } from './turnout.js';
 import { comparedFiles, loadMoreAnswers, otherAnswers, votesForPresident } from './compared.js';
 import { exploreCsv, exploreData, type ExploreQueryParams } from './explore.js';
 import { comparedNumber, compareWithSimilar, compareWithState, similarCounties } from './peers.js';
-import { boxesOfCounty, boxesOfState, boxesOfTown, officeRow, pagesOfOffices, SITE_QUESTIONS, unansweredCounts } from './changed-numbers.js';
+import { boxesOfCounty, boxesOfState, boxesOfTown, COUNT_OF, officeRow, pagesOfOffices, unansweredCounts } from './changed-numbers.js';
 import { notInSummary, tellUnusual, unusualInCounty, unusualInState, unusualInTown } from './unusual-numbers.js';
 import { moveTownsToOwnCounty, ownCode, type MovedTown } from './town-corrections.js';
 import { rulesNoLongerInForce, wasInEric } from './law-status.js';
@@ -203,7 +203,7 @@ export const PARQUET_TABLE_COLUMNS = {
     'vcu_admin_grain',
     'is_multi_county_vcu',
   ],
-  timeseries: ['Year', 'State_Abbr', 'FIPSCode', 'Jurisdiction_Name', 'county_fips', ...Object.values(OFFICE_COLUMNS)],
+  timeseries: ['Year', 'State_Abbr', 'FIPSCode', 'Jurisdiction_Name', 'county_fips', ...Object.values(OFFICE_COLUMNS), ...Object.values(CHECK_COLUMNS)],
   'mart-1-turnout-residual-votes': [
     'Year',
     'State_Abbr',
@@ -577,6 +577,7 @@ export function readOffices(
     // A number that is also listed as inconsistent keeps its own box, which shows it as filed.
     for (const count of noAnswer.get(surveyRow) ?? []) if (!wrong.held.has(kindOf(count))) survey[count] = null;
     const counts = { ...survey, ...(official.ballots && { ballots: official.ballots }), ...(official.mail_rejected !== undefined && { mailRejected: official.mail_rejected }) };
+    const sound = (count: Count) => (wrong.held.has(kindOf(count)) ? null : (counts[count] ?? null));
     const office: Office = {
       ...counts,
       provisionalOutcomes: provisionalOutcomes(counts),
@@ -593,7 +594,7 @@ export function readOffices(
         ...(official.ballots && survey.ballots && { ballots: survey.ballots }),
         ...(official.mail_rejected !== undefined && survey.mailRejected != null && { mail_rejected: survey.mailRejected }),
       },
-      rejected: new Set(),
+      rejected: new Set(unsureMailRates(year, stateAbbr, { sent: sound('mailSent'), returned: sound('mailReturned'), counted: sound('mailCounted'), rejected: sound('mailRejected'), voters: sound('mailVoters') })),
       notApplicable,
       notAvailable,
       size: counts.registered ?? counts.ballots ?? 0,
@@ -632,22 +633,26 @@ type TableRates = Partial<Record<RateKey, number | null>>;
 
 /**
  * The answer tables leave out rates that these counts alone don't show to be wrong, such as a state whose offices all
- * wrote zero. Marks those offices, so that no page counts them.
+ * wrote zero. Marks those offices, so that no page counts them. In a county with several offices, the tables also leave
+ * a rate out where one with a tenth of the voters has no usable number, which says nothing about the others. `isElsewhere`
+ * tells whether they have the rate for any county of the state. Where they don't, the gap is about all of its offices.
  */
-function rejectWithTables(office: Office, rates: TableRates | undefined): void {
+function rejectWithTables(offices: readonly Office[], rates: TableRates | undefined, isElsewhere: (key: RateKey) => boolean = () => false): void {
   // The town table has no rate for people removed for not voting. A wrong count of all removals spoils it too.
-  if (rates && !('nonvoting_removal_rate' in rates) && rates.purge_rate === null && whyUnusable(office, 'purge_rate', office.held) === null) {
+  if (rates && !('nonvoting_removal_rate' in rates) && rates.purge_rate === null && offices.every((o) => whyUnusable(o, 'purge_rate', o.held) === null)) {
     rates.nonvoting_removal_rate = null;
   }
   for (const [key, rate] of Object.entries(rates ?? {}) as Array<[RateKey, number | null]>) {
-    // The tables may not have the state's own count yet.
-    if (RATES[key].uses.some((count) => office.official.has(count))) continue;
-    if (rate === null && whyUnusable(office, key, office.held) === null) office.rejected.add(key);
+    if (rate !== null || (isElsewhere(key) && addUp(offices, key).coverage < 0.9)) continue;
+    for (const o of offices) {
+      // The tables may not have the state's own count yet.
+      if (!RATES[key].uses.some((count) => o.official.has(count)) && whyUnusable(o, key, o.held) === null) o.rejected.add(key);
+    }
   }
 }
 
-/** Takes the wrong numbers off a town, and works its rates out from the rest. */
-function finishTown(v: VcuJurisdictionRow, tables: TableRates): void {
+/** Takes the wrong numbers off a town, and works its rates out from the rest. `ruledOut` has the rates that its own counts contradict. */
+function finishTown(v: VcuJurisdictionRow, tables: TableRates, ruledOut?: ReadonlySet<RateKey>): void {
   const official = v.heldBack?.official;
   v.turnoutTotal = official?.ballots ?? v.turnoutTotal;
   v.mailRej = official?.mail_rejected ?? v.mailRej;
@@ -657,7 +662,7 @@ function finishTown(v: VcuJurisdictionRow, tables: TableRates): void {
     // The tables may not have the state's own count yet.
     const isOurs = RATES[key].uses.some((count) => official?.[count as keyof OfficialCounts] !== undefined);
     const spoiled = !isOurs && tables[key === 'nonvoting_removal_rate' ? 'purge_rate' : key] === null && !whyUnusable(counts, key === 'nonvoting_removal_rate' ? 'purge_rate' : key, held);
-    const usable = !spoiled && !whyUnusable(counts, key, held) && counts[whole]! >= MIN_TOWN_BASE;
+    const usable = !spoiled && !ruledOut?.has(key) && !whyUnusable(counts, key, held) && counts[whole]! >= MIN_TOWN_BASE;
     v[field] = usable ? (counts[part]! / counts[whole]!) * scale : null;
   }
   if (held.has('registered')) v.registeredVoters = null;
@@ -853,11 +858,13 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     jurisScoreAgg.set(key, cur);
   }
 
-  /** The rates in the answer tables, by county and year. */
+  /** The rates in the answer tables, by county and year, and the ones that a state has in any county. */
   const tableRates = new Map<string, TableRates>();
+  const stateHasRate = new Set<string>();
   const fromTables = (year: number, fips: string, rates: TableRates) => {
     const key = `${year}:${fips}`;
     tableRates.set(key, { ...tableRates.get(key), ...rates });
+    for (const [rate, value] of Object.entries(rates)) if (value !== null) stateHasRate.add(`${year}:${fips.slice(0, 2)}:${rate}`);
   };
 
   const countyYearMap = new Map<string, CountyYearRecord>();
@@ -1284,7 +1291,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     const byCode = officeByCode.get(`${row.year}:${row.stateAbbr}:${code}`);
     // The survey gives some offices no code, so those go by name. Their rates stay as the town table has them.
     const office = byCode ?? officeByName.get(`${row.year}:${row.stateAbbr}:${row.jurisdictionName.toUpperCase()}`);
-    finishTown(row, rates);
+    finishTown(row, rates, office?.rejected);
     if (row.heldBack) row.heldBack = heldBackForTown(row.year, row.stateAbbr, row.canonicalGeoId, row.jurisdictionName, (kinds) => (office ? filedCounts([office], kinds) : {}));
     if (!office) return;
     officeOfTown.set(row, office);
@@ -1292,7 +1299,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     if (office.pollWorkers) row.pollWorkersMissing ??= 'incomplete';
     // The tables leave a small town's rate out because it says little about the town. The state still counts its ballots.
     for (const key of Object.keys(rates) as RateKey[]) if ((office[RATES[key].whole] ?? 0) < MIN_TOWN_BASE) delete rates[key];
-    rejectWithTables(office, rates);
+    rejectWithTables([office], rates);
   });
   // Mark Election Day items as not_applicable (-88 equivalent) strictly for all-mail states
   // where every county has lif_all_mail_voting_flag = true AND zero offices report any
@@ -1321,7 +1328,8 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
   }
   for (const [key, inCounty] of officesByCounty) {
     // A rate that the tables leave out for a county is left out for its offices. Where several towns report, each has its own row.
-    if (inCounty.length === 1 || !MUNICIPALITY_EAVS_STATES.has(inCounty[0]!.stateAbbr)) for (const o of inCounty) rejectWithTables(o, tableRates.get(key));
+    const { year, stateAbbr, countyFips } = inCounty[0]!;
+    if (inCounty.length === 1 || !MUNICIPALITY_EAVS_STATES.has(stateAbbr)) rejectWithTables(inCounty, tableRates.get(key), (rate) => stateHasRate.has(`${year}:${countyFips!.slice(0, 2)}:${rate}`));
     const rec = countyYearMap.get(key);
     if (rec) {
       for (const rate of Object.keys(RATES) as RateKey[]) rec.rates[rate] = addUp(inCounty, rate);
@@ -1527,7 +1535,7 @@ export async function getCoreStore(): Promise<CoreStore> {
       loadOptionalParquetTable('mart-6-governance-finance-shocks', [...PARQUET_TABLE_COLUMNS['mart-6-governance-finance-shocks']]),
       loadParquetTable('county-polling-shock-features', [...PARQUET_TABLE_COLUMNS['county-polling-shock-features']]),
       loadParquetTable('vra-sec203', [...PARQUET_TABLE_COLUMNS['vra-sec203']]),
-      loadOptionalParquetTable('survey-unanswered-numbers', ['eavs_row_id', 'question'], SITE_QUESTIONS),
+      loadOptionalParquetTable('survey-unanswered-numbers', ['eavs_row_id', 'question'], { questions: [...COUNT_OF.keys()] }),
       loadOptionalParquetTable('survey-answer-codes', ['eavs_row_id', ...Object.values(OFFICE_COLUMNS)]),
       loadReportingTrend(),
     ]);

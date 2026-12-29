@@ -1,28 +1,12 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
 import test from 'node:test';
+import { sameAsSql } from '../__tests__/sql-cases.js';
 import { wilsonInterval } from './analytics.js';
 import { getMetricFromCounty } from './core-store.js';
 import { buildCoreStoreFromTables } from './data-service.js';
 import { exploreCsv, exploreData } from './explore.js';
 import { buildFindings } from './findings.js';
 import { adjustedRate, adjustedValue, fitTypical, isAdjustable, lowEnd, priorWeight, typicalCounty } from './small-counties.js';
-
-type Cell = number | null;
-/** Runs an SQL function's own cases on the site's copy of it, and says how many there were. */
-function sameAsSql(name: string, argumentNames: string[], run: (row: Cell[]) => Cell): number {
-  const file = path.resolve(import.meta.dirname, `../../../functions/${name}/function.json`);
-  const { arguments: names, tests } = JSON.parse(fs.readFileSync(file, 'utf8')) as { arguments: Array<{ name: string }>; tests: Array<{ name: string; arguments: Cell[][]; expected: Cell[] }> };
-  assert.deepEqual(names.map((a) => a.name), argumentNames);
-  return tests.flatMap((t) =>
-    t.arguments.map((row, i) => {
-      const [found, expected] = [run(row), t.expected[i]!];
-      const same = found === null || expected === null ? found === expected : Math.abs(found - expected) < 1e-12;
-      assert.ok(same, `${name}, ${t.name}: ${JSON.stringify(row)} is ${found}, not ${expected}`);
-    }),
-  ).length;
-}
 
 test('the answer tables and the site adjust a rate in the same way', () => {
   const weights = sameAsSql('prior_weight', ['places', 'parts', 'wholes', 'squares', 'spread'], ([a, b, c, d, e]) =>
