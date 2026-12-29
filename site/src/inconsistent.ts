@@ -11,9 +11,13 @@ const MARK = ` (${INCONSISTENT.toLowerCase()})`;
 export const questionsOf = ({ questions, topic }: { questions: string; topic: string }): string =>
   `${questions.includes(' to ') ? 'questions' : 'question'} ${questions} (${topic})`;
 
+export const NAMES_SHOWN = 5;
+
 /** An office's comment on one line, for texts without a layout. */
-export const quoteOf = (comment: { questions: string; topic: string; words: string; offices: string[] }): string =>
-  `On ${questionsOf(comment)}, ${comment.offices.join(', ') || 'the office'} wrote: “${comment.words}”`;
+export const quoteOf = (comment: { questions: string; topic: string; words: string; offices: string[] }): string => {
+  const who = comment.offices.length > NAMES_SHOWN ? `${comment.offices.length} offices here` : comment.offices.join(', ') || 'the office';
+  return `On ${questionsOf(comment)}, ${who} wrote: “${comment.words}” (unchecked comment on the whole group of questions)`;
+};
 
 /** A number as the federal file has it, marked. */
 export const markInconsistent = (count: number): string => `${count.toLocaleString('en-US')}${MARK}`;

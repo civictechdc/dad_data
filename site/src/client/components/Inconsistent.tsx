@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
 import type { ChangedNumbers, ChangeList, ComparedFile, InconsistentNumbers, OfficeComment, UnusualNumbers } from '../../server/types';
-import { INCONSISTENT, questionsOf, splitMark, UNUSUAL } from '../../inconsistent';
+import { INCONSISTENT, NAMES_SHOWN, questionsOf, splitMark, UNUSUAL } from '../../inconsistent';
 
 /** Whether the office's page lists this number as unusual. The label is the number's name in that list. */
 export const isUnusual = (data: UnusualNumbers | null, label: string) => Boolean(data?.numbers.some((n) => n.label === label));
@@ -131,7 +131,6 @@ function FiledNumbers({ data, why, line }: { data: Pick<InconsistentNumbers, 'nu
 }
 
 const COMMENTS_SHOWN = 3;
-const NAMES_SHOWN = 5;
 /** So many offices don't write the same sentence by chance. */
 const STATEWIDE = 10;
 
@@ -163,15 +162,15 @@ function OfficeWords({ comments = [], year }: { comments?: OfficeComment[]; year
         </Link>
       </p>
       {comments.slice(0, COMMENTS_SHOWN).map((c) => (
-        <Quote key={`${c.questions}${c.words}`} comment={c} year={year} />
+        <Quote key={`${c.questions}|${c.words}`} comment={c} year={year} />
       ))}
       {more.length > 0 && (
         <details className="mt-3">
-          <summary className="cursor-pointer">
+          <summary className="cursor-pointer min-h-[44px] inline-flex items-center">
             Show {more.length} more {more.length === 1 ? 'comment' : 'comments'}
           </summary>
           {more.map((c) => (
-            <Quote key={`${c.questions}${c.words}`} comment={c} year={year} />
+            <Quote key={`${c.questions}|${c.words}`} comment={c} year={year} />
           ))}
         </details>
       )}

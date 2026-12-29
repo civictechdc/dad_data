@@ -1,17 +1,17 @@
 import { auditabilityFor, auditabilityForFinding, byStateYear, indexAuditability, INVENTORY_COLUMNS, loadAuditabilityInputs, MART5_COLUMNS, MART5_OPTIONAL_COLUMNS } from './auditability.js';
 import { buildStateReportingSummary } from './reporting.js';
-import { columnsBehind, COUNT_WORDS, erratumAppliesTo, hasExcludedLocalAnswers, heldBackForCounty, heldBackForOffice, heldBackForTown, isOnPlacePages, listOf, OWN_COUNT, partialAnswersNote, reasonsFor, withRatesOfState, wrongCounts, wrongInState, type HeldBack, type HeldCount, type OfficialCounts } from './held-back.js';
+import { COUNT_WORDS, erratumAppliesTo, hasExcludedLocalAnswers, heldBackForCounty, heldBackForOffice, heldBackForTown, isOnPlacePages, listOf, partialAnswersNote, reasonsFor, withRatesOfState, wrongCounts, wrongInState, type HeldBack, type HeldCount, type OfficialCounts } from './held-back.js';
 import { extractRegistryMetrics, REGISTRY_COLUMNS, registryLocalContextFacts, registryPartialFeedWarning } from './registry-context.js';
 import { countMissingReason, earliestSameDayRegistrationRule, isNoRegistrationRule, partialNote, showCount, showMetric, shownTotals, whyMissing, workersWorkedOut } from './missing.js';
 import { allTableCorrectionSummaries } from './table-corrections-meta.js';
-import { commentsOn, loadComments } from './office-comments.js';
+import { commentsForInconsistent } from './office-comments.js';
 import { addUp, CHECK_COLUMNS, filedCounts, isChecked, isRateKey, kindOf, MIN_FULL_COVERAGE, noMetric, OFFICE_COLUMNS, officeRow, POLLING_PLACE_YEARS, RATES, readCounts, whyUnusable, type Count, type Metric, type Missing, type Office, type RateKey } from './offices.js';
 import { dataBehindCounty, dataBehindState, spreadLine } from './show-data.js';
 import { MIN_CASES } from './small-counties.js';
 import { loadReportingTrend, readReportingTrend } from './survey-series.js';
 import { MOST_VOTERS, partialShare, provisionalOutcomes, unsureMailRates, workersWithVoters } from './state-rate-math.js';
 import { DENOMINATOR_BASES, turnoutKpis } from './turnout.js';
-import { comparedFiles, loadMoreAnswers, otherAnswers, votesForPresident } from './compared.js';
+import { comparedFiles, describeFiled, loadMoreAnswers, otherAnswers, votesForPresident, type HeldBackNumbers, type OtherYears } from './compared.js';
 import { exploreCsv, exploreData, resolveExploreTarget, type ExploreQueryParams } from './explore.js';
 import { comparedNumber, compareWithSimilar, compareWithState, similarCounties } from './peers.js';
 import { boxesOfCounty, boxesOfState, boxesOfTown, COUNT_OF, label as countLabel, pagesOfOffices, unansweredCounts } from './changed-numbers.js';
@@ -1710,42 +1710,6 @@ export async function getAllStatesSummary(yearParam?: number, measureParam?: str
   };
 }
 
-type HeldBackNumbers = Pick<HeldBack, 'counts' | 'filed' | 'official'>;
-
-/** The same place's number in the elections before and after, where that number isn't inconsistent too. */
-interface OtherYears {
-  years: ReadonlyMap<number, Partial<Record<HeldCount, number | null>>>;
-  year: number;
-}
-
-/** Counts that follow the voter list or the budget. The rest go up and down between presidential and other elections. */
-const STEADY_COUNTS: ReadonlySet<HeldCount> = new Set(['registered', 'active', 'polling_places', 'poll_workers', 'drop_boxes']);
-
-/** The nearest elections before and after that have the number. A total that follows turnout is held against elections of the same kind first. */
-function nearestYears(count: HeldCount, { years, year }: OtherYears): number[] {
-  const has = [...years].filter(([y, counts]) => y !== year && counts[count]).map(([y]) => y);
-  const nearest = (list: number[]) => [Math.max(...list.filter((y) => y < year)), Math.min(...list.filter((y) => y > year))].filter(Number.isFinite);
-  const same = STEADY_COUNTS.has(count) ? [] : nearest(has.filter((y) => (y - year) % 4 === 0));
-  return same.length ? same : nearest(has);
-}
-
-/** Each inconsistent number of a place, as the federal file has it, next to what the same place reported in other years. */
-function describeFiled(held: HeldBackNumbers, others: OtherYears, path: string, outside: Partial<Record<HeldCount, InconsistentNumber['others']>> = {}): InconsistentNumber[] {
-  return (Object.entries(held.filed ?? {}) as Array<[HeldCount, number]>).map(([count, filed]) => {
-    const near = nearestYears(count, others).map((y) => ({ label: `In ${y}`, value: others.years.get(y)![count]!.toLocaleString('en-US'), path: `${path}?year=${y}` }));
-    const official = held.official?.[count as keyof OfficialCounts];
-    return {
-      label: capitalize(COUNT_WORDS[count]),
-      filed: filed.toLocaleString('en-US'),
-      others: [
-        ...(official !== undefined ? [{ label: OWN_COUNT, value: official.toLocaleString('en-US') }] : []),
-        ...(outside[count] ?? []),
-        ...near,
-      ],
-    };
-  });
-}
-
 const countyNumbers = (c: CountyYearRecord): Partial<Record<HeldCount, number | null>> => ({
   registered: c.registTot,
   active: c.registActv,
@@ -1847,12 +1811,7 @@ async function inconsistentIn(
   const numbers = describeFiled(heldBack, { years: others, year }, place.path, outside);
   const reasons = reasonsFor(year, place.stateAbbr, place.id, heldBack);
   const mentions = [...reasons, ...numbers.flatMap((n) => n.others.map((o) => o.label))].join(' ').replace('Votes for president', 'votes for president');
-  const isOneOffice = offices.length === 1;
-  // A state's page names the places whose numbers are marked, and their pages have the comments.
-  const asked = isOneOffice || place.id !== place.stateAbbr
-    ? offices.map((office) => ({ office, columns: columnsBehind(isOneOffice ? heldBack.counts : heldBack.counts.filter((count) => office.held.has(count))) }))
-    : [];
-  const comments = commentsOn(await loadComments(year), asked, isOneOffice);
+  const comments = await commentsForInconsistent(year, offices, heldBack.counts, place.id === place.stateAbbr);
   return {
     note: heldBack.note,
     numbers,

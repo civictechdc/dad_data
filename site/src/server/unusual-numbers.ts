@@ -9,7 +9,7 @@ import { evidenceSignal, plainEvidence, possibleExplanations, type Corroboration
 import { COUNT_OF, label, SITE_QUESTIONS, type Row } from './changed-numbers.js';
 import { comparedFiles } from './compared.js';
 import type { CoreStore, CountyYearRecord } from './core-store.js';
-import { commentsOn, loadComments } from './office-comments.js';
+import { commentsForAsked } from './office-comments.js';
 import { CHECK_COLUMNS, isRateKey, kindOf, OFFICE_COLUMNS, officeRow, RATES, surveyNumber, type Count, type Office } from './offices.js';
 import { listOf, wrongInState } from './held-back.js';
 import { loadCorrections, loadOptionalParquetTable } from './sources.js';
@@ -213,7 +213,7 @@ const COLUMN_OF: Partial<Record<Count, string>> = { ...OFFICE_COLUMNS, ...CHECK_
 async function withComments(told: UnusualNumbers | null, all: Map<string, Unusual[]>, offices: readonly Office[], year: number): Promise<UnusualNumbers | null> {
   if (!told) return null;
   const asked = offices.map((office) => ({ office, columns: ofOffice(all, office).flatMap((u) => u.question ?? COLUMN_OF[u.count] ?? []) }));
-  const comments = commentsOn(await loadComments(year), asked, offices.length === 1);
+  const comments = await commentsForAsked(asked, year, offices.length === 1);
   return comments.length ? { ...told, comments } : told;
 }
 

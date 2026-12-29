@@ -5,7 +5,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { InconsistentBox, UnusualBox } from '../client/components/Inconsistent.js';
 import { columnsBehind } from './held-back.js';
-import { commentsOn, type Asked } from './office-comments.js';
+import { commentsForAsked, commentsForInconsistent, commentsOn, type Asked } from './office-comments.js';
+import type { Office } from './offices.js';
 import { integrityNotices } from './press-kit-integrity.js';
 import type { InconsistentNumbers, OfficeComment, UnusualNumbers } from './types.js';
 
@@ -30,8 +31,29 @@ test('a page gets the comments on the questions behind its marked numbers, the o
 });
 
 test('the same words of several offices stand once, with the offices that wrote them', () => {
-  const found = commentsOn(all, [asked('a', 'Town of Albion', ['remov_tot']), asked('b', 'Town of Berry', ['remov_tot']), asked('b', 'Not marked', [])], false);
+  const found = commentsOn(all, [asked('a', 'Town of Albion', ['remov_tot']), asked('b', 'Town of Berry', ['remov_tot']), asked('b', 'Town of Berry', ['remov_tot']), asked('b', 'Not marked', [])], false);
   assert.deepEqual(found.map((c) => c.offices), [['Town of Albion'], ['Town of Albion', 'Town of Berry']]);
+});
+
+test('comments tie-break deterministically by words and skip loading when no office has columns', async () => {
+  const tied = new Map([['a', [{ ...removals, words: 'Zeta.' }, { ...removals, words: 'Alpha.' }]]]);
+  assert.deepEqual(commentsOn(tied, [asked('a', 'Flagler County', ['remov_tot'])], true).map((c) => c.words), ['Alpha.', 'Zeta.']);
+
+  let calls = 0;
+  const load = async () => {
+    calls++;
+    return all;
+  };
+  assert.deepEqual(await commentsForAsked([], 2024, false, load), []);
+  assert.deepEqual(await commentsForAsked([asked('a', 'Flagler County', [])], 2024, true, load), []);
+  const offices = [{ surveyRow: 'a', name: 'Town A', held: new Set() }, { surveyRow: 'b', name: 'Town B', held: new Set() }] as unknown as Office[];
+  assert.deepEqual(await commentsForInconsistent(2024, offices, ['removed'], true, load), []);
+  assert.deepEqual(await commentsForInconsistent(2024, offices, ['removed'], false, load), []);
+  assert.equal(calls, 0);
+
+  const loaded = await commentsForInconsistent(2024, [offices[0]!], ['removed'], false, load);
+  assert.equal(calls, 1);
+  assert.equal(loaded.length, 2);
 });
 
 const box: InconsistentNumbers = { note: 'One number is inconsistent.', numbers: [], reasons: [], files: [] };
@@ -70,5 +92,9 @@ test('a sentence of the whole state is told apart, and long lists stay short', (
 
 test('the press kit quotes the office too', () => {
   const [notice] = integrityNotices({ inconsistent: { ...box, comments: [said({ words: 'Not tracked.' })] } });
-  assert.ok(notice!.details.includes('On question A9 (Voters taken off the list), the office wrote: “Not tracked.”'));
+  assert.ok(notice!.details.includes('On question A9 (Voters taken off the list), the office wrote: “Not tracked.” (unchecked comment on the whole group of questions)'));
+  const manyOffices = integrityNotices({
+    inconsistent: { ...box, comments: [said({ words: 'Shared.', offices: ['T1', 'T2', 'T3', 'T4', 'T5', 'T6'] })] },
+  })[0]!;
+  assert.ok(manyOffices.details.includes('On question A9 (Voters taken off the list), 6 offices here wrote: “Shared.” (unchecked comment on the whole group of questions)'));
 });

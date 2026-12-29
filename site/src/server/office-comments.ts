@@ -4,6 +4,7 @@
 
 import { cleanNumeric, str } from './analytics.js';
 import { covers } from './errata-match.js';
+import { columnsBehind, type HeldCount } from './held-back.js';
 import { officeRow, type Office } from './offices.js';
 import { loadOptionalParquetTable } from './sources.js';
 import type { OfficeComment } from './types.js';
@@ -51,9 +52,39 @@ export function commentsOn(all: Map<string, Comment[]>, asked: readonly Asked[],
       if (!columns.some((column) => numbers.some((pattern) => covers(pattern, column)))) continue;
       const key = `${comment.questions}|${comment.words}`;
       const same = found.get(key) ?? { ...comment, offices: [] };
-      if (!isOneOffice) same.offices.push(office.name);
+      if (!isOneOffice && !same.offices.includes(office.name)) same.offices.push(office.name);
       found.set(key, same);
     }
   }
-  return [...found.values()].sort((a, b) => a.alike - b.alike || a.questions.localeCompare(b.questions, 'en', { numeric: true }));
+  return [...found.values()].sort(
+    (a, b) => a.alike - b.alike || a.questions.localeCompare(b.questions, 'en', { numeric: true }) || a.words.localeCompare(b.words),
+  );
+}
+
+/** Loads one election's comments only when at least one office has marked or unusual columns. */
+export async function commentsForAsked(
+  asked: readonly Asked[],
+  year: number,
+  isOneOffice: boolean,
+  loadCommentsFn: (year: number) => Promise<Map<string, Comment[]>> = loadComments,
+): Promise<OfficeComment[]> {
+  if (!asked.some((a) => a.columns.length > 0)) return [];
+  return commentsOn(await loadCommentsFn(year), asked, isOneOffice);
+}
+
+/** Comments on a place's inconsistent numbers. Multi-office state pages point to each place instead of quoting here. */
+export async function commentsForInconsistent(
+  year: number,
+  offices: readonly Office[],
+  counts: readonly HeldCount[],
+  isStatePage: boolean,
+  loadCommentsFn: (year: number) => Promise<Map<string, Comment[]>> = loadComments,
+): Promise<OfficeComment[]> {
+  const isOneOffice = offices.length === 1;
+  if (!isOneOffice && isStatePage) return [];
+  const asked = offices.map((office) => ({
+    office,
+    columns: columnsBehind(isOneOffice ? counts : counts.filter((count) => office.held.has(count))),
+  }));
+  return commentsForAsked(asked, year, isOneOffice, loadCommentsFn);
 }
