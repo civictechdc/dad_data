@@ -90,6 +90,19 @@ def test_small_protected_count_blacks_out_every_receipt(tmp_path, engine, protec
     assert diagnostics == {"status": "ALL_SUPPRESSED"}
 
 
+@pytest.mark.parametrize("engine", ["exact", "fellegi_sunter_duckdb"])
+def test_large_protected_cohort_cannot_leak_small_protected_drop(tmp_path, engine):
+    """Even >=11 protected voters must suppress linkage totals to block Parquet subtraction."""
+    public_matched = [_voter(index) for index in range(40)]
+    public_dropped = [_voter(index) for index in range(40, 60)]
+    protected_matched = [_voter(index, confidential="Y") for index in range(60, 71)]
+    protected_dropped = [_voter(71, confidential="Y")]
+    t0 = public_matched + public_dropped + protected_matched + protected_dropped
+    t1 = public_matched + protected_matched
+    _, diagnostics = _export(tmp_path, t0, t1, linkage_engine=engine)
+    assert diagnostics == {"status": "ALL_SUPPRESSED"}
+
+
 @pytest.mark.parametrize("protected", [({"49001": 3}, {}, False), ({}, {"49001": 3}, False)])
 def test_protected_count_alone_closes_the_receipt_gate(protected):
     module = importlib.import_module("linkage_diagnostics")

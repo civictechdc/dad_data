@@ -220,14 +220,12 @@ def build_receipt(
     validate_counts(totals)
     blackout = (
         unassigned
+        or any(
+            n > 0 for county_counts in (protected_t0, protected_t1) for n in county_counts.values()
+        )
         or any(details.protected_blank for details in hygiene.values())
         or plan.blackout_t0_counties
         or plan.blackout_t1_entrant_counties
-        or any(
-            _small(n, min_k)
-            for county_counts in (protected_t0, protected_t1)
-            for n in county_counts.values()
-        )
     )
     # These margins can also complete a county aggregate whose cell or subtotal was hidden.
     county_cells_hidden = plan.t1_roles or any(plan.td_roles.values())
@@ -243,7 +241,7 @@ def build_receipt(
                 dim: suppress_groups(groups, min_k=min_k, needs_secondary=needs_secondary)
                 for dim, groups in dimensions.items()
             }
-            for snap, dimensions in ({} if any(protected) else read_subgroups()).items()
+            for snap, dimensions in read_subgroups().items()
         }
         payload = {"grain": "statewide", **totals, "subgroups": published or ALL_SUPPRESSED}
     assert_clean_keys(payload, pii_guard)
