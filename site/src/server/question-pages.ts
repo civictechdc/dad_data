@@ -53,7 +53,7 @@ export interface PageConfig {
   lawPattern: RegExp;
   courtPattern: RegExp;
   sources: (years: string, store: CoreStore) => string[];
-  limitations: string[];
+  limitations: string[] | ((store: CoreStore) => string[]);
   methodNote: string;
 }
 
@@ -667,7 +667,7 @@ export function buildPage(store: CoreStore, page: PageSpec): QuestionDetailRespo
     equipmentBreakdown,
     about: {
       sources: cfg.sources(years, store),
-      limitations: cfg.limitations,
+      limitations: typeof cfg.limitations === 'function' ? cfg.limitations(store) : cfg.limitations,
       methodNote: cfg.methodNote,
     },
   };

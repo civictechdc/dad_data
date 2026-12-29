@@ -8,7 +8,6 @@ export const STATEWIDE_EAVS_STATES = new Set(['AK']);
 export const STATEWIDE_EAVS_ONLY_STATES = STATEWIDE_EAVS_STATES;
 export const KNOWN_PARTIAL_COUNTY_REGISTRY_FEEDS: Readonly<Record<string, string>> = {
   '25017': 'Cambridge',
-  '25025': 'Boston',
   '26163': 'Detroit',
   '55079': 'Milwaukee',
 };
@@ -96,6 +95,23 @@ export function classifyEavsSentinel(value: unknown): EavsSentinelKind | null {
   if (EAVS_VALID_SKIP_CODES.has(num)) return 'valid_skip';
   if (EAVS_NOT_ASKED_CODES.has(num)) return 'not_asked';
   return null;
+}
+
+export function str(v: unknown): string {
+  return v === null || v === undefined ? '' : String(v).trim();
+}
+
+export function boolVal(v: unknown): boolean | null {
+  if (typeof v === 'boolean') return v;
+  if (v === 'true' || v === 'True' || v === 1) return true;
+  if (v === 'false' || v === 'False' || v === 0) return false;
+  return null;
+}
+
+export function normalizeFips(raw: unknown): string {
+  const s = str(raw).replace(/\.0$/, '');
+  if (!s) return '';
+  return s.padStart(5, '0');
 }
 
 /**

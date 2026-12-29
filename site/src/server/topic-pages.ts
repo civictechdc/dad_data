@@ -30,6 +30,7 @@ import { companionTablesFor, tablesForTopic } from './data-library.js';
 import { loadParquetTable } from './sources.js';
 import { countOf, countStates, joinWords, perHundred, yearSpan } from './narrative.js';
 import { buildStateReportingSummary } from './reporting.js';
+import { registryAdaLimitation, registrySources } from './registry-context.js';
 import { motorVehiclePanels, reportingTrendPanels } from './survey-series.js';
 import { buildPage, buildQuestionOverviews, nationalTotals, provisionalKpi, questionPageSpec, type Kpis, type PageConfig, type PageSpec } from './question-pages.js';
 import { ELECTION_RESULTS_TOPIC, SHOW_ELECTION_RESULTS, SHOW_LIVE_WAIT_TIMES, TOPIC_BY_SLUG, TOPIC_COMPANION_TABLES, TOPICS } from './topics.js';
@@ -121,6 +122,7 @@ const CONFIGS: Record<string, PageConfig> = {
       `Federal election survey (EAVS), Sections D and F, ${years}`,
       `Survey of the Performance of American Elections (MIT), ${store.waitYear}`,
       'Wait times that counties post on election days',
+      ...registrySources(store.countiesByYear.get(store.latestYear) ?? []),
     ],
     limitations: [
       'Polling places come in different sizes. A big one with many check-in tables can serve more voters without a line.',
@@ -175,9 +177,9 @@ const CONFIGS: Record<string, PageConfig> = {
       'Census list of places that must offer help in another language',
       'Census maps of tribal land',
     ],
-    limitations: [
+    limitations: (store) => [
       'Turnout by disability is an estimate from a survey. In small states it can move a lot from one election to the next.',
-      'No national record says which polling places a wheelchair user can enter.',
+      registryAdaLimitation(store.countiesByYear.get(store.latestYear) ?? []),
       'A gap shows that something differs between groups. It does not show the cause.',
     ],
     methodNote:

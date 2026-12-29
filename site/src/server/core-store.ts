@@ -3,11 +3,11 @@ import {
   cleanNumeric,
   computeQuantiles,
   COUNTY_AND_BOARD_EAVS_STATES,
-  KNOWN_PARTIAL_COUNTY_REGISTRY_FEEDS,
   MUNICIPALITY_AND_COUNTY_ADMIN_STATES,
   MUNICIPALITY_EAVS_STATES,
   MIN_WAIT_ANSWERS,
   STATEWIDE_EAVS_STATES,
+  str,
   type SurveyWait,
 } from './analytics.js';
 import type { DdkCatalogState } from './catalog.js';
@@ -15,12 +15,14 @@ import { heldBackForState, unexplainedInState, wrongCounts, type HeldBack, type 
 import type { MailReason } from './mail-reasons.js';
 import { addUp, filedCounts, isChecked, isRateKey, kindOf, noMetric, RATES, surveyNumber, whyUnusable, type Metric, type Missing, type Office, type OfficeCounts, type RateKey } from './offices.js';
 import { published, ratioOf, weightedRatio, type Place, type Unit } from './state-rate-math.js';
+import { extractRegistryMetrics } from './registry-context.js';
 import type { ReportingTrend } from './survey-series.js';
 import { HIGH_REPORTING_THRESHOLD, LOW_REPORTING_THRESHOLD, SURVEY_ITEM_YEAR } from './thresholds.js';
 import { BASIS_WORDS, commonBasis, turnoutOn, type DenominatorBasis, type TurnoutFacts, type WithBasis } from './turnout.js';
 import type { CompanionCoverage } from './topics.js';
-import type { FindingDetail, MeasureOption, MeasureUnit, VcuJurisdictionRow } from './types.js';
+import type { FindingDetail, MeasureOption, MeasureUnit, RegistryMetrics, VcuJurisdictionRow } from './types.js';
 
+export { boolVal, normalizeFips, str } from './analytics.js';
 export { HIGH_REPORTING_THRESHOLD, LOW_REPORTING_THRESHOLD, SURVEY_ITEM_YEAR };
 
 export interface MeasureSpec {
@@ -249,7 +251,7 @@ export const MEASURE_SPECS: Record<string, MeasureSpec> = {
   },
 };
 
-export interface CountyYearRecord {
+export interface CountyYearRecord extends RegistryMetrics {
   year: number;
   stateAbbr: string;
   fips: string;
@@ -262,8 +264,6 @@ export interface CountyYearRecord {
   isStatisticalCountyRollup: boolean;
   excludedErrataVoterShare: number | null;
   pworkerStatutoryFloorFlag: boolean;
-  registryIsPartialCountyFeed: boolean;
-  registryCoveredJurisdictionName: string | null;
   /** Set when the federal file's numbers for this county-year conflict with other records. */
   heldBack: HeldBack | null;
   /**
@@ -427,23 +427,6 @@ export interface CoreStore {
   findingsById: Map<string, FindingDetail>;
   latestYear: number;
   availableYears: number[];
-}
-
-export function str(v: unknown): string {
-  return v === null || v === undefined ? '' : String(v).trim();
-}
-
-export function boolVal(v: unknown): boolean | null {
-  if (typeof v === 'boolean') return v;
-  if (v === 'true' || v === 'True' || v === 1) return true;
-  if (v === 'false' || v === 'False' || v === 0) return false;
-  return null;
-}
-
-export function normalizeFips(raw: unknown): string {
-  const s = str(raw).replace(/\.0$/, '');
-  if (!s) return '';
-  return s.padStart(5, '0');
 }
 
 export function inferStateGrain(abbr: string): {
@@ -855,7 +838,6 @@ export function buildSyntheticCountyRecord(
 ): CountyYearRecord {
   const stMeta = store.statesByAbbr.get(meta.stateAbbr);
   const defaultRollup = inferStatisticalCountyRollup(meta.stateAbbr, year);
-  const knownPartialFeedCity = KNOWN_PARTIAL_COUNTY_REGISTRY_FEEDS[meta.fips] ?? null;
   return {
     year,
     stateAbbr: meta.stateAbbr,
@@ -872,8 +854,7 @@ export function buildSyntheticCountyRecord(
     excludedErrataVoterShare: null,
     pworkerStatutoryFloorFlag:
       meta.stateAbbr === 'MA' && (year === 2022 || year === 2024),
-    registryIsPartialCountyFeed: Boolean(knownPartialFeedCity),
-    registryCoveredJurisdictionName: knownPartialFeedCity,
+    ...extractRegistryMetrics({ county_fips_2022: meta.fips }, year),
     heldBack: null,
     groupVoters: null,
     rates: {},

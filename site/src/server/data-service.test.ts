@@ -1,7 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { MemoryRouter } from 'react-router-dom';
+import { MeasureList } from '../client/components/PlaceSections.js';
 import { findStates } from '../places.js';
 import { datasetLayer } from './catalog.js';
+import type { CountyDetailResponse } from './types.js';
 import {
   exportExploreCsv,
   exportFindingCsv,
@@ -13,10 +18,78 @@ import {
   getMethodPayload,
   getQuestionDetail,
   getStateDetail,
+  getTopicDetail,
   getTownDetail,
   getWaitTimesPayload,
   searchAll,
 } from './data-service.js';
+
+test('County context shows official 2026 lists separately from the election survey', async () => {
+  const fairfax = await getCountyDetail('51059', 2024);
+  assert.ok(fairfax);
+  assert.equal(fairfax.registryPollingSiteCount, 230);
+  assert.equal(fairfax.registryAdaAccessibleShare, 0.995652173913);
+  assert.equal(fairfax.localContext.find((f) => f.label === 'Polling places in official 2026 list')?.value, '230');
+  const accessible = fairfax.localContext.find((f) => f.label === 'Virginia polling places marked wheelchair-accessible');
+  assert.equal(accessible?.value, '99.6%');
+  assert.match(accessible.detail, /2026/);
+
+  const dc = await getCountyDetail('11001', 2024);
+  assert.equal(dc?.registryDropboxCount, 55);
+  assert.equal(dc.registryEarlyVoteSiteCount, 75);
+  assert.equal(dc.localContext.find((f) => f.label === 'Ballot drop boxes in official 2026 list')?.value, '55');
+  assert.equal(dc.localContext.find((f) => f.label === 'Early-voting sites in official 2026 list')?.value, '75');
+
+  const access = await getTopicDetail('equal-access');
+  const polling = await getTopicDetail('polling-places');
+  assert.ok(access?.about.limitations.some((s) => /national/.test(s) && /Virginia/.test(s) && /133/.test(s) && /2026/.test(s)));
+  assert.match([...polling!.about.sources, ...polling!.about.limitations].join(' '), /official 2026 lists/i);
+});
+
+test('Only a visible city count gets a city warning, including on historical county pages', async () => {
+  const milwaukee = await getCountyDetail('55079', 2024);
+  assert.ok(milwaukee);
+  assert.equal(milwaukee.registryPollingSiteCount, 187);
+  const sites = milwaukee.localContext.find((f) => f.label === 'Polling places in official 2026 list');
+  assert.equal(sites?.value, '187');
+  assert.match(sites.detail, /city of Milwaukee/i);
+  assert.match(sites.detail, /saved.*Dec(?:ember)? 24, 2026/i);
+  assert.ok(milwaukee.unknowns?.some((s) => /only.*Milwaukee.*Milwaukee County/.test(s)));
+
+  for (const [fips, year] of [['55079', 2020], ['55079', 2022], ['25025', 2020], ['25025', 2024]] as const) {
+    const county = await getCountyDetail(fips, year);
+    assert.equal(county?.year, year);
+    assert.equal(county.registryIsPartialCountyFeed, false);
+    assert.equal(county.registryCoveredJurisdictionName, null);
+    assert.equal(county.localContext.some((f) => /2026|wheelchair-accessible/.test(f.label)), false);
+    assert.doesNotMatch(county.unknowns!.join(' '), /registry feeds|2026 list/i);
+  }
+});
+
+test('Show the numbers and the county note agree on exclusions in Greater Bridgeport and skips in Cook County', async () => {
+  const showNumbers = (county: CountyDetailResponse) => renderToStaticMarkup(
+    createElement(MemoryRouter, null, createElement(MeasureList, {
+      measures: county.measures, showNumbers: true, typicalLabel: 'Typical similar county',
+      view: { level: 'county', state: county.stateAbbr, year: county.year },
+    })),
+  );
+  const bridgeport = await getCountyDetail('09120', 2024);
+  assert.equal(bridgeport?.countyRollupCompletenessTier, 'partial_intra_county');
+  const stratford = bridgeport.constituentVcus?.find((v) => v.canonicalGeoId === '0900174190');
+  assert.ok(stratford?.heldBack?.counts.includes('registered'));
+  assert.match(bridgeport.unknowns!.join(' '), /All local offices inside Greater Bridgeport Planning Region are included, though some of their answers are missing or left out because we found them wrong/);
+  assert.doesNotMatch(bridgeport.unknowns!.join(' '), /skipped individual survey questions/);
+  const excluded = showNumbers(bridgeport);
+  assert.match(excluded, /all local offices included \(some answers missing or left out\)/);
+  assert.doesNotMatch(excluded, /some skipped items/);
+
+  const cook = await getCountyDetail('17031', 2024);
+  assert.equal(cook?.countyRollupCompletenessTier, 'partial_intra_county');
+  assert.ok(cook.unknowns?.includes('All local offices inside Cook County are included, though some skipped individual survey questions. That is different from counties missing whole towns.'));
+  const skipped = showNumbers(cook);
+  assert.match(skipped, /all local offices included \(some skipped items\)/);
+  assert.doesNotMatch(skipped, /some answers missing or left out/);
+});
 
 test('mail question counts ballot-curing states accurately (33 states and D.C., not 0)', async () => {
   const mail = await getQuestionDetail('mail');
