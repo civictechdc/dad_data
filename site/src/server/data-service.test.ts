@@ -77,18 +77,18 @@ test('Show the numbers and the county note agree on exclusions in Greater Bridge
   assert.equal(bridgeport?.countyRollupCompletenessTier, 'partial_intra_county');
   const stratford = bridgeport.constituentVcus?.find((v) => v.canonicalGeoId === '0900174190');
   assert.ok(stratford?.heldBack?.counts.includes('registered'));
-  assert.match(bridgeport.unknowns!.join(' '), /All local offices inside Greater Bridgeport Planning Region are included, though some of their answers are missing or left out because we found them wrong/);
+  assert.match(bridgeport.unknowns!.join(' '), /Every local office inside Greater Bridgeport Planning Region is on the federal file, but some of their answers are missing, or left out because we found them wrong/);
   assert.doesNotMatch(bridgeport.unknowns!.join(' '), /skipped individual survey questions/);
   const excluded = showNumbers(bridgeport);
-  assert.match(excluded, /all local offices included \(some answers missing or left out\)/);
-  assert.doesNotMatch(excluded, /some skipped items/);
+  assert.match(excluded, /some offices’ answers are missing or left out/);
+  assert.doesNotMatch(excluded, /some offices left questions blank/);
 
   const cook = await getCountyDetail('17031', 2024);
   assert.equal(cook?.countyRollupCompletenessTier, 'partial_intra_county');
-  assert.ok(cook.unknowns?.includes('All local offices inside Cook County are included, though some skipped individual survey questions. That is different from counties missing whole towns.'));
+  assert.ok(cook.unknowns?.includes('Every local office inside Cook County is on the federal file, but some left questions blank.'));
   const skipped = showNumbers(cook);
-  assert.match(skipped, /all local offices included \(some skipped items\)/);
-  assert.doesNotMatch(skipped, /some answers missing or left out/);
+  assert.match(skipped, /some offices left questions blank/);
+  assert.doesNotMatch(skipped, /answers are missing or left out/);
 });
 
 test('mail question counts ballot-curing states accurately (33 states and D.C., not 0)', async () => {
@@ -230,7 +230,7 @@ test('Alaska boroughs without 30 survey answers show the average wait for all of
   assert.ok(wait && wait.value !== null && wait.value === state?.measures.find((m) => m.key === 'wait_minutes')?.value);
   assert.match(wait.plainSentence, /voters in the whole state\.$/);
   assert.equal(wait.status, 'no_comparison', "a state's average is not compared with other counties");
-  assert.match(ak.summarySentence, /statewide/i);
+  assert.match(ak.summarySentence, /Alaska reports to the federal survey as a whole/);
 });
 
 test('State changeLog sorts newest-first BEFORE slicing so recent 2020-2024 TX events appear', async () => {
@@ -511,4 +511,20 @@ test('Sentences link the states they name, not counties or cities that share the
   assert.deepEqual(linked('Washington, D.C. and New York City'), []);
   assert.deepEqual(linked('Texas and Ohio', 'TX'), ['OH']);
   assert.equal(findStates('In Ohio, 2024').map((p) => p.text).join(''), 'In Ohio, 2024');
+});
+
+test('Explore marks a number that rests on an unusual one, in the table and in the download', async () => {
+  const params = { measure: 'mail_rejection_rate', level: 'county' as const, year: 2024 };
+  const marked = new Set<string>();
+  for (let page = 1, pages = 1; page <= pages; page++) {
+    const data = await getExploreData({ ...params, page, pageSize: 200 });
+    pages = Math.ceil(data.totalMatched / data.pageSize);
+    for (const r of data.rows) if (r.usesUnusual) marked.add(r.id);
+  }
+  const lines = (await exportExploreCsv(params)).csv.trim().split('\n');
+  assert.match(lines[0]!, /uses_unusual_number/);
+  const { getCountyDetail: county } = await import('./data-service.js');
+  assert.ok(marked.size > 0, 'the check must look at something');
+  assert.ok(marked.size < 300, `${marked.size}: a mark on most places says nothing`);
+  for (const id of [...marked].slice(0, 5)) assert.ok((await county(id, 2024))!.unusual, `${id} says so on its own page too`);
 });

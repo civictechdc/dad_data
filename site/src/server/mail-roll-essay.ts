@@ -18,6 +18,7 @@ export {
   BANNED_ESSAY_JARGON_RE,
   buildAct1MailEssay,
   buildDeadlineCells,
+  lateByDistance,
   pairedBallotRate,
   nationalMailComparison,
   lookupZipMailExposure,

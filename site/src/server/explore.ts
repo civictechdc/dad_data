@@ -69,6 +69,8 @@ export interface ExploreRow extends WithBasis {
   status: PeerStatus;
   statusLabel: string;
   hasErrata: boolean;
+  /** Whether the number rests on one that is unusual, but not proven wrong. */
+  usesUnusual?: boolean;
   /** Share of the place's voters covered when some offices are missing (< 95%). */
   partialCoverage?: number | null;
   coverageNote?: string | null;
@@ -143,7 +145,7 @@ export interface ExploreQueryParams {
 
 const EXPLORE_LEVELS: ExploreLevel[] = ['county', 'state', 'town'];
 
-function exploreRows(store: CoreStore, params: ExploreQueryParams) {
+export function resolveExploreTarget(store: CoreStore, params: ExploreQueryParams) {
   const measureKey = params.measure && MEASURE_SPECS[params.measure] ? params.measure : 'mail_rejection_rate';
   const level: ExploreLevel = params.level === 'state' || params.level === 'town' ? params.level : 'county';
   const compareWithKey =
@@ -152,6 +154,11 @@ function exploreRows(store: CoreStore, params: ExploreQueryParams) {
       : null;
   const availableYears = getAvailableYearsForMeasure(store, measureKey, level);
   const year = params.year && availableYears.includes(params.year) ? params.year : availableYears[0] ?? store.latestYear;
+  return { measureKey, level, compareWithKey, availableYears, year };
+}
+
+function exploreRows(store: CoreStore, params: ExploreQueryParams) {
+  const { measureKey, level, compareWithKey, availableYears, year } = resolveExploreTarget(store, params);
   const inStates = metricsByState(store, year, measureKey);
   const comparedInStates = compareWithKey ? metricsByState(store, year, compareWithKey) : null;
   const spec = wordsFor(measureKey, inStates.values());
@@ -464,7 +471,7 @@ export function exploreData(store: CoreStore, params: ExploreQueryParams): Explo
   };
 }
 
-export function exploreCsv(store: CoreStore, params: ExploreQueryParams): { filename: string; csv: string } {
+export function exploreCsv(store: CoreStore, params: ExploreQueryParams, unusual: ReadonlySet<string> = new Set()): { filename: string; csv: string } {
   // Query full unpaginated rows directly so bulk CSV exports are never truncated by UI page limits
   const { measureKey, compareWithKey, level, year, adjustment, rows: allRows } = exploreRows(store, params);
   const hasTurnout = [measureKey, compareWithKey].includes('turnout_rate');
@@ -489,6 +496,7 @@ export function exploreCsv(store: CoreStore, params: ExploreQueryParams): { file
     'reporting_completeness',
     'measure_coverage',
     'has_known_errata',
+    'uses_unusual_number',
   ];
   const rows = allRows.map((r) => [
     r.name,
@@ -511,6 +519,7 @@ export function exploreCsv(store: CoreStore, params: ExploreQueryParams): { file
     r.reportingPct !== null ? Number(r.reportingPct.toFixed(4)) : null,
     r.measureCoverage !== null ? Number(r.measureCoverage.toFixed(4)) : null,
     r.hasErrata,
+    r.value !== null && unusual.has(r.id),
   ]);
   const filename = `data-and-democracy_${measureKey}_${level}_${year}.csv`;
   return { filename, csv: toCsv(headers, rows) };

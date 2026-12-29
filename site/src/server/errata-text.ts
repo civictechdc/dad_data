@@ -3,6 +3,8 @@
  * and row codes. This says the same in words, for the pages. The list itself stays as it is.
  */
 
+import { JUDGMENT_NOTE } from '../inconsistent.js';
+
 /** What each survey column holds, as it reads in "registered voters: 8,995". */
 const COLUMN_WORDS: Record<string, string> = {
   scanner_count1: 'ballot scanners',
@@ -237,7 +239,7 @@ const COLUMN = new RegExp(`\\b(${Object.keys(COLUMN_WORDS).sort((a, b) => b.leng
 
 /** Says so where a mark rests on our judgment and not on a contradiction. The list's column `basis` has which. */
 export function withBasis(text: string, erratum: Record<string, string>): string {
-  return text && erratum.basis === 'judgment' ? `${text} This is our judgment call: we can't prove that this number is the wrong one.` : text;
+  return text && erratum.basis === 'judgment' ? `${text} ${JUDGMENT_NOTE}` : text;
 }
 
 const NAMES: ReadonlySet<string> = new Set(Object.values(COLUMN_WORDS));
@@ -285,6 +287,13 @@ export function plainErratum(text: string): string {
     .replace(/ == 4 \* precinct_tot/g, ' as exactly 4 for each precinct')
     .replace(/ \(Election-Day-only statutory minimum floor[^)]*\), inflating[^;]*(?=\.$)/g, ', so the number seems to be worked out, not counted')
     .replace(/, remov_oth1=[\d,]+/g, '')
+    // Sentences that many places share, said more simply.
+    .replace(/looks like an extra digit/g, 'seems to have an extra digit')
+    .replace(/The parts that make up exactly a wrong total can't all be right,/g, 'The parts add up to that total,')
+    .replace(/, so (in some places )?they are marked too(?=[.,])/g, ', so $1we mark them too')
+    .replace(/, so the ones far above the office's usual are marked too(?=\.)/g, ", so we mark the ones far above the office's usual too")
+    .replace(/Some numbers can't be larger than others: ballots counted than .* Here one is\./g, 'Here a part is larger than its whole, such as more ballots counted than came back.')
+    .replace(/That leaves no room for its other voters: those whose .* whom every office of 1,000 ballots has\./g, 'That leaves no room for its voters who used mail, overseas or provisional ballots.')
     // The list was written when wrong counts were not shown. Now they are, with a mark.
     .replace(/\bcounts left out\b/g, 'inconsistent counts')
     .replace(/\b(The one) left out\b/g, '$1 marked inconsistent')

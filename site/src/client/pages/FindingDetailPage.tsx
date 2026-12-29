@@ -142,7 +142,7 @@ export function FindingDetailPage({
                 </div>
                 {finding.numerator !== null && finding.denominator !== null && (
                   <div className="font-mono-data text-[12px] text-[var(--ink-muted)]">
-                    {finding.numerator.toLocaleString('en-US')} / {finding.denominator.toLocaleString('en-US')}
+                    {finding.kind === 'pattern' ? 'Federal survey: ' : ''}{finding.numerator.toLocaleString('en-US')} of {finding.denominator.toLocaleString('en-US')}
                   </div>
                 )}
               </div>
@@ -154,7 +154,7 @@ export function FindingDetailPage({
                     : '—'}
                 </div>
                 <div className="font-mono-data text-[12px] text-[var(--ink-muted)]">
-                  {finding.peerMedian !== null ? `Median of ${finding.peerCount} ${finding.peerGroupLabel}` : 'No comparison group'}
+                  {finding.peerMedian !== null ? `Median of ${/^\d/.test(finding.peerGroupLabel ?? '') ? '' : `${finding.peerCount} `}${finding.peerGroupLabel}` : 'No comparison group'}
                 </div>
               </div>
               <div>

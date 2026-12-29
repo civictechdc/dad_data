@@ -3,6 +3,8 @@
 
 export const INCONSISTENT = 'Inconsistent';
 export const UNUSUAL = 'Unusual, not proven wrong';
+/** Closes the reason for a mark that rests on our judgment and not on a contradiction. */
+export const JUDGMENT_NOTE = "This is our judgment call: we can't prove that this number is the wrong one.";
 const MARK = ` (${INCONSISTENT.toLowerCase()})`;
 
 /** A number as the federal file has it, marked. */

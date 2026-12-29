@@ -15,7 +15,7 @@ import {
 export const BANNED_ESSAY_JARGON_RE =
   /\b(time\s*bomb|purge\s*fuse|a12e|bivariate|placebo|2d[- ]disclosure)\b|\bk\s*(?:>=|≥)\s*11\b/i;
 
-export const SELF_REPORTED_RACE_FOOTER = 'Self-reported race · Zero algorithmic guessing';
+export const SELF_REPORTED_RACE_FOOTER = 'Race as voters reported it';
 
 export const LOST_VOTES_UNDERSTATEMENT_NOTE =
   'Rejection counts can miss ballots that never came back, went to the wrong address or arrived too late to be recorded. Time before voters mailed their ballots also affects delivery dates.';
@@ -24,16 +24,16 @@ export const WITNESS_NOTARY_CAVEAT =
   'Other rules differ too. Oklahoma, South Carolina and Alaska required a witness or notary signature. These figures cannot separate the effects of those rules.';
 
 export const ACT1_COPY = {
-  heading: 'Longer mail-hub trips & tight ballot deadlines',
+  heading: 'Did ballots from far away arrive late?',
   signatureCheckHeading: 'How often did signatures fail to match?',
   privacyHeading: 'Small groups hidden to protect voter privacy',
   exposureModes: {
-    mail_weighted: 'Mail-weighted risk (Default)',
-    raw_route: 'Raw route exposure',
+    mail_weighted: 'Distance and mail use',
+    raw_route: 'Distance only',
   },
   exposureHeadingLabels: {
-    mail_weighted: 'mail-weighted risk',
-    raw_route: 'raw route exposure',
+    mail_weighted: 'distance from a mail plant and mail use',
+    raw_route: 'distance from a mail plant',
   },
   adjustmentModes: {
     unadjusted: 'Show reported rates',
@@ -257,7 +257,7 @@ export function buildDeadlineCells(ranked: readonly RankedCountyMailExposure[]):
       id: 'receipt_over_50mi',
       deadlineRule: 'receipt',
       distanceBand: 'over_50mi',
-      label: 'Over 50 miles from hub · Due on or before Election Day',
+      label: 'Over 50 miles from a mail plant · Due on or before Election Day',
     },
     {
       id: 'receipt_under_50mi',
@@ -269,7 +269,7 @@ export function buildDeadlineCells(ranked: readonly RankedCountyMailExposure[]):
       id: 'postmark_over_50mi',
       deadlineRule: 'postmark',
       distanceBand: 'over_50mi',
-      label: 'Over 50 miles from hub · Later arrival allowed with a timely postmark',
+      label: 'Over 50 miles from a mail plant · Later arrival allowed with a timely postmark',
     },
     {
       id: 'postmark_under_50mi',
@@ -294,6 +294,41 @@ export function buildDeadlineCells(ranked: readonly RankedCountyMailExposure[]):
       weightedSignatureMismatchRate: signatureCoverage.rate,
     };
   });
+}
+
+const LATE_RULE_WORDS: Readonly<Record<MailDeadlineRule, string>> = {
+  receipt: 'where ballots were due on or before Election Day',
+  postmark: 'where later arrival was allowed with a timely postmark',
+};
+const MIN_LATE_DIFF_WITHOUT_CI = 0.001;
+
+/**
+ * Whether late ballots were more common far from a mail plant, under each kind of deadline that has both rates. Null
+ * where none has. A difference is not a cause, so the page says so next to it.
+ */
+export function lateByDistance(cells: readonly DeadlineDistanceCell[]): string | null {
+  const cellOf = (rule: MailDeadlineRule, band: DeadlineDistanceCell['distanceBand']) =>
+    cells.find((c) => c.deadlineRule === rule && c.distanceBand === band);
+  const pairs = (['receipt', 'postmark'] as const)
+    .map((rule) => {
+      const farCell = cellOf(rule, 'over_50mi');
+      const nearCell = cellOf(rule, 'under_or_50mi');
+      const far = farCell?.weightedLateRejectionRate ?? null;
+      const near = nearCell?.weightedLateRejectionRate ?? null;
+      if (far === null || near === null) return null;
+      const farCi = farCell?.lateCoverage?.wilsonCI;
+      const nearCi = nearCell?.lateCoverage?.wilsonCI;
+      const isHigher = farCi && nearCi ? farCi.low > nearCi.high : far - near >= MIN_LATE_DIFF_WITHOUT_CI;
+      return { rule, isHigher };
+    })
+    .filter((p): p is { rule: MailDeadlineRule; isHigher: boolean } => p !== null);
+  if (pairs.length === 0) return null;
+  const higher = pairs.filter((p) => p.isHigher);
+  const under = pairs.length === 2 ? ', under either kind of deadline' : '';
+  if (higher.length === 0) return `Late ballots were no more common in counties with long trips${under}.`;
+  if (higher.length === pairs.length) return `Late ballots were more common in counties with long trips${under}. Other differences between the counties could be behind that.`;
+  const notHigher = pairs.find((p) => !p.isHigher)!;
+  return `Late ballots were more common in counties with long trips ${LATE_RULE_WORDS[higher[0]!.rule]}, but not ${LATE_RULE_WORDS[notHigher.rule]}. Other differences between the counties could be behind that.`;
 }
 
 /** Builds the complete Act 1 (Mail Voting) view model from county exposure and NC race rows. */

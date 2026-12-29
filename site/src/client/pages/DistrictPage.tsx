@@ -44,9 +44,12 @@ export function DistrictPage({ initialData = null }: { initialData?: DistrictDet
   const split = data.offices.splitCount ?? 0;
   const [place, places] = kind === 'town' ? ['city or town', 'cities and towns'] : ['county', 'counties'];
   const exactness = data.measures.every((m) => m.isExact || m.value === null)
-    ? 'So these numbers are counts.'
+    ? 'The numbers we have are counts, not estimates.'
     : `Where some ${places} left a number out, we estimate and show how far off we could be.`;
   const view: MeasureView = { level: 'county', state: data.stateAbbr, year: data.year };
+  const hasNumber = data.measures.some((m) => m.formattedValue !== null || m.formattedRange !== null);
+  // One district for the whole state has had the same edges in every year.
+  const hasOtherLines = data.usesLaterLines && kind !== 'whole';
   const hasRates = data.counties.some((c) => c.mailRejectionRate !== null || c.purgeRate !== null);
 
   return (
@@ -70,14 +73,16 @@ export function DistrictPage({ initialData = null }: { initialData?: DistrictDet
               <h1 className="font-serif text-[clamp(30px,4.5vw,44px)] font-semibold m-0 mb-3">{data.name}</h1>
               <p className="text-[17px] text-[var(--ink-soft)] m-0 max-w-[68ch]">
                 {kind === 'whole'
-                  ? `${data.stateName} has one district, so it covers the whole state. ${exactness}`
+                  ? `${data.stateName}’s one district covers the whole state. ${exactness}`
                   : split === 0
                     ? `Election offices report by ${place}, and no ${place} here is split between districts. ${exactness}`
                     : `Election offices report by ${place}, not by district. This district includes ${
                         count === 1
                           ? `part of 1 ${place}, which is split with other districts`
-                          : `all or part of ${count} ${places}, and ${split === 1 ? '1 is' : `${split} are`} split with other districts`
-                      }. So we estimate, and show how far off we could be.`}
+                          : split === count
+                            ? `parts of ${count} ${places}, all split with other districts`
+                            : `all or part of ${count} ${places}, and ${split === 1 ? '1 is' : `${split} are`} split with other districts`
+                      }. ${hasNumber ? 'So we estimate, and show how far off we could be.' : `So we can't tell what happened in just this district in ${data.year}. The ${places}' own numbers are below.`}`}
               </p>
             </div>
             {data.availableYears.length > 0 && (
@@ -113,8 +118,8 @@ export function DistrictPage({ initialData = null }: { initialData?: DistrictDet
           year={data.year}
           hasSplitCounties={split > 0}
           allCountiesHref="#district-counties-heading"
-          usesLaterLines={data.usesLaterLines}
-          localMetrics={data.measures.map((m) => ({
+          usesLaterLines={hasOtherLines}
+          localMetrics={!hasNumber ? [] : data.measures.map((m) => ({
             key: m.key,
             label: m.label,
             formattedValue: m.formattedValue
@@ -132,7 +137,7 @@ export function DistrictPage({ initialData = null }: { initialData?: DistrictDet
           }))}
         />
 
-        <section aria-labelledby="district-compare-heading">
+        {hasNumber && <section aria-labelledby="district-compare-heading">
           <h2 id="district-compare-heading" className="font-serif text-[28px] font-semibold m-0 mb-2">
             How does it compare in {data.year}?
           </h2>
@@ -168,7 +173,7 @@ export function DistrictPage({ initialData = null }: { initialData?: DistrictDet
               </div>
             ))}
           </div>
-        </section>
+        </section>}
 
         {data.counties.length > 0 && (
           <section aria-labelledby="district-counties-heading">
@@ -219,11 +224,11 @@ export function DistrictPage({ initialData = null }: { initialData?: DistrictDet
 
         <UnknownsBox
           items={[
-            'Only four measures can be worked out for districts. For the other topics, see the counties in your state.',
-            ...(split > 0
+            ...(hasNumber ? ['Only four measures can be worked out for districts. For the other topics, see the counties in your state.'] : []),
+            ...(split > 0 && hasNumber
               ? [`We share out a split ${place} by where its adults live. Voters in one part of it may have had a different experience from the rest.`]
               : []),
-            ...(data.usesLaterLines
+            ...(hasOtherLines
               ? [`We use the district lines of the ${data.congress}th Congress for every year. In ${data.year}, this area may have been in a different district.`]
               : []),
           ]}

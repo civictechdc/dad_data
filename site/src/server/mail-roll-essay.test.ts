@@ -443,7 +443,7 @@ test('Act 1 switches modes, guards NaN inputs, preserves caveats, and filters ZI
   });
   assert.equal(weighted.top15Lollipop[0]!.countyFips, '12001');
   assert.ok(weighted.top15Lollipop.every((c) => Number.isFinite(c.exposureScore)));
-  assert.equal(weighted.exposureModeHeadingLabel, 'mail-weighted risk');
+  assert.equal(weighted.exposureModeHeadingLabel, 'distance from a mail plant and mail use');
   assert.equal(weighted.raceFooter, SELF_REPORTED_RACE_FOOTER);
   assert.equal(weighted.lostVotesUnderstatementFlag, true);
   assert.equal(weighted.nationalNoCureSummary, null);
@@ -520,15 +520,15 @@ test('MailVoterRollEssay SSR markup enforces plain English (incl. Unicode k>=11 
     })),
   );
 
-  assert.match(html, /Longer mail-hub trips &amp; tight ballot deadlines/);
-  assert.match(html, /Top 4 counties by mail-weighted risk/);
-  assert.doesNotMatch(html, /by mail-weighted risk \(default\)/i);
+  assert.match(html, /Did ballots from far away arrive late\?/);
+  assert.match(html, /Top 4 counties by distance from a mail plant and mail use/);
+  assert.doesNotMatch(html, /by distance from a mail plant and mail use \(default\)/i);
   assert.match(html, /How often did signatures fail to match/);
   assert.match(html, /Small groups hidden to protect voter privacy/);
-  assert.match(html, /Mail-weighted risk \(Default\)/);
-  assert.match(html, /Raw route exposure/);
+  assert.match(html, /Distance and mail use/);
+  assert.match(html, /Distance only/);
   assert.match(html, /Account for county and first-time mail voting/);
-  assert.match(html, /Self-reported race · Zero algorithmic guessing/);
+  assert.match(html, /Race as voters reported it/);
   assert.match(html, /How did address checks change after states left ERIC/);
   assert.match(html, /role="switch" aria-checked="false" aria-live="polite" aria-label="Exclude Ohio"/);
   assert.equal(html.match(/Show the numbers/g)?.length, 3);

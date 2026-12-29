@@ -501,7 +501,7 @@ export function StateTileMap({
   note?: string;
   /** Keeps the reader in this year when they open a state. */
   year?: number;
-  /** Leaves out the card, and shrinks the map to fit its column instead of scrolling. */
+  /** Leaves out the card. */
   bare?: boolean;
 }) {
   const [asList, setAsList] = useState(false);
@@ -512,7 +512,7 @@ export function StateTileMap({
   const hasPartial = states.some((s) => s.partialCoverage !== null && s.partialCoverage !== undefined);
 
   return (
-    <div className={bare ? 'state-map-fit' : 'dd-card p-5'}>
+    <div className={bare ? 'state-map-fit' : 'dd-card p-3 sm:p-5 state-map-fit'}>
       <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
         {header ?? (
           <div>
@@ -579,10 +579,10 @@ export function StateTileMap({
             )}
           </div>
 
-          <div className={bare ? undefined : 'overflow-x-auto pb-1'}>
+          <div>
             <div
-              className={bare ? 'grid gap-[3px] sm:gap-1.5' : 'grid gap-1.5 min-w-[540px]'}
-              style={{ gridTemplateColumns: `repeat(11, minmax(${bare ? 0 : '44px'}, 1fr))` }}
+              className="grid gap-[3px] sm:gap-1.5"
+              style={{ gridTemplateColumns: 'repeat(11, minmax(0, 1fr))' }}
             >
               {US_TILE_GRID.map((cell) => {
                 const datum = byAbbr.get(cell.abbr);

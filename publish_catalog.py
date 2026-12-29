@@ -149,6 +149,16 @@ def add_sources(descriptor: dict, wording: dict[str, dict], sources: dict[str, d
         record["citation"] = {"text": citation}
 
 
+def ask_plainly(descriptor: dict, questions: dict[str, dict]) -> None:
+    """Give the catalog's questions their words in `questions.json`, and their tables' own names."""
+    tables = {table["catalog_id"]: table for table in descriptor["tables"]}
+    for guide in descriptor["extensions"]["urn:ddk:publisher:discovery"].get("guides", []):
+        guide |= questions[guide["id"]]
+        for asked in guide["links"]:
+            if table := tables.get(asked["target"].get("datasetId")):
+                asked |= {"label": table["title"], "purpose": table["description"]}
+
+
 def drop_placeholders(tables: list[dict]) -> None:
     """Take out column descriptions that eavs_clc made from the column's name, and their endings."""
     for table in tables:
@@ -185,11 +195,12 @@ def add_texts(descriptor: dict, concepts: list[dict], *, root: Path = ROOT) -> N
     tables = descriptor["tables"]
     texts = {
         name: json.loads((root / f"{name}.json").read_text(encoding="utf-8"))
-        for name in ("wording", "publishers", "columns", "plain_words")
+        for name in ("wording", "publishers", "columns", "plain_words", "questions")
     }
     with_concepts(tables, concepts)
     add_wording(tables, texts["wording"])
     add_sources(descriptor, texts["wording"], texts["publishers"])
+    ask_plainly(descriptor, texts["questions"])
     drop_placeholders(tables)
     describe_columns(tables, texts["columns"])
     use_plain_words(tables, texts["plain_words"])

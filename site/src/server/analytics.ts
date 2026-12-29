@@ -215,6 +215,9 @@ export function minGapFor(unit: MeasureUnit): number {
       return 2;
     case 'ratio':
       return 5;
+    // Two points of 100: next to a typical 68, a 67 is not "lower than most".
+    case 'score':
+      return 0.02;
     default:
       return 0.005;
   }
@@ -515,7 +518,7 @@ export function formatMeasureValue(
       return `${pct >= 10 ? pct.toFixed(1) : pct.toFixed(2)}%`;
     }
     case 'per1k':
-      return `${value.toFixed(1)} per 1,000`;
+      return `${value > 0 && value < 0.05 ? 'under 0.1' : value.toFixed(1)} per 1,000`;
     case 'minutes':
       return `${value.toFixed(1)} min`;
     case 'ratio':
@@ -523,7 +526,7 @@ export function formatMeasureValue(
     case 'score':
       return `${Math.round(value * 100)}%`;
     case 'per100k':
-      return `${value.toFixed(1)} per 100,000`;
+      return `${value > 0 && value < 0.05 ? 'under 0.1' : value.toFixed(1)} per 100,000`;
     case 'dollars':
       return `$${value.toFixed(2)}`;
     case 'points':
@@ -701,7 +704,7 @@ const POLICY_NAME_LABELS: Record<string, string> = {
 const POLICY_VALUE_LABELS: Record<string, string> = {
   no_excuse: 'Any voter, no reason needed',
   excuse_required: 'Only with a reason the state accepts',
-  excuse_covid_accepted: 'Excuse required (COVID accepted)',
+  excuse_covid_accepted: 'Only with a reason the state accepts. COVID was one',
   all_mail: 'All-mail voting',
   universal_mail: 'Universal mail ballots',
   ballots_mailed: 'Ballots mailed automatically',

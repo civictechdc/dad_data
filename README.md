@@ -168,6 +168,8 @@ Each release is the live catalog with the tables in `out/answers` put in their p
 
 `plain_words.json` turns descriptions that were written for analysts into plain words. It lists each old text with the new one, so a description that you change in a contract is published as you wrote it. Under `columns` are the columns that need a text of their own, because they share an old text that means something else elsewhere.
 
+`questions.json` holds the questions that the catalog answers, and where to start on each. Each release puts these words in place of those carried over, and names the tables under a question by their own titles. A new question needs an entry.
+
 A release stops, in a rehearsal too, in five cases:
 
 - **The tables aren't from a finished build of this version.** When every table is built from every source and passes the rules, `answers.py` leaves `out/answers/finished.json` beside them, with their checksums and one of the code that made them. Copy it along when you move the tables.

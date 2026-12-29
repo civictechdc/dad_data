@@ -310,6 +310,9 @@ export function CountyPressKitDrawer({ input, defaultOpen = false }: CountyPress
 const VENDOR_ROWS_AT_FIRST = 15;
 const VALID_STATE_CODE_RE = /^[A-Z]{2}$/i;
 
+/** Some records name their source only by a file's code, such as "sf_socrata_n9pm_xkyq". */
+const portalName = (portal?: string | null) => (!portal ? 'Not recorded' : /_/.test(portal) ? 'Public spending record' : portal);
+
 function VendorRowsTable({
   rows,
   caption,
@@ -332,10 +335,11 @@ function VendorRowsTable({
         initialSort={{ key: 'Amount', dir: 'desc' }}
         columns={[
           { label: 'Vendor', value: (r) => r.vendorName },
-          { label: 'Source portal', value: (r) => r.sourcePortal ?? null },
+          // Second, so that a phone shows it without scrolling sideways.
+          { label: 'Amount', value: (r) => r.amountUsd },
           { label: 'Payer', value: (r) => `${r.payer}, ${r.stateAbbr}` },
           { label: 'Year', value: (r) => r.year },
-          { label: 'Amount', value: (r) => r.amountUsd },
+          { label: 'Source', value: (r) => portalName(r.sourcePortal) },
         ]}
         rows={[...rows]}
       >
@@ -344,14 +348,10 @@ function VendorRowsTable({
             <th scope="row">
               {r.entityUrl ? <RecordLink href={r.entityUrl}>{r.vendorName}</RecordLink> : r.vendorName}
               {r.isLibertyVoteRebrand && (
-                <div className="text-[12px] text-[var(--ink-muted)] font-normal">Name after the October 2025 change</div>
+                <div className="text-[12px] text-[var(--ink-muted)] font-normal">Dominion until October 2025</div>
               )}
             </th>
-            <td>
-              {r.sourcePortalUrl
-                ? <RecordLink href={r.sourcePortalUrl}>{r.sourcePortal || 'Open source record'}</RecordLink>
-                : r.sourcePortal || 'Not recorded'}
-            </td>
+            <td className="font-mono-data font-semibold">{fmtUsd(r.amountUsd)}</td>
             <td>
               {VALID_STATE_CODE_RE.test(r.stateAbbr) ? (
                 <Link
@@ -365,7 +365,11 @@ function VendorRowsTable({
               )}
             </td>
             <td className="font-mono-data">{r.year}</td>
-            <td className="font-mono-data font-semibold">{fmtUsd(r.amountUsd)}</td>
+            <td>
+              {r.sourcePortalUrl
+                ? <RecordLink href={r.sourcePortalUrl}>{portalName(r.sourcePortal)}</RecordLink>
+                : portalName(r.sourcePortal)}
+            </td>
           </tr>
         )}
       </SortableTable>

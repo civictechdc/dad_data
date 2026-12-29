@@ -45,9 +45,10 @@ export function perHundredNextTo(rate: number, nextTo: number): string {
 export function timesAs(value: number, typical: number | null): string | null {
   const ratio = typical === null || typical <= 0 ? 0 : value / typical;
   if (ratio >= 10) return `about ${Math.round(ratio)} times`;
-  if (ratio >= 2.25) return `about ${Number((Math.round(ratio * 2) / 2).toFixed(1))} times`;
-  if (ratio >= 1.75) return 'about twice';
-  if (ratio >= 1.25) return 'about one and a half times';
+  // To the nearest tenth, so that a headline about a named office never makes its number larger than it is.
+  const tenths = Math.round(ratio * 10) / 10;
+  if (tenths === 2) return 'about twice';
+  if (ratio >= 1.25) return `about ${tenths} times`;
   return null;
 }
 

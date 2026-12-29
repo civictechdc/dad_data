@@ -2,7 +2,7 @@
 // its state. Every page, chart, ranking and download asks here, so none labels the same number differently.
 
 import { classifyVsPeers, minGapFor } from './analytics.js';
-import { getMetricFromCounty, getMetricFromVcu, is50StateOrDc, MEASURE_SPECS, peerGroupOf, type CoreStore, type CountyYearRecord } from './core-store.js';
+import { getMetricFromCounty, getMetricFromVcu, is50StateOrDc, MEASURE_SPECS, MIN_TOWN_BASE, peerGroupOf, type CoreStore, type CountyYearRecord } from './core-store.js';
 import { missingTag, showMetric } from './missing.js';
 import type { Metric } from './offices.js';
 import type { PeerComparison, VcuJurisdictionRow } from './types.js';
@@ -33,10 +33,12 @@ function similarGroups(store: CoreStore, year: number): Map<string, CountyYearRe
 /** One comparison for every page that shows a county, so no two pages label the same number differently. */
 export function compareWithSimilar(store: CoreStore, rec: CountyYearRecord, measureKey: string): PeerComparison {
   const unit = MEASURE_SPECS[measureKey]!.unit;
+  const metric = getMetricFromCounty(rec, measureKey);
+  const tooFew = unit === 'percent' && metric.value !== null && metric.denominator !== null && metric.denominator < MIN_TOWN_BASE;
   // Most counties show their state's average wait, so comparing counties would compare states.
-  const peers = measureKey === 'wait_minutes' ? [] : similarCounties(store, rec);
+  const peers = tooFew || measureKey === 'wait_minutes' ? [] : similarCounties(store, rec);
   return classifyVsPeers(
-    getMetricFromCounty(rec, measureKey).value,
+    metric.value,
     peers.map((p) => getMetricFromCounty(p, measureKey).value),
     { minAbsoluteDiff: minGapFor(unit) },
   );

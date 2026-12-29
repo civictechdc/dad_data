@@ -5,6 +5,7 @@ import type { ExploreLevel, ExploreResponse } from '../../server/types';
 import { ApiLink } from '../components/ApiLink';
 import { ErrorState, LoadingState, StatusChip } from '../components/UiPrimitives';
 import { AdjustedRate, AdjustedRateKey, chartEnd } from '../components/AdjustedRate';
+import { UNUSUAL } from '../../inconsistent';
 import { ScatterPlot, StateTileMap } from '../components/Charts';
 import { SortHeader } from '../components/SortableTable';
 import { YearNotice } from '../components/PlaceSections';
@@ -492,6 +493,7 @@ export function ExplorePage({ initialData = null }: { initialData?: ExploreRespo
                                   >
                                     {r.name}
                                   </Link>
+                                  {r.usesUnusual && <span className="block text-[12px] text-[var(--ink-soft)]">{UNUSUAL}</span>}
                                   {r.isStatisticalCountyRollup && (
                                     <span className="ml-2 text-[12px] font-mono-data text-[var(--ink-muted)] bg-[var(--paper-sunk)] border border-[var(--line)] rounded px-1.5 py-0.5 whitespace-nowrap">
                                       Town-grouped

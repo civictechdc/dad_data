@@ -1,7 +1,7 @@
 /**
- * Split "My County, My Ballot, My Congress" Broadsheet component (dd-fiqc).
+ * Two-part panel: how voting went in a place, and who represents it in Congress (dd-fiqc).
  * Desktop: 2-column broadsheet ("Run by your county & state" vs "Your federal representative in Congress").
- * Mobile (390px): sticky 2-tab switcher ("My Ballot" | "My Congress") with WAI-ARIA keyboard
+ * Mobile (390px): sticky 2-tab switcher ("How voting went" | "In Congress") with WAI-ARIA keyboard
  * navigation, 44px touch targets, verified SpicyGov / Congress sister links, and Federation Footer.
  */
 import React, { useId, useState } from 'react';
@@ -81,8 +81,8 @@ export function CountyBroadsheet({
   const lawmakers = new Map(links.map((link) => [link.spicyGovCongressUrl, link.state]));
 
   const tabs: ReadonlyArray<{ id: 'ballot' | 'congress'; label: string; controls: string }> = [
-    { id: 'ballot', label: 'My Ballot', controls: ballotPanelId },
-    { id: 'congress', label: 'My Congress', controls: congressPanelId },
+    { id: 'ballot', label: postal ? 'Your mail' : 'How voting went', controls: ballotPanelId },
+    { id: 'congress', label: 'In Congress', controls: congressPanelId },
   ];
 
   const arrowKeys = useArrowKeys(tabs.length, (i) => setActiveTab(tabs[i]!.id));
@@ -95,12 +95,11 @@ export function CountyBroadsheet({
     >
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <div>
-          <p className="eyebrow m-0 mb-1">My County · My Ballot · My Congress</p>
           <h2 id={sectionHeadingId} className="font-serif text-[26px] font-semibold m-0">
             Local elections &amp; federal representation for {postal ? `ZIP ${postal.zip}` : districtName}
           </h2>
         </div>
-        {(postal || hasSplitCounties) && (
+        {(postal || (hasSplitCounties && localMetrics.length > 0)) && (
           <span className="inline-flex items-center font-mono-data text-[12px] font-medium px-2 py-0.5 rounded bg-[var(--paper-sunk)] text-[var(--ink-soft)] border border-[var(--line)]">
             {postal ? 'ZIP-level postal data' : 'Estimated district range'}
           </span>
@@ -150,17 +149,19 @@ export function CountyBroadsheet({
           className={`dd-card p-4 sm:p-5 space-y-4 min-w-0 ${activeTab === 'ballot' ? 'block' : 'hidden md:block'}`}
         >
           <header className="border-b border-[var(--line)] pb-3">
-            <p className="eyebrow m-0 mb-1">My Ballot · {postal ? `ZIP ${postal.zip}` : `${year} election`}</p>
+            <p className="eyebrow m-0 mb-1">{postal ? 'Your mail' : 'How voting went'} · {postal ? `ZIP ${postal.zip}` : `${year} election`}</p>
             <h3 id={ballotHeadingId} className="font-serif text-[21px] font-semibold m-0">
-              Run by your county &amp; state
+              {postal ? 'How the mail runs' : 'Run by your county & state'}
             </h3>
             <p className="text-[14px] text-[var(--ink-soft)] m-0 mt-1">
               {postal
                 ? localMetrics.length
                   ? 'The Postal Service reports these figures by mail delivery area.'
                   : 'We have no postal figures for this ZIP code.'
+                : localMetrics.length === 0
+                  ? 'We have no numbers for this district alone. Each county below has its own.'
                 : hasSplitCounties
-                  ? 'Local election offices report by county or town, so split boundaries show an estimated district range.'
+                  ? 'Election offices report by county or town. Where one is split between districts, we show an estimated range.'
                   : `Local election offices in ${stateName} reported these numbers for ${year}.`}
             </p>
           </header>
@@ -240,7 +241,7 @@ export function CountyBroadsheet({
           className={`dd-card p-4 sm:p-5 space-y-4 min-w-0 ${activeTab === 'congress' ? 'block' : 'hidden md:block'}`}
         >
           <header className="border-b border-[var(--line)] pb-3">
-            <p className="eyebrow m-0 mb-1">My Congress · {congress}th Congress</p>
+            <p className="eyebrow m-0 mb-1">{congress}th Congress</p>
             <h3 id={congressHeadingId} className="font-serif text-[21px] font-semibold m-0">
               {multiple ? `Federal representatives covering parts of ZIP ${postal.zip}` : 'Your federal representative in Congress'}
             </h3>
@@ -288,7 +289,7 @@ export function CountyBroadsheet({
           className="border-t border-[var(--line)] pt-3 flex flex-wrap items-center gap-x-5 gap-y-2 text-[13px] text-[var(--ink-muted)]"
         >
           <span className="font-mono-data text-[12px] uppercase tracking-wider text-[var(--ink-soft)]">
-            Across the SpicyGov network:
+            More on SpicyGov, a sister site:
           </span>
           {links[0].federationFooterLinks.map((link) => (
             <RecordLink key={link.href} href={link.href}>{link.label}</RecordLink>

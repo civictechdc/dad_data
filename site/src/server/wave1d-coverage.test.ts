@@ -401,7 +401,7 @@ test('Inline partialCoverage propagates cleanly (PA 2022 84.66% within the 80%-8
 
     const cook = (await getCountyDetail('17031', 2022))!;
     const mke = (await getCountyDetail('55079', 2022))!;
-    assert.ok((cook.unknowns ?? []).some((u) => /All local offices inside Cook County are included/.test(u)));
+    assert.ok((cook.unknowns ?? []).some((u) => /Every local office inside Cook County is on the federal file/.test(u)));
     assert.ok(!(cook.unknowns ?? []).some((u) => /leave out offices/.test(u)));
     assert.ok((mke.unknowns ?? []).some((u) => /leave out offices/.test(u)));
   });
