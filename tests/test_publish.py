@@ -7,6 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 from threading import Thread
@@ -17,7 +18,7 @@ from ddk.table_compare import table_sha256
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
-from test_publish_cas import stage_release, state_bytes
+from test_publish_cas import stage_release, state_bytes, survey_bytes
 
 import answers
 import publish
@@ -76,11 +77,11 @@ def test_a_built_table_gets_a_new_address_and_keeps_its_place(tmp_path):
 
 
 def test_a_table_made_elsewhere_can_be_corrected_with_one_file(tmp_path):
-    file = tmp_path / "timeseries.parquet"
+    file = tmp_path / "policy_survey.parquet"
     pq.write_table(pa.table({"rows": range(5)}), file)
     tables = [
         {"contract_object": name, "members": [{"sha256": "old"}]}
-        for name in ("timeseries", "dim_state")
+        for name in (file.stem, "dim_state")
     ]
     descriptor = {"tables": tables}
     [address] = publish.replace_carried(descriptor, [file])
@@ -88,6 +89,18 @@ def test_a_table_made_elsewhere_can_be_corrected_with_one_file(tmp_path):
     assert publish.replace_carried(descriptor, [file]) == {}
     with pytest.raises(ValueError, match="dim_state"):
         publish.replace_carried(descriptor, [tmp_path / "dim_state.parquet"])
+
+
+def test_a_survey_table_is_described_by_its_own_contract(tmp_path):
+    file = tmp_path / "timeseries.parquet"
+    file.write_bytes(survey_bytes())
+    old = {"id": "urn:old", "version": "3", "tags": ["survey"]}
+    table = {"contract_object": file.stem, "contract": old, "members": [{"sha256": "old"}]}
+    publish.replace_carried({"tables": [table]}, [file])
+    own = publish.public_contract(file.stem)
+    assert {name: table["contract"][name] for name in old} == old
+    assert (table["title"], table["contract"]["description"]) == (own["name"], own["description"])
+    assert not table["contract"]["schema"][0].keys() & {"quality", "customProperties"}
 
 
 def test_only_a_finished_build_is_published(tmp_path):
@@ -119,30 +132,42 @@ def test_only_a_finished_build_is_published(tmp_path):
 def test_a_new_survey_file_needs_a_run_of_its_rules(tmp_path):
     storage, built, inputs = stage_release(tmp_path, survey=True)
     survey = tmp_path / "timeseries.parquet"
-    survey.write_bytes(state_bytes(version="corrected"))
+    survey.write_bytes(survey_bytes(version="corrected"))
     data = tmp_path / "out" / "data"
     data.mkdir(parents=True)
     (tmp_path / "sources").mkdir()
     (tmp_path / "sources" / "survey_parts.json").write_text("{}")
     run = partial(publish.publish, storage, built, tmp_path / "release", inputs=inputs)
-    with pytest.raises(SystemExit, match="another timeseries.parquet"):
+    with pytest.raises(SystemExit, match="made no timeseries.parquet"):
         run([survey])
-    digest = table_sha256(survey)
-    (data / "survey_counts.downloads.json").write_text(json.dumps([{"sha256": digest}]))
-    sidecar = data / "survey_counts.inputs.sha256"
-    sidecar.write_text(survey_inputs_digest(digest, tmp_path))
+    shutil.copy(survey, data)
+
+    def record(rules: str) -> None:
+        made = json.dumps([{"sha256": "raw", "inputs_sha256": rules}])
+        (data / "survey_filed.downloads.json").write_text(made)
+        for table in data.glob("*.parquet"):
+            table.touch()
+
+    rules = survey_inputs_digest("raw", tmp_path)
+    record(rules)
     (data / "survey_parts.parquet").touch()
     with pytest.raises(SystemExit, match="split_cities was not built"):
         run([survey])
     (data / "split_cities.parquet").touch()
-    sidecar.write_text("stale-inputs-digest")
+    for sibling in publish.SURVEY_TABLES:
+        if sibling != "timeseries":
+            (data / f"{sibling}.parquet").touch()
+    record("stale-inputs-digest")
     with pytest.raises(SystemExit, match="survey rules or assets changed"):
         run([survey])
-    sidecar.write_text(survey_inputs_digest(digest, tmp_path))
+    record(rules)
     places = tmp_path / "eavs_geo_bridge.parquet"
-    places.write_bytes(state_bytes())
-    with pytest.raises(SystemExit, match="another eavs_geo_bridge.parquet"):
+    places.write_bytes(survey_bytes("eavs_geo_bridge"))
+    (data / "eavs_geo_bridge.parquet").unlink()
+    with pytest.raises(SystemExit, match="made no eavs_geo_bridge.parquet"):
         run([places])
+    (data / "eavs_geo_bridge.parquet").touch()
+    record(rules)
     (data / "survey_parts.parquet").unlink()
     with pytest.raises(SystemExit, match="survey_parts was not built"):
         run([survey])
@@ -330,9 +355,9 @@ def test_a_reworded_contract_keeps_its_plain_words():
 def test_every_table_has_a_name_of_its_own_warnings_and_known_sources():
     words = json.loads((publish.ROOT / "wording.json").read_text())
     sources = json.loads((publish.ROOT / "publishers.json").read_text())
-    # A survey file that eavs_clc makes can have its contract, and so its name, in `sources/`.
+    # The contracts of the survey tables, and so their names, are in `sources/`.
     added = json.loads((publish.ROOT / "catalog.json").read_text())["added"]
-    published = publish.CONTRACTS.keys() | added.keys()
+    published = publish.CONTRACTS.keys() | added.keys() | set(publish.SURVEY_TABLES)
     assert published <= words.keys()
     # The new election archives have their own coverage and reader copy in the catalog.
     archives = {name for name, spec in added.items() if "coverage" in spec}
@@ -711,20 +736,35 @@ def test_the_catalog_names_the_new_key_of_a_table():
     assert publish.live_keys(descriptor) == {"dim_state": names}
 
 
-def test_the_survey_checks_must_read_the_file_that_is_released():
-    contract = json.loads((publish.ROOT / "sources" / "survey_counts.json").read_text())
-    checked = contract["servers"][0]["location"]
-    digest = checked.split("/")[-2]
-    read = {"timeseries.parquet": digest, "state_rates.parquet": "never published"}
+def published_source(name: str) -> tuple[str, str]:
+    """The address and checksum of the published table that a contract in `sources/` reads."""
+    contract = json.loads((publish.ROOT / "sources" / f"{name}.json").read_text())
+    [address] = [s["location"] for s in contract["servers"] if publish.SITE in s["location"]]
+    return address, address.split("/")[-2]
+
+
+def test_the_checks_must_read_the_file_that_is_released():
+    checked, digest = published_source("presidential_votes")
+    name = Path(checked).name
+    read = {name: digest, "state_rates.parquet": "never published"}
     assert publish.old_sources([[{"url": checked, "sha256": digest}]], read) == []
-    address = f"{publish.SITE}/data/objects/new/timeseries.parquet"
-    new = [[{"url": address, "sha256": "new"}]]
-    lines = publish.old_sources(new, read)
+    address = f"{publish.SITE}/data/objects/new/{name}"
+    lines = publish.old_sources([[{"url": address, "sha256": "new"}]], read)
     assert [line.split(":")[0] for line in lines] == [
         "the answer tables",
-        "survey_counts.json",
-        "survey_numbers.json",
+        "presidential_votes.json",
     ]
+
+
+def test_the_survey_tables_go_with_the_answers_made_from_them(tmp_path):
+    made = [tmp_path / f"{name}.parquet" for name in publish.SURVEY_TABLES]
+    given = Path("elsewhere/policy_survey.parquet")
+    assert publish.with_survey_tables([given], tmp_path) == [given]
+    for file in made:
+        file.touch()
+    assert set(publish.with_survey_tables([given], tmp_path)) == {*made, given}
+    own = Path("elsewhere/timeseries.parquet")
+    assert set(publish.with_survey_tables([own], tmp_path)) == {own, *made[1:]}
 
 
 def test_a_table_built_here_can_start_from_the_copy_that_it_replaces():
@@ -773,14 +813,12 @@ def test_old_sources_distinguishes_colliding_partition_basenames():
 
 
 def test_old_sources_checks_qualified_local_path_against_unique_object_url():
-    contract = json.loads((publish.ROOT / "sources" / "survey_counts.json").read_text())
-    checked = contract["servers"][0]["location"]
-    digest = checked.split("/")[-2]
-    live = {"url": checked, "sha256": digest}
-    assert publish.old_sources([[live]], {"cleaned/timeseries.parquet": digest}) == []
-    stale = publish.old_sources([[live]], {"cleaned/timeseries.parquet": "0" * 64})
+    checked, digest = published_source("presidential_votes")
+    live, local = {"url": checked, "sha256": digest}, f"cleaned/{Path(checked).name}"
+    assert publish.old_sources([[live]], {local: digest}) == []
+    stale = publish.old_sources([[live]], {local: "0" * 64})
     assert len(stale) == 1
-    assert "cleaned/timeseries.parquet" in stale[0]
+    assert local in stale[0]
 
 
 def test_read_main_inputs_sha256_round_trips_into_unchecked_survey(tmp_path):
@@ -795,7 +833,7 @@ def test_read_main_inputs_sha256_round_trips_into_unchecked_survey(tmp_path):
         "refresh": False,
         "files": [
             {
-                "table": "survey_counts",
+                "table": "survey_filed",
                 "server": {"location": str(survey)},
                 "read": {"format": "parquet"},
             }
@@ -811,10 +849,13 @@ def test_read_main_inputs_sha256_round_trips_into_unchecked_survey(tmp_path):
     [item] = json.loads(result.stdout)["files"]
     data = tmp_path / "out"
     data.mkdir()
-    (data / "survey_counts.downloads.json").write_text(json.dumps([item["record"]]))
+    (data / "survey_filed.downloads.json").write_text(json.dumps([item["record"]]))
+    shutil.copy(survey, data)
     for contract in (publish.ROOT / "sources").glob("survey_*.json"):
         (data / f"{contract.stem}.parquet").touch()
     (data / "split_cities.parquet").touch()
+    for name in publish.SURVEY_TABLES:
+        (data / f"{name}.parquet").touch()
     assert publish.unchecked_survey(survey, data) == []
 
 
@@ -934,3 +975,18 @@ def test_nothing_is_uploaded_when_a_check_finds_something(tmp_path, gate, messag
     with pytest.raises(SystemExit, match=message):
         publish.publish(storage, built, tmp_path / "release", inputs=inputs)
     assert {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()} == online
+
+
+def test_publish_refuses_split_brain_built_survey_digest(tmp_path):
+    storage, built, inputs = stage_release(tmp_path, survey=True)
+    record = built / answers.FINISHED
+    made = json.loads(record.read_text()) | {"built": {"timeseries.parquet": "stale-built-sha"}}
+    record.write_text(json.dumps(made))
+    with pytest.raises(SystemExit, match="timeseries.parquet stale-built-sha"):
+        publish.publish(storage, built, tmp_path / "release", inputs=inputs)
+    assert not list(storage.root.iterdir())
+    made = json.loads(record.read_text()) | {"built": "not-a-dict"}
+    record.write_text(json.dumps(made))
+    with pytest.raises(SystemExit, match="finished build"):
+        publish.publish(storage, built, tmp_path / "release", inputs=inputs)
+    assert not list(storage.root.iterdir())

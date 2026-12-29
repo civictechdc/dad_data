@@ -13,7 +13,7 @@ from ddk.platform import LocalFilesystemStorageAdapter
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
-from test_publish_cas import stage_release, state_bytes
+from test_publish_cas import stage_release, state_bytes, survey_bytes
 
 import publish
 from read import survey_inputs_digest
@@ -44,23 +44,29 @@ def parquet_reads():
         sys.setprofile(previous)
 
 
+def write_survey_run(data: Path, root: Path, rows: bytes) -> None:
+    """What `ddk run` leaves after it made this `timeseries` with the survey rules in `root`."""
+    data.mkdir(parents=True)
+    record = {"sha256": "raw", "inputs_sha256": survey_inputs_digest("raw", root)}
+    (data / "survey_filed.downloads.json").write_text(json.dumps([record]))
+    (data / "split_cities.parquet").touch()
+    for name in publish.SURVEY_TABLES:
+        (data / f"{name}.parquet").write_bytes(rows if name == "timeseries" else b"")
+
+
 def test_survey_record_and_rules_share_one_streamed_digest(tmp_path):
     file = tmp_path / "timeseries.parquet"
     rows = b"survey" * 100_000
     file.write_bytes(rows)
     data = tmp_path / "data"
-    data.mkdir()
-    digest = sha256(rows).hexdigest()
-    record = {"sha256": digest, "inputs_sha256": survey_inputs_digest(digest, tmp_path)}
-    (data / "survey_counts.downloads.json").write_text(json.dumps([record]))
-    (data / "split_cities.parquet").touch()
+    write_survey_run(data, tmp_path, rows)
     with parquet_reads() as (passes, reads):
         assert publish.unchecked_survey(file, data, root=tmp_path) == []
-    assert passes == {file: 1}
+    assert passes == {file: 1, data / file.name: 1}
     assert not reads
     file.write_bytes(rows + b"changed")
     assert publish.unchecked_survey(file, data, root=tmp_path) == [
-        "the last run read another timeseries.parquet"
+        "the last run made another timeseries.parquet"
     ]
 
 
@@ -125,13 +131,8 @@ def test_replace_file_without_a_map_streams_instead_of_reading_all_bytes(tmp_pat
 def test_publish_hashes_each_private_copy_once_and_reads_only_upload_payloads(tmp_path, changed):
     storage, built, inputs = stage_release(tmp_path, changed=changed, survey=True)
     survey = tmp_path / "timeseries.parquet"
-    survey.write_bytes(state_bytes(version="corrected"))
-    digest = sha256(survey.read_bytes()).hexdigest()
-    data = tmp_path / "out" / "data"
-    data.mkdir(parents=True)
-    record = {"sha256": digest, "inputs_sha256": survey_inputs_digest(digest, tmp_path)}
-    (data / "survey_counts.downloads.json").write_text(json.dumps([record]))
-    (data / "split_cities.parquet").touch()
+    survey.write_bytes(survey_bytes(version="corrected"))
+    write_survey_run(tmp_path / "out" / "data", tmp_path, survey.read_bytes())
 
     with parquet_reads() as (passes, reads):
         assert (

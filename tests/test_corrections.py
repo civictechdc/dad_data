@@ -231,10 +231,10 @@ def test_a_state_total_is_marked_by_the_error_that_marks_its_offices():
 
 
 def test_each_column_is_one_of_the_survey_or_names_a_group():
-    contract = json.loads((ASSETS.parents[1] / "sources" / "survey_numbers.json").read_text())
-    read_options = contract["servers"][0]["customProperties"][0]["value"]
+    contract = json.loads((ASSETS.parents[1] / "sources" / "timeseries.json").read_text())
+    survey = {column["name"] for column in contract["schema"][0]["properties"]}
     patterns = {part for row in read("corrections.csv") for part in row["columns"].split(";")}
-    assert patterns <= COLUMN_GROUPS | SMALLER_GROUPS | set(read_options["columns"])
+    assert patterns <= COLUMN_GROUPS | SMALLER_GROUPS | survey
 
 
 def test_survey_answers_have_typed_category_and_doubtful_rows_join():
@@ -474,7 +474,7 @@ def test_vendored_geo_assets_schema_and_integrity():
         ov_reader = csv.DictReader(handle)
         assert ov_reader.fieldnames == expected_fields
         ov_rows = list(ov_reader)
-    assert len(ov_rows) == 94
+    assert len(ov_rows) == 145
     for row in ov_rows:
         assert int(row["min_year"]) <= int(row["max_year"]), row
         assert row["canonical_geo_id"].strip(), row

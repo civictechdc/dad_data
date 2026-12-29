@@ -110,6 +110,23 @@ def test_survey_workflow_paths_cover_inputs():
     assert not missing, f"survey.yml paths missing: {missing}"
 
 
+def test_the_survey_table_takes_each_column_from_its_own_question():
+    contract = json.loads((HERE / "sources" / "timeseries.json").read_text())
+    filled = {"integer": "whole", "number": "answer", "string": "words"}
+    columns = contract["schema"][0]["properties"]
+    about_the_office = [c["name"] for c in columns if not c["name"].islower()]
+    about_the_office += ["eavs_row_id", "county_fips"]
+    given = [
+        (filled[c["logicalType"]], c["name"], c["name"])
+        for c in columns
+        if c["name"] not in about_the_office
+    ]
+    sql = (HERE / "sources" / "timeseries.sql").read_text()
+    pattern = r"max\((\w+)\) FILTER \(WHERE question = '(\w+)'\) AS (\w+)"
+    assert re.findall(pattern, sql) == given
+    assert len(given) == 585
+
+
 def test_site_table_corrections_columns_exist_in_local_contracts():
     contracts: dict[str, set[str]] = {}
     for directory in (HERE / "sources", HERE / "answers" / "contracts"):

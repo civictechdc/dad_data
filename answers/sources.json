@@ -1,6 +1,6 @@
 {
   "timeseries": {
-    "path": "cleaned/timeseries.parquet",
+    "files": ["timeseries.parquet"],
     "columns": {
       "eavs_row_id": "text",
       "Year": "year",
@@ -128,7 +128,7 @@
     }
   },
   "eavs_geo_bridge": {
-    "path": "cleaned/eavs_geo_bridge.parquet",
+    "files": ["eavs_geo_bridge.parquet"],
     "keys": [],
     "columns": {
       "eavs_row_id": "text",
@@ -2829,7 +2829,7 @@
     }
   },
   "timeseries_other_answers": {
-    "path": "cleaned/timeseries.parquet",
+    "files": ["timeseries.parquet"],
     "columns": {
       "eavs_row_id": "text",
       "bmd_ada": "number",
@@ -3665,7 +3665,7 @@
     }
   },
   "timeseries_details": {
-    "path": "cleaned/timeseries.parquet",
+    "files": ["timeseries.parquet"],
     "columns": {
       "eavs_row_id": "text",
       "regist_oth": "number",

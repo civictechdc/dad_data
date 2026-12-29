@@ -243,8 +243,8 @@ def test_a_state_whose_offices_are_not_found_breaks_the_rule():
 def test_every_topic_names_numbers_that_the_survey_table_has_and_no_question_has_two():
     con = duckdb.connect()
     topics = con.sql(f"FROM read_csv('{ASSETS / 'survey_comment_topics.csv'}')").fetchall()
-    # The reader of the survey lists every column of its table.
-    names = set(re.findall(r"\w+", (answers.ROOT / "sources" / "survey_numbers.json").read_text()))
+    survey = json.loads((answers.ROOT / "sources" / "timeseries.json").read_text())
+    names = {column["name"] for column in survey["schema"][0]["properties"]}
     for first, last, questions, topic, numbers in topics:
         assert first <= last and topic, questions
         for pattern in (numbers or "").split(";"):

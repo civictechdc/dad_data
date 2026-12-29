@@ -227,7 +227,10 @@ def test_no_source_reads_a_file_that_a_table_writes() -> None:
 
 
 def test_no_file_is_declared_twice() -> None:
-    first = [json.dumps(s["files"][:1]) for s in answers.SOURCES.values() if "files" in s]
+    # The survey has hundreds of columns, so its list of them is in parts.
+    parts = {"timeseries_details", "timeseries_other_answers"}
+    sources = [s for name, s in answers.SOURCES.items() if name not in parts]
+    first = [json.dumps(s["files"][:1]) for s in sources if "files" in s]
     assert len(first) == len(set(first))
 
 

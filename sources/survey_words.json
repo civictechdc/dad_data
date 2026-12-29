@@ -1,0 +1,32 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:survey_words",
+  "version": "1.0.0",
+  "name": "What offices answered in words in the federal election survey",
+  "status": "active",
+  "description": {
+    "purpose": "Each answer in words that a local election office gave the federal election survey from 2004 to 2024, on the row of the office that gave it: comments, names of voting machines, and what an office counted as other.",
+    "limitations": "Left out are the texts that only say there is no answer, such as N/A or -88. The words are as filed, spelling mistakes too."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.eac.gov/research-and-data/studies-and-reports"}],
+  "schema": [
+    {
+      "id": "survey_words",
+      "name": "survey_words",
+      "logicalType": "object",
+      "physicalType": "table",
+      "dataGranularityDescription": "One answer of one local election office in one election year.",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"sql": "survey_words.sql", "from": ["survey_filed_words", "survey_moved_answers"]}}],
+      "quality": [
+        {"id": "row_count", "description": "At least 1.2 million answers.", "type": "library", "metric": "rowCount", "mustBeGreaterOrEqualTo": 1200000},
+        {"id": "no_codes", "description": "No text only says that there is no answer.", "type": "sql", "mustBe": 0, "query": "SELECT COUNT(*) FROM ${object} WHERE says_no_answer(words)"}
+      ],
+      "properties": [
+        {"name": "question", "logicalType": "string", "physicalType": "Utf8", "description": "The survey's own name for the question, such as turnout_com for comments on ballots cast.", "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "line", "logicalType": "integer", "physicalType": "Int64", "description": "The row's place in the government's file, with 1 for the first office.", "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "words", "logicalType": "string", "physicalType": "Utf8", "description": "What the office wrote.", "required": true}
+      ]
+    }
+  ]
+}

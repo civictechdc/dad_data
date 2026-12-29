@@ -110,7 +110,7 @@ from publish_changes import EXPECTED, GROUPS, old_sources, unexpected_changes
 from publish_gates import (
     ROW_GROUP_RULES,
     SCHEMA_COLUMN_RULES,
-    SURVEY_FILES,
+    SURVEY_TABLES,
     VALUE_RULES,
     check_survey_freshness,
     validate_acceptance_caps,
@@ -136,8 +136,8 @@ __all__ = [
     "SCHEMA_COLUMN_RULES",
     "SETTINGS",
     "SITE",
-    "SURVEY_FILES",
     "SURVEY_RUN",
+    "SURVEY_TABLES",
     "UNIT",
     "USER_AGENT",
     "VALUE_RULES",
@@ -386,14 +386,17 @@ def publish(
         if not isinstance(made, dict):
             sys.exit(_UNFINISHED)
         read = made.pop("read", {})
-        made.pop("built", None)
+        built = made.pop("built", {})
         if (
-            made.keys() != {"recipe", "tables"}
+            not isinstance(read, dict)
+            or not isinstance(built, dict)
+            or made.keys() != {"recipe", "tables"}
             or not isinstance(made["tables"], dict)
             or made["tables"].keys() != set(inputs.contracts)
             or made["recipe"] != recipe()
         ):
             sys.exit(_UNFINISHED)
+        read = dict(read) | {k: v for k, v in built.items() if Path(k).stem in SURVEY_TABLES}
         # The receipt predicts which files need comparison. Verify every prediction
         # against the private copies before using it in the catalog.
         digests = {tables / f"{name}.parquet": sha for name, sha in made["tables"].items()}
@@ -434,7 +437,7 @@ def _checked_files(
             "\n".join(["Nothing was published. These changes have no reason:", *found, advice])
         )
     for file in carried:
-        if file.stem in SURVEY_FILES:
+        if file.stem in SURVEY_TABLES:
             issues = unchecked_survey(
                 file,
                 inputs.root / _SURVEY_DIR,
@@ -561,6 +564,16 @@ def restore(storage: ObjectStoragePort, release_id: str) -> None:
     print(f"Release {release_id} is live again.")
 
 
+def with_survey_tables(given: Iterable[Path], data: Path = ROOT / _SURVEY_DIR) -> list[Path]:
+    """The files given, and each survey table that `ddk run` left in `data`.
+
+    The answer tables were made from those, so they are released together.
+    """
+    files = {file.stem: file for file in given}
+    made = {name: data / f"{name}.parquet" for name in SURVEY_TABLES}
+    return list(({name: file for name, file in made.items() if file.is_file()} | files).values())
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--folder", type=Path, default=ROOT / "out" / "answers")
@@ -576,15 +589,16 @@ def main() -> None:
     action.add_argument("--publish", action="store_true")
     action.add_argument("--restore", metavar="RELEASE")
     args = parser.parse_args()
+    carried = with_survey_tables(args.replace)
     if args.restore:
         restore(live_storage(), args.restore)
     elif args.publish:
-        publish(live_storage(), args.folder, ROOT / "out" / "release", args.replace)
+        publish(live_storage(), args.folder, ROOT / "out" / "release", carried)
     else:
         rehearsal = ROOT / "out" / "rehearsal"
         shutil.rmtree(rehearsal, ignore_errors=True)
         storage = Rehearsal(rehearsal)
-        before = publish(storage, args.folder, ROOT / "out" / "release", args.replace)
+        before = publish(storage, args.folder, ROOT / "out" / "release", carried)
         new = storage.get_bytes(POINTER)
         restore(storage, before)
         storage._resolve(POINTER).write_bytes(new)
