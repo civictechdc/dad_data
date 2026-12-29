@@ -638,6 +638,17 @@ def _state_of(offices: list[dict[str, object]], table: str) -> pd.Series:
     return run_state_survey_ratios(given, pd.DataFrame(), call["parameters"]["columns"]).iloc[0]
 
 
+def test_both_calls_of_the_function_name_every_column_that_it_returns() -> None:
+    """DocSpec stops the build of all tables at a call that names fewer columns than the function promises."""
+    folder = HERE / "functions" / "state_survey_ratios"
+    returns = json.loads((folder / "function.json").read_text(encoding="utf-8"))["returns"]
+    for table in ("state_survey_counts", "state_survey_ratios"):
+        call = json.loads((HERE / "answers" / "tables" / f"{table}.json").read_text("utf-8"))
+        assert ["Year", "State_Abbr", *call["parameters"]["columns"]] == [
+            c["name"] for c in returns
+        ]
+
+
 def test_a_number_marked_as_wrong_counts_in_a_states_total_and_not_in_its_ratio() -> None:
     """Flagler County, Florida wrote the year, 2024, as its number of poll workers."""
     sound = _row(
