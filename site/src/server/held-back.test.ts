@@ -8,7 +8,7 @@ import type { StateMeasureCompare } from './types.js';
 import { describe, loadUnusual, notInSummary, ofOffice, tellUnusual } from './unusual-numbers.js';
 import { filesNamed } from './compared.js';
 import { evidenceFor, evidenceInBrief } from './erratum-parts.js';
-import { COUNT_WORDS, HELD_BACK, heldBackForCounty, heldBackForState, unexplainedInState, withRatesOfState, type HeldCount } from './held-back.js';
+import { COUNT_WORDS, hasExcludedLocalAnswers, HELD_BACK, heldBackForCounty, heldBackForOffice, heldBackForState, heldBackForTown, unexplainedInState, withRatesOfState, type HeldCount } from './held-back.js';
 import { kindOf, officeRow, type Missing } from './offices.js';
 import { loadCorrections, loadErrata, loadOptionalParquetTable } from './sources.js';
 
@@ -571,4 +571,41 @@ test('Where every office sent a wrong total, no rate is said to leave some of th
     heldBackForState(2006, 'IN', 'Indiana', new Set(), everywhere, () => ({ ballots: 1_549_749 }))!.note;
   assert.match(note(new Set(['ballots'])), /Every office's number of ballots cast is wrong, so we don't work out any rate from them\.$/);
   assert.match(note(new Set()), /leave out the offices with missing or wrong numbers\.$/);
+});
+
+test('heldInCounty and heldInState match split county_total/state_total rows and intra-county swaps do not flag exclusions', () => {
+  // Intra-county trade (2024 VT Essex 5000724175 inside 50007): held on the town, not excluded from the county total.
+  const essexOffice = heldBackForOffice(2024, 'VT', '5000724175', '50007');
+  assert.ok(essexOffice.held.size > 0);
+  assert.equal(essexOffice.heldInCounty.size, 0);
+  const essexTown = { year: 2024, stateAbbr: 'VT', countyFips: '50007', heldBack: heldBackForTown(2024, 'VT', '5000724175', 'Essex') };
+  assert.equal(hasExcludedLocalAnswers([essexOffice], [essexTown]), false);
+
+  // Cross-county trades whose county_total row has reordered, subset, or expanded columns still hold in county.
+  const cases: Array<[number, string, string, string, HeldCount[]]> = [
+    [2022, 'CT', '0901586790', '09180', ['registered', 'active']],
+    [2020, 'RI', '4400378440', '44003', ['ballots', 'election_day', 'early_voting', 'mail_voters']],
+    [2020, 'RI', '4400977000', '44009', ['ballots', 'election_day', 'early_voting', 'mail_voters']],
+    [2020, 'CT', '0900532290', '09160', ['polling_places']],
+    [2008, 'VT', '5000153950', '50001', ['removed_not_voting']],
+  ];
+  for (const [year, abbr, code, county, expected] of cases) {
+    const res = heldBackForOffice(year, abbr, code, county);
+    for (const c of expected) assert.ok(res.heldInCounty.has(c), `${year} ${abbr} ${code} missing ${c} in heldInCounty`);
+    assert.equal(hasExcludedLocalAnswers([res], []), true, `${year} ${abbr} ${code} should report local exclusion`);
+  }
+  // VT 2008 Addison County (50001) also carries county_total remov_tot from VT_2008_REMOVALS_ABOVE_VOTERS,
+  // matching answers/tables/jurisdictions.sql's wrong_counties join.
+  assert.equal(heldBackForOffice(2008, 'VT', '5000153950', '50001').heldInCounty.has('removed'), true);
+  assert.equal(heldBackForOffice(2020, 'RI', '4400378440', '44003').heldInCounty.has('registered'), false);
+
+  // Without townCounty, heldInCounty stays conservative (matches held).
+  const conservative = heldBackForOffice(2024, 'VT', '5000724175');
+  assert.deepEqual([...conservative.heldInCounty].sort(), [...conservative.held].sort());
+
+  // cause === 'size' always remains in heldInCounty.
+  assert.ok(heldBackForOffice(2024, 'CT', '0900174190', '09120').heldInCounty.has('registered'));
+
+  // Split state_total row (MS 2014 Issaquena): early_voting stays in heldInState.
+  assert.ok(heldBackForOffice(2014, 'MS', '2805500000', '28055').heldInState.has('early_voting'));
 });
