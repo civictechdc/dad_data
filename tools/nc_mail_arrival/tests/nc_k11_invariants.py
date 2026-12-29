@@ -199,6 +199,22 @@ def assert_duckdb_invariants(nc_mod: Any, race_pq: Path, county_pq: Path) -> Non
     for col in nc_mod.NC_RACE_K11_STRATUM_COMPLEMENTARY_COLS:
         if col not in county_cols and col != "rej_signature_witness_envelope":
             continue  # worked out from other columns: test_nc_k11_attacker.py covers these
+        if col == "returned_with_dates":
+            # returned_with_dates is dropped from published race_pq; arrival shares expose it
+            # whenever visible, so verify both single-null and denominator-reconstruction safety.
+            eff_cond = (
+                "r.share_arrived_by_t7 IS NULL AND (r.ballots_returned IS NULL OR "
+                "r.ballots_returned > 0)"
+            )
+            checks["stratum_effective_single_null_returned_with_dates"] = f"""
+                SELECT COUNT(*) FROM (
+                    SELECT r.Year, r.county_fips_2022, r.mail_channel
+                    FROM read_parquet('{race_pq}') r
+                    GROUP BY r.Year, r.county_fips_2022, r.mail_channel
+                    HAVING COUNT(*) > 1 AND COUNT(*) FILTER (WHERE {eff_cond}) = 1
+                )
+            """
+            continue
         if col == "arrived_post_eday":
             eff_cond = (
                 "r.share_arrived_by_t0 IS NULL AND (r.ballots_returned IS NULL OR "
@@ -264,7 +280,10 @@ def assert_duckdb_invariants(nc_mod: Any, race_pq: Path, county_pq: Path) -> Non
         """
 
     if "arrived_post_eday" in county_cols:
-        assert len(checks) == 40, f"Expected 40 DuckDB invariants, got {len(checks)}"
+        expected_sql = 41 if "returned_with_dates" in county_cols else 40
+        assert len(checks) == expected_sql, (
+            f"Expected {expected_sql} DuckDB invariants, got {len(checks)}"
+        )
 
     for name, sql in checks.items():
         if duckdb_bin is not None:
@@ -278,3 +297,55 @@ def assert_duckdb_invariants(nc_mod: Any, race_pq: Path, county_pq: Path) -> Non
         else:
             val = int(duckdb.sql(sql).fetchall()[0][0])
         assert val == 0, f"Invariant {name} failed with {val} violations"
+
+    # Exact integer denominator reconstruction attack on arrival shares:
+    # For every unmasked row with visible share_arrived_by_t*, ballots_returned MUST be a valid
+    # denominator OR the set of consistent denominators d <= ballots_returned MUST NOT force
+    # ballots_returned - d into [1, 10] (which exposes 1..10 undated voters).
+    race_tbl = pq.read_table(
+        race_pq,
+        columns=[
+            "Year",
+            "county_fips_2022",
+            "mail_channel",
+            "race",
+            "ethnicity",
+            "k_suppressed",
+            "ballots_returned",
+            "share_arrived_by_t7",
+            "share_arrived_by_t3",
+            "share_arrived_by_t1",
+            "share_arrived_by_t0",
+        ],
+    ).to_pylist()
+    undated_denom_leaks = 0
+    for row in race_tbl:
+        if row["k_suppressed"] or row["ballots_returned"] is None:
+            continue
+        ret = int(row["ballots_returned"])
+        if ret <= 0:
+            continue
+        shares = [
+            float(row[c])
+            for c in (
+                "share_arrived_by_t7",
+                "share_arrived_by_t3",
+                "share_arrived_by_t1",
+                "share_arrived_by_t0",
+            )
+            if row[c] is not None
+        ]
+        if not shares:
+            continue
+        valid_d = [
+            d
+            for d in range(1, ret + 1)
+            if all(round(round(s * d) / d, 6) == round(s, 6) for s in shares)
+        ]
+        assert valid_d, f"No consistent denominator for row {row}"
+        undated_vals = {ret - d for d in valid_d}
+        if undated_vals and min(undated_vals) >= 1 and max(undated_vals) <= 10:
+            undated_denom_leaks += 1
+    assert undated_denom_leaks == 0, (
+        f"Invariant row_undated_denominator_leak failed with {undated_denom_leaks} violations"
+    )

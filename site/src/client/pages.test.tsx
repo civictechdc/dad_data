@@ -183,6 +183,7 @@ test('ExplorePage heads the range column by what it holds, and shows adjusted an
 test('FindingDetailPage formats non-percent units and omits 95% Wilson interval when wilsonCI is null', () => {
   const finding: FindingDetail = {
     id: 'f1',
+    secondSource: null,
     title: 'Sample finding',
     subtitle: 'Checking non-percent units.',
     plainSentence: 'Checking non-percent units.',

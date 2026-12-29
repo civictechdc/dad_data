@@ -231,7 +231,7 @@ test('buildTopicMailEssayInput resolves postmark vs receipt deadlines from law-i
 
   // Verify 5-digit ZIP lookup works directly on the built Act 1 model
   const model = buildAct1MailEssay(input);
-  const zipHits = lookupZipMailExposure(model.allCountiesRanked, '27601');
+  const zipHits = lookupZipMailExposure(model.countiesByName, '27601');
   assert.equal(zipHits.length, 1);
   assert.equal(zipHits[0]!.countyFips, '37183');
   assert.ok(model.cells.find((c) => c.id === 'postmark_over_50mi')!.countyCount > 0);
@@ -293,11 +293,10 @@ test('the mail essay works nothing out from mail counts that contradict each oth
   assert.deepEqual(input.counties.map((c) => [c.countyFips, [c.mailBallotShare, c.lateRejectionRate, c.signatureMismatchRate]]), cases.map(([fips, , , shares]) => [fips, shares]));
   // More ballots back in the town that is left out move nothing.
   assert.deepEqual((await essay({ ...filed, 50903: [[9000, 900, 890, 10], [1000, 400, 410, 2]] })).input, input);
-  // A missing share isn't one of 0%, so it can't rank a county by its mail. The distance alone still can.
-  const ranked = (exposureMode: 'mail_weighted' | 'raw_route') => buildAct1MailEssay({ ...input, exposureMode });
-  assert.deepEqual(ranked('mail_weighted').top15Lollipop.map((c) => c.countyFips), ['12901', '50905']);
-  assert.deepEqual(ranked('raw_route').top15Lollipop.map((c) => [c.countyFips, c.mailBallotShare]), cases.map(([fips, , , [share]]) => [fips, share]));
-  assert.equal(ranked('raw_route').cells.find((c) => c.id === 'receipt_over_50mi')!.weightedLateRejectionRate, 0.02);
+  // A missing share isn't one of 0%.
+  const model = buildAct1MailEssay(input);
+  assert.deepEqual(model.countiesByName.map((c) => [c.countyFips, c.mailBallotShare]).sort(), cases.map(([fips, , , [share]]) => [fips, share]).sort());
+  assert.equal(model.cells.find((c) => c.id === 'receipt_over_50mi')!.weightedLateRejectionRate, 0.02);
   // Headline cure-vs-no-cure totals exclude contradicted (incl. small-town 50903) and few_offices (50901) counties
   // while keeping each group's full county count and using paired office numerator/denominator counts.
   const summary = input.nationalNoCureSummary!;
@@ -635,7 +634,6 @@ test('Ledger keeps portal, as-filed payee and vendor identifiers through groupin
   assert.equal(payload.portalCount, 2);
   assert.equal(payload.rows.length, 4);
   const model = buildVendorLedger(payload.rows, payload.portalCount);
-  assert.equal(model.actualPayments.totalUsd, 2200);
   assert.equal(model.actualPayments.rows[0]!.amountUsd, 700);
   assert.equal(model.actualPayments.rows[0]!.sourcePortal, 'Checks');
   assert.equal(model.actualPayments.rows[0]!.sourcePortalUrl, 'https://example.org/ledger');
@@ -740,7 +738,9 @@ test('Mail receipts use the election rules and county counts, distinguish missin
   assert.equal(data.nationalNoCureSummary?.uncuredShare, 0.25);
   const html = renderToStaticMarkup(React.createElement(MemoryRouter, null,
     React.createElement(MailEssayAct1, { input: data, initialZipQuery: 'Wake County' })));
-  assert.match(html, /data-lead-insight="mail-essay-act1"[^>]*>[^<]*2\.00×[^<]*Oklahoma, South Carolina and Alaska[^<]*<\/p>/);
+  assert.match(html, /data-lead-insight="mail-essay-act1"[^>]*>[^<]*offices rejected [\d.]+ of every 100 returned mail ballots in the \d+ states without a rule[^<]*they rejected [\d.]+\. [^<]*Oklahoma, South Carolina and Alaska[^<]*<\/p>/);
+  assert.doesNotMatch(html, /That is a small difference/, 'twice as often is not small');
+  assert.match(html, /<details[^>]* open=""/, 'a county asked for in the address is shown at once');
   assert.match(html, /href="\/places\/nc\/37183"/);
   assert.match(html, /Drop-box access not reported/);
   assert.doesNotMatch(html, /no drop box|1\.83×|>Group<|ALL_SUPPRESSED/i);

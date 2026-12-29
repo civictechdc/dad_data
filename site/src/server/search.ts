@@ -11,7 +11,7 @@ import type { FindingCardSummary, QuestionOverview, SearchResponse } from './typ
 export interface SearchIndex {
   yearSpan: string;
   states: Array<{ name: string; abbr: string }>;
-  counties: Array<{ name: string; stateAbbr: string; fips: string }>;
+  counties: Array<{ name: string; stateAbbr: string; fips: string; voters?: number | null }>;
   vcus?: Array<{
     name: string;
     base: string;
@@ -28,6 +28,12 @@ export interface SearchIndex {
   questions: QuestionOverview[];
   datasets: Array<{ alias: string; name: string; layer: string; rows: number; description: string }>;
 }
+
+/** Most cities have no election office of their own, so a city's name finds counties and towns that share it. */
+export const CITY_BY_ZIP = 'Found by name. For a city, use its ZIP code.';
+
+/** Registered voters from which a town that is alone with its name is taken to be the one meant. */
+const MIN_CITY_VOTERS = 25_000;
 
 const COUNTY_SUFFIX_RE =
   /\s+(?:county|parish|borough|census area|municipality|city and borough|planning region|municipio|island|district|city)$/i;
@@ -271,11 +277,12 @@ export function searchIndex(index: SearchIndex, rawQuery: string): SearchRespons
             to: `/places/${stAbbr}/${c.fips}`,
             badge: 'County',
             exactRank,
+            voters: c.voters ?? -1,
           }
         : null;
     })
     .filter((c): c is NonNullable<typeof c> => c !== null)
-    .sort((a, b) => b.exactRank - a.exactRank || a.title.localeCompare(b.title))
+    .sort((a, b) => b.exactRank - a.exactRank || b.voters - a.voters || a.title.localeCompare(b.title))
     .slice(0, 12);
 
   const vcuMatches = (index.vcus ?? [])
@@ -336,13 +343,23 @@ export function searchIndex(index: SearchIndex, rawQuery: string): SearchRespons
     combinedPlaces.push({ title: p.title, subtitle: p.subtitle, to: p.to, badge: p.badge });
   };
   for (const s of stateMatches.filter((x) => x.exact)) pushPlace(s);
-  for (const c of countyMatches.filter((x) => x.exactRank > 0).slice(0, 8)) pushPlace(c);
-  for (const v of vcuMatches.filter((x) => x.exact).slice(0, 8)) pushPlace(v);
+  // Places that share the name go by size, whether a county or a town runs their elections.
+  const namesakes = [
+    ...countyMatches.filter((x) => x.exactRank > 0).slice(0, 8).map((c) => ({ ...c, qualified: c.exactRank === 3 })),
+    ...vcuMatches.filter((x) => x.exact).slice(0, 8),
+  ].sort((a, b) => Number(b.qualified) - Number(a.qualified) || b.voters - a.voters);
+  for (const p of namesakes) pushPlace(p);
   for (const s of stateMatches) pushPlace(s);
   for (const d of districtMatches.slice(0, 8)) pushPlace(d);
   for (const c of countyMatches.slice(0, 8)) pushPlace(c);
   for (const v of vcuMatches.slice(0, 8)) pushPlace(v);
   const places = combinedPlaces.slice(0, 18);
+  // "Dallas" is the name of five counties and of a city that has no office of its own. No one of them is the best match.
+  const isStateSearch = Boolean(stateMatches[0]?.exact);
+  const isNamedFully = isStateSearch || namesakes.some((p) => p.qualified);
+  // One county is an answer, and so is one city. One small town may only share a big city's name: "Atlanta" finds a town in Wisconsin.
+  const isShared = !isNamedFully && (namesakes.length > 1 || namesakes.some((p) => p.badge !== 'County' && p.voters < MIN_CITY_VOTERS));
+  const isByName = !isNamedFully && (isShared || countyMatches.length + vcuMatches.length > 1);
 
   const findings = index.findings
     .filter(
@@ -442,7 +459,9 @@ export function searchIndex(index: SearchIndex, rawQuery: string): SearchRespons
   const jargonQuestion = jargon?.questionSlug ? questions.find((q) => q.slug === jargon.questionSlug) : undefined;
   const jargonTopic = jargonTopicSlug ? allMatchedTopics.find((t) => t.slug === jargonTopicSlug) : undefined;
   let bestMatch: SearchResponse['bestMatch'] = null;
-  if (stateMatches[0]?.exact) {
+  if (isShared) {
+    // The list of places answers, largest first.
+  } else if (stateMatches[0]?.exact) {
     bestMatch = {
       kind: 'State overview',
       title: stateMatches[0].title,
@@ -501,7 +520,7 @@ export function searchIndex(index: SearchIndex, rawQuery: string): SearchRespons
       to: jargonTopic.to,
       badge: 'Topic',
     };
-  } else if (countyMatches[0]) {
+  } else if (countyMatches[0] && !isByName) {
     bestMatch = {
       kind: 'County profile',
       title: countyMatches[0].title,
@@ -509,7 +528,7 @@ export function searchIndex(index: SearchIndex, rawQuery: string): SearchRespons
       to: countyMatches[0].to,
       badge: 'County',
     };
-  } else if (vcuMatches[0]) {
+  } else if (vcuMatches[0] && !isByName) {
     bestMatch = {
       kind: 'City or town election office',
       title: vcuMatches[0].title,
@@ -570,6 +589,7 @@ export function searchIndex(index: SearchIndex, rawQuery: string): SearchRespons
   return {
     query,
     jargonNote: jargon?.note ?? null,
+    placesNote: isShared || (isByName && !bestMatch) ? CITY_BY_ZIP : null,
     bestMatch,
     groups: { places, topics, findings, questions, measures, datasets },
     totalCount:

@@ -43,10 +43,10 @@ export function FindingsIndexPage() {
       <div className="dd-container">
         <div className="flex flex-wrap items-end justify-between gap-4 mb-8">
           <div>
-            <p className="eyebrow m-0 mb-2">Where the checks agree</p>
+            <p className="eyebrow m-0 mb-2">Findings</p>
             <h1 className="font-serif text-[clamp(30px,4vw,42px)] font-semibold m-0">What stands out?</h1>
             <p className="text-[16px] text-[var(--ink-soft)] mt-2 mb-0">
-              We list only a few counties for each question, ranked by how many checks agree, not by how big one number
+              We list only a few counties for each question, ranked by how many comparisons they stand out in, not by how big one number
               is.{' '}
               <Link to="/how-we-know" className="text-[var(--blue)] underline">
                 How this works
@@ -76,7 +76,7 @@ export function FindingsIndexPage() {
         {findings.length === 0 ? (
           <div className="dd-card p-8">
             <p className="m-0 text-[var(--ink-soft)]">
-              Nothing on this topic has enough checks behind it to call a finding.{' '}
+              Nothing on this topic stands out in enough comparisons to call a finding.{' '}
               <Link to={`/topics/${selectedTopic}`} className="text-[var(--blue)] underline">
                 See what we do know
               </Link>

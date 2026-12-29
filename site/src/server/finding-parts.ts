@@ -9,7 +9,7 @@ import type { CheckItem, FindingDetail } from './types.js';
  * The method's cut-offs, in one place. Sentences that mention a cut-off read it from here.
  */
 export const FINDING_RULES = {
-  /** Earlier elections used as a place's own past. */
+  /** Earlier elections of the same kind (presidential or midterm) used as a place's own past. */
   historyElections: 4,
   /** Elections drawn on a pattern chart. */
   patternElections: 5,
@@ -17,6 +17,8 @@ export const FINDING_RULES = {
   unusualSpread: 1.5,
   /** A change smaller than this share of the earlier value counts as "about the same". */
   sameAsBefore: 0.15,
+  /** Two records of one number that differ by less than this share of it are nearly the same. */
+  nearlyTheSame: 0.05,
   /** A median gap between two groups of states smaller than this counts as no gap. */
   groupTolerance: 0.0025,
   /** A year is charted only if at least this share of places reported the measure. */
@@ -27,6 +29,8 @@ export const FINDING_RULES = {
   maxPlacesPerQuestion: 2,
   /** A pattern is shown only when at least this many checks agree. */
   minPatternChecks: 2,
+  /** A pattern was there before if it shows in at least this share of the earlier elections. */
+  mostYears: 2 / 3,
   /** Overlap needed before two machine inventories count as naming the same places. */
   inventoryOverlap: 0.8,
 } as const;
@@ -62,11 +66,14 @@ export function pageOf(slug: string): { slug: string; title: string; shortDesc: 
 export const isPresent = (v: number | null): v is number => v !== null;
 export const median = (vals: Array<number | null>): number | null => computeQuantiles(vals)?.median ?? null;
 
+/** Said once on the page of a finding whose number no other record gives. */
+export const NO_SECOND_SOURCE = 'We have no second source for the number itself.';
+
 /** The same explanation on every finding page. */
 export const CHECKS_GLOSSARY = {
-  term: 'Checks agree',
+  term: 'Comparisons',
   plain:
-    'Comparisons with other places, other years or other records point the same way. Many use the same federal survey, so they cannot rule out a mistake in what an office reported.',
+    'We compare the number with other places, other years or other records, and count the ones where it stands out. Many use the same federal survey, so they cannot rule out a mistake in what an office reported.',
 };
 
 /** Marks a check that uses a record other than the one the headline comes from. */

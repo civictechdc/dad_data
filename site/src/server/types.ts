@@ -53,7 +53,7 @@ export interface WilsonCI {
 
 export type CheckVerdict = 'agrees' | 'differs' | 'no_data';
 
-/** One comparison with another place, another year or a separate record. Only these are counted in "N of M checks agree". */
+/** One comparison with another place, another year or a separate record. Only these are counted in "stands out in N of M comparisons". */
 export interface CheckItem {
   id: string;
   source: string;
@@ -71,11 +71,6 @@ export interface ContextNote {
   source: string;
   plainSummary: string;
   technicalDetail: string;
-}
-
-/** Part of the headline's own number. `standsOut` is true when that part is unusual too. */
-export interface BasisNote extends ContextNote {
-  standsOut?: boolean;
 }
 
 export interface FindingAction {
@@ -200,8 +195,10 @@ export interface FindingDetail extends FindingCardSummary {
   };
   stateMultiples?: StateMultiplesSection;
   /** The headline's own comparison and the parts of its number. Shown, never counted. */
-  basis: BasisNote[];
+  basis: ContextNote[];
   checks: CheckItem[];
+  /** What another record gives for the very same number, or that we have none. Null where the checks already say it. */
+  secondSource: string | null;
   context: ContextNote[];
   unknowns: string[];
   action: FindingAction;
@@ -795,6 +792,14 @@ export interface VcuListResponse {
   rows: VcuJurisdictionRow[];
 }
 
+/** A state's rule at one election. `since` says what replaced it, where something has. */
+export interface StateRule {
+  label: string;
+  value: string;
+  source: string;
+  since?: string;
+}
+
 export interface StateDetailResponse {
   auditability?: AuditabilityDetails;
   stateAbbr: string;
@@ -841,7 +846,7 @@ export interface StateDetailResponse {
   /** No measure has a number for any of its areas that year, as where a state files one report. */
   noAreaNumbers: boolean;
   furthestCounties: CountyGridTile[];
-  rules: Array<{ label: string; value: string; source: string }>;
+  rules: StateRule[];
   changeLog: Array<{
     date: string;
     category: 'law' | 'eric' | 'court';
@@ -934,7 +939,7 @@ export interface CountyDetailResponse extends RegistryMetrics {
     turnoutTotal: number | null;
   }>;
   findings: FindingCardSummary[];
-  rules: Array<{ label: string; value: string; source: string }>;
+  rules: StateRule[];
   changeLog: Array<{
     date: string;
     category: 'law' | 'eric' | 'court';
@@ -958,6 +963,8 @@ export type { ExploreLevel, ExploreResponse, ExploreRow } from './explore.js';
 export interface SearchResponse {
   query: string;
   jargonNote: string | null;
+  /** Set where the places only match by name, and none is clearly the one meant. */
+  placesNote?: string | null;
   bestMatch: {
     kind: string;
     title: string;

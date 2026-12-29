@@ -546,12 +546,10 @@ export interface VendorLedgerModel {
   readonly ceilingLabel: string;
   readonly actualPayments: {
     readonly label: string;
-    readonly totalUsd: number;
     readonly rows: readonly VendorLedgerEntry[];
   };
   readonly contractCeilings: {
     readonly label: string;
-    readonly totalUsd: number;
     readonly rows: readonly VendorLedgerEntry[];
   };
   readonly neverSumNotice: string;
@@ -578,8 +576,6 @@ export function buildVendorLedger(
 
   const cashRows: VendorLedgerEntry[] = [];
   const ceilingRows: VendorLedgerEntry[] = [];
-  let cashTotalUsd = 0;
-  let ceilingTotalUsd = 0;
   let hasLibertyVoteRebrand = false;
   let hasChicagoBoard = false;
 
@@ -605,10 +601,8 @@ export function buildVendorLedger(
 
     if (r.amountKind === 'cash_disbursement') {
       cashRows.push(entry);
-      cashTotalUsd += r.amountUsd;
     } else if (r.amountKind === 'contract_ceiling_award') {
       ceilingRows.push(entry);
-      ceilingTotalUsd += r.amountUsd;
     } else {
       const exhaustive: never = r.amountKind;
       throw new Error(`Unsupported amountKind: ${String(exhaustive)}`);
@@ -626,12 +620,10 @@ export function buildVendorLedger(
     ceilingLabel: VENDOR_CEILING_LABEL,
     actualPayments: {
       label: VENDOR_CASH_LABEL,
-      totalUsd: cashTotalUsd,
       rows: cashRows,
     },
     contractCeilings: {
       label: VENDOR_CEILING_LABEL,
-      totalUsd: ceilingTotalUsd,
       rows: ceilingRows,
     },
     neverSumNotice:

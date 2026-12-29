@@ -161,8 +161,6 @@ export function StatePage({ initialData = null }: { initialData?: StateDetailRes
           </div>
 
           {data.inconsistent && <InconsistentBox data={data.inconsistent} year={data.year} />}
-          {data.unusualTotal && <UnusualBox data={data.unusualTotal} year={data.year} />}
-          {data.unusual && <UnusualBox data={data.unusual} year={data.year} />}
           {data.changed && <ChangedBox data={data.changed} year={data.year} />}
 
           {data.governanceBanner && (
@@ -194,7 +192,7 @@ export function StatePage({ initialData = null }: { initialData?: StateDetailRes
           {data.findings.length > 0 ? (
             <>
               <p className="text-[15px] text-[var(--ink-soft)] m-0 mb-5">
-                {data.findings.length > 1 && 'Ranked by how many checks agree. '}
+                {data.findings.length > 1 && 'Ranked by how many comparisons they stand out in. '}
                 <Link to="/how-we-know" className="text-[var(--blue)] underline">
                   How this works
                 </Link>
@@ -207,7 +205,7 @@ export function StatePage({ initialData = null }: { initialData?: StateDetailRes
             </>
           ) : (
             <p className="text-[15px] text-[var(--ink-soft)] m-0">
-              We list a number only if it is unusual and more than half of its checks agree.
+              We list a number only if it is unusual next to similar counties and also stands out in more than half of our other comparisons.
               {hasGridNumbers && data.countyGrid.length > 1 && ' You can still compare every county below.'}
             </p>
           )}
@@ -222,6 +220,8 @@ export function StatePage({ initialData = null }: { initialData?: StateDetailRes
             The shaded bar is where the middle half of states fall. The line is the typical state.
           </p>
           <MeasureList measures={data.measures} showNumbers={showNumbers} typicalLabel="Typical state" view={{ level: 'state', year: data.year }} />
+          {data.unusualTotal && <UnusualBox data={data.unusualTotal} year={data.year} />}
+          {data.unusual && <UnusualBox data={data.unusual} year={data.year} />}
         </section>
 
         {/* County grid. A state with one county, such as D.C., has nothing to compare inside it. */}

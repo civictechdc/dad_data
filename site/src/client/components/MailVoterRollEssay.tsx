@@ -5,11 +5,12 @@ import { countyPath, statePath } from '../../places';
 import {
   ACT1_COPY, ACT2_COPY, buildAct1MailEssay, buildAct2VoterRollEssay, buildDeadlineCells, lateByDistance, lookupZipMailExposure,
   type Act1MailEssayInput, type Act1MailEssayModel, type Act2VoterRollInput, type Act2VoterRollModel,
-  type CureAdjustmentMode, type DeadlineDistanceCell, type EricSlopeGroupSummary, type MailExposureMode,
+  type CureAdjustmentMode, type DeadlineDistanceCell, type EricSlopeGroupSummary,
 } from '../../server/mail-roll-essay';
-import { count, CountyLink, CountyNumbers, dropBox, ExitNumbers, pct, RaceNumbers } from './EssayNumbers';
+import { count, CountyLink, dropBox, ExitNumbers, pct, RaceNumbers } from './EssayNumbers';
 import { UnknownsBox } from './UiPrimitives';
 
+const question = 'font-serif text-[26px] sm:text-[30px] font-semibold m-0';
 const subheading = 'font-serif text-[21px] font-semibold m-0';
 const card = 'dd-card p-4 sm:p-5 space-y-3 min-w-0';
 const detail = 'text-[14px] text-[var(--ink-soft)] m-0';
@@ -53,7 +54,7 @@ function RejectionRates({ cells, outcome, heading }: {
 
 function DeadlineComparison({ model }: { model: Act1MailEssayModel }) {
   const [state, setState] = useState('');
-  const counties = model.allCountiesRanked;
+  const counties = model.countiesByName;
   const states = useMemo(() => [...new Set(counties.map(c => c.stateAbbr))].sort(), [counties]);
   const cells = state ? buildDeadlineCells(counties.filter(c => c.stateAbbr === state)).filter(c => c.countyCount) : model.cells;
   // The answer for all states stands at the top.
@@ -86,7 +87,7 @@ function DeadlineComparison({ model }: { model: Act1MailEssayModel }) {
 
 function CountyLookup({ model, initialQuery }: { model: Act1MailEssayModel; initialQuery: string }) {
   const [query, setQuery] = useState(initialQuery);
-  const matches = lookupZipMailExposure(model.allCountiesRanked, query);
+  const matches = lookupZipMailExposure(model.countiesByName, query);
   return (
     <div className={card}>
       <label className="block space-y-2">
@@ -110,45 +111,6 @@ function CountyLookup({ model, initialQuery }: { model: Act1MailEssayModel; init
         ))}
       </div>
     </div>
-  );
-}
-
-function CountyRanking({ model, change }: { model: Act1MailEssayModel; change: (mode: MailExposureMode) => void }) {
-  const rows = model.top15Lollipop;
-  const caption = `Top ${rows.length} counties by ${model.exposureModeHeadingLabel}`;
-  return (
-    <section className={card}>
-      <h3 className={subheading}>{rows.length ? caption : 'Which counties have the longest mail routes?'}</h3>
-      <div className="flex flex-wrap gap-2" role="group" aria-label="Mail exposure weighting">
-        {(['mail_weighted', 'raw_route'] as const).map(mode => (
-          <button type="button" key={mode} aria-pressed={mode === model.exposureMode}
-            className={button(mode === model.exposureMode)} onClick={() => change(mode)}>{ACT1_COPY.exposureModes[mode]}</button>
-        ))}
-      </div>
-      <p className={detail}>
-        {model.exposureMode === 'raw_route'
-          ? 'The score is the share of residents who live over 50 miles from a mail plant.'
-          : 'We multiply the share of residents over 50 miles from a mail plant by the share voting by mail.'}
-        {' '}The score ranks counties. It cannot predict whether a ballot will arrive late.
-      </p>
-      {!rows.length ? <p>No counties reported all the numbers for this ranking.</p> : <>
-        <ol className="list-none p-0 m-0 divide-y divide-[var(--line)]">
-          {rows.map(r => (
-            <li key={r.countyFips} className="grid sm:grid-cols-2 gap-2 py-2 items-center">
-              <div className="flex justify-between gap-2 text-[15px]">
-                <CountyLink row={r} /><span className="font-mono-data">{pct(r.exposureScore, 2)}</span>
-              </div>
-              <div className="relative h-3 mx-1.5" aria-hidden="true">
-                <span className="absolute top-1/2 h-0.5 bg-[var(--ink-muted)]" style={{ width: pct(r.exposureScore, 3) }} />
-                <span className="absolute -translate-x-1/2 size-3 rounded-full bg-[var(--blue-deep)]"
-                  style={{ left: pct(r.exposureScore, 3) }} />
-              </div>
-            </li>
-          ))}
-        </ol>
-        <CountyNumbers caption={caption} rows={rows} />
-      </>}
-    </section>
   );
 }
 
@@ -223,30 +185,15 @@ export interface MailEssayAct1Props {
 
 export function MailEssayAct1({ input, initialZipQuery = '' }: MailEssayAct1Props) {
   const id = useId();
-  const [exposureMode, setExposure] = useState<MailExposureMode>(input.exposureMode ?? 'mail_weighted');
   const [adjustmentMode, setAdjustment] = useState<CureAdjustmentMode>(input.adjustmentMode ?? 'unadjusted');
-  const model = useMemo(() => buildAct1MailEssay({ ...input, exposureMode, adjustmentMode }),
-    [input, exposureMode, adjustmentMode]);
+  const model = useMemo(() => buildAct1MailEssay({ ...input, adjustmentMode }), [input, adjustmentMode]);
   const national = model.nationalNoCureSummary;
   const answer = lateByDistance(model.cells);
+  const reportYear = input.electionYear ?? national?.year;
   return (
-    <section aria-labelledby={id} className="space-y-6 min-w-0" data-testid="mail-essay-act1">
-      <header className="space-y-3">
-        <p className="eyebrow m-0">Mail delivery and ballot problems</p>
-        <h2 id={id} className="font-serif text-[26px] sm:text-[30px] font-semibold m-0">{model.heading}</h2>
-        {answer && <p className={lead}>{answer}</p>}
-      </header>
-      {input.counties.length > 0 && (() => {
-        const reportYear = input.electionYear ?? national?.year;
-        return <>
-          <p className={detail}>We compare 2026 Postal Service routes with {reportYear ? `${reportYear} ` : ''}election reports. Routes may have changed since the election.</p>
-          <CountyLookup model={model} initialQuery={initialZipQuery} />
-          <DeadlineComparison model={model} />
-          <CountyRanking model={model} change={setExposure} />
-        </>;
-      })()}
-      <section aria-labelledby={`${id}-fix`} className="space-y-3">
-        <h3 id={`${id}-fix`} className={subheading}>Did it help when voters could fix a problem?</h3>
+    <div className="space-y-10 min-w-0" data-testid="mail-essay-act1">
+      <section aria-labelledby={`${id}-fix`} className="flex flex-col gap-3">
+        <h2 id={`${id}-fix`} className={question}>Did it help when voters could fix a problem?</h2>
         <p data-lead-insight="mail-essay-act1" className={lead}>
           {model.leadInsight}{national && <> {national.witnessNotaryCaveat}</>}
         </p>
@@ -264,9 +211,24 @@ export function MailEssayAct1({ input, initialZipQuery = '' }: MailEssayAct1Prop
         </>}
       </section>
       <NorthCarolina model={model} change={setAdjustment} />
+      <section aria-labelledby={id} className="flex flex-col gap-3">
+        <h2 id={id} className={question}>{model.heading}</h2>
+        {answer && <p className={lead}>{answer}</p>}
+        {input.counties.length > 0 && (
+          <details className="group space-y-4" open={initialZipQuery !== ''}>
+            <summary className="cursor-pointer min-h-[44px] py-3 font-medium text-[var(--blue)]">
+              <span className="group-open:hidden">Look up your county and compare distances</span>
+              <span className="hidden group-open:inline">Hide counties and distances</span>
+            </summary>
+            <p className={detail}>We compare 2026 Postal Service routes with {reportYear ? `${reportYear} ` : ''}election reports. Routes may have changed since the election.</p>
+            <CountyLookup model={model} initialQuery={initialZipQuery} />
+            <DeadlineComparison model={model} />
+          </details>
+        )}
+      </section>
       <UnknownsBox items={[model.lostVotesUnderstatementNote,
         'These comparisons cannot tell us whether distance, deadlines or local ballot reviews explain the differences.']} />
-    </section>
+    </div>
   );
 }
 
@@ -466,12 +428,24 @@ export function EricEssayAct2({ input }: EricEssayAct2Props) {
         <aside aria-label="Inconsistent filing notice"
           className="bg-[var(--orange-soft)] border-l-4 border-[var(--orange)] rounded-r-[6px] p-4 space-y-3">
           <strong className="inline-block rounded border border-[var(--orange-deep)] px-2 py-1 text-[var(--orange-deep)]">{INCONSISTENT}</strong>
-          {model.anomalies.map(a => (
-            <p className={detail} key={`${a.stateAbbr}-${a.countyFips}-${a.year}`}>
-              {a.plainExplanation}{' '}
-              {/^\d{5}$/.test(a.countyFips) && <Link to={countyPath(a.stateAbbr, a.countyFips)}>See {a.countyName}, {a.stateAbbr}</Link>}
-            </p>
-          ))}
+          <p className={detail}>
+            {model.anomalies.length === 1 ? 'One report lists' : `${model.anomalies.length} reports list`} more unanswered notices than the office sent.
+            {' '}We leave both counts out of the unanswered share.
+          </p>
+          <details className="group">
+            <summary className="cursor-pointer min-h-[44px] py-3 font-medium text-[var(--blue)]">
+              <span className="group-open:hidden">See which</span>
+              <span className="hidden group-open:inline">Hide the list</span>
+            </summary>
+            <ul className="list-none m-0 p-0 space-y-3">
+              {model.anomalies.map(a => (
+                <li className={detail} key={`${a.stateAbbr}-${a.countyFips}-${a.year}`}>
+                  {a.plainExplanation}{' '}
+                  {/^\d{5}$/.test(a.countyFips) && <Link to={countyPath(a.stateAbbr, a.countyFips)}>See {a.countyName}, {a.stateAbbr}</Link>}
+                </li>
+              ))}
+            </ul>
+          </details>
           <Link to="/how-we-know#errata">Read how we handle inconsistent filings</Link>
         </aside>
       )}

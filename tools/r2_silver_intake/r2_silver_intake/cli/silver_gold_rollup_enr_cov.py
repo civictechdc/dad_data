@@ -30,7 +30,7 @@ from r2_silver_intake.cli.silver_gold_rollup_schemas import (
     ENR_BALLOT_MODE_SCHEMA,
 )
 from r2_silver_intake.intake.gold_bridge import infer_source_trust, resolve_silver_geo
-from r2_silver_intake.intake.gold_bridge_geo import (
+from r2_silver_intake.intake.gold_bridge_cycle import (
     MIN_ELECTION_YEAR,
     default_max_election_year,
 )

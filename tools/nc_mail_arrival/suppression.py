@@ -40,6 +40,7 @@ NC_RACE_K11_SUBCOUNT_RATE_PAIRS: tuple[tuple[str, str | None], ...] = (
     ("rej_postal_late", "late_rejection_rate"),
     ("rej_signature_witness_envelope", "signature_witness_defect_rate"),
     ("rej_other", None),
+    ("returned_with_dates", None),
     ("arrived_post_eday", "share_arrived_by_t0"),
     ("arrived_after_t1", "share_arrived_by_t1"),
     ("arrived_after_t3", "share_arrived_by_t3"),
@@ -73,8 +74,11 @@ NC_RACE_K11_PAIRED_SUPPRESS_GROUPS: tuple[tuple[tuple[str, ...], tuple[str, ...]
             "share_arrived_by_t0",
         ),
     ),
-    # Ballots that arrived after day 1 also arrived after day 3, and so on. A hidden count hides
-    # the later ones that are part of it, so no two shown shares have a hidden one between them.
+    # Ballots that arrived after day 1 also arrived after day 3, and so on. Hiding
+    # returned_with_dates (when 1..10 ballots are dated or undated) must hide every arrival
+    # share so an attacker cannot recover the denominator d = returned_with_dates from
+    # share_arrived_by_t* and subtract it from ballots_returned.
+    (("returned_with_dates",), ("arrived_after_t7",)),
     (("arrived_after_t7",), ("arrived_after_t3",)),
     (("arrived_after_t3",), ("arrived_after_t1",)),
     (("arrived_after_t1",), ("arrived_post_eday",)),
@@ -82,6 +86,7 @@ NC_RACE_K11_PAIRED_SUPPRESS_GROUPS: tuple[tuple[tuple[str, ...], tuple[str, ...]
 NC_RACE_K11_STRATUM_COMPLEMENTARY_COLS: tuple[str, ...] = (
     "ballots_sent",
     "ballots_returned",
+    "returned_with_dates",
     "ballots_rejected_total",
     "ballots_accepted",
     "ballots_cured",

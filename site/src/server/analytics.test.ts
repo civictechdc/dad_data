@@ -256,7 +256,7 @@ test('formatWilsonCI respects measure units (percent vs per1k)', () => {
 
 test('formatPolicyRuleValue turns raw Law-in-Force snake_case tokens into plain English', () => {
   assert.equal(formatPolicyRuleValue('no_excuse'), 'Any voter, no reason needed');
-  assert.equal(formatPolicyRuleValue('notice_and_cure', 26), 'Voters are told and can fix it (26 days)');
+  assert.equal(formatPolicyRuleValue('notice_and_cure', 26), 'Voters are told and can fix it, until 26 days after Election Day');
   assert.equal(formatPolicyRuleValue('notice_only'), 'Voters are told, with no set way to fix it');
   assert.equal(formatPolicyRuleValue('no_notice'), 'No statewide rule to tell voters');
   assert.equal(formatPolicyRuleValue('non_strict_non_photo'), 'ID asked for, no photo needed; other ways to prove who you are');

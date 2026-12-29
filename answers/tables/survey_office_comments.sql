@@ -31,27 +31,41 @@ WITH topics AS (
   LEFT JOIN places coded ON coded."Year" = o."Year" AND coded."State_Abbr" = o."State_Abbr" AND coded.place_key = o.place_key
   LEFT JOIN places named ON named."Year" = o."Year" AND named."State_Abbr" = o."State_Abbr" AND named.place_key = o.name_key
 ), strayed AS (
-  -- Comments that are on the wrong row in the file for that year too. `survey_changed_words` says whose they are.
-  SELECT DISTINCT c."Year", c.survey_code, c.questions, w.eavs_row_id, w.filed_on
+  -- Comments that are on the wrong row in the file for that year too. `survey_changed_words` says whose they are. One that
+  -- could be two offices', or one of two for the same office, stays where it is.
+  SELECT *, split_part(eavs_row_id, '|', 2) AS "State_Abbr"
   FROM (
-    SELECT t.questions, m."Year", m.eavs_row_id, m.filed_on, filed.survey_code, regexp_replace(upper(m.words), '[^A-Z0-9]', '', 'g') AS letters
-    FROM survey_changed_words m
-    JOIN topics t ON m."Year" BETWEEN t.first_year AND t.last_year AND regexp_like(m.question, t.pattern)
-    JOIN offices filed ON filed.eavs_row_id = m.filed_on
-    WHERE m.words IS NOT NULL
-  ) w
-  JOIN survey_comments c ON c."Year" = w."Year" AND c.survey_code = w.survey_code AND c.questions = w.questions
-    AND regexp_replace(upper(c.comment), '[^A-Z0-9]', '', 'g') = w.letters
+    SELECT c."Year", c.survey_code, c.questions, min(w.eavs_row_id) AS eavs_row_id, min(w.filed_on) AS filed_on,
+           count(*) OVER (PARTITION BY min(w.eavs_row_id), c.questions) AS for_the_same_office
+    FROM (
+      SELECT t.questions, m."Year", m.eavs_row_id, m.filed_on, filed.survey_code, regexp_replace(upper(m.words), '[^A-Z0-9]', '', 'g') AS letters
+      FROM survey_changed_words m
+      JOIN topics t ON m."Year" BETWEEN t.first_year AND t.last_year AND m.question = t.comments
+      JOIN offices filed ON filed.eavs_row_id = m.filed_on
+      WHERE m.words IS NOT NULL
+    ) w
+    JOIN survey_comments c ON c."Year" = w."Year" AND c.survey_code = w.survey_code AND c.questions = w.questions
+      AND regexp_replace(upper(c.comment), '[^A-Z0-9]', '', 'g') = w.letters
+    WHERE w.letters <> ''
+    GROUP BY c."Year", c.survey_code, c.questions
+    HAVING count(DISTINCT w.eavs_row_id) = 1
+  ) one_owner
+  WHERE for_the_same_office = 1
 ), moved AS (
-  -- They go to their office, unless it has a comment there that isn't another office's too.
-  SELECT s."Year", s.survey_code, s.questions, s.eavs_row_id
-  FROM strayed s
-  LEFT JOIN strayed gone ON gone.filed_on = s.eavs_row_id AND gone.questions = s.questions
-  LEFT JOIN (
-    SELECT o.eavs_row_id, c.questions FROM offices o JOIN (SELECT "Year", survey_code, questions FROM survey_comments) c
-      ON o."Year" = c."Year" AND o.survey_code = c.survey_code
-  ) own ON own.eavs_row_id = s.eavs_row_id AND own.questions = s.questions
-  WHERE own.eavs_row_id IS NULL OR gone.eavs_row_id IS NOT NULL
+  -- They go to their office if it has no comment there. Where a whole list slipped, its comment there is another office's too:
+  -- then they all go, but only if every one of the list can.
+  SELECT "Year", survey_code, questions, eavs_row_id
+  FROM (
+    SELECT s.*, own.eavs_row_id IS NULL AS has_none, sum(CASE WHEN own.eavs_row_id IS NOT NULL AND gone.filed_on IS NULL THEN 1 ELSE 0 END)
+             OVER (PARTITION BY s."Year", s."State_Abbr", s.questions) AS blocked
+    FROM strayed s
+    LEFT JOIN (SELECT DISTINCT filed_on, questions FROM strayed) gone ON gone.filed_on = s.eavs_row_id AND gone.questions = s.questions
+    LEFT JOIN (
+      SELECT DISTINCT o.eavs_row_id, c.questions FROM offices o JOIN (SELECT "Year", survey_code, questions FROM survey_comments) c
+        ON o."Year" = c."Year" AND o.survey_code = c.survey_code
+    ) own ON own.eavs_row_id = s.eavs_row_id AND own.questions = s.questions
+  ) list
+  WHERE has_none OR blocked = 0
 ), comments AS (
   SELECT c."Year", coalesce(lpad(split_part(m.eavs_row_id, '|', 3), 10, '0'), c.survey_code) AS survey_code, c.questions, o."State_Abbr",
          coalesce(m.eavs_row_id, o.eavs_row_id) AS eavs_row_id, coalesce(c.office_name, o.office_name, 'Office ' || c.survey_code) AS office_name, c.comment

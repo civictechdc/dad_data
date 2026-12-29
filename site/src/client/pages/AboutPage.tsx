@@ -20,7 +20,7 @@ const READERS = [
   },
   {
     who: 'You are a journalist',
-    what: 'Find a story to look into. Each finding names the place or pattern that stands out, shows the checks for and against it, and says what is still unknown.',
+    what: 'Find a story to look into. Each finding names the place or pattern that stands out, shows the comparisons for and against it, and says what is still unknown.',
     link: { label: 'Read the findings', to: '/findings' },
   },
   {
@@ -38,7 +38,7 @@ const READERS = [
 const WORDS = [
   { word: 'Similar counties', meaning: 'Counties with about as many registered voters, and about as rural or urban.' },
   { word: 'Higher than most', meaning: 'The number is well above what similar places have. That is not good or bad by itself.' },
-  { word: 'Check', meaning: 'One way of testing a finding, such as comparing a county with its own past. More checks that agree make a stronger finding.' },
+  { word: 'Comparison', meaning: 'One way of testing a finding, such as setting a county against its own past. Standing out in more of them makes a stronger finding.' },
   { word: 'No number', meaning: "We don't have it, most often because nobody reported it. It does not mean zero." },
   { word: 'Inconsistent', meaning: "A number was reported, but it conflicts with another record or with other years. We show it as the federal file has it, say what it conflicts with, and don't work out rates from it." },
   { word: 'Unusual, not proven wrong', meaning: "The number is far from what the same office reported in its other surveys, or from what we could compare it with, but we found nothing that contradicts it. We keep using it." },

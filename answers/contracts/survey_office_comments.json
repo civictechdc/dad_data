@@ -87,7 +87,7 @@
           "name": "numbers",
           "logicalType": "string",
           "physicalType": "Utf8",
-          "description": "The survey table's names for the questions, separated by semicolons. A name that ends in * stands for all names that start that way. Empty where the questions ask for no number. The comments on the election as a whole have the name of the survey table's column for them."
+          "description": "The survey table's names for the questions, separated by semicolons. A name that ends in * stands for all names that start that way. Empty where the questions ask for no number."
         },
         {
           "name": "comment",

@@ -118,14 +118,14 @@ export function HomePage() {
         <div className="dd-container">
           <div className="flex flex-wrap items-end justify-between gap-4 mb-8">
             <div>
-              <p className="eyebrow m-0 mb-2">Where the checks agree</p>
+              <p className="eyebrow m-0 mb-2">Findings</p>
               <h2 id="stands-out-heading" className="font-serif text-[clamp(28px,3.6vw,38px)] font-semibold m-0">
                 What stands out in the {data.latestYear} election?
               </h2>
               <p className="text-[16px] text-[var(--on-night-muted)] mt-2 mb-0 max-w-[66ch]">
                 {lead.keepsRule
-                  ? 'Two counties with a check from outside the federal survey, and one pattern across states.'
-                  : 'Ranked by how many checks agree, not by how big one number is.'}{' '}
+                  ? 'Two counties and one pattern across states.'
+                  : 'Ranked by how many comparisons they stand out in, not by how big one number is.'}{' '}
                 <Link to="/how-we-know" className="text-[var(--on-night)] underline">
                   How this works
                 </Link>

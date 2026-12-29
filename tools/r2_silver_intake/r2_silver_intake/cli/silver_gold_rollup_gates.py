@@ -32,7 +32,7 @@ from r2_silver_intake.cli.silver_gold_rollup_schemas import (
     RollupGateError,
 )
 from r2_silver_intake.intake.gold_bridge import VALID_RESIDUAL_MODES, VALID_SOURCE_TRUST_VALUES
-from r2_silver_intake.intake.gold_bridge_geo import (
+from r2_silver_intake.intake.gold_bridge_cycle import (
     MIN_ELECTION_YEAR,
     default_max_election_year,
     is_us_presidential_contest,

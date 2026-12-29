@@ -16,7 +16,8 @@ import { comparedNumber, compareWithSimilar, compareWithState, similarCounties }
 import { boxesOfCounty, boxesOfState, boxesOfTown, COUNT_OF, label as countLabel, pagesOfOffices, unansweredCounts } from './changed-numbers.js';
 import { measureUses, notInSummary, placesWithUnusual, tellUnusual, unusualInCounty, unusualInState, unusualInTown } from './unusual-numbers.js';
 import { moveTownsToOwnCounty, ownCode, type MovedTown } from './town-corrections.js';
-import { rulesNoLongerInForce, wasInEric } from './law-status.js';
+import { rulesNoLongerInForce } from './law-status.js';
+import { rulesOfState } from './state-rules.js';
 import { oncePerLawsuit } from './lawsuits.js';
 import { MAIL_REASON_COLUMNS, mailReasonsByCounty } from './mail-reasons.js';
 import {
@@ -26,7 +27,6 @@ import {
   STATEWIDE_EAVS_STATES,
   classifyVsPeers,
   cleanNumeric,
-  formatAuditRule,
   formatCourtDetail,
   formatMeasureValue,
   formatPolicyName,
@@ -97,8 +97,8 @@ import { plainErratum, withBasis } from './errata-text.js';
 import { evidenceInBrief } from './erratum-parts.js';
 import { FINDING_RULES, findingsNote, isListed, PLACE_LIMITS } from './finding-rules.js';
 import { buildFindings } from './findings.js';
-import { areaOfStatewideReport, defaultGridMeasure, measureOfCounties, perMany, sayYears, summaryOf, tooFewToCompare } from './place-words.js';
-import { joinMeasures, sayEveryoneMailed, sayWhoseWait, withArticle } from './place-notes.js';
+import { answeredWords, areaOfStatewideReport, defaultGridMeasure, measureOfCounties, perMany, sayYears, stateSummary, summaryOf, tooFewToCompare } from './place-words.js';
+import { sayEveryoneMailed, sayWhoseWait, withArticle } from './place-notes.js';
 import { countOf, capitalize, fractionWords, joinWithLimit, joinWords, perHundredNextTo, perHundredShort, shareOf, yearSpan } from './narrative.js';
 import { buildQuestionDetail, buildQuestionOverviews } from './question-pages.js';
 import { buildDataLibrary, buildTableDetail, companionTablesFor, loadCompanionCoverage } from './data-library.js';
@@ -2040,7 +2040,7 @@ export async function getStateDetail(
   const turnout = ownStateMetric(store, abbr, year, 'turnout_rate');
   const unusual = await unusualInState(store, abbr, st.name, year);
   const isAllMail = eavsStateCounties.length > 0 && eavsStateCounties.every((c) => c.lifAllMail);
-  const { measures } = tellUnusual(measureKeys.map((mk) => {
+  const { measures, doubtful } = tellUnusual(measureKeys.map((mk) => {
     const line = stateLine(store, st, mk, year, ownStateMetric(store, abbr, year, mk));
     return isAllMail && mk === 'mail_return_rate' && line.value !== null ? { ...line, plainSentence: sayEveryoneMailed(line.plainSentence) } : line;
   }), unusual.total);
@@ -2086,32 +2086,7 @@ export async function getStateDetail(
           ].filter(Boolean),
         )}.`;
 
-  // Rules from law-in-force-master-panel formatted via centralized plain-English mapper
-  const lp = store.lawPanelByStateYear.get(`${year}:${abbr}`);
-  const onRecord: Array<{ label: string; value: string; source: string }> = lp
-    ? [
-        { label: 'Who can vote by mail', value: formatPolicyRuleValue(lp.tpm_mail_eligibility, undefined, 'mail_eligibility'), source: 'State voting rules' },
-        { label: 'Fixing a mail ballot problem', value: formatPolicyRuleValue(lp.tpm_mail_cure, lp.tpm_mail_cure_days, 'mail_cure'), source: 'State voting rules' },
-        {
-          // The table's number of days counts different things in different states, so the page leaves it out.
-          label: 'Early in-person voting',
-          value: formatPolicyRuleValue(lp.tpm_early_voting, undefined, 'early_voting'),
-          source: 'State voting rules',
-        },
-        { label: 'Voter ID rule', value: formatPolicyRuleValue(lp.tpm_voter_identification, undefined, 'voter_id'), source: 'State voting rules' },
-        { label: 'Same-day registration', value: formatPolicyRuleValue(lp.tpm_same_day_registration, undefined, 'same_day_registration'), source: 'State voting rules' },
-        { label: 'Drop boxes', value: formatPolicyRuleValue(lp.tpm_drop_boxes, undefined, 'drop_boxes'), source: 'State voting rules' },
-        { label: 'Shares voter lists through ERIC', value: wasInEric(store.ericTimeline, abbr, year) ? 'Yes' : 'No', source: 'ERIC membership records' },
-        {
-          label: 'Checking results after the election',
-          value: formatAuditRule(lp.vv_audit_statute_required_flag, lp.vv_rla_authorized_or_required_flag),
-          source: 'Verified Voting',
-        },
-      ]
-    : [];
-
-  // Before 2016 the table has a row for each state and nothing in it.
-  const rules = onRecord.some((r) => r.source !== 'ERIC membership records' && r.value !== 'Not recorded') ? onRecord : [];
+  const rules = rulesOfState(store, abbr, year);
 
   // Chronological change log (store.lawEvents & store.purcellCases are pre-sorted newest-first)
   const changeLog: StateDetailResponse['changeLog'] = [];
@@ -2164,24 +2139,14 @@ export async function getStateDetail(
       : inferStatisticalCountyRollup(abbr, year);
   const stateVcus = store.vcuByStateYear.get(`${year}:${abbr}`) ?? [];
   const governanceBanner = buildStateGovernanceBanner(st);
-  const answered =
-    reportingPct !== null
-      ? `${capitalize(withArticle(st.name))} answered ${Math.round(reportingPct * 100)} in every 100 of the federal survey's main questions that apply to it.`
-      : '';
-  const mailM = measures.find((m) => m.key === 'mail_rejection_rate');
+  const share = (raw: unknown) => cleanNumeric(raw, { maxRate: 1 });
+  const answered = answeredWords(withArticle(st.name), reportingPct, share(sc?.not_available_of_applicable_share), share(sc?.blank_and_anomaly_of_applicable_share));
   const summarySentence = isStatewideEavs
     ? `${st.name} reports to the federal survey as a whole, not area by area. ${answered}${year === store.waitYear && stateCounties.some((c) => c.waitMinutes !== null) ? ` For its areas we have only wait times, and for most of them only ${st.name}'s average.` : ''}`.trim()
-    : [
-        mailM && mailM.value !== null
-          ? `In ${year}, ${shareOf(mailM.value, 'mail ballots')} sent back in ${withArticle(st.name)} were rejected.`
-          : `We have no usable number of rejected mail ballots in ${withArticle(st.name)} for ${year}.`,
+    : stateSummary(withArticle(st.name), year, measures, doubtful, notInSummary(measures, doubtful), {
         answered,
-        totals.turnoutTotal !== null && totals.registeredVoters !== null && totals.turnoutTotal > totals.registeredVoters
-          ? 'It reported more ballots than registered voters. That can happen when people who register on Election Day are left out of the count of registered voters.'
-          : '',
-      ]
-        .filter(Boolean)
-        .join(' ');
+        moreBallotsThanVoters: totals.turnoutTotal !== null && totals.registeredVoters !== null && totals.turnoutTotal > totals.registeredVoters,
+      });
 
   return {
     stateAbbr: abbr,

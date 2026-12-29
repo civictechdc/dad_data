@@ -644,34 +644,34 @@ test('E2E 15: The years of a chart can be picked by keyboard and by touch, with 
   });
 });
 
-test('E2E 16: Mail comparisons keep paired rates, link ZIP and ranked counties, and disclose safe counts on phones', async () => {
+test('E2E 16: Mail comparisons keep paired rates, link ZIP codes to counties, and disclose safe counts on phones', async () => {
   await withCleanPage(async (page) => {
     await page.setViewportSize({ width: 320, height: 760 });
     await page.goto(`${BASE_URL}/topics/mail-voting`, { waitUntil: 'domcontentloaded' });
     const essay = page.locator('[data-testid="mail-essay-act1"]');
     await essay.waitFor({ timeout: 30_000 });
+    assert.equal(await essay.locator('input').isVisible(), false, 'distance stays folded until a visitor asks');
+    await essay.locator('summary', { hasText: 'Look up your county' }).click();
     await essay.locator('input').fill('27601');
     await essay.locator('[aria-label="ZIP exposure results"] a[href="/places/nc/37183"]').waitFor();
-    assert.equal(await essay.locator('ol li a[href^="/places/"]').count(), 15);
+    assert.equal(await essay.locator('ol').count(), 0, 'no ranking of counties');
     const cells = essay.locator('section > div[aria-live="polite"]');
     const all = await cells.innerText();
     assert.match(all, /signatures fail to match/);
     assert.match(all, /95% margin \(Wilson\)/);
-    await essay.locator('button', { hasText: 'Distance only' }).click();
-    assert.equal(await cells.innerText(), all, 'County ranking must not change the rate denominators');
     await essay.locator('select').selectOption('NC');
     assert.notEqual(await cells.innerText(), all);
     assert.match(await cells.innerText(), /signatures fail to match/);
     assert.match(await cells.innerText(), /reported both counts/);
 
     const toggles = essay.locator('button[aria-expanded]');
-    assert.equal(await toggles.count(), 2);
-    for (let i = 0; i < 2; i++) {
+    assert.equal(await toggles.count(), 1);
+    for (let i = 0; i < 1; i++) {
       await toggles.nth(i).click();
       assert.match(await toggles.nth(i).innerText(), /Hide the numbers/);
     }
-    assert.equal(await essay.locator('table:visible caption').count(), 2);
-    const groups = await essay.locator('table').nth(1).locator('tbody tr').evaluateAll(rows =>
+    assert.equal(await essay.locator('table:visible caption').count(), 1);
+    const groups = await essay.locator('table').nth(0).locator('tbody tr').evaluateAll(rows =>
       rows.map(row => Array.from(row.querySelectorAll('td')).slice(0, 3).map(c => Number(c.textContent?.replace(/,/g, '')))));
     assert.ok(groups.length > 0);
     for (const [counties, fixed, flagged] of groups) {
@@ -682,7 +682,7 @@ test('E2E 16: Mail comparisons keep paired rates, link ZIP and ranked counties, 
     assert.doesNotMatch(await essay.innerText(), /ALL_SUPPRESSED/);
     assert.deepEqual(await essay.evaluateAll(els => els.map(el => el.scrollWidth <= el.clientWidth + 1)), [true]);
     await toggles.nth(0).click();
-    assert.equal(await essay.locator('table:visible').count(), 1);
+    assert.equal(await essay.locator('table:visible').count(), 0);
   });
 });
 
@@ -711,6 +711,8 @@ test('E2E 17: Excluding Ohio recalculates the address-check comparison and keeps
     assert.equal(await essay.locator('table a[href="/places/oh"]').count(), 0);
     const after = await total();
     assert.ok(after > 0 && after < before && (await lead.innerText()).includes(after.toLocaleString('en-US')));
+    assert.match(await essay.locator('aside').innerText(), /Inconsistent[\s\S]*reports list more unanswered notices/);
+    await essay.locator('aside summary', { hasText: 'See which' }).click();
     assert.match(await essay.locator('aside').innerText(), /Inconsistent[\s\S]*Montgomery County/);
     assert.equal(await essay.locator('aside a[href="/places/oh/39113"]').count(), 1);
     assert.deepEqual(await essay.evaluateAll(els => els.map(el => el.scrollWidth <= el.clientWidth + 1)), [true]);

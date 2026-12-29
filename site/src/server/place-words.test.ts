@@ -12,7 +12,7 @@ import { lateByDistance, type DeadlineDistanceCell } from './mail-essay-act1.js'
 import { MIN_TOWN_BASE } from './core-store.js';
 import { timesAs } from './narrative.js';
 import type { Metric } from './offices.js';
-import { areaOfStatewideReport, perMany, sayYears, summaryOf, tooFewToCompare } from './place-words.js';
+import { answeredWords, areaOfStatewideReport, perMany, sayYears, summaryOf, tooFewToCompare } from './place-words.js';
 import { provisionalSentence, type Totals } from './question-pages.js';
 import type { StateMeasureCompare } from './types.js';
 
@@ -31,8 +31,27 @@ test('a headline never makes a number about a named office larger than it is', (
 test('a summary says what is higher and what is lower, and leaves doubtful numbers out', () => {
   const measures = [measure('a', 'Mail ballots rejected', 'higher'), measure('b', 'Wait to vote', 'lower'), measure('c', 'Drop boxes', 'higher')];
   const said = summaryOf('Test County', 2024, 'similar counties', measures, new Set(['c']), '');
-  assert.equal(said, 'In 2024, Test County differed from similar counties. Higher than most: mail ballots rejected. Lower than most: wait to vote.');
+  assert.equal(said, 'In 2024, Test County was higher than most similar counties on mail ballots rejected. It was lower than most on wait to vote.');
   assert.match(summaryOf('Test County', 2024, 'similar counties', [], new Set(), ''), /looked typical next to similar counties on everything we could compare\.$/);
+});
+
+test('a page opens with the one number that stands out, and a small place shows its counts', () => {
+  const rate = (key: string, status: StateMeasureCompare['status'], numerator: number, denominator: number, unit: StateMeasureCompare['unit'] = 'percent') =>
+    ({ key, label: key, status, unit, value: numerator / denominator, numerator, denominator, plainSentence: 'About 8 in every 100 returned mail ballots were rejected. The typical similar county: 1.2 in 100, from 312 with a number.' }) as StateMeasureCompare;
+  const said = (...measures: StateMeasureCompare[]) => summaryOf('Test County', 2024, 'similar counties', measures, new Set(), '');
+  const big = said(rate('mail_rejection_rate', 'higher', 800, 10_000), rate('purge_rate', 'typical', 1, 10));
+  assert.match(big, /^In 2024, Test County was higher than most similar counties on one measure: about 8 in every 100 .* were rejected\. The typical similar county: 1\.2 in 100\.$/);
+  assert.doesNotMatch(big, /few ballots/);
+  const small = said(rate('mail_rejection_rate', 'higher', 7, 272), rate('mail_return_rate', 'lower', 87, 109));
+  assert.equal(small, 'In 2024, Test County was higher than most similar counties on rejected mail ballots (7 of 272). It was lower than most on returned mail ballots (87 of 109). In a small place, a few ballots can move a rate a lot.');
+  assert.match(said(rate('nonvoting_removal_rate', 'lower', 1, 236)), /\(1 of 236\).*a few voters can move/);
+});
+
+test('a state that answered little says what its offices wrote instead', () => {
+  assert.equal(answeredWords('Iowa', 0.475, 0.525, 0), "Iowa answered 48 in every 100 of the federal survey's main questions that apply to it. For the other 52, its offices wrote “data not available”.");
+  assert.match(answeredWords('Alabama', 0.658, 0.246, 0.097), /For another 25, its offices wrote/, 'blank answers are not "data not available"');
+  assert.doesNotMatch(answeredWords('Ohio', 0.93, 0.07, 0), /data not available/);
+  assert.equal(answeredWords('Ohio', null, null, null), '');
 });
 
 test('a share of only a few ballots is said as counts and not compared', () => {
