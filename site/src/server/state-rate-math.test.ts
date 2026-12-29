@@ -18,7 +18,7 @@ import type { StateMeasureCompare } from './types.js';
 
 const office = (size: number, counts: Partial<Office> = {}): Office => ({
   year: 2024, stateAbbr: 'TX', code: '48001', surveyRow: '', name: 'Test', countyFips: '48001', statewide: false,
-  held: new Set(), heldInState: new Set(), official: new Set(), replaced: {}, rejected: new Set(), zeros: new Set(), size, ...counts,
+  held: new Set(), heldInCounty: new Set(), heldInState: new Set(), official: new Set(), replaced: {}, rejected: new Set(), zeros: new Set(), size, ...counts,
 });
 const near = (actual: number | null, expected: number, within = 5e-5) => assert.ok(actual !== null && Math.abs(actual - expected) < within, `${actual} is not ${expected}`);
 

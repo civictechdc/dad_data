@@ -281,19 +281,26 @@ const officialFor = (id: string, rules: HeldBackRule[]): OfficialCounts =>
   Object.fromEntries(rules.filter((r) => r.official.has(id)).map((r) => [r.counts[0], r.official.get(id)]));
 
 /**
- * One office's wrong numbers, and those of them that are wrong for the state too. Numbers that only traded rows
- * inside the state still add up to its right total. A number with the state's own count in its place isn't wrong.
+ * One office's wrong numbers, and those of them that are wrong for its county and its state too. Numbers that only
+ * traded rows inside an area still add up to its right total. A number with the state's own count in its place isn't
+ * wrong. `townCounty` is the county of an office that runs elections for a part of one.
  */
 export function heldBackForOffice(
   year: number,
   stateAbbr: string,
   code: string,
-): { held: ReadonlySet<HeldCount>; heldInState: ReadonlySet<HeldCount>; official: OfficialCounts } {
+  townCounty?: string,
+): { held: ReadonlySet<HeldCount>; heldInCounty: ReadonlySet<HeldCount>; heldInState: ReadonlySet<HeldCount>; official: OfficialCounts } {
   const rules = HELD_BY_OFFICE.get(`${year}:${stateAbbr}:${code}`);
-  if (!rules) return { held: NONE, heldInState: NONE, official: {} };
+  if (!rules) return { held: NONE, heldInCounty: NONE, heldInState: NONE, official: {} };
   const official = officialFor(code, rules);
   const countsOf = (list: HeldBackRule[]) => new Set(list.flatMap(allCounts).filter((count) => !(count in official)));
-  return { held: countsOf(rules), heldInState: countsOf(rules.filter((r) => r.cause === 'size' || r.stateTotalWrong)), official };
+  return {
+    held: countsOf(rules),
+    heldInCounty: countsOf(rules.filter((r) => r.cause === 'size' || !townCounty || r.countyTotals.includes(townCounty))),
+    heldInState: countsOf(rules.filter((r) => r.cause === 'size' || r.stateTotalWrong)),
+    official,
+  };
 }
 
 /** The state totals that a known error throws off. */
