@@ -1,7 +1,7 @@
 # `eavs_clc` Upstream Parity & Native-DDK Migration Brief (`docs/context/eavs-upstream.md`)
 
 - **Owned paths:** Sibling reference repo `$HOME/Work/eavs_clc` (upstream `civictechdc/eavs_clc`, active fork integration branch `mikewolfd/eavs_clc` `main`, 20 Python files / 2,180 LOC non-venv across `eavs/`, `usda_ers/`, `tests/`, `run_pipeline.py`), `docs/context/eavs-upstream.md`, and cross-pod migration tracking in `dad_data` via `tk` tags `eavs-migration` and `eavs-upstream`
-- **Last verified commit:** `8b4abe0` (2026-12-28); sibling `eavs_clc` `c80a615`
+- **Last verified commit:** `de2b316` (2026-12-29); sibling `eavs_clc` `852ee02`
 - **Expert pod:** `expert-eavs-upstream`
 - **Related briefs:** [INDEX.md](INDEX.md) · [TRADEOFFS.md](TRADEOFFS.md) · [ingestion.md](ingestion.md) · [answers.md](answers.md) · [tools.md](tools.md) · [quality-publish.md](quality-publish.md)
 
@@ -17,12 +17,10 @@ This pod maintains `docs/context/eavs-upstream.md` and `mikewolfd/eavs_clc` `mai
 - Completed `pyproject.toml` unpin (`seeufdd-159w` + `seeufdd-k5bb`; 0 `eavs` entries in `pyproject.toml`/`uv.lock`, 0 `eavs` imports in `*.py`):
   - `answers.py:asset_file` now loads all 6/6 `"asset"` CSVs strictly from `answers/assets/` (including vendored `answers/assets/ct_town_planning_region_fips.csv` `170`L / `5,361`B / `fb9fe5fd...` and `answers/assets/historical_geo_overrides.csv` `95`L / `11,925`B / `5cd2a489...`) and fails closed with `FileNotFoundError` when missing; `tests/test_known_errors.py:_load_asset_rows` reads both CSVs directly from `answers/assets/`.
   - All 4 temporary `pytest.importorskip("eavs...")` parity tests in `tests/test_eric_membership.py`, `tests/test_precinct_towns.py`, `tests/test_notice_reason_shares.py`, and `tests/test_state_survey_ratios.py` have been removed.
-- Completed native migrations (Wave 2–4, closed): `functions/eric_membership/rules.py` (`seeufdd-v8sa`), `functions/precinct_towns/rules.py` (`seeufdd-ryit`), `functions/notice_reason_shares/run.py` (`seeufdd-9nd1`), `functions/state_survey_ratios/run.py` (`seeufdd-zuxy`), `tools/survey_error_evidence/moved_rows.csv` (`3,813`L, `503,524`B, `2b8a8c56...` from `76fff60`, `seeufdd-so92`), and `sources/law_in_force_events.json` + `sources/purcell_litigation_cases.json` (`segewfdd-f90l`).
-- Non-blocking legacy `eavs_clc` touchpoints in `dad_data` (do NOT block `seeufdd-k5bb`):
+- Completed native migrations (Wave 2–6b, closed): `functions/eric_membership/rules.py` (`seeufdd-v8sa`), `functions/precinct_towns/rules.py` (`seeufdd-ryit`), `functions/notice_reason_shares/run.py` (`seeufdd-9nd1`), `functions/state_survey_ratios/run.py` (`seeufdd-zuxy`), `tools/survey_error_evidence/moved_rows.csv` (`3,813`L, `503,524`B, `2b8a8c56...` from `76fff60`, `seeufdd-so92`), `sources/law_in_force_events.json` + `sources/purcell_litigation_cases.json` (`segewfdd-f90l`, `sehw0dd-ez6s`), `tools/wait_time_poller/README.md` native archive retirement (`seeufdd-55az`, `08b24df`), unified `WAIT_TIME_POLLER_USER_AGENT` in `site/src/poller.ts` & `tools/wait_time_poller/src/http.ts` (`seeufdd-ifdw`, `08b24df`), and non-live `urn:dad-data:*` metadata decoupling across `tools/` (`seeufdd-9jwt`, `6d56eb6`).
+- Remaining non-blocking legacy `eavs_clc` touchpoints in `dad_data` (do NOT block `seeufdd-k5bb`):
   - `answers/sources.json` & `publish.py:release` — 7 direct `path` survey inputs (3 still built by `c80a615`: `timeseries`, `timeseries_details`, `state_rates`; 4 deleted in `3a441c4`: `timeseries_sentinels` [6 tables], `eavs_geo_bridge` [5 tables], `timeseries_missingness` [1 table], `policy_survey` [1 table, already falls back to native `eric_membership`]), 23 `made_by` inputs (18 in `eavs_clc@652605c`, 5 `"not recorded"`; `north_carolina_mail_ballots` already migrated to `tools/nc_mail_arrival/reingest_nc_mail_dates.py`), and `49` carried-over `wording.json` tables (`98` total: `36` in `answers/tables/`, `13` in `sources/`, `49` without local contracts; `expert-answers`, `seeufdd-dz38`).
-  - `tools/wait_time_poller/README.md` — references deleted `eavs_clc/companions/shocks_polls/wait_times_ingest.py` (`555`L, `23,993`B, SHA-256 `d669e84a...` + `431`L test `0d0e17de...` at `652605c`; feeds `answers/tables/live_wait_times.sql`; `expert-silver-tools`, `seeufdd-55az`); sibling stale `USER_AGENT` in `site/src/poller.ts:USER_AGENT` (`site/src/poller.ts:25` vs canonical `tools/wait_time_poller/src/http.ts:USER_AGENT`; `expert-site`, `seeufdd-ifdw`).
-  - Non-live `urn:eavs-clc:*` / `"eavs_clc"` metadata in `tools/r2_silver_intake/r2_silver_intake/intake/silver_odcs_gate.py:load_silver_contracts`, 5 `tools/r2_silver_intake/r2_silver_intake/intake/contracts/*.odcs.json`, `tools/nc_mail_arrival/helpers.py:assert_entity_grain_pii_clean`, and `tools/voter_panel_partner_kit/export_partner_churn.py:build_partner_odcs_contract` (`expert-silver-tools`, `seeufdd-9jwt`).
-  - Live R2/catalog keys kept stable: `catalog.json` (`ddk-catalogs/eavs-clc/`), `tools/r2_silver_intake/r2_silver_intake/cli/__init__.py:DEFAULT_CATALOG_DATASET` (`"eavs-clc"`), `tools/r2_silver_intake/r2_silver_intake/cli/_runner_common.py:L2274` (`bucket = "eavs-clc-raw"`), and `site/src/server/catalog.ts:DDK_CATALOG_ID` (dual-URN note in `dd-7dp2`).
+  - Live R2/catalog keys intentionally kept stable: `catalog.json` (`ddk-catalogs/eavs-clc/`), `tools/r2_silver_intake/r2_silver_intake/cli/__init__.py:DEFAULT_CATALOG_DATASET` (`"eavs-clc"`), `tools/r2_silver_intake/r2_silver_intake/cli/_runner_common.py:L2136` (`bucket = "eavs-clc-raw"`), and `site/src/server/catalog.ts:DDK_CATALOG_ID` (dual-URN note in `dd-7dp2`).
 - Verified sibling repo anchors (`$HOME/Work/eavs_clc` base `c80a615` + Wave 6a `[J1-5]` `852ee02`, 20 `.py` / 2,180 LOC non-venv; `LICENSES/eavs_clc-MIT.txt` matches upstream `LICENSE` byte-for-byte, `21`L / `1,070`B, SHA-256 `2e4ac217...`):
   - `$HOME/Work/eavs_clc/.github/workflows/ci.yml` (37L: PR-only `cancel-in-progress`, `astral-sh/setup-uv@v6`), `$HOME/Work/eavs_clc/pyproject.toml` (63L: only legacy `eavs/clean.py` excluded from Ruff; `usda_ers/download.py` now linted/formatted).
   - `$HOME/Work/eavs_clc/eavs/aggregate.py` (256L), `$HOME/Work/eavs_clc/eavs/clean.py` (240L), `$HOME/Work/eavs_clc/eavs/clean_timeseries.py` (205L), `$HOME/Work/eavs_clc/eavs/sentinels.py` (131L), `$HOME/Work/eavs_clc/eavs/fips.py` (97L), `$HOME/Work/eavs_clc/eavs/download.py` (93L), `$HOME/Work/eavs_clc/eavs/io.py` (57L), `$HOME/Work/eavs_clc/eavs/config.py` (29L).
@@ -45,7 +43,7 @@ This pod maintains `docs/context/eavs-upstream.md` and `mikewolfd/eavs_clc` `mai
   - `(cd "$HOME/Work/eavs_clc" && uv run --locked --group dev --group tests ruff check eavs/ usda_ers/ tests/ && uv run --locked --group dev --group tests ruff format --check eavs/ usda_ers/ tests/ && uv run --locked --group dev --group tests pytest -v)` (`test_aggregate.py`, `test_download.py`, `test_fips_and_dtypes.py`, `test_pipeline_integration.py`, `test_sentinels_and_schema.py`, `test_usda_ers.py`)
 - `dad_data` coupling audit:
   - `git grep -n 'from eavs\|import eavs\|resources.files("eavs")' -- '*.py'` (0 matches across the repo)
-  - `git grep -n "urn:eavs-clc" -- tools/` (8 files tracked in `seeufdd-9jwt`)
+  - `git grep -n "urn:eavs-clc" -- tools/` (0 non-test matches after `6d56eb6`; only negative-control assertion in `tools/r2_silver_intake/tests/test_wave6b_replay_and_urns.py`)
 
 ## Prior Decisions & Tradeoffs
 
@@ -57,11 +55,9 @@ This pod maintains `docs/context/eavs-upstream.md` and `mikewolfd/eavs_clc` `mai
 
 ## Refactor Backlog
 
-- **P2 — Non-blocking legacy touchpoints & carried-over inputs:**
+- **P2 — Non-blocking carried-over inputs:**
   - `seeufdd-dz38` (`expert-answers` + `expert-quality-publish`): classify 7 `path` (4 deleted from `c80a615`), 23 `made_by` (`north_carolina_mail_ballots` already native in `tools/nc_mail_arrival/`), and 49 carried-over `wording.json` tables.
-  - `seeufdd-55az` (`expert-silver-tools`): decide migration (`555`L `d669e84a...` + `431`L test `0d0e17de...` at `652605c`) or retirement of `wait_times_ingest` in `tools/wait_time_poller/README.md`.
-- **P3 — Non-live metadata, catalog URN & UA cleanup:**
-  - `seeufdd-9jwt` (`expert-silver-tools`): decouple non-live `urn:eavs-clc:*` / `"eavs_clc"` metadata across 8 `tools/` files (keeping live R2 keys untouched).
-  - `seeufdd-ifdw` (`expert-site`): update stale `eavs_clc` `USER_AGENT` in `site/src/poller.ts:25` to match `tools/wait_time_poller/src/http.ts:20`.
+- **P3 — Catalog URN alignment:**
   - `dd-7dp2` (`expert-quality-publish` + `expert-ingestion`): document or align `project.ddk.json` `urn:dad-data:catalog` vs live `urn:eavs-clc:catalog`.
+  - *(Closed in Wave 6b: `seeufdd-55az` & `seeufdd-ifdw` in `08b24df`, `seeufdd-9jwt` in `6d56eb6`.)*
 - **P2 (Quarantined) — Upstream PR tracking (`seeufdd-9d6m`, `expert-eavs-upstream`):** Track `civictechdc/eavs_clc` PRs `#39, #40, #41, #42, #44, #45` (all `OPEN` as of 2026-12-28); `mikewolfd/eavs_clc` `main` (`c80a615`, plus `[J1-5]` `852ee02` PR-only CI cancellation, `setup-uv@v6`, and `usda_ers/download.py` Ruff coverage) integrates `#39–#45` + `767e2d6` (`30/30` pytest green) and stays ready for upstream PR `#46` when requested.
