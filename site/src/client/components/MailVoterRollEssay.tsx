@@ -393,7 +393,7 @@ export function EricEssayAct2({ input }: EricEssayAct2Props) {
   return (
     <section aria-labelledby={id} className="space-y-6 min-w-0" data-testid="voter-roll-essay-act2">
       <header className="space-y-3">
-        <p className="eyebrow m-0"><Voter lists</p>
+        <p className="eyebrow m-0">Voter lists</p>
         <h2 id={id} className="font-serif text-[26px] sm:text-[30px] font-semibold m-0">{model.heading}</h2>
         <p data-lead-insight="voter-roll-essay-act2" className={lead} aria-live="polite" aria-atomic="true">{model.leadInsight}</p>
         {model.excludedExitStates.length > 0 && (
