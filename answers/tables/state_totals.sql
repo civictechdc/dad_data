@@ -12,6 +12,7 @@ WITH totals AS (
          -- Ballots and voters of the offices that gave both.
          sum(turnout_tot) FILTER (WHERE regist_tot IS NOT NULL) AS rate_ballots,
          sum(regist_tot) FILTER (WHERE turnout_tot IS NOT NULL) AS rate_voters,
+         count(regist_tot) = count(*) AND count(turnout_tot) = count(*) AS all_paired,
          -- Empty when no jurisdiction answered the question.
          CASE WHEN count(drenovvpat_use) > 0 THEN count(*) FILTER (WHERE drenovvpat_use > 0) END AS paperless_dre,
          CASE WHEN count(epb_use) > 0 THEN count(*) FILTER (WHERE epb_use > 0) END AS electronic_poll_books,
@@ -37,11 +38,11 @@ WITH totals AS (
   FROM corrections WHERE action = 'set' AND level = 'state_total' AND columns = 'turnout_tot'
   GROUP BY "Year", "State_Abbr"
 ), counted AS (
-  SELECT t.* REPLACE (coalesce(o.turnout_tot, t.turnout_tot) AS turnout_tot,
-                      t.is_turnout_all_zero AND o.turnout_tot IS NULL AS is_turnout_all_zero,
-                      -- Only when all offices gave their voters do the state's ballots belong to them.
-                      CASE WHEN a.regist_coverage = 1 AND a.turnout_coverage = 1 THEN coalesce(o.turnout_tot, t.rate_ballots) ELSE t.rate_ballots END AS rate_ballots,
-                      CASE WHEN a.regist_coverage = 1 AND a.turnout_coverage = 1 AND o.turnout_tot IS NOT NULL THEN t.regist_tot ELSE t.rate_voters END AS rate_voters),
+  -- The official count covers every office. Use it in the rate only if every pair survived blanking.
+  SELECT t.* EXCEPT (all_paired)
+           REPLACE (coalesce(o.turnout_tot, t.turnout_tot) AS turnout_tot,
+                    t.is_turnout_all_zero AND o.turnout_tot IS NULL AS is_turnout_all_zero,
+                    coalesce(CASE WHEN t.all_paired THEN o.turnout_tot END, t.rate_ballots) AS rate_ballots),
          a.regist_coverage, a.turnout_coverage
   FROM totals t
   JOIN answered a ON a."Year" = t."Year" AND a."State_Abbr" = t."State_Abbr"

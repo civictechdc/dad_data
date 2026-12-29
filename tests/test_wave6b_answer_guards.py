@@ -1,0 +1,476 @@
+"""Exercise answer SQL in DuckDB and DocSpec with public errata and planted bad counts."""
+
+from __future__ import annotations
+
+from pathlib import Path
+import re
+import shutil
+
+import duckdb
+import pyarrow as pa
+import pyarrow.parquet as pq
+import pytest
+import test_answer_guards as guards
+from test_answer_tables import answer_sql
+from test_corrections import read
+
+import answers
+
+BUDGETS = "county_election_budgets_harmonized"
+SHOCKS = "county_polling_shock_features"
+STATEWIDE = {
+    "MD_2006_PRE2020_REPORTING_GAPS",
+    "NY_2006_PRE2020_REPORTING_GAPS",
+    "WI_2006_PRE2020_REPORTING_GAPS",
+    "MA_2024_PWORKER_STATUTORY_FLOOR",
+    "MA_2020_MEDSL_BLANKS_IN_OTHER",
+    "ME_2020_MEDSL_BLANKS_IN_OTHER",
+    "CT_2006_ALL_VOTERS_ON_ELECTION_DAY",
+    "ME_2006_MAIL_BALLOTS_TWICE",
+    "NH_2006_ALL_VOTERS_ON_ELECTION_DAY",
+}
+
+
+@pytest.fixture(params=["duckdb", "docspec"])
+def engine(request: pytest.FixtureRequest) -> str:
+    if request.param == "docspec" and shutil.which(answers.DOCSPEC) is None:
+        pytest.skip("docspec binary not available")
+    return request.param
+
+
+def _rows(columns: str, rows: list[tuple]) -> pa.Table:
+    return pa.Table.from_pylist([dict(zip(columns.split(), row, strict=True)) for row in rows])
+
+
+def _run(
+    engine: str,
+    work: Path,
+    inputs: dict[str, pa.Table],
+    steps: list[str],
+    outputs: list[tuple[str, list[str], list[str]]],
+) -> dict[str, list[dict]]:
+    if engine == "docspec":
+        return guards._run_docspec(
+            work, inputs, [answers.table_step(name)[0] for name in steps], outputs
+        )
+    with duckdb.connect(config={"threads": 1}) as con:
+        guards._add_macros(
+            con,
+            "code",
+            "unless",
+            "share",
+            "few_answered",
+            "budget_tier",
+            "budget_rank",
+            "mostly_zero",
+            "total_of",
+        )
+        guards._load_duck(con, inputs)
+        for name in steps:
+            con.execute(f"CREATE TABLE {name} AS {answer_sql(name)}")
+        result = {}
+        for name, columns, _ in outputs:
+            table = con.table(name).to_arrow_table()
+            if name in answers.CONTRACTS:
+                assert table.column_names == columns
+            result[name] = table.select(columns).to_pylist()
+        return result
+
+
+def _published(engine: str, work: Path, inputs: dict[str, pa.Table], name: str) -> list[dict]:
+    declared = answers.contract_columns(name)
+    columns = [c["name"] for c in declared]
+    keys = [c["name"] for c in declared if c.get("primaryKey")]
+    result = _run(engine, work, inputs, [name], [(name, columns, keys)])[name]
+    assert result and len({tuple(r[k] for k in keys) for r in result}) == len(result)
+    return result
+
+
+def _errors(states: list[tuple], counties: list[tuple]) -> dict[str, pa.Table]:
+    return {
+        "state_errors": _rows(
+            "Year State_Abbr turnout_error pollworker_floor pollworker_swap zero_pollworkers",
+            states,
+        ),
+        "county_errors": _rows(
+            "Year State_Abbr county_fips_2022 turnout_error registration_error pollworker_swap",
+            counties,
+        ),
+    }
+
+
+def _budgets() -> dict[str, pa.Table]:
+    inputs = guards._budget_inputs()
+    inputs |= _errors(
+        [(2014, "CA", True, False, False, False)],
+        [(2016, "NC", "37003", True, False, False), (2016, "NC", "37005", False, True, False)],
+    )
+    counties = {"06081": "CA", "37001": "NC", "37003": "NC", "37005": "NC", "36001": "NY"}
+    inputs["dim_county_2022"] = _rows("county_fips_2022 county_name", [(f, f) for f in counties])
+    inputs["county_rows"] = _rows(
+        "Year State_Abbr county_fips_2022 regist_tot_jump_flag voters regist_actv turnout_tot",
+        [
+            (y, st, f, False, 1100.0, 1000.0, 800.0)
+            for f, st in counties.items()
+            for y in range(2014, 2021, 2)
+        ],
+    )
+    study, audits = [], []
+    for fips, state in counties.items():
+        for year in range(2013, 2021):
+            capital = -3836.0 if year == 2016 and fips in {"06081", "37001", "36001"} else 1000.0
+            row = {
+                "Year": year,
+                "State_Abbr": state,
+                "county_fips_2022": fips,
+                "total": 10000.0 + capital,
+            }
+            if state == "NY":
+                audits.append(
+                    row
+                    | {
+                        "fiscal_year": year,
+                        "source_system": "ny_osc_st3",
+                        "coa_scope_grade": "election_only",
+                        "revenue_source": "county_general",
+                        "operating": 10000.0,
+                        "capital": capital,
+                        "adds_up": True,
+                    }
+                )
+            else:
+                parts = (
+                    {"operating_total": 10000.0, "capital_total": capital}
+                    if state == "CA"
+                    else {"elect_op": 10000.0, "elect_const": capital, "elect_fixed": 0.0}
+                )
+                study.append(row | parts)
+    for name, rows in (("mohr_mit_opcap", study), ("state_audit_budgets", audits)):
+        inputs[name] = pa.Table.from_pylist(rows, schema=inputs[name].schema)
+    return inputs
+
+
+def test_spending_windows_and_survey_denominators(engine: str, tmp_path: Path) -> None:
+    result = _published(engine, tmp_path, _budgets(), BUDGETS)
+    rows = {(r["county_fips_2022"], r["Year"]): r for r in result}
+    assert len(rows) == len(result) == 40
+    assert rows["06081", 2016]["election_spend_capital_usd"] == -3836
+    for year in range(2016, 2020):
+        assert rows["06081", year]["cycle4_capital_spend_usd"] == -836
+        for fips in ("37001", "36001"):
+            assert rows[fips, year]["cycle4_capital_spend_usd"] is None
+    for fips in ("06081", "37001", "36001"):
+        assert rows[fips, 2020]["cycle4_capital_spend_usd"] == 4000
+    # State error in the earlier election, county error in either election of a pair.
+    for fips, year in (("06081", 2016), ("37003", 2016), ("37003", 2018)):
+        row = rows[fips, year]
+        assert row["eavs_fed_general_ballots_4yr"] is None
+        assert row["cycle4_operating_spend_per_fed_general_ballot"] is None
+        assert row["cycle4_operating_spend_per_active_voter"] == 10
+    for year in (2016, 2017):
+        row = rows["37005", year]
+        assert row["eavs_active_voters"] is None
+        assert row["cycle4_total_spend_per_active_voter"] is None
+        assert row["cycle4_operating_spend_per_active_voter"] is None
+        assert row["eavs_denominator_anomaly_flag"] is True
+        assert row["is_headline_comparable"] is False
+        assert row["eavs_fed_general_ballots_4yr"] == 1600
+        assert row["cycle4_operating_spend_per_fed_general_ballot"] == 25
+    assert rows["37005", 2018]["is_headline_comparable"] is True
+    assert rows["06081", 2018]["eavs_fed_general_ballots_4yr"] == 1600
+
+
+def _polling() -> dict[str, pa.Table]:
+    states = {"01": "AL", "04": "AZ", "06": "CA", "08": "CO", "25": "MA"}
+    counties = ["01001", "01003", "01005", "01007", "01009", "04001", "06001", "08001", "25001"]
+    inputs = _errors(
+        [
+            (2020, "AL", True, True, True, True),
+            (2024, "AZ", True, False, False, False),
+            (2024, "CA", False, False, True, False),
+            (2024, "CO", False, False, False, True),
+            (2024, "MA", False, True, False, False),
+        ],
+        [
+            (2024, "AL", "01003", True, False, False),
+            (2020, "AL", "01005", False, True, False),
+            (2024, "AL", "01007", False, True, False),
+            (2024, "AL", "01009", False, False, True),
+            (2020, "AL", "01001", True, False, True),
+        ],
+    )
+    return inputs | {
+        "dim_state": _rows(
+            "state_fips State_Abbr is_territory", [(k, v, False) for k, v in states.items()]
+        ),
+        "county_polling_places": _rows(
+            "Year county_fips_2022 active turnout election_day early mail modes_add_up "
+            "sites early_sites precincts workers voters_per_site active_per_site",
+            [
+                (
+                    y,
+                    f,
+                    active,
+                    800.0,
+                    400.0,
+                    200.0,
+                    200.0,
+                    True,
+                    sites,
+                    3.0,
+                    20.0,
+                    70.0,
+                    400.0 / sites,
+                    active / sites,
+                )
+                for f in counties
+                for y, active, sites in [(2020, 900.0, 10.0), (2024, 1080.0, 4.0)]
+            ],
+        ),
+        "polling_place_moves": _rows(
+            "county_fips_2022 elections latest_sites sites_closed_pct precincts_per_site_jump_pct "
+            "load_jump_pct radius_jump_miles precincts_moved_share precincts_zip_changed_share",
+            [("01007", 3, 5, 20.0, 10.0, 150.0, 0.5, 0.1, 0.2)],
+        ),
+        "ces_county": _rows(
+            "Year county_fips_2022 unweighted_n effective_n vv_turnout_rate educ_ba_plus_share",
+            [(2024, f, 9 if f == "01009" else 10, 8.0, 0.8, 0.4) for f in counties],
+        ),
+        "ces_state": _rows(
+            "Year State_Abbr ces_state_vv_turnout_rate",
+            [(2024, "AL", 0.2), (2024, "AZ", 0.199), (2020, "AZ", 0.5), (2024, "CO", None)],
+        ),
+        "cdc_svi": _rows(
+            "county_fips_2022 e_totpop area_sqmi", [(f, 10000.0, 100.0) for f in counties]
+        ),
+        "census_commuting": _rows(
+            "county_fips_2022 resident_workers workers_at_jobs_in_county jobs_to_resident_workers "
+            "work_outside_county_share commute_in_share",
+            [(f, 5000.0, 5000.0, 1.0, 0.25, 0.25) for f in counties],
+        ),
+        "jurisdictions": guards._empty(
+            ints="Year", strs="eavs_row_id county_fips_2020 county_fips_2022", floats="regist_tot"
+        ),
+        "verified_voting_dre_audit_2024_jurisdiction": guards._empty(
+            strs="eavs_row_id", bools="verifier_has_paperless_dre"
+        ),
+        "registry_sites": guards._empty(
+            strs="county_fips_2022", ints="registry_polling_site_count"
+        ),
+        "election_weather": guards._empty(
+            ints="Year",
+            strs="county_fips_2022",
+            floats="rain_mm early_rainy_share",
+            bools="rainy heavy_rain freezing",
+        ),
+        "spae_county": guards._empty(
+            ints="Year wait_valid_n",
+            strs="county_fips_2022",
+            floats="effective_n wait_over_30m_share",
+        ),
+    }
+
+
+def test_polling_guards_follow_the_measure_and_year(engine: str, tmp_path: Path) -> None:
+    rows = {r["county_fips_2022"]: r for r in _published(engine, tmp_path, _polling(), SHOCKS)}
+    assert len(rows) == 9
+    good = rows["01001"]
+    turnout = (
+        "eavs_turnout_tot_2024",
+        "eavs_turnout_ed_2024",
+        "eavs_turnout_ev_2024",
+        "eavs_turnout_mail_2024",
+        "eavs_inperson_ed_share_2024",
+        "eavs_early_ev_share_2024",
+        "eavs_mail_share_2024",
+        "inperson_ed_voters_per_site",
+    )
+    assert [good[c] for c in turnout] == [800, 400, 200, 200, 0.5, 0.25, 0.25, 100]
+    assert good["density_calibrated_site_load"] > 100
+    assert good["eavs_pworker_tot_2024"] == 70
+    assert good["eavs_site_load_pct_change_2020_2024"] == 200
+    assert good["consolidation_load_spike_gt100pct"] is True
+    for fips in ("01003", "04001"):
+        assert all(rows[fips][c] is None for c in (*turnout, "density_calibrated_site_load"))
+        assert rows[fips]["eavs_pworker_tot_2024"] == 70
+        assert rows[fips]["eavs_site_load_pct_change_2020_2024"] == 200
+    for fips in ("01009", "06001", "08001", "25001"):
+        assert rows[fips]["eavs_pworker_tot_2024"] is None
+        assert rows[fips]["eavs_turnout_tot_2024"] == 800
+    for fips, before, after in (("01005", None, 1080), ("01007", 900, None)):
+        row = rows[fips]
+        assert (row["eavs_active_voters_2020"], row["eavs_active_voters_2024"]) == (before, after)
+        assert row["eavs_site_load_pct_change_2020_2024"] is None
+        assert row["consolidation_load_spike_gt100pct"] is None
+        assert row["inperson_ed_voters_per_site"] == 100
+    assert rows["01007"]["publici_cycles_observed"] == 3
+    assert good["ces_vv_turnout_rate"] == 0.8
+    assert rows["01009"]["ces_vv_turnout_rate"] is None
+    for fips in ("04001", "06001", "08001"):
+        assert rows[fips]["ces_vv_turnout_rate"] is None
+        assert rows[fips]["ces_educ_ba_plus_share"] == 0.4
+        assert rows[fips]["ces_effective_n"] == 8
+
+
+def test_official_ballots_require_every_office_after_blanking(engine: str, tmp_path: Path) -> None:
+    # Supply the post-blanking rows directly. The small office accounts for only 5% of voters.
+    columns = (
+        "Year State_Abbr county_fips_2022 voters regist_tot turnout_tot regist_actv "
+        "filed_no_ballots filed_no_voters wrong_state drenovvpat_use epb_use"
+    )
+    offices = [
+        (y, "AL", f, n, n, votes, n, False, False, "^other$", 1.0, 1.0)
+        for y in (2020, 2022, 2024)
+        for f, n, votes in [("01001", 950.0, 570.0), ("01003", 50.0, 20.0)]
+    ]
+    filed = _rows(columns, offices)
+    # Model wrong_row_size removing only registration, then only turnout, then neither.
+    counted = filed.to_pylist()
+    counted[1]["regist_tot"] = None
+    counted[3]["turnout_tot"] = None
+    inputs = {
+        "jurisdictions": filed,
+        "state_rows": pa.Table.from_pylist(counted),
+        "state_rates": guards._empty(
+            ints="Year",
+            strs="State_Abbr",
+            floats="cvap_est registration_rate turnout_rate "
+            "turnout_rate_coverage_share turnout_rate_cvap turnout_rate_cvap_coverage_share active_registration_rate",
+        ),
+        "corrections": _rows(
+            "Year State_Abbr level action columns correct_value",
+            [(y, "AL", "state_total", "set", "turnout_tot", 650.0) for y in (2020, 2022, 2024)],
+        ),
+    }
+    cols = [
+        "Year",
+        "turnout_tot",
+        "regist_tot",
+        "turnout_rate",
+        "regist_coverage",
+        "turnout_coverage",
+    ]
+    result = _run(engine, tmp_path, inputs, ["state_totals"], [("state_totals", cols, ["Year"])])
+    rows = {r["Year"]: r for r in result["state_totals"]}
+    assert {year: row["turnout_rate"] for year, row in rows.items()} == {
+        2020: 0.6,
+        2022: 0.6,
+        2024: 0.65,
+    }
+    assert rows[2020]["regist_tot"] == 950
+    for row in rows.values():
+        assert row["turnout_tot"] == 650
+        assert row["regist_coverage"] == row["turnout_coverage"] == 1
+
+
+def test_statewide_scope_is_in_the_asset_only() -> None:
+    errors = {r["erratum_id"]: r for r in read("upstream_errata.csv")}
+    assert {
+        eid
+        for eid in STATEWIDE
+        if errors[eid]["scope"] == "statewide" and not errors[eid]["places"]
+    } == STATEWIDE
+    assert errors["ME_2016_OVERSEAS_BY_WAY_ABOVE_ALL"]["scope"] == "multi_jurisdiction"
+    assert not errors.keys() & set(re.findall(r"'([^']+)'", answer_sql("known_errors")))
+
+
+def _office_inputs(work: Path) -> dict[str, pa.Table]:
+    # Supply a county for each planted office so the test isolates office identity from geography.
+    places = [
+        ("town", 2012, "WI", "00425", "WI_00425", "55131"),
+        ("board", 2006, "IL", None, "IL_BOARD_PEORIA", "17143"),
+        ("township", 2010, "ME", None, "ME_NAME_BENEDICTA_TOWNSHIP", "23003"),
+        ("other_year", 2024, "IL", None, "IL_BOARD_PEORIA", "17143"),
+        ("fallback", 2024, "CT", "0900174190", None, "09120"),
+        ("remapped", 2024, "CT", "0900174190", "CT_OTHER", "09120"),
+    ]
+    with duckdb.connect(config={"threads": 1}) as con:
+        guards._add_macros(con)
+        inputs = {}
+        for name in ("upstream_errata", "corrections", "historical_places", "ct_towns"):
+            path = answers.asset_file(name, work)
+            con.register("asset", pq.read_table(path))
+            sql = answers.source_sql(name, [("asset", pq.read_schema(path), path)])
+            inputs[name] = con.sql(sql).to_arrow_table()
+        schema = con.sql(answers.source_sql("timeseries", [])).to_arrow_table().schema
+    inputs["timeseries"] = pa.Table.from_pylist(
+        [
+            {
+                "eavs_row_id": key,
+                "Year": y,
+                "State_Abbr": st,
+                "FIPSCode": fips,
+                "Jurisdiction_Name": key,
+                "regist_tot": 100.0,
+                "turnout_tot": 60.0,
+            }
+            for key, y, st, fips, _, _ in places
+        ],
+        schema=schema,
+    )
+    inputs["eavs_geo_bridge"] = _rows(
+        "eavs_row_id canonical_geo_id county_fips_2022 county_fips_2020 geo_resolution regist_tot_jump_flag",
+        [(key, geo, county, county, "municipality", False) for key, _, _, _, geo, county in places],
+    )
+    inputs["split_cities"] = guards._empty(strs="place_id county_fips_2022", bools="is_main")
+    return inputs
+
+
+def test_county_offices_and_statewide_marks(engine: str, tmp_path: Path) -> None:
+    outputs = [
+        ("county_rows", ["eavs_row_id", "any_error", "registration_error"], ["eavs_row_id"]),
+        (
+            "office_errors",
+            ["Year", "State_Abbr", "canonical_geo_id", "fips_10_digit"],
+            ["Year", "State_Abbr", "canonical_geo_id"],
+        ),
+        (
+            "state_errors",
+            [
+                "Year",
+                "State_Abbr",
+                "any_error",
+                "turnout_error",
+                "pollworker_floor",
+                "pollworker_swap",
+                "blanks_in_other",
+            ],
+            ["Year", "State_Abbr"],
+        ),
+    ]
+    result = _run(
+        engine,
+        tmp_path,
+        _office_inputs(tmp_path),
+        ["known_errors", "office_errors", "jurisdictions", "county_rows", "state_errors"],
+        outputs,
+    )
+    offices = result["county_rows"]
+    assert len(offices) == 6
+    assert {r["eavs_row_id"]: (r["any_error"], r["registration_error"]) for r in offices} == {
+        "town": (True, False),
+        "board": (True, False),
+        "township": (True, False),
+        "other_year": (False, False),
+        "fallback": (True, True),
+        "remapped": (False, False),
+    }
+    local = [
+        (r["State_Abbr"], r["Year"], r["canonical_geo_id"])
+        for r in result["office_errors"]
+        if r["fips_10_digit"] is None
+    ]
+    assert len(local) == len(set(local)) == 421
+    assert ("ME", 2016, "ME_NAME_UOCAVA_ME") in local
+    states = {(r["State_Abbr"], r["Year"]): r for r in result["state_errors"]}
+    assert ("ME", 2016) not in states
+    assert states["PR", 2020]["any_error"] is True
+    for state in ("MD", "NY", "WI"):
+        assert states[state, 2006]["turnout_error"] is True
+    for state in ("CT", "ME", "NH"):
+        assert states[state, 2006]["any_error"] is True
+    for state in ("MA", "ME"):
+        assert states[state, 2020]["blanks_in_other"] is True
+    for year in (2022, 2024):
+        assert states["MA", year]["pollworker_floor"] is True
+        assert states["MA", year]["pollworker_swap"] is True

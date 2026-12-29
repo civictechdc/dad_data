@@ -1,19 +1,8 @@
 -- What each known error in the survey marks, in each of its years: a town, a county, or a whole
 -- state (`is_statewide`). Answers that the file lost are in `lost_answer_errors`.
 WITH errors AS (
-  SELECT erratum_id, state_abbr, scope, places, marks,
-         CAST(unnest(string_to_array(years, ';')) AS BIGINT) AS "Year",
-         places IS NULL AND erratum_id IN (
-           'MD_2006_PRE2020_REPORTING_GAPS',
-           'NY_2006_PRE2020_REPORTING_GAPS',
-           'WI_2006_PRE2020_REPORTING_GAPS',
-           'MA_2024_PWORKER_STATUTORY_FLOOR',
-           'MA_2020_MEDSL_BLANKS_IN_OTHER',
-           'ME_2020_MEDSL_BLANKS_IN_OTHER',
-           'CT_2006_ALL_VOTERS_ON_ELECTION_DAY',
-           'ME_2006_MAIL_BALLOTS_TWICE',
-           'NH_2006_ALL_VOTERS_ON_ELECTION_DAY'
-         ) AS is_legacy_statewide
+  SELECT erratum_id, state_abbr, (code(scope) = 'statewide') IS TRUE AS is_statewide, places, marks,
+         CAST(unnest(string_to_array(years, ';')) AS BIGINT) AS "Year"
   FROM upstream_errata
   WHERE marks IS NOT NULL AND NOT array_has(string_to_array(marks, ';'), 'answers_lost')
 ), local_corrections AS (
@@ -41,15 +30,13 @@ WITH errors AS (
   GROUP BY place_id
   HAVING count(DISTINCT county_fips_2022) = 1
 ), placed AS (
-  -- True statewide errors, plus 9 legacy multi_jurisdiction errata covering 100% of offices or
-  -- statewide MEDSL/pollworker floors (tracked in seaw5dd-7ebh for scope='statewide' cleanup).
   SELECT e."Year", e.state_abbr, e.marks,
          CAST(NULL AS VARCHAR) AS fips_10_digit,
          CAST(NULL AS VARCHAR) AS canonical_geo_id,
          true AS is_statewide,
          false AS is_county_row
   FROM errors e
-  WHERE code(e.scope) = 'statewide' OR e.is_legacy_statewide
+  WHERE e.is_statewide
   UNION ALL
   SELECT "Year", state_abbr, marks,
          place AS fips_10_digit,
@@ -90,8 +77,7 @@ WITH errors AS (
    AND c."Year" = e."Year"
    AND c.state_abbr = e.state_abbr
   LEFT JOIN historical h ON h.canonical_geo_id = c.canonical_geo_id
-  WHERE coalesce(code(e.scope), '') <> 'statewide'
-    AND NOT e.is_legacy_statewide
+  WHERE NOT e.is_statewide
     AND (
       e.places IS NULL
       OR (

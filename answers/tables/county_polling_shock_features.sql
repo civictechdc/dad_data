@@ -31,18 +31,37 @@ WITH offices AS (
   JOIN jurisdictions j ON j.eavs_row_id = t.eavs_row_id AND j."Year" = 2024
   WHERE j.county_fips_2022 IS NOT NULL
   GROUP BY j.county_fips_2022
-), counties AS (
+), surveys AS (
+  -- The 2020 survey supplies only sites and active voters. Turnout and workers are 2024 measures.
   SELECT p.county_fips_2022, d."State_Abbr", n.* EXCEPT ("Year", county_fips_2022), o.active AS active_2020, o.sites AS sites_2020,
-         100.0 * (n.active_per_site - o.active_per_site) / nullif(o.active_per_site, 0.0) AS eavs_jump,
-         m.* EXCEPT (county_fips_2022), greatest(m.precincts_per_site_jump_pct, m.load_jump_pct) AS list_jump,
-         s.area_sqmi, s.e_totpop, share(s.e_totpop, s.area_sqmi) AS density, c.resident_workers, c.workers_at_jobs_in_county, c.jobs_to_resident_workers,
-         c.work_outside_county_share, c.commute_in_share,
-         greatest(m.radius_jump_miles, CASE WHEN s.area_sqmi > 0 AND o.sites >= 2 AND n.sites >= 1
-           THEN greatest(0.0, sqrt(s.area_sqmi / (pi() * n.sites)) - sqrt(s.area_sqmi / (pi() * o.sites))) END) AS radius_jump
+         o.active_per_site AS active_per_site_2020,
+         b.registration_error IS TRUE AS registration_error_2020, e.registration_error IS TRUE AS registration_error_2024,
+         s.turnout_error IS TRUE OR e.turnout_error IS TRUE AS turnout_error,
+         s.pollworker_floor IS TRUE OR s.pollworker_swap IS TRUE OR s.zero_pollworkers IS TRUE OR e.pollworker_swap IS TRUE AS worker_error
   FROM places p
   JOIN dim_state d ON d.state_fips = left(p.county_fips_2022, 2) AND NOT d.is_territory
   LEFT JOIN county_polling_places n ON n.county_fips_2022 = p.county_fips_2022 AND n."Year" = 2024
   LEFT JOIN county_polling_places o ON o.county_fips_2022 = p.county_fips_2022 AND o."Year" = 2020
+  LEFT JOIN state_errors s ON s."Year" = n."Year" AND s."State_Abbr" = d."State_Abbr"
+  LEFT JOIN county_errors e ON e."Year" = n."Year" AND e."State_Abbr" = d."State_Abbr" AND e.county_fips_2022 = p.county_fips_2022
+  LEFT JOIN county_errors b ON b."Year" = o."Year" AND b."State_Abbr" = d."State_Abbr" AND b.county_fips_2022 = p.county_fips_2022
+), counties AS (
+  SELECT p.* REPLACE (
+           unless(p.registration_error_2020, p.active_2020) AS active_2020,
+           unless(p.registration_error_2024, p.active) AS active,
+           unless(p.turnout_error, p.turnout) AS turnout, unless(p.turnout_error, p.election_day) AS election_day,
+           unless(p.turnout_error, p.early) AS early, unless(p.turnout_error, p.mail) AS mail,
+           unless(p.turnout_error, p.voters_per_site) AS voters_per_site, unless(p.worker_error, p.workers) AS workers),
+         -- Keep the independent site-list observations, but withhold the combined comparison for a bad voter roll.
+         unless(p.registration_error_2020 OR p.registration_error_2024,
+                100.0 * (p.active_per_site - p.active_per_site_2020) / nullif(p.active_per_site_2020, 0.0)) AS eavs_jump,
+         m.* EXCEPT (county_fips_2022),
+         unless(p.registration_error_2020 OR p.registration_error_2024, greatest(m.precincts_per_site_jump_pct, m.load_jump_pct)) AS list_jump,
+         s.area_sqmi, s.e_totpop, share(s.e_totpop, s.area_sqmi) AS density, c.resident_workers, c.workers_at_jobs_in_county, c.jobs_to_resident_workers,
+         c.work_outside_county_share, c.commute_in_share,
+         greatest(m.radius_jump_miles, CASE WHEN s.area_sqmi > 0 AND p.sites_2020 >= 2 AND p.sites >= 1
+           THEN greatest(0.0, sqrt(s.area_sqmi / (pi() * p.sites)) - sqrt(s.area_sqmi / (pi() * p.sites_2020))) END) AS radius_jump
+  FROM surveys p
   LEFT JOIN polling_place_moves m ON m.county_fips_2022 = p.county_fips_2022
   LEFT JOIN cdc_svi s ON s.county_fips_2022 = p.county_fips_2022
   LEFT JOIN census_commuting c ON c.county_fips_2022 = p.county_fips_2022
@@ -70,12 +89,14 @@ SELECT 2024 AS "Year", c."State_Abbr", c.county_fips_2022, c.active AS eavs_acti
        c.voters_per_site * (1.0 + 0.25 * ln(1.0 + c.density / 100.0)) * (1.0 + c.commute_in_share) AS density_calibrated_site_load,
        w.rain_mm AS noaa_ed_prcp_mean_mm, w.rainy AS noaa_ed_rain_any_flag, w.heavy_rain AS noaa_ed_heavy_rain_flag,
        w.freezing AS noaa_ed_freeze_flag, w.early_rainy_share AS noaa_ev_rainy_day_share,
-       y.vv_turnout_rate AS ces_vv_turnout_rate, y.educ_ba_plus_share AS ces_educ_ba_plus_share, y.effective_n AS ces_effective_n, y.is_split AS ces_geo_bridged_ct_flag,
+       unless(coalesce(i.ces_state_vv_turnout_rate, 0) < 0.2, y.vv_turnout_rate) AS ces_vv_turnout_rate,
+       y.educ_ba_plus_share AS ces_educ_ba_plus_share, y.effective_n AS ces_effective_n, y.is_split AS ces_geo_bridged_ct_flag,
        v.has_paperless_dre AS has_paperless_dre_2024, r.registry_polling_site_count AS registry_live_site_count, e.wait_valid_n AS spae_wait_valid_n, e.effective_n AS spae_effective_n,
        e.wait_over_30m_share AS spae_wait_over_30m_share
 FROM counties c
 LEFT JOIN election_weather w ON w.county_fips_2022 = c.county_fips_2022 AND w."Year" = 2024
 LEFT JOIN study_counties y ON y.county_fips_2022 = c.county_fips_2022
+LEFT JOIN ces_state i ON i."Year" = 2024 AND i."State_Abbr" = c."State_Abbr"
 LEFT JOIN machines v ON v.county_fips_2022 = c.county_fips_2022
 LEFT JOIN registry_sites r ON r.county_fips_2022 = c.county_fips_2022
 LEFT JOIN spae_county e ON e.county_fips_2022 = c.county_fips_2022 AND e."Year" = 2024

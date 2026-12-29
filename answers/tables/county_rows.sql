@@ -7,5 +7,6 @@ SELECT j.eavs_row_id, j."Year", j."State_Abbr", j.county_fips_2022, nullif(trim(
        j.voters, j.workers_are_minimum,
        {each number in timeseries: unless(regexp_like('$c', j.wrong_county), j.$c) AS $c}
 FROM jurisdictions j
-LEFT JOIN office_errors t ON t."Year" = j."Year" AND t."State_Abbr" = j."State_Abbr" AND t.fips_10_digit = j."FIPSCode"
+LEFT JOIN office_errors t ON t."Year" = j."Year" AND t."State_Abbr" = j."State_Abbr"
+  AND t.canonical_geo_id = coalesce(j.canonical_geo_id, j."FIPSCode")
 WHERE j.county_fips_2022 IS NOT NULL
