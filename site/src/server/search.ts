@@ -2,6 +2,7 @@
 // The index is one small file, so the static site can search without the full data.
 
 import { expandSearchQuery } from './analytics.js';
+import { checksWords } from '../checks-words.js';
 import { MEASURE_SPECS } from './core-store.js';
 import { STATE_ABBR_BY_NAME, STATE_NAME_BY_ABBR, townPath } from '../places.js';
 import { LAYER_LABELS, safeQuestionPath, safeTopicOfQuestion, type LayerKey } from './topics.js';
@@ -538,7 +539,7 @@ export function searchIndex(index: SearchIndex, rawQuery: string): SearchRespons
       title: findings[0].title,
       subtitle: findings[0].plainSentence,
       to: `/findings/${findings[0].id}`,
-      badge: `${findings[0].checksAgree} of ${findings[0].checksTotal} checks agree`,
+      badge: checksWords(findings[0]),
     };
   } else if (places[0]) {
     bestMatch = {

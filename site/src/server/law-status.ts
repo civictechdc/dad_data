@@ -12,7 +12,8 @@ const HOW_IT_ENDED: Record<string, string> = {
   vacated: 'Thrown out by a court',
   withdrawn: 'Withdrawn',
   superseded: 'Replaced by a later rule or ruling',
-  expired: 'Expired',
+  // Emergency rules can be renewed, and we often can't tell, so this says only that the limit passed.
+  expired: 'Its time limit passed',
 };
 
 /** "April 28, 2023" from "2023-04-28". */

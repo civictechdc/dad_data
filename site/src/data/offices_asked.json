@@ -1,0 +1,5 @@
+{
+  "about": "Allowlist of counties whose election office has been asked about a finding's number. Add a county FIPS once its office has been asked; unlisted counties disclose that we have not asked yet.",
+  "asOf": "2026-12-29",
+  "countyFips": []
+}

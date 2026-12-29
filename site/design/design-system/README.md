@@ -15,9 +15,9 @@ There is one version of every page, written plainly enough for the first group a
 
 ## Principles
 
-1. **Ask in the reader's words. Answer in ours.** Headings are the questions a reader would ask ("How sure are we?"). Findings are plain statements that answer them, never questions. Tools keep plain labels (Export, Years).
-2. **Agreement, not alarm.** Findings are ranked by how many separate records point the same way ("4 of 5 checks agree"), not by the most shocking number.
-3. **Say what we know, how sure we are, and what we can't tell.** Every finding has "How sure are we?" and "What don't we know?". Neither is ever cut for space.
+1. **Ask in the reader's words. Answer in ours.** Headings are the questions a reader would ask ("What did we check?"). Findings are plain statements that answer them, never questions. Tools keep plain labels (Export, Years).
+2. **Agreement, not alarm.** Findings are ranked by how many checks point the same way ("4 of 5 checks agree", or "4 checks agree, 1 has no data"), not by the most shocking number.
+3. **Say what we know, how sure we are, and what we can't tell.** Every finding has "What did we check?" and "What don't we know?". Neither is ever cut for space.
 4. **Describe what happened, not why.** "After", "where", "the same year". Never "because", "caused" or "led to" unless a study shows it.
 5. **Every comparison names what it's compared with.** "Higher than similar counties", never just "high".
 6. **Blank is not zero.** Missing answers lower the reporting score; they are never counted as zero in a rate.

@@ -8,6 +8,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { StateMultiplesGrid } from '../client/components/Charts.js';
 import { DataPanels } from '../client/components/DataPanels.js';
 import { buildCoreStoreFromTables, type CoreStoreTableInputs } from './data-service.js';
+import { isListed } from './finding-rules.js';
 import { buildMissingFinding } from './reporting.js';
 import { motorVehiclePanels, reportingTrendPanels } from './survey-series.js';
 
@@ -145,7 +146,7 @@ test('a longer survey never reads as a fall in the finding about missing answers
   assert.match(description, /on the 31 main questions that every survey asked/);
   assert.match(finding.seriesDescription!, /We leave newer ones out/);
   // The score itself still counts every main question of its year.
-  assert.match(finding.title, /^3 states left more than a fifth of the federal election survey's main questions unanswered in 2024$/);
+  assert.match(finding.title, /^3 states left more than a fifth of the 2024 federal election survey's main questions unanswered$/);
 });
 
 test('a state without a score on the same questions is not compared by its score on all of them', () => {
@@ -172,21 +173,23 @@ test('a state without a score on the same questions is not compared by its score
   assert.match(description, /on the 31 main questions that every survey asked/);
 });
 
-test('a missing score on the same questions never helps to publish the finding', () => {
-  // Two checks have to agree. The states' own scores do, and there are no county scores or known errors, so the election before decides.
+test('a missing score on the same questions never counts as a check that agrees', () => {
+  // The states' own scores are what the title counts, so only the election before can agree or not.
   const findingWith = (...states: Array<[state: State, before: number | null, now: number | null]>) => buildMissingFinding(storeWith({
     scoreState: states.flatMap(([State_Abbr]) => [2022, 2024].map((Year) => ({ Year, State_Abbr, reported_of_applicable_share: 0.6 }))),
     reportingTrend: states.flatMap(([abbr, before, now]) => [trendRow('every_survey', 2022, abbr, 0.6, 0, before), trendRow('every_survey', 2024, abbr, 0.6, 0, now)]),
   }));
   const [iowa, alabama, georgia]: Array<Parameters<typeof findingWith>[0]> = [['IA', 0.7, 0.6], ['AL', 0.7, 0.6], ['GA', 0.9, 0.6]];
   const published = findingWith(iowa!, alabama!, georgia!)!;
-  assert.deepEqual([published.checksAgree, published.checks.map((c) => c.verdict)], [2, ['agrees', 'no_data', 'agrees', 'differs']]);
-  assert.equal(published.checks[2]!.plainSummary, '2 of these 3 states were below 80 in both 2022 and 2024, on the questions that every survey asked.');
+  assert.deepEqual([published.checksAgree, published.checks.map((c) => c.verdict), published.basis.map((b) => b.id)], [1, ['agrees'], ['state-score']]);
+  assert.equal(published.checks[0]!.plainSummary, '2 of these 3 states were below 80 in both 2022 and 2024, on the questions that every survey asked.');
   // Without Alabama's score of now, or with one that isn't low on those questions, Iowa alone agrees. The same with no other state, or without Iowa.
   for (const now of [null, 0.85]) {
-    for (const states of [[iowa!, georgia!], [iowa!], []]) assert.equal(findingWith(...states, ['AL', 0.7, now]), null, `${now} next to ${states.length}`);
+    for (const states of [[iowa!, georgia!], [iowa!], []]) assert.equal(findingWith(...states, ['AL', 0.7, now])?.checksAgree ?? 0, 0, `${now} next to ${states.length}`);
   }
-  assert.equal(findingWith(iowa!, ['AL', null, 0.6]), null, 'no score of the election before');
+  assert.equal(findingWith(iowa!, ['AL', null, 0.6])!.checksAgree, 0, 'no score of the election before');
+  // One check is never enough to list a pattern.
+  assert.equal(isListed(published), false);
 });
 
 test("a state's comparison comes from its own scores on the same questions, whatever other states have", () => {

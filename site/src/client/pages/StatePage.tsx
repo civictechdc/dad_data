@@ -1,3 +1,4 @@
+import { withArticle } from '../../place-name';
 import React, { useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
@@ -175,12 +176,13 @@ export function StatePage({ initialData = null }: { initialData?: StateDetailRes
       <div className="dd-container py-10 space-y-12">
         <section aria-labelledby="state-findings-heading">
           <h2 id="state-findings-heading" className="font-serif text-[28px] font-semibold m-0 mb-2">
-            What stands out in {data.stateName}?
+            What stands out in {withArticle(data.stateName)}?
           </h2>
+          {data.findingsNote && <p className="text-[15px] text-[var(--ink-soft)] m-0 mb-2">{data.findingsNote}</p>}
           {data.findings.length > 0 ? (
             <>
               <p className="text-[15px] text-[var(--ink-soft)] m-0 mb-5">
-                Ranked by how many checks agree.{' '}
+                {data.findings.length > 1 && 'Ranked by how many checks agree. '}
                 <Link to="/how-we-know" className="text-[var(--blue)] underline">
                   How this works
                 </Link>
@@ -193,8 +195,8 @@ export function StatePage({ initialData = null }: { initialData?: StateDetailRes
             </>
           ) : (
             <p className="text-[15px] text-[var(--ink-soft)] m-0">
-              No county here reached our front page. That takes an unusual number and several checks
-              that point the same way. You can still compare every county below.
+              A listing takes an unusual number and more than half of its checks pointing the same way. You can
+              still compare every county below.
             </p>
           )}
         </section>
@@ -202,7 +204,7 @@ export function StatePage({ initialData = null }: { initialData?: StateDetailRes
         {/* How this state compares */}
         <section aria-labelledby="state-measures-heading">
           <h2 id="state-measures-heading" className="font-serif text-[28px] font-semibold m-0 mb-2">
-            How does {data.stateName} compare in {data.year}?
+            How does {withArticle(data.stateName)} compare in {data.year}?
           </h2>
           <p className="text-[15px] text-[var(--ink-soft)] m-0 mb-5">
             The shaded bar is where the middle half of states fall. The line is the typical state.

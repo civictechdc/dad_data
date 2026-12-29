@@ -1,0 +1,44 @@
+/**
+ * What counts as a check, which findings are listed, and in what order. The cut-offs are in finding-parts.ts.
+ * No network and no pages here. Used by findings.ts (counties) and pattern-findings.ts (states).
+ */
+import type { CoreStore } from './core-store.js';
+import { FINDING_RULES } from './finding-parts.js';
+import { buildStateReportingSummary } from './reporting.js';
+import type { FindingDetail } from './types.js';
+
+export * from './finding-parts.js';
+
+export const stateNameOf = (store: CoreStore, abbr: string) => store.statesByAbbr.get(abbr)?.name ?? abbr;
+
+/**
+ * A finding is listed only if more than half of its checks agree, and a pattern also needs two. The rest keep
+ * a page, because "the records disagree" is an answer too, but they are never counted or shown as something
+ * that stands out.
+ */
+export function isListed(f: Pick<FindingDetail, 'kind' | 'checksAgree' | 'checksTotal'>): boolean {
+  return f.checksAgree * 2 > f.checksTotal && (f.kind === 'place' || f.checksAgree >= FINDING_RULES.minPatternChecks);
+}
+
+/** Most agreeing checks first, then the larger share. Counties then go by distance from similar ones, patterns by how many states they name. */
+export function byChecks(a: FindingDetail, b: FindingDetail): number {
+  const share = (f: FindingDetail) => (f.checksTotal > 0 ? f.checksAgree / f.checksTotal : 0);
+  return (
+    b.checksAgree - a.checksAgree ||
+    share(b) - share(a) ||
+    Math.abs(b.zScore ?? 0) - Math.abs(a.zScore ?? 0) ||
+    b.statesNamed.length - a.statesNamed.length
+  );
+}
+
+/** What a state's page says above its findings. Null when a county finding is there to speak for itself. */
+export function findingsNote(store: CoreStore, stateAbbr: string, year: number): string | null {
+  if (store.findings.some((f) => f.kind === 'place' && f.stateAbbr === stateAbbr)) return null;
+  const lowest = year === store.latestYear ? buildStateReportingSummary(store, year).lowestState : null;
+  return [
+    lowest?.stateAbbr === stateAbbr ? `No state answered a smaller share of the federal survey in ${year}.` : '',
+    'No single county here is on our findings list.',
+  ]
+    .filter(Boolean)
+    .join(' ');
+}

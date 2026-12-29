@@ -25,8 +25,20 @@ export function capitalize(s: string): string {
 }
 
 /** "about 1 in every 100 mail ballots", or "no mail ballots" for a rate of zero. */
-export function shareOf(rate: number, plural: string): string {
-  return rate === 0 ? `no ${plural}` : `${perHundred(rate)} ${plural}`;
+export function shareOf(rate: number, plural: string, nextTo: number | null = null): string {
+  if (rate === 0) return `no ${plural}`;
+  return `${needSameBase(rate, nextTo) ? `about ${(rate * 100).toFixed(1)} in every 100` : perHundred(rate)} ${plural}`;
+}
+
+/** "7 in 1,000" next to "1.2 in 100" reads as the larger number, so a pair like that is said per 100. */
+function needSameBase(a: number, b: number | null): boolean {
+  const base = (rate: number) => perHundredShort(rate).split(' in ')[1];
+  return b !== null && Math.min(a, b) >= 0.0005 && base(a) !== base(b);
+}
+
+/** perHundredShort, on the same base as the number it stands next to. */
+export function perHundredNextTo(rate: number, nextTo: number): string {
+  return needSameBase(rate, nextTo) ? `${(rate * 100).toFixed(1)} in 100` : perHundredShort(rate);
 }
 
 /** Compares a number with a typical one, e.g. "about 2.5 times". Null when it is too close to say so. */

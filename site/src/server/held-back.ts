@@ -207,7 +207,7 @@ export const COUNT_WORDS: Record<HeldCount, string> = {
   mail: 'mail ballots',
   polling: 'polling places',
   active: 'active registered voters',
-  removed_not_voting: 'people taken off the voter list for not voting',
+  removed_not_voting: 'people taken off the voter list after no reply and no vote',
   mail_sent: 'mail ballots sent out',
   drop_boxes: 'drop boxes',
   provisional: 'rejected provisional ballots',
