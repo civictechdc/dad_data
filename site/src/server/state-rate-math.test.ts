@@ -65,20 +65,31 @@ test('only places that gave both numbers are in either sum of a ratio', () => {
 });
 
 test("a state's voters per poll worker divides by the workers of offices that gave both numbers", () => {
-  // The first county has 1,000 voters for 10 workers. Its second office gave 10 more workers and no voters.
-  const store = alabama(2024, [
-    { FIPSCode: '0100100000', turnout_tot: 1000, turnout_ed: 900, turnout_ev: 100, pworker_tot: 10 },
-    { FIPSCode: '0100100001', turnout_tot: 400, turnout_ed: null, turnout_ev: null, pworker_tot: 10 },
-    { FIPSCode: '0100300000', turnout_tot: 500, turnout_ed: 500, turnout_ev: null, pworker_tot: 10 },
-  ], { mart4: [['01001', 1400, 20, 100], ['01003', 500, 10, 50]].map(([fips, ballots, workers, ratio]) => ({ Year: 2024, State_Abbr: 'AL', county_fips_2022: fips, eavs_turnout_tot: ballots, eavs_pworker_tot: workers, eavs_voters_per_pollworker: ratio })) });
-  const { value, numerator, denominator, spread } = computeStateMetric(store, 'AL', 2024, 'voters_per_pollworker');
-  assert.deepEqual([value, numerator, denominator, spread!.places], [75, 1500, 20, 2]);
-  assert.equal(store.countyYearMap.get('2024:01001')!.pollWorkers, 20, 'the county page still shows all of its workers');
+  // The first county's offices each have 100 voters for a worker, so its 100 doesn't tell whether the second one is behind it.
+  const state = (second: Record<string, number | null>, code?: number) => {
+    const store = alabama(2024, [
+      { FIPSCode: '0100100000', turnout_tot: 1000, turnout_ed: 900, turnout_ev: 100, pworker_tot: 10 },
+      { FIPSCode: '0100100001', turnout_tot: 1000, turnout_ed: 1000, pworker_tot: 10, ...second },
+      { FIPSCode: '0100300000', turnout_tot: 500, turnout_ed: 500, turnout_ev: 0, pworker_tot: 10 },
+    ], {
+      mart4: [['01001', 2000, 20, 100], ['01003', 500, 10, 50]].map(([fips, ballots, workers, ratio]) => ({ Year: 2024, State_Abbr: 'AL', county_fips_2022: fips, eavs_turnout_tot: ballots, eavs_pworker_tot: workers, eavs_voters_per_pollworker: ratio })),
+      answerCodes: code === undefined ? [] : [{ eavs_row_id: '2024|AL|0100100001|OFFICE 0100100001|1', turnout_ev: code }],
+    });
+    assert.equal(store.countyYearMap.get('2024:01001')!.pollWorkers, 20, 'the county page still shows all of its workers');
+    const { value, numerator, denominator, spread } = computeStateMetric(store, 'AL', 2024, 'voters_per_pollworker');
+    return [value, numerator, denominator, spread!.places];
+  };
+  // Its early voters are unknown, whether or not it said so (-99). Taking them as none would give 2,500 / 30 = 83.33.
+  for (const found of [state({ turnout_ev: null }), state({ turnout_ev: null }, -99), state({ turnout_ev: -99 }), state({ turnout_ed: null, turnout_ev: null })]) {
+    assert.deepEqual(found, [75, 1500, 20, 2]);
+  }
+  // It has none only where it said that the question doesn't apply (-88), or was told to skip it (-77).
+  for (const code of [-88, -77]) assert.deepEqual(state({ turnout_ev: null }, code), [2500 / 30, 2500, 30, 2]);
 
   // Offices whose numbers don't give the table's ratio can't say what it divides by.
-  assert.equal(workersWithVoters([{ pollWorkers: 10, electionDay: 1000 }], 100), 10);
-  assert.equal(workersWithVoters([{ pollWorkers: 10, electionDay: 900 }], 100), null);
-  assert.equal(workersWithVoters([{ pollWorkers: 10, electionDay: null, earlyVoting: null }], 100), null);
+  assert.equal(workersWithVoters([{ pollWorkers: 10, electionDay: 1000, earlyVoting: 0 }], 100), 10);
+  assert.equal(workersWithVoters([{ pollWorkers: 10, electionDay: 900, earlyVoting: 0 }], 100), null);
+  assert.equal(workersWithVoters([{ pollWorkers: 10, electionDay: null, earlyVoting: 1000 }], 100), null);
 });
 
 /** A state whose offices with a rate have `share` of its voters. The others are ten counties of the same size. */

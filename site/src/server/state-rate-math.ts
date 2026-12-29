@@ -3,7 +3,7 @@
 // browser. `offices.ts` adds up survey offices with it, and `core-store.ts` the ratios that the tables give per county.
 
 import { computeQuantiles } from './analytics.js';
-import type { Metric, Missing, OfficeCounts, RateKey } from './offices.js';
+import type { Metric, Missing, Office, OfficeCounts, RateKey } from './offices.js';
 
 export type Area = 'county' | 'state';
 /** What runs elections in a state, and so what its rate is added up from. */
@@ -116,14 +116,17 @@ export function ratioOf(value: number | null, base: number | null, missing: Miss
 
 /**
  * The poll workers that a county's voters per poll worker divides by: the ones of offices that also said how many people
- * voted in person. The answer tables give the ratio and all of the county's workers, so the offices give these. Null where
- * their numbers don't come to the table's ratio.
+ * voted in person. A blank for Election Day or early voting is none only where the office said that the question doesn't
+ * apply, as in `answers/tables/in_person_voters.sql`. The answer tables give the ratio and all of the county's workers, so
+ * the offices give these. Null where their numbers don't come to the table's ratio.
  */
-export function workersWithVoters(offices: Iterable<Pick<OfficeCounts, 'pollWorkers' | 'electionDay' | 'earlyVoting'>>, ratio: number): number | null {
+export function workersWithVoters(offices: Iterable<Pick<Office, 'pollWorkers' | 'electionDay' | 'earlyVoting' | 'notApplicable'>>, ratio: number): number | null {
   let [voters, workers] = [0, 0];
   for (const o of offices) {
-    if (o.pollWorkers == null || (o.electionDay == null && o.earlyVoting == null)) continue;
-    [voters, workers] = [voters + (o.electionDay ?? 0) + (o.earlyVoting ?? 0), workers + o.pollWorkers];
+    const votersBy = (way: 'electionDay' | 'earlyVoting') => o[way] ?? (o.notApplicable?.has(way) ? 0 : null);
+    const [onDay, early] = [votersBy('electionDay'), votersBy('earlyVoting')];
+    if (o.pollWorkers == null || onDay === null || early === null) continue;
+    [voters, workers] = [voters + onDay + early, workers + o.pollWorkers];
   }
   return workers && Math.abs(voters / workers - ratio) <= ratio / 1000 ? workers : null;
 }
