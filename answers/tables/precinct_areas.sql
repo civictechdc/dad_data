@@ -4,7 +4,7 @@ SELECT w."Year", w."State_Abbr", coalesce(w.county_fips_2022, '') AS county_fips
        district_code(d.cd_geoid) AS cd_geoid,
        sum(w.block_vap_2020 * w.block_to_precinct_weight) AS adults,
        bool_or(w.das_small_area_risk_flag AND w.block_vap_2020 * w.block_to_precinct_weight > 0) IS TRUE AS is_small,
-       min(w.race_taxonomy_vintage) AS race_vintage
+       shared_race_list(min(coalesce(w.race_taxonomy_vintage, 'not stated')), max(coalesce(w.race_taxonomy_vintage, 'not stated'))) AS race_vintage
 -- The left side of a join has to fit in memory, so the short lists come first.
 FROM (SELECT CAST(block_geoid_2020 AS BIGINT) AS block, cd_geoid FROM census_block_districts WHERE congress = 120) d
 RIGHT JOIN (

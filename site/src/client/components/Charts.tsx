@@ -13,7 +13,7 @@ import { chartHeight, labelFits, logTicks, rangeTicks, useChartWidth, zeroAxis }
 import { SortableTable } from './SortableTable';
 
 /** A mark on an axis, with only the decimals that its step needs. */
-function formatTick(v: number, unit: string): string {
+export function formatTick(v: number, unit: string): string {
   const trim = (n: number) => String(Number(n.toFixed(2)));
   if (unit === 'percent' || unit === 'score') return `${trim(v * 100)}%`;
   if (unit === 'points') return trim(v * 100);
@@ -22,12 +22,9 @@ function formatTick(v: number, unit: string): string {
   return Number(v.toFixed(2)).toLocaleString('en-US');
 }
 
-export function formatPartialCoverageLabel(partialCoverage: number | null | undefined): string | null {
-  if (partialCoverage === null || partialCoverage === undefined || !Number.isFinite(partialCoverage)) {
-    return null;
-  }
-  return `Covers ~${Math.round(partialCoverage * 100)}% of voters`;
-}
+export const formatPartialCoverageLabel = (share: number | null | undefined): string | null =>
+  Number.isFinite(share) ? `Covers ~${Math.round(share! * 100)}% of voters` : null;
+const PARTIAL_LEGEND = 'Covers only part of the voters';
 
 // ============================================================================
 // 1) BandChart — Place time series against shaded peer IQR band
@@ -125,7 +122,7 @@ export function BandChart({
         {hasPartial && (
           <span className="inline-flex items-center gap-2 text-[var(--orange-deep)]">
             <span className="inline-block w-3 h-3 rounded-full border-2 border-dashed border-[var(--orange)]" aria-hidden="true" />
-            Under 95% of voters covered
+            {PARTIAL_LEGEND}
           </span>
         )}
       </div>
@@ -559,7 +556,7 @@ export function StateTileMap({
               >
                 *
               </span>
-              * Under 95% of voters covered
+              * {PARTIAL_LEGEND}
             </span>
           )}
         </div>
@@ -813,6 +810,9 @@ export function ReportingBarsChart({
 // ============================================================================
 // 5) MeasureRangeBar — Visual peer-band dot plot for State & County rows
 // ============================================================================
+export const statusColor = (status: PeerStatus): string =>
+  status === 'higher' ? 'var(--orange)' : status === 'lower' ? 'var(--blue)' : 'var(--ink)';
+
 export function MeasureRangeBar({
   value,
   low,
@@ -853,12 +853,7 @@ export function MeasureRangeBar({
     ) * 1.15;
   const pctNum = (v: number) => Math.max(2, Math.min(98, (v / hi) * 100));
   const pct = (v: number) => `${pctNum(v)}%`;
-  const dotColor =
-    status === 'higher'
-      ? 'var(--orange)'
-      : status === 'lower'
-        ? 'var(--blue)'
-        : 'var(--ink)';
+  const dotColor = statusColor(status);
   const isPartial = partialCoverage !== null && partialCoverage !== undefined;
 
   const boundLo = hasBounds ? Math.min(low, high) : null;
@@ -1007,7 +1002,7 @@ export function ScatterPlot({
           {hasPartial && (
             <span className="inline-flex items-center gap-1.5 text-[var(--orange-deep)]">
               <span className="w-3 h-3 rounded-full border border-dashed border-[var(--orange-deep)] inline-block" aria-hidden="true" />
-              Under 95% covered
+              {PARTIAL_LEGEND}
             </span>
           )}
         </div>
@@ -1200,20 +1195,20 @@ export function StateMultiplesGrid({ section }: { section: StateMultiplesSection
                     {item.stateName}
                   </span>
                   <span className="font-mono-data text-[12px] font-semibold text-[var(--ink)] shrink-0">
-                    {item.formattedAfter}
+                    {item.headline ?? item.formattedAfter}
                   </span>
                 </div>
 
-                <div className="mb-2">
+                {item.tag && <div className="mb-2">
                   <span
                     className="inline-block font-mono-data text-[12px] font-semibold tracking-wide px-1.5 py-0.5 rounded"
                     style={{ backgroundColor: tagBg, color: tagFg }}
                   >
                     {item.tag}
                   </span>
-                </div>
+                </div>}
 
-                <svg
+                {validPts.length > 0 && <svg
                   viewBox={`0 0 ${W} ${H}`}
                   role="img"
                   aria-label={`${item.stateName}: ${item.tag.toLowerCase()}, ${item.formattedBefore} to ${item.formattedAfter}`}
@@ -1284,13 +1279,13 @@ export function StateMultiplesGrid({ section }: { section: StateMultiplesSection
                   >
                     {maxYear}
                   </text>
-                </svg>
+                </svg>}
               </div>
 
-              <div className="font-mono-data text-[12px] text-[var(--ink-muted)] pt-2 mt-1 border-t border-[var(--line)] flex justify-between gap-2">
+              {validPts.length > 0 && <div className="font-mono-data text-[12px] text-[var(--ink-muted)] pt-2 mt-1 border-t border-[var(--line)] flex justify-between gap-2">
                 <span>Before: {item.formattedBefore}</span>
                 <span>Latest: {item.formattedAfter}</span>
-              </div>
+              </div>}
             </Link>
           );
         })}

@@ -99,10 +99,8 @@ test('missing data question & finding exclude territories consistently (50 state
   const below80Kpi = missing.kpis.find((k) => k.label === 'States below 80%');
   assert.ok(below80Kpi);
   assert.equal(below80Kpi.value, `${home.reportingSummary.statesBelow80} states`);
-  // 2022 50-states+DC median is ~0.8707 vs 0.8663 with territories
-  const pt2022 = finding.series.find((s) => s.year === 2022);
-  assert.ok(pt2022 && pt2022.value !== null && pt2022.value > 0.869, `expected 50+DC 2022 median >0.869, got ${pt2022?.value}`);
-  assert.ok(finding.seriesLabel && /median/i.test(finding.seriesLabel));
+  assert.equal(finding.peerCount, 51);
+  assert.equal(Math.round(finding.value! * 1000) / 10, home.reportingSummary.medianPct);
 });
 
 test('equipment question RLA count aligns with authorized-or-required statute panel and excludes territories from breakdown', async () => {
@@ -359,19 +357,33 @@ test('Data list takes layers, descriptions and columns from the catalog, never f
   }
 });
 
-test('A state gets no number when its reporting counties hold under half its voters, and a note when some are missing', async () => {
+test('A state gets no number when its reporting counties hold under 80% of its voters, a note up to 85%, and nothing to say above that', async () => {
   const state = async (abbr: string, year: number, measure: string) =>
     (await getAllStatesSummary(year, measure)).tileMap.states.find((s) => s.stateAbbr === abbr)!;
-  // Four of Utah's 29 counties reported both voter-list numbers for 2024.
-  const purge = await state('UT', 2024, 'purge_rate');
-  assert.equal(purge.value, null);
-  assert.equal(purge.level, 0);
-  assert.equal(purge.formattedValue, 'Too few reported');
-  const mail = await state('UT', 2024, 'mail_rejection_rate');
-  assert.ok(mail.value !== null && mail.partialCoverage! > 0.5 && mail.partialCoverage! < 0.95);
-  // Two Wisconsin cities have codes that look like a whole state's.
+  // Four of Utah's 29 counties reported both voter-list numbers for 2024, and ones with 62% of its voters both mail numbers.
+  for (const measure of ['purge_rate', 'mail_rejection_rate']) {
+    const utah = await state('UT', 2024, measure);
+    assert.deepEqual([utah.value, utah.level, utah.partialCoverage], [null, 0, null], measure);
+    assert.equal(utah.formattedValue, 'Not enough counties reported to show a state rate');
+  }
+  const arizona = await state('AZ', 2024, 'mail_rejection_rate');
+  assert.ok(arizona.value !== null && arizona.partialCoverage! >= 0.8 && arizona.partialCoverage! < 0.85);
+  // Two Wisconsin cities have codes that look like a whole state's. The rest cover enough to say nothing.
   const wiUocava = await state('WI', 2022, 'uocava_rejection_rate');
-  assert.ok(wiUocava.value !== null && wiUocava.partialCoverage! > 0.5 && wiUocava.partialCoverage! < 0.95);
+  assert.ok(wiUocava.value !== null && wiUocava.partialCoverage === null);
+});
+
+test("A state's ratios add up its counties, so the largest count as much as their voters", async () => {
+  const line = async (abbr: string, key: string) => (await getStateDetail(abbr, 2024))!.measures.find((m) => m.key === key)!;
+  // Texas has many small counties with few voters per poll worker. New York City has more workers per voter than upstate.
+  const [texas, newYork] = [await line('TX', 'voters_per_pollworker'), await line('NY', 'voters_per_pollworker')];
+  assert.ok(Math.abs(texas.value! - 254) < 1 && Math.abs(newYork.value! - 88.3) < 0.5, `${texas.value} ${newYork.value}`);
+  assert.equal(texas.value, texas.numerator! / texas.denominator!);
+  const middle = (m: typeof texas) => Number(m.data!.find((l) => l.label === 'Middle county')!.value);
+  assert.deepEqual([middle(texas), middle(newYork)], [168, 123]);
+  assert.equal(texas.spread!.label, 'Typical county range (middle half of offices)');
+  assert.match(texas.data!.map((l) => l.label).join('|'), /Middle half of counties \(IQR\)/);
+  assert.doesNotMatch(texas.plainSentence, /IQR|OMB/);
 });
 
 test('getExploreData keeps the asked level and names the levels that have numbers', async () => {

@@ -13,15 +13,15 @@ import type {
   QuestionDetailResponse,
   SearchResponse,
   StateDetailResponse,
-  StateTileDatum,
+  StateTileMapData,
   TableCorrectionSummary,
   TableDetailResponse,
-  TableSummary,
   TopicDetailResponse,
   ZipAreaResponse,
   ZipPlace,
   TownDetailResponse,
 } from '../server/types';
+import { EITHER_BASIS, readTurnoutKpis, type WithBasis } from '../server/turnout';
 import type { WaitTimesPayload } from '../server/wait-times';
 import { fetchJson } from './transport';
 
@@ -34,15 +34,10 @@ export interface AllStatesSummaryResponse {
   measureOptions: MeasureOption[];
   yearSpan: string;
   countyCount: number;
-  tileMap: {
-    measureKey: string;
-    measureLabel: string;
-    year: number;
-    unit: string;
-    legend: Array<{ level: number; label: string }>;
-    states: StateTileDatum[];
-  };
-  states: Array<{
+  /** Whose turnout the states' rates are. */
+  turnoutLabel: string;
+  tileMap: StateTileMapData;
+  states: Array<WithBasis & {
     stateAbbr: string;
     stateName: string;
     registeredVoters: number | null;
@@ -122,6 +117,7 @@ export interface MethodPayload {
     placeMinimums: { mailBallots: number; registeredVoters: number; votesCast: number; pollingPlaces: number };
     lowReportingPct: number;
     minWaitAnswers: number;
+    minCases: number;
     placesNow: number;
     patternsNow: number;
   };
@@ -146,6 +142,11 @@ export interface ExploreQueryParams {
   page?: number;
   pageSize?: number;
 }
+
+// The static site's answers keep their address from one version to the next, so a page can get one that an older version
+// saved. That one doesn't say whose turnout a rate is, and has no second rate to compare with.
+export const readAllStates = (saved: AllStatesSummaryResponse): AllStatesSummaryResponse => ({ ...saved, turnoutLabel: saved.turnoutLabel ?? `Turnout of ${EITHER_BASIS}` });
+export const readStateDetail = (saved: StateDetailResponse): StateDetailResponse => ({ ...saved, kpis: readTurnoutKpis(saved.kpis), turnouts: saved.turnouts ?? [] });
 
 export type ZipLookup = ZipPlace & Pick<ZipAreaResponse, 'electionMail'>;
 
@@ -211,7 +212,7 @@ export const api = {
     if (year !== undefined) sp.set('year', String(year));
     if (measure) sp.set('measure', measure);
     const qs = sp.toString();
-    return fetchJson<AllStatesSummaryResponse>(`/api/places/states${qs ? `?${qs}` : ''}`);
+    return fetchJson<AllStatesSummaryResponse>(`/api/places/states${qs ? `?${qs}` : ''}`).then(readAllStates);
   },
 
   getStateDetail(
@@ -225,7 +226,7 @@ export const api = {
     const qs = sp.toString();
     return fetchJson<StateDetailResponse>(
       `/api/places/state/${encodeURIComponent(stateAbbr)}${qs ? `?${qs}` : ''}`,
-    );
+    ).then(readStateDetail);
   },
 
   /** Null for a number that isn't a ZIP code we know. */

@@ -18,6 +18,7 @@ import {
   type VendorPaymentInputRow,
 } from '../../server/county-press-kit';
 import { countyPath, statePath } from '../../places';
+import { useArrowKeys } from '../arrow-keys';
 import { SortableTable } from './SortableTable';
 import { useCopy } from '../use-copy';
 
@@ -392,7 +393,6 @@ export function VendorLedger({ rows, portalCount, grantLinks = [], courtCases = 
 
   const [mobileTab, setMobileTab] = useState<'cash' | 'ceiling'>('cash');
   const isMobileTabs = useIsMobileTabViewport(639);
-  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const model = useMemo(() => buildVendorLedger(rows, portalCount), [rows, portalCount]);
 
   const tabIds: ReadonlyArray<{ id: 'cash' | 'ceiling'; label: string; controls: string }> = [
@@ -400,20 +400,7 @@ export function VendorLedger({ rows, portalCount, grantLinks = [], courtCases = 
     { id: 'ceiling', label: 'Contract maximums', controls: ceilingPanelId },
   ];
 
-  const handleTabKeyDown = (e: React.KeyboardEvent, idx: number) => {
-    let next = idx;
-    if (e.key === 'ArrowRight') next = (idx + 1) % tabIds.length;
-    else if (e.key === 'ArrowLeft') next = (idx - 1 + tabIds.length) % tabIds.length;
-    else if (e.key === 'Home') next = 0;
-    else if (e.key === 'End') next = tabIds.length - 1;
-    else return;
-    e.preventDefault();
-    const target = tabIds[next];
-    if (target) {
-      setMobileTab(target.id);
-      tabRefs.current[next]?.focus();
-    }
-  };
+  const arrowKeys = useArrowKeys(tabIds.length, (i) => setMobileTab(tabIds[i]!.id));
 
   return (
     <section
@@ -446,9 +433,7 @@ export function VendorLedger({ rows, portalCount, grantLinks = [], courtCases = 
           return (
             <button
               key={t.id}
-              ref={(el) => {
-                tabRefs.current[idx] = el;
-              }}
+              {...arrowKeys(idx)}
               id={`${uid}-tab-${t.id}`}
               type="button"
               role="tab"
@@ -456,7 +441,6 @@ export function VendorLedger({ rows, portalCount, grantLinks = [], courtCases = 
               aria-controls={t.controls}
               tabIndex={selected ? 0 : -1}
               onClick={() => setMobileTab(t.id)}
-              onKeyDown={(e) => handleTabKeyDown(e, idx)}
               className={`dd-btn flex-1 min-h-[44px] text-[13px] ${selected ? 'dd-btn-primary' : 'dd-btn-secondary'}`}
             >
               {t.label}

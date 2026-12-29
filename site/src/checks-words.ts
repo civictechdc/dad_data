@@ -9,4 +9,6 @@ export function checksWords(f: { checksAgree: number; checksTotal: number; check
 
 /** What a page says instead when it is kept but not on the list, so that "1 of 1" can't read as a perfect score. */
 export const notListedWords = (f: { checksAgree: number; checksTotal: number; checksNoData: number }): string =>
-  `Not on our findings list: only ${f.checksTotal === 1 ? '1 check' : checksWords(f)}`;
+  `Not on our findings list: ${
+    f.checksNoData === f.checksTotal ? 'no check has enough data' : `only ${f.checksTotal === 1 ? '1 check' : checksWords(f)}`
+  }`;

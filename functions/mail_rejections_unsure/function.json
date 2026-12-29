@@ -1,0 +1,27 @@
+{
+  "name": "mail_rejections_unsure",
+  "version": "1",
+  "description": "Whether a place's mail ballot counts leave its share of rejected ballots unsure, because they contradict each other or more ballots came back than were sent. In 2020 Rhode Island gave its counted ballots as its sent ones, and its share still holds. Every table with this share asks this first, for each office, county or state that it uses.",
+  "kind": "scalar",
+  "expression": "impossible_mail(sent, returned, counted, rejected, voted) OR ((returned > sent) IS TRUE AND NOT counted_as_sent(year, state, sent, returned, counted, rejected))",
+  "arguments": [
+    {"name": "year", "type": "Int64"},
+    {"name": "state", "type": "Utf8"},
+    {"name": "sent", "type": "Float64"},
+    {"name": "returned", "type": "Float64"},
+    {"name": "counted", "type": "Float64"},
+    {"name": "rejected", "type": "Float64"},
+    {"name": "voted", "type": "Float64"}
+  ],
+  "returns": "Boolean",
+  "tests": [
+    {
+      "name": "contradictions, and more back than sent",
+      "arguments": [
+        [2024, "OH", 120, 100, 90, 10, 90], [2024, "OH", 120, 100, 100, 20, 100], [2024, "OH", 90, 100, 90, 10, 90], [2020, "RI", 90, 100, 90, 10, 90],
+        [2024, "OH", null, 100, 90, 10, null], [2024, "OH", null, null, null, null, null]
+      ],
+      "expected": [false, true, true, false, false, false]
+    }
+  ]
+}

@@ -1,7 +1,10 @@
 import type { CatalogPublisher } from './catalog.js';
 import type { HeldBack, HeldCount } from './held-back.js';
+import type { DataLine } from './show-data.js';
 import type { Missing } from './offices.js';
 import type { CountyPressKitProvenance } from './county-press-kit.js';
+import type { TrendView } from './survey-series.js';
+import type { TurnoutKpis, WithBasis } from './turnout.js';
 
 /** How a measure's value is written. `points` is a gap between two shares. */
 export type MeasureUnit =
@@ -127,7 +130,10 @@ export interface FindingCardSummary {
 export interface StateMultipleItem {
   stateAbbr: string;
   stateName: string;
+  /** The number beside the name, where it isn't the line's latest one. */
+  headline?: string;
   eventYear: number | null;
+  /** How its line moved, in a few words. Empty where the section's text says it for every state. */
   tag: string;
   tone: 'orange' | 'blue' | 'neutral';
   beforeValue: number | null;
@@ -261,7 +267,7 @@ export interface HomeSummaryResponse {
   };
 }
 
-export interface StateTileDatum {
+export interface StateTileDatum extends WithBasis {
   stateAbbr: string;
   stateName: string;
   value: number | null;
@@ -278,6 +284,8 @@ export interface StateTileDatum {
 export interface StateTileMapData {
   measureKey: string;
   measureLabel: string;
+  /** What the measure counts, in a sentence or two. */
+  description: string;
   year: number;
   unit: string;
   legend: Array<{ level: number; label: string }>;
@@ -294,6 +302,8 @@ export interface DataPanel {
   bars?: Array<{ label: string; value: number; formatted: string; to?: string }>;
   /** `sort` is the number behind a cell's text. `missing` marks a cell that says there is no value, so it sorts last. */
   table?: { columns: string[]; rows: Array<Array<{ text: string; to?: string; sort?: number | null; missing?: true }>> };
+  /** Lines over the years, and the ways to count that the reader can switch between. */
+  trend?: TrendView[];
   /** What the numbers leave out. */
   note?: string;
   link?: { label: string; to: string };
@@ -637,7 +647,7 @@ export interface UnusualNumbers {
 
 export type ChangeList = 'survey-changed-values' | 'survey-unanswered-numbers' | 'survey-inconsistent-numbers';
 
-export interface StateMeasureCompare {
+export interface StateMeasureCompare extends WithBasis {
   key: string;
   topicSlug: string;
   label: string;
@@ -660,6 +670,10 @@ export interface StateMeasureCompare {
   /** Share of the place's voters covered when some offices are missing (< 95%). */
   partialCoverage?: number | null;
   coverageNote?: string | null;
+  /** For a state's ratio: the range that the middle half of its counties or towns are in. */
+  spread?: DataLine | null;
+  /** What "Show the numbers" lists behind the number. */
+  data?: DataLine[];
   /** Distinguishes minor intra-county skips from material missing municipalities. */
   countyRollupCompletenessTier?: string | null;
 }
@@ -700,6 +714,7 @@ export interface VcuJurisdictionRow {
   purgeRate: number | null;
   nonvotingRemovalRate: number | null;
   votersPerPollworker: number | null;
+  pollWorkers: number | null;
   provRej: number | null;
   provRejPer1k: number | null;
   reportingPct?: number | null;
@@ -781,10 +796,9 @@ export interface StateDetailResponse {
   governanceBanner?: string | null;
   vcuAvailable?: boolean;
   vcuCount?: number;
-  kpis: {
+  kpis: TurnoutKpis & {
     registeredVoters: number | null;
     turnoutTotal: number | null;
-    turnoutRateCvap: number | null;
     shown: Record<string, string>;
     countyCount: number;
     reportingPct: number | null;
@@ -801,6 +815,8 @@ export interface StateDetailResponse {
   findingsNote: string | null;
   districts: DistrictSummary[];
   measures: StateMeasureCompare[];
+  /** Turnout of eligible citizens and of voting-age citizens, where the state has them. Two states can only be compared on the same one. */
+  turnouts: StateMeasureCompare[];
   findings: FindingCardSummary[];
   countyGrid: CountyGridTile[];
   furthestCounties: CountyGridTile[];
@@ -912,83 +928,7 @@ export interface CountyDetailResponse {
   }>;
 }
 
-export interface ExploreRow {
-  id: string;
-  name: string;
-  stateAbbr: string;
-  stateName: string;
-  countyFips: string | null;
-  primaryCountyFips?: string | null;
-  year: number;
-  value: number | null;
-  formattedValue: string;
-  compareValue: number | null;
-  formattedCompareValue: string | null;
-  peerMedian: number | null;
-  zScore: number | null;
-  wilsonLow: number | null;
-  wilsonHigh: number | null;
-  numerator: number | null;
-  denominator: number | null;
-  registeredVoters: number | null;
-  reportingPct: number | null;
-  measureCoverage: number;
-  status: PeerStatus;
-  statusLabel: string;
-  hasErrata: boolean;
-  /** Share of the place's voters covered when some offices are missing (< 95%). */
-  partialCoverage?: number | null;
-  coverageNote?: string | null;
-  countyRollupCompletenessTier?: string | null;
-  isStatisticalCountyRollup?: boolean;
-  isMultiCountyVcu?: boolean;
-  vcuAdminGrain?: string | null;
-}
-
-export type ExploreLevel = 'county' | 'state' | 'town';
-
-export interface ExploreResponse {
-  measureKey: string;
-  measureLabel: string;
-  measureUnit: MeasureUnit;
-  compareWithKey: string | null;
-  compareWithLabel: string | null;
-  compareWithUnit: MeasureUnit | null;
-  level: ExploreLevel;
-  /** When no place at this level has a number: the levels where the same year and filters do find some. */
-  otherLevels: Array<{ level: ExploreLevel; reportedCount: number }>;
-  townLevelAvailable?: boolean;
-  year: number;
-  availableYears: number[];
-  measureOptions: MeasureOption[];
-  minCoveragePct: number;
-  totalMatched: number;
-  reportedCount: number;
-  notReportedCount: number;
-  page: number;
-  pageSize: number;
-  sortBy: string;
-  sortDir: 'asc' | 'desc';
-  summary: {
-    median: number | null;
-    p25: number | null;
-    p75: number | null;
-    coveragePct: number;
-  };
-  rows: ExploreRow[];
-  scatterPoints: Array<{
-    id: string;
-    name: string;
-    stateAbbr: string;
-    countyFips: string | null;
-    x: number;
-    y: number;
-    status: PeerStatus;
-    size: number;
-    partialCoverage?: number | null;
-  }>;
-  stateMap: StateTileDatum[];
-}
+export type { ExploreLevel, ExploreResponse, ExploreRow } from './explore.js';
 
 export interface SearchResponse {
   query: string;

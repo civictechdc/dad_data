@@ -5,6 +5,7 @@
  * impossible-filing separation), `law-in-force-elections` deadline alignment, and validated outbound links.
  */
 import { cleanNumeric, hasBallotCuring } from './analytics.js';
+import { blankedNumbers } from './blanked-numbers.js';
 import { boolVal, is50StateOrDc, str, type CoreStore } from './core-store.js';
 import {
   buildCourtCaseUrl,
@@ -146,6 +147,13 @@ export async function buildTopicMailEssayInput(
     }
   }
 
+  // Where one office's mail ballots contradict each other, nobody knows how many came back to the whole county.
+  const contradicted = new Set(
+    [...store.officesByStateYear.values()].flat()
+      .filter((o) => o.year === store.latestYear && (o.rejected.has('mail_return_rate') || o.rejected.has('mail_rejection_rate')))
+      .map((o) => o.countyFips),
+  );
+
   const counties: CountyMailExposureRow[] = [];
   for (const r of rtoRows) {
     const abbr = str(r.State_Abbr).toUpperCase();
@@ -156,31 +164,11 @@ export async function buildTopicMailEssayInput(
     if (distanceMiles === null || rtoShare === null) continue;
 
     const rec = store.countyYearMap.get(`${store.latestYear}:${fips}`);
-    const mailBallotShare =
-      rec?.mailRet !== null &&
-      rec?.mailRet !== undefined &&
-      rec?.turnoutTot !== null &&
-      rec?.turnoutTot !== undefined &&
-      rec.turnoutTot > 0
-        ? Math.min(1, Math.max(0, rec.mailRet / rec.turnoutTot))
-        : 0;
+    const returned = contradicted.has(fips) ? null : (rec?.mailRet ?? null);
+    // As on the county's own page, a county without a share of rejected ballots has none of late ones.
+    const shareOfReturned = (rejected: number | null | undefined) =>
+      rec?.rates.mail_rejection_rate?.value != null && rejected != null && returned ? Math.min(1, rejected / returned) : null;
     const hasDropboxAccess = Boolean((rec?.dropboxes ?? 0) > 0 || (rec?.dropboxShare ?? 0) > 0);
-    const lateRejectionRate =
-      rec?.mailRejLate !== null &&
-      rec?.mailRejLate !== undefined &&
-      rec?.mailRet !== null &&
-      rec?.mailRet !== undefined &&
-      rec.mailRet > 0
-        ? Math.min(1, rec.mailRejLate / rec.mailRet)
-        : null;
-    const signatureMismatchRate =
-      rec?.mailRejMismatch !== null &&
-      rec?.mailRejMismatch !== undefined &&
-      rec?.mailRet !== null &&
-      rec?.mailRet !== undefined &&
-      rec.mailRet > 0
-        ? Math.min(1, rec.mailRejMismatch / rec.mailRet)
-        : null;
 
     counties.push({
       countyFips: fips,
@@ -189,12 +177,12 @@ export async function buildTopicMailEssayInput(
       zipPrefixes: [...(zipPrefixesByFips.get(fips) ?? [])].sort(),
       distanceMiles,
       rtoGt50MiShare: rtoShare,
-      mailBallotShare,
+      mailBallotShare: returned !== null && rec?.turnoutTot ? Math.min(1, returned / rec.turnoutTot) : null,
       hasDropboxAccess,
       deadlineRule: deadlines.get(abbr) ?? 'receipt',
-      lateRejectionRate,
-      signatureMismatchRate,
-      mailReturned: rec?.mailRet ?? null,
+      lateRejectionRate: shareOfReturned(rec?.mailRejLate),
+      signatureMismatchRate: shareOfReturned(rec?.mailRejMismatch),
+      mailReturned: returned,
     });
   }
 
@@ -290,84 +278,7 @@ function classifyEricGroup(store: CoreStore, stateAbbr: string): EricGroup {
   return joinedBy2024 ? 'eric_stayed' : 'never_eric';
 }
 
-type NoticeField = 'regist_tot' | 'confnotc_tot' | 'confnotc_unret' | 'remov_moved';
-const TRACKED_NOTICE_FIELDS: readonly NoticeField[] = [
-  'regist_tot',
-  'confnotc_tot',
-  'confnotc_unret',
-  'remov_moved',
-];
-
-const patternCovers = (pattern: string, col: string) =>
-  pattern.endsWith('*') ? col.startsWith(pattern.slice(0, -1)) : pattern === col;
-
-interface CorrectionBlankIndex {
-  readonly rowByFips: Map<string, Set<NoticeField>>;
-  readonly rowByName: Map<string, Set<NoticeField>>;
-  readonly countyTotal: Map<string, Set<NoticeField>>;
-  readonly stateTotal: Map<string, Set<NoticeField>>;
-}
-
-function buildCorrectionBlankIndex(
-  corrections: readonly Record<string, string>[],
-): CorrectionBlankIndex {
-  const rowByFips = new Map<string, Set<NoticeField>>();
-  const rowByName = new Map<string, Set<NoticeField>>();
-  const countyTotal = new Map<string, Set<NoticeField>>();
-  const stateTotal = new Map<string, Set<NoticeField>>();
-
-  const add = (map: Map<string, Set<NoticeField>>, key: string, fields: readonly NoticeField[]) => {
-    let set = map.get(key);
-    if (!set) {
-      set = new Set<NoticeField>();
-      map.set(key, set);
-    }
-    for (const f of fields) set.add(f);
-  };
-
-  for (const c of corrections) {
-    if (str(c.action) !== 'blank') continue;
-    const yr = Number(c.Year);
-    if (yr !== 2020 && yr !== 2024) continue;
-    const st = str(c.State_Abbr).toUpperCase();
-    if (!st) continue;
-    const patterns = str(c.columns)
-      .split(';')
-      .map((s) => s.trim())
-      .filter(Boolean);
-    const matched = TRACKED_NOTICE_FIELDS.filter((f) => patterns.some((p) => patternCovers(p, f)));
-    if (matched.length === 0) continue;
-
-    const level = str(c.level);
-    if (level === 'state_total') {
-      add(stateTotal, `${yr}:${st}`, matched);
-    } else if (level === 'county_total') {
-      const geo = str(c.canonical_geo_id).replace(/\D/g, '').slice(0, 5);
-      if (geo.length === 5) add(countyTotal, `${yr}:${st}:${geo}`, matched);
-    } else if (level === 'row') {
-      const fips = str(c.FIPSCode).trim();
-      const name = str(c.Jurisdiction_Name).trim().toUpperCase();
-      if (fips) add(rowByFips, `${yr}:${st}:${fips}`, matched);
-      if (name) add(rowByName, `${yr}:${st}:${name}`, matched);
-    }
-  }
-  return { rowByFips, rowByName, countyTotal, stateTotal };
-}
-
-function isFieldBlanked(
-  idx: CorrectionBlankIndex,
-  year: 2020 | 2024,
-  stateAbbr: string,
-  rawFips: string,
-  rawName: string,
-  field: NoticeField,
-): boolean {
-  if (rawFips && idx.rowByFips.get(`${year}:${stateAbbr}:${rawFips}`)?.has(field)) return true;
-  if (rawName && idx.rowByName.get(`${year}:${stateAbbr}:${rawName.toUpperCase()}`)?.has(field)) return true;
-  const fips5 = rawFips.replace(/\D/g, '').slice(0, 5);
-  if (fips5.length === 5 && idx.countyTotal.get(`${year}:${stateAbbr}:${fips5}`)?.has(field)) return true;
-  return false;
-}
+const NOTICE_COUNTS = ['regist_tot', 'confnotc_tot', 'confnotc_unret', 'remov_moved'] as const;
 
 /**
  * Builds Act 2 (`EricEssayAct2`) input from 2020 & 2024 `timeseries` confirmation notices and `ericTimeline`.
@@ -380,10 +291,7 @@ export async function buildTopicVoterRollEssayInput(
   loadOptional: typeof loadOptionalParquetTable = loadOptionalParquetTable,
   loadCorrectionsFn: typeof loadCorrections = loadCorrections,
 ): Promise<Act2VoterRollInput | null> {
-  const tsCols = [
-    'Year', 'State_Abbr', 'FIPSCode', 'Jurisdiction_Name',
-    'regist_tot', 'confnotc_tot', 'confnotc_unret', 'remov_moved',
-  ];
+  const tsCols = ['Year', 'State_Abbr', 'FIPSCode', 'Jurisdiction_Name', ...NOTICE_COUNTS];
   const [ts2020, ts2024] = await Promise.all([
     loadOptional<Row>('timeseries', tsCols, { year: 2020 }),
     loadOptional<Row>('timeseries', tsCols, { year: 2024 }),
@@ -391,7 +299,7 @@ export async function buildTopicVoterRollEssayInput(
   const tsRows = [...ts2020, ...ts2024];
   if (tsRows.length === 0) return null;
 
-  const blanks = buildCorrectionBlankIndex(loadCorrectionsFn());
+  const blanked = blankedNumbers(loadCorrectionsFn(), NOTICE_COUNTS);
 
   const agg = new Map<
     string,
@@ -415,19 +323,14 @@ export async function buildTopicVoterRollEssayInput(
     const abbr = str(r.State_Abbr).toUpperCase();
     if (!is50StateOrDc(store, abbr)) continue;
 
-    const rawFips = str(r.FIPSCode).trim();
-    const rawName = str(r.Jurisdiction_Name).trim();
+    const rawFips = str(r.FIPSCode);
+    const rawName = str(r.Jurisdiction_Name);
     const rawTot = cleanNumeric(r.confnotc_tot);
     const rawUnret = cleanNumeric(r.confnotc_unret);
 
-    const reg = isFieldBlanked(blanks, yr, abbr, rawFips, rawName, 'regist_tot')
-      ? null
-      : cleanNumeric(r.regist_tot);
-    const tot = isFieldBlanked(blanks, yr, abbr, rawFips, rawName, 'confnotc_tot') ? null : rawTot;
-    const unret = isFieldBlanked(blanks, yr, abbr, rawFips, rawName, 'confnotc_unret') ? null : rawUnret;
-    const moved = isFieldBlanked(blanks, yr, abbr, rawFips, rawName, 'remov_moved')
-      ? null
-      : cleanNumeric(r.remov_moved);
+    const leftOut = new Set([...blanked.onRow(r), ...blanked.inTotal(yr, rawFips.slice(0, 5))]);
+    const kept = (count: (typeof NOTICE_COUNTS)[number]) => (leftOut.has(count) ? null : cleanNumeric(r[count]));
+    const [reg, tot, unret, moved] = [kept('regist_tot'), kept('confnotc_tot'), kept('confnotc_unret'), kept('remov_moved')];
 
     const key = `${yr}:${abbr}`;
     const entry = agg.get(key) ?? {
@@ -475,8 +378,8 @@ export async function buildTopicVoterRollEssayInput(
 
   const rows: EricNoticeStateRow[] = [];
   const stateUsable = (yr: 2020 | 2024, abbr: string): boolean => {
-    const stateBlank = blanks.stateTotal.get(`${yr}:${abbr}`);
-    if (stateBlank?.has('regist_tot') || stateBlank?.has('confnotc_tot')) return false;
+    const leftOut = blanked.inTotal(yr, abbr);
+    if (leftOut.has('regist_tot') || leftOut.has('confnotc_tot')) return false;
     const e = agg.get(`${yr}:${abbr}`);
     return Boolean(e && e.hasPairedTot && e.pairedRegisteredVoters > 0);
   };
@@ -492,9 +395,9 @@ export async function buildTopicVoterRollEssayInput(
     const stateName = store.statesByAbbr.get(abbr)?.name ?? abbr;
     for (const yr of [2020, 2024] as const) {
       const e = agg.get(`${yr}:${abbr}`)!;
-      const stateBlank = blanks.stateTotal.get(`${yr}:${abbr}`);
-      const unretBlanked = stateBlank?.has('confnotc_unret') === true;
-      const movedBlanked = stateBlank?.has('remov_moved') === true;
+      const leftOut = blanked.inTotal(yr, abbr);
+      const unretBlanked = leftOut.has('confnotc_unret');
+      const movedBlanked = leftOut.has('remov_moved');
       rows.push({
         year: yr,
         stateAbbr: abbr,

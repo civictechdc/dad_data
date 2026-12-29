@@ -2,6 +2,24 @@
   "bridge_county_2020_2022.ct-town-count-scope": [
     {"row": {"bitemporal_relation_type": "split_m2m_ct_towns", "ct_town_count": 1}, "wrong": {"bitemporal_relation_type": "other", "ct_town_count": null}}
   ],
+  "continuity_series_state.combined_share:fits_counts": [
+    {"row": {"total_counted": 300.0, "combined": 110.0, "combined_share": 0.36666666666666664}, "wrong": {"total_counted": 100.0, "combined": 30.0, "combined_share": 0.5}}
+  ],
+  "continuity_series_state.coverage_share:fits_counts": [
+    {"row": {"voters": 6000.0, "voters_counted": 3000.0, "coverage_share": 0.5}, "wrong": {"voters": 3000.0, "voters_counted": 6000.0, "coverage_share": 1.0}}
+  ],
+  "continuity_series_state.series-counted-has-number": [
+    {"row": {"Year": 2024, "offices_counted": 3, "offices_with_one_number": 1, "total_counted": 300.0, "combined": 110.0, "total_split": 200.0}, "wrong": {"offices_counted": 0, "total_counted": null, "combined": null, "total_split": null}},
+    {"row": {"Year": 2024, "offices_counted": 0, "offices_with_one_number": 0, "total_counted": null, "combined": null, "total_split": null}, "wrong": {"offices_counted": 1, "total_counted": 0.0, "combined": 0.0, "total_split": 0.0}},
+    {"row": {"Year": 2022, "offices_counted": 3, "offices_with_one_number": 0, "total_counted": 300.0, "combined": 110.0, "total_split": null}, "wrong": {"Year": 2024}}
+  ],
+  "continuity_series_state.series-parts-fit": [
+    {"row": {"offices": 6, "offices_counted": 3, "offices_with_one_number": 1, "voters": 6000.0, "voters_counted": 3000.0, "total_counted": 300.0, "combined": 110.0, "voters_split": 2000.0, "total_split": 200.0, "combined_split": 60.0, "asked_apart": 30.0}, "wrong": {"offices": 2, "offices_counted": 7, "offices_with_one_number": 4, "voters": 2000.0, "voters_counted": 1000.0, "total_counted": 100.0, "combined": 50.0, "voters_split": 4000.0, "total_split": 50.0, "combined_split": 20.0, "asked_apart": 70.0}}
+  ],
+  "continuity_series_state.series-split-only-in-2024": [
+    {"row": {"Year": 2024, "offices_with_one_number": 1, "voters_split": 2000.0, "total_split": 200.0, "combined_split": 60.0, "asked_apart": 30.0}, "wrong": {"Year": 2026}},
+    {"row": {"Year": 2022, "offices_with_one_number": 0, "voters_split": null, "total_split": null, "combined_split": null, "asked_apart": null}, "wrong": {"offices_with_one_number": 1, "voters_split": 0.0, "total_split": 0.0, "combined_split": 0.0, "asked_apart": 0.0}}
+  ],
   "county_election_budgets_harmonized.county_fips_2020:connecticut": [
     {"row": {"county_fips_2022": "01019", "county_fips_2020": "01019"}, "wrong": {"county_fips_2022": "09190", "county_fips_2020": "09150"}}
   ],
@@ -183,6 +201,11 @@
   "mart_2_mail_rejection_lost_votes.mail_funnel_unreturned_rate:fits_counts": [
     {"row": {"is_partial_county_reporting": false, "mail_funnel_sent_count": 35.0, "mail_funnel_returned_count": 17.0, "mail_funnel_unreturned_rate": 0.5142857142857142}, "wrong": {"mail_funnel_sent_count": 1.0, "mail_funnel_returned_count": 0.0, "mail_funnel_unreturned_rate": 0.0}}
   ],
+  "mart_2_mail_rejection_lost_votes.mail_rates_need_counts_that_agree": [
+    {"row": {"eavs_mail_ret": 1000.0, "eavs_mail_count": 980.0, "eavs_mail_rej_tot": 20, "eavs_mail_return_rate": 0.8, "eavs_mail_rejection_rate": 0.02}, "wrong": {"eavs_mail_ret": 980.0, "eavs_mail_count": 1000.0, "eavs_mail_rej_tot": 40}},
+    {"row": {"eavs_mail_ret": 1000.0, "eavs_mail_count": 985.0, "eavs_mail_rej_tot": 20, "eavs_mail_return_rate": 0.8, "eavs_mail_rejection_rate": 0.02}, "wrong": {"eavs_mail_ret": 990.0, "eavs_mail_count": 1001.0, "eavs_mail_rej_tot": 1001}},
+    {"row": {"eavs_mail_ret": 100.0, "eavs_mail_count": 100.0, "eavs_mail_rej_tot": 20, "eavs_mail_return_rate": null, "eavs_mail_rejection_rate": null}, "wrong": {"eavs_mail_return_rate": 0.8, "eavs_mail_rejection_rate": 0.2}}
+  ],
   "mart_2_mail_rejection_lost_votes.mart2-est-lost-votes-conservation": [
     {"row": {"eavs_mail_trans_tot": 0.0, "eavs_mail_ret": 0.0, "eavs_mail_count": 0.0, "eavs_mail_rej_tot": 0, "estimated_unreturned_plus_rejected_mail": 0.0}, "wrong": {"eavs_mail_trans_tot": 3.0, "eavs_mail_ret": 3.0, "eavs_mail_count": 1.0, "eavs_mail_rej_tot": 7, "estimated_unreturned_plus_rejected_mail": 6.0}}
   ],
@@ -195,6 +218,10 @@
   "mart_2_mail_rejection_lost_votes.mart2-mail-funnel-rates-masked-on-acc-gt-ret": [
     {"row": {"mail_funnel_accepted_gt_returned_flag": true, "mail_funnel_unreturned_rate": null, "mail_funnel_late_rejection_rate": null}, "wrong": {"mail_funnel_unreturned_rate": 0.0, "mail_funnel_late_rejection_rate": 0.0}},
     {"row": {"mail_funnel_accepted_gt_returned_flag": false, "mail_funnel_unreturned_rate": 0.04155672823218998, "mail_funnel_late_rejection_rate": 0.002065}, "wrong": {"mail_funnel_accepted_gt_returned_flag": true}}
+  ],
+  "mart_2_mail_rejection_lost_votes.mart2-rejection-likely-range": [
+    {"row": {"eavs_mail_rejection_rate": 0.291667, "eavs_mail_rejection_rate_low": 0.182416, "eavs_mail_rejection_rate_high": 0.431793, "eavs_mail_rejection_rate_adjusted": 0.092361}, "wrong": {"eavs_mail_rejection_rate": 0.5, "eavs_mail_rejection_rate_low": 0.3, "eavs_mail_rejection_rate_high": 0.2}},
+    {"row": {"eavs_mail_rejection_rate": null, "eavs_mail_rejection_rate_low": null, "eavs_mail_rejection_rate_high": null, "eavs_mail_rejection_rate_adjusted": null}, "wrong": {"eavs_mail_rejection_rate": 0.1, "eavs_mail_rejection_rate_low": 0.1, "eavs_mail_rejection_rate_high": 0.1, "eavs_mail_rejection_rate_adjusted": 0.1}}
   ],
   "mart_2_mail_rejection_lost_votes.mart2-state-admin-mail-conservation": [
     {"row": {"state_admin_mail_returned": 98.0, "state_admin_mail_accepted": 96.0, "state_admin_mail_rejected": 2.0, "state_admin_mail_rejection_rate": 0.02040816326530612, "state_admin_mail_cure_success_rate": 0.5, "state_admin_mail_conservation_bad_flag": false}, "wrong": {"state_admin_mail_returned": 0.0, "state_admin_mail_accepted": 1000.0, "state_admin_mail_rejected": 3.0}},
@@ -493,7 +520,7 @@
     {"row": {"eavs_mail_trans_tot": 30.0, "eavs_mail_ret": 12.0, "eavs_mail_return_rate": 0.4}, "wrong": {"eavs_mail_trans_tot": 2.0, "eavs_mail_ret": 1.0, "eavs_mail_return_rate": 1.0}}
   ],
   "mart_9_vcu_jurisdictions.eavs_provisional_rejection_rate:fits_counts": [
-    {"row": {"eavs_prov_tot": 30.0, "eavs_prov_rej": 0.0, "eavs_provisional_rejection_rate": 0.0}, "wrong": {"eavs_prov_rej": 1.0, "eavs_provisional_rejection_rate": 1.0}}
+    {"row": {"eavs_prov_tot": 30.0, "eavs_prov_outcomes": 30.0, "eavs_prov_rej": 0.0, "eavs_provisional_rejection_rate": 0.0}, "wrong": {"eavs_prov_rej": 1.0, "eavs_provisional_rejection_rate": 1.0}}
   ],
   "mart_9_vcu_jurisdictions.eavs_purge_rate_tot:fits_counts": [
     {"row": {"eavs_regist_tot": 30.0, "eavs_remov_tot": 1.0, "eavs_purge_rate_tot": 0.03333333333333333}, "wrong": {"eavs_regist_tot": 1.0, "eavs_remov_tot": 2.0, "eavs_purge_rate_tot": 0.0}}
@@ -511,9 +538,10 @@
     {"row": {"has_upstream_errata_flag": true, "eavs_pworker_statutory_floor_flag": true, "eavs_pworker_tot": null, "eavs_voters_per_pollworker": null}, "wrong": {"eavs_pworker_tot": 8, "has_upstream_errata_flag": false, "eavs_pworker_statutory_floor_flag": null, "eavs_voters_per_pollworker": 0.0}}
   ],
   "mart_9_vcu_jurisdictions.mart9-small-n-rates-suppressed": [
-    {"row": {"small_n_suppressed_flag": false, "eavs_regist_tot": 72.0, "eavs_turnout_ed": 0.0, "eavs_turnout_ev": 0.0, "eavs_mail_trans_tot": 60.0, "eavs_mail_ret": 58.0, "eavs_prov_tot": 0.0, "eavs_turnout_rate_registered": 0.8055555555555556, "eavs_mail_return_rate": 0.9666666666666667, "eavs_mail_rejection_rate": 0.0, "eavs_purge_rate_tot": 0.013888888888888888, "eavs_provisional_rejection_rate": null, "eavs_voters_per_pollworker": null}, "wrong": {"small_n_suppressed_flag": null, "eavs_regist_tot": 29.0, "eavs_turnout_ed": 1.0, "eavs_turnout_ev": 1.0, "eavs_mail_trans_tot": 29.0, "eavs_mail_ret": 29.0, "eavs_prov_tot": 29.0}},
-    {"row": {"small_n_suppressed_flag": true, "eavs_regist_tot": 0.0, "eavs_turnout_ed": null, "eavs_turnout_ev": null, "eavs_mail_trans_tot": 15.0, "eavs_mail_ret": 15.0, "eavs_prov_tot": null, "eavs_turnout_rate_registered": null, "eavs_mail_return_rate": null, "eavs_mail_rejection_rate": null, "eavs_purge_rate_tot": null, "eavs_provisional_rejection_rate": null, "eavs_voters_per_pollworker": null}, "wrong": {"eavs_mail_return_rate": 0.0, "eavs_mail_rejection_rate": 0.0}},
-    {"row": {"small_n_suppressed_flag": true, "eavs_regist_tot": 25884.0, "eavs_turnout_ed": null, "eavs_turnout_ev": null, "eavs_mail_trans_tot": 1515.0, "eavs_mail_ret": 1489.0, "eavs_prov_tot": 9.0, "eavs_turnout_rate_registered": 0.6163653222067687, "eavs_mail_return_rate": 0.9828382838283828, "eavs_mail_rejection_rate": 0.000671591672263264, "eavs_purge_rate_tot": 0.07958584453716581, "eavs_provisional_rejection_rate": null, "eavs_voters_per_pollworker": null}, "wrong": {"eavs_provisional_rejection_rate": 0.0}}
+    {"row": {"small_n_suppressed_flag": false, "eavs_regist_tot": 72.0, "eavs_turnout_ed": 0.0, "eavs_turnout_ev": 0.0, "eavs_mail_trans_tot": 60.0, "eavs_mail_ret": 58.0, "eavs_prov_tot": 0.0, "eavs_prov_outcomes": 0.0, "eavs_turnout_rate_registered": 0.8055555555555556, "eavs_mail_return_rate": 0.9666666666666667, "eavs_mail_rejection_rate": 0.0, "eavs_purge_rate_tot": 0.013888888888888888, "eavs_provisional_rejection_rate": null, "eavs_voters_per_pollworker": null}, "wrong": {"small_n_suppressed_flag": null, "eavs_regist_tot": 29.0, "eavs_turnout_ed": 1.0, "eavs_turnout_ev": 1.0, "eavs_mail_trans_tot": 29.0, "eavs_mail_ret": 29.0, "eavs_prov_tot": 29.0, "eavs_prov_outcomes": 29.0}},
+    {"row": {"small_n_suppressed_flag": true, "eavs_regist_tot": 0.0, "eavs_turnout_ed": null, "eavs_turnout_ev": null, "eavs_mail_trans_tot": 15.0, "eavs_mail_ret": 15.0, "eavs_prov_tot": null, "eavs_prov_outcomes": null, "eavs_turnout_rate_registered": null, "eavs_mail_return_rate": null, "eavs_mail_rejection_rate": null, "eavs_purge_rate_tot": null, "eavs_provisional_rejection_rate": null, "eavs_voters_per_pollworker": null}, "wrong": {"eavs_mail_return_rate": 0.0, "eavs_mail_rejection_rate": 0.0}},
+    {"row": {"small_n_suppressed_flag": true, "eavs_regist_tot": 25884.0, "eavs_turnout_ed": null, "eavs_turnout_ev": null, "eavs_mail_trans_tot": 1515.0, "eavs_mail_ret": 1489.0, "eavs_prov_tot": 9.0, "eavs_prov_outcomes": 9.0, "eavs_turnout_rate_registered": 0.6163653222067687, "eavs_mail_return_rate": 0.9828382838283828, "eavs_mail_rejection_rate": 0.000671591672263264, "eavs_purge_rate_tot": 0.07958584453716581, "eavs_provisional_rejection_rate": null, "eavs_voters_per_pollworker": null}, "wrong": {"eavs_provisional_rejection_rate": 0.0}},
+    {"row": {"small_n_suppressed_flag": true, "eavs_regist_tot": 25884.0, "eavs_turnout_ed": null, "eavs_turnout_ev": null, "eavs_mail_trans_tot": 1515.0, "eavs_mail_ret": 1489.0, "eavs_prov_tot": 100.0, "eavs_prov_outcomes": 20.0, "eavs_turnout_rate_registered": 0.6163653222067687, "eavs_mail_return_rate": 0.9828382838283828, "eavs_mail_rejection_rate": 0.000671591672263264, "eavs_purge_rate_tot": 0.07958584453716581, "eavs_provisional_rejection_rate": null, "eavs_voters_per_pollworker": null}, "wrong": {"eavs_provisional_rejection_rate": 0.25, "small_n_suppressed_flag": false}}
   ],
   "mart_9_vcu_jurisdictions.mart9-voters-per-pollworker-positive": [
     {"row": {"eavs_pworker_tot": 1.0, "eavs_voters_per_pollworker": 340.0}, "wrong": {"eavs_pworker_tot": 0.0, "eavs_voters_per_pollworker": 0.0}}
@@ -622,6 +650,31 @@
   ],
   "transparency_scorecard_state.valid_skip_share:fits_counts": [
     {"row": {"valid_skip": 79, "asked_cells": 2325, "valid_skip_share": 0.03397849462365592}, "wrong": {"valid_skip": -1, "asked_cells": -1, "valid_skip_share": 0.0}}
+  ],
+  "transparency_trend_state.main_reported_of_applicable_share:fits_counts": [
+    {"row": {"main_applicable_cells": 4114, "main_reported": 3416, "main_reported_of_applicable_share": 0.8303354399611084}, "wrong": {"main_applicable_cells": 0, "main_reported": 0, "main_reported_of_applicable_share": null}},
+    {"row": {"main_applicable_cells": 0, "main_reported": 0, "main_reported_of_applicable_share": null}, "wrong": {"main_applicable_cells": 5, "main_reported_of_applicable_share": 1.0}}
+  ],
+  "transparency_trend_state.not_available_after_number_share:fits_counts": [
+    {"row": {"applicable_cells": 31978, "not_available_after_number": 2143, "not_available_after_number_share": 0.06701482269059979}, "wrong": {"applicable_cells": 2143, "not_available_after_number": 0, "not_available_after_number_share": 0.0}}
+  ],
+  "transparency_trend_state.not_available_of_applicable_share:fits_counts": [
+    {"row": {"applicable_cells": 31978, "not_available": 9296, "not_available_of_applicable_share": 0.2906998561511039}, "wrong": {"applicable_cells": 9296, "not_available": 0, "not_available_of_applicable_share": 0.0}}
+  ],
+  "transparency_trend_state.reported_of_applicable_share:fits_counts": [
+    {"row": {"applicable_cells": 31978, "reported": 22246, "reported_of_applicable_share": 0.6956657702170242}, "wrong": {"applicable_cells": 22246, "reported": 0, "reported_of_applicable_share": 1.0}}
+  ],
+  "transparency_trend_state.trend-applicable-cells": [
+    {"row": {"total_cells": 42612, "not_asked": 0, "not_applicable": 3152, "valid_skip": 3825, "blank_other": 3657, "applicable_cells": 31978}, "wrong": {"total_cells": 42611, "not_asked": 1, "not_applicable": 0, "valid_skip": 0, "blank_other": 4093, "applicable_cells": 42612}}
+  ],
+  "transparency_trend_state.trend-cell-conservation": [
+    {"row": {"total_cells": 42612, "reported": 22246, "not_available": 9296, "not_applicable": 3152, "valid_skip": 3825, "not_asked": 0, "negative_anomaly": 0, "blank": 4093}, "wrong": {"total_cells": 42613, "reported": 22247, "not_available": 9297, "not_applicable": 3153, "valid_skip": 3826, "not_asked": 1, "negative_anomaly": 1, "blank": 4094}}
+  ],
+  "transparency_trend_state.trend-parts-fit": [
+    {"row": {"Year": 2024, "questions": 268, "main_questions": 31, "reported": 22246, "main_reported": 3416, "applicable_cells": 31978, "main_applicable_cells": 4114, "not_available": 9296, "not_available_after_number": 2143, "not_available_after_zero": 1314, "blank": 4093, "blank_other": 3657}, "wrong": {"Year": 2020, "questions": 30, "main_questions": 269, "reported": 3415, "main_reported": 4115, "applicable_cells": 4113, "main_applicable_cells": 3415, "not_available": 3000, "not_available_after_number": 8000, "not_available_after_zero": 8000, "blank": 3000, "blank_other": 4094}}
+  ],
+  "transparency_trend_state.trend-total-cells": [
+    {"row": {"questions": 268, "jurisdictions": 159, "total_cells": 42612}, "wrong": {"questions": 267, "jurisdictions": 160, "total_cells": 0}}
   ],
   "usps_rto_county_exposure_2026.averages_in_range": [
     {"row": {"res_weighted_dist_to_hub_miles": 1.499, "max_zip_dist_to_hub_miles": 7.732, "min_zip_dist_to_hub_miles": 0.0, "fcm_instate_inbound_mean_days": 2.75, "fcm_instate_inbound_max_days": 4.0}, "wrong": {"res_weighted_dist_to_hub_miles": 1000.0, "max_zip_dist_to_hub_miles": 0.0, "min_zip_dist_to_hub_miles": 3.0, "fcm_instate_inbound_mean_days": 1000.0, "fcm_instate_inbound_max_days": 0.011}}

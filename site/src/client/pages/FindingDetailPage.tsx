@@ -159,7 +159,7 @@ export function FindingDetailPage({
               </div>
               <div>
                 <div className="eyebrow">
-                  {finding.wilsonCI ? 'Margin of error' : finding.zScore !== null ? 'Distance from typical' : 'Margin of error'}
+                  {!finding.wilsonCI && finding.zScore !== null ? 'Distance from typical' : 'Likely range'}
                 </div>
                 <div className="font-mono-data text-[16px] font-semibold text-[var(--ink)] mt-1">
                   {finding.wilsonCI
@@ -184,7 +184,7 @@ export function FindingDetailPage({
                   {finding.reportingScore !== null ? `${Math.round(finding.reportingScore * 100)}%` : 'Varies by state'}
                 </div>
                 <div className="font-mono-data text-[12px] text-[var(--ink-muted)]">
-                  Share of survey questions answered
+                  Share of the survey's main questions answered
                 </div>
               </div>
             </div>
@@ -212,7 +212,7 @@ export function FindingDetailPage({
               unit={finding.measureUnit}
               showTable={showNumbers}
             />
-          ) : (
+          ) : finding.series.length > 0 && (
             <BandChart
               series={finding.series}
               placeLabel={finding.seriesLabel ?? finding.placeName}
@@ -238,7 +238,7 @@ export function FindingDetailPage({
             {isPlace
               ? "These checks show that the number stands out. They can't rule out a reporting mistake."
               : "These checks look for the same pattern in other records and other years. They can't show why it happened."}
-            {noData > 0 ? ` We had too little data for ${noData === 1 ? 'one of them' : `${noData} of them`}.` : ''}
+            {noData > 0 && finding.checks.length > 1 ? ` We had too little data for ${noData === 1 ? 'one of them' : `${noData} of them`}.` : ''}
           </p>
 
           <ol className="list-none p-0 m-0 space-y-3">

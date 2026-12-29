@@ -14,22 +14,24 @@ import {
 } from './analytics.js';
 import {
   boolVal,
-  buildStateReportingSummary,
-  computeStateMetric,
   getMetricFromCounty,
   is50StateOrDc,
   getTypicalWait,
+  metricsByState,
   str,
+  wordsFor,
   type CoreStore,
   type CountyYearRecord,
   SURVEY_ITEM_YEAR,
 } from './core-store.js';
-import { POLLING_PLACE_YEARS } from './offices.js';
+import { officeRow, POLLING_PLACE_YEARS } from './offices.js';
 import { MAIL_REASONS, type MailReason } from './mail-reasons.js';
 import { companionTablesFor, tablesForTopic } from './data-library.js';
 import { loadParquetTable } from './sources.js';
-import { capitalize, countOf, countStates, joinWords, perHundred, yearSpan } from './narrative.js';
-import { buildPage, buildQuestionOverviews, nationalTotals, questionPageSpec, type Kpis, type PageConfig, type PageSpec } from './question-pages.js';
+import { countOf, countStates, joinWords, perHundred, yearSpan } from './narrative.js';
+import { buildStateReportingSummary } from './reporting.js';
+import { motorVehiclePanels, reportingTrendPanels } from './survey-series.js';
+import { buildPage, buildQuestionOverviews, nationalTotals, provisionalKpi, questionPageSpec, type Kpis, type PageConfig, type PageSpec } from './question-pages.js';
 import { ELECTION_RESULTS_TOPIC, SHOW_ELECTION_RESULTS, SHOW_LIVE_WAIT_TIMES, TOPIC_BY_SLUG, TOPIC_COMPANION_TABLES, TOPICS } from './topics.js';
 import {
   darkGoldDreOfficePanel,
@@ -109,8 +111,6 @@ export function reportingBars(store: CoreStore): StateReportingBar[] {
 // Topics that did not have a question page
 // ---------------------------------------------------------------------------------------------
 
-const NEVER = /^$/;
-
 const CONFIGS: Record<string, PageConfig> = {
   'polling-places': {
     tileMeasure: 'voters_per_polling_place',
@@ -137,7 +137,7 @@ const CONFIGS: Record<string, PageConfig> = {
     courtPattern: /provisional|voter id|turnout|overseas|military|count/i,
     sources: (years) => [
       `Federal election survey (EAVS), Sections B, E and F, ${years}`,
-      'UF Election Lab estimates of eligible voters',
+      'UF Election Lab estimates of eligible citizens',
       'Certified results, from MIT Election Lab',
     ],
     limitations: [
@@ -145,7 +145,7 @@ const CONFIGS: Record<string, PageConfig> = {
       'A blank vote can be a choice. The records do not say who skipped a race on purpose.',
     ],
     methodNote:
-      'We divide the ballots counted by the people eligible to vote. That leaves out people who live here but can\'t vote, such as noncitizens.',
+      "We divide the ballots counted by the citizens eligible to vote. That leaves out people who live here but can't vote, such as noncitizens. Where nobody has estimated the eligible citizens, we divide by all voting-age citizens, say so, and compare the result only with rates worked out that way.",
   },
   money: {
     tileMeasure: 'spending_per_voter',
@@ -232,12 +232,8 @@ function stateRules(t: Totals) {
 }
 
 function stateValues(store: CoreStore, key: string, year = store.latestYear) {
-  return [...store.statesByAbbr.values()]
-    .filter((s) => !s.isTerritory)
-    .flatMap((s) => {
-      const { value } = computeStateMetric(store, s.abbr, year, key);
-      return value === null ? [] : [{ abbr: s.abbr, name: s.name, value }];
-    })
+  return [...metricsByState(store, year, key)]
+    .flatMap(([abbr, { value, denominatorBasis }]) => (value === null ? [] : [{ abbr, name: nameOf(store, abbr), value, denominatorBasis }]))
     .sort((a, b) => b.value - a.value);
 }
 
@@ -265,7 +261,7 @@ const WAYS_TOLERANCE = 0.05;
 async function waysPeopleVoted(store: CoreStore, year: number) {
   const rows = (
     await loadParquetTable<Row>('timeseries', [
-      'Year', 'State_Abbr', 'FIPSCode', 'Jurisdiction_Name', 'turnout_tot', 'turnout_ed', 'turnout_ev', 'turnout_mail', 'turnout_allmail', 'turnout_prov', 'turnout_uocava', 'turnout_oth',
+      'eavs_row_id', 'Year', 'State_Abbr', 'turnout_tot', 'turnout_ed', 'turnout_ev', 'turnout_mail', 'turnout_allmail', 'turnout_prov', 'turnout_uocava', 'turnout_oth',
     ])
   ).filter((r) => Number(r.Year) === year && is50StateOrDc(store, str(r.State_Abbr)));
   const officeByRow = new Map<string, (typeof store.officesByStateYear extends Map<string, infer V> ? V : never)[number]>();
@@ -275,12 +271,12 @@ async function waysPeopleVoted(store: CoreStore, year: number) {
   }
   const count = (r: Row, ...keys: string[]) => keys.reduce((total, k) => total + Math.max(0, cleanNumeric(r[k]) ?? 0), 0);
   const totalOf = (r: Row) => {
-    const o = officeByRow.get(`${year}|${str(r.State_Abbr).toUpperCase()}|${str(r.FIPSCode) || 'NA'}|${str(r.Jurisdiction_Name)}`);
+    const o = officeByRow.get(officeRow(r));
     if (o?.heldInState.has('ballots')) return 0;
     return o?.ballots ?? count(r, 'turnout_tot');
   };
   const usable = rows.filter((r) => {
-    const o = officeByRow.get(`${year}|${str(r.State_Abbr).toUpperCase()}|${str(r.FIPSCode) || 'NA'}|${str(r.Jurisdiction_Name)}`);
+    const o = officeByRow.get(officeRow(r));
     if (!o) return true;
     return (
       !o.heldInState.has('ballots') &&
@@ -408,6 +404,7 @@ async function newTopicSpec(
     case 'votes': {
       const national = stateValues(store, 'turnout_rate');
       const typical = computeQuantiles(national.map((s) => s.value))?.median ?? null;
+      const { nounPlural, formula } = wordsFor('turnout_rate', national);
       const skipped = stateValues(store, 'no_president_vote_rate');
       const ballotStates = [...store.statesByAbbr.values()].filter((s) => !s.isTerritory);
       let cast = 0;
@@ -425,7 +422,7 @@ async function newTopicSpec(
         ...base,
         intro:
           typical !== null
-            ? `In ${t.yr}, ${perHundred(typical)} eligible people voted in the typical state.` +
+            ? `In ${t.yr}, ${perHundred(typical)} ${nounPlural} voted in the typical state.` +
               (t.provisional.rate !== null ? ` For every 1,000 votes cast, ${t.provisional.rate.toFixed(1)} provisional ballots were rejected.` : '')
             : 'See how many people voted, and which ballots were not counted.',
         kpis: [
@@ -438,15 +435,10 @@ async function newTopicSpec(
           {
             label: 'Typical turnout',
             value: pct(typical),
-            detail: 'Of people eligible to vote, in the typical state',
-            technical: `Median of ${national.length}, counting D.C. as a state; votes ÷ voting-eligible population`,
+            detail: `Of ${nounPlural}, in the typical state`,
+            technical: `Median of ${national.length}, counting D.C. as a state; ${formula}`,
           },
-          {
-            label: 'Provisional ballots rejected',
-            value: formatCompactNumber(t.provisionalShare.numerator),
-            detail: `Of ${formatCompactNumber(t.provisionalShare.denominator)} backup ballots cast at the polls, ${t.yr}`,
-            technical: `${n(t.provisionalShare.numerator)} of ${n(t.provisionalShare.denominator)} (EAVS ${SURVEY_ITEM_YEAR} E1d ÷ E1a)`,
-          },
+          provisionalKpi(t),
           {
             label: 'No countable vote for president',
             value: skipped.length > 0 ? `${pct(skipped.at(-1)!.value)} to ${pct(skipped[0]!.value)}` : none,
@@ -591,7 +583,7 @@ async function newTopicSpec(
 // ---------------------------------------------------------------------------------------------
 
 /** Every survey reason, plus what offices wrote in, as shares of all rejected ballots in counties with a breakdown. */
-function mailReasonShares(counties: CountyYearRecord[]): Array<{ label: string; value: number; formatted: string }> {
+export function mailReasonShares(counties: CountyYearRecord[]): Array<{ label: string; value: number; formatted: string }> {
   const answered = counties.filter((c) => c.mailRej && c.mailRejReasons?.length);
   const rejected = answered.reduce((sum, c) => sum + c.mailRej!, 0);
   if (rejected === 0) return [];
@@ -638,7 +630,7 @@ async function panelsFor(
           heading: 'Why were mail ballots rejected?',
           text: 'Of the mail ballots rejected, the share turned down for each reason.',
           bars: mailReasonShares(t.counties).slice(0, MAX_ROWS),
-          note: 'Covers counties that broke down their rejections. Offices can add reasons of their own, such as a missing or wrong voter ID number.',
+          note: 'Covers counties that broke down their rejections and whose numbers of mail ballots add up. Offices can add reasons of their own, such as a missing or wrong voter ID number.',
         },
         {
           id: 'mail-speed',
@@ -669,6 +661,7 @@ async function panelsFor(
           ),
           note: 'Each share covers only counties that reported that reason. Other reasons, such as asking to be removed, are not shown.',
         },
+        ...(await motorVehiclePanels(store)),
       ];
 
     case 'polling-places': {
@@ -781,7 +774,7 @@ async function panelsFor(
       return darkGoldDreOfficePanel(store, 'machines');
 
     case 'records':
-      return darkGoldDreOfficePanel(store, 'records');
+      return [...reportingTrendPanels(store), ...(await darkGoldDreOfficePanel(store, 'records'))];
 
     case 'equal-access': {
       const gaps = stateValues(store, 'disability_turnout_gap').slice(0, MAX_ROWS);
@@ -901,7 +894,7 @@ export async function buildTopicDetail(store: CoreStore, slug: string): Promise<
     sources: meta.sources,
     // The laws page has no rate of its own, so its years come from the rules themselves.
     yearSpan: page.measures.length > 0 ? page.yearSpan : yearSpan(ruleChanges(store).years),
-    panels: panels.filter((p) => (p.bars?.length ?? 0) > 0 || (p.table?.rows.length ?? 0) > 0),
+    panels: panels.filter((p) => p.trend || (p.bars?.length ?? 0) > 0 || (p.table?.rows.length ?? 0) > 0),
     ...(mailEssay ? { mailEssay } : {}),
     ...(voterRollEssay ? { voterRollEssay } : {}),
     ...(vendorLedger ? { vendorLedger } : {}),

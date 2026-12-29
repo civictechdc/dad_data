@@ -270,6 +270,7 @@ def _budget_inputs() -> dict[str, pa.Table]:
     def cr(year: int, fips: str, voters: float, active: float | None, turnout: float | None):
         return {
             "Year": year,
+            "State_Abbr": "AL",
             "county_fips_2022": fips,
             "regist_tot_jump_flag": False,
             "voters": voters,
@@ -329,6 +330,12 @@ def _budget_inputs() -> dict[str, pa.Table]:
             bools="alfin_has_county_gov",
         ),
         "county_rows": pa.Table.from_pylist(cr_rows),
+        "state_errors": _empty(ints="Year", strs="State_Abbr", bools="turnout_error"),
+        "county_errors": _empty(
+            ints="Year",
+            strs="State_Abbr county_fips_2022",
+            bools="turnout_error registration_error",
+        ),
     }
 
 
@@ -369,10 +376,13 @@ def _district_inputs() -> dict[str, pa.Table]:
             "excluded_share": excl,
             "eavs_turnout_tot": 700.0,
             "eavs_regist_tot": 1000.0,
+            "eavs_mail_trans_tot": 250.0,
             "eavs_mail_ret": 200.0,
+            "eavs_mail_count": 190.0,
             "eavs_mail_rej_tot": 10.0,
-            "eavs_prov_tot": 50.0,
-            "eavs_prov_rej": 5.0,
+            "eavs_turnout_mail": 190.0,
+            "prov_outcomes": 50.0,
+            "prov_outcomes_rejected": 5.0,
             "eavs_remov_tot": 40.0,
         }
 
@@ -389,6 +399,10 @@ def _district_inputs() -> dict[str, pa.Table]:
         {"Year": 2024, "State_Abbr": st, "voters": voters} | dict(zip(sr_fields, vals, strict=True))
         for st, voters, *vals in sr_specs
     ]
+    for row in sr_rows:
+        counted = None if row["prov_rej"] is None else row["prov_tot"] - row["prov_rej"]
+        row |= {"prov_countfull": counted, "prov_countpart": None, "prov_oth": None}
+        row |= {"mail_trans_tot": row["mail_ret"], "mail_count": None, "turnout_mail": None}
 
     ts_cols = {
         c: (I64 if k == "year" else F64 if k == "number" else STR)
@@ -407,6 +421,7 @@ def _district_inputs() -> dict[str, pa.Table]:
         "mail_ret": 200.0,
         "mail_rej_tot": 4.0,
         "prov_tot": 50.0,
+        "prov_countfull": 48.0,
         "prov_rej": 2.0,
         "remov_tot": 20.0,
     }
@@ -469,13 +484,16 @@ def _district_inputs() -> dict[str, pa.Table]:
         ("2304", "23011"),
         ("2305", "23013"),
     )
+    counties = [ct_row("AL", f, 0.10 if f == "01009" else 0.0) for f in al_fips]
+    counties += [ct_row("MS", "28001"), ct_row("DC", "11001"), ct_row("ME", "23013")]
     return {
-        "county_totals": pa.Table.from_pylist(
+        "county_totals": pa.Table.from_pylist(counties),
+        "county_rates": pa.Table.from_pylist(
             [
-                *(ct_row("AL", f, 0.10 if f == "01009" else 0.0) for f in al_fips),
-                ct_row("MS", "28001"),
-                ct_row("DC", "11001"),
-                ct_row("ME", "23013"),
+                {k: row[k] for k in ("Year", "State_Abbr", "county_fips_2022")}
+                | {"rate": "rejected", "part": row["eavs_mail_rej_tot"]}
+                | {"whole": row["eavs_mail_ret"]}
+                for row in counties
             ]
         ),
         "state_rows": pa.Table.from_pylist(sr_rows),
@@ -518,6 +536,7 @@ def _district_inputs() -> dict[str, pa.Table]:
                 {
                     "Year": 2024,
                     "State_Abbr": "ME",
+                    "canonical_geo_id": "2300500001",
                     "fips_10_digit": "2300500001",
                     "registration_error": True,
                     "mail_swap": False,
@@ -526,6 +545,7 @@ def _district_inputs() -> dict[str, pa.Table]:
                 {
                     "Year": 2024,
                     "State_Abbr": "ME",
+                    "canonical_geo_id": "2301300001",
                     "fips_10_digit": "2301300001",
                     "registration_error": True,
                     "mail_swap": False,
@@ -752,7 +772,10 @@ def test_county_polling_places_gates_partial_voter_coverage() -> None:
 
 def test_district_rates_pairwise_coverage_and_error_guards() -> None:
     con = duckdb.connect(config={"threads": 1})
-    _add_macros(con, "unless", "steady", "code", "few_answered")
+    functions = _names(
+        "unless steady code few_answered provisional_outcomes impossible_mail counted_as_sent mail_rejections_unsure"
+    )
+    _add_macros(con, *functions)
     _load_duck(con, _district_inputs())
     con.execute(f"CREATE TABLE rates AS {_duck_sql('district_rates')}")
     cur = con.execute("SELECT * FROM rates")

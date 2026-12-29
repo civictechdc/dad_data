@@ -33,7 +33,7 @@ test('E2E 1: Home page shows nine topics and the data layers, and the records to
     assert.notEqual(await page.locator('main a.state-tile[href="/places/tx"]').getAttribute('aria-label'), rejected);
 
     await page.getByRole('button', { name: 'Show as a list' }).click();
-    assert.equal(await page.locator('div[aria-label^="State list for Voter turnout"] tbody tr').count(), 51);
+    assert.equal(await page.locator('div[aria-label^="State list for Turnout of eligible citizens"] tbody tr').count(), 51);
 
     await page.goto(`${BASE_URL}/places`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('#places-map-measure', { timeout: 15_000 });
@@ -185,7 +185,7 @@ test('E2E 6: Explore workbench displays all 30 Alaska wait-time boroughs, guards
     const toStates = page.getByRole('button', { name: /^Switch to states/ });
     await toStates.waitFor({ timeout: 15_000 });
     assert.equal(await page.locator('table.dd-table tbody tr').count(), 1, 'Only the message may be in the table');
-    assert.match(await page.locator('table.dd-table tbody').innerText(), /no county numbers for “Voter turnout” in AK in 2024/);
+    assert.match(await page.locator('table.dd-table tbody').innerText(), /no county numbers for “Turnout of eligible citizens” in AK in 2024/);
     await toStates.click();
     await page.locator('table.dd-table tbody a', { hasText: 'Alaska' }).waitFor({ timeout: 15_000 });
 
@@ -510,5 +510,55 @@ test('E2E 14: A ZIP code leads to its county, and one that crosses county lines 
     await page.goto(`${BASE_URL}/places/zip?code=00000`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('#zip-input', { timeout: 15_000 });
     assert.match(await page.locator('h1').innerText(), /don't know the ZIP code 00000/);
+  });
+});
+
+// The chart is planted in the server's answer, so the test needs a server, and doesn't need a table that has such a chart.
+test('E2E 15: The years of a chart can be picked by keyboard and by touch, with their numbers above it', { skip: IS_STATIC }, async () => {
+  const years = [2014, 2016, 2018, 2020, 2022, 2024];
+  const points = years.map((year, i) => ({ year, value: 0.3 + i / 10, detail: `${i + 1} offices` }));
+  const planted = { id: 'planted', eyebrow: 'Test', heading: 'A planted chart', text: 'A test.', trend: [{ label: 'Share', text: 'A share.', lines: [{ label: 'Together', points }] }] };
+  await withCleanPage(async (page) => {
+    await page.route('**/api/topics/records', async (route) => {
+      const topic = await (await route.fetch()).json();
+      await route.fulfill({ json: { ...topic, panels: [planted, ...topic.panels] } });
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`${BASE_URL}/topics/records`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#panel-planted-heading', { timeout: 15_000 });
+    const panel = page.locator('section[aria-labelledby="panel-planted-heading"]');
+    const year = (n: number) => panel.locator('button', { hasText: String(n) });
+    /** The pressed year, the button that has the focus, and what the page says about the year. */
+    const now = async () => [
+      await panel.locator('button[aria-pressed="true"]').textContent(),
+      await page.locator('button:focus').first().textContent(),
+      await panel.locator('ul[aria-live="polite"]').innerText(),
+    ];
+
+    await year(2024).press('ArrowLeft');
+    assert.deepEqual(await now(), ['2022', '2022', 'Together: 70.0% in 2022 (5 offices)']);
+    await page.keyboard.press('Home');
+    assert.deepEqual(await now(), ['2014', '2014', 'Together: 30.0% in 2014 (1 offices)']);
+    // Tab moves on without picking. Then Enter or Space picks.
+    await page.keyboard.press('Tab');
+    assert.deepEqual((await now()).slice(0, 2), ['2014', '2016']);
+    await page.keyboard.press('Enter');
+    assert.equal((await now())[2], 'Together: 40.0% in 2016 (2 offices)');
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Space');
+    assert.equal((await now())[2], 'Together: 50.0% in 2018 (3 offices)');
+    assert.notEqual(await page.locator('button:focus-visible').evaluateAll(([b]) => getComputedStyle(b!).boxShadow), 'none', 'the focus must show');
+
+    const boxes = await panel.locator('button[aria-pressed]').evaluateAll((buttons) => buttons.map((b) => b.getBoundingClientRect()).map((b) => [b.width, b.height]));
+    assert.ok(boxes.length === 6 && boxes.flat().every((side) => side >= 44), `Every year must be easy to touch, got ${JSON.stringify(boxes)}`);
+    const [readout] = await panel.locator('ul[aria-live="polite"]').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().bottom));
+    const [chart] = await panel.locator('svg[role="img"]').evaluateAll((els) => els.map((e) => ({ top: e.getBoundingClientRect().top, years: [...e.querySelectorAll('text')].filter((t) => /^20\d\d$/.test(t.textContent ?? '')).length })));
+    assert.ok(readout! <= chart!.top, 'The numbers of the year stand above the chart, where a finger does not cover them');
+    assert.ok(chart!.years >= 3 && chart!.years <= 4, `A phone has room for three or four years on the axis, got ${chart!.years}`);
+    assert.equal(await page.locator('html').evaluateAll(([html]) => html!.scrollWidth - html!.clientWidth), 0, 'The page must not scroll sideways');
+
+    await page.getByRole('button', { name: /Show the numbers/i }).first().click();
+    assert.equal(await panel.locator('table caption').textContent(), 'A planted chart Share, by year');
+    assert.equal(await panel.locator('table tbody tr').count(), 6);
   });
 });

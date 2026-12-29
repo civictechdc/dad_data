@@ -291,7 +291,7 @@ test('Latest check_tests.csv recall caveat, honest direct-SPAE wait copy, and Cl
   });
 });
 
-test('Inline partialCoverage propagates cleanly (PA 2022 84.66% within 80%-95% band) and keeps partial_intra_county distinct from partial_dropped_mcds_material', async () => {
+test('Inline partialCoverage propagates cleanly (PA 2022 84.66% within the 80%-85% band for a state) and keeps partial_intra_county distinct from partial_dropped_mcds_material', async () => {
   const store = buildCoreStoreFromTables({
     dimStates: [
       { State_Abbr: 'PA', state_fips: '42', state_full: 'Pennsylvania', is_territory: false },
@@ -300,6 +300,7 @@ test('Inline partialCoverage propagates cleanly (PA 2022 84.66% within 80%-95% b
     ],
     dimCounties: [
       { county_fips_2022: '42003', State_Abbr: 'PA', county_name: 'ALLEGHENY COUNTY' },
+      { county_fips_2022: '42071', State_Abbr: 'PA', county_name: 'LANCASTER COUNTY' },
       { county_fips_2022: '42101', State_Abbr: 'PA', county_name: 'PHILADELPHIA COUNTY' },
       { county_fips_2022: '17031', State_Abbr: 'IL', county_name: 'COOK COUNTY' },
       { county_fips_2022: '55079', State_Abbr: 'WI', county_name: 'MILWAUKEE COUNTY', is_statistical_county_rollup: true },
@@ -316,7 +317,8 @@ test('Inline partialCoverage propagates cleanly (PA 2022 84.66% within 80%-95% b
       { Year: 2022, State_Abbr: 'WI', county_fips_2022: '55079', is_partial_county_reporting: true, dropped_muni_voter_share: 0.155, county_rollup_completeness_tier: 'partial_dropped_mcds_material', eavs_mail_ret: 40000, eavs_mail_rej_tot: 200, eavs_mail_rejection_rate: 0.005, is_statistical_county_rollup: true },
     ],
     timeseries: [
-      { Year: 2022, State_Abbr: 'PA', FIPSCode: '4200300000', county_fips: '42003', regist_tot: 153400, mail_ret: null, mail_rej_tot: null },
+      { Year: 2022, State_Abbr: 'PA', FIPSCode: '4200300000', county_fips: '42003', regist_tot: 100000, mail_ret: null, mail_rej_tot: null },
+      { Year: 2022, State_Abbr: 'PA', FIPSCode: '4207100000', county_fips: '42071', regist_tot: 53400, mail_ret: null, mail_rej_tot: null },
       { Year: 2022, State_Abbr: 'PA', FIPSCode: '4210100000', county_fips: '42101', regist_tot: 846600, mail_ret: 100000, mail_rej_tot: 1500 },
       { Year: 2022, State_Abbr: 'IL', FIPSCode: '1703100000', county_fips: '17031', regist_tot: 3100000, mail_ret: 100000, mail_rej_tot: 1000 },
       { Year: 2022, State_Abbr: 'WI', FIPSCode: '5507900000', county_fips: '55079', regist_tot: 500000, mail_ret: 40000, mail_rej_tot: 200 },
@@ -354,7 +356,7 @@ test('Inline partialCoverage propagates cleanly (PA 2022 84.66% within 80%-95% b
         showTable: true,
       }),
     );
-    assert.match(bandHtml, /Under 95% of voters covered/);
+    assert.match(bandHtml, /Covers only part of the voters/);
     assert.match(bandHtml, /Covers ~85% of voters/);
 
     const rangeHtml = renderInRouter(
@@ -383,7 +385,7 @@ test('Inline partialCoverage propagates cleanly (PA 2022 84.66% within 80%-95% b
         pagePath: (p) => `/places/${p.stateAbbr.toLowerCase()}`,
       }),
     );
-    assert.match(scatterHtml, /Under 95% covered/);
+    assert.match(scatterHtml, /Covers only part of the voters/);
     assert.match(scatterHtml, /Covers ~85% of voters/);
 
     const tileHtml = renderInRouter(
@@ -393,7 +395,7 @@ test('Inline partialCoverage propagates cleanly (PA 2022 84.66% within 80%-95% b
       }),
     );
     assert.match(tileHtml, /from offices with 85% of its voters/);
-    assert.match(tileHtml, /\* Under 95% of voters covered/);
+    assert.match(tileHtml, /\* Covers only part of the voters/);
     assert.match(tileHtml, />PA\*<\/span>/);
     assert.match(tileHtml, /border:2px dashed/);
 
@@ -623,11 +625,11 @@ test('P1 #1: buildFindings populates partialCoverage and coverageNote end-to-end
       showTable: true,
     }),
   );
-  assert.match(bandHtml, /Under 95% of voters covered/);
+  assert.match(bandHtml, /Covers only part of the voters/);
   assert.match(bandHtml, /Covers ~85% of voters/);
 });
 
-test('P1 #4: mainReason, whyNoWorkerRate, all-mail -99 precedence, early-voting workers, and middleOf denominator', () => {
+test('P1 #4: mainReason, whyNoWorkerRate, all-mail -99 precedence, early-voting workers, and the denominator of a state ratio', () => {
   // mainReason never collapses all-missing (-99 + blank) into few_offices
   assert.equal(mainReason(new Map([['not_available', 60], ['not_reported', 40]]), false), 'not_available');
   assert.equal(mainReason(new Map([['not_reported', 60], ['not_available', 40]]), false), 'not_reported');
@@ -652,7 +654,7 @@ test('P1 #4: mainReason, whyNoWorkerRate, all-mail -99 precedence, early-voting 
     mart4: [
       { Year: 2024, State_Abbr: 'OR', county_fips_2022: '41051', eavs_turnout_tot: 300000 },
       { Year: 2024, State_Abbr: 'WA', county_fips_2022: '53033', eavs_turnout_tot: 500000 },
-      { Year: 2024, State_Abbr: 'ZZ', county_fips_2022: '99001', eavs_turnout_tot: 50000, eavs_voters_per_pollworker: 200 },
+      { Year: 2024, State_Abbr: 'ZZ', county_fips_2022: '99001', eavs_turnout_tot: 50000, eavs_voters_per_pollworker: 200, eavs_pworker_tot: 100 },
       { Year: 2024, State_Abbr: 'ZZ', county_fips_2022: '99002', eavs_turnout_tot: 50000, eavs_voters_per_pollworker: null },
     ],
     timeseries: [
@@ -680,10 +682,11 @@ test('P1 #4: mainReason, whyNoWorkerRate, all-mail -99 precedence, early-voting 
   const waCounty = store.countyYearMap.get('2024:53033')!;
   assert.notEqual(waCounty.pollWorkersMissing, 'not_applicable');
 
-  // middleOf excludes none_to_count / not_applicable counties from state coverage denominator
+  // none_to_count and not_applicable counties take nothing away from the state's coverage
   const betaCounty = store.countyYearMap.get('2024:99002')!;
   betaCounty.pollWorkersMissing = 'not_applicable';
   const zzMetric = computeStateMetric(store, 'ZZ', 2024, 'voters_per_pollworker');
   assert.equal(zzMetric.value, 200);
+  assert.deepEqual([zzMetric.numerator, zzMetric.denominator], [20_000, 100]);
   assert.equal(zzMetric.coverage, 1);
 });

@@ -1,0 +1,284 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:survey_answer_codes",
+  "version": "1.0.0",
+  "name": "Why a survey answer is empty",
+  "status": "active",
+  "description": {
+    "purpose": "The code that an election office gave the federal survey instead of a number, for each count that the website's rates use. -88 means that the question doesn't apply to the office, -99 that it has no number, -77 that the survey told it to skip the question, and -66 that the survey didn't ask."
+  },
+  "schema": [
+    {
+      "id": "survey_answer_codes",
+      "name": "survey_answer_codes",
+      "physicalName": "survey_answer_codes.parquet",
+      "logicalType": "object",
+      "physicalType": "parquet",
+      "dataGranularityDescription": "One local election office in one election year.",
+      "properties": [
+        {
+          "name": "eavs_row_id",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The office's row in the survey table: one office in one year.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 1
+        },
+        {
+          "name": "Year",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../../shared/Year.json"
+            }
+          ],
+          "required": true
+        },
+        {
+          "name": "State_Abbr",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../../shared/State_Abbr.json"
+            }
+          ],
+          "required": true
+        },
+        {
+          "name": "FIPSCode",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The survey's code for the office. Empty where it has none."
+        },
+        {
+          "name": "place_name",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The office's name in the survey.",
+          "required": true
+        },
+        {
+          "name": "regist_tot",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../../shared/answer_code.json"
+            }
+          ],
+          "description": "The code given for registered voters."
+        },
+        {
+          "name": "regist_actv",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../../shared/answer_code.json"
+            }
+          ],
+          "description": "The code given for active registered voters."
+        },
+        {
+          "name": "remov_tot",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../../shared/answer_code.json"
+            }
+          ],
+          "description": "The code given for voters taken off the list."
+        },
+        {
+          "name": "remov_novote",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../../shared/answer_code.json"
+            }
+          ],
+          "description": "The code given for voters taken off the list for not voting."
+        },
+        {
+          "name": "turnout_tot",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../../shared/answer_code.json"
+            }
+          ],
+          "description": "The code given for ballots cast."
+        },
+        {
+          "name": "turnout_ed",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../../shared/answer_code.json"
+            }
+          ],
+          "description": "The code given for voters on Election Day."
+        },
+        {
+          "name": "turnout_ev",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../../shared/answer_code.json"
+            }
+          ],
+          "description": "The code given for early voters."
+        },
+        {
+          "name": "mail_trans_tot",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../../shared/answer_code.json"
+            }
+          ],
+          "description": "The code given for mail ballots sent out."
+        },
+        {
+          "name": "mail_ret",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../../shared/answer_code.json"
+            }
+          ],
+          "description": "The code given for mail ballots sent back."
+        },
+        {
+          "name": "mail_rej_tot",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../../shared/answer_code.json"
+            }
+          ],
+          "description": "The code given for rejected mail ballots."
+        },
+        {
+          "name": "trans_tot",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../../shared/answer_code.json"
+            }
+          ],
+          "description": "The code given for ballots sent out to military and overseas voters."
+        },
+        {
+          "name": "retrn_tot",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../../shared/answer_code.json"
+            }
+          ],
+          "description": "The code given for ballots sent back by military and overseas voters."
+        },
+        {
+          "name": "rej_tot",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../../shared/answer_code.json"
+            }
+          ],
+          "description": "The code given for rejected ballots of military and overseas voters."
+        },
+        {
+          "name": "prov_tot",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../../shared/answer_code.json"
+            }
+          ],
+          "description": "The code given for provisional ballots."
+        },
+        {
+          "name": "prov_rej",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../../shared/answer_code.json"
+            }
+          ],
+          "description": "The code given for rejected provisional ballots."
+        },
+        {
+          "name": "prov_countfull",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../../shared/answer_code.json"
+            }
+          ],
+          "description": "The code given for provisional ballots counted in full."
+        },
+        {
+          "name": "prov_countpart",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../../shared/answer_code.json"
+            }
+          ],
+          "description": "The code given for provisional ballots counted in part."
+        },
+        {
+          "name": "prov_oth",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../../shared/answer_code.json"
+            }
+          ],
+          "description": "The code given for provisional ballots with another outcome."
+        },
+        {
+          "name": "dropbox_tot",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../../shared/answer_code.json"
+            }
+          ],
+          "description": "The code given for drop boxes."
+        },
+        {
+          "name": "pollplace_ed_tot",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../../shared/answer_code.json"
+            }
+          ],
+          "description": "The code given for polling places on Election Day."
+        },
+        {
+          "name": "pworker_tot",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../../shared/answer_code.json"
+            }
+          ],
+          "description": "The code given for poll workers."
+        }
+      ],
+      "quality": [
+        {
+          "id": "row_count",
+          "type": "library",
+          "metric": "rowCount",
+          "mustBeGreaterOrEqualTo": 19000,
+          "description": "At least 19,000 rows."
+        }
+      ]
+    }
+  ]
+}

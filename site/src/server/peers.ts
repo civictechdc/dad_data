@@ -1,0 +1,71 @@
+// How a place compares with others like it: a county with similar counties anywhere, a town with the other offices in
+// its state. Every page, chart, ranking and download asks here, so none labels the same number differently.
+
+import { classifyVsPeers, minGapFor } from './analytics.js';
+import { getMetricFromCounty, getMetricFromVcu, is50StateOrDc, MEASURE_SPECS, peerGroupOf, type CoreStore, type CountyYearRecord } from './core-store.js';
+import { missingTag, showMetric } from './missing.js';
+import type { Metric } from './offices.js';
+import type { PeerComparison, VcuJurisdictionRow } from './types.js';
+
+/** Counties in the same year, in any state, with about as many voters and about as rural or urban. */
+export function similarCounties(store: CoreStore, rec: CountyYearRecord): CountyYearRecord[] {
+  const group = peerGroupOf(rec);
+  return (group && similarGroups(store, rec.year).get(group.bucketKey)?.filter((p) => p.fips !== rec.fips)) || [];
+}
+
+const groupCache = new WeakMap<CoreStore, Map<number, Map<string, CountyYearRecord[]>>>();
+
+function similarGroups(store: CoreStore, year: number): Map<string, CountyYearRecord[]> {
+  const byYear = groupCache.get(store) ?? new Map<number, Map<string, CountyYearRecord[]>>();
+  groupCache.set(store, byYear);
+  const cached = byYear.get(year);
+  if (cached) return cached;
+  const groups = new Map<string, CountyYearRecord[]>();
+  for (const c of store.countiesByYear.get(year) ?? []) {
+    if (!is50StateOrDc(store, c.stateAbbr)) continue;
+    const key = peerGroupOf(c)?.bucketKey;
+    if (key) groups.set(key, [...(groups.get(key) ?? []), c]);
+  }
+  byYear.set(year, groups);
+  return groups;
+}
+
+/** One comparison for every page that shows a county, so no two pages label the same number differently. */
+export function compareWithSimilar(store: CoreStore, rec: CountyYearRecord, measureKey: string): PeerComparison {
+  const unit = MEASURE_SPECS[measureKey]!.unit;
+  // Most counties show their state's average wait, so comparing counties would compare states.
+  const peers = measureKey === 'wait_minutes' ? [] : similarCounties(store, rec);
+  return classifyVsPeers(
+    getMetricFromCounty(rec, measureKey).value,
+    peers.map((p) => getMetricFromCounty(p, measureKey).value),
+    { minAbsoluteDiff: minGapFor(unit) },
+  );
+}
+
+const townValuesCache = new WeakMap<CoreStore, Map<string, Array<number | null>>>();
+
+/** One comparison for every page that shows a city or town: the other offices in its state that year. */
+export function compareWithState(store: CoreStore, town: VcuJurisdictionRow, measureKey: string): PeerComparison {
+  const cache = townValuesCache.get(store) ?? new Map<string, Array<number | null>>();
+  townValuesCache.set(store, cache);
+  const place = `${town.year}:${town.stateAbbr}`;
+  const values =
+    cache.get(`${place}:${measureKey}`) ?? (store.vcuByStateYear.get(place) ?? []).map((o) => getMetricFromVcu(o, measureKey).value);
+  cache.set(`${place}:${measureKey}`, values);
+  return classifyVsPeers(getMetricFromVcu(town, measureKey).value, values, { minAbsoluteDiff: minGapFor(MEASURE_SPECS[measureKey]!.unit) });
+}
+
+/** The parts of a compared number that a page, the charts and a download share. */
+export function comparedNumber(key: string, year: number, metric: Metric, cmp: PeerComparison) {
+  return {
+    value: metric.value,
+    formattedValue: showMetric(metric, key, year),
+    peerMedian: cmp.peerMedian,
+    status: cmp.status,
+    statusLabel: metric.value === null ? missingTag(metric.missing) : cmp.label,
+    numerator: metric.numerator,
+    denominator: metric.denominator,
+    denominatorBasis: metric.denominatorBasis,
+    zScore: cmp.zScore,
+  };
+}

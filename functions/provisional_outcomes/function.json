@@ -1,0 +1,47 @@
+{
+  "name": "provisional_outcomes",
+  "version": "1",
+  "description": "The provisional ballots that an office decided on: counted in full (E1b), in part (E1c), rejected (E1d) or other (E1e). EAC Appendix D divides the rejected ones by this. Empty where the rate would be a false 100%: the office gave its rejected ballots and no other outcome, or only zeros for the others and no number of ballots cast to confirm it, or none counted in full while the outcomes leave out ballots that were cast. Empty too where more were rejected than cast. Work it out for each office, and then add up the offices of a county, district or state. The website has the same rule in site/src/server/state-rate-math.ts, and its tests run the ones below.",
+  "kind": "scalar",
+  "expression": "CASE WHEN ballots = 0 AND coalesce(in_full, 0) + coalesce(in_part, 0) + coalesce(rejected, 0) + coalesce(other, 0) = 0 THEN 0 WHEN rejected IS NULL OR coalesce(in_full, in_part, other) IS NULL OR rejected > nullif(ballots, 0) THEN NULL WHEN in_full > 0 OR coalesce(in_full, 0) + coalesce(in_part, 0) + rejected + coalesce(other, 0) >= coalesce(nullif(ballots, 0), CASE WHEN rejected = 0 OR in_part > 0 OR other > 0 THEN in_full END) THEN coalesce(in_full, 0) + coalesce(in_part, 0) + rejected + coalesce(other, 0) END",
+  "arguments": [
+    {"name": "ballots", "type": "Float64"},
+    {"name": "in_full", "type": "Float64"},
+    {"name": "in_part", "type": "Float64"},
+    {"name": "rejected", "type": "Float64"},
+    {"name": "other", "type": "Float64"}
+  ],
+  "returns": "Float64",
+  "tests": [
+    {
+      "name": "adds up the outcomes, and not the ballots cast",
+      "arguments": [[100, 60, 5, 30, 5], [100, 60, 5, 30, null], [null, 60, null, 30, null], [100, 80, 0, 0, 0]],
+      "expected": [100, 95, 90, 80]
+    },
+    {
+      "name": "never a false 100%",
+      "arguments": [[40, null, null, 40, null], [100, null, null, 26, null], [100, 0, 0, 26, 0], [100, 0, 0, 100, 0]],
+      "expected": [null, null, null, 100]
+    },
+    {
+      "name": "every ballot rejected only where the ballots cast confirm it",
+      "arguments": [[40, 0, null, 40, null], [null, 0, null, 40, null], [0, 0, 0, 40, 0], [100, 0, null, 40, null]],
+      "expected": [40, null, null, null]
+    },
+    {
+      "name": "nothing counted in full only where the outcomes cover the ballots cast",
+      "arguments": [[10, null, 4, 6, null], [12, null, 4, 6, null], [null, null, 4, 6, null], [null, 0, 4, 6, null]],
+      "expected": [10, null, null, 10]
+    },
+    {
+      "name": "a 0 for the ballots cast next to outcomes above 0 was left unanswered",
+      "arguments": [[0, 0, 0, 0, 2], [0, null, null, 3, 2], [0, 0, 0, 0, 0], [0, null, null, null, null]],
+      "expected": [2, null, 0, 0]
+    },
+    {
+      "name": "contradictions and blanks",
+      "arguments": [[60, 0, 0, 74, 0], [10, 4, 2, null, 4], [null, null, null, null, null]],
+      "expected": [null, null, null]
+    }
+  ]
+}

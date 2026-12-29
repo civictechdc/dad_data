@@ -220,7 +220,7 @@ export function PlacesIndexPage() {
               columns={[
                 { label: 'State', value: (s) => s.stateName },
                 { label: 'Counties', value: (s) => s.countyCount },
-                { label: 'Turnout of eligible voters', value: (s) => s.turnoutRate, link: <MeasureLink measure="turnout_rate" view={{ level: 'state', year: data.year }}>Turnout of eligible voters</MeasureLink> },
+                { label: data.turnoutLabel, value: (s) => s.turnoutRate, link: <MeasureLink measure="turnout_rate" view={{ level: 'state', year: data.year }}>{data.turnoutLabel}</MeasureLink> },
                 { label: 'Mail ballots rejected', value: (s) => s.mailRejectionRate, link: <MeasureLink measure="mail_rejection_rate" view={{ level: 'state', year: data.year }}>Mail ballots rejected</MeasureLink> },
                 { label: 'Taken off the voter list', value: (s) => s.purgeRate, link: <MeasureLink measure="purge_rate" view={{ level: 'state', year: data.year }}>Taken off the voter list</MeasureLink> },
                 { label: 'Reporting score', value: (s) => s.reportingPct, link: <MeasureLink measure="reporting_score" view={{ level: 'state', year: data.year }}>Reporting score</MeasureLink> },

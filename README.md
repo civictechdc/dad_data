@@ -23,7 +23,7 @@ The website shows an inconsistent number on the page of its place. The page also
 5. The rules in the contract, such as a required column, a unique key or a rate between 0 and 1, are checked on every build. If one breaks, or a file is empty, the build stops, writes no catalog and moves its tables to `out/failed/`.
 6. `ddk run` writes the catalog, which names the job that made each table and every rule it passed.
 
-The 30 **answer tables**, such as mail ballots, combine many sources. Their SQL is in `answers/`, and `answers.py` runs it as one DocSpec job. It uses one thread (`answers/limits.json`), so rows are always added up in the same order and two builds give the same bytes.
+The **answer tables**, such as mail ballots, combine many sources. Their SQL is in `answers/`, and `answers.py` runs it as one DocSpec job. It uses one thread (`answers/limits.json`), so rows are always added up in the same order and two builds give the same bytes.
 
 ## Run it
 
@@ -168,12 +168,13 @@ Each release is the live catalog with the tables in `out/answers` put in their p
 
 `plain_words.json` turns descriptions that were written for analysts into plain words. It lists each old text with the new one, so a description that you change in a contract is published as you wrote it. Under `columns` are the columns that need a text of their own, because they share an old text that means something else elsewhere.
 
-A release stops, in a rehearsal too, in four cases:
+A release stops, in a rehearsal too, in five cases:
 
 - **The tables aren't from a finished build of this version.** When every table is built from every source and passes the rules, `answers.py` leaves `out/answers/finished.json` beside them, with their checksums and one of the code that made them. Copy it along when you move the tables.
 - **A rule names a wrong row.** The rules run again on the files about to be published.
 - **The survey file is new and its rules haven't passed.** To replace `timeseries` or `eavs_geo_bridge`, first run `ddk run` for the `survey_` tables on that file, as `.github/workflows/survey.yml` does. `out/data` then holds what the release looks for.
 - **Any value differs from the live table.** Two builds of the same sources give the same numbers, so a difference is a correction or a mistake. The stop names each column, state and year with changed values, and says which of them lost a state, went blank or moved an average by over 20%. Tables made elsewhere get only those last checks. If the change is meant, give its reason in `expected_changes.json`, in the form that `ddk compare --accept` reads: `{"TABLE": {"base": "SHA-256 of the live file", "file": "SHA-256 of the new one", "accept": [{"rule": "IMPACT-DATA-CHANGED", "column": "...", "group": {"State_Abbr": "GA", "Year": 2008}, "reason": "..."}]}}`. The message gives both checksums. Leave out `group` to cover every state and year. Reasons count only for those two files. After another build, read the changes again before you write its checksum, and clear the reasons after publishing.
+- **No link reaches a table.** The graph that connects our catalogs leaves such a table out without a word. Add a link to `linked` in `catalog.json`.
 
 The rehearsal leaves the whole release in `out/rehearsal`. `--publish` and `--restore` need the storage keys named at the top of `publish.py`. `catalog.json` holds the addresses.
 

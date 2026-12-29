@@ -40,7 +40,8 @@ export interface CountyMailExposureRow {
   readonly zipPrefixes: readonly string[];
   readonly distanceMiles: number;
   readonly rtoGt50MiShare: number;
-  readonly mailBallotShare: number;
+  /** Null where the county gave no usable number of mail ballots or voters. */
+  readonly mailBallotShare: number | null;
   readonly hasDropboxAccess: boolean;
   readonly deadlineRule: MailDeadlineRule;
   readonly lateRejectionRate: number | null;
@@ -212,7 +213,7 @@ export function buildAct1MailEssay(input: Act1MailEssayInput): Act1MailEssayMode
     .map((c) => {
       const distanceMiles = Number.isFinite(c.distanceMiles) && c.distanceMiles >= 0 ? c.distanceMiles : 0;
       const rtoShare = clampUnit(c.rtoGt50MiShare);
-      const mailShare = clampUnit(c.mailBallotShare);
+      const mailShare = c.mailBallotShare === null ? null : clampUnit(c.mailBallotShare);
       return {
         ...c,
         distanceMiles,

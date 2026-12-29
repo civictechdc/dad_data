@@ -43,7 +43,10 @@ WITH rates AS (
   FROM (SELECT DISTINCT "Year", county_fips_2022, place, is_used_next_time FROM nc_polling_places) p
   GROUP BY "Year", county_fips_2022
 ), joined AS (
-  SELECT c.*, r.* EXCEPT ("Year", "State_Abbr", county_fips_2022),
+  SELECT c.*, r.* EXCEPT ("Year", "State_Abbr", county_fips_2022, eavs_dropbox_mail_return_share),
+         -- As in `mart_2`, a county whose mail counts contradict each other has no share of the ballots that came back.
+         unless(e.mail_swap OR z.mail_swap IS TRUE OR impossible_mail(c.eavs_mail_trans_tot, c.eavs_mail_ret, c.eavs_mail_count, c.eavs_mail_rej_tot, c.eavs_turnout_mail),
+                r.eavs_dropbox_mail_return_share) AS eavs_dropbox_mail_return_share,
          q.dropbox_mail_return_share AS state_dropbox_mail_return_share,
          q.dropboxes_per_100k_registered AS state_dropboxes_per_100k_registered,
          p.* EXCEPT ("Year", "State_Abbr"), g.* EXCEPT (county_fips_2022), f.* EXCEPT ("Year", county_fips_2022),

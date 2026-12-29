@@ -1,0 +1,30 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:dim_postal_district",
+  "version": "1.0.0",
+  "name": "Postal districts",
+  "status": "active",
+  "description": {
+    "purpose": "The Postal Service's districts and the two ways that its reports write their names. Use it to connect how late the mail runs in a district with the weekly scores of the ZIP Code areas in it.",
+    "limitations": "A postal district isn't a congressional district. It can cover several states, or part of one. The report for the first quarter of fiscal 2021 uses other districts, which aren't here."
+  },
+  "schema": [
+    {
+      "id": "dim_postal_district",
+      "name": "dim_postal_district",
+      "physicalName": "dim_postal_district.parquet",
+      "logicalType": "object",
+      "physicalType": "parquet",
+      "dataGranularityDescription": "One postal district.",
+      "properties": [
+        {"name": "postal_district", "logicalType": "string", "physicalType": "Utf8", "description": "The district's name in capitals, as the weekly scores write it.", "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "report_name", "logicalType": "string", "physicalType": "Utf8", "description": "The same name as the quarterly reports write it.", "required": true, "unique": true, "quality": [{"id": "report_name:unique", "type": "sql", "query": "SELECT COUNT(*) - COUNT(DISTINCT ${column}) FROM ${object}", "mustBe": 0, "description": "No two districts share a name in the quarterly reports."}]},
+        {"name": "zcta3_count", "logicalType": "integer", "physicalType": "Int64", "description": "How many three-digit ZIP Code areas are in the district.", "required": true}
+      ],
+      "quality": [
+        {"id": "row_count", "type": "library", "metric": "rowCount", "mustBe": 50, "description": "The weekly scores name 50 districts."}
+      ]
+    }
+  ]
+}

@@ -82,9 +82,10 @@ WITH general AS (
          'actual_expenditure', 'unsplit' AS cost_class, 'unsplit', spent, NULL, NULL, NULL, false, NULL
   FROM general_administration
   UNION ALL
+  -- Audit rows bypass the study's validity check. Only the study identifies signed capital credits.
   SELECT "Year", fiscal_year, "State_Abbr", county_fips_2022, county_fips_2020, NULL, source_system, coa_scope_grade, tier, 'actual_expenditure',
-         CASE WHEN capital IS NOT NULL THEN 'split_op_cap' WHEN operating IS NOT NULL THEN 'operating' ELSE 'unsplit' END,
-         revenue_source, total, operating, capital, NULL, adds_up, flag
+         CASE WHEN capital >= 0 THEN 'split_op_cap' WHEN operating IS NOT NULL THEN 'operating' ELSE 'unsplit' END,
+         revenue_source, total, operating, CASE WHEN capital >= 0 THEN capital END, NULL, adds_up AND (capital < 0) IS NOT TRUE, flag
   FROM state_audit_budgets
 ), named AS (
   -- New Jersey clerks' budgets cover more than elections, in either study.
@@ -125,21 +126,26 @@ WITH general AS (
          (n.coa_scope_grade = 'election_only' AND n.tier <> 'county_gov_only' AND n.flag IS NULL AND x."Year" IS NULL AND n.total > 0) IS TRUE AS can_lead
   FROM named n
   LEFT JOIN outliers x ON x."Year" = n."Year" AND x.county_fips_2022 = n.county_fips_2022 AND x.source_system = n.source_system
+), voter_totals AS (
+  SELECT "Year", "State_Abbr", county_fips_2022, bool_or(regist_tot_jump_flag) IS TRUE AS has_jump,
+         unless(few_answered(sum(voters) FILTER (WHERE regist_actv >= 0), sum(voters)),
+                nullif(sum(regist_actv) FILTER (WHERE regist_actv >= 0), 0)) AS active,
+         unless(few_answered(sum(voters) FILTER (WHERE turnout_tot >= 0), sum(voters)),
+                nullif(sum(turnout_tot) FILTER (WHERE turnout_tot >= 0), 0)) AS turnout
+  FROM county_rows
+  GROUP BY "Year", "State_Abbr", county_fips_2022
 ), voters AS (
-  SELECT *, has_jump OR (active < turnout) IS TRUE AS is_odd
-  FROM (
-    SELECT "Year", county_fips_2022, bool_or(regist_tot_jump_flag) IS TRUE AS has_jump,
-           unless(few_answered(sum(voters) FILTER (WHERE regist_actv >= 0), sum(voters)),
-                  nullif(sum(regist_actv) FILTER (WHERE regist_actv >= 0), 0)) AS active,
-           unless(few_answered(sum(voters) FILTER (WHERE turnout_tot >= 0), sum(voters)),
-                  nullif(sum(turnout_tot) FILTER (WHERE turnout_tot >= 0), 0)) AS turnout
-    FROM county_rows
-    GROUP BY "Year", county_fips_2022
-  ) v
+  -- Check each election before pairing it with the previous one or attaching it to a budget.
+  SELECT v."Year", v.county_fips_2022, v.has_jump OR e.registration_error IS TRUE AS registration_anomaly,
+         unless(e.registration_error, v.active) AS active,
+         unless(s.turnout_error IS TRUE OR e.turnout_error IS TRUE, v.turnout) AS turnout
+  FROM voter_totals v
+  LEFT JOIN state_errors s ON s."Year" = v."Year" AND s."State_Abbr" = v."State_Abbr"
+  LEFT JOIN county_errors e ON e."Year" = v."Year" AND e."State_Abbr" = v."State_Abbr" AND e.county_fips_2022 = v.county_fips_2022
 ), surveyed AS (
   -- A budget goes with the election of its year or the year before. The newest survey also serves
   -- the two years after it.
-  SELECT r.*, v.active, v.is_odd IS TRUE AS is_odd, b.ballots,
+  SELECT r.*, v.active, v.registration_anomaly IS TRUE OR (v.active < v.turnout) IS TRUE AS is_odd, b.ballots,
          can_lead AND row_number() OVER (PARTITION BY r."Year", r.county_fips_2022, r.can_lead ORDER BY
            budget_rank(r.source_system, r.cost_class), r.spend_basis <> 'actual_expenditure', r.source_system) = 1 AS is_preferred,
          code(r.flag) IN ('cross_source_gt10x_outlier', 'mi_partial_unit_panel', 'non_filer_audit_missing',
@@ -159,8 +165,8 @@ WITH general AS (
          sum(total) FILTER (WHERE total > 0 AND NOT is_excluded) OVER four_years AS total_4,
          count(*) FILTER (WHERE operating > 0 AND NOT is_excluded) OVER four_years AS operating_years,
          sum(operating) FILTER (WHERE operating > 0 AND NOT is_excluded) OVER four_years AS operating_4,
-         count(*) FILTER (WHERE capital >= 0 AND NOT is_excluded) OVER four_years AS capital_years,
-         sum(capital) FILTER (WHERE capital >= 0 AND NOT is_excluded) OVER four_years AS capital_4
+         count(*) FILTER (WHERE capital IS NOT NULL AND NOT is_excluded) OVER four_years AS capital_years,
+         sum(capital) FILTER (WHERE capital IS NOT NULL AND NOT is_excluded) OVER four_years AS capital_4
   FROM surveyed
   WINDOW four_years AS (PARTITION BY "State_Abbr", county_fips_2022, source_system, coa_scope_grade, spend_basis, tier
                         ORDER BY "Year" RANGE BETWEEN 3 PRECEDING AND CURRENT ROW)

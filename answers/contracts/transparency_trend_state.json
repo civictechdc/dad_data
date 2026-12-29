@@ -1,0 +1,368 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:transparency_trend_state",
+  "version": "1.0.0",
+  "name": "Survey answers over time, old and new questions apart",
+  "status": "active",
+  "description": {
+    "purpose": "How fully each state's offices answered the federal election survey since 2020, with the questions that every survey asked apart from newer ones. Use it to see whether offices answer less than before, or were asked more.",
+    "limitations": "It measures missing answers, not how well elections were run. Compare years only within the same questions (asked_in). The groups are worked out again with each new survey, so a question that a later survey drops moves to another group in every year."
+  },
+  "schema": [
+    {
+      "id": "transparency_trend_state",
+      "name": "transparency_trend_state",
+      "physicalName": "transparency_trend_state.parquet",
+      "logicalType": "object",
+      "physicalType": "parquet",
+      "dataGranularityDescription": "One state, one election year and the questions that the same surveys asked.",
+      "properties": [
+        {
+          "name": "Year",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../../shared/Year.json"
+            }
+          ],
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 1
+        },
+        {
+          "name": "State_Abbr",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../../shared/State_Abbr.json"
+            }
+          ],
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 2
+        },
+        {
+          "name": "asked_in",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The surveys since 2020 that asked these questions, such as \"2022, 2024\". The questions are the same in each of those years.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 3
+        },
+        {
+          "name": "question_group",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "every_survey for the questions that every survey since 2020 asked, newer for those added after 2020 and asked in every survey since, and dropped for those that a later survey left out.",
+          "required": true,
+          "quality": [
+            {
+              "id": "question_group:known",
+              "type": "library",
+              "metric": "invalidValues",
+              "arguments": {
+                "validValues": [
+                  "dropped",
+                  "every_survey",
+                  "newer"
+                ]
+              },
+              "mustBe": 0
+            }
+          ]
+        },
+        {
+          "name": "questions",
+          "logicalType": "integer",
+          "physicalType": "Int64",
+          "description": "How many questions the survey asked in this group. A question counts as asked when at least 100 offices in the country gave a number or said that they have none.",
+          "logicalTypeOptions": {
+            "minimum": 0
+          },
+          "required": true
+        },
+        {
+          "name": "jurisdictions",
+          "logicalType": "integer",
+          "physicalType": "Int64",
+          "description": "How many election offices the state has in the survey.",
+          "logicalTypeOptions": {
+            "minimum": 0
+          },
+          "required": true
+        },
+        {
+          "name": "total_cells",
+          "logicalType": "integer",
+          "physicalType": "Int64",
+          "description": "Questions times offices: how many answers there could be.",
+          "logicalTypeOptions": {
+            "minimum": 0
+          },
+          "required": true
+        },
+        {
+          "name": "reported",
+          "logicalType": "integer",
+          "physicalType": "Int64",
+          "description": "Answers with a number, including zero.",
+          "logicalTypeOptions": {
+            "minimum": 0
+          },
+          "required": true
+        },
+        {
+          "name": "not_available",
+          "logicalType": "integer",
+          "physicalType": "Int64",
+          "description": "Answers that say the number isn't available (code -99).",
+          "logicalTypeOptions": {
+            "minimum": 0
+          },
+          "required": true
+        },
+        {
+          "name": "not_applicable",
+          "logicalType": "integer",
+          "physicalType": "Int64",
+          "description": "Answers that say the question doesn't apply (code -88).",
+          "logicalTypeOptions": {
+            "minimum": 0
+          },
+          "required": true
+        },
+        {
+          "name": "valid_skip",
+          "logicalType": "integer",
+          "physicalType": "Int64",
+          "description": "Questions that the survey told the office to skip (code -77).",
+          "logicalTypeOptions": {
+            "minimum": 0
+          },
+          "required": true
+        },
+        {
+          "name": "not_asked",
+          "logicalType": "integer",
+          "physicalType": "Int64",
+          "description": "Questions that this office wasn't asked (code -66), and answers that the federal file lost.",
+          "logicalTypeOptions": {
+            "minimum": 0
+          },
+          "required": true
+        },
+        {
+          "name": "negative_anomaly",
+          "logicalType": "integer",
+          "physicalType": "Int64",
+          "description": "Answers below zero that aren't one of the survey's codes.",
+          "logicalTypeOptions": {
+            "minimum": 0
+          },
+          "required": true
+        },
+        {
+          "name": "blank",
+          "logicalType": "integer",
+          "physicalType": "Int64",
+          "description": "Answers with neither a number nor a code.",
+          "logicalTypeOptions": {
+            "minimum": 0
+          },
+          "required": true
+        },
+        {
+          "name": "blank_other",
+          "logicalType": "integer",
+          "physicalType": "Int64",
+          "description": "The part of the blank answers in rows for \"other\" kinds, which an office leaves empty when it has none. The federal file marks such a row as skipped in 2020 and leaves it blank from 2022 on, so it doesn't count as missing here. To count it as missing, add it to applicable_cells.",
+          "logicalTypeOptions": {
+            "minimum": 0
+          },
+          "required": true
+        },
+        {
+          "name": "applicable_cells",
+          "logicalType": "integer",
+          "physicalType": "Int64",
+          "description": "Answers that the state could give: all but those not asked, skipped, not applicable, or in an empty row for \"other\" kinds.",
+          "logicalTypeOptions": {
+            "minimum": 0
+          },
+          "required": true
+        },
+        {
+          "name": "not_available_after_number",
+          "logicalType": "integer",
+          "physicalType": "Int64",
+          "description": "The part of not_available where the same office gave a number above zero in an earlier survey since 2020, so it stopped keeping count or stopped saying. Always 0 in 2020.",
+          "logicalTypeOptions": {
+            "minimum": 0
+          },
+          "required": true
+        },
+        {
+          "name": "not_available_after_zero",
+          "logicalType": "integer",
+          "physicalType": "Int64",
+          "description": "The part of not_available where the most that the same office gave in an earlier survey since 2020 was zero. It may only have changed how it says that it has none.",
+          "logicalTypeOptions": {
+            "minimum": 0
+          },
+          "required": true
+        },
+        {
+          "name": "main_questions",
+          "logicalType": "integer",
+          "physicalType": "Int64",
+          "description": "How many of these questions are among the survey's main ones, which transparency_scorecard_state counts.",
+          "logicalTypeOptions": {
+            "minimum": 0
+          },
+          "required": true
+        },
+        {
+          "name": "main_applicable_cells",
+          "logicalType": "integer",
+          "physicalType": "Int64",
+          "description": "The part of applicable_cells that belongs to the main questions.",
+          "logicalTypeOptions": {
+            "minimum": 0
+          },
+          "required": true
+        },
+        {
+          "name": "main_reported",
+          "logicalType": "integer",
+          "physicalType": "Int64",
+          "description": "The part of reported that belongs to the main questions.",
+          "logicalTypeOptions": {
+            "minimum": 0
+          },
+          "required": true
+        },
+        {
+          "name": "reported_of_applicable_share",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "The share of the answers that the state could give which have a number.",
+          "logicalTypeOptions": {
+            "minimum": 0.0,
+            "maximum": 1.0
+          },
+          "required": true,
+          "quality": [
+            {
+              "id": "reported_of_applicable_share:fits_counts",
+              "type": "sql",
+              "query": "SELECT COUNT(*) FROM ${object} WHERE abs(${column} - \"reported\" / nullif(1.0 * \"applicable_cells\", 0)) > 0.000001",
+              "mustBe": 0
+            }
+          ]
+        },
+        {
+          "name": "not_available_of_applicable_share",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "The share that says the number isn't available.",
+          "logicalTypeOptions": {
+            "minimum": 0.0,
+            "maximum": 1.0
+          },
+          "required": true,
+          "quality": [
+            {
+              "id": "not_available_of_applicable_share:fits_counts",
+              "type": "sql",
+              "query": "SELECT COUNT(*) FROM ${object} WHERE abs(${column} - \"not_available\" / nullif(1.0 * \"applicable_cells\", 0)) > 0.000001",
+              "mustBe": 0
+            }
+          ]
+        },
+        {
+          "name": "not_available_after_number_share",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "The share that says the number isn't available, from an office that gave one above zero before.",
+          "logicalTypeOptions": {
+            "minimum": 0.0,
+            "maximum": 1.0
+          },
+          "required": true,
+          "quality": [
+            {
+              "id": "not_available_after_number_share:fits_counts",
+              "type": "sql",
+              "query": "SELECT COUNT(*) FROM ${object} WHERE abs(${column} - \"not_available_after_number\" / nullif(1.0 * \"applicable_cells\", 0)) > 0.000001",
+              "mustBe": 0
+            }
+          ]
+        },
+        {
+          "name": "main_reported_of_applicable_share",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "The share of the answers to the main questions which have a number. In the group every_survey, this is the state's reporting score on the same questions in each year. Empty when none of the group's main questions applies.",
+          "logicalTypeOptions": {
+            "minimum": 0.0,
+            "maximum": 1.0
+          },
+          "quality": [
+            {
+              "id": "main_reported_of_applicable_share:fits_counts",
+              "type": "sql",
+              "query": "SELECT COUNT(*) FROM ${object} WHERE (${column} IS NULL) IS DISTINCT FROM (\"main_applicable_cells\" = 0) OR abs(${column} - \"main_reported\" / nullif(1.0 * \"main_applicable_cells\", 0)) > 0.000001",
+              "mustBe": 0
+            }
+          ]
+        }
+      ],
+      "quality": [
+        {
+          "id": "row_count",
+          "type": "library",
+          "metric": "rowCount",
+          "mustBeGreaterOrEqualTo": 490,
+          "description": "At least 490 rows."
+        },
+        {
+          "id": "trend-total-cells",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"total_cells\" IS DISTINCT FROM (\"questions\" * \"jurisdictions\")",
+          "mustBe": 0,
+          "description": "All answers are the questions times the offices."
+        },
+        {
+          "id": "trend-cell-conservation",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE (\"reported\" + \"not_available\" + \"not_applicable\" + \"valid_skip\" + \"not_asked\" + \"negative_anomaly\" + \"blank\") IS DISTINCT FROM \"total_cells\"",
+          "mustBe": 0,
+          "description": "The kinds of answers add up to all of them."
+        },
+        {
+          "id": "trend-applicable-cells",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"applicable_cells\" IS DISTINCT FROM (\"total_cells\" - \"not_asked\" - \"not_applicable\" - \"valid_skip\" - \"blank_other\")",
+          "mustBe": 0,
+          "description": "The answers that a state could give leave out only the four kinds that it couldn't."
+        },
+        {
+          "id": "trend-parts-fit",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE (\"blank_other\" <= \"blank\" AND \"main_questions\" <= \"questions\" AND \"main_applicable_cells\" <= \"applicable_cells\" AND \"main_reported\" <= least(\"reported\", \"main_applicable_cells\") AND \"not_available_after_number\" + \"not_available_after_zero\" <= \"not_available\" AND (\"Year\" > 2020 OR \"not_available_after_number\" + \"not_available_after_zero\" = 0)) IS NOT TRUE",
+          "mustBe": 0,
+          "description": "A part is never more than the whole, and 2020 has no earlier survey to compare with."
+        },
+        {
+          "id": "trend-same-questions",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM (SELECT 1 AS one FROM ${object} GROUP BY \"asked_in\" HAVING min(\"questions\") <> max(\"questions\") OR min(\"question_group\") <> max(\"question_group\")) AS unequal",
+          "mustBe": 0,
+          "description": "Questions that the same surveys asked are as many in every state and in every year, and are in one group."
+        }
+      ]
+    }
+  ]
+}

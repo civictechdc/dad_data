@@ -2,7 +2,8 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { computeStateMetric, getMetricFromCounty, MEASURE_SPECS } from './core-store.js';
+import { cleanNumeric, computeQuantiles } from './analytics.js';
+import { computeStateMetric, getMetricFromCounty, MEASURE_SPECS, metricsByState } from './core-store.js';
 import { withoutSideLabels } from './case-summaries.js';
 import {
   getCoreStore,
@@ -197,6 +198,29 @@ test('counts shown beside a percentage give that percentage', async () => {
   assert.ok(withCounts > 10_000);
   const arkansas = computeStateMetric(store, 'AR', 2024, 'turnout_rate');
   assert.ok(arkansas.numerator! > 1_180_000, 'turnout uses the count that goes with its rate');
+});
+
+test("a state's page says whose turnout it shows, and compares it with the same kind of rate", async () => {
+  const store = await getCoreStore();
+  const page = async (abbr: string, year: number) => {
+    const { measures, kpis } = (await getStateDetail(abbr, year))!;
+    return { kpis, turnout: measures.find((m) => m.key === 'turnout_rate')! };
+  };
+  const typical = (year: number, basis: 'uf_vep' | 'acs_cvap', not: string) =>
+    computeQuantiles([...metricsByState(store, year, 'turnout_rate', basis)].map(([abbr, m]) => (abbr === not ? null : m.value)))!.median;
+
+  // UF's count of Virginia's ballots is lower than the votes for one office, so the survey's count stands in, over the same people.
+  const virginia = await page('VA', 2022);
+  assert.deepEqual([virginia.turnout.denominatorBasis, virginia.kpis.turnoutOf], ['uf_vep', 'eligible citizens']);
+  assert.equal(virginia.turnout.denominator, cleanNumeric(store.mart1ByStateYear.get('2022:VA')!.uf_vep));
+  assert.equal(virginia.turnout.peerMedian, typical(2022, 'uf_vep', 'VA'));
+
+  // Nobody estimates Puerto Rico's eligible citizens.
+  const puertoRico = await page('PR', 2024);
+  assert.deepEqual([puertoRico.turnout.denominatorBasis, puertoRico.kpis.turnoutOf], ['acs_cvap', 'voting-age citizens']);
+  assert.match(puertoRico.turnout.plainSentence, /in every 100 voting-age citizens cast a ballot\. .* This counts every citizen old enough to vote/);
+  assert.equal(puertoRico.turnout.peerMedian, typical(2024, 'acs_cvap', 'PR'));
+  assert.notEqual(puertoRico.turnout.peerMedian, typical(2024, 'uf_vep', 'PR'));
 });
 
 test('every rule change is listed, and a cut list of cases says so', async () => {

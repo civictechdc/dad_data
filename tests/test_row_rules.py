@@ -31,6 +31,10 @@ TABLES = {
         "SELECT unnest(['Ohio 1', 'Ohio 2']) AS cd_name",
         ["SELECT unnest(['Ohio 1', 'Ohio 1']) AS cd_name", "SELECT NULL AS cd_name"],
     ),
+    "dim_postal_district.report_name:unique": (
+        "SELECT unnest(['Ohio 1', 'Ohio 2']) AS report_name",
+        ["SELECT unnest(['Ohio 1', 'Ohio 1']) AS report_name", "SELECT NULL AS report_name"],
+    ),
     "mart_4_polling_access_voter_exp.mart4-noncontinuous-telemetry-no-continuous-minutes": (
         """SELECT 'continuous' AS polling_wait_telemetry_scale_type,
            12.5 AS polling_wait_minutes_live_mean, 30.5 AS polling_wait_minutes_live_p90""",
@@ -55,6 +59,19 @@ TABLES = {
         [
             f"SELECT * REPLACE (3 AS {column}) FROM right_rows"
             for column in ("jurisdictions", "reported", "not_available")
+        ],
+    ),
+    "transparency_trend_state.trend-same-questions": (
+        """SELECT * FROM (VALUES ('GA', 2022, '2020, 2022, 2024', 'every_survey', 268),
+             ('GA', 2024, '2020, 2022, 2024', 'every_survey', 268), ('DE', 2024, '2020, 2022, 2024', 'every_survey', 268),
+             ('GA', 2022, '2022, 2024', 'newer', 36), ('GA', 2024, '2022, 2024', 'newer', 36), ('GA', 2024, '2024', 'newer', 85)
+           ) AS t ("State_Abbr", "Year", asked_in, question_group, questions)""",
+        [
+            """SELECT * REPLACE (CASE WHEN "Year" = 2022 THEN 267 ELSE questions END AS questions) FROM right_rows""",
+            """SELECT * REPLACE (CASE WHEN "Year" = 2022 THEN 'dropped' ELSE question_group END AS question_group) FROM right_rows""",
+            # All newer questions in one group: 36 in 2022 and 121 in 2024.
+            """SELECT "State_Abbr", "Year", CASE question_group WHEN 'newer' THEN '2022, 2024' ELSE asked_in END AS asked_in,
+                 question_group, sum(questions) AS questions FROM right_rows GROUP BY ALL""",
         ],
     ),
     "verified_voting_dre_audit_2024_state.adds_up_jurisdictions": (

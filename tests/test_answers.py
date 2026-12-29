@@ -234,6 +234,7 @@ def test_no_file_is_declared_twice() -> None:
 def test_every_source_made_elsewhere_says_what_made_it() -> None:
     here = [Path(f"{path.stem}.parquet") for path in (answers.ROOT / "sources").glob("*.json")]
     survey = {"timeseries", "timeseries_details", "timeseries_sentinels", "timeseries_missingness"}
+    survey |= {"timeseries_codes", "timeseries_other_answers"}
     survey |= {"eavs_geo_bridge", "state_rates", "policy_survey"}
     others = {
         name
@@ -458,6 +459,33 @@ def test_duckdb_applies_string_fips_corrections_without_int_cast() -> None:
     assert "voter_removal_scores county_fips_2022=09120;Year=2018 reason_mix_score" in unused
 
 
+def run_docspec(spec: Path) -> None:
+    limits = str(answers.HERE / "limits.json")
+    command = [answers.DOCSPEC, "--limits", limits, "job", "--spec", str(spec)]
+    done = subprocess.run(command, check=False, cwd=answers.ROOT, capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr + done.stdout
+
+
+def test_a_postal_district_is_found_under_both_of_its_names(folders) -> None:
+    if shutil.which(answers.DOCSPEC) is None:
+        pytest.skip("docspec binary not available")
+    data, out, work = folders
+    columns = dict.fromkeys(answers.SOURCES["usps_spm_zcta3"]["columns"], pa.nulls(3))
+    columns |= {"Year": [2026] * 3, "week": ["2026-W41"] * 3, "mail_class": ["election_mail"] * 3}
+    columns |= {"district_name": ["DE-PA2", "DE-PA2", "CALIFORNIA 1"]}
+    columns |= {"zcta3": ["190", "191", "945"]}
+    (data / "external").mkdir()
+    pq.write_table(pa.table(columns), data / "external" / "usps_spm_zcta3.parquet")
+    job = answers.job(data, out, work, ["dim_postal_district"])
+    (work / "job.json").write_text(json.dumps(job))
+    run_docspec(work / "job.json")
+    names = ("postal_district", "report_name", "zcta3_count")
+    assert pq.read_table(out / "dim_postal_district.parquet").to_pylist() == [
+        dict(zip(names, ("CALIFORNIA 1", "California 1", 1), strict=True)),
+        dict(zip(names, ("DE-PA2", "De-Pa2", 2), strict=True)),
+    ]
+
+
 def test_docspec_applies_leading_zero_fips_correction_without_int_cast(tmp_path: Path) -> None:
     if shutil.which(answers.DOCSPEC) is None:
         pytest.skip("docspec binary not available")
@@ -511,21 +539,7 @@ def test_docspec_applies_leading_zero_fips_correction_without_int_cast(tmp_path:
     }
     spec_path = work / "job.json"
     spec_path.write_text(json.dumps(spec))
-    done = subprocess.run(
-        [
-            answers.DOCSPEC,
-            "--limits",
-            str(answers.HERE / "limits.json"),
-            "job",
-            "--spec",
-            str(spec_path),
-        ],
-        check=False,
-        cwd=answers.ROOT,
-        capture_output=True,
-        text=True,
-    )
-    assert done.returncode == 0, done.stderr + done.stdout
+    run_docspec(spec_path)
     rows = pq.read_table(work / "voter_removal_scores.parquet").to_pylist()
     assert rows == [
         {"county_fips_2022": "01001", "Year": 2018, "reason_mix_score": 3.0},

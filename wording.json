@@ -279,6 +279,15 @@
       "census_places"
     ]
   },
+  "dim_postal_district": {
+    "limitations": [
+      "A postal district isn't a congressional district. It can cover several states, or part of one.",
+      "The mail report for the first quarter of fiscal 2021 uses other districts, which aren't here."
+    ],
+    "publishers": [
+      "usps_scores"
+    ]
+  },
   "dim_state": {
     "limitations": [
       "The list includes D.C. and five territories, so it has 56 rows, not 50."
@@ -542,7 +551,8 @@
   "mart_2_mail_rejection_lost_votes": {
     "limitations": [
       "Rejected ballots don't show every lost vote. Ballots that voters never received or never sent back aren't counted as rejected.",
-      "Some counties reported more ballots accepted than returned. Rates are left out there.",
+      "Some counties' mail numbers contradict each other, such as more ballots accepted than returned. Rates are left out there.",
+      "Where only one of a county's offices gave such numbers, the county's rate is worked out without that office. It can then differ from the counts in the same row.",
       "The late mail risk and the county mail scores are estimates.",
       "State laws and state averages are repeated on every county's row. Don't add them up.",
       "An empty survey number can be one that conflicts with other records, or a 0 that stands for no answer. The tables survey_inconsistent_numbers and survey_unanswered_numbers have them as filed, with the evidence."
@@ -696,6 +706,8 @@
       "Figures for a county can't show how one group in it voted or was treated.",
       "State figures, such as lawsuits and people who can't vote because of a felony, are repeated on every county's row. Don't add them up.",
       "Only a few states record voters' race, so those columns are empty for most of the country.",
+      "Voters' race follows the groups on each state's registration form. The other figures by race follow the federal ones, so don't compare the two.",
+      "Shares of fewer than 11 voters are left out to protect them, and so is any other share that would give them away.",
       "Turnout from the Census Bureau's survey runs high, because people tend to say they voted when they didn't.",
       "Some background figures come from one recent year and are repeated for every election.",
       "Louisiana's voters by race come from a copy that we saved on December 23, 2026, because the state's site asks programs to stay out."
@@ -723,6 +735,7 @@
   "mart_8_cd_rollups_cvr_forensics": {
     "limitations": [
       "Counties don't follow district lines, so most figures are shared out by population. Use the low and high estimates, not only the middle one.",
+      "Offices whose mail numbers contradict each other aren't in the mail rates.",
       "Ballot records come from a few places that publish them. They don't represent the country.",
       "A ballot record counts each contest on a ballot, so its totals are higher than the number of voters.",
       "Districts in the territories aren't included.",
@@ -750,7 +763,7 @@
   "mart_9_vcu_jurisdictions": {
     "limitations": [
       "Only states where cities or towns run elections, or report them, appear in full. Elsewhere, use the county tables.",
-      "Rates are left out for offices with fewer than 30 voters or ballots.",
+      "Rates are left out for offices with fewer than 30 voters or ballots. Mail rates are also left out where an office's mail numbers contradict each other.",
       "Votes for president by precinct come from two sources. A column says which one each row uses.",
       "An empty survey number can be one that conflicts with other records, or a 0 that stands for no answer. The tables survey_inconsistent_numbers and survey_unanswered_numbers have them as filed, with the evidence."
     ],
@@ -1106,6 +1119,16 @@
       "uf_turnout"
     ]
   },
+  "survey_answer_codes": {
+    "limitations": [
+      "The codes are the offices' own. Some offices use -88 (doesn't apply) and others -99 (no number) for the same situation.",
+      "The first -99 is from 2006, the first -88 from 2014 and the first -77 (told to skip) from 2020. Before that, nothing here tells such an answer from a blank one.",
+      "An answer that is empty here and in the survey table (timeseries) was left blank, or is a number that we read as no answer. The table of those numbers (survey_unanswered_numbers) shows them."
+    ],
+    "publishers": [
+      "eavs"
+    ]
+  },
   "survey_unanswered_numbers": {
     "limitations": [
       "We judged from the numbers alone and didn't ask the offices, so a few of these could be real counts.",
@@ -1175,6 +1198,7 @@
   },
   "transparency_scorecard_jurisdiction": {
     "limitations": [
+      "Later surveys ask more of these questions, so a lower share isn't always a step back.",
       "A missing answer can be a state's doing. In some states the state fills in the survey, not the local office.",
       "An answer counts even if it is wrong."
     ],
@@ -1182,8 +1206,31 @@
       "eavs"
     ]
   },
+  "continuity_series_state": {
+    "limitations": [
+      "In 2024 some offices couldn't tell the two parts apart and gave one number for both. We count it only if everything the office listed still adds up to exactly its total, and at most a tenth of that is under “other”, where the missing part could be.",
+      "Offices with any other gap are left out, never counted as zero. The column coverage_share says how many of the state's registered voters the others serve.",
+      "Compare the two parts with each other only at offices that gave both. The columns voters_split to asked_apart are for those.",
+      "Some states don't take registrations at motor vehicle offices. Their offices are left out too, not counted as zero.",
+      "The number for Alaska never includes its automatic registrations. They come from people who apply for the state's yearly dividend, not from motor vehicle offices."
+    ],
+    "publishers": [
+      "eavs"
+    ]
+  },
+  "transparency_trend_state": {
+    "limitations": [
+      "An answer counts even if it is wrong.",
+      "The survey has rows for \"other\" kinds that most offices leave empty. Those don't count as missing here, because the federal file marked them in another way in 2020 than it does now.",
+      "An office that says a number isn't available after it gave zero may only have changed how it says that it has none, so those are counted apart."
+    ],
+    "publishers": [
+      "eavs"
+    ]
+  },
   "transparency_scorecard_state": {
     "limitations": [
+      "Later surveys ask more of these questions, so a lower share isn't always a step back. To compare years, use the table that keeps newer questions apart (transparency_trend_state).",
       "Some questions don't apply in every state, so a perfect score isn't always possible.",
       "An answer counts even if it is wrong."
     ],

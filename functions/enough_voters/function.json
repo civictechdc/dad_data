@@ -1,0 +1,23 @@
+{
+  "name": "enough_voters",
+  "version": "1",
+  "description": "Whether a count of voters may be shown: nobody, or 11 people or more. A missing count may not. This is the one place in the answer tables that says how many are enough.",
+  "kind": "scalar",
+  "expression": "(voters = 0 OR voters >= 11) IS TRUE",
+  "arguments": [
+    {"name": "voters", "type": "Float64"}
+  ],
+  "returns": "Boolean",
+  "tests": [
+    {
+      "name": "nobody, or eleven and more",
+      "arguments": [[0], [11], [5000]],
+      "expected": [true, true, true]
+    },
+    {
+      "name": "one to ten, and numbers that can't be a count of people",
+      "arguments": [[1], [10], [10.5], [-1], [-99], [null]],
+      "expected": [false, false, false, false, false, false]
+    }
+  ]
+}

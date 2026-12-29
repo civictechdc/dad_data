@@ -6,10 +6,13 @@ import ast
 import json
 import logging
 from pathlib import Path
+import re
 
+import duckdb
 import numpy as np
 import pandas as pd
 import pytest
+from test_answer_tables import add_functions
 
 from functions._eavs_core.topic_helpers import (
     LIST_MAINTENANCE_METHODOLOGY_NOTE,
@@ -38,9 +41,10 @@ HERE = Path(__file__).resolve().parents[1]
 SSR_DIR = HERE / "functions" / "state_survey_ratios"
 NRS_DIR = HERE / "functions" / "notice_reason_shares"
 CORE_DIR = HERE / "functions" / "_eavs_core"
-TABLE_COLUMNS: list[str] = json.loads(
+TABLE: dict = json.loads(
     (HERE / "answers" / "tables" / "state_survey_ratios.json").read_text(encoding="utf-8")
-)["parameters"]["columns"]
+)
+TABLE_COLUMNS: list[str] = TABLE["parameters"]["columns"]
 
 
 def _row(year: int, abbr: str, fips: str, name: str, **overrides: object) -> dict[str, object]:
@@ -58,6 +62,7 @@ def _row(year: int, abbr: str, fips: str, name: str, **overrides: object) -> dic
         "turnout_ev": 150.0,
         "turnout_mail": 200.0,
         "mail_ret": 200.0,
+        "mail_impossible": False,
     }
     base.update(overrides)
     return base
@@ -614,3 +619,58 @@ def test_negative_controls_and_partial_counts_fail_closed() -> None:
     assert pd.isna(uoc_ns["uocava_return_rate"].iloc[0])
     assert detect_uocava_structural_quarantine(pd.DataFrame()).empty
     assert detect_uocava_cross_item_anomalies(pd.DataFrame()).empty
+
+
+@pytest.mark.parametrize(
+    ("returned", "cured", "by_dropbox"),
+    [
+        # The state has 10 and 50 of 200 ballots. With the second office it had 30 and 70 of 220.
+        (20.0, 0.05, 0.25),
+        # That office got a third of the ballots, so the others say too little about the state.
+        (100.0, np.nan, np.nan),
+    ],
+)
+def test_a_state_share_takes_no_office_whose_mail_counts_contradict_each_other(
+    returned: float, cured: float, by_dropbox: float
+) -> None:
+    offices = [
+        _row(
+            2024,
+            "KS",
+            "2000100000",
+            "ALLEN",
+            mail_trans_tot=240.0,
+            mail_count=190.0,
+            mail_rej_tot=10.0,
+            mail_cure_tot=20.0,
+            mail_cure_count=10.0,
+            mail_ret_dropbox_tot=50.0,
+        ),
+        # It counted every ballot that came back, and rejected a fifth of them.
+        _row(
+            2024,
+            "KS",
+            "2000300000",
+            "ANDERSON",
+            regist_tot=100.0,
+            turnout_tot=70.0,
+            mail_trans_tot=returned,
+            mail_ret=returned,
+            mail_count=returned,
+            mail_rej_tot=returned / 5,
+            mail_cure_tot=20.0,
+            mail_cure_count=20.0,
+            mail_ret_dropbox_tot=20.0,
+        ),
+    ]
+    con = duckdb.connect()
+    add_functions(con, "impossible_mail")
+    query = TABLE["inputs"]["survey"]
+    read = dict.fromkeys(re.findall(r'"(\w+)"', query))
+    con.register("state_rows", pd.DataFrame(offices).reindex(columns=list(read)))
+    state = run_state_survey_ratios(con.sql(query).df(), pd.DataFrame(), TABLE_COLUMNS).iloc[0]
+
+    assert state["cured_share_of_returned_mail"] == pytest.approx(cured, nan_ok=True)
+    assert state["dropbox_mail_return_share"] == pytest.approx(by_dropbox, nan_ok=True)
+    # This rate asks nothing of the returned ballots, so it keeps both offices.
+    assert state["mail_cure_success_rate"] == pytest.approx(0.75)

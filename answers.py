@@ -66,6 +66,10 @@ WORK, OUT = ROOT / "work", ROOT / "out"
 DOCSPEC = os.environ.get("DOCSPEC", "docspec")
 
 SOURCES = json.loads((HERE / "sources.json").read_text())
+for _source in SOURCES.values():
+    # A file with a column for each number in other sources, such as the codes for the ones not given.
+    for _other in _source.pop("numbers_of", []):
+        _source["columns"] |= {c: k for c, k in SOURCES[_other]["columns"].items() if k == "number"}
 TABLES = {path.stem: path for path in (HERE / "tables").rglob("*.*")}
 CONTRACTS = {
     path.stem: path for path in sorted((HERE / "contracts").glob("*.json")) if path.stem in TABLES

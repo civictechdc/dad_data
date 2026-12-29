@@ -109,7 +109,7 @@ export function StatePage({ initialData = null }: { initialData?: StateDetailRes
                 {data.kpis.reportingPct !== null ? `${Math.round(data.kpis.reportingPct * 100)}%` : 'Not scored'}
               </div>
               <div className="font-mono-data text-[12px] text-[var(--ink-muted)]">
-                Share of survey questions answered
+                Share of the survey's main questions answered
               </div>
             </div>
             <div className="dd-card p-4">
@@ -132,8 +132,8 @@ export function StatePage({ initialData = null }: { initialData?: StateDetailRes
               </div>
               <div className="font-mono-data text-[12px] text-[var(--ink-muted)]">
                 {/* The share comes from another count where the federal file's total is inconsistent, so it doesn't belong under it. */}
-                {data.kpis.turnoutRateCvap !== null && data.kpis.turnoutTotal !== null
-                  ? `${(data.kpis.turnoutRateCvap * 100).toFixed(1)}% of eligible voters`
+                {data.kpis.turnoutRate !== null && data.kpis.turnoutTotal !== null
+                  ? `${(data.kpis.turnoutRate * 100).toFixed(1)}% of ${data.kpis.turnoutOf}`
                   : `In the ${data.year} election`}
               </div>
             </div>

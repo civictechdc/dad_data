@@ -26,8 +26,12 @@ WITH dropped AS (
               THEN coalesce(sum(weight(regist_tot_filed)) FILTER (WHERE registration_error), 0.0) / sum(weight(regist_tot_filed))
               ELSE CAST(count(*) FILTER (WHERE registration_error) AS DOUBLE) / count(*) END AS excluded_share,
          make_array({each number in timeseries: CASE WHEN partly_reported(count($c), count(*)) OR bool_or(o.county_fips_2022 IS NOT NULL) THEN '$c' END}) AS partly,
+         -- Rejected provisional ballots and the ones they are a share of, from the same offices. An office that gave
+         -- only its rejected ballots is in the county's total of those, and in neither of these.
+         unless(few_answered(sum(voters) FILTER (WHERE prov_outcomes IS NOT NULL), sum(voters)), sum(prov_outcomes)) AS prov_outcomes,
+         unless(few_answered(sum(voters) FILTER (WHERE prov_outcomes IS NOT NULL), sum(voters)), sum(prov_rej) FILTER (WHERE prov_outcomes IS NOT NULL)) AS prov_outcomes_rejected,
          {each number in timeseries: unless(few_answered(sum(voters) FILTER (WHERE $c IS NOT NULL), sum(voters)), sum($c)) AS eavs_$c}
-  FROM county_rows r
+  FROM (SELECT *, provisional_outcomes(prov_tot, prov_countfull, prov_countpart, prov_rej, prov_oth) AS prov_outcomes FROM county_rows) r
   LEFT JOIN (SELECT DISTINCT county_fips_2022 FROM split_cities WHERE total_is_off) o ON o.county_fips_2022 = r.county_fips_2022
   GROUP BY "Year", "State_Abbr", r.county_fips_2022
 )

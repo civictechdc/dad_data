@@ -44,7 +44,8 @@ def _build_district_rate_db() -> duckdb.DuckDBPyConnection:
     """Create a minimal DuckDB schema with all inputs required by `district_rates.sql`."""
     con = duckdb.connect(config={"threads": 1})
     con.execute("CREATE MACRO regexp_like(a, b) AS regexp_matches(a, b)")
-    _add_functions(con, "unless", "steady", "code", "share", "few_answered")
+    functions = "unless steady code share few_answered provisional_outcomes impossible_mail counted_as_sent mail_rejections_unsure"
+    _add_functions(con, *functions.split())
 
     kinds = {"number": "DOUBLE", "year": "BIGINT"}
     j_cols = {
@@ -63,17 +64,21 @@ def _build_district_rate_db() -> duckdb.DuckDBPyConnection:
             "Year" BIGINT, "State_Abbr" VARCHAR, county_fips_2022 VARCHAR,
             eavs_turnout_tot DOUBLE, eavs_regist_tot DOUBLE,
             eavs_mail_ret DOUBLE, eavs_mail_rej_tot DOUBLE,
-            eavs_prov_tot DOUBLE, eavs_prov_rej DOUBLE, eavs_remov_tot DOUBLE,
+            prov_outcomes DOUBLE, prov_outcomes_rejected DOUBLE, eavs_remov_tot DOUBLE,
+            eavs_mail_trans_tot DOUBLE, eavs_mail_count DOUBLE, eavs_turnout_mail DOUBLE,
             excluded_share DOUBLE DEFAULT 0.0
         );
+        CREATE VIEW county_rates AS SELECT "Year", "State_Abbr", county_fips_2022, 'mail' AS topic, 'rejected' AS rate,
+            eavs_mail_rej_tot AS part, eavs_mail_ret AS whole FROM county_totals;
         CREATE TABLE state_rows (
             "Year" BIGINT, "State_Abbr" VARCHAR, voters DOUBLE,
             turnout_tot DOUBLE, regist_tot DOUBLE,
-            mail_ret DOUBLE, mail_rej_tot DOUBLE,
-            prov_tot DOUBLE, prov_rej DOUBLE, remov_tot DOUBLE
+            mail_trans_tot DOUBLE, mail_ret DOUBLE, mail_count DOUBLE, mail_rej_tot DOUBLE, turnout_mail DOUBLE,
+            prov_tot DOUBLE, prov_countfull DOUBLE, prov_countpart DOUBLE,
+            prov_rej DOUBLE, prov_oth DOUBLE, remov_tot DOUBLE
         );
         CREATE TABLE office_errors (
-            "Year" BIGINT, "State_Abbr" VARCHAR, fips_10_digit VARCHAR,
+            "Year" BIGINT, "State_Abbr" VARCHAR, canonical_geo_id VARCHAR, fips_10_digit VARCHAR,
             registration_error BOOLEAN, mail_swap BOOLEAN, turnout_error BOOLEAN
         );
         CREATE TABLE county_errors (
@@ -146,7 +151,7 @@ def test_direct_vcu_aggregation_for_new_england_and_wi_with_county_fallback_for_
         INSERT INTO county_totals (
             "Year", "State_Abbr", county_fips_2022,
             eavs_turnout_tot, eavs_regist_tot, eavs_mail_ret, eavs_mail_rej_tot,
-            eavs_prov_tot, eavs_prov_rej, eavs_remov_tot
+            prov_outcomes, prov_outcomes_rejected, eavs_remov_tot
         ) VALUES
           (2024, 'MA', '25003', 600.0, 1000.0, 200.0, 20.0, 50.0, 5.0, 30.0),
           (2024, 'WI', '55073', 600.0, 1000.0, 200.0, 20.0, 50.0, 5.0, 30.0),
@@ -203,7 +208,7 @@ def test_wi07_verified_zero_vcus_count_as_observed_without_manski_blowup() -> No
     # 20 unsplit VCUs in WI-07 (5507):
     # - 10 VCUs have verified zero (prov_tot=0, prov_rej=0)
     # - 6 VCUs have valid-skip zero (prov_tot=0, prov_rej=NULL)
-    # - 4 VCUs have positive provisional counts (total prov_tot=100, prov_rej=1 -> 1% rate)
+    # - 4 VCUs have positive provisional counts (99 counted and 1 rejected -> 1% rate)
     con.execute("""
         INSERT INTO county_districts VALUES
           (119, '5507', 'WI', '55073', 'block_vap_2020', 1.0, 2000.0, false, false);
@@ -224,10 +229,10 @@ def test_wi07_verified_zero_vcus_count_as_observed_without_manski_blowup() -> No
             """
             INSERT INTO jurisdictions (
                 "Year", "State_Abbr", "FIPSCode", canonical_geo_id, geo_resolution,
-                turnout_tot, regist_tot, prov_tot, prov_rej
-            ) VALUES (2024, 'WI', ?, ?, 'municipality_single_county', 60.0, 100.0, ?, ?)
+                turnout_tot, regist_tot, prov_tot, prov_countfull, prov_rej
+            ) VALUES (2024, 'WI', ?, ?, 'municipality_single_county', 60.0, 100.0, ?, ?, ?)
             """,
-            [cid, cid, prov_tot, prov_rej],
+            [cid, cid, prov_tot, None if prov_rej is None else prov_tot - prov_rej, prov_rej],
         )
 
     [row] = con.execute(f"""
@@ -251,7 +256,7 @@ def test_wi07_verified_zero_vcus_count_as_observed_without_manski_blowup() -> No
     # Now make 1 VCU genuinely missing (prov_tot=NULL, prov_rej=NULL) -> covered drops only to 0.95
     # rather than collapsing to 0.20 (which would blow up upper bound ~80x and mask est to NULL).
     con.execute(
-        "UPDATE jurisdictions SET prov_tot = NULL, prov_rej = NULL WHERE canonical_geo_id = '5507300001'"
+        "UPDATE jurisdictions SET prov_tot = NULL, prov_countfull = NULL, prov_rej = NULL WHERE canonical_geo_id = '5507300001'"
     )
     [missing_row] = con.execute(f"""
         SELECT answered_people_share, requires_manski_bounds,
@@ -287,7 +292,7 @@ def test_negative_controls_zero_denom_contradictions_and_mart8_invariants() -> N
         INSERT INTO county_totals (
             "Year", "State_Abbr", county_fips_2022,
             eavs_turnout_tot, eavs_regist_tot, eavs_mail_ret, eavs_mail_rej_tot,
-            eavs_prov_tot, eavs_prov_rej, eavs_remov_tot
+            prov_outcomes, prov_outcomes_rejected, eavs_remov_tot
         ) VALUES
           (2024, 'WI', '55001', NULL, NULL, NULL, NULL,   0.0, 0.0, NULL),
           (2024, 'WI', '55003', NULL, NULL, NULL, NULL, 100.0, 5.0, NULL),

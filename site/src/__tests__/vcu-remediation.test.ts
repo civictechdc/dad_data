@@ -205,7 +205,8 @@ test('The rates of a state that reports by town add up from the survey, and its 
     assert.ok(vt);
     const vtMail = vt.measures.find((m) => m.key === 'mail_rejection_rate');
     assert.equal(vtMail?.value, null);
-    assert.equal(vtMail?.formattedValue, 'Too few reported');
+    assert.equal(vtMail?.formattedValue, 'Not enough towns reported to show a state rate');
+    assert.equal(vtMail?.statusLabel, 'Too few reported');
   });
 });
 

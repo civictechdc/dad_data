@@ -5,7 +5,7 @@
 // answers/assets/upstream_errata.csv with the evidence.
 
 import { INCONSISTENT } from '../inconsistent.js';
-import { erratumMatchesPlace } from './analytics.js';
+import { covers, erratumMatchesPlace } from './errata-match.js';
 import { plainErratum, withBasis } from './errata-text.js';
 import { evidenceFor, evidenceInBrief, type ErrorPlace } from './erratum-parts.js';
 import { OFFICE_COLUMNS } from './offices.js';
@@ -31,8 +31,11 @@ export type HeldCount =
   | 'provisional'
   | StateOnly;
 
-/** Ballots from military and overseas voters. Only states and the country have a rate of them, so no county's or town's page shows these. */
-const STATE_ONLY = ['abroad_sent', 'abroad_returned', 'abroad_rejected'] as const;
+/**
+ * Ballots from military and overseas voters, and what became of provisional ballots. Only rates of a state, the country
+ * or a finding use them, so no county's or town's page shows these. The last two are only for checking mail ballots.
+ */
+const STATE_ONLY = ['abroad_sent', 'abroad_returned', 'abroad_rejected', 'provisional_counted', 'provisional_counted_in_part', 'provisional_other', 'mail_counted', 'mail_voters'] as const;
 type StateOnly = (typeof STATE_ONLY)[number];
 
 export interface HeldBack {
@@ -98,12 +101,14 @@ const COUNT_COLUMNS: Record<HeldCount, string[]> = {
   abroad_sent: ['trans_tot'],
   abroad_returned: ['retrn_tot'],
   abroad_rejected: ['rej_tot'],
+  provisional_counted: ['prov_countfull'],
+  provisional_counted_in_part: ['prov_countpart'],
+  provisional_other: ['prov_oth'],
+  mail_counted: ['mail_count'],
+  mail_voters: ['turnout_mail'],
 };
 
 const isStateOnly = (count: HeldCount) => (STATE_ONLY as readonly HeldCount[]).includes(count);
-
-/** A pattern is one column, or the start of several with a star after it. */
-const covers = (pattern: string, column: string) => (pattern.endsWith('*') ? column.startsWith(pattern.slice(0, -1)) : pattern === column);
 
 function countsIn(patterns: string[]): HeldCount[] {
   return (Object.keys(COUNT_COLUMNS) as HeldCount[]).filter((count) =>
@@ -165,16 +170,19 @@ for (const erratum of loadErrata()) {
   if (rules.length) TOLD_AT.set(erratum.erratum_id!, new Set(rules.flatMap((rule) => [...rule.places, ...rule.countyTotals])));
 }
 
-/** Whether a known error is about this county or town. The corrections table names the places of the errors it covers. */
+/**
+ * Whether a known error is about this county or town, and about the measure if one is given. The corrections table names
+ * the places of the errors it covers. Rankings ask this for every place and error, so it copies nothing of the place.
+ */
 export function erratumAppliesTo(
   erratum: Record<string, string>,
-  place: { stateAbbr: string; fips: string | null; year: number; measureKey?: string; heldBack: HeldBack | null; canonicalGeoId?: string },
+  { stateAbbr, fips, year, heldBack, canonicalGeoId = fips ?? '' }: { stateAbbr: string; fips: string | null; year: number; heldBack: HeldBack | null; canonicalGeoId?: string },
+  measureKey?: string,
 ): boolean {
-  const { heldBack, fips, canonicalGeoId = fips ?? '', ...where } = place;
   const id = erratum.erratum_id ?? '';
   return LISTED_BY_PLACE.has(id)
-    ? Boolean(heldBack?.erratumIds.includes(id) || TOLD_AT.get(id)?.has(canonicalGeoId)) && erratumMatchesPlace(erratum, where)
-    : erratumMatchesPlace(erratum, { ...where, fips });
+    ? Boolean(heldBack?.erratumIds.includes(id) || TOLD_AT.get(id)?.has(canonicalGeoId)) && erratumMatchesPlace(erratum, { stateAbbr, year, measureKey })
+    : erratumMatchesPlace(erratum, { stateAbbr, fips, year, measureKey });
 }
 
 export const COUNT_WORDS: Record<HeldCount, string> = {
@@ -197,6 +205,11 @@ export const COUNT_WORDS: Record<HeldCount, string> = {
   abroad_sent: 'ballots sent out to military and overseas voters',
   abroad_returned: 'ballots sent back by military and overseas voters',
   abroad_rejected: 'rejected ballots from military and overseas voters',
+  provisional_counted: 'provisional ballots counted in full',
+  provisional_counted_in_part: 'provisional ballots counted in part',
+  provisional_other: 'provisional ballots with another outcome',
+  mail_counted: 'mail ballots counted',
+  mail_voters: 'voters by mail',
 };
 
 export function listOf(words: string[]): string {
@@ -392,7 +405,12 @@ export function withRatesOfState(totals: HeldBack | null, year: number, stateAbb
   const large = all.filter((r) => r.stateTotalWrong || share(r.offices) >= WORTH_TELLING);
   const rules = large.length ? large : all;
   const filed = lookUp(more);
-  const [shown, blank] = [more.filter((c) => filed[c] !== undefined), more.filter((c) => filed[c] === undefined)];
+  // Whether the state's own count stands in for every wrong number of ballots. The page then shows that one, without a mark.
+  const ownBallots =
+    kinds.has('ballots') &&
+    (totals?.counts.includes('ballots') ? totals.official?.ballots !== undefined : all.every((r) => !r.counts.includes('ballots') || r.offices.every((code) => r.official.has(code))));
+  const asFiled = more.filter((c) => c !== 'ballots' || !ownBallots);
+  const [shown, blank] = [asFiled.filter((c) => filed[c] !== undefined), asFiled.filter((c) => filed[c] === undefined)];
   const names = (list: HeldCount[]) => listOf(list.map((c) => COUNT_WORDS[c]));
   return {
     ...totals,
@@ -404,6 +422,7 @@ export function withRatesOfState(totals: HeldBack | null, year: number, stateAbb
       `Local numbers of ${names(more)} from ${stateName} in ${year} conflict with other records, and the numbers that we can use cover too few of its voters. So we don't work out a rate from them.`,
       shown.length ? `We show what the file adds up to, ${MARKED}.` : '',
       blank.length ? `The file has no usable number of ${names(blank)}.` : '',
+      ownBallots ? "We have the state's own count of ballots cast, but not of the people who voted in person, so we don't work out voters per poll worker." : '',
     ].filter(Boolean).join(' '),
   };
 }

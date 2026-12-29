@@ -7,7 +7,7 @@ import { comparedFiles } from './compared.js';
 import type { CoreStore, CountyYearRecord } from './core-store.js';
 import { countyPath, townPath } from '../places.js';
 import { COUNT_WORDS, listOf, OWN_COUNT } from './held-back.js';
-import { kindOf, OFFICE_COLUMNS, surveyNumber, type Count, type Office } from './offices.js';
+import { CHECK_COLUMNS, kindOf, OFFICE_COLUMNS, officeRow, surveyNumber, type Count, type Office } from './offices.js';
 import { loadOptionalParquetTable } from './sources.js';
 import type { ChangedNumbers, ChangeList, InconsistentNumbers, VcuJurisdictionRow } from './types.js';
 
@@ -24,8 +24,8 @@ interface Change {
 type Changes = Map<string, Map<Count, Change>>;
 type Page = ChangedNumbers['places'][number];
 
-export const COUNT_OF = new Map(Object.entries(OFFICE_COLUMNS).map(([count, column]) => [column as string, count as Count]));
-const COUNTS = [...COUNT_OF.values()];
+export const COUNT_OF = new Map(Object.entries({ ...OFFICE_COLUMNS, ...CHECK_COLUMNS }).map(([count, column]) => [column as string, count as Count]));
+const COUNTS = Object.keys(OFFICE_COLUMNS) as Count[];
 
 /** Counts that the list of wrong numbers has no words for. */
 const MORE_WORDS: Partial<Record<Count, string>> = {
@@ -40,7 +40,7 @@ const say = (n: number | null) => n?.toLocaleString('en-US') ?? 'No number';
 
 const read = new Map<number, { from: unknown[]; changes: Changes }>();
 /** The part of the lists that the pages use. */
-export const SITE_QUESTIONS = { questions: [...COUNT_OF.keys()] };
+export const SITE_QUESTIONS: { questions: string[] } = { questions: Object.values(OFFICE_COLUMNS) };
 
 /**
  * One election's changed numbers, by survey row. Only the questions that the pages use. A number can be changed
@@ -59,9 +59,6 @@ export async function loadChanges(year: number): Promise<Changes> {
 }
 
 export type Row = Record<string, unknown>;
-
-/** The row's name ends in a number that tells rows with the same code and name apart. */
-export const officeRow = (r: Row) => String(r.eavs_row_id).replace(/\|\d+$/, '');
 
 /** The counts that the answer tables read as no answer, by survey row. */
 export function unansweredCounts(rows: Row[]): Map<string, Count[]> {

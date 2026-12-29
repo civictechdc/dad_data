@@ -2,9 +2,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { formatAuditRule, MIN_PEERS } from './analytics.js';
-import { computeStateMetric, getMetricFromCounty, getMetricFromVcu, MEASURE_SPECS, nationalRate } from './core-store.js';
+import { computeStateMetric, getMetricFromCounty, getMetricFromVcu, MEASURE_SPECS, nationalRate, usableIn } from './core-store.js';
 import { exportExploreCsv, getAllStatesSummary, getCoreStore, getCountyDetail, getDistrictDetail, getFindingById, getFindingsList, getQuestionDetail, getStateDetail, getTopicDetail } from './data-service.js';
-import { MIN_COVERAGE, RATES, whyUnusable, type Metric, type RateKey } from './offices.js';
+import { isChecked, isStatewideForRate, partOf, RATES, whyUnusable, type Metric, type RateKey } from './offices.js';
+import { coverageOf, MAX_MISSING_COUNTY_SHARE, MIN_COVERAGE, MIN_FULL_STATE_COVERAGE } from './state-rate-math.js';
 
 const RATE_KEYS = Object.keys(RATES) as RateKey[];
 const MEASURES = Object.keys(MEASURE_SPECS);
@@ -49,6 +50,24 @@ test("every state rate is the sum of its usable offices, with both counts from t
     }
   }
   assert.ok(checked > 2_500, String(checked));
+});
+
+test('a state has no rate where one county without a number is more than 15% of it', () => {
+  let hidden = 0;
+  for (const { year, abbr, where } of everyStateYear()) {
+    for (const key of RATE_KEYS) {
+      const offices = usableIn(store, abbr, year, key) ?? [];
+      if (!isChecked(key, year) || offices.some((o) => isStatewideForRate(o, key))) continue;
+      const { share, largestMissing } = coverageOf(offices.map((o) => partOf(o, key, 'state')));
+      const m = computeStateMetric(store, abbr, year, key);
+      if (m.value !== null) assert.ok(share >= MIN_COVERAGE && largestMissing.share <= MAX_MISSING_COUNTY_SHARE, `${where} ${key}`);
+      else if (share >= MIN_COVERAGE && largestMissing.share > MAX_MISSING_COUNTY_SHARE) {
+        assert.match(m.missing!, /^few_(counties|towns)$/, `${where} ${key}`);
+        hidden += 1;
+      }
+    }
+  }
+  assert.ok(hidden >= 5, String(hidden));
 });
 
 test('a total that is known to be wrong says nothing about its parts', () => {
@@ -154,19 +173,18 @@ test("a state's rules are the ones in force that year, or none", async () => {
 
 test('sentences about a place are whole, and say how much they rest on', async () => {
   let partial = 0;
-  for (const year of [2024, 2020, 2008]) {
-    for (const s of states) {
-      const state = (await getStateDetail(s.abbr, year))!;
-      for (const m of state.measures) {
-        const where = `${s.abbr} ${year} ${m.key}: ${m.plainSentence}`;
-        assert.doesNotMatch(m.plainSentence, /^None\b|\b1 voters\b|—|undefined|null/, where);
-        assert.notEqual(m.plainSentence, '', where);
-        if (m.peerMedian !== null) assert.ok(m.value === null || Number(/from (\d+) with a number/.exec(m.plainSentence)?.[1]) >= MIN_PEERS, where);
-        const { coverage } = computeStateMetric(store, s.abbr, year, m.key);
-        const covers = m.value !== null && coverage < 0.95;
-        assert.equal(/This covers about \d+% of the voters in/.test(m.plainSentence), covers, where);
-        if (covers) partial += 1;
-      }
+  // Every election, because only a rate that covers 80% to 85% of a state's voters says how many it covers.
+  for (const { year, abbr } of everyStateYear()) {
+    const state = (await getStateDetail(abbr, year))!;
+    for (const m of state.measures) {
+      const where = `${abbr} ${year} ${m.key}: ${m.plainSentence}`;
+      assert.doesNotMatch(m.plainSentence, /^None\b|\b1 voters\b|—|undefined|null/, where);
+      assert.notEqual(m.plainSentence, '', where);
+      if (m.peerMedian !== null) assert.ok(m.value === null || Number(/from (\d+) with a number/.exec(m.plainSentence)?.[1]) >= MIN_PEERS, where);
+      const { coverage } = computeStateMetric(store, abbr, year, m.key);
+      const covers = m.value !== null && coverage < MIN_FULL_STATE_COVERAGE;
+      assert.equal(/This covers about \d+% of the voters in/.test(m.plainSentence), covers, where);
+      if (covers) partial += 1;
     }
   }
   assert.ok(partial > 50, String(partial));
@@ -201,8 +219,9 @@ test('findings about provisional ballots and vote centers claim only what the nu
 test('the provisional ballot counts say what they count, and agree with each other', async () => {
   const share = nationalRate(store, 2024, 'provisional_share_rejected');
   assert.ok(share.denominator! > 1_600_000 && share.numerator! < 500_000);
+  assert.ok(share.numerator! / share.denominator! < 0.3, 'an office that gave only rejected ballots would add a false 100%');
   const votes = (await getTopicDetail('votes'))!.kpis.find((k) => k.label === 'Provisional ballots rejected')!;
-  assert.match(votes.detail, /^Of 1\.7M backup ballots cast at the polls/);
+  assert.match(votes.detail, /^Of 1\.7M backup ballots that offices decided on/);
   const question = (await getQuestionDetail('provisional'))!.kpis.find((k) => k.label === votes.label)!;
   assert.deepEqual([question.value, question.detail], [votes.value, votes.detail]);
 });
@@ -241,10 +260,10 @@ test('rates of ballots from abroad leave out the offices whose counts are incons
   const njOffices = store.officesByStateYear.get('2024:NJ')!;
   const bergen = njOffices.find((o) => /^BERGEN/i.test(o.name))!;
   assert.ok(bergen.heldInState.has('abroad_returned'));
-  const njKept = njOffices.filter((o) => !o.heldInState.has('abroad_returned') && !o.heldInState.has('abroad_rejected') && o.abroadRejected != null);
+  // The rest of New Jersey's offices have under 80% of its voters, so the state has no rate.
   const njRate = computeStateMetric(store, 'NJ', 2024, 'uocava_rejection_rate');
-  assert.equal(njRate.denominator, njKept.reduce((sum, o) => sum + (o.abroadReturned ?? 0), 0));
-  assert.ok(njRate.coverage < 1);
+  assert.deepEqual([njRate.value, njRate.missing], [null, 'few_counties']);
+  assert.ok(njRate.coverage > 0.5 && njRate.coverage < MIN_COVERAGE);
   // The county's page has no such rate, so there is nothing to mark on it.
   assert.doesNotMatch(JSON.stringify((await getCountyDetail(bergen.countyFips!, 2024))!.heldBack ?? {}), /abroad|overseas/);
 

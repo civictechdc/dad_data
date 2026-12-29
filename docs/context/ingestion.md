@@ -1,7 +1,7 @@
 # Ingestion Pod Brief (`docs/context/ingestion.md`)
 
 - **Owned paths:** `read.py`, `sources/*` (excl. `survey_*`), `shared/`, `functions/`, `project.ddk.json`, `sources.odps.json`, `limits.json`, `pyproject.toml`, `uv.lock`, `tests/test_read.py`, `tests/test_read_privacy.py`, `tests/test_contracts.py`, `tests/test_eric_membership.py`, `tests/test_precinct_towns.py`, `tests/test_notice_reason_shares.py`, `tests/test_state_survey_ratios.py`
-- **Last verified commit:** `27c43a6` with `sesw4dd-3ldj` on top (2026-12-28)
+- **Last verified commit:** `27c43a6` with `sesw4dd-3ldj` on top (2026-12-28); counts of functions and tests at `0d5f8bb`
 - **Expert pod:** `expert-ingestion`
 - **Related briefs:** [INDEX.md](INDEX.md) · [TRADEOFFS.md](TRADEOFFS.md) · [answers.md](answers.md) · [quality-publish.md](quality-publish.md) · [eavs-upstream.md](eavs-upstream.md)
 
@@ -11,7 +11,7 @@
 `read.py` (1,517L) **changes zero data values**: all cleaning, casting, and normalization live in SQL inside each source contract (`sources/*.json`, 173 non-survey `*.json` contracts / 190 non-survey files).
 Four big formats stream incrementally out of ZIP/gzip archives via `read.py:STREAMED`; all other formats dispatch through `read.py:READERS`.
 Privacy and XML-bomb guards fail closed before values leave `read.py`: `read.py:PRIVATE` stops on voter-identifying columns and `read.py:XML_FORBIDDEN` rejects DTD/entity declarations.
-Custom table functions live in `functions/` (47 function subdirs + shared `functions/_eavs_core/` helper package); **0** `functions/` modules import `eavs` (all 47/47 pass DocSpec function tests; `pyproject.toml` holds the temporary `eavs` pin solely for `answers.py:347` until `seeufdd-159w` / `seeufdd-k5bb`, tracked in [eavs-upstream.md](eavs-upstream.md)).
+Custom table functions live in `functions/` (55 function subdirs + shared `functions/_eavs_core/` helper package); **0** `functions/` modules import `eavs` (all 55/55 pass DocSpec function tests; `pyproject.toml` holds the temporary `eavs` pin solely for `answers.py:347` until `seeufdd-159w` / `seeufdd-k5bb`, tracked in [eavs-upstream.md](eavs-upstream.md)).
 Shared SQL/metadata fragments live in `shared/` (28 files), and `limits.json` caps ingestion at `compute_threads: 4` and 8 GiB memory/scratch.
 
 ## Architecture & Key Anchors
@@ -25,7 +25,7 @@ Shared SQL/metadata fragments live in `shared/` (28 files), and `limits.json` ca
 - `read.py:rows_inside` & `read.py:beside` — archive extraction and side-by-side column join asserting duplicate columns match identically.
 - `read.py:survey_inputs_digest` — input digest imported by `publish.py` (`expert-quality-publish`) to ensure survey rules ran against current inputs.
 - `functions/_eavs_core/` — shared pure-Python/Arrow helpers (0 `eavs`/`loguru` imports, MIT-derived per `LICENSES/eavs_clc-MIT.txt`): `io_helpers.py` (129L), `fips_helpers.py` (158L), `sentinels.py` (255L), `coverage.py` (570L, `MIN_COVERAGE_SHARE = 0.80`), `topic_helpers.py` (407L, shared `RateSpec`, active-sibling joint subsets, year/key guards, `LIST_MAINTENANCE_METHODOLOGY_NOTE`).
-- `functions/state_survey_ratios/rules.py:run_state_survey_ratios` — native 2020+ state-level survey ratios (`functions/state_survey_ratios/run.py:state_survey_ratios`, 0 `eavs`/`loguru` imports; `35L` thin DocSpec shell + `148L` `rules.py` + `444L` `uocava.py` + `237L` `equipment.py` + `421L` `topics.py` + `1,121L` `function.json` with 3 DocSpec tests; shares `functions/_eavs_core/*`, preserves `KEYS`/`OVERSEAS_COUNTS`/`without_partial_counts` re-exports for `tests/test_answer_tables.py`, zero `historical_geo_overrides.csv` or dead ERIC imports).
+- `functions/state_survey_ratios/rules.py:run_state_survey_ratios` — native 2020+ state-level survey ratios (`functions/state_survey_ratios/run.py:state_survey_ratios`, 0 `eavs`/`loguru` imports; `35L` thin DocSpec shell + `148L` `rules.py` + `444L` `uocava.py` + `237L` `equipment.py` + `426L` `topics.py` + `1,107L` `function.json` with 3 DocSpec tests; shares `functions/_eavs_core/*`, preserves `KEYS`/`OVERSEAS_COUNTS`/`without_partial_counts` re-exports for `tests/test_answer_tables.py`, zero `historical_geo_overrides.csv` or dead ERIC imports).
 - `functions/notice_reason_shares/rules.py:compute_confirmation_notice_reason_shares` — native 2024+ 12-reason notice share rules (`functions/notice_reason_shares/run.py:notice_reason_shares`, 0 `eavs` imports; `290L` rules + `15L` thin DocSpec shell, shares `functions/_eavs_core/{io_helpers,fips_helpers,sentinels,coverage,topic_helpers}.py`).
 - `functions/precinct_towns/rules.py:load_ct_town_table` & `functions/precinct_towns/assets/ct_town_planning_region_fips.csv` — native precinct-to-town matching and 169-town CT crosswalk (0 `eavs` imports; `546L` rules + `10L` thin DocSpec shell + `170L` 3-col CSV, exposes pure `run_precinct_towns`, shares `functions/_eavs_core/{io_helpers,fips_helpers}.py`).
 - `functions/eric_membership/rules.py:derive_eric_cycle_membership` & `functions/eric_membership/eric_membership_timeline.csv` — native pure-Python/Arrow bitemporal ERIC timeline rules (`functions/eric_membership/run.py:eric_membership`, 0 `eavs` imports; `418L` rules + `19L` thin shell + `38L` CSV, MIT-derived per `LICENSES/eavs_clc-MIT.txt`).
@@ -45,10 +45,10 @@ Shared SQL/metadata fragments live in `shared/` (28 files), and `limits.json` ca
 ## DI Seams & Test Surface
 
 - Pure-Python dispatch: `READERS` maps format names to standalone readers accepting `(bytes | Path, read)`; `derive_eric_cycle_membership(..., timeline_path=...)`, `load_ct_town_table(ct_crosswalk_path=...)`, `run_notice_reason_shares`, and `run_state_survey_ratios` inject inputs directly with zero monkey-patching.
-- Fast tests (`tests/test_read.py`, 1,838L, 77 test functions / 107 items; `tests/test_read_privacy.py`, 112L, 5 test functions / 8 items; `tests/test_contracts.py`, 104L, 5 test functions / 5 items; `tests/test_eric_membership.py`, 669L, 11 test functions / 38 items; `tests/test_precinct_towns.py`, 765L, 6 test functions / 6 items; `tests/test_notice_reason_shares.py`, 801L, 7 test functions / 7 items; `tests/test_state_survey_ratios.py`, 706L, 5 test functions / 5 items; total 116 test functions / 176 parametrized pytest items):
+- Fast tests (`tests/test_read.py`, 1,838L, 77 test functions / 107 items; `tests/test_read_privacy.py`, 112L, 5 test functions / 8 items; `tests/test_contracts.py`, 415L, 7 test functions / 7 items; `tests/test_eric_membership.py`, 629L, 10 test functions / 37 items; `tests/test_precinct_towns.py`, 664L, 6 test functions / 6 items; `tests/test_notice_reason_shares.py`, 731L, 6 test functions / 6 items; `tests/test_state_survey_ratios.py`, 676L, 5 test functions / 6 items; total 116 test functions / 177 parametrized pytest items):
   - `uv run pytest tests/test_read.py tests/test_read_privacy.py tests/test_contracts.py tests/test_eric_membership.py tests/test_precinct_towns.py tests/test_notice_reason_shares.py tests/test_state_survey_ratios.py`
   - `uv run ddk check project.ddk.json && uv run ddk check answers.ddk.json`
-  - `uv run docspec --limits limits.json test-functions --catalog functions` (all 47/47 functions tested & passing; requires `docspec` binary).
+  - `uv run docspec --limits limits.json test-functions --catalog functions` (all 55/55 functions tested & passing; requires `docspec` binary).
 - Cross-pod check: changes to `read.py:survey_inputs_digest` require running `uv run pytest tests/test_publish.py`; changes to `functions/state_survey_ratios/run.py` re-exports require running `uv run pytest tests/test_answer_tables.py`.
 
 ## Prior Decisions & Tradeoffs
@@ -64,4 +64,4 @@ Shared SQL/metadata fragments live in `shared/` (28 files), and `limits.json` ca
 - **Drop `eavs` pin (`tk` `seeufdd-k5bb`, blocked only on `seeufdd-159w`):** Remove pinned `mikewolfd/eavs_clc` from `pyproject.toml`/`uv.lock` and prune temporary `pytest.importorskip("eavs")` parity tests across `tests/test_{eric_membership,precinct_towns,notice_reason_shares,state_survey_ratios}.py`.
 - **God-file seam extraction (`tk` `seicdd-w1e8`):** `read.py` (1,517L) mixes HTTP/robots/R2 mirror fetching, archive streaming, format readers, and privacy guards — apply no-growth ratchet and split along those seams by coordinating `answers.py:recipe()` and `.github/workflows/survey.yml`.
 - **ERIC timeline unification (with `expert-site`):** Reconcile `functions/eric_membership/eric_membership_timeline.csv` (`MN` `2014-08-01`) vs `site/src/data/eric_membership_timeline.csv` (`MN` `2014-09-01`) once `seeufdd-k5bb` drops `eavs`.
-- **Large contract config:** Review `functions/state_survey_ratios/function.json` (1,121L incl. 3 DocSpec tests) for repeated schema blocks if adding new survey metrics.
+- **Large contract config:** Review `functions/state_survey_ratios/function.json` (1,107L incl. 3 DocSpec tests) for repeated schema blocks if adding new survey metrics.

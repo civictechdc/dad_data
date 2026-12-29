@@ -74,6 +74,8 @@ test('a finding that is not listed keeps its page', async () => {
   const eric = await getFindingById('pattern-eric-removals-2024');
   assert.ok(eric && !store.findings.includes(eric) && !isListed(eric));
   assert.equal(eric.listed, false);
+  assert.equal(notListedWords({ checksAgree: 0, checksTotal: 1, checksNoData: 1 }), 'Not on our findings list: no check has enough data');
+  assert.equal(notListedWords({ checksAgree: 1, checksTotal: 1, checksNoData: 0 }), 'Not on our findings list: only 1 check');
   assert.equal(notListedWords(eric), 'Not on our findings list: only 1 of 3 checks agree');
   assert.ok(store.findings.every((f) => f.listed));
 });
@@ -92,7 +94,7 @@ test('county openings give the counts, the similar county and the state, and mat
   const removals = (await getFindingById('removals-06081-2024'))!;
   assert.match(removals.subtitle, /took 150,492 voters off its list, about 32 for every 100 on its 2024 list\./);
   const provisional = (await getFindingById('provisional-48451-2024'))!;
-  assert.match(provisional.plainSentence, /rejected 683 of its 763 provisional ballots\./);
+  assert.match(provisional.plainSentence, /rejected 683 of the 763 provisional ballots it decided on\./);
   assert.match(provisional.checks.find((c) => c.id === 'own-past')!.plainSummary, /^Above its typical 2016–2022 level, .* but below 2016\.$/);
   for (const f of [mail, removals, provisional]) assert.match(f.unknowns[0]!, /We haven't asked its election office/);
 });

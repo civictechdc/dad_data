@@ -2,7 +2,9 @@
 // office wrote in itself. The county answer table keeps only three of them, so this reads the survey table.
 
 import { cleanNumeric } from './analytics.js';
+import { blankedNumbers } from './blanked-numbers.js';
 import { str } from './core-store.js';
+import { loadCorrections } from './sources.js';
 
 export interface MailReason {
   key: string;
@@ -47,13 +49,8 @@ export const MAIL_REASONS: MailReasonKind[] = [
 const WRITE_INS = [1, 2, 3, 4].map((i) => ({ count: `mail_rej_oth${i}`, text: `mail_rej_oth${i}_str` }));
 const WRITE_IN_ITEMS = 'C9r–C9t';
 
-export const MAIL_REASON_COLUMNS = [
-  'Year',
-  'county_fips',
-  'mail_rej_tot',
-  ...MAIL_REASONS.map((r) => r.column),
-  ...WRITE_INS.flatMap((w) => [w.count, w.text]),
-];
+const COUNTS = ['mail_rej_tot', ...MAIL_REASONS.map((r) => r.column), ...WRITE_INS.map((w) => w.count)];
+export const MAIL_REASON_COLUMNS = ['Year', 'State_Abbr', 'FIPSCode', 'Jurisdiction_Name', 'county_fips', ...COUNTS, ...WRITE_INS.map((w) => w.text)];
 
 /** Longer write-ins are lists of several reasons run together. */
 const MAX_WRITE_IN = 70;
@@ -70,14 +67,21 @@ function writeIn(text: string, count: number): MailReason {
 /**
  * Adds up each county's reasons across its election offices, largest first. The key is the county code.
  * `total` is the county's rejected ballots in the same rows, so a caller can check that it is reading
- * the same report as the rest of the site.
+ * the same report as the rest of the site. A county isn't in here if the list of corrections leaves out
+ * its total, or any of these numbers from one of its offices: the rest wouldn't be all of its reasons.
  */
-export function mailReasonsByCounty(rows: Array<Record<string, unknown>>): Map<string, { total: number; reasons: MailReason[] }> {
+export function mailReasonsByCounty(
+  rows: Array<Record<string, unknown>>,
+  corrections = rows.length ? loadCorrections() : [],
+): Map<string, { total: number; reasons: MailReason[] }> {
+  const blanked = blankedNumbers(corrections, COUNTS);
+  const incomplete = new Set<string>();
   const byCounty = new Map<string, { total: number; reasons: Map<string, MailReason> }>();
   for (const r of rows) {
     const code = str(r.county_fips);
     if (!code) continue;
     const fips = code.padStart(5, '0');
+    if (blanked.onRow(r).size || blanked.inTotal(Number(r.Year), fips).size) incomplete.add(fips);
     const own = byCounty.get(fips) ?? { total: 0, reasons: new Map<string, MailReason>() };
     byCounty.set(fips, own);
     own.total += cleanNumeric(r.mail_rej_tot) ?? 0;
@@ -96,9 +100,8 @@ export function mailReasonsByCounty(rows: Array<Record<string, unknown>>): Map<s
     }
   }
   return new Map(
-    Array.from(byCounty, ([fips, { total, reasons }]) => [
-      fips,
-      { total, reasons: [...reasons.values()].sort((a, b) => b.count - a.count) },
-    ]),
+    [...byCounty]
+      .filter(([fips]) => !incomplete.has(fips))
+      .map(([fips, { total, reasons }]) => [fips, { total, reasons: [...reasons.values()].sort((a, b) => b.count - a.count) }]),
   );
 }

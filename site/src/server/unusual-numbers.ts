@@ -3,10 +3,10 @@
 
 import { countyPath, townPath } from '../places.js';
 import { UNUSUAL } from '../inconsistent.js';
-import { COUNT_OF, label, officeRow, SITE_QUESTIONS, type Row } from './changed-numbers.js';
+import { COUNT_OF, label, SITE_QUESTIONS, type Row } from './changed-numbers.js';
 import { comparedFiles } from './compared.js';
 import type { CoreStore, CountyYearRecord } from './core-store.js';
-import { isRateKey, kindOf, RATES, surveyNumber, type Count, type Office } from './offices.js';
+import { isRateKey, kindOf, officeRow, RATES, surveyNumber, type Count, type Office } from './offices.js';
 import { listOf, wrongInState } from './held-back.js';
 import { loadOptionalParquetTable } from './sources.js';
 import type { ComparedFile, InconsistentNumber, StateMeasureCompare, UnusualNumbers, VcuJurisdictionRow } from './types.js';

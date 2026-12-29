@@ -24,6 +24,9 @@ export const MEASURE_ERRATA_PATTERNS: Readonly<Record<string, RegExp>> = {
     /\b(?:regist_|reg_|regtot_|regnew_|regdup_|regrej_|regupd_|sdr_|confnotc_|confrsn_|remov_|turnout_|mail_|prov_|provrsn_|pollplace_|precinct_|pworker_|dropbox_|trans_|retrn_|count_|rej_|fpca_|fwab_|uocv_|drenovvpat_|drevvpat_|bmd_|scanner_|epb_|vrs_|punchcard_|eavs)/i,
 };
 
+/** Whether an entry in a list of columns means this one. An entry is one column, or the start of several with a star after it. */
+export const covers = (pattern: string, column: string): boolean => (pattern.endsWith('*') ? column.startsWith(pattern.slice(0, -1)) : pattern === column);
+
 function yearMatches(yearsStr: string, targetYear: number): boolean {
   const normalized = yearsStr.replace(/(\d{4})\s*[-–—]\s*(\d{4})/g, '$1-$2');
   const tokens = normalized.split(/[;,\s]+/).filter(Boolean);

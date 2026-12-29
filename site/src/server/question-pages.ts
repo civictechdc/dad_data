@@ -6,6 +6,7 @@ import {
   cleanNumeric,
   computeQuantiles,
   formatCompactNumber,
+  formatCounts,
   formatCourtDetail,
   formatMeasureValue,
   formatPolicyName,
@@ -18,8 +19,6 @@ import {
 import {
   boolVal,
   buildDreAuditSummary,
-  buildStateReportingSummary,
-  computeStateMetric,
   getAvailableYearsForMeasure,
   getCountyUniverseForMeasure,
   getMetricFromCounty,
@@ -28,6 +27,7 @@ import {
   LOW_REPORTING_THRESHOLD,
   MEASURE_SPECS,
   getTypicalWait,
+  metricsByState,
   nationalRate,
   str,
   type CoreStore,
@@ -35,8 +35,10 @@ import {
   usableIn,
 } from './core-store.js';
 import { caseSummary } from './case-summaries.js';
+import { MISSING_LABEL } from './missing.js';
 import type { RateKey } from './offices.js';
 import { loadCheckTests } from './sources.js';
+import { buildStateReportingSummary } from './reporting.js';
 import { capitalize, countOf, countStates, fractionWords, joinWithLimit, perHundred, perHundredShort, yearSpan } from './narrative.js';
 import { QUESTION_BY_SLUG, QUESTIONS } from './questions.js';
 import type { FindingDetail, QuestionDetailResponse, QuestionOverview } from './types.js';
@@ -160,7 +162,7 @@ const CONFIGS: Record<string, PageConfig> = {
       })(),
     ],
     methodNote:
-      'We count the survey questions that apply to an office, then the share it answered with a number. Blanks and "not available" lower the score. Questions that don\'t apply are left out.',
+      'We count the survey\'s main questions that apply to an office, then the share it answered with a number. Blanks and "not available" lower the score. Questions that don\'t apply are left out.',
   },
 };
 
@@ -192,8 +194,8 @@ export function nationalTotals(store: CoreStore) {
   // The same places as in the national rate, so that a part is never counted where its whole is not.
   const usable = (key: RateKey) => counties.filter((c) => getMetricFromCounty(c, key).value !== null && usableIn(store, c.stateAbbr, yr, key) !== null);
   const national = (key: RateKey) => {
-    const { value, numerator, denominator, counties } = nationalRate(store, yr, key);
-    return { rate: value, numerator: numerator ?? 0, denominator: denominator ?? 0, matchedCount: counties };
+    const { value, numerator, denominator, coverage, offices, counties } = nationalRate(store, yr, key);
+    return { rate: value, numerator, denominator, coverage, offices, matchedCount: counties };
   };
   return {
     yr,
@@ -220,11 +222,22 @@ export function nationalTotals(store: CoreStore) {
 
 export type Totals = ReturnType<typeof nationalTotals>;
 
+/** The country's rejected provisional ballots, out of the ones that offices decided on (EAC Appendix D). */
+export function provisionalKpi({ yr, provisionalShare: { rate, numerator, denominator, coverage, offices } }: Totals): Kpis[number] {
+  const [value, detail, counts] =
+    rate !== null
+      ? [formatCompactNumber(numerator), `Of ${formatCompactNumber(denominator)} backup ballots that offices decided on`, formatCounts(numerator, denominator, 'percent')]
+      : offices > 0
+        ? [MISSING_LABEL.few_offices, 'Too few offices gave usable numbers of the backup ballots that they decided on', `No number: ${countOf(offices, 'office')} with ${Math.round(coverage * 100)}% of voters gave usable ones`]
+        : ['No usable number', 'No office gave usable numbers of the backup ballots that it decided on', 'No number'];
+  return { label: 'Provisional ballots rejected', value, detail: `${detail}, ${yr}`, technical: `${counts} (EAVS ${SURVEY_ITEM_YEAR} E1d ÷ (E1b + E1c + E1d + E1e))` };
+}
+
 /** One or two sentences that open a page, built from the national totals. */
 function introFor(slug: string, t: Totals, store: CoreStore): string {
   switch (slug) {
     case 'mail':
-      return t.mail.rate === null
+      return t.mail.rate === null || t.mail.numerator === null
         ? 'See where voters were more likely to have a mail ballot rejected.'
         : `${t.mail.rate < 0.05 ? 'Nearly all the ones sent back did. ' : ''}In ${t.yr}, about ${(Math.round(t.mail.numerator / 1000) * 1000).toLocaleString('en-US')}, or ${perHundred(t.mail.rate).replace(/^about /, '')}, were rejected in the ${t.mail.matchedCount.toLocaleString('en-US')} counties that reported. See where voters were more likely to have a ballot rejected, and whether they could fix a problem in time.`;
     case 'removals':
@@ -258,7 +271,7 @@ function introFor(slug: string, t: Totals, store: CoreStore): string {
     default:
       return (
         (t.reporting.median !== null
-          ? `In ${t.yr}, the typical state answered ${Math.round(t.reporting.median * 100)} in every 100 survey questions that apply to it. `
+          ? `In ${t.yr}, the typical state answered ${Math.round(t.reporting.median * 100)} in every 100 of the survey's main questions that apply to it. `
           : '') + 'We never count a blank as zero.'
       );
   }
@@ -305,7 +318,7 @@ export function buildQuestionOverviews(store: CoreStore): QuestionOverview[] {
 }
 
 function buildKpis(slug: string, t: Totals, store: CoreStore): Kpis {
-  const n = (v: number) => v.toLocaleString('en-US');
+  const n = (v: number | null) => v?.toLocaleString('en-US') ?? 'No number';
   const pct = (v: number | null) => (v !== null ? `${Math.round(v * 100)}%` : 'No usable number');
   const withRule = (rule: (r: Record<string, any>) => boolean) => countStates(t.laws.filter(rule).map((r) => str(r.State_Abbr)));
 
@@ -327,7 +340,7 @@ function buildKpis(slug: string, t: Totals, store: CoreStore): Kpis {
         label: 'Arrived too late',
         value: pct(t.late.rate),
         detail: `Of rejected ballots, in ${n(t.late.matchedCount)} counties that gave reasons`,
-        technical: `${n(t.late.numerator)} of ${n(t.late.denominator)} (EAVS ${SURVEY_ITEM_YEAR} C9b ÷ C9a)`,
+        technical: `${formatCounts(t.late.numerator, t.late.denominator, 'percent')} (EAVS ${SURVEY_ITEM_YEAR} C9b ÷ C9a)`,
       },
       {
         label: 'States that let voters fix a problem',
@@ -349,13 +362,13 @@ function buildKpis(slug: string, t: Totals, store: CoreStore): Kpis {
         label: 'People taken off the list',
         value: formatCompactNumber(t.removed.numerator),
         detail: t.removed.rate !== null ? `${capitalize(perHundred(t.removed.rate))} registered voters, in the places with usable numbers` : 'No usable number',
-        technical: `${n(t.removed.numerator)} of ${n(t.removed.denominator)} registered (EAVS ${SURVEY_ITEM_YEAR} A12a ÷ A1a)`,
+        technical: `${formatCounts(t.removed.numerator, t.removed.denominator, 'percent')} registered (EAVS ${SURVEY_ITEM_YEAR} A12a ÷ A1a)`,
       },
       {
         label: 'Removed after no reply and no vote',
         value: formatCompactNumber(t.notVoting.numerator),
         detail: t.notVoting.rate !== null ? `${capitalize(perHundredShort(t.notVoting.rate))} people taken off, where offices gave this reason` : 'No usable number',
-        technical: `${n(t.notVoting.numerator)} of ${n(t.notVoting.denominator)} removals (EAVS ${SURVEY_ITEM_YEAR} A12e ÷ A12a)`,
+        technical: `${formatCounts(t.notVoting.numerator, t.notVoting.denominator, 'percent')} removals (EAVS ${SURVEY_ITEM_YEAR} A12e ÷ A12a)`,
       },
       {
         label: 'States that left ERIC',
@@ -373,17 +386,12 @@ function buildKpis(slug: string, t: Totals, store: CoreStore): Kpis {
   }
   if (slug === 'provisional') {
     return [
-      {
-        label: 'Provisional ballots rejected',
-        value: formatCompactNumber(t.provisionalShare.numerator),
-        detail: `Of ${formatCompactNumber(t.provisionalShare.denominator)} backup ballots cast at the polls, ${t.yr}`,
-        technical: `${n(t.provisionalShare.numerator)} of ${n(t.provisionalShare.denominator)} (EAVS ${SURVEY_ITEM_YEAR} E1d ÷ E1a)`,
-      },
+      provisionalKpi(t),
       {
         label: 'Rejected per 1,000 votes',
         value: t.provisional.rate !== null ? t.provisional.rate.toFixed(1) : 'No usable number',
         detail: 'Across the country',
-        technical: `${n(t.provisional.numerator)} ÷ ${n(t.provisional.denominator)} votes (EAVS ${SURVEY_ITEM_YEAR} E1d ÷ F1a)`,
+        technical: `${formatCounts(t.provisional.numerator, t.provisional.denominator, 'ratio')} votes (EAVS ${SURVEY_ITEM_YEAR} E1d ÷ F1a)`,
       },
       {
         label: 'States with Election Day registration',
@@ -416,8 +424,8 @@ function buildKpis(slug: string, t: Totals, store: CoreStore): Kpis {
       {
         label: 'Rejected',
         value: formatMeasureValue(t.abroadRejected.rate, 'percent'),
-        detail: `${formatCompactNumber(t.abroadRejected.numerator)} ballots not counted`,
-        technical: `${n(t.abroadRejected.numerator)} of ${n(t.abroadRejected.denominator)} returned (EAVS ${SURVEY_ITEM_YEAR} B24a ÷ B11a)`,
+        detail: t.abroadRejected.rate !== null ? `${formatCompactNumber(t.abroadRejected.numerator)} ballots not counted` : 'No usable number',
+        technical: `${formatCounts(t.abroadRejected.numerator, t.abroadRejected.denominator, 'percent')} returned (EAVS ${SURVEY_ITEM_YEAR} B24a ÷ B11a)`,
       },
       {
         label: 'Arrived too late',
@@ -464,7 +472,7 @@ function buildKpis(slug: string, t: Totals, store: CoreStore): Kpis {
     {
       label: 'Typical reporting score',
       value: pct(rep.median),
-      detail: `Of the survey questions that apply, the share a state answered in ${t.yr}`,
+      detail: `Of the survey's main questions that apply, the share a state answered in ${t.yr}`,
       technical: `Median of 50 states and D.C.; middle half ${pct(rep.p25)}–${pct(rep.p75)}`,
     },
     {
@@ -533,9 +541,8 @@ export function buildPage(store: CoreStore, page: PageSpec): QuestionDetailRespo
     const spec = MEASURE_SPECS[mk]!;
     let cov = 0;
     if (spec.levelSupport === 'state') {
-      const states = Array.from(store.statesByAbbr.values()).filter((s) => !s.isTerritory);
-      const valid = states.filter((s) => computeStateMetric(store, s.abbr, yr, mk).value !== null).length;
-      cov = Math.round((valid / Math.max(1, states.length)) * 100);
+      const metrics = [...metricsByState(store, yr, mk).values()];
+      cov = Math.round((metrics.filter((m) => m.value !== null).length / Math.max(1, metrics.length)) * 100);
     } else {
       const universe = getCountyUniverseForMeasure(store, yr, mk);
       const valid = universe.filter((c) => getMetricFromCounty(c, mk).value !== null).length;

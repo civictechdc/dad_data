@@ -234,6 +234,54 @@ test('buildTopicMailEssayInput resolves postmark vs receipt deadlines from law-i
   assert.ok(model.cells.find((c) => c.id === 'postmark_over_50mi')!.countyCount > 0);
 });
 
+test('the mail essay works nothing out from mail counts that contradict each other or are missing', async () => {
+  // Each office's voters, half of whom cast a ballot, and its mail ballots: how many came back, counted and were rejected.
+  type Offices = Array<[voters: number, returned: number | null, counted: number | null, rejected: number | null]>;
+  const essay = async (counties: Record<string, Offices>) => {
+    const places = Object.entries(counties).map(([county_fips_2022, offices]) => ({ State_Abbr: { 12: 'FL', 20: 'KS', 50: 'VT' }[county_fips_2022.slice(0, 2)]!, county_fips_2022, offices }));
+    const total = (offices: Offices, i: 0 | 1 | 3) => (offices.some((o) => o[i] !== null) ? offices.reduce((sum, o) => sum + (o[i] ?? 0), 0) : null);
+    const store = buildCoreStoreFromTables({
+      dimStates: [['FL', '12'], ['KS', '20'], ['VT', '50']].map(([State_Abbr, state_fips]) => ({ State_Abbr, state_fips, state_full: State_Abbr, is_territory: false })),
+      dimCounties: places.map(({ State_Abbr, county_fips_2022 }) => ({ State_Abbr, county_fips_2022, county_name: `COUNTY ${Number(county_fips_2022.slice(2))}` })),
+      timeseries: places.flatMap(({ State_Abbr, county_fips_2022: county_fips, offices }) => offices.map(([regist_tot, mail_ret, mail_count, mail_rej_tot], i) => {
+        const [FIPSCode, Jurisdiction_Name] = [`${county_fips}0000${i}`, `OFFICE ${i} OF ${county_fips}`];
+        return { eavs_row_id: `2024|${State_Abbr}|${FIPSCode}|${Jurisdiction_Name}|1`, Year: 2024, State_Abbr, FIPSCode, county_fips, Jurisdiction_Name, regist_tot, turnout_tot: regist_tot / 2, mail_ret, mail_count, mail_rej_tot };
+      })),
+      mart2: places.map(({ offices, ...place }) => ({ Year: 2024, ...place, eavs_mail_ret: total(offices, 1), eavs_mail_rej_tot: total(offices, 3), eavs_mail_rej_late: 20, eavs_mail_rej_nomatchsign: 10, eavs_mail_rejection_rate: 0.05 })),
+      mart4: places.map(({ offices, ...place }) => ({ Year: 2024, ...place, eavs_turnout_tot: total(offices, 0)! / 2 })),
+      errataRows: [],
+      ericTimeline: [],
+    });
+    const loadOptional = (async (table: string) =>
+      table === 'usps-rto-county-exposure-2026'
+        ? places.map(({ offices: _, ...place }) => ({ ...place, res_weighted_dist_to_hub_miles: 64, rto_gt50mi_res_share: 0.7 }))
+        : []) as unknown as Parameters<typeof buildTopicMailEssayInput>[1];
+    return { store, input: (await buildTopicMailEssayInput(store, loadOptional, async () => []))! };
+  };
+  const [sound, nothing] = [[0.2, 0.02, 0.01], [null, null, null]];
+  const cases: Array<[fips: string, offices: Offices, missing: string | null, shares: Array<number | null>]> = [
+    // Of 1,000 ballots that came back, 950 counted and 50 rejected fit. With all 1,000 counted, 50 can't have been rejected.
+    ['12901', [[10_000, 1000, 950, 50]], null, sound],
+    ['12903', [[10_000, 1000, 1000, 50]], 'mismatch', nothing],
+    ['12905', [[10_000, null, null, null]], 'not_reported', nothing],
+    // More ballots counted than came back, and no number of rejected ones.
+    ['12907', [[10_000, 1000, 1100, null]], 'not_reported', nothing],
+    // What Rice County, Kansas filed. The list of corrections leaves its 0 rejected ballots out.
+    ['20159', [[8030, 231, 236, 0]], 'inconsistent', nothing],
+    // A town whose counts contradict each other has 30% of the voters, so the county has no rate. With 10% it has one.
+    ['50901', [[7000, 700, 690, 10], [3000, 300, 310, 6]], 'few_offices', nothing],
+    ['50903', [[9000, 900, 890, 10], [1000, 100, 110, 2]], null, nothing],
+    ['50905', [[9000, 900, 890, 10], [1000, 100, 98, 2]], null, sound],
+  ];
+  const filed = Object.fromEntries(cases);
+  const { store, input } = await essay(filed);
+  assert.deepEqual(cases.map(([fips]) => store.countyYearMap.get(`2024:${fips}`)!.rates.mail_rejection_rate!.missing), cases.map(([, , missing]) => missing));
+  assert.deepEqual(input.counties.map((c) => [c.countyFips, [c.mailBallotShare, c.lateRejectionRate, c.signatureMismatchRate]]), cases.map(([fips, , , shares]) => [fips, shares]));
+  // More ballots back in the town that is left out move nothing.
+  assert.deepEqual((await essay({ ...filed, 50903: [[9000, 900, 890, 10], [1000, 400, 410, 2]] })).input, input);
+  assert.equal(buildAct1MailEssay(input).cells.find((c) => c.id === 'receipt_over_50mi')!.weightedLateRejectionRate, 0.02);
+});
+
 test('buildTopicVoterRollEssayInput applies corrections.csv blanking, pairs regist_tot strictly with confnotc_tot, and isolates impossible unret counts', async () => {
   const store = makeTestStore();
   const loadOptional = (async (_table: string, _cols?: string[], opts?: { year?: number }) => {

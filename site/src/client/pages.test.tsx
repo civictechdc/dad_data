@@ -62,6 +62,7 @@ test('MethodPage renders reconciled pre-marking counts, the newest test of the c
       placeMinimums: { mailBallots: 100, registeredVoters: 1000, votesCast: 1000, pollingPlaces: 2 },
       lowReportingPct: 80,
       minWaitAnswers: 10,
+      minCases: 30,
       placesNow: 1,
       patternsNow: 1,
     },
@@ -85,7 +86,7 @@ test('MethodPage renders reconciled pre-marking counts, the newest test of the c
   assert.doesNotMatch(html, /\bNaN\b/);
 });
 
-test('ExplorePage switches header between Distance from typical (z) and Margin of error (95%)', () => {
+test('ExplorePage heads the range column by what it holds, and shows adjusted and raw rates together', () => {
   const base: ExploreResponse = {
     measureKey: 'voters_per_polling_place',
     measureLabel: 'Voters per polling place',
@@ -106,6 +107,7 @@ test('ExplorePage switches header between Distance from typical (z) and Margin o
     pageSize: 50,
     sortBy: 'value',
     sortDir: 'desc',
+    adjustment: null,
     summary: { median: 1200, p25: 900, p75: 1500, coveragePct: 95 },
     rows: [
       {
@@ -121,8 +123,11 @@ test('ExplorePage switches header between Distance from typical (z) and Margin o
         formattedCompareValue: null,
         peerMedian: 1200,
         zScore: 2.34,
+        adjusted: null,
+        formattedAdjusted: null,
         wilsonLow: null,
         wilsonHigh: null,
+        formattedRange: null,
         numerator: 1400,
         denominator: 1,
         registeredVoters: 900000,
@@ -139,21 +144,40 @@ test('ExplorePage switches header between Distance from typical (z) and Margin o
   const zHtml = renderAt(<ExplorePage initialData={base} />, '/explore?view=table', '/explore');
   assert.match(zHtml, /Distance from typical \(z\)/);
   assert.match(zHtml, /z = 2\.34/);
-  assert.doesNotMatch(zHtml, /Margin of error \(95%\)/);
+  assert.doesNotMatch(zHtml, /how wide the likely range is|Adjusted for small county size|Rank by/, 'voters per polling place is no share of anything');
 
-  const ciHtml = renderAt(
-    <ExplorePage
-      initialData={{
-        ...base,
-        measureKey: 'mail_rejection_rate',
-        measureUnit: 'percent',
-        rows: [{ ...base.rows[0]!, wilsonLow: 0.01, wilsonHigh: 0.05 }],
-      }}
-    />,
-    '/explore?view=table',
-    '/explore',
-  );
-  assert.match(ciHtml, /Margin of error \(95%\)/);
+  const shares: ExploreResponse = {
+    ...base,
+    measureKey: 'mail_rejection_rate',
+    measureLabel: 'Mail ballots rejected',
+    measureUnit: 'percent',
+    adjustment: { rate: '1.21%', weight: 119.1, cases: 'returned mail ballots' },
+    rows: [
+      { ...base.rows[0]!, value: 0.125, formattedValue: '12.5%', adjusted: 0.0405, formattedAdjusted: '4.05%', wilsonLow: 0.0546, wilsonHigh: 0.2611, formattedRange: '5.46% – 26.11%', numerator: 5, denominator: 40 },
+    ],
+  };
+  const words = (page: string) => page.replace(/<svg.*?<\/svg>/gs, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  const html = renderAt(<ExplorePage initialData={shares} />, '/explore?view=table', '/explore');
+  const text = words(html);
+  assert.match(text, /Raw rate → Adjusted for small county size/);
+  assert.match(text, /with 119 more returned mail ballots, at the rate of all counties together \(1\.21%\)/);
+  assert.match(text, /4\.05% adjusted Raw rate 12\.5% \(5 of 40\)/, 'the official count stays next to the estimate');
+  const byRaw = renderAt(<ExplorePage initialData={{ ...shares, sortBy: 'raw' }} />, '/explore?view=table&sortBy=raw', '/explore');
+  assert.match(words(byRaw), /12\.5% raw rate \(5 of 40\) Adjusted 4\.05%/, 'the rate that ranks comes first');
+  assert.match(html, /how wide the likely range is/);
+  assert.match(text, /5\.46% – 26\.11%/);
+  assert.match(html, /aria-pressed="true"[^>]*>Adjusted rate</);
+  assert.match(html, /aria-pressed="false"[^>]*>Raw rate</);
+  assert.doesNotMatch(text, /Margin of error|Distance from typical|corrected/i);
+  // One row, so its chart ends at 1.5 times its raw rate: the likely range runs off, and both dots with the arrow fit.
+  const chart = /<svg[^>]*viewBox="0 0 168 16".*?<\/svg>/s.exec(html)![0];
+  const [ghost, solid] = [...chart.matchAll(/<circle cx="([\d.]+)"/g)].map((m) => Number(m[1]));
+  assert.ok(solid! < ghost! && ghost! < 168, 'the arrow points from the raw rate down to the adjusted one');
+  assert.match(chart, /<path d="M/);
+
+  // Two rates that round alike on the chart are two dots without an arrow.
+  const close = { ...shares, rows: [{ ...shares.rows[0]!, value: 0.2, adjusted: 0.199, wilsonLow: 0.19, wilsonHigh: 0.21 }] };
+  assert.doesNotMatch(renderAt(<ExplorePage initialData={close} />, '/explore?view=table', '/explore'), /<path d="M[\d.]+ 8l/);
 });
 
 test('FindingDetailPage formats non-percent units and omits 95% Wilson interval when wilsonCI is null', () => {

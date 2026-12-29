@@ -4,9 +4,10 @@
  * Mobile (390px): sticky 2-tab switcher ("My Ballot" | "My Congress") with WAI-ARIA keyboard
  * navigation, 44px touch targets, verified SpicyGov / Congress sister links, and Federation Footer.
  */
-import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { buildDistrictSisterLinks } from '../../server/county-press-kit';
+import { useArrowKeys } from '../arrow-keys';
 
 const MAX_BROADSHEET_COUNTIES = 6;
 
@@ -64,7 +65,6 @@ export function CountyBroadsheet({
 
   const [activeTab, setActiveTab] = useState<'ballot' | 'congress'>('ballot');
   const [isMobileTabs, setIsMobileTabs] = useState(true);
-  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
@@ -85,20 +85,7 @@ export function CountyBroadsheet({
     { id: 'congress', label: 'My Congress', controls: congressPanelId },
   ];
 
-  const handleTabKeyDown = (e: React.KeyboardEvent, idx: number) => {
-    let next = idx;
-    if (e.key === 'ArrowRight') next = (idx + 1) % tabs.length;
-    else if (e.key === 'ArrowLeft') next = (idx - 1 + tabs.length) % tabs.length;
-    else if (e.key === 'Home') next = 0;
-    else if (e.key === 'End') next = tabs.length - 1;
-    else return;
-    e.preventDefault();
-    const target = tabs[next];
-    if (target) {
-      setActiveTab(target.id);
-      tabRefs.current[next]?.focus();
-    }
-  };
+  const arrowKeys = useArrowKeys(tabs.length, (i) => setActiveTab(tabs[i]!.id));
 
   return (
     <section
@@ -131,9 +118,7 @@ export function CountyBroadsheet({
           return (
             <button
               key={tab.id}
-              ref={(el) => {
-                tabRefs.current[idx] = el;
-              }}
+              {...arrowKeys(idx)}
               id={`${uid}-tab-${tab.id}`}
               type="button"
               role="tab"
@@ -141,7 +126,6 @@ export function CountyBroadsheet({
               aria-controls={tab.controls}
               tabIndex={selected ? 0 : -1}
               onClick={() => setActiveTab(tab.id)}
-              onKeyDown={(e) => handleTabKeyDown(e, idx)}
               className={`flex-1 min-h-[44px] px-3 text-[15px] font-medium border-b-[3px] bg-transparent border-x-0 border-t-0 cursor-pointer ${
                 selected
                   ? tab.id === 'ballot'

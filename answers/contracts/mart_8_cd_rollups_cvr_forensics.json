@@ -62,7 +62,7 @@
         {"name": "precinct_spine_nongeo_vote_share", "logicalType": "number", "physicalType": "Float64", "description": "Share of votes in non-geographic/administrative precincts (PASS spines only).", "logicalTypeOptions": {"minimum": 0, "maximum": 1}},
         {"name": "precinct_spine_block_vap_2020", "logicalType": "number", "physicalType": "Float64", "description": "Census 2020 block voting-age population matched on PASS precinct spines.", "logicalTypeOptions": {"minimum": 0}},
         {"name": "precinct_spine_das_small_area_share", "logicalType": "number", "physicalType": "Float64", "description": "Small-area DAS-noise exposure share on PASS precinct spines.", "logicalTypeOptions": {"minimum": 0, "maximum": 1}},
-        {"name": "precinct_spine_race_taxonomy_vintage", "logicalType": "string", "physicalType": "Utf8", "description": "Controlled race and ethnicity taxonomy vintage (omb_1997, omb_2024_spd15, state_voter_file_legacy, bisg_2020_5cat) (unit/scale: category/code)."},
+        {"name": "precinct_spine_race_taxonomy_vintage", "logicalType": "string", "physicalType": "Utf8", "description": "Controlled race and ethnicity taxonomy vintage (omb_1997, omb_2024_spd15, state_voter_file_legacy, bisg_2020_5cat) (unit/scale: category/code).", "logicalTypeOptions": {"pattern": "^(omb_1997|omb_2024_spd15|state_voter_file_legacy|bisg_2020_5cat)$"}},
         {"name": "precinct_spine_qa_status", "logicalType": "string", "physicalType": "Utf8", "description": "Precinct-spine QA certification status (PASS, WARN_DRIFT, or GATED).", "quality": [{"id": "precinct_spine_qa_status:known", "type": "library", "metric": "invalidValues", "arguments": {"validValues": ["GATED", "PASS", "WARN_DRIFT"]}, "mustBe": 0}]}
       ],
       "quality": [

@@ -1,0 +1,30 @@
+{
+  "name": "wilson_bound",
+  "version": "1",
+  "description": "One end of the 95% Wilson interval for a share: the low end for side -1, the high end for side 1. The website calls the two the likely range. Empty unless the part is between zero and the whole.",
+  "kind": "scalar",
+  "expression": "CASE WHEN whole > 0 AND part BETWEEN 0 AND whole THEN least(greatest((part + 1.920729410347062 + side * 1.959963984540054 * sqrt(part * (whole - part) / whole + 0.960364705173531)) / (whole + 3.841458820694124), 0.0), 1.0) END",
+  "arguments": [
+    {"name": "part", "type": "Float64"},
+    {"name": "whole", "type": "Float64"},
+    {"name": "side", "type": "Float64"}
+  ],
+  "returns": "Float64",
+  "tests": [
+    {
+      "name": "the examples in Newcombe (1998), Table I: 25.53% to 36.62%, 6.24% to 16.05%, 0.61% to 17.18%",
+      "arguments": [[81, 263, -1], [81, 263, 1], [15, 148, -1], [15, 148, 1], [1, 29, -1], [1, 29, 1]],
+      "expected": [0.2552885198782742, 0.36620957698280004, 0.06238639953073627, 0.16048724172330803, 0.006113214292762637, 0.17175521879320285]
+    },
+    {
+      "name": "none and all",
+      "arguments": [[0, 20, -1], [0, 20, 1], [20, 20, -1], [20, 20, 1]],
+      "expected": [0.0, 0.16112515805281932, 0.8388748419471806, 0.9999999999999999]
+    },
+    {
+      "name": "no share, no interval",
+      "arguments": [[0, 0, -1], [null, 10, -1], [3, null, 1], [11, 10, 1], [-1, 10, -1]],
+      "expected": [null, null, null, null, null]
+    }
+  ]
+}
