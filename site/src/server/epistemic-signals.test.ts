@@ -10,6 +10,7 @@ import { UnknownsBox } from '../client/components/UiPrimitives.js';
 import { buildCoreStoreFromTables } from './data-service.js';
 import { evidenceSignal } from './epistemic-signals.js';
 import { describe, indexUnusual, ofOffice, UNUSUAL_QUESTIONS } from './unusual-numbers.js';
+import type { UnusualNumbers } from './types.js';
 
 const LEGACY = 'H4sIAAAAAAACE4WVMW/TQBTHz07qWm0KqOpZtchwQqpVJGq5paUdWKpmQapEBV2QKiwnvmBDYoc7x1VRhwp1ZqwEn4GZgZmhSB0Q' +
   'I2JCDJ36GXg+O6ldnCR6uTs/v997d/93Sva2n61iBTdw4wCrGIlvFaP5OkJIlS6nkfiMmoHcx/tlpAJj2G77LTp+NT5DK+wH0dH4' +
@@ -42,6 +43,13 @@ const FORBIDDEN = /\b(HMPB|BMD|DRE|RLA|CVR|EAVS|E[1-5])\b/;
 const assertPlain = (text: string) => assert.doesNotMatch(text, FORBIDDEN);
 const place = { Year: 2024, State_Abbr: 'CO', eavs_row_id: 'county', FIPSCode: '0800100000', Jurisdiction_Name: 'ADAMS COUNTY' };
 
+function renderNotice(notice: UnusualNumbers, items = ['Original explanation.'], year = 2024) {
+  const html = renderToStaticMarkup(React.createElement(MemoryRouter, null,
+    React.createElement(UnusualBox, { data: notice, year }),
+    React.createElement(UnknownsBox, { items, explanations: notice.explanations })));
+  return html.replace(/<[^>]*>/g, ' ').replace(/&#x27;/g, "'").replace(/\s+/g, ' ').trim();
+}
+
 test('all eight comparisons agree with the published reason-to-evidence mapping', () => {
   const mapping = [
     ['far_from_state_count', 'tier_2b_cross_source_divergence', 'state_admin_mail'],
@@ -67,7 +75,7 @@ test('both unusual-number schemas render the same counts, comparisons and plain-
   const office = buildCoreStoreFromTables({ timeseries: [
     { ...place, mail_count: 200, mail_trans_tot: 80, mail_rej_tot: 0 },
   ] }).officesByStateYear.get('2024:CO')![0]!;
-  const render = async (fixture: string) => {
+  const describeFixture = async (fixture: string) => {
     const rows = (await read(fixture)).filter((row) => UNUSUAL_QUESTIONS.includes(String(row.question)));
     const deaths = [{ ...place, remov_death: 46 }];
     const all = indexUnusual(rows, deaths);
@@ -82,13 +90,11 @@ test('both unusual-number schemas render the same counts, comparisons and plain-
     assert.doesNotMatch(JSON.stringify(ofOffice(indexUnusual(rows, [{ ...place, remov_death: 45 }]), office)), /remov_death/);
     const exclusion = { ...place, action: 'blank', level: 'row', columns: 'remov_death' };
     assert.doesNotMatch(JSON.stringify(ofOffice(indexUnusual(rows, deaths, [exclusion]), office)), /remov_death/);
-    const html = renderToStaticMarkup(React.createElement(MemoryRouter, null,
-      React.createElement(UnusualBox, { data: notice, year: 2024 }),
-      React.createElement(UnknownsBox, { items: ['Original explanation.'], explanations: notice.explanations })));
-    return html.replace(/<[^>]*>/g, '').replace(/&#x27;/g, "'");
+    return notice;
   };
-  const before = await render(LEGACY);
-  assert.equal(await render(CLASSIFIED), before);
+  const legacy = await describeFixture(LEGACY);
+  const before = renderNotice(legacy);
+  assert.equal(renderNotice(await describeFixture(CLASSIFIED)), before);
   assert.match(before, /Unusual, not proven wrong/);
   assert.match(before, /Differs from this office's other surveys/);
   assert.match(before, /Differs from the state's own file/);
@@ -100,5 +106,24 @@ test('both unusual-number schemas render the same counts, comparisons and plain-
   assert.match(before, /12 deaths/);
   assert.match(before, /Original explanation\..*First-time voters.*several years after they died/);
   assertPlain(before);
-  for (const word of ['BMD', 'RLA', 'CVR', 'E3']) assert.throws(() => assertPlain(`${before} ${word}`));
+  for (const word of ['BMD', 'RLA', 'CVR', 'E3']) {
+    const planted = renderNotice(legacy, ['First explanation', word, 'Last explanation']);
+    assert.throws(() => assertPlain(planted), { name: 'AssertionError' }, word);
+  }
+});
+
+test('a death-removal comparison with earlier surveys makes no Census claim', () => {
+  const noxubee = { Year: 2012, State_Abbr: 'MS', eavs_row_id: 'noxubee', FIPSCode: '2810300000', Jurisdiction_Name: 'NOXUBEE COUNTY' };
+  const olderSurveys = {
+    ...noxubee, question: 'remov_death', level: 'office', number: 28, lowest_other: 252, highest_other: 656,
+    other_surveys: 5, reason: 'far_from_other_surveys',
+  };
+  const classified = { ...olderSurveys, signal_tier: 'tier_2a_single_source_outlier', corroboration_anchor: 'eavs_longitudinal' };
+  for (const row of [olderSurveys, classified]) {
+    const found = indexUnusual([row], [{ ...noxubee, remov_death: 28 }]);
+    const notice = describe(found.get('noxubee')!, 'Noxubee County')!;
+    const text = renderNotice(notice, [], 2012);
+    assert.match(text, /28 in 2012, against 252 to 656 in its five other surveys/);
+    assert.doesNotMatch(text, /Census/);
+  }
 });

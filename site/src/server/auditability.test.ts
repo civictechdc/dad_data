@@ -6,7 +6,7 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { AuditabilityBackdrop } from '../client/components/AuditabilityBackdrop.js';
-import { auditabilityFor, auditabilityForFinding, MART5_COLUMNS, MART5_OPTIONAL_COLUMNS } from './auditability.js';
+import { auditabilityFor, auditabilityForFinding, indexAuditability, MART5_COLUMNS, MART5_OPTIONAL_COLUMNS } from './auditability.js';
 import { buildCoreStoreFromTables } from './data-service.js';
 import { validateParquetColumns } from './ddk-client.js';
 import type { AuditabilityDetails, FindingCardSummary } from './types.js';
@@ -52,7 +52,7 @@ async function martRows(fixture: string, omit: string[] = []) {
 function render(data?: AuditabilityDetails, multiplePlaces?: number) {
   const html = renderToStaticMarkup(React.createElement(MemoryRouter, null,
     React.createElement(AuditabilityBackdrop, { data, year: 2024, multiplePlaces })));
-  return html.replace(/<[^>]*>/g, '');
+  return html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
 const FORBIDDEN = /\b(HMPB|BMD|DRE|RLA|CVR|EAVS|E[1-5])\b/;
@@ -69,7 +69,8 @@ test('both mart schemas render actual results and preserve required-column check
   assert.doesNotMatch(legacy, /Ballot-count check|Vote-count check|Margin check|reports archived: 0/);
   assertPlain(legacy);
 
-  const split = site(await martRows(SPLIT));
+  const splitDetails = auditabilityFor(buildCoreStoreFromTables({ mart5: await martRows(SPLIT) }), 2024, 'CO');
+  const split = render(splitDetails);
   assert.match(split, /Risk-limiting hand check \(not binding\)/);
   assert.match(split, /Offices with hand-marked paper ballots: 200/);
   assert.equal(split.match(/Ballot-count check, total ballot difference: 0/g)?.length, 1);
@@ -80,22 +81,24 @@ test('both mart schemas render actual results and preserve required-column check
   assert.match(split, /records are in the archive for 3 places in this state/);
   assert.doesNotMatch(split, /Combined differences/);
   assertPlain(split);
-  for (const word of ['BMD', 'RLA', 'CVR', 'E3']) assert.throws(() => assertPlain(`${split} ${word}`));
+  for (const word of ['BMD', 'RLA', 'CVR', 'E3']) {
+    const planted = render({ ...splitDetails, marking: ['First method', word, 'Last method'] });
+    assert.throws(() => assertPlain(planted), { name: 'AssertionError' }, word);
+  }
 });
 
-test('county equipment uses matched survey rows and county archive evidence uses the same general election', () => {
+test('county equipment preserves flags, marking methods and mail delivery on matched survey rows', () => {
   const place = { Year: 2024, State_Abbr: 'CO' };
-  const county = { ...place, election_type: 'general', geo_grain: 'county', county_fips_2022: '08001', has_official_cvr: true };
   const inventory = (fips_10_digit: string, verifier_ed_marking_method: string, verifier_all_mail_ballot = false) =>
     ({ State_Abbr: 'CO', fips_10_digit, verifier_ed_marking_method, verifier_all_mail_ballot });
-  const mixed = inventory('0800200000', 'Hand marked paper ballots and BMDs');
+  const mixed = { ...inventory('0800200000', 'Hand marked paper ballots and BMDs'), verifier_has_paperless_dre: true };
   const store = buildCoreStoreFromTables({
     timeseries: [
       { ...place, eavs_row_id: 'exact-one', FIPSCode: '0800100000', county_fips: '08001' },
       { ...place, eavs_row_id: 'exact-two', FIPSCode: '0800300000', county_fips: '08003' },
     ],
     vvInventory: [
-      mixed, mixed, inventory('0800300000', 'DREs without VVPAT for all voters', true),
+      mixed, mixed, inventory('0800300000', 'Hand marked paper ballots and BMDs', true),
       inventory('0800100000', 'DREs without VVPAT for all voters'),
     ],
     auditabilityInputs: {
@@ -103,12 +106,7 @@ test('county equipment uses matched survey rows and county archive evidence uses
         { ...place, fips_10_digit: '0800200000', eavs_row_id: 'exact-one' },
         { ...place, fips_10_digit: '0800300000', eavs_row_id: 'exact-two' },
       ],
-      coverage: [
-        { ...county, geo_grain: 'state' }, { ...county, Year: 2022 },
-        { ...county, election_type: 'primary' }, { ...county, State_Abbr: 'AK' },
-        { ...county, has_official_cvr: false, has_mirror_cvr: true },
-        { ...county, county_fips_2022: '08003' },
-      ],
+      coverage: [],
     },
     mart5: [{ ...place, vv_audit_main_code: 'APEA', has_silver_official_cvr: true }],
   });
@@ -116,7 +114,7 @@ test('county equipment uses matched survey rows and county archive evidence uses
   const first = render(auditabilityFor(store, 2024, 'CO', '08001'));
   assert.match(first, /Hand-marked paper ballots: 1 of 1/);
   assert.match(first, /Ballot-marking machines: 1 of 1/);
-  assert.match(first, /Paperless touch-screen machines: 0 of 1/);
+  assert.match(first, /Paperless touch-screen machines: 1 of 1/);
   assert.match(first, /Statewide evidence/);
   assert.match(first, /Post-election check. The type of hand check is unspecified/);
   assert.match(first, /records are unconfirmed/);
@@ -124,11 +122,37 @@ test('county equipment uses matched survey rows and county archive evidence uses
   assertPlain(first);
 
   const second = render(auditabilityFor(store, 2024, 'CO', '08003'));
+  assert.match(second, /Hand-marked paper ballots: 1 of 1/);
+  assert.match(second, /Ballot-marking machines: 1 of 1/);
   assert.match(second, /Every voter is mailed a ballot: 1 of 1/);
-  assert.match(second, /records are in the archive for this county/);
+  assert.match(render(auditabilityFor(store, 2024, 'CO')), /Paperless touch-screen machines: 2 of 3/);
   assert.match(render(auditabilityFor(store, 2022, 'CO', '08003')), /Equipment information is unavailable/);
 
   const finding = { year: 2024, stateAbbr: 'CO', statesNamed: ['CO', 'UT'], countyFips: null } as FindingCardSummary;
   assert.equal(auditabilityForFinding(store, finding), undefined);
-  assert.match(render(undefined, 2), /This finding covers 2 states/);
+  const multi = render(undefined, 2);
+  assert.match(multi, /This finding covers 2 states/);
+  assert.match(multi, /See how ballots were marked on each state’s page/);
+  assert.match(multi, /See the published check counts for each state/);
+  assert.doesNotMatch(multi, /unavailable/);
+});
+
+test('each ineligible archive row leaves county ballot records unconfirmed', () => {
+  const county = { Year: 2024, State_Abbr: 'CO', election_type: 'general', geo_grain: 'county', county_fips_2022: '08001', has_official_cvr: true };
+  const store = buildCoreStoreFromTables({ mart5: [{ ...county, has_silver_official_cvr: true }] });
+  const onPage = (row: Record<string, unknown>) => {
+    const auditability = indexAuditability(store, { crosswalk: [], coverage: [row] });
+    return auditabilityFor({ ...store, auditability }, 2024, 'CO', '08001').records;
+  };
+  const ineligible = {
+    'statewide record': { geo_grain: 'state' },
+    'wrong year': { Year: 2022 },
+    'wrong state': { State_Abbr: 'AK' },
+    'primary record': { election_type: 'primary' },
+    'mirror only': { has_official_cvr: false, has_mirror_cvr: true },
+  };
+  for (const [name, change] of Object.entries(ineligible)) {
+    assert.match(onPage({ ...county, ...change }), /records are unconfirmed/, name);
+  }
+  assert.match(onPage(county), /records are in the archive for this county/);
 });

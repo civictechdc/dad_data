@@ -292,7 +292,11 @@ export function FindingDetailPage({
           </section>
         )}
 
-        <AuditabilityBackdrop data={finding.auditability} year={finding.year} multiplePlaces={new Set(finding.statesNamed).size} />
+        <AuditabilityBackdrop
+          data={finding.auditability}
+          year={finding.year}
+          multiplePlaces={new Set([...finding.statesNamed, finding.stateAbbr].filter(Boolean)).size}
+        />
 
         {/* What don't we know? */}
         <UnknownsBox

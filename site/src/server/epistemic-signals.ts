@@ -26,8 +26,9 @@ const EXPLANATIONS = {
 } as const;
 
 type Signal = (typeof SIGNALS)[keyof typeof SIGNALS];
+export type CorroborationAnchor = Signal[1];
 
-export function evidenceSignal(row: Record<string, unknown>): { tier: Signal[0]; anchor: Signal[1]; label: string } | null {
+export function evidenceSignal(row: Record<string, unknown>): { tier: Signal[0]; anchor: CorroborationAnchor; label: string } | null {
   const reason = str(row.reason);
   const fallback = Object.hasOwn(SIGNALS, reason) ? SIGNALS[reason as keyof typeof SIGNALS] : undefined;
   const published = Object.values(SIGNALS).find(([tier, anchor]) => tier === row.signal_tier && anchor === row.corroboration_anchor);
@@ -63,8 +64,8 @@ const DEATHS = 'An office can take voters off the list several years after they 
 const COUNTING = 'State rules affect when officials can start processing mail ballots. Early results can include a different mix of ballots than the final count.';
 
 /** Add a mechanism only where the page is already discussing the corresponding measure. */
-export function possibleExplanations(measure: string): string[] {
-  if (measure === 'remov_death') return [DEATHS];
+export function possibleExplanations(measure: string, anchor?: CorroborationAnchor): string[] {
+  if (measure === 'remov_death' && anchor === 'census_deaths') return [DEATHS];
   if (['mail_rejection_rate', 'mail_return_rate', 'mailRejected', 'mailReturned', 'mailSent', 'mailCounted'].includes(measure)) return [MAIL];
   if (['turnout_rate', 'turnout_of_registered', 'ballots'].includes(measure)) return [COUNTING];
   return [];

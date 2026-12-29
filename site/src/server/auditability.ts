@@ -59,14 +59,16 @@ type Method = keyof typeof LABELS;
 type Marking = { offices: number; methods: Map<Method, number> };
 
 function methodsOf(row: Row): Method[] {
-  if (boolVal(row.verifier_all_mail_ballot) || /^yes$/i.test(str(row.verifier_all_mail_ballot))) return ['mail'];
   const method = str(row.verifier_ed_marking_method);
   const methods: Method[] = [];
   if (method.startsWith('Hand marked paper ballots')) methods.push('hand');
   if (/Ballot Marking Devices|\bBMDs\b/.test(method)) methods.push('machine');
-  if (/DREs without VVPAT|Direct recording assistive interface without VVPAT/.test(method)) methods.push('paperless');
+  // The equipment flag can cover machines omitted from the office's marking description.
+  if (boolVal(row.verifier_has_paperless_dre) || /DREs without VVPAT|Direct recording assistive interface without VVPAT/.test(method)) methods.push('paperless');
   if (/DREs with VVPAT/.test(method)) methods.push('paperRecord');
-  return methods.length ? methods : ['unknown'];
+  if (!methods.length) methods.push('unknown');
+  if (boolVal(row.verifier_all_mail_ballot) || /^yes$/i.test(str(row.verifier_all_mail_ballot))) methods.push('mail');
+  return methods;
 }
 
 type EquipmentStore = Pick<CoreStore, 'vvInventory' | 'equipmentYear' | 'officesByStateYear'>;
@@ -109,7 +111,7 @@ export function indexAuditability(store: EquipmentStore, inputs?: Awaited<Return
     for (const key of county ? [state, `${state}:${county}`] : [state]) {
       const tally = marking.get(key) ?? { offices: 0, methods: new Map<Method, number>() };
       tally.offices++;
-      for (const method of methods.has('mail') ? ['mail'] as const : methods) {
+      for (const method of methods) {
         tally.methods.set(method, (tally.methods.get(method) ?? 0) + 1);
       }
       marking.set(key, tally);

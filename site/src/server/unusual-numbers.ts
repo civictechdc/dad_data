@@ -5,7 +5,7 @@ import { countyPath, townPath } from '../places.js';
 import { UNUSUAL } from '../inconsistent.js';
 import { cleanNumeric, str } from './analytics.js';
 import { blankedNumbers } from './blanked-numbers.js';
-import { evidenceSignal, plainEvidence, possibleExplanations } from './epistemic-signals.js';
+import { evidenceSignal, plainEvidence, possibleExplanations, type CorroborationAnchor } from './epistemic-signals.js';
 import { COUNT_OF, label, SITE_QUESTIONS, type Row } from './changed-numbers.js';
 import { comparedFiles } from './compared.js';
 import type { CoreStore, CountyYearRecord } from './core-store.js';
@@ -20,6 +20,7 @@ interface Unusual {
   /** A separately checked part of the total number taken off the voter list. */
   question?: 'remov_death';
   comparison?: string;
+  anchor?: CorroborationAnchor;
   /** The office's other surveys. Missing for a number that is here only for another reason. */
   others: { lowest: number; highest: number; surveys: number } | null;
   /** Whether it is only the same office's, or state's, other surveys that make it unusual. */
@@ -70,6 +71,7 @@ export function indexUnusual(rows: Row[], deathRows: Row[] = [], corrections: Ro
       count, number,
       ...(death && { question: 'remov_death' }),
       comparison: signal?.label,
+      anchor: signal?.anchor,
       others: lowest !== null && highest !== null && lowest <= highest && surveys ? { lowest, highest, surveys } : null,
       isAgainstSurveys: signal?.anchor === 'eavs_longitudinal',
       why: r.reason === 'far_from_other_surveys' && lowest !== null && highest !== null && surveys ? null : plainEvidence(str(r.evidence)) || null,
@@ -82,7 +84,7 @@ export function indexUnusual(rows: Row[], deathRows: Row[] = [], corrections: Ro
   return byOffice;
 }
 
-const explanationOf = (found: Unusual[]) => [...new Set(found.flatMap((u) => possibleExplanations(u.question ?? u.count)))];
+const explanationOf = (found: Unusual[]) => [...new Set(found.flatMap((u) => possibleExplanations(u.question ?? u.count, u.anchor)))];
 const nameOf = (u: Unusual) => u.question === 'remov_death' ? 'Voters taken off the list after they died' : label(u.count);
 const countsOf = (found: Unusual[]) => [...new Set(found.flatMap((u) => u.question ? [] : [u.count]))];
 
