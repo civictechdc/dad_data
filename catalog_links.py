@@ -176,8 +176,8 @@ def table_aliases(descriptor: dict) -> dict[str, str]:
     return {table["contract_object"]: table["table_name"] for table in descriptor["tables"]}
 
 
-def guard_clauses(guard: object, where: str) -> list[dict]:
-    """Read exact field conditions in the order declared in the settings."""
+def link_guard(guard: object, where: str) -> dict:
+    """Use one condition directly or require all conditions in the declared order."""
     if not isinstance(guard, Mapping) or not guard:
         raise ValueError(f"{where} must be a non-empty mapping of field names to values")
     clauses = []
@@ -192,7 +192,7 @@ def guard_clauses(guard: object, where: str) -> list[dict]:
                 f"{where}: {field!r} needs a string, integer or boolean value"
             )
         clauses.append({"field": field, "equals": value})
-    return clauses
+    return clauses[0] if len(clauses) == 1 else {"all": clauses}
 
 
 def check_local_link_guards(relationships: Iterable[dict]) -> None:
@@ -226,8 +226,7 @@ def add_links(descriptor: dict, links: Iterable[dict]) -> None:
         ends = columns_of(source, left), columns_of(target, right)
         for endpoint, key in zip(ends, ("when", "to_when"), strict=True):
             if key in item:
-                clauses = guard_clauses(item[key], f"{name} {key}")
-                endpoint["when"] = clauses[0] if len(clauses) == 1 else {"all": clauses}
+                endpoint["when"] = link_guard(item[key], f"{name} {key}")
         if name in known:
             existing = known[name]["source"], known[name]["target"]
             # Compare JSON values so a boolean condition cannot match an integer condition.
@@ -244,20 +243,24 @@ def add_links(descriptor: dict, links: Iterable[dict]) -> None:
 
 
 def add_peer_links(descriptor: dict, peers: dict[str, dict], pins: dict[str, dict]) -> None:
-    """Link tables to other catalogs, for the copies in `pins`. Each release makes the links in `peers` again.
+    """Rebuild configured links to pinned catalogs. A peer's optional `when` guards the target.
 
     A link that it doesn't make stays as it is, such as one by the tax number of whoever got a grant.
     """
     aliases, links = table_aliases(descriptor), []
     for peer, settings in peers.items():
         for item in settings["links"]:
+            left, right = link_columns(item)
             source = aliases[item["table"]]
-            name = link_id(descriptor, source, f"{peer}-{item['to']}", item["column"])
-            only = guard_clauses(item["when"], f"{name} target when")
-            target = {"catalog": peer, **column_of(item["to"], item["to_column"])}
-            ends = column_of(source, item["column"]), target | {"when": {"all": only}}
+            name = link_id(
+                descriptor, source, f"{peer}-{item['to']}", item.get("column", (left, right))
+            )
+            target = {"catalog": peer, **columns_of(item["to"], right)}
+            if "when" in item:
+                target["when"] = link_guard(item["when"], f"{name} target when")
+            cardinality = item.get("cardinality", "many_to_one")
             links.append(
-                link(name, "many_to_one", item["meaning"], *ends)
+                link(name, cardinality, item["meaning"], columns_of(source, left), target)
                 | {"unresolvedReason": "scope_boundary"}
             )
     made = {item["id"] for item in links}
