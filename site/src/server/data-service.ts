@@ -631,9 +631,10 @@ function addOffice(offices: Map<string, Office>, key: string, o: Office): void {
   if (!other || (isAlike ? o.surveyRow < other.surveyRow : other.registered == null)) offices.set(key, o);
 }
 
-/** The value for the year closest to this one. */
+/** The value for the year closest to this one: of two as close the earlier year's, and of two for one year the smaller. */
 function nearest(byYear: Array<[year: number, value: number]>, year: number): number | null {
-  return byYear.length ? byYear.reduce((a, b) => (Math.abs(b[0] - year) < Math.abs(a[0] - year) ? b : a))[1] : null;
+  const [closest] = [...byYear].sort((a, b) => Math.abs(a[0] - year) - Math.abs(b[0] - year) || a[0] - b[0] || a[1] - b[1]);
+  return closest?.[1] ?? null;
 }
 
 type TableRates = Partial<Record<RateKey, number | null>>;

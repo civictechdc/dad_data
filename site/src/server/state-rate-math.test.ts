@@ -185,6 +185,19 @@ test('a code stays with its own row where two rows have the same code and name, 
   assert.deepEqual(store.officesByStateYear.get('2024:AL')!.map((o) => o.mailReturned), [null, 0]);
 });
 
+test('an office that left its voters blank is as big as in the closest year, whichever row comes first', () => {
+  const small = (Year: number, regist_tot: number | null, n = 1) =>
+    ({ Year, eavs_row_id: `${Year}|AL|0100300000|SMALL|${n}`, FIPSCode: '0100300000', Jurisdiction_Name: 'SMALL', regist_tot });
+  const coverage = (...others: ReturnType<typeof small>[]) => {
+    const survey = [{ FIPSCode: '0100100000', regist_tot: 9000, mail_ret: 1000, mail_rej_tot: 20 }, small(2022, null), ...others];
+    return [survey, survey.toReversed()].map((rows) => computeStateMetric(alabama(2022, rows), 'AL', 2022, 'mail_rejection_rate').coverage);
+  };
+  assert.deepEqual(coverage(small(2018, 3000), small(2024, 1000)), [0.9, 0.9]);
+  // Of two years as close, the earlier one counts. Of two rows for one year, neither may win by its place in the file.
+  assert.deepEqual(coverage(small(2020, 1000), small(2024, 3000)), [0.9, 0.9]);
+  assert.deepEqual(coverage(small(2020, 3000), small(2020, 1000, 2)), [0.9, 0.9]);
+});
+
 test('a town that the survey lists twice has the row that gives its voters, as in the town table, and then the first', () => {
   // As two townships in New Hampshire in 2012, one with a code and one that goes by its name.
   for (const [FIPSCode, code] of [['3300776580', '3300776580'], [null, 'NA']] as const) {
