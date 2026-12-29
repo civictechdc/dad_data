@@ -721,7 +721,7 @@
       "Some questions were added to the federal survey later. Their columns are empty before that.",
       "State rates are left out when the offices that answered cover too few voters.",
       "The rates on poll workers are worked out without offices whose numbers we mark as wrong. The counts in the same row keep those numbers, so the two can differ.",
-      "The page of a state also leaves out counties where fewer than 2 in 100 voters voted in person, so its number of voters per poll worker can differ from the one here."
+      "The page of a state also leaves out counties or towns where fewer than 2 in 100 voters voted in person, so its number of voters per poll worker can differ from the one here."
     ],
     "publishers": [
       "eavs",

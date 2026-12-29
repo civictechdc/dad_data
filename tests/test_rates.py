@@ -797,3 +797,37 @@ def test_mart3_drops_nonvoting_rate_above_removed_rate():
     )
     query = check["query"].replace("${object}", "mart")
     assert con.sql(query).fetchall() == [(0,)]
+
+
+def test_state_totals_turnout_rate_requires_80pct_paired_voters():
+    """Row-marked ballots covering >20% of voters drop turnout_rate while keeping turnout_tot."""
+    con = duckdb.connect(config={"threads": 1})
+    con.execute("CREATE MACRO regexp_like(a, b) AS regexp_matches(a, b)")
+    add_functions(con, "unless", "share", "few_answered")
+    con.execute("""
+        CREATE TABLE state_rows (
+          "Year" BIGINT, "State_Abbr" VARCHAR, county_fips_2022 VARCHAR, voters DOUBLE,
+          regist_tot DOUBLE, turnout_tot DOUBLE, regist_actv DOUBLE,
+          filed_no_ballots BOOLEAN, filed_no_voters BOOLEAN, wrong_state VARCHAR,
+          drenovvpat_use DOUBLE, epb_use DOUBLE);
+        INSERT INTO state_rows VALUES
+          (2024, 'TX', '48001', 790, 790, 474, 790, false, false, '^other$', 1, 1),
+          (2024, 'TX', '48003', 210, 210, 105, 210, false, false, '^other$', 1, 1),
+          (2022, 'TX', '48001', 800, 800, 480, 800, false, false, '^other$', 1, 1),
+          (2022, 'TX', '48003', 200, 200, 100, 200, false, false, '^other$', 1, 1);
+        CREATE TABLE jurisdictions AS SELECT * FROM state_rows;
+        CREATE TABLE state_unmarked_rows AS SELECT * FROM state_rows;
+        UPDATE state_unmarked_rows SET turnout_tot = NULL
+          WHERE ("Year" = 2024 AND county_fips_2022 = '48003') OR ("Year" = 2022 AND county_fips_2022 = '48003');
+        CREATE TABLE state_rates ("Year" BIGINT, "State_Abbr" VARCHAR, cvap_est DOUBLE,
+          registration_rate DOUBLE, turnout_rate DOUBLE, turnout_rate_coverage_share DOUBLE,
+          turnout_rate_cvap DOUBLE, turnout_rate_cvap_coverage_share DOUBLE, active_registration_rate DOUBLE);
+        CREATE TABLE corrections ("Year" BIGINT, "State_Abbr" VARCHAR, level VARCHAR, action VARCHAR, columns VARCHAR, correct_value DOUBLE);
+    """)
+    con.execute(f"CREATE TABLE state_totals AS {sql_of('state_totals')}")
+    rows = {
+        r[0]: r[1:]
+        for r in con.sql('SELECT "Year", turnout_tot, turnout_rate FROM state_totals').fetchall()
+    }
+    assert rows[2024] == (579.0, None)
+    assert rows[2022] == (580.0, pytest.approx(0.6))

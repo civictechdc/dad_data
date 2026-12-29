@@ -1124,20 +1124,11 @@ def test_a_wrong_number_empties_its_county_but_not_its_states_total() -> None:
           (2008, 'IL', NULL, NULL, '17031', 'county_total', 'size', 'blank', 'turnout_tot', NULL),
           (2012, 'VA', NULL, 'BEDFORD CITY', '51515', 'row', 'size', 'blank', 'regist_tot', NULL);
     """)
-    for name in (
-        "jurisdictions",
-        "county_rows",
-        "state_rows",
-        "state_unmarked_rows",
-        "state_totals",
-    ):
+    names = ("jurisdictions", "county_rows", "state_rows", "state_unmarked_rows", "state_totals")
+    for name in names:
         con.execute(f"CREATE TABLE {name} AS {answer_sql(name)}")
-    cr = {
-        r[0]: (r[1], r[2])
-        for r in con.execute(
-            "SELECT eavs_row_id, regist_tot, turnout_tot FROM county_rows"
-        ).fetchall()
-    }
+    q = "SELECT eavs_row_id, regist_tot, turnout_tot FROM {}"
+    cr = {r[0]: r[1:] for r in con.execute(q.format("county_rows")).fetchall()}
     assert cr["2016|UT|49009"] == (1000.0, None)
     assert cr["2024|VT|5000724175"] == (5000.0, 3000.0)
     assert cr["2006|IL|17113"] == (60000.0, None)

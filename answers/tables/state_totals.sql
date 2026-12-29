@@ -23,10 +23,11 @@ WITH totals AS (
   GROUP BY "Year", "State_Abbr"
 ), paired AS (
   -- Ballots and voters of the offices that gave both, without numbers that are marked as wrong.
-  -- `registered` is empty if an office's voters are missing or marked.
+  -- Requires 80% of voters (matching site/ and state_survey_ratios); `registered` is empty if an office's voters are missing or marked.
   SELECT "Year", "State_Abbr",
-         share(sum(turnout_tot) FILTER (WHERE regist_tot IS NOT NULL),
-               sum(regist_tot) FILTER (WHERE turnout_tot IS NOT NULL)) AS rate,
+         unless((coalesce(sum(voters) FILTER (WHERE turnout_tot IS NOT NULL AND regist_tot IS NOT NULL), 0.0) < 0.8 * sum(voters)) IS TRUE,
+                share(sum(turnout_tot) FILTER (WHERE regist_tot IS NOT NULL),
+                      sum(regist_tot) FILTER (WHERE turnout_tot IS NOT NULL))) AS rate,
          CASE WHEN count(regist_tot) = count(*) THEN sum(regist_tot) END AS registered
   FROM state_unmarked_rows
   GROUP BY "Year", "State_Abbr"
