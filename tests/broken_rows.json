@@ -88,6 +88,12 @@
   "dim_vcu_jurisdiction.years_fit_list": [
     {"row": {"first_eavs_year": 2004, "last_eavs_year": 2004, "reporting_years_csv": "2004"}, "wrong": {"first_eavs_year": -1, "last_eavs_year": -1, "reporting_years_csv": "other"}}
   ],
+  "federal_voting_judges_summary.fjc_judge_counts_fit": [
+    {"row": {"has_fjc_district_bench_row": true, "district_active_judge_count": 8, "district_senior_judge_count": 4, "district_total_serving_judge_count": 12, "fjc_voting_cases_filed_count": 3, "fjc_voting_cases_terminated_count": 2}, "wrong": {"has_fjc_district_bench_row": false, "district_active_judge_count": 7, "district_senior_judge_count": 5, "district_total_serving_judge_count": 11, "fjc_voting_cases_filed_count": 1, "fjc_voting_cases_terminated_count": 4}}
+  ],
+  "federal_voting_judges_summary.fjc_party_shares_fit": [
+    {"row": {"district_active_dem_appointed_share": 0.6, "district_active_rep_appointed_share": 0.4, "circuit_active_dem_appointed_share": 0.5, "circuit_active_rep_appointed_share": 0.5}, "wrong": {"district_active_dem_appointed_share": 0.8, "district_active_rep_appointed_share": 0.8, "circuit_active_dem_appointed_share": 0.8, "circuit_active_rep_appointed_share": 0.8}}
+  ],
   "law_in_force_master_panel.election_date:in_its_year": [
     {"row": {"Year": 1996, "election_date": "1996-11-05"}, "wrong": {"Year": -1, "election_date": "other"}}
   ],
@@ -453,6 +459,9 @@
   ],
   "mart_7_equity_disability_tribal_litigation.mart7-ecological-fallacy-guard": [
     {"row": {"State_Abbr": "AR", "is_self_reported_race_state": false, "ecological_fallacy_guard_flag": true, "svra_black_share": null}, "wrong": {"State_Abbr": "AL", "is_self_reported_race_state": true, "ecological_fallacy_guard_flag": false, "svra_black_share": 0.0}}
+  ],
+  "mart_7_equity_disability_tribal_litigation.mart7-fjc-party-shares-bound": [
+    {"row": {"state_fjc_district_active_judges": 10, "state_fjc_district_dem_appointed_share": 0.6, "state_fjc_district_rep_appointed_share": 0.4}, "wrong": {"state_fjc_district_active_judges": 0, "state_fjc_district_dem_appointed_share": 0.8, "state_fjc_district_rep_appointed_share": 0.8}}
   ],
   "mart_7_equity_disability_tribal_litigation.mart7-modern-snapshot-vintage-gate": [
     {"row": {"Year": 2004, "svi_rpl_themes": null, "svi_vintage_year": null, "acs_b18101_adult_disability_rate": null, "acs_s1810_adult_disability_share": null, "acs_mobility_rate_1yr": null, "has_aiannh_overlap": null, "pdb_self_response_rate_cen_2020": null, "urban_ed_n_leas": null}, "wrong": {"svi_rpl_themes": 0.0, "svi_vintage_year": -1, "acs_b18101_adult_disability_rate": 0.0, "acs_s1810_adult_disability_share": 0.0, "acs_mobility_rate_1yr": 0.0, "has_aiannh_overlap": true, "pdb_self_response_rate_cen_2020": 0.0, "urban_ed_n_leas": -1}},
