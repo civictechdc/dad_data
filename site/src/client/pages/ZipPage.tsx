@@ -77,7 +77,7 @@ export function ZipPage({
       <div className="dd-container space-y-8">
         <div>
           <nav aria-label="Breadcrumb" className="text-[13px] font-mono-data text-[var(--ink-muted)] mb-4 flex flex-wrap gap-2">
-            <Link to="/places" className="text-[var(--blue)] hover:underline">
+            <Link to="/places" className="text-[var(--blue)] underline underline-offset-2">
               Places
             </Link>
             <span aria-hidden="true">/</span>

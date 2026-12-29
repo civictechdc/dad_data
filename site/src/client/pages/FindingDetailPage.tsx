@@ -89,16 +89,16 @@ export function FindingDetailPage({
       <header className="border-b border-[var(--line)] py-10 sm:py-12">
         <div className="dd-container">
           <nav aria-label="Breadcrumb" className="text-[13px] font-mono-data text-[var(--ink-muted)] mb-4 flex flex-wrap gap-2">
-            <Link to="/findings" className="text-[var(--blue)] hover:underline">
+            <Link to="/findings" className="text-[var(--blue)] underline underline-offset-2">
               Findings
             </Link>
             <span aria-hidden="true">/</span>
-            <Link to={`/topics/${finding.topicSlug}`} className="text-[var(--blue)] hover:underline">
+            <Link to={`/topics/${finding.topicSlug}`} className="text-[var(--blue)] underline underline-offset-2">
               {finding.topicName}
             </Link>
             <span aria-hidden="true">/</span>
             {finding.countyFips && finding.stateAbbr ? (
-              <Link to={countyPath(finding.stateAbbr, finding.countyFips)} className="text-[var(--blue)] hover:underline">
+              <Link to={countyPath(finding.stateAbbr, finding.countyFips)} className="text-[var(--blue)] underline underline-offset-2">
                 {finding.placeName}
               </Link>
             ) : (
