@@ -15,6 +15,8 @@ import {
 } from './ddk-search-client.js';
 import type { SearchResponse } from './types.js';
 import { SearchResultsView } from '../client/components/SearchResultsView.js';
+import { createStaticTransport } from '../client/transport.js';
+import { searchIndex, type SearchIndex } from './search.js';
 
 function makeStaticResponse(query = 'purcell', totalCount = 1): SearchResponse {
   return {
@@ -97,23 +99,12 @@ test('EAVS_ROW_SEARCH_TABLES covers all 12 indexed tables and exact-key allowlis
   assert.equal(Object.keys(EAVS_EXACT_KEY_TABLES).length, 13);
 });
 
-test('Disabled default and browser-like undefined process/env make zero network calls', async () => {
+test('Live search requires an explicit opt-in and makes no requests by default', async () => {
   assert.equal(isLiveDdkSearchEnabled({}), false);
   assert.equal(isLiveDdkSearchEnabled({ DDK_LIVE_SEARCH: '0' }), false);
   assert.equal(isLiveDdkSearchEnabled({ DDK_LIVE_SEARCH: '1' }), true);
   assert.equal(isLiveDdkSearchEnabled({ DDK_LIVE_SEARCH: 'true' }), true);
-  assert.equal(isLiveDdkSearchEnabled(undefined), false);
-
-  const origProcess = globalThis.process;
-  try {
-    // Simulate static browser bundle where globalThis.process is undefined.
-    Object.defineProperty(globalThis, 'process', { value: undefined, configurable: true, writable: true });
-    assert.equal(isLiveDdkSearchEnabled(), false);
-    const browserClient = defaultDdkSearchClient();
-    assert.equal(browserClient.enabled, false);
-  } finally {
-    Object.defineProperty(globalThis, 'process', { value: origProcess, configurable: true, writable: true });
-  }
+  assert.equal(defaultDdkSearchClient({}).enabled, false);
 
   let called = 0;
   const client = createDdkSearchClient({
@@ -128,6 +119,157 @@ test('Disabled default and browser-like undefined process/env make zero network 
   assert.equal(called, 0);
   assert.deepEqual(merged, base);
   assert.equal(merged.liveRows, undefined);
+});
+
+const savedIndex: SearchIndex = {
+  yearSpan: '2020 to 2024',
+  states: [{ name: 'Georgia', abbr: 'GA' }],
+  counties: [], findings: [], questions: [],
+  datasets: [{ alias: 'dim-state', name: 'States and territories', layer: 'linked', rows: 56, description: '' }],
+};
+const liveHit = {
+  dataset: 'dim-state', key: ['GA'], title: 'Georgia', source_url: 'https://example.org/ga',
+  snippet: 'A state record', metadata: { State_Abbr: 'GA', extra: 'unlisted' },
+};
+
+test('Static transport uses only the saved index by default, including when the configured origin is invalid', async () => {
+  for (const env of [{}, { VITE_DDK_LIVE_SEARCH: '1', VITE_DDK_SEARCH_API_BASE: 'https://unknown.example' }]) {
+    const calls: string[] = [];
+    const get = createStaticTransport({ env, fetchImpl: async (url) => {
+      calls.push(String(url));
+      return Response.json(savedIndex);
+    } });
+    assert.deepEqual(await get('/api/search?q=Georgia'), searchIndex(savedIndex, 'Georgia'));
+    for (const [route, field] of [['search', 'rows'], ['resolve', 'matches'], ['graph', 'neighbors']] as const) {
+      const result = await get<Record<string, unknown>>(`/api/ddk/${route}?dataset=dim-state&key=GA&q=Georgia`);
+      assert.equal(result.reason, 'disabled');
+      assert.deepEqual(result[field], []);
+    }
+    assert.deepEqual(calls, ['/api/search-index.json']);
+  }
+});
+
+test('Opted-in static search uses the public origin for a blank or explicit API base', async () => {
+  for (const base of ['', '   ', '  https://ddk.spicygov.ai/  ']) {
+    const calls: string[] = [];
+    const get = createStaticTransport({
+      env: { VITE_DDK_LIVE_SEARCH: '1', VITE_DDK_SEARCH_API_BASE: base },
+      fetchImpl: async (url) => {
+        calls.push(String(url).split('?')[0]!);
+        return Response.json(String(url) === '/api/search-index.json' ? savedIndex : { results: [liveHit] });
+      },
+    });
+    const result = await get<SearchResponse>('/api/search?q=Georgia');
+    assert.deepEqual(calls, ['/api/search-index.json', 'https://ddk.spicygov.ai/api/search'], JSON.stringify(base));
+    assert.equal(result.liveRows?.rows[0]?.title, 'Georgia');
+  }
+});
+
+test('Static search preserves local ranking, caches the index, and dispatches filtered pages, exact keys and neighbors', async () => {
+  const requests: Array<{ url: string; init?: RequestInit }> = [];
+  const get = createStaticTransport({
+    env: { VITE_DDK_LIVE_SEARCH: 'true', VITE_DDK_SEARCH_API_BASE: 'https://ddk.spicygov.ai/' },
+    fetchImpl: async (url, init) => {
+      requests.push({ url: String(url), init });
+      if (String(url) === '/api/search-index.json') return Response.json(savedIndex);
+      if (String(url).endsWith('/resolve')) return Response.json({
+        matches: [{ dataset: 'dim-state', matchedKey: ['GA'], payload: { state_full: 'Georgia' } }],
+      });
+      if (String(url).endsWith('/graph')) return Response.json({
+        neighbors: [{ edgeId: 'county', direction: 'in', target: { dataset: 'dim-county-2022', key: ['13001'] }, edgeState: { current: true } }],
+      });
+      return Response.json({ results: [liveHit, { ...liveHit, metadata: { cell_count: 7 } }], hasMore: true });
+    },
+  });
+  const { liveRows, ...base } = await get<SearchResponse>('/api/search?q=Georgia&dataset=dim-state&limit=5');
+  assert.deepEqual(base, searchIndex(savedIndex, 'Georgia'));
+  assert.equal(liveRows?.rows.length, 1);
+  assert.deepEqual(liveRows?.rows[0]?.metadata, { State_Abbr: 'GA' });
+  assert.equal(liveRows?.more, true);
+  const searchUrl = new URL(requests[1]!.url);
+  assert.equal(searchUrl.origin + searchUrl.pathname, 'https://ddk.spicygov.ai/api/search');
+  assert.equal(searchUrl.searchParams.get('dataset'), 'dim-state');
+  assert.equal(searchUrl.searchParams.get('limit'), '5');
+  assert.equal(new Headers(requests[1]!.init?.headers).has('User-Agent'), false);
+  await get('/api/search?q=');
+  await get('/api/ddk/search?q=Georgia&page=2&dataset=dim-state');
+  assert.equal(new URL(requests[2]!.url).searchParams.get('page'), '2');
+  const resolved = await get<{ matches: unknown[] }>('/api/ddk/resolve?dataset=dim-state&indexName=by_State_Abbr&key=GA');
+  assert.equal(resolved.matches.length, 1);
+  assert.equal(JSON.parse(String(requests[3]!.init?.body)).key, 'GA');
+  const graph = await get<{ neighbors: unknown[] }>('/api/ddk/graph?dataset=timeseries&key=01&key=2024&currentOnly=1&limit=5');
+  assert.equal(graph.neighbors.length, 1);
+  assert.deepEqual(JSON.parse(String(requests[4]!.init?.body)), {
+    catalogId: 'eavs-clc', action: 'neighbors', node: { dataset: 'timeseries', key: ['01', '2024'] },
+    currentOnly: true, limit: 5, cursor: null,
+  });
+  assert.equal(requests.length, 5);
+});
+
+test('Offline, non-200, malformed and timed-out live requests preserve static search results', async () => {
+  let aborted = false;
+  const failures: Array<() => Promise<Response>> = [
+    async () => { throw new TypeError('offline'); },
+    async () => new Response('unavailable', { status: 503 }),
+    async () => Response.json({ results: [liveHit] }, { status: 206 }),
+    async () => new Response('invalid json'),
+    async () => Response.json({ results: {} }),
+  ];
+  for (const fail of [...failures, null]) {
+    const get = createStaticTransport({
+      env: { VITE_DDK_LIVE_SEARCH: '1' }, timeoutMs: 10,
+      fetchImpl: async (url, init) => {
+        if (String(url) === '/api/search-index.json') return Response.json(savedIndex);
+        if (fail) return fail();
+        return new Promise<Response>((_, reject) => {
+          const guard = setTimeout(() => reject(new Error('missing timeout')), 500);
+          init?.signal?.addEventListener('abort', () => {
+            clearTimeout(guard);
+            aborted = true;
+            reject(init.signal?.reason);
+          });
+        });
+      },
+    });
+    assert.deepEqual(await get('/api/search?q=Georgia'), searchIndex(savedIndex, 'Georgia'));
+  }
+  assert.equal(aborted, true);
+});
+
+test('The same deadline covers a stalled response body, and failed lookups are distinct from empty results', async () => {
+  const get = createStaticTransport({
+    env: { VITE_DDK_LIVE_SEARCH: '1' }, timeoutMs: 10,
+    fetchImpl: async (url) => {
+      if (String(url).endsWith('/resolve')) return Response.json({ matches: [] });
+      if (String(url).endsWith('/graph')) return new Response('not JSON');
+      return new Response(new ReadableStream({ start() { /* The service never completes the body. */ } }));
+    },
+  });
+  const timeout = await get<{ reason: string }>('/api/ddk/search?q=Georgia');
+  assert.equal(timeout.reason, 'timeout');
+  const valid = await get<{ ok: boolean; matches: unknown[] }>('/api/ddk/resolve?dataset=dim-state&indexName=by_State_Abbr&key=AA');
+  assert.ok(valid.ok);
+  assert.deepEqual(valid.matches, []);
+  const failed = await get<{ ok: boolean; neighbors: unknown[] }>('/api/ddk/graph?dataset=dim-state&key=GA');
+  assert.equal(failed.ok, false);
+  assert.deepEqual(failed.neighbors, []);
+});
+
+test('Overfull graph and exact-key responses stay bounded and cannot pass for a unique local match', async () => {
+  const target = { dataset: 'dim-state', key: ['GA'], externalCatalog: 'other' };
+  const link = { edgeId: 'state', direction: 'out', target, edgeState: { current: true } };
+  const match = { dataset: 'dim-state', matchedKey: ['GA'], payload: { state_full: 'Georgia' } };
+  const client = createDdkSearchClient({
+    enabled: true,
+    fetchImpl: async () => Response.json({ neighbors: [link, link], matches: [match, match] }),
+  });
+  const graph = await client.graphNeighbors({ node: { dataset: 'dim-county-2022', key: ['13001'] }, limit: 1 });
+  assert.equal(graph.neighbors.length, 1);
+  assert.equal(graph.neighbors[0]?.target.external, true);
+  assert.equal(graph.more, true);
+  const resolved = await client.resolveExactKey({ dataset: 'dim-state', indexName: 'by_State_Abbr', key: 'GA', limit: 1 });
+  assert.equal(resolved.matches.length, 1);
+  assert.equal(resolved.more, true);
 });
 
 test('searchRows matches live ddk.spicygov.ai/api/search wire shape, maps dateRange, and filters PII or k<11 signals', async () => {
@@ -463,6 +605,29 @@ test('Timeout, 503, 429, oversized body, and invalid JSON gracefully fall back t
     assert.deepEqual(merged, base, sc.label);
     assert.equal(merged.liveRows, undefined, sc.label);
   }
+});
+
+test('Matching records offers a table filter, paging and a clearly marked, touch-sized source link without internal IDs', async () => {
+  const client = createDdkSearchClient({
+    enabled: true,
+    fetchImpl: async () => Response.json({
+      results: [{ ...liveHit, key: ['urn:internal:record'], snippet: 'Georgia records · sha256:' + 'a'.repeat(64) }],
+      hasMore: true,
+    }),
+  });
+  const data = await client.searchWithFallback(makeStaticResponse('Georgia', 0), { query: 'Georgia' });
+  const html = renderToStaticMarkup(
+    React.createElement(StaticRouter, { location: '/' }, React.createElement(SearchResultsView, { data })),
+  );
+  assert.match(html, /<details[^>]*>[\s\S]*?<summary[^>]*>Matching records/);
+  assert.match(html, /<select/);
+  assert.match(html, /Next/);
+  const source = html.match(/<a [^>]*href="https:\/\/example.org\/ga"[^>]*>Source record ↗<\/a>/)?.[0];
+  assert.ok(source);
+  for (const token of ['target="_blank"', 'rel="noopener noreferrer"', 'inline-flex', 'items-center', 'min-h-[44px]']) {
+    assert.ok(source.includes(token), token);
+  }
+  assert.doesNotMatch(html, /urn:internal|sha256:|a{64}/);
 });
 
 test('SearchResultsView omits Nothing matched when liveRows exist, encodes dataset, and blocks javascript: links', () => {

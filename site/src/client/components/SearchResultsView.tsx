@@ -1,7 +1,15 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
+import { publicText, tableLabel } from '../../server/catalog';
 import { LAYER_LABELS, safeQuestionPath, type LayerKey } from '../../server/topics';
 import type { SearchResponse } from '../../server/types';
+import {
+  EAVS_EXACT_KEY_TABLES, EAVS_ROW_SEARCH_TABLES, MAX_PAGE,
+  type DdkGraphNeighbor, type DdkGraphNeighborsResult, type DdkLiveSearchPayload,
+  type DdkResolveResult, type DdkRowSearchResult, type DdkSearchRowHit,
+} from '../../server/ddk-search-client';
+import { api } from '../api';
+import { fetchJson } from '../transport';
 import { FindingCard } from './UiPrimitives';
 
 function safeHttpUrl(raw: string | null | undefined): string | null {
@@ -58,6 +66,10 @@ export function SearchResultsView({ data }: { data: SearchResponse }) {
             <em>mail</em> or <em>removed</em>.
           </p>
         </div>
+      )}
+
+      {data.liveRows && data.liveRows.rows.length > 0 && (
+        <MatchingRecords key={data.query} query={data.query} initial={data.liveRows} />
       )}
 
       {data.groups.places.length > 0 && (
@@ -203,52 +215,177 @@ export function SearchResultsView({ data }: { data: SearchResponse }) {
         </section>
       )}
 
-      {data.liveRows && data.liveRows.rows.length > 0 && (
-        <section aria-labelledby="res-live-rows">
-          <h2 id="res-live-rows" className="font-serif text-[24px] font-semibold m-0 mb-3">
-            Matching records ({data.liveRows.rows.length})
-          </h2>
-          <div className="space-y-2.5">
-            {data.liveRows.rows.map((row) => {
-              const safeLink = safeHttpUrl(row.link);
-              return (
-                <div
-                  key={JSON.stringify([row.dataset, row.key])}
-                  className="dd-card p-4 flex flex-col sm:flex-row sm:items-start justify-between gap-2"
-                >
-                  <div className="min-w-0">
-                    <Link
-                      to={`/data/${encodeURIComponent(row.dataset)}`}
-                      className="font-semibold text-[15px] text-[var(--blue)] no-underline hover:underline"
-                    >
-                      {row.title}
-                    </Link>
-                    {row.snippet && (
-                      <div className="text-[13px] text-[var(--ink-soft)] mt-0.5 line-clamp-2">
-                        {row.snippet}
-                      </div>
-                    )}
-                    {safeLink && (
-                      <a
-                        href={safeLink}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-block text-[12px] text-[var(--blue)] mt-1 underline"
-                      >
-                        Source record
-                      </a>
-                    )}
-                  </div>
-                  <div className="font-mono-data text-[12px] text-[var(--ink-muted)] shrink-0 sm:text-right">
-                    <div className="text-[var(--ink-soft)]">{row.dataset}</div>
-                    {row.date && <div>{row.date}</div>}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      )}
     </>
+  );
+}
+
+async function neighborLabel({ target, edgeState }: DdkGraphNeighbor): Promise<string> {
+  const policy = EAVS_EXACT_KEY_TABLES[target.dataset];
+  if (target.external || edgeState.conflict || edgeState.quarantined || !policy?.labelField || target.key.length !== 1) return '';
+  const key = String(target.key[0]);
+  const q = new URLSearchParams({ dataset: target.dataset, indexName: policy.indexNames[0]!, key, limit: '1' });
+  const result = await fetchJson<DdkResolveResult>(`/api/ddk/resolve?${q}`).catch(() => null);
+  const match = result?.matches[0];
+  if (!result?.ok || result.more || result.matches.length !== 1 || !match || match.ambiguous ||
+      match.matchedKey.length !== 1 || String(match.matchedKey[0]) !== key) return '';
+  const label = match.payload[policy.labelField];
+  return typeof label === 'string' ? publicText(label) : '';
+}
+
+function RelatedRecords({ row, names }: { row: DdkSearchRowHit; names: Map<string, string> }) {
+  const [loading, setLoading] = useState(false);
+  const [result, setResult] = useState<DdkGraphNeighborsResult | null>(null);
+  const [labels, setLabels] = useState<string[]>([]);
+  const [failed, setFailed] = useState(false);
+
+  async function load() {
+    if (loading || result) return;
+    setLoading(true);
+    setFailed(false);
+    const q = new URLSearchParams({ dataset: row.dataset, direction: 'both', currentOnly: 'true', limit: '5' });
+    for (const part of row.key) q.append('key', String(part));
+    try {
+      const reply = await fetchJson<DdkGraphNeighborsResult>(`/api/ddk/graph?${q}`);
+      if (!reply.ok) return setFailed(true);
+      setResult(reply);
+      setLabels(await Promise.all(reply.neighbors.map(neighborLabel)));
+    } catch {
+      setFailed(true);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <details onToggle={(e) => { if (e.currentTarget.open) void load(); }}>
+      <summary className="cursor-pointer min-h-[44px] py-3 text-[14px] text-[var(--blue)]">Related records</summary>
+      <div className="text-[14px]" role="status">
+        {loading && !result && 'Looking for related records…'}
+        {failed && 'Related records are unavailable. Close and reopen to try again.'}
+        {result && result.neighbors.length === 0 && !result.degraded && 'No current links found.'}
+        {result?.degraded && 'Some related records may be missing.'}
+        {result?.more && ' Showing up to five current links.'}
+      </div>
+      {result && result.neighbors.length > 0 && (
+        <ul className="m-0 pl-5 text-[14px]">
+          {result.neighbors.map(({ target, edgeState }, i) => {
+            const name = names.get(target.dataset);
+            const local = name && !target.external && !edgeState.quarantined;
+            return (
+              <li key={i}>
+                {edgeState.quarantined ? 'Link withheld for review' : (
+                  <>
+                    {labels[i] && <span>{labels[i]} · </span>}
+                    {local ? (
+                      <Link to={`/data/${encodeURIComponent(target.dataset)}`} className="inline-flex items-center min-h-[44px] min-w-11 max-w-full text-[var(--blue)] underline">
+                        {name}
+                      </Link>
+                    ) : tableLabel(target.dataset)}
+                    {target.external && ' (another catalog)'}
+                    {edgeState.conflict && ' (conflicting records)'}
+                  </>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </details>
+  );
+}
+
+function MatchingRecords({ query, initial }: { query: string; initial: DdkLiveSearchPayload }) {
+  const [names, setNames] = useState(new Map<string, string>());
+  const [dataset, setDataset] = useState('');
+  const [page, setPage] = useState(1);
+  const [records, setRecords] = useState(initial);
+  const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  // Use published names for every searchable table, even those with no hits on the first page.
+  function loadNames() {
+    if (names.size) return;
+    api.getDataLibrary().then(
+      ({ tables }) => setNames(new Map(tables.map((t) => [t.alias, publicText(t.name)]))),
+      () => { /* The first page and filter still work without the library. */ },
+    );
+  }
+
+  async function show(table: string, nextPage: number) {
+    setFailed(false);
+    setLoading(true);
+    try {
+      const q = new URLSearchParams({ q: query, page: String(nextPage) });
+      if (table) q.set('dataset', table);
+      const next = !table && nextPage === 1 ? initial : await fetchJson<DdkRowSearchResult>(`/api/ddk/search?${q}`);
+      if ('ok' in next && !next.ok) return setFailed(true);
+      setRecords(next);
+      setPage(nextPage);
+      setDataset(table);
+    } catch {
+      setFailed(true);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <details className="dd-card p-4 [overflow-wrap:anywhere]" onToggle={(e) => { if (e.currentTarget.open) loadNames(); }}>
+      <summary className="cursor-pointer min-h-[44px] py-2 font-serif text-[22px] font-semibold">
+        Matching records {page === 1 ? `(${records.rows.length}${records.more ? '+' : ''})` : `(page ${page})`}
+      </summary>
+      <label className="flex flex-wrap items-center gap-2 my-3 text-[15px] font-medium">
+        Filter by table
+        <select className="dd-input min-h-[44px] min-w-0 max-w-full" value={dataset} disabled={loading}
+          onChange={(e) => void show(e.target.value, 1)}>
+          <option value="">All tables</option>
+          {Object.keys(EAVS_ROW_SEARCH_TABLES).map((alias) => (
+            <option key={alias} value={alias}>{names.get(alias) || tableLabel(alias)}</option>
+          ))}
+        </select>
+      </label>
+      <div role="status" className="text-[14px] text-[var(--ink-soft)]">
+        {loading ? 'Loading records…' : failed ? 'Records could not be updated. The previous results are still here.' :
+          records.rows.length === 0 ? 'No matching records on this page.' : `Page ${page}`}
+        {records.degraded && ' Some records may be missing.'}
+      </div>
+      <ul className="list-none m-0 p-0 divide-y divide-[var(--line)]" aria-busy={loading}>
+        {records.rows.map((row) => {
+          const safeLink = safeHttpUrl(row.link);
+          const snippet = publicText(row.snippet).split('\n')
+            .filter((line) => line !== row.title && !row.key.includes(line)).join(' ');
+          const name = names.get(row.dataset) || tableLabel(row.dataset);
+          return (
+            <li key={JSON.stringify([row.dataset, row.key])} className="pt-3">
+              <div className="text-[13px] text-[var(--ink-muted)]">
+                {name}{row.date && ` · ${publicText(row.date)}`}
+              </div>
+              <Link to={`/data/${encodeURIComponent(row.dataset)}`}
+                className="inline-flex items-center min-h-[44px] min-w-11 max-w-full font-semibold text-[16px] text-[var(--blue)] hover:underline">
+                {publicText(row.title).replaceAll('_', ' ') || name}
+              </Link>
+              {snippet && <p className="m-0 text-[14px] text-[var(--ink-soft)] line-clamp-2">{snippet}</p>}
+              <div className="flex flex-wrap gap-x-5 items-start">
+                {safeLink && (
+                  <a href={safeLink} target="_blank" rel="noopener noreferrer"
+                    className="inline-flex items-center min-h-[44px] text-[14px] text-[var(--blue)] underline">
+                    Source record ↗
+                  </a>
+                )}
+                <RelatedRecords row={row} names={names} />
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      {(page > 1 || records.more) && (
+        <div className="flex flex-wrap gap-2 mt-3">
+          <button type="button" className="dd-btn dd-btn-secondary min-h-[44px]" disabled={loading || page === 1}
+            onClick={() => void show(dataset, page - 1)}>Previous</button>
+          <button type="button" className="dd-btn dd-btn-secondary min-h-[44px]" disabled={loading || !records.more || page >= MAX_PAGE}
+            onClick={() => void show(dataset, page + 1)}>Next</button>
+        </div>
+      )}
+    </details>
   );
 }

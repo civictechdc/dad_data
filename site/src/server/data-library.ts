@@ -170,15 +170,20 @@ export function buildTableDetail(catalog: DdkCatalogState, alias: string): Table
   const d = catalog.datasets.find((x) => x.alias === alias);
   if (!d) return null;
   const summary = summarize(d);
+  const names = new Map(catalog.datasets.map((table) => [table.alias, table.name]));
   return {
     ...summary,
     releaseId: catalog.activeReleaseId,
     technicalNotes: sentences(d.technicalNotes),
     sources: d.publishers,
     madeFrom: d.madeFrom.flatMap((from) => {
-      const table = catalog.datasets.find((x) => x.alias === from);
-      return table ? [{ alias: from, name: table.name }] : [];
+      const name = names.get(from);
+      return name === undefined ? [] : [{ alias: from, name }];
     }),
+    joins: (d.joins?.() ?? []).map((join) => ({
+      ...join,
+      name: join.externalCatalog ? null : names.get(join.alias) ?? null,
+    })),
     citation: d.citation,
     columns: d.columnDetails,
     hasLicenseColumn: d.columns.some((c) => /^(data|(\w+_)?source)_license$/.test(c)),

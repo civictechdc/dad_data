@@ -368,6 +368,7 @@ export interface TableDetailResponse extends TableSummary {
   sources: CatalogPublisher[];
   /** Tables in this library that it was made from. */
   madeFrom: Array<{ alias: string; name: string }>;
+  joins?: Array<import('./catalog.js').CatalogJoin & { name: string | null }>;
   geography: string;
   years: string;
   citation: string;

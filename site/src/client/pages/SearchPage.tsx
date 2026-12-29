@@ -19,6 +19,7 @@ export function SearchPage() {
   const latest = useLatest();
 
   const load = () => {
+    setData(null);
     setError(null);
     latest(api.search(initialQ), setData, setError);
   };
@@ -51,9 +52,9 @@ export function SearchPage() {
               value={input}
               onChange={(e) => setInput(e.target.value)}
               placeholder="ZIP code, county, state or topic"
-              className="dd-input flex-1 min-w-[220px]"
+              className="dd-input flex-1 min-w-[min(220px,100%)] min-h-[44px]"
             />
-            <button type="submit" className="dd-btn dd-btn-primary px-6">
+            <button type="submit" className="dd-btn dd-btn-primary min-h-[44px] px-6">
               Search
             </button>
           </form>

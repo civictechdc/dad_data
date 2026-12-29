@@ -1,7 +1,7 @@
 # Dad Site Pod Brief (`docs/context/site.md`)
 
-- **Owned paths:** `site/**` (199 files / 97,404 LOC in `site/src/`, 38 test files, `site/e2e/`, `site/scripts/`, `site/design/`, `site/public/`, `site/package.json`)
-- **Last verified commit:** `0946b99` (2026-12-29)
+- **Owned paths:** `site/**` (199 files / 98,062 LOC in `site/src/`, 38 test files, `site/e2e/`, `site/scripts/`, `site/design/`, `site/public/`, `site/package.json`)
+- **Last verified commit:** `2ebbdfd` (2026-12-29)
 - **Expert pod:** `expert-site`
 - **Related briefs:** [INDEX.md](INDEX.md) · [TRADEOFFS.md](TRADEOFFS.md) · [tools.md](tools.md) · [quality-publish.md](quality-publish.md) · [answers.md](answers.md) · [devops-infra.md](devops-infra.md)
 
@@ -33,6 +33,8 @@ Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curat
   - `site/src/server/table-corrections-meta.ts:tableCorrectionsForAlias` & `site/src/server/table-corrections-meta.ts:allTableCorrectionSummaries` (207L) — dual-source (`site_overlay`, `build_applied`, raw-source `applied_downstream`) primary-source table-correction metadata surfaced on `/data/:alias` and `/how-we-know`.
   - `site/src/server/search.ts:searchIndex` & `site/src/server/search.ts:parseDistrictQuery` (578L) — pure browser-safe Stage-0 exact-pinned search across states, congressional districts, counties/FIPS, VCUs, all 9 topics (deduped against `leadQuestion`), findings, questions, measures, datasets, and underscore-normalized EAVS jargon queries.
   - `site/src/server/search-index.ts:buildSearchIndex` (81L) — server-side `/api/search-index` builder (injectable `loadDistricts` seam) populating 435+ districts and all 9 `TOPICS` for Express and static builds.
+  - `site/src/client/transport.ts:createStaticTransport` keeps saved search results in their original order. Set `VITE_DDK_LIVE_SEARCH=1` at build time to add matching records, related records and exact-key lookups. A blank `VITE_DDK_SEARCH_API_BASE` uses `https://ddk.spicygov.ai`. An unapproved origin disables live requests. Express uses `DDK_LIVE_SEARCH`.
+  - `site/src/server/catalog.ts:joinsByTable` reads catalog relationships in both directions. `site/src/server/data-library.ts:buildTableDetail` supplies the matching columns and conditions to `DataTablePage`. Only tables in the same release get local links.
   - `site/src/server/ddk-client.ts:loadParquetTable` & `site/src/server/ddk-client.ts:configureDdkClientForTest` (475L) — DDK manifest/Parquet loader with strict SHA-256 verification, per-URL in-flight download deduplication, opt-in `DAD_PARQUET_CACHE_DIR` disk cache, and test DI seam.
   - `site/src/server/parquet-disk-cache.ts:createDiskParquetCache` & `site/src/server/parquet-disk-cache.ts:verifySha256Hex` (214L) — Node-only content-addressed Parquet byte cache (atomic `wx` temp-file rename, `O_NOFOLLOW` + `realpath` release-dir symlink containment, strict release/SHA-256 path guards, bounded mtime eviction).
   - `site/src/server/core-store.ts:MEASURE_SPECS` (964L) — typed measure specs and county-year store records.

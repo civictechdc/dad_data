@@ -33,6 +33,8 @@ export interface IndexedTablePolicy {
 export interface ExactKeyTablePolicy {
   readonly indexNames: readonly string[];
   readonly payloadFields: readonly string[];
+  /** When present, the first index resolves a graph key to this public label. */
+  readonly labelField?: string;
 }
 
 /** Exact 12 live indexed row-search tables from eavs-clc-index-profile.json (positive allowlist). */
@@ -98,46 +100,57 @@ export const EAVS_ROW_SEARCH_TABLES: Readonly<Record<string, IndexedTablePolicy>
 export const EAVS_EXACT_KEY_TABLES: Readonly<Record<string, ExactKeyTablePolicy>> = {
   'dim-state': {
     indexNames: ['by_State_Abbr', 'by_state_fips'],
+    labelField: 'state_full',
     payloadFields: ['State_Abbr', 'state_fips', 'state_full', 'ocd_id', 'is_territory', 'eavs_reporting_grain', 'admin_authority_grain'],
   },
   'dim-county-2022': {
     indexNames: ['by_county_fips_2022', 'by_State_Abbr'],
+    labelField: 'county_name',
     payloadFields: ['county_fips_2022', 'state_fips', 'State_Abbr', 'county_name', 'is_ct_planning_region', 'eavs_reporting_grain'],
   },
   'dim-county-2020': {
     indexNames: ['by_county_fips_2020', 'by_State_Abbr'],
+    labelField: 'county_name',
     payloadFields: ['county_fips_2020', 'state_fips', 'State_Abbr', 'county_name', 'is_ct_legacy_county'],
   },
   'dim-cd-118': {
     indexNames: ['by_cd_geoid_118', 'by_State_Abbr'],
+    labelField: 'cd_name',
     payloadFields: ['cd_geoid_118', 'cd_name', 'State_Abbr', 'state_fips', 'cd_code'],
   },
   'dim-cd-119': {
     indexNames: ['by_cd_geoid_119', 'by_State_Abbr'],
+    labelField: 'cd_name',
     payloadFields: ['cd_geoid_119', 'cd_name', 'State_Abbr', 'state_fips', 'cd_code'],
   },
   'dim-cd-120': {
     indexNames: ['by_cd_geoid_120', 'by_State_Abbr'],
+    labelField: 'cd_name',
     payloadFields: ['cd_geoid_120', 'cd_name', 'State_Abbr', 'state_fips', 'cd_code'],
   },
   timeseries: {
     indexNames: ['by_eavs_row_id', 'by_FIPSCode', 'by_county_fips'],
+    labelField: 'Jurisdiction_Name',
     payloadFields: ['eavs_row_id', 'Year', 'State_Abbr', 'FIPSCode', 'county_fips', 'Jurisdiction_Name'],
   },
   'transparency-scorecard-jurisdiction': {
     indexNames: ['by_eavs_row_id', 'by_county_fips'],
+    labelField: 'Jurisdiction_Name',
     payloadFields: ['eavs_row_id', 'Year', 'State_Abbr', 'FIPSCode', 'county_fips', 'Jurisdiction_Name', 'completeness_tier'],
   },
   'usps-rto-county-exposure-2026': {
     indexNames: ['by_county_fips_2022', 'by_State_Abbr'],
+    labelField: 'county_name',
     payloadFields: ['county_fips_2022', 'State_Abbr', 'county_name', 'rto_postmark_lag_risk_tier', 'primary_processing_facility_name'],
   },
   'verified-voting-2024': {
     indexNames: ['by_fips_10_digit', 'by_State_Abbr'],
+    labelField: 'verifier_jurisdiction',
     payloadFields: ['Year', 'State_Abbr', 'fips_10_digit', 'verifier_jurisdiction', 'verifier_primary_manufacturer', 'verifier_has_paperless_dre'],
   },
   'usps-fast-facility-routing-2026': {
     indexNames: ['by_zip5', 'by_primary_county_fips_2022'],
+    labelField: 'processing_facility_name',
     payloadFields: ['zip5', 'zip3', 'primary_county_fips_2022', 'state_abbr', 'processing_facility_name', 'processing_facility_tier'],
   },
   'irs-990-funder-filings-summary': {
@@ -146,6 +159,7 @@ export const EAVS_EXACT_KEY_TABLES: Readonly<Record<string, ExactKeyTablePolicy>
   },
   'purcell-litigation-cases': {
     indexNames: ['by_case_uid', 'by_State_Abbr'],
+    labelField: 'case_name',
     payloadFields: ['case_uid', 'State_Abbr', 'case_name', 'court_name', 'Year', 'status'],
   },
 };
@@ -288,12 +302,15 @@ export interface DdkSearchClientOptions {
   timeoutMs?: number;
   enabled?: boolean;
   fetchImpl?: typeof fetch;
-  userAgent?: string;
+  /** Browsers supply their own User-Agent. */
+  userAgent?: string | null;
   allowedOrigins?: ReadonlySet<string>;
 }
 
 function defaultEnv(): Record<string, string | undefined> {
-  return typeof process !== 'undefined' && process?.env ? process.env : {};
+  // Vite folds this branch away in browser builds. Only Express reads the server flag.
+  if ((import.meta as ImportMeta & { env?: { SSR: boolean } }).env?.SSR === false) return {};
+  return typeof process === 'undefined' ? {} : process.env;
 }
 
 export function isLiveDdkSearchEnabled(env?: Record<string, string | undefined>): boolean {
@@ -457,8 +474,8 @@ function sanitizeRowHit(raw: unknown): DdkSearchRowHit | null {
         ? locator.dataset
         : '';
   const dataset = rawDataset.trim();
-  const policy = EAVS_ROW_SEARCH_TABLES[dataset];
-  if (!policy) return null;
+  if (!Object.hasOwn(EAVS_ROW_SEARCH_TABLES, dataset)) return null;
+  const policy = EAVS_ROW_SEARCH_TABLES[dataset]!;
   const key = extractHitKey(raw);
   if (!key || key.some((part) => typeof part === 'string' && SUPPRESSED_MARKER_RE.test(part.trim()))) {
     return null;
@@ -496,8 +513,8 @@ function sanitizeRowHit(raw: unknown): DdkSearchRowHit | null {
 function sanitizeResolveMatch(raw: unknown): DdkResolveMatch | null {
   if (!isObject(raw)) return null;
   const dataset = typeof raw.dataset === 'string' ? raw.dataset.trim() : '';
-  const policy = EAVS_EXACT_KEY_TABLES[dataset];
-  if (!policy) return null;
+  if (!Object.hasOwn(EAVS_EXACT_KEY_TABLES, dataset)) return null;
+  const policy = EAVS_EXACT_KEY_TABLES[dataset]!;
   if (hasDisallowedPrivacySignal(raw)) return null;
   const matchedKey = isValidKeyArray(raw.matchedKey) ? raw.matchedKey : null;
   if (!matchedKey || matchedKey.some((part) => typeof part === 'string' && SUPPRESSED_MARKER_RE.test(part.trim()))) {
@@ -554,7 +571,7 @@ function sanitizeGraphNeighbor(raw: unknown): DdkGraphNeighbor | null {
     target: {
       dataset,
       key,
-      external: raw.target.external === true,
+      external: raw.target.external === true || !!externalCatalog,
       ...(externalCatalog ? { externalCatalog } : {}),
     },
     edgeState: {
@@ -603,32 +620,36 @@ export function createDdkSearchClient(options: DdkSearchClientOptions = {}) {
       : DEFAULT_DDK_SEARCH_TIMEOUT_MS;
   const enabled = options.enabled ?? false;
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
-  const userAgent = options.userAgent ?? DEFAULT_DDK_SEARCH_USER_AGENT;
+  const userAgent = options.userAgent === undefined ? DEFAULT_DDK_SEARCH_USER_AGENT : options.userAgent;
 
   async function requestJson(
     url: string,
     init: { method: 'GET' | 'POST'; body?: unknown },
   ): Promise<{ ok: true; data: Record<string, unknown> } | { ok: false; reason: string; status?: number }> {
+    // Abort the network request and bound the wait even if a response stream ignores the signal.
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const deadline = new Promise<never>((_, reject) => {
+      controller.signal.addEventListener('abort', () => reject(controller.signal.reason), { once: true });
+    });
     try {
-      const headers: Record<string, string> = {
-        Accept: 'application/json',
-        'User-Agent': userAgent,
-      };
+      const headers: Record<string, string> = { Accept: 'application/json' };
+      if (userAgent) headers['User-Agent'] = userAgent;
       const reqInit: RequestInit = {
         method: init.method,
         headers,
         redirect: 'error',
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: controller.signal,
       };
       if (init.method === 'POST') {
         headers['Content-Type'] = 'application/json';
         reqInit.body = JSON.stringify(init.body ?? {});
       }
-      const res = await fetchImpl(url, reqInit);
-      if (!res.ok) {
+      const res = await Promise.race([fetchImpl(url, reqInit), deadline]);
+      if (res.status !== 200) {
         return { ok: false, reason: `http_${res.status}`, status: res.status };
       }
-      const rawText = await readBoundedText(res, MAX_RESPONSE_BYTES);
+      const rawText = await Promise.race([readBoundedText(res, MAX_RESPONSE_BYTES), deadline]);
       if (rawText === null) {
         return { ok: false, reason: 'response_too_large', status: res.status };
       }
@@ -639,6 +660,8 @@ export function createDdkSearchClient(options: DdkSearchClientOptions = {}) {
       return { ok: true, data: parsed };
     } catch (err) {
       return { ok: false, reason: failureReason(err) };
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -660,7 +683,7 @@ export function createDdkSearchClient(options: DdkSearchClientOptions = {}) {
     const query = req.query.trim();
     if (!query) return baseFallback('empty_query', false);
     if (query.length > MAX_QUERY_LENGTH) return baseFallback('query_too_long', false);
-    if (req.dataset !== undefined && !EAVS_ROW_SEARCH_TABLES[req.dataset]) {
+    if (req.dataset !== undefined && !Object.hasOwn(EAVS_ROW_SEARCH_TABLES, req.dataset)) {
       return baseFallback('invalid_dataset', false);
     }
     if (req.page !== undefined && (!Number.isInteger(req.page) || req.page < 1 || req.page > MAX_PAGE)) {
@@ -720,10 +743,10 @@ export function createDdkSearchClient(options: DdkSearchClientOptions = {}) {
     const rows: DdkSearchRowHit[] = [];
     for (const item of rawItems) {
       const hit = sanitizeRowHit(item);
-      if (hit) rows.push(hit);
+      if (hit && (!req.dataset || req.dataset === hit.dataset)) rows.push(hit);
+      if (rows.length === limit) break;
     }
-    const more =
-      typeof resp.data.hasMore === 'boolean' ? resp.data.hasMore : resp.data.more === true;
+    const more = rawItems.length > limit || resp.data.hasMore === true || resp.data.more === true;
     return {
       mode: 'live',
       ok: true,
@@ -750,8 +773,8 @@ export function createDdkSearchClient(options: DdkSearchClientOptions = {}) {
     });
 
     if (!enabled) return baseFallback('disabled', false);
-    const policy = EAVS_EXACT_KEY_TABLES[req.dataset];
-    if (!policy) return baseFallback('invalid_dataset', false);
+    if (!Object.hasOwn(EAVS_EXACT_KEY_TABLES, req.dataset)) return baseFallback('invalid_dataset', false);
+    const policy = EAVS_EXACT_KEY_TABLES[req.dataset]!;
     if (!req.indexName) return baseFallback('missing_index_name', false);
     if (!policy.indexNames.includes(req.indexName)) {
       return baseFallback('invalid_index_name', false);
@@ -762,6 +785,7 @@ export function createDdkSearchClient(options: DdkSearchClientOptions = {}) {
       return baseFallback('invalid_key_encoding', false);
     }
 
+    const limit = clampLimit(req.limit);
     const resp = await requestJson(`${origin}/api/resolve`, {
       method: 'POST',
       body: {
@@ -770,7 +794,7 @@ export function createDdkSearchClient(options: DdkSearchClientOptions = {}) {
         indexName: req.indexName,
         key: req.key,
         ...(req.keyEncoding ? { keyEncoding: req.keyEncoding } : {}),
-        limit: clampLimit(req.limit),
+        limit,
       },
     });
     if (!resp.ok) return baseFallback(resp.reason, true, resp.status);
@@ -778,7 +802,8 @@ export function createDdkSearchClient(options: DdkSearchClientOptions = {}) {
     const matches: DdkResolveMatch[] = [];
     for (const item of resp.data.matches) {
       const m = sanitizeResolveMatch(item);
-      if (m) matches.push(m);
+      if (m?.dataset === req.dataset) matches.push(m);
+      if (matches.length === limit) break;
     }
     return {
       mode: 'live',
@@ -786,7 +811,7 @@ export function createDdkSearchClient(options: DdkSearchClientOptions = {}) {
       source: DDK_SEARCH_SCHEMA_VERSION,
       catalogId,
       matches,
-      more: resp.data.more === true,
+      more: resp.data.matches.length > limit || resp.data.hasMore === true || resp.data.more === true,
       degraded: resp.data.degraded === true,
     };
   }
@@ -828,6 +853,7 @@ export function createDdkSearchClient(options: DdkSearchClientOptions = {}) {
       return baseFallback('invalid_cursor', false);
     }
 
+    const limit = clampLimit(req.limit);
     const resp = await requestJson(`${origin}/api/graph`, {
       method: 'POST',
       body: {
@@ -838,7 +864,7 @@ export function createDdkSearchClient(options: DdkSearchClientOptions = {}) {
         ...(req.edgeIds ? { edgeIds: req.edgeIds } : {}),
         ...(req.currentOnly !== undefined ? { currentOnly: req.currentOnly } : {}),
         ...(req.asOfYear !== undefined ? { asOfYear: req.asOfYear } : {}),
-        limit: clampLimit(req.limit),
+        limit,
         ...(req.cursor !== undefined ? { cursor: req.cursor } : {}),
       },
     });
@@ -848,6 +874,7 @@ export function createDdkSearchClient(options: DdkSearchClientOptions = {}) {
     for (const item of resp.data.neighbors) {
       const n = sanitizeGraphNeighbor(item);
       if (n) neighbors.push(n);
+      if (neighbors.length === limit) break;
     }
     return {
       mode: 'live',
@@ -855,7 +882,7 @@ export function createDdkSearchClient(options: DdkSearchClientOptions = {}) {
       source: DDK_SEARCH_SCHEMA_VERSION,
       catalogId,
       neighbors,
-      more: resp.data.more === true,
+      more: resp.data.neighbors.length > limit || resp.data.hasMore === true || resp.data.more === true,
       nextCursor: typeof resp.data.nextCursor === 'string' ? resp.data.nextCursor : null,
       degraded: resp.data.degraded === true,
     };
