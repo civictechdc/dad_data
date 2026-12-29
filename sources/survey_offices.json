@@ -1,0 +1,37 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:survey_offices",
+  "version": "1.0.0",
+  "name": "The offices in the federal election survey",
+  "status": "active",
+  "description": {
+    "purpose": "Each row of the government's 2004 to 2024 file of the federal election survey: the election office, the year, and the id that our survey tables use for it.",
+    "limitations": "The names and codes are the ones in the file. An office can be spelled another way in another year, and some have no code."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.eac.gov/research-and-data/studies-and-reports"}],
+  "servers": [
+    {"server": "eac", "type": "api", "location": "https://www.eac.gov/sites/default/files/2026-09/EAVS_Time_Series_2004_2024.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "Sheet1", "columns": ["Year", "State_Abbr", "FIPSCode", "Jurisdiction_Name"], "line": true, "sha256": "3fec2bbcb03fd32148d7213e04a6bdfc3ff38b0b83236824d4a5c7945451b169"}}]}
+  ],
+  "schema": [
+    {
+      "id": "survey_offices",
+      "name": "survey_offices",
+      "logicalType": "object",
+      "physicalType": "table",
+      "dataGranularityDescription": "One local election office in one election year.",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
+      "quality": [
+        {"id": "row_count", "description": "At least 64,000 rows.", "type": "library", "metric": "rowCount", "mustBeGreaterOrEqualTo": 64000}
+      ],
+      "properties": [
+        {"name": "line", "logicalType": "integer", "physicalType": "Int64", "description": "The row's place in the government's file, with 1 for the first office.", "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "whole(raw.line)"},
+        {"name": "eavs_row_id", "logicalType": "string", "physicalType": "Utf8", "description": "The office's row in our survey tables: year, state, code and name. A 2, 3 and so on at the end tells apart rows with the same four.", "required": true, "unique": true, "transformLogic": "concat_ws('|', raw.year, raw.state_abbr, coalesce(raw.fipscode, 'NA'), replace(regexp_replace(raw.jurisdiction_name, '\\s+', ' ', 'g'), '|', '/'), CAST(row_number() OVER (PARTITION BY raw.year, raw.state_abbr, raw.fipscode, replace(regexp_replace(raw.jurisdiction_name, '\\s+', ' ', 'g'), '|', '/') ORDER BY whole(raw.line)) AS VARCHAR))"},
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "transformLogic": "whole(raw.year)"},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "transformLogic": "raw.state_abbr"},
+        {"name": "FIPSCode", "logicalType": "string", "physicalType": "Utf8", "description": "The survey's 10-digit code for the place. Empty where the file has none.", "transformLogic": "raw.fipscode"},
+        {"name": "Jurisdiction_Name", "logicalType": "string", "physicalType": "Utf8", "description": "The office's name, as the file spells it.", "required": true, "transformLogic": "raw.jurisdiction_name"}
+      ]
+    }
+  ]
+}

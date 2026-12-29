@@ -11,7 +11,7 @@
 `r2_silver_intake/` (111 `.py` files, 5 `*.odcs.json` contracts, 51 test files) unpacks, classifies, PII-gates, normalizes, audits, and publishes raw R2 civic archives into silver Parquet releases.
 `voter_panel_partner_kit/` exports partner voter-panel churn aggregates with state schema presets, optional Splink probabilistic linkage, and PII fail-closed checks.
 `nc_mail_arrival/` (AGPL-3.0) streams NC absentee ballot ZIPs and applies `k=11` primary + complementary cell suppression before emitting mail-arrival aggregates.
-`survey_error_evidence/` (705L + vendored `moved_rows.csv` 3,813L) builds an Excel forensic workbook tracing EAVS time-series errors back to replication inputs and moved rows.
+`survey_error_evidence/` (705L, reads `sources/survey_moved_rows.csv`) builds an Excel forensic workbook tracing EAVS time-series errors back to replication inputs and moved rows.
 `wait_time_poller/` is a Cloudflare Worker (Cron every 5 min, D1 calendar/backoff + immutable gzipped R2 NDJSON) that imports feed config and PII normalization directly from `site/`.
 
 ## Architecture & Key Anchors
@@ -40,7 +40,7 @@
   - `tools/nc_mail_arrival/zip_filters.py:is_ignored_zip_member` & `tools/nc_mail_arrival/zip_filters.py:select_nc_zip_csv_members` (51L) — normalizes `\` -> `/`, refuses archives with absolute, drive-letter, NUL or `..` names, and skips directories, `__MACOSX/`, `._*` AppleDouble forks, and OS metadata files.
   - `tools/nc_mail_arrival/reingest_nc_mail_dates.py:stream_nc_absentee_source` & `tools/nc_mail_arrival/reingest_nc_mail_dates.py:rebuild_nc_aggregates_from_panel` (1,384L; re-exports `suppression` & `zip_filters` facade symbols).
   - `tools/nc_mail_arrival/helpers.py:assert_entity_grain_pii_clean` (1,160L).
-- `survey_error_evidence`: `tools/survey_error_evidence/evidence.py:zeros_2006` & `tools/survey_error_evidence/evidence.py:validate_moved_rows_csv` (705L; defaults `--moved-rows` to vendored `tools/survey_error_evidence/moved_rows.csv`, 3,813L, SHA-256 verified against `eavs_clc` `76fff60`).
+- `survey_error_evidence`: `tools/survey_error_evidence/evidence.py:zeros_2006` & `tools/survey_error_evidence/evidence.py:validate_moved_rows_csv` (705L; defaults `--moved-rows` to `sources/survey_moved_rows.csv`, 3,813L, SHA-256 verified against `eavs_clc` `76fff60`; the survey tables are built from the same list).
 - `wait_time_poller`: modularized across `tools/wait_time_poller/src/index.ts` (`469L`, Cron/fetch router with `try/catch`-isolated snapshot updates), `tools/wait_time_poller/src/http.ts:assertDeployableWranglerConfig` & `tools/wait_time_poller/src/http.ts:resolvePollTierMode` (`515L`, sharing `WAIT_TIME_POLLER_USER_AGENT` from `site/src/normalize.ts`), `tools/wait_time_poller/src/storage.ts` (`207L`), and `tools/wait_time_poller/src/latest.ts:updateLatest` & `tools/wait_time_poller/src/latest.ts:latestResponse` (`286L`, read-only PII-allowlisted `GET /latest` snapshot keyed per `feed_id` so Burlington NJ `34005` dual scales never merge, `16 MiB` read cap, fail-closed standby JSON, `08b24df`); `tools/wait_time_poller/wrangler.jsonc` (57L, placeholder `database_id`); `tools/wait_time_poller/schema.sql` (40L).
 
 ## Invariants & Gotchas

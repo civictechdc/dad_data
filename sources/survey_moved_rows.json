@@ -1,0 +1,36 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:survey_moved_rows",
+  "version": "1.0.0",
+  "name": "Survey answers that stand on another office's row",
+  "status": "active",
+  "description": {
+    "purpose": "Which offices have their answers on another office's row in the government's 2004 to 2024 file, and for which questions. The file was made by joining tables on their row order. Where one table sorted the places another way, a run of places holds each other's numbers.",
+    "limitations": "Found by comparing the file with the government's own files for each year, with the states' files and with the same office's other years. Some may still be missing. survey_changed_values gives the evidence for each number that moved."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://github.com/civictechdc/dad_data/blob/main/sources/survey_moved_rows.csv"}],
+  "servers": [
+    {"server": "list", "type": "local", "path": "sources/survey_moved_rows.csv", "format": "csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "line": true}}]}
+  ],
+  "schema": [
+    {
+      "id": "survey_moved_rows",
+      "name": "survey_moved_rows",
+      "logicalType": "object",
+      "physicalType": "table",
+      "dataGranularityDescription": "One office and a list of questions.",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
+      "quality": [
+        {"id": "known_rows", "description": "Both rows are in the government's file.", "type": "sql", "mustBe": 0, "query": "SELECT COUNT(*) FROM (SELECT moved.* FROM ${object} moved LEFT JOIN survey_offices own ON own.eavs_row_id = moved.eavs_row_id LEFT JOIN survey_offices other ON other.eavs_row_id = moved.numbers_are_on WHERE (moved.eavs_row_id IS NOT NULL AND own.line IS NULL) OR (moved.numbers_are_on IS NOT NULL AND other.line IS NULL) OR (moved.eavs_row_id IS NULL AND moved.numbers_are_on IS NULL)) AS wrong_rows", "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["survey_offices"]}}]},
+        {"id": "known_questions", "description": "Each name stands for at least one question in the file. The questions that start with `regsource_` hold words, which aren't here.", "type": "sql", "mustBe": 0, "query": "SELECT COUNT(*) FROM (SELECT listed.pattern FROM (SELECT DISTINCT unnest(string_to_array(columns, ';')) AS pattern FROM ${object}) listed LEFT JOIN (SELECT DISTINCT question FROM survey_filed) filed ON regexp_like(filed.question, concat('^', replace(ltrim(listed.pattern, '!'), '*', '.*'), '$')) WHERE filed.question IS NULL AND listed.pattern <> 'regsource_*') AS wrong_rows", "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["survey_filed"]}}]}
+      ],
+      "properties": [
+        {"name": "place_in_list", "logicalType": "integer", "physicalType": "Int64", "description": "The row's place in the list, with 1 for the first row under the heading.", "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "whole(raw.line)"},
+        {"name": "eavs_row_id", "logicalType": "string", "physicalType": "Utf8", "description": "The office's own row. Empty where the number on the other row can't be given to an office, so it is dropped."},
+        {"name": "numbers_are_on", "logicalType": "string", "physicalType": "Utf8", "description": "The row that has this office's answers. Empty where the file lost them."},
+        {"name": "columns", "logicalType": "string", "physicalType": "Utf8", "description": "The questions, by the survey's own names, with `;` between them. `regist_*` stands for every name that starts with `regist_`, and one with a `!` in front stayed on its own row.", "required": true}
+      ]
+    }
+  ]
+}

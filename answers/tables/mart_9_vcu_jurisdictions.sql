@@ -64,7 +64,7 @@ WITH reports AS (
   LEFT JOIN state_errors e ON e."Year" = o."Year" AND e."State_Abbr" = o."State_Abbr"
   LEFT JOIN office_errors f ON f."Year" = o."Year" AND f."State_Abbr" = o."State_Abbr" AND f.canonical_geo_id = o.canonical_geo_id
   LEFT JOIN county_errors c ON c."Year" = o."Year" AND c."State_Abbr" = o."State_Abbr" AND c.county_fips_2022 = o.county_fips_2022
-  LEFT JOIN timeseries_sentinels a ON a.eavs_row_id = o.eavs_row_id
+  LEFT JOIN timeseries_codes a ON a.eavs_row_id = o.eavs_row_id
   LEFT JOIN verified_voting_dre_audit_2024_jurisdiction v ON v.eavs_row_id = o.eavs_row_id
   LEFT JOIN verified_voting_dre_audit_2024_jurisdiction w ON w."Year" = o."Year" AND w."State_Abbr" = o."State_Abbr" AND w.fips_10_digit = o.fips_10_digit
   LEFT JOIN languages l ON l.eavs_row_id = o.eavs_row_id

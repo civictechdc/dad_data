@@ -1,7 +1,7 @@
 """Builds the spreadsheet that shows where errors in the federal election survey come from.
 
 It reads the government's joined file, the inputs of its joining scripts, and the vendored list
-of moved rows (moved_rows.csv, sourced from eavs_clc). See README.md for the downloads.
+of moved rows (sources/survey_moved_rows.csv). See README.md for the downloads.
 """
 
 import argparse
@@ -20,7 +20,7 @@ from openpyxl.utils import get_column_letter
 import pandas as pd
 
 SITE = "https://www.eac.gov/sites/default/files/2026-09/"
-DEFAULT_MOVED_ROWS = Path(__file__).resolve().with_name("moved_rows.csv")
+DEFAULT_MOVED_ROWS = Path(__file__).resolve().parents[2] / "sources" / "survey_moved_rows.csv"
 MOVED_ROWS_COLUMNS = ("eavs_row_id", "numbers_are_on", "columns")
 _MOVED_ROW_YEAR_RE = re.compile(r"\A\d{4}\Z")
 _MOVED_ROW_STATE_RE = re.compile(r"\A[A-Z]{2}\Z")
@@ -534,7 +534,7 @@ def moved_rows(
     year: str | None = None,
     state: str | None = None,
 ) -> pd.DataFrame:
-    """Load offices with numbers on another row from vendored moved_rows.csv (or override path)."""
+    """Load offices with numbers on another row from sources/survey_moved_rows.csv (or another path)."""
     moved = validate_moved_rows_csv(path)
     place = _split_moved_row_keys(moved["eavs_row_id"])
     source = _split_moved_row_keys(moved["numbers_are_on"])
@@ -647,7 +647,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--moved-rows",
         type=Path,
         default=DEFAULT_MOVED_ROWS,
-        help="path to moved_rows.csv (defaults to vendored moved_rows.csv from eavs_clc 76fff60)",
+        help="path to the list of moved rows (defaults to sources/survey_moved_rows.csv)",
     )
     return parser
 

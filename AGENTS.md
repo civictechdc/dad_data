@@ -30,7 +30,7 @@ Every table, tool, script, and site page obeys [`README.md`](README.md#show-the-
 | `tools/r2_silver_intake/` | Private R2 raw-to-Silver intake, ODCS v3.2.0 gate, audit, enclave & release publish | `pii_policy.py`, `silver_odcs_gate.py`, `publish_silver_release.py`, DuckDB |
 | `tools/nc_mail_arrival/`, `tools/voter_panel_partner_kit/` | Privacy-preserving voter-derived counts with `k >= 11` suppression | 2D primary + complementary suppression, `ALL_SUPPRESSED` rollovers |
 | `tools/wait_time_poller/` | Standalone Cloudflare Worker polling county ArcGIS wait-time feeds | `src/index.ts`, imports `site/src/normalize.ts` & `site/src/data/feeds.json` |
-| `tools/survey_error_evidence/` | Workbook tracing survey errors across joining scripts, annual files, and offices | `evidence.py`, consumes `moved_rows.csv` from `eavs_clc` |
+| `tools/survey_error_evidence/` | Workbook tracing survey errors across joining scripts, annual files, and offices | `evidence.py`, consumes `sources/survey_moved_rows.csv` |
 | `scripts/run_check_tests.py` | Plants synthetic mistakes into survey copies to verify survey checks catch them | Populates `answers/assets/check_tests.csv` (merged checks on `main` only) |
 
 ## Non-Negotiable Safety, Privacy & Operational Invariants

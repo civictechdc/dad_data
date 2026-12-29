@@ -1,0 +1,32 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:survey_final_answers",
+  "version": "1.0.0",
+  "name": "Every answer in the federal election survey, on the row of the office that gave it",
+  "status": "active",
+  "description": {
+    "purpose": "What each local election office told the federal election survey from 2004 to 2024: the government's file with the answers in survey_put_right.",
+    "limitations": "A negative number is a code for why there is no number, such as -88 for a question that doesn't apply. Numbers that look wrong are in it as filed."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.eac.gov/research-and-data/studies-and-reports"}],
+  "schema": [
+    {
+      "id": "survey_final_answers",
+      "name": "survey_final_answers",
+      "logicalType": "object",
+      "physicalType": "table",
+      "dataGranularityDescription": "One answer of one local election office in one election year.",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"sql": "survey_final_answers.sql", "from": ["survey_filed", "survey_put_right"]}}],
+      "quality": [
+        {"id": "published_table_agrees", "description": "The survey table that we publish has the same numbers, and no others.", "type": "sql", "mustBe": 0, "query": "SELECT COUNT(*) FROM (SELECT final.question, final.line, final.answer, shown.line AS shown_line, shown.number AS shown_number FROM (SELECT question, line, answer FROM ${object} WHERE answer >= 0) final FULL JOIN (SELECT number.question, office.line, number.number FROM survey_numbers number JOIN survey_offices office ON office.eavs_row_id = number.eavs_row_id) shown ON shown.question = final.question AND shown.line = final.line WHERE final.answer IS DISTINCT FROM shown.number) AS wrong_rows", "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["survey_numbers", "survey_offices"]}}]},
+        {"id": "row_count", "description": "At least 25 million answers.", "type": "library", "metric": "rowCount", "mustBeGreaterOrEqualTo": 25000000}
+      ],
+      "properties": [
+        {"name": "question", "logicalType": "string", "physicalType": "Utf8", "description": "The survey's own name for the question, such as turnout_tot for ballots cast.", "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "line", "logicalType": "integer", "physicalType": "Int64", "description": "The row's place in the government's file, with 1 for the first office.", "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "answer", "logicalType": "number", "physicalType": "Float64", "description": "The number, or a code for why there is none.", "required": true}
+      ]
+    }
+  ]
+}

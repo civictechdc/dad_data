@@ -319,7 +319,7 @@ def _build_fixture_tables() -> dict[str, pa.Table]:
                 [("eavs_row_id", pa.string()), ("level", pa.string()), ("language", pa.string())]
             )
         ),
-        "timeseries_sentinels": _empty_table(
+        "timeseries_codes": _empty_table(
             pa.schema(
                 [
                     ("eavs_row_id", pa.string()),

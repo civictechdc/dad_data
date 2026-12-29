@@ -589,7 +589,7 @@ def test_office_errors_joins_mart_9_on_canonical_geo_id() -> None:
         CREATE TABLE towns ("Year" BIGINT, "State_Abbr" VARCHAR, county_fips_2022 VARCHAR,
             code VARCHAR, town VARCHAR, kind VARCHAR, county VARCHAR, canonical_geo_id VARCHAR);
         CREATE TABLE language_coverage (eavs_row_id VARCHAR, level VARCHAR, language VARCHAR);
-        CREATE TABLE timeseries_sentinels (eavs_row_id VARCHAR, turnout_ed DOUBLE, turnout_ev DOUBLE);
+        CREATE TABLE timeseries_codes (eavs_row_id VARCHAR, turnout_ed DOUBLE, turnout_ev DOUBLE);
         CREATE TABLE verified_voting_dre_audit_2024_jurisdiction (
             eavs_row_id VARCHAR, "Year" BIGINT, "State_Abbr" VARCHAR, fips_10_digit VARCHAR,
             verifier_has_paperless_dre BOOLEAN, dre_agreement_status VARCHAR);

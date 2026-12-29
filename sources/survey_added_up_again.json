@@ -1,0 +1,32 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:survey_added_up_again",
+  "version": "1.0.0",
+  "name": "Survey totals that mix two offices' answers",
+  "status": "active",
+  "description": {
+    "purpose": "Totals in the government's 2004 to 2024 file that it added up from their parts after some parts had slipped to another office's row. We add them up again.",
+    "limitations": "A total is added up again only where the file's own total was the sum of the parts on its row. survey_changed_values lists each one."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://github.com/civictechdc/dad_data/blob/main/sources/survey_added_up_again.csv"}],
+  "servers": [
+    {"server": "list", "type": "local", "path": "sources/survey_added_up_again.csv", "format": "csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv"}}]}
+  ],
+  "schema": [
+    {
+      "id": "survey_added_up_again",
+      "name": "survey_added_up_again",
+      "logicalType": "object",
+      "physicalType": "table",
+      "dataGranularityDescription": "One total in one state and year.",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "whole(raw.year)"},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2, "transformLogic": "raw.state"},
+        {"name": "total", "logicalType": "string", "physicalType": "Utf8", "description": "The survey's own name for the total.", "required": true, "primaryKey": true, "primaryKeyPosition": 3},
+        {"name": "parts", "logicalType": "string", "physicalType": "Utf8", "description": "The questions that the total adds up, with `;` between them. `mail_rej_*` stands for every name that starts with `mail_rej_`. One with a `-` in front is taken away.", "required": true}
+      ]
+    }
+  ]
+}

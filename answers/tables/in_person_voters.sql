@@ -6,7 +6,7 @@ WITH offices AS (
          coalesce(r.turnout_ed, CASE WHEN s.turnout_ed IN (-88, -77) THEN 0.0 END) +
          coalesce(r.turnout_ev, CASE WHEN s.turnout_ev IN (-88, -77) THEN 0.0 END) AS voters
   FROM county_rows r
-  LEFT JOIN timeseries_sentinels s ON s.eavs_row_id = r.eavs_row_id
+  LEFT JOIN timeseries_codes s ON s.eavs_row_id = r.eavs_row_id
 )
 SELECT "Year", "State_Abbr", county_fips_2022, sum(voters) AS voters,
        sum(voters) FILTER (WHERE workers IS NOT NULL) AS matched_voters,

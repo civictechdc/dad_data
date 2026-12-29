@@ -1,0 +1,36 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:survey_put_right",
+  "version": "1.0.0",
+  "name": "Survey answers that we put right",
+  "status": "active",
+  "description": {
+    "purpose": "Each answer in the government's 2004 to 2024 file that our survey table shows another way, with the reason. We move an answer to the row of the office that gave it, add up a total again that mixed two offices' answers, and tell a 0 from no answer in 2006.",
+    "limitations": "No answer is judged here: one that looks wrong stays as it is and is marked in survey_inconsistent_numbers. Negative numbers are codes for why there is no number."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.eac.gov/research-and-data/studies-and-reports"}],
+  "schema": [
+    {
+      "id": "survey_put_right",
+      "name": "survey_put_right",
+      "logicalType": "object",
+      "physicalType": "table",
+      "dataGranularityDescription": "One question on one office's row.",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"sql": "survey_put_right.sql", "from": ["survey_filed", "survey_offices", "survey_moved_answers", "survey_added_up_again", "survey_zeros_2006"]}}],
+      "quality": [
+        {"id": "sums_were_mixed", "description": "Each total on the list of sums was mixed in at least one office, and none of its parts is lost.", "type": "sql", "mustBe": 0, "query": "SELECT COUNT(*) FROM (SELECT listed.* FROM survey_added_up_again listed LEFT JOIN (SELECT office.\"Year\", office.\"State_Abbr\", changed.question, COUNT(changed.number) AS numbers, COUNT(*) AS totals FROM ${object} changed JOIN survey_offices office ON office.line = changed.line WHERE changed.reason = 'added_up_again' GROUP BY office.\"Year\", office.\"State_Abbr\", changed.question) found ON found.\"Year\" = listed.\"Year\" AND found.\"State_Abbr\" = listed.\"State_Abbr\" AND found.question = listed.total WHERE found.numbers IS NULL OR found.numbers < found.totals) AS wrong_rows", "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["survey_offices", "survey_added_up_again"]}}]},
+        {"id": "known_reasons", "description": "The reason is a known word, and only an answer from another row names that row.", "type": "sql", "mustBe": 0, "query": "SELECT COUNT(*) FROM ${object} WHERE reason NOT IN ('other_row', 'added_up_again', 'zero_2006') OR (reason <> 'other_row' AND source_line IS NOT NULL)"},
+        {"id": "row_count", "description": "At least 100,000 rows.", "type": "library", "metric": "rowCount", "mustBeGreaterOrEqualTo": 100000}
+      ],
+      "properties": [
+        {"name": "question", "logicalType": "string", "physicalType": "Utf8", "description": "The survey's own name for the question, such as turnout_tot for ballots cast.", "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "line", "logicalType": "integer", "physicalType": "Int64", "description": "The row's place in the government's file, with 1 for the first office.", "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "filed_number", "logicalType": "number", "physicalType": "Float64", "description": "The answer on this row of the government's file."},
+        {"name": "number", "logicalType": "number", "physicalType": "Float64", "description": "The answer in our survey table."},
+        {"name": "reason", "logicalType": "string", "physicalType": "Utf8", "description": "`other_row` when the government's file has the answer on another office's row, `added_up_again` when a total was the sum of two offices' answers, and `zero_2006` when the 2006 answers mix up a 0 with no answer.", "required": true},
+        {"name": "source_line", "logicalType": "integer", "physicalType": "Int64", "description": "The row of the government's file that has this office's answer. Empty where the answer was never on another row, or is lost."}
+      ]
+    }
+  ]
+}

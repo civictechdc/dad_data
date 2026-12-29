@@ -1253,7 +1253,7 @@ def download_with_retries(address: str, read: dict) -> bytes:
     return _with_retries(lambda: download(address, read))
 
 
-SURVEY_INPUT_TABLES = ("survey_counts", "survey_place_codes", "survey_changed_values")
+SURVEY_INPUT_TABLES = ("survey_counts", "survey_place_codes", "survey_filed")
 
 
 def survey_inputs_digest(survey_sha: str, root: Path | None = None) -> str:

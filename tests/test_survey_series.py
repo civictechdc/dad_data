@@ -21,7 +21,12 @@ from test_answers import run_docspec
 import answers
 
 IDS = ("eavs_row_id", "Year", "State_Abbr", "FIPSCode", "Jurisdiction_Name")
-NUMBERS = [c for c, k in answers.SOURCES["timeseries_codes"]["columns"].items() if k == "number"]
+NUMBERS = [
+    column
+    for source in ("timeseries", "timeseries_details", "timeseries_other_answers")
+    for column, kind in answers.SOURCES[source]["columns"].items()
+    if kind == "number"
+]
 NOT_AVAILABLE, NOT_APPLICABLE, SKIPPED, NOT_ASKED = -99, -88, -77, -66
 KINDS = {-99999: "not_available", NOT_AVAILABLE: "not_available", NOT_APPLICABLE: "not_applicable"}
 KINDS |= {SKIPPED: "valid_skip", NOT_ASKED: "not_asked", None: "blank"}
@@ -163,12 +168,21 @@ def write_survey(folder: Path, **asked_too: int) -> None:
         | {name: counts[place, name] for name in names}
         for place in sorted({place for place, _ in counts})
     ]
-    folder.mkdir(parents=True)
-    pq.write_table(part(lambda value: value >= 0), folder / "timeseries.parquet")
+    for made in ("cleaned", "external"):
+        (folder / made).mkdir(parents=True)
+    pq.write_table(part(lambda value: value >= 0), folder / "cleaned" / "timeseries.parquet")
     # The survey table can have a number that the office's own row skipped, taken from the row it was filed in.
     offices[0]["regist_tot"] = SKIPPED
-    pq.write_table(part(lambda value: value < 0), folder / "timeseries_sentinels.parquet")
-    pq.write_table(pa.Table.from_pylist(missing), folder / "timeseries_missingness.parquet")
+    lines = [{"line": line} | {name: one[name] for name in IDS} for line, one in enumerate(offices)]
+    given = [
+        {"question": question, "line": line, "answer": float(value)}
+        for line, one in enumerate(offices)
+        for question, value in one.items()
+        if question not in IDS and value is not None
+    ]
+    tables = {"offices": lines, "final_answers": given, "missing_answers": missing}
+    for name, rows in tables.items():
+        pq.write_table(pa.Table.from_pylist(rows), folder / "external" / f"survey_{name}.parquet")
 
 
 TREND = "transparency_trend_state"
@@ -177,7 +191,7 @@ TABLES = (TREND, "transparency_scorecard_state", "continuity_series_state", "sur
 
 def build(home: Path) -> dict[str, list[dict]]:
     data, out, work = home / "data", home / "out", home / "work"
-    write_survey(data / "cleaned")
+    write_survey(data)
     job = answers.job(data, out, work, list(TABLES), allow_missing=True)
     (work / "job.json").write_text(json.dumps(job))
     run_docspec(work / "job.json")
@@ -249,13 +263,14 @@ def test_an_answer_that_an_office_stopped_giving_is_told_from_one_that_it_never_
 
 def broken_rules(folder: Path, **asked_too: int) -> set[str]:
     """The rules that stop a build of the trend, from the same survey and the same SQL, in DuckDB."""
-    write_survey(folder / "cleaned", **asked_too)
+    write_survey(folder, **asked_too)
     con = duckdb.connect()
     add_functions(con, "proportion")
-    survey = [name for name, source in answers.SOURCES.items() if name.startswith("timeseries")]
-    for name in survey:
-        con.read_parquet(str(folder / answers.SOURCES[name]["path"])).create_view(name)
+    for name in answers.SOURCES:
+        for file in answers.source_files(name, folder):
+            con.read_parquet(str(file)).create_view(name)
     con.execute(f"""CREATE TABLE scorecard_questions AS {duck_sql("scorecard_questions")};
+        CREATE TABLE timeseries_codes AS {duck_sql("timeseries_codes")};
         CREATE TABLE lost_answer_errors ("Year" BIGINT, "State_Abbr" VARCHAR, variable VARCHAR)""")
     file = folder / "trend.parquet"
     con.sql(duck_sql(TREND)).write_parquet(str(file))

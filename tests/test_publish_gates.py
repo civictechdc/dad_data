@@ -159,6 +159,26 @@ def test_expected_changes_enforces_scoping_malformed_accept_and_non_dict_entries
     assert accept({"rule": "IMPACT-DATA-TYPE", "column": "ballots", "reason": "Text."}) == []
 
 
+def test_the_list_of_changed_numbers_must_be_the_one_that_the_last_run_made(tmp_path: Path) -> None:
+    """`ddk run` makes it from the government's file, so the download's checksum isn't the list's own."""
+    data, root = tmp_path / "data", tmp_path / "root"
+    data.mkdir()
+    (root / "sources").mkdir(parents=True)
+    record = {"sha256": "the government's file", "inputs_sha256": "inputs"}
+    (data / "survey_filed.downloads.json").write_text(json.dumps([record]), encoding="utf-8")
+    for name in ("survey_changed_values", "split_cities"):
+        (data / f"{name}.parquet").write_bytes(b"rows")
+    copy = tmp_path / "survey_changed_values.parquet"
+
+    def check(rows: bytes, inputs: str = "inputs") -> list[str]:
+        copy.write_bytes(rows)
+        return publish.unchecked_survey(copy, data, root=root, inputs_digest=lambda _: inputs)
+
+    assert check(b"rows") == []
+    assert check(b"other") == ["the last run made another survey_changed_values.parquet"]
+    assert "survey rules or assets changed" in check(b"rows", "newer inputs")[0]
+
+
 def test_unchecked_survey_freshness_json_precedence_and_failed_dir(tmp_path: Path) -> None:
     run = tmp_path / "run"
     data = run / "data"

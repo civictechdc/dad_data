@@ -6,7 +6,7 @@
 WITH asked AS (
   -- A survey asked a question when at least 100 offices gave a number or said that they have none.
   SELECT variable, "Year"
-  FROM timeseries_missingness
+  FROM survey_missing_answers
   WHERE "Year" >= 2020
   GROUP BY variable, "Year"
   HAVING sum(reported) + sum(not_available) >= 100
@@ -28,11 +28,11 @@ WITH asked AS (
   JOIN timeseries_other_answers o ON o.eavs_row_id = t.eavs_row_id
   WHERE t."Year" >= 2020
 ), names AS (
-  SELECT make_array({each number in timeseries_codes: '$c'}) AS variables
+  SELECT make_array({each number in timeseries: '$c'}, {each number in timeseries_details: '$c'}, {each number in timeseries_other_answers: '$c'}) AS variables
 ), pairs AS (
   -- Each office's codes next to the numbers it gave in each earlier survey. The lists are in the same order.
   SELECT c.eavs_row_id, c."Year", c."State_Abbr", unnest(n.variables) AS variable,
-         unnest(make_array({each number in timeseries_codes: c.$c})) AS code, unnest(g.numbers) AS number_before
+         unnest(make_array({each number in timeseries: c.$c}, {each number in timeseries_details: c.$c}, {each number in timeseries_other_answers: c.$c})) AS code, unnest(g.numbers) AS number_before
   FROM timeseries_codes c
   JOIN given g ON g."State_Abbr" = c."State_Abbr" AND g."FIPSCode" = c."FIPSCode" AND g."Year" < c."Year"
   CROSS JOIN names n
@@ -57,7 +57,7 @@ WITH asked AS (
          CASE WHEN regexp_like(m.variable, '_oth[0-9]*$') THEN m.blank - coalesce(l.n_lost, 0) ELSE 0 END AS blank_other,
          CASE WHEN k.variable IS NOT NULL THEN coalesce(s.after_number, 0) END AS after_number,
          CASE WHEN k.variable IS NOT NULL THEN coalesce(s.after_zero, 0) END AS after_zero
-  FROM timeseries_missingness m
+  FROM survey_missing_answers m
   JOIN asked a ON a.variable = m.variable AND a."Year" = m."Year"
   JOIN grouped g ON g.variable = m.variable
   LEFT JOIN scorecard_questions q ON q.variable = m.variable
