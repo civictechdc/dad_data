@@ -249,7 +249,7 @@ def test_mail_counts_that_contradict_each_other_give_no_rate_and_move_no_other_c
     ],
 )
 def test_counts_that_are_under_1_percent_too_many_keep_their_rates(place, counted, rejected):
-    """The rate is as good as it was, within 1% of itself. The lost ballots can't be added up."""
+    """Whichever count is wrong, the rate is within a percentage point. The lost ballots can't be added up."""
     rates = mail_rates([*ORDINARY, (place, 2024, 1200, 1000, counted, rejected)])[place]
     assert rates["eavs_mail_rejection_rate"] == rejected / 1000
     assert rates["eavs_mail_return_rate"] == pytest.approx(1000 / 1200)
@@ -357,6 +357,23 @@ def test_a_district_takes_a_countys_mail_rate_without_the_office_that_contradict
         mail_office("55001", 900, 120, 100, 100, 20),
     ]
     assert one_district(offices).sql(MAIL).fetchall() == [("county", 0.05, 1000, 1)]
+
+
+def test_a_share_of_the_returned_ballots_needs_mail_counts_that_agree():
+    """Both counties got 40 of 100 ballots back from drop boxes. The second one counted all 100 and rejected 20 of them."""
+    from_boxes = {"mail_ret_dropbox_tot": 40, "mail_cure_count": 10}
+    offices = [
+        mail_office("55001", 1000, 120, 100, 90, 10) | from_boxes,
+        mail_office("55003", 1000, 120, 100, 100, 20) | from_boxes,
+    ]
+    shares = one_district(offices).sql("""SELECT rate, county_fips_2022, value FROM county_rates
+        WHERE rate IN ('cured', 'dropbox_returned') ORDER BY ALL""")
+    assert shares.fetchall() == [
+        ("cured", "55001", 0.1),
+        ("cured", "55003", None),
+        ("dropbox_returned", "55001", 0.4),
+        ("dropbox_returned", "55003", None),
+    ]
 
 
 def town_provisional(*towns: tuple) -> list[tuple]:

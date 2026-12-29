@@ -218,7 +218,7 @@ export function impossibleMail({ sent, returned, counted, rejected, voters }: Ma
   if (returned === null) return false;
   if (Math.max(counted ?? 0, rejected ?? 0) > returned || (sent === 0 && returned === 0 && (voters ?? 0) > 0)) return true;
   if (counted === null || rejected === null) return false;
-  // The two may add up to a little more than came back, which moves a rate by less than 1% of itself: a few ballots are
+  // The two may add up to under 1% too many, which moves a rate by less than one percentage point: a few ballots are
   // counted twice, as in Oregon in 2022, or the returned ones leave out the few that were rejected, as in Vermont in 2024.
   const outcomes = counted + rejected;
   return outcomes > returned && outcomes >= 1.01 * returned;
