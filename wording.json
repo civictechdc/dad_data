@@ -606,7 +606,7 @@
       "In years without a race for president, the comparison uses votes for Congress, which can be lower than the ballots cast.",
       "In some early years, a zero from a state means the number is missing. Those rows are marked.",
       "Rates are left out where the reported numbers conflict with other records.",
-      "The state's rates for military and overseas ballots and for registration on the day of voting are worked out without offices whose numbers we mark as wrong. The counts in the same row keep those numbers, so the two can differ.",
+      "The state's rates for military and overseas ballots, for registration on the day of voting and for turnout of registered voters are worked out without offices whose numbers we mark as wrong. The counts in the same row keep those numbers, so the two can differ.",
       "An empty survey number can be one that conflicts with other records, or a 0 that stands for no answer. The tables survey_inconsistent_numbers and survey_unanswered_numbers have them as filed, with the evidence."
     ],
     "publishers": [
@@ -720,7 +720,8 @@
       "A zero or blank does not mean the state skipped an audit or canvass.",
       "Some questions were added to the federal survey later. Their columns are empty before that.",
       "State rates are left out when the offices that answered cover too few voters.",
-      "The rates on poll workers are worked out without offices whose numbers we mark as wrong. The counts in the same row keep those numbers, so the two can differ."
+      "The rates on poll workers are worked out without offices whose numbers we mark as wrong. The counts in the same row keep those numbers, so the two can differ.",
+      "The page of a state also leaves out counties or towns where fewer than 2 in 100 voters voted in person, so its number of voters per poll worker can differ from the one here."
     ],
     "publishers": [
       "eavs",

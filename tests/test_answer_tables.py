@@ -58,7 +58,7 @@ def answer_tables(*surveys: list[dict]) -> duckdb.DuckDBPyConnection:
                 "INSERT INTO eavs_geo_bridge VALUES (?, ?, 'county', false, ?, ?)",
                 [row["eavs_row_id"], *[place] * 3],
             )
-    for name in ("jurisdictions", "state_rows", "state_totals"):
+    for name in ("jurisdictions", "state_rows", "state_unmarked_rows", "state_totals"):
         con.execute(f"CREATE TABLE {name} AS {answer_sql(name)}")
     return con
 
@@ -252,7 +252,7 @@ def test_the_share_of_offices_that_answered_stands_where_their_total_is_wrong():
     con = answer_tables([*SMALL_AND_LARGE, {"place": "01005", "regist_tot": 50}])
     con.execute("""INSERT INTO corrections ("Year", "State_Abbr", level, action, columns)
       VALUES (2022, 'AL', 'state_total', 'blank', 'turnout_tot')""")
-    for name in ("jurisdictions", "state_rows", "state_totals"):
+    for name in ("jurisdictions", "state_rows", "state_unmarked_rows", "state_totals"):
         con.execute(f"CREATE OR REPLACE TABLE {name} AS {answer_sql(name)}")
     shares = "SELECT turnout_tot, round(turnout_coverage, 6), regist_coverage FROM state_totals"
     assert con.sql(shares).fetchall() == [(None, 0.666667, 1.0)]
@@ -1049,7 +1049,7 @@ def test_state_totals_applies_state_total_set_overrides() -> None:
     con.execute(
         "INSERT INTO state_rates VALUES (2018, 'IN', 5000000, 0.5, 0.5, 1.0, 0.5, 1.0, 0.5)"
     )
-    for name in ("jurisdictions", "state_rows", "state_totals"):
+    for name in ("jurisdictions", "state_rows", "state_unmarked_rows", "state_totals"):
         con.execute(f"CREATE OR REPLACE TABLE {name} AS {answer_sql(name)}")
     assert con.execute(
         "SELECT turnout_tot, round(turnout_rate, 6), round(turnout_rate_cvap, 6), is_turnout_all_zero FROM state_totals"
@@ -1063,7 +1063,7 @@ def test_state_totals_applies_state_total_set_overrides() -> None:
     con.execute(
         "INSERT INTO corrections VALUES (2018, 'IN', NULL, '18001', '18001', 'row', 'size', 'blank', 'turnout_tot', NULL, NULL)"
     )
-    for name in ("jurisdictions", "state_rows", "state_totals"):
+    for name in ("jurisdictions", "state_rows", "state_unmarked_rows", "state_totals"):
         con.execute(f"CREATE OR REPLACE TABLE {name} AS {answer_sql(name)}")
     assert con.execute(
         "SELECT turnout_tot, round(turnout_rate, 6), is_turnout_all_zero FROM state_totals"
@@ -1124,14 +1124,11 @@ def test_a_wrong_number_empties_its_county_but_not_its_states_total() -> None:
           (2008, 'IL', NULL, NULL, '17031', 'county_total', 'size', 'blank', 'turnout_tot', NULL),
           (2012, 'VA', NULL, 'BEDFORD CITY', '51515', 'row', 'size', 'blank', 'regist_tot', NULL);
     """)
-    for name in ("jurisdictions", "county_rows", "state_rows", "state_totals"):
+    names = ("jurisdictions", "county_rows", "state_rows", "state_unmarked_rows", "state_totals")
+    for name in names:
         con.execute(f"CREATE TABLE {name} AS {answer_sql(name)}")
-    cr = {
-        r[0]: (r[1], r[2])
-        for r in con.execute(
-            "SELECT eavs_row_id, regist_tot, turnout_tot FROM county_rows"
-        ).fetchall()
-    }
+    q = "SELECT eavs_row_id, regist_tot, turnout_tot FROM {}"
+    cr = {r[0]: r[1:] for r in con.execute(q.format("county_rows")).fetchall()}
     assert cr["2016|UT|49009"] == (1000.0, None)
     assert cr["2024|VT|5000724175"] == (5000.0, 3000.0)
     assert cr["2006|IL|17113"] == (60000.0, None)
@@ -1449,7 +1446,7 @@ def test_a_state_says_that_one_of_its_overseas_numbers_is_left_out() -> None:
     assert con.execute(wrong).fetchall() == [(False,)]
     con.execute("""INSERT INTO corrections ("Year", "State_Abbr", canonical_geo_id, level, action, columns)
       VALUES (2022, 'AL', 'AL', 'state_total', 'blank', 'mail_trans_tot;rej_tot')""")
-    for name in ("jurisdictions", "state_rows", "state_totals"):
+    for name in ("jurisdictions", "state_rows", "state_unmarked_rows", "state_totals"):
         con.execute(f"CREATE OR REPLACE TABLE {name} AS {answer_sql(name)}")
     assert con.execute(wrong).fetchall() == [(True,)]
 
