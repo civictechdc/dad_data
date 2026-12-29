@@ -8,7 +8,8 @@
   catalog, so a release reads the copy that is live and names it by its checksum.
 """
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
+import json
 from pathlib import Path
 from urllib.parse import quote
 
@@ -17,29 +18,52 @@ from ddk.federation_refresh import read_public
 
 
 def merge_concepts(concepts: list[dict], kept: dict[str, dict]) -> None:
-    """Give columns that mean the same thing one meaning, where the catalog has several for it.
+    """Give columns that mean the same thing one meaning, and add explicitly typed concepts.
 
     `also` names a column of each table where a release adds one. The live catalog keeps what a release
     did, so the next one has nothing left to do.
     """
     for name, entry in kept.items():
-        names = {name, *entry["replaces"]}
+        names = {name, *entry.get("replaces", [])}
         found = [concept for concept in concepts if concept["concept"] in names]
-        if len({concept["conceptKind"] for concept in found}) > 1:
+        kinds = {concept["conceptKind"] for concept in found}
+        if "conceptKind" in entry:
+            kind = entry["conceptKind"]
+            if kind not in ("identifier", "attribute"):
+                raise ValueError(f"{name}: conceptKind must be identifier or attribute")
+            kinds.add(kind)
+        if len(kinds) > 1:
             raise ValueError(f"{name} can't replace a concept of another kind")
-        if not found:
+        if not kinds:
             continue
+
+        [kind] = kinds
+        merged = found[0] if found else {"conceptKind": kind}
         fields = [field for concept in found for field in concept["fields"]]
         for table, column in entry.get("also", {}).items():
             field = {"dataset": table.replace("_", "-"), "path": [{"field": column}]}
-            fields += [field] if field not in fields else []
-        found[0]["fields"] = fields
-        found[0] |= {"concept": name, "description": entry["description"]}
-        concepts[:] = [c for c in concepts if c["concept"] not in names or c is found[0]]
+            if field not in fields:
+                fields.append(field)
+        merged.update(concept=name, fields=fields)
+        if "conceptDescription" in entry:
+            merged["description"] = entry["conceptDescription"]
+        elif "description" in entry:
+            merged["description"] = entry["description"]
+        for key in ("exactMatch", "closeMatch", "iriTemplate"):
+            if key in entry:
+                merged[key] = entry[key]
+        if found:
+            concepts[:] = [c for c in concepts if c["concept"] not in names or c is merged]
+        else:
+            concepts.append(merged)
 
 
 def with_concepts(tables: list[dict], concepts: list[dict]) -> None:
-    """Say what each column means, which the catalog lists apart from the contracts."""
+    """Attach the shared meaning and vocabulary mappings to each column.
+
+    DDK 0.3.4 reads identifier templates in local catalogs. Its public disclosure policy
+    requires literal URIs, so public settings need to omit templates on that pin.
+    """
     columns = {
         (table["table_name"], column["name"]): column
         for table in tables
@@ -50,7 +74,16 @@ def with_concepts(tables: list[dict], concepts: list[dict]) -> None:
             "concept": concept["concept"],
             "conceptKind": concept["conceptKind"],
             "conceptDescription": concept.get("description"),
+            "exactMatch": concept.get("exactMatch"),
+            "closeMatch": concept.get("closeMatch"),
         }
+        template = concept.get("iriTemplate")
+        if (
+            concept["conceptKind"] == "identifier"
+            and isinstance(template, str)
+            and "{value}" in template
+        ):
+            links["iriTemplate"] = template
         for field in concept["fields"]:
             [name] = [step["field"] for step in field["path"]]
             if column := columns.get((field["dataset"], name)):
@@ -127,21 +160,51 @@ def table_aliases(descriptor: dict) -> dict[str, str]:
     return {table["contract_object"]: table["table_name"] for table in descriptor["tables"]}
 
 
+def guard_clauses(guard: object, where: str) -> list[dict]:
+    """Read exact field conditions in the order declared in the settings."""
+    if not isinstance(guard, Mapping) or not guard:
+        raise ValueError(f"{where} must be a non-empty mapping of field names to values")
+    clauses = []
+    for field, value in guard.items():
+        if not isinstance(field, str) or not field or field != field.strip():
+            raise ValueError(
+                f"{where}: field names must be non-empty strings without surrounding whitespace"
+            )
+        if not isinstance(value, (str, int, bool)):
+            # Treat malformed configuration as a value error throughout this parser.
+            raise ValueError(  # noqa: TRY004
+                f"{where}: {field!r} needs a string, integer or boolean value"
+            )
+        clauses.append({"field": field, "equals": value})
+    return clauses
+
+
 def add_links(descriptor: dict, links: Iterable[dict]) -> None:
-    """Link tables that the catalog already has. The next release carries each link over as it is."""
+    """Link tables already in the catalog. `when` guards the source and `to_when` the target."""
     aliases = table_aliases(descriptor)
     known = {item["id"]: item for item in descriptor["relationships"]}
+    added = []
     for item in links:
         left, right = link_columns(item)
         source, target = aliases[item["table"]], aliases[item["to"]]
         name = link_id(descriptor, source, target, item.get("column", (left, right)))
         ends = columns_of(source, left), columns_of(target, right)
+        for endpoint, key in zip(ends, ("when", "to_when"), strict=True):
+            if key in item:
+                clauses = guard_clauses(item[key], f"{name} {key}")
+                endpoint["when"] = clauses[0] if len(clauses) == 1 else {"all": clauses}
         if name in known:
-            if (known[name]["source"], known[name]["target"]) != ends:
-                raise ValueError(f"{name} already links different columns")
+            existing = known[name]["source"], known[name]["target"]
+            # Compare JSON values so a boolean condition cannot match an integer condition.
+            if json.dumps(existing, sort_keys=True) != json.dumps(ends, sort_keys=True):
+                raise ValueError(
+                    f"{name} already links different columns or has different conditions"
+                )
             continue
         known[name] = link(name, item["cardinality"], item["meaning"], *ends)
-        descriptor["relationships"].append(known[name])
+        added.append(known[name])
+    if added:
+        descriptor["relationships"].extend(added)
 
 
 def add_peer_links(descriptor: dict, peers: dict[str, dict], pins: dict[str, dict]) -> None:
@@ -154,7 +217,7 @@ def add_peer_links(descriptor: dict, peers: dict[str, dict], pins: dict[str, dic
         for item in settings["links"]:
             source = aliases[item["table"]]
             name = link_id(descriptor, source, f"{peer}-{item['to']}", item["column"])
-            only = [{"field": field, "equals": value} for field, value in item["when"].items()]
+            only = guard_clauses(item["when"], f"{name} target when")
             target = {"catalog": peer, **column_of(item["to"], item["to_column"])}
             ends = column_of(source, item["column"]), target | {"when": {"all": only}}
             links.append(
