@@ -659,7 +659,7 @@ class DatasetSpec:
     visibility: ContractVisibility = "public"
     description: str = ""
     physical_name: str | None = None
-    domain: str = "eavs_clc"
+    domain: str = "dad_data"
     tags: tuple[str, ...] = ()
 
 
@@ -878,9 +878,9 @@ def build_odcs_contract(
     return {
         "apiVersion": ODCS_API_VERSION,
         "kind": "DataContract",
-        "id": f"urn:eavs-clc:odcs:{spec.dataset_id}",
+        "id": f"urn:dad-data:odcs:{spec.dataset_id}",
         "version": ODCS_CONTRACT_VERSION,
-        "name": f"eavs_clc {table_name}",
+        "name": f"dad_data {table_name}",
         "status": "active",
         "domain": spec.domain,
         "dataProduct": spec.domain,

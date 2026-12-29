@@ -301,12 +301,6 @@ def _extract_parquet_source_keys_and_shas(
     return sorted(seen), shas
 
 
-def _extract_parquet_source_keys(pf: pq.ParquetFile, max_keys: int = 2000) -> list[str]:
-    """Stream unique ``source_r2_key`` / ``_source_r2_key`` values from a Parquet file."""
-    keys, _ = _extract_parquet_source_keys_and_shas(pf, max_keys=max_keys)
-    return keys
-
-
 def _extract_r2_key_from_url(url: str) -> str | None:
     m = _R2_URL_RE.match(str(url or "").strip())
     if not m:

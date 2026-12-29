@@ -1,12 +1,12 @@
 {
   "apiVersion": "v3.2.0",
   "kind": "DataContract",
-  "id": "urn:eavs-clc:odcs:silver_derived",
+  "id": "urn:dad-data:odcs:silver_derived",
   "version": "1.0.0",
   "name": "Silver Canonical Derived Analytical Tables",
   "status": "active",
-  "domain": "election-administration",
-  "dataProduct": "eavs-silver-intake",
+  "domain": "dad_data",
+  "dataProduct": "dad-data-silver-intake",
   "description": {
     "purpose": "Canonical Silver Parquet contract for disclosure-controlled derived analytical tables under silver/v1/derived/*.parquet enforcing asserted = FALSE, k_min >= 11 disclosure protection, non-empty standardized derived envelope fields, valid provenance trust tiers, and zero control or replacement-character corruption."
   },

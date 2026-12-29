@@ -9,15 +9,20 @@ Dispatches automatically across three modes:
    changes across replay, or ``ddk.table_compare`` raises ``ResourceLimit``. Runs
    bounded DuckDB SQL (default ``memory_limit='1GB'``, ``threads=2``) over
    ``read_parquet([...], union_by_name=true)``.
+
+The opt-in audit also checks exact schemas and full rows, including duplicate counts.
 """
 
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 import hashlib
 import json
 from pathlib import Path
+import re
+import stat
 from typing import Any, Literal
 
 from ddk.table_compare import (
@@ -32,6 +37,7 @@ from ddk.table_compare import (
     read_acceptances,
     table_sha256,
 )
+import duckdb
 import pyarrow as pa
 import pyarrow.parquet as pq
 
@@ -206,7 +212,7 @@ def _filter_with_acceptances(
 
 def _duckdb_source_sql(paths: Sequence[Path]) -> str:
     quoted = ", ".join(_sql_quote(str(p)) for p in paths)
-    return f"read_parquet([{quoted}], union_by_name=true)"
+    return f"read_parquet([{quoted}], union_by_name=true, hive_partitioning=false)"
 
 
 def _run_duckdb_aggregate(
@@ -257,6 +263,9 @@ def _run_duckdb_aggregate(
 
         if base_rows > 0 and cand_rows == 0:
             findings.append(Finding("IMPACT-DATA-ROWS", "The new table has no rows."))
+        elif base_rows == 0 and cand_rows > 0:
+            # A fractional tolerance on zero permits no growth, even with group keys.
+            findings.append(Finding("IMPACT-DATA-ROWS", f"had 0 rows and now has {cand_rows:,}"))
         else:
             missing_groups = [g for g in groups if g not in base_cols or g not in cand_cols]
             if missing_groups:
@@ -478,56 +487,17 @@ def compare_silver_tables(
     cand_rows = sum(cand_counts)
     label = table_name or base_paths[0].stem
 
-    # Tier 1: Single Parquet per side within DDK_MAX_ROWS.
+    # DDK reads one file pair at a time. Its aggregate stats require a nonempty base.
+    single = len(base_paths) == len(cand_paths) == 1
     if (
-        len(base_paths) == 1
-        and len(cand_paths) == 1
-        and base_rows <= DDK_MAX_ROWS
-        and cand_rows <= DDK_MAX_ROWS
-    ):
-        try:
-            comp = compare_tables(
-                base_paths[0],
-                cand_paths[0],
-                groups=groups,
-                keys=keys,
-                limits=eff_limits,
-                acceptances=acc_doc,
-            )
-            base_cols = _parquet_schema_map(base_paths)
-            cand_cols = _parquet_schema_map(cand_paths)
-            removed = tuple(sorted(set(base_cols) - set(cand_cols)))
-            findings = tuple(_serialize_finding(f) for f in comp.findings)
-            result = ReplayDiffResult(
-                mode="ddk_direct",
-                table_name=label,
-                base_files=(base_paths[0].name,),
-                candidate_files=(cand_paths[0].name,),
-                base_rows=base_rows,
-                candidate_rows=cand_rows,
-                verdict="PASS" if not findings else "FAIL",
-                findings=findings,
-                added_columns=tuple(sorted(comp.added_columns)),
-                removed_columns=removed,
-                ddk_records=(comparison_record(comp),),
-            )
-            assert_no_private_leaks(result.to_dict(), label=f"replay_diff:{label}")
-            return result
-        except ResourceLimit:
-            pass
-
-    # Tier 2: Matching multi-shard filenames, each shard <= DDK_MAX_ROWS.
-    if (
-        len(base_paths) > 1
-        and [p.name for p in base_paths] == [p.name for p in cand_paths]
-        and all(n <= DDK_MAX_ROWS for n in base_counts)
+        (single or [p.name for p in base_paths] == [p.name for p in cand_paths])
+        and all(0 < n <= DDK_MAX_ROWS for n in base_counts)
         and all(n <= DDK_MAX_ROWS for n in cand_counts)
     ):
         all_findings: list[dict[str, Any]] = []
         all_records: list[dict[str, Any]] = []
         added_set: set[str] = set()
         removed_set: set[str] = set()
-        hit_limit = False
         for b_path, c_path in zip(base_paths, cand_paths, strict=True):
             try:
                 comp = compare_tables(
@@ -536,22 +506,23 @@ def compare_silver_tables(
                     groups=groups,
                     keys=keys,
                     limits=eff_limits,
-                    acceptances=_shard_acceptances(acc_doc, b_path.name),
+                    acceptances=acc_doc if single else _shard_acceptances(acc_doc, b_path.name),
                 )
             except ResourceLimit:
-                hit_limit = True
                 break
             b_cols = _parquet_schema_map([b_path])
             c_cols = _parquet_schema_map([c_path])
             added_set.update(comp.added_columns)
             removed_set.update(set(b_cols) - set(c_cols))
-            all_findings.extend(_serialize_finding(f, shard=b_path.name) for f in comp.findings)
+            shard = None if single else b_path.name
+            all_findings.extend(_serialize_finding(f, shard=shard) for f in comp.findings)
             rec = comparison_record(comp)
-            rec["shard"] = b_path.name
+            if shard is not None:
+                rec["shard"] = shard
             all_records.append(rec)
-        if not hit_limit:
+        else:
             result = ReplayDiffResult(
-                mode="ddk_per_shard",
+                mode="ddk_direct" if single else "ddk_per_shard",
                 table_name=label,
                 base_files=tuple(p.name for p in base_paths),
                 candidate_files=tuple(p.name for p in cand_paths),
@@ -563,7 +534,7 @@ def compare_silver_tables(
                 removed_columns=tuple(sorted(removed_set)),
                 ddk_records=tuple(all_records),
             )
-            assert_no_private_leaks(result.to_dict(), label=f"replay_diff:{label}")
+            result.to_dict()  # Validate the complete record before returning it.
             return result
 
     # Tier 3: Bounded DuckDB aggregate diff fallback (>50M rows, ResourceLimit, or layout change).
@@ -579,13 +550,147 @@ def compare_silver_tables(
         memory_limit=memory_limit,
         threads=threads,
     )
-    assert_no_private_leaks(result.to_dict(), label=f"replay_diff:{label}")
+    result.to_dict()
     return result
+
+
+def _unmatched_rows(base: Sequence[Path], candidate: Sequence[Path]) -> int:
+    """Count missing row occurrences without returning any cell values to the audit."""
+    # With equal row counts, a one-way EXCEPT ALL proves equality in both directions.
+    with open_bounded_duckdb(
+        memory_limit="1GB",
+        max_temp_directory_size=_DUCKDB_MAX_TEMP_DIR_SIZE,
+        preserve_insertion_order=False,
+        spill_prefix="replay_diff_rows_",
+    ) as con:
+        return con.execute(
+            f"SELECT count(*) FROM (SELECT * FROM {_duckdb_source_sql(base)} "
+            f"EXCEPT ALL SELECT * FROM {_duckdb_source_sql(candidate)})"
+        ).fetchone()[0]
+
+
+def _audit_table(name: str, base: Sequence[Path], candidate: Sequence[Path]) -> dict[str, Any]:
+    diff = compare_silver_tables(base, candidate, table_name=name, limits=Tolerance(rows=0))
+    # DDK permits added columns and type widening. A replay must preserve every field.
+    schema = pq.read_schema(base[0])
+    schema_changed = any(not schema.equals(pq.read_schema(p)) for p in (*base[1:], *candidate))
+    unmatched = None
+    if not schema_changed and diff.base_rows == diff.candidate_rows and diff.verdict == "PASS":
+        # Reuse DDK's digests for identical files. Otherwise compare complete rows so
+        # a key substitution or swapped values cannot hide behind unchanged totals.
+        identical = diff.ddk_records and all(
+            r["base"]["sha256"] == r["candidate"]["sha256"] for r in diff.ddk_records
+        )
+        unmatched = 0 if identical else _unmatched_rows(base, candidate)
+    return {
+        "verdict": "PASS" if unmatched == 0 else "FAIL",
+        "mode": diff.mode,
+        "base_rows": diff.base_rows,
+        "candidate_rows": diff.candidate_rows,
+        "schema_changed": schema_changed,
+        "added_columns": list(diff.added_columns),
+        "removed_columns": list(diff.removed_columns),
+        "unmatched_rows": unmatched,
+        "finding_rules": sorted({f["rule"] for f in diff.findings}),
+    }
+
+
+def audit_replay(
+    baseline: Mapping[str, Sequence[Path]],
+    candidate: Mapping[str, Sequence[Path]],
+    *,
+    allow_added_tables: bool = False,
+) -> dict[str, Any]:
+    """Check each baseline table in turn, keeping only relative names and diff metrics."""
+    tables: dict[str, dict[str, Any]] = {}
+    errors: dict[str, str] = {}
+    missing = sorted(baseline.keys() - candidate.keys())
+    added = sorted(candidate.keys() - baseline.keys())
+    for name in sorted(baseline.keys() & candidate.keys()):
+        try:
+            tables[name] = _audit_table(name, baseline[name], candidate[name])
+        except (OSError, ValueError, pa.ArrowException, duckdb.Error) as exc:
+            # Engine error text can contain absolute paths and raw data.
+            errors[name] = type(exc).__name__
+    passed = (
+        bool(tables)
+        and not missing
+        and (allow_added_tables or not added)
+        and not errors
+        and all(t["verdict"] == "PASS" for t in tables.values())
+    )
+    return {
+        "verdict": "PASS" if passed else "FAIL",
+        "tables_compared": len(tables),
+        "missing_tables": missing,
+        "added_tables": added,
+        "allow_added_tables": allow_added_tables,
+        "comparison_errors": errors,
+        "tables": tables,
+    }
+
+
+class _UnsafeReplayPath(Exception):
+    """A replay input would cross a symlink or leave the selected directory."""
+
+
+def _replay_tables(root: Path, shard_pattern: re.Pattern[str]) -> dict[str, list[Path]]:
+    """Check each directory before descending and group shards by relative table path."""
+    if root.is_symlink():
+        raise _UnsafeReplayPath
+    if not root.exists():
+        return {}
+    boundary = root.resolve(strict=True)
+    tables: dict[str, list[Path]] = defaultdict(list)
+    directories = [root]
+    while directories:
+        for path in sorted(directories.pop().iterdir()):
+            mode = path.lstat().st_mode
+            if stat.S_ISLNK(mode):
+                raise _UnsafeReplayPath
+            if stat.S_ISDIR(mode):
+                directories.append(path)
+            elif path.name.endswith(".parquet"):
+                if not stat.S_ISREG(mode) or not path.resolve(strict=True).is_relative_to(boundary):
+                    raise _UnsafeReplayPath
+                rel = path.relative_to(root).as_posix()
+                tables[shard_pattern.sub(r"\1.parquet", rel)].append(path)
+    return tables
+
+
+def audit_replay_directories(
+    baseline_dir: Path,
+    candidate_dir: Path,
+    *,
+    shard_pattern: re.Pattern[str],
+    allow_added_tables: bool = False,
+) -> tuple[list[Path], dict[str, Any]]:
+    """Return the checked candidate files for the blind audit and a path-safe replay report."""
+    candidate: dict[str, list[Path]] = {}
+    try:
+        candidate = _replay_tables(candidate_dir, shard_pattern)
+        baseline = _replay_tables(baseline_dir, shard_pattern)
+    except (_UnsafeReplayPath, OSError, RuntimeError) as exc:
+        reason = (
+            "symlink_or_path_escape_rejected"
+            if isinstance(exc, _UnsafeReplayPath)
+            else "unreadable_replay_path"
+        )
+        report = {"verdict": "FAIL", "tables_compared": 0, "reason": reason}
+    else:
+        report = audit_replay(baseline, candidate, allow_added_tables=allow_added_tables)
+        if report["verdict"] != "PASS":
+            report["reason"] = (
+                "empty_or_missing_baseline" if not baseline else "table_comparison_failed"
+            )
+    return sorted(p for paths in candidate.values() for p in paths), report
 
 
 __all__ = [
     "DDK_MAX_ROWS",
     "ReplayDiffMode",
     "ReplayDiffResult",
+    "audit_replay",
+    "audit_replay_directories",
     "compare_silver_tables",
 ]

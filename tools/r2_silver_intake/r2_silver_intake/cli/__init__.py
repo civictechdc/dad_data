@@ -341,43 +341,6 @@ def derive_category_and_source_group(
     raise ValueError(f"Unrecognized R2 archive key prefix: {r2_key}")
 
 
-def fetch_json_url(
-    url: str,
-    user_agent: str = DEFAULT_USER_AGENT,
-    timeout: int = 60,
-    retries: int = 4,
-) -> Any:
-    """Fetch JSON over HTTPS with an explicit User-Agent and exponential retry backoff."""
-    last_exc: Exception | None = None
-    for attempt in range(retries):
-        req = urllib.request.Request(
-            url,
-            headers={"User-Agent": user_agent, "Accept": "application/json"},
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                return json.loads(resp.read().decode("utf-8"))
-        except (
-            urllib.error.HTTPError,
-            urllib.error.URLError,
-            TimeoutError,
-            json.JSONDecodeError,
-        ) as exc:
-            last_exc = exc
-            if isinstance(exc, urllib.error.HTTPError) and exc.code not in {
-                429,
-                500,
-                502,
-                503,
-                504,
-            }:
-                raise
-            if attempt + 1 < retries:
-                time.sleep(min(2**attempt, 8))
-    assert last_exc is not None
-    raise last_exc
-
-
 def verify_etag_and_size(
     *,
     key: str,

@@ -36,6 +36,23 @@ uv run python -m r2_silver_intake.cli.reconcile_raw_archive --help
 uv run python -m r2_silver_intake.cli.build_raw_invalid_inventory --help
 ```
 
+### Check a replay against a local baseline
+
+```sh
+uv run python -m r2_silver_intake.cli.audit_silver_outputs \
+  --silver-root candidate/silver/v1 --baseline-dir previous/silver/v1 --out audit.json
+```
+
+`--baseline-dir` matches Parquet tables by relative path and groups `__partNNN` shards.
+The audit exits 1 for an empty baseline, a symlink in either tree, a failed comparison,
+a missing or added table, or a change to a schema, row count, key or value.
+Use `--allow-added-tables` for intentional additions. Every baseline table must still
+match. The report lists new tables in `replay_diff.added_tables` in either mode.
+
+For equal-size tables, `unmatched_rows` counts baseline rows missing from the candidate,
+including duplicates. It is null when another check already failed. Omit
+`--baseline-dir` for the usual audit.
+
 ## Tests & lint
 
 ```sh

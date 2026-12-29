@@ -187,21 +187,19 @@ def _resolve_silver_v1_root(silver_v1_root: Path | str) -> Path:
     )
 
 
-def _verify_ddk_catalog_conformance(
+def _build_ddk_catalog_documents(
     contracts: Mapping[str, dict[str, Any]], targets: Sequence[SilverFamilyTarget]
-) -> dict[str, Any]:
-    """Validate Silver ODCS contracts via ``ddk.core`` and ``ddk.conformance`` (fail-closed)."""
-    conformance_mod = importlib.import_module("ddk.conformance")
-    core_mod = importlib.import_module("ddk.core")
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Build the local DDK project and product used to validate Silver contracts."""
     artifacts: dict[str, Any] = {
         "silver-canonical-intake": dict(kind="product", path="silver_canonical_intake.odps.json")
     }
     ports, output_ports = [], []
     for t in targets:
-        cid = str(contracts[t.contract_filename].get("id") or f"urn:eavs-clc:odcs:{t.target_id}")
+        cid = str(contracts[t.contract_filename].get("id") or f"urn:dad-data:odcs:{t.target_id}")
         artifacts[t.alias] = dict(
             kind="dataset",
-            catalogId=f"urn:eavs-clc:silver:dataset:{t.alias}",
+            catalogId=f"urn:dad-data:silver:dataset:{t.alias}",
             path=t.contract_filename,
             object=t.table_name,
             role="derived",
@@ -220,29 +218,40 @@ def _verify_ddk_catalog_conformance(
     product_doc = dict(
         apiVersion="v1.1.0",
         kind="DataProduct",
-        id="urn:eavs-clc:silver:product:canonical-intake",
+        id="urn:dad-data:silver:product:canonical-intake",
         version="1.0.0",
         name="Silver Canonical Intake Product",
+        domain="dad_data",
         status="active",
-        description=dict(purpose="DDK conformance envelope for canonical Silver ODCS contracts."),
+        description=dict(purpose="Validate canonical Silver ODCS contracts with DDK."),
         team=dict(
-            name="eavs_clc maintainers",
-            members=[dict(username="eavs-clc-maintainers", role="owner")],
+            name="dad_data maintainers",
+            members=[dict(username="dad-data-maintainers", role="owner")],
         ),
         outputPorts=output_ports,
     )
     project_doc = dict(
         specVersion="0.1",
         kind="project",
-        id="urn:eavs-clc:silver:project:canonical-intake",
+        id="urn:dad-data:silver:project:canonical-intake",
         version="1.0.0",
         imports={},
         requiredChecks=["core.documents", "core.references", "core.datasets", "core.policies"],
         catalog=dict(
-            id="urn:eavs-clc:silver:catalog:canonical-intake", ports=ports, relationships=[]
+            id="urn:dad-data:silver:catalog:canonical-intake", ports=ports, relationships=[]
         ),
         artifacts=artifacts,
     )
+    return project_doc, product_doc
+
+
+def _verify_ddk_catalog_conformance(
+    contracts: Mapping[str, dict[str, Any]], targets: Sequence[SilverFamilyTarget]
+) -> dict[str, Any]:
+    """Validate Silver ODCS contracts via ``ddk.core`` and ``ddk.conformance`` (fail-closed)."""
+    conformance_mod = importlib.import_module("ddk.conformance")
+    core_mod = importlib.import_module("ddk.core")
+    project_doc, product_doc = _build_ddk_catalog_documents(contracts, targets)
     with tempfile.TemporaryDirectory(prefix="eavs_silver_ddk_conf_") as tmp:
         td = Path(tmp)
         for fname, doc in contracts.items():

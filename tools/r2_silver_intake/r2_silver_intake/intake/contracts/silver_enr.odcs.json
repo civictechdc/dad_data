@@ -1,12 +1,12 @@
 {
   "apiVersion": "v3.2.0",
   "kind": "DataContract",
-  "id": "urn:eavs-clc:odcs:silver_enr",
+  "id": "urn:dad-data:odcs:silver_enr",
   "version": "1.1.0",
   "name": "Silver Canonical Election Night Reporting (ENR)",
   "status": "active",
-  "domain": "election-administration",
-  "dataProduct": "eavs-silver-intake",
+  "domain": "dad_data",
+  "dataProduct": "dad-data-silver-intake",
   "description": {
     "purpose": "Canonical Silver Parquet contract for unified Election Night Reporting (EnhancedVoting JSON, Clarity detail.xml, AZ cdn1.arizona.vote) enforcing non-null provenance/ballot keys, non-negative vote counts, ballot-mode vote-type conservation, and declared source trust tiers."
   },

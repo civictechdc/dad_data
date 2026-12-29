@@ -197,7 +197,7 @@ _FULL_DATE_COL_RE = re.compile(r"^(?:\d{4}[-_/]\d{2}[-_/]\d{2}|\d{1,2}[-_/]\d{1,
 _PURE_NUM_COL_RE = re.compile(r"^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$")
 _SYNTH_COL_RE = re.compile(r"^(?:col_\d+|unnamed:\s*\d+)$", re.IGNORECASE)
 _PURE_INT_ID_RE = re.compile(r"^\d+(?:\.0+)?$")
-_SHARD_NAME_RE = re.compile(r".*__part\d{3,}\.parquet$")
+_SHARD_NAME_RE = re.compile(r"^(.*)__part\d{3,}\.parquet$")
 _JSON_BLOB_MIN_BYTES = 10_240
 _JSON_BLOB_MULTIROW_MAX_ROWS = 500
 _GEOJSON_MAX_NULL_RATIO = 0.05
@@ -928,56 +928,6 @@ def _validate_receipt_payload(
                 "file": rel,
                 "row_count": num_rows,
                 "reason": "exact_platform_row_cliff",
-            }
-        )
-
-
-def _audit_parquet_receipt(
-    *,
-    rel: str,
-    pq_path: Path,
-    visibility: AuditVisibility,
-    require_receipts: bool,
-    parquet_source_keys: set[str],
-    overrides: Sequence[IntakeOverride],
-    p0_failures: list[dict[str, Any]],
-    require_documented_provenance: bool | None = None,
-) -> None:
-    """Compatibility wrapper for direct receipt audit callers."""
-    check_prov_fields = (
-        True if require_documented_provenance is None else bool(require_documented_provenance)
-    )
-    require_receipt_for_prov = (require_documented_provenance is True) or (
-        require_receipts and check_prov_fields
-    )
-    receipt, emitted_private_leak = _load_receipt_payload(
-        rel=rel,
-        pq_path=pq_path,
-        visibility=visibility,
-        require_receipts=require_receipts,
-        p0_failures=p0_failures,
-    )
-    if receipt is not None:
-        dummy_p1: list[dict[str, Any]] = []
-        _validate_receipt_payload(
-            rel=rel,
-            receipt=receipt,
-            emitted_private_leak=emitted_private_leak,
-            visibility=visibility,
-            parquet_source_keys=parquet_source_keys,
-            overrides=overrides,
-            num_rows=0,
-            family=_resolve_family(rel),
-            p0_failures=p0_failures,
-            p1_warnings=dummy_p1,
-            require_documented_provenance=check_prov_fields,
-        )
-    elif require_receipt_for_prov and _requires_documented_provenance_for_rel(rel):
-        p0_failures.append(
-            {
-                "gate": "receipt_missing_documented_provenance",
-                "file": rel,
-                "missing": ["receipt_file"],
             }
         )
 
@@ -2454,6 +2404,8 @@ def _check_cluster_fragmentation_and_dedup(
 def audit_silver_directory(
     silver_root: Path,
     *,
+    baseline_dir: Path | None = None,
+    allow_added_tables: bool = False,
     schema_catalog_path: Path | None = None,
     audit_json_path: Path | None = None,
     sample_size: int = 100,
@@ -2530,7 +2482,20 @@ def audit_silver_directory(
             if ext and fmt and fmt not in ("skipped", "binary", "parquet") and fmt not in ext:
                 ext_mismatch_keys.add(str(r["r2_key"]))
 
-    pq_files = sorted(silver_root.rglob("*.parquet"))
+    replay = None
+    if baseline_dir is None:
+        pq_files = sorted(silver_root.rglob("*.parquet"))
+    else:
+        from r2_silver_intake.intake.replay_diff import audit_replay_directories
+
+        pq_files, replay = audit_replay_directories(
+            baseline_dir,
+            silver_root,
+            shard_pattern=_SHARD_NAME_RE,
+            allow_added_tables=allow_added_tables,
+        )
+        if replay["verdict"] != "PASS":
+            p0_failures.append({"gate": "replay_diff", "reason": replay["reason"]})
 
     def _run_file(pq_path: Path) -> dict[str, Any]:
         return _inspect_one_parquet(
@@ -2615,6 +2580,8 @@ def audit_silver_directory(
         "blind_sample_by_family": dict(Counter(s["family"] for s in blind_sample)),
         "blind_sample": blind_sample,
     }
+    if replay is not None:
+        receipt["replay_diff"] = replay
     assert_no_private_leaks(receipt, label="silver_blind_audit_receipt.json")
     return receipt
 
@@ -2622,6 +2589,16 @@ def audit_silver_directory(
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--silver-root", type=Path, required=True)
+    p.add_argument(
+        "--baseline-dir",
+        type=Path,
+        help="Require the same Silver tables, schemas and rows as the baseline.",
+    )
+    p.add_argument(
+        "--allow-added-tables",
+        action="store_true",
+        help="With --baseline-dir, allow additional candidate tables and report their names.",
+    )
     p.add_argument("--schema-catalog", type=Path, default=None)
     p.add_argument("--audit-json", type=Path, default=None)
     p.add_argument("--out", type=Path, required=True)
@@ -2643,6 +2620,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     receipt = audit_silver_directory(
         args.silver_root,
+        baseline_dir=args.baseline_dir,
+        allow_added_tables=args.allow_added_tables,
         schema_catalog_path=args.schema_catalog,
         audit_json_path=args.audit_json,
         sample_size=args.sample_size,
@@ -2654,22 +2633,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    print(
-        json.dumps(
-            {
-                "verdict": receipt["verdict"],
-                "visibility": receipt["visibility"],
-                "parquets_audited": receipt["parquets_audited"],
-                "p0_failure_count": receipt["p0_failure_count"],
-                "p1_warning_count": receipt["p1_warning_count"],
-                "p1_warning_counts_by_gate": receipt["p1_warning_counts_by_gate"],
-                "blind_sample_by_family": receipt["blind_sample_by_family"],
-                "family_stats": receipt["family_stats"],
-            },
-            indent=2,
-            sort_keys=True,
-        )
+    summary_keys = (
+        "verdict",
+        "visibility",
+        "parquets_audited",
+        "p0_failure_count",
+        "p1_warning_count",
+        "p1_warning_counts_by_gate",
+        "blind_sample_by_family",
+        "family_stats",
     )
+    print(json.dumps({key: receipt[key] for key in summary_keys}, indent=2, sort_keys=True))
     return 0 if receipt["p0_failure_count"] == 0 else 1
 
 

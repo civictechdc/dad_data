@@ -1,12 +1,12 @@
 {
   "apiVersion": "v3.2.0",
   "kind": "DataContract",
-  "id": "urn:eavs-clc:odcs:silver_pdf_reports",
+  "id": "urn:dad-data:odcs:silver_pdf_reports",
   "version": "1.0.0",
   "name": "Silver Canonical Official PDF Reports (Summaries & Extracted Tables)",
   "status": "active",
-  "domain": "election-administration",
-  "dataProduct": "eavs-silver-intake",
+  "domain": "dad_data",
+  "dataProduct": "dad-data-silver-intake",
   "description": {
     "purpose": "Canonical Silver Parquet contract for public-safe official PDF report summaries (*summary*.parquet) and extracted numeric layout/OCR tables (*tables*.parquet) enforcing zero pii_flagged leaks, valid page extraction bounds, non-null extractor metadata, and zero control/replacement-character corruption."
   },

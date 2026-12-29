@@ -1,12 +1,12 @@
 {
   "apiVersion": "v3.2.0",
   "kind": "DataContract",
-  "id": "urn:eavs-clc:odcs:silver_geojson",
+  "id": "urn:dad-data:odcs:silver_geojson",
   "version": "1.1.0",
   "name": "Silver Canonical GeoJSON Features",
   "status": "active",
-  "domain": "civic-geography",
-  "dataProduct": "eavs-silver-intake",
+  "domain": "dad_data",
+  "dataProduct": "dad-data-silver-intake",
   "description": {
     "purpose": "Canonical Silver Parquet contract for flattened GeoJSON/GIS features enforcing non-null provenance, geometry type, and coords_valid flags, P0 rejection of coords_valid = FALSE on non-empty geometry, and strict WGS84 bounding-box invariants whenever coords_valid = TRUE."
   },

@@ -572,12 +572,12 @@ def build_partner_odcs_contract(
     return {
         "apiVersion": ODCS_API_VERSION,
         "kind": "DataContract",
-        "id": f"urn:eavs-clc:odcs:{dataset_id}",
+        "id": f"urn:dad-data:odcs:{dataset_id}",
         "version": ODCS_CONTRACT_VERSION,
-        "name": f"eavs_clc {table_name}",
+        "name": f"dad_data {table_name}",
         "status": "active",
-        "domain": "eavs_clc",
-        "dataProduct": "eavs_clc",
+        "domain": "dad_data",
+        "dataProduct": "dad_data",
         "description": {
             "purpose": description,
             "usage": "Verify Parquet Arrow schema parity under urn:ddk:odcs:arrow-declaration:3.",
