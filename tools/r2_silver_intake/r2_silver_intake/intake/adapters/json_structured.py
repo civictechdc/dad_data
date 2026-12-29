@@ -49,8 +49,8 @@ from r2_silver_intake.intake.adapters.json_wrapper_explode import (
     _maybe_parse_json_cell,
     _scrub_nested_drop_keys,
     _try_unwrap_singleton_row,
-    assert_records_clean,
     select_wrapper_records,
+    structured_cell_drops,
 )
 from r2_silver_intake.intake.oracle import STATE_NAME_TO_ABBR
 from r2_silver_intake.intake.pii_policy import normalize_policy_col_name
@@ -1450,6 +1450,7 @@ def parse_esri_json_to_geojson_df(
     drop_norm = frozenset(normalize_policy_col_name(c) for c in drop_cols if str(c).strip())
 
     features: list[tuple[dict[str, Any], dict[str, Any], dict[str, Any]]] = []
+    geometry_key = "geometry"
 
     nested_fc, nested_meta = _extract_nested_area_feature_collection(obj)
     if nested_fc is not None:
@@ -1515,6 +1516,7 @@ def parse_esri_json_to_geojson_df(
         else:
             socrata_gk = _detect_socrata_geom_key(obj)
             if socrata_gk is not None:
+                geometry_key = socrata_gk
                 for row in obj:
                     if not isinstance(row, dict):
                         continue
@@ -1526,6 +1528,7 @@ def parse_esri_json_to_geojson_df(
         obj,
         [feat for feat, _, _ in features],
         [_esri_geom_to_geojson_raw(geom) for _, _, geom in features],
+        geometry_key=geometry_key,
     )
     rows = [
         _build_geojson_feature_row(
@@ -2006,7 +2009,7 @@ def _extract_tabular_records(
     list_entries: list[tuple[str, list[dict[str, Any]]]] = []
     for k, val in cleaned_obj.items():
         if isinstance(val, list) and val:
-            cand = [r for r in val if isinstance(r, dict)]
+            cand = [r for r in val if isinstance(r, dict) and r]
             if cand and len(cand) >= len(val) // 2:
                 list_entries.append((str(k), cand))
     if len(list_entries) >= 2:
@@ -2053,7 +2056,7 @@ def _extract_tabular_records(
             for ik in ("results", "data", "items", "records", "rows", "bills", "entries"):
                 cand_l = env_v.get(ik)
                 if isinstance(cand_l, list) and cand_l:
-                    dict_l = [r for r in cand_l if isinstance(r, dict)]
+                    dict_l = [r for r in cand_l if isinstance(r, dict) and r]
                     if dict_l and len(dict_l) >= len(cand_l) // 2:
                         inner_list = dict_l
                         break
@@ -2093,13 +2096,8 @@ def _extract_tabular_records(
             return cols, env_rows, False
 
     # 6. Largest arbitrary top-level list[dict]
-    best_list: list[dict[str, Any]] = []
-    for val in cleaned_obj.values():
-        if isinstance(val, list) and len(val) > len(best_list):
-            cand = [r for r in val if isinstance(r, dict)]
-            if cand and len(cand) >= len(val) // 2 and len(cand) > len(best_list):
-                best_list = cand
-    if best_list:
+    if list_entries:
+        best_list = max((rows for _, rows in list_entries), key=len)
         flat_rows = _flatten_row_dicts(best_list, drop_norm=drop_norm)
         unwrapped = _try_unwrap_singleton_row(flat_rows, drop_norm=drop_norm, _depth=_depth)
         if unwrapped is not None:
@@ -2109,7 +2107,7 @@ def _extract_tabular_records(
 
     # 7. Map-of-records dict (e.g. {"006": {"area": "4G", ...}, "007": {...}})
     dict_vals = [(k, v) for k, v in cleaned_obj.items() if isinstance(v, dict) and v]
-    if len(dict_vals) >= 2 and (len(dict_vals) / max(len(cleaned_obj), 1)) >= 0.8:
+    if len(dict_vals) >= 2 and len(dict_vals) >= 0.8 * sum(v != [] for v in cleaned_obj.values()):
         first_keys = set(dict_vals[0][1].keys())
         overlap = sum(1 for _, v in dict_vals[1:10] if set(v.keys()) & first_keys)
         if overlap >= max(1, min(len(dict_vals) - 1, 9) // 2):
@@ -2196,20 +2194,14 @@ def parse_structured_json_table(
     if not records or not raw_cols:
         return annotate_arcgis_truncation(pd.DataFrame(), obj, source_r2_key, 0)
 
-    # Flat row lists already go through the runner's column policy. Unwrapping can expose
-    # additional keys inside nested values that would otherwise become opaque JSON strings.
-    if (
-        isinstance(obj, dict)
-        or len(records) != len(obj)
-        or any(isinstance(v, (dict, list)) for row in records for v in row.values())
-    ):
-        assert_records_clean(records)
-
     if len(records) * len(raw_cols) > MAX_TABLE_CELLS:
         raise ValueError("json_table_exceeds_cell_limit")
+    cell_drops = structured_cell_drops(
+        records, source_r2_key=source_r2_key, source_group=source_group, drop_norm=drop_norm
+    )
     # Build columns directly instead of duplicating every observation as another record dict.
     df = pd.DataFrame(
-        {col: [_serialize_cell(rec.get(col), drop_norm) for rec in records] for col in raw_cols}
+        {col: [_serialize_cell(rec.get(col), cell_drops) for rec in records] for col in raw_cols}
     )
     if len(df) == 1 and reject_oversized_single_row_bytes:
         for col in raw_cols:

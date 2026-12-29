@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import bz2
 import gzip
 import io
 import json
@@ -18,6 +19,7 @@ from r2_silver_intake.cli.normalize_r2_archives import (
     classify_catalog_row_kind,
     run_archive_normalization,
 )
+from r2_silver_intake.cli.normalize_r2_json_and_rescues import run_phase_a_json_structured
 from r2_silver_intake.common import verify_parquet_receipt
 from r2_silver_intake.intake.adapters.archive_unpacker import (
     convert_gis_to_geojson_silver,
@@ -27,7 +29,7 @@ from r2_silver_intake.intake.adapters.archive_unpacker import (
     unpack_openelections_tar_bundle,
     unpack_tabular_zip,
 )
-from r2_silver_intake.intake.adapters.geojson import parse_geojson_features
+from r2_silver_intake.intake.adapters.geojson import parse_geojson_features, validate_state_bbox
 from r2_silver_intake.intake.adapters.json_structured import (
     parse_esri_json_to_geojson_df,
     parse_structured_json_table,
@@ -84,6 +86,59 @@ def test_legiscan_excludes_people_and_metadata_before_counting(tmp_path: Path) -
     assert limited["bills_df"]["bill_id"].tolist() == ["0", "1"]
     assert limited["conservation"]["archive_members_skipped"] == 5000
     assert limited["skipped_members"][-1]["reason"] == "max_members_limit"
+
+
+def test_legiscan_public_names_are_scoped_to_bill_sponsors(tmp_path: Path) -> None:
+    sponsor = {
+        "people_id": 1,
+        "first_name": "Jane",
+        "middle_name": "A.",
+        "last_name": "Legislator",
+    }
+
+    def bill(**extra) -> bytes:
+        return json.dumps({"bill": {"bill_id": 1001, "sponsors": [{**sponsor, **extra}]}}).encode()
+
+    blocked = {
+        f"VA/bill/{n}.json": bill(**{field: "synthetic"})
+        for n, field in enumerate(("ssn", "voter_id", "dob", "res_addr", "mailing_address"), 1002)
+    }
+    blocked.update(
+        {
+            "VA/bill/nested.json": bill(detail={"first_name": "private"}),
+            "VA/bill/person.json": b'{"bill":{"person":{"last_name":"private"}}}',
+            "VA/vote/person.json": b'{"roll_call":{"votes":[{"voter_id":"private"}]}}',
+            "other.json": json.dumps({"records": [{"sponsors": [sponsor]}]}).encode(),
+        }
+    )
+    path = _zip(tmp_path / "legiscan.zip", {"VA/bill/1001.json": bill(), **blocked})
+    result = unpack_json_zip(path, source_r2_key="raw/legiscan/va.zip")
+    assert result["bills_df"]["_source_member"].tolist() == ["VA/bill/1001.json"]
+    assert json.loads(result["bills_df"].loc[0, "sponsors"]) == [sponsor]
+    assert set(result["pii_blocked_members"]) == set(blocked)
+    assert result["other_df"].empty and result["rollcalls_df"].empty
+
+
+def test_json_limit_counts_empty_malformed_and_blocked_members(tmp_path: Path) -> None:
+    invalid = [b"{}", b"{", b'{"ssn":"synthetic"}'] * 5
+    path = _zip(
+        tmp_path / "capped.zip",
+        {
+            "__MACOSX/junk.json": b"{}",
+            "harvest_summary.json": b"{}",
+            "VA/people/1.json": b"{}",
+            **{f"bad{i}.json": raw for i, raw in enumerate(invalid)},
+            **{f"good{i}.json": b'{"id":1}' for i in range(5)},
+        },
+    )
+    result = unpack_json_zip(path, source_r2_key=path.name, max_members=10)
+    assert result["tabular_df"].empty
+    assert result["conservation"]["archive_members_examined"] == 10
+    assert result["conservation"]["archive_members_total"] == 20
+    assert result["conservation"]["archive_members_skipped"] == 20
+    assert result["pii_blocked_members"] == ["bad2.json", "bad5.json", "bad8.json"]
+    skipped = result["skipped_members"]
+    assert [s["reason"] == "max_members_limit" for s in skipped] == [False] * 10 + [True] * 10
 
 
 @pytest.mark.parametrize("inner_gzip", [False, True])
@@ -162,6 +217,111 @@ def test_tar_ignores_documents_binary_and_inconsistent_lines(tmp_path: Path) -> 
     assert result["tabular_df"]["_source_member"].tolist() == ["good.csv"]
 
 
+def test_tar_records_parse_failures_and_keeps_good_siblings(tmp_path: Path) -> None:
+    csv = b"precinct,office,votes\n001,Mayor,10\n"
+    corrupt = {
+        "ragged.csv": csv + b"002,Mayor,2,extra,columns\n",
+        "bad.xlsx": b"PK\x03\x04xl/workbook.xml",
+        "missing.xlsx": _zip(tmp_path / "missing.zip", {"xl/workbook.xml": b""}).read_bytes(),
+        "broken.xlsx": _zip(
+            tmp_path / "broken.zip", {"xl/workbook.xml": b"", "[Content_Types].xml": b"bad"}
+        ).read_bytes(),
+        "bad.xls": b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1bad",
+        "bad.parquet": b"PAR1broken",
+        "bad.csv.gz": gzip.compress(csv)[:-6],
+    }
+    path = _tar(tmp_path / "mixed.tar.gz", {**corrupt, "good.csv": csv})
+    result = unpack_openelections_tar_bundle(path, source_r2_key=path.name)
+    assert result["members_ingested"] == 1
+    assert result["tabular_df"]["_source_member"].tolist() == ["good.csv"]
+    assert result["tabular_df"]["precinct"].tolist() == ["001"]
+    assert not result["pii_blocked_members"]
+    reasons = {s["member"]: s["reason"] for s in result["skipped_members"]}
+    assert set(reasons) == set(corrupt)
+    assert all(r.startswith("parse_error:") for r in reasons.values())
+
+
+def test_tar_uses_signatures_for_shortened_names_and_mislabeled_text(tmp_path: Path) -> None:
+    csv = "precinct,office,votes\n001,José Peña – Mayor,10\n".encode("cp1252")
+    parquet = pd.DataFrame({"precinct": ["003"], "votes": [19]}).to_parquet(index=False)
+    book = _workbook()
+    members = {
+        "a" * 98 + ".c": csv,
+        "b" * 94 + ".csv.g": gzip.compress(csv),
+        "c" * 94 + ".csv.b": bz2.compress(csv),
+        "d" * 95 + ".parq": parquet,
+        "e" * 96 + ".xls": book,
+        "f" * 100: book,
+        "data.xlsm": book,
+        "misnamed.xlsx": csv,
+    }
+    path = _tar(tmp_path / "partial.tar.gz", members)
+    result = unpack_openelections_tar_bundle(path, source_r2_key=path.name)
+    df = result["tabular_df"]
+    assert df["_source_member"].tolist() == list(members)
+    assert df["precinct"].tolist() == ["001"] * 3 + ["003"] + ["007"] * 3 + ["001"]
+    assert df.loc[df["precinct"] == "001", "office"].tolist() == ["José Peña – Mayor"] * 4
+
+
+def test_tar_ignored_documents_charge_only_the_stream_budget(tmp_path: Path) -> None:
+    csv = b"precinct,office,votes\n001,Mayor,10\n"
+    docs = {"notes.pdf": b"x" * 256, "p" * 100: b"%PDF" + b"x" * 256}
+    path = _tar(tmp_path / "budget.tar.gz", {**docs, "good.csv": csv})
+    cap = sum(map(len, docs.values())) + len(csv)
+    result = unpack_openelections_tar_bundle(
+        path, source_r2_key=path.name, max_member_bytes=len(csv), max_total_bytes=cap
+    )
+    assert result["tabular_df"]["precinct"].tolist() == ["001"]
+    for member_limit, total_limit in ((len(csv) - 1, cap), (len(csv), cap - 1)):
+        with pytest.raises(ValueError, match="decompression_limit_exceeded"):
+            unpack_openelections_tar_bundle(
+                path,
+                source_r2_key=path.name,
+                max_member_bytes=member_limit,
+                max_total_bytes=total_limit,
+            )
+
+
+def test_failed_tar_parse_still_charges_inner_expansion(tmp_path: Path) -> None:
+    raw = b"precinct,office,votes\n" + b"001,Mayor,10\n" * 100 + b"002,Mayor,2,extra,columns\n"
+    path = _tar(
+        tmp_path / "budget.tar.gz",
+        {"bad.csv.gz": gzip.compress(raw), "next.csv": b"county,votes\nAda,7\n"},
+    )
+    with pytest.raises(ValueError, match="decompression_limit_exceeded"):
+        unpack_openelections_tar_bundle(path, source_r2_key=path.name, max_total_bytes=len(raw))
+
+
+@pytest.mark.parametrize("kind", ["tar", "zip"])
+def test_parquet_checks_parent_keys_and_removes_audit_fields(tmp_path: Path, kind: str) -> None:
+    good = pd.DataFrame(
+        {
+            "precinct": ["007"],
+            "created_user": ["private"],
+            "info": [{"code": "AA", "editor": "private"}],
+        }
+    )
+    private = pd.DataFrame({"detail": [{"voter_id": {"code": "synthetic"}}]})
+    dotted = pd.DataFrame({"detail": [{"voter.id": "synthetic"}]})
+    members = {
+        "good.parquet": good.to_parquet(index=False),
+        "private.parquet": private.to_parquet(index=False),
+        "dotted.parquet": dotted.to_parquet(index=False),
+    }
+    if kind == "tar":
+        path = _tar(tmp_path / "tables.tar.gz", members)
+        result = unpack_openelections_tar_bundle(path, source_r2_key=path.name)
+    else:
+        path = _zip(tmp_path / "tables.zip", members)
+        result = unpack_tabular_zip(path, source_r2_key=path.name)
+    assert result["pii_blocked_members"] == ["private.parquet", "dotted.parquet"]
+    df = result["tabular_df"]
+    assert df["_source_member"].tolist() == ["good.parquet"]
+    assert df["precinct"].tolist() == ["007"]
+    assert "created_user" not in df
+    assert json.loads(df.loc[0, "info"]) == {"code": "AA"}
+
+
 def test_embedded_workbook_and_parquet_keep_codes_and_block_private_rows(tmp_path: Path) -> None:
     good = pd.DataFrame({"precinct": ["003"], "office": ["Judge"], "votes": [7]})
     files = {
@@ -221,8 +381,57 @@ def test_crs_precedence_wgs84_passthrough_and_coordinate_guards(parse) -> None:
         ],
     }
     df = parse(fc, source_r2_key="raw/nm/points.json")
-    assert df["coords_valid"].tolist() == [False, False, True]
+    assert df["coords_valid"].tolist() == [False, True, True]
     assert json.loads(df.loc[0, "geometry_json"])["coordinates"] == [417498, 40648]
+    assert validate_state_bbox(df)["reason"] == "out_of_us_bbox"
+
+
+@pytest.mark.parametrize("ext", ["geojson", "kml"])
+def test_one_out_of_us_typo_stays_visible_without_failing_wgs84(tmp_path: Path, ext: str) -> None:
+    points = [[-104.99, 39.74]] * 9 + [[104.99, 39.74]]
+    path = tmp_path / f"points.{ext}"
+    if ext == "geojson":
+        payload = json.dumps(
+            {"type": "FeatureCollection", "features": [_feature(p) for p in points]}
+        )
+    else:
+        placemarks = "".join(
+            f"<Placemark><Point><coordinates>{x},{y}</coordinates></Point></Placemark>"
+            for x, y in points
+        )
+        payload = (
+            f'<kml xmlns="http://www.opengis.net/kml/2.2"><Document>{placemarks}</Document></kml>'
+        )
+    path.write_text(payload, encoding="utf-8")
+    df = convert_gis_to_geojson_silver(path, source_r2_key="raw/co/" + path.name)
+    assert len(df) == 10 and df["coords_valid"].all()
+    check = validate_state_bbox(df, state_abbr="CO")
+    assert check["valid"] and check["out_of_us_rows"] == 1
+    assert check["sample_out_of_us"][0]["lon_min"] == pytest.approx(104.99)
+    assert not validate_state_bbox(df.tail(4), state_abbr="CO")["valid"]
+
+
+@pytest.mark.parametrize(
+    "declaration", [{"spatialReference": {"wkid": 2264}}, {"crs": "EPSG:2264"}]
+)
+def test_socrata_geometry_overrides_row_crs_and_ignores_list_sidecar(
+    tmp_path: Path, declaration: dict
+) -> None:
+    point = {"type": "Point", "coordinates": [417498, 40648]}
+    rows = [
+        {"id": "1", "the_geom": {**point, **declaration}, "crs": "EPSG:4326"},
+        {"id": "2", "the_geom": point},
+    ]
+    path = tmp_path / "sites.json"
+    path.write_text(json.dumps(rows), encoding="utf-8")
+    path.with_suffix(".prj").write_bytes(b"EPSG:2264")
+    for df in (
+        parse_esri_json_to_geojson_df(rows, source_r2_key=path.name),
+        convert_gis_to_geojson_silver(path, source_r2_key=path.name),
+    ):
+        assert df["coords_valid"].tolist() == [True, False]
+        assert df.loc[0, "centroid_lon"] == pytest.approx(-84.2070027, abs=1e-5)
+        assert json.loads(df.loc[1, "geometry_json"]) == point
 
 
 def test_prj_wkt_sidecar_is_bounded_and_scoped_to_same_stem(tmp_path: Path) -> None:
@@ -239,10 +448,13 @@ def test_prj_wkt_sidecar_is_bounded_and_scoped_to_same_stem(tmp_path: Path) -> N
         'PARAMETER["false_easting",2000000.00261667],PARAMETER["false_northing",0],'
         'UNIT["US survey foot",0.304800609601219],AUTHORITY["EPSG","2264"]]'
     )
-    path.with_suffix(".prj").write_text(wkt, encoding="utf-8")
+    path.with_suffix(".prj").write_bytes(wkt.replace(" / ", " – ").encode("cp1252"))
     df = convert_gis_to_geojson_silver(path, source_r2_key=path.name)
     assert df.loc[0, "lon_min"] == pytest.approx(-84.2070027, abs=1e-5)
     assert df.loc[0, "coords_valid"]
+    path.with_suffix(".prj").write_bytes(gzip.compress(b"x" * 65537))
+    with pytest.raises(ValueError, match="prj"):
+        convert_gis_to_geojson_silver(path, source_r2_key=path.name)
     path.with_suffix(".prj").write_bytes(b"x" * 65537)
     with pytest.raises(ValueError, match="prj"):
         convert_gis_to_geojson_silver(path, source_r2_key=path.name)
@@ -336,8 +548,104 @@ def test_scalar_config_and_real_empty_results_stay_distinct() -> None:
     df = parse_structured_json_table(config, source_r2_key="appConfig.json")
     assert len(df) == 1 and df.loc[0, "version"] == "1.0"
     assert json.loads(df.loc[0, "flags"]) == {"a": True}
-    empty = {"results": [], "referencedYears": [{"year": 2024}]}
-    assert parse_structured_json_table(empty, source_r2_key="raw/query.json").empty
+    for key in ("referencedYears", "metadata"):
+        empty = {"results": [], key: [{"year": 2024}]}
+        assert parse_structured_json_table(empty, source_r2_key="raw/query.json").empty
+
+
+@pytest.mark.parametrize("gap", [None, {}])
+def test_sparse_wrapper_still_beats_two_metadata_rows(gap) -> None:
+    rows = [{"county": str(i)} for i in range(500)]
+    payload = {"items": [{"year": 2022}, {"year": 2024}], "results": [gap, *rows]}
+    df = parse_structured_json_table(payload, source_r2_key="raw/query.json")
+    assert df["county"].tolist() == [row["county"] for row in rows]
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_empty_named_table_does_not_hide_state_partitions(nested: bool) -> None:
+    states = {"NC": [{}, {"county": "Wake"}], "VA": [None, {"county": "Fairfax"}]}
+    siblings = (
+        {"states": {st: {"results": rows} for st, rows in states.items()}} if nested else states
+    )
+    df = parse_structured_json_table({"results": [], **siblings}, source_r2_key="raw/query.json")
+    assert df["county"].tolist() == ["Wake", "Fairfax"]
+    assert df["partition_key"].tolist() == ["NC", "VA"]
+
+
+def test_empty_named_table_allows_unnamed_lists_and_maps() -> None:
+    states = {"NC": {"county": "Wake"}, "VA": {"county": "Fairfax"}}
+    for siblings in (states, {"filingRows": list(states.values())}):
+        df = parse_structured_json_table({"results": [], **siblings}, source_r2_key="query.json")
+        assert df["county"].tolist() == ["Wake", "Fairfax"]
+        if siblings == states:
+            assert df["record_key"].tolist() == list(states)
+
+
+def test_phase_a_classifies_then_scrubs_wrapped_polling_places(tmp_path: Path) -> None:
+    record = {
+        "location": "Library",
+        "street_address": "1 Public Plaza",
+        "phone": "office",
+        "email": "clerk@example.org",
+        "created_user": "private_account",
+        "user_ip": "192.0.2.1",
+        "detail": {"editor": "private_editor", "created_user": "private_account", "floor": 2},
+    }
+    raw = json.dumps({"results": [record]}).encode()
+    key = "raw/core-and-tier-a/sites.json"
+    (tmp_path / "sites.json").write_bytes(raw)
+    first = parse_structured_json_table(raw, source_r2_key=key, source_group="polling_places")
+    assert {"street_address", "created_user", "user_ip"} <= set(first)
+    row = {
+        "r2_key": key,
+        "source_group": "polling_places",
+        "stored_bytes": len(raw),
+        "route": "json_tabular",
+        "license_class": "open_academic_civic",
+    }
+    report = run_phase_a_json_structured(
+        [row],
+        client=None,
+        stage_dir=tmp_path / "stage",
+        eavs_data_dir=tmp_path,
+        max_bytes=1024,
+        upload=False,
+        keep_local=True,
+        resume=False,
+        extra_quarantine={},
+    )
+    assert report["processed_tabular_files"] == 1, report
+    [path] = (tmp_path / "stage/silver/v1/tabular").glob("*.parquet")
+    df = pd.read_parquet(path)
+    assert set(verify_parquet_receipt(path)["extra_meta"]["pii_dropped_cols"]) == {
+        "created_user",
+        "user_ip",
+    }
+    assert {"created_user", "user_ip"}.isdisjoint(df)
+    assert json.loads(df.loc[0, "detail"]) == {"floor": 2}
+    assert {record[k] for k in ("street_address", "email", "phone")} <= set(df.iloc[0])
+    with pytest.raises(ValueError, match="PII|pii"):
+        parse_structured_json_table(raw, source_r2_key=key)
+
+
+@pytest.mark.parametrize("field", ["ssn", "voter_name", "dob"])
+@pytest.mark.parametrize("jsonl", [False, True])
+def test_flat_json_rejects_personal_fields(field: str, jsonl: bool) -> None:
+    rows = [{"county": "Ada"}, {"county": "Wake", field: "synthetic"}]
+    raw = "\n".join(map(json.dumps, rows)).encode() if jsonl else rows
+    with pytest.raises(ValueError, match=field):
+        parse_structured_json_table(
+            raw, source_r2_key="raw/test.jsonl" if jsonl else "raw/test.json"
+        )
+
+
+def test_nested_only_audit_key_cannot_escape_in_a_serialized_cell() -> None:
+    record = {"id": "007", "item": {"unit": 5, "editor": "private_editor"}}
+    df = parse_structured_json_table([record], source_r2_key="raw/file.json")
+    assert json.loads(df.loc[0, "item"]) == {"unit": 5}
+    record["item"]["ssn"] = "synthetic"
+    with pytest.raises(ValueError, match="ssn"):
+        parse_structured_json_table([record], source_r2_key="raw/file.json", drop_cols=["editor"])
 
 
 @pytest.mark.parametrize("field", ["voter_name", "dob", "ssn"])
@@ -393,7 +701,7 @@ def test_nested_xlsx_cannot_escape_or_bypass_archive_budget(tmp_path: Path) -> N
         unpack_json_zip(path, source_r2_key=path.name, max_total_bytes=1024)
 
 
-def _run_local_archive(path: Path) -> tuple[pd.DataFrame, dict]:
+def _archive_report(path: Path) -> dict:
     stage = path.parent / "stage"
     row = {
         "r2_key": f"raw/core-and-tier-a/{path.name}",
@@ -403,16 +711,36 @@ def _run_local_archive(path: Path) -> tuple[pd.DataFrame, dict]:
         "license_class": "open_academic_civic",
         "route": "unmapped",
     }
-    report = run_archive_normalization(
+    return run_archive_normalization(
         [row],
         client=None,
         stage_dir=stage,
         eavs_data_dir=path.parent,
         min_free_gib=0.1,
     )
+
+
+def _run_local_archive(path: Path) -> tuple[pd.DataFrame, dict]:
+    report = _archive_report(path)
+    stage = path.parent / "stage"
     assert report["summary"]["total_silver_parquets"] == 1, report
     [parquet] = (stage / "silver/v1/tabular").glob("*.parquet")
     return pd.read_parquet(parquet), verify_parquet_receipt(parquet)["extra_meta"]
+
+
+@pytest.mark.parametrize(
+    "name,reason", [("notes.pdf", "empty_tar"), ("results.csv", "pii_col_gate")]
+)
+def test_empty_tar_report_preserves_counts_and_refusals(
+    tmp_path: Path, name: str, reason: str
+) -> None:
+    path = _tar(tmp_path / "county.tar.gz", {name: b"precinct,ssn,votes\n001,synthetic,7\n"})
+    report = _archive_report(path)
+    assert report["summary"]["total_silver_parquets"] == 0
+    [skip] = report["skipped_sample"]
+    assert skip["kind"] == "tar" and skip["reason"] == reason
+    assert skip["archive_members_ingested"] == 0
+    assert skip["archive_members_skipped"] == 1
 
 
 def test_unmapped_tar_reaches_silver_receipt_once(tmp_path: Path) -> None:

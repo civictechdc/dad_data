@@ -1742,10 +1742,9 @@ def _process_one_archive(
                         "r2_key": rk,
                         "kind": kind,
                         "status": "skipped",
-                        "reason": (
-                            "pii_col_gate" if ores["pii_blocked_members"] else "empty_oe_tar"
-                        ),
-                        "pii_blocked_count": len(ores["pii_blocked_members"]),
+                        "reason": "pii_col_gate" if pii_blocked_members else f"empty_{kind}",
+                        "pii_blocked_count": len(pii_blocked_members),
+                        **common_extra_meta,
                     }
                 art = _emit_tabular_parquet(
                     oe_df,
@@ -2524,14 +2523,12 @@ def run_archive_normalization(
             for fam, art in res.get("outputs") or ():
                 artifacts_by_family.setdefault(fam, []).append(art)
         else:
-            skipped.append(
-                {
-                    "r2_key": str(res.get("r2_key") or ""),
-                    "kind": str(res.get("kind") or ""),
-                    "zip_class": str(res.get("zip_class") or ""),
-                    "reason": sanitize_preview_text(str(res.get("reason") or "skipped")),
-                }
-            )
+            skip = {k: str(res.get(k) or "") for k in ("r2_key", "kind", "zip_class")}
+            skip["reason"] = sanitize_preview_text(str(res.get("reason") or "skipped"))
+            for key, value in res.items():
+                if key.startswith(("archive_members_", "remap")):
+                    skip[key] = value
+            skipped.append(skip)
 
         if done == 1 or done % 10 == 0 or done == total:
             print(

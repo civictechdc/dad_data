@@ -594,13 +594,8 @@ def _build_geojson_feature_row(
         lon_min, lon_max = min(lons), max(lons)
         lat_min, lat_max = min(lats), max(lats)
         c_lon, c_lat = compute_antimeridian_safe_centroid(lons, lats)
-        # A US facility point must land in the country or its territories. A regional
-        # polygon can span multiple disjoint boxes, so validate its extent separately.
-        valid = (
-            _bbox_in_state(lon_min, lat_min, lon_max, lat_max, "")
-            if gtype == "Point"
-            else -180 <= lon_min <= lon_max <= 180 and -90 <= lat_min <= lat_max <= 90
-        )
+        # validate_state_bbox checks geographic coverage across the whole dataset.
+        valid = -180 <= lon_min <= lon_max <= 180 and -90 <= lat_min <= lat_max <= 90
     else:
         gtype = ""
         lon_min = lat_min = lon_max = lat_max = c_lon = c_lat = None

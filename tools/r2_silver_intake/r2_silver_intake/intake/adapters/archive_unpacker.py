@@ -32,10 +32,12 @@ import zipfile
 import zlib
 
 import pandas as pd
+from python_calamine import CalamineError
 
 from r2_silver_intake.common import assert_entity_grain_pii_clean
 from r2_silver_intake.compression_utils import (
     DEFAULT_MAX_DECOMPRESSED_BYTES,
+    CorruptCompressedStreamError,
     decompress_member_bytes,
 )
 from r2_silver_intake.intake.adapters.archive_member_rules import (
@@ -45,6 +47,7 @@ from r2_silver_intake.intake.adapters.archive_member_rules import (
     MAX_JSON_MEMBERS,
     ArchiveXmlVotes,
     JsonPartition,
+    TarMemberBudget,
     ZipMemberBudget,
     _classify_json_member_partition,
     _copy_stream_bounded,
@@ -61,6 +64,7 @@ from r2_silver_intake.intake.adapters.archive_member_rules import (
     read_bounded_path,
     read_member_parquet,
     read_tar_tables,
+    sniff_member_format_by_magic,
     tar_member_kind,
     validate_member_name,
 )
@@ -102,7 +106,6 @@ from r2_silver_intake.intake.adapters.enr import (
 )
 from r2_silver_intake.intake.adapters.geojson import (
     GEOJSON_FEATURES_COLUMNS,
-    _bbox_in_state,
     _iter_geom_coords,
     compute_antimeridian_safe_centroid,
     extract_source_crs_from_meta,
@@ -124,6 +127,7 @@ from r2_silver_intake.intake.adapters.json_structured import (
 )
 from r2_silver_intake.intake.adapters.json_wrapper_explode import (
     MAX_TABLE_CELLS,
+    JsonPiiError,
     assert_records_clean,
     select_wrapper_records,
 )
@@ -2046,10 +2050,6 @@ def _convert_single_gis_file_duckdb(
                         part_df.at[ridx, "geometry_type"] = ""
                         part_df.at[ridx, "coords_valid"] = False
                         continue
-                    if part_df.at[ridx, "geometry_type"] == "Point" and not _bbox_in_state(
-                        lo0, part_df.at[ridx, "lat_min"], lo1, part_df.at[ridx, "lat_max"], ""
-                    ):
-                        part_df.at[ridx, "coords_valid"] = False
                     if (float(lo1) - float(lo0)) > 180.0:
                         gjson = part_df.at[ridx, "geometry_json"]
                         try:
@@ -2074,7 +2074,7 @@ def _convert_single_gis_file_duckdb(
 
 
 def _parse_archive_features(
-    obj: dict[str, Any], source_r2_key: str, source_sha256: str
+    obj: dict[str, Any] | list[Any], source_r2_key: str, source_sha256: str
 ) -> pd.DataFrame:
     keys = extract_json_property_keys(obj)
     dropped = [k for k in keys if normalize_col_name(k) in _GIS_AUDIT_STRIP_COLS]
@@ -2085,7 +2085,7 @@ def _parse_archive_features(
     assert_entity_grain_pii_clean(
         pd.DataFrame(columns=kept), entity_grain="public_facility", context=source_r2_key
     )
-    if obj.get("type") == "FeatureCollection":
+    if isinstance(obj, dict) and obj.get("type") == "FeatureCollection":
         if dropped:
             obj = {
                 **obj,
@@ -2131,6 +2131,8 @@ def convert_gis_to_geojson_silver(
     if low.endswith((".geojson", ".geojson.gz", ".json", ".json.gz")):
         raw = read_bounded_path(p)
         obj = json.loads(raw.decode("utf-8-sig", errors="replace"))
+        if not isinstance(obj, (dict, list)):
+            raise ValueError("expected_geojson_object_or_feature_list")
         obj = with_local_prj(obj, p)
         return _parse_archive_features(obj, source_r2_key, source_sha256)
 
@@ -2241,45 +2243,6 @@ def convert_gis_to_geojson_silver(
         source_sha256=source_sha256,
         layer_name=layer_name,
     )
-
-
-def sniff_member_format_by_magic(data: bytes, member_name: str = "") -> str:
-    """Detect archive member format using magic bytes when POSIX 100-char names truncate extensions.
-
-    Returns one of: ``parquet``, ``xlsx``, ``xls``, ``zip``, ``pdf``, ``gzip``, ``bz2``,
-    ``geojson``, ``json``, ``xml``, ``text``, or ``binary``.
-    """
-    head = data[:65_536]
-    if head[:4] == b"PAR1":
-        return "parquet"
-    if head[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
-        return "xls"
-    if head[:4] == b"%PDF":
-        return "pdf"
-    if head[:2] == b"\x1f\x8b":
-        return "gzip"
-    if head[:3] == b"BZh":
-        return "bz2"
-    if head[:4] in (b"PK\x03\x04", b"PK00"):
-        low_name = (member_name or "").lower()
-        if low_name.endswith(".xlsx") or b"xl/workbook" in data[:16_384] or b"xl/" in data[:16_384]:
-            return "xlsx"
-        return "zip"
-    if not head.strip():
-        return "binary"
-    # Check UTF-8/UTF-16/ASCII text content.
-    try:
-        text = decode_text_bytes(head)
-    except ValueError:
-        return "binary"
-    stripped = text.lstrip()
-    if stripped.startswith("{") or stripped.startswith("["):
-        if '"FeatureCollection"' in stripped[:2048] or '"Topology"' in stripped[:2048]:
-            return "geojson"
-        return "json"
-    if stripped.startswith("<?xml") or stripped.startswith("<"):
-        return "xml"
-    return "text"
 
 
 def detect_fixed_width_colspecs(
@@ -3911,7 +3874,9 @@ def unpack_tabular_zip(
                         )
 
                 if base.endswith(".parquet") or magic_fmt == "parquet":
-                    pq_df, expanded = read_member_parquet(tmp_member, max_bytes=cap)
+                    pq_df, expanded = read_member_parquet(
+                        tmp_member, max_bytes=cap, source_r2_key=source_r2_key, member_name=name
+                    )
                     budget.charge_expansion(info, expanded)
                     clean_pq, dropped_pq, reason_pq = _prepare_clean_tabular_df(
                         pq_df,
@@ -4215,22 +4180,6 @@ def _flatten_json_record(obj: dict[str, Any]) -> dict[str, str]:
     return out
 
 
-def _collect_nested_dict_keys(val: Any, out: set[str]) -> None:
-    """Collect stringified keys from any nested dicts inside ``val`` iteratively."""
-    stack = [val]
-    while stack:
-        cur = stack.pop()
-        if isinstance(cur, dict):
-            for k, v in cur.items():
-                out.add(str(k))
-                if isinstance(v, (dict, list)):
-                    stack.append(v)
-        elif isinstance(cur, list):
-            for item in cur:
-                if isinstance(item, (dict, list)):
-                    stack.append(item)
-
-
 def _is_adjacency_graph_dict(obj: Any) -> bool:
     """Return True for DRA2020-style ``{node_id: [neighbor_id, ...]}`` adjacency dicts."""
     if not isinstance(obj, dict) or len(obj) < 50:
@@ -4269,6 +4218,7 @@ def unpack_json_zip(
     skipped_members: list[dict[str, str]] = []
     people_filtered = 0
     members_total = 0
+    members_examined = 0
     members_ingested = 0
 
     with (
@@ -4290,9 +4240,10 @@ def unpack_json_zip(
                 people_filtered += 1
                 continue
             members_total += 1
-            if max_members and max_members > 0 and members_ingested >= max_members:
+            if max_members is not None and members_examined >= max_members:
                 skipped_members.append({"member": name, "reason": "max_members_limit"})
                 continue
+            members_examined += 1
             try:
                 raw = budget.read(zf, name)
             except (OSError, zipfile.BadZipFile) as exc:
@@ -4361,16 +4312,10 @@ def unpack_json_zip(
             member_blocked_reason = ""
             if isinstance(obj, dict) and _is_adjacency_graph_dict(obj):
                 part_name = "other"
-                top_keys = [str(k) for k in obj]
-                top_key_set = set(top_keys)
-                nested_keys: set[str] = set()
-                for v in obj.values():
-                    if isinstance(v, (dict, list)):
-                        _collect_nested_dict_keys(v, nested_keys)
-                extra_keys = sorted(nested_keys - top_key_set)
-                key_pii = detect_pii_columns(top_keys + extra_keys, entity_grain="voter_aggregate")
-                if key_pii:
-                    member_blocked_reason = f"pii_col_gate:{','.join(key_pii[:3])}"
+                try:
+                    assert_records_clean([obj])
+                except JsonPiiError as exc:
+                    member_blocked_reason = exc.reason
                 else:
                     for k, v in obj.items():
                         row = {
@@ -4392,8 +4337,8 @@ def unpack_json_zip(
                 elif isinstance(obj, list):
                     records = [r for r in obj if isinstance(r, dict)]
                 try:
-                    assert_records_clean(records)
-                except ValueError:
+                    assert_records_clean(records, legiscan=part_name in ("bills", "rollcalls"))
+                except JsonPiiError:
                     pii_blocked.append(name)
                     skipped_members.append({"member": name, "reason": "pii_col_gate"})
                     continue
@@ -4401,10 +4346,6 @@ def unpack_json_zip(
                     flat = _flatten_json_record(rec)
                     if not flat:
                         continue
-                    pii_hits = detect_pii_columns(list(flat.keys()), entity_grain="voter_aggregate")
-                    if pii_hits:
-                        member_blocked_reason = f"pii_col_gate:{','.join(pii_hits[:3])}"
-                        break
                     if any(_SSN_VALUE_RE.search(v) for v in flat.values() if v):
                         member_blocked_reason = "pii_ssn_value_gate"
                         break
@@ -4454,6 +4395,7 @@ def unpack_json_zip(
 
     counts = {
         "archive_members_total": members_total,
+        "archive_members_examined": members_examined,
         "archive_members_ingested": members_ingested,
         "archive_members_skipped": len(skipped_members),
         "people_filtered_count": people_filtered,
@@ -6116,6 +6058,7 @@ def unpack_openelections_tar_bundle(
     source_sha256: str = "",
     source_trust: str = "open_academic_civic",
     max_total_bytes: int = MAX_TAR_BUNDLE_TOTAL_BYTES,
+    max_member_bytes: int = MAX_TAR_MEMBER_BYTES,
 ) -> dict[str, Any]:
     """Read compact tabular tars, including OpenElections bundles and truncated names.
 
@@ -6141,9 +6084,11 @@ def unpack_openelections_tar_bundle(
             name = member.name
             _validate_archive_member_path(td_root, name)
             # A compressed tar has to expand past skipped files too.
-            cap = min(MAX_TAR_MEMBER_BYTES, max_total_bytes - cumulative_bytes)
-            if member.size > cap:
-                raise ValueError(f"decompression_limit_exceeded({name}): {member.size} > {cap}")
+            remaining = max_total_bytes - cumulative_bytes
+            if member.size > remaining:
+                raise ValueError(
+                    f"decompression_limit_exceeded({name}): {member.size} > {remaining}"
+                )
             cumulative_bytes += member.size
             if is_macos_junk_member(name):
                 continue
@@ -6155,21 +6100,46 @@ def unpack_openelections_tar_bundle(
                 pii_blocked.append(name)
                 skipped_members.append({"member": name, "reason": "pii_member_gate"})
                 continue
+            budget = TarMemberBudget(min(MAX_TAR_MEMBER_BYTES, max_member_bytes, remaining))
             fh = tf.extractfile(member)
             if fh is None:
-                raise ValueError("tar_member_unreadable")
+                skipped_members.append({"member": name, "reason": "tar_member_unreadable"})
+                continue
             try:
                 with fh:
-                    sheets, expanded = read_tar_tables(
-                        fh, kind=kind, name=name, size=member.size, scratch=td_root, cap=cap
+                    sheets = read_tar_tables(
+                        fh,
+                        kind=kind,
+                        name=name,
+                        size=member.size,
+                        scratch=td_root,
+                        budget=budget,
+                        source_r2_key=source_r2_key,
                     )
-            except ValueError as exc:
-                if not str(exc).startswith("pii_"):
+            except (
+                ValueError,
+                zipfile.BadZipFile,
+                CalamineError,
+                CorruptCompressedStreamError,
+            ) as exc:
+                # ArrowInvalid and UnicodeDecodeError are ValueError subclasses.
+                detail = str(exc)
+                if (
+                    detail.startswith(
+                        ("decompression_limit_exceeded", "Unsafe archive member path")
+                    )
+                    or "cell_limit" in detail
+                    or "zip bomb" in detail.lower().replace("_", " ")
+                ):
                     raise
-                pii_blocked.append(name)
-                skipped_members.append({"member": name, "reason": "pii_col_gate"})
+                reason = f"parse_error:{type(exc).__name__}"
+                if detail.startswith("pii_"):
+                    pii_blocked.append(name)
+                    reason = "pii_col_gate"
+                skipped_members.append({"member": name, "reason": reason})
                 continue
-            cumulative_bytes += max(0, expanded - member.size)
+            finally:
+                cumulative_bytes += max(0, budget.expanded - member.size)
             member_frames = []
             reason = ""
             for sheet, frame in sheets.items():

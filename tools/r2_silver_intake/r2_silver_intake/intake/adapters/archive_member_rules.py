@@ -35,7 +35,7 @@ from r2_silver_intake.intake.adapters.tabular import (
     read_csv_text_strict,
     read_excel_workbook_calamine,
 )
-from r2_silver_intake.intake.json_pii_scan import detect_json_pii_key_hits
+from r2_silver_intake.intake.pii_policy import classify_pii_columns
 
 MAX_JSON_MEMBERS = 100_000
 MAX_ARCHIVE_BYTES = 1024 * 1024 * 1024
@@ -267,16 +267,20 @@ def check_workbook_members(path: Path, *, max_bytes: int) -> int:
     total = 0
     with zipfile.ZipFile(path) as book:
         for info in book.infolist():
+            _validate_archive_member_path(path.parent, info.filename)
             if info.is_dir():
                 continue
-            _validate_archive_member_path(path.parent, info.filename)
             total += info.file_size
             if total > max_bytes:
                 raise ValueError(f"decompression_limit_exceeded(xlsx): > {max_bytes}")
+        if not any(info.filename.startswith("xl/") for info in book.infolist()):
+            raise zipfile.BadZipFile("missing Excel workbook contents")
     return total
 
 
-def read_member_parquet(path: Path, *, max_bytes: int) -> tuple[pd.DataFrame, int]:
+def read_member_parquet(
+    path: Path, *, max_bytes: int, source_r2_key: str = "", member_name: str = ""
+) -> tuple[pd.DataFrame, int]:
     """Bound row count and decoded pages before converting embedded Parquet to strings."""
     with pq.ParquetFile(path) as parquet:
         meta = parquet.metadata
@@ -289,18 +293,78 @@ def read_member_parquet(path: Path, *, max_bytes: int) -> tuple[pd.DataFrame, in
             raise ValueError(
                 f"decompression_limit_exceeded(parquet): {size}B, {meta.num_rows} rows"
             )
-        # Struct fields can contain identifiers hidden from a top-level column check.
-        if detect_json_pii_key_hits(parquet.schema.names):
+        # Leaf names alone miss struct parents such as voter_id.code. Exclude audit
+        # fields before reading data pages so they cannot leak into serialized structs.
+        paths = [column.path for column in parquet.schema]
+        parts = {part for path_name in paths for part in path_name.split(".")}
+        # A literal field name such as "voter.id" must also be checked as a whole.
+        parts.update(parquet.schema.names)
+        policy = classify_pii_columns(
+            sorted(parts),
+            r2_key=source_r2_key,
+            allowlist_key=member_name or path.name,
+            enforce_license_gate=False,
+        )
+        if not policy["admissible"]:
             raise ValueError("pii_col_gate:parquet")
+        drops = set(policy["drop_cols"])
+        columns = None
+        if drops:
+            columns = [
+                col.path
+                for col in parquet.schema
+                if col.name not in drops and drops.isdisjoint(col.path.split("."))
+            ]
+            if not columns:
+                return pd.DataFrame(), size
         frames = []
         decoded = 0
-        for batch in parquet.iter_batches(batch_size=8192, use_threads=False):
+        for batch in parquet.iter_batches(batch_size=8192, columns=columns, use_threads=False):
             decoded += batch.nbytes
             if decoded > max_bytes:
                 raise ValueError(f"decompression_limit_exceeded(parquet): > {max_bytes}")
             frames.append(_frame_to_str_cells(batch.to_pandas()))
     df = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
     return df, max(size, decoded)
+
+
+def sniff_member_format_by_magic(data: bytes, member_name: str = "") -> str:
+    """Detect archive member format using magic bytes when POSIX 100-char names truncate extensions.
+
+    Returns one of: ``parquet``, ``xlsx``, ``xls``, ``zip``, ``pdf``, ``gzip``, ``bz2``,
+    ``geojson``, ``json``, ``xml``, ``text``, or ``binary``.
+    """
+    head = data[:TAR_SNIFF_BYTES]
+    if head[:4] == b"PAR1":
+        return "parquet"
+    if head.startswith(b"\xd0\xcf\x11\xe0"):
+        return "xls"
+    if head[:4] == b"%PDF":
+        return "pdf"
+    if head[:2] == b"\x1f\x8b":
+        return "gzip"
+    if head[:3] == b"BZh":
+        return "bz2"
+    if head[:4] in (b"PK\x03\x04", b"PK00"):
+        low_name = (member_name or "").lower()
+        if low_name.endswith(".xlsx") or b"xl/workbook" in data[:16_384] or b"xl/" in data[:16_384]:
+            return "xlsx"
+        return "zip"
+    if not head.strip():
+        return "binary"
+    # Check UTF-8/UTF-16/ASCII text content.
+    try:
+        text = decode_text_bytes(head)
+    except ValueError:
+        return "binary"
+    stripped = text.lstrip()
+    if stripped.startswith("{") or stripped.startswith("["):
+        if '"FeatureCollection"' in stripped[:2048] or '"Topology"' in stripped[:2048]:
+            return "geojson"
+        return "json"
+    if stripped.startswith("<?xml") or stripped.startswith("<"):
+        return "xml"
+    return "text"
 
 
 def tar_member_kind(name: str) -> str:
@@ -317,22 +381,22 @@ def tar_member_kind(name: str) -> str:
         return "delimited"
     if base.endswith(".parquet"):
         return "parquet"
-    if base.endswith(".xlsx"):
+    if base.endswith((".xlsx", ".xls", ".xlsm")):
         return "xlsx"
     if base.endswith(_NON_TABULAR_TAR_EXTS + (".txt", ".rst", ".yaml", ".yml")):
         return ""
     return "sniff"
 
 
-def sniff_tar_delimiter(head: bytes, *, partial: bool = False) -> str:
-    """Require at least two complete, printable lines and three consistently parsed fields."""
+def sniff_tar_delimiter(head: bytes, *, partial: bool = False, min_fields: int = 3) -> str:
+    """Require at least two complete, printable lines with a consistent field count."""
     if head.startswith(_BINARY_MAGIC_PREFIXES):
         return ""
     if partial:
         head = head[: max(head.rfind(b"\n"), head.rfind(b"\r")) + 1]
     try:
-        text = head.decode("utf-8-sig").lstrip()
-    except UnicodeDecodeError:
+        text = decode_text_bytes(head).lstrip()
+    except ValueError:
         return ""
     if _looks_like_non_tabular_text_header(text) or text.lower().startswith(
         ("<", "{", "[", "# ", "```", "file ", "ffconcat ", "license", "copyright")
@@ -348,7 +412,7 @@ def sniff_tar_delimiter(head: bytes, *, partial: bool = False) -> str:
             widths = {len(next(csv.reader([line], delimiter=sep, strict=True))) for line in lines}
         except csv.Error:
             continue
-        if len(widths) == 1 and min(widths) >= 3:
+        if len(widths) == 1 and min(widths) >= min_fields:
             return sep
     return ""
 
@@ -358,6 +422,14 @@ def is_file_list(text: str) -> bool:
     return text.lstrip().lower().startswith(("file '", 'file "', "ffconcat version "))
 
 
+@dataclass
+class TarMemberBudget:
+    """Keep expansion charges even when a subsequent parse fails."""
+
+    cap: int
+    expanded: int = 0
+
+
 def read_tar_tables(
     stream: Any,
     *,
@@ -365,37 +437,63 @@ def read_tar_tables(
     name: str,
     size: int,
     scratch: Path,
-    cap: int,
-) -> tuple[dict[str, pd.DataFrame], int]:
-    """Read one bounded member, returning its sheets and expanded size for the tar budget."""
-    if kind in ("parquet", "xlsx"):
-        # The caller consumes each file before advancing. Never use the member path on disk.
-        path = scratch / f"member.{kind}"
-        with path.open("wb") as out:
-            _copy_stream_bounded(stream, out, max_bytes=cap, context=name)
-        if kind == "parquet":
-            frame, expanded = read_member_parquet(path, max_bytes=cap)
-            return {"": frame}, expanded
-        expanded = check_workbook_members(path, max_bytes=cap)
-        return read_excel_workbook_calamine(path), expanded
-
+    budget: TarMemberBudget,
+    source_r2_key: str,
+) -> dict[str, pd.DataFrame]:
+    """Route one member by content before relying on a possibly truncated suffix."""
+    cap = budget.cap
+    head = stream.read(min(TAR_SNIFF_BYTES, size))
+    fmt = sniff_member_format_by_magic(head, member_name=name)
+    if fmt not in ("parquet", "xlsx", "xls", "zip", "text", "gzip", "bz2"):
+        return {}
     sep = "\t" if ".tsv" in name.lower().rsplit("/", 1)[-1] else ","
-    head = b""
-    if kind == "sniff":
-        head = stream.read(min(TAR_SNIFF_BYTES, size, cap))
-        sep = sniff_tar_delimiter(head, partial=len(head) < size)
+    if kind != "delimited" and fmt == "text":
+        sep = sniff_tar_delimiter(
+            head, partial=len(head) < size, min_fields=3 if kind == "sniff" else 2
+        )
         if not sep:
-            return {}, size
+            return {}
+    if size > cap:
+        raise ValueError(f"decompression_limit_exceeded({name}): {size} > {cap}")
+    if fmt in ("parquet", "xlsx", "xls", "zip"):
+        # Validate the complete ZIP directory even if xl/ falls outside the head.
+        path = scratch / ("member.xlsx" if fmt == "zip" else f"member.{fmt}")
+        with path.open("wb") as out:
+            out.write(head)
+            if len(head) < size:
+                _copy_stream_bounded(stream, out, max_bytes=cap - len(head), context=name)
+        if fmt == "parquet":
+            frame, budget.expanded = read_member_parquet(
+                path, max_bytes=cap, source_r2_key=source_r2_key, member_name=name
+            )
+            return {"": frame}
+        if fmt != "xls":
+            budget.expanded = check_workbook_members(path, max_bytes=cap)
+        try:
+            return read_excel_workbook_calamine(path)
+        except (KeyError, SyntaxError, OSError) as exc:
+            # The OOXML fallback reports missing ZIP entries and invalid workbook XML.
+            if isinstance(exc, OSError) and exc.errno is not None:
+                raise
+            raise ValueError("invalid_workbook") from exc
+
     if len(head) < size:
         head += _read_stream_bounded(stream, max_bytes=cap - len(head), context=name)
     raw = _decompress_member_bytes(head, max_bytes=cap, context=name)
+    budget.expanded = len(raw)
     if not raw or raw.startswith(_BINARY_MAGIC_PREFIXES):
-        return {}, len(raw)
-    text = raw.decode("utf-8-sig") if kind == "sniff" else decode_text_bytes(raw)
+        return {}
+    if kind != "delimited" and fmt in ("gzip", "bz2"):
+        sep = sniff_tar_delimiter(
+            raw[:TAR_SNIFF_BYTES], partial=len(raw) > TAR_SNIFF_BYTES, min_fields=2
+        )
+        if not sep:
+            return {}
+    text = decode_text_bytes(raw)
     if is_file_list(text[:4096]) or _looks_like_non_tabular_text_header(text[:4096].lstrip()):
-        return {}, len(raw)
+        return {}
     frame, _ = read_csv_text_strict(text, r2_key=name, delimiter=sep)
-    return {"": frame}, len(raw)
+    return {"": frame}
 
 
 class JsonPartition:

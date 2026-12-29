@@ -4,12 +4,12 @@ Pure Python, with the shared intake privacy rules and no storage access.
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 import json
 from typing import Any
 
-from r2_silver_intake.intake.json_pii_scan import scan_json_pii_keys_recursive
-from r2_silver_intake.intake.pii_policy import normalize_policy_col_name
+from r2_silver_intake.intake.json_pii_scan import detect_json_pii_key_hits
+from r2_silver_intake.intake.pii_policy import classify_pii_columns, normalize_policy_col_name
 
 MAX_TABLE_CELLS = 15_000_000
 
@@ -97,8 +97,11 @@ def select_wrapper_records(
     best = None
     best_score = (False, -1)
     for candidate in _named_tables(obj):
-        rows = _maybe_parse_json_cell(candidate)
-        if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        values = _maybe_parse_json_cell(candidate)
+        if not isinstance(values, list):
+            continue
+        rows = [row for row in values if isinstance(row, dict) and row]
+        if values and not rows and any(v is not None and v != {} for v in values):
             continue
         shared = set(rows[0]) if rows else set()
         for row in rows:
@@ -110,6 +113,21 @@ def select_wrapper_records(
             best_score, best = score, rows
     if best is None:
         return None
+    if not best:
+        # A table split across states can coexist with an empty named list.
+        siblings = [
+            v for k, v in obj.items() if k not in ("referencedYears", "metadata", "meta") and v
+        ]
+        if (
+            any(isinstance(v, list) and any(isinstance(r, dict) and r for r in v) for v in siblings)
+            or sum(isinstance(v, dict) for v in siblings) >= 2
+            or any(
+                isinstance(v, dict) and sum(isinstance(x, dict) for x in v.values()) >= 2
+                for v in siblings
+            )
+        ):
+            return None
+        return []
     flat = _flatten_row_dicts(best, drop_norm=drop_norm)
     if len(flat) == 1:
         nested = _try_unwrap_singleton_row(flat, drop_norm=drop_norm, _depth=depth)
@@ -118,13 +136,69 @@ def select_wrapper_records(
     return flat
 
 
-def assert_records_clean(rows: list[dict[str, Any]]) -> None:
-    """Scan every extracted row, including late fields and nested values, before serialization."""
-    # Bound the scanner's breadth-first queue on very long history arrays.
-    for start in range(0, len(rows), 4096):
-        hits = scan_json_pii_keys_recursive(rows[start : start + 4096])
-        if hits:
-            raise ValueError(f"Refusing JSON records with voter PII keys: {', '.join(hits[:5])}")
+def _record_keys(rows: Iterable[dict[str, Any]]) -> list[str]:
+    """Visit every nested object without sampling or queuing the whole table."""
+    keys: dict[str, None] = {}
+    for row in rows:
+        stack: list[Any] = [row]
+        while stack:
+            node = stack.pop()
+            if isinstance(node, dict):
+                for key in node:
+                    keys[str(key)] = None
+                node = node.values()
+            stack.extend(v for v in node if isinstance(v, (dict, list)))
+    return list(keys)
+
+
+def _bill_for_scan(row: dict[str, Any]) -> dict[str, Any]:
+    """Exclude only a public sponsor's own name fields from the scan, never from the data."""
+    bill = row.get("bill")
+    if not isinstance(bill, dict) or not isinstance(bill.get("sponsors"), list):
+        return row
+    sponsors = []
+    for person in bill["sponsors"]:
+        if isinstance(person, dict) and person.get("people_id"):
+            person = {
+                k: v
+                for k, v in person.items()
+                if k not in ("first_name", "middle_name", "last_name")
+                or isinstance(v, (dict, list))
+            }
+        sponsors.append(person)
+    return {**row, "bill": {**bill, "sponsors": sponsors}}
+
+
+class JsonPiiError(ValueError):
+    """A policy refusal with field names for the intake report and no record values."""
+
+    def __init__(self, reason: str, columns: list[str]) -> None:
+        self.reason = reason
+        self.real_pii_cols = columns
+        super().__init__(f"Refusing JSON records under PII policy: {reason}")
+
+
+def assert_records_clean(rows: list[dict[str, Any]], *, legiscan: bool = False) -> None:
+    """Apply the strict archive rules before any nested field becomes opaque text."""
+    keys = _record_keys(map(_bill_for_scan, rows) if legiscan else rows)
+    hits = detect_json_pii_key_hits(keys)
+    if hits:
+        raise JsonPiiError(f"pii_col_gate:{','.join(hits[:3])}", hits)
+
+
+def structured_cell_drops(
+    rows: list[dict[str, Any]], *, source_r2_key: str, source_group: str, drop_norm: frozenset[str]
+) -> frozenset[str]:
+    """Keep top-level audit columns visible to Phase A, but scrub nested-only hits now."""
+    keys = _record_keys(rows)
+    if drop_norm:
+        keys = [key for key in keys if normalize_policy_col_name(key) not in drop_norm]
+    policy = classify_pii_columns(
+        keys, r2_key=source_r2_key, source_group=source_group, enforce_license_gate=False
+    )
+    if not policy["admissible"]:
+        raise JsonPiiError(policy["reason"], policy["real_pii_cols"])
+    return drop_norm.union(normalize_policy_col_name(key) for key in policy["drop_cols"])
 
 
 def _scrub_nested_drop_keys(value: Any, drop_norm: frozenset[str]) -> Any:

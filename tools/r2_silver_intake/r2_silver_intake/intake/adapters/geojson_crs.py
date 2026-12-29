@@ -14,7 +14,8 @@ from typing import Any
 import pandas as pd
 import pyarrow as pa
 
-from r2_silver_intake.io_utils import open_bounded_duckdb
+from r2_silver_intake.compression_utils import is_bz2_bytes, is_gzip_bytes
+from r2_silver_intake.io_utils import decode_text_bytes, open_bounded_duckdb
 
 _WGS84_CODES: frozenset[tuple[str, str]] = frozenset(
     {
@@ -130,17 +131,22 @@ def with_prj(obj: dict[str, Any], raw: bytes) -> dict[str, Any]:
     """Use only a caller-matched sidecar. An inline CRS, including WGS84, takes precedence."""
     if len(raw) > MAX_PRJ_BYTES:
         raise ValueError("prj_size_exceeds_limit")
-    wkt = raw.decode("utf-8-sig").strip()
-    if not wkt or _declared_crs(obj) is not None:
+    if _declared_crs(obj) is not None:
         return obj
-    return {**obj, "crs": wkt}
+    # A .prj is plain text. Avoid the decoder's automatic, much larger archive budget.
+    if is_gzip_bytes(raw) or is_bz2_bytes(raw):
+        raise ValueError("compressed_prj_not_supported")
+    wkt = decode_text_bytes(raw).strip()
+    return {**obj, "crs": wkt} if wkt else obj
 
 
-def with_local_prj(obj: dict[str, Any], path: Path) -> dict[str, Any]:
+def with_local_prj(obj: dict[str, Any] | list[Any], path: Path) -> dict[str, Any] | list[Any]:
+    if not isinstance(obj, dict) or _declared_crs(obj) is not None:
+        return obj
     if path.suffix.lower() == ".gz":
         path = path.with_suffix("")
     sidecar = path.with_suffix(".prj")
-    if not sidecar.is_file() or sidecar.is_symlink() or _declared_crs(obj) is not None:
+    if not sidecar.is_file() or sidecar.is_symlink():
         return obj
     with sidecar.open("rb") as stream:
         return with_prj(obj, stream.read(MAX_PRJ_BYTES + 1))
@@ -321,6 +327,8 @@ def prepare_feature_geometries(
     obj: Any,
     features: Sequence[dict[str, Any]],
     geometries: list[dict[str, Any]],
+    *,
+    geometry_key: str = "geometry",
 ) -> tuple[list[dict[str, Any]], list[bool], dict[str, int]]:
     """Transform each declared CRS in one batch, preserving the original feature order."""
     top = extract_geojson_crs(obj)
@@ -330,7 +338,7 @@ def prepare_feature_geometries(
         present.append(bool(geom.get("type") and _iter_geom_coords(geom)))
         if not present[-1]:
             continue
-        raw = feature.get("geometry")
+        raw = feature.get(geometry_key)
         crs = _declared_crs(raw) if isinstance(raw, dict) else None
         if crs is None:
             crs = _declared_crs(feature)
