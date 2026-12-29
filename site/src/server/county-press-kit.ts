@@ -409,7 +409,7 @@ export function buildCountyPressKit(input: CountyPressKitInput): CountyPressKitP
       formattedValue,
       exactFraction: num !== null && den !== null
         ? `${num.toLocaleString('en-US')} / ${den.toLocaleString('en-US')}`
-        : sentinel ? EAVS_SENTINEL_LABELS[sentinel] : 'Not reported',
+        : sentinel ? EAVS_SENTINEL_LABELS[sentinel] : m.value !== null ? '—' : 'Not reported',
       numerator: num,
       denominator: den,
       wilsonCI: ci,

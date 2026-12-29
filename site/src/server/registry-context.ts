@@ -40,7 +40,7 @@ export function hasAnyRegistryCount(rec: RegistryMetrics): boolean {
 export function registryPartialFeedWarning(rec: CountyRegistry): string | null {
   if (rec.year < FIRST_REGISTRY_YEAR || !rec.registryIsPartialCountyFeed || !hasAnyRegistryCount(rec)) return null;
   const city = rec.registryCoveredJurisdictionName;
-  return `The official 2026 list covers only ${city ? `the city of ${city}` : 'one city'} in ${rec.countyName}.`;
+  return `The official 2026 list of polling places covers only ${city ? `the city of ${city}` : 'one city'} in ${rec.countyName}.`;
 }
 
 function hasVirginiaShare(rec: CountyRegistry): boolean {

@@ -93,7 +93,7 @@ export const TOPICS: TopicMeta[] = [
     tableTags: ['turnout-benchmarks'],
     extraTables: [],
     whyItMatters: [
-      'Most ballots are counted without a problem. The ones that are not tend to come from backup ballots at the polls and from voters far from home.',
+      'Most ballots are counted without a problem. The ones that are not tend to come from provisional ballots and from voters far from home.',
       'Turnout shows how many eligible people took part. It does not show why others did not.',
     ],
   },
@@ -410,7 +410,7 @@ export const WAIT_TIME_COMPANION_TABLES = [
   'nc-2020-2026-early-vote-site-daily',
 ];
 
-const TERRITORIES = ['AS', 'GU', 'MP', 'PR', 'VI'];
+export const TERRITORIES = ['AS', 'GU', 'MP', 'PR', 'VI'];
 
 // The catalog describes these tables by state count. Only their rows identify the actual places.
 const ELECTION_RECORD_COMPANIONS = Object.values(ELECTION_RECORD_TABLES).map((alias) => ({

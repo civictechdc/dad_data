@@ -222,7 +222,7 @@ export function TopicPage({
             </h2>
             {data.findings.length === 0 ? (
               <p className="text-[16px] text-[var(--ink-soft)] m-0">
-                We have too few checks to say that any place stands out, so here are the numbers we have.
+                We have too few checks to say whether any place stands out, so here are the numbers we have.
               </p>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-5">

@@ -163,7 +163,7 @@ function changeInTotal(changes: Changes, office: Office, count: Count): Change |
 /** What we did with the numbers of a place's offices, by how many offices. */
 function didWith(behind: Record<ChangeList, ReadonlySet<Office>>, name: string): string {
   const say: Record<ChangeList, (offices: string) => string> = {
-    'survey-unanswered-numbers': (offices) => `read numbers of ${offices} as no answer`,
+    'survey-unanswered-numbers': (offices) => `treat numbers of ${offices} as left blank`,
     'survey-changed-values': (offices) => `changed numbers of ${offices}`,
     'survey-inconsistent-numbers': (offices) => `use the state's own count for ${offices}`,
   };

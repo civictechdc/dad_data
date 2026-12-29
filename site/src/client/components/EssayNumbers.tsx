@@ -36,7 +36,7 @@ export function CountyNumbers({ rows, caption }: { rows: readonly RankedCountyMa
       <SortableTable caption={caption} rows={[...rows]} columns={[
         { label: 'County', value: r => r.countyName },
         { label: 'Score', value: r => r.exposureScore },
-        { label: 'Residents over 50 miles from a hub', value: r => r.rtoGt50MiShare },
+        { label: 'Residents over 50 miles from a plant', value: r => r.rtoGt50MiShare },
         { label: 'Share voting by mail', value: r => r.mailBallotShare },
         { label: 'Drop boxes', value: r => dropBox(r.hasDropboxAccess) },
         { label: 'Mail ballots returned', value: r => r.mailReturnedCount },

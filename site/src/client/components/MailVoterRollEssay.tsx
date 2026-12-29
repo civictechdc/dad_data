@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { INCONSISTENT } from '../../inconsistent';
 import { countyPath, statePath } from '../../places';
 import {
-  ACT1_COPY, ACT2_COPY, buildAct1MailEssay, buildAct2VoterRollEssay, buildDeadlineCells, lookupZipMailExposure,
+  ACT1_COPY, ACT2_COPY, buildAct1MailEssay, buildAct2VoterRollEssay, buildDeadlineCells, lateByDistance, lookupZipMailExposure,
   type Act1MailEssayInput, type Act1MailEssayModel, type Act2VoterRollInput, type Act2VoterRollModel,
   type CureAdjustmentMode, type DeadlineDistanceCell, type MailExposureMode,
 } from '../../server/mail-roll-essay';
@@ -56,6 +56,8 @@ function DeadlineComparison({ model }: { model: Act1MailEssayModel }) {
   const counties = model.allCountiesRanked;
   const states = useMemo(() => [...new Set(counties.map(c => c.stateAbbr))].sort(), [counties]);
   const cells = state ? buildDeadlineCells(counties.filter(c => c.stateAbbr === state)).filter(c => c.countyCount) : model.cells;
+  // The answer for all states stands at the top.
+  const answer = state ? lateByDistance(cells) : null;
   return (
     <section className="space-y-3">
       <label className="flex flex-wrap items-center gap-3 font-semibold">
@@ -66,10 +68,11 @@ function DeadlineComparison({ model }: { model: Act1MailEssayModel }) {
           {states.map(st => <option key={st}>{st}</option>)}
         </select>
       </label>
+      {answer && <p className={lead}>{answer}</p>}
       <p className={detail}>
-        We group a county with longer trips if its average exceeds 50 miles or at least half its residents live
-        over 50 miles from a hub. A signature mismatch can happen at any speed. Compare both reasons for rejection
-        to see whether the same pattern appears.
+        A long trip here means more than 50 miles to a mail plant, on average or for at least half of a county’s
+        residents. Signature problems have nothing to do with distance, so a gap there would point to other differences
+        between the counties.
       </p>
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4" aria-live="polite">
         {cells.length ? <>
@@ -89,7 +92,7 @@ function CountyLookup({ model, initialQuery }: { model: Act1MailEssayModel; init
       <label className="block space-y-2">
         <span className={subheading}>Find your ZIP code or county</span>
         <input className="block w-full min-h-[44px] border border-[var(--ink-muted)] rounded px-3 text-[16px]"
-          type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder="ZIP code or county name" />
+          type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder="ZIP or county" />
       </label>
       <div role="region" aria-live="polite" aria-label="ZIP exposure results" className="space-y-2">
         {query.trim() && !matches.length && <p>No matching county. Try a county name or a five-digit ZIP code.</p>}
@@ -98,7 +101,7 @@ function CountyLookup({ model, initialQuery }: { model: Act1MailEssayModel; init
           <div key={c.countyFips}>
             <strong><CountyLink row={c} /></strong>
             <p className={detail}>
-              {Math.round(c.distanceMiles)} miles to a mail hub on average · {dropBox(c.hasDropboxAccess)} ·{' '}
+              {Math.round(c.distanceMiles)} miles to a mail plant on average · {dropBox(c.hasDropboxAccess)} ·{' '}
               {c.deadlineRule === null ? 'Deadline not reported' : c.deadlineRule === 'receipt'
                 ? 'Due on or before Election Day' : 'Later arrival allowed with a timely postmark'}
             </p>
@@ -124,8 +127,8 @@ function CountyRanking({ model, change }: { model: Act1MailEssayModel; change: (
       </div>
       <p className={detail}>
         {model.exposureMode === 'raw_route'
-          ? 'The score is the share of residents who live over 50 miles from a mail hub.'
-          : 'We multiply the share of residents over 50 miles from a mail hub by the share voting by mail.'}
+          ? 'The score is the share of residents who live over 50 miles from a mail plant.'
+          : 'We multiply the share of residents over 50 miles from a mail plant by the share voting by mail.'}
         {' '}The score ranks counties. It cannot predict whether a ballot will arrive late.
       </p>
       {!rows.length ? <p>No counties reported all the numbers for this ranking.</p> : <>
@@ -225,11 +228,25 @@ export function MailEssayAct1({ input, initialZipQuery = '' }: MailEssayAct1Prop
   const model = useMemo(() => buildAct1MailEssay({ ...input, exposureMode, adjustmentMode }),
     [input, exposureMode, adjustmentMode]);
   const national = model.nationalNoCureSummary;
+  const answer = lateByDistance(model.cells);
   return (
     <section aria-labelledby={id} className="space-y-6 min-w-0" data-testid="mail-essay-act1">
       <header className="space-y-3">
-        <p className="eyebrow m-0">Act 1 · Mail delivery and ballot problems</p>
+        <p className="eyebrow m-0">Mail delivery and ballot problems</p>
         <h2 id={id} className="font-serif text-[26px] sm:text-[30px] font-semibold m-0">{model.heading}</h2>
+        {answer && <p className={lead}>{answer}</p>}
+      </header>
+      {input.counties.length > 0 && (() => {
+        const reportYear = input.electionYear ?? national?.year;
+        return <>
+          <p className={detail}>We compare 2026 Postal Service routes with {reportYear ? `${reportYear} ` : ''}election reports. Routes may have changed since the election.</p>
+          <CountyLookup model={model} initialQuery={initialZipQuery} />
+          <DeadlineComparison model={model} />
+          <CountyRanking model={model} change={setExposure} />
+        </>;
+      })()}
+      <section aria-labelledby={`${id}-fix`} className="space-y-3">
+        <h3 id={`${id}-fix`} className={subheading}>Did it help when voters could fix a problem?</h3>
         <p data-lead-insight="mail-essay-act1" className={lead}>
           {model.leadInsight}{national && <> {national.witnessNotaryCaveat}</>}
         </p>
@@ -245,16 +262,7 @@ export function MailEssayAct1({ input, initialZipQuery = '' }: MailEssayAct1Prop
             {' '}{count(national.offeredCures)} chances to fix a ballot problem. {pct(national.uncuredShare)} remained unresolved.
           </p>}
         </>}
-      </header>
-      {input.counties.length > 0 && (() => {
-        const reportYear = input.electionYear ?? national?.year;
-        return <>
-          <p className={detail}>We compare 2026 Postal Service routes with {reportYear ? `${reportYear} ` : ''}election reports. Routes may have changed since the election.</p>
-          <CountyLookup model={model} initialQuery={initialZipQuery} />
-          <DeadlineComparison model={model} />
-          <CountyRanking model={model} change={setExposure} />
-        </>;
-      })()}
+      </section>
       <NorthCarolina model={model} change={setAdjustment} />
       <UnknownsBox items={[model.lostVotesUnderstatementNote,
         'These comparisons cannot tell us whether distance, deadlines or local ballot reviews explain the differences.']} />
@@ -385,7 +393,7 @@ export function EricEssayAct2({ input }: EricEssayAct2Props) {
   return (
     <section aria-labelledby={id} className="space-y-6 min-w-0" data-testid="voter-roll-essay-act2">
       <header className="space-y-3">
-        <p className="eyebrow m-0">Act 2 · Voter lists</p>
+        <p className="eyebrow m-0">Voter lists</p>
         <h2 id={id} className="font-serif text-[26px] sm:text-[30px] font-semibold m-0">{model.heading}</h2>
         <p data-lead-insight="voter-roll-essay-act2" className={lead} aria-live="polite" aria-atomic="true">{model.leadInsight}</p>
         {model.excludedExitStates.length > 0 && (

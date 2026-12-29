@@ -178,11 +178,11 @@ export function ZipPage({
                   ? [
                       {
                         key: 'mail_hub',
-                        label: 'Regional mail sorting hub',
+                        label: 'Regional mail plant',
                         formattedValue: `${place.mail.city}, ${place.mail.stateAbbr}`,
                         formattedRange:
                           place.mail.miles !== null
-                            ? `${Math.round(place.mail.miles)} miles${place.mail.miles > 50 ? ' (over 50-mile hub threshold)' : ''}`
+                            ? `${Math.round(place.mail.miles)} miles${place.mail.miles > 50 ? ' (a long trip: over 50)' : ''}`
                             : null,
                       },
                     ]
@@ -201,12 +201,12 @@ export function ZipPage({
               ballotSlot={
                 <div className="space-y-1.5 text-[14px]">
                   <p className="font-semibold text-[var(--ink)] m-0">
-                    Longer mail-hub trips &amp; tight ballot deadlines
+                    Mail distance and ballot deadlines
                   </p>
                   <p className="text-[var(--ink-soft)] m-0">
                     {place.mail && place.mail.miles !== null && place.mail.miles > 50
-                      ? `Mail from ZIP ${zip} travels about ${Math.round(place.mail.miles)} miles to ${place.mail.city}, ${place.mail.stateAbbr}—past the 50-mile hub threshold where receipt deadlines leave tighter margins.`
-                      : `Explore how mail-hub distance, ballot deadlines, and self-reported curing rates affect mail voting across counties.`}
+                      ? `Mail from ZIP ${zip} travels about ${Math.round(place.mail.miles)} miles to ${place.mail.city}, ${place.mail.stateAbbr}. A trip of more than 50 miles leaves less time before a ballot deadline.`
+                      : 'See how the distance to a mail plant and the ballot deadline go together with rejected ballots.'}
                   </p>
                   <Link
                     to="/topics/mail-voting"
@@ -237,7 +237,7 @@ export function ZipPage({
               type="search"
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder="ZIP code or county name"
+              placeholder="ZIP or county"
               className="dd-input flex-1 min-w-[200px]"
             />
             <button type="submit" className="dd-btn dd-btn-primary">

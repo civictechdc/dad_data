@@ -1,5 +1,5 @@
 import React from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import type { FindingCardSummary, PeerStatus, QuestionOverview, TopicCardData } from '../../server/types';
 import { questionPath } from '../../server/topics';
 import { checksWords, notListedWords } from '../../checks-words';
@@ -322,7 +322,7 @@ export function QuestionCard({ question, as: Heading = 'h3' }: { question: Quest
       <div className="pt-3 border-t border-[var(--line)] flex flex-wrap items-center justify-between gap-2 font-mono-data text-[13px]">
         <span className="font-semibold text-[var(--orange-deep)]">{question.headlineStat}</span>
         <span className="text-[var(--ink-muted)]">
-          {n === 0 ? 'Nothing stands out' : `${n} ${n === 1 ? 'finding' : 'findings'}`}
+          {n === 0 ? 'No findings listed' : `${n} ${n === 1 ? 'finding' : 'findings'}`}
         </span>
       </div>
     </Link>
@@ -437,7 +437,44 @@ export function LoadingState({ message = 'Loading election records...' }: { mess
   );
 }
 
+/** Where an address leads nowhere. */
+export function NotFound() {
+  const { pathname } = useLocation();
+  // Connecticut's eight old counties were real, and links to them are still around.
+  const isOldCounty = /\/ct\/090(?:0[13579]|1[135])\/?$/i.test(pathname);
+  return (
+    <div className="dd-container py-16">
+      <h1 className="font-serif text-[clamp(30px,4vw,42px)] font-semibold m-0 mb-3">
+        {isOldCounty ? 'Connecticut’s records are now kept by planning region' : "We can't find that page"}
+      </h1>
+      <p className="text-[17px] text-[var(--ink-soft)] m-0 mb-6 max-w-[60ch]">
+        {isOldCounty
+          ? 'The Census Bureau replaced the state’s eight counties with nine planning regions in 2022, and we use those for every year.'
+          : 'The address may have a typo, or the page may have moved.'}
+      </p>
+      <div className="flex flex-wrap gap-3">
+        {isOldCounty && (
+          <Link to="/places/ct" className="dd-btn dd-btn-primary">
+            Find your planning region
+          </Link>
+        )}
+        <Link to="/places" className={`dd-btn ${isOldCounty ? 'dd-btn-secondary' : 'dd-btn-primary'}`}>
+          Find your county
+        </Link>
+        <Link to="/findings" className="dd-btn dd-btn-secondary">
+          See all findings
+        </Link>
+        <Link to="/" className="dd-btn dd-btn-secondary">
+          Go to the home page
+        </Link>
+      </div>
+    </div>
+  );
+}
+
 export function ErrorState({ message, onRetry }: { message: string; onRetry?: () => void }) {
+  // Trying again can't bring back a page that isn't there.
+  if (/not found$/i.test(message)) return <NotFound />;
   return (
     <div className="dd-container py-16" role="alert">
       <div className="dd-card p-8 max-w-xl border-l-4 border-l-[var(--orange)]">

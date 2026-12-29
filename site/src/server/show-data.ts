@@ -57,7 +57,7 @@ function coverageLines(parts: readonly Part[], metric: Metric, key: string, area
     { label: 'Places with a number we can use', value: ofVoters(used / voters) },
     ...reasons.map(([why, size]) => ({ label: label(why), value: ofVoters(size / voters) })),
     ...(used && reasons.some(([why]) => takesNothingAway(why)) ? [{ label: 'Covered, leaving out places with nothing to count', value: ofVoters(share) }] : []),
-    ...(area === 'state' && largestMissing.share > 0
+    ...(area === 'state' && used && largestMissing.share > 0
       ? [{ label: 'Largest county without a number', value: `${nameOf(largestMissing.county) ?? 'One office'}, ${ofVoters(largestMissing.share)}` }]
       : []),
   ];

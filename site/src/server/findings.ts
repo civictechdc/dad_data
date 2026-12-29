@@ -259,6 +259,7 @@ function mailTip(c: CountyYearRecord): string {
   if (!top || top.key === 'unsigned' || top.key === 'mismatch' || /signature/.test(top.key)) {
     return 'sign the envelope the way you signed your registration';
   }
+  if (/witness/i.test(top.clause)) return 'sign the envelope yourself, get a witness to sign it too';
   return 'follow every step on the envelope, and sign it the way you signed your registration';
 }
 
@@ -431,8 +432,8 @@ function removalsRule(store: CoreStore): PlaceRule {
           aboveChurn,
           c.purgeChurnRatio === null || !ratioQ
             ? 'We have no estimate of how many voters here moved or died.'
-            : `Removals were about ${c.purgeChurnRatio.toFixed(1)} times what we would expect from people moving or dying. In the typical similar county, it was ${ratioQ.median.toFixed(1)} times.`,
-          `purge_vs_expected_churn_ratio=${c.purgeChurnRatio?.toFixed(2) ?? 'n/a'}, expected rate ${formatMeasureValue(c.expectedChurnRate, 'percent')}, similar-county 75th percentile ${ratioQ?.p75.toFixed(2) ?? 'n/a'}.`,
+            : `Removals were about ${c.purgeChurnRatio.toFixed(1)} times what we would expect from people moving or dying in those two years. In the typical similar county, it was ${ratioQ.median.toFixed(1)} times.`,
+          `purge_vs_expected_churn_ratio=${c.purgeChurnRatio?.toFixed(2) ?? 'n/a'}, expected rate ${formatMeasureValue(c.expectedChurnRate, 'percent')} a year, similar-county 75th percentile ${ratioQ?.p75.toFixed(2) ?? 'n/a'}.`,
         )),
       ];
     },
@@ -557,7 +558,7 @@ function provisionalRule(store: CoreStore): PlaceRule {
           id: 'same-day',
           source: 'State law',
           plainSummary: hasSameDayRegistration(law)
-            ? `${stateName} let people register and vote on the same day in ${c.year}, which usually means fewer provisional ballots.`
+            ? `${stateName} let people register and vote on the same day${law === 'early_voting_only' ? ' during early voting' : ''} in ${c.year}, which usually means fewer provisional ballots.`
             : `${stateName} did not let people register and vote on the same day in ${c.year}. Places without that rule often use more provisional ballots.`,
           technicalDetail: `tpm_same_day_registration=${String(law)}.`,
         },
@@ -583,17 +584,10 @@ function provisionalRule(store: CoreStore): PlaceRule {
 }
 
 /** How much of the county voted at a polling place that day. Where most people vote by mail or early, few did. */
-function electionDayShare(c: CountyYearRecord): ContextNote[] {
+function electionDayShare(c: CountyYearRecord): string {
   const atPolls = getMetricFromCounty(c, 'voters_per_polling_place').numerator ?? null;
-  if (atPolls === null || !c.turnoutTot || atPolls > c.turnoutTot) return [];
-  return [
-    {
-      id: 'election-day-share',
-      source: 'How people voted here',
-      plainSummary: `${capitalize(perHundred(atPolls / c.turnoutTot))} ballots in this county were cast in person on Election Day. The rest were cast early, by mail or another way.`,
-      technicalDetail: `F1b ÷ F1a: ${atPolls.toLocaleString('en-US')} of ${c.turnoutTot.toLocaleString('en-US')}.`,
-    },
-  ];
+  if (atPolls === null || !c.turnoutTot || atPolls > c.turnoutTot) return '';
+  return ` ${capitalize(perHundred(atPolls / c.turnoutTot))} ballots here were cast in person on Election Day. The rest were cast early, by mail or another way.`;
 }
 
 function pollingRule(store: CoreStore): PlaceRule {
@@ -611,8 +605,9 @@ function pollingRule(store: CoreStore): PlaceRule {
     },
     sentence: (p) =>
       `On Election Day ${p.c.year}, ${p.c.countyName} had ${sayRate(p.value, 'voters_per_polling_place')}.` +
-      (p.cmp.peerMedian !== null ? ` In similar counties, it was about ${Math.round(p.cmp.peerMedian).toLocaleString('en-US')}.` : ''),
-    detail: ({ c }) => (c.voteCenters ? 'Voters here may be able to use any polling place in the county.' : ''),
+      (p.cmp.peerMedian !== null ? ` In similar counties, it was about ${Math.round(p.cmp.peerMedian).toLocaleString('en-US')}.` : '') +
+      electionDayShare(p.c),
+    detail: () => '',
     extraChecks: (p) => {
       const { c } = p;
       const workers = computeQuantiles(p.peersNow.map((o) => o.votersPerPollworker));
@@ -628,7 +623,7 @@ function pollingRule(store: CoreStore): PlaceRule {
           stretched,
           c.votersPerPollworker === null || !workers
             ? 'We have no usable count of poll workers here.'
-            : `${stretched ? 'Poll workers were stretched too' : 'Poll workers were not unusually stretched'}: one for every ${Math.round(c.votersPerPollworker)} voters, compared with ${Math.round(workers.median)} in the typical similar county.`,
+            : `${stretched ? 'There were fewer poll workers for the voters too' : 'The number of poll workers was not unusual'}: one for every ${Math.round(c.votersPerPollworker)} voters, compared with ${Math.round(workers.median)} in the typical similar county.`,
           `eavs_voters_per_pollworker=${c.votersPerPollworker?.toFixed(1) ?? 'n/a'}; similar-county 75th percentile ${workers?.p75.toFixed(1) ?? 'n/a'}.`,
         ),
         fromAnotherRecord(makeCheck(
@@ -660,7 +655,6 @@ function pollingRule(store: CoreStore): PlaceRule {
       ];
     },
     context: ({ c }) => [
-      ...electionDayShare(c),
       ...(c.voteCenters
         ? [
             {
@@ -675,7 +669,6 @@ function pollingRule(store: CoreStore): PlaceRule {
     unknowns: [
       'Polling places come in different sizes. A large one with many check-in tables can serve more voters without a line.',
       'We do not know how voters spread out over the day or between polling places.',
-      'Where there is little early or mail voting, more people have to vote on Election Day itself.',
     ],
     advice: (p) => ({
       heading: 'What can I do?',

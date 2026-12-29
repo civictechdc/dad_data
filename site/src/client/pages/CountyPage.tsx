@@ -211,7 +211,9 @@ export function CountyPage({ initialData = null }: { initialData?: CountyDetailR
         {data.findings.length > 0 && (
           <section aria-labelledby="county-findings-heading">
             <h2 id="county-findings-heading" className="font-serif text-[26px] font-semibold m-0 mb-4">
-              What stands out in {withArticle(data.countyName)}?
+              {data.findings.every((f) => f.year === data.year)
+                ? `What stands out in ${withArticle(data.countyName)}?`
+                : `What stood out in ${withArticle(data.countyName)} in ${data.findings[0]!.year}?`}
             </h2>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
               {data.findings.map((f) => (
@@ -236,7 +238,7 @@ export function CountyPage({ initialData = null }: { initialData?: CountyDetailR
           </h2>
           <p className="text-[15px] text-[var(--ink-soft)] m-0 mb-5">
             {data.statewideEavsOnly
-              ? `${data.stateName} reports as a whole, not area by area.${data.measures.some((m) => m.value !== null) ? ` Wait times for ${data.waitYear} are the one measure we have for ${data.countyName}.` : ''}`
+              ? `${data.stateName} reports as a whole, not area by area.${data.measures.some((m) => m.value !== null) ? ` The only number here is the average wait to vote in ${data.waitYear}.` : ''}`
               : data.peerCount === 0
                 ? `We don't know how many voters ${data.countyName} had in ${data.year}, so we can't say which counties are similar.`
                 : `The shaded bar is where the middle half of similar counties fall. The line is the typical one. Similar here means ${data.peerGroupLabel}.`}
@@ -463,7 +465,7 @@ export function CountyPage({ initialData = null }: { initialData?: CountyDetailR
         <CompanionDatasets
           id="county-companion-tables"
           tables={data.companionTables}
-          heading={`More tables for ${data.stateName} counties`}
+          heading={data.stateAbbr === 'DC' ? `More tables for ${withArticle(data.stateName)}` : `More tables for ${data.stateName} counties`}
           intro="Mail exposure, equipment checks, reporting scores, budgets and wait-time records that cover part or all of this state. Not every table includes every county — check each table's coverage notes before comparing."
         />
 

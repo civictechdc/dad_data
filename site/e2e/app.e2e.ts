@@ -155,7 +155,7 @@ test('E2E 5: State & County profiles handle year switching, changelog expand, fu
     // Harris County TX scoped EAVS errata
     await page.goto(`${BASE_URL}/places/tx/48201`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('h1', { timeout: 15_000 });
-    assert.ok((await page.locator('body').innerText()).includes('Known reporting errors'), 'Harris County must render county-scoped EAVS errata');
+    assert.ok((await page.locator('body').innerText()).includes('Numbers we doubt in Harris County'), 'Harris County must render county-scoped EAVS errata');
 
     // Alaska shows all 30 boroughs
     await page.goto(`${BASE_URL}/places/ak`, { waitUntil: 'domcontentloaded' });
@@ -393,7 +393,7 @@ test('E2E 10: Old question addresses lead to topics, and districts, comparisons 
 
     await page.goto(`${BASE_URL}/places/ca/districts/1`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('#district-compare-heading', { timeout: 15_000 });
-    assert.match(await page.locator('body').innerText(), /The true figure is between/);
+    assert.match(await page.locator('body').innerText(), /It could be /);
     // The district lists its counties, and each county leads back to it
     await page.locator('main table tbody a').first().click();
     await page.waitForSelector('#county-districts-heading', { timeout: 15_000 });
@@ -657,7 +657,7 @@ test('E2E 16: Mail comparisons keep paired rates, link ZIP and ranked counties, 
     const all = await cells.innerText();
     assert.match(all, /signatures fail to match/);
     assert.match(all, /95% margin \(Wilson\)/);
-    await essay.locator('button', { hasText: 'Raw route exposure' }).click();
+    await essay.locator('button', { hasText: 'Distance only' }).click();
     assert.equal(await cells.innerText(), all, 'County ranking must not change the rate denominators');
     await essay.locator('select').selectOption('NC');
     assert.notEqual(await cells.innerText(), all);

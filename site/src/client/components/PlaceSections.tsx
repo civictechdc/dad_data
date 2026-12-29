@@ -1,6 +1,7 @@
 import { withArticle } from '../../place-name';
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
+import { JUDGMENT_NOTE } from '../../inconsistent';
 import { TOPICS } from '../../server/topics';
 import type { MeasureOption, StateDetailResponse, StateMeasureCompare } from '../../server/types';
 import { formatCounts, formatWilsonCI } from '../../server/analytics';
@@ -135,7 +136,7 @@ export function MeasureList({
                 {m.countyRollupCompletenessTier === 'partial_dropped_mcds_material'
                   ? ' · missing whole towns'
                   : m.countyRollupCompletenessTier === 'partial_intra_county'
-                    ? ` · all local offices included (${m.partialAnswersExcluded ? 'some answers missing or left out' : 'some skipped items'})`
+                    ? ` · ${m.partialAnswersExcluded ? 'some offices’ answers are missing or left out' : 'some offices left questions blank'}`
                     : ''}
               </p>
             )}
@@ -281,15 +282,20 @@ export function KnownErrors({ place, errata }: { place: string; errata: StateDet
       className="bg-[var(--paper-sunk)] border-l-4 border-[var(--orange)] p-5 rounded-r-[6px]"
     >
       <h2 id="known-errors-heading" className="font-serif text-[20px] font-semibold m-0 mb-2">
-        Known reporting errors for {place}
+        Numbers we doubt in {withArticle(place)}
       </h2>
+      <p className="mt-0 mb-3 text-[14px] text-[var(--ink-soft)]">
+        {errata.some((e) => e.issue.includes(JUDGMENT_NOTE)) &&
+          'Where it says “our judgment”, we can’t prove that the number is the wrong one. '}
+        <Link to="/how-we-know#errata" className="text-[var(--blue)] underline">
+          See every number behind this list
+        </Link>
+      </p>
       <ul className="m-0 pl-5 space-y-2 text-[14px] text-[var(--ink-soft)]">
         {(showAll ? errata : errata.slice(0, FIRST_ERRORS)).map((e, i) => (
           <li key={i}>
-            {e.issue}{' '}
-            <span className="font-mono-data text-[12px] break-words">
-              ({e.year} · {e.item.replace(/[;,]\s*/g, ', ')})
-            </span>
+            <span className="font-mono-data text-[12px]">{e.year}</span> · {e.issue.replace(JUDGMENT_NOTE, '').trim()}
+            {e.issue.includes(JUDGMENT_NOTE) && <em> Our judgment.</em>}
           </li>
         ))}
       </ul>

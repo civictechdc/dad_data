@@ -60,6 +60,47 @@ export function WaitTimesPage({
       .includes(q),
   );
 
+  const pastWaits = (
+        <section aria-labelledby="past-heading">
+          <h2 id="past-heading" className="font-serif text-[26px] font-semibold m-0 mb-2">
+            Where did people wait longest in {past.year}?
+          </h2>
+          <p className="text-[15px] text-[var(--ink-soft)] m-0 mb-5 max-w-[72ch]">
+            {past.typicalMinutes !== null &&
+              `In the typical state, voters waited about ${Math.round(past.typicalMinutes)} minutes on average. `}
+            These counties had the longest averages among the {n(past.countiesWithOwn)} where at least{' '}
+            {past.minAnswers} voters answered a national survey. An average from so few can be off by several minutes.
+          </p>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {past.longestCounties.map((c) => (
+              <Link
+                key={c.fips}
+                to={`/places/${c.stateAbbr.toLowerCase()}/${c.fips}?year=${past.year}`}
+                className="dd-card p-4 no-underline hover:border-[var(--ink)] transition-colors flex flex-col justify-between"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <h3 className="font-serif text-[19px] font-semibold text-[var(--ink)] m-0">
+                      {c.countyName}, {c.stateAbbr}
+                    </h3>
+                    <p className="text-[13px] text-[var(--ink-muted)] m-0 mt-1">{c.source}</p>
+                  </div>
+                  <span className="font-mono-data text-[20px] font-semibold text-[var(--orange-deep)] whitespace-nowrap">
+                    {Math.round(c.minutes)} min
+                  </span>
+                </div>
+                {c.over30Share !== null && (
+                  <p className="text-[13px] text-[var(--ink-soft)] m-0 mt-3 pt-2 border-t border-[var(--line)]">
+                    {Math.round(c.over30Share * 100)}% waited more than 30 minutes
+                  </p>
+                )}
+              </Link>
+            ))}
+          </div>
+        </section>
+  );
+
   return (
     <div>
       <section className="border-b border-[var(--line)] py-10 sm:py-12">
@@ -124,6 +165,8 @@ export function WaitTimesPage({
           </section>
         </div>
 
+        {!data.activeElection && pastWaits}
+
         <section aria-labelledby="feeds-heading">
           <div className="flex flex-wrap items-end justify-between gap-4 mb-4">
             <div>
@@ -159,10 +202,11 @@ export function WaitTimesPage({
               caption="County wait times, update schedules and election portals"
               columns={[
                 { label: 'County', value: (f) => f.displayName },
+                // Second, so that a phone shows the link without scrolling sideways.
+                { label: data.activeElection ? 'Live map' : 'County map or portal', value: (f) => (f.portalUrl ? 1 : 0) },
                 { label: 'State', value: (f) => f.stateName },
                 { label: 'When it updates', value: (f) => f.pollScheduleLabel },
                 { label: 'How waits are reported', value: (f) => f.waitMeasurementLabel },
-                { label: data.activeElection ? 'Live map' : 'County map or portal', value: (f) => (f.portalUrl ? 1 : 0) },
                 { key: 'wait', label: `Average wait in ${past.year}`, value: (f) => f.waitMinutes },
                 { label: 'Waited over 30 minutes', value: (f) => f.over30Share },
                 { label: 'Where that comes from', value: (f) => f.waitSource },
@@ -184,18 +228,7 @@ export function WaitTimesPage({
                       <span className="font-medium">{f.displayName}</span>
                     )}
                   </td>
-                  <td>
-                    <Link to={`/places/${f.stateAbbr.toLowerCase()}`} className={PLACE_LINK}>
-                      {f.stateName}
-                    </Link>
-                  </td>
-                  <td className="text-[13px] text-[var(--ink-soft)] whitespace-nowrap">
-                    {f.pollScheduleLabel}
-                  </td>
-                  <td className="text-[13px] text-[var(--ink-soft)] whitespace-nowrap">
-                    {f.waitMeasurementLabel}
-                  </td>
-                  <td className="whitespace-nowrap">
+                  <td className="min-w-[130px]">
                     {f.portalUrl ? (
                       <NewTabLink
                         href={f.portalUrl}
@@ -206,6 +239,17 @@ export function WaitTimesPage({
                     ) : (
                       <span className="text-[13px] text-[var(--ink-muted)]">Not listed</span>
                     )}
+                  </td>
+                  <td>
+                    <Link to={`/places/${f.stateAbbr.toLowerCase()}`} className={PLACE_LINK}>
+                      {f.stateName}
+                    </Link>
+                  </td>
+                  <td className="text-[13px] text-[var(--ink-soft)] whitespace-nowrap">
+                    {f.pollScheduleLabel}
+                  </td>
+                  <td className="text-[13px] text-[var(--ink-soft)] whitespace-nowrap">
+                    {f.waitMeasurementLabel}
                   </td>
                   <td className="font-mono-data font-semibold">
                     {f.waitMinutes !== null ? `${f.waitMinutes.toFixed(1)} min` : 'No average'}
@@ -224,46 +268,9 @@ export function WaitTimesPage({
           </div>
         </section>
 
+        {data.activeElection && pastWaits}
+
         <HourlyCheckins hourly={data.historicalHourlyContext} />
-
-        <section aria-labelledby="past-heading">
-          <h2 id="past-heading" className="font-serif text-[26px] font-semibold m-0 mb-2">
-            Where did people wait longest in {past.year}?
-          </h2>
-          <p className="text-[15px] text-[var(--ink-soft)] m-0 mb-5 max-w-[72ch]">
-            {past.typicalMinutes !== null &&
-              `In the typical state, voters waited about ${Math.round(past.typicalMinutes)} minutes on average. `}
-            These counties had the longest averages among the {n(past.countiesWithOwn)} where at least{' '}
-            {past.minAnswers} voters answered a national survey.
-          </p>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {past.longestCounties.map((c) => (
-              <Link
-                key={c.fips}
-                to={`/places/${c.stateAbbr.toLowerCase()}/${c.fips}?year=${past.year}`}
-                className="dd-card p-4 no-underline hover:border-[var(--ink)] transition-colors flex flex-col justify-between"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <h3 className="font-serif text-[19px] font-semibold text-[var(--ink)] m-0">
-                      {c.countyName}, {c.stateAbbr}
-                    </h3>
-                    <p className="text-[13px] text-[var(--ink-muted)] m-0 mt-1">{c.source}</p>
-                  </div>
-                  <span className="font-mono-data text-[20px] font-semibold text-[var(--orange-deep)] whitespace-nowrap">
-                    {Math.round(c.minutes)} min
-                  </span>
-                </div>
-                {c.over30Share !== null && (
-                  <p className="text-[13px] text-[var(--ink-soft)] m-0 mt-3 pt-2 border-t border-[var(--line)]">
-                    {Math.round(c.over30Share * 100)}% waited more than 30 minutes
-                  </p>
-                )}
-              </Link>
-            ))}
-          </div>
-        </section>
 
         <CompanionDatasets
           id="wait-companion-tables"

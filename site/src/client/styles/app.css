@@ -527,11 +527,19 @@
 }
 
 .table-scroll {
+  /* Holds text for screen readers inside, which would widen the page on a phone. */
+  position: relative;
   width: 100%;
   overflow-x: auto;
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
-  background: var(--surface);
+  /* A shadow at an edge shows that the table goes on there. The two solid layers move with the table and cover it at the end. */
+  background:
+    linear-gradient(to right, var(--surface) 40%, transparent) left / 28px 100% no-repeat local,
+    linear-gradient(to left, var(--surface) 40%, transparent) right / 28px 100% no-repeat local,
+    linear-gradient(to right, rgb(0 0 0 / 0.22), transparent) left / 12px 100% no-repeat scroll,
+    linear-gradient(to left, rgb(0 0 0 / 0.22), transparent) right / 12px 100% no-repeat scroll,
+    var(--surface);
 }
 
 /* A message in a table stays in view while a wide table scrolls under it. */
@@ -619,7 +627,7 @@
   text-transform: none;
   letter-spacing: 0;
   color: var(--ink);
-  background: var(--surface);
+  background: transparent;
   border-bottom: 1px solid var(--line);
   vertical-align: top;
   white-space: normal;

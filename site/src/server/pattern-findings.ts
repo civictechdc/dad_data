@@ -35,6 +35,7 @@ import {
   perHundred,
   perHundredShort,
   yearSpan,
+  capitalize,
 } from './narrative.js';
 import { buildMissingFinding } from './reporting.js';
 import type { CheckItem, ContextNote, FindingDetail, StateMultipleItem, TimeSeriesPoint } from './types.js';
@@ -366,7 +367,7 @@ function buildPaperlessFinding(store: CoreStore): FindingDetail | null {
   const partOf = (s: (typeof states)[number]) => {
     const all = cleanNumeric(store.mart5ByStateYear.get(`${year}:${s.stateAbbr}`)?.eavs_jurisdiction_count);
     if (all === null || all < s.verifiedStandalone) return `${s.verifiedStandalone} in ${s.stateName}`;
-    return all === s.verifiedStandalone ? `all ${all} in ${s.stateName}` : `${s.verifiedStandalone} of ${all} in ${s.stateName}`;
+    return all === s.verifiedStandalone ? `all ${all} election offices in ${s.stateName}` : `${s.verifiedStandalone} of ${all} in ${s.stateName}`;
   };
   const shares = joinWords(states.map(partOf));
 
@@ -428,7 +429,7 @@ function buildPaperlessFinding(store: CoreStore): FindingDetail | null {
     questionTitle: question.title,
     topicSlug: question.topic.slug,
     topicName: question.topic.name,
-    title: `${countOf(dre.standaloneTotal, 'election office')} in ${joinWithLimit(names, 3)} used voting machines that keep no paper record`,
+    title: `${states.length <= 3 ? capitalize(shares) : `${countOf(dre.standaloneTotal, 'election office')} in ${joinWithLimit(names, 3)}`} used voting machines that keep no paper record`,
     subtitle: `In ${year}, these local offices had machines that store votes without printing them: ${shares}. If a count is questioned, there is no paper to check it against.`,
     plainSentence: `In ${year}, these local offices had machines that store votes without printing them: ${shares}.`,
     placeName: countOf(states.length, 'state'),

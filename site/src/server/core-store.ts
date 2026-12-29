@@ -496,7 +496,7 @@ export function buildStateGovernanceBanner(st: StateMeta): string | null {
     return `Elections in ${st.name} are run by county offices plus separate city election boards. County areas below combine county and municipal board reports.`;
   }
   if (STATEWIDE_EAVS_STATES.has(st.abbr)) {
-    return 'Alaska runs elections statewide and files federal EAVS counts for the whole state rather than by borough. Survey answers about waits in 2024 appear by borough below.';
+    return 'Alaska runs elections statewide and files federal EAVS counts for the whole state rather than by borough. Each borough’s page shows its average wait in 2024, or the state’s.';
   }
   return null;
 }

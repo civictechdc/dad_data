@@ -153,7 +153,7 @@ export function buildMissingFinding(store: CoreStore): FindingDetail | null {
     topicSlug: question.topic.slug,
     topicName: question.topic.name,
     title: `${countOf(low.length, 'state')} left more than ${fractionWords(1 - LOW_REPORTING_THRESHOLD)} of the ${year} federal election survey's main questions unanswered`,
-    subtitle: `${sentence} Where answers are missing, nobody can tell from this survey how those elections ran.`,
+    subtitle: `${sentence} Where an answer is missing, this survey can't tell us that part.`,
     plainSentence: sentence,
     placeName: countOf(low.length, 'state'),
     statesNamed: low.map((s) => s.stateAbbr),

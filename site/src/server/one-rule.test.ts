@@ -123,7 +123,7 @@ test('states that file one report have state rates', async () => {
   }
   assert.ok(computeStateMetric(store, 'NY', 2008, 'mail_rejection_rate').value !== null);
   const alaska = (await getStateDetail('AK', 2024))!;
-  assert.match(alaska.measures.find((m) => m.key === 'voters_per_pollworker')!.plainSentence, /worked out from county reports/);
+  assert.match(alaska.measures.find((m) => m.key === 'voters_per_pollworker')!.plainSentence, /needs county reports/);
 });
 
 test('a state is not said to have sent no poll workers when its offices did', async () => {
@@ -137,7 +137,7 @@ test('a state is not said to have sent no poll workers when its offices did', as
     for (const v of towns) assert.match(getMetricFromVcu(v, key).missing!, sentNone, `${where} ${v.canonicalGeoId}`);
   }
   const mississippi = (await getStateDetail('MS', 2022))!.measures.find((m) => m.key === 'voters_per_pollworker')!;
-  assert.equal(mississippi.formattedValue, 'Not a real count');
+  assert.equal(mississippi.formattedValue, 'Seems calculated');
   assert.match(mississippi.plainSentence, /seem to be worked out/);
 });
 
@@ -222,7 +222,7 @@ test('the provisional ballot counts say what they count, and agree with each oth
   assert.ok(share.denominator! > 1_600_000 && share.numerator! < 500_000);
   assert.ok(share.numerator! / share.denominator! < 0.3, 'an office that gave only rejected ballots would add a false 100%');
   const votes = (await getTopicDetail('votes'))!.kpis.find((k) => k.label === 'Provisional ballots rejected')!;
-  assert.match(votes.detail, /^Of 1\.7M backup ballots that offices decided on/);
+  assert.match(votes.detail, /^Of 1\.7M provisional ballots that offices decided on/);
   const question = (await getQuestionDetail('provisional'))!.kpis.find((k) => k.label === votes.label)!;
   assert.deepEqual([question.value, question.detail], [votes.value, votes.detail]);
 });

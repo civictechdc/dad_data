@@ -10,10 +10,10 @@ import { loadReportingTrend, readReportingTrend } from './survey-series.js';
 import { MOST_VOTERS, partialShare, provisionalOutcomes, unsureMailRates, workersWithVoters } from './state-rate-math.js';
 import { DENOMINATOR_BASES, turnoutKpis } from './turnout.js';
 import { comparedFiles, loadMoreAnswers, otherAnswers, votesForPresident } from './compared.js';
-import { exploreCsv, exploreData, type ExploreQueryParams } from './explore.js';
+import { exploreCsv, exploreData, resolveExploreTarget, type ExploreQueryParams } from './explore.js';
 import { comparedNumber, compareWithSimilar, compareWithState, similarCounties } from './peers.js';
 import { boxesOfCounty, boxesOfState, boxesOfTown, COUNT_OF, label as countLabel, pagesOfOffices, unansweredCounts } from './changed-numbers.js';
-import { measureUses, notInSummary, tellUnusual, unusualInCounty, unusualInState, unusualInTown } from './unusual-numbers.js';
+import { measureUses, notInSummary, placesWithUnusual, tellUnusual, unusualInCounty, unusualInState, unusualInTown } from './unusual-numbers.js';
 import { moveTownsToOwnCounty, ownCode, type MovedTown } from './town-corrections.js';
 import { rulesNoLongerInForce, wasInEric } from './law-status.js';
 import { oncePerLawsuit } from './lawsuits.js';
@@ -96,6 +96,7 @@ import { plainErratum, withBasis } from './errata-text.js';
 import { evidenceInBrief } from './erratum-parts.js';
 import { FINDING_RULES, findingsNote, isListed, PLACE_LIMITS } from './finding-rules.js';
 import { buildFindings } from './findings.js';
+import { areaOfStatewideReport, defaultGridMeasure, measureOfCounties, perMany, sayYears, summaryOf, tooFewToCompare } from './place-words.js';
 import { joinMeasures, sayEveryoneMailed, sayWhoseWait, withArticle } from './place-notes.js';
 import { countOf, capitalize, fractionWords, joinWithLimit, joinWords, perHundredNextTo, perHundredShort, shareOf, yearSpan } from './narrative.js';
 import { buildQuestionDetail, buildQuestionOverviews } from './question-pages.js';
@@ -1915,13 +1916,13 @@ function describeMeasure(spec: MeasureSpec, value: number, cmp: PeerComparison, 
       case 'score':
         return short ? perHundredShort(v) : `${capitalize(shareOf(v, 'questions'))} answered`;
       case 'per1k':
-        return short ? v.toFixed(1) : `${v.toFixed(1)} for every 1,000 votes`;
+        return short ? perMany(v) : `${capitalize(perMany(v))} for every 1,000 votes`;
       case 'minutes':
         return short ? `${Math.round(v)}` : `About ${Math.round(v)} minutes`;
       case 'dollars':
         return short ? formatMeasureValue(v, 'dollars') : `${formatMeasureValue(v, 'dollars')} a year for each voter`;
       case 'per100k':
-        return short ? v.toFixed(1) : `${v.toFixed(1)} for every 100,000 registered voters`;
+        return short ? perMany(v) : `${capitalize(perMany(v))} for every 100,000 active voters`;
       case 'points':
         return short
           ? formatMeasureValue(v, 'points')
@@ -1981,6 +1982,7 @@ function measureLine(
     wilsonCI: spec.unit === 'percent' ? wilsonInterval(metric.numerator, metric.denominator) : null,
     partialCoverage: partialShare(metric, area),
     coverageNote,
+    ...(level === 'county' && tooFewToCompare(key, spec.unit, metric)),
     ...extra,
   };
 }
@@ -2031,8 +2033,6 @@ export async function getStateDetail(
   if (!st) return null;
 
   const year = yearParam && store.availableYears.includes(yearParam) ? yearParam : store.latestYear;
-  const measureKey = measureParam && MEASURE_SPECS[measureParam] ? measureParam : 'mail_rejection_rate';
-  const spec = MEASURE_SPECS[measureKey]!;
 
   const sc = store.scoreStateByStateYear.get(`${year}:${abbr}`);
   const eavsStateCounties = (store.countiesByYear.get(year) ?? [])
@@ -2046,6 +2046,8 @@ export async function getStateDetail(
           .filter((c) => c.stateAbbr === abbr)
           .sort((a, b) => a.name.localeCompare(b.name))
           .map((meta) => buildSyntheticCountyRecord(store, meta, year));
+  const measureKey = measureParam && MEASURE_SPECS[measureParam] ? measureParam : defaultGridMeasure(store, stateCounties);
+  const spec = MEASURE_SPECS[measureKey]!;
 
   const measureKeys = [
     'mail_rejection_rate',
@@ -2068,17 +2070,23 @@ export async function getStateDetail(
   const totals = stateTotals(store, abbr, year);
   const turnout = ownStateMetric(store, abbr, year, 'turnout_rate');
   const unusual = await unusualInState(store, abbr, st.name, year);
-  const { measures } = tellUnusual(measureKeys.map((mk) => stateLine(store, st, mk, year, ownStateMetric(store, abbr, year, mk))), unusual.total);
+  const isAllMail = eavsStateCounties.length > 0 && eavsStateCounties.every((c) => c.lifAllMail);
+  const { measures } = tellUnusual(measureKeys.map((mk) => {
+    const line = stateLine(store, st, mk, year, ownStateMetric(store, abbr, year, mk));
+    return isAllMail && mk === 'mail_return_rate' && line.value !== null ? { ...line, plainSentence: sayEveryoneMailed(line.plainSentence) } : line;
+  }), unusual.total);
 
   // County grid for the chosen measure. Each county is compared with similar counties in every state.
   const stateErrata = store.errataByState.get(abbr) ?? [];
   const gridRows = stateCounties.map((c) => ({ c, cmp: compareWithSimilar(store, c, measureKey) }));
+  const usesUnusual = await placesWithUnusual(store, 'county', measureKey, year);
   const countyGrid: CountyGridTile[] = gridRows.map(({ c, cmp }) => {
     const m = getMetricFromCounty(c, measureKey);
     return {
       fips: c.fips,
       countyName: c.countyName,
       ...comparedNumber(measureKey, year, m, cmp),
+      usesUnusual: m.value !== null && usesUnusual.has(c.fips),
       registeredVoters: c.registTot,
       reportingPct: c.reportingPct,
       hasErrata:
@@ -2189,15 +2197,15 @@ export async function getStateDetail(
   const governanceBanner = buildStateGovernanceBanner(st);
   const answered =
     reportingPct !== null
-      ? `${st.name} answered ${Math.round(reportingPct * 100)} in every 100 of the federal survey's main questions that apply to it.`
+      ? `${capitalize(withArticle(st.name))} answered ${Math.round(reportingPct * 100)} in every 100 of the federal survey's main questions that apply to it.`
       : '';
   const mailM = measures.find((m) => m.key === 'mail_rejection_rate');
   const summarySentence = isStatewideEavs
-    ? `${st.name} reports to the federal survey as a whole, not area by area. ${answered}${year === store.waitYear && stateCounties.some((c) => c.waitMinutes !== null) ? ' Wait times are the one measure we have for each area.' : ''}`.trim()
+    ? `${st.name} reports to the federal survey as a whole, not area by area. ${answered}${year === store.waitYear && stateCounties.some((c) => c.waitMinutes !== null) ? ` For its areas we have only wait times, and for most of them only ${st.name}'s average.` : ''}`.trim()
     : [
         mailM && mailM.value !== null
-          ? `In ${year}, ${shareOf(mailM.value, 'mail ballots')} sent back in ${st.name} were rejected.`
-          : `We have no usable number of rejected mail ballots in ${st.name} for ${year}.`,
+          ? `In ${year}, ${shareOf(mailM.value, 'mail ballots')} sent back in ${withArticle(st.name)} were rejected.`
+          : `We have no usable number of rejected mail ballots in ${withArticle(st.name)} for ${year}.`,
         answered,
         totals.turnoutTotal !== null && totals.registeredVoters !== null && totals.turnoutTotal > totals.registeredVoters
           ? 'It reported more ballots than registered voters. That can happen when people who register on Election Day are left out of the count of registered voters.'
@@ -2253,13 +2261,14 @@ export async function getStateDetail(
       .filter((f) => f.statesNamed.includes(abbr))
       .map(toCardSummary),
     countyGrid,
+    noAreaNumbers: measureOfCounties(store, stateCounties) === undefined,
     furthestCounties,
     rules,
     changeLog,
     courtCaseTotal: stateCases.length,
     companionTables: companionTablesFor(store.catalog, companionAliasesForState(abbr, store.companionCoverage)),
     errata: stateErrata.map((e) => ({
-      year: e.years || 'All',
+      year: sayYears(e.years),
       item: e.affected_columns || e.erratum_id || 'Survey item',
       issue: withBasis(plainErratum(evidenceInBrief(e.evidence_summary ?? '') || e.pipeline_handling || 'A known problem in the federal survey data'), e),
       source: e.source_reference || 'Our list of known reporting errors',
@@ -2375,7 +2384,7 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
     .map((e) => ({
       shownInNotice: rec.heldBack?.erratumIds.includes(e.erratum_id ?? '') ?? false,
       basis: e.basis || null,
-      year: e.years || 'All',
+      year: sayYears(e.years),
       item: e.affected_columns || e.erratum_id || 'Survey item',
       issue: reasonsFor(rec.year, rec.stateAbbr, fips, { erratumIds: [e.erratum_id ?? ''] })[0] ?? plainErratum(e.pipeline_handling || 'A known problem in the federal survey data'),
       source: e.source_reference || 'Our list of known reporting errors',
@@ -2480,26 +2489,14 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
 
   const reported = measures.filter((m) => m.value !== null);
   const compared = measures.some((m) => m.peerMedian !== null && m.value !== null);
-  const sayList = (status: PeerStatus) => joinMeasures(measures.filter((m) => m.status === status && !doubtful.has(m.key)).map((m) => m.label.toLowerCase()));
   const here = withArticle(rec.countyName);
-  const higherList = sayList('higher');
-  const lowerList = sayList('lower');
-  const setAside = notInSummary(measures, doubtful);
   const summarySentence = statewideEavsOnly
-    ? `${st?.name ?? rec.stateAbbr} reports to the federal survey statewide, not for each area.${reported.length ? ` For ${rec.countyName} we have a wait time estimate and the state's voting rules.` : ` We have no numbers for ${rec.countyName} alone.`}`
+    ? areaOfStatewideReport(st?.name ?? rec.stateAbbr, rec.countyName, reported.length ? (store.waitsByFips.get(fips)?.of ?? null) : null)
     : reported.length === 0
       ? `We have no usable number on any of these measures for ${rec.countyName} in ${rec.year}.`
       : !compared
-        ? `We have no counties of a similar size to compare ${rec.countyName} with in ${rec.year}.`
-      : higherList || lowerList
-        ? [
-            higherList ? `In ${rec.year}, ${here} was higher than most similar counties on: ${higherList}.` : '',
-            lowerList ? `${higherList ? 'It' : `In ${rec.year}, ${here}`} was lower than most on: ${lowerList}.` : '',
-            setAside,
-          ].filter(Boolean).join(' ')
-        : setAside
-          ? `In ${rec.year}, ${here} looked typical next to similar counties on everything else. ${setAside}`
-          : `In ${rec.year}, ${here} looked typical next to similar counties on everything we could compare.`;
+        ? `Too few areas like ${rec.countyName} have usable numbers for ${rec.year} to say what is typical.`
+        : summaryOf(here, rec.year, 'similar counties', measures, doubtful, notInSummary(measures, doubtful));
 
   const boxes = await boxesOfCounty(store, rec, await inconsistentIn(
     store,
@@ -2672,24 +2669,11 @@ export async function getTownDetail(idParam: string, yearParam?: number): Promis
 
   const countyFips = town.countyFips ?? town.primaryCountyFips ?? null;
   const name = town.jurisdictionName;
-  const sayList = (status: PeerStatus) => joinMeasures(measures.filter((m) => m.status === status && !doubtful.has(m.key)).map((m) => m.label.toLowerCase()));
-  const [higher, lower] = [sayList('higher'), sayList('lower')];
-  const setAside = notInSummary(measures, doubtful);
   const summarySentence = measures.every((m) => m.value === null || m.key === 'reporting_score')
-      ? `We have no usable rates for ${name} in ${year}.`
+      ? `We have no usable rates for ${name} in ${year}.${years.length === 1 ? ` It is the only election we have for ${name} as a whole.` : ''}`
       : !canCompare
         ? `${name} reports to the federal survey on its own, apart from its county. Too few other places in ${stateName} do that to compare it with them.`
-        : higher || lower
-          ? [
-              higher ? `In ${year}, ${name} was higher than most ${stateName} offices on: ${higher}.` : '',
-              lower ? `${higher ? 'It' : `In ${year}, ${name}`} was lower than most on: ${lower}.` : '',
-              setAside,
-            ]
-              .filter(Boolean)
-              .join(' ')
-          : setAside
-            ? `In ${year}, ${name} looked typical next to other ${stateName} offices on everything else. ${setAside}`
-            : `In ${year}, ${name} looked typical next to other ${stateName} offices on everything we could compare.`;
+        : summaryOf(name, year, `other ${stateName} offices`, measures, doubtful, notInSummary(measures, doubtful));
 
   const townOffice = (v: VcuJurisdictionRow) => (store.officeOfTown.has(v) ? [store.officeOfTown.get(v)!] : []);
   return {
@@ -2746,11 +2730,16 @@ export async function getStateVcus(
 }
 
 export async function getExploreData(params: ExploreQueryParams): Promise<ExploreResponse> {
-  return exploreData(await getCoreStore(), params);
+  const store = await getCoreStore();
+  const data = exploreData(store, params);
+  const unusual = await placesWithUnusual(store, data.level, data.measureKey, data.year);
+  return { ...data, rows: data.rows.map((r) => (r.value !== null && unusual.has(r.id) ? { ...r, usesUnusual: true } : r)) };
 }
 
 export async function exportExploreCsv(params: ExploreQueryParams): Promise<{ filename: string; csv: string }> {
-  return exploreCsv(await getCoreStore(), params);
+  const store = await getCoreStore();
+  const { level, measureKey, year } = resolveExploreTarget(store, params);
+  return exploreCsv(store, params, await placesWithUnusual(store, level, measureKey, year));
 }
 
 /**
