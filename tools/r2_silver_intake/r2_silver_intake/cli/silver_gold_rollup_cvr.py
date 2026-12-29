@@ -16,6 +16,7 @@ import pyarrow as pa
 from r2_silver_intake.cli.silver_gold_rollup_guards import (
     CVR_FORENSICS_PK,
     CVR_TOTAL_MASK_COLUMNS,
+    DEFAULT_MIN_CELL_K,
     _apply_k11_and_complementary_suppression,
     _map_voting_method_group,
     _top_of_ticket_priority,
@@ -214,7 +215,7 @@ def _finalize_cvr_tables(
     *,
     include_hidden: bool = False,
 ) -> tuple[pa.Table, pa.Table] | tuple[pa.Table, pa.Table, set[tuple[Any, ...]]]:
-    """Apply one mask to both tables and optionally return the hidden keys for the manifest."""
+    """Mask hidden county totals and return groups with any suppressed method for the manifest."""
     methods = _apply_k11_and_complementary_suppression(raw_methods)
     hidden = {
         tuple(r[c] for c in CVR_FORENSICS_PK) for r in methods if r["county_total_ballots"] is None
@@ -229,7 +230,13 @@ def _finalize_cvr_tables(
         pa.Table.from_pylist(forensics_rows, schema=CVR_FORENSICS_SCHEMA),
         pa.Table.from_pylist(methods, schema=CVR_BALLOT_METHOD_SCHEMA),
     )
-    return (*tables, hidden) if include_hidden else tables
+    if not include_hidden:
+        return tables
+    # A visible county total minus ranked marks can reveal a suppressed unranked method.
+    manifest_mask = hidden.union(
+        tuple(r[c] for c in CVR_FORENSICS_PK) for r in methods if r["is_suppressed"]
+    )
+    return (*tables, manifest_mask)
 
 
 def _build_cvr_rollups(
@@ -852,7 +859,7 @@ def _build_cvr_rollups(
             }
         grouped_methods[mgk]["raw_ballots_cast"] += int(ballots)
 
-    forensics_table, methods_table, hidden = _finalize_cvr_tables(
+    forensics_table, methods_table, manifest_mask = _finalize_cvr_tables(
         forensics_rows, list(grouped_methods.values()), include_hidden=True
     )
     metrics = {
@@ -864,7 +871,10 @@ def _build_cvr_rollups(
         "rcv_rank1_raw_votes": rcv_raw_votes,
         "rcv_rank1_retained_votes": rcv_retained_votes,
         "rcv_rank1_conserved": rcv_raw_votes == rcv_retained_votes,
-        "rcv_k11_masked": bool(rcv_pk_groups & hidden),
+        # A rejected contest can contribute to Gate 5 without producing a method row.
+        "rcv_k11_masked": bool(rcv_pk_groups & manifest_mask)
+        or 0 < rcv_raw_votes < DEFAULT_MIN_CELL_K
+        or 0 < rcv_retained_votes < DEFAULT_MIN_CELL_K,
         "multiseat_violations": multiseat_violations,
         "benchmark_pre_join_rows": pre_join_rows,
         "benchmark_post_join_rows": post_join_rows,
