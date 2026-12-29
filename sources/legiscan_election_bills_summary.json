@@ -1,0 +1,58 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:legiscan_election_bills_summary",
+  "version": "1.0.0",
+  "name": "LegiScan election bills summary by jurisdiction, session, party, and topic (2007 to 2027)",
+  "status": "active",
+  "description": {
+    "purpose": "Aggregated counts of 71,053 election-related bills (12,221 enacted) across all 50 states, D.C., and the U.S. Congress from 2007 to 2027, grouped by year, jurisdiction, legislative session, primary sponsor party, and election match category. Derived from LegiScan GAITS Pro datasets under CC BY 4.0 attribution.",
+    "limitations": "Read from our SHA-256-pinned offline DuckDB Parquet mirror derived from LegiScan GAITS Pro (CC BY 4.0 attribution to LegiScan, https://legiscan.com/). Election bills are classified by keyword and legislative subject filters with non-election false positives removed, so counts differ from NCSL's expert-curated list. Federal Congress rows (LegiScan state_id = 52) keep State_Abbr NULL, jurisdiction_code = 'US', and is_federal_congress = TRUE."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://legiscan.com/datasets"}],
+  "servers": [
+    {
+      "server": "legiscan-mirror",
+      "type": "api",
+      "location": "https://legiscan.com/datasets#legiscan_election_bills_summary",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "by_hand": true,
+            "format": "parquet",
+            "sha256": "be3664030998fd706be899dd77d2ff7aacd9ed393a623c5fea4cae1f928d80b8",
+            "mirror_key": "raw/dad_data_mirrors/be3664030998fd706be899dd77d2ff7aacd9ed393a623c5fea4cae1f928d80b8/legiscan_election_bills_summary.parquet"
+          }
+        }
+      ]
+    }
+  ],
+  "schema": [
+    {
+      "id": "legiscan_election_bills_summary",
+      "name": "legiscan_election_bills_summary",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
+      "quality": [
+        {"id": "rows", "type": "library", "metric": "rowCount", "mustBeGreaterOrEqualTo": 1, "description": "At least one summary row."},
+        {"id": "federal_state_abbr_guard", "type": "sql", "query": "SELECT COUNT(*) FROM ${object} WHERE is_federal_congress IS NULL OR upper(coalesce(\"State_Abbr\", '')) = 'US' OR (is_federal_congress AND (\"State_Abbr\" IS NOT NULL OR jurisdiction_code <> 'US')) OR (NOT is_federal_congress AND (\"State_Abbr\" IS NULL OR jurisdiction_code = 'US'))", "mustBe": 0, "description": "Federal Congress (state_id=52) keeps State_Abbr NULL and jurisdiction_code = 'US'."}
+      ],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "jurisdiction_code", "logicalType": "string", "physicalType": "Utf8", "logicalTypeOptions": {"pattern": "^[A-Z]{2}$"}, "description": "Two-letter jurisdiction code: state/D.C. postal code or 'US' for federal Congress.", "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "description": "Two-letter state or D.C. postal code; NULL for federal Congress ('US').", "transformLogic": "raw.state_abbr"},
+        {"name": "is_federal_congress", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when the legislative session belongs to the federal U.S. Congress (LegiScan state_id = 52).", "required": true},
+        {"name": "session_id", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "LegiScan numeric legislative session identifier.", "required": true, "primaryKey": true, "primaryKeyPosition": 3},
+        {"name": "primary_sponsor_party", "logicalType": "string", "physicalType": "Utf8", "description": "Party code of the bill's primary sponsor ('D', 'R', 'I', 'N', 'L', or 'UNKNOWN').", "required": true, "primaryKey": true, "primaryKeyPosition": 4},
+        {"name": "election_match_category", "logicalType": "string", "physicalType": "Utf8", "description": "Primary election legislation topic category assigned deterministically per bill.", "required": true, "primaryKey": true, "primaryKeyPosition": 5},
+        {"name": "bill_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "Number of election-related bills in this group.", "required": true},
+        {"name": "enacted_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Number of election-related bills enacted/passed (LegiScan status = 4).", "required": true},
+        {"name": "rollcall_bill_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Number of election-related bills with at least one recorded rollcall vote.", "required": true},
+        {"name": "html_text_count", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Number of election-related bills whose latest bill text has MIME type text/html.", "required": true}
+      ]
+    }
+  ]
+}

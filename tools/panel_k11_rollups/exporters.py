@@ -150,6 +150,51 @@ def _export_table(
     )
 
 
+_WASHOE_STATUS_RANK_LIST = (
+    "['Queued', 'Created but not yet Mailed', 'Canceled', 'Sent', 'Mailed', "
+    "'Returned Undeliverable', 'Received', 'Returned', 'Under Review', "
+    "'Contact County Clerk', 'Signature Cure Needed', 'Voted In Person', "
+    "'Surrendered and Voted in Person', 'Rejected', 'Accepted']"
+)
+
+
+def _washoe_final_status_cte(quoted: str, cols: set[str]) -> str:
+    """Build DuckDB CTE selecting ONE mutually exclusive final status row per (election, voter).
+
+    Matches the exact window ranking of prior `answers/tables/mail_ballots_by_status.sql` so
+    multi-snapshot status transitions (e.g., Mailed -> Accepted) are never double-counted.
+    """
+    snap_expr = (
+        "COALESCE(CAST(last_snapshot_date AS VARCHAR), '')"
+        if "last_snapshot_date" in cols
+        else "''"
+    )
+    where_clause = (
+        "WHERE report_type IS NULL OR report_type = 'mail_ballot_detail'"
+        if "report_type" in cols
+        else ""
+    )
+    return f"""
+        WITH ranked AS (
+            SELECT
+                *,
+                ROW_NUMBER() OVER (
+                    PARTITION BY election, voter_hmac
+                    ORDER BY
+                        {snap_expr} DESC,
+                        COALESCE(list_position({_WASHOE_STATUS_RANK_LIST}, ballot_status), 0) DESC,
+                        COALESCE(cure_status = 'CURED', FALSE) DESC,
+                        TRY_CAST(ballot_returned_date AS DATE) DESC NULLS LAST,
+                        TRY_CAST(ballot_mail_date AS DATE) DESC NULLS LAST
+                ) AS place
+            FROM read_parquet('{quoted}')
+            {where_clause}
+        ), final_rows AS (
+            SELECT * FROM ranked WHERE place = 1
+        )
+    """
+
+
 def export_nv_washoe_rollups(
     input_path: Path,
     output_dir: Path,
@@ -162,10 +207,13 @@ def export_nv_washoe_rollups(
         raise FileNotFoundError(f"Washoe NV panel not found: {input_path}")
 
     quoted = _quote_path(input_path)
+    cols = set(pq.read_schema(input_path).names)
+    dedup_cte = _washoe_final_status_cte(quoted, cols)
     con, tmp = _connect_bounded_duckdb()
     try:
         method_status_df = con.execute(
             f"""
+            {dedup_cte}
             SELECT
                 COALESCE(NULLIF(TRIM(CAST(state_abbr AS VARCHAR)), ''), 'NV') AS state_abbr,
                 COALESCE(NULLIF(TRIM(CAST(county_fips_2022 AS VARCHAR)), ''), '32031')
@@ -177,7 +225,7 @@ def export_nv_washoe_rollups(
                     AS ballot_status,
                 COUNT(*)::BIGINT AS ballot_records,
                 COUNT(DISTINCT voter_hmac)::BIGINT AS distinct_voters
-            FROM read_parquet('{quoted}')
+            FROM final_rows
             GROUP BY 1, 2, 3, 4, 5
             ORDER BY 1, 2, 3, 4, 5
             """
@@ -185,6 +233,7 @@ def export_nv_washoe_rollups(
 
         cure_df = con.execute(
             f"""
+            {dedup_cte}
             SELECT
                 COALESCE(NULLIF(TRIM(CAST(state_abbr AS VARCHAR)), ''), 'NV') AS state_abbr,
                 COALESCE(NULLIF(TRIM(CAST(county_fips_2022 AS VARCHAR)), ''), '32031')
@@ -193,7 +242,7 @@ def export_nv_washoe_rollups(
                 COALESCE(NULLIF(TRIM(CAST(cure_status AS VARCHAR)), ''), 'NONE') AS cure_status,
                 COUNT(*)::BIGINT AS ballot_records,
                 COUNT(DISTINCT voter_hmac)::BIGINT AS distinct_voters
-            FROM read_parquet('{quoted}')
+            FROM final_rows
             GROUP BY 1, 2, 3, 4
             ORDER BY 1, 2, 3, 4
             """
@@ -201,6 +250,7 @@ def export_nv_washoe_rollups(
 
         uocava_df = con.execute(
             f"""
+            {dedup_cte}
             SELECT
                 COALESCE(NULLIF(TRIM(CAST(state_abbr AS VARCHAR)), ''), 'NV') AS state_abbr,
                 COALESCE(NULLIF(TRIM(CAST(county_fips_2022 AS VARCHAR)), ''), '32031')
@@ -213,7 +263,7 @@ def export_nv_washoe_rollups(
                 END AS uocava_flag,
                 COUNT(*)::BIGINT AS ballot_records,
                 COUNT(DISTINCT voter_hmac)::BIGINT AS distinct_voters
-            FROM read_parquet('{quoted}')
+            FROM final_rows
             GROUP BY 1, 2, 3, 4
             ORDER BY 1, 2, 3, 4
             """
@@ -221,7 +271,7 @@ def export_nv_washoe_rollups(
 
         transit_df = con.execute(
             f"""
-            WITH dated AS (
+            {dedup_cte}, dated AS (
                 SELECT
                     COALESCE(NULLIF(TRIM(CAST(state_abbr AS VARCHAR)), ''), 'NV') AS state_abbr,
                     COALESCE(NULLIF(TRIM(CAST(county_fips_2022 AS VARCHAR)), ''), '32031')
@@ -230,7 +280,7 @@ def export_nv_washoe_rollups(
                     voter_hmac,
                     TRY_CAST(ballot_mail_date AS DATE) AS mail_dt,
                     TRY_CAST(ballot_returned_date AS DATE) AS ret_dt
-                FROM read_parquet('{quoted}')
+                FROM final_rows
             ), bucketed AS (
                 SELECT
                     state_abbr,

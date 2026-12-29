@@ -711,7 +711,7 @@ def write_check_tables(
                     f'SELECT \'{table}\' AS "table", "Year", elections_ago, "State_Abbr", '
                     f"__chk_m.item, __chk_rows AS rows, __chk_m.filled, __chk_m.total, __chk_m.largest "
                     f'FROM (SELECT "Year", elections_ago, "State_Abbr", count(*) AS __chk_rows, '
-                    f"[{items}] AS __chk_items FROM dated_{table} "
+                    f'[{items}] AS __chk_items FROM dated_{table} WHERE "State_Abbr" IS NOT NULL '
                     f'GROUP BY "Year", elections_ago, "State_Abbr"), UNNEST(__chk_items) AS __chk_u(__chk_m)'
                 )
             if compared:
@@ -723,7 +723,8 @@ def write_check_tables(
                     f"__chk_m.item, __chk_m.value FROM ("
                     f'SELECT "Year", elections_ago, "State_Abbr", "{place}" AS __chk_place, '
                     f"concat_ws(' ', {part_args}) AS __chk_part, [{items}] AS __chk_items "
-                    f"FROM dated_{table}), UNNEST(__chk_items) AS __chk_u(__chk_m)"
+                    f'FROM dated_{table} WHERE "State_Abbr" IS NOT NULL), '
+                    f"UNNEST(__chk_items) AS __chk_u(__chk_m)"
                 )
         for name, selects in {"numbers_by_state": by_state, "values_by_place": by_place}.items():
             con.execute(

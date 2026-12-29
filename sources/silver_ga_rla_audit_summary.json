@@ -1,0 +1,59 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:silver_ga_rla_audit_summary",
+  "version": "1.0.0",
+  "name": "Silver Georgia risk-limiting and ballot-image audit comparison summary",
+  "status": "active",
+  "description": {
+    "purpose": "Contest-level comparison of original tabulation counts versus ballot-image audit counts across Georgia's 159 counties, jurisdiction breakouts, and statewide reports.",
+    "limitations": "Read from our SHA-256-pinned Silver-to-Gold mirror Parquet. Statewide rows leave county_fips_2022 empty while populating geo_code = STATE:GA; ballots cast (BC) rows are stored in separate columns rather than summed with candidate votes."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://sos.ga.gov/page/elections-audit-information#silver_ga_rla_audit_summary"}],
+  "servers": [
+    {
+      "server": "silver-ga-rla-mirror",
+      "type": "api",
+      "location": "https://sos.ga.gov/page/elections-audit-information#silver_ga_rla_audit_summary",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "by_hand": true,
+            "format": "parquet",
+            "sha256": "47548ba4c2cb519f1b5af2b68cec1a7784ca33d29df91f82dbb9e73ca692ba22",
+            "mirror_key": "raw/dad_data_mirrors/47548ba4c2cb519f1b5af2b68cec1a7784ca33d29df91f82dbb9e73ca692ba22/silver_ga_rla_audit_summary.parquet"
+          }
+        }
+      ]
+    }
+  ],
+  "schema": [
+    {
+      "id": "silver_ga_rla_audit_summary",
+      "name": "silver_ga_rla_audit_summary",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
+      "quality": [
+        {"id": "rows", "type": "library", "metric": "rowCount", "mustBeGreaterOrEqualTo": 1, "description": "At least one row."}
+      ],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2, "transformLogic": "raw.state_abbr"},
+        {"name": "geo_code", "logicalType": "string", "physicalType": "Utf8", "description": "Five-digit county FIPS code or STATE:GA for statewide reports.", "required": true, "primaryKey": true, "primaryKeyPosition": 3},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "transformLogic": "raw.county_fips_2022"},
+        {"name": "report_scope", "logicalType": "string", "physicalType": "Utf8", "description": "Audit breakout grain (county, jurisdiction, or statewide).", "required": true, "primaryKey": true, "primaryKeyPosition": 4},
+        {"name": "contest_name", "logicalType": "string", "physicalType": "Utf8", "description": "Contest title from the Georgia audit comparison workbook.", "required": true, "primaryKey": true, "primaryKeyPosition": 5},
+        {"name": "n_batches", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 1}, "description": "Count of candidate or audit comparison rows aggregated for this contest.", "required": true},
+        {"name": "sum_original", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Total votes in the original machine tabulation.", "required": true},
+        {"name": "sum_audit", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Total votes in the ballot-image audit recount.", "required": true},
+        {"name": "abs_diff", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Sum of absolute vote differences across choices.", "required": true},
+        {"name": "net_diff", "logicalType": "integer", "physicalType": "Int64", "description": "Net signed vote difference (audit minus original).", "required": true},
+        {"name": "ballots_cast_original", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Ballots cast (BC) reported in the original tabulation, when present."},
+        {"name": "ballots_cast_audit", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Ballots cast (BC) reported in the audit count, when present."}
+      ]
+    }
+  ]
+}

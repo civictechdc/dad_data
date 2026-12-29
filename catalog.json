@@ -115,6 +115,42 @@
       "topics": ["mail-voting-usps", "geographic-reference"],
       "links": {},
       "made_from": ["usps_spm_zcta3"]
+    },
+    "me_absentee_panel_cohorts": {
+      "like": "mail_lifecycle_funnel_7state",
+      "topics": ["mail-voting-usps"],
+      "links": {"State_Abbr": "dim_state", "county_fips_2022": "dim_county_2022"},
+      "made_from": ["dim_state", "dim_county_2022"]
+    },
+    "ut_nvra_panel_cohorts": {
+      "like": "sentinel_churn_anomaly_scores",
+      "topics": ["voter-rolls-eric"],
+      "links": {"State_Abbr": "dim_state", "county_fips_2022": "dim_county_2022"},
+      "made_from": ["dim_state", "dim_county_2022"]
+    },
+    "nv_washoe_mail_cure_transit": {
+      "like": "mail_lifecycle_funnel_7state",
+      "topics": ["mail-voting-usps"],
+      "links": {"State_Abbr": "dim_state", "county_fips_2022": "dim_county_2022"},
+      "made_from": ["dim_state", "dim_county_2022"]
+    },
+    "cd_zcta_manski_bounds": {
+      "like": "mart_8_cd_rollups_cvr_forensics",
+      "topics": ["precincts-redistricting", "geographic-reference"],
+      "links": {"State_Abbr": "dim_state"},
+      "made_from": ["dim_state", "dim_cd_118", "dim_cd_119", "dim_cd_120"]
+    },
+    "state_election_legislation": {
+      "like": "law_in_force_master_panel",
+      "topics": ["election-laws-litigation"],
+      "links": {"State_Abbr": "dim_state"},
+      "made_from": ["dim_state"]
+    },
+    "federal_voting_judges_summary": {
+      "like": "law_in_force_master_panel",
+      "topics": ["election-laws-litigation"],
+      "links": {"State_Abbr": "dim_state"},
+      "made_from": ["purcell_litigation_cases", "dim_state"]
     }
   },
   "concepts": {

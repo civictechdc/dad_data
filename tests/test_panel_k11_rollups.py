@@ -836,115 +836,91 @@ def _check_all_exported_parquets_with_independent_attacker(
     con = duckdb.connect(":memory:")
     stats: dict[str, tuple[int, int]] = {}
 
-    specs: list[
-        tuple[
-            str,
-            str,
-            tuple[str, ...],
-            tuple[str, ...],
-            tuple[str, ...],
-            tuple[tuple[str, ...], ...],
-            dict[str, str],
-            str | None,
-            str | None,
-        ]
-    ] = [
+    nv_path = panel_dir / "nv_washoe_mail_panel.parquet"
+    nv_cols = set(pq.read_schema(nv_path).names)
+    nv_snap = (
+        "COALESCE(CAST(last_snapshot_date AS VARCHAR), '')"
+        if "last_snapshot_date" in nv_cols
+        else "''"
+    )
+    nv_where = (
+        "WHERE report_type IS NULL OR report_type = 'mail_ballot_detail'"
+        if "report_type" in nv_cols
+        else ""
+    )
+    nv_cte = (
+        f"WITH r AS (SELECT *, ROW_NUMBER() OVER (PARTITION BY election, voter_hmac ORDER BY {nv_snap} DESC, "
+        "COALESCE(list_position(['Queued','Created but not yet Mailed','Canceled','Sent','Mailed',"
+        "'Returned Undeliverable','Received','Returned','Under Review','Contact County Clerk',"
+        "'Signature Cure Needed','Voted In Person','Surrendered and Voted in Person','Rejected','Accepted'], "
+        "ballot_status), 0) DESC, COALESCE(cure_status='CURED', FALSE) DESC, "
+        f"TRY_CAST(ballot_returned_date AS DATE) DESC NULLS LAST, TRY_CAST(ballot_mail_date AS DATE) DESC NULLS LAST) AS p "
+        f"FROM read_parquet('{nv_path}') {nv_where}), f AS (SELECT * FROM r WHERE p = 1)"
+    )
+    nv_k = (
+        "COALESCE(NULLIF(TRIM(CAST(state_abbr AS VARCHAR)), ''), 'NV') AS state_abbr, "
+        "COALESCE(NULLIF(TRIM(CAST(county_fips_2022 AS VARCHAR)), ''), '32031') AS county_fips_2022, "
+        "COALESCE(NULLIF(TRIM(CAST(election AS VARCHAR)), ''), 'UNKNOWN') AS election"
+    )
+    nv_c = (
+        "COUNT(*)::BIGINT AS ballot_records, COUNT(DISTINCT voter_hmac)::BIGINT AS distinct_voters"
+    )
+    nv_s = ("state_abbr", "county_fips_2022", "election")
+    nv_cnts = ("ballot_records", "distinct_voters")
+    nv_b = {"distinct_voters": "ballot_records"}
+
+    specs: list[tuple[Any, ...]] = [
         (
             "nv_washoe_election_method_status_k11",
-            f"""
-            SELECT COALESCE(NULLIF(TRIM(CAST(state_abbr AS VARCHAR)), ''), 'NV') AS state_abbr,
-                   COALESCE(NULLIF(TRIM(CAST(county_fips_2022 AS VARCHAR)), ''), '32031') AS county_fips_2022,
-                   COALESCE(NULLIF(TRIM(CAST(election AS VARCHAR)), ''), 'UNKNOWN') AS election,
-                   COALESCE(NULLIF(TRIM(CAST(voting_method AS VARCHAR)), ''), 'UNKNOWN') AS voting_method,
-                   COALESCE(NULLIF(TRIM(CAST(ballot_status AS VARCHAR)), ''), 'UNKNOWN') AS ballot_status,
-                   COUNT(*)::BIGINT AS ballot_records,
-                   COUNT(DISTINCT voter_hmac)::BIGINT AS distinct_voters
-            FROM read_parquet('{panel_dir / "nv_washoe_mail_panel.parquet"}')
-            GROUP BY 1, 2, 3, 4, 5
-            """,
-            ("state_abbr", "county_fips_2022", "election"),
-            ("voting_method", "ballot_status"),
-            ("ballot_records", "distinct_voters"),
             (
-                ("state_abbr", "county_fips_2022", "election", "voting_method"),
-                ("state_abbr", "county_fips_2022", "election", "ballot_status"),
+                f"{nv_cte} SELECT {nv_k}, COALESCE(NULLIF(TRIM(CAST(voting_method AS VARCHAR)), ''), 'UNKNOWN') AS voting_method, "
+                f"COALESCE(NULLIF(TRIM(CAST(ballot_status AS VARCHAR)), ''), 'UNKNOWN') AS ballot_status, {nv_c} FROM f GROUP BY 1,2,3,4,5"
             ),
-            {"distinct_voters": "ballot_records"},
+            nv_s,
+            ("voting_method", "ballot_status"),
+            nv_cnts,
+            ((*nv_s, "voting_method"), (*nv_s, "ballot_status")),
+            nv_b,
             None,
             None,
         ),
         (
             "nv_washoe_election_cure_status_k11",
-            f"""
-            SELECT COALESCE(NULLIF(TRIM(CAST(state_abbr AS VARCHAR)), ''), 'NV') AS state_abbr,
-                   COALESCE(NULLIF(TRIM(CAST(county_fips_2022 AS VARCHAR)), ''), '32031') AS county_fips_2022,
-                   COALESCE(NULLIF(TRIM(CAST(election AS VARCHAR)), ''), 'UNKNOWN') AS election,
-                   COALESCE(NULLIF(TRIM(CAST(cure_status AS VARCHAR)), ''), 'NONE') AS cure_status,
-                   COUNT(*)::BIGINT AS ballot_records,
-                   COUNT(DISTINCT voter_hmac)::BIGINT AS distinct_voters
-            FROM read_parquet('{panel_dir / "nv_washoe_mail_panel.parquet"}')
-            GROUP BY 1, 2, 3, 4
-            """,
-            ("state_abbr", "county_fips_2022", "election"),
+            f"{nv_cte} SELECT {nv_k}, COALESCE(NULLIF(TRIM(CAST(cure_status AS VARCHAR)), ''), 'NONE') AS cure_status, {nv_c} FROM f GROUP BY 1,2,3,4",
+            nv_s,
             ("cure_status",),
-            ("ballot_records", "distinct_voters"),
+            nv_cnts,
             (),
-            {"distinct_voters": "ballot_records"},
+            nv_b,
             None,
             None,
         ),
         (
             "nv_washoe_election_uocava_k11",
-            f"""
-            SELECT COALESCE(NULLIF(TRIM(CAST(state_abbr AS VARCHAR)), ''), 'NV') AS state_abbr,
-                   COALESCE(NULLIF(TRIM(CAST(county_fips_2022 AS VARCHAR)), ''), '32031') AS county_fips_2022,
-                   COALESCE(NULLIF(TRIM(CAST(election AS VARCHAR)), ''), 'UNKNOWN') AS election,
-                   CASE WHEN uocava_flag IS TRUE THEN 'true' WHEN uocava_flag IS FALSE THEN 'false' ELSE 'unknown' END AS uocava_flag,
-                   COUNT(*)::BIGINT AS ballot_records,
-                   COUNT(DISTINCT voter_hmac)::BIGINT AS distinct_voters
-            FROM read_parquet('{panel_dir / "nv_washoe_mail_panel.parquet"}')
-            GROUP BY 1, 2, 3, 4
-            """,
-            ("state_abbr", "county_fips_2022", "election"),
+            f"{nv_cte} SELECT {nv_k}, CASE WHEN uocava_flag IS TRUE THEN 'true' WHEN uocava_flag IS FALSE THEN 'false' ELSE 'unknown' END AS uocava_flag, {nv_c} FROM f GROUP BY 1,2,3,4",
+            nv_s,
             ("uocava_flag",),
-            ("ballot_records", "distinct_voters"),
+            nv_cnts,
             (),
-            {"distinct_voters": "ballot_records"},
+            nv_b,
             None,
             None,
         ),
         (
             "nv_washoe_election_transit_buckets_k11",
-            f"""
-            WITH d AS (
-                SELECT COALESCE(NULLIF(TRIM(CAST(state_abbr AS VARCHAR)), ''), 'NV') AS state_abbr,
-                       COALESCE(NULLIF(TRIM(CAST(county_fips_2022 AS VARCHAR)), ''), '32031') AS county_fips_2022,
-                       COALESCE(NULLIF(TRIM(CAST(election AS VARCHAR)), ''), 'UNKNOWN') AS election,
-                       voter_hmac,
-                       TRY_CAST(ballot_mail_date AS DATE) AS m,
-                       TRY_CAST(ballot_returned_date AS DATE) AS r
-                FROM read_parquet('{panel_dir / "nv_washoe_mail_panel.parquet"}')
-            )
-            SELECT state_abbr, county_fips_2022, election,
-                   CASE
-                       WHEN m IS NULL OR r IS NULL THEN 'missing_mail_or_return_date'
-                       WHEN DATEDIFF('day', m, r) < 0 THEN 'negative_date_order'
-                       WHEN DATEDIFF('day', m, r) <= 3 THEN '0_3_days'
-                       WHEN DATEDIFF('day', m, r) <= 7 THEN '4_7_days'
-                       WHEN DATEDIFF('day', m, r) <= 14 THEN '8_14_days'
-                       WHEN DATEDIFF('day', m, r) <= 30 THEN '15_30_days'
-                       ELSE '31_plus_days'
-                   END AS transit_day_bucket,
-                   COUNT(*)::BIGINT AS ballot_records,
-                   COUNT(DISTINCT voter_hmac)::BIGINT AS distinct_voters
-            FROM d
-            GROUP BY 1, 2, 3, 4
-            """,
-            ("state_abbr", "county_fips_2022", "election"),
+            (
+                f"{nv_cte}, d AS (SELECT {nv_k}, voter_hmac, TRY_CAST(ballot_mail_date AS DATE) AS m, TRY_CAST(ballot_returned_date AS DATE) AS r FROM f) "
+                "SELECT state_abbr, county_fips_2022, election, "
+                "CASE WHEN m IS NULL OR r IS NULL THEN 'missing_mail_or_return_date' "
+                "WHEN DATEDIFF('day', m, r) < 0 THEN 'negative_date_order' WHEN DATEDIFF('day', m, r) <= 3 THEN '0_3_days' "
+                "WHEN DATEDIFF('day', m, r) <= 7 THEN '4_7_days' WHEN DATEDIFF('day', m, r) <= 14 THEN '8_14_days' "
+                f"WHEN DATEDIFF('day', m, r) <= 30 THEN '15_30_days' ELSE '31_plus_days' END AS transit_day_bucket, {nv_c} FROM d GROUP BY 1,2,3,4"
+            ),
+            nv_s,
             ("transit_day_bucket",),
-            ("ballot_records", "distinct_voters"),
+            nv_cnts,
             (),
-            {"distinct_voters": "ballot_records"},
+            nv_b,
             None,
             None,
         ),

@@ -1,0 +1,62 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:nv_washoe_mail_transit_k11_rollup",
+  "version": "1.0.0",
+  "name": "Washoe County Nevada mail ballot transit-day buckets (k>=11 disclosure-controlled)",
+  "status": "active",
+  "description": {
+    "purpose": "Zero-PII k>=11 disclosure-controlled send-to-return transit-day buckets for Washoe County, Nevada mail ballots.",
+    "limitations": "Read from our SHA-256-pinned k>=11 mirror Parquet. Send-to-return buckets include voter home holding time and are not pure USPS transit; suppressed cells remain empty."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.washoecounty.gov/voters/#nv_washoe_mail_transit_k11_rollup"}],
+  "servers": [
+    {
+      "server": "washoe-transit-k11-mirror",
+      "type": "api",
+      "location": "https://www.washoecounty.gov/voters/#nv_washoe_mail_transit_k11_rollup",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "by_hand": true,
+            "format": "parquet",
+            "sha256": "708ebe427bb36172c8ba987ccda9bf4fe162aaf569872881d9bee813f8228995",
+            "mirror_key": "raw/dad_data_mirrors/708ebe427bb36172c8ba987ccda9bf4fe162aaf569872881d9bee813f8228995/nv_washoe_election_transit_buckets_k11.parquet"
+          }
+        }
+      ]
+    }
+  ],
+  "schema": [
+    {
+      "id": "nv_washoe_mail_transit_k11_rollup",
+      "name": "nv_washoe_mail_transit_k11_rollup",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
+      "quality": [
+        {"id": "rows", "type": "library", "metric": "rowCount", "mustBeGreaterOrEqualTo": 1, "description": "At least one row."},
+        {
+          "id": "k11_suppressed_cells_null",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE (k_suppressed = TRUE AND (ballot_records IS NOT NULL OR distinct_voters IS NOT NULL)) OR (k_suppressed = FALSE AND ((ballot_records > 0 AND ballot_records < 11) OR (distinct_voters > 0 AND distinct_voters < 11)))",
+          "mustBe": 0,
+          "description": "Suppressed cells must stay empty and published counts must satisfy k >= 11."
+        }
+      ],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "transformLogic": "TRY_CAST(left(raw.election, 4) AS BIGINT)"},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "raw.state_abbr"},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2, "transformLogic": "raw.county_fips_2022"},
+        {"name": "election", "logicalType": "string", "physicalType": "Utf8", "description": "Election identifier reported by Washoe County.", "required": true, "primaryKey": true, "primaryKeyPosition": 3},
+        {"name": "transit_day_bucket", "logicalType": "string", "physicalType": "Utf8", "description": "Send-to-return day bucket (0_3_days, 4_7_days, 8_14_days, 15_30_days, 31_plus_days, missing_mail_or_return_date, negative_date_order).", "required": true, "primaryKey": true, "primaryKeyPosition": 4},
+        {"name": "ballot_records", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Count of ballot records in the transit bucket, left empty when suppressed."},
+        {"name": "distinct_voters", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Count of distinct voters in the transit bucket, left empty when suppressed."},
+        {"name": "k_suppressed", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when counts are hidden under k >= 11 disclosure control.", "required": true},
+        {"name": "suppression_kind", "logicalType": "string", "physicalType": "Utf8", "description": "Opaque disclosure-control token (none or k11_suppressed).", "required": true}
+      ]
+    }
+  ]
+}

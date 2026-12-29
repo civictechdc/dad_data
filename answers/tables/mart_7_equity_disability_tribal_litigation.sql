@@ -43,6 +43,10 @@ SELECT c.*,
        l.vra_case_count AS state_vra_case_count, l.vra_plaintiff_success_count AS state_vra_plaintiff_success_count,
        l.vra_violation_found_count AS state_vra_violation_found_count, coalesce(o.decisions, 0) AS state_courtlistener_opinion_count,
        coalesce(o.published, 0) AS state_courtlistener_published_opinion_count,
+       j.active_judges AS state_fjc_district_active_judges, j.senior_judges AS state_fjc_district_senior_judges,
+       CASE WHEN j.active_judges > 0 THEN CAST(j.active_dem_judges AS DOUBLE) / j.active_judges END AS state_fjc_district_dem_appointed_share,
+       CASE WHEN j.active_judges > 0 THEN CAST(j.active_rep_judges AS DOUBLE) / j.active_judges END AS state_fjc_district_rep_appointed_share,
+       j.vacancy_events AS state_fjc_district_vacancy_events,
        x.* EXCEPT ("Year", county_fips_2022),
        e.n_leas AS urban_ed_n_leas, e.number_of_schools AS urban_ed_number_of_schools,
        e.ccd_total_enrollment AS urban_ed_ccd_total_enrollment, cp.school_age_poverty_share AS urban_ed_saipe_child_poverty_rate,
@@ -68,6 +72,17 @@ LEFT JOIN (
   FROM landmark_voting_citations
   GROUP BY "Year", "State_Abbr"
 ) o ON o."Year" = c."Year" AND o."State_Abbr" = c."State_Abbr"
+LEFT JOIN (
+  SELECT "Year", "State_Abbr",
+         sum(active_judge_count) AS active_judges,
+         sum(senior_judge_count) AS senior_judges,
+         sum(active_dem_appointed_count) AS active_dem_judges,
+         sum(active_rep_appointed_count) AS active_rep_judges,
+         sum(vacancy_events_in_year) AS vacancy_events
+  FROM federated_fjc_judges
+  WHERE court_level = 'federal_district'
+  GROUP BY "Year", "State_Abbr"
+) j ON j."Year" = c."Year" AND j."State_Abbr" = c."State_Abbr"
 LEFT JOIN texas_spanish_surnames x ON x."Year" = c."Year" AND x.county_fips_2022 = c.county_fips_2022
 LEFT JOIN census_poverty cp ON c."Year" >= 2020 AND cp.county_fips_2022 = c.county_fips_2022
 LEFT JOIN urban_education_county e ON c."Year" >= 2020 AND e.county_fips_2022 = c.county_fips_2022

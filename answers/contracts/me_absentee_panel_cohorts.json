@@ -1,0 +1,54 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:me_absentee_panel_cohorts",
+  "version": "1.0.0",
+  "name": "Maine absentee panel party and snapshot cohorts (k>=11 companion table)",
+  "status": "active",
+  "description": {
+    "purpose": "Disclosure-controlled (k >= 11) Maine absentee ballot panel slices by county, party, ballot status, status reason, and snapshot trajectory.",
+    "limitations": "This is a separate panel-only companion table for party, reason, and snapshot slices. Never add or combine these rows with official Maine county absentee totals because both track the same ballots. Counts in cells with fewer than 11 records or complementary disclosure cells stay empty to protect voter privacy."
+  },
+  "schema": [
+    {
+      "id": "me_absentee_panel_cohorts",
+      "name": "me_absentee_panel_cohorts",
+      "physicalName": "me_absentee_panel_cohorts.parquet",
+      "logicalType": "object",
+      "physicalType": "parquet",
+      "dataGranularityDescription": "One Maine county, snapshot date, cohort view, ballot status, party, and status reason in one election year.",
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 3},
+        {"name": "snapshot_date", "logicalType": "string", "physicalType": "Utf8", "description": "Panel snapshot date (YYYY-MM-DD).", "required": true, "primaryKey": true, "primaryKeyPosition": 4},
+        {"name": "cohort_view", "logicalType": "string", "physicalType": "Utf8", "description": "Panel slice view (county_party_status_reason or snapshot_trajectory).", "required": true, "primaryKey": true, "primaryKeyPosition": 5, "quality": [{"id": "cohort_view:known", "type": "library", "metric": "invalidValues", "arguments": {"validValues": ["county_party_status_reason", "snapshot_trajectory"]}, "mustBe": 0}]},
+        {"name": "ballot_status", "logicalType": "string", "physicalType": "Utf8", "description": "Absentee ballot status code (or ALL_SUPPRESSED).", "required": true, "primaryKey": true, "primaryKeyPosition": 6},
+        {"name": "party", "logicalType": "string", "physicalType": "Utf8", "description": "Voter party affiliation (or ALL_PARTIES_UNSPLIT / ALL_SUPPRESSED).", "required": true, "primaryKey": true, "primaryKeyPosition": 7},
+        {"name": "status_reason", "logicalType": "string", "physicalType": "Utf8", "description": "Status or rejection reason code (or ALL_REASONS_UNSPLIT / ALL_SUPPRESSED).", "required": true, "primaryKey": true, "primaryKeyPosition": 8},
+        {"name": "panel_ballot_records", "logicalType": "integer", "physicalType": "Int64", "logicalTypeOptions": {"minimum": 0}, "description": "Count of absentee ballot records in this cohort cell, left empty when k_suppressed is true."},
+        {"name": "k_suppressed", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when the cell count is hidden under k >= 11 primary or complementary disclosure control.", "required": true},
+        {"name": "suppression_kind", "logicalType": "string", "physicalType": "Utf8", "description": "Opaque disclosure-control token (none or k11_suppressed).", "required": true, "quality": [{"id": "suppression_kind:known", "type": "library", "metric": "invalidValues", "arguments": {"validValues": ["k11_suppressed", "none"]}, "mustBe": 0}]},
+        {"name": "panel_only_dimension", "logicalType": "string", "physicalType": "Utf8", "description": "Dimension available only from the longitudinal panel.", "required": true},
+        {"name": "gold_overlap_guard", "logicalType": "string", "physicalType": "Utf8", "description": "Guard marking this table as strictly separate from me_absentee_summary.", "required": true}
+      ],
+      "quality": [
+        {"id": "row_count", "type": "library", "metric": "rowCount", "mustBeGreaterOrEqualTo": 1, "description": "At least one row."},
+        {
+          "id": "k11_suppressed_cells_null",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE (k_suppressed = TRUE AND panel_ballot_records IS NOT NULL) OR (k_suppressed = FALSE AND panel_ballot_records > 0 AND panel_ballot_records < 11)",
+          "mustBe": 0,
+          "description": "Suppressed cells stay empty and published counts satisfy k >= 11."
+        },
+        {
+          "id": "me_overlap_guard_intact",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE gold_overlap_guard IS DISTINCT FROM 'do_not_union_with_me_absentee_summary'",
+          "mustBe": 0,
+          "description": "Every row preserves the do_not_union_with_me_absentee_summary guard."
+        }
+      ]
+    }
+  ]
+}
