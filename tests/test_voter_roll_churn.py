@@ -272,9 +272,11 @@ def test_a_score_is_checked_only_against_lists_as_many_days_apart(build) -> None
         # Two months of the same year: the score doesn't say which one it is from.
         *a_list("37005", county),
         *a_list("37005", county, ("2026-09-14", "2026-10-14")),
+        # The same month of the year before.
+        *a_list("37007", county, ("2025-11-14", "2025-12-14")),
     ]
     dates = ("sentinel_snapshot_t0_date", "sentinel_snapshot_t1_date")
-    days = {"37001": 365, "37003": 365, "37005": 30}
+    days = {"37001": 365, "37003": 365, "37005": 30, "37007": 30}
     scores = [SCORE | {"county_fips_2022": fips, "days": n} for fips, n in days.items()]
     found = churn(build, scores, lists, (RATE, *GAPS, *MODEL, *dates, TERMS))
     nothing = (None, *NO_GAPS, *WITHHELD, None, None, None)
@@ -282,11 +284,30 @@ def test_a_score_is_checked_only_against_lists_as_many_days_apart(build) -> None
         (2026, "37001"): nothing,
         (2026, "37003"): (0.05, 0.0, None, *SHOWN, *last_year, "CC0-1.0"),
         (2026, "37005"): nothing,
+        (2026, "37007"): nothing,
     }
     found = churn(build, scores, lists, PUBLISHED, "sentinel_churn_anomaly_scores")
-    assert found == {(2026, fips): (None, *WITHHELD) for fips in ("37001", "37005")} | {
+    assert found == {(2026, fips): (None, *WITHHELD) for fips in days} | {
         (2026, "37003"): (0.05, *SHOWN)
     }
+
+
+def test_the_surveys_rate_confirms_no_score_from_a_voter_list(build) -> None:
+    """The survey gave the same rate for this county and year. No copies of a list do."""
+    scores = [SCORE | {"Year": 2024, "county_fips_2022": "37001"}]
+    found = churn(build, scores, [], PUBLISHED, "sentinel_churn_anomaly_scores")
+    assert found == {(2024, "37001"): (None, *WITHHELD)}
+
+
+def test_lists_with_two_sets_of_terms_name_neither(build) -> None:
+    """The first one in the alphabet would pass for the terms of all the rows."""
+    whole, white, other = {"ALL": (1000, 50)}, {"WHITE": (1000, 50)}, {"license": "CC-BY-NC-4.0"}
+    [removed, stayed] = a_list("37001", whole)
+    by_race = [row | other for row in a_list("37003", white)]
+    lists = [removed, stayed | other, *a_list("37003", whole), *by_race]
+    scores = [SCORE | {"county_fips_2022": county} for county in ("37001", "37003")]
+    found = churn(build, scores, lists, (RATE, TERMS))
+    assert found == dict.fromkeys(((2026, "37001"), (2026, "37003")), (0.05, None))
 
 
 def test_a_row_from_the_survey_takes_nothing_from_a_voter_list_of_the_same_year(build) -> None:

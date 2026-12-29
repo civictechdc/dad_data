@@ -6,7 +6,7 @@ WITH changes AS (
   WHERE change <> 'new_registrant'
 ), groups AS (
   -- The voters on the first of two copies of a county's list, all of them and by race, and how many weren't on the last.
-  SELECT "Year", county_fips_2022, first_date, last_date, days, race, min(license) AS license, sum(voters) AS voters,
+  SELECT "Year", county_fips_2022, first_date, last_date, days, race, min(license) AS license, max(license) AS other_license, sum(voters) AS voters,
          coalesce(sum(voters) FILTER (WHERE change LIKE '%_to_removed' OR change LIKE '%_to_dropped_from_file'), 0.0) AS removed,
          bool_or(is_hidden) OR count(voters) < count(*) AS has_hidden
   FROM changes
@@ -16,7 +16,7 @@ WITH changes AS (
          (NOT has_hidden AND voters > 0 AND enough_voters(removed) AND enough_voters(voters - removed)) IS TRUE AS is_enough
   FROM groups
 ), lists AS (
-  SELECT "Year", county_fips_2022, first_date, last_date, days, min(license) AS license,
+  SELECT "Year", county_fips_2022, first_date, last_date, days, CASE WHEN min(license) = max(other_license) THEN min(license) END AS license,
          -- Copies of two different months don't say which of them a score is from.
          count(*) OVER (PARTITION BY "Year", county_fips_2022, days) AS same_days,
          max(voters) FILTER (WHERE is_all AND is_enough) AS voters,
@@ -63,6 +63,6 @@ SELECT "Year", county_fips_2022,
        black_gap AS sentinel_black_vs_white_removal_gap_pp, hispanic_gap AS sentinel_hisp_vs_white_removal_gap_pp,
        CASE WHEN coalesce(black_gap, hispanic_gap) IS NOT NULL THEN 'self_reported' END AS sentinel_race_disparity_source,
        CASE WHEN coalesce(black_gap, hispanic_gap) IS NOT NULL THEN 'state_voter_file_legacy' END AS sentinel_race_taxonomy_vintage,
-       -- The lists' own terms, or none where we don't have them. They are never the survey's.
+       -- The lists' own terms, or none where we don't have them, or have two. They are never the survey's.
        CASE WHEN is_from_lists THEN license ELSE 'EAVS_PUBLIC_DOMAIN' END AS sentinel_source_license
 FROM gaps
