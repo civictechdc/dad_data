@@ -121,8 +121,13 @@ def link_id(
     return f"{prefix}:relationship:{source}:{target}:{left}:{right}"
 
 
+CARDINALITIES = frozenset({"one_to_one", "one_to_many", "many_to_one", "many_to_many", "unknown"})
+
+
 def link(name: str, cardinality: str, meaning: str, source: dict, target: dict) -> dict:
     """A link between equal values. An empty value is no value, and a value may have no match."""
+    if cardinality not in CARDINALITIES:
+        raise ValueError(f"{name}: invalid cardinality {cardinality!r}")
     return {
         "id": name,
         "cardinality": cardinality,
@@ -243,11 +248,12 @@ def add_links(descriptor: dict, links: Iterable[dict]) -> None:
 
 
 def add_peer_links(descriptor: dict, peers: dict[str, dict], pins: dict[str, dict]) -> None:
-    """Rebuild configured links to pinned catalogs. A peer's optional `when` guards the target.
+    """Rebuild configured links to pinned catalogs.
 
+    Optional `source_when` guards the local source endpoint and `when` guards the peer target.
     A link that it doesn't make stays as it is, such as one by the tax number of whoever got a grant.
     """
-    aliases, links = table_aliases(descriptor), []
+    aliases, links, made = table_aliases(descriptor), [], set()
     for peer, settings in peers.items():
         for item in settings["links"]:
             left, right = link_columns(item)
@@ -255,15 +261,20 @@ def add_peer_links(descriptor: dict, peers: dict[str, dict], pins: dict[str, dic
             name = link_id(
                 descriptor, source, f"{peer}-{item['to']}", item.get("column", (left, right))
             )
+            source_end = columns_of(source, left)
+            if "source_when" in item:
+                source_end["when"] = link_guard(item["source_when"], f"{name} source_when")
             target = {"catalog": peer, **columns_of(item["to"], right)}
             if "when" in item:
                 target["when"] = link_guard(item["when"], f"{name} target when")
             cardinality = item.get("cardinality", "many_to_one")
-            links.append(
-                link(name, cardinality, item["meaning"], columns_of(source, left), target)
-                | {"unresolvedReason": "scope_boundary"}
-            )
-    made = {item["id"] for item in links}
+            built = link(name, cardinality, item["meaning"], source_end, target) | {
+                "unresolvedReason": "scope_boundary"
+            }
+            if name in made:
+                raise ValueError(f"{name}: duplicate peer relationship")
+            links.append(built)
+            made.add(name)
     kept = [item for item in descriptor["relationships"] if item["id"] not in made]
     for item in kept:
         peer = item["target"].get("catalog")

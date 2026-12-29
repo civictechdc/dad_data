@@ -875,6 +875,16 @@ def empty_tables(folder: Path, names: Iterable[str] | None = None) -> list[str]:
     return [name for name in target if pq.read_metadata(folder / f"{name}.parquet").num_rows == 0]
 
 
+def without_files(planned: dict) -> set[str]:
+    """The tables of a build that read a source without a file, themselves or through a table."""
+    given = {re.sub(r"_file_\d+$", "", table["name"]) for table in planned["inputs"]}
+    found = {name for name in SOURCES.keys() - given if "optional" not in SOURCES[name]}
+    for name in (step["name"] for step in planned["steps"]):  # each one after those it reads
+        if name in TABLES and not found.isdisjoint(table_step(name)[1]):
+            found.add(name)
+    return found & TABLES.keys()
+
+
 def wrong_rows(folder: Path, some_missing: bool = False) -> list[str]:
     """What the rules in `answers/contracts` find in the finished tables, one line each.
 
@@ -956,8 +966,13 @@ def main() -> None:
     if set(names) != set(CONTRACTS):
         print("The rules run only when every table is built.")
         return
-    if not args.allow_missing and (empty := empty_tables(folder, names)):
+    empty = empty_tables(folder, names)
+    if empty and not args.allow_missing:
         sys.exit(f"Full build produced 0 rows for: {', '.join(empty)}")
+    if args.allow_missing:  # `scripts/new_wrong_rows.py` reads both lines
+        print("Tables with rows:", *(name for name in names if name not in empty))
+        lacking = without_files(planned)
+        print("Empty, since a file is missing:", *(name for name in empty if name in lacking))
     has_unused = any(table["name"] == UNUSED for table in planned["outputs"])
     unused = pq.read_table(unused_path)["line"].to_pylist() if has_unused else []
     found = wrong_rows(folder, args.allow_missing)

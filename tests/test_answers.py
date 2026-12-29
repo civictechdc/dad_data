@@ -258,6 +258,23 @@ def test_a_missing_file_stops_the_build_unless_it_is_optional(folders, capsys) -
     assert "law_in_force_elections" in capsys.readouterr().err
 
 
+def test_a_table_lacks_files_if_a_table_that_it_reads_does(folders) -> None:
+    given = {n for n in answers.SOURCES if n != "silver_enr_ballot_mode_rollup"}
+
+    def planned() -> dict:
+        job = answers.job(
+            *folders, ["stage_reconciliation_county", "dim_state"], allow_missing=True
+        )
+        return job | {"inputs": [{"name": f"{name}_file_0"} for name in sorted(given)]}
+
+    assert answers.without_files(planned()) == {
+        "enr_ballot_mode_county_summary",
+        "stage_reconciliation_county",
+    }
+    given.add("silver_enr_ballot_mode_rollup")
+    assert answers.without_files(planned()) == set()
+
+
 def test_a_source_reads_the_newest_file(folders) -> None:
     data, out, work = folders
     (data / "external").mkdir()
@@ -570,7 +587,10 @@ def test_main_unlinks_stale_unused_corrections_when_not_planned(tmp_path, monkey
     stale.write_bytes(b"stale-parquet")
     monkeypatch.setattr(answers, "OUT", out_dir)
     monkeypatch.setattr(answers, "WORK", work_dir)
-    monkeypatch.setattr(answers, "job", lambda *args, **kwargs: {"outputs": []})
+    monkeypatch.setattr(
+        answers, "job", lambda *_a, **_kw: {"inputs": [], "steps": [], "outputs": []}
+    )
+    monkeypatch.setattr(answers, "empty_tables", lambda *_: [])
     monkeypatch.setattr(answers, "wrong_rows", lambda *_: [])
     monkeypatch.setattr(
         subprocess,
@@ -947,7 +967,7 @@ def test_full_build_refuses_zero_row_contract_table(tmp_path, monkeypatch) -> No
     monkeypatch.setattr(
         answers,
         "job",
-        lambda *_a, **_kw: {"inputs": [], "outputs": []},
+        lambda *_a, **_kw: {"inputs": [], "steps": [], "outputs": []},
     )
     monkeypatch.setattr(
         answers.subprocess,
