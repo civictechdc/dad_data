@@ -264,9 +264,9 @@ def suppress_2d_k11(
     coarsest_axis = tuple(stratum_cols)
     collapsed_groups = 0
 
-    # Snapshot exact original pre-collapse totals on EVERY axis so post-collapse rollover checks
-    # still enforce true marginal residuals (`axis_total - visible_sum`) even after a rare cell
-    # has been pooled into a coarsest-stratum `ALL_SUPPRESSED` row.
+    # Snapshot exact original pre-collapse totals on EVERY axis and exact original per-cell values
+    # so post-collapse rollover checks and cumulative snapshot hidden-delta checks enforce true
+    # residuals even after rare cells collapse into coarsest-stratum `ALL_SUPPRESSED` rows.
     orig_axis_totals: dict[tuple[str, ...], dict[tuple[Any, ...], dict[tuple[str, str], int]]] = {}
     for axis in all_axes:
         totals_map: dict[tuple[Any, ...], dict[tuple[str, str], int]] = {}
@@ -276,6 +276,13 @@ def suppress_2d_k11(
             totals_map[key_tuple] = {m: sum(_measure_val(m, i) for i in idxs) for m in measures}
         orig_axis_totals[axis] = totals_map
 
+    orig_cell_vals: dict[tuple[tuple[Any, ...], tuple[Any, ...]], dict[tuple[str, str], int]] = {}
+    for i in range(len(work)):
+        skey = tuple(work.at[i, c] for c in stratum_cols)
+        bkey = tuple(work.at[i, c] for c in breakdown_cols)
+        orig_cell_vals[(skey, bkey)] = {m: _measure_val(m, i) for m in measures}
+    zero_measures: dict[tuple[str, str], int] = {m: 0 for m in measures}
+
     series_cols: list[str] = (
         [c for c in dict.fromkeys([*stratum_cols, *breakdown_cols]) if c != cumulative_snapshot_col]
         if cumulative_snapshot_col
@@ -284,6 +291,18 @@ def suppress_2d_k11(
     snap_stratum_cols: list[str] = (
         [c for c in stratum_cols if c != cumulative_snapshot_col] if cumulative_snapshot_col else []
     )
+    orig_snap_groups: list[list[tuple[Any, tuple[Any, ...]]]] = []
+    if cumulative_snapshot_col and cumulative_snapshot_col in stratum_cols and snap_stratum_cols:
+        snap_col_pos = stratum_cols.index(cumulative_snapshot_col)
+        by_base_skey: dict[tuple[Any, ...], list[tuple[Any, tuple[Any, ...]]]] = {}
+        for full_skey in orig_axis_totals[coarsest_axis]:
+            snap_val = full_skey[snap_col_pos]
+            base_skey = full_skey[:snap_col_pos] + full_skey[snap_col_pos + 1 :]
+            by_base_skey.setdefault(base_skey, []).append((snap_val, full_skey))
+        for snap_items in by_base_skey.values():
+            if len(snap_items) > 1:
+                snap_items.sort(key=lambda pair: str(pair[0]))
+                orig_snap_groups.append(snap_items)
 
     def _leaky_measure_for_vals(
         vals_by_measure: Mapping[tuple[str, str], Sequence[int]],
@@ -333,9 +352,9 @@ def suppress_2d_k11(
                 ]
                 axis_groups.append((axis, items))
 
-        # Precompute cumulative entity series & stratum-snapshot groups (non-rollover rows only).
+        # Precompute cumulative entity series & non-rollover stratum index (non-rollover rows only).
         entity_series_groups: list[list[int]] = []
-        stratum_snap_groups: list[list[tuple[Any, list[int]]]] = []
+        non_roll_by_skey: dict[tuple[Any, ...], list[int]] = {}
         if cumulative_snapshot_col and series_cols:
             non_roll = work.loc[[not r for r in is_rollover]]
             if not non_roll.empty:
@@ -349,17 +368,10 @@ def suppress_2d_k11(
                             key=lambda idx: str(work.at[idx, cumulative_snapshot_col])
                         )
                         entity_series_groups.append(rows_in_series)
-                if snap_stratum_cols:
-                    for idxs in non_roll.groupby(
-                        snap_stratum_cols, sort=False, dropna=False
-                    ).indices.values():
-                        by_snap: dict[Any, list[int]] = {}
-                        for pos in idxs:
-                            ri = orig_idx[pos]
-                            by_snap.setdefault(work.at[ri, cumulative_snapshot_col], []).append(ri)
-                        if len(by_snap) > 1:
-                            ordered = sorted(by_snap.items(), key=lambda kv: str(kv[0]))
-                            stratum_snap_groups.append(ordered)
+                if orig_snap_groups:
+                    for ri in orig_idx:
+                        skey = tuple(work.at[ri, c] for c in stratum_cols)
+                        non_roll_by_skey.setdefault(skey, []).append(ri)
 
         def _effective_hidden_vals(
             axis: tuple[str, ...],
@@ -403,46 +415,54 @@ def suppress_2d_k11(
                     else:
                         kept_vis.append(curr_i)
 
-            # Step 2b: cumulative stratum-level hidden-delta protection between adjacent snapshots.
-            # If visible categories in `t_curr` and `t_prev` leave a small total delta [1, k-1]
-            # across suppressed categories, suppress an additional visible category in `t_curr`.
-            for ordered_snaps in stratum_snap_groups:
-                for pos in range(1, len(ordered_snaps)):
-                    _prev_s, prev_rows = ordered_snaps[pos - 1]
-                    _curr_s, curr_rows = ordered_snaps[pos]
+            # Step 2b: cumulative stratum-level hidden-delta protection across all snapshot pairs.
+            # Uses pre-collapse stratum totals and cell values so newly arriving categories,
+            # non-adjacent snapshot pairs (t_a vs t_b), and post-collapse rollover mass cannot
+            # yield a hidden residual difference in [1, threshold - 1].
+            for ordered_snaps in orig_snap_groups:
+                for pos, (_curr_s, curr_skey) in enumerate(ordered_snaps):
+                    curr_rows = non_roll_by_skey.get(curr_skey, ())
                     curr_vis = [i for i in curr_rows if not suppressed[i]]
-                    curr_hid = [i for i in curr_rows if suppressed[i]]
-                    if not curr_vis or not curr_hid:
+                    if not curr_vis:
                         continue
-                    prev_by_key = {
-                        tuple(work.at[i, c] for c in breakdown_cols): i for i in prev_rows
-                    }
+                    curr_tot = orig_axis_totals[coarsest_axis][curr_skey]
                     curr_by_key = {
-                        tuple(work.at[i, c] for c in breakdown_cols): i for i in curr_rows
+                        tuple(work.at[i, c] for c in breakdown_cols): i for i in curr_vis
                     }
-                    if set(prev_by_key) != set(curr_by_key):
-                        continue
-                    leaky_m: tuple[str, str] | None = None
-                    for m in measures:
-                        hid_delta = abs(
-                            sum(
-                                _measure_val(m, curr_by_key[k]) - _measure_val(m, prev_by_key[k])
-                                for k in curr_by_key
-                                if suppressed[curr_by_key[k]]
+                    curr_vis_keys = set(curr_by_key)
+                    leaky_pair: tuple[tuple[str, str], tuple[Any, ...]] | None = None
+                    for other_pos, (_other_s, other_skey) in enumerate(ordered_snaps):
+                        if other_pos == pos:
+                            continue
+                        other_tot = orig_axis_totals[coarsest_axis][other_skey]
+                        for m in measures:
+                            curr_hid_sum = curr_tot[m] - sum(
+                                _measure_val(m, curr_by_key[k]) for k in curr_vis_keys
                             )
-                        )
-                        if 0 < hid_delta < threshold:
-                            leaky_m = m
+                            if curr_hid_sum == 0:
+                                continue
+                            other_hid_sum = other_tot[m] - sum(
+                                orig_cell_vals.get((other_skey, k), zero_measures)[m]
+                                for k in curr_vis_keys
+                            )
+                            if 0 < abs(curr_hid_sum - other_hid_sum) < threshold:
+                                leaky_pair = (m, other_skey)
+                                break
+                        if leaky_pair is not None:
                             break
-                    if leaky_m is not None:
+                    if leaky_pair is not None:
+                        leaky_m, other_skey = leaky_pair
                         cands = [
                             (
                                 abs(
                                     _measure_val(leaky_m, i)
-                                    - _measure_val(
-                                        leaky_m,
-                                        prev_by_key[tuple(work.at[i, c] for c in breakdown_cols)],
-                                    )
+                                    - orig_cell_vals.get(
+                                        (
+                                            other_skey,
+                                            tuple(work.at[i, c] for c in breakdown_cols),
+                                        ),
+                                        zero_measures,
+                                    )[leaky_m]
                                 ),
                                 raw_counts[primary_col][i],
                                 i,

@@ -282,6 +282,73 @@ def find_k11_leaks(
                                 f"{pub_df.at[curr_i, cumulative_snapshot_col]}):delta={delta}"
                             )
 
+        # Independent cumulative stratum-level hidden-delta attack across all snapshot pairs
+        # (catches newly arriving rare categories, non-adjacent snapshot pairs, and post-collapse
+        # rollover mass whose hidden residual differs by 1..k-1 from another snapshot).
+        if cumulative_snapshot_col in stratum_cols:
+            snap_pos = stratum_cols.index(cumulative_snapshot_col)
+            raw_snaps_by_base: dict[tuple[Any, ...], list[tuple[Any, tuple[Any, ...]]]] = (
+                defaultdict(list)
+            )
+            for full_skey in raw_axis_totals[tuple(stratum_cols)]:
+                snap_v = full_skey[snap_pos]
+                base_skey = full_skey[:snap_pos] + full_skey[snap_pos + 1 :]
+                raw_snaps_by_base[base_skey].append((snap_v, full_skey))
+
+            raw_by_sb: dict[tuple[tuple[Any, ...], tuple[Any, ...]], dict[str, int]] = {}
+            for idx in range(len(raw_df)):
+                skey = tuple(raw_df.at[idx, c] for c in stratum_cols)
+                bkey = tuple(raw_df.at[idx, c] for c in breakdown_cols)
+                row_m = {col: int(raw_df.at[idx, col]) for col in count_cols}
+                for child, parent in parent_map.items():
+                    row_m[f"{parent}__minus__{child}"] = row_m[parent] - row_m[child]
+                raw_by_sb[(skey, bkey)] = row_m
+
+            pub_vis_by_skey: dict[tuple[Any, ...], dict[tuple[Any, ...], dict[str, int]]] = (
+                defaultdict(dict)
+            )
+            for idx in range(len(pub_df)):
+                if bool(pub_df.at[idx, "k_suppressed"]):
+                    continue
+                if all(pub_df.at[idx, c] == "ALL_SUPPRESSED" for c in breakdown_cols):
+                    continue
+                skey = tuple(pub_df.at[idx, c] for c in stratum_cols)
+                bkey = tuple(pub_df.at[idx, c] for c in breakdown_cols)
+                row_m = {col: int(pub_df.at[idx, col]) for col in count_cols}
+                for child, parent in parent_map.items():
+                    row_m[f"{parent}__minus__{child}"] = row_m[parent] - row_m[child]
+                pub_vis_by_skey[skey][bkey] = row_m
+
+            for base_skey, snap_list in raw_snaps_by_base.items():
+                if len(snap_list) < 2:
+                    continue
+                snap_list.sort(key=lambda pair: str(pair[0]))
+                for pos, (curr_s, curr_skey) in enumerate(snap_list):
+                    curr_vis_map = pub_vis_by_skey.get(curr_skey)
+                    if not curr_vis_map:
+                        continue
+                    curr_tot = raw_axis_totals[tuple(stratum_cols)][curr_skey]
+                    for other_pos, (other_s, other_skey) in enumerate(snap_list):
+                        if other_pos == pos:
+                            continue
+                        other_tot = raw_axis_totals[tuple(stratum_cols)][other_skey]
+                        for m in measure_names:
+                            curr_hid_sum = curr_tot[m] - sum(
+                                vals[m] for vals in curr_vis_map.values()
+                            )
+                            if curr_hid_sum == 0:
+                                continue
+                            other_hid_sum = other_tot[m] - sum(
+                                raw_by_sb.get((other_skey, bkey), {}).get(m, 0)
+                                for bkey in curr_vis_map
+                            )
+                            delta = abs(curr_hid_sum - other_hid_sum)
+                            if 1 <= delta < k:
+                                leaks.append(
+                                    f"stratum_snapshot_hidden_delta_leak:base={base_skey}:"
+                                    f"measure={m}:snaps=({other_s}->{curr_s}):delta={delta}"
+                                )
+
     # 4. Exact 2D linear interval propagation across non-collapsed rows & all axes.
     # For every published non-rollover row `i`, bound `[low, high]` using exact totals on all axes
     # where the published slice contains the exact set of raw rows (no rollover rows dropped).
@@ -1292,6 +1359,254 @@ def test_cumulative_snapshot_differencing_blocks_small_inter_snapshot_deltas(
     assert pub_traj.loc[pub_traj["snapshot_date"] == "2026-10-31", "k_suppressed"].all()
     assert (~pub_traj.loc[pub_traj["snapshot_date"] == "2026-10-30", "k_suppressed"]).all()
     assert (~pub_traj.loc[pub_traj["snapshot_date"] == "2026-11-02", "k_suppressed"]).all()
+
+
+def test_cumulative_snapshot_stratum_hidden_delta_repros_a_and_b() -> None:
+    """P0-1b regressions: newly arriving rare category (Repro A) & non-adjacent t0->t2 (Repro B)."""
+    stratum = ("state_abbr", "election_year", "snapshot_date", "county_fips_2022")
+    breakdown = ("ballot_status",)
+    counts = ("panel_ballot_records",)
+    axes = (("state_abbr", "election_year", "snapshot_date", "ballot_status"),)
+
+    # Repro A: new rare category ACH=3 arrives on Day 2 while RNC=20 stays unchanged.
+    # Naive complementary pairing hides {ACH=3, RNC=20} (sum=23), leaking 23 - prev(RNC=20) = +3!
+    raw_a = pd.DataFrame(
+        [
+            {
+                "state_abbr": "ME",
+                "election_year": 2026,
+                "snapshot_date": "2026-10-30",
+                "county_fips_2022": "23005",
+                "ballot_status": "ACT",
+                "panel_ballot_records": 1000,
+            },
+            {
+                "state_abbr": "ME",
+                "election_year": 2026,
+                "snapshot_date": "2026-10-30",
+                "county_fips_2022": "23005",
+                "ballot_status": "REJ",
+                "panel_ballot_records": 50,
+            },
+            {
+                "state_abbr": "ME",
+                "election_year": 2026,
+                "snapshot_date": "2026-10-30",
+                "county_fips_2022": "23005",
+                "ballot_status": "RNC",
+                "panel_ballot_records": 20,
+            },
+            {
+                "state_abbr": "ME",
+                "election_year": 2026,
+                "snapshot_date": "2026-10-31",
+                "county_fips_2022": "23005",
+                "ballot_status": "ACT",
+                "panel_ballot_records": 1300,
+            },
+            {
+                "state_abbr": "ME",
+                "election_year": 2026,
+                "snapshot_date": "2026-10-31",
+                "county_fips_2022": "23005",
+                "ballot_status": "REJ",
+                "panel_ballot_records": 50,
+            },
+            {
+                "state_abbr": "ME",
+                "election_year": 2026,
+                "snapshot_date": "2026-10-31",
+                "county_fips_2022": "23005",
+                "ballot_status": "RNC",
+                "panel_ballot_records": 20,
+            },
+            {
+                "state_abbr": "ME",
+                "election_year": 2026,
+                "snapshot_date": "2026-10-31",
+                "county_fips_2022": "23005",
+                "ballot_status": "ACH",
+                "panel_ballot_records": 3,
+            },
+        ]
+    )
+    # Non-vacuity: naive table leaving ACT=1300 and REJ=50 visible on Day 2 MUST trigger attacker.
+    naive_a = raw_a.copy()
+    naive_a["k_suppressed"] = naive_a["snapshot_date"].eq("2026-10-31") & naive_a[
+        "ballot_status"
+    ].isin(["RNC", "ACH"])
+    naive_a["suppression_kind"] = [
+        OPAQUE_SUPPRESSION_TOKEN if s else "none" for s in naive_a["k_suppressed"]
+    ]
+    naive_a["panel_ballot_records"] = pd.array(
+        [
+            pd.NA if s else int(v)
+            for s, v in zip(naive_a["k_suppressed"], naive_a["panel_ballot_records"], strict=True)
+        ],
+        dtype=pd.ArrowDtype(pa.int64()),
+    )
+    naive_a_leaks = find_k11_leaks(
+        raw_a,
+        naive_a,
+        stratum_cols=stratum,
+        breakdown_cols=breakdown,
+        count_cols=counts,
+        marginal_axes=axes,
+        cumulative_snapshot_col="snapshot_date",
+    )
+    assert any("stratum_snapshot_hidden_delta_leak" in x for x in naive_a_leaks)
+
+    pub_a = suppress_2d_k11(
+        raw_a,
+        stratum_cols=stratum,
+        breakdown_cols=breakdown,
+        count_cols=counts,
+        marginal_axes=axes,
+        cumulative_snapshot_col="snapshot_date",
+    )
+    assert (
+        find_k11_leaks(
+            raw_a,
+            pub_a,
+            stratum_cols=stratum,
+            breakdown_cols=breakdown,
+            count_cols=counts,
+            marginal_axes=axes,
+            cumulative_snapshot_col="snapshot_date",
+        )
+        == []
+    )
+    # Day 2 cannot leave ACT=1300 visible while hiding only {RNC=20, ACH=3} (delta=+3).
+    day2_a = pub_a[pub_a["snapshot_date"] == "2026-10-31"]
+    day2_vis_a = int(day2_a[~day2_a["k_suppressed"]]["panel_ballot_records"].sum())
+    assert abs((1373 - day2_vis_a) - 20) >= 11 or day2_vis_a == 0
+
+    # Repro B: non-adjacent t0 -> t2 hidden delta (|73 - 70| = 3 while t1 -> t2 is |73 - 84| = 11).
+    raw_b = pd.DataFrame(
+        [
+            {
+                "state_abbr": "ME",
+                "election_year": 2026,
+                "snapshot_date": "2026-10-29",
+                "county_fips_2022": "23005",
+                "ballot_status": "ACT",
+                "panel_ballot_records": 1000,
+            },
+            {
+                "state_abbr": "ME",
+                "election_year": 2026,
+                "snapshot_date": "2026-10-29",
+                "county_fips_2022": "23005",
+                "ballot_status": "REJ",
+                "panel_ballot_records": 50,
+            },
+            {
+                "state_abbr": "ME",
+                "election_year": 2026,
+                "snapshot_date": "2026-10-29",
+                "county_fips_2022": "23005",
+                "ballot_status": "RNC",
+                "panel_ballot_records": 20,
+            },
+            {
+                "state_abbr": "ME",
+                "election_year": 2026,
+                "snapshot_date": "2026-10-30",
+                "county_fips_2022": "23005",
+                "ballot_status": "ACT",
+                "panel_ballot_records": 1002,
+            },
+            {
+                "state_abbr": "ME",
+                "election_year": 2026,
+                "snapshot_date": "2026-10-30",
+                "county_fips_2022": "23005",
+                "ballot_status": "REJ",
+                "panel_ballot_records": 52,
+            },
+            {
+                "state_abbr": "ME",
+                "election_year": 2026,
+                "snapshot_date": "2026-10-30",
+                "county_fips_2022": "23005",
+                "ballot_status": "RNC",
+                "panel_ballot_records": 32,
+            },
+            {
+                "state_abbr": "ME",
+                "election_year": 2026,
+                "snapshot_date": "2026-10-31",
+                "county_fips_2022": "23005",
+                "ballot_status": "ACT",
+                "panel_ballot_records": 1022,
+            },
+            {
+                "state_abbr": "ME",
+                "election_year": 2026,
+                "snapshot_date": "2026-10-31",
+                "county_fips_2022": "23005",
+                "ballot_status": "REJ",
+                "panel_ballot_records": 53,
+            },
+            {
+                "state_abbr": "ME",
+                "election_year": 2026,
+                "snapshot_date": "2026-10-31",
+                "county_fips_2022": "23005",
+                "ballot_status": "RNC",
+                "panel_ballot_records": 20,
+            },
+        ]
+    )
+    # Non-vacuity: naive table leaving t2 ACT=1022 visible while hiding {REJ=53, RNC=20} leaks |73-70|=3!
+    naive_b = raw_b.copy()
+    naive_b["k_suppressed"] = naive_b["snapshot_date"].eq("2026-10-30") | (
+        naive_b["snapshot_date"].eq("2026-10-31") & naive_b["ballot_status"].isin(["REJ", "RNC"])
+    )
+    naive_b["suppression_kind"] = [
+        OPAQUE_SUPPRESSION_TOKEN if s else "none" for s in naive_b["k_suppressed"]
+    ]
+    naive_b["panel_ballot_records"] = pd.array(
+        [
+            pd.NA if s else int(v)
+            for s, v in zip(naive_b["k_suppressed"], naive_b["panel_ballot_records"], strict=True)
+        ],
+        dtype=pd.ArrowDtype(pa.int64()),
+    )
+    naive_b_leaks = find_k11_leaks(
+        raw_b,
+        naive_b,
+        stratum_cols=stratum,
+        breakdown_cols=breakdown,
+        count_cols=counts,
+        marginal_axes=axes,
+        cumulative_snapshot_col="snapshot_date",
+    )
+    assert any("stratum_snapshot_hidden_delta_leak" in x and "delta=3" in x for x in naive_b_leaks)
+
+    pub_b = suppress_2d_k11(
+        raw_b,
+        stratum_cols=stratum,
+        breakdown_cols=breakdown,
+        count_cols=counts,
+        marginal_axes=axes,
+        cumulative_snapshot_col="snapshot_date",
+    )
+    assert (
+        find_k11_leaks(
+            raw_b,
+            pub_b,
+            stratum_cols=stratum,
+            breakdown_cols=breakdown,
+            count_cols=counts,
+            marginal_axes=axes,
+            cumulative_snapshot_col="snapshot_date",
+        )
+        == []
+    )
+    # t2 ACT=1022 must be suppressed so t0 -> t2 hidden delta |73 - 70| = 3 cannot leak.
+    day3_b = pub_b[pub_b["snapshot_date"] == "2026-10-31"]
+    assert day3_b["k_suppressed"].all()
 
 
 def test_me_cross_table_ballot_status_attack_closed(tmp_path: Path) -> None:
