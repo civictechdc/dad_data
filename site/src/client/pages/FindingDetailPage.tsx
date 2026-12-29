@@ -1,3 +1,5 @@
+import { possibleExplanations, voteCountExplanation } from '../../server/epistemic-signals';
+import { AuditabilityBackdrop } from '../components/AuditabilityBackdrop';
 import React, { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api } from '../api';
@@ -290,8 +292,17 @@ export function FindingDetailPage({
           </section>
         )}
 
+        <AuditabilityBackdrop data={finding.auditability} year={finding.year} multiplePlaces={new Set(finding.statesNamed).size} />
+
         {/* What don't we know? */}
-        <UnknownsBox items={finding.unknowns} except={finding.stateAbbr} />
+        <UnknownsBox
+          items={finding.unknowns}
+          except={finding.stateAbbr}
+          explanations={[
+            ...(finding.value === null ? [] : possibleExplanations(finding.measureKey)),
+            ...voteCountExplanation(finding.auditability),
+          ]}
+        />
 
         {/* What can I do? */}
         <section aria-labelledby="do-heading" className="night-band rounded-[6px] p-6 sm:p-8">

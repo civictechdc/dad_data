@@ -1,3 +1,5 @@
+import { possibleExplanations, voteCountExplanation } from '../../server/epistemic-signals';
+import { AuditabilityBackdrop } from '../components/AuditabilityBackdrop';
 import { withArticle } from '../../place-name';
 import React, { useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
@@ -60,6 +62,11 @@ export function CountyPage({ initialData = null }: { initialData?: CountyDetailR
   if (!data || data.fips !== fips.padStart(5, '0')) return <LoadingState message="Loading this county..." />;
 
   const view: MeasureView = { level: 'county', state: data.stateAbbr, year: data.year };
+  const explanations = [...new Set([
+    ...voteCountExplanation(data.auditability),
+    ...(data.unusual?.explanations ?? []),
+    ...data.measures.flatMap((measure) => measure.value === null ? [] : possibleExplanations(measure.key)),
+  ])];
   const townView: MeasureView = { ...view, level: 'town' };
   const county = { fips: data.fips, name: data.countyName, stateAbbr: data.stateAbbr, stateName: data.stateName };
   // Only say something about a ZIP code that really reaches this county.
@@ -275,9 +282,12 @@ export function CountyPage({ initialData = null }: { initialData?: CountyDetailR
 
         {data.unusual && <UnusualBox data={data.unusual} year={data.year} />}
 
-        {data.unknowns && data.unknowns.length > 0 && (
+        <AuditabilityBackdrop data={data.auditability} year={data.year} />
+
+        {((data.unknowns?.length ?? 0) > 0 || explanations.length > 0) && (
           <UnknownsBox
-            items={data.unknowns}
+            items={data.unknowns ?? []}
+            explanations={explanations}
             except={data.stateAbbr}
             link={
               data.isStatisticalCountyRollup

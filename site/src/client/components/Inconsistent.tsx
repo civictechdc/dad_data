@@ -79,6 +79,7 @@ function FiledNumbers({ data, why, line }: { data: Pick<InconsistentNumbers, 'nu
           {data.numbers.map((n) => (
             <div key={n.label} className={`border-t pt-2 ${line}`}>
               <dt className="font-semibold">{n.label}</dt>
+              {n.comparison && <dd className="m-0 text-[var(--ink-soft)]">{n.comparison}</dd>}
               <dd className="m-0 flex justify-between gap-4">
                 <span>In the federal file</span>
                 <strong className="font-mono-data">{n.filed}</strong>

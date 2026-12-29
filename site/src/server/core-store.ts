@@ -1,3 +1,4 @@
+import type { indexAuditability } from './auditability.js';
 import {
   computePeerBucket,
   cleanNumeric,
@@ -404,17 +405,16 @@ export interface CoreStore {
   languageHelp: Array<Record<string, any>>;
   lawPanelByStateYear: Map<string, Record<string, any>>;
   lawEvents: Array<Record<string, any>>;
-  /** When and how each rule stopped, by event id. Rules still in force have no entry. */
   endedRules: Map<string, string>;
   purcellCases: Array<Record<string, any>>;
   vvInventory: Array<Record<string, any>>;
+  auditability: ReturnType<typeof indexAuditability>;
   vvDreAudit: Array<Record<string, any>>;
   /** Every county, with its own wait or its state's, or null where too few voters answered in both. */
   waitsByFips: Map<string, SurveyWait | null>;
   waitsByState: Map<string, SurveyWait>;
   /** Election year the wait-time table covers, read from its Year column. */
   waitYear: number;
-  /** Year of the newest Verified Voting inventory in the catalog. */
   equipmentYear: number;
   /** Years with at least one reported value, per measure. Filled on first use. */
   measureYears: Map<string, number[]>;

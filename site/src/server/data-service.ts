@@ -1,3 +1,4 @@
+import { auditabilityFor, auditabilityForFinding, byStateYear, indexAuditability, INVENTORY_COLUMNS, loadAuditabilityInputs, MART5_COLUMNS, MART5_OPTIONAL_COLUMNS } from './auditability.js';
 import { buildStateReportingSummary } from './reporting.js';
 import { COUNT_WORDS, erratumAppliesTo, hasExcludedLocalAnswers, heldBackForCounty, heldBackForOffice, heldBackForTown, isOnPlacePages, listOf, OWN_COUNT, partialAnswersNote, reasonsFor, withRatesOfState, wrongCounts, wrongInState, type HeldBack, type HeldCount, type OfficialCounts } from './held-back.js';
 import { extractRegistryMetrics, REGISTRY_COLUMNS, registryLocalContextFacts, registryPartialFeedWarning } from './registry-context.js';
@@ -303,22 +304,7 @@ export const PARQUET_TABLE_COLUMNS = {
     'eavs_voters_per_pollworker',
     'site_load_spike_pct',
   ],
-  'mart-5-tech-audits-certification': [
-    'Year',
-    'State_Abbr',
-    'eavs_jurisdiction_count',
-    'eavs_paperless_dre_jurisdictions',
-    'eavs_paperless_dre_voter_share',
-    'eavs_epb_voter_share',
-    'vv_jurisdiction_count',
-    'vv_paperless_dre_count',
-    'vv_has_audit_law',
-    'vv_has_rla',
-    'vv_audit_is_binding',
-    'vv_all_ballots_audited',
-    'vv_audit_main_text',
-    'state_rla_contests_audited',
-  ],
+  'mart-5-tech-audits-certification': MART5_COLUMNS,
   'mart-6-governance-finance-shocks': [
     'Year',
     'State_Abbr',
@@ -449,13 +435,7 @@ export const PARQUET_TABLE_COLUMNS = {
     'emergency_relief_flag',
     'summary_excerpt',
   ],
-  'verified-voting-2024': [
-    'State_Abbr',
-    'verifier_ed_marking_method',
-    'verifier_primary_manufacturer',
-    'verifier_has_paperless_dre',
-    'verifier_all_mail_ballot',
-  ],
+  'verified-voting-2024': INVENTORY_COLUMNS,
   'verified-voting-dre-audit-2024-state': [
     'State_Abbr',
     'comparable_jurisdictions',
@@ -492,6 +472,7 @@ export interface CoreStoreTableInputs {
   catalog?: DdkCatalogState;
   companionCoverage?: CoreStore['companionCoverage'];
   equipmentYear?: number;
+  auditabilityInputs?: Awaited<ReturnType<typeof loadAuditabilityInputs>>;
   dimStates?: Array<Record<string, any>>;
   dimCounties?: Array<Record<string, any>>;
   dimVcu?: Array<Record<string, any>>;
@@ -1390,26 +1371,9 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     for (const rec of list) rec.groupVoters = nearest(byYear, rec.year);
   }
 
-  const mart1ByStateYear = new Map<string, Record<string, any>>();
-  for (const r of mart1) {
-    const yr = cleanNumeric(r.Year);
-    const abbr = str(r.State_Abbr).toUpperCase();
-    if (yr && abbr) mart1ByStateYear.set(`${yr}:${abbr}`, r);
-  }
-
-  const mart5ByStateYear = new Map<string, Record<string, any>>();
-  for (const r of mart5) {
-    const yr = cleanNumeric(r.Year);
-    const abbr = str(r.State_Abbr).toUpperCase();
-    if (yr && abbr) mart5ByStateYear.set(`${yr}:${abbr}`, r);
-  }
-
-  const scoreStateByStateYear = new Map<string, Record<string, any>>();
-  for (const r of scoreState) {
-    const yr = cleanNumeric(r.Year);
-    const abbr = str(r.State_Abbr).toUpperCase();
-    if (yr && abbr) scoreStateByStateYear.set(`${yr}:${abbr}`, r);
-  }
+  const mart1ByStateYear = byStateYear(mart1);
+  const mart5ByStateYear = byStateYear(mart5);
+  const scoreStateByStateYear = byStateYear(scoreState);
 
   const errataRows = inputs.errataRows ?? loadErrata();
   const errataByState = new Map<string, Array<Record<string, string>>>();
@@ -1453,6 +1417,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
       (c) => str(c.date_filed) || `${String(cleanNumeric(c.Year) ?? 0).padStart(4, '0')}-01-01`,
     ),
     vvInventory,
+    auditability: indexAuditability({ vvInventory, equipmentYear, officesByStateYear }, inputs.auditabilityInputs),
     vvDreAudit,
     waitsByFips,
     waitsByState,
@@ -1511,6 +1476,7 @@ export async function getCoreStore(): Promise<CoreStore> {
       answerCodes,
       reportingTrend,
       companionCoverage,
+      auditabilityInputs,
     ] = await Promise.all([
       loadParquetTable('dim-state', [...PARQUET_TABLE_COLUMNS['dim-state']]),
       loadParquetTable('dim-county-2022', [...PARQUET_TABLE_COLUMNS['dim-county-2022']]),
@@ -1520,7 +1486,7 @@ export async function getCoreStore(): Promise<CoreStore> {
       loadParquetTable('mart-2-mail-rejection-lost-votes', [...PARQUET_TABLE_COLUMNS['mart-2-mail-rejection-lost-votes']]),
       loadParquetTable('mart-3-list-maintenance-policy', [...PARQUET_TABLE_COLUMNS['mart-3-list-maintenance-policy']]),
       loadParquetTable('mart-4-polling-access-voter-exp', [...PARQUET_TABLE_COLUMNS['mart-4-polling-access-voter-exp']], { optionalColumns: [...REGISTRY_COLUMNS] }),
-      loadParquetTable('mart-5-tech-audits-certification', [...PARQUET_TABLE_COLUMNS['mart-5-tech-audits-certification']]),
+      loadParquetTable('mart-5-tech-audits-certification', [...MART5_COLUMNS, ...MART5_OPTIONAL_COLUMNS], { optionalColumns: [...MART5_OPTIONAL_COLUMNS] }),
       loadParquetTable('mart-7-equity-disability-tribal-litigation', [...PARQUET_TABLE_COLUMNS['mart-7-equity-disability-tribal-litigation']]),
       loadOptionalParquetTable('mart-9-vcu-jurisdictions', [...PARQUET_TABLE_COLUMNS['mart-9-vcu-jurisdictions']]),
       loadParquetTable('transparency-scorecard-state', [...PARQUET_TABLE_COLUMNS['transparency-scorecard-state']]),
@@ -1538,6 +1504,7 @@ export async function getCoreStore(): Promise<CoreStore> {
       loadOptionalParquetTable('survey-answer-codes', ['eavs_row_id', ...Object.values(OFFICE_COLUMNS)]),
       loadReportingTrend(),
       loadCompanionCoverage(catalog, loadParquetTable),
+      loadAuditabilityInputs(equipmentYear),
     ]);
 
     const mailReasonsYear = Math.max(...mart2.map((r) => cleanNumeric(r.Year) ?? 0));
@@ -1546,6 +1513,7 @@ export async function getCoreStore(): Promise<CoreStore> {
     const store = buildCoreStoreFromTables({
       catalog,
       companionCoverage,
+      auditabilityInputs,
       equipmentYear,
       dimStates,
       dimCounties,
@@ -1646,7 +1614,8 @@ export async function getFindingsList(filter: { question?: string; topic?: strin
 
 export async function getFindingById(id: string): Promise<FindingDetail | null> {
   const store = await getCoreStore();
-  return store.findingsById.get(id) ?? null;
+  const finding = store.findingsById.get(id);
+  return finding ? { ...finding, auditability: auditabilityForFinding(store, finding) } : null;
 }
 
 export async function getQuestionDetail(slug: string): Promise<QuestionDetailResponse | null> {
@@ -2253,6 +2222,7 @@ export async function getStateDetail(
     ))),
     unusual: unusual.offices,
     unusualTotal: unusual.total,
+    auditability: auditabilityFor(store, year, abbr),
     findingsNote: findingsNote(store, abbr, year),
     districts: await districtsInState(store, abbr),
     measures,
@@ -2408,7 +2378,7 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
     );
   } else if (MUNICIPALITY_AND_COUNTY_ADMIN_STATES.has(rec.stateAbbr)) {
     unknowns.push(
-      'Cities and townships run elections in Michigan. Federal EAVS combines local clerk reports into county totals, so individual city and township differences do not show separately here.',
+      'Cities and townships run elections in Michigan. The federal election survey combines local clerk reports into county totals, so individual city and township differences do not show separately here.',
     );
   } else if (COUNTY_AND_BOARD_EAVS_STATES.has(rec.stateAbbr)) {
     unknowns.push(
@@ -2528,6 +2498,7 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
     heldBack: rec.heldBack,
     ...boxes,
     unusual,
+    auditability: auditabilityFor(store, rec.year, rec.stateAbbr, fips),
     shown: shownInCounty(rec, offices),
     turnoutTotal: rec.turnoutTot,
     ruralPct: rec.ruralPct,

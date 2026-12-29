@@ -153,7 +153,18 @@ export interface StateMultiplesSection {
   items: StateMultipleItem[];
 }
 
+export interface AuditabilityDetails {
+  marking: string[];
+  law: string;
+  results: string[];
+  countyResults: string[];
+  voteCountDifference: number | null;
+  records: string;
+  county: boolean;
+}
+
 export interface FindingDetail extends FindingCardSummary {
+  auditability?: AuditabilityDetails;
   subtitle: string;
   measureKey: string;
   measureLabel: string;
@@ -590,6 +601,7 @@ export interface InconsistentNumber {
   /** What it counts. */
   label: string;
   filed: string;
+  comparison?: string;
   /** Numbers to hold it against: another source's, or the same place's in other years. */
   others: Array<{ label: string; value: string; /** The page that has this number. */ path?: string }>;
   /** The same office's number in each of its other surveys. */
@@ -634,6 +646,7 @@ export interface ChangedNumbers extends InconsistentNumbers {
 
 /** What a place's page says about numbers that are far from the same office's other surveys, and still used. */
 export interface UnusualNumbers {
+  explanations?: string[];
   note: string;
   /** The counts that are unusual here, by the name the site's code gives them. */
   counts: string[];
@@ -783,6 +796,7 @@ export interface VcuListResponse {
 }
 
 export interface StateDetailResponse {
+  auditability?: AuditabilityDetails;
   stateAbbr: string;
   stateName: string;
   stateFips: string;
@@ -860,6 +874,7 @@ export interface RegistryMetrics {
 }
 
 export interface CountyDetailResponse extends RegistryMetrics {
+  auditability?: AuditabilityDetails;
   fips: string;
   countyName: string;
   stateAbbr: string;
