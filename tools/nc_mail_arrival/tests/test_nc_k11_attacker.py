@@ -109,10 +109,8 @@ def small_counts(rows: list[Race], published: pd.DataFrame) -> set[tuple[str, tu
     """What one county's rows and totals give away: each small count and the races it is about.
 
     For one race, the count must be 1 to 10. For several, the total is so low that each count is 1
-    to 10 for a reader who knows that each has at least one.
-
-    Leaves out how many returned ballots have no usable date. That is about the county's records,
-    and hiding it would cost the largest rows their arrival shares.
+    to 10 for a reader who knows that each has at least one, including undated returns
+    (``ballots_returned - returned_with_dates``) recoverable from arrival-share denominators.
     """
     if (published["race"] == "ALL_SUPPRESSED").any():
         return set()  # one row for the whole county says nothing about any race
@@ -151,7 +149,7 @@ def small_counts(rows: list[Race], published: pd.DataFrame) -> set[tuple[str, tu
                 least = total[name] - sum(high[other] for other in others)
                 learn(name, i, least, total[name] - sum(low[other] for other in others))
     found = set()
-    for name in (name for name in NAMES if name != "undated"):
+    for name in NAMES:
         found |= {(name, (i,)) for i in everyone if low[name, i] >= 1 and high[name, i] <= 10}
         unsure = tuple(i for i in everyone if low[name, i] < high[name, i])
         some = [rows[i][name] for i in unsure if rows[i][name]]
@@ -179,6 +177,10 @@ HEALTHY = [
         (arrived(1, 3), [race(200, 100, by_date=(50, 0, 3, 47, 0)), *HEALTHY]),
         # 2 of the 24 returned have no date. The share 10/22 would pass for 11 of 24.
         (arrived(0, 1), [race(60, 24, by_date=(10, 12, 0, 0, 0)), *HEALTHY]),
+        # 1 undated return (Lenoir/Union pattern): denominator search on share_arrived_by_t*
+        # recovers returned_with_dates = ballots_returned - 1 and pinpoints the sole undated voter.
+        ("undated", [race(150, 98, by_date=(63, 22, 10, 2, 0)), *HEALTHY]),
+        ("undated", [race(250, 217, by_date=(114, 47, 34, 21, 0)), *HEALTHY]),
         # The county row repeats an only race.
         (arrived(0, 1), [race(15, 15, by_date=(6, 3, 2, 4, 0))]),
         # The two hidden races had no rejections, so the county's 3 late ones are all the first's.

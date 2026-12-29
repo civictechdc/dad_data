@@ -208,11 +208,19 @@ _EXTRA_LEAK_TOKENS: tuple[str, ...] = (
     "anti" + "gravity",
 )
 
+_EXPLICIT_VOTE_FOR_1_RE = re.compile(
+    r"\(\s*vote\s+for[\s=]+1\s*\)|\bvote\s+for[\s=]+1\b",
+    re.IGNORECASE,
+)
 _MULTI_SEAT_CONTEST_RE = re.compile(
     r"(?:vote\s+for[\s=]+(?:[2-9]|\d{2,})|choose[\s=]+(?:[2-9]|\d{2,})|"
     r"pick[\s=]+(?:[2-9]|\d{2,})|select[\s=]+(?:[2-9]|\d{2,})|"
     r"up\s+to[\s=]+(?:[2-9]|\d{2,})|multi[- ]?seat|"
-    r"\(vote\s+for[\s=]+(?:[2-9]|\d{2,})\))",
+    r"\(vote\s+for[\s=]+(?:[2-9]|\d{2,})\)|"
+    r"\bdelegates?\s+to\s+(?:county|state)\s+convention\b|"
+    r"\bcounty\s+central\s+committee\b|"
+    r"\bmembers\s+of\s+(?:the\s+)?county\s+board\b|"
+    r"\beducational\s+service\s+center\b|\bcounty\s+esc\b|\bgoverning\s+board\s+of\s+esc\b)",
     re.IGNORECASE,
 )
 _METADATA_CONTEST_NAMES_SQL = (

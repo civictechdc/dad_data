@@ -23,6 +23,7 @@ from r2_silver_intake.cli.silver_gold_rollup_guards import (
 )
 from r2_silver_intake.cli.silver_gold_rollup_io import _sql_str
 from r2_silver_intake.cli.silver_gold_rollup_schemas import (
+    _EXPLICIT_VOTE_FOR_1_RE,
     _METADATA_CONTEST_NAMES_SQL,
     _MULTI_SEAT_CONTEST_RE,
     _NUMERIC_VERSION_CONTEST_RE_SQL,
@@ -40,7 +41,7 @@ from r2_silver_intake.intake.gold_bridge import (
 from r2_silver_intake.intake.gold_bridge import (
     select_canonical_cvr_keys as _select_canonical_cvr_keys,
 )
-from r2_silver_intake.intake.gold_bridge_geo import (
+from r2_silver_intake.intake.gold_bridge_cycle import (
     MIN_ELECTION_YEAR,
     default_max_election_year,
     is_us_presidential_contest,
@@ -51,6 +52,7 @@ def _contest_pools(
     contests: Sequence[dict[str, Any]],
     *,
     bench_f: float | None,
+    election_type: str = "",
 ) -> tuple[Sequence[dict[str, Any]], Sequence[dict[str, Any]]]:
     """Return candidates for the turnout check and single-winner contests for residual totals."""
     single_seat = [c for c in contests if not c["is_multi_seat_pattern"]]
@@ -59,19 +61,33 @@ def _contest_pools(
     if bench_f is not None and bench_f > 0:
         ceiling = 1.10 * bench_f
     elif len(candidates) >= 4:
-        # The largest count shared by three contests (within 0.1%) estimates the sheet
-        # count when unlabeled ranked-choice exports sum multiple ranks per ballot.
-        counts = sorted((c["contest_ballots"] for c in candidates), reverse=True)
-        sheet_count, matches = counts[0], 0
-        for count in counts:
-            if count <= 0:
+        # Find the largest >=3-contest sheet cluster near the top of the file (idx <= 8,
+        # sheet_count >= 100). Allow 1.0% spread only at idx <= 2 (handling single/double-race
+        # outliers above minor ballot-style variation) and require tight 0.1% sheet parity at
+        # deeper idx 3..8 so sub-county municipal/school staircases cannot trigger false collapses.
+        ranked = sorted(candidates, key=lambda c: c["contest_ballots"], reverse=True)
+        counts = [c["contest_ballots"] for c in ranked]
+        top_count = counts[0]
+        top_is_vf1 = bool(_EXPLICIT_VOTE_FOR_1_RE.search(ranked[0]["contest_name"]))
+        sheet_count: float | None = None
+        for idx in range(min(9, len(counts) - 2)):
+            hi = counts[idx]
+            if hi < 100:
                 break
-            if sheet_count - count > 0.001 * sheet_count:
-                sheet_count, matches = count, 0
-            matches += 1
-            if matches == 3:
+            tol = 0.01 if idx <= 2 else 0.001
+            if hi - counts[idx + 2] <= tol * hi:
+                sheet_count = hi
+                break
+        if sheet_count is not None and not top_is_vf1:
+            is_primary = election_type in ("primary", "primary_runoff")
+            min_ratio = 1.80 if is_primary else 1.35
+            ratio = top_count / sheet_count
+            above = [c for c in ranked if c["contest_ballots"] > 1.15 * sheet_count]
+            near_top = [c for c in above if c["contest_ballots"] >= 0.80 * top_count]
+            if min_ratio <= ratio <= 12.0 and (
+                len(near_top) == 1 or (not is_primary and sheet_count >= 0.20 * top_count)
+            ):
                 ceiling = 1.15 * sheet_count
-                break
 
     screened = candidates
     if ceiling is not None:
@@ -104,7 +120,10 @@ def _canonical_source_group(r2_key: str) -> str:
 
 
 def _is_multi_seat_contest_name(contest_name: str) -> bool:
-    return bool(_MULTI_SEAT_CONTEST_RE.search(contest_name or ""))
+    name = contest_name or ""
+    if _EXPLICIT_VOTE_FOR_1_RE.search(name):
+        return False
+    return bool(_MULTI_SEAT_CONTEST_RE.search(name))
 
 
 def _load_benchmark_tables(
@@ -442,7 +461,7 @@ def _build_cvr_rollups(
             "geo": geo,
         }
 
-    decisions = _select_canonical_cvr_keys(candidates)
+    decisions = _select_canonical_cvr_keys(candidates, max_election_year=eff_max_year)
     exclusion_counts: Counter[str] = Counter()
     kept_map_rows: list[tuple[Any, ...]] = []
     for cand, dec in zip(candidates, decisions, strict=True):
@@ -683,9 +702,17 @@ def _build_cvr_rollups(
         partial_reason = ";".join(str(r) for r in (partial_reasons_list or []) if r)
 
         bench_f = float(bench_official) if bench_official is not None else None
-        top_pool, single_winners = _contest_pools(contests, bench_f=bench_f)
+        top_pool, single_winners = _contest_pools(contests, bench_f=bench_f, election_type=str(et))
         top_c = _select_top_contest(top_pool)
-        if int(yr) % 4 != 0 and is_us_presidential_contest(top_c["contest_name"]):
+        ref_ballots = top_c["contest_ballots"]
+        has_major_presidential = any(
+            c["contest_ballots"] >= 0.25 * ref_ballots
+            and is_us_presidential_contest(c["contest_name"])
+            for c in contests
+        )
+        if int(yr) % 4 != 0 and (
+            is_us_presidential_contest(top_c["contest_name"]) or has_major_presidential
+        ):
             exclusion_counts["impossible_presidential_year"] += 1
             continue
         if top_c["is_multi_seat_pattern"] and single_winners:

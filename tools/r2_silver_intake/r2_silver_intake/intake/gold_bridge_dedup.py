@@ -11,6 +11,7 @@ from dataclasses import dataclass, replace
 import re
 from typing import Any
 
+from r2_silver_intake.intake.gold_bridge_cycle import is_multi_year_cvr_bundle
 from r2_silver_intake.intake.gold_bridge_geo import (
     SilverGeoResolution,
     _cycle_subkey,
@@ -485,6 +486,7 @@ def select_canonical_cvr_keys(
     *,
     county_lookup: Mapping[tuple[str, str], str] | None = None,
     overrides: Sequence[IntakeOverride] | None = None,
+    max_election_year: int | None = None,
 ) -> list[CvrDedupDecision]:
     """Run deterministic 2-stage CVR dedup (intra-bundle + cross-file by trust lane)."""
     candidates = [_coerce_candidate(e) for e in entries]
@@ -521,6 +523,7 @@ def select_canonical_cvr_keys(
             state_abbr=c.state_abbr,
             county_lookup=county_lookup,
             overrides=overrides,
+            max_election_year=max_election_year,
         )
         res_mode = classify_residual_reporting_mode(
             c.vendor_format,
@@ -536,6 +539,10 @@ def select_canonical_cvr_keys(
             overrides=overrides,
             active_overrides=active_overrides,
         )
+        if not quarantine_reason and is_multi_year_cvr_bundle(
+            c.source_r2_key, max_election_year=max_election_year
+        ):
+            quarantine_reason = "multi_year_cvr_bundle"
         norm_rk = _normalize_path_text(c.source_r2_key)
         bundle = c.bundle_key.strip() or norm_rk.rsplit("/", 1)[0]
         scope = _effective_contest_scope(c.contest_scope, c.source_r2_key)
