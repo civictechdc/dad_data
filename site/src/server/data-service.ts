@@ -565,7 +565,7 @@ export function readOffices(
     const office: Office = {
       ...counts,
       provisionalOutcomes: provisionalOutcomes(counts),
-      dropBoxesCompared: dropBoxesCompared(counts),
+      dropBoxesCompared: dropBoxesCompared(counts, notApplicable),
       year,
       stateAbbr,
       code,
@@ -1504,7 +1504,7 @@ export async function getCoreStore(): Promise<CoreStore> {
       loadParquetTable('county-polling-shock-features', [...PARQUET_TABLE_COLUMNS['county-polling-shock-features']]),
       loadParquetTable('vra-sec203', [...PARQUET_TABLE_COLUMNS['vra-sec203']]),
       loadOptionalParquetTable('survey-unanswered-numbers', ['eavs_row_id', 'question'], { questions: [...COUNT_OF.keys()] }),
-      loadOptionalParquetTable('survey-answer-codes', ['eavs_row_id', ...Object.values(OFFICE_COLUMNS)]),
+      loadOptionalParquetTable('survey-answer-codes', ['eavs_row_id', ...Object.values(OFFICE_COLUMNS), 'dropbox_ev_tot'], { optionalColumns: ['dropbox_ev_tot'] }),
       loadReportingTrend(),
       loadCompanionCoverage(catalog, loadParquetTable),
       loadAuditabilityInputs(equipmentYear),
@@ -1741,7 +1741,7 @@ const townNumbers = (v: VcuJurisdictionRow): Partial<Record<HeldCount, number | 
 
 /** Numbers that the place tables don't have, from the offices' own rows, unless one of them is marked too. */
 function numbersOfOffices(offices: readonly Office[]): Partial<Record<HeldCount, number | null>> {
-  const kinds = (['election_day', 'early_voting', 'poll_workers'] as const).filter((kind) => !offices.some((o) => o.held.has(kind)));
+  const kinds = (['election_day', 'early_voting', 'poll_workers', 'drop_boxes_early'] as const).filter((kind) => !offices.some((o) => o.held.has(kind)));
   return filedCounts(offices, kinds);
 }
 

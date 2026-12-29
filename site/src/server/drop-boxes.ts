@@ -2,11 +2,12 @@
 // most of Rhode Island and some counties elsewhere have one for each Election Day polling place in it. Nearly all others don't,
 // so by the total those places seemed to have far more boxes. The boxes used before Election Day (C5a) can be compared.
 
-import { partOf, type Office, type OfficeCounts } from './offices.js';
+import { partOf, type Count, type Office, type OfficeCounts } from './offices.js';
 import type { Area } from './state-rate-math.js';
 
-/** The boxes that the rate counts. Where an office left the days before Election Day blank, as all in Oregon do, that is its total. */
-export const dropBoxesCompared = (c: OfficeCounts): number | null => c.dropBoxesEarly ?? c.dropBoxes ?? null;
+/** The boxes that the rate counts. -88/-77 early means 0 early boxes; blank early falls back to total (as in Oregon). */
+export const dropBoxesCompared = (c: OfficeCounts, notApplicable?: ReadonlySet<Count>): number | null =>
+  c.dropBoxesEarly ?? (c.dropBoxes != null && notApplicable?.has('dropBoxesEarly') ? 0 : (c.dropBoxes ?? null));
 
 const more = (n: number) => (n === 1 ? 'one more box' : `${n.toLocaleString('en-US')} more boxes`);
 
@@ -16,7 +17,7 @@ export function dropBoxNote(offices: readonly Office[], area: Area): string {
   for (const o of offices) {
     if (o.dropBoxes == null || partOf(o, 'dropboxes_per_100k', area).missing !== null) continue;
     const difference = o.dropBoxes - (o.dropBoxesEarly ?? 0);
-    if (o.dropBoxesEarly == null) onlyTotal += difference;
+    if (o.dropBoxesEarly == null && !o.notApplicable?.has('dropBoxesEarly')) onlyTotal += difference;
     else if (difference > 0) onlyThatDay += difference;
     else aboveTotal -= difference;
   }

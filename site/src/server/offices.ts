@@ -204,7 +204,14 @@ export function readCounts(row: Record<string, unknown>, codes?: Record<string, 
     counts[countKey] = cleanNumeric(raw);
   }
   for (const [name, column] of Object.entries(CHECK_COLUMNS)) counts[name as Count] = cleanNumeric(row[column]);
-  for (const said of [notApplicable, notAvailable]) if (said.has('dropBoxes') && counts.dropBoxesEarly == null) said.add('dropBoxesCompared');
+  const earlySentinel = classifyEavsSentinel(row.dropbox_ev_tot ?? codes?.dropbox_ev_tot);
+  if (earlySentinel === 'not_applicable' || earlySentinel === 'valid_skip') notApplicable.add('dropBoxesEarly');
+  else if (earlySentinel === 'not_available') notAvailable.add('dropBoxesEarly');
+  if (counts.dropBoxesEarly == null && counts.dropBoxes == null) {
+    for (const said of [notApplicable, notAvailable]) {
+      if (said.has('dropBoxesEarly') || said.has('dropBoxes')) said.add('dropBoxesCompared');
+    }
+  }
   const zeros = NEVER_ZERO.filter((count) => counts[count] === 0);
   counts.registered ||= null;
   counts.active ||= null;
@@ -309,7 +316,7 @@ export const partOf = (o: Office, key: RateKey, area: Area): Part => ({
 
 /** Adds up the offices whose numbers can be used. The part and the whole always come from the same offices. */
 export function addUp(offices: Iterable<Office>, key: RateKey, area: Area = 'county'): Metric {
-  const { part, whole, scale } = RATES[key];
+  const { part, whole, scale, uses } = RATES[key];
   const parts: Array<Part & Pick<Office, 'stateAbbr'>> = [];
   const inOneRow = new Set<string>();
   let [numerator, denominator, filed, filedBy, voters, isTownState] = [0, 0, 0, 0, 0, false];
@@ -319,7 +326,7 @@ export function addUp(offices: Iterable<Office>, key: RateKey, area: Area = 'cou
     parts.push({ ...mine, stateAbbr: o.stateAbbr });
     voters += o.size;
     isTownState = MUNICIPALITY_EAVS_STATES.has(o.stateAbbr);
-    if (o[part] != null && !heldIn(o, area).has(kindOf(part))) [filed, filedBy] = [filed + o[part], filedBy + o.size];
+    if (o[part] != null && !uses.some((u) => u !== kindOf(whole) && heldIn(o, area).has(u))) [filed, filedBy] = [filed + o[part], filedBy + o.size];
     if (mine.missing !== null) continue;
     numerator += o[part]!;
     denominator += o[whole]!;

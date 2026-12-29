@@ -93,7 +93,10 @@ const QUIET = UNUSUAL.toLowerCase();
 
 // Rates and worker ratios share these dependencies for unusual and corrected counts.
 export function measureUses(key: string, matches: (count: Count) => boolean): boolean {
-  if (isRateKey(key)) return matches(RATES[key].part) || matches(RATES[key].whole);
+  if (isRateKey(key)) {
+    const { part, whole } = RATES[key];
+    return (part === 'dropBoxesCompared' ? matches('dropBoxes') || matches('dropBoxesEarly') : matches(part)) || matches(whole);
+  }
   return key === 'voters_per_pollworker' && (['pollWorkers', 'electionDay', 'earlyVoting', 'ballots'] as const).some(matches);
 }
 

@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildCoreStoreFromTables } from './data-service.js';
+import { label as countLabel } from './changed-numbers.js';
+import { buildCoreStoreFromTables, getCountyDetail, withCoreStoreForTest } from './data-service.js';
 import { dropBoxNote } from './drop-boxes.js';
-import { addUp, type Office } from './offices.js';
+import { wrongCounts } from './held-back.js';
+import { addUp, kindOf, type Office } from './offices.js';
+import type { StateMeasureCompare } from './types.js';
+import { measureUses, tellUnusual, usesUnusualMeasure } from './unusual-numbers.js';
 
 /** A county's row of the survey: its boxes on any day, before Election Day and at how many polling places. */
 const row = (code: string, dropbox_tot: number | null, dropbox_ev_tot: number | null, more: Record<string, unknown> = {}) =>
@@ -41,6 +45,89 @@ test('"does not apply" to all boxes covers the days before Election Day, unless 
   assert.equal(rate(row('059', -88, null)).missing, 'not_applicable');
   assert.equal(rate(row('059', -88, 3)).value, 3);
   assert.equal(rate(row('059', -99, null)).missing, 'not_available');
+});
+
+test('sentinels on early drop boxes never fall back to total boxes and stay preserved when total is absent', () => {
+  for (const sentinel of [-88, -77]) {
+    const inline = offices(row('059', 10, sentinel));
+    assert.equal(inline[0]!.dropBoxesEarly, null);
+    assert.equal(inline[0]!.dropBoxesCompared, 0);
+    assert.equal(addUp(inline, 'dropboxes_per_100k').value, 0);
+    assert.equal(dropBoxNote(inline, 'county'), 'This leaves out 10 more boxes that were there on Election Day only.');
+    const fromCodes = [
+      ...buildCoreStoreFromTables({
+        timeseries: [row('059', 10, null)],
+        answerCodes: [{ eavs_row_id: row('059', 10, null).eavs_row_id, dropbox_ev_tot: sentinel }],
+      }).officesByStateYear.get('2024:VA')!,
+    ];
+    assert.equal(fromCodes[0]!.dropBoxesCompared, 0);
+    assert.equal(addUp(fromCodes, 'dropboxes_per_100k').value, 0);
+  }
+  assert.equal(rate(row('059', null, -88)).missing, 'not_applicable');
+  assert.equal(rate(row('059', null, -77)).missing, 'not_applicable');
+  assert.equal(rate(row('059', null, -99)).missing, 'not_available');
+  assert.equal(
+    addUp(
+      [
+        ...buildCoreStoreFromTables({
+          timeseries: [row('059', null, null)],
+          answerCodes: [{ eavs_row_id: row('059', null, null).eavs_row_id, dropbox_ev_tot: -99 }],
+        }).officesByStateYear.get('2024:VA')!,
+      ],
+      'dropboxes_per_100k',
+    ).missing,
+    'not_available',
+  );
+});
+
+test('unusual, held-back, and changed guards match both drop_boxes and drop_boxes_early, and addUp excludes held fallbacks from filed', async () => {
+  const dropMeasure = { key: 'dropboxes_per_100k', label: 'Drop boxes', value: 12, status: 'higher', plainSentence: '12 per 100k.' } as StateMeasureCompare;
+  for (const [count, num] of [['dropBoxes', 1199], ['dropBoxesEarly', 1197], ['dropBoxesEarly', 76]] as const) {
+    assert.equal(measureUses('dropboxes_per_100k', (c) => c === count), true, count);
+    assert.equal(usesUnusualMeasure([{ count, number: num, isAgainstSurveys: true, others: null, why: null }], 'dropboxes_per_100k'), true, `${count}=${num}`);
+    const { doubtful, measures } = tellUnusual([dropMeasure], { note: 'n', counts: [count], numbers: [], reasons: [], places: [], files: [] });
+    assert.ok(doubtful.has('dropboxes_per_100k'), `${count}=${num}`);
+    assert.match(measures[0]!.plainSentence, /unusual, not proven wrong/);
+  }
+  assert.equal(measureUses('dropboxes_per_100k', (c) => c === 'dropBoxes' || c === 'dropBoxesEarly' ? false : c === 'mailSent'), false);
+
+  for (const held of ['drop_boxes', 'drop_boxes_early'] as const) {
+    assert.equal(measureUses('dropboxes_per_100k', (c) => wrongCounts({ counts: [held] }).has(kindOf(c))), true, `held=${held}`);
+  }
+  for (const lbl of [countLabel('dropBoxes'), countLabel('dropBoxesEarly')]) {
+    assert.equal(measureUses('dropboxes_per_100k', (c) => lbl === countLabel(c)), true, `changed=${lbl}`);
+  }
+
+  // A held-back dropbox_tot fallback must never enter metric.filed when active voters are missing.
+  const heldFallback: Office = {
+    ...offices(row('059', 10, null, { regist_actv: null }))[0]!,
+    held: new Set(['drop_boxes']),
+    heldInState: new Set(['drop_boxes']),
+  };
+  assert.equal(addUp([heldFallback], 'dropboxes_per_100k').filed, undefined);
+
+  // County detail surfaces both usesHeldCount and drop_boxes_early in describeFiled.
+  const ksRows = [
+    { Year: 2022, State_Abbr: 'KS', FIPSCode: '2017300000', county_fips: '20173', eavs_row_id: '2022|KS|2017300000|SEDGWICK COUNTY|1', Jurisdiction_Name: 'SEDGWICK COUNTY', regist_tot: 320_000, regist_actv: 310_000, dropbox_tot: 14, dropbox_ev_tot: 30 },
+    { Year: 2024, State_Abbr: 'KS', FIPSCode: '2017300000', county_fips: '20173', eavs_row_id: '2024|KS|2017300000|SEDGWICK COUNTY|1', Jurisdiction_Name: 'SEDGWICK COUNTY', regist_tot: 325_000, regist_actv: 315_000, dropbox_tot: 15, dropbox_ev_tot: 15 },
+  ];
+  const ksStore = buildCoreStoreFromTables({
+    dimStates: [{ State_Abbr: 'KS', state_fips: '20', state_full: 'Kansas', is_territory: false }],
+    dimCounties: [{ county_fips_2022: '20173', State_Abbr: 'KS', county_name: 'Sedgwick County' }],
+    mart4: [
+      { Year: 2022, State_Abbr: 'KS', county_fips_2022: '20173' },
+      { Year: 2024, State_Abbr: 'KS', county_fips_2022: '20173' },
+    ],
+    timeseries: ksRows,
+  });
+  const detail = await withCoreStoreForTest(ksStore, () => getCountyDetail('20173', 2022));
+  assert.ok(detail);
+  const dropMetric = detail.measures.find((m) => m.key === 'dropboxes_per_100k');
+  assert.equal(dropMetric?.usesHeldCount, true);
+  assert.ok(
+    detail.inconsistent?.numbers.some((n) => n.label.toLowerCase().includes('before election day') && n.others.some((o) => o.label === 'In 2024' && o.value === '15')),
+    `expected 2024 drop_boxes_early=15 in inconsistent.numbers: ${JSON.stringify(detail.inconsistent?.numbers)}`,
+  );
 });
 
 test('a marked number before Election Day gives no rate', () => {
