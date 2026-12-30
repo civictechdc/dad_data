@@ -8,7 +8,7 @@
 ## Mental Model
 
 `ddk run` orchestrates source ingestion from `project.ddk.json` (`305L`, `279` artifacts) and invokes `read.py` to download raw files and emit plain-text Arrow tables.
-`read.py` (`1,496L`) **changes zero data values**: all cleaning, casting, and normalization live in SQL inside each source contract (`sources/*.json`, `264` total: `203` non-survey / `61` survey; `224` non-survey files + `114` `survey_*` files = `338` total).
+`read.py` (`1,494L`) **changes zero data values**: all cleaning, casting, and normalization live in SQL inside each source contract (`sources/*.json`, `264` total: `203` non-survey / `61` survey; `224` non-survey files + `114` `survey_*` files = `338` total).
 Four big formats stream incrementally out of ZIP/gzip archives via `read.py:STREAMED`; all other formats dispatch through `read.py:READERS`.
 Privacy and XML-bomb guards fail closed before values leave `read.py`: `read.py:PRIVATE` stops on voter-identifying columns and `read.py:XML_FORBIDDEN` rejects DTD/entity declarations.
 Custom table functions live in `functions/` (`56` function subdirs + shared `functions/_eavs_core/` helper package); **`0` `eavs` imports remain anywhere in `dad_data`** and `pyproject.toml` dropped the `eavs` pin (`data-design-kit` pinned at `a941c7dd`; MIT-derived attributions stay in `LICENSES/eavs_clc-MIT.txt`).
@@ -68,7 +68,7 @@ Shared SQL/metadata fragments live in `shared/` (`29` files), `limits.json` caps
 
 ## Refactor Backlog
 
-- **God-file seam extraction (`tk` `seicdd-w1e8`):** `read.py` (`1,496L`) mixes HTTP/robots/R2 mirror fetching, archive streaming, format readers, and privacy guards — apply no-growth ratchet and split along those seams by coordinating `answers.py:recipe()` and `.github/workflows/survey.yml`.
+- **God-file seam extraction (`tk` `seicdd-w1e8`):** `read.py` (`1,494L`) mixes HTTP/robots/R2 mirror fetching, archive streaming, format readers, and privacy guards — apply no-growth ratchet and split along those seams by coordinating `answers.py:recipe()` and `.github/workflows/survey.yml`.
 - **Wave 4C staged mirror uploads (`serc3dd-7x9s`, `dd-3pnb`, `dd-bn95`, `dd-vcjs`, `dd-gi9y`):** Upload the `28` locally staged Wave 2/3 mirrors (`6.88 MiB`) to `r2://dad-spicygov-raw/raw/dad_data_mirrors/` under explicit authorization, then verify full `ddk run` parity.
 - **Tier-2 federal companions (`dd-qf60`):** Acquire DOJ CRT Voting Section cases/consent decrees, EAC HAVA grants/expenditures, PRC `N2024-1`/ACD, USPS `IMb` reports, full 2017/2022 ALFIN Census of Governments, and longitudinal `cisa-dotgov` delta.
 - **ERIC timeline unification (with `expert-site`) & deferred `dd-wy4b`:** Reconcile `functions/eric_membership/eric_membership_timeline.csv` (`MN` `2014-08-01`) vs `site/src/data/eric_membership_timeline.csv` (`MN` `2014-09-01`), and keep `dd-wy4b` (House 101st–107th term dates) deferred pending Mike's PR-scope choice (`15`-edit vs `52`-edit) + pre-PR `STATUS.md:11` sanitization.

@@ -6,7 +6,7 @@ readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.12"
 dependencies = [
-    "data-design-kit[rdf,s3] @ git+https://github.com/mikewolfd/data-design-kit@c299ddd27a1e8b3650c6cb631015586d98cc0434",
+    "data-design-kit[rdf,s3] @ git+https://github.com/mikewolfd/data-design-kit@a941c7ddb907722aec943ff47b6cd76f12a80612",
     "duckdb>=1.1.0",
     "httpx>=0.27.0",
     "loguru>=0.7.0",

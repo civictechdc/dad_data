@@ -582,13 +582,24 @@ def _build_cvr_rollups(
             """
         ).fetchall()[0][0]
     )
-    # Collect the contributing groups in the same scan as the exact Gate 5 total.
-    rcv_retained_votes, rcv_keys = con.execute(
+    # Collect per-PK RCV totals in HUGEINT so multi-group sums never hide a small PK
+    # or lose integer precision above 2**53.
+    rcv_ret_raw, min_grp_raw, rcv_keys = con.execute(
         f"""
-        SELECT COALESCE(SUM(votes), 0), LIST(DISTINCT ({", ".join(CVR_FORENSICS_PK)}))
-        FROM _cvr_kept WHERE is_rcv_rank1
+        WITH per_group AS (
+            SELECT {", ".join(CVR_FORENSICS_PK)},
+                   SUM(CAST(votes AS HUGEINT)) AS group_rcv_votes
+            FROM _cvr_kept WHERE is_rcv_rank1
+            GROUP BY 1, 2, 3, 4, 5
+        )
+        SELECT COALESCE(SUM(group_rcv_votes), 0),
+               MIN(group_rcv_votes) FILTER (WHERE group_rcv_votes > 0),
+               LIST(({", ".join(CVR_FORENSICS_PK)}))
+        FROM per_group
         """
     ).fetchone()
+    rcv_retained_votes = int(rcv_ret_raw)
+    min_grp_rcv = None if min_grp_raw is None else int(min_grp_raw)
     rcv_pk_groups = set(rcv_keys or ())
 
     contest_rows = con.execute(
@@ -732,7 +743,16 @@ def _build_cvr_rollups(
             continue
         if top_c["is_multi_seat_pattern"] and single_winners:
             multiseat_violations += 1
-        top_contest_rows.append((*gk, top_c["contest_name"]))
+        all_multi_seat = not single_winners and top_c["is_multi_seat_pattern"]
+        if all_multi_seat:
+            partial_reason = (
+                f"{partial_reason};all_multi_seat_contests"
+                if partial_reason
+                else "all_multi_seat_contests"
+            )
+        mask_multiseat_special = all_multi_seat and str(et) == "special"
+        if not mask_multiseat_special:
+            top_contest_rows.append((*gk, top_c["contest_name"]))
 
         top_name: str = top_c["contest_name"]
         top_ballots: float = top_c["contest_ballots"]
@@ -779,42 +799,45 @@ def _build_cvr_rollups(
             str(strust) == "official_or_primary"
             and recon_grade in ("reconciled_strict_1pct", "reconciled_within_5pct"),
         )
-        forensics_rows.append(
-            {
-                "Year": int(yr),
-                "State_Abbr": str(st),
-                "geo_code": str(gcode),
-                "election_type": str(et),
-                "trust_lane": str(lane),
-                "county_fips_2022": cfips,
-                "geo_grain": str(ggrain),
-                "canonical_geo_label": str(clabel),
-                "election_label": str(elabel),
-                "source_trust": str(strust),
-                "reconciled_vs_official": bool(reconciled_flag),
-                "canonical_source_group": str(cgroup),
-                "residual_reporting_mode": res_mode,
-                "cvr_contest_scope": contest_scope,
-                "partial_cvr_coverage": bool(is_partial),
-                "partial_reason": partial_reason,
-                "top_contest_name": top_name,
-                "top_contest_ballots_evaluated": top_ballots,
-                "top_contest_residual_votes": top_res,
-                "top_contest_residual_vote_rate": top_res_rate,
-                "all_contests_ballot_evaluations": all_eval,
-                "all_contests_undervotes": all_uv,
-                "all_contests_overvotes": all_ov,
-                "all_contests_residual_votes": all_res,
-                "all_contests_residual_vote_rate": all_res_rate,
-                "writein_votes": writein_votes,
-                "n_contests": int(len(contests)),
-                "official_benchmark_votes": bench_f,
-                "benchmark_eavs_turnout_tot": float(bench_eavs) if bench_eavs is not None else None,
-                "reconciliation_grade": recon_grade,
-                "cvr_vs_official_ratio": ratio,
-                "source_r2_key_count": int(src_key_count),
-            }
-        )
+        row_out = {
+            "Year": int(yr),
+            "State_Abbr": str(st),
+            "geo_code": str(gcode),
+            "election_type": str(et),
+            "trust_lane": str(lane),
+            "county_fips_2022": cfips,
+            "geo_grain": str(ggrain),
+            "canonical_geo_label": str(clabel),
+            "election_label": str(elabel),
+            "source_trust": str(strust),
+            "reconciled_vs_official": bool(reconciled_flag),
+            "canonical_source_group": str(cgroup),
+            "residual_reporting_mode": res_mode,
+            "cvr_contest_scope": contest_scope,
+            "partial_cvr_coverage": bool(is_partial),
+            "partial_reason": partial_reason,
+            "top_contest_name": top_name,
+            "top_contest_ballots_evaluated": top_ballots,
+            "top_contest_residual_votes": top_res,
+            "top_contest_residual_vote_rate": top_res_rate,
+            "all_contests_ballot_evaluations": all_eval,
+            "all_contests_undervotes": all_uv,
+            "all_contests_overvotes": all_ov,
+            "all_contests_residual_votes": all_res,
+            "all_contests_residual_vote_rate": all_res_rate,
+            "writein_votes": writein_votes,
+            "n_contests": int(len(contests)),
+            "official_benchmark_votes": bench_f,
+            "benchmark_eavs_turnout_tot": float(bench_eavs) if bench_eavs is not None else None,
+            "reconciliation_grade": recon_grade,
+            "cvr_vs_official_ratio": ratio,
+            "source_r2_key_count": int(src_key_count),
+        }
+        if mask_multiseat_special:
+            # Special all-multi-seat CVRs lack a Vote-For-1 race; mask slot sums so they are
+            # never emitted as ballot counts (consistent with Gate 6 null-total contract).
+            row_out |= dict.fromkeys(CVR_TOTAL_MASK_COLUMNS) | {"reconciled_vs_official": False}
+        forensics_rows.append(row_out)
 
     # Ballot-method rollup strictly on top_contest_name per PK group (coherently additive).
     con.execute(
@@ -871,8 +894,9 @@ def _build_cvr_rollups(
         "rcv_rank1_raw_votes": rcv_raw_votes,
         "rcv_rank1_retained_votes": rcv_retained_votes,
         "rcv_rank1_conserved": rcv_raw_votes == rcv_retained_votes,
-        # A rejected contest can contribute to Gate 5 without producing a method row.
+        # A rejected contest or small PK can contribute to Gate 5 without a small total.
         "rcv_k11_masked": bool(rcv_pk_groups & manifest_mask)
+        or (min_grp_rcv is not None and 0 < min_grp_rcv < DEFAULT_MIN_CELL_K)
         or 0 < rcv_raw_votes < DEFAULT_MIN_CELL_K
         or 0 < rcv_retained_votes < DEFAULT_MIN_CELL_K,
         "multiseat_violations": multiseat_violations,
