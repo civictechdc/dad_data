@@ -19,6 +19,11 @@ from typing import Any
 import pandas as pd
 import pyarrow as pa
 
+from r2_silver_intake.intake.adapters.pdf_integrity import (
+    MAX_PDF_BYTES,
+    assess_pdf_page_completeness,
+    validate_pdf_file,
+)
 from r2_silver_intake.intake.oracle import extract_election_years
 
 PDF_DOCUMENT_SUMMARY_COLUMNS: tuple[str, ...] = (
@@ -139,8 +144,10 @@ def extract_pdf_pages_poppler(
     *,
     max_pages: int = 80,
     timeout: float = 45.0,
+    max_pdf_bytes: int = MAX_PDF_BYTES,
 ) -> tuple[list[str], int]:
     """Run ``pdfinfo`` + ``pdftotext -layout`` via subprocess and return ``(pages, total)``."""
+    validate_pdf_file(Path(pdf_path), max_bytes=max_pdf_bytes)
     pdftotext_bin = shutil.which("pdftotext")
     if not pdftotext_bin:
         raise RuntimeError("Poppler 'pdftotext' CLI not found on PATH.")
@@ -254,17 +261,28 @@ def extract_pdf_document(
     max_pages: int = 80,
     min_chars_per_page: float = _OCR_MIN_CHARS_PER_PAGE,
     timeout: float = 45.0,
+    max_pdf_bytes: int = MAX_PDF_BYTES,
 ) -> PdfExtractionResult:
     """Extract summary metadata + layout-table rows from one official PDF file."""
     pages, total_pages = extract_pdf_pages_poppler(
         pdf_path,
         max_pages=max_pages,
         timeout=timeout,
+        max_pdf_bytes=max_pdf_bytes,
     )
     extracted_pages = len(pages)
     total_chars = sum(len(p.strip()) for p in pages)
     mean_chars = float(total_chars) / max(extracted_pages, 1)
-    needs_ocr = extracted_pages == 0 or mean_chars < min_chars_per_page
+    eff_max_pages = max_pages if max_pages > 0 else max(total_pages, extracted_pages)
+    comp = assess_pdf_page_completeness(
+        total_pages=total_pages,
+        extracted_pages=extracted_pages,
+        max_pages=eff_max_pages,
+        mean_chars=mean_chars,
+        min_chars_per_page=min_chars_per_page,
+        force_needs_ocr_on_truncation=False,
+    )
+    needs_ocr = bool(comp["needs_ocr"])
 
     full_preview_raw = "\n".join(pages[:3])
     garble_hits = len(_CONTROL_OR_REPL_RE.findall(full_preview_raw[:4096]))
@@ -304,6 +322,7 @@ def extract_pdf_document(
         "table_rows_extracted": len(table_rows),
         "title_preview": title_preview,
         "extractor_tool": "poppler-pdftotext-layout",
+        **{k: comp[k] for k in comp if k != "needs_ocr"},
     }
     return PdfExtractionResult(
         summary=summary,
