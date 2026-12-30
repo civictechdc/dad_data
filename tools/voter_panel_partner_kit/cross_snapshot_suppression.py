@@ -11,26 +11,68 @@ differencing attacks that single-count thresholds miss:
 
 from __future__ import annotations
 
+import argparse
 from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+import json
+from pathlib import Path
 from typing import Any
 
-from validation import DEFAULT_MIN_CELL_K, validate_counts, validate_min_k
+from validation import (
+    DEFAULT_MIN_CELL_K,
+    validate_counts,
+    validate_iso_date,
+    validate_local_snapshot_path,
+    validate_min_k,
+)
 
 T0Key = tuple[str, str, str]
 TDKey = tuple[str, str, str, str]
 
-_T0_BUCKETS: tuple[tuple[str, Callable[[str], bool]], ...] = (
-    ("t0_registered", lambda tr: tr.startswith(("active_to_", "inactive_to_"))),
-    ("t0_active", lambda tr: tr.startswith("active_to_")),
-    ("t0_inactive", lambda tr: tr.startswith("inactive_to_")),
-    ("t0_removed", lambda tr: tr.startswith("removed_to_")),
-    ("t0_other", lambda tr: tr == "other_transition"),
-    ("t0_t1_registered", lambda tr: tr.endswith(("_to_active", "_to_inactive"))),
-    ("t0_t1_active", lambda tr: tr.endswith("_to_active")),
-    ("t0_t1_inactive", lambda tr: tr.endswith("_to_inactive")),
-    ("t0_total", lambda _tr: True),
+
+def _is_reg_exit(tr: str) -> bool:
+    return tr.startswith(("active_to_", "inactive_to_")) and tr.endswith(
+        ("_to_removed", "_to_dropped_from_file")
+    )
+
+
+def _is_active_flow(tr: str) -> bool:
+    return (tr.startswith("active_to_") or tr.endswith("_to_active")) and tr != "active_to_active"
+
+
+def _is_inactive_flow(tr: str) -> bool:
+    return (
+        tr.startswith("inactive_to_") or tr.endswith("_to_inactive")
+    ) and tr != "inactive_to_inactive"
+
+
+# (bucket, fallback_match_fn, preferred_match_fn)
+_T0_BUCKETS: tuple[
+    tuple[str, Callable[[str], bool], Callable[[str], bool] | None],
+    ...,
+] = (
+    ("t0_reg_exited", lambda tr: tr.startswith(("active_to_", "inactive_to_")), _is_reg_exit),
+    ("t0_net_reg", lambda tr: tr.startswith(("active_to_", "inactive_to_")), _is_reg_exit),
+    (
+        "t0_net_active",
+        lambda tr: tr.startswith("active_to_") or tr.endswith("_to_active"),
+        _is_active_flow,
+    ),
+    (
+        "t0_net_inactive",
+        lambda tr: tr.startswith("inactive_to_") or tr.endswith("_to_inactive"),
+        _is_inactive_flow,
+    ),
+    ("t0_registered", lambda tr: tr.startswith(("active_to_", "inactive_to_")), None),
+    ("t0_active", lambda tr: tr.startswith("active_to_"), None),
+    ("t0_inactive", lambda tr: tr.startswith("inactive_to_"), None),
+    ("t0_removed", lambda tr: tr.startswith("removed_to_"), None),
+    ("t0_other", lambda tr: tr == "other_transition", None),
+    ("t0_t1_registered", lambda tr: tr.endswith(("_to_active", "_to_inactive")), None),
+    ("t0_t1_active", lambda tr: tr.endswith("_to_active"), None),
+    ("t0_t1_inactive", lambda tr: tr.endswith("_to_inactive"), None),
+    ("t0_total", lambda _tr: True, None),
 )
 
 _ENT_BUCKETS: tuple[tuple[str, Callable[[str], bool]], ...] = (
@@ -102,7 +144,30 @@ def collect_protected_margin_counts(
                 b["t0_t1_active"] += n
             elif t1_s == "INACTIVE":
                 b["t0_t1_inactive"] += n
+            if t0_s in ("ACTIVE", "INACTIVE") and t1_s not in ("ACTIVE", "INACTIVE"):
+                b["t0_reg_exited"] += n
+    for b in out.values():
+        b["t0_net_reg"] = abs(b["t0_registered"] - b["t0_t1_registered"])
+        b["t0_net_active"] = abs(b["t0_active"] - b["t0_t1_active"])
+        b["t0_net_inactive"] = abs(b["t0_inactive"] - b["t0_t1_inactive"])
     return {county: dict(counts) for county, counts in out.items()}
+
+
+def _bucket_can_satisfy(
+    keys: Sequence[T0Key],
+    t1_counts: Mapping[T0Key, int],
+    t1_roles: Mapping[T0Key, str],
+    transition_lb: Callable[[T0Key], int],
+    min_k: int,
+) -> bool:
+    if not keys:
+        return False
+    total_slack = sum(
+        t1_counts[tk] - transition_lb(tk)
+        for tk in keys
+        if tk in t1_roles or (t1_counts[tk] - transition_lb(tk)) > 0
+    )
+    return total_slack >= min_k
 
 
 def _shield_bucket(
@@ -111,6 +176,7 @@ def _shield_bucket(
     cohort: str,
     grp_keys: Sequence[T0Key],
     match_fn: Callable[[str], bool],
+    preferred_match_fn: Callable[[str], bool] | None = None,
     t1_counts: Mapping[T0Key, int],
     t1_roles: dict[T0Key, str],
     transition_lb: Callable[[T0Key], int],
@@ -123,11 +189,15 @@ def _shield_bucket(
         return False
     changed = False
     target_keys = [tk for tk in grp_keys if match_fn(tk[2])]
+    if preferred_match_fn is not None:
+        pref_keys = [tk for tk in grp_keys if preferred_match_fn(tk[2])]
+        if _bucket_can_satisfy(pref_keys, t1_counts, t1_roles, transition_lb, min_k):
+            target_keys = pref_keys
     if not target_keys:
         blackout_counties.add(county)
+        changed = True
         for tk in grp_keys:
-            if mark_t1(tk, "secondary_protected_margin"):
-                changed = True
+            mark_t1(tk, "secondary_protected_margin")
         return changed
     hidden = [tk for tk in target_keys if tk in t1_roles]
     r_h = sum(t1_counts[tk] for tk in hidden)
@@ -143,9 +213,9 @@ def _shield_bucket(
         )
         if not cands:
             blackout_counties.add(county)
+            changed = True
             for tk in grp_keys:
-                if mark_t1(tk, "secondary_protected_margin"):
-                    changed = True
+                mark_t1(tk, "secondary_protected_margin")
             break
         pick = cands[0]
         if mark_t1(pick, "secondary_protected_margin"):
@@ -223,7 +293,7 @@ def shield_protected_margins(
             t0_grp = t1_by_county_cohort.get((county, "t0_panel"), ())
             t0_total_prot = int(margins.get("t0_total", 0))
             has_t0_other = any(tk[2] == "other_transition" for tk in t0_grp)
-            for bucket, match_fn in _T0_BUCKETS:
+            for bucket, match_fn, pref_fn in _T0_BUCKETS:
                 if bucket == "t0_other" and not has_t0_other and t0_total_prot < min_k:
                     continue
                 if 1 <= int(margins.get(bucket, 0)) < min_k:
@@ -236,6 +306,7 @@ def shield_protected_margins(
                             cohort="t0_panel",
                             grp_keys=t0_grp,
                             match_fn=match_fn,
+                            preferred_match_fn=pref_fn,
                             t1_counts=t1_counts,
                             t1_roles=t1_roles,
                             transition_lb=transition_lb,
@@ -454,7 +525,71 @@ def suppress_partner_snapshot_series(
     while changed:
         changed = False
 
-        # 1. Propagate baseline county_t0_total suppression and MN2 blackouts across snapshots.
+        # 1. Propagate baseline county_t0_total suppression, MN2 blackouts, and close pairwise
+        #    county_t0_totals deltas in [1, min_k - 1] (including visible-sum fallback!).
+        for county in all_counties:
+            present = [
+                (i, ordered[i].county_t0_totals[county])
+                for i in range(len(ordered))
+                if county in ordered[i].county_t0_totals
+            ]
+            has_small_tot_delta = any(
+                0 < abs(tb - ta) < min_k
+                for pos_a, (_, ta) in enumerate(present)
+                for _, tb in present[pos_a + 1 :]
+            )
+            if has_small_tot_delta:
+                for i, _ in present:
+                    if county not in plans[i].suppressed_county_t0_totals:
+                        plans[i].suppressed_county_t0_totals.add(county)
+                        changed = True
+                # Suppressing county_t0_total alone fails if all t0_panel cells stay visible
+                # (sum(visible_b) - sum(visible_a) == tb - ta). Seed a hidden cell in any fully
+                # visible snapshot so _reclose_snapshot enforces >= 2 hidden cells + slack >= min_k.
+                if county not in set().union(*(p.blackout_t0_counties for p in plans)):
+                    ckeys = sorted(
+                        {
+                            k
+                            for s in ordered
+                            for k in s.t1_counts
+                            if k[0] == county and k[1] == "t0_panel"
+                        }
+                    )
+                    for i, _ in present:
+                        snap_i, plan_i = ordered[i], plans[i]
+                        vis_i = [
+                            k
+                            for k in ckeys
+                            if k not in plan_i.t1_roles and snap_i.t1_counts.get(k, 0) > 0
+                        ]
+                        hid_i = [
+                            k
+                            for k in ckeys
+                            if k in plan_i.t1_roles and snap_i.t1_counts.get(k, 0) > 0
+                        ]
+                        if not hid_i and vis_i:
+                            cands = sorted(
+                                (
+                                    (
+                                        max(
+                                            abs(
+                                                snap_i.t1_counts.get(k, 0)
+                                                - ordered[j].t1_counts.get(k, 0)
+                                            )
+                                            for j, _ in present
+                                            if j != i
+                                        ),
+                                        snap_i.t1_counts.get(k, 0),
+                                        k,
+                                    )
+                                    for k in vis_i
+                                )
+                            )
+                            pos = [c for c in cands if c[0] > 0]
+                            pick = (pos or cands)[0][2]
+                            plan_i.t1_roles[pick] = "secondary_snapshot_diff"
+                            changed = True
+
         sup_totals_union = set().union(*(p.suppressed_county_t0_totals for p in plans))
         bo_t0_union = set().union(*(p.blackout_t0_counties for p in plans))
         bo_ent_union = set().union(*(p.blackout_t1_entrant_counties for p in plans))
@@ -597,9 +732,157 @@ def suppress_partner_snapshot_series(
                     else:
                         kept.append((curr_i, curr_v))
 
+        # 4b. Pairwise 2D-slice cross-snapshot hidden-delta residual check.
+        # When Table 1 (county, cohort, transition) is published at both t_a and t_b, enforce
+        # |R_b - R_a| == 0 or >= min_k where R_t = pub_t1_t - sum(visible_2d_cells_t).
+        for d in all_dims:
+            slice_union: dict[T0Key, list[TDKey]] = defaultdict(list)
+            for k in all_td_keys[d]:
+                slice_union[(k[0], k[1], k[3])].append(k)
+            for tk, skeys in sorted(slice_union.items()):
+                county, cohort, _tr = tk
+                if cohort == "t0_panel" and county in bo_t0_union:
+                    continue
+                if cohort == "t1_entrants" and county in bo_ent_union:
+                    continue
+                for curr_i in range(len(ordered)):
+                    curr_snap, curr_plan = ordered[curr_i], plans[curr_i]
+                    curr_t1 = curr_snap.t1_counts.get(tk, 0)
+                    if curr_t1 <= 0 or tk in curr_plan.t1_roles:
+                        continue
+                    curr_d = curr_snap.td_counts.get(d, {})
+                    roles_curr = curr_plan.td_roles.setdefault(d, {})
+                    curr_vis = [k for k in skeys if k not in roles_curr and curr_d.get(k, 0) > 0]
+                    curr_hid = curr_t1 - sum(curr_d.get(k, 0) for k in curr_vis)
+                    if curr_hid == 0 or not curr_vis:
+                        continue
+                    for other_i in range(len(ordered)):
+                        if other_i == curr_i:
+                            continue
+                        other_snap, other_plan = ordered[other_i], plans[other_i]
+                        other_t1 = other_snap.t1_counts.get(tk, 0)
+                        if other_t1 <= 0 or tk in other_plan.t1_roles:
+                            continue
+                        other_d = other_snap.td_counts.get(d, {})
+                        other_hid = other_t1 - sum(other_d.get(k, 0) for k in curr_vis)
+                        if 0 < abs(curr_hid - other_hid) < min_k:
+                            cands = sorted(
+                                (
+                                    abs(curr_d.get(k, 0) - other_d.get(k, 0)),
+                                    curr_d.get(k, 0),
+                                    k,
+                                )
+                                for k in curr_vis
+                            )
+                            pos = [c for c in cands if c[0] > 0]
+                            pick = (pos or cands)[0][2]
+                            roles_curr[pick] = "secondary_snapshot_diff"
+                            changed = True
+                            break
+
         # 5. Re-close every snapshot's internal 1D/2D/marginal/cross-table invariants.
         for idx in range(len(ordered)):
             if _reclose_snapshot(idx):
                 changed = True
 
     return plans
+
+
+def run_series_from_manifest(
+    manifest_path: str | Path,
+    *,
+    exporter_fn: Callable[..., Any],
+) -> list[Any]:
+    """Run offline two-pass cross-snapshot k>=11 export across a local JSON series manifest."""
+    mpath = validate_local_snapshot_path(manifest_path, label="series_manifest")
+    manifest = json.loads(mpath.read_text(encoding="utf-8"))
+    if not isinstance(manifest, dict):
+        raise ValueError("Series manifest root must be a JSON object.")
+    snaps_cfg = manifest.get("snapshots")
+    if not isinstance(snaps_cfg, list) or not snaps_cfg:
+        raise ValueError("Series manifest must include a non-empty 'snapshots' array.")
+    state_abbr = str(manifest["state_abbr"])
+    t0_date = validate_iso_date(manifest["t0_date"], label="t0_date")
+    snap_t0 = validate_local_snapshot_path(manifest["snapshot_t0"], label="snapshot_t0")
+    min_cell_k = validate_min_k(int(manifest.get("min_cell_k", DEFAULT_MIN_CELL_K)))
+    common = {
+        "state_abbr": state_abbr,
+        "t0_date": t0_date,
+        "snapshot_t0": snap_t0,
+        "preset": str(manifest.get("preset", "generic")),
+        "min_cell_k": min_cell_k,
+        "data_license": str(manifest.get("data_license", "CC-BY-NC-4.0")),
+        "allow_self_reported_race": bool(manifest.get("allow_self_reported_race", False)),
+        "linkage_engine": str(manifest.get("linkage_engine", "exact")),
+        "splink_match_threshold": float(manifest.get("splink_match_threshold", 0.90)),
+        "splink_allow_duckdb_fallback": bool(manifest.get("splink_allow_duckdb_fallback", False)),
+        "duckdb_memory_limit": str(manifest.get("duckdb_memory_limit", "2GB")),
+        "include_nc_temporary_as_active": bool(
+            manifest.get("include_nc_temporary_as_active", False)
+        ),
+    }
+    if manifest.get("mapping_file"):
+        common["mapping_file"] = Path(manifest["mapping_file"])
+    if manifest.get("reggie_config"):
+        common["reggie_config_file"] = Path(manifest["reggie_config"])
+
+    seen_dates: set[str] = set()
+    entries: list[tuple[str, Path, Path]] = []
+    for raw in snaps_cfg:
+        t1_d = validate_iso_date(raw["t1_date"], label="t1_date")
+        if t1_d in seen_dates:
+            raise ValueError(f"Duplicate t1_date {t1_d!r} in series manifest.")
+        seen_dates.add(t1_d)
+        p_t1 = validate_local_snapshot_path(raw["snapshot_t1"], label="snapshot_t1")
+        out_dir = Path(str(raw["output_dir"]))
+        entries.append((t1_d, p_t1, out_dir))
+    entries.sort(key=lambda e: e[0])
+
+    collected: list[PartnerSnapshotInput] = []
+    for t1_d, p_t1, out_dir in entries:
+        sink: list[PartnerSnapshotInput] = []
+        exporter_fn(
+            snapshot_t1=p_t1,
+            output_dir=out_dir,
+            t1_date=t1_d,
+            _collect_input_out=sink,
+            **common,
+        )
+        collected.append(sink[0])
+
+    plans = suppress_partner_snapshot_series(
+        collected,
+        single_snapshot_fn=exporter_fn._single_snapshot_suppress,  # type: ignore[attr-defined]
+        min_k=min_cell_k,
+    )
+    results = []
+    for (t1_d, p_t1, out_dir), plan in zip(entries, plans, strict=True):
+        results.append(
+            exporter_fn(
+                snapshot_t1=p_t1,
+                output_dir=out_dir,
+                t1_date=t1_d,
+                _plan_override=plan,
+                **common,
+            )
+        )
+    return results
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Offline CLI validating series manifest shape (run exports via export_partner_churn.py)."""
+    parser = argparse.ArgumentParser(
+        description="Validate a Partner Kit multi-snapshot series manifest JSON."
+    )
+    parser.add_argument("--series-manifest", type=Path, required=True)
+    args = parser.parse_args(argv)
+    mpath = validate_local_snapshot_path(args.series_manifest, label="series_manifest")
+    manifest = json.loads(mpath.read_text(encoding="utf-8"))
+    if not isinstance(manifest, dict) or not manifest.get("snapshots"):
+        raise ValueError("Series manifest must be a JSON object with non-empty 'snapshots'.")
+    print(json.dumps({"manifest": str(mpath), "snapshots": len(manifest["snapshots"])}))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

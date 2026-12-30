@@ -5,7 +5,7 @@ Designed to run completely offline inside a partner organization's firewall over
 voter files (L2, Catalist, TargetSmart, or in-state restricted extracts) with:
 - ZERO eavs_clc imports and ZERO outbound network calls.
 - Dependencies strictly limited to Python stdlib, ``duckdb``, ``pyarrow``, and the sibling files
-  ``validation.py`` and ``linkage_diagnostics.py``.
+  ``validation.py``, ``linkage_diagnostics.py``, and ``cross_snapshot_suppression.py``.
 - Vendored hardened camelCase/dotted PII column guard (matching companions/common.py).
 - Utah privacy-tier guardrail (MN2) excluding protected/at-risk/confidential voter records.
 - Independent 1D/2D aggregate Parquets with exact fixed-point primary + complementary
@@ -907,6 +907,12 @@ def compute_leak_proof_suppression(
     def _transition_lb(tk: tuple[str, str, str]) -> int:
         return max([1] + [len(td_by_slice[dim_name].get(tk, ())) for dim_name in td_by_slice])
 
+    xsnap = (
+        importlib.import_module("cross_snapshot_suppression")
+        if (protected_t0_counts or protected_t1_entrant_counts or protected_margin_counts)
+        else None
+    )
+
     # Monotone fixed-point iteration.
     changed = True
     while changed:
@@ -1002,23 +1008,21 @@ def compute_leak_proof_suppression(
                     break
 
         # Steps 4b/4c: Utah MN2 external-total & status-subcohort shielding (incl. 11+1 splits).
-        if protected_t0_counts or protected_t1_entrant_counts or protected_margin_counts:
-            xsnap = importlib.import_module("cross_snapshot_suppression")
-            if xsnap.shield_protected_margins(
-                t1_by_county_cohort=t1_by_county_cohort,
-                t1_counts=t1_counts,
-                t1_roles=t1_roles,
-                suppressed_t0_totals=suppressed_t0_totals,
-                blackout_t0_counties=blackout_t0_counties,
-                blackout_t1_entrant_counties=blackout_t1_entrant_counties,
-                transition_lb=_transition_lb,
-                mark_t1=_mark_t1,
-                min_k=min_k,
-                protected_t0_counts=protected_t0_counts,
-                protected_t1_entrant_counts=protected_t1_entrant_counts,
-                protected_margin_counts=protected_margin_counts,
-            ):
-                changed = True
+        if xsnap is not None and xsnap.shield_protected_margins(
+            t1_by_county_cohort=t1_by_county_cohort,
+            t1_counts=t1_counts,
+            t1_roles=t1_roles,
+            suppressed_t0_totals=suppressed_t0_totals,
+            blackout_t0_counties=blackout_t0_counties,
+            blackout_t1_entrant_counties=blackout_t1_entrant_counties,
+            transition_lb=_transition_lb,
+            mark_t1=_mark_t1,
+            min_k=min_k,
+            protected_t0_counts=protected_t0_counts,
+            protected_t1_entrant_counts=protected_t1_entrant_counts,
+            protected_margin_counts=protected_margin_counts,
+        ):
+            changed = True
 
     return SuppressionPlan(
         t1_roles=t1_roles,
@@ -1399,6 +1403,8 @@ def export_partner_churn(
     splink_allow_duckdb_fallback: bool = False,
     duckdb_memory_limit: str = DEFAULT_DUCKDB_MEMORY_LIMIT,
     include_nc_temporary_as_active: bool = False,
+    _collect_input_out: list[Any] | None = None,
+    _plan_override: SuppressionPlan | None = None,
 ) -> PartnerExportResult:
     """Compute leak-proof k >= 11 county churn Parquets from two local voter snapshots."""
     st = validate_state_abbr(state_abbr)
@@ -1758,7 +1764,31 @@ def export_partner_churn(
             if emit_race:
                 td_counts["race"] = race_counts
 
-            plan = compute_leak_proof_suppression(
+            if _collect_input_out is not None:
+                _collect_input_out.append(
+                    xsnap.PartnerSnapshotInput(
+                        snapshot_t1_date=t1_date,
+                        t1_counts=t1_counts,
+                        td_counts=td_counts,
+                        county_t0_totals=county_t0_totals,
+                        protected_t0_counts=protected_t0_counts,
+                        protected_t1_entrant_counts=protected_t1_entrant_counts,
+                        protected_margin_counts=protected_margin_counts,
+                    )
+                )
+                return PartnerExportResult(
+                    Path(output_dir),
+                    {},
+                    {},
+                    {},
+                    {},
+                    {},
+                    emit_race,
+                    data_license,
+                    linkage_engine,
+                    effective_backend,
+                )
+            plan = _plan_override or compute_leak_proof_suppression(
                 t1_counts,
                 td_counts,
                 county_t0_totals,
@@ -2035,6 +2065,9 @@ def export_partner_churn(
     )
 
 
+export_partner_churn._single_snapshot_suppress = compute_leak_proof_suppression  # type: ignore[attr-defined]
+
+
 def _build_arg_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         description=(
@@ -2042,12 +2075,18 @@ def _build_arg_parser() -> argparse.ArgumentParser:
             "county voter-roll churn Parquets, ODCS v3.2.0 contracts, and SHA-256 receipts."
         )
     )
-    p.add_argument("--snapshot-t0", type=Path, required=True, help="Local CSV/Parquet at t0.")
-    p.add_argument("--snapshot-t1", type=Path, required=True, help="Local CSV/Parquet at t1.")
-    p.add_argument("--output-dir", type=Path, required=True, help="Output directory for Parquets.")
-    p.add_argument("--state-abbr", type=str, required=True, help="2-letter state code (e.g. NC).")
-    p.add_argument("--t0-date", type=str, required=True, help="ISO snapshot t0 date (YYYY-MM-DD).")
-    p.add_argument("--t1-date", type=str, required=True, help="ISO snapshot t1 date (YYYY-MM-DD).")
+    p.add_argument(
+        "--series-manifest",
+        type=Path,
+        default=None,
+        help="JSON manifest for multi-snapshot (t0, t_i) series suppression.",
+    )
+    p.add_argument("--snapshot-t0", type=Path, default=None, help="Local CSV/Parquet at t0.")
+    p.add_argument("--snapshot-t1", type=Path, default=None, help="Local CSV/Parquet at t1.")
+    p.add_argument("--output-dir", type=Path, default=None, help="Output directory for Parquets.")
+    p.add_argument("--state-abbr", type=str, default=None, help="2-letter state code (e.g. NC).")
+    p.add_argument("--t0-date", type=str, default=None, help="ISO snapshot t0 date (YYYY-MM-DD).")
+    p.add_argument("--t1-date", type=str, default=None, help="ISO snapshot t1 date (YYYY-MM-DD).")
     p.add_argument(
         "--preset",
         choices=available_presets(),
@@ -2124,6 +2163,18 @@ def _build_arg_parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = _build_arg_parser().parse_args(argv)
+    if args.series_manifest is not None:
+        xsnap = importlib.import_module("cross_snapshot_suppression")
+        results = xsnap.run_series_from_manifest(
+            args.series_manifest, exporter_fn=export_partner_churn
+        )
+        print(json.dumps({"series_outputs": [str(r.output_dir) for r in results]}, indent=2))
+        return 0
+    for req in ("snapshot_t0", "snapshot_t1", "output_dir", "state_abbr", "t0_date", "t1_date"):
+        if getattr(args, req) is None:
+            raise SystemExit(
+                f"Missing required argument --{req.replace('_', '-')} (or pass --series-manifest)."
+            )
     res = export_partner_churn(
         snapshot_t0=args.snapshot_t0,
         snapshot_t1=args.snapshot_t1,

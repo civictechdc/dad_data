@@ -232,12 +232,50 @@ def _find_cross_snapshot_leaks(
 ) -> list[str]:
     """Independent pairwise (t_a, t_b) visible-delta, hidden-residual, and 2D-delta auditor."""
     leaks: list[str] = []
-    # Check asymmetric county_t0_total suppression
+    # Check asymmetric county_t0_total suppression and pairwise total / visible-sum deltas.
     all_counties = sorted({c for s in snapshots for c in s.county_t0_totals})
     for county in all_counties:
         sup_flags = {county in p.suppressed_county_t0_totals for p in plans}
         if len(sup_flags) > 1:
             leaks.append(f"asymmetric_total_supp:{county}")
+        present = [
+            (i, snapshots[i].county_t0_totals[county])
+            for i in range(len(snapshots))
+            if county in snapshots[i].county_t0_totals
+        ]
+        for pos_a in range(len(present)):
+            for pos_b in range(pos_a + 1, len(present)):
+                ia, ta = present[pos_a]
+                ib, tb = present[pos_b]
+                if not (0 < abs(tb - ta) < min_k):
+                    continue
+                if (
+                    county not in plans[ia].suppressed_county_t0_totals
+                    or county not in plans[ib].suppressed_county_t0_totals
+                ):
+                    leaks.append(f"county_t0_total_delta:{county}:t{ia}={ta}->t{ib}={tb}")
+                if (
+                    county not in plans[ia].blackout_t0_counties
+                    and county not in plans[ib].blackout_t0_counties
+                ):
+                    ck = sorted(
+                        {
+                            k
+                            for s in snapshots
+                            for k in s.t1_counts
+                            if k[0] == county and k[1] == "t0_panel"
+                        }
+                    )
+                    no_hid_a = not any(
+                        k in plans[ia].t1_roles and snapshots[ia].t1_counts.get(k, 0) > 0
+                        for k in ck
+                    )
+                    no_hid_b = not any(
+                        k in plans[ib].t1_roles and snapshots[ib].t1_counts.get(k, 0) > 0
+                        for k in ck
+                    )
+                    if no_hid_a and no_hid_b:
+                        leaks.append(f"visible_sum_delta:{county}:t{ia}={ta}->t{ib}={tb}")
 
     # Pairwise Table 1 visible cell delta
     all_keys = sorted({k for s in snapshots for k in s.t1_counts})
@@ -317,6 +355,39 @@ def _find_cross_snapshot_leaks(
                     ib, vb = vis[pos_b]
                     if 0 < abs(vb - va) < min_k:
                         leaks.append(f"td_cell_delta:{dim}:{key}:t{ia}={va}->t{ib}={vb}")
+
+        # Pairwise 2D-slice hidden-delta residual check (pub_t1_t - sum(visible_2d_t))
+        slice_union: dict[tuple[str, str, str], list[tuple[str, str, str, str]]] = {}
+        for k in dkeys:
+            slice_union.setdefault((k[0], k[1], k[3]), []).append(k)
+        for tk, skeys in sorted(slice_union.items()):
+            county, cohort, _tr = tk
+            for ia in range(len(snapshots)):
+                if cohort == "t0_panel" and county in plans[ia].blackout_t0_counties:
+                    continue
+                if cohort == "t1_entrants" and county in plans[ia].blackout_t1_entrant_counties:
+                    continue
+                t1_a = snapshots[ia].t1_counts.get(tk, 0)
+                if t1_a <= 0 or tk in plans[ia].t1_roles:
+                    continue
+                d_a = snapshots[ia].td_counts.get(dim, {})
+                roles_a = plans[ia].td_roles.get(dim, {})
+                vis_a = [k for k in skeys if k not in roles_a and d_a.get(k, 0) > 0]
+                hid_a = t1_a - sum(d_a.get(k, 0) for k in vis_a)
+                if hid_a == 0 or not vis_a:
+                    continue
+                for ib in range(len(snapshots)):
+                    if ib == ia:
+                        continue
+                    t1_b = snapshots[ib].t1_counts.get(tk, 0)
+                    if t1_b <= 0 or tk in plans[ib].t1_roles:
+                        continue
+                    d_b = snapshots[ib].td_counts.get(dim, {})
+                    hid_b = t1_b - sum(d_b.get(k, 0) for k in vis_a)
+                    if 0 < abs(hid_a - hid_b) < min_k:
+                        leaks.append(
+                            f"td_hidden_delta:{dim}:{tk}:t{ia}_vs_t{ib}:diff={abs(hid_a - hid_b)}"
+                        )
     return leaks
 
 
@@ -431,3 +502,274 @@ def test_cross_snapshot_series_fuzz_50_counties_zero_leaks() -> None:
     )
     leaks = _find_cross_snapshot_leaks(snaps, plans)
     assert not leaks, f"Cross-snapshot fuzz leaks: {leaks[:5]}"
+
+
+@pytest.mark.parametrize(
+    ("case_id", "pub_counts", "prot_pairs", "check_label", "n_prot_margin", "t_ext", "pred"),
+    [
+        # P0-1a: 11 ACTIVE->ACTIVE + 1 ACTIVE->REMOVED (net_reg=1, reg_exited=1, net_active=1)
+        (
+            "p01_11aa_1ar_simple",
+            {"ACTIVE->ACTIVE": 50, "INACTIVE->INACTIVE": 20, "REMOVED->REMOVED": 20},
+            [("ACTIVE", "ACTIVE")] * 11 + [("ACTIVE", "REMOVED")],
+            "t0_reg_minus_t1_reg",
+            1,
+            1,
+            lambda r: (
+                r["cohort_group"] == "t0_panel"
+                and r["status_transition"].startswith(("active_to_", "inactive_to_"))
+            ),
+        ),
+        # P0-1b: 11 ACTIVE->ACTIVE + 1 ACTIVE->REMOVED with public A->I and A->R
+        (
+            "p01_11aa_1ar_with_flows",
+            {
+                "ACTIVE->ACTIVE": 50,
+                "ACTIVE->INACTIVE": 15,
+                "ACTIVE->REMOVED": 15,
+                "INACTIVE->INACTIVE": 20,
+                "REMOVED->REMOVED": 20,
+            },
+            [("ACTIVE", "ACTIVE")] * 11 + [("ACTIVE", "REMOVED")],
+            "t0_reg_exit_flow",
+            1,
+            16,
+            lambda r: (
+                r["cohort_group"] == "t0_panel"
+                and r["status_transition"] in ("active_to_removed", "active_to_dropped_from_file")
+            ),
+        ),
+        # P0-1c: 11 ACTIVE->ACTIVE + 1 ACTIVE->DROPPED
+        (
+            "p01_11aa_1ad",
+            {"ACTIVE->ACTIVE": 50, "INACTIVE->INACTIVE": 20, "REMOVED->REMOVED": 20},
+            [("ACTIVE", "ACTIVE")] * 11 + [("ACTIVE", "DROPPED")],
+            "t0_active_net_drop",
+            1,
+            51,
+            lambda r: (
+                r["cohort_group"] == "t0_panel" and r["status_transition"].startswith("active_to_")
+            ),
+        ),
+        # P0-1d: 11 ACTIVE->ACTIVE + 11 INACTIVE->INACTIVE + 1 ACTIVE->INACTIVE (no public A->I)
+        (
+            "p01_11aa_11ii_1ai_simple",
+            {"ACTIVE->ACTIVE": 50, "INACTIVE->INACTIVE": 20, "REMOVED->REMOVED": 20},
+            [("ACTIVE", "ACTIVE")] * 11
+            + [("INACTIVE", "INACTIVE")] * 11
+            + [("ACTIVE", "INACTIVE")],
+            "t0_active_net_shift",
+            1,
+            62,
+            lambda r: (
+                r["cohort_group"] == "t0_panel" and r["status_transition"].startswith("active_to_")
+            ),
+        ),
+        # P0-1e: 11 ACTIVE->ACTIVE + 11 INACTIVE->INACTIVE + 1 ACTIVE->INACTIVE (with public A->I)
+        (
+            "p01_11aa_11ii_1ai_with_flow",
+            {
+                "ACTIVE->ACTIVE": 50,
+                "ACTIVE->INACTIVE": 15,
+                "INACTIVE->INACTIVE": 20,
+                "REMOVED->REMOVED": 20,
+            },
+            [("ACTIVE", "ACTIVE")] * 11
+            + [("INACTIVE", "INACTIVE")] * 11
+            + [("ACTIVE", "INACTIVE")],
+            "active_to_inactive_flow",
+            1,
+            16,
+            lambda r: (
+                r["cohort_group"] == "t0_panel" and r["status_transition"] == "active_to_inactive"
+            ),
+        ),
+    ],
+)
+def test_p01_protected_net_flow_splits_zero_leaks(
+    tmp_path: Path,
+    case_id: str,
+    pub_counts: dict[str, int],
+    prot_pairs: list[tuple[str, str]],
+    check_label: str,
+    n_prot_margin: int,
+    t_ext: int,
+    pred: Any,
+) -> None:
+    """Close 11+1 and 11+11+1 protected net-flow bypasses reproduced by blind review."""
+    t0: list[dict[str, str]] = []
+    t1: list[dict[str, str]] = []
+    seq = 0
+    for spec, count in pub_counts.items():
+        s0, s1 = spec.split("->")
+        for _ in range(count):
+            vid = f"PUB{seq}"
+            seq += 1
+            t0.append(_voter(vid, s0))
+            if s1 != "DROPPED":
+                t1.append(_voter(vid, s1))
+    for idx, (s0, s1) in enumerate(prot_pairs):
+        vid = f"PROT{idx}"
+        t0.append(_voter(vid, s0, prot=True))
+        if s1 != "DROPPED":
+            t1.append(_voter(vid, s1, prot=True))
+
+    res = kit.export_partner_churn(
+        _write_csv(tmp_path / f"{case_id}_t0.csv", t0),
+        _write_csv(tmp_path / f"{case_id}_t1.csv", t1),
+        tmp_path / f"out_{case_id}",
+        state_abbr="UT",
+        t0_date="2024-11-05",
+        t1_date="2026-11-03",
+    )
+    rows = pq.read_table(res.parquets["county_status_transitions"]).to_pylist()
+    assert all(r["county_t0_total"] is None for r in rows), f"{case_id} leaked county_t0_total"
+    if check_label == "t0_reg_minus_t1_reg":
+        # Verify at least one t0 registered cell is suppressed (blocking 12-11=1 net flow).
+        reg_hid = [
+            r
+            for r in rows
+            if r["cohort_group"] == "t0_panel"
+            and r["status_transition"].startswith(("active_to_", "inactive_to_"))
+            and r["is_suppressed"]
+        ]
+        assert reg_hid, f"{case_id} left all registered transitions visible"
+    else:
+        leaks = _check_external_margin_leak(
+            label=check_label,
+            rows=rows,
+            t_ext=t_ext,
+            n_prot_margin=n_prot_margin,
+            pred=pred,
+        )
+        assert not leaks, f"{case_id} leaked: {leaks}"
+
+
+def test_p02_2d_slice_hidden_delta_residual_18_vs_15_blocked() -> None:
+    """Block 2D-slice hidden-delta residual delta=3 (18 - 15 = 3) with published Table 1."""
+    s1 = PartnerSnapshotInput(
+        "2025-01-15",
+        {("37001", "t0_panel", "active_to_active"): 100},
+        {
+            "age": {
+                ("37001", "t0_panel", "25-29", "active_to_active"): 10,
+                ("37001", "t0_panel", "30-34", "active_to_active"): 8,
+                ("37001", "t0_panel", "35-39", "active_to_active"): 82,
+            }
+        },
+        {"37001": 100},
+    )
+    s2 = PartnerSnapshotInput(
+        "2025-02-15",
+        {("37001", "t0_panel", "active_to_active"): 112},
+        {
+            "age": {
+                ("37001", "t0_panel", "25-29", "active_to_active"): 7,
+                ("37001", "t0_panel", "30-34", "active_to_active"): 8,
+                ("37001", "t0_panel", "35-39", "active_to_active"): 97,
+            }
+        },
+        {"37001": 112},
+    )
+    naive = [
+        kit.compute_leak_proof_suppression(s.t1_counts, s.td_counts, s.county_t0_totals, min_k=11)
+        for s in (s1, s2)
+    ]
+    assert any("td_hidden_delta:age" in lk for lk in _find_cross_snapshot_leaks([s1, s2], naive))
+    hardened = suppress_partner_snapshot_series(
+        [s1, s2], single_snapshot_fn=kit.compute_leak_proof_suppression, min_k=11
+    )
+    assert not _find_cross_snapshot_leaks([s1, s2], hardened)
+
+
+def test_p03_county_t0_total_delta_100_vs_99_blocked() -> None:
+    """Block county_t0_total and visible-sum delta=1 (100 -> 99) across snapshots."""
+    s1 = PartnerSnapshotInput(
+        "2025-01-15",
+        {
+            ("37001", "t0_panel", "active_to_active"): 60,
+            ("37001", "t0_panel", "active_to_inactive"): 40,
+        },
+        {},
+        {"37001": 100},
+    )
+    s2 = PartnerSnapshotInput(
+        "2025-02-15",
+        {
+            ("37001", "t0_panel", "active_to_active"): 48,
+            ("37001", "t0_panel", "active_to_inactive"): 51,
+        },
+        {},
+        {"37001": 99},
+    )
+    naive = [
+        kit.compute_leak_proof_suppression(s.t1_counts, s.td_counts, s.county_t0_totals, min_k=11)
+        for s in (s1, s2)
+    ]
+    assert any("county_t0_total_delta" in lk for lk in _find_cross_snapshot_leaks([s1, s2], naive))
+    hardened = suppress_partner_snapshot_series(
+        [s1, s2], single_snapshot_fn=kit.compute_leak_proof_suppression, min_k=11
+    )
+    assert not _find_cross_snapshot_leaks([s1, s2], hardened)
+
+
+def test_series_manifest_cli_end_to_end(tmp_path: Path) -> None:
+    """Run export_partner_churn.py --series-manifest end-to-end and prove delta=3 is masked."""
+    import json
+
+    t0 = [_voter(f"V{i}", "ACTIVE", county="37001") for i in range(100)]
+    t1_jan = [
+        _voter(f"V{i}", "ACTIVE" if i < 80 else "INACTIVE", county="37001") for i in range(100)
+    ]
+    t1_feb = [
+        _voter(f"V{i}", "ACTIVE" if i < 77 else "INACTIVE", county="37001") for i in range(100)
+    ]
+    p0 = _write_csv(tmp_path / "t0.csv", t0)
+    p1 = _write_csv(tmp_path / "t1_jan.csv", t1_jan)
+    p2 = _write_csv(tmp_path / "t1_feb.csv", t1_feb)
+    out1 = tmp_path / "out_jan"
+    out2 = tmp_path / "out_feb"
+    manifest = {
+        "state_abbr": "NC",
+        "t0_date": "2024-11-05",
+        "snapshot_t0": str(p0),
+        "snapshots": [
+            {"t1_date": "2025-01-15", "snapshot_t1": str(p1), "output_dir": str(out1)},
+            {"t1_date": "2025-02-15", "snapshot_t1": str(p2), "output_dir": str(out2)},
+        ],
+    }
+    mpath = tmp_path / "series.json"
+    mpath.write_text(json.dumps(manifest), encoding="utf-8")
+    assert kit.main(["--series-manifest", str(mpath)]) == 0
+    r1 = {
+        r["status_transition"]: r
+        for r in pq.read_table(out1 / "county_status_transitions.parquet").to_pylist()
+    }
+    r2 = {
+        r["status_transition"]: r
+        for r in pq.read_table(out2 / "county_status_transitions.parquet").to_pylist()
+    }
+    # At least one of the delta=3 cells (80->77 / 20->23) must be suppressed on Feb!
+    assert r2["active_to_active"]["is_suppressed"] or r2["active_to_inactive"]["is_suppressed"]
+    assert r1["active_to_active"]["voter_count"] == 80
+
+
+def test_cross_snapshot_suppression_imports_nothing_but_these() -> None:
+    """cross_snapshot_suppression.py stays strictly offline (stdlib + validation only)."""
+    import ast
+    import sys
+
+    src_path = Path(kit.__file__).with_name("cross_snapshot_suppression.py")
+    tree = ast.parse(src_path.read_text(encoding="utf-8"))
+    allowed = (set(sys.stdlib_module_names) | {"validation"}) - {
+        "importlib",
+        "socket",
+        "http",
+        "urllib",
+    }
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            assert all(alias.name.split(".")[0] in allowed for alias in node.names)
+        if isinstance(node, ast.ImportFrom):
+            assert node.level == 0 and node.module is not None
+            assert node.module.split(".")[0] in allowed

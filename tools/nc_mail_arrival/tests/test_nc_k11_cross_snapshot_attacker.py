@@ -402,24 +402,23 @@ def _find_leaks_exact_rational(
         for i in range(n_rows):
             if lo[(i, name)] >= 1 and hi[(i, name)] <= k - 1:
                 leaks.append(f"exact_bound:{name}:R{i}:[{lo[(i, name)]},{hi[(i, name)]}]")
-        # Also detect non-negative residual slack < k across hidden positive rows
-        # (including pairwise hidden-delta residuals across cumulative arrival cutoffs).
+        # Also detect non-negative residual slack < k across hidden positive rows.
+        # Full-column masking of a sub-count (len(unsure) == n_rows) only exposes the public
+        # county marginal, whereas row totals (sent/ret/unret) must collapse to ALL_SUPPRESSED.
         unsure = [i for i in range(n_rows) if lo[(i, name)] < hi[(i, name)]]
-        if 0 < len(unsure) < n_rows:
+        if 0 < len(unsure) <= n_rows and (len(unsure) < n_rows or name in ("sent", "ret", "unret")):
             pos = [_eval_expr(specs[i], atoms) for i in unsure if _eval_expr(specs[i], atoms) > 0]
             if pos and (sum(pos) - (len(pos) - 1)) <= k - 1:
                 leaks.append(f"residual_slack:{name}:rows={unsure}:vals={pos}")
-        # Also detect exact linear sum of a subset of hidden rows pinned in [1, k - 1] via RREF.
-        for coeffs, rhs in rref:
-            # Skip single-atom rows already checked above
-            if len(coeffs) <= 1 or rhs <= 0 or rhs > k - 1:
-                continue
-            if all(v == 1 for v in coeffs.values()) and rhs.denominator == 1:
-                # Positive sum of hidden cells bounded strictly in [1, k - 1]
-                atom_list = [ATOMS[c % len(ATOMS)] for c in coeffs]
-                row_list = {c // len(ATOMS) for c in coeffs}
-                if len(row_list) == 1 and len(set(atom_list)) == len(atom_list):
-                    leaks.append(f"rref_sum_1_10:rows={sorted(row_list)}:rhs={int(rhs)}")
+    # De-nested RREF scan: detect exact linear sums of hidden cells pinned in [1, k - 1].
+    for coeffs, rhs in rref:
+        if len(coeffs) <= 1 or rhs <= 0 or rhs > k - 1:
+            continue
+        if all(v == 1 for v in coeffs.values()) and rhs.denominator == 1:
+            atom_list = [ATOMS[c % len(ATOMS)] for c in coeffs]
+            row_list = {c // len(ATOMS) for c in coeffs}
+            if len(row_list) == 1 and len(set(atom_list)) == len(atom_list):
+                leaks.append(f"rref_sum_1_10:rows={sorted(row_list)}:rhs={int(rhs)}")
     return leaks
 
 
@@ -449,6 +448,28 @@ def test_suppress_nc_mail_race_k11_rejects_duplicate_multi_snapshot_rows() -> No
     combined = pd.concat([snap_t1, snap_t2], ignore_index=True)
     with pytest.raises(ValueError, match="Duplicate"):
         suppress_nc_mail_race_k11(combined)
+
+
+@pytest.mark.parametrize("dup_race", ["white", "WHITE ", " White\t"])
+def test_suppress_nc_mail_race_k11_rejects_case_whitespace_duplicate_pk(dup_race: str) -> None:
+    """Case-insensitive and whitespace-padded PK collisions must fail closed."""
+    df = _to_raw_df(
+        [
+            (
+                2026,
+                "37001",
+                "domestic_mail",
+                [
+                    _make_race_spec(sent=100, ret=50, d_t7=50),
+                    _make_race_spec(sent=100, ret=53, d_t7=53),
+                ],
+            )
+        ]
+    )
+    df.loc[0, "race"] = "WHITE"
+    df.loc[1, "race"] = dup_race
+    with pytest.raises(ValueError, match="Duplicate"):
+        suppress_nc_mail_race_k11(df)
 
 
 def test_attacker_negative_control_detects_planted_leaks() -> None:
