@@ -300,13 +300,20 @@ def shield_protected_margins(
                     if county not in suppressed_t0_totals:
                         suppressed_t0_totals.add(county)
                         changed = True
+                    # Self-transitions (active_to_active, inactive_to_inactive) cancel in
+                    # EAVS(t0) - EAVS(t1). When t0_total_prot >= min_k, forbid falling back to
+                    # self-transitions on net-flow buckets so 0 flow rows cannot leak 1..10.
+                    if pref_fn is not None and t0_total_prot >= min_k:
+                        eff_match, eff_pref = pref_fn, None
+                    else:
+                        eff_match, eff_pref = match_fn, pref_fn
                     changed = (
                         _shield_bucket(
                             county=county,
                             cohort="t0_panel",
                             grp_keys=t0_grp,
-                            match_fn=match_fn,
-                            preferred_match_fn=pref_fn,
+                            match_fn=eff_match,
+                            preferred_match_fn=eff_pref,
                             t1_counts=t1_counts,
                             t1_roles=t1_roles,
                             transition_lb=transition_lb,
@@ -804,7 +811,7 @@ def run_series_from_manifest(
     state_abbr = str(manifest["state_abbr"])
     t0_date = validate_iso_date(manifest["t0_date"], label="t0_date")
     snap_t0 = validate_local_snapshot_path(manifest["snapshot_t0"], label="snapshot_t0")
-    min_cell_k = validate_min_k(int(manifest.get("min_cell_k", DEFAULT_MIN_CELL_K)))
+    min_cell_k = validate_min_k(manifest.get("min_cell_k", DEFAULT_MIN_CELL_K))
     common = {
         "state_abbr": state_abbr,
         "t0_date": t0_date,
@@ -827,6 +834,7 @@ def run_series_from_manifest(
         common["reggie_config_file"] = Path(manifest["reggie_config"])
 
     seen_dates: set[str] = set()
+    seen_out_dirs: set[Path] = set()
     entries: list[tuple[str, Path, Path]] = []
     for raw in snaps_cfg:
         t1_d = validate_iso_date(raw["t1_date"], label="t1_date")
@@ -834,7 +842,10 @@ def run_series_from_manifest(
             raise ValueError(f"Duplicate t1_date {t1_d!r} in series manifest.")
         seen_dates.add(t1_d)
         p_t1 = validate_local_snapshot_path(raw["snapshot_t1"], label="snapshot_t1")
-        out_dir = Path(str(raw["output_dir"]))
+        out_dir = Path(str(raw["output_dir"])).expanduser().resolve()
+        if out_dir in seen_out_dirs:
+            raise ValueError(f"Duplicate output_dir {str(out_dir)!r} in series manifest.")
+        seen_out_dirs.add(out_dir)
         entries.append((t1_d, p_t1, out_dir))
     entries.sort(key=lambda e: e[0])
 

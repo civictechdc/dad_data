@@ -183,6 +183,10 @@ def test_protected_12_split_subcohorts_zero_external_margin_leaks(
     )
     rows = pq.read_table(res.parquets["county_status_transitions"]).to_pylist()
     assert all(r["county_t0_total"] is None for r in rows), f"{case_id} leaked county_t0_total"
+    if case_id == "p3b_11aa_1ai":
+        # 11 AA + 1 AI with zero public flow transitions must black out t0_panel completely.
+        assert [r for r in rows if r["cohort_group"] == "t0_panel"] == []
+        return
     leaks = _check_external_margin_leak(
         label=check_label,
         rows=rows,
@@ -624,25 +628,24 @@ def test_p01_protected_net_flow_splits_zero_leaks(
     )
     rows = pq.read_table(res.parquets["county_status_transitions"]).to_pylist()
     assert all(r["county_t0_total"] is None for r in rows), f"{case_id} leaked county_t0_total"
-    if check_label == "t0_reg_minus_t1_reg":
-        # Verify at least one t0 registered cell is suppressed (blocking 12-11=1 net flow).
-        reg_hid = [
-            r
-            for r in rows
-            if r["cohort_group"] == "t0_panel"
-            and r["status_transition"].startswith(("active_to_", "inactive_to_"))
-            and r["is_suppressed"]
-        ]
-        assert reg_hid, f"{case_id} left all registered transitions visible"
+    # True flow-equation oracle: self-transitions (aa/ii) cancel in EAVS(t0) - EAVS(t1).
+    # Either t0_panel is blacked out (no pre-seeded 0 flow rows on disk) OR non-self flow
+    # transitions carry hidden slack >= min_k.
+    rows_t0 = [r for r in rows if r["cohort_group"] == "t0_panel"]
+    if case_id in ("p01_11aa_1ar_simple", "p01_11aa_1ad", "p01_11aa_11ii_1ai_simple"):
+        assert rows_t0 == [], f"{case_id} failed to black out t0_panel (zero flow rows leak net=1)"
     else:
-        leaks = _check_external_margin_leak(
-            label=check_label,
-            rows=rows,
-            t_ext=t_ext,
-            n_prot_margin=n_prot_margin,
-            pred=pred,
-        )
-        assert not leaks, f"{case_id} leaked: {leaks}"
+        assert rows_t0, f"{case_id} unexpectedly blacked out t0_panel with healthy flows"
+        non_self = [
+            r
+            for r in rows_t0
+            if r["status_transition"] not in ("active_to_active", "inactive_to_inactive")
+            and pred(r)
+        ]
+        hid_flow = [r for r in non_self if r["is_suppressed"]]
+        assert hid_flow, f"{case_id} exposed all non-self flow transitions"
+        pub_flow_sum = sum(int(r["voter_count"]) for r in non_self if r["voter_count"] is not None)
+        assert (t_ext - pub_flow_sum) - len(hid_flow) >= 11, f"{case_id} non-self flow slack < 11"
 
 
 def test_p02_2d_slice_hidden_delta_residual_18_vs_15_blocked() -> None:
@@ -752,6 +755,24 @@ def test_series_manifest_cli_end_to_end(tmp_path: Path) -> None:
     # At least one of the delta=3 cells (80->77 / 20->23) must be suppressed on Feb!
     assert r2["active_to_active"]["is_suppressed"] or r2["active_to_inactive"]["is_suppressed"]
     assert r1["active_to_active"]["voter_count"] == 80
+
+    # P2 manifest validations: non-int min_cell_k and duplicate output_dir must fail closed.
+    for bad_k in (11.9, "11", True):
+        bad_m = tmp_path / "bad_k.json"
+        bad_m.write_text(json.dumps({**manifest, "min_cell_k": bad_k}), encoding="utf-8")
+        with pytest.raises(ValueError, match="minimum cell threshold k >= 11"):
+            kit.main(["--series-manifest", str(bad_m)])
+    dup_out = tmp_path / "dup_out.json"
+    dup_manifest = {
+        **manifest,
+        "snapshots": [
+            {"t1_date": "2025-01-15", "snapshot_t1": str(p1), "output_dir": str(out1)},
+            {"t1_date": "2025-02-15", "snapshot_t1": str(p2), "output_dir": str(out1)},
+        ],
+    }
+    dup_out.write_text(json.dumps(dup_manifest), encoding="utf-8")
+    with pytest.raises(ValueError, match="Duplicate output_dir"):
+        kit.main(["--series-manifest", str(dup_out)])
 
 
 def test_cross_snapshot_suppression_imports_nothing_but_these() -> None:
