@@ -163,7 +163,7 @@
         {"name": "confnotc_update", "logicalType": "integer", "physicalType": "Int64", "description": "Notices that voters sent back to confirm their registration with a new address. From 2024 on."},
         {"name": "confnotc_invalid", "logicalType": "integer", "physicalType": "Int64", "description": "Notices that voters sent back to say that their registration should be canceled."},
         {"name": "confnotc_udeliv", "logicalType": "integer", "physicalType": "Int64", "description": "Notices that the Postal Service returned as undeliverable."},
-        {"name": "confnotc_unret", "logicalType": "integer", "physicalType": "Int64", "description": "Notices that never came back."},
+        {"name": "confnotc_unret", "logicalType": "integer", "physicalType": "Int64", "description": "Notices that never came back. Some offices count undeliverable ones here too."},
         {"name": "confnotc_oth1_str", "logicalType": "string", "physicalType": "Utf8", "description": "The office's own words for that (line 1 of 3)."},
         {"name": "confnotc_oth1", "logicalType": "integer", "physicalType": "Int64", "description": "Notices with another outcome that the office named (line 1 of 3)."},
         {"name": "confnotc_oth2_str", "logicalType": "string", "physicalType": "Utf8", "description": "The office's own words for that (line 2 of 3)."},
