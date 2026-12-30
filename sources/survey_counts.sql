@@ -15,5 +15,6 @@ SELECT eavs_row_id, "Year", "State_Abbr", "Jurisdiction_Name" AS office_name, nu
        CAST(prov_countpart AS DOUBLE) AS prov_countpart, CAST(prov_rej AS DOUBLE) AS prov_rej, CAST(pworker_tot AS DOUBLE) AS pworker_tot,
        CAST(pworker_ed AS DOUBLE) AS pworker_ed, CAST(pworker_ev AS DOUBLE) AS pworker_ev, CAST(pworker_new AS DOUBLE) AS pworker_new,
        CAST(precinct_tot AS DOUBLE) AS precinct_tot, CAST(pollplace_tot AS DOUBLE) AS pollplace_tot,
-       CAST(pollplace_ed_tot AS DOUBLE) AS pollplace_ed_tot, CAST(pollplace_ev_tot AS DOUBLE) AS pollplace_ev_tot
+       CAST(pollplace_ed_tot AS DOUBLE) AS pollplace_ed_tot, CAST(pollplace_ev_tot AS DOUBLE) AS pollplace_ev_tot,
+       CAST(dropbox_tot AS DOUBLE) AS dropbox_tot, CAST(dropbox_ed_tot AS DOUBLE) AS dropbox_ed_tot, CAST(dropbox_ev_tot AS DOUBLE) AS dropbox_ev_tot
 FROM timeseries
