@@ -5,8 +5,9 @@ Only ballot labels, counts and flags leave the XML reader. Never retain write-in
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
+import io
 from pathlib import Path
 import posixpath
 import re
@@ -294,15 +295,16 @@ _TOTALS = re.compile(
 )
 _XML_DECL_FORBIDDEN_RE = re.compile(rb"<!(?:DOCTYPE|ENTITY)\b", re.I)
 _MERGE_CELLS_OPEN_RE = re.compile(rb"<(?:[A-Za-z_][\w.-]*:)?mergeCells\b[^>]*?(/>|>)")
-_MERGE_CELLS_CLOSE_RE = re.compile(rb"</(?:[A-Za-z_][\w.-]*:)?mergeCells>")
+_MERGE_CELLS_CLOSE_RE = re.compile(rb"</(?:[A-Za-z_][\w.-]*:)?mergeCells\s*>")
 _MERGE_CELL_REF_RE = re.compile(
     rb'<(?:[A-Za-z_][\w.-]*:)?mergeCell\b[^>]*\bref\s*=\s*(["\'])([A-Z]+)(\d+):([A-Z]+)(\d+)\1'
 )
 _MAX_XLSX_MERGE_SCAN_BYTES = 1 << 30
+_MAX_XLSX_TOTAL_SCAN_BYTES = 2 << 30
 _MAX_MERGE_BLOCK_BYTES = 4 << 20
 _MAX_HEADER_SCAN_ROWS = 5
 _MERGE_SCAN_CHUNK_BYTES = 1 << 20
-_MERGE_SCAN_OVERLAP_BYTES = 64
+_MERGE_SCAN_OVERLAP_BYTES = 512
 
 
 def _excel_col_index(col_letters: str) -> int:
@@ -329,7 +331,7 @@ def _parse_merge_cell_block(block: bytes, *, max_header_row: int) -> dict[int, d
     for m in _MERGE_CELL_REF_RE.finditer(block):
         r1 = int(m.group(3))
         r2 = int(m.group(5))
-        if r1 != r2 or r1 < 1 or r1 > max_header_row:
+        if r1 < 1 or r1 > max_header_row or r2 < r1:
             continue
         c1 = _excel_col_index(m.group(2).decode("ascii"))
         c2 = _excel_col_index(m.group(4).decode("ascii"))
@@ -345,11 +347,14 @@ def _stream_header_merges_from_zip_member(
     member_name: str,
     *,
     max_sheet_bytes: int,
+    max_remaining_total_bytes: int,
     max_header_row: int,
-) -> dict[int, dict[int, int]]:
+) -> tuple[dict[int, dict[int, int]], int]:
     info = zf.getinfo(member_name)
     if info.file_size > max_sheet_bytes:
         raise UnsafeElectionMember("xlsx_sheet_size_exceeded")
+    if info.file_size > max_remaining_total_bytes:
+        raise UnsafeElectionMember("xlsx_total_scan_size_exceeded")
     total_read = 0
     prev_tail = b""
     capturing = False
@@ -364,6 +369,8 @@ def _stream_header_merges_from_zip_member(
             total_read += len(chunk)
             if total_read > max_sheet_bytes:
                 raise UnsafeElectionMember("xlsx_sheet_size_exceeded")
+            if total_read > max_remaining_total_bytes:
+                raise UnsafeElectionMember("xlsx_total_scan_size_exceeded")
             scan_buf = prev_tail + chunk
             if _XML_DECL_FORBIDDEN_RE.search(scan_buf):
                 raise UnsafeElectionXML("forbidden_xml_declaration")
@@ -371,7 +378,7 @@ def _stream_header_merges_from_zip_member(
                 open_m = _MERGE_CELLS_OPEN_RE.search(scan_buf)
                 if open_m is not None:
                     if open_m.group(1) == b"/>":
-                        return {}
+                        return {}, total_read
                     capturing = True
                     frag = scan_buf[open_m.start() :]
                     if len(frag) > _MAX_MERGE_BLOCK_BYTES:
@@ -379,8 +386,12 @@ def _stream_header_merges_from_zip_member(
                     block_buf.extend(frag)
                     close_m = _MERGE_CELLS_CLOSE_RE.search(block_buf)
                     if close_m is not None:
-                        return _parse_merge_cell_block(
-                            bytes(block_buf[: close_m.end()]), max_header_row=max_header_row
+                        return (
+                            _parse_merge_cell_block(
+                                bytes(block_buf[: close_m.end()]),
+                                max_header_row=max_header_row,
+                            ),
+                            total_read,
                         )
             else:
                 block_buf.extend(chunk)
@@ -388,29 +399,41 @@ def _stream_header_merges_from_zip_member(
                     raise UnsafeElectionMember("xlsx_merge_cells_size_exceeded")
                 close_m = _MERGE_CELLS_CLOSE_RE.search(block_buf)
                 if close_m is not None:
-                    return _parse_merge_cell_block(
-                        bytes(block_buf[: close_m.end()]), max_header_row=max_header_row
+                    return (
+                        _parse_merge_cell_block(
+                            bytes(block_buf[: close_m.end()]),
+                            max_header_row=max_header_row,
+                        ),
+                        total_read,
                     )
             prev_tail = scan_buf[-_MERGE_SCAN_OVERLAP_BYTES:]
-    return {}
+    return {}, total_read
 
 
 def extract_xlsx_header_merges(
     path: Path,
     *,
+    sheet_names: Collection[str] | None = None,
     max_sheet_bytes: int = _MAX_XLSX_MERGE_SCAN_BYTES,
+    max_total_bytes: int = _MAX_XLSX_TOTAL_SCAN_BYTES,
     max_header_row: int = _MAX_HEADER_SCAN_ROWS,
 ) -> dict[str, dict[int, dict[int, int]]]:
-    """Extract horizontal OOXML ``<mergeCells>`` spans in rows 1..N per sheet name.
+    """Extract horizontal/2D OOXML ``<mergeCells>`` spans in rows 1..N per sheet name.
 
-    Uses bounded streaming XML scanning (no full worksheet DOM load) and propagates
-    ``UnsafeElectionMember``/``UnsafeElectionXML`` guards. Returns ``{}`` for non-OOXML
-    workbooks (e.g. legacy ``.xls``).
+    Uses bounded streaming XML scanning (no full worksheet DOM load), caches distinct
+    ZIP member scans against sheet-alias amplification, enforces a cumulative byte
+    budget, and propagates ``UnsafeElectionMember``/``UnsafeElectionXML`` guards.
+    Returns ``{}`` for non-OOXML workbooks (e.g. legacy ``.xls``).
     """
     target = Path(path)
     if not target.is_file() or not zipfile.is_zipfile(target):
         return {}
+    wanted = set(sheet_names) if sheet_names is not None else None
+    if wanted is not None and not wanted:
+        return {}
     result: dict[str, dict[int, dict[int, int]]] = {}
+    member_cache: dict[str, dict[int, dict[int, int]]] = {}
+    total_scanned = 0
     with zipfile.ZipFile(target) as zf:
         names = set(zf.namelist())
         if "xl/workbook.xml" not in names or "xl/_rels/workbook.xml.rels" not in names:
@@ -432,19 +455,46 @@ def extract_xlsx_header_merges(
             if xml_tag(elem.tag) != "sheet":
                 continue
             sname = elem.attrib.get("name", "")
+            if not sname or (wanted is not None and sname not in wanted):
+                continue
             rid = next((v.strip() for k, v in elem.attrib.items() if xml_tag(k) == "id"), "")
             member = rid_to_target.get(rid)
-            if not sname or not member:
+            if not member:
                 continue
-            sheet_merges = _stream_header_merges_from_zip_member(
-                zf,
-                member,
-                max_sheet_bytes=max_sheet_bytes,
-                max_header_row=max_header_row,
-            )
-            if sheet_merges:
-                result[sname] = sheet_merges
+            if member not in member_cache:
+                sheet_merges, scanned = _stream_header_merges_from_zip_member(
+                    zf,
+                    member,
+                    max_sheet_bytes=max_sheet_bytes,
+                    max_remaining_total_bytes=max_total_bytes - total_scanned,
+                    max_header_row=max_header_row,
+                )
+                total_scanned += scanned
+                member_cache[member] = sheet_merges
+            if member_cache[member]:
+                result[sname] = member_cache[member]
     return result
+
+
+def remap_merges_for_nonblank_rows(
+    df: pd.DataFrame,
+    merges_by_row: Mapping[int, Mapping[int, int]],
+) -> dict[int, dict[int, int]]:
+    """Remap physical 0-based OOXML merge rows to post-blank-strip logical CSV indices."""
+    if not merges_by_row or df.empty:
+        return {}
+    limit = min(len(df), max(merges_by_row) + 1)
+    phys_to_logical: dict[int, int] = {}
+    logical = 0
+    for phys in range(limit):
+        if any(not pd.isna(v) and str(v).strip() for v in df.iloc[phys]):
+            phys_to_logical[phys] = logical
+            logical += 1
+    return {
+        phys_to_logical[r]: dict(spans)
+        for r, spans in merges_by_row.items()
+        if r in phys_to_logical
+    }
 
 
 def trim_trailing_blank_xlsx_columns(df: pd.DataFrame) -> pd.DataFrame:
@@ -456,6 +506,15 @@ def trim_trailing_blank_xlsx_columns(df: pd.DataFrame) -> pd.DataFrame:
         else:
             break
     return out
+
+
+def xlsx_sheet_to_csv_lines(df: pd.DataFrame) -> list[str]:
+    """Trim trailing blank columns and serialize a raw Excel sheet frame to CSV lines."""
+    buf = io.StringIO()
+    trim_trailing_blank_xlsx_columns(df).fillna("").replace(r"[\r\n]+", " ", regex=True).to_csv(
+        buf, index=False, header=False
+    )
+    return buf.getvalue().splitlines(keepends=True)
 
 
 def unwrap_cell(value: str) -> str:

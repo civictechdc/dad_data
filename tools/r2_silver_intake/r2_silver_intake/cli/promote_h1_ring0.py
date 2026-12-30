@@ -576,6 +576,7 @@ def _default_cvr_reparse_fn(
                 if bool(
                     _arrow_str_array_to_pandas(batch.column(idx))
                     .astype(str)
+                    .str.strip()
                     .str.match(r"^unnamed:\s*\d+$", case=False, na=False)
                     .any()
                 ):

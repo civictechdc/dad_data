@@ -17,6 +17,7 @@ from r2_silver_intake.cli.promote_h1_ring0 import (
     promote_enclave,
 )
 from r2_silver_intake.common import ENCLAVE_CLASSIFICATION, _emit_receipt_v2, receipt_path_for
+from r2_silver_intake.intake.adapters import cvr_vendor_fixes
 from r2_silver_intake.intake.adapters.cvr_canonical import (
     aggregate_ess_xlsx_cvr,
     is_cvr_meta_column,
@@ -26,6 +27,7 @@ from r2_silver_intake.intake.adapters.cvr_vendor_fixes import (
     UnsafeElectionXML,
     ess_contest_columns,
     extract_xlsx_header_merges,
+    remap_merges_for_nonblank_rows,
 )
 from r2_silver_intake.io_utils import write_parquet_atomic
 
@@ -485,3 +487,171 @@ def test_default_cvr_reparse_and_promoter_fail_closed_on_unnamed(tmp_path: Path)
     )
     assert dirty_res["verdict"] == "FAIL"
     assert any(f["gate"] == "cvr_meta_contest_leak" for f in dirty_res["p0_failures"])
+
+
+def test_ess_xlsx_blank_rows_remap_merges_and_block_unmerged_bleed(tmp_path: Path) -> None:
+    # Case 1: Blank row 1 before Row-2 title + Row-3 header (D3:E3 merged, F3 unmerged spacer).
+    p_lead = tmp_path / "blank_row1.xlsx"
+    wb1 = openpyxl.Workbook()
+    ws1 = wb1.active
+    assert ws1 is not None
+    ws1.title = "S1"
+    ws1.append(["", "", "", "", "", ""])
+    ws1.append(["County Election", "2026", "", "", "", ""])
+    ws1.append(["Cast Vote Record", "Precinct", "Ballot Style", "Board", "", ""])
+    ws1.merge_cells("D3:E3")
+    ws1.append(["1", "P1", "S1", "Alice", "Bob", "Not Reviewed"])
+    wb1.save(p_lead)
+    df1 = aggregate_ess_xlsx_cvr(p_lead, source_r2_key="raw/tx/blank_row1.xlsx")
+    assert set(df1["contest_name"]) == {"Board"}
+    assert df1.set_index("selection_name")["votes"].to_dict() == {"Alice": 1, "Bob": 1}
+    assert "Not Reviewed" not in set(df1["selection_name"])
+
+    # Case 2: Blank row 2 between Row-1 title and Row-3 header.
+    p_mid = tmp_path / "blank_row2.xlsx"
+    wb2 = openpyxl.Workbook()
+    ws2 = wb2.active
+    assert ws2 is not None
+    ws2.title = "S1"
+    ws2.append(["County Election", "2026", "", "", "", ""])
+    ws2.append(["", "", "", "", "", ""])
+    ws2.append(["Cast Vote Record", "Precinct", "Ballot Style", "Council", "", ""])
+    ws2.merge_cells("D3:E3")
+    ws2.append(["1", "P1", "S1", "Carol", "Dan", "Flagged"])
+    wb2.save(p_mid)
+    df2 = aggregate_ess_xlsx_cvr(p_mid, source_r2_key="raw/tx/blank_row2.xlsx")
+    assert set(df2["contest_name"]) == {"Council"}
+    assert df2.set_index("selection_name")["votes"].to_dict() == {"Carol": 1, "Dan": 1}
+    assert "Flagged" not in set(df2["selection_name"])
+
+    # Direct remap unit check (blank row 0 + blank row 2 -> physical rows 1, 3 become 0, 1).
+    sample_df = pd.DataFrame([["", ""], ["Title", "2026"], ["   ", ""], ["Hdr", ""]])
+    assert remap_merges_for_nonblank_rows(sample_df, {1: {0: 1}, 3: {3: 4}}) == {
+        0: {0: 1},
+        1: {3: 4},
+    }
+
+
+def test_default_cvr_reparse_rejects_whitespace_padded_unnamed(tmp_path: Path) -> None:
+    raw_key = "raw/fetched-tier-bc/tier7_hcr_gov_cvr/tx/dallas_ws.xlsx"
+    for col, val in (
+        ("contest_name", " Unnamed: 14 "),
+        ("selection_name", "\tunnamed: 7\n"),
+        ("precinct_name", "  Unnamed: 2  "),
+    ):
+        df = _cvr_frame(contest="Mayor", selection="Alice", votes=10, raw_key=raw_key)
+        df[col] = val
+        pq_path = tmp_path / f"ws_{col}.parquet"
+        write_parquet_atomic(df, pq_path)
+        orig_bytes = pq_path.read_bytes()
+        with pytest.raises(ValueError, match="^cvr_unnamed_requires_source_reparse:"):
+            _default_cvr_reparse_fn(
+                pq_path,
+                silver_r2_key=f"silver_private/v1/cvr_canonical/{pq_path.name}",
+                raw_r2_keys=[raw_key],
+                source_group="tier7_hcr_gov_cvr_tx",
+                local_corpora_root=None,
+                client=None,
+            )
+        assert pq_path.read_bytes() == orig_bytes
+
+
+def test_extract_xlsx_header_merges_aliases_budget_2d_and_boundary_whitespace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 50 <sheet> entries aliasing rId1 must scan xl/worksheets/sheet1.xml ONCE.
+    aliased = tmp_path / "aliased.xlsx"
+    sheets_xml = "".join(f'<sheet name="S{i}" r:id="rId1"/>' for i in range(50))
+    with zipfile.ZipFile(aliased, "w") as zf:
+        zf.writestr(
+            "xl/workbook.xml",
+            '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+            'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+            f"<sheets>{sheets_xml}</sheets></workbook>",
+        )
+        zf.writestr(
+            "xl/_rels/workbook.xml.rels",
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>',
+        )
+        # Includes 2D merge (F1:H2), pure vertical A1:A2 (ignored), and ws before closing '>'.
+        zf.writestr(
+            "xl/worksheets/sheet1.xml",
+            '<x:worksheet xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+            '<x:sheetData/><x:mergeCells count="2">'
+            '<x:mergeCell ref="A1:A2"/><x:mergeCell ref="F1:H2"/>'
+            "</x:mergeCells   ></x:worksheet>",
+        )
+
+    calls: list[str] = []
+    real_scan = cvr_vendor_fixes._stream_header_merges_from_zip_member
+
+    def _counting_scan(
+        zf: zipfile.ZipFile, member_name: str, **kwargs: object
+    ) -> tuple[dict[int, dict[int, int]], int]:
+        calls.append(member_name)
+        return real_scan(zf, member_name, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(cvr_vendor_fixes, "_stream_header_merges_from_zip_member", _counting_scan)
+    res = extract_xlsx_header_merges(aliased)
+    assert calls == ["xl/worksheets/sheet1.xml"]
+    assert len(res) == 50
+    assert res["S0"] == {0: {5: 7}}
+    assert res["S49"] == {0: {5: 7}}
+
+    # Cumulative max_total_bytes across distinct sheets raises UnsafeElectionMember.
+    two_sheets = tmp_path / "two_sheets.xlsx"
+    pad = " " * 200
+    with zipfile.ZipFile(two_sheets, "w") as zf:
+        zf.writestr(
+            "xl/workbook.xml",
+            '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+            'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+            '<sheets><sheet name="S1" r:id="rId1"/><sheet name="S2" r:id="rId2"/></sheets>'
+            "</workbook>",
+        )
+        zf.writestr(
+            "xl/_rels/workbook.xml.rels",
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Id="rId1" Target="worksheets/sheet1.xml"/>'
+            '<Relationship Id="rId2" Target="worksheets/sheet2.xml"/></Relationships>',
+        )
+        for idx in (1, 2):
+            zf.writestr(
+                f"xl/worksheets/sheet{idx}.xml",
+                f"<worksheet><sheetData>{pad}</sheetData>"
+                '<mergeCells><mergeCell ref="B1:C1"/></mergeCells></worksheet>',
+            )
+    with pytest.raises(UnsafeElectionMember, match="xlsx_total_scan_size_exceeded"):
+        extract_xlsx_header_merges(two_sheets, max_sheet_bytes=1000, max_total_bytes=400)
+    # Filtering sheet_names scans only S1 and succeeds within max_total_bytes=400.
+    filtered = extract_xlsx_header_merges(
+        two_sheets, sheet_names={"S1"}, max_sheet_bytes=1000, max_total_bytes=400
+    )
+    assert filtered == {"S1": {0: {1: 2}}}
+
+    # Chunk-boundary straddling <x:mergeCells xmlns:x="..." count="1"> with overlap=512.
+    assert cvr_vendor_fixes._MERGE_SCAN_OVERLAP_BYTES >= 512
+    boundary = tmp_path / "boundary.xlsx"
+    open_tag = (
+        '<x:mergeCells xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
+        ' count="1">'
+    )
+    prefix = "<x:worksheet><x:sheetData>" + ("a" * ((1 << 20) - 26 - 30)) + "</x:sheetData>"
+    with zipfile.ZipFile(boundary, "w") as zf:
+        zf.writestr(
+            "xl/workbook.xml",
+            '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+            'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+            '<sheets><sheet name="S1" r:id="rId1"/></sheets></workbook>',
+        )
+        zf.writestr(
+            "xl/_rels/workbook.xml.rels",
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>',
+        )
+        zf.writestr(
+            "xl/worksheets/sheet1.xml",
+            f'{prefix}{open_tag}<x:mergeCell ref="C1:E1"/></x:mergeCells ></x:worksheet>',
+        )
+    assert extract_xlsx_header_merges(boundary) == {"S1": {0: {2: 4}}}

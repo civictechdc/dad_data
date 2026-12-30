@@ -62,8 +62,9 @@ from r2_silver_intake.intake.adapters.cvr_vendor_fixes import (
     looks_like_ballot_data,
     read_election_member,
     reject_incomplete_dominion,
+    remap_merges_for_nonblank_rows,
     standard_dominion_header,
-    trim_trailing_blank_xlsx_columns,
+    xlsx_sheet_to_csv_lines,
     xml_contest_votes,
     xml_tag,
 )
@@ -4183,35 +4184,30 @@ def aggregate_ess_xlsx_cvr(
     (e.g., Milwaukee ``Marked Sheet``) are trimmed while FL Jackson ``Marked Sheet`` files
     lacking ``Precinct``/``Ballot Style`` columns emit canonical rows with ``precinct_name=""``.
     """
-    loaded_sheets: list[tuple[str, list[str], str]] = []
+    loaded_sheets: list[tuple[str, list[str], str, pd.DataFrame]] = []
     has_dominion_4row_sheet = False
 
     for sname in list_excel_sheets_calamine(path):
         df = read_excel_calamine(path, sheet_name=sname, header=None, dtype=str)
         if df.empty:
             continue
-        df = trim_trailing_blank_xlsx_columns(df)
-        buf = io.StringIO()
-        df.fillna("").replace(r"[\r\n]+", " ", regex=True).to_csv(buf, index=False, header=False)
-        csv_lines = buf.getvalue().splitlines(keepends=True)
-        if not csv_lines:
-            continue
-        if _sheet_is_non_cvr_summary(csv_lines, sheet_name=sname):
+        csv_lines = xlsx_sheet_to_csv_lines(df)
+        if not csv_lines or _sheet_is_non_cvr_summary(csv_lines, sheet_name=sname):
             continue
         if _sheet_looks_dominion_4row(csv_lines):
             has_dominion_4row_sheet = True
-            loaded_sheets.append((sname, csv_lines, "dominion_xlsx_4row"))
+            loaded_sheets.append((sname, csv_lines, "dominion_xlsx_4row", df.iloc[:5]))
         else:
             vfmt, _ = sniff_cvr_vendor_and_delimiter(csv_lines, r2_key=source_r2_key)
-            if vfmt == "non_cvr_summary":
-                continue
-            loaded_sheets.append((sname, csv_lines, vfmt))
+            if vfmt != "non_cvr_summary":
+                loaded_sheets.append((sname, csv_lines, vfmt, df.iloc[:5]))
 
-    sheet_merges = (
-        extract_xlsx_header_merges(path)
-        if not has_dominion_4row_sheet and any(v == "ess_cvr_csv" for _, _, v in loaded_sheets)
-        else {}
+    ess_names = (
+        set()
+        if has_dominion_4row_sheet
+        else {s for s, _, v, _ in loaded_sheets if v == "ess_cvr_csv"}
     )
+    sheet_merges = extract_xlsx_header_merges(path, sheet_names=ess_names) if ess_names else {}
     kw: dict[str, Any] = dict(
         source_r2_key=source_r2_key,
         source_sha256=source_sha256,
@@ -4222,7 +4218,7 @@ def aggregate_ess_xlsx_cvr(
         reconciled_vs_official=reconciled_vs_official,
     )
     frames: list[pd.DataFrame] = []
-    for sname, csv_lines, vfmt in loaded_sheets:
+    for sname, csv_lines, vfmt, head_df in loaded_sheets:
         if has_dominion_4row_sheet and vfmt != "dominion_xlsx_4row":
             continue
         if vfmt == "dominion_xlsx_4row":
@@ -4234,7 +4230,11 @@ def aggregate_ess_xlsx_cvr(
             try:
                 part = (
                     aggregate_ess_flat_csv(
-                        csv_lines, **kw, header_merge_spans=sheet_merges.get(sname)
+                        csv_lines,
+                        **kw,
+                        header_merge_spans=remap_merges_for_nonblank_rows(
+                            head_df, sheet_merges.get(sname, {})
+                        ),
                     )
                     if vfmt == "ess_cvr_csv"
                     else aggregate_cvr_delimited_lines(csv_lines, **kw)
