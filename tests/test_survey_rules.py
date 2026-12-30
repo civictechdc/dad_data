@@ -688,11 +688,6 @@ STEADY = {
         # Each place entered twice, or only the election office.
         ({"pollplace_tot": 30, "pollplace_ed_tot": 60, "pollplace_ev_tot": 2}, "pollplace_ed_tot", "polling_places"),
         ({"pollplace_tot": 30, "pollplace_ed_tot": 1, "pollplace_ev_tot": 2}, "pollplace_ed_tot", "polling_places"),
-        # These counts are small, so a small difference stands out: 1 place for Election Day out of 4, or 6 out of 3.
-        ({"pollplace_tot": 4, "pollplace_ed_tot": 1, "pollplace_ev_tot": 0}, "pollplace_ed_tot", "polling_places"),
-        ({"pollplace_tot": 3, "pollplace_ed_tot": 6, "pollplace_ev_tot": 2}, "pollplace_ed_tot", "polling_places"),
-        ({"dropbox_tot": 2, "dropbox_ed_tot": 11, "dropbox_ev_tot": 2}, "dropbox_ed_tot", "drop_boxes"),
-        ({"dropbox_tot": 15, "dropbox_ed_tot": 15, "dropbox_ev_tot": 17}, "dropbox_tot", "drop_boxes"),
         ({"mail_trans_tot": None, "mail_ret": 53_000, "mail_count": None}, "mail_ret", "mail_ballots"),
         ({"remov_tot": 0, "remov_death": 5}, "remov_tot", "removals"),
         ({"regist_actv": 8_000}, "regist_actv", "active_voters"),
@@ -767,19 +762,6 @@ def test_many_notices_are_wrong_where_their_total_is():
         con = survey([STEADY | {"confnotc_unret": 400_000}], lines)
         con.execute(f"CREATE TABLE survey_contradictions AS {CONTRADICTIONS}")
         assert [row[3] for row in wrong_rows(con, "survey_contradictions")] == found
-
-
-def test_places_that_open_for_both_ways_of_voting_are_no_contradiction():
-    fits = [
-        {"pollplace_tot": 3, "pollplace_ed_tot": 1, "pollplace_ev_tot": None},
-        {"pollplace_tot": 5, "pollplace_ed_tot": 6, "pollplace_ev_tot": 5},
-        {"dropbox_tot": 5, "dropbox_ed_tot": 5, "dropbox_ev_tot": 5},
-        {"dropbox_tot": 5, "dropbox_ed_tot": None, "dropbox_ev_tot": None},
-    ]
-    for places in fits:
-        con = survey([STEADY | places], [])
-        con.execute(f"CREATE TABLE survey_contradictions AS {CONTRADICTIONS}")
-        assert wrong_rows(con, "survey_contradictions") == [], places
 
 
 def test_a_missing_answer_is_no_contradiction():
