@@ -127,7 +127,9 @@ def test_a_repeated_row_is_not_taken_for_an_exchanged_one():
             repeated = "number for number" in evidence[row["erratum_id"]]
             assert repeated == (row["cause"] in {"copied", "old_year"}), row["erratum_id"]
         if row["cause"] == "old_year":
-            assert re.search(r"an earlier survey|filed for \d{4}", evidence[row["erratum_id"]]), row["erratum_id"]
+            assert re.search(r"an earlier survey|filed for \d{4}", evidence[row["erratum_id"]]), (
+                row["erratum_id"]
+            )
 
 
 def test_each_correction_says_what_to_do_and_where():
