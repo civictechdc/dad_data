@@ -1,7 +1,7 @@
 import { auditabilityFor, auditabilityForFinding, byStateYear, indexAuditability, INVENTORY_COLUMNS, loadAuditabilityInputs, MART5_COLUMNS, MART5_OPTIONAL_COLUMNS } from './auditability.js';
 import { MART7_BASE_COLUMNS, MART7_FJC_OPTIONAL_COLUMNS } from './bench-context.js';
 import { buildStateReportingSummary } from './reporting.js';
-import { COUNT_WORDS, erratumAppliesTo, hasExcludedLocalAnswers, heldBackForCounty, heldBackForOffice, heldBackForTown, isOnPlacePages, listOf, partialAnswersNote, reasonsFor, withRatesOfState, wrongCounts, wrongInState, type HeldBack, type HeldCount, type OfficialCounts } from './held-back.js';
+import { COUNT_WORDS, erratumAppliesTo, hasExcludedLocalAnswers, heldBackForCounty, heldBackForOffice, heldBackForTown, isOnPlacePages, listOf, officeCode, partialAnswersNote, reasonsFor, withRatesOfState, wrongCounts, wrongInState, type HeldBack, type HeldCount, type OfficialCounts } from './held-back.js';
 import { extractRegistryMetrics, REGISTRY_COLUMNS, registryLocalContextFacts, registryPartialFeedWarning } from './registry-context.js';
 import { countMissingReason, earliestSameDayRegistrationRule, isNoRegistrationRule, partialNote, showCount, showMetric, shownTotals, whyMissing, workersWorkedOut } from './missing.js';
 import { allTableCorrectionSummaries } from './table-corrections-meta.js';
@@ -523,9 +523,9 @@ export function readOffices(
     if (!year || !stateAbbr) return [];
     const inCounty = normalizeFips(r.county_fips) || null;
     const name = str(r.Jurisdiction_Name);
-    const code = str(r.FIPSCode) || (inCounty ?? '');
+    const code = officeCode(r.FIPSCode, inCounty ?? '');
     const townCounty = townCounties.get(`${year}:${stateAbbr}:${code}`);
-    const { official, ...wrong } = heldBackForOffice(year, stateAbbr, str(r.FIPSCode) || name, townCounty);
+    const { official, ...wrong } = heldBackForOffice(year, stateAbbr, officeCode(r.FIPSCode, name), townCounty);
     const surveyRow = officeRow(r);
     const survey = readCounts(r, codes.get(surveyRow));
     const notApplicable = new Set<Count>(survey.notApplicable ?? []);
@@ -567,7 +567,7 @@ export function readOffices(
       size: counts.registered ?? counts.ballots ?? 0,
     };
     // Offices without a code of their own have their county's in `code`, so those go by name.
-    const id = `${stateAbbr}:${str(r.FIPSCode) || name}`;
+    const id = `${stateAbbr}:${officeCode(r.FIPSCode, name)}`;
     let idList = sameOffice.get(id);
     if (!idList) {
       idList = [];

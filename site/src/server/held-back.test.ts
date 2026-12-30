@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { computeStateMetric, getMetricFromCounty, getMetricFromVcu } from './core-store.js';
-import { getAllStatesSummary, getCoreStore, getCountyDetail, getDistrictDetail, getExploreData, getStateDetail, getTownDetail } from './data-service.js';
+import { getAllStatesSummary, getCoreStore, getCountyDetail, getDistrictDetail, getExploreData, getStateDetail, getTownDetail, readOffices } from './data-service.js';
 import { INCONSISTENT, splitMark } from '../inconsistent.js';
 import { loadChanges, mergeChanges, unansweredCounts } from './changed-numbers.js';
 import type { StateMeasureCompare } from './types.js';
 import { describe, loadUnusual, notInSummary, ofOffice, tellUnusual } from './unusual-numbers.js';
 import { filesNamed } from './compared.js';
 import { evidenceFor, evidenceInBrief } from './erratum-parts.js';
-import { COUNT_WORDS, hasExcludedLocalAnswers, HELD_BACK, heldBackForCounty, heldBackForOffice, heldBackForState, heldBackForTown, unexplainedInState, withRatesOfState, type HeldCount } from './held-back.js';
+import { COUNT_WORDS, hasExcludedLocalAnswers, HELD_BACK, heldBackForCounty, heldBackForOffice, heldBackForState, heldBackForTown, officeCode, unexplainedInState, withRatesOfState, type HeldCount } from './held-back.js';
 import { kindOf, officeRow, type Missing } from './offices.js';
 import { loadCorrections, loadErrata, loadOptionalParquetTable } from './sources.js';
 
@@ -626,4 +626,35 @@ test('heldInCounty and heldInState match split county_total/state_total rows and
 
   // Split state_total row (MS 2014 Issaquena): early_voting stays in heldInState.
   assert.ok(heldBackForOffice(2014, 'MS', '2805500000', '28055').heldInState.has('early_voting'));
+});
+
+test('literal NA FIPSCode falls back to jurisdiction name without colliding across offices', () => {
+  for (const missing of ['', '   ', 'NA', ' na ', null, undefined]) {
+    assert.equal(officeCode(missing, 'BROWN COUNTY'), 'BROWN COUNTY');
+  }
+  assert.equal(officeCode('5500900000', 'BROWN COUNTY'), '5500900000');
+
+  // All 18 NA-FIPS rows in answers/assets/corrections.csv must key by jurisdiction name, never 'NA'.
+  // WI_2008_SOURCES_DO_NOT_FIT_ALL_FORMS splits across multiple rules because columns differ per county.
+  const wiOffices = HELD_BACK.filter((r) => r.erratumId === 'WI_2008_SOURCES_DO_NOT_FIT_ALL_FORMS').flatMap((r) => r.offices);
+  assert.ok(wiOffices.includes('BROWN COUNTY') && wiOffices.includes('DANE COUNTY'));
+  for (const rule of HELD_BACK) {
+    assert.equal(rule.offices.some((o) => o.trim().toUpperCase() === 'NA'), false, `${rule.erratumId} collided on NA`);
+  }
+  assert.equal(heldBackForOffice(2008, 'WI', 'NA').held.size, 0);
+
+  // readOffices preserves surveyRow YYYY|ST|NA|NAME while isolating code and sameOffice size history.
+  const rows = [
+    { eavs_row_id: '2008|WI|NA|BROWN COUNTY', Year: 2008, State_Abbr: 'WI', FIPSCode: 'NA', Jurisdiction_Name: 'BROWN COUNTY', county_fips: '55009', regist_tot: 150_000 },
+    { eavs_row_id: '2008|WI|NA|DANE COUNTY', Year: 2008, State_Abbr: 'WI', FIPSCode: 'NA', Jurisdiction_Name: 'DANE COUNTY', county_fips: '55025', regist_tot: 300_000 },
+    { eavs_row_id: '2010|WI|NA|BROWN COUNTY', Year: 2010, State_Abbr: 'WI', FIPSCode: 'NA', Jurisdiction_Name: 'BROWN COUNTY', county_fips: '55009', regist_tot: null },
+    { eavs_row_id: '2010|WI|NA|DANE COUNTY', Year: 2010, State_Abbr: 'WI', FIPSCode: 'NA', Jurisdiction_Name: 'DANE COUNTY', county_fips: '55025', regist_tot: 310_000 },
+  ];
+  const parsed = readOffices(rows, new Map(), []);
+  assert.deepEqual(parsed.map((o) => o.surveyRow), rows.map((r) => r.eavs_row_id));
+  assert.deepEqual(parsed.map((o) => o.code), ['55009', '55025', '55009', '55025']);
+  const brown2010 = parsed.find((o) => o.surveyRow === '2010|WI|NA|BROWN COUNTY')!;
+  const dane2010 = parsed.find((o) => o.surveyRow === '2010|WI|NA|DANE COUNTY')!;
+  assert.equal(brown2010.size, 150_000, 'Brown 2010 inherits Brown 2008, never Dane');
+  assert.equal(dane2010.size, 310_000);
 });

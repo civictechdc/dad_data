@@ -1,5 +1,6 @@
 // Office-to-county lookup and cross-election county matching for the address-check comparison.
 import { normalizeFips, str } from './core-store.js';
+import { officeCode } from './held-back.js';
 
 /** What became of a notice, apart from nobody replying (`confnotc_unret`) and the post office sending it back (`confnotc_udeliv`). */
 const OTHER_OUTCOMES = [
@@ -23,9 +24,9 @@ export function unansweredNotices(field: (name: (typeof TRACKED_NOTICE_FIELDS)[n
   return accounted >= (field('confnotc_tot') ?? Infinity) ? nobody : null;
 }
 
-/** Key an office by year, state, FIPS code, and uppercased name so shared codes never collide. */
+/** Key an office by year, state, FIPS code (treating 'NA' as empty), and uppercased name so shared codes never collide. */
 export const officeCountyKey = (year: number | string, stateAbbr: string, fips: string, name: string): string =>
-  `${year}:${stateAbbr.trim().toUpperCase()}:${fips.trim()}:${name.trim().toUpperCase()}`;
+  `${year}:${stateAbbr.trim().toUpperCase()}:${officeCode(fips, '')}:${name.trim().toUpperCase()}`;
 
 /** Resolve 2020/2024 row corrections carrying a 5-digit county FIPS (incl. CT planning regions). */
 export function buildOfficeCountyMap(corrections: readonly Record<string, string>[]): Map<string, string> {

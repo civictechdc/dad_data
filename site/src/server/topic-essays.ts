@@ -331,7 +331,11 @@ export async function buildTopicVoterRollEssayInput(
   const officeCounty = new Map<string, string>();
   for (const offices of store.officesByStateYear.values()) {
     for (const o of offices) {
-      if (o.countyFips) officeCounty.set(officeCountyKey(o.year, o.stateAbbr, o.code, o.name), o.countyFips);
+      if (o.countyFips) {
+        officeCounty.set(officeCountyKey(o.year, o.stateAbbr, o.code, o.name), o.countyFips);
+        const fallback = officeCountyKey(o.year, o.stateAbbr, '', o.name);
+        if (o.code === o.countyFips && !officeCounty.has(fallback)) officeCounty.set(fallback, o.countyFips);
+      }
     }
   }
   const agg = new Map<string, {

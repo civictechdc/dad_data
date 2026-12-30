@@ -150,15 +150,20 @@ export function formatFileSize(bytes: number): string {
   return `${Math.max(1, Math.round(bytes / 1000))} KB`;
 }
 
+const PRIVACY_WARNING = /under 11|fewer than 11|hidden|protects? privacy|for privacy|Confidential/i;
 const CRITICAL_WARNING =
-  /BISG|BIRDiE|under 11|hidden|never add|cybersecurity score|website security|not enacted law|court context only|not (?:statistical-)?model|Confidential|Don't compare 2024|guessed from names|D\.C\. isn't included/i;
+  /BISG|BIRDiE|never add|cybersecurity score|website security|not enacted law|court context only|not (?:statistical-)?model|Don't compare 2024|guessed from names|D\.C\. isn't included|territories (?:aren't|are not) (?:included|covered)|delegate districts in the territories/i;
 
-/** Keeps the first plain-English caveat plus critical privacy and methodology warnings visible on cards. */
+/** Keeps the first plain-English caveat, prioritizing privacy/suppression notices before other critical caveats. */
 function cardWarnings(warnings: string[]): { shown: string[]; more: number } {
   if (warnings.length === 0) return { shown: [], more: 0 };
   const shown = [warnings[0]!];
-  for (const w of warnings.slice(1)) {
-    if (CRITICAL_WARNING.test(w)) shown.push(w);
+  const rest = warnings.slice(1);
+  for (const pattern of [PRIVACY_WARNING, CRITICAL_WARNING]) {
+    for (const w of rest) {
+      if (shown.length === 3) break;
+      if (pattern.test(w) && !shown.includes(w)) shown.push(w);
+    }
     if (shown.length === 3) break;
   }
   return { shown, more: Math.max(0, warnings.length - shown.length) };
