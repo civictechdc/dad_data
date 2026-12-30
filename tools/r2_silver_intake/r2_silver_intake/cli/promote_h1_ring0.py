@@ -560,41 +560,34 @@ def _default_cvr_reparse_fn(
     local_corpora_root: Path | None,
     client: R2Client | None,
 ) -> bool:
-    """Lazily clean ``Unnamed:*`` columns/sentinel labels on CVRs without loading clean files."""
+    """Fail closed when a CVR Parquet still contains ``Unnamed:*`` columns or label values."""
     pf = pq.ParquetFile(tmp_pq)
     schema_cols = list(pf.schema_arrow.names)
-    unnamed_cols = [c for c in schema_cols if re.match(r"^unnamed:\s*\d+$", str(c).strip(), re.I)]
-    cvr_label_cols = [
+    bad = [f"col:{c}" for c in schema_cols if re.match(r"^unnamed:\s*\d+$", str(c).strip(), re.I)]
+    label_cols = [
         c for c in ("contest_name", "selection_name", "precinct_name") if c in schema_cols
     ]
-    has_unnamed_vals = False
-    if cvr_label_cols and not unnamed_cols:
-        for batch in pf.iter_batches(columns=cvr_label_cols, batch_size=65_536):
-            for c_idx in range(len(cvr_label_cols)):
-                arr = batch.column(c_idx)
-                if not _is_string_like_arrow_type(arr.type):
+    bad_val_cols: set[str] = set()
+    if label_cols:
+        for batch in pf.iter_batches(columns=label_cols, batch_size=65_536):
+            for idx, col in enumerate(label_cols):
+                if col in bad_val_cols or not _is_string_like_arrow_type(batch.column(idx).type):
                     continue
                 if bool(
-                    _arrow_str_array_to_pandas(arr)
+                    _arrow_str_array_to_pandas(batch.column(idx))
                     .astype(str)
-                    .str.match(r"^Unnamed:\s*\d+$", na=False)
+                    .str.match(r"^unnamed:\s*\d+$", case=False, na=False)
                     .any()
                 ):
-                    has_unnamed_vals = True
-                    break
-            if has_unnamed_vals:
-                break
-    if not unnamed_cols and not has_unnamed_vals:
-        return False
-    repaired_df = pd.read_parquet(tmp_pq)
-    if unnamed_cols:
-        repaired_df = repaired_df.drop(columns=unnamed_cols)
-    for c in cvr_label_cols:
-        mask = repaired_df[c].astype(str).str.match(r"^Unnamed:\s*\d+$", na=False)
-        if bool(mask.any()):
-            repaired_df.loc[mask, c] = None
-    write_parquet_atomic(repaired_df, tmp_pq)
-    return True
+                    bad_val_cols.add(col)
+    bad.extend(f"values:{c}" for c in label_cols if c in bad_val_cols)
+    if bad:
+        raise ValueError(
+            f"cvr_unnamed_requires_source_reparse: {silver_r2_key} ({', '.join(bad)}); "
+            "re-parse raw ES&S CVR source with multi-vote header forward-fill instead of "
+            "nulling labels."
+        )
+    return False
 
 
 def _default_geojson_reparse_fn(
@@ -691,7 +684,7 @@ def _attempt_reparse_repair(
     - FL DOS 19-col & NYC EDLevel 22-col synthetic headerless column renames (falling through
       to subtotal stripping so both defects are fixed in one pass)
     - Tabular subtotal row stripping across all detected subtotal columns (``key_col=sub_col``)
-    - CVR ``Unnamed:*`` repair hook (custom callback or lazy schema/batch cleanup)
+    - CVR ``Unnamed:*`` fail-closed check (never silently nulls labels; routes to ``needs_reparse``)
     - GeoJSON CRS re-projection repair hook (custom callback or DuckDB Spatial on raw source)
     """
     pf = pq.ParquetFile(tmp_pq)
@@ -1841,28 +1834,47 @@ def _evaluate_one_enclave_artifact(
                 "ssn_columns": ssn_cols[:10],
             }
 
+        def _needs_reparse(reason: str, detail: Any) -> dict[str, Any]:
+            return {
+                "status": "needs_reparse",
+                "enclave_r2_key": silver_r2_key,
+                "family": family,
+                "row_count": num_rows,
+                "parquet_sha256": actual_sha,
+                "raw_r2_keys": raw_r2_keys,
+                "reason": reason,
+                "detail": detail,
+            }
+
         # Optional deterministic --repair-reparse pass (FL-19/NYC-22 headers, subtotal stripping,
-        # CVR Unnamed:* cleanup, GeoJSON CRS reparse hook).
+        # CVR Unnamed:* fail-closed check, GeoJSON CRS reparse hook).
         orig_enclave_sha = actual_sha
         reparse_repair_tag = ""
         repaired_conservation: dict[str, Any] | None = None
         if repair_reparse:
-            did_repair, repair_tag, repair_cons = _attempt_reparse_repair(
-                tmp_pq,
-                family=family,
-                silver_r2_key=silver_r2_key,
-                raw_r2_keys=raw_r2_keys,
-                source_group=source_group,
-                local_corpora_root=local_corpora_root,
-                client=client,
-                prior_conservation=(
-                    enclave_receipt.get("conservation")
-                    if isinstance(enclave_receipt, Mapping)
-                    else None
-                ),
-                cvr_reparse_fn=cvr_reparse_fn,
-                geojson_reparse_fn=geojson_reparse_fn,
-            )
+            try:
+                did_repair, repair_tag, repair_cons = _attempt_reparse_repair(
+                    tmp_pq,
+                    family=family,
+                    silver_r2_key=silver_r2_key,
+                    raw_r2_keys=raw_r2_keys,
+                    source_group=source_group,
+                    local_corpora_root=local_corpora_root,
+                    client=client,
+                    prior_conservation=(
+                        enclave_receipt.get("conservation")
+                        if isinstance(enclave_receipt, Mapping)
+                        else None
+                    ),
+                    cvr_reparse_fn=cvr_reparse_fn,
+                    geojson_reparse_fn=geojson_reparse_fn,
+                )
+            except ValueError as exc:
+                if not str(exc).startswith("cvr_unnamed_requires_source_reparse:"):
+                    raise
+                return _needs_reparse(
+                    "cvr_unnamed_requires_source_reparse", _redact_private_detail(str(exc))
+                )
             if did_repair:
                 reparse_repair_tag = repair_tag
                 repaired_conservation = repair_cons
@@ -1915,17 +1927,7 @@ def _evaluate_one_enclave_artifact(
             sample_rows=sample_rows,
         )
         if reparse_hit is not None:
-            reparse_reason, reparse_detail = reparse_hit
-            return {
-                "status": "needs_reparse",
-                "enclave_r2_key": silver_r2_key,
-                "family": family,
-                "row_count": num_rows,
-                "parquet_sha256": actual_sha,
-                "raw_r2_keys": raw_r2_keys,
-                "reason": reparse_reason,
-                "detail": reparse_detail,
-            }
+            return _needs_reparse(*reparse_hit)
 
         # Detect legitimate non-finance 1k Socrata / 2k ArcGIS caps for source_gaps tagging.
         gap_record = _detect_truncation_cap_gap(
@@ -1963,16 +1965,9 @@ def _evaluate_one_enclave_artifact(
                 extra_meta_updates=repair_extra,
             )
         except ValueError as exc:
-            return {
-                "status": "needs_reparse",
-                "enclave_r2_key": silver_r2_key,
-                "family": family,
-                "row_count": num_rows,
-                "parquet_sha256": actual_sha,
-                "raw_r2_keys": raw_r2_keys,
-                "reason": "ring0_receipt_sanitization_failed",
-                "detail": _redact_private_detail(str(exc)),
-            }
+            return _needs_reparse(
+                "ring0_receipt_sanitization_failed", _redact_private_detail(str(exc))
+            )
 
         try:
             audit_res = audit_silver_directory(
@@ -1986,22 +1981,16 @@ def _evaluate_one_enclave_artifact(
             dest_pq = out_stage / ring0_r2_key
             dest_pq.unlink(missing_ok=True)
             receipt_path_for(dest_pq).unlink(missing_ok=True)
-            return {
-                "status": "needs_reparse",
-                "enclave_r2_key": silver_r2_key,
-                "family": family,
-                "row_count": num_rows,
-                "parquet_sha256": actual_sha,
-                "raw_r2_keys": raw_r2_keys,
-                "reason": "parquet_data_private_path_leak",
-                "detail": _redact_private_detail(
+            return _needs_reparse(
+                "parquet_data_private_path_leak",
+                _redact_private_detail(
                     str(exc),
                     fallback=(
                         "Parquet data or audit payload contained a forbidden private path "
                         "or secret token (redacted)."
                     ),
                 ),
-            }
+            )
         if audit_res["verdict"] != "PASS" or int(audit_res["p0_failure_count"]) != 0:
             p0_list = list(audit_res.get("p0_failures") or [])
             gates = {str(f.get("gate") or "") for f in p0_list}
@@ -2020,16 +2009,7 @@ def _evaluate_one_enclave_artifact(
                     "excluded_reason": excl_reason,
                     "detail": p0_list[:5],
                 }
-            return {
-                "status": "needs_reparse",
-                "enclave_r2_key": silver_r2_key,
-                "family": family,
-                "row_count": num_rows,
-                "parquet_sha256": actual_sha,
-                "raw_r2_keys": raw_r2_keys,
-                "reason": "audit_public_p0_failure",
-                "detail": p0_list[:5],
-            }
+            return _needs_reparse("audit_public_p0_failure", p0_list[:5])
 
         # Verified Ring-0 clean! Copy Parquet + sanitized receipt into out_stage.
         dest_pq = out_stage / ring0_r2_key
@@ -3159,7 +3139,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help=(
             "Apply deterministic repairs (FL-19/NYC-22 headers, subtotal stripping, "
-            "CVR Unnamed:* cleanup) before public P0 audit gating."
+            "CVR Unnamed:* fail-closed check) before public P0 audit gating."
         ),
     )
 

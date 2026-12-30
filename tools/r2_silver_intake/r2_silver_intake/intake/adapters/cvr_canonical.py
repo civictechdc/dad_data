@@ -55,6 +55,7 @@ from r2_silver_intake.intake.adapters.cvr_vendor_fixes import (
     UnsafeElectionMember,
     ess_contest_columns,
     ess_header_index,
+    extract_xlsx_header_merges,
     guarded_xml_root,
     has_dominion_meta_header,
     is_continuation_header,
@@ -62,6 +63,7 @@ from r2_silver_intake.intake.adapters.cvr_vendor_fixes import (
     read_election_member,
     reject_incomplete_dominion,
     standard_dominion_header,
+    trim_trailing_blank_xlsx_columns,
     xml_contest_votes,
     xml_tag,
 )
@@ -3005,6 +3007,7 @@ def aggregate_ess_flat_csv(
     election_label: str = "",
     delimiter: str = "",
     reconciled_vs_official: bool = False,
+    header_merge_spans: Mapping[int, Mapping[int, int]] | None = None,
 ) -> pd.DataFrame:
     """Stream-aggregate an ES&S flat CVR CSV/TSV export (1 row/ballot, 1 col/contest)."""
     is_seq = isinstance(lines, Sequence)
@@ -3064,7 +3067,13 @@ def aggregate_ess_flat_csv(
         None,
     )
 
-    contest_cols = list(ess_contest_columns(header, is_cvr_meta_column))
+    contest_cols = list(
+        ess_contest_columns(
+            header,
+            is_cvr_meta_column,
+            merge_spans=header_merge_spans.get(hdr_idx) if header_merge_spans else None,
+        )
+    )
     if not contest_cols:
         return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
 
@@ -4155,18 +4164,6 @@ def _sheet_is_non_cvr_summary(csv_lines: Sequence[str], *, sheet_name: str = "")
     return False
 
 
-def _trim_trailing_blank_xlsx_columns(df: pd.DataFrame) -> pd.DataFrame:
-    """Drop trailing columns whose header AND values are completely blank (e.g. Milwaukee)."""
-    out = df
-    while out.shape[1] > 1:
-        col_vals = out.iloc[:, -1].fillna("").astype(str).str.strip()
-        if col_vals.eq("").all():
-            out = out.iloc[:, :-1]
-        else:
-            break
-    return out
-
-
 def aggregate_ess_xlsx_cvr(
     path: Path,
     *,
@@ -4193,7 +4190,7 @@ def aggregate_ess_xlsx_cvr(
         df = read_excel_calamine(path, sheet_name=sname, header=None, dtype=str)
         if df.empty:
             continue
-        df = _trim_trailing_blank_xlsx_columns(df)
+        df = trim_trailing_blank_xlsx_columns(df)
         buf = io.StringIO()
         df.fillna("").replace(r"[\r\n]+", " ", regex=True).to_csv(buf, index=False, header=False)
         csv_lines = buf.getvalue().splitlines(keepends=True)
@@ -4210,35 +4207,37 @@ def aggregate_ess_xlsx_cvr(
                 continue
             loaded_sheets.append((sname, csv_lines, vfmt))
 
+    sheet_merges = (
+        extract_xlsx_header_merges(path)
+        if not has_dominion_4row_sheet and any(v == "ess_cvr_csv" for _, _, v in loaded_sheets)
+        else {}
+    )
+    kw: dict[str, Any] = dict(
+        source_r2_key=source_r2_key,
+        source_sha256=source_sha256,
+        source_trust=source_trust,
+        jurisdiction_name=jurisdiction_name,
+        election_label=election_label,
+        delimiter=",",
+        reconciled_vs_official=reconciled_vs_official,
+    )
     frames: list[pd.DataFrame] = []
-    for _sname, csv_lines, vfmt in loaded_sheets:
+    for sname, csv_lines, vfmt in loaded_sheets:
         if has_dominion_4row_sheet and vfmt != "dominion_xlsx_4row":
             continue
         if vfmt == "dominion_xlsx_4row":
-            part = aggregate_dominion_4row_csv(
-                csv_lines,
-                source_r2_key=source_r2_key,
-                source_sha256=source_sha256,
-                source_trust=source_trust,
-                jurisdiction_name=jurisdiction_name,
-                election_label=election_label,
-                delimiter=",",
-                reconciled_vs_official=reconciled_vs_official,
-            )
+            part = aggregate_dominion_4row_csv(csv_lines, **kw)
             if not part.empty:
                 part["vendor_format"] = "dominion_xlsx_4row"
                 frames.append(part)
         else:
             try:
-                part = aggregate_cvr_delimited_lines(
-                    csv_lines,
-                    source_r2_key=source_r2_key,
-                    source_sha256=source_sha256,
-                    source_trust=source_trust,
-                    jurisdiction_name=jurisdiction_name,
-                    election_label=election_label,
-                    delimiter=",",
-                    reconciled_vs_official=reconciled_vs_official,
+                part = (
+                    aggregate_ess_flat_csv(
+                        csv_lines, **kw, header_merge_spans=sheet_merges.get(sname)
+                    )
+                    if vfmt == "ess_cvr_csv"
+                    else aggregate_cvr_delimited_lines(csv_lines, **kw)
                 )
             except ValueError:
                 continue
