@@ -34,7 +34,6 @@ import urllib.error
 
 import pandas as pd
 import pyarrow as pa
-import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
 from r2_silver_intake.cli import (
@@ -52,11 +51,14 @@ from r2_silver_intake.cli._runner_common import (
 )
 from r2_silver_intake.cli.audit_silver_outputs import (
     _contains_silver_private,
-    _is_derived_count_column,
     _is_headerless_data_as_header,
     _is_string_like_arrow_type,
-    _small_cell_mask_and_array,
     audit_silver_directory,
+)
+from r2_silver_intake.cli.k11_disclosure_audit import (
+    DEFAULT_K11_MAX_SCAN_BYTES,
+    DEFAULT_K11_THRESHOLD,
+    audit_k11_small_cell_disclosure,
 )
 from r2_silver_intake.cli.normalize_r2_silver import _PROVENANCE_COLS
 from r2_silver_intake.cli.probe_r2_archive import resolve_local_asset_path
@@ -98,8 +100,6 @@ H1_NEEDS_REPARSE_SCHEMA_VERSION = "eavs_h1_needs_reparse.v1"
 DEFAULT_SUBTOTAL_SCAN_ROWS = 100_000
 DEFAULT_PROMOTE_SAMPLE_ROWS = 500
 DEFAULT_INDEX_SAMPLE_ROWS = 200
-DEFAULT_K11_THRESHOLD = 11
-DEFAULT_K11_MAX_SCAN_BYTES = 200 * 1024 * 1024
 DEFAULT_COMPACT_MAX_BYTES = 180 * 1024 * 1024
 DEFAULT_RECEIPT_MAX_BYTES = 512 * 1024
 _R2_URL_RE = re.compile(r"^r2://[^/]+/(.+)$")
@@ -171,7 +171,6 @@ _PUBLIC_FORBIDDEN_EXCLUDED_TOKENS: tuple[str, ...] = (
     ENCLAVE_CLASSIFICATION.lower(),
     "private_enclave_restricted",
 )
-_PURE_NUMERIC_STR_RE = re.compile(r"^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$")
 
 
 class _EnclaveParquetDownloadError(RuntimeError):
@@ -2269,95 +2268,15 @@ def _check_k11_small_cell_disclosure(
     max_scan_bytes: int | None = None,
     require_verifiable_counts: bool = False,
 ) -> tuple[bool, str, dict[str, Any]]:
-    """Fail-closed ``k >= 11`` small-cell scan reusing ``audit_silver_outputs`` helpers."""
+    """Delegate ``k >= 11`` disclosure audit (direct, strata, remainders, rounded rates)."""
     eff_max_bytes = DEFAULT_K11_MAX_SCAN_BYTES if max_scan_bytes is None else max_scan_bytes
-    if parquet_bytes > eff_max_bytes:
-        return (
-            False,
-            "k11_disclosure_unverifiable_oversized",
-            {"parquet_bytes": parquet_bytes, "max_scan_bytes": eff_max_bytes},
-        )
-    num_rows = int(pf.metadata.num_rows)
-    col_names = list(pf.schema_arrow.names)
-    data_cols = [c for c in col_names if not c.startswith("_source_") and c not in _PROVENANCE_COLS]
-    count_cols = [
-        c for c in data_cols if _is_derived_count_column(c, pf.schema_arrow.field(c).type)
-    ]
-    string_count_cols = [
-        c
-        for c in data_cols
-        if _is_string_like_arrow_type(pf.schema_arrow.field(c).type)
-        and _is_derived_count_column(c, pa.float64())
-    ]
-
-    if num_rows <= 0 or (not count_cols and not string_count_cols):
-        if require_verifiable_counts:
-            return (
-                False,
-                "k11_no_verifiable_count_columns",
-                {"count_cols_checked": 0, "num_rows": num_rows},
-            )
-        return True, "", {"count_cols_checked": 0, "num_rows": num_rows}
-
-    leak_count = 0
-    leak_samples: list[dict[str, Any]] = []
-    if count_cols:
-        for batch in pf.iter_batches(columns=count_cols, batch_size=262_144):
-            for col_idx, col_name in enumerate(count_cols):
-                arr, mask = _small_cell_mask_and_array(batch.column(col_idx), threshold)
-                hit_count = int(pc.sum(mask).as_py() or 0)
-                if hit_count > 0:
-                    leak_count += hit_count
-                    if len(leak_samples) < 5:
-                        bad_vals = pc.filter(arr, mask).slice(0, 5 - len(leak_samples)).to_pylist()
-                        for v in bad_vals:
-                            leak_samples.append({"col": col_name, "value": v})
-
-    verified_string_cols: set[str] = set()
-    if string_count_cols:
-        for batch in pf.iter_batches(columns=string_count_cols, batch_size=262_144):
-            for col_idx, col_name in enumerate(string_count_cols):
-                arr = batch.column(col_idx)
-                if pa.types.is_dictionary(arr.type):
-                    arr = arr.dictionary_decode()
-                for raw_val in arr.to_pylist():
-                    if raw_val is None:
-                        continue
-                    cleaned = str(raw_val).strip().replace(",", "")
-                    if not cleaned or not _PURE_NUMERIC_STR_RE.match(cleaned):
-                        continue
-                    try:
-                        num_val = float(cleaned)
-                    except ValueError:
-                        continue
-                    verified_string_cols.add(col_name)
-                    if 0.0 < num_val < float(threshold):
-                        leak_count += 1
-                        if len(leak_samples) < 5:
-                            leak_samples.append({"col": col_name, "value": raw_val})
-
-    if leak_count > 0:
-        return (
-            False,
-            "small_cell_disclosure_below_k11",
-            {
-                "k_min_threshold": threshold,
-                "leak_count": leak_count,
-                "samples": leak_samples[:5],
-            },
-        )
-
-    total_checked = len(count_cols) + len(verified_string_cols)
-    if total_checked == 0:
-        if require_verifiable_counts:
-            return (
-                False,
-                "k11_no_verifiable_count_columns",
-                {"count_cols_checked": 0, "num_rows": num_rows},
-            )
-        return True, "", {"count_cols_checked": 0, "num_rows": num_rows}
-
-    return True, "", {"count_cols_checked": total_checked, "k_min_verified": threshold}
+    return audit_k11_small_cell_disclosure(
+        pf,
+        parquet_bytes=parquet_bytes,
+        threshold=threshold,
+        max_scan_bytes=eff_max_bytes,
+        require_verifiable_counts=require_verifiable_counts,
+    )
 
 
 def _parse_catalog_columns(raw: Any) -> list[str]:

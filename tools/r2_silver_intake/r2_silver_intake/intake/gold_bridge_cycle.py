@@ -150,10 +150,28 @@ def _parse_election_year_and_type(
 
     candidates = [t for t in (remap_cycle or "", election_label or "") if t.strip()]
     candidates.append(leaf)
-    if outer_dir:
-        candidates.append(outer_dir)
     if safe_member_leaf:
         candidates.append(safe_member_leaf)
+    if outer_dir:
+        kept_dirs = [
+            seg
+            for seg in outer_dir.split("/")
+            if seg
+            and (
+                year is None
+                or not (seg_years := _extract_valid_years(seg, max_year=eff_max))
+                or year in seg_years
+            )
+        ]
+        if kept_dirs:
+            candidates.append("/".join(kept_dirs))
+
+    state_ctx = f"{outer_dir} {leaf} {election_label}".lower().replace("_", " ").replace("-", " ")
+    is_mi_even_year = (
+        year is not None
+        and year % 2 == 0
+        and bool(re.search(r"(?:^|/|\s)(?:mi|michigan)(?:/|\s|$)", state_ctx))
+    )
 
     def _classify_type(txt: str) -> str:
         low = txt.lower().replace("_", " ").replace("-", " ")
@@ -193,13 +211,21 @@ def _parse_election_year_and_type(
         ):
             return "coordinated"
         if re.search(
-            r"\b(?:municipal|maymuni|muni|mayoral|city\s+election|spring\s+election)\b",
+            r"\b(?:municipal|maymuni|muni|mayoral|city\s+election|spring\s+election"
+            r"|regular\s+local(?:\s+election)?)\b",
             low,
         ):
             return "municipal"
+        if is_mi_even_year and (
+            re.search(r"\b(?:august|aug(?:20\d{2}|\d{2})?)\b", low)
+            or re.search(r"(?<!\d)20\d{2}\s+08\s+0[1-9](?!\d)", low)
+            or re.search(r"(?<!\d)20\d{2}080[1-9](?!\d)", low)
+            or re.search(r"(?<!\d)08\s+0[1-9]\s+20\d{2}(?!\d)", low)
+        ):
+            return "primary"
         # November date heuristics apply only when no explicit election type was stated.
         if (
-            re.search(r"\b(?:november|nov)\b|\bnov\d{2}\b", low)
+            re.search(r"\b(?:november|nov(?:20\d{2}|\d{2})?)\b", low)
             or re.search(r"20\d{2}\s+11\s+0[2-8]", low)
             or re.search(r"(?<!\d)20\d{2}11(?:0[1-9]|[12]\d|3[01])(?!\d)", low)
             or _MM_YY_GENERAL_RE.search(txt) is not None

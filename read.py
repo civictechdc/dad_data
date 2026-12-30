@@ -1197,6 +1197,7 @@ def request(address: str, read: dict) -> str:
     asked += [read.get("filters"), read["columns"]] if read.get("format") in PAGED else []
     asked += [read[setting] for setting in ("form", "totals") if setting in read]
     asked += [read["search"], search_words(read)] if "search" in read else []
+    asked += [read["mirror_key"]] if read.get("mirror_key") is not None else []
     return json.dumps(asked, sort_keys=True)
 
 
@@ -1332,7 +1333,15 @@ def fetch(address: str, read: dict, folder: Path, refresh: bool = False) -> tupl
     if "sha256" in read and (not isinstance(expected_sha, str) or not expected_sha):
         raise ValueError(f"{address}: invalid `sha256` pin {expected_sha!r}")
     mismatch = f"{address} is not the file that the contract's `sha256` names"
-    if refresh or "://" not in address or not record_file.exists() or not raw.exists():
+    stale_pin = (
+        not read.get("by_hand")
+        and "://" in address
+        and expected_sha is not None
+        and record_file.exists()
+        and raw.exists()
+        and json.loads(record_file.read_text()).get("sha256") != expected_sha
+    )
+    if refresh or stale_pin or "://" not in address or not record_file.exists() or not raw.exists():
         folder.mkdir(parents=True, exist_ok=True)
         if not read.get("by_hand") and expected_sha is not None:
             fd, tmp_name = tempfile.mkstemp(dir=folder, prefix=f".{key}.")
