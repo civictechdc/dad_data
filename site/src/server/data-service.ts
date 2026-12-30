@@ -626,6 +626,24 @@ function rejectWithTables(offices: readonly Office[], rates: TableRates | undefi
   }
 }
 
+/** A town's numbers, by the name that its office has for them. */
+const TOWN_NUMBERS = {
+  registeredVoters: 'registered', turnoutTotal: 'ballots', removTot: 'removed', removA12e: 'removedNotVoting', mailTrans: 'mailSent', mailRet: 'mailReturned', mailRej: 'mailRejected',
+} as const;
+
+/**
+ * The town table leaves marked numbers out. Where a mark was taken back after the last data release, the number is still
+ * blank there, with every rate that uses it. The survey table has it.
+ */
+function giveBackUnmarked(v: VcuJurisdictionRow, tables: TableRates, office: Office): void {
+  for (const [field, count] of Object.entries(TOWN_NUMBERS) as Array<[keyof typeof TOWN_NUMBERS, (typeof TOWN_NUMBERS)[keyof typeof TOWN_NUMBERS]]>) {
+    const kind = kindOf(count);
+    if (v[field] !== null || office[count] == null || office.held.has(kind)) continue;
+    v[field] = office[count];
+    for (const key of Object.keys(tables) as RateKey[]) if (tables[key] === null && RATES[key].uses.includes(kind)) delete tables[key];
+  }
+}
+
 /** Takes the wrong numbers off a town, and works its rates out from the rest. `ruledOut` has the rates that its own counts contradict. */
 function finishTown(v: VcuJurisdictionRow, tables: TableRates, ruledOut?: ReadonlySet<RateKey>): void {
   const official = v.heldBack?.official;
@@ -1261,6 +1279,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     const byCode = officeByCode.get(`${row.year}:${row.stateAbbr}:${code}`);
     // The survey gives some offices no code, so those go by name. Their rates stay as the town table has them.
     const office = byCode ?? officeByName.get(`${row.year}:${row.stateAbbr}:${row.jurisdictionName.toUpperCase()}`);
+    if (office) giveBackUnmarked(row, rates, office);
     finishTown(row, rates, office?.rejected);
     if (row.heldBack) row.heldBack = heldBackForTown(row.year, row.stateAbbr, row.canonicalGeoId, row.jurisdictionName, (kinds) => (office ? filedCounts([office], kinds) : {}));
     if (!office) return;
