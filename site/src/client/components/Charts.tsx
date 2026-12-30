@@ -11,6 +11,7 @@ import type {
 import { formatMeasureValue } from '../../server/analytics';
 import { chartHeight, labelFits, logTicks, rangeTicks, useChartWidth, zeroAxis } from '../chart-scale';
 import { SortableTable } from './SortableTable';
+import { percent } from '../../percent';
 
 /** A mark on an axis, with only the decimals that its step needs. */
 export function formatTick(v: number, unit: string): string {
@@ -663,9 +664,7 @@ export function StateTileMap({
                 {!bare && <td className="font-mono-data text-[12px] text-[var(--ink-muted)]">{s.statusLabel}</td>}
                 {!bare && (
                   <td className="font-mono-data">
-                    {s.reportingPct !== null && s.reportingPct !== undefined
-                      ? `${Math.round(s.reportingPct * 100)}%`
-                      : '—'}
+                    {s.reportingPct !== null && s.reportingPct !== undefined ? percent(s.reportingPct) : '—'}
                   </td>
                 )}
               </tr>

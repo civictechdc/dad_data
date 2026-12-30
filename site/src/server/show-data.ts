@@ -7,6 +7,7 @@ import { isSurvey, MISSING_LABEL } from './missing.js';
 import { capitalize } from './narrative.js';
 import { heldIn, isChecked, isRateKey, partOf, type Metric, type Missing, type Office } from './offices.js';
 import { coverageOf, partOfPlace, purgeRates, type Area, type Part, type Spread, type Unit } from './state-rate-math.js';
+import { percent } from '../percent.js';
 
 export interface DataLine {
   label: string;
@@ -15,8 +16,8 @@ export interface DataLine {
 
 const count = (n: number) => n.toLocaleString('en-US');
 /** Two decimals, because the ways to work out one rate can differ by less than a tenth of a point. */
-const exact = (share: number) => `${(share * 100).toFixed(2)}%`;
-const ofVoters = (share: number) => `${(share * 100).toFixed(1)}% of voters`;
+const exact = (share: number) => percent(share, 2);
+const ofVoters = (share: number) => `${percent(share, 1)} of voters`;
 
 /**
  * What an office's answer means for its voters, with the survey's code. A blank has none, so it never passes for a −99.

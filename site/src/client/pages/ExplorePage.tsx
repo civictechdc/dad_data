@@ -13,6 +13,7 @@ import { countyPath, statePath, townPath } from '../../places';
 import { nextSort } from '../sort';
 import { usePageTitle } from '../site';
 import { useLatest } from '../use-latest';
+import { percent } from '../../percent';
 
 /** The page of a place in the results, for the year on screen. */
 function pagePath(place: { id: string; stateAbbr: string; countyFips: string | null }, data: ExploreResponse): string {
@@ -531,7 +532,7 @@ export function ExplorePage({ initialData = null }: { initialData?: ExploreRespo
                                 {r.formattedRange ?? (r.zScore !== null ? `z = ${r.zScore.toFixed(2)}` : '—')}
                               </td>
                                 <td className="font-mono-data">
-                                  {r.reportingPct !== null ? `${Math.round(r.reportingPct * 100)}%` : '—'}
+                                  {r.reportingPct !== null ? percent(r.reportingPct) : '—'}
                                 </td>
                               </tr>
                             );

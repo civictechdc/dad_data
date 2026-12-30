@@ -1,4 +1,5 @@
 import type { MeasureUnit, PeerComparison, PeerStatus, QuantileSummary, WilsonCI } from './types.js';
+import { percent } from '../percent.js';
 
 export const MUNICIPALITY_EAVS_STATES = new Set(['CT', 'MA', 'ME', 'NH', 'RI', 'VT', 'WI']);
 export const STATISTICAL_COUNTY_ROLLUP_STATES = MUNICIPALITY_EAVS_STATES;
@@ -513,10 +514,8 @@ export function formatMeasureValue(
 ): string {
   if (value === null || !Number.isFinite(value)) return 'No number';
   switch (unit) {
-    case 'percent': {
-      const pct = value * 100;
-      return `${pct >= 10 ? pct.toFixed(1) : pct.toFixed(2)}%`;
-    }
+    case 'percent':
+      return percent(value, value * 100 >= 10 ? 1 : 2);
     case 'per1k':
       return `${value > 0 && value < 0.05 ? 'under 0.1' : value.toFixed(1)} per 1,000`;
     case 'minutes':
@@ -524,7 +523,7 @@ export function formatMeasureValue(
     case 'ratio':
       return `${Math.round(value).toLocaleString('en-US')}`;
     case 'score':
-      return `${Math.round(value * 100)}%`;
+      return percent(value);
     case 'per100k':
       return `${value > 0 && value < 0.05 ? 'under 0.1' : value.toFixed(1)} per 100,000`;
     case 'dollars':
@@ -679,7 +678,7 @@ export function formatWilsonCI(
   if (unit === 'per1k') {
     return `${(ci.low * 1000).toFixed(1)} – ${(ci.high * 1000).toFixed(1)} / 1,000`;
   }
-  return `${(ci.low * 100).toFixed(2)}% – ${(ci.high * 100).toFixed(2)}%`;
+  return `${percent(ci.low, 2)} – ${percent(ci.high, 2)}`;
 }
 
 const POLICY_NAME_LABELS: Record<string, string> = {

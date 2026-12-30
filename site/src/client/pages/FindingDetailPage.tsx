@@ -20,6 +20,7 @@ import {
   UnknownsBox,
 } from '../components/UiPrimitives';
 import { BandChart, BeforeAfterChart, StateMultiplesGrid } from '../components/Charts';
+import { percent } from '../../percent';
 
 const VERDICTS: Record<CheckVerdict, { label: string; bg: string; fg: string }> = {
   agrees: { label: 'Agrees', bg: 'var(--orange-soft)', fg: 'var(--orange-deep)' },
@@ -188,7 +189,7 @@ export function FindingDetailPage({
               <div>
                 <div className="eyebrow">Reporting score</div>
                 <div className="font-mono-data text-[20px] font-semibold text-[var(--ink)] mt-1">
-                  {finding.reportingScore !== null ? `${Math.round(finding.reportingScore * 100)}%` : 'Varies by state'}
+                  {finding.reportingScore !== null ? percent(finding.reportingScore) : 'Varies by state'}
                 </div>
                 <div className="font-mono-data text-[12px] text-[var(--ink-muted)]">
                   Share of the survey's main questions answered
