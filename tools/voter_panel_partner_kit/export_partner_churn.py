@@ -5,7 +5,7 @@ Designed to run completely offline inside a partner organization's firewall over
 voter files (L2, Catalist, TargetSmart, or in-state restricted extracts) with:
 - ZERO eavs_clc imports and ZERO outbound network calls.
 - Dependencies strictly limited to Python stdlib, ``duckdb``, ``pyarrow``, and the sibling files
-  ``validation.py`` and ``linkage_diagnostics.py``.
+  ``validation.py``, ``linkage_diagnostics.py``, and ``cross_snapshot_suppression.py``.
 - Vendored hardened camelCase/dotted PII column guard (matching companions/common.py).
 - Utah privacy-tier guardrail (MN2) excluding protected/at-risk/confidential voter records.
 - Independent 1D/2D aggregate Parquets with exact fixed-point primary + complementary
@@ -812,6 +812,7 @@ def compute_leak_proof_suppression(
     min_k: int = DEFAULT_MIN_CELL_K,
     protected_t0_counts: Mapping[str, int] | None = None,
     protected_t1_entrant_counts: Mapping[str, int] | None = None,
+    protected_margin_counts: Mapping[str, Mapping[str, int]] | None = None,
 ) -> SuppressionPlan:
     """Compute fixed-point primary + complementary k >= 11 suppression across all tables.
 
@@ -905,6 +906,12 @@ def compute_leak_proof_suppression(
 
     def _transition_lb(tk: tuple[str, str, str]) -> int:
         return max([1] + [len(td_by_slice[dim_name].get(tk, ())) for dim_name in td_by_slice])
+
+    xsnap = (
+        importlib.import_module("cross_snapshot_suppression")
+        if (protected_t0_counts or protected_t1_entrant_counts or protected_margin_counts)
+        else None
+    )
 
     # Monotone fixed-point iteration.
     changed = True
@@ -1000,105 +1007,22 @@ def compute_leak_proof_suppression(
                 else:
                     break
 
-        # Step 4b: Utah MN2 external-total & EAVS A1a registered sub-cohort differencing shield.
-        # When 1 <= n_prot < min_k, an adversary with external public total T_public OR EAVS A1a
-        # registered total T_reg (active + inactive, excluding historical REMOVED rows) observes
-        # R_reg_ext = T_reg - pub_sum_reg = r_h_reg + n_prot_reg, yielding upper bound
-        # n_prot_reg <= n_prot_reg + (r_h_reg - sum_lb_reg). Enforce len(hidden_reg) >= 1 AND
-        # (r_h_reg - sum_lb_reg) >= min_k over registered transitions (active_to_* + inactive_to_*).
-        # If no registered transitions exist or full suppression still has slack < min_k, add the
-        # county to blackout_t0_counties so all t0_panel rows (1D + 2D + pre-seeded zeros) are
-        # omitted on disk, preventing row-existence lower-bound leaks.
-        if protected_t0_counts:
-            for county in sorted(protected_t0_counts.keys()):
-                n_prot = int(protected_t0_counts.get(county, 0))
-                if not (1 <= n_prot < min_k):
-                    continue
-                if county in blackout_t0_counties:
-                    continue
-                grp_keys = t1_by_county_cohort.get((county, "t0_panel"), ())
-                reg_keys = [
-                    tk for tk in grp_keys if tk[2].startswith(("active_to_", "inactive_to_"))
-                ]
-                if not reg_keys:
-                    blackout_t0_counties.add(county)
-                    for tk in grp_keys:
-                        if _mark_t1(tk, "secondary_protected_margin"):
-                            changed = True
-                    continue
-                hidden_reg = [tk for tk in reg_keys if tk in t1_roles]
-                r_h_reg = sum(t1_counts[tk] for tk in hidden_reg)
-                sum_lb_reg = sum(_transition_lb(tk) for tk in hidden_reg)
-                while len(hidden_reg) == 0 or (r_h_reg - sum_lb_reg) < min_k:
-                    cands = sorted(
-                        (
-                            tk
-                            for tk in reg_keys
-                            if tk not in t1_roles and (t1_counts[tk] - _transition_lb(tk)) > 0
-                        ),
-                        key=lambda tk: (t1_counts[tk], tk),
-                    )
-                    if not cands:
-                        # Cannot guarantee registered slack >= min_k: omit all t0_panel rows
-                        # (1D + 2D + zeros) so sum_lb == 0 and no existence-oracle leak occurs.
-                        blackout_t0_counties.add(county)
-                        for tk in grp_keys:
-                            if _mark_t1(tk, "secondary_protected_margin"):
-                                changed = True
-                        break
-                    pick = cands[0]
-                    if _mark_t1(pick, "secondary_protected_margin"):
-                        hidden_reg.append(pick)
-                        r_h_reg += t1_counts[pick]
-                        sum_lb_reg += _transition_lb(pick)
-                        changed = True
-                    else:
-                        break
-
-        # Step 4c: Symmetric MN2 external-total differencing shield for t1_entrants.
-        # When 1 <= n_prot_t1_entrants < min_k, protect new_active / new_inactive entrant counts
-        # with the same hidden-slack >= min_k or cohort blackout guarantee used for t0_panel.
-        if protected_t1_entrant_counts:
-            for county in sorted(protected_t1_entrant_counts.keys()):
-                n_prot_e = int(protected_t1_entrant_counts.get(county, 0))
-                if not (1 <= n_prot_e < min_k):
-                    continue
-                if county in blackout_t1_entrant_counties:
-                    continue
-                grp_keys = t1_by_county_cohort.get((county, "t1_entrants"), ())
-                reg_keys = [tk for tk in grp_keys if tk[2] in ("new_active", "new_inactive")]
-                if not reg_keys:
-                    blackout_t1_entrant_counties.add(county)
-                    for tk in grp_keys:
-                        if _mark_t1(tk, "secondary_protected_margin"):
-                            changed = True
-                    continue
-                hidden_reg = [tk for tk in reg_keys if tk in t1_roles]
-                r_h_reg = sum(t1_counts[tk] for tk in hidden_reg)
-                sum_lb_reg = sum(_transition_lb(tk) for tk in hidden_reg)
-                while len(hidden_reg) == 0 or (r_h_reg - sum_lb_reg) < min_k:
-                    cands = sorted(
-                        (
-                            tk
-                            for tk in reg_keys
-                            if tk not in t1_roles and (t1_counts[tk] - _transition_lb(tk)) > 0
-                        ),
-                        key=lambda tk: (t1_counts[tk], tk),
-                    )
-                    if not cands:
-                        blackout_t1_entrant_counties.add(county)
-                        for tk in grp_keys:
-                            if _mark_t1(tk, "secondary_protected_margin"):
-                                changed = True
-                        break
-                    pick = cands[0]
-                    if _mark_t1(pick, "secondary_protected_margin"):
-                        hidden_reg.append(pick)
-                        r_h_reg += t1_counts[pick]
-                        sum_lb_reg += _transition_lb(pick)
-                        changed = True
-                    else:
-                        break
+        # Steps 4b/4c: Utah MN2 external-total & status-subcohort shielding (incl. 11+1 splits).
+        if xsnap is not None and xsnap.shield_protected_margins(
+            t1_by_county_cohort=t1_by_county_cohort,
+            t1_counts=t1_counts,
+            t1_roles=t1_roles,
+            suppressed_t0_totals=suppressed_t0_totals,
+            blackout_t0_counties=blackout_t0_counties,
+            blackout_t1_entrant_counties=blackout_t1_entrant_counties,
+            transition_lb=_transition_lb,
+            mark_t1=_mark_t1,
+            min_k=min_k,
+            protected_t0_counts=protected_t0_counts,
+            protected_t1_entrant_counts=protected_t1_entrant_counts,
+            protected_margin_counts=protected_margin_counts,
+        ):
+            changed = True
 
     return SuppressionPlan(
         t1_roles=t1_roles,
@@ -1479,6 +1403,8 @@ def export_partner_churn(
     splink_allow_duckdb_fallback: bool = False,
     duckdb_memory_limit: str = DEFAULT_DUCKDB_MEMORY_LIMIT,
     include_nc_temporary_as_active: bool = False,
+    _collect_input_out: list[Any] | None = None,
+    _plan_override: SuppressionPlan | None = None,
 ) -> PartnerExportResult:
     """Compute leak-proof k >= 11 county churn Parquets from two local voter snapshots."""
     st = validate_state_abbr(state_abbr)
@@ -1672,6 +1598,8 @@ def export_partner_churn(
                 match_counts = (exact, 0, exact)
             protected = diagnostics.protected_counts(con, pairs_sql)
             protected_t0_counts, protected_t1_entrant_counts, _ = protected
+            xsnap = importlib.import_module("cross_snapshot_suppression")
+            protected_margin_counts = xsnap.collect_protected_margin_counts(con, pairs_sql)
             hygiene = {snap: diagnostics.snapshot_counts(con, snap) for snap in ("t0", "t1")}
 
             # Drop any voter flagged protected/at-risk/confidential in EITHER snapshot (MN2).
@@ -1836,13 +1764,38 @@ def export_partner_churn(
             if emit_race:
                 td_counts["race"] = race_counts
 
-            plan = compute_leak_proof_suppression(
+            if _collect_input_out is not None:
+                _collect_input_out.append(
+                    xsnap.PartnerSnapshotInput(
+                        snapshot_t1_date=t1_date,
+                        t1_counts=t1_counts,
+                        td_counts=td_counts,
+                        county_t0_totals=county_t0_totals,
+                        protected_t0_counts=protected_t0_counts,
+                        protected_t1_entrant_counts=protected_t1_entrant_counts,
+                        protected_margin_counts=protected_margin_counts,
+                    )
+                )
+                return PartnerExportResult(
+                    Path(output_dir),
+                    {},
+                    {},
+                    {},
+                    {},
+                    {},
+                    emit_race,
+                    data_license,
+                    linkage_engine,
+                    effective_backend,
+                )
+            plan = _plan_override or compute_leak_proof_suppression(
                 t1_counts,
                 td_counts,
                 county_t0_totals,
                 min_k=min_cell_k,
                 protected_t0_counts=protected_t0_counts,
                 protected_t1_entrant_counts=protected_t1_entrant_counts,
+                protected_margin_counts=protected_margin_counts,
             )
 
             other_split = diagnostics.other_transition_split(
@@ -2112,6 +2065,9 @@ def export_partner_churn(
     )
 
 
+export_partner_churn._single_snapshot_suppress = compute_leak_proof_suppression  # type: ignore[attr-defined]
+
+
 def _build_arg_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         description=(
@@ -2119,12 +2075,18 @@ def _build_arg_parser() -> argparse.ArgumentParser:
             "county voter-roll churn Parquets, ODCS v3.2.0 contracts, and SHA-256 receipts."
         )
     )
-    p.add_argument("--snapshot-t0", type=Path, required=True, help="Local CSV/Parquet at t0.")
-    p.add_argument("--snapshot-t1", type=Path, required=True, help="Local CSV/Parquet at t1.")
-    p.add_argument("--output-dir", type=Path, required=True, help="Output directory for Parquets.")
-    p.add_argument("--state-abbr", type=str, required=True, help="2-letter state code (e.g. NC).")
-    p.add_argument("--t0-date", type=str, required=True, help="ISO snapshot t0 date (YYYY-MM-DD).")
-    p.add_argument("--t1-date", type=str, required=True, help="ISO snapshot t1 date (YYYY-MM-DD).")
+    p.add_argument(
+        "--series-manifest",
+        type=Path,
+        default=None,
+        help="JSON manifest for multi-snapshot (t0, t_i) series suppression.",
+    )
+    p.add_argument("--snapshot-t0", type=Path, default=None, help="Local CSV/Parquet at t0.")
+    p.add_argument("--snapshot-t1", type=Path, default=None, help="Local CSV/Parquet at t1.")
+    p.add_argument("--output-dir", type=Path, default=None, help="Output directory for Parquets.")
+    p.add_argument("--state-abbr", type=str, default=None, help="2-letter state code (e.g. NC).")
+    p.add_argument("--t0-date", type=str, default=None, help="ISO snapshot t0 date (YYYY-MM-DD).")
+    p.add_argument("--t1-date", type=str, default=None, help="ISO snapshot t1 date (YYYY-MM-DD).")
     p.add_argument(
         "--preset",
         choices=available_presets(),
@@ -2201,6 +2163,18 @@ def _build_arg_parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = _build_arg_parser().parse_args(argv)
+    if args.series_manifest is not None:
+        xsnap = importlib.import_module("cross_snapshot_suppression")
+        results = xsnap.run_series_from_manifest(
+            args.series_manifest, exporter_fn=export_partner_churn
+        )
+        print(json.dumps({"series_outputs": [str(r.output_dir) for r in results]}, indent=2))
+        return 0
+    for req in ("snapshot_t0", "snapshot_t1", "output_dir", "state_abbr", "t0_date", "t1_date"):
+        if getattr(args, req) is None:
+            raise SystemExit(
+                f"Missing required argument --{req.replace('_', '-')} (or pass --series-manifest)."
+            )
     res = export_partner_churn(
         snapshot_t0=args.snapshot_t0,
         snapshot_t1=args.snapshot_t1,

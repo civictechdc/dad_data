@@ -586,6 +586,11 @@ export interface OfficeComment {
   alike: number;
 }
 
+/** What a state wrote about its offices' numbers in one election. */
+export interface StateComment extends OfficeComment {
+  year: number;
+}
+
 /** What a place's page says about its inconsistent numbers. */
 export interface InconsistentNumbers {
   /** What is wrong, and what the page does about it. */

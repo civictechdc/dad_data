@@ -420,7 +420,9 @@ def test_promote_enclave_excludes_harvest_summary_and_repairs_fl_nyc_subtotals_c
     assert fl_art["silver_r2_key"] in prom_map
     assert nyc_art["silver_r2_key"] in prom_map
     assert nv_art["silver_r2_key"] in prom_map
-    assert cvr_art["silver_r2_key"] in prom_map
+    assert cvr_art["silver_r2_key"] not in prom_map
+    nr_map = {n["enclave_r2_key"]: n["reason"] for n in report["needs_reparse"]}
+    assert nr_map[cvr_art["silver_r2_key"]] == "cvr_unnamed_requires_source_reparse"
     assert geo_art["silver_r2_key"] in prom_map
     assert geo_hook_called == [geo_art["silver_r2_key"]]
 
@@ -434,8 +436,6 @@ def test_promote_enclave_excludes_harvest_summary_and_repairs_fl_nyc_subtotals_c
     nv_rec = json.loads(receipt_path_for(nv_out).read_text(encoding="utf-8"))
     assert nv_rec["extra_meta"]["reparse_repair"].startswith("strip_subtotal_rows:")
     assert nv_rec["extra_meta"]["enclave_source_sha256"] == nv_art["parquet_sha256"]
-    cvr_out = out_stage / prom_map[cvr_art["silver_r2_key"]]["ring0_r2_key"]
-    assert pd.read_parquet(cvr_out)["selection_name"].iloc[0] is None
 
 
 # ---------------------------------------------------------------------------

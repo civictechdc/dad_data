@@ -5,6 +5,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import re
+import warnings
 
 import pytest
 
@@ -12,8 +13,13 @@ from publish_catalog import ROOT, SETTINGS
 from publisher_discovery import (
     ASSEMBLY,
     DISCOVERY,
+    MAX_DISCOVERY_BYTES,
+    WARNING_RATIO,
+    _check_size,
     apply_review,
     check_disclosure,
+    check_size_budget,
+    discovery_size_bytes,
     reviewed_discovery,
 )
 
@@ -247,3 +253,43 @@ def test_pre_d36_catalog_with_rebound_contract_sha256_applies_review():
     before["records"][0]["target"]["definition"] = None
     with pytest.raises(ValueError, match="changed election definition"):
         stage(before)
+
+
+def _payload_of_size(target_bytes: int) -> dict:
+    payload = {"p": ""}
+    overhead = discovery_size_bytes(payload)
+    assert target_bytes >= overhead
+    payload["p"] = "a" * (target_bytes - overhead)
+    assert discovery_size_bytes(payload) == target_bytes
+    return payload
+
+
+def test_size_budget_silent_below_85pct_warns_at_or_above_85pct_and_raises_over_cap():
+    assert MAX_DISCOVERY_BYTES == 512 * 1024
+    assert WARNING_RATIO == 0.85
+    assert discovery_size_bytes({"text": "é"}) == len('{"text":"é"}'.encode())
+
+    # 445,644 / 524,288 = 0.849998... (< 85%, silent); 445,645 / 524,288 = 0.8500003... (>= 85%, warns).
+    below = _payload_of_size(445_644)
+    below_report = check_size_budget(below)
+    assert below_report["bytes"] == 445_644
+    assert below_report["ratio"] < WARNING_RATIO
+    assert below_report["warning"] is False and below_report["exceeded"] is False
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        assert _check_size(below) == below_report
+    assert caught == []
+
+    for size in (445_645, MAX_DISCOVERY_BYTES):
+        at_warn = _payload_of_size(size)
+        warn_report = check_size_budget(at_warn)
+        assert warn_report["ratio"] >= WARNING_RATIO
+        assert warn_report["warning"] is True and warn_report["exceeded"] is False
+        with pytest.warns(UserWarning, match=r"approaching the 512 KiB viewer metadata limit"):
+            assert _check_size(at_warn) == warn_report
+
+    over = _payload_of_size(MAX_DISCOVERY_BYTES + 1)
+    over_report = check_size_budget(over)
+    assert over_report["warning"] is False and over_report["exceeded"] is True
+    with pytest.raises(ValueError, match="metadata limit"):
+        _check_size(over)

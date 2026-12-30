@@ -329,6 +329,23 @@ def suppress_nc_mail_race_k11(raw_df: pd.DataFrame) -> pd.DataFrame:
     published schema, as `build_county_race_k11_dataframe` does.
     """
     df = _with_implied_counts(raw_df)
+    pk_cols = ["Year", "county_fips_2022", "mail_channel", "race", "ethnicity"]
+    if not df.empty and all(c in df.columns for c in pk_cols):
+        pk_norm = pd.DataFrame(
+            {
+                c: (
+                    df[c].map(lambda v: v.strip().casefold() if isinstance(v, str) else v)
+                    if df[c].dtype == object or pd.api.types.is_string_dtype(df[c])
+                    else df[c]
+                )
+                for c in pk_cols
+            }
+        )
+        if pk_norm.duplicated().any():
+            raise ValueError(
+                "Duplicate (Year, county_fips_2022, mail_channel, race, ethnicity) rows rejected; "
+                "suppress_nc_mail_race_k11 only accepts one finalized snapshot per election year."
+            )
     out = apply_k11_primary_and_complementary_suppression(
         df,
         stratum_cols=("Year", "county_fips_2022", "mail_channel"),

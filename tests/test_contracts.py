@@ -6,6 +6,7 @@ import re
 import shutil
 import subprocess
 
+from ddk.catalog_review import TITLE_LIMIT
 from ddk.contract_run import plan_tables, write_job
 from ddk.core import load_project
 import pyarrow as pa
@@ -451,3 +452,55 @@ def test_law_and_purcell_contracts_cover_site_columns_and_execute_in_docspec(tmp
     assert by_uid["fjc_idb_nos_441:FL 2024-08-08 3"]["ends_kind"] == "terminated"
     assert fjc["status"] == "terminated"
     assert fjc["Year"] == 2024
+
+
+# Frozen pre-existing answer contracts with 49..70-char titles (dd-u6sw ratchet).
+# Remove entries as titles are shortened to <= 48 chars; never add entries or grow lengths.
+LEGACY_LONG_ANSWER_TITLES: dict[str, int] = {
+    "checked_answers": 56,
+    "continuity_series_state": 56,
+    "cvr_county_ballot_method_summary": 50,
+    "cvr_county_forensics_summary": 52,
+    "enr_ballot_mode_county_summary": 58,
+    "federal_voting_judges_summary": 59,
+    "law_in_force_master_panel": 53,
+    "mart_6_governance_finance_shocks": 55,
+    "me_absentee_panel_cohorts": 51,
+    "polling_wait_times_mrp_county": 56,
+    "silver_election_data_coverage": 63,
+    "state_election_legislation": 62,
+    "survey_inconsistent_numbers": 51,
+    "survey_office_comments": 54,
+    "survey_unusual_numbers": 52,
+    "transparency_scorecard_jurisdiction": 52,
+    "transparency_trend_state": 53,
+    "ut_nvra_panel_cohorts": 60,
+    "values_by_place": 50,
+    "verified_voting_dre_audit_2024_jurisdiction": 54,
+}
+
+
+def test_answer_contract_titles_respect_48_char_ratchet() -> None:
+    contracts = {
+        path.stem: json.loads(path.read_text(encoding="utf-8")).get("name", "")
+        for path in sorted((HERE / "answers" / "contracts").glob("*.json"))
+    }
+    assert contracts
+    assert set(LEGACY_LONG_ANSWER_TITLES) <= contracts.keys()
+    assert len(contracts["cd_zcta_manski_bounds"]) <= 48
+    assert len(contracts["nv_washoe_mail_cure_transit"]) <= 48
+    for stem, title in contracts.items():
+        assert title.strip(), f"{stem} has an empty title"
+        assert len(title) <= TITLE_LIMIT, (
+            f"{stem} title is {len(title)} chars (> DDK TITLE_LIMIT={TITLE_LIMIT}): {title!r}"
+        )
+        if stem in LEGACY_LONG_ANSWER_TITLES:
+            max_len = LEGACY_LONG_ANSWER_TITLES[stem]
+            assert len(title) <= max_len, (
+                f"legacy title {stem} grew from {max_len} to {len(title)} chars: {title!r}"
+            )
+            assert len(title) > 48, (
+                f"{stem} is now <= 48 chars ({len(title)}); remove it from LEGACY_LONG_ANSWER_TITLES"
+            )
+        else:
+            assert len(title) <= 48, f"{stem} title is {len(title)} chars (> 48): {title!r}"

@@ -134,7 +134,8 @@ const COMMENTS_SHOWN = 3;
 /** So many offices don't write the same sentence by chance. */
 const STATEWIDE = 10;
 
-function Quote({ comment: c, year }: { comment: OfficeComment; year: number }) {
+/** One comment in the office's own words, with the question and the survey it stands in. */
+export function Quote({ comment: c, year }: { comment: OfficeComment; year: number }) {
   const from = c.offices.length > NAMES_SHOWN ? `${c.offices.length} offices here` : c.offices.join(', ');
   return (
     <figure className="m-0 mt-3 max-w-[75ch]">

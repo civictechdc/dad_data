@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { InconsistentBox, UnusualBox } from '../client/components/Inconsistent.js';
 import { columnsBehind } from './held-back.js';
-import { commentsForAsked, commentsForInconsistent, commentsOn, isNeeded, type Asked } from './office-comments.js';
+import { commentsForAsked, commentsForInconsistent, commentsOfStates, commentsOn, isNeeded, type Asked } from './office-comments.js';
 import type { Office } from './offices.js';
 import { integrityNotices } from './press-kit-integrity.js';
 import type { InconsistentNumbers, OfficeComment, UnusualNumbers } from './types.js';
@@ -66,6 +66,26 @@ test('comments tie-break deterministically by words and skip loading when no off
   const loaded = await commentsForInconsistent(2024, [offices[0]!], ['removed'], false, load);
   assert.equal(calls, 1);
   assert.equal(loaded.length, 2);
+});
+
+test('a state speaks where more than half of its offices filed the same words', async () => {
+  const filed = (state: string, comment: string, alike: number, over: Record<string, unknown> = {}) => ({
+    State_Abbr: state, questions: 'A10', topic: 'Address check notices', numbers: 'confnotc_*', comment, offices_with_same_comment: alike, ...over,
+  });
+  const rows = [
+    ...Array.from({ length: 3 }, () => filed('MT', 'We sent a card to every voter.', 3)),
+    filed('MT', 'Half of us.', 2), filed('MT', '', 4), filed('MT', 'Another question.', 4, { numbers: 'remov_*' }),
+    filed('NV', 'Only we wrote this.', 1), filed('OH', 'Not asked for.', 88),
+  ];
+  const years: number[] = [];
+  const load = (async (_table: string, _columns: string[], options: { year: number; only: { keeps: (r: Record<string, unknown>) => boolean } }) => {
+    years.push(options.year);
+    return rows.filter(options.only.keeps);
+  }) as unknown as Parameters<typeof commentsOfStates>[3];
+  const found = await commentsOfStates(2024, new Map([['MT', 4], ['NV', 17]]), ['confnotc_tot'], load);
+  assert.deepEqual([...found], [['MT', [{ questions: 'A10', topic: 'Address check notices', words: 'We sent a card to every voter.', offices: [], alike: 3, year: 2024 }]]]);
+  assert.equal((await commentsOfStates(2024, new Map(), ['confnotc_tot'], load)).size, 0);
+  assert.deepEqual(years, [2024]);
 });
 
 const box: InconsistentNumbers = { note: 'One number is inconsistent.', numbers: [], reasons: [], files: [] };

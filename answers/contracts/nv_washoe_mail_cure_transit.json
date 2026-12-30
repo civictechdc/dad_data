@@ -3,7 +3,7 @@
   "kind": "DataContract",
   "id": "urn:dad-data:contract:nv_washoe_mail_cure_transit",
   "version": "1.0.0",
-  "name": "Mail ballots in Washoe County, Nevada: signature fixes, days to come back, military and overseas",
+  "name": "Mail ballots in Washoe County, Nevada",
   "status": "active",
   "description": {
     "purpose": "Mail ballots in Washoe County, Nevada, counted in three ways: by whether a signature problem was fixed, by the days between mailing and return, and by whether the voter is in the military or overseas. Groups under 11 ballots are hidden.",
