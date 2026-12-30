@@ -315,6 +315,13 @@ test('the map, the ranking, the download and the state page give one number', as
   }
 });
 
+test('a state that did not answer everything is not shown as 100%, and the legend still reads as a range', async () => {
+  const { tileMap } = await getAllStatesSummary(2020, 'reporting_score');
+  const shown = (abbr: string) => tileMap.states.find((s) => s.stateAbbr === abbr)!.formattedValue;
+  assert.deepEqual([shown('ME'), shown('MT'), shown('ID')], ['100%', 'over 99%', '65%']);
+  for (const { label } of tileMap.legend) assert.doesNotMatch(label, /over|under/, label);
+});
+
 test('rates of ballots from abroad leave out the offices whose counts are inconsistent', async () => {
   const njOffices = store.officesByStateYear.get('2024:NJ')!;
   const bergen = njOffices.find((o) => /^BERGEN/i.test(o.name))!;

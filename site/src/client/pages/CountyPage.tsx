@@ -25,6 +25,7 @@ import { countyPath, districtPath, townPath } from '../../places';
 import { usePageTitle } from '../site';
 import { useLatest } from '../use-latest';
 import { roughShare, zipIn } from '../zip';
+import { percent } from '../../percent';
 
 export function CountyPage({ initialData = null }: { initialData?: CountyDetailResponse | null } = {}) {
   const { fips = '' } = useParams();
@@ -173,7 +174,7 @@ export function CountyPage({ initialData = null }: { initialData?: CountyDetailR
             <div className="dd-card p-4">
               <div className="eyebrow">Reporting score</div>
               <div className="font-serif text-[26px] font-semibold mt-1">
-                {data.reportingPct !== null ? `${Math.round(data.reportingPct * 100)}%` : 'Not scored'}
+                {data.reportingPct !== null ? percent(data.reportingPct) : 'Not scored'}
               </div>
             </div>
             <div className="dd-card p-4">

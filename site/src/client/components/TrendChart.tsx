@@ -8,6 +8,7 @@ import { useArrowKeys } from '../arrow-keys';
 import { chartHeight, labelFits, useChartWidth, zeroAxis } from '../chart-scale';
 import { formatTick } from './Charts';
 import { SortableTable } from './SortableTable';
+import { percent } from '../../percent';
 
 const PAD = { left: 48, right: 26, top: 28, bottom: 34 };
 const DOT = 4.5;
@@ -177,7 +178,7 @@ export function TrendChart({
                       strokeWidth={4}
                       paintOrder="stroke"
                     >
-                      {`${Math.round(p.value * 100)}%`}
+                      {percent(p.value)}
                     </text>
                   )}
                 </g>

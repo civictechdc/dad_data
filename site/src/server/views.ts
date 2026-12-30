@@ -1,5 +1,6 @@
 /** Pieces of a response that several pages share. */
 import { cleanNumeric, computeQuantiles, formatMeasureValue } from './analytics.js';
+import { percent } from '../percent.js';
 import { MEASURE_SPECS, metricsByState, wordsFor, type CoreStore } from './core-store.js';
 import { showMetric } from './missing.js';
 import { partialShare } from './state-rate-math.js';
@@ -87,12 +88,14 @@ export function buildStateTileMap(store: CoreStore, year: number, measureKey: st
     };
   });
 
+  // An edge just below 100% gets a decimal, or the legend would read "Above over 99%".
+  const edge = (v: number) => (spec.unit === 'score' && v > 0.99 && v < 1 ? percent(v, 1) : formatMeasureValue(v, spec.unit));
   const legend = q
     ? [
-        { level: 1, label: `Up to ${formatMeasureValue(q.p25, spec.unit)}` },
-        { level: 2, label: `${formatMeasureValue(q.p25, spec.unit)} – ${formatMeasureValue(q.median, spec.unit)}` },
-        { level: 3, label: `${formatMeasureValue(q.median, spec.unit)} – ${formatMeasureValue(q.p75, spec.unit)}` },
-        { level: 4, label: `Above ${formatMeasureValue(q.p75, spec.unit)}` },
+        { level: 1, label: `Up to ${edge(q.p25)}` },
+        { level: 2, label: `${edge(q.p25)} – ${edge(q.median)}` },
+        { level: 3, label: `${edge(q.median)} – ${edge(q.p75)}` },
+        { level: 4, label: `Above ${edge(q.p75)}` },
         { level: 0, label: NO_NUMBER },
       ]
     : [{ level: 0, label: NO_NUMBER }];

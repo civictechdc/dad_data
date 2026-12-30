@@ -11,6 +11,7 @@ import { MAX_MISSING_COUNTY_SHARE, MIN_COVERAGE, MIN_FULL_COVERAGE, MIN_FULL_STA
 import { SURVEY_ITEM_YEAR } from '../../server/thresholds';
 import { CONTACT_EMAIL, ERRATA_EDIT_URL, SITE_NAME, usePageTitle } from '../site';
 import { useLatest } from '../use-latest';
+import { percent } from '../../percent';
 
 /** The list of known errors is over a thousand lines long, so the page opens with the first few. */
 const FIRST_ERRATA = 10;
@@ -54,7 +55,6 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
   if (!data) return <LoadingState message="Loading how we know..." />;
 
   const n = (v: number) => v.toLocaleString('en-US');
-  const percent = (share: number) => `${Math.round(share * 100)}%`;
   const r = data.rules;
 
   const steps = [

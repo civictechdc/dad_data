@@ -7,6 +7,7 @@ import { MEASURE_SPECS } from './core-store.js';
 import { COUNT_WORDS, type HeldBack } from './held-back.js';
 import { isRateKey, kindOf, RATES, type Count, type Metric, type Missing, type Office } from './offices.js';
 import { MAX_MISSING_COUNTY_SHARE, MIN_COVERAGE, partialShare, type Area } from './state-rate-math.js';
+import { percent } from '../percent.js';
 
 export const MISSING_LABEL: Record<Missing, string> = {
   not_reported: 'No number',
@@ -48,8 +49,6 @@ const countWords = (count: Count): string => OTHER_COUNTS[count] ?? COUNT_WORDS[
 /** The reason in a few words, for a tag next to the full one. */
 export const missingTag = (missing: Missing | null): string =>
   MISSING_LABEL[missing === 'few_counties' || missing === 'few_towns' ? 'few_offices' : (missing ?? 'not_reported')];
-
-const percent = (share: number) => `${Math.round(share * 100)}%`;
 
 /** Whether a measure is worked out from the federal survey's own answers. */
 export const isSurvey = (key: string): boolean => isRateKey(key) || MEASURE_SPECS[key]?.source === MEASURE_SPECS.mail_rejection_rate!.source;
