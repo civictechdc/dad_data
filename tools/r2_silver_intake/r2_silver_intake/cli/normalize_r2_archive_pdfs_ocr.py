@@ -39,6 +39,7 @@ from r2_silver_intake.cli.probe_r2_archive import (
     resolve_local_asset_path,
 )
 from r2_silver_intake.common import assert_disk_headroom
+from r2_silver_intake.intake.adapters.pdf_integrity import validate_pdf_zip_size
 from r2_silver_intake.intake.adapters.pdf_ocr import (
     OCR_EXTRACTOR_TOOL,
     PDF_DOCUMENT_SUMMARY_ARROW_SCHEMA,
@@ -149,6 +150,7 @@ def _extract_selected_members(
     low = archive_path.name.lower()
 
     if low.endswith(".zip") or zipfile.is_zipfile(archive_path):
+        validate_pdf_zip_size(archive_path)
         with zipfile.ZipFile(archive_path) as zf:
             info_by_name = {info.filename: info for info in zf.infolist() if not info.is_dir()}
             for idx, mpath in enumerate(sorted(wanted)):

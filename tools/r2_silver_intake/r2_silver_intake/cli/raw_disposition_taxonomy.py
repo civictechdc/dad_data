@@ -151,6 +151,28 @@ _TRUST_SORT_RANK: dict[str, int] = {
     "unverified_third_party_mirror": 2,
 }
 
+# Explicit filename/disposition/metadata voter-PII markers requiring permanent Ring-1 routing.
+_PII_ENCLAVE_MARKER_RE = re.compile(
+    r"(?:_pii(?=$|[^a-z0-9])|(?:^|[/_.-])pii(?:$|[/_.-])|pii_confirmed|contains_possible_voter_pii)",
+    re.IGNORECASE,
+)
+_PII_ENCLAVE_BOOL_FIELDS: tuple[str, ...] = (
+    "contains_possible_voter_pii",
+    "pii_confirmed",
+    "pii_flagged",
+)
+_PII_ENCLAVE_TEXT_FIELDS: tuple[str, ...] = (
+    "disposition",
+    "reason",
+    "pii_status",
+    "pii_verdict",
+    "verdict",
+    "audit_verdict",
+    "adjudicated_verdict",
+    "notes",
+    "tags",
+)
+
 
 @dataclass(frozen=True)
 class RawDisposition:
@@ -191,7 +213,55 @@ def classify_extended_raw_license(r2_key: str) -> str | None:
     return None
 
 
-def classify_raw_object_disposition(r2_key: str) -> RawDisposition:
+def detect_enclave_pii_marker(
+    r2_key: str,
+    *,
+    pii_markers: Iterable[str] = (),
+    entry_metadata: Mapping[str, Any] | None = None,
+) -> str | None:
+    """Return the matched voter-PII enclave marker, or ``None`` if no marker is present.
+
+    Matches ``PII_CONFIRMED``, ``contains_possible_voter_pii``, and ``_pii`` / ``pii`` token
+    boundaries in ``r2_key``, explicit ``pii_markers``, or known manifest/audit metadata fields.
+    """
+    norm = normalize_r2_key_path(r2_key)
+    m = _PII_ENCLAVE_MARKER_RE.search(norm)
+    if m is not None:
+        return f"filename_or_key:{m.group(0).lower()}"
+
+    for marker in pii_markers:
+        text = str(marker or "").strip()
+        if not text:
+            continue
+        m = _PII_ENCLAVE_MARKER_RE.search(text)
+        if m is not None:
+            return f"marker:{m.group(0).lower()}"
+
+    if isinstance(entry_metadata, Mapping):
+        for field in _PII_ENCLAVE_BOOL_FIELDS:
+            if entry_metadata.get(field) is True:
+                return f"metadata_flag:{field}"
+        for field in _PII_ENCLAVE_TEXT_FIELDS:
+            val = entry_metadata.get(field)
+            if val is None:
+                continue
+            text = (
+                " ".join(str(x) for x in val)
+                if isinstance(val, (list, tuple, set, frozenset))
+                else str(val)
+            )
+            m = _PII_ENCLAVE_MARKER_RE.search(text)
+            if m is not None:
+                return f"metadata_{field}:{m.group(0).lower()}"
+    return None
+
+
+def classify_raw_object_disposition(
+    r2_key: str,
+    *,
+    pii_markers: Iterable[str] = (),
+    entry_metadata: Mapping[str, Any] | None = None,
+) -> RawDisposition:
     """Assign a deterministic disposition to a live R2 raw/companion object key."""
     norm = normalize_r2_key_path(r2_key)
     base_norm = strip_part_suffix(norm)
@@ -222,7 +292,7 @@ def classify_raw_object_disposition(r2_key: str) -> RawDisposition:
             evidence="PostgreSQL binary dump archive (10.11 GiB pointer-only rind).",
         )
 
-    # 2. Ring-1 permanent private enclave (raw individual voter/absentee/roster files).
+    # 2. Ring-1 permanent private enclave (prefixes, hard-blocked paths, and explicit PII markers).
     if norm.startswith("raw/"):
         for pref in RING1_PERMANENT_RAW_PREFIXES:
             if norm.startswith(pref):
@@ -242,6 +312,23 @@ def classify_raw_object_disposition(r2_key: str) -> RawDisposition:
                 allow_public_silver=False,
                 evidence="Blocked by pii_policy.is_path_hard_blocked fail-closed gate.",
             )
+
+    pii_marker = detect_enclave_pii_marker(
+        norm,
+        pii_markers=pii_markers,
+        entry_metadata=entry_metadata,
+    )
+    if pii_marker is not None:
+        return RawDisposition(
+            r2_key=norm,
+            disposition="ring1_enclave_permanent",
+            reason=f"pii_marker_enclave_guard:{pii_marker}",
+            allow_public_silver=False,
+            evidence=(
+                "Standalone PDF or archive carries PII_CONFIRMED, "
+                "contains_possible_voter_pii, or _pii marker; routed fail-closed to Ring-1."
+            ),
+        )
 
     # 3. Quarantine misfiled (explicit 3 MD-named files under nj/ + oracle mislabels).
     if norm in MISFILED_NJ_MD_CUMBERLAND_KEYS:
@@ -304,6 +391,34 @@ def classify_raw_object_disposition(r2_key: str) -> RawDisposition:
         reason="standard_raw_archive_object",
         allow_public_silver=True,
     )
+
+
+def assert_manifest_pii_dispositions(manifest: Mapping[str, Any]) -> None:
+    """Fail closed if any manifest entry carrying voter-PII markers is not Ring-1 enclave.
+
+    Rejects any object tagged ``standard_raw`` (or any non-``ring1_enclave_permanent``
+    disposition) when its key or metadata contains ``PII_CONFIRMED``,
+    ``contains_possible_voter_pii``, or a ``_pii`` / ``pii`` marker.
+    """
+    violations: list[str] = []
+    for entry in manifest.get("objects") or ():
+        if not isinstance(entry, Mapping):
+            continue
+        rk = str(entry.get("r2_key") or "").strip()
+        if not rk:
+            continue
+        marker = detect_enclave_pii_marker(rk, entry_metadata=entry)
+        if marker is None:
+            continue
+        disp = str(entry.get("disposition") or "").strip()
+        if disp != "ring1_enclave_permanent":
+            violations.append(f"{rk} (disposition={disp!r}, marker={marker})")
+    if violations:
+        sample = "; ".join(violations[:5])
+        raise ValueError(
+            "Fail-closed PII disposition violation: entry carrying voter-PII marker must be "
+            f"'ring1_enclave_permanent', not 'standard_raw' or other public tag: {sample}"
+        )
 
 
 def verify_cumberland_nj_2024_pii_guard(
@@ -771,12 +886,14 @@ __all__ = [
     "RING1_PERMANENT_RAW_PREFIXES",
     "RawDisposition",
     "RawDispositionKind",
+    "assert_manifest_pii_dispositions",
     "build_etag_duplicate_summary",
     "build_r2_dedup_dryrun_plan",
     "classify_extended_raw_license",
     "classify_raw_object_disposition",
     "compute_etag_duplicate_groups",
     "derive_extended_category_and_source_group",
+    "detect_enclave_pii_marker",
     "verify_cumberland_nj_2024_pii_guard",
 ]
 

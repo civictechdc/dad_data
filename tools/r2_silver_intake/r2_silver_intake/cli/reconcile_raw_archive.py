@@ -34,6 +34,7 @@ from r2_silver_intake.cli import (
     verify_etag_and_size,
 )
 from r2_silver_intake.cli.raw_disposition_taxonomy import (
+    assert_manifest_pii_dispositions,
     build_etag_duplicate_summary,
     classify_extended_raw_license,
     classify_raw_object_disposition,
@@ -413,6 +414,7 @@ def verify_reconciliation(
             f"+ silver({live_silver_bytes}) != live({live_total_bytes})"
         )
 
+    assert_manifest_pii_dispositions(manifest)
     assert_no_private_leaks(manifest, label="raw_archive_manifest.v1.json")
     return {
         "live_total_objects": len(live_objects),
@@ -704,7 +706,9 @@ def reconcile_raw_archive(
             or classify_extended_raw_license(rk)
             or classify_license(rk)
         )
-        disp = classify_raw_object_disposition(rk)
+        disp = classify_raw_object_disposition(
+            rk, entry_metadata={**(old_obj or {}), **(rep_obj or {})}
+        )
         rec: dict[str, Any] = {
             "r2_key": rk,
             "category": category,
