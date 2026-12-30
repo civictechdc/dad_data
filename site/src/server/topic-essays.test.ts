@@ -964,6 +964,10 @@ test('waysPeopleVoted excludes blanked ways of voting across row/county/state co
   // 2 complete (DENVER + HARRIS = 2,000) out of 7 valid-total offices (excludes EL PASO blanked turnout_tot & MISSING OFFICE = 7,000)
   assert.equal(got.covered, 2000 / 7000);
   assert.deepEqual(got.leftOut, ['California']);
+  // Denver alone gives Colorado early votes. Without Harris's, Texas is a state that reports none.
+  assert.deepEqual(got.noEarly, []);
+  const lateTexas = tsRows.map((r) => (r.State_Abbr === 'TX' ? { ...r, turnout_ed: 1000, turnout_ev: 0 } : r));
+  assert.deepEqual((await waysPeopleVoted(store, 2024, async () => lateTexas as any, () => corrections)).noEarly, ['Texas']);
   assert.deepEqual(
     got.bars.map((b) => [b.label, b.formatted]),
     [

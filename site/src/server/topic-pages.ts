@@ -341,6 +341,8 @@ export async function waysPeopleVoted(
   });
   const counted = complete.reduce((total, r) => total + count(r, ...everyWay), 0);
   const inStates = new Set(complete.map((r) => str(r.State_Abbr)));
+  const withEarly = new Set(complete.filter((r) => count(r, 'turnout_ev') > 0).map((r) => str(r.State_Abbr)));
+  const names = (abbrs: Iterable<string>) => [...abbrs].map((s) => store.statesByAbbr.get(s)?.name ?? s).sort();
   const bars = ways
     .map((w) => ({ label: w.label, value: counted > 0 ? complete.reduce((total, r) => total + count(r, ...w.keys), 0) / counted : 0 }))
     .filter((w) => w.value > 0)
@@ -349,7 +351,8 @@ export async function waysPeopleVoted(
   return {
     bars: counted > 0 ? bars : [],
     covered: all > 0 ? complete.reduce((total, r) => total + totalOf(r), 0) / all : 0,
-    leftOut: [...new Set(rows.map((r) => str(r.State_Abbr)))].filter((s) => !inStates.has(s)).map((s) => store.statesByAbbr.get(s)?.name ?? s).sort(),
+    leftOut: names([...new Set(rows.map((r) => str(r.State_Abbr)))].filter((s) => !inStates.has(s))),
+    noEarly: names([...inStates].filter((s) => !withEarly.has(s))),
   };
 }
 
@@ -747,7 +750,10 @@ async function panelsFor(
           note:
             `This covers ${percent(ways.covered)} of ballots, from offices whose numbers add up.` +
             (ways.leftOut.length > 0 ? ` It leaves out ${joinWords(ways.leftOut)}, which did not count every way or counted some ballots twice.` : '') +
-            ' Mail includes places that send every voter a ballot.',
+            ' Mail includes places that send every voter a ballot.' +
+            (ways.noEarly.length > 0
+              ? ` ${joinWords(ways.noEarly)} reported no votes cast in person before Election Day. If voters there filled in a ballot at an election office, it is in another bar, such as mail.`
+              : ''),
         },
       ];
     }
