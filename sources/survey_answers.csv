@@ -468,6 +468,8 @@ town_votes_fit.turnout_tot,2024,VT,5001773075,TOPSHAM,"The mark is right: the st
 town_votes_fit.turnout_tot,2024,VT,5000304825,BENNINGTON,"The mark is right: the state counted 7,247 ballots, blank ones included, and the survey has 6,845.",state_file_error
 town_votes_fit.turnout_tot,2024,VT,5000908725,BRIGHTON,"The mark is right: the state counted 655 ballots, blank ones included, and the survey has 616.",state_file_error
 town_votes_fit.turnout_mail,2024,RI,4400536820,JAMESTOWN TOWN,"The town's ballots fit the votes in all. It counted 368 people as voting by mail, and the state has 413 votes by mail, so they sort a few voters differently.",internal_rule_verified
+town_votes_fit.turnout_tot,2022,ME,2302916410,DANFORTH,"The ballots include Brookton's voters, and the state's results count those votes with this town's too. So the two numbers agree, but neither is the town's alone.",internal_rule_verified
+town_votes_fit.turnout_tot,2022,ME,2302917355,DENNYSVILLE,"The ballots include Edmunds's voters, and the state's results count those votes with this town's too. So the two numbers agree, but neither is the town's alone.",internal_rule_verified
 state_files_fit.turnout_tot,2006,NC,37181,VANCE COUNTY,"The state's file is wrong. It has 42,070 voters, and 11,363 people voted for state senator. The county's 12,022 fit that.",state_file_error
 state_files_fit.turnout_ed,2006,NC,37181,VANCE COUNTY,"The state's file is wrong for this county. It has 42,070 voters in all, and 11,363 people voted for state senator.",state_file_error
 state_files_fit.turnout_ev,2006,NC,37181,VANCE COUNTY,"The state's file is wrong for this county. It has 42,070 voters in all, and 11,363 people voted for state senator.",state_file_error
