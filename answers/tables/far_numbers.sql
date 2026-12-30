@@ -38,7 +38,7 @@ WITH typical AS (
          (sizes[lower_place + below] + sizes[upper_place + below]) / 2 AS usual_size,
          (counts[lower_place + below] + counts[upper_place + below]) / 2 AS usual_number,
          -- Smaller numbers come and go. Polling places, drop boxes and poll workers are few, but change little.
-         CASE WHEN regexp_like(question, '^(precinct|pollplace|pworker|dropbox)_') THEN 20 ELSE 100 END AS enough
+         CASE WHEN regexp_like(question, '^pollplace_') THEN 5 WHEN regexp_like(question, '^(precinct|pworker|dropbox)_') THEN 20 ELSE 100 END AS enough
   FROM compared
 ), judged AS (
   SELECT *,

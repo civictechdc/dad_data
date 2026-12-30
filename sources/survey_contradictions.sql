@@ -48,10 +48,15 @@ readings AS (
   WHERE registered_voters >= 500 AND 10 * regist_inctv > 6 * registered_voters
   UNION ALL
   -- More places for one way of voting than in all, or a total that the places for Election Day and early voting leave far behind.
+  -- These counts are small, so the limits are low.
   SELECT eavs_row_id, 'polling_places', greatest(pollplace_ed_tot, coalesce(pollplace_ev_tot, 0)), pollplace_tot
   FROM counts
-  WHERE pollplace_ed_tot > 0 AND ((pollplace_tot > 0 AND 10 * greatest(pollplace_ed_tot, coalesce(pollplace_ev_tot, 0)) > 13 * pollplace_tot + 50)
-    OR ("Year" >= 2008 AND pollplace_tot >= 5 * (pollplace_ed_tot + coalesce(pollplace_ev_tot, 0)) + 5))
+  WHERE pollplace_ed_tot > 0 AND ((pollplace_tot > 0 AND 10 * greatest(pollplace_ed_tot, coalesce(pollplace_ev_tot, 0)) >= 13 * pollplace_tot + 20)
+    OR ("Year" >= 2008 AND pollplace_tot > 3 * (pollplace_ed_tot + coalesce(pollplace_ev_tot, 0))))
+  UNION ALL
+  SELECT eavs_row_id, 'drop_boxes', greatest(coalesce(dropbox_ed_tot, 0), coalesce(dropbox_ev_tot, 0)), dropbox_tot
+  FROM counts
+  WHERE dropbox_tot >= 0 AND greatest(coalesce(dropbox_ed_tot, 0), coalesce(dropbox_ev_tot, 0)) > dropbox_tot
   UNION ALL
   -- Many offices write to every voter, and some more than once. So a number above the registered voters
   -- is only wrong where the total that it belongs to is wrong as well.
@@ -79,6 +84,8 @@ SELECT
       WHEN 'removals' THEN regexp_like('remov_tot', wrong.wrong_columns)
       WHEN 'polling_places' THEN regexp_like('pollplace_ed_tot', wrong.wrong_columns) OR regexp_like('pollplace_tot', wrong.wrong_columns)
         OR regexp_like('pollplace_ev_tot', wrong.wrong_columns)
+      WHEN 'drop_boxes' THEN regexp_like('dropbox_ed_tot', wrong.wrong_columns) OR regexp_like('dropbox_tot', wrong.wrong_columns)
+        OR regexp_like('dropbox_ev_tot', wrong.wrong_columns)
       WHEN 'inactive_voters' THEN regexp_like('regist_inctv', wrong.wrong_columns) OR regexp_like('regist_tot', wrong.wrong_columns)
       ELSE regexp_like('confnotc_unret', wrong.wrong_columns) OR regexp_like('confnotc_nochange', wrong.wrong_columns)
         OR regexp_like('regist_tot', wrong.wrong_columns)

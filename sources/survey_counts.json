@@ -63,7 +63,10 @@
         {"name": "precinct_tot", "logicalType": "number", "physicalType": "Float64", "description": "Precincts, as filed."},
         {"name": "pollplace_tot", "logicalType": "number", "physicalType": "Float64", "description": "Polling places, as filed."},
         {"name": "pollplace_ed_tot", "logicalType": "number", "physicalType": "Float64", "description": "Polling places on Election Day, as filed."},
-        {"name": "pollplace_ev_tot", "logicalType": "number", "physicalType": "Float64", "description": "Polling places before Election Day, as filed."}
+        {"name": "pollplace_ev_tot", "logicalType": "number", "physicalType": "Float64", "description": "Polling places before Election Day, as filed."},
+        {"name": "dropbox_tot", "logicalType": "number", "physicalType": "Float64", "description": "Drop boxes, as filed."},
+        {"name": "dropbox_ed_tot", "logicalType": "number", "physicalType": "Float64", "description": "Drop boxes open on Election Day, as filed."},
+        {"name": "dropbox_ev_tot", "logicalType": "number", "physicalType": "Float64", "description": "Drop boxes open before Election Day, as filed."}
       ]
     }
   ]

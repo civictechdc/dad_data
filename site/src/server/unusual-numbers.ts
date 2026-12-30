@@ -40,6 +40,8 @@ const BASE_COLUMNS = ['Year', 'level', 'eavs_row_id', 'State_Abbr', 'place_id', 
 export const UNUSUAL_QUESTIONS = [...SITE_QUESTIONS.questions, 'mail_count', 'dropbox_ev_tot', 'remov_death'];
 
 const filed = new WeakMap<Row[], Map<string, Unusual[]>>();
+/** The table's sentence about the range that a page gives by itself. */
+const RANGE = /The office's \d+ other surveys with a usable number have [\d,]+(?: to [\d,]+)?\.\s*/;
 
 export async function loadUnusual(year: number): Promise<Map<string, Unusual[]>> {
   const rows = await loadOptionalParquetTable('survey-unusual-numbers', [...BASE_COLUMNS, ...OPTIONAL],
@@ -70,14 +72,16 @@ export function indexUnusual(rows: Row[], deathRows: Row[] = [], corrections: Ro
     const lowest = cleanNumeric(r.lowest_other);
     const highest = cleanNumeric(r.highest_other);
     const surveys = cleanNumeric(r.other_surveys);
+    const others = lowest !== null && highest !== null && lowest <= highest && surveys ? { lowest, highest, surveys } : null;
+    const evidence = others ? str(r.evidence).replace(RANGE, '') : str(r.evidence);
     const found: Unusual = {
       count, number,
       ...(death && { question: 'remov_death' }),
       comparison: signal?.label,
       anchor: signal?.anchor,
-      others: lowest !== null && highest !== null && lowest <= highest && surveys ? { lowest, highest, surveys } : null,
+      others,
       isAgainstSurveys: signal?.anchor === 'eavs_longitudinal',
-      why: r.reason === 'far_from_other_surveys' && lowest !== null && highest !== null && surveys ? null : plainEvidence(str(r.evidence)) || null,
+      why: r.reason === 'far_from_other_surveys' && lowest !== null && highest !== null && surveys ? null : plainEvidence(evidence).trim() || null,
     };
     const row = r.level === 'state' ? stateRow(str(r.State_Abbr)) : officeRow(r);
     const previous = byOffice.get(row);

@@ -30,12 +30,12 @@ def test_evaluate_audit_tables_covers_all_three_survey_audit_tables_deterministi
     r_alt = mod.evaluate_audit_tables(seed=20270101, run_date="2026-12-28")
 
     assert r1 == r2
-    assert r1["planted"] == 21
-    assert r1["caught"] == 21
+    assert r1["planted"] == 22
+    assert r1["caught"] == 22
     assert r1["recall"] == 1.0
-    assert r1["controls"] == 7
+    assert r1["controls"] == 6
     assert r1["false_positives"] == 0
-    assert r_alt["caught"] == r_alt["planted"] == 21
+    assert r_alt["caught"] == r_alt["planted"] == 22
     assert r_alt["false_positives"] == 0
 
     tables = r1["tables"]
@@ -56,9 +56,9 @@ def test_evaluate_checks_includes_audit_table_summary_and_cli_mode(
 ) -> None:
     mod = _load_harness()
     checks = mod.evaluate_checks(seed=mod.DEFAULT_SEED)
-    assert checks["audit_tables_planted"] == 21
-    assert checks["audit_tables_caught"] == 21
-    assert checks["audit_tables_controls"] == 7
+    assert checks["audit_tables_planted"] == 22
+    assert checks["audit_tables_caught"] == 22
+    assert checks["audit_tables_controls"] == 6
     assert checks["audit_tables_false_positives"] == 0
 
     csv_out = tmp_path / "audit.csv"
@@ -67,18 +67,18 @@ def test_evaluate_checks_includes_audit_table_summary_and_cli_mode(
     )
     assert rc == 0
     parsed = json.loads(capsys.readouterr().out)
-    assert parsed["planted"] == 21
-    assert parsed["caught"] == 21
+    assert parsed["planted"] == 22
+    assert parsed["caught"] == 22
     assert parsed["false_positives"] == 0
 
     with csv_out.open(encoding="utf-8") as fh:
         rows = list(csv.DictReader(fh))
     assert len(rows) == 1
     assert "tables" not in rows[0]
-    assert int(rows[0]["planted"]) == 21
+    assert int(rows[0]["planted"]) == 22
     assert int(rows[0]["survey_inconsistent_numbers_caught"]) == 8
     assert int(rows[0]["survey_unanswered_numbers_caught"]) == 7
-    assert int(rows[0]["survey_unusual_numbers_caught"]) == 6
+    assert int(rows[0]["survey_unusual_numbers_caught"]) == 7
     assert all(not v.startswith("{") for v in rows[0].values())
 
 

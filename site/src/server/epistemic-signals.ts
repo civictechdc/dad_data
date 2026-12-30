@@ -10,6 +10,7 @@ const SIGNALS = {
   far_from_deaths: [CROSS, 'census_deaths'],
   checked_one_by_one: [REVIEW, 'manual_review'],
   active_voters_near_ballots: [SINGLE, 'eavs_internal_ratio'],
+  contradicted_by_own_answers: [SINGLE, 'eavs_internal_ratio'],
   zero_unlike_similar_offices: [SINGLE, 'eavs_peer_size'],
   far_from_other_surveys: [SINGLE, 'eavs_longitudinal'],
   zero_unlike_other_surveys: [SINGLE, 'eavs_longitudinal'],

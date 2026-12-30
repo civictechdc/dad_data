@@ -568,9 +568,9 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
     # Twelve offices with 1,000 ballots or a little more in each of seven surveys, except:
     # office 1 gave 50,000 in 2012, office 2 gave 3 in 2014 and is marked as inconsistent,
     # and in 2016 three offices gave ten times as many, so the whole state did something else.
-    # In 2018 office 8 got 4 mail ballots back and counted 300, so the 4 is wrong and not unusual.
-    # In 2020 office 9 counted 9 of the 609 it got back, and office 10 has voters and no polling
-    # places.
+    # In 2018 office 8 got 4 mail ballots back and counted 300, so one of its two answers is off.
+    # Office 9 got 4 back too, but has 509 voters by mail. In 2020 it counted 9 of the 609 it got
+    # back, and office 10 has voters and no polling places.
     # In 2020 offices 6 and 7 gave no mail voters, but office 6 has them under the question for
     # elections by mail.
     # Offices 1 to 3 are the only ones of their counties, where about 100 people die in a year. In
@@ -675,6 +675,14 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
         doubt = "The 0 can be a real count or stand for no answer."
         return (f"office|{office}|remov_convic", 0, None, None, reason, f"{around} {doubt}")
 
+    def doesnt_fit(office: str, usual: int, other: int) -> tuple:
+        said = (
+            f"The office's 6 other surveys with a usable number have {usual}. "
+            f"Another answer of the office, which can't be higher, is {other}. "
+            "So one of the office's answers is wrong, incomplete or counted in another way."
+        )
+        return (f"office|{office}-2018|mail_ret", 4, usual, 6, "contradicted_by_own_answers", said)
+
     assert listed == [
         (
             "office|1-2010|remov_death",
@@ -692,6 +700,14 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
             None,
             "far_from_state_count",
             f"The office reported 601 {washington} 1,202 for the county.",
+        ),
+        (
+            "office|10-2020|pollplace_ed_tot",
+            0,
+            210,
+            6,
+            "far_from_other_surveys",
+            "The office's 6 other surveys with a usable number have 210 to 1,260.",
         ),
         (
             "office|11-2008|turnout_tot",
@@ -732,6 +748,8 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
         ("office|4-2010|precinct_tot", 4, 40, 6, "far_from_other_surveys", precincts),
         ("office|5-2018|precinct_tot", 400, 40, 6, "far_from_other_surveys", precincts),
         ("office|7-2020|turnout_mail", 0, 507, 6, "checked_one_by_one", "Read."),
+        doesnt_fit("8", 608, 300),
+        doesnt_fit("9", 609, 509),
         ("state|2010|AL|mail_ret", 7000, None, None, "checked_one_by_one", "A total."),
         (
             "state|2012|AL|pollplace_ed_tot",
