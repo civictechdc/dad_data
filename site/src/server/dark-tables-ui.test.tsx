@@ -24,7 +24,7 @@ import {
   TOPIC_COMPANION_TABLES,
   WAIT_TIME_COMPANION_TABLES,
 } from './topics.js';
-import { CompanionDatasets, formatFileSize } from '../client/components/DataPanels.js';
+import { CompanionDatasets, formatFileSize, TableCards } from '../client/components/DataPanels.js';
 import { DataLibraryPage } from '../client/pages/DataLibraryPage.js';
 import { DataTablePage } from '../client/pages/DataTablePage.js';
 import { MethodPage } from '../client/pages/MethodPage.js';
@@ -526,6 +526,59 @@ test('Stripped static catalogs preserve single-file Parquet links and multi-shar
   assert.match(html, /\+1 more note/);
   assert.match(html, /\/data\/mail-lifecycle-birdie-disparities-k11#limits-heading/);
   assert.doesNotMatch(html, /line-clamp-3/);
+});
+
+test('DataPanels preserves privacy-noise and territory caveats and prioritizes privacy notices within the 3-warning cap', () => {
+  const fromWording = (alias: keyof typeof wording) =>
+    makeDataset({
+      alias: alias.replaceAll('_', '-'),
+      name: alias,
+      layer: 'linked',
+      subjects: ['data-transparency'],
+      warnings: wording[alias].limitations,
+    });
+  const precinct = fromWording('precinct_block_weights_2024');
+  const legislation = fromWording('state_election_legislation');
+  const cdRollups = fromWording('mart_8_cd_rollups_cvr_forensics');
+  const forensics = fromWording('cvr_county_forensics_summary');
+  const excludedTerritories = makeDataset({
+    alias: 'synthetic-territories',
+    name: 'Synthetic territories',
+    layer: 'linked',
+    subjects: ['data-transparency'],
+    warnings: ['Lead note.', 'Middle note.', "Territories aren't included in this rollup."],
+  });
+  const starvedPrivacy = makeDataset({
+    alias: 'synthetic-priority',
+    name: 'Synthetic priority',
+    layer: 'linked',
+    subjects: ['data-transparency'],
+    warnings: [
+      'Lead summary note.',
+      'Never add these rows together.',
+      'No modeled race estimates (such as BISG or BIRDiE) are included.',
+      'Groups under 11 people are hidden.',
+    ],
+  });
+
+  const summaries = buildDataLibrary(
+    makeCatalog([precinct, legislation, cdRollups, forensics, excludedTerritories, starvedPrivacy]),
+  ).tables;
+  const html = renderAt(<TableCards tables={summaries} />);
+  assert.match(html, /changes small numbers slightly to protect privacy/);
+  assert.match(html, /Territories are not covered/);
+  assert.match(html, /Non-voting delegate districts in the territories are included/);
+  assert.match(html, /hides a total for privacy/);
+  assert.match(html, /protects privacy and does not indicate a mismatch/);
+  assert.match(html, /Territories aren&#x27;t included in this rollup\./);
+
+  const prioritySummary = summaries.find((t) => t.alias === 'synthetic-priority')!;
+  const priorityHtml = renderAt(<CompanionDatasets tables={[prioritySummary]} heading="Priority check" />);
+  assert.match(priorityHtml, /Lead summary note\./);
+  assert.match(priorityHtml, /Groups under 11 people are hidden\./);
+  assert.match(priorityHtml, /Never add these rows together\./);
+  assert.match(priorityHtml, /\+1 more note/);
+  assert.doesNotMatch(priorityHtml, /BISG or BIRDiE/);
 });
 
 test('MethodPage links transparency scorecards when present in data.datasets', () => {

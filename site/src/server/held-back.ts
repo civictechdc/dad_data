@@ -151,6 +151,12 @@ function countsIn(patterns: string[]): HeldCount[] {
   );
 }
 
+/** Treats empty, whitespace-only, and literal 'NA' FIPS codes as missing, falling back to jurisdiction name. */
+export const officeCode = (fips: unknown, name: string): string => {
+  const cleaned = typeof fips === 'string' ? fips.trim() : fips == null ? '' : String(fips).trim();
+  return cleaned && cleaned.toUpperCase() !== 'NA' ? cleaned : name;
+};
+
 /** The table has one line per place. Lines for one error that hold back the same counts belong together. */
 function readRules(): HeldBackRule[] {
   const rules = new Map<string, HeldBackRule>();
@@ -178,7 +184,7 @@ function readRules(): HeldBackRule[] {
     if (line.action === 'set') rule.official.set(line.canonical_geo_id!, Number(line.correct_value));
     if (line.level === 'row') {
       rule.places.push(line.canonical_geo_id!);
-      const office = line.FIPSCode || line.Jurisdiction_Name!;
+      const office = officeCode(line.FIPSCode, line.Jurisdiction_Name!);
       rule.offices.push(office);
       rule.names.push(line.Jurisdiction_Name!);
       if (line.action === 'set') rule.official.set(office, Number(line.correct_value));
