@@ -17,7 +17,7 @@ When every table builds from every source and passes rules, `answers.py` writes 
 ## Architecture & Key Anchors
 
 - `answers.py:job` / `answers.py:recipe` (`933L`) — `job` compiles the DocSpec job from `answers/tables/`, `answers/sources.json`, and `answers/contracts/`; `recipe` delegates to `answers_receipts.py` to hash all build code, SQL, assets, contracts, and `uv.lock` for `finished.json`.
-- `answers.py:unused_corrections` — detects stale entries in `answers/assets/table_corrections.csv` (`93L`), never `answers/assets/corrections.csv` (`43,613L`); `main()` unlinks stale `unused_corrections.parquet` pre-run and skips reading it when not planned.
+- `answers.py:unused_corrections` — detects stale entries in `answers/assets/table_corrections.csv` (`93L`), never `answers/assets/corrections.csv` (`43,621L`); `main()` unlinks stale `unused_corrections.parquet` pre-run and skips reading it when not planned.
 - `answers.py:literal` / `answers.py:_column_kind` — cached schema-aware fail-closed SQL literal quoting for `SOURCES` and `CONTRACTS`, with untyped leading-zero-safe fallback for uncontracted intermediate `TABLES`.
 - `answers.py:expand`, `answers.py:REASONS`, `answers.py:wrong_rows`, `answers.py:finished` — `{each RULE in SOURCE: ...}` expansion, `answers/checked_answers.csv` review justifications, bounded DuckDB contract rule evaluation, and `finished.json` verification.
 - `answers_io.py` (`180L`) — `download_published_file` and `fetch_published_manifest` share one pooled client with bounded retries and SHA-256 checks; `open_check_duckdb` opens the bounded session (`answers_receipts.py:recipe` hashes both sibling modules).
