@@ -30,6 +30,7 @@ from r2_silver_intake.cli import (
     is_silver_key,
     load_r2_token,
 )
+from r2_silver_intake.cli.raw_collision_guard import classify_duplicate_group
 from r2_silver_intake.intake.adapters.cvr_canonical import CVR_CANONICAL_COLUMNS
 from r2_silver_intake.intake.gold_bridge_trust import infer_source_trust
 from r2_silver_intake.intake.json_pii_scan import normalize_r2_key_path
@@ -37,7 +38,6 @@ from r2_silver_intake.intake.oracle import (
     KNOWN_DUPLICATE_MIRROR_KEYS,
     KNOWN_MIRROR_INNER_DUPLICATES,
     KNOWN_MISLABELED_MIRROR_KEYS,
-    STATE_NAME_TO_ABBR,
     strip_part_suffix,
 )
 from r2_silver_intake.intake.path_safety import run_checked_cli
@@ -145,16 +145,6 @@ _OPENSTATES_PGDUMP_RE = re.compile(
 )
 _DAS_PPMF_RE = re.compile(r"^raw/.*ppmf20_.*_per", re.IGNORECASE)
 
-_US_STATE_CODES: frozenset[str] = frozenset(STATE_NAME_TO_ABBR.values()) | frozenset(
-    {"AS", "GU", "MP", "PR", "VI"}
-)
-_TIER_STATE_RE = re.compile(r"(?:^|/)(?:tier\d+_(?:serp_|county_)?|aud_)([a-z]{2})(?:/|_|$)", re.I)
-_MIRROR_STATE_RE = re.compile(
-    r"votedatabase_cvr_mirror/(?:20\d{2}_primaries/)?([a-z]{2})/([^/]+)$",
-    re.I,
-)
-_MIRROR_COUNTY_RE = re.compile(r"^(?:(?:20\d{2}|pre20\d{2})__)?([a-z][a-z0-9_-]{1,30})__", re.I)
-_STATE_COUNTY_LEAF_RE = re.compile(r"^([a-z]{2})_([a-z]{3,24})_(?:20\d\d|cvr|gen|pri)", re.I)
 _TRUST_SORT_RANK: dict[str, int] = {
     "official_or_primary": 0,
     "civic_or_academic_reference": 1,
@@ -403,31 +393,6 @@ def verify_cumberland_nj_2024_pii_guard(
     }
 
 
-def _extract_state_and_county(r2_key: str) -> tuple[str | None, str | None]:
-    norm = normalize_r2_key_path(r2_key)
-    m_mir = _MIRROR_STATE_RE.search(norm)
-    if m_mir:
-        st = m_mir.group(1).upper()
-        leaf = m_mir.group(2)
-        if st in _US_STATE_CODES:
-            cm = _MIRROR_COUNTY_RE.match(leaf)
-            county = cm.group(1).lower() if cm else None
-            if county in {"2020", "2022", "2024", "2026", "cvr", "general", "primary"}:
-                county = None
-            return st, county
-
-    leaf_name = norm.rsplit("/", 1)[-1]
-    m_leaf = _STATE_COUNTY_LEAF_RE.match(leaf_name)
-    if m_leaf and m_leaf.group(1).upper() in _US_STATE_CODES:
-        return m_leaf.group(1).upper(), m_leaf.group(2).lower()
-
-    m_tier = _TIER_STATE_RE.search(norm)
-    if m_tier and m_tier.group(1).upper() in _US_STATE_CODES:
-        return m_tier.group(1).upper(), None
-
-    return None, None
-
-
 def _survivor_sort_key(
     r2_key: str,
     *,
@@ -483,43 +448,17 @@ def compute_etag_duplicate_groups(
         canonical_survivor = sorted_keys[0]
         redundant_keys = sorted_keys[1:]
 
-        states: set[str] = set()
-        counties_by_state: dict[str, set[str]] = defaultdict(set)
-        oracle_mislabeled_keys: list[str] = []
-        for rk in sorted_keys:
-            base = strip_part_suffix(rk)
-            if (
-                rk in KNOWN_MISLABELED_MIRROR_KEYS
-                or base in KNOWN_MISLABELED_MIRROR_KEYS
-                or rk in MISFILED_NJ_MD_CUMBERLAND_KEYS
-            ):
-                oracle_mislabeled_keys.append(rk)
-            st, county = _extract_state_and_county(rk)
-            if st:
-                states.add(st)
-                if county:
-                    counties_by_state[st].add(county)
-
-        cross_state_conflict = len(states) > 1
-        cross_county_conflict = any(len(cs) > 1 for cs in counties_by_state.values())
-        is_collision = bool(oracle_mislabeled_keys or cross_state_conflict or cross_county_conflict)
-        group_kind = (
-            "mislabeled_cross_county_collision" if is_collision else "confirmed_canonical_duplicate"
+        oracle_mislabeled_keys = [
+            rk
+            for rk in sorted_keys
+            if rk in KNOWN_MISLABELED_MIRROR_KEYS
+            or strip_part_suffix(rk) in KNOWN_MISLABELED_MIRROR_KEYS
+            or rk in MISFILED_NJ_MD_CUMBERLAND_KEYS
+        ]
+        cls = classify_duplicate_group(
+            sorted_keys,
+            oracle_mislabeled_keys=oracle_mislabeled_keys,
         )
-        reasons: list[str] = []
-        if oracle_mislabeled_keys:
-            reasons.append("oracle_known_mislabeled")
-        if cross_state_conflict:
-            reasons.append(f"cross_state_conflict:{','.join(sorted(states))}")
-        if cross_county_conflict:
-            conflict_desc = [
-                f"{st}:{'!='.join(sorted(cs))}"
-                for st, cs in sorted(counties_by_state.items())
-                if len(cs) > 1
-            ]
-            reasons.append(f"cross_county_conflict:{';'.join(conflict_desc)}")
-        if not reasons:
-            reasons.append("exact_etag_and_size_same_scope_duplicate")
 
         redundant_bytes = size * len(redundant_keys)
         groups.append(
@@ -529,8 +468,10 @@ def compute_etag_duplicate_groups(
                 "copy_count": len(sorted_keys),
                 "redundant_copy_count": len(redundant_keys),
                 "redundant_bytes": redundant_bytes,
-                "group_kind": group_kind,
-                "classification_reasons": reasons,
+                "group_kind": cls.group_kind,
+                "collision_disposition": cls.collision_disposition,
+                "mismatch_axes": list(cls.mismatch_axes),
+                "classification_reasons": list(cls.reasons),
                 "canonical_survivor": canonical_survivor,
                 "redundant_keys": redundant_keys,
                 "all_keys": sorted_keys,
@@ -552,7 +493,7 @@ def build_etag_duplicate_summary(
     manifest_keys: frozenset[str] = frozenset(),
     lineage_keys: frozenset[str] = frozenset(),
 ) -> dict[str, Any]:
-    """Compute concise summary counts/bytes separating canonical dupes vs mislabeled collisions."""
+    """Compute concise summary counts/bytes separating canonical dupes, collisions, and sidecars."""
     groups = compute_etag_duplicate_groups(
         objects,
         manifest_keys=manifest_keys,
@@ -560,6 +501,11 @@ def build_etag_duplicate_summary(
     )
     canonical = [g for g in groups if g["group_kind"] == "confirmed_canonical_duplicate"]
     collisions = [g for g in groups if g["group_kind"] == "mislabeled_cross_county_collision"]
+    protected = [g for g in groups if g["group_kind"] == "protected_distinct_metadata"]
+    axis_counts = {
+        axis: sum(1 for g in collisions if axis in g.get("mismatch_axes", ()))
+        for axis in ("county", "election", "party")
+    }
     return {
         "total_duplicate_groups": len(groups),
         "total_redundant_copies": sum(int(g["redundant_copy_count"]) for g in groups),
@@ -575,6 +521,14 @@ def build_etag_duplicate_summary(
         ),
         "mislabeled_cross_county_redundant_bytes": sum(
             int(g["redundant_bytes"]) for g in collisions
+        ),
+        "cross_axis_collision_groups_by_axis": axis_counts,
+        "protected_distinct_metadata_groups": len(protected),
+        "protected_distinct_metadata_redundant_copies": sum(
+            int(g["redundant_copy_count"]) for g in protected
+        ),
+        "protected_distinct_metadata_redundant_bytes": sum(
+            int(g["redundant_bytes"]) for g in protected
         ),
     }
 
