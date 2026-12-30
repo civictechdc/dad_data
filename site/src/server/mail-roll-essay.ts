@@ -42,6 +42,7 @@ export {
   ACT2_COPY,
   buildAct2VoterRollEssay,
   isImpossibleNoticeFiling,
+  statesThatTurnTheChange,
   type Act2VoterRollInput,
   type Act2VoterRollModel,
   type EricExitStateSparkline,

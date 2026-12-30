@@ -21,6 +21,7 @@ import {
   k11StratumKey,
   nationalMailComparison,
   pairedBallotRate,
+  statesThatTurnTheChange,
 } from './mail-roll-essay.js';
 import type {
   Act1MailEssayInput,
@@ -33,6 +34,7 @@ import type {
   NcMailRaceInputRow,
   NcMailRaceSuppressedRow,
 } from './mail-roll-essay.js';
+import { commentsOfStates } from './office-comments.js';
 import { buildOfficeCountyMap, matchMovedCounties, officeCountyKey, TRACKED_NOTICE_FIELDS } from './notice-pairs.js';
 import { loadCorrections, loadOptionalParquetTable, loadZipPlaces } from './sources.js';
 import type { MoneyTables, Row } from './topic-panels.js';
@@ -427,7 +429,17 @@ export async function buildTopicVoterRollEssayInput(
       });
     }
   }
-  return rows.length ? { rows, hideOhio: false, excludedExitStates: excludedExitStates.sort() } : null;
+  if (!rows.length) return null;
+  const input: Act2VoterRollInput = { rows, hideOhio: false, excludedExitStates: excludedExitStates.sort() };
+  const turning = statesThatTurnTheChange(input);
+  const written = await Promise.all([ts2020, ts2024].map((filed, i) => {
+    const offices = new Map(turning.map((abbr) => [abbr, filed.filter((r) => str(r.State_Abbr).toUpperCase() === abbr).length]));
+    return commentsOfStates(i === 0 ? 2020 : 2024, offices, ['confnotc_tot', 'confnotc_unret'], loadOptional);
+  }));
+  const stateComments = Object.fromEntries(
+    turning.map((abbr) => [abbr, written.flatMap((byState) => byState.get(abbr) ?? [])] as const).filter(([, comments]) => comments.length > 0),
+  );
+  return Object.keys(stateComments).length ? { ...input, stateComments } : input;
 }
 
 function vendorReference(row: Row): Se2EntityRef | undefined {

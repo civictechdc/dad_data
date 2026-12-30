@@ -21,6 +21,7 @@ import {
   lookupZipMailExposure,
   SELF_REPORTED_RACE_FOOTER,
   validateKThreshold,
+  type Act2VoterRollInput,
   type CountyMailExposureRow,
   type EricNoticeStateRow,
   type NcMailRaceInputRow,
@@ -683,9 +684,9 @@ function noticePair(stateAbbr: string, stateName: string, first: Report, last: R
   });
 }
 
-function renderNotices(rows: EricNoticeStateRow[]) {
+function renderNotices(rows: EricNoticeStateRow[], stateComments?: Act2VoterRollInput['stateComments']) {
   return renderToStaticMarkup(React.createElement(MemoryRouter, null,
-    React.createElement(EricEssayAct2, { input: { rows } })));
+    React.createElement(EricEssayAct2, { input: { rows, ...(stateComments ? { stateComments } : {}) } })));
 }
 
 test('The eight matched never-ERIC states reverse direction without Montana in both years', () => {
@@ -734,6 +735,13 @@ test('The eight matched never-ERIC states reverse direction without Montana in b
   assert.match(details[0]!, /href="\/data\/timeseries"/);
   assert.match(details[0]!, /href="\/how-we-know#errata"/);
   assertPlainEnglishEssayCopy(text);
+
+  // Next to the state that turns the change around stands what it wrote itself, and nobody else's words.
+  assert.doesNotMatch(html, /<blockquote|wrote about these notices/);
+  const wrote = (words: string) => [{ questions: 'A10', topic: 'Address check notices', words, offices: [], alike: 56, year: 2024 }];
+  const quoted = renderNotices(rows, { MT: wrote('Most counties sent a new card to every voter.'), NC: wrote('No remarks.') });
+  assert.match(quoted.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' '), /What offices in Montana wrote about these notices\. We haven’t checked it\. “Most counties sent a new card to every voter\.” On question A10 \(Address check notices\), 2024 survey\. 56 offices of the state filed the same words, so the state may have written them\./);
+  assert.doesNotMatch(quoted, /No remarks/);
 });
 
 test('A decline can depend on one state without reversing, even with zero unanswered at the end', () => {

@@ -8,6 +8,7 @@ import {
   type CureAdjustmentMode, type DeadlineDistanceCell, type EricSlopeGroupSummary,
 } from '../../server/mail-roll-essay';
 import { count, CountyLink, dropBox, ExitNumbers, pct, RaceNumbers } from './EssayNumbers';
+import { Quote } from './Inconsistent';
 import { UnknownsBox } from './UiPrimitives';
 
 const question = 'font-serif text-[26px] sm:text-[30px] font-semibold m-0';
@@ -262,13 +263,17 @@ function UnansweredNotices({ group: g }: { group: EricSlopeGroupSummary }) {
     </p>
     {check && <div className="border-l-2 border-dashed border-[var(--ink-muted)] pl-3 space-y-1 text-[14px]">
       {check.drivers.map(d => (
-        <p className="m-0" key={d.stateAbbr}>
-          <strong>Without {d.stateName},</strong> the unanswered share {shareChangeText(d.withoutShare2020, d.withoutShare2024)}.
-          {d.totalSent2024 > d.registeredVoters2024 && <>
-            {' '}The {d.stateName} offices included in the 2024 address-check rate reported {count(d.totalSent2024)} notices sent and {count(d.registeredVoters2024)} registered voters.
-            {' '}<em>{UNUSUAL}.</em>
-          </>}
-        </p>
+        <React.Fragment key={d.stateAbbr}>
+          <p className="m-0">
+            <strong>Without {d.stateName},</strong> the unanswered share {shareChangeText(d.withoutShare2020, d.withoutShare2024)}.
+            {d.totalSent2024 > d.registeredVoters2024 && <>
+              {' '}The {d.stateName} offices included in the 2024 address-check rate reported {count(d.totalSent2024)} notices sent and {count(d.registeredVoters2024)} registered voters.
+              {' '}<em>{UNUSUAL}.</em>
+            </>}
+          </p>
+          {d.comments.length > 0 && <p className={detail}>What offices in {d.stateName} wrote about these notices. We haven’t checked it.</p>}
+          {d.comments.map(c => <Quote key={`${c.year}|${c.questions}|${c.words}`} comment={c} year={c.year} />)}
+        </React.Fragment>
       ))}
       <details className="group">
         <summary className="cursor-pointer min-h-[44px] py-3 font-medium text-[var(--blue)]">

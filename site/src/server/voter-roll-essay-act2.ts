@@ -1,5 +1,6 @@
 /** Compare address-check notices for the same states in both elections. */
 import { sumPairedRatio } from './analytics.js';
+import type { StateComment } from './types.js';
 
 export const ACT2_COPY = {
   heading: 'How did address checks change after states left ERIC?',
@@ -72,6 +73,8 @@ interface NoticeSensitivity {
     readonly sentShare2024: number;
     readonly unansweredShare2020: number | null;
     readonly unansweredShare2024: number | null;
+    /** What the state wrote about these notices in the two surveys. */
+    readonly comments: readonly StateComment[];
   })[];
 }
 
@@ -111,6 +114,8 @@ export interface EricExitStateSparkline {
 
 export interface Act2VoterRollInput {
   readonly rows: readonly EricNoticeStateRow[];
+  /** What a state that turns its group's change around wrote about its notices, by state. */
+  readonly stateComments?: Readonly<Record<string, readonly StateComment[]>>;
   readonly hideOhio?: boolean;
   readonly excludedExitStates?: readonly string[];
 }
@@ -191,7 +196,7 @@ function shareChange(before: NoticeCounts, after: NoticeCounts) {
 }
 
 function noticeSensitivity(
-  states: readonly MatchedNoticeState[], before: NoticeCounts, after: NoticeCounts,
+  states: readonly MatchedNoticeState[], before: NoticeCounts, after: NoticeCounts, comments: Act2VoterRollInput['stateComments'],
 ): NoticeSensitivity | null {
   if (states.length < 2) return null;
   const pooled = shareChange(before, after);
@@ -213,12 +218,20 @@ function noticeSensitivity(
       sentShare2020: state.before.sent / before.sent, sentShare2024: state.after.sent / after.sent,
       unansweredShare2020: before.unanswered ? state.before.unanswered / before.unanswered : null,
       unansweredShare2024: after.unanswered ? state.after.unanswered / after.unanswered : null,
+      comments: comments?.[state.stateAbbr] ?? [],
     }];
   });
   return drivers.length ? {
     pooledShare2020: before.unanswered / before.sent, pooledShare2024: after.unanswered / after.sent,
     states, drivers,
   } : null;
+}
+
+/** The states without which their group's change turns around or shrinks to less than half, with and without Ohio. */
+export function statesThatTurnTheChange(input: Act2VoterRollInput): string[] {
+  const drivers = [false, true].flatMap((hideOhio) =>
+    buildAct2VoterRollEssay({ ...input, hideOhio }).slopeGroups.flatMap((g) => g.unreturnedSensitivity?.drivers.map((d) => d.stateAbbr) ?? []));
+  return [...new Set(drivers)].sort();
 }
 
 export function buildAct2VoterRollEssay(input: Act2VoterRollInput): Act2VoterRollModel {
@@ -307,7 +320,7 @@ export function buildAct2VoterRollEssay(input: Act2VoterRollInput): Act2VoterRol
       noticeRate2020: a.rate, noticeRate2024: b.rate, deltaPp: difference(a.rate, b.rate),
       unreturnedShare2020: a.unreturnedShare, unreturnedShare2024: b.unreturnedShare,
       unreturnedDeltaPp: difference(a.unreturnedShare, b.unreturnedShare),
-      unreturnedSensitivity: a.counts && b.counts ? noticeSensitivity(matched, a.counts, b.counts) : null,
+      unreturnedSensitivity: a.counts && b.counts ? noticeSensitivity(matched, a.counts, b.counts, input.stateComments) : null,
       totalNotices2020: a.sent, totalNotices2024: b.sent,
       pairedSent2020: a.counts?.sent ?? null, pairedSent2024: b.counts?.sent ?? null,
       pairedUnreturned2020: a.counts?.unanswered ?? null, pairedUnreturned2024: b.counts?.unanswered ?? null,
