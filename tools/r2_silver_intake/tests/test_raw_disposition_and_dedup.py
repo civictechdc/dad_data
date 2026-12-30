@@ -510,3 +510,110 @@ def test_cross_axis_collision_guard_county_election_party_and_metadata() -> None
     }
     assert ds["protected_distinct_metadata_groups"] == 2
     assert_no_private_leaks(manifest, label="cross_axis_manifest")
+
+
+def test_cross_axis_review_regressions_p1_and_p2() -> None:
+    # P1 #1: Separated election-type abbreviations & CamelCase boundaries.
+    for pair in (
+        (
+            "raw/fetched-tier-bc/tier24a_offyear_law_fec/fl_specials/2025-pri_sd-11-hd-90.zip",
+            "raw/fetched-tier-bc/tier24a_offyear_law_fec/fl_specials/2025-gen_sd-11-hd-90.zip",
+        ),
+        (
+            "raw/fetched-tier-bc/tier29e_final_pickups/nh/nh_2026_ge_ballots_cast.xlsx",
+            "raw/fetched-tier-bc/tier29e_final_pickups/nh/nh_2026_pri_ballots_cast.xlsx",
+        ),
+        (
+            "raw/fetched-tier-bc/tier2_al/2024GeneralElectionTotalBallotsCast.pdf",
+            "raw/fetched-tier-bc/tier2_al/2024PrimaryElectionTotalBallotsCast.pdf",
+        ),
+    ):
+        cls = classify_duplicate_group(pair)
+        assert cls.group_kind == "mislabeled_cross_county_collision", pair
+        assert cls.collision_disposition == "quarantine_misfiled"
+        assert cls.mismatch_axes == ("election",), pair
+
+    # P1 #2: Repeated-year prefix (2021_2021-...) preserves the single year instead of scrubbing.
+    mpls_cls = classify_duplicate_group(
+        [
+            "raw/tier-bc-harvests/w5_expansion/minneapolis/2021_2021-Ward-1-Cast-Vote-Record.csv",
+            "raw/fetched-tier-bc/minneapolis_official_cvr/2025/2025-Ward-1-Cast-Vote-Record.csv",
+        ]
+    )
+    assert mpls_cls.group_kind == "mislabeled_cross_county_collision"
+    assert mpls_cls.mismatch_axes == ("election",)
+
+    # P1 #3: oracle mislabels, non-header extras, and cross-state conflicts bypass metadata shield.
+    odcs_a = "raw/tier-bc-harvests/precinct_2026_rdh/state=FL.parquet.odcs.json"
+    odcs_b = "raw/tier-bc-harvests/precinct_2026_rdh/state=MD.parquet.odcs.json"
+    odcs_oracle = classify_duplicate_group([odcs_a, odcs_b], oracle_mislabeled_keys=[odcs_a])
+    assert odcs_oracle.group_kind == "mislabeled_cross_county_collision"
+    assert odcs_oracle.collision_disposition == "quarantine_misfiled"
+
+    hdr_oracle = classify_duplicate_group(
+        ["raw/fec/indiv_header_file.csv", "raw/fec/oth_header_file.csv"],
+        oracle_mislabeled_keys=["raw/fec/oth_header_file.csv"],
+    )
+    assert hdr_oracle.group_kind == "mislabeled_cross_county_collision"
+
+    hdr_mixed = classify_duplicate_group(
+        [
+            "raw/fec/indiv_header_file.csv",
+            "raw/fec/oth_header_file.csv",
+            "raw/fec/junk_duplicate.csv",
+        ]
+    )
+    assert hdr_mixed.group_kind != "protected_distinct_metadata"
+
+    hdr_cross_state = classify_duplicate_group(
+        [
+            "raw/fetched-tier-bc/tier4_serp_ga/indiv_header_file.csv",
+            "raw/fetched-tier-bc/tier4_serp_tx/oth_header_file.csv",
+        ]
+    )
+    assert hdr_cross_state.group_kind == "mislabeled_cross_county_collision"
+    assert hdr_cross_state.mismatch_axes == ("county",)
+
+    # P2 #4: Non-county descriptors (ckan vs ssvr) do not trigger false county conflicts.
+    tx_meta_cls = classify_duplicate_group(
+        [
+            "raw/fetched-tier-bc/wave_c/tx_tlc_gis/tx_ckan_2024_general.json",
+            "raw/fetched-tier-bc/wave_c/tx_tlc_gis/tx_ssvr_2024_general.json",
+        ]
+    )
+    assert tx_meta_cls.group_kind == "confirmed_canonical_duplicate"
+
+    # P2 #5: Comma dates, month-day-word stems, and numeric codes with an existing 4-digit year.
+    comma_id = extract_key_identity("raw/fetched-tier-bc/tier4_serp_tx/May_20,_2026_results.csv")
+    assert comma_id.election_years == ("2026",)
+    assert comma_id.election_months == ("05",)
+    mdw_id = extract_key_identity("raw/fetched-tier-bc/tier4_serp_tx/Mar_03_primary_2026.csv")
+    assert mdw_id.election_years == ("2026",)
+    assert mdw_id.election_types == ("primary",)
+    code_id = extract_key_identity("raw/fetched-tier-bc/tier4_serp_tx/tx_2024_precinct_12r.csv")
+    assert code_id.election_years == ("2024",)
+    assert code_id.election_types == ()
+
+    # P2 #6: Directory-encoded election years/types when leaf filename omits them.
+    nv_dir_cls = classify_duplicate_group(
+        [
+            "raw/fetched-tier-bc/nv_2024_cvrs/general/douglas/CVR_Export.csv",
+            "raw/fetched-tier-bc/nv_2026_cvrs/general/douglas/CVR_Export.csv",
+        ]
+    )
+    assert nv_dir_cls.group_kind == "mislabeled_cross_county_collision"
+    assert nv_dir_cls.mismatch_axes == ("election",)
+    mir_dir_cls = classify_duplicate_group(
+        [
+            "raw/fetched-tier-bc/votedatabase_cvr_mirror/2022_primaries/oh/adams.zip",
+            "raw/fetched-tier-bc/votedatabase_cvr_mirror/2022_general/oh/adams.zip",
+        ]
+    )
+    assert mir_dir_cls.group_kind == "mislabeled_cross_county_collision"
+    assert mir_dir_cls.mismatch_axes == ("election",)
+
+    # P2 #7: Underscores in header dictionary prefixes.
+    us_hdr_cls = classify_duplicate_group(
+        ["raw/fec/fec_indiv_header_file.csv", "raw/fec/fec_oth_header_file.csv"]
+    )
+    assert us_hdr_cls.group_kind == "protected_distinct_metadata"

@@ -46,14 +46,17 @@ _UPPER_PREFIX_STATE_RE = re.compile(r"(?:^|/)(?:db|p\d+)_([A-Z]{2})(?:_\d+|_alt)
 _PDF_EXTRACT_STATE_RE = re.compile(r"/pdf_extract/([a-z]{2})_[a-z]", re.I)
 _STATE_PARTITION_RE = re.compile(r"(?:^|/)state=([a-z]{2})(?:/|\.|$)", re.I)
 _STATE_YEAR_LEAF_RE = re.compile(r"^([a-z]{2})_(?:20\d{2}|19\d{2})(?:[a-z_]|$)", re.I)
-_HEADER_FILE_RE = re.compile(r"^([a-z0-9]+)_header(?:_file)?\.(?:csv|tsv|txt|json)$", re.I)
+_HEADER_FILE_RE = re.compile(r"^([a-z0-9_]+)_header(?:_file)?\.(?:csv|tsv|txt|json)$", re.I)
 
 _HEX_PREFIX_RE = re.compile(r"^(?:[0-9a-f]{6,8}_)+", re.I)
 _ARCHIVE_BUCKET_PREFIX_RE = re.compile(r"^pre(?:19|20)\d{2}__", re.I)
 _YEAR_RANGE_RE = re.compile(
-    r"(?<![a-z0-9])(?:19|20)\d{2}[-_](?:19|20)\d{2}(?![a-z0-9])",
+    r"(?<![a-z0-9])((?:19|20)\d{2})[-_]((?:19|20)\d{2})(?![a-z0-9])",
     re.I,
 )
+_CAMEL_LOWER_UPPER_RE = re.compile(r"([a-z])([A-Z])")
+_CAMEL_ACRONYM_RE = re.compile(r"([A-Z]+)([A-Z][a-z])")
+_YEAR_TITLE_WORD_RE = re.compile(r"((?:19|20)\d{2})([A-Z][a-z])")
 _EXPORT_TIMESTAMP_RE = re.compile(
     r"(?:export|upload|generated|snapshot)[_-]?20\d{6,12}",
     re.I,
@@ -96,7 +99,8 @@ _MONTH_MAP: dict[str, str] = {
 }
 _MONTH_ALT = "|".join(sorted(_MONTH_MAP, key=len, reverse=True))
 _MONTH_YEAR_RE = re.compile(
-    rf"(?<![a-z])({_MONTH_ALT})[-_\s]*(?:\d{{1,2}}[-_\s]+)?((?:19|20)\d{{2}}|\d{{2}})(?![a-z0-9]|[-_]\d{{4}})",
+    rf"(?<![a-z])({_MONTH_ALT})[-_\s]*(?:\d{{1,2}}[-_,\s]+)?((?:19|20)\d{{2}}|\d{{2}})"
+    r"(?![a-z0-9]|[-_,\s]\d{4})",
     re.I,
 )
 _DAY_MONTH_YEAR_RE = re.compile(
@@ -131,16 +135,26 @@ _TYPE_CODE_MAP: dict[str, tuple[str, ...]] = {
     "sg": ("general", "special"),
     "sge": ("general", "special"),
 }
-_TYPE_WORD_MAP: dict[str, str] = {
-    "general": "general",
-    "primary": "primary",
-    "primaries": "primary",
-    "runoff": "runoff",
-    "special": "special",
-    "spring": "spring",
-    "municipal": "municipal",
+_TYPE_WORD_MAP: dict[str, tuple[str, ...]] = {
+    "general": ("general",),
+    "gen": ("general",),
+    "ge": ("general",),
+    "primary": ("primary",),
+    "primaries": ("primary",),
+    "pri": ("primary",),
+    "runoff": ("runoff",),
+    "special": ("special",),
+    "sge": ("general", "special"),
+    "spring": ("spring",),
+    "municipal": ("municipal",),
 }
 _EXACT_TYPE_DIRS: frozenset[str] = frozenset({"general", "primary", "runoff", "special", "spring"})
+_DIR_CYCLE_YEAR_RE = re.compile(
+    r"(?<![a-z0-9])(19\d{2}|20\d{2})(?:[_-](?:primar(?:y|ies)|general|runoff|special|spring|cvrs?|"
+    r"election|\d{2}(?:[_-]\d{2})?)|(?:g|ge|gen|p|pri|r|sge|sg|sp)(?![a-z0-9])|$)",
+    re.I,
+)
+_DIR_NOISE_RE = re.compile(r"^(?:raw|dad_data_mirrors|tier\d+.*|pre(?:19|20)\d{2}.*)$", re.I)
 _PARTY_TOKEN_MAP: dict[str, str] = {
     "rep": "rep",
     "republican": "rep",
@@ -154,7 +168,14 @@ _PARTY_TOKEN_MAP: dict[str, str] = {
     "green": "grn",
 }
 _NON_COUNTY_PREFIXES: frozenset[str] = frozenset(
-    {"2020", "2022", "2024", "2026", "cvr", "general", "primary"}
+    (
+        "2020 2022 2024 2026 absentee admin all audit audits ballot ballots boe box bulk "
+        "canvass certified ckan counties county cvr data dropbox early enr export final "
+        "general gis mail media mirror official poll polling polls precinct precincts "
+        "primary provisional reconcil reconciliation recount report results runoff sos "
+        "sovc special spring ssvr state statewide summary ted turnout unofficial voter "
+        "voters ward wards"
+    ).split()
 )
 _MULTI_EXTENSION_RE = re.compile(
     r"(?:\.(?:zip|gz|tgz|tar|zst|csv|tsv|xlsx|xls|pdf|json|geojson|xml|bin|txt|parquet|odcs))+$",
@@ -216,11 +237,13 @@ def extract_state_and_county(r2_key: str) -> tuple[str | None, str | None]:
 
     m_sc_dir = _STATE_COUNTY_DIR_RE.search(norm)
     if m_sc_dir and m_sc_dir.group(1).upper() in US_STATE_CODES:
-        return m_sc_dir.group(1).upper(), m_sc_dir.group(2).lower()
+        county = m_sc_dir.group(2).lower()
+        return m_sc_dir.group(1).upper(), None if county in _NON_COUNTY_PREFIXES else county
 
     m_leaf = _STATE_COUNTY_LEAF_RE.match(leaf_name)
     if m_leaf and m_leaf.group(1).upper() in US_STATE_CODES:
-        return m_leaf.group(1).upper(), m_leaf.group(2).lower()
+        county = m_leaf.group(2).lower()
+        return m_leaf.group(1).upper(), None if county in _NON_COUNTY_PREFIXES else county
 
     m_up = _UPPER_PREFIX_STATE_RE.search(norm)
     if m_up and m_up.group(1) in US_STATE_CODES:
@@ -250,6 +273,18 @@ def _clean_leaf_stem(r2_key: str) -> str:
     return leaf
 
 
+def _scrub_year_range(match: re.Match[str]) -> str:
+    y1, y2 = match.group(1), match.group(2)
+    return f" {y1} " if y1 == y2 else " "
+
+
+def _split_camel_boundaries(text: str) -> str:
+    text = _CAMEL_ACRONYM_RE.sub(r"\1 \2", text)
+    text = _CAMEL_LOWER_UPPER_RE.sub(r"\1 \2", text)
+    text = _YEAR_TITLE_WORD_RE.sub(r"\1 \2", text)
+    return text
+
+
 def _extract_election_axes(
     norm: str,
     cleaned_stem: str,
@@ -259,7 +294,8 @@ def _extract_election_axes(
     types: set[str] = set()
 
     scrubbed = _EXPORT_TIMESTAMP_RE.sub(" ", cleaned_stem)
-    scrubbed = _YEAR_RANGE_RE.sub(" ", scrubbed)
+    scrubbed = _YEAR_RANGE_RE.sub(_scrub_year_range, scrubbed)
+    scrubbed = _split_camel_boundaries(scrubbed)
 
     for m in _ISO_DATE_RE.finditer(scrubbed):
         years.add(m.group(1))
@@ -281,11 +317,13 @@ def _extract_election_axes(
         years.add(m.group(2))
     scrubbed_nodate = _DAY_MONTH_YEAR_RE.sub(" ", scrubbed_nodate)
 
+    has_four_digit_year = bool(years or _STANDALONE_YEAR_RE.search(scrubbed_nodate))
+
     for m in _MONTH_YEAR_RE.finditer(scrubbed_nodate):
         months.add(_MONTH_MAP[m.group(1).lower()])
         yr = m.group(2)
         if len(yr) == 2:
-            if int(yr) <= 35:
+            if not has_four_digit_year and int(yr) <= 35:
                 years.add(f"20{yr}")
         else:
             years.add(yr)
@@ -303,22 +341,38 @@ def _extract_election_axes(
         types.update(_TYPE_CODE_MAP[m.group(1).lower()])
         years.add(m.group(2))
 
-    for m in _SHORT_YEAR_CODE_RE.finditer(scrubbed_nodate):
-        years.add(f"20{m.group(1)}")
-        types.update(_TYPE_CODE_MAP[m.group(2).lower()])
-
     for m in _STANDALONE_YEAR_RE.finditer(scrubbed_nodate):
         years.add(m.group(1))
+
+    if not years:
+        for m in _SHORT_YEAR_CODE_RE.finditer(scrubbed_nodate):
+            years.add(f"20{m.group(1)}")
+            types.update(_TYPE_CODE_MAP[m.group(2).lower()])
 
     tokens = [t for t in re.split(r"[^a-z0-9]+", scrubbed_nodate.lower()) if t]
     for tok in tokens:
         if tok in _TYPE_WORD_MAP:
-            types.add(_TYPE_WORD_MAP[tok])
+            types.update(_TYPE_WORD_MAP[tok])
 
-    dir_parts = [p.lower() for p in norm.split("/")[:-1]]
+    dir_parts = [p for p in norm.split("/")[:-1] if not _DIR_NOISE_RE.match(p)]
     for seg in dir_parts:
-        if seg in _EXACT_TYPE_DIRS:
-            types.add(seg)
+        seg_low = seg.lower()
+        if seg_low in _EXACT_TYPE_DIRS:
+            types.add(seg_low)
+
+    # Fall back to directory-encoded election cycle years/types only when the leaf omits them.
+    if not years or not types:
+        for seg in reversed(dir_parts):
+            seg_clean = _YEAR_RANGE_RE.sub(_scrub_year_range, seg)
+            if not years:
+                for ym in _DIR_CYCLE_YEAR_RE.finditer(seg_clean):
+                    years.add(ym.group(1))
+            if not types:
+                for tok in re.split(r"[^a-z0-9]+", seg_clean.lower()):
+                    if tok in _TYPE_WORD_MAP and tok not in {"ge", "gen", "pri", "sge"}:
+                        types.update(_TYPE_WORD_MAP[tok])
+            if years and types:
+                break
 
     return tuple(sorted(years)), tuple(sorted(months)), tuple(sorted(types))
 
@@ -364,28 +418,6 @@ def classify_duplicate_group(
     identities = [extract_key_identity(k) for k in keys]
     oracle_list = list(oracle_mislabeled_keys)
 
-    # Guard distinct per-state ODCS contract sidecars (intentionally replicated schemas).
-    odcs_states = sorted({i.odcs_state_partition for i in identities if i.odcs_state_partition})
-    if all(normalize_r2_key_path(k).lower().endswith(".odcs.json") for k in keys) and (
-        len(odcs_states) > 1
-    ):
-        return DuplicateGroupClassification(
-            group_kind="protected_distinct_metadata",
-            collision_disposition="retain_distinct_sidecar",
-            mismatch_axes=(),
-            reasons=(f"per_state_odcs_contract_sidecar:{','.join(odcs_states)}",),
-        )
-
-    # Guard distinct schema/header dictionary files (e.g. indiv vs oth header CSVs).
-    header_prefixes = sorted({i.schema_header_prefix for i in identities if i.schema_header_prefix})
-    if len(header_prefixes) > 1:
-        return DuplicateGroupClassification(
-            group_kind="protected_distinct_metadata",
-            collision_disposition="retain_distinct_metadata",
-            mismatch_axes=(),
-            reasons=(f"distinct_schema_header_file:{'!='.join(header_prefixes)}",),
-        )
-
     states = sorted({i.state for i in identities if i.state})
     counties_by_state: dict[str, set[str]] = defaultdict(set)
     for ident in identities:
@@ -401,8 +433,42 @@ def classify_duplicate_group(
     cross_county = any(len(cs) > 1 for cs in counties_by_state.values())
     year_conflict = len(year_sets) > 1
     type_conflict = len(type_sets) > 1
-    month_conflict = len(month_sets) > 1 and not year_conflict and len(year_sets) <= 1
+    month_conflict = len(month_sets) > 1 and not year_conflict
     party_conflict = len(party_sets) > 1
+
+    has_any_axis_conflict = any(
+        (cross_state, cross_county, year_conflict, type_conflict, month_conflict, party_conflict)
+    )
+
+    # Guard distinct per-state ODCS contract sidecars (never overrides oracle/election/party).
+    odcs_states = sorted({i.odcs_state_partition for i in identities if i.odcs_state_partition})
+    if (
+        not oracle_list
+        and not (year_conflict or type_conflict or month_conflict or party_conflict)
+        and all(normalize_r2_key_path(k).lower().endswith(".odcs.json") for k in keys)
+        and len(odcs_states) > 1
+    ):
+        return DuplicateGroupClassification(
+            group_kind="protected_distinct_metadata",
+            collision_disposition="retain_distinct_sidecar",
+            mismatch_axes=(),
+            reasons=(f"per_state_odcs_contract_sidecar:{','.join(odcs_states)}",),
+        )
+
+    # Guard distinct schema/header dictionary files (all keys must be headers with no conflicts).
+    header_prefixes = sorted({i.schema_header_prefix for i in identities if i.schema_header_prefix})
+    if (
+        not oracle_list
+        and not has_any_axis_conflict
+        and all(i.schema_header_prefix is not None for i in identities)
+        and len(header_prefixes) > 1
+    ):
+        return DuplicateGroupClassification(
+            group_kind="protected_distinct_metadata",
+            collision_disposition="retain_distinct_metadata",
+            mismatch_axes=(),
+            reasons=(f"distinct_schema_header_file:{'!='.join(header_prefixes)}",),
+        )
 
     mismatch_axes: list[CollisionAxis] = []
     reasons: list[str] = []

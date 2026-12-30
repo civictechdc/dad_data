@@ -487,18 +487,7 @@ def compute_etag_duplicate_groups(
     return groups
 
 
-def build_etag_duplicate_summary(
-    objects: Iterable[R2ObjectInfo],
-    *,
-    manifest_keys: frozenset[str] = frozenset(),
-    lineage_keys: frozenset[str] = frozenset(),
-) -> dict[str, Any]:
-    """Compute concise summary counts/bytes separating canonical dupes, collisions, and sidecars."""
-    groups = compute_etag_duplicate_groups(
-        objects,
-        manifest_keys=manifest_keys,
-        lineage_keys=lineage_keys,
-    )
+def _summarize_duplicate_groups(groups: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     canonical = [g for g in groups if g["group_kind"] == "confirmed_canonical_duplicate"]
     collisions = [g for g in groups if g["group_kind"] == "mislabeled_cross_county_collision"]
     protected = [g for g in groups if g["group_kind"] == "protected_distinct_metadata"]
@@ -531,6 +520,21 @@ def build_etag_duplicate_summary(
             int(g["redundant_bytes"]) for g in protected
         ),
     }
+
+
+def build_etag_duplicate_summary(
+    objects: Iterable[R2ObjectInfo],
+    *,
+    manifest_keys: frozenset[str] = frozenset(),
+    lineage_keys: frozenset[str] = frozenset(),
+) -> dict[str, Any]:
+    """Compute concise summary counts/bytes separating canonical dupes, collisions, and sidecars."""
+    groups = compute_etag_duplicate_groups(
+        objects,
+        manifest_keys=manifest_keys,
+        lineage_keys=lineage_keys,
+    )
+    return _summarize_duplicate_groups(groups)
 
 
 def _second_level_prefix(r2_key: str) -> str:
@@ -642,11 +646,7 @@ def build_r2_dedup_dryrun_plan(
         manifest_keys=manifest_keys,
         lineage_keys=lineage_keys,
     )
-    dup_summary = build_etag_duplicate_summary(
-        live_data,
-        manifest_keys=manifest_keys,
-        lineage_keys=lineage_keys,
-    )
+    dup_summary = _summarize_duplicate_groups(dup_groups)
     cumberland_guard = verify_cumberland_nj_2024_pii_guard()
 
     plan: dict[str, Any] = {
