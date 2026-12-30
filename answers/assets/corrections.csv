@@ -15698,6 +15698,7 @@ VT_2008_PANTON_COPIED,2008,VT,row,5000153950,PANTON,5000153950,copied,blank,reg_
 VT_2008_PANTON_COPIED,2008,VT,county_total,,,50001,copied,blank,confnotc_invalid;confnotc_tot;confnotc_unret;regnew_dmv;regnew_drives;regnew_inpers;regnew_mail;regnew_nvra;reg_tot;regtot_dmv;regtot_inpers;regtot_mail;regtot_nvra;remov_death;remov_moved;remov_novote,
 IL_2016_PEORIA_COUNTY_COPIED,2016,IL,row,1714300000,PEORIA COUNTY,17143,copied,blank,regist_*;sdr_*;reg_*;regtot_*;regnew_*;regdup_*;regrej_*;confnotc_*;remov_*;turnout_*;mail_*;prov_*;pworker_*;precinct_*;pollplace_*;trans_tot;retrn_*;count_*;rej_*,
 IL_2016_PEORIA_COUNTY_COPIED,2016,IL,county_total,,,17143,copied,blank,mail_count;mail_rej_tot;mail_ret;mail_trans_tot;pollplace_ev_eo;pollplace_ev_noneo;pollplace_ev_tot;pollplace_tot;precinct_tot;pworker_tot;reg_dup;reg_injurischng;reg_tot;reg_valid;regist_inctv;regtot_dmv;regtot_inpers;regtot_mail;regtot_nonnvra;regtot_nvra;regtot_online;remov_death;remov_moved;remov_oth1;remov_tot;retrn_tot;retrn_us;sdr_tot,
+IL_2016_PEORIA_COUNTY_COPIED,2016,IL,state_total,,,IL,copied,blank,count_tot;rej_tot;pollplace_ed_tot,
 IL_2006_CUMBERLAND_COPIED,2006,IL,row,1703500000,CUMBERLAND COUNTY,17035,copied,blank,turnout_*,
 SD_2006_MELLETTE_COPIED,2006,SD,row,4609500000,MELLETTE COUNTY,46095,copied,blank,reg_*;regtot_*;regnew_*;confnotc_*;remov_*;pworker_tot,
 SD_2018_POTTER_COPIED,2018,SD,row,4610700000,POTTER COUNTY,46107,copied,blank,regist_*,
