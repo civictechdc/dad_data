@@ -644,6 +644,7 @@ def _eval_survey_unusual_numbers(
             "('mail_trans_tot', 2024, 'VA', 99999.0, 'State jump.')"
         )
 
+        con.execute(f"CREATE TABLE survey_totals AS {(TABLES / 'survey_totals.sql').read_text()}")
         sql = compile_audit_sql(TABLES / "survey_unusual_numbers.sql", ts_cols, det_cols)
         rows = con.execute(
             f"SELECT level, eavs_row_id, place_id, question, reason, evidence FROM ({sql})"

@@ -127,10 +127,12 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
         con.execute(f"ALTER TABLE timeseries DROP COLUMN {column}")
         con.execute(f"ALTER TABLE jurisdictions DROP COLUMN {column}")
     for table in (
+        "survey_totals",
         "usable_numbers",
         "lone_zeros",
         "rare_zeros",
         "far_numbers",
+        "numbers_above_total",
         "odd_numbers",
         "few_active_voters",
         "unusual_states",
@@ -160,7 +162,7 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
     def doesnt_fit(office: str, usual: int, other: int) -> tuple:
         said = (
             f"The office's 6 other surveys with a usable number have {usual}. "
-            f"Another answer of the office, which can't be higher, is {other}. "
+            f"The office's number for a part of them, which can't be higher, is {other}. "
             "So one of the office's answers is wrong, incomplete or counted in another way."
         )
         return (f"office|{office}-2018|mail_ret", 4, usual, 6, "contradicted_by_own_answers", said)
@@ -232,6 +234,19 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
         ("office|7-2020|turnout_mail", 0, 507, 6, "checked_one_by_one", "Read."),
         doesnt_fit("8", 608, 300),
         doesnt_fit("9", 609, 509),
+        # Its voters by mail aren't unusual by themselves. Office 8's ballots counted and voters by mail fit each
+        # other, so only the ballots that it got back are here.
+        (
+            "office|9-2018|turnout_mail",
+            509,
+            None,
+            None,
+            "contradicted_by_own_answers",
+            (
+                "The office's number of all mail ballots that came back, which can't be lower, is 4. "
+                "So one of the office's answers is wrong, incomplete or counted in another way."
+            ),
+        ),
         ("state|2010|AL|mail_ret", 7000, None, None, "checked_one_by_one", "A total."),
         (
             "state|2012|AL|pollplace_ed_tot",
