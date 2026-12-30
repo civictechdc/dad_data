@@ -88,6 +88,7 @@ DEFERRED_MARKERS: tuple[str, ...] = (
     "ocr_required",
     "exceeds_max_file_mib",
     "pdf_exceeds_max_bytes",
+    "pdf_exceeds_max_pages",
     "zip_exceeds_max_bytes",
     "multipart_pdf_unsupported",
     "other_unparsed_zip",

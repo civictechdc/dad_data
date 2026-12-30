@@ -98,18 +98,24 @@ def assess_pdf_page_completeness(
     min_chars_per_page: float,
     incomplete_pages: Sequence[int] = (),
     timed_out_pages: Sequence[int] = (),
+    unreadable_pages: Sequence[int] = (),
+    force_needs_ocr_on_truncation: bool = False,
 ) -> dict[str, Any]:
     """Compute fail-closed completeness, truncation, and ``needs_ocr`` metadata for one PDF.
 
     Any truncated page range (``total_pages > max_pages`` or ``extracted_pages < total_pages``),
-    incomplete page, or timed-out page forces ``complete=False`` and ``needs_ocr=True`` so
-    retries and audits never treat partial documents as finished.
+    incomplete page, or timed-out page forces ``complete=False``. Decoder/timeout/missing-page
+    failures always force ``needs_ocr=True``; deterministic ``unreadable`` blank/image pages
+    are recorded separately without wiping healthy sibling tables. Born-digital callers set
+    ``force_needs_ocr_on_truncation=False`` so high-text PDFs keep ``needs_ocr=False`` while
+    recording ``truncated=True`` and ``complete=False``.
     """
     pages_total = max(int(total_pages), 0)
     pages_processed = max(int(extracted_pages), 0)
     eff_max = int(max_pages)
     incomplete_sorted = sorted({int(p) for p in incomplete_pages if int(p) > 0})
     timed_out_sorted = sorted({int(p) for p in timed_out_pages if int(p) > 0})
+    unreadable_sorted = sorted({int(p) for p in unreadable_pages if int(p) > 0})
 
     truncated = bool(
         (eff_max > 0 and pages_total > eff_max)
@@ -128,6 +134,8 @@ def assess_pdf_page_completeness(
         page_failure_status = "incomplete"
     elif truncated:
         page_failure_status = "truncated"
+    elif unreadable_sorted:
+        page_failure_status = "unreadable"
     else:
         page_failure_status = "none"
 
@@ -137,7 +145,9 @@ def assess_pdf_page_completeness(
         and not has_page_failures
         and pages_processed == pages_total
     )
-    needs_ocr = bool(text_sparse or has_page_failures or truncated or not complete)
+    needs_ocr = bool(
+        text_sparse or has_page_failures or (force_needs_ocr_on_truncation and truncated)
+    )
 
     return {
         "needs_ocr": needs_ocr,
@@ -147,6 +157,7 @@ def assess_pdf_page_completeness(
         "pages_processed": pages_processed,
         "incomplete_pages": incomplete_sorted,
         "timed_out_pages": timed_out_sorted,
+        "unreadable_pages": unreadable_sorted,
         "page_failure_status": page_failure_status,
     }
 
@@ -154,16 +165,18 @@ def assess_pdf_page_completeness(
 def classify_pdf_error_reason(exc: Exception) -> str:
     """Return a coarse, path-free error reason tag for PDF/OCR failures."""
     msg = str(exc).lower()
-    if "missing %%eof" in msg or "truncated" in msg:
-        return "truncated_pdf_missing_eof"
     if "max_pdf_bytes" in msg:
         return "pdf_exceeds_max_bytes"
     if "max_zip_bytes" in msg:
         return "zip_exceeds_max_bytes"
     if "is empty (0 bytes)" in msg:
         return "empty_pdf"
+    if "missing %%eof" in msg or "is truncated" in msg or "truncated_pdf" in msg:
+        return "truncated_pdf_missing_eof"
     if "%pdf-" in msg:
         return "invalid_pdf_header"
+    if "max_pages" in msg:
+        return "pdf_exceeds_max_pages"
     if "fast-ocr" in msg:
         return "fast_ocr_err"
     if "pdfinfo" in msg:

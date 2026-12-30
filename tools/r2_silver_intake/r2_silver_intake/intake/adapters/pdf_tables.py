@@ -280,6 +280,7 @@ def extract_pdf_document(
         max_pages=eff_max_pages,
         mean_chars=mean_chars,
         min_chars_per_page=min_chars_per_page,
+        force_needs_ocr_on_truncation=False,
     )
     needs_ocr = bool(comp["needs_ocr"])
 

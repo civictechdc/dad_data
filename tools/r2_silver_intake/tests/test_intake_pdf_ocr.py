@@ -435,12 +435,12 @@ sys.exit(2)
         max_pages=60,
     )
 
-    # 1. Partial doc with unreadable page 2 fails closed (needs_ocr=True, complete=False).
+    # 1. Non-retryable unreadable page 2 preserves sibling page 1 GFM table cleanly.
     part_df, part_sum = out["raw/co/partial.pdf"]
-    assert (part_sum["extractor_tool"], part_sum["needs_ocr"]) == ("fast-ocr-auto", True)
-    assert (part_sum["complete"], part_sum["incomplete_pages"]) == (False, [2])
-    assert (part_sum["page_failure_status"], part_sum["pii_flagged"]) == ("incomplete", False)
-    assert part_df.empty
+    assert (part_sum["extractor_tool"], part_sum["needs_ocr"]) == ("fast-ocr-auto", False)
+    assert (part_sum["unreadable_pages"], part_sum["page_failure_status"]) == ([2], "unreadable")
+    assert (part_sum["pii_flagged"], part_sum["table_rows_extracted"]) == (False, 2)
+    assert set(part_df["page_num"].tolist()) == {1}
 
     # 2. Unreadable doc stays needs_ocr=True with 0 rows (no crash!).
     unr_df, unr_sum = out["raw/co/unreadable.pdf"]

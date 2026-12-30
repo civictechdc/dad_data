@@ -152,8 +152,15 @@ _TRUST_SORT_RANK: dict[str, int] = {
 }
 
 # Explicit filename/disposition/metadata voter-PII markers requiring permanent Ring-1 routing.
+# Negations (no_pii, non-pii, pii_free, etc.) are stripped before matching so clean reports
+# never false-positive, while non-alphanumeric boundaries catch "(PII)", spaces, and list tags.
+_PII_NEGATION_RE = re.compile(
+    r"(?:^|[^a-z0-9])(?:no|non|zero|without|not)[_ .-]+pii(?=$|[^a-z0-9])"
+    r"|(?:^|[^a-z0-9])pii[_ .-]+(?:free|clean)(?=$|[^a-z0-9])",
+    re.IGNORECASE,
+)
 _PII_ENCLAVE_MARKER_RE = re.compile(
-    r"(?:_pii(?=$|[^a-z0-9])|(?:^|[/_.-])pii(?:$|[/_.-])|pii_confirmed|contains_possible_voter_pii)",
+    r"(?:^|[^a-z0-9])(pii_confirmed|contains_possible_voter_pii|pii)(?=$|[^a-z0-9])",
     re.IGNORECASE,
 )
 _PII_ENCLAVE_BOOL_FIELDS: tuple[str, ...] = (
@@ -213,6 +220,13 @@ def classify_extended_raw_license(r2_key: str) -> str | None:
     return None
 
 
+def _match_pii_enclave_token(text: str) -> str | None:
+    """Return lowercased PII enclave token after stripping explicit negations, else ``None``."""
+    cleaned = _PII_NEGATION_RE.sub(" ", text)
+    m = _PII_ENCLAVE_MARKER_RE.search(cleaned)
+    return m.group(1).lower() if m is not None else None
+
+
 def detect_enclave_pii_marker(
     r2_key: str,
     *,
@@ -221,21 +235,20 @@ def detect_enclave_pii_marker(
 ) -> str | None:
     """Return the matched voter-PII enclave marker, or ``None`` if no marker is present.
 
-    Matches ``PII_CONFIRMED``, ``contains_possible_voter_pii``, and ``_pii`` / ``pii`` token
-    boundaries in ``r2_key``, explicit ``pii_markers``, or known manifest/audit metadata fields.
+    Matches ``PII_CONFIRMED``, ``contains_possible_voter_pii``, and ``pii`` on
+    non-alphanumeric boundaries (stripping negations like ``no_pii``/``non-pii``), inspects
+    sequence metadata elements individually, and exempts Cumberland NJ 2024's exact
+    ``pii_fail_closed_verified`` disposition value.
     """
     norm = normalize_r2_key_path(r2_key)
-    m = _PII_ENCLAVE_MARKER_RE.search(norm)
-    if m is not None:
-        return f"filename_or_key:{m.group(0).lower()}"
+    tok = _match_pii_enclave_token(norm)
+    if tok is not None:
+        return f"filename_or_key:{tok}"
 
     for marker in pii_markers:
-        text = str(marker or "").strip()
-        if not text:
-            continue
-        m = _PII_ENCLAVE_MARKER_RE.search(text)
-        if m is not None:
-            return f"marker:{m.group(0).lower()}"
+        tok = _match_pii_enclave_token(str(marker or "").strip())
+        if tok is not None:
+            return f"marker:{tok}"
 
     if isinstance(entry_metadata, Mapping):
         for field in _PII_ENCLAVE_BOOL_FIELDS:
@@ -245,14 +258,18 @@ def detect_enclave_pii_marker(
             val = entry_metadata.get(field)
             if val is None:
                 continue
-            text = (
-                " ".join(str(x) for x in val)
-                if isinstance(val, (list, tuple, set, frozenset))
-                else str(val)
-            )
-            m = _PII_ENCLAVE_MARKER_RE.search(text)
-            if m is not None:
-                return f"metadata_{field}:{m.group(0).lower()}"
+            items = val if isinstance(val, (list, tuple, set, frozenset)) else (val,)
+            for item in items:
+                text = str(item or "").strip()
+                if (
+                    field == "disposition"
+                    and norm == CUMBERLAND_NJ_2024_CVR_KEY
+                    and text == "pii_fail_closed_verified"
+                ):
+                    continue
+                tok = _match_pii_enclave_token(text)
+                if tok is not None:
+                    return f"metadata_{field}:{tok}"
     return None
 
 
@@ -292,7 +309,18 @@ def classify_raw_object_disposition(
             evidence="PostgreSQL binary dump archive (10.11 GiB pointer-only rind).",
         )
 
-    # 2. Ring-1 permanent private enclave (prefixes, hard-blocked paths, and explicit PII markers).
+    # 2. Ring-1 permanent private enclave (latch, prefixes, hard-blocked paths, and PII markers).
+    if (
+        isinstance(entry_metadata, Mapping)
+        and str(entry_metadata.get("disposition") or "").strip() == "ring1_enclave_permanent"
+    ):
+        return RawDisposition(
+            r2_key=norm,
+            disposition="ring1_enclave_permanent",
+            reason="ring1_enclave_locked_prior_disposition",
+            allow_public_silver=False,
+            evidence="Fail-closed latch preserving prior ring1_enclave_permanent disposition.",
+        )
     if norm.startswith("raw/"):
         for pref in RING1_PERMANENT_RAW_PREFIXES:
             if norm.startswith(pref):
@@ -725,7 +753,10 @@ def build_r2_dedup_dryrun_plan(
             by_category[cat]["bytes"] += obj.size
         except ValueError:
             unrecognized_keys.append(obj.key)
-        disp = classify_raw_object_disposition(obj.key)
+        disp = classify_raw_object_disposition(
+            obj.key,
+            entry_metadata=old_entry if isinstance(old_entry, Mapping) else None,
+        )
         by_disposition[disp.disposition]["files"] += 1
         by_disposition[disp.disposition]["bytes"] += obj.size
         if disp.disposition != "standard_raw" and len(disposition_samples[disp.disposition]) < 20:

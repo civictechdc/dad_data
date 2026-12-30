@@ -292,6 +292,7 @@ def _build_ocr_document_output(
     max_pages: int = 0,
     incomplete_pages: Sequence[int] = (),
     timed_out_pages: Sequence[int] = (),
+    unreadable_pages: Sequence[int] = (),
 ) -> tuple[pd.DataFrame, dict[str, Any]]:
     """Apply fail-closed PII gate, completeness/truncation check, table extract, and summary."""
     total_chars = sum(len(text.strip()) for _, text in usable_pages)
@@ -304,6 +305,8 @@ def _build_ocr_document_output(
         min_chars_per_page=_OCR_MIN_CHARS_PER_PAGE,
         incomplete_pages=incomplete_pages,
         timed_out_pages=timed_out_pages,
+        unreadable_pages=unreadable_pages,
+        force_needs_ocr_on_truncation=True,
     )
     needs_ocr = bool(comp["needs_ocr"])
 
@@ -520,18 +523,28 @@ def ocr_pdf_batch_fast_ocr(
                 grouped_pages[matched_key].append(item)
 
         for job, _, total_pages in active_entries:
+
+            def _safe_page_sort(rec: dict[str, Any]) -> int:
+                raw_idx = rec.get("page_index")
+                if isinstance(raw_idx, bool) or not isinstance(raw_idx, int):
+                    return 10**9
+                return raw_idx
+
             page_items = sorted(
                 grouped_pages.get(job.source_r2_key, []),
-                key=lambda rec: int(rec.get("page_index", 0)),
+                key=_safe_page_sort,
             )[: int(max_pages)]
 
             usable_pages: list[tuple[int, str]] = []
             pii_scan_texts: list[str] = []
             incomplete_pages: list[int] = []
             timed_out_pages: list[int] = []
+            unreadable_pages: list[int] = []
 
             for fallback_idx, rec in enumerate(page_items):
-                page_num = int(rec.get("page_index", fallback_idx)) + 1
+                raw_idx = rec.get("page_index")
+                valid_idx = isinstance(raw_idx, int) and not isinstance(raw_idx, bool)
+                page_num = (raw_idx + 1) if valid_idx else (fallback_idx + 1)
                 text = _scrub_control_chars(str(rec.get("text") or ""))
                 raw_text = _scrub_control_chars(str(rec.get("raw_text") or ""))
                 # Always scan BOTH text and raw_text (even on incomplete pages) for PII!
@@ -539,10 +552,19 @@ def ocr_pdf_batch_fast_ocr(
                     pii_scan_texts.append(text)
                 if raw_text and raw_text != text:
                     pii_scan_texts.append(raw_text)
-                is_complete = rec.get("complete") is True
+                is_complete = valid_idx and (rec.get("complete") is True)
                 if not is_complete:
-                    reason_low = str(rec.get("finish_reason") or "").lower()
-                    if "timeout" in reason_low or "timed_out" in reason_low:
+                    reason_low = str(rec.get("finish_reason") or "").strip().lower()
+                    inc_raw = rec.get("incomplete_reason")
+                    inc_low = None if inc_raw is None else str(inc_raw).strip().lower()
+                    if (
+                        valid_idx
+                        and reason_low == "unreadable"
+                        and not text.strip()
+                        and inc_low in (None, "", "unreadable")
+                    ):
+                        unreadable_pages.append(page_num)
+                    elif "timeout" in reason_low or "timed_out" in reason_low:
                         timed_out_pages.append(page_num)
                     else:
                         incomplete_pages.append(page_num)
@@ -568,6 +590,7 @@ def ocr_pdf_batch_fast_ocr(
                 max_pages=int(max_pages),
                 incomplete_pages=incomplete_pages,
                 timed_out_pages=timed_out_pages,
+                unreadable_pages=unreadable_pages,
             )
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)

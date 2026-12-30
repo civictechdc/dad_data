@@ -27,6 +27,7 @@ from r2_silver_intake.intake.adapters.pdf_ocr import (
     PDF_TABLE_ROWS_ARROW_SCHEMA,
     ocr_results_to_frames,
 )
+from r2_silver_intake.intake.oracle import RemapDirective, lookup_mirror_quarantine_or_remap
 from r2_silver_intake.intake.writers import stamp_parquet_receipt
 from r2_silver_intake.io_utils import apply_default_file_mode
 
@@ -38,7 +39,9 @@ PARQUET_COMPRESSION_LEVEL: int = 3
 
 ResumeKey = tuple[str, str, str, str, int]
 
-_TERMINAL_SKIP_DISPOSITIONS: frozenset[str] = frozenset({"complete", "pii_blocked"})
+_TERMINAL_SKIP_DISPOSITIONS: frozenset[str] = frozenset(
+    {"complete", "pii_blocked", "truncated_deferred"}
+)
 
 
 def make_resume_key(
@@ -118,6 +121,7 @@ class LoadedResumeState:
     existing_tbl_shards: tuple[Path, ...]
     kept_summary_keys: set[str]
     next_batch_index: int
+    prior_resume_records: tuple[dict[str, Any], ...] = ()
 
 
 def _load_receipt_meta(receipt_path: Path) -> tuple[str, str, int | None]:
@@ -142,6 +146,7 @@ def load_ocr_resume_state(
     ocr_engine: str,
     ocr_version: str,
     dpi: int,
+    max_pages: int = 0,
     prior_catalog_path: Path | None = None,
 ) -> LoadedResumeState:
     """Load checkpoint and prior Parquet metadata matching ``(engine, version, dpi)``."""
@@ -155,7 +160,18 @@ def load_ocr_resume_state(
     completed: set[ResumeKey] = set()
     pii_blocked: set[str] = set()
     kept_summary_keys: set[str] = set()
+    matching_complete_batch_ids: set[str] = set()
+    prior_resume_by_key: dict[str, dict[str, Any]] = {}
     max_batch_idx = 0
+
+    def _entry_is_terminal(disp: str, rec: dict[str, Any]) -> bool:
+        if disp == "pii_blocked":
+            return True
+        if disp == "complete":
+            return not bool(rec.get("truncated"))
+        if disp == "truncated_deferred":
+            return int(max_pages) > 0 and int(rec.get("max_pages") or 0) == int(max_pages)
+        return False
 
     if ckpt_path.is_file():
         for raw_line in ckpt_path.read_text(encoding="utf-8").splitlines():
@@ -181,7 +197,7 @@ def load_ocr_resume_state(
                 continue
             if (eng, ver, rec_dpi) != (ocr_engine, ocr_version, int(dpi)):
                 continue
-            if disp in _TERMINAL_SKIP_DISPOSITIONS and not bool(rec.get("truncated")):
+            if _entry_is_terminal(disp, rec):
                 rkey = make_resume_key(
                     source_r2_key=rkey_str,
                     source_sha256=sha_str,
@@ -190,54 +206,86 @@ def load_ocr_resume_state(
                     dpi=rec_dpi,
                 )
                 completed.add(rkey)
+                rec_out: dict[str, Any] = {
+                    "source_r2_key": rkey_str,
+                    "source_sha256": sha_str,
+                    "ocr_engine": eng,
+                    "ocr_version": ver,
+                    "dpi": rec_dpi,
+                    "disposition": disp,
+                }
+                if disp == "truncated_deferred":
+                    rec_out["max_pages"] = int(rec.get("max_pages") or 0)
+                prior_resume_by_key[rkey_str] = rec_out
                 if disp == "pii_blocked":
                     pii_blocked.add(rkey_str)
+                    kept_summary_keys.discard(rkey_str)
                 elif disp == "complete":
                     kept_summary_keys.add(rkey_str)
+                    if bid:
+                        matching_complete_batch_ids.add(bid)
+            else:
+                rkey = make_resume_key(
+                    source_r2_key=rkey_str,
+                    source_sha256=sha_str,
+                    ocr_engine=eng,
+                    ocr_version=ver,
+                    dpi=rec_dpi,
+                )
+                completed.discard(rkey)
+                prior_resume_by_key.pop(rkey_str, None)
 
-    # Also drop stale orphaned shards from a different engine/version/DPI run.
+    # Match prior shards strictly by checkpoint batch_id from matching terminal entries.
     sum_shards_all = tuple(sorted(shard_dir.glob("sum_b*.parquet"))) if shard_dir.is_dir() else ()
     tbl_shards_all = tuple(sorted(shard_dir.glob("tbl_b*.parquet"))) if shard_dir.is_dir() else ()
     sum_shards: list[Path] = []
-    matching_batch_ids: set[str] = set()
     for sh in sum_shards_all:
         stem = sh.stem
         if stem.startswith("sum_b") and stem[5:].isdigit():
             max_batch_idx = max(max_batch_idx, int(stem[5:]))
-        if kept_summary_keys:
-            try:
-                keys = pq.read_table(sh, columns=["source_r2_key"]).column("source_r2_key")
-                if any(str(k) in kept_summary_keys for k in keys.to_pylist()):
-                    sum_shards.append(sh)
-                    matching_batch_ids.add(stem.removeprefix("sum_"))
-            except Exception:
-                continue
-    tbl_shards = [sh for sh in tbl_shards_all if sh.stem.removeprefix("tbl_") in matching_batch_ids]
+        bid = stem.removeprefix("sum_")
+        if bid in matching_complete_batch_ids:
+            sum_shards.append(sh)
+    tbl_shards = [
+        sh for sh in tbl_shards_all if sh.stem.removeprefix("tbl_") in matching_complete_batch_ids
+    ]
 
-    # Legacy fallback when staged Parquet + receipt exist without a JSONL checkpoint entry.
-    prev_sum_path = sum_pq if sum_pq.is_file() else None
-    prev_tbl_path = tbl_pq if tbl_pq.is_file() else None
+    # Only carry prior staged Parquets when their receipt strictly matches (engine, version, dpi).
+    rec_eng, rec_ver, rec_dpi = _load_receipt_meta(sum_rec)
+    receipt_matches = (rec_eng, rec_ver, rec_dpi) == (ocr_engine, ocr_version, int(dpi))
+    prev_sum_path = sum_pq if (sum_pq.is_file() and receipt_matches) else None
+    prev_tbl_path = tbl_pq if (tbl_pq.is_file() and receipt_matches) else None
     if prev_sum_path is not None:
-        rec_eng, rec_ver, rec_dpi = _load_receipt_meta(sum_rec)
-        if (rec_eng, rec_ver, rec_dpi) == (ocr_engine, ocr_version, int(dpi)):
-            prev_df = pd.read_parquet(
-                prev_sum_path, columns=["source_r2_key", "source_sha256", "needs_ocr"]
-            )
-            for row in prev_df.itertuples(index=False):
-                if bool(row.needs_ocr):
-                    continue
-                rk_s = str(row.source_r2_key).strip()
-                sha_s = str(row.source_sha256).strip().lower()
-                if rk_s:
-                    rkey = make_resume_key(
+        prev_df = pd.read_parquet(
+            prev_sum_path, columns=["source_r2_key", "source_sha256", "needs_ocr"]
+        )
+        for row in prev_df.itertuples(index=False):
+            if bool(row.needs_ocr):
+                continue
+            rk_s = str(row.source_r2_key).strip()
+            sha_s = str(row.source_sha256).strip().lower()
+            if rk_s and rk_s not in pii_blocked:
+                completed.add(
+                    make_resume_key(
                         source_r2_key=rk_s,
                         source_sha256=sha_s,
                         ocr_engine=ocr_engine,
                         ocr_version=ocr_version,
                         dpi=dpi,
                     )
-                    completed.add(rkey)
-                    kept_summary_keys.add(rk_s)
+                )
+                kept_summary_keys.add(rk_s)
+                prior_resume_by_key.setdefault(
+                    rk_s,
+                    {
+                        "source_r2_key": rk_s,
+                        "source_sha256": sha_s,
+                        "ocr_engine": ocr_engine,
+                        "ocr_version": ocr_version,
+                        "dpi": int(dpi),
+                        "disposition": "complete",
+                    },
+                )
 
     # Also honor matching composite resume records from prior catalog JSON, if present.
     cat_paths = [
@@ -265,7 +313,7 @@ def load_ocr_resume_state(
                 rk_s
                 and isinstance(rec_dpi, int)
                 and (eng, ver, rec_dpi) == (ocr_engine, ocr_version, int(dpi))
-                and disp in _TERMINAL_SKIP_DISPOSITIONS
+                and _entry_is_terminal(disp, entry)
             ):
                 completed.add(
                     make_resume_key(
@@ -276,8 +324,20 @@ def load_ocr_resume_state(
                         dpi=rec_dpi,
                     )
                 )
+                rec_out = {
+                    "source_r2_key": rk_s,
+                    "source_sha256": sha_s,
+                    "ocr_engine": eng,
+                    "ocr_version": ver,
+                    "dpi": rec_dpi,
+                    "disposition": disp,
+                }
+                if disp == "truncated_deferred":
+                    rec_out["max_pages"] = int(entry.get("max_pages") or 0)
+                prior_resume_by_key.setdefault(rk_s, rec_out)
                 if disp == "pii_blocked":
                     pii_blocked.add(rk_s)
+                    kept_summary_keys.discard(rk_s)
 
     return LoadedResumeState(
         completed_resume_keys=completed,
@@ -288,6 +348,7 @@ def load_ocr_resume_state(
         existing_tbl_shards=tuple(tbl_shards),
         kept_summary_keys=kept_summary_keys,
         next_batch_index=max_batch_idx + 1,
+        prior_resume_records=tuple(prior_resume_by_key[k] for k in sorted(prior_resume_by_key)),
     )
 
 
@@ -297,6 +358,7 @@ def _stream_deduped_parquet_sources(
     schema: pa.Schema,
     out_path: Path,
     drop_keys_per_source: Sequence[set[str]] | None = None,
+    keep_only_per_source: Sequence[set[str] | None] | None = None,
     row_group_size: int = PARQUET_BATCH_ROW_GROUP_SIZE,
 ) -> tuple[int, int]:
     """Stream prior + shard Parquets into one atomic ZSTD-3 output in O(N) memory/I/O.
@@ -333,6 +395,11 @@ def _stream_deduped_parquet_sources(
                 if drop_keys_per_source is not None and src_idx < len(drop_keys_per_source)
                 else set()
             )
+            keep_only = (
+                keep_only_per_source[src_idx]
+                if keep_only_per_source is not None and src_idx < len(keep_only_per_source)
+                else None
+            )
             pf = pq.ParquetFile(src)
             for batch in pf.iter_batches(batch_size=row_group_size):
                 if batch.num_rows == 0:
@@ -340,9 +407,13 @@ def _stream_deduped_parquet_sources(
                 tbl = pa.Table.from_batches([batch], schema=pf.schema_arrow).select(schema.names)
                 if tbl.schema != schema:
                     tbl = tbl.cast(schema)
-                if drop_keys:
+                if drop_keys or keep_only is not None:
                     keys_col = tbl.column("source_r2_key").to_pylist()
-                    keep_idx = [i for i, k in enumerate(keys_col) if str(k) not in drop_keys]
+                    keep_idx = [
+                        i
+                        for i, k in enumerate(keys_col)
+                        if str(k) not in drop_keys and (keep_only is None or str(k) in keep_only)
+                    ]
                     if not keep_idx:
                         continue
                     if len(keep_idx) < tbl.num_rows:
@@ -386,11 +457,21 @@ class OcrBatchCheckpointWriter:
         self._batch_index = resume_state.next_batch_index if (resume and resume_state) else 1
         self._prev_sum_path = resume_state.prev_sum_path if (resume and resume_state) else None
         self._prev_tbl_path = resume_state.prev_tbl_path if (resume and resume_state) else None
-        self._sum_shards: list[Path] = (
+        self._prior_sum_shards: list[Path] = (
             list(resume_state.existing_sum_shards) if (resume and resume_state) else []
         )
-        self._tbl_shards: list[Path] = (
+        self._prior_tbl_shards: list[Path] = (
             list(resume_state.existing_tbl_shards) if (resume and resume_state) else []
+        )
+        self._new_sum_shards: list[Path] = []
+        self._new_tbl_shards: list[Path] = []
+        self._kept_summary_keys: set[str] = (
+            set(resume_state.kept_summary_keys) if (resume and resume_state) else set()
+        )
+        self._prior_resume_by_key: dict[str, dict[str, Any]] = (
+            {r["source_r2_key"]: dict(r) for r in resume_state.prior_resume_records}
+            if (resume and resume_state)
+            else {}
         )
 
         if not resume:
@@ -399,8 +480,10 @@ class OcrBatchCheckpointWriter:
             self.shard_dir.mkdir(parents=True, exist_ok=True)
             if self.checkpoint_path.exists():
                 self.checkpoint_path.unlink()
-            self._sum_shards = []
-            self._tbl_shards = []
+            self._prior_sum_shards = []
+            self._prior_tbl_shards = []
+            self._kept_summary_keys = set()
+            self._prior_resume_by_key = {}
 
         self.batch_shards_written: int = 0
         self.summary_rows_sharded: int = 0
@@ -429,7 +512,7 @@ class OcrBatchCheckpointWriter:
             if not batch_sum.empty:
                 sum_shard = self.shard_dir / f"sum_{batch_id}.parquet"
                 _write_parquet_bounded(batch_sum, sum_shard, PDF_DOCUMENT_SUMMARY_ARROW_SCHEMA)
-                self._sum_shards.append(sum_shard)
+                self._new_sum_shards.append(sum_shard)
                 self.batch_shards_written += 1
                 self.summary_rows_sharded += len(batch_sum)
                 for rk, sha, _, sdict in accepted:
@@ -442,7 +525,7 @@ class OcrBatchCheckpointWriter:
             if not batch_tbl.empty:
                 tbl_shard = self.shard_dir / f"tbl_{batch_id}.parquet"
                 _write_parquet_bounded(batch_tbl, tbl_shard, PDF_TABLE_ROWS_ARROW_SCHEMA)
-                self._tbl_shards.append(tbl_shard)
+                self._new_tbl_shards.append(tbl_shard)
                 self.table_rows_sharded += len(batch_tbl)
 
         events = list(checkpoint_events)
@@ -456,19 +539,34 @@ class OcrBatchCheckpointWriter:
                 payload["batch_id"] = batch_id
                 assert_no_private_leaks(payload, label=CHECKPOINT_FILENAME)
                 sanitized_lines.append(json.dumps(payload, sort_keys=True))
-                if payload.get("disposition") in _TERMINAL_SKIP_DISPOSITIONS and not bool(
-                    payload.get("truncated")
-                ):
-                    self.resume_records.append(
-                        {
-                            "source_r2_key": payload["source_r2_key"],
-                            "source_sha256": payload["source_sha256"],
-                            "ocr_engine": payload["ocr_engine"],
-                            "ocr_version": payload["ocr_version"],
-                            "dpi": int(payload["dpi"]),
-                            "disposition": payload["disposition"],
-                        }
-                    )
+                disp = str(payload.get("disposition") or "")
+                rk_s = str(payload["source_r2_key"])
+                if disp == "pii_blocked" or (disp == "complete" and not payload.get("truncated")):
+                    rec_out: dict[str, Any] = {
+                        "source_r2_key": rk_s,
+                        "source_sha256": payload["source_sha256"],
+                        "ocr_engine": payload["ocr_engine"],
+                        "ocr_version": payload["ocr_version"],
+                        "dpi": int(payload["dpi"]),
+                        "disposition": disp,
+                    }
+                    self._prior_resume_by_key[rk_s] = rec_out
+                elif disp == "truncated_deferred":
+                    rec_out = {
+                        "source_r2_key": rk_s,
+                        "source_sha256": payload["source_sha256"],
+                        "ocr_engine": payload["ocr_engine"],
+                        "ocr_version": payload["ocr_version"],
+                        "dpi": int(payload["dpi"]),
+                        "disposition": disp,
+                        "max_pages": int(payload.get("max_pages") or 0),
+                    }
+                    self._prior_resume_by_key[rk_s] = rec_out
+                else:
+                    self._prior_resume_by_key.pop(rk_s, None)
+            self.resume_records = [
+                self._prior_resume_by_key[k] for k in sorted(self._prior_resume_by_key)
+            ]
             with self.checkpoint_path.open("a", encoding="utf-8") as fh:
                 fh.write("\n".join(sanitized_lines) + "\n")
                 fh.flush()
@@ -486,6 +584,7 @@ class OcrBatchCheckpointWriter:
         summary_r2_key: str,
         tables_r2_key: str,
         remap_meta: dict[str, Any],
+        pii_blocked_keys: Iterable[str] = (),
         keep_shards: bool = False,
     ) -> tuple[tuple[Path, Path], tuple[Path, Path], dict[str, int]]:
         """Atomically stream-publish final Silver Parquets + v2 receipts and clear shards."""
@@ -493,41 +592,43 @@ class OcrBatchCheckpointWriter:
         sum_out = out_dir / "pdf_ocr_summary.parquet"
         tbl_out = out_dir / "pdf_ocr_tables.parquet"
 
-        sum_sources: list[Path] = []
-        tbl_sources: list[Path] = []
-        if self._prev_sum_path is not None and self._prev_sum_path.is_file():
-            sum_sources.append(self._prev_sum_path)
-        if self._prev_tbl_path is not None and self._prev_tbl_path.is_file():
-            tbl_sources.append(self._prev_tbl_path)
-        sum_sources.extend(self._sum_shards)
-        tbl_sources.extend(self._tbl_shards)
+        pii_drop = {str(k).strip() for k in pii_blocked_keys if str(k).strip()}
+        prior_shard_allow = set(self._kept_summary_keys) - pii_drop
+        stale_tbl_drop = pii_drop | set(self.reprocessed_keys)
+        self.resume_records = [
+            self._prior_resume_by_key[k] for k in sorted(self._prior_resume_by_key)
+        ]
 
-        # Deduplicate prior + shard rows cleanly: last write wins for reprocessed keys.
-        # Filter prior sources to drop reprocessed keys so each key appears exactly once.
         sum_final_rows, sum_rgs = self._write_final_parquet(
             prev_path=self._prev_sum_path,
-            shards=self._sum_shards,
+            prior_shards=self._prior_sum_shards,
+            new_shards=self._new_sum_shards,
             schema=PDF_DOCUMENT_SUMMARY_ARROW_SCHEMA,
             out_path=sum_out,
+            always_drop_prior=pii_drop,
+            always_drop_new=pii_drop,
+            keep_only_prior_shards=prior_shard_allow,
             sort_by_source_key=True,
         )
         tbl_final_rows, tbl_rgs = self._write_final_parquet(
             prev_path=self._prev_tbl_path,
-            shards=self._tbl_shards,
+            prior_shards=self._prior_tbl_shards,
+            new_shards=self._new_tbl_shards,
             schema=PDF_TABLE_ROWS_ARROW_SCHEMA,
             out_path=tbl_out,
+            always_drop_prior=stale_tbl_drop,
+            always_drop_new=pii_drop,
+            keep_only_prior_shards=prior_shard_allow,
             sort_by_source_key=False,
         )
 
-        # Compute final receipt provenance from prior kept summary + newly processed shas.
-        all_shas = dict(self.source_shas)
-        still_needs = self.still_needs_ocr_count
-        docs_with_tbl = self.docs_with_tables_count
-        if sum_final_rows > 0 and self._prev_sum_path is not None:
+        # Unconditionally derive receipt provenance from finalized summary so resumed
+        # crash-recovery shards (even when prev_sum_path is None) stay 100% represented.
+        all_shas: dict[str, str] = {}
+        still_needs = 0
+        docs_with_tbl = 0
+        if sum_final_rows > 0:
             pf = pq.ParquetFile(sum_out)
-            all_shas = {}
-            still_needs = 0
-            docs_with_tbl = 0
             for batch in pf.iter_batches(
                 columns=[
                     "source_r2_key",
@@ -618,22 +719,41 @@ class OcrBatchCheckpointWriter:
         self,
         *,
         prev_path: Path | None,
-        shards: Sequence[Path],
+        prior_shards: Sequence[Path],
+        new_shards: Sequence[Path],
         schema: pa.Schema,
         out_path: Path,
+        always_drop_prior: set[str] | frozenset[str] = frozenset(),
+        always_drop_new: set[str] | frozenset[str] = frozenset(),
+        keep_only_prior_shards: set[str] | None = None,
         sort_by_source_key: bool = False,
     ) -> tuple[int, int]:
         """Deduplicate across prior + shard files (last write wins) and stream-publish."""
         ordered_sources: list[Path] = []
+        is_prior_flags: list[bool] = []
+        keep_only_flags: list[set[str] | None] = []
         if prev_path is not None and prev_path.is_file():
             ordered_sources.append(prev_path)
-        ordered_sources.extend(sh for sh in shards if sh.is_file())
+            is_prior_flags.append(True)
+            keep_only_flags.append(None)
+        for sh in prior_shards:
+            if sh.is_file():
+                ordered_sources.append(sh)
+                is_prior_flags.append(True)
+                keep_only_flags.append(keep_only_prior_shards)
+        for sh in new_shards:
+            if sh.is_file():
+                ordered_sources.append(sh)
+                is_prior_flags.append(False)
+                keep_only_flags.append(None)
 
         # Compute per-source keys superseded by any later source so each key appears once.
         seen_later: set[str] = set()
         drop_reversed: list[set[str]] = []
-        for src in reversed(ordered_sources):
-            drop_reversed.append(set(seen_later))
+        for idx in range(len(ordered_sources) - 1, -1, -1):
+            src = ordered_sources[idx]
+            extra_drop = always_drop_prior if is_prior_flags[idx] else always_drop_new
+            drop_reversed.append(set(seen_later) | extra_drop)
             col = pq.read_table(src, columns=["source_r2_key"]).column("source_r2_key")
             seen_later.update(str(k) for k in col.to_pylist())
         drop_per_source = list(reversed(drop_reversed))
@@ -643,6 +763,7 @@ class OcrBatchCheckpointWriter:
             schema=schema,
             out_path=out_path,
             drop_keys_per_source=drop_per_source,
+            keep_only_per_source=keep_only_flags,
         )
         # Keep the compact 1-row-per-document summary deterministically sorted by key while
         # leaving the large tables Parquet purely streaming O(N).
@@ -672,6 +793,76 @@ class OcrBatchCheckpointWriter:
         return rows_written, rgs_written
 
 
+def build_remap_meta(source_keys: Sequence[str]) -> dict[str, Any]:
+    """Assemble S1 remap lineage metadata for receipts across all processed keys."""
+    remap_entries: list[dict[str, Any]] = []
+    for rk in sorted(set(source_keys)):
+        q_entry, remap_dir = lookup_mirror_quarantine_or_remap(rk)
+        if q_entry is None and isinstance(remap_dir, RemapDirective):
+            src_key = remap_dir.remapped_from_r2_key or remap_dir.r2_key
+            reason = (remap_dir.reason or "").strip() or f"S1 override remap for {src_key}"
+            entry: dict[str, Any] = {
+                "r2_key": remap_dir.r2_key,
+                "remapped_from_r2_key": src_key,
+                "remap_reason": reason,
+            }
+            for attr, field in (
+                ("remap_state", "remap_state"),
+                ("remap_county", "remap_county"),
+                ("remap_cycle", "remap_cycle"),
+                ("remap_route", "remap_route"),
+            ):
+                val = getattr(remap_dir, attr, "")
+                if val:
+                    entry[field] = val
+            remap_entries.append(entry)
+    if len(remap_entries) == 1:
+        only = remap_entries[0]
+        meta: dict[str, Any] = {
+            "remapped_from_r2_key": only["remapped_from_r2_key"],
+            "remap_reason": only["remap_reason"],
+            "remapped_inputs": remap_entries,
+        }
+        for k in ("remap_state", "remap_county", "remap_cycle", "remap_route"):
+            if k in only:
+                meta[k] = only[k]
+        return meta
+    if len(remap_entries) > 1:
+        return {
+            "remapped_from_r2_key": "; ".join(e["remapped_from_r2_key"] for e in remap_entries),
+            "remap_reason": "; ".join(
+                f"{e['remapped_from_r2_key']}: {e['remap_reason']}" for e in remap_entries
+            ),
+            "remapped_inputs": remap_entries,
+        }
+    return {}
+
+
+def doc_checkpoint_event(
+    *,
+    source_r2_key: str,
+    source_sha256: str,
+    disposition: str,
+    reason: str = "",
+    summary: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Serialize one per-document checkpoint event dict for ``pdf_ocr_checkpoint.v1.jsonl``."""
+    s = summary or {}
+    return {
+        "source_r2_key": source_r2_key,
+        "source_sha256": source_sha256,
+        "disposition": disposition,
+        "reason": reason,
+        "truncated": bool(s.get("truncated", False)),
+        "pages_total": int(s.get("pages_total", s.get("page_count", 0)) or 0),
+        "pages_processed": int(s.get("pages_processed", s.get("extracted_pages", 0)) or 0),
+        "incomplete_pages": list(s.get("incomplete_pages") or ()),
+        "timed_out_pages": list(s.get("timed_out_pages") or ()),
+        "unreadable_pages": list(s.get("unreadable_pages") or ()),
+        "page_failure_status": str(s.get("page_failure_status") or "none"),
+    }
+
+
 __all__ = [
     "BATCH_SHARD_DIRNAME",
     "CHECKPOINT_FILENAME",
@@ -679,6 +870,8 @@ __all__ = [
     "LoadedResumeState",
     "OcrBatchCheckpointWriter",
     "ResumeKey",
+    "build_remap_meta",
+    "doc_checkpoint_event",
     "load_ocr_resume_state",
     "make_resume_key",
     "row_matches_resume_keys",

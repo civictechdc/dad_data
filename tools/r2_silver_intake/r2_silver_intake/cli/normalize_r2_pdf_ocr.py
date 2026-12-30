@@ -44,6 +44,8 @@ from r2_silver_intake.cli._pdf_ocr_checkpoint import (
     load_ocr_resume_state,
     make_resume_key,
 )
+from r2_silver_intake.cli._pdf_ocr_checkpoint import build_remap_meta as _build_remap_meta
+from r2_silver_intake.cli._pdf_ocr_checkpoint import doc_checkpoint_event as _doc_checkpoint_event
 from r2_silver_intake.cli._runner_common import adapter_parser_version
 from r2_silver_intake.cli.probe_r2_archive import (
     load_extra_quarantine_keys,
@@ -54,6 +56,7 @@ from r2_silver_intake.intake.adapters.pdf_integrity import (
     MAX_PDF_BYTES,
     classify_pdf_error_reason,
     is_multipart_pdf_key,
+    validate_pdf_file,
 )
 from r2_silver_intake.intake.adapters.pdf_ocr import (
     OCR_EXTRACTOR_TOOL,
@@ -61,14 +64,12 @@ from r2_silver_intake.intake.adapters.pdf_ocr import (
     VALID_OCR_ENGINES,
     PdfOcrJob,
     fast_ocr_extractor_tool,
+    get_pdf_page_count,
     ocr_pdf_batch_fast_ocr,
     ocr_pdf_to_tables,
     resolve_ocr_engine,
 )
-from r2_silver_intake.intake.oracle import (
-    RemapDirective,
-    lookup_mirror_quarantine_or_remap,
-)
+from r2_silver_intake.intake.oracle import lookup_mirror_quarantine_or_remap
 
 DEFAULT_MIN_FREE_DISK_GIB: float = 25.0
 PDF_OCR_TABLES_R2_KEY: str = "silver/v1/pdf_reports/pdf_ocr_tables.parquet"
@@ -97,6 +98,12 @@ def load_pdf_summary_frames(paths: Sequence[Path]) -> pd.DataFrame:
     if len(non_empty) == 1:
         return non_empty[0]
     return pd.concat(non_empty, ignore_index=True, sort=False)
+
+
+def _safe_str_field(val: Any) -> str:
+    if val is None or pd.isna(val):
+        return ""
+    return str(val).strip()
 
 
 def select_ocr_candidates(
@@ -163,7 +170,7 @@ def select_ocr_candidates(
         if done_resume and ocr_engine and ocr_version:
             rkey = make_resume_key(
                 source_r2_key=rk,
-                source_sha256=str(row.get("source_sha256") or ""),
+                source_sha256=_safe_str_field(row.get("source_sha256")),
                 ocr_engine=ocr_engine,
                 ocr_version=ocr_version,
                 dpi=int(dpi),
@@ -195,75 +202,6 @@ def select_ocr_candidates(
     if limit > 0:
         candidates = candidates[: int(limit)]
     return candidates, pre_skipped
-
-
-def _build_remap_meta(source_keys: Sequence[str]) -> dict[str, Any]:
-    """Assemble S1 remap lineage metadata for receipts across all processed keys."""
-    remap_entries: list[dict[str, Any]] = []
-    for rk in sorted(set(source_keys)):
-        q_entry, remap_dir = lookup_mirror_quarantine_or_remap(rk)
-        if q_entry is None and isinstance(remap_dir, RemapDirective):
-            src_key = remap_dir.remapped_from_r2_key or remap_dir.r2_key
-            reason = (remap_dir.reason or "").strip() or f"S1 override remap for {src_key}"
-            entry: dict[str, Any] = {
-                "r2_key": remap_dir.r2_key,
-                "remapped_from_r2_key": src_key,
-                "remap_reason": reason,
-            }
-            for attr, field in (
-                ("remap_state", "remap_state"),
-                ("remap_county", "remap_county"),
-                ("remap_cycle", "remap_cycle"),
-                ("remap_route", "remap_route"),
-            ):
-                val = getattr(remap_dir, attr, "")
-                if val:
-                    entry[field] = val
-            remap_entries.append(entry)
-
-    if len(remap_entries) == 1:
-        only = remap_entries[0]
-        meta: dict[str, Any] = {
-            "remapped_from_r2_key": only["remapped_from_r2_key"],
-            "remap_reason": only["remap_reason"],
-            "remapped_inputs": remap_entries,
-        }
-        for k in ("remap_state", "remap_county", "remap_cycle", "remap_route"):
-            if k in only:
-                meta[k] = only[k]
-        return meta
-    if len(remap_entries) > 1:
-        return {
-            "remapped_from_r2_key": "; ".join(e["remapped_from_r2_key"] for e in remap_entries),
-            "remap_reason": "; ".join(
-                f"{e['remapped_from_r2_key']}: {e['remap_reason']}" for e in remap_entries
-            ),
-            "remapped_inputs": remap_entries,
-        }
-    return {}
-
-
-def _doc_checkpoint_event(
-    *,
-    source_r2_key: str,
-    source_sha256: str,
-    disposition: str,
-    reason: str = "",
-    summary: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    s = summary or {}
-    return {
-        "source_r2_key": source_r2_key,
-        "source_sha256": source_sha256,
-        "disposition": disposition,
-        "reason": reason,
-        "truncated": bool(s.get("truncated", False)),
-        "pages_total": int(s.get("pages_total", s.get("page_count", 0)) or 0),
-        "pages_processed": int(s.get("pages_processed", s.get("extracted_pages", 0)) or 0),
-        "incomplete_pages": list(s.get("incomplete_pages") or ()),
-        "timed_out_pages": list(s.get("timed_out_pages") or ()),
-        "page_failure_status": str(s.get("page_failure_status") or "none"),
-    }
 
 
 def _record_and_maybe_upload_silver(
@@ -318,7 +256,7 @@ def _materialize_pdf_for_row(
 ) -> tuple[PdfOcrJob | None, Path | None, bool, str]:
     """Resolve local PDF or fetch from R2 into ``tmp_root``; return ``(job, tmp, local, err)``."""
     rk = str(row["source_r2_key"])
-    sha = str(row.get("source_sha256") or "")
+    sha = _safe_str_field(row.get("source_sha256"))
     source_group = str(row.get("source_group") or "")
     source_trust = resolve_catalog_row_source_trust(rk, row=row, source_group=source_group)
     doc_category = str(row.get("doc_category") or "official_election_pdf")
@@ -407,6 +345,7 @@ def run_pdf_ocr_batch(
             ocr_engine=extractor_tool,
             ocr_version=eff_ocr_version,
             dpi=int(dpi),
+            max_pages=int(max_pages),
             prior_catalog_path=prior_catalog_path,
         )
         if resume
@@ -509,7 +448,7 @@ def run_pdf_ocr_batch(
                         fetched, key=lambda pair: str(pair[0]["source_r2_key"])
                     ):
                         rk = str(row["source_r2_key"])
-                        sha = str(row.get("source_sha256") or "")
+                        sha = _safe_str_field(row.get("source_sha256"))
                         if reused_local:
                             local_reused_count += 1
                         elif not fetch_err:
@@ -527,6 +466,43 @@ def run_pdf_ocr_batch(
                                     reason=reason,
                                 )
                             )
+                            continue
+                        # Pre-validate PDF integrity & max_pages BEFORE VLM batch invocation so
+                        # one corrupt/oversized PDF never aborts healthy batch siblings.
+                        try:
+                            validate_pdf_file(job.pdf_path, max_bytes=int(max_pdf_bytes))
+                            pg_total = get_pdf_page_count(job.pdf_path)
+                        except Exception as pre_exc:
+                            reason = _classify_error_reason(pre_exc)
+                            skipped.append({"r2_key": rk, "reason": reason})
+                            batch_events.append(
+                                _doc_checkpoint_event(
+                                    source_r2_key=rk,
+                                    source_sha256=sha,
+                                    disposition="skipped",
+                                    reason=reason,
+                                )
+                            )
+                            continue
+                        if pg_total > int(max_pages):
+                            truncated_count += 1
+                            skipped.append({"r2_key": rk, "reason": "pdf_exceeds_max_pages"})
+                            ev = _doc_checkpoint_event(
+                                source_r2_key=rk,
+                                source_sha256=sha,
+                                disposition="truncated_deferred",
+                                reason="pdf_exceeds_max_pages",
+                            )
+                            ev.update(
+                                {
+                                    "truncated": True,
+                                    "pages_total": int(pg_total),
+                                    "pages_processed": 0,
+                                    "max_pages": int(max_pages),
+                                    "page_failure_status": "truncated",
+                                }
+                            )
+                            batch_events.append(ev)
                             continue
                         batch_jobs.append(job)
 
@@ -632,7 +608,7 @@ def run_pdf_ocr_batch(
             ) -> tuple[str, str, pd.DataFrame | None, dict[str, Any] | None, str, bool]:
                 idx, row = idx_row
                 rk = str(row["source_r2_key"])
-                sha = str(row.get("source_sha256") or "")
+                sha = _safe_str_field(row.get("source_sha256"))
                 job, tmp_pdf, reused_local, fetch_err = _materialize_pdf_for_row(
                     row,
                     idx=idx,
@@ -754,6 +730,7 @@ def run_pdf_ocr_batch(
             summary_r2_key=PDF_OCR_SUMMARY_R2_KEY,
             tables_r2_key=PDF_OCR_TABLES_R2_KEY,
             remap_meta=_build_remap_meta(remap_keys),
+            pii_blocked_keys=pii_blocked,
         )
     )
 
@@ -991,6 +968,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             ocr_engine=eff_engine,
             ocr_version=eff_ver,
             dpi=int(args.dpi),
+            max_pages=int(args.max_pages),
             prior_catalog_path=out_cat,
         )
         completed_resume_keys = rstate.completed_resume_keys
