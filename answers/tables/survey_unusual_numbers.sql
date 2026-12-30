@@ -1,4 +1,5 @@
--- Numbers that are far from the same office's other surveys, where nothing shows that they are wrong.
+-- Numbers of one office that look odd, where nothing shows that they are wrong: most are far from the same office's
+-- other surveys, and some are a part far above its total (`numbers_above_total`).
 -- A number that is marked as inconsistent or read as no answer isn't here. One that another answer of the same
 -- office doesn't fit stays here until it is marked, with a reason of its own: we can't tell from the two answers
 -- alone which one is off. `doubtful_numbers` adds those that were read one by one, and that we couldn't settle.
@@ -79,41 +80,6 @@ WITH died AS (
   WHERE NOT state_is_off AND ballots['number'] >= 0 AND ballots['official'] > 0 AND abs(ballots['number'] - ballots['official']) > 50
     -- Few ballots are rejected, so there a small difference is a large share.
     AND abs(ln(greatest(ballots['number'], 1) / ballots['official'])) > CASE WHEN ballots['question'] = 'mail_rej_tot' THEN ln(1.6) ELSE ln(1.1) END
-), totals AS (
-  -- `apart`: the parts don't overlap, so their sum can't be above the total either.
-  SELECT * FROM (VALUES
-    ('regist_tot', '^regist_(actv|inctv)$', true),
-    ('regist_tot', '^(turnout_(tot|ed|ev|mail)|remov_tot)$', false),
-    ('reg_tot', '^reg_(valid|prereg|dup|updt|rej|injurischng|outjurischng|oth[123])$', true),
-    ('reg_tot', '^regtot_', true),
-    ('reg_valid', '^regnew_', true),
-    ('reg_dup', '^regdup_', true),
-    ('reg_rej', '^regrej_', true),
-    ('confnotc_tot', '^confnotc_(nochange|update|invalid|udeliv|unret|oth[123])$', true),
-    ('remov_tot', '^remov_(moved|death|convic|novote|incomp|voterreq|duplicate|oth[123])$', true),
-    ('fpca_tot', '^fpca_rej_tot$', false),
-    ('trans_tot', '^trans_(us|oc|oth)$', true),
-    ('trans_tot', '^(retrn|count|rej)_tot$', false),
-    ('trans_tot', '^trans_(mail|email|fax|online|oth)_tot$', true),
-    ('retrn_tot', '^retrn_(mail|email|fax|online|oth)_tot$', true),
-    ('count_tot', '^count_(mail|email|fax|online|oth)_tot$', true),
-    ('retrn_tot', '^retrn_(us|oc|oth)$', true),
-    ('retrn_tot', '^(count|rej)_tot$', true),
-    ('count_tot', '^count_(us|oc|oth)$', true),
-    ('rej_tot', '^rej_(us|oc|oth)$', true),
-    ('fwab_rec_tot', '^fwab_(count|rej)_tot$', true),
-    ('mail_trans_tot', '^mail_(ret|undel|spoil|unret|inperprov)$', true),
-    ('mail_trans_tot', '^(turnout_mail|mail_(count|rej_tot|cure_tot))$', false),
-    ('mail_ret', '^mail_(count|rej_tot)$', true),
-    ('mail_ret', '^(turnout_mail|mail_cure_tot|mail_ret_dropbox_tot)$', false),
-    ('mail_rej_tot', '^mail_rej_(late|no|un|miss|mult|postmark|death|oth|inelig)', true),
-    ('prov_tot', '^prov_(countfull|countpart|rej|oth)$', true),
-    ('prov_rej', '^prov_rej_', false),
-    ('turnout_tot', '^turnout_(ed|ev|mail|uocava|prov|oth)$', true),
-    ('turnout_tot', '^(turnout_allmail|mail_count|prov_countfull)$', false),
-    ('pollplace_tot', '^pollplace_(ed|ev)_tot$', false),
-    ('pworker_tot', '^pworker_(ed|ev|new)$', false)
-  ) AS list (total, parts, apart)
 ), marked AS (
   SELECT DISTINCT level, eavs_row_id, "Year", place_id, question FROM survey_inconsistent_numbers
 ), filed AS (
@@ -130,12 +96,12 @@ WITH died AS (
   WHERE cell['number'] >= 0 AND marked.question IS NULL
 ), sums AS (
   -- Totals of the office that can't be right next to their parts. A sum gets some room, because offices sort their counts differently.
-  SELECT whole.eavs_row_id, totals.total, totals.parts, whole.number, max(part.number) AS largest,
+  SELECT whole.eavs_row_id, totals.total, totals.parts, totals.words, whole.number, max(part.number) AS largest,
          CASE WHEN totals.apart AND sum(part.number) > 1.1 * whole.number + 20 THEN sum(part.number) END AS too_many
   FROM filed whole
-  JOIN totals ON totals.total = whole.question
+  JOIN survey_totals totals ON totals.total = whole.question
   JOIN filed part ON part.eavs_row_id = whole.eavs_row_id AND regexp_like(part.question, totals.parts)
-  GROUP BY whole.eavs_row_id, totals.total, totals.parts, totals.apart, whole.number
+  GROUP BY whole.eavs_row_id, totals.total, totals.parts, totals.words, totals.apart, whole.number
 ), left_over AS (
   -- Answers that leave much of a total unexplained.
   SELECT eavs_row_id, total, parts,
@@ -169,8 +135,8 @@ WITH died AS (
   WHERE times * rest + room < whole
 ), conflicts AS (
   SELECT j.eavs_row_id, j.question,
-         CASE WHEN j.question = s.total AND s.largest > s.number THEN 'Another answer of the office, which can''t be higher, is ' || with_commas(CAST(s.largest AS BIGINT)) || '.'
-              WHEN j.number > s.number THEN 'Another answer of the office, which can''t be lower, is ' || with_commas(CAST(s.number AS BIGINT)) || '.'
+         CASE WHEN j.question = s.total AND s.largest > s.number THEN 'The office''s number for a part of them, which can''t be higher, is ' || with_commas(CAST(s.largest AS BIGINT)) || '.'
+              WHEN j.number > s.number THEN 'The office''s number of all ' || s.words || ', which can''t be lower, is ' || with_commas(CAST(s.number AS BIGINT)) || '.'
               WHEN j.question = s.total THEN 'Its parts add up to ' || with_commas(CAST(s.too_many AS BIGINT)) || '.'
               ELSE 'With the other parts it adds up to ' || with_commas(CAST(s.too_many AS BIGINT)) || ', but the office gave only ' || with_commas(CAST(s.number AS BIGINT)) || ' in all.' END AS conflict
   FROM odd_numbers j
