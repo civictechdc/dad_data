@@ -18,14 +18,14 @@ later build. A reason about one state names it in `group`, so that it can't hide
 which table it is like, its topics, its links and what it was made from. `catalog_links.py` reads the
 rest of it: the links between published tables and to other catalogs, and the columns that share a
 meaning. `wording.json` holds the plain text of each table, and `publishers.json` the publishers and
-licenses that it names. `columns.json` describes the columns whose own contract doesn't. `--publish` and `--restore` need the storage keys in
-R2_ENDPOINT, R2_BUCKET_NAME, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY.
+licenses that it names. `columns.json` describes the columns whose own contract doesn't. `--publish` and `--restore` need the storage keys in R2_ENDPOINT, R2_ACCESS_KEY_ID and
+R2_SECRET_ACCESS_KEY (R2_BUCKET_NAME optionally overrides `catalog.json`'s `owned_prefix`).
 """
 
 from __future__ import annotations
 
 import argparse
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from hashlib import sha256
 import json
@@ -197,8 +197,29 @@ __all__ = [
     "wrong_rows",
 ]
 
-BUCKET = os.environ.get("R2_BUCKET_NAME", "rehearsal")
-DESTINATION = {"owned_prefix": f"s3://{BUCKET}", **SETTINGS["destination"]}
+
+def _resolve_destination(
+    settings: Mapping[str, Any] = SETTINGS, env: Mapping[str, str] = os.environ
+) -> tuple[str, dict[str, Any]]:
+    configured = dict(settings["destination"])
+    override = env.get("R2_BUCKET_NAME", "").strip()
+    if override:
+        if "/" in override or any(ch.isspace() for ch in override):
+            raise ValueError(f"Invalid R2_BUCKET_NAME override: {override!r}")
+        resolved = {**configured, "owned_prefix": f"s3://{override}"}
+        RemoteDestination(**resolved)
+        return override, resolved
+    owned_prefix = configured.get("owned_prefix")
+    if not isinstance(owned_prefix, str) or not owned_prefix.startswith("s3://"):
+        raise ValueError(f"Invalid destination owned_prefix: {owned_prefix!r}")
+    bucket = owned_prefix.removeprefix("s3://").split("/", 1)[0]
+    if not bucket or any(ch.isspace() for ch in owned_prefix):
+        raise ValueError(f"Invalid destination owned_prefix: {owned_prefix!r}")
+    RemoteDestination(**configured)
+    return bucket, configured
+
+
+BUCKET, DESTINATION = _resolve_destination()
 POINTER = DESTINATION["pointer_key"]
 RELEASES = DESTINATION["release_prefix"]
 _SURVEY_DIR = Path("out") / "data"

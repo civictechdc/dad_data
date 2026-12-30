@@ -6,10 +6,13 @@ from copy import deepcopy
 from hashlib import sha256
 import json
 from pathlib import Path
+import warnings
 
 DISCOVERY = "urn:ddk:publisher:discovery"
 ASSEMBLY = "urn:ddk:catalog:assembly"
 TECHNICAL = "Publisher technical notes, part "
+MAX_DISCOVERY_BYTES = 512 * 1024
+WARNING_RATIO = 0.85
 
 
 def reviewed_discovery(root: Path, project: dict, expected_sha256: str) -> dict:
@@ -177,10 +180,40 @@ def apply_review(discovery: dict, review: dict, previous: dict[str, dict]) -> di
     return result
 
 
-def _check_size(discovery: dict) -> None:
+def discovery_size_bytes(discovery: dict) -> int:
     # D1 measures compact JSON in UTF-8. DDK can add bindings after the first check.
-    if len(json.dumps(discovery, ensure_ascii=False, separators=(",", ":")).encode()) > 512 * 1024:
+    return len(json.dumps(discovery, ensure_ascii=False, separators=(",", ":")).encode())
+
+
+def check_size_budget(
+    discovery: dict, *, limit: int = MAX_DISCOVERY_BYTES, warning_ratio: float = WARNING_RATIO
+) -> dict[str, int | float | bool]:
+    if limit <= 0:
+        raise ValueError(f"Invalid discovery size limit: {limit}")
+    size = discovery_size_bytes(discovery)
+    ratio = size / limit
+    exceeded = size > limit
+    return {
+        "bytes": size,
+        "limit": limit,
+        "ratio": ratio,
+        "warning": not exceeded and ratio >= warning_ratio,
+        "exceeded": exceeded,
+    }
+
+
+def _check_size(discovery: dict) -> dict[str, int | float | bool]:
+    report = check_size_budget(discovery)
+    if report["exceeded"]:
         raise ValueError("Election discovery exceeds the viewer's metadata limit")
+    if report["warning"]:
+        warnings.warn(
+            f"Election discovery is at {report['bytes']:,} / {report['limit']:,} bytes "
+            f"({report['ratio'] * 100:.1f}%); approaching the 512 KiB viewer metadata limit.",
+            UserWarning,
+            stacklevel=2,
+        )
+    return report
 
 
 def check_disclosure(catalog_dir: Path, descriptor: dict) -> None:
