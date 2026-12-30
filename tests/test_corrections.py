@@ -119,10 +119,23 @@ def test_each_place_that_the_evidence_names_is_listed():
         assert set(named) <= set(row["places"].split(";")), row["erratum_id"]
 
 
+def test_a_repeated_row_is_not_taken_for_an_exchanged_one():
+    # Exchanged numbers still add up to a state's total. A copy or an earlier survey's numbers don't.
+    evidence = {row["erratum_id"]: row["evidence_summary"] for row in read("upstream_errata.csv")}
+    for row in read("corrections.csv"):
+        if row["cause"] != "size":
+            repeated = "number for number" in evidence[row["erratum_id"]]
+            assert repeated == (row["cause"] in {"copied", "old_year"}), row["erratum_id"]
+        if row["cause"] == "old_year":
+            assert re.search(r"an earlier survey|filed for \d{4}", evidence[row["erratum_id"]]), (
+                row["erratum_id"]
+            )
+
+
 def test_each_correction_says_what_to_do_and_where():
     for row in read("corrections.csv"):
         assert re.fullmatch(PLACE[row["level"]], row["canonical_geo_id"]), row
-        assert row["cause"] in {"rows", "size"}, row
+        assert row["cause"] in {"rows", "copied", "old_year", "size"}, row
         # A survey row is found by its code and name, because some rows have no code.
         assert bool(row["Jurisdiction_Name"]) == (row["level"] == "row"), row
         if row["action"] == "set":

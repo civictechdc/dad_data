@@ -628,6 +628,16 @@ test('heldInCounty and heldInState match split county_total/state_total rows and
   assert.ok(heldBackForOffice(2014, 'MS', '2805500000', '28055').heldInState.has('early_voting'));
 });
 
+test('a row that repeats other numbers says whose they are, and never counts in a rate', () => {
+  // Rock Island filed its voters of 2016 again. Hancock has Gilmer's removals, so those are in the file twice.
+  assert.match(heldBackForCounty(2018, 'IL', '17161', 'Rock Island County')!.note, /^The federal survey file for 2018 repeats numbers that Rock Island County gave in an earlier survey\. /);
+  assert.match(heldBackForCounty(2020, 'WV', '54029', 'Hancock County')!.note, /^The federal survey file for 2020 gives Hancock County the same numbers as another county\. /);
+  assert.ok(heldBackForOffice(2018, 'IL', '1716100000', '17161').heldInState.has('registered'));
+  assert.ok(heldBackForOffice(2020, 'WV', '5402900000', '54029').heldInState.has('removed'));
+  // Two towns that have each other's ballots still add up to the state's.
+  assert.equal(heldBackForOffice(2020, 'RI', '4400977000', '44009').heldInState.has('ballots'), false);
+});
+
 test('literal NA FIPSCode falls back to jurisdiction name without colliding across offices', () => {
   for (const missing of ['', '   ', 'NA', ' na ', null, undefined]) {
     assert.equal(officeCode(missing, 'BROWN COUNTY'), 'BROWN COUNTY');
