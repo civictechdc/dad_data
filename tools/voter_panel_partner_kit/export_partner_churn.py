@@ -812,6 +812,7 @@ def compute_leak_proof_suppression(
     min_k: int = DEFAULT_MIN_CELL_K,
     protected_t0_counts: Mapping[str, int] | None = None,
     protected_t1_entrant_counts: Mapping[str, int] | None = None,
+    protected_margin_counts: Mapping[str, Mapping[str, int]] | None = None,
 ) -> SuppressionPlan:
     """Compute fixed-point primary + complementary k >= 11 suppression across all tables.
 
@@ -1000,105 +1001,24 @@ def compute_leak_proof_suppression(
                 else:
                     break
 
-        # Step 4b: Utah MN2 external-total & EAVS A1a registered sub-cohort differencing shield.
-        # When 1 <= n_prot < min_k, an adversary with external public total T_public OR EAVS A1a
-        # registered total T_reg (active + inactive, excluding historical REMOVED rows) observes
-        # R_reg_ext = T_reg - pub_sum_reg = r_h_reg + n_prot_reg, yielding upper bound
-        # n_prot_reg <= n_prot_reg + (r_h_reg - sum_lb_reg). Enforce len(hidden_reg) >= 1 AND
-        # (r_h_reg - sum_lb_reg) >= min_k over registered transitions (active_to_* + inactive_to_*).
-        # If no registered transitions exist or full suppression still has slack < min_k, add the
-        # county to blackout_t0_counties so all t0_panel rows (1D + 2D + pre-seeded zeros) are
-        # omitted on disk, preventing row-existence lower-bound leaks.
-        if protected_t0_counts:
-            for county in sorted(protected_t0_counts.keys()):
-                n_prot = int(protected_t0_counts.get(county, 0))
-                if not (1 <= n_prot < min_k):
-                    continue
-                if county in blackout_t0_counties:
-                    continue
-                grp_keys = t1_by_county_cohort.get((county, "t0_panel"), ())
-                reg_keys = [
-                    tk for tk in grp_keys if tk[2].startswith(("active_to_", "inactive_to_"))
-                ]
-                if not reg_keys:
-                    blackout_t0_counties.add(county)
-                    for tk in grp_keys:
-                        if _mark_t1(tk, "secondary_protected_margin"):
-                            changed = True
-                    continue
-                hidden_reg = [tk for tk in reg_keys if tk in t1_roles]
-                r_h_reg = sum(t1_counts[tk] for tk in hidden_reg)
-                sum_lb_reg = sum(_transition_lb(tk) for tk in hidden_reg)
-                while len(hidden_reg) == 0 or (r_h_reg - sum_lb_reg) < min_k:
-                    cands = sorted(
-                        (
-                            tk
-                            for tk in reg_keys
-                            if tk not in t1_roles and (t1_counts[tk] - _transition_lb(tk)) > 0
-                        ),
-                        key=lambda tk: (t1_counts[tk], tk),
-                    )
-                    if not cands:
-                        # Cannot guarantee registered slack >= min_k: omit all t0_panel rows
-                        # (1D + 2D + zeros) so sum_lb == 0 and no existence-oracle leak occurs.
-                        blackout_t0_counties.add(county)
-                        for tk in grp_keys:
-                            if _mark_t1(tk, "secondary_protected_margin"):
-                                changed = True
-                        break
-                    pick = cands[0]
-                    if _mark_t1(pick, "secondary_protected_margin"):
-                        hidden_reg.append(pick)
-                        r_h_reg += t1_counts[pick]
-                        sum_lb_reg += _transition_lb(pick)
-                        changed = True
-                    else:
-                        break
-
-        # Step 4c: Symmetric MN2 external-total differencing shield for t1_entrants.
-        # When 1 <= n_prot_t1_entrants < min_k, protect new_active / new_inactive entrant counts
-        # with the same hidden-slack >= min_k or cohort blackout guarantee used for t0_panel.
-        if protected_t1_entrant_counts:
-            for county in sorted(protected_t1_entrant_counts.keys()):
-                n_prot_e = int(protected_t1_entrant_counts.get(county, 0))
-                if not (1 <= n_prot_e < min_k):
-                    continue
-                if county in blackout_t1_entrant_counties:
-                    continue
-                grp_keys = t1_by_county_cohort.get((county, "t1_entrants"), ())
-                reg_keys = [tk for tk in grp_keys if tk[2] in ("new_active", "new_inactive")]
-                if not reg_keys:
-                    blackout_t1_entrant_counties.add(county)
-                    for tk in grp_keys:
-                        if _mark_t1(tk, "secondary_protected_margin"):
-                            changed = True
-                    continue
-                hidden_reg = [tk for tk in reg_keys if tk in t1_roles]
-                r_h_reg = sum(t1_counts[tk] for tk in hidden_reg)
-                sum_lb_reg = sum(_transition_lb(tk) for tk in hidden_reg)
-                while len(hidden_reg) == 0 or (r_h_reg - sum_lb_reg) < min_k:
-                    cands = sorted(
-                        (
-                            tk
-                            for tk in reg_keys
-                            if tk not in t1_roles and (t1_counts[tk] - _transition_lb(tk)) > 0
-                        ),
-                        key=lambda tk: (t1_counts[tk], tk),
-                    )
-                    if not cands:
-                        blackout_t1_entrant_counties.add(county)
-                        for tk in grp_keys:
-                            if _mark_t1(tk, "secondary_protected_margin"):
-                                changed = True
-                        break
-                    pick = cands[0]
-                    if _mark_t1(pick, "secondary_protected_margin"):
-                        hidden_reg.append(pick)
-                        r_h_reg += t1_counts[pick]
-                        sum_lb_reg += _transition_lb(pick)
-                        changed = True
-                    else:
-                        break
+        # Steps 4b/4c: Utah MN2 external-total & status-subcohort shielding (incl. 11+1 splits).
+        if protected_t0_counts or protected_t1_entrant_counts or protected_margin_counts:
+            xsnap = importlib.import_module("cross_snapshot_suppression")
+            if xsnap.shield_protected_margins(
+                t1_by_county_cohort=t1_by_county_cohort,
+                t1_counts=t1_counts,
+                t1_roles=t1_roles,
+                suppressed_t0_totals=suppressed_t0_totals,
+                blackout_t0_counties=blackout_t0_counties,
+                blackout_t1_entrant_counties=blackout_t1_entrant_counties,
+                transition_lb=_transition_lb,
+                mark_t1=_mark_t1,
+                min_k=min_k,
+                protected_t0_counts=protected_t0_counts,
+                protected_t1_entrant_counts=protected_t1_entrant_counts,
+                protected_margin_counts=protected_margin_counts,
+            ):
+                changed = True
 
     return SuppressionPlan(
         t1_roles=t1_roles,
@@ -1672,6 +1592,8 @@ def export_partner_churn(
                 match_counts = (exact, 0, exact)
             protected = diagnostics.protected_counts(con, pairs_sql)
             protected_t0_counts, protected_t1_entrant_counts, _ = protected
+            xsnap = importlib.import_module("cross_snapshot_suppression")
+            protected_margin_counts = xsnap.collect_protected_margin_counts(con, pairs_sql)
             hygiene = {snap: diagnostics.snapshot_counts(con, snap) for snap in ("t0", "t1")}
 
             # Drop any voter flagged protected/at-risk/confidential in EITHER snapshot (MN2).
@@ -1843,6 +1765,7 @@ def export_partner_churn(
                 min_k=min_cell_k,
                 protected_t0_counts=protected_t0_counts,
                 protected_t1_entrant_counts=protected_t1_entrant_counts,
+                protected_margin_counts=protected_margin_counts,
             )
 
             other_split = diagnostics.other_transition_split(
