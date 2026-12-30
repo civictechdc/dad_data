@@ -42,7 +42,7 @@ export {
   ACT2_COPY,
   buildAct2VoterRollEssay,
   isImpossibleNoticeFiling,
-  statesThatTurnTheChange,
+  statesToExplain,
   type Act2VoterRollInput,
   type Act2VoterRollModel,
   type EricExitStateSparkline,
@@ -51,4 +51,5 @@ export {
   type EricSlopeGroupSummary,
   type ImpossibleCountyNoticeFiling,
   type NoticeAccountingAnomaly,
+  type NoticeRateState,
 } from './voter-roll-essay-act2.js';

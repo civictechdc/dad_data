@@ -21,7 +21,7 @@ import {
   k11StratumKey,
   nationalMailComparison,
   pairedBallotRate,
-  statesThatTurnTheChange,
+  statesToExplain,
 } from './mail-roll-essay.js';
 import type {
   Act1MailEssayInput,
@@ -35,7 +35,7 @@ import type {
   NcMailRaceSuppressedRow,
 } from './mail-roll-essay.js';
 import { commentsOfStates } from './office-comments.js';
-import { buildOfficeCountyMap, matchMovedCounties, officeCountyKey, TRACKED_NOTICE_FIELDS } from './notice-pairs.js';
+import { buildOfficeCountyMap, matchMovedCounties, officeCountyKey, TRACKED_NOTICE_FIELDS, unansweredNotices } from './notice-pairs.js';
 import { loadCorrections, loadOptionalParquetTable, loadZipPlaces } from './sources.js';
 import type { MoneyTables, Row } from './topic-panels.js';
 import type { TopicVendorLedgerPayload } from './types.js';
@@ -316,10 +316,7 @@ export async function buildTopicVoterRollEssayInput(
   loadOptional: typeof loadOptionalParquetTable = loadOptionalParquetTable,
   loadCorrectionsFn: typeof loadCorrections = loadCorrections,
 ): Promise<Act2VoterRollInput | null> {
-  const tsCols = [
-    'Year', 'State_Abbr', 'FIPSCode', 'Jurisdiction_Name', 'county_fips',
-    'regist_tot', 'confnotc_tot', 'confnotc_unret', 'remov_moved',
-  ];
+  const tsCols = ['Year', 'State_Abbr', 'FIPSCode', 'Jurisdiction_Name', 'county_fips', ...TRACKED_NOTICE_FIELDS];
   const [ts2020, ts2024] = await Promise.all([
     loadOptional<Row>('timeseries', tsCols, { year: 2020 }),
     loadOptional<Row>('timeseries', tsCols, { year: 2024 }),
@@ -363,7 +360,7 @@ export async function buildTopicVoterRollEssayInput(
       rowBlanks.has(name) || countyBlanks?.has(name) ? null : cleanNumeric(r[name]);
     const reg = field('regist_tot');
     const tot = field('confnotc_tot');
-    const unret = field('confnotc_unret');
+    const unanswered = unansweredNotices(field);
     const rawTot = cleanNumeric(r.confnotc_tot);
     const rawUnret = cleanNumeric(r.confnotc_unret);
     const entry = agg.get(key) ?? {
@@ -383,8 +380,8 @@ export async function buildTopicVoterRollEssayInput(
     if (reg !== null && reg > 0 && tot !== null) {
       entry.registered += reg;
       entry.sent += tot;
-      if (unret !== null && unret >= 0 && tot > 0 && !isAsFiledImpossible) {
-        entry.pairedUnretNum += unret;
+      if (unanswered !== null && tot > 0 && unanswered <= tot) {
+        entry.pairedUnretNum += unanswered;
         entry.pairedUnretDen += tot;
       }
     }
@@ -415,7 +412,8 @@ export async function buildTopicVoterRollEssayInput(
     for (const year of [2020, 2024] as const) {
       const key = `${year}:${abbr}`;
       const e = agg.get(key)!;
-      const paired = e.pairedUnretDen > 0 && !blanked.inTotal(year, abbr).has('confnotc_unret');
+      const inTotal = blanked.inTotal(year, abbr);
+      const paired = e.pairedUnretDen > 0 && !inTotal.has('confnotc_unret') && !inTotal.has('confnotc_udeliv');
       rows.push({
         year, stateAbbr: abbr, stateName: state.name, ericGroup,
         registeredVoters: e.registered, confnotcTot: e.sent,
@@ -431,13 +429,13 @@ export async function buildTopicVoterRollEssayInput(
   }
   if (!rows.length) return null;
   const input: Act2VoterRollInput = { rows, hideOhio: false, excludedExitStates: excludedExitStates.sort() };
-  const turning = statesThatTurnTheChange(input);
+  const explained = statesToExplain(input);
   const written = await Promise.all([ts2020, ts2024].map((filed, i) => {
-    const offices = new Map(turning.map((abbr) => [abbr, filed.filter((r) => str(r.State_Abbr).toUpperCase() === abbr).length]));
-    return commentsOfStates(i === 0 ? 2020 : 2024, offices, ['confnotc_tot', 'confnotc_unret'], loadOptional);
+    const offices = new Map(explained.map((abbr) => [abbr, filed.filter((r) => str(r.State_Abbr).toUpperCase() === abbr).length]));
+    return commentsOfStates(i === 0 ? 2020 : 2024, offices, ['confnotc_tot'], loadOptional);
   }));
   const stateComments = Object.fromEntries(
-    turning.map((abbr) => [abbr, written.flatMap((byState) => byState.get(abbr) ?? [])] as const).filter(([, comments]) => comments.length > 0),
+    explained.map((abbr) => [abbr, written.flatMap((byState) => byState.get(abbr) ?? [])] as const).filter(([, comments]) => comments.length > 0),
   );
   return Object.keys(stateComments).length ? { ...input, stateComments } : input;
 }

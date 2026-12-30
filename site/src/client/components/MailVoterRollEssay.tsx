@@ -6,6 +6,7 @@ import {
   ACT1_COPY, ACT2_COPY, buildAct1MailEssay, buildAct2VoterRollEssay, buildDeadlineCells, lateByDistance, lookupZipMailExposure,
   type Act1MailEssayInput, type Act1MailEssayModel, type Act2VoterRollInput, type Act2VoterRollModel,
   type CureAdjustmentMode, type DeadlineDistanceCell, type EricSlopeGroupSummary,
+  type NoticeRateState,
 } from '../../server/mail-roll-essay';
 import { count, CountyLink, dropBox, ExitNumbers, pct, RaceNumbers } from './EssayNumbers';
 import { Quote } from './Inconsistent';
@@ -16,6 +17,7 @@ const subheading = 'font-serif text-[21px] font-semibold m-0';
 const card = 'dd-card p-4 sm:p-5 space-y-3 min-w-0';
 const detail = 'text-[14px] text-[var(--ink-soft)] m-0';
 const lead = 'text-[16px] bg-[var(--paper-sunk)] border-l-4 border-[var(--orange)] rounded-r-[6px] p-4 m-0 max-w-[75ch]';
+const aside = 'border-l-2 border-dashed border-[var(--ink-muted)] pl-3 space-y-1 text-[14px]';
 const button = (active: boolean) => `dd-btn min-h-[44px] py-2 ${active ? 'dd-btn-primary' : 'dd-btn-secondary'}`;
 
 function RejectionRates({ cells, outcome, heading }: {
@@ -252,6 +254,27 @@ function shareChangeText(before: number, after: number) {
   return `${after > before ? 'rose' : 'fell'} from ${start} in 2020 to ${end} in 2024`;
 }
 
+function RateState({ state: s }: { state: NoticeRateState }) {
+  const [start, end] = s.without ? [s.without.rate2020, s.without.rate2024].map(rate => (rate * 100).toFixed(2)) : [];
+  return (
+    <div className={aside}>
+      {s.without && (
+        <p className="m-0">
+          <strong>Without {s.stateName},</strong> that number{' '}
+          {start === end ? `was ${start} in both years` : `${s.without.rate2024 > s.without.rate2020 ? 'rose' : 'fell'} from ${start} in 2020 to ${end} in 2024`}.
+        </p>
+      )}
+      {s.aboveRegistered.map(y => (
+        <p key={y.year} className="m-0">
+          In {y.year}, the {s.stateName} offices counted here reported {count(y.sent)} notices sent and {count(y.registered)} registered voters. <em>{UNUSUAL}.</em>
+        </p>
+      ))}
+      {s.comments.length > 0 && <p className={detail}>What offices in {s.stateName} wrote about these notices. We haven’t checked it.</p>}
+      {s.comments.map(c => <Quote key={`${c.year}|${c.questions}|${c.words}`} comment={c} year={c.year} />)}
+    </div>
+  );
+}
+
 function UnansweredNotices({ group: g }: { group: EricSlopeGroupSummary }) {
   if (!g.unreturnedStateCount) return <p className={detail}>No states in this group reported comparable unanswered counts in both years.</p>;
   const check = g.unreturnedSensitivity;
@@ -261,20 +284,17 @@ function UnansweredNotices({ group: g }: { group: EricSlopeGroupSummary }) {
       {pct(g.unreturnedShare2020)} ({count(g.pairedUnreturned2020)} of {count(g.pairedSent2020)}) in 2020 and{' '}
       {pct(g.unreturnedShare2024)} ({count(g.pairedUnreturned2024)} of {count(g.pairedSent2024)}) in 2024.
     </p>
-    {check && <div className="border-l-2 border-dashed border-[var(--ink-muted)] pl-3 space-y-1 text-[14px]">
-      {check.drivers.map(d => (
-        <React.Fragment key={d.stateAbbr}>
-          <p className="m-0">
-            <strong>Without {d.stateName},</strong> the unanswered share {shareChangeText(d.withoutShare2020, d.withoutShare2024)}.
-            {d.totalSent2024 > d.registeredVoters2024 && <>
-              {' '}The {d.stateName} offices included in the 2024 address-check rate reported {count(d.totalSent2024)} notices sent and {count(d.registeredVoters2024)} registered voters.
-              {' '}<em>{UNUSUAL}.</em>
-            </>}
-          </p>
-          {d.comments.length > 0 && <p className={detail}>What offices in {d.stateName} wrote about these notices. We haven’t checked it.</p>}
-          {d.comments.map(c => <Quote key={`${c.year}|${c.questions}|${c.words}`} comment={c} year={c.year} />)}
-        </React.Fragment>
-      ))}
+    {check && <div className={aside}>
+      {check.drivers.length < 3 ? check.drivers.map(d => (
+        <p key={d.stateAbbr} className="m-0">
+          <strong>Without {d.stateName},</strong> the unanswered share {shareChangeText(d.withoutShare2020, d.withoutShare2024)}.
+        </p>
+      )) : (
+        <p className="m-0">
+          <strong>This change hangs on single states.</strong> Leaving out any one of these reverses it or cuts it by more than half:
+          {' '}{check.drivers.map(d => d.stateName).join(', ')}.
+        </p>
+      )}
       <details className="group">
         <summary className="cursor-pointer min-h-[44px] py-3 font-medium text-[var(--blue)]">
           <span className="group-open:hidden">Show the numbers by state</span>
@@ -320,8 +340,9 @@ function AddressChecks({ model }: { model: Act2VoterRollModel }) {
       <h3 className={subheading}>How many address checks did offices send per 100 registered voters?</h3>
       <p className={detail}>
         The Electronic Registration Information Center (ERIC) helps states compare voter lists.
-        Each comparison uses the same states in both elections. Fewer states may have reports on unanswered notices.
-        For that share, we use only offices that reported how many notices they sent and how many went unanswered that year.
+        Each comparison uses the same states in both elections. We call a notice unanswered when nobody replied or the
+        post office sent it back. We count both together because some offices don’t report them separately.
+        For that share, we leave out offices whose reports don’t show how many notices went unanswered, so it covers fewer states.
       </p>
       {pairs.length > 0 && (
         <div className="hidden md:block max-w-[680px] mx-auto">
@@ -356,6 +377,7 @@ function AddressChecks({ model }: { model: Act2VoterRollModel }) {
             <strong>{g.label} ({g.stateCount})</strong>
             {g.noticeRate2020 !== null && g.noticeRate2024 !== null ? <>
               <p className={detail}>Sent per 100 voters · {(g.noticeRate2020 * 100).toFixed(2)} in 2020 and {(g.noticeRate2024 * 100).toFixed(2)} in 2024.</p>
+              {g.rateStates.map(s => <RateState key={s.stateAbbr} state={s} />)}
               <UnansweredNotices group={g} />
             </> : <p className={detail}>No comparable reports.</p>}
           </li>

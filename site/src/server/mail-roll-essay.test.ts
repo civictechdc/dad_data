@@ -20,6 +20,7 @@ import {
   K_SUPPRESSION_THRESHOLD,
   lookupZipMailExposure,
   SELF_REPORTED_RACE_FOOTER,
+  statesToExplain,
   validateKThreshold,
   type Act2VoterRollInput,
   type CountyMailExposureRow,
@@ -723,7 +724,7 @@ test('The eight matched never-ERIC states reverse direction without Montana in b
   const text = html.replace(/<[^>]+>/g, '');
   assert.match(text, /63\.5% \(1,222,779 of 1,925,025\) in 2020 and 71\.7% \(1,961,464 of 2,734,193\) in 2024/);
   assert.match(text, /Without Montana, the unanswered share fell from 63\.4% in 2020 to 61\.8% in 2024/);
-  assert.match(text, /Montana offices included in the 2024 address-check rate reported 781,886 notices sent and 777,956 registered voters/);
+  assert.match(text, /In 2024, the Montana offices counted here reported 781,886 notices sent and 777,956 registered voters/);
   assert.match(text, /Unusual, not proven wrong/);
   assert.doesNotMatch(text, /Inconsistent|Without North Carolina/);
   const details = html.match(/<details\b[\s\S]*?<\/details>/g) ?? [];
@@ -742,6 +743,38 @@ test('The eight matched never-ERIC states reverse direction without Montana in b
   const quoted = renderNotices(rows, { MT: wrote('Most counties sent a new card to every voter.'), NC: wrote('No remarks.') });
   assert.match(quoted.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' '), /What offices in Montana wrote about these notices\. We haven’t checked it\. “Most counties sent a new card to every voter\.” On question A10 \(Address check notices\), 2024 survey\. 56 offices of the state filed the same words, so the state may have written them\./);
   assert.doesNotMatch(quoted, /No remarks/);
+});
+
+test('Next to the number of notices sent stands the state that turns its change around', () => {
+  // Unanswered notices play no part here: each state has as many in both years.
+  const rows = [
+    ...noticePair('CA', 'California', [10, 100, 1_000, 250], [10, 100, 1_000, 150]),
+    ...noticePair('NC', 'North Carolina', [10, 100, 1_000, 100], [10, 100, 1_000, 130]),
+    ...noticePair('TN', 'Tennessee', [10, 100, 1_000, 100], [10, 100, 1_000, 120]),
+  ];
+  const group = buildAct2VoterRollEssay({ rows }).slopeGroups.find(g => g.group === 'never_eric')!;
+  assert.deepEqual([group.noticeRate2020, group.noticeRate2024], [0.15, 400 / 3_000]);
+  assert.deepEqual(group.rateStates, [{ stateAbbr: 'CA', stateName: 'California', without: { rate2020: 0.1, rate2024: 0.125 }, aboveRegistered: [], comments: [] }]);
+  assert.deepEqual(statesToExplain({ rows }), ['CA']);
+  const text = renderNotices(rows).replace(/<[^>]+>/g, '');
+  assert.match(text, /15\.00 in 2020 and 13\.33 in 2024\.Without California, that number rose from 10\.00 in 2020 to 12\.50 in 2024\./);
+  assert.doesNotMatch(text, /Unusual|wrote about/);
+  // A fraction or a single state can't be tested, and a shared rise hangs on nobody.
+  const never = (all: EricNoticeStateRow[]) => buildAct2VoterRollEssay({ rows: all }).slopeGroups.find(g => g.group === 'never_eric')!.rateStates;
+  assert.deepEqual(never(rows.map(r => ({ ...r, confnotcTot: r.confnotcTot! + 0.5 }))), []);
+  assert.deepEqual(never(rows.slice(0, 2)), []);
+  assert.deepEqual(never(rows.slice(2)), []);
+});
+
+test('When three states or more can turn the unanswered share around, one sentence names them', () => {
+  const rows = [
+    ...noticePair('AK', 'Alaska', [98, 100], [70, 100]), ...noticePair('CT', 'Connecticut', [10, 100], [40, 100]),
+    ...noticePair('SC', 'South Carolina', [70, 100], [95, 100]), ...noticePair('NV', 'Nevada', [50, 100], [75, 100]),
+    ...noticePair('MI', 'Michigan', [90, 100], [55, 100]),
+  ];
+  const text = renderNotices(rows).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  assert.match(text, /This change hangs on single states\. Leaving out any one of these reverses it or cuts it by more than half: Connecticut, Nevada, South Carolina\./);
+  assert.doesNotMatch(text, /Without Connecticut/);
 });
 
 test('A decline can depend on one state without reversing, even with zero unanswered at the end', () => {
