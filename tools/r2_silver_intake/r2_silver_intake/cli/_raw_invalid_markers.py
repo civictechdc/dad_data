@@ -34,6 +34,7 @@ EMPTY_PAYLOAD_MARKERS: tuple[str, ...] = (
     "empty_json_zip",
     "empty_payload",
     "empty_pdf",
+    "is empty (0 bytes)",
     "zero_byte",
 )
 
@@ -87,6 +88,7 @@ DEFERRED_MARKERS: tuple[str, ...] = (
     "blocked_path",
     "ocr_required",
     "exceeds_max_file_mib",
+    "max_pdf_bytes",
     "pdf_exceeds_max_bytes",
     "pdf_exceeds_max_pages",
     "zip_exceeds_max_bytes",

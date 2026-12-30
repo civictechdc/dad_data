@@ -100,6 +100,42 @@ def load_pdf_summary_frames(paths: Sequence[Path]) -> pd.DataFrame:
     return pd.concat(non_empty, ignore_index=True, sort=False)
 
 
+def _precheck_pdf_for_ocr(
+    pdf_path: Path,
+    *,
+    max_pdf_bytes: int,
+    max_pages: int,
+) -> tuple[str, int]:
+    """Validate integrity and page cap before GPU/CPU OCR; return ``(err_reason, pg_total)``."""
+    try:
+        validate_pdf_file(pdf_path, max_bytes=int(max_pdf_bytes))
+        pg_total = get_pdf_page_count(pdf_path)
+    except Exception as exc:
+        return _classify_error_reason(exc), 0
+    if pg_total > int(max_pages):
+        return "pdf_exceeds_max_pages", int(pg_total)
+    return "", int(pg_total)
+
+
+def _truncated_deferred_event(rk: str, sha: str, pg_total: int, max_pages: int) -> dict[str, Any]:
+    ev = _doc_checkpoint_event(
+        source_r2_key=rk,
+        source_sha256=sha,
+        disposition="truncated_deferred",
+        reason="pdf_exceeds_max_pages",
+    )
+    ev.update(
+        {
+            "truncated": True,
+            "pages_total": int(pg_total),
+            "pages_processed": 0,
+            "max_pages": int(max_pages),
+            "page_failure_status": "truncated",
+        }
+    )
+    return ev
+
+
 def _safe_str_field(val: Any) -> str:
     if val is None or pd.isna(val):
         return ""
@@ -467,42 +503,28 @@ def run_pdf_ocr_batch(
                                 )
                             )
                             continue
-                        # Pre-validate PDF integrity & max_pages BEFORE VLM batch invocation so
-                        # one corrupt/oversized PDF never aborts healthy batch siblings.
-                        try:
-                            validate_pdf_file(job.pdf_path, max_bytes=int(max_pdf_bytes))
-                            pg_total = get_pdf_page_count(job.pdf_path)
-                        except Exception as pre_exc:
-                            reason = _classify_error_reason(pre_exc)
-                            skipped.append({"r2_key": rk, "reason": reason})
+                        pre_reason, pg_total = _precheck_pdf_for_ocr(
+                            job.pdf_path,
+                            max_pdf_bytes=int(max_pdf_bytes),
+                            max_pages=int(max_pages),
+                        )
+                        if pre_reason == "pdf_exceeds_max_pages":
+                            truncated_count += 1
+                            skipped.append({"r2_key": rk, "reason": pre_reason})
+                            batch_events.append(
+                                _truncated_deferred_event(rk, sha, pg_total, int(max_pages))
+                            )
+                            continue
+                        if pre_reason:
+                            skipped.append({"r2_key": rk, "reason": pre_reason})
                             batch_events.append(
                                 _doc_checkpoint_event(
                                     source_r2_key=rk,
                                     source_sha256=sha,
                                     disposition="skipped",
-                                    reason=reason,
+                                    reason=pre_reason,
                                 )
                             )
-                            continue
-                        if pg_total > int(max_pages):
-                            truncated_count += 1
-                            skipped.append({"r2_key": rk, "reason": "pdf_exceeds_max_pages"})
-                            ev = _doc_checkpoint_event(
-                                source_r2_key=rk,
-                                source_sha256=sha,
-                                disposition="truncated_deferred",
-                                reason="pdf_exceeds_max_pages",
-                            )
-                            ev.update(
-                                {
-                                    "truncated": True,
-                                    "pages_total": int(pg_total),
-                                    "pages_processed": 0,
-                                    "max_pages": int(max_pages),
-                                    "page_failure_status": "truncated",
-                                }
-                            )
-                            batch_events.append(ev)
                             continue
                         batch_jobs.append(job)
 
@@ -576,6 +598,7 @@ def run_pdf_ocr_batch(
                                 )
                                 continue
                             disp = _classify_doc_disposition(summary)
+                            pii_blocked.discard(job.source_r2_key)
                             batch_accepted.append(
                                 (job.source_r2_key, job.source_sha256, tables_df, summary)
                             )
@@ -605,7 +628,7 @@ def run_pdf_ocr_batch(
 
             def _process_one_tesseract(
                 idx_row: tuple[int, dict[str, Any]],
-            ) -> tuple[str, str, pd.DataFrame | None, dict[str, Any] | None, str, bool]:
+            ) -> tuple[str, str, pd.DataFrame | None, dict[str, Any] | None, str, bool, int]:
                 idx, row = idx_row
                 rk = str(row["source_r2_key"])
                 sha = _safe_str_field(row.get("source_sha256"))
@@ -619,7 +642,14 @@ def run_pdf_ocr_batch(
                 )
                 try:
                     if fetch_err or job is None:
-                        return rk, sha, None, None, fetch_err or "download_err", reused_local
+                        return rk, sha, None, None, fetch_err or "download_err", reused_local, 0
+                    pre_reason, pg_total = _precheck_pdf_for_ocr(
+                        job.pdf_path,
+                        max_pdf_bytes=int(max_pdf_bytes),
+                        max_pages=int(max_pages),
+                    )
+                    if pre_reason:
+                        return rk, sha, None, None, pre_reason, reused_local, pg_total
                     tables_df, summary = ocr_pdf_to_tables(
                         job.pdf_path,
                         source_r2_key=job.source_r2_key,
@@ -633,9 +663,9 @@ def run_pdf_ocr_batch(
                         engine="tesseract",
                         max_pdf_bytes=int(max_pdf_bytes),
                     )
-                    return rk, sha, tables_df, summary, "", reused_local
+                    return rk, sha, tables_df, summary, "", reused_local, pg_total
                 except Exception as exc:
-                    return rk, sha, None, None, _classify_error_reason(exc), reused_local
+                    return rk, sha, None, None, _classify_error_reason(exc), reused_local, 0
                 finally:
                     if tmp_pdf is not None:
                         tmp_pdf.unlink(missing_ok=True)
@@ -663,7 +693,7 @@ def run_pdf_ocr_batch(
 
                 batch_accepted = []
                 batch_events = []
-                for rk, sha, tables_df, summary, err_reason, reused_local in sorted(
+                for rk, sha, tables_df, summary, err_reason, reused_local, pg_total in sorted(
                     raw_results, key=lambda item: item[0]
                 ):
                     completed_count += 1
@@ -671,6 +701,13 @@ def run_pdf_ocr_batch(
                         local_reused_count += 1
                     elif err_reason not in ("missing_r2_client", "download_err"):
                         r2_downloaded_count += 1
+                    if err_reason == "pdf_exceeds_max_pages":
+                        truncated_count += 1
+                        skipped.append({"r2_key": rk, "reason": err_reason})
+                        batch_events.append(
+                            _truncated_deferred_event(rk, sha, pg_total, int(max_pages))
+                        )
+                        continue
                     if err_reason or summary is None or tables_df is None:
                         reason = err_reason or "ocr_err"
                         skipped.append({"r2_key": rk, "reason": reason})
@@ -697,6 +734,7 @@ def run_pdf_ocr_batch(
                         )
                         continue
                     disp = _classify_doc_disposition(summary)
+                    pii_blocked.discard(rk)
                     batch_accepted.append((rk, sha, tables_df, summary))
                     processed_files += 1
                     batch_events.append(
@@ -718,9 +756,9 @@ def run_pdf_ocr_batch(
     assert_disk_headroom(stage_dir, min_free_gib=min_free_gib)
 
     out_dir = stage_dir / "silver" / "v1" / "pdf_reports"
-    remap_keys = list(writer.source_shas.keys())
+    remap_keys = [k for k in writer.source_shas if k not in pii_blocked]
     if resume_state and resume_state.kept_summary_keys:
-        remap_keys.extend(sorted(resume_state.kept_summary_keys))
+        remap_keys.extend(sorted(k for k in resume_state.kept_summary_keys if k not in pii_blocked))
     (pq_sum_path, rec_sum_path), (pq_tbl_path, rec_tbl_path), pair_stats = (
         writer.finalize_silver_pair(
             out_dir=out_dir,

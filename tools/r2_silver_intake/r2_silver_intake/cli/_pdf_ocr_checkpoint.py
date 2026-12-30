@@ -221,6 +221,7 @@ def load_ocr_resume_state(
                     pii_blocked.add(rkey_str)
                     kept_summary_keys.discard(rkey_str)
                 elif disp == "complete":
+                    pii_blocked.discard(rkey_str)
                     kept_summary_keys.add(rkey_str)
                     if bid:
                         matching_complete_batch_ids.add(bid)
@@ -314,6 +315,7 @@ def load_ocr_resume_state(
                 and isinstance(rec_dpi, int)
                 and (eng, ver, rec_dpi) == (ocr_engine, ocr_version, int(dpi))
                 and _entry_is_terminal(disp, entry)
+                and rk_s not in prior_resume_by_key
             ):
                 completed.add(
                     make_resume_key(
