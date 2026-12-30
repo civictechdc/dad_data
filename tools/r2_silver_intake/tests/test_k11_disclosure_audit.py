@@ -203,3 +203,60 @@ def test_promote_h1_ring0_delegates_and_honors_max_scan_monkeypatch(
     monkeypatch.setattr(prom_mod, "DEFAULT_K11_MAX_SCAN_BYTES", 10)
     ok, reason, _ = prom_mod._check_k11_small_cell_disclosure(pf, parquet_bytes=sz)
     assert not ok and reason == "k11_disclosure_unverifiable_oversized"
+
+
+def test_bounded_farey_leak_runs_with_visible_parent_present(tmp_path: Path) -> None:
+    # Visible parent N_max=2000 cannot admit a k>=11 multiple of 3/703 (4 * 703 = 2812 > 2000).
+    tbl_703 = pa.table(
+        {"county": ["Wake"], "voters_total": [2000], "cure_rate": [round(3 / 703, 6)]}
+    )
+    pf_703, sz_703 = _write_pq(tmp_path, "parent_farey_703.parquet", tbl_703)
+    ok, reason, detail = audit_k11_small_cell_disclosure(pf_703, parquet_bytes=sz_703)
+    assert not ok and reason == "rounded_rate_farey_leak_below_k11"
+    assert detail["inferred_denominator"] == 703
+    assert detail["min_safe_multiple"] == 4
+
+    # Visible parent N_max=50 cannot admit a k>=11 multiple of 3/17 (4 * 17 = 68 > 50).
+    tbl_17 = pa.table({"county": ["Wake"], "voters_total": [50], "cure_rate": [round(3 / 17, 6)]})
+    pf_17, sz_17 = _write_pq(tmp_path, "parent_farey_17.parquet", tbl_17)
+    ok, reason, detail = audit_k11_small_cell_disclosure(pf_17, parquet_bytes=sz_17)
+    assert not ok and reason == "rounded_rate_farey_leak_below_k11"
+    assert detail["inferred_denominator"] == 17
+    assert detail["min_safe_multiple"] == 4
+
+
+def test_clean_k11_tables_do_not_false_positive(tmp_path: Path) -> None:
+    # (a) Independent per-rate-column denominator clearing across two different denominators.
+    tbl_multi = pa.table(
+        {
+            "county": ["Mecklenburg"],
+            "ballots_sent": [5000],
+            "ballots_returned": [503],
+            "reject_rate": [round(50 / 5000, 6)],
+            "early_rate": [round(123 / 503, 6)],
+        }
+    )
+    pf_m, sz_m = _write_pq(tmp_path, "multi_denom_clean.parquet", tbl_multi)
+    assert audit_k11_small_cell_disclosure(pf_m, parquet_bytes=sz_m)[:2] == (True, "")
+
+    # (b) Clean reduced ratios (14/1002 = 7/501, 12/2002 = 6/1001) admit safe multiples <= 5000.
+    for name, col_val in (
+        ("reduced_1002.parquet", round(14 / 1002, 6)),
+        ("reduced_2002_p6.parquet", round(12 / 2002, 6)),
+        ("reduced_2002_p7.parquet", f"{12 / 2002:.7f}"),
+    ):
+        tbl_r = pa.table({"county": ["Wake"], "voters_total": [5000], "accept_rate": [col_val]})
+        pf_r, sz_r = _write_pq(tmp_path, name, tbl_r)
+        assert audit_k11_small_cell_disclosure(pf_r, parquet_bytes=sz_r)[:2] == (True, ""), name
+
+    # (c) Unrelated per-row count column tying across rows is NOT a Mode-2 stratum marginal.
+    tbl_tied = pa.table(
+        {
+            "county": ["Wake", "Wake"],
+            "race": ["WHITE", "BLACK"],
+            "ballots_accepted": [50, 50],
+            "ballots_rejected": [45, None],
+        }
+    )
+    pf_t, sz_t = _write_pq(tmp_path, "unrelated_tied_col.parquet", tbl_tied)
+    assert audit_k11_small_cell_disclosure(pf_t, parquet_bytes=sz_t)[:2] == (True, "")

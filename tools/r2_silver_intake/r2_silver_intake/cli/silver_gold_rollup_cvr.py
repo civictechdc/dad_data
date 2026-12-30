@@ -593,7 +593,7 @@ def _build_cvr_rollups(
             GROUP BY 1, 2, 3, 4, 5
         )
         SELECT COALESCE(SUM(group_rcv_votes), 0),
-               MIN(group_rcv_votes),
+               MIN(group_rcv_votes) FILTER (WHERE group_rcv_votes > 0),
                LIST(({", ".join(CVR_FORENSICS_PK)}))
         FROM per_group
         """

@@ -40,6 +40,10 @@ _SUPPRESSED_TOKEN_RE = re.compile(
     re.IGNORECASE,
 )
 _MARGINAL_ROW_LABEL_RE = re.compile(r"^(?:all|total|grand\s+total|overall|sum)$", re.IGNORECASE)
+_EXPLICIT_MARGINAL_COL_RE = re.compile(
+    r"(?:^|_)(?:total|tot|overall|all|grand)(?:$|_)",
+    re.IGNORECASE,
+)
 _TOTAL_OR_PARENT_COL_RE = re.compile(
     r"(?:^|_)(?:total|tot|all|sent|returned|accepted|rejected_total|"
     r"ballots_cast|voters|registered|eligible|parent|denom|denominator)(?:$|_)",
@@ -200,6 +204,21 @@ def _check_direct_small_cells(
     return leak_count, leak_samples, verified_string_cols
 
 
+def _is_plausible_parent_child(p_col: str, c_col: str) -> bool:
+    p_toks = set(re.split(r"[^a-z0-9]+", p_col.lower()))
+    c_toks = set(re.split(r"[^a-z0-9]+", c_col.lower()))
+    # Never treat disjoint ballot-outcome siblings (accepted vs rejected/sent/returned) as subsets.
+    if "accepted" in p_toks and (c_toks & {"rejected", "rej", "sent", "returned"}):
+        return False
+    if (p_toks & {"rejected", "rej"}) and (c_toks & {"accepted", "cured", "sent", "returned"}):
+        return False
+    if "returned" in p_toks and "sent" in c_toks:
+        return False
+    return bool(_column_stem_tokens(p_col) & _column_stem_tokens(c_col)) or bool(
+        _SUBCOUNT_TOKEN_RE.search(c_col)
+    )
+
+
 def _discover_parent_child_pairs(
     all_count_cols: Sequence[str],
     parsed_cols: dict[str, list[tuple[float | None, bool]]],
@@ -214,14 +233,11 @@ def _discover_parent_child_pairs(
         if _TOTAL_OR_PARENT_COL_RE.search(c) and not _EXCLUDED_NON_PARENT_STEM_RE.search(c)
     ]
     for p_col in parent_cands:
-        p_stems = _column_stem_tokens(p_col)
         p_vals = parsed_cols[p_col]
         for c_col in all_count_cols:
             if c_col == p_col or _EXCLUDED_NON_PARENT_STEM_RE.search(c_col):
                 continue
-            c_stems = _column_stem_tokens(c_col)
-            related = bool(p_stems & c_stems) or bool(_SUBCOUNT_TOKEN_RE.search(c_col))
-            if not related:
+            if not _is_plausible_parent_child(p_col, c_col):
                 continue
             c_vals = parsed_cols[c_col]
             paired = 0
@@ -348,15 +364,17 @@ def _check_complementary_strata(
             continue
 
         s_vals = dim_values[stratum_col]
-        for idxs in groups.values():
-            if len(idxs) < 2:
-                continue
+        multi_row_groups = [idxs for idxs in groups.values() if len(idxs) >= 2]
+        if not multi_row_groups:
+            continue
+
+        # Mode 1: explicit "ALL" / "TOTAL" marginal row inside the stratum column.
+        for idxs in multi_row_groups:
             marginal_idxs = [
                 i
                 for i in idxs
                 if s_vals[i] is not None and _MARGINAL_ROW_LABEL_RE.match(str(s_vals[i]).strip())
             ]
-            # Mode 1: explicit "ALL" / "TOTAL" marginal row inside the stratum column.
             if len(marginal_idxs) == 1:
                 m_idx = marginal_idxs[0]
                 body_idxs = [i for i in idxs if i != m_idx]
@@ -375,25 +393,48 @@ def _check_complementary_strata(
                     if not ok:
                         return False, reason, detail
 
-            # Mode 2: constant visible parent total column repeated across stratum rows.
-            for p_col in total_cands:
-                p_nums = {
-                    parsed_cols[p_col][i][0]
-                    for i in idxs
-                    if parsed_cols[p_col][i][0] is not None and not parsed_cols[p_col][i][1]
-                }
-                if len(p_nums) != 1:
+        # Mode 2: explicit marginal column constant across ALL multi-row groups in the stratum.
+        for p_col in total_cands:
+            p_low = p_col.lower()
+            is_explicit_marginal = bool(_EXPLICIT_MARGINAL_COL_RE.search(p_col)) or p_low in {
+                "parent",
+                "denom",
+                "denominator",
+            }
+            group_totals: list[tuple[list[int], float]] = []
+            all_constant = True
+            for idxs in multi_row_groups:
+                vals = [parsed_cols[p_col][i] for i in idxs]
+                if any(v is None or is_sup for v, is_sup in vals):
+                    all_constant = False
+                    break
+                uniq = {float(v) for v, _ in vals if v is not None}
+                if len(uniq) != 1 or next(iter(uniq)) <= 0:
+                    all_constant = False
+                    break
+                group_totals.append((idxs, next(iter(uniq))))
+            if not all_constant:
+                continue
+            for c_col in all_count_cols:
+                if c_col == p_col:
                     continue
-                parent_total = next(iter(p_nums))
-                if parent_total is None or parent_total <= 0:
+                if not (is_explicit_marginal or c_col.lower().startswith(f"{p_low}_")):
                     continue
-                for c_col in all_count_cols:
-                    if c_col == p_col:
-                        continue
+                if any(
+                    sum(
+                        v
+                        for v, is_sup in (parsed_cols[c_col][i] for i in idxs)
+                        if v is not None and not is_sup
+                    )
+                    > p_tot + 1e-6
+                    for idxs, p_tot in group_totals
+                ):
+                    continue
+                for idxs, p_tot in group_totals:
                     ok, reason, detail = _check_stratum_residual(
                         col=c_col,
                         stratum_col=stratum_col,
-                        marginal_total=parent_total,
+                        marginal_total=p_tot,
                         entries=[parsed_cols[c_col][i] for i in idxs],
                         threshold=threshold,
                         marginal_source=f"parent_col:{p_col}",
@@ -472,38 +513,45 @@ def _check_rounded_rate_denominators(
             }
         )
 
-        # Exempt rows explained by an explicit visible count denominator D >= k whose implied
-        # numerators, numerator complements, and parent-child remainders are all 0 or >= k.
-        if visible_parents:
-            max_parent = max(visible_parents)
-            safe_visible_denom = False
-            for d_col in all_count_cols:
-                d_val = _as_exact_nonneg_int(parsed_count_cols[d_col][row_idx][0])
-                if d_val is None or d_val < threshold or d_val > max_parent:
-                    continue
-                if any(0 < p - d_val < threshold for p in visible_parents if p >= d_val):
-                    continue
-                if not all(_rate_matches_denom(val, plc, d_val) for val, plc in rate_specs):
-                    continue
-                if all(
-                    (k := round(val * d_val)) == 0
-                    or (k >= threshold and (d_val - k == 0 or d_val - k >= threshold))
-                    for val, _ in rate_specs
-                ):
-                    safe_visible_denom = True
-                    break
-            if safe_visible_denom:
+        # Clear each rate column independently when an explicit visible count column D >= k
+        # explains it with safe numerator, complement, and parent-child remainders.
+        unexplained: list[tuple[str, float, int]] = []
+        for r_col, val, plc in row_rates:
+            if val is None or val == 0.0 or val == 1.0:
                 continue
+            fval = float(val)
+            cleared = False
+            if visible_parents:
+                max_parent = max(visible_parents)
+                for d_col in all_count_cols:
+                    d_val = _as_exact_nonneg_int(parsed_count_cols[d_col][row_idx][0])
+                    if d_val is None or d_val < threshold or d_val > max_parent:
+                        continue
+                    if any(0 < p - d_val < threshold for p in visible_parents if p >= d_val):
+                        continue
+                    if not _rate_matches_denom(fval, plc, d_val):
+                        continue
+                    k_val = round(fval * d_val)
+                    if k_val == 0 or (
+                        k_val >= threshold and (d_val - k_val == 0 or d_val - k_val >= threshold)
+                    ):
+                        cleared = True
+                        break
+            if not cleared:
+                unexplained.append((r_col, fval, plc))
 
-        # Check 1 & 2 against visible parent totals N.
+        if not unexplained:
+            continue
+
+        unexp_specs = [(fval, plc) for _, fval, plc in unexplained]
+        p_row_max = max(plc for _, plc in unexp_specs)
+
+        # Check 1 & 2 against visible parent totals N (do NOT skip Check 3 afterwards).
         if visible_parents:
             for n_val in visible_parents:
-                # 1. Exact numerator / complement leak directly from rate * N.
-                for r_col, val, plc in row_rates:
-                    if val is None or val == 0.0 or val == 1.0:
-                        continue
-                    k_est = round(val * n_val)
-                    if round(k_est / n_val, plc) == round(val, plc) and (
+                for r_col, fval, plc in unexplained:
+                    k_est = round(fval * n_val)
+                    if round(k_est / n_val, plc) == round(fval, plc) and (
                         0 < k_est < threshold or 0 < n_val - k_est < threshold
                     ):
                         return (
@@ -519,12 +567,11 @@ def _check_rounded_rate_denominators(
                             },
                         )
 
-                # 2. Hidden subset denominator search: u = N - d in [1, threshold - 1].
                 lo_d = max(1, n_val - (threshold - 1))
                 matching_near = [
                     d
                     for d in range(lo_d, n_val + 1)
-                    if all(_rate_matches_denom(val, plc, d) for val, plc in rate_specs)
+                    if all(_rate_matches_denom(fval, plc, d) for fval, plc in unexp_specs)
                 ]
                 if matching_near and all(1 <= n_val - d < threshold for d in matching_near):
                     return (
@@ -535,25 +582,58 @@ def _check_rounded_rate_denominators(
                             "row_index": row_idx,
                             "parent_total": n_val,
                             "matching_denominators": matching_near[:5],
-                            "rate_cols": [rc for rc, _, _ in row_rates],
+                            "rate_cols": [rc for rc, _, _ in unexplained],
                         },
                     )
-            continue
 
-        # Check 3: no visible parent total — Farey-unique small denominator/numerator leak.
+        # Check 3: Farey / reduced-fraction denominator search. When visible_parents bounds
+        # d <= N_max, flag only when NO safe integer multiple m*d_0 <= N_max can yield k >= 11.
         farey_bound = min(_MAX_FAREY_BOUND, int(math.isqrt((10**p_row_max) // 2)))
-        if farey_bound >= 2:
+        if visible_parents:
+            n_max = max(visible_parents)
+            search_hi = min(farey_bound, n_max)
+            if search_hi >= 2:
+                matching_farey = [
+                    d
+                    for d in range(1, search_hi + 1)
+                    if all(_rate_matches_denom(fval, plc, d) for fval, plc in unexp_specs)
+                ]
+                if matching_farey and all(d % matching_farey[0] == 0 for d in matching_farey):
+                    d_hit = matching_farey[0]
+                    for r_col, fval, _ in unexplained:
+                        k_hit = round(fval * d_hit)
+                        min_m = 1
+                        if 0 < d_hit < threshold:
+                            min_m = max(min_m, math.ceil(threshold / d_hit))
+                        if 0 < k_hit < threshold:
+                            min_m = max(min_m, math.ceil(threshold / k_hit))
+                        if 0 < d_hit - k_hit < threshold:
+                            min_m = max(min_m, math.ceil(threshold / (d_hit - k_hit)))
+                        if min_m > 1 and min_m * d_hit > n_max:
+                            return (
+                                False,
+                                "rounded_rate_farey_leak_below_k11",
+                                {
+                                    "k_min_threshold": threshold,
+                                    "row_index": row_idx,
+                                    "rate_col": r_col,
+                                    "inferred_denominator": int(d_hit),
+                                    "inferred_numerator": int(k_hit),
+                                    "farey_bound": farey_bound,
+                                    "parent_upper_bound": n_max,
+                                    "min_safe_multiple": int(min_m),
+                                },
+                            )
+        elif farey_bound >= 2:
             matching_farey = [
                 d
                 for d in range(1, farey_bound + 1)
-                if all(_rate_matches_denom(val, plc, d) for val, plc in rate_specs)
+                if all(_rate_matches_denom(fval, plc, d) for fval, plc in unexp_specs)
             ]
             if len(matching_farey) == 1:
                 d_hit = matching_farey[0]
-                for r_col, val, _ in row_rates:
-                    if val is None or val == 0.0 or val == 1.0:
-                        continue
-                    k_hit = round(val * d_hit)
+                for r_col, fval, _ in unexplained:
+                    k_hit = round(fval * d_hit)
                     if (
                         0 < d_hit < threshold
                         or 0 < k_hit < threshold

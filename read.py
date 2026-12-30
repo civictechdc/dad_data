@@ -1314,34 +1314,32 @@ def fetch(address: str, read: dict, folder: Path, refresh: bool = False) -> tupl
     if read.get("by_hand"):
         if not read.get("sha256"):
             raise ValueError(f"{address}: a by_hand source must pin `sha256`")
-        if "mirror_key" in read and read["mirror_key"] is not None:
+        if read.get("mirror_key") is not None:
             _validate_mirror_key(read["mirror_key"], read["sha256"], address)
-        # `merged_copy`: the pages that a build of ours put together before the publisher's rules were read.
-        merged = read.get("format") in (*PAGED, "socrata") or "next" in read
-        if merged and not read.get("merged_copy"):
-            raise ValueError(
-                f"{address}: by_hand is not allowed for synthesized multi-page format "
-                f"{read.get('format') or 'next'!r}"
-            )
+        # `merged_copy`: pages merged by our own prior build before publisher rules were read.
+        if (read.get("format") in (*PAGED, "socrata") or "next" in read) and not read.get(
+            "merged_copy"
+        ):
+            bad_fmt = read.get("format") or "next"
+            raise ValueError(f"{address}: by_hand is not allowed for multi-page format {bad_fmt!r}")
         if refresh:
-            raise ValueError(
-                f"{address}: cannot refresh a by_hand source; update the saved file and sha256"
-            )
+            raise ValueError(f"{address}: cannot refresh a by_hand source; update saved file")
     key = hashlib.sha256(request(address, read).encode()).hexdigest()[:16]
     raw, record_file = folder / key, folder / f"{key}.json"
     expected_sha = read.get("sha256")
     if "sha256" in read and (not isinstance(expected_sha, str) or not expected_sha):
         raise ValueError(f"{address}: invalid `sha256` pin {expected_sha!r}")
     mismatch = f"{address} is not the file that the contract's `sha256` names"
-    stale_pin = (
-        not read.get("by_hand")
+    has_cached = record_file.exists() and raw.exists()
+    cached = json.loads(record_file.read_text()) if has_cached and not refresh else None
+    stale_pin = bool(
+        cached is not None
+        and not read.get("by_hand")
         and "://" in address
         and expected_sha is not None
-        and record_file.exists()
-        and raw.exists()
-        and json.loads(record_file.read_text()).get("sha256") != expected_sha
+        and cached.get("sha256") != expected_sha
     )
-    if refresh or stale_pin or "://" not in address or not record_file.exists() or not raw.exists():
+    if refresh or stale_pin or "://" not in address or not has_cached:
         folder.mkdir(parents=True, exist_ok=True)
         if not read.get("by_hand") and expected_sha is not None:
             fd, tmp_name = tempfile.mkstemp(dir=folder, prefix=f".{key}.")
@@ -1358,12 +1356,8 @@ def fetch(address: str, read: dict, folder: Path, refresh: bool = False) -> tupl
         elif not read.get("by_hand"):
             size, digest = _download_with_retries_to_file(address, read, raw)
         elif not raw.exists():
-            mirror_key = read.get("mirror_key")
-            mirror_cfg = _raw_mirror_config() if mirror_key else None
-            if mirror_key and mirror_cfg is not None:
-                size, digest = _download_r2_mirror_to_file(
-                    mirror_key, read["sha256"], raw, *mirror_cfg
-                )
+            if (mk := read.get("mirror_key")) and (cfg := _raw_mirror_config()) is not None:
+                size, digest = _download_r2_mirror_to_file(mk, read["sha256"], raw, *cfg)
             else:
                 hint = (
                     f"Copy our saved file of {address} from the last release to {raw}"
@@ -1375,16 +1369,11 @@ def fetch(address: str, read: dict, folder: Path, refresh: bool = False) -> tupl
             size, digest = _hash_file(raw)
             if digest != read["sha256"]:
                 raise ValueError(mismatch)
-        record = {
-            "address": address,
-            "downloaded": datetime.fromtimestamp(raw.stat().st_mtime, UTC).isoformat(
-                timespec="seconds"
-            ),
-            "bytes": size,
-            "sha256": digest,
-        }
+        mtime = datetime.fromtimestamp(raw.stat().st_mtime, UTC).isoformat(timespec="seconds")
+        record = {"address": address, "downloaded": mtime, "bytes": size, "sha256": digest}
         _atomic_write_bytes(record_file, (json.dumps(record, indent=1) + "\n").encode())
-    record = json.loads(record_file.read_text())
+    else:
+        record = cached
     _, actual_digest = _hash_file(raw)
     if actual_digest != record["sha256"]:
         raise ValueError(f"{raw} changed after it was downloaded")
