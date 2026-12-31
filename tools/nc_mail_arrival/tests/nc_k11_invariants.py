@@ -158,6 +158,7 @@ def assert_duckdb_invariants(nc_mod: Any, race_pq: Path, county_pq: Path) -> Non
                OR ballots_accepted BETWEEN 1 AND 10
                OR ballots_cured BETWEEN 1 AND 10
                OR ballots_rejected_total BETWEEN 1 AND 10
+               OR (ballots_returned - ballots_accepted - ballots_rejected_total) BETWEEN 1 AND 10
                OR rej_postal_late BETWEEN 1 AND 10
                OR rej_signature_witness_envelope BETWEEN 1 AND 10
         """,
@@ -281,9 +282,7 @@ def assert_duckdb_invariants(nc_mod: Any, race_pq: Path, county_pq: Path) -> Non
 
     if "arrived_post_eday" in county_cols:
         expected_sql = 41 if "returned_with_dates" in county_cols else 40
-        assert len(checks) == expected_sql, (
-            f"Expected {expected_sql} DuckDB invariants, got {len(checks)}"
-        )
+        assert len(checks) == expected_sql, f"Expected {expected_sql} checks, got {len(checks)}"
 
     for name, sql in checks.items():
         if duckdb_bin is not None:
@@ -346,6 +345,4 @@ def assert_duckdb_invariants(nc_mod: Any, race_pq: Path, county_pq: Path) -> Non
         undated_vals = {ret - d for d in valid_d}
         if undated_vals and min(undated_vals) >= 1 and max(undated_vals) <= 10:
             undated_denom_leaks += 1
-    assert undated_denom_leaks == 0, (
-        f"Invariant row_undated_denominator_leak failed with {undated_denom_leaks} violations"
-    )
+    assert undated_denom_leaks == 0, f"Undated denominator leaks: {undated_denom_leaks}"

@@ -41,6 +41,7 @@ def test_unresolved_returns_are_never_rejections() -> None:
         "CURABLE - MISSING SIGNATURE",
         "PENDING - LATE",
         "WITNESS UNDER REVIEW",
+        "REJECTED - PENDING CURE",
         "RECEIVED",
         "UNKNOWN",
         "UNLISTED",
@@ -103,14 +104,23 @@ def test_downloads_survive_until_verified_swap(tmp_path: Path, linked: bool) -> 
         downloads.append(dest)
         return nc.file_sha256(dest)
 
+    local = tmp_path / "local.zip"
+    with zipfile.ZipFile(local, "w") as archive:
+        archive.writestr(
+            "mail.csv", "county_desc,ncid,ballot_rtn_status\nALAMANCE,fixture,COUNTED\n"
+        )
+    local_hash = nc.file_sha256(local)
+
     def run():
         return nc.run_reingest_nc_mail_dates(
             panel_dir=tmp_path,
             out_dir=tmp_path / "out",
             sources=[
+                (2022, "2022-11-08", "local", "https://example.org/local.zip"),
                 (2024, "2024-11-05", "first", "https://example.org/a.zip"),
                 (2026, "2026-11-03", "last", "https://example.org/b.zip"),
             ],
+            local_files={2022: local},
             download_zip=download,
             load_panel=lambda path: panel,
         )
@@ -118,7 +128,7 @@ def test_downloads_survive_until_verified_swap(tmp_path: Path, linked: bool) -> 
     target = tmp_path / "nc_absentee_panel.parquet"
     if linked:
         report = run()
-        assert pq.read_metadata(target).num_rows == 44
+        assert pq.read_metadata(target).num_rows == 45
         assert report["shredded_raw_files"] == ["first.zip", "last.zip"]
         assert len(downloads) == 2 and not downloads[0].parent.exists()
     else:
@@ -127,5 +137,6 @@ def test_downloads_survive_until_verified_swap(tmp_path: Path, linked: bool) -> 
         assert not target.exists()
         assert len(downloads) == 2 and all(zipfile.is_zipfile(p) for p in downloads)
         assert downloads[0].parent.stat().st_mode & 0o777 == 0o700
-        assert not list(tmp_path.glob("*.candidate.parquet"))
         assert not list((tmp_path / "out").iterdir())
+    assert nc.file_sha256(local) == local_hash
+    assert not list(tmp_path.rglob("*.candidate.parquet"))

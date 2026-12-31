@@ -579,7 +579,7 @@ def run_reingest_nc_mail_dates(
 
     secure_tmp = Path(tempfile.mkdtemp(prefix="nc_reingest_secure_", dir=panel_root))
     os.chmod(secure_tmp, 0o700)
-    cand_panel = panel_root / ".nc_absentee_panel.candidate.parquet"
+    cand_panel = secure_tmp / ".nc_absentee_panel.candidate.parquet"
 
     accumulator = _MailArrivalAccumulator()
     raw_sha_map: dict[str, str] = {}
