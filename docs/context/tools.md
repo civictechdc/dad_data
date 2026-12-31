@@ -1,7 +1,7 @@
 # Tools & Silver Intake Pod Brief (`docs/context/tools.md`)
 
 - **Owned paths:** `tools/**` (`r2_silver_intake`, `panel_k11_rollups`, `voter_panel_partner_kit`, `nc_mail_arrival`, `survey_error_evidence`, `wait_time_poller`)
-- **Last verified commit:** `8fb43684` (2026-12-31)
+- **Last verified commit:** `e11d399d` (2026-12-31)
 - **Expert pod:** `expert-silver-tools`
 - **Related briefs:** [INDEX.md](INDEX.md) · [TRADEOFFS.md](TRADEOFFS.md) · [site.md](site.md) · [eavs-upstream.md](eavs-upstream.md) · [devops-infra.md](devops-infra.md) · [r2-corpora.md](r2-corpora.md)
 
@@ -38,7 +38,7 @@
 
 ## Invariants & Gotchas
 
-- Both Silver audits call `tools/r2_silver_intake/r2_silver_intake/k11_strata.py:check_grouped_disclosure`. A reader who knows the total can subtract visible groups. Count distinct hidden groups across the whole file. A duplicate row or a zero count cannot protect a single named group.
+- Both Silver audits call `tools/r2_silver_intake/r2_silver_intake/k11_strata.py:check_grouped_disclosure`. A reader who knows the total can subtract visible groups. Count distinct hidden groups across the whole file, separately for each `estimator_method` when present. A modeled estimate cannot protect a lone self-reported group. A duplicate row or a zero count cannot protect a single named group.
 - Run `suppress_sparse_strata` before splitting disparity exports. It omits the entire sparse group of rows for a place, election, channel and measure. NC arrival can keep an opaque row with both race and ethnicity set to `ALL_SUPPRESSED`. See `test_single_group_disclosure.py` and `test_nc_outcomes_and_custody.py`.
 - For cast vote records, `tools/r2_silver_intake/r2_silver_intake/cli/silver_gold_rollup_cvr.py:_finalize_cvr_tables` hides positive overvotes below 11 together with undervotes. Mask small residual sums and their rates too. `tools/r2_silver_intake/r2_silver_intake/cli/silver_gold_rollup_guards.py:_forensics_privacy_errors` checks residuals for both the top contest and all contests when overvotes are hidden. It rejects small counts, rates without counts and exposed subtraction partners. See `tests/test_silver_gold_rollup_guards.py` in the intake tool.
 - **Cross-pod contract:** `wait_time_poller` imports `site/src/normalize.ts` (`933L`), `site/src/tenex-text.ts:sanitizeTenexText`, and `site/src/data/feeds.json` (`expert-site` owns all three); edit them in `site/`, never fork copies into `tools/`.

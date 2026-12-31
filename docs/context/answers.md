@@ -1,7 +1,7 @@
 # Answers Pod Brief (`docs/context/answers.md`)
 
 - **Owned paths:** `answers.py`, `answers_io.py`, `answers_receipts.py`, `answers/checked_answers.csv`, `answers/sources.json`, `answers/limits.json`, `answers/tables/`, `answers/contracts/`, `answers.ddk.json`, `columns.json`, `plain_words.json`, `wording.json`, `expected_changes.json`, `scripts/run_check_tests.py`, `tests/test_answers.py`, `tests/test_answer_tables.py`, `tests/test_answer_rules.py`, `tests/test_rates.py`, `tests/test_row_rules.py`, `tests/test_known_errors.py`, `tests/test_answer_guards.py`, `tests/test_district_spine_s2.py`, `tests/test_precinct_vote_allocation.py`, `tests/test_election_vendor_payments.py`, `tests/test_survey_series.py`, `tests/test_race_lists.py`, `tests/test_small_voter_groups.py`, `tests/test_voter_roll_churn.py`, `tests/test_stage_reconciliation.py`, `tests/test_silver_curated_topics_and_panels.py`, `tests/test_cd_manski_bounds.py`, `tests/test_legiscan_gold.py`, `tests/test_federated_rollups.py`, `tests/test_wave_s2s3_stitch.py`, `tests/conftest.py`
-- **Last verified commit:** `8fb43684` (2026-12-31)
+- **Last verified commit:** `e11d399d` (2026-12-31)
 - **Expert pod:** `expert-answers`
 - **Related briefs:** [INDEX.md](INDEX.md) · [TRADEOFFS.md](TRADEOFFS.md) · [ingestion.md](ingestion.md) · [quality-publish.md](quality-publish.md) · [site.md](site.md)
 
@@ -37,7 +37,7 @@ When every table builds from every source and passes rules, `answers.py` writes 
 ## Invariants & Gotchas
 
 - `county_totals.sql` and `county_election_budgets_harmonized.sql` use all 169 Connecticut towns to resolve region boundaries. Only 09120 and 09170 lie in a single former county. A partial year cannot change that mapping. `tests/test_county_vintages.py` checks all 19 pairs and both Alaska successors.
-- Mart 1 preserves the same-day registration warning when it withholds a share above one. Mart 3 omits excessive notice rates and overlapping reason totals above one, including the top reason. `map_overall_score_pct` is a signed fraction. Keep the reported score and require a positive maximum.
+- Mart 1 preserves the same-day registration warning when it withholds a share above one. Mart 3 omits excessive notice rates. `notice_reasons.sql` treats a sum up to `1e-12` above one as rounding drift. Larger excesses withhold both the sum and the top reason. `map_overall_score_pct` is a signed fraction. Keep the reported score and require a positive maximum.
 - Only four-year capital sums with absolute value below `1e-9` dollars round to zero. Preserve negative credits and annual entries. The carried Pope–Mohr `votepct` field counts precincts.
 - For North Carolina, `mail_ballot_totals.sql` masks cure and substitution counts when issued minus returned minus substituted or counted minus cured reveals 1–10 ballots. The `ballot_level_panel_k11_clean` check in `answers/contracts/mail_lifecycle_funnel_7state.json` tests the published stages. See `tests/test_tick11_sql_and_links.py` for separate five-ballot failures and the safe 11-ballot case.
 - Georgia, Maine and Pennsylvania SURE counts come from ballot records. `mail_ballots_by_status.sql` masks groups of 1–10 and the smallest eligible companion, including ties. `mail_ballot_totals.sql` withholds affected sums and rates. The public check is `mail_lifecycle_funnel_7state.ballot_level_panel_k11_clean`. Multiple upstream masks still need a positive companion.
