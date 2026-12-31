@@ -7,7 +7,7 @@ WITH purcell_fjc_cases AS (
          coalesce(nullif(trim(federal_circuit), ''), 'UNKNOWN') AS federal_circuit,
          "State_Abbr",
          count(*) FILTER (WHERE date_filed IS NOT NULL) AS fjc_voting_cases_filed_count,
-         count(*) FILTER (WHERE date_filed IS NOT NULL AND date_decided IS NOT NULL)
+         count(*) FILTER (WHERE TRY_CAST(date_decided AS DATE) >= TRY_CAST(date_filed AS DATE))
            AS fjc_voting_cases_terminated_count,
          count(*) AS purcell_fjc_case_count,
          count(*) FILTER (WHERE purcell_mentioned_flag) AS purcell_fjc_mentioned_count,
