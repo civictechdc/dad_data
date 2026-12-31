@@ -116,6 +116,8 @@ def test_index_pre_normalized_local_reuse_pii_and_k11_disclosure_gates(tmp_path:
     sc_path = _write_schema_catalog(
         tmp_path / "schema_catalog.parquet",
         [
+            {"r2_key": "raw/core-and-tier-a/eavs_2024.csv"},
+            {"r2_key": "raw/fetched-tier-bc/nc_sbe/ncvoter_statewide.zip"},
             {
                 "r2_key": local_rk,
                 "route": "skip_already_parquet",
@@ -335,6 +337,8 @@ def test_index_pre_normalized_stale_local_fallback_clean_k11_and_oversized_guard
     sc_path = _write_schema_catalog(
         tmp_path / "sc.parquet",
         [
+            {"r2_key": "raw/wa/voter_churn_src.csv"},
+            {"r2_key": "raw/nc/stale_local.csv"},
             {
                 "r2_key": stale_rk,
                 "route": "skip_already_parquet",
@@ -363,7 +367,11 @@ def test_index_pre_normalized_stale_local_fallback_clean_k11_and_oversized_guard
     )
     assert stale_rk in client.downloaded
     admitted_keys = {e["r2_key"] for e in res["admitted"]}
-    assert admitted_keys == {stale_rk, churn_ok_rk, live_extra_rk}
+    assert admitted_keys == {stale_rk, churn_ok_rk}
+    assert live_extra_rk not in client.downloaded
+    assert {e["r2_key"]: e["reason"] for e in res["excluded"]}[
+        live_extra_rk
+    ] == "unreviewed_license"
     churn_entry = next(e for e in res["admitted"] if e["r2_key"] == churn_ok_rk)
     assert churn_entry["disclosure_k_min_verified"] == 11
 
@@ -439,6 +447,7 @@ def test_p0_1_k11_hard_blocked_pre_agg_string_counts_and_zero_count_cols_fail_cl
     sc_path = _write_schema_catalog(
         tmp_path / "sc_k11.parquet",
         [
+            {"r2_key": "raw/nc/source.csv"},
             {
                 "r2_key": bad_str_rk,
                 "route": "skip_already_parquet",
@@ -548,6 +557,8 @@ def test_p1_1_and_p2_4_pre_normalized_r2_sha_mismatch_stale_local_receipt_and_li
     sc_path = _write_schema_catalog(
         tmp_path / "sc_sha.parquet",
         [
+            {"r2_key": "raw/nc/fresh.csv"},
+            {"r2_key": "raw/nc/other.csv"},
             {
                 "r2_key": bad_sha_rk,
                 "route": "skip_already_parquet",

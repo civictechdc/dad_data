@@ -4,14 +4,15 @@
 Provides two auditable, fail-closed subcommands:
 1. ``promote-enclave``: Inspects ``silver_private_catalog.v1.json`` artifacts, excludes
    superseded P.L. 94-171 geo headers, hard-blocked individual voter/filer paths, and
-   capped NY Socrata finance duplicates, screens bounded samples for individual PII / SSNs,
+   capped NY Socrata finance duplicates, requires public clearance for every raw source,
+   screens bounded samples for individual PII / SSNs,
    routes headerless / subtotal-polluted / public-P0-failing artifacts to ``needs_reparse``,
    gap-tags legitimate Socrata 1,000-row and ArcGIS 2,000-row transfer caps, and stages
    verified zero-PII artifacts + sanitized Ring-0 ``silver_receipt.v2`` files under
    ``<out-stage>/silver/v1/<family>/``.
 2. ``index-pre-normalized``: Indexes ``route == "skip_already_parquet"`` Parquets from
    ``schema_catalog.parquet`` (reusing verified local corpora files before touching R2),
-   enforces fail-closed PII, hard-path, and ``k >= 11`` small-cell disclosure gates, and
+   enforces license, PII, hard-path, and ``k >= 11`` small-cell disclosure gates, and
    emits ``eavs_pre_normalized_parquets.v1`` for Ring-0 catalog unification.
 """
 
@@ -297,7 +298,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_prom = sub.add_parser(
         "promote-enclave",
-        help="Zero-reparse promote verified zero-PII private-enclave Parquets into Ring-0.",
+        help="Stage licensed, reviewed enclave Parquets after public data checks.",
     )
     p_prom.add_argument("--private-catalog", type=Path, default=None)
     p_prom.add_argument("--live", action="store_true")

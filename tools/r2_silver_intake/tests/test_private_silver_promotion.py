@@ -39,6 +39,7 @@ def _artifact(
         "silver_r2_key": srk,
         "receipt_r2_key": f"{srk}.sha256.json",
         "raw_r2_keys": raw_keys,
+        "license_class": "public_domain_state",
         "row_count": rows,
         "col_count": cols,
         "parquet_bytes": size,

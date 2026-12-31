@@ -32,7 +32,6 @@ from r2_silver_intake.cli.publish_silver_release import (
 )
 from r2_silver_intake.cli.publish_silver_release import build_parser as publish_build_parser
 from r2_silver_intake.common import ENCLAVE_CLASSIFICATION
-from r2_silver_intake.intake.pii_policy import PRIVATE_RESTRICTED_LICENSE
 
 
 def test_publish_silver_release_pre_normalized_index_dry_run_merge_live_and_guards(
@@ -94,7 +93,9 @@ def test_publish_silver_release_pre_normalized_index_dry_run_merge_live_and_guar
     sc_path = _write_schema_catalog(
         tmp_path / "schema_catalog.parquet",
         [
-            {"r2_key": rk_raw, "license_class": PRIVATE_RESTRICTED_LICENSE, "route": "tabular"},
+            {"r2_key": "raw/core-and-tier-a/eavs_2024.csv"},
+            {"r2_key": "raw/fetched-tier-bc/tx/county_turnout.parquet"},
+            {"r2_key": rk_raw, "license_class": "public_domain_state", "route": "tabular"},
             {
                 "r2_key": "companions-cache/eavs_big_harvests/w5/eavs_2024_clean.parquet",
                 "license_class": "public_domain_federal",
@@ -121,6 +122,7 @@ def test_publish_silver_release_pre_normalized_index_dry_run_merge_live_and_guar
                     "companions-cache/eavs_big_harvests/w5/eavs_2024_clean.parquet.sha256.json"
                 ),
                 "source_group": "w5",
+                "license_class": "public_domain_federal",
                 "adapter_id": "pre_normalized_parquet",
                 "parser_version": "pre_normalized.v1",
                 "source_urls": ["https://eac.gov/eavs/2024.csv"],
@@ -137,6 +139,7 @@ def test_publish_silver_release_pre_normalized_index_dry_run_merge_live_and_guar
             {
                 "r2_key": "raw/fetched-tier-bc/tx/county_turnout.parquet",
                 "source_group": "tx",
+                "license_class": "public_domain_federal",
                 "adapter_id": "raw_parquet_passthru",
                 "parser_version": "raw_parquet.v1",
                 "source_urls": [

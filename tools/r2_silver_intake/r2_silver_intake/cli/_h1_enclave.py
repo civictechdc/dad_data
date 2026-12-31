@@ -38,6 +38,7 @@ from r2_silver_intake.cli._h1_sources import (
     _scan_sample_for_ssn_columns,
     _write_sanitized_ring0_receipt,
 )
+from r2_silver_intake.cli._ring0_clearance import promotion_block, referenced_keys
 from r2_silver_intake.cli.audit_silver_outputs import (
     audit_silver_directory,
 )
@@ -81,9 +82,7 @@ def _evaluate_one_enclave_artifact(
     """Evaluate a single private-enclave artifact and stage it if verified Ring-0 clean."""
     silver_r2_key = str(artifact.get("silver_r2_key") or "").strip()
     receipt_r2_key = str(artifact.get("receipt_r2_key") or f"{silver_r2_key}.sha256.json").strip()
-    catalog_raw_keys = [
-        str(k).strip() for k in (artifact.get("raw_r2_keys") or ()) if str(k).strip()
-    ]
+    catalog_raw_keys = sorted(referenced_keys(artifact))
     catalog_sha = str(artifact.get("parquet_sha256") or "").strip().lower() or None
     catalog_md5 = str(artifact.get("parquet_md5") or "").strip().lower() or None
     catalog_bytes = (
@@ -370,49 +369,58 @@ def _evaluate_one_enclave_artifact(
                 "detail": "Enclave artifact lacks raw_sha256 / raw_input_sha256 provenance.",
             }
 
-        # Sample up to 500 rows for PII + SSN + headerless inspection.
-        sample_rows = _sample_parquet_rows(pf, DEFAULT_PROMOTE_SAMPLE_ROWS)
-        ssn_cols_direct = _scan_sample_for_ssn_columns(sample_rows)
-        entity_grain = "public_facility" if family == "geojson" else "voter_aggregate"
-
-        eval_keys = raw_r2_keys if raw_r2_keys else [""]
-        pii_reasons: list[str] = []
-        pii_cols: list[str] = []
-        ssn_cols: list[str] = list(ssn_cols_direct)
-        for idx, rk in enumerate(eval_keys):
-            pii_res = has_individual_pii(
-                columns,
-                sample_rows=sample_rows if idx == 0 else None,
-                r2_key=rk,
-                source_group=source_group,
-                entity_grain=entity_grain,  # type: ignore[arg-type]
-                license_class="",
-                enforce_license_gate=False,
-            )
-            if pii_res["has_pii"]:
-                if pii_res["reason"] not in pii_reasons:
-                    pii_reasons.append(str(pii_res["reason"]))
-                for c in pii_res["pii_columns"]:
-                    if c not in pii_cols:
-                        pii_cols.append(c)
-                for c in pii_res["ssn_columns"]:
-                    if c not in ssn_cols:
-                        ssn_cols.append(c)
-
-        if pii_reasons or ssn_cols:
-            if ssn_cols and not any("ssn_values" in r for r in pii_reasons):
-                pii_reasons.append(f"ssn_values:{','.join(ssn_cols[:5])}")
-            return {
+        def screen_sample() -> dict[str, Any] | None:
+            # The same policy applies before and after any repair. A sample can show
+            # a reason to refuse a file, but can never establish the right to publish it.
+            excluded = {
                 "status": "excluded",
                 "enclave_r2_key": silver_r2_key,
                 "family": family,
                 "row_count": num_rows,
                 "raw_r2_keys": raw_r2_keys,
-                "excluded_reason": "individual_pii_detected",
-                "detail": "; ".join(pii_reasons[:5]),
-                "pii_columns": pii_cols[:10],
-                "ssn_columns": ssn_cols[:10],
             }
+            declared = int(artifact.get("raw_r2_key_count") or 0)
+            if (
+                not raw_r2_keys
+                or len(raw_r2_keys) < declared
+                or (artifact.get("raw_r2_keys_truncated") and not declared)
+            ):
+                return {**excluded, "excluded_reason": "unreviewed_license"}
+            pii_reasons: list[str] = []
+            pii_cols: list[str] = []
+            ssn_cols = _scan_sample_for_ssn_columns(sample_rows)
+            for idx, rk in enumerate(raw_r2_keys):
+                reason = promotion_block(rk, schema_lookup.get(rk), artifact, enclave_receipt)
+                if reason:
+                    return {**excluded, "excluded_reason": reason}
+                result = has_individual_pii(
+                    columns,
+                    sample_rows=sample_rows if idx == 0 else None,
+                    r2_key=rk,
+                    source_group=source_group,
+                    entity_grain="public_facility" if family == "geojson" else "voter_aggregate",
+                    license_class=schema_lookup[rk]["license_class"],
+                    enforce_license_gate=True,
+                )
+                if result["has_pii"]:
+                    pii_reasons.append(str(result["reason"]))
+                    pii_cols.extend(result["pii_columns"])
+                    ssn_cols.extend(result["ssn_columns"])
+            if not pii_reasons and not ssn_cols:
+                return None
+            if ssn_cols and not any("ssn_values" in r for r in pii_reasons):
+                pii_reasons.append(f"ssn_values:{','.join(ssn_cols[:5])}")
+            return {
+                **excluded,
+                "excluded_reason": "individual_pii_detected",
+                "detail": "; ".join(dict.fromkeys(pii_reasons))[:500],
+                "pii_columns": list(dict.fromkeys(pii_cols))[:10],
+                "ssn_columns": list(dict.fromkeys(ssn_cols))[:10],
+            }
+
+        sample_rows = _sample_parquet_rows(pf, DEFAULT_PROMOTE_SAMPLE_ROWS)
+        if refusal := screen_sample():
+            return refusal
 
         def _needs_reparse(reason: str, detail: Any) -> dict[str, Any]:
             return {
@@ -463,40 +471,11 @@ def _evaluate_one_enclave_artifact(
                 num_rows = int(pf.metadata.num_rows)
                 columns = list(pf.schema_arrow.names)
                 sample_rows = _sample_parquet_rows(pf, DEFAULT_PROMOTE_SAMPLE_ROWS)
-                pii_reasons = []
-                pii_cols = []
-                ssn_cols = list(_scan_sample_for_ssn_columns(sample_rows))
-                for idx, rk in enumerate(eval_keys):
-                    pii_res = has_individual_pii(
-                        columns,
-                        sample_rows=sample_rows if idx == 0 else None,
-                        r2_key=rk,
-                        source_group=source_group,
-                        entity_grain=entity_grain,  # type: ignore[arg-type]
-                        license_class="",
-                        enforce_license_gate=False,
-                    )
-                    if pii_res["has_pii"]:
-                        if pii_res["reason"] not in pii_reasons:
-                            pii_reasons.append(str(pii_res["reason"]))
-                        for c in pii_res["pii_columns"]:
-                            if c not in pii_cols:
-                                pii_cols.append(c)
-                        for c in pii_res["ssn_columns"]:
-                            if c not in ssn_cols:
-                                ssn_cols.append(c)
-                if pii_reasons or ssn_cols:
-                    return {
-                        "status": "excluded",
-                        "enclave_r2_key": silver_r2_key,
-                        "family": family,
-                        "row_count": num_rows,
-                        "raw_r2_keys": raw_r2_keys,
-                        "excluded_reason": "individual_pii_detected",
-                        "detail": "; ".join(pii_reasons[:5]),
-                        "pii_columns": pii_cols[:10],
-                        "ssn_columns": ssn_cols[:10],
-                    }
+                repaired_keys, _ = _extract_parquet_source_keys_and_shas(pf)
+                if not set(repaired_keys) <= set(raw_r2_keys):
+                    return _needs_reparse("changed_source_provenance", "Repair added source keys.")
+                if refusal := screen_sample():
+                    return refusal
 
         # Check needs_reparse triggers (headerless / NYC EDLevel / subtotals).
         reparse_hit = _check_tabular_needs_reparse(

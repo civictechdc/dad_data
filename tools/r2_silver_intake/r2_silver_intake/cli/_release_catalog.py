@@ -32,6 +32,7 @@ from r2_silver_intake.cli._release_provenance import (
     _validate_pre_normalized_payload,
     compute_catalog_provenance_coverage,
 )
+from r2_silver_intake.cli._ring0_clearance import catalog_by_key, promotion_block, referenced_keys
 from r2_silver_intake.intake.path_safety import safe_files
 
 
@@ -231,6 +232,11 @@ def build_final_silver_catalog(
         validated_pre = _validate_pre_normalized_payload(
             pre_normalized_parquets, label="silver_catalog.pre_normalized_parquets"
         )
+        lookup = catalog_by_key(sc_df.to_dict("records"))
+        for item in validated_pre["entries"]:
+            for source in sorted({item["r2_key"]} | referenced_keys(item)):
+                if reason := promotion_block(source, lookup.get(source)):
+                    raise ValueError(f"Missing Ring-0 source clearance: {reason}")
         catalog["pre_normalized_parquets"] = validated_pre
         catalog["summary"]["pre_normalized_parquet_count"] = int(
             validated_pre["summary"]["admitted_count"]

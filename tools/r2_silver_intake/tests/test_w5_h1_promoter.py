@@ -8,6 +8,7 @@ from pathlib import Path
 
 from h1_fixtures import (
     _df_to_parquet_bytes,
+    _licensed_catalog,
     _MockR2Client,
     _stage_enclave_object,
     _write_schema_catalog,
@@ -30,7 +31,6 @@ from r2_silver_intake.cli.promote_h1_ring0 import (
 )
 from r2_silver_intake.cli.promote_h1_ring0 import main as promote_main
 from r2_silver_intake.common import ENCLAVE_CLASSIFICATION
-from r2_silver_intake.intake.pii_policy import PRIVATE_RESTRICTED_LICENSE
 
 
 def test_promote_enclave_exclusions_gap_tagging_reparse_and_clean_promotion(
@@ -186,7 +186,7 @@ def test_promote_enclave_exclusions_gap_tagging_reparse_and_clean_promotion(
         catalog_sha_override="f" * 64,
     )
 
-    # 6. Clean WA SAO BARS Schedule 01 (restricted license in schema_catalog, zero PII) -> PROMOTE!
+    # 6. Clean WA SAO BARS Schedule 01 (reviewed public license, zero PII) -> PROMOTE!
     wa_sao_rk = "raw/fetched-tier-bc/5g_browser_wa_sao/bars_schedule01_2023.csv"
     wa_sao_art = _stage_enclave_object(
         client,
@@ -253,11 +253,22 @@ def test_promote_enclave_exclusions_gap_tagging_reparse_and_clean_promotion(
     sc_path = _write_schema_catalog(
         tmp_path / "schema_catalog.parquet",
         [
-            {"r2_key": wa_sao_rk, "license_class": PRIVATE_RESTRICTED_LICENSE},
-            {"r2_key": socrata_ok_rk, "license_class": PRIVATE_RESTRICTED_LICENSE},
+            *(
+                {"r2_key": a["raw_r2_keys"][0]}
+                for a in (
+                    pii_col_art,
+                    ssn_val_art,
+                    nyc_edlevel_art,
+                    subtotal_art,
+                    formula_art,
+                    bad_sha_art,
+                )
+            ),
+            {"r2_key": wa_sao_rk, "license_class": "public_domain_state"},
+            {"r2_key": socrata_ok_rk, "license_class": "public_domain_state"},
             {
                 "r2_key": arcgis_rk,
-                "license_class": PRIVATE_RESTRICTED_LICENSE,
+                "license_class": "public_domain_state",
                 "declared_ext": ".json",
                 "detected_format": "json",
             },
@@ -460,14 +471,14 @@ def test_promote_enclave_compacts_homogeneous_series_and_skips_schema_drift(tmp_
         [
             {
                 "r2_key": "raw/media_nyt_precinct/ca.csv",
-                "license_class": PRIVATE_RESTRICTED_LICENSE,
+                "license_class": "public_domain_state",
             },
             {
                 "r2_key": "raw/media_nyt_precinct/tx.csv",
-                "license_class": PRIVATE_RESTRICTED_LICENSE,
+                "license_class": "public_domain_state",
             },
-            {"r2_key": "raw/rdh_list/ga.csv", "license_class": PRIVATE_RESTRICTED_LICENSE},
-            {"r2_key": "raw/rdh_list/fl.csv", "license_class": PRIVATE_RESTRICTED_LICENSE},
+            {"r2_key": "raw/rdh_list/ga.csv", "license_class": "public_domain_state"},
+            {"r2_key": "raw/rdh_list/fl.csv", "license_class": "public_domain_state"},
         ],
     )
     private_catalog = {
@@ -591,7 +602,8 @@ def test_cli_offline_local_corpora_entry_points(tmp_path: Path) -> None:
     sc_path = _write_schema_catalog(
         tmp_path / "schema_catalog.parquet",
         [
-            {"r2_key": rk, "license_class": PRIVATE_RESTRICTED_LICENSE, "route": "tabular"},
+            {"r2_key": "raw/wa/clean_cli.csv"},
+            {"r2_key": rk, "license_class": "public_domain_state", "route": "tabular"},
             {
                 "r2_key": "companions-cache/eavs_big_harvests/w5/clean_cli.parquet",
                 "route": "skip_already_parquet",
@@ -745,6 +757,7 @@ def test_promote_enclave_post_download_truncated_raw_keys_and_edge_cases(tmp_pat
 
     out_stage = tmp_path / "stage_edge"
     report = promote_enclave(
+        schema_catalog_path=_licensed_catalog(tmp_path, data_as_header_art, scrub_art),
         private_catalog=private_catalog,
         out_stage=out_stage,
         report_out=tmp_path / "rep_edge.json",

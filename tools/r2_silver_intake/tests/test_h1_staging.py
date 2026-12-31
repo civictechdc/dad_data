@@ -8,6 +8,7 @@ from typing import Any
 
 from h1_fixtures import (
     _df_to_parquet_bytes,
+    _licensed_catalog,
     _MockR2Client,
     _stage_enclave_object,
     _write_schema_catalog,
@@ -238,6 +239,7 @@ def test_p1_4_subtotal_scan_dictionary_multidim_and_tail_row_group(tmp_path: Pat
     }
 
     rep = promote_enclave(
+        schema_catalog_path=_licensed_catalog(tmp_path, dict_art, tail_art),
         private_catalog={
             "schema_version": "eavs_silver_private_catalog.v1",
             "families": {"tabular": {"artifacts": [dict_art, tail_art]}},
@@ -285,7 +287,6 @@ def test_p1_5_and_w2_w5_enclave_isolation_scrub_mixed_synth_lineage_and_compacti
         df=pd.DataFrame({"county": ["King"], "votes": [60], "source_r2_key": ["raw/wa/b.csv"]}),
         raw_r2_keys=["raw/wa/b.csv"],
         extra_meta={
-            "license_tag": PRIVATE_RESTRICTED_LICENSE,
             "flag": "private_enclave_restricted",
             "ok_note": "keep_me",
         },
@@ -307,6 +308,7 @@ def test_p1_5_and_w2_w5_enclave_isolation_scrub_mixed_synth_lineage_and_compacti
     )
 
     rep = promote_enclave(
+        schema_catalog_path=_licensed_catalog(tmp_path, bad_meta_art, good_art, mixed_synth_art),
         private_catalog={
             "schema_version": "eavs_silver_private_catalog.v1",
             "families": {"tabular": {"artifacts": [bad_meta_art, good_art, mixed_synth_art]}},
@@ -421,6 +423,7 @@ def test_p1_5_and_w2_w5_enclave_isolation_scrub_mixed_synth_lineage_and_compacti
             }
         )
     rep_comp = promote_enclave(
+        schema_catalog_path=_licensed_catalog(tmp_path, *arts_comp),
         private_catalog={
             "schema_version": "eavs_silver_private_catalog.v1",
             "families": {"tabular": {"artifacts": arts_comp}},
@@ -479,6 +482,7 @@ def test_promote_enclave_isolates_parquet_data_row_private_path_leak(tmp_path: P
     promoted_keys_out = tmp_path / "promoted_keys_data_leak.txt"
 
     report = promote_enclave(
+        schema_catalog_path=_licensed_catalog(tmp_path, leaked_art, clean_art),
         private_catalog={
             "schema_version": "eavs_silver_private_catalog.v1",
             "families": {"tabular": {"artifacts": [leaked_art, clean_art]}},
@@ -648,7 +652,7 @@ def test_ff_promote_h1_redacts_host_paths_from_oserror_and_arrow_invalid(
     assert "/" + "Users" + "/" not in nr_out.read_text(encoding="utf-8")
     assert "/" + "private/tmp/" not in nr_out.read_text(encoding="utf-8")
 
-    # 2. Pre-normalized indexer: ArrowInvalid mentioning a local home path -> excluded with redaction!
+    # 2. Redact local paths on ArrowInvalid in the pre-normalized indexer.
     pre_rk = "raw/tx/corrupt_prenorm.parquet"
     pre_sha, pre_md5, pre_sz = client.put_raw(pre_rk, b"bad-bytes")
     sc_path = _write_schema_catalog(

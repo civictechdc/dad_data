@@ -11,6 +11,7 @@ from r2_silver_intake.cli import (
     assert_no_private_leaks,
 )
 from r2_silver_intake.cli._release_common import PRE_NORMALIZED_SCHEMA_VERSION
+from r2_silver_intake.cli._ring0_clearance import promotion_block
 
 
 def _iter_catalog_family_entries(
@@ -282,6 +283,8 @@ def _validate_pre_normalized_payload(
                 f"Invalid {label}: entry {rk!r} missing mandatory provenance fields: "
                 f"{','.join(missing_prov)}"
             )
+        if reason := promotion_block(rk, item):
+            raise ValueError(f"Missing Ring-0 clearance in {label}: {reason}")
         cleaned_entries.append(entry)
 
     cleaned_entries.sort(key=lambda e: str(e["r2_key"]))

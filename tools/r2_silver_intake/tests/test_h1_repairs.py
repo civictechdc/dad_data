@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from h1_fixtures import _licensed_catalog
 import pandas as pd
 import pyarrow.parquet as pq
 from silver_unlock_fixtures import _FakeR2Client, _sha256_bytes, _stage_fake_enclave
@@ -196,6 +197,9 @@ def test_promote_enclave_excludes_harvest_summary_and_repairs_fl_nyc_subtotals_c
     client = _FakeR2Client(objects)
     out_stage = tmp_path / "out_stage"
     report = promote_enclave(
+        schema_catalog_path=_licensed_catalog(
+            tmp_path, hs_art, fl_art, nyc_art, nv_art, cvr_art, geo_art
+        ),
         private_catalog=private_catalog,
         out_stage=out_stage,
         report_out=tmp_path / "report.json",
@@ -344,6 +348,7 @@ def test_geojson_family_single_skip_count_and_col1_subtotal_repair_plus_default_
     client = _FakeR2Client(objects)
     out_stage = tmp_path / "prom_out"
     rep = promote_enclave(
+        schema_catalog_path=_licensed_catalog(tmp_path, fl_art, col1_art, geo_art),
         private_catalog={
             "schema_version": "eavs_silver_private_catalog.v1",
             "families": {

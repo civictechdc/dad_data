@@ -32,11 +32,13 @@ from r2_silver_intake.cli._h1_lineage import (
 from r2_silver_intake.cli._h1_sources import (
     _SHA256_LOWER_HEX_RE,
     DEFAULT_INDEX_SAMPLE_ROWS,
+    _extract_parquet_source_keys_and_shas,
     _redact_private_detail,
     _sample_parquet_rows,
     _scan_sample_for_ssn_columns,
     _utc_now,
 )
+from r2_silver_intake.cli._ring0_clearance import catalog_by_key, promotion_block, referenced_keys
 from r2_silver_intake.cli.audit_silver_outputs import (
     _contains_silver_private,
 )
@@ -137,6 +139,7 @@ def _evaluate_one_pre_normalized(
     corpora_root: Path | None,
     client: R2Client | None,
     lineage_index: Mapping[str, Any] | None = None,
+    schema_lookup: Mapping[str, Mapping[str, Any]] | None = None,
     bucket: str = DEFAULT_RAW_BUCKET,
     open_parquet: Callable[..., pq.ParquetFile] = pq.ParquetFile,
     max_scan_bytes: int = DEFAULT_K11_MAX_SCAN_BYTES,
@@ -163,6 +166,12 @@ def _evaluate_one_pre_normalized(
             "reason": "invalid_pre_normalized_prefix",
             "detail": "Key belongs to silver/ or silver_private/ namespace.",
         }
+
+    def refuse(reason: str) -> dict[str, Any]:
+        return {"status": "excluded", "r2_key": rk, "source_group": sg, "reason": reason}
+
+    if issue := promotion_block(rk, record):
+        return refuse(issue)
 
     is_pre_agg = _is_pre_agg_public_summary(rk)
     pre_path_block = is_path_hard_blocked(rk, sg, allowlist_key=rk, columns=catalog_cols)
@@ -240,24 +249,15 @@ def _evaluate_one_pre_normalized(
         # For recognized pre-aggregated summary files on hard-blocked paths, run strict
         # column + value PII inspection with empty path (zero path allowlists, zero path
         # exemptions) plus mandatory full k >= 11 small-cell disclosure verification.
-        if post_path_block is not None and is_pre_agg:
-            pii_res = has_individual_pii(
-                columns,
-                sample_rows=sample_rows,
-                r2_key="",
-                source_group="",
-                license_class="",
-                enforce_license_gate=False,
-            )
-        else:
-            pii_res = has_individual_pii(
-                columns,
-                sample_rows=sample_rows,
-                r2_key=rk,
-                source_group=sg,
-                license_class="",
-                enforce_license_gate=False,
-            )
+        is_hard_blocked_pre_agg = post_path_block is not None and is_pre_agg
+        pii_res = has_individual_pii(
+            columns,
+            sample_rows=sample_rows,
+            r2_key="" if is_hard_blocked_pre_agg else rk,
+            source_group="" if is_hard_blocked_pre_agg else sg,
+            license_class=license_class,
+            enforce_license_gate=True,
+        )
 
         if pii_res["has_pii"] or ssn_cols_direct:
             detail_parts: list[str] = []
@@ -274,7 +274,6 @@ def _evaluate_one_pre_normalized(
             }
 
         k11_verified: int | None = None
-        is_hard_blocked_pre_agg = post_path_block is not None and is_pre_agg
         needs_k11_check = is_hard_blocked_pre_agg or _is_k11_disclosure_key(rk)
         if needs_k11_check:
             ok_k11, k11_reason, k11_detail = _check_k11_small_cell_disclosure(
@@ -319,7 +318,18 @@ def _evaluate_one_pre_normalized(
         lineage_match = _match_lineage_entry(rk, lineage_index or {})
         lin_prov = _extract_lineage_provenance(lineage_match, bucket=bucket)
 
-        merged_raw_keys = sorted(set(rec_prov["raw_r2_keys"]) | set(lin_prov["raw_r2_keys"]))
+        file_sources, _ = _extract_parquet_source_keys_and_shas(pf)
+        merged_raw_keys = sorted(
+            set(rec_prov["raw_r2_keys"])
+            | set(lin_prov["raw_r2_keys"])
+            | referenced_keys(sibling_rec, lineage_match)
+            | set(file_sources)
+        )
+        if issue := promotion_block(rk, record, sibling_rec, lineage_match):
+            return refuse(issue)
+        for source in merged_raw_keys:
+            if issue := promotion_block(source, (schema_lookup or {}).get(source)):
+                return refuse(issue)
         merged_source_urls = _sanitize_public_url_list(
             [*rec_prov["source_urls"], *lin_prov["source_urls"]]
         )
@@ -406,21 +416,14 @@ def index_pre_normalized_parquets(
     include_companions_cache_live: bool = False,
 ) -> dict[str, Any]:
     """Index ``skip_already_parquet`` objects under fail-closed PII, k>=11 & provenance gates."""
-    sc_df = pd.read_parquet(schema_catalog_path)
+    lookup = catalog_by_key(pd.read_parquet(schema_catalog_path).to_dict(orient="records"))
     lineage_index = _load_lineage_index(lineage_json_path)
-    candidates: list[dict[str, Any]] = []
-    seen_keys: set[str] = set()
-
-    if "route" in sc_df.columns and "r2_key" in sc_df.columns:
-        sub = sc_df[sc_df["route"].astype(str) == "skip_already_parquet"]
-        for row in sub.to_dict(orient="records"):
-            rk = str(row.get("r2_key") or "").strip()
-            if not rk or not rk.endswith(".parquet") or rk.endswith(".sha256.json"):
-                continue
-            if rk in seen_keys:
-                continue
-            seen_keys.add(rk)
-            candidates.append(row)
+    candidates = [
+        row
+        for key, row in lookup.items()
+        if row.get("route") == "skip_already_parquet" and key.endswith(".parquet")
+    ]
+    seen_keys = set(lookup)
 
     if include_companions_cache_live and client is not None:
         for obj in client.list_objects(prefix="companions-cache/"):
@@ -450,6 +453,7 @@ def index_pre_normalized_parquets(
             corpora_root=corpora_root,
             client=client,
             lineage_index=lineage_index,
+            schema_lookup=lookup,
             bucket=bucket,
             open_parquet=open_parquet,
             max_scan_bytes=max_scan_bytes,

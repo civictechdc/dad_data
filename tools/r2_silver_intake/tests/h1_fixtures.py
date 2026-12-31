@@ -203,3 +203,10 @@ def _write_schema_catalog(path: Path, rows: list[dict[str, Any]]) -> Path:
     norm_rows = [{**base_cols, **r} for r in rows]
     pd.DataFrame(norm_rows).to_parquet(path, index=False)
     return path
+
+
+def _licensed_catalog(tmp_path: Path, *artifacts: dict[str, Any]) -> Path:
+    keys = {key for art in artifacts for key in art["raw_r2_keys"]}
+    return _write_schema_catalog(
+        tmp_path / "reviewed.parquet", [{"r2_key": key} for key in sorted(keys)]
+    )

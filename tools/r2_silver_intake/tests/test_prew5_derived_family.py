@@ -184,8 +184,8 @@ def test_gate6_derived_fail_modes(tmp_path: Path) -> None:
     )
 
 
-def test_h1_promoted_zero_pii_admitted_and_unpromoted_or_pii_blocked(tmp_path: Path) -> None:
-    """H1 hook admits zero-PII promoted restricted keys and blocks unpromoted or PII-bearing."""
+def test_restricted_sources_blocked_even_with_valid_promotion_and_zero_pii(tmp_path: Path) -> None:
+    """A valid promotion digest proves identity only. License restrictions still apply."""
     restricted_clean_key = "raw/nc/county_turnout_2024.csv"
     restricted_voter_key = "raw/tx/voter_file_2024.csv"
     sc_path = _write_schema_catalog(
@@ -209,7 +209,7 @@ def test_h1_promoted_zero_pii_admitted_and_unpromoted_or_pii_blocked(tmp_path: P
     )
     valid_sha = "0123456789abcdef" * 4
 
-    # 1. Valid 64-hex promoted_from_enclave_sha256 + zero PII -> PASSES cleanly!
+    # 1. Valid 64-hex promoted_from_enclave_sha256 + zero PII still fails the license gate.
     ok_root = tmp_path / "h1_ok" / "v1"
     ok_pq = ok_root / "tabular" / "promoted_clean.parquet"
     ok_pq.parent.mkdir(parents=True, exist_ok=True)
@@ -231,8 +231,8 @@ def test_h1_promoted_zero_pii_admitted_and_unpromoted_or_pii_blocked(tmp_path: P
     ok_audit = audit_silver_directory(
         ok_root, schema_catalog_path=sc_path, require_receipts=True, workers=1
     )
-    assert ok_audit["verdict"] == "PASS", ok_audit["p0_failures"]
-    assert ok_audit["p0_failures"] == []
+    assert ok_audit["verdict"] == "FAIL"
+    assert any(f["gate"] == "private_restricted_license_leak" for f in ok_audit["p0_failures"])
 
     # 2. Unpromoted restricted key (no promoted_from_enclave_sha256) -> FAILS P0.
     unprom_root = tmp_path / "h1_unpromoted" / "v1"

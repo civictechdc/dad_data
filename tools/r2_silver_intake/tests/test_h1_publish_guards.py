@@ -350,7 +350,7 @@ def test_ff_dry_run_pre_normalized_and_private_fail_closed_on_undocumented_prove
     """P1-4: dry_run=True with --pre-normalized-index (or explicit flag) fails closed."""
     sc_path = _write_schema_catalog(
         tmp_path / "sc.parquet",
-        [{"r2_key": "raw/id/a.csv", "route": "tabular"}],
+        [{"r2_key": "raw/id/a.csv", "route": "tabular"}, {"r2_key": "raw/tx/clean.parquet"}],
     )
     pre_norm_path = tmp_path / "pre_norm.json"
     pre_norm_path.write_text(
@@ -362,6 +362,7 @@ def test_ff_dry_run_pre_normalized_and_private_fail_closed_on_undocumented_prove
                 "admitted": [
                     {
                         "r2_key": "raw/tx/clean.parquet",
+                        "license_class": "public_domain_state",
                         "source_group": "tx",
                         "adapter_id": "raw_parquet_passthru",
                         "parser_version": "raw_parquet.v1",

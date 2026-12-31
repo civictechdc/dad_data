@@ -79,6 +79,7 @@ from r2_silver_intake.cli._audit_tabular import (
     _FORBIDDEN_PRIVATE_TABULAR_BALLOT_COLS,
     _check_tabular_family,
 )
+from r2_silver_intake.cli._ring0_clearance import catalog_by_key, promotion_block, referenced_keys
 from r2_silver_intake.cli.normalize_r2_silver import _PROVENANCE_COLS
 from r2_silver_intake.cli.probe_r2_archive import load_extra_quarantine_keys
 from r2_silver_intake.intake.oracle import (
@@ -97,7 +98,7 @@ from r2_silver_intake.intake.overrides import (
     load_intake_overrides,
 )
 from r2_silver_intake.intake.path_safety import run_checked_cli, safe_files
-from r2_silver_intake.intake.pii_policy import PRIVATE_RESTRICTED_LICENSE, has_individual_pii
+from r2_silver_intake.intake.pii_policy import has_individual_pii, is_license_restricted
 from r2_silver_intake.intake.registry import canonical_header_sig
 
 INVARIANT_SPECS: tuple[tuple[str, str, str], ...] = (
@@ -180,7 +181,7 @@ def _inspect_one_parquet(
     require_receipts: bool,
     blocked_keys: set[str],
     hard_blocked_extra_keys: set[str],
-    restricted_keys: set[str],
+    source_catalog: dict[str, dict[str, Any]],
     ext_mismatch_keys: set[str],
     overrides: Sequence[IntakeOverride],
     seed: int,
@@ -203,11 +204,13 @@ def _inspect_one_parquet(
         require_receipts and check_prov_fields
     )
 
-    src_col = next((c for c in ("source_r2_key", "_source_r2_key") if c in col_names), None)
     keys_present: set[str] = set()
-    if src_col is not None and num_rows > 0:
-        for batch in pf.iter_batches(columns=[src_col], batch_size=262_144):
-            keys_present.update(str(x) for x in batch.column(0).unique().to_pylist() if x)
+    for src_col in ("source_r2_key", "_source_r2_key"):
+        if src_col in col_names and num_rows > 0:
+            for batch in pf.iter_batches(columns=[src_col], batch_size=262_144):
+                keys_present.update(
+                    str(x).strip() for x in batch.column(0).unique().to_pylist() if x
+                )
 
     receipt, emitted_private_leak = _load_receipt_payload(
         rel=rel,
@@ -300,7 +303,18 @@ def _inspect_one_parquet(
     picked_rows = _sample_rows_from_parquet(pf, n_pick=n_pick, rng=file_rng) if num_rows > 0 else []
     sampled_dicts = [r for _, r in picked_rows]
 
+    promoted = _has_valid_promoted_enclave_sha256(receipt)
     all_keys = sorted(keys_present | set(receipt_keys))
+    if visibility == "public" and receipt:
+        extra = receipt.get("extra_meta")
+        marked = "promoted_from_enclave_sha256" in receipt or (
+            isinstance(extra, Mapping) and "promoted_from_enclave_sha256" in extra
+        )
+        if marked:
+            all_keys = sorted(set(all_keys) | referenced_keys(receipt))
+            if not promoted or not all_keys:
+                ctx.p0_failures.append({"gate": "promotion_clearance_missing", "file": rel})
+
     keys_to_eval = all_keys if all_keys else [""]
     agg_has_col_pii = False
     agg_has_ssn = False
@@ -389,17 +403,23 @@ def _inspect_one_parquet(
                 }
             )
         if visibility == "public":
-            leaked_priv = sorted(all_key_set & restricted_keys)
-            if leaked_priv:
-                promoted_ok = _has_valid_promoted_enclave_sha256(receipt) and not (
-                    agg_has_col_pii or agg_has_ssn
-                )
-                if not promoted_ok:
+            for key in sorted(all_key_set):
+                record = source_catalog.get(key)
+                if promoted:
+                    reason = promotion_block(key, record, receipt)
+                elif record and is_license_restricted(str(record.get("license_class") or "")):
+                    reason = "restricted_license"
+                else:
+                    continue
+                if reason:
                     ctx.p0_failures.append(
                         {
-                            "gate": "private_restricted_license_leak",
+                            "gate": "private_restricted_license_leak"
+                            if reason == "restricted_license"
+                            else "promotion_clearance_missing",
+                            "reason": reason,
                             "file": rel,
-                            "keys": leaked_priv[:10],
+                            "keys": [key],
                         }
                     )
         for mk in sorted(all_key_set & ext_mismatch_keys)[:5]:
@@ -573,7 +593,7 @@ def audit_silver_directory(
 
     p0_failures: list[dict[str, Any]] = []
     p1_warnings: list[dict[str, Any]] = []
-    restricted_keys: set[str] = set()
+    source_catalog: dict[str, dict[str, Any]] = {}
     ext_mismatch_keys: set[str] = set()
 
     if schema_catalog_path is not None and schema_catalog_path.is_file():
@@ -586,16 +606,10 @@ def audit_silver_directory(
                     "hits": sc_leaks[:5],
                 }
             )
-        sc_df = pd.read_parquet(
-            schema_catalog_path,
-            columns=["r2_key", "license_class", "declared_ext", "detected_format"],
-        )
-        restricted_keys = set(
-            sc_df.loc[sc_df["license_class"] == PRIVATE_RESTRICTED_LICENSE, "r2_key"].astype(str)
-        )
-        for _, r in sc_df.iterrows():
-            ext = str(r["declared_ext"] or "").lstrip(".")
-            fmt = str(r["detected_format"] or "")
+        source_catalog = catalog_by_key(pd.read_parquet(schema_catalog_path).to_dict("records"))
+        for r in source_catalog.values():
+            ext = str(r.get("declared_ext") or "").lstrip(".")
+            fmt = str(r.get("detected_format") or "")
             if ext and fmt and fmt not in ("skipped", "binary", "parquet") and fmt not in ext:
                 ext_mismatch_keys.add(str(r["r2_key"]))
 
@@ -621,7 +635,7 @@ def audit_silver_directory(
             require_receipts=require_receipts,
             blocked_keys=blocked_keys,
             hard_blocked_extra_keys=hard_blocked_extra_keys,
-            restricted_keys=restricted_keys,
+            source_catalog=source_catalog,
             ext_mismatch_keys=ext_mismatch_keys,
             overrides=overrides,
             seed=seed,

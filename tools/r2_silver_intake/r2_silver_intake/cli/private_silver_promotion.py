@@ -30,13 +30,12 @@ from r2_silver_intake.cli import (
     DEFAULT_USER_AGENT,
     R2Client,
     assert_no_private_leaks,
-    classify_license,
     load_r2_token,
 )
+from r2_silver_intake.cli._ring0_clearance import promotion_block, referenced_keys
 from r2_silver_intake.intake.json_pii_scan import normalize_r2_key_path
 from r2_silver_intake.intake.path_safety import run_checked_cli
 from r2_silver_intake.intake.pii_policy import (
-    PRIVATE_RESTRICTED_LICENSE,
     evaluate_ring_routing,
     is_license_restricted,
     is_path_hard_blocked,
@@ -310,18 +309,14 @@ def evaluate_private_silver_artifact(
 ) -> dict[str, Any]:
     """Evaluate a single ``silver_private/v1/`` artifact under 2-ring ``pii_policy`` rules."""
     srk = str(artifact.get("silver_r2_key") or "")
-    raw_keys = [str(k) for k in (artifact.get("raw_r2_keys") or ()) if str(k).strip()]
+    raw_keys = sorted(referenced_keys(artifact))
     row_count = int(artifact.get("row_count") or 0)
     col_count = int(artifact.get("col_count") or 0)
     parquet_bytes = int(artifact.get("parquet_bytes") or 0)
     parquet_sha256 = str(artifact.get("parquet_sha256") or "")
     source_group = _infer_source_group(srk, raw_keys)
-    license_classes = (
-        sorted({classify_license(k) for k in raw_keys})
-        if raw_keys
-        else [PRIVATE_RESTRICTED_LICENSE]
-    )
-    license_restricted = any(is_license_restricted(lc) for lc in license_classes)
+    license_class = str(artifact.get("license_class") or "")
+    license_restricted = is_license_restricted(license_class)
     already_in_public = bool(raw_keys and all(k in public_raw_keys for k in raw_keys))
 
     base: dict[str, Any] = {
@@ -406,8 +401,7 @@ def evaluate_private_silver_artifact(
             "ssn_columns": [],
         }
 
-    # Run pii_policy.evaluate_ring_routing (2-ring pure PII truth: enforce_license_gate=False)
-    # across all raw keys & actual Parquet columns + bounded sample rows.
+    # Evaluate each raw key against the declared license, columns and bounded sample.
     entity_grain = "public_facility" if family == "geojson" else "voter_aggregate"
     eval_keys = raw_keys if raw_keys else [Path(srk).name]
     all_pii_cols: list[str] = [
@@ -423,9 +417,9 @@ def evaluate_private_silver_artifact(
             sample_rows=inspection.sample_rows if idx == 0 else None,
             r2_key=rk,
             source_group=source_group,
-            license_class=license_classes[0] if license_classes else "",
+            license_class=license_class,
             entity_grain=entity_grain,  # type: ignore[arg-type]
-            enforce_license_gate=False,
+            enforce_license_gate=True,
         )
         if ring_res["has_pii"] or ring_res["ring"] != "ring0_public":
             if ring_res["reason"] not in pii_reasons:
@@ -464,7 +458,11 @@ def evaluate_private_silver_artifact(
         }
 
     # 5b. Missing raw_r2_keys provenance fails closed to explicit review hold.
-    if not raw_keys:
+    if (
+        not raw_keys
+        or artifact.get("raw_r2_keys_truncated")
+        or len(raw_keys) < int(artifact.get("raw_r2_key_count") or 0)
+    ):
         return {
             **base,
             "row_count": inspection.row_count,
@@ -475,6 +473,17 @@ def evaluate_private_silver_artifact(
             "pii_columns": [],
             "ssn_columns": [],
         }
+
+    for key in raw_keys:
+        if reason := promotion_block(key, artifact):
+            return {
+                **base,
+                "disposition": "hold_explicit_review",
+                "reason": reason,
+                "detail": "Public clearance is required before promotion.",
+                "pii_columns": [],
+                "ssn_columns": [],
+            }
 
     # 6. Quality / reparse holds (invalid GeoJSON CRS, synthetic headers, empty tables).
     quality_hold = _detect_quality_hold(family, inspection)

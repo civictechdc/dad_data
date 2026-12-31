@@ -20,6 +20,7 @@ from r2_silver_intake.cli import (
     assert_no_private_leaks,
     sha256_and_md5_file,
 )
+from r2_silver_intake.cli._ring0_clearance import catalog_by_key, referenced_keys
 from r2_silver_intake.cli.audit_silver_outputs import (
     _contains_silver_private,
 )
@@ -169,41 +170,31 @@ def _scan_sample_for_ssn_columns(sample_rows: Sequence[Mapping[str, Any]]) -> li
     return sorted(hits)
 
 
-def _extract_parquet_source_keys_and_shas(
-    pf: pq.ParquetFile, max_keys: int = 2000
-) -> tuple[list[str], dict[str, str]]:
+def _extract_parquet_source_keys_and_shas(pf: pq.ParquetFile) -> tuple[list[str], dict[str, str]]:
     """Stream unique ``source_r2_key`` and optional ``source_sha256`` pairs from a Parquet file."""
     col_names = list(pf.schema_arrow.names)
-    src_col = next((c for c in ("source_r2_key", "_source_r2_key") if c in col_names), None)
-    if src_col is None or int(pf.metadata.num_rows) <= 0:
-        return [], {}
-    sha_col = next((c for c in ("source_sha256", "_source_sha256") if c in col_names), None)
     seen: set[str] = set()
     shas: dict[str, str] = {}
-    cols = [src_col, sha_col] if sha_col is not None else [src_col]
-    for batch in pf.iter_batches(columns=cols, batch_size=262_144):
-        if sha_col is None:
-            for val in batch.column(0).unique().to_pylist():
-                if val:
-                    seen.add(str(val))
-                    if len(seen) >= max_keys:
-                        return sorted(seen), shas
-        else:
-            rks = batch.column(0).to_pylist()
-            svals = batch.column(1).to_pylist()
-            for rk_v, sha_v in zip(rks, svals, strict=True):
-                if not rk_v:
+    for src_col in ("source_r2_key", "_source_r2_key"):
+        if src_col not in col_names:
+            continue
+        sha_col = src_col.replace("r2_key", "sha256")
+        columns = [src_col, sha_col] if sha_col in col_names else [src_col]
+        for batch in pf.iter_batches(columns=columns, batch_size=262_144):
+            if len(columns) == 1:
+                seen.update(str(k).strip() for k in batch.column(0).unique().to_pylist() if k)
+                continue
+            for key, digest in zip(
+                batch.column(0).to_pylist(), batch.column(1).to_pylist(), strict=True
+            ):
+                if not key:
                     continue
-                rk_s = str(rk_v).strip()
-                if not rk_s:
-                    continue
-                seen.add(rk_s)
-                if sha_v and rk_s not in shas:
-                    s_low = str(sha_v).strip().lower()
-                    if _SHA256_LOWER_HEX_RE.match(s_low):
-                        shas[rk_s] = s_low
-                if len(seen) >= max_keys:
-                    return sorted(seen), shas
+                key = str(key).strip()
+                seen.add(key)
+                if digest and key not in shas:
+                    digest = str(digest).strip().lower()
+                    if _SHA256_LOWER_HEX_RE.match(digest):
+                        shas[key] = digest
     return sorted(seen), shas
 
 
@@ -228,6 +219,7 @@ def _extract_receipt_raw_keys_and_shas(
     keys.update(str(k).strip() for k in parquet_source_keys if str(k).strip())
 
     if isinstance(receipt, Mapping):
+        keys.update(referenced_keys(receipt))
         for field_name in ("raw_sha256", "raw_input_sha256"):
             raw_map = receipt.get(field_name)
             if isinstance(raw_map, Mapping):
@@ -237,14 +229,6 @@ def _extract_receipt_raw_keys_and_shas(
                         keys.add(rk_s)
                         if isinstance(sha, str) and sha.strip():
                             raw_shas[rk_s] = sha.strip().lower()
-        extra = receipt.get("extra_meta")
-        if isinstance(extra, Mapping):
-            single = extra.get("source_r2_key")
-            if isinstance(single, str) and single.strip():
-                keys.add(single.strip())
-            many = extra.get("source_r2_keys")
-            if isinstance(many, (list, tuple)):
-                keys.update(str(k).strip() for k in many if str(k).strip())
 
     clean_keys = sorted(k for k in keys if k and "silver_private" not in k.lower())
     clean_shas = {k: raw_shas[k] for k in sorted(raw_shas)}
@@ -739,10 +723,4 @@ def _fetch_enclave_artifact_to_temp(
 def _load_schema_catalog_lookup(schema_catalog_path: Path | None) -> dict[str, dict[str, Any]]:
     if schema_catalog_path is None or not schema_catalog_path.is_file():
         return {}
-    df = pd.read_parquet(schema_catalog_path)
-    out: dict[str, dict[str, Any]] = {}
-    for row in df.to_dict(orient="records"):
-        rk = str(row.get("r2_key") or "").strip()
-        if rk:
-            out[rk] = row
-    return out
+    return catalog_by_key(pd.read_parquet(schema_catalog_path).to_dict(orient="records"))

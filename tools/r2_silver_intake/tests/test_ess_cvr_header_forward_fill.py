@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import zipfile
 
+from h1_fixtures import _licensed_catalog
 import openpyxl
 import pandas as pd
 import pytest
@@ -435,6 +436,7 @@ def test_default_cvr_reparse_and_promoter_fail_closed_on_unnamed(tmp_path: Path)
     )
     out_stage = tmp_path / "out_stage"
     rep = promote_enclave(
+        schema_catalog_path=_licensed_catalog(tmp_path, bad_art, good_art),
         private_catalog={
             "schema_version": "eavs_silver_private_catalog.v1",
             "families": {"cvr_canonical": {"artifacts": [bad_art, good_art]}},
@@ -459,6 +461,7 @@ def test_default_cvr_reparse_and_promoter_fail_closed_on_unnamed(tmp_path: Path)
     assert (
         audit_silver_directory(
             out_stage / "silver/v1",
+            schema_catalog_path=tmp_path / "reviewed.parquet",
             visibility="public",
             require_receipts=True,
             workers=1,

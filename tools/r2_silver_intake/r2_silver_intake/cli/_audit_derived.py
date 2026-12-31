@@ -170,7 +170,8 @@ def _visible_counts(batch: pa.RecordBatch) -> Iterator[tuple[str, pa.Array]]:
         def nonnegative(col: str) -> pa.Array:
             values = columns[col]
             return pc.cast(
-                pc.if_else(pc.greater_equal(values, 0), values, None), pa.decimal128(20, 0)
+                pc.if_else(pc.greater_equal(values, pa.scalar(0, type=values.type)), values, None),
+                pa.decimal128(20, 0),
             )
 
         residual = nonnegative(whole)
