@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import vm from 'node:vm';
 import { townPath } from '../places.js';
 import type { CountyDetailResponse } from '../server/types.js';
 import { fits, savedAnswer } from './files.js';
@@ -224,4 +225,57 @@ test('a reviewed numerator still counts and a county without unusual numbers sta
   const autauga: CountyDetailResponse = read('/api/places/county/01001.json');
   assert.equal(autauga.unusual, null);
   assert.doesNotMatch(fs.readFileSync(path.join(SITE, 'places/al/01001.html'), 'utf8'), /Unusual, not proven wrong/);
+});
+
+test('Built static HTML gates Cloudflare Web Analytics strictly on vote.civictechdc.org', () => {
+  for (const page of ['index.html', '404.html', 'places/tx/index.html']) {
+    const html = fs.readFileSync(path.join(SITE, page), 'utf-8');
+    assert.doesNotMatch(
+      html,
+      /<script\b[^>]*\bsrc\s*=\s*["'][^"']*cloudflareinsights\.com/i,
+      `${page} must not emit an unguarded external Cloudflare beacon <script>`,
+    );
+    const head = html.match(/<head>([\s\S]*?)<\/head>/i)?.[1] ?? '';
+    const loader = [...head.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)].find(
+      ([, attrs = '', scriptBody = '']) => !/\bsrc\s*=/i.test(attrs) && scriptBody.includes('cloudflareinsights.com'),
+    );
+    const body = loader?.[2] ?? '';
+    assert.ok(body.length > 0, `${page} must include the inline Cloudflare Web Analytics loader in <head>`);
+    assert.match(body, /location\.hostname\s*!==\s*['"]vote\.civictechdc\.org['"]/);
+    assert.ok(body.includes('bd8848ae093e465c811c43492ceaebd4'));
+
+    const runOn = (hostname: string) => {
+      const appended: Array<{ tag: string; type?: string; src?: string; attrs: Record<string, string> }> = [];
+      vm.runInNewContext(body, {
+        location: { hostname },
+        document: {
+          createElement: (tag: string) => ({
+            tag,
+            attrs: {} as Record<string, string>,
+            setAttribute(k: string, v: string) {
+              this.attrs[k] = v;
+            },
+          }),
+          head: {
+            appendChild: (el: { tag: string; type?: string; src?: string; attrs: Record<string, string> }) => {
+              appended.push(el);
+            },
+          },
+        },
+      });
+      return appended;
+    };
+
+    for (const blocked of ['localhost', '127.0.0.1', 'preview.vote.civictechdc.org', 'vote.civictechdc.org.example']) {
+      assert.deepEqual(runOn(blocked), [], `${page} must not load beacon on ${blocked}`);
+    }
+    const prod = runOn('vote.civictechdc.org');
+    assert.equal(prod.length, 1, `${page} must append exactly one beacon script on vote.civictechdc.org`);
+    const script = prod[0];
+    assert.ok(script);
+    assert.equal(script.tag, 'script');
+    assert.equal(script.type, 'module');
+    assert.equal(script.src, 'https://static.cloudflareinsights.com/beacon.min.js');
+    assert.equal(script.attrs['data-cf-beacon'], '{"token":"bd8848ae093e465c811c43492ceaebd4"}');
+  }
 });
