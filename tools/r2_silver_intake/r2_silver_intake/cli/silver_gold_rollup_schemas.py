@@ -169,6 +169,8 @@ ENR_BALLOT_MODE_SCHEMA = pa.schema(
         ("precincts_reported", pa.int64()),
         (ENR_ALL_PRECINCTS_REPORTED_COL, pa.bool_()),
         ("source_r2_key_count", pa.int64()),
+        ("n_contests_all_methods", pa.int64()),
+        ("top_contest_votes", pa.int64()),
     ]
 )
 

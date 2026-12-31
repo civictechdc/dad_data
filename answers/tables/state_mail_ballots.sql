@@ -14,7 +14,11 @@ WITH north_carolina AS (
          vbm_accepted AS accepted, vbm_rejected AS rejected, CAST(NULL AS DOUBLE) AS cured
   FROM california_mail_ballots
   UNION ALL
-  SELECT 'pa_dos_mail', 'pa_dos_mail', "Year", county_fips_2022, election, total_ballots, returned_ballots, recorded_ballots, NULL, NULL
+  -- Carry a missing sent count into hidden_status only for the affected election.
+  SELECT 'pa_dos_mail', 'pa_dos_mail', "Year", county_fips_2022, election,
+         CASE WHEN cancelled_ballots IS NULL OR cancelled_ballots BETWEEN 1 AND 10
+                OR returned_ballots - recorded_ballots BETWEEN 1 AND 10 THEN NULL ELSE total_ballots END,
+         returned_ballots, recorded_ballots, NULL, NULL
   FROM pennsylvania_mail_totals
   UNION ALL
   -- Pennsylvania's other file, for the years that its results file doesn't have. It counts requests
@@ -107,7 +111,7 @@ WITH north_carolina AS (
 ), sensitive AS (
   -- North Carolina sent is the raw count for each mail status. Check it
   -- before summing, then protect the published totals and their differences.
-  SELECT *, hidden_county OR (source = 'nc_absentee' AND (
+  SELECT *, hidden_county OR (source = 'pa_dos_mail' AND hidden_status) OR (source = 'nc_absentee' AND (
            hidden_status OR sent BETWEEN 1 AND 10 OR returned BETWEEN 1 AND 10
            OR accepted BETWEEN 1 AND 10 OR rejected BETWEEN 1 AND 10 OR cured BETWEEN 1 AND 10
            OR sent - returned BETWEEN 1 AND 10 OR accepted - cured BETWEEN 1 AND 10

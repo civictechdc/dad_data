@@ -243,6 +243,29 @@ def test_a_state_total_is_marked_by_the_error_that_marks_its_offices():
             assert error in marking, (key, error, column, marking)
 
 
+def test_registration_conflicts_over_one_percent_withhold_the_affected_state_counts():
+    # EAVS 2004-2024 v2.0. Compare each conflict sum with its own statewide
+    # denominator. George County crosses 1% for active voters only.
+    both = {"regist_actv", "regist_tot"}
+    expected = {
+        ("2008", "CA"): both,
+        ("2008", "NC"): both,
+        ("2008", "WI"): both,
+        ("2008", "WV"): both,
+        ("2010", "OH"): both,
+        ("2012", "CA"): both,
+        ("2012", "VT"): both,
+        ("2014", "MS"): {"regist_actv"},
+    }
+    held = defaultdict(set)
+    for row in read("corrections.csv"):
+        key = row["Year"], row["State_Abbr"]
+        if key in expected and row["level"] == "state_total" and row["action"] == "blank":
+            patterns = row["columns"].split(";")
+            held[key].update(c for c in both if any(fnmatch(c, p) for p in patterns))
+    assert held == expected
+
+
 def test_each_column_is_one_of_the_survey_or_names_a_group():
     contract = json.loads((ASSETS.parents[1] / "sources" / "timeseries.json").read_text())
     survey = {column["name"] for column in contract["schema"][0]["properties"]}

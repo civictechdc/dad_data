@@ -1,37 +1,33 @@
--- Utah NVRA voter-removal panel cohorts by county, snapshot date, and removal reason.
--- Strictly separate companion Gold table (incremental_panel_only): NEVER union with state_removals
--- or ut_nvra_monthly, and keep k_suppressed cells NULL so hidden counts are never summed.
--- Complementary suppression hides the smallest visible sibling in any multi-cell county-month that
--- has exactly one suppressed row, preventing subtraction against Utah's published monthly totals.
+-- The same removals appear in Utah's official monthly totals. Never add the two tables.
 WITH base AS (
-  SELECT "Year", "State_Abbr", county_fips_2022, snapshot_date, removal_reason,
-         CASE WHEN NOT (coalesce(k_suppressed, false) OR (panel_removal_records BETWEEN 1 AND 10) IS TRUE)
-              THEN CAST(panel_removal_records AS BIGINT) END AS panel_removal_records,
-         coalesce(k_suppressed, false) OR (panel_removal_records BETWEEN 1 AND 10) IS TRUE AS k_suppressed,
-         suppression_kind, panel_only_dimension, gold_overlap_guard
+  SELECT "Year", "State_Abbr", county_fips_2022,
+         CAST(CAST(nullif(snapshot_date, 'ALL_SUPPRESSED') AS DATE) AS VARCHAR) AS snapshot_date,
+         removal_reason, CAST(panel_removal_records AS BIGINT) AS records,
+         k_suppressed IS NOT FALSE OR panel_removal_records IS NULL OR panel_removal_records < 11
+           OR snapshot_date IS NULL OR snapshot_date = 'ALL_SUPPRESSED' AS hidden,
+         panel_only_dimension, gold_overlap_guard
   FROM ut_nvra_panel_k11_rollup
   WHERE gold_overlap_guard = 'do_not_union_with_ut_nvra_monthly'
-    -- Keep upstream masks (NULL), but a zero cannot protect a hidden positive count.
-    AND (panel_removal_records > 0 OR (k_suppressed AND panel_removal_records IS NULL))
-), ranked AS (
-  SELECT *,
-         count(*) OVER (PARTITION BY "Year", "State_Abbr", county_fips_2022, snapshot_date) AS month_cells,
-         count(*) FILTER (WHERE k_suppressed) OVER (PARTITION BY "Year", "State_Abbr", county_fips_2022, snapshot_date) AS month_suppressed,
-         CASE WHEN NOT k_suppressed THEN
-           row_number() OVER (
-             PARTITION BY "Year", "State_Abbr", county_fips_2022, snapshot_date, k_suppressed
-             ORDER BY panel_removal_records ASC NULLS LAST, removal_reason ASC
-           )
-         END AS visible_rank
+    AND (panel_removal_records > 0 OR panel_removal_records IS NULL)
+), cohorts AS (
+  -- Upstream nulls already passed the two-dimensional check. For raw counts,
+  -- reserve one record per hidden cell before checking the remaining total.
+  SELECT *, count(*) FILTER (WHERE hidden) OVER cohort AS n_hidden,
+         sum(CASE WHEN hidden AND records IS NOT NULL THEN records - 1 END) OVER cohort AS excess,
+         min(CASE WHEN NOT hidden THEN records END) OVER cohort AS smallest_visible
   FROM base
+  WINDOW cohort AS (PARTITION BY "Year", "State_Abbr", county_fips_2022, snapshot_date)
+), protected AS (
+  -- Hide every tie. With raw hidden counts, a visible 11 would prove that
+  -- no hidden companion reached 11, even when the residual is large enough.
+  SELECT *, hidden OR (records = smallest_visible
+                       AND (n_hidden = 1 OR (excess + 1 < 11) IS TRUE
+                            OR (excess IS NOT NULL AND smallest_visible = 11))) AS hide
+  FROM cohorts
 )
-SELECT "Year", "State_Abbr", county_fips_2022, snapshot_date, removal_reason,
-       CASE WHEN k_suppressed OR (month_cells > 1 AND month_suppressed = 1 AND visible_rank = 1)
-            THEN CAST(NULL AS BIGINT)
-            ELSE panel_removal_records END AS panel_removal_records,
-       k_suppressed OR (month_cells > 1 AND month_suppressed = 1 AND visible_rank = 1) AS k_suppressed,
-       CASE WHEN k_suppressed OR (month_cells > 1 AND month_suppressed = 1 AND visible_rank = 1)
-            THEN 'k11_suppressed'
-            ELSE suppression_kind END AS suppression_kind,
+SELECT "Year", "State_Abbr", county_fips_2022, snapshot_date,
+       coalesce(snapshot_date, 'withheld') AS snapshot_key, snapshot_date IS NULL AS is_all_suppressed,
+       removal_reason, CASE WHEN NOT hide THEN records END AS panel_removal_records,
+       hide AS k_suppressed, CASE WHEN hide THEN 'k11_suppressed' ELSE 'none' END AS suppression_kind,
        panel_only_dimension, gold_overlap_guard
-FROM ranked
+FROM protected

@@ -22,7 +22,6 @@ import pyarrow.parquet as pq
 import pytest
 
 from tools.panel_k11_rollups import (
-    DEFAULT_CACHE_DIR,
     DEFAULT_PANEL_DIR,
     K_SUPPRESSION_THRESHOLD,
     OPAQUE_SUPPRESSION_TOKEN,
@@ -1024,7 +1023,6 @@ def _check_all_exported_parquets_with_independent_attacker(
                 assert meta.get("dad_data.rollup_scope") == "incremental_panel_only"
                 assert meta.get("dad_data.excludes_gold_double_count_of") == gold_guard
                 assert meta.get("dad_data.do_not_sum_with")
-                # Zero Gold count-column name collision!
                 assert not (
                     set(tbl.column_names)
                     & {
@@ -1038,6 +1036,10 @@ def _check_all_exported_parquets_with_independent_attacker(
                 assert "gold_overlap_guard" in tbl.column_names
 
             pub_df = tbl.to_pandas()
+            if "snapshot_date" in breakdown:
+                pooled = pub_df["removal_reason"].eq("ALL_SUPPRESSED")
+                assert (pub_df["snapshot_date"].isna() == pooled).all()
+                pub_df.loc[pooled, "snapshot_date"] = "ALL_SUPPRESSED"
             raw_df = con.execute(sql).df()
             leaks = find_k11_leaks(
                 raw_df,
@@ -1686,13 +1688,11 @@ def test_me_cross_table_ballot_status_attack_closed(tmp_path: Path) -> None:
     not (DEFAULT_PANEL_DIR / "nv_washoe_mail_panel.parquet").is_file(),
     reason="Local Ring-1 voter panels not present in this environment",
 )
-def test_real_local_ring1_panels_pass_zero_shared_code_attacker() -> None:
-    """Export all 3 real Ring-1 local panels into $HOME/.cache/dad-data-panel-k11/ and attack them."""
-    summary = export_all_local_panels(DEFAULT_PANEL_DIR, DEFAULT_CACHE_DIR)
+def test_real_local_ring1_panels_pass_zero_shared_code_attacker(tmp_path: Path) -> None:
+    """Check real panel exports without overwriting the pinned mirror cache."""
+    summary = export_all_local_panels(DEFAULT_PANEL_DIR, tmp_path)
     assert len(summary.artifacts) == 7
-    stats = _check_all_exported_parquets_with_independent_attacker(
-        DEFAULT_PANEL_DIR, DEFAULT_CACHE_DIR
-    )
+    stats = _check_all_exported_parquets_with_independent_attacker(DEFAULT_PANEL_DIR, tmp_path)
     assert len(stats) == 7
     for art in summary.artifacts:
         rows, sup = stats[art.name]

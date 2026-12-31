@@ -1154,10 +1154,8 @@ def beside(tables: list[pa.Table]) -> pa.Table:
 
 
 def raw_table(address: str, read: dict, content: bytes) -> pa.Table:
-    """The file as text. Codes in `missing` become empty and `add` holds facts about the file.
-
-    `line` adds each row's number, for a value that stands only in a row above the ones it is about.
-    `stack` turns columns such as one for each day into rows with a `day` and a `value`.
+    """Read text, blank missing codes and add facts about the file.
+    `line` numbers rows, `stack` unpivots columns and absent `optional_columns` stay null.
     """
     try:
         table = beside([rows_inside(content, read | part) for part in read.get("beside", [{}])])
@@ -1179,6 +1177,8 @@ def raw_table(address: str, read: dict, content: bytes) -> pa.Table:
         other = pac.invert(pac.is_in(columns[name], pa.array([*values, None], pa.string())))
         if pac.any(other).as_py():
             raise ValueError(f"{address}: {name} holds a value that `only_values` doesn't list")
+    for name in sorted(set(read.get("optional_columns", [])) - columns.keys()):
+        columns[name] = pa.nulls(len(table), pa.string())
     if read.get("line"):
         columns["line"] = pa.array(map(str, range(1, len(table) + 1)))
     for name, value in read.get("add", {}).items():

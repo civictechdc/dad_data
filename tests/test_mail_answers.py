@@ -280,6 +280,7 @@ def test_mail_ballots_by_status_totals_state_mail_and_town_reports() -> None:
             FROM state_mail_ballots
         """).fetchall()
     }
+    assert sm["pa_dos_mail"] == (None, None, None, None)
     assert sm["nc_absentee"] == (None, None, None, None)
     # Scale up the small statuses to exercise classification without a privacy mask.
     con.execute("ALTER TABLE nc_mail ALTER ballots TYPE DOUBLE")

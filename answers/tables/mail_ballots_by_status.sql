@@ -13,6 +13,7 @@ WITH nevada AS (
                 OVER (PARTITION BY n.election, n.county_fips_2022) AS is_all_suppressed,
          coalesce(n.county_fips_2022, '32031') AS county_fips_2022,
          CASE WHEN NOT coalesce(n.k_suppressed, false)
+                   AND n.distinct_voters NOT BETWEEN 1 AND 10
                    AND coalesce(n.voting_method, '') <> 'ALL_SUPPRESSED'
                    AND coalesce(n.ballot_status, '') <> 'ALL_SUPPRESSED'
               THEN CAST(n.distinct_voters AS DOUBLE) END AS ballots,
@@ -117,13 +118,7 @@ WITH nevada AS (
   SELECT *, (ballots IS NULL OR (ballots > 0 AND ballots < 11)
           OR ((smallest < 11 OR already_hidden > 0) AND ballots = companion)) IS TRUE AS hide
   FROM disclosure
-), panels AS (
-  -- Maine also lists overseas returns among the domestic exclusions. If a
-  -- count is hidden in either view, do not reveal it through the other.
-  SELECT *, bool_or(hide AND (mail_channel = 'uocava_mail' OR is_excluded_uocava)) OVER
-         (PARTITION BY "State_Abbr", "Year", county_fips_2022) AS hide_overseas
-  FROM protected
-)
+), classified AS (
 SELECT "State_Abbr", "Year", election_id, election_date, county_fips_2022, county_name, CASE WHEN mail_channel = 'drop box' THEN 'domestic_mail' ELSE mail_channel END AS mail_channel,
        issuance_regime, source_granularity, source_dataset_id, ballots, is_requested, is_issued, is_mailed, is_returned, is_flagged, is_cure_pending, is_cured, is_substituted, is_counted,
        is_rejected, is_undeliverable, is_spoiled, is_cancelled_other, is_outstanding, is_excluded_dropbox, is_excluded_uocava, defect, CASE WHEN is_returned THEN days END AS days, CASE WHEN is_returned AND days IS NOT NULL THEN days_out END AS days_out, is_all_suppressed
@@ -137,7 +132,24 @@ WHERE mail_channel = 'drop box' OR (mail_channel = 'uocava_mail' AND is_returned
 UNION ALL
 SELECT "State_Abbr", "Year", concat("Year", '_general'), CAST(election_day("Year") AS VARCHAR), county_fips_2022, upper(coalesce(county_name, 'STATEWIDE_UNASSIGNED')), mail_channel,
        'no_excuse_absentee', 'ballot_level_panel', source_dataset_id,
-       CASE WHEN NOT hide AND NOT ("State_Abbr" = 'ME' AND hide_overseas AND (mail_channel = 'uocava_mail' OR is_excluded_uocava)) THEN ballots END,
+       CASE WHEN NOT hide THEN ballots END,
        is_requested, is_issued, is_issued AS is_mailed, is_returned, is_flagged, is_cure_pending, is_cured, is_substituted,
        is_counted, is_rejected, is_undeliverable, is_spoiled, is_cancelled_other, is_outstanding, is_excluded_dropbox, is_excluded_uocava, defect, NULL, NULL, false AS is_all_suppressed
-FROM panels
+FROM protected
+), channels AS (
+  -- Domestic exclusions can repeat overseas returns. Either channel also
+  -- reveals the other by subtraction when a combined count is available.
+  SELECT *, bool_or(mail_channel = 'uocava_mail') OVER election
+         AND bool_or(mail_channel = 'domestic_mail') OVER election
+         AND bool_or(mail_channel IN ('domestic_mail', 'uocava_mail')
+                     AND (ballots IS NULL OR is_all_suppressed)) OVER election AS hide_pair
+  FROM classified
+  WINDOW election AS (PARTITION BY "State_Abbr", "Year", election_id, county_fips_2022)
+)
+SELECT "State_Abbr", "Year", election_id, election_date, county_fips_2022, county_name, mail_channel,
+       issuance_regime, source_granularity, source_dataset_id,
+       CASE WHEN NOT hide_pair OR mail_channel NOT IN ('domestic_mail', 'uocava_mail') THEN ballots END AS ballots,
+       is_requested, is_issued, is_mailed, is_returned, is_flagged, is_cure_pending, is_cured, is_substituted,
+       is_counted, is_rejected, is_undeliverable, is_spoiled, is_cancelled_other, is_outstanding, is_excluded_dropbox,
+       is_excluded_uocava, defect, days, days_out, is_all_suppressed
+FROM channels

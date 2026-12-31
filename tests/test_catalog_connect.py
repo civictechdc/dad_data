@@ -17,7 +17,7 @@ def test_a_table_that_no_link_reaches_is_named():
     assert catalog_links.unlinked_tables(descriptor) == everything
     assert catalog_links.connect_tables(descriptor, SETTINGS, PINS) == []
     peer_links = sum("catalog" in item["target"] for item in descriptor["relationships"])
-    assert (len(descriptor["relationships"]) - peer_links, peer_links) == (22, 9)
+    assert (len(descriptor["relationships"]) - peer_links, peer_links) == (22, 8)
     first = json.dumps(descriptor)
     assert catalog_links.connect_tables(descriptor, SETTINGS, PINS) == []
     assert json.dumps(descriptor) == first
@@ -29,6 +29,26 @@ def test_a_table_that_no_link_reaches_is_named():
     ]
     descriptor["tables"].append({"contract_object": "new", "table_name": "a-table-without-a-link"})
     assert catalog_links.connect_tables(descriptor, SETTINGS, PINS) == ["a-table-without-a-link"]
+
+
+def test_refresh_retires_the_local_duplicate_of_the_federation_cisa_link():
+    descriptor = linked_tables()
+    descriptor["project_id"] = "urn:eavs-clc:project"
+    descriptor["relationships"].append(
+        catalog_links.link(
+            "urn:eavs-clc:relationship:dim-state-to-spicygov-cisa-dotgov-domains-state-abbr",
+            "one_to_many",
+            "Domains by state.",
+            catalog_links.column_of("dim-state", "State_Abbr"),
+            catalog_links.column_of("cisa-dotgov-domains", "state") | {"catalog": "spicygov"},
+        )
+    )
+    for _ in range(2):
+        assert catalog_links.connect_tables(descriptor, SETTINGS, PINS) == []
+        peers = [
+            r["target"]["dataset"] for r in descriptor["relationships"] if "catalog" in r["target"]
+        ]
+        assert "cisa-dotgov-domains" not in peers and peers.count("openstates-people") == 1
 
 
 def test_retired_postal_links_stay_out_across_releases() -> None:

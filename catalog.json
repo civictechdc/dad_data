@@ -256,6 +256,7 @@
     }
   },
   "removed_links": [
+    "urn:eavs-clc:relationship:dim-state-to-spicygov-cisa-dotgov-domains-state-abbr",
     "urn:eavs-clc:relationship:usps-3d-base-service-standards-202611-to-usps-fast-facility-routing-2026-origin-zip3",
     "urn:eavs-clc:relationship:usps-3d-base-service-standards-202611-to-usps-fast-facility-routing-2026-dest-zip3",
     "urn:eavs-clc:relationship:usps-spm-zcta3-to-usps-fast-facility-routing-2026-zcta3"
@@ -460,12 +461,6 @@
           "to": "scdb-cases", "to_column": "case_id",
           "cardinality": "many_to_one",
           "meaning": "The Supreme Court Database record for this Supreme Court voting decision. Its CC BY-NC 3.0 US noncommercial terms stay isolated in the peer catalog rather than copying rows here."
-        },
-        {
-          "table": "dim_state", "column": "State_Abbr",
-          "to": "cisa-dotgov-domains", "to_column": "state",
-          "cardinality": "one_to_many",
-          "meaning": "Registered .gov domains whose listed state matches this state or territory."
         },
         {
           "table": "dim_state", "column": "State_Abbr",

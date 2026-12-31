@@ -4130,9 +4130,7 @@
     }
   },
   "silver_enr_ballot_mode_rollup": {
-    "files": [
-      "silver_enr_ballot_mode_rollup.parquet"
-    ],
+    "files": ["silver_enr_ballot_mode_rollup.parquet"],
     "keys": [
       "Year",
       "State_Abbr"
@@ -4151,6 +4149,8 @@
       "canonical_geo_label": "text",
       "total_votes": "number",
       "n_contests": "number",
+      "n_contests_all_methods": {"rule": "number", "missing": "NULL"},
+      "top_contest_votes": {"rule": "number", "missing": "NULL"},
       "precincts_participating": "number",
       "precincts_reported": "number",
       "all_precincts_reported": {"rule": "flag", "from": ["all_precincts_reported", "is_certified_complete"]},

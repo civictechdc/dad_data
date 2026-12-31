@@ -1,7 +1,9 @@
 """Guard historical county codes and split-mode precinct results through their real consumers."""
 
 import duckdb
-from test_answer_tables import _duck_answer_sql, add_functions
+import pytest
+from test_answer_tables import _duck_answer_sql, add_functions, answer_sql, answer_tables
+from test_rates import NO_ERRORS
 
 import answers
 
@@ -202,3 +204,76 @@ def test_nh_equipment_uses_corrected_code_for_both_city_fallbacks() -> None:
         ("3300111115", "3300133323", "nh_ward_to_city_fallback"),
         ("3300122225", "3300144440", "nh_ward_to_city_fallback"),
     ]
+
+
+def test_active_registration_conflict_stays_filed_but_out_of_town_and_state_counts() -> None:
+    with answer_tables(
+        [
+            {"place": "0100100001", "regist_tot": 5031, "regist_actv": 5102, "turnout_tot": 4000},
+            {
+                "place": "0100100002",
+                "regist_tot": 50000,
+                "regist_actv": 50000,
+                "turnout_tot": 30000,
+            },
+        ]
+    ) as con:
+        con.execute("""
+            INSERT INTO corrections VALUES
+              (2022, 'AL', NULL, '0100100001', '0100100001', 'row', 'size',
+               'blank', 'regist_actv;regist_tot', NULL, 'CONFLICT');
+            CREATE TABLE office_errors ("Year" INTEGER, "State_Abbr" VARCHAR, canonical_geo_id VARCHAR,
+                                        any_error BOOLEAN, registration_error BOOLEAN);
+            UPDATE eavs_geo_bridge SET geo_resolution = 'municipality_single_county',
+                                       county_fips_2022 = '01001';
+        """)
+        for table in ("jurisdictions", "state_rows", "state_unmarked_rows", "state_totals"):
+            con.execute(f"CREATE OR REPLACE TABLE {table} AS {answer_sql(table)}")
+        add_functions(con, "code", "reported", "office_fips")
+        query = _duck_answer_sql("town_offices").replace("first_value(", "first(")
+        # A correction is an inconsistency, not a missing answer. Both filed
+        # values must survive the join used by survey_unanswered_numbers.
+        assert con.sql("""
+            SELECT j.regist_actv, j.regist_tot, j.voters
+            FROM timeseries t JOIN jurisdictions j USING (eavs_row_id)
+            WHERE t.regist_actv > t.regist_tot
+        """).fetchall() == [(5102, 5031, 4000)]
+        assert con.sql(
+            f"SELECT eavs_regist_actv, eavs_regist_tot, eavs_turnout_tot FROM ({query}) ORDER BY canonical_geo_id"
+        ).fetchall() == [(None, None, 4000), (50000, 50000, 30000)]
+        # Both totals keep all ballots. Only the rate needs matched offices.
+        for table in ("county_rows", "state_rows"):
+            assert con.execute(
+                f"SELECT sum(regist_actv), sum(regist_tot), sum(turnout_tot) FROM ({answer_sql(table)})"
+            ).fetchone() == (50000, 50000, 34000)
+        assert con.execute(
+            "SELECT turnout_tot, regist_tot, turnout_rate FROM state_totals"
+        ).fetchone() == (34000, 50000, pytest.approx(30000 / 50000))
+
+
+def test_excluded_county_share_uses_registration_as_filed_before_masking() -> None:
+    with answer_tables(
+        [
+            {"place": "0100100001", "regist_tot": 15000, "regist_actv": 15001, "turnout_tot": 8000},
+            {
+                "place": "0100100002",
+                "regist_tot": 85000,
+                "regist_actv": 80000,
+                "turnout_tot": 50000,
+            },
+        ]
+    ) as con:
+        add_functions(con, "code", "weight", "partly_reported", "provisional_outcomes")
+        con.execute(NO_ERRORS)
+        con.execute("""
+            ALTER TABLE office_errors ADD COLUMN any_error BOOLEAN;
+            INSERT INTO office_errors ("Year", "State_Abbr", canonical_geo_id, any_error, registration_error)
+            VALUES (2022, 'AL', '0100100001', true, true);
+            ALTER TABLE split_cities ADD COLUMN total_is_off BOOLEAN;
+            CREATE TABLE ct_county_shares (county_fips_2022 VARCHAR, county_fips_2020 VARCHAR, counties INT);
+            UPDATE jurisdictions SET county_fips_2022 = '01001', geo_resolution = 'municipality_single_county';
+        """)
+        con.execute(f"CREATE TABLE county_rows AS {answer_sql('county_rows')}")
+        assert con.sql(f"""
+            SELECT excluded_share, eavs_regist_tot FROM ({_duck_answer_sql("county_totals")})
+        """).fetchall() == [(pytest.approx(0.15), 85000)]

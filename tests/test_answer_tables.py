@@ -697,7 +697,7 @@ def test_county_rows_keep_a_towns_wrong_number_unless_the_county_is_marked() -> 
         CREATE TABLE jurisdictions (
           eavs_row_id VARCHAR, "Year" INTEGER, "State_Abbr" VARCHAR, "FIPSCode" VARCHAR, canonical_geo_id VARCHAR,
           "Jurisdiction_Name" VARCHAR, county_fips_2022 VARCHAR, county_fips_2020 VARCHAR,
-          geo_resolution VARCHAR, regist_tot_jump_flag BOOLEAN, voters DOUBLE,
+          geo_resolution VARCHAR, regist_tot_jump_flag BOOLEAN, registration_conflict BOOLEAN DEFAULT false, voters DOUBLE,
           workers_are_minimum BOOLEAN, wrong_row VARCHAR, wrong_answer VARCHAR, wrong_county VARCHAR,
           {", ".join(f'"{c}" DOUBLE' for c in num_cols)}
         );

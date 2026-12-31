@@ -642,8 +642,12 @@ def test_precinct_reporting_flags_map_directly_and_keep_answer_fallback(
         ("silver_coverage_rollup", "enr_all_precincts_reported", "enr_is_certified_complete"),
     ):
         pq_path = data_dir / "external" / f"{name}.parquet"
-        txt = read.raw_table(str(pq_path), {"format": "parquet"}, pq_path.read_bytes())
         contract = json.loads((answers.ROOT / "sources" / f"{name}.json").read_text())
+        settings = contract["servers"][0]["customProperties"][0]["value"]
+        txt = read.raw_table(str(pq_path), settings, pq_path.read_bytes())
+        if name == "silver_enr_ballot_mode_rollup":
+            assert txt["n_contests_all_methods"].null_count == len(txt)
+            assert txt["top_contest_votes"].null_count == len(txt)
         read.refuse_absent(contract, [(contract["servers"][0], txt.column_names)])
         pq.write_table(txt, raw_out := raw_dir / f"{name}_raw.parquet")
         raw_paths[name] = [raw_out]

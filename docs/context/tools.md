@@ -1,7 +1,7 @@
 # Tools & Silver Intake Pod Brief (`docs/context/tools.md`)
 
 - **Owned paths:** `tools/**` (`r2_silver_intake`, `panel_k11_rollups`, `voter_panel_partner_kit`, `nc_mail_arrival`, `survey_error_evidence`, `wait_time_poller`)
-- **Last verified commit:** `e11d399d` (2026-12-31)
+- **Last verified commit:** `1f3e96ed` (2026-12-31)
 - **Expert pod:** `expert-silver-tools`
 - **Related briefs:** [INDEX.md](INDEX.md) · [TRADEOFFS.md](TRADEOFFS.md) · [site.md](site.md) · [eavs-upstream.md](eavs-upstream.md) · [devops-infra.md](devops-infra.md) · [r2-corpora.md](r2-corpora.md)
 
@@ -9,7 +9,7 @@
 
 `tools/` houses six standalone subprojects isolated from the lean root `dad_data` environment (five locked tool packages tested in `.github/workflows/tools.yml`, plus standalone pure-Python/DuckDB `panel_k11_rollups/` tested in root `tests/test_panel_k11_rollups.py`).
 `r2_silver_intake/` (`110` package `.py` files, `6` `*.odcs.json` contracts incl. `silver_sqlite_evid.odcs.json`, `80` test files) unpacks, classifies, PII-gates, normalizes, audits, and publishes raw R2 civic archives into Silver Parquet releases and Tier-C Gold mirrors.
-`panel_k11_rollups/` (`3` modules: `suppression.py` `566L`, `exporters.py` `603L`, `cli.py` `67L`) exports `7` Ring-1 `k>=11` voter/absentee panel rollups (ME, UT, NV-Washoe) with 2D complementary + cumulative snapshot-pair differencing suppression.
+`panel_k11_rollups/` (`3` modules: `suppression.py` `564L`, `exporters.py` `611L`, `cli.py` `67L`) exports `7` Ring-1 `k>=11` voter/absentee panel rollups (ME, UT, NV-Washoe) with 2D complementary + cumulative snapshot-pair differencing suppression.
 `voter_panel_partner_kit/` exports partner voter-panel churn aggregates with state schema presets, `linkage_diagnostics.py` (`276L`), optional Splink linkage, and PII fail-closed checks.
 `nc_mail_arrival/` (AGPL-3.0) streams NC absentee ballot ZIPs with `k=11` primary + complementary cell suppression; `survey_error_evidence/` (`705L`, reads `sources/survey_moved_rows.csv`) builds an Excel forensic workbook tracing EAVS time-series errors.
 `wait_time_poller/` is a Cloudflare Worker (Cron every 5 min, D1 calendar/backoff + immutable gzipped R2 NDJSON + read-only `GET /latest`) importing feed config and PII normalization directly from `site/`.
@@ -30,7 +30,7 @@
     - Federated FEC/IRS/FJC & SpicyGov/Citations (`0f581df`, `6b28ca7`, `27abe59`, `e01f81e`): `tools/r2_silver_intake/r2_silver_intake/cli/build_federated_rollups.py:build_all_mirrors` (`509L`, `+ federated_rollup_queries.py` `767L`, `+ federated_rollup_schemas.py` `360L`), `tools/r2_silver_intake/r2_silver_intake/cli/build_spicygov_civic_context.py:build_cisa_dotgov_coverage` (`563L`, `+ _spicygov_civic_sql.py` `446L`), `tools/r2_silver_intake/r2_silver_intake/cli/prose_citation_bridge.py:extract_prose_citations` (`419L`).
   - Silver-to-Gold bridge (`gold_bridge.py` `48L` facade, `gold_bridge_trust.py`, `gold_bridge_geo_tables.py`, `gold_bridge_geo.py`, `gold_bridge_dedup.py`, `gold_bridge_cycle.py` `246L`), `k11_disclosure_audit.py` (`830L`, carved from `promote_h1_ring0.py` for direct, complementary-strata, parent-child remainder, and rounded-rate denominator checks), `json_pii_scan.py`, `compression_utils.py`, `cli/__init__.py` (`966L`), `tools/r2_silver_intake/r2_silver_intake/cli/_release_common.py:DEFAULT_SHARD_MAX_BYTES`.
   - Oversized adapters & CLIs (all shrunk or held flat under Wave 1A ratchet): `archive_unpacker.py` (`6,331L`), `cvr_canonical.py` (`5,544L`), `tabular.py` (`3,711L`), `json_structured.py` (`2,295L`), `enr.py` (`1,227L`), `geojson.py` (`945L`); `normalize_r2_private_enclave.py` (`5,715L`), `normalize_r2_chunked.py` (`5,285L`), `normalize_r2_silver.py` (`4,202L`), `normalize_r2_archives.py` (`2,747L`), `_runner_common.py` (`2,255L`), `normalize_r2_json_and_rescues.py` (`1,846L`), `build_raw_invalid_inventory.py` (`1,530L`).
-- `panel_k11_rollups`: `tools/panel_k11_rollups/suppression.py:suppress_2d_k11` (`566L`) & `tools/panel_k11_rollups/exporters.py:export_all_local_panels` (`603L`) — standalone Ring-1 `k>=11` exporter producing `7` ME/UT/NV-Washoe parquets (`0.05 MiB` staged).
+- `panel_k11_rollups`: `tools/panel_k11_rollups/suppression.py:suppress_2d_k11` (`564L`) & `tools/panel_k11_rollups/exporters.py:export_all_local_panels` (`611L`) — standalone Ring-1 `k>=11` exporter producing `7` ME/UT/NV-Washoe parquets (`0.05 MiB` staged).
 - `voter_panel_partner_kit`: `tools/voter_panel_partner_kit/partner_output.py:assert_voter_aggregate_pii_clean`, `export_partner_churn.py` (`739L`), `validation.py` (`75L`), `state_schema_presets.py` (`963L`), `tools/voter_panel_partner_kit/splink_linkage.py:is_splink_available` (`467L`), `linkage_diagnostics.py` (`276L`).
 - `nc_mail_arrival`: `tools/nc_mail_arrival/suppression.py:apply_k11_primary_and_complementary_suppression` (`770L`), `zip_filters.py` (`51L`), `reingest_nc_mail_dates.py` (`914L`), `helpers.py` (`1,160L`).
 - `survey_error_evidence`: `tools/survey_error_evidence/evidence.py:validate_moved_rows_csv` (`705L`, reads `sources/survey_moved_rows.csv`).
@@ -40,6 +40,8 @@
 
 - Both Silver audits call `tools/r2_silver_intake/r2_silver_intake/k11_strata.py:check_grouped_disclosure`. A reader who knows the total can subtract visible groups. Count distinct hidden groups across the whole file, separately for each `estimator_method` when present. A modeled estimate cannot protect a lone self-reported group. A duplicate row or a zero count cannot protect a single named group.
 - Run `suppress_sparse_strata` before splitting disparity exports. It omits the entire sparse group of rows for a place, election, channel and measure. NC arrival can keep an opaque row with both race and ethnicity set to `ALL_SUPPRESSED`. See `test_single_group_disclosure.py` and `test_nc_outcomes_and_custody.py`.
+- When an axis needs a companion, `suppress_2d_k11` hides every row tied on the smallest positive contribution and primary count. Choosing by row order can expose a small group. Utah exports use null for pooled dates. Run real-panel tests in temporary directories to preserve pinned mirrors.
+- `silver_gold_rollup_enr_cov.py` counts distinct races after removing duplicate totals. It repeats that count and the largest single-choice candidate vote total across ballot methods. Never add those repeated values. Rebuild and verify the mirror before updating the source pin.
 - For cast vote records, `tools/r2_silver_intake/r2_silver_intake/cli/silver_gold_rollup_cvr.py:_finalize_cvr_tables` hides positive overvotes below 11 together with undervotes. Mask small residual sums and their rates too. `tools/r2_silver_intake/r2_silver_intake/cli/silver_gold_rollup_guards.py:_forensics_privacy_errors` checks residuals for both the top contest and all contests when overvotes are hidden. It rejects small counts, rates without counts and exposed subtraction partners. See `tests/test_silver_gold_rollup_guards.py` in the intake tool.
 - **Cross-pod contract:** `wait_time_poller` imports `site/src/normalize.ts` (`933L`), `site/src/tenex-text.ts:sanitizeTenexText`, and `site/src/data/feeds.json` (`expert-site` owns all three); edit them in `site/`, never fork copies into `tools/`.
 - **Worker not deployed:** `wrangler.jsonc` holds `PLACEHOLDER_D1_DATABASE_ID`; `POST /canary` fails closed (`503`) without `MANUAL_CANARY_TOKEN`, and Free tier caps at 10 staging feeds (`free_staging_canary`).
@@ -65,7 +67,7 @@
   - `uv run --directory tools/voter_panel_partner_kit --locked pytest`
   - `uv run --directory tools/nc_mail_arrival --locked pytest`
   - `EAVS_REQUIRE_DDK_QUALITY=1 uv run --directory tools/r2_silver_intake --locked pytest` (`80` test files) `+ ruff check . && ruff format --check .`
-  - Root panel suite: `uv run pytest tests/test_panel_k11_rollups.py` (`1,701L`, zero-shared-code attacker tests).
+  - Root panel suite: `uv run pytest tests/test_panel_k11_rollups.py tests/test_panel_disclosure.py` covers independent disclosure checks and the Utah export through the answer SQL.
 - Disclosure checks: `tools/nc_mail_arrival/tests/nc_k11_invariants.py:assert_duckdb_invariants` + `tools/nc_mail_arrival/tests/test_nc_k11_attacker.py:small_counts`; `tools/r2_silver_intake/tests/test_ballot_method_k11_attacker.py`.
 - Optional-dep seam: `tools/voter_panel_partner_kit/splink_linkage.py:is_splink_available`.
 
