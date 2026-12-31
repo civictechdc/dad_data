@@ -2,6 +2,7 @@
  * Shared money loaders and dark-gold topic panel builders carved cleanly out of `topic-pages.ts`
  * so `topic-pages.ts` stays well below the 1,000-line god-file threshold (`CODE_STYLE.md#7`).
  */
+import { INCONSISTENT } from '../inconsistent.js';
 import { countyPath } from '../places.js';
 import { cleanNumeric, formatMeasureValue } from './analytics.js';
 import { boolVal, is50StateOrDc, str, type CoreStore } from './core-store.js';
@@ -129,6 +130,7 @@ const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const HIDDEN_GROUP_LABEL = 'Small groups, put together';
 /** Not "under 11": a large group is hidden too where it would give a small one away. */
 const HIDDEN_CELL = { text: 'Hidden', missing: true as const };
+const INCONSISTENT_CELL = { text: INCONSISTENT, missing: true as const };
 const NOT_SAID_CELL = { text: 'Not given', missing: true as const };
 
 function latestIsoSnapshot(rows: readonly Row[], year: number): string | undefined {
@@ -282,14 +284,18 @@ export async function darkGoldMailPanels(
       };
       const returned = cleanNumeric(r.stage_4_returned);
       const counted = cleanNumeric(r.stage_7_counted);
-      if (returned === null) target.missingReturned = true;
-      else target.returned += returned;
-      if (counted === null) target.missingCounted = true;
-      else target.counted += counted;
       const rej = cleanNumeric(r.stage_8_rejected_total);
-      if (rej === null) target.missingRejected = true;
-      else target.rejected += rej;
-      if (boolVal(r.funnel_identity_ok) === false) target.badIdentity += 1;
+      const exceedsReturns = returned !== null && (counted ?? 0) + (rej ?? 0) > returned;
+      if (boolVal(r.funnel_identity_ok) !== true || exceedsReturns) {
+        target.badIdentity += 1;
+      } else {
+        if (returned === null) target.missingReturned = true;
+        else target.returned += returned;
+        if (counted === null) target.missingCounted = true;
+        else target.counted += counted;
+        if (rej === null) target.missingRejected = true;
+        else target.rejected += rej;
+      }
       const ch = str(r.mail_channel);
       if (ch) target.channels.add(ch);
       const fips = str(r.county_fips_2022);
@@ -297,7 +303,7 @@ export async function darkGoldMailPanels(
       byState.set(abbr, target);
     }
     const rows = [...byState.values()]
-      .filter((s) => s.missingReturned || s.returned > 0)
+      .filter((s) => s.badIdentity > 0 || s.missingReturned || s.returned > 0)
       .map((s) => {
         // Only one county of the state is in the file (Washoe in Nevada), so its numbers aren't the state's.
         const isCounty = s.counties.size === 1;
@@ -309,7 +315,7 @@ export async function darkGoldMailPanels(
           name: `${isCounty ? `${county?.name ?? 'One county'}, ` : ''}${nameOf(store, s.abbr)}`,
           to: county ? countyPath(s.abbr, county.fips) : statePath(s.abbr),
           isCounty,
-          rate: !s.missingReturned && rejectedKnown ? s.rejected / s.returned : null,
+          rate: s.badIdentity === 0 && !s.missingReturned && rejectedKnown ? s.rejected / s.returned : null,
         };
       })
       .sort((a, b) => (b.rate ?? -1) - (a.rate ?? -1));
@@ -321,6 +327,7 @@ export async function darkGoldMailPanels(
     const unsaid = rows
       .filter((s) => s.rate === null)
       .map((s) => {
+        if (s.badIdentity > 0) return ` Some counts for ${s.name} conflict. The full table shows the reported counts. We left out the totals and share here.`;
         if (s.missingReturned) return ` The file of ${s.name} doesn’t give a complete return count.`;
         const gap = !s.missingCounted && s.returned > s.counted
           ? ` ${n(s.returned - s.counted)} of the returned ballots there weren’t counted.`
@@ -328,7 +335,6 @@ export async function darkGoldMailPanels(
         return ` The file of ${s.name} doesn’t say how many were rejected.${gap}`;
       })
       .join('');
-    const badTotal = rows.reduce((sum, s) => sum + s.badIdentity, 0);
     if (rows.length > 0) {
       panels.push({
         id: 'mail-lifecycle-7state',
@@ -346,15 +352,14 @@ export async function darkGoldMailPanels(
             return [
               { text: s.name, to: s.to },
               { text: String(s.year), sort: s.year },
-              s.missingReturned ? NOT_SAID_CELL : { text: n(s.returned), sort: s.returned },
-              ...(s.rate === null
-                ? [NOT_SAID_CELL, NOT_SAID_CELL]
-                : [{ text: n(s.rejected), sort: s.rejected }, { text: pct(s.rate), sort: s.rate }]),
+              s.badIdentity ? INCONSISTENT_CELL : s.missingReturned ? NOT_SAID_CELL : { text: n(s.returned), sort: s.returned },
+              s.badIdentity ? INCONSISTENT_CELL : s.rate === null ? NOT_SAID_CELL : { text: n(s.rejected), sort: s.rejected },
+              s.badIdentity ? INCONSISTENT_CELL : s.rate === null ? NOT_SAID_CELL : { text: pct(s.rate), sort: s.rate },
               { text: channelText },
             ];
           }),
         },
-        note: `Rejected ballots understate lost votes by mail because unreturned ballots, undeliverable envelopes and late arrivals are not all counted here.${unsaid}${badTotal > 0 ? ` ${countOf(badTotal, 'county row')} had counts that did not add up exactly and are flagged in the file.` : ''}`,
+        note: `Rejected ballots understate lost votes by mail because unreturned ballots, undeliverable envelopes and late arrivals are not all counted here.${unsaid}`,
         link: { label: 'Open the full mail-tracking table', to: '/data/mail-lifecycle-funnel-7state' },
       });
     }

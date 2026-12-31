@@ -580,3 +580,53 @@ def test_sure_server_groups_are_masked_before_the_answer(tmp_path: Path) -> None
         tmp_path, inputs, job["steps"], [(name, ["Year", "reason", "ballots"], ["Year", "reason"])]
     )[name]
     assert [row["ballots"] for row in rows] == [None, None, 40, 11, 12, 40]
+
+
+@pytest.mark.parametrize(
+    "counted,rejected,mailed,valid",
+    [
+        (10299, 12, 12000, False),
+        (9990, 20, 12000, False),
+        (10001, None, 12000, False),
+        (None, 10001, 12000, False),
+        (9980, 20, 9999, False),
+        (9980, 20, 12000, True),
+    ],
+)
+def test_florida_keeps_counts_but_only_rates_consistent_rows(counted, rejected, mailed, valid):
+    con = _mail_sources()
+    con.execute(
+        """CREATE OR REPLACE TABLE jurisdictions AS SELECT * REPLACE (
+             10000.0 AS mail_ret, ?::DOUBLE AS mail_count, ?::DOUBLE AS mail_rej_tot,
+             ?::DOUBLE AS mail_trans_tot) FROM jurisdictions""",
+        [counted, rejected, mailed],
+    )
+    for name in ("mail_ballots_by_status", "mail_ballot_totals"):
+        con.execute(f"CREATE TABLE {name} AS {_duck_answer_sql(name)}")
+    con.execute("""
+        UPDATE mail_ballot_totals SET by_t7=0.2, by_t3=0.4, by_t1=0.6, by_t0=0.8, after_t0=0.2
+        WHERE "State_Abbr"='FL'
+    """)
+    (row,) = (
+        con.sql(f"""
+        SELECT * FROM ({_duck_answer_sql("mail_lifecycle_funnel_7state")})
+        WHERE "State_Abbr"='FL' AND election_id='2024_general'
+    """)
+        .to_arrow_table()
+        .to_pylist()
+    )
+    assert (row["stage_4_returned"], row["stage_7_counted"], row["stage_8_rejected_total"]) == (
+        10000,
+        counted,
+        rejected,
+    )
+    assert row["funnel_identity_ok"] is valid
+    rates = {k: v for k, v in row.items() if "_share_" in k or "_rate" in k}
+    assert len(rates) == 12
+    if valid:
+        assert rates["counted_rate_of_returned"] == 0.998
+        assert rates["rejection_rate_of_returned"] == 0.002
+        assert rates["return_rate"] == 0.833333
+        assert rates["arrival_share_by_t0"] == 0.8
+    else:
+        assert all(v is None for v in rates.values()), rates

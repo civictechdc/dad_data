@@ -10,14 +10,17 @@ WITH equipment AS (
   WHERE "Year" = 2024 AND fips_10_digit IS NOT NULL
   GROUP BY fips_10_digit
 ), offices AS (
-  SELECT eavs_row_id, "Year", "State_Abbr", "FIPSCode", "Jurisdiction_Name", drenovvpat_use, county_fips,
-         regexp_match(upper(trim("Jurisdiction_Name")), '(?:\bWARD\s+|\s+)0*([1-9][0-9]?)$')[1] AS ward
-  FROM timeseries
-  WHERE "Year" = 2024
+  SELECT t.eavs_row_id, t."Year", t."State_Abbr", t."FIPSCode", t."Jurisdiction_Name", t.drenovvpat_use, t.county_fips,
+         office_fips(b.canonical_geo_id, t."FIPSCode") AS office_code,
+         regexp_match(upper(trim(t."Jurisdiction_Name")), '(?:\bWARD\s+|\s+)0*([1-9][0-9]?)$')[1] AS ward
+  FROM timeseries t
+  LEFT JOIN eavs_geo_bridge b ON b.eavs_row_id = t.eavs_row_id
+  WHERE t."Year" = 2024
 ), codes AS (
   -- Every code that could stand for the office, best first. New Hampshire adds the ward number to
   -- the city's code. Wisconsin uses its own five-digit codes.
-  SELECT eavs_row_id, "FIPSCode" AS code, 'exact_10_digit' AS method, 1 AS choice FROM offices
+  SELECT eavs_row_id, office_code AS code,
+         CASE WHEN office_code IS DISTINCT FROM "FIPSCode" THEN 'canonical_10_digit' ELSE 'exact_10_digit' END AS method, 1 AS choice FROM offices
   UNION ALL SELECT eavs_row_id, '1100000000', 'exact_10_digit', 1 FROM offices WHERE "FIPSCode" = '1100100000'
   UNION ALL SELECT eavs_row_id, '2501900000', 'ma_consolidated_county_alias', 2 FROM offices WHERE "FIPSCode" = '2501943790'
   UNION ALL SELECT eavs_row_id, lpad(CAST(CAST("FIPSCode" AS BIGINT) - CAST(ward AS BIGINT) AS VARCHAR), 10, '0'), 'nh_ward_to_city_fallback', 3

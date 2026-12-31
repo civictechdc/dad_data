@@ -471,7 +471,7 @@ def test_dim_vcu_jurisdiction_fips_10_digit_parity_with_town_offices() -> None:
         "CASE WHEN flags = '' THEN list_value(regexp_extract(text, pattern, 1)) "
         "ELSE list_value(regexp_extract(text, pattern, 1, flags)) END"
     )
-    add_functions(con, "code", "place_name", "reported", "unless", "vcu_admin_grain")
+    add_functions(con, "code", "place_name", "reported", "unless", "vcu_admin_grain", "office_fips")
     con.execute(
         """
         CREATE TABLE jurisdictions AS SELECT * FROM (VALUES

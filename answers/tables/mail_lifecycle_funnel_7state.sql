@@ -8,7 +8,12 @@ WITH steps AS (
              AND (source_granularity <> 'county_k11_aggregate' OR (mailed IS NOT NULL AND returned IS NOT NULL AND substituted IS NOT NULL)) THEN
              greatest(0.0, mailed - returned - coalesce(undeliverable, 0.0) - coalesce(spoiled, 0.0) - coalesce(substituted, 0.0)) END) AS outstanding),
          late + signature + unsigned + envelope AS explained,
-         coalesce(late, 0.0) + coalesce(signature, 0.0) + coalesce(unsigned, 0.0) + coalesce(envelope, 0.0) + coalesce(other, 0.0) <= rejected AS parts_fit
+         coalesce(late, 0.0) + coalesce(signature, 0.0) + coalesce(unsigned, 0.0) + coalesce(envelope, 0.0) + coalesce(other, 0.0) <= rejected AS parts_fit,
+         -- A missing outcome cannot excuse an excess in the other one.
+         (returned > mailed OR mailed > issued OR issued > requested OR cured > flagged
+          OR counted > returned OR rejected > returned OR counted + rejected > returned
+          OR least(by_t7, by_t3, by_t1, by_t0, after_t0) < 0
+          OR greatest(by_t7, by_t3, by_t1, by_t0, after_t0) > 1) IS NOT TRUE AS funnel_identity_ok
   FROM mail_ballot_totals
 ), funnel AS (
   SELECT "Year", election_id, election_date, "State_Abbr", county_fips_2022, regexp_replace(county_name, ' COUNTY$', '') AS county_name,
@@ -21,19 +26,23 @@ WITH steps AS (
          CASE WHEN parts_fit THEN late END AS rej_postal_late, CASE WHEN parts_fit THEN signature END AS rej_signature_mismatch,
          CASE WHEN parts_fit THEN unsigned END AS rej_signature_missing, CASE WHEN parts_fit THEN envelope END AS rej_envelope_objective,
          CASE WHEN parts_fit AND other IS NOT NULL THEN rejected - explained END AS rej_other_admin,
-         dated AS arrival_curve_n, by_t7 AS arrival_share_by_t7, by_t3 AS arrival_share_by_t3, by_t1 AS arrival_share_by_t1, by_t0 AS arrival_share_by_t0,
-         after_t0 AS arrival_share_post_t0, days_out AS median_send_to_return_days
+         dated AS arrival_curve_n, days_out AS median_send_to_return_days,
+         funnel_identity_ok,
+         CASE WHEN funnel_identity_ok THEN by_t7 END AS arrival_share_by_t7,
+         CASE WHEN funnel_identity_ok THEN by_t3 END AS arrival_share_by_t3,
+         CASE WHEN funnel_identity_ok THEN by_t1 END AS arrival_share_by_t1,
+         CASE WHEN funnel_identity_ok THEN by_t0 END AS arrival_share_by_t0,
+         CASE WHEN funnel_identity_ok THEN after_t0 END AS arrival_share_post_t0
   FROM steps
 )
 SELECT *,
-       round(share(stage_4_returned, stage_3_mailed), 6) AS return_rate, round(share(stage_7_counted, stage_4_returned), 6) AS counted_rate_of_returned,
-       round(share(stage_8_rejected_total, stage_4_returned), 6) AS rejection_rate_of_returned, round(share(rej_postal_late, stage_4_returned), 6) AS postal_late_share_of_returned,
-       round(share(rej_signature_mismatch, stage_4_returned), 6) AS signature_mismatch_share_of_returned,
-       round(share(rej_envelope_objective, stage_4_returned), 6) AS envelope_objective_share_of_returned,
-       round(share(stage_6a_cured_accepted, stage_5_flagged_defect), 6) AS cure_resolution_rate,
-       -- Each step can hold no more ballots than the one before it.
-       coalesce(stage_4_returned <= stage_3_mailed, true) AND coalesce(stage_3_mailed <= stage_2_issued, true) AND coalesce(stage_2_issued <= stage_1_requested, true)
-         AND coalesce(stage_6a_cured_accepted <= stage_5_flagged_defect, true) AND coalesce(stage_7_counted + stage_8_rejected_total <= stage_4_returned, true) AS funnel_identity_ok,
+       CASE WHEN funnel_identity_ok THEN round(share(stage_4_returned, stage_3_mailed), 6) END AS return_rate,
+       CASE WHEN funnel_identity_ok THEN round(share(stage_7_counted, stage_4_returned), 6) END AS counted_rate_of_returned,
+       CASE WHEN funnel_identity_ok THEN round(share(stage_8_rejected_total, stage_4_returned), 6) END AS rejection_rate_of_returned,
+       CASE WHEN funnel_identity_ok THEN round(share(rej_postal_late, stage_4_returned), 6) END AS postal_late_share_of_returned,
+       CASE WHEN funnel_identity_ok THEN round(share(rej_signature_mismatch, stage_4_returned), 6) END AS signature_mismatch_share_of_returned,
+       CASE WHEN funnel_identity_ok THEN round(share(rej_envelope_objective, stage_4_returned), 6) END AS envelope_objective_share_of_returned,
+       CASE WHEN funnel_identity_ok THEN round(share(stage_6a_cured_accepted, stage_5_flagged_defect), 6) END AS cure_resolution_rate,
        true AS lost_votes_understatement_flag,
        'Documented mail ballot rejections understate true lost votes by mail (Meredith et al. 2024 documented >=47% more lost votes than rejected envelopes in PA 2022 due to unreturned requested ballots, undeliverable mail, and uncounted late arrivals); median_send_to_return_days includes voter home holding time and is not pure USPS transit.' AS lost_votes_understatement_note
 FROM funnel

@@ -23,6 +23,5 @@ SELECT * EXCEPT (fips, county_2022, county_2020),
        CASE WHEN geo_resolution <> 'multi_county' THEN county_2022 END AS county_fips_2022,
        CASE WHEN geo_resolution <> 'multi_county' THEN county_2020 END AS county_fips_2020,
        county_2022 AS primary_county_fips,
-       CASE WHEN regexp_like(fips, '^\d{10}$') THEN fips
-            WHEN regexp_like(canonical_geo_id, '^\d{10}$') THEN canonical_geo_id END AS fips_10_digit
+       office_fips(canonical_geo_id, fips) AS fips_10_digit
 FROM offices
