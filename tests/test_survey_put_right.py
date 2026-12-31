@@ -520,3 +520,27 @@ def test_put_right_guards_negative_sentinels_and_null_filed_total(tmp_path: Path
     assert by_key[1, "turnout_tot"]["filed_number"] is None
     assert by_key[1, "turnout_tot"]["number"] is None
     assert (3, "turnout_tot") not in by_key
+
+
+def test_public_words_hide_contacts_and_decode_once_without_changing_filed_text(project, tmp_path):
+    raw = (
+        "A &amp; B &lt; 11 &gt; 0 &amp;lt; &HS; â€“ \ufffd "
+        "desk@example.invalid (555) 123-4567/555-123-4568"
+    )
+    public = (
+        "A & B < 11 > 0 &lt; &HS; – [unreadable] "
+        "[e-mail address left out] [phone number left out]/[phone number left out]"
+    )
+    tables, broken = build(
+        project,
+        tmp_path,
+        made=["timeseries", "survey_changed_words"],
+        words=[(1, "turnout_com", "N/A"), (2, "turnout_com", raw), (3, "regist_oth_str", raw)],
+    )
+    assert not broken
+    rows = {row["eavs_row_id"]: row for row in tables["timeseries"]}
+    assert rows[ABLE]["turnout_com"] == rows[CHARLIE]["regist_oth_str"] == public
+    changes = {row["eavs_row_id"]: row for row in tables["survey_changed_words"]}
+    assert changes[ABLE]["words"] == changes[BAKER]["filed_words"] == public
+    assert changes[ABLE]["filed_on"] == BAKER
+    assert any(row["words"] == raw for row in tables["survey_filed_words"])

@@ -26,6 +26,8 @@ def survey_inputs_digest(survey_sha: str, root: Path | None = None) -> str:
         base / "answers" / "assets" / "historical_geo_overrides.csv",
         base / "functions" / "says_no_answer" / "function.json",
         base / "functions" / "county_key" / "function.json",
+        base / "functions" / "without_contacts" / "function.json",
+        base / "functions" / "survey_public_text" / "function.json",
         *sorted((base / "sources").glob("survey_*.sql")),
         *sorted((base / "sources").glob("survey_*.json")),
         *sorted((base / "sources").glob("survey_*.csv")),

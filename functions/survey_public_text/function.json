@@ -1,0 +1,51 @@
+{
+  "name": "survey_public_text",
+  "version": "1",
+  "kind": "scalar",
+  "description": "Decode web punctuation once and repair Windows-1252 quotes and dashes. The workbook's final OTHER label has a misencoded nonbreaking space, trimmed to a stray character. Mark lost characters without guessing them and hide contact details.",
+  "expression": "without_contacts(regexp_replace(translate(regexp_replace(replace(replace(replace(replace(words, '&lt;', '<'), '&gt;', '>'), '&amp;', '&'), '\u00e2\u20ac\u201c', '\u2013'), '\u00c2\\x80[\\x99\\x9d\\x94\\xa6]|\ufffd', '[unreadable]', 'g'), '\u0092\u0093\u0094\u0096', '\u2019\u201c\u201d\u2013'), 'OTHER = OTHER\u00c2$', 'OTHER = OTHER'))",
+  "arguments": [
+    {
+      "name": "words",
+      "type": "Utf8"
+    }
+  ],
+  "returns": "Utf8",
+  "tests": [
+    {
+      "name": "public_text",
+      "arguments": [
+        [
+          null
+        ],
+        [
+          "A &amp; B &lt; 10 &gt; 5 &amp;lt; &HS;"
+        ],
+        [
+          "\u00e2\u20ac\u201c \ufffd \u00c2\u0080\u0099"
+        ],
+        [
+          "\u00c0 Montr\u00e9al"
+        ],
+        [
+          "\u0093It\u0092s\u0094 \u0096 OTHER = OTHER\u00c2"
+        ],
+        [
+          "\u00c2"
+        ],
+        [
+          "\u0092 \u00c2\u0080\u0094"
+        ]
+      ],
+      "expected": [
+        null,
+        "A & B < 10 > 5 &lt; &HS;",
+        "\u2013 [unreadable] [unreadable]",
+        "\u00c0 Montr\u00e9al",
+        "\u201cIt\u2019s\u201d \u2013 OTHER = OTHER",
+        "\u00c2",
+        "\u2019 [unreadable]"
+      ]
+    }
+  ]
+}

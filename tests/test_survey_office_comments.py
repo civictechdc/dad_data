@@ -343,7 +343,9 @@ def as_published(column: str, year: int, code: str, field: str, name: str, words
     columns = {c["name"]: c.get("transformLogic") for c in source["schema"][0]["properties"]}
     query = f"""SELECT {columns[column]} FROM (SELECT $1::BIGINT AS year, $2 AS fipscode, $3 AS field,
         $4 AS jurisdiction, NULL AS jurisdictionname, NULL AS jurisdiction_name, $5 AS value) raw"""
-    return duckdb.connect().execute(query, [year, code, field, name, words]).fetchall()[0][0]
+    with duckdb.connect() as con:
+        add_functions(con, "without_contacts")
+        return con.execute(query, [year, code, field, name, words]).fetchone()[0]
 
 
 @pytest.mark.parametrize(

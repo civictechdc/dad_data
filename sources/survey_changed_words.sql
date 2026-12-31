@@ -52,7 +52,9 @@ WITH filed AS (
   WHERE p.letters <> ''
   GROUP BY p.eavs_row_id, p.question
 )
-SELECT p.eavs_row_id, p."Year", p."State_Abbr", p.question, p.filed_words, p.words, p.filed_on,
+SELECT p.eavs_row_id, p."Year", p."State_Abbr", p.question,
+       survey_public_text(p.filed_words) AS filed_words,
+       survey_public_text(p.words) AS words, p.filed_on,
        CASE WHEN p.filed_words IS NOT NULL THEN p.belongs_to END AS belongs_to,
        concat_ws(' ',
          CASE WHEN p.filed_words IS NULL THEN NULL
