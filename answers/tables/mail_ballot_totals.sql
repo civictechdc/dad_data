@@ -2,21 +2,39 @@
 -- Some states publish these totals. The others are added up from their ballots by status.
 WITH counted AS (
   SELECT "Year", election_id, election_date, "State_Abbr", county_fips_2022, min(county_name) AS county_name, mail_channel, issuance_regime, source_granularity,
-         source_dataset_id, sum(CASE WHEN is_requested THEN ballots WHEN NOT is_requested THEN 0.0 END) AS requested, sum(CASE WHEN is_issued THEN ballots WHEN NOT is_issued THEN 0.0 END) AS issued, sum(CASE WHEN is_mailed THEN ballots WHEN NOT is_mailed THEN 0.0 END) AS mailed, sum(CASE WHEN is_returned THEN ballots WHEN NOT is_returned THEN 0.0 END) AS returned,
-         sum(CASE WHEN is_flagged THEN ballots WHEN NOT is_flagged THEN 0.0 END) AS flagged, sum(CASE WHEN is_cured THEN ballots WHEN NOT is_cured THEN 0.0 END) AS cured, sum(CASE WHEN is_substituted THEN ballots WHEN NOT is_substituted THEN 0.0 END) AS substituted, sum(CASE WHEN is_counted THEN ballots WHEN NOT is_counted THEN 0.0 END) AS counted, sum(CASE WHEN is_rejected THEN ballots WHEN NOT is_rejected THEN 0.0 END) AS rejected,
-         sum(CASE WHEN is_undeliverable THEN ballots WHEN NOT is_undeliverable THEN 0.0 END) AS undeliverable, sum(CASE WHEN is_spoiled THEN ballots WHEN NOT is_spoiled THEN 0.0 END) AS spoiled, sum(CASE WHEN is_outstanding THEN ballots WHEN NOT is_outstanding THEN 0.0 END) AS outstanding,
-         sum(CASE WHEN is_excluded_dropbox THEN ballots WHEN NOT is_excluded_dropbox THEN 0.0 END) AS excluded_dropbox, sum(CASE WHEN is_excluded_uocava THEN ballots WHEN NOT is_excluded_uocava THEN 0.0 END) AS excluded_uocava,
-         CASE WHEN count(is_rejected) > 0 THEN sum(CASE WHEN is_rejected AND defect = 'late' THEN ballots ELSE 0.0 END) END AS late,
-         CASE WHEN count(is_rejected) > 0 THEN sum(CASE WHEN is_rejected AND defect = 'signature' THEN ballots ELSE 0.0 END) END AS signature,
-         CASE WHEN count(is_rejected) > 0 THEN sum(CASE WHEN is_rejected AND defect = 'unsigned' THEN ballots ELSE 0.0 END) END AS unsigned,
-         CASE WHEN count(is_rejected) > 0 THEN sum(CASE WHEN is_rejected AND defect = 'envelope' THEN ballots ELSE 0.0 END) END AS envelope,
-         CASE WHEN count(is_rejected) > 0 THEN 0.0 END AS other, CASE WHEN "State_Abbr" = 'NV' THEN count(days) END AS dated,
+         source_dataset_id,
+         -- SUM skips NULLs. Never turn a partially hidden panel into a smaller total or zero.
+         CASE WHEN NOT bool_or(hidden AND is_requested) THEN sum(CASE WHEN is_requested THEN ballots WHEN NOT is_requested THEN 0.0 END) END AS requested,
+         CASE WHEN NOT bool_or(hidden AND is_issued) THEN sum(CASE WHEN is_issued THEN ballots WHEN NOT is_issued THEN 0.0 END) END AS issued,
+         CASE WHEN NOT bool_or(hidden AND is_mailed) THEN sum(CASE WHEN is_mailed THEN ballots WHEN NOT is_mailed THEN 0.0 END) END AS mailed,
+         CASE WHEN NOT bool_or(hidden_outcome) THEN sum(CASE WHEN is_returned THEN ballots WHEN NOT is_returned THEN 0.0 END) END AS returned,
+         CASE WHEN NOT bool_or(hidden_outcome) THEN sum(CASE WHEN is_flagged THEN ballots WHEN NOT is_flagged THEN 0.0 END) END AS flagged,
+         CASE WHEN NOT bool_or(hidden) THEN sum(CASE WHEN is_cured THEN ballots WHEN NOT is_cured THEN 0.0 END) END AS cured,
+         CASE WHEN NOT bool_or(hidden) THEN sum(CASE WHEN is_substituted THEN ballots WHEN NOT is_substituted THEN 0.0 END) END AS substituted,
+         CASE WHEN NOT bool_or(hidden_outcome) THEN sum(CASE WHEN is_counted THEN ballots WHEN NOT is_counted THEN 0.0 END) END AS counted,
+         CASE WHEN NOT bool_or(hidden_outcome) THEN sum(CASE WHEN is_rejected THEN ballots WHEN NOT is_rejected THEN 0.0 END) END AS rejected,
+         CASE WHEN NOT bool_or(hidden) THEN sum(CASE WHEN is_undeliverable THEN ballots WHEN NOT is_undeliverable THEN 0.0 END) END AS undeliverable,
+         CASE WHEN NOT bool_or(hidden) THEN sum(CASE WHEN is_spoiled THEN ballots WHEN NOT is_spoiled THEN 0.0 END) END AS spoiled,
+         CASE WHEN NOT bool_or(hidden) THEN sum(CASE WHEN is_outstanding THEN ballots WHEN NOT is_outstanding THEN 0.0 END) END AS outstanding,
+         CASE WHEN NOT bool_or(hidden AND is_excluded_dropbox) THEN sum(CASE WHEN is_excluded_dropbox THEN ballots WHEN NOT is_excluded_dropbox THEN 0.0 END) END AS excluded_dropbox,
+         CASE WHEN NOT bool_or(hidden AND is_excluded_uocava) THEN sum(CASE WHEN is_excluded_uocava THEN ballots WHEN NOT is_excluded_uocava THEN 0.0 END) END AS excluded_uocava,
+         CASE WHEN count(is_rejected) > 0 AND NOT bool_or(hidden) THEN sum(CASE WHEN is_rejected AND defect = 'late' THEN ballots ELSE 0.0 END) END AS late,
+         CASE WHEN count(is_rejected) > 0 AND NOT bool_or(hidden) THEN sum(CASE WHEN is_rejected AND defect = 'signature' THEN ballots ELSE 0.0 END) END AS signature,
+         CASE WHEN count(is_rejected) > 0 AND NOT bool_or(hidden) THEN sum(CASE WHEN is_rejected AND defect = 'unsigned' THEN ballots ELSE 0.0 END) END AS unsigned,
+         CASE WHEN count(is_rejected) > 0 AND NOT bool_or(hidden) THEN sum(CASE WHEN is_rejected AND defect = 'envelope' THEN ballots ELSE 0.0 END) END AS envelope,
+         CASE WHEN count(is_rejected) > 0 AND NOT bool_or(hidden) THEN 0.0 END AS other, CASE WHEN "State_Abbr" = 'NV' THEN count(days) END AS dated,
          round(share(count(*) FILTER (WHERE days <= -7), count(days)), 6) AS by_t7, round(share(count(*) FILTER (WHERE days <= -3), count(days)), 6) AS by_t3, round(share(count(*) FILTER (WHERE days <= -1), count(days)), 6) AS by_t1, round(share(count(*) FILTER (WHERE days <= 0), count(days)), 6) AS by_t0, round(share(count(*) FILTER (WHERE days > 0), count(days)), 6) AS after_t0,
          round(median(CAST(days_out AS DOUBLE)), 3) AS days_out,
          true AS is_primary_cycle_row
-  FROM mail_ballots_by_status
+  FROM (
+    SELECT *, hidden AND (is_counted OR is_returned OR is_rejected OR is_flagged) AS hidden_outcome
+    FROM (
+      SELECT *, source_granularity = 'ballot_level_panel' AND ballots IS NULL AS hidden
+      FROM mail_ballots_by_status
+    ) cells
+  ) statuses
   GROUP BY "Year", election_id, election_date, "State_Abbr", county_fips_2022, mail_channel, issuance_regime, source_granularity, source_dataset_id
-  HAVING sum(CASE WHEN is_requested THEN ballots ELSE 0.0 END) > 0
+  HAVING sum(CASE WHEN is_requested THEN ballots ELSE 0.0 END) > 0 OR bool_or(is_requested AND hidden)
 ), fl_flags AS (
   SELECT j."Year", coalesce(b.county_fips_2022, j.county_fips_2022) AS county_fips_2022,
          trim(replace(j."Jurisdiction_Name", ' COUNTY', '')) AS county_name,

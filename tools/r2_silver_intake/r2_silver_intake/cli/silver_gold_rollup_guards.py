@@ -408,6 +408,8 @@ def _forensics_privacy_errors(
     columns = ["writein_votes", top]
     if hidden_totals or (top in table.column_names and table[top].null_count):
         columns = [*CVR_TOTAL_MASK_COLUMNS, "reconciled_vs_official"]
+    if "all_contests_overvotes" in table.column_names and "all_contests_overvotes" not in columns:
+        columns.extend(["all_contests_overvotes", "all_contests_undervotes"])
     if hidden_totals:
         columns.extend(group_cols)
     missing = [c for c in columns if c not in table.column_names]
@@ -425,6 +427,11 @@ def _forensics_privacy_errors(
             if leaks:
                 return [f"forensics row {idx} leaks {leaks} for hidden total"]
             continue
+        over = row.get("all_contests_overvotes")
+        if over is not None and (not math.isfinite(over) or (over != 0 and over < min_k)):
+            return [f"forensics row {idx} has unmasked all_contests_overvotes"]
+        if over is None and row.get("all_contests_undervotes") is not None:
+            return [f"forensics row {idx} exposes the all_contests_overvotes complement"]
         wi = row["writein_votes"]
         if wi is not None and mask_writein_votes_k11(wi, row[top], min_k=min_k) is None:
             return [f"forensics row {idx} unmasked writein_votes={wi} vs denom={row[top]}"]

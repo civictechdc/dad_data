@@ -250,6 +250,7 @@ def test_ut_nvra_panel_cohorts_complementary_county_month_suppression() -> None:
     con.execute(
         """
         CREATE TABLE ut_nvra_panel_k11_rollup AS SELECT * FROM (VALUES
+          (2026, 'UT', '49003', '2026-02-01', 'zero', 0, false, 'none', 'dim', 'do_not_union_with_ut_nvra_monthly'),
           -- 2-cell county-month with 1 suppressed row -> both suppressed
           (2026, 'UT', '49003', '2026-02-01', 'voters_removed_private', 5, true, 'k11_suppressed', 'dim', 'do_not_union_with_ut_nvra_monthly'),
           (2026, 'UT', '49003', '2026-02-01', 'voters_removed_public', 16, false, 'none', 'dim', 'do_not_union_with_ut_nvra_monthly'),
@@ -284,6 +285,7 @@ def test_ut_nvra_panel_cohorts_complementary_county_month_suppression() -> None:
         )
         for r in con.sql("SELECT * FROM ut_nvra_panel_cohorts").to_arrow_table().to_pylist()
     }
+    assert ("49003", "zero") not in by_key
     assert by_key[("49003", "voters_removed_private")] == (None, True, "k11_suppressed")
     assert by_key[("49003", "voters_removed_public")] == (None, True, "k11_suppressed")
     assert by_key[("49005", "a")] == (50, False, "none")
@@ -438,6 +440,15 @@ def test_dim_vcu_jurisdiction_fips_10_digit_parity_with_town_offices() -> None:
         CREATE TABLE dim_county_2022 AS SELECT * FROM (VALUES ('23029'), ('33011'), ('33007')) t(county_fips_2022);
         """
     )
+    con.execute("""
+        INSERT INTO dim_state VALUES ('WI', '55'), ('MI', '26'), ('CT', '09');
+        INSERT INTO mi_spending VALUES ('1', 'Town', '26001', 'town');
+        INSERT INTO jurisdictions ("Year","State_Abbr",eavs_row_id,canonical_geo_id,
+                                  "FIPSCode","Jurisdiction_Name",geo_resolution) VALUES
+          (2004,'WI','a','WI_09175','09175','Town A','municipality_single_county'),
+          (2004,'ME','b','ME_OVERSEAS','23','Overseas','statewide'),
+          (2004,'CT','c','CT_TOWN','0900100001','Town C','municipality_single_county');
+    """)
     con.execute(
         f"CREATE TABLE dim_vcu_jurisdiction AS {_duck_sql('dim_vcu_jurisdiction').replace('first_value(', 'first(')}"
     )
@@ -450,6 +461,16 @@ def test_dim_vcu_jurisdiction_fips_10_digit_parity_with_town_offices() -> None:
         """
     ).fetchone()
     assert unmatched == (0,)
+    assert con.execute("""
+        SELECT canonical_geo_id, fips_10_digit, reporting_years_csv FROM dim_vcu_jurisdiction
+        WHERE canonical_geo_id IN ('CT_TOWN','WI_09175','ME_OVERSEAS','MI_COA_MI-1')
+        ORDER BY canonical_geo_id
+    """).fetchall() == [
+        ("CT_TOWN", "0900100001", "2004"),
+        ("ME_OVERSEAS", None, "2004"),
+        ("MI_COA_MI-1", None, None),
+        ("WI_09175", None, "2004"),
+    ]
 
 
 def test_county_totals_normalizes_sd_46113_to_46102() -> None:

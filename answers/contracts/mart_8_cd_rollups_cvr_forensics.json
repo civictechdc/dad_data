@@ -63,9 +63,17 @@
         {"name": "precinct_spine_block_vap_2020", "logicalType": "number", "physicalType": "Float64", "description": "Census 2020 block voting-age population matched on PASS precinct spines.", "logicalTypeOptions": {"minimum": 0}},
         {"name": "precinct_spine_das_small_area_share", "logicalType": "number", "physicalType": "Float64", "description": "Small-area DAS-noise exposure share on PASS precinct spines.", "logicalTypeOptions": {"minimum": 0, "maximum": 1}},
         {"name": "precinct_spine_race_taxonomy_vintage", "logicalType": "string", "physicalType": "Utf8", "description": "Controlled race and ethnicity taxonomy vintage (omb_1997, omb_2024_spd15, state_voter_file_legacy, bisg_2020_5cat) (unit/scale: category/code).", "logicalTypeOptions": {"pattern": "^(omb_1997|omb_2024_spd15|state_voter_file_legacy|bisg_2020_5cat)$"}},
-        {"name": "precinct_spine_qa_status", "logicalType": "string", "physicalType": "Utf8", "description": "Precinct-spine QA certification status (PASS, WARN_DRIFT, or GATED).", "quality": [{"id": "precinct_spine_qa_status:known", "type": "library", "metric": "invalidValues", "arguments": {"validValues": ["GATED", "PASS", "WARN_DRIFT"]}, "mustBe": 0}]}
+        {"name": "precinct_spine_qa_status", "logicalType": "string", "physicalType": "Utf8", "description": "Precinct-spine QA certification status (PASS, WARN_DRIFT, or GATED).", "quality": [{"id": "precinct_spine_qa_status:known", "type": "library", "metric": "invalidValues", "arguments": {"validValues": ["GATED", "PASS", "WARN_DRIFT"]}, "mustBe": 0}]},
+        {"name": "is_suppressed", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when we hide the overvote count and its matching undervotes to prevent subtraction. Positive counts below 11, including fractional estimates, are private. We also hide the split when a contributing county is suppressed. A reported zero stays zero.", "required": true}
       ],
       "quality": [
+        {
+          "id": "overvotes_k11",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE is_suppressed IS NULL OR (cvr_overvotes > 0 AND cvr_overvotes < 11) OR (is_suppressed AND (cvr_overvotes IS NOT NULL OR cvr_undervotes IS NOT NULL OR cvr_residual_votes < 11 OR (cvr_residual_votes IS NULL AND cvr_residual_vote_rate IS NOT NULL)))",
+          "mustBe": 0,
+          "description": "A hidden split cannot be reconstructed from residual votes, rates or its other component."
+        },
         {
           "id": "row_count",
           "type": "library",

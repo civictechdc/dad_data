@@ -43,7 +43,7 @@ WITH nevada AS (
   FROM nevada_channels
   WHERE channel IS NOT NULL
 ), maine AS (
-  SELECT "Year", coalesce(county_fips_2022, '23000') AS county_fips_2022, coalesce(ballot_count, 0.0) AS ballots,
+  SELECT "Year", coalesce(county_fips_2022, '23000') AS county_fips_2022, ballot_count AS ballots,
          upper(coalesce(rec_type, '')) AS returned_by, upper(coalesce(issued_type, '')) AS issued_by, upper(coalesce(ballot_status, '')) AS status,
          upper(coalesce(rejection_reason, '')) AS reason,
          upper(coalesce(rec_type, '')) = 'EL' OR upper(coalesce(issued_type, '')) IN ('EL', 'FWAB') OR upper(coalesce(req_type, '')) = 'FPCA'
@@ -55,7 +55,7 @@ WITH nevada AS (
   FROM maine m
   LEFT JOIN dim_county_2022 c ON c.county_fips_2022 = m.county_fips_2022
 ), georgia AS (
-  SELECT "Year", coalesce(county_fips_2022, '13000') AS county_fips_2022, county_name, coalesce(voter_count, 0.0) AS ballots,
+  SELECT "Year", coalesce(county_fips_2022, '13000') AS county_fips_2022, county_name, voter_count AS ballots,
          upper(ballot_style) = 'ELECTRONIC BALLOT DELIVERY' AS is_uocava, upper(coalesce(ballot_status, '')) AS status, upper(coalesce(status_reason, '')) AS reason
   FROM georgia_mail_ballots
   WHERE upper(ballot_style) IN ('ABSENTEE BY MAIL', 'ELECTRONIC BALLOT DELIVERY')
@@ -100,6 +100,24 @@ WITH nevada AS (
          ballots, true, NOT was_declined, status = 'VOTE RECORDED' OR cancellation = 'rejected', cancellation = 'rejected', CAST(NULL AS BOOLEAN), NULL, NULL,
          status = 'VOTE RECORDED', cancellation = 'rejected', cancellation = 'undeliverable', cancellation = 'spoiled', cancellation = 'cancelled_other', status = 'PENDING', NULL, NULL, mail_defect(reason)
   FROM pennsylvania
+), disclosure AS (
+  -- The three files count individual ballots, even where the source grouped
+  -- them first. A zero cannot protect a positive cell. Hide ties together.
+  SELECT *, min(CASE WHEN ballots > 0 THEN ballots END) OVER channel AS smallest,
+         min(CASE WHEN ballots >= 11 THEN ballots END) OVER channel AS companion,
+         count(*) OVER channel - count(ballots) OVER channel AS already_hidden
+  FROM state_ballots
+  WINDOW channel AS (PARTITION BY "State_Abbr", "Year", county_fips_2022, mail_channel)
+), protected AS (
+  SELECT *, (ballots IS NULL OR (ballots > 0 AND ballots < 11)
+          OR ((smallest < 11 OR already_hidden = 1) AND ballots = companion)) IS TRUE AS hide
+  FROM disclosure
+), panels AS (
+  -- Maine also lists overseas returns among the domestic exclusions. If a
+  -- count is hidden in either view, do not reveal it through the other.
+  SELECT *, bool_or(hide AND (mail_channel = 'uocava_mail' OR is_excluded_uocava)) OVER
+         (PARTITION BY "State_Abbr", "Year", county_fips_2022) AS hide_overseas
+  FROM protected
 )
 SELECT "State_Abbr", "Year", election_id, election_date, county_fips_2022, county_name, CASE WHEN mail_channel = 'drop box' THEN 'domestic_mail' ELSE mail_channel END AS mail_channel,
        issuance_regime, source_granularity, source_dataset_id, ballots, is_requested, is_issued, is_mailed, is_returned, is_flagged, is_cure_pending, is_cured, is_substituted, is_counted,
@@ -113,6 +131,8 @@ FROM nevada_ballots
 WHERE mail_channel = 'drop box' OR (mail_channel = 'uocava_mail' AND is_returned)
 UNION ALL
 SELECT "State_Abbr", "Year", concat("Year", '_general'), CAST(election_day("Year") AS VARCHAR), county_fips_2022, upper(coalesce(county_name, 'STATEWIDE_UNASSIGNED')), mail_channel,
-       'no_excuse_absentee', 'county_admin_aggregate', source_dataset_id, ballots, is_requested, is_issued, is_issued AS is_mailed, is_returned, is_flagged, is_cure_pending, is_cured, is_substituted,
+       'no_excuse_absentee', 'ballot_level_panel', source_dataset_id,
+       CASE WHEN NOT hide AND NOT ("State_Abbr" = 'ME' AND hide_overseas AND (mail_channel = 'uocava_mail' OR is_excluded_uocava)) THEN ballots END,
+       is_requested, is_issued, is_issued AS is_mailed, is_returned, is_flagged, is_cure_pending, is_cured, is_substituted,
        is_counted, is_rejected, is_undeliverable, is_spoiled, is_cancelled_other, is_outstanding, is_excluded_dropbox, is_excluded_uocava, defect, NULL, NULL
-FROM state_ballots
+FROM panels

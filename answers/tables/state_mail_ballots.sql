@@ -85,12 +85,30 @@ WITH north_carolina AS (
   -- New Jersey says how many votes came by mail, not how many ballots it sent or rejected.
   UNION ALL SELECT 'nj_vote_by_mail', 'vbm_historical_chart', "Year", county_fips_2022, election, NULL, NULL, accepted, NULL, NULL
   FROM nj_mail WHERE accepted IS NOT NULL
+), sensitive AS (
+  SELECT DISTINCT "Year", county_fips_2022, 'ga_absentee' AS source
+  FROM georgia_mail_ballots
+  WHERE upper(ballot_style) IN ('ABSENTEE BY MAIL', 'ELECTRONIC BALLOT DELIVERY')
+    AND (voter_count IS NULL OR voter_count BETWEEN 1 AND 10)
+  UNION ALL
+  SELECT DISTINCT "Year", county_fips_2022, 'me_absentee'
+  FROM maine_ballots_by_county
+  WHERE ballot_count IS NULL OR ballot_count BETWEEN 1 AND 10
 ), ranked AS (
   SELECT *, election_kind(election) AS kind, min(election_kind(election)) OVER (PARTITION BY source, "Year") AS best FROM files
 )
+-- An alternate county total can undo suppression in the status funnel.
 SELECT "Year", county_fips_2022, source AS state_admin_mail_source, channel AS state_admin_mail_channel,
-       sum(sent) AS state_admin_mail_sent, sum(returned) AS state_admin_mail_returned, sum(accepted) AS state_admin_mail_accepted,
-       sum(rejected) AS state_admin_mail_rejected, sum(cured) AS state_admin_mail_cured
-FROM ranked
-WHERE kind = best
-GROUP BY "Year", county_fips_2022, source, channel
+       CASE WHEN NOT hide THEN sent END AS state_admin_mail_sent,
+       CASE WHEN NOT hide THEN returned END AS state_admin_mail_returned,
+       CASE WHEN NOT hide THEN accepted END AS state_admin_mail_accepted,
+       CASE WHEN NOT hide THEN rejected END AS state_admin_mail_rejected, cured AS state_admin_mail_cured
+FROM (
+  SELECT r."Year", r.county_fips_2022, r.source, r.channel, s.source IS NOT NULL AS hide,
+         sum(sent) AS sent, sum(returned) AS returned, sum(accepted) AS accepted,
+         sum(rejected) AS rejected, sum(cured) AS cured
+  FROM ranked r
+  LEFT JOIN sensitive s ON s."Year" = r."Year" AND s.county_fips_2022 = r.county_fips_2022 AND s.source = r.source
+  WHERE kind = best
+  GROUP BY r."Year", r.county_fips_2022, r.source, r.channel, s.source
+) totals

@@ -148,6 +148,19 @@ def _finalize_cvr_tables(
             r | mask if tuple(r[c] for c in CVR_FORENSICS_PK) in hidden else r
             for r in forensics_rows
         ]
+    # Residual = under + over. Hide both components, including when a
+    # previously built row reaches this boundary without passing through SQL.
+    forensics_rows = list(forensics_rows)
+    for idx, row in enumerate(forensics_rows):
+        over = row.get("all_contests_overvotes")
+        if over is None or over == 0 or over >= DEFAULT_MIN_CELL_K:
+            continue
+        row = forensics_rows[idx] = row.copy()
+        row["all_contests_overvotes"] = row["all_contests_undervotes"] = None
+        for scope in ("top_contest", "all_contests"):
+            residual = row.get(f"{scope}_residual_votes")
+            if residual is not None and 0 < residual < DEFAULT_MIN_CELL_K:
+                row[f"{scope}_residual_votes"] = row[f"{scope}_residual_vote_rate"] = None
     tables = (
         pa.Table.from_pylist(forensics_rows, schema=CVR_FORENSICS_SCHEMA),
         pa.Table.from_pylist(methods, schema=CVR_BALLOT_METHOD_SCHEMA),

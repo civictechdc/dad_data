@@ -432,3 +432,26 @@ def test_map_enr_vote_type_normalizes_total_and_preprocess(
     raw_vt: str, expected: tuple[bool, str]
 ) -> None:
     assert mod._map_enr_vote_type(raw_vt) == expected
+
+
+def test_overvote_suppression_hides_the_subtraction_partner_and_rejects_restored_counts() -> None:
+    from r2_silver_intake.cli.silver_gold_rollup_cvr import _finalize_cvr_tables
+
+    rows = [
+        _method_in("mail_absentee", 100)
+        | {
+            "geo_code": str(i),
+            "top_contest_ballots_evaluated": 100,
+            "all_contests_overvotes": n,
+            "all_contests_undervotes": 20,
+            "all_contests_residual_votes": 20 + n,
+        }
+        for i, n in enumerate((0, 1, 10, 11))
+    ]
+    table, _ = _finalize_cvr_tables(rows, [])
+    assert table["all_contests_overvotes"].to_pylist() == [0, None, None, 11]
+    assert table["all_contests_undervotes"].to_pylist() == [20, None, None, 20]
+    check = guards.validate_gate_06_k11_and_complementary_suppression
+    assert check(None, table) == []
+    leaked = pa.Table.from_pylist(rows, schema=table.schema)
+    assert any("overvotes" in e for e in check(None, leaked))

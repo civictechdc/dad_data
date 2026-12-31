@@ -162,6 +162,25 @@ def test_wave_g2b_selective_admission_antijoin_scope_and_congress_guard() -> Non
     assert dbr[(2022, "1202")]["residual"] == 1200.0
 
 
+def test_district_cannot_reveal_a_small_county_by_subtraction() -> None:
+    con = _build_mart8_cvr_db()
+    for under, over, residual in ((450, 1, 451), (None, None, 451), (2, 1, 3), (None, None, None)):
+        con.execute(
+            """
+            UPDATE silver_cvr_county_forensics_rollup SET all_contests_undervotes = ?,
+                all_contests_overvotes = ?, all_contests_residual_votes = ?
+            WHERE geo_code = '48337'
+        """,
+            [under, over, residual],
+        )
+        con.execute(f"CREATE OR REPLACE TABLE ballot_records AS {_duck_sql('ballot_records')}")
+        # The other county has 100 overvotes. Showing 101 would reveal the 1.
+        assert con.sql(f"""
+            SELECT cvr_overvotes, cvr_undervotes, cvr_residual_votes, has_hidden_overvotes
+            FROM ({_duck_sql("district_ballot_records")}) WHERE cd_geoid = '4813'
+        """).fetchall() == [(None, None, 1551 if residual == 451 else None, True)]
+
+
 def test_ranked_only_county_does_not_widen_general_contest_scope() -> None:
     con = _build_mart8_cvr_db()
     con.execute(f"CREATE TABLE ballot_records AS {_duck_sql('ballot_records')}")
@@ -262,7 +281,7 @@ def test_official_state_cvrs_route_only_to_at_large_districts() -> None:
         INSERT INTO silver_cvr_county_forensics_rollup
         SELECT yr, st, 'STATE:' || st, 'general', 'official', NULL, 'state', 'official_or_primary',
                true, 'statewide', CASE WHEN st = 'DE' THEN 'combined_residual_only'
-                    ELSE 'separable_explicit' END, 'all', false, 10000, 90, 10, 100, 'reconciled_strict_1pct'
+                    ELSE 'separable_explicit' END, 'all', false, 10000, 89, 11, 100, 'reconciled_strict_1pct'
         FROM (
           SELECT DISTINCT 2024 AS yr, "State_Abbr" AS st FROM county_district_people
           UNION ALL
@@ -281,7 +300,7 @@ def test_official_state_cvrs_route_only_to_at_large_districts() -> None:
     assert con.execute("""
         SELECT place, under, over, residual FROM ballot_records
         WHERE kind = 'state' AND "Year" = 2024 AND place IN ('DE', 'VT') ORDER BY 1
-    """).fetchall() == [("DE", None, None, 100), ("VT", 90, 10, 100)]
+    """).fetchall() == [("DE", None, None, 100), ("VT", 89, 11, 100)]
     at_large = ["0200", "1000", "1198", "3800", "4600", "5000", "5600"]
     assert con.execute("""
         SELECT cd_geoid, cd_aggregation_grain, cvr_observed_vap_share,
@@ -293,8 +312,8 @@ def test_official_state_cvrs_route_only_to_at_large_districts() -> None:
             "statewide_at_large",
             1,
             10000,
-            None if cd == "1000" else 90,
-            None if cd == "1000" else 10,
+            None if cd == "1000" else 89,
+            None if cd == "1000" else 11,
             100,
         )
         for cd in at_large

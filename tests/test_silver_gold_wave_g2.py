@@ -375,6 +375,12 @@ def test_wave_g2a_gold_tables_build_and_enforce_quality_gates(tmp_path: Path) ->
     # Preserve non-county rows (STATE:AK and city) and coalesce missing election_date -> 'unknown'.
     forensics = pq.read_table(out_dir / "cvr_county_forensics_summary.parquet").to_pylist()
     assert len(forensics) == 104
+    hidden_splits = [r for r in forensics if r["is_suppressed"]]
+    assert hidden_splits
+    assert all(
+        r["all_contests_overvotes"] is None and r["all_contests_undervotes"] is None
+        for r in hidden_splits
+    )
     assert any(r["geo_code"] == "STATE:AK" and r["county_fips_2022"] is None for r in forensics)
     assert any(r["geo_grain"] == "city" and r["county_fips_2022"] is None for r in forensics)
     methods = pq.read_table(out_dir / "cvr_county_ballot_method_summary.parquet").to_pylist()
@@ -439,7 +445,7 @@ def test_wave_g2a_gold_tables_build_and_enforce_quality_gates(tmp_path: Path) ->
         f"COPY (SELECT * FROM read_parquet('{gold_map['cvr_county_forensics_summary'].as_posix()}') "
         "UNION ALL SELECT 2024, 'MD', '99999', 'general', 'official', '99999', 'county', 'Bad', NULL, "
         "'official_or_primary', false, 'x', 'candidate_selections_only', 'all', false, NULL, 'Pres', "
-        "100.0, 0.0, 0.0, 100.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1, NULL, NULL, 'unbenchmarked', NULL, 1) "
+        "100.0, 0.0, 0.0, 100.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1, NULL, NULL, 'unbenchmarked', NULL, 1, false) "
         f"TO '{bad_forensics_path.as_posix()}'"
     )
     bad_forensics = _eval_quality({"cvr_county_forensics_summary": bad_forensics_path})
@@ -451,7 +457,7 @@ def test_wave_g2a_gold_tables_build_and_enforce_quality_gates(tmp_path: Path) ->
         f"COPY (SELECT * FROM read_parquet('{gold_map['cvr_county_forensics_summary'].as_posix()}') "
         "UNION ALL SELECT 2024, 'MD', '99998', 'general', 'official', '99998', 'county', 'BadRate', NULL, "
         "'official_or_primary', false, 'x', 'candidate_selections_only', 'all', false, NULL, 'Pres', "
-        "100.0, NULL, 0.0, 100.0, NULL, NULL, NULL, 0.0, 0.0, 1, NULL, NULL, 'unbenchmarked', NULL, 1) "
+        "100.0, NULL, 0.0, 100.0, NULL, NULL, NULL, 0.0, 0.0, 1, NULL, NULL, 'unbenchmarked', NULL, 1, false) "
         f"TO '{bad_rate_path.as_posix()}'"
     )
     bad_rate = _eval_quality({"cvr_county_forensics_summary": bad_rate_path})

@@ -55,6 +55,7 @@ WITH county_lookup AS (
          CASE WHEN s.residual_reporting_mode = 'separable_explicit' THEN s.all_contests_undervotes END AS under,
          CASE WHEN s.residual_reporting_mode = 'separable_explicit' THEN s.all_contests_overvotes END AS over,
          s.all_contests_residual_votes AS residual,
+         s.residual_reporting_mode = 'separable_explicit' AND s.all_contests_overvotes IS NULL AS masked,
          CAST(NULL AS DOUBLE) AS exhausted,
          false AS is_only_ranked,
          CASE WHEN s.cvr_contest_scope = 'top_federal_only' THEN 'top_federal_only' ELSE 'all_contests' END AS scope
@@ -72,30 +73,35 @@ WITH county_lookup AS (
     AND s.election_type = 'general'
     AND s."Year" % 2 = 0
     AND s.all_contests_ballot_evaluations > 0
-    AND s.all_contests_residual_votes IS NOT NULL
+    AND (s.all_contests_residual_votes IS NOT NULL
+         OR (s.residual_reporting_mode = 'separable_explicit' AND s.all_contests_overvotes IS NULL))
     AND ec.place IS NULL
     AND es."State_Abbr" IS NULL
 ), totals AS (
   SELECT source, kind, "Year", "State_Abbr", place, ballots, under, over, is_only_ranked, exhausted, scope,
-         coalesce(residual, CASE WHEN coalesce(under, over) IS NOT NULL THEN coalesce(under, 0.0) + coalesce(over, 0.0) END) AS residual
+         coalesce(residual, CASE WHEN coalesce(under, over) IS NOT NULL THEN coalesce(under, 0.0) + coalesce(over, 0.0) END) AS residual, false AS masked
   FROM existing_resolved
   UNION ALL
-  SELECT source, kind, "Year", "State_Abbr", place, ballots, under, over, is_only_ranked, exhausted, scope, residual
+  SELECT source, kind, "Year", "State_Abbr", place, ballots, under, over, is_only_ranked, exhausted, scope, residual, masked
   FROM silver_admitted
 ), checked AS (
-  SELECT *, (residual > 0 AND over = 0 AND (under = 0 OR (under = residual AND source IN ('clark_nv_cvr', 'nyc_ed_cvr')))) IS TRUE AS is_mixed
+  -- Protect legacy files before addition. A district total and its other
+  -- counties would identify a single masked county by subtraction.
+  SELECT *, NOT is_only_ranked AND (masked OR (over > 0 AND over < 11) IS TRUE) AS hide,
+         (residual > 0 AND over = 0 AND (under = 0 OR (under = residual AND source IN ('clark_nv_cvr', 'nyc_ed_cvr')))) IS TRUE AS is_mixed
   FROM totals
   WHERE "State_Abbr" IS NOT NULL AND place IS NOT NULL
 ), kept AS (
-  SELECT source, kind, "Year", "State_Abbr", place, scope, unless(is_only_ranked, ballots) AS ballots, unless(is_only_ranked OR is_mixed, under) AS under,
-         unless(is_only_ranked OR is_mixed, over) AS over, unless(is_only_ranked, residual) AS residual,
+  SELECT source, kind, "Year", "State_Abbr", place, scope, unless(is_only_ranked, ballots) AS ballots, unless(is_only_ranked OR is_mixed OR hide, under) AS under,
+         unless(is_only_ranked OR is_mixed OR hide, over) AS over, hide,
+         unless(is_only_ranked OR (hide AND residual < 11), residual) AS residual,
          CASE WHEN exhausted IS NOT NULL THEN ballots END AS ranked_ballots, exhausted
   FROM checked
 )
 SELECT kind, "Year", "State_Abbr", place, sum(ballots) AS ballots,
-       unless(bool_or(residual > 0 AND (under IS NULL OR over IS NULL)) IS TRUE, sum(under)) AS under,
-       unless(bool_or(residual > 0 AND (under IS NULL OR over IS NULL)) IS TRUE, sum(over)) AS over,
-       sum(residual) AS residual, sum(ranked_ballots) AS ranked_ballots, sum(exhausted) AS exhausted,
-       array_agg(DISTINCT source) AS sources, array_agg(DISTINCT scope) AS scopes
+       unless(bool_or(hide OR residual > 0 AND (under IS NULL OR over IS NULL)) IS TRUE, sum(under)) AS under,
+       unless(bool_or(hide OR residual > 0 AND (under IS NULL OR over IS NULL)) IS TRUE, sum(over)) AS over,
+       unless(bool_or(hide AND residual IS NULL), sum(residual)) AS residual, sum(ranked_ballots) AS ranked_ballots, sum(exhausted) AS exhausted,
+       array_agg(DISTINCT source) AS sources, array_agg(DISTINCT scope) AS scopes, bool_or(hide) AS has_hidden_overvotes
 FROM kept
 GROUP BY kind, "Year", "State_Abbr", place

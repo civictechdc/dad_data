@@ -509,7 +509,7 @@
           "property": "build",
           "value": {
             "group": true,
-            "where": "raw.value IS NOT NULL AND NOT regexp_like(trim(regexp_replace(raw.value, '\\s+', ' ', 'g')), '^\\W*(n/?a|dna|none|yes|no|true|false|done|no comments?( to be made| needed| at this time)?|comments not provided|(does )?not? appl(y|icable)( ?- ?no comments)?|valid skip|(dna ?[-(]* ?)?data not available|n/a [(]not applicable)?[\\W\\d]*$|^22Other: ; B18_22Comments:$', 'i')"
+            "where": "raw.value IS NOT NULL AND NOT regexp_like(raw.value, '^\\s*null\\s*$', 'i') AND NOT regexp_like(trim(regexp_replace(raw.value, '\\s+', ' ', 'g')), '^\\W*(n/?a|dna|none|yes|no|true|false|done|no comments?( to be made| needed| at this time)?|comments not provided|(does )?not? appl(y|icable)( ?- ?no comments)?|valid skip|(dna ?[-(]* ?)?data not available|n/a [(]not applicable)?[\\W\\d]*$|^22Other: ; B18_22Comments:$', 'i')"
           }
         }
       ],
