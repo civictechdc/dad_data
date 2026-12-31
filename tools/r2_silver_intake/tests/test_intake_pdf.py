@@ -280,6 +280,17 @@ def test_pdf_tail_scan_retries_spurious_readiness(
     assert result is expected
 
 
+@pytest.mark.parametrize(("initial", "tail"), [("Date of", "Birth"), ("", "Date of Birth")])
+def test_zero_overlap_drops_prior_page_and_chunk_text(
+    tmp_path: Path, initial: str, tail: str
+) -> None:
+    pdf = _write_minimal_text_pdf([["Page 1"], [tail]], tmp_path / "overlap.pdf")
+    assert not _scan_remaining_pdf_pages_for_pii(
+        pdf, first_page=2, initial_tail=initial, chunk_bytes=5, overlap_chars=0
+    )
+    assert _scan_remaining_pdf_pages_for_pii(pdf, first_page=2, initial_tail=initial, chunk_bytes=5)
+
+
 def test_scan_remaining_pdf_pages_timeout_and_nonzero_exit_fail_closed(
     tmp_path: Path, monkeypatch: Any
 ) -> None:
