@@ -13,6 +13,20 @@ Self-contained raw-to-Silver intake, quality gating, blind audit, and R2 archive
 - **Cast vote records.** The rollup hides overvote counts from 1 to 10 and their paired undervotes. Showing the latter alongside the combined count would reveal the hidden number. It also hides small combined counts and their rates for these records. A reported zero stays zero. The county and district answers repeat this protection for older files and fractional allocations.
 - **Apple Silicon `fast-ocr` PDF normalization** (`normalize_r2_pdf_ocr.py`, `normalize_r2_archive_pdfs_ocr.py`): Runs local `fast-ocr` (with Tesseract fallback) across standalone, archive-embedded, chunked, and private-enclave PDFs with batch checkpointing (`--resume`).
 
+## Public promotion
+
+Supply `--schema-catalog` to `promote-enclave`. Each source needs a recognized public
+`license_class`. The promoter checks the catalog, receipts and Parquet source columns.
+The same rules apply to limited runs, repairs and pre-normalized files. A restricted or
+unknown license, an unchecked binary or a review hold blocks promotion. Resolve the source
+review before retrying. The intake option `--allow-license-restricted-zero-pii` cannot clear
+a source for public promotion.
+
+A promotion checksum verifies the file's identity. The public audit still checks the source
+licenses. The publisher also rechecks sources when attaching or carrying forward a
+pre-normalized index. For derived mail tables, Gate 6 checks counts a reader can recover
+by subtracting returns and substitutions from issued ballots or cures from counted ballots.
+
 ## Usage
 
 Run all commands from `tools/r2_silver_intake/`:

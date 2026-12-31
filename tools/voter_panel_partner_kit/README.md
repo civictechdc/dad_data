@@ -7,8 +7,8 @@ produce standardized, zero-PII county voter-roll churn aggregates inside their o
 ## Architectural & Privacy Guarantees
 
 - **Zero `dad_data` Imports & Zero Network Calls:** `export_partner_churn.py` depends strictly on
-  Python stdlib, `duckdb`, `pyarrow`, and the Python modules in this directory. Keep them together
-  (its `pyproject.toml` and tests are separate from the rest of dad_data). Remote URIs (`http://`,
+  the Python standard library, `duckdb`, `pyarrow`, and the Python modules in this directory.
+  Keep the modules together when copying the kit. Remote URIs (`http://`,
   `https://`, `s3://`, etc.) are explicitly rejected.
 - **Checks Before Any Work:** `validation.py` stops the export with a `ValueError` if the threshold
   is not a whole number of 11 or more, if a count is not a whole number (`NaN` and `True` are not),
