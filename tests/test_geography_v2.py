@@ -62,7 +62,7 @@ def test_maine_overrides_reach_offices_equipment_and_language_matches() -> None:
     _bridge(con)
     con.execute("""
         CREATE MACRO regexp_like(s, pat) AS regexp_matches(s, pat);
-        CREATE MACRO regexp_match(s, pat) AS [regexp_extract(s, pat, 1)];
+        CREATE MACRO regexp_match(s, pat) AS [nullif(regexp_extract(s, pat, 1), '')];
         ALTER TABLE ct_towns ADD COLUMN legacy_cousub_fips VARCHAR;
         ALTER TABLE ct_towns ADD COLUMN town_name VARCHAR;
         ALTER TABLE ct_towns ADD COLUMN planning_region_fips VARCHAR;
@@ -154,7 +154,7 @@ def test_ca_preserves_both_vote_modes_with_one_population_per_canonical_precinct
         CREATE TABLE precinct_areas AS SELECT 2024 AS "Year", 'CA' AS "State_Abbr", '06001' AS county_fips_2022,
             '0601' AS cd_geoid, '2024:CA:06001:1' AS precinct, 300 AS adults, false AS is_small, 'spd15_1997' AS race_vintage;
         CREATE TABLE county_districts AS SELECT 120 AS congress, '0601' AS cd_geoid, 'CA' AS "State_Abbr",
-            '06001' AS county, 'block_vap_2020' AS weight_basis, false AS is_split;
+            '06001' AS county, 'block_vap_2020' AS weight_basis, false AS is_split, 1.0 AS share;
     """)
     for name in (
         "precinct_results",
@@ -175,3 +175,30 @@ def test_ca_preserves_both_vote_modes_with_one_population_per_canonical_precinct
         f"CREATE OR REPLACE TABLE precinct_results AS {_duck_answer_sql('precinct_results')}"
     )
     assert not con.sql(_duck_answer_sql("precinct_quality")).fetchall()
+
+
+def test_nh_equipment_uses_corrected_code_for_both_city_fallbacks() -> None:
+    con = duckdb.connect()
+    con.execute("""
+        CREATE MACRO regexp_like(s, pat) AS regexp_matches(s, pat);
+        CREATE MACRO regexp_match(s, pat) AS [nullif(regexp_extract(s, pat, 1), '')];
+        CREATE TABLE timeseries AS
+        SELECT 2024 AS "Year", 'NH' AS "State_Abbr", '33001' AS county_fips, 0 AS drenovvpat_use, *
+        FROM (VALUES ('a','3300111115','CITY WARD 12'), ('b','3300122225','CITY NORTH'))
+        t(eavs_row_id,"FIPSCode","Jurisdiction_Name");
+        CREATE TABLE eavs_geo_bridge AS SELECT * FROM (VALUES
+            ('a','3300133335'), ('b','3300144445')) b(eavs_row_id,canonical_geo_id);
+        CREATE TABLE verified_voting_equipment AS
+        SELECT 2024 AS "Year", false AS verifier_has_paperless_dre,
+               false AS verifier_has_standalone_paperless_dre, false AS verifier_has_hybrid_paperless_dre,
+               NULL::VARCHAR AS verifier_dre_models, 'CITY' AS verifier_jurisdiction, *
+        FROM (VALUES ('3300111103'), ('3300122220'), ('3300133323'), ('3300144440')) e(fips_10_digit)
+    """)
+    add_functions(con, "office_fips", "town_key")
+    sql = _duck_answer_sql("verified_voting_dre_audit_2024_jurisdiction")
+    assert con.sql(f"""
+        SELECT "FIPSCode", fips_10_digit, verifier_join_method FROM ({sql}) ORDER BY eavs_row_id
+    """).fetchall() == [
+        ("3300111115", "3300133323", "nh_ward_to_city_fallback"),
+        ("3300122225", "3300144440", "nh_ward_to_city_fallback"),
+    ]

@@ -26,6 +26,7 @@ WITH results AS (
   -- The direct maps all use the same 2020 blocks. Count each result once, even
   -- when a precinct straddles districts or its map is reused for another Congress.
   SELECT r."Year", r."State_Abbr", r.county_fips_2022 AS county,
+         bool_and(r.votes IS NOT NULL AND r.other_votes IS NOT NULL) AS rows_complete,
          sum(r.votes) AS votes, sum(r.other_votes) AS other_votes,
          sum(CASE WHEN b.precinct IS NULL THEN r.votes ELSE 0.0 END) AS unmapped,
          count(DISTINCT r.precinct) AS precincts,
@@ -41,29 +42,40 @@ WITH results AS (
   FROM county_votes v
   JOIN (SELECT DISTINCT "State_Abbr", congress FROM county_districts) d ON d."State_Abbr" = v."State_Abbr"
   LEFT ANTI JOIN county_districts c ON c.congress = d.congress AND c.county = v.county AND c."State_Abbr" = v."State_Abbr"
-  WHERE v.votes > 0 OR v.other_votes > 0
+  WHERE v.votes > 0 OR v.other_votes > 0 OR NOT v.rows_complete
+), county_map AS (
+  -- Start with every Census county-district pair for each map in use. The
+  -- precinct map can miss a whole side of a split or undercount its population.
+  SELECT y."Year", c.congress, c.cd_geoid, c."State_Abbr", c.county, c.share, p.weight,
+         coalesce(c.is_split, false) OR coalesce(p.is_split, false) AS is_split
+  FROM (SELECT DISTINCT "Year", congress, "State_Abbr" FROM precinct_districts) y
+  JOIN county_districts c ON c.congress = y.congress AND c."State_Abbr" = y."State_Abbr"
+  LEFT JOIN precinct_county_districts p ON p."Year" = y."Year" AND p.congress = c.congress
+    AND p.cd_geoid = c.cd_geoid AND p.county = c.county
 ), allocated AS (
-  -- Use each county's district shares only for the two pools without usable
-  -- precinct weights. In a split county either pool could lie wholly on either side.
-  SELECT p."Year", p.congress, p.cd_geoid, p.weight, m.precincts, m.small_precincts,
-         coalesce(m.votes, 0.0) AS mapped_votes, p.share * v.unmapped AS county_votes,
-         p.share * v.other_votes AS other_votes, v.unmapped, v.other_votes AS other_max,
-         CASE WHEN p.is_split THEN 0.0 ELSE v.unmapped END AS unmapped_min,
-         CASE WHEN p.is_split THEN 0.0 ELSE v.other_votes END AS other_min,
-         v.votes IS NOT NULL AND v.other_votes IS NOT NULL AND u.congress IS NULL AS covered,
+  -- Only the two pools without usable precinct weights use the Census shares.
+  -- In a split county either pool could lie wholly on either side.
+  SELECT c."Year", c.congress, c.cd_geoid, c.weight, m.precincts, m.small_precincts,
+         coalesce(m.votes, 0.0) AS mapped_votes,
+         CASE WHEN c.is_split THEN c.share * v.unmapped ELSE v.unmapped END AS county_votes,
+         CASE WHEN c.is_split THEN c.share * v.other_votes ELSE v.other_votes END AS other_votes,
+         v.unmapped, v.other_votes AS other_max,
+         CASE WHEN c.is_split THEN 0.0 ELSE v.unmapped END AS unmapped_min,
+         CASE WHEN c.is_split THEN 0.0 ELSE v.other_votes END AS other_min,
+         c.share IS NOT NULL AND v.rows_complete IS TRUE AND u.congress IS NULL AS covered,
          shared_race_list(m.race_vintage, v.race_vintage) AS race_vintage
-  FROM precinct_county_districts p
-  JOIN mapped m ON m."Year" = p."Year" AND m.congress = p.congress AND m.cd_geoid = p.cd_geoid AND m.county = p.county
-  LEFT JOIN county_votes v ON v."Year" = p."Year" AND v.county = p.county
-  LEFT JOIN unlocated u ON u."Year" = p."Year" AND u."State_Abbr" = v."State_Abbr" AND u.congress = p.congress
-  WHERE p.is_complete
+  FROM county_map c
+  LEFT JOIN mapped m ON m."Year" = c."Year" AND m.congress = c.congress AND m.cd_geoid = c.cd_geoid AND m.county = c.county
+  LEFT JOIN county_votes v ON v."Year" = c."Year" AND v."State_Abbr" = c."State_Abbr" AND v.county = c.county
+  LEFT JOIN unlocated u ON u."Year" = c."Year" AND u."State_Abbr" = c."State_Abbr" AND u.congress = c.congress
 ), direct AS (
   SELECT "Year", congress, cd_geoid, bool_and(covered) AS is_covered,
          'block_to_cd_direct' AS join_level, 'precinct_block_vap_nlcd_2020' AS weight_basis,
          CAST(sum(precincts) AS DOUBLE) AS precincts,
          CAST(sum(CAST(mapped_votes + county_votes AS DECIMAL(28, 12))) AS DOUBLE) AS votes,
          CAST(sum(CAST(other_votes AS DECIMAL(28, 12))) AS DOUBLE) AS other_votes,
-         sum(weight) AS adults, CAST(sum(small_precincts) AS DOUBLE) AS small_precincts,
+         CASE WHEN count(weight) = count(*) THEN sum(weight) END AS adults,
+         CAST(sum(small_precincts) AS DOUBLE) AS small_precincts,
          shared_race_list(min(race_vintage), max(race_vintage)) AS race_vintage,
          CAST(sum(CAST(county_votes AS DECIMAL(28, 12))) AS DOUBLE) AS county_allocated,
          -- Accumulate the bounds at the same precision as the estimates. With
@@ -80,7 +92,7 @@ WITH results AS (
 ), summed AS (
   -- Without direct weights, totals are valid only for complete, whole counties.
   SELECT v."Year", d.congress, d.cd_geoid,
-         count(*) = min(t.counties) AND bool_and(NOT d.is_split AND v.votes IS NOT NULL AND v.other_votes IS NOT NULL AND u.congress IS NULL) AS is_covered,
+         count(*) = min(t.counties) AND bool_and(NOT d.is_split AND d.share IS NOT NULL AND v.rows_complete AND u.congress IS NULL) AS is_covered,
          'county_exact_cd_only' AS join_level, min(d.weight_basis) AS weight_basis,
          CAST(sum(v.precincts) AS DOUBLE) AS precincts, sum(v.votes) AS votes, sum(v.other_votes) AS other_votes,
          sum(a.adults) AS adults, CAST(sum(v.small_precincts) AS DOUBLE) AS small_precincts,

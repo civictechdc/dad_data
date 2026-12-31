@@ -125,7 +125,7 @@ def test_a_district_never_adds_up_precincts_from_two_lists(blocks, votes, expect
           SELECT unnest(['100010000000001', '100030000000001']) AS block_geoid_2020, '1000' AS cd_geoid, 120 AS congress;
         CREATE TABLE county_districts AS
           SELECT unnest(['10001', '10003']) AS county, '1000' AS cd_geoid, 120 AS congress,
-          'DE' AS "State_Abbr", false AS is_split, 'whole_county' AS weight_basis;
+          'DE' AS "State_Abbr", false AS is_split, 1.0 AS share, 'whole_county' AS weight_basis;
         CREATE TABLE precinct_blocks ("Year" INT, "State_Abbr" VARCHAR, county_fips_2022 VARCHAR, precinct VARCHAR,
           block_geoid_2020 VARCHAR, block_vap_2020 DOUBLE, block_to_precinct_weight DOUBLE, das_small_area_risk_flag BOOLEAN,
           race_taxonomy_vintage VARCHAR);
@@ -142,10 +142,10 @@ def test_a_district_never_adds_up_precincts_from_two_lists(blocks, votes, expect
             "INSERT INTO precinct_results VALUES (?, ?, ?, ?, true, 300, 0, false, ?)",
             [*place, votes],
         )
+    if not is_direct:
+        con.execute("DELETE FROM census_block_districts")
     for table in ("precinct_areas", "precinct_districts", "precinct_county_districts"):
         con.execute(f"CREATE TABLE {table} AS {_duck_answer_sql(table)}")
-    if not is_direct:
-        con.execute("UPDATE precinct_county_districts SET is_complete = false")
     found = con.execute(
         f"SELECT join_level, adults, race_vintage FROM ({_duck_answer_sql('district_precincts')})"
     ).fetchall()

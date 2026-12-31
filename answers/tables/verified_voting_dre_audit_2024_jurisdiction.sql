@@ -23,9 +23,9 @@ WITH equipment AS (
          CASE WHEN office_code IS DISTINCT FROM "FIPSCode" THEN 'canonical_10_digit' ELSE 'exact_10_digit' END AS method, 1 AS choice FROM offices
   UNION ALL SELECT eavs_row_id, '1100000000', 'exact_10_digit', 1 FROM offices WHERE "FIPSCode" = '1100100000'
   UNION ALL SELECT eavs_row_id, '2501900000', 'ma_consolidated_county_alias', 2 FROM offices WHERE "FIPSCode" = '2501943790'
-  UNION ALL SELECT eavs_row_id, lpad(CAST(CAST("FIPSCode" AS BIGINT) - CAST(ward AS BIGINT) AS VARCHAR), 10, '0'), 'nh_ward_to_city_fallback', 3
+  UNION ALL SELECT eavs_row_id, lpad(CAST(CAST(office_code AS BIGINT) - CAST(ward AS BIGINT) AS VARCHAR), 10, '0'), 'nh_ward_to_city_fallback', 3
   FROM offices WHERE "State_Abbr" = 'NH' AND ward IS NOT NULL
-  UNION ALL SELECT eavs_row_id, left("FIPSCode", 9) || '0', 'nh_ward_to_city_fallback', 4
+  UNION ALL SELECT eavs_row_id, left(office_code, 9) || '0', 'nh_ward_to_city_fallback', 4
   FROM offices WHERE "State_Abbr" = 'NH'
   UNION ALL
   SELECT o.eavs_row_id, e.code, 'wi_mcd_5_digit', 5

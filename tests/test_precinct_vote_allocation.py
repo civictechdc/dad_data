@@ -48,10 +48,13 @@ def _inputs() -> duckdb.DuckDBPyConnection:
           ('NC','37001','1','3701',100.0), ('NC','37001','2','3702',300.0),
           ('CA','06001','1','0601',400.0), ('CA','06001','zero','0602',0.0)
         ) t("State_Abbr",county_fips_2022,precinct,cd_geoid,adults);
+        -- Census shares are independent of which precincts have block weights.
         CREATE TABLE county_districts AS
-        SELECT 120 AS congress, cd_geoid, "State_Abbr", county_fips_2022 AS county,
-               'block_vap_2020' AS weight_basis, "State_Abbr"='NC' AS is_split
-        FROM precinct_areas WHERE adults > 0;
+        SELECT 120 AS congress, *, 'block_vap_2020' AS weight_basis,
+               count(*) OVER (PARTITION BY county) > 1 AS is_split,
+               weight / sum(weight) OVER (PARTITION BY county) AS share
+        FROM (VALUES ('3701','NC','37001',100), ('3702','NC','37001',300), ('0601','CA','06001',400))
+          c(cd_geoid,"State_Abbr",county,weight);
         CREATE TABLE district_rates AS
         SELECT 2024 AS "Year", congress, cd_geoid, weight_basis, is_split AS has_split_counties,
                'turnout_rate_registered' AS metric_name, 'rate_from_counts' AS aggregation_mode,
@@ -96,10 +99,14 @@ def test_cd120_recovers_each_pool_once_and_keeps_geographic_votes_separate() -> 
     ]
 
 
-@pytest.mark.parametrize("engine", ["duckdb", "docspec"])
-def test_nongeographic_bounds_and_county_fallback(engine: str, tmp_path: Path) -> None:
-    con = _inputs()
-    columns = ["cd_geoid", *MEASURES, "cd_metric_lower", "cd_metric_upper"]
+def _rows(con: duckdb.DuckDBPyConnection, engine: str, tmp_path: Path) -> list[dict]:
+    columns = [
+        "cd_geoid",
+        *MEASURES,
+        "cd_metric_lower",
+        "cd_metric_upper",
+        "precinct_spine_join_level",
+    ]
     if engine == "docspec":
         if shutil.which(answers.DOCSPEC) is None:
             pytest.skip("docspec binary not available")
@@ -107,19 +114,21 @@ def test_nongeographic_bounds_and_county_fallback(engine: str, tmp_path: Path) -
             name: con.sql(f"FROM {name}").to_arrow_table()
             for (name,) in con.sql("SHOW TABLES").fetchall()
         }
-        rows = _run_docspec(
+        return _run_docspec(
             tmp_path,
             tables,
             [answers.table_step(name)[0] for name in STEPS],
             [(MART, columns, ["cd_geoid"])],
         )[MART]
-    else:
-        _build(con)
-        rows = (
-            con.sql(f"SELECT {', '.join(columns)} FROM {MART} ORDER BY 1")
-            .to_arrow_table()
-            .to_pylist()
-        )
+    _build(con)
+    return (
+        con.sql(f"SELECT {', '.join(columns)} FROM {MART} ORDER BY 1").to_arrow_table().to_pylist()
+    )
+
+
+@pytest.mark.parametrize("engine", ["duckdb", "docspec"])
+def test_nongeographic_bounds_and_county_fallback(engine: str, tmp_path: Path) -> None:
+    rows = _rows(_inputs(), engine, tmp_path)
     ca, nc1, nc2 = rows
     assert ca[COUNTY] == 13271
     assert ca[ADMIN] == 438
@@ -189,10 +198,100 @@ def test_fixed_county_pools_give_exact_bounds_even_with_fractional_block_weights
           (2024,'NC','37003','2','3702',600,false,'omb_1997'),
           (2024,'NC','37005','3','3701',100,false,'omb_1997');
         INSERT INTO county_districts
-        SELECT 120, cd_geoid, 'NC', county_fips_2022, 'block_vap_2020', county_fips_2022 <> '37005'
+        SELECT 120, cd_geoid, 'NC', county_fips_2022, adults, 'block_vap_2020', county_fips_2022 <> '37005',
+               adults / sum(adults) OVER (PARTITION BY county_fips_2022)
         FROM precinct_areas
     """)
     _build(con)
     (row,) = con.sql(f"SELECT * FROM {MART} WHERE cd_geoid='3701'").to_arrow_table().to_pylist()
     assert row[LOW] == row[SHARE] == row[HIGH]
     assert row[SHARE] == pytest.approx(1 / (137 / 3 + 254 / 7 + 1))
+
+
+@pytest.mark.parametrize("engine", ["duckdb", "docspec"])
+@pytest.mark.parametrize("second_votes", [0, 75], ids=["missing_district", "partial_district"])
+def test_census_split_survives_uneven_precinct_coverage(
+    engine: str, second_votes: int, tmp_path: Path
+) -> None:
+    con = _inputs()
+    con.execute("""
+        UPDATE county_districts SET weight=500, share=0.5 WHERE county='37001';
+        UPDATE precinct_areas SET adults=500 WHERE cd_geoid='3701';
+        DELETE FROM precinct_areas WHERE cd_geoid='3702';
+        DELETE FROM precinct_results WHERE county_fips_2022='37001';
+        INSERT INTO precinct_results VALUES
+          (2024,'NC','37001','1',true,1000,0,false,'omb_1997'),
+          (2024,'NC','37001','unmapped',true,500,0,false,'omb_1997'),
+          (2024,'NC','37001','NONGEO:EV',false,0,1000,false,'omb_1997')
+    """)
+    if second_votes:
+        con.execute(
+            "INSERT INTO precinct_areas VALUES (2024,'NC','37001','2','3702',100,false,'omb_1997')"
+        )
+        con.execute(
+            "INSERT INTO precinct_results VALUES (2024,'NC','37001','2',true,?,0,false,'omb_1997')",
+            [second_votes],
+        )
+    _, first, second = _rows(con, engine, tmp_path)
+    assert (first["cd_geoid"], second["cd_geoid"]) == ("3701", "3702")
+    for row in (first, second):
+        assert row["precinct_spine_join_level"] == "block_and_county_vap"
+        assert (row[COUNTY], row[ADMIN], row[LOW]) == (250, 500, 0)
+    assert (first[GEO], first[SHARE], first[HIGH]) == (1250, pytest.approx(500 / 1750), 0.5)
+    assert second[GEO] == 250 + second_votes
+    assert second[SHARE] == pytest.approx(500 / (750 + second_votes))
+    assert second[HIGH] == pytest.approx(1000 / (1000 + second_votes))
+
+
+@pytest.mark.parametrize("direct", [True, False], ids=["mapped", "whole_county"])
+@pytest.mark.parametrize(
+    "missing",
+    [
+        "votes_geographic_only=NULL WHERE precinct='missing'",
+        "votes_non_geo_quarantined=NULL WHERE precinct='NONGEO:ABS'",
+        "county_fips_2022=NULL, votes_non_geo_quarantined=NULL WHERE precinct='NONGEO:ABS'",
+    ],
+    ids=["unknown_geographic", "unknown_administrative", "unknown_unlocated"],
+)
+def test_missing_vote_masks_only_affected_districts(missing: str, direct: bool) -> None:
+    con = _inputs()
+    con.execute(f"UPDATE precinct_results SET {missing}")
+    if not direct:
+        con.execute("DELETE FROM precinct_areas WHERE county_fips_2022='06001'")
+    _build(con)
+    assert con.sql(f"""
+        SELECT cd_geoid, precinct_spine_join_level, {", ".join(MEASURES)} FROM {MART}
+        WHERE cd_geoid='0601'
+    """).fetchall() == [("0601", "incomplete_votes_masked", *([None] * len(MEASURES)))]
+    assert con.sql(f"SELECT count({SHARE}) FROM {MART} WHERE cd_geoid LIKE '37%'").fetchall() == [
+        (2,)
+    ]
+
+
+def test_null_census_share_does_not_use_mapped_share_or_hide_sibling() -> None:
+    con = _inputs()
+    con.execute("UPDATE county_districts SET share=NULL WHERE cd_geoid='3702'")
+    _build(con)
+    assert con.sql(f"""
+        SELECT cd_geoid, precinct_spine_join_level, {ADMIN} FROM {MART}
+        WHERE "State_Abbr"='NC' ORDER BY 1
+    """).fetchall() == [
+        ("3701", "block_and_county_vap", 1775434 / 4),
+        ("3702", "incomplete_votes_masked", None),
+    ]
+
+
+def test_precinct_split_still_bounds_votes_and_whole_county_keeps_exact_counts() -> None:
+    con = _inputs()
+    con.execute("""
+        UPDATE county_districts SET is_split=false WHERE county='37001';
+        UPDATE county_districts SET share=0.99999999 WHERE county='06001'
+    """)
+    _build(con)
+    assert con.sql(f"""
+        SELECT cd_geoid, {COUNTY}, {ADMIN}, {LOW}, {HIGH} FROM {MART} ORDER BY 1
+    """).fetchall() == [
+        ("0601", 13271, 438, 438 / 15845316, 438 / 15845316),
+        ("3701", 941 / 4, 1775434 / 4, 0, pytest.approx(1775434 / (3921526 + 1775434))),
+        ("3702", 941 * 0.75, 1775434 * 0.75, 0, 1),
+    ]
