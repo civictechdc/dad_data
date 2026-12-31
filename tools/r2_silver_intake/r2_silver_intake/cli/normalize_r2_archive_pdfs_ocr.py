@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 import shutil
+import stat
 import tarfile
 import tempfile
 from typing import Any
@@ -33,6 +34,19 @@ from r2_silver_intake.cli import (
     load_r2_token,
     resolve_catalog_row_source_trust,
 )
+from r2_silver_intake.cli._archive_pdf_ocr_checkpoint import (
+    ArchiveResumeKey,
+    append_archive_checkpoint_batch,
+    append_archive_checkpoint_events,
+    archive_checkpoint_paths,
+    finalize_archive_silver_pair,
+    load_archive_resume_state,
+    make_archive_resume_key,
+    row_etag,
+    safe_str_field,
+    split_archive_member_key,
+)
+from r2_silver_intake.cli._pdf_ocr_checkpoint import doc_checkpoint_event
 from r2_silver_intake.cli._runner_common import adapter_parser_version
 from r2_silver_intake.cli.probe_r2_archive import (
     load_extra_quarantine_keys,
@@ -42,24 +56,27 @@ from r2_silver_intake.common import assert_disk_headroom
 from r2_silver_intake.intake.adapters.pdf_integrity import validate_pdf_zip_size
 from r2_silver_intake.intake.adapters.pdf_ocr import (
     OCR_EXTRACTOR_TOOL,
-    PDF_DOCUMENT_SUMMARY_ARROW_SCHEMA,
-    PDF_DOCUMENT_SUMMARY_COLUMNS,
-    PDF_TABLE_ROWS_ARROW_SCHEMA,
-    PDF_TABLE_ROWS_COLUMNS,
     VALID_FAST_OCR_BACKENDS,
     VALID_OCR_ENGINES,
     PdfOcrJob,
     fast_ocr_extractor_tool,
     ocr_pdf_batch_fast_ocr,
     ocr_pdf_to_tables,
-    ocr_results_to_frames,
     resolve_ocr_engine,
 )
+from r2_silver_intake.intake.archive_safety import (
+    MAX_TAR_BUNDLE_TOTAL_BYTES,
+    MAX_TAR_MEMBER_BYTES,
+    TarArchiveBudget,
+    UnsafeElectionMember,
+    ZipMemberBudget,
+    copy_stream_bounded,
+    is_archive_safety_error,
+    validate_member_name,
+)
 from r2_silver_intake.intake.oracle import KNOWN_MANUAL_REVIEW_GATES, KNOWN_MISLABELED_MIRROR_KEYS
-from r2_silver_intake.intake.writers import write_silver_parquet
 
 DEFAULT_MIN_FREE_DISK_GIB: float = 25.0
-ENCLAVE_CLASSIFICATION: str = "private_enclave_do_not_publish_public"
 _BALLOT_IMAGE_ARCHIVE_MARKERS: tuple[str, ...] = (
     "/mitchell.zip",
     "ballot_images",
@@ -91,12 +108,146 @@ def is_ballot_image_archive_key(r2_key: str) -> bool:
     return any(tok in low for tok in _BALLOT_IMAGE_ARCHIVE_MARKERS)
 
 
-def split_archive_member_key(source_r2_key: str) -> tuple[str, str]:
-    """Split ``<parent_r2_key>::<member_path>`` into ``(parent_key, member_path)``."""
-    if "::" in source_r2_key:
-        parent, member = source_r2_key.split("::", 1)
-        return parent.strip(), member.strip()
-    return source_r2_key.strip(), ""
+def _normalize_member_relpath(raw: str) -> str:
+    while raw.startswith("./"):
+        raw = raw[2:]
+    return raw
+
+
+def _cleanup_paths(paths: Sequence[Path]) -> None:
+    for p in paths:
+        p.unlink(missing_ok=True)
+
+
+def _extract_selected_members(
+    archive_path: Path,
+    member_paths: Sequence[str],
+    *,
+    extract_dir: Path,
+    max_member_bytes: int = MAX_TAR_MEMBER_BYTES,
+    max_total_bytes: int = MAX_TAR_BUNDLE_TOTAL_BYTES,
+) -> dict[str, Path]:
+    """Safely extract only requested PDF members with path, member-type, and byte caps."""
+    wanted_by_norm: dict[str, str] = {}
+    for mpath in sorted(set(member_paths)):
+        validate_member_name(mpath, raise_unsafe=True)
+        norm = _normalize_member_relpath(mpath)
+        if not norm:
+            raise UnsafeElectionMember(f"Unsafe empty archive member path blocked: {mpath!r}")
+        wanted_by_norm[norm] = mpath
+
+    extract_root = extract_dir.resolve()
+    extracted: dict[str, Path] = {}
+    created_paths: list[Path] = []
+    low = archive_path.name.lower()
+
+    if low.endswith(".zip") or zipfile.is_zipfile(archive_path):
+        try:
+            validate_pdf_zip_size(archive_path, max_bytes=int(max_total_bytes))
+        except ValueError as exc:
+            raise UnsafeElectionMember(f"Unsafe election ZIP: {exc}") from exc
+        zip_budget = ZipMemberBudget(
+            remaining=int(max_total_bytes),
+            member_limit=int(max_member_bytes),
+            raise_unsafe=True,
+        )
+        try:
+            with zipfile.ZipFile(archive_path) as zf:
+                info_by_norm: dict[str, zipfile.ZipInfo] = {}
+                for info in zf.infolist():
+                    if info.is_dir():
+                        continue
+                    info_by_norm[_normalize_member_relpath(info.filename)] = info
+                for idx, norm_mpath in enumerate(sorted(wanted_by_norm)):
+                    orig_mpath = wanted_by_norm[norm_mpath]
+                    info = info_by_norm.get(norm_mpath)
+                    if info is None:
+                        continue
+                    ftype = stat.S_IFMT(info.external_attr >> 16)
+                    if ftype and ftype != stat.S_IFREG:
+                        raise UnsafeElectionMember(
+                            "Unsafe election ZIP member type blocked (non-regular file): "
+                            f"{info.filename!r}"
+                        )
+                    cap = zip_budget.reserve(info, raise_unsafe=True)
+                    out_pdf = extract_dir / f"mem_{idx:05d}.pdf"
+                    if not out_pdf.resolve().is_relative_to(extract_root):
+                        raise UnsafeElectionMember(
+                            f"Unsafe archive extraction target blocked: {orig_mpath!r}"
+                        )
+                    created_paths.append(out_pdf)
+                    written = 0
+                    try:
+                        with zf.open(info, "r") as src, out_pdf.open("wb") as dst:
+                            written = copy_stream_bounded(
+                                src,
+                                dst,
+                                max_bytes=cap,
+                                context=info.filename,
+                                raise_unsafe=True,
+                                kind="ZIP",
+                            )
+                    finally:
+                        zip_budget.charge_expansion(info, written)
+                    extracted[orig_mpath] = out_pdf
+        except BaseException:
+            _cleanup_paths(created_paths)
+            raise
+        return extracted
+
+    tar_budget = TarArchiveBudget(
+        remaining=int(max_total_bytes),
+        member_limit=int(max_member_bytes),
+        raise_unsafe=True,
+    )
+    remaining_norms = set(wanted_by_norm)
+    idx_by_norm = {norm: idx for idx, norm in enumerate(sorted(wanted_by_norm))}
+    try:
+        with tarfile.open(archive_path, "r:*") as tf:
+            for mem in tf:
+                if not remaining_norms:
+                    break
+                norm_name = _normalize_member_relpath(mem.name)
+                if norm_name not in remaining_norms:
+                    continue
+                orig_mpath = wanted_by_norm[norm_name]
+                validate_member_name(mem.name, raise_unsafe=True)
+                if not mem.isfile():
+                    raise UnsafeElectionMember(
+                        f"Unsafe election TAR member type blocked (non-regular file): {mem.name!r}"
+                    )
+                mem_budget = tar_budget.reserve(mem)
+                src = tf.extractfile(mem)
+                if src is None:
+                    raise UnsafeElectionMember(
+                        f"Unsafe election TAR unreadable member: {mem.name!r}"
+                    )
+                out_pdf = extract_dir / f"mem_{idx_by_norm[norm_name]:05d}.pdf"
+                if not out_pdf.resolve().is_relative_to(extract_root):
+                    raise UnsafeElectionMember(
+                        f"Unsafe archive extraction target blocked: {orig_mpath!r}"
+                    )
+                created_paths.append(out_pdf)
+                written = 0
+                try:
+                    with src, out_pdf.open("wb") as dst:
+                        written = copy_stream_bounded(
+                            src,
+                            dst,
+                            max_bytes=mem_budget.cap,
+                            context=mem.name,
+                            raise_unsafe=True,
+                            kind="TAR",
+                        )
+                    mem_budget.expanded = max(mem_budget.expanded, written)
+                finally:
+                    tar_budget.charge(mem, mem_budget)
+                extracted[orig_mpath] = out_pdf
+                remaining_norms.discard(norm_name)
+    except BaseException:
+        _cleanup_paths(created_paths)
+        raise
+    return extracted
 
 
 def _materialize_parent_object(
@@ -138,49 +289,6 @@ def _materialize_parent_object(
     return dest_path
 
 
-def _extract_selected_members(
-    archive_path: Path,
-    member_paths: Sequence[str],
-    *,
-    extract_dir: Path,
-) -> dict[str, Path]:
-    """Safely extract only the requested PDF member paths from a zip or tar archive."""
-    wanted = set(member_paths)
-    extracted: dict[str, Path] = {}
-    low = archive_path.name.lower()
-
-    if low.endswith(".zip") or zipfile.is_zipfile(archive_path):
-        validate_pdf_zip_size(archive_path)
-        with zipfile.ZipFile(archive_path) as zf:
-            info_by_name = {info.filename: info for info in zf.infolist() if not info.is_dir()}
-            for idx, mpath in enumerate(sorted(wanted)):
-                info = info_by_name.get(mpath)
-                if info is None:
-                    continue
-                out_pdf = extract_dir / f"mem_{idx:05d}.pdf"
-                with zf.open(info, "r") as src, out_pdf.open("wb") as dst:
-                    shutil.copyfileobj(src, dst, length=1 << 20)
-                extracted[mpath] = out_pdf
-        return extracted
-
-    with tarfile.open(archive_path, "r:*") as tf:
-        members_by_name = {m.name: m for m in tf.getmembers() if m.isfile()}
-        for idx, mpath in enumerate(sorted(wanted)):
-            mem = members_by_name.get(mpath)
-            if mem is None:
-                mem = members_by_name.get(f"./{mpath}") or members_by_name.get(mpath.lstrip("./"))
-            if mem is None:
-                continue
-            src = tf.extractfile(mem)
-            if src is None:
-                continue
-            out_pdf = extract_dir / f"mem_{idx:05d}.pdf"
-            with src, out_pdf.open("wb") as dst:
-                shutil.copyfileobj(src, dst, length=1 << 20)
-            extracted[mpath] = out_pdf
-    return extracted
-
-
 def _build_chunk_parts_map(schema_catalog_path: Path | None) -> dict[str, list[str]]:
     """Index chunked ``.partNNN`` keys by logical archive base key from ``schema_catalog``."""
     if schema_catalog_path is None or not schema_catalog_path.is_file():
@@ -193,141 +301,6 @@ def _build_chunk_parts_map(schema_catalog_path: Path | None) -> dict[str, list[s
             if suffix.isdigit():
                 grouped[base].append(rk)
     return {k: sorted(v) for k, v in grouped.items()}
-
-
-def _write_checkpoint(
-    df_sum: pd.DataFrame,
-    df_tbl: pd.DataFrame,
-    *,
-    out_dir: Path,
-    summary_filename: str,
-    tables_filename: str,
-    bucket: str,
-    extractor_tool: str,
-    dpi: int,
-    max_pages: int,
-    private_enclave: bool,
-    pii_blocked_count: int,
-) -> tuple[tuple[Path, Path], tuple[Path, Path]]:
-    """Atomically write summary + table Silver Parquets and receipts."""
-    out_dir.mkdir(parents=True, exist_ok=True)
-    source_shas: dict[str, str] = {}
-    if not df_sum.empty:
-        for rk, sha in zip(
-            df_sum["source_r2_key"].astype(str),
-            df_sum["source_sha256"].astype(str),
-            strict=True,
-        ):
-            parent_key, _ = split_archive_member_key(rk)
-            clean_sha = sha.strip()
-            if parent_key and clean_sha:
-                source_shas.setdefault(parent_key, clean_sha)
-
-    silver_prefix = "silver_private/v1" if private_enclave else "silver/v1"
-    visibility = "private" if private_enclave else "public"
-    sum_silver_r2_key = f"{silver_prefix}/pdf_reports/{summary_filename}"
-    tbl_silver_r2_key = f"{silver_prefix}/pdf_reports/{tables_filename}"
-    fallback_lineage_key = f"{silver_prefix}/pdf_reports/pdf_document_summary.parquet"
-
-    source_urls = [f"r2://{bucket}/{rk}" for rk in sorted(source_shas)] or [
-        f"r2://{bucket}/{fallback_lineage_key}"
-    ]
-    extra_base: dict[str, Any] = {
-        "extractor_tool": extractor_tool,
-        "dpi": int(dpi),
-        "max_pages": int(max_pages),
-        "documents_processed": int(len(df_sum)),
-        "table_rows_extracted": int(len(df_tbl)),
-        "pii_blocked_count": int(pii_blocked_count),
-    }
-    if not source_shas:
-        extra_base["derived_from"] = [fallback_lineage_key]
-    if private_enclave:
-        extra_base["enclave_classification"] = ENCLAVE_CLASSIFICATION
-
-    parser_ver = adapter_parser_version("archive_pdf_ocr")
-    enclave_cls = ENCLAVE_CLASSIFICATION if private_enclave else None
-
-    sum_pair = write_silver_parquet(
-        df_sum,
-        out_dir / summary_filename,
-        expected_columns=PDF_DOCUMENT_SUMMARY_COLUMNS,
-        arrow_schema=PDF_DOCUMENT_SUMMARY_ARROW_SCHEMA,
-        source_urls=source_urls,
-        entity_grain="voter_aggregate",
-        raw_sha256=source_shas or None,
-        visibility=visibility,
-        adapter_id="archive_pdf_ocr",
-        parser_version=parser_ver,
-        silver_r2_key=sum_silver_r2_key,
-        enclave_classification=enclave_cls,
-        extra_meta=dict(extra_base),
-    )
-    tbl_pair = write_silver_parquet(
-        df_tbl,
-        out_dir / tables_filename,
-        expected_columns=PDF_TABLE_ROWS_COLUMNS,
-        arrow_schema=PDF_TABLE_ROWS_ARROW_SCHEMA,
-        source_urls=source_urls,
-        entity_grain="voter_aggregate",
-        raw_sha256=source_shas or None,
-        visibility=visibility,
-        adapter_id="archive_pdf_ocr",
-        parser_version=parser_ver,
-        silver_r2_key=tbl_silver_r2_key,
-        enclave_classification=enclave_cls,
-        extra_meta=dict(extra_base),
-    )
-    for _, rec_path in (sum_pair, tbl_pair):
-        rec = json.loads(rec_path.read_text(encoding="utf-8"))
-        if private_enclave:
-            rec["enclave_classification"] = ENCLAVE_CLASSIFICATION
-            rec["silver_prefix"] = "silver_private/v1"
-        rec.pop("local_path", None)
-        assert_no_private_leaks(rec, label=rec_path.name)
-        rec_path.write_text(
-            json.dumps(rec, indent=2, sort_keys=True) + "\n",
-            encoding="utf-8",
-        )
-    return sum_pair, tbl_pair
-
-
-def _merge_frames(
-    prev_sum: pd.DataFrame,
-    prev_tbl: pd.DataFrame,
-    new_sum: pd.DataFrame,
-    new_tbl: pd.DataFrame,
-) -> tuple[pd.DataFrame, pd.DataFrame]:
-    sum_parts = [d for d in (prev_sum, new_sum) if not d.empty]
-    if sum_parts:
-        m_sum = (
-            pd.concat(sum_parts, ignore_index=True)
-            .loc[:, list(PDF_DOCUMENT_SUMMARY_COLUMNS)]
-            .drop_duplicates(subset=["source_r2_key"], keep="last")
-            .sort_values("source_r2_key", kind="mergesort")
-            .reset_index(drop=True)
-        )
-    else:
-        m_sum = pd.DataFrame(columns=list(PDF_DOCUMENT_SUMMARY_COLUMNS))
-
-    new_keys = set(new_sum["source_r2_key"].astype(str)) if not new_sum.empty else set()
-    tbl_parts: list[pd.DataFrame] = []
-    if not prev_tbl.empty:
-        keep = prev_tbl.loc[~prev_tbl["source_r2_key"].astype(str).isin(new_keys)]
-        if not keep.empty:
-            tbl_parts.append(keep)
-    if not new_tbl.empty:
-        tbl_parts.append(new_tbl)
-    if tbl_parts:
-        m_tbl = (
-            pd.concat(tbl_parts, ignore_index=True)
-            .loc[:, list(PDF_TABLE_ROWS_COLUMNS)]
-            .sort_values(["source_r2_key", "page_num", "row_index"], kind="mergesort")
-            .reset_index(drop=True)
-        )
-    else:
-        m_tbl = pd.DataFrame(columns=list(PDF_TABLE_ROWS_COLUMNS))
-    return m_sum, m_tbl
 
 
 def run_archive_pdfs_ocr(
@@ -352,6 +325,9 @@ def run_archive_pdfs_ocr(
     extra_quarantine: dict[str, str] | None = None,
     eavs_data_dir: Path | None = None,
     corpora_root: Path | None = None,
+    ocr_version: str | None = None,
+    max_member_bytes: int = MAX_TAR_MEMBER_BYTES,
+    max_total_bytes: int = MAX_TAR_BUNDLE_TOTAL_BYTES,
 ) -> dict[str, Any]:
     """Run ``fast-ocr`` across archive-embedded or enclave PDFs grouped by parent archive."""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -363,65 +339,129 @@ def run_archive_pdfs_ocr(
         if resolved_engine == "fast-ocr"
         else OCR_EXTRACTOR_TOOL
     )
+    parser_ver = str(ocr_version or adapter_parser_version("archive_pdf_ocr"))
+    ckpt_path, shard_dir = archive_checkpoint_paths(out_dir, summary_filename)
 
-    sum_pq = out_dir / summary_filename
-    tbl_pq = out_dir / tables_filename
-    prev_sum = (
-        pd.read_parquet(sum_pq).loc[:, list(PDF_DOCUMENT_SUMMARY_COLUMNS)]
-        if resume and sum_pq.is_file()
-        else pd.DataFrame(columns=list(PDF_DOCUMENT_SUMMARY_COLUMNS))
-    )
-    prev_tbl = (
-        pd.read_parquet(tbl_pq).loc[:, list(PDF_TABLE_ROWS_COLUMNS)]
-        if resume and tbl_pq.is_file()
-        else pd.DataFrame(columns=list(PDF_TABLE_ROWS_COLUMNS))
-    )
-    done_keys: set[str] = (
-        set(prev_sum["source_r2_key"].astype(str)) if not prev_sum.empty else set()
-    )
+    if resume:
+        rstate = load_archive_resume_state(
+            out_dir=out_dir,
+            summary_filename=summary_filename,
+            tables_filename=tables_filename,
+            ocr_engine=extractor_tool,
+            ocr_version=parser_ver,
+            dpi=int(dpi),
+            max_pages=int(max_pages),
+            private_enclave=private_enclave,
+        )
+        completed_resume: set[ArchiveResumeKey] = rstate["completed"]
+        pii_blocked: set[str] = rstate["pii_blocked"]
+        kept_summary_keys: set[str] = rstate["kept_summary_keys"]
+        prev_sum_path: Path | None = rstate["prev_sum_path"]
+        prev_tbl_path: Path | None = rstate["prev_tbl_path"]
+        prior_sum_shards: list[Path] = rstate["prior_sum_shards"]
+        prior_tbl_shards: list[Path] = rstate["prior_tbl_shards"]
+        next_batch_idx: int = rstate["next_batch_index"]
+    else:
+        shutil.rmtree(shard_dir, ignore_errors=True)
+        ckpt_path.unlink(missing_ok=True)
+        completed_resume = set()
+        pii_blocked = set()
+        kept_summary_keys = set()
+        prev_sum_path = None
+        prev_tbl_path = None
+        prior_sum_shards = []
+        prior_tbl_shards = []
+        next_batch_idx = 1
+
+    shard_dir.mkdir(parents=True, exist_ok=True)
+    new_sum_shards: list[Path] = []
+    new_tbl_shards: list[Path] = []
+    reprocessed_keys: set[str] = set()
+    batch_shards_written = 0
     blocked_extra = dict(extra_quarantine or {})
     chunk_parts_map = _build_chunk_parts_map(schema_catalog_path)
 
-    # Group eligible rows by parent archive key.
+    # Group eligible rows by parent archive key. Run PII, ballot-image, and quarantine checks
+    # BEFORE --resume short-circuiting so newly flagged keys always evict prior public outputs.
     by_parent: dict[str, list[dict[str, Any]]] = defaultdict(list)
     skipped: list[dict[str, str]] = []
-    pii_blocked: set[str] = set()
+    evict_keys: set[str] = set()
+    pre_blocked_events: list[dict[str, Any]] = []
+    seen_input_keys: set[str] = set()
 
-    for row in sorted(
+    raw_records = sorted(
         summary_df.to_dict(orient="records"),
         key=lambda r: str(r.get("source_r2_key") or ""),
-    ):
-        rk = str(row.get("source_r2_key") or "").strip()
-        if not rk or rk in done_keys:
+    )
+    pii_flagged_keys = {
+        safe_str_field(r.get("source_r2_key")) for r in raw_records if bool(r.get("pii_flagged"))
+    }
+    for row in raw_records:
+        rk = safe_str_field(row.get("source_r2_key"))
+        if not rk or rk in seen_input_keys:
             continue
+        seen_input_keys.add(rk)
         parent_key, _ = split_archive_member_key(rk)
         if is_ballot_image_archive_key(parent_key):
+            evict_keys.add(rk)
             skipped.append({"r2_key": rk, "reason": "excluded_ballot_image_archive"})
             continue
         if not private_enclave:
-            if bool(row.get("pii_flagged")):
+            if bool(row.get("pii_flagged")) or rk in pii_flagged_keys:
                 pii_blocked.add(rk)
+                evict_keys.add(rk)
                 skipped.append({"r2_key": rk, "reason": "prior_pii_flagged"})
+                ev = doc_checkpoint_event(
+                    source_r2_key=rk,
+                    source_sha256=safe_str_field(row.get("source_sha256")),
+                    disposition="pii_blocked",
+                    reason="prior_pii_flagged",
+                )
+                ev["source_etag"] = row_etag(row)
+                pre_blocked_events.append(ev)
                 continue
             if parent_key in KNOWN_MISLABELED_MIRROR_KEYS or rk in KNOWN_MISLABELED_MIRROR_KEYS:
+                evict_keys.add(rk)
                 skipped.append({"r2_key": rk, "reason": "known_mislabeled"})
                 continue
             if parent_key in KNOWN_MANUAL_REVIEW_GATES or rk in KNOWN_MANUAL_REVIEW_GATES:
+                evict_keys.add(rk)
                 skipped.append({"r2_key": rk, "reason": "manual_review_gate"})
                 continue
             if parent_key in blocked_extra or rk in blocked_extra:
+                evict_keys.add(rk)
                 skipped.append({"r2_key": rk, "reason": "audit_quarantine"})
                 continue
+        ark = make_archive_resume_key(
+            source_r2_key=rk,
+            source_sha256=safe_str_field(row.get("source_sha256")),
+            source_etag=row_etag(row),
+            ocr_engine=extractor_tool,
+            ocr_version=parser_ver,
+            dpi=int(dpi),
+        )
+        if ark in completed_resume:
+            continue
         by_parent[parent_key].append(row)
 
-    cur_sum = prev_sum
-    cur_tbl = prev_tbl
+    if pre_blocked_events:
+        append_archive_checkpoint_events(
+            events=pre_blocked_events,
+            ckpt_path=ckpt_path,
+            batch_id=f"b{next_batch_idx:05d}",
+            ocr_engine=extractor_tool,
+            ocr_version=parser_ver,
+            dpi=int(dpi),
+        )
+        next_batch_idx += 1
+
     total_parents = len(by_parent)
     processed_docs = 0
 
     for p_idx, parent_key in enumerate(sorted(by_parent), start=1):
         assert_disk_headroom(out_dir, min_free_gib=min_free_gib)
         rows = by_parent[parent_key]
+        etag_by_key = {safe_str_field(r.get("source_r2_key")): row_etag(r) for r in rows}
         is_archive = any("::" in str(r["source_r2_key"]) for r in rows)
 
         with tempfile.TemporaryDirectory(dir=out_dir, prefix="arch_ocr_") as tmp_dir:
@@ -448,16 +488,25 @@ def run_archive_pdfs_ocr(
 
             jobs: list[PdfOcrJob] = []
             if is_archive:
-                member_rows = {
-                    split_archive_member_key(str(r["source_r2_key"]))[1]: r for r in rows
-                }
+                member_rows: dict[str, dict[str, Any]] = {}
+                for r in rows:
+                    m_rel = _normalize_member_relpath(
+                        split_archive_member_key(str(r["source_r2_key"]))[1]
+                    )
+                    member_rows.setdefault(m_rel, r)
                 ext_dir = tmp_root / "members"
                 ext_dir.mkdir(parents=True, exist_ok=True)
                 try:
                     extracted = _extract_selected_members(
-                        local_parent, list(member_rows.keys()), extract_dir=ext_dir
+                        local_parent,
+                        list(member_rows.keys()),
+                        extract_dir=ext_dir,
+                        max_member_bytes=int(max_member_bytes),
+                        max_total_bytes=int(max_total_bytes),
                     )
                 except Exception as exc:
+                    if is_archive_safety_error(exc):
+                        raise
                     for r in rows:
                         skipped.append(
                             {
@@ -479,6 +528,7 @@ def run_archive_pdfs_ocr(
                     jobs.append(_build_archive_pdf_ocr_job(row, local_parent))
 
             parent_accepted: list[tuple[pd.DataFrame, dict[str, Any]]] = []
+            parent_events: list[dict[str, Any]] = []
             for start in range(0, len(jobs), max(1, int(batch_size))):
                 chunk = jobs[start : start + max(1, int(batch_size))]
                 if resolved_engine == "fast-ocr":
@@ -545,48 +595,78 @@ def run_archive_pdfs_ocr(
                         skipped.append(
                             {"r2_key": job.source_r2_key, "reason": "pdf_ocr_pii_marker_blocked"}
                         )
+                        ev = doc_checkpoint_event(
+                            source_r2_key=job.source_r2_key,
+                            source_sha256=job.source_sha256,
+                            disposition="pii_blocked",
+                            reason="pdf_ocr_pii_marker_blocked",
+                            summary=sdict,
+                        )
+                        ev["source_etag"] = etag_by_key.get(job.source_r2_key, "")
+                        parent_events.append(ev)
                         continue
+                    pii_blocked.discard(job.source_r2_key)
                     parent_accepted.append((tdf, sdict))
+                    reprocessed_keys.add(job.source_r2_key)
+                    disp = "needs_ocr_retry" if bool(sdict.get("needs_ocr")) else "complete"
+                    ev = doc_checkpoint_event(
+                        source_r2_key=job.source_r2_key,
+                        source_sha256=job.source_sha256,
+                        disposition=disp,
+                        summary=sdict,
+                    )
+                    ev["source_etag"] = etag_by_key.get(job.source_r2_key, "")
+                    parent_events.append(ev)
                     processed_docs += 1
 
-            if parent_accepted:
-                new_sum, new_tbl = ocr_results_to_frames(parent_accepted)
-                cur_sum, cur_tbl = _merge_frames(cur_sum, cur_tbl, new_sum, new_tbl)
-                _write_checkpoint(
-                    cur_sum,
-                    cur_tbl,
-                    out_dir=out_dir,
-                    summary_filename=summary_filename,
-                    tables_filename=tables_filename,
-                    bucket=bucket,
-                    extractor_tool=extractor_tool,
+            if parent_accepted or parent_events:
+                batch_id = f"b{next_batch_idx:05d}"
+                next_batch_idx += 1
+                sum_shard, tbl_shard = append_archive_checkpoint_batch(
+                    batch_id=batch_id,
+                    parent_accepted=parent_accepted,
+                    parent_events=parent_events,
+                    shard_dir=shard_dir,
+                    ckpt_path=ckpt_path,
+                    ocr_engine=extractor_tool,
+                    ocr_version=parser_ver,
                     dpi=int(dpi),
-                    max_pages=int(max_pages),
-                    private_enclave=private_enclave,
-                    pii_blocked_count=len(pii_blocked),
                 )
+                if sum_shard is not None:
+                    new_sum_shards.append(sum_shard)
+                    batch_shards_written += 1
+                if tbl_shard is not None:
+                    new_tbl_shards.append(tbl_shard)
 
         print(
             f"[archive_pdf_ocr:{extractor_tool}] parent {p_idx}/{total_parents} "
             f"({Path(parent_key).name}) docs_done={processed_docs} "
-            f"total_sum={len(cur_sum)} total_tbl={len(cur_tbl)} skip={len(skipped)}",
+            f"shards={batch_shards_written} skip={len(skipped)}",
             flush=True,
         )
 
-    if total_parents == 0:
-        _write_checkpoint(
-            cur_sum,
-            cur_tbl,
-            out_dir=out_dir,
-            summary_filename=summary_filename,
-            tables_filename=tables_filename,
-            bucket=bucket,
-            extractor_tool=extractor_tool,
-            dpi=int(dpi),
-            max_pages=int(max_pages),
-            private_enclave=private_enclave,
-            pii_blocked_count=len(pii_blocked),
-        )
+    total_sum_rows, total_tbl_rows = finalize_archive_silver_pair(
+        out_dir=out_dir,
+        summary_filename=summary_filename,
+        tables_filename=tables_filename,
+        bucket=bucket,
+        extractor_tool=extractor_tool,
+        parser_version=parser_ver,
+        dpi=int(dpi),
+        max_pages=int(max_pages),
+        private_enclave=private_enclave,
+        pii_blocked_keys=pii_blocked,
+        evict_keys=evict_keys,
+        reprocessed_keys=reprocessed_keys,
+        prev_sum_path=prev_sum_path,
+        prev_tbl_path=prev_tbl_path,
+        prior_sum_shards=prior_sum_shards,
+        prior_tbl_shards=prior_tbl_shards,
+        new_sum_shards=new_sum_shards,
+        new_tbl_shards=new_tbl_shards,
+        kept_summary_keys=kept_summary_keys,
+        shard_dir=shard_dir,
+    )
 
     catalog = {
         "schema_version": "eavs_archive_pdf_ocr_catalog.v1",
@@ -594,13 +674,17 @@ def run_archive_pdfs_ocr(
         "bucket": bucket,
         "engine": resolved_engine,
         "extractor_tool": extractor_tool,
+        "ocr_version": parser_ver,
+        "dpi": int(dpi),
         "private_enclave": bool(private_enclave),
+        "checkpoint_file": ckpt_path.name,
         "summary": {
             "input_rows": int(len(summary_df)),
             "parents_processed": int(total_parents),
             "documents_processed_this_run": int(processed_docs),
-            "total_silver_documents": int(len(cur_sum)),
-            "total_table_rows": int(len(cur_tbl)),
+            "total_silver_documents": int(total_sum_rows),
+            "total_table_rows": int(total_tbl_rows),
+            "batch_shards_written": int(batch_shards_written),
             "skipped_count": int(len(skipped)),
             "pii_blocked_count": int(len(pii_blocked)),
         },
