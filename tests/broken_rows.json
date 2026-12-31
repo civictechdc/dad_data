@@ -57,6 +57,10 @@
     {"row": {"is_suppressed": false, "suppression_reason": "rate_total_lt_100", "ballots_cast": 20, "ballot_share": null, "county_total_ballots": 80}, "wrong": {"ballots_cast": null, "ballot_share": 0.25, "suppression_reason": null}},
     {"row": {"is_suppressed": false, "suppression_reason": null, "ballots_cast": 0, "ballot_share": 0, "county_total_ballots": 105}, "wrong": {"ballots_cast": 100, "county_total_ballots": null}}
   ],
+  "cvr_county_forensics_summary.overvotes_k11": [
+    {"row": {"top_contest_residual_votes": null, "top_contest_residual_vote_rate": null, "is_suppressed": false, "all_contests_overvotes": 11, "all_contests_undervotes": 22, "all_contests_residual_votes": 33, "all_contests_residual_vote_rate": 0.33}, "wrong": {"is_suppressed": true, "all_contests_overvotes": 0.2}},
+    {"row": {"top_contest_residual_votes": null, "top_contest_residual_vote_rate": null, "is_suppressed": true, "all_contests_overvotes": null, "all_contests_undervotes": null, "all_contests_residual_votes": null, "all_contests_residual_vote_rate": null}, "wrong": {"top_contest_residual_votes": 5, "top_contest_residual_vote_rate": 0.005, "all_contests_overvotes": 20, "all_contests_undervotes": 20, "all_contests_residual_votes": 1, "all_contests_residual_vote_rate": 0.1}}
+  ],
   "cvr_county_forensics_summary.privacy_masked_row_clean": [
     {
       "row": {"top_contest_ballots_evaluated": null, "n_contests": 2, "top_contest_residual_votes": null, "top_contest_residual_vote_rate": null, "writein_votes": null, "cvr_vs_official_ratio": null, "official_benchmark_votes": null, "benchmark_eavs_turnout_tot": null, "reconciliation_grade": null, "reconciled_vs_official": false, "all_contests_ballot_evaluations": null, "all_contests_undervotes": null, "all_contests_overvotes": null, "all_contests_residual_votes": null, "all_contests_residual_vote_rate": null},
@@ -88,6 +92,10 @@
   "dim_state.dim-state-has-county-admin-consistency": [
     {"row": {"admin_authority_grain": "municipality", "has_county_election_admin": false}, "wrong": {"admin_authority_grain": "county", "has_county_election_admin": true}}
   ],
+  "dim_vcu_jurisdiction.valid_office_codes_and_years": [
+    {"row": {"fips_10_digit": "0900100001", "reporting_years_csv": "2018", "first_eavs_year": 2018}, "wrong": {"fips_10_digit": "09175", "reporting_years_csv": "", "first_eavs_year": null}},
+    {"row": {"fips_10_digit": null, "reporting_years_csv": null, "first_eavs_year": null}, "wrong": {"fips_10_digit": "", "reporting_years_csv": "2018"}}
+  ],
   "dim_vcu_jurisdiction.dim-vcu-multi-county-flag-consistency": [
     {"row": {"county_fips_2022": null, "geo_resolution": "multi_county", "is_multi_county_vcu": true}, "wrong": {"county_fips_2022": "multi_county", "geo_resolution": "other", "is_multi_county_vcu": false}}
   ],
@@ -98,7 +106,7 @@
     {"row": {"first_eavs_year": 2004, "last_eavs_year": 2004, "reporting_years_csv": "2004"}, "wrong": {"first_eavs_year": -1, "last_eavs_year": -1, "reporting_years_csv": "other"}}
   ],
   "federal_voting_judges_summary.fjc_judge_counts_fit": [
-    {"row": {"has_fjc_district_bench_row": true, "district_active_judge_count": 8, "district_senior_judge_count": 4, "district_total_serving_judge_count": 12, "fjc_voting_cases_filed_count": 3, "fjc_voting_cases_terminated_count": 2}, "wrong": {"has_fjc_district_bench_row": false, "district_active_judge_count": 7, "district_senior_judge_count": 5, "district_total_serving_judge_count": 11, "fjc_voting_cases_filed_count": 1, "fjc_voting_cases_terminated_count": 4}}
+    {"row": {"has_fjc_district_bench_row": true, "district_active_judge_count": 8, "district_senior_judge_count": 4, "district_total_serving_judge_count": 12, "fjc_voting_cases_filed_count": 3, "fjc_voting_cases_terminated_count": 2, "purcell_fjc_case_count": 1}, "wrong": {"has_fjc_district_bench_row": false, "district_active_judge_count": 7, "district_senior_judge_count": 5, "district_total_serving_judge_count": 11, "fjc_voting_cases_filed_count": 1, "fjc_voting_cases_terminated_count": 4, "purcell_fjc_case_count": 4}}
   ],
   "federal_voting_judges_summary.fjc_party_shares_fit": [
     {"row": {"district_active_dem_appointed_share": 0.6, "district_active_rep_appointed_share": 0.4, "circuit_active_dem_appointed_share": 0.5, "circuit_active_rep_appointed_share": 0.5}, "wrong": {"district_active_dem_appointed_share": 0.8, "district_active_rep_appointed_share": 0.8, "circuit_active_dem_appointed_share": 0.8, "circuit_active_rep_appointed_share": 0.8}}
@@ -110,7 +118,7 @@
     {"row": {"arrival_share_by_t7": 0.4, "arrival_share_by_t3": 0.7, "arrival_share_by_t1": 0.9, "arrival_share_by_t0": 1}, "wrong": {"arrival_share_by_t7": 0.95, "arrival_share_by_t1": 0.5, "arrival_share_by_t0": 0.8}}
   ],
   "mail_lifecycle_funnel_7state.ballot_level_panel_k11_clean": [
-    {"row": {"source_granularity": "ballot_level_panel", "stage_1_requested": 100, "stage_2_issued": 100, "stage_3_mailed": 100, "stage_4_returned": 80, "stage_5_flagged_defect": 15, "stage_6_cured_or_substituted": 12, "stage_6a_cured_accepted": 12, "stage_6b_substituted_in_person": 0, "stage_7_counted": 68, "stage_8_rejected_total": 12, "attrition_undeliverable": 0, "attrition_spoiled_or_cancelled": 0, "attrition_unreturned_outstanding": 20, "rej_postal_late": 12, "rej_signature_mismatch": 0, "rej_signature_missing": 0, "rej_envelope_objective": 0, "rej_other_admin": 0, "arrival_curve_n": 80, "arrival_share_by_t7": 0.25, "arrival_share_by_t3": 0.5, "arrival_share_by_t1": 0.75, "arrival_share_by_t0": 0.75, "arrival_share_post_t0": 0.25}, "wrong": {"stage_4_returned": 5, "stage_8_rejected_total": 3, "rej_postal_late": 2, "arrival_curve_n": 9, "arrival_share_post_t0": 0.0125}}
+    {"row": {"State_Abbr": "NC", "source_dataset_id": "nc_absentee_fixture", "excluded_dropbox_returns": 0, "excluded_uocava_returns": 0, "source_granularity": "ballot_level_panel", "stage_1_requested": 100, "stage_2_issued": 100, "stage_3_mailed": 100, "stage_4_returned": 80, "stage_5_flagged_defect": 32, "stage_6_cured_or_substituted": 12, "stage_6a_cured_accepted": 12, "stage_6b_substituted_in_person": 0, "stage_7_counted": 60, "stage_8_rejected_total": 20, "attrition_undeliverable": 0, "attrition_spoiled_or_cancelled": 0, "attrition_unreturned_outstanding": 20, "rej_postal_late": 20, "rej_signature_mismatch": 0, "rej_signature_missing": 0, "rej_envelope_objective": 0, "rej_other_admin": 0, "arrival_curve_n": 80, "arrival_share_by_t7": 0.25, "arrival_share_by_t3": 0.5, "arrival_share_by_t1": 0.75, "arrival_share_by_t0": 0.75, "arrival_share_post_t0": 0.25}, "wrong": {"stage_4_returned": 5, "stage_8_rejected_total": 3, "rej_postal_late": 15, "arrival_curve_n": 9, "arrival_share_post_t0": 0.0125, "stage_6b_substituted_in_person": 15, "stage_5_flagged_defect": 34}}
   ],
   "mail_lifecycle_funnel_7state.counted_rate_of_returned:fits_counts": [
     {"row": {"stage_4_returned": 1, "stage_7_counted": 1, "counted_rate_of_returned": 1.0}, "wrong": {"stage_4_returned": 3, "stage_7_counted": -1, "counted_rate_of_returned": 2.0}}
@@ -497,6 +505,10 @@
   ],
   "mart_7_equity_disability_tribal_litigation.same_eligible_voters": [
     {"row": {"county_cvap_5yr_est": 50000.0, "tribal_total_cvap_est": 49000.0}, "wrong": {"county_cvap_5yr_est": 70000.0}}
+  ],
+  "mart_8_cd_rollups_cvr_forensics.overvotes_k11": [
+    {"row": {"is_suppressed": false, "cvr_overvotes": 11, "cvr_undervotes": 22, "cvr_residual_votes": 33, "cvr_residual_vote_rate": 0.33}, "wrong": {"is_suppressed": true, "cvr_overvotes": 0.2}},
+    {"row": {"is_suppressed": true, "cvr_overvotes": null, "cvr_undervotes": null, "cvr_residual_votes": null, "cvr_residual_vote_rate": null}, "wrong": {"cvr_overvotes": 20, "cvr_undervotes": 20, "cvr_residual_votes": 1, "cvr_residual_vote_rate": 0.1}}
   ],
   "mart_8_cd_rollups_cvr_forensics.cvr_residual_vote_rate:fits_counts": [
     {"row": {"cvr_ballot_contest_evaluations": 8046.0, "cvr_residual_votes": 353.0, "cvr_residual_vote_rate": 0.04387273179219488}, "wrong": {"cvr_ballot_contest_evaluations": 1.0, "cvr_residual_votes": 0.0, "cvr_residual_vote_rate": 0.0}}

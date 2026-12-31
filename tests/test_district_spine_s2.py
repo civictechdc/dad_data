@@ -319,8 +319,17 @@ def test_negative_controls_zero_denom_contradictions_and_mart8_invariants() -> N
             cvr_ballot_contest_evaluations DOUBLE, cvr_undervotes DOUBLE, cvr_overvotes DOUBLE,
             cvr_residual_votes DOUBLE, cvr_residual_vote_rate DOUBLE,
             cvr_rcv_ballots_cast DOUBLE, cvr_rcv_exhausted_ballots DOUBLE,
-            cvr_rcv_exhaustion_rate DOUBLE, cvr_sources VARCHAR, cvr_contest_scope VARCHAR
+            cvr_rcv_exhaustion_rate DOUBLE, cvr_sources VARCHAR, cvr_contest_scope VARCHAR,
+            has_hidden_overvotes BOOLEAN
         );
+    """)
+    con.execute("""
+        INSERT INTO district_ballot_records
+          ("Year", congress, cd_geoid, metric_name, cvr_sources, cvr_undervotes,
+           cvr_overvotes, cvr_residual_votes, cvr_ballot_contest_evaluations, cvr_residual_vote_rate)
+        SELECT 2024, 119, cd, 'cvr_forensics_only', 'fixture', 100, n, 100+n, 1000, (100+n)/1000
+        FROM (VALUES ('5501', 0), ('5502', 0.2), ('5503', 10), ('5504', 10.8),
+                     ('5505', 11)) t(cd, n)
     """)
     con.execute(f"CREATE TABLE mart_8 AS {_duck_sql('mart_8_cd_rollups_cvr_forensics')}")
 
@@ -359,3 +368,7 @@ def test_negative_controls_zero_denom_contradictions_and_mart8_invariants() -> N
     assert 0.0 <= low_3 <= est_3 <= high_3 <= 1.0
     assert width_3 == pytest.approx(high_3 - low_3, abs=1e-9)
     assert n_tot_3 == n_un_3 + n_sp_3 == 2
+    assert con.sql("""
+        SELECT cvr_overvotes, cvr_undervotes, is_suppressed FROM mart_8
+        WHERE has_cvr_forensics ORDER BY cd_geoid
+    """).fetchall() == [(0, 100, False), *[(None, None, True)] * 3, (11, 100, False)]

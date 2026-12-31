@@ -11,6 +11,8 @@ WITH base AS (
          suppression_kind, panel_only_dimension, gold_overlap_guard
   FROM ut_nvra_panel_k11_rollup
   WHERE gold_overlap_guard = 'do_not_union_with_ut_nvra_monthly'
+    -- Keep upstream masks (NULL), but a zero cannot protect a hidden positive count.
+    AND (panel_removal_records > 0 OR (k_suppressed AND panel_removal_records IS NULL))
 ), ranked AS (
   SELECT *,
          count(*) OVER (PARTITION BY "Year", "State_Abbr", county_fips_2022, snapshot_date) AS month_cells,

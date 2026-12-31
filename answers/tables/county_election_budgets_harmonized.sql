@@ -96,7 +96,9 @@ WITH general AS (
                 THEN 'clerk_elections_bundled' ELSE s.coa_scope_grade END AS coa_scope_grade,
            coalesce(s.tier, budget_tier(s.coa_scope_grade, s.source_system, s."State_Abbr")) AS tier,
            -- Both studies put New York City's five counties under Manhattan.
-           coalesce(s.flag, CASE WHEN s.source_system LIKE 'mohr%' AND s.county_fips_2022 = '36061' THEN 'nyc_five_borough_consolidated' END) AS flag)
+           -- Retain signed net credits and any more specific source warning.
+           coalesce(s.flag, CASE WHEN s.total < 0 THEN 'negative_net_spend'
+                                 WHEN s.source_system LIKE 'mohr%' AND s.county_fips_2022 = '36061' THEN 'nyc_five_borough_consolidated' END) AS flag)
   FROM sources s
   JOIN dim_county_2022 d ON d.county_fips_2022 = s.county_fips_2022
 ), disagreements AS (
@@ -148,7 +150,7 @@ WITH general AS (
   SELECT r.*, v.active, v.registration_anomaly IS TRUE OR (v.active < v.turnout) IS TRUE AS is_odd, b.ballots,
          can_lead AND row_number() OVER (PARTITION BY r."Year", r.county_fips_2022, r.can_lead ORDER BY
            budget_rank(r.source_system, r.cost_class), r.spend_basis <> 'actual_expenditure', r.source_system) = 1 AS is_preferred,
-         code(r.flag) IN ('cross_source_gt10x_outlier', 'mi_partial_unit_panel', 'non_filer_audit_missing',
+         (r.total < 0) IS TRUE OR code(r.flag) IN ('cross_source_gt10x_outlier', 'mi_partial_unit_panel', 'non_filer_audit_missing',
            'boe_unreported_or_bundled', 'mohr_opcap_duplicate_conflict', 'wa_election_fund_left_out') IS TRUE AS is_excluded
   FROM ranked r
   LEFT JOIN (SELECT max("Year") AS last_survey FROM voters) l ON true

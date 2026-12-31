@@ -1,7 +1,7 @@
 # Quality & Publish Pod Brief (`docs/context/quality-publish.md`)
 
 - **Owned paths:** `publish.py`, `publish_gates.py`, `publish_catalog.py`, `publish_changes.py`, `publisher_discovery.py`, `catalog_links.py`, `catalog.json`, `publishers.json`, `eavs-clc.discovery.json`, `eavs-clc.policy_grant.json`, `sources/survey_*` (`114` files), `answers/assets/**`, `tests/test_publish.py`, `tests/test_publish_cas.py`, `tests/test_publisher_discovery.py`, `tests/test_publish_gates.py`, `tests/test_catalog_links.py`, `tests/test_midterm_votes.py`, `tests/test_wave_s2s3_stitch.py`, `tests/test_survey_rules.py`, `tests/test_survey_136_138.py`, `tests/test_odd_survey_numbers.py`, `tests/test_corrections.py`, `tests/test_ways_of_voting.py`, `tests/test_survey_shifted_parts.py`, `tests/test_survey_put_right.py`, `tests/test_survey_office_comments.py`, `tests/test_wrong_rows.py`, `tests/test_survey_oom_parity.py`, `tests/test_survey_oom_twins.py`, `tests/test_survey_odd_offices_oom.py`, `tests/broken_rows.json`
-- **Last verified commit:** `bb17a02a` (2026-12-29)
+- **Last verified commit:** `e6842c60` (2026-12-31)
 - **Expert pod:** `expert-quality-publish`
 - **Related briefs:** [INDEX.md](INDEX.md) · [TRADEOFFS.md](TRADEOFFS.md) · [answers.md](answers.md) · [ingestion.md](ingestion.md) · [site.md](site.md) · [devops-infra.md](devops-infra.md)
 
@@ -27,6 +27,8 @@ DocSpec and the site build both read the corrections and evidence in `answers/as
 
 ## Invariants & Gotchas
 
+- `sources/survey_comments.json` and `answers/tables/survey_office_comments.sql` skip a bare `NULL` regardless of case or surrounding whitespace. Preserve prose containing the word and keep the existing `survey_public_text` cleanup.
+- `sources/survey_place_codes.sql` routes South Dakota’s filed code `46113` for 2004–2014 through the Shannon County entry in `answers/assets/historical_geo_overrides.csv`. `eavs_geo_bridge` keeps the filed `FIPSCode` and uses `46102` for the modern county. `tests/test_geography_v2.py` checks both against the asset.
 - **Never bypass `whole_answer` or alter live pointer paths:** DDK's default HTTP reader truncates at 8 MiB; `dad.spicygov.ai` and `vote.civictechdc.org` depend on `catalog.json`'s exact `pointer_key` and `release_prefix` ([TRADEOFFS.md](TRADEOFFS.md) §4).
 - **Optimistic concurrency, rehearsal prefix & explicit authorization:** Pointer swaps fail closed on ETag mismatch — re-read live state before retrying, rehearse first with `R2_BUCKET_NAME=dad-spicygov` (default `"rehearsal"` hashes `s3://rehearsal` into `release_id`, producing a different lockfile than `--publish`), verify `0` `rehearsal` leaks in `out/release/`, and never run `--publish` or `--restore` without explicit authorization. Live release `1ec2addd...` (`06adff01`, replacing `0580d931...`, `111` datasets, `40` new Parquets) shipped all `28` Wave 2/3 mirrors and `#185` plain-English copy; watch `urn:ddk:publisher:discovery` headroom (`481,856 / 524,288` B = `91.9%` of the 512 KiB D1 viewer cap).
 - **Cross-pod blast radius of `answers/assets/**`:** Edits to `corrections.csv`, `upstream_errata.csv`, `check_tests.csv`, or `state_files.csv` also trigger `.github/workflows/site.yml` (copied into `site/dist/data/`).

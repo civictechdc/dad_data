@@ -2,7 +2,11 @@
 -- about. `survey_comment_topics` says which numbers belong to which questions, since the numbering changes over the years.
 -- The comments are always on the right of a join. On the left, DocSpec gathers them in memory again at each join, and
 -- their size multiplies until the build runs out.
-WITH RECURSIVE topics AS (
+-- Older extracts can still contain a bare missing-value token. Exclude it before
+-- resolving ownership so it cannot block the move of a substantive comment.
+WITH RECURSIVE valid_comments AS (
+  SELECT * FROM survey_comments WHERE NOT regexp_like(comment, '^\s*null\s*$', 'i')
+), topics AS (
   SELECT *, '^(' || replace(replace(numbers, '*', '.*'), ';', '|') || ')$' AS pattern FROM survey_comment_topics
 ), places AS (
   SELECT eavs_row_id, "Year", "State_Abbr", "Jurisdiction_Name", canonical_geo_id, county_fips_2022,
@@ -46,7 +50,7 @@ WITH RECURSIVE topics AS (
   ) n
   WHERE same_name = 1
 ), names AS (
-  SELECT "Year", survey_code, max(office_name) AS office_name FROM survey_comments GROUP BY "Year", survey_code
+  SELECT "Year", survey_code, max(office_name) AS office_name FROM valid_comments GROUP BY "Year", survey_code
 ), offices AS (
   -- Each office that wrote a comment, with its row in the survey table: by its code, or (for 2012 WI wards)
   -- by unique parent town name, or else by its unique NA name.
@@ -102,7 +106,7 @@ WITH RECURSIVE topics AS (
         LEFT JOIN offices dst ON dst.eavs_row_id = m.eavs_row_id
         WHERE m.words IS NOT NULL AND m.filed_on IS NOT NULL
       ) w
-      JOIN survey_comments c ON c."Year" = w."Year" AND c.survey_code = w.filed_code AND c.questions = w.questions
+      JOIN valid_comments c ON c."Year" = w."Year" AND c.survey_code = w.filed_code AND c.questions = w.questions
         AND survey_comment_key(c.comment) = w.letters
       WHERE w.own_code IS NOT NULL AND w.own_code <> c.survey_code
       GROUP BY c."Year", c.survey_code, c.questions
@@ -116,7 +120,7 @@ WITH RECURSIVE topics AS (
   SELECT s."Year", s.survey_code, s.questions
   FROM strayed s
   LEFT JOIN strayed onward ON onward."Year" = s."Year" AND onward.survey_code = s.own_code AND onward.questions = s.questions
-  JOIN (SELECT "Year", survey_code, questions FROM survey_comments) own
+  JOIN (SELECT "Year", survey_code, questions FROM valid_comments) own
     ON own."Year" = s."Year" AND own.survey_code = s.own_code AND own.questions = s.questions
   WHERE onward.survey_code IS NULL
   UNION ALL
@@ -135,7 +139,7 @@ WITH RECURSIVE topics AS (
               ELSE coalesce(m.own_office_name, 'Office ' || m.own_code) END AS office_name,
          c.comment
   FROM offices o JOIN (
-    moved m RIGHT JOIN survey_comments c ON m."Year" = c."Year" AND m.survey_code = c.survey_code AND m.questions = c.questions
+    moved m RIGHT JOIN valid_comments c ON m."Year" = c."Year" AND m.survey_code = c.survey_code AND m.questions = c.questions
   ) ON o."Year" = c."Year" AND o.survey_code = c.survey_code
 ), judged AS (
   SELECT eavs_row_id, question, 1 AS marked, 0 AS unanswered FROM survey_inconsistent_numbers WHERE eavs_row_id IS NOT NULL

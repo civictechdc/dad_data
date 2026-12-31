@@ -1,7 +1,7 @@
 # Tools & Silver Intake Pod Brief (`docs/context/tools.md`)
 
 - **Owned paths:** `tools/**` (`r2_silver_intake`, `panel_k11_rollups`, `voter_panel_partner_kit`, `nc_mail_arrival`, `survey_error_evidence`, `wait_time_poller`)
-- **Last verified commit:** `bb17a02a` (2026-12-29)
+- **Last verified commit:** `e6842c60` (2026-12-31)
 - **Expert pod:** `expert-silver-tools`
 - **Related briefs:** [INDEX.md](INDEX.md) · [TRADEOFFS.md](TRADEOFFS.md) · [site.md](site.md) · [eavs-upstream.md](eavs-upstream.md) · [devops-infra.md](devops-infra.md) · [r2-corpora.md](r2-corpora.md)
 
@@ -38,6 +38,7 @@
 
 ## Invariants & Gotchas
 
+- For cast vote records, `tools/r2_silver_intake/r2_silver_intake/cli/silver_gold_rollup_cvr.py:_finalize_cvr_tables` hides positive overvotes below 11 together with undervotes. Mask small residual sums and their rates too. `tools/r2_silver_intake/r2_silver_intake/cli/silver_gold_rollup_guards.py:_forensics_privacy_errors` checks residuals for both the top contest and all contests when overvotes are hidden. It rejects small counts, rates without counts and exposed subtraction partners. See `tests/test_silver_gold_rollup_guards.py` in the intake tool.
 - **Cross-pod contract:** `wait_time_poller` imports `site/src/normalize.ts` (`933L`), `site/src/tenex-text.ts:sanitizeTenexText`, and `site/src/data/feeds.json` (`expert-site` owns all three); edit them in `site/`, never fork copies into `tools/`.
 - **Worker not deployed:** `wrangler.jsonc` holds `PLACEHOLDER_D1_DATABASE_ID`; `POST /canary` fails closed (`503`) without `MANUAL_CANARY_TOKEN`, and Free tier caps at 10 staging feeds (`free_staging_canary`).
 - **Privacy & `k >= 11` disclosure non-negotiables:**

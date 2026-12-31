@@ -22,17 +22,28 @@ WITH rates AS (
          CASE WHEN is_exact THEN share(other_votes, votes + other_votes) END AS precinct_spine_nongeo_vote_share,
          CASE WHEN is_exact THEN adults END AS precinct_spine_block_vap_2020,
          CASE WHEN is_exact THEN share(small_precincts, precincts) END AS precinct_spine_das_small_area_share,
-         race_vintage AS precinct_spine_race_taxonomy_vintage, qa_status AS precinct_spine_qa_status
+         race_vintage AS precinct_spine_race_taxonomy_vintage, qa_status AS precinct_spine_qa_status, false AS has_hidden_overvotes
   FROM rates
   UNION ALL
   SELECT b."Year", b.congress, b.cd_geoid, s."State_Abbr", metric_name, aggregation_mode, weight_basis, n_counties_total, n_unsplit_counties, n_split_counties,
          exact_share, has_split_counties, requires_manski_bounds, NULL, NULL, NULL, NULL, NULL, NULL, NULL, cd_aggregation_grain, NULL, NULL,
          cvr_ballot_contest_evaluations, cvr_undervotes, cvr_overvotes, cvr_residual_votes, cvr_residual_vote_rate, cvr_observed_vap_share,
-         cvr_rcv_ballots_cast, cvr_rcv_exhausted_ballots, cvr_rcv_exhaustion_rate, cvr_sources, cvr_contest_scope, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
+         cvr_rcv_ballots_cast, cvr_rcv_exhausted_ballots, cvr_rcv_exhaustion_rate, cvr_sources, cvr_contest_scope, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, has_hidden_overvotes
   FROM district_ballot_records b
   JOIN dim_state s ON s.state_fips = left(b.cd_geoid, 2)
+),
+protected AS (
+  -- Apply the threshold after apportionment too. A fraction of one vote
+  -- is still a disclosure. Never publish just one side of the decomposition.
+  SELECT * EXCEPT (has_hidden_overvotes), has_hidden_overvotes IS TRUE OR (cvr_overvotes > 0 AND cvr_overvotes < 11) IS TRUE AS is_suppressed
+  FROM rows
 )
 -- The 118th Congress was elected in 2022, the 119th in 2024 and the 120th in 2026.
-SELECT *, cvr_sources IS NOT NULL AS has_cvr_forensics, congress >= 118 AND "Year" < 2 * congress + 1786 AS is_retrojected_boundary,
+SELECT * REPLACE (
+         CASE WHEN NOT is_suppressed THEN cvr_overvotes END AS cvr_overvotes,
+         CASE WHEN NOT is_suppressed THEN cvr_undervotes END AS cvr_undervotes,
+         CASE WHEN NOT is_suppressed OR cvr_residual_votes >= 11 THEN cvr_residual_votes END AS cvr_residual_votes,
+         CASE WHEN NOT is_suppressed OR cvr_residual_votes >= 11 THEN cvr_residual_vote_rate END AS cvr_residual_vote_rate
+       ), cvr_sources IS NOT NULL AS has_cvr_forensics, congress >= 118 AND "Year" < 2 * congress + 1786 AS is_retrojected_boundary,
        congress >= 118 AND "Year" BETWEEN 2 * congress + 1786 AND 2 * congress + 1787 AS is_active_congress_boundary
-FROM rows
+FROM protected

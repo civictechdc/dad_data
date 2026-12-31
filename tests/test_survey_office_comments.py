@@ -457,6 +457,9 @@ def keeps_comment(words: str | None) -> bool:
     [
         (None, False),
         ("N/A", False),
+        ("NULL", False),
+        ("  nUlL\t", False),
+        ("Null votes were reviewed.", True),
         ("DNA", False),
         ("none", False),
         ("No comments needed.", False),
@@ -629,3 +632,13 @@ def test_every_topic_names_numbers_that_the_survey_table_has_and_no_question_has
                     if first <= yr <= last and comment_col == col
                 ]
                 assert len(hits) == 1, f"{yr} {col}: {hits}"
+
+
+def test_old_comment_extract_skips_only_bare_null():
+    con = table(
+        (2018, "0608100000", "C3", "Office", " NuLl\t"),
+        (2018, "0608100000", "C4", "Office", "The report says NULL."),
+    )
+    assert con.sql("SELECT comment FROM survey_office_comments").fetchall() == [
+        ("The report says NULL.",)
+    ]

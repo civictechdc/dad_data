@@ -46,7 +46,7 @@ def _setup_empty_mail_sources(con: duckdb.DuckDBPyConnection) -> None:
           is_returned BOOLEAN, is_flagged BOOLEAN, is_cured BOOLEAN, is_substituted BOOLEAN,
           is_counted BOOLEAN, is_rejected BOOLEAN, is_undeliverable BOOLEAN, is_spoiled BOOLEAN,
           is_outstanding BOOLEAN, is_excluded_dropbox BOOLEAN, is_excluded_uocava BOOLEAN,
-          defect VARCHAR, days BIGINT, days_out DOUBLE
+          defect VARCHAR, days BIGINT, days_out DOUBLE, is_all_suppressed BOOLEAN
         );
         CREATE TABLE jurisdictions (
           eavs_row_id VARCHAR, "Year" BIGINT, "State_Abbr" VARCHAR, "FIPSCode" VARCHAR,
@@ -132,6 +132,15 @@ def test_nc_ballot_level_panel_k11_primary_and_complementary() -> None:
           (2024, '2024-11-05', '37019', 'BURKE', 'domestic_mail',
            500.0, 450.0, 200.0, 20.0, 0.0, 0.0, 180.0, 17.0, 60.0, 60.0,
            17.0, 0.0, 0.0, 0.0, 0.0, 200, 0.2, 0.5, 0.8, 0.9, 0.1, 4.0),
+          -- The same internally consistent row exposes attrition 5, unresolved flags 2
+          -- and post-election arrivals minus late rejections 5.
+          (2024, '2024-11-05', '37023', 'TEST', 'domestic_mail',
+           100.0, 100.0, 80.0, 30.0, 13.0, 15.0, 65.0, 15.0, 2.0, 1.0,
+           15.0, 0.0, 0.0, 0.0, 0.0, 80, 0.15, 0.30, 0.50, 0.75, 0.25, 4.0),
+          -- Only the flagged - rejected gap is small (20 - 15 = 5).
+          (2024, '2024-11-05', '37025', 'TEST', 'domestic_mail',
+           100.0, 100.0, 80.0, 20.0, 0.0, 0.0, 65.0, 15.0, 0.0, 0.0,
+           15.0, 0.0, 0.0, 0.0, 0.0, 80, 0.15, 0.30, 0.50, 0.75, 0.25, 4.0),
           -- 37021: small implied rej_other_admin = 20 - 15 = 5 (with raw rej_other_admin=0) hides all rej_* and by_t0/after_t0
           (2024, '2024-11-05', '37021', 'CABARRUS', 'domestic_mail',
            500.0, 450.0, 200.0, 20.0, 0.0, 0.0, 180.0, 20.0, 60.0, 60.0,
@@ -168,12 +177,49 @@ def test_nc_ballot_level_panel_k11_primary_and_complementary() -> None:
     )
     assert not stage4_prop.get("required")
 
-    # 37001 keeps counts and true zero intact.
+    # The true zero stays visible. The flagged total would reveal 40 - 15 - 20 = 5.
     ok = rows["37001"]
     assert ok["stage_4_returned"] == 700
+    assert ok["stage_5_flagged_defect"] is None
     assert ok["stage_6b_substituted_in_person"] == 0
     assert ok["rej_signature_mismatch"] == 0
     assert ok["attrition_unreturned_outstanding"] == 100
+
+    review = rows["37023"]
+    assert review["stage_4_returned"] == 80
+    assert review["stage_7_counted"] == 65
+    assert review["stage_8_rejected_total"] == 15
+    for field in (
+        "stage_6b_substituted_in_person",
+        "stage_6_cured_or_substituted",
+        "stage_5_flagged_defect",
+        "cure_resolution_rate",
+        "rej_postal_late",
+        "arrival_share_by_t0",
+        "arrival_share_post_t0",
+        "postal_late_share_of_returned",
+        "attrition_undeliverable",
+        "attrition_spoiled_or_cancelled",
+        "attrition_unreturned_outstanding",
+    ):
+        assert review[field] is None, field
+    assert review["arrival_share_by_t1"] == 0.5
+    assert rows["37025"]["stage_5_flagged_defect"] is None
+
+    # Check each subtraction independently on both disclosure classes.
+    rule = _sql_rule("mail_lifecycle_funnel_7state", "ballot_level_panel_k11_clean")
+    for kind, state in [("ballot_level_panel", "NC"), ("county_k11_aggregate", "NV")]:
+        for mutation in (
+            "15 AS stage_6b_substituted_in_person",
+            "30 AS stage_5_flagged_defect, 13 AS stage_6a_cured_accepted",
+            "20 AS stage_5_flagged_defect",
+            "15 AS rej_postal_late, 0.25 AS arrival_share_post_t0",
+            "15 AS rej_postal_late, 0.75 AS arrival_share_by_t0",
+            "75 AS stage_7_counted",
+        ):
+            bad = f"""(SELECT * REPLACE ('{state}' AS "State_Abbr", '{kind}' AS source_granularity,
+                    {mutation}) FROM mail_lifecycle_funnel_7state WHERE county_fips_2022='37023')"""
+            assert con.execute(rule.replace("${object}", bad)).fetchone() == (1,), (kind, mutation)
 
     # 37003 & 37005 hide the outcome triad and derived shares together.
     for fips in ("37003", "37005"):
@@ -250,6 +296,7 @@ def test_ut_nvra_panel_cohorts_complementary_county_month_suppression() -> None:
     con.execute(
         """
         CREATE TABLE ut_nvra_panel_k11_rollup AS SELECT * FROM (VALUES
+          (2026, 'UT', '49003', '2026-02-01', 'zero', 0, false, 'none', 'dim', 'do_not_union_with_ut_nvra_monthly'),
           -- 2-cell county-month with 1 suppressed row -> both suppressed
           (2026, 'UT', '49003', '2026-02-01', 'voters_removed_private', 5, true, 'k11_suppressed', 'dim', 'do_not_union_with_ut_nvra_monthly'),
           (2026, 'UT', '49003', '2026-02-01', 'voters_removed_public', 16, false, 'none', 'dim', 'do_not_union_with_ut_nvra_monthly'),
@@ -284,6 +331,7 @@ def test_ut_nvra_panel_cohorts_complementary_county_month_suppression() -> None:
         )
         for r in con.sql("SELECT * FROM ut_nvra_panel_cohorts").to_arrow_table().to_pylist()
     }
+    assert ("49003", "zero") not in by_key
     assert by_key[("49003", "voters_removed_private")] == (None, True, "k11_suppressed")
     assert by_key[("49003", "voters_removed_public")] == (None, True, "k11_suppressed")
     assert by_key[("49005", "a")] == (50, False, "none")
@@ -438,6 +486,15 @@ def test_dim_vcu_jurisdiction_fips_10_digit_parity_with_town_offices() -> None:
         CREATE TABLE dim_county_2022 AS SELECT * FROM (VALUES ('23029'), ('33011'), ('33007')) t(county_fips_2022);
         """
     )
+    con.execute("""
+        INSERT INTO dim_state VALUES ('WI', '55'), ('MI', '26'), ('CT', '09');
+        INSERT INTO mi_spending VALUES ('1', 'Town', '26001', 'town');
+        INSERT INTO jurisdictions ("Year","State_Abbr",eavs_row_id,canonical_geo_id,
+                                  "FIPSCode","Jurisdiction_Name",geo_resolution) VALUES
+          (2004,'WI','a','WI_09175','09175','Town A','municipality_single_county'),
+          (2004,'ME','b','ME_OVERSEAS','23','Overseas','statewide'),
+          (2004,'CT','c','CT_TOWN','0900100001','Town C','municipality_single_county');
+    """)
     con.execute(
         f"CREATE TABLE dim_vcu_jurisdiction AS {_duck_sql('dim_vcu_jurisdiction').replace('first_value(', 'first(')}"
     )
@@ -450,6 +507,16 @@ def test_dim_vcu_jurisdiction_fips_10_digit_parity_with_town_offices() -> None:
         """
     ).fetchone()
     assert unmatched == (0,)
+    assert con.execute("""
+        SELECT canonical_geo_id, fips_10_digit, reporting_years_csv FROM dim_vcu_jurisdiction
+        WHERE canonical_geo_id IN ('CT_TOWN','WI_09175','ME_OVERSEAS','MI_COA_MI-1')
+        ORDER BY canonical_geo_id
+    """).fetchall() == [
+        ("CT_TOWN", "0900100001", "2004"),
+        ("ME_OVERSEAS", None, "2004"),
+        ("MI_COA_MI-1", None, None),
+        ("WI_09175", None, "2004"),
+    ]
 
 
 def test_county_totals_normalizes_sd_46113_to_46102() -> None:

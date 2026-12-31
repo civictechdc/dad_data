@@ -2,7 +2,12 @@
 -- their names, since the survey has only half of their code. Every other office has its code: ten digits, with five zeros at
 -- the end for a whole county.
 WITH named AS (
-  SELECT office.eavs_row_id, office."Year", office."State_Abbr", office."FIPSCode", upper(office."Jurisdiction_Name") AS name,
+  SELECT office.eavs_row_id, office."Year", office."State_Abbr", office."FIPSCode",
+         -- Shannon County became Oglala Lakota in 2015. Match the historical override
+         -- by legacy code even if the office label differs. Preserve the filed code.
+         CASE WHEN office."State_Abbr" = 'SD' AND office."Year" BETWEEN 2004 AND 2014
+                   AND office."FIPSCode" IN ('46113', '4611300000') THEN 'SHANNON COUNTY'
+              ELSE upper(office."Jurisdiction_Name") END AS name,
          -- "TOWN OF STETTIN - MARATHON COUNTY", or only "MARATHON COUNTY" in 2010.
          CASE WHEN office."State_Abbr" = 'WI' THEN regexp_replace(upper(office."Jurisdiction_Name"), '^.* - ', '') END AS wisconsin_county
   FROM survey_offices office
