@@ -12,8 +12,9 @@ subtraction could reveal.
 
 Give each source a unique dataset ID, including files supplied locally.
 Downloads stay in a private `nc_reingest_secure_*` directory under the panel directory until
-the verified panel replaces the old one. After a failure, review retained ZIPs there and remove
-them under your retention policy. The tool never deletes caller-supplied local files.
+the verified panel replaces the old one and both public files pass receipt and schema checks.
+After a failure, review retained ZIPs there and remove them under your retention policy.
+The tool never deletes caller-supplied local files.
 
 ## Disclosure control
 

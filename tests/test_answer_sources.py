@@ -170,6 +170,31 @@ def test_the_reasons_for_notices_have_no_sum_where_one_of_them_is_wrong() -> Non
     assert con.execute(reasons).fetchall() == [(2022, "AL", None, "confrsn_novote", 0.5)]
 
 
+def test_overlapping_notice_reasons_cannot_supply_a_share_or_ranking():
+    con = duckdb.connect()
+    add_functions(con, "unless")
+    con.execute("""
+      CREATE MACRO regexp_like(s, p) AS regexp_matches(s, p);
+      CREATE TABLE jurisdictions ("Year" INT, "State_Abbr" VARCHAR, wrong_state VARCHAR);
+      CREATE TABLE notice_reason_shares AS SELECT 2024 AS "Year", 'OK' AS "State_Abbr", reason_key,
+        CAST(share AS DOUBLE) AS share_of_notices, true AS meets_coverage_threshold
+      FROM (VALUES ('moved', 0.72460081506), ('other', 0.4)) r(reason_key, share)
+    """)
+    reasons = answer_sql("notice_reasons").replace("first_value(", "first(")
+    assert con.execute(reasons).fetchall() == [(2024, "OK", None, None, None)]
+    # A one-ULP overshoot retains the ranking and reports a bounded share.
+    for moved in (0.6, 0.6000000000000002):
+        con.execute(
+            "UPDATE notice_reason_shares SET share_of_notices = ? WHERE reason_key = 'moved'",
+            [moved],
+        )
+        assert con.execute(reasons).fetchall() == [(2024, "OK", 1, "moved", moved)]
+    con.execute(
+        "UPDATE notice_reason_shares SET share_of_notices = 0.600000000002 WHERE reason_key = 'moved'"
+    )
+    assert con.execute(reasons).fetchall() == [(2024, "OK", None, None, None)]
+
+
 def test_a_state_says_that_one_of_its_overseas_numbers_is_left_out() -> None:
     con = answer_tables([{"place": "01001", "regist_tot": 1000, "trans_tot": 30, "rej_tot": 2}])
     wrong = "SELECT is_overseas_wrong FROM state_totals"
@@ -371,3 +396,17 @@ def test_m12_m13_m14_m15_n02_invariants_and_ddk_parity() -> None:
         f"SELECT usps_spm_election_mail_ontime_pct, usps_spm_election_mail_days_mean, usps_spm_on_time_pct FROM ({_duck_answer_sql('postal_service')})"
     ).fetchone()
     assert ps_row == (None, None, 92.0)
+
+
+def test_eric_registration_discrepancy_preserves_filed_counts_and_missing_data():
+    path = answers.ROOT / "sources" / "eric_exit_registration.json"
+    contract = json.loads(path.read_text())
+    fields = {p["name"]: p.get("transformLogic") for p in contract["schema"][0]["properties"]}
+    con = duckdb.connect()
+    con.execute("CREATE MACRO whole(x) AS CAST(x AS BIGINT)")
+    assert con.sql(f"""
+        SELECT {fields["active_voters"]}, {fields["inactive_voters"]},
+               {fields["total_voters"]}, {fields["registration_parts_disagree"]}
+        FROM (VALUES ('100','20','133'), ('100','20','120'), ('100',NULL,'120'))
+          raw(active_registered, inactive_registered, total_registered)
+    """).fetchall() == [(100, 20, 133, True), (100, 20, 120, False), (100, None, 120, None)]

@@ -205,3 +205,73 @@ def test_downloads_survive_until_verified_swap(tmp_path: Path, linked: bool, pan
         assert not list((tmp_path / "out").iterdir())
     assert nc.file_sha256(local) == local_hash
     assert not list(tmp_path.rglob("*.candidate.parquet"))
+
+
+@pytest.mark.parametrize("statuses", [["ACCEPTED"] * 10, ["ACCEPTED"] * 22 + ["ACCEPTED - CURED"]])
+def test_single_hidden_race_loses_both_labels(statuses: list[str]) -> None:
+    rows = _counts(statuses).build_county_race_k11_dataframe()
+    assert len(rows) == 1
+    row = rows.iloc[0]
+    assert row.k_suppressed and row.race == row.ethnicity == "ALL_SUPPRESSED"
+    assert rows.filter(regex="^(ballots_|rej_|share_)|_rate$").isna().all().all()
+
+
+@pytest.mark.parametrize(
+    "failure", ["county_write", "race_contract", "county_verify", "race_verify", None]
+)
+def test_download_survives_until_both_outputs_verify(tmp_path: Path, panel, failure: str | None):
+    pd.DataFrame({"voter_hmac": ["synthetic"]}).to_parquet(tmp_path / "nc_voter_roll_panel.parquet")
+    out = tmp_path / "out"
+    county = "nc_mail_arrival_county_agg"
+    race = "nc_mail_arrival_county_race_k11"
+    if failure == "county_write":
+        (out / f"{county}.parquet").mkdir(parents=True)
+    if failure == "race_contract":
+        (out / f"{race}.odcs.json").mkdir(parents=True)
+    downloads = []
+    verified = []
+
+    def download(url: str, dest: Path) -> str:
+        with zipfile.ZipFile(dest, "w") as archive:
+            archive.writestr(
+                "mail.csv", "county_desc,ncid,ballot_rtn_status\nALAMANCE,fixture,ACCEPTED\n"
+            )
+        downloads.append(dest)
+        return nc.file_sha256(dest)
+
+    def verify(path: Path) -> dict:
+        assert zipfile.is_zipfile(downloads[0])
+        assert path.with_suffix(".odcs.json").is_file()
+        if (failure, path.stem) in {("county_verify", county), ("race_verify", race)}:
+            with path.open("ab") as stream:
+                stream.write(b"corrupt")
+        receipt = nc.verify_parquet_receipt(path)
+        verified.append(path.stem)
+        return receipt
+
+    def run():
+        return nc.run_reingest_nc_mail_dates(
+            panel_dir=tmp_path,
+            out_dir=out,
+            sources=[(2024, "2024-11-05", "fixture", "https://example.org/mail.zip")],
+            download_zip=download,
+            load_panel=lambda path: panel,
+            verify_receipt=verify,
+        )
+
+    if failure is None:
+        assert run()["shredded_raw_files"] == ["fixture.zip"]
+        assert verified == [county, race]
+        assert not downloads[0].parent.exists()
+    else:
+        error = (
+            pytest.raises(OSError)
+            if failure in {"county_write", "race_contract"}
+            else pytest.raises(ValueError, match="SHA-256 mismatch")
+        )
+        with error:
+            run()
+        assert verified == ([county] if failure.startswith("race") else [])
+        assert zipfile.is_zipfile(downloads[0])
+        assert downloads[0].parent.stat().st_mode & 0o777 == 0o700
+        assert not (out / "nc_reingest_summary.json").exists()

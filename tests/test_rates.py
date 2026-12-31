@@ -123,6 +123,7 @@ def add_counties(con: duckdb.DuckDBPyConnection, offices: list[dict]) -> None:
     survey = answers.SOURCES["timeseries"]["columns"].items()
     columns = ", ".join(f'"{c}" {kinds.get(k, "VARCHAR")}' for c, k in survey)
     con.execute(f"""{NO_ERRORS}
+        CREATE TABLE ct_county_shares (county_fips_2022 VARCHAR, county_fips_2020 VARCHAR, counties BIGINT);
         CREATE TABLE county_rows ({columns}, county_fips_2022 VARCHAR, county_fips_2020 VARCHAR, voters DOUBLE,
           regist_tot_filed DOUBLE, geo_resolution VARCHAR, has_town_code BOOLEAN, any_error BOOLEAN DEFAULT false,
           registration_error BOOLEAN DEFAULT false,
@@ -731,30 +732,7 @@ def test_jurisdictions_keeps_only_same_county_swaps_out_of_wrong_answer():
     """).fetchall() == [(800.0, 1000.0, True)]
 
 
-def test_mart3_drops_nonvoting_rate_above_removed_rate():
-    """Blanking `remov_tot` on one town must not let `eavs_a12e_nonvoting_removal_rate` exceed `eavs_purge_rate_tot`."""
-    import json
-
-    offices = [
-        {
-            "county_fips_2022": "55001",
-            "eavs_row_id": "2024-a",
-            "voters": 9500,
-            "regist_tot": 9500,
-            "remov_tot": 95,
-            "remov_novote": 10,
-        },
-        {
-            "county_fips_2022": "55001",
-            "eavs_row_id": "2024-b",
-            "voters": 500,
-            "regist_tot": 500,
-            "remov_tot": 300,
-            "remov_novote": 300,
-            "wrong_answer": "^(remov_tot)$",
-        },
-    ]
-    con = with_counties(offices)
+def add_list_maintenance_tables(con: duckdb.DuckDBPyConnection) -> None:
     key = '"Year" BIGINT, county_fips_2022 VARCHAR'
     st = '"Year" BIGINT, "State_Abbr" VARCHAR'
     con.execute(f"""
@@ -782,6 +760,59 @@ def test_mart3_drops_nonvoting_rate_above_removed_rate():
         CREATE TABLE eric_panel_county ({key}, county_status VARCHAR);
         CREATE TABLE eric_exit_registration ({key}, "State_Abbr" VARCHAR, eric_status VARCHAR);
     """)
+
+
+def test_state_notices_withhold_excess_and_map_uses_signed_fraction():
+    con = with_counties(
+        [
+            {"State_Abbr": "MT", "county_fips_2022": "30001", "voters": 100, "confnotc_tot": 104},
+            {"State_Abbr": "OK", "county_fips_2022": "40001", "voters": 100},
+            {"State_Abbr": "MS", "county_fips_2022": "28001", "voters": 100},
+        ]
+    )
+    add_list_maintenance_tables(con)
+    con.execute("""
+        INSERT INTO state_survey_ratios ("Year", "State_Abbr", confnotc_rate_of_registered)
+        VALUES (2024, 'MT', 1.03424796989), (2024, 'OK', 1.0);
+        INSERT INTO map_policy_scores VALUES ('MT', 8, 0, 2026), ('OK', 20, 40, 2026), ('MS', -1, 40, 2026);
+    """)
+    rows = con.sql(f"""
+        SELECT "State_Abbr", eavs_confnotc_tot, state_confnotc_rate_of_registered,
+               state_confnotc_rate_exceeds_one_flag, map_overall_score, map_overall_score_pct
+        FROM ({sql_of("mart_3_list_maintenance_policy")}) ORDER BY 1
+    """).fetchall()
+    assert rows == [
+        ("MS", None, None, None, -1, -0.025),
+        ("MT", 104, None, True, 8, None),
+        ("OK", None, 1.0, False, 20, 0.5),
+    ]
+
+
+def test_mart3_drops_nonvoting_rate_above_removed_rate():
+    """Blanking `remov_tot` on one town must not let `eavs_a12e_nonvoting_removal_rate` exceed `eavs_purge_rate_tot`."""
+    import json
+
+    offices = [
+        {
+            "county_fips_2022": "55001",
+            "eavs_row_id": "2024-a",
+            "voters": 9500,
+            "regist_tot": 9500,
+            "remov_tot": 95,
+            "remov_novote": 10,
+        },
+        {
+            "county_fips_2022": "55001",
+            "eavs_row_id": "2024-b",
+            "voters": 500,
+            "regist_tot": 500,
+            "remov_tot": 300,
+            "remov_novote": 300,
+            "wrong_answer": "^(remov_tot)$",
+        },
+    ]
+    con = with_counties(offices)
+    add_list_maintenance_tables(con)
     con.execute(f"CREATE TABLE mart AS {sql_of('mart_3_list_maintenance_policy')}")
     assert con.sql(
         "SELECT eavs_remov_tot, eavs_remov_novote, eavs_purge_rate_tot, eavs_a12e_nonvoting_removal_rate FROM mart"

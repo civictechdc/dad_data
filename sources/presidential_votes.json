@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "What ballots in a county can be checked against, because few voters skip the race for president.",
-    "limitations": "The votes for 2020 and 2024 are read from the table that eavs_clc publishes, and those for 2004 to 2016 from MIT's own older file. That one leaves out some votes in Maine and California in 2004, and in Montana in 2008. It also leaves out Alaska, which counts by district, and here also eight Virginia places that it adds up in pairs. Missouri counts Kansas City apart from Jackson County, so its votes are missing from the county."
+    "limitations": "The votes for 2020 and 2024 are read from the table that eavs_clc publishes, and those for 2004 to 2016 from MIT's own older file. That one leaves out some votes in Maine and California in 2004, and in Montana in 2008. It also leaves out Alaska, which counts by district, and here also eight Virginia places that it adds up in pairs. Despite the column name county_fips_2022, Connecticut returns use the former counties and the recent Alaska returns use statewide code 02000. Missouri counts Kansas City apart from Jackson County, so its votes are missing from the county."
   },
   "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://electionlab.mit.edu/data"}],
   "servers": [

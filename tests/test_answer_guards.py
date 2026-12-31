@@ -323,6 +323,7 @@ def _budget_inputs() -> dict[str, pa.Table]:
             floats="total operating capital",
             bools="adds_up",
         ),
+        "ct_county_shares": _empty(ints="counties", strs="county_fips_2022 county_fips_2020"),
         "county_finances": _empty(
             ints="Year",
             strs="county_fips_2022 alfin_survey_kind alfin_unit_scope",

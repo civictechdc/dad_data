@@ -15,6 +15,9 @@ official AS (
 places AS (
   SELECT counts."Year", code.place_id, counts."State_Abbr",
     min(counts.office_name) AS office_name, min(code.county_fips_2022) AS county_fips_2022,
+    -- Presidential returns use the eight old Connecticut counties, even in 2024.
+    CASE WHEN counts."State_Abbr" = 'CT' AND counts."Year" % 4 = 0
+         THEN min(code.county_fips_2020) ELSE min(code.county_fips_2022) END AS vote_county_fips,
     sum(counts.registered_voters) AS registered_voters,
     sum(coalesce(official.ballots, counts.ballots)) AS ballots
   FROM survey_counts counts
@@ -74,6 +77,7 @@ SELECT
   place.office_name,
   place_key(place.office_name) AS place_key,
   place.county_fips_2022,
+  place.vote_county_fips,
   CAST(place.registered_voters AS BIGINT) AS registered_voters,
   CAST(place.ballots AS BIGINT) AS ballots,
   near_voters.registered_voters AS registered_voters_expected,

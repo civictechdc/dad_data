@@ -16,7 +16,9 @@ WITH rates AS (
   GROUP BY "Year", "State_Abbr", county_fips_2022
 ), notices AS (
   SELECT "Year", "State_Abbr",
-         confnotc_rate_of_registered AS state_confnotc_rate_of_registered,
+         -- Two years of notices can exceed the end-of-cycle voter count.
+         CASE WHEN confnotc_rate_of_registered BETWEEN 0 AND 1
+              THEN confnotc_rate_of_registered END AS state_confnotc_rate_of_registered,
          confnotc_rate_of_registered > 1 AS state_confnotc_rate_exceeds_one_flag,
          confnotc_unreturned_share AS state_confnotc_unreturned_share,
          confnotc_undeliverable_share AS state_confnotc_undeliverable_share,
@@ -43,7 +45,11 @@ WITH rates AS (
          m.* EXCEPT ("Year", "State_Abbr"),
          p."Year" IS NOT NULL AS has_policy_survey,
          v.* EXCEPT ("Year", "State_Abbr"), i.* EXCEPT ("Year", "State_Abbr"),
-         g.overall AS map_overall_score, g.overall / g.most_possible AS map_overall_score_pct, g.year_read AS map_score_year,
+         g.overall AS map_overall_score,
+         -- The published field uses a signed fraction despite its historical suffix.
+         CASE WHEN g.most_possible > 0 AND abs(g.overall) <= g.most_possible
+              THEN g.overall / g.most_possible END AS map_overall_score_pct,
+         g.year_read AS map_score_year,
          j.* EXCEPT ("Year", "State_Abbr"),
          w.* EXCEPT ("Year", county_fips_2022, county_source), k.state_nvra_removals_statewide,
          coalesce(w.county_source, CASE WHEN k."Year" IS NOT NULL THEN 'ky_removals' END) AS state_nvra_source,

@@ -8,11 +8,41 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pyarrow as pa
+import pyarrow.parquet as pq
+
 from answers_io import file_sha256
+from tools.r2_silver_intake.r2_silver_intake.k11_strata import check_grouped_disclosure
 
 SURVEY_FILE_TABLE = "survey_filed"
 # The survey tables to publish. `ddk run` makes all of them from the government's file.
 SURVEY_TABLES = ("timeseries", "eavs_geo_bridge", "survey_changed_values", "survey_changed_words")
+
+
+def check_mail_disparities(
+    tables: list[dict], replacements: dict[str, Path], read: Callable[[str], bytes]
+) -> None:
+    """Check the candidate, including an unchanged external table, before any upload."""
+    name = "mail_lifecycle_birdie_disparities_k11"
+    alias = name.replace("_", "-")
+    for table in tables:
+        # Rollback reads the verified manifest, which identifies tables by catalog name.
+        if table.get("contract_object") != name and table.get("table_name") != alias:
+            continue
+        if len(table["members"]) != 1:
+            raise SystemExit(f"{name} needs one complete file to check all race groups.")
+        [member] = table["members"]
+        key = member["remote_key"]
+        data = replacements[key].read_bytes() if key in replacements else read(key)
+        if hashlib.sha256(data).hexdigest() != member["sha256"]:
+            raise SystemExit(f"{name} digest differs from the candidate release.")
+        with pq.ParquetFile(pa.BufferReader(data)) as pf:
+            ok, reason, detail = check_grouped_disclosure(pf, require_disparities=True)
+        if not ok:
+            raise SystemExit(
+                f"{name} failed {reason} {detail}. Rebuild the disparity file with "
+                "sparse strata withheld before publishing."
+            )
 
 
 def survey_inputs_digest(survey_sha: str, root: Path | None = None) -> str:

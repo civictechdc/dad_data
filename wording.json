@@ -8,7 +8,7 @@
       "The Census Bureau asks every local government only in 2012, 2017 and 2022. In the years between it asks a sample, so totals for those years aren't comparable.",
       "In sample years, the population covers only the governments that were asked, not the whole county.",
       "New York City's five boroughs are one row, listed under Manhattan (New York County).",
-      "Connecticut appears by planning region, not by its old counties."
+      "Connecticut appears by planning region, not by its old counties. In Alaska, the former Valdez-Cordova area (02261) split into Chugach (02063) and Copper River (02066). Earlier totals cannot be assigned to either area alone."
     ],
     "publishers": [
       "census_finances"
@@ -119,8 +119,8 @@
   "county_election_budgets_harmonized": {
     "limitations": [
       "Counties don't report the same costs. For a fair comparison, use only the rows marked as comparable (is_headline_comparable).",
-      "A county can have several rows for one year, from different sources. Don't add them up.",
-      "Spending jumps in years when a county buys equipment, so look at four years together.",
+      "A county can have several rows for one year, from different sources. Don't add them up. Connecticut uses planning regions. Only regions entirely within one former county have a 2020 county code.",
+      "Spending jumps in years when a county buys equipment, so look at four years together. We treat four-year capital totals smaller than a billionth of a dollar in either direction as rounding noise.",
       "In Michigan, cities and townships pay for much of the work. One row covers the county alone and another covers everyone.",
       "Dollar amounts aren't adjusted for inflation."
     ],
@@ -225,7 +225,7 @@
     "description": "What North Carolina counties spent on elections, and which party controlled local government, from 1994 to 2014. From a study by Pope, Kropf, Shepherd and Mohr (2019).",
     "row_meaning": "One county in one year.",
     "limitations": [
-      "The data covers only North Carolina and ends in 2014.",
+      "The data covers only North Carolina and ends in 2014. The column votepct counts voting precincts. A county can have more than 100.",
       "Buying new equipment can make one year's spending much higher than the next.",
       "The publisher sets its own terms of use. Read them on the download page before you republish the data."
     ],
@@ -241,7 +241,7 @@
       "The scores reflect the researchers' choices about what good election administration is.",
       "The measures rest on what election offices reported, so a gap in reporting can move a score.",
       "Alaska has one score for the whole state.",
-      "Connecticut appears under its eight old counties, which planning regions replaced in 2022."
+      "Connecticut appears under its eight old counties, which planning regions replaced in 2022. A county score cannot be assigned to each region it overlaps."
     ],
     "publishers": [
       "ritter"
@@ -368,7 +368,7 @@
     "limitations": [
       "The states count different things. Virginia's numbers are for the whole state and a year, while Florida's are by county and month.",
       "A change after a state left ERIC doesn't prove that leaving caused it.",
-      "The name says 2009, but the data starts in 2017.",
+      "The name says 2009, but the data starts in 2017. In November 2026, all 64 Colorado counties report more registered voters than the active and inactive counts combined. The file does not explain the difference. Avoid using those totals for shares.",
       "Virginia left partway through its 2023 reporting year, so that year is part before and part after."
     ],
     "publishers": [
@@ -568,7 +568,7 @@
     "limitations": [
       "Only North Carolina, Florida and South Carolina are covered, because voters there report their race when they register.",
       "No modeled race estimates (such as BISG or BIRDiE) are included; every group uses self-reported race from state voter files.",
-      "Groups under 11 people are hidden, so the visible groups may not add up to the total.",
+      "Groups under 11 people are hidden. We also leave out a measure for a place and year when the total would reveal a single hidden group.",
       "North Carolina's figures leave out drop boxes, and the other two states' don't.",
       "Florida's figures are from the presidential primaries of 2016 and 2020, not from a general election.",
       "South Carolina's 2026 figures are early counts.",
@@ -605,7 +605,7 @@
       "Ballots with no valid vote for president include voters who skipped that race on purpose.",
       "In years without a race for president, the comparison uses votes for Congress, which can be lower than the ballots cast.",
       "In some early years, a zero from a state means the number is missing. Those rows are marked.",
-      "Rates are left out where the reported numbers conflict with other records.",
+      "Rates are left out where the reported numbers conflict with other records. For same-day registration, a share above 100% leaves a warning and an empty share. The counts stay visible.",
       "The state's rates for military and overseas ballots, for registration on the day of voting and for turnout of registered voters are worked out without offices whose numbers we mark as wrong. The counts in the same row keep those numbers, so the two can differ.",
       "An empty survey number can be one that conflicts with other records, or a 0 that stands for no answer. The tables survey_inconsistent_numbers and survey_unanswered_numbers have them as filed, with the evidence."
     ],
@@ -659,7 +659,7 @@
       "Many removals don't mean something went wrong. Offices must take people off the list when they move or die.",
       "Some people who don't answer a mailed notice still live at their address, so removal numbers don't show how accurate a list is.",
       "The scores for unusual changes are estimates. They are a reason to look closer, not evidence of wrongdoing.",
-      "State figures are repeated on every county's row. Don't add them up.",
+      "State figures are repeated on every county's row. Don't add them up. One voter can get several notices, and reasons can overlap. We leave rates above 100% empty and omit the top reason when the shares add to more than 100%.",
       "Rates are left out where the reported numbers conflict with other records. Where they come from only one of a county's offices, the county's rate is worked out without that office. It can then differ from the counts in the same row.",
       "An empty survey number can be one that conflicts with other records, or a 0 that stands for no answer. The tables survey_inconsistent_numbers and survey_unanswered_numbers have them as filed, with the evidence."
     ],
@@ -886,7 +886,7 @@
     "description": "Votes for president by county in 2020 and 2024, from the MIT Election Data and Science Lab. Tidied for use with the other datasets here.",
     "row_meaning": "One county in one election.",
     "limitations": [
-      "Only 2020 and 2024 are included.",
+      "Only 2020 and 2024 are included. Both elections use Connecticut’s eight former counties. Use town records to compare them with the nine planning regions. Alaska reports a statewide total.",
       "In 2020, blank ballots in Maine and Massachusetts are counted with votes for other candidates."
     ],
     "publishers": [

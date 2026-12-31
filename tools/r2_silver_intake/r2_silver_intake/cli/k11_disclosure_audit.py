@@ -1,11 +1,12 @@
 """Fail-closed ``k >= 11`` small-cell disclosure verifier for Ring-1/H1 Parquet promotion.
 
-Checks four disclosure-leak classes without touching network or DuckDB state:
+Checks five disclosure-leak classes without touching network or DuckDB state:
 1. Direct ``0 < value < threshold`` count cells (numeric and numeric-string columns).
 2. Single-suppressed complementary strata (and insufficient residual slack) under known marginals.
 3. Parent-child remainders where ``0 < parent - child < threshold``.
 4. Exact integer denominator search on rounded ``p``-decimal rate/share columns beside visible
    parent totals ``N`` (plus Farey-unique small-numerator/denominator leaks when ``N`` is absent).
+5. Named single-group suppressions recoverable from a separate aggregate.
 """
 
 from __future__ import annotations
@@ -27,10 +28,10 @@ from r2_silver_intake.cli.audit_silver_outputs import (
     _small_cell_mask_and_array,
 )
 from r2_silver_intake.cli.normalize_r2_silver import _PROVENANCE_COLS
+from r2_silver_intake.k11_strata import MAX_RELATIONAL_AUDIT_ROWS, check_grouped_disclosure
 
 DEFAULT_K11_THRESHOLD = 11
 DEFAULT_K11_MAX_SCAN_BYTES = 200 * 1024 * 1024
-_MAX_RELATIONAL_AUDIT_ROWS = 200_000
 _MAX_FAREY_BOUND = 2_000
 _MAX_RATE_DECIMAL_PLACES = 8
 
@@ -681,6 +682,10 @@ def audit_k11_small_cell_disclosure(
             {"parquet_bytes": parquet_bytes, "max_scan_bytes": eff_max_bytes},
         )
 
+    grouped = check_grouped_disclosure(pf)
+    if not grouped[0]:
+        return grouped
+
     num_rows = int(pf.metadata.num_rows)
     col_names = list(pf.schema_arrow.names)
     data_cols = [c for c in col_names if not c.startswith("_source_") and c not in _PROVENANCE_COLS]
@@ -752,11 +757,11 @@ def audit_k11_small_cell_disclosure(
         bool(rate_cols) or len(audit_count_cols) >= 2 or (bool(audit_count_cols) and bool(dim_cols))
     )
     if has_relational_surface:
-        if num_rows > _MAX_RELATIONAL_AUDIT_ROWS:
+        if num_rows > MAX_RELATIONAL_AUDIT_ROWS:
             return (
                 False,
                 "k11_relational_audit_row_limit_exceeded",
-                {"num_rows": num_rows, "max_rows": _MAX_RELATIONAL_AUDIT_ROWS},
+                {"num_rows": num_rows, "max_rows": MAX_RELATIONAL_AUDIT_ROWS},
             )
         cols_to_read = list(dict.fromkeys([*dim_cols, *audit_count_cols, *rate_cols]))
         tbl = pf.read(columns=cols_to_read)

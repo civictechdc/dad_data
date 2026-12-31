@@ -12,12 +12,12 @@ Strict privacy and disk guardrails:
 4. Verifies exact column allowlist compliance (``ALLOWED_PANEL_COLUMNS``), non-shrink row counts,
    and >= 99.8% ``voter_hmac`` linkage against ``nc_voter_roll_panel.parquet`` BEFORE atomically
    swapping ``chmod 600`` ``nc_absentee_panel.parquet``.
-5. Removes downloaded ZIPs only after verification and swap. Failed runs retain private inputs.
-6. Emits zero-PII public county mail-arrival curves (``T-7 / T-3 / T-1 / T-0`` + late-arrival vs.
+5. Emits zero-PII public county mail-arrival curves (``T-7 / T-3 / T-1 / T-0`` + late-arrival vs.
    signature/witness/envelope defect rates) and ``k >= 11`` primary + complementary suppressed
    race-disaggregated arrival aggregates under the target output directory, each verified via
    ``project_allowlist_columns``, ``assert_entity_grain_pii_clean``, ``verify_parquet_receipt``,
    and ODCS v3.2.0 Arrow parity.
+6. Removes downloaded ZIPs only after the panel swap and both public outputs pass verification.
 """
 
 from __future__ import annotations
@@ -49,8 +49,8 @@ from helpers import (
     MIN_FREE_DISK_GIB,
     NC_ABSENTEE_2024G_URL,
     NC_ABSENTEE_2026G_URL,
+    DatasetSpec,
     assert_disk_headroom,
-    assert_entity_grain_pii_clean,
     assert_odcs_arrow_parity,
     build_odcs_contract_from_parquet,
     file_sha256,
@@ -550,6 +550,33 @@ def verify_panel_linkage_and_swap(
     }
 
 
+def _write_verified_aggregate(
+    frame: pd.DataFrame,
+    out_root: Path,
+    spec: DatasetSpec,
+    *,
+    source_urls: Sequence[str],
+    raw_sha256: Mapping[str, str],
+    extra_meta: Mapping[str, Any],
+    verify_receipt: Callable[[Path], dict[str, Any]] = verify_parquet_receipt,
+) -> tuple[Path, Path]:
+    """Write a PII-checked aggregate and verify both sidecars from disk."""
+    parquet, receipt = write_parquet_with_receipt(
+        frame,
+        out_root / f"{spec.table_name}.parquet",
+        source_urls=source_urls,
+        entity_grain=spec.entity_grain,
+        tier=spec.tier,
+        raw_sha256=raw_sha256,
+        extra_meta=extra_meta,
+    )
+    contract = build_odcs_contract_from_parquet(parquet, spec)
+    path = write_odcs_contract(contract, parquet.with_suffix(".odcs.json"))
+    assert_odcs_arrow_parity(parquet, json.loads(path.read_text(encoding="utf-8")))
+    verify_receipt(parquet)
+    return parquet, receipt
+
+
 def run_reingest_nc_mail_dates(
     *,
     panel_dir: Path,
@@ -558,6 +585,7 @@ def run_reingest_nc_mail_dates(
     local_files: Mapping[int, Path] | None = None,
     download_zip: Callable[[str, Path], str] = _download_zip_to_secure_dir,
     load_panel: Callable[[Path], Any] = _load_panel_hmac_module,
+    verify_receipt: Callable[[Path], dict[str, Any]] = verify_parquet_receipt,
     min_linkage_rate: float = MIN_LINKAGE_RATE,
 ) -> dict[str, Any]:
     """End-to-end stream-reingest of NC S3 absentee ZIPs into private panel + public curves."""
@@ -638,6 +666,36 @@ def run_reingest_nc_mail_dates(
             min_linkage_rate=min_linkage_rate,
             expected_min_rows=prior_rows,
         )
+        # Emit zero-PII public county arrival curves + k>=11 county x race curves
+        county_df = accumulator.build_county_dataframe()
+        county_pq, county_rec = _write_verified_aggregate(
+            county_df,
+            out_root,
+            NC_MAIL_COUNTY_SPEC,
+            source_urls=source_urls,
+            raw_sha256=raw_sha_map,
+            verify_receipt=verify_receipt,
+            extra_meta={
+                "panel_rows": swap_report["rows"],
+                "panel_linkage_rate": swap_report["overall_linkage_rate"],
+                "downloaded_raw_files": downloads,
+            },
+        )
+
+        race_df = accumulator.build_county_race_k11_dataframe()
+        race_pq, race_rec = _write_verified_aggregate(
+            race_df,
+            out_root,
+            NC_MAIL_COUNTY_RACE_SPEC,
+            source_urls=source_urls,
+            raw_sha256=raw_sha_map,
+            verify_receipt=verify_receipt,
+            extra_meta={
+                "k_suppression_threshold": K_SUPPRESSION_THRESHOLD,
+                "suppressed_rows": int(race_df["k_suppressed"].sum()),
+                "total_rows": int(len(race_df)),
+            },
+        )
     except BaseException:
         cand_panel.unlink(missing_ok=True)
         if any(secure_tmp.iterdir()):
@@ -649,51 +707,6 @@ def run_reingest_nc_mail_dates(
         raise
     else:
         shutil.rmtree(secure_tmp)
-
-    # Emit zero-PII public county arrival curves + k>=11 county x race curves
-    county_df = accumulator.build_county_dataframe()
-    assert_entity_grain_pii_clean(
-        county_df, entity_grain="voter_aggregate", context="nc_mail_arrival_county_agg"
-    )
-    county_pq, county_rec = write_parquet_with_receipt(
-        county_df,
-        out_root / "nc_mail_arrival_county_agg.parquet",
-        source_urls=source_urls,
-        entity_grain="voter_aggregate",
-        tier="C",
-        raw_sha256=raw_sha_map,
-        extra_meta={
-            "panel_rows": swap_report["rows"],
-            "panel_linkage_rate": swap_report["overall_linkage_rate"],
-            "shredded_raw_files": downloads,
-        },
-    )
-    verify_parquet_receipt(county_pq)
-    county_odcs = build_odcs_contract_from_parquet(county_pq, NC_MAIL_COUNTY_SPEC)
-    assert_odcs_arrow_parity(county_pq, county_odcs)
-    write_odcs_contract(county_odcs, out_root / "nc_mail_arrival_county_agg.odcs.json")
-
-    race_df = accumulator.build_county_race_k11_dataframe()
-    assert_entity_grain_pii_clean(
-        race_df, entity_grain="voter_aggregate", context="nc_mail_arrival_county_race_k11"
-    )
-    race_pq, race_rec = write_parquet_with_receipt(
-        race_df,
-        out_root / "nc_mail_arrival_county_race_k11.parquet",
-        source_urls=source_urls,
-        entity_grain="voter_aggregate",
-        tier="C",
-        raw_sha256=raw_sha_map,
-        extra_meta={
-            "k_suppression_threshold": K_SUPPRESSION_THRESHOLD,
-            "suppressed_rows": int(race_df["k_suppressed"].sum()),
-            "total_rows": int(len(race_df)),
-        },
-    )
-    verify_parquet_receipt(race_pq)
-    race_odcs = build_odcs_contract_from_parquet(race_pq, NC_MAIL_COUNTY_RACE_SPEC)
-    assert_odcs_arrow_parity(race_pq, race_odcs)
-    write_odcs_contract(race_odcs, out_root / "nc_mail_arrival_county_race_k11.odcs.json")
 
     summary = {
         "prior_panel_rows": prior_rows,
@@ -784,15 +797,11 @@ def rebuild_nc_aggregates_from_panel(
 
     date_typos = sum(int(c["date_typo_excluded"]) for c in accumulator.county_counts.values())
     county_df = accumulator.build_county_dataframe()
-    assert_entity_grain_pii_clean(
-        county_df, entity_grain="voter_aggregate", context="nc_mail_arrival_county_agg"
-    )
-    county_pq, county_rec = write_parquet_with_receipt(
+    county_pq, county_rec = _write_verified_aggregate(
         county_df,
-        out_root / "nc_mail_arrival_county_agg.parquet",
+        out_root,
+        NC_MAIL_COUNTY_SPEC,
         source_urls=source_urls,
-        entity_grain="voter_aggregate",
-        tier="C",
         raw_sha256=raw_sha_map,
         extra_meta={
             "rebuilt_from_panel": True,
@@ -801,22 +810,14 @@ def rebuild_nc_aggregates_from_panel(
             "date_typos_excluded": date_typos,
         },
     )
-    verify_parquet_receipt(county_pq)
-    county_odcs = build_odcs_contract_from_parquet(county_pq, NC_MAIL_COUNTY_SPEC)
-    assert_odcs_arrow_parity(county_pq, county_odcs)
-    write_odcs_contract(county_odcs, out_root / "nc_mail_arrival_county_agg.odcs.json")
 
     race_df = accumulator.build_county_race_k11_dataframe()
     n_collapsed = int(accumulator.last_collapsed_strata)
-    assert_entity_grain_pii_clean(
-        race_df, entity_grain="voter_aggregate", context="nc_mail_arrival_county_race_k11"
-    )
-    race_pq, race_rec = write_parquet_with_receipt(
+    race_pq, race_rec = _write_verified_aggregate(
         race_df,
-        out_root / "nc_mail_arrival_county_race_k11.parquet",
+        out_root,
+        NC_MAIL_COUNTY_RACE_SPEC,
         source_urls=source_urls,
-        entity_grain="voter_aggregate",
-        tier="C",
         raw_sha256=raw_sha_map,
         extra_meta={
             "rebuilt_from_panel": True,
@@ -827,10 +828,6 @@ def rebuild_nc_aggregates_from_panel(
             "date_typos_excluded": date_typos,
         },
     )
-    verify_parquet_receipt(race_pq)
-    race_odcs = build_odcs_contract_from_parquet(race_pq, NC_MAIL_COUNTY_RACE_SPEC)
-    assert_odcs_arrow_parity(race_pq, race_odcs)
-    write_odcs_contract(race_odcs, out_root / "nc_mail_arrival_county_race_k11.odcs.json")
 
     n_suppressed = int(race_df["k_suppressed"].sum())
     summary_path = out_root / "nc_reingest_summary.json"
