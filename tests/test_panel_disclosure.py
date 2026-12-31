@@ -25,12 +25,15 @@ FUNNEL = "mail_lifecycle_funnel_7state"
 
 @pytest.mark.parametrize("engine", ["docspec", "duckdb"])
 def test_county_month_hides_enough_positive_mass(engine: str, tmp_path: Path) -> None:
-    # A missing upstream value can be as small as one. Even 5 + 6 leaves
-    # each hidden positive cell bounded above by ten.
+    # A total of 64 must not distinguish the two tied companions. For raw
+    # counts, even 5 + 6 bounds each hidden positive cell above by ten.
     cases = [
         ([2, 3, 11, 40], [40]),
         ([5, 6, 16, 40], [40]),
-        ([None, None, 11, 40], [40]),
+        ([2, 11, 11, 40], [40]),
+        ([None, None, 11, 40], [11, 40]),  # Already protected across both axes.
+        ([None, 11, 40], [40]),  # A lone mask still needs a companion.
+        ([None, 2, 11, 40], [40]),
         ([1, 10, 0, 11], []),
         ([5, 7, 11, 40], [11, 40]),
         ([11, 40], [11, 40]),
@@ -44,7 +47,7 @@ def test_county_month_hides_enough_positive_mass(engine: str, tmp_path: Path) ->
             "removal_reason": str(j),
             "panel_removal_records": value,
             "k_suppressed": value is None,
-            "suppression_kind": "none",
+            "suppression_kind": "k11_suppressed" if value is None else "none",
             "panel_only_dimension": "cohort",
             "gold_overlap_guard": "do_not_union_with_ut_nvra_monthly",
         }
@@ -73,8 +76,10 @@ def test_county_month_hides_enough_positive_mass(engine: str, tmp_path: Path) ->
             for r in hidden
         )
         if visible and hidden:
-            residual = sum(v if v is not None else 1 for v in counts) - sum(visible)
-            assert len(hidden) >= 2 and residual - len(hidden) + 1 >= 11
+            assert len(hidden) >= 2
+            if None not in counts:
+                residual = sum(counts) - sum(visible)
+                assert residual - len(hidden) + 1 >= 11
 
 
 def test_ut_rollover_is_a_nullable_date_in_the_mirror_and_answer(tmp_path: Path) -> None:
@@ -172,7 +177,7 @@ def test_pa_cancellations_cannot_be_recovered_from_stages_or_rates() -> None:
             FROM {FUNNEL} WHERE starts_with(source_dataset_id,'pa_dos_') ORDER BY county_fips_2022""").fetchall()
         assert len(rows) == 12
         assert rows[0] == (0, 70, 70, 25, 1)
-        assert rows[11] == (11, 70, 59, 14, 0.842857)
+        assert rows[11] == (11, 70, 59, 25, 0.842857)
         for cancelled, returned, counted, balance, rate in rows[1:11]:
             assert cancelled is balance is rate is None
             assert returned is None or counted is None

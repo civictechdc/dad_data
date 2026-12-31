@@ -355,7 +355,7 @@
     "row_meaning": "One type of contest and voting method in one place, for one election and kind of source.",
     "limitations": [
       "Covers 20 states where structured election-results feeds are archived, not the whole country. It includes unofficial election-night results.",
-      "One voter can vote in several contests. The total for each method counts votes across races. The distinct race count and top-race votes across all methods repeat on each row. Use them only once.",
+      "One voter can vote in several contests. The total for each method counts votes across contests. The distinct race count and top-race votes across all methods repeat on each row. Use them only once.",
       "Complete reporting means every participating precinct reported results for each contest in this row. The election-night reporting flag does not show whether officials certified the results after the canvass.",
       "We keep official county records, civic references and third-party mirrors separate. Never add their counts together. They can cover the same votes."
     ],

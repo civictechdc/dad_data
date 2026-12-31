@@ -78,8 +78,13 @@ def _public_record(record: dict) -> dict:
             }
         cautions.append(warning)
     publishers = record.get("publishers", [])
-    if len(publishers) > 20:
-        result["publishers"] = publishers[:20]
+    # D36 accepts only names and URLs on a credit. The site reads the licenses
+    # and overflow credits from these notes. add_sources also cites our license.
+    result.pop("license", None)
+    if len(publishers) > 20 or any("license" in p for p in publishers):
+        result["publishers"] = [
+            {k: v for k, v in p.items() if k != "license"} for p in publishers[:20]
+        ]
         cautions.extend(note for note in _source_notes(publishers) if note not in cautions)
     text = result.pop("technicalNotes", "")
     if text.strip():
@@ -98,21 +103,15 @@ def _public_record(record: dict) -> dict:
 def _carry_forward(record: dict, previous: dict) -> None:
     """Keep prior disclosures distinct from the current notes when table wording changes."""
     old = _public_record(previous)
-    # Drop only exact copies of generated notes whose names, terms and URLs
-    # now travel together. Keep changed terms and overflow evidence.
-    current = record.get("publishers", [])
-    structured = _source_notes(current) if all("license" in p for p in current) else []
     for publisher in old.get("publishers", []):
-        # Older catalogs kept the same credit without its structured license.
-        credits = record.setdefault("publishers", [])
-        if not any(credit.items() >= publisher.items() for credit in credits):
-            credits.append(publisher)
+        if publisher not in record.setdefault("publishers", []):
+            record["publishers"].append(publisher)
     cautions = record.setdefault("cautions", [])
     changed_notes = technical_notes(old) != technical_notes(record)
     for item in old.get("cautions", []):
         if changed_notes and item["summary"].startswith(TECHNICAL):
             item = item | {"summary": "Earlier " + item["summary"]}
-        if item not in cautions and item not in structured:
+        if item not in cautions:
             cautions.append(item)
     if old.get("citation") and old["citation"] != record.get("citation"):
         note = {"summary": "Earlier publisher citation.", "details": old["citation"]["text"]}
@@ -135,6 +134,12 @@ def apply_review(discovery: dict, review: dict, previous: dict[str, dict]) -> di
     if "terms" in defaults and defaults["terms"] != terms:
         raise ValueError("Election default terms changed. Review before publishing.")
     remaining = {r["target"]["datasetId"]: r for r in review["records"]}
+    compilations = {
+        term["url"]: term
+        for item in review["records"]
+        for term in item.get("terms", [])
+        if term["scope"] == "derivedView" and "url" in term
+    }
     records = []
     seen = set()
     for current in discovery["records"]:
@@ -173,6 +178,16 @@ def apply_review(discovery: dict, review: dict, previous: dict[str, dict]) -> di
             for notice in approved.get("unknowns", []):
                 if notice not in record.setdefault("unknowns", []):
                     record["unknowns"].append(notice)
+        elif "license" in current:
+            # New compilations inherit the restrictive data default. D36 replaces
+            # the entire list on override, so retain it alongside the reviewed license.
+            compiled = compilations.get(current["license"].get("url"))
+            if compiled is None:
+                raise ValueError(f"Review the compilation license for {key}")
+            expected_terms = [*terms, compiled]
+            if "terms" in current and current["terms"] != expected_terms:
+                raise ValueError(f"Review new election terms for {key}")
+            record["terms"] = expected_terms
         elif "terms" in current:
             raise ValueError(f"Review new election terms for {key}")
         _carry_forward(record, previous[key])

@@ -97,7 +97,7 @@ def test_a_zero_that_a_whole_state_shares_is_no_answer():
     # Alabama's six counties all say 0. Two in Alaska don't. Arizona has too few to tell. Oregon mails
     # every voter a ballot, so nobody voting on Election Day is true there. South Dakota has early voters.
     con.execute(f"""CREATE TABLE placed AS
-        SELECT 2024 AS "Year", state AS "State_Abbr", number, number = 5 AS reasons_above_total, false AS registration_conflict,
+        SELECT 2024 AS "Year", state AS "State_Abbr", number, number = 5 AS reasons_above_total,
           state = 'OR' AS workers_are_minimum, {", ".join(f"0 AS {n}" for n in names)}
         FROM (VALUES ('AL', 6), ('AK', 6), ('AZ', 5), ('OR', 6), ('SD', 6)) s(state, size), range(6) n(number)
         WHERE number < size;
@@ -697,7 +697,7 @@ def test_county_rows_keep_a_towns_wrong_number_unless_the_county_is_marked() -> 
         CREATE TABLE jurisdictions (
           eavs_row_id VARCHAR, "Year" INTEGER, "State_Abbr" VARCHAR, "FIPSCode" VARCHAR, canonical_geo_id VARCHAR,
           "Jurisdiction_Name" VARCHAR, county_fips_2022 VARCHAR, county_fips_2020 VARCHAR,
-          geo_resolution VARCHAR, regist_tot_jump_flag BOOLEAN, voters DOUBLE,
+          geo_resolution VARCHAR, regist_tot_jump_flag BOOLEAN, registration_conflict BOOLEAN DEFAULT false, voters DOUBLE,
           workers_are_minimum BOOLEAN, wrong_row VARCHAR, wrong_answer VARCHAR, wrong_county VARCHAR,
           {", ".join(f'"{c}" DOUBLE' for c in num_cols)}
         );

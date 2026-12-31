@@ -9,23 +9,19 @@ WITH base AS (
   FROM ut_nvra_panel_k11_rollup
   WHERE gold_overlap_guard = 'do_not_union_with_ut_nvra_monthly'
     AND (panel_removal_records > 0 OR panel_removal_records IS NULL)
-), ranked AS (
-  -- All cells are positive. An upstream mask guarantees only one record. The largest
-  -- possible hidden cell has R - (n - 1) records after reserving one per other cell.
+), cohorts AS (
+  -- Upstream nulls already passed the two-dimensional check. For raw counts,
+  -- reserve one record per hidden cell before checking the remaining total.
   SELECT *, count(*) FILTER (WHERE hidden) OVER cohort AS n_hidden,
-         sum(CASE WHEN hidden THEN coalesce(records, 1) - 1 ELSE 0 END) OVER cohort AS excess,
-         row_number() OVER (
-           PARTITION BY "Year", "State_Abbr", county_fips_2022, snapshot_date, hidden
-           ORDER BY records, removal_reason
-         ) AS position_in_group
+         sum(CASE WHEN hidden AND records IS NOT NULL THEN records - 1 END) OVER cohort AS excess,
+         min(CASE WHEN NOT hidden THEN records END) OVER cohort AS smallest_visible
   FROM base
   WINDOW cohort AS (PARTITION BY "Year", "State_Abbr", county_fips_2022, snapshot_date)
 ), protected AS (
-  -- One iteration suffices. The smallest visible sibling adds at least 11 - 1 to
-  -- the ceiling. If none remains, the whole group is already hidden.
-  SELECT *, hidden OR (position_in_group = 1 AND n_hidden > 0
-                       AND (n_hidden = 1 OR excess + 1 < 11)) AS hide
-  FROM ranked
+  -- Hide every tie so the visible rows cannot identify a companion by its order.
+  SELECT *, hidden OR (records = smallest_visible
+                       AND (n_hidden = 1 OR (excess + 1 < 11) IS TRUE)) AS hide
+  FROM cohorts
 )
 SELECT "Year", "State_Abbr", county_fips_2022, snapshot_date,
        coalesce(snapshot_date, 'withheld') AS snapshot_key, snapshot_date IS NULL AS is_all_suppressed,

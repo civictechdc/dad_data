@@ -257,7 +257,10 @@ SELECT d."Year", d.election_id, CASE WHEN d."Year" = 2026 AND lower(coalesce(d.e
        concat('pa_dos_mail_summary_', d."Year", '_', lower(coalesce(d.election_type, 'primary'))), d.total_ballots, d.total_ballots AS issued, d.total_ballots AS mailed,
        CASE WHEN NOT d.hide_cancellations THEN d.returned_ballots END, NULL, NULL, NULL,
        CASE WHEN NOT d.hide_cancellations THEN d.recorded_ballots END, CAST(NULL AS DOUBLE), NULL,
-       CASE WHEN NOT d.hide_cancellations THEN d.cancelled_ballots END, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+       CASE WHEN NOT d.hide_cancellations THEN d.cancelled_ballots END,
+       -- Pennsylvania includes cancelled ballots in returns.
+       CASE WHEN NOT d.hide_cancellations THEN greatest(0.0, d.total_ballots - d.returned_ballots) END,
+       NULL, NULL, NULL, NULL, NULL, NULL, NULL,
        NULL, NULL, NULL, NULL, NULL, NULL, NULL, true
 FROM pa_dos d
 WHERE NOT EXISTS (SELECT 1 FROM counted c WHERE c."State_Abbr" = 'PA' AND c."Year" = d."Year" AND c.election_id = d.election_id)
