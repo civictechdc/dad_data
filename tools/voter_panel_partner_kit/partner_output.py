@@ -16,6 +16,8 @@ from typing import Any
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from cross_snapshot_suppression import PartnerSnapshotInput
+from partner_suppression import SuppressionPlan
 from validation import (
     DEFAULT_MIN_CELL_K,
 )
@@ -409,3 +411,269 @@ class PartnerExportResult:
     data_license: str
     linkage_engine: str = "exact"
     effective_linkage_backend: str = "exact_voter_key"
+
+
+def write_aggregates(
+    snapshot: PartnerSnapshotInput,
+    plan: SuppressionPlan,
+    *,
+    output_dir: str | Path,
+    st: str,
+    t0_date: str,
+    min_cell_k: int,
+    data_license: str,
+    raw_hashes: Mapping[str, str],
+    linkage_engine: str,
+    effective_backend: str,
+    linkage_receipt: dict[str, Any],
+    race_taxonomy_vintage: str,
+) -> PartnerExportResult:
+    """Write only the counts used for planning, without reopening the input files."""
+    t1_date = snapshot.snapshot_t1_date
+    t1_counts = snapshot.t1_counts
+    td_counts = snapshot.td_counts
+    county_t0_totals = snapshot.county_t0_totals
+    emit_race = "race" in td_counts
+    out_root = Path(output_dir).resolve()
+    out_root.mkdir(parents=True, exist_ok=True)
+
+    parquets: dict[str, Path] = {}
+    receipts: dict[str, Path] = {}
+    odcs_contracts: dict[str, Path] = {}
+    row_counts: dict[str, int] = {}
+    suppressed_counts: dict[str, int] = {}
+
+    def _safe_total(county: str) -> int | None:
+        if county in plan.suppressed_county_t0_totals:
+            return None
+        tot = county_t0_totals.get(county, 0)
+        return tot if tot >= min_cell_k else None
+
+    def _safe_rate(cohort: str, cnt: int | None, tot: int | None) -> float | None:
+        if cohort != "t0_panel" or cnt is None or tot is None or tot <= 0:
+            return None
+        return float(cnt) / float(tot)
+
+    # --- Build & Write Table 1: county_status_transitions.parquet ---
+    t1_schema = pa.schema(
+        [
+            pa.field("State_Abbr", pa.string(), nullable=False),
+            pa.field("county_fips_2022", pa.string(), nullable=False),
+            pa.field("snapshot_t0_date", pa.string(), nullable=False),
+            pa.field("snapshot_t1_date", pa.string(), nullable=False),
+            pa.field("cohort_group", pa.string(), nullable=False),
+            pa.field("status_transition", pa.string(), nullable=False),
+            pa.field("voter_count", pa.int64(), nullable=True),
+            pa.field("is_suppressed", pa.bool_(), nullable=False),
+            pa.field("suppression_role", pa.string(), nullable=False),
+            pa.field("county_t0_total", pa.int64(), nullable=True),
+            pa.field("voter_churn_rate", pa.float64(), nullable=True),
+            pa.field("data_license", pa.string(), nullable=False),
+        ]
+    )
+    t1_cols: dict[str, list[Any]] = {f.name: [] for f in t1_schema}
+    for (county, cohort, trans), exact_cnt in sorted(t1_counts.items()):
+        if cohort == "t0_panel" and county in plan.blackout_t0_counties:
+            continue
+        if cohort == "t1_entrants" and county in plan.blackout_t1_entrant_counties:
+            continue
+        role = plan.t1_roles.get((county, cohort, trans), "none")
+        is_supp = role != "none"
+        pub_role = "suppressed" if is_supp else "none"
+        pub_cnt = None if is_supp else exact_cnt
+        pub_tot = _safe_total(county)
+        t1_cols["State_Abbr"].append(st)
+        t1_cols["county_fips_2022"].append(county)
+        t1_cols["snapshot_t0_date"].append(t0_date)
+        t1_cols["snapshot_t1_date"].append(t1_date)
+        t1_cols["cohort_group"].append(cohort)
+        t1_cols["status_transition"].append(trans)
+        t1_cols["voter_count"].append(pub_cnt)
+        t1_cols["is_suppressed"].append(is_supp)
+        t1_cols["suppression_role"].append(pub_role)
+        t1_cols["county_t0_total"].append(pub_tot)
+        t1_cols["voter_churn_rate"].append(_safe_rate(cohort, pub_cnt, pub_tot))
+        t1_cols["data_license"].append(data_license)
+
+    t1_table = pa.Table.from_arrays(
+        [pa.array(t1_cols[f.name], type=f.type) for f in t1_schema],
+        schema=t1_schema,
+    )
+    t1_supp_n = sum(1 for x in t1_cols["is_suppressed"] if x)
+    t1_min_pub = min(
+        (c for c in t1_cols["voter_count"] if c is not None and c > 0),
+        default=None,
+    )
+    pq_p, rec_p, odcs_p = _write_parquet_with_odcs_and_receipt(
+        t1_table,
+        out_root / "county_status_transitions.parquet",
+        dataset_id="voter_panel_county_status_transitions",
+        table_name="county_status_transitions",
+        primary_key=(
+            "State_Abbr",
+            "county_fips_2022",
+            "snapshot_t0_date",
+            "snapshot_t1_date",
+            "cohort_group",
+            "status_transition",
+        ),
+        description=(
+            "Zero-PII county x status_transition longitudinal voter-roll churn aggregates "
+            "with k >= 11 primary and complementary suppression."
+        ),
+        data_license=data_license,
+        min_cell_k=min_cell_k,
+        raw_sha256=raw_hashes,
+        extra_meta={
+            "effective_linkage_backend": effective_backend,
+            "grain": "county_fips_2022 x status_transition",
+            "linkage_engine": linkage_engine,
+            "linkage_diagnostics": linkage_receipt,
+            "min_unsuppressed_nonzero_cell": t1_min_pub,
+            "suppressed_cell_count": t1_supp_n,
+        },
+    )
+    parquets["county_status_transitions"] = pq_p
+    receipts["county_status_transitions"] = rec_p
+    odcs_contracts["county_status_transitions"] = odcs_p
+    row_counts["county_status_transitions"] = t1_table.num_rows
+    suppressed_counts["county_status_transitions"] = t1_supp_n
+
+    # --- Build & Write 2D Tables: age, party, optional race ---
+    dim_specs: list[tuple[str, str, str, str, str, bool]] = [
+        (
+            "age",
+            "county_age_transitions",
+            "voter_panel_county_age_transitions",
+            "age_band_5yr",
+            "Zero-PII county x age_band_5yr x status_transition voter-roll churn aggregates "
+            "with k >= 11 primary and complementary suppression.",
+            False,
+        ),
+        (
+            "party",
+            "county_party_transitions",
+            "voter_panel_county_party_transitions",
+            "party_bucket",
+            "Zero-PII county x party_bucket x status_transition voter-roll churn aggregates "
+            "with k >= 11 primary and complementary suppression.",
+            False,
+        ),
+    ]
+    if emit_race:
+        dim_specs.append(
+            (
+                "race",
+                "county_race_transitions",
+                "voter_panel_county_race_transitions",
+                "self_reported_race",
+                "Zero-PII county x self_reported_race x status_transition voter-roll churn "
+                "aggregates (self-reported race states only) with k >= 11 suppression.",
+                True,
+            )
+        )
+
+    for dim_key, tbl_name, ds_id, dim_col, desc, include_vintage in dim_specs:
+        fields = [
+            pa.field("State_Abbr", pa.string(), nullable=False),
+            pa.field("county_fips_2022", pa.string(), nullable=False),
+            pa.field("snapshot_t0_date", pa.string(), nullable=False),
+            pa.field("snapshot_t1_date", pa.string(), nullable=False),
+            pa.field("cohort_group", pa.string(), nullable=False),
+            pa.field(dim_col, pa.string(), nullable=False),
+        ]
+        if include_vintage:
+            fields.append(pa.field("race_taxonomy_vintage", pa.string(), nullable=False))
+        fields.extend(
+            [
+                pa.field("status_transition", pa.string(), nullable=False),
+                pa.field("voter_count", pa.int64(), nullable=True),
+                pa.field("is_suppressed", pa.bool_(), nullable=False),
+                pa.field("suppression_role", pa.string(), nullable=False),
+                pa.field("county_t0_total", pa.int64(), nullable=True),
+                pa.field("voter_churn_rate", pa.float64(), nullable=True),
+                pa.field("data_license", pa.string(), nullable=False),
+            ]
+        )
+        schema_d = pa.schema(fields)
+        cols_d: dict[str, list[Any]] = {f.name: [] for f in schema_d}
+        counts_d = td_counts[dim_key]
+        roles_d = plan.td_roles[dim_key]
+        for (county, cohort, dim_val, trans), exact_cnt in sorted(counts_d.items()):
+            if cohort == "t0_panel" and county in plan.blackout_t0_counties:
+                continue
+            if cohort == "t1_entrants" and county in plan.blackout_t1_entrant_counties:
+                continue
+            role = roles_d.get((county, cohort, dim_val, trans), "none")
+            is_supp = role != "none"
+            pub_role = "suppressed" if is_supp else "none"
+            pub_cnt = None if is_supp else exact_cnt
+            pub_tot = _safe_total(county)
+            cols_d["State_Abbr"].append(st)
+            cols_d["county_fips_2022"].append(county)
+            cols_d["snapshot_t0_date"].append(t0_date)
+            cols_d["snapshot_t1_date"].append(t1_date)
+            cols_d["cohort_group"].append(cohort)
+            cols_d[dim_col].append(dim_val)
+            if include_vintage:
+                cols_d["race_taxonomy_vintage"].append(race_taxonomy_vintage)
+            cols_d["status_transition"].append(trans)
+            cols_d["voter_count"].append(pub_cnt)
+            cols_d["is_suppressed"].append(is_supp)
+            cols_d["suppression_role"].append(pub_role)
+            cols_d["county_t0_total"].append(pub_tot)
+            cols_d["voter_churn_rate"].append(_safe_rate(cohort, pub_cnt, pub_tot))
+            cols_d["data_license"].append(data_license)
+
+        tbl_d = pa.Table.from_arrays(
+            [pa.array(cols_d[f.name], type=f.type) for f in schema_d],
+            schema=schema_d,
+        )
+        supp_n = sum(1 for x in cols_d["is_suppressed"] if x)
+        min_pub = min(
+            (c for c in cols_d["voter_count"] if c is not None and c > 0),
+            default=None,
+        )
+        pq_p, rec_p, odcs_p = _write_parquet_with_odcs_and_receipt(
+            tbl_d,
+            out_root / f"{tbl_name}.parquet",
+            dataset_id=ds_id,
+            table_name=tbl_name,
+            primary_key=(
+                "State_Abbr",
+                "county_fips_2022",
+                "snapshot_t0_date",
+                "snapshot_t1_date",
+                "cohort_group",
+                dim_col,
+                "status_transition",
+            ),
+            description=desc,
+            data_license=data_license,
+            min_cell_k=min_cell_k,
+            raw_sha256=raw_hashes,
+            extra_meta={
+                "grain": f"county_fips_2022 x {dim_col} x status_transition",
+                "linkage_diagnostics": linkage_receipt,
+                "min_unsuppressed_nonzero_cell": min_pub,
+                "suppressed_cell_count": supp_n,
+            },
+        )
+        parquets[tbl_name] = pq_p
+        receipts[tbl_name] = rec_p
+        odcs_contracts[tbl_name] = odcs_p
+        row_counts[tbl_name] = tbl_d.num_rows
+        suppressed_counts[tbl_name] = supp_n
+
+    return PartnerExportResult(
+        output_dir=out_root,
+        parquets=parquets,
+        receipts=receipts,
+        odcs_contracts=odcs_contracts,
+        row_counts=row_counts,
+        suppressed_counts=suppressed_counts,
+        race_table_emitted=emit_race,
+        data_license=data_license,
+        linkage_engine=linkage_engine,
+        effective_linkage_backend=effective_backend,
+    )

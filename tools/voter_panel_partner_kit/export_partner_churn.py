@@ -4,8 +4,7 @@
 Designed to run completely offline inside a partner organization's firewall over licensed
 voter files (L2, Catalist, TargetSmart, or in-state restricted extracts) with:
 - ZERO eavs_clc imports and ZERO outbound network calls.
-- Dependencies strictly limited to Python stdlib, ``duckdb``, ``pyarrow``, and the sibling files
-  ``validation.py``, ``linkage_diagnostics.py``, and ``cross_snapshot_suppression.py``.
+- Dependencies limited to Python stdlib, ``duckdb``, ``pyarrow``, and the offline kit modules.
 - Vendored hardened camelCase/dotted PII column guard (matching companions/common.py).
 - Utah privacy-tier guardrail (MN2) excluding protected/at-risk/confidential voter records.
 - Independent 1D/2D aggregate Parquets with exact fixed-point primary + complementary
@@ -17,16 +16,16 @@ voter files (L2, Catalist, TargetSmart, or in-state restricted extracts) with:
 from __future__ import annotations
 
 import argparse
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 import importlib
 import json
 from pathlib import Path
 import tempfile
-from typing import Any
 
 import duckdb
-import pyarrow as pa
 
+import cross_snapshot_suppression as xsnap
+import linkage_diagnostics as diagnostics
 from partner_mapping import PRESET_MAPPINGS as PRESET_MAPPINGS
 from partner_mapping import ColumnMapping, available_presets, load_column_mapping
 from partner_mapping import parse_simple_yaml_or_json as parse_simple_yaml_or_json
@@ -38,8 +37,8 @@ from partner_output import ODCS_CONTRACT_VERSION as ODCS_CONTRACT_VERSION
 from partner_output import (
     PartnerExportResult,
     _file_sha256,
-    _write_parquet_with_odcs_and_receipt,
     assert_voter_aggregate_pii_clean,
+    write_aggregates,
 )
 from partner_output import arrow_type_to_odcs_minimal as arrow_type_to_odcs_minimal
 from partner_output import build_partner_odcs_contract as build_partner_odcs_contract
@@ -116,10 +115,63 @@ def export_partner_churn(
     splink_allow_duckdb_fallback: bool = False,
     duckdb_memory_limit: str = DEFAULT_DUCKDB_MEMORY_LIMIT,
     include_nc_temporary_as_active: bool = False,
-    _collect_input_out: list[Any] | None = None,
-    _plan_override: SuppressionPlan | None = None,
 ) -> PartnerExportResult:
-    """Compute leak-proof k >= 11 county churn Parquets from two local voter snapshots."""
+    """Compute and suppress one pair of local snapshots."""
+    snapshot, emit = _prepare_partner_churn(
+        snapshot_t0,
+        snapshot_t1,
+        output_dir,
+        state_abbr=state_abbr,
+        t0_date=t0_date,
+        t1_date=t1_date,
+        mapping=mapping,
+        preset=preset,
+        mapping_file=mapping_file,
+        reggie_config_file=reggie_config_file,
+        min_cell_k=min_cell_k,
+        data_license=data_license,
+        allow_self_reported_race=allow_self_reported_race,
+        linkage_engine=linkage_engine,
+        splink_match_threshold=splink_match_threshold,
+        splink_allow_duckdb_fallback=splink_allow_duckdb_fallback,
+        duckdb_memory_limit=duckdb_memory_limit,
+        include_nc_temporary_as_active=include_nc_temporary_as_active,
+    )
+    plan = compute_leak_proof_suppression(
+        snapshot.t1_counts,
+        snapshot.td_counts,
+        snapshot.county_t0_totals,
+        min_k=min_cell_k,
+        protected_t0_counts=snapshot.protected_t0_counts,
+        protected_t1_entrant_counts=snapshot.protected_t1_entrant_counts,
+        protected_margin_counts=snapshot.protected_margin_counts,
+    )
+    return emit(plan)
+
+
+def _prepare_partner_churn(
+    snapshot_t0: str | Path,
+    snapshot_t1: str | Path,
+    output_dir: str | Path,
+    *,
+    state_abbr: str,
+    t0_date: str,
+    t1_date: str,
+    mapping: ColumnMapping | None = None,
+    preset: str = "generic",
+    mapping_file: Path | None = None,
+    reggie_config_file: Path | None = None,
+    min_cell_k: int = DEFAULT_MIN_CELL_K,
+    data_license: str = "CC-BY-NC-4.0",
+    allow_self_reported_race: bool = False,
+    linkage_engine: str = "exact",
+    splink_match_threshold: float = 0.90,
+    splink_allow_duckdb_fallback: bool = False,
+    duckdb_memory_limit: str = DEFAULT_DUCKDB_MEMORY_LIMIT,
+    include_nc_temporary_as_active: bool = False,
+    input_hashes: tuple[str, str] | None = None,
+) -> tuple[xsnap.PartnerSnapshotInput, Callable[[SuppressionPlan], PartnerExportResult]]:
+    """Keep only the aggregate counts and diagnostics needed after suppression."""
     st = validate_state_abbr(state_abbr)
     t0_date = validate_iso_date(t0_date, label="t0_date")
     t1_date = validate_iso_date(t1_date, label="t1_date")
@@ -147,16 +199,15 @@ def export_partner_churn(
         include_nc_temporary_as_active=include_nc_temporary_as_active,
     )
 
-    raw_hashes = {
-        f"t0_{p_t0.name}": _file_sha256(p_t0),
-        f"t1_{p_t1.name}": _file_sha256(p_t1),
-    }
+    if any(char in str(path) for path in (p_t0, p_t1) for char in "*?[]"):
+        raise ValueError("Snapshot paths must identify one file without glob characters.")
+    hashes = input_hashes or (_file_sha256(p_t0), _file_sha256(p_t1))
+    raw_hashes = {f"t0_{p_t0.name}": hashes[0], f"t1_{p_t1.name}": hashes[1]}
 
     t0_year = int(t0_date[:4])
     t1_year = int(t1_date[:4])
     use_probabilistic = linkage_engine in {"splink", "fellegi_sunter_duckdb"}
     effective_backend = "exact_voter_key"
-    diagnostics = importlib.import_module("linkage_diagnostics")
     pairs_sql = diagnostics.paired_snapshots_sql(use_probabilistic)
 
     with tempfile.TemporaryDirectory(prefix="partner_kit_duckdb_") as duckdb_tmp_dir:
@@ -230,7 +281,7 @@ def export_partner_churn(
                 )
 
                 con.execute(f"""
-                    CREATE TEMP VIEW prepared_{label} AS
+                    CREATE TEMP TABLE prepared_{label} AS
                     SELECT {vid_norm} AS voter_key, {fips_sql} AS county_fips_2022,
                            {stat_sql} AS norm_status, {age_sql} AS age_band_5yr,
                            {party_sql} AS party_bucket, {race_sql} AS self_reported_race,
@@ -311,7 +362,6 @@ def export_partner_churn(
                 match_counts = (exact, 0, exact)
             protected = diagnostics.protected_counts(con, pairs_sql)
             protected_t0_counts, protected_t1_entrant_counts, _ = protected
-            xsnap = importlib.import_module("cross_snapshot_suppression")
             protected_margin_counts = xsnap.collect_protected_margin_counts(con, pairs_sql)
             hygiene = {snap: diagnostics.snapshot_counts(con, snap) for snap in ("t0", "t1")}
 
@@ -477,308 +527,50 @@ def export_partner_churn(
             if emit_race:
                 td_counts["race"] = race_counts
 
-            if _collect_input_out is not None:
-                _collect_input_out.append(
-                    xsnap.PartnerSnapshotInput(
-                        snapshot_t1_date=t1_date,
-                        t1_counts=t1_counts,
-                        td_counts=td_counts,
-                        county_t0_totals=county_t0_totals,
-                        protected_t0_counts=protected_t0_counts,
-                        protected_t1_entrant_counts=protected_t1_entrant_counts,
-                        protected_margin_counts=protected_margin_counts,
-                    )
-                )
-                return PartnerExportResult(
-                    Path(output_dir),
-                    {},
-                    {},
-                    {},
-                    {},
-                    {},
-                    emit_race,
-                    data_license,
-                    linkage_engine,
-                    effective_backend,
-                )
-            plan = _plan_override or compute_leak_proof_suppression(
-                t1_counts,
-                td_counts,
-                county_t0_totals,
-                min_k=min_cell_k,
+            snapshot = xsnap.PartnerSnapshotInput(
+                snapshot_t1_date=t1_date,
+                t1_counts=t1_counts,
+                td_counts=td_counts,
+                county_t0_totals=county_t0_totals,
                 protected_t0_counts=protected_t0_counts,
                 protected_t1_entrant_counts=protected_t1_entrant_counts,
                 protected_margin_counts=protected_margin_counts,
             )
-
             other_split = diagnostics.other_transition_split(
                 t1_counts, match_counts[2], hygiene["t0"].normalized - match_counts[2]
             )
-            linkage_receipt = diagnostics.build_receipt(
-                hygiene,
-                match_counts,
-                lambda: diagnostics.collect_subgroups(con, pairs_sql, emit_race=emit_race),
-                plan,
-                protected,
-                min_k=min_cell_k,
-                needs_secondary=_stratum_needs_secondary,
-                pii_guard=assert_voter_aggregate_pii_clean,
-                other_split=other_split,
-            )
-
-            if use_probabilistic:
-                con.execute("DROP TABLE resolved_links")
-            con.execute("DROP TABLE norm_t0")
-            con.execute("DROP TABLE norm_t1")
+            subgroups = diagnostics.collect_subgroups(con, pairs_sql, emit_race=emit_race)
         finally:
             con.close()
 
-    out_root = Path(output_dir).resolve()
-    out_root.mkdir(parents=True, exist_ok=True)
-
-    parquets: dict[str, Path] = {}
-    receipts: dict[str, Path] = {}
-    odcs_contracts: dict[str, Path] = {}
-    row_counts: dict[str, int] = {}
-    suppressed_counts: dict[str, int] = {}
-
-    def _safe_total(county: str) -> int | None:
-        if county in plan.suppressed_county_t0_totals:
-            return None
-        tot = county_t0_totals.get(county, 0)
-        return tot if tot >= min_cell_k else None
-
-    def _safe_rate(cohort: str, cnt: int | None, tot: int | None) -> float | None:
-        if cohort != "t0_panel" or cnt is None or tot is None or tot <= 0:
-            return None
-        return float(cnt) / float(tot)
-
-    # --- Build & Write Table 1: county_status_transitions.parquet ---
-    t1_schema = pa.schema(
-        [
-            pa.field("State_Abbr", pa.string(), nullable=False),
-            pa.field("county_fips_2022", pa.string(), nullable=False),
-            pa.field("snapshot_t0_date", pa.string(), nullable=False),
-            pa.field("snapshot_t1_date", pa.string(), nullable=False),
-            pa.field("cohort_group", pa.string(), nullable=False),
-            pa.field("status_transition", pa.string(), nullable=False),
-            pa.field("voter_count", pa.int64(), nullable=True),
-            pa.field("is_suppressed", pa.bool_(), nullable=False),
-            pa.field("suppression_role", pa.string(), nullable=False),
-            pa.field("county_t0_total", pa.int64(), nullable=True),
-            pa.field("voter_churn_rate", pa.float64(), nullable=True),
-            pa.field("data_license", pa.string(), nullable=False),
-        ]
-    )
-    t1_cols: dict[str, list[Any]] = {f.name: [] for f in t1_schema}
-    for (county, cohort, trans), exact_cnt in sorted(t1_counts.items()):
-        if cohort == "t0_panel" and county in plan.blackout_t0_counties:
-            continue
-        if cohort == "t1_entrants" and county in plan.blackout_t1_entrant_counties:
-            continue
-        role = plan.t1_roles.get((county, cohort, trans), "none")
-        is_supp = role != "none"
-        pub_role = "suppressed" if is_supp else "none"
-        pub_cnt = None if is_supp else exact_cnt
-        pub_tot = _safe_total(county)
-        t1_cols["State_Abbr"].append(st)
-        t1_cols["county_fips_2022"].append(county)
-        t1_cols["snapshot_t0_date"].append(t0_date)
-        t1_cols["snapshot_t1_date"].append(t1_date)
-        t1_cols["cohort_group"].append(cohort)
-        t1_cols["status_transition"].append(trans)
-        t1_cols["voter_count"].append(pub_cnt)
-        t1_cols["is_suppressed"].append(is_supp)
-        t1_cols["suppression_role"].append(pub_role)
-        t1_cols["county_t0_total"].append(pub_tot)
-        t1_cols["voter_churn_rate"].append(_safe_rate(cohort, pub_cnt, pub_tot))
-        t1_cols["data_license"].append(data_license)
-
-    t1_table = pa.Table.from_arrays(
-        [pa.array(t1_cols[f.name], type=f.type) for f in t1_schema],
-        schema=t1_schema,
-    )
-    t1_supp_n = sum(1 for x in t1_cols["is_suppressed"] if x)
-    t1_min_pub = min(
-        (c for c in t1_cols["voter_count"] if c is not None and c > 0),
-        default=None,
-    )
-    pq_p, rec_p, odcs_p = _write_parquet_with_odcs_and_receipt(
-        t1_table,
-        out_root / "county_status_transitions.parquet",
-        dataset_id="voter_panel_county_status_transitions",
-        table_name="county_status_transitions",
-        primary_key=(
-            "State_Abbr",
-            "county_fips_2022",
-            "snapshot_t0_date",
-            "snapshot_t1_date",
-            "cohort_group",
-            "status_transition",
-        ),
-        description=(
-            "Zero-PII county x status_transition longitudinal voter-roll churn aggregates "
-            "with k >= 11 primary and complementary suppression."
-        ),
-        data_license=data_license,
-        min_cell_k=min_cell_k,
-        raw_sha256=raw_hashes,
-        extra_meta={
-            "effective_linkage_backend": effective_backend,
-            "grain": "county_fips_2022 x status_transition",
-            "linkage_engine": linkage_engine,
-            "linkage_diagnostics": linkage_receipt,
-            "min_unsuppressed_nonzero_cell": t1_min_pub,
-            "suppressed_cell_count": t1_supp_n,
-        },
-    )
-    parquets["county_status_transitions"] = pq_p
-    receipts["county_status_transitions"] = rec_p
-    odcs_contracts["county_status_transitions"] = odcs_p
-    row_counts["county_status_transitions"] = t1_table.num_rows
-    suppressed_counts["county_status_transitions"] = t1_supp_n
-
-    # --- Build & Write 2D Tables: age, party, optional race ---
-    dim_specs: list[tuple[str, str, str, str, str, bool]] = [
-        (
-            "age",
-            "county_age_transitions",
-            "voter_panel_county_age_transitions",
-            "age_band_5yr",
-            "Zero-PII county x age_band_5yr x status_transition voter-roll churn aggregates "
-            "with k >= 11 primary and complementary suppression.",
-            False,
-        ),
-        (
-            "party",
-            "county_party_transitions",
-            "voter_panel_county_party_transitions",
-            "party_bucket",
-            "Zero-PII county x party_bucket x status_transition voter-roll churn aggregates "
-            "with k >= 11 primary and complementary suppression.",
-            False,
-        ),
-    ]
-    if emit_race:
-        dim_specs.append(
-            (
-                "race",
-                "county_race_transitions",
-                "voter_panel_county_race_transitions",
-                "self_reported_race",
-                "Zero-PII county x self_reported_race x status_transition voter-roll churn "
-                "aggregates (self-reported race states only) with k >= 11 suppression.",
-                True,
-            )
+    def emit(plan: SuppressionPlan) -> PartnerExportResult:
+        linkage_receipt = diagnostics.build_receipt(
+            hygiene,
+            match_counts,
+            lambda: subgroups,
+            plan,
+            protected,
+            min_k=min_cell_k,
+            needs_secondary=_stratum_needs_secondary,
+            pii_guard=assert_voter_aggregate_pii_clean,
+            other_split=other_split,
         )
-
-    for dim_key, tbl_name, ds_id, dim_col, desc, include_vintage in dim_specs:
-        fields = [
-            pa.field("State_Abbr", pa.string(), nullable=False),
-            pa.field("county_fips_2022", pa.string(), nullable=False),
-            pa.field("snapshot_t0_date", pa.string(), nullable=False),
-            pa.field("snapshot_t1_date", pa.string(), nullable=False),
-            pa.field("cohort_group", pa.string(), nullable=False),
-            pa.field(dim_col, pa.string(), nullable=False),
-        ]
-        if include_vintage:
-            fields.append(pa.field("race_taxonomy_vintage", pa.string(), nullable=False))
-        fields.extend(
-            [
-                pa.field("status_transition", pa.string(), nullable=False),
-                pa.field("voter_count", pa.int64(), nullable=True),
-                pa.field("is_suppressed", pa.bool_(), nullable=False),
-                pa.field("suppression_role", pa.string(), nullable=False),
-                pa.field("county_t0_total", pa.int64(), nullable=True),
-                pa.field("voter_churn_rate", pa.float64(), nullable=True),
-                pa.field("data_license", pa.string(), nullable=False),
-            ]
-        )
-        schema_d = pa.schema(fields)
-        cols_d: dict[str, list[Any]] = {f.name: [] for f in schema_d}
-        counts_d = td_counts[dim_key]
-        roles_d = plan.td_roles[dim_key]
-        for (county, cohort, dim_val, trans), exact_cnt in sorted(counts_d.items()):
-            if cohort == "t0_panel" and county in plan.blackout_t0_counties:
-                continue
-            if cohort == "t1_entrants" and county in plan.blackout_t1_entrant_counties:
-                continue
-            role = roles_d.get((county, cohort, dim_val, trans), "none")
-            is_supp = role != "none"
-            pub_role = "suppressed" if is_supp else "none"
-            pub_cnt = None if is_supp else exact_cnt
-            pub_tot = _safe_total(county)
-            cols_d["State_Abbr"].append(st)
-            cols_d["county_fips_2022"].append(county)
-            cols_d["snapshot_t0_date"].append(t0_date)
-            cols_d["snapshot_t1_date"].append(t1_date)
-            cols_d["cohort_group"].append(cohort)
-            cols_d[dim_col].append(dim_val)
-            if include_vintage:
-                cols_d["race_taxonomy_vintage"].append(col_map.race_taxonomy_vintage)
-            cols_d["status_transition"].append(trans)
-            cols_d["voter_count"].append(pub_cnt)
-            cols_d["is_suppressed"].append(is_supp)
-            cols_d["suppression_role"].append(pub_role)
-            cols_d["county_t0_total"].append(pub_tot)
-            cols_d["voter_churn_rate"].append(_safe_rate(cohort, pub_cnt, pub_tot))
-            cols_d["data_license"].append(data_license)
-
-        tbl_d = pa.Table.from_arrays(
-            [pa.array(cols_d[f.name], type=f.type) for f in schema_d],
-            schema=schema_d,
-        )
-        supp_n = sum(1 for x in cols_d["is_suppressed"] if x)
-        min_pub = min(
-            (c for c in cols_d["voter_count"] if c is not None and c > 0),
-            default=None,
-        )
-        pq_p, rec_p, odcs_p = _write_parquet_with_odcs_and_receipt(
-            tbl_d,
-            out_root / f"{tbl_name}.parquet",
-            dataset_id=ds_id,
-            table_name=tbl_name,
-            primary_key=(
-                "State_Abbr",
-                "county_fips_2022",
-                "snapshot_t0_date",
-                "snapshot_t1_date",
-                "cohort_group",
-                dim_col,
-                "status_transition",
-            ),
-            description=desc,
-            data_license=data_license,
+        return write_aggregates(
+            snapshot,
+            plan,
+            output_dir=output_dir,
+            st=st,
+            t0_date=t0_date,
             min_cell_k=min_cell_k,
-            raw_sha256=raw_hashes,
-            extra_meta={
-                "grain": f"county_fips_2022 x {dim_col} x status_transition",
-                "linkage_diagnostics": linkage_receipt,
-                "min_unsuppressed_nonzero_cell": min_pub,
-                "suppressed_cell_count": supp_n,
-            },
+            data_license=data_license,
+            raw_hashes=raw_hashes,
+            linkage_engine=linkage_engine,
+            effective_backend=effective_backend,
+            linkage_receipt=linkage_receipt,
+            race_taxonomy_vintage=col_map.race_taxonomy_vintage,
         )
-        parquets[tbl_name] = pq_p
-        receipts[tbl_name] = rec_p
-        odcs_contracts[tbl_name] = odcs_p
-        row_counts[tbl_name] = tbl_d.num_rows
-        suppressed_counts[tbl_name] = supp_n
 
-    return PartnerExportResult(
-        output_dir=out_root,
-        parquets=parquets,
-        receipts=receipts,
-        odcs_contracts=odcs_contracts,
-        row_counts=row_counts,
-        suppressed_counts=suppressed_counts,
-        race_table_emitted=emit_race,
-        data_license=data_license,
-        linkage_engine=linkage_engine,
-        effective_linkage_backend=effective_backend,
-    )
-
-
-export_partner_churn._single_snapshot_suppress = compute_leak_proof_suppression  # type: ignore[attr-defined]
+    return snapshot, emit
 
 
 def _build_arg_parser() -> argparse.ArgumentParser:
@@ -877,9 +669,10 @@ def _build_arg_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     args = _build_arg_parser().parse_args(argv)
     if args.series_manifest is not None:
-        xsnap = importlib.import_module("cross_snapshot_suppression")
         results = xsnap.run_series_from_manifest(
-            args.series_manifest, exporter_fn=export_partner_churn
+            args.series_manifest,
+            prepare_fn=_prepare_partner_churn,
+            single_snapshot_fn=compute_leak_proof_suppression,
         )
         print(json.dumps({"series_outputs": [str(r.output_dir) for r in results]}, indent=2))
         return 0

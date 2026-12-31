@@ -7,8 +7,7 @@ produce standardized, zero-PII county voter-roll churn aggregates inside their o
 ## Architectural & Privacy Guarantees
 
 - **Zero `dad_data` Imports & Zero Network Calls:** `export_partner_churn.py` depends strictly on
-  Python stdlib, `duckdb`, `pyarrow`, and the sibling files `validation.py`,
-  `linkage_diagnostics.py`, and `cross_snapshot_suppression.py`, which must sit in the same folder
+  Python stdlib, `duckdb`, `pyarrow`, and the Python modules in this directory. Keep them together
   (its `pyproject.toml` and tests are separate from the rest of dad_data). Remote URIs (`http://`,
   `https://`, `s3://`, etc.) are explicitly rejected.
 - **Checks Before Any Work:** `validation.py` stops the export with a `ValueError` if the threshold
@@ -29,6 +28,10 @@ produce standardized, zero-PII county voter-roll churn aggregates inside their o
   to `export_partner_churn.py` so `cross_snapshot_suppression.py` jointly enforces Wave 1C
   (`87c77b3`) pairwise cell deltas, `county_t0_total` deltas, Table 1 hidden-delta residuals, and
   2D-slice hidden-delta residuals across every snapshot pair before writing Parquets.
+  The exporter checks the manifest, configuration and all snapshot files again before writing.
+  If an input changes, rerun with stable files. Once writing starts, each file and its receipt
+  use the aggregates and hashes collected during planning. The exporter holds those aggregates
+  for the whole series in memory and closes each private DuckDB session before writing.
 - **Leak-Proof `k >= 11` Primary + Complementary Suppression:** Outputs independent 1D/2D aggregate
   tables (`county_status_transitions.parquet`, `county_age_transitions.parquet`,
   `county_party_transitions.parquet`, and optional `county_race_transitions.parquet` strictly for
