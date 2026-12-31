@@ -182,8 +182,17 @@ def test_overlapping_notice_reasons_cannot_supply_a_share_or_ranking():
     """)
     reasons = answer_sql("notice_reasons").replace("first_value(", "first(")
     assert con.execute(reasons).fetchall() == [(2024, "OK", None, None, None)]
-    con.execute("UPDATE notice_reason_shares SET share_of_notices = 0.6 WHERE reason_key = 'moved'")
-    assert con.execute(reasons).fetchall() == [(2024, "OK", 1, "moved", 0.6)]
+    # A one-ULP overshoot retains the ranking and reports a bounded share.
+    for moved in (0.6, 0.6000000000000002):
+        con.execute(
+            "UPDATE notice_reason_shares SET share_of_notices = ? WHERE reason_key = 'moved'",
+            [moved],
+        )
+        assert con.execute(reasons).fetchall() == [(2024, "OK", 1, "moved", moved)]
+    con.execute(
+        "UPDATE notice_reason_shares SET share_of_notices = 0.600000000002 WHERE reason_key = 'moved'"
+    )
+    assert con.execute(reasons).fetchall() == [(2024, "OK", None, None, None)]
 
 
 def test_a_state_says_that_one_of_its_overseas_numbers_is_left_out() -> None:
