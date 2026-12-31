@@ -56,6 +56,7 @@ const COLUMN_WORDS: Record<string, string> = {
   eavs_turnout_tot: 'ballots cast',
   fwab_count_us: 'military write-in ballots counted',
   fwab_rec_oc: 'write-in ballots received from voters abroad',
+  fwab_rec_tot: 'federal write-in ballots received from military and overseas voters',
   fwab_rec_us: 'military write-in ballots received',
   fwab_rej_abscnt_tot: 'write-in ballots rejected because the regular ballot came too',
   fwab_rej_tot_us: 'military write-in ballots rejected',
@@ -115,11 +116,14 @@ const COLUMN_WORDS: Record<string, string> = {
   pworker_41to60: 'poll workers aged 41 to 60',
   pworker_61to70: 'poll workers aged 61 to 70',
   pworker_ed: 'poll workers on Election Day',
+  pworker_ev: 'poll workers during early voting',
   pworker_over70: 'poll workers over 70',
   pworker_tot: 'poll workers',
   pworker_under18: 'poll workers under 18',
   reg_dup: 'duplicate registration forms',
   reg_injurischng: 'changes of address within the place',
+  reg_oth1: 'other registration requests (first category)',
+  reg_oth2: 'other registration requests (second category)',
   reg_outjurischng: 'changes of address from elsewhere',
   reg_prereg: 'sign-ups of people under 18',
   reg_rej: 'registration forms rejected',
@@ -234,6 +238,8 @@ const COLUMN_WORDS: Record<string, string> = {
   uocv_regist_tot: 'registered overseas and military voters',
   uocv_regist_us: 'registered military voters',
 };
+
+export const surveyColumnWords = (column: string) => Object.hasOwn(COLUMN_WORDS, column) ? COLUMN_WORDS[column] : undefined;
 
 const COLUMN = new RegExp(`\\b(${Object.keys(COLUMN_WORDS).sort((a, b) => b.length - a.length).join('|')})\\b`, 'g');
 

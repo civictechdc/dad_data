@@ -185,3 +185,43 @@ test('A shared link shows the page it leads to, with a picture', { skip: !proces
     assert.ok(text.includes(`<link rel="canonical" href="${base}${address}" />`));
   }
 });
+
+test('static HTML and saved place answers carry the same reviewed figures and explanations', async () => {
+  for (const [address, html, field, number, explanation] of [
+    ['county/30047', 'mt/30047.html', 'unusual', '46,105', 'The office reported 46,105 notices'],
+    ['town/5002321925', 'vt/towns/5002321925.html', 'unusual', '340', 'The town sent 438 notices'],
+    ['state/nc', 'nc/index.html', 'unusualTotal', '649', 'All offices together report 649 poll workers'],
+    ['state/mt', 'mt/index.html', 'unusual', '46,105', 'The office reported 46,105 notices'],
+  ] as const) {
+    const answer = read(file(`/api/places/${address}`)!.file);
+    const page = fs.readFileSync(path.join(SITE, 'places', html), 'utf8');
+    assert.match(page, /<noscript>[\s\S]*Unusual, not proven wrong[\s\S]*<\/noscript>/);
+    for (const text of [page, JSON.stringify(answer[field])]) {
+      assert.ok(text.includes(number), address);
+      assert.equal(text.split(explanation).length, 2, address);
+    }
+  }
+  const lake = read(file('/api/places/county/30047')!.file);
+  assert.equal(lake.changed, null);
+  assert.equal(lake.inconsistent, null);
+  assert.deepEqual(lake.unusual.counts, []);
+  const earlier = file('/api/places/county/39103?year=2006')!;
+  const past = await readPastYears(new Uint8Array(fs.readFileSync(path.join(SITE, pastYearsFile(earlier)!))));
+  const medina = answerFrom(past, earlier.mustMatch) as Pick<CountyDetailResponse, 'unusual' | 'inconsistent'>;
+  assert.match(medina.unusual!.reasons.join(' '), /The office reported 220\./);
+  assert.ok(medina.inconsistent);
+  assert.ok(!medina.unusual!.counts.includes('removed'));
+});
+
+test('a reviewed numerator still counts and a county without unusual numbers stays quiet', () => {
+  const escambia: CountyDetailResponse = read('/api/places/county/12033.json');
+  const rate = escambia.measures.find((m) => m.key === 'mail_rejection_rate')!;
+  assert.equal(escambia.unusual!.numbers.find((n) => n.label === 'Rejected mail ballots')!.filed, '230');
+  assert.deepEqual([rate.numerator, rate.denominator, rate.value], [230, 29590, 230 / 29590]);
+  assert.equal(escambia.inconsistent, null);
+  assert.equal(escambia.changed, null);
+
+  const autauga: CountyDetailResponse = read('/api/places/county/01001.json');
+  assert.equal(autauga.unusual, null);
+  assert.doesNotMatch(fs.readFileSync(path.join(SITE, 'places/al/01001.html'), 'utf8'), /Unusual, not proven wrong/);
+});
