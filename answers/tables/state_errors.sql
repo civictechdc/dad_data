@@ -10,6 +10,16 @@ WITH known AS (
   FROM known_errors
   WHERE is_statewide
   GROUP BY "Year", "State_Abbr"
+), state_blanked AS (
+  -- Explicit state-total turnout blanks in corrections.csv (e.g., 2024 AZ/MO) also flag the state-year
+  -- even when upstream_errata.csv scopes the root cause to jurisdiction or multi_jurisdiction.
+  SELECT "Year", "State_Abbr",
+         true AS any_error,
+         true AS turnout_error
+  FROM corrections
+  WHERE action = 'blank' AND level = 'state_total' AND columns IS NOT NULL
+    AND regexp_like('turnout_tot', '^(' || replace(replace(columns, '*', '.*'), ';', '|') || ')$')
+  GROUP BY "Year", "State_Abbr"
 ), detected AS (
   SELECT "Year", "State_Abbr",
          bool_or(workers_are_minimum) AS pollworker_floor,
@@ -24,9 +34,10 @@ WITH known AS (
   FROM county_rows
   GROUP BY "Year", "State_Abbr"
 )
-SELECT coalesce(k."Year", d."Year") AS "Year", coalesce(k."State_Abbr", d."State_Abbr") AS "State_Abbr",
-       k.any_error IS TRUE AS any_error,
-       k.turnout_error IS TRUE AS turnout_error,
+SELECT coalesce(k."Year", b."Year", d."Year") AS "Year",
+       coalesce(k."State_Abbr", b."State_Abbr", d."State_Abbr") AS "State_Abbr",
+       k.any_error IS TRUE OR b.any_error IS TRUE AS any_error,
+       k.turnout_error IS TRUE OR b.turnout_error IS TRUE AS turnout_error,
        k.blanks_in_other IS TRUE AS blanks_in_other,
        k.mail_swap IS TRUE AS mail_swap,
        k.pollworker_floor IS TRUE OR d.pollworker_floor IS TRUE AS pollworker_floor,
@@ -36,4 +47,6 @@ SELECT coalesce(k."Year", d."Year") AS "Year", coalesce(k."State_Abbr", d."State
        d.zero_notices IS TRUE AS zero_notices,
        d.zero_pollworkers IS TRUE AS zero_pollworkers
 FROM known k
-FULL JOIN detected d ON d."Year" = k."Year" AND d."State_Abbr" = k."State_Abbr"
+FULL JOIN state_blanked b ON b."Year" = k."Year" AND b."State_Abbr" = k."State_Abbr"
+FULL JOIN detected d ON d."Year" = coalesce(k."Year", b."Year")
+                    AND d."State_Abbr" = coalesce(k."State_Abbr", b."State_Abbr")

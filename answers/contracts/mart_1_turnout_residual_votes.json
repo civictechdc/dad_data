@@ -26,7 +26,7 @@
         {"name": "eavs_regist_tot", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/eavs_regist_tot.json"}]},
         {"name": "eavs_regist_actv", "logicalType": "number", "physicalType": "Float64", "description": "Active registered voters reported in EAVS Section A.", "logicalTypeOptions": {"minimum": 0}},
         {"name": "eavs_regist_jurisdiction_coverage_share", "logicalType": "number", "physicalType": "Float64", "description": "Share of state-year EAVS jurisdictions reporting non-null regist_tot.", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}, "required": true},
-        {"name": "eavs_turnout_jurisdiction_coverage_share", "logicalType": "number", "physicalType": "Float64", "description": "Share of state-year EAVS jurisdictions reporting non-null turnout_tot.", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}, "required": true},
+        {"name": "eavs_turnout_jurisdiction_coverage_share", "logicalType": "number", "physicalType": "Float64", "description": "Share of the state's election offices that reported how many people voted, from 0 to 1. Empty when the state total is withheld for an error.", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}},
         {"name": "eavs_is_pre2020_ungated_sum", "logicalType": "boolean", "physicalType": "Boolean", "description": "True for Year < 2020 cycles where state sums are ungated raw totals without state_rates.", "required": true},
         {"name": "eavs_turnout_all_zero_flag", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when eavs_turnout_tot == 0 despite eavs_jurisdiction_count > 0 (catches EAC v2.0 literal-zero missingness in MD/NY/WI 2006 even when coverage_share == 1.0).", "required": true},
         {"name": "eavs_regist_all_zero_flag", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when eavs_regist_tot == 0 despite eavs_jurisdiction_count > 0 (catches EAC v2.0 literal-zero missing registration in NY/NH 2006 even when coverage_share == 1.0; note 2006|ND has no statutory voter registration, distinct from literal-zero missingness).", "required": true},
@@ -182,6 +182,13 @@
           "query": "SELECT COUNT(*) FROM ${object} WHERE (((\"Year\" = 2006 AND \"State_Abbr\" = 'IA') OR (\"Year\" = 2006 AND \"State_Abbr\" = 'MA') OR (\"Year\" = 2006 AND \"State_Abbr\" = 'MD') OR (\"Year\" = 2006 AND \"State_Abbr\" = 'NY') OR (\"Year\" = 2006 AND \"State_Abbr\" = 'VT') OR (\"Year\" = 2006 AND \"State_Abbr\" = 'WI') OR (\"Year\" = 2014 AND \"State_Abbr\" = 'AL'))) AND (\"eavs_vs_uf_ballots_ratio\" IS NOT NULL OR \"eavs_vs_fec_highest_office_ratio\" IS NOT NULL OR \"eavs_vs_medsl_county_ratio\" IS NOT NULL OR \"eavs_turnout_rate_registered\" IS NOT NULL OR \"eavs_turnout_rate_cvap\" IS NOT NULL OR \"eavs_cvap_vs_uf_vep_turnout_gap\" IS NOT NULL OR \"implied_eavs_fec_residual_rate\" IS NOT NULL)",
           "mustBe": 0,
           "description": "Turnout-dependent benchmark ratios must remain NULL on documented state-year turnout errata cycles (2014 AL, 2006 IA/MA/VT/MD/NY/WI)."
+        },
+        {
+          "id": "mart1-missing-turnout-no-full-coverage",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"eavs_turnout_tot\" IS NULL AND \"eavs_turnout_all_zero_flag\" IS NOT TRUE AND (COALESCE(\"eavs_turnout_jurisdiction_coverage_share\", 0.0) >= 1.0 OR COALESCE(\"eavs_turnout_rate_coverage_share\", 0.0) >= 1.0 OR COALESCE(\"eavs_turnout_rate_cvap_coverage_share\", 0.0) >= 1.0)",
+          "mustBe": 0,
+          "description": "A state-year with NULL eavs_turnout_tot (and not literal-zero) must never report 1.0 turnout coverage."
         },
         {
           "id": "mart1-medsl-blanks-folded-ratio-masked",

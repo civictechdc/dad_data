@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "Election night and certified results rolled up by place, election date, contest category, voting method, and source trust.",
-    "limitations": "Covers 22 states across 2020 to 2026 where structured election-results feeds were archived. Votes are summed across contests, so one voter can contribute several votes. Full precinct reporting does not show whether officials certified the results."
+    "limitations": "Covers 20 states across 2020 to 2026 where structured election-results feeds were archived. Votes are summed across contests, so one voter can contribute several votes. Full precinct reporting does not show whether officials certified the results."
   },
   "schema": [
     {

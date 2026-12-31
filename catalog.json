@@ -55,7 +55,7 @@
       "links": {"State_Abbr": "dim_state", "county_fips_2022": "dim_county_2022"},
       "made_from": ["dim_state", "dim_county_2022", "timeseries", "medsl_countypres_clean"],
       "coverage": {
-        "geography": "38 U.S. states and D.C. where archived cast vote records are available (counties, cities, and statewide files)",
+        "geography": "35 U.S. states where archived cast vote records are available (counties, cities, and statewide files)",
         "period": {"start": "2004-01-01", "end": "2026-12-31"}
       }
     },
@@ -65,7 +65,7 @@
       "links": {"State_Abbr": "dim_state", "county_fips_2022": "dim_county_2022"},
       "made_from": ["dim_state", "dim_county_2022"],
       "coverage": {
-        "geography": "38 U.S. states and D.C. where archived cast vote records include voting-method fields",
+        "geography": "35 U.S. states where archived cast vote records include voting-method fields",
         "period": {"start": "2004-01-01", "end": "2026-12-31"}
       }
     },
@@ -75,7 +75,7 @@
       "links": {"State_Abbr": "dim_state", "county_fips_2022": "dim_county_2022"},
       "made_from": ["dim_state", "dim_county_2022"],
       "coverage": {
-        "geography": "22 U.S. states where structured election-results feeds are archived",
+        "geography": "20 U.S. states where structured election-results feeds are archived",
         "period": {"start": "2020-01-01", "end": "2026-12-31"}
       }
     },
@@ -85,7 +85,7 @@
       "links": {"State_Abbr": "dim_state", "county_fips_2022": "dim_county_2022"},
       "made_from": ["dim_state", "dim_county_2022"],
       "coverage": {
-        "geography": "42 U.S. states and D.C. where archived ballot records, results feeds, or official election PDFs are indexed",
+        "geography": "41 U.S. states where archived ballot records, results feeds, or official election PDFs are indexed",
         "period": {"start": "2000-01-01", "end": "2030-12-31"}
       }
     },
@@ -95,7 +95,7 @@
       "links": {"State_Abbr": "dim_state", "county_fips_2022": "dim_county_2022"},
       "made_from": ["enr_ballot_mode_county_summary", "cvr_county_forensics_summary", "cvr_county_ballot_method_summary", "timeseries"],
       "coverage": {
-        "geography": "Places in the 22 states with archived election results. Ballot records and federal survey turnout cover some of these elections.",
+        "geography": "Places in the 20 states with archived election results. Ballot records and federal survey turnout cover some of these elections.",
         "period": {"start": "2020-01-01", "end": "2026-12-31"}
       }
     },
@@ -429,6 +429,11 @@
           "table": "courtlistener_purcell_citations", "column": "court_id",
           "to": "courtlistener-courts", "to_column": "court_id", "cardinality": "many_to_one",
           "meaning": "The CourtListener court record in RefSpec for the court that issued the citing opinion."
+        },
+        {
+          "table": "bridge_county_2020_2022", "column": "county_fips_2020",
+          "to": "county-succession", "to_column": "county_fips", "cardinality": "many_to_one",
+          "meaning": "The Census county-boundary succession history in RefSpec for counties that split, merged, or changed FIPS codes. Unchanged counties have no match."
         }
       ]
     },

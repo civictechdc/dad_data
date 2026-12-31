@@ -5,7 +5,8 @@
 WITH RECURSIVE topics AS (
   SELECT *, '^(' || replace(replace(numbers, '*', '.*'), ';', '|') || ')$' AS pattern FROM survey_comment_topics
 ), places AS (
-  SELECT eavs_row_id, "Year", "State_Abbr", "Jurisdiction_Name", canonical_geo_id,
+  SELECT eavs_row_id, "Year", "State_Abbr", "Jurisdiction_Name", canonical_geo_id, county_fips_2022,
+         upper(trim(split_part("Jurisdiction_Name", ' - ', 1))) AS town_part,
          CASE
            -- A few offices have no code here, only a name, such as Puerto Rico and in 2010 Wisconsin's counties.
            WHEN split_part(eavs_row_id, '|', 3) = 'NA' THEN county_key(regexp_replace("Jurisdiction_Name", ' 00$', ''))
@@ -17,6 +18,23 @@ WITH RECURSIVE topics AS (
   FROM jurisdictions
   -- A place with two rows in one year has its comments on the first.
   WHERE split_part(eavs_row_id, '|', 5) = '1'
+), wi_2012_places AS (
+  -- In 2012 Wisconsin comments are keyed by 10-digit ward codes while the survey table holds whole towns.
+  -- Match each ward to its unique parent town via (county_fips_2022, town_part), or unique multi-county town_part,
+  -- avoiding the 72 colliding 5-digit ward-code suffixes.
+  SELECT eavs_row_id, county_fips_2022, town_part,
+         count(*) OVER (PARTITION BY county_fips_2022, town_part) AS cc_cnt,
+         count(*) OVER (PARTITION BY town_part) AS nm_cnt
+  FROM places
+  WHERE "Year" = 2012 AND "State_Abbr" = 'WI' AND town_part <> ''
+), wi_2012_county AS (
+  SELECT eavs_row_id, county_fips_2022, town_part
+  FROM wi_2012_places
+  WHERE county_fips_2022 IS NOT NULL AND cc_cnt = 1
+), wi_2012_multi AS (
+  SELECT eavs_row_id, town_part
+  FROM wi_2012_places
+  WHERE county_fips_2022 IS NULL AND nm_cnt = 1
 ), named_places AS (
   -- Only unique non-empty NA-coded place names may match an office that lacks a coded row.
   SELECT eavs_row_id, "Year", "State_Abbr", place_key
@@ -30,21 +48,33 @@ WITH RECURSIVE topics AS (
 ), names AS (
   SELECT "Year", survey_code, max(office_name) AS office_name FROM survey_comments GROUP BY "Year", survey_code
 ), offices AS (
-  -- Each office that wrote a comment, with its row in the survey table: by its code, or else by its unique NA name.
+  -- Each office that wrote a comment, with its row in the survey table: by its code, or (for 2012 WI wards)
+  -- by unique parent town name, or else by its unique NA name.
   SELECT o."Year", o.survey_code, o.office_name, o."State_Abbr",
          CASE WHEN coded.eavs_row_id IS NOT NULL THEN coded.eavs_row_id
+              WHEN wi_c.eavs_row_id IS NOT NULL THEN wi_c.eavs_row_id
+              WHEN wi_m.eavs_row_id IS NOT NULL THEN wi_m.eavs_row_id
               WHEN o.name_key <> '' THEN named.eavs_row_id END AS eavs_row_id
   FROM (
     SELECT n.*, s."State_Abbr",
            CASE WHEN s."State_Abbr" = 'WI' AND n."Year" = 2014 THEN right(n.survey_code, 5) ELSE n.survey_code END AS place_key,
+           CASE WHEN n.survey_code LIKE '00000%' THEN '55' || substr(n.survey_code, 6, 3) ELSE left(n.survey_code, 5) END AS county_key_5,
+           upper(trim(split_part(coalesce(n.office_name, ''), ' - ', 1))) AS town_part,
            county_key(regexp_replace(n.office_name, ' 00$', '')) AS name_key
     -- Wisconsin's towns have codes that start with 00000 in some years.
     FROM dim_state s JOIN names n ON s.state_fips = CASE WHEN n.survey_code LIKE '00000%' THEN '55' ELSE left(n.survey_code, 2) END
   ) o
   LEFT JOIN places coded ON coded."Year" = o."Year" AND coded."State_Abbr" = o."State_Abbr" AND coded.place_key = o.place_key
     AND split_part(coded.eavs_row_id, '|', 3) <> 'NA'
+    AND NOT (o."Year" = 2012 AND o."State_Abbr" = 'WI')
+  LEFT JOIN wi_2012_county wi_c ON o."Year" = 2012 AND o."State_Abbr" = 'WI'
+    AND wi_c.county_fips_2022 = o.county_key_5 AND wi_c.town_part = o.town_part
+    AND coded.eavs_row_id IS NULL
+  LEFT JOIN wi_2012_multi wi_m ON o."Year" = 2012 AND o."State_Abbr" = 'WI'
+    AND wi_m.town_part = o.town_part
+    AND coded.eavs_row_id IS NULL AND wi_c.eavs_row_id IS NULL
   LEFT JOIN named_places named ON named."Year" = o."Year" AND named."State_Abbr" = o."State_Abbr" AND named.place_key = o.name_key
-    AND coded.eavs_row_id IS NULL AND o.name_key <> ''
+    AND coded.eavs_row_id IS NULL AND wi_c.eavs_row_id IS NULL AND wi_m.eavs_row_id IS NULL AND o.name_key <> ''
 ), strayed AS (
   -- Comments that are on the wrong row in the file for that year too. `survey_changed_words` says whose they are.
   -- Keep only non-empty, unambiguous one-to-one moves so no source row maps to two owners and no two source rows

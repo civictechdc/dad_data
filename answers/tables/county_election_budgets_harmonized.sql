@@ -174,7 +174,8 @@ WITH general AS (
   SELECT * EXCEPT (total_4, operating_4, capital_4),
          CASE WHEN years = 4 THEN total_4 END AS total_4,
          CASE WHEN operating_years = 4 AND NOT is_excluded THEN operating_4 END AS operating_4,
-         CASE WHEN operating_years = 4 AND capital_years = 4 AND NOT is_excluded THEN capital_4 END AS capital_4
+         CASE WHEN operating_years = 4 AND capital_years = 4 AND NOT is_excluded
+              THEN CASE WHEN abs(capital_4) < 1e-6 THEN 0.0 ELSE capital_4 END END AS capital_4
   FROM windows
 )
 SELECT c."Year", c.fiscal_year, c."State_Abbr", c.county_fips_2022, c.county_fips_2020, c.county_name, c.source_system, c.coa_scope_grade,

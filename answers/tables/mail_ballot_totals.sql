@@ -109,15 +109,74 @@ WITH counted AS (
 ), pa_dos AS (
   SELECT *, concat("Year", '_', lower(coalesce(election_type, 'primary'))) AS election_id
   FROM pennsylvania_mail_totals
+), nc_calc AS (
+  SELECT *,
+         greatest(0.0, ballots_sent - ballots_returned - coalesce(ballots_undeliverable, 0.0)
+                  - coalesce(ballots_spoiled_or_cancelled, 0.0) - coalesce(ballots_substituted_in_person, 0.0)) AS unret_calc,
+         coalesce(ballots_cured, 0.0) + coalesce(ballots_substituted_in_person, 0.0) AS cure_sub_calc,
+         (ballots_requested BETWEEN 1 AND 10) IS TRUE AS req_small,
+         (ballots_sent BETWEEN 1 AND 10) IS TRUE AS sent_small,
+         (ballots_returned BETWEEN 1 AND 10) IS TRUE AS ret_small,
+         (ballots_accepted BETWEEN 1 AND 10) IS TRUE AS acc_small,
+         (ballots_rejected_total BETWEEN 1 AND 10) IS TRUE AS rej_small,
+         (ballots_flagged_defect BETWEEN 1 AND 10) IS TRUE AS flag_small,
+         (ballots_cured BETWEEN 1 AND 10) IS TRUE AS cure_small,
+         (coalesce(ballots_substituted_in_person, 0.0) BETWEEN 1 AND 10) IS TRUE AS sub_small,
+         (ballots_undeliverable BETWEEN 1 AND 10) IS TRUE AS undel_small,
+         (ballots_spoiled_or_cancelled BETWEEN 1 AND 10) IS TRUE AS spoil_small
+  FROM north_carolina_mail_ballots
+), nc_flags AS (
+  SELECT *,
+         ret_small OR acc_small OR rej_small AS hide_outcome,
+         cure_small OR sub_small OR (cure_sub_calc BETWEEN 1 AND 10) AS hide_cure_sub,
+         req_small OR sent_small OR ((ballots_sent - ballots_returned) BETWEEN 1 AND 10) AS hide_sent,
+         (rej_postal_late BETWEEN 1 AND 10) IS TRUE
+           OR (rej_signature_mismatch BETWEEN 1 AND 10) IS TRUE
+           OR (rej_signature_missing BETWEEN 1 AND 10) IS TRUE
+           OR (rej_envelope_objective BETWEEN 1 AND 10) IS TRUE
+           OR (rej_other_admin BETWEEN 1 AND 10) IS TRUE AS rej_part_small,
+         (returned_with_dates BETWEEN 1 AND 10) IS TRUE
+           OR ((ballots_returned - returned_with_dates) BETWEEN 1 AND 10) IS TRUE AS arrival_small,
+         (unret_calc BETWEEN 1 AND 10) IS TRUE AS unret_small,
+         (abs(ballots_requested - ballots_sent) BETWEEN 1 AND 10) IS TRUE AS req_sent_gap_small,
+         ((ballots_flagged_defect - coalesce(ballots_cured, 0.0)) BETWEEN 1 AND 10) IS TRUE AS flag_cure_gap_small
+  FROM nc_calc
+), nc_k11 AS (
+  -- Match NV county_k11_aggregate: hide primary [1, 10] counts plus complementary balance siblings and derived rates.
+  SELECT "Year", concat("Year", '_general') AS election_id, election_date, 'NC' AS "State_Abbr",
+         county_fips_2022, county_name, mail_channel, 'no_excuse_absentee' AS issuance_regime,
+         'ballot_level_panel' AS source_granularity, concat('nc_absentee_', "Year", 'g_reingested') AS source_dataset_id,
+         CASE WHEN NOT (hide_sent OR req_sent_gap_small) THEN ballots_requested END AS requested,
+         CASE WHEN NOT hide_sent THEN ballots_sent END AS issued,
+         CASE WHEN NOT hide_sent THEN ballots_sent END AS mailed,
+         CASE WHEN NOT hide_outcome THEN ballots_returned END AS returned,
+         CASE WHEN NOT (flag_small OR hide_cure_sub OR flag_cure_gap_small) THEN ballots_flagged_defect END AS flagged,
+         CASE WHEN NOT hide_cure_sub THEN ballots_cured END AS cured,
+         CASE WHEN NOT hide_cure_sub THEN coalesce(ballots_substituted_in_person, 0.0) END AS substituted,
+         CASE WHEN NOT hide_outcome THEN ballots_accepted END AS counted,
+         CASE WHEN NOT hide_outcome THEN ballots_rejected_total END AS rejected,
+         CASE WHEN NOT (hide_outcome OR sent_small OR undel_small OR spoil_small OR sub_small OR unret_small) THEN ballots_undeliverable END AS undeliverable,
+         CASE WHEN NOT (hide_outcome OR sent_small OR undel_small OR spoil_small OR sub_small OR unret_small) THEN ballots_spoiled_or_cancelled END AS spoiled,
+         CASE WHEN NOT (hide_outcome OR sent_small OR undel_small OR spoil_small OR sub_small OR unret_small) THEN unret_calc END AS outstanding,
+         0.0 AS excluded_dropbox, 0.0 AS excluded_uocava,
+         CASE WHEN NOT (hide_outcome OR rej_part_small) THEN rej_postal_late END AS late,
+         CASE WHEN NOT (hide_outcome OR rej_part_small) THEN rej_signature_mismatch END AS signature,
+         CASE WHEN NOT (hide_outcome OR rej_part_small) THEN rej_signature_missing END AS unsigned,
+         CASE WHEN NOT (hide_outcome OR rej_part_small) THEN rej_envelope_objective END AS envelope,
+         CASE WHEN NOT (hide_outcome OR rej_part_small) THEN rej_other_admin END AS other,
+         CASE WHEN NOT (hide_outcome OR arrival_small) THEN returned_with_dates END AS dated,
+         CASE WHEN NOT (hide_outcome OR arrival_small) THEN share_arrived_by_t7 END AS by_t7,
+         CASE WHEN NOT (hide_outcome OR arrival_small) THEN share_arrived_by_t3 END AS by_t3,
+         CASE WHEN NOT (hide_outcome OR arrival_small) THEN share_arrived_by_t1 END AS by_t1,
+         CASE WHEN NOT (hide_outcome OR arrival_small) THEN share_arrived_by_t0 END AS by_t0,
+         CASE WHEN NOT (hide_outcome OR arrival_small) THEN share_arrived_post_eday END AS after_t0,
+         CASE WHEN NOT (hide_outcome OR arrival_small) THEN median_send_to_return_days END AS days_out,
+         true AS is_primary_cycle_row
+  FROM nc_flags
 )
 SELECT * FROM counted
 UNION ALL
-SELECT "Year", concat("Year", '_general'), election_date, 'NC', county_fips_2022, county_name, mail_channel, 'no_excuse_absentee', 'ballot_level_panel',
-       concat('nc_absentee_', "Year", 'g_reingested'), ballots_requested, ballots_sent, ballots_sent AS mailed, ballots_returned, ballots_flagged_defect, ballots_cured,
-       coalesce(ballots_substituted_in_person, 0.0), ballots_accepted, ballots_rejected_total, ballots_undeliverable, ballots_spoiled_or_cancelled, NULL, 0.0, 0.0,
-       rej_postal_late, rej_signature_mismatch, rej_signature_missing, rej_envelope_objective, rej_other_admin, returned_with_dates,
-       share_arrived_by_t7, share_arrived_by_t3, share_arrived_by_t1, share_arrived_by_t0, share_arrived_post_eday, median_send_to_return_days, true
-FROM north_carolina_mail_ballots
+SELECT * FROM nc_k11
 UNION ALL
 -- PA SURE (`counted`) takes precedence over PA DOS when both cover the same (Year, election_id).
 SELECT d."Year", d.election_id, CASE WHEN d."Year" = 2026 AND lower(coalesce(d.election_type, 'primary')) = 'primary' THEN '2026-05-19' END,

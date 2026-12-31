@@ -4,7 +4,7 @@ WITH steps AS (
   -- Where a state doesn't count the ballots still out, they are what is left after every other outcome.
   -- Reasons that add up to more than the rejected ballots say nothing about any one of them.
   SELECT * REPLACE (
-           coalesce(outstanding, CASE WHEN source_granularity <> 'eavs_section_c_county' THEN
+           coalesce(outstanding, CASE WHEN source_granularity NOT IN ('eavs_section_c_county', 'ballot_level_panel') THEN
              greatest(0.0, mailed - returned - coalesce(undeliverable, 0.0) - coalesce(spoiled, 0.0) - coalesce(substituted, 0.0)) END) AS outstanding),
          late + signature + unsigned + envelope AS explained,
          coalesce(late, 0.0) + coalesce(signature, 0.0) + coalesce(unsigned, 0.0) + coalesce(envelope, 0.0) + coalesce(other, 0.0) <= rejected AS parts_fit

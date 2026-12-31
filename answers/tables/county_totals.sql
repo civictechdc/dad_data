@@ -36,7 +36,8 @@ WITH dropped AS (
   GROUP BY "Year", "State_Abbr", r.county_fips_2022
 )
 SELECT c.* EXCEPT (only_2020, offices, grain, any_error),
-       CASE WHEN c.only_2020 IS NULL AND c.county_fips_2022 NOT BETWEEN '09110' AND '09190'
+       CASE WHEN c.only_2020 = '46113' THEN '46102'
+            WHEN c.only_2020 IS NULL AND c.county_fips_2022 NOT BETWEEN '09110' AND '09190'
             THEN c.county_fips_2022 ELSE c.only_2020 END AS county_fips_2020,
        c.offices AS eavs_jurisdiction_count,
        d.share AS dropped_muni_voter_share,

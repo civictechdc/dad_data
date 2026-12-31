@@ -39,6 +39,13 @@
           "description": "Suppressed cells stay empty and published counts satisfy k >= 11."
         },
         {
+          "id": "ut_no_single_suppressed_county_month",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM (SELECT \"Year\", \"State_Abbr\", county_fips_2022, snapshot_date FROM ${object} GROUP BY 1, 2, 3, 4 HAVING COUNT(*) > 1 AND COUNT(*) FILTER (WHERE k_suppressed) = 1) AS leaky",
+          "mustBe": 0,
+          "description": "No multi-cell county-month may leave exactly one cell suppressed (recoverable against Utah's published monthly county total)."
+        },
+        {
           "id": "ut_overlap_guard_intact",
           "type": "sql",
           "query": "SELECT COUNT(*) FROM ${object} WHERE gold_overlap_guard IS DISTINCT FROM 'do_not_union_with_ut_nvra_monthly'",
