@@ -55,7 +55,7 @@ WITH general AS (
   GROUP BY "Year", "State_Abbr", county_fips_2022
 ), sources AS (
   SELECT "Year", "Year" AS fiscal_year, "State_Abbr", county_fips_2022,
-         CASE WHEN county_fips_2022 NOT BETWEEN '09110' AND '09190' THEN county_fips_2020 END AS county_fips_2020,
+         county_fips_2020,
          jurisdiction_name AS county_name, 'mohr_general' AS source_system,
          CASE WHEN "State_Abbr" = 'MI' THEN 'county_clerk_partial_authority' ELSE 'election_only' END AS coa_scope_grade,
          CAST(NULL AS VARCHAR) AS tier, 'actual_expenditure' AS spend_basis, 'unsplit' AS cost_class, 'unsplit' AS revenue_source,
@@ -64,7 +64,7 @@ WITH general AS (
   FROM general WHERE choice = 1
   UNION ALL
   SELECT "Year", "Year" AS fiscal_year, "State_Abbr", county_fips_2022,
-         CASE WHEN county_fips_2022 NOT BETWEEN '09110' AND '09190' THEN county_fips_2020 END, county, 'mohr_mit_opcap',
+         county_fips_2020, county, 'mohr_mit_opcap',
          CASE WHEN "State_Abbr" = 'MI' THEN 'county_clerk_partial_authority' WHEN whole_clerk IS NOT NULL THEN 'clerk_elections_bundled' ELSE 'election_only' END,
          NULL, 'actual_expenditure', CASE WHEN NOT is_usable THEN 'unsplit' WHEN equipment IS NULL THEN 'operating' ELSE 'split_op_cap' END, 'unsplit',
          spent, CASE WHEN is_usable THEN running END, CASE WHEN is_usable THEN equipment END, CASE WHEN is_usable THEN debt END,
@@ -177,10 +177,12 @@ WITH general AS (
          CASE WHEN years = 4 THEN total_4 END AS total_4,
          CASE WHEN operating_years = 4 AND NOT is_excluded THEN operating_4 END AS operating_4,
          CASE WHEN operating_years = 4 AND capital_years = 4 AND NOT is_excluded
-              THEN CASE WHEN abs(capital_4) < 1e-6 THEN 0.0 ELSE capital_4 END END AS capital_4
+              THEN CASE WHEN abs(capital_4) < 1e-9 THEN 0.0 ELSE capital_4 END END AS capital_4
   FROM windows
 )
-SELECT c."Year", c.fiscal_year, c."State_Abbr", c.county_fips_2022, c.county_fips_2020, c.county_name, c.source_system, c.coa_scope_grade,
+SELECT c."Year", c.fiscal_year, c."State_Abbr", c.county_fips_2022,
+       CASE WHEN c."State_Abbr" = 'CT' THEN ct.county_fips_2020 ELSE c.county_fips_2020 END AS county_fips_2020,
+       c.county_name, c.source_system, c.coa_scope_grade,
        c.tier AS authority_coverage_tier, c.spend_basis, c.cost_class, c.revenue_source,
        c.total AS election_spend_total_usd, c.operating AS election_spend_operating_usd, c.capital AS election_spend_capital_usd,
        c.debt AS election_spend_debt_usd, f.alfin_code89_general_gov_usd, f.alfin_total_direct_exp_usd, f.alfin_survey_kind,
@@ -199,4 +201,5 @@ SELECT c."Year", c.fiscal_year, c."State_Abbr", c.county_fips_2022, c.county_fip
        (c.is_preferred AND c.spend_basis = 'actual_expenditure' AND c.total_4 > 0 AND c.active > 0 AND NOT c.is_odd) IS TRUE AS is_headline_comparable,
        c.is_preferred AS is_preferred_source, c.is_odd AS eavs_denominator_anomaly_flag, c.flag AS data_quality_flag
 FROM cycles c
+LEFT JOIN ct_county_shares ct ON ct.county_fips_2022 = c.county_fips_2022 AND ct.counties = 1
 LEFT JOIN county_finances f ON f."Year" = c."Year" AND f.county_fips_2022 = c.county_fips_2022

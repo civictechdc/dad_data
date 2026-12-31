@@ -419,6 +419,7 @@ def test_state_errors_and_mart_1_flag_state_total_turnout_blank() -> None:
     con.execute(
         """
         CREATE TABLE state_totals AS SELECT * FROM (VALUES
+          (2024, 'VT', 1, 1, 10000, 12000, 11000, 1.0, 1.0, false, false, false, 14000, 0.86, 0.83, 1.0, 0.71, 1.0, 0.79, true),
           (2024, 'AZ', 15, 15, NULL::DOUBLE, 5000000.0, 4500000.0, 1.0, 1.0, false, false, false, 5200000.0, 0.96, NULL::DOUBLE, 1.0, NULL::DOUBLE, 1.0, 0.87, true),
           (2024, 'MO', 115, 115, NULL::DOUBLE, 4300000.0, 4000000.0, 1.0, 1.0, false, false, false, 4500000.0, 0.95, NULL::DOUBLE, 1.0, NULL::DOUBLE, 1.0, 0.89, true),
           (2024, 'CO', 64, 64, 3200000.0, 4000000.0, 3800000.0, 1.0, 1.0, false, false, false, 4200000.0, 0.95, 0.8, 1.0, 0.76, 1.0, 0.90, true),
@@ -437,6 +438,9 @@ def test_state_errors_and_mart_1_flag_state_total_turnout_blank() -> None:
         CREATE TABLE overseas_survey ("Year" INT, place VARCHAR, sheet VARCHAR, series VARCHAR, records BIGINT, is_voter_survey BOOLEAN);
         CREATE TABLE state_survey_ratios ("Year" INT, "State_Abbr" VARCHAR, uocava_return_rate DOUBLE, uocava_count_rate DOUBLE, uocava_rejection_rate DOUBLE, uocava_late_rejection_share DOUBLE, uocava_signature_rejection_share DOUBLE, fpca_rejection_rate DOUBLE, uocava_rate_exceeds_one_flag BOOLEAN, sdr_share_of_turnout DOUBLE, sdr_election_day_share DOUBLE, sdr_non_election_day_share DOUBLE, sdr_rate_exceeds_one_flag BOOLEAN);
         CREATE TABLE state_survey_counts ("Year" INT, "State_Abbr" VARCHAR, trans_tot_clean DOUBLE, retrn_tot_clean DOUBLE, count_tot_clean DOUBLE, rej_tot_clean DOUBLE, uocava_structural_quarantine_flag BOOLEAN, uocava_cross_item_anomaly_count BIGINT, sdr_tot DOUBLE);
+        INSERT INTO state_survey_counts ("Year", "State_Abbr", sdr_tot) VALUES (2024, 'VT', 5531);
+        INSERT INTO state_survey_ratios ("Year", "State_Abbr", sdr_election_day_share, sdr_rate_exceeds_one_flag)
+          VALUES (2024, 'VT', 1.00018079913, true), (2024, 'CO', 1.0, false);
         """
     )
     con.execute(
@@ -451,6 +455,14 @@ def test_state_errors_and_mart_1_flag_state_total_turnout_blank() -> None:
         r["State_Abbr"]: r
         for r in con.sql("SELECT * FROM mart_1_turnout_residual_votes").to_arrow_table().to_pylist()
     }
+    assert by_state["VT"]["eavs_sdr_election_day_share"] is None
+    assert by_state["VT"]["eavs_sdr_tot"] == 5531
+    assert by_state["VT"]["eavs_sdr_rate_exceeds_one_flag"] is True
+    assert by_state["CO"]["eavs_sdr_election_day_share"] == 1
+    flags = _sql_rule("mart_1_turnout_residual_votes", "mart1-uocava-sdr-flags-null-honest")
+    assert con.execute(flags.replace("${object}", "mart_1_turnout_residual_votes")).fetchone() == (
+        0,
+    )
     for st in ("AZ", "MO"):
         assert by_state[st]["has_upstream_errata_flag"] is True
         assert by_state[st]["eavs_turnout_jurisdiction_coverage_share"] is None
@@ -545,6 +557,7 @@ def test_county_totals_normalizes_sd_46113_to_46102() -> None:
     extra_cols = ", ".join(f'NULL::DOUBLE AS "{c}"' for c in ts_num_cols)
     con.execute(
         f"""
+        CREATE TABLE ct_county_shares (county_fips_2022 VARCHAR, county_fips_2020 VARCHAR, counties BIGINT);
         CREATE TABLE jurisdictions AS SELECT 2004 AS "Year", 'SD' AS "State_Abbr", '46102' AS county_fips_2022, 100.0 AS regist_tot;
         CREATE TABLE split_cities (county_fips_2022 VARCHAR, total_is_off BOOLEAN);
         CREATE TABLE county_errors ("Year" BIGINT, "State_Abbr" VARCHAR, county_fips_2022 VARCHAR, any_error BOOLEAN);
@@ -582,6 +595,7 @@ def test_county_election_budgets_harmonized_clamps_ny_float_drift() -> None:
           (2015, 2015, 'NY', '36105', '36105', 'ny_osc_st3', 'election_only', 'county_gov_full_authority', 'county_general', 1000000.00, 1000000.00, 7.275958e-12, true, NULL::VARCHAR)
         ) t("Year", fiscal_year, "State_Abbr", county_fips_2022, county_fips_2020, source_system,
             coa_scope_grade, tier, revenue_source, total, operating, capital, adds_up, flag);
+        CREATE TABLE ct_county_shares (county_fips_2022 VARCHAR, county_fips_2020 VARCHAR, counties BIGINT);
         CREATE TABLE dim_county_2022 AS SELECT '36105' AS county_fips_2022, 'Sullivan County' AS county_name;
         CREATE TABLE county_rows ("Year" BIGINT, "State_Abbr" VARCHAR, county_fips_2022 VARCHAR, regist_tot_jump_flag BOOLEAN, voters DOUBLE, regist_actv DOUBLE, turnout_tot DOUBLE);
         CREATE TABLE state_errors ("Year" BIGINT, "State_Abbr" VARCHAR, turnout_error BOOLEAN);
@@ -600,17 +614,18 @@ def test_county_election_budgets_harmonized_clamps_ny_float_drift() -> None:
     cycles_expr = budget_sql[
         budget_sql.index(", cycles AS (") + 2 : budget_sql.index('\nSELECT c."Year"')
     ]
-    (neg_cap4,) = con.execute(
+    residuals = con.execute(
         f"""
         WITH windows AS (
           SELECT 4 AS years, 0.0 AS total_4, 4 AS operating_years, 0.0 AS operating_4,
-                 4 AS capital_years, -1.455192e-11::DOUBLE AS capital_4, false AS is_excluded
+                 4 AS capital_years, amount::DOUBLE AS capital_4, false AS is_excluded
+          FROM (VALUES (-1.455192e-11), (-1e-9), (-1e-7), (-3836.0)) t(amount)
         ), {cycles_expr}
-        SELECT capital_4 FROM cycles
+        SELECT capital_4 FROM cycles ORDER BY capital_4 DESC
         """
-    ).fetchone()
-    assert neg_cap4 == 0.0
-    assert math.copysign(1.0, neg_cap4) > 0
+    ).fetchall()
+    assert residuals == [(0.0,), (-1e-9,), (-1e-7,), (-3836.0,)]
+    assert math.copysign(1.0, residuals[0][0]) > 0
 
 
 def test_catalog_refspec_county_succession_link_and_state_count_copy_honesty() -> None:

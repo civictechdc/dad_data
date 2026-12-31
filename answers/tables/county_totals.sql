@@ -36,15 +36,17 @@ WITH dropped AS (
   GROUP BY "Year", "State_Abbr", r.county_fips_2022
 )
 SELECT c.* EXCEPT (only_2020, offices, grain, any_error),
-       CASE WHEN c.only_2020 = '46113' THEN '46102'
-            WHEN c.only_2020 IS NULL AND c.county_fips_2022 NOT BETWEEN '09110' AND '09190'
-            THEN c.county_fips_2022 ELSE c.only_2020 END AS county_fips_2020,
+       -- A partial year's reporting towns cannot establish a region's sole legacy county.
+       CASE WHEN c."State_Abbr" = 'CT' THEN ct.county_fips_2020
+            WHEN c.only_2020 = '46113' THEN '46102'
+            ELSE coalesce(c.only_2020, c.county_fips_2022) END AS county_fips_2020,
        c.offices AS eavs_jurisdiction_count,
        d.share AS dropped_muni_voter_share,
        c.any_error OR e.any_error IS TRUE OR s.any_error IS TRUE AS has_upstream_errata_flag,
        c.grain AS geo_reporting_grain,
        c.grain = 'municipality' AS is_statistical_county_rollup
 FROM counties c
+LEFT JOIN ct_county_shares ct ON ct.county_fips_2022 = c.county_fips_2022 AND ct.counties = 1
 JOIN dropped d ON d."Year" = c."Year" AND d."State_Abbr" = c."State_Abbr"
 LEFT JOIN county_errors e
   ON e."Year" = c."Year" AND e."State_Abbr" = c."State_Abbr" AND e.county_fips_2022 = c.county_fips_2022
