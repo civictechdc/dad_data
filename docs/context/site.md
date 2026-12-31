@@ -1,7 +1,7 @@
 # Dad Site Pod Brief (`docs/context/site.md`)
 
 - **Owned paths:** `site/**` (`220` files / `104,132` LOC in `site/src/`, `48` `*.test.ts*` files, `site/e2e/`, `site/scripts/`, `site/design/`, `site/public/`, `site/package.json`)
-- **Last verified commit:** `8b31d4b` (2026-12-29)
+- **Last verified commit:** `e6842c60` (2026-12-31)
 - **Expert pod:** `expert-site`
 - **Related briefs:** [INDEX.md](INDEX.md) · [TRADEOFFS.md](TRADEOFFS.md) · [tools.md](tools.md) · [quality-publish.md](quality-publish.md) · [answers.md](answers.md) · [devops-infra.md](devops-infra.md)
 
@@ -38,6 +38,7 @@ Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curat
 
 ## Invariants & Gotchas
 
+- `site/src/server/topic-panels.ts:darkGoldMailPanels` tracks missing returns, counted ballots and rejections separately. A missing county return prevents a statewide total and rejection rate. A missing counted value prevents an estimate of uncounted returns. `site/src/server/wave4a-nonpdf-folding.test.ts` checks both cases.
 - `site/src/server/place-words.ts` writes place-page openings (small-count framing `< 30` ballots, `measureOfCounties` for AK/PR); `site/src/server/unusual-numbers.ts:placesWithUnusual` marks doubted numbers in Explore, CSVs, and furthest-county lists.
 - **Shared files trigger `tools.yml`:** Any edit to `site/src/normalize.ts` or `site/src/data/feeds.json` impacts `tools/wait_time_poller` — keep `ALLOWED_TELEMETRY_KEYS` strictly positive-allowlist and run poller tests too.
 - **Live wait-times consumer fail-closed guards (`52bf9e4`, `7b8ddf7`):** `site/src/server/wait-times.ts` rejects non-HTTPS/reserved-TLD origins (localhost only via DI), blocks redirects, bounds timeout & `16 MiB` response size, uses `Object.create(null)` maps against prototype keys (`__proto__`/`constructor`), preserves Burlington NJ `34005` dual-scale `feed_id` separation, and falls back to `STANDBY_WAIT_TIMES_SNAPSHOT`; `summarizeTenexHourlyCheckins` accepts `time_window_label` + `time_window` and omits peaks when all rows are zero.
