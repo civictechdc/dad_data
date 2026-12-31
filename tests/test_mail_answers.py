@@ -1,0 +1,391 @@
+"""Status classification, suppression, source precedence and public mail totals."""
+
+import duckdb
+from test_answer_tables import _duck_answer_sql, add_functions, answer_sql
+
+
+def test_mail_ballots_by_status_totals_state_mail_and_town_reports() -> None:
+    con = duckdb.connect()
+    con.execute("CREATE MACRO regexp_like(text, pattern) AS regexp_matches(text, pattern)")
+    con.execute("CREATE MACRO election_day(y) AS CAST(y || '-11-05' AS DATE)")
+    con.execute(
+        "CREATE MACRO election_kind(e) AS CASE WHEN lower(coalesce(e, '')) LIKE '%primary%' THEN 2 ELSE 1 END"
+    )
+    add_functions(con, "unless", "share", "mail_defect", "reported")
+    con.execute("""
+        CREATE TABLE dim_county_2022 AS SELECT * FROM (VALUES
+          ('23005', 'Cumberland County'), ('13121', 'Fulton County'), ('42101', 'Philadelphia County'),
+          ('32031', 'Washoe County'), ('12086', 'Miami-Dade County'), ('06037', 'Los Angeles County')
+        ) t(county_fips_2022, county_name);
+        CREATE TABLE mail_elections AS SELECT * FROM (VALUES
+          ('NV', '2024_general', '2024_general', DATE '2024-11-05', 2024),
+          ('CA', '2024_november-general-2024', '2024_general', DATE '2024-11-05', 2024)
+        ) t("State_Abbr", label, election_id, election_date, "Year");
+        CREATE TABLE nv_washoe_mail_k11_rollup AS SELECT * FROM (VALUES
+          (2024, 'NV', '32031', '2024_general', 'Mail', 'Signature Cure Needed', 25, 25, false, 'none'),
+          (2024, 'NV', '32031', '2024_general', 'Mail', 'Contact County Clerk', 15, 15, false, 'none'),
+          (2024, 'NV', '32031', '2024_general', 'Mail', 'Rejected', 20, 20, false, 'none'),
+          (2024, 'NV', '32031', '2024_general', 'Mail', 'Accepted', 40, 40, false, 'none')
+        ) t("Year", "State_Abbr", county_fips_2022, election, voting_method, ballot_status, ballot_records, distinct_voters, k_suppressed, suppression_kind);
+        CREATE TABLE maine_ballots_by_county AS SELECT * FROM (VALUES
+          (2024, '23005', 'Portland', 'MA', 'MV', '', '', 'ACT', '', 100.0),
+          (2024, '23005', 'Portland', 'MA', 'MV', '', '', 'RNC', '', 5.0),
+          (2024, '23005', 'Portland', 'MA', 'MV', '', '', 'REJ', 'SNR', 3.0)
+        ) t("Year", county_fips_2022, municipality, rec_type, issued_type, req_type, ballot_type, ballot_status, rejection_reason, ballot_count);
+        CREATE TABLE georgia_mail_ballots AS SELECT * FROM (VALUES
+          (2024, '13121', 'Fulton', 'ABSENTEE BY MAIL', 'A', '', 50.0),
+          (2024, '13121', 'Fulton', 'ABSENTEE BY MAIL', 'R', 'SIGNATURE DOES NOT MATCH', 2.0),
+          (2024, '13121', 'Fulton', 'ABSENTEE BY MAIL', '', 'APPLICATION REJECTED', 4.0),
+          (2024, '13121', 'Fulton', 'ABSENTEE BY MAIL', '', 'CURE PENDING', 6.0),
+          (2024, '13121', 'Fulton', 'IN PERSON', 'A', '', 500.0)
+        ) t("Year", county_fips_2022, county_name, ballot_style, ballot_status, status_reason, voter_count);
+        CREATE TABLE pa_mail_ballots_by_status AS SELECT * FROM (VALUES
+          (2024, '42101', 'Philadelphia', 'APPR', 'VOTE RECORDED', '', 80.0),
+          (2024, '42101', 'Philadelphia', 'APPR', 'CANCELLED', 'UNDELIVERABLE', 4.0),
+          (2024, '42101', 'Philadelphia', 'APPR', 'CANCELLED', 'REPLACED BY VOTER', 3.0),
+          (2024, '42101', 'Philadelphia', 'APPR', 'CANCELLED', 'OTHER ADMIN CODE', 7.0),
+          (2024, '42101', 'Philadelphia', 'APPR', 'PENDING', '', 6.0)
+        ) t("Year", county_fips_2022, county_name, application, status, reason, ballots);
+        CREATE TABLE pennsylvania_mail_totals AS SELECT * FROM (VALUES
+          (2024, '42101', 'Philadelphia', 'general', 'general', 100.0, 90.0, 80.0, 10.0),
+          (2026, '42101', 'Philadelphia', 'primary', 'primary', 50.0, 40.0, 35.0, 5.0)
+        ) t("Year", county_fips_2022, county_name, election_type, election, total_ballots, returned_ballots, recorded_ballots, cancelled_ballots);
+        CREATE TABLE north_carolina_mail_ballots AS SELECT 2024 AS "Year", '2024-11-05' AS election_date,
+          '37183' AS county_fips_2022, 'WAKE' AS county_name, 'domestic_mail' AS mail_channel,
+          10.0 AS ballots_requested, 10.0 AS ballots_sent, 8.0 AS ballots_returned, 7.0 AS ballots_flagged_defect,
+          1.0 AS ballots_cured, 0.0 AS ballots_substituted_in_person, 7.0 AS ballots_accepted,
+          1.0 AS ballots_rejected_total, 1.0 AS ballots_undeliverable, 0.0 AS ballots_spoiled_or_cancelled,
+          0.0 AS rej_postal_late, 1.0 AS rej_signature_mismatch, 0.0 AS rej_signature_missing,
+          0.0 AS rej_envelope_objective, 0.0 AS rej_other_admin, 8 AS returned_with_dates,
+          0.2 AS share_arrived_by_t7, 0.5 AS share_arrived_by_t3, 0.8 AS share_arrived_by_t1,
+          1.0 AS share_arrived_by_t0, 0.0 AS share_arrived_post_eday, 4.0 AS median_send_to_return_days;
+        CREATE TABLE eavs_geo_bridge AS SELECT '2024|FL|wrong' AS eavs_row_id, '12086' AS county_fips_2022;
+        CREATE TABLE jurisdictions AS SELECT '2024|FL|wrong' AS eavs_row_id, 2024 AS "Year", 'FL' AS "State_Abbr",
+          '9999900000' AS "FIPSCode", 'MIAMI-DADE COUNTY' AS "Jurisdiction_Name", '99999' AS county_fips_2022,
+          100.0 AS mail_trans_tot, 80.0 AS mail_ret, 5.0 AS mail_cure_tot, 2.0 AS mail_cure_count,
+          0.0 AS mail_inperprov, 75.0 AS mail_count, 5.0 AS mail_rej_tot, 2.0 AS mail_undel, 1.0 AS mail_spoil,
+          17.0 AS mail_unret, 1.0 AS mail_rej_late, 0.0 AS mail_rej_postmark, 1.0 AS mail_rej_nomatchsign,
+          1.0 AS mail_rej_novotersign, 1.0 AS mail_rej_nowitnsign, 0.0 AS mail_rej_unofenvel,
+          0.0 AS mail_rej_missballot, 0.0 AS mail_rej_nosecrenvel, 0.0 AS mail_rej_multballot,
+          0.0 AS mail_rej_unsealenvel, 0.0 AS mail_rej_noaddress, 0.0 AS mail_rej_noreqdoc, 0.0 AS mail_rej_noeosign,
+          CAST(NULL AS VARCHAR) AS wrong_row, CAST(NULL AS VARCHAR) AS wrong_county;
+        CREATE TABLE florida_mail_ballots AS SELECT * FROM (VALUES
+          (2024, '50900', '11/05/2024', '12086', 'MIAMI-DADE', 'Voted Vote-by-Mail', 10.0),
+          (2024, '50900', '11/05/2024', '12086', 'MIAMI-DADE', 'Provided', 5.0),
+          (2024, '50899', '03/19/2024', '12086', 'MIAMI-DADE', 'Voted Vote-by-Mail', 3.0),
+          (2024, '50899', '03/19/2024', '12086', 'MIAMI-DADE', 'Provided', 1.0),
+          (2027, '50901', '01/26/2027', '12086', 'MIAMI-DADE', 'Voted Vote-by-Mail', 4.0),
+          (2027, '50901', '01/26/2027', '12086', 'MIAMI-DADE', 'Provided', 2.0)
+        ) t("Year", election_number, election_date, county_fips_2022, county_name, stat_type, grand_total);
+        CREATE TABLE california_mail_ballots AS SELECT 2024 AS "Year", 'general' AS election, '06037' AS county_fips_2022,
+          'Los Angeles' AS county_name, 100.0 AS vbm_issued, 80.0 AS vbm_returned, 76.0 AS vbm_accepted, 4.0 AS vbm_rejected,
+          1.0 AS rej_not_received_on_time, 1.0 AS rej_non_matching_signature, 1.0 AS rej_no_voter_signature,
+          1.0 AS rej_ballot_missing_from_envelope, 0.0 AS rej_multiple_ballots_in_envelope,
+          0.0 AS rej_missing_or_incorrect_address, 0.0 AS rej_no_id_provided,
+          0.0 AS rej_voter_already_voted, 0.0 AS rej_contact_county_other;
+    """)
+    con.execute(f"CREATE TABLE mail_ballots_by_status AS {answer_sql('mail_ballots_by_status')}")
+    nv = con.execute("""
+        SELECT sum(ballots) FILTER (WHERE is_cure_pending),
+               sum(ballots) FILTER (WHERE is_flagged),
+               sum(ballots) FILTER (WHERE is_rejected),
+               sum(ballots) FILTER (WHERE is_returned)
+        FROM mail_ballots_by_status WHERE "State_Abbr" = 'NV'
+    """).fetchone()
+    assert nv == (40.0, 60.0, 20.0, 100.0)
+    me = con.execute("""
+        SELECT sum(ballots) FILTER (WHERE is_returned),
+               sum(ballots) FILTER (WHERE is_flagged),
+               sum(ballots) FILTER (WHERE is_rejected),
+               sum(ballots) FILTER (WHERE is_counted)
+        FROM mail_ballots_by_status WHERE "State_Abbr" = 'ME'
+    """).fetchone()
+    assert me == (108.0, 8.0, 3.0, 100.0)
+    pa = con.execute("""
+        SELECT sum(ballots) FILTER (WHERE is_returned),
+               sum(ballots) FILTER (WHERE is_spoiled),
+               sum(ballots) FILTER (WHERE is_cancelled_other),
+               sum(ballots) FILTER (WHERE is_rejected),
+               sum(ballots) FILTER (WHERE is_flagged)
+        FROM mail_ballots_by_status WHERE "State_Abbr" = 'PA'
+    """).fetchone()
+    assert pa == (80.0, 3.0, 7.0, None, None)
+    ga = con.execute("""
+        SELECT sum(ballots) FILTER (WHERE is_issued),
+               sum(ballots) FILTER (WHERE is_cure_pending),
+               sum(ballots) FILTER (WHERE is_rejected)
+        FROM mail_ballots_by_status WHERE "State_Abbr" = 'GA'
+    """).fetchone()
+    assert ga == (52.0, 6.0, 2.0)
+
+    # DuckDB uses \N backreferences in regexp_replace whereas DataFusion uses $N.
+    mbt_sql = answer_sql("mail_ballot_totals").replace("'$3-$1-$2'", r"'\3-\1-\2'")
+    con.execute(f"CREATE TABLE mail_ballot_totals AS {mbt_sql}")
+    # FL 2024 uses eavs_geo_bridge FIPS 12086, suppresses same-date general snapshot 50900, and keeps distinct-date special 50899 as secondary.
+    fl_rows = con.execute("""
+        SELECT election_id, county_fips_2022, is_primary_cycle_row
+        FROM mail_ballot_totals WHERE "State_Abbr" = 'FL' ORDER BY election_id
+    """).fetchall()
+    assert fl_rows == [
+        ("2024_fl_daily_50899", "12086", False),
+        ("2024_general", "12086", True),
+        ("2027_fl_daily_50901", "12086", True),
+    ]
+    # PA 2024 comes from pa_sure (not duplicated by pa_dos); PA 2026 primary DOS has NULL rejected.
+    pa_rows = con.execute("""
+        SELECT election_id, source_dataset_id, rejected, flagged, late
+        FROM mail_ballot_totals WHERE "State_Abbr" = 'PA' ORDER BY election_id
+    """).fetchall()
+    assert pa_rows == [
+        ("2024_general", "pa_sure_mail_status_reasons_2024g", 0.0, 0.0, 0.0),
+        ("2026_primary", "pa_dos_mail_summary_2026_primary", None, None, None),
+    ]
+    # CA VoteCal keeps rejected=4.0 while emitting flagged=NULL.
+    assert con.execute(
+        "SELECT flagged, rejected FROM mail_ballot_totals WHERE \"State_Abbr\" = 'CA'"
+    ).fetchone() == (
+        None,
+        4.0,
+    )
+    con.execute(
+        f"CREATE TABLE mail_lifecycle_funnel_7state AS {answer_sql('mail_lifecycle_funnel_7state')}"
+    )
+    assert con.execute(
+        "SELECT count(*) FROM mail_lifecycle_funnel_7state WHERE NOT funnel_identity_ok"
+    ).fetchone() == (0,)
+    assert con.execute(
+        'SELECT election_id FROM mail_lifecycle_funnel_7state WHERE "State_Abbr" = \'FL\' AND "Year" = 2024 ORDER BY election_id'
+    ).fetchall() == [("2024_fl_daily_50899",), ("2024_general",)]
+
+    # state_mail_ballots: NC pending/curable != rejected while received-after-deadline & not-cured are rejected;
+    # ME RNC returned not rejected; GA sent skips rejected apps & in-person.
+    con.execute("""
+        CREATE TABLE nc_mail AS SELECT * FROM (VALUES
+          (2024, '37183', 'MAIL', 'ACCEPTED', 50.0),
+          (2024, '37183', 'MAIL', 'PENDING CURE', 4.0),
+          (2024, '37183', 'MAIL', 'RETURNED AFTER DEADLINE', 2.0),
+          (2024, '37183', 'MAIL', 'RECEIVED', 3.0),
+          (2024, '37183', 'MAIL', 'RECEIVED AFTER DEADLINE', 5.0),
+          (2024, '37183', 'MAIL', 'RETURNED - CURABLE', 6.0),
+          (2024, '37183', 'MAIL', 'NOT CURED', 7.0)
+        ) t("Year", county_fips_2022, request, status, ballots);
+        CREATE TABLE pennsylvania_mail_requests AS SELECT 2024 AS "Year", '42101' AS county_fips_2022, 80.0 AS returned WHERE false;
+        CREATE TABLE nv_mail AS SELECT 2024 AS "Year", '32031' AS county_fips_2022, 1.0 AS sent, 1.0 AS returned, 1.0 AS accepted, 0.0 AS rejected, 0.0 AS cured WHERE false;
+        CREATE TABLE ut_mail AS SELECT 2024 AS "Year", '49035' AS county_fips_2022, 'gen' AS election, 1.0 AS accepted, 0.0 AS not_cured, 0.0 AS not_curable, 0.0 AS challenged WHERE false;
+        CREATE TABLE or_mail AS SELECT 2024 AS "Year", '41005' AS county_fips_2022, 1.0 AS returned WHERE false;
+        CREATE TABLE oh_mail AS SELECT 2024 AS "Year", '39049' AS county_fips_2022, true AS is_sent, true AS is_returned, 1.0 AS ballots WHERE false;
+        CREATE TABLE wi_mail AS SELECT '2024-11-05' AS as_of_date, '55025' AS county_fips_2022, 1.0 AS sent, 1.0 AS returned WHERE false;
+        CREATE TABLE wa_mail AS SELECT 2024 AS "Year", '53033' AS county_fips_2022, 'gen' AS election, 1.0 AS returned, 1.0 AS accepted, 0.0 AS rejected WHERE false;
+        CREATE TABLE nj_mail AS SELECT 2024 AS "Year", '34003' AS county_fips_2022, 'gen' AS election, 1.0 AS accepted WHERE false;
+    """)
+    sm_sql = answer_sql("state_mail_ballots").replace(
+        'FROM pennsylvania_mail_requests r LEFT ANTI JOIN pennsylvania_mail_totals p ON p."Year" = r."Year"',
+        'FROM pennsylvania_mail_requests r WHERE NOT EXISTS (SELECT 1 FROM pennsylvania_mail_totals p WHERE p."Year" = r."Year")',
+    )
+    con.execute(f"CREATE TABLE state_mail_ballots AS {sm_sql}")
+    sm = {
+        r[0]: r[1:]
+        for r in con.execute("""
+            SELECT state_admin_mail_source, state_admin_mail_sent, state_admin_mail_returned,
+                   state_admin_mail_accepted, state_admin_mail_rejected
+            FROM state_mail_ballots
+        """).fetchall()
+    }
+    assert sm["nc_absentee"] == (77.0, 77.0, 50.0, 14.0)
+    assert sm["me_absentee"] == (108.0, 108.0, 100.0, 3.0)
+    assert sm["ga_absentee"] == (52.0, None, 50.0, 2.0)
+
+    # town_reports: ME RNC not rejected; MA 2020 uses direct mail_ballots_rejected.
+    con.execute("""
+        CREATE TABLE ma_registration AS SELECT 2020 AS "Year", 'municipality' AS geo_level, 'Boston' AS jurisdiction_name, 100.0 AS registered_voters WHERE false;
+        CREATE TABLE ma_turnout AS SELECT 2020 AS "Year", 'Boston' AS town_name, 100.0 AS ballots_cast, 90.0 AS mail_ballots_mailed, 80.0 AS mail_ballots_returned, 60.0 AS mail_ballots_accepted, 60.0 AS mail_ballots_cast, 3.0 AS mail_ballots_rejected;
+        CREATE TABLE wi_list_maintenance AS SELECT 2023 AS "Year", '55025' AS county_fips_2022, 'Madison' AS municipality, 1.0 AS total_deactivated, 1.0 AS no_response WHERE false;
+        CREATE TABLE rhode_island_audits AS SELECT 2024 AS "Year", 'Providence' AS municipality, 1.0 AS ballots_in_batch, false AS is_sum WHERE false;
+        CREATE TABLE mohr_general_finance AS SELECT 2024 AS "Year", 'WI' AS "State_Abbr", '55025' AS county_fips_2022, '1' AS jurisdiction_fips_10, NULL AS ct_town_fips, 'M' AS jurisdiction_name, 'CITY' AS jurisdiction_type, 1.0 AS total_expenditure WHERE false;
+        CREATE TABLE local_grants AS SELECT 2024 AS "Year", 'WI' AS "State_Abbr", '55025' AS county_fips_2022, 'City' AS recipient_name, 'M' AS town_name, 1.0 AS total_grant_usd WHERE false;
+        CREATE TABLE medsl_2024_precincts AS SELECT 'WI' AS "State_Abbr", '55025' AS county_fips_2022, '1' AS jurisdiction_fips, 'M' AS jurisdiction_name, 'P1' AS precinct, 'US PRESIDENT' AS office, 'GEN' AS stage, 'DEMOCRAT' AS party_simplified, 1.0 AS votes, false AS is_mode_total_duplicate, false AS special, false AS is_residual_or_non_candidate WHERE false;
+        CREATE TABLE general_government_spending AS SELECT 2024 AS "Year", 'WI' AS "State_Abbr", '55025' AS county_fips_2022, '1' AS place_id, 'M' AS place_name, 'city' AS place_type, 1.0 AS spending WHERE false;
+        CREATE TABLE listed_polling_places AS SELECT 2024 AS "Year", 'WI' AS "State_Abbr", 'A | B' AS jurisdiction_name, 1.0 AS distinct_site_count, 1.0 AS distinct_precinct_count WHERE false;
+        CREATE TABLE nyt_precincts_2024 AS SELECT 'WI' AS "State_Abbr", '55025' AS county_fips_2022, 'P1' AS precinct, 1.0 AS votes, 1.0 AS votes_dem, 0.0 AS votes_rep WHERE false;
+    """)
+    con.execute("CREATE MACRO town_code(x) AS x")
+    con.execute("CREATE MACRO town_key(x) AS upper(x)")
+    con.execute("CREATE MACRO town_kind(x) AS upper(x)")
+    con.execute(
+        "CREATE MACRO regexp_match(text, pattern, flags) AS list_value(regexp_extract(text, pattern, 1, flags))"
+    )
+    con.execute("CREATE MACRO named_struct(k1, v1, k2, v2) AS {'measure': v1, 'value': v2}")
+    tr_sql = answer_sql("town_reports").replace("make_array(", "list_value(")
+    tr_rows = dict(
+        con.execute(f"""
+            SELECT measure, sum(value) FROM ({tr_sql})
+            WHERE measure IN ('ma_sec_mail_ballots_rejected', 'me_absentee_ballots_rejected')
+            GROUP BY 1
+        """).fetchall()
+    )
+    assert tr_rows == {
+        "ma_sec_mail_ballots_rejected": 3.0,
+        "me_absentee_ballots_rejected": 3.0,
+    }
+
+
+def test_b09_m20_m22_mail_lifecycle_statuses_filters_and_precedence() -> None:
+    con = duckdb.connect()
+    con.execute("CREATE MACRO regexp_like(text, pattern) AS regexp_matches(text, pattern)")
+    con.execute("CREATE MACRO election_day(y) AS CAST(y || '-11-05' AS DATE)")
+    con.execute(
+        "CREATE MACRO election_kind(e) AS CASE WHEN lower(coalesce(e, '')) LIKE '%primary%' THEN 2 ELSE 1 END"
+    )
+    add_functions(con, "unless", "share", "mail_defect", "reported")
+    con.execute("""
+        CREATE TABLE dim_county_2022 AS SELECT * FROM (VALUES
+          ('23005', 'Cumberland County'), ('13121', 'Fulton County'), ('42101', 'Philadelphia County'),
+          ('32031', 'Washoe County'), ('12049', 'Hardee County'), ('06037', 'Los Angeles County')
+        ) t(county_fips_2022, county_name);
+        CREATE TABLE mail_elections AS SELECT * FROM (VALUES
+          ('NV', '2024_general', '2024_general', DATE '2024-11-05', 2024),
+          ('CA', '2024_november-general-2024', '2024_general', DATE '2024-11-05', 2024)
+        ) t("State_Abbr", label, election_id, election_date, "Year");
+        CREATE TABLE nv_washoe_mail_k11_rollup AS SELECT * FROM (VALUES
+          (2024, 'NV', '32031', '2024_general', 'Mail', 'Signature Cure Needed', 25, 25, false, 'none'),
+          (2024, 'NV', '32031', '2024_general', 'Mail', 'Contact County Clerk', 15, 15, false, 'none'),
+          (2024, 'NV', '32031', '2024_general', 'Mail', 'Rejected', 20, 20, false, 'none'),
+          (2024, 'NV', '32031', '2024_general', 'Mail', 'Accepted', 40, 40, false, 'none')
+        ) t("Year", "State_Abbr", county_fips_2022, election, voting_method, ballot_status, ballot_records, distinct_voters, k_suppressed, suppression_kind);
+        CREATE TABLE maine_ballots_by_county AS SELECT * FROM (VALUES
+          (2024, '23005', 'Portland', 'MA', 'MV', '', '', 'ACT', '', 100.0),
+          (2024, '23005', 'Portland', 'MA', 'MV', '', '', 'RNC', '', 5.0),
+          (2024, '23005', 'Portland', 'MA', 'MV', '', '', 'REJ', 'SNR', 3.0),
+          (2024, '23005', 'Portland', 'MA', 'MV', '', '', 'REJ', 'BRU', 4.0),
+          (2024, '23005', 'Portland', 'IP', 'IP', '', '', 'REJ', 'SNR', 99.0),
+          (2024, '23005', 'Portland', 'DB', 'MV', '', '', 'ACT', '', 20.0)
+        ) t("Year", county_fips_2022, municipality, rec_type, issued_type, req_type, ballot_type, ballot_status, rejection_reason, ballot_count);
+        CREATE TABLE georgia_mail_ballots AS SELECT * FROM (VALUES
+          (2024, '13121', 'Fulton', 'ABSENTEE BY MAIL', 'A', '', 50.0),
+          (2024, '13121', 'Fulton', 'ABSENTEE BY MAIL', 'R', 'SIGNATURE DOES NOT MATCH', 2.0),
+          (2024, '13121', 'Fulton', 'ABSENTEE BY MAIL', '', 'APPLICATION REJECTED', 4.0),
+          (2024, '13121', 'Fulton', 'ABSENTEE BY MAIL', '', 'CURE PENDING', 6.0),
+          (2024, '13121', 'Fulton', 'ADVANCE IN PERSON', 'A', '', 500.0),
+          (2024, '13121', 'Fulton', NULL, 'R', 'LATE', 9.0)
+        ) t("Year", county_fips_2022, county_name, ballot_style, ballot_status, status_reason, voter_count);
+        CREATE TABLE pa_mail_ballots_by_status AS SELECT * FROM (VALUES
+          (2024, '42101', 'Philadelphia', 'APPR', 'Vote Recorded', 'RECORD - BALLOT RETURNED', 80.0),
+          (2024, '42101', 'Philadelphia', 'APPR', 'Cancelled', 'CANC - UNDELIVERABLE', 4.0),
+          (2024, '42101', 'Philadelphia', 'APPR', 'Cancelled', 'CANC - REPLACED', 3.0),
+          (2024, '42101', 'Philadelphia', 'APPR', 'Cancelled', 'CANC - VOTER CANCELLED', 2.0),
+          (2024, '42101', 'Philadelphia', 'APPR', 'Cancelled', 'CANC - RETURNED AFTER DEADLINE', 5.0),
+          (2024, '42101', 'Philadelphia', 'APPR', 'Cancelled', 'CANC - NO SIGNATURE', 1.0),
+          (2024, '42101', 'Philadelphia', 'APPR', 'Cancelled', 'CANC - OTHER', 7.0),
+          (2024, '42101', 'Philadelphia', 'APPR', 'Pending', 'PEND - NOT YET RETURNED', 6.0)
+        ) t("Year", county_fips_2022, county_name, application, status, reason, ballots);
+        CREATE TABLE pennsylvania_mail_totals AS SELECT * FROM (VALUES
+          (2024, '42101', 'Philadelphia', 'general', 'general', 108.0, 90.0, 80.0, 10.0),
+          (2026, '42101', 'Philadelphia', 'primary', 'primary', 50.0, 40.0, 35.0, 5.0)
+        ) t("Year", county_fips_2022, county_name, election_type, election, total_ballots, returned_ballots, recorded_ballots, cancelled_ballots);
+        CREATE TABLE north_carolina_mail_ballots AS SELECT 2024 AS "Year", '2024-11-05' AS election_date,
+          '37001' AS county_fips_2022, 'ALAMANCE' AS county_name, 'domestic_mail' AS mail_channel,
+          100.0 AS ballots_requested, 90.0 AS ballots_sent, 80.0 AS ballots_returned, 5.0 AS ballots_flagged_defect,
+          2.0 AS ballots_cured, 1.0 AS ballots_substituted_in_person, 75.0 AS ballots_accepted, 5.0 AS ballots_rejected_total,
+          2.0 AS ballots_undeliverable, 1.0 AS ballots_spoiled_or_cancelled, 1.0 AS rej_postal_late,
+          1.0 AS rej_signature_mismatch, 1.0 AS rej_signature_missing, 1.0 AS rej_envelope_objective, 1.0 AS rej_other_admin,
+          80 AS returned_with_dates, 0.2 AS share_arrived_by_t7, 0.4 AS share_arrived_by_t3, 0.7 AS share_arrived_by_t1,
+          0.9 AS share_arrived_by_t0, 0.1 AS share_arrived_post_eday, 5.0 AS median_send_to_return_days;
+        CREATE TABLE eavs_geo_bridge AS SELECT '2024|FL|hardee' AS eavs_row_id, '12049' AS county_fips_2022;
+        CREATE TABLE jurisdictions AS SELECT '2024|FL|hardee' AS eavs_row_id, 2024 AS "Year", 'FL' AS "State_Abbr",
+          '9999900000' AS "FIPSCode", 'HARDEE COUNTY' AS "Jurisdiction_Name", '99999' AS county_fips_2022,
+          1200.0 AS mail_trans_tot, 979.0 AS mail_ret, 10.0 AS mail_cure_tot, 3.0 AS mail_cure_count,
+          0.0 AS mail_inperprov, 979.0 AS mail_count, 7.0 AS mail_rej_tot, 2.0 AS mail_undel, 1.0 AS mail_spoil,
+          218.0 AS mail_unret, 2.0 AS mail_rej_late, 0.0 AS mail_rej_postmark, 2.0 AS mail_rej_nomatchsign,
+          2.0 AS mail_rej_novotersign, 1.0 AS mail_rej_nowitnsign, 0.0 AS mail_rej_unofenvel,
+          0.0 AS mail_rej_missballot, 0.0 AS mail_rej_nosecrenvel, 0.0 AS mail_rej_multballot,
+          0.0 AS mail_rej_unsealenvel, 0.0 AS mail_rej_noaddress, 0.0 AS mail_rej_noreqdoc, 0.0 AS mail_rej_noeosign,
+          CAST(NULL AS VARCHAR) AS wrong_row, CAST(NULL AS VARCHAR) AS wrong_county;
+        CREATE TABLE florida_mail_ballots AS SELECT * FROM (VALUES
+          (2024, '50900', '11/05/2024', '12049', 'HARDEE', 'Voted Vote-by-Mail', 10.0),
+          (2024, '50900', '11/05/2024', '12049', 'HARDEE', 'Provided', 5.0),
+          (2024, '50901', '08/20/2024', '12049', 'HARDEE', 'Voted Vote-by-Mail', 4.0),
+          (2024, '50901', '08/20/2024', '12049', 'HARDEE', 'Provided', 2.0)
+        ) t("Year", election_number, election_date, county_fips_2022, county_name, stat_type, grand_total);
+        CREATE TABLE california_mail_ballots AS SELECT 2024 AS "Year", 'general' AS election, '06037' AS county_fips_2022,
+          'Los Angeles' AS county_name, 100.0 AS vbm_issued, 80.0 AS vbm_returned, 76.0 AS vbm_accepted, 4.0 AS vbm_rejected,
+          1.0 AS rej_not_received_on_time, 1.0 AS rej_non_matching_signature, 1.0 AS rej_no_voter_signature,
+          1.0 AS rej_ballot_missing_from_envelope, 0.0 AS rej_multiple_ballots_in_envelope,
+          0.0 AS rej_missing_or_incorrect_address, 0.0 AS rej_no_id_provided,
+          0.0 AS rej_voter_already_voted, 0.0 AS rej_contact_county_other;
+        CREATE TABLE nc_mail ("Year" INT, county_fips_2022 VARCHAR, request VARCHAR, status VARCHAR, ballots DOUBLE);
+        INSERT INTO nc_mail VALUES
+          (2024, '37001', 'MAIL', 'ACCEPTED', 50.0),
+          (2024, '37001', 'MAIL', 'PENDING', 4.0),
+          (2024, '37001', 'MAIL', 'RETURNED - SIGNATURE MISMATCH', 3.0);
+        CREATE TABLE wi_mail (as_of_date VARCHAR, county_fips_2022 VARCHAR, sent DOUBLE, returned DOUBLE);
+        CREATE TABLE pennsylvania_mail_requests ("Year" INT, county_fips_2022 VARCHAR, returned DOUBLE);
+        CREATE TABLE nv_mail ("Year" INT, county_fips_2022 VARCHAR, sent DOUBLE, returned DOUBLE, accepted DOUBLE, rejected DOUBLE, cured DOUBLE);
+        CREATE TABLE ut_mail ("Year" INT, county_fips_2022 VARCHAR, election VARCHAR, accepted DOUBLE, not_cured DOUBLE, not_curable DOUBLE, challenged DOUBLE);
+        CREATE TABLE or_mail ("Year" INT, county_fips_2022 VARCHAR, returned DOUBLE);
+        CREATE TABLE oh_mail ("Year" INT, county_fips_2022 VARCHAR, is_sent INT, is_returned INT, ballots DOUBLE);
+        CREATE TABLE wa_mail ("Year" INT, county_fips_2022 VARCHAR, election VARCHAR, returned DOUBLE, accepted DOUBLE, rejected DOUBLE);
+        CREATE TABLE nj_mail ("Year" INT, county_fips_2022 VARCHAR, election VARCHAR, accepted DOUBLE);
+    """)
+    con.execute(f"CREATE TABLE mail_ballots_by_status AS {answer_sql('mail_ballots_by_status')}")
+    assert con.execute("""
+        SELECT sum(ballots) FILTER (WHERE is_cure_pending),
+               sum(ballots) FILTER (WHERE is_flagged),
+               sum(ballots) FILTER (WHERE is_rejected),
+               sum(ballots) FILTER (WHERE is_returned)
+        FROM mail_ballots_by_status WHERE "State_Abbr" = 'NV'
+    """).fetchone() == (40.0, 60.0, 20.0, 100.0)
+    assert con.execute("""
+        SELECT sum(ballots) FILTER (WHERE is_returned),
+               sum(ballots) FILTER (WHERE is_flagged),
+               sum(ballots) FILTER (WHERE is_rejected),
+               sum(ballots) FILTER (WHERE is_counted)
+        FROM mail_ballots_by_status WHERE "State_Abbr" = 'ME'
+    """).fetchone() == (108.0, 8.0, 3.0, 100.0)
+    assert con.execute("""
+        SELECT sum(ballots) FILTER (WHERE is_returned),
+               sum(ballots) FILTER (WHERE is_flagged),
+               sum(ballots) FILTER (WHERE is_rejected),
+               sum(ballots) FILTER (WHERE is_cancelled_other)
+        FROM mail_ballots_by_status WHERE "State_Abbr" = 'PA'
+    """).fetchone() == (86.0, 6.0, 6.0, 7.0)
+    con.execute(f"CREATE TABLE mail_ballot_totals AS {_duck_answer_sql('mail_ballot_totals')}")
+    pa_dos = con.execute(
+        "SELECT rejected FROM mail_ballot_totals WHERE \"State_Abbr\" = 'PA' AND election_id = '2026_primary'"
+    ).fetchone()
+    assert pa_dos == (None,)
+    assert (
+        con.execute(
+            "SELECT count(*) FROM mail_ballot_totals WHERE \"State_Abbr\" = 'PA' AND election_id = '2024_general'"
+        ).fetchone()[0]
+        == 1
+    )
+    assert con.execute(
+        "SELECT flagged, rejected FROM mail_ballot_totals WHERE \"State_Abbr\" = 'CA'"
+    ).fetchone() == (None, 4.0)
+    fl_rows = con.execute(
+        "SELECT election_id, county_fips_2022, is_primary_cycle_row FROM mail_ballot_totals WHERE \"State_Abbr\" = 'FL' ORDER BY 1"
+    ).fetchall()
+    assert fl_rows == [("2024_fl_daily_50901", "12049", False), ("2024_general", "12049", True)]
+    # M-22: Hardee 12049 (counted=979 + rejected=7 > returned=979) fails funnel_identity_ok and masks rates.
+    con.execute(
+        f"CREATE TABLE mail_lifecycle_funnel_7state AS {answer_sql('mail_lifecycle_funnel_7state')}"
+    )
+    add_functions(con, "code")
+    hardee = con.execute(f"""
+        SELECT county_fips_2022, mail_funnel_unreturned_rate, mail_funnel_late_rejection_rate
+        FROM ({answer_sql("mail_ballot_tracking").replace("LIKE '%\\_general'", "LIKE '%\\_general' ESCAPE '\\'")})
+        WHERE county_fips_2022 = '12049'
+    """).fetchone()
+    assert hardee == ("12049", None, None)
+    # M-20: state_mail_ballots mirrors GA & ME filters and NC allowlist.
+    smb = {
+        r[0]: r[1:]
+        for r in con.execute(f"""
+            SELECT state_admin_mail_source, state_admin_mail_sent, state_admin_mail_returned,
+                   state_admin_mail_accepted, state_admin_mail_rejected
+            FROM ({_duck_answer_sql("state_mail_ballots")})
+        """).fetchall()
+    }
+    assert smb["ga_absentee"] == (52.0, None, 50.0, 2.0)
+    assert smb["me_absentee"] == (112.0, 108.0, 100.0, 3.0)
+    assert smb["nc_absentee"] == (57.0, 53.0, 50.0, 3.0)
