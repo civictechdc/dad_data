@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from pathlib import Path
 
 import pytest
 
@@ -24,6 +25,7 @@ from r2_silver_intake.cli.raw_disposition_taxonomy import (
     DEDUP_PLAN_SCHEMA_VERSION,
     MISFILED_NJ_MD_CUMBERLAND_KEYS,
     RECOVERABLE_TAR_CVR_KEYS,
+    assert_manifest_pii_dispositions,
     build_etag_duplicate_summary,
     build_r2_dedup_dryrun_plan,
     classify_extended_raw_license,
@@ -31,7 +33,7 @@ from r2_silver_intake.cli.raw_disposition_taxonomy import (
     compute_etag_duplicate_groups,
     verify_cumberland_nj_2024_pii_guard,
 )
-from r2_silver_intake.cli.reconcile_raw_archive import reconcile_raw_archive
+from r2_silver_intake.cli.reconcile_raw_archive import reconcile_raw_archive, verify_reconciliation
 from r2_silver_intake.intake.adapters.cvr_canonical import CVR_CANONICAL_COLUMNS
 from r2_silver_intake.intake.pii_policy import PRIVATE_RESTRICTED_LICENSE
 
@@ -152,6 +154,87 @@ def test_classify_raw_object_disposition_matrix(
     assert disp.disposition == expected_disposition
     assert disp.allow_public_silver is expected_allow_public
     assert disp.reason
+
+
+@pytest.mark.parametrize(
+    ("key", "expected"),
+    [
+        ("raw/co/roster_pii.pdf", "ring1_enclave_permanent"),
+        ("raw/co/voter_file.csv", "ring1_enclave_permanent"),
+        ("raw/fetched-tier-bc/openstates_pgdump/archive", "permanent_rind_skip"),
+        (min(MISFILED_NJ_MD_CUMBERLAND_KEYS), "quarantine_misfiled"),
+        (CUMBERLAND_NJ_2024_CVR_KEY, "quarantine_unreviewed"),
+        (min(RECOVERABLE_TAR_CVR_KEYS), "quarantine_unreviewed"),
+    ],
+)
+def test_unchecked_binary_precedence(key: str, expected: str) -> None:
+    entry = {"r2_key": key, "note": "pii=unchecked_binary"}
+    disp = classify_raw_object_disposition(key, entry_metadata=entry)
+    assert disp.disposition == expected
+    assert not disp.allow_public_silver
+    assert_manifest_pii_dispositions({"objects": [{**entry, "disposition": expected}]})
+    positive = classify_raw_object_disposition(key, entry_metadata=entry, pii_markers=["PII"])
+    assert positive.disposition == "ring1_enclave_permanent"
+
+
+def test_duplicate_fetch_results_cannot_hide_review_holds(tmp_path: Path) -> None:
+    key = "raw/fetched-tier-bc/tier1/report.bin"
+    blobs = {key: b"test"}
+    live = [R2ObjectInfo(key=key, size=4, etag=_hashes(blobs[key])[1])]
+    uploaded = {"r2_key": key, "status": "uploaded", "note": "pii=clean"}
+    unchecked = {"r2_key": key, "note": "pii=unchecked_binary"}
+    positive = {"r2_key": key, "extra": {"pii_flagged": True}}
+    for results, expected in (
+        ([uploaded, unchecked], "quarantine_unreviewed"),
+        ([unchecked, positive, uploaded], "ring1_enclave_permanent"),
+    ):
+        (tmp_path / "results.json").write_text(json.dumps(results), encoding="utf-8")
+        manifest, _, _ = reconcile_raw_archive(
+            live_objects=live, stream_fetcher=_make_stream_fetcher(blobs), scratch_dir=tmp_path
+        )
+        assert manifest["objects"][0]["disposition"] == expected
+
+
+def test_reconcile_preserves_unreviewed_holds_and_stronger_evidence(tmp_path: Path) -> None:
+    prefix = "raw/fetched-tier-bc/tier1/"
+    held, old_hold, old_pii, new_pii = [prefix + name for name in ("a", "b", "c", "d")]
+    blobs = {key: key.encode() for key in (held, old_hold, old_pii, new_pii)}
+    live = [R2ObjectInfo(key=k, size=len(v), etag=_hashes(v)[1]) for k, v in blobs.items()]
+    previous = [
+        {"r2_key": held, "disposition": "standard_raw"},
+        {"r2_key": old_hold, "pii_status": "unchecked_binary"},
+        {"r2_key": old_pii, "disposition": "ring1_enclave_permanent"},
+        {"r2_key": new_pii, "disposition": "quarantine_unreviewed"},
+    ]
+    items = {
+        held: {"r2_key": held, "note": "pii=unchecked_binary"},
+        old_pii: {"r2_key": old_pii, "note": "pii=unchecked_binary"},
+        new_pii: {"r2_key": new_pii, "extra": {"pii_flagged": True}},
+    }
+    path, report = tmp_path / "manifest.json", tmp_path / "report.json"
+    path.write_text(json.dumps({"objects": previous}), encoding="utf-8")
+    report.write_text(json.dumps({"items": items}), encoding="utf-8")
+    for source in (report, None):
+        manifest, _, _ = reconcile_raw_archive(
+            live_objects=live,
+            stream_fetcher=_make_stream_fetcher(blobs),
+            existing_manifest_path=path,
+            existing_report_path=source,
+        )
+        entries = {obj["r2_key"]: obj for obj in manifest["objects"]}
+        assert {k: obj["disposition"] for k, obj in entries.items()} == {
+            held: "quarantine_unreviewed",
+            old_hold: "quarantine_unreviewed",
+            old_pii: "ring1_enclave_permanent",
+            new_pii: "ring1_enclave_permanent",
+        }
+        plan = build_r2_dedup_dryrun_plan(live_objects=live, existing_manifest=manifest)
+        for summary in (manifest["summary"], plan["disposition_summary"]):
+            assert summary["by_disposition"]["quarantine_unreviewed"]["files"] == 2
+        path.write_text(json.dumps(manifest), encoding="utf-8")
+        entries[held]["disposition"] = "standard_raw"
+        with pytest.raises(ValueError, match="quarantine_unreviewed"):
+            verify_reconciliation(manifest=manifest, live_objects=live)
 
 
 def test_cumberland_nj_2024_pii_guard_positive_and_planted_negative_controls() -> None:

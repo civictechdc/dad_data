@@ -33,6 +33,7 @@ from r2_silver_intake.cli import (
 from r2_silver_intake.cli._raw_pii_markers import (
     CUMBERLAND_NJ_2024_CVR_KEY,
     detect_enclave_pii_marker,
+    scan_raw_pii_markers,
 )
 from r2_silver_intake.cli.raw_collision_guard import classify_duplicate_group
 from r2_silver_intake.intake.adapters.cvr_canonical import CVR_CANONICAL_COLUMNS
@@ -58,6 +59,7 @@ RawDispositionKind = Literal[
     "permanent_rind_skip",
     "ring1_enclave_permanent",
     "quarantine_misfiled",
+    "quarantine_unreviewed",
     "pii_fail_closed_verified",
     "recoverable_tar_cvr",
     "standard_raw",
@@ -196,41 +198,17 @@ def classify_raw_object_disposition(
     *,
     pii_markers: Iterable[str] = (),
     entry_metadata: Mapping[str, Any] | None = None,
+    report_metadata: Mapping[str, Any] | None = None,
 ) -> RawDisposition:
-    """Assign a deterministic disposition to a live R2 raw/companion object key."""
+    """Classify the key using evidence from both the manifest and the fetch report."""
     norm = normalize_r2_key_path(r2_key)
     base_norm = strip_part_suffix(norm)
 
-    # 1. Permanent rind skip (72.01 GiB pointer-only non-Silver payloads).
-    if _TARRANT_BALLOTS_RE.match(norm):
-        return RawDisposition(
-            r2_key=norm,
-            disposition="permanent_rind_skip",
-            reason="rind_tarrant_ballot_images",
-            allow_public_silver=False,
-            evidence="Multi-part ballot image archive (49.71 GiB pointer-only rind).",
-        )
-    if _DAS_PPMF_RE.match(norm):
-        return RawDisposition(
-            r2_key=norm,
-            disposition="permanent_rind_skip",
-            reason="rind_census_das_ppmf",
-            allow_public_silver=False,
-            evidence="Census DAS PPMF synthetic person replicate files (12.20 GiB rind).",
-        )
-    if _OPENSTATES_PGDUMP_RE.match(norm):
-        return RawDisposition(
-            r2_key=norm,
-            disposition="permanent_rind_skip",
-            reason="rind_openstates_pgdump",
-            allow_public_silver=False,
-            evidence="PostgreSQL binary dump archive (10.11 GiB pointer-only rind).",
-        )
-
-    # 2. Ring-1 permanent private enclave (latch, prefixes, hard-blocked paths, and PII markers).
-    if (
-        isinstance(entry_metadata, Mapping)
-        and str(entry_metadata.get("disposition") or "").strip() == "ring1_enclave_permanent"
+    # 1. Ring-1 permanent private enclave (latch, prefixes, hard-blocked paths, and PII markers).
+    if any(
+        isinstance(entry, Mapping)
+        and str(entry.get("disposition") or "").strip() == "ring1_enclave_permanent"
+        for entry in (entry_metadata, report_metadata)
     ):
         return RawDisposition(
             r2_key=norm,
@@ -259,21 +237,43 @@ def classify_raw_object_disposition(
                 evidence="Blocked by pii_policy.is_path_hard_blocked fail-closed gate.",
             )
 
-    pii_marker = detect_enclave_pii_marker(
-        norm,
-        pii_markers=pii_markers,
-        entry_metadata=entry_metadata,
-    )
-    if pii_marker is not None:
+    signals = scan_raw_pii_markers(norm, entry_metadata, report_metadata, pii_markers=pii_markers)
+    if signals.enclave_marker is not None:
         return RawDisposition(
             r2_key=norm,
             disposition="ring1_enclave_permanent",
-            reason=f"pii_marker_enclave_guard:{pii_marker}",
+            reason=f"pii_marker_enclave_guard:{signals.enclave_marker}",
             allow_public_silver=False,
             evidence=(
                 "Standalone PDF or archive carries PII_CONFIRMED, "
                 "contains_possible_voter_pii, or _pii marker; routed fail-closed to Ring-1."
             ),
+        )
+
+    # 2. Permanent rind skip (72.01 GiB pointer-only non-Silver payloads).
+    if _TARRANT_BALLOTS_RE.match(norm):
+        return RawDisposition(
+            r2_key=norm,
+            disposition="permanent_rind_skip",
+            reason="rind_tarrant_ballot_images",
+            allow_public_silver=False,
+            evidence="Multi-part ballot image archive (49.71 GiB pointer-only rind).",
+        )
+    if _DAS_PPMF_RE.match(norm):
+        return RawDisposition(
+            r2_key=norm,
+            disposition="permanent_rind_skip",
+            reason="rind_census_das_ppmf",
+            allow_public_silver=False,
+            evidence="Census DAS PPMF synthetic person replicate files (12.20 GiB rind).",
+        )
+    if _OPENSTATES_PGDUMP_RE.match(norm):
+        return RawDisposition(
+            r2_key=norm,
+            disposition="permanent_rind_skip",
+            reason="rind_openstates_pgdump",
+            allow_public_silver=False,
+            evidence="PostgreSQL binary dump archive (10.11 GiB pointer-only rind).",
         )
 
     # 3. Quarantine misfiled (explicit 3 MD-named files under nj/ + oracle mislabels).
@@ -298,7 +298,17 @@ def classify_raw_object_disposition(
             evidence=m_entry[2],
         )
 
-    # 4. Explicit PII fail-closed verified guard (Cumberland NJ 2024 CVR).
+    # 4. Require a binary review before any public route, including CVR exceptions.
+    if signals.unreviewed:
+        return RawDisposition(
+            r2_key=norm,
+            disposition="quarantine_unreviewed",
+            reason="unchecked_binary",
+            allow_public_silver=False,
+            evidence="Binary contents await review for voter PII.",
+        )
+
+    # 5. Explicit PII fail-closed verified guard (Cumberland NJ 2024 CVR).
     if norm == CUMBERLAND_NJ_2024_CVR_KEY:
         return RawDisposition(
             r2_key=norm,
@@ -313,7 +323,7 @@ def classify_raw_object_disposition(
             canonical_projection_cols=CVR_CANONICAL_COLUMNS,
         )
 
-    # 5. Recoverable .tar.gz CVR bundles (44.88 MiB).
+    # 6. Recoverable .tar.gz CVR bundles (44.88 MiB).
     if norm in RECOVERABLE_TAR_CVR_KEYS:
         glenn_note = (
             " (note: oracle.py flags exact inner-member duplicate of ca_glenn_2024_cvr.zip)"
@@ -340,31 +350,25 @@ def classify_raw_object_disposition(
 
 
 def assert_manifest_pii_dispositions(manifest: Mapping[str, Any]) -> None:
-    """Fail closed if any manifest entry carrying voter-PII markers is not Ring-1 enclave.
-
-    Rejects any object tagged ``standard_raw`` (or any non-``ring1_enclave_permanent``
-    disposition) when its key or metadata contains ``PII_CONFIRMED``,
-    ``contains_possible_voter_pii``, or a ``_pii`` / ``pii`` marker.
-    """
+    """Require the same non-public routing as intake without logging keys or notes."""
     violations: list[str] = []
-    for entry in manifest.get("objects") or ():
+    for index, entry in enumerate(manifest.get("objects") or ()):
         if not isinstance(entry, Mapping):
             continue
         rk = str(entry.get("r2_key") or "").strip()
         if not rk:
             continue
-        marker = detect_enclave_pii_marker(rk, entry_metadata=entry)
-        if marker is None:
+        expected = classify_raw_object_disposition(rk, entry_metadata=entry)
+        if expected.allow_public_silver:
             continue
         disp = str(entry.get("disposition") or "").strip()
-        if disp != "ring1_enclave_permanent":
-            violations.append(f"{rk} (disposition={disp!r}, marker={marker})")
+        if disp != expected.disposition or entry.get("allow_public_silver"):
+            violations.append(
+                f"objects[{index}] requires {expected.disposition} and no public Silver"
+            )
     if violations:
         sample = "; ".join(violations[:5])
-        raise ValueError(
-            "Fail-closed PII disposition violation: entry carrying voter-PII marker must be "
-            f"'ring1_enclave_permanent', not 'standard_raw' or other public tag: {sample}"
-        )
+        raise ValueError(f"Fail-closed PII disposition violation: {sample}")
 
 
 def verify_cumberland_nj_2024_pii_guard(
