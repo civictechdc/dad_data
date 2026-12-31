@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "Matches the Census Bureau's 2020 county codes to those used since 2022. They differ mainly because Connecticut replaced its counties with planning regions, which don't line up one to one.",
-    "limitations": "Connecticut Planning Region transitions are M:N splits (never owl:sameAs). Incomplete CT town voter totals fall back uniformly to town_share_of_2020_county. Includes pre-2020 historical county overrides (e.g., merged Bedford City VA and renamed Shannon/Oglala Lakota SD)."
+    "limitations": "Connecticut Planning Region transitions are M:N splits (never owl:sameAs). Incomplete CT town voter totals fall back uniformly to town_share_of_2020_county. Includes pre-2020 historical county overrides (e.g., merged Bedford City VA)."
   },
   "schema": [
     {
@@ -31,8 +31,8 @@
           "id": "row_count",
           "type": "library",
           "metric": "rowCount",
-          "mustBe": 3247,
-          "description": "Exactly 3,247 rows."
+          "mustBe": 3246,
+          "description": "Exactly 3,246 rows."
         },
         {
           "id": "ct-town-count-scope",

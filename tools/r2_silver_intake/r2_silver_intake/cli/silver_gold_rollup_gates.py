@@ -356,7 +356,14 @@ def validate_rollups_and_gates(
     # Gate 7: Reconciliation bounds & zero EAVS fanout.
     g7_errors: list[str] = []
     bench_metrics = build_metrics.get("benchmarks") or {}
-    for dup_key in ("eavs_county_dups", "medsl_county_dups", "state_dups"):
+    for dup_key in (
+        "eavs_county_dups",
+        "medsl_county_dups",
+        "medsl_state_dups",
+        "medsl_special_dups",
+        "medsl_mixed_statewide_county_dups",
+        "state_dups",
+    ):
         if int(bench_metrics.get(dup_key, 0)) > 0:
             g7_errors.append(
                 f"benchmark duplicate key detected: {dup_key}={bench_metrics[dup_key]}"

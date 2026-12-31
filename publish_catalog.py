@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import re
 
+from ddk.catalog_query import compute_parquet_footer_sha256
 import pyarrow.parquet as pq
 
 from answers import CONTRACTS, ROOT, contract_columns, contract_path
@@ -68,7 +69,16 @@ def live_descriptor(manifest: dict, catalog: dict) -> dict:
         )
         for dataset in catalog["datasets"]
     }
-    member = ("remote_key", "url", "sha256", "size", "rows", "etag", "partition_values")
+    member = (
+        "remote_key",
+        "url",
+        "sha256",
+        "footer_sha256",
+        "size",
+        "rows",
+        "etag",
+        "partition_values",
+    )
     tables = [
         {
             "table_name": dataset["alias"],
@@ -238,6 +248,8 @@ def replace_file(
     """Point a table at a new file. Returns the file by its address, or nothing if it is the same."""
     digest = digests[file] if digests is not None and file in digests else file_sha256(file)
     if digest == table["members"][0]["sha256"]:
+        if not table["members"][0].get("footer_sha256"):
+            table["members"][0]["footer_sha256"] = compute_parquet_footer_sha256(file)
         return {}
     key = f"data/objects/{digest}/{file.name}"
     table["members"] = [
@@ -245,6 +257,7 @@ def replace_file(
             "remote_key": key,
             "url": f"{SITE}/{key}",
             "sha256": digest,
+            "footer_sha256": compute_parquet_footer_sha256(file),
             "size": file.stat().st_size,
             "rows": pq.read_metadata(file).num_rows,
         }
