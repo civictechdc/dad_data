@@ -16,6 +16,7 @@ import pyarrow as pa
 from r2_silver_intake.cli.silver_gold_rollup_benchmarks import _load_benchmark_tables
 from r2_silver_intake.cli.silver_gold_rollup_guards import (
     CVR_FORENSICS_PK,
+    CVR_RESIDUAL_PAIRS,
     CVR_TOTAL_MASK_COLUMNS,
     DEFAULT_MIN_CELL_K,
     _apply_k11_and_complementary_suppression,
@@ -153,14 +154,17 @@ def _finalize_cvr_tables(
     forensics_rows = list(forensics_rows)
     for idx, row in enumerate(forensics_rows):
         over = row.get("all_contests_overvotes")
-        if over is None or over == 0 or over >= DEFAULT_MIN_CELL_K:
+        if over is not None and (over == 0 or over >= DEFAULT_MIN_CELL_K):
             continue
-        row = forensics_rows[idx] = row.copy()
-        row["all_contests_overvotes"] = row["all_contests_undervotes"] = None
-        for scope in ("top_contest", "all_contests"):
-            residual = row.get(f"{scope}_residual_votes")
-            if residual is not None and 0 < residual < DEFAULT_MIN_CELL_K:
-                row[f"{scope}_residual_votes"] = row[f"{scope}_residual_vote_rate"] = None
+        mask_fields = []
+        if over is not None:
+            mask_fields.extend(("all_contests_overvotes", "all_contests_undervotes"))
+        for count, rate in CVR_RESIDUAL_PAIRS:
+            residual = row.get(count)
+            if residual is None or 0 < residual < DEFAULT_MIN_CELL_K:
+                mask_fields.extend((count, rate))
+        if mask_fields:
+            forensics_rows[idx] = row | dict.fromkeys(mask_fields)
     tables = (
         pa.Table.from_pylist(forensics_rows, schema=CVR_FORENSICS_SCHEMA),
         pa.Table.from_pylist(methods, schema=CVR_BALLOT_METHOD_SCHEMA),

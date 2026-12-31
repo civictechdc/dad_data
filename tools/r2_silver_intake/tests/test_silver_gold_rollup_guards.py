@@ -455,3 +455,25 @@ def test_overvote_suppression_hides_the_subtraction_partner_and_rejects_restored
     assert check(None, table) == []
     leaked = pa.Table.from_pylist(rows, schema=table.schema)
     assert any("overvotes" in e for e in check(None, leaked))
+
+
+@pytest.mark.parametrize("scope", ["all_contests", "top_contest"])
+@pytest.mark.parametrize(("votes", "rate"), [(5.0, 0.005), (None, 0.005)])
+def test_gate_06_rejects_small_residual_or_orphan_rate_on_hidden_split(scope, votes, rate) -> None:
+    row = _method_in("mail_absentee", 1000) | {
+        "top_contest_ballots_evaluated": 1000,
+        "all_contests_ballot_evaluations": 1000,
+        "all_contests_overvotes": None,
+        "all_contests_undervotes": None,
+        f"{scope}_residual_votes": votes,
+        f"{scope}_residual_vote_rate": rate,
+    }
+    table = pa.Table.from_pylist([row], schema=mod.CVR_FORENSICS_SCHEMA)
+    errors = guards.validate_gate_06_k11_and_complementary_suppression(None, table)
+    assert any(f"{scope}_residual" in error for error in errors)
+    from r2_silver_intake.cli.silver_gold_rollup_cvr import _finalize_cvr_tables
+
+    safe, _ = _finalize_cvr_tables([row], [])
+    assert safe[f"{scope}_residual_votes"].to_pylist() == [None]
+    assert safe[f"{scope}_residual_vote_rate"].to_pylist() == [None]
+    assert guards.validate_gate_06_k11_and_complementary_suppression(None, safe) == []

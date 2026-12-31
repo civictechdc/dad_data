@@ -21,8 +21,8 @@
       "logicalType": "object",
       "physicalType": "table",
       "customProperties": [{"vendor": "ddk", "property": "build", "value": {"values": {
-        "small_count": "min(whole(raw.row_count)) OVER (PARTITION BY raw.year, raw.county)",
-        "companion": "min(CASE WHEN whole(raw.row_count) >= 11 THEN whole(raw.row_count) END) OVER (PARTITION BY raw.year, raw.county)"
+        "small_count": "min(whole(raw.row_count)) OVER (PARTITION BY raw.year, upper(trim(raw.county)))",
+        "companion": "min(CASE WHEN whole(raw.row_count) >= 11 THEN whole(raw.row_count) END) OVER (PARTITION BY raw.year, upper(trim(raw.county)))"
       }, "join": {"county": {"state": "PA", "name": "raw.county"}}}}],
       "quality": [
         {"id": "every_county", "description": "Each election has all 67 counties.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT \"Year\" FROM ${object} GROUP BY \"Year\" HAVING count(DISTINCT county_fips_2022) <> 67) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}

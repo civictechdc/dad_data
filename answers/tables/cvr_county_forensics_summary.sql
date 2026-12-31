@@ -4,7 +4,7 @@
 WITH protected AS (
   SELECT *, ((all_contests_overvotes > 0 AND all_contests_overvotes < 11)
              OR (residual_reporting_mode = 'separable_explicit' AND all_contests_overvotes IS NULL
-                 AND all_contests_ballot_evaluations IS NOT NULL AND reconciliation_grade <> 'overcount_quarantined')) IS TRUE
+                 AND all_contests_ballot_evaluations IS NOT NULL AND reconciliation_grade IS DISTINCT FROM 'overcount_quarantined')) IS TRUE
              AS is_suppressed
   FROM silver_cvr_county_forensics_rollup
 )

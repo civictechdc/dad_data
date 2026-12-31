@@ -15,7 +15,7 @@ from test_tick11_sql_and_links import _sql_rule
 import answers
 
 
-def test_mail_ballots_by_status_totals_state_mail_and_town_reports() -> None:
+def _mail_sources() -> duckdb.DuckDBPyConnection:
     con = duckdb.connect()
     con.execute("CREATE MACRO regexp_like(text, pattern) AS regexp_matches(text, pattern)")
     con.execute("CREATE MACRO election_day(y) AS CAST(y || '-11-05' AS DATE)")
@@ -95,6 +95,57 @@ def test_mail_ballots_by_status_totals_state_mail_and_town_reports() -> None:
           0.0 AS rej_missing_or_incorrect_address, 0.0 AS rej_no_id_provided,
           0.0 AS rej_voter_already_voted, 0.0 AS rej_contact_county_other;
     """)
+    return con
+
+
+def test_washoe_suppressed_categories_never_become_zero_or_full_return() -> None:
+    con = _mail_sources()
+    con.execute("""
+        DELETE FROM nv_washoe_mail_k11_rollup;
+        INSERT INTO nv_washoe_mail_k11_rollup VALUES
+          (2024, 'NV', '32031', '2024_general', 'Mail', 'Accepted', 1000, 1000, false, 'none'),
+          (2024, 'NV', '32031', '2024_general', 'Mail', 'Returned Undeliverable', NULL, NULL, true, 'k11_suppressed'),
+          (2024, 'NV', '32031', '2024_general', 'Mail', 'Canceled', NULL, NULL, true, 'k11_suppressed'),
+          (2022, 'NV', '32031', '2022_general', 'Mail', 'Accepted', 500, 500, false, 'none'),
+          (2022, 'NV', '32031', '2022_general', 'ALL_SUPPRESSED', 'ALL_SUPPRESSED', NULL, NULL, true, 'k11_suppressed'),
+          (2020, 'NV', '32031', '2020_general', 'Mail', 'Accepted', 100, 100, false, 'none'),
+          (2020, 'NV', '32031', '2020_general', 'Mail', 'ALL_SUPPRESSED', NULL, NULL, true, 'k11_suppressed'),
+          (2018, 'NV', '32031', '2018_general', 'Mail_UOCAVA', 'Accepted', 100, 100, false, 'none'),
+          (2018, 'NV', '32031', '2018_general', 'ALL_SUPPRESSED', 'Accepted', NULL, NULL, true, 'k11_suppressed');
+    """)
+    for table in ("mail_ballots_by_status", "mail_ballot_totals", "mail_lifecycle_funnel_7state"):
+        con.execute(f"CREATE TABLE {table} AS {_duck_answer_sql(table)}")
+    rows = con.sql("""
+        SELECT "Year", stage_1_requested, stage_2_issued, stage_3_mailed, attrition_undeliverable,
+               attrition_spoiled_or_cancelled, attrition_unreturned_outstanding, return_rate,
+               stage_4_returned, stage_7_counted, counted_rate_of_returned, rejection_rate_of_returned
+        FROM mail_lifecycle_funnel_7state WHERE "State_Abbr" = 'NV'
+    """).fetchall()
+    assert {r[0] for r in rows} == {2018, 2020, 2022, 2024}
+    for year, *values in rows:
+        assert values[:7] == [None] * 7, (year, values)
+        if year != 2024:
+            assert values[7:] == [None] * 4, (year, values)
+
+
+def test_two_hidden_statuses_still_need_a_positive_companion() -> None:
+    con = _mail_sources()
+    con.execute("""
+        DELETE FROM pa_mail_ballots_by_status;
+        INSERT INTO pa_mail_ballots_by_status VALUES
+            (2024, '42101', 'Test', 'APPR', 'PENDING', '', 11),
+            (2024, '42101', 'Test', 'APPR', 'VOTE RECORDED', '', 50),
+            (2024, '42101', 'Test', 'APPR', 'CANCELLED', 'A', NULL),
+            (2024, '42101', 'Test', 'APPR', 'CANCELLED', 'B', NULL)
+    """)
+    assert con.sql(f"""
+        SELECT ballots FROM ({answer_sql("mail_ballots_by_status")})
+        WHERE "State_Abbr"='PA' ORDER BY ballots NULLS LAST
+    """).fetchall() == [(50,), (None,), (None,), (None,)]
+
+
+def test_mail_ballots_by_status_totals_state_mail_and_town_reports() -> None:
+    con = _mail_sources()
     con.execute(f"CREATE TABLE mail_ballots_by_status AS {answer_sql('mail_ballots_by_status')}")
     nv = con.execute("""
         SELECT sum(ballots) FILTER (WHERE is_cure_pending),
@@ -229,7 +280,15 @@ def test_mail_ballots_by_status_totals_state_mail_and_town_reports() -> None:
             FROM state_mail_ballots
         """).fetchall()
     }
-    assert sm["nc_absentee"] == (77.0, 77.0, 50.0, 14.0)
+    assert sm["nc_absentee"] == (None, None, None, None)
+    # Scale up the small statuses to exercise classification without a privacy mask.
+    con.execute("ALTER TABLE nc_mail ALTER ballots TYPE DOUBLE")
+    con.execute("UPDATE nc_mail SET ballots = ballots * 11")
+    assert con.execute(f"""
+        SELECT state_admin_mail_sent, state_admin_mail_returned, state_admin_mail_accepted,
+               state_admin_mail_rejected, state_admin_mail_cured FROM ({sm_sql})
+        WHERE state_admin_mail_source = 'nc_absentee'
+    """).fetchone() == (847, 847, 550, 154, 0)
     assert sm["me_absentee"] == (None, None, None, None)
     assert sm["ga_absentee"] == (None, None, None, None)
 
@@ -265,6 +324,18 @@ def test_mail_ballots_by_status_totals_state_mail_and_town_reports() -> None:
         "ma_sec_mail_ballots_rejected": 3.0,
         "me_absentee_ballots_rejected": None,
     }
+
+    con.execute("""
+        DELETE FROM maine_ballots_by_county;
+        INSERT INTO maine_ballots_by_county VALUES
+          (2024, '23005', 'Portland', 'MA', 'MV', '', '', 'ACT', '', 50.0),
+          (2024, '23005', NULL, 'MA', 'MV', '', '', 'REJ', '', 3.0),
+          (2024, '23001', 'Auburn', 'MA', 'MV', '', '', 'ACT', '', 50.0)
+    """)
+    assert con.sql(f"""
+        SELECT town, sum(value) FROM ({tr_sql}) WHERE measure='me_absentee_ballots_accepted'
+        GROUP BY town ORDER BY town
+    """).fetchall() == [("AUBURN", 50), ("PORTLAND", None)]
 
     # One positive below 11 needs a positive companion. Leave the zero
     # and the larger status visible, including on a previously masked input.
@@ -451,7 +522,27 @@ def test_b09_m20_m22_mail_lifecycle_statuses_filters_and_precedence() -> None:
     }
     assert smb["ga_absentee"] == (572, None, 550, 22)
     assert smb["me_absentee"] == (1232, 1188, 1100, 33)
-    assert smb["nc_absentee"] == (57.0, 53.0, 50.0, 3.0)
+    assert smb["nc_absentee"] == (None, None, None, None)
+    con.execute("""
+        INSERT INTO nc_mail VALUES
+            (2024, '37003', 'MAIL', 'ACCEPTED CURED', 11),
+            (2024, '37003', 'MAIL', 'PENDING', NULL),
+            (2024, '37005', 'MAIL', 'ACCEPTED CURED', 11),
+            (2024, '37005', 'MAIL', 'RECEIVED', 1),
+            (2024, '37007', 'MAIL', 'ACCEPTED CURED', 11),
+            (2024, '37007', 'IN PERSON', 'REJECTED', 4)
+    """)
+    assert con.sql(f"""
+        SELECT county_fips_2022, state_admin_mail_sent, state_admin_mail_returned,
+               state_admin_mail_accepted, state_admin_mail_rejected, state_admin_mail_cured
+        FROM ({_duck_answer_sql("state_mail_ballots")}) WHERE state_admin_mail_source = 'nc_absentee'
+        ORDER BY county_fips_2022
+    """).fetchall() == [
+        ("37001", None, None, None, None, None),
+        ("37003", None, None, None, None, None),
+        ("37005", None, None, None, None, None),
+        ("37007", 11, 11, 11, 0, 11),
+    ]
 
 
 def test_sure_server_groups_are_masked_before_the_answer(tmp_path: Path) -> None:
@@ -475,7 +566,7 @@ def test_sure_server_groups_are_masked_before_the_answer(tmp_path: Path) -> None
         inputs[f"{name}_raw_{i}"] = pa.Table.from_pylist(
             [
                 {
-                    "county": "TEST",
+                    "county": " test " if pos == 0 else "TEST",
                     "year": str(2024 + 2 * i),
                     "application": "APPROVED",
                     "status": "CANCELLED",

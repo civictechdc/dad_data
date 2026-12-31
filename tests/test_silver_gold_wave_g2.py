@@ -271,6 +271,43 @@ def test_wave_g2a_source_contracts_plan_and_read_offline(tmp_path: Path) -> None
             assert table["suppression_reason"].null_count > 0
 
 
+def test_cvr_missing_grade_keeps_mask_and_rejects_top_residual_disclosure() -> None:
+    con = duckdb.connect()
+    source = "silver_cvr_county_forensics_rollup"
+    con.execute(f"CREATE TABLE {source} AS {answers.source_sql(source, [])}")
+    con.execute(f"""
+        INSERT INTO {source} (residual_reporting_mode, reconciliation_grade,
+            all_contests_ballot_evaluations, all_contests_overvotes, all_contests_undervotes,
+            all_contests_residual_votes, all_contests_residual_vote_rate,
+            top_contest_residual_votes, top_contest_residual_vote_rate)
+        VALUES ('separable_explicit', NULL, 1000, NULL, NULL, 5, 0.005, 3, 0.003)
+    """)
+    name = "cvr_county_forensics_summary"
+    con.execute(f"CREATE TABLE masked AS {_duck_sql(name)}")
+    assert con.sql("""
+        SELECT is_suppressed, all_contests_residual_votes, all_contests_residual_vote_rate,
+               top_contest_residual_votes, top_contest_residual_vote_rate FROM masked
+    """).fetchall() == [(True, None, None, None, None)]
+    quality = json.loads((answers.ROOT / "answers/contracts" / f"{name}.json").read_text())[
+        "schema"
+    ][0]["quality"]
+    rule = next(r["query"] for r in quality if r["id"] == "overvotes_k11").replace(
+        "${object}", "masked"
+    )
+    for votes, rate, violations in [
+        (None, None, 0),
+        (5, None, 1),
+        (None, 0.005, 1),
+        (0, 0, 0),
+        (11, 0.011, 0),
+    ]:
+        con.execute(
+            "UPDATE masked SET top_contest_residual_votes=?, top_contest_residual_vote_rate=?",
+            [votes, rate],
+        )
+        assert con.execute(rule).fetchone() == (violations,)
+
+
 def test_cvr_privacy_columns_agree_across_source_and_answer_contracts() -> None:
     for source, answer, nullable in [
         (

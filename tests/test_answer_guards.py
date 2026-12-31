@@ -208,7 +208,7 @@ def _mail_inputs() -> dict[str, pa.Table]:
             bools=(
                 "is_requested is_issued is_mailed is_returned is_flagged is_cured "
                 "is_substituted is_counted is_rejected is_undeliverable is_spoiled "
-                "is_outstanding is_excluded_dropbox is_excluded_uocava"
+                "is_outstanding is_excluded_dropbox is_excluded_uocava is_all_suppressed"
             ),
         ),
         "north_carolina_mail_ballots": _empty(
