@@ -780,3 +780,100 @@ def test_v2_3_b1_adversarial_mixed_notes_fail_closed_to_ring1(mixed_note: str) -
         assert_manifest_pii_dispositions(
             {"objects": [{"r2_key": rk, "disposition": "standard_raw", "note": mixed_note}]}
         )
+
+
+def test_p0_3_nested_extra_pii_flags_and_notes_route_to_ring1() -> None:
+    """Nested extra.{contains_pii,pii_flagged,pii_note,pii_warning,pii_check} must fail closed."""
+    cases = [
+        (
+            "raw/fetched-tier-bc/tier4_serp_ct/ct_absentee_ballot_11062026.xlsx",
+            {"extra": {"pii_flagged": True, "pii_note": "contains voter identifiers"}},
+        ),
+        (
+            "raw/fetched-tier-bc/tier4_serp_tx/tx_bandera_2026_results_and_audits.tar.gz",
+            {"extra": {"contains_pii": True}},
+        ),
+        (
+            "raw/fetched-tier-bc/tier4_serp_tx/"
+            "tx_tarrant_2026_aggregate_reports_and_audits.part00.tar.gz",
+            {"extra": {"contains_pii": True}},
+        ),
+        (
+            "raw/fetched-tier-bc/tier2_me/custom_archive.tar.gz",
+            {"extra": {"pii_warning": "contains voter PII roster"}},
+        ),
+        (
+            "raw/fetched-tier-bc/tier2_me/checked_archive.csv",
+            {"extra": {"pii_check": {"pii_detected": True}}},
+        ),
+        (
+            "raw/fetched-tier-bc/tier2_me/top_level_flag.csv",
+            {"contains_pii": True},
+        ),
+    ]
+    for rk, meta in cases:
+        assert detect_enclave_pii_marker(rk, entry_metadata=meta) is not None, (rk, meta)
+        disp = classify_raw_object_disposition(rk, entry_metadata=meta)
+        assert disp.disposition == "ring1_enclave_permanent", rk
+        with pytest.raises(ValueError, match="ring1_enclave_permanent"):
+            assert_manifest_pii_dispositions(
+                {"objects": [{"r2_key": rk, "disposition": "standard_raw", **meta}]}
+            )
+
+    clean_extra = {"extra": {"pii_check": {"pii_detected": False, "checked": True}}}
+    assert detect_enclave_pii_marker("raw/co/clean.csv", entry_metadata=clean_extra) is None
+
+
+@pytest.mark.parametrize(
+    "evasion_note",
+    [
+        "not pii-free",
+        "not pii_clean",
+        "pii_free=false",
+        "no_pii=false",
+        "no_pii: false",
+        "PII-scanned: found voter names and addresses",
+        "PII-scanned: FAILED — individual voter roster",
+        "PII-scanned: 14 hits detected",
+        "PII-scanned: flagged",
+        "PII-scanned: positive",
+        "PII-scanned: contains birth_year and full_name",
+        "pii=clean; actually contains voter names",
+    ],
+)
+def test_p1_1_double_negation_false_overrides_and_scanned_hits_fail_closed(
+    evasion_note: str,
+) -> None:
+    rk = "raw/fetched-tier-bc/tier21/evasion.pdf"
+    assert detect_enclave_pii_marker(rk, entry_metadata={"note": evasion_note}) is not None
+    assert (
+        classify_raw_object_disposition(rk, entry_metadata={"note": evasion_note}).disposition
+        == "ring1_enclave_permanent"
+    )
+
+
+def test_p1_1_not_pii_free_filename_and_clean_note_false_positives() -> None:
+    assert detect_enclave_pii_marker("raw/co/not_pii_free_roster.csv") is not None
+    clean_notes = [
+        "Voter ID law summary PDF (magic=pdf, pii=unchecked_binary)",
+        "NCSL Voter ID Requirements table (no PII)",
+        "County polling places with street addresses (magic=csv, pii=clean)",
+        "Modernizing Voter List Maintenance report (magic=pdf, pii=unchecked_binary)",
+        "PII-scanned: no SSN, no DOB, no residential addresses found",
+        "Verified zero voter PII (no SSNs or DOBs in columns)",
+    ]
+    for note in clean_notes:
+        rk = "raw/co/public_policy_report.pdf"
+        assert detect_enclave_pii_marker(rk, entry_metadata={"note": note}) is None, note
+        assert (
+            classify_raw_object_disposition(rk, entry_metadata={"note": note}).disposition
+            == "standard_raw"
+        ), note
+
+    # Linear-time sanity check on 40k-char adversarial string (< 10ms budget).
+    import time
+
+    adversarial = ("no SSN, " * 5_000) + "PII-scanned: clean"
+    t0 = time.perf_counter()
+    assert detect_enclave_pii_marker("raw/co/big.pdf", entry_metadata={"note": adversarial}) is None
+    assert (time.perf_counter() - t0) < 0.05

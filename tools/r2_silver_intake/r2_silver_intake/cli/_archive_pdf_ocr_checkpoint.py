@@ -28,7 +28,6 @@ from r2_silver_intake.cli._pdf_ocr_checkpoint import (
     PARQUET_COMPRESSION_LEVEL,
     ResumeKey,
     make_resume_key,
-    stream_deduped_parquet_sources,
     write_parquet_bounded,
 )
 from r2_silver_intake.common import ENCLAVE_CLASSIFICATION
@@ -89,19 +88,51 @@ def archive_checkpoint_paths(out_dir: Path, summary_filename: str) -> tuple[Path
     return out_dir / f".{stem}.checkpoint.v1.jsonl", out_dir / f".{stem}.ocr_batches"
 
 
-def _load_receipt_meta(receipt_path: Path) -> tuple[str, str, int | None]:
+def _load_receipt_meta(receipt_path: Path) -> tuple[str, str, int | None, str]:
+    """Read ``(extractor_tool, parser_version, dpi, visibility)`` from a receipt JSON."""
     if not receipt_path.is_file():
-        return "", "", None
+        return "", "", None, ""
     try:
         rec = json.loads(receipt_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
-        return "", "", None
+        return "", "", None, ""
     extra = rec.get("extra_meta") if isinstance(rec.get("extra_meta"), dict) else {}
     engine = str(extra.get("extractor_tool") or "").strip()
     version = str(rec.get("parser_version") or "").strip()
     raw_dpi = extra.get("dpi")
     dpi = int(raw_dpi) if isinstance(raw_dpi, (int, str)) and str(raw_dpi).isdigit() else None
-    return engine, version, dpi
+    visibility = str(rec.get("visibility") or "").strip().lower()
+    return engine, version, dpi, visibility
+
+
+def _parse_batch_ordinal(path: Path, prefix: str) -> int:
+    stem = path.stem.removeprefix(prefix)
+    if stem.startswith("b") and stem[1:].isdigit():
+        return int(stem[1:])
+    return 0
+
+
+def _write_json_atomic(path: Path, payload: Mapping[str, Any]) -> None:
+    """Write formatted JSON atomically via temp file + ``os.replace``."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(
+        dir=path.parent,
+        prefix=f".{path.name}.",
+        suffix=".tmp",
+        delete=False,
+        mode="w",
+        encoding="utf-8",
+    ) as tmp_fh:
+        tmp_path = Path(tmp_fh.name)
+        tmp_fh.write(json.dumps(dict(payload), indent=2, sort_keys=True) + "\n")
+        tmp_fh.flush()
+        os.fsync(tmp_fh.fileno())
+    try:
+        apply_default_file_mode(tmp_path)
+        os.replace(tmp_path, path)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
 
 
 def load_archive_resume_state(
@@ -115,16 +146,18 @@ def load_archive_resume_state(
     max_pages: int,
     private_enclave: bool,
 ) -> dict[str, Any]:
-    """Load content-addressed resume state matching ``(engine, version, dpi)``."""
+    """Load content-addressed resume state matching ``(engine, version, dpi, visibility)``."""
     ckpt_path, shard_dir = archive_checkpoint_paths(out_dir, summary_filename)
     sum_pq = out_dir / summary_filename
     tbl_pq = out_dir / tables_filename
     sum_rec = out_dir / f"{summary_filename}.sha256.json"
+    expected_vis = "private" if private_enclave else "public"
 
     completed: set[ArchiveResumeKey] = set()
     pii_blocked: set[str] = set()
     kept_summary_keys: set[str] = set()
     matching_batch_ids: set[str] = set()
+    latest_by_key: dict[str, dict[str, Any]] = {}
     max_batch_idx = 0
 
     def _is_terminal(disp: str, rec: Mapping[str, Any]) -> bool:
@@ -151,8 +184,6 @@ def load_archive_resume_state(
             if bid.startswith("b") and bid[1:].isdigit():
                 max_batch_idx = max(max_batch_idx, int(bid[1:]))
             rk_s = str(rec.get("source_r2_key") or "").strip()
-            sha_s = str(rec.get("source_sha256") or "").strip().lower()
-            etag_s = str(rec.get("source_etag") or "").strip().lower()
             eng = str(rec.get("ocr_engine") or "").strip()
             ver = str(rec.get("ocr_version") or "").strip()
             rec_dpi = rec.get("dpi")
@@ -160,59 +191,75 @@ def load_archive_resume_state(
                 continue
             if (eng, ver, rec_dpi) != (ocr_engine, ocr_version, int(dpi)):
                 continue
-            ark = make_archive_resume_key(
-                source_r2_key=rk_s,
-                source_sha256=sha_s,
-                source_etag=etag_s,
-                ocr_engine=eng,
-                ocr_version=ver,
-                dpi=rec_dpi,
-            )
-            disp = str(rec.get("disposition") or "")
-            if _is_terminal(disp, rec):
-                completed.add(ark)
-                if disp == "pii_blocked":
-                    pii_blocked.add(rk_s)
-                    kept_summary_keys.discard(rk_s)
-                elif disp == "complete":
-                    pii_blocked.discard(rk_s)
-                    kept_summary_keys.add(rk_s)
-                    if bid:
-                        matching_batch_ids.add(bid)
-            else:
-                completed.discard(ark)
+            latest_by_key[rk_s] = rec
+
+    # Derive terminal state strictly from each key's latest matching checkpoint record so
+    # rollbacks (v1 -> v2 -> v1) and complete -> needs_ocr_retry transitions stay exact.
+    for rk_s, rec in latest_by_key.items():
+        disp = str(rec.get("disposition") or "")
+        if not _is_terminal(disp, rec):
+            continue
+        ark = make_archive_resume_key(
+            source_r2_key=rk_s,
+            source_sha256=str(rec.get("source_sha256") or "").strip().lower(),
+            source_etag=str(rec.get("source_etag") or "").strip().lower(),
+            ocr_engine=ocr_engine,
+            ocr_version=ocr_version,
+            dpi=int(dpi),
+        )
+        completed.add(ark)
+        if disp == "pii_blocked":
+            pii_blocked.add(rk_s)
+        elif disp == "complete":
+            kept_summary_keys.add(rk_s)
+            bid = str(rec.get("batch_id") or "")
+            if bid:
+                matching_batch_ids.add(bid)
 
     sum_shards: list[Path] = []
     tbl_shards: list[Path] = []
     if shard_dir.is_dir():
         for sh in sorted(shard_dir.glob("sum_b*.parquet")):
-            stem = sh.stem
-            if stem.startswith("sum_b") and stem[5:].isdigit():
-                max_batch_idx = max(max_batch_idx, int(stem[5:]))
-            if stem.removeprefix("sum_") in matching_batch_ids:
+            ord_idx = _parse_batch_ordinal(sh, "sum_")
+            if ord_idx > 0:
+                max_batch_idx = max(max_batch_idx, ord_idx)
+            if sh.stem.removeprefix("sum_") in matching_batch_ids:
                 sum_shards.append(sh)
         for sh in sorted(shard_dir.glob("tbl_b*.parquet")):
             if sh.stem.removeprefix("tbl_") in matching_batch_ids:
                 tbl_shards.append(sh)
 
-    rec_eng, rec_ver, rec_dpi = _load_receipt_meta(sum_rec)
-    receipt_matches = (rec_eng, rec_ver, rec_dpi) == (ocr_engine, ocr_version, int(dpi))
+    rec_eng, rec_ver, rec_dpi, rec_vis = _load_receipt_meta(sum_rec)
+    receipt_matches = (rec_eng, rec_ver, rec_dpi, rec_vis) == (
+        ocr_engine,
+        ocr_version,
+        int(dpi),
+        expected_vis,
+    )
     prev_sum_path = sum_pq if (sum_pq.is_file() and receipt_matches) else None
     prev_tbl_path = tbl_pq if (tbl_pq.is_file() and receipt_matches) else None
     if prev_sum_path is not None:
-        prev_df = pd.read_parquet(
-            prev_sum_path, columns=["source_r2_key", "source_sha256", "needs_ocr"]
-        )
+        pf = pq.ParquetFile(prev_sum_path)
+        cols = ["source_r2_key", "source_sha256", "needs_ocr"]
+        has_pii_col = "pii_flagged" in pf.schema_arrow.names
+        if has_pii_col:
+            cols.append("pii_flagged")
+        prev_df = pd.read_parquet(prev_sum_path, columns=cols)
         for row in prev_df.itertuples(index=False):
-            if bool(row.needs_ocr):
-                continue
             rk_s = safe_str_field(row.source_r2_key)
-            sha_s = safe_str_field(row.source_sha256).lower()
-            if rk_s and (private_enclave or rk_s not in pii_blocked):
+            if not rk_s:
+                continue
+            if has_pii_col and not private_enclave and bool(row.pii_flagged):
+                pii_blocked.add(rk_s)
+                kept_summary_keys.discard(rk_s)
+                continue
+            if rk_s in latest_by_key or bool(row.needs_ocr):
+                continue
+            if private_enclave or rk_s not in pii_blocked:
                 completed.add(
                     make_archive_resume_key(
                         source_r2_key=rk_s,
-                        source_sha256=sha_s,
+                        source_sha256=safe_str_field(row.source_sha256).lower(),
                         source_etag="",
                         ocr_engine=ocr_engine,
                         ocr_version=ocr_version,
@@ -256,77 +303,113 @@ def append_archive_checkpoint_batch(
             tbl_shard = shard_dir / f"tbl_{batch_id}.parquet"
             write_parquet_bounded(new_tbl, tbl_shard, PDF_TABLE_ROWS_ARROW_SCHEMA)
     if parent_events:
-        lines: list[str] = []
-        for ev in parent_events:
-            payload = dict(ev)
-            payload["ocr_engine"] = ocr_engine
-            payload["ocr_version"] = ocr_version
-            payload["dpi"] = int(dpi)
-            payload["batch_id"] = batch_id
-            assert_no_private_leaks(payload, label=ckpt_path.name)
-            lines.append(json.dumps(payload, sort_keys=True))
-        with ckpt_path.open("a", encoding="utf-8") as fh:
-            fh.write("\n".join(lines) + "\n")
-            fh.flush()
-            os.fsync(fh.fileno())
+        append_archive_checkpoint_events(
+            events=parent_events,
+            ckpt_path=ckpt_path,
+            batch_id=batch_id,
+            ocr_engine=ocr_engine,
+            ocr_version=ocr_version,
+            dpi=dpi,
+        )
     return sum_shard, tbl_shard
 
 
-def _dedup_and_stream_parquet(
+def append_archive_checkpoint_events(
     *,
-    prev_path: Path | None,
-    prior_shards: Sequence[Path],
-    new_shards: Sequence[Path],
+    events: Sequence[dict[str, Any]],
+    ckpt_path: Path,
+    batch_id: str,
+    ocr_engine: str,
+    ocr_version: str,
+    dpi: int,
+) -> None:
+    """Persist sanitized JSONL checkpoint events with immediate ``fsync``."""
+    if not events:
+        return
+    ckpt_path.parent.mkdir(parents=True, exist_ok=True)
+    lines: list[str] = []
+    for ev in events:
+        payload = dict(ev)
+        payload["ocr_engine"] = ocr_engine
+        payload["ocr_version"] = ocr_version
+        payload["dpi"] = int(dpi)
+        payload["batch_id"] = batch_id
+        assert_no_private_leaks(payload, label=ckpt_path.name)
+        lines.append(json.dumps(payload, sort_keys=True))
+    with ckpt_path.open("a", encoding="utf-8") as fh:
+        fh.write("\n".join(lines) + "\n")
+        fh.flush()
+        os.fsync(fh.fileno())
+
+
+def _stream_latest_parquet_sources(
+    *,
+    sources: Sequence[tuple[Path, bool, set[str] | None, int]],
     schema: pa.Schema,
     out_path: Path,
     always_drop_prior: set[str] | frozenset[str],
     always_drop_new: set[str] | frozenset[str],
-    keep_only_prior_shards: set[str] | None,
-    sort_by_source_key: bool,
+    min_ordinal_by_key: Mapping[str, int] | None = None,
+    sort_by_source_key: bool = False,
 ) -> int:
-    ordered_sources: list[Path] = []
-    is_prior: list[bool] = []
-    keep_only: list[set[str] | None] = []
-    if prev_path is not None and prev_path.is_file():
-        ordered_sources.append(prev_path)
-        is_prior.append(True)
-        keep_only.append(None)
-    for sh in prior_shards:
-        if sh.is_file():
-            ordered_sources.append(sh)
-            is_prior.append(True)
-            keep_only.append(keep_only_prior_shards)
-    for sh in new_shards:
-        if sh.is_file():
-            ordered_sources.append(sh)
-            is_prior.append(False)
-            keep_only.append(None)
+    """Stream deduplicated Parquet sources in O(K) RAM (last source wins per key)."""
+    active = [entry for entry in sources if entry[0].is_file()]
+    latest_source_idx: dict[str, int] = {}
+    for src_idx, (src, _, _, _) in enumerate(active):
+        pf = pq.ParquetFile(src)
+        for batch in pf.iter_batches(
+            columns=["source_r2_key"], batch_size=PARQUET_BATCH_ROW_GROUP_SIZE
+        ):
+            for k in batch.column("source_r2_key").to_pylist():
+                latest_source_idx[str(k)] = src_idx
 
-    seen_later: set[str] = set()
-    drop_reversed: list[set[str]] = []
-    for idx in range(len(ordered_sources) - 1, -1, -1):
-        extra_drop = always_drop_prior if is_prior[idx] else always_drop_new
-        drop_reversed.append(set(seen_later) | extra_drop)
-        col = pq.read_table(ordered_sources[idx], columns=["source_r2_key"]).column("source_r2_key")
-        seen_later.update(str(k) for k in col.to_pylist())
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(
+        dir=out_path.parent,
+        prefix=f".{out_path.name}.",
+        suffix=".tmp",
+        delete=False,
+    ) as tmp_fh:
+        tmp_path = Path(tmp_fh.name)
 
-    rows_written, _ = stream_deduped_parquet_sources(
-        sources=ordered_sources,
-        schema=schema,
-        out_path=out_path,
-        drop_keys_per_source=list(reversed(drop_reversed)),
-        keep_only_per_source=keep_only,
-    )
-    if sort_by_source_key and rows_written > 1:
-        sorted_tbl = pq.read_table(out_path).sort_by([("source_r2_key", "ascending")])
-        with tempfile.NamedTemporaryFile(
-            dir=out_path.parent,
-            prefix=f".{out_path.name}.",
-            suffix=".tmp",
-            delete=False,
-        ) as tmp_fh:
-            tmp_path = Path(tmp_fh.name)
-        try:
+    rows_written = 0
+    writer: pq.ParquetWriter | None = None
+    try:
+        writer = pq.ParquetWriter(
+            tmp_path,
+            schema,
+            compression=PARQUET_COMPRESSION,
+            compression_level=PARQUET_COMPRESSION_LEVEL,
+            write_statistics=False,
+        )
+        for src_idx, (src, is_prior, keep_only, ordinal) in enumerate(active):
+            drop_set = always_drop_prior if is_prior else always_drop_new
+            pf = pq.ParquetFile(src)
+            for batch in pf.iter_batches(batch_size=PARQUET_BATCH_ROW_GROUP_SIZE):
+                if batch.num_rows == 0:
+                    continue
+                tbl = pa.Table.from_batches([batch], schema=pf.schema_arrow).select(schema.names)
+                if tbl.schema != schema:
+                    tbl = tbl.cast(schema)
+                keys_col = tbl.column("source_r2_key").to_pylist()
+                keep_idx = [
+                    i
+                    for i, raw_k in enumerate(keys_col)
+                    if (k := str(raw_k)) not in drop_set
+                    and latest_source_idx.get(k) == src_idx
+                    and (keep_only is None or k in keep_only)
+                    and (min_ordinal_by_key is None or ordinal >= min_ordinal_by_key.get(k, -1))
+                ]
+                if not keep_idx:
+                    continue
+                if len(keep_idx) < tbl.num_rows:
+                    tbl = tbl.take(pa.array(keep_idx, type=pa.int64()))
+                writer.write_table(tbl, row_group_size=PARQUET_BATCH_ROW_GROUP_SIZE)
+                rows_written += tbl.num_rows
+        writer.close()
+        writer = None
+        if sort_by_source_key and rows_written > 1:
+            sorted_tbl = pq.read_table(tmp_path).sort_by([("source_r2_key", "ascending")])
             pq.write_table(
                 sorted_tbl,
                 tmp_path,
@@ -335,12 +418,36 @@ def _dedup_and_stream_parquet(
                 row_group_size=PARQUET_BATCH_ROW_GROUP_SIZE,
                 write_statistics=False,
             )
-            apply_default_file_mode(tmp_path)
-            os.replace(tmp_path, out_path)
-        except BaseException:
-            tmp_path.unlink(missing_ok=True)
-            raise
+        apply_default_file_mode(tmp_path)
+        os.replace(tmp_path, out_path)
+    except BaseException:
+        if writer is not None:
+            writer.close()
+        tmp_path.unlink(missing_ok=True)
+        raise
     return rows_written
+
+
+def _build_source_entries(
+    *,
+    prev_path: Path | None,
+    prior_shards: Sequence[Path],
+    new_shards: Sequence[Path],
+    shard_prefix: str,
+    keep_only_prior_shards: set[str] | None,
+) -> list[tuple[Path, bool, set[str] | None, int]]:
+    entries: list[tuple[Path, bool, set[str] | None, int]] = []
+    if prev_path is not None and prev_path.is_file():
+        entries.append((prev_path, True, None, 0))
+    for sh in prior_shards:
+        if sh.is_file():
+            entries.append(
+                (sh, True, keep_only_prior_shards, _parse_batch_ordinal(sh, shard_prefix))
+            )
+    for sh in new_shards:
+        if sh.is_file():
+            entries.append((sh, False, None, _parse_batch_ordinal(sh, shard_prefix)))
+    return entries
 
 
 def finalize_archive_silver_pair(
@@ -355,7 +462,8 @@ def finalize_archive_silver_pair(
     max_pages: int,
     private_enclave: bool,
     pii_blocked_keys: set[str],
-    reprocessed_keys: set[str],
+    evict_keys: set[str] | frozenset[str] = frozenset(),
+    reprocessed_keys: set[str] | frozenset[str] = frozenset(),
     prev_sum_path: Path | None,
     prev_tbl_path: Path | None,
     prior_sum_shards: Sequence[Path],
@@ -365,33 +473,60 @@ def finalize_archive_silver_pair(
     kept_summary_keys: set[str],
     shard_dir: Path,
 ) -> tuple[int, int]:
-    """Stream-publish final archive Silver Parquets + receipts once in O(N) memory/I/O."""
+    """Stream-publish final archive Silver Parquets + receipts once in O(N) I/O and O(K) RAM."""
     out_dir.mkdir(parents=True, exist_ok=True)
     sum_out = out_dir / summary_filename
     tbl_out = out_dir / tables_filename
 
-    pii_drop = set() if private_enclave else set(pii_blocked_keys)
+    pii_drop = set(evict_keys) if private_enclave else (set(pii_blocked_keys) | set(evict_keys))
     prior_allow = set(kept_summary_keys) - pii_drop
-    sum_rows = _dedup_and_stream_parquet(
+
+    sum_entries = _build_source_entries(
         prev_path=prev_sum_path,
         prior_shards=prior_sum_shards,
         new_shards=new_sum_shards,
+        shard_prefix="sum_",
+        keep_only_prior_shards=prior_allow,
+    )
+    tbl_entries = _build_source_entries(
+        prev_path=prev_tbl_path,
+        prior_shards=prior_tbl_shards,
+        new_shards=new_tbl_shards,
+        shard_prefix="tbl_",
+        keep_only_prior_shards=prior_allow,
+    )
+
+    # Track the latest summary batch ordinal per key so a doc reprocessed to 0 tables (including
+    # across a crash-after-shard + resume) drops all stale table rows from strictly earlier batches.
+    latest_sum_ord: dict[str, int] = {}
+    for src, _, keep_only, ordinal in sum_entries:
+        if not src.is_file():
+            continue
+        pf = pq.ParquetFile(src)
+        for batch in pf.iter_batches(
+            columns=["source_r2_key"], batch_size=PARQUET_BATCH_ROW_GROUP_SIZE
+        ):
+            for raw_k in batch.column("source_r2_key").to_pylist():
+                k = str(raw_k)
+                if keep_only is None or k in keep_only:
+                    if ordinal >= latest_sum_ord.get(k, -1):
+                        latest_sum_ord[k] = ordinal
+
+    sum_rows = _stream_latest_parquet_sources(
+        sources=sum_entries,
         schema=PDF_DOCUMENT_SUMMARY_ARROW_SCHEMA,
         out_path=sum_out,
         always_drop_prior=pii_drop,
         always_drop_new=pii_drop,
-        keep_only_prior_shards=prior_allow,
         sort_by_source_key=True,
     )
-    tbl_rows = _dedup_and_stream_parquet(
-        prev_path=prev_tbl_path,
-        prior_shards=prior_tbl_shards,
-        new_shards=new_tbl_shards,
+    tbl_rows = _stream_latest_parquet_sources(
+        sources=tbl_entries,
         schema=PDF_TABLE_ROWS_ARROW_SCHEMA,
         out_path=tbl_out,
-        always_drop_prior=pii_drop | reprocessed_keys,
+        always_drop_prior=pii_drop | set(reprocessed_keys),
         always_drop_new=pii_drop,
-        keep_only_prior_shards=prior_allow,
+        min_ordinal_by_key=latest_sum_ord,
         sort_by_source_key=False,
     )
 
@@ -463,16 +598,16 @@ def finalize_archive_silver_pair(
             rec["silver_prefix"] = "silver_private/v1"
         rec.pop("local_path", None)
         assert_no_private_leaks(rec, label=rec_path.name)
-        rec_path.write_text(json.dumps(rec, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        _write_json_atomic(rec_path, rec)
 
     shutil.rmtree(shard_dir, ignore_errors=True)
     return int(sum_rows), int(tbl_rows)
 
 
 __all__ = [
-    "ENCLAVE_CLASSIFICATION",
     "ArchiveResumeKey",
     "append_archive_checkpoint_batch",
+    "append_archive_checkpoint_events",
     "archive_checkpoint_paths",
     "finalize_archive_silver_pair",
     "load_archive_resume_state",

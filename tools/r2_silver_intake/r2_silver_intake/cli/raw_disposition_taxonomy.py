@@ -30,6 +30,10 @@ from r2_silver_intake.cli import (
     is_silver_key,
     load_r2_token,
 )
+from r2_silver_intake.cli._raw_pii_markers import (
+    CUMBERLAND_NJ_2024_CVR_KEY,
+    detect_enclave_pii_marker,
+)
 from r2_silver_intake.cli.raw_collision_guard import classify_duplicate_group
 from r2_silver_intake.intake.adapters.cvr_canonical import CVR_CANONICAL_COLUMNS
 from r2_silver_intake.intake.gold_bridge_trust import infer_source_trust
@@ -101,10 +105,6 @@ MISFILED_NJ_MD_CUMBERLAND_KEYS: frozenset[str] = frozenset(
     }
 )
 
-CUMBERLAND_NJ_2024_CVR_KEY = (
-    "raw/fetched-tier-bc/votedatabase_cvr_mirror/nj/2024__cumberland__CumberlandNJ2024CVR.csv.gz"
-)
-
 RECOVERABLE_TAR_CVR_KEYS: frozenset[str] = frozenset(
     {
         "raw/fetched-tier-bc/votedatabase_cvr_mirror/ca/2024_glenn_json_bundle.tar.gz",
@@ -151,53 +151,6 @@ _TRUST_SORT_RANK: dict[str, int] = {
     "unverified_third_party_mirror": 2,
 }
 
-# Explicit filename/disposition/metadata voter-PII markers requiring permanent Ring-1 routing.
-# Clean-audit / negation tokens (no_pii, non-pii, zero voter PII, pii_free, pii=clean,
-# pii=unchecked_binary, pii_hits=[], pii-scanned) are stripped on a token basis before
-# matching so clean reports never false-positive. Non-empty pii_hits=[...], question-marked
-# denials ("pii=clean?"), and mixed notes carrying positive PII content signals still fail closed.
-_PII_NEGATION_RE = re.compile(
-    r"(?:^|(?<=[^a-z0-9]))(?:"
-    r"(?:no|non|zero|without|not)[_ .-]+(?:voter[_ .-]+)?pii(?!\s*\?)"
-    r"|pii[_ .-]+(?:free|clean)(?!\s*\?)"
-    r"|pii\s*=\s*(?:clean|unchecked_binary)(?!\s*\?)"
-    r"|pii_hits\s*=\s*\[\s*\]"
-    r"|pii[_ .-]+scanned"
-    r")(?=$|[^a-z0-9])",
-    re.IGNORECASE,
-)
-_PII_POSITIVE_CONTENT_RE = re.compile(
-    r"(?:^|[^a-z0-9])("
-    r"ssns?|social\s+security|dobs?|date\s+of\s+birth"
-    r"|residential\s+address(?:es)?|street\s+address(?:es)?"
-    r"|voter[_ .-]+lists?|voter[_ .-]+hits?"
-    r"|deficiency[_ .-]+list|impacted[_ .-]+voters"
-    r"|voter[_ .-]+id|drivers?[_ .-]+license"
-    r")(?=$|[^a-z0-9])",
-    re.IGNORECASE,
-)
-_PII_ENCLAVE_MARKER_RE = re.compile(
-    r"(?:^|[^a-z0-9])(pii_confirmed|contains_possible_voter_pii|pii)(?=$|[^a-z0-9])",
-    re.IGNORECASE,
-)
-_PII_ENCLAVE_BOOL_FIELDS: tuple[str, ...] = (
-    "contains_possible_voter_pii",
-    "pii_confirmed",
-    "pii_flagged",
-)
-_PII_ENCLAVE_TEXT_FIELDS: tuple[str, ...] = (
-    "disposition",
-    "reason",
-    "pii_status",
-    "pii_verdict",
-    "verdict",
-    "audit_verdict",
-    "adjudicated_verdict",
-    "note",
-    "notes",
-    "tags",
-)
-
 
 @dataclass(frozen=True)
 class RawDisposition:
@@ -235,69 +188,6 @@ def classify_extended_raw_license(r2_key: str) -> str | None:
     for prefix, _, _, license_class in EXTENDED_RAW_PREFIX_SPECS:
         if norm.startswith(prefix):
             return license_class
-    return None
-
-
-def _match_pii_enclave_token(text: str) -> str | None:
-    """Return lowercased PII enclave token after token-level clean-audit stripping, else ``None``.
-
-    When a clean-audit token (such as ``PII-scanned`` or ``pii=clean``) is stripped, positive
-    PII content signals in the remainder of the same note still trigger a fail-closed match.
-    """
-    cleaned, stripped_count = _PII_NEGATION_RE.subn(" ", text)
-    m = _PII_ENCLAVE_MARKER_RE.search(cleaned)
-    if m is not None:
-        return m.group(1).lower()
-    if stripped_count > 0:
-        pos = _PII_POSITIVE_CONTENT_RE.search(cleaned)
-        if pos is not None:
-            return re.sub(r"[^a-z0-9]+", "_", pos.group(1).lower()).strip("_")
-    return None
-
-
-def detect_enclave_pii_marker(
-    r2_key: str,
-    *,
-    pii_markers: Iterable[str] = (),
-    entry_metadata: Mapping[str, Any] | None = None,
-) -> str | None:
-    """Return the matched voter-PII enclave marker, or ``None`` if no marker is present.
-
-    Matches ``PII_CONFIRMED``, ``contains_possible_voter_pii``, and ``pii`` on
-    non-alphanumeric boundaries (stripping negations like ``no_pii``/``non-pii``), inspects
-    sequence metadata elements individually, and exempts Cumberland NJ 2024's exact
-    ``pii_fail_closed_verified`` disposition value.
-    """
-    norm = normalize_r2_key_path(r2_key)
-    tok = _match_pii_enclave_token(norm)
-    if tok is not None:
-        return f"filename_or_key:{tok}"
-
-    for marker in pii_markers:
-        tok = _match_pii_enclave_token(str(marker or "").strip())
-        if tok is not None:
-            return f"marker:{tok}"
-
-    if isinstance(entry_metadata, Mapping):
-        for field in _PII_ENCLAVE_BOOL_FIELDS:
-            if entry_metadata.get(field) is True:
-                return f"metadata_flag:{field}"
-        for field in _PII_ENCLAVE_TEXT_FIELDS:
-            val = entry_metadata.get(field)
-            if val is None:
-                continue
-            items = val if isinstance(val, (list, tuple, set, frozenset)) else (val,)
-            for item in items:
-                text = str(item or "").strip()
-                if (
-                    field == "disposition"
-                    and norm == CUMBERLAND_NJ_2024_CVR_KEY
-                    and text == "pii_fail_closed_verified"
-                ):
-                    continue
-                tok = _match_pii_enclave_token(text)
-                if tok is not None:
-                    return f"metadata_{field}:{tok}"
     return None
 
 

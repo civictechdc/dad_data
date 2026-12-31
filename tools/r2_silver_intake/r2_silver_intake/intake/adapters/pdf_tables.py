@@ -14,6 +14,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import time
 from typing import Any
 
 import pandas as pd
@@ -100,8 +101,9 @@ _SUBTOTAL_LABEL_RE = re.compile(
     re.IGNORECASE,
 )
 _PDF_PII_MARKER_RE = re.compile(
-    r"\b(?:social\s+security|date\s+of\s+birth|voter\s+id\s*#|exit\s+checklist|"
-    r"residence\s+address\s+voter|street\s+address\s+dob)\b",
+    r"\b(?:social\s+security|date\s+of\s+birth|exit\s+checklist|"
+    r"residence\s+address\s+voter|street\s+address\s+dob)\b"
+    r"|\bvoter\s+id\s*#",
     re.IGNORECASE,
 )
 _OCR_MIN_CHARS_PER_PAGE: float = 50.0
@@ -116,16 +118,77 @@ def _scrub_pdf_text(text: str) -> str:
 def scan_pages_for_pii(pages: Sequence[str], *, overlap_chars: int = 128) -> bool:
     """Scan all extracted PDF pages for PII markers in bounded extra memory with early exit.
 
-    Scrubs control/replacement bytes per page and checks a small trailing overlap window
-    across consecutive page breaks so markers spanning page boundaries are still caught.
+    Checks both control-stripped (catches ``So\\x00cial Security``) and control-spaced
+    (catches ``Date\\x0bof\\x0bBirth``) text while retaining rolling overlap across consecutive
+    (including blank or short) pages so markers spanning page boundaries are still caught.
     """
-    prev_tail = ""
+    prev_tail_stripped = ""
+    prev_tail_spaced = ""
     for page in pages:
-        scrubbed = _scrub_pdf_text(page)
-        window = f"{prev_tail}\n{scrubbed}" if prev_tail else scrubbed
-        if _PDF_PII_MARKER_RE.search(window):
+        stripped = _scrub_pdf_text(page)
+        spaced = _CONTROL_OR_REPL_RE.sub(" ", page)
+        win_stripped = f"{prev_tail_stripped}\n{stripped}" if prev_tail_stripped else stripped
+        win_spaced = f"{prev_tail_spaced}\n{spaced}" if prev_tail_spaced else spaced
+        if _PDF_PII_MARKER_RE.search(win_stripped) or _PDF_PII_MARKER_RE.search(win_spaced):
             return True
-        prev_tail = scrubbed[-overlap_chars:] if overlap_chars > 0 else ""
+        if overlap_chars > 0:
+            prev_tail_stripped = win_stripped[-overlap_chars:]
+            prev_tail_spaced = win_spaced[-overlap_chars:]
+        else:
+            prev_tail_stripped = ""
+            prev_tail_spaced = ""
+    return False
+
+
+def _scan_remaining_pdf_pages_for_pii(
+    pdf_path: Path,
+    *,
+    first_page: int,
+    timeout: float = 45.0,
+    overlap_chars: int = 256,
+    chunk_chars: int = 65_536,
+) -> bool:
+    """Stream text-only ``pdftotext`` over truncated tail pages in bounded memory for PII."""
+    pdftotext_bin = shutil.which("pdftotext")
+    if not pdftotext_bin or first_page <= 0:
+        return False
+    proc = subprocess.Popen(
+        [pdftotext_bin, "-f", str(int(first_page)), str(pdf_path), "-"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    deadline = time.monotonic() + float(timeout)
+    tail_stripped = ""
+    tail_spaced = ""
+    try:
+        assert proc.stdout is not None
+        while True:
+            if time.monotonic() > deadline:
+                proc.terminate()
+                break
+            chunk = proc.stdout.read(chunk_chars)
+            if not chunk:
+                break
+            stripped = _scrub_pdf_text(chunk)
+            spaced = _CONTROL_OR_REPL_RE.sub(" ", chunk)
+            win_stripped = f"{tail_stripped}{stripped}"
+            win_spaced = f"{tail_spaced}{spaced}"
+            if _PDF_PII_MARKER_RE.search(win_stripped) or _PDF_PII_MARKER_RE.search(win_spaced):
+                proc.terminate()
+                return True
+            tail_stripped = win_stripped[-overlap_chars:]
+            tail_spaced = win_spaced[-overlap_chars:]
+    finally:
+        if proc.stdout is not None:
+            proc.stdout.close()
+        try:
+            proc.wait(timeout=5.0)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=5.0)
     return False
 
 
@@ -306,10 +369,21 @@ def extract_pdf_document(
     if garble_ratio >= 0.02:
         needs_ocr = True
     full_preview = _scrub_pdf_text(full_preview_raw)
-    title_preview = " ".join(full_preview.split())[:240]
     pii_flagged = scan_pages_for_pii(pages)
-    doc_cat = infer_pdf_doc_category(source_r2_key, full_preview)
-    years = extract_election_years(full_preview[:4096])
+    if not pii_flagged and comp["truncated"] and max_pages > 0 and total_pages > extracted_pages:
+        pii_flagged = _scan_remaining_pdf_pages_for_pii(
+            Path(pdf_path),
+            first_page=extracted_pages + 1,
+            timeout=timeout,
+        )
+    if pii_flagged:
+        title_preview = ""
+        doc_cat = infer_pdf_doc_category(source_r2_key, "")
+        years: list[str] = []
+    else:
+        title_preview = " ".join(full_preview.split())[:240]
+        doc_cat = infer_pdf_doc_category(source_r2_key, full_preview)
+        years = extract_election_years(full_preview[:4096])
 
     if needs_ocr or pii_flagged:
         table_rows: list[dict[str, Any]] = []

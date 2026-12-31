@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 import shutil
+import stat
 import tarfile
 import tempfile
 from typing import Any
@@ -36,6 +37,7 @@ from r2_silver_intake.cli import (
 from r2_silver_intake.cli._archive_pdf_ocr_checkpoint import (
     ArchiveResumeKey,
     append_archive_checkpoint_batch,
+    append_archive_checkpoint_events,
     archive_checkpoint_paths,
     finalize_archive_silver_pair,
     load_archive_resume_state,
@@ -106,6 +108,15 @@ def is_ballot_image_archive_key(r2_key: str) -> bool:
     return any(tok in low for tok in _BALLOT_IMAGE_ARCHIVE_MARKERS)
 
 
+def _normalize_member_relpath(raw: str) -> str:
+    return raw.removeprefix("./")
+
+
+def _cleanup_paths(paths: Sequence[Path]) -> None:
+    for p in paths:
+        p.unlink(missing_ok=True)
+
+
 def _extract_selected_members(
     archive_path: Path,
     member_paths: Sequence[str],
@@ -115,50 +126,71 @@ def _extract_selected_members(
     max_total_bytes: int = MAX_TAR_BUNDLE_TOTAL_BYTES,
 ) -> dict[str, Path]:
     """Safely extract only requested PDF members with path, member-type, and byte caps."""
-    wanted = sorted(set(member_paths))
-    for mpath in wanted:
+    wanted_by_norm: dict[str, str] = {}
+    for mpath in sorted(set(member_paths)):
         validate_member_name(mpath, raise_unsafe=True)
+        norm = _normalize_member_relpath(mpath)
+        if not norm:
+            raise UnsafeElectionMember(f"Unsafe empty archive member path blocked: {mpath!r}")
+        wanted_by_norm[norm] = mpath
 
     extract_root = extract_dir.resolve()
     extracted: dict[str, Path] = {}
+    created_paths: list[Path] = []
     low = archive_path.name.lower()
 
     if low.endswith(".zip") or zipfile.is_zipfile(archive_path):
-        validate_pdf_zip_size(archive_path)
+        try:
+            validate_pdf_zip_size(archive_path, max_bytes=int(max_total_bytes))
+        except ValueError as exc:
+            raise UnsafeElectionMember(f"Unsafe election ZIP: {exc}") from exc
         zip_budget = ZipMemberBudget(
             remaining=int(max_total_bytes),
             member_limit=int(max_member_bytes),
             raise_unsafe=True,
         )
-        with zipfile.ZipFile(archive_path) as zf:
-            info_by_name = {info.filename: info for info in zf.infolist() if not info.is_dir()}
-            for idx, mpath in enumerate(wanted):
-                info = info_by_name.get(mpath)
-                if info is None:
-                    continue
-                cap = zip_budget.reserve(info, raise_unsafe=True)
-                out_pdf = extract_dir / f"mem_{idx:05d}.pdf"
-                if not out_pdf.resolve().is_relative_to(extract_root):
-                    raise UnsafeElectionMember(
-                        f"Unsafe archive extraction target blocked: {mpath!r}"
-                    )
-                written = 0
-                try:
-                    with zf.open(info, "r") as src, out_pdf.open("wb") as dst:
-                        written = copy_stream_bounded(
-                            src,
-                            dst,
-                            max_bytes=cap,
-                            context=info.filename,
-                            raise_unsafe=True,
-                            kind="ZIP",
+        try:
+            with zipfile.ZipFile(archive_path) as zf:
+                info_by_norm: dict[str, zipfile.ZipInfo] = {}
+                for info in zf.infolist():
+                    if info.is_dir():
+                        continue
+                    info_by_norm[_normalize_member_relpath(info.filename)] = info
+                for idx, norm_mpath in enumerate(sorted(wanted_by_norm)):
+                    orig_mpath = wanted_by_norm[norm_mpath]
+                    info = info_by_norm.get(norm_mpath)
+                    if info is None:
+                        continue
+                    ftype = stat.S_IFMT(info.external_attr >> 16)
+                    if ftype and ftype != stat.S_IFREG:
+                        raise UnsafeElectionMember(
+                            "Unsafe election ZIP member type blocked (non-regular file): "
+                            f"{info.filename!r}"
                         )
-                except BaseException:
-                    out_pdf.unlink(missing_ok=True)
-                    raise
-                finally:
-                    zip_budget.charge_expansion(info, written)
-                extracted[mpath] = out_pdf
+                    cap = zip_budget.reserve(info, raise_unsafe=True)
+                    out_pdf = extract_dir / f"mem_{idx:05d}.pdf"
+                    if not out_pdf.resolve().is_relative_to(extract_root):
+                        raise UnsafeElectionMember(
+                            f"Unsafe archive extraction target blocked: {orig_mpath!r}"
+                        )
+                    created_paths.append(out_pdf)
+                    written = 0
+                    try:
+                        with zf.open(info, "r") as src, out_pdf.open("wb") as dst:
+                            written = copy_stream_bounded(
+                                src,
+                                dst,
+                                max_bytes=cap,
+                                context=info.filename,
+                                raise_unsafe=True,
+                                kind="ZIP",
+                            )
+                    finally:
+                        zip_budget.charge_expansion(info, written)
+                    extracted[orig_mpath] = out_pdf
+        except BaseException:
+            _cleanup_paths(created_paths)
+            raise
         return extracted
 
     tar_budget = TarArchiveBudget(
@@ -166,48 +198,53 @@ def _extract_selected_members(
         member_limit=int(max_member_bytes),
         raise_unsafe=True,
     )
-    with tarfile.open(archive_path, "r:*") as tf:
-        members_by_name: dict[str, tarfile.TarInfo] = {}
-        for mem in tf.getmembers():
-            members_by_name[mem.name] = mem
-        for idx, mpath in enumerate(wanted):
-            mem = (
-                members_by_name.get(mpath)
-                or members_by_name.get(f"./{mpath}")
-                or members_by_name.get(mpath.lstrip("./"))
-            )
-            if mem is None:
-                continue
-            validate_member_name(mem.name, raise_unsafe=True)
-            if not mem.isfile():
-                raise UnsafeElectionMember(
-                    f"Unsafe election TAR member type blocked (non-regular file): {mem.name!r}"
-                )
-            mem_budget = tar_budget.reserve(mem)
-            src = tf.extractfile(mem)
-            if src is None:
-                raise UnsafeElectionMember(f"Unsafe election TAR unreadable member: {mem.name!r}")
-            out_pdf = extract_dir / f"mem_{idx:05d}.pdf"
-            if not out_pdf.resolve().is_relative_to(extract_root):
-                raise UnsafeElectionMember(f"Unsafe archive extraction target blocked: {mpath!r}")
-            written = 0
-            try:
-                with src, out_pdf.open("wb") as dst:
-                    written = copy_stream_bounded(
-                        src,
-                        dst,
-                        max_bytes=mem_budget.cap,
-                        context=mem.name,
-                        raise_unsafe=True,
-                        kind="TAR",
+    remaining_norms = set(wanted_by_norm)
+    idx_by_norm = {norm: idx for idx, norm in enumerate(sorted(wanted_by_norm))}
+    try:
+        with tarfile.open(archive_path, "r:*") as tf:
+            for mem in tf:
+                if not remaining_norms:
+                    break
+                norm_name = _normalize_member_relpath(mem.name)
+                if norm_name not in remaining_norms:
+                    continue
+                orig_mpath = wanted_by_norm[norm_name]
+                validate_member_name(mem.name, raise_unsafe=True)
+                if not mem.isfile():
+                    raise UnsafeElectionMember(
+                        f"Unsafe election TAR member type blocked (non-regular file): {mem.name!r}"
                     )
-                mem_budget.expanded = max(mem_budget.expanded, written)
-            except BaseException:
-                out_pdf.unlink(missing_ok=True)
-                raise
-            finally:
-                tar_budget.charge(mem, mem_budget)
-            extracted[mpath] = out_pdf
+                mem_budget = tar_budget.reserve(mem)
+                src = tf.extractfile(mem)
+                if src is None:
+                    raise UnsafeElectionMember(
+                        f"Unsafe election TAR unreadable member: {mem.name!r}"
+                    )
+                out_pdf = extract_dir / f"mem_{idx_by_norm[norm_name]:05d}.pdf"
+                if not out_pdf.resolve().is_relative_to(extract_root):
+                    raise UnsafeElectionMember(
+                        f"Unsafe archive extraction target blocked: {orig_mpath!r}"
+                    )
+                created_paths.append(out_pdf)
+                written = 0
+                try:
+                    with src, out_pdf.open("wb") as dst:
+                        written = copy_stream_bounded(
+                            src,
+                            dst,
+                            max_bytes=mem_budget.cap,
+                            context=mem.name,
+                            raise_unsafe=True,
+                            kind="TAR",
+                        )
+                    mem_budget.expanded = max(mem_budget.expanded, written)
+                finally:
+                    tar_budget.charge(mem, mem_budget)
+                extracted[orig_mpath] = out_pdf
+                remaining_norms.discard(norm_name)
+    except BaseException:
+        _cleanup_paths(created_paths)
+        raise
     return extracted
 
 
@@ -342,17 +379,57 @@ def run_archive_pdfs_ocr(
     blocked_extra = dict(extra_quarantine or {})
     chunk_parts_map = _build_chunk_parts_map(schema_catalog_path)
 
-    # Group eligible rows by parent archive key.
+    # Group eligible rows by parent archive key. Run PII, ballot-image, and quarantine checks
+    # BEFORE --resume short-circuiting so newly flagged keys always evict prior public outputs.
     by_parent: dict[str, list[dict[str, Any]]] = defaultdict(list)
     skipped: list[dict[str, str]] = []
+    evict_keys: set[str] = set()
+    pre_blocked_events: list[dict[str, Any]] = []
+    seen_input_keys: set[str] = set()
 
-    for row in sorted(
+    raw_records = sorted(
         summary_df.to_dict(orient="records"),
         key=lambda r: str(r.get("source_r2_key") or ""),
-    ):
+    )
+    pii_flagged_keys = {
+        safe_str_field(r.get("source_r2_key")) for r in raw_records if bool(r.get("pii_flagged"))
+    }
+    for row in raw_records:
         rk = safe_str_field(row.get("source_r2_key"))
-        if not rk:
+        if not rk or rk in seen_input_keys:
             continue
+        seen_input_keys.add(rk)
+        parent_key, _ = split_archive_member_key(rk)
+        if is_ballot_image_archive_key(parent_key):
+            evict_keys.add(rk)
+            skipped.append({"r2_key": rk, "reason": "excluded_ballot_image_archive"})
+            continue
+        if not private_enclave:
+            if bool(row.get("pii_flagged")) or rk in pii_flagged_keys:
+                pii_blocked.add(rk)
+                evict_keys.add(rk)
+                skipped.append({"r2_key": rk, "reason": "prior_pii_flagged"})
+                ev = doc_checkpoint_event(
+                    source_r2_key=rk,
+                    source_sha256=safe_str_field(row.get("source_sha256")),
+                    disposition="pii_blocked",
+                    reason="prior_pii_flagged",
+                )
+                ev["source_etag"] = row_etag(row)
+                pre_blocked_events.append(ev)
+                continue
+            if parent_key in KNOWN_MISLABELED_MIRROR_KEYS or rk in KNOWN_MISLABELED_MIRROR_KEYS:
+                evict_keys.add(rk)
+                skipped.append({"r2_key": rk, "reason": "known_mislabeled"})
+                continue
+            if parent_key in KNOWN_MANUAL_REVIEW_GATES or rk in KNOWN_MANUAL_REVIEW_GATES:
+                evict_keys.add(rk)
+                skipped.append({"r2_key": rk, "reason": "manual_review_gate"})
+                continue
+            if parent_key in blocked_extra or rk in blocked_extra:
+                evict_keys.add(rk)
+                skipped.append({"r2_key": rk, "reason": "audit_quarantine"})
+                continue
         ark = make_archive_resume_key(
             source_r2_key=rk,
             source_sha256=safe_str_field(row.get("source_sha256")),
@@ -363,25 +440,18 @@ def run_archive_pdfs_ocr(
         )
         if ark in completed_resume:
             continue
-        parent_key, _ = split_archive_member_key(rk)
-        if is_ballot_image_archive_key(parent_key):
-            skipped.append({"r2_key": rk, "reason": "excluded_ballot_image_archive"})
-            continue
-        if not private_enclave:
-            if bool(row.get("pii_flagged")):
-                pii_blocked.add(rk)
-                skipped.append({"r2_key": rk, "reason": "prior_pii_flagged"})
-                continue
-            if parent_key in KNOWN_MISLABELED_MIRROR_KEYS or rk in KNOWN_MISLABELED_MIRROR_KEYS:
-                skipped.append({"r2_key": rk, "reason": "known_mislabeled"})
-                continue
-            if parent_key in KNOWN_MANUAL_REVIEW_GATES or rk in KNOWN_MANUAL_REVIEW_GATES:
-                skipped.append({"r2_key": rk, "reason": "manual_review_gate"})
-                continue
-            if parent_key in blocked_extra or rk in blocked_extra:
-                skipped.append({"r2_key": rk, "reason": "audit_quarantine"})
-                continue
         by_parent[parent_key].append(row)
+
+    if pre_blocked_events:
+        append_archive_checkpoint_events(
+            events=pre_blocked_events,
+            ckpt_path=ckpt_path,
+            batch_id=f"b{next_batch_idx:05d}",
+            ocr_engine=extractor_tool,
+            ocr_version=parser_ver,
+            dpi=int(dpi),
+        )
+        next_batch_idx += 1
 
     total_parents = len(by_parent)
     processed_docs = 0
@@ -416,9 +486,12 @@ def run_archive_pdfs_ocr(
 
             jobs: list[PdfOcrJob] = []
             if is_archive:
-                member_rows = {
-                    split_archive_member_key(str(r["source_r2_key"]))[1]: r for r in rows
-                }
+                member_rows: dict[str, dict[str, Any]] = {}
+                for r in rows:
+                    m_rel = _normalize_member_relpath(
+                        split_archive_member_key(str(r["source_r2_key"]))[1]
+                    )
+                    member_rows.setdefault(m_rel, r)
                 ext_dir = tmp_root / "members"
                 ext_dir.mkdir(parents=True, exist_ok=True)
                 try:
@@ -581,6 +654,7 @@ def run_archive_pdfs_ocr(
         max_pages=int(max_pages),
         private_enclave=private_enclave,
         pii_blocked_keys=pii_blocked,
+        evict_keys=evict_keys,
         reprocessed_keys=reprocessed_keys,
         prev_sum_path=prev_sum_path,
         prev_tbl_path=prev_tbl_path,

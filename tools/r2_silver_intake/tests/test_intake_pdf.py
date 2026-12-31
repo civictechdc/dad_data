@@ -190,9 +190,10 @@ def test_extract_pdf_document_scans_pii_past_preview_and_byte_12000(tmp_path: Pa
     res_pii = extract_pdf_document(pii_pdf, source_r2_key="raw/co/late_pii.pdf")
     assert res_pii.pii_flagged is True
     assert res_pii.summary["pii_flagged"] is True
+    assert res_pii.summary["title_preview"] == ""
+    assert json.loads(res_pii.summary["detected_years_json"]) == []
     assert res_pii.table_rows == []
     assert res_pii.summary["table_rows_extracted"] == 0
-    assert len(res_pii.summary["title_preview"]) <= 240
 
     # Clean control of equal length stays unflagged and keeps table rows.
     clean_all_pages = clean_pages + [
@@ -208,5 +209,33 @@ def test_extract_pdf_document_scans_pii_past_preview_and_byte_12000(tmp_path: Pa
 
 def test_scan_pages_for_pii_catches_cross_page_and_control_obfuscated_markers() -> None:
     assert scan_pages_for_pii(["page 1 clean", "page 2 clean", "trailing Date of", "Birth 1980"])
+    assert scan_pages_for_pii(["trailing Date of", "", "Birth 1980"])
+    assert scan_pages_for_pii(["Date", "of", "Birth"])
     assert scan_pages_for_pii(["p1", "p2", "p3", "p4", "So\x00cial Security Number"])
+    assert scan_pages_for_pii(["p1", "Date\x0bof\x0bBirth"])
+    assert scan_pages_for_pii(["Precinct\x0bSocial Security"])
+    assert scan_pages_for_pii(["Voter ID # 12345"])
+    assert scan_pages_for_pii(["Voter ID #   Name   Address"])
+    assert scan_pages_for_pii(["Voter ID#"])
+    assert scan_pages_for_pii(["Voter ID #12345"])
+    assert not scan_pages_for_pii(["Voter ID law summary report"])
     assert not scan_pages_for_pii(["p1 aggregate", "p2 canvass", "p3 turnout", "p4 audit"])
+
+
+def test_extract_pdf_document_scans_tail_pages_beyond_max_pages(tmp_path: Path) -> None:
+    """PII on page max_pages + 1 must still flag pii_flagged and clear preview metadata."""
+    pdf = _write_minimal_text_pdf(
+        [
+            ["2024 Official Report Page 1 " + ("Data " * 25), "Adams County   1,250"],
+            ["Voter ID # 99887766 Date of Birth 01/02/1980"],
+        ],
+        tmp_path / "tail_pii.pdf",
+    )
+    res = extract_pdf_document(pdf, source_r2_key="raw/co/tail_pii.pdf", max_pages=1)
+    assert res.pii_flagged is True
+    assert res.summary["pii_flagged"] is True
+    assert res.summary["title_preview"] == ""
+    assert json.loads(res.summary["detected_years_json"]) == []
+    assert res.summary["truncated"] is True
+    assert res.summary["pages_processed"] == 1
+    assert res.table_rows == []
