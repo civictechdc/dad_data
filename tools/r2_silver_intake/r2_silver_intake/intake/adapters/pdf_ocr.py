@@ -35,14 +35,14 @@ from r2_silver_intake.intake.adapters.pdf_ocr_tables import (
 )
 from r2_silver_intake.intake.adapters.pdf_tables import (
     _OCR_MIN_CHARS_PER_PAGE,
-    _PAGE_COUNT_RE,
-    _PDF_PII_MARKER_RE,
     PDF_DOCUMENT_SUMMARY_ARROW_SCHEMA,
     PDF_DOCUMENT_SUMMARY_COLUMNS,
     PDF_TABLE_ROWS_ARROW_SCHEMA,
     PDF_TABLE_ROWS_COLUMNS,
     infer_pdf_doc_category,
+    pdf_page_count,
 )
+from r2_silver_intake.intake.adapters.pdf_tables import scan_pages_for_pii as detect_ocr_pii_markers
 from r2_silver_intake.intake.oracle import extract_election_years
 
 # Public aliases matching both pdf_tables.py canonical names and concise OCR names.
@@ -54,11 +54,6 @@ VALID_FAST_OCR_BACKENDS: tuple[str, ...] = ("auto", "apple-vision", "ovis")
 
 _FALLBACK_BIN_DIRS: tuple[str, ...] = ("/opt/homebrew/bin", "/usr/local/bin", "/usr/bin")
 _PAGE_SUFFIX_RE = re.compile(r"-(\d+)$")
-_OCR_PII_EXTRA_RE = re.compile(
-    r"\b(?:ssn|voter\s+registration\s+(?:number|no\.?|#)|residential\s+address)\b|"
-    r"\b\d{3}-\d{2}-\d{4}\b",
-    re.IGNORECASE,
-)
 _SENSITIVE_PATH_RE = re.compile(r"(?:/(?:Users|home|private|var|tmp)/[^\s\"'<>]+)")
 
 
@@ -167,42 +162,9 @@ def _page_image_sort_key(path: Path) -> tuple[int, str]:
     return (int(match.group(1)), path.name) if match else (0, path.name)
 
 
-def detect_ocr_pii_markers(pages: Sequence[str]) -> bool:
-    """Run fail-closed PII marker detection across all OCR'd page texts.
-
-    Reuses ``pdf_tables._PDF_PII_MARKER_RE`` and extends it with high-signal voter-list
-    markers (``SSN``, ``Voter Registration Number``, ``Residential Address``, and literal
-    ``NNN-NN-NNNN`` SSN patterns) on both raw and whitespace-normalized OCR text.
-    """
-    if not pages:
-        return False
-    combined = "\n".join(pages)
-    normalized = " ".join(combined.split())
-    return bool(
-        _PDF_PII_MARKER_RE.search(combined)
-        or _PDF_PII_MARKER_RE.search(normalized)
-        or _OCR_PII_EXTRA_RE.search(combined)
-        or _OCR_PII_EXTRA_RE.search(normalized)
-    )
-
-
 def get_pdf_page_count(pdf_path: Path, *, timeout: float = 15.0) -> int:
-    """Return total PDF page count via Poppler ``pdfinfo``."""
-    pdfinfo_bin = _find_cli_binary("pdfinfo")
-    proc = subprocess.run(
-        [pdfinfo_bin, str(pdf_path)],
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-        check=False,
-    )
-    match = _PAGE_COUNT_RE.search(proc.stdout or "")
-    if match:
-        return int(match.group(1))
-    if proc.returncode != 0:
-        err = _sanitize_stderr(proc.stderr or "")
-        raise RuntimeError(f"pdfinfo failed for {pdf_path.name} (exit {proc.returncode}): {err}")
-    return 0
+    """Return a verified total page count via Poppler."""
+    return pdf_page_count(pdf_path, binary=_find_cli_binary("pdfinfo"), timeout=timeout)
 
 
 def _trim_pdf_to_max_pages(
@@ -545,13 +507,14 @@ def ocr_pdf_batch_fast_ocr(
                 raw_idx = rec.get("page_index")
                 valid_idx = isinstance(raw_idx, int) and not isinstance(raw_idx, bool)
                 page_num = (raw_idx + 1) if valid_idx else (fallback_idx + 1)
-                text = _scrub_control_chars(str(rec.get("text") or ""))
-                raw_text = _scrub_control_chars(str(rec.get("raw_text") or ""))
+                text = str(rec.get("text") or "")
+                raw_text = str(rec.get("raw_text") or "")
                 # Always scan BOTH text and raw_text (even on incomplete pages) for PII!
                 if text:
                     pii_scan_texts.append(text)
                 if raw_text and raw_text != text:
                     pii_scan_texts.append(raw_text)
+                text = _scrub_control_chars(text)
                 is_complete = valid_idx and (rec.get("complete") is True)
                 if not is_complete:
                     reason_low = str(rec.get("finish_reason") or "").strip().lower()
@@ -631,7 +594,7 @@ def _ocr_single_png_tesseract(
     if proc.returncode != 0:
         err = _sanitize_stderr(proc.stderr or "")
         raise RuntimeError(f"tesseract failed on {png_path.name} (exit {proc.returncode}): {err}")
-    return _scrub_control_chars(proc.stdout or ""), False
+    return proc.stdout or "", False
 
 
 def _ocr_pdf_tesseract(
@@ -711,7 +674,7 @@ def _ocr_pdf_tesseract(
             shutil.rmtree(tmp_dir, ignore_errors=True)
 
     return _build_ocr_document_output(
-        usable_pages=pages,
+        usable_pages=[(i, _scrub_control_chars(text)) for i, text in pages],
         pii_scan_texts=[text for _, text in pages],
         total_pages=total_pages,
         extracted_pages=len(pages),

@@ -464,6 +464,7 @@ def test_polish_dict_encoded_string_leak_and_future_derived_family_merge(tmp_pat
                 "artifacts": [
                     {
                         "silver_r2_key": art_key,
+                        "raw_r2_keys": ["raw/test/model_inputs.csv"],
                         "parquet_bytes": 4096,
                         "parquet_md5": art_md5,
                         "parquet_sha256": "f" * 64,

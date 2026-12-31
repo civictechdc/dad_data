@@ -17,16 +17,11 @@ from r2_silver_intake.intake.adapters.pdf_tables import (
     _parse_numeric_cell,
     parse_layout_table_rows,
 )
+from r2_silver_intake.intake.adapters.pdf_tables import _scrub_pdf_text as _scrub_control_chars
 
-_CONTROL_OR_REPL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ufffd]")
 _GFM_SEP_CELL_RE = re.compile(r"^:?-{2,}:?$")
 _MD_WRAPPER_RE = re.compile(r"^\s*(?:\*\*|__|[*_`])+|(?:\*\*|__|[*_`])+\s*$")
 _HTML_TABLE_BLOCK_RE = re.compile(r"<table\b[^>]*>.*?</table>", re.IGNORECASE | re.DOTALL)
-
-
-def _scrub_control_chars(text: str) -> str:
-    """Remove ASCII control characters (except standard whitespace) and Unicode U+FFFD."""
-    return _CONTROL_OR_REPL_RE.sub("", text)
 
 
 class _HtmlTableParser(HTMLParser):

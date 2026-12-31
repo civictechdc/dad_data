@@ -38,6 +38,21 @@ It omits that combination when fewer than two groups have data or only one group
 remains hidden. Apply it before splitting the file into parts.
 The NC arrival table can instead hide both labels behind `ALL_SUPPRESSED`.
 
+## Public PDFs and release carry-forward
+
+Both public optical character recognition (OCR) runners check source restrictions before
+downloading files or reusing checkpoints. The archive runner also checks the parent and
+its parts. Review `pre_skipped` for denied keys and reasons. Native extraction requires
+a verified page count from `pdfinfo` and complete output from `pdftotext`. The table
+extraction limit does not cap the privacy scan.
+
+Run `--dry-run --merge-live` to preview exclusions. The public publisher checks each
+prior table against its source list, the prior lineage file, the schema catalog and
+the raw manifest when available. A truncated list needs a receipt with the same Parquet
+SHA-256 and the complete set of cleared sources. The result and catalog list each
+excluded Silver key, family, row count and reason in `carry_forward_exclusions`.
+Excluded files stay out of the new catalog, lineage file and cluster indexes.
+
 ## Usage
 
 Run all commands from `tools/r2_silver_intake/`:

@@ -10,6 +10,9 @@ import numpy as np
 import pandas as pd
 
 from r2_silver_intake.cli._raw_pii_markers import scan_raw_pii_markers
+from r2_silver_intake.cli.raw_disposition_taxonomy import classify_raw_object_disposition
+from r2_silver_intake.intake.json_pii_scan import normalize_r2_key_path
+from r2_silver_intake.intake.oracle import lookup_mirror_quarantine_or_remap
 from r2_silver_intake.intake.pii_policy import is_license_restricted
 
 # Only reviewed public catalog classes qualify. Never infer permission from a filename.
@@ -100,6 +103,37 @@ def public_denial(key: str, *records: Mapping[str, Any] | None) -> str | None:
         return "individual_pii_detected"
     if signals.unreviewed:
         return "quarantine_unreviewed"
+    return None
+
+
+def public_raw_denial(
+    key: str,
+    record: Mapping[str, Any] | None = None,
+    *,
+    source_catalog: Mapping[str, Mapping[str, Any]] | None = None,
+) -> str | None:
+    """Apply raw routing and nested review evidence to both an archive and its member."""
+    if key.startswith("r2://"):
+        key = urlsplit(key).path
+    key = normalize_r2_key_path(key)
+    parent = key.partition("::")[0].strip()
+    if not parent or parent.startswith("silver_private/"):
+        return "quarantine_unreviewed"
+    for source in (parent, key) if parent != key else (key,):
+        metadata = source_catalog.get(source) if source_catalog else None
+        decision = classify_raw_object_disposition(
+            source, entry_metadata=metadata, report_metadata=record
+        )
+        if not decision.allow_public_silver:
+            # A reviewed geographic correction can resolve only a misfiling. The
+            # independent scan below still enforces license, PII and review holds.
+            if (
+                decision.disposition != "quarantine_misfiled"
+                or not lookup_mirror_quarantine_or_remap(source)[1]
+            ):
+                return decision.disposition
+        if reason := public_denial(source, metadata, record):
+            return reason
     return None
 
 

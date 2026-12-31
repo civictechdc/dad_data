@@ -18,17 +18,19 @@ from r2_silver_intake.cli import (
     assert_no_private_leaks,
     sha256_and_md5_file,
 )
-from r2_silver_intake.cli._release_common import DERIVED_FAMILY_NAMES, _utc_now
+from r2_silver_intake.cli._release_common import DERIVED_FAMILY_NAMES, _fetch_live_catalog, _utc_now
 from r2_silver_intake.cli._release_lineage import (
     _build_silver_lineage_sidecar,
     _extract_receipt_lineage,
     _fetch_live_lineage_entries,
-    _hydrate_carried_forward_lineage_entries,
     _lineage_entry_from_parts,
 )
-from r2_silver_intake.cli._release_merge import _merge_live_catalog_entries
+from r2_silver_intake.cli._release_merge import (
+    LiveCarryForward,
+    _merge_live_cluster_indexes,
+    prepare_live_carry_forward,
+)
 from r2_silver_intake.cli._release_provenance import (
-    _iter_catalog_family_entries,
     _validate_pre_normalized_payload,
     compute_catalog_provenance_coverage,
 )
@@ -300,7 +302,7 @@ def _build_catalog_with_optional_live_merge(
     lineage_key: str,
     client: R2Client,
     workers: int,
-) -> tuple[dict[str, Any], dict[str, dict[str, Any]], list[str]]:
+) -> tuple[dict[str, Any], dict[str, dict[str, Any]], list[str], list[str]]:
     """Build catalog + lineage map, optionally carrying forward verified live state (read-only)."""
     effective_pre_normalized = pre_normalized_payload
     if (
@@ -312,6 +314,39 @@ def _build_catalog_with_optional_live_merge(
         effective_pre_normalized = _validate_pre_normalized_payload(
             live_catalog["pre_normalized_parquets"],
             label="live_catalog.pre_normalized_parquets",
+        )
+
+    carry = LiveCarryForward(artifacts={}, lineage={}, exclusions={})
+    merged_indexes: list[str] = []
+    if merge_live and live_catalog is not None:
+        prior_lineage_map = _fetch_live_lineage_entries(client, lineage_key, pre_manifests)
+        sources = catalog_by_key(pd.read_parquet(schema_catalog_path).to_dict("records"))
+        # A neutral filename can have a permanent hold in the raw inventory.
+        manifest, _ = _fetch_live_catalog(
+            client, "manifests/raw_archive_manifest.v1.json", pre_manifests
+        )
+        if manifest is not None:
+            for key, record in catalog_by_key(manifest["objects"]).items():
+                sources[key] = {**record, "schema_record": sources.get(key)}
+        carry = prepare_live_carry_forward(
+            live_catalog=live_catalog,
+            existing_objects=existing_objects,
+            staged_keys=staged_keys,
+            staged_base_keys=staged_base_keys,
+            explicit_prune_keys=explicit_prune_keys,
+            client=client,
+            bucket=bucket,
+            hydrate_workers=workers,
+            visibility="public",
+            source_catalog=sources,
+            prior_lineage_map=prior_lineage_map,
+        )
+        merged_indexes = _merge_live_cluster_indexes(
+            effective_root,
+            client=client,
+            existing_objects=existing_objects,
+            carried_keys=set(carry.artifacts),
+            staged_keys=staged_keys,
         )
 
     lineage_entries: dict[str, dict[str, Any]] = {}
@@ -326,30 +361,7 @@ def _build_catalog_with_optional_live_merge(
         lineage_entries_out=lineage_entries,
     )
     catalog["release_ordinal"] = release_ordinal
-    carried_forward_keys: list[str] = []
-    if merge_live:
-        carried_forward_keys = _merge_live_catalog_entries(
-            catalog,
-            live_catalog=live_catalog,
-            existing_objects=existing_objects,
-            staged_keys=staged_keys,
-            staged_base_keys=staged_base_keys,
-            explicit_prune_keys=explicit_prune_keys,
-            client=client,
-            bucket=bucket,
-            hydrate_workers=workers,
-            visibility="public",
-        )
-        prior_lineage_map = _fetch_live_lineage_entries(client, lineage_key, pre_manifests)
-        _hydrate_carried_forward_lineage_entries(
-            family_items=list(_iter_catalog_family_entries(catalog)),
-            carried_keys=set(carried_forward_keys),
-            lineage_entries=lineage_entries,
-            prior_lineage_map=prior_lineage_map,
-            existing_objects=existing_objects,
-            client=client,
-            bucket=bucket,
-            hydrate_workers=workers,
-            visibility="public",
-        )
-    return catalog, lineage_entries, carried_forward_keys
+    if merge_live and live_catalog is not None:
+        carry.apply_to(catalog, live_catalog)
+        lineage_entries.update(carry.lineage)
+    return catalog, lineage_entries, sorted(carry.artifacts), merged_indexes

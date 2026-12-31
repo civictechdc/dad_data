@@ -37,15 +37,16 @@ from r2_silver_intake.cli import (
     resolve_catalog_row_source_trust,
     sha256_and_md5_file,
 )
+from r2_silver_intake.cli._archive_pdf_ocr_checkpoint import safe_str_field as _safe_str_field
 from r2_silver_intake.cli._pdf_ocr_checkpoint import (
     CHECKPOINT_FILENAME,
     OcrBatchCheckpointWriter,
     ResumeKey,
     load_ocr_resume_state,
-    make_resume_key,
 )
 from r2_silver_intake.cli._pdf_ocr_checkpoint import build_remap_meta as _build_remap_meta
 from r2_silver_intake.cli._pdf_ocr_checkpoint import doc_checkpoint_event as _doc_checkpoint_event
+from r2_silver_intake.cli._pdf_ocr_selection import PII_DENIALS, select_ocr_candidates
 from r2_silver_intake.cli._runner_common import adapter_parser_version
 from r2_silver_intake.cli.probe_r2_archive import (
     load_extra_quarantine_keys,
@@ -55,7 +56,6 @@ from r2_silver_intake.common import assert_disk_headroom
 from r2_silver_intake.intake.adapters.pdf_integrity import (
     MAX_PDF_BYTES,
     classify_pdf_error_reason,
-    is_multipart_pdf_key,
     validate_pdf_file,
 )
 from r2_silver_intake.intake.adapters.pdf_ocr import (
@@ -69,13 +69,10 @@ from r2_silver_intake.intake.adapters.pdf_ocr import (
     ocr_pdf_to_tables,
     resolve_ocr_engine,
 )
-from r2_silver_intake.intake.oracle import lookup_mirror_quarantine_or_remap
 
 DEFAULT_MIN_FREE_DISK_GIB: float = 25.0
 PDF_OCR_TABLES_R2_KEY: str = "silver/v1/pdf_reports/pdf_ocr_tables.parquet"
 PDF_OCR_SUMMARY_R2_KEY: str = "silver/v1/pdf_reports/pdf_ocr_summary.parquet"
-_PDF_REMAP_ROUTES: frozenset[str] = frozenset({"pdf_report", "pdf_reports"})
-_HARD_REMAP_BLOCK_TOKENS: tuple[str, ...] = ("pii", "empty_or_corrupt", "probe_error")
 
 
 def _utc_now() -> str:
@@ -134,110 +131,6 @@ def _truncated_deferred_event(rk: str, sha: str, pg_total: int, max_pages: int) 
         }
     )
     return ev
-
-
-def _safe_str_field(val: Any) -> str:
-    if val is None or pd.isna(val):
-        return ""
-    return str(val).strip()
-
-
-def select_ocr_candidates(
-    summary_df: pd.DataFrame,
-    *,
-    extra_quarantine: dict[str, str] | None = None,
-    already_processed_keys: set[str] | frozenset[str] | None = None,
-    completed_resume_keys: set[ResumeKey] | frozenset[ResumeKey] | None = None,
-    ocr_engine: str = "",
-    ocr_version: str = "",
-    dpi: int = 180,
-    include_all_pdfs: bool = False,
-    limit: int = 0,
-) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
-    """Filter ``pdf_document_summary`` to eligible non-PII PDFs for OCR.
-
-    Skips keys matching ``completed_resume_keys`` keyed on
-    ``(source_r2_key, source_sha256, ocr_engine, ocr_version, dpi)`` (or legacy
-    ``already_processed_keys`` when composite keys are not supplied), explicitly
-    classifies split ``.pdf.partNNN`` objects as ``multipart_pdf_unsupported``, and
-    enforces fail-closed quarantine checks in deterministic sorted order.
-    """
-    required = {"source_r2_key", "source_sha256", "needs_ocr", "pii_flagged"}
-    missing = sorted(required - set(summary_df.columns))
-    if missing:
-        raise ValueError(f"pdf_document_summary missing required columns: {missing}")
-
-    if summary_df.empty:
-        return [], []
-
-    needs_ocr_mask = pd.Series(
-        [bool(v) if pd.notna(v) else False for v in summary_df["needs_ocr"].tolist()],
-        index=summary_df.index,
-        dtype=bool,
-    )
-    pii_mask = pd.Series(
-        [bool(v) if pd.notna(v) else False for v in summary_df["pii_flagged"].tolist()],
-        index=summary_df.index,
-        dtype=bool,
-    )
-    if include_all_pdfs:
-        eligible_df = summary_df.loc[~pii_mask].copy()
-    else:
-        eligible_df = summary_df.loc[needs_ocr_mask & (~pii_mask)].copy()
-
-    blocked_extra = dict(extra_quarantine or {})
-    done_keys = set(already_processed_keys or ())
-    done_resume = set(completed_resume_keys or ())
-    seen_keys: set[str] = set()
-    candidates: list[dict[str, Any]] = []
-    pre_skipped: list[dict[str, str]] = []
-
-    for row in sorted(
-        eligible_df.to_dict(orient="records"),
-        key=lambda r: str(r.get("source_r2_key") or ""),
-    ):
-        rk = str(row.get("source_r2_key") or "").strip()
-        if not rk or rk in seen_keys:
-            continue
-        seen_keys.add(rk)
-        if is_multipart_pdf_key(rk):
-            pre_skipped.append({"r2_key": rk, "reason": "multipart_pdf_unsupported"})
-            continue
-        if done_resume and ocr_engine and ocr_version:
-            rkey = make_resume_key(
-                source_r2_key=rk,
-                source_sha256=_safe_str_field(row.get("source_sha256")),
-                ocr_engine=ocr_engine,
-                ocr_version=ocr_version,
-                dpi=int(dpi),
-            )
-            if rkey in done_resume:
-                continue
-        elif rk in done_keys:
-            continue
-        q_entry, remap_dir = lookup_mirror_quarantine_or_remap(rk)
-        if q_entry is not None:
-            pre_skipped.append({"r2_key": rk, "reason": q_entry[0]})
-            continue
-        if (
-            remap_dir is not None
-            and remap_dir.remap_route
-            and remap_dir.remap_route not in _PDF_REMAP_ROUTES
-        ):
-            pre_skipped.append(
-                {"r2_key": rk, "reason": f"remapped_non_pdf_route:{remap_dir.remap_route}"}
-            )
-            continue
-        if rk in blocked_extra:
-            ext_q = str(blocked_extra[rk])
-            if remap_dir is None or any(tok in ext_q.lower() for tok in _HARD_REMAP_BLOCK_TOKENS):
-                pre_skipped.append({"r2_key": rk, "reason": ext_q})
-                continue
-        candidates.append(row)
-
-    if limit > 0:
-        candidates = candidates[: int(limit)]
-    return candidates, pre_skipped
 
 
 def _record_and_maybe_upload_silver(
@@ -400,6 +293,7 @@ def run_pdf_ocr_batch(
         dpi=int(dpi),
         include_all_pdfs=include_all_pdfs,
         limit=limit,
+        prior_keys=resume_state.previous_summary_keys if resume_state else (),
     )
 
     writer = OcrBatchCheckpointWriter(
@@ -412,7 +306,10 @@ def run_pdf_ocr_batch(
     )
 
     skipped: list[dict[str, str]] = list(pre_skipped)
-    pii_blocked: set[str] = set(prev_pii_blocked)
+    evict_keys = {s["r2_key"] for s in pre_skipped}
+    pii_blocked = set(prev_pii_blocked) | {
+        s["r2_key"] for s in pre_skipped if s["reason"] in PII_DENIALS
+    }
     processed_files = 0
     truncated_count = 0
     incomplete_or_timed_out_count = 0
@@ -758,7 +655,7 @@ def run_pdf_ocr_batch(
     out_dir = stage_dir / "silver" / "v1" / "pdf_reports"
     remap_keys = [k for k in writer.source_shas if k not in pii_blocked]
     if resume_state and resume_state.kept_summary_keys:
-        remap_keys.extend(sorted(k for k in resume_state.kept_summary_keys if k not in pii_blocked))
+        remap_keys.extend(sorted(resume_state.kept_summary_keys - pii_blocked - evict_keys))
     (pq_sum_path, rec_sum_path), (pq_tbl_path, rec_tbl_path), pair_stats = (
         writer.finalize_silver_pair(
             out_dir=out_dir,
@@ -768,7 +665,7 @@ def run_pdf_ocr_batch(
             summary_r2_key=PDF_OCR_SUMMARY_R2_KEY,
             tables_r2_key=PDF_OCR_TABLES_R2_KEY,
             remap_meta=_build_remap_meta(remap_keys),
-            pii_blocked_keys=pii_blocked,
+            pii_blocked_keys=pii_blocked | evict_keys,
         )
     )
 
@@ -841,7 +738,10 @@ def run_pdf_ocr_batch(
         },
         "skipped_reasons": dict(Counter(s["reason"] for s in skipped)),
         "pii_blocked_keys": sorted(pii_blocked),
-        "resume_records": writer.resume_records,
+        "pre_skipped": pre_skipped,
+        "resume_records": [
+            r for r in writer.resume_records if r["source_r2_key"] not in evict_keys
+        ],
         "artifacts": artifacts,
     }
     assert_no_private_leaks(catalog, label="pdf_ocr_catalog.v1.json")
