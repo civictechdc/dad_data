@@ -54,17 +54,11 @@ EXCLUDED_SCRATCH_JSONS = frozenset(
     }
 )
 
-REPORT_SUCCESS_STATUSES = frozenset(
-    {
-        "uploaded",
-        "uploaded_chunked",
-        "uploaded_local_reuse",
-    }
-)
+REPORT_SUCCESS_STATUSES = frozenset({"uploaded", "uploaded_chunked", "uploaded_local_reuse"})
 
 
 def _status_priority(status: str | None) -> int:
-    if status in {"uploaded", "uploaded_chunked", "uploaded_local_reuse"}:
+    if status in REPORT_SUCCESS_STATUSES:
         return 3
     if status == "already_in_r2_skip_redownload":
         return 1
@@ -147,10 +141,18 @@ def _merge_report_entry(
         )
         return merged
 
-    cur_prio = _status_priority(existing.get("status"))
-    new_prio = _status_priority(incoming.get("status"))
-    primary = dict(incoming if new_prio > cur_prio else existing)
-    secondary = existing if new_prio > cur_prio else incoming
+    prefer_incoming = _status_priority(incoming.get("status")) > _status_priority(
+        existing.get("status")
+    )
+    primary = dict(incoming if prefer_incoming else existing)
+    secondary = existing if prefer_incoming else incoming
+    # Upload priority must never discard a privacy hold in the other result.
+    if key := primary.get("r2_key"):
+        disp = classify_raw_object_disposition(
+            key, entry_metadata=primary, report_metadata=secondary
+        )
+        if disp.disposition in {"ring1_enclave_permanent", "quarantine_unreviewed"}:
+            primary["disposition"] = disp.disposition
 
     for field in (
         "url",
@@ -706,13 +708,7 @@ def reconcile_raw_archive(
             or classify_extended_raw_license(rk)
             or classify_license(rk)
         )
-        d_old = classify_raw_object_disposition(rk, entry_metadata=old_obj)
-        d_rep = classify_raw_object_disposition(rk, entry_metadata=rep_obj)
-        disp = (
-            d_rep
-            if d_rep.disposition == "ring1_enclave_permanent"
-            else (d_old if d_old.disposition == "ring1_enclave_permanent" else d_rep)
-        )
+        disp = classify_raw_object_disposition(rk, entry_metadata=old_obj, report_metadata=rep_obj)
         rec: dict[str, Any] = {
             "r2_key": rk,
             "category": category,
@@ -725,6 +721,8 @@ def reconcile_raw_archive(
             "etag_verified": bool(res.get("etag_verified")),
             "duplicate_group_size": sha_counts[res["sha256"]],
         }
+        if disp.disposition == "quarantine_unreviewed":
+            rec["pii_status"] = disp.reason
         if res.get("md5"):
             rec["md5"] = str(res["md5"])
 

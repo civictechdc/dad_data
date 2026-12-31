@@ -8,7 +8,7 @@ are routed explicitly to ``needs_ocr=True`` (``pdf_needs_ocr``) instead of silen
 from __future__ import annotations
 
 import codecs
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 import json
 import os
@@ -118,6 +118,11 @@ def _scrub_pdf_text(text: str) -> str:
     return _CONTROL_OR_REPL_RE.sub("", text)
 
 
+def _overlap_tail(text: str, overlap_chars: int) -> str:
+    """Keep bounded scan context. A slice starting at -0 would retain the entire text."""
+    return text[-overlap_chars:] if overlap_chars > 0 else ""
+
+
 def scan_pages_for_pii(pages: Sequence[str], *, overlap_chars: int = 128) -> bool:
     """Scan all extracted PDF pages for PII markers in bounded extra memory with early exit.
 
@@ -134,12 +139,8 @@ def scan_pages_for_pii(pages: Sequence[str], *, overlap_chars: int = 128) -> boo
         win_spaced = f"{prev_tail_spaced}\n{spaced}" if prev_tail_spaced else spaced
         if _PDF_PII_MARKER_RE.search(win_stripped) or _PDF_PII_MARKER_RE.search(win_spaced):
             return True
-        if overlap_chars > 0:
-            prev_tail_stripped = win_stripped[-overlap_chars:]
-            prev_tail_spaced = win_spaced[-overlap_chars:]
-        else:
-            prev_tail_stripped = ""
-            prev_tail_spaced = ""
+        prev_tail_stripped = _overlap_tail(win_stripped, overlap_chars)
+        prev_tail_spaced = _overlap_tail(win_spaced, overlap_chars)
     return False
 
 
@@ -151,6 +152,7 @@ def _scan_remaining_pdf_pages_for_pii(
     timeout: float = 45.0,
     overlap_chars: int = 256,
     chunk_bytes: int = 65_536,
+    read_chunk: Callable[[int, int], bytes] = os.read,
 ) -> bool:
     """Stream text-only ``pdftotext`` over truncated tail pages fail-closed for PII.
 
@@ -169,10 +171,9 @@ def _scan_remaining_pdf_pages_for_pii(
     )
     deadline = time.monotonic() + float(timeout)
     decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
-    tail_stripped = (f"{_scrub_pdf_text(initial_tail)}\n" if initial_tail else "")[-overlap_chars:]
-    tail_spaced = (f"{_CONTROL_OR_REPL_RE.sub(' ', initial_tail)}\n" if initial_tail else "")[
-        -overlap_chars:
-    ]
+    initial = f"{initial_tail}\n" if initial_tail else ""
+    tail_stripped = _overlap_tail(_scrub_pdf_text(initial), overlap_chars)
+    tail_spaced = _overlap_tail(_CONTROL_OR_REPL_RE.sub(" ", initial), overlap_chars)
     selector = selectors.DefaultSelector()
     found_pii = False
     timed_out = False
@@ -190,8 +191,8 @@ def _scan_remaining_pdf_pages_for_pii(
             win_spaced = f"{tail_spaced}{_CONTROL_OR_REPL_RE.sub(' ', chunk)}"
             if _PDF_PII_MARKER_RE.search(win_stripped) or _PDF_PII_MARKER_RE.search(win_spaced):
                 return True
-            tail_stripped = win_stripped[-overlap_chars:]
-            tail_spaced = win_spaced[-overlap_chars:]
+            tail_stripped = _overlap_tail(win_stripped, overlap_chars)
+            tail_spaced = _overlap_tail(win_spaced, overlap_chars)
             return False
 
         while True:
@@ -203,7 +204,11 @@ def _scan_remaining_pdf_pages_for_pii(
             if not events:
                 timed_out = True
                 break
-            raw = os.read(fd, chunk_bytes)
+            try:
+                raw = read_chunk(fd, chunk_bytes)
+            except BlockingIOError:
+                # Readiness can be transient. Wait again under the original deadline.
+                continue
             if not raw:
                 if _check_text(decoder.decode(b"", final=True)):
                     found_pii = True

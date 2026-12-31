@@ -8,6 +8,7 @@ from pathlib import Path
 import stat
 import sys
 import tempfile
+import time
 from typing import Any
 
 import pandas as pd
@@ -702,7 +703,7 @@ def test_v2_3_b1_singular_note_evasions_and_pii_flagged_key() -> None:
     "clean_note",
     [
         "orig_ct=application/pdf, pii_hits=[], readback SHA-256 verified)",
-        "Official Audit Results.pdf (magic=pdf, pii=unchecked_binary)",
+        "magic=csv, pii=clean",
         "Official Results doc 1 (magic=csv, pii=clean)",
         "SC Nov 2024 Voter/Absentee History XLSX (PII-scanned)",
         "PA Berks County write-in snippet PDFs; NOT ballot-level CVRs; zero voter PII (5 files)",
@@ -822,6 +823,9 @@ def test_p0_3_nested_extra_pii_flags_and_notes_route_to_ring1() -> None:
 
     clean_extra = {"extra": {"pii_check": {"pii_detected": False, "checked": True}}}
     assert detect_enclave_pii_marker("raw/co/clean.csv", entry_metadata=clean_extra) is None
+    assert classify_raw_object_disposition(
+        "raw/co/clean.csv", entry_metadata=clean_extra
+    ).allow_public_silver
 
 
 @pytest.mark.parametrize(
@@ -856,10 +860,8 @@ def test_p1_1_not_pii_free_filename_and_clean_note_false_positives() -> None:
     assert detect_enclave_pii_marker("raw/co/not_pii_free_roster.csv") is not None
     assert detect_enclave_pii_marker("raw/co/doc.pdf", entry_metadata={"note": "not pii=clean"})
     clean_notes = [
-        "Voter ID law summary PDF (magic=pdf, pii=unchecked_binary)",
         "NCSL Voter ID Requirements table (no PII)",
         "County polling places with street addresses (magic=csv, pii=clean)",
-        "Modernizing Voter List Maintenance report (magic=pdf, pii=unchecked_binary)",
         "PII-scanned: no SSN, no DOB, no residential addresses found",
         "Verified zero voter PII (no SSNs or DOBs in columns)",
         "PII-scanned: no PII found",
@@ -869,7 +871,6 @@ def test_p1_1_not_pii_free_filename_and_clean_note_false_positives() -> None:
         "no PII hits",
         "no PII was detected",
         "no PII; not flagged",
-        "Archive fetched (2 failed URLs; magic=pdf, pii=unchecked_binary)",
         "Audit flagged 0 discrepancies (magic=pdf, pii=clean)",
         "COVID-19 positive test rate by county (no PII)",
     ]
@@ -881,10 +882,104 @@ def test_p1_1_not_pii_free_filename_and_clean_note_false_positives() -> None:
             == "standard_raw"
         ), note
 
-    # Linear-time sanity check on 40k-char adversarial string (< 10ms budget).
-    import time
 
-    adversarial = ("no SSN, " * 5_000) + "PII-scanned: clean"
+@pytest.mark.parametrize(
+    "adversarial",
+    [("no SSN, " * 5_000) + "PII-scanned: clean", "not pii" + (" " * 4_000) + "x"],
+    ids=["repeated-negations", "long-separator"],
+)
+def test_negative_marker_scan_stays_under_50ms(adversarial: str) -> None:
     t0 = time.perf_counter()
     assert detect_enclave_pii_marker("raw/co/big.pdf", entry_metadata={"note": adversarial}) is None
     assert (time.perf_counter() - t0) < 0.05
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        {"note": "magic=bin, pii=unchecked_binary"},
+        {"note": "Official Audit Results.pdf (magic=pdf, pii=unchecked_binary)"},
+        {"note": "Voter ID law summary PDF (magic=pdf, pii=unchecked_binary)"},
+        {"note": "Modernizing Voter List Maintenance report (magic=pdf, pii=unchecked_binary)"},
+        {"note": "Archive fetched (2 failed URLs; magic=pdf, pii=unchecked_binary)"},
+        {"notes": ["pii_hits=[]", "PII = UNCHECKED_BINARY"]},
+        {"pii_status": "unchecked_binary"},
+        {"extra": {"pii_check": {"checked": False, "header_hits": [], "pii_detected": False}}},
+        {"pii_check": {"checked": False}, "note": "pii=clean"},
+        {"pii_status": "unchecked"},
+        {"pii_status": "unreviewed"},
+        {"pii_status": "unscanned"},
+        {"pii_status": "unchecked_pdf"},
+        {"pii": "unchecked"},
+        {"extra": {"pii_verdict": "UNSCANNED-PDF"}},
+        {"status": "unchecked_binary"},
+        {"pii": "unchecked_binary"},
+        {"extra": {"pii_status": "unreviewed_binary"}},
+        {"extra": {"pii_note": "PII: unchecked binary"}},
+        {"note": "pii=clean", "tags": ["unscanned-binary"]},
+        {"note": "pii=unchecked_binary; no SSN or DOB found"},
+    ],
+)
+def test_unreviewed_scan_is_held_without_claiming_positive_pii(metadata: dict[str, Any]) -> None:
+    key = "raw/co/report.bin"
+    assert detect_enclave_pii_marker(key, entry_metadata=metadata) is None
+    disp = classify_raw_object_disposition(key, entry_metadata=metadata)
+    assert disp.disposition == "quarantine_unreviewed"
+    assert disp.allow_public_silver is False
+    entry = {"r2_key": key, **metadata, "disposition": disp.disposition}
+    assert_manifest_pii_dispositions({"objects": [entry]})
+    with pytest.raises(ValueError, match="quarantine_unreviewed"):
+        assert_manifest_pii_dispositions({"objects": [{**entry, "disposition": "standard_raw"}]})
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        {"note": "pii=unchecked_binary; contains SSN"},
+        {"note": "pii=unchecked_binary; voter_list with DOB"},
+        {"note": "Deficiency_List; pii=unchecked_binary"},
+        {"note": "Deficiency_List"},
+        {"pii_status": "unchecked_binary", "notes": ["Deficiency_List"]},
+        {"pii_status": "confirmed"},
+        {"pii_status": "positive"},
+        {"pii_status": "contains_voter_pii_private_bucket_only"},
+        {"extra": {"pii_flagged": True}},
+        {"extra": {"contains_pii": True}},
+        {"extra": {"pii_note": "contains voter identifiers"}},
+        {"extra": {"pii_check": {"pii_detected": True}}},
+        {"extra": {"pii_check": {"checked": False, "pii_detected": True}}},
+        {"pii_status": "unchecked_pdf", "note": "contains SSN"},
+        {"tags": ["unchecked_binary", "PII_CONFIRMED"]},
+    ],
+)
+def test_positive_evidence_beats_unreviewed_binary(metadata: dict[str, Any]) -> None:
+    key = "raw/co/report.bin"
+    entry = {"r2_key": key, "note": "pii=unchecked_binary", **metadata}
+    assert detect_enclave_pii_marker(key, entry_metadata=entry) is not None
+    disp = classify_raw_object_disposition(key, entry_metadata=entry)
+    assert disp.disposition == "ring1_enclave_permanent"
+    assert disp.allow_public_silver is False
+    with pytest.raises(ValueError, match="ring1_enclave_permanent"):
+        assert_manifest_pii_dispositions(
+            {"objects": [{**entry, "disposition": "quarantine_unreviewed"}]}
+        )
+
+
+def test_voter_list_maintenance_title_does_not_confirm_pii() -> None:
+    key = "raw/fetched-tier-bc/tier14/82791b_BPC_Modernizing-Voter-List-Maintenance_WEB_R02.pdf"
+    note = "magic=pdf, pii=unchecked_binary"
+    disp = classify_raw_object_disposition(key, entry_metadata={"note": note})
+    assert disp.disposition == "quarantine_unreviewed"
+    assert disp.allow_public_silver is False
+    mixed = classify_raw_object_disposition(key, entry_metadata={"note": note + "; voter_list"})
+    assert mixed.disposition == "ring1_enclave_permanent"
+
+
+def test_unreviewed_marker_keeps_scanning_one_shot_iterables() -> None:
+    key = "raw/co/report.bin"
+    held = classify_raw_object_disposition(key, pii_markers=iter(["pii=unchecked_binary"]))
+    assert held.disposition == "quarantine_unreviewed"
+    mixed = classify_raw_object_disposition(
+        key, pii_markers=iter(["pii=unchecked_binary", "PII_CONFIRMED"])
+    )
+    assert mixed.disposition == "ring1_enclave_permanent"
