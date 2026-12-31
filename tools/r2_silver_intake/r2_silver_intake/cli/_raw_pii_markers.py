@@ -1,4 +1,4 @@
-"""Keep positive voter-PII evidence separate from unreviewed binary scan results.
+"""Keep positive voter-PII evidence separate from incomplete scans.
 
 Pure-stdlib + ``json_pii_scan.normalize_r2_key_path`` (zero R2 or filesystem side effects).
 Extracted from ``raw_disposition_taxonomy.py`` so both modules stay concise and easy to audit.
@@ -45,7 +45,7 @@ _PII_ENCLAVE_TEXT_FIELDS: tuple[str, ...] = (
 # ALWAYS fail closed before any clean-audit phrase is stripped.
 _PII_DOUBLE_NEG_OR_FALSE_RE = re.compile(
     r"(?:^|[^a-z0-9])("
-    r"not[_ .-]+(?:voter[_ .-]+)?pii\s*[=_ .-]+(?:free|clean)"
+    r"not[_ .-]+(?:voter[_ .-]+)?pii[\s=_.-]+(?:free|clean)"
     r"|(?:no|non|zero|without|not)[_ .-]+(?:voter[_ .-]+)?pii(?:[_ .-]+detected)?"
     r"\s*[:=]\s*(?:false|no|0|failed|fail)"
     r"|pii[_ .-]+(?:free|clean)\s*[:=]\s*(?:false|no|0|failed|fail)"
@@ -55,11 +55,13 @@ _PII_DOUBLE_NEG_OR_FALSE_RE = re.compile(
     re.IGNORECASE,
 )
 
-# An unchecked scan blocks public intake. Mask only the status token when checking
-# for stronger evidence in the same note, such as "pii=unchecked_binary; contains SSN".
+# Only structured PII fields can signal an incomplete scan with a bare status.
+_UNREVIEWED = r"(?:unchecked|unreviewed|unscanned)"
+_UNREVIEWED_STATUS_RE = re.compile(rf"^{_UNREVIEWED}(?:[_ .-].*)?$", re.IGNORECASE)
+# In free text, mask only the binary status so stronger evidence still wins.
 _UNREVIEWED_BINARY_RE = re.compile(
     r"(?<![a-z0-9])(?:pii(?:[_ .-]+status)?\s*[:=]\s*)?"
-    r"(?:unchecked|unreviewed|unscanned)[_ .-]+binary(?![a-z0-9])",
+    rf"{_UNREVIEWED}[_ .-]+binary(?![a-z0-9])",
     re.IGNORECASE,
 )
 
@@ -101,7 +103,7 @@ _PII_POSITIVE_CONTENT_RE = re.compile(
     r"|full[_ .-]+name|first[_ .-]+name|last[_ .-]+name"
     r"|residential\s+address(?:es)?|voter[_ .-]+address(?:es)?"
     r"|voter[_ .-]+names?|voter[_ .-]+rosters?|voter[_ .-]+identifiers?"
-    r"|voter[_ .-]+lists?(?!\s+maintenance\b)"
+    r"|voter[_ .-]+lists?(?![_ .-]+maintenance(?=$|[^a-z0-9]))"
     r"|voter[_ .-]+hits?|impacted[_ .-]+voters"
     r"|voter[_ .-]+id\s*(?:#|numbers?|nos?\b)|drivers?[_ .-]+license"
     r")(?=$|[^a-z0-9])",
@@ -185,16 +187,17 @@ def scan_raw_pii_markers(
                 if meta.get(field) is True:
                     return RawPiiSignals(f"{prefix}_flag:{field}")
             check = meta.get("pii_check")
-            if isinstance(check, Mapping) and check.get("pii_detected") is True:
-                return RawPiiSignals(f"{prefix}_pii_check:pii_detected")
+            if isinstance(check, Mapping):
+                if check.get("pii_detected") is True:
+                    return RawPiiSignals(f"{prefix}_pii_check:pii_detected")
+                if check.get("checked") is False:
+                    unreviewed = True
             for field, text in _metadata_texts(meta):
-                if field in {"pii", "pii_status", "pii_verdict"} and text.lower() in {
-                    "positive",
-                    "confirmed",
-                    "flagged",
-                    "detected",
-                }:
-                    return RawPiiSignals(f"{prefix}_{field}:{text.lower()}")
+                if field in {"pii", "pii_status", "pii_verdict"}:
+                    if text.lower() in {"positive", "confirmed", "flagged", "detected"}:
+                        return RawPiiSignals(f"{prefix}_{field}:{text.lower()}")
+                    if _UNREVIEWED_STATUS_RE.match(text):
+                        unreviewed = True
                 if field == "disposition":
                     if text == "quarantine_unreviewed":
                         unreviewed = True

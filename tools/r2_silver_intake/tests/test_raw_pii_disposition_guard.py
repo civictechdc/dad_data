@@ -8,6 +8,7 @@ from pathlib import Path
 import stat
 import sys
 import tempfile
+import time
 from typing import Any
 
 import pandas as pd
@@ -822,6 +823,9 @@ def test_p0_3_nested_extra_pii_flags_and_notes_route_to_ring1() -> None:
 
     clean_extra = {"extra": {"pii_check": {"pii_detected": False, "checked": True}}}
     assert detect_enclave_pii_marker("raw/co/clean.csv", entry_metadata=clean_extra) is None
+    assert classify_raw_object_disposition(
+        "raw/co/clean.csv", entry_metadata=clean_extra
+    ).allow_public_silver
 
 
 @pytest.mark.parametrize(
@@ -878,10 +882,13 @@ def test_p1_1_not_pii_free_filename_and_clean_note_false_positives() -> None:
             == "standard_raw"
         ), note
 
-    # Linear-time sanity check on 40k-char adversarial string (< 10ms budget).
-    import time
 
-    adversarial = ("no SSN, " * 5_000) + "PII-scanned: clean"
+@pytest.mark.parametrize(
+    "adversarial",
+    [("no SSN, " * 5_000) + "PII-scanned: clean", "not pii" + (" " * 4_000) + "x"],
+    ids=["repeated-negations", "long-separator"],
+)
+def test_negative_marker_scan_stays_under_50ms(adversarial: str) -> None:
     t0 = time.perf_counter()
     assert detect_enclave_pii_marker("raw/co/big.pdf", entry_metadata={"note": adversarial}) is None
     assert (time.perf_counter() - t0) < 0.05
@@ -897,6 +904,14 @@ def test_p1_1_not_pii_free_filename_and_clean_note_false_positives() -> None:
         {"note": "Archive fetched (2 failed URLs; magic=pdf, pii=unchecked_binary)"},
         {"notes": ["pii_hits=[]", "PII = UNCHECKED_BINARY"]},
         {"pii_status": "unchecked_binary"},
+        {"extra": {"pii_check": {"checked": False, "header_hits": [], "pii_detected": False}}},
+        {"pii_check": {"checked": False}, "note": "pii=clean"},
+        {"pii_status": "unchecked"},
+        {"pii_status": "unreviewed"},
+        {"pii_status": "unscanned"},
+        {"pii_status": "unchecked_pdf"},
+        {"pii": "unchecked"},
+        {"extra": {"pii_verdict": "UNSCANNED-PDF"}},
         {"status": "unchecked_binary"},
         {"pii": "unchecked_binary"},
         {"extra": {"pii_status": "unreviewed_binary"}},
@@ -905,7 +920,7 @@ def test_p1_1_not_pii_free_filename_and_clean_note_false_positives() -> None:
         {"note": "pii=unchecked_binary; no SSN or DOB found"},
     ],
 )
-def test_unreviewed_binary_is_held_without_claiming_positive_pii(metadata: dict[str, Any]) -> None:
+def test_unreviewed_scan_is_held_without_claiming_positive_pii(metadata: dict[str, Any]) -> None:
     key = "raw/co/report.bin"
     assert detect_enclave_pii_marker(key, entry_metadata=metadata) is None
     disp = classify_raw_object_disposition(key, entry_metadata=metadata)
@@ -932,6 +947,8 @@ def test_unreviewed_binary_is_held_without_claiming_positive_pii(metadata: dict[
         {"extra": {"contains_pii": True}},
         {"extra": {"pii_note": "contains voter identifiers"}},
         {"extra": {"pii_check": {"pii_detected": True}}},
+        {"extra": {"pii_check": {"checked": False, "pii_detected": True}}},
+        {"pii_status": "unchecked_pdf", "note": "contains SSN"},
         {"tags": ["unchecked_binary", "PII_CONFIRMED"]},
     ],
 )
@@ -946,6 +963,16 @@ def test_positive_evidence_beats_unreviewed_binary(metadata: dict[str, Any]) -> 
         assert_manifest_pii_dispositions(
             {"objects": [{**entry, "disposition": "quarantine_unreviewed"}]}
         )
+
+
+def test_voter_list_maintenance_title_does_not_confirm_pii() -> None:
+    key = "raw/fetched-tier-bc/tier14/82791b_BPC_Modernizing-Voter-List-Maintenance_WEB_R02.pdf"
+    note = "magic=pdf, pii=unchecked_binary"
+    disp = classify_raw_object_disposition(key, entry_metadata={"note": note})
+    assert disp.disposition == "quarantine_unreviewed"
+    assert disp.allow_public_silver is False
+    mixed = classify_raw_object_disposition(key, entry_metadata={"note": note + "; voter_list"})
+    assert mixed.disposition == "ring1_enclave_permanent"
 
 
 def test_unreviewed_marker_keeps_scanning_one_shot_iterables() -> None:
