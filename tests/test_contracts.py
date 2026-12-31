@@ -282,7 +282,7 @@ def test_law_and_purcell_contracts_cover_site_columns_and_execute_in_docspec(tmp
                         "title": "{'rendered': 'DC Voting Case &amp; Order'}",
                         "date": "2024-09-01T12:00:00",
                         "link": "https://www.democracydocket.com/cases/dc-voting-case/",
-                        "content": "{'rendered': '<p>Emergency stay citing Purcell principle.</p>', 'protected': False}",
+                        "content": "{'rendered': '<p>Emergency stay citing Purcell principle.</p><a href=\"https://example.org/a.pdf?x=1&amp;y=2\">Order</a><a href=\"https://example.org/news\">Story</a>', 'protected': False}",
                         "excerpt": "{'rendered': '<p>Summary of DC&#8217;s voting case.</p>\\n', 'protected': False}",
                         "meta": "{'case_parties': 'Voters v. Board', 'date_filed': '2024-08-15', 'date_decided': '2024-09-10'}",
                         "class_list": "post-24924;state-district-of-columbia;topic-mail-voting;topic-registration;case-status-decided",
@@ -313,6 +313,11 @@ def test_law_and_purcell_contracts_cover_site_columns_and_execute_in_docspec(tmp
                         "last_order_formatted": "10/01/2020",
                         "summary": "Challenge to absentee witness rules.",
                         "issues": "<b>Vote-by-Mail</b>",
+                        "documents": (
+                            '<a href="file?id=64">Order</a>'
+                            '<a href="https://example.org/case?x=2&amp;y=1">Filing</a>'
+                            '<a href="file?id=64">Copy</a>'
+                        ),
                     },
                     {
                         "core_case_id": "255",
@@ -323,6 +328,7 @@ def test_law_and_purcell_contracts_cover_site_columns_and_execute_in_docspec(tmp
                         "last_order_formatted": "09/25/2020",
                         "summary": "State-court ballot deadline challenge.",
                         "issues": "<b>Mail Ballot Deadlines</b>",
+                        "documents": None,
                     },
                 ],
             )
@@ -421,6 +427,8 @@ def test_law_and_purcell_contracts_cover_site_columns_and_execute_in_docspec(tmp
     }
     dd1 = by_uid["democracy_docket:24924"]
     assert dd1["case_parties"] == "Voters v. Board"
+    assert dd1["court_order_urls"] == "https://example.org/a.pdf?x=1&y=2"
+    assert by_uid["democracy_docket:24925"]["court_order_urls"] is None
     assert dd1["status"] == "decided"
     assert dd1["topics"] == "mail voting; registration"
     assert dd1["summary_excerpt"] == "Summary of DC's voting case."
@@ -431,6 +439,9 @@ def test_law_and_purcell_contracts_cover_site_columns_and_execute_in_docspec(tmp
     he1 = by_uid["healthy_elections_2020:254 Luft v. Evers, No. 16-3003 (7th Cir.)"]
     assert he1["court_name"] == "7th Cir."
     assert he1["docket_number"] == "16-3003"
+    assert he1["court_order_urls"] == (
+        "https://example.org/case?x=2&y=1 | https://healthyelections-case-tracker.stanford.edu/file?id=64"
+    )
     assert he1["status"] == "Active"
     he2 = by_uid[
         "healthy_elections_2020:255 Driscoll v. Stapleton, No. DV 20-408 "
@@ -504,3 +515,20 @@ def test_answer_contract_titles_respect_48_char_ratchet() -> None:
             )
         else:
             assert len(title) <= 48, f"{stem} title is {len(title)} chars (> 48): {title!r}"
+
+
+def test_nc_city_nul_padding_does_not_erase_the_place(tmp_path: Path) -> None:
+    if not shutil.which("docspec"):
+        pytest.skip("docspec binary not available")
+    from test_answer_guards import _run_docspec
+
+    contract = json.loads((HERE / "sources/nc_polling_places.json").read_text(encoding="utf-8"))
+    city = next(c for c in contract["schema"][0]["properties"] if c["name"] == "city")
+    raw = pa.table({"id": [1, 2, 3, 4], "city": ["\x00", " Wad\x00esboro\x00 ", None, "Peachland"]})
+    places = _run_docspec(
+        tmp_path,
+        {"raw": raw},
+        [{"name": "places", "sql": f"SELECT id, {city['transformLogic']} AS city FROM raw"}],
+        [("places", ["id", "city"], ["id"])],
+    )["places"]
+    assert [p["city"] for p in places] == [None, "Wadesboro", None, "Peachland"]

@@ -94,17 +94,16 @@ WITH RECURSIVE topics AS (
                END AS own_code,
                dst.office_name AS own_office_name,
                filed.survey_code AS filed_code,
-               regexp_replace(upper(m.words), '[^A-Z0-9]', '', 'g') AS letters
+               survey_comment_key(m.words) AS letters
         FROM survey_changed_words m
         JOIN topics t ON m."Year" BETWEEN t.first_year AND t.last_year
           AND t.comments <> '' AND m.question = t.comments
         JOIN offices filed ON filed.eavs_row_id = m.filed_on
         LEFT JOIN offices dst ON dst.eavs_row_id = m.eavs_row_id
         WHERE m.words IS NOT NULL AND m.filed_on IS NOT NULL
-          AND regexp_replace(upper(m.words), '[^A-Z0-9]', '', 'g') <> ''
       ) w
       JOIN survey_comments c ON c."Year" = w."Year" AND c.survey_code = w.filed_code AND c.questions = w.questions
-        AND regexp_replace(upper(c.comment), '[^A-Z0-9]', '', 'g') = w.letters
+        AND survey_comment_key(c.comment) = w.letters
       WHERE w.own_code IS NOT NULL AND w.own_code <> c.survey_code
       GROUP BY c."Year", c.survey_code, c.questions
       HAVING count(DISTINCT w.own_code) = 1 AND count(DISTINCT w.eavs_row_id) = 1

@@ -257,7 +257,13 @@
   },
   "removed_links": [
     "urn:eavs-clc:relationship:usps-3d-base-service-standards-202611-to-usps-fast-facility-routing-2026-origin-zip3",
-    "urn:eavs-clc:relationship:usps-3d-base-service-standards-202611-to-usps-fast-facility-routing-2026-dest-zip3"
+    "urn:eavs-clc:relationship:usps-3d-base-service-standards-202611-to-usps-fast-facility-routing-2026-dest-zip3",
+    "urn:eavs-clc:relationship:usps-spm-zcta3-to-usps-fast-facility-routing-2026-zcta3"
+  ],
+  "no_many_to_many": [
+    "usps_fast_facility_routing_2026",
+    "fl_2012_2016_evid_5min_checkins",
+    "census_rdo_2027_bef_cd120_sld26"
   ],
   "unlinked_exempt": {
     "usps_3d_base_service_standards_202611": "Origin-destination 3-digit ZIP service standards table; M:N zip3 links to usps_fast_facility_routing_2026 removed to eliminate the 74.93M-edge graph explosion until a canonical dim_zip3 table exists."
@@ -342,11 +348,6 @@
       "table": "alfin_county_units", "column": "county_fips_2020",
       "to": "dim_county_2020", "to_column": "county_fips_2020", "cardinality": "many_to_one",
       "meaning": "The county for this local government on 2020 boundaries. Alaska's former Valdez-Cordova Census Area (02261) has no match because it split into Chugach and Copper River in 2019."
-    },
-    {
-      "table": "usps_spm_zcta3", "column": "zcta3",
-      "to": "usps_fast_facility_routing_2026", "to_column": "zip3", "cardinality": "many_to_many",
-      "meaning": "The 2026 routing records for all ZIP codes sharing the mail service area's three-digit prefix. The placeholder 888 has no match."
     },
     {
       "table": "usps_spm_zcta3",

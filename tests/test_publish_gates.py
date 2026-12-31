@@ -269,17 +269,22 @@ def test_unchecked_survey_freshness_and_failed_dir(tmp_path: Path) -> None:
         assert check() == ["the last run left an unreadable survey_filed.downloads.json"]
 
 
-def test_survey_inputs_digest_tracks_survey_functions(tmp_path: Path) -> None:
-    fn_a = tmp_path / "functions" / "says_no_answer" / "function.json"
-    fn_b = tmp_path / "functions" / "county_key" / "function.json"
-    fn_a.parent.mkdir(parents=True)
-    fn_b.parent.mkdir(parents=True)
-    fn_a.write_text('{"v": 1}', encoding="utf-8")
-    fn_b.write_text('{"v": 1}', encoding="utf-8")
+@pytest.mark.parametrize(
+    "name",
+    [
+        "says_no_answer",
+        "county_key",
+        "without_contacts",
+        "survey_public_text",
+        "survey_comment_key",
+    ],
+)
+def test_survey_inputs_digest_tracks_survey_functions(tmp_path: Path, name: str) -> None:
+    function = tmp_path / "functions" / name / "function.json"
+    function.parent.mkdir(parents=True)
+    function.write_text('{"v": 1}', encoding="utf-8")
     base = publish_gates.survey_inputs_digest("raw", tmp_path)
-    fn_a.write_text('{"v": 2}', encoding="utf-8")
+    function.write_text('{"v": 2}', encoding="utf-8")
     assert publish_gates.survey_inputs_digest("raw", tmp_path) != base
-    fn_a.write_text('{"v": 1}', encoding="utf-8")
+    function.write_text('{"v": 1}', encoding="utf-8")
     assert publish_gates.survey_inputs_digest("raw", tmp_path) == base
-    fn_b.write_text('{"v": 2}', encoding="utf-8")
-    assert publish_gates.survey_inputs_digest("raw", tmp_path) != base

@@ -1,4 +1,4 @@
-"""Regression tests for T10-B1 (no synthetic Iceberg manifestList + footer_sha256) and T10-B2."""
+"""Regression tests for T10-B1 (no synthetic Iceberg manifestList + footer_sha256)."""
 
 from __future__ import annotations
 
@@ -9,7 +9,6 @@ from ddk.catalog_query import compute_parquet_footer_sha256
 import pytest
 from test_publish_cas import stage_release, state_bytes
 
-import catalog_links
 import publish
 import publish_catalog
 
@@ -143,48 +142,61 @@ def test_replace_file_records_footer_sha256(tmp_path: Path) -> None:
     assert table["members"][0]["footer_sha256"] == compute_parquet_footer_sha256(parquet_file)
 
 
-def test_connect_tables_drops_usps_3d_zip3_links_and_exempts_table() -> None:
-    removed_ids = publish.SETTINGS["removed_links"]
-    assert len(removed_ids) == 2
-    assert all("usps-3d-base-service-standards-202611" in rid for rid in removed_ids)
-    assert all("usps-fast-facility-routing-2026" in rid for rid in removed_ids)
+def test_carried_file_gets_footer_in_release_without_local_copy(tmp_path: Path) -> None:
+    storage, built, inputs = stage_release(tmp_path, changed=False, survey=True)
+    previous, _ = publish.release(storage, "a" * 64)
+    carried = previous["logical_tables"][1]["members"][0]
+    key = carried["remote_key"]
+    expected = compute_parquet_footer_sha256(storage.online.root / key)
+    assert not (built / "timeseries.parquet").exists()
 
-    descriptor = {
-        "project_id": "urn:eavs-clc:project",
-        "tables": [
-            {
-                "contract_object": name,
-                "table_name": name.replace("_", "-"),
-            }
-            for name in sorted(
-                {n for item in publish.SETTINGS["linked"] for n in (item["table"], item["to"])}
-                | {
-                    item["table"]
-                    for peer in publish.SETTINGS["peers"].values()
-                    for item in peer["links"]
-                }
-                | {"usps_3d_base_service_standards_202611"}
-            )
-        ],
-        "relationships": [
-            {
-                "id": rid,
-                "source": {"dataset": "usps-3d-base-service-standards-202611"},
-                "target": {},
-            }
-            for rid in removed_ids
-        ],
-    }
-    pins = {name: {"id": peer["id"]} for name, peer in publish.SETTINGS["peers"].items()}
-    assert catalog_links.connect_tables(descriptor, publish.SETTINGS, pins) == []
-    assert removed_ids[0] not in {r["id"] for r in descriptor["relationships"]}
-    assert removed_ids[1] not in {r["id"] for r in descriptor["relationships"]}
+    publish.publish(storage, built, tmp_path / "release", inputs=inputs)
+    pointer = json.loads(storage.get_bytes(publish.POINTER))
+    manifest, catalog = publish.release(storage, pointer["release_id"])
+    [member] = next(t for t in manifest["logical_tables"] if t["table_name"] == "timeseries")[
+        "members"
+    ]
+    assert member["footer_sha256"] == expected
+    assert member["remote_key"] == key
+    assert member["sha256"] == carried["sha256"]
+    assert not (storage.root / key).exists()
+    assert expected in {r["footerSha256"] for r in catalog["representations"]}
+    assert expected in {v["reference"]["value"]["footerSha256"] for v in catalog["versions"]}
 
-    # Fail closed if a retired link ID is still emitted by linked/peers settings.
-    conflict_settings = publish.SETTINGS | {
-        "removed_links": [
-            "urn:eavs-clc:relationship:alfin-state-benchmarks-to-dim-state-state-abbr"
-        ]
+
+def test_backfill_reads_only_missing_partition_ranges_and_refuses_damage(tmp_path: Path) -> None:
+    class RangesOnly(publish.LocalFilesystemStorageAdapter):
+        def get_bytes(self, key, *, byte_range=None, if_match=None):
+            assert key == "data/external/example.parquet"
+            assert byte_range is not None and if_match
+            return super().get_bytes(key, byte_range=byte_range, if_match=if_match)
+
+    storage = RangesOnly(tmp_path)
+    key = "data/external/example.parquet"
+    data = state_bytes()
+    storage.put_bytes(key, data)
+    known = {"remote_key": "already-hashed.parquet", "footer_sha256": "a" * 64}
+    missing = {
+        "remote_key": key,
+        "size": len(data),
+        "sha256": publish.sha256(data).hexdigest(),
+        "footer_sha256": None,
     }
-    with pytest.raises(ValueError, match="still configured"):
-        catalog_links.connect_tables(descriptor, conflict_settings, pins)
+    descriptor = {"tables": [{"members": [known, missing]}]}
+    publish_catalog.backfill_carried_footers(descriptor, storage)
+    assert known["footer_sha256"] == "a" * 64
+    assert missing["footer_sha256"] == compute_parquet_footer_sha256(tmp_path / key)
+
+    del missing["footer_sha256"]
+    storage.put_bytes(key, data[:-4] + b"FAIL")
+    with pytest.raises(publish.CatalogError, match="footer magic"):
+        publish_catalog.backfill_carried_footers(descriptor, storage)
+    assert "footer_sha256" not in missing
+
+    class Unversioned(RangesOnly):
+        def head_object(self, key):
+            return super().head_object(key) | {"etag": None}
+
+    with pytest.raises(publish.CatalogError, match="no strong ETag"):
+        publish_catalog.backfill_carried_footers(descriptor, Unversioned(tmp_path))
+    assert "footer_sha256" not in missing

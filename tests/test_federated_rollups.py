@@ -752,6 +752,7 @@ def test_gold_federal_voting_judges_summary_sql_isolates_scdb_and_preserves_unma
         CREATE TABLE purcell_litigation_cases AS SELECT * FROM (VALUES
           ('fjc_idb_nos_441', 2024, '9', 'CA', '2024-08-01', '2024-10-15', false, false),
           ('fjc_idb_nos_441', 2024, '9', 'CA', '2024-09-01', NULL, false, false),
+          ('fjc_idb_nos_441', 2024, '9', 'CA', '2024-10-01', '2024-09-01', false, false),
           ('fjc_idb_nos_441', 2024, NULL, 'FL', '2024-08-10', '2024-09-20', false, false),
           ('scdb_2026_01', 2024, '9', 'CA', NULL, '2024-06-28', true, true)
         ) t(source_feed, "Year", federal_circuit, "State_Abbr", date_filed, date_decided,
@@ -769,9 +770,9 @@ def test_gold_federal_voting_judges_summary_sql_isolates_scdb_and_preserves_unma
     by_key = {(r["Year"], r["federal_circuit"], r["State_Abbr"]): r for r in rows}
     # CA matched both district and circuit bench; planted SCDB row MUST NOT enter counts!
     ca = by_key[(2024, "9", "CA")]
-    assert ca["fjc_voting_cases_filed_count"] == 2
+    assert ca["fjc_voting_cases_filed_count"] == 3
     assert ca["fjc_voting_cases_terminated_count"] == 1
-    assert ca["purcell_fjc_case_count"] == 2
+    assert ca["purcell_fjc_case_count"] == 3
     assert ca["purcell_fjc_mentioned_count"] == 0
     assert ca["has_fjc_district_bench_row"] is True
     assert ca["district_active_judge_count"] == 40

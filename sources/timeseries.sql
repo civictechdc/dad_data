@@ -6,7 +6,8 @@ WITH answers AS (
   FROM survey_final_answers
   WHERE answer >= 0
   UNION ALL
-  SELECT line, question, NULL, NULL, words
+  -- Keep the original text in survey_filed_words. Only the public copy hides contact details.
+  SELECT line, question, NULL, NULL, survey_public_text(words)
   FROM survey_words
 ), given AS (
   SELECT *, row_number() OVER (PARTITION BY line) AS nth

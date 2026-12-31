@@ -37,7 +37,7 @@ import tempfile
 from threading import Lock
 from typing import Any
 
-from ddk.catalog_access import CatalogError, _norm_etag, _strong_etags_match
+from ddk.catalog_access import CatalogError, _strong_etags_match
 from ddk.platform import (
     CloudflareR2StorageAdapter,
     LocalFilesystemStorageAdapter,
@@ -87,6 +87,7 @@ from publish_catalog import (
     add_texts,
     add_wording,
     ask_plainly,
+    backfill_carried_footers,
     carried_contract,
     describe_columns,
     described_by,
@@ -104,6 +105,7 @@ from publish_catalog import (
     replace_file,
     replace_tables,
     retire_tables,
+    strong_etag,
     use_plain_words,
 )
 from publish_changes import EXPECTED, GROUPS, old_sources, unexpected_changes
@@ -333,15 +335,8 @@ def live_storage() -> R2S3StorageAdapter:
     )
 
 
-def _etag(storage: ObjectStoragePort, key: str) -> str:
-    etag = storage.head_object(key).get("etag")
-    if _norm_etag(etag) is None:
-        raise CatalogError("CATALOG-REMOTE-INTEGRITY", f"{key} has no strong ETag")
-    return etag
-
-
 def _read_version(storage: ObjectStoragePort, key: str) -> tuple[bytes, str]:
-    etag = _etag(storage, key)
+    etag = strong_etag(storage, key)
     return storage.get_bytes(key, if_match=etag), etag
 
 
@@ -518,6 +513,7 @@ def publish_copies(
                 "\n".join(["Nothing was published. No link reaches these tables:", *found, advice])
             )
         add_texts(descriptor, catalog["concepts"], root=inputs.root, settings=settings)
+        backfill_carried_footers(descriptor, storage)
         shutil.rmtree(output, ignore_errors=True)
         bundle = build_bundle(
             descriptor=descriptor,
@@ -544,7 +540,7 @@ def publish_copies(
         verify_parquet_schema_parity(
             file, table["contract"], table_name=table["table_name"], check_order=True
         )
-    if not _strong_etags_match(_etag(storage, POINTER), pointer_etag):
+    if not _strong_etags_match(strong_etag(storage, POINTER), pointer_etag):
         raise CatalogError(
             "CATALOG-REMOTE-CONFLICT",
             f"{POINTER} changed before upload. Rebuild from the live release.",
