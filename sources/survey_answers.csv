@@ -128,6 +128,7 @@ ballots_match_president,2004,MS,28143,TUNICA COUNTY,"The vote file is missing vo
 ballots_match_president,2004,MS,28127,SIMPSON COUNTY,"The vote file is missing votes. Another list of results has 10,474, within a tenth of the ballots.",internal_rule_verified
 ballots_match_president,2004,MS,28131,STONE COUNTY,"The vote file is missing votes. Another list of results has 5,735, within a tenth of the ballots.",internal_rule_verified
 ballots_match_president,2004,WV,54013,CALHOUN COUNTY,"The vote file is missing votes. Another list of results has 2,889, within a tenth of the ballots.",internal_rule_verified
+ballots_match_president,2008,CT,09015,WINDHAM COUNTY,"Connecticut's 2008 Statement of Vote (PDF pages 10-19 and 107-111) matches the survey in all 15 towns, with 50,782 people checked as voting. The presidential returns sum to 50,844 votes, 62 more than the turnout table. MIT reports 56,269 votes and lists 34,133 for Obama where the towns sum to 28,673.",internal_rule_verified
 ballots_match_president,2008,MT,30011,CARTER COUNTY,"The vote file has too many votes. Another list of results has 722, just under the ballots.",internal_rule_verified
 ballots_match_president,2008,MT,30025,FALLON COUNTY,"The vote file has too many votes. Another list of results has 1,433, just under the ballots.",internal_rule_verified
 ballots_match_president,2008,MT,30067,PARK COUNTY,"The vote file has too many votes. Another list of results has 8,898, just under the ballots.",internal_rule_verified
@@ -137,6 +138,7 @@ ballots_match_president,2008,MT,30085,ROOSEVELT COUNTY,"The vote file has too ma
 ballots_match_president,2008,MT,30097,SWEET GRASS COUNTY,"The vote file has too many votes. Another list of results has 2,083, just under the ballots.",internal_rule_verified
 ballots_match_president,2008,MT,30105,VALLEY COUNTY,"The vote file has too many votes. Another list of results has 3,911, just under the ballots.",internal_rule_verified
 ballots_match_president,2008,KS,20073,GREENWOOD COUNTY,"The votes are the odd number: 2,279, against 3,244 in 2004 and 2,840 in 2016. The ballots fit all other years.",internal_rule_verified
+ballots_match_president,2012,CT,09013,TOLLAND COUNTY,"Connecticut's 2012 Statement of Vote (PDF pages 10-22 and 163-167) matches the survey in all 13 towns, with 71,588 people checked as voting. The towns report 70,991 presidential votes before write-ins, which the book lists statewide. MIT's 46,588 repeats Windham County's Obama and Romney counts.",internal_rule_verified
 ballots_match_president,2012,KS,20073,GREENWOOD COUNTY,"The votes are the odd number: 2,123, and another list has 2,706. The ballots fit all other years.",internal_rule_verified
 ballots_match_president,2016,KS,20187,STANTON COUNTY,"The votes are too few: 637, and another list has 742. The ballots fit the other years.",internal_rule_verified
 ballots_match_president,2016,KS,20061,GEARY COUNTY,"Doubtful, so the count stays. The ballots fit the other years, and a later count of the votes is higher than the first.",internal_rule_verified
