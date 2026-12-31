@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Any
+
+import pytest
 
 from r2_silver_intake.intake.adapters.pdf_tables import (
     PDF_DOCUMENT_SUMMARY_ARROW_SCHEMA,
@@ -12,6 +15,7 @@ from r2_silver_intake.intake.adapters.pdf_tables import (
     PDF_TABLE_ROWS_ARROW_SCHEMA,
     PDF_TABLE_ROWS_COLUMNS,
     PdfExtractionResult,
+    _scan_remaining_pdf_pages_for_pii,
     extract_pdf_document,
     infer_pdf_doc_category,
     parse_layout_table_rows,
@@ -255,6 +259,27 @@ def test_extract_pdf_document_scans_tail_pages_beyond_max_pages(tmp_path: Path) 
     assert res_split.table_rows == []
 
 
+@pytest.mark.parametrize(("tail", "expected"), [("County totals", False), ("Date of Birth", True)])
+def test_pdf_tail_scan_retries_spurious_readiness(
+    tmp_path: Path, tail: str, expected: bool
+) -> None:
+    pdf = _write_minimal_text_pdf([["Page 1"], [tail]], tmp_path / "tail.pdf")
+    reads = 0
+
+    def read_chunk(fd: int, size: int) -> bytes:
+        nonlocal reads
+        reads += 1
+        if reads == 2:
+            raise BlockingIOError
+        return os.read(fd, size)
+
+    result = _scan_remaining_pdf_pages_for_pii(
+        pdf, first_page=2, chunk_bytes=5, read_chunk=read_chunk
+    )
+    assert reads >= 3
+    assert result is expected
+
+
 def test_scan_remaining_pdf_pages_timeout_and_nonzero_exit_fail_closed(
     tmp_path: Path, monkeypatch: Any
 ) -> None:
@@ -263,8 +288,6 @@ def test_scan_remaining_pdf_pages_timeout_and_nonzero_exit_fail_closed(
     import subprocess
     import sys
     import time
-
-    from r2_silver_intake.intake.adapters.pdf_tables import _scan_remaining_pdf_pages_for_pii
 
     dummy_pdf = _write_minimal_text_pdf([["Page 1"]], tmp_path / "dummy.pdf")
     bin_dir = tmp_path / "fake_bin"

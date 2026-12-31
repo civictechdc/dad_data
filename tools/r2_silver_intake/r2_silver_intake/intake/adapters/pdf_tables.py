@@ -8,7 +8,7 @@ are routed explicitly to ``needs_ocr=True`` (``pdf_needs_ocr``) instead of silen
 from __future__ import annotations
 
 import codecs
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 import json
 import os
@@ -151,6 +151,7 @@ def _scan_remaining_pdf_pages_for_pii(
     timeout: float = 45.0,
     overlap_chars: int = 256,
     chunk_bytes: int = 65_536,
+    read_chunk: Callable[[int, int], bytes] = os.read,
 ) -> bool:
     """Stream text-only ``pdftotext`` over truncated tail pages fail-closed for PII.
 
@@ -203,7 +204,11 @@ def _scan_remaining_pdf_pages_for_pii(
             if not events:
                 timed_out = True
                 break
-            raw = os.read(fd, chunk_bytes)
+            try:
+                raw = read_chunk(fd, chunk_bytes)
+            except BlockingIOError:
+                # Readiness can be transient. Wait again under the original deadline.
+                continue
             if not raw:
                 if _check_text(decoder.decode(b"", final=True)):
                     found_pii = True
