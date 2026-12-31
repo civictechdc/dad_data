@@ -1,0 +1,362 @@
+"""Merge catalog members and cluster indexes from prior releases."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
+import json
+from pathlib import Path
+import tempfile
+from typing import Any
+
+import pandas as pd
+import pyarrow.parquet as pq
+
+from r2_silver_intake.cli import (
+    DEFAULT_RAW_BUCKET,
+    R2Client,
+    assert_no_private_leaks,
+    verify_etag_and_size,
+)
+from r2_silver_intake.cli._release_common import (
+    CLUSTER_INDEX_ADAPTER_ID,
+    CLUSTER_INDEX_PARSER_VERSION,
+    DERIVED_FAMILY_NAMES,
+    LIVE_RECEIPT_CAPTURE_MAX_BYTES,
+    _base_unsharded_key,
+    _compute_superseded_live_keys,
+)
+from r2_silver_intake.cli._release_lineage import _extract_receipt_lineage_from_dict
+from r2_silver_intake.cli._release_provenance import _recompute_catalog_totals
+from r2_silver_intake.cli.audit_silver_outputs import (
+    _contains_silver_private,
+)
+from r2_silver_intake.cli.normalize_r2_silver import (
+    TABULAR_INDEX_ARROW_SCHEMA,
+    TABULAR_INDEX_COLUMNS,
+)
+from r2_silver_intake.intake.path_safety import is_safe_dir, safe_files
+from r2_silver_intake.intake.writers import write_silver_parquet
+
+
+def _needs_live_receipt_hydration(art: Mapping[str, Any]) -> bool:
+    has_adapter = bool(str(art.get("adapter_id") or "").strip())
+    has_parser = bool(str(art.get("parser_version") or "").strip())
+    raw_keys = art.get("raw_r2_keys")
+    src_urls = art.get("source_urls")
+    has_sources = (
+        isinstance(raw_keys, list) and any(isinstance(k, str) and k.strip() for k in raw_keys)
+    ) or (isinstance(src_urls, list) and any(isinstance(u, str) and u.strip() for u in src_urls))
+    return not (has_adapter and has_parser and has_sources)
+
+
+def _merge_hydrated_lineage_nondestructive(
+    art_ref: dict[str, Any],
+    lin: Mapping[str, Any],
+) -> None:
+    """Merge hydrated receipt lineage into ``art_ref`` without clobbering existing values."""
+    str_fields = (
+        "adapter_id",
+        "parser_version",
+        "entity_grain",
+        "source_trust",
+        "promoted_from_enclave_sha256",
+        "remapped_from_r2_key",
+    )
+    for field_name in str_fields:
+        existing_str = str(art_ref.get(field_name) or "").strip()
+        new_str = str(lin.get(field_name) or "").strip()
+        if not existing_str:
+            if new_str or field_name not in art_ref or art_ref.get(field_name) is None:
+                art_ref[field_name] = new_str
+
+    existing_raw_keys = art_ref.get("raw_r2_keys")
+    has_existing_raw = isinstance(existing_raw_keys, list) and any(
+        isinstance(k, str) and k.strip() for k in existing_raw_keys
+    )
+    if not has_existing_raw:
+        art_ref["raw_r2_keys"] = list(lin.get("raw_r2_keys") or [])
+        art_ref["raw_r2_key_count"] = int(lin.get("raw_r2_key_count") or 0)
+        art_ref["raw_r2_keys_truncated"] = bool(lin.get("raw_r2_keys_truncated"))
+    else:
+        art_ref["raw_r2_key_count"] = max(
+            int(art_ref.get("raw_r2_key_count") or 0),
+            len(existing_raw_keys),
+        )
+        if "raw_r2_keys_truncated" not in art_ref:
+            art_ref["raw_r2_keys_truncated"] = bool(lin.get("raw_r2_keys_truncated"))
+
+    existing_urls = art_ref.get("source_urls")
+    has_existing_urls = isinstance(existing_urls, list) and any(
+        isinstance(u, str) and u.strip() for u in existing_urls
+    )
+    if not has_existing_urls:
+        art_ref["source_urls"] = list(lin.get("source_urls") or [])
+
+    art_ref["raw_input_sha256_count"] = max(
+        int(art_ref.get("raw_input_sha256_count") or 0),
+        int(lin.get("raw_input_sha256_count") or 0),
+    )
+
+
+def _merge_live_catalog_entries(
+    catalog: dict[str, Any],
+    *,
+    live_catalog: dict[str, Any] | None,
+    existing_objects: dict[str, Any],
+    staged_keys: set[str],
+    staged_base_keys: set[str],
+    explicit_prune_keys: set[str],
+    client: R2Client | None = None,
+    bucket: str = DEFAULT_RAW_BUCKET,
+    hydrate_workers: int = 8,
+    visibility: str = "public",
+) -> list[str]:
+    """Carry forward untouched verified live catalog artifacts, hydrating legacy receipts."""
+    if live_catalog is None:
+        return []
+    carried: list[str] = []
+    hydrate_targets: list[tuple[str, str, dict[str, Any]]] = []
+    families = dict(catalog.get("families") or {})
+    derived_families = dict(catalog.get("derived_families") or {})
+    has_derived_section = "derived_families" in catalog or "derived_families" in live_catalog
+
+    for sec_name in ("families", "derived_families"):
+        for fam, live_f in sorted((live_catalog.get(sec_name) or {}).items()):
+            target_map = (
+                derived_families
+                if (
+                    (sec_name == "derived_families" or fam in DERIVED_FAMILY_NAMES)
+                    and has_derived_section
+                )
+                else families
+            )
+            for art in live_f.get("artifacts") or []:
+                ark = str(art.get("silver_r2_key") or "")
+                if not ark:
+                    continue
+                if ark in staged_keys or ark in explicit_prune_keys:
+                    continue
+                if (
+                    not Path(ark).name.startswith("_")
+                    and (_base_unsharded_key(ark) or ark) in staged_base_keys
+                ):
+                    continue
+                live_obj = existing_objects.get(ark)
+                if live_obj is None:
+                    raise RuntimeError(
+                        f"--merge-live cannot carry forward missing live object: {ark}"
+                    )
+                verify_etag_and_size(
+                    key=ark,
+                    expected_size=int(art["parquet_bytes"])
+                    if art.get("parquet_bytes") is not None
+                    else None,
+                    actual_size=live_obj.size,
+                    expected_etag=live_obj.etag,
+                    actual_md5=str(art.get("parquet_md5") or ""),
+                )
+                f_entry = target_map.setdefault(
+                    fam,
+                    {"parquet_count": 0, "row_count": 0, "parquet_bytes": 0, "artifacts": []},
+                )
+                copied_art = dict(art)
+                f_entry["artifacts"].append(copied_art)
+                carried.append(ark)
+                if _needs_live_receipt_hydration(copied_art):
+                    hydrate_targets.append((str(fam), ark, copied_art))
+            if fam in target_map:
+                if "pipeline_stats" not in target_map[fam] and live_f.get("pipeline_stats"):
+                    target_map[fam]["pipeline_stats"] = live_f["pipeline_stats"]
+                live_runners = live_f.get("pipeline_stats_by_runner")
+                if isinstance(live_runners, Mapping) and live_runners:
+                    merged_runners = dict(live_runners)
+                    existing_runners = target_map[fam].get("pipeline_stats_by_runner")
+                    if isinstance(existing_runners, Mapping):
+                        merged_runners.update(existing_runners)
+                    target_map[fam]["pipeline_stats_by_runner"] = merged_runners
+
+    if hydrate_targets and client is not None and hasattr(client, "stream_verify_object"):
+
+        def _hydrate_one(
+            item: tuple[str, str, dict[str, Any]],
+        ) -> tuple[dict[str, Any], dict[str, Any] | None]:
+            fam_name, ark_key, art_ref = item
+            rec_key = str(art_ref.get("receipt_r2_key") or f"{ark_key}.sha256.json").strip()
+            rec_obj = existing_objects.get(rec_key) if existing_objects else None
+            if existing_objects and rec_obj is None:
+                return art_ref, None
+            res = client.stream_verify_object(
+                rec_key,
+                expected_size=rec_obj.size if rec_obj is not None else None,
+                expected_etag=rec_obj.etag if rec_obj is not None else None,
+                capture_max_bytes=LIVE_RECEIPT_CAPTURE_MAX_BYTES,
+            )
+            if res.body is None:
+                raise RuntimeError(
+                    f"Live receipt {rec_key} exceeded {LIVE_RECEIPT_CAPTURE_MAX_BYTES} byte "
+                    f"capture bound (size={res.size})."
+                )
+            loaded = json.loads(res.body.decode("utf-8"))
+            if not isinstance(loaded, dict):
+                raise ValueError(f"Live receipt {rec_key} is not a JSON object.")
+            rec_pq_sha = (
+                str(loaded.get("parquet_sha256") or loaded.get("sha256") or "").strip().lower()
+            )
+            art_pq_sha = str(art_ref.get("parquet_sha256") or "").strip().lower()
+            if rec_pq_sha and art_pq_sha and rec_pq_sha != art_pq_sha:
+                raise ValueError(
+                    f"Live receipt parquet_sha256 mismatch for {ark_key}: "
+                    f"receipt={rec_pq_sha} != catalog={art_pq_sha}"
+                )
+            lin = _extract_receipt_lineage_from_dict(
+                loaded,
+                silver_r2_key=ark_key,
+                family=fam_name,
+                bucket=bucket,
+                visibility=visibility,
+            )
+            return art_ref, lin
+
+        max_w = max(1, min(int(hydrate_workers), len(hydrate_targets)))
+        if max_w == 1:
+            hydrated_pairs = [_hydrate_one(t) for t in hydrate_targets]
+        else:
+            with ThreadPoolExecutor(max_workers=max_w) as pool:
+                hydrated_pairs = list(pool.map(_hydrate_one, hydrate_targets))
+        for art_ref, lin in hydrated_pairs:
+            if lin is None:
+                continue
+            _merge_hydrated_lineage_nondestructive(art_ref, lin)
+            if not art_ref.get("receipt_r2_key") and art_ref.get("silver_r2_key"):
+                art_ref["receipt_r2_key"] = f"{art_ref['silver_r2_key']}.sha256.json"
+            assert_no_private_leaks(art_ref, label=f"hydrated:{art_ref.get('silver_r2_key')}")
+            if visibility == "public" and _contains_silver_private(art_ref):
+                raise ValueError(
+                    f"Refusing public live hydration with silver_private leak: "
+                    f"{art_ref.get('silver_r2_key')}"
+                )
+
+    catalog["families"] = families
+    if has_derived_section or derived_families:
+        catalog["derived_families"] = derived_families
+    _recompute_catalog_totals(catalog)
+    return sorted(carried)
+
+
+def _verify_cluster_index_parquet(idx_pq: Path, *, family: str) -> None:
+    """Assert merged cluster index fits TABULAR_INDEX_ARROW_SCHEMA with unique keys and no leaks."""
+    schema = pq.read_schema(idx_pq)
+    if list(schema.names) != list(TABULAR_INDEX_ARROW_SCHEMA.names):
+        raise ValueError(
+            f"Merged cluster index schema mismatch for {family}: "
+            f"{list(schema.names)} != {list(TABULAR_INDEX_ARROW_SCHEMA.names)}"
+        )
+    df = pd.read_parquet(idx_pq)
+    if "silver_r2_key" in df.columns:
+        if df["silver_r2_key"].isna().any():
+            raise ValueError(f"Merged cluster index for {family} contains null silver_r2_key.")
+        keys = df["silver_r2_key"].astype(str).tolist()
+        if any(not k.strip() for k in keys) or len(keys) != len(set(keys)):
+            raise ValueError(f"Merged cluster index for {family} contains blank or duplicate keys.")
+    records = df.to_dict(orient="records")
+    assert_no_private_leaks(records, label=f"_{family}_cluster_index.parquet")
+    if _contains_silver_private(records):
+        raise ValueError(
+            f"Merged cluster index for {family} contains restricted silver_private reference."
+        )
+
+
+def _pick_family_readback_artifact(
+    artifacts: Sequence[dict[str, Any]],
+    *,
+    newly_uploaded_keys: set[str],
+) -> dict[str, Any] | None:
+    """Prefer a newly uploaded Parquet artifact when selecting per-family live readback sample."""
+    if not artifacts:
+        return None
+    for art in artifacts:
+        if str(art.get("silver_r2_key") or "") in newly_uploaded_keys:
+            return art
+    return artifacts[0]
+
+
+def _merge_live_cluster_indexes(
+    silver_v1_root: Path,
+    *,
+    client: R2Client,
+    existing_objects: dict[str, Any],
+    staged_keys: set[str],
+    staged_base_keys: set[str],
+    explicit_prune_keys: set[str],
+) -> list[str]:
+    """Preserve untouched cluster rows from live ``_<family>_cluster_index.parquet`` files."""
+    merged_families: list[str] = []
+    for family in ("tabular", "excel", "tar_bundle"):
+        fdir = silver_v1_root / family
+        if not is_safe_dir(fdir):
+            continue
+        idx_pq = fdir / f"_{family}_cluster_index.parquet"
+        idx_key = f"silver/v1/{family}/_{family}_cluster_index.parquet"
+        if idx_key not in existing_objects:
+            continue
+        parquets = safe_files(fdir, "*.parquet", recursive=False)
+        if idx_pq not in parquets:
+            if parquets:
+                raise ValueError(
+                    f"Cannot merge live cluster index for {family}: staged Parquets exist "
+                    f"and {idx_key} is live, but local {idx_pq.name} is missing."
+                )
+            continue
+        with tempfile.TemporaryDirectory() as td:
+            live_idx_path = Path(td) / idx_pq.name
+            live_obj = existing_objects[idx_key]
+            client.download_to_file(
+                idx_key,
+                live_idx_path,
+                expected_size=live_obj.size,
+                expected_etag=live_obj.etag,
+            )
+            live_df = pd.read_parquet(live_idx_path)
+        local_df = pd.read_parquet(idx_pq)
+        if "silver_r2_key" in live_df.columns:
+            live_keys = live_df["silver_r2_key"].astype(str)
+            superseded_in_idx = _compute_superseded_live_keys(
+                candidate_keys=live_keys.tolist(),
+                staged_keys=staged_keys,
+                staged_base_keys=staged_base_keys,
+            )
+            drop_keys = set(staged_keys) | set(superseded_in_idx) | set(explicit_prune_keys)
+            kept_live = live_df[~live_keys.isin(drop_keys)].copy()
+        else:
+            kept_live = live_df.iloc[0:0].copy()
+        if kept_live.empty:
+            _verify_cluster_index_parquet(idx_pq, family=family)
+            continue
+        combined = pd.concat([kept_live, local_df], ignore_index=True)
+        if "silver_r2_key" in combined.columns:
+            combined = combined.drop_duplicates(subset=["silver_r2_key"], keep="last")
+            combined = combined.sort_values("silver_r2_key", kind="mergesort").reset_index(
+                drop=True
+            )
+        combined = combined.reindex(columns=list(TABULAR_INDEX_COLUMNS))
+        bucket_name = getattr(client, "bucket", DEFAULT_RAW_BUCKET)
+        write_silver_parquet(
+            combined,
+            idx_pq,
+            expected_columns=TABULAR_INDEX_COLUMNS,
+            arrow_schema=TABULAR_INDEX_ARROW_SCHEMA,
+            source_urls=[f"r2://{bucket_name}/manifests/schema_catalog.parquet"],
+            entity_grain="voter_aggregate",
+            adapter_id=CLUSTER_INDEX_ADAPTER_ID,
+            parser_version=CLUSTER_INDEX_PARSER_VERSION,
+            silver_r2_key=idx_key,
+            extra_meta={
+                "family": family,
+                "cluster_count": int(len(combined)),
+                "source_r2_keys": ["manifests/schema_catalog.parquet"],
+            },
+        )
+        _verify_cluster_index_parquet(idx_pq, family=family)
+        merged_families.append(family)
+    return merged_families
