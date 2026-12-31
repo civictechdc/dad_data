@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "Inventory showing which counties, cities, and states have archived ballot records, election-results feeds, and official audit or canvass PDF reports in each election.",
-    "limitations": "Covers 42 U.S. states and D.C. where election archives have been ingested so far. Absence from this table means an archive has not been added yet, not that the election office published no public record."
+    "limitations": "Covers 41 U.S. states where election archives have been ingested so far. Absence from this table means an archive has not been added yet, not that the election office published no public record."
   },
   "schema": [
     {

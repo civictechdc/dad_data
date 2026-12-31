@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "How often ballots show a blank or too many marks in single-winner contests, by county, city or state. Each ballot counts once per eligible contest. For ranked-choice contests with labeled ranks, only the first choice counts.",
-    "limitations": "Archived cast vote records cover 38 U.S. states and D.C. from 2004 to 2026. The sample does not represent the nation. Official records, civic references and third-party mirrors stay in separate trust lanes. The totals exclude contests labeled for multiple seats because unused choices can look like blank votes. To screen for unlabeled exports that add several ranks together, the totals also exclude counts more than 10% above the official benchmark. Without a benchmark, the cutoff is 15% above the largest ballot count shared by at least three contests within 0.1%, when available. Files that list only candidate selections leave residual counts and rates empty."
+    "limitations": "Archived cast vote records cover 35 U.S. states from 2004 to 2026. The sample does not represent the nation. Official records, civic references and third-party mirrors stay in separate trust lanes. The totals exclude contests labeled for multiple seats because unused choices can look like blank votes. To screen for unlabeled exports that add several ranks together, the totals also exclude counts more than 10% above the official benchmark. Without a benchmark, the cutoff is 15% above the largest ballot count shared by at least three contests within 0.1%, when available. Files that list only candidate selections leave residual counts and rates empty."
   },
   "schema": [
     {

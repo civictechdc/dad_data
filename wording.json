@@ -188,7 +188,7 @@
     "description": "Ballot records show the count and share for each voting method, such as mail or early in-person voting.",
     "row_meaning": "One voting method in one place, for one year, type of election and kind of source.",
     "limitations": [
-      "Records from 38 states and D.C. include voting methods for some elections. They do not represent the whole country.",
+      "Records from 35 states include voting methods for some elections. They do not represent the whole country.",
       "Groups under 11 ballots are hidden, along with other counts or totals that could reveal them by subtraction. Visible counts may not add up to the total.",
       "We leave shares blank for totals below 100 ballots.",
       "We keep official county records, civic references and third-party mirrors separate. Never add their counts together. They can cover the same ballots."
@@ -200,7 +200,7 @@
     "description": "How often a ballot showed no choice or too many choices in eligible single-winner contests (multi-seat contests excluded). For ranked-choice contests with labeled ranks, only the first choice counts. Each contest on a ballot counts separately.",
     "row_meaning": "One county, city or state, for one year, type of election and kind of source.",
     "limitations": [
-      "Ballot records from 38 states and D.C. do not represent the whole country. Voters may choose to skip a race farther down the ballot. Mail voters may get no scanner warning about too many marks.",
+      "Ballot records from 35 states do not represent the whole country. Voters may choose to skip a race farther down the ballot. Mail voters may get no scanner warning about too many marks.",
       "We keep official county records, civic references and third-party mirrors separate. Never add their counts together. They can cover the same ballots.",
       "Some files list only candidate choices. Blank counts in those files mean we cannot tell how many contests voters skipped or over-marked. When the voting-method table hides a total for privacy, we also hide related counts, rates, benchmarks and agreement grades here.",
       "Check for incomplete records and differences from official vote totals. Unlabeled files that add ranks together are excluded when their ballot counts run more than 10% above official totals (or 15% above the common contest count without one). We flag rates or leave them blank when the counts disagree. For hidden totals, a false agreement flag protects privacy and does not indicate a mismatch."
@@ -354,7 +354,7 @@
     "description": "Election results show how many votes each type of contest received by mail, in person and by other methods.",
     "row_meaning": "One type of contest and voting method in one place, for one election and kind of source.",
     "limitations": [
-      "Covers 22 states where structured election-results feeds are archived, not the whole country. It includes unofficial election-night results.",
+      "Covers 20 states where structured election-results feeds are archived, not the whole country. It includes unofficial election-night results.",
       "Total votes sum across contests in each category rather than counting unique voters. One voter can cast votes in several contests.",
       "Complete reporting means every participating precinct reported results for each contest in this row. The election-night reporting flag does not show whether officials certified the results after the canvass.",
       "We keep official county records, civic references and third-party mirrors separate. Never add their counts together. They can cover the same votes."
@@ -1514,7 +1514,7 @@
     "description": "Find places with archived ballot records, election results or official reports on audits and the final count (the canvass).",
     "row_meaning": "One county, city or state for one type of election in one year.",
     "limitations": [
-      "Covers 42 U.S. states and D.C. where election archives have been indexed so far.",
+      "Covers 41 U.S. states where election archives have been indexed so far.",
       "Absence from this table means an archive has not been ingested yet, not that the election office published no public record.",
       "Official, civic/academic reference, and third-party ballot records appear here. Civic and academic records share a column with third-party copies. They may cover the same ballots.",
       "The election-night reporting flag shows whether all participating precincts reported results for every archived contest. It does not show whether officials certified the results after the canvass."
@@ -1526,7 +1526,7 @@
     "description": "Compare reported votes with ballot counts for the most widely voted race or across all races, and with turnout from the federal election survey. A ratio of 1 means the two counts agree.",
     "row_meaning": "One kind of contest in a county, city or state for one election date, election type and kind of source.",
     "limitations": [
-      "The archive covers some elections in 22 states and includes unofficial election-night results. Never add rows across sources or contest types. They can cover the same ballots.",
+      "The archive covers some elections in 20 states and includes unofficial election-night results. Never add rows across sources or contest types. They can cover the same ballots.",
       "We compare one candidate race with the top race or survey turnout only for a general election with one known date. We leave comparisons blank when voting methods could cover different races or when ballot totals are hidden for privacy.",
       "Equal numbers of contests do not prove the races match. A voter can skip a race, and ballot records can cover only part of an election. A gap above 5% calls for review.",
       "North Carolina adds small random changes to precinct reports to protect voters. The flag alone cannot explain a particular gap."

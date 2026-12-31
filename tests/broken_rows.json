@@ -109,6 +109,9 @@
   "mail_lifecycle_funnel_7state.arrivals_only_grow": [
     {"row": {"arrival_share_by_t7": 0.4, "arrival_share_by_t3": 0.7, "arrival_share_by_t1": 0.9, "arrival_share_by_t0": 1}, "wrong": {"arrival_share_by_t7": 0.95, "arrival_share_by_t1": 0.5, "arrival_share_by_t0": 0.8}}
   ],
+  "mail_lifecycle_funnel_7state.ballot_level_panel_k11_clean": [
+    {"row": {"source_granularity": "ballot_level_panel", "stage_1_requested": 100, "stage_2_issued": 100, "stage_3_mailed": 100, "stage_4_returned": 80, "stage_5_flagged_defect": 15, "stage_6_cured_or_substituted": 12, "stage_6a_cured_accepted": 12, "stage_6b_substituted_in_person": 0, "stage_7_counted": 68, "stage_8_rejected_total": 12, "attrition_undeliverable": 0, "attrition_spoiled_or_cancelled": 0, "attrition_unreturned_outstanding": 20, "rej_postal_late": 12, "rej_signature_mismatch": 0, "rej_signature_missing": 0, "rej_envelope_objective": 0, "rej_other_admin": 0, "arrival_curve_n": 80, "arrival_share_by_t7": 0.25, "arrival_share_by_t3": 0.5, "arrival_share_by_t1": 0.75, "arrival_share_by_t0": 0.75, "arrival_share_post_t0": 0.25}, "wrong": {"stage_4_returned": 5, "stage_8_rejected_total": 3, "rej_postal_late": 2, "arrival_curve_n": 9, "arrival_share_post_t0": 0.0125}}
+  ],
   "mail_lifecycle_funnel_7state.counted_rate_of_returned:fits_counts": [
     {"row": {"stage_4_returned": 1, "stage_7_counted": 1, "counted_rate_of_returned": 1.0}, "wrong": {"stage_4_returned": 3, "stage_7_counted": -1, "counted_rate_of_returned": 2.0}}
   ],
@@ -159,6 +162,9 @@
   ],
   "mart_1_turnout_residual_votes.mart1-medsl-blanks-folded-ratio-masked": [
     {"row": {"eavs_vs_medsl_county_ratio": null, "medsl_blanks_folded_into_other_flag": true}, "wrong": {"eavs_vs_medsl_county_ratio": 0.0, "medsl_blanks_folded_into_other_flag": null}}
+  ],
+  "mart_1_turnout_residual_votes.mart1-missing-turnout-no-full-coverage": [
+    {"row": {"eavs_turnout_tot": null, "eavs_turnout_all_zero_flag": false, "eavs_turnout_jurisdiction_coverage_share": null, "eavs_turnout_rate_coverage_share": null, "eavs_turnout_rate_cvap_coverage_share": null}, "wrong": {"eavs_turnout_jurisdiction_coverage_share": 1.0, "eavs_turnout_rate_coverage_share": 1.0, "eavs_turnout_rate_cvap_coverage_share": 1.0}}
   ],
   "mart_1_turnout_residual_votes.mart1-pre2020-ungated-flag": [
     {"row": {"Year": 2020, "eavs_is_pre2020_ungated_sum": false}, "wrong": {"Year": -1, "eavs_is_pre2020_ungated_sum": true}}

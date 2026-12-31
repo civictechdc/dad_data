@@ -91,6 +91,16 @@ TABLES = {
                  question_group, sum(questions) AS questions FROM right_rows GROUP BY ALL""",
         ],
     ),
+    "ut_nvra_panel_cohorts.ut_no_single_suppressed_county_month": (
+        """SELECT 2026 AS "Year", 'UT' AS "State_Abbr", '49003' AS county_fips_2022,
+           '2026-02-01' AS snapshot_date, true AS k_suppressed FROM range(2)""",
+        [
+            """SELECT 2026 AS "Year", 'UT' AS "State_Abbr", '49003' AS county_fips_2022,
+               '2026-02-01' AS snapshot_date, true AS k_suppressed
+               UNION ALL
+               SELECT 2026, 'UT', '49003', '2026-02-01', false"""
+        ],
+    ),
     "verified_voting_dre_audit_2024_state.adds_up_jurisdictions": (
         """SELECT 2024 AS "Year", 'WY' AS "State_Abbr", 2 AS eavs_jurisdictions""",
         ["SELECT * REPLACE (3 AS eavs_jurisdictions) FROM right_rows"],

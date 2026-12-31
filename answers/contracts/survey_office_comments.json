@@ -61,7 +61,7 @@
           "name": "eavs_row_id",
           "logicalType": "string",
           "physicalType": "Utf8",
-          "description": "The office's row in the survey table. Empty for Wisconsin's wards in 2012, since the table has whole towns, and for a few offices that have no row or that we can't match."
+          "description": "The office's row in the survey table. Wisconsin's 2012 ward comments link to their parent town row by county and name (avoiding colliding 5-digit ward suffixes). Empty for a few offices that have no row or that we can't match."
         },
         {
           "name": "place_id",
@@ -145,9 +145,9 @@
         {
           "id": "offices_are_found",
           "type": "sql",
-          "query": "SELECT COUNT(*) FROM (SELECT \"Year\", \"State_Abbr\", count(*) AS comments, count(eavs_row_id) AS with_a_row FROM ${object} WHERE NOT (\"Year\" = 2012 AND \"State_Abbr\" = 'WI') GROUP BY \"Year\", \"State_Abbr\" HAVING count(*) > 100 AND 2 * count(eavs_row_id) < count(*)) AS wrong_rows",
+          "query": "SELECT COUNT(*) FROM (SELECT \"Year\", \"State_Abbr\", count(*) AS comments, count(eavs_row_id) AS with_a_row FROM ${object} GROUP BY \"Year\", \"State_Abbr\" HAVING count(*) > 100 AND 2 * count(eavs_row_id) < count(*)) AS wrong_rows",
           "mustBe": 0,
-          "description": "In each state and year, most comments belong to an office in the survey table. Wisconsin's wards of 2012 are the exception.",
+          "description": "In each state and year, most comments belong to an office in the survey table.",
           "customProperties": [
             {
               "vendor": "ddk",

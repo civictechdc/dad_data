@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "Ballot counts and shares by voting method from archived cast vote records, with small counts and companion cells hidden to protect voter privacy.",
-    "limitations": "Covers 38 U.S. states and D.C. across 2004 to 2026 where cast vote records include voting-method fields. We hide counts of 1 to 10 ballots and any other counts or totals that could reveal them by subtraction. We leave shares empty when the total is below 100."
+    "limitations": "Covers 35 U.S. states across 2004 to 2026 where cast vote records include voting-method fields. We hide counts of 1 to 10 ballots and any other counts or totals that could reveal them by subtraction. We leave shares empty when the total is below 100."
   },
   "schema": [
     {

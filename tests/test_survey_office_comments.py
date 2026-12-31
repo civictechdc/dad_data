@@ -29,7 +29,11 @@ def table(*comments: tuple, moved: tuple = ()) -> duckdb.DuckDBPyConnection:
         CREATE TABLE survey_comment_topics AS SELECT * FROM read_csv('{ASSETS / "survey_comment_topics.csv"}');
         CREATE TABLE dim_state AS SELECT * FROM (VALUES ('CA', '06'), ('PR', '72'), ('WI', '55')) s ("State_Abbr", state_fips);
         CREATE TABLE jurisdictions AS SELECT split_part(id, '|', 1)::BIGINT AS "Year", split_part(id, '|', 2) AS "State_Abbr",
-          split_part(id, '|', 4) AS "Jurisdiction_Name", id AS eavs_row_id, split_part(id, '|', 3) AS canonical_geo_id
+          split_part(id, '|', 4) AS "Jurisdiction_Name", id AS eavs_row_id, split_part(id, '|', 3) AS canonical_geo_id,
+          CASE WHEN split_part(id, '|', 2) = 'WI' AND split_part(id, '|', 4) LIKE '% - ADAMS COUNTY' THEN '55001'
+               WHEN split_part(id, '|', 2) = 'WI' AND split_part(id, '|', 4) LIKE '% - ASHLAND COUNTY' THEN '55003'
+               WHEN split_part(id, '|', 2) = 'WI' AND split_part(id, '|', 4) LIKE '% - MULTIPLE COUNTIES' THEN NULL
+               END AS county_fips_2022
           FROM (SELECT unnest(['2018|CA|0608100000|SAN MATEO COUNTY|1', '2018|CA|608300000|SANTA BARBARA COUNTY|1',
             '2018|CA|NA|SAN MATEO COUNTY|1',
             '2010|WI|NA|ADAMS COUNTY|1', '2010|WI|NA|DANE COUNTY|1', '2012|WI|00100|CITY OF ABBOTSFORD|1',

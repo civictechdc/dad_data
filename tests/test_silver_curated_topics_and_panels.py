@@ -528,13 +528,14 @@ def test_me_and_ut_panel_cohorts_zero_double_counting_and_fail_closed_masking() 
         ("snapshot_trajectory", "ALL_PARTIES_UNSPLIT", 5000, False),
     ]
 
-    # 3. Companion UT table enforces overlap guard and masks k_suppressed=true to NULL!
+    # 3. Companion UT table enforces overlap guard and masks both the primary suppressed row and its
+    # complementary sibling in a 2-cell county-month so Utah's published monthly total cannot reveal 5!
     ut_cohorts = con.execute(
         f"SELECT removal_reason, panel_removal_records, k_suppressed FROM ({_answer_sql('ut_nvra_panel_cohorts')}) ORDER BY 1"
     ).fetchall()
     assert ut_cohorts == [
         ("voters_removed_private", None, True),
-        ("voters_removed_public", 150, False),
+        ("voters_removed_public", None, True),
     ]
 
     # 4. Companion Washoe cure/transit/uocava table masks k_suppressed=true to NULL!

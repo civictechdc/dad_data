@@ -170,10 +170,11 @@ def test_refspec_authorities_preserve_the_existing_removal_fields():
     assert authorities[name]["fields"] == fields
     assert all(c["conceptKind"] == "attribute" and c["fields"] for c in authorities.values())
     assert SETTINGS["peers"]["refspec"]["id"] == "urn:refspec:catalog:public"
-    assert [
-        (link["table"], link["column"], link["to"], link["to_column"])
-        for link in SETTINGS["peers"]["refspec"]["links"]
-    ] == [("courtlistener_purcell_citations", "court_id", "courtlistener-courts", "court_id")]
+    ref = SETTINGS["peers"]["refspec"]["links"]
+    assert [(x["table"], x["column"], x["to"], x["to_column"]) for x in ref] == [
+        ("courtlistener_purcell_citations", "court_id", "courtlistener-courts", "court_id"),
+        ("bridge_county_2020_2022", "county_fips_2020", "county-succession", "county_fips"),
+    ]
 
 
 def test_a_replaced_name_is_written_nowhere_else():
@@ -572,11 +573,12 @@ def test_a_table_that_no_link_reaches_is_named():
     assert catalog_links.unlinked_tables(descriptor) == everything
     assert catalog_links.connect_tables(descriptor, SETTINGS, PINS) == []
     peer_links = sum("catalog" in item["target"] for item in descriptor["relationships"])
-    assert (len(descriptor["relationships"]) - peer_links, peer_links) == (23, 8)
+    assert (len(descriptor["relationships"]) - peer_links, peer_links) == (23, 9)
     first = json.dumps(descriptor)
     assert catalog_links.connect_tables(descriptor, SETTINGS, PINS) == []
     assert json.dumps(descriptor) == first
     assert catalog_links.connect_tables(linked_tables(), SETTINGS | {"peers": {}}, {}) == [
+        "bridge-county-2020-2022",
         "courtlistener-purcell-citations",
         "irs-990-funder-filings-summary",
         "purcell-litigation-cases",
@@ -601,12 +603,13 @@ def test_a_link_to_another_catalog_is_made_again_for_each_release():
             "congressional-tech",
         }
         assert [
-            (link["target"]["catalog"], link["source"]["dataset"], link["target"]["dataset"])
-            for link in descriptor["relationships"]
+            (x["target"]["catalog"], x["source"]["dataset"], x["target"]["dataset"])
+            for x in descriptor["relationships"]
         ] == [
             ("spicyentities", "irs-990-election-grants-2021-2025", "entity-identifiers"),
             ("spicyentities", "irs-990-funder-filings-summary", "entity-identifiers"),
             ("refspec", "courtlistener-purcell-citations", "courtlistener-courts"),
+            ("refspec", "bridge-county-2020-2022", "county-succession"),
             ("spicygov", "irs-990-election-grants-2021-2025", "irs-eo-bmf"),
             ("spicygov", "irs-990-funder-filings-summary", "irs-eo-bmf"),
             ("spicygov", "purcell-litigation-cases", "scdb-cases"),
@@ -632,16 +635,13 @@ def test_a_release_keeps_the_links_to_another_catalog_that_it_does_not_make():
     descriptor["relationships"] = [recipient]
     for _ in range(2):  # the next release finds ours too, and makes them again
         assert catalog_links.connect_tables(descriptor, SETTINGS, PINS) == []
+        rel = [x for x in descriptor["relationships"] if "catalog" in x["target"]]
         columns = [
-            (
-                link["target"]["catalog"],
-                link["source"]["dataset"],
-                link["source"]["paths"][0][0]["field"],
-            )
-            for link in descriptor["relationships"]
-            if "catalog" in link["target"]
+            (x["target"]["catalog"], x["source"]["dataset"], x["source"]["paths"][0][0]["field"])
+            for x in rel
         ]
         assert sorted(columns) == [
+            ("refspec", "bridge-county-2020-2022", "county_fips_2020"),
             ("refspec", "courtlistener-purcell-citations", "court_id"),
             ("spicyentities", grants, "funder_ein"),
             ("spicyentities", grants, "recipient_ein"),
@@ -846,8 +846,9 @@ def test_configured_peers_declare_verified_coordinates_and_spicygov_links():
             "https://congressional-data.spicygov.ai/ddk-catalogs/congressional-tech/current.json",
         ),
     }
-    assert [link["to"] for link in SETTINGS["peers"]["refspec"]["links"]] == [
-        "courtlistener-courts"
+    assert [x["to"] for x in SETTINGS["peers"]["refspec"]["links"]] == [
+        "courtlistener-courts",
+        "county-succession",
     ]
     assert SETTINGS["peers"]["congressional-tech"]["links"] == []
     descriptor = linked_tables()

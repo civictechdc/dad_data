@@ -43,7 +43,9 @@ WITH offices AS (
   JOIN dim_state s ON s."State_Abbr" = l."State_Abbr"
 )
 SELECT n.canonical_geo_id, n."State_Abbr", n.name AS "Jurisdiction_Name", place_name(n.name) AS normalized_muni_name,
-       n.fips AS fips_10_digit,
+       CASE WHEN regexp_like(n.fips, '^\d{10}$') THEN n.fips
+            WHEN regexp_like(n.canonical_geo_id, '^\d{10}$') THEN n.canonical_geo_id
+            ELSE n.fips END AS fips_10_digit,
        CASE WHEN n.geo_resolution <> 'municipality_single_county' THEN NULL
             WHEN regexp_like(n.fips, '^\d{10}$') AND left(n.fips, 2) = n.state_fips AND left(n.fips, 5) <> '23099' AND right(n.fips, 5) <> '00000' THEN n.fips
             WHEN regexp_like(n.canonical_geo_id, '^\d{10}$') AND left(n.canonical_geo_id, 2) = n.state_fips
