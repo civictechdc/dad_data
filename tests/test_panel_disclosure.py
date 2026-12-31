@@ -35,7 +35,8 @@ def test_county_month_hides_enough_positive_mass(engine: str, tmp_path: Path) ->
         ([None, 11, 40], [40]),  # A lone mask still needs a companion.
         ([None, 2, 11, 40], [40]),
         ([1, 10, 0, 11], []),
-        ([5, 7, 11, 40], [11, 40]),
+        ([5, 7, 11, 40], [40]),  # A visible 11 rules out a hidden companion of 11.
+        ([5, 7, 15, 40], [15, 40]),
         ([11, 40], [11, 40]),
     ]
     rows = [
@@ -80,6 +81,45 @@ def test_county_month_hides_enough_positive_mass(engine: str, tmp_path: Path) ->
             if None not in counts:
                 residual = sum(counts) - sum(visible)
                 assert residual - len(hidden) + 1 >= 11
+
+
+def test_ut_export_and_answer_hide_both_tied_companions(tmp_path: Path) -> None:
+    # The other county and month keep the reason totals safe (2 + 10).
+    # An isolated county-month would pool the reasons into one rollover row.
+    path = tmp_path / "removals.parquet"
+    rows = [
+        {
+            "state_abbr": "UT",
+            "election_year": 2026,
+            "county_fips_2022": county,
+            "snapshot_date": snapshot,
+            "removal_reason": reason,
+        }
+        for i, county in enumerate(("49001", "49003"))
+        for j, snapshot in enumerate(("2026-01-01", "2026-02-01"))
+        for reason, n in {"a": 11, "b": 11, "c": 2 if i == j else 10, "d": 40}.items()
+        for _ in range(n)
+    ]
+    pq.write_table(pa.Table.from_pylist(rows), path)
+    (artifact,) = export_ut_nvra_incremental_rollups(path, tmp_path).artifacts
+    with duckdb.connect() as con:
+        con.read_parquet(str(artifact.output_path)).create_view("exported")
+        con.execute("""
+            CREATE VIEW ut_nvra_panel_k11_rollup AS
+            SELECT * RENAME (election_year AS "Year", state_abbr AS "State_Abbr") FROM exported
+        """)
+        con.execute(f"CREATE VIEW cohorts AS {_duck_answer_sql(UT)}")
+        for table in ("exported", "cohorts"):
+            assert con.sql(f"""
+                SELECT removal_reason, panel_removal_records, k_suppressed, suppression_kind
+                FROM {table} WHERE county_fips_2022 = '49001' AND snapshot_date = '2026-01-01'
+                ORDER BY removal_reason
+            """).fetchall() == [
+                ("a", None, True, "k11_suppressed"),
+                ("b", None, True, "k11_suppressed"),
+                ("c", None, True, "k11_suppressed"),
+                ("d", 40, False, "none"),
+            ]
 
 
 def test_ut_rollover_is_a_nullable_date_in_the_mirror_and_answer(tmp_path: Path) -> None:

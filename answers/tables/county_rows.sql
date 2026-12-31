@@ -3,14 +3,14 @@ SELECT j.eavs_row_id, j."Year", j."State_Abbr", j.county_fips_2022, nullif(trim(
        code(j.geo_resolution) AS geo_resolution,
        length(j."FIPSCode") = 10 AND right(j."FIPSCode", 5) <> '00000' AS has_town_code,
        t.any_error IS TRUE AS any_error,
-       t.registration_error IS TRUE AS registration_error, j.regist_tot_jump_flag, j.regist_tot AS regist_tot_filed,
+       t.registration_error IS TRUE AS registration_error, j.regist_tot_jump_flag, j.regist_tot_filed,
        j.voters, j.workers_are_minimum, j.wrong_answer,
        {each number in timeseries: unless(regexp_like('$c', j.wrong_county), j.$c) AS $c}
 FROM (
-  -- Count the same offices for ballots and registration as state_rows.
+  -- Measure the excluded share against filed registration. Ballots remain valid.
   SELECT * REPLACE (unless(registration_conflict, regist_tot) AS regist_tot,
-                    unless(registration_conflict, regist_actv) AS regist_actv,
-                    unless(registration_conflict, turnout_tot) AS turnout_tot)
+                    unless(registration_conflict, regist_actv) AS regist_actv),
+         regist_tot AS regist_tot_filed
   FROM jurisdictions
 ) j
 LEFT JOIN office_errors t ON t."Year" = j."Year" AND t."State_Abbr" = j."State_Abbr"

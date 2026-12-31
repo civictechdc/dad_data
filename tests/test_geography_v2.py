@@ -3,6 +3,7 @@
 import duckdb
 import pytest
 from test_answer_tables import _duck_answer_sql, add_functions, answer_sql, answer_tables
+from test_rates import NO_ERRORS
 
 import answers
 
@@ -240,11 +241,39 @@ def test_active_registration_conflict_stays_filed_but_out_of_town_and_state_coun
         assert con.sql(
             f"SELECT eavs_regist_actv, eavs_regist_tot, eavs_turnout_tot FROM ({query}) ORDER BY canonical_geo_id"
         ).fetchall() == [(None, None, 4000), (50000, 50000, 30000)]
-        # Excluding ballots only from the state would let its counties exceed it.
+        # Both totals keep all ballots. Only the rate needs matched offices.
         for table in ("county_rows", "state_rows"):
             assert con.execute(
                 f"SELECT sum(regist_actv), sum(regist_tot), sum(turnout_tot) FROM ({answer_sql(table)})"
-            ).fetchone() == (50000, 50000, 30000)
+            ).fetchone() == (50000, 50000, 34000)
         assert con.execute(
             "SELECT turnout_tot, regist_tot, turnout_rate FROM state_totals"
-        ).fetchone() == (30000, 50000, pytest.approx(0.6))
+        ).fetchone() == (34000, 50000, pytest.approx(30000 / 50000))
+
+
+def test_excluded_county_share_uses_registration_as_filed_before_masking() -> None:
+    with answer_tables(
+        [
+            {"place": "0100100001", "regist_tot": 15000, "regist_actv": 15001, "turnout_tot": 8000},
+            {
+                "place": "0100100002",
+                "regist_tot": 85000,
+                "regist_actv": 80000,
+                "turnout_tot": 50000,
+            },
+        ]
+    ) as con:
+        add_functions(con, "code", "weight", "partly_reported", "provisional_outcomes")
+        con.execute(NO_ERRORS)
+        con.execute("""
+            ALTER TABLE office_errors ADD COLUMN any_error BOOLEAN;
+            INSERT INTO office_errors ("Year", "State_Abbr", canonical_geo_id, any_error, registration_error)
+            VALUES (2022, 'AL', '0100100001', true, true);
+            ALTER TABLE split_cities ADD COLUMN total_is_off BOOLEAN;
+            CREATE TABLE ct_county_shares (county_fips_2022 VARCHAR, county_fips_2020 VARCHAR, counties INT);
+            UPDATE jurisdictions SET county_fips_2022 = '01001', geo_resolution = 'municipality_single_county';
+        """)
+        con.execute(f"CREATE TABLE county_rows AS {answer_sql('county_rows')}")
+        assert con.sql(f"""
+            SELECT excluded_share, eavs_regist_tot FROM ({_duck_answer_sql("county_totals")})
+        """).fetchall() == [(pytest.approx(0.15), 85000)]

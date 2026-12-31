@@ -421,8 +421,8 @@ def _build_enr_rollup(
                 "precincts_reported": int(r[14]) if r[14] is not None else None,
                 ENR_ALL_PRECINCTS_REPORTED_COL: bool(r[15]),
                 "source_r2_key_count": int(r[16]),
-                "n_contests_all_methods": r[17],
-                "top_contest_votes": r[18],
+                "n_contests_all_methods": int(r[17]) if r[17] is not None else None,
+                "top_contest_votes": int(r[18]) if r[18] is not None else None,
             }
             for r in enr_rows
         ],

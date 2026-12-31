@@ -18,9 +18,11 @@ WITH base AS (
   FROM base
   WINDOW cohort AS (PARTITION BY "Year", "State_Abbr", county_fips_2022, snapshot_date)
 ), protected AS (
-  -- Hide every tie so the visible rows cannot identify a companion by its order.
+  -- Hide every tie. With raw hidden counts, a visible 11 would prove that
+  -- no hidden companion reached 11, even when the residual is large enough.
   SELECT *, hidden OR (records = smallest_visible
-                       AND (n_hidden = 1 OR (excess + 1 < 11) IS TRUE)) AS hide
+                       AND (n_hidden = 1 OR (excess + 1 < 11) IS TRUE
+                            OR (excess IS NOT NULL AND smallest_visible = 11))) AS hide
   FROM cohorts
 )
 SELECT "Year", "State_Abbr", county_fips_2022, snapshot_date,
