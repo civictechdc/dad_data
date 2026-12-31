@@ -11,7 +11,7 @@ import pandas as pd
 from r2_silver_intake.cli._archive_pdf_ocr_checkpoint import safe_str_field
 from r2_silver_intake.cli._pdf_ocr_checkpoint import ResumeKey, make_resume_key
 from r2_silver_intake.cli._ring0_clearance import public_raw_denial
-from r2_silver_intake.cli._source_keys import InvalidSourceKey, source_id
+from r2_silver_intake.cli._source_keys import InvalidSourceKey, is_non_bucket_url, source_id
 from r2_silver_intake.intake.adapters.pdf_integrity import is_multipart_pdf_key
 from r2_silver_intake.intake.oracle import lookup_mirror_quarantine_or_remap
 
@@ -42,9 +42,13 @@ def public_ocr_denials(
             denied[key] = "prior_pii_flagged"
         elif reason := public_raw_denial(key, row, source_catalog=source_catalog):
             denied[key] = reason
+        elif is_non_bucket_url(key):
+            denied[key] = "quarantine_unreviewed"
     for key in unchecked:
         if reason := public_raw_denial(key, source_catalog=source_catalog):
             denied[key] = reason
+        elif is_non_bucket_url(key):
+            denied[key] = "quarantine_unreviewed"
     if parts:
         part_denials: dict[str, str] = {}
         for parent, members in parts.items():
@@ -95,7 +99,13 @@ def select_ocr_candidates(
         if key and (include_all_pdfs or (pd.notna(needs_ocr) and needs_ocr)):
             eligible.setdefault(key, row)
 
-    blocked_extra = extra_quarantine or {}
+    blocked_extra: dict[str, str] = {}
+    for raw_k, reason in (extra_quarantine or {}).items():
+        blocked_extra[raw_k] = str(reason)
+        try:
+            blocked_extra[source_id(raw_k)] = str(reason)
+        except InvalidSourceKey:
+            pass
     candidates: list[dict[str, Any]] = []
     for rk in sorted(eligible.keys() | set(prior_keys)):
         if rk in denied:
@@ -110,8 +120,13 @@ def select_ocr_candidates(
         if remap and remap.remap_route and remap.remap_route not in _PDF_REMAP_ROUTES:
             denied[rk] = f"remapped_non_pdf_route:{remap.remap_route}"
             continue
-        if rk in blocked_extra:
-            reason = str(blocked_extra[rk])
+        try:
+            rk_id = source_id(rk)
+        except InvalidSourceKey:
+            denied[rk] = "quarantine_unreviewed"
+            continue
+        if rk in blocked_extra or rk_id in blocked_extra:
+            reason = blocked_extra.get(rk) or blocked_extra[rk_id]
             if remap is None or any(tok in reason.lower() for tok in _HARD_REMAP_BLOCK_TOKENS):
                 denied[rk] = reason
                 continue

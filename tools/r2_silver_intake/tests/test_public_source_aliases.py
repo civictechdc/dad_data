@@ -18,14 +18,18 @@ from test_publish_dry_run_merge import _ReadOnlyMockR2Client
 
 from r2_silver_intake.cli._audit_context import _contains_silver_private
 from r2_silver_intake.cli._h1_enclave import _evaluate_one_enclave_artifact
+from r2_silver_intake.cli._h1_lineage import _extract_lineage_provenance
 from r2_silver_intake.cli._h1_pre_normalized import _evaluate_one_pre_normalized
+from r2_silver_intake.cli._h1_sources import _extract_r2_key_from_url
 from r2_silver_intake.cli._pdf_ocr_selection import public_ocr_denials, select_ocr_candidates
 from r2_silver_intake.cli._release_clearance import carry_forward_denial, incomplete_keys
+from r2_silver_intake.cli._release_common import PRE_NORMALIZED_SCHEMA_VERSION
 from r2_silver_intake.cli._release_lineage import (
     _extract_receipt_lineage_from_dict,
     _hydrate_carried_forward_lineage_entries,
 )
 from r2_silver_intake.cli._release_merge import _propagate_exclusions, prepare_live_carry_forward
+from r2_silver_intake.cli._release_provenance import _validate_pre_normalized_payload
 from r2_silver_intake.cli._ring0_clearance import (
     catalog_by_key,
     promotion_block,
@@ -36,6 +40,7 @@ from r2_silver_intake.cli._ring0_clearance import (
 )
 from r2_silver_intake.cli._source_keys import InvalidSourceKey, canonical_source_key
 from r2_silver_intake.cli.audit_silver_outputs import audit_silver_directory
+from r2_silver_intake.cli.normalize_r2_archive_pdfs_ocr import _materialize_parent_object
 from r2_silver_intake.cli.private_silver_promotion import (
     ParquetInspection,
     evaluate_private_silver_artifact,
@@ -339,8 +344,8 @@ def test_finding3_dotdot_traversal_leaving_private_or_ring1_fails_closed(key: st
     with pytest.raises(InvalidSourceKey):
         canonical_source_key(key)
     assert not classify_raw_object_disposition(key).allow_public_silver
-    assert public_raw_denial(key) == HELD
-    assert public_denial(key) == HELD
+    assert public_raw_denial(key) in {HELD, RING1}
+    assert public_denial(key) in {HELD, RING1}
 
 
 def test_finding3_percent_encoded_silver_private_detected_everywhere() -> None:
@@ -540,3 +545,300 @@ def test_finding6_malformed_source_id_callers_fail_closed_without_crash(tmp_path
     )
     assert priv_res["disposition"] == "hold_explicit_review"
     assert priv_res["reason"] == HELD
+
+
+# ---------------------------------------------------------------------------
+# Regression tests for R3 blind review blockers (B1-B5) & secondary hardening (S1-S5)
+# ---------------------------------------------------------------------------
+
+
+def _pre_norm_doc(entry_overrides: dict[str, Any]) -> dict[str, Any]:
+    base_entry: dict[str, Any] = {
+        "r2_key": (
+            "companions-cache/eavs_big_harvests/w5/nc_voter_roll_county_demo_agg_public_k11.parquet"
+        ),
+        "source_group": "w5",
+        "license_class": "public_domain_state",
+        "adapter_id": "pre_normalized_parquet",
+        "parser_version": "pre_normalized.v1",
+        "source_urls": ["https://eac.gov/eavs/2024.csv"],
+        "raw_r2_keys": ["raw/fetched-tier-bc/nc_sbe/ncvoter_statewide.zip"],
+        "row_count": 100,
+        "col_count": 3,
+        "columns": ["county", "year", "voter_count"],
+        "parquet_bytes": 4096,
+        "parquet_sha256": "a" * 64,
+        "parquet_md5": "a" * 32,
+        "disclosure_k_min_verified": 11,
+    }
+    base_entry.update(entry_overrides)
+    return {"schema_version": PRE_NORMALIZED_SCHEMA_VERSION, "entries": [base_entry]}
+
+
+def test_b1_pre_normalized_payload_allows_k11_summary_but_blocks_bad_sources() -> None:
+    # Legitimate pre-aggregated k>=11 public summary passes validation.
+    validated = _validate_pre_normalized_payload(_pre_norm_doc({}))
+    assert validated["summary"]["admitted_count"] == 1
+
+    # Hard-blocked raw_r2_keys on a pre-agg summary STILL fail closed.
+    with pytest.raises(ValueError, match="clearance"):
+        _validate_pre_normalized_payload(_pre_norm_doc({"raw_r2_keys": ["raw/tx/poll_book.csv"]}))
+
+    # Hard-blocked non-pre-agg r2_key STILL fails closed.
+    with pytest.raises(ValueError, match="clearance"):
+        _validate_pre_normalized_payload(
+            _pre_norm_doc(
+                {"r2_key": "companions-cache/eavs_big_harvests/w5/ny_socrata_filers.parquet"}
+            )
+        )
+
+    # Ring-1 permanent prefix STILL fails closed even with a _public_k11.parquet suffix.
+    with pytest.raises(ValueError, match="clearance"):
+        _validate_pre_normalized_payload(
+            _pre_norm_doc(
+                {"r2_key": "raw/fetched-tier-bc/d6_voter_panel/summary_public_k11.parquet"}
+            )
+        )
+
+    # Percent/NFKC-encoded silver_private in pre-normalized payload STILL fails closed.
+    with pytest.raises(ValueError, match="silver_private|clearance"):
+        _validate_pre_normalized_payload(_pre_norm_doc({"r2_key": "silver\uff3fprivate/a.parquet"}))
+    with pytest.raises(ValueError, match="silver_private|clearance"):
+        _validate_pre_normalized_payload(
+            _pre_norm_doc({"source_urls": ["https://example.org/silver%5Fprivate/v1/a.parquet"]})
+        )
+
+
+@pytest.mark.parametrize(
+    "bad_url",
+    [
+        "https://example.com/raw/fetched-tier-bc/tier1_pa/mail_ballots/x.pdf",
+        "https%3A%2F%2Fexample.com/raw/fetched-tier-bc/tier1_pa/mail_ballots/x.pdf",
+        "gs://fetched-tier-bc/tier1_pa/mail_ballots/x.pdf",
+        "ftp://fetched-tier-bc/tier1_pa/mail_ballots/x.pdf",
+    ],
+)
+def test_b2_non_bucket_and_encoded_scheme_urls_never_fail_open(bad_url: str) -> None:
+    assert classify_raw_object_disposition(bad_url).disposition == RING1
+    assert public_raw_denial(bad_url) == RING1
+    assert public_denial(bad_url) == RING1
+    assert promotion_block(bad_url, {"license_class": "public_domain_state"}) == RING1
+    assert public_ocr_denials([_row(bad_url)]) == {bad_url: RING1}
+    assert carry_forward_denial(
+        {"raw_r2_keys": [], "source_urls": [bad_url]}, None, None, source_catalog=None
+    )
+
+
+def test_b2_url_catalog_holds_and_ocr_reject_non_bucket_urls() -> None:
+    held_catalog = catalog_by_key([{"r2_key": CLEAN, "allow_public_silver": False}])
+    for url in (
+        f"https://example.com/{CLEAN}",
+        f"https%3A%2F%2Fexample.com/{CLEAN}",
+        f"https://example.com/dad-raw/{CLEAN}",
+    ):
+        assert public_raw_denial(url, source_catalog=held_catalog) == HELD
+        assert public_ocr_denials([_row(url)], source_catalog=held_catalog) == {url: HELD}
+    # Even a clean web URL cannot pass as an OCR R2 key.
+    clean_url = "https://example.org/county/counts.pdf"
+    assert public_ocr_denials([_row(clean_url)]) == {clean_url: HELD}
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        {"raw_r2_keys": [CLEAN], "source_url": "https://example.org/pa/2024_Deficiency_List.pdf"},
+        {"raw_r2_keys": [CLEAN], "url": "https://example.org/pa/2024_Deficiency_List.pdf"},
+        {
+            "raw_r2_keys": [CLEAN],
+            "raw_sha256": {"https://example.org/pa/2024_Deficiency_List.pdf": "a" * 64},
+        },
+        {
+            "raw_r2_keys": [CLEAN],
+            "raw_input_sha256": {
+                "https%3A%2F%2Fexample.org/raw/fetched-tier-bc/tier1_pa/mail_ballots/x.pdf": "a"
+                * 64
+            },
+        },
+    ],
+)
+def test_b3_urls_in_sha_maps_and_singular_url_fields_are_screened(record: dict[str, Any]) -> None:
+    assert referenced_urls(record)
+    assert carry_forward_denial(record, None, None, source_catalog=None)
+    assert public_denial(CLEAN, record)
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        # Exact Ring-1 directory prefix with and without trailing slash
+        "raw/fetched-tier-bc/tier1_pa/mail_ballots/",
+        "raw/fetched-tier-bc/tier1_pa/mail_ballots",
+        # Archive delimiter '!/'
+        "raw/public/outer.zip!/raw/fetched-tier-bc/tier1_pa/mail_ballots/x.pdf",
+        # Bucket/host-split Ring-1 prefixes & bare inner subpaths
+        "s3://fetched-tier-bc/tier1_pa/mail_ballots/x.pdf",
+        r"r2://fetched-tier-bc\tier1_pa\mail_ballots\x.pdf",
+        "s3://pa_voter_file/report.csv",
+        "gs://fetched-tier-bc/tier1_pa/mail_ballots/x.pdf",
+        "ftp://fetched-tier-bc/tier1_pa/mail_ballots/x.pdf",
+        "tier1_pa/mail_ballots/x.pdf",
+        "browser_harvest/ga_absentee/roll.csv",
+        # URL with leading bucket/mount segment and URL query string
+        "https://example.com/dad-raw/raw/fetched-tier-bc/tier1_pa/mail_ballots/x.pdf",
+        "https://example.com/download?key=raw/fetched-tier-bc/tier1_pa/mail_ballots/x.pdf",
+    ],
+)
+def test_b4_ring1_dir_bang_bucket_mount_and_query_vectors_blocked(key: str) -> None:
+    assert classify_raw_object_disposition(key).disposition == RING1
+    assert public_raw_denial(key) == RING1
+    assert public_denial(key) == RING1
+
+
+def test_b4_bang_archive_catalog_hold_and_query_catalog_hold() -> None:
+    catalog = catalog_by_key(
+        [
+            {"r2_key": "raw/tx/secret.zip", "allow_public_silver": False},
+            {"r2_key": CLEAN, "allow_public_silver": False},
+        ]
+    )
+    assert public_raw_denial("raw/tx/secret.zip!/doc.pdf", source_catalog=catalog) == HELD
+    assert (
+        public_raw_denial(
+            f"https://example.com/download?key={CLEAN}",
+            source_catalog=catalog,
+        )
+        == HELD
+    )
+
+
+def test_b4_transitive_silver_exclusion_from_bucket_https_and_gs_urls() -> None:
+    result = _merge(
+        {
+            "https_consumer": {"source_urls": [f"https://example.org/bucket/{_silver('bad')}"]},
+            "gs_consumer": {"source_urls": [f"gs://{_silver('bad')}"]},
+            "bad": {"raw_r2_keys": [LOCKED]},
+            "safe": {},
+        }
+    )
+    assert set(result.artifacts) == set(result.lineage) == {_silver("safe")}
+    assert result.exclusions[_silver("bad")]["reason"] == RING1
+    assert (
+        result.exclusions[_silver("https_consumer")]["reason"] == "excluded_upstream_silver_input"
+    )
+    assert result.exclusions[_silver("gs_consumer")]["reason"] == "excluded_upstream_silver_input"
+
+
+@pytest.mark.parametrize(
+    "evasion",
+    [
+        "silver%" + "25" * 16 + "5Fprivate/v1/input.parquet",
+        "silver\uff3fprivate/v1/input.parquet",
+        "\uff53\uff49\uff4c\uff56\uff45\uff52\uff3f\uff50\uff52\uff49\uff56\uff41\uff54\uff45/v1/a.parquet",
+        "silver%ef%bc%bfprivate/v1/input.parquet",
+        "s\u0130lver_private/v1/input.parquet",
+        "silver_private_copy/v1/input.parquet",
+        "outer.zip!silver_private/a.pdf",
+    ],
+)
+def test_b5_silver_private_nfkc_deep_encoding_and_substring_evasions_caught(
+    evasion: str,
+) -> None:
+    assert _contains_silver_private(evasion)
+    assert not classify_raw_object_disposition(evasion).allow_public_silver
+    assert public_raw_denial(evasion)
+    assert public_denial(evasion)
+    assert carry_forward_denial({"raw_r2_keys": [evasion]}, None, None, source_catalog=None)
+    assert _extract_r2_key_from_url(f"r2://bucket/{evasion}") is None
+    lin = _extract_lineage_provenance(
+        {
+            "dataset_key": "ds",
+            "record": {
+                "raw_sources": [evasion, {"r2_key": evasion}],
+                "source_urls": [f"r2://bucket/{evasion}"],
+            },
+        },
+        bucket="bucket",
+    )
+    assert not lin["raw_r2_keys"]
+    assert not lin["source_urls"]
+
+
+@pytest.mark.parametrize(
+    "traversal",
+    [
+        "raw/tx/voter_roll/../public/foo.csv",
+        "raw/tx/nc_provisional/../public/foo.csv",
+        "raw/tx/silver_private_copy/../public/foo.csv",
+        "./silver\uff3fprivate/../raw/tx/counts.pdf",
+        "./s\u0130lver_private/../raw/tx/counts.pdf",
+    ],
+)
+def test_b5_traversal_through_hard_blocked_or_nfkc_private_fails_closed(traversal: str) -> None:
+    with pytest.raises(InvalidSourceKey):
+        canonical_source_key(traversal)
+    assert not classify_raw_object_disposition(traversal).allow_public_silver
+    assert public_raw_denial(traversal)
+    assert public_denial(traversal)
+
+
+def test_s1_to_s5_secondary_hardening(tmp_path: Path) -> None:
+    # S1: malformed raw_r2_key_count fails closed in incomplete_keys & carry_forward_denial.
+    bad_count_art = {"raw_r2_keys": [CLEAN], "raw_r2_key_count": "not-an-int"}
+    assert incomplete_keys(bad_count_art)
+    assert incomplete_keys({"raw_r2_keys": [CLEAN], "raw_r2_key_count": True})
+    assert (
+        carry_forward_denial(bad_count_art, None, None, source_catalog=None)
+        == "raw_r2_keys_truncated"
+    )
+
+    # S2: _materialize_parent_object handles InvalidSourceKey on parent_key without crashing.
+    class _FakeDownloadClient:
+        def download_to_file(self, key: str, dest: Path) -> None:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(b"zip-bytes")
+
+    dest = tmp_path / "bad.zip"
+    out = _materialize_parent_object(
+        "raw/tx/bad%zz.zip",
+        dest_path=dest,
+        client=_FakeDownloadClient(),  # type: ignore[arg-type]
+        chunk_parts_map={},
+        eavs_data_dir=None,
+        corpora_root=None,
+    )
+    assert out == dest and dest.read_bytes() == b"zip-bytes"
+
+    # S3: extra_quarantine lookup in select_ocr_candidates is case-insensitive / canonicalized.
+    cands, skipped = select_ocr_candidates(
+        pd.DataFrame([_row("RAW/tx/counts.pdf")]),
+        extra_quarantine={CLEAN: "manual_hold"},
+    )
+    assert not cands
+    assert skipped == [{"r2_key": "RAW/tx/counts.pdf", "reason": "manual_hold"}]
+
+    # S4: file:// URLs (including file://localhost/...) are unconditionally denied.
+    for file_url in ("file://localhost/etc/passwd", "file:///etc/passwd"):
+        assert classify_raw_object_disposition(file_url).disposition == HELD
+        assert public_denial(file_url) == HELD
+        assert public_raw_denial(file_url) == HELD
+        assert (
+            carry_forward_denial(
+                {"raw_r2_keys": [], "source_urls": [file_url]},
+                None,
+                None,
+                source_catalog=None,
+            )
+            == HELD
+        )
+
+    # S5: rind regexes match with or without leading raw/ and at segment boundaries.
+    for rind_key in (
+        "fetched-tier-bc/tier9_tarrant_2024g_ballots/ballots_01.zip",
+        "tier9_tarrant_2024g_ballots/ballots_01.zip.part001",
+        "fetched-tier-bc/openstates_pgdump/2024.dump",
+        "openstates_pgdump/2024.dump",
+        "census/ppmf20_1_per.csv.gz",
+    ):
+        disp = classify_raw_object_disposition(rind_key)
+        assert disp.disposition == "permanent_rind_skip"
+        assert not disp.allow_public_silver

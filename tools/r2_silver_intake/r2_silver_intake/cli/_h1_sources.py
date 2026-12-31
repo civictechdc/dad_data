@@ -204,7 +204,7 @@ def _extract_r2_key_from_url(url: str) -> str | None:
     if not m:
         return None
     key = m.group(1).strip().lstrip("/")
-    if not key or "silver_private" in key.lower():
+    if not key or _contains_silver_private(key):
         return None
     return key
 
@@ -419,7 +419,7 @@ def _sanitize_public_source_urls(
     seen: set[str] = set()
     for item in raw_urls or ():
         s = str(item or "").strip()
-        if not s or "silver_private" in s.lower():
+        if not s or _contains_silver_private(s):
             continue
         try:
             assert_no_private_leaks(s, label="source_url")

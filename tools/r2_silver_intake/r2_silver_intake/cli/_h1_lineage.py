@@ -14,6 +14,7 @@ from r2_silver_intake.cli import (
     assert_no_private_leaks,
     extract_receipt_shas,
 )
+from r2_silver_intake.cli._audit_context import _contains_silver_private
 from r2_silver_intake.cli._h1_sources import (
     _SHA256_LOWER_HEX_RE,
     DEFAULT_RECEIPT_MAX_BYTES,
@@ -48,7 +49,7 @@ def _sanitize_public_url_list(urls: Sequence[Any], *, max_items: int = 200) -> l
     seen: set[str] = set()
     for item in urls:
         s = _clean_str(item)
-        if not s or "silver_private" in s.lower():
+        if not s or _contains_silver_private(s):
             continue
         try:
             assert_no_private_leaks(s, label="source_url")
@@ -223,7 +224,7 @@ def _extract_lineage_provenance(
         for item in items:
             if isinstance(item, str):
                 s = item.strip()
-                if not s or "silver_private" in s.lower():
+                if not s or _contains_silver_private(s):
                     continue
                 if s.startswith(("http://", "https://", "r2://")):
                     urls.append(s)
@@ -239,7 +240,7 @@ def _extract_lineage_provenance(
             elif isinstance(item, Mapping):
                 for kf in ("r2_key", "raw_r2_key", "key"):
                     kv = _clean_str(item.get(kf))
-                    if kv and "silver_private" not in kv.lower():
+                    if kv and not _contains_silver_private(kv):
                         try:
                             assert_no_private_leaks(kv, label="lineage_r2_key")
                         except ValueError:
@@ -332,7 +333,7 @@ def _extract_pre_normalized_receipt_provenance(
             for k, v in val.items():
                 ks = _clean_str(k)
                 vs = _clean_str(v).lower()
-                if ks and "silver_private" not in ks.lower():
+                if ks and not _contains_silver_private(ks):
                     try:
                         assert_no_private_leaks(ks, label="receipt_raw_key")
                     except ValueError:
@@ -342,7 +343,7 @@ def _extract_pre_normalized_receipt_provenance(
                         raw_shas_all[ks] = vs
 
     single_rk = _clean_str(extra_map.get("source_r2_key"))
-    if single_rk and "silver_private" not in single_rk.lower():
+    if single_rk and not _contains_silver_private(single_rk):
         try:
             assert_no_private_leaks(single_rk, label="receipt_source_r2_key")
             raw_keys.add(single_rk)
@@ -352,7 +353,7 @@ def _extract_pre_normalized_receipt_provenance(
     if isinstance(many_rks, (list, tuple)):
         for item in many_rks:
             s = _clean_str(item)
-            if s and "silver_private" not in s.lower():
+            if s and not _contains_silver_private(s):
                 try:
                     assert_no_private_leaks(s, label="receipt_source_r2_keys")
                     raw_keys.add(s)

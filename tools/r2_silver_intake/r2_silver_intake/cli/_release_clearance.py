@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from typing import Any
-from urllib.parse import urlsplit
 
 from r2_silver_intake.cli._audit_context import _contains_silver_private
 from r2_silver_intake.cli._ring0_clearance import (
@@ -12,14 +11,15 @@ from r2_silver_intake.cli._ring0_clearance import (
     public_raw_denial,
     referenced_keys,
     referenced_urls,
+    screen_url_info,
 )
 from r2_silver_intake.cli._source_keys import (
     InvalidSourceKey,
     canonical_source_key,
-    decode_source,
+    extract_silver_v1_keys,
+    inspect_non_bucket_url,
     source_id,
 )
-from r2_silver_intake.intake.pii_policy import is_path_hard_blocked
 
 
 def incomplete_keys(art: Mapping[str, Any]) -> bool:
@@ -29,10 +29,25 @@ def incomplete_keys(art: Mapping[str, Any]) -> bool:
         return True
     if any(not isinstance(k, str) or not k.strip() for k in keys):
         return True
-    try:
-        return int(art.get("raw_r2_key_count") or 0) > len({source_id(k) for k in keys})
-    except InvalidSourceKey:
+    raw_count = art.get("raw_r2_key_count")
+    if isinstance(raw_count, bool):
         return True
+    try:
+        expected = int(raw_count or 0)
+        return expected < 0 or expected > len({source_id(k) for k in keys})
+    except (InvalidSourceKey, ValueError, TypeError):
+        return True
+
+
+def _parse_expected_key_count(record: Mapping[str, Any]) -> int | None:
+    raw = record.get("raw_r2_key_count")
+    if isinstance(raw, bool):
+        return None
+    try:
+        val = int(raw or 0)
+    except (ValueError, TypeError):
+        return None
+    return val if val >= 0 else None
 
 
 def carry_forward_denial(
@@ -67,25 +82,24 @@ def carry_forward_denial(
         full = {canonical_source_key(k) for k in receipt["raw_r2_keys_full"]} if receipt else set()
         keys.update(full)
         paths: set[str] = set()
+        url_upstream: set[str] = set()
         for url in sorted(urls):
-            parsed = urlsplit(url.replace("\\", "/"))
-            if not parsed.hostname:
+            url_info = inspect_non_bucket_url(url)
+            if url_info is None:
                 return "quarantine_unreviewed"
-            # Check the host and query too. Canonical paths below also get catalog checks.
-            for text in (url, decode_source(url)):
-                if is_path_hard_blocked(text):
-                    return "ring1_enclave_permanent"
-                if reason := public_denial(text):
-                    return reason
-            if parsed.path.strip("/"):
-                paths.add(canonical_source_key(parsed.path))
+            if reason := screen_url_info(url_info):
+                return reason
+            paths.update(url_info.catalog_candidates)
+            url_upstream.update(url_info.silver_v1_keys)
     except ValueError:
         return "quarantine_unreviewed"
     for key in sorted(keys | paths):
         if reason := public_raw_denial(key, source_catalog=source_catalog):
             return reason
-        if upstream is not None and key.lower().startswith("silver/v1/"):
-            upstream.add(key.lower())
+        if upstream is not None:
+            upstream.update(extract_silver_v1_keys(key))
+    if upstream is not None:
+        upstream.update(url_upstream)
     if reason := public_denial("", *records):
         return reason
 
@@ -95,7 +109,10 @@ def carry_forward_denial(
         # A preview or sidecar alone cannot establish completeness. Verify identity and coverage.
         if not receipt or not receipt.get("receipt_bound"):
             return "raw_r2_keys_truncated"
-        expected = max(int(r.get("raw_r2_key_count") or 0) for r in (original, prior, art) if r)
+        counts = [_parse_expected_key_count(r) for r in (original, prior, art) if r]
+        if any(c is None for c in counts):
+            return "raw_r2_keys_truncated"
+        expected = max((c for c in counts if c is not None), default=0)
         full_ids = {k.lower() for k in full}
         if not expected or len(full_ids) != expected or not {k.lower() for k in keys} <= full_ids:
             return "raw_r2_keys_truncated"

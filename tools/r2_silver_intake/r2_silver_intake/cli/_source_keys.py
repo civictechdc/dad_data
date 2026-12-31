@@ -2,13 +2,20 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 import posixpath
 import re
-from urllib.parse import unquote
+import unicodedata
+from urllib.parse import parse_qsl, unquote, urlsplit
 
 from r2_silver_intake.intake.json_pii_scan import normalize_r2_key_path
+from r2_silver_intake.intake.pii_policy import is_path_hard_blocked
 
 _BAD_ESCAPE = re.compile(r"%(?![0-9a-fA-F]{2})")
+_URL_SCHEME_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*://")
+_ARCHIVE_MEMBER_DELIM_RE = re.compile(r"::|!/")
+_BUCKET_SCHEMES: tuple[str, ...] = ("r2://", "s3://")
+_MAX_DECODE_ROUNDS = 16
 
 # Verified Ring-1 individual voter/absentee/roster/pollbook raw prefixes (fail-closed enclave).
 RING1_PERMANENT_RAW_PREFIXES: tuple[str, ...] = (
@@ -33,8 +40,20 @@ RING1_PERMANENT_RAW_PREFIXES: tuple[str, ...] = (
     "osceola__Osceola_FL_Removed_Voters.xlsx",
 )
 
-_RING1_PREFIX_PAIRS: tuple[tuple[str, str, str], ...] = tuple(
-    (pref, pref.lower(), pref.lower().removeprefix("raw/")) for pref in RING1_PERMANENT_RAW_PREFIXES
+_RING1_PREFIX_CANDIDATES: tuple[tuple[str, tuple[str, ...]], ...] = tuple(
+    (
+        pref,
+        tuple(
+            dict.fromkeys(
+                (
+                    pref.lower(),
+                    pref.lower().removeprefix("raw/"),
+                    pref.lower().removeprefix("raw/fetched-tier-bc/"),
+                )
+            )
+        ),
+    )
+    for pref in RING1_PERMANENT_RAW_PREFIXES
 )
 
 
@@ -42,54 +61,165 @@ class InvalidSourceKey(ValueError):
     """A source path cannot be interpreted safely."""
 
 
-def matches_ring1_prefix(path_lower: str, *, include_dir_boundary: bool = False) -> str | None:
-    """Return the matched Ring-1 permanent prefix (with or without leading ``raw/``), else None."""
-    with_slash = f"{path_lower}/" if include_dir_boundary and not path_lower.endswith("/") else ""
-    for pref, pref_lower, pref_no_raw in _RING1_PREFIX_PAIRS:
-        if path_lower.startswith(pref_lower) or path_lower.startswith(pref_no_raw):
-            return pref
-        if with_slash and (with_slash.startswith(pref_lower) or with_slash.startswith(pref_no_raw)):
-            return pref
+@dataclass(frozen=True)
+class ParsedSourceUrl:
+    """Decoded, canonicalized representation of a non-bucket URL for security screening."""
+
+    scheme: str
+    decoded_url: str
+    hostname: str
+    canonical_path: str
+    host_and_path: str
+    query_items: tuple[tuple[str, str], ...]
+    fragment: str
+    catalog_candidates: tuple[str, ...]
+    silver_v1_keys: frozenset[str]
+
+
+def fold_security_text(text: str) -> str:
+    """Normalize compatibility/fullwidth glyphs and casefold, stripping combining marks."""
+    nfkc = unicodedata.normalize("NFKC", text).casefold()
+    nfkd = unicodedata.normalize("NFKD", nfkc)
+    return "".join(ch for ch in nfkd if unicodedata.category(ch) != "Mn")
+
+
+def text_contains_silver_private(text: str) -> bool:
+    """Detect ``silver_private`` across raw, NFKC, Turkish-I, and nested %-encoded text.
+
+    Fails closed (returns ``True``) if repeated percent-decoding still mutates ``text`` after
+    ``_MAX_DECODE_ROUNDS`` rounds, while allowing literal ``%`` in ordinary prose.
+    """
+    cur = text
+    for _ in range(_MAX_DECODE_ROUNDS):
+        folded = fold_security_text(cur)
+        if "silver_private" in folded:
+            return True
+        if "%" not in cur and "%" not in folded:
+            return False
+        source = folded if "%" not in cur else cur
+        decoded = unquote(source, errors="replace")
+        if decoded == source:
+            return False
+        cur = decoded
+    return True
+
+
+def matches_ring1_prefix(path: str) -> str | None:
+    """Match any Ring-1 prefix at path segment boundaries (with or without ``raw/`` or ``/``)."""
+    norm = normalize_r2_key_path(fold_security_text(path))
+    if not norm:
+        return None
+    padded = f"/{norm}/"
+    padded_noslash = f"/{norm}"
+    norm_slash = f"{norm}/"
+    for pref, needles in _RING1_PREFIX_CANDIDATES:
+        for needle in needles:
+            # Multi-segment paths (e.g. raw/fetched-tier-bc/..., fetched-tier-bc/...,
+            # tier1_pa/mail_ballots/..., browser_harvest/ga_absentee/...) match at any
+            # segment boundary. Single-segment directory names (e.g. d6_voter_panel/) match
+            # only at the start so public companions-cache/.../d6_voter_panel/*_k11 stays valid.
+            if "/" in needle.rstrip("/"):
+                token = f"/{needle}"
+                if token in padded or token in padded_noslash:
+                    return pref
+            elif norm_slash.startswith(needle) or norm.startswith(needle):
+                return pref
+    return None
+
+
+def extract_silver_v1_keys(text: str) -> set[str]:
+    """Extract canonical ``silver/v1/...`` subpaths at any segment boundary for lineage tracking."""
+    norm = normalize_r2_key_path(fold_security_text(text))
+    if not norm:
+        return set()
+    if norm.startswith("silver/v1/"):
+        return {norm}
+    marker = "/silver/v1/"
+    idx = f"/{norm}".find(marker)
+    if idx >= 0:
+        return {norm[idx:]}
+    return set()
+
+
+def extract_raw_subpath(path: str) -> str | None:
+    """Extract ``raw/...`` subpath from a bucket- or mount-prefixed path when present."""
+    folded = fold_security_text(path)
+    if folded.startswith("raw/"):
+        return None
+    idx = folded.find("/raw/")
+    if idx < 0:
+        return None
+    # Slice the normalized slash path at the matching segment offset.
+    parts = path.split("/")
+    folded_parts = folded.split("/")
+    for pos, seg in enumerate(folded_parts):
+        if seg == "raw" and pos + 1 < len(parts):
+            return "/".join(parts[pos:])
     return None
 
 
 def decode_source(value: str) -> str:
-    """Unwrap repeated URL quoting, rejecting ambiguous or excessively nested inputs."""
-    for _ in range(16):
-        if "\x00" in value or _BAD_ESCAPE.search(value):
+    """Unwrap repeated URL quoting + NFKC, rejecting malformed or overly nested inputs."""
+    cur = value
+    for _ in range(_MAX_DECODE_ROUNDS):
+        cur = unicodedata.normalize("NFKC", cur)
+        if "\x00" in cur or _BAD_ESCAPE.search(cur):
             raise InvalidSourceKey("Malformed source path")
-        if "%" not in value:
-            return value
+        if "%" not in cur:
+            return cur
         try:
-            value = unquote(value, errors="strict")
+            nxt = unquote(cur, errors="strict")
         except UnicodeDecodeError as exc:
             raise InvalidSourceKey("Invalid source encoding") from exc
+        if nxt == cur:
+            return cur
+        cur = nxt
     raise InvalidSourceKey("Excessive source encoding depth")
 
 
-def _has_disallowed_traversal(raw: str, norm: str) -> bool:
-    """Reject '..' traversals that drop a silver_private or Ring-1 enclave component."""
-    raw_parts = raw.split("/")
-    raw_lower_parts = [part.lower() for part in raw_parts]
-    norm_lower = norm.lower()
-    norm_lower_parts = norm_lower.split("/")
+def classify_uri_scheme(value: str) -> tuple[str | None, str]:
+    """Decode + NFKC ``value`` and return ``(scheme_lower_or_None, slash_normalized_text)``."""
+    decoded = decode_source(value).replace("\\", "/").strip()
+    m = _URL_SCHEME_RE.match(decoded)
+    if not m:
+        return None, decoded
+    return m.group(0)[:-3].lower(), decoded
 
-    if "silver_private" in raw_lower_parts and "silver_private" not in norm_lower_parts:
+
+def is_non_bucket_url(value: str) -> bool:
+    """Return True if ``value`` (raw, NFKC, or %-encoded) uses a non-bucket ``scheme://``."""
+    try:
+        scheme, _ = classify_uri_scheme(value)
+    except InvalidSourceKey:
+        return False
+    return scheme is not None and f"{scheme}://" not in _BUCKET_SCHEMES
+
+
+def _has_disallowed_traversal(raw: str, norm: str) -> bool:
+    """Reject '..' traversals that drop silver_private, Ring-1, or hard-blocked components."""
+    raw_folded = fold_security_text(raw)
+    norm_folded = fold_security_text(norm)
+
+    if "silver_private" in raw_folded and "silver_private" not in norm_folded:
         return True
 
+    raw_parts = raw.split("/")
     if ".." in raw_parts:
         stack: list[str] = []
+        norm_ring1 = bool(matches_ring1_prefix(norm_folded))
+        norm_hard_blocked = bool(is_path_hard_blocked(norm_folded))
         for part in raw_parts:
             if not part or part == ".":
                 continue
             if part == "..":
                 if stack:
-                    if any(item.lower() == "silver_private" for item in stack):
+                    traversed = "/".join(stack)
+                    traversed_folded = fold_security_text(traversed)
+                    if "silver_private" in traversed_folded:
                         return True
-                    traversed = "/".join(stack).lower()
-                    if matches_ring1_prefix(
-                        traversed, include_dir_boundary=True
-                    ) and not matches_ring1_prefix(norm_lower):
+                    if matches_ring1_prefix(traversed_folded) and not norm_ring1:
+                        return True
+                    if is_path_hard_blocked(traversed_folded) and not norm_hard_blocked:
                         return True
                     stack.pop()
             else:
@@ -97,27 +227,119 @@ def _has_disallowed_traversal(raw: str, norm: str) -> bool:
     return False
 
 
+def _strip_bucket_prefix(segment: str) -> str:
+    """Strip ``r2://<bucket>/`` or ``s3://<bucket>/`` without dropping security prefixes."""
+    bucket, _, rest = segment[5:].partition("/")
+    if not bucket.strip():
+        raise InvalidSourceKey("Missing object storage bucket")
+    if text_contains_silver_private(bucket):
+        raise InvalidSourceKey("Cannot reference private Silver via bucket prefix")
+    combined = f"{bucket}/{rest}" if rest else bucket
+    combined_folded = fold_security_text(combined)
+    rest_folded = fold_security_text(rest)
+    # Preserve combined bucket/path if stripping the bucket would drop a Ring-1, hard-blocked,
+    # or silver/v1/ prefix (e.g., s3://pa_voter_file/report.csv or s3://silver/v1/a.parquet).
+    if matches_ring1_prefix(combined_folded) and not matches_ring1_prefix(rest_folded):
+        return combined
+    if is_path_hard_blocked(combined_folded) and not is_path_hard_blocked(rest_folded):
+        return combined
+    if bucket.strip().lower() == "silver" and rest_folded.startswith("v1/"):
+        return combined
+    return rest
+
+
 def canonical_source_key(value: str) -> str:
-    """Resolve each member separately so '..' cannot escape an archive or bucket."""
+    """Resolve each archive member separately so '..' cannot escape an archive or bucket."""
     parts = []
-    for segment in decode_source(value).split("::"):
+    for segment in _ARCHIVE_MEMBER_DELIM_RE.split(decode_source(value)):
         segment = segment.replace("\\", "/").strip()
-        if segment.lower().startswith(("r2://", "s3://")):
-            bucket, _, segment = segment[5:].partition("/")
-            if not bucket.strip():
-                raise InvalidSourceKey("Missing object storage bucket")
-            if "silver_private" in bucket.lower():
-                raise InvalidSourceKey("Cannot reference private Silver via bucket prefix")
+        if _URL_SCHEME_RE.match(segment):
+            if segment.lower().startswith(_BUCKET_SCHEMES):
+                segment = _strip_bucket_prefix(segment)
+            else:
+                raise InvalidSourceKey("Non-bucket URL cannot be canonicalized as an object key")
         raw = normalize_r2_key_path(segment)
         path = posixpath.normpath(raw)
         if _has_disallowed_traversal(raw, path):
-            raise InvalidSourceKey("Cannot leave the private Silver or Ring-1 prefix")
+            raise InvalidSourceKey("Cannot leave private Silver, Ring-1, or hard-blocked prefix")
         if path in {".", ".."} or path.startswith("../"):
             raise InvalidSourceKey("Empty source or path outside source root")
         parts.append(path)
     return "::".join(parts)
 
 
+def inspect_non_bucket_url(value: str) -> ParsedSourceUrl | None:
+    """Parse and canonicalize a non-bucket URL (including %-encoded schemes) for screening."""
+    scheme, decoded = classify_uri_scheme(value)
+    if scheme is None or f"{scheme}://" in _BUCKET_SCHEMES:
+        return None
+
+    parsed = urlsplit(decoded)
+    hostname = (parsed.hostname or "").strip()
+    canonical_path = canonical_source_key(parsed.path) if parsed.path.strip("/") else ""
+    host_and_path = (
+        f"{hostname}/{canonical_path}"
+        if (hostname and canonical_path)
+        else (hostname or canonical_path)
+    )
+
+    # Parse query strings both before and after full decoding so %26/%3D and %3F are all captured.
+    raw_norm = unicodedata.normalize("NFKC", value).replace("\\", "/").strip()
+    raw_parsed = urlsplit(raw_norm)
+    query_pairs: list[tuple[str, str]] = []
+    seen_pairs: set[tuple[str, str]] = set()
+    for qk, qv in parse_qsl(raw_parsed.query, keep_blank_values=True):
+        pair = (decode_source(qk), decode_source(qv))
+        if pair not in seen_pairs:
+            seen_pairs.add(pair)
+            query_pairs.append(pair)
+    for qk, qv in parse_qsl(parsed.query, keep_blank_values=True):
+        pair = (qk, qv)
+        if pair not in seen_pairs:
+            seen_pairs.add(pair)
+            query_pairs.append(pair)
+
+    catalog_candidates: list[str] = []
+    if canonical_path:
+        catalog_candidates.append(canonical_path)
+        if raw_sub := extract_raw_subpath(canonical_path):
+            catalog_candidates.append(raw_sub)
+    if scheme not in {"http", "https"} and host_and_path and host_and_path != canonical_path:
+        try:
+            catalog_candidates.append(canonical_source_key(host_and_path))
+        except InvalidSourceKey:
+            pass
+
+    silver_v1_keys: set[str] = set()
+    if canonical_path:
+        silver_v1_keys.update(extract_silver_v1_keys(canonical_path))
+    if host_and_path:
+        silver_v1_keys.update(extract_silver_v1_keys(host_and_path))
+
+    for _, qv in query_pairs:
+        qv_clean = qv.strip()
+        if not qv_clean:
+            continue
+        silver_v1_keys.update(extract_silver_v1_keys(qv_clean))
+        if not is_non_bucket_url(qv_clean) and "/" in qv_clean.replace("\\", "/"):
+            cand = canonical_source_key(qv_clean)
+            catalog_candidates.append(cand)
+            if raw_sub := extract_raw_subpath(cand):
+                catalog_candidates.append(raw_sub)
+
+    return ParsedSourceUrl(
+        scheme=scheme,
+        decoded_url=decoded,
+        hostname=hostname,
+        canonical_path=canonical_path,
+        host_and_path=host_and_path,
+        query_items=tuple(query_pairs),
+        fragment=parsed.fragment,
+        catalog_candidates=tuple(dict.fromkeys(catalog_candidates)),
+        silver_v1_keys=frozenset(silver_v1_keys),
+    )
+
+
 def source_id(value: str) -> str:
     """Case-insensitive comparison key for catalog and lineage checks only."""
-    return canonical_source_key(value).lower()
+    return fold_security_text(canonical_source_key(value))

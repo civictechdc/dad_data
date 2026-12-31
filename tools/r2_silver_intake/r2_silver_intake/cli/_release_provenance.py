@@ -10,8 +10,11 @@ from typing import Any
 from r2_silver_intake.cli import (
     assert_no_private_leaks,
 )
+from r2_silver_intake.cli._audit_context import _contains_silver_private
+from r2_silver_intake.cli._h1_pre_normalized import _is_pre_agg_public_summary
 from r2_silver_intake.cli._release_common import PRE_NORMALIZED_SCHEMA_VERSION
-from r2_silver_intake.cli._ring0_clearance import promotion_block
+from r2_silver_intake.cli._ring0_clearance import promotion_block, public_denial, referenced_keys
+from r2_silver_intake.cli._source_keys import InvalidSourceKey
 
 
 def _iter_catalog_family_entries(
@@ -228,7 +231,7 @@ def _validate_pre_normalized_payload(
         rk = str(item.get("r2_key") or "").strip()
         if not rk:
             raise ValueError(f"Invalid {label}: entry missing r2_key.")
-        if rk.startswith(("silver/v1/", "silver_private/")) or "silver_private" in rk.lower():
+        if rk.startswith(("silver/v1/", "silver_private/")) or _contains_silver_private(rk):
             raise ValueError(
                 f"Refusing to attach pre_normalized_parquets key {rk!r} inside {label}: "
                 "must stay outside silver/v1/ and silver_private/ namespaces."
@@ -283,8 +286,19 @@ def _validate_pre_normalized_payload(
                 f"Invalid {label}: entry {rk!r} missing mandatory provenance fields: "
                 f"{','.join(missing_prov)}"
             )
-        if reason := promotion_block(rk, item):
+        if reason := promotion_block(
+            rk, item, allow_hard_blocked_path=_is_pre_agg_public_summary(rk)
+        ):
             raise ValueError(f"Missing Ring-0 clearance in {label}: {reason}")
+        try:
+            item_sources = sorted(referenced_keys(item))
+        except InvalidSourceKey as exc:
+            raise ValueError(f"Missing Ring-0 clearance in {label}: quarantine_unreviewed") from exc
+        for source in item_sources:
+            if source == rk and _is_pre_agg_public_summary(rk):
+                continue
+            if reason := public_denial(source):
+                raise ValueError(f"Missing Ring-0 clearance in {label}: {reason}")
         cleaned_entries.append(entry)
 
     cleaned_entries.sort(key=lambda e: str(e["r2_key"]))
@@ -308,7 +322,7 @@ def _validate_pre_normalized_payload(
         "entries": cleaned_entries,
     }
     assert_no_private_leaks(normalized, label=label)
-    if "silver_private" in json.dumps(normalized).lower():
+    if _contains_silver_private(normalized):
         raise ValueError(f"Refusing to attach {label}: silver_private token detected.")
     return normalized
 

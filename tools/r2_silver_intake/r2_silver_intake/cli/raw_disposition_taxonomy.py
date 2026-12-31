@@ -39,7 +39,10 @@ from r2_silver_intake.cli._source_keys import (
     RING1_PERMANENT_RAW_PREFIXES,
     InvalidSourceKey,
     canonical_source_key,
+    fold_security_text,
+    inspect_non_bucket_url,
     matches_ring1_prefix,
+    text_contains_silver_private,
 )
 from r2_silver_intake.cli.raw_collision_guard import classify_duplicate_group
 from r2_silver_intake.intake.adapters.cvr_canonical import CVR_CANONICAL_COLUMNS
@@ -129,14 +132,15 @@ _KNOWN_MISLABELED_MIRROR_LOWER: dict[str, tuple[str, str, str]] = {
 }
 
 _TARRANT_BALLOTS_RE = re.compile(
-    r"^raw/fetched-tier-bc/tier9_tarrant_2024g_ballots/ballots_[^/]+\.zip(?:\.part\d+|\.parts\.json)?$",
+    r"(?:^|/)(?:raw/)?(?:fetched-tier-bc/)?tier9_tarrant_2024g_ballots/"
+    r"ballots_[^/]+\.zip(?:\.part\d+|\.parts\.json)?$",
     re.IGNORECASE,
 )
 _OPENSTATES_PGDUMP_RE = re.compile(
-    r"^raw/fetched-tier-bc/openstates_pgdump/",
+    r"(?:^|/)(?:raw/)?(?:fetched-tier-bc/)?openstates_pgdump(?:/|$)",
     re.IGNORECASE,
 )
-_DAS_PPMF_RE = re.compile(r"^raw/.*ppmf20_.*_per", re.IGNORECASE)
+_DAS_PPMF_RE = re.compile(r"(?:^|/)[^/]*ppmf20_[^/]*_per", re.IGNORECASE)
 
 _TRUST_SORT_RANK: dict[str, int] = {
     "official_or_primary": 0,
@@ -184,6 +188,91 @@ def classify_extended_raw_license(r2_key: str) -> str | None:
     return None
 
 
+def _classify_non_bucket_url_disposition(
+    r2_key: str,
+    *,
+    pii_markers: Iterable[str],
+    entry_metadata: Mapping[str, Any] | None,
+    report_metadata: Mapping[str, Any] | None,
+) -> RawDisposition | None:
+    """Classify non-bucket URLs (including %-encoded schemes) before key canonicalization."""
+    url_info = inspect_non_bucket_url(r2_key)
+    if url_info is None:
+        return None
+    texts = [
+        url_info.decoded_url,
+        url_info.host_and_path,
+        url_info.canonical_path,
+        url_info.fragment,
+        *(item for pair in url_info.query_items for item in pair),
+    ]
+    if any(text_contains_silver_private(t) for t in texts if t):
+        return RawDisposition(
+            url_info.decoded_url, "ring1_enclave_permanent", "silver_private_provenance", False
+        )
+    if any(
+        isinstance(entry, Mapping)
+        and str(entry.get("disposition") or "").strip() == "ring1_enclave_permanent"
+        for entry in (entry_metadata, report_metadata)
+    ):
+        return RawDisposition(
+            url_info.decoded_url,
+            "ring1_enclave_permanent",
+            "ring1_enclave_locked_prior_disposition",
+            False,
+            "Fail-closed latch preserving prior ring1_enclave_permanent disposition.",
+        )
+    for text in texts:
+        if not text:
+            continue
+        if pref := matches_ring1_prefix(text):
+            return RawDisposition(
+                url_info.decoded_url,
+                "ring1_enclave_permanent",
+                f"ring1_enclave_prefix:{pref.rstrip('/')}",
+                False,
+                "Verified Ring-1 individual voter/absentee/roster PII prefix.",
+            )
+        hard_block = is_path_hard_blocked(fold_security_text(text))
+        if hard_block is not None:
+            return RawDisposition(
+                url_info.decoded_url,
+                "ring1_enclave_permanent",
+                hard_block,
+                False,
+                "Blocked by pii_policy.is_path_hard_blocked fail-closed gate.",
+            )
+    for probe in dict.fromkeys((url_info.decoded_url, fold_security_text(url_info.decoded_url))):
+        signals = scan_raw_pii_markers(
+            probe, entry_metadata, report_metadata, pii_markers=pii_markers
+        )
+        if signals.enclave_marker is not None:
+            return RawDisposition(
+                url_info.decoded_url,
+                "ring1_enclave_permanent",
+                f"pii_marker_enclave_guard:{signals.enclave_marker}",
+                False,
+            )
+        if signals.unreviewed:
+            return RawDisposition(
+                url_info.decoded_url, "quarantine_unreviewed", "unchecked_binary", False
+            )
+    if url_info.scheme == "file" or not url_info.hostname:
+        return RawDisposition(
+            url_info.decoded_url, "quarantine_unreviewed", "invalid_or_file_url", False
+        )
+    for cand in url_info.catalog_candidates:
+        cand_disp = classify_raw_object_disposition(
+            cand,
+            pii_markers=pii_markers,
+            entry_metadata=entry_metadata,
+            report_metadata=report_metadata,
+        )
+        if not cand_disp.allow_public_silver:
+            return cand_disp
+    return RawDisposition(url_info.decoded_url, "standard_raw", "standard_raw_archive_object", True)
+
+
 def classify_raw_object_disposition(
     r2_key: str,
     *,
@@ -193,14 +282,22 @@ def classify_raw_object_disposition(
 ) -> RawDisposition:
     """Classify the key using evidence from both the manifest and the fetch report."""
     try:
+        url_disp = _classify_non_bucket_url_disposition(
+            r2_key,
+            pii_markers=pii_markers,
+            entry_metadata=entry_metadata,
+            report_metadata=report_metadata,
+        )
+        if url_disp is not None:
+            return url_disp
         norm = canonical_source_key(r2_key)
     except InvalidSourceKey:
         return RawDisposition(r2_key, "quarantine_unreviewed", "invalid_source_key", False)
     base_norm = strip_part_suffix(norm)
-    norm_lower = norm.lower()
-    base_lower = base_norm.lower()
+    norm_lower = fold_security_text(norm)
+    base_lower = fold_security_text(base_norm)
     segments = norm_lower.split("::")
-    if any("silver_private" in part.split("/") for part in segments):
+    if text_contains_silver_private(r2_key) or any("silver_private" in part for part in segments):
         return RawDisposition(norm, "ring1_enclave_permanent", "silver_private_provenance", False)
 
     # 1. Ring-1 permanent private enclave (latch, prefixes, hard-blocked paths, and PII markers).
@@ -225,7 +322,7 @@ def classify_raw_object_disposition(
                 allow_public_silver=False,
                 evidence="Verified Ring-1 individual voter/absentee/roster PII prefix.",
             )
-    hard_block = is_path_hard_blocked(norm)
+    hard_block = is_path_hard_blocked(norm_lower)
     if hard_block is not None:
         return RawDisposition(
             r2_key=norm,
@@ -236,6 +333,10 @@ def classify_raw_object_disposition(
         )
 
     signals = scan_raw_pii_markers(norm, entry_metadata, report_metadata, pii_markers=pii_markers)
+    if signals.enclave_marker is None and norm_lower != norm.lower():
+        signals = scan_raw_pii_markers(
+            norm_lower, entry_metadata, report_metadata, pii_markers=pii_markers
+        )
     if signals.enclave_marker is not None:
         return RawDisposition(
             r2_key=norm,
@@ -249,7 +350,7 @@ def classify_raw_object_disposition(
         )
 
     # 2. Permanent rind skip (72.01 GiB pointer-only non-Silver payloads).
-    if _TARRANT_BALLOTS_RE.match(norm):
+    if any(_TARRANT_BALLOTS_RE.search(seg) for seg in segments):
         return RawDisposition(
             r2_key=norm,
             disposition="permanent_rind_skip",
@@ -257,7 +358,7 @@ def classify_raw_object_disposition(
             allow_public_silver=False,
             evidence="Multi-part ballot image archive (49.71 GiB pointer-only rind).",
         )
-    if _DAS_PPMF_RE.match(norm):
+    if any(_DAS_PPMF_RE.search(seg) for seg in segments):
         return RawDisposition(
             r2_key=norm,
             disposition="permanent_rind_skip",
@@ -265,7 +366,7 @@ def classify_raw_object_disposition(
             allow_public_silver=False,
             evidence="Census DAS PPMF synthetic person replicate files (12.20 GiB rind).",
         )
-    if _OPENSTATES_PGDUMP_RE.match(norm):
+    if any(_OPENSTATES_PGDUMP_RE.search(seg) for seg in segments):
         return RawDisposition(
             r2_key=norm,
             disposition="permanent_rind_skip",

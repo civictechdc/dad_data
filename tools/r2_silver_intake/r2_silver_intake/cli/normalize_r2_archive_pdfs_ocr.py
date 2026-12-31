@@ -50,7 +50,7 @@ from r2_silver_intake.cli._pdf_ocr_checkpoint import doc_checkpoint_event
 from r2_silver_intake.cli._pdf_ocr_selection import PII_DENIALS, public_ocr_denials
 from r2_silver_intake.cli._ring0_clearance import catalog_by_key
 from r2_silver_intake.cli._runner_common import adapter_parser_version
-from r2_silver_intake.cli._source_keys import source_id
+from r2_silver_intake.cli._source_keys import InvalidSourceKey, source_id
 from r2_silver_intake.cli.probe_r2_archive import (
     load_extra_quarantine_keys,
     resolve_local_asset_path,
@@ -274,7 +274,10 @@ def _materialize_parent_object(
     if client is None:
         raise RuntimeError(f"R2 client required to fetch {parent_key}")
 
-    parts = chunk_parts_map.get(source_id(parent_key))
+    try:
+        parts = chunk_parts_map.get(source_id(parent_key))
+    except InvalidSourceKey:
+        parts = chunk_parts_map.get(parent_key.lower())
     if parts:
         dest_path.parent.mkdir(parents=True, exist_ok=True)
         with dest_path.open("wb") as out_fh:
