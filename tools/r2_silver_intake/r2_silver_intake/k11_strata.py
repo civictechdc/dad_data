@@ -31,6 +31,7 @@ _KEYS = (
     "mail_channel",
     "return_channel_scope",
     "outcome_metric",
+    "estimator_method",
     "metric",
     "stratum",
     "stratum_id",

@@ -110,3 +110,15 @@ def test_visible_group_is_not_a_hidden_companion_for_county_totals(tmp_path: Pat
     path, _ = _write_derived_with_receipt(tmp_path, "race.parquet", [cure(), second])
     assert audit(path)[:2] == (False, "single_group_stratum_disclosure")
     assert suppress_sparse_strata(pa.Table.from_pylist([second, cure()])).num_rows == 0
+
+
+def test_hidden_races_from_different_estimators_cannot_protect_each_other(tmp_path: Path):
+    rows = [
+        cure(race_group="A", estimator_method="self_reported_exact"),
+        cure(race_group="B", estimator_method="birdie_tract_bg"),
+    ]
+    path, _ = _write_derived_with_receipt(tmp_path, "race.parquet", rows, row_group_size=1)
+    ok, reason, detail = audit(path)
+    assert not ok and reason == "single_group_stratum_disclosure"
+    assert detail["unsafe_strata"] == 2
+    assert suppress_sparse_strata(pa.Table.from_pylist(rows)).num_rows == 0
