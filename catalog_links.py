@@ -335,15 +335,35 @@ def unlinked_tables(
     )
 
 
+def _many_to_many_ids(descriptor: dict, guarded: set[str]) -> set[str]:
+    """Find inherited or new links that multiply rows in a high-volume table."""
+    return {
+        item["id"]
+        for item in descriptor["relationships"]
+        if item.get("cardinality") == "many_to_many"
+        and any(
+            end.get("dataset") in guarded and "catalog" not in end and "external" not in end
+            for end in (item["source"], item["target"])
+        )
+    }
+
+
 def connect_tables(descriptor: dict, settings: dict, pins: dict[str, dict]) -> list[str]:
     """Make all the links of a release, and return the tables that none of them reaches.
 
     The order matters: a table may have no other link than one to another catalog.
     """
     removed = set(settings.get("removed_links", ()))
-    remove_links(descriptor, removed)
+    guarded = {
+        alias
+        for name, alias in table_aliases(descriptor).items()
+        if name in settings.get("no_many_to_many", ())
+    }
+    remove_links(descriptor, removed | _many_to_many_ids(descriptor, guarded))
     add_links(descriptor, settings["linked"])
     add_peer_links(descriptor, settings["peers"], pins)
-    if conflicts := sorted(removed & {item["id"] for item in descriptor["relationships"]}):
-        raise ValueError(f"Links listed in removed_links are still configured: {conflicts}")
+    conflicts = removed & {item["id"] for item in descriptor["relationships"]}
+    conflicts |= _many_to_many_ids(descriptor, guarded)
+    if conflicts:
+        raise ValueError(f"Retired or unsafe links are still configured: {sorted(conflicts)}")
     return unlinked_tables(descriptor, exempt=settings.get("unlinked_exempt", ()))

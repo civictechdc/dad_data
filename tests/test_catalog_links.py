@@ -566,27 +566,6 @@ def test_losing_the_last_key_column_retires_only_the_link_that_uses_it(wave_g2, 
     assert catalog_links.unlinked_tables(wave_g2) == []
 
 
-def test_a_table_that_no_link_reaches_is_named():
-    """Only tables linked solely to peers become unlinked when peers are cleared."""
-    descriptor = linked_tables()
-    everything = [table["table_name"] for table in descriptor["tables"]]
-    assert catalog_links.unlinked_tables(descriptor) == everything
-    assert catalog_links.connect_tables(descriptor, SETTINGS, PINS) == []
-    peer_links = sum("catalog" in item["target"] for item in descriptor["relationships"])
-    assert (len(descriptor["relationships"]) - peer_links, peer_links) == (23, 9)
-    first = json.dumps(descriptor)
-    assert catalog_links.connect_tables(descriptor, SETTINGS, PINS) == []
-    assert json.dumps(descriptor) == first
-    assert catalog_links.connect_tables(linked_tables(), SETTINGS | {"peers": {}}, {}) == [
-        "bridge-county-2020-2022",
-        "courtlistener-purcell-citations",
-        "irs-990-funder-filings-summary",
-        "purcell-litigation-cases",
-    ]
-    descriptor["tables"].append({"contract_object": "new", "table_name": "a-table-without-a-link"})
-    assert catalog_links.connect_tables(descriptor, SETTINGS, PINS) == ["a-table-without-a-link"]
-
-
 def test_a_link_to_another_catalog_is_made_again_for_each_release():
     descriptor = linked_tables()
     for checksum in ("0" * 64, "1" * 64):

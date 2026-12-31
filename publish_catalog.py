@@ -7,7 +7,10 @@ import json
 from pathlib import Path
 import re
 
+from ddk.catalog_access import CatalogError, _norm_etag
 from ddk.catalog_query import compute_parquet_footer_sha256
+from ddk.platform import ObjectStoragePort
+from ddk.publication import _ObjectStorageRangeFile
 import pyarrow.parquet as pq
 
 from answers import CONTRACTS, ROOT, contract_columns, contract_path
@@ -263,6 +266,32 @@ def replace_file(
         }
     ]
     return {key: file}
+
+
+def strong_etag(storage: ObjectStoragePort, key: str) -> str:
+    etag = storage.head_object(key).get("etag")
+    if _norm_etag(etag) is None:
+        raise CatalogError("CATALOG-REMOTE-INTEGRITY", f"{key} has no strong ETag")
+    return etag
+
+
+def backfill_carried_footers(descriptor: dict, storage: ObjectStoragePort) -> None:
+    """Hash missing Parquet footers in place after replacements and retirements."""
+    for table in descriptor["tables"]:
+        for member in table["members"]:
+            if member.get("footer_sha256"):
+                continue
+            key = member["remote_key"]
+            # Pin all three ranges (header, trailer, metadata) to the same object version.
+            etag = member.get("etag") or strong_etag(storage, key)
+            with _ObjectStorageRangeFile(
+                storage,
+                key,
+                expected_size=member["size"],
+                expected_sha256=member["sha256"],
+                expected_etag=etag,
+            ) as reader:
+                member["footer_sha256"] = compute_parquet_footer_sha256(reader, reader.size)
 
 
 def replace_carried(
