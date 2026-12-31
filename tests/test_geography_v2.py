@@ -13,7 +13,9 @@ def test_shannon_code_uses_historical_override_even_when_name_differs() -> None:
         CREATE TABLE survey_offices AS SELECT * FROM (VALUES
             (1, 'a', 2004, 'SD', '4611300000', 'SHANNON'),
             (2, 'b', 2004, 'MO', '2920300000', 'SHANNON COUNTY'),
-            (3, 'c', 2004, 'SD', '46113', 'OTHER LABEL')
+            (3, 'c', 2004, 'SD', '46113', 'OTHER LABEL'),
+            (4, 'd', 2014, 'SD', '46113', 'OTHER LABEL'),
+            (5, 'e', 2016, 'SD', '46113', 'OTHER LABEL')
         ) s(line,eavs_row_id,"Year","State_Abbr","FIPSCode","Jurisdiction_Name");
         CREATE TABLE counties ("State_Abbr" VARCHAR, county_key VARCHAR, county_fips_2022 VARCHAR);
         CREATE TABLE ct_towns (town_fips_2020 VARCHAR, county_fips_2022 VARCHAR);
@@ -34,7 +36,13 @@ def test_shannon_code_uses_historical_override_even_when_name_differs() -> None:
         con.execute(f"CREATE TABLE {name} AS {sql}")
     assert con.sql("""
         SELECT "FIPSCode",county_fips_2022 FROM eavs_geo_bridge ORDER BY eavs_row_id
-    """).fetchall() == [("4611300000", "46102"), ("2920300000", "29203"), ("46113", "46102")]
+    """).fetchall() == [
+        ("4611300000", "46102"),
+        ("2920300000", "29203"),
+        ("46113", "46102"),
+        ("46113", "46102"),
+        ("46113", "46113"),
+    ]
 
 
 def test_ca_preserves_both_vote_modes_with_one_population_per_canonical_precinct() -> None:

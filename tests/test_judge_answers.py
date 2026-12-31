@@ -5,6 +5,7 @@ from pathlib import Path
 
 import duckdb
 import pytest
+from test_answer_tables import add_functions
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -15,9 +16,9 @@ def test_gold_federal_voting_judges_summary_sql_isolates_scdb_and_preserves_unma
     )
     assert "federal_voting_cases" not in sql
     con = duckdb.connect(":memory:")
+    add_functions(con, "election_day")
     con.execute(
         """
-        CREATE MACRO election_day(y) AS CAST(y || '-11-05' AS DATE);
         CREATE TABLE purcell_litigation_cases AS SELECT * FROM (VALUES
           ('fjc_idb_nos_441', 2024, '9', 'CA', '2024-08-01', '2024-10-15', false, false),
           ('fjc_idb_nos_441', 2024, '9', 'CA', '2024-09-01', NULL, false, false),
@@ -28,6 +29,8 @@ def test_gold_federal_voting_judges_summary_sql_isolates_scdb_and_preserves_unma
           ('fjc_idb_nos_441', 2024, '6', 'MI', '2024-11-05', NULL, false, false),
           ('fjc_idb_nos_441', 2024, '6', 'MI', '2024-11-06', NULL, false, false),
           ('fjc_idb_nos_441', 2023, '6', 'MI', '2023-10-01', NULL, false, false),
+          ('fjc_idb_nos_441', 2022, '6', 'MI', '2022-11-08', NULL, false, false),
+          ('fjc_idb_nos_441', 2022, '6', 'MI', '2022-11-09', NULL, false, false),
           ('scdb_2026_01', 2024, '9', 'CA', NULL, '2024-06-28', true, true)
         ) t(source_feed, "Year", federal_circuit, "State_Abbr", date_filed, date_decided,
             purcell_mentioned_flag, emergency_relief_flag);
@@ -64,6 +67,7 @@ def test_gold_federal_voting_judges_summary_sql_isolates_scdb_and_preserves_unma
     # Both endpoints count. Off-year filings stay in the all-filings column.
     assert by_key[(2024, "6", "MI")]["fjc_voting_cases_filed_count"] == 4
     assert by_key[(2024, "6", "MI")]["purcell_fjc_case_count"] == 2
+    assert by_key[(2022, "6", "MI")]["purcell_fjc_case_count"] == 1
     assert by_key[(2023, "6", "MI")]["purcell_fjc_case_count"] == 0
 
     # Validate SQL quality rules from answers/contracts/federal_voting_judges_summary.json.
