@@ -509,6 +509,27 @@ test('Mail and voter-roll cohort panels enforce k>=11 suppression, ISO snapshot 
   assert.match(suppressedOnlyPanel!.note!, /doesn’t say how many were rejected\./);
   assert.doesNotMatch(suppressedOnlyPanel!.note!, /0 of the returned ballots/);
 
+  // One missing county must not turn the other county into a statewide total.
+  for (const [missing, returned, rejected, rate] of [
+    ['stage_4_returned', 'Not given', 'Not given', 'Not given'],
+    ['stage_7_counted', '2,000', '40', '2.00%'],
+  ] as const) {
+    const [panel] = await darkGoldMailPanels(store, async (alias) =>
+      alias === 'mail-lifecycle-funnel-7state'
+        ? [funnelRow('ME', '23005', 980, 20), { ...funnelRow('ME', '23001', 980, 20), [missing]: null }]
+        : [],
+    );
+    assert.deepEqual(panel!.table!.rows[0]!.slice(2, 5).map((cell) => cell.text), [returned, rejected, rate]);
+    if (missing === 'stage_4_returned') assert.equal(panel!.table!.rows[0]![2]!.missing, true);
+  }
+  const [partial] = await darkGoldMailPanels(store, async (alias) =>
+    alias === 'mail-lifecycle-funnel-7state'
+      ? [funnelRow('ME', '23005', 980, 20), { ...funnelRow('ME', '23001', 1000, null), stage_7_counted: null }]
+      : [],
+  );
+  assert.doesNotMatch(partial!.note!, /weren’t counted/);
+  assert.deepEqual(partial!.table!.rows[0]!.slice(2, 5).map((cell) => cell.text), ['2,000', 'Not given', 'Not given']);
+
   // Primary-only fallback prints plain English "primary" in eyebrow
   const washoePrimaryOnly = await darkGoldMailPanels(store, async (alias) =>
     alias === 'nv-washoe-mail-cure-transit'

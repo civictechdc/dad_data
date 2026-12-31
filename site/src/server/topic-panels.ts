@@ -249,7 +249,19 @@ export async function darkGoldMailPanels(
     }
     const byState = new Map<
       string,
-      { abbr: string; year: number; returned: number; counted: number; rejected: number; missingRejected: boolean; badIdentity: number; channels: Set<string>; counties: Set<string> }
+      {
+        abbr: string;
+        year: number;
+        returned: number;
+        counted: number;
+        rejected: number;
+        missingReturned: boolean;
+        missingCounted: boolean;
+        missingRejected: boolean;
+        badIdentity: number;
+        channels: Set<string>;
+        counties: Set<string>;
+      }
     >();
     for (const r of funnel) {
       const abbr = str(r.State_Abbr).toUpperCase();
@@ -261,13 +273,19 @@ export async function darkGoldMailPanels(
         returned: 0,
         counted: 0,
         rejected: 0,
+        missingReturned: false,
+        missingCounted: false,
         missingRejected: false,
         badIdentity: 0,
         channels: new Set<string>(),
         counties: new Set<string>(),
       };
-      target.returned += cleanNumeric(r.stage_4_returned) ?? 0;
-      target.counted += cleanNumeric(r.stage_7_counted) ?? 0;
+      const returned = cleanNumeric(r.stage_4_returned);
+      const counted = cleanNumeric(r.stage_7_counted);
+      if (returned === null) target.missingReturned = true;
+      else target.returned += returned;
+      if (counted === null) target.missingCounted = true;
+      else target.counted += counted;
       const rej = cleanNumeric(r.stage_8_rejected_total);
       if (rej === null) target.missingRejected = true;
       else target.rejected += rej;
@@ -279,19 +297,19 @@ export async function darkGoldMailPanels(
       byState.set(abbr, target);
     }
     const rows = [...byState.values()]
-      .filter((s) => s.returned > 0)
+      .filter((s) => s.missingReturned || s.returned > 0)
       .map((s) => {
         // Only one county of the state is in the file (Washoe in Nevada), so its numbers aren't the state's.
         const isCounty = s.counties.size === 1;
         const county = isCounty ? store.countiesByFips.get([...s.counties][0]!) : undefined;
         // No ballot is listed as rejected, and some that came back weren't counted (or rejected is missing/suppressed): the file doesn't say.
-        const rejectedKnown = !s.missingRejected && (s.rejected > 0 || s.counted >= s.returned);
+        const rejectedKnown = !s.missingRejected && (s.rejected > 0 || (!s.missingCounted && s.counted >= s.returned));
         return {
           ...s,
           name: `${isCounty ? `${county?.name ?? 'One county'}, ` : ''}${nameOf(store, s.abbr)}`,
           to: county ? countyPath(s.abbr, county.fips) : statePath(s.abbr),
           isCounty,
-          rate: rejectedKnown ? s.rejected / s.returned : null,
+          rate: !s.missingReturned && rejectedKnown ? s.rejected / s.returned : null,
         };
       })
       .sort((a, b) => (b.rate ?? -1) - (a.rate ?? -1));
@@ -302,7 +320,13 @@ export async function darkGoldMailPanels(
     ].join(' and ');
     const unsaid = rows
       .filter((s) => s.rate === null)
-      .map((s) => ` The file of ${s.name} doesn’t say how many were rejected.${s.returned > s.counted ? ` ${n(s.returned - s.counted)} of the returned ballots there weren’t counted.` : ''}`)
+      .map((s) => {
+        if (s.missingReturned) return ` The file of ${s.name} doesn’t give a complete return count.`;
+        const gap = !s.missingCounted && s.returned > s.counted
+          ? ` ${n(s.returned - s.counted)} of the returned ballots there weren’t counted.`
+          : '';
+        return ` The file of ${s.name} doesn’t say how many were rejected.${gap}`;
+      })
       .join('');
     const badTotal = rows.reduce((sum, s) => sum + s.badIdentity, 0);
     if (rows.length > 0) {
@@ -322,7 +346,7 @@ export async function darkGoldMailPanels(
             return [
               { text: s.name, to: s.to },
               { text: String(s.year), sort: s.year },
-              { text: n(s.returned), sort: s.returned },
+              s.missingReturned ? NOT_SAID_CELL : { text: n(s.returned), sort: s.returned },
               ...(s.rate === null
                 ? [NOT_SAID_CELL, NOT_SAID_CELL]
                 : [{ text: n(s.rejected), sort: s.rejected }, { text: pct(s.rate), sort: s.rate }]),
