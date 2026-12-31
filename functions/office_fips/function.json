@@ -1,0 +1,19 @@
+{
+  "name": "office_fips",
+  "version": "1",
+  "description": "Use the ten-digit code from the geography bridge, including documented corrections. Fall back to the filed code only when the bridge has no ten-digit identifier.",
+  "kind": "scalar",
+  "expression": "CASE WHEN regexp_like(canonical, '^[0-9]{10}$') THEN canonical WHEN regexp_like(filed, '^[0-9]{10}$') THEN filed END",
+  "arguments": [
+    {"name": "canonical", "type": "Utf8"},
+    {"name": "filed", "type": "Utf8"}
+  ],
+  "returns": "Utf8",
+  "tests": [
+    {
+      "name": "corrected subdivision, county fallback, short and missing codes",
+      "arguments": [["2303155085", "2301955225"], ["09001", "0900100000"], ["WI_09175", "09175"], [null, null]],
+      "expected": ["2303155085", "0900100000", null, null]
+    }
+  ]
+}

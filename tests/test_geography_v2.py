@@ -8,7 +8,6 @@ import answers
 
 def test_shannon_code_uses_historical_override_even_when_name_differs() -> None:
     con = duckdb.connect()
-    add_functions(con, "county_key")
     con.execute("""
         CREATE TABLE survey_offices AS SELECT * FROM (VALUES
             (1, 'a', 2004, 'SD', '4611300000', 'SHANNON'),
@@ -17,6 +16,22 @@ def test_shannon_code_uses_historical_override_even_when_name_differs() -> None:
             (4, 'd', 2014, 'SD', '46113', 'OTHER LABEL'),
             (5, 'e', 2016, 'SD', '46113', 'OTHER LABEL')
         ) s(line,eavs_row_id,"Year","State_Abbr","FIPSCode","Jurisdiction_Name");
+    """)
+    _bridge(con)
+    assert con.sql("""
+        SELECT "FIPSCode",county_fips_2022 FROM eavs_geo_bridge ORDER BY eavs_row_id
+    """).fetchall() == [
+        ("4611300000", "46102"),
+        ("2920300000", "29203"),
+        ("46113", "46102"),
+        ("46113", "46102"),
+        ("46113", "46113"),
+    ]
+
+
+def _bridge(con: duckdb.DuckDBPyConnection) -> None:
+    add_functions(con, "county_key")
+    con.execute("""
         CREATE TABLE counties ("State_Abbr" VARCHAR, county_key VARCHAR, county_fips_2022 VARCHAR);
         CREATE TABLE ct_towns (town_fips_2020 VARCHAR, county_fips_2022 VARCHAR);
         CREATE TABLE survey_final_answers (line INT, question VARCHAR, answer INT);
@@ -34,14 +49,90 @@ def test_shannon_code_uses_historical_override_even_when_name_differs() -> None:
     for name in ("survey_place_codes", "eavs_geo_bridge"):
         sql = (answers.ROOT / "sources" / f"{name}.sql").read_text()
         con.execute(f"CREATE TABLE {name} AS {sql}")
+
+
+def test_maine_overrides_reach_offices_equipment_and_language_matches() -> None:
+    con = duckdb.connect()
+    con.execute("""
+        CREATE TABLE survey_offices AS SELECT * FROM (VALUES
+            (1, 'a', 2024, 'ME', '2301955225', 'OLD ORCHARD BEACH'),
+            (2, 'b', 2024, 'ME', '2303155085', 'OLD TOWN')
+        ) s(line,eavs_row_id,"Year","State_Abbr","FIPSCode","Jurisdiction_Name")
+    """)
+    _bridge(con)
+    con.execute("""
+        CREATE MACRO regexp_like(s, pat) AS regexp_matches(s, pat);
+        CREATE MACRO regexp_match(s, pat) AS [nullif(regexp_extract(s, pat, 1), '')];
+        ALTER TABLE ct_towns ADD COLUMN legacy_cousub_fips VARCHAR;
+        ALTER TABLE ct_towns ADD COLUMN town_name VARCHAR;
+        ALTER TABLE ct_towns ADD COLUMN planning_region_fips VARCHAR;
+        CREATE TABLE mi_spending (place_id VARCHAR, place_name VARCHAR, county_fips_2022 VARCHAR, place_type VARCHAR);
+        CREATE TABLE dim_state AS SELECT 'ME' AS "State_Abbr", '23' AS state_fips;
+        CREATE TABLE dim_county_2022 AS SELECT * FROM (VALUES ('23019'), ('23031')) d(county_fips_2022);
+        CREATE TABLE historical_places (canonical_geo_id VARCHAR, geo_resolution VARCHAR);
+        CREATE TABLE vra_sec203 AS SELECT 2021 AS determination_year, 'MCD' AS level,
+          'ME' AS "State_Abbr", 'OLD TOWN' AS place_name, 'test' AS language,
+          '23019' AS county_fips_2020, '55225' AS town_code;
+        CREATE TABLE verified_voting_equipment AS SELECT 2024 AS "Year",
+          false AS verifier_has_paperless_dre, false AS verifier_has_standalone_paperless_dre,
+          false AS verifier_has_hybrid_paperless_dre, NULL::VARCHAR AS verifier_dre_models, *
+          FROM (VALUES ('2301955225', 'OLD TOWN'), ('2303155085', 'OLD ORCHARD BEACH'))
+          t(fips_10_digit, verifier_jurisdiction);
+        CREATE TABLE timeseries AS SELECT *, left("FIPSCode", 5) AS county_fips, 0 AS drenovvpat_use
+          FROM survey_offices;
+    """)
+    numbers = answers.expand("{each number in timeseries: 100.0 AS $c}")
+    con.execute(
+        f"CREATE TABLE jurisdictions AS SELECT *, NULL::VARCHAR AS wrong_row, {numbers} FROM eavs_geo_bridge"
+    )
+    add_functions(
+        con,
+        "code",
+        "place_name",
+        "reported",
+        "unless",
+        "vcu_admin_grain",
+        "office_fips",
+        "town_key",
+        "town_code",
+    )
+    for name in (
+        "dim_vcu_jurisdiction",
+        "town_offices",
+        "verified_voting_dre_audit_2024_jurisdiction",
+        "language_coverage",
+    ):
+        sql = _duck_answer_sql(name).replace("first_value(", "first(")
+        con.execute(f"CREATE TABLE {name} AS {sql}")
     assert con.sql("""
-        SELECT "FIPSCode",county_fips_2022 FROM eavs_geo_bridge ORDER BY eavs_row_id
+        SELECT a."Jurisdiction_Name", a."FIPSCode", d.canonical_geo_id, d.fips_10_digit, d.cousub_geoid_10,
+               t.fips_10_digit, d.county_fips_2022, t.county_fips_2020, a.fips_10_digit,
+               a.verifier_jurisdiction, l.level
+        FROM town_offices t JOIN dim_vcu_jurisdiction d USING (canonical_geo_id)
+        JOIN verified_voting_dre_audit_2024_jurisdiction a USING (eavs_row_id)
+        JOIN language_coverage l USING (eavs_row_id)
+        ORDER BY a.eavs_row_id
     """).fetchall() == [
-        ("4611300000", "46102"),
-        ("2920300000", "29203"),
-        ("46113", "46102"),
-        ("46113", "46102"),
-        ("46113", "46113"),
+        (
+            "OLD ORCHARD BEACH",
+            "2301955225",
+            *["2303155085"] * 4,
+            "23031",
+            "23031",
+            "2303155085",
+            "OLD ORCHARD BEACH",
+            None,
+        ),
+        (
+            "OLD TOWN",
+            "2303155085",
+            *["2301955225"] * 4,
+            "23019",
+            "23019",
+            "2301955225",
+            "OLD TOWN",
+            "mcd",
+        ),
     ]
 
 
@@ -60,14 +151,18 @@ def test_ca_preserves_both_vote_modes_with_one_population_per_canonical_precinct
             'spd15_1997' AS race_taxonomy_vintage FROM raw_votes;
         CREATE TABLE precinct_2024_expansion AS FROM precinct_crosswalk_2024 LIMIT 0;
         CREATE TABLE precinct_canonical_crosswalk AS FROM precinct_crosswalk_2024 LIMIT 0;
-        CREATE TABLE precinct_districts AS SELECT 2024 AS "Year",120 AS congress, '0601' AS cd_geoid,
-            '2024:CA:06001:1' AS precinct, 300 AS adults, false AS is_small, 'spd15_1997' AS race_vintage;
-        CREATE TABLE precinct_county_districts AS SELECT 2024 AS "Year",120 AS congress,
-            '0601' AS cd_geoid, true AS is_complete;
-        CREATE TABLE precinct_areas ("Year" INT, county_fips_2022 VARCHAR, adults INT, race_vintage VARCHAR);
-        CREATE TABLE county_districts (congress INT, cd_geoid VARCHAR, county VARCHAR, weight_basis VARCHAR)
+        CREATE TABLE precinct_areas AS SELECT 2024 AS "Year", 'CA' AS "State_Abbr", '06001' AS county_fips_2022,
+            '0601' AS cd_geoid, '2024:CA:06001:1' AS precinct, 300 AS adults, false AS is_small, 'spd15_1997' AS race_vintage;
+        CREATE TABLE county_districts AS SELECT 120 AS congress, '0601' AS cd_geoid, 'CA' AS "State_Abbr",
+            '06001' AS county, 'block_vap_2020' AS weight_basis, false AS is_split, 1.0 AS share;
     """)
-    for name in ("precinct_results", "precinct_quality", "district_precincts"):
+    for name in (
+        "precinct_results",
+        "precinct_quality",
+        "precinct_districts",
+        "precinct_county_districts",
+        "district_precincts",
+    ):
         con.execute(f"CREATE TABLE {name} AS {_duck_answer_sql(name)}")
     assert con.sql("SELECT votes_geographic_only FROM precinct_results").fetchall() == [(158,)]
     assert con.sql("SELECT precincts,votes,adults FROM district_precincts").fetchall() == [
@@ -80,3 +175,30 @@ def test_ca_preserves_both_vote_modes_with_one_population_per_canonical_precinct
         f"CREATE OR REPLACE TABLE precinct_results AS {_duck_answer_sql('precinct_results')}"
     )
     assert not con.sql(_duck_answer_sql("precinct_quality")).fetchall()
+
+
+def test_nh_equipment_uses_corrected_code_for_both_city_fallbacks() -> None:
+    con = duckdb.connect()
+    con.execute("""
+        CREATE MACRO regexp_like(s, pat) AS regexp_matches(s, pat);
+        CREATE MACRO regexp_match(s, pat) AS [nullif(regexp_extract(s, pat, 1), '')];
+        CREATE TABLE timeseries AS
+        SELECT 2024 AS "Year", 'NH' AS "State_Abbr", '33001' AS county_fips, 0 AS drenovvpat_use, *
+        FROM (VALUES ('a','3300111115','CITY WARD 12'), ('b','3300122225','CITY NORTH'))
+        t(eavs_row_id,"FIPSCode","Jurisdiction_Name");
+        CREATE TABLE eavs_geo_bridge AS SELECT * FROM (VALUES
+            ('a','3300133335'), ('b','3300144445')) b(eavs_row_id,canonical_geo_id);
+        CREATE TABLE verified_voting_equipment AS
+        SELECT 2024 AS "Year", false AS verifier_has_paperless_dre,
+               false AS verifier_has_standalone_paperless_dre, false AS verifier_has_hybrid_paperless_dre,
+               NULL::VARCHAR AS verifier_dre_models, 'CITY' AS verifier_jurisdiction, *
+        FROM (VALUES ('3300111103'), ('3300122220'), ('3300133323'), ('3300144440')) e(fips_10_digit)
+    """)
+    add_functions(con, "office_fips", "town_key")
+    sql = _duck_answer_sql("verified_voting_dre_audit_2024_jurisdiction")
+    assert con.sql(f"""
+        SELECT "FIPSCode", fips_10_digit, verifier_join_method FROM ({sql}) ORDER BY eavs_row_id
+    """).fetchall() == [
+        ("3300111115", "3300133323", "nh_ward_to_city_fallback"),
+        ("3300122225", "3300144440", "nh_ward_to_city_fallback"),
+    ]

@@ -307,7 +307,8 @@ def test_negative_controls_zero_denom_contradictions_and_mart8_invariants() -> N
         CREATE TABLE district_precincts (
             "Year" BIGINT, congress BIGINT, cd_geoid VARCHAR, weight_basis VARCHAR,
             join_level VARCHAR, is_covered BOOLEAN, precincts INTEGER, votes DOUBLE,
-            other_votes DOUBLE, adults DOUBLE, small_precincts INTEGER, race_vintage VARCHAR
+            other_votes DOUBLE, adults DOUBLE, small_precincts INTEGER, race_vintage VARCHAR,
+            county_allocated DOUBLE, geo_min DOUBLE, geo_max DOUBLE, other_min DOUBLE, other_max DOUBLE
         );
         CREATE TABLE precinct_quality ("State_Abbr" VARCHAR, status VARCHAR);
         CREATE TABLE district_ballot_records (

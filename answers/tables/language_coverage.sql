@@ -18,14 +18,11 @@ WITH areas AS (
          j.county_fips_2020, j.county_fips_2022,
          regexp_replace(upper(trim(j."Jurisdiction_Name")), '\s+', ' ', 'g') AS office_name,
          CASE WHEN code(j.geo_resolution) IN ('municipal_board', 'unmapped', 'statewide', 'territory_statewide')
-                   OR b.code IS NOT NULL OR left(j."FIPSCode", 5) = '23099' THEN NULL
-              WHEN regexp_like(j."FIPSCode", '^\d{10}$') AND right(j."FIPSCode", 5) <> '00000'
-              THEN left(j."FIPSCode", 2) || right(j."FIPSCode", 5)
-              WHEN regexp_like(j.canonical_geo_id, '^\d{10}$') AND right(j.canonical_geo_id, 5) <> '00000'
-              THEN left(j.canonical_geo_id, 2) || right(j.canonical_geo_id, 5)
+                   OR b.code IS NOT NULL OR left(j.office_code, 5) = '23099' THEN NULL
+              WHEN right(j.office_code, 5) <> '00000' THEN town_code(j.office_code)
               WHEN j."State_Abbr" = 'WI' AND regexp_like(j."FIPSCode", '^\d{5}$') THEN '55' || j."FIPSCode"
               WHEN s.state_fips IN ('09', '25', '44') THEN 'name' END AS town
-  FROM jurisdictions j
+  FROM (SELECT *, office_fips(canonical_geo_id, "FIPSCode") AS office_code FROM jurisdictions) j
   JOIN years y ON y."Year" = j."Year"
   LEFT JOIN dim_state s ON s."State_Abbr" = j."State_Abbr"
   LEFT JOIN (SELECT DISTINCT canonical_geo_id AS code FROM historical_places WHERE geo_resolution = 'municipal_board') b

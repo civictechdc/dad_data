@@ -1,7 +1,7 @@
 # Ingestion Pod Brief (`docs/context/ingestion.md`)
 
 - **Owned paths:** `read.py`, `sources/*` (excl. `survey_*`), `shared/`, `functions/`, `project.ddk.json`, `sources.odps.json`, `limits.json`, `pyproject.toml`, `uv.lock`, `tests/test_read.py`, `tests/test_read_privacy.py`, `tests/test_contracts.py`, `tests/test_eric_membership.py`, `tests/test_precinct_towns.py`, `tests/test_notice_reason_shares.py`, `tests/test_state_survey_ratios.py`, `tests/test_midterm_votes.py`, `tests/test_tier1_federal_companions.py`, `tests/test_spicygov_civic_context.py`, `tests/test_legiscan_gold.py`, `tests/test_federated_rollups.py`, `tests/test_wave_s2s3_stitch.py`
-- **Last verified commit:** `e6842c60` (2026-12-31)
+- **Last verified commit:** `49febb31` (2026-12-31)
 - **Expert pod:** `expert-ingestion`
 - **Related briefs:** [INDEX.md](INDEX.md) · [TRADEOFFS.md](TRADEOFFS.md) · [answers.md](answers.md) · [quality-publish.md](quality-publish.md) · [eavs-upstream.md](eavs-upstream.md)
 
@@ -11,7 +11,7 @@
 `read.py` (`1,494L`) **changes zero data values**: all cleaning, casting, and normalization live in SQL inside each source contract (`sources/*.json`, `264` total: `203` non-survey / `61` survey; `224` non-survey files + `114` `survey_*` files = `338` total).
 Four big formats stream incrementally out of ZIP/gzip archives via `read.py:STREAMED`; all other formats dispatch through `read.py:READERS`.
 Privacy and XML-bomb guards fail closed before values leave `read.py`: `read.py:PRIVATE` stops on voter-identifying columns and `read.py:XML_FORBIDDEN` rejects DTD/entity declarations.
-Custom table functions live in `functions/` (`56` function subdirs + shared `functions/_eavs_core/` helper package); **`0` `eavs` imports remain anywhere in `dad_data`** and `pyproject.toml` dropped the `eavs` pin (`data-design-kit` pinned at `a941c7dd`; MIT-derived attributions stay in `LICENSES/eavs_clc-MIT.txt`).
+Custom table functions live in `functions/` (`60` function subdirs + shared `functions/_eavs_core/` helper package); **`0` `eavs` imports remain anywhere in `dad_data`** and `pyproject.toml` dropped the `eavs` pin (`data-design-kit` pinned at `a941c7dd`; MIT-derived attributions stay in `LICENSES/eavs_clc-MIT.txt`).
 Shared SQL/metadata fragments live in `shared/` (`29` files), `limits.json` caps ingestion at `compute_threads: 4` and 8 GiB memory/scratch, and `28` newly pinned Wave 2/3 mirror contracts (`6.88 MiB`) sit staged locally awaiting Wave 4C authorized R2 upload.
 
 ## Architecture & Key Anchors
@@ -37,6 +37,7 @@ Shared SQL/metadata fragments live in `shared/` (`29` files), `limits.json` caps
 
 ## Invariants & Gotchas
 
+- `functions/office_fips/function.json` selects a ten-digit geography code for joins. Corrections in `answers/assets/historical_geo_overrides.csv` take precedence over the filed code.
 - `functions/election_day/function.json` calculates the November day before calling `make_date`. This avoids a date-to-integer cast that DuckDB rejects. The judicial timing tests run the same expression as DocSpec.
 - `sources/pa_mail_ballots_by_status.json` requires server-side grouping. It groups county names regardless of letter case and surrounding spaces before choosing companions by year. It hides counts below 11 and the smallest eligible companion, including ties. Retain the status keys and null counts through the answer build. `tests/test_mail_answers.py` exercises the source through DocSpec.
 - `answers/sources.json` records external builders `companions/state_admin/direct_sw_ga_local.py` and `companions/state_admin/direct_em_me.py`. Their summaries still derive from individual ballots. Enforce suppression on read even for older extracts.
@@ -57,7 +58,7 @@ Shared SQL/metadata fragments live in `shared/` (`29` files), `limits.json` caps
   - `uv run pytest tests/test_read.py tests/test_read_privacy.py tests/test_contracts.py tests/test_midterm_votes.py tests/test_tier1_federal_companions.py tests/test_spicygov_civic_context.py tests/test_legiscan_gold.py tests/test_federated_rollups.py tests/test_wave_s2s3_stitch.py`
   - `uv run pytest tests/test_eric_membership.py tests/test_precinct_towns.py tests/test_notice_reason_shares.py tests/test_state_survey_ratios.py`
   - `uv run ddk check project.ddk.json && uv run ddk check answers.ddk.json`
-  - `uv run docspec --limits limits.json test-functions --catalog functions` (all 56/56 functions tested & passing; requires `docspec` binary).
+  - `uv run docspec --limits limits.json test-functions --catalog functions` (requires the `docspec` binary).
 - Cross-pod check: changes to `read.py:survey_inputs_digest` require `tests/test_publish.py`; changes to `functions/state_survey_ratios/run.py` re-exports require `tests/test_answer_tables.py`.
 
 ## Prior Decisions & Tradeoffs
