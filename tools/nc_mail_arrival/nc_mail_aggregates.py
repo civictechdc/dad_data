@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from datetime import date
+import re
 from typing import Any
 
 import numpy as np
@@ -171,25 +172,51 @@ NC_MAIL_COUNTY_RACE_SPEC = DatasetSpec(
 )
 
 
+_REJECTIONS = frozenset(
+    {
+        "rej_postal_late",
+        "rej_signature_mismatch",
+        "rej_signature_missing",
+        "rej_envelope_objective",
+        "rej_other_admin",
+    }
+)
+
+
 def classify_nc_ballot_outcome(ballot_rtn_status: str) -> str:
-    """Map NC ``ballot_rtn_status`` into canonical mail lifecycle outcome categories."""
-    st = (ballot_rtn_status or "").strip().upper()
-    if not st or st in {"UNKNOWN", "PENDING", "NOT RETURNED"}:
+    """Classify a final decision before assigning a reason. A defect alone can still be cured."""
+    st = " ".join((ballot_rtn_status or "").upper().split())
+    if not st or st == "NOT RETURNED":
         return "unreturned"
-    if st == "ACCEPTED - CURED":
-        return "accepted_cured"
-    if st.startswith("ACCEPTED"):
-        return "accepted"
-    if "SPOILED-EV" in st or "SPOILED - EV" in st:
-        return "substituted_in_person"
-    if "RETURNED AFTER DEADLINE" in st or "AFTER DEADLINE" in st or "LATE" in st:
-        return "rej_postal_late"
-    if "SIGNATURE" in st and (
-        "MISMATCH" in st or "NOT MATCH" in st or "INVALID" in st or "DIFFERENT" in st
+    if re.search(
+        r"\b(PENDING|UNDER REVIEW|CURABLE|AWAITING|NOT REJECTED|APPLICATION REJECTED)\b", st
     ):
-        return "rej_signature_mismatch"
-    if "SIGNATURE" in st and ("MISSING" in st or "NO " in st):
-        return "rej_signature_missing"
+        return "other_unresolved"
+    if st in {"ACCEPTED - CURED", "ACCEPTED-CURED", "COUNTED - CURED"}:
+        return "accepted_cured"
+    if st in {"ACCEPTED", "COUNTED"} or st.startswith("ACCEPTED - "):
+        return "accepted"
+    if re.search(r"\bSPOILED\s*-\s*EV\b", st):
+        return "substituted_in_person"
+    if "UNDELIVERABLE" in st:
+        return "undeliverable"
+    if any(tok in st for tok in ("SPOILED", "CANCELLED", "CANCELED", "NOT VOTED", "DUPLICATE")):
+        return "spoiled_or_cancelled"
+    if st in {"RETURNED AFTER DEADLINE", "RECEIVED AFTER DEADLINE", "AFTER DEADLINE", "LATE"}:
+        return "rej_postal_late"
+    if st in {"NOT CURED", "UNCURED", "NO TIME FOR CURE", "CURE REJECTED"}:
+        return "rej_envelope_objective"
+    if st in {"DECEASED", "FELON", "MOVED", "INELIGIBLE", "FAILED VERIFICATION", "NOT REGISTERED"}:
+        return "rej_other_admin"
+    if not re.match(r"^(?:BALLOT )?(?:REJECTED|DISAPPROVED|NOT ACCEPTED)\b", st):
+        return "other_unresolved"
+    if re.search(r"\b(LATE|AFTER DEADLINE)\b", st):
+        return "rej_postal_late"
+    if "SIGNATURE" in st:
+        if any(tok in st for tok in ("MISMATCH", "NOT MATCH", "INVALID", "DIFFERENT")):
+            return "rej_signature_mismatch"
+        if "MISSING" in st or "NO SIGNATURE" in st:
+            return "rej_signature_missing"
     if any(
         tok in st
         for tok in (
@@ -203,35 +230,15 @@ def classify_nc_ballot_outcome(ballot_rtn_status: str) -> str:
             "NOTARIZ",
             "NOTARY",
             "AFFIDAVIT",
-            "NO TIME FOR CURE",
-            "CURABLE",
+            "CURE",
             "NONCOMPLIANT",
             "E-TRANSMISSION",
             "CONFLICT",
             "WRONG VOTER",
-            "PENDING CURE",
             "INCOMPLETE",
         )
     ):
         return "rej_envelope_objective"
-    if "UNDELIVERABLE" in st:
-        return "undeliverable"
-    if any(tok in st for tok in ("SPOILED", "CANCELLED", "CANCELED", "NOT VOTED", "DUPLICATE")):
-        return "spoiled_or_cancelled"
-    if any(
-        tok in st
-        for tok in (
-            "DECEASED",
-            "FELON",
-            "MOVED",
-            "INELIGIBLE",
-            "FAILED VERIFICATION",
-            "NOT REGISTERED",
-            "REJECTED",
-            "DISAPPROVED",
-        )
-    ):
-        return "rej_other_admin"
     return "rej_other_admin"
 
 
@@ -270,19 +277,28 @@ class _MailArrivalAccumulator:
 
         cc["requested"] += 1
         rc["requested"] += 1
-        if ballot_send_dt is not None or outcome != "unreturned":
+        unresolved = outcome == "other_unresolved"
+        if unresolved:
+            cc[outcome] += 1
+            rc[outcome] += 1
+        is_returned = (
+            outcome in {"accepted", "accepted_cured"}
+            or outcome in _REJECTIONS
+            or (unresolved and ballot_rtn_dt is not None)
+        )
+        if (
+            ballot_send_dt is not None
+            or is_returned
+            or outcome
+            in {
+                "undeliverable",
+                "substituted_in_person",
+                "spoiled_or_cancelled",
+            }
+        ):
             cc["sent"] += 1
             rc["sent"] += 1
 
-        is_returned = outcome in {
-            "accepted",
-            "accepted_cured",
-            "rej_postal_late",
-            "rej_signature_mismatch",
-            "rej_signature_missing",
-            "rej_envelope_objective",
-            "rej_other_admin",
-        }
         if is_returned:
             cc["returned"] += 1
             rc["returned"] += 1
@@ -293,7 +309,7 @@ class _MailArrivalAccumulator:
             cc["cured"] += 1
             cc["flagged_defect"] += 1
             rc["cured"] += 1
-        elif outcome.startswith("rej_"):
+        elif outcome in _REJECTIONS:
             cc["rejected_total"] += 1
             cc[outcome] += 1
             cc["flagged_defect"] += 1

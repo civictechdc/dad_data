@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 import math
 import re
 from typing import Any
@@ -151,6 +151,34 @@ def _small_cell_mask_and_array(
     return arr, pc.and_(pc.greater(arr, zero), pc.less(arr, hi))
 
 
+def _visible_counts(batch: pa.RecordBatch) -> Iterator[tuple[str, pa.Array]]:
+    """Include mail counts a reader can recover by subtraction. Skip missing inputs."""
+    columns = dict(zip(batch.schema.names, batch.columns, strict=True))
+    yield from columns.items()
+    for name, whole, parts in (
+        (
+            "remaining_attrition",
+            "stage_2_issued",
+            ("stage_4_returned", "stage_6b_substituted_in_person"),
+        ),
+        ("accepted_without_cure", "stage_7_counted", ("stage_6a_cured_accepted",)),
+    ):
+        if whole not in columns or any(part not in columns for part in parts):
+            continue
+
+        # Decimal arithmetic keeps unsigned counts exact and avoids subtraction wraparound.
+        def nonnegative(col: str) -> pa.Array:
+            values = columns[col]
+            return pc.cast(
+                pc.if_else(pc.greater_equal(values, 0), values, None), pa.decimal128(20, 0)
+            )
+
+        residual = nonnegative(whole)
+        for part in parts:
+            residual = pc.subtract_checked(residual, nonnegative(part))
+        yield name, residual
+
+
 def _check_derived_family(ctx: ParquetInspectContext) -> None:
     """Gate 6 fail-closed disclosure-control & provenance checks for ``silver/v1/derived/``."""
     if ctx.family != "derived" or ctx.pq_path.name in _CONTROL_PLANE_INDEX_FILENAMES:
@@ -247,8 +275,8 @@ def _check_derived_family(ctx: ParquetInspectContext) -> None:
         leak_count = 0
         leak_samples: list[dict[str, Any]] = []
         for batch in ctx.pf.iter_batches(columns=count_cols, batch_size=262_144):
-            for col_idx, col_name in enumerate(count_cols):
-                arr, mask = _small_cell_mask_and_array(batch.column(col_idx), effective_k_min)
+            for col_name, values in _visible_counts(batch):
+                arr, mask = _small_cell_mask_and_array(values, effective_k_min)
                 hit_count = int(pc.sum(mask).as_py() or 0)
                 if hit_count > 0:
                     leak_count += hit_count

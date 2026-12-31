@@ -18,6 +18,7 @@ NC_RACE_K11_SUPPRESS_VALUE_COLS: tuple[str, ...] = (
     "ballots_accepted",
     "ballots_cured",
     "ballots_rejected_total",
+    "unresolved_returns",
     "rej_postal_late",
     "rej_signature_witness_envelope",
     "rej_other",
@@ -37,6 +38,7 @@ NC_RACE_K11_SUBCOUNT_RATE_PAIRS: tuple[tuple[str, str | None], ...] = (
     ("ballots_accepted", None),
     ("ballots_cured", None),
     ("ballots_rejected_total", None),
+    ("unresolved_returns", None),
     ("rej_postal_late", "late_rejection_rate"),
     ("rej_signature_witness_envelope", "signature_witness_defect_rate"),
     ("rej_other", None),
@@ -47,11 +49,11 @@ NC_RACE_K11_SUBCOUNT_RATE_PAIRS: tuple[tuple[str, str | None], ...] = (
     ("arrived_after_t7", "share_arrived_by_t7"),
 )
 NC_RACE_K11_PAIRED_SUPPRESS_GROUPS: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
-    # Outcome partition: ballots_returned = ballots_accepted + ballots_rejected_total.
+    # Returned ballots can still be unresolved after counting acceptances and rejections.
     # Nulling either side nulls both plus sub-rejections, rejection rates, and share_arrived_by_t0
     # so subtraction or rate*denom cannot recover [1, 10].
     (
-        ("ballots_accepted", "ballots_rejected_total"),
+        ("ballots_accepted", "ballots_rejected_total", "unresolved_returns"),
         (
             "ballots_cured",
             "rej_postal_late",
@@ -88,6 +90,7 @@ NC_RACE_K11_STRATUM_COMPLEMENTARY_COLS: tuple[str, ...] = (
     "ballots_returned",
     "returned_with_dates",
     "ballots_rejected_total",
+    "unresolved_returns",
     "ballots_accepted",
     "ballots_cured",
     "rej_postal_late",
@@ -102,6 +105,7 @@ NC_RACE_K11_COL_PARENT_BOUNDS: dict[str, str] = {
     "ballots_accepted": "ballots_returned",
     "ballots_cured": "ballots_accepted",
     "ballots_rejected_total": "ballots_returned",
+    "unresolved_returns": "ballots_returned",
     "rej_postal_late": "ballots_rejected_total",
     "rej_signature_witness_envelope": "ballots_rejected_total",
     "rej_other": "ballots_rejected_total",
@@ -200,6 +204,12 @@ def _with_implied_counts(raw_df: pd.DataFrame) -> pd.DataFrame:
                 raise ValueError(
                     f"{share_col!r} of {whole_col!r} contradicts {count_col!r} at row {row_idx}"
                 )
+    outcomes = ["ballots_returned", "ballots_accepted", "ballots_rejected_total"]
+    if set(outcomes) <= set(df.columns):
+        columns = _capture_raw_counts(df, outcomes).values()
+        df["unresolved_returns"] = [
+            total - accepted - rejected for total, accepted, rejected in zip(*columns)
+        ]
     rejected = ["ballots_rejected_total", "rej_postal_late", "rej_signature_witness_envelope"]
     if set(rejected) <= set(df.columns):
         columns = _capture_raw_counts(df, rejected).values()

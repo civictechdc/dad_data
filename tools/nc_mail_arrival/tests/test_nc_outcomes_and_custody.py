@@ -1,0 +1,131 @@
+"""Exercise NC outcome accounting and ZIP custody with synthetic local files."""
+
+from __future__ import annotations
+
+from datetime import date
+from pathlib import Path
+from types import SimpleNamespace
+import zipfile
+
+import pandas as pd
+import pyarrow.parquet as pq
+import pytest
+
+import reingest_nc_mail_dates as nc
+
+
+def _counts(statuses: list[str]) -> nc._MailArrivalAccumulator:
+    acc = nc._MailArrivalAccumulator()
+    for status in statuses:
+        acc.add_mail_record(
+            year=2024,
+            election_date_iso="2024-11-05",
+            county_fips="37001",
+            county_name="ALAMANCE",
+            mail_channel="domestic_mail",
+            race="UNDESIGNATED",
+            ethnicity="UNDESIGNATED",
+            ballot_send_dt="2024-10-01",
+            ballot_rtn_dt="2024-10-15",
+            outcome=nc.classify_nc_ballot_outcome(status),
+            eday=date(2024, 11, 5),
+        )
+    return acc
+
+
+def test_unresolved_returns_are_never_rejections() -> None:
+    unresolved = [
+        "PENDING",
+        "PENDING CURE",
+        "RETURNED - CURABLE",
+        "CURABLE - MISSING SIGNATURE",
+        "PENDING - LATE",
+        "WITNESS UNDER REVIEW",
+        "RECEIVED",
+        "UNKNOWN",
+        "UNLISTED",
+        "APPLICATION REJECTED",
+        "NOT REJECTED",
+        "INCOMPLETE",
+        "UNRELATED",
+    ]
+    for status in unresolved:
+        assert nc.classify_nc_ballot_outcome(status) == "other_unresolved", status
+    acc = _counts(
+        unresolved
+        + [
+            "ACCEPTED",
+            "ACCEPTED - CURED",
+            "COUNTED",
+            "NOT CURED",
+            "REJECTED",
+            "RECEIVED AFTER DEADLINE",
+        ]
+    )
+    row = acc.build_county_dataframe().iloc[0]
+    assert row.ballots_rejected_total == 3
+    assert row.rej_postal_late == 1
+    assert row.ballots_accepted == 3 and row.ballots_cured == 1
+    assert row.ballots_flagged_defect == 4
+    race = next(iter(acc.race_counts.values()))
+    assert race["rejected_total"] == 3 and race["accepted"] == 3
+    assert race["other_unresolved"] == len(unresolved)
+
+
+def test_one_open_return_cannot_be_recovered_by_subtraction() -> None:
+    acc = _counts(["ACCEPTED"] * 22 + ["REJECTED"] * 11 + ["PENDING CURE"])
+    row = acc.build_county_dataframe().iloc[0]
+    assert (row.ballots_returned, row.ballots_accepted, row.ballots_rejected_total) == (34, 22, 11)
+    race = acc.build_county_race_k11_dataframe().iloc[0]
+    assert pd.isna(race.ballots_accepted) and pd.isna(race.ballots_rejected_total)
+
+
+@pytest.mark.parametrize("linked", [False, True])
+def test_downloads_survive_until_verified_swap(tmp_path: Path, linked: bool) -> None:
+    panel = SimpleNamespace(
+        ALLOWED_PANEL_COLUMNS=frozenset(nc.PRIVATE_NC_PANEL_SCHEMA.names),
+        load_pepper=lambda **kw: b"synthetic",
+        hmac_voter_id=lambda *args, **kw: "synthetic",
+        age_to_5yr_band=lambda age: "UNKNOWN",
+    )
+    pd.DataFrame({"voter_hmac": ["synthetic" if linked else "different"]}).to_parquet(
+        tmp_path / "nc_voter_roll_panel.parquet"
+    )
+    downloads = []
+
+    def download(url: str, dest: Path) -> str:
+        assert all(p.is_file() for p in downloads)
+        with zipfile.ZipFile(dest, "w") as archive:
+            archive.writestr(
+                "mail.csv",
+                "county_desc,ncid,ballot_rtn_status\n" + "ALAMANCE,fixture,ACCEPTED\n" * 22,
+            )
+        downloads.append(dest)
+        return nc.file_sha256(dest)
+
+    def run():
+        return nc.run_reingest_nc_mail_dates(
+            panel_dir=tmp_path,
+            out_dir=tmp_path / "out",
+            sources=[
+                (2024, "2024-11-05", "first", "https://example.org/a.zip"),
+                (2026, "2026-11-03", "last", "https://example.org/b.zip"),
+            ],
+            download_zip=download,
+            load_panel=lambda path: panel,
+        )
+
+    target = tmp_path / "nc_absentee_panel.parquet"
+    if linked:
+        report = run()
+        assert pq.read_metadata(target).num_rows == 44
+        assert report["shredded_raw_files"] == ["first.zip", "last.zip"]
+        assert len(downloads) == 2 and not downloads[0].parent.exists()
+    else:
+        with pytest.raises(RuntimeError, match="linkage"):
+            run()
+        assert not target.exists()
+        assert len(downloads) == 2 and all(zipfile.is_zipfile(p) for p in downloads)
+        assert downloads[0].parent.stat().st_mode & 0o777 == 0o700
+        assert not list(tmp_path.glob("*.candidate.parquet"))
+        assert not list((tmp_path / "out").iterdir())

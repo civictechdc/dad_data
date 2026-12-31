@@ -12,7 +12,7 @@ Strict privacy and disk guardrails:
 4. Verifies exact column allowlist compliance (``ALLOWED_PANEL_COLUMNS``), non-shrink row counts,
    and >= 99.8% ``voter_hmac`` linkage against ``nc_voter_roll_panel.parquet`` BEFORE atomically
    swapping ``chmod 600`` ``nc_absentee_panel.parquet``.
-5. Immediately shreds all temporary raw ZIPs in a ``finally`` block.
+5. Removes downloaded ZIPs only after verification and swap. Failed runs retain private inputs.
 6. Emits zero-PII public county mail-arrival curves (``T-7 / T-3 / T-1 / T-0`` + late-arrival vs.
    signature/witness/envelope defect rates) and ``k >= 11`` primary + complementary suppressed
    race-disaggregated arrival aggregates under the target output directory, each verified via
@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 import csv
 from datetime import date, datetime
 import importlib.util
@@ -556,6 +556,8 @@ def run_reingest_nc_mail_dates(
     out_dir: Path,
     sources: Sequence[tuple[int, str, str, str]] = NC_SOURCES_DEFAULT,
     local_files: Mapping[int, Path] | None = None,
+    download_zip: Callable[[str, Path], str] = _download_zip_to_secure_dir,
+    load_panel: Callable[[Path], Any] = _load_panel_hmac_module,
     min_linkage_rate: float = MIN_LINKAGE_RATE,
 ) -> dict[str, Any]:
     """End-to-end stream-reingest of NC S3 absentee ZIPs into private panel + public curves."""
@@ -565,7 +567,7 @@ def run_reingest_nc_mail_dates(
     assert_disk_headroom(panel_root, min_free_gib=MIN_FREE_DISK_GIB)
     assert_disk_headroom(out_root, min_free_gib=MIN_FREE_DISK_GIB)
 
-    panel_mod = _load_panel_hmac_module(panel_root)
+    panel_mod = load_panel(panel_root)
     pepper = panel_mod.load_pepper(env_file=panel_root / ".pepper.env")
     allowed_cols: frozenset[str] = panel_mod.ALLOWED_PANEL_COLUMNS
     hmac_fn = panel_mod.hmac_voter_id
@@ -575,7 +577,7 @@ def run_reingest_nc_mail_dates(
     voter_roll_panel = panel_root / "nc_voter_roll_panel.parquet"
     prior_rows = int(pq.read_metadata(target_panel).num_rows) if target_panel.is_file() else None
 
-    secure_tmp = Path(tempfile.mkdtemp(prefix="nc_reingest_secure_"))
+    secure_tmp = Path(tempfile.mkdtemp(prefix="nc_reingest_secure_", dir=panel_root))
     os.chmod(secure_tmp, 0o700)
     cand_panel = panel_root / ".nc_absentee_panel.candidate.parquet"
 
@@ -583,7 +585,7 @@ def run_reingest_nc_mail_dates(
     raw_sha_map: dict[str, str] = {}
     source_urls: list[str] = []
     per_source_diag: dict[str, Any] = {}
-    shredded: list[str] = []
+    downloads: list[str] = []
 
     try:
         writer = pq.ParquetWriter(
@@ -599,36 +601,34 @@ def run_reingest_nc_mail_dates(
                 if local_files and year in local_files:
                     src_file = Path(local_files[year])
                     raw_sha_map[ds_id] = file_sha256(src_file)
-                    should_shred = False
                 else:
+                    if Path(ds_id).name != ds_id or not ds_id or ds_id in raw_sha_map:
+                        raise ValueError(
+                            "Expected a unique source identifier without directory names"
+                        )
                     zip_dest = secure_tmp / f"{ds_id}.zip"
                     logger.info(f"Streaming NC S3 absentee archive {ds_id} into chmod 700 tmp...")
-                    raw_sha_map[ds_id] = _download_zip_to_secure_dir(url, zip_dest)
+                    raw_sha_map[ds_id] = download_zip(url, zip_dest)
                     src_file = zip_dest
-                    should_shred = True
+                    downloads.append(src_file.name)
 
-                try:
-                    diag = stream_nc_absentee_source(
-                        src_file,
-                        year=year,
-                        election_date_iso=edate_iso,
-                        source_dataset_id=ds_id,
-                        pepper=pepper,
-                        hmac_fn=hmac_fn,
-                        age_band_fn=age_band_fn,
-                        writer=writer,
-                        accumulator=accumulator,
-                    )
-                    per_source_diag[ds_id] = diag
-                    logger.info(
-                        f"Streamed {ds_id}: rows={diag['rows_written']:,}, "
-                        f"mail={diag['mail_rows']:,}, uocava={diag['uocava_rows']:,}, "
-                        f"send_dt={diag['send_dt_non_null']:,}, rtn_dt={diag['rtn_dt_non_null']:,}"
-                    )
-                finally:
-                    if should_shred and src_file.exists():
-                        src_file.unlink()
-                        shredded.append(src_file.name)
+                diag = stream_nc_absentee_source(
+                    src_file,
+                    year=year,
+                    election_date_iso=edate_iso,
+                    source_dataset_id=ds_id,
+                    pepper=pepper,
+                    hmac_fn=hmac_fn,
+                    age_band_fn=age_band_fn,
+                    writer=writer,
+                    accumulator=accumulator,
+                )
+                per_source_diag[ds_id] = diag
+                logger.info(
+                    f"Streamed {ds_id}: rows={diag['rows_written']:,}, "
+                    f"mail={diag['mail_rows']:,}, uocava={diag['uocava_rows']:,}, "
+                    f"send_dt={diag['send_dt_non_null']:,}, rtn_dt={diag['rtn_dt_non_null']:,}"
+                )
         finally:
             writer.close()
 
@@ -642,10 +642,15 @@ def run_reingest_nc_mail_dates(
         )
     except BaseException:
         cand_panel.unlink(missing_ok=True)
+        if any(secure_tmp.iterdir()):
+            logger.warning(
+                "Retained private inputs under the panel directory in {}", secure_tmp.name
+            )
+        else:
+            secure_tmp.rmdir()
         raise
-    finally:
-        if secure_tmp.exists():
-            shutil.rmtree(secure_tmp, ignore_errors=True)
+    else:
+        shutil.rmtree(secure_tmp)
 
     # Emit zero-PII public county arrival curves + k>=11 county x race curves
     county_df = accumulator.build_county_dataframe()
@@ -662,7 +667,7 @@ def run_reingest_nc_mail_dates(
         extra_meta={
             "panel_rows": swap_report["rows"],
             "panel_linkage_rate": swap_report["overall_linkage_rate"],
-            "shredded_raw_files": shredded,
+            "shredded_raw_files": downloads,
         },
     )
     verify_parquet_receipt(county_pq)
@@ -696,7 +701,7 @@ def run_reingest_nc_mail_dates(
         "prior_panel_rows": prior_rows,
         "swap_report": swap_report,
         "per_source": per_source_diag,
-        "shredded_raw_files": shredded,
+        "shredded_raw_files": downloads,
         "county_agg_rows": int(len(county_df)),
         "county_race_k11_rows": int(len(race_df)),
         "county_race_k11_suppressed": int(race_df["k_suppressed"].sum()),
