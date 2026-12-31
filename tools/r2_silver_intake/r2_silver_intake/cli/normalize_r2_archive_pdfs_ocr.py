@@ -109,7 +109,9 @@ def is_ballot_image_archive_key(r2_key: str) -> bool:
 
 
 def _normalize_member_relpath(raw: str) -> str:
-    return raw.removeprefix("./")
+    while raw.startswith("./"):
+        raw = raw[2:]
+    return raw
 
 
 def _cleanup_paths(paths: Sequence[Path]) -> None:

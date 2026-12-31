@@ -355,13 +355,20 @@ def _stream_latest_parquet_sources(
     """Stream deduplicated Parquet sources in O(K) RAM (last source wins per key)."""
     active = [entry for entry in sources if entry[0].is_file()]
     latest_source_idx: dict[str, int] = {}
-    for src_idx, (src, _, _, _) in enumerate(active):
+    for src_idx, (src, is_prior, keep_only, ordinal) in enumerate(active):
+        drop_set = always_drop_prior if is_prior else always_drop_new
         pf = pq.ParquetFile(src)
         for batch in pf.iter_batches(
             columns=["source_r2_key"], batch_size=PARQUET_BATCH_ROW_GROUP_SIZE
         ):
-            for k in batch.column("source_r2_key").to_pylist():
-                latest_source_idx[str(k)] = src_idx
+            for raw_k in batch.column("source_r2_key").to_pylist():
+                k = str(raw_k)
+                if (
+                    k not in drop_set
+                    and (keep_only is None or k in keep_only)
+                    and (min_ordinal_by_key is None or ordinal >= min_ordinal_by_key.get(k, -1))
+                ):
+                    latest_source_idx[k] = src_idx
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(

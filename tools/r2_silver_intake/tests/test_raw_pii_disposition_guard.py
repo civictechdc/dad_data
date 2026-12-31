@@ -854,6 +854,7 @@ def test_p1_1_double_negation_false_overrides_and_scanned_hits_fail_closed(
 
 def test_p1_1_not_pii_free_filename_and_clean_note_false_positives() -> None:
     assert detect_enclave_pii_marker("raw/co/not_pii_free_roster.csv") is not None
+    assert detect_enclave_pii_marker("raw/co/doc.pdf", entry_metadata={"note": "not pii=clean"})
     clean_notes = [
         "Voter ID law summary PDF (magic=pdf, pii=unchecked_binary)",
         "NCSL Voter ID Requirements table (no PII)",
@@ -861,6 +862,16 @@ def test_p1_1_not_pii_free_filename_and_clean_note_false_positives() -> None:
         "Modernizing Voter List Maintenance report (magic=pdf, pii=unchecked_binary)",
         "PII-scanned: no SSN, no DOB, no residential addresses found",
         "Verified zero voter PII (no SSNs or DOBs in columns)",
+        "PII-scanned: no PII found",
+        "No PII found in file",
+        "no_pii_found",
+        "zero voter PII found",
+        "no PII hits",
+        "no PII was detected",
+        "no PII; not flagged",
+        "Archive fetched (2 failed URLs; magic=pdf, pii=unchecked_binary)",
+        "Audit flagged 0 discrepancies (magic=pdf, pii=clean)",
+        "COVID-19 positive test rate by county (no PII)",
     ]
     for note in clean_notes:
         rk = "raw/co/public_policy_report.pdf"

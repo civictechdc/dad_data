@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 from r2_silver_intake.intake.adapters.pdf_tables import (
     PDF_DOCUMENT_SUMMARY_ARROW_SCHEMA,
@@ -223,7 +224,7 @@ def test_scan_pages_for_pii_catches_cross_page_and_control_obfuscated_markers() 
 
 
 def test_extract_pdf_document_scans_tail_pages_beyond_max_pages(tmp_path: Path) -> None:
-    """PII on page max_pages + 1 must still flag pii_flagged and clear preview metadata."""
+    """PII on page max_pages + 1 (and split across boundary) must flag and clear previews."""
     pdf = _write_minimal_text_pdf(
         [
             ["2024 Official Report Page 1 " + ("Data " * 25), "Adams County   1,250"],
@@ -239,3 +240,53 @@ def test_extract_pdf_document_scans_tail_pages_beyond_max_pages(tmp_path: Path) 
     assert res.summary["truncated"] is True
     assert res.summary["pages_processed"] == 1
     assert res.table_rows == []
+
+    # P2-1: split marker across page max_pages (1) -> page max_pages + 1 (2).
+    split_pdf = _write_minimal_text_pdf(
+        [
+            ["2024 Official Report " + ("Data " * 25), "Trailing Date of"],
+            ["Birth 01/02/1980"],
+        ],
+        tmp_path / "split_tail_pii.pdf",
+    )
+    res_split = extract_pdf_document(split_pdf, source_r2_key="raw/co/split_tail.pdf", max_pages=1)
+    assert res_split.pii_flagged is True
+    assert res_split.summary["title_preview"] == ""
+    assert res_split.table_rows == []
+
+
+def test_scan_remaining_pdf_pages_timeout_and_nonzero_exit_fail_closed(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    """Slow or crashing pdftotext tail scan must raise rather than returning False."""
+    import stat
+    import subprocess
+    import sys
+    import time
+
+    from r2_silver_intake.intake.adapters.pdf_tables import _scan_remaining_pdf_pages_for_pii
+
+    dummy_pdf = _write_minimal_text_pdf([["Page 1"]], tmp_path / "dummy.pdf")
+    bin_dir = tmp_path / "fake_bin"
+    bin_dir.mkdir()
+    fake = bin_dir / "pdftotext"
+    monkeypatch.setenv("PATH", str(bin_dir))
+
+    fake.write_text(f"#!{sys.executable}\nimport time; time.sleep(1.5)\n", encoding="utf-8")
+    fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+    t0 = time.monotonic()
+    try:
+        _scan_remaining_pdf_pages_for_pii(dummy_pdf, first_page=2, timeout=0.2)
+    except subprocess.TimeoutExpired:
+        assert (time.monotonic() - t0) < 0.8
+    else:
+        raise AssertionError("Expected TimeoutExpired")
+
+    fake.write_text(f"#!{sys.executable}\nimport sys; sys.exit(2)\n", encoding="utf-8")
+    fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+    try:
+        _scan_remaining_pdf_pages_for_pii(dummy_pdf, first_page=2, timeout=2.0)
+    except RuntimeError as exc:
+        assert "exit 2" in str(exc)
+    else:
+        raise AssertionError("Expected RuntimeError on non-zero pdftotext exit")

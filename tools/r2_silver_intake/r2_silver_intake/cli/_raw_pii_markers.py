@@ -42,7 +42,7 @@ _PII_ENCLAVE_TEXT_FIELDS: tuple[str, ...] = (
 # ALWAYS fail closed before any clean-audit phrase is stripped.
 _PII_DOUBLE_NEG_OR_FALSE_RE = re.compile(
     r"(?:^|[^a-z0-9])("
-    r"not[_ .-]+(?:voter[_ .-]+)?pii[_ .-]+(?:free|clean)"
+    r"not[_ .-]+(?:voter[_ .-]+)?pii\s*[=_ .-]+(?:free|clean)"
     r"|(?:no|non|zero|without|not)[_ .-]+(?:voter[_ .-]+)?pii(?:[_ .-]+detected)?"
     r"\s*[:=]\s*(?:false|no|0|failed|fail)"
     r"|pii[_ .-]+(?:free|clean)\s*[:=]\s*(?:false|no|0|failed|fail)"
@@ -53,9 +53,12 @@ _PII_DOUBLE_NEG_OR_FALSE_RE = re.compile(
 )
 
 # Clean-audit / negation tokens stripped on a token basis before checking PII keywords.
+_PII_SCANNED_RE = re.compile(r"(?:^|(?<=[^a-z0-9]))pii[_ .-]+scanned(?=$|[^a-z0-9])", re.IGNORECASE)
 _PII_NEGATION_RE = re.compile(
     r"(?:^|(?<=[^a-z0-9]))(?:"
-    r"(?:no|non|zero|without|not)[_ .-]+(?:voter[_ .-]+)?pii(?:[_ .-]+detected)?"
+    r"(?:no|non|zero|without|not)[_ .-]+(?:voter[_ .-]+)?pii"
+    r"(?:[_ .-]+(?:was[_ .-]+)?(?:detected|found|flagged|hits))?"
+    r"|no[_ .-]+pii[_ .-]*;[_ .-]*not[_ .-]+flagged"
     r"|pii[_ .-]+(?:free|clean)"
     r"|pii\s*=\s*(?:clean|unchecked_binary)"
     r"|pii_hits\s*=\s*\[\s*\]"
@@ -77,9 +80,10 @@ _NEGATED_CONTENT_CLAUSE_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Positive PII content / scan-failure signals checked when a clean-audit token was stripped.
-# Excludes standalone "Voter ID" (law summaries), polling-place "street addresses", and
-# "Voter List Maintenance" narrative reports.
+# Positive PII content signals checked when a clean-audit token was stripped.
+# Excludes standalone "Voter ID" (law summaries), polling-place "street addresses",
+# "Voter List Maintenance" reports, and generic audit words ("found", "failed", "flagged",
+# "positive", "detected", "hits") which are checked only after "PII-scanned" below.
 _PII_POSITIVE_CONTENT_RE = re.compile(
     r"(?:^|[^a-z0-9])("
     r"ssns?|social\s+security|dobs?|date\s+of\s+birth|birth[_ .-]+year"
@@ -87,10 +91,20 @@ _PII_POSITIVE_CONTENT_RE = re.compile(
     r"|residential\s+address(?:es)?|voter[_ .-]+address(?:es)?"
     r"|voter[_ .-]+names?|voter[_ .-]+rosters?"
     r"|voter[_ .-]+lists?(?!\s+maintenance\b)"
-    r"|voter[_ .-]+hits?|hits?\b|deficiency[_ .-]+list|impacted[_ .-]+voters"
+    r"|voter[_ .-]+hits?|deficiency[_ .-]+list|impacted[_ .-]+voters"
     r"|voter[_ .-]+id\s*(?:#|numbers?|nos?\b)|drivers?[_ .-]+license"
-    r"|found|failed|positive|flagged|detected"
     r")(?=$|[^a-z0-9])",
+    re.IGNORECASE,
+)
+
+# Scan-outcome failure/hit indicators checked ONLY when "PII-scanned" was present and
+# the remainder is not negated by a clean outcome (no/zero/0/not).
+_NEGATED_SCAN_OUTCOME_RE = re.compile(
+    r"(?:^|(?<=[^a-z0-9]))(?:no|zero|0|not)\s+(?:was\s+)?(?:failed|positive|flagged|detected|found|hits?)(?=$|[^a-z0-9])",
+    re.IGNORECASE,
+)
+_PII_SCANNED_POSITIVE_RE = re.compile(
+    r"(?:^|[^a-z0-9])(failed|positive|flagged|detected|found|\d+\s+hits?)(?=$|[^a-z0-9])",
     re.IGNORECASE,
 )
 
@@ -105,12 +119,13 @@ def _match_pii_enclave_token(text: str) -> str | None:
 
     Double negations, ``=false``/``: no`` overrides, question-marked denials, and mixed notes
     pairing clean-audit tokens (such as ``PII-scanned`` or ``pii=clean``) with positive PII
-    content or scan-failure indicators still fail closed.
+    content (or scan-failure indicators after ``PII-scanned``) still fail closed.
     """
     dn = _PII_DOUBLE_NEG_OR_FALSE_RE.search(text)
     if dn is not None:
         return re.sub(r"[^a-z0-9]+", "_", dn.group(1).lower()).strip("_")
 
+    had_pii_scanned = bool(_PII_SCANNED_RE.search(text))
     cleaned, stripped_count = _PII_NEGATION_RE.subn(" ", text)
     m = _PII_ENCLAVE_MARKER_RE.search(cleaned)
     if m is not None:
@@ -120,6 +135,11 @@ def _match_pii_enclave_token(text: str) -> str | None:
         pos = _PII_POSITIVE_CONTENT_RE.search(remainder)
         if pos is not None:
             return re.sub(r"[^a-z0-9]+", "_", pos.group(1).lower()).strip("_")
+        if had_pii_scanned:
+            scan_rem = _NEGATED_SCAN_OUTCOME_RE.sub(" ", remainder)
+            scan_pos = _PII_SCANNED_POSITIVE_RE.search(scan_rem)
+            if scan_pos is not None:
+                return re.sub(r"[^a-z0-9]+", "_", scan_pos.group(1).lower()).strip("_")
     return None
 
 

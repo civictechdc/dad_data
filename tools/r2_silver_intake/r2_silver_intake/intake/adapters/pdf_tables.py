@@ -7,11 +7,14 @@ are routed explicitly to ``needs_ocr=True`` (``pdf_needs_ocr``) instead of silen
 
 from __future__ import annotations
 
+import codecs
 from collections.abc import Sequence
 from dataclasses import dataclass
 import json
+import os
 from pathlib import Path
 import re
+import selectors
 import shutil
 import subprocess
 import time
@@ -144,44 +147,74 @@ def _scan_remaining_pdf_pages_for_pii(
     pdf_path: Path,
     *,
     first_page: int,
+    initial_tail: str = "",
     timeout: float = 45.0,
     overlap_chars: int = 256,
-    chunk_chars: int = 65_536,
+    chunk_bytes: int = 65_536,
 ) -> bool:
-    """Stream text-only ``pdftotext`` over truncated tail pages in bounded memory for PII."""
+    """Stream text-only ``pdftotext`` over truncated tail pages fail-closed for PII.
+
+    Uses ``selectors`` + ``os.read`` with an incremental UTF-8 decoder so wall-clock
+    timeouts never block on ``stdout.read()``; raises ``TimeoutExpired`` on timeout and
+    ``RuntimeError`` on non-zero ``pdftotext`` exit.
+    """
     pdftotext_bin = shutil.which("pdftotext")
     if not pdftotext_bin or first_page <= 0:
         return False
+    cmd = [pdftotext_bin, "-f", str(int(first_page)), str(pdf_path), "-"]
     proc = subprocess.Popen(
-        [pdftotext_bin, "-f", str(int(first_page)), str(pdf_path), "-"],
+        cmd,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
     )
     deadline = time.monotonic() + float(timeout)
-    tail_stripped = ""
-    tail_spaced = ""
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+    tail_stripped = (f"{_scrub_pdf_text(initial_tail)}\n" if initial_tail else "")[-overlap_chars:]
+    tail_spaced = (f"{_CONTROL_OR_REPL_RE.sub(' ', initial_tail)}\n" if initial_tail else "")[
+        -overlap_chars:
+    ]
+    selector = selectors.DefaultSelector()
+    found_pii = False
+    timed_out = False
     try:
         assert proc.stdout is not None
-        while True:
-            if time.monotonic() > deadline:
-                proc.terminate()
-                break
-            chunk = proc.stdout.read(chunk_chars)
+        fd = proc.stdout.fileno()
+        os.set_blocking(fd, False)
+        selector.register(fd, selectors.EVENT_READ)
+
+        def _check_text(chunk: str) -> bool:
+            nonlocal tail_stripped, tail_spaced
             if not chunk:
-                break
-            stripped = _scrub_pdf_text(chunk)
-            spaced = _CONTROL_OR_REPL_RE.sub(" ", chunk)
-            win_stripped = f"{tail_stripped}{stripped}"
-            win_spaced = f"{tail_spaced}{spaced}"
+                return False
+            win_stripped = f"{tail_stripped}{_scrub_pdf_text(chunk)}"
+            win_spaced = f"{tail_spaced}{_CONTROL_OR_REPL_RE.sub(' ', chunk)}"
             if _PDF_PII_MARKER_RE.search(win_stripped) or _PDF_PII_MARKER_RE.search(win_spaced):
-                proc.terminate()
                 return True
             tail_stripped = win_stripped[-overlap_chars:]
             tail_spaced = win_spaced[-overlap_chars:]
+            return False
+
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                timed_out = True
+                break
+            events = selector.select(timeout=remaining)
+            if not events:
+                timed_out = True
+                break
+            raw = os.read(fd, chunk_bytes)
+            if not raw:
+                if _check_text(decoder.decode(b"", final=True)):
+                    found_pii = True
+                break
+            if _check_text(decoder.decode(raw, final=False)):
+                found_pii = True
+                break
+        if timed_out or found_pii:
+            proc.kill()
     finally:
+        selector.close()
         if proc.stdout is not None:
             proc.stdout.close()
         try:
@@ -189,6 +222,14 @@ def _scan_remaining_pdf_pages_for_pii(
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait(timeout=5.0)
+    if timed_out:
+        raise subprocess.TimeoutExpired(cmd=cmd, timeout=timeout)
+    if found_pii:
+        return True
+    if proc.returncode != 0:
+        raise RuntimeError(
+            f"pdftotext tail PII scan failed (exit {proc.returncode}) for {pdf_path.name}"
+        )
     return False
 
 
@@ -374,6 +415,7 @@ def extract_pdf_document(
         pii_flagged = _scan_remaining_pdf_pages_for_pii(
             Path(pdf_path),
             first_page=extracted_pages + 1,
+            initial_tail=pages[-1] if pages else "",
             timeout=timeout,
         )
     if pii_flagged:
