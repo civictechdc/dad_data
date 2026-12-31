@@ -21,7 +21,7 @@ from r2_silver_intake.cli import (
     sha256_and_md5_file,
 )
 from r2_silver_intake.cli._ring0_clearance import catalog_by_key, referenced_keys
-from r2_silver_intake.cli._source_keys import source_id
+from r2_silver_intake.cli._source_keys import InvalidSourceKey, source_id
 from r2_silver_intake.cli.audit_silver_outputs import (
     _contains_silver_private,
 )
@@ -226,12 +226,12 @@ def _extract_receipt_raw_keys_and_shas(
             if isinstance(raw_map, Mapping):
                 for rk, sha in raw_map.items():
                     rk_s = str(rk).strip()
-                    if rk_s and "silver_private" not in rk_s.lower():
+                    if rk_s and not _contains_silver_private(rk_s):
                         keys.add(rk_s)
                         if isinstance(sha, str) and sha.strip():
                             raw_shas[rk_s] = sha.strip().lower()
 
-    clean_keys = sorted(k for k in keys if k and "silver_private" not in k.lower())
+    clean_keys = sorted(k for k in keys if k and not _contains_silver_private(k))
     clean_shas = {k: raw_shas[k] for k in sorted(raw_shas)}
     return clean_keys, clean_shas
 
@@ -246,10 +246,13 @@ def _infer_source_group(
         extra = receipt.get("extra_meta")
         if isinstance(extra, Mapping):
             sg = str(extra.get("source_group") or "").strip()
-            if sg and "silver_private" not in sg.lower():
+            if sg and not _contains_silver_private(sg):
                 return sg
     for rk in raw_r2_keys:
-        row = schema_lookup.get(source_id(rk))
+        try:
+            row = schema_lookup.get(source_id(rk))
+        except InvalidSourceKey:
+            continue
         if row is not None:
             sg = str(row.get("source_group") or "").strip()
             if sg:

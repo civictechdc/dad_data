@@ -33,7 +33,7 @@ from r2_silver_intake.cli import (
     load_r2_token,
 )
 from r2_silver_intake.cli._ring0_clearance import catalog_by_key, promotion_block, referenced_keys
-from r2_silver_intake.cli._source_keys import source_id
+from r2_silver_intake.cli._source_keys import InvalidSourceKey, source_id
 from r2_silver_intake.intake.json_pii_scan import normalize_r2_key_path
 from r2_silver_intake.intake.path_safety import run_checked_cli
 from r2_silver_intake.intake.pii_policy import (
@@ -312,17 +312,37 @@ def evaluate_private_silver_artifact(
 ) -> dict[str, Any]:
     """Evaluate a single ``silver_private/v1/`` artifact under 2-ring ``pii_policy`` rules."""
     srk = str(artifact.get("silver_r2_key") or "")
-    raw_keys = sorted(referenced_keys(artifact))
     row_count = int(artifact.get("row_count") or 0)
     col_count = int(artifact.get("col_count") or 0)
     parquet_bytes = int(artifact.get("parquet_bytes") or 0)
     parquet_sha256 = str(artifact.get("parquet_sha256") or "")
+    try:
+        raw_keys = sorted(referenced_keys(artifact))
+        # Only legacy callers without a schema can use the artifact as their source record.
+        records = {
+            key: schema_lookup.get(source_id(key)) if schema_lookup is not None else artifact
+            for key in raw_keys
+        }
+    except InvalidSourceKey:
+        return {
+            "silver_r2_key": srk,
+            "family": family,
+            "row_count": row_count,
+            "col_count": col_count,
+            "parquet_bytes": parquet_bytes,
+            "parquet_sha256": parquet_sha256,
+            "raw_r2_key_count": 0,
+            "raw_r2_keys_sample": [],
+            "source_group": _infer_source_group(srk, ()),
+            "license_restricted": False,
+            "already_in_public_silver": False,
+            "disposition": "hold_explicit_review",
+            "reason": "quarantine_unreviewed",
+            "detail": "Invalid source key cannot be interpreted safely; failing closed to hold.",
+            "pii_columns": [],
+            "ssn_columns": [],
+        }
     source_group = _infer_source_group(srk, raw_keys)
-    # Only legacy callers without a schema can use the artifact as their source record.
-    records = {
-        key: schema_lookup.get(source_id(key)) if schema_lookup is not None else artifact
-        for key in raw_keys
-    }
     license_restricted = any(
         is_license_restricted(str(entry.get(field, "")))
         for entry in (artifact, *records.values())

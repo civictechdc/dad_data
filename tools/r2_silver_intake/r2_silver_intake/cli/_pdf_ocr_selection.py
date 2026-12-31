@@ -11,7 +11,7 @@ import pandas as pd
 from r2_silver_intake.cli._archive_pdf_ocr_checkpoint import safe_str_field
 from r2_silver_intake.cli._pdf_ocr_checkpoint import ResumeKey, make_resume_key
 from r2_silver_intake.cli._ring0_clearance import public_raw_denial
-from r2_silver_intake.cli._source_keys import source_id
+from r2_silver_intake.cli._source_keys import InvalidSourceKey, source_id
 from r2_silver_intake.intake.adapters.pdf_integrity import is_multipart_pdf_key
 from r2_silver_intake.intake.oracle import lookup_mirror_quarantine_or_remap
 
@@ -50,11 +50,18 @@ def public_ocr_denials(
         for parent, members in parts.items():
             for part in members:
                 if reason := public_raw_denial(part, source_catalog=source_catalog):
-                    part_denials[source_id(parent)] = reason
+                    try:
+                        part_denials[source_id(parent)] = reason
+                    except InvalidSourceKey:
+                        pass
                     break
         for key in {safe_str_field(r.get("source_r2_key")) for r in rows} | set(prior_keys):
             if key and key not in denied:
-                parent = source_id(key).partition("::")[0].strip()
+                try:
+                    parent = source_id(key).partition("::")[0].strip()
+                except InvalidSourceKey:
+                    denied[key] = "quarantine_unreviewed"
+                    continue
                 if reason := part_denials.get(parent):
                     denied[key] = reason
     return denied

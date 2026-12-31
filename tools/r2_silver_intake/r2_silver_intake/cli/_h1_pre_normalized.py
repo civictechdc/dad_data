@@ -39,7 +39,7 @@ from r2_silver_intake.cli._h1_sources import (
     _utc_now,
 )
 from r2_silver_intake.cli._ring0_clearance import catalog_by_key, promotion_block, referenced_keys
-from r2_silver_intake.cli._source_keys import source_id
+from r2_silver_intake.cli._source_keys import InvalidSourceKey, source_id
 from r2_silver_intake.cli.audit_silver_outputs import (
     _contains_silver_private,
 )
@@ -171,10 +171,11 @@ def _evaluate_one_pre_normalized(
     def refuse(reason: str) -> dict[str, Any]:
         return {"status": "excluded", "r2_key": rk, "source_group": sg, "reason": reason}
 
-    if issue := promotion_block(rk, record):
-        return refuse(issue)
-
     is_pre_agg = _is_pre_agg_public_summary(rk)
+    try:
+        source_id(rk)
+    except InvalidSourceKey:
+        return refuse("quarantine_unreviewed")
     pre_path_block = is_path_hard_blocked(rk, sg, allowlist_key=rk, columns=catalog_cols)
     if pre_path_block is not None and not is_pre_agg:
         return {
@@ -184,6 +185,8 @@ def _evaluate_one_pre_normalized(
             "reason": "hard_block_path_individual_grain",
             "detail": pre_path_block,
         }
+    if issue := promotion_block(rk, record, allow_hard_blocked_path=is_pre_agg):
+        return refuse(issue)
 
     local_path = _find_local_pre_normalized_parquet(
         rk,
@@ -320,16 +323,26 @@ def _evaluate_one_pre_normalized(
         lin_prov = _extract_lineage_provenance(lineage_match, bucket=bucket)
 
         file_sources, _ = _extract_parquet_source_keys_and_shas(pf)
+        try:
+            ref_keys = referenced_keys(sibling_rec, lineage_match)
+        except InvalidSourceKey:
+            return refuse("quarantine_unreviewed")
         merged_raw_keys = sorted(
             set(rec_prov["raw_r2_keys"])
             | set(lin_prov["raw_r2_keys"])
-            | referenced_keys(sibling_rec, lineage_match)
+            | ref_keys
             | set(file_sources)
         )
-        if issue := promotion_block(rk, record, sibling_rec, lineage_match):
+        if issue := promotion_block(
+            rk, record, sibling_rec, lineage_match, allow_hard_blocked_path=is_pre_agg
+        ):
             return refuse(issue)
         for source in merged_raw_keys:
-            if issue := promotion_block(source, (schema_lookup or {}).get(source_id(source))):
+            try:
+                src_record = (schema_lookup or {}).get(source_id(source))
+            except InvalidSourceKey:
+                return refuse("quarantine_unreviewed")
+            if issue := promotion_block(source, src_record):
                 return refuse(issue)
         merged_source_urls = _sanitize_public_url_list(
             [*rec_prov["source_urls"], *lin_prov["source_urls"]]

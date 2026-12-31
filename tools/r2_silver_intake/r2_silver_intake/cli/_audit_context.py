@@ -8,6 +8,7 @@ from pathlib import Path
 import random
 import re
 from typing import Any, Literal
+from urllib.parse import unquote
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -257,9 +258,23 @@ def _requires_documented_provenance_for_rel(rel: str) -> bool:
     return Path(rel).name not in _CONTROL_PLANE_INDEX_FILENAMES
 
 
+def _text_contains_silver_private(text: str) -> bool:
+    cur = text
+    for _ in range(16):
+        if "silver_private" in cur.lower():
+            return True
+        if "%" not in cur:
+            return False
+        decoded = unquote(cur, errors="replace")
+        if decoded == cur:
+            return False
+        cur = decoded
+    return "silver_private" in cur.lower()
+
+
 def _contains_silver_private(obj: Any) -> bool:
     if isinstance(obj, str):
-        return "silver_private" in obj.lower()
+        return _text_contains_silver_private(obj)
     if isinstance(obj, Mapping):
         return any(
             _contains_silver_private(k) or _contains_silver_private(v) for k, v in obj.items()

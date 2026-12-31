@@ -67,7 +67,7 @@ def _extract_receipt_lineage_from_dict(
     allow_private_refs = visibility == "private"
 
     def _is_disallowed_private_ref(val: str) -> bool:
-        return (not allow_private_refs) and ("silver_private" in val.lower())
+        return (not allow_private_refs) and _contains_silver_private(val)
 
     rec_map = rec if isinstance(rec, Mapping) else {}
     extra = rec_map.get("extra_meta")
@@ -426,7 +426,9 @@ def _build_silver_lineage_sidecar(
     }
     assert_no_private_leaks(doc, label=sidecar_r2_key)
     raw_bytes = (json.dumps(doc, indent=2, sort_keys=True) + "\n").encode("utf-8")
-    if visibility == "public" and b"silver_private" in raw_bytes.lower():
+    if visibility == "public" and (
+        b"silver_private" in raw_bytes.lower() or _contains_silver_private(doc)
+    ):
         raise ValueError(f"Refusing public lineage sidecar {sidecar_r2_key}: silver_private leak.")
     pointer = {
         "r2_key": sidecar_r2_key,

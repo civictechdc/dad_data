@@ -3,16 +3,37 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator, Mapping
+import re
 from typing import Any
+from urllib.parse import urlsplit
 
 import numpy as np
 import pandas as pd
 
 from r2_silver_intake.cli._raw_pii_markers import scan_raw_pii_markers
-from r2_silver_intake.cli._source_keys import InvalidSourceKey, canonical_source_key, source_id
+from r2_silver_intake.cli._source_keys import (
+    InvalidSourceKey,
+    canonical_source_key,
+    decode_source,
+    matches_ring1_prefix,
+    source_id,
+)
 from r2_silver_intake.cli.raw_disposition_taxonomy import classify_raw_object_disposition
 from r2_silver_intake.intake.oracle import lookup_mirror_quarantine_or_remap
-from r2_silver_intake.intake.pii_policy import is_license_restricted
+from r2_silver_intake.intake.pii_policy import is_license_restricted, is_path_hard_blocked
+
+_URL_SCHEME_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*://")
+_BUCKET_SCHEMES = ("r2://", "s3://")
+_URL_FIELDS = (
+    "source_urls",
+    "derived_from",
+    "raw_r2_keys",
+    "source_r2_keys",
+    "source_r2_key",
+    "raw_r2_key",
+    "r2_key",
+    "key",
+)
 
 # Only reviewed public catalog classes qualify. Never infer permission from a filename.
 PUBLIC_LICENSE_CLASSES = frozenset(
@@ -79,7 +100,57 @@ def _flag(value: Any, *, default: bool) -> bool:
     return not default if _present(value) else default
 
 
-def public_denial(key: str, *records: Mapping[str, Any] | None) -> str | None:
+def _is_non_bucket_url(value: str) -> bool:
+    norm = value.replace("\\", "/").strip()
+    return bool(_URL_SCHEME_RE.match(norm)) and not norm.lower().startswith(_BUCKET_SCHEMES)
+
+
+def _key_path_denial(key: str, *, allow_hard_blocked_path: bool = False) -> tuple[str | None, str]:
+    """Canonicalize a non-empty key or URL and enforce fail-closed path blocks."""
+    cleaned = key.strip()
+    if not cleaned:
+        return None, ""
+    if _is_non_bucket_url(cleaned):
+        try:
+            decoded = decode_source(cleaned)
+        except InvalidSourceKey:
+            return "quarantine_unreviewed", cleaned
+        parsed = urlsplit(decoded.replace("\\", "/"))
+        if not parsed.hostname:
+            return "quarantine_unreviewed", decoded
+        if "silver_private" in decoded.lower():
+            return "ring1_enclave_permanent", decoded
+        if not allow_hard_blocked_path and is_path_hard_blocked(decoded):
+            return "ring1_enclave_permanent", decoded
+        if parsed.path.strip("/"):
+            try:
+                canonical_path = canonical_source_key(parsed.path)
+            except InvalidSourceKey:
+                return "quarantine_unreviewed", decoded
+            for part in canonical_path.lower().split("::"):
+                if "silver_private" in part.split("/") or matches_ring1_prefix(part):
+                    return "ring1_enclave_permanent", canonical_path
+            if not allow_hard_blocked_path and is_path_hard_blocked(canonical_path):
+                return "ring1_enclave_permanent", canonical_path
+        return None, decoded
+
+    try:
+        canonical = canonical_source_key(cleaned)
+    except InvalidSourceKey:
+        return "quarantine_unreviewed", cleaned
+    for part in canonical.lower().split("::"):
+        if "silver_private" in part.split("/") or matches_ring1_prefix(part):
+            return "ring1_enclave_permanent", canonical
+    if not allow_hard_blocked_path and is_path_hard_blocked(canonical):
+        return "ring1_enclave_permanent", canonical
+    return None, canonical
+
+
+def public_denial(
+    key: str,
+    *records: Mapping[str, Any] | None,
+    allow_hard_blocked_path: bool = False,
+) -> str | None:
     """Honor explicit denials even on ordinary public files with no promotion stamp."""
     entries = [entry for entry, _ in _metadata(*records)]
     for entry in entries:
@@ -98,7 +169,19 @@ def public_denial(key: str, *records: Mapping[str, Any] | None) -> str | None:
                 ("quarantine", "ring1_", "hold_", "skip_permanent")
             ):
                 return "quarantine_unreviewed"
-    signals = scan_raw_pii_markers(key, *entries)
+    denial, canonical_key = _key_path_denial(key, allow_hard_blocked_path=allow_hard_blocked_path)
+    if denial:
+        return denial
+    for url in sorted(referenced_urls(*records)):
+        url_denial, decoded_url = _key_path_denial(url)
+        if url_denial:
+            return url_denial
+        url_signals = scan_raw_pii_markers(decoded_url)
+        if url_signals.enclave_marker:
+            return "individual_pii_detected"
+        if url_signals.unreviewed:
+            return "quarantine_unreviewed"
+    signals = scan_raw_pii_markers(canonical_key, *entries)
     if signals.enclave_marker:
         return "individual_pii_detected"
     if signals.unreviewed:
@@ -142,9 +225,12 @@ def promotion_block(
     key: str,
     record: Mapping[str, Any] | None,
     *evidence: Mapping[str, Any] | None,
+    allow_hard_blocked_path: bool = False,
 ) -> str | None:
     """Promotions additionally require a reviewed public license for each source."""
-    if denial := public_denial(key, record, *evidence):
+    if denial := public_denial(
+        key, record, *evidence, allow_hard_blocked_path=allow_hard_blocked_path
+    ):
         return denial
     if not record or "license_class" not in record:
         return "unreviewed_license"
@@ -167,13 +253,13 @@ def _source_values(entry: Mapping[str, Any], field: str) -> Iterator[str]:
 
 
 def referenced_urls(*records: Mapping[str, Any] | None) -> set[str]:
-    """Keep web links intact for checks on the host, path and query."""
+    """Keep non-bucket URI links intact for checks on the host, path and query."""
     return {
         url
         for entry, _ in _metadata(*records)
-        for field in ("source_urls", "derived_from", "raw_r2_keys", "source_r2_keys")
+        for field in _URL_FIELDS
         for url in _source_values(entry, field)
-        if url.lower().startswith(("https://", "http://"))
+        if _is_non_bucket_url(url)
     }
 
 
@@ -195,15 +281,9 @@ def referenced_keys(*records: Mapping[str, Any] | None, include_silver: bool = F
             fields += ("r2_key", "key")
         for field in fields:
             for value in _source_values(entry, field):
-                if not value or value.lower().startswith(("http://", "https://")):
+                if not value or _is_non_bucket_url(value):
                     continue
                 key = canonical_source_key(value)
-                if (
-                    field == "source_urls"
-                    and not value.lower().startswith("r2://")
-                    and not key.lower().startswith(("silver/v1/", "silver_private/", "raw/"))
-                ):
-                    continue
                 if include_silver or not key.lower().startswith("silver/v1/"):
                     keys.add(key)
     return keys

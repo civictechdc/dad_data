@@ -35,7 +35,7 @@ from r2_silver_intake.cli._release_lineage import (
     _lineage_entry_from_parts,
 )
 from r2_silver_intake.cli._release_provenance import _recompute_catalog_totals
-from r2_silver_intake.cli._source_keys import source_id
+from r2_silver_intake.cli._source_keys import InvalidSourceKey, source_id
 from r2_silver_intake.cli.audit_silver_outputs import (
     _contains_silver_private,
 )
@@ -354,7 +354,11 @@ def _propagate_exclusions(
     pending = deque(reasons.keys() | explicit_prune_keys)
     while pending:
         key = pending.popleft()
-        for dependent in dependents.get(source_id(key), ()):
+        try:
+            key_id = source_id(key)
+        except InvalidSourceKey:
+            key_id = None
+        for dependent in dependents.get(key_id, ()) if key_id else ():
             if dependent not in reasons:
                 reasons[dependent] = "excluded_upstream_silver_input"
                 pending.append(dependent)

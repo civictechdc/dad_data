@@ -18,6 +18,7 @@ from r2_silver_intake.cli import (
     assert_no_private_leaks,
     sha256_and_md5_file,
 )
+from r2_silver_intake.cli._h1_pre_normalized import _is_pre_agg_public_summary
 from r2_silver_intake.cli._release_common import DERIVED_FAMILY_NAMES, _fetch_live_catalog, _utc_now
 from r2_silver_intake.cli._release_lineage import (
     _build_silver_lineage_sidecar,
@@ -35,7 +36,7 @@ from r2_silver_intake.cli._release_provenance import (
     compute_catalog_provenance_coverage,
 )
 from r2_silver_intake.cli._ring0_clearance import catalog_by_key, promotion_block, referenced_keys
-from r2_silver_intake.cli._source_keys import source_id
+from r2_silver_intake.cli._source_keys import InvalidSourceKey, source_id
 from r2_silver_intake.intake.path_safety import safe_files
 
 
@@ -237,9 +238,18 @@ def build_final_silver_catalog(
         )
         lookup = catalog_by_key(sc_df.to_dict("records"))
         for item in validated_pre["entries"]:
-            for source in sorted({item["r2_key"]} | referenced_keys(item)):
-                if reason := promotion_block(source, lookup.get(source_id(source))):
-                    raise ValueError(f"Missing Ring-0 source clearance: {reason}")
+            try:
+                item_key = item["r2_key"]
+                item_is_pre_agg = _is_pre_agg_public_summary(item_key)
+                for source in sorted({item_key} | referenced_keys(item)):
+                    if reason := promotion_block(
+                        source,
+                        lookup.get(source_id(source)),
+                        allow_hard_blocked_path=item_is_pre_agg and source == item_key,
+                    ):
+                        raise ValueError(f"Missing Ring-0 source clearance: {reason}")
+            except InvalidSourceKey as exc:
+                raise ValueError("Missing Ring-0 source clearance: quarantine_unreviewed") from exc
         catalog["pre_normalized_parquets"] = validated_pre
         catalog["summary"]["pre_normalized_parquet_count"] = int(
             validated_pre["summary"]["admitted_count"]

@@ -39,7 +39,7 @@ from r2_silver_intake.cli._h1_sources import (
     _write_sanitized_ring0_receipt,
 )
 from r2_silver_intake.cli._ring0_clearance import promotion_block, referenced_keys
-from r2_silver_intake.cli._source_keys import source_id
+from r2_silver_intake.cli._source_keys import InvalidSourceKey, source_id
 from r2_silver_intake.cli.audit_silver_outputs import (
     audit_silver_directory,
 )
@@ -84,13 +84,24 @@ def _evaluate_one_enclave_artifact(
     """Evaluate a single private-enclave artifact and stage it if verified Ring-0 clean."""
     silver_r2_key = str(artifact.get("silver_r2_key") or "").strip()
     receipt_r2_key = str(artifact.get("receipt_r2_key") or f"{silver_r2_key}.sha256.json").strip()
-    catalog_raw_keys = sorted(referenced_keys(artifact))
+    catalog_rows = int(artifact["row_count"]) if artifact.get("row_count") is not None else None
+    try:
+        catalog_raw_keys = sorted(referenced_keys(artifact))
+    except InvalidSourceKey:
+        return {
+            "status": "excluded",
+            "enclave_r2_key": silver_r2_key,
+            "family": family,
+            "row_count": catalog_rows,
+            "raw_r2_keys": [],
+            "excluded_reason": "quarantine_unreviewed",
+            "detail": "Invalid source key in enclave artifact metadata.",
+        }
     catalog_sha = str(artifact.get("parquet_sha256") or "").strip().lower() or None
     catalog_md5 = str(artifact.get("parquet_md5") or "").strip().lower() or None
     catalog_bytes = (
         int(artifact["parquet_bytes"]) if artifact.get("parquet_bytes") is not None else None
     )
-    catalog_rows = int(artifact["row_count"]) if artifact.get("row_count") is not None else None
     fname = Path(silver_r2_key).name
 
     # Skip private metadata cluster indexes immediately.
@@ -266,11 +277,22 @@ def _evaluate_one_enclave_artifact(
         num_rows = int(pf.metadata.num_rows)
         columns = list(pf.schema_arrow.names)
         parquet_source_keys, parquet_source_shas = _extract_parquet_source_keys_and_shas(pf)
-        raw_r2_keys, raw_sha_map = _extract_receipt_raw_keys_and_shas(
-            enclave_receipt,
-            catalog_raw_keys=catalog_raw_keys,
-            parquet_source_keys=parquet_source_keys,
-        )
+        try:
+            raw_r2_keys, raw_sha_map = _extract_receipt_raw_keys_and_shas(
+                enclave_receipt,
+                catalog_raw_keys=catalog_raw_keys,
+                parquet_source_keys=parquet_source_keys,
+            )
+        except InvalidSourceKey:
+            return {
+                "status": "excluded",
+                "enclave_r2_key": silver_r2_key,
+                "family": family,
+                "row_count": num_rows,
+                "raw_r2_keys": catalog_raw_keys,
+                "excluded_reason": "quarantine_unreviewed",
+                "detail": "Invalid source key in enclave receipt metadata.",
+            }
         for rk_p, sha_p in parquet_source_shas.items():
             raw_sha_map.setdefault(rk_p, sha_p)
         raw_urls_cand = (
@@ -392,9 +414,12 @@ def _evaluate_one_enclave_artifact(
             pii_cols: list[str] = []
             ssn_cols = _scan_sample_for_ssn_columns(sample_rows)
             for idx, rk in enumerate(raw_r2_keys):
-                reason = promotion_block(
-                    rk, schema_lookup.get(source_id(rk)), artifact, enclave_receipt
-                )
+                try:
+                    rk_id = source_id(rk)
+                except InvalidSourceKey:
+                    return {**excluded, "excluded_reason": "quarantine_unreviewed"}
+                record = schema_lookup.get(rk_id)
+                reason = promotion_block(rk, record, artifact, enclave_receipt)
                 if reason:
                     return {**excluded, "excluded_reason": reason}
                 result = has_individual_pii(
@@ -403,7 +428,7 @@ def _evaluate_one_enclave_artifact(
                     r2_key=rk,
                     source_group=source_group,
                     entity_grain="public_facility" if family == "geojson" else "voter_aggregate",
-                    license_class=schema_lookup[source_id(rk)]["license_class"],
+                    license_class=record["license_class"],
                     enforce_license_gate=True,
                 )
                 if result["has_pii"]:

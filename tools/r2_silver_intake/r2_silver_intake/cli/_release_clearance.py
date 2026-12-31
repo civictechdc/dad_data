@@ -68,7 +68,7 @@ def carry_forward_denial(
         keys.update(full)
         paths: set[str] = set()
         for url in sorted(urls):
-            parsed = urlsplit(url)
+            parsed = urlsplit(url.replace("\\", "/"))
             if not parsed.hostname:
                 return "quarantine_unreviewed"
             # Check the host and query too. Canonical paths below also get catalog checks.
