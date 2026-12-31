@@ -114,16 +114,7 @@ def test_a_comment_on_the_wrong_row_goes_to_the_office_that_wrote_it():
     ]
 
 
-@pytest.mark.parametrize(
-    ("annual", "series", "published"),
-    [
-        ("County’s count", "County\ufffds count", "County’s count"),
-        ("County’s count", "County\u00c2\x80\x99s count", "County’s count"),
-        ("County\ufffds count", "County’s count", "County[unreadable]s count"),
-        ("Mail &amp; In-Person", "Mail &amp; In-Person", "Mail & In-Person"),
-    ],
-)
-def test_cleaned_comment_moves_with_its_office_and_counts(annual, series, published):
+def comment_placement(annual: str, series: str) -> list[tuple]:
     mateo = "2018|CA|0608100000|SAN MATEO COUNTY|1"
     barbara = "2018|CA|608300000|SANTA BARBARA COUNTY|1"
     comment = as_published("comment", 2018, "0608100000", "C4", "San Mateo", annual)
@@ -134,9 +125,32 @@ def test_cleaned_comment_moves_with_its_office_and_counts(annual, series, publis
         (2018, "0608100000", "C4", "San Mateo", comment),
         moved=[(barbara, "mail_rej_com", words, mateo)],
     ) as con:
-        assert con.sql(
+        return con.sql(
             "SELECT survey_code, eavs_row_id, comment, numbers_unanswered FROM survey_office_comments"
-        ).fetchall() == [("0608300000", barbara, published, 1)]
+        ).fetchall()
+
+
+@pytest.mark.parametrize(
+    ("annual", "series", "published"),
+    [
+        ("County’s count", "County\ufffds count", "County’s count"),
+        ("County’s count", "County\u00c2\x80\x99s count", "County’s count"),
+        ("County\ufffds count", "County’s count", "County[unreadable]s count"),
+        ("Mail &amp; In-Person", "Mail &amp; In-Person", "Mail & In-Person"),
+    ],
+)
+def test_cleaned_comment_moves_with_its_office_and_counts(annual, series, published):
+    assert comment_placement(annual, series) == [
+        ("0608300000", "2018|CA|608300000|SANTA BARBARA COUNTY|1", published, 1)
+    ]
+
+
+def test_distinct_email_only_comments_do_not_move_the_annual_comment():
+    annual = "first@example.invalid"
+    assert keeps_comment(annual)
+    assert comment_placement(annual, "second@example.invalid") == [
+        ("0608100000", "2018|CA|0608100000|SAN MATEO COUNTY|1", "[e-mail address left out]", 0)
+    ]
 
 
 def test_an_office_without_a_code_is_found_by_its_name_and_so_are_comments_on_its_row():

@@ -585,3 +585,21 @@ def test_annual_evidence_follows_the_cleaned_moved_comment(
     assert change["evidence"].endswith(
         f"The federal file for 2018 alone has the words on {expected}"
     )
+
+
+def test_distinct_email_only_comments_supply_no_annual_evidence(project, tmp_path):
+    annual = (2018, "0900300000", "F1Comments", "first@example.invalid", None, None, "BAKER")
+    tables, broken = build(
+        project,
+        tmp_path,
+        made=["survey_changed_words"],
+        words=[(2, "turnout_com", "second@example.invalid")],
+        comments=(COMMENTS[0], [annual]),
+    )
+    assert not broken
+    [comment] = tables["survey_comments"]
+    [change] = [r for r in tables["survey_changed_words"] if r["eavs_row_id"] == ABLE]
+    assert change["filed_on"] == BAKER
+    assert comment["comment"] == change["words"] == "[e-mail address left out]"
+    assert "of this office's numbers." in change["evidence"]
+    assert "The federal file for 2018 alone" not in change["evidence"]

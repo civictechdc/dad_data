@@ -2,8 +2,8 @@
   "name": "survey_comment_key",
   "version": "1",
   "kind": "scalar",
-  "description": "Compare two comments after survey_public_text. Ignore the unreadable character marker like punctuation. Without a letter or digit there is no evidence of a match.",
-  "expression": "nullif(regexp_replace(upper(replace(words, '[unreadable]', '')), '[^A-Z0-9]', '', 'g'), '')",
+  "description": "Match public comments only when a letter or digit appears outside the markers. Ignore unreadable characters and keep phone and email markers distinct.",
+  "expression": "CASE WHEN regexp_replace(upper(replace(replace(replace(words, '[unreadable]', ''), '[phone number left out]', ''), '[e-mail address left out]', '')), '[^A-Z0-9]', '', 'g') <> '' THEN regexp_replace(upper(replace(words, '[unreadable]', '')), '[^A-Z0-9]', '', 'g') END",
   "arguments": [
     {"name": "words", "type": "Utf8"}
   ],
@@ -19,6 +19,19 @@
         ["Unreadable ballots"]
       ],
       "expected": [null, null, "COUNTYSCOUNT42", "COUNTYSCOUNT42", "UNREADABLEBALLOTS"]
+    },
+    {
+      "name": "contact_markers_need_other_text",
+      "arguments": [
+        ["[phone number left out]"],
+        ["[e-mail address left out]"],
+        ["[phone number left out] / [e-mail address left out]"],
+        ["[unreadable] [phone number left out] ..."],
+        ["Call [phone number left out]"],
+        ["Call [e-mail address left out]"],
+        ["7 [unreadable]"]
+      ],
+      "expected": [null, null, null, null, "CALLPHONENUMBERLEFTOUT", "CALLEMAILADDRESSLEFTOUT", "7"]
     }
   ]
 }
