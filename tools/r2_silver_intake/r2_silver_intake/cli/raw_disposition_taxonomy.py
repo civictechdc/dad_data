@@ -152,11 +152,28 @@ _TRUST_SORT_RANK: dict[str, int] = {
 }
 
 # Explicit filename/disposition/metadata voter-PII markers requiring permanent Ring-1 routing.
-# Negations (no_pii, non-pii, pii_free, etc.) are stripped before matching so clean reports
-# never false-positive, while non-alphanumeric boundaries catch "(PII)", spaces, and list tags.
+# Clean-audit / negation tokens (no_pii, non-pii, zero voter PII, pii_free, pii=clean,
+# pii=unchecked_binary, pii_hits=[], pii-scanned) are stripped on a token basis before
+# matching so clean reports never false-positive. Non-empty pii_hits=[...], question-marked
+# denials ("pii=clean?"), and mixed notes carrying positive PII content signals still fail closed.
 _PII_NEGATION_RE = re.compile(
-    r"(?:^|[^a-z0-9])(?:no|non|zero|without|not)[_ .-]+pii(?=$|[^a-z0-9])"
-    r"|(?:^|[^a-z0-9])pii[_ .-]+(?:free|clean)(?=$|[^a-z0-9])",
+    r"(?:^|(?<=[^a-z0-9]))(?:"
+    r"(?:no|non|zero|without|not)[_ .-]+(?:voter[_ .-]+)?pii(?!\s*\?)"
+    r"|pii[_ .-]+(?:free|clean)(?!\s*\?)"
+    r"|pii\s*=\s*(?:clean|unchecked_binary)(?!\s*\?)"
+    r"|pii_hits\s*=\s*\[\s*\]"
+    r"|pii[_ .-]+scanned"
+    r")(?=$|[^a-z0-9])",
+    re.IGNORECASE,
+)
+_PII_POSITIVE_CONTENT_RE = re.compile(
+    r"(?:^|[^a-z0-9])("
+    r"ssns?|social\s+security|dobs?|date\s+of\s+birth"
+    r"|residential\s+address(?:es)?|street\s+address(?:es)?"
+    r"|voter[_ .-]+lists?|voter[_ .-]+hits?"
+    r"|deficiency[_ .-]+list|impacted[_ .-]+voters"
+    r"|voter[_ .-]+id|drivers?[_ .-]+license"
+    r")(?=$|[^a-z0-9])",
     re.IGNORECASE,
 )
 _PII_ENCLAVE_MARKER_RE = re.compile(
@@ -176,6 +193,7 @@ _PII_ENCLAVE_TEXT_FIELDS: tuple[str, ...] = (
     "verdict",
     "audit_verdict",
     "adjudicated_verdict",
+    "note",
     "notes",
     "tags",
 )
@@ -221,10 +239,20 @@ def classify_extended_raw_license(r2_key: str) -> str | None:
 
 
 def _match_pii_enclave_token(text: str) -> str | None:
-    """Return lowercased PII enclave token after stripping explicit negations, else ``None``."""
-    cleaned = _PII_NEGATION_RE.sub(" ", text)
+    """Return lowercased PII enclave token after token-level clean-audit stripping, else ``None``.
+
+    When a clean-audit token (such as ``PII-scanned`` or ``pii=clean``) is stripped, positive
+    PII content signals in the remainder of the same note still trigger a fail-closed match.
+    """
+    cleaned, stripped_count = _PII_NEGATION_RE.subn(" ", text)
     m = _PII_ENCLAVE_MARKER_RE.search(cleaned)
-    return m.group(1).lower() if m is not None else None
+    if m is not None:
+        return m.group(1).lower()
+    if stripped_count > 0:
+        pos = _PII_POSITIVE_CONTENT_RE.search(cleaned)
+        if pos is not None:
+            return re.sub(r"[^a-z0-9]+", "_", pos.group(1).lower()).strip("_")
+    return None
 
 
 def detect_enclave_pii_marker(

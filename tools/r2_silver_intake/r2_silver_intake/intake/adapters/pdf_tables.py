@@ -113,6 +113,22 @@ def _scrub_pdf_text(text: str) -> str:
     return _CONTROL_OR_REPL_RE.sub("", text)
 
 
+def scan_pages_for_pii(pages: Sequence[str], *, overlap_chars: int = 128) -> bool:
+    """Scan all extracted PDF pages for PII markers in bounded extra memory with early exit.
+
+    Scrubs control/replacement bytes per page and checks a small trailing overlap window
+    across consecutive page breaks so markers spanning page boundaries are still caught.
+    """
+    prev_tail = ""
+    for page in pages:
+        scrubbed = _scrub_pdf_text(page)
+        window = f"{prev_tail}\n{scrubbed}" if prev_tail else scrubbed
+        if _PDF_PII_MARKER_RE.search(window):
+            return True
+        prev_tail = scrubbed[-overlap_chars:] if overlap_chars > 0 else ""
+    return False
+
+
 @dataclass(frozen=True)
 class PdfExtractionResult:
     """Result of extracting layout text and structured numeric table rows from one PDF."""
@@ -291,7 +307,7 @@ def extract_pdf_document(
         needs_ocr = True
     full_preview = _scrub_pdf_text(full_preview_raw)
     title_preview = " ".join(full_preview.split())[:240]
-    pii_flagged = bool(_PDF_PII_MARKER_RE.search(full_preview[:8192]))
+    pii_flagged = scan_pages_for_pii(pages)
     doc_cat = infer_pdf_doc_category(source_r2_key, full_preview)
     years = extract_election_years(full_preview[:4096])
 

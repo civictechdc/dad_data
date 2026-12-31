@@ -11,11 +11,60 @@ from r2_silver_intake.intake.adapters.pdf_tables import (
     PDF_TABLE_ROWS_ARROW_SCHEMA,
     PDF_TABLE_ROWS_COLUMNS,
     PdfExtractionResult,
+    extract_pdf_document,
     infer_pdf_doc_category,
     parse_layout_table_rows,
     pdf_results_to_frames,
+    scan_pages_for_pii,
 )
 from r2_silver_intake.intake.writers import write_silver_parquet
+
+
+def _write_minimal_text_pdf(pages_lines: list[list[str]], out_pdf: Path) -> Path:
+    objs: list[bytes] = [b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n"]
+    page_obj_nums = [4 + 2 * i for i in range(len(pages_lines))]
+    kids = " ".join(f"{n} 0 R" for n in page_obj_nums)
+    objs.append(
+        f"2 0 obj\n<< /Type /Pages /Kids [{kids}] /Count {len(pages_lines)} >>\nendobj\n".encode(
+            "ascii"
+        )
+    )
+    objs.append(b"3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>\nendobj\n")
+    for i, lines in enumerate(pages_lines):
+        pnum, cnum = 4 + 2 * i, 5 + 2 * i
+        parts = ["BT", "/F1 11 Tf", "36 740 Td", "18 TL"]
+        for li, line in enumerate(lines):
+            esc = line.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+            parts.append(f"({esc}) Tj" if li == 0 else f"T* ({esc}) Tj")
+        parts.append("ET")
+        stream = "\n".join(parts).encode("latin-1")
+        objs.append(
+            f"{pnum} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            f"/Resources << /Font << /F1 3 0 R >> >> /Contents {cnum} 0 R >>\nendobj\n".encode(
+                "ascii"
+            )
+        )
+        objs.append(
+            f"{cnum} 0 obj\n<< /Length {len(stream)} >>\nstream\n".encode("ascii")
+            + stream
+            + b"\nendstream\nendobj\n"
+        )
+    buf = bytearray(b"%PDF-1.4\n")
+    offsets: list[int] = []
+    for obj in objs:
+        offsets.append(len(buf))
+        buf.extend(obj)
+    xref_pos = len(buf)
+    buf.extend(f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode("ascii"))
+    for off in offsets:
+        buf.extend(f"{off:010d} 00000 n \n".encode("ascii"))
+    buf.extend(
+        f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode(
+            "ascii"
+        )
+    )
+    out_pdf.write_bytes(buf)
+    return out_pdf
 
 
 def test_parse_layout_table_rows_extracts_numbers_and_flags_subtotals() -> None:
@@ -124,3 +173,40 @@ def test_pdf_results_to_frames_and_silver_write(tmp_path: Path) -> None:
         source_urls=["https://example.gov/rla_2024_audit.pdf"],
     )
     assert pq_sum.is_file() and pq_rows.is_file()
+
+
+def test_extract_pdf_document_scans_pii_past_preview_and_byte_12000(tmp_path: Path) -> None:
+    """PII appearing only on page 5 past byte 12,000 must flag pii_flagged and drop rows."""
+    filler_line = "2024 Official Canvass Precinct Summary Verified Aggregate Count " + ("X" * 20)
+    # 4 pages * 45 lines * ~85 chars = ~15,300 chars (> 12,000 bytes before page 5).
+    clean_pages = [[filler_line for _ in range(45)] for _ in range(4)]
+    assert sum(len("\n".join(p)) for p in clean_pages) > 12_000
+
+    pii_pages = clean_pages + [
+        ["Voter Roster Continuation", "Name   Date of Birth   Precinct"],
+        ["Adams County                    1,250     1,248"],
+    ]
+    pii_pdf = _write_minimal_text_pdf(pii_pages, tmp_path / "late_pii.pdf")
+    res_pii = extract_pdf_document(pii_pdf, source_r2_key="raw/co/late_pii.pdf")
+    assert res_pii.pii_flagged is True
+    assert res_pii.summary["pii_flagged"] is True
+    assert res_pii.table_rows == []
+    assert res_pii.summary["table_rows_extracted"] == 0
+    assert len(res_pii.summary["title_preview"]) <= 240
+
+    # Clean control of equal length stays unflagged and keeps table rows.
+    clean_all_pages = clean_pages + [
+        ["Adams County                    1,250     1,248"],
+        ["Boulder County                  3,400     3,399"],
+    ]
+    clean_pdf = _write_minimal_text_pdf(clean_all_pages, tmp_path / "clean_long.pdf")
+    res_clean = extract_pdf_document(clean_pdf, source_r2_key="raw/co/clean_long.pdf")
+    assert res_clean.pii_flagged is False
+    assert res_clean.summary["pii_flagged"] is False
+    assert len(res_clean.table_rows) == 2
+
+
+def test_scan_pages_for_pii_catches_cross_page_and_control_obfuscated_markers() -> None:
+    assert scan_pages_for_pii(["page 1 clean", "page 2 clean", "trailing Date of", "Birth 1980"])
+    assert scan_pages_for_pii(["p1", "p2", "p3", "p4", "So\x00cial Security Number"])
+    assert not scan_pages_for_pii(["p1 aggregate", "p2 canvass", "p3 turnout", "p4 audit"])

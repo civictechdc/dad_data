@@ -587,3 +587,196 @@ def test_p1_1_crash_resume_receipt_includes_shard_docs_and_filters_mixed_shards(
     assert rec["source_urls"] == ["r2://test-bucket/raw/co/crash_a.pdf"]
     assert rec["extra_meta"]["documents_with_tables"] == 1
     assert stats["summary_rows"] == 1
+
+
+def test_v2_3_b1_singular_note_evasions_and_pii_flagged_key() -> None:
+    """Singular 'note' catches all 18 voter-PII evasion shapes and *_pii_flagged.* keys."""
+    evasion_entries: list[tuple[str, str]] = [
+        (
+            "raw/fetched-tier-bc/tier8_w3_de/de_statewide_abs_permanent.pdf",
+            "PII_DETECTED via pdftotext inspection: voter roster columns",
+        ),
+        (
+            "raw/fetched-tier-bc/tier22d_rej_nvra_deep/pa/2024_Deficiency_List.pdf",
+            "PA deficiency list (PII-RESTRICTED voter list)",
+        ),
+        (
+            "raw/fetched-tier-bc/tier22d_rej_nvra_deep/pa/2024_General_Election_Deficiency_List.pdf",
+            "PA deficiency list (PII-RESTRICTED voter list)",
+        ),
+        (
+            "raw/fetched-tier-bc/tier22d_rej_nvra_deep/pa/2024_General_Election_Deficiency_List_.pdf",
+            "PA deficiency list (PII-RESTRICTED voter list)",
+        ),
+        (
+            "raw/fetched-tier-bc/tier22d_rej_nvra_deep/pa/"
+            "2024_P_Mail_Ballot_Administrative_Error_Impacted_Voters.pdf",
+            "PA impacted voters (PII-RESTRICTED voter list)",
+        ),
+        (
+            "raw/fetched-tier-bc/tier22d_rej_nvra_deep/pa/2024_Special_Election_Deficiency_List.pdf",
+            "PA deficiency list (PII-RESTRICTED voter list)",
+        ),
+        (
+            "raw/fetched-tier-bc/tier22d_rej_nvra_deep/pa/2025_General_Election_Deficiency_List.pdf",
+            "PA deficiency list (PII-RESTRICTED voter list)",
+        ),
+        (
+            "raw/fetched-tier-bc/tier22d_rej_nvra_deep/pa/"
+            "2025_P_Mail_Ballot_Administrative_Error_Impacted_Voters.pdf",
+            "PA impacted voters (PII-RESTRICTED voter list)",
+        ),
+        (
+            "raw/fetched-tier-bc/tier22d_rej_nvra_deep/pa/2025_Primary_Election_Deficiency_List.pdf",
+            "PA deficiency list (PII-RESTRICTED voter list)",
+        ),
+        (
+            "raw/fetched-tier-bc/tier22d_rej_nvra_deep/pa/2026_Primary_Election_Deficiency_List.pdf",
+            "PA deficiency list (PII-RESTRICTED voter list)",
+        ),
+        (
+            "raw/fetched-tier-bc/tier22d_rej_nvra_deep/pa/2024_Deficiency_List.xlsx",
+            "PII_DETECTED via direct XLSX inspection: voter list",
+        ),
+        (
+            "raw/fetched-tier-bc/tier22d_rej_nvra_deep/pa/2024_General_Election_Deficiency_List_.xlsx",
+            "PA deficiency list (PII-RESTRICTED voter list)",
+        ),
+        (
+            "raw/fetched-tier-bc/tier22d_rej_nvra_deep/pa/"
+            "2024_P_Mail_Ballot_Administrative_Error_Impacted_Voters.xlsx",
+            "PA impacted voters (PII-RESTRICTED voter list)",
+        ),
+        (
+            "raw/fetched-tier-bc/tier22d_rej_nvra_deep/pa/2025_General_Election_Deficiency_List.xlsx",
+            "PA deficiency list (PII-RESTRICTED voter list)",
+        ),
+        (
+            "raw/fetched-tier-bc/tier22d_rej_nvra_deep/pa/"
+            "2025_P_Mail_Ballot_Administrative_Error_Impacted_Voters.xlsx",
+            "PA impacted voters (PII-RESTRICTED voter list)",
+        ),
+        (
+            "raw/fetched-tier-bc/tier22d_rej_nvra_deep/pa/2025_Primary_Election_Deficiency_List.xlsx",
+            "PA deficiency list (PII-RESTRICTED voter list)",
+        ),
+        (
+            "raw/fetched-tier-bc/tier8_w3_wa/wa_current_election_counties.tar.gz",
+            "WA archive; PII=Voter ID, First Name, Last Name, Address",
+        ),
+        (
+            "raw/fetched-tier-bc/tier8_w3_wa/"
+            "wa_current_election_counties_pendoreille_wallawalla.tar.gz",
+            "Completes WA counties; PII=Voter ID, First Name, Last Name, Address",
+        ),
+    ]
+    assert len(evasion_entries) == 18
+    for rk, note in evasion_entries:
+        meta = {"note": note}
+        assert detect_enclave_pii_marker(rk, entry_metadata=meta) is not None, (rk, note)
+        disp = classify_raw_object_disposition(rk, entry_metadata=meta)
+        assert disp.disposition == "ring1_enclave_permanent", rk
+        assert disp.allow_public_silver is False, rk
+        with pytest.raises(ValueError, match="ring1_enclave_permanent"):
+            assert_manifest_pii_dispositions(
+                {"objects": [{"r2_key": rk, "disposition": "standard_raw", "note": note}]}
+            )
+
+    # Confirm *_pii_flagged.* key is always routed to Ring-1 even with empty note.
+    gillespie = (
+        "raw/fetched-tier-bc/tier5_county_tx/tx_gillespie_results_and_bbm_pii_flagged.tar.gz"
+    )
+    assert detect_enclave_pii_marker(gillespie) == "filename_or_key:pii"
+    assert classify_raw_object_disposition(gillespie).disposition == "ring1_enclave_permanent"
+    with pytest.raises(ValueError, match="ring1_enclave_permanent"):
+        assert_manifest_pii_dispositions(
+            {"objects": [{"r2_key": gillespie, "disposition": "standard_raw"}]}
+        )
+
+    # Confirm plural "notes" still works identically alongside singular "note".
+    plural_key = "raw/co/plural_test.pdf"
+    assert detect_enclave_pii_marker(plural_key, entry_metadata={"notes": ["voter-PII"]})
+
+
+@pytest.mark.parametrize(
+    "clean_note",
+    [
+        "orig_ct=application/pdf, pii_hits=[], readback SHA-256 verified)",
+        "Official Audit Results.pdf (magic=pdf, pii=unchecked_binary)",
+        "Official Results doc 1 (magic=csv, pii=clean)",
+        "SC Nov 2024 Voter/Absentee History XLSX (PII-scanned)",
+        "PA Berks County write-in snippet PDFs; NOT ballot-level CVRs; zero voter PII (5 files)",
+    ],
+)
+def test_v2_3_b1_clean_audit_notes_do_not_false_positive(clean_note: str) -> None:
+    rk = "raw/fetched-tier-bc/tier21/clean_public_report.pdf"
+    assert detect_enclave_pii_marker(rk, entry_metadata={"note": clean_note}) is None
+    disp = classify_raw_object_disposition(rk, entry_metadata={"note": clean_note})
+    assert disp.disposition == "standard_raw"
+    assert disp.allow_public_silver is True
+    assert_manifest_pii_dispositions(
+        {"objects": [{"r2_key": rk, "disposition": "standard_raw", "note": clean_note}]}
+    )
+
+
+@pytest.mark.parametrize(
+    "clean_status",
+    [
+        "clean_no_voter_pii",
+        "clean_no_voter_pii_sample_check_needed_in_juice",
+        "contains_official_contact_phone_no_voter_pii",
+        "clean_no_voter_pii_redacted",
+    ],
+)
+def test_v2_3_b1_clean_pii_status_values_do_not_false_positive(clean_status: str) -> None:
+    rk = "raw/fetched-tier-bc/tier1/clean_results.csv"
+    assert detect_enclave_pii_marker(rk, entry_metadata={"pii_status": clean_status}) is None
+    assert (
+        classify_raw_object_disposition(rk, entry_metadata={"pii_status": clean_status}).disposition
+        == "standard_raw"
+    )
+
+
+@pytest.mark.parametrize(
+    "positive_status",
+    [
+        "contains_voter_pii_private_bucket_only",
+        "contains_possible_voter_pii_private_bucket_only",
+    ],
+)
+def test_v2_3_b1_positive_pii_status_still_routes_to_ring1(positive_status: str) -> None:
+    rk = "raw/fetched-tier-bc/tier1/flagged_file.csv"
+    assert detect_enclave_pii_marker(rk, entry_metadata={"pii_status": positive_status}) is not None
+    assert (
+        classify_raw_object_disposition(
+            rk, entry_metadata={"pii_status": positive_status}
+        ).disposition
+        == "ring1_enclave_permanent"
+    )
+
+
+@pytest.mark.parametrize(
+    "mixed_note",
+    [
+        "PII-scanned: voter_list with DOB found",
+        "PII-scanned: found voter SSNs",
+        "PII-scanned (12 voter hits)",
+        "pii=clean? NO, voter_list detected",
+        "pii_hits=['ssn']",
+        "pii_hits=['dob']",
+        "PII-scanned; PA 2024 Deficiency List",
+        "no voter PII? Wait, residential address found",
+        "voter-PII detected; PII-scanned",
+        "pii_flagged during intake review",
+    ],
+)
+def test_v2_3_b1_adversarial_mixed_notes_fail_closed_to_ring1(mixed_note: str) -> None:
+    rk = "raw/fetched-tier-bc/tier21/mixed_audit.pdf"
+    assert detect_enclave_pii_marker(rk, entry_metadata={"note": mixed_note}) is not None
+    disp = classify_raw_object_disposition(rk, entry_metadata={"note": mixed_note})
+    assert disp.disposition == "ring1_enclave_permanent"
+    assert disp.allow_public_silver is False
+    with pytest.raises(ValueError, match="ring1_enclave_permanent"):
+        assert_manifest_pii_dispositions(
+            {"objects": [{"r2_key": rk, "disposition": "standard_raw", "note": mixed_note}]}
+        )

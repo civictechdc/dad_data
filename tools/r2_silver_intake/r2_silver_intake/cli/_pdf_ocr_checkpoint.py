@@ -865,10 +865,16 @@ def doc_checkpoint_event(
     }
 
 
+write_parquet_bounded = _write_parquet_bounded
+stream_deduped_parquet_sources = _stream_deduped_parquet_sources
+
+
 __all__ = [
     "BATCH_SHARD_DIRNAME",
     "CHECKPOINT_FILENAME",
     "PARQUET_BATCH_ROW_GROUP_SIZE",
+    "PARQUET_COMPRESSION",
+    "PARQUET_COMPRESSION_LEVEL",
     "LoadedResumeState",
     "OcrBatchCheckpointWriter",
     "ResumeKey",
@@ -877,4 +883,6 @@ __all__ = [
     "load_ocr_resume_state",
     "make_resume_key",
     "row_matches_resume_keys",
+    "stream_deduped_parquet_sources",
+    "write_parquet_bounded",
 ]
