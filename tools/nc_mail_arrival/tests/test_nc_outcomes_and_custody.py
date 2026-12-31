@@ -33,10 +33,51 @@ def _counts(statuses: list[str]) -> nc._MailArrivalAccumulator:
     return acc
 
 
+@pytest.mark.parametrize(
+    ("status", "reason"),
+    [
+        ("WITNESS INFO INCOMPLETE", "rej_envelope_objective"),
+        ("ASSISTANT INFO INCOMPLETE", "rej_envelope_objective"),
+        ("NO WITNESS INFO", "rej_envelope_objective"),
+        ("NOT PROPERLY NOTARIZED", "rej_envelope_objective"),
+        ("SIGNATURE DIFFERENT", "rej_signature_mismatch"),
+        ("VOTER SIGNATURE MISSING", "rej_signature_missing"),
+        ("RETURNED - SIGNATURE MISMATCH", "rej_signature_mismatch"),
+        ("PHOTO ID MISSING", "rej_envelope_objective"),
+        ("NO PHOTO ID", "rej_envelope_objective"),
+        ("ID EXCEPTION NOT ACCEPTED", "rej_envelope_objective"),
+        ("RETURNED - NOT ACCEPTED", "rej_other_admin"),
+        ("E-TRANSMISSION FAILURE", "rej_envelope_objective"),
+        ("CONFLICT", "rej_envelope_objective"),
+        ("WRONG VOTER", "rej_envelope_objective"),
+        ("ENVELOPE NOT SEALED", "rej_envelope_objective"),
+        ("NONCOMPLIANT", "rej_envelope_objective"),
+    ],
+)
+def test_certified_nc_defect_counts_as_one_rejection(status: str, reason: str):
+    assert nc.classify_nc_ballot_outcome(status) == reason
+    acc = _counts([status, "PENDING CURE", "ACCEPTED - CURED"])
+    row = acc.build_county_dataframe().iloc[0]
+    assert row.ballots_rejected_total == 1 and row[reason] == 1
+    assert row.ballots_accepted == 1 and row.ballots_cured == 1
+    race = next(iter(acc.race_counts.values()))
+    assert race["rejected_total"] == 1 and race["other_unresolved"] == 1
+
+
 def test_unresolved_returns_are_never_rejections() -> None:
     unresolved = [
         "PENDING",
+        "UNDER REVIEW",
+        "CURABLE",
+        "AWAITING",
         "PENDING CURE",
+        "AWAITING WITNESS INFO",
+        "PENDING - SIGNATURE DIFFERENT",
+        "SIGNATURE MISMATCH UNDER REVIEW",
+        "PHOTO ID MISSING - CURABLE",
+        "WITNESS INFO REQUESTED",
+        "APPLICATION REJECTED - SIGNATURE DIFFERENT",
+        "NOT REJECTED - ENVELOPE NOT SEALED",
         "RETURNED - CURABLE",
         "CURABLE - MISSING SIGNATURE",
         "PENDING - LATE",
@@ -81,14 +122,38 @@ def test_one_open_return_cannot_be_recovered_by_subtraction() -> None:
     assert pd.isna(race.ballots_accepted) and pd.isna(race.ballots_rejected_total)
 
 
-@pytest.mark.parametrize("linked", [False, True])
-def test_downloads_survive_until_verified_swap(tmp_path: Path, linked: bool) -> None:
-    panel = SimpleNamespace(
+@pytest.fixture
+def panel():
+    return SimpleNamespace(
         ALLOWED_PANEL_COLUMNS=frozenset(nc.PRIVATE_NC_PANEL_SCHEMA.names),
         load_pepper=lambda **kw: b"synthetic",
         hmac_voter_id=lambda *args, **kw: "synthetic",
         age_to_5yr_band=lambda age: "UNKNOWN",
     )
+
+
+def test_duplicate_local_source_id_stops_before_reading_second_file(tmp_path: Path, panel):
+    local = tmp_path / "local.csv"
+    local.write_text(
+        "county_desc,ncid,ballot_rtn_status\nALAMANCE,fixture,COUNTED\n", encoding="utf-8"
+    )
+    with pytest.raises(ValueError, match="unique source identifier"):
+        nc.run_reingest_nc_mail_dates(
+            panel_dir=tmp_path,
+            out_dir=tmp_path / "out",
+            sources=[
+                (2022, "2022-11-08", "same", "https://example.org/1"),
+                (2024, "2024-11-05", "same", "https://example.org/2"),
+            ],
+            local_files={2022: local, 2024: tmp_path / "should-not-open.csv"},
+            load_panel=lambda path: panel,
+        )
+    assert local.exists()
+    assert not list(tmp_path.glob("nc_reingest_secure_*"))
+
+
+@pytest.mark.parametrize("linked", [False, True])
+def test_downloads_survive_until_verified_swap(tmp_path: Path, linked: bool, panel) -> None:
     pd.DataFrame({"voter_hmac": ["synthetic" if linked else "different"]}).to_parquet(
         tmp_path / "nc_voter_roll_panel.parquet"
     )

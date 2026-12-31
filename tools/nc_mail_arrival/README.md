@@ -5,9 +5,12 @@
 This standalone package is re-homed from `eavs_clc` commit `5848488` (`audit/w1-nc-k11`) with minimal self-contained helpers in `helpers.py` and zero dependency on `eavs_clc` or `companions`.
 
 The panel keeps each filed ballot status. Only final rejections enter rejection totals.
-Pending, curable and unfamiliar statuses stay unresolved. A return date still counts as evidence
-of return. The race table masks small unresolved counts that subtraction could reveal.
+The state reports some final rejections by defect alone, such as `WITNESS INFO INCOMPLETE`.
+Bare `INCOMPLETE`, pending, curable and unfamiliar statuses stay unresolved. A return date
+still counts as evidence of return. The race table masks small unresolved counts that
+subtraction could reveal.
 
+Give each source a unique dataset ID, including files supplied locally.
 Downloads stay in a private `nc_reingest_secure_*` directory under the panel directory until
 the verified panel replaces the old one. After a failure, review retained ZIPs there and remove
 them under your retention policy. The tool never deletes caller-supplied local files.

@@ -597,15 +597,13 @@ def run_reingest_nc_mail_dates(
         os.chmod(cand_panel, 0o600)
         try:
             for year, edate_iso, ds_id, url in sources:
+                if Path(ds_id).name != ds_id or not ds_id or ds_id in raw_sha_map:
+                    raise ValueError("Expected a unique source identifier without directory names")
                 source_urls.append(url)
                 if local_files and year in local_files:
                     src_file = Path(local_files[year])
                     raw_sha_map[ds_id] = file_sha256(src_file)
                 else:
-                    if Path(ds_id).name != ds_id or not ds_id or ds_id in raw_sha_map:
-                        raise ValueError(
-                            "Expected a unique source identifier without directory names"
-                        )
                     zip_dest = secure_tmp / f"{ds_id}.zip"
                     logger.info(f"Streaming NC S3 absentee archive {ds_id} into chmod 700 tmp...")
                     raw_sha_map[ds_id] = download_zip(url, zip_dest)

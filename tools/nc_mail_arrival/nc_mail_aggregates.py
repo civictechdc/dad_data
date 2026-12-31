@@ -183,6 +183,30 @@ _REJECTIONS = frozenset(
 )
 
 
+# The state also files final decisions without a rejection prefix. Match the complete
+# label here so an unfamiliar or provisional status cannot become a rejection by keyword.
+_CERTIFIED_DEFECTS = frozenset(
+    {
+        "WITNESS INFO INCOMPLETE",
+        "ASSISTANT INFO INCOMPLETE",
+        "NO WITNESS INFO",
+        "NOT PROPERLY NOTARIZED",
+        "SIGNATURE DIFFERENT",
+        "VOTER SIGNATURE MISSING",
+        "RETURNED - SIGNATURE MISMATCH",
+        "PHOTO ID MISSING",
+        "NO PHOTO ID",
+        "ID EXCEPTION NOT ACCEPTED",
+        "RETURNED - NOT ACCEPTED",
+        "E-TRANSMISSION FAILURE",
+        "CONFLICT",
+        "WRONG VOTER",
+        "ENVELOPE NOT SEALED",
+        "NONCOMPLIANT",
+    }
+)
+
+
 def classify_nc_ballot_outcome(ballot_rtn_status: str) -> str:
     """Classify a final decision before assigning a reason. A defect alone can still be cured."""
     st = " ".join((ballot_rtn_status or "").upper().split())
@@ -208,7 +232,9 @@ def classify_nc_ballot_outcome(ballot_rtn_status: str) -> str:
         return "rej_envelope_objective"
     if st in {"DECEASED", "FELON", "MOVED", "INELIGIBLE", "FAILED VERIFICATION", "NOT REGISTERED"}:
         return "rej_other_admin"
-    if not re.match(r"^(?:BALLOT )?(?:REJECTED|DISAPPROVED|NOT ACCEPTED)\b", st):
+    if st not in _CERTIFIED_DEFECTS and not re.match(
+        r"^(?:BALLOT )?(?:REJECTED|DISAPPROVED|NOT ACCEPTED)\b", st
+    ):
         return "other_unresolved"
     if re.search(r"\b(LATE|AFTER DEADLINE)\b", st):
         return "rej_postal_late"
