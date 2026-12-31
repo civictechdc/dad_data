@@ -6,7 +6,9 @@ import json
 from pathlib import Path
 from typing import Any
 
+from h1_fixtures import _df_to_parquet_bytes, _MockR2Client, _stage_enclave_object
 import pandas as pd
+import pytest
 
 from r2_silver_intake.cli import assert_no_private_leaks
 from r2_silver_intake.cli.private_silver_promotion import (
@@ -14,9 +16,11 @@ from r2_silver_intake.cli.private_silver_promotion import (
     ParquetInspection,
     audit_private_silver_catalog,
     inspect_local_parquet,
+    main,
     make_r2_parquet_inspector,
 )
 from r2_silver_intake.intake.adapters.cvr_canonical import CVR_CANONICAL_COLUMNS
+from r2_silver_intake.intake.pii_policy import PRIVATE_RESTRICTED_LICENSE
 
 
 def _write_pq(path: Path, df: pd.DataFrame) -> Path:
@@ -39,6 +43,7 @@ def _artifact(
         "silver_r2_key": srk,
         "receipt_r2_key": f"{srk}.sha256.json",
         "raw_r2_keys": raw_keys,
+        "license_class": "public_domain_state",
         "row_count": rows,
         "col_count": cols,
         "parquet_bytes": size,
@@ -392,3 +397,73 @@ def test_private_silver_p2_holds_missing_coords_valid_empty_raw_keys_and_sanitiz
     assert res.inspection_error
     assert "<tmp>" in res.inspection_error or "path redacted" in res.inspection_error
     assert_no_private_leaks({"err": res.inspection_error}, label="sanitized_inspection_error")
+
+
+def _dry_run_inputs(client: _MockR2Client):
+    """A real-shaped unlicensed artifact and labeled aggregates with a second source."""
+    clean = "raw/stats/clean.csv"
+    sources = {
+        "restricted": "raw/stats/restricted.csv",
+        "held": "raw/stats/held.csv",
+        "missing": "raw/stats/missing.csv",
+    }
+    records = [
+        {"r2_key": clean, "license_class": "public_domain_state"},
+        {"r2_key": sources["restricted"], "license_class": PRIVATE_RESTRICTED_LICENSE},
+        {
+            "r2_key": sources["held"],
+            "license_class": "public_domain_county",
+            "disposition": "quarantine_unreviewed",
+        },
+    ]
+    entries = []
+    for label in ("clean", *sources):
+        art = _stage_enclave_object(
+            client,
+            family="tabular",
+            filename=f"{label}.parquet",
+            df=pd.DataFrame({"county": ["Test"], "votes": [120]}),
+            raw_r2_keys=[clean] if label == "clean" else [clean, sources[label]],
+        )
+        if label != "clean":
+            art["license_class"] = "public_domain_state"
+        entries.append(art)
+    return {"families": {"tabular": {"artifacts": entries}}}, records
+
+
+def _assert_catalog_decisions(report: dict[str, Any]):
+    assert [Path(r["silver_r2_key"]).stem for r in report["promote_candidates"]] == ["clean"]
+    held = {Path(r["silver_r2_key"]).stem: r["reason"] for r in report["held_for_review"]}
+    assert held == {"held": "quarantine_unreviewed", "missing": "unreviewed_license"}
+    (blocked,) = report["ring1_permanent_blocks"]
+    assert Path(blocked["silver_r2_key"]).stem == "restricted"
+    assert blocked["license_restricted"]
+    assert blocked["reason"] == f"blocked_license:{PRIVATE_RESTRICTED_LICENSE}"
+
+
+@pytest.mark.parametrize("workers", [1, 3])
+def test_dry_run_consults_every_raw_license(workers: int):
+    client = _MockR2Client()
+    catalog, rows = _dry_run_inputs(client)
+    report = audit_private_silver_catalog(
+        catalog,
+        schema_lookup={r["r2_key"]: r for r in rows},
+        parquet_inspector=make_r2_parquet_inspector(client),
+        max_workers=workers,
+    )
+    _assert_catalog_decisions(report)
+
+
+def test_dry_run_cli_reads_schema_and_fails_if_missing(tmp_path: Path):
+    client = _MockR2Client()
+    catalog, rows = _dry_run_inputs(client)
+    client.put_raw("manifests/silver_private_catalog.v1.json", json.dumps(catalog).encode())
+    output = tmp_path / "report.json"
+    args = ["--out-json", str(output)]
+    with pytest.raises(FileNotFoundError, match="schema_catalog"):
+        main(args, client=client)
+    assert not output.exists()
+    client.put_raw("manifests/schema_catalog.parquet", _df_to_parquet_bytes(pd.DataFrame(rows)))
+    assert main(args, client=client) == 0
+    _assert_catalog_decisions(json.loads(output.read_text(encoding="utf-8")))
+    assert not client.uploaded and not client.deleted

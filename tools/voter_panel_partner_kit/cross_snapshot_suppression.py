@@ -15,7 +15,9 @@ import argparse
 from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+import hashlib
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -795,13 +797,46 @@ def suppress_partner_snapshot_series(
     return plans
 
 
+@dataclass(frozen=True)
+class _InputPin:
+    identity: tuple[int, int, int, int, int]
+    sha256: str
+
+
+def _identity(stat: os.stat_result) -> tuple[int, int, int, int, int]:
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
+def fingerprint_input(path: Path) -> _InputPin:
+    """Pin the opened file and reject changes during the digest read."""
+    with path.open("rb") as stream:
+        before = _identity(os.fstat(stream.fileno()))
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        if before != _identity(os.fstat(stream.fileno())) or before != _identity(path.stat()):
+            raise ValueError("Partner input changed while hashing.")
+    return _InputPin(before, digest)
+
+
+def verify_inputs_unchanged(pins: Mapping[Path, _InputPin]) -> None:
+    """Reject a changed, replaced or missing input before writing any output."""
+    try:
+        changed = any(fingerprint_input(path) != pin for path, pin in pins.items())
+    except OSError as exc:
+        raise ValueError("Partner input changed or became unavailable before export.") from exc
+    if changed:
+        raise ValueError("Partner input changed during processing. No outputs were written.")
+
+
 def run_series_from_manifest(
     manifest_path: str | Path,
     *,
-    exporter_fn: Callable[..., Any],
+    prepare_fn: Callable[..., tuple[PartnerSnapshotInput, Callable[..., Any]]],
+    single_snapshot_fn: Callable[..., Any],
+    planner: Callable[..., list[Any]] = suppress_partner_snapshot_series,
 ) -> list[Any]:
-    """Run offline two-pass cross-snapshot k>=11 export across a local JSON series manifest."""
+    """Plan and publish the same in-memory aggregates for an offline snapshot series."""
     mpath = validate_local_snapshot_path(manifest_path, label="series_manifest")
+    pins = {mpath: fingerprint_input(mpath)}
     manifest = json.loads(mpath.read_text(encoding="utf-8"))
     if not isinstance(manifest, dict):
         raise ValueError("Series manifest root must be a JSON object.")
@@ -828,10 +863,12 @@ def run_series_from_manifest(
             manifest.get("include_nc_temporary_as_active", False)
         ),
     }
-    if manifest.get("mapping_file"):
-        common["mapping_file"] = Path(manifest["mapping_file"])
-    if manifest.get("reggie_config"):
-        common["reggie_config_file"] = Path(manifest["reggie_config"])
+    paths = {snap_t0}
+    for key, param in (("mapping_file", "mapping_file"), ("reggie_config", "reggie_config_file")):
+        if manifest.get(key):
+            config = validate_local_snapshot_path(manifest[key], label=key)
+            common[param] = config
+            paths.add(config)
 
     seen_dates: set[str] = set()
     seen_out_dirs: set[Path] = set()
@@ -849,35 +886,28 @@ def run_series_from_manifest(
         entries.append((t1_d, p_t1, out_dir))
     entries.sort(key=lambda e: e[0])
 
-    collected: list[PartnerSnapshotInput] = []
+    paths.update(path for _, path, _ in entries)
+    pins.update({path: fingerprint_input(path) for path in paths - pins.keys()})
+    prepared: list[tuple[PartnerSnapshotInput, Callable[..., Any]]] = []
     for t1_d, p_t1, out_dir in entries:
-        sink: list[PartnerSnapshotInput] = []
-        exporter_fn(
-            snapshot_t1=p_t1,
-            output_dir=out_dir,
-            t1_date=t1_d,
-            _collect_input_out=sink,
-            **common,
-        )
-        collected.append(sink[0])
-
-    plans = suppress_partner_snapshot_series(
-        collected,
-        single_snapshot_fn=exporter_fn._single_snapshot_suppress,  # type: ignore[attr-defined]
-        min_k=min_cell_k,
-    )
-    results = []
-    for (t1_d, p_t1, out_dir), plan in zip(entries, plans, strict=True):
-        results.append(
-            exporter_fn(
+        prepared.append(
+            prepare_fn(
                 snapshot_t1=p_t1,
                 output_dir=out_dir,
                 t1_date=t1_d,
-                _plan_override=plan,
+                input_hashes=(pins[snap_t0].sha256, pins[p_t1].sha256),
                 **common,
             )
         )
-    return results
+
+    plans = planner(
+        [snapshot for snapshot, _ in prepared],
+        single_snapshot_fn=single_snapshot_fn,
+        min_k=min_cell_k,
+    )
+    # Check the entire series before the first write, including the last snapshot.
+    verify_inputs_unchanged(pins)
+    return [emit(plan) for (_, emit), plan in zip(prepared, plans, strict=True)]
 
 
 def main(argv: Sequence[str] | None = None) -> int:

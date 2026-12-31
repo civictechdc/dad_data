@@ -794,3 +794,145 @@ def test_cross_snapshot_suppression_imports_nothing_but_these() -> None:
         if isinstance(node, ast.ImportFrom):
             assert node.level == 0 and node.module is not None
             assert node.module.split(".")[0] in allowed
+
+
+def _make_unchanged_series(tmp_path: Path) -> Path:
+    import json
+
+    rows = [_voter(f"V{i}", "ACTIVE") for i in range(22)]
+    baseline = _write_csv(tmp_path / "baseline.csv", rows)
+    snapshots = []
+    for month, label in ((2, "first"), (3, "last")):
+        path = _write_csv(tmp_path / f"{label}.csv", rows)
+        snapshots.append(
+            {
+                "t1_date": f"2025-{month:02d}-01",
+                "snapshot_t1": str(path),
+                "output_dir": str(tmp_path / f"out_{label}"),
+            }
+        )
+    manifest = tmp_path / "series.json"
+    data = {
+        "state_abbr": "UT",
+        "t0_date": "2025-01-01",
+        "snapshot_t0": str(baseline),
+        "snapshots": snapshots,
+    }
+    manifest.write_text(json.dumps(data), encoding="utf-8")
+    return manifest
+
+
+def test_series_keeps_counts_and_receipt_pinned_once_writing_starts(tmp_path: Path) -> None:
+    import hashlib
+    import json
+
+    import cross_snapshot_suppression as series
+
+    manifest = _make_unchanged_series(tmp_path)
+    last = tmp_path / "last.csv"
+    digest = hashlib.sha256(last.read_bytes()).hexdigest()
+
+    def prepare(**kwargs: Any) -> Any:
+        snapshot, emit = kit._prepare_partner_churn(**kwargs)
+
+        def write(plan: kit.SuppressionPlan) -> kit.PartnerExportResult:
+            result = emit(plan)
+            if result.output_dir.name == "out_first":
+                _write_csv(last, [_voter("V0", "ACTIVE")])
+            return result
+
+        return snapshot, write
+
+    series.run_series_from_manifest(
+        manifest, prepare_fn=prepare, single_snapshot_fn=kit.compute_leak_proof_suppression
+    )
+    assert hashlib.sha256(last.read_bytes()).hexdigest() != digest
+    table = tmp_path / "out_last" / "county_status_transitions.parquet"
+    counts = {r["status_transition"]: r["voter_count"] for r in pq.read_table(table).to_pylist()}
+    assert counts["active_to_active"] == 22
+    assert counts["active_to_dropped_from_file"] == 0
+    receipt = json.loads(table.with_suffix(".parquet.sha256.json").read_text(encoding="utf-8"))
+    assert receipt["raw_sha256"]["t1_last.csv"] == digest
+
+    for file in table.parent.glob("*.parquet"):
+        rows = pq.read_table(file).to_pylist()
+        assert rows and all(r["voter_count"] in (None, 0, 22) for r in rows)
+        assert (
+            json.loads(file.with_suffix(".parquet.sha256.json").read_text(encoding="utf-8"))[
+                "raw_sha256"
+            ]["t1_last.csv"]
+            == digest
+        )
+
+
+@pytest.mark.parametrize("changed", ["baseline.csv", "last.csv", "series.json", "mapping.json"])
+def test_series_refuses_same_size_changes_before_any_output(tmp_path: Path, changed: str) -> None:
+    import json
+    import os
+
+    import cross_snapshot_suppression as series
+
+    manifest = _make_unchanged_series(tmp_path)
+    mapping = tmp_path / "mapping.json"
+    mapping.write_text('{"status":"registration_status"}', encoding="utf-8")
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    data["mapping_file"] = str(mapping)
+    manifest.write_text(json.dumps(data), encoding="utf-8")
+
+    def replace_after_plan(*args: Any, **kwargs: Any) -> list[Any]:
+        plans = series.suppress_partner_snapshot_series(*args, **kwargs)
+        target = tmp_path / changed
+        before = target.stat()
+        old = target.read_bytes()
+        new = old.replace(b"V0,", b"Z0,", 1) if changed.endswith(".csv") else old.swapcase()
+        assert old != new
+        target.write_bytes(new)
+        os.utime(target, ns=(before.st_atime_ns, before.st_mtime_ns))
+        assert target.stat().st_size == before.st_size
+        assert target.stat().st_mtime_ns == before.st_mtime_ns
+        return plans
+
+    with pytest.raises(ValueError, match="input changed"):
+        series.run_series_from_manifest(
+            manifest,
+            prepare_fn=kit._prepare_partner_churn,
+            single_snapshot_fn=kit.compute_leak_proof_suppression,
+            planner=replace_after_plan,
+        )
+    assert not list(tmp_path.glob("out_*"))
+
+
+@pytest.mark.parametrize("changed", ["baseline.csv", "last.csv", "mapping.json"])
+def test_single_pair_refuses_input_change_during_duckdb_read(tmp_path: Path, changed: str) -> None:
+    import os
+
+    import duckdb
+
+    _make_unchanged_series(tmp_path)
+    mapping = tmp_path / "mapping.json"
+    mapping.write_text('{"status":"registration_status"}', encoding="utf-8")
+    output = tmp_path / "out"
+
+    def connect(database: str):
+        connection = duckdb.connect(database)
+        target = tmp_path / changed
+        stat = target.stat()
+        before = target.read_bytes()
+        after = before.swapcase() if target == mapping else before.replace(b"V0,", b"Z0,", 1)
+        assert before != after and len(before) == len(after)
+        target.write_bytes(after)
+        os.utime(target, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+        return connection
+
+    with pytest.raises(ValueError, match="input changed"):
+        kit.export_partner_churn(
+            tmp_path / "baseline.csv",
+            tmp_path / "last.csv",
+            output,
+            state_abbr="UT",
+            t0_date="2025-01-01",
+            t1_date="2025-03-01",
+            mapping_file=mapping,
+            connect=connect,
+        )
+    assert not output.exists()

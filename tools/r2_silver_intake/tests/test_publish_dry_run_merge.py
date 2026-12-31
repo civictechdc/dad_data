@@ -131,7 +131,7 @@ def _write_schema_catalog(path: Path, keys: list[str]) -> Path:
                 "route": "tabular",
                 "declared_ext": ".csv",
                 "detected_format": "csv",
-                "license_class": "",
+                "license_class": "public_domain_state",
                 "stored_bytes": 100,
                 "pii_columns": "[]",
                 "quarantine_reason": "",
@@ -248,6 +248,7 @@ def test_dry_run_merge_live_simulates_without_writes_or_source_mutation(tmp_path
         "entries": [
             {
                 "r2_key": "companions-cache/example/pre.parquet",
+                "license_class": "public_domain_state",
                 "row_count": 50,
                 "parquet_bytes": 2048,
                 "parquet_sha256": "b" * 64,
@@ -353,7 +354,10 @@ def test_dry_run_merge_live_simulates_without_writes_or_source_mutation(tmp_path
     # Record exact source tree before dry-run (note: no _tabular_cluster_index.parquet yet!).
     before_snap = _snapshot_tree(silver_v1)
 
-    sc_path = _write_schema_catalog(tmp_path / "schema_catalog.parquet", ["raw/id/new.csv"])
+    sc_path = _write_schema_catalog(
+        tmp_path / "schema_catalog.parquet",
+        ["raw/id/new.csv", "raw/id/pre.csv", "companions-cache/example/pre.parquet"],
+    )
     out_dir = tmp_path / "dry_out"
     out_cat = out_dir / "silver_catalog.dry.v1.json"
 

@@ -680,3 +680,48 @@ def test_catalog_refspec_county_succession_link_and_state_count_copy_honesty() -
         lims = _contract(name)["description"]["limitations"]
         assert expected in lims, (name, lims)
         assert "D.C." not in lims, (name, lims)
+
+
+def test_nc_mail_funnel_blocks_each_seat9_difference_and_keeps_eleven() -> None:
+    """Both differences are five in the first row. Each must also fail on its own."""
+    con = duckdb.connect(":memory:")
+    _setup_empty_mail_sources(con)
+    con.execute("""
+        CREATE TABLE north_carolina_mail_ballots AS
+        SELECT 2024 AS "Year", '2024-11-05' AS election_date, fips AS county_fips_2022,
+               'TEST' AS county_name, 'domestic_mail' AS mail_channel,
+               issued AS ballots_requested, issued AS ballots_sent, 120 AS ballots_returned,
+               cured + 13 AS ballots_flagged_defect, cured AS ballots_cured,
+               15 AS ballots_substituted_in_person, 107 AS ballots_accepted,
+               13 AS ballots_rejected_total, 0 AS ballots_undeliverable,
+               0 AS ballots_spoiled_or_cancelled, 0 AS rej_postal_late,
+               0 AS rej_signature_mismatch, 0 AS rej_signature_missing,
+               0 AS rej_envelope_objective, 13 AS rej_other_admin,
+               120 AS returned_with_dates, 1.0 AS share_arrived_by_t7,
+               1.0 AS share_arrived_by_t3, 1.0 AS share_arrived_by_t1,
+               1.0 AS share_arrived_by_t0, 0.0 AS share_arrived_post_eday,
+               14.0 AS median_send_to_return_days
+        FROM (VALUES ('37001',140,102), ('37003',140,96),
+                     ('37005',146,102), ('37007',146,96)) src(fips,issued,cured)
+    """)
+    con.execute(f"CREATE TABLE mail_ballot_totals AS {_duck_sql('mail_ballot_totals')}")
+    con.execute(f"CREATE TABLE funnel AS {_duck_sql('mail_lifecycle_funnel_7state')}")
+    rule = _sql_rule("mail_lifecycle_funnel_7state", "ballot_level_panel_k11_clean")
+    assert con.sql(rule.replace("${object}", "funnel")).fetchall() == [(0,)]
+    assert con.sql("""
+        SELECT county_fips_2022, stage_6a_cured_accepted, stage_6b_substituted_in_person,
+               stage_6_cured_or_substituted, stage_5_flagged_defect, attrition_unreturned_outstanding
+        FROM funnel ORDER BY 1
+    """).fetchall() == [
+        ("37001", None, None, None, None, None),
+        ("37003", None, None, None, None, None),
+        ("37005", None, None, None, None, None),
+        ("37007", 96, 15, 111, 109, 11),
+    ]
+    for issued, cured, violations in [(140, 102, 1), (140, 96, 1), (146, 102, 1), (146, 96, 0)]:
+        exposed = f"""(SELECT * REPLACE (
+            {issued} AS stage_1_requested, {issued} AS stage_2_issued, {issued} AS stage_3_mailed,
+            {cured} AS stage_6a_cured_accepted, {cured}+13 AS stage_5_flagged_defect,
+            {cured}+15 AS stage_6_cured_or_substituted, NULL AS attrition_unreturned_outstanding)
+            FROM funnel WHERE county_fips_2022='37007')"""
+        assert con.sql(rule.replace("${object}", exposed)).fetchall() == [(violations,)]

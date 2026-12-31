@@ -193,15 +193,14 @@ def test_rounded_rate_farey_and_m4_simultaneous_denominator_leaks(tmp_path: Path
     assert ok and reason == ""
 
 
-def test_promote_h1_ring0_delegates_and_honors_max_scan_monkeypatch(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_promote_h1_ring0_honors_max_scan_bytes(tmp_path: Path) -> None:
     pf, sz = _write_pq(tmp_path, "ok.parquet", pa.table({"voters_total": [100]}))
     ok, reason, _ = prom_mod._check_k11_small_cell_disclosure(pf, parquet_bytes=sz)
     assert ok and reason == ""
 
-    monkeypatch.setattr(prom_mod, "DEFAULT_K11_MAX_SCAN_BYTES", 10)
-    ok, reason, _ = prom_mod._check_k11_small_cell_disclosure(pf, parquet_bytes=sz)
+    ok, reason, _ = prom_mod._check_k11_small_cell_disclosure(
+        pf, parquet_bytes=sz, max_scan_bytes=10
+    )
     assert not ok and reason == "k11_disclosure_unverifiable_oversized"
 
 
