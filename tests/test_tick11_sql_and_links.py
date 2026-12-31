@@ -104,7 +104,7 @@ def test_nc_ballot_level_panel_k11_primary_and_complementary() -> None:
           (2024, '2024-11-05', '37005', 'ALLEGHANY', 'domestic_mail',
            200.0, 180.0, 100.0, 12.0, 0.0, 0.0, 97.0, 3.0, 30.0, 30.0,
            3.0, 0.0, 0.0, 0.0, 0.0, 80, 0.2, 0.5, 0.8, 0.9, 0.1, 4.0),
-          -- 37007: small rej_postal_late=2 hidden with ALL 5 rej_* siblings (rejected=22 stays visible)
+          -- 37007: small rej_postal_late=2 hidden with ALL 5 rej_* siblings AND by_t0/after_t0 (rejected=22 visible)
           (2024, '2024-11-05', '37007', 'ANSON', 'domestic_mail',
            500.0, 450.0, 300.0, 35.0, 0.0, 0.0, 278.0, 22.0, 50.0, 50.0,
            2.0, 0.0, 0.0, 20.0, 0.0, 270, 0.2, 0.5, 0.8, 0.9, 0.1, 4.0),
@@ -115,7 +115,27 @@ def test_nc_ballot_level_panel_k11_primary_and_complementary() -> None:
           -- 37011: small undated gap (100 returned - 95 dated = 5) hides arrival curve
           (2024, '2024-11-05', '37011', 'AVERY', 'domestic_mail',
            500.0, 450.0, 100.0, 30.0, 0.0, 0.0, 85.0, 15.0, 100.0, 100.0,
-           0.0, 0.0, 0.0, 15.0, 0.0, 95, 0.2, 0.5, 0.8, 0.9, 0.1, 4.0)
+           0.0, 0.0, 0.0, 15.0, 0.0, 95, 0.2, 0.5, 0.8, 0.9, 0.1, 4.0),
+          -- 37013: Bladen-style single late vote (rej_postal_late=1, post_t0=1/441) -> hides by_t0/after_t0, keeps prefix
+          (2024, '2024-11-05', '37013', 'BLADEN', 'domestic_mail',
+           600.0, 580.0, 441.0, 21.0, 0.0, 0.0, 420.0, 21.0, 50.0, 50.0,
+           1.0, 0.0, 0.0, 20.0, 0.0, 441, 0.684807, 0.907029, 0.943311, 0.997732, 0.002268, 4.0),
+          -- 37015: hidden substituted=7 (hide_cure_sub) -> must also hide undeliverable/spoiled/outstanding
+          (2024, '2024-11-05', '37015', 'BRUNSWICK', 'domestic_mail',
+           500.0, 450.0, 300.0, 20.0, 0.0, 7.0, 280.0, 20.0, 50.0, 50.0,
+           20.0, 0.0, 0.0, 0.0, 0.0, 300, 0.2, 0.5, 0.8, 0.9, 0.1, 4.0),
+          -- 37017: small (t1, t0] interval (5/500) hides by_t0/after_t0 while keeping by_t7/t3/t1
+          (2024, '2024-11-05', '37017', 'BUNCOMBE', 'domestic_mail',
+           800.0, 700.0, 500.0, 30.0, 0.0, 0.0, 480.0, 20.0, 60.0, 60.0,
+           20.0, 0.0, 0.0, 0.0, 0.0, 500, 0.60, 0.80, 0.95, 0.96, 0.04, 4.0),
+          -- 37019: small (returned - accepted - rejected = 3) hides outcome triad
+          (2024, '2024-11-05', '37019', 'BURKE', 'domestic_mail',
+           500.0, 450.0, 200.0, 20.0, 0.0, 0.0, 180.0, 17.0, 60.0, 60.0,
+           17.0, 0.0, 0.0, 0.0, 0.0, 200, 0.2, 0.5, 0.8, 0.9, 0.1, 4.0),
+          -- 37021: small implied rej_other_admin = 20 - 15 = 5 (with raw rej_other_admin=0) hides all rej_* and by_t0/after_t0
+          (2024, '2024-11-05', '37021', 'CABARRUS', 'domestic_mail',
+           500.0, 450.0, 200.0, 20.0, 0.0, 0.0, 180.0, 20.0, 60.0, 60.0,
+           15.0, 0.0, 0.0, 0.0, 0.0, 200, 0.2, 0.5, 0.8, 0.9, 0.1, 4.0)
         ) t(
           "Year", election_date, county_fips_2022, county_name, mail_channel,
           ballots_requested, ballots_sent, ballots_returned, ballots_flagged_defect,
@@ -189,6 +209,41 @@ def test_nc_ballot_level_panel_k11_primary_and_complementary() -> None:
     assert r11["arrival_share_by_t7"] is None
     assert r11["median_send_to_return_days"] is None
 
+    # 37013 (Bladen-style single late vote): hides rej_* and by_t0/after_t0 while keeping safe prefix.
+    r13 = rows["37013"]
+    assert r13["rej_postal_late"] is None
+    assert r13["arrival_share_by_t0"] is None
+    assert r13["arrival_share_post_t0"] is None
+    assert r13["arrival_share_by_t7"] == 0.684807
+    assert r13["arrival_share_by_t3"] == 0.907029
+    assert r13["arrival_share_by_t1"] == 0.943311
+
+    # 37015 (hidden substituted=7): also hides undeliverable, spoiled, and outstanding.
+    r15 = rows["37015"]
+    assert r15["stage_6b_substituted_in_person"] is None
+    assert r15["attrition_undeliverable"] is None
+    assert r15["attrition_spoiled_or_cancelled"] is None
+    assert r15["attrition_unreturned_outstanding"] is None
+
+    # 37017 (small (t1, t0] interval = 5): hides by_t0/after_t0, preserves prefix where remainder >= 11.
+    r17 = rows["37017"]
+    assert r17["arrival_share_by_t1"] == 0.95
+    assert r17["arrival_share_by_t0"] is None
+    assert r17["arrival_share_post_t0"] is None
+
+    # 37019 (small returned - accepted - rejected = 3): hides outcome triad.
+    r19 = rows["37019"]
+    assert r19["stage_4_returned"] is None
+    assert r19["stage_7_counted"] is None
+    assert r19["stage_8_rejected_total"] is None
+
+    # 37021 (small implied rej_other_admin = 5): hides all rej_* and by_t0/after_t0.
+    r21 = rows["37021"]
+    assert r21["rej_postal_late"] is None
+    assert r21["rej_other_admin"] is None
+    assert r21["arrival_share_by_t0"] is None
+    assert r21["arrival_share_post_t0"] is None
+
 
 def test_ut_nvra_panel_cohorts_complementary_county_month_suppression() -> None:
     con = duckdb.connect(":memory:")
@@ -206,7 +261,10 @@ def test_ut_nvra_panel_cohorts_complementary_county_month_suppression() -> None:
           (2026, 'UT', '49007', '2026-04-01', 'voters_removed_private', 30, false, 'none', 'dim', 'do_not_union_with_ut_nvra_monthly'),
           (2026, 'UT', '49007', '2026-04-01', 'voters_removed_public', 40, false, 'none', 'dim', 'do_not_union_with_ut_nvra_monthly'),
           -- single-cell suppressed row -> stays suppressed
-          (2026, 'UT', '49009', '2026-05-01', 'ALL_SUPPRESSED', 7, true, 'k11_suppressed', 'dim', 'do_not_union_with_ut_nvra_monthly')
+          (2026, 'UT', '49009', '2026-05-01', 'ALL_SUPPRESSED', 7, true, 'k11_suppressed', 'dim', 'do_not_union_with_ut_nvra_monthly'),
+          -- fail-closed when an upstream row omits k_suppressed on a [1, 10] count
+          (2026, 'UT', '49011', '2026-06-01', 'voters_removed_private', 4, false, 'none', 'dim', 'do_not_union_with_ut_nvra_monthly'),
+          (2026, 'UT', '49011', '2026-06-01', 'voters_removed_public', 25, false, 'none', 'dim', 'do_not_union_with_ut_nvra_monthly')
         ) t("Year", "State_Abbr", county_fips_2022, snapshot_date, removal_reason,
             panel_removal_records, k_suppressed, suppression_kind, panel_only_dimension, gold_overlap_guard);
         """
@@ -234,6 +292,8 @@ def test_ut_nvra_panel_cohorts_complementary_county_month_suppression() -> None:
     assert by_key[("49007", "voters_removed_private")] == (30, False, "none")
     assert by_key[("49007", "voters_removed_public")] == (40, False, "none")
     assert by_key[("49009", "ALL_SUPPRESSED")] == (None, True, "k11_suppressed")
+    assert by_key[("49011", "voters_removed_private")] == (None, True, "k11_suppressed")
+    assert by_key[("49011", "voters_removed_public")] == (None, True, "k11_suppressed")
 
 
 def test_survey_office_comments_2012_wi_ward_match_and_collision_guard() -> None:

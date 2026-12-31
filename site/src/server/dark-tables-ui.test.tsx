@@ -194,7 +194,7 @@ test('Election record notes explain missing votes, partial coverage, privacy and
   const blank = wording.cvr_county_forensics_summary.limitations.join(' ');
   const methods = wording.cvr_county_ballot_method_summary.limitations.join(' ');
   for (const text of [blank, methods]) {
-    assert.match(text, /38 (?:U\.S\. )?states and D\.C\./i);
+    assert.match(text, /35 (?:U\.S\. )?states/i);
     assert.match(text, /nation|whole country/i);
     assert.match(text, /official county records.*civic references.*third-party mirrors/i);
     assert.match(text, /never add|never sum/i);

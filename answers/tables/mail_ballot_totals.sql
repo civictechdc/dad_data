@@ -114,6 +114,20 @@ WITH counted AS (
          greatest(0.0, ballots_sent - ballots_returned - coalesce(ballots_undeliverable, 0.0)
                   - coalesce(ballots_spoiled_or_cancelled, 0.0) - coalesce(ballots_substituted_in_person, 0.0)) AS unret_calc,
          coalesce(ballots_cured, 0.0) + coalesce(ballots_substituted_in_person, 0.0) AS cure_sub_calc,
+         ballots_rejected_total - (coalesce(rej_postal_late, 0.0) + coalesce(rej_signature_mismatch, 0.0)
+           + coalesce(rej_signature_missing, 0.0) + coalesce(rej_envelope_objective, 0.0)) AS rej_other_calc,
+         round(share_arrived_by_t7 * returned_with_dates) AS c_t7,
+         round((share_arrived_by_t3 - share_arrived_by_t7) * returned_with_dates) AS c_t7_t3,
+         round((share_arrived_by_t1 - share_arrived_by_t3) * returned_with_dates) AS c_t3_t1,
+         round((share_arrived_by_t0 - share_arrived_by_t1) * returned_with_dates) AS c_t1_t0,
+         round(share_arrived_post_eday * returned_with_dates) AS c_post_t0,
+         round((1.0 - share_arrived_by_t0) * returned_with_dates) AS c_1m_t0,
+         round(share_arrived_by_t3 * returned_with_dates) AS cum_t3,
+         round(share_arrived_by_t1 * returned_with_dates) AS cum_t1,
+         round(share_arrived_by_t0 * returned_with_dates) AS cum_t0,
+         round((1.0 - share_arrived_by_t7) * returned_with_dates) AS rem_t7,
+         round((1.0 - share_arrived_by_t3) * returned_with_dates) AS rem_t3,
+         round((1.0 - share_arrived_by_t1) * returned_with_dates) AS rem_t1,
          (ballots_requested BETWEEN 1 AND 10) IS TRUE AS req_small,
          (ballots_sent BETWEEN 1 AND 10) IS TRUE AS sent_small,
          (ballots_returned BETWEEN 1 AND 10) IS TRUE AS ret_small,
@@ -127,20 +141,50 @@ WITH counted AS (
   FROM north_carolina_mail_ballots
 ), nc_flags AS (
   SELECT *,
-         ret_small OR acc_small OR rej_small AS hide_outcome,
+         ret_small OR acc_small OR rej_small
+           OR ((ballots_returned - ballots_accepted - ballots_rejected_total) BETWEEN 1 AND 10) IS TRUE AS hide_outcome,
          cure_small OR sub_small OR (cure_sub_calc BETWEEN 1 AND 10) AS hide_cure_sub,
          req_small OR sent_small OR ((ballots_sent - ballots_returned) BETWEEN 1 AND 10) AS hide_sent,
          (rej_postal_late BETWEEN 1 AND 10) IS TRUE
            OR (rej_signature_mismatch BETWEEN 1 AND 10) IS TRUE
            OR (rej_signature_missing BETWEEN 1 AND 10) IS TRUE
            OR (rej_envelope_objective BETWEEN 1 AND 10) IS TRUE
-           OR (rej_other_admin BETWEEN 1 AND 10) IS TRUE AS rej_part_small,
+           OR (rej_other_admin BETWEEN 1 AND 10) IS TRUE
+           OR (rej_other_calc BETWEEN 1 AND 10) IS TRUE AS rej_part_small,
          (returned_with_dates BETWEEN 1 AND 10) IS TRUE
            OR ((ballots_returned - returned_with_dates) BETWEEN 1 AND 10) IS TRUE AS arrival_small,
          (unret_calc BETWEEN 1 AND 10) IS TRUE AS unret_small,
+         ((ballots_sent - ballots_returned - coalesce(ballots_substituted_in_person, 0.0)) BETWEEN 1 AND 10) IS TRUE AS attr_sum_small,
          (abs(ballots_requested - ballots_sent) BETWEEN 1 AND 10) IS TRUE AS req_sent_gap_small,
          ((ballots_flagged_defect - coalesce(ballots_cured, 0.0)) BETWEEN 1 AND 10) IS TRUE AS flag_cure_gap_small
   FROM nc_calc
+), nc_arrival AS (
+  -- Monotone arrival-share prefix: expose a boundary only if every induced interval, cumulative
+  -- count, and remainder stays 0 or >= 11. Hide by_t0/after_t0 whenever rej_part_small is true
+  -- so post-Election-Day shares can never reveal a suppressed rej_postal_late count.
+  SELECT *,
+         NOT (hide_outcome OR arrival_small)
+           AND (c_t7 BETWEEN 1 AND 10) IS NOT TRUE
+           AND (rem_t7 BETWEEN 1 AND 10) IS NOT TRUE AS ok_t7,
+         NOT (hide_outcome OR arrival_small)
+           AND (c_t7 BETWEEN 1 AND 10) IS NOT TRUE AND (rem_t7 BETWEEN 1 AND 10) IS NOT TRUE
+           AND (c_t7_t3 BETWEEN 1 AND 10) IS NOT TRUE AND (cum_t3 BETWEEN 1 AND 10) IS NOT TRUE
+           AND (rem_t3 BETWEEN 1 AND 10) IS NOT TRUE AS ok_t3,
+         NOT (hide_outcome OR arrival_small)
+           AND (c_t7 BETWEEN 1 AND 10) IS NOT TRUE AND (rem_t7 BETWEEN 1 AND 10) IS NOT TRUE
+           AND (c_t7_t3 BETWEEN 1 AND 10) IS NOT TRUE AND (cum_t3 BETWEEN 1 AND 10) IS NOT TRUE
+           AND (rem_t3 BETWEEN 1 AND 10) IS NOT TRUE
+           AND (c_t3_t1 BETWEEN 1 AND 10) IS NOT TRUE AND (cum_t1 BETWEEN 1 AND 10) IS NOT TRUE
+           AND (rem_t1 BETWEEN 1 AND 10) IS NOT TRUE AS ok_t1,
+         NOT (hide_outcome OR arrival_small OR rej_part_small)
+           AND (c_t7 BETWEEN 1 AND 10) IS NOT TRUE AND (rem_t7 BETWEEN 1 AND 10) IS NOT TRUE
+           AND (c_t7_t3 BETWEEN 1 AND 10) IS NOT TRUE AND (cum_t3 BETWEEN 1 AND 10) IS NOT TRUE
+           AND (rem_t3 BETWEEN 1 AND 10) IS NOT TRUE
+           AND (c_t3_t1 BETWEEN 1 AND 10) IS NOT TRUE AND (cum_t1 BETWEEN 1 AND 10) IS NOT TRUE
+           AND (rem_t1 BETWEEN 1 AND 10) IS NOT TRUE
+           AND (c_t1_t0 BETWEEN 1 AND 10) IS NOT TRUE AND (cum_t0 BETWEEN 1 AND 10) IS NOT TRUE
+           AND (c_post_t0 BETWEEN 1 AND 10) IS NOT TRUE AND (c_1m_t0 BETWEEN 1 AND 10) IS NOT TRUE AS ok_t0
+  FROM nc_flags
 ), nc_k11 AS (
   -- Match NV county_k11_aggregate: hide primary [1, 10] counts plus complementary balance siblings and derived rates.
   SELECT "Year", concat("Year", '_general') AS election_id, election_date, 'NC' AS "State_Abbr",
@@ -155,9 +199,9 @@ WITH counted AS (
          CASE WHEN NOT hide_cure_sub THEN coalesce(ballots_substituted_in_person, 0.0) END AS substituted,
          CASE WHEN NOT hide_outcome THEN ballots_accepted END AS counted,
          CASE WHEN NOT hide_outcome THEN ballots_rejected_total END AS rejected,
-         CASE WHEN NOT (hide_outcome OR sent_small OR undel_small OR spoil_small OR sub_small OR unret_small) THEN ballots_undeliverable END AS undeliverable,
-         CASE WHEN NOT (hide_outcome OR sent_small OR undel_small OR spoil_small OR sub_small OR unret_small) THEN ballots_spoiled_or_cancelled END AS spoiled,
-         CASE WHEN NOT (hide_outcome OR sent_small OR undel_small OR spoil_small OR sub_small OR unret_small) THEN unret_calc END AS outstanding,
+         CASE WHEN NOT (hide_outcome OR hide_sent OR hide_cure_sub OR undel_small OR spoil_small OR unret_small OR attr_sum_small) THEN ballots_undeliverable END AS undeliverable,
+         CASE WHEN NOT (hide_outcome OR hide_sent OR hide_cure_sub OR undel_small OR spoil_small OR unret_small OR attr_sum_small) THEN ballots_spoiled_or_cancelled END AS spoiled,
+         CASE WHEN NOT (hide_outcome OR hide_sent OR hide_cure_sub OR undel_small OR spoil_small OR unret_small OR attr_sum_small) THEN unret_calc END AS outstanding,
          0.0 AS excluded_dropbox, 0.0 AS excluded_uocava,
          CASE WHEN NOT (hide_outcome OR rej_part_small) THEN rej_postal_late END AS late,
          CASE WHEN NOT (hide_outcome OR rej_part_small) THEN rej_signature_mismatch END AS signature,
@@ -165,14 +209,14 @@ WITH counted AS (
          CASE WHEN NOT (hide_outcome OR rej_part_small) THEN rej_envelope_objective END AS envelope,
          CASE WHEN NOT (hide_outcome OR rej_part_small) THEN rej_other_admin END AS other,
          CASE WHEN NOT (hide_outcome OR arrival_small) THEN returned_with_dates END AS dated,
-         CASE WHEN NOT (hide_outcome OR arrival_small) THEN share_arrived_by_t7 END AS by_t7,
-         CASE WHEN NOT (hide_outcome OR arrival_small) THEN share_arrived_by_t3 END AS by_t3,
-         CASE WHEN NOT (hide_outcome OR arrival_small) THEN share_arrived_by_t1 END AS by_t1,
-         CASE WHEN NOT (hide_outcome OR arrival_small) THEN share_arrived_by_t0 END AS by_t0,
-         CASE WHEN NOT (hide_outcome OR arrival_small) THEN share_arrived_post_eday END AS after_t0,
+         CASE WHEN ok_t7 THEN share_arrived_by_t7 END AS by_t7,
+         CASE WHEN ok_t3 THEN share_arrived_by_t3 END AS by_t3,
+         CASE WHEN ok_t1 THEN share_arrived_by_t1 END AS by_t1,
+         CASE WHEN ok_t0 THEN share_arrived_by_t0 END AS by_t0,
+         CASE WHEN ok_t0 THEN share_arrived_post_eday END AS after_t0,
          CASE WHEN NOT (hide_outcome OR arrival_small) THEN median_send_to_return_days END AS days_out,
          true AS is_primary_cycle_row
-  FROM nc_flags
+  FROM nc_arrival
 )
 SELECT * FROM counted
 UNION ALL

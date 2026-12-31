@@ -127,8 +127,8 @@ removals_fit,mart_3_list_maintenance_policy,2006,KS,20175,The number of register
 removals_fit,mart_3_list_maintenance_policy,2006,MO,29155,The number of registered voters fell by about as much.
 removals_fit,mart_3_list_maintenance_policy,2006,MS,28035,As filed. The county's 2004 numbers are too low to check it against.
 removals_fit,mart_3_list_maintenance_policy,2016,IL,17055 17153,The number of registered voters fell by about as much.
-numbers_still_there,mart_1_turnout_residual_votes,2024,AZ,eavs_turnout_rate_cvap eavs_turnout_rate_registered eavs_turnout_tot,"Left out on purpose. Pima County's ballots are 53,000 above its votes for president, so the state's total is wrong."
-numbers_still_there,mart_1_turnout_residual_votes,2024,UT,eavs_turnout_rate_cvap eavs_turnout_tot,"Left out on purpose. Cache County left its ballots blank, so the state's total is about 59,000 too low."
+numbers_still_there,mart_1_turnout_residual_votes,2024,AZ,eavs_turnout_jurisdiction_coverage_share eavs_turnout_rate_coverage_share eavs_turnout_rate_cvap eavs_turnout_rate_cvap_coverage_share eavs_turnout_rate_registered eavs_turnout_tot,"Left out on purpose. Pima County's ballots are 53,000 above its votes for president, so the state's total is wrong."
+numbers_still_there,mart_1_turnout_residual_votes,2024,UT,eavs_turnout_jurisdiction_coverage_share eavs_turnout_rate_coverage_share eavs_turnout_rate_cvap eavs_turnout_rate_cvap_coverage_share eavs_turnout_tot,"Left out on purpose. Cache County left its ballots blank, so the state's total is about 59,000 too low."
 numbers_still_there,mart_5_tech_audits_certification,2024,AZ UT,eavs_turnout_tot,Left out on purpose. The total is wrong because of one county in each state.
 numbers_still_there,mart_9_vcu_jurisdictions,2024,CT,eavs_mail_rejection_rate eavs_mail_ret eavs_turnout_ed,The federal survey file has no answer on returned mail ballots or Election Day voters for any town.
 removals_fit,mart_3_list_maintenance_policy,2012,KS,20021,"As filed. 5,844 of the 6,348 were taken off for not voting, and the list shrank from 16,658 to 12,338."
