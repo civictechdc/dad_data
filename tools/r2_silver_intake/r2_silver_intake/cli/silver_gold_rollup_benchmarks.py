@@ -18,7 +18,7 @@ import pyarrow as pa
 from r2_silver_intake.cli.silver_gold_rollup_io import _sql_str
 
 _COUNTIES_2022_JSON = Path(__file__).resolve().parents[1] / "intake" / "data" / "counties_2022.json"
-_CT_LEGACY_COUNTY_FIPS_SQL = "('09001','09003','09005','09007','09009','09011','09013','09015')"
+_CT_LEGACY_COUNTY_FIPS = ("09001", "09003", "09005", "09007", "09009", "09011", "09013", "09015")
 
 
 @functools.cache
@@ -113,7 +113,7 @@ def _load_benchmark_tables(
                     WHEN m.State_Abbr = 'MO' AND m.medsl_join_fips = '29380'
                         THEN 'municipal_board'
                     WHEN m.State_Abbr = 'CT'
-                     AND m.medsl_join_fips IN {_CT_LEGACY_COUNTY_FIPS_SQL}
+                     AND m.medsl_join_fips IN {_CT_LEGACY_COUNTY_FIPS}
                         THEN 'ct_legacy_county'
                     WHEN rc.county_fips_2022 IS NOT NULL
                         THEN 'county'
@@ -122,7 +122,7 @@ def _load_benchmark_tables(
                 CASE
                     WHEN (m.state_fips IS NOT NULL AND m.medsl_join_fips = m.state_fips || '000')
                       OR (m.State_Abbr = 'MO' AND m.medsl_join_fips = '29380')
-                      OR (m.State_Abbr = 'CT' AND m.medsl_join_fips IN {_CT_LEGACY_COUNTY_FIPS_SQL})
+                      OR (m.State_Abbr = 'CT' AND m.medsl_join_fips IN {_CT_LEGACY_COUNTY_FIPS})
                         THEN NULL
                     ELSE rc.county_fips_2022
                 END AS county_fips_2022,
@@ -131,7 +131,7 @@ def _load_benchmark_tables(
                         THEN 'STATE:' || m.State_Abbr
                     WHEN m.State_Abbr = 'MO' AND m.medsl_join_fips = '29380'
                         THEN 'LOCAL:MO:KCEB'
-                    WHEN m.State_Abbr = 'CT' AND m.medsl_join_fips IN {_CT_LEGACY_COUNTY_FIPS_SQL}
+                    WHEN m.State_Abbr = 'CT' AND m.medsl_join_fips IN {_CT_LEGACY_COUNTY_FIPS}
                         THEN NULL
                     ELSE rc.county_fips_2022
                 END AS geo_code_key
@@ -159,13 +159,24 @@ def _load_benchmark_tables(
         """
     )
     con.execute(
-        """
+        f"""
         CREATE OR REPLACE TEMP TABLE _bench_medsl_state AS
+        -- Each unit has one row per year. Use a reported statewide total first.
+        -- Only a complete set of legacy counties can stand in for CT. Planning
+        -- regions remain in the county join and never enter this sum.
+        WITH totals AS (
+            SELECT Year, State_Abbr, reporting_unit_kind, SUM(medsl_pres_votes) AS votes
+            FROM _bench_medsl_unit
+            WHERE reporting_unit_kind IN ('statewide', 'ct_legacy_county')
+            GROUP BY 1, 2, 3
+            HAVING reporting_unit_kind = 'statewide'
+                OR COUNT(medsl_pres_votes) = {len(_CT_LEGACY_COUNTY_FIPS)}
+        )
         SELECT Year, State_Abbr,
-               CASE WHEN COUNT(medsl_pres_votes) > 0 THEN SUM(medsl_pres_votes)
-                    ELSE NULL END AS medsl_state_pres_votes
-        FROM _bench_medsl_unit
-        WHERE reporting_unit_kind = 'statewide'
+               COALESCE(MAX(votes) FILTER (WHERE reporting_unit_kind = 'statewide'),
+                        MAX(votes) FILTER (WHERE reporting_unit_kind = 'ct_legacy_county'))
+                   AS medsl_state_pres_votes
+        FROM totals
         GROUP BY 1, 2
         """
     )
@@ -210,6 +221,8 @@ def _load_benchmark_tables(
             """
         ).fetchall()[0][0]
     )
+    # Count each filed vote in exactly one source category, even when legacy
+    # counties also supply the derived state benchmark.
     medsl_counts = con.execute(
         """
         SELECT
