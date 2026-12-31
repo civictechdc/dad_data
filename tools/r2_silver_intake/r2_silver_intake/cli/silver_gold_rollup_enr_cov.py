@@ -102,6 +102,7 @@ def _build_enr_rollup(
             COALESCE(CAST(choice_name AS VARCHAR), '') AS choice_name,
             COALESCE(CAST(party AS VARCHAR), '') AS party,
             COALESCE(CAST(vote_type AS VARCHAR), '') AS vote_type,
+            CAST(vote_for AS BIGINT) AS vote_for,
             COALESCE(CAST(votes AS BIGINT), 0) AS votes,
             CAST(precincts_participating AS BIGINT) AS precincts_participating,
             CAST(precincts_reported AS BIGINT) AS precincts_reported,
@@ -235,6 +236,7 @@ def _build_enr_rollup(
             lower(trim(r.party)) AS party_key,
             v.is_total,
             v.vt_canon AS vote_type_canonical,
+            BOOL_AND(r.vote_for IS NOT DISTINCT FROM 1) AS single_vote,
             SUM(r.votes) AS votes,
             MAX(r.precincts_participating) AS precincts_participating,
             MAX(r.precincts_reported) AS precincts_reported
@@ -347,8 +349,25 @@ def _build_enr_rollup(
         ).fetchall()[0][0]
     )
 
+    # Method counts alone cannot distinguish shared contests from disjoint races.
+    # Count the union after deduplication, while the normalized contest key is present.
     enr_rows = con.execute(
         """
+        WITH contests AS (
+            SELECT Year, State_Abbr, geo_code, election_date, election_type, contest_category,
+                   source_trust, contest_key, SUM(votes) AS contest_votes,
+                   BOOL_AND(single_vote) AS single_vote
+            FROM _enr_clean
+            GROUP BY ALL
+        ), scope AS (
+            SELECT Year, State_Abbr, geo_code, election_date, election_type, contest_category,
+                   source_trust,
+                   CASE WHEN BOOL_AND(contest_key <> '') THEN COUNT(*) END AS distinct_contests,
+                   MAX(contest_votes) FILTER (WHERE single_vote AND contest_category = 'candidate'
+                                              AND contest_key <> '') AS top_votes
+            FROM contests
+            GROUP BY ALL
+        )
         SELECT
             Year,
             State_Abbr,
@@ -371,8 +390,12 @@ def _build_enr_rollup(
                   CASE WHEN fully_reported THEN -precincts_reported ELSE precincts_reported END
                   NULLS LAST) AS precincts_reported,
             BOOL_AND(fully_reported) AS all_precincts_reported,
-            CAST(COUNT(DISTINCT source_r2_key) AS BIGINT) AS source_r2_key_count
+            CAST(COUNT(DISTINCT source_r2_key) AS BIGINT) AS source_r2_key_count,
+            MAX(distinct_contests) AS n_contests_all_methods,
+            MAX(top_votes) AS top_contest_votes
         FROM _enr_clean
+        JOIN scope USING (Year, State_Abbr, geo_code, election_date, election_type,
+                          contest_category, source_trust)
         GROUP BY 1, 2, 3, 4, 5, 6, 7, 8
         ORDER BY 1, 2, 3, 4, 5, 6, 7, 8
         """
@@ -398,6 +421,8 @@ def _build_enr_rollup(
                 "precincts_reported": int(r[14]) if r[14] is not None else None,
                 ENR_ALL_PRECINCTS_REPORTED_COL: bool(r[15]),
                 "source_r2_key_count": int(r[16]),
+                "n_contests_all_methods": r[17],
+                "top_contest_votes": r[18],
             }
             for r in enr_rows
         ],

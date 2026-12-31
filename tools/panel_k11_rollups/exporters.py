@@ -21,6 +21,7 @@ import pyarrow.parquet as pq
 from tools.panel_k11_rollups.suppression import (
     K_SUPPRESSION_THRESHOLD,
     OPAQUE_SUPPRESSION_TOKEN,
+    ROLLOVER_LABEL,
     assert_zero_pii_columns,
     suppress_2d_k11,
     validate_k_threshold,
@@ -119,6 +120,11 @@ def _export_table(
         cumulative_snapshot_col=cumulative_snapshot_col,
         threshold=threshold,
     )
+    # Only Utah pools dates. The suppression algorithm needs its internal label
+    # until all axes converge, but a date column on disk must remain castable.
+    if "snapshot_date" in breakdown_cols:
+        dates = suppressed_df["snapshot_date"].replace(ROLLOVER_LABEL, None)
+        suppressed_df["snapshot_date"] = pd.array(dates, dtype=pd.ArrowDtype(pa.string()))
     for col, val in (extra_static_cols or {}).items():
         suppressed_df[col] = pd.Series([val] * len(suppressed_df), dtype=pd.ArrowDtype(pa.string()))
 
@@ -540,8 +546,7 @@ def export_ut_nvra_incremental_rollups(
                 CAST(election_year AS BIGINT) AS election_year,
                 COALESCE(NULLIF(TRIM(CAST(county_fips_2022 AS VARCHAR)), ''), '49000')
                     AS county_fips_2022,
-                COALESCE(NULLIF(TRIM(CAST(snapshot_date AS VARCHAR)), ''), 'UNKNOWN')
-                    AS snapshot_date,
+                CAST(CAST(snapshot_date AS DATE) AS VARCHAR) AS snapshot_date,
                 COALESCE(NULLIF(TRIM(CAST(removal_reason AS VARCHAR)), ''), 'UNKNOWN')
                     AS removal_reason,
                 COUNT(*)::BIGINT AS panel_removal_records
@@ -553,6 +558,9 @@ def export_ut_nvra_incremental_rollups(
     finally:
         con.close()
         tmp.cleanup()
+
+    if cohorts_df["snapshot_date"].isna().any():
+        raise ValueError("Missing Utah snapshot date before suppression")
 
     # Single additive count avoids exposing 1..10 multi-notice deltas (records - distinct_voters).
     counts = ("panel_removal_records",)

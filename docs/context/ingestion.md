@@ -1,7 +1,7 @@
 # Ingestion Pod Brief (`docs/context/ingestion.md`)
 
 - **Owned paths:** `read.py`, `sources/*` (excl. `survey_*`), `shared/`, `functions/`, `project.ddk.json`, `sources.odps.json`, `limits.json`, `pyproject.toml`, `uv.lock`, `tests/test_read.py`, `tests/test_read_privacy.py`, `tests/test_contracts.py`, `tests/test_eric_membership.py`, `tests/test_precinct_towns.py`, `tests/test_notice_reason_shares.py`, `tests/test_state_survey_ratios.py`, `tests/test_midterm_votes.py`, `tests/test_tier1_federal_companions.py`, `tests/test_spicygov_civic_context.py`, `tests/test_legiscan_gold.py`, `tests/test_federated_rollups.py`, `tests/test_wave_s2s3_stitch.py`
-- **Last verified commit:** `8fb43684` (2026-12-31)
+- **Last verified commit:** `e2def899` (2026-12-31)
 - **Expert pod:** `expert-ingestion`
 - **Related briefs:** [INDEX.md](INDEX.md) · [TRADEOFFS.md](TRADEOFFS.md) · [answers.md](answers.md) · [quality-publish.md](quality-publish.md) · [eavs-upstream.md](eavs-upstream.md)
 
@@ -39,6 +39,8 @@ Shared SQL/metadata fragments live in `shared/` (`29` files), `limits.json` caps
 
 - `sources/eric_exit_registration.json` keeps active, inactive and total registration as filed. `registration_parts_disagree` is empty when any count is absent. In November 2026 all 64 Colorado counties have a larger total than the sum of both parts. Exclude those totals from rates.
 - Connecticut presidential returns use former counties. Alaska reports one statewide total in the 2020 and 2024 files. Keep the original reporting area in `presidential_votes`. The shared county rules reject the retired Valdez-Cordova code `02261` in either modern vintage.
+- `read.py:raw_table` fills missing `optional_columns` with nulls after checking the actual file. Older election result mirrors lack the contest count and top-race votes across voting methods. Never estimate either from the method totals.
+- The Utah panel reader maps the old `ALL_SUPPRESSED` date to null. `snapshot_key` keeps the pooled row identifiable and `is_all_suppressed` marks it.
 - `functions/office_fips/function.json` selects a ten-digit geography code for joins. Corrections in `answers/assets/historical_geo_overrides.csv` take precedence over the filed code.
 - `functions/election_day/function.json` calculates the November day before calling `make_date`. This avoids a date-to-integer cast that DuckDB rejects. The judicial timing tests run the same expression as DocSpec.
 - `sources/pa_mail_ballots_by_status.json` requires server-side grouping. It groups county names regardless of letter case and surrounding spaces before choosing companions by year. It hides counts below 11 and the smallest eligible companion, including ties. Retain the status keys and null counts through the answer build. `tests/test_mail_answers.py` exercises the source through DocSpec.

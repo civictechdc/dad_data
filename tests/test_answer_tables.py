@@ -97,7 +97,7 @@ def test_a_zero_that_a_whole_state_shares_is_no_answer():
     # Alabama's six counties all say 0. Two in Alaska don't. Arizona has too few to tell. Oregon mails
     # every voter a ballot, so nobody voting on Election Day is true there. South Dakota has early voters.
     con.execute(f"""CREATE TABLE placed AS
-        SELECT 2024 AS "Year", state AS "State_Abbr", number, number = 5 AS reasons_above_total,
+        SELECT 2024 AS "Year", state AS "State_Abbr", number, number = 5 AS reasons_above_total, false AS registration_conflict,
           state = 'OR' AS workers_are_minimum, {", ".join(f"0 AS {n}" for n in names)}
         FROM (VALUES ('AL', 6), ('AK', 6), ('AZ', 5), ('OR', 6), ('SD', 6)) s(state, size), range(6) n(number)
         WHERE number < size;

@@ -1,7 +1,7 @@
 # Tools & Silver Intake Pod Brief (`docs/context/tools.md`)
 
 - **Owned paths:** `tools/**` (`r2_silver_intake`, `panel_k11_rollups`, `voter_panel_partner_kit`, `nc_mail_arrival`, `survey_error_evidence`, `wait_time_poller`)
-- **Last verified commit:** `e11d399d` (2026-12-31)
+- **Last verified commit:** `e2def899` (2026-12-31)
 - **Expert pod:** `expert-silver-tools`
 - **Related briefs:** [INDEX.md](INDEX.md) · [TRADEOFFS.md](TRADEOFFS.md) · [site.md](site.md) · [eavs-upstream.md](eavs-upstream.md) · [devops-infra.md](devops-infra.md) · [r2-corpora.md](r2-corpora.md)
 
@@ -9,7 +9,7 @@
 
 `tools/` houses six standalone subprojects isolated from the lean root `dad_data` environment (five locked tool packages tested in `.github/workflows/tools.yml`, plus standalone pure-Python/DuckDB `panel_k11_rollups/` tested in root `tests/test_panel_k11_rollups.py`).
 `r2_silver_intake/` (`110` package `.py` files, `6` `*.odcs.json` contracts incl. `silver_sqlite_evid.odcs.json`, `80` test files) unpacks, classifies, PII-gates, normalizes, audits, and publishes raw R2 civic archives into Silver Parquet releases and Tier-C Gold mirrors.
-`panel_k11_rollups/` (`3` modules: `suppression.py` `566L`, `exporters.py` `603L`, `cli.py` `67L`) exports `7` Ring-1 `k>=11` voter/absentee panel rollups (ME, UT, NV-Washoe) with 2D complementary + cumulative snapshot-pair differencing suppression.
+`panel_k11_rollups/` (`3` modules: `suppression.py` `566L`, `exporters.py` `611L`, `cli.py` `67L`) exports `7` Ring-1 `k>=11` voter/absentee panel rollups (ME, UT, NV-Washoe) with 2D complementary + cumulative snapshot-pair differencing suppression.
 `voter_panel_partner_kit/` exports partner voter-panel churn aggregates with state schema presets, `linkage_diagnostics.py` (`276L`), optional Splink linkage, and PII fail-closed checks.
 `nc_mail_arrival/` (AGPL-3.0) streams NC absentee ballot ZIPs with `k=11` primary + complementary cell suppression; `survey_error_evidence/` (`705L`, reads `sources/survey_moved_rows.csv`) builds an Excel forensic workbook tracing EAVS time-series errors.
 `wait_time_poller/` is a Cloudflare Worker (Cron every 5 min, D1 calendar/backoff + immutable gzipped R2 NDJSON + read-only `GET /latest`) importing feed config and PII normalization directly from `site/`.
@@ -40,6 +40,8 @@
 
 - Both Silver audits call `tools/r2_silver_intake/r2_silver_intake/k11_strata.py:check_grouped_disclosure`. A reader who knows the total can subtract visible groups. Count distinct hidden groups across the whole file, separately for each `estimator_method` when present. A modeled estimate cannot protect a lone self-reported group. A duplicate row or a zero count cannot protect a single named group.
 - Run `suppress_sparse_strata` before splitting disparity exports. It omits the entire sparse group of rows for a place, election, channel and measure. NC arrival can keep an opaque row with both race and ethnicity set to `ALL_SUPPRESSED`. See `test_single_group_disclosure.py` and `test_nc_outcomes_and_custody.py`.
+- Utah panel exports use null for pooled dates. Keep the rollover label inside the suppression algorithm and run real-panel tests in temporary directories to preserve pinned mirrors.
+- `silver_gold_rollup_enr_cov.py` counts distinct races after removing duplicate totals. It repeats that count and the largest single-choice candidate vote total across ballot methods. Never add those repeated values. Rebuild and verify the mirror before updating the source pin.
 - For cast vote records, `tools/r2_silver_intake/r2_silver_intake/cli/silver_gold_rollup_cvr.py:_finalize_cvr_tables` hides positive overvotes below 11 together with undervotes. Mask small residual sums and their rates too. `tools/r2_silver_intake/r2_silver_intake/cli/silver_gold_rollup_guards.py:_forensics_privacy_errors` checks residuals for both the top contest and all contests when overvotes are hidden. It rejects small counts, rates without counts and exposed subtraction partners. See `tests/test_silver_gold_rollup_guards.py` in the intake tool.
 - **Cross-pod contract:** `wait_time_poller` imports `site/src/normalize.ts` (`933L`), `site/src/tenex-text.ts:sanitizeTenexText`, and `site/src/data/feeds.json` (`expert-site` owns all three); edit them in `site/`, never fork copies into `tools/`.
 - **Worker not deployed:** `wrangler.jsonc` holds `PLACEHOLDER_D1_DATABASE_ID`; `POST /canary` fails closed (`503`) without `MANUAL_CANARY_TOKEN`, and Free tier caps at 10 staging feeds (`free_staging_canary`).

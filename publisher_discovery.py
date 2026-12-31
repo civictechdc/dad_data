@@ -38,15 +38,17 @@ def technical_notes(record: dict) -> str:
 
 
 def _source_notes(publishers: list[dict]) -> list[dict]:
-    """D36 permits 20 credits and no nested licenses. Keep every source and URL in evidence."""
+    """Keep source terms readable, including credits beyond the first 20."""
     notes = []
     for start in range(0, len(publishers), 10):
         group = publishers[start : start + 10]
         lines, links = [], []
         for source in group:
-            license = source["license"]
-            url = " " + license["url"] if "url" in license else ""
-            lines.append(f"{source['name']} — {license['name']}{url}")
+            license = source.get("license")
+            terms = f" — {license['name']}" if license else ""
+            if license and "url" in license:
+                terms += " " + license["url"]
+            lines.append(source["name"] + terms)
             if "url" in source:
                 links.append({"label": source["name"], "url": source["url"]})
         summary = (
@@ -76,13 +78,9 @@ def _public_record(record: dict) -> dict:
             }
         cautions.append(warning)
     publishers = record.get("publishers", [])
-    if any("license" in p for p in publishers):
-        result["publishers"] = [
-            {k: v for k, v in p.items() if k != "license"} for p in publishers[:20]
-        ]
-        cautions.extend(_source_notes(publishers))
-    # add_sources also records the compilation license in the citation.
-    result.pop("license", None)
+    if len(publishers) > 20:
+        result["publishers"] = publishers[:20]
+        cautions.extend(note for note in _source_notes(publishers) if note not in cautions)
     text = result.pop("technicalNotes", "")
     if text.strip():
         for start in range(0, len(text), 3900):
@@ -100,15 +98,21 @@ def _public_record(record: dict) -> dict:
 def _carry_forward(record: dict, previous: dict) -> None:
     """Keep prior disclosures distinct from the current notes when table wording changes."""
     old = _public_record(previous)
+    # Drop only exact copies of generated notes whose names, terms and URLs
+    # now travel together. Keep changed terms and overflow evidence.
+    current = record.get("publishers", [])
+    structured = _source_notes(current) if all("license" in p for p in current) else []
     for publisher in old.get("publishers", []):
-        if publisher not in record.setdefault("publishers", []):
-            record["publishers"].append(publisher)
+        # Older catalogs kept the same credit without its structured license.
+        credits = record.setdefault("publishers", [])
+        if not any(credit.items() >= publisher.items() for credit in credits):
+            credits.append(publisher)
     cautions = record.setdefault("cautions", [])
     changed_notes = technical_notes(old) != technical_notes(record)
     for item in old.get("cautions", []):
         if changed_notes and item["summary"].startswith(TECHNICAL):
             item = item | {"summary": "Earlier " + item["summary"]}
-        if item not in cautions:
+        if item not in cautions and item not in structured:
             cautions.append(item)
     if old.get("citation") and old["citation"] != record.get("citation"):
         note = {"summary": "Earlier publisher citation.", "details": old["citation"]["text"]}

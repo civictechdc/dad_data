@@ -37,6 +37,9 @@ WITH worker_ratios AS (
   SELECT t.*, m.workers_are_minimum IS TRUE AS workers_are_minimum, b.canonical_geo_id, b.geo_resolution, b.regist_tot_jump_flag,
          CASE WHEN b.eavs_row_id IS NULL THEN t.county_fips ELSE coalesce(b.county_fips_2022, c.county_fips_2022) END AS county_fips_2022,
          CASE WHEN b.eavs_row_id IS NULL THEN t.county_fips ELSE coalesce(b.county_fips_2020, c.county_fips_2022) END AS county_fips_2020,
+         -- Keep the filed pair in timeseries. Neither side can supply totals or rates
+         -- when active voters exceed the whole list.
+         (t.regist_tot >= 0 AND t.regist_actv > t.regist_tot) IS TRUE AS registration_conflict,
          -- The largest number of voters taken off the list for any one reason.
          greatest(t.remov_moved, t.remov_death, t.remov_convic, t.remov_novote) AS removed_most,
          -- The same for mail ballots turned away.
@@ -50,7 +53,7 @@ WITH worker_ratios AS (
   LEFT JOIN split_cities c ON c.place_id = b.canonical_geo_id AND c.is_main
 ), asked AS (
   SELECT * REPLACE (
-           unless(regist_tot = 0 AND ("State_Abbr" <> 'NH' OR count(nullif(regist_tot, 0)) OVER state = 0), regist_tot) AS regist_tot,
+           unless(registration_conflict OR regist_tot = 0 AND ("State_Abbr" <> 'NH' OR count(nullif(regist_tot, 0)) OVER state = 0), regist_tot) AS regist_tot,
            unless(turnout_tot = 0 AND count(turnout_tot) OVER state > 5 AND count(nullif(turnout_tot, 0)) OVER state <= 1, turnout_tot) AS turnout_tot,
            unless(remov_tot = 0 AND (regist_tot > 20000 OR count(remov_tot) OVER state > 5 AND count(nullif(remov_tot, 0)) OVER state <= 1), remov_tot) AS remov_tot,
            unless(reasons_above_total OR remov_moved = 0 AND count(removed_most) OVER state > 5 AND count(nullif(removed_most, 0)) OVER state <= 1, remov_moved) AS remov_moved,
@@ -60,7 +63,7 @@ WITH worker_ratios AS (
            unless(confnotc_tot = 0 AND count(confnotc_tot) OVER state > 5 AND count(nullif(confnotc_tot, 0)) OVER state <= 1 + 0.05 * count(confnotc_tot) OVER state, confnotc_tot) AS confnotc_tot,
            unless(mail_trans_tot = 0 AND count(mail_trans_tot) OVER state > 5 AND count(nullif(mail_trans_tot, 0)) OVER state <= 1, mail_trans_tot) AS mail_trans_tot,
            unless(mail_ret = 0 AND count(mail_ret) OVER state > 5 AND count(nullif(mail_ret, 0)) OVER state <= 1, mail_ret) AS mail_ret,
-           unless(regist_actv = 0 AND ("State_Abbr" <> 'NH' OR regist_tot > 0 OR count(nullif(regist_tot, 0)) OVER state = 0), regist_actv) AS regist_actv,
+           unless(registration_conflict OR regist_actv = 0 AND ("State_Abbr" <> 'NH' OR regist_tot > 0 OR count(nullif(regist_tot, 0)) OVER state = 0), regist_actv) AS regist_actv,
            unless(mail_count = 0 AND (mail_ret >= 100 AND mail_ret > coalesce(mail_rej_tot, 0) OR count(mail_count) OVER state > 5 AND count(nullif(mail_count, 0)) OVER state <= 1), mail_count) AS mail_count,
            unless(mail_rej_tot = 0 AND (mail_ret > 10000 OR count(mail_rej_tot) OVER state > 5 AND count(nullif(mail_rej_tot, 0)) OVER state <= 1), mail_rej_tot) AS mail_rej_tot,
            unless(mail_rej_late = 0 AND count(rejected_most) OVER state > 5 AND count(nullif(rejected_most, 0)) OVER state = 0, mail_rej_late) AS mail_rej_late,

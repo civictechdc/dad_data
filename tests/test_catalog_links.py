@@ -592,7 +592,6 @@ def test_a_link_to_another_catalog_is_made_again_for_each_release():
             ("spicygov", "irs-990-election-grants-2021-2025", "irs-eo-bmf"),
             ("spicygov", "irs-990-funder-filings-summary", "irs-eo-bmf"),
             ("spicygov", "purcell-litigation-cases", "scdb-cases"),
-            ("spicygov", "dim-state", "cisa-dotgov-domains"),
             ("spicygov", "dim-state", "openstates-people"),
         ]
 
@@ -625,7 +624,6 @@ def test_a_release_keeps_the_links_to_another_catalog_that_it_does_not_make():
             ("spicyentities", grants, "funder_ein"),
             ("spicyentities", grants, "recipient_ein"),
             ("spicyentities", "irs-990-funder-filings-summary", "funder_ein"),
-            ("spicygov", "dim-state", "State_Abbr"),
             ("spicygov", "dim-state", "State_Abbr"),
             ("spicygov", grants, "funder_ein"),
             ("spicygov", "irs-990-funder-filings-summary", "funder_ein"),
@@ -841,7 +839,6 @@ def test_configured_peers_declare_verified_coordinates_and_spicygov_links():
         ("irs-990-election-grants-2021-2025", "irs-eo-bmf"),
         ("irs-990-funder-filings-summary", "irs-eo-bmf"),
         ("purcell-litigation-cases", "scdb-cases"),
-        ("dim-state", "cisa-dotgov-domains"),
         ("dim-state", "openstates-people"),
     }
     scdb = sg["purcell-litigation-cases", "scdb-cases"]
@@ -856,8 +853,7 @@ def test_configured_peers_declare_verified_coordinates_and_spicygov_links():
         "paths": [[{"field": "case_id"}]],
     }
     assert scdb["cardinality"] == "many_to_one" and "CC BY-NC 3.0 US" in scdb["meaning"]
-    cisa, people = sg["dim-state", "cisa-dotgov-domains"], sg["dim-state", "openstates-people"]
-    assert cisa["cardinality"] == "one_to_many" and "when" not in cisa["target"]
+    people = sg["dim-state", "openstates-people"]
     assert people["cardinality"] == "one_to_many"
     assert people["target"]["when"] == {"field": "record_status", "equals": "active"}
 

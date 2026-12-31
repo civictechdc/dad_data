@@ -152,6 +152,23 @@ def inputs() -> dict[str, pa.Table]:
     add("01029", votes=60)
     results[-1]["vote_type_canonical"] = "in_person_ed"
     results.append(results[-1] | {"vote_type_canonical": "mail_absentee", "total_votes": 40})
+    # Same contest in both methods, distinct contests with matching method
+    # counts, and a corrupt rollup disagreeing about the number across methods.
+    for code, scope, votes in (("01037", 1, 100), ("01039", 2, 60), ("01041", 1, 100)):
+        add(code, votes=60)
+        results[-1].update(
+            vote_type_canonical="in_person_ed",
+            n_contests_all_methods=scope,
+            top_contest_votes=votes,
+        )
+        results.append(
+            results[-1]
+            | {
+                "vote_type_canonical": "mail_absentee",
+                "total_votes": 40,
+                "n_contests_all_methods": 2 if code == "01041" else scope,
+            }
+        )
     add("STATE:AL", grain="state", votes=1000, top=1000, cvr_contests=2)
     add("CITY:AL", grain="city")
     add("01031", votes=92)
@@ -217,8 +234,23 @@ def rows(request, tmp_path_factory: pytest.TempPathFactory) -> list[dict]:
                 con.execute(f"CREATE TABLE {step['name']} AS {step['sql']}")
             found = con.table(TABLE).to_arrow_table().to_pylist()
     keys = {tuple(row[k] for k in KEY) for row in found}
-    assert len(keys) == len(found) == given["silver_enr_ballot_mode_rollup"].num_rows - 1
+    assert len(keys) == len(found) == given["silver_enr_ballot_mode_rollup"].num_rows - 4
     return found
+
+
+def test_distinct_contests_across_methods(rows: list[dict]) -> None:
+    places = {r["geo_code"]: r for r in rows}
+    for code, methods in (("01013", 1), ("01037", 2)):
+        row = places[code]
+        assert row["enr_vote_method_count"] == methods
+        assert row["enr_n_contests"] == 1
+        assert row[TOP] == row[TURNOUT] == row[ALL] == row["enr_total_votes"] / 100
+    different = places["01039"]
+    assert different["enr_n_contests"] == 2 and different["enr_total_votes"] == 100
+    assert different[TOP] == different[TURNOUT] == 0.6 and different[ALL] is None
+    for code in ("01029", "01041"):
+        unknown = places[code]
+        assert unknown["enr_n_contests"] is unknown[TOP] is unknown[TURNOUT] is None
 
 
 def test_only_comparable_counts_get_ratios(rows: list[dict]) -> None:
@@ -342,6 +374,11 @@ def test_contract_rejects_each_planted_violation(rows: list[dict], tmp_path: Pat
             ("01035", ALL, 1),
             ("01023", TURNOUT, 1),
             ("01013", "enr_n_contests", 2),
+            ("01037", "enr_top_contest_votes", 99),
+            ("01039", "enr_top_contest_votes", None),
+            ("01039", TOP, 1),
+            ("01039", TURNOUT, 1),
+            ("01041", TOP, 1),
         ],
         "trust_lane_unpooled": [
             ("01013", "trust_lane", "civic_reference"),

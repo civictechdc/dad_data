@@ -241,7 +241,10 @@ above_limit_readings AS (
   FROM adjusted_parts part
   JOIN numbers allowed ON allowed.eavs_row_id = part.eavs_row_id AND allowed.question = part.limit_question
   JOIN limit_voters lv ON lv.eavs_row_id = part.eavs_row_id
-  WHERE 10 * (part.number + part.added) >= 11 * (allowed.number + part.write_ins + part.same_day) + 200
+  -- Active registration is a strict subset check, even without an inactive count.
+  WHERE CASE WHEN part.question = 'regist_actv' AND part.limit_question = 'regist_tot'
+             THEN part.number > allowed.number
+             ELSE 10 * (part.number + part.added) >= 11 * (allowed.number + part.write_ins + part.same_day) + 200 END
     AND (allowed.number > 0 OR (part."Year" >= 2008 AND (allowed.section <> 'mail' OR coalesce(greatest(lv.mail_counted, lv.mail_returned), 0) = 0)))
   GROUP BY part.eavs_row_id, part.question, part.number
 ),

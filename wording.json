@@ -355,7 +355,7 @@
     "row_meaning": "One type of contest and voting method in one place, for one election and kind of source.",
     "limitations": [
       "Covers 20 states where structured election-results feeds are archived, not the whole country. It includes unofficial election-night results.",
-      "Total votes sum across contests in each category rather than counting unique voters. One voter can cast votes in several contests.",
+      "One voter can vote in several contests. The total for each method counts votes across races. The distinct race count and top-race votes across all methods repeat on each row. Use them only once.",
       "Complete reporting means every participating precinct reported results for each contest in this row. The election-night reporting flag does not show whether officials certified the results after the canvass.",
       "We keep official county records, civic references and third-party mirrors separate. Never add their counts together. They can cover the same votes."
     ],
@@ -582,7 +582,7 @@
   },
   "mail_lifecycle_funnel_7state": {
     "limitations": [
-      "The states count steps differently, so compare elections within a state before you compare states.",
+      "The states count steps differently, so compare elections within a state first. When domestic or overseas mail counts could reveal a group of 1 to 10, we hide both. We also hide Pennsylvania returns that could reveal small cancellation counts.",
       "California, Pennsylvania and Florida count drop box ballots with mailed ones. The others leave drop boxes out where they can.",
       "The time from sending to return includes the days the ballot lay at the voter's home. It doesn't measure the mail.",
       "Rejected ballots don't show every lost vote. Ballots that voters never received or never sent back aren't counted as rejected.",
@@ -1091,7 +1091,7 @@
     "row_meaning": "One ballot scanner in one precinct.",
     "limitations": [
       "The times show how long a scanner took with a ballot, not how long voters waited.",
-      "It covers one state, one election and one scanner model."
+      "It covers one state, one election and one scanner model. On all 555 scanners, adding successful scans, jams and other errors exceeds total scans by 2 to 49. Use the no-error count with jams and other errors. Those three counts sum to the total."
     ],
     "publishers": [
       "ri_scanners"
@@ -1388,7 +1388,7 @@
     "description": "Turnout and rejected ballots by precinct in seven counties in closely fought states, for 2016, 2020 and 2024. From the Union of Concerned Scientists.",
     "row_meaning": "One precinct in one election.",
     "limitations": [
-      "Seven counties can't stand for the whole country.",
+      "Seven counties can't stand for the whole country. In 60 of 6,680 rows for 2024, at least one reported racial or ethnic share exceeds 100%. We show the filed values. Exclude those shares from calculations and comparisons.",
       "The Wisconsin county has no 2024 rows.",
       "Precinct lines change between elections, so the same name can cover another area.",
       "The license doesn't allow commercial use."
@@ -1527,7 +1527,7 @@
     "row_meaning": "One kind of contest in a county, city or state for one election date, election type and kind of source.",
     "limitations": [
       "The archive covers some elections in 20 states and includes unofficial election-night results. Never add rows across sources or contest types. They can cover the same ballots.",
-      "We compare one candidate race with the top race or survey turnout only for a general election with one known date. We leave comparisons blank when voting methods could cover different races or when ballot totals are hidden for privacy.",
+      "For general elections with one known date, we use the largest single-choice candidate race. Ballot records may cover a different top race. We omit comparisons when we cannot isolate one race or when ballot totals are hidden.",
       "Equal numbers of contests do not prove the races match. A voter can skip a race, and ballot records can cover only part of an election. A gap above 5% calls for review.",
       "North Carolina adds small random changes to precinct reports to protect voters. The flag alone cannot explain a particular gap."
     ],
@@ -1535,7 +1535,7 @@
   },
   "ut_nvra_panel_cohorts": {
     "limitations": [
-      "Covers Utah only, split by snapshot date and voter-removal reason.",
+      "Covers Utah only, split by snapshot date and voter-removal reason. A blank date marks a group whose dates we withheld for privacy.",
       "Never add these counts to Utah's official monthly voter-removal totals, because both track the same removals.",
       "Groups under 11 removals are hidden, along with other cells that could reveal them by subtraction. Visible counts may not add up to a county total."
     ],

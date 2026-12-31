@@ -9,7 +9,7 @@ import warnings
 
 import pytest
 
-from publish_catalog import ROOT, SETTINGS
+from publish_catalog import ROOT, SETTINGS, add_sources
 from publisher_discovery import (
     ASSEMBLY,
     DISCOVERY,
@@ -78,6 +78,59 @@ def test_review_restores_all_exceptions_and_holds_without_overwriting_catalog_fi
     assert held[UCS]["terms"][0]["url"] == "https://creativecommons.org/licenses/by-nc/4.0/"
 
 
+def test_licenses_survive_a_refresh_without_duplicating_legacy_credits():
+    data = review()
+    credit = {"name": "State board", "url": "https://example.org/board"}
+    license = {"name": "Notice", "url": "https://example.org/terms"}
+    previous = {r["target"]["datasetId"]: deepcopy(r) for r in data["records"]}
+    current = data["records"][0]
+    old = previous[current["target"]["datasetId"]]
+    old["publishers"] = [credit]
+    old["cautions"] = [
+        {
+            "summary": "Source terms for publishers 1–1. Check each source before reuse.",
+            "details": "State board — Notice https://example.org/terms",
+            "evidence": [{"label": "State board", "url": credit["url"]}],
+        },
+        {"summary": "Earlier notice."},
+    ]
+    current["license"] = {"name": "Compilation"}
+    current["publishers"] = [credit | {"license": license}]
+    result = apply_review(data, review(), previous)
+    record = result["records"][0]
+    assert record["license"] == {"name": "Compilation"}
+    assert record["publishers"] == [credit | {"license": license}]
+    assert old["cautions"][0] not in record["cautions"]
+    assert old["cautions"][1] in record["cautions"]
+    assert stage(result) == result
+
+
+@pytest.mark.parametrize(
+    ("name", "facts"),
+    [
+        ("ucs_7county_precinct_rejections", ["60 of 6,680", "2024", "exceeds 100%", "Exclude"]),
+        ("ri_2018_ds200_scanner_calibration", ["555", "2 to 49", "no-error"]),
+    ],
+)
+def test_carried_contract_and_discovery_explain_impossible_sums(name, facts):
+    record = {"target": {"datasetId": name}}
+    table = {
+        "contract_object": name,
+        "catalog_id": name,
+        "title": name,
+        "contract": {"description": {}},
+    }
+    descriptor = {"tables": [table], "extensions": {DISCOVERY: {"records": [record]}}}
+    add_sources(
+        descriptor,
+        json.loads((ROOT / "wording.json").read_text()),
+        json.loads((ROOT / "publishers.json").read_text()),
+    )
+    limits = table["contract"]["description"]["limitations"]
+    assert all(fact in limits for fact in facts)
+    assert limits.splitlines() == [c["summary"] for c in record["cautions"]]
+
+
 def test_legacy_credits_and_long_notes_survive_the_viewer_limits():
     data = review()
     record = data["records"][0]
@@ -89,7 +142,7 @@ def test_legacy_credits_and_long_notes_survive_the_viewer_limits():
     record["publishers"] = sources
     record["cautions"] = [{"summary": "w" * 300}]
     out = stage(data)["records"][0]
-    assert len(out["publishers"]) == 20
+    assert out["publishers"] == sources[:20]
     assert out["cautions"][0]["details"] == "w" * 300
     assert [e["url"] for c in out["cautions"] for e in c.get("evidence", [])] == [
         p["url"] for p in sources

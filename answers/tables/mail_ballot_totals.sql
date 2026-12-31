@@ -126,7 +126,11 @@ WITH cells AS (
   FROM florida_mail_ballots
   GROUP BY "Year", election_number, county_fips_2022
 ), pa_dos AS (
-  SELECT *, concat("Year", '_', lower(coalesce(election_type, 'primary'))) AS election_id
+  -- Returns minus recorded ballots can reveal cancellations. Withhold both
+  -- outcomes and the derived balance together, even for an upstream mask.
+  SELECT *, concat("Year", '_', lower(coalesce(election_type, 'primary'))) AS election_id,
+         cancelled_ballots IS NULL OR cancelled_ballots BETWEEN 1 AND 10
+           OR (returned_ballots - recorded_ballots BETWEEN 1 AND 10) IS TRUE AS hide_cancellations
   FROM pennsylvania_mail_totals
 ), nc_calc AS (
   SELECT *,
@@ -250,8 +254,10 @@ UNION ALL
 -- PA SURE (`counted`) takes precedence over PA DOS when both cover the same (Year, election_id).
 SELECT d."Year", d.election_id, CASE WHEN d."Year" = 2026 AND lower(coalesce(d.election_type, 'primary')) = 'primary' THEN '2026-05-19' END,
        'PA', d.county_fips_2022, d.county_name, 'mail_combined_unsplit', 'no_excuse_absentee', 'county_admin_aggregate',
-       concat('pa_dos_mail_summary_', d."Year", '_', lower(coalesce(d.election_type, 'primary'))), d.total_ballots, d.total_ballots AS issued, d.total_ballots AS mailed, d.returned_ballots, NULL, NULL, NULL,
-       d.recorded_ballots, CAST(NULL AS DOUBLE), NULL, d.cancelled_ballots, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+       concat('pa_dos_mail_summary_', d."Year", '_', lower(coalesce(d.election_type, 'primary'))), d.total_ballots, d.total_ballots AS issued, d.total_ballots AS mailed,
+       CASE WHEN NOT d.hide_cancellations THEN d.returned_ballots END, NULL, NULL, NULL,
+       CASE WHEN NOT d.hide_cancellations THEN d.recorded_ballots END, CAST(NULL AS DOUBLE), NULL,
+       CASE WHEN NOT d.hide_cancellations THEN d.cancelled_ballots END, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
        NULL, NULL, NULL, NULL, NULL, NULL, NULL, true
 FROM pa_dos d
 WHERE NOT EXISTS (SELECT 1 FROM counted c WHERE c."State_Abbr" = 'PA' AND c."Year" = d."Year" AND c.election_id = d.election_id)

@@ -1,7 +1,7 @@
 """Guard historical county codes and split-mode precinct results through their real consumers."""
 
 import duckdb
-from test_answer_tables import _duck_answer_sql, add_functions
+from test_answer_tables import _duck_answer_sql, add_functions, answer_tables
 
 import answers
 
@@ -202,3 +202,24 @@ def test_nh_equipment_uses_corrected_code_for_both_city_fallbacks() -> None:
         ("3300111115", "3300133323", "nh_ward_to_city_fallback"),
         ("3300122225", "3300144440", "nh_ward_to_city_fallback"),
     ]
+
+
+def test_active_registration_conflict_stays_filed_but_out_of_town_and_state_counts() -> None:
+    with answer_tables(
+        [
+            {"place": "0100100001", "regist_tot": 5031, "regist_actv": 5102, "turnout_tot": 4000},
+            {"place": "0100100002", "regist_tot": 5031, "regist_actv": 5031, "turnout_tot": 4010},
+        ]
+    ) as con:
+        con.execute("UPDATE jurisdictions SET geo_resolution = 'municipality_single_county'")
+        add_functions(con, "code", "reported", "office_fips")
+        query = _duck_answer_sql("town_offices").replace("first_value(", "first(")
+        assert con.sql(
+            "SELECT regist_actv, regist_tot FROM timeseries WHERE regist_actv > regist_tot"
+        ).fetchall() == [(5102, 5031)]
+        assert con.sql(
+            f"SELECT eavs_regist_actv, eavs_regist_tot, eavs_turnout_tot FROM ({query}) ORDER BY canonical_geo_id"
+        ).fetchall() == [(None, None, 4000), (5031, 5031, 4010)]
+        assert con.execute(
+            "SELECT sum(regist_actv), sum(regist_tot) FROM state_rows"
+        ).fetchone() == (5031, 5031)
