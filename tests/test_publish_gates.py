@@ -270,7 +270,14 @@ def test_unchecked_survey_freshness_and_failed_dir(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    "name", ["says_no_answer", "county_key", "without_contacts", "survey_public_text"]
+    "name",
+    [
+        "says_no_answer",
+        "county_key",
+        "without_contacts",
+        "survey_public_text",
+        "survey_comment_key",
+    ],
 )
 def test_survey_inputs_digest_tracks_survey_functions(tmp_path: Path, name: str) -> None:
     function = tmp_path / "functions" / name / "function.json"

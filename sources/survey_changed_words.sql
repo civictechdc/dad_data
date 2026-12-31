@@ -3,13 +3,17 @@
 WITH filed AS (
   SELECT question, line, words FROM survey_filed_words WHERE NOT says_no_answer(words)
 ), changed AS (
-  SELECT coalesce(f.question, w.question) AS question, coalesce(f.line, w.line) AS line, f.words AS filed_words, w.words
+  -- Test for a change and compare other years using the original words. Masked contacts
+  -- can look alike even when the office gave different answers.
+  SELECT coalesce(f.question, w.question) AS question, coalesce(f.line, w.line) AS line,
+         f.words AS filed_words, survey_public_text(w.words) AS words,
+         regexp_replace(upper(w.words), '[^A-Z0-9]', '', 'g') AS original_letters
   FROM filed f
   FULL JOIN survey_words w ON w.question = f.question AND w.line = f.line
   WHERE f.words IS DISTINCT FROM w.words
 ), placed AS (
   -- `source` is the row that has this office's answer, and `owner` is the office that the words on this row belong to.
-  SELECT c.*, regexp_replace(upper(c.words), '[^A-Z0-9]', '', 'g') AS letters, m.source_line, o.eavs_row_id, o."Year", o."State_Abbr", o."FIPSCode", source.eavs_row_id AS filed_on, source."FIPSCode" AS filed_on_code,
+  SELECT c.*, m.source_line, o.eavs_row_id, o."Year", o."State_Abbr", o."FIPSCode", source.eavs_row_id AS filed_on, source."FIPSCode" AS filed_on_code,
          owner.eavs_row_id AS belongs_to, initcap(source."Jurisdiction_Name") AS source_name, initcap(owner."Jurisdiction_Name") AS owner_name
   FROM changed c
   JOIN survey_offices o ON o.line = c.line
@@ -32,8 +36,8 @@ WITH filed AS (
 ), written AS (
   SELECT p.eavs_row_id, p.question, k."Year", count(DISTINCT k.code) AS offices, bool_or(k.code = ltrim(p."FIPSCode", '0')) AS by_this_office
   FROM placed p
-  JOIN kept k ON k."State_Abbr" = p."State_Abbr" AND k.letters = p.letters
-  WHERE p.letters <> ''
+  JOIN kept k ON k."State_Abbr" = p."State_Abbr" AND k.letters = p.original_letters
+  WHERE p.original_letters <> ''
   GROUP BY p.eavs_row_id, p.question, k."Year"
 ), own_words AS (
   -- The same words in another answer on the office's own row. Words that many offices of a state share don't say whose they are.
@@ -48,13 +52,12 @@ WITH filed AS (
          bool_or(ltrim(s.survey_code, '0') = ltrim(p.filed_on_code, '0')) AS on_other_row
   FROM placed p
   JOIN survey_comments s ON s."Year" = p."Year"
-    AND regexp_replace(upper(s.comment), '[^A-Z0-9]', '', 'g') = p.letters
-  WHERE p.letters <> ''
+    AND survey_comment_key(s.comment) = survey_comment_key(p.words)
   GROUP BY p.eavs_row_id, p.question
 )
 SELECT p.eavs_row_id, p."Year", p."State_Abbr", p.question,
        survey_public_text(p.filed_words) AS filed_words,
-       survey_public_text(p.words) AS words, p.filed_on,
+       p.words, p.filed_on,
        CASE WHEN p.filed_words IS NOT NULL THEN p.belongs_to END AS belongs_to,
        concat_ws(' ',
          CASE WHEN p.filed_words IS NULL THEN NULL

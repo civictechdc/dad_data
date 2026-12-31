@@ -1,0 +1,24 @@
+{
+  "name": "survey_comment_key",
+  "version": "1",
+  "kind": "scalar",
+  "description": "Compare two comments after survey_public_text. Ignore the unreadable character marker like punctuation. Without a letter or digit there is no evidence of a match.",
+  "expression": "nullif(regexp_replace(upper(replace(words, '[unreadable]', '')), '[^A-Z0-9]', '', 'g'), '')",
+  "arguments": [
+    {"name": "words", "type": "Utf8"}
+  ],
+  "returns": "Utf8",
+  "tests": [
+    {
+      "name": "ignore_display_markers_only",
+      "arguments": [
+        [null],
+        ["[unreadable]..."],
+        ["County[unreadable]s count 42"],
+        ["County’s count 42"],
+        ["Unreadable ballots"]
+      ],
+      "expected": [null, null, "COUNTYSCOUNT42", "COUNTYSCOUNT42", "UNREADABLEBALLOTS"]
+    }
+  ]
+}

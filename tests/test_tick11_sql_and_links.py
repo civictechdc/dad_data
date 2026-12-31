@@ -301,7 +301,7 @@ def test_survey_office_comments_2012_wi_ward_match_and_collision_guard() -> None
     con.execute(
         "CREATE MACRO regexp_like(text, pattern, flags := '') AS regexp_matches(text, pattern, flags)"
     )
-    add_functions(con, "county_key")
+    add_functions(con, "county_key", "survey_comment_key")
     con.execute(
         f"""
         CREATE TABLE survey_comment_topics AS

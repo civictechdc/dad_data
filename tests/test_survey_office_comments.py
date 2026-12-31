@@ -23,7 +23,7 @@ def table(*comments: tuple, moved: tuple = ()) -> duckdb.DuckDBPyConnection:
     con.execute(
         "CREATE MACRO regexp_like(text, pattern, flags := '') AS regexp_matches(text, pattern, flags)"
     )
-    add_functions(con, "county_key")
+    add_functions(con, "county_key", "survey_comment_key")
     con.execute(f"""
         CREATE TABLE survey_comments ("Year" BIGINT, survey_code VARCHAR, questions VARCHAR, office_name VARCHAR, comment VARCHAR);
         CREATE TABLE survey_comment_topics AS SELECT * FROM read_csv('{ASSETS / "survey_comment_topics.csv"}');
@@ -112,6 +112,31 @@ def test_a_comment_on_the_wrong_row_goes_to_the_office_that_wrote_it():
     assert table(*c4_comments, moved=moved_c4).sql(rows).fetchall() == [
         ("C4", "0608300000", barbara, "SANTA BARBARA COUNTY", 1),
     ]
+
+
+@pytest.mark.parametrize(
+    ("annual", "series", "published"),
+    [
+        ("County’s count", "County\ufffds count", "County’s count"),
+        ("County’s count", "County\u00c2\x80\x99s count", "County’s count"),
+        ("County\ufffds count", "County’s count", "County[unreadable]s count"),
+        ("Mail &amp; In-Person", "Mail &amp; In-Person", "Mail & In-Person"),
+    ],
+)
+def test_cleaned_comment_moves_with_its_office_and_counts(annual, series, published):
+    mateo = "2018|CA|0608100000|SAN MATEO COUNTY|1"
+    barbara = "2018|CA|608300000|SANTA BARBARA COUNTY|1"
+    comment = as_published("comment", 2018, "0608100000", "C4", "San Mateo", annual)
+    with duckdb.connect() as con:
+        add_functions(con, "without_contacts", "survey_public_text")
+        words = con.execute("SELECT survey_public_text(?)", [series]).fetchone()[0]
+    with table(
+        (2018, "0608100000", "C4", "San Mateo", comment),
+        moved=[(barbara, "mail_rej_com", words, mateo)],
+    ) as con:
+        assert con.sql(
+            "SELECT survey_code, eavs_row_id, comment, numbers_unanswered FROM survey_office_comments"
+        ).fetchall() == [("0608300000", barbara, published, 1)]
 
 
 def test_an_office_without_a_code_is_found_by_its_name_and_so_are_comments_on_its_row():
@@ -276,6 +301,12 @@ def test_empty_letters_and_ambiguous_moves_do_not_move_or_fan_out():
         ("C3", "0608100000", mateo),
     ]
 
+    # The display marker alone cannot establish which office wrote the comment.
+    assert table(
+        (2018, "0608100000", "C3", "San Mateo", "[unreadable]"),
+        moved=((barbara, "mail_count_com", "[unreadable]", mateo),),
+    ).sql(rows).fetchall() == [("C3", "0608100000", mateo)]
+
     # 1-to-many: one source comment claimed by two owners must neither fan out nor move.
     assert table(
         (2018, "0608100000", "C3", "San Mateo", "Same note."),
@@ -344,7 +375,7 @@ def as_published(column: str, year: int, code: str, field: str, name: str, words
     query = f"""SELECT {columns[column]} FROM (SELECT $1::BIGINT AS year, $2 AS fipscode, $3 AS field,
         $4 AS jurisdiction, NULL AS jurisdictionname, NULL AS jurisdiction_name, $5 AS value) raw"""
     with duckdb.connect() as con:
-        add_functions(con, "without_contacts")
+        add_functions(con, "without_contacts", "survey_public_text")
         return con.execute(query, [year, code, field, name, words]).fetchone()[0]
 
 
@@ -357,6 +388,7 @@ def as_published(column: str, year: int, code: str, field: str, name: str, words
                 "555-123-4567",
                 "555.123.4567",
                 "555 123 4567",
+                "555\t123\t4567",
                 "555/123-4567",
                 "(555)123-4567",
                 "(555) 123 4567",
@@ -366,6 +398,8 @@ def as_published(column: str, year: int, code: str, field: str, name: str, words
                 "1 (555) 123-4567",
             )
         ),
+        ("Counts:\n101\n202\n2024", "Counts: 101 202 2024"),
+        ("ZIP 12345-6789, FIPS 0608100000", "ZIP 12345-6789, FIPS 0608100000"),
         ("555-123-4567", "[phone number left out]"),
         (
             "555-123-4567/555-987-6543",
