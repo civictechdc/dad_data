@@ -22,9 +22,13 @@ unknown license, an unchecked binary or a review hold blocks promotion. Resolve 
 review before retrying. The intake option `--allow-license-restricted-zero-pii` cannot clear
 a source for public promotion.
 
-A promotion checksum verifies the file's identity. The public audit still checks the source
-licenses. The publisher also rechecks sources when attaching or carrying forward a
-pre-normalized index. For derived mail tables, Gate 6 checks counts a reader can recover
+The private promotion dry run reads `manifests/schema_catalog.parquet` and checks each
+raw input separately. A public license on the artifact cannot clear a missing or held source.
+
+The public audit checks for restricted licenses, quarantine holds and incomplete scans on
+every file, including files without a promotion checksum. It follows nested receipt inputs
+back to the source catalog. The publisher also rechecks sources when attaching or carrying
+forward a pre-normalized index. For derived mail tables, Gate 6 checks counts a reader can recover
 by subtracting returns and substitutions from issued ballots or cures from counted ballots.
 
 ## Usage

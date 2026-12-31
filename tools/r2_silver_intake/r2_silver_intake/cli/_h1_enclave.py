@@ -52,6 +52,7 @@ _PUBLIC_AUDIT_PII_OR_LEAK_GATES: frozenset[str] = frozenset(
         "pii_column_gate",
         "ssn_pattern_in_values",
         "private_restricted_license_leak",
+        "promotion_clearance_missing",
         "mislabel_or_manual_quarantine_leak",
         "tabular_ballot_level_cvr_leak",
         "cvr_ballot_level_column_leak",

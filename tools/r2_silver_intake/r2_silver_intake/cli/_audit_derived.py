@@ -151,6 +151,15 @@ def _small_cell_mask_and_array(
     return arr, pc.and_(pc.greater(arr, zero), pc.less(arr, hi))
 
 
+def _nonnegative_count(values: pa.Array) -> pa.Array:
+    """Use exact signed subtraction and ignore invalid inputs before the decimal cast."""
+    valid = pc.greater_equal(values, pa.scalar(0, type=values.type))
+    if pa.types.is_floating(values.type):
+        # The upper bound is exclusive. 10**20 - 1 rounds up to 10**20 as a float.
+        valid = pc.and_(valid, pc.and_(pc.is_finite(values), pc.less(values, 1e20)))
+    return pc.cast(pc.if_else(valid, values, None), pa.decimal128(20, 0))
+
+
 def _visible_counts(batch: pa.RecordBatch) -> Iterator[tuple[str, pa.Array]]:
     """Include mail counts a reader can recover by subtraction. Skip missing inputs."""
     columns = dict(zip(batch.schema.names, batch.columns, strict=True))
@@ -166,17 +175,9 @@ def _visible_counts(batch: pa.RecordBatch) -> Iterator[tuple[str, pa.Array]]:
         if whole not in columns or any(part not in columns for part in parts):
             continue
 
-        # Decimal arithmetic keeps unsigned counts exact and avoids subtraction wraparound.
-        def nonnegative(col: str) -> pa.Array:
-            values = columns[col]
-            return pc.cast(
-                pc.if_else(pc.greater_equal(values, pa.scalar(0, type=values.type)), values, None),
-                pa.decimal128(20, 0),
-            )
-
-        residual = nonnegative(whole)
+        residual = _nonnegative_count(columns[whole])
         for part in parts:
-            residual = pc.subtract_checked(residual, nonnegative(part))
+            residual = pc.subtract_checked(residual, _nonnegative_count(columns[part]))
         yield name, residual
 
 

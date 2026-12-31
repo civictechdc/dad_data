@@ -13,7 +13,7 @@ from __future__ import annotations
 import argparse
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
@@ -32,7 +32,7 @@ from r2_silver_intake.cli import (
     assert_no_private_leaks,
     load_r2_token,
 )
-from r2_silver_intake.cli._ring0_clearance import promotion_block, referenced_keys
+from r2_silver_intake.cli._ring0_clearance import catalog_by_key, promotion_block, referenced_keys
 from r2_silver_intake.intake.json_pii_scan import normalize_r2_key_path
 from r2_silver_intake.intake.path_safety import run_checked_cli
 from r2_silver_intake.intake.pii_policy import (
@@ -120,6 +120,7 @@ class ParquetInspection:
 
 
 ParquetInspector = Callable[[Mapping[str, Any], str], ParquetInspection]
+SchemaLookup = Mapping[str, Mapping[str, Any]]
 
 
 def _utc_now() -> str:
@@ -305,6 +306,7 @@ def evaluate_private_silver_artifact(
     family: str,
     artifact: Mapping[str, Any],
     parquet_inspector: ParquetInspector | None = None,
+    schema_lookup: SchemaLookup | None = None,
     public_raw_keys: frozenset[str] = frozenset(),
 ) -> dict[str, Any]:
     """Evaluate a single ``silver_private/v1/`` artifact under 2-ring ``pii_policy`` rules."""
@@ -315,8 +317,16 @@ def evaluate_private_silver_artifact(
     parquet_bytes = int(artifact.get("parquet_bytes") or 0)
     parquet_sha256 = str(artifact.get("parquet_sha256") or "")
     source_group = _infer_source_group(srk, raw_keys)
-    license_class = str(artifact.get("license_class") or "")
-    license_restricted = is_license_restricted(license_class)
+    # Only legacy callers without a schema can use the artifact as their source record.
+    records = {
+        key: schema_lookup.get(key) if schema_lookup is not None else artifact for key in raw_keys
+    }
+    license_restricted = any(
+        is_license_restricted(str(entry.get(field, "")))
+        for entry in (artifact, *records.values())
+        if entry
+        for field in ("license_class", "license_tag")
+    )
     already_in_public = bool(raw_keys and all(k in public_raw_keys for k in raw_keys))
 
     base: dict[str, Any] = {
@@ -412,12 +422,13 @@ def evaluate_private_silver_artifact(
         [f"extra_ring1_columns:{','.join(all_pii_cols[:5])}"] if all_pii_cols else []
     )
     for idx, rk in enumerate(eval_keys):
+        record = records.get(rk)
         ring_res = evaluate_ring_routing(
             inspection.columns,
             sample_rows=inspection.sample_rows if idx == 0 else None,
             r2_key=rk,
             source_group=source_group,
-            license_class=license_class,
+            license_class=str(record.get("license_class", "")) if record else "",
             entity_grain=entity_grain,  # type: ignore[arg-type]
             enforce_license_gate=True,
         )
@@ -474,8 +485,8 @@ def evaluate_private_silver_artifact(
             "ssn_columns": [],
         }
 
-    for key in raw_keys:
-        if reason := promotion_block(key, artifact):
+    for key, record in records.items():
+        if reason := promotion_block(key, record, artifact):
             return {
                 **base,
                 "disposition": "hold_explicit_review",
@@ -518,6 +529,7 @@ def audit_private_silver_catalog(
     private_catalog: Mapping[str, Any],
     *,
     parquet_inspector: ParquetInspector | None = None,
+    schema_lookup: SchemaLookup | None = None,
     public_catalog: Mapping[str, Any] | None = None,
     bucket: str = DEFAULT_RAW_BUCKET,
     max_workers: int = 4,
@@ -543,33 +555,21 @@ def audit_private_silver_catalog(
             if isinstance(art, Mapping):
                 work_items.append((str(fam), art))
 
-    results: list[dict[str, Any]] = []
+    def evaluate(item: tuple[str, Mapping[str, Any]]) -> dict[str, Any]:
+        family, artifact = item
+        return evaluate_private_silver_artifact(
+            family=family,
+            artifact=artifact,
+            parquet_inspector=parquet_inspector,
+            schema_lookup=schema_lookup,
+            public_raw_keys=pub_raw_keys,
+        )
+
     if max_workers <= 1 or len(work_items) <= 1:
-        for fam, art in work_items:
-            results.append(
-                evaluate_private_silver_artifact(
-                    family=fam,
-                    artifact=art,
-                    parquet_inspector=parquet_inspector,
-                    public_raw_keys=pub_raw_keys,
-                )
-            )
+        results = [evaluate(item) for item in work_items]
     else:
         with ThreadPoolExecutor(max_workers=min(max_workers, len(work_items))) as pool:
-            futs = {
-                pool.submit(
-                    evaluate_private_silver_artifact,
-                    family=fam,
-                    artifact=art,
-                    parquet_inspector=parquet_inspector,
-                    public_raw_keys=pub_raw_keys,
-                ): idx
-                for idx, (fam, art) in enumerate(work_items)
-            }
-            ordered: dict[int, dict[str, Any]] = {}
-            for fut in as_completed(futs):
-                ordered[futs[fut]] = fut.result()
-            results = [ordered[i] for i in range(len(work_items))]
+            results = list(pool.map(evaluate, work_items))
 
     results.sort(key=lambda r: (r["disposition"], r["family"], r["silver_r2_key"]))
 
@@ -660,15 +660,20 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None, *, client: R2Client | None = None) -> int:
     args = build_parser().parse_args(argv)
-    token = load_r2_token(env_file=args.env_file)
-    client = R2Client(
-        account_id=args.account_id,
-        bucket=args.bucket,
-        token=token,
-        user_agent=args.user_agent,
-    )
+    if client is None:
+        client = R2Client(
+            account_id=args.account_id,
+            bucket=args.bucket,
+            token=load_r2_token(env_file=args.env_file),
+            user_agent=args.user_agent,
+        )
+    # This catalog is authoritative. A failed download or unreadable schema stops the run.
+    with tempfile.TemporaryDirectory(prefix="priv_audit_schema_") as folder:
+        schema_path = Path(folder) / "schema_catalog.parquet"
+        client.download_to_file("manifests/schema_catalog.parquet", schema_path)
+        schema_lookup = catalog_by_key(pq.read_table(schema_path).to_pylist())
     priv_res = client.stream_verify_object(
         "manifests/silver_private_catalog.v1.json",
         capture_max_bytes=16 << 20,
@@ -693,6 +698,7 @@ def main(argv: list[str] | None = None) -> int:
         private_catalog,
         parquet_inspector=inspector,
         public_catalog=public_catalog,
+        schema_lookup=schema_lookup,
         bucket=args.bucket,
         max_workers=args.max_workers,
     )

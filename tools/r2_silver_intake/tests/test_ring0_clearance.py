@@ -12,9 +12,12 @@ from h1_fixtures import (
     _stage_enclave_object,
     _write_schema_catalog,
 )
+import numpy as np
 import pandas as pd
 import pytest
 
+from r2_silver_intake.cli._h1_enclave import _evaluate_one_enclave_artifact
+from r2_silver_intake.cli._ring0_clearance import promotion_block, referenced_keys
 from r2_silver_intake.cli.audit_silver_outputs import audit_silver_directory
 from r2_silver_intake.cli.private_silver_promotion import (
     ParquetInspection,
@@ -25,6 +28,7 @@ from r2_silver_intake.cli.publish_silver_release import (
     PRE_NORMALIZED_SCHEMA_VERSION,
     build_final_silver_catalog,
 )
+from r2_silver_intake.common import stamp_parquet_receipt
 from r2_silver_intake.intake.pii_policy import PRIVATE_RESTRICTED_LICENSE
 
 
@@ -240,3 +244,197 @@ def test_lineage_source_hold_overrides_public_catalog(tmp_path: Path):
         else:
             assert not report["admitted"]
             assert report["excluded"][0]["reason"] == "quarantine_unreviewed"
+
+
+def _audit_public_counts(
+    tmp_path: Path,
+    *,
+    record: dict | None = None,
+    extra: dict | None = None,
+    promoted: bool = False,
+    include_key: bool = True,
+):
+    """Write a valid public table. Vary only the review evidence and the promotion stamp."""
+    key = "raw/counts.csv"
+    root = tmp_path / "v1"
+    table = root / "tabular" / "counts.parquet"
+    table.parent.mkdir(parents=True, exist_ok=True)
+    columns = {"county": ["Test"], "votes": [120]}
+    if include_key:
+        columns["source_r2_key"] = [key]
+    pd.DataFrame(columns).to_parquet(table, index=False)
+    meta = dict(extra or {})
+    if promoted:
+        meta["promoted_from_enclave_sha256"] = "a" * 64
+    stamp_parquet_receipt(
+        table,
+        source_urls=[f"r2://test/{key}"] if include_key else ["https://example.org/counts"],
+        raw_sha256={key: "a" * 64} if include_key else {},
+        adapter_id="counts",
+        parser_version="counts@1.0",
+        extra_meta=meta,
+    )
+    schema = None
+    if record is not None:
+        schema = _write_schema_catalog(
+            tmp_path / "schema_catalog.parquet",
+            [
+                {"r2_key": key, **record},
+                {"r2_key": "raw/secret.csv", "license_class": PRIVATE_RESTRICTED_LICENSE},
+            ],
+        )
+    return audit_silver_directory(
+        root, schema_catalog_path=schema, visibility="public", require_receipts=True, workers=1
+    )
+
+
+@pytest.mark.parametrize("promoted", [True, False])
+def test_audit_checks_restricted_source_in_nested_receipt(tmp_path: Path, promoted: bool):
+    report = _audit_public_counts(
+        tmp_path,
+        record={},
+        promoted=promoted,
+        extra={"raw_sources": [{"r2_key": "raw/secret.csv"}]},
+    )
+    assert report["verdict"] == "FAIL"
+    assert any(
+        f["gate"] == "private_restricted_license_leak" and f["keys"] == ["raw/secret.csv"]
+        for f in report["p0_failures"]
+    )
+
+
+def test_reference_aliases_only_count_source_keys():
+    assert referenced_keys(
+        {
+            "raw_r2_key": "raw/top.csv",
+            "key": "report",
+            "r2_key": "other/output",
+            "extra_meta": {
+                "raw_sources": [{"r2_key": "raw/a.csv"}, {"key": "silver/v1/result.parquet"}],
+                "direct_inputs": [
+                    {"key": "raw/b.csv"},
+                    {"r2_key": "silver_private/v1/result.parquet"},
+                ],
+                "raw_inputs": [{"raw_r2_key": "raw/c.csv", "lineage": {"raw_r2_key": "raw/d.csv"}}],
+            },
+        }
+    ) == {f"raw/{name}.csv" for name in ("top", "a", "b", "c", "d")}
+
+
+@pytest.mark.parametrize(
+    ("record", "extra"),
+    [
+        (
+            {
+                "disposition": "quarantine_unreviewed",
+                "allow_public_silver": False,
+                "pii": "unchecked_binary",
+            },
+            {"license_tag": PRIVATE_RESTRICTED_LICENSE, "note": "pii=unchecked_binary"},
+        ),
+        ({"disposition": "quarantine_unreviewed"}, {}),
+        ({"route": "ring1_enclave_permanent"}, {}),
+        ({"status": "hold_explicit_review"}, {}),
+        ({"quarantined": True}, {}),
+        ({"quarantine_reason": "manual review"}, {}),
+        ({"allow_public_silver": False}, {}),
+        ({"pii": "unchecked_binary"}, {}),
+        ({"contains_pii": True}, {}),
+        (None, {"license_tag": PRIVATE_RESTRICTED_LICENSE}),
+        (None, {"license_class": PRIVATE_RESTRICTED_LICENSE}),
+        (None, {"note": "pii=unchecked_binary"}),
+        (None, {"quarantined": True}),
+    ],
+)
+def test_public_audit_denials_do_not_require_a_promotion_stamp(
+    tmp_path: Path, record: dict | None, extra: dict
+):
+    result = _audit_public_counts(tmp_path, record=record, extra=extra)
+    assert result["verdict"] == "FAIL"
+    assert any(
+        f["gate"] in {"private_restricted_license_leak", "promotion_clearance_missing"}
+        for f in result["p0_failures"]
+    )
+
+
+def test_unmarked_public_audit_allows_absent_catalog_but_checks_keyless_receipt(tmp_path: Path):
+    assert _audit_public_counts(tmp_path)["verdict"] == "PASS"
+    result = _audit_public_counts(
+        tmp_path, include_key=False, extra={"note": "pii=unchecked_binary"}
+    )
+    assert any(f["gate"] == "promotion_clearance_missing" for f in result["p0_failures"])
+
+
+@pytest.mark.parametrize(
+    ("flags", "blocked"),
+    [
+        ({"quarantined": np.bool_(True)}, True),
+        ({"quarantined": np.bool_(False)}, False),
+        ({"allow_public_silver": np.bool_(True)}, False),
+        ({"allow_public_silver": np.bool_(False)}, True),
+        ({"quarantine_reason": float("nan")}, False),
+        ({"quarantine_reason": pd.NA}, False),
+        ({"quarantine_reason": "  "}, False),
+        ({"quarantined": 1}, True),
+        ({"quarantined": 0}, False),
+        ({"disposition": "permanent_rind_skip"}, True),
+    ],
+)
+def test_pandas_review_flags(flags: dict, blocked: bool):
+    record = {"license_class": "public_domain_state", **flags}
+    assert promotion_block("raw/counts.csv", record) == (
+        "quarantine_unreviewed" if blocked else None
+    )
+
+
+def test_public_audit_clearance_loss_excludes_instead_of_reparsing(tmp_path: Path):
+    key = "raw/counts.csv"
+    client = _MockR2Client()
+    art = _stage_enclave_object(
+        client,
+        family="tabular",
+        filename="priv_tab_counts.parquet",
+        df=pd.DataFrame({"county": ["Test"], "votes": [120]}),
+        raw_r2_keys=[key],
+    )
+    # The sample cleared against the old catalog. The final audit reads a newer hold.
+    schema = _write_schema_catalog(
+        tmp_path / "schema.parquet", [{"r2_key": key, "disposition": "quarantine_unreviewed"}]
+    )
+    stage = tmp_path / "stage"
+    result = _evaluate_one_enclave_artifact(
+        family="tabular",
+        artifact=art,
+        schema_catalog_path=schema,
+        schema_lookup={key: {"license_class": "public_domain_state"}},
+        out_stage=stage,
+        client=client,
+        local_corpora_root=None,
+        bucket=client.bucket,
+    )
+    assert result["status"] == "excluded"
+    assert result["excluded_reason"] == "audit_p0_quarantine_or_leak"
+    assert result["detail"][0]["gate"] == "promotion_clearance_missing"
+    assert not list(stage.rglob("*.parquet"))
+
+
+@pytest.mark.parametrize("invalid", [float("inf"), 1e25])
+def test_gate6_invalid_float_does_not_hide_adjacent_recoverable_count(
+    tmp_path: Path, invalid: float
+):
+    rows = [
+        {
+            "derived_table_id": "mail_lifecycle_funnel_7state",
+            "state": "NC",
+            "stage_7_counted": counted,
+            "stage_6a_cured_accepted": 102.0,
+        }
+        for counted in (invalid, 107.0)
+    ]
+    _write_derived_with_receipt(tmp_path, "mail.parquet", rows)
+    result = audit_silver_directory(tmp_path, require_receipts=True, workers=1)
+    assert result["verdict"] == "FAIL"
+    failures = [
+        f for f in result["p0_failures"] if f["gate"] == "derived_small_cell_disclosure_leak"
+    ]
+    assert failures[0]["samples"] == [{"col": "accepted_without_cure", "value": 5}]

@@ -79,7 +79,12 @@ from r2_silver_intake.cli._audit_tabular import (
     _FORBIDDEN_PRIVATE_TABULAR_BALLOT_COLS,
     _check_tabular_family,
 )
-from r2_silver_intake.cli._ring0_clearance import catalog_by_key, promotion_block, referenced_keys
+from r2_silver_intake.cli._ring0_clearance import (
+    catalog_by_key,
+    promotion_block,
+    public_denial,
+    referenced_keys,
+)
 from r2_silver_intake.cli.normalize_r2_silver import _PROVENANCE_COLS
 from r2_silver_intake.cli.probe_r2_archive import load_extra_quarantine_keys
 from r2_silver_intake.intake.oracle import (
@@ -98,7 +103,7 @@ from r2_silver_intake.intake.overrides import (
     load_intake_overrides,
 )
 from r2_silver_intake.intake.path_safety import run_checked_cli, safe_files
-from r2_silver_intake.intake.pii_policy import has_individual_pii, is_license_restricted
+from r2_silver_intake.intake.pii_policy import has_individual_pii
 from r2_silver_intake.intake.registry import canonical_header_sig
 
 INVARIANT_SPECS: tuple[tuple[str, str, str], ...] = (
@@ -310,10 +315,9 @@ def _inspect_one_parquet(
         marked = "promoted_from_enclave_sha256" in receipt or (
             isinstance(extra, Mapping) and "promoted_from_enclave_sha256" in extra
         )
-        if marked:
-            all_keys = sorted(set(all_keys) | referenced_keys(receipt))
-            if not promoted or not all_keys:
-                ctx.p0_failures.append({"gate": "promotion_clearance_missing", "file": rel})
+        all_keys = sorted(set(all_keys) | referenced_keys(receipt))
+        if marked and (not promoted or not all_keys):
+            ctx.p0_failures.append({"gate": "promotion_clearance_missing", "file": rel})
 
     keys_to_eval = all_keys if all_keys else [""]
     agg_has_col_pii = False
@@ -322,6 +326,20 @@ def _inspect_one_parquet(
     agg_ssn_cols: list[str] = []
     agg_reasons: list[str] = []
     for k_idx, eval_rk in enumerate(keys_to_eval):
+        if visibility == "public":
+            record = source_catalog.get(eval_rk)
+            check = promotion_block if promoted else public_denial
+            if reason := check(eval_rk, record, receipt):
+                ctx.p0_failures.append(
+                    {
+                        "gate": "private_restricted_license_leak"
+                        if reason == "restricted_license"
+                        else "promotion_clearance_missing",
+                        "reason": reason,
+                        "file": rel,
+                        "keys": [eval_rk] if eval_rk else [],
+                    }
+                )
         pii_res = has_individual_pii(
             col_names,
             sample_rows=(sampled_dicts + head_rows)
@@ -402,26 +420,6 @@ def _inspect_one_parquet(
                     "keys": leaked_q[:10],
                 }
             )
-        if visibility == "public":
-            for key in sorted(all_key_set):
-                record = source_catalog.get(key)
-                if promoted:
-                    reason = promotion_block(key, record, receipt)
-                elif record and is_license_restricted(str(record.get("license_class") or "")):
-                    reason = "restricted_license"
-                else:
-                    continue
-                if reason:
-                    ctx.p0_failures.append(
-                        {
-                            "gate": "private_restricted_license_leak"
-                            if reason == "restricted_license"
-                            else "promotion_clearance_missing",
-                            "reason": reason,
-                            "file": rel,
-                            "keys": [key],
-                        }
-                    )
         for mk in sorted(all_key_set & ext_mismatch_keys)[:5]:
             ctx.slices["extension_mismatches"].append({"file": rel, "source_r2_key": mk})
 
