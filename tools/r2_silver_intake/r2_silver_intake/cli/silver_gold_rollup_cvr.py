@@ -590,13 +590,17 @@ def _build_cvr_rollups(
                  ELSE NULL END AS benchmark_eavs_turnout_tot,
             CASE
                 WHEN g.election_type <> 'general' THEN NULL
-                WHEN g.geo_code LIKE 'STATE:%' OR g.geo_code = '11001' THEN
+                WHEN g.geo_code = '11001' THEN
+                    COALESCE(NULLIF(e.benchmark_eavs_turnout_tot, 0),
+                             NULLIF(s.state_benchmark_votes, 0),
+                             NULLIF(m.medsl_county_pres_votes, 0),
+                             NULLIF(ms.medsl_state_pres_votes, 0))
+                WHEN g.geo_code LIKE 'STATE:%' THEN
                     COALESCE(NULLIF(e.benchmark_eavs_turnout_tot, 0),
                              NULLIF(s.state_benchmark_votes, 0),
                              NULLIF(ms.medsl_state_pres_votes, 0))
                 WHEN g.geo_code = 'LOCAL:MO:KCEB' THEN
-                    COALESCE(NULLIF(e.benchmark_eavs_turnout_tot, 0),
-                             NULLIF(mk.medsl_special_pres_votes, 0))
+                    NULLIF(mk.medsl_special_pres_votes, 0)
                 WHEN g.county_fips_2022 IS NOT NULL THEN
                     COALESCE(NULLIF(e.benchmark_eavs_turnout_tot, 0),
                              NULLIF(m.medsl_county_pres_votes, 0))

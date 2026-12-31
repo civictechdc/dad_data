@@ -361,6 +361,7 @@ def validate_rollups_and_gates(
         "medsl_county_dups",
         "medsl_state_dups",
         "medsl_special_dups",
+        "medsl_mixed_statewide_county_dups",
         "state_dups",
     ):
         if int(bench_metrics.get(dup_key, 0)) > 0:

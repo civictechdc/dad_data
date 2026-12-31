@@ -48,11 +48,39 @@ def test_publish_omits_iceberg_manifest_lists_and_preserves_footer_sha256(tmp_pa
     manifest, catalog = publish.release(storage, pointer["release_id"])
     [member] = manifest["logical_tables"][0]["members"]
     assert member["footer_sha256"] == expected_footer
+    assert catalog["representations"][0]["footerSha256"] == expected_footer
+    assert catalog["versions"][0]["reference"]["value"]["footerSha256"] == expected_footer
     assert "iceberg_snapshot" not in manifest["logical_tables"][0]
 
     # Re-reading the live release preserves footer_sha256 for carried-over tables.
     descriptor = publish_catalog.live_descriptor(manifest, catalog)
     assert descriptor["tables"][0]["members"][0]["footer_sha256"] == expected_footer
+
+
+def test_unchanged_local_parquet_backfills_missing_footer_sha256_without_reupload(
+    tmp_path: Path,
+) -> None:
+    storage, built, inputs = stage_release(tmp_path, changed=False)
+    built_file = built / "dim_state.parquet"
+    expected_footer = compute_parquet_footer_sha256(built_file)
+
+    uploads: list[str] = []
+
+    class TrackingRehearsal(publish.Rehearsal):
+        def put_bytes(self, key: str, data: bytes, **options):
+            if key.startswith("data/objects/"):
+                uploads.append(key)
+            return super().put_bytes(key, data, **options)
+
+    tracked = TrackingRehearsal(storage.root, online=storage.online)
+    publish.publish(tracked, built, tmp_path / "release", inputs=inputs)
+    assert uploads == []
+
+    pointer = json.loads(tracked.get_bytes(publish.POINTER))
+    manifest, catalog = publish.release(tracked, pointer["release_id"])
+    assert manifest["logical_tables"][0]["members"][0]["footer_sha256"] == expected_footer
+    assert catalog["representations"][0]["footerSha256"] == expected_footer
+    assert catalog["versions"][0]["reference"]["value"]["footerSha256"] == expected_footer
 
 
 def test_live_descriptor_preserves_present_footer_sha256_and_omits_absent() -> None:

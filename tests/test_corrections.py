@@ -506,3 +506,64 @@ def test_vendored_geo_assets_schema_and_integrity():
         r for r in ov_rows if r["state_abbr"] == "VA" and r["jurisdiction_name"] == "BEDFORD CITY"
     ]
     assert (bedford["county_fips_2020"], bedford["county_fips_2022"]) == ("51515", "51019")
+
+
+def test_county_codes_keeps_oglala_lakota_name_and_drops_46113():
+    with (ASSETS / "historical_geo_overrides.csv").open(newline="", encoding="utf-8") as handle:
+        hist_rows = [
+            (
+                r["county_fips_2020"] or None,
+                r["county_fips_2022"] or None,
+                r["geo_resolution"],
+                r["jurisdiction_name"],
+            )
+            for r in csv.DictReader(handle)
+        ]
+    with duckdb.connect() as con:
+        con.execute(
+            "CREATE TABLE historical_places (county_fips_2020 VARCHAR, county_fips_2022 VARCHAR, "
+            "geo_resolution VARCHAR, jurisdiction_name VARCHAR)"
+        )
+        con.executemany("INSERT INTO historical_places VALUES (?, ?, ?, ?)", hist_rows)
+        con.execute(
+            "CREATE TABLE eavs_geo_bridge (county_fips_2020 VARCHAR, county_fips_2022 VARCHAR)"
+        )
+        con.execute("CREATE TABLE county_cvap (county_fips_2022 VARCHAR)")
+        con.execute("CREATE TABLE county_district_people (county_fips_2022 VARCHAR)")
+        con.execute("CREATE TABLE usda_rucc (county_fips_2022 VARCHAR, name VARCHAR)")
+        con.execute("CREATE TABLE usda_uic (county_fips_2022 VARCHAR, name VARCHAR)")
+        con.execute(
+            "INSERT INTO usda_rucc VALUES ('46102', 'OGLALA LAKOTA COUNTY'), ('51019', 'BEDFORD COUNTY')"
+        )
+        con.execute(
+            'CREATE TABLE dim_state (state_fips VARCHAR, "State_Abbr" VARCHAR); '
+            "INSERT INTO dim_state VALUES ('09','CT'),('23','ME'),('25','MA'),"
+            "('33','NH'),('44','RI'),('46','SD'),('50','VT'),('51','VA');"
+        )
+        con.create_function(
+            "initcap",
+            lambda s: s.title() if s is not None else None,
+            parameters=["VARCHAR"],
+            return_type="VARCHAR",
+        )
+        county_codes_sql = (
+            (ROOT / "answers" / "tables" / "county_codes.sql")
+            .read_text(encoding="utf-8")
+            .replace(") v\n", ") v (column1, column2)\n")
+            .replace("first_value(", "first(")
+        )
+        con.execute("CREATE VIEW county_codes AS " + county_codes_sql)
+        con.execute(
+            "CREATE VIEW dim_county_2020 AS "
+            + (ROOT / "answers" / "tables" / "dim_county_2020.sql").read_text(encoding="utf-8")
+        )
+        rows = {
+            r[0]: (r[1], r[2])
+            for r in con.execute(
+                "SELECT county_fips_2020, county_name, is_historical_override FROM dim_county_2020"
+            ).fetchall()
+        }
+    assert "46113" not in rows
+    assert rows["46102"] == ("OGLALA LAKOTA COUNTY", False)
+    assert rows["51515"] == ("Bedford City", True)
+    assert rows["09001"] == ("Fairfield County", False)
