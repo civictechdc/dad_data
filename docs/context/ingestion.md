@@ -1,7 +1,7 @@
 # Ingestion Pod Brief (`docs/context/ingestion.md`)
 
 - **Owned paths:** `read.py`, `sources/*` (excl. `survey_*`), `shared/`, `functions/`, `project.ddk.json`, `sources.odps.json`, `limits.json`, `pyproject.toml`, `uv.lock`, `tests/test_read.py`, `tests/test_read_privacy.py`, `tests/test_contracts.py`, `tests/test_eric_membership.py`, `tests/test_precinct_towns.py`, `tests/test_notice_reason_shares.py`, `tests/test_state_survey_ratios.py`, `tests/test_midterm_votes.py`, `tests/test_tier1_federal_companions.py`, `tests/test_spicygov_civic_context.py`, `tests/test_legiscan_gold.py`, `tests/test_federated_rollups.py`, `tests/test_wave_s2s3_stitch.py`
-- **Last verified commit:** `8b31d4b` (2026-12-29)
+- **Last verified commit:** `331f3452` (2026-12-31)
 - **Expert pod:** `expert-ingestion`
 - **Related briefs:** [INDEX.md](INDEX.md) · [TRADEOFFS.md](TRADEOFFS.md) · [answers.md](answers.md) · [quality-publish.md](quality-publish.md) · [eavs-upstream.md](eavs-upstream.md)
 
@@ -37,6 +37,8 @@ Shared SQL/metadata fragments live in `shared/` (`29` files), `limits.json` caps
 
 ## Invariants & Gotchas
 
+- `sources/pa_mail_ballots_by_status.json` requires server-side grouping. For each county and year it hides counts below 11 and the smallest eligible companion, including ties. Retain the status keys and null counts through the answer build. `tests/test_mail_answers.py` exercises the source through DocSpec.
+- `answers/sources.json` records external builders `companions/state_admin/direct_sw_ga_local.py` and `companions/state_admin/direct_em_me.py`. Their summaries still derive from individual ballots. Enforce suppression on read even for older extracts.
 - **Zero value mutation in `read.py`:** Never add statistical cleaning, sentinel mapping, or type coercion inside `read.py`; encode cleaning in contract SQL.
 - **Ballot privacy:** A [method](../../sources/silver_cvr_ballot_method_rollup.json) total of zero is a reported value. A hidden total stays null, as do its agreement grades in the [ballot records](../../sources/silver_cvr_county_forensics_rollup.json) and [coverage](../../sources/silver_coverage_rollup.json) mirrors. The reader converts an empty `suppression_reason` to null.
 - **Fail-closed PII stop:** `refuse_private_file` normalizes incoming names with `column_name()` and refuses the entire file even when a contract selects only non-PII columns (or when keys appear in inactive `ranked_votes` `Original`/`Modified` dicts). Do not weaken `read.py:PRIVATE`.
