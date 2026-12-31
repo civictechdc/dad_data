@@ -568,7 +568,7 @@
     "limitations": [
       "Only North Carolina, Florida and South Carolina are covered, because voters there report their race when they register.",
       "No modeled race estimates (such as BISG or BIRDiE) are included; every group uses self-reported race from state voter files.",
-      "Groups under 11 people are hidden, so the visible groups may not add up to the total.",
+      "Groups under 11 people are hidden. We also leave out a measure for a place and year when the total would reveal a single hidden group.",
       "North Carolina's figures leave out drop boxes, and the other two states' don't.",
       "Florida's figures are from the presidential primaries of 2016 and 2020, not from a general election.",
       "South Carolina's 2026 figures are early counts.",

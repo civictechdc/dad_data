@@ -114,6 +114,7 @@ from publish_gates import (
     SCHEMA_COLUMN_RULES,
     SURVEY_TABLES,
     VALUE_RULES,
+    check_mail_disparities,
     check_survey_freshness,
     validate_acceptance_caps,
 )
@@ -505,6 +506,7 @@ def publish_copies(
     if found := inputs.check_rows(folder):
         sys.exit("\n".join(["Nothing was published. These rows look wrong:", *found]))
     retire_tables(descriptor, settings["retired"])
+    check_mail_disparities(descriptor["tables"], new, storage.get_bytes)
     with tempfile.TemporaryDirectory() as copies:
         pins, peers = read_peers(settings["peers"], Path(copies))
         if found := connect_tables(descriptor, settings, pins):
@@ -575,7 +577,10 @@ def restore(storage: ObjectStoragePort, release_id: str) -> None:
     fetch = reader(storage)
     checks = {"expected_release_id": release_id, "verify_member_head": True}
     destination = RemoteDestination(**DESTINATION).to_payload()
-    verify_http_consumer_readback(fetch, destination, staged_pointer_bytes=pointer, **checks)
+    prior = verify_http_consumer_readback(
+        fetch, destination, staged_pointer_bytes=pointer, **checks
+    )
+    check_mail_disparities(prior["manifest"]["logical_tables"], {}, storage.get_bytes)
     put_once(
         storage, saved_pointer(json.loads(replaced)["release_id"]), replaced, "application/json"
     )

@@ -30,6 +30,12 @@ every file, including files without a promotion checksum. It follows nested rece
 back to the source catalog. The publisher also rechecks sources when attaching or carrying
 forward a pre-normalized index. For derived mail tables, Gate 6 checks counts a reader can recover
 by subtracting returns and substitutions from issued ballots or cures from counted ballots.
+A county total can also identify a single named race group even if all its counts are blank.
+Gate 6 and the promotion audit reject these rows with `single_group_stratum_disclosure`.
+Before exporting disparities, call `k11_strata.suppress_sparse_strata` on the complete table.
+It omits the whole place, year, channel and outcome when fewer than two groups have data
+or only one group remains hidden. Apply it before splitting the file into parts.
+The NC arrival table can instead hide both labels behind `ALL_SUPPRESSED`.
 
 ## Usage
 

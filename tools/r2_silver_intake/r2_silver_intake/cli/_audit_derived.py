@@ -17,6 +17,7 @@ from r2_silver_intake.cli._audit_context import (
     _contains_silver_private,
     _is_string_like_arrow_type,
 )
+from r2_silver_intake.k11_strata import check_grouped_disclosure
 
 _DERIVED_K_MIN_FLOOR = 11
 _DERIVED_NON_COUNT_EXACT: frozenset[str] = frozenset(
@@ -263,6 +264,10 @@ def _check_derived_family(ctx: ParquetInspectContext) -> None:
                 "k_min": min(low_k_mins, key=float),
             }
         )
+
+    ok, reason, detail = check_grouped_disclosure(ctx.pf)
+    if not ok:
+        ctx.p0_failures.append({"gate": reason, "file": ctx.rel, **detail})
 
     # Streaming small-cell disclosure scan across count columns (0 < val < effective_k_min).
     effective_k_min = (
