@@ -5,11 +5,13 @@ from __future__ import annotations
 from collections.abc import Collection, Mapping, Sequence
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
 from r2_silver_intake.cli._archive_pdf_ocr_checkpoint import safe_str_field
 from r2_silver_intake.cli._pdf_ocr_checkpoint import ResumeKey, make_resume_key
 from r2_silver_intake.cli._ring0_clearance import public_raw_denial
+from r2_silver_intake.cli._source_keys import source_id
 from r2_silver_intake.intake.adapters.pdf_integrity import is_multipart_pdf_key
 from r2_silver_intake.intake.oracle import lookup_mirror_quarantine_or_remap
 
@@ -34,7 +36,7 @@ def public_ocr_denials(
             continue
         unchecked.discard(key)
         flag = row.get("pii_flagged")
-        if pd.isna(flag):
+        if not isinstance(flag, (bool, np.bool_)):
             denied[key] = "quarantine_unreviewed"
         elif flag:
             denied[key] = "prior_pii_flagged"
@@ -48,11 +50,13 @@ def public_ocr_denials(
         for parent, members in parts.items():
             for part in members:
                 if reason := public_raw_denial(part, source_catalog=source_catalog):
-                    part_denials[parent] = reason
+                    part_denials[source_id(parent)] = reason
                     break
         for key in {safe_str_field(r.get("source_r2_key")) for r in rows} | set(prior_keys):
-            if reason := part_denials.get(key.partition("::")[0]):
-                denied.setdefault(key, reason)
+            if key and key not in denied:
+                parent = source_id(key).partition("::")[0].strip()
+                if reason := part_denials.get(parent):
+                    denied[key] = reason
     return denied
 
 

@@ -217,18 +217,28 @@ def test_publisher_hydration_nondestructive_guards_early_prenorm_and_w4_p2_5(
     existing = {o.key: o for o in client.list_objects(prefix="silver/v1/")}
     live_cat_no_remap = json.loads(json.dumps(live_cat))
     live_cat_no_remap["families"]["tabular"]["artifacts"][0]["remapped_from_r2_key"] = ""
-    with pytest.raises(ValueError, match="silver_private leak"):
-        pub_mod._merge_live_catalog_entries(
-            {"families": {}, "derived_families": {}},
-            live_catalog=live_cat_no_remap,
-            existing_objects=existing,
-            staged_keys=set(),
-            staged_base_keys=set(),
-            explicit_prune_keys=set(),
-            client=client,
-            hydrate_workers=1,
-            visibility="public",
-        )
+    blocked_catalog: dict[str, Any] = {"families": {}, "derived_families": {}}
+    carried = pub_mod._merge_live_catalog_entries(
+        blocked_catalog,
+        live_catalog=live_cat_no_remap,
+        existing_objects=existing,
+        staged_keys=set(),
+        staged_base_keys=set(),
+        explicit_prune_keys=set(),
+        client=client,
+        hydrate_workers=1,
+        visibility="public",
+    )
+    assert not carried
+    assert not blocked_catalog["families"]
+    assert blocked_catalog["carry_forward_exclusions"] == [
+        {
+            "silver_r2_key": rk_live,
+            "family": "tabular",
+            "row_count": 1,
+            "reason": "silver_private_provenance",
+        }
+    ]
 
     # 4d. Oversized live receipt (res.body is None) fails explicitly!
     limit = pub_mod.LIVE_RECEIPT_CAPTURE_MAX_BYTES

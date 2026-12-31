@@ -33,6 +33,7 @@ from r2_silver_intake.cli import (
     load_r2_token,
 )
 from r2_silver_intake.cli._ring0_clearance import catalog_by_key, promotion_block, referenced_keys
+from r2_silver_intake.cli._source_keys import source_id
 from r2_silver_intake.intake.json_pii_scan import normalize_r2_key_path
 from r2_silver_intake.intake.path_safety import run_checked_cli
 from r2_silver_intake.intake.pii_policy import (
@@ -319,7 +320,8 @@ def evaluate_private_silver_artifact(
     source_group = _infer_source_group(srk, raw_keys)
     # Only legacy callers without a schema can use the artifact as their source record.
     records = {
-        key: schema_lookup.get(key) if schema_lookup is not None else artifact for key in raw_keys
+        key: schema_lookup.get(source_id(key)) if schema_lookup is not None else artifact
+        for key in raw_keys
     }
     license_restricted = any(
         is_license_restricted(str(entry.get(field, "")))

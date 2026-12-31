@@ -85,6 +85,7 @@ from r2_silver_intake.cli._ring0_clearance import (
     public_denial,
     referenced_keys,
 )
+from r2_silver_intake.cli._source_keys import source_id
 from r2_silver_intake.cli.normalize_r2_silver import _PROVENANCE_COLS
 from r2_silver_intake.cli.probe_r2_archive import load_extra_quarantine_keys
 from r2_silver_intake.intake.oracle import (
@@ -327,7 +328,7 @@ def _inspect_one_parquet(
     agg_reasons: list[str] = []
     for k_idx, eval_rk in enumerate(keys_to_eval):
         if visibility == "public":
-            record = source_catalog.get(eval_rk)
+            record = source_catalog.get(source_id(eval_rk)) if eval_rk else None
             check = promotion_block if promoted else public_denial
             if reason := check(eval_rk, record, receipt):
                 ctx.p0_failures.append(

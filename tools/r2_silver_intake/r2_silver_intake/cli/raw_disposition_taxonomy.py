@@ -35,6 +35,7 @@ from r2_silver_intake.cli._raw_pii_markers import (
     detect_enclave_pii_marker,
     scan_raw_pii_markers,
 )
+from r2_silver_intake.cli._source_keys import InvalidSourceKey, canonical_source_key
 from r2_silver_intake.cli.raw_collision_guard import classify_duplicate_group
 from r2_silver_intake.intake.adapters.cvr_canonical import CVR_CANONICAL_COLUMNS
 from r2_silver_intake.intake.gold_bridge_trust import infer_source_trust
@@ -201,8 +202,14 @@ def classify_raw_object_disposition(
     report_metadata: Mapping[str, Any] | None = None,
 ) -> RawDisposition:
     """Classify the key using evidence from both the manifest and the fetch report."""
-    norm = normalize_r2_key_path(r2_key)
+    try:
+        norm = canonical_source_key(r2_key)
+    except InvalidSourceKey:
+        return RawDisposition(r2_key, "quarantine_unreviewed", "invalid_source_key", False)
     base_norm = strip_part_suffix(norm)
+    segments = norm.lower().split("::")
+    if any(part == "silver_private" or part.startswith("silver_private/") for part in segments):
+        return RawDisposition(norm, "ring1_enclave_permanent", "silver_private_provenance", False)
 
     # 1. Ring-1 permanent private enclave (latch, prefixes, hard-blocked paths, and PII markers).
     if any(
@@ -217,9 +224,11 @@ def classify_raw_object_disposition(
             allow_public_silver=False,
             evidence="Fail-closed latch preserving prior ring1_enclave_permanent disposition.",
         )
-    if norm.startswith("raw/"):
+    for segment in segments:
+        if not segment.startswith("raw/"):
+            continue
         for pref in RING1_PERMANENT_RAW_PREFIXES:
-            if norm.startswith(pref):
+            if segment.startswith(pref.lower()):
                 return RawDisposition(
                     r2_key=norm,
                     disposition="ring1_enclave_permanent",
@@ -227,15 +236,15 @@ def classify_raw_object_disposition(
                     allow_public_silver=False,
                     evidence="Verified Ring-1 individual voter/absentee/roster PII prefix.",
                 )
-        hard_block = is_path_hard_blocked(norm)
-        if hard_block is not None:
-            return RawDisposition(
-                r2_key=norm,
-                disposition="ring1_enclave_permanent",
-                reason=hard_block,
-                allow_public_silver=False,
-                evidence="Blocked by pii_policy.is_path_hard_blocked fail-closed gate.",
-            )
+    hard_block = is_path_hard_blocked(norm)
+    if hard_block is not None:
+        return RawDisposition(
+            r2_key=norm,
+            disposition="ring1_enclave_permanent",
+            reason=hard_block,
+            allow_public_silver=False,
+            evidence="Blocked by pii_policy.is_path_hard_blocked fail-closed gate.",
+        )
 
     signals = scan_raw_pii_markers(norm, entry_metadata, report_metadata, pii_markers=pii_markers)
     if signals.enclave_marker is not None:

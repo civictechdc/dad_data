@@ -370,6 +370,10 @@ def _hydrate_carried_forward_lineage_entries(
                 f"Live receipt parquet_sha256 mismatch for {ark_key}: "
                 f"receipt={rec_pq_sha} != catalog={art_pq_sha}"
             )
+        if visibility == "public" and _contains_silver_private(loaded):
+            raise ValueError(
+                f"Refusing public lineage hydration with silver_private leak: {ark_key}"
+            )
         lin = _extract_receipt_lineage_from_dict(
             loaded,
             silver_r2_key=ark_key,

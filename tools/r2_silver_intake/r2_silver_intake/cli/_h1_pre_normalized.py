@@ -39,6 +39,7 @@ from r2_silver_intake.cli._h1_sources import (
     _utc_now,
 )
 from r2_silver_intake.cli._ring0_clearance import catalog_by_key, promotion_block, referenced_keys
+from r2_silver_intake.cli._source_keys import source_id
 from r2_silver_intake.cli.audit_silver_outputs import (
     _contains_silver_private,
 )
@@ -328,7 +329,7 @@ def _evaluate_one_pre_normalized(
         if issue := promotion_block(rk, record, sibling_rec, lineage_match):
             return refuse(issue)
         for source in merged_raw_keys:
-            if issue := promotion_block(source, (schema_lookup or {}).get(source)):
+            if issue := promotion_block(source, (schema_lookup or {}).get(source_id(source))):
                 return refuse(issue)
         merged_source_urls = _sanitize_public_url_list(
             [*rec_prov["source_urls"], *lin_prov["source_urls"]]

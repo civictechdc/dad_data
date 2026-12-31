@@ -39,6 +39,7 @@ from r2_silver_intake.cli._h1_sources import (
     _write_sanitized_ring0_receipt,
 )
 from r2_silver_intake.cli._ring0_clearance import promotion_block, referenced_keys
+from r2_silver_intake.cli._source_keys import source_id
 from r2_silver_intake.cli.audit_silver_outputs import (
     audit_silver_directory,
 )
@@ -391,7 +392,9 @@ def _evaluate_one_enclave_artifact(
             pii_cols: list[str] = []
             ssn_cols = _scan_sample_for_ssn_columns(sample_rows)
             for idx, rk in enumerate(raw_r2_keys):
-                reason = promotion_block(rk, schema_lookup.get(rk), artifact, enclave_receipt)
+                reason = promotion_block(
+                    rk, schema_lookup.get(source_id(rk)), artifact, enclave_receipt
+                )
                 if reason:
                     return {**excluded, "excluded_reason": reason}
                 result = has_individual_pii(
@@ -400,7 +403,7 @@ def _evaluate_one_enclave_artifact(
                     r2_key=rk,
                     source_group=source_group,
                     entity_grain="public_facility" if family == "geojson" else "voter_aggregate",
-                    license_class=schema_lookup[rk]["license_class"],
+                    license_class=schema_lookup[source_id(rk)]["license_class"],
                     enforce_license_gate=True,
                 )
                 if result["has_pii"]:

@@ -318,7 +318,9 @@ def test_reference_aliases_only_count_source_keys():
                 "raw_inputs": [{"raw_r2_key": "raw/c.csv", "lineage": {"raw_r2_key": "raw/d.csv"}}],
             },
         }
-    ) == {f"raw/{name}.csv" for name in ("top", "a", "b", "c", "d")}
+    ) == {f"raw/{name}.csv" for name in ("top", "a", "b", "c", "d")} | {
+        "silver_private/v1/result.parquet"
+    }
 
 
 @pytest.mark.parametrize(

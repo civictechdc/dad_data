@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import defaultdict, deque
 from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -34,6 +35,7 @@ from r2_silver_intake.cli._release_lineage import (
     _lineage_entry_from_parts,
 )
 from r2_silver_intake.cli._release_provenance import _recompute_catalog_totals
+from r2_silver_intake.cli._source_keys import source_id
 from r2_silver_intake.cli.audit_silver_outputs import (
     _contains_silver_private,
 )
@@ -177,7 +179,7 @@ def prepare_live_carry_forward(
         raise ValueError(f"Invalid Silver visibility: {visibility!r}")
     prior_lineage_map = prior_lineage_map or {}
     candidates: dict[str, tuple[str, dict[str, Any]]] = {}
-    exclusions: dict[str, dict[str, Any]] = {}
+    reasons: dict[str, str] = {}
     receipts: dict[str, dict[str, Any]] = {}
     verified: dict[str, dict[str, Any]] = {}
     hydrate_targets: list[tuple[str, str, dict[str, Any]]] = []
@@ -251,6 +253,9 @@ def prepare_live_carry_forward(
                     f"Live receipt parquet_sha256 mismatch for {ark_key}: "
                     f"receipt={rec_pq_sha} != catalog={art_pq_sha}"
                 )
+            # Public extraction strips private references. Decide on the original first.
+            if visibility == "public" and _contains_silver_private(loaded):
+                return art_ref, {"denial": "silver_private_provenance"}
             lin = _extract_receipt_lineage_from_dict(
                 loaded,
                 silver_r2_key=ark_key,
@@ -279,6 +284,9 @@ def prepare_live_carry_forward(
             if lin is None:
                 continue
             ark = art_ref["silver_r2_key"]
+            if denial := lin.get("denial"):
+                reasons[ark] = denial
+                continue
             receipts[ark] = lin
             art_ref = dict(art_ref)
             _merge_hydrated_lineage_nondestructive(art_ref, lin)
@@ -286,25 +294,23 @@ def prepare_live_carry_forward(
             if not art_ref.get("receipt_r2_key") and art_ref.get("silver_r2_key"):
                 art_ref["receipt_r2_key"] = f"{art_ref['silver_r2_key']}.sha256.json"
             assert_no_private_leaks(art_ref, label=f"hydrated:{art_ref.get('silver_r2_key')}")
-            if visibility == "public" and _contains_silver_private(art_ref):
-                raise ValueError(
-                    f"Refusing public live hydration with silver_private leak: "
-                    f"{art_ref.get('silver_r2_key')}"
-                )
 
     if visibility == "public":
+        dependents: dict[str, set[str]] = defaultdict(set)
         for ark, (fam, art) in candidates.items():
+            if ark in reasons:
+                continue
             prior = prior_lineage_map.get(ark)
             receipt = receipts.get(ark)
-            reason = carry_forward_denial(art, prior, receipt, source_catalog=source_catalog)
+            upstream: set[str] = set()
+            reason = carry_forward_denial(
+                art, prior, receipt, source_catalog=source_catalog, upstream=upstream
+            )
             if reason:
-                exclusions[ark] = {
-                    "silver_r2_key": ark,
-                    "family": fam,
-                    "row_count": int(art.get("row_count") or 0),
-                    "reason": reason,
-                }
+                reasons[ark] = reason
                 continue
+            for key in upstream:
+                dependents[key].add(ark)
             if receipt and receipt.get("raw_r2_keys_full"):
                 lineage = receipt
             elif prior and _entry_is_lineage_complete(prior, art):
@@ -317,25 +323,46 @@ def prepare_live_carry_forward(
                 family=fam,
                 lineage=lineage,
             )
-        # An untouched live index may still point to an excluded table. Only a
-        # freshly merged index can safely describe that family in the new release.
-        affected = {item["family"] for item in exclusions.values()}
-        for ark, (fam, art) in candidates.items():
-            if fam in affected and ark.endswith("_cluster_index.parquet"):
-                exclusions.setdefault(
-                    ark,
-                    {
-                        "silver_r2_key": ark,
-                        "family": fam,
-                        "row_count": int(art.get("row_count") or 0),
-                        "reason": "stale_cluster_index",
-                    },
-                )
+        _propagate_exclusions(candidates, dependents, reasons, explicit_prune_keys)
+
+    exclusions = {
+        ark: {
+            "silver_r2_key": ark,
+            "family": candidates[ark][0],
+            "row_count": int(candidates[ark][1].get("row_count") or 0),
+            "reason": reason,
+        }
+        for ark, reason in reasons.items()
+    }
     return LiveCarryForward(
         artifacts={k: art for k, (_, art) in candidates.items() if k not in exclusions},
         lineage={k: v for k, v in verified.items() if k not in exclusions},
         exclusions=exclusions,
     )
+
+
+def _propagate_exclusions(
+    candidates: Mapping[str, tuple[str, dict[str, Any]]],
+    dependents: Mapping[str, set[str]],
+    reasons: dict[str, str],
+    explicit_prune_keys: set[str],
+) -> None:
+    """Follow reverse dependencies to a fixed point, including stale family indexes."""
+    indexes = {
+        fam: key for key, (fam, _) in candidates.items() if key.endswith("_cluster_index.parquet")
+    }
+    pending = deque(reasons.keys() | explicit_prune_keys)
+    while pending:
+        key = pending.popleft()
+        for dependent in dependents.get(source_id(key), ()):
+            if dependent not in reasons:
+                reasons[dependent] = "excluded_upstream_silver_input"
+                pending.append(dependent)
+        if key in candidates:
+            index = indexes.get(candidates[key][0])
+            if index and index not in reasons:
+                reasons[index] = "stale_cluster_index"
+                pending.append(index)
 
 
 def _append_live_families(

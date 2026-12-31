@@ -100,6 +100,9 @@ from r2_silver_intake.cli._release_merge import (
     _merge_live_catalog_entries as _merge_live_catalog_entries,
 )
 from r2_silver_intake.cli._release_merge import (
+    _merge_live_cluster_indexes as _merge_live_cluster_indexes,
+)
+from r2_silver_intake.cli._release_merge import (
     _pick_family_readback_artifact as _pick_family_readback_artifact,
 )
 from r2_silver_intake.cli._release_merge import (

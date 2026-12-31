@@ -21,6 +21,7 @@ from r2_silver_intake.cli import (
     sha256_and_md5_file,
 )
 from r2_silver_intake.cli._ring0_clearance import catalog_by_key, referenced_keys
+from r2_silver_intake.cli._source_keys import source_id
 from r2_silver_intake.cli.audit_silver_outputs import (
     _contains_silver_private,
 )
@@ -248,7 +249,7 @@ def _infer_source_group(
             if sg and "silver_private" not in sg.lower():
                 return sg
     for rk in raw_r2_keys:
-        row = schema_lookup.get(rk)
+        row = schema_lookup.get(source_id(rk))
         if row is not None:
             sg = str(row.get("source_group") or "").strip()
             if sg:
