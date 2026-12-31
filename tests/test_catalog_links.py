@@ -170,7 +170,10 @@ def test_refspec_authorities_preserve_the_existing_removal_fields():
     assert authorities[name]["fields"] == fields
     assert all(c["conceptKind"] == "attribute" and c["fields"] for c in authorities.values())
     assert SETTINGS["peers"]["refspec"]["id"] == "urn:refspec:catalog:public"
-    assert SETTINGS["peers"]["refspec"]["links"] == []
+    assert [
+        (link["table"], link["column"], link["to"], link["to_column"])
+        for link in SETTINGS["peers"]["refspec"]["links"]
+    ] == [("courtlistener_purcell_citations", "court_id", "courtlistener-courts", "court_id")]
 
 
 def test_a_replaced_name_is_written_nowhere_else():
@@ -198,8 +201,8 @@ def test_published_tables_are_linked_once():
     catalog_links.add_links(descriptor, SETTINGS["linked"])
     links = descriptor["relationships"]
     assert links[0]["id"] == "urn:x:relationship:alfin-state-benchmarks-to-dim-state-state-abbr"
-    assert links[1]["source"]["paths"] == [[{"field": "origin_zip3"}]]
-    assert links[1]["target"]["paths"] == [[{"field": "zip3"}]]
+    assert links[1]["source"]["paths"] == [[{"field": "district_name"}]]
+    assert links[1]["target"]["paths"] == [[{"field": "report_name"}]]
     # The next release finds them in the catalog and leaves them there.
     catalog_links.add_links(descriptor, SETTINGS["linked"])
     assert len({link["id"] for link in links}) == len(links) == len(SETTINGS["linked"])
@@ -569,11 +572,12 @@ def test_a_table_that_no_link_reaches_is_named():
     assert catalog_links.unlinked_tables(descriptor) == everything
     assert catalog_links.connect_tables(descriptor, SETTINGS, PINS) == []
     peer_links = sum("catalog" in item["target"] for item in descriptor["relationships"])
-    assert (len(descriptor["relationships"]) - peer_links, peer_links) == (25, 7)
+    assert (len(descriptor["relationships"]) - peer_links, peer_links) == (23, 8)
     first = json.dumps(descriptor)
     assert catalog_links.connect_tables(descriptor, SETTINGS, PINS) == []
     assert json.dumps(descriptor) == first
     assert catalog_links.connect_tables(linked_tables(), SETTINGS | {"peers": {}}, {}) == [
+        "courtlistener-purcell-citations",
         "irs-990-funder-filings-summary",
         "purcell-litigation-cases",
     ]
@@ -602,6 +606,7 @@ def test_a_link_to_another_catalog_is_made_again_for_each_release():
         ] == [
             ("spicyentities", "irs-990-election-grants-2021-2025", "entity-identifiers"),
             ("spicyentities", "irs-990-funder-filings-summary", "entity-identifiers"),
+            ("refspec", "courtlistener-purcell-citations", "courtlistener-courts"),
             ("spicygov", "irs-990-election-grants-2021-2025", "irs-eo-bmf"),
             ("spicygov", "irs-990-funder-filings-summary", "irs-eo-bmf"),
             ("spicygov", "purcell-litigation-cases", "scdb-cases"),
@@ -637,6 +642,7 @@ def test_a_release_keeps_the_links_to_another_catalog_that_it_does_not_make():
             if "catalog" in link["target"]
         ]
         assert sorted(columns) == [
+            ("refspec", "courtlistener-purcell-citations", "court_id"),
             ("spicyentities", grants, "funder_ein"),
             ("spicyentities", grants, "recipient_ein"),
             ("spicyentities", "irs-990-funder-filings-summary", "funder_ein"),
@@ -840,7 +846,9 @@ def test_configured_peers_declare_verified_coordinates_and_spicygov_links():
             "https://congressional-data.spicygov.ai/ddk-catalogs/congressional-tech/current.json",
         ),
     }
-    assert SETTINGS["peers"]["refspec"]["links"] == []
+    assert [link["to"] for link in SETTINGS["peers"]["refspec"]["links"]] == [
+        "courtlistener-courts"
+    ]
     assert SETTINGS["peers"]["congressional-tech"]["links"] == []
     descriptor = linked_tables()
     catalog_links.add_peer_links(descriptor, SETTINGS["peers"], PINS)

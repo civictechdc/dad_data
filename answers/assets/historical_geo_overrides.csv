@@ -9,7 +9,7 @@ MO,KANSAS CITY CITY,2004,2030,2938000000,29095,29095,municipal_board,"Kansas Cit
 IL,PEORIA CITY,2004,2016,IL_BOARD_PEORIA,17143,17143,municipal_board,"Dissolved 2017 into Peoria County"
 IL,AURORA CITY,2004,2016,IL_BOARD_AURORA,17089,17089,municipal_board,"Independent municipal board for the Kane County part of the city; dissolved 2018"
 VA,BEDFORD CITY,2004,2012,51515,51515,51019,county,"Independent city 51515 reverted to town in Bedford County 51019 on 2013-07-01"
-SD,SHANNON COUNTY,2004,2014,46102,46113,46102,county,"Pre-2015 legacy FIPS 46113 renamed Oglala Lakota County 46102 in May 2015 (also handles pre-recoded 2004-2014 files)"
+SD,SHANNON COUNTY,2004,2014,46102,46102,46102,county,"Pre-2015 Shannon County (legacy FIPS 46113) renamed Oglala Lakota County 46102 in May 2015; Census 2020/2022 FIPS is 46102"
 AK,ALASKA,2004,2030,02000,,,statewide,"Statewide-only EAVS reporting in all cycles"
 NY,NEW YORK CITY,2004,2006,NY_MULTI_NYC,,,multi_county,"5 NYC boroughs reported individually starting 2010"
 NY,NY STATE TOTAL,2008,2008,36000,,,statewide,"2008 NY statewide aggregate row"

@@ -498,3 +498,11 @@ def test_vendored_geo_assets_schema_and_integrity():
     }
     assert ("OLD TOWN", "2301955225", "23019") in me_pairs
     assert ("OLD ORCHARD BEACH", "2303155085", "23031") in me_pairs
+    [shannon] = [
+        r for r in ov_rows if r["state_abbr"] == "SD" and r["jurisdiction_name"] == "SHANNON COUNTY"
+    ]
+    assert (shannon["county_fips_2020"], shannon["county_fips_2022"]) == ("46102", "46102")
+    [bedford] = [
+        r for r in ov_rows if r["state_abbr"] == "VA" and r["jurisdiction_name"] == "BEDFORD CITY"
+    ]
+    assert (bedford["county_fips_2020"], bedford["county_fips_2022"]) == ("51515", "51019")

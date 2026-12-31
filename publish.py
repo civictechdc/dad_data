@@ -530,6 +530,7 @@ def publish_copies(
             expected_prior_release_id=live["release_id"],
             federation_url=live["federation"]["url"],
             peer_catalogs=peers,
+            synthesize_iceberg=False,
             verify_schema_parity=False,  # verified locally below before uploading any Parquet to R2
         )
     tables_by_key = {

@@ -255,21 +255,18 @@
       "description": "Survey item A12e counts removals under Section 8(d) of the National Voter Registration Act when a voter neither answered a confirmation notice nor voted during the required period. Item A12d separately counts removals for convictions. The Election Assistance Commission's related OMB control number 3265-0015 covers the voter registration application."
     }
   },
+  "removed_links": [
+    "urn:eavs-clc:relationship:usps-3d-base-service-standards-202611-to-usps-fast-facility-routing-2026-origin-zip3",
+    "urn:eavs-clc:relationship:usps-3d-base-service-standards-202611-to-usps-fast-facility-routing-2026-dest-zip3"
+  ],
+  "unlinked_exempt": {
+    "usps_3d_base_service_standards_202611": "Origin-destination 3-digit ZIP service standards table; M:N zip3 links to usps_fast_facility_routing_2026 removed to eliminate the 74.93M-edge graph explosion until a canonical dim_zip3 table exists."
+  },
   "linked": [
     {
       "table": "alfin_state_benchmarks", "column": "State_Abbr",
       "to": "dim_state", "to_column": "State_Abbr", "cardinality": "many_to_one",
       "meaning": "The state. The rows for the whole country have no match."
-    },
-    {
-      "table": "usps_3d_base_service_standards_202611", "column": "origin_zip3",
-      "to": "usps_fast_facility_routing_2026", "to_column": "zip3", "cardinality": "many_to_many",
-      "meaning": "The ZIP codes that start with the three digits that the mail is sent from, with the postal facilities for each."
-    },
-    {
-      "table": "usps_3d_base_service_standards_202611", "column": "dest_zip3",
-      "to": "usps_fast_facility_routing_2026", "to_column": "zip3", "cardinality": "many_to_many",
-      "meaning": "The ZIP codes that start with the three digits that the mail is sent to, with the postal facilities for each."
     },
     {
       "table": "usps_district_tail_variance_fy21_fy26", "column": "district_name",
@@ -427,7 +424,13 @@
     "refspec": {
       "id": "urn:refspec:catalog:public",
       "current": "https://data.spicygov.ai/ddk-catalogs/refspec/current.json",
-      "links": []
+      "links": [
+        {
+          "table": "courtlistener_purcell_citations", "column": "court_id",
+          "to": "courtlistener-courts", "to_column": "court_id", "cardinality": "many_to_one",
+          "meaning": "The CourtListener court record in RefSpec for the court that issued the citing opinion."
+        }
+      ]
     },
     "spicygov": {
       "id": "urn:spicy-regs:catalog:public",

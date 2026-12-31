@@ -305,8 +305,21 @@ def read_peers(
     return pins, folders
 
 
-def unlinked_tables(descriptor: dict) -> list[str]:
+def remove_links(descriptor: dict, removed_ids: Iterable[str]) -> None:
+    """Drop explicitly retired relationship IDs carried over from an earlier live release."""
+    drop = set(removed_ids)
+    if drop:
+        descriptor["relationships"] = [
+            item for item in descriptor["relationships"] if item["id"] not in drop
+        ]
+
+
+def unlinked_tables(
+    descriptor: dict, *, exempt: Mapping[str, str] | Iterable[str] = ()
+) -> list[str]:
     """Tables that no link reaches. The graph of all our catalogs leaves these out without a word."""
+    exempt_names = set(exempt)
+    exempt_names |= {name.replace("_", "-") for name in exempt_names}
     linked = {
         end["dataset"]
         for item in descriptor["relationships"]
@@ -314,7 +327,11 @@ def unlinked_tables(descriptor: dict) -> list[str]:
         if "catalog" not in end
     }
     return sorted(
-        table["table_name"] for table in descriptor["tables"] if table["table_name"] not in linked
+        table["table_name"]
+        for table in descriptor["tables"]
+        if table["table_name"] not in linked
+        and table["table_name"] not in exempt_names
+        and table.get("contract_object") not in exempt_names
     )
 
 
@@ -323,6 +340,10 @@ def connect_tables(descriptor: dict, settings: dict, pins: dict[str, dict]) -> l
 
     The order matters: a table may have no other link than one to another catalog.
     """
+    removed = set(settings.get("removed_links", ()))
+    remove_links(descriptor, removed)
     add_links(descriptor, settings["linked"])
     add_peer_links(descriptor, settings["peers"], pins)
-    return unlinked_tables(descriptor)
+    if conflicts := sorted(removed & {item["id"] for item in descriptor["relationships"]}):
+        raise ValueError(f"Links listed in removed_links are still configured: {conflicts}")
+    return unlinked_tables(descriptor, exempt=settings.get("unlinked_exempt", ()))
