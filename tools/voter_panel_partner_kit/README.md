@@ -23,6 +23,9 @@ produce standardized, zero-PII county voter-roll churn aggregates inside their o
   not retroactively black out `t0_panel` when `t0` holds zero protected voters (matching existing
   single-cohort test contracts), and `t0_other` skips blackout only when `other_transition` is
   absent and `t0_total < min_k`.
+- For a single pair, the exporter checks both snapshot files and any mapping or Reggie
+  configuration file before and after the DuckDB read. If a file changes, the run stops
+  before writing tables or receipts. Rerun with stable inputs.
 - **Multi-Snapshot Series Suppression (`--series-manifest`):** When exporting multiple `(t0, t_i)`
   cumulative snapshot pairs sharing one baseline `t0_date`, pass `--series-manifest manifest.json`
   to `export_partner_churn.py` so `cross_snapshot_suppression.py` jointly enforces Wave 1C

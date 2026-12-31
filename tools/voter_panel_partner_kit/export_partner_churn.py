@@ -36,7 +36,6 @@ from partner_output import ODCS_API_VERSION as ODCS_API_VERSION
 from partner_output import ODCS_CONTRACT_VERSION as ODCS_CONTRACT_VERSION
 from partner_output import (
     PartnerExportResult,
-    _file_sha256,
     assert_voter_aggregate_pii_clean,
     write_aggregates,
 )
@@ -115,6 +114,7 @@ def export_partner_churn(
     splink_allow_duckdb_fallback: bool = False,
     duckdb_memory_limit: str = DEFAULT_DUCKDB_MEMORY_LIMIT,
     include_nc_temporary_as_active: bool = False,
+    connect: Callable[[str], duckdb.DuckDBPyConnection] | None = None,
 ) -> PartnerExportResult:
     """Compute and suppress one pair of local snapshots."""
     snapshot, emit = _prepare_partner_churn(
@@ -136,6 +136,7 @@ def export_partner_churn(
         splink_allow_duckdb_fallback=splink_allow_duckdb_fallback,
         duckdb_memory_limit=duckdb_memory_limit,
         include_nc_temporary_as_active=include_nc_temporary_as_active,
+        connect=connect,
     )
     plan = compute_leak_proof_suppression(
         snapshot.t1_counts,
@@ -169,6 +170,7 @@ def _prepare_partner_churn(
     splink_allow_duckdb_fallback: bool = False,
     duckdb_memory_limit: str = DEFAULT_DUCKDB_MEMORY_LIMIT,
     include_nc_temporary_as_active: bool = False,
+    connect: Callable[[str], duckdb.DuckDBPyConnection] | None = None,
     input_hashes: tuple[str, str] | None = None,
 ) -> tuple[xsnap.PartnerSnapshotInput, Callable[[SuppressionPlan], PartnerExportResult]]:
     """Keep only the aggregate counts and diagnostics needed after suppression."""
@@ -192,17 +194,33 @@ def _prepare_partner_churn(
 
     p_t0 = validate_local_snapshot_path(snapshot_t0, label="snapshot_t0")
     p_t1 = validate_local_snapshot_path(snapshot_t1, label="snapshot_t1")
+    if any(char in str(path) for path in (p_t0, p_t1) for char in "*?[]"):
+        raise ValueError("Snapshot paths must identify one file without glob characters.")
+
+    # The series runner pins and verifies all files together. For a single pair, bind
+    # receipt hashes to the files read during this DuckDB session, including its mapping.
+    pins = {}
+    if input_hashes is None:
+        paths = {p_t0, p_t1}
+        if mapping is None:
+            if mapping_file is not None:
+                mapping_file = validate_local_snapshot_path(mapping_file, label="mapping_file")
+                paths.add(mapping_file)
+            if reggie_config_file is not None:
+                reggie_config_file = validate_local_snapshot_path(
+                    reggie_config_file, label="reggie_config"
+                )
+                paths.add(reggie_config_file)
+        pins = {path: xsnap.fingerprint_input(path) for path in paths}
+        input_hashes = pins[p_t0].sha256, pins[p_t1].sha256
+    raw_hashes = {f"t0_{p_t0.name}": input_hashes[0], f"t1_{p_t1.name}": input_hashes[1]}
+
     col_map = mapping or load_column_mapping(
         preset=preset,
         mapping_file=mapping_file,
         reggie_config_file=reggie_config_file,
         include_nc_temporary_as_active=include_nc_temporary_as_active,
     )
-
-    if any(char in str(path) for path in (p_t0, p_t1) for char in "*?[]"):
-        raise ValueError("Snapshot paths must identify one file without glob characters.")
-    hashes = input_hashes or (_file_sha256(p_t0), _file_sha256(p_t1))
-    raw_hashes = {f"t0_{p_t0.name}": hashes[0], f"t1_{p_t1.name}": hashes[1]}
 
     t0_year = int(t0_date[:4])
     t1_year = int(t1_date[:4])
@@ -211,7 +229,7 @@ def _prepare_partner_churn(
     pairs_sql = diagnostics.paired_snapshots_sql(use_probabilistic)
 
     with tempfile.TemporaryDirectory(prefix="partner_kit_duckdb_") as duckdb_tmp_dir:
-        con = duckdb.connect(":memory:")
+        con = (connect or duckdb.connect)(":memory:")
         try:
             con.execute(f"SET temp_directory = {_sql_literal(duckdb_tmp_dir)}")
             con.execute(f"SET memory_limit = {_sql_literal(mem_limit)}")
@@ -542,6 +560,9 @@ def _prepare_partner_churn(
             subgroups = diagnostics.collect_subgroups(con, pairs_sql, emit_race=emit_race)
         finally:
             con.close()
+
+    if pins:
+        xsnap.verify_inputs_unchanged(pins)
 
     def emit(plan: SuppressionPlan) -> PartnerExportResult:
         linkage_receipt = diagnostics.build_receipt(

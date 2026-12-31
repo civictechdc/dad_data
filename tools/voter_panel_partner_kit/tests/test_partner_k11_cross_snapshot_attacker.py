@@ -900,3 +900,39 @@ def test_series_refuses_same_size_changes_before_any_output(tmp_path: Path, chan
             planner=replace_after_plan,
         )
     assert not list(tmp_path.glob("out_*"))
+
+
+@pytest.mark.parametrize("changed", ["baseline.csv", "last.csv", "mapping.json"])
+def test_single_pair_refuses_input_change_during_duckdb_read(tmp_path: Path, changed: str) -> None:
+    import os
+
+    import duckdb
+
+    _make_unchanged_series(tmp_path)
+    mapping = tmp_path / "mapping.json"
+    mapping.write_text('{"status":"registration_status"}', encoding="utf-8")
+    output = tmp_path / "out"
+
+    def connect(database: str):
+        connection = duckdb.connect(database)
+        target = tmp_path / changed
+        stat = target.stat()
+        before = target.read_bytes()
+        after = before.swapcase() if target == mapping else before.replace(b"V0,", b"Z0,", 1)
+        assert before != after and len(before) == len(after)
+        target.write_bytes(after)
+        os.utime(target, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+        return connection
+
+    with pytest.raises(ValueError, match="input changed"):
+        kit.export_partner_churn(
+            tmp_path / "baseline.csv",
+            tmp_path / "last.csv",
+            output,
+            state_abbr="UT",
+            t0_date="2025-01-01",
+            t1_date="2025-03-01",
+            mapping_file=mapping,
+            connect=connect,
+        )
+    assert not output.exists()

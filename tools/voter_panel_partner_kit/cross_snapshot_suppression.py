@@ -807,14 +807,24 @@ def _identity(stat: os.stat_result) -> tuple[int, int, int, int, int]:
     return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
 
 
-def _fingerprint(path: Path) -> _InputPin:
+def fingerprint_input(path: Path) -> _InputPin:
     """Pin the opened file and reject changes during the digest read."""
     with path.open("rb") as stream:
         before = _identity(os.fstat(stream.fileno()))
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
         if before != _identity(os.fstat(stream.fileno())) or before != _identity(path.stat()):
-            raise ValueError("Series input changed while hashing.")
+            raise ValueError("Partner input changed while hashing.")
     return _InputPin(before, digest)
+
+
+def verify_inputs_unchanged(pins: Mapping[Path, _InputPin]) -> None:
+    """Reject a changed, replaced or missing input before writing any output."""
+    try:
+        changed = any(fingerprint_input(path) != pin for path, pin in pins.items())
+    except OSError as exc:
+        raise ValueError("Partner input changed or became unavailable before export.") from exc
+    if changed:
+        raise ValueError("Partner input changed during processing. No outputs were written.")
 
 
 def run_series_from_manifest(
@@ -826,7 +836,7 @@ def run_series_from_manifest(
 ) -> list[Any]:
     """Plan and publish the same in-memory aggregates for an offline snapshot series."""
     mpath = validate_local_snapshot_path(manifest_path, label="series_manifest")
-    pins = {mpath: _fingerprint(mpath)}
+    pins = {mpath: fingerprint_input(mpath)}
     manifest = json.loads(mpath.read_text(encoding="utf-8"))
     if not isinstance(manifest, dict):
         raise ValueError("Series manifest root must be a JSON object.")
@@ -877,7 +887,7 @@ def run_series_from_manifest(
     entries.sort(key=lambda e: e[0])
 
     paths.update(path for _, path, _ in entries)
-    pins.update({path: _fingerprint(path) for path in paths - pins.keys()})
+    pins.update({path: fingerprint_input(path) for path in paths - pins.keys()})
     prepared: list[tuple[PartnerSnapshotInput, Callable[..., Any]]] = []
     for t1_d, p_t1, out_dir in entries:
         prepared.append(
@@ -896,12 +906,7 @@ def run_series_from_manifest(
         min_k=min_cell_k,
     )
     # Check the entire series before the first write, including the last snapshot.
-    try:
-        changed = any(_fingerprint(path) != pin for path, pin in pins.items())
-    except OSError as exc:
-        raise ValueError("Series input changed or became unavailable before export.") from exc
-    if changed:
-        raise ValueError("Series input changed during suppression. No outputs were written.")
+    verify_inputs_unchanged(pins)
     return [emit(plan) for (_, emit), plan in zip(prepared, plans, strict=True)]
 
 
