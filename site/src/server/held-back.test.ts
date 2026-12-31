@@ -460,7 +460,8 @@ test('An unusual number that nothing contradicts is told and still used', async 
     const offices = [...store.officesByStateYear].filter(([key]) => key.startsWith(`${year}:`)).flatMap(([, list]) => list);
     for (const office of offices) {
       for (const u of ofOffice(all, office)) {
-        assert.ok(!office.held.has(kindOf(u.count)), `${office.surveyRow} ${u.count} has both marks`);
+        if (u.count === null) assert.ok(u.question && u.why, 'a separately reviewed question needs its explanation');
+        else assert.ok(!office.held.has(kindOf(u.count)), `${office.surveyRow} ${u.count} has both marks`);
         assert.ok(u.why || u.number > 2 * u.others!.highest || 2 * u.number < u.others!.lowest, office.surveyRow);
         told += 1;
       }

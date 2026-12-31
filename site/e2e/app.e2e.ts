@@ -720,3 +720,37 @@ test('E2E 17: Excluding Ohio recalculates the address-check comparison and keeps
     assert.equal(await lead.innerText(), initial);
   });
 });
+
+test('A county keeps its filed counts and explains unusual numbers at phone widths', async () => {
+  await withCleanPage(async (page) => {
+    for (const [width, path, words] of [
+      [320, '/places/mt/30047', 'The office reported 46,105 notices'],
+      [390, '/places/ca/06037', 'The office reported 1,197 drop boxes'],
+    ] as const) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.goto(`${BASE_URL}${path}`, { waitUntil: 'domcontentloaded' });
+      const box = page.locator('main details', { hasText: words });
+      const summary = box.locator('summary');
+      await summary.waitFor({ timeout: 15_000 });
+      assert.match(await summary.innerText(), /Unusual, not proven wrong/);
+      await summary.press('Enter');
+      const text = await box.innerText();
+      assert.equal(text.split(words).length, 2);
+      assert.doesNotMatch(text, /Inconsistent|What we changed/);
+      assert.deepEqual(await box.evaluateAll(([el]) => [el!.scrollWidth <= el!.clientWidth, document.documentElement.scrollWidth <= innerWidth]), [true, true]);
+    }
+  });
+});
+
+test('A state keeps its office notes when a different measure is computed in the browser', async () => {
+  await withCleanPage(async (page) => {
+    // A non-default measure makes the static site use the browser's copy of the survey data.
+    await page.goto(`${BASE_URL}/places/mt/?year=2024&measure=purge_rate`, { waitUntil: 'domcontentloaded' });
+    const box = page.locator('main details', { hasText: 'The office reported 46,105 notices' });
+    const summary = box.locator('summary');
+    await summary.waitFor({ timeout: 30_000 });
+    assert.match(await summary.innerText(), /Unusual, not proven wrong/);
+    await summary.click();
+    assert.equal(await box.locator('a[href="/places/mt/30047?year=2024"]').innerText(), 'Lake County');
+  });
+});

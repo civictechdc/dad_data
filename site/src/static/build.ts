@@ -23,6 +23,7 @@ import { loadUnusual } from '../server/unusual-numbers.js';
 import { getDdkCatalog, loadedTables } from '../server/ddk-client.js';
 import type { SearchIndex } from '../server/search.js';
 import { catalogFile, fits, savedAnswer, tableFile, type SavedTable } from './files.js';
+import { placeNotes, type PlaceNotes } from './place-notes.js';
 import { packYears, pastYearsFile } from './past-years.js';
 
 const OUT = path.resolve('dist/site');
@@ -71,6 +72,7 @@ interface Page {
   path: string;
   title: string;
   description?: string;
+  notes?: string;
 }
 
 const escapeHtml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -107,6 +109,7 @@ function pageHtml(shell: string, page: Page, address: string): string {
       .replace(/(name="description"\s+content=")[^"]*/, (_, start) => start + text)
       .replace(/(property="og:description"\s+content=")[^"]*/, (_, start) => start + text);
   }
+  if (page.notes) html = html.replace('</noscript>', () => page.notes + '</noscript>');
   return html;
 }
 
@@ -219,14 +222,14 @@ async function saveAnswers(): Promise<Page[]> {
     };
     const state = await savePlace<StateDetailResponse>(`/api/places/state/${abbr}`);
     await save(`/api/places/state/${abbr}/vcus`);
-    pages.push({ path: `/places/${abbr}`, title: state.stateName, description: state.summarySentence });
+    pages.push({ path: `/places/${abbr}`, title: state.stateName, description: state.summarySentence, notes: placeNotes(state) });
     for (const c of state.countyGrid) {
-      const county = await savePlace<{ year: number; summarySentence: string }>(`/api/places/county/${c.fips}`);
-      pages.push({ path: `/places/${abbr}/${c.fips}`, title: `${c.countyName}, ${stateAbbr}`, description: county.summarySentence });
+      const county = await savePlace<PlaceNotes & { summarySentence: string }>(`/api/places/county/${c.fips}`);
+      pages.push({ path: `/places/${abbr}/${c.fips}`, title: `${c.countyName}, ${stateAbbr}`, description: county.summarySentence, notes: placeNotes(county) });
     }
     for (const t of (index.vcus ?? []).filter((v) => v.stateAbbr === stateAbbr)) {
-      const town = await savePlace<{ year: number; summarySentence: string }>(`/api/places/town/${t.geoId}`);
-      pages.push({ path: townPath(t.stateAbbr, t.geoId), title: `${t.name}, ${t.stateAbbr}`, description: town.summarySentence });
+      const town = await savePlace<PlaceNotes & { summarySentence: string }>(`/api/places/town/${t.geoId}`);
+      pages.push({ path: townPath(t.stateAbbr, t.geoId), title: `${t.name}, ${t.stateAbbr}`, description: town.summarySentence, notes: placeNotes(town) });
     }
     await savePastYears(opensWith, map.availableYears);
   }

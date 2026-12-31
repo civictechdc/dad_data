@@ -3,6 +3,7 @@
 // The comments are the public table survey_office_comments, which also says which numbers each one is about.
 
 import { cleanNumeric, str } from './analytics.js';
+import { doubtfulForYear } from './doubtful-numbers.js';
 import { covers } from './errata-match.js';
 import { columnsBehind, type HeldCount } from './held-back.js';
 import { officeRow, type Office } from './offices.js';
@@ -35,7 +36,7 @@ export async function loadComments(year: number): Promise<Map<string, Comment[]>
   const unusual = await loadOptionalParquetTable('survey-unusual-numbers', ['eavs_row_id', 'question'], { year });
   const rows = await loadOptionalParquetTable('survey-office-comments', COLUMNS, {
     year,
-    only: { name: 'next to a marked or unusual number', needs: ['eavs_row_id', 'numbers', 'numbers_marked'], keeps: isNeeded(unusual) },
+    only: { name: 'next to a marked or unusual number', needs: ['eavs_row_id', 'numbers', 'numbers_marked'], keeps: isNeeded([...unusual, ...doubtfulForYear(year)]) },
   });
   const last = read.get(rows);
   if (last) return last;

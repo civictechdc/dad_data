@@ -1,5 +1,4 @@
-// Survey numbers that are far from the same office's other surveys, where nothing shows that they are wrong. A page
-// says so and keeps using them. The list is the public table survey_unusual_numbers.
+// Combine survey comparisons and individual reviews for place pages. Unusual counts stay in rates.
 
 import { countyPath, townPath } from '../places.js';
 import { UNUSUAL } from '../inconsistent.js';
@@ -7,6 +6,9 @@ import { cleanNumeric, str } from './analytics.js';
 import { blankedNumbers } from './blanked-numbers.js';
 import { evidenceSignal, plainEvidence, possibleExplanations, type CorroborationAnchor } from './epistemic-signals.js';
 import { COUNT_OF, label, SITE_QUESTIONS, type Row } from './changed-numbers.js';
+import { loadDoubtful, mergeDoubtful } from './doubtful-numbers.js';
+import { surveyColumnWords } from './errata-text.js';
+import { capitalize } from './narrative.js';
 import { comparedFiles } from './compared.js';
 import { MEASURE_SPECS, type CoreStore, type CountyYearRecord } from './core-store.js';
 import { commentsForAsked } from './office-comments.js';
@@ -17,11 +19,9 @@ import { inSentence } from './place-words.js';
 import { loadCorrections, loadOptionalParquetTable } from './sources.js';
 import type { ComparedFile, InconsistentNumber, StateMeasureCompare, UnusualNumbers, VcuJurisdictionRow } from './types.js';
 
-interface Unusual {
-  count: Count;
+// A question without a site count can be explained without flagging a related total or rate.
+type Unusual = ({ count: Count; question?: 'remov_death' } | { count: null; question: string }) & {
   number: number;
-  /** A separately checked part of the total number taken off the voter list. */
-  question?: 'remov_death';
   comparison?: string;
   anchor?: CorroborationAnchor;
   /** The office's other surveys. Missing for a number that is here only for another reason. */
@@ -44,15 +44,16 @@ const filed = new WeakMap<Row[], Map<string, Unusual[]>>();
 const RANGE = /The office's \d+ other surveys with a usable number have [\d,]+(?: to [\d,]+)?\.\s*/;
 
 export async function loadUnusual(year: number): Promise<Map<string, Unusual[]>> {
-  const rows = await loadOptionalParquetTable('survey-unusual-numbers', [...BASE_COLUMNS, ...OPTIONAL],
+  const published = await loadOptionalParquetTable('survey-unusual-numbers', [...BASE_COLUMNS, ...OPTIONAL],
     { questions: UNUSUAL_QUESTIONS, year, optionalColumns: [...OPTIONAL] });
-  const cached = filed.get(rows);
+  const cached = filed.get(published);
   if (cached) return cached;
+  const rows = mergeDoubtful(published, await loadDoubtful(year));
   const deaths = rows.some((row) => row.question === 'remov_death')
     ? await loadOptionalParquetTable('timeseries', ['Year', 'eavs_row_id', 'State_Abbr', 'FIPSCode', 'Jurisdiction_Name', 'remov_death'], { year })
     : [];
   const result = indexUnusual(rows, deaths, deaths.length ? loadCorrections() : []);
-  filed.set(rows, result);
+  filed.set(published, result);
   return result;
 }
 
@@ -63,9 +64,10 @@ export function indexUnusual(rows: Row[], deathRows: Row[] = [], corrections: Ro
   const byOffice = new Map<string, Unusual[]>();
   for (const r of rows) {
     const death = r.question === 'remov_death';
-    const count = death ? 'removed' : COUNT_OF.get(str(r.question));
+    // A review can explicitly cover a part even when the total was left blank (Medina County, 2006).
+    const count = death && r.reason !== 'checked_one_by_one' ? 'removed' : COUNT_OF.get(str(r.question));
     const number = cleanNumeric(r.number);
-    if (!count || number === null) continue;
+    if (number === null || (!count && (r.reason !== 'checked_one_by_one' || !surveyColumnWords(str(r.question))))) continue;
     if (death && (r.level !== 'office' || deaths.get(officeRow(r)) !== number ||
       blanked.inTotal(Number(r.Year), str(r.place_id)).size || blanked.inTotal(Number(r.Year), str(r.State_Abbr)).size)) continue;
     const signal = evidenceSignal(r);
@@ -75,8 +77,8 @@ export function indexUnusual(rows: Row[], deathRows: Row[] = [], corrections: Ro
     const others = lowest !== null && highest !== null && lowest <= highest && surveys ? { lowest, highest, surveys } : null;
     const evidence = others ? str(r.evidence).replace(RANGE, '') : str(r.evidence);
     const found: Unusual = {
-      count, number,
-      ...(death && { question: 'remov_death' }),
+      ...(count ? { count, ...(death && { question: 'remov_death' as const }) } : { count: null, question: str(r.question) }),
+      number,
       comparison: signal?.label,
       anchor: signal?.anchor,
       others,
@@ -91,9 +93,12 @@ export function indexUnusual(rows: Row[], deathRows: Row[] = [], corrections: Ro
   return byOffice;
 }
 
-const explanationOf = (found: Unusual[]) => [...new Set(found.flatMap((u) => possibleExplanations(u.question ?? u.count, u.anchor)))];
-const nameOf = (u: Unusual) => u.question === 'remov_death' ? 'Voters taken off the list after they died' : label(u.count);
-const countsOf = (found: Unusual[]) => [...new Set(found.flatMap((u) => u.question ? [] : [u.count]))];
+const explanationOf = (found: Unusual[]) => [...new Set(found.flatMap((u) => possibleExplanations(u.question ?? u.count!, u.anchor)))];
+function nameOf(u: Unusual): string {
+  if (u.question === 'remov_death') return 'Voters taken off the list after they died';
+  return u.count === null ? capitalize(surveyColumnWords(u.question)!) : label(u.count);
+}
+const countsOf = (found: Unusual[]) => [...new Set(found.flatMap((u) => u.count && !u.question ? [u.count] : []))];
 
 const QUIET = UNUSUAL.toLowerCase();
 
@@ -123,7 +128,7 @@ export const usesUnusualMeasure = (found: readonly Unusual[], key: string) =>
 export async function placesWithUnusual(store: CoreStore, level: 'county' | 'state' | 'town', key: string, year: number): Promise<Set<string>> {
   const all = await loadUnusual(year);
   const uses = (found: Unusual[]) => usesUnusualMeasure(found, key);
-  if (level === 'state') return new Set([...store.statesByAbbr.keys()].filter((abbr) => uses((all.get(stateRow(abbr)) ?? []).filter((u) => !wrongInState(year, abbr).has(kindOf(u.count))))));
+  if (level === 'state') return new Set([...store.statesByAbbr.keys()].filter((abbr) => uses((all.get(stateRow(abbr)) ?? []).filter((u) => u.count !== null && !wrongInState(year, abbr).has(kindOf(u.count))))));
   if (level === 'town') {
     const towns = [...store.statesByAbbr.keys()].flatMap((abbr) => store.vcuByStateYear.get(`${year}:${abbr}`) ?? []);
     return new Set(towns.filter((t) => store.officeOfTown.has(t) && uses(ofOffice(all, store.officeOfTown.get(t)!))).map((t) => t.canonicalGeoId));
@@ -154,7 +159,9 @@ const say = (n: number) => n.toLocaleString('en-US');
  * have been marked as inconsistent since. Then only that mark counts.
  */
 export const ofOffice = (all: Map<string, Unusual[]>, office: Office) =>
-  (all.get(office.surveyRow) ?? []).filter((u) => (u.question === 'remov_death' || office[u.count] === u.number) && !office.held.has(kindOf(u.count)) && !office.official.has(kindOf(u.count)));
+  (all.get(office.surveyRow) ?? []).filter((u) => u.count === null || (
+    (u.question === 'remov_death' || office[u.count] === u.number) && !office.held.has(kindOf(u.count)) && !office.official.has(kindOf(u.count))
+  ));
 
 /** The office's number in each of its other surveys, leaving out those that are marked as inconsistent. */
 function otherYears(store: CoreStore, office: Office, count: Count, path: string): NonNullable<InconsistentNumber['years']> {
@@ -185,7 +192,7 @@ export function describe(found: Unusual[], name: string, files: ComparedFile[] =
       label: nameOf(u),
       comparison: u.comparison,
       filed: say(u.number),
-      ...(yearsOf && !u.question && { years: yearsOf(u.count) }),
+      ...(yearsOf && u.count && !u.question && { years: yearsOf(u.count) }),
       ...(u.others && { range: { value: rangeOf(u.others), surveys: smallNumber(u.others.surveys) } }),
       others: u.others
         ? [{ label: `In its ${u.others.surveys} other surveys`, value: rangeOf(u.others) }]
@@ -232,7 +239,7 @@ const COLUMN_OF: Partial<Record<Count, string>> = { ...OFFICE_COLUMNS, ...CHECK_
 /** Adds what the offices wrote about their unusual numbers. */
 async function withComments(told: UnusualNumbers | null, all: Map<string, Unusual[]>, offices: readonly Office[], year: number): Promise<UnusualNumbers | null> {
   if (!told) return null;
-  const asked = offices.map((office) => ({ office, columns: ofOffice(all, office).flatMap((u) => u.question ?? COLUMN_OF[u.count] ?? []) }));
+  const asked = offices.map((office) => ({ office, columns: ofOffice(all, office).flatMap((u) => u.question ?? COLUMN_OF[u.count!] ?? []) }));
   const comments = await commentsForAsked(asked, year, offices.length === 1);
   return comments.length ? { ...told, comments } : told;
 }
@@ -267,7 +274,7 @@ export async function unusualInState(store: CoreStore, stateAbbr: string, stateN
   const wrong = wrongInState(year, stateAbbr);
   const offices = store.officesByStateYear.get(`${year}:${stateAbbr}`) ?? [];
   const files = comparedFiles(store.catalog, year, [], '', offices);
-  const own = (all.get(stateRow(stateAbbr)) ?? []).filter((u) => !wrong.has(kindOf(u.count)));
+  const own = (all.get(stateRow(stateAbbr)) ?? []).filter((u) => u.count === null || !wrong.has(kindOf(u.count)));
   return {
     offices: describeOffices(all, offices, stateName, files, pathOf),
     total: describe(own, `the offices in ${stateName} together`, files),

@@ -7,6 +7,7 @@ export { mockStore } from '../mock-storage.js';
 export { FEED_REGISTRY } from '../poller.js';
 export { getDdkCatalog, loadOptionalParquetTable, loadParquetTable } from './ddk-client.js';
 
+export const loadDoubtfulRows = () => loadCsvFile('doubtful_numbers.csv');
 export const loadErrata = () => loadCsvFile('upstream_errata.csv');
 /** Survey numbers that are left out, one line per place. */
 export const loadCorrections = () => loadCsvFile('corrections.csv');
