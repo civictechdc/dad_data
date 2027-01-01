@@ -36,7 +36,7 @@
         {"name": "remov_moved", "logicalType": "number", "physicalType": "Float64", "description": "Voters taken off the list for moving away, as filed."},
         {"name": "remov_death", "logicalType": "number", "physicalType": "Float64", "description": "Voters taken off the list after a death, as filed."},
         {"name": "remov_convic", "logicalType": "number", "physicalType": "Float64", "description": "Voters taken off the list for a felony conviction, as filed."},
-        {"name": "remov_novote", "logicalType": "number", "physicalType": "Float64", "description": "Voters taken off the list for not voting, as filed."},
+        {"name": "remov_novote", "logicalType": "number", "physicalType": "Float64", "description": "Voters taken off the list after they didn't answer a notice and didn't vote, as filed. In 2006 the survey asked only about not voting."},
         {"name": "confnotc_tot", "logicalType": "number", "physicalType": "Float64", "description": "Notices sent to confirm an address, as filed."},
         {"name": "confnotc_udeliv", "logicalType": "number", "physicalType": "Float64", "description": "Notices that came back undelivered, as filed."},
         {"name": "confnotc_unret", "logicalType": "number", "physicalType": "Float64", "description": "Notices that were never answered, as filed."},

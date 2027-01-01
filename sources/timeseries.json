@@ -193,7 +193,7 @@
         {"name": "remov_moved", "logicalType": "integer", "physicalType": "Int64", "description": "Voters taken off because they moved out of the office's area."},
         {"name": "remov_death", "logicalType": "integer", "physicalType": "Int64", "description": "Voters taken off because they died."},
         {"name": "remov_convic", "logicalType": "integer", "physicalType": "Int64", "description": "Voters taken off because of a criminal conviction or time in jail that bars voting under state law."},
-        {"name": "remov_novote", "logicalType": "integer", "physicalType": "Int64", "description": "Voters taken off because they didn't answer a confirmation notice and then didn't vote in the two most recent federal elections."},
+        {"name": "remov_novote", "logicalType": "integer", "physicalType": "Int64", "description": "Voters taken off because they didn't answer a confirmation notice and then didn't vote in the two most recent federal elections. In 2006 the survey asked only about not voting in two federal elections in a row."},
         {"name": "remov_incomp", "logicalType": "integer", "physicalType": "Int64", "description": "Voters taken off because they were declared incompetent to vote under state law."},
         {"name": "remov_voterreq", "logicalType": "integer", "physicalType": "Int64", "description": "Voters taken off because they asked, for a reason not listed here."},
         {"name": "remov_duplicate", "logicalType": "integer", "physicalType": "Int64", "description": "Records taken off because they were duplicates. From 2024 on."},

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { loadErrata } from './sources.js';
+import { loadDoubtfulRows, loadErrata } from './sources.js';
 import { plainErratum, withBasis } from './errata-text.js';
 
 const said = loadErrata().map((e) => plainErratum(e.evidence_summary || e.pipeline_handling || ''));
@@ -31,4 +31,15 @@ test('A mark that rests on a judgment call says so', () => {
   assert.match(withBasis('Far below its usual.', { basis: 'judgment' }), /^Far below its usual\. This is our judgment call/);
   assert.equal(withBasis('More ballots than voters.', { basis: 'contradiction' }), 'More ballots than voters.');
   assert.equal(withBasis('From a list without the column.', {}), 'From a list without the column.');
+});
+
+test('No text says that voters were taken off a list just for not voting, where the survey also asks about an unanswered notice', () => {
+  const texts = [
+    ...loadErrata().map((e) => ({ id: e.erratum_id, years: e.years, text: e.evidence_summary })),
+    ...loadDoubtfulRows().map((d) => ({ id: `${d.eavs_row_id || d.State_Abbr} ${d.question}`, years: d.Year, text: d.unusual })),
+  ];
+  // In 2006 the survey asked only about "failure to vote in two consecutive Federal general elections".
+  const banned = /for not voting|not having voted|because they didn't vote|voters who didn't vote/i;
+  const wrong = texts.filter((t) => t.years?.trim() !== '2006' && banned.test(t.text ?? ''));
+  assert.deepEqual(wrong.map((t) => t.id), []);
 });

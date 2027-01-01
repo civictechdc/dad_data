@@ -228,7 +228,7 @@ export function stateUnusualSensitivity(
     withoutFormatted !== null
       ? `Without ${namesText}, the rest of the state is ${withoutFormatted} (${cleanCmp.label.toLowerCase()}).`
       : `Without ${namesText}, too few voters remain to keep a statewide comparison.`;
-  const note = `This statewide rate depends on an unusual reported count from ${namesText}. ${detail} We show the filed total so you can examine it, and withhold the "${line.statusLabel}" badge. See why.`;
+  const note = `This statewide rate depends on an unusual reported count from ${namesText}. ${detail} So we show the state's rate as filed, but don't call it ${line.statusLabel.toLowerCase()}. See why.`;
   return {
     flips: true,
     flaggedNames,

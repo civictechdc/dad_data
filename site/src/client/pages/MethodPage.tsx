@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { ApiLink } from '../components/ApiLink';
+import { newerExplanations } from '../components/Inconsistent';
 import { IS_STATIC } from '../transport';
 import { ErrorState, LoadingState, UnknownsBox } from '../components/UiPrimitives';
 import { SortableTable } from '../components/SortableTable';
@@ -89,6 +90,7 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
   ];
 
   const test = data.checkTest;
+  const example = data.example;
   const own = data.stateFiles;
   const judged = data.errata.filter((e) => e.basis === 'judgment').length;
   const listed = new Map(data.datasets.map((d) => [d.alias, d.rows]));
@@ -111,7 +113,7 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
     {
       name: UNUSUAL,
       table: 'survey-unusual-numbers',
-      body: "The number is far outside what the office usually reports, rests on an office estimate, differs sharply from another record, or has parts that do not balance with its total, where we cannot yet tell which figure is wrong. It can be real (a new law, a one-time list cleanup, or the 2020 pandemic) or a reporting error. We keep the reported rate visible with a note beside it so you can examine it, do not badge it as standing out, and leave it out when selecting findings, featured rankings, or peer benchmarks.",
+      body: "Most of these numbers are at least 5 times above or below what the office usually reports, or are a 0 where we would expect a number. Others rest on an office's estimate, differ sharply from another record, or are parts that don't add up to their total. We can't tell yet which number is wrong, or whether any is wrong. It can be real: a new law, a one-time cleanup of the voter list, or the 2020 pandemic. We still show the rate, with a note beside it. We don't call it higher or lower than most, and we leave it out of findings, rankings and the numbers we compare other places with.",
     },
   ];
 
@@ -162,15 +164,22 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
           <p className="eyebrow m-0 mb-2">How we know</p>
           <h1 className="font-serif text-[clamp(32px,4.5vw,48px)] font-semibold m-0 mb-4">How do we know?</h1>
           <p className="text-[18px] text-[var(--ink-soft)] m-0 max-w-[70ch] leading-relaxed">
-            Here is a concrete example of how our checks work. In 2024, the federal survey listed{' '}
-            <strong className="text-[var(--ink)]">2,269</strong> rejected mail ballots for El Dorado County, California,
-            while California’s official state file listed <strong className="text-[var(--ink)]">864</strong>. We show the
-            official 864 in our rates, keep the federal 2,269 visible with the conflict explained, and never silently drop a
-            record.
+            {example && (
+              <>
+                Here is one example of what we check. In {example.year}, the federal survey listed{' '}
+                <strong className="text-[var(--ink)]">{n(example.filed)}</strong> rejected mail ballots for{' '}
+                <Link to={example.path} className="text-[var(--blue)] underline">
+                  {example.place}
+                </Link>
+                . The state’s own file listed{' '}
+                <strong className="text-[var(--ink)]">{n(example.official)}</strong>. We use the state’s number in our rates. The
+                survey’s number stays on the county’s page, with a mark and the reason.{' '}
+              </>
+            )}
             {introChecked !== null && introReversed !== null && (
               <>
-                {' '}Checking <strong className="text-[var(--ink)]">{n(introChecked)}</strong> survey figures against state files also
-                led us to reverse <strong className="text-[var(--ink)]">{n(introReversed)}</strong> of our own earlier marks where the local
+                We compared <strong className="text-[var(--ink)]">{n(introChecked)}</strong> survey numbers with state files. That also
+                made us take back <strong className="text-[var(--ink)]">{n(introReversed)}</strong> of our own marks, because the
                 office’s number held up.
               </>
             )}
@@ -178,7 +187,7 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
           <p className="text-[16px] text-[var(--ink-soft)] m-0 mt-3 max-w-[70ch] leading-relaxed">
             We don't rank findings by the most shocking number. A finding moves up when it stands out in more comparisons,
             and it is left out when the records behind it are thin, documented as inconsistent, or marked as unusual.
-            {test && ` In a dated synthetic-check test on ${longDate(test.date)} (testing our check rules, not current-release accuracy), our checks caught ${test.caught} of ${test.planted} planted mistakes.`}
+            {test && ` To test our checks, we put ${test.planted} made-up mistakes into a copy of the survey on ${longDate(test.date)}. The checks caught ${test.caught}. That says how good the checks are, not how many mistakes are left on this site.`}
           </p>
         </header>
 
@@ -242,10 +251,7 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
                 )}
                 {k.table === 'survey-unusual-numbers' && postRelease && postRelease.count > 0 && (
                   <p className="text-[13px] text-[var(--ink-soft)] m-0 mt-2">
-                    <span className="inline-block font-mono-data text-[12px] bg-[var(--paper-sunk)] border border-[var(--line)] rounded px-1.5 py-0.5 mr-2 text-[var(--ink)]">
-                      Post-release manual reviews · {longDate(postRelease.updatedDate)}
-                    </span>
-                    {n(postRelease.count)} {postRelease.count === 1 ? 'review' : 'reviews'} added after the published release table:{' '}
+                    {newerExplanations(postRelease.count)}:{' '}
                     <a href={postRelease.jsonPath} className="text-[var(--blue)] underline inline-flex items-center py-1 px-1">
                       JSON
                     </a>
