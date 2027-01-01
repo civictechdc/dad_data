@@ -324,3 +324,78 @@ def test_scan_remaining_pdf_pages_timeout_and_nonzero_exit_fail_closed(
         assert "exit 2" in str(exc)
     else:
         raise AssertionError("Expected RuntimeError on non-zero pdftotext exit")
+
+
+@pytest.mark.parametrize(
+    "marker", ["SSN", "DOB", "Residential Address", "Voter Reg No", "Voter Registration #", "Email"]
+)
+def test_page_five_headers_block_native_and_ocr_output(tmp_path: Path, marker: str) -> None:
+    from r2_silver_intake.intake.adapters.pdf_ocr import detect_ocr_pii_markers
+
+    clean = ["Official 2024 precinct canvass report with aggregate results", "Total    200"]
+    pages = [clean] * 4 + [[marker]]
+    pdf = _write_minimal_text_pdf(pages, tmp_path / "canvass.pdf")
+    assert detect_ocr_pii_markers(["\n".join(lines) for lines in pages])
+    for cap in (4, 5):
+        result = extract_pdf_document(pdf, source_r2_key="raw/canvass.pdf", max_pages=cap)
+        assert result.pii_flagged
+        assert result.summary["title_preview"] == ""
+        assert result.summary["detected_years_json"] == "[]"
+        assert result.table_rows == []
+
+
+def _poppler_stub(path: Path, body: str) -> None:
+    path.write_text("#!/bin/sh\n" + body + "\n", encoding="utf-8")
+    path.chmod(0o700)
+
+
+def test_unavailable_pdftotext_cannot_clear_tail(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pdf = _write_minimal_text_pdf([["Report"], ["DOB"]], tmp_path / "report.pdf")
+    monkeypatch.setenv("PATH", str(tmp_path))
+    with pytest.raises(RuntimeError, match="pdftotext"):
+        _scan_remaining_pdf_pages_for_pii(pdf, first_page=2)
+    with pytest.raises(RuntimeError, match="pdftotext"):
+        extract_pdf_document(pdf, source_r2_key="raw/report.pdf")
+
+
+@pytest.mark.parametrize("info", [None, "echo 'Pages: 1'; exit 1", "echo 'Unreadable'"])
+def test_pdfinfo_cannot_silently_hide_appendix(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, info: str | None
+) -> None:
+    pdf = _write_minimal_text_pdf([["Report"], ["DOB"]], tmp_path / "report.pdf")
+    monkeypatch.setenv("PATH", str(tmp_path))
+    if info is not None:
+        _poppler_stub(tmp_path / "pdfinfo", info)
+    _poppler_stub(tmp_path / "pdftotext", r"printf 'Totals    42\f'")
+    with pytest.raises(RuntimeError, match="pdfinfo"):
+        extract_pdf_document(pdf, source_r2_key="raw/report.pdf", max_pages=1)
+
+
+def test_garbled_fifth_page_suppresses_native_rows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pdf = _write_minimal_text_pdf([["Report"]] * 5, tmp_path / "report.pdf")
+    monkeypatch.setenv("PATH", str(tmp_path))
+    _poppler_stub(tmp_path / "pdfinfo", "echo 'Pages: 5'")
+    clean = "Official canvass " * 100 + r"\nTotal   100\f"
+    _poppler_stub(tmp_path / "pdftotext", "printf '" + clean * 4 + r"\001\002\003bad\f'")
+    result = extract_pdf_document(pdf, source_r2_key="raw/report.pdf")
+    assert result.summary["extracted_pages"] == 5
+    assert result.needs_ocr and not result.pii_flagged
+    assert result.table_rows == []
+
+
+@pytest.mark.parametrize("cap", [1, 2])
+def test_successful_exit_with_incomplete_text_cannot_clear_pdf(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cap: int
+) -> None:
+    pdf = _write_minimal_text_pdf([["Report"], ["SSN"]], tmp_path / "report.pdf")
+    monkeypatch.setenv("PATH", str(tmp_path))
+    _poppler_stub(tmp_path / "pdfinfo", "echo 'Pages: 2'")
+    _poppler_stub(
+        tmp_path / "pdftotext", r"""if [ "$1" = "-layout" ]; then printf 'Totals    42\f'; fi"""
+    )
+    with pytest.raises(RuntimeError, match="pdftotext .* of .* pages"):
+        extract_pdf_document(pdf, source_r2_key="raw/report.pdf", max_pages=cap)

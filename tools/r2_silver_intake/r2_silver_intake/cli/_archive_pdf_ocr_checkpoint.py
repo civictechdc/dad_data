@@ -238,6 +238,7 @@ def load_archive_resume_state(
     )
     prev_sum_path = sum_pq if (sum_pq.is_file() and receipt_matches) else None
     prev_tbl_path = tbl_pq if (tbl_pq.is_file() and receipt_matches) else None
+    previous_summary_keys: set[str] = set()
     if prev_sum_path is not None:
         pf = pq.ParquetFile(prev_sum_path)
         cols = ["source_r2_key", "source_sha256", "needs_ocr"]
@@ -249,7 +250,10 @@ def load_archive_resume_state(
             rk_s = safe_str_field(row.source_r2_key)
             if not rk_s:
                 continue
-            if has_pii_col and not private_enclave and bool(row.pii_flagged):
+            previous_summary_keys.add(rk_s)
+            if not private_enclave and (
+                not has_pii_col or pd.isna(row.pii_flagged) or row.pii_flagged
+            ):
                 pii_blocked.add(rk_s)
                 kept_summary_keys.discard(rk_s)
                 continue
@@ -272,6 +276,7 @@ def load_archive_resume_state(
         "completed": completed,
         "pii_blocked": pii_blocked,
         "kept_summary_keys": kept_summary_keys,
+        "previous_summary_keys": previous_summary_keys | kept_summary_keys,
         "prev_sum_path": prev_sum_path,
         "prev_tbl_path": prev_tbl_path,
         "prior_sum_shards": sum_shards,

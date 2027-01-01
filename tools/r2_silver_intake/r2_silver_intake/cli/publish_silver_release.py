@@ -99,7 +99,9 @@ from r2_silver_intake.cli._release_manifest import _delete_orphan_keys as _delet
 from r2_silver_intake.cli._release_merge import (
     _merge_live_catalog_entries as _merge_live_catalog_entries,
 )
-from r2_silver_intake.cli._release_merge import _merge_live_cluster_indexes
+from r2_silver_intake.cli._release_merge import (
+    _merge_live_cluster_indexes as _merge_live_cluster_indexes,
+)
 from r2_silver_intake.cli._release_merge import (
     _pick_family_readback_artifact as _pick_family_readback_artifact,
 )
@@ -298,7 +300,6 @@ def publish_silver_release(
             dry_live_catalog: dict[str, Any] | None = None
             dry_staged_keys: set[str] = set()
             dry_staged_base_keys: set[str] = set()
-            dry_merged_index_families: list[str] = []
             dry_release_ordinal = 1
             if merge_live:
                 dry_pre_manifests = {
@@ -314,19 +315,11 @@ def publish_silver_release(
                     dry_live_catalog, _ = _fetch_live_catalog(
                         client, catalog_key, dry_pre_manifests
                     )
-                dry_merged_index_families = _merge_live_cluster_indexes(
-                    effective_root,
-                    client=client,
-                    existing_objects=dry_existing,
-                    staged_keys=dry_staged_keys,
-                    staged_base_keys=dry_staged_base_keys,
-                    explicit_prune_keys=explicit_prune_keys,
-                )
                 dry_release_ordinal = _compute_next_release_ordinal(
                     dry_pre_manifests, dry_live_catalog
                 )
 
-            catalog, lineage_entries_dry, dry_carried_keys = (
+            catalog, lineage_entries_dry, dry_carried_keys, dry_merged_index_families = (
                 _build_catalog_with_optional_live_merge(
                     effective_root=effective_root,
                     schema_catalog_path=schema_catalog_path,
@@ -380,6 +373,7 @@ def publish_silver_release(
                 "rebuilt_indexes": rebuilt,
                 "merged_index_families": dry_merged_index_families,
                 "carried_forward_count": len(dry_carried_keys),
+                "carry_forward_exclusions": catalog.get("carry_forward_exclusions", []),
                 "odcs_gate": catalog.get("silver_odcs_quality_gate"),
                 "lineage_sidecar": lineage_ptr_dry,
                 "seal_preview": seal_preview,
@@ -421,40 +415,31 @@ def publish_silver_release(
 
     live_catalog: dict[str, Any] | None = None
     prior_catalog_bytes: bytes | None = None
-    merged_index_families: list[str] = []
     if catalog_key in pre_manifests:
         live_catalog, prior_catalog_bytes = _fetch_live_catalog(client, catalog_key, pre_manifests)
-    if merge_live:
-        merged_index_families = _merge_live_cluster_indexes(
-            silver_v1_root,
-            client=client,
+    release_ordinal = _compute_next_release_ordinal(pre_manifests, live_catalog)
+
+    catalog, lineage_entries_live, carried_forward_keys, merged_index_families = (
+        _build_catalog_with_optional_live_merge(
+            effective_root=silver_v1_root,
+            schema_catalog_path=schema_catalog_path,
+            audit_for_catalog=audit_for_catalog,
+            odcs_receipt=odcs_receipt,
+            pre_normalized_payload=pre_normalized_payload,
+            wave_catalogs=wave_catalogs,
+            bucket=bucket,
+            release_ordinal=release_ordinal,
+            merge_live=merge_live,
+            live_catalog=live_catalog,
             existing_objects=existing,
             staged_keys=staged_keys,
             staged_base_keys=staged_base_keys,
             explicit_prune_keys=explicit_prune_keys,
+            pre_manifests=pre_manifests,
+            lineage_key=lineage_key,
+            client=client,
+            workers=workers,
         )
-
-    release_ordinal = _compute_next_release_ordinal(pre_manifests, live_catalog)
-
-    catalog, lineage_entries_live, carried_forward_keys = _build_catalog_with_optional_live_merge(
-        effective_root=silver_v1_root,
-        schema_catalog_path=schema_catalog_path,
-        audit_for_catalog=audit_for_catalog,
-        odcs_receipt=odcs_receipt,
-        pre_normalized_payload=pre_normalized_payload,
-        wave_catalogs=wave_catalogs,
-        bucket=bucket,
-        release_ordinal=release_ordinal,
-        merge_live=merge_live,
-        live_catalog=live_catalog,
-        existing_objects=existing,
-        staged_keys=staged_keys,
-        staged_base_keys=staged_base_keys,
-        explicit_prune_keys=explicit_prune_keys,
-        pre_manifests=pre_manifests,
-        lineage_key=lineage_key,
-        client=client,
-        workers=workers,
     )
 
     _, lineage_bytes, lineage_pointer = _build_silver_lineage_sidecar(
@@ -736,6 +721,7 @@ def publish_silver_release(
         "rebuilt_indexes": rebuilt,
         "merged_index_families": merged_index_families,
         "carried_forward_count": len(carried_forward_keys),
+        "carry_forward_exclusions": catalog.get("carry_forward_exclusions", []),
         "pruned_orphan_keys": pruned_orphan_keys,
         "odcs_gate": catalog.get("silver_odcs_quality_gate"),
         "uploaded_objects": uploaded_count,

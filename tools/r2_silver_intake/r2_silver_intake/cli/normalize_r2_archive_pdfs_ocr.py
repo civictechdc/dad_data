@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter, defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime, timezone
 import json
 from pathlib import Path
@@ -47,7 +47,10 @@ from r2_silver_intake.cli._archive_pdf_ocr_checkpoint import (
     split_archive_member_key,
 )
 from r2_silver_intake.cli._pdf_ocr_checkpoint import doc_checkpoint_event
+from r2_silver_intake.cli._pdf_ocr_selection import PII_DENIALS, public_ocr_denials
+from r2_silver_intake.cli._ring0_clearance import catalog_by_key
 from r2_silver_intake.cli._runner_common import adapter_parser_version
+from r2_silver_intake.cli._source_keys import InvalidSourceKey, source_id
 from r2_silver_intake.cli.probe_r2_archive import (
     load_extra_quarantine_keys,
     resolve_local_asset_path,
@@ -271,7 +274,10 @@ def _materialize_parent_object(
     if client is None:
         raise RuntimeError(f"R2 client required to fetch {parent_key}")
 
-    parts = chunk_parts_map.get(parent_key)
+    try:
+        parts = chunk_parts_map.get(source_id(parent_key))
+    except InvalidSourceKey:
+        parts = chunk_parts_map.get(parent_key.lower())
     if parts:
         dest_path.parent.mkdir(parents=True, exist_ok=True)
         with dest_path.open("wb") as out_fh:
@@ -289,17 +295,25 @@ def _materialize_parent_object(
     return dest_path
 
 
-def _build_chunk_parts_map(schema_catalog_path: Path | None) -> dict[str, list[str]]:
+def _canonical_key_set(keys: Iterable[str]) -> set[str]:
+    out: set[str] = set()
+    for key in keys:
+        out.add(key)
+        try:
+            out.add(source_id(key))
+        except InvalidSourceKey:
+            pass
+    return out
+
+
+def _build_chunk_parts_map(keys: Mapping[str, Any]) -> dict[str, list[str]]:
     """Index chunked ``.partNNN`` keys by logical archive base key from ``schema_catalog``."""
-    if schema_catalog_path is None or not schema_catalog_path.is_file():
-        return {}
-    df = pd.read_parquet(schema_catalog_path, columns=["r2_key"])
     grouped: dict[str, list[str]] = defaultdict(list)
-    for rk in df["r2_key"].astype(str).tolist():
+    for rk in keys:
         if ".part" in rk:
             base, suffix = rk.rsplit(".part", 1)
             if suffix.isdigit():
-                grouped[base].append(rk)
+                grouped[base].append(keys[rk]["r2_key"])
     return {k: sorted(v) for k, v in grouped.items()}
 
 
@@ -378,14 +392,19 @@ def run_archive_pdfs_ocr(
     new_tbl_shards: list[Path] = []
     reprocessed_keys: set[str] = set()
     batch_shards_written = 0
-    blocked_extra = dict(extra_quarantine or {})
-    chunk_parts_map = _build_chunk_parts_map(schema_catalog_path)
+    blocked_extra_keys = _canonical_key_set(extra_quarantine or ())
+    mislabeled_keys = _canonical_key_set(KNOWN_MISLABELED_MIRROR_KEYS)
+    manual_gate_keys = _canonical_key_set(KNOWN_MANUAL_REVIEW_GATES)
+    source_catalog = (
+        catalog_by_key(pd.read_parquet(schema_catalog_path).to_dict("records"))
+        if schema_catalog_path is not None
+        else {}
+    )
+    chunk_parts_map = _build_chunk_parts_map(source_catalog)
 
     # Group eligible rows by parent archive key. Run PII, ballot-image, and quarantine checks
     # BEFORE --resume short-circuiting so newly flagged keys always evict prior public outputs.
     by_parent: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    skipped: list[dict[str, str]] = []
-    evict_keys: set[str] = set()
     pre_blocked_events: list[dict[str, Any]] = []
     seen_input_keys: set[str] = set()
 
@@ -393,42 +412,73 @@ def run_archive_pdfs_ocr(
         summary_df.to_dict(orient="records"),
         key=lambda r: str(r.get("source_r2_key") or ""),
     )
-    pii_flagged_keys = {
-        safe_str_field(r.get("source_r2_key")) for r in raw_records if bool(r.get("pii_flagged"))
-    }
+    denied = (
+        {}
+        if private_enclave
+        else public_ocr_denials(
+            raw_records,
+            prior_keys=rstate["previous_summary_keys"] if resume else (),
+            source_catalog=source_catalog,
+            parts=chunk_parts_map,
+        )
+    )
+    evict_keys = set(denied)
+    if resume and not private_enclave:
+        quarantine_all = mislabeled_keys | manual_gate_keys | blocked_extra_keys
+        for prev_rk in rstate["previous_summary_keys"]:
+            if not prev_rk or prev_rk in evict_keys:
+                continue
+            prev_parent, _ = split_archive_member_key(prev_rk)
+            if is_ballot_image_archive_key(prev_parent):
+                evict_keys.add(prev_rk)
+                continue
+            try:
+                prev_check = {prev_rk, prev_parent, source_id(prev_rk), source_id(prev_parent)}
+            except InvalidSourceKey:
+                evict_keys.add(prev_rk)
+                continue
+            if prev_check & quarantine_all:
+                evict_keys.add(prev_rk)
+    pii_blocked.update(k for k, reason in denied.items() if reason in PII_DENIALS)
+    pre_skipped = [{"r2_key": k, "reason": denied[k]} for k in sorted(denied)]
+    skipped = list(pre_skipped)
     for row in raw_records:
         rk = safe_str_field(row.get("source_r2_key"))
         if not rk or rk in seen_input_keys:
             continue
         seen_input_keys.add(rk)
         parent_key, _ = split_archive_member_key(rk)
+        if rk in denied:
+            if denied[rk] in PII_DENIALS:
+                ev = doc_checkpoint_event(
+                    source_r2_key=rk,
+                    source_sha256=safe_str_field(row.get("source_sha256")),
+                    disposition="pii_blocked",
+                    reason=denied[rk],
+                )
+                ev["source_etag"] = row_etag(row)
+                pre_blocked_events.append(ev)
+            continue
         if is_ballot_image_archive_key(parent_key):
             evict_keys.add(rk)
             skipped.append({"r2_key": rk, "reason": "excluded_ballot_image_archive"})
             continue
         if not private_enclave:
-            if bool(row.get("pii_flagged")) or rk in pii_flagged_keys:
-                pii_blocked.add(rk)
+            try:
+                check_keys = {rk, parent_key, source_id(rk), source_id(parent_key)}
+            except InvalidSourceKey:
                 evict_keys.add(rk)
-                skipped.append({"r2_key": rk, "reason": "prior_pii_flagged"})
-                ev = doc_checkpoint_event(
-                    source_r2_key=rk,
-                    source_sha256=safe_str_field(row.get("source_sha256")),
-                    disposition="pii_blocked",
-                    reason="prior_pii_flagged",
-                )
-                ev["source_etag"] = row_etag(row)
-                pre_blocked_events.append(ev)
+                skipped.append({"r2_key": rk, "reason": "quarantine_unreviewed"})
                 continue
-            if parent_key in KNOWN_MISLABELED_MIRROR_KEYS or rk in KNOWN_MISLABELED_MIRROR_KEYS:
+            if check_keys & mislabeled_keys:
                 evict_keys.add(rk)
                 skipped.append({"r2_key": rk, "reason": "known_mislabeled"})
                 continue
-            if parent_key in KNOWN_MANUAL_REVIEW_GATES or rk in KNOWN_MANUAL_REVIEW_GATES:
+            if check_keys & manual_gate_keys:
                 evict_keys.add(rk)
                 skipped.append({"r2_key": rk, "reason": "manual_review_gate"})
                 continue
-            if parent_key in blocked_extra or rk in blocked_extra:
+            if check_keys & blocked_extra_keys:
                 evict_keys.add(rk)
                 skipped.append({"r2_key": rk, "reason": "audit_quarantine"})
                 continue
@@ -688,6 +738,8 @@ def run_archive_pdfs_ocr(
             "skipped_count": int(len(skipped)),
             "pii_blocked_count": int(len(pii_blocked)),
         },
+        "pii_blocked_keys": sorted(pii_blocked),
+        "pre_skipped": pre_skipped,
         "skipped_reasons": dict(Counter(s["reason"] for s in skipped)),
     }
     assert_no_private_leaks(catalog, label="archive_pdf_ocr_catalog.v1.json")

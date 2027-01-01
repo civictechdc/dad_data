@@ -392,7 +392,7 @@ sys.exit(0)
 
     blobs = {
         "raw/co/doc_a.pdf": pdf_ok.read_bytes(),
-        "raw/co/doc_b_pii.pdf": pdf_pii.read_bytes(),
+        "raw/co/doc_b.pdf": pdf_pii.read_bytes(),
         "raw/co/doc_c.pdf": pdf_b2.read_bytes(),
         "raw/co/doc_d.pdf": pdf_b3.read_bytes(),
     }
@@ -400,7 +400,7 @@ sys.exit(0)
     df = pd.DataFrame(
         [
             _make_summary_row("raw/co/doc_a.pdf", sha256="a" * 64),
-            _make_summary_row("raw/co/doc_b_pii.pdf", sha256="b" * 64),
+            _make_summary_row("raw/co/doc_b.pdf", sha256="b" * 64),
             _make_summary_row("raw/co/doc_c.pdf", sha256="c" * 64),
             _make_summary_row("raw/co/doc_d.pdf", sha256="d" * 64),
         ],
@@ -431,7 +431,7 @@ sys.exit(0)
     assert ckpt_path.is_file()
     ckpt_rows = [json.loads(ln) for ln in ckpt_path.read_text(encoding="utf-8").splitlines()]
     by_key = {r["source_r2_key"]: r for r in ckpt_rows}
-    assert by_key["raw/co/doc_b_pii.pdf"]["disposition"] == "pii_blocked"
+    assert by_key["raw/co/doc_b.pdf"]["disposition"] == "pii_blocked"
     assert by_key["raw/co/doc_a.pdf"]["ocr_version"] == "pdf_ocr@v1"
 
     # Verify final Parquet metadata has bounded row groups and NO statistics bloat.
@@ -537,7 +537,7 @@ sys.exit(0)
 
 def test_tesseract_normal_run_persists_checkpoint_and_pii_dispositions(tmp_path: Path) -> None:
     pdf_a = _write_minimal_text_pdf([["2024 Official Report"]], tmp_path / "tess_a.pdf")
-    pdf_pii = _write_minimal_text_pdf([["PII Roster"]], tmp_path / "tess_pii.pdf")
+    pdf_pii = _write_minimal_text_pdf([["PII Roster"]], tmp_path / "tess_b.pdf")
     bin_dir = tmp_path / "fake_bin"
     bin_dir.mkdir()
     fake_tess = bin_dir / "tesseract"
@@ -561,7 +561,7 @@ def test_tesseract_normal_run_persists_checkpoint_and_pii_dispositions(tmp_path:
     blobs_dir = tmp_path / "blobs"
     blobs_dir.mkdir()
     (blobs_dir / "tess_a.pdf").write_bytes(pdf_a.read_bytes())
-    (blobs_dir / "tess_pii.pdf").write_bytes(pdf_pii.read_bytes())
+    (blobs_dir / "tess_b.pdf").write_bytes(pdf_pii.read_bytes())
 
     script = (
         "import json\n"
@@ -581,7 +581,7 @@ def test_tesseract_normal_run_persists_checkpoint_and_pii_dispositions(tmp_path:
         " mean_chars_per_page=0.0, needs_ocr=True, pii_flagged=False,"
         " detected_years_json='[]', table_rows_extracted=0, title_preview='',"
         " extractor_tool='poppler-pdftotext-layout'),\n"
-        "    dict(source_r2_key='raw/co/tess_pii.pdf', source_sha256='2'*64,"
+        "    dict(source_r2_key='raw/co/tess_b.pdf', source_sha256='2'*64,"
         " source_group='t', source_trust='official_or_primary',"
         " doc_category='official_election_pdf', page_count=1, extracted_pages=1,"
         " mean_chars_per_page=0.0, needs_ocr=True, pii_flagged=False,"
@@ -611,9 +611,9 @@ def test_tesseract_normal_run_persists_checkpoint_and_pii_dispositions(tmp_path:
         for ln in (stage / CHECKPOINT_FILENAME).read_text(encoding="utf-8").splitlines()
     ]
     by_k = {r["source_r2_key"]: r for r in ckpt_lines}
-    assert set(by_k) == {"raw/co/tess_a.pdf", "raw/co/tess_pii.pdf"}
+    assert set(by_k) == {"raw/co/tess_a.pdf", "raw/co/tess_b.pdf"}
     assert by_k["raw/co/tess_a.pdf"]["disposition"] == "complete"
-    assert by_k["raw/co/tess_pii.pdf"]["disposition"] == "pii_blocked"
+    assert by_k["raw/co/tess_b.pdf"]["disposition"] == "pii_blocked"
     assert all(r["ocr_engine"] == "tesseract-ocr-psm6" for r in ckpt_lines)
 
     # P1-B: tesseract pre-check defers > max_pages before CPU OCR and skips on --resume.

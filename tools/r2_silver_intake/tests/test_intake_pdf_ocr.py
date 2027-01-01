@@ -663,10 +663,9 @@ def test_normalize_r2_pdf_ocr_multi_summary_resume_and_audit(tmp_path: Path) -> 
             [
                 "Voter Roster List",
                 "Voter Registration Number  Date of Birth  SSN  Residential Address",
-                "John Doe                   04/20/1975     987-65-4321  42 Oak Ave",
             ]
         ],
-        tmp_path / "hidden_pii.pdf",
+        tmp_path / "appendix.pdf",
     )
 
     sum_pq_1 = tmp_path / "pdf_document_summary.parquet"
@@ -674,7 +673,7 @@ def test_normalize_r2_pdf_ocr_multi_summary_resume_and_audit(tmp_path: Path) -> 
     pd.DataFrame(
         [
             _make_summary_row("raw/co/canvass_a.pdf", sha256="a" * 64),
-            _make_summary_row("raw/co/hidden_pii.pdf", sha256="b" * 64),
+            _make_summary_row("raw/co/appendix.pdf", sha256="b" * 64),
             _make_summary_row("raw/co/already_text.pdf", sha256="c" * 64, needs_ocr=False),
             _make_summary_row("raw/co/already_pii.pdf", sha256="d" * 64, pii_flagged=True),
         ],
@@ -692,11 +691,11 @@ def test_normalize_r2_pdf_ocr_multi_summary_resume_and_audit(tmp_path: Path) -> 
     combined_df = load_pdf_summary_frames([sum_pq_1, sum_pq_2])
     cands, pre_skipped = select_ocr_candidates(combined_df)
     assert [c["source_r2_key"] for c in cands] == [
+        "raw/co/appendix.pdf",
         "raw/co/audit_b.pdf",
         "raw/co/canvass_a.pdf",
-        "raw/co/hidden_pii.pdf",
     ]
-    assert pre_skipped == []
+    assert pre_skipped == [{"r2_key": "raw/co/already_pii.pdf", "reason": "prior_pii_flagged"}]
 
     engine = "fast-ocr" if _LOCAL_FAST_OCR_BIN is not None else "tesseract"
     stage_dir = tmp_path / "stage"
@@ -705,7 +704,7 @@ def test_normalize_r2_pdf_ocr_multi_summary_resume_and_audit(tmp_path: Path) -> 
         {
             "raw/co/canvass_a.pdf": pdf_a.read_bytes(),
             "raw/co/audit_b.pdf": pdf_b.read_bytes(),
-            "raw/co/hidden_pii.pdf": pdf_pii.read_bytes(),
+            "raw/co/appendix.pdf": pdf_pii.read_bytes(),
         }
     )
 
@@ -726,8 +725,8 @@ def test_normalize_r2_pdf_ocr_multi_summary_resume_and_audit(tmp_path: Path) -> 
         keep_local=True,
     )
     cat_path.write_text(json.dumps(cat1, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    assert sorted(fake_client.downloaded_keys) == ["raw/co/canvass_a.pdf", "raw/co/hidden_pii.pdf"]
-    assert (cat1["summary"]["processed_files"], cat1["summary"]["pii_blocked_count"]) == (1, 1)
+    assert sorted(fake_client.downloaded_keys) == ["raw/co/appendix.pdf", "raw/co/canvass_a.pdf"]
+    assert (cat1["summary"]["processed_files"], cat1["summary"]["pii_blocked_count"]) == (1, 2)
     assert_no_private_leaks(cat1, label="cat1")
 
     # Wave 2 with --resume across BOTH summary Parquets: downloads ONLY audit_b.pdf!
@@ -753,7 +752,7 @@ def test_normalize_r2_pdf_ocr_multi_summary_resume_and_audit(tmp_path: Path) -> 
     assert (s2["processed_files"], s2["total_silver_documents"], s2["pii_blocked_count"]) == (
         1,
         2,
-        1,
+        2,
     )
     assert_no_private_leaks(cat2, label="cat2")
 

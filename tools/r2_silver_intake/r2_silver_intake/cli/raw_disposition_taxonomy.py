@@ -35,6 +35,15 @@ from r2_silver_intake.cli._raw_pii_markers import (
     detect_enclave_pii_marker,
     scan_raw_pii_markers,
 )
+from r2_silver_intake.cli._source_keys import (
+    RING1_PERMANENT_RAW_PREFIXES,
+    InvalidSourceKey,
+    canonical_source_key,
+    fold_security_text,
+    inspect_non_bucket_url,
+    matches_ring1_prefix,
+    text_contains_silver_private,
+)
 from r2_silver_intake.cli.raw_collision_guard import classify_duplicate_group
 from r2_silver_intake.intake.adapters.cvr_canonical import CVR_CANONICAL_COLUMNS
 from r2_silver_intake.intake.gold_bridge_trust import infer_source_trust
@@ -107,45 +116,31 @@ MISFILED_NJ_MD_CUMBERLAND_KEYS: frozenset[str] = frozenset(
     }
 )
 
+_MISFILED_NJ_MD_CUMBERLAND_LOWER: frozenset[str] = frozenset(
+    k.lower() for k in MISFILED_NJ_MD_CUMBERLAND_KEYS
+)
+
 RECOVERABLE_TAR_CVR_KEYS: frozenset[str] = frozenset(
     {
         "raw/fetched-tier-bc/votedatabase_cvr_mirror/ca/2024_glenn_json_bundle.tar.gz",
         "raw/fetched-tier-bc/votedatabase_cvr_mirror/tx/montgomery__2015_2022_csvs.tar.gz",
     }
 )
-
-# Verified Ring-1 individual voter/absentee/roster/pollbook raw prefixes (fail-closed enclave).
-RING1_PERMANENT_RAW_PREFIXES: tuple[str, ...] = (
-    "raw/fetched-tier-bc/d6_voter_panel/",
-    "raw/fetched-tier-bc/pa_voter_file/",
-    "raw/fetched-tier-bc/p2/5f_voter_roll_aggs/",
-    "raw/fetched-tier-bc/browser_harvest/ga_absentee/",
-    "raw/fetched-tier-bc/browser_harvest/oh_absentee/",
-    "raw/fetched-tier-bc/tier1_pa/mail_ballots/",
-    "raw/fetched-tier-bc/tier10_hcr_crm_ae/hcr_tx_dallas_pii/",
-    "raw/fetched-tier-bc/tier2_me/me_2024_2025_ab_voter_files.tar.gz",
-    "raw/fetched-tier-bc/tier2_me/me_2026_primary_special_ab_voter_files.tar.gz",
-    "raw/fetched-tier-bc/tier4_serp_tx/tx_bandera_2026_voter_rosters_pii.tar.gz",
-    "raw/fetched-tier-bc/tier4_serp_tx/tx_lubbock_2026_08_ev_rosters_pii.tar.gz",
-    "raw/fetched-tier-bc/tier4_serp_tx/tx_tarrant_2026_voter_rosters_pii.tar.gz",
-    "raw/fetched-tier-bc/votedatabase_cvr_mirror/oh/pre2024__geauga__voterfile.csv.gz",
-    "raw/fetched-tier-bc/votedatabase_cvr_mirror/nj/"
-    "pre2024__mercer__2022__Mercer_County_NJ_TENEX_ePollBook_",
-    "raw/fetched-tier-bc/votedatabase_cvr_mirror/2022_primaries/fl/"
-    "2022_Primary_Election_-_City_of_Port_St._Lucie_Voter_List.xlsx",
-    "raw/fetched-tier-bc/votedatabase_cvr_mirror/2022_primaries/fl/"
-    "osceola__Osceola_FL_Removed_Voters.xlsx",
-)
+_RECOVERABLE_TAR_CVR_LOWER: frozenset[str] = frozenset(k.lower() for k in RECOVERABLE_TAR_CVR_KEYS)
+_KNOWN_MISLABELED_MIRROR_LOWER: dict[str, tuple[str, str, str]] = {
+    k.lower(): v for k, v in KNOWN_MISLABELED_MIRROR_KEYS.items()
+}
 
 _TARRANT_BALLOTS_RE = re.compile(
-    r"^raw/fetched-tier-bc/tier9_tarrant_2024g_ballots/ballots_[^/]+\.zip(?:\.part\d+|\.parts\.json)?$",
+    r"(?:^|/)(?:raw/)?(?:fetched-tier-bc/)?tier9_tarrant_2024g_ballots/"
+    r"ballots_[^/]+\.zip(?:\.part\d+|\.parts\.json)?$",
     re.IGNORECASE,
 )
 _OPENSTATES_PGDUMP_RE = re.compile(
-    r"^raw/fetched-tier-bc/openstates_pgdump/",
+    r"(?:^|/)(?:raw/)?(?:fetched-tier-bc/)?openstates_pgdump(?:/|$)",
     re.IGNORECASE,
 )
-_DAS_PPMF_RE = re.compile(r"^raw/.*ppmf20_.*_per", re.IGNORECASE)
+_DAS_PPMF_RE = re.compile(r"(?:^|/)[^/]*ppmf20_[^/]*_per", re.IGNORECASE)
 
 _TRUST_SORT_RANK: dict[str, int] = {
     "official_or_primary": 0,
@@ -193,6 +188,92 @@ def classify_extended_raw_license(r2_key: str) -> str | None:
     return None
 
 
+def _classify_non_bucket_url_disposition(
+    r2_key: str,
+    *,
+    pii_markers: Iterable[str],
+    entry_metadata: Mapping[str, Any] | None,
+    report_metadata: Mapping[str, Any] | None,
+) -> RawDisposition | None:
+    """Classify non-bucket URLs (including %-encoded schemes) before key canonicalization."""
+    url_info = inspect_non_bucket_url(r2_key)
+    if url_info is None:
+        return None
+    texts = [
+        url_info.decoded_url,
+        url_info.host_and_path,
+        url_info.canonical_path,
+        url_info.fragment,
+        *url_info.nested_texts,
+        *(item for pair in url_info.query_items for item in pair),
+    ]
+    if any(text_contains_silver_private(t) for t in texts if t):
+        return RawDisposition(
+            url_info.decoded_url, "ring1_enclave_permanent", "silver_private_provenance", False
+        )
+    if any(
+        isinstance(entry, Mapping)
+        and str(entry.get("disposition") or "").strip() == "ring1_enclave_permanent"
+        for entry in (entry_metadata, report_metadata)
+    ):
+        return RawDisposition(
+            url_info.decoded_url,
+            "ring1_enclave_permanent",
+            "ring1_enclave_locked_prior_disposition",
+            False,
+            "Fail-closed latch preserving prior ring1_enclave_permanent disposition.",
+        )
+    for text in texts:
+        if not text:
+            continue
+        if pref := matches_ring1_prefix(text):
+            return RawDisposition(
+                url_info.decoded_url,
+                "ring1_enclave_permanent",
+                f"ring1_enclave_prefix:{pref.rstrip('/')}",
+                False,
+                "Verified Ring-1 individual voter/absentee/roster PII prefix.",
+            )
+        hard_block = is_path_hard_blocked(fold_security_text(text))
+        if hard_block is not None:
+            return RawDisposition(
+                url_info.decoded_url,
+                "ring1_enclave_permanent",
+                hard_block,
+                False,
+                "Blocked by pii_policy.is_path_hard_blocked fail-closed gate.",
+            )
+    for probe in dict.fromkeys((url_info.decoded_url, fold_security_text(url_info.decoded_url))):
+        signals = scan_raw_pii_markers(
+            probe, entry_metadata, report_metadata, pii_markers=pii_markers
+        )
+        if signals.enclave_marker is not None:
+            return RawDisposition(
+                url_info.decoded_url,
+                "ring1_enclave_permanent",
+                f"pii_marker_enclave_guard:{signals.enclave_marker}",
+                False,
+            )
+        if signals.unreviewed:
+            return RawDisposition(
+                url_info.decoded_url, "quarantine_unreviewed", "unchecked_binary", False
+            )
+    if url_info.scheme == "file" or not url_info.hostname or url_info.has_invalid_nested_url:
+        return RawDisposition(
+            url_info.decoded_url, "quarantine_unreviewed", "invalid_or_file_url", False
+        )
+    for cand in url_info.catalog_candidates:
+        cand_disp = classify_raw_object_disposition(
+            cand,
+            pii_markers=pii_markers,
+            entry_metadata=entry_metadata,
+            report_metadata=report_metadata,
+        )
+        if not cand_disp.allow_public_silver:
+            return cand_disp
+    return RawDisposition(url_info.decoded_url, "standard_raw", "standard_raw_archive_object", True)
+
+
 def classify_raw_object_disposition(
     r2_key: str,
     *,
@@ -201,8 +282,24 @@ def classify_raw_object_disposition(
     report_metadata: Mapping[str, Any] | None = None,
 ) -> RawDisposition:
     """Classify the key using evidence from both the manifest and the fetch report."""
-    norm = normalize_r2_key_path(r2_key)
+    try:
+        url_disp = _classify_non_bucket_url_disposition(
+            r2_key,
+            pii_markers=pii_markers,
+            entry_metadata=entry_metadata,
+            report_metadata=report_metadata,
+        )
+        if url_disp is not None:
+            return url_disp
+        norm = canonical_source_key(r2_key)
+    except InvalidSourceKey:
+        return RawDisposition(r2_key, "quarantine_unreviewed", "invalid_source_key", False)
     base_norm = strip_part_suffix(norm)
+    norm_lower = fold_security_text(norm)
+    base_lower = fold_security_text(base_norm)
+    segments = norm_lower.split("::")
+    if text_contains_silver_private(r2_key) or any("silver_private" in part for part in segments):
+        return RawDisposition(norm, "ring1_enclave_permanent", "silver_private_provenance", False)
 
     # 1. Ring-1 permanent private enclave (latch, prefixes, hard-blocked paths, and PII markers).
     if any(
@@ -217,27 +314,30 @@ def classify_raw_object_disposition(
             allow_public_silver=False,
             evidence="Fail-closed latch preserving prior ring1_enclave_permanent disposition.",
         )
-    if norm.startswith("raw/"):
-        for pref in RING1_PERMANENT_RAW_PREFIXES:
-            if norm.startswith(pref):
-                return RawDisposition(
-                    r2_key=norm,
-                    disposition="ring1_enclave_permanent",
-                    reason=f"ring1_enclave_prefix:{pref.rstrip('/')}",
-                    allow_public_silver=False,
-                    evidence="Verified Ring-1 individual voter/absentee/roster PII prefix.",
-                )
-        hard_block = is_path_hard_blocked(norm)
-        if hard_block is not None:
+    for segment in segments:
+        if pref := matches_ring1_prefix(segment):
             return RawDisposition(
                 r2_key=norm,
                 disposition="ring1_enclave_permanent",
-                reason=hard_block,
+                reason=f"ring1_enclave_prefix:{pref.rstrip('/')}",
                 allow_public_silver=False,
-                evidence="Blocked by pii_policy.is_path_hard_blocked fail-closed gate.",
+                evidence="Verified Ring-1 individual voter/absentee/roster PII prefix.",
             )
+    hard_block = is_path_hard_blocked(norm_lower)
+    if hard_block is not None:
+        return RawDisposition(
+            r2_key=norm,
+            disposition="ring1_enclave_permanent",
+            reason=hard_block,
+            allow_public_silver=False,
+            evidence="Blocked by pii_policy.is_path_hard_blocked fail-closed gate.",
+        )
 
     signals = scan_raw_pii_markers(norm, entry_metadata, report_metadata, pii_markers=pii_markers)
+    if signals.enclave_marker is None and norm_lower != norm.lower():
+        signals = scan_raw_pii_markers(
+            norm_lower, entry_metadata, report_metadata, pii_markers=pii_markers
+        )
     if signals.enclave_marker is not None:
         return RawDisposition(
             r2_key=norm,
@@ -251,7 +351,7 @@ def classify_raw_object_disposition(
         )
 
     # 2. Permanent rind skip (72.01 GiB pointer-only non-Silver payloads).
-    if _TARRANT_BALLOTS_RE.match(norm):
+    if any(_TARRANT_BALLOTS_RE.search(seg) for seg in segments):
         return RawDisposition(
             r2_key=norm,
             disposition="permanent_rind_skip",
@@ -259,7 +359,7 @@ def classify_raw_object_disposition(
             allow_public_silver=False,
             evidence="Multi-part ballot image archive (49.71 GiB pointer-only rind).",
         )
-    if _DAS_PPMF_RE.match(norm):
+    if any(_DAS_PPMF_RE.search(seg) for seg in segments):
         return RawDisposition(
             r2_key=norm,
             disposition="permanent_rind_skip",
@@ -267,7 +367,7 @@ def classify_raw_object_disposition(
             allow_public_silver=False,
             evidence="Census DAS PPMF synthetic person replicate files (12.20 GiB rind).",
         )
-    if _OPENSTATES_PGDUMP_RE.match(norm):
+    if any(_OPENSTATES_PGDUMP_RE.search(seg) for seg in segments):
         return RawDisposition(
             r2_key=norm,
             disposition="permanent_rind_skip",
@@ -277,7 +377,10 @@ def classify_raw_object_disposition(
         )
 
     # 3. Quarantine misfiled (explicit 3 MD-named files under nj/ + oracle mislabels).
-    if norm in MISFILED_NJ_MD_CUMBERLAND_KEYS:
+    if (
+        norm_lower in _MISFILED_NJ_MD_CUMBERLAND_LOWER
+        or base_lower in _MISFILED_NJ_MD_CUMBERLAND_LOWER
+    ):
         return RawDisposition(
             r2_key=norm,
             disposition="quarantine_misfiled",
@@ -288,8 +391,10 @@ def classify_raw_object_disposition(
                 "votedatabase_cvr_mirror/nj/ with state/filename conflict; quarantined."
             ),
         )
-    if norm in KNOWN_MISLABELED_MIRROR_KEYS or base_norm in KNOWN_MISLABELED_MIRROR_KEYS:
-        m_entry = KNOWN_MISLABELED_MIRROR_KEYS.get(norm) or KNOWN_MISLABELED_MIRROR_KEYS[base_norm]
+    m_entry = _KNOWN_MISLABELED_MIRROR_LOWER.get(norm_lower) or _KNOWN_MISLABELED_MIRROR_LOWER.get(
+        base_lower
+    )
+    if m_entry is not None:
         return RawDisposition(
             r2_key=norm,
             disposition="quarantine_misfiled",
@@ -309,7 +414,7 @@ def classify_raw_object_disposition(
         )
 
     # 5. Explicit PII fail-closed verified guard (Cumberland NJ 2024 CVR).
-    if norm == CUMBERLAND_NJ_2024_CVR_KEY:
+    if norm_lower == CUMBERLAND_NJ_2024_CVR_KEY.lower():
         return RawDisposition(
             r2_key=norm,
             disposition="pii_fail_closed_verified",
@@ -324,7 +429,7 @@ def classify_raw_object_disposition(
         )
 
     # 6. Recoverable .tar.gz CVR bundles (44.88 MiB).
-    if norm in RECOVERABLE_TAR_CVR_KEYS:
+    if norm_lower in _RECOVERABLE_TAR_CVR_LOWER:
         glenn_note = (
             " (note: oracle.py flags exact inner-member duplicate of ca_glenn_2024_cvr.zip)"
             if "2024_glenn_json_bundle" in norm
@@ -465,10 +570,12 @@ def _survivor_sort_key(
 ) -> tuple[int, int, int, int, str]:
     norm = normalize_r2_key_path(r2_key)
     base = strip_part_suffix(norm)
+    norm_lower = norm.lower()
+    base_lower = base.lower()
     is_mislabeled = int(
-        norm in KNOWN_MISLABELED_MIRROR_KEYS
-        or base in KNOWN_MISLABELED_MIRROR_KEYS
-        or norm in MISFILED_NJ_MD_CUMBERLAND_KEYS
+        norm_lower in _KNOWN_MISLABELED_MIRROR_LOWER
+        or base_lower in _KNOWN_MISLABELED_MIRROR_LOWER
+        or norm_lower in _MISFILED_NJ_MD_CUMBERLAND_LOWER
     )
     is_known_dup = int(
         norm in KNOWN_DUPLICATE_MIRROR_KEYS
@@ -516,9 +623,9 @@ def compute_etag_duplicate_groups(
         oracle_mislabeled_keys = [
             rk
             for rk in sorted_keys
-            if rk in KNOWN_MISLABELED_MIRROR_KEYS
-            or strip_part_suffix(rk) in KNOWN_MISLABELED_MIRROR_KEYS
-            or rk in MISFILED_NJ_MD_CUMBERLAND_KEYS
+            if rk.lower() in _KNOWN_MISLABELED_MIRROR_LOWER
+            or strip_part_suffix(rk).lower() in _KNOWN_MISLABELED_MIRROR_LOWER
+            or rk.lower() in _MISFILED_NJ_MD_CUMBERLAND_LOWER
         ]
         cls = classify_duplicate_group(
             sorted_keys,

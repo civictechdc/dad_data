@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from collections import defaultdict, deque
 from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 import json
 from pathlib import Path
+import re
 import tempfile
 from typing import Any
 
@@ -18,16 +21,21 @@ from r2_silver_intake.cli import (
     assert_no_private_leaks,
     verify_etag_and_size,
 )
+from r2_silver_intake.cli._release_clearance import carry_forward_denial, incomplete_keys
 from r2_silver_intake.cli._release_common import (
     CLUSTER_INDEX_ADAPTER_ID,
     CLUSTER_INDEX_PARSER_VERSION,
     DERIVED_FAMILY_NAMES,
     LIVE_RECEIPT_CAPTURE_MAX_BYTES,
     _base_unsharded_key,
-    _compute_superseded_live_keys,
 )
-from r2_silver_intake.cli._release_lineage import _extract_receipt_lineage_from_dict
+from r2_silver_intake.cli._release_lineage import (
+    _entry_is_lineage_complete,
+    _extract_receipt_lineage_from_dict,
+    _lineage_entry_from_parts,
+)
 from r2_silver_intake.cli._release_provenance import _recompute_catalog_totals
+from r2_silver_intake.cli._source_keys import InvalidSourceKey, source_id
 from r2_silver_intake.cli.audit_silver_outputs import (
     _contains_silver_private,
 )
@@ -99,6 +107,24 @@ def _merge_hydrated_lineage_nondestructive(
     )
 
 
+@dataclass(frozen=True)
+class LiveCarryForward:
+    """One admission decision for the catalog, its lineage and cluster indexes."""
+
+    artifacts: dict[str, dict[str, Any]]
+    lineage: dict[str, dict[str, Any]]
+    exclusions: dict[str, dict[str, Any]]
+
+    def apply_to(self, catalog: dict[str, Any], live_catalog: Mapping[str, Any]) -> None:
+        _append_live_families(catalog, live_catalog, self.artifacts)
+        if self.exclusions:
+            catalog["carry_forward_exclusions"] = [
+                self.exclusions[k] for k in sorted(self.exclusions)
+            ]
+        _recompute_catalog_totals(catalog)
+        assert_no_private_leaks(catalog, label="merged silver catalog")
+
+
 def _merge_live_catalog_entries(
     catalog: dict[str, Any],
     *,
@@ -111,26 +137,54 @@ def _merge_live_catalog_entries(
     bucket: str = DEFAULT_RAW_BUCKET,
     hydrate_workers: int = 8,
     visibility: str = "public",
+    source_catalog: Mapping[str, Mapping[str, Any]] | None = None,
+    prior_lineage_map: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> list[str]:
-    """Carry forward untouched verified live catalog artifacts, hydrating legacy receipts."""
+    """Merge directly when no staged cluster indexes need rebuilding."""
     if live_catalog is None:
         return []
-    carried: list[str] = []
-    hydrate_targets: list[tuple[str, str, dict[str, Any]]] = []
-    families = dict(catalog.get("families") or {})
-    derived_families = dict(catalog.get("derived_families") or {})
-    has_derived_section = "derived_families" in catalog or "derived_families" in live_catalog
+    carry = prepare_live_carry_forward(
+        live_catalog=live_catalog,
+        existing_objects=existing_objects,
+        staged_keys=staged_keys,
+        staged_base_keys=staged_base_keys,
+        explicit_prune_keys=explicit_prune_keys,
+        client=client,
+        bucket=bucket,
+        hydrate_workers=hydrate_workers,
+        visibility=visibility,
+        source_catalog=source_catalog,
+        prior_lineage_map=prior_lineage_map,
+    )
+    carry.apply_to(catalog, live_catalog)
+    return sorted(carry.artifacts)
 
+
+def prepare_live_carry_forward(
+    *,
+    live_catalog: dict[str, Any],
+    existing_objects: dict[str, Any],
+    staged_keys: set[str],
+    staged_base_keys: set[str],
+    explicit_prune_keys: set[str],
+    client: R2Client | None = None,
+    bucket: str = DEFAULT_RAW_BUCKET,
+    hydrate_workers: int = 8,
+    visibility: str = "public",
+    source_catalog: Mapping[str, Mapping[str, Any]] | None = None,
+    prior_lineage_map: Mapping[str, Mapping[str, Any]] | None = None,
+) -> LiveCarryForward:
+    """Verify candidate objects and complete their source lists before merging indexes."""
+    if visibility not in {"public", "private"}:
+        raise ValueError(f"Invalid Silver visibility: {visibility!r}")
+    prior_lineage_map = prior_lineage_map or {}
+    candidates: dict[str, tuple[str, dict[str, Any]]] = {}
+    reasons: dict[str, str] = {}
+    receipts: dict[str, dict[str, Any]] = {}
+    verified: dict[str, dict[str, Any]] = {}
+    hydrate_targets: list[tuple[str, str, dict[str, Any]]] = []
     for sec_name in ("families", "derived_families"):
         for fam, live_f in sorted((live_catalog.get(sec_name) or {}).items()):
-            target_map = (
-                derived_families
-                if (
-                    (sec_name == "derived_families" or fam in DERIVED_FAMILY_NAMES)
-                    and has_derived_section
-                )
-                else families
-            )
             for art in live_f.get("artifacts") or []:
                 ark = str(art.get("silver_r2_key") or "")
                 if not ark:
@@ -156,25 +210,15 @@ def _merge_live_catalog_entries(
                     expected_etag=live_obj.etag,
                     actual_md5=str(art.get("parquet_md5") or ""),
                 )
-                f_entry = target_map.setdefault(
-                    fam,
-                    {"parquet_count": 0, "row_count": 0, "parquet_bytes": 0, "artifacts": []},
-                )
-                copied_art = dict(art)
-                f_entry["artifacts"].append(copied_art)
-                carried.append(ark)
-                if _needs_live_receipt_hydration(copied_art):
-                    hydrate_targets.append((str(fam), ark, copied_art))
-            if fam in target_map:
-                if "pipeline_stats" not in target_map[fam] and live_f.get("pipeline_stats"):
-                    target_map[fam]["pipeline_stats"] = live_f["pipeline_stats"]
-                live_runners = live_f.get("pipeline_stats_by_runner")
-                if isinstance(live_runners, Mapping) and live_runners:
-                    merged_runners = dict(live_runners)
-                    existing_runners = target_map[fam].get("pipeline_stats_by_runner")
-                    if isinstance(existing_runners, Mapping):
-                        merged_runners.update(existing_runners)
-                    target_map[fam]["pipeline_stats_by_runner"] = merged_runners
+                if ark in candidates:
+                    raise ValueError(f"Duplicate live Silver artifact: {ark}")
+                candidates[ark] = (fam, dict(art))
+                prior = prior_lineage_map.get(ark)
+                if _needs_live_receipt_hydration(art) or (
+                    visibility == "public"
+                    and (incomplete_keys(art) or (prior and incomplete_keys(prior)))
+                ):
+                    hydrate_targets.append((str(fam), ark, art))
 
     if hydrate_targets and client is not None and hasattr(client, "stream_verify_object"):
 
@@ -209,13 +253,25 @@ def _merge_live_catalog_entries(
                     f"Live receipt parquet_sha256 mismatch for {ark_key}: "
                     f"receipt={rec_pq_sha} != catalog={art_pq_sha}"
                 )
+            # Public extraction strips private references. Decide on the original first.
+            if visibility == "public" and _contains_silver_private(loaded):
+                return art_ref, {"denial": "silver_private_provenance"}
             lin = _extract_receipt_lineage_from_dict(
                 loaded,
                 silver_r2_key=ark_key,
                 family=fam_name,
                 bucket=bucket,
                 visibility=visibility,
+                include_full=True,
             )
+            if visibility == "public":
+                lin["receipt_bound"] = bool(
+                    re.fullmatch(r"[a-f0-9]{64}", art_pq_sha)
+                    and rec_pq_sha == art_pq_sha
+                    and loaded.get("silver_r2_key", ark_key) == ark_key
+                )
+                lin["receipt_evidence"] = loaded
+                lin["original_entry"] = art_ref
             return art_ref, lin
 
         max_w = max(1, min(int(hydrate_workers), len(hydrate_targets)))
@@ -227,21 +283,130 @@ def _merge_live_catalog_entries(
         for art_ref, lin in hydrated_pairs:
             if lin is None:
                 continue
+            ark = art_ref["silver_r2_key"]
+            if denial := lin.get("denial"):
+                reasons[ark] = denial
+                continue
+            receipts[ark] = lin
+            art_ref = dict(art_ref)
             _merge_hydrated_lineage_nondestructive(art_ref, lin)
+            candidates[ark] = (candidates[ark][0], art_ref)
             if not art_ref.get("receipt_r2_key") and art_ref.get("silver_r2_key"):
                 art_ref["receipt_r2_key"] = f"{art_ref['silver_r2_key']}.sha256.json"
             assert_no_private_leaks(art_ref, label=f"hydrated:{art_ref.get('silver_r2_key')}")
-            if visibility == "public" and _contains_silver_private(art_ref):
-                raise ValueError(
-                    f"Refusing public live hydration with silver_private leak: "
-                    f"{art_ref.get('silver_r2_key')}"
+
+    if visibility == "public":
+        dependents: dict[str, set[str]] = defaultdict(set)
+        for ark, (fam, art) in candidates.items():
+            if ark in reasons:
+                continue
+            prior = prior_lineage_map.get(ark)
+            receipt = receipts.get(ark)
+            upstream: set[str] = set()
+            reason = carry_forward_denial(
+                art, prior, receipt, source_catalog=source_catalog, upstream=upstream
+            )
+            if reason:
+                reasons[ark] = reason
+                continue
+            for key in upstream:
+                dependents[key].add(ark)
+            if receipt and receipt.get("raw_r2_keys_full"):
+                lineage = receipt
+            elif prior and _entry_is_lineage_complete(prior, art):
+                lineage = prior
+            else:
+                lineage = art
+            verified[ark] = _lineage_entry_from_parts(
+                silver_r2_key=ark,
+                receipt_r2_key=art.get("receipt_r2_key") or f"{ark}.sha256.json",
+                family=fam,
+                lineage=lineage,
+            )
+        _propagate_exclusions(candidates, dependents, reasons, explicit_prune_keys)
+
+    exclusions = {
+        ark: {
+            "silver_r2_key": ark,
+            "family": candidates[ark][0],
+            "row_count": int(candidates[ark][1].get("row_count") or 0),
+            "reason": reason,
+        }
+        for ark, reason in reasons.items()
+    }
+    return LiveCarryForward(
+        artifacts={k: art for k, (_, art) in candidates.items() if k not in exclusions},
+        lineage={k: v for k, v in verified.items() if k not in exclusions},
+        exclusions=exclusions,
+    )
+
+
+def _propagate_exclusions(
+    candidates: Mapping[str, tuple[str, dict[str, Any]]],
+    dependents: Mapping[str, set[str]],
+    reasons: dict[str, str],
+    explicit_prune_keys: set[str],
+) -> None:
+    """Follow reverse dependencies to a fixed point, including stale family indexes."""
+    indexes = {
+        fam: key for key, (fam, _) in candidates.items() if key.endswith("_cluster_index.parquet")
+    }
+    pending = deque(reasons.keys() | explicit_prune_keys)
+    while pending:
+        key = pending.popleft()
+        try:
+            key_id = source_id(key)
+        except InvalidSourceKey:
+            key_id = None
+        for dependent in dependents.get(key_id, ()) if key_id else ():
+            if dependent not in reasons:
+                reasons[dependent] = "excluded_upstream_silver_input"
+                pending.append(dependent)
+        if key in candidates:
+            index = indexes.get(candidates[key][0])
+            if index and index not in reasons:
+                reasons[index] = "stale_cluster_index"
+                pending.append(index)
+
+
+def _append_live_families(
+    catalog: dict[str, Any],
+    live_catalog: Mapping[str, Any],
+    carried: Mapping[str, dict[str, Any]],
+) -> None:
+    """Include only cleared live artifacts. Staged runner statistics take precedence."""
+    families = dict(catalog.get("families") or {})
+    derived_families = dict(catalog.get("derived_families") or {})
+    has_derived_section = "derived_families" in catalog or "derived_families" in live_catalog
+
+    for sec_name in ("families", "derived_families"):
+        for fam, live_f in sorted((live_catalog.get(sec_name) or {}).items()):
+            target_map = (
+                derived_families
+                if (
+                    (sec_name == "derived_families" or fam in DERIVED_FAMILY_NAMES)
+                    and has_derived_section
                 )
+                else families
+            )
+            for art in live_f.get("artifacts") or []:
+                ark = art.get("silver_r2_key")
+                if ark in carried:
+                    target_map.setdefault(fam, {"artifacts": []})["artifacts"].append(carried[ark])
+            if fam in target_map:
+                if "pipeline_stats" not in target_map[fam] and live_f.get("pipeline_stats"):
+                    target_map[fam]["pipeline_stats"] = live_f["pipeline_stats"]
+                live_runners = live_f.get("pipeline_stats_by_runner")
+                if isinstance(live_runners, Mapping) and live_runners:
+                    merged_runners = dict(live_runners)
+                    existing_runners = target_map[fam].get("pipeline_stats_by_runner")
+                    if isinstance(existing_runners, Mapping):
+                        merged_runners.update(existing_runners)
+                    target_map[fam]["pipeline_stats_by_runner"] = merged_runners
 
     catalog["families"] = families
     if has_derived_section or derived_families:
         catalog["derived_families"] = derived_families
-    _recompute_catalog_totals(catalog)
-    return sorted(carried)
 
 
 def _verify_cluster_index_parquet(idx_pq: Path, *, family: str) -> None:
@@ -286,9 +451,8 @@ def _merge_live_cluster_indexes(
     *,
     client: R2Client,
     existing_objects: dict[str, Any],
+    carried_keys: set[str],
     staged_keys: set[str],
-    staged_base_keys: set[str],
-    explicit_prune_keys: set[str],
 ) -> list[str]:
     """Preserve untouched cluster rows from live ``_<family>_cluster_index.parquet`` files."""
     merged_families: list[str] = []
@@ -298,41 +462,34 @@ def _merge_live_cluster_indexes(
             continue
         idx_pq = fdir / f"_{family}_cluster_index.parquet"
         idx_key = f"silver/v1/{family}/_{family}_cluster_index.parquet"
-        if idx_key not in existing_objects:
-            continue
         parquets = safe_files(fdir, "*.parquet", recursive=False)
         if idx_pq not in parquets:
-            if parquets:
+            if parquets and idx_key in existing_objects:
                 raise ValueError(
                     f"Cannot merge live cluster index for {family}: staged Parquets exist "
                     f"and {idx_key} is live, but local {idx_pq.name} is missing."
                 )
             continue
-        with tempfile.TemporaryDirectory() as td:
-            live_idx_path = Path(td) / idx_pq.name
-            live_obj = existing_objects[idx_key]
-            client.download_to_file(
-                idx_key,
-                live_idx_path,
-                expected_size=live_obj.size,
-                expected_etag=live_obj.etag,
-            )
-            live_df = pd.read_parquet(live_idx_path)
+        # A previous --no-auto-rebuild-indexes run may have left stale rows locally.
         local_df = pd.read_parquet(idx_pq)
-        if "silver_r2_key" in live_df.columns:
-            live_keys = live_df["silver_r2_key"].astype(str)
-            superseded_in_idx = _compute_superseded_live_keys(
-                candidate_keys=live_keys.tolist(),
-                staged_keys=staged_keys,
-                staged_base_keys=staged_base_keys,
-            )
-            drop_keys = set(staged_keys) | set(superseded_in_idx) | set(explicit_prune_keys)
-            kept_live = live_df[~live_keys.isin(drop_keys)].copy()
-        else:
-            kept_live = live_df.iloc[0:0].copy()
-        if kept_live.empty:
+        staged = local_df["silver_r2_key"].isin(staged_keys)
+        kept_live = local_df.iloc[0:0]
+        if idx_key in existing_objects:
+            with tempfile.TemporaryDirectory() as td:
+                live_idx_path = Path(td) / idx_pq.name
+                live_obj = existing_objects[idx_key]
+                client.download_to_file(
+                    idx_key,
+                    live_idx_path,
+                    expected_size=live_obj.size,
+                    expected_etag=live_obj.etag,
+                )
+                live_df = pd.read_parquet(live_idx_path)
+            kept_live = live_df[live_df["silver_r2_key"].isin(carried_keys)]
+        if kept_live.empty and staged.all():
             _verify_cluster_index_parquet(idx_pq, family=family)
             continue
+        local_df = local_df[staged]
         combined = pd.concat([kept_live, local_df], ignore_index=True)
         if "silver_r2_key" in combined.columns:
             combined = combined.drop_duplicates(subset=["silver_r2_key"], keep="last")

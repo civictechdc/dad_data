@@ -12,6 +12,7 @@ from typing import Any, Literal
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from r2_silver_intake.cli._source_keys import text_contains_silver_private
 from r2_silver_intake.intake.adapters.tabular import (
     is_headerless_first_row,
     is_sequential_ordinal_header,
@@ -259,7 +260,7 @@ def _requires_documented_provenance_for_rel(rel: str) -> bool:
 
 def _contains_silver_private(obj: Any) -> bool:
     if isinstance(obj, str):
-        return "silver_private" in obj.lower()
+        return text_contains_silver_private(obj)
     if isinstance(obj, Mapping):
         return any(
             _contains_silver_private(k) or _contains_silver_private(v) for k, v in obj.items()

@@ -28,7 +28,7 @@ LIVE_RECEIPT_CAPTURE_MAX_BYTES = 8 * 1024 * 1024
 DERIVED_FAMILY_NAMES: frozenset[str] = frozenset({"derived"})
 _SHARDED_KEY_RE = re.compile(r"^(.*?)__part\d{3,}\.parquet$")
 _SEAL_KEY_RE = re.compile(r"^manifests/seals/silver_release\.(\d+)\.[^/]+\.seal\.json$")
-_R2_URL_KEY_RE = re.compile(r"^r2://[^/]+/(.+)$")
+_R2_URL_KEY_RE = re.compile(r"^r2://[^/]+/(.+)$", re.IGNORECASE)
 
 
 def _utc_now() -> str:

@@ -105,12 +105,13 @@ _SUBTOTAL_LABEL_RE = re.compile(
 )
 _PDF_PII_MARKER_RE = re.compile(
     r"\b(?:social\s+security|date\s+of\s+birth|exit\s+checklist|"
-    r"residence\s+address\s+voter|street\s+address\s+dob)\b"
-    r"|\bvoter\s+id\s*#",
+    r"residence\s+address\s+voter|residential\s+address|ssn|dob|e-?mail)\b"
+    r"|\bvoter\s+(?:id\s*#|reg(?:istration)?\.?\s*(?:(?:number|no)\b|#))"
+    r"|\b\d{3}-\d{2}-\d{4}\b",
     re.IGNORECASE,
 )
 _OCR_MIN_CHARS_PER_PAGE: float = 50.0
-_CONTROL_OR_REPL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ufffd]+")
+_CONTROL_OR_REPL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ufffd]")
 
 
 def _scrub_pdf_text(text: str) -> str:
@@ -144,10 +145,29 @@ def scan_pages_for_pii(pages: Sequence[str], *, overlap_chars: int = 128) -> boo
     return False
 
 
+def _require_poppler(name: str) -> str:
+    binary = shutil.which(name)
+    if not binary:
+        raise RuntimeError(f"Poppler '{name}' CLI not found on PATH.")
+    return binary
+
+
+def pdf_page_count(pdf_path: Path, *, binary: str, timeout: float = 15.0) -> int:
+    """A failed count can hide unscanned pages beyond the layout extraction limit."""
+    info = subprocess.run(
+        [binary, str(pdf_path)], capture_output=True, text=True, timeout=timeout, check=False
+    )
+    match = _PAGE_COUNT_RE.search(info.stdout or "")
+    if info.returncode or not match or int(match.group(1)) <= 0:
+        raise RuntimeError(f"pdfinfo failed to verify page count (exit {info.returncode})")
+    return int(match.group(1))
+
+
 def _scan_remaining_pdf_pages_for_pii(
     pdf_path: Path,
     *,
     first_page: int,
+    expected_pages: int | None = None,
     initial_tail: str = "",
     timeout: float = 45.0,
     overlap_chars: int = 256,
@@ -160,9 +180,10 @@ def _scan_remaining_pdf_pages_for_pii(
     timeouts never block on ``stdout.read()``; raises ``TimeoutExpired`` on timeout and
     ``RuntimeError`` on non-zero ``pdftotext`` exit.
     """
-    pdftotext_bin = shutil.which("pdftotext")
-    if not pdftotext_bin or first_page <= 0:
-        return False
+    pdftotext_bin = _require_poppler("pdftotext")
+    if first_page <= 0:
+        raise ValueError("first_page must be positive")
+    pages_scanned = 0
     cmd = [pdftotext_bin, "-f", str(int(first_page)), str(pdf_path), "-"]
     proc = subprocess.Popen(
         cmd,
@@ -213,6 +234,7 @@ def _scan_remaining_pdf_pages_for_pii(
                 if _check_text(decoder.decode(b"", final=True)):
                     found_pii = True
                 break
+            pages_scanned += raw.count(b"\f")
             if _check_text(decoder.decode(raw, final=False)):
                 found_pii = True
                 break
@@ -235,6 +257,8 @@ def _scan_remaining_pdf_pages_for_pii(
         raise RuntimeError(
             f"pdftotext tail PII scan failed (exit {proc.returncode}) for {pdf_path.name}"
         )
+    if expected_pages is not None and pages_scanned != expected_pages:
+        raise RuntimeError(f"pdftotext scanned {pages_scanned} of {expected_pages} tail pages")
     return False
 
 
@@ -273,23 +297,8 @@ def extract_pdf_pages_poppler(
 ) -> tuple[list[str], int]:
     """Run ``pdfinfo`` + ``pdftotext -layout`` via subprocess and return ``(pages, total)``."""
     validate_pdf_file(Path(pdf_path), max_bytes=max_pdf_bytes)
-    pdftotext_bin = shutil.which("pdftotext")
-    if not pdftotext_bin:
-        raise RuntimeError("Poppler 'pdftotext' CLI not found on PATH.")
-    pdfinfo_bin = shutil.which("pdfinfo")
-
-    total_pages = 0
-    if pdfinfo_bin:
-        info = subprocess.run(
-            [pdfinfo_bin, str(pdf_path)],
-            capture_output=True,
-            text=True,
-            timeout=15.0,
-            check=False,
-        )
-        m = _PAGE_COUNT_RE.search(info.stdout or "")
-        if m:
-            total_pages = int(m.group(1))
+    pdftotext_bin = _require_poppler("pdftotext")
+    total_pages = pdf_page_count(pdf_path, binary=_require_poppler("pdfinfo"))
 
     cmd = [pdftotext_bin, "-layout"]
     if max_pages > 0:
@@ -303,15 +312,15 @@ def extract_pdf_pages_poppler(
         check=False,
     )
     if proc.returncode != 0:
-        err_msg = proc.stderr.strip()[:200]
-        raise RuntimeError(f"pdftotext failed (exit {proc.returncode}): {err_msg}")
+        raise RuntimeError(f"pdftotext failed (exit {proc.returncode})")
 
     raw_pages = (proc.stdout or "").split("\f")
     # pdftotext emits a trailing form-feed after the last page.
     if raw_pages and not raw_pages[-1].strip():
         raw_pages = raw_pages[:-1]
-    if total_pages <= 0:
-        total_pages = len(raw_pages)
+    expected = min(total_pages, max_pages) if max_pages > 0 else total_pages
+    if len(raw_pages) != expected:
+        raise RuntimeError(f"pdftotext extracted {len(raw_pages)} of {expected} layout pages")
     return raw_pages, total_pages
 
 
@@ -407,19 +416,16 @@ def extract_pdf_document(
         min_chars_per_page=min_chars_per_page,
         force_needs_ocr_on_truncation=False,
     )
-    needs_ocr = bool(comp["needs_ocr"])
-
-    full_preview_raw = "\n".join(pages[:3])
-    garble_hits = len(_CONTROL_OR_REPL_RE.findall(full_preview_raw[:4096]))
-    garble_ratio = garble_hits / max(len(full_preview_raw[:4096].strip()), 1)
-    if garble_ratio >= 0.02:
-        needs_ocr = True
-    full_preview = _scrub_pdf_text(full_preview_raw)
+    # A clean cover or long introduction must not dilute a garbled appendix.
+    needs_ocr = bool(comp["needs_ocr"]) or any(
+        len(_CONTROL_OR_REPL_RE.findall(page)) >= 0.02 * max(len(page.strip()), 1) for page in pages
+    )
     pii_flagged = scan_pages_for_pii(pages)
     if not pii_flagged and comp["truncated"] and max_pages > 0 and total_pages > extracted_pages:
         pii_flagged = _scan_remaining_pdf_pages_for_pii(
             Path(pdf_path),
             first_page=extracted_pages + 1,
+            expected_pages=total_pages - extracted_pages,
             initial_tail=pages[-1] if pages else "",
             timeout=timeout,
         )
@@ -428,6 +434,7 @@ def extract_pdf_document(
         doc_cat = infer_pdf_doc_category(source_r2_key, "")
         years: list[str] = []
     else:
+        full_preview = _scrub_pdf_text("\n".join(pages[:3]))
         title_preview = " ".join(full_preview.split())[:240]
         doc_cat = infer_pdf_doc_category(source_r2_key, full_preview)
         years = extract_election_years(full_preview[:4096])

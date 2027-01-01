@@ -122,6 +122,7 @@ class LoadedResumeState:
     kept_summary_keys: set[str]
     next_batch_index: int
     prior_resume_records: tuple[dict[str, Any], ...] = ()
+    previous_summary_keys: frozenset[str] = frozenset()
 
 
 def _load_receipt_meta(receipt_path: Path) -> tuple[str, str, int | None]:
@@ -256,14 +257,21 @@ def load_ocr_resume_state(
     receipt_matches = (rec_eng, rec_ver, rec_dpi) == (ocr_engine, ocr_version, int(dpi))
     prev_sum_path = sum_pq if (sum_pq.is_file() and receipt_matches) else None
     prev_tbl_path = tbl_pq if (tbl_pq.is_file() and receipt_matches) else None
+    # Unfinished rows also survive the staged-file merge. Screen them independently
+    # of the set of completed keys eligible for checkpoint reuse.
+    previous_summary_keys: set[str] = set()
     if prev_sum_path is not None:
-        prev_df = pd.read_parquet(
-            prev_sum_path, columns=["source_r2_key", "source_sha256", "needs_ocr"]
-        )
+        cols = ["source_r2_key", "source_sha256", "needs_ocr", "pii_flagged"]
+        prev_df = pd.read_parquet(prev_sum_path, columns=cols)
         for row in prev_df.itertuples(index=False):
+            rk_s = str(row.source_r2_key).strip()
+            previous_summary_keys.add(rk_s)
+            if pd.isna(row.pii_flagged) or row.pii_flagged:
+                pii_blocked.add(rk_s)
+                kept_summary_keys.discard(rk_s)
+                continue
             if bool(row.needs_ocr):
                 continue
-            rk_s = str(row.source_r2_key).strip()
             sha_s = str(row.source_sha256).strip().lower()
             if rk_s and rk_s not in pii_blocked:
                 completed.add(
@@ -349,6 +357,7 @@ def load_ocr_resume_state(
         existing_sum_shards=tuple(sum_shards),
         existing_tbl_shards=tuple(tbl_shards),
         kept_summary_keys=kept_summary_keys,
+        previous_summary_keys=frozenset(previous_summary_keys | kept_summary_keys),
         next_batch_index=max_batch_idx + 1,
         prior_resume_records=tuple(prior_resume_by_key[k] for k in sorted(prior_resume_by_key)),
     )
