@@ -33,6 +33,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import stat
 import sys
 import tempfile
 from threading import Lock
@@ -115,6 +116,7 @@ from publish_gates import (
     ROW_GROUP_RULES,
     SCHEMA_COLUMN_RULES,
     SURVEY_TABLES,
+    TESTED,
     VALUE_RULES,
     check_mail_disparities,
     check_survey_freshness,
@@ -137,6 +139,7 @@ __all__ = [
     "ONLINE",
     "PLACEHOLDER",
     "POINTER",
+    "REHEARSED",
     "RELEASES",
     "ROOT",
     "ROW_GROUP_RULES",
@@ -145,6 +148,7 @@ __all__ = [
     "SITE",
     "SURVEY_RUN",
     "SURVEY_TABLES",
+    "TESTED",
     "UNIT",
     "USER_AGENT",
     "VALUE_RULES",
@@ -186,6 +190,7 @@ __all__ = [
     "put_once",
     "read_peers",
     "reader",
+    "rehearse",
     "release",
     "replace_carried",
     "replace_file",
@@ -194,6 +199,7 @@ __all__ = [
     "retire_tables",
     "saved_pointer",
     "survey_inputs_digest",
+    "tested_release",
     "unchecked_survey",
     "unexpected_changes",
     "use_plain_words",
@@ -379,6 +385,7 @@ class PublishInputs:
     check_rows: Callable[[Path], list[str]] = wrong_rows
     observed_at: str | None = None  # the time goes into the release's number
     release_id: str | None = None  # the only release that may go out, if given
+    prior_release_id: str | None = None  # the live release this rehearsal was built on
 
 
 _UNFINISHED = (
@@ -490,6 +497,17 @@ def publish_copies(
     """Verify receipt digests, then build and publish against the same pointer version."""
     pointer, pointer_etag = _read_pointer_with_etag(storage)
     live = json.loads(pointer)
+    if isinstance(storage, R2S3StorageAdapter) and inputs.release_id is None:
+        sys.exit(
+            "Nothing was published. Live storage requires a tested release. "
+            "Run publish.py, then npm --prefix site run test:release."
+        )
+    if inputs.prior_release_id is not None and live.get("release_id") != inputs.prior_release_id:
+        sys.exit(
+            f"Nothing was published. Live release is {live.get('release_id')}, "
+            f"not {inputs.prior_release_id} from the rehearsal. "
+            "Another release went live in between, so rehearse and test again."
+        )
     manifest, catalog = release(storage, live["release_id"])
     descriptor = live_descriptor(manifest, catalog)
     before = {t["contract_object"]: t["members"] for t in descriptor["tables"]}
@@ -543,7 +561,7 @@ def publish_copies(
             verify_schema_parity=False,  # verified locally below before uploading any Parquet to R2
             observed_at=inputs.observed_at,
         )
-    if inputs.release_id and bundle.release_id != inputs.release_id:
+    if inputs.release_id is not None and bundle.release_id != inputs.release_id:
         sys.exit(
             f"Nothing was published. The website's tests passed on release {inputs.release_id}, "
             f"but this is {bundle.release_id}. Something has changed since, so rehearse and test again."
@@ -606,6 +624,16 @@ def restore(storage: ObjectStoragePort, release_id: str) -> None:
     print(f"Release {release_id} is live again.")
 
 
+def _unlink_note(path: Path) -> None:
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return
+    if stat.S_ISDIR(st.st_mode):
+        sys.exit(f"Refusing directory where release note belongs: {path}")
+    path.unlink()
+
+
 def rehearse(
     storage: Rehearsal,
     folder: Path,
@@ -615,13 +643,29 @@ def rehearse(
     inputs: PublishInputs = PublishInputs(),
 ) -> None:
     """Publish to a folder here and go back. Then leave the new release there, with its number and time."""
-    inputs = replace(inputs, observed_at=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    if storage.root.is_symlink():
+        sys.exit(f"Refusing symlinked rehearsal directory: {storage.root}")
+    for name in (TESTED, REHEARSED):
+        _unlink_note(storage._resolve(name))
+    inputs = replace(
+        inputs,
+        observed_at=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        release_id=None,
+        prior_release_id=None,
+    )
     before = publish(storage, folder, output, carried, inputs=inputs)
     new = storage.get_bytes(POINTER)
     restore(storage, before)
     storage._resolve(POINTER).write_bytes(new)
-    note = {"release_id": json.loads(new)["release_id"], "observed_at": inputs.observed_at}
-    storage._resolve(REHEARSED).write_text(json.dumps(note), encoding="utf-8")
+    note = {
+        "release_id": json.loads(new)["release_id"],
+        "observed_at": inputs.observed_at,
+        "prior_release_id": before,
+    }
+    rehearsed_path = storage._resolve(REHEARSED)
+    tmp_path = storage._resolve(f".{REHEARSED}.tmp")
+    tmp_path.write_text(json.dumps(note), encoding="utf-8")
+    os.replace(tmp_path, rehearsed_path)
 
 
 def with_survey_tables(given: Iterable[Path], data: Path = ROOT / _SURVEY_DIR) -> list[Path]:
@@ -634,9 +678,31 @@ def with_survey_tables(given: Iterable[Path], data: Path = ROOT / _SURVEY_DIR) -
     return list(({name: file for name, file in made.items() if file.is_file()} | files).values())
 
 
-def main() -> None:
+def _clear_rehearsal_dir(rehearsal: Path) -> None:
+    if rehearsal.is_symlink():
+        sys.exit(f"Refusing symlinked rehearsal directory: {rehearsal}")
+    if not rehearsal.exists():
+        return
+    if not rehearsal.is_dir():
+        sys.exit(f"Rehearsal path is not a directory: {rehearsal}")
+    try:
+        shutil.rmtree(rehearsal)
+    except OSError as error:
+        sys.exit(f"Could not clear rehearsal directory {rehearsal}: {error}")
+
+
+def main(
+    argv: list[str] | None = None,
+    *,
+    root: Path = ROOT,
+    get_live_storage: Callable[[], ObjectStoragePort] = live_storage,
+    rehearsal_storage: Callable[[Path], Rehearsal] = Rehearsal,
+    publish_fn: Callable[..., str] = publish,
+    rehearse_fn: Callable[..., None] = rehearse,
+    restore_fn: Callable[[ObjectStoragePort, str], None] = restore,
+) -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("--folder", type=Path, default=ROOT / "out" / "answers")
+    parser.add_argument("--folder", type=Path, default=root / "out" / "answers")
     parser.add_argument(
         "--replace",
         type=Path,
@@ -648,17 +714,18 @@ def main() -> None:
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--publish", action="store_true")
     action.add_argument("--restore", metavar="RELEASE")
-    args = parser.parse_args()
-    carried = with_survey_tables(args.replace)
-    rehearsal = ROOT / "out" / "rehearsal"
+    args = parser.parse_args(argv)
+    carried = with_survey_tables(args.replace, data=root / _SURVEY_DIR)
+    rehearsal = root / "out" / "rehearsal"
+    output = root / "out" / "release"
     if args.restore:
-        restore(live_storage(), args.restore)
+        restore_fn(get_live_storage(), args.restore)
     elif args.publish:
-        inputs = PublishInputs(**tested_release(rehearsal))
-        publish(live_storage(), args.folder, ROOT / "out" / "release", carried, inputs=inputs)
+        inputs = PublishInputs(root=root, **tested_release(rehearsal, pointer_key=POINTER))
+        publish_fn(get_live_storage(), args.folder, output, carried, inputs=inputs)
     else:
-        shutil.rmtree(rehearsal, ignore_errors=True)
-        rehearse(Rehearsal(rehearsal), args.folder, ROOT / "out" / "release", carried)
+        _clear_rehearsal_dir(rehearsal)
+        rehearse_fn(rehearsal_storage(rehearsal), args.folder, output, carried)
         print(f"Rehearsal only. Nothing online changed; the release is in {rehearsal}.")
         print("Before you publish, test the website with it: npm --prefix site run test:release")
 
