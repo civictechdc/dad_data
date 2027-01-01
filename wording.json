@@ -1276,6 +1276,7 @@
       "The government's file has a few comments next to another office's name. Here they stand next to the office that wrote them, and the table of moved words (survey_changed_words) lists them.",
       "States often gave all their offices the same comment. offices_with_same_comment says how many have it.",
       "Comments that say nothing, such as \"N/A\", \"none\" or a single number, are left out, and so are phone numbers and e-mail addresses. The surveys of 2004 to 2008 have no comments in this form.",
+      "Which voters an office said it counts as registered (question A2 of 2010 to 2016) doesn't always fit its numbers. In 2014 all 67 counties of Florida said active voters only, but their totals include inactive ones.",
       "A comment belongs to a group of questions, not to one number. So a marked number in the same row isn't always the one that the comment explains."
     ],
     "publishers": [

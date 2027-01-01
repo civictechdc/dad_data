@@ -6,7 +6,7 @@
   "name": "What election offices wrote about their survey numbers",
   "status": "active",
   "description": {
-    "purpose": "Every comment that an election office or its state wrote into the federal election survey from 2010 to 2024, next to the numbers it is about. An office can say there why its numbers don't add up, what it counted, or that it doesn't keep the number. The last comment box is for the election as a whole, such as long lines or trouble with voting machines."
+    "purpose": "Every comment that an election office or its state wrote into the federal election survey from 2010 to 2024, next to the numbers it is about. An office can say there why its numbers don't add up, what it counted, or that it doesn't keep the number. For 2010 to 2016 it also has which voters each office said it counts as registered: active ones only, or inactive ones too. The last comment box is for the election as a whole, such as long lines or trouble with voting machines."
   },
   "schema": [
     {
@@ -93,14 +93,14 @@
           "name": "comment",
           "logicalType": "string",
           "physicalType": "Utf8",
-          "description": "The comment as written, without its phone numbers and e-mail addresses.",
+          "description": "The comment as written, without its phone numbers and e-mail addresses. For question A2 of 2010 to 2016, the option that the office picked, next to its comment if it wrote one.",
           "required": true
         },
         {
           "name": "offices_with_same_comment",
           "logicalType": "integer",
           "physicalType": "Int64",
-          "description": "How many offices of the state have the same words on the same questions that year. Above 1, the comment most likely comes from the state.",
+          "description": "How many offices of the state have the same words on the same questions that year. Above 1, the comment most likely comes from the state, or is an option that offices could pick (question A2 of 2010 to 2016).",
           "required": true,
           "logicalTypeOptions": {
             "minimum": 1

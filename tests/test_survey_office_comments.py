@@ -448,7 +448,7 @@ def keeps_comment(words: str | None) -> bool:
         "CREATE MACRO regexp_like(text, pattern, flags := '') AS regexp_matches(text, pattern, flags)"
     )
     return con.execute(
-        f"SELECT {where} FROM (SELECT $1::VARCHAR AS value) raw", [words]
+        f"SELECT {where} FROM (SELECT 'QA1_Comment' AS field, $1::VARCHAR AS value) raw", [words]
     ).fetchall()[0][0]
 
 
@@ -642,3 +642,29 @@ def test_old_comment_extract_skips_only_bare_null():
     assert con.sql("SELECT comment FROM survey_office_comments").fetchall() == [
         ("The report says NULL.",)
     ]
+
+
+def test_which_voters_an_office_counts_is_read_next_to_its_comment():
+    """Question A2 of 2010 to 2016 had options to pick from. They belong to the same question as the comment on it."""
+    source = json.loads((answers.ROOT / "sources" / "survey_comments.json").read_text())
+    read = [server["customProperties"][0]["value"] for server in source["servers"]]
+    options = {"QA2", "QA2c_Other", "A2", "A2c_Other"}
+    found = [options & set(file["stack"]["field"]) & set(file["columns"]) for file in read]
+    assert sum(len(fields) == 2 for fields in found) == 4
+    for field in options:
+        assert as_published("questions", 2016, "0608100000", field, "Office", "Words") == "A2"
+
+    # "Other" says nothing by itself, and the words next to it are there too.
+    where = source["schema"][0]["customProperties"][0]["value"]["where"]
+    kept = f"SELECT {where} FROM (SELECT $1 AS field, $2 AS value) raw"
+    con = duckdb.connect()
+    con.execute(
+        "CREATE MACRO regexp_like(text, pattern, flags := '') AS regexp_matches(text, pattern, flags)"
+    )
+    for field, words, expected in [
+        ("QA2", "Active voters only", True),
+        ("A2c_Other", "Canvass book", True),
+        ("A2", "Other", False),
+        ("QA11_Comment", "Other", True),
+    ]:
+        assert con.execute(kept, [field, words]).fetchone() == (expected,)
