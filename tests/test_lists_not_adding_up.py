@@ -529,3 +529,77 @@ def test_end_to_end_survey_unusual_numbers_integration(tmp_path: Path, engine: s
         ),
     ]
     assert rows[2]["evidence"] == "Reviewed by hand: new voter count could not be settled."
+
+
+def test_external_neighbor_rejects_drifting_step_changes_and_catches_drifting_collapses_and_spikes() -> (
+    None
+):
+    """Non-zero voter-roll drift must not defeat step-change guards or suppress genuine collapses/spikes."""
+    # Permanent step-change with 1% drift (20,200 -> 20,000 -> 10,000 -> 10,200): must NOT blame 2016.
+    step_a = named("""
+        CASE WHEN o = 1 AND y = 2010 THEN 20200
+             WHEN o = 1 AND y = 2012 THEN 20200
+             WHEN o = 1 AND y = 2014 THEN 20000
+             WHEN o = 1 AND y = 2016 THEN 10000
+             WHEN o = 1 AND y >= 2018 THEN 10200
+             ELSE 10000 END AS regist_tot""")
+    assert step_a == []
+
+    # Symmetric permanent step-change with drift (19,900 -> 20,000 -> 10,000 -> 9,900): must NOT blame 2014.
+    step_b = named("""
+        CASE WHEN o = 1 AND y = 2010 THEN 19900
+             WHEN o = 1 AND y = 2012 THEN 19900
+             WHEN o = 1 AND y = 2014 THEN 20000
+             WHEN o = 1 AND y = 2016 THEN 10000
+             WHEN o = 1 AND y >= 2018 THEN 9900
+             ELSE 10000 END AS regist_tot""")
+    assert step_b == []
+
+    # Accelerating steady growth in the latest cycle (16,000 -> 20,000 -> 25,000): must NOT blame 2020.
+    growth = named("""
+        CASE WHEN o = 3 AND y = 2016 THEN 16000
+             WHEN o = 3 AND y = 2018 THEN 20000
+             WHEN o = 3 AND y = 2020 THEN 25000
+             ELSE 10000 END AS regist_tot""")
+    assert growth == []
+
+    # Genuine latest-cycle collapse with 2% and 1-voter prior growth (must NOT drop via matches=2).
+    collapse_2pct = named("""
+        CASE WHEN o = 3 AND y = 2016 THEN 9800
+             WHEN o = 3 AND y = 2018 THEN 10000
+             WHEN o = 3 AND y = 2020 THEN 500
+             ELSE 10000 END AS regist_tot""")
+    assert [row[:3] for row in collapse_2pct] == [("3-2020", "regist_tot", 500)]
+
+    collapse_1voter = named("""
+        CASE WHEN o = 3 AND y = 2016 THEN 9999
+             WHEN o = 3 AND y = 2018 THEN 10000
+             WHEN o = 3 AND y = 2020 THEN 500
+             ELSE 10000 END AS regist_tot""")
+    assert [row[:3] for row in collapse_1voter] == [("3-2020", "regist_tot", 500)]
+
+    # Genuine latest-cycle 5x spike with 2% prior decline.
+    spike = named("""
+        CASE WHEN o = 3 AND y = 2016 THEN 10200
+             WHEN o = 3 AND y = 2018 THEN 10000
+             WHEN o = 3 AND y = 2020 THEN 50000
+             ELSE 10000 END AS regist_tot""")
+    assert [row[:3] for row in spike] == [("3-2020", "regist_tot", 50000)]
+
+    # Genuine earliest-cycle 50% collapse with 1-voter later decline.
+    earliest = named("""
+        CASE WHEN o = 3 AND y = 2010 THEN 5000
+             WHEN o = 3 AND y = 2012 THEN 10000
+             WHEN o = 3 AND y = 2014 THEN 9999
+             ELSE 10000 END AS regist_tot""")
+    assert [row[:3] for row in earliest] == [("3-2010", "regist_tot", 5000)]
+
+    # Genuine interior 50% collapse with mild outer drift (9,800 -> 10,000 -> 5,000 -> 10,200 -> 10,100).
+    interior = named("""
+        CASE WHEN o = 3 AND y = 2012 THEN 9800
+             WHEN o = 3 AND y = 2014 THEN 10000
+             WHEN o = 3 AND y = 2016 THEN 5000
+             WHEN o = 3 AND y = 2018 THEN 10200
+             WHEN o = 3 AND y = 2020 THEN 10100
+             ELSE 10000 END AS regist_tot""")
+    assert [row[:3] for row in interior] == [("3-2016", "regist_tot", 5000)]

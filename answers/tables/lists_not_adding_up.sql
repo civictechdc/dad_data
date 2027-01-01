@@ -58,11 +58,11 @@ WITH office_lists AS (
          abs(c.off - (c.gone - usual.gone) / c.size) AS without_gone,
          CASE WHEN c.voters < least(c.voters_before, coalesce(c.near_voters_after, c.near_voters_earlier))
                 OR c.voters > greatest(c.voters_before, coalesce(c.near_voters_after, c.near_voters_earlier))
-              THEN abs(c.off - (c.voters - (c.voters_before + coalesce(c.near_voters_after, c.near_voters_earlier)) / 2) / c.size)
+              THEN abs(c.off - (c.voters - coalesce(c.near_voters_after, c.near_voters_earlier)) / c.size)
          END AS without_list,
          CASE WHEN c.voters_before < least(c.voters, coalesce(c.near_voters_earlier, c.near_voters_after))
                 OR c.voters_before > greatest(c.voters, coalesce(c.near_voters_earlier, c.near_voters_after))
-              THEN abs(c.off + (c.voters_before - (c.voters + coalesce(c.near_voters_earlier, c.near_voters_after)) / 2) / c.size)
+              THEN abs(c.off + (c.voters_before - coalesce(c.near_voters_earlier, c.near_voters_after)) / c.size)
          END AS without_list_before
   FROM compared c
   LEFT JOIN usual ON usual.eavs_row_id = c.eavs_row_id
@@ -120,7 +120,7 @@ WITH office_lists AS (
   FROM told
   JOIN survey_totals totals ON totals.total = told.question
   JOIN usable_numbers part ON part.eavs_row_id = told.eavs_row_id AND regexp_like(part.question, totals.parts)
-  WHERE told.number > told.usual_number AND part.number > told.usual_number AND part.question NOT IN (told.question, 'remov_death')
+  WHERE told.number > told.usual_number AND part.number > round(told.usual_number) AND part.question NOT IN (told.question, 'remov_death')
 )
 -- One list can fail twice, next to the one before and the one after. Then the larger gap explains it.
 SELECT eavs_row_id, question, "Year", "State_Abbr", place_id, place_name, number, evidence
