@@ -245,7 +245,10 @@ def _strip_bucket_prefix(segment: str) -> str:
         return combined
     if is_path_hard_blocked(combined_folded) and not is_path_hard_blocked(rest_folded):
         return combined
-    if fold_security_text(bucket.strip()) == "silver" and rest_folded.startswith("v1/"):
+    rest_norm = posixpath.normpath(normalize_r2_key_path(rest_folded)) if rest_folded else ""
+    if fold_security_text(bucket.strip()) == "silver" and (
+        rest_norm == "v1" or rest_norm.startswith("v1/")
+    ):
         return combined
     return rest
 
@@ -322,12 +325,13 @@ def inspect_non_bucket_url(value: str, *, _depth: int = 0) -> ParsedSourceUrl | 
 
     nested_texts: list[str] = []
     has_invalid_nested_url = False
-    for _, qv in query_pairs:
-        qv_clean = qv.strip()
-        if not qv_clean:
+    inspect_tokens = (*(item for pair in query_pairs for item in pair), parsed.fragment)
+    for token in inspect_tokens:
+        tok_clean = token.strip()
+        if not tok_clean:
             continue
-        if is_non_bucket_url(qv_clean):
-            nested = inspect_non_bucket_url(qv_clean, _depth=_depth + 1)
+        if is_non_bucket_url(tok_clean):
+            nested = inspect_non_bucket_url(tok_clean, _depth=_depth + 1)
             if nested is not None:
                 if nested.scheme == "file" or not nested.hostname or nested.has_invalid_nested_url:
                     has_invalid_nested_url = True
@@ -345,8 +349,8 @@ def inspect_non_bucket_url(value: str, *, _depth: int = 0) -> ParsedSourceUrl | 
                     )
                     if t
                 )
-        elif "/" in qv_clean.replace("\\", "/"):
-            cand = canonical_source_key(qv_clean)
+        elif "/" in tok_clean.replace("\\", "/"):
+            cand = canonical_source_key(tok_clean)
             catalog_candidates.append(cand)
             silver_v1_keys.update(extract_silver_v1_keys(cand))
             if raw_sub := extract_raw_subpath(cand):
@@ -371,6 +375,12 @@ def is_silver_namespace_key(value: str) -> bool:
     """Return True if ``value`` targets ``silver/v1/`` or ``silver_private/`` (raw or aliased)."""
     if text_contains_silver_private(value) or extract_silver_v1_keys(value):
         return True
+    if is_non_bucket_url(value):
+        try:
+            url_info = inspect_non_bucket_url(value)
+        except InvalidSourceKey:
+            return True
+        return bool(url_info and url_info.silver_v1_keys)
     try:
         sid = source_id(value)
     except InvalidSourceKey:

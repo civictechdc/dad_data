@@ -423,6 +423,22 @@ def run_archive_pdfs_ocr(
         )
     )
     evict_keys = set(denied)
+    if resume and not private_enclave:
+        quarantine_all = mislabeled_keys | manual_gate_keys | blocked_extra_keys
+        for prev_rk in rstate["previous_summary_keys"]:
+            if not prev_rk or prev_rk in evict_keys:
+                continue
+            prev_parent, _ = split_archive_member_key(prev_rk)
+            if is_ballot_image_archive_key(prev_parent):
+                evict_keys.add(prev_rk)
+                continue
+            try:
+                prev_check = {prev_rk, prev_parent, source_id(prev_rk), source_id(prev_parent)}
+            except InvalidSourceKey:
+                evict_keys.add(prev_rk)
+                continue
+            if prev_check & quarantine_all:
+                evict_keys.add(prev_rk)
     pii_blocked.update(k for k, reason in denied.items() if reason in PII_DENIALS)
     pre_skipped = [{"r2_key": k, "reason": denied[k]} for k in sorted(denied)]
     skipped = list(pre_skipped)

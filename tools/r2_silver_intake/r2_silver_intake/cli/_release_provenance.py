@@ -14,7 +14,7 @@ from r2_silver_intake.cli._audit_context import _contains_silver_private
 from r2_silver_intake.cli._h1_pre_normalized import _is_pre_agg_public_summary
 from r2_silver_intake.cli._release_common import PRE_NORMALIZED_SCHEMA_VERSION
 from r2_silver_intake.cli._ring0_clearance import promotion_block, public_denial, referenced_keys
-from r2_silver_intake.cli._source_keys import InvalidSourceKey, is_silver_namespace_key
+from r2_silver_intake.cli._source_keys import InvalidSourceKey, is_silver_namespace_key, source_id
 
 
 def _iter_catalog_family_entries(
@@ -236,6 +236,13 @@ def _validate_pre_normalized_payload(
                 f"Refusing to attach pre_normalized_parquets key {rk!r} inside {label}: "
                 "must stay outside silver/v1/ and silver_private/ namespaces."
             )
+        try:
+            source_id(rk)
+        except InvalidSourceKey as exc:
+            raise ValueError(
+                f"Invalid pre_normalized_parquets r2_key {rk!r} inside {label}: "
+                "must be a valid R2 object key."
+            ) from exc
         if rk in seen_keys:
             raise ValueError(f"Duplicate pre_normalized_parquets r2_key in {label}: {rk!r}")
         seen_keys.add(rk)
