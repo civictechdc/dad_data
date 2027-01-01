@@ -865,3 +865,65 @@ def test_state_totals_turnout_rate_requires_80pct_paired_voters():
     }
     assert rows[2024] == (579.0, None)
     assert rows[2022] == (580.0, pytest.approx(0.6))
+
+
+def test_state_swaps_allow_county_total_companions_and_equipment_swaps_stay_uncollapsed() -> None:
+    """B2: state_swaps keeps cause='rows' swaps with companion county_total blanks (rejects state_total); M1: equipment-only swaps do not collapse rate rows."""
+    from test_wave1b_truthfulness import _base_survey_con
+
+    con = _base_survey_con()
+    con.execute("""
+        INSERT INTO timeseries (eavs_row_id, "Year", "State_Abbr", "FIPSCode", "Jurisdiction_Name",
+          regist_tot, turnout_tot, mail_trans_tot, mail_ret, mail_count, mail_rej_tot) VALUES
+          ('2020|RI|4400378400', 2020, 'RI', '4400378400', 'WEST WARWICK', 20000, 15000, 5000, 4000, 3900, 100),
+          ('2020|RI|4400977000', 2020, 'RI', '4400977000', 'WESTERLY', 18000, 14000, 4500, 3600, 3500, 100),
+          ('2010|IL|17001', 2010, 'IL', '1700100000', 'ADAMS COUNTY', 40000, 25000, NULL, NULL, NULL, NULL),
+          ('2010|IL|17003', 2010, 'IL', '1700300000', 'ALEXANDER COUNTY', 6000, 3000, NULL, NULL, NULL, NULL),
+          ('2024|CT|0900387000', 2024, 'CT', '0900387000', 'WINDSOR TOWN', 20000, 14000, 3000, 2000, 2000, 50),
+          ('2024|CT|0900387070', 2024, 'CT', '0900387070', 'WINDSOR LOCKS', 10000, 7000, 1500, 1200, 1180, 20);
+        INSERT INTO eavs_geo_bridge VALUES
+          ('2020|RI|4400378400', '4400378400', 'municipality_single_county', false, '44003', '44003'),
+          ('2020|RI|4400977000', '4400977000', 'municipality_single_county', false, '44009', '44009'),
+          ('2010|IL|17001', '17001', 'county', false, '17001', '17001'),
+          ('2010|IL|17003', '17003', 'county', false, '17003', '17003'),
+          ('2024|CT|0900387000', '0900387000', 'municipality_single_county', false, '09003', '09110'),
+          ('2024|CT|0900387070', '0900387070', 'municipality_single_county', false, '09003', '09110');
+        INSERT INTO corrections VALUES
+          (2020, 'RI', '4400378400', 'WEST WARWICK', '4400378400', 'row', 'rows', 'blank', 'turnout_tot', NULL, 'RI_2020_BALLOTS_TRADED'),
+          (2020, 'RI', '4400977000', 'WESTERLY', '4400977000', 'row', 'rows', 'blank', 'turnout_tot', NULL, 'RI_2020_BALLOTS_TRADED'),
+          (2020, 'RI', NULL, NULL, '44003', 'county_total', 'rows', 'blank', 'turnout_tot', NULL, 'RI_2020_BALLOTS_TRADED'),
+          (2020, 'RI', NULL, NULL, '44009', 'county_total', 'rows', 'blank', 'turnout_tot', NULL, 'RI_2020_BALLOTS_TRADED'),
+          (2010, 'IL', '1700100000', 'ADAMS COUNTY', '17001', 'row', 'rows', 'blank', 'turnout_tot', NULL, 'IL_2010_TRADED_STATE'),
+          (2010, 'IL', '1700300000', 'ALEXANDER COUNTY', '17003', 'row', 'rows', 'blank', 'turnout_tot', NULL, 'IL_2010_TRADED_STATE'),
+          (2010, 'IL', NULL, NULL, 'IL', 'state_total', 'rows', 'blank', 'turnout_tot', NULL, 'IL_2010_TRADED_STATE'),
+          (2024, 'CT', '0900387000', 'WINDSOR TOWN', '0900387000', 'row', 'rows', 'blank', 'scanner_count1;bmd_count1', NULL, 'CT_2024_WINDSOR_MACHINES_TRADED'),
+          (2024, 'CT', '0900387070', 'WINDSOR LOCKS', '0900387070', 'row', 'rows', 'blank', 'scanner_count1;bmd_count1', NULL, 'CT_2024_WINDSOR_MACHINES_TRADED');
+    """)
+    for name in (
+        "jurisdictions",
+        "state_rows",
+        "state_unmarked_rows",
+        "state_totals",
+        "county_rows",
+        "county_unmarked_rows",
+        "county_rate_rows",
+    ):
+        con.execute(f"CREATE TABLE {name} AS {sql_of(name)}")
+    j = {
+        r[0]: (r[1], r[2])
+        for r in con.sql(
+            "SELECT eavs_row_id, wrong_state_answer, local_swap_id FROM jurisdictions"
+        ).fetchall()
+    }
+    assert j["2020|RI|4400378400"][0] is None and j["2020|RI|4400977000"][0] is None
+    assert j["2010|IL|17001"][0] == "^(turnout_tot)$"
+    st = {
+        (r[0], r[1]): r[2]
+        for r in con.sql('SELECT "State_Abbr", "Year", turnout_tot FROM state_totals').fetchall()
+    }
+    assert st["RI", 2020] == 29000.0
+    assert st["IL", 2010] is None
+    assert j["2024|CT|0900387000"][1] is None and j["2024|CT|0900387070"][1] is None
+    assert con.sql(
+        "SELECT unit_offices, is_unsure FROM county_rate_rows WHERE county_fips_2022 = '09110' AND rate = 'rejected' ORDER BY is_unsure"
+    ).fetchall() == [(1, False), (1, True)]

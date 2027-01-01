@@ -17,11 +17,13 @@ WITH deaths_2022 AS (
   LEFT JOIN bridge_county_2020_2022 b ON b.county_fips_2020 = d.county_fips
   GROUP BY d."Year", coalesce(b.county_fips_2022, d.county_fips)
 ), died AS (
-  -- Sum true consecutive two-year deaths (Year - 1) + Year; degrade cleanly to 2 * cur.deaths if Year - 1
-  -- is absent in a partial fixture, and NEVER combine prior + future years (e.g. 2008 + 2012 for 2010).
-  SELECT cur.county_fips_2022, cur."Year", coalesce(cur.deaths + prev.deaths, 2 * cur.deaths) AS people
+  -- Sum true consecutive two-year deaths (Year - 1) + Year when odd-year deaths are available;
+  -- fall back to (Year - 2) + Year (never future look-ahead like 2008 + 2012 for 2010), then 2 * cur.deaths.
+  SELECT cur.county_fips_2022, cur."Year",
+         coalesce(cur.deaths + prev1.deaths, cur.deaths + prev2.deaths, 2 * cur.deaths) AS people
   FROM deaths_2022 cur
-  LEFT JOIN deaths_2022 prev ON prev.county_fips_2022 = cur.county_fips_2022 AND prev."Year" = cur."Year" - 1
+  LEFT JOIN deaths_2022 prev1 ON prev1.county_fips_2022 = cur.county_fips_2022 AND prev1."Year" = cur."Year" - 1
+  LEFT JOIN deaths_2022 prev2 ON prev2.county_fips_2022 = cur.county_fips_2022 AND prev2."Year" = cur."Year" - 2
 ), counties AS (
   -- One of several offices of a county can have few deaths, but none has more than the whole county.
   SELECT eavs_row_id, county_fips_2022,

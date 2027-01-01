@@ -43,8 +43,10 @@ WITH marked AS (
   WHERE m.level <> 'row'
 ), exact_filed AS (
   -- Preserve exact Double values from survey_final_answers (e.g. fractional 0.292) instead of BIGINT-truncated timeseries.
+  -- Semi-join marked_offices first so the 25M-row survey_final_answers scan stays tiny under compute_threads: 1.
   SELECT o.eavs_row_id, a.question, CAST(max(a.answer) AS DOUBLE) AS filed
-  FROM survey_offices o
+  FROM (SELECT DISTINCT eavs_row_id FROM marked_offices) mo
+  JOIN survey_offices o ON o.eavs_row_id = mo.eavs_row_id
   JOIN survey_final_answers a ON a.line = o.line
   WHERE a.answer >= 0
   GROUP BY o.eavs_row_id, a.question

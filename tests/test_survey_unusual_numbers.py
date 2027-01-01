@@ -11,7 +11,7 @@ import answers
 def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
     con = duckdb.connect()
     con.execute("SET integer_division = true")  # as in DocSpec
-    add_functions(con, "with_commas")
+    add_functions(con, "with_commas", "unless")
 
     questions = sorted(
         set(re.findall(r"'question': '(\w+)', 'number': \w\.", duck_sql("usable_numbers")))

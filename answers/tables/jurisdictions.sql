@@ -143,13 +143,14 @@ WITH worker_ratios AS (
      AND count(DISTINCT w.canonical_geo_id) >= 2
      AND count(DISTINCT coalesce(p.county_fips_2022, b.county_fips_2022)) = 1
 ), state_swaps AS (
-  -- Two or more offices in the same state whose rows traded numbers still add up for the state.
+  -- Two or more offices in the same state whose rows traded numbers still add up for the state
+  -- (allowing companion county_total blanks, while excluding state_total blanks like IL_2010_REJECTED_FORMS_TRADED).
   SELECT "Year", "State_Abbr", erratum_id
   FROM wrong
   WHERE erratum_id IS NOT NULL
   GROUP BY "Year", "State_Abbr", erratum_id
-  HAVING bool_and(coalesce(cause = 'rows' AND level = 'row', false))
-     AND count(DISTINCT canonical_geo_id) >= 2
+  HAVING bool_and(coalesce(cause = 'rows' AND level IN ('row', 'county_total'), false))
+     AND count(DISTINCT canonical_geo_id) FILTER (WHERE level = 'row') >= 2
 ), official AS (
   -- The state's own count, to use in place of the survey's.
   SELECT "Year", "State_Abbr", "FIPSCode", "Jurisdiction_Name",
@@ -159,10 +160,14 @@ WITH worker_ratios AS (
 ), wrong_rows AS (
   -- `answers` leaves out numbers that only traded rows within one 2022 county; `state_answers` leaves out
   -- numbers that only traded rows within one state. Single-row copies, old-year rows, and other marks stay marked.
+  -- `local_swap_id` only tags rate-bearing swaps so equipment-only swaps (e.g. scanner_count1)
+  -- never collapse unrelated towns inside county_rate_rows.sql.
   SELECT w."Year", w."State_Abbr", w."FIPSCode", w."Jurisdiction_Name", string_agg(w.names, '|') AS names,
          string_agg(w.names, '|') FILTER (WHERE ls.erratum_id IS NULL) AS answers,
          string_agg(w.names, '|') FILTER (WHERE ss.erratum_id IS NULL) AS state_answers,
-         min(ls.erratum_id) AS local_swap_id
+         min(ls.erratum_id) FILTER (
+           WHERE regexp_like(w.columns, '(^|;)(mail_|turnout_mail|remov_|regist_|confnotc_|pworker_|dropbox_|\*)')
+         ) AS local_swap_id
   FROM wrong w
   LEFT JOIN local_swaps ls
     ON ls."Year" = w."Year" AND ls."State_Abbr" = w."State_Abbr" AND ls.erratum_id = w.erratum_id

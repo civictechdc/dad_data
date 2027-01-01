@@ -3,28 +3,28 @@
 WITH state_cells AS (
   -- Every question, next to the voter weight of the offices that answered it (`coalesce(j.voters, t.regist_tot, t.turnout_tot)`
   -- so North Dakota, which has no voter registration, is never dropped). `jurisdictions` leaves out each 0 that stands for no answer.
-  SELECT t.eavs_row_id, t."Year", t."State_Abbr", coalesce(j.voters, t.regist_tot, t.turnout_tot) AS voters,
+  SELECT t.eavs_row_id, t."Year", t."State_Abbr", coalesce(j.voters, CASE WHEN t.regist_tot >= 0 THEN t.regist_tot END, CASE WHEN t.turnout_tot >= 0 THEN t.turnout_tot END) AS voters,
          t.regist_tot > 0 AS has_regist,
          unnest(make_array({each number in timeseries: named_struct('question', '$c', 'number', j.$c)})) AS cell
   FROM timeseries t JOIN jurisdictions j ON j.eavs_row_id = t.eavs_row_id
-  WHERE coalesce(j.voters, t.regist_tot, t.turnout_tot) > 0
+  WHERE coalesce(j.voters, CASE WHEN t.regist_tot >= 0 THEN t.regist_tot END, CASE WHEN t.turnout_tot >= 0 THEN t.turnout_tot END) > 0
   UNION ALL
-  SELECT t.eavs_row_id, t."Year", t."State_Abbr", coalesce(j.voters, t.regist_tot, t.turnout_tot) AS voters,
+  SELECT t.eavs_row_id, t."Year", t."State_Abbr", coalesce(j.voters, CASE WHEN t.regist_tot >= 0 THEN t.regist_tot END, CASE WHEN t.turnout_tot >= 0 THEN t.turnout_tot END) AS voters,
          t.regist_tot > 0 AS has_regist,
          unnest(make_array({each number in timeseries_details: named_struct('question', '$c', 'number', d.$c)}))
   FROM timeseries t
   JOIN jurisdictions j ON j.eavs_row_id = t.eavs_row_id
   JOIN timeseries_details d ON d.eavs_row_id = t.eavs_row_id
-  WHERE coalesce(j.voters, t.regist_tot, t.turnout_tot) > 0
+  WHERE coalesce(j.voters, CASE WHEN t.regist_tot >= 0 THEN t.regist_tot END, CASE WHEN t.turnout_tot >= 0 THEN t.turnout_tot END) > 0
 ), state_sums AS (
   SELECT cell['question'] AS question, c."State_Abbr", c."Year", sum(cell['number']) AS number, max(cell['number']) AS largest,
          sum(cell['number']) / sum(c.voters) AS share, sum(c.voters) AS voters, max(whole.voters) AS state_voters,
          bool_or(c.has_regist) IS TRUE AS has_regist
   FROM state_cells c
   JOIN (
-    SELECT t."State_Abbr", t."Year", sum(coalesce(j.voters, t.regist_tot, t.turnout_tot)) AS voters
+    SELECT t."State_Abbr", t."Year", sum(coalesce(j.voters, CASE WHEN t.regist_tot >= 0 THEN t.regist_tot END, CASE WHEN t.turnout_tot >= 0 THEN t.turnout_tot END)) AS voters
     FROM timeseries t JOIN jurisdictions j ON j.eavs_row_id = t.eavs_row_id
-    WHERE coalesce(j.voters, t.regist_tot, t.turnout_tot) > 0
+    WHERE coalesce(j.voters, CASE WHEN t.regist_tot >= 0 THEN t.regist_tot END, CASE WHEN t.turnout_tot >= 0 THEN t.turnout_tot END) > 0
     GROUP BY t."State_Abbr", t."Year"
   ) whole
     ON whole."State_Abbr" = c."State_Abbr" AND whole."Year" = c."Year"

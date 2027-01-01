@@ -733,7 +733,7 @@ def test_m7_few_active_voters_sdr_and_statutory_exemptions() -> None:
     """M7: WY Natrona/Sweetwater (regist_actv + sdr_tot >= turnout_tot) and pre-2008 statutory SDR states exempted."""
     con = duckdb.connect(config={"threads": 1})
     con.execute("SET integer_division = true")
-    add_functions(con, "with_commas")
+    add_functions(con, "with_commas", "unless")
     rows = []
     for o in range(1, 13):
         for y in (2004, 2008, 2012, 2016, 2020):
@@ -783,7 +783,7 @@ def test_m7_unusual_states_nd_and_far_numbers_2020_covid_guard() -> None:
     """ND (no regist_tot) included in unusual_states; confnotc_update->nochange suppressed; 2020 COVID mail guarded."""
     con = duckdb.connect(config={"threads": 1})
     con.execute("SET integer_division = true")
-    add_functions(con, "with_commas")
+    add_functions(con, "with_commas", "unless")
     # Build ND (no regist_tot, positive turnout_tot) across 6 cycles with a 2020 pollplace spike,
     # plus AL with 2024 confnotc_nochange drop compensated by confnotc_update.
     skip = {
