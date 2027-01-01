@@ -223,7 +223,7 @@ export function ExplorePage({ initialData = null }: { initialData?: ExploreRespo
     trackFilter('sort', `${next.key}:${next.dir}`);
     setParam({ sortBy: next.key, sortDir: next.dir });
   };
-  const showsRange = data !== null && (data.measureUnit === 'percent' || data.rows.some((r) => r.formattedRange !== null));
+  const showsRange = data !== null && data.rows.some((r) => r.formattedRange !== null);
   // The arrows of the rate's column turn the order around, whichever of its two rates the table is ranked by.
   const rateSort = sortBy === 'raw' ? 'raw' : 'value';
   const end = data ? chartEnd(data.rows) : 0;

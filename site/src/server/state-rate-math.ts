@@ -51,8 +51,9 @@ export interface Coverage {
   hasNumbers: boolean;
 }
 
-/** An office with no mail ballots, or where a question does not apply (-88), takes nothing away from the area's rate, unless its number `isNeeded`. */
-export const takesNothingAway = (missing: Missing): boolean => missing === 'none_to_count' || missing === 'not_applicable';
+/** An office with no mail ballots, or where a question does not apply (-88) or was not asked (-66), takes nothing away from the area's rate, unless its number `isNeeded`. */
+export const takesNothingAway = (missing: Missing): boolean =>
+  missing === 'none_to_count' || missing === 'not_applicable' || missing === 'not_asked';
 
 export function coverageOf(parts: readonly Part[]): Coverage {
   const without = new Map<Missing, number>();
@@ -65,7 +66,7 @@ export function coverageOf(parts: readonly Part[]): Coverage {
       continue;
     }
     without.set(missing, (without.get(missing) ?? 0) + size);
-    if (missing === 'none_to_count' || (missing === 'not_applicable' && !isNeeded)) continue;
+    if (missing === 'none_to_count' || missing === 'not_asked' || (missing === 'not_applicable' && !isNeeded)) continue;
     unused += size;
     missingIn.set(county, (missingIn.get(county) ?? 0) + size);
   }
@@ -237,15 +238,26 @@ export function provisionalOutcomes(c: OfficeCounts): number | null {
 /** What an office said about its mail ballots. Null where it gave no number that can be used. */
 export type MailCounts = Record<'sent' | 'returned' | 'counted' | 'rejected' | 'voters', number | null>;
 
-/** Whether mail ballot counts contradict each other. The answer tables have the same rule in `functions/impossible_mail`. */
+/**
+ * Coverage weight for an office (`T4`): uses sound registered voters, falling back to sound ballots cast.
+ * Never weights coverage by a registration or ballot count that is held back as inconsistent.
+ */
+export function officeCoverageSize(o: {
+  registered?: number | null;
+  ballots?: number | null;
+  held?: ReadonlySet<string>;
+}): number {
+  const reg = !o.held?.has('registered') && o.registered && o.registered > 0 ? o.registered : null;
+  const bal = !o.held?.has('ballots') && o.ballots && o.ballots > 0 ? o.ballots : null;
+  return reg ?? bal ?? 0;
+}
+
+/** Whether mail ballot counts contradict each other. Mirrors Wave 1B strict `functions/impossible_mail` (zero tolerance). */
 export function impossibleMail({ sent, returned, counted, rejected, voters }: MailCounts): boolean {
   if (returned === null) return false;
   if (Math.max(counted ?? 0, rejected ?? 0) > returned || (sent === 0 && returned === 0 && (voters ?? 0) > 0)) return true;
   if (counted === null || rejected === null) return false;
-  // The two may add up to under 1% too many, which moves a rate by less than one percentage point: a few ballots are
-  // counted twice, as in Oregon in 2022, or the returned ones leave out the few that were rejected, as in Vermont in 2024.
-  const outcomes = counted + rejected;
-  return outcomes > returned && outcomes >= 1.01 * returned;
+  return counted + rejected > returned;
 }
 
 /** Whether an office gave its counted ballots as its sent ones, as Rhode Island did in 2020. `functions/counted_as_sent` in SQL. */

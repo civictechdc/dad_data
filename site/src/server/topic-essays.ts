@@ -5,6 +5,7 @@
  * impossible-filing separation), `law-in-force-elections` deadline alignment, and validated outbound links.
  */
 import { cleanNumeric, hasBallotCuring } from './analytics.js';
+import { isEligibleMailReasonRow } from './site-integrity.js';
 import { blankedNumbers } from './blanked-numbers.js';
 import { boolVal, is50StateOrDc, normalizeFips, str, type CoreStore } from './core-store.js';
 import {
@@ -35,8 +36,9 @@ import type {
   NcMailRaceSuppressedRow,
 } from './mail-roll-essay.js';
 import { commentsOfStates } from './office-comments.js';
-import { buildOfficeCountyMap, matchMovedCounties, officeCountyKey, TRACKED_NOTICE_FIELDS, unansweredNotices } from './notice-pairs.js';
+import { buildOfficeCountyMap, matchMovedCounties, officeCountyKey, movedOrNotVotedNotices, TRACKED_NOTICE_FIELDS, unansweredNotices } from './notice-pairs.js';
 import { loadCorrections, loadOptionalParquetTable, loadZipPlaces } from './sources.js';
+import { MAX_MISSING_COUNTY_SHARE, MIN_COVERAGE } from './state-rate-math.js';
 import type { MoneyTables, Row } from './topic-panels.js';
 import type { TopicVendorLedgerPayload } from './types.js';
 
@@ -137,11 +139,21 @@ export async function buildTopicMailEssayInput(
   }
 
   // Where one office's mail ballots contradict each other, nobody knows how many came back to the whole county.
+  const latestOffices = [...store.officesByStateYear.values()].flat().filter((o) => o.year === store.latestYear);
   const contradicted = new Set(
-    [...store.officesByStateYear.values()].flat()
-      .filter((o) => o.year === store.latestYear && o.countyFips !== null && (o.rejected.has('mail_return_rate') || o.rejected.has('mail_rejection_rate')))
+    latestOffices
+      .filter((o) => o.countyFips !== null && (o.rejected.has('mail_return_rate') || o.rejected.has('mail_rejection_rate')))
       .map((o) => o.countyFips!),
   );
+  // Counted mail ballots by county (`mail_count`, M9): used for "Share voting by mail" so rejected mail ballots are not counted as votes cast.
+  const mailCountedByFips = new Map<string, number | null>();
+  for (const o of latestOffices) {
+    if (!o.countyFips) continue;
+    const prev = mailCountedByFips.get(o.countyFips);
+    const counted = o.held.has('mail_counted') ? null : (o.mailCounted ?? null);
+    if (counted === null || prev === null) mailCountedByFips.set(o.countyFips, null);
+    else mailCountedByFips.set(o.countyFips, (prev ?? 0) + counted);
+  }
 
   const counties: CountyMailExposureRow[] = [];
   for (const r of rtoRows) {
@@ -153,12 +165,21 @@ export async function buildTopicMailEssayInput(
     if (distanceMiles === null || rtoShare === null) continue;
 
     const rec = store.countyYearMap.get(`${store.latestYear}:${fips}`);
-    // Keep contradictory offices and counties without a usable rejection rate out of every mail share.
+    // Keep contradictory offices and counties without usable, consistent mail reason counts out of every mail share (B8).
     const mailReturnedCount = contradicted.has(fips) ? null : (rec?.mailRet ?? null);
-    const hasRejectionRate = rec?.rates.mail_rejection_rate?.value != null;
-    const mailLateRejectedCount = hasRejectionRate ? (rec?.mailRejLate ?? null) : null;
-    const mailSignatureRejectedCount = hasRejectionRate ? (rec?.mailRejMismatch ?? null) : null;
-    const mailBallotShare = pairedBallotRate(mailReturnedCount, rec?.turnoutTot ?? null);
+    const mailCounted = contradicted.has(fips) ? null : (mailCountedByFips.get(fips) ?? null);
+    const hasRejectionRate = !contradicted.has(fips) && rec?.rates.mail_rejection_rate?.value != null;
+    const hasEligibleReasons = !contradicted.has(fips) && rec != null && isEligibleMailReasonRow(rec);
+    const mailLateRejectedCount = hasEligibleReasons ? (rec.mailRejLate ?? null) : null;
+    const mailSignatureRejectedCount = hasEligibleReasons ? (rec.mailRejMismatch ?? null) : null;
+    // M9: Share voting by mail uses counted mail votes (mail_count) ÷ total ballots cast (fallback to returned - rejected only when offices lack mail_count).
+    const countedForShare =
+      mailCounted !== null
+        ? mailCounted
+        : mailReturnedCount !== null && hasRejectionRate && rec?.mailRej != null && rec.mailRej <= mailReturnedCount
+          ? mailReturnedCount - rec.mailRej
+          : null;
+    const mailBallotShare = pairedBallotRate(countedForShare, rec?.turnoutTot ?? null);
     // A zero share of returns via drop box alone says nothing about availability.
     const count = cleanNumeric(rec?.dropboxes);
     const hasDropboxAccess = count != null ? count > 0 : (rec?.dropboxShare ?? 0) > 0 ? true : null;
@@ -339,10 +360,13 @@ export async function buildTopicVoterRollEssayInput(
     }
   }
   const agg = new Map<string, {
+    totalStateReg: number;
+    missingRegByCounty: Map<string, number>;
     registered: number;
     sent: number;
     pairedUnretNum: number;
     pairedUnretDen: number;
+    movedOrNotVoted: number | null;
     moved: Map<string, number | null>;
     impossibleCounties: ImpossibleCountyNoticeFiling[];
   }>();
@@ -368,7 +392,8 @@ export async function buildTopicVoterRollEssayInput(
     const rawTot = cleanNumeric(r.confnotc_tot);
     const rawUnret = cleanNumeric(r.confnotc_unret);
     const entry = agg.get(key) ?? {
-      registered: 0, sent: 0, pairedUnretNum: 0, pairedUnretDen: 0,
+      totalStateReg: 0, missingRegByCounty: new Map<string, number>(),
+      registered: 0, sent: 0, pairedUnretNum: 0, pairedUnretDen: 0, movedOrNotVoted: null,
       moved: new Map<string, number | null>(), impossibleCounties: [] as ImpossibleCountyNoticeFiling[],
     };
     // Keep evidence from the original columns even when a correction removes the value.
@@ -381,12 +406,20 @@ export async function buildTopicVoterRollEssayInput(
         filedTotalSent: rawTot,
       });
     }
-    if (reg !== null && reg > 0 && tot !== null) {
-      entry.registered += reg;
-      entry.sent += tot;
-      if (unanswered !== null && tot > 0 && unanswered <= tot) {
-        entry.pairedUnretNum += unanswered;
-        entry.pairedUnretDen += tot;
+    if (reg !== null && reg > 0) {
+      entry.totalStateReg += reg;
+      if (tot !== null) {
+        entry.registered += reg;
+        entry.sent += tot;
+        const forOldReasons = movedOrNotVotedNotices(field);
+        if (forOldReasons !== null) entry.movedOrNotVoted = (entry.movedOrNotVoted ?? 0) + forOldReasons;
+        if (unanswered !== null && tot > 0 && unanswered <= tot) {
+          entry.pairedUnretNum += unanswered;
+          entry.pairedUnretDen += tot;
+        }
+      } else {
+        const missKey = county || rawFips || rawName || abbr;
+        entry.missingRegByCounty.set(missKey, (entry.missingRegByCounty.get(missKey) ?? 0) + reg);
       }
     }
     if (/^\d{5}$/.test(county)) {
@@ -401,7 +434,16 @@ export async function buildTopicVoterRollEssayInput(
   const excludedExitStates: string[] = [];
   const usable = (yr: 2020 | 2024, abbr: string) => {
     const fields = blanked.inTotal(yr, abbr);
-    return !fields.has('regist_tot') && !fields.has('confnotc_tot') && (agg.get(`${yr}:${abbr}`)?.registered ?? 0) > 0;
+    if (fields.has('regist_tot') || fields.has('confnotc_tot')) return false;
+    const e = agg.get(`${yr}:${abbr}`);
+    if (!e || e.registered <= 0 || e.totalStateReg <= 0) return false;
+    // M9: Enforce office-matched minimum voter coverage floor (>= 80%, no single missing county > 15%)
+    // so tiny notice samples (e.g., 0.08% UT 2024 or 4.48% KS 2020) never drive comparative state claims.
+    const coverageShare = e.registered / e.totalStateReg;
+    if (coverageShare < MIN_COVERAGE) return false;
+    const maxMissing = Math.max(0, ...e.missingRegByCounty.values()) / e.totalStateReg;
+    if (maxMissing > MAX_MISSING_COUNTY_SHARE) return false;
+    return true;
   };
   for (const [abbr, state] of store.statesByAbbr) {
     if (state.isTerritory) continue;
@@ -420,7 +462,8 @@ export async function buildTopicVoterRollEssayInput(
       const paired = e.pairedUnretDen > 0 && !inTotal.has('confnotc_unret') && !inTotal.has('confnotc_udeliv');
       rows.push({
         year, stateAbbr: abbr, stateName: state.name, ericGroup,
-        registeredVoters: e.registered, confnotcTot: e.sent,
+        registeredVoters: e.registered, confnotcTot: e.sent, movedOrNotVotedNotices: e.movedOrNotVoted,
+        noticeCoverageShare: e.totalStateReg > 0 ? e.registered / e.totalStateReg : null,
         confnotcUnret: paired ? e.pairedUnretNum : null,
         pairedUnretNum: paired ? e.pairedUnretNum : null,
         pairedUnretDen: paired ? e.pairedUnretDen : null,

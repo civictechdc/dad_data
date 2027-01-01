@@ -25,8 +25,8 @@ const READERS = [
   },
   {
     who: 'You are a transparency advocate',
-    what: 'See what election offices left out. States and counties get a score for how much of the federal survey they answered, so you can ask about the parts they left blank.',
-    link: { label: 'See what was left out', to: '/topics/records' },
+    what: 'See how complete the records are. States and counties get a score for how much of the federal survey they answered, so you can ask about the parts that are missing.',
+    link: { label: 'Check record completeness', to: '/topics/records' },
   },
   {
     who: 'You are a data scientist or researcher',
@@ -40,8 +40,8 @@ const WORDS = [
   { word: 'Higher than most', meaning: 'The number is well above what similar places have. That is not good or bad by itself.' },
   { word: 'Comparison', meaning: 'One way of testing a finding, such as setting a county against its own past. Standing out in more of them makes a stronger finding.' },
   { word: 'No number', meaning: "We don't have it, most often because nobody reported it. It does not mean zero." },
-  { word: 'Inconsistent', meaning: "A number was reported, but it conflicts with another record or with other years. We show it as the federal file has it, say what it conflicts with, and don't work out rates from it." },
-  { word: 'Unusual, not proven wrong', meaning: "The number is far from what the same office reported in its other surveys, or from what we could compare it with, but we found nothing that contradicts it. We keep using it." },
+  { word: 'Inconsistent', meaning: 'A reported number conflicts with another official record, fails basic arithmetic (such as more rejections than returns), or matches a documented filing error. We show the number as filed next to the conflicting evidence, and leave it out of rates, totals, and findings.' },
+  { word: 'Unusual, not proven wrong', meaning: 'A reported number stands far outside what the office reported in other surveys or comparison records, without enough outside proof to declare it wrong. We keep the rate visible with a note beside it, do not badge it as standing out, and leave it out when selecting findings.' },
 ];
 
 const LINK = 'font-semibold text-[var(--blue)] underline';

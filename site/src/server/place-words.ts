@@ -76,14 +76,24 @@ export function stateSummary(
   measures: readonly StateMeasureCompare[],
   doubtful: ReadonlySet<string>,
   setAside: string,
-  more: { answered: string; moreBallotsThanVoters: boolean },
+  more: {
+    answered: string;
+    moreBallotsThanVoters: boolean;
+    mailCoverage?: { reportingCounties: number; totalCounties: number; voterCoverage: number } | null;
+  },
 ): string {
   // The share answered gets a sentence of its own.
   const compared = measures.filter((m) => m.key !== 'reporting_score');
   const mail = compared.find((m) => m.key === 'mail_rejection_rate');
+  const mailGap =
+    !mail || mail.value === null
+      ? more.mailCoverage && more.mailCoverage.reportingCounties > 0 && more.mailCoverage.totalCounties > 0
+        ? `For rejected mail ballots in ${name} in ${year}, ${more.mailCoverage.reportingCounties.toLocaleString('en-US')} of ${more.mailCoverage.totalCounties.toLocaleString('en-US')} counties reported usable numbers (${Math.round(more.mailCoverage.voterCoverage * 100)}% of voters), below our 80% statewide threshold.`
+        : `We have no usable number of rejected mail ballots in ${name} for ${year}.`
+      : '';
   return [
     compared.some((m) => m.value !== null) ? summaryOf(name, year, 'states', compared, doubtful, setAside) : '',
-    !mail || mail.value === null ? `We have no usable number of rejected mail ballots in ${name} for ${year}.` : '',
+    mailGap,
     more.answered,
     more.moreBallotsThanVoters
       ? 'It reported more ballots than registered voters. That can happen when people who register on Election Day are left out of the count of registered voters.'

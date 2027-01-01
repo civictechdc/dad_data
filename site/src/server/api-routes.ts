@@ -4,6 +4,7 @@
 import {
   exportExploreCsv,
   exportFindingCsv,
+  exportPostReleaseReviewsCsv,
   getAllStatesSummary,
   getCountyDetail,
   getDataLibrary,
@@ -15,6 +16,7 @@ import {
   getFindingsList,
   getHomeSummary,
   getMethodPayload,
+  getPostReleaseReviews,
   getQuestionDetail,
   getSearchIndex,
   getStateDetail,
@@ -173,6 +175,9 @@ const ROUTES: Array<[pattern: string, handler: Handler]> = [
   ['/api/explore/export.csv', async (_, q) => ({ status: 200, ...(await exportExploreCsv(exploreFilters(q))) })],
   ['/api/wait-times', async () => ok(await getWaitTimesPayload())],
   ['/api/method', async () => ok(await getMethodPayload())],
+  ['/api/post-release-reviews', async () => ok(await getPostReleaseReviews())],
+  ['/api/post-release-reviews.json', async () => ok(await getPostReleaseReviews())],
+  ['/api/post-release-reviews.csv', async () => ({ status: 200, ...(await exportPostReleaseReviewsCsv()) })],
   [
     '/api/search',
     async (_, q) => {

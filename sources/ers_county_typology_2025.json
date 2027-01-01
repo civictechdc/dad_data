@@ -1,0 +1,46 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:ers_county_typology_2025",
+  "version": "1.0.0",
+  "name": "County economic and policy typology codes, 2025",
+  "status": "active",
+  "description": {
+    "purpose": "Economic, employment, education, housing, population loss, retirement, and persistent poverty classifications for U.S. counties from the Department of Agriculture's 2025 County Typology Codes.",
+    "limitations": "Published in long format with 13 attributes per county across the 50 states and D.C. Connecticut appears under both its eight old counties (2020_legacy) and its nine planning regions (2022_modern), so filter to one vintage before counting. Missing-data codes (99 and -1) stay empty in value and are kept in sentinel_code. County poverty labels cannot show how far voters travel for food. The Supplemental Nutrition Assistance Program (SNAP)–authorized Retailer Access Map (SRAM) measures food access by census tract."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.ers.usda.gov/data-products/county-typology-codes"}],
+  "servers": [
+    {"server": "csv", "type": "api", "location": "https://www.ers.usda.gov/media/6174/ers-county-typology-codes-2025-edition.csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv"}}]}
+  ],
+  "schema": [
+    {
+      "id": "ers_county_typology_2025",
+      "name": "ers_county_typology_2025",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
+      "quality": [
+        {"id": "every_county_attribute", "description": "The 2025 release covers 3,152 counties and planning regions across 13 attributes, for 40,976 rows.", "type": "library", "metric": "rowCount", "mustBe": 40976},
+        {"id": "sentinels_stay_null", "description": "Rows with missing-data sentinel codes keep value empty, and non-sentinel rows always hold a value.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT county_fips, attribute, value, sentinel_code FROM ${object} WHERE (sentinel_code IS NOT NULL AND value IS NOT NULL) OR (sentinel_code IS NULL AND value IS NULL)) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]},
+        {"id": "ct_geo_vintage_split", "description": "Every Connecticut or 09xxx row must be one of the eight legacy counties (09001 to 09015, odd, tagged 2020_legacy) or one of the nine planning regions (09110 to 09190, tagged 2022_modern), and all non-Connecticut rows must be tagged 2022_modern.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT county_fips, state_abbr, geo_vintage FROM ${object} WHERE ((state_abbr = 'CT' OR county_fips LIKE '09%') AND NOT ((county_fips IN ('09001', '09003', '09005', '09007', '09009', '09011', '09013', '09015') AND geo_vintage = '2020_legacy') OR (county_fips IN ('09110', '09120', '09130', '09140', '09150', '09160', '09170', '09180', '09190') AND geo_vintage = '2022_modern'))) OR (state_abbr <> 'CT' AND county_fips NOT LIKE '09%' AND geo_vintage <> '2022_modern')) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]},
+        {"id": "binary_attributes_zero_or_one", "description": "Every typology attribute except Industry_Dependence_2025 holds only 0 or 1 when present.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT county_fips, attribute, value FROM ${object} WHERE attribute <> 'Industry_Dependence_2025' AND value > 1) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]},
+        {"id": "all_thirteen_attributes", "description": "Every county or planning region has all 13 typology attributes.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT county_fips FROM ${object} GROUP BY county_fips HAVING count(*) <> 13) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}
+      ],
+      "properties": [
+        {"name": "county_fips", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{5}$"}, "physicalType": "Utf8", "description": "The county's five-digit Census code, with leading zeros kept.", "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "CASE WHEN length(raw.fipstxt) <= 5 THEN lpad(raw.fipstxt, 5, '0') ELSE raw.fipstxt END"},
+        {"name": "ers_fips_code", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{5}$"}, "physicalType": "Utf8", "description": "The same five-digit code, under the name that the Department of Agriculture uses.", "required": true, "transformLogic": "CASE WHEN length(raw.fipstxt) <= 5 THEN lpad(raw.fipstxt, 5, '0') ELSE raw.fipstxt END"},
+        {"name": "geo_vintage", "logicalType": "string", "logicalTypeOptions": {"pattern": "^(2020_legacy|2022_modern)$"}, "physicalType": "Utf8", "description": "Which list of counties the row uses: 2020_legacy for Connecticut's eight old counties, and 2022_modern for Connecticut's nine planning regions and all other counties.", "required": true, "transformLogic": "CASE WHEN (CASE WHEN length(raw.fipstxt) <= 5 THEN lpad(raw.fipstxt, 5, '0') ELSE raw.fipstxt END) IN ('09001', '09003', '09005', '09007', '09009', '09011', '09013', '09015') THEN '2020_legacy' ELSE '2022_modern' END"},
+        {"name": "state_abbr", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[A-Z]{2}$"}, "physicalType": "Utf8", "description": "The state's two-letter postal code.", "required": true, "transformLogic": "raw.state"},
+        {"name": "county_name", "logicalType": "string", "physicalType": "Utf8", "description": "The county or planning region name, as published by the Department of Agriculture.", "required": true, "transformLogic": "raw.county_name"},
+        {"name": "jurisdiction_name", "logicalType": "string", "physicalType": "Utf8", "description": "The county or planning region name, in capital letters.", "required": true, "transformLogic": "upper(raw.county_name)"},
+        {"name": "is_in_metro_2023", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when the county is in a 2023 metropolitan area.", "required": true, "transformLogic": "yes(raw.metro2023)"},
+        {"name": "attribute", "logicalType": "string", "physicalType": "Utf8", "description": "The economic or policy label measured on this row, such as High_Farming_2025 or Persistent_Poverty_1721.", "required": true, "primaryKey": true, "primaryKeyPosition": 2, "transformLogic": "raw.attribute"},
+        {"name": "value", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0, "maximum": 5}, "physicalType": "Int64", "description": "The typology code for this county and label: 0 or 1 for yes-or-no labels, or 0 to 5 for Industry_Dependence_2025. Empty when the publisher recorded a missing-data code.", "transformLogic": "CASE WHEN raw.value IN ('99', '-1') THEN NULL ELSE whole(raw.value) END"},
+        {"name": "sentinel_code", "logicalType": "string", "logicalTypeOptions": {"pattern": "^(99|-1)$"}, "physicalType": "Utf8", "description": "The original missing-data code when value is empty: 99 when unavailable for that county geography, or -1 when persistent poverty could not be measured across the historical span.", "transformLogic": "CASE WHEN raw.value IN ('99', '-1') THEN raw.value ELSE NULL END"},
+        {"name": "publication_date", "logicalType": "string", "physicalType": "Utf8", "description": "The release date note printed in the Department of Agriculture file.", "required": true, "transformLogic": "raw.publicationdate"},
+        {"name": "source_note", "logicalType": "string", "physicalType": "Utf8", "description": "The source note printed in the Department of Agriculture file.", "required": true, "transformLogic": "raw.source"}
+      ]
+    }
+  ]
+}
