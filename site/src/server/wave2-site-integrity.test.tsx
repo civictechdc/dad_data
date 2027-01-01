@@ -270,7 +270,7 @@ test('A2: Clark County qualification, TX Henderson exclusion from furthest/Explo
   const qualifiedCa = applyStateSensitivity(caLine, sensitivity);
   assert.equal(qualifiedCa.status, 'no_comparison');
   assert.equal(qualifiedCa.statusLabel, UNUSUAL);
-  assert.match(qualifiedCa.plainSentence, /Santa Clara County/i);
+  assert.match(qualifiedCa.plainSentence, /depends on an unusual number from Santa Clara County\. Without Santa Clara County, /);
   assert.match(qualifiedCa.plainSentence, /4\.40%/);
 
   // 4. Explore demotes usesUnusual rows below clean rows on default extreme sort
