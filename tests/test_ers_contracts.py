@@ -632,3 +632,28 @@ def test_ers_contracts_quality_rules_catch_planted_defects(tmp_path: Path):
     assert queries["ers_far_2020_zip.rule.odcs_rows_ers_far_2020_zip_far_pop_within_grid_pop"] == [
         {"count(*)": 1}
     ]
+
+
+def test_http_client_forwards_injected_verify_to_robots_hook(monkeypatch):
+    """Injected verifying SSLContext reaches /robots.txt preflight as well as httpx transport."""
+    import ssl
+
+    import httpx
+
+    import read_http
+
+    custom_ctx = ssl.create_default_context()
+    seen: list[ssl.SSLContext | None] = []
+
+    def fake_refuse(address: str, *, verify: ssl.SSLContext | None = None) -> None:
+        seen.append(verify)
+
+    monkeypatch.setattr(read_http, "refuse_closed", fake_refuse)
+    client = read_http._http_client(verify=custom_ctx)
+    try:
+        req = httpx.Request("GET", "https://example.gov/data.csv")
+        for hook in client.event_hooks["request"]:
+            hook(req)
+    finally:
+        client.close()
+    assert seen == [custom_ctx]
