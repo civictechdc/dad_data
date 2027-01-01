@@ -70,8 +70,15 @@ test('a rate that is high only by such ballots says so, and the opening does not
   assert.equal(standsOutIn('Test County', 2024, 'similar counties', [said], new Set()), '');
   assert.equal(notInSummary([said], new Set()), REPEATS_LEFT_OUT);
   assert.ok(!notInSummary([said], new Set([said.key])).includes(REPEATS_LEFT_OUT), 'a doubtful number is already explained');
-  // An unusual-flagged measure never sets onlyByRepeats or emits REPEATS_LEFT_OUT.
-  const unusualSaid = sayRepeats(rate({ usesUnusual: true, status: 'no_comparison' }), 200, compare);
+  // An unusual-flagged measure fails closed untouched (preserving trailing "See why." link and Rule 3 honesty).
+  const unusualRate = rate({
+    usesUnusual: true,
+    status: 'no_comparison',
+    plainSentence: 'About 3 in every 100 were rejected. Based on an unusual reported count. See why.',
+  });
+  const unusualSaid = sayRepeats(unusualRate, 200, compare);
+  assert.equal(unusualSaid, unusualRate);
+  assert.ok(unusualSaid.plainSentence.endsWith(' See why.'));
   assert.equal(unusualSaid.onlyByRepeats, undefined);
   assert.equal(notInSummary([unusualSaid], new Set()), '');
 });
@@ -184,6 +191,50 @@ test('Finding 3: aligns rate bases (no factor-of-10 mismatch), handles 0%, and n
     compare,
   );
   assert.match(allRepeats.plainSentence, /Without those, none were rejected\.$/);
+
+  // R2 Finding 2: when value < 0.95% was formatted per-100 next to peerMedian >= 0.95%, keep "without those" on base 100 (DC/ME 2024).
+  const dcLike = sayRepeats(
+    rate({
+      value: 0.007,
+      peerMedian: 0.011,
+      numerator: 700,
+      denominator: 100_000,
+      status: 'typical',
+      plainSentence: 'About 0.7 in every 100 returned mail ballots were rejected. The typical state: 1.1 in 100.',
+    }),
+    100,
+    compare,
+  );
+  assert.match(dcLike.plainSentence, /Without those, about 0\.6 in every 100 were rejected\.$/);
+
+  const meLike = sayRepeats(
+    rate({
+      value: 0.0024,
+      peerMedian: 0.011,
+      numerator: 240,
+      denominator: 100_000,
+      status: 'lower',
+      plainSentence: 'About 0.2 in every 100 returned mail ballots were rejected. The typical state: 1.1 in 100.',
+    }),
+    95,
+    compare,
+  );
+  assert.match(meLike.plainSentence, /Without those, about 0\.1 in every 100 were rejected\.$/);
+
+  // Without a base-switching peerMedian, sub-0.95% stays on its native per-1,000 base.
+  const nativePer1k = sayRepeats(
+    rate({
+      value: 0.007,
+      peerMedian: null,
+      numerator: 700,
+      denominator: 100_000,
+      status: 'no_comparison',
+      plainSentence: 'About 7 in every 1,000 returned mail ballots were rejected.',
+    }),
+    100,
+    compare,
+  );
+  assert.match(nativePer1k.plainSentence, /Without those, about 6 in every 1,000 were rejected\.$/);
 
   // formatStatesHighByRepeats branches accurately on 'typical' vs 'lower' vs mixed.
   assert.equal(

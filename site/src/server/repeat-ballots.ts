@@ -9,9 +9,14 @@ import { loadDoubtful, mergeDoubtful } from './doubtful-numbers.js';
 import { joinWords, needSameBase, perHundred, perHundredNextTo } from './narrative.js';
 import { addUp, heldIn, whyUnusable, type Metric, type Office } from './offices.js';
 import { compareWithStates } from './peers.js';
+import { addStateSensitiveUnusual } from './place-measures.js';
+import { REPEATS_LEFT_OUT } from './site-integrity.js';
 import { loadCorrections, loadOptionalParquetTable } from './sources.js';
 import type { Area } from './state-rate-math.js';
 import type { PeerComparison, PeerStatus, StateMeasureCompare } from './types.js';
+import { loadUnusual, placesWithUnusual } from './unusual-numbers.js';
+
+export { REPEATS_LEFT_OUT };
 
 const RATE = 'mail_rejection_rate';
 const REPEATS = 'mail_rej_othcounted';
@@ -21,10 +26,6 @@ type Row = Record<string, unknown>;
 const WORTH_SAYING = 0.1;
 /** A few ballots explain nothing. */
 const MIN_REPEATS = 11;
-
-/** What a page's opening says instead of calling the place higher than most. */
-export const REPEATS_LEFT_OUT =
-  'Here we leave out the rate of rejected mail ballots. It stands out only because of ballots from voters who already had another ballot accepted.';
 
 /** Indexed `mail_rej_othcounted` counts alongside row/total blanks and unusual flags so missing values are never coerced to 0. */
 export interface RepeatIndex {
@@ -204,13 +205,17 @@ export function formatRateDrop(without: number, orig: number): string {
 
 /** Adds the repeats to the rate's sentence, and marks a rate that is higher than most only because of them. */
 export function sayRepeats(m: StateMeasureCompare, repeats: number | null, compare: Compare): StateMeasureCompare {
-  const without = m.value === null ? null : withoutRepeats(m.value, m, repeats, compare);
+  // Never append after Decision A2's trailing "See why." link or compute counterfactual math on unusual counts.
+  if (m.usesUnusual || m.value === null) return m;
+  const without = withoutRepeats(m.value, m, repeats, compare);
   if (!without) return m;
   const say = (n: number | null) => n!.toLocaleString('en-US');
-  const onlyByRepeats = !m.usesUnusual && m.status === 'higher' && without.onlyByRepeats;
+  // Match the base `describeMeasure` chose for `m.value` (per-100 whenever `m.value` and `m.peerMedian` crossed bases).
+  const baseRef = m.peerMedian != null && needSameBase(m.value, m.peerMedian) ? 0.01 : m.value;
+  const onlyByRepeats = m.status === 'higher' && without.onlyByRepeats;
   return {
     ...m,
-    plainSentence: `${m.plainSentence} Of these ${say(m.numerator)} rejected ballots, ${say(repeats)} were from voters who already had another ballot accepted. Without those, ${rateNextTo(without.rate, m.value!)} were rejected.`,
+    plainSentence: `${m.plainSentence} Of these ${say(m.numerator)} rejected ballots, ${say(repeats)} were from voters who already had another ballot accepted. Without those, ${rateNextTo(without.rate, baseRef)} were rejected.`,
     ...(onlyByRepeats && { onlyByRepeats: true as const }),
   };
 }
@@ -246,11 +251,16 @@ export function formatStatesHighByRepeats(
 
 /** For a map of the rate: the states that are higher than most only because of the repeats. */
 export async function statesHighByRepeats(store: CoreStore, year: number): Promise<string> {
-  const repeats = await loadRepeats(year);
+  const [repeats, allUnusual, stateUnusual] = await Promise.all([
+    loadRepeats(year),
+    loadUnusual(year),
+    placesWithUnusual(store, 'state', RATE, year),
+  ]);
+  const unusualStates = addStateSensitiveUnusual(store, RATE, year, allUnusual, stateUnusual);
   const rates = metricsByState(store, year, RATE);
   const states = [...store.statesByAbbr.values()].flatMap(({ abbr, name, isTerritory }) => {
     const rate = rates.get(abbr);
-    if (isTerritory || !rate || rate.value === null) return [];
+    if (isTerritory || unusualStates.has(abbr) || !rate || rate.value === null) return [];
     const offices = store.officesByStateYear.get(`${year}:${abbr}`) ?? [];
     const without = withoutRepeats(rate.value, rate, repeatsIn(offices, 'state', rate.numerator, repeats, abbr, year), amongStates(store, abbr, year));
     return without?.onlyByRepeats ? [{ name, rate: rate.value, without: without.rate, status: without.status }] : [];

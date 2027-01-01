@@ -301,4 +301,20 @@ test('Michigan in 2024: typical among states once such ballots are left out, and
   const albany = (await getCountyDetail('36001', 2010))!;
   const albanyMail = albany.measures.find((x) => x.key === 'mail_rejection_rate')!;
   assert.doesNotMatch(albanyMail.plainSentence, /already had another ballot accepted/);
+
+  // R2 Finding 1: Henderson County TX (48213, 2024) rests on an unusual count — must fail closed and preserve trailing " See why." link.
+  const henderson = (await getCountyDetail('48213', 2024))!;
+  const hendersonMail = henderson.measures.find((x) => x.key === 'mail_rejection_rate')!;
+  assert.equal(hendersonMail.usesUnusual, true);
+  assert.ok(hendersonMail.plainSentence.endsWith(' See why.'));
+  assert.doesNotMatch(hendersonMail.plainSentence, /already had another ballot accepted/);
+
+  // R2 Finding 2: ME and DC in 2024 format rates per-100 next to the typical state — "Without those" stays on base 100 (never switches to per-1,000).
+  const maine = (await getStateDetail('ME', 2024))!;
+  const maineMail = maine.measures.find((x) => x.key === 'mail_rejection_rate')!;
+  assert.match(maineMail.plainSentence, /Without those, about 0\.1 in every 100 were rejected\.$/);
+
+  const dc = (await getStateDetail('DC', 2024))!;
+  const dcMail = dc.measures.find((x) => x.key === 'mail_rejection_rate')!;
+  assert.match(dcMail.plainSentence, /Without those, about 0\.6 in every 100 were rejected\.$/);
 });

@@ -8,7 +8,7 @@ import { evidenceSignal, plainEvidence, possibleExplanations, type Corroboration
 import { COUNT_OF, label, SITE_QUESTIONS, type Row } from './changed-numbers.js';
 import { loadDoubtful, mergeDoubtful } from './doubtful-numbers.js';
 import { loadPostReleaseReviewKeys, postReleaseCellKey, postReleaseMeta } from './post-release-reviews.js';
-import { qualifyUnusualMeasure } from './site-integrity.js';
+import { qualifyUnusualMeasure, REPEATS_LEFT_OUT } from './site-integrity.js';
 import { surveyColumnWords } from './errata-text.js';
 import { capitalize } from './narrative.js';
 import { comparedFiles } from './compared.js';
@@ -18,7 +18,6 @@ import { CHECK_COLUMNS, isRateKey, kindOf, OFFICE_COLUMNS, officeRow, RATES, sur
 import { wrongInState } from './held-back.js';
 import { joinMeasures } from './place-notes.js';
 import { inSentence } from './place-words.js';
-import { REPEATS_LEFT_OUT } from './repeat-ballots.js';
 import { loadCorrections, loadOptionalParquetTable } from './sources.js';
 import type { ComparedFile, InconsistentNumber, StateMeasureCompare, UnusualNumbers, VcuJurisdictionRow } from './types.js';
 

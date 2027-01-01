@@ -154,6 +154,10 @@ export function isEligibleRemovalReasonCounty(c: {
 export const UNUSUAL_RATE_QUALIFICATION =
   'Based on an unusual reported count. We show this rate so you can examine it. We did not use it to select a finding. See why.';
 
+/** What a page's opening says instead of calling a place higher than most on rejected mail ballots alone. */
+export const REPEATS_LEFT_OUT =
+  'Here we leave out the rate of rejected mail ballots. It stands out only because of ballots from voters who already had another ballot accepted.';
+
 /**
  * Applies the Decision A2 public rule to a single measure: keep the reported rate visible,
  * never badge it as an unqualified "Higher than most" / "Lower than most" outlier, and place
