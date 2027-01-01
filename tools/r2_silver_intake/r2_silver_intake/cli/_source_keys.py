@@ -13,8 +13,9 @@ from r2_silver_intake.intake.pii_policy import is_path_hard_blocked
 
 _BAD_ESCAPE = re.compile(r"%(?![0-9a-fA-F]{2})")
 _URL_SCHEME_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*://")
-_EMBEDDED_BUCKET_URI_RE = re.compile(r"(?:^|/)(?:r2|s3)://", re.IGNORECASE)
-_EMBEDDED_FILE_URI_RE = re.compile(r"(?:^|/)file://", re.IGNORECASE)
+_EMBEDDED_BUCKET_URI_RE = re.compile(r"(?:^|/)\s*((?:r2|s3)://)", re.IGNORECASE)
+_EMBEDDED_FILE_URI_RE = re.compile(r"(?:^|/)\s*file://", re.IGNORECASE)
+_LEADING_PREFIX_RE = re.compile(r"^(?:[\s/]+|\.(?:/+|$))+")
 _ARCHIVE_MEMBER_DELIM_RE = re.compile(r"::|!/")
 _BUCKET_SCHEMES: tuple[str, ...] = ("r2://", "s3://")
 _MAX_DECODE_ROUNDS = 16
@@ -259,14 +260,13 @@ def _strip_bucket_prefix(segment: str) -> str:
     return rest
 
 
-def _extract_embedded_bucket_uris(value: str) -> tuple[str, ...]:
+def extract_embedded_bucket_uris(value: str) -> tuple[str, ...]:
     """Extract every ``r2://...`` or ``s3://...`` suffix at a segment start or ``/`` boundary."""
     found: list[str] = []
     for segment in _ARCHIVE_MEMBER_DELIM_RE.split(decode_source(value)):
         cleaned = segment.replace("\\", "/").strip()
         for match in _EMBEDDED_BUCKET_URI_RE.finditer(cleaned):
-            start = match.start() + (1 if cleaned[match.start()] == "/" else 0)
-            found.append(cleaned[start:])
+            found.append(cleaned[match.start(1) :])
     return tuple(dict.fromkeys(found))
 
 
@@ -281,7 +281,7 @@ def _has_embedded_file_uri(value: str) -> bool:
 
 def has_bucket_uri_scheme(value: str) -> bool:
     """Return True if ``value`` (or any archive segment) uses an ``r2://`` or ``s3://`` URI."""
-    return bool(_extract_embedded_bucket_uris(value))
+    return bool(extract_embedded_bucket_uris(value))
 
 
 def canonical_source_key(value: str) -> str:
@@ -289,7 +289,9 @@ def canonical_source_key(value: str) -> str:
     parts = []
     for segment in _ARCHIVE_MEMBER_DELIM_RE.split(decode_source(value)):
         segment = segment.replace("\\", "/").strip()
-        stripped = segment.lstrip("/")
+        if _has_embedded_file_uri(segment):
+            raise InvalidSourceKey("Embedded file:// URI cannot be canonicalized as an object key")
+        stripped = _LEADING_PREFIX_RE.sub("", segment)
         if _URL_SCHEME_RE.match(stripped):
             if stripped.lower().startswith(_BUCKET_SCHEMES):
                 segment = _strip_bucket_prefix(stripped)
@@ -343,7 +345,7 @@ def inspect_non_bucket_url(value: str, *, _depth: int = 0) -> ParsedSourceUrl | 
     non_path_candidates: list[str] = []
     has_invalid_nested_url = bool(parsed.path.strip("/")) and _has_embedded_file_uri(parsed.path)
     path_embedded_buckets = (
-        _extract_embedded_bucket_uris(parsed.path) if parsed.path.strip("/") else ()
+        extract_embedded_bucket_uris(parsed.path) if parsed.path.strip("/") else ()
     )
     path_is_bucket_uri = bool(path_embedded_buckets)
     if canonical_path:
@@ -422,7 +424,7 @@ def inspect_non_bucket_url(value: str, *, _depth: int = 0) -> ParsedSourceUrl | 
             )
             if not has_struct and tok_clean in {".", ".."}:
                 continue
-            tok_embedded_buckets = _extract_embedded_bucket_uris(tok_clean)
+            tok_embedded_buckets = extract_embedded_bucket_uris(tok_clean)
             is_bucket_uri = bool(tok_embedded_buckets)
             cand = canonical_source_key(tok_clean)
             catalog_candidates.append(cand)

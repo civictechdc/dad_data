@@ -9,8 +9,16 @@ import pandas as pd
 import pytest
 from test_silver_rel4_carry_forward import _pre_entry, _write_schema
 
-from r2_silver_intake.cli._release_clearance import is_r2_storage_key, pre_normalized_entry_denial
-from r2_silver_intake.cli._ring0_clearance import catalog_by_key
+from r2_silver_intake.cli._release_clearance import (
+    carry_forward_denial,
+    is_r2_storage_key,
+    pre_normalized_entry_denial,
+)
+from r2_silver_intake.cli._ring0_clearance import (
+    catalog_by_key,
+    public_raw_denial,
+    referenced_keys_with_origin,
+)
 from r2_silver_intake.cli._source_keys import (
     InvalidSourceKey,
     canonical_source_key,
@@ -326,3 +334,156 @@ def test_r4_canonical_source_key_leading_slash_parity() -> None:
         canonical_source_key("/file:///etc/passwd")
     with pytest.raises(InvalidSourceKey):
         canonical_source_key("bare.zip::/file:///etc/passwd")
+
+
+@pytest.mark.parametrize(
+    ("bad_url", "expected_reason"),
+    [
+        # R5 Blocker 1: whitespace after / (%20, %09, NBSP) before r2://, s3://, file://
+        ("https://example.org/%20r2://other-bucket/unreviewed_root.csv", "unreviewed_license"),
+        ("https://example.org/%20s3://other-bucket/unreviewed_root.csv", "unreviewed_license"),
+        ("https://example.org/%09r2://dad-spicygov-raw/catalog_private.csv", "restricted_license"),
+        ("https://example.org/\u00a0r2://d6_voter_panel/report.csv", "ring1_enclave_permanent"),
+        ("https://example.org/%20file:///etc/passwd", "quarantine_unreviewed"),
+        (
+            "https://example.org/fetch/%20r2://other-bucket/unreviewed_root.csv",
+            "unreviewed_license",
+        ),
+        ("https://example.org/fetch/%20file:///etc/passwd", "quarantine_unreviewed"),
+        (
+            "https://proxy.example/fetch?src=/%20r2://other-bucket/unreviewed_root.csv",
+            "unreviewed_license",
+        ),
+        ("https://proxy.example/fetch#src=/%20file:///etc/passwd", "quarantine_unreviewed"),
+    ],
+)
+def test_r5_whitespace_after_slash_embedded_uris_fail_closed(
+    tmp_path: Path, bad_url: str, expected_reason: str
+) -> None:
+    """R5 Blocker 1: whitespace between / and scheme cannot bypass embedded URI or scheme gates."""
+    key = "companions-cache/eavs_big_harvests/w1_ces/ces_cumulative.parquet"
+    schema_path = _write_schema(
+        tmp_path / "schema_catalog.parquet",
+        [
+            {"r2_key": key, "license_class": "open_public_gov"},
+            {"r2_key": "catalog_private.csv", "license_class": PRIVATE_RESTRICTED_LICENSE},
+        ],
+    )
+    lookup = catalog_by_key(pd.read_parquet(schema_path).to_dict("records"))
+    entry = _pre_entry(
+        key,
+        license_class="open_public_gov",
+        raw_r2_keys=["cumulative_2006-2025.feather"],
+        source_urls=[bad_url],
+    )
+    assert pre_normalized_entry_denial(entry, schema_lookup=lookup) == expected_reason
+
+
+@pytest.mark.parametrize(
+    ("bad_ref", "expected_pre_reason", "expected_carry_reason"),
+    [
+        # R5 Blocker 2: embedded file://, r2://, s3:// in non-URL raw_r2_keys / remap / full
+        (
+            "a/b/../../r2://d6_voter_panel/report.csv",
+            "ring1_enclave_permanent",
+            "ring1_enclave_permanent",
+        ),
+        (
+            "a/b/../../s3://d6_voter_panel/report.csv",
+            "ring1_enclave_permanent",
+            "ring1_enclave_permanent",
+        ),
+        (
+            "prefix/r2://dad-spicygov-raw/catalog_private.csv",
+            "restricted_license",
+            "restricted_license",
+        ),
+        (
+            "prefix/s3://other-bucket/catalog_private.csv",
+            "restricted_license",
+            "restricted_license",
+        ),
+        ("prefix/r2://other-bucket/unreviewed_root.csv", "unreviewed_license", None),
+        (
+            "bare.zip::./r2://dad-spicygov-raw/catalog_private.csv",
+            "restricted_license",
+            "restricted_license",
+        ),
+        (
+            "bare.zip::/%20r2://dad-spicygov-raw/catalog_private.csv",
+            "restricted_license",
+            "restricted_license",
+        ),
+        ("bare.zip::./r2://other-bucket/unreviewed_root.csv", "unreviewed_license", None),
+        ("bare.zip::/%20s3://other-bucket/unreviewed_root.csv", "unreviewed_license", None),
+        ("bare.zip::prefix/file:///etc/passwd", "quarantine_unreviewed", "quarantine_unreviewed"),
+        ("a/b/../../file:///etc/passwd", "quarantine_unreviewed", "quarantine_unreviewed"),
+        ("./file:///etc/passwd", "quarantine_unreviewed", "quarantine_unreviewed"),
+        ("/./file:///etc/passwd", "quarantine_unreviewed", "quarantine_unreviewed"),
+        ("/%20file:///etc/passwd", "quarantine_unreviewed", "quarantine_unreviewed"),
+    ],
+)
+def test_r5_non_url_embedded_bucket_and_file_uris_fail_closed_everywhere(
+    tmp_path: Path,
+    bad_ref: str,
+    expected_pre_reason: str,
+    expected_carry_reason: str | None,
+) -> None:
+    """R5 Blocker 2: embedded r2://, s3://, and file:// fail closed across all clearance paths."""
+    key = "companions-cache/eavs_big_harvests/w1_ces/ces_cumulative.parquet"
+    schema_path = _write_schema(
+        tmp_path / "schema_catalog.parquet",
+        [
+            {"r2_key": key, "license_class": "open_public_gov"},
+            {"r2_key": "catalog_private.csv", "license_class": PRIVATE_RESTRICTED_LICENSE},
+        ],
+    )
+    lookup = catalog_by_key(pd.read_parquet(schema_path).to_dict("records"))
+
+    # 1. pre_normalized_entry_denial via raw_r2_keys
+    entry = _pre_entry(
+        key,
+        license_class="open_public_gov",
+        raw_r2_keys=[bad_ref],
+    )
+    assert pre_normalized_entry_denial(entry, schema_lookup=lookup) == expected_pre_reason
+
+    # 2. carry_forward_denial via raw_r2_keys, remapped_from_r2_key, and raw_r2_keys_full
+    if expected_carry_reason is not None:
+        assert public_raw_denial(bad_ref, source_catalog=lookup) == expected_carry_reason
+        assert (
+            carry_forward_denial({"raw_r2_keys": [bad_ref]}, None, None, source_catalog=lookup)
+            == expected_carry_reason
+        )
+        assert (
+            carry_forward_denial(
+                {"raw_r2_keys": ["raw/tx/counts.csv"], "remapped_from_r2_key": bad_ref},
+                None,
+                None,
+                source_catalog=lookup,
+            )
+            == expected_carry_reason
+        )
+        assert (
+            carry_forward_denial(
+                {"raw_r2_keys": ["raw/tx/counts.csv"]},
+                None,
+                {
+                    "original_entry": {"raw_r2_keys": ["raw/tx/counts.csv"]},
+                    "receipt_evidence": None,
+                    "raw_r2_keys_full": ["raw/tx/counts.csv", bad_ref],
+                    "receipt_bound": True,
+                },
+                source_catalog=lookup,
+            )
+            == expected_carry_reason
+        )
+
+
+def test_r5_legitimate_bucket_uri_produces_no_duplicate_keys() -> None:
+    """Legitimate r2://bucket/key canonicalizes cleanly without duplicating keys."""
+    assert canonical_source_key("r2://dad-spicygov-raw/raw/tx/counts.csv") == "raw/tx/counts.csv"
+    assert canonical_source_key("./r2://dad-spicygov-raw/raw/tx/counts.csv") == "raw/tx/counts.csv"
+    assert referenced_keys_with_origin(
+        {"raw_r2_keys": ["r2://dad-spicygov-raw/raw/tx/counts.csv"]}
+    ) == {"raw/tx/counts.csv": True}

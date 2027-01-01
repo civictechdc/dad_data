@@ -14,8 +14,8 @@ from r2_silver_intake.cli._source_keys import (
     ParsedSourceUrl,
     canonical_source_key,
     classify_uri_scheme,
+    extract_embedded_bucket_uris,
     fold_security_text,
-    has_bucket_uri_scheme,
     inspect_non_bucket_url,
     is_non_bucket_url,
     matches_ring1_prefix,
@@ -252,6 +252,7 @@ def public_raw_denial(
         return None
 
     try:
+        embedded_bucket_uris = extract_embedded_bucket_uris(key)
         canonical_full = canonical_source_key(key)
     except InvalidSourceKey:
         return "quarantine_unreviewed"
@@ -259,6 +260,14 @@ def public_raw_denial(
     checks = dict.fromkeys(parts)
     for depth in range(2, len(parts) + 1):
         checks["::".join(parts[:depth])] = None
+    for emb_uri in embedded_bucket_uris:
+        try:
+            emb_key = canonical_source_key(emb_uri)
+        except InvalidSourceKey:
+            return "quarantine_unreviewed"
+        checks[emb_key] = None
+        for sub in emb_key.split("::"):
+            checks[sub] = None
     for source in checks:
         allow_this_hard = allow_hard_blocked_path and source == canonical_full and len(parts) == 1
         metadata = source_catalog.get(fold_security_text(source)) if source_catalog else None
@@ -349,10 +358,17 @@ def referenced_keys_with_origin(
             for value in _source_values(entry, field):
                 if not value or is_non_bucket_url(value):
                     continue
-                bucket_uri = has_bucket_uri_scheme(value)
+                embedded_uris = extract_embedded_bucket_uris(value)
+                bucket_uri = bool(embedded_uris)
                 key = canonical_source_key(value)
                 if include_silver or not key.lower().startswith("silver/v1/"):
                     keys[key] = keys.get(key, False) or bucket_uri
+                for emb_uri in embedded_uris:
+                    emb_key = canonical_source_key(emb_uri)
+                    if emb_key != key and (
+                        include_silver or not emb_key.lower().startswith("silver/v1/")
+                    ):
+                        keys[emb_key] = True
     return keys
 
 

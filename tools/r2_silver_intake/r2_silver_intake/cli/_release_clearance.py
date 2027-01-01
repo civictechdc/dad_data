@@ -20,6 +20,7 @@ from r2_silver_intake.cli._ring0_clearance import (
 from r2_silver_intake.cli._source_keys import (
     InvalidSourceKey,
     canonical_source_key,
+    extract_embedded_bucket_uris,
     extract_raw_subpath,
     extract_raw_subpaths,
     extract_silver_v1_keys,
@@ -125,12 +126,20 @@ def carry_forward_denial(
     urls = referenced_urls(*records)
     try:
         keys = referenced_keys(*records, include_silver=True)
+        paths: set[str] = set()
         for record in records:
             if record and (remap := record.get("remapped_from_r2_key")):
-                keys.add(canonical_source_key(str(remap)))
-        full = {canonical_source_key(k) for k in receipt["raw_r2_keys_full"]} if receipt else set()
+                remap_str = str(remap)
+                keys.add(canonical_source_key(remap_str))
+                for emb_uri in extract_embedded_bucket_uris(remap_str):
+                    paths.add(canonical_source_key(emb_uri))
+        full: set[str] = set()
+        if receipt:
+            for raw_k in receipt["raw_r2_keys_full"]:
+                full.add(canonical_source_key(raw_k))
+                for emb_uri in extract_embedded_bucket_uris(raw_k):
+                    paths.add(canonical_source_key(emb_uri))
         keys.update(full)
-        paths: set[str] = set()
         url_upstream: set[str] = set()
         for url in sorted(urls):
             url_info = inspect_non_bucket_url(url)
