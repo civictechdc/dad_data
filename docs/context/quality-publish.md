@@ -7,15 +7,15 @@
 
 ## Mental Model
 
-This pod checks 38 survey tables with `survey.yml` and publishes the R2 catalog with `publish.py` (`634L`), `publish_gates.py` (`188L`), `publish_catalog.py` (`511L`), `publish_changes.py` (`209L`), and `catalog_links.py` (`349L`).
+This pod checks 38 survey tables with `survey.yml` and publishes the R2 catalog with `publish.py` (`635L`), `publish_gates.py` (`188L`), `publish_catalog.py` (`511L`), `publish_changes.py` (`209L`), and `catalog_links.py` (`349L`).
 `publish.py` merges `out/answers/` into the live catalog (carrying over tables built elsewhere, e.g., survey tables), writes content-addressed immutable objects so older releases never break, verifies Parquet schema parity + HTTP readback, and swaps `ddk-catalogs/eavs-clc/current.json` atomically.
-By default, `uv run python publish.py` rehearses the full release locally into `out/rehearsal` without touching live storage; `--publish` and `--restore ID` require R2 credentials.
+By default, `uv run python publish.py` rehearses the full release locally into `out/rehearsal` without touching live storage. Then `npm --prefix site run test:release` runs the site's live tests on it (`site/src/server/rehearsal.ts`). `--publish` and `--restore ID` require R2 credentials.
 Both rehearsal and `--publish` stop for missing/stale `finished.json`, non-empty `wrong_rows`, unchecked replacement survey inputs (`survey_inputs_digest`), unaccepted value diffs vs. live (`expected_changes.json`), a table that no link reaches (`unlinked_tables`), or a disparity file that fails disclosure checks.
 DocSpec and the site build both read the corrections and evidence in `answers/assets/**`, and `catalog.json` (`483L`) now coordinates `4` federated peer catalogs (`spicyentities`, `refspec`, `spicygov`, `congressional-tech`).
 
 ## Architecture & Key Anchors
 
-- `publish.py:whole_answer` (`634L`) — custom `httpx` transport replacing DDK's default HTTP reader (which silently truncates responses at 8 MiB); wired into `publish.py:ONLINE` (`120s` timeout against `https://dad.spicygov.ai`).
+- `publish.py:whole_answer` (`635L`) — custom `httpx` transport replacing DDK's default HTTP reader (which silently truncates responses at 8 MiB); wired into `publish.py:ONLINE` (`120s` timeout against `https://dad.spicygov.ai`).
 - `publish.py:survey_inputs_digest` & `publish.py:unchecked_survey` — delegate to `publish_gates.py:survey_inputs_digest` / `publish_gates.py:check_survey_freshness` (`155L`, re-exported by `read.py`) verifying all `SURVEY_TABLES` together so split-brain releases fail closed.
 - `publish_changes.py:unexpected_changes` & `publish_changes.py:old_sources` (`209L`) — live-vs-candidate diff comparison and prior-source resolution extracted from `publish.py`.
 - `publish_catalog.py:add_texts` (`511L`) & `publisher_discovery.py` (`272L`) — combine publisher copy with the D36 review in `eavs-clc.discovery.json` (`discovery_sha256` pinned in `catalog.json`), validate `eavs-clc.policy_grant.json`, preserve/backfill `footer_sha256` on Parquet members, and allow strict lowercase-hex `sourceSha256` rebinds on pre-D36 catalogs while preserving exact `kind`/`datasetId`/`contractId`/`object`/`version` identity.
@@ -66,6 +66,6 @@ DocSpec and the site build both read the corrections and evidence in `answers/as
 
 ## Refactor Backlog
 
-- **Publish decomposition:** `publish.py` (`634L`, after carving `publish_gates.py`, `publish_catalog.py`, `publish_changes.py`, `catalog_links.py`) stays clean; keep catalog assembly separate from R2 verification/CAS swap helpers.
+- **Publish decomposition:** `publish.py` (`635L`, after carving `publish_gates.py`, `publish_catalog.py`, `publish_changes.py`, `catalog_links.py`) stays clean; keep catalog assembly separate from R2 verification/CAS swap helpers.
 - **Large & near-cap test ratchets:** `tests/test_survey_rules.py` (`1,640L`) and `tests/test_odd_survey_numbers.py` (`1,659L`) may not grow; watch `tests/test_publish.py` (`992L`) and `tests/test_catalog_links.py` (`999L`) — add new publish/link suites in focused sibling files (like `tests/test_wave_s2s3_stitch.py` `268L` and `tests/test_publish_iceberg_and_footer.py`).
 - **Asset hygiene, D36 budget & rollback GC (`serc3dd-xbi7`):** Default `publish.py` `owned_prefix` from `catalog.json`, add a `>= 85%` D36 discovery size alarm before hitting the 512 KiB cap (`91.9%` used), tighten `> 48`-char Gold contract titles (`cd_zcta_manski_bounds`, `nv_washoe_mail_cure_transit`), sync `data-design-kit/deploy/spicygov/federation.json` for `1ec2addd...`, audit `answers/assets/table_corrections.csv` (`93L`), and add reachability-gated GC for `dad-spicygov` `data/*` blobs across retained rollback pointers.

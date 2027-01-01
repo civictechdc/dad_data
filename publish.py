@@ -514,7 +514,13 @@ def publish_copies(
             sys.exit(
                 "\n".join(["Nothing was published. No link reaches these tables:", *found, advice])
             )
-        add_texts(descriptor, catalog["concepts"], root=inputs.root, settings=settings)
+        add_texts(
+            descriptor,
+            catalog["concepts"],
+            root=inputs.root,
+            settings=settings,
+            replaced={file.stem for file in files},
+        )
         backfill_carried_footers(descriptor, storage)
         shutil.rmtree(output, ignore_errors=True)
         bundle = build_bundle(
@@ -628,6 +634,7 @@ def main() -> None:
         restore(storage, before)
         storage._resolve(POINTER).write_bytes(new)
         print(f"Rehearsal only. Nothing online changed; the release is in {rehearsal}.")
+        print("Test the website with it before you publish: npm --prefix site run test:release")
 
 
 if __name__ == "__main__":

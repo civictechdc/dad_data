@@ -11,6 +11,7 @@ import warnings
 DISCOVERY = "urn:ddk:publisher:discovery"
 ASSEMBLY = "urn:ddk:catalog:assembly"
 TECHNICAL = "Publisher technical notes, part "
+EARLIER_TECHNICAL = "Earlier " + TECHNICAL
 MAX_DISCOVERY_BYTES = 512 * 1024
 WARNING_RATIO = 0.85
 
@@ -107,10 +108,13 @@ def _carry_forward(record: dict, previous: dict) -> None:
         if publisher not in record.setdefault("publishers", []):
             record["publishers"].append(publisher)
     cautions = record.setdefault("cautions", [])
-    changed_notes = technical_notes(old) != technical_notes(record)
+    has_current_notes = bool(technical_notes(record).strip())
     for item in old.get("cautions", []):
-        if changed_notes and item["summary"].startswith(TECHNICAL):
-            item = item | {"summary": "Earlier " + item["summary"]}
+        summary = item.get("summary", "")
+        # Replace superseded technical notes instead of stacking prior releases' copies
+        # against the 512 KiB D1 viewer metadata cap; earlier releases stay archived in R2.
+        if has_current_notes and summary.startswith((TECHNICAL, EARLIER_TECHNICAL)):
+            continue
         if item not in cautions:
             cautions.append(item)
     if old.get("citation") and old["citation"] != record.get("citation"):

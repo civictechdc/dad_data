@@ -580,13 +580,31 @@
       "sc_ballots"
     ]
   },
+  "mail_ballot_state_totals": {
+    "limitations": [
+      "States count steps differently, so compare elections within a state first.",
+      "The county table hides counts that could show a group of 1 to 10 ballots. These totals are added up before that. A total is left out where a reader could work out a hidden count from it, or where county counts contradict each other.",
+      "Pennsylvania's file already hides its small groups, so most of its totals are empty.",
+      "California, Pennsylvania and Florida count drop box ballots with mailed ones. The others leave drop boxes out where they can.",
+      "Rejected ballots don't show every lost vote. Ballots that voters never received or never sent back aren't counted as rejected."
+    ],
+    "publishers": [
+      "nc_ballots",
+      "me_ballots",
+      "ga_mail",
+      "pa_ballots",
+      "fl_ballots",
+      "ca_ballots",
+      "eavs"
+    ]
+  },
   "mail_lifecycle_funnel_7state": {
     "limitations": [
       "The states count steps differently, so compare elections within a state first. When domestic or overseas mail counts could reveal a group of 1 to 10, we hide both. We also hide Pennsylvania returns that could reveal small cancellation counts.",
       "California, Pennsylvania and Florida count drop box ballots with mailed ones. The others leave drop boxes out where they can.",
       "The time from sending to return includes the days the ballot lay at the voter's home. It doesn't measure the mail.",
       "Rejected ballots don't show every lost vote. Ballots that voters never received or never sent back aren't counted as rejected.",
-      "For Nevada, the table has Washoe County only. The county's file for 2026 gives no number of rejected ballots, though some that came back weren't counted. So that number is empty there."
+      "For Nevada, the table has Washoe County only. The county's file for 2026 gives no number of rejected ballots, though some that came back weren't counted. We also hide its 2026 totals because they could reveal groups of 1 to 10 ballots."
     ],
     "publishers": [
       "nc_ballots",
@@ -626,6 +644,7 @@
       "Rejected ballots don't show every lost vote. Ballots that voters never received or never sent back aren't counted as rejected.",
       "Some counties' mail numbers contradict each other, such as more ballots accepted than returned. Rates are left out there.",
       "Where one of a county's offices gave such numbers, or a number that we mark as wrong, the county's rate is worked out without that office. It can then differ from the counts in the same row.",
+      "In some counties, the counts from the state's own files are empty because they could reveal a group of 1 to 10 ballots.",
       "The late mail risk and the county mail scores are estimates.",
       "State laws and state averages are repeated on every county's row. Don't add them up.",
       "An empty survey number can be one that conflicts with other records, or a 0 that stands for no answer. The tables survey_inconsistent_numbers and survey_unanswered_numbers have them as filed, with the evidence."

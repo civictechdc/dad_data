@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { HeldCount } from './held-back.js';
 import type { Office, RateKey } from './offices.js';
-import { giveBackUnmarked, TOWN_NUMBERS } from './town-corrections.js';
+import { giveBackUnmarked, matchCode, TOWN_NUMBERS } from './town-corrections.js';
 import type { VcuJurisdictionRow } from './types.js';
 
 function town(overrides: Partial<VcuJurisdictionRow> = {}): VcuJurisdictionRow {
@@ -76,4 +76,12 @@ test('giveBackUnmarked does not restore a held or missing survey value', () => {
   assert.equal(row.mailRet, null);
   assert.deepEqual(tables, { turnout_of_registered: null, mail_return_rate: null });
   assert.equal(Object.keys(TOWN_NUMBERS).length, 7);
+});
+
+test('two towns that the survey lists under each other\'s code match by their own, whichever code a table has', () => {
+  for (const code of ['2301955225', '2303155085']) {
+    assert.equal(matchCode('ME', 'OLD TOWN', code), '2301955225');
+    assert.equal(matchCode('ME', 'Old Orchard Beach', code), '2303155085');
+  }
+  assert.equal(matchCode('ME', 'ORONO', '2301955565'), '2301955565');
 });

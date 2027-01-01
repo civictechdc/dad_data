@@ -274,8 +274,6 @@ export interface CountyYearRecord extends RegistryMetrics {
   groupVoters: number | null;
   /** The county's survey rates, added up from its offices. */
   rates: Partial<Record<RateKey, Metric>>;
-  /** Set when a town was moved between this county and another. */
-  townsMovedNote: string | null;
   alfinHasCountyGov: boolean | null;
   alfinUnitScope: string | null;
   // Mart 2
@@ -858,7 +856,6 @@ export function buildSyntheticCountyRecord(
     heldBack: null,
     groupVoters: null,
     rates: {},
-    townsMovedNote: null,
     alfinHasCountyGov: null,
     alfinUnitScope: null,
     mailTrans: null,

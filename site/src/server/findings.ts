@@ -50,6 +50,8 @@ import {
 import { compareWithSimilar } from './peers.js';
 import { erratumAppliesTo } from './held-back.js';
 import type { MailReason } from './mail-reasons.js';
+import { countiesWithUnusual, countiesWithUnusualCount, type UnusualByOffice } from './unusual-numbers.js';
+import { UNUSUAL } from '../inconsistent.js';
 import { partialNote } from './missing.js';
 import {
   capitalize,
@@ -258,17 +260,27 @@ function topReasonSentence(c: CountyYearRecord): string {
   const reasons = mailReasons(c);
   const top = reasons[0];
   if (!top) return '';
+  if (top.unusual !== undefined) return `We leave out the most common reason here, because a number behind it is ${UNUSUAL.toLowerCase()}.`;
   if (top.specific) return `The most common reason the county gave: ${perHundred(top.share)} rejected ballots ${top.clause.replace(/ by the county$/, '')}.`;
   const named = reasons.find((r) => r.specific);
+  if (!named) return `${capitalize(perHundred(top.share))} rejected ballots ${top.clause}.`;
   return (
     `${capitalize(perHundred(top.share))} rejected ballots ${top.clause}.` +
-    (named ? ` The most common single reason: ${perHundred(named.share)} ${named.clause}.` : '')
+    (named.unusual !== undefined
+      ? ` We leave out the most common single reason here, because a number behind it is ${UNUSUAL.toLowerCase()}.`
+      : ` The most common single reason: ${perHundred(named.share)} ${named.clause}.`)
   );
+}
+
+/** The largest specific reason, left out when it is marked as unusual. */
+function topSpecificReason(c: CountyYearRecord): (MailReason & { share: number }) | undefined {
+  const named = mailReasons(c).find((r) => r.specific);
+  return named?.unusual === undefined ? named : undefined;
 }
 
 /** What a voter can do about the county's largest reason. */
 function mailTip(c: CountyYearRecord): string {
-  const top = mailReasons(c).find((r) => r.specific);
+  const top = topSpecificReason(c);
   if (top?.key === 'late') return 'send it back early, or return it in person';
   if (top?.key === 'no-document' || /\b(id|identification)\b/i.test(top?.key ?? '')) {
     return 'fill in every ID number and enclose every document the envelope asks for';
@@ -285,9 +297,8 @@ const LARGE_REASON = 0.25;
 
 /** Says to send the ballot early where many came too late, unless the first tip already does. */
 function lateTip(c: CountyYearRecord): string {
-  const reasons = mailReasons(c);
-  const late = reasons.find((r) => r.key === 'late');
-  if (!late || late.share < LARGE_REASON || reasons.find((r) => r.specific)?.key === 'late') return '';
+  const late = mailReasons(c).find((r) => r.key === 'late');
+  if (!late || late.unusual !== undefined || late.share < LARGE_REASON || topSpecificReason(c)?.key === 'late') return '';
   return ` Send it early: in ${c.year}, ${Math.round(late.share * 100)} in every 100 ballots rejected here arrived too late.`;
 }
 
@@ -388,10 +399,13 @@ function mailRule(store: CoreStore): PlaceRule {
       }
       const reasons = mailReasons(c);
       if (reasons.length > 0) {
+        const listed = reasons.slice(0, REASONS_LISTED);
+        const doubted = listed.filter((r) => r.unusual !== undefined)
+          .map((r) => ` That ${num(r.count)} ${r.clause} is ${UNUSUAL.toLowerCase()}${r.unusual && `: the county had ${r.unusual}`}.`);
         notes.push({
           id: 'reasons',
           source: 'Reasons the county reported',
-          plainSummary: `Of the rejected ballots, ${joinWords(reasons.slice(0, REASONS_LISTED).map((r) => `${perHundredShort(r.share)} ${r.clause}`))}.`,
+          plainSummary: `Of the rejected ballots, ${joinWords(listed.map((r) => `${perHundredShort(r.share)} ${r.clause}`))}.${doubted.join('')}`,
           technicalDetail: `${reasons.map((r) => `${r.item ? `${r.item} ` : ''}${r.key.replace('own:', '')} ${r.count.toLocaleString('en-US')}`).join(', ')}, of ${c.mailRej?.toLocaleString('en-US')} rejected (C9a). EAVS ${SURVEY_ITEM_YEAR} question numbers.`,
         });
       }
@@ -420,7 +434,8 @@ function mailRule(store: CoreStore): PlaceRule {
   };
 }
 
-function removalsRule(store: CoreStore): PlaceRule {
+function removalsRule(store: CoreStore, unusual: UnusualByOffice): PlaceRule {
+  const unusualNonvoting = countiesWithUnusual(store, unusual, 'nonvoting_removal_rate', store.latestYear);
   return {
     questionSlug: 'removals',
     idPrefix: 'removals',
@@ -432,7 +447,7 @@ function removalsRule(store: CoreStore): PlaceRule {
       `In the two years before the ${p.c.year} election, ${p.c.countyName} took ${num(p.numerator)} voters off its list, about ${Math.round(p.value * 100)} for every 100 on its ${p.c.year} list.` +
       (p.cmp.peerMedian !== null ? ` The typical similar county took off about ${Math.round(p.cmp.peerMedian * 100)}.` : ''),
     detail: (p) => {
-      const notVoting = Math.round((valueOf(p.c, 'nonvoting_removal_rate') ?? 0) * 100);
+      const notVoting = unusualNonvoting.has(p.c.fips) ? 0 : Math.round((valueOf(p.c, 'nonvoting_removal_rate') ?? 0) * 100);
       const past = ownPast(store, 'purge_rate', p);
       return [
         notVoting > 0
@@ -462,16 +477,21 @@ function removalsRule(store: CoreStore): PlaceRule {
       ];
     },
     parts: ({ c, peersNow }) => {
-      const noVote = valueOf(c, 'nonvoting_removal_rate');
+      const noVoteUnusual = unusualNonvoting.has(c.fips);
+      const noVote = noVoteUnusual ? null : valueOf(c, 'nonvoting_removal_rate');
       const peerNoVote = computeQuantiles(peersNow.map((o) => valueOf(o, 'nonvoting_removal_rate')));
       return [
         {
           id: 'not-voting',
           source: 'Federal election survey, removals after no reply and no vote',
-          plainSummary: noVote === null || !peerNoVote
-            ? 'We have no usable count of people removed after no reply and no vote here.'
-            : `${capitalize(perHundred(noVote))} registered voters were removed after not answering an address check and not voting, compared with ${perHundredShort(peerNoVote.median)} in similar counties.`,
-          technicalDetail: `A12e ÷ A1a = ${formatMeasureValue(noVote, 'percent')} (${formatCompactNumber(c.removA12e)} people); similar-county 75th percentile ${formatMeasureValue(peerNoVote?.p75 ?? null, 'percent')}.`,
+          plainSummary: noVoteUnusual
+            ? `We leave out the count of people removed after no reply and no vote here, because a number behind it is ${UNUSUAL.toLowerCase()}.`
+            : noVote === null || !peerNoVote
+              ? 'We have no usable count of people removed after no reply and no vote here.'
+              : `${capitalize(perHundred(noVote))} registered voters were removed after not answering an address check and not voting, compared with ${perHundredShort(peerNoVote.median)} in similar counties.`,
+          technicalDetail: noVoteUnusual
+            ? `A12e ÷ A1a omitted (${UNUSUAL.toLowerCase()}); similar-county 75th percentile ${formatMeasureValue(peerNoVote?.p75 ?? null, 'percent')}.`
+            : `A12e ÷ A1a = ${formatMeasureValue(noVote, 'percent')} (${formatCompactNumber(c.removA12e)} people); similar-county 75th percentile ${formatMeasureValue(peerNoVote?.p75 ?? null, 'percent')}.`,
         },
       ];
     },
@@ -610,8 +630,10 @@ function electionDayShare(c: CountyYearRecord): string {
   return ` ${capitalize(perHundred(atPolls / c.turnoutTot))} ballots here were cast in person on Election Day. The rest were cast early, by mail or another way.`;
 }
 
-function pollingRule(store: CoreStore): PlaceRule {
+function pollingRule(store: CoreStore, unusual: UnusualByOffice): PlaceRule {
   const typicalWait = getTypicalWait(store);
+  const unusualWorkers = countiesWithUnusual(store, unusual, 'voters_per_pollworker', store.latestYear);
+  const unusualTurnout = countiesWithUnusualCount(store, unusual, store.latestYear, (count) => count === 'ballots' || count === 'electionDay');
   return {
     questionSlug: 'polling-places',
     idPrefix: 'polling',
@@ -626,13 +648,14 @@ function pollingRule(store: CoreStore): PlaceRule {
     sentence: (p) =>
       `On Election Day ${p.c.year}, ${p.c.countyName} had ${sayRate(p.value, 'voters_per_polling_place')}.` +
       (p.cmp.peerMedian !== null ? ` In similar counties, it was about ${Math.round(p.cmp.peerMedian).toLocaleString('en-US')}.` : '') +
-      electionDayShare(p.c),
+      (unusualTurnout.has(p.c.fips) ? '' : electionDayShare(p.c)),
     detail: () => '',
     extraChecks: (p) => {
       const { c } = p;
       // The same comparison as on the county's own page, so that one can't say "fewer" where the other says "typical".
       const workers = compareWithSimilar(store, c, 'voters_per_pollworker');
-      const stretched = workers.value === null || workers.peerMedian === null ? null : workers.status === 'higher';
+      const workersUnusual = unusualWorkers.has(c.fips);
+      const stretched = workersUnusual || workers.value === null || workers.peerMedian === null ? null : workers.status === 'higher';
       // The state's average says nothing about this county, so only a county's own answers count.
       const found = c.year === store.waitYear ? store.waitsByFips.get(c.fips) : null;
       const wait = found?.of === 'county' ? found : null;
@@ -642,10 +665,12 @@ function pollingRule(store: CoreStore): PlaceRule {
           'poll-workers',
           'Federal election survey, poll workers',
           stretched,
-          workers.value === null || workers.peerMedian === null
-            ? 'We have no usable count of poll workers here.'
-            : `${stretched ? 'There were fewer poll workers for the voters too' : 'The number of poll workers was not unusual'}: one for every ${Math.round(workers.value)} voters, compared with ${Math.round(workers.peerMedian)} in the typical similar county.`,
-          `eavs_voters_per_pollworker=${workers.value?.toFixed(1) ?? 'n/a'}; similar-county median ${workers.peerMedian?.toFixed(1) ?? 'n/a'}, n=${workers.peerCount}, z=${workers.zScore?.toFixed(2) ?? 'n/a'}.`,
+          workersUnusual
+            ? `We leave out the county's poll-worker ratio here, because a number behind it is ${UNUSUAL.toLowerCase()}.`
+            : workers.value === null || workers.peerMedian === null
+              ? 'We have no usable count of poll workers here.'
+              : `${stretched ? 'There were fewer poll workers for the voters too' : 'The number of poll workers was not unusual'}: one for every ${Math.round(workers.value)} voters, compared with ${Math.round(workers.peerMedian)} in the typical similar county.`,
+          `eavs_voters_per_pollworker=${workers.value?.toFixed(1) ?? 'n/a'}; similar-county median ${workers.peerMedian?.toFixed(1) ?? 'n/a'}, n=${workers.peerCount}, z=${workers.zScore?.toFixed(2) ?? 'n/a'}${workersUnusual ? `; ${UNUSUAL.toLowerCase()}` : ''}.`,
         ),
         fromAnotherRecord(makeCheck(
           'waits',
@@ -700,8 +725,9 @@ function pollingRule(store: CoreStore): PlaceRule {
   };
 }
 
-function buildPlaceFindings(store: CoreStore, rule: PlaceRule): FindingDetail[] {
+function buildPlaceFindings(store: CoreStore, rule: PlaceRule, unusual: UnusualByOffice): FindingDetail[] {
   const year = store.latestYear;
+  const doubtful = countiesWithUnusual(store, unusual, rule.measure, year);
   const spec = MEASURE_SPECS[rule.measure]!;
   const question = pageOf(rule.questionSlug);
   const counties = (store.countiesByYear.get(year) ?? []).filter((c) => is50StateOrDc(store, c.stateAbbr));
@@ -722,6 +748,7 @@ function buildPlaceFindings(store: CoreStore, rule: PlaceRule): FindingDetail[] 
       const m = getMetricFromCounty(c, rule.measure);
       if (
         isMaterialPartialCounty(c) ||
+        doubtful.has(c.fips) ||
         m.value === null ||
         (m.denominator ?? 0) < rule.minBase ||
         (m.numerator ?? 0) < rule.minEvents ||
@@ -884,7 +911,7 @@ function buildPlaceFindings(store: CoreStore, rule: PlaceRule): FindingDetail[] 
 }
 
 /** Every finding, in the order they are listed. */
-export function buildFindings(store: CoreStore): FindingDetail[] {
-  const places = [mailRule(store), removalsRule(store), provisionalRule(store), pollingRule(store)].flatMap((rule) => buildPlaceFindings(store, rule));
+export function buildFindings(store: CoreStore, unusual: UnusualByOffice = new Map()): FindingDetail[] {
+  const places = [mailRule(store), removalsRule(store, unusual), provisionalRule(store), pollingRule(store, unusual)].flatMap((rule) => buildPlaceFindings(store, rule, unusual));
   return [...places, ...buildPatternFindings(store)].sort(byChecks);
 }

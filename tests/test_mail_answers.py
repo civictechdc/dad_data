@@ -246,18 +246,9 @@ def test_mail_ballots_by_status_totals_state_mail_and_town_reports() -> None:
         bad = f"(SELECT * REPLACE ({mutation}) FROM panels)"
         assert con.execute(rule.replace("${object}", bad)).fetchone() == (3,), mutation
 
-    # state_mail_ballots: NC pending/curable != rejected while received-after-deadline & not-cured are rejected;
-    # ME RNC returned not rejected; GA sent skips rejected apps & in-person.
+    # state_mail_ballots: NC adds up the funnel's masked channels; ME RNC returned not rejected;
+    # GA sent skips rejected apps & in-person.
     con.execute("""
-        CREATE TABLE nc_mail AS SELECT * FROM (VALUES
-          (2024, '37183', 'MAIL', 'ACCEPTED', 50.0),
-          (2024, '37183', 'MAIL', 'PENDING CURE', 4.0),
-          (2024, '37183', 'MAIL', 'RETURNED AFTER DEADLINE', 2.0),
-          (2024, '37183', 'MAIL', 'RECEIVED', 3.0),
-          (2024, '37183', 'MAIL', 'RECEIVED AFTER DEADLINE', 5.0),
-          (2024, '37183', 'MAIL', 'RETURNED - CURABLE', 6.0),
-          (2024, '37183', 'MAIL', 'NOT CURED', 7.0)
-        ) t("Year", county_fips_2022, request, status, ballots);
         CREATE TABLE pennsylvania_mail_requests AS SELECT 2024 AS "Year", '42101' AS county_fips_2022, 80.0 AS returned WHERE false;
         CREATE TABLE nv_mail AS SELECT 2024 AS "Year", '32031' AS county_fips_2022, 1.0 AS sent, 1.0 AS returned, 1.0 AS accepted, 0.0 AS rejected, 0.0 AS cured WHERE false;
         CREATE TABLE ut_mail AS SELECT 2024 AS "Year", '49035' AS county_fips_2022, 'gen' AS election, 1.0 AS accepted, 0.0 AS not_cured, 0.0 AS not_curable, 0.0 AS challenged WHERE false;
@@ -282,14 +273,6 @@ def test_mail_ballots_by_status_totals_state_mail_and_town_reports() -> None:
     }
     assert sm["pa_dos_mail"] == (None, None, None, None)
     assert sm["nc_absentee"] == (None, None, None, None)
-    # Scale up the small statuses to exercise classification without a privacy mask.
-    con.execute("ALTER TABLE nc_mail ALTER ballots TYPE DOUBLE")
-    con.execute("UPDATE nc_mail SET ballots = ballots * 11")
-    assert con.execute(f"""
-        SELECT state_admin_mail_sent, state_admin_mail_returned, state_admin_mail_accepted,
-               state_admin_mail_rejected, state_admin_mail_cured FROM ({sm_sql})
-        WHERE state_admin_mail_source = 'nc_absentee'
-    """).fetchone() == (847, 847, 550, 154, 0)
     assert sm["me_absentee"] == (None, None, None, None)
     assert sm["ga_absentee"] == (None, None, None, None)
 
@@ -438,11 +421,6 @@ def test_b09_m20_m22_mail_lifecycle_statuses_filters_and_precedence() -> None:
           1.0 AS rej_ballot_missing_from_envelope, 0.0 AS rej_multiple_ballots_in_envelope,
           0.0 AS rej_missing_or_incorrect_address, 0.0 AS rej_no_id_provided,
           0.0 AS rej_voter_already_voted, 0.0 AS rej_contact_county_other;
-        CREATE TABLE nc_mail ("Year" INT, county_fips_2022 VARCHAR, request VARCHAR, status VARCHAR, ballots DOUBLE);
-        INSERT INTO nc_mail VALUES
-          (2024, '37001', 'MAIL', 'ACCEPTED', 50.0),
-          (2024, '37001', 'MAIL', 'PENDING', 4.0),
-          (2024, '37001', 'MAIL', 'RETURNED - SIGNATURE MISMATCH', 3.0);
         CREATE TABLE wi_mail (as_of_date VARCHAR, county_fips_2022 VARCHAR, sent DOUBLE, returned DOUBLE);
         CREATE TABLE pennsylvania_mail_requests ("Year" INT, county_fips_2022 VARCHAR, returned DOUBLE);
         CREATE TABLE nv_mail ("Year" INT, county_fips_2022 VARCHAR, sent DOUBLE, returned DOUBLE, accepted DOUBLE, rejected DOUBLE, cured DOUBLE);
@@ -512,7 +490,7 @@ def test_b09_m20_m22_mail_lifecycle_statuses_filters_and_precedence() -> None:
         WHERE county_fips_2022 = '12049'
     """).fetchone()
     assert hardee == ("12049", None, None)
-    # M-20: state_mail_ballots mirrors GA & ME filters and NC allowlist.
+    # M-20: state_mail_ballots mirrors GA & ME filters.
     smb = {
         r[0]: r[1:]
         for r in con.execute(f"""
@@ -523,27 +501,6 @@ def test_b09_m20_m22_mail_lifecycle_statuses_filters_and_precedence() -> None:
     }
     assert smb["ga_absentee"] == (572, None, 550, 22)
     assert smb["me_absentee"] == (1232, 1188, 1100, 33)
-    assert smb["nc_absentee"] == (None, None, None, None)
-    con.execute("""
-        INSERT INTO nc_mail VALUES
-            (2024, '37003', 'MAIL', 'ACCEPTED CURED', 11),
-            (2024, '37003', 'MAIL', 'PENDING', NULL),
-            (2024, '37005', 'MAIL', 'ACCEPTED CURED', 11),
-            (2024, '37005', 'MAIL', 'RECEIVED', 1),
-            (2024, '37007', 'MAIL', 'ACCEPTED CURED', 11),
-            (2024, '37007', 'IN PERSON', 'REJECTED', 4)
-    """)
-    assert con.sql(f"""
-        SELECT county_fips_2022, state_admin_mail_sent, state_admin_mail_returned,
-               state_admin_mail_accepted, state_admin_mail_rejected, state_admin_mail_cured
-        FROM ({_duck_answer_sql("state_mail_ballots")}) WHERE state_admin_mail_source = 'nc_absentee'
-        ORDER BY county_fips_2022
-    """).fetchall() == [
-        ("37001", None, None, None, None, None),
-        ("37003", None, None, None, None, None),
-        ("37005", None, None, None, None, None),
-        ("37007", 11, 11, 11, 0, 11),
-    ]
 
 
 def test_sure_server_groups_are_masked_before_the_answer(tmp_path: Path) -> None:

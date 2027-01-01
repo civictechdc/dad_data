@@ -64,7 +64,7 @@ function isTownExcludedInCounty(t: { heldBack: HeldBack | null; year?: number; s
   const countyWrong = new Set((HELD_BY_COUNTY_TOTAL.get(`${t.year}:${t.stateAbbr}:${t.countyFips}`) ?? []).flatMap(allCounts));
   const rules = rulesFor(t.year, t.stateAbbr).filter((r) => t.heldBack!.erratumIds.includes(r.erratumId));
   if (!rules.length) return true;
-  return rules.some((r) => allCounts(r).some((c) => wrong.has(c) && (r.cause !== 'rows' || countyWrong.has(c))));
+  return rules.some((r) => allCounts(r).some((c) => wrong.has(c) && (!staysInOneCounty(r) || countyWrong.has(c))));
 }
 
 /** A local error can leave an answer out without spoiling the whole county total. */
@@ -158,9 +158,9 @@ export const officeCode = (fips: unknown, name: string): string => {
 };
 
 /** The table has one line per place. Lines for one error that hold back the same counts belong together. */
-function readRules(): HeldBackRule[] {
+function readRules(lines: readonly Record<string, string | undefined>[]): HeldBackRule[] {
   const rules = new Map<string, HeldBackRule>();
-  for (const line of loadCorrections()) {
+  for (const line of lines) {
     const key = `${line.erratum_id}:${line.columns}:${line.action}`;
     let rule = rules.get(key);
     if (!rule) {
@@ -194,9 +194,52 @@ function readRules(): HeldBackRule[] {
   return [...rules.values()];
 }
 
-export const HELD_BACK: HeldBackRule[] = readRules();
+const TEN_DIGIT_FIPS = /^\d{10}$/;
+
+const localSwapKey = (year: number, stateAbbr: string, erratumId: string): string =>
+  `${year}:${stateAbbr}:${erratumId}`;
+
+/**
+ * Errata whose blanked rows all belong to two or more 10-digit towns in one county (mirroring
+ * `answers/tables/jurisdictions.sql` `local_swaps`), so the swapped numbers still add up for that county.
+ */
+export function localSwapsFromCorrections(lines: readonly Record<string, string | undefined>[]): ReadonlySet<string> {
+  const groups = new Map<string, { valid: boolean; places: Set<string>; counties: Set<string> }>();
+  for (const line of lines) {
+    if (line.action !== 'blank') continue;
+    const erratumId = (line.erratum_id ?? '').trim();
+    const stateAbbr = (line.State_Abbr ?? '').trim();
+    const rawYear = (line.Year ?? '').trim();
+    const year = Number(rawYear);
+    if (!erratumId || !stateAbbr || !rawYear || !Number.isFinite(year)) continue;
+    const key = localSwapKey(year, stateAbbr, erratumId);
+    let group = groups.get(key);
+    if (!group) {
+      group = { valid: true, places: new Set(), counties: new Set() };
+      groups.set(key, group);
+    }
+    const geoId = line.canonical_geo_id ?? '';
+    if (line.cause !== 'rows' || line.level !== 'row' || !TEN_DIGIT_FIPS.test(geoId)) {
+      group.valid = false;
+      continue;
+    }
+    group.places.add(geoId);
+    group.counties.add(geoId.slice(0, 5));
+  }
+  const swaps = new Set<string>();
+  for (const [key, group] of groups) {
+    if (group.valid && group.places.size >= 2 && group.counties.size === 1) swaps.add(key);
+  }
+  return swaps;
+}
+
+const CORRECTION_LINES = loadCorrections();
+export const HELD_BACK: HeldBackRule[] = readRules(CORRECTION_LINES);
+export const LOCAL_SWAPS: ReadonlySet<string> = localSwapsFromCorrections(CORRECTION_LINES);
 
 const LISTED_BY_PLACE = new Set(HELD_BACK.map((rule) => rule.erratumId));
+
+export const isListedByPlace = (erratumId: string): boolean => LISTED_BY_PLACE.has(erratumId);
 
 /**
  * The places of the errors whose wrong numbers no page shows, for errors that also touch a number that pages use.
@@ -298,6 +341,15 @@ function rulesFor(year: number, stateAbbr: string): HeldBackRule[] {
 const NONE: ReadonlySet<HeldCount> = new Set();
 const allCounts = (rule: HeldBackRule) => [...rule.counts, ...rule.stateOnly];
 
+/**
+ * Towns of one county that have each other's numbers still add up to its right total. A town that has the number of a
+ * town in another county doesn't, however small the difference is in a large county.
+ */
+export const staysInOneCounty = (
+  rule: Pick<HeldBackRule, 'year' | 'stateAbbr' | 'erratumId' | 'cause'>,
+  localSwaps: ReadonlySet<string> = LOCAL_SWAPS,
+): boolean => rule.cause === 'rows' && localSwaps.has(localSwapKey(rule.year, rule.stateAbbr, rule.erratumId));
+
 const officialFor = (id: string, rules: HeldBackRule[]): OfficialCounts =>
   Object.fromEntries(rules.filter((r) => r.official.has(id)).map((r) => [r.counts[0], r.official.get(id)]));
 
@@ -323,7 +375,7 @@ export function heldBackForOffice(
     new Set(rules.flatMap((r) => allCounts(r).filter((count) => !(count in official) && keep(r, count))));
   return {
     held: countsWhere(() => true),
-    heldInCounty: countsWhere((r, count) => r.cause !== 'rows' || !countyWrong || countyWrong.has(count)),
+    heldInCounty: countsWhere((r, count) => !staysInOneCounty(r) || !countyWrong || countyWrong.has(count)),
     heldInState: countsWhere((r, count) => r.cause !== 'rows' || stateWrong.has(count)),
     official,
   };

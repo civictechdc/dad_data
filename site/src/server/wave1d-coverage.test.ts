@@ -161,12 +161,30 @@ test('All five dark Gold tables map to owning topics even without catalog tags, 
     assert.ok(!seenStates.has(stateName), `duplicate state row ${stateName}`);
     seenStates.add(stateName);
     assert.notEqual(stateName, 'Nevada', 'only Washoe County is in the file');
-    if (['North Carolina', 'Georgia', 'Maine', 'Washoe County, Nevada'].includes(stateName)) {
+    if (stateName.endsWith(' (military and overseas)')) {
+      assert.equal(row[5]!.text, 'Military and overseas only', stateName);
+    } else if (stateName.endsWith(' (without military and overseas)')) {
+      assert.equal(row[5]!.text, 'Mail only (drop box separated)', stateName);
+    } else if (['North Carolina', 'Georgia', 'Maine', 'Washoe County, Nevada'].includes(stateName)) {
       assert.equal(row[5]!.text, 'Mail incl. military/overseas; drop box separated', stateName);
     } else {
       assert.equal(row[5]!.text, 'Mail and drop box combined', stateName);
     }
   }
+
+  // In the seven states' files only a count that we hide, or one marked as wrong, is missing for returns.
+  assert.doesNotMatch(funnelPanel.note!, /doesn’t give a complete return count/);
+  const hiddenRows = funnelPanel.table.rows.filter((r) => r[2]!.text === 'Hidden');
+  assert.ok(hiddenRows.length > 0, 'expected live mail panel to include at least one privacy-hidden place');
+  const hiddenSentence = funnelPanel.note!.match(/We hide some counts for [^.]+\./)?.[0] ?? '';
+  assert.ok(hiddenSentence, 'expected live mail panel note to include the hidden-counts sentence');
+  for (const row of hiddenRows) {
+    assert.ok(hiddenSentence.includes(row[0]!.text), `the hidden-counts sentence names ${row[0]!.text}`);
+  }
+  const washoeRow = funnelPanel.table.rows.find((r) => r[0]!.text === 'Washoe County, Nevada');
+  assert.ok(washoeRow, 'expected live mail panel to include Washoe County, Nevada');
+  assert.deepEqual(washoeRow.slice(2, 5).map((c) => c.text), ['Hidden', 'Not given', 'Not given']);
+  assert.match(funnelPanel.note!, /The file of Washoe County, Nevada doesn’t say how many were rejected\./);
 
   const spmPanel = mail.panels.find((p) => p.id === 'usps-spm-delivery')!;
   assert.ok(spmPanel.table);

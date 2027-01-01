@@ -1290,48 +1290,6 @@
       }
     }
   },
-  "nc_mail": {
-    "made_by": "companions/state_admin/race_nc.py",
-    "files": [
-      "nc_absentee_agg*.parquet"
-    ],
-    "columns": {
-      "Year": {
-        "rule": "year",
-        "from": [
-          "Year",
-          "year"
-        ]
-      },
-      "county_fips_2022": {
-        "rule": "county",
-        "from": [
-          "county_fips_2022",
-          "county_fips",
-          "county_fips_2020"
-        ]
-      },
-      "ballots": {
-        "rule": "number",
-        "from": [
-          "ballot_count"
-        ]
-      },
-      "request": {
-        "rule": "text",
-        "from": [
-          "ballot_req_type"
-        ],
-        "missing": "'MAIL'"
-      },
-      "status": {
-        "rule": "text",
-        "from": [
-          "ballot_rtn_status"
-        ]
-      }
-    }
-  },
   "oh_mail": {
     "made_by": "companions/state_admin/direct_em_ny_oh.py",
     "files": [

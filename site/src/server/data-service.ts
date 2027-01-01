@@ -17,12 +17,12 @@ import { comparedFiles, describeFiled, loadMoreAnswers, otherAnswers, votesForPr
 import { exploreCsv, exploreData, resolveExploreTarget, type ExploreQueryParams } from './explore.js';
 import { comparedNumber, compareWithSimilar, compareWithState, compareWithStates, mailingEveryone, similarCounties } from './peers.js';
 import { boxesOfCounty, boxesOfState, boxesOfTown, COUNT_OF, label as countLabel, pagesOfOffices, unansweredCounts } from './changed-numbers.js';
-import { measureUses, notInSummary, placesWithUnusual, tellUnusual, unusualInCounty, unusualInState, unusualInTown } from './unusual-numbers.js';
-import { finishTown, giveBackUnmarked, moveTownsToOwnCounty, ownCode, type MovedTown } from './town-corrections.js';
+import { loadUnusual, measureUses, notInSummary, placesWithUnusual, tellUnusual, unusualInCounty, unusualInState, unusualInTown, type UnusualByOffice } from './unusual-numbers.js';
+import { finishTown, giveBackUnmarked, matchCode } from './town-corrections.js';
 import { rulesNoLongerInForce } from './law-status.js';
 import { rulesOfState } from './state-rules.js';
 import { courtChangeEvent, oncePerLawsuit } from './lawsuits.js';
-import { MAIL_REASON_COLUMNS, mailReasonsByCounty } from './mail-reasons.js';
+import { loadMailReasonRows, mailReasonsByCounty } from './mail-reasons.js';
 import {
   COUNTY_AND_BOARD_EAVS_STATES,
   MUNICIPALITY_AND_COUNTY_ADMIN_STATES,
@@ -93,9 +93,10 @@ import {
 } from './core-store.js';
 import { plainErratum, withBasis } from './errata-text.js';
 import { evidenceInBrief } from './erratum-parts.js';
+import { errorsOfCounty, errorsOfState, errorsOfTown } from './known-errors.js';
 import { FINDING_RULES, findingsNote, isListed, PLACE_LIMITS } from './finding-rules.js';
 import { buildFindings } from './findings.js';
-import { answeredWords, areaOfStatewideReport, behindTurnout, defaultGridMeasure, measureOfCounties, perMany, sayYears, stateSummary, summaryOf, tooFewToCompare } from './place-words.js';
+import { answeredWords, areaOfStatewideReport, behindTurnout, defaultGridMeasure, measureOfCounties, perMany, stateSummary, summaryOf, tooFewToCompare } from './place-words.js';
 import { sayEveryoneMailed, sayWhoseWait, withArticle } from './place-notes.js';
 import { countOf, capitalize, fractionWords, joinWithLimit, joinWords, perHundredNextTo, perHundredShort, shareOf, yearSpan } from './narrative.js';
 import { buildQuestionDetail, buildQuestionOverviews } from './question-pages.js';
@@ -479,9 +480,9 @@ export interface CoreStoreTableInputs {
   waits?: Array<Record<string, any>>;
   pollShocks?: Array<Record<string, any>>;
   languageHelp?: Array<Record<string, any>>;
-  /** Rows of the survey table with every rejection reason, for `mailReasonsYear`. */
+  /** Rows of the survey table with every rejection reason, for the newest year. */
   mailReasonRows?: Array<Record<string, any>>;
-  mailReasonsYear?: number;
+  unusual?: UnusualByOffice;
   /** Survey numbers that the answer tables read as no answer. */
   unanswered?: Array<Record<string, any>>;
   /** What offices gave the survey instead of a number. */
@@ -522,7 +523,7 @@ export function readOffices(
     const inCounty = normalizeFips(r.county_fips) || null;
     const name = str(r.Jurisdiction_Name);
     const code = officeCode(r.FIPSCode, inCounty ?? '');
-    const townCounty = townCounties.get(`${year}:${stateAbbr}:${code}`);
+    const townCounty = townCounties.get(`${year}:${stateAbbr}:${matchCode(stateAbbr, name, code)}`);
     const { official, ...wrong } = heldBackForOffice(year, stateAbbr, officeCode(r.FIPSCode, name), townCounty);
     const surveyRow = officeRow(r);
     const survey = readCounts(r, codes.get(surveyRow));
@@ -779,7 +780,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     if (abbr) {
       const fipsCode = str(r.FIPSCode);
       if (fipsCode) {
-        vcuScoreByFips.set(`${yr}:${abbr}:${fipsCode}`, { reportingPct: val, reportingTier: tier });
+        vcuScoreByFips.set(`${yr}:${abbr}:${matchCode(abbr, str(r.Jurisdiction_Name), fipsCode)}`, { reportingPct: val, reportingTier: tier });
       }
       const rawName = str(r.Jurisdiction_Name).toUpperCase();
       if (rawName) {
@@ -854,7 +855,6 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
         heldBack: null,
         groupVoters: null,
         rates: {},
-        townsMovedNote: null,
         alfinHasCountyGov: null,
         alfinUnitScope: null,
         mailTrans: null,
@@ -951,8 +951,8 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     rec.lifAllMail = boolVal(r.lif_all_mail_voting_flag);
   }
 
-  for (const [fips, { total, reasons }] of mailReasonsByCounty(inputs.mailReasonRows ?? [])) {
-    const rec = countyYearMap.get(`${inputs.mailReasonsYear}:${fips}`);
+  for (const [fips, { year, total, reasons }] of mailReasonsByCounty(inputs.mailReasonRows ?? [])) {
+    const rec = year === null ? undefined : countyYearMap.get(`${year}:${fips}`);
     // Rows that add up to another total are from a county the answer table corrected or put together differently.
     if (rec && rec.mailRej === total) rec.mailRejReasons = reasons;
   }
@@ -1112,19 +1112,15 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
   const vcuRows: VcuJurisdictionRow[] = [];
   const vcuByStateYear = new Map<string, VcuJurisdictionRow[]>();
   const vcuByCountyYear = new Map<string, VcuJurisdictionRow[]>();
-  const movedTowns: MovedTown[] = [];
   /** For each town in `vcuRows`, its survey code and the rates in the answer tables. */
   const townTables: Array<{ code: string; rates: TableRates }> = [];
   for (const r of mart9) {
     const yr = cleanNumeric(r.Year);
     const abbr = str(r.State_Abbr).toUpperCase();
-    const reportedId = str(r.canonical_geo_id);
-    if (!yr || !abbr || !reportedId) continue;
-    const own = ownCode(abbr, str(r.Jurisdiction_Name), reportedId);
-    const geoId = own?.id ?? reportedId;
+    const geoId = str(r.canonical_geo_id);
+    if (!yr || !abbr || !geoId) continue;
     const dimRow = dimVcuByGeoId.get(geoId);
-    const reportedCounty = normalizeFips(r.county_fips_2022 ?? dimVcuByGeoId.get(reportedId)?.county_fips_2022) || null;
-    const countyFips = own?.countyFips ?? reportedCounty;
+    const countyFips = normalizeFips(r.county_fips_2022 ?? dimRow?.county_fips_2022) || null;
     const isMultiCountyVcu = Boolean(r.is_multi_county_vcu ?? dimRow?.is_multi_county_vcu);
     const hasUpstreamErrata = Boolean(r.has_upstream_errata_flag);
     const smallN = Boolean(r.small_n_suppressed_flag);
@@ -1142,7 +1138,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
       formatVcuDisplayName(rawName, { stateAbbr: abbr, vcuAdminGrain }) || geoId;
 
     // Join jurisdiction-level transparency scorecard by (Year, State_Abbr, FIPSCode/geoId) or name
-    const fips10 = str(r.fips_10_digit) || str(dimRow?.fips_10_digit);
+    const fips10 = matchCode(abbr, rawName, str(r.fips_10_digit) || str(dimRow?.fips_10_digit));
     const geoSuffix = geoId.replace(/^[A-Z]{2}_/, '');
     const vcuScore =
       (fips10 ? vcuScoreByFips.get(`${yr}:${abbr}:${fips10}`) : undefined) ??
@@ -1187,14 +1183,13 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     };
     vcuRows.push(row);
     townTables.push({
-      code: fips10 || reportedId.replace(/^[A-Z]{2}_(?=\d)/, ''),
+      code: fips10 || geoId.replace(/^[A-Z]{2}_(?=\d)/, ''),
       rates: {
         mail_rejection_rate: cleanNumeric(r.eavs_mail_rejection_rate),
         mail_return_rate: cleanNumeric(r.eavs_mail_return_rate),
         purge_rate: cleanNumeric(r.eavs_purge_rate_tot),
       },
     });
-    if (own && reportedCounty) movedTowns.push({ town: row, fromCounty: reportedCounty });
     const syKey = `${yr}:${abbr}`;
     const syList = vcuByStateYear.get(syKey) ?? [];
     syList.push(row);
@@ -1206,8 +1201,6 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
       vcuByCountyYear.set(cyKey, cyList);
     }
   }
-
-  moveTownsToOwnCounty(movedTowns, countyYearMap);
 
   const lawPanelByStateYear = new Map<string, Record<string, any>>();
   for (const r of lawPanel) {
@@ -1227,7 +1220,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
   for (const o of offices) {
     push(officesByStateYear, `${o.year}:${o.stateAbbr}`, o);
     if (o.countyFips) push(officesByCounty, `${o.year}:${o.countyFips}`, o);
-    addOffice(officeByCode, `${o.year}:${o.stateAbbr}:${o.code}`, o);
+    addOffice(officeByCode, `${o.year}:${o.stateAbbr}:${matchCode(o.stateAbbr, o.name, o.code)}`, o);
     if (o.surveyRow.includes('|NA|')) addOffice(officeByName, `${o.year}:${o.stateAbbr}:${o.name.toUpperCase()}`, o);
   }
   vcuRows.forEach((row, i) => {
@@ -1393,7 +1386,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     availableYears,
   };
 
-  const findings = buildFindings(store);
+  const findings = buildFindings(store, inputs.unusual);
   store.findings = findings.filter(isListed);
   for (const f of findings) store.findingsById.set(f.id, Object.assign(f, { listed: isListed(f) }));
 
@@ -1467,8 +1460,8 @@ export async function getCoreStore(): Promise<CoreStore> {
       loadAuditabilityInputs(equipmentYear),
     ]);
 
-    const mailReasonsYear = Math.max(...mart2.map((r) => cleanNumeric(r.Year) ?? 0));
-    const mailReasonRows = await loadParquetTable('timeseries', MAIL_REASON_COLUMNS, { year: mailReasonsYear });
+    const newest = Math.max(...mart2.map((r) => cleanNumeric(r.Year) ?? 0));
+    const [mailReasonRows, unusual] = await Promise.all([loadMailReasonRows(newest), loadUnusual(newest)]);
 
     const store = buildCoreStoreFromTables({
       catalog,
@@ -1501,7 +1494,7 @@ export async function getCoreStore(): Promise<CoreStore> {
       answerCodes,
       reportingTrend,
       mailReasonRows,
-      mailReasonsYear,
+      unusual,
     });
     if (store.availableYears.length === 0) throw new Error('No election years found in the county tables');
     storeCache = store;
@@ -2115,12 +2108,7 @@ export async function getStateDetail(
     changeLog,
     courtCaseTotal: stateCases.length,
     companionTables: companionTablesFor(store.catalog, companionAliasesForState(abbr, store.companionCoverage)),
-    errata: stateErrata.map((e) => ({
-      year: sayYears(e.years),
-      item: e.affected_columns || e.erratum_id || 'Survey item',
-      issue: withBasis(plainErratum(evidenceInBrief(e.evidence_summary ?? '') || e.pipeline_handling || 'A known problem in the federal survey data'), e),
-      source: e.source_reference || 'Our list of known reporting errors',
-    })),
+    errata: errorsOfState(stateErrata),
   };
 }
 
@@ -2226,18 +2214,6 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
   const stateDetail = await recentStateDetail(store, rec.stateAbbr, rec.year);
   const matchingFeed = FEED_REGISTRY.feeds.find((f) => normalizeFips(f.county_fips_2022) === fips);
 
-  // Errors in other counties of the state don't belong here
-  const countyErrata = (store.errataByState.get(rec.stateAbbr) ?? [])
-    .filter((e) => erratumAppliesTo(e, rec))
-    .map((e) => ({
-      shownInNotice: rec.heldBack?.erratumIds.includes(e.erratum_id ?? '') ?? false,
-      basis: e.basis || null,
-      year: sayYears(e.years),
-      item: e.affected_columns || e.erratum_id || 'Survey item',
-      issue: reasonsFor(rec.year, rec.stateAbbr, fips, { erratumIds: [e.erratum_id ?? ''] })[0] ?? plainErratum(e.pipeline_handling || 'A known problem in the federal survey data'),
-      source: e.source_reference || 'Our list of known reporting errors',
-    }));
-
   const constituentVcus = towns.slice()
     .sort(
       (a, b) =>
@@ -2263,7 +2239,6 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
       `Both county offices and separate city election boards file federal reports in ${st?.name ?? rec.stateAbbr}. County totals here combine reports inside the county area.`,
     );
   }
-  if (rec.townsMovedNote) unknowns.push(rec.townsMovedNote);
   if (rec.pworkerStatutoryFloorFlag) {
     unknowns.push(
       `We don't work out voters per poll worker. ${workersWorkedOut(rec.year)}`,
@@ -2418,7 +2393,7 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
     courtCaseTotal: stateDetail?.courtCaseTotal ?? 0,
     companionTables: companionTablesFor(store.catalog, companionAliasesForCounty(rec.stateAbbr, fips, store.companionCoverage)),
     ...pressKit,
-    errata: countyErrata,
+    errata: errorsOfCounty(store.errataByState.get(rec.stateAbbr) ?? [], rec),
   };
 }
 
@@ -2548,6 +2523,7 @@ export async function getTownDetail(idParam: string, yearParam?: number): Promis
       new Map(years.map((v) => [v.year, { ...numbersOfOffices(townOffice(v)), ...townNumbers(v) }])),
     ))),
     unusual,
+    errata: errorsOfTown(store.errataByState.get(stateAbbr) ?? [], town),
     shown: shownInTown(town, townOffice(town)),
     turnoutTotal: town.turnoutTotal,
     mailReturned: town.mailRet,

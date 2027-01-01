@@ -1,10 +1,6 @@
 -- Mail ballots from the states' own files: sent, returned, accepted, rejected and fixed by the
 -- voter. Primaries are left out when the file also has the general election.
-WITH north_carolina AS (
-  SELECT "Year", county_fips_2022, ballots, upper(coalesce(status, '')) AS status
-  FROM nc_mail
-  WHERE upper(request) = 'MAIL'
-), wisconsin AS (
+WITH wisconsin AS (
   -- The file has a row per day. Keep the last.
   SELECT *, TRY_CAST(left(as_of_date, 4) AS BIGINT) AS year,
          row_number() OVER (PARTITION BY left(as_of_date, 4), county_fips_2022 ORDER BY as_of_date DESC NULLS LAST) AS choice
@@ -31,22 +27,17 @@ WITH north_carolina AS (
          CASE WHEN challenged IS NOT NULL AND not_cured IS NOT NULL THEN greatest(challenged - not_cured, 0.0) END
   FROM ut_mail
   UNION ALL SELECT 'or_multnomah', 'or_multnomah_returns', "Year", county_fips_2022, NULL, NULL, returned, NULL, NULL, NULL FROM or_mail
-  UNION ALL SELECT 'nc_absentee', 'mail_incl_uocava', "Year", county_fips_2022, NULL, ballots,
-         CASE WHEN is_returned_flag THEN ballots ELSE 0.0 END, CASE WHEN is_accepted THEN ballots ELSE 0.0 END,
-         CASE WHEN is_rejected THEN ballots ELSE 0.0 END,
-         CASE WHEN is_accepted AND status LIKE '%CURED%' THEN ballots ELSE 0.0 END
-  FROM (
-    SELECT *, status LIKE 'ACCEPTED%' AS is_accepted,
-           -- Exclude pending/cure-pending/review rows rather than treating every non-accepted return as rejected.
-           is_returned_flag AND NOT (status LIKE 'ACCEPTED%')
-             AND NOT regexp_like(status, 'PENDING|UNDER REVIEW|SPOILED-EV|SPOILED - EV|^(BALLOT )?RECEIVED(\s*-\s*(PENDING|UNDER REVIEW))?$')
-             AND regexp_like(status, 'REJECTED|DISAPPROVED|NOT ACCEPTED|AFTER DEADLINE|LATE|SIGNATURE|WITNESS|ASSISTANT|ENVELOPE|PHOTO ID|NO ID|ID NOT PROVIDED|ID EXCEPTION|NOTARIZ|NOTARY|AFFIDAVIT|NO TIME FOR CURE|NOT CURED|UNCURED|CURE REJECTED|NONCOMPLIANT|E-TRANSMISSION|CONFLICT|WRONG VOTER|DECEASED|FELON|MOVED|INELIGIBLE|FAILED VERIFICATION|NOT REGISTERED') AS is_rejected
-    FROM (
-      SELECT *, status LIKE 'ACCEPTED%' OR NOT (status IN ('', 'UNKNOWN', 'PENDING', 'NOT RETURNED')
-               OR regexp_like(status, 'UNDELIVERABLE|SPOILED|CANCELLED|CANCELED|NOT VOTED|DUPLICATE|APPLICATION REJECTED')) AS is_returned_flag
-      FROM north_carolina
-    ) nc_flags
-  ) n
+  UNION ALL
+  -- North Carolina's ballots from voters in the country and abroad, as the status funnel shows them. Small groups are hidden
+  -- there already, so a sum of what is left gives nothing away. Where either part is hidden, so is the county's number.
+  SELECT 'nc_absentee', 'mail_incl_uocava', "Year", county_fips_2022, election_id,
+         CASE WHEN count(mailed) = count(*) THEN sum(mailed) END, CASE WHEN count(returned) = count(*) THEN sum(returned) END,
+         CASE WHEN count(counted) = count(*) THEN sum(counted) END, CASE WHEN count(rejected) = count(*) THEN sum(rejected) END,
+         CASE WHEN count(cured) = count(*) THEN sum(cured) END
+  FROM mail_ballot_totals
+  WHERE "State_Abbr" = 'NC'
+    AND ends_with(lower(coalesce(election_id, '')), '_general')
+  GROUP BY "Year", county_fips_2022, election_id
   UNION ALL SELECT 'ga_absentee', 'ga_absentee_summary', "Year", county_fips_2022, NULL,
          CASE WHEN NOT (upper(coalesce(ballot_status, '')) = ''
                         AND regexp_like(upper(coalesce(status_reason, '')), 'APPLICATION REJECTED|CURE PENDING'))
@@ -109,14 +100,7 @@ WITH north_carolina AS (
   WHERE kind = best
   GROUP BY r."Year", r.county_fips_2022, r.source, r.channel, s.source
 ), sensitive AS (
-  -- North Carolina sent is the raw count for each mail status. Check it
-  -- before summing, then protect the published totals and their differences.
-  SELECT *, hidden_county OR (source = 'pa_dos_mail' AND hidden_status) OR (source = 'nc_absentee' AND (
-           hidden_status OR sent BETWEEN 1 AND 10 OR returned BETWEEN 1 AND 10
-           OR accepted BETWEEN 1 AND 10 OR rejected BETWEEN 1 AND 10 OR cured BETWEEN 1 AND 10
-           OR sent - returned BETWEEN 1 AND 10 OR accepted - cured BETWEEN 1 AND 10
-           OR returned - accepted - rejected BETWEEN 1 AND 10
-         )) AS hide
+  SELECT *, hidden_county OR (source = 'pa_dos_mail' AND hidden_status) AS hide
   FROM totals
 )
 -- An alternate county total can undo suppression in the status funnel.
