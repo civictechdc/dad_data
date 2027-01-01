@@ -18,7 +18,7 @@ import { exploreCsv, exploreData, resolveExploreTarget, type ExploreQueryParams 
 import { comparedNumber, compareWithSimilar, compareWithState, compareWithStates, mailingEveryone, similarCounties } from './peers.js';
 import { boxesOfCounty, boxesOfState, boxesOfTown, COUNT_OF, label as countLabel, pagesOfOffices, unansweredCounts } from './changed-numbers.js';
 import { measureUses, notInSummary, placesWithUnusual, tellUnusual, unusualInCounty, unusualInState, unusualInTown } from './unusual-numbers.js';
-import { finishTown, giveBackUnmarked, moveTownsToOwnCounty, ownCode, type MovedTown } from './town-corrections.js';
+import { finishTown, giveBackUnmarked, matchCode, moveTownsToOwnCounty, ownCode, type MovedTown } from './town-corrections.js';
 import { rulesNoLongerInForce } from './law-status.js';
 import { rulesOfState } from './state-rules.js';
 import { courtChangeEvent, oncePerLawsuit } from './lawsuits.js';
@@ -522,7 +522,7 @@ export function readOffices(
     const inCounty = normalizeFips(r.county_fips) || null;
     const name = str(r.Jurisdiction_Name);
     const code = officeCode(r.FIPSCode, inCounty ?? '');
-    const townCounty = townCounties.get(`${year}:${stateAbbr}:${code}`);
+    const townCounty = townCounties.get(`${year}:${stateAbbr}:${matchCode(stateAbbr, name, code)}`);
     const { official, ...wrong } = heldBackForOffice(year, stateAbbr, officeCode(r.FIPSCode, name), townCounty);
     const surveyRow = officeRow(r);
     const survey = readCounts(r, codes.get(surveyRow));
@@ -779,7 +779,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     if (abbr) {
       const fipsCode = str(r.FIPSCode);
       if (fipsCode) {
-        vcuScoreByFips.set(`${yr}:${abbr}:${fipsCode}`, { reportingPct: val, reportingTier: tier });
+        vcuScoreByFips.set(`${yr}:${abbr}:${matchCode(abbr, str(r.Jurisdiction_Name), fipsCode)}`, { reportingPct: val, reportingTier: tier });
       }
       const rawName = str(r.Jurisdiction_Name).toUpperCase();
       if (rawName) {
@@ -1142,7 +1142,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
       formatVcuDisplayName(rawName, { stateAbbr: abbr, vcuAdminGrain }) || geoId;
 
     // Join jurisdiction-level transparency scorecard by (Year, State_Abbr, FIPSCode/geoId) or name
-    const fips10 = str(r.fips_10_digit) || str(dimRow?.fips_10_digit);
+    const fips10 = matchCode(abbr, rawName, str(r.fips_10_digit) || str(dimRow?.fips_10_digit));
     const geoSuffix = geoId.replace(/^[A-Z]{2}_/, '');
     const vcuScore =
       (fips10 ? vcuScoreByFips.get(`${yr}:${abbr}:${fips10}`) : undefined) ??
@@ -1227,7 +1227,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
   for (const o of offices) {
     push(officesByStateYear, `${o.year}:${o.stateAbbr}`, o);
     if (o.countyFips) push(officesByCounty, `${o.year}:${o.countyFips}`, o);
-    addOffice(officeByCode, `${o.year}:${o.stateAbbr}:${o.code}`, o);
+    addOffice(officeByCode, `${o.year}:${o.stateAbbr}:${matchCode(o.stateAbbr, o.name, o.code)}`, o);
     if (o.surveyRow.includes('|NA|')) addOffice(officeByName, `${o.year}:${o.stateAbbr}:${o.name.toUpperCase()}`, o);
   }
   vcuRows.forEach((row, i) => {

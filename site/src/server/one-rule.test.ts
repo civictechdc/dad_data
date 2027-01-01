@@ -303,6 +303,14 @@ test("a county lists its own reporting errors, not another county's, and names a
   assert.match((await getCountyDetail('23003', 2016))!.unknowns!.join(' '), /total of ballots cast leaves out Connor Twp, which sent no usable number/);
 });
 
+test('each town goes with its own row of the survey, whatever code the row has', () => {
+  const plain = (name: string) => name.replace(/ - .* County$/, '').toUpperCase();
+  const off = [...store.officeOfTown]
+    .filter(([t, o]) => plain(o.name) !== plain(t.jurisdictionName))
+    .map(([t, o]) => `${t.year} ${t.stateAbbr} ${t.canonicalGeoId} ${t.jurisdictionName}: ${o.name}`);
+  assert.deepEqual(off, []);
+});
+
 test('the map, the ranking, the download and the state page give one number', async () => {
   for (const measure of ['mail_rejection_rate', 'purge_rate', 'uocava_rejection_rate']) {
     const { csv } = await exportExploreCsv({ measure, level: 'state', year: 2022 });
