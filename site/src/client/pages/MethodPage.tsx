@@ -91,6 +91,18 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
 
   const test = data.checkTest;
   const example = data.example;
+  const testPlanted = finiteNumber(test?.planted);
+  const testCaught = finiteNumber(test?.caught);
+  const testUnweightedRecall =
+    finiteNumber(test?.unweighted_recall) ??
+    (testPlanted !== null && testPlanted > 0 && testCaught !== null ? testCaught / testPlanted : null);
+  const testVoterRecall = finiteNumber(test?.voter_weighted_recall);
+  const testShockCases = finiteNumber(test?.shock_cases);
+  const testShockFp = finiteNumber(test?.shock_false_positives);
+  const testShockFpRate =
+    finiteNumber(test?.shock_fp_rate) ??
+    (testShockCases !== null && testShockCases > 0 && testShockFp !== null ? testShockFp / testShockCases : null);
+  const testRulesChecked = finiteNumber(test?.rules_checked);
   const own = data.stateFiles;
   const judged = data.errata.filter((e) => e.basis === 'judgment').length;
   const listed = new Map(data.datasets.map((d) => [d.alias, d.rows]));
@@ -187,7 +199,15 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
           <p className="text-[16px] text-[var(--ink-soft)] m-0 mt-3 max-w-[70ch] leading-relaxed">
             We don't rank findings by the most shocking number. A finding moves up when it stands out in more comparisons,
             and it is left out when the records behind it are thin, documented as inconsistent, or marked as unusual.
-            {test && ` To test our checks, we put ${test.planted} made-up mistakes into a copy of the survey on ${longDate(test.date)}. The checks caught ${test.caught}. That says how good the checks are, not how many mistakes are left on this site.`}
+            {test &&
+              ` To test our checks, we put ${test.planted} made-up mistakes into a copy of the survey on ${longDate(test.date)}. The checks caught ${test.caught}` +
+                (testVoterRecall !== null && testUnweightedRecall !== null
+                  ? ` (${percent(testUnweightedRecall, 1)} unweighted, ${percent(testVoterRecall, 1)} weighted by registered voters)`
+                  : '') +
+                (testShockCases !== null && testShockFp !== null
+                  ? `, and falsely flagged ${n(testShockFp)} of ${n(testShockCases)} realistic policy shifts${testShockFpRate !== null ? ` (${percent(testShockFpRate, 1)})` : ''}`
+                  : '') +
+                '. That says how good the checks are, not how many mistakes are left on this site.'}
           </p>
         </header>
 
@@ -277,7 +297,19 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
             <li>
               <strong className="text-[var(--ink)]">Our checks miss some mistakes.</strong>{' '}
               {test
-                ? `To test them, we put ${test.planted} made-up mistakes into a copy of the survey. In the newest test (${longDate(test.date)}), the checks caught ${test.caught}. That says how good the checks are, not how many numbers on this site are wrong. But some are, without a mark.`
+                ? `To test them, we put ${test.planted} made-up mistakes into a copy of the survey. In the newest test (${longDate(test.date)}), the checks caught ${test.caught}.` +
+                  (testVoterRecall !== null && testUnweightedRecall !== null
+                    ? ` That is ${percent(testUnweightedRecall, 1)} unweighted and ${percent(testVoterRecall, 1)} weighted by registered voters` +
+                      (testRulesChecked !== null ? ` across ${n(testRulesChecked)} survey check rules` : '') +
+                      (test.seed || test.git_sha
+                        ? ` (${[test.seed && `seed ${test.seed}`, test.git_sha && `rules ${test.git_sha}`].filter(Boolean).join(', ')})`
+                        : '') +
+                      '.'
+                    : '') +
+                  (testShockCases !== null && testShockFp !== null
+                    ? ` We also tested ${n(testShockCases)} realistic policy shifts where counts stayed internally consistent (such as universal-mail transitions, early-voting expansion, and registration surges); our checks falsely flagged ${n(testShockFp)} of ${n(testShockCases)}${testShockFpRate !== null ? ` (${percent(testShockFpRate, 1)})` : ''}.`
+                    : '') +
+                  ' That says how good the checks are, not how many numbers on this site are wrong. But some are, without a mark.'
                 : 'Some numbers on this site are wrong without a mark.'}
             </li>
             <li>

@@ -56,8 +56,25 @@ export interface AllStatesSummaryResponse {
 }
 
 export interface MethodPayload {
-  /** The newest test of the survey checks: how many planted mistakes they caught. */
-  checkTest: { date?: string; planted?: string; caught?: string } | null;
+  /** The newest test of the survey checks: planted-error recall, voter-weighted recall, and shock calibration. */
+  checkTest: {
+    date?: string;
+    planted?: string;
+    caught?: string;
+    unweighted_recall?: string;
+    voter_weighted_recall?: string;
+    small_recall?: string;
+    medium_recall?: string;
+    large_recall?: string;
+    shock_cases?: string;
+    shock_false_positives?: string;
+    shock_fp_rate?: string;
+    rules_checked?: string;
+    rule_tables?: string;
+    seed?: string;
+    git_sha?: string;
+    corpus_mode?: string;
+  } | null;
   /** A county whose count in the survey the state's own file contradicts. Older saved answers don't have it. */
   example?: import('../server/official-count-example').OfficialCountExample | null;
   /** How many of the survey's numbers without a mark are within 5% of the count that the state publishes itself. */
