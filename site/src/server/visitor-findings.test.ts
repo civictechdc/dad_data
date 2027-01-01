@@ -243,6 +243,20 @@ test('only a real license column is called one', async () => {
   assert.equal((await getTableDetail('timeseries'))?.hasLicenseColumn, false);
 });
 
+test('a number from a survey of few people says so, and no state is ranked on the roughest one', async () => {
+  const [now, before] = [(await getStateDetail('VT', 2024))!, (await getStateDetail('VT', 2020))!];
+  const measure = (s: typeof now, key: string) => s.measures.find((m) => m.key === key)!;
+  const gap = measure(now, 'disability_turnout_gap');
+  assert.ok(gap.value !== null && gap.peerMedian !== null, 'the number and the typical state stay');
+  assert.deepEqual([gap.status, gap.statusLabel], ['no_comparison', 'Too rough to compare']);
+  assert.match(gap.plainSentence, /rough estimate, .* In earlier presidential elections, turnout was [\d.]+ points (lower|higher) in 2008, .* in 2020\.$/);
+  assert.match((await getTopicDetail('equal-access'))!.plainIntro, /rough estimate, .* In half the states it moved by [\d.]+ points or more from 2020 to 2024\.$/);
+  assert.match(measure(now, 'wait_minutes').plainSentence, /This rests on the answers of \d+ people\.$/);
+  // The survey of waits is here for one year only. Other years never had "too few" answers, as far as we know.
+  const allegheny = (await getCountyDetail('42003', 2020))!.measures.find((m) => m.key === 'wait_minutes')!;
+  for (const wait of [measure(before, 'wait_minutes'), allegheny]) assert.equal(wait.plainSentence, 'We have no number from any state for 2020.');
+});
+
 test('the voter list headline does not suggest that leaving ERIC came first', async () => {
   const eric = (await getFindingsList()).find((f) => f.id.startsWith('pattern-eric'));
   if (eric) assert.match(eric.title, /already taking more|about as many|fewer/);

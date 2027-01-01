@@ -78,8 +78,7 @@ import {
   NO_LOCAL_DETAIL,
   ratioPlaces,
   stateHeldBack,
-  stateTotals,
-  str,
+  stateTotals, str,
   buildMeasureOptions,
   getAvailableYearsForMeasure,
   getMetricFromVcu,
@@ -107,6 +106,7 @@ import { buildElectionResults } from './election-results.js';
 import { buildTopicCards, buildTopicDetail, plainLanguage, reportingBars } from './topic-pages.js';
 import { companionAliasesForCounty, companionAliasesForState } from './topics.js';
 import { buildWaitTimesPayload } from './wait-times.js';
+import { behindEstimate } from './survey-estimates.js';
 import { COUNTY_MEASURE_KEYS, countyMeasureSource, countyPressKitFields } from './county-press-kit.js';
 import { searchIndex, type SearchIndex } from './search.js';
 import { buildSearchIndex } from './search-index.js';
@@ -888,7 +888,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
         pollWorkersMissing: null,
         dropboxShare: null,
         siteLoadSpikePct: null,
-        waitMinutes: year === waitYear ? (waitsByFips.get(fips)?.minutes ?? null) : null,
+        waitMinutes: year === waitYear ? (waitsByFips.get(fips)?.minutes ?? null) : undefined,
         provRej: null,
         ruralPct: null,
         sviThemes: null,
@@ -1873,7 +1873,7 @@ function measureLine(
 function stateLine(store: CoreStore, { abbr, name }: StateMeta, key: string, year: number, metric: Metric): StateMeasureCompare {
   const cmp = compareWithStates(store, abbr, year, key, metric.value, metricsByState(store, year, key, metric.denominatorBasis));
   const offices = store.officesByStateYear.get(`${year}:${abbr}`) ?? [];
-  const more = key === 'turnout_rate' ? behindTurnout(metric, stateTotals(store, abbr, year).turnoutTotal) : key === 'dropboxes_per_100k' ? dropBoxNote(offices, 'state') : '';
+  const more = key === 'turnout_rate' ? behindTurnout(metric, stateTotals(store, abbr, year).turnoutTotal) : key === 'dropboxes_per_100k' ? dropBoxNote(offices, 'state') : behindEstimate(store, abbr, year, key);
   return measureLine(store, key, year, metric, cmp, 'state', name, null, more, { spread: spreadLine(metric, key), data: dataBehindState(store, abbr, year, key, metric) });
 }
 

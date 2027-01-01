@@ -5,6 +5,7 @@ import { classifyVsPeers, cleanNumeric, minGapFor } from './analytics.js';
 import { getMetricFromCounty, getMetricFromVcu, is50StateOrDc, MEASURE_SPECS, MIN_TOWN_BASE, peerGroupOf, type CoreStore, type CountyYearRecord } from './core-store.js';
 import { missingTag, showMetric } from './missing.js';
 import type { Metric } from './offices.js';
+import { withoutRoughLabel } from './survey-estimates.js';
 import type { PeerComparison, VcuJurisdictionRow } from './types.js';
 
 /** Counties in the same year, in any state, with about as many voters and about as rural or urban. */
@@ -91,7 +92,7 @@ export function compareWithStates(store: CoreStore, abbr: string, year: number, 
   const mailed = allMailByState(store, year);
   const selfMailed = mailed.get(abbr) ?? null;
   const peers = [...states].filter(([other]) => other !== abbr && isAlike(measureKey, selfMailed, mailed.get(other) ?? null));
-  return classifyVsPeers(value, peers.map(([, m]) => m.value), { minAbsoluteDiff: minGapFor(MEASURE_SPECS[measureKey]!.unit) });
+  return withoutRoughLabel(measureKey, classifyVsPeers(value, peers.map(([, m]) => m.value), { minAbsoluteDiff: minGapFor(MEASURE_SPECS[measureKey]!.unit) }));
 }
 
 const townValuesCache = new WeakMap<CoreStore, Map<string, Array<number | null>>>();

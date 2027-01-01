@@ -33,6 +33,7 @@ import { loadCorrections, loadParquetTable } from './sources.js';
 import { countOf, countStates, joinWords, perHundred, yearSpan } from './narrative.js';
 import { buildStateReportingSummary } from './reporting.js';
 import { registryAdaLimitation, registrySources } from './registry-context.js';
+import { howRoughTheGapIs } from './survey-estimates.js';
 import { motorVehiclePanels, reportingTrendPanels } from './survey-series.js';
 import { buildPage, buildQuestionOverviews, nationalTotals, provisionalKpi, provisionalSentence, questionPageSpec, type Kpis, type PageConfig, type PageSpec } from './question-pages.js';
 import { ELECTION_RESULTS_TOPIC, SHOW_ELECTION_RESULTS, SHOW_LIVE_WAIT_TIMES, TOPIC_BY_SLUG, TOPIC_COMPANION_TABLES, TOPICS } from './topics.js';
@@ -547,7 +548,7 @@ async function newTopicSpec(
         ...base,
         intro:
           typical !== null
-            ? `In ${t.yr}, turnout was lower for people with disabilities in ${lower} of the ${gaps.length} states we can compare, counting D.C. In the typical state, the gap was ${formatMeasureValue(typical, 'points')}.`
+            ? `In ${t.yr}, turnout was lower for people with disabilities in ${lower} of the ${gaps.length} states we can compare, counting D.C. In the typical state, the gap was ${formatMeasureValue(typical, 'points')}. ${howRoughTheGapIs(store, t.yr)}`.trim()
             : 'See where some groups of voters had a harder time than others.',
         kpis: [
           {

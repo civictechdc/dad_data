@@ -118,3 +118,13 @@ test('sayEveryoneMailed omits the peer-count sentence when the county itself had
     '600 of 1,000 returned. Every voter here is mailed a ballot, so many go unused. We compare it only with places that do the same.',
   );
 });
+
+test('a rough survey estimate keeps its number and the typical one, and gets no rank', () => {
+  const states = new Map(Array.from({ length: 24 }, (_, i) => [`S${i}`, { ...share(0.05 + i / 1000), value: i ? 0.05 + i / 1000 : 0.3 }]));
+  const store = { countiesByYear: new Map(), statesByAbbr: new Map() } as unknown as CoreStore;
+  const compared = (key: string) => compareWithStates(store, 'S0', 2024, key, 0.3, states);
+  assert.equal(compared('mail_rejection_rate').status, 'higher');
+  const { status, label, value, peerMedian, peerCount } = compared('disability_turnout_gap');
+  assert.deepEqual([status, label, value, peerCount], ['no_comparison', 'Too rough to compare', 0.3, 23]);
+  assert.ok(Math.abs(peerMedian! - 0.062) < 1e-9);
+});
