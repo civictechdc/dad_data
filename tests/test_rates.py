@@ -862,3 +862,37 @@ def test_state_totals_turnout_rate_requires_80pct_paired_voters():
     }
     assert rows[2024] == (579.0, None)
     assert rows[2022] == (580.0, pytest.approx(0.6))
+
+
+def test_the_margin_of_the_turnout_gap_follows_the_people_asked():
+    con = duckdb.connect()
+    con.execute("CREATE MACRO share(n, d) AS CASE WHEN d > 0 THEN n / d END")
+    con.execute("""CREATE TABLE cps_voting_state AS
+        SELECT 2024 AS "Year", 'AA' AS "State_Abbr", 620.0 AS voters, 380.0 AS nonvoters, 50.0 AS disability_voters,
+               50.0 AS disability_nonvoters, 570.0 AS nondisability_voters, 330.0 AS nondisability_nonvoters,
+               100 AS disability_people, 100.0 AS disability_effective_people, 900.0 AS nondisability_effective_people
+        UNION ALL SELECT 2024, 'BB', 620.0, 380.0, 50.0, 50.0, 570.0, 330.0, 400, 400.0, 3600.0
+        UNION ALL SELECT 2024, 'CC', 620.0, 380.0, 50.0, 50.0, 570.0, 330.0, 100, 100.0, 900.0""")
+    # In the first two states, as many voted as said so. In the third, fewer did.
+    con.execute("""CREATE TABLE uf_vep_turnout AS
+        SELECT 2024 AS "Year", state AS "State_Abbr", rate AS vep_turnout_rate, NULL::DOUBLE AS highest_office_votes, NULL::DOUBLE AS vep
+        FROM (VALUES ('AA', 0.62), ('BB', 0.62), ('CC', 0.5)) v(state, rate)""")
+    sql = (answers.ROOT / "sources/cps_voting_disability_state.sql").read_text()
+    table = con.execute(sql).df().set_index("State_Abbr").sort_index()
+    textbook = 1.96 * (0.5 * 0.5 / 100 + (570 / 900) * (330 / 900) / 900) ** 0.5
+    margin = table["raked_disability_turnout_gap_margin"]
+    assert margin["AA"] == pytest.approx(textbook)
+    assert margin["BB"] == pytest.approx(textbook / 2), "four times the people, half the margin"
+    assert table["disability_people"].tolist() == [100, 400, 100]
+
+    # The adjustment to real turnout stretches the gap and its margin alike: move a share a little and see.
+    def adjusted(share: float) -> float:
+        voted, stayed = share * 0.5 / 0.62, (1 - share) * 0.5 / 0.38
+        return voted / (voted + stayed)
+
+    def stretch(share: float) -> float:
+        return (adjusted(share + 1e-6) - adjusted(share - 1e-6)) / 2e-6
+
+    parts = ((0.5, 100), (570 / 900, 900))
+    expected = 1.96 * sum(stretch(p) ** 2 * p * (1 - p) / n for p, n in parts) ** 0.5
+    assert margin["CC"] == pytest.approx(expected, rel=1e-5)
