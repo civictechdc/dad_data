@@ -155,13 +155,17 @@ def add_sources(descriptor: dict, wording: dict[str, dict], sources: dict[str, d
         name, record = table["contract_object"], records[table["catalog_id"]]
         words, description = wording[name], table["contract"]["description"]
         # A table built here comes with its technical text each time, any other only the first time.
-        if name in CONTRACTS or name in SURVEY_TABLES:
+        # Unreplaced survey tables still carry last release's plain limitations in `description`.
+        plain_limits = "\n".join(words["limitations"])
+        if name in CONTRACTS or (
+            name in SURVEY_TABLES and description.get("limitations", "") != plain_limits
+        ):
             record["technicalNotes"] = description.get("limitations", "")
         elif "terms" in discovery.get("defaults", {}):
             record["technicalNotes"] = technical_notes(record)
         else:
             record.setdefault("technicalNotes", description.get("limitations", ""))
-        description["limitations"] = "\n".join(words["limitations"])
+        description["limitations"] = plain_limits
         record["cautions"] = [{"summary": warning} for warning in words["limitations"]]
         publishers = [sources["publishers"][key] for key in words["publishers"]]
         record["publishers"] = [

@@ -377,3 +377,51 @@ def test_size_budget_silent_below_85pct_warns_at_or_above_85pct_and_raises_over_
     assert over_report["warning"] is False and over_report["exceeded"] is True
     with pytest.raises(ValueError, match="metadata limit"):
         _check_size(over)
+
+
+def test_superseded_technical_notes_are_replaced_while_preserving_other_cautions():
+    data = review()
+    name = "dim_state"
+    current = next(r for r in data["records"] if r["target"]["definition"]["object"] == name)
+    key = current["target"]["datasetId"]
+    previous = {r["target"]["datasetId"]: deepcopy(r) for r in data["records"]}
+    previous[key]["cautions"] = [
+        {"summary": "Earlier notice."},
+        {"summary": "Publisher technical notes, part 1.", "details": "Old technical notes."},
+        {
+            "summary": "Earlier Publisher technical notes, part 1.",
+            "details": "Ancient technical notes.",
+        },
+    ]
+    current["technicalNotes"] = "Updated technical notes."
+    result = apply_review(data, review(), previous)
+    record = next(r for r in result["records"] if r["target"]["datasetId"] == key)
+    summaries = [c["summary"] for c in record["cautions"]]
+    assert {"summary": "Earlier notice."} in record["cautions"]
+    assert {
+        "summary": "Publisher technical notes, part 1.",
+        "details": "Updated technical notes.",
+    } in record["cautions"]
+    assert not any(s.startswith("Earlier Publisher technical notes, part ") for s in summaries)
+    assert not any(c.get("details") == "Old technical notes." for c in record["cautions"])
+
+
+def test_unreplaced_survey_table_keeps_prior_technical_notes_instead_of_duplicating_wording():
+    data = review()
+    words = json.loads((ROOT / "wording.json").read_text())
+    sources = json.loads((ROOT / "publishers.json").read_text())
+    key = "urn:eavs-clc:dataset:timeseries"
+    record = next(r for r in data["records"] if r["target"]["datasetId"] == key)
+    record["cautions"] = [
+        {"summary": "Publisher technical notes, part 1.", "details": "Real survey notes."}
+    ]
+    plain = "\n".join(words["timeseries"]["limitations"])
+    table = {
+        "contract_object": "timeseries",
+        "catalog_id": key,
+        "title": "Federal election survey",
+        "contract": {"description": {"limitations": plain}},
+    }
+    descriptor = {"tables": [table], "extensions": {DISCOVERY: data}}
+    add_sources(descriptor, words, sources)
+    assert record["technicalNotes"] == "Real survey notes."
