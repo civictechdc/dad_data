@@ -3,7 +3,7 @@
 -- the state on one side only. So each office is compared with the typical office of its state in the same survey.
 -- Only one of the four numbers gets the label: the unique one with which the list would fit, had the office given what its
 -- other surveys suggest. Where none or more than one explains at least half of the gap, we can't tell, and none is listed.
--- Tested with the numbers on our list of errors left in (2027-01-01): 30% of those it names are on that list, against 3% of all.
+-- Tested with the numbers on our list of errors left in (2027-01-01): 33% of those it names are on that list, against 3% of all.
 WITH office_lists AS (
   SELECT l.eavs_row_id, l."Year", l."State_Abbr", l.office_code, l.place_id, l.place_name, l.number AS voters,
          count(*) OVER (PARTITION BY l."State_Abbr", l.office_code, l."Year") AS office_year_rows
