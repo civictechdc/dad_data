@@ -44,6 +44,7 @@ on:
       - sources/ut_turnout_county.json
       - sources/wa_ballot_reconciliation.json
       - read.py
+      - read_http.py
       - project.ddk.json
       - pyproject.toml
       - uv.lock

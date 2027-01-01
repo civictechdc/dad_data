@@ -44,6 +44,22 @@ function yearMatches(yearsStr: string, targetYear: number): boolean {
 }
 
 /**
+ * Municipal election boards whose 10-digit EAVS FIPSCode uses a Census place code
+ * rather than a 5-digit county FIPS prefix, mapped to their containing county FIPS.
+ */
+const NON_COUNTY_PREFIX_BOARD_COUNTY: Readonly<Record<string, string>> = {
+  '1765000000': '17201', // Rockford City -> Winnebago County, IL
+  '1728326000': '17095', // Galesburg City -> Knox County, IL
+  '1714000000': '17031', // Chicago City -> Cook County, IL
+  '1706613000': '17113', // Bloomington City -> McLean County, IL
+  '1718563000': '17183', // Danville City -> Vermilion County, IL
+  '1722255000': '17163', // East St. Louis City -> St. Clair County, IL
+  '1759000000': '17143', // Peoria City -> Peoria County, IL
+  '1703012000': '17089', // Aurora City -> Kane County, IL
+  '2938000000': '29095', // Kansas City -> Jackson County, MO
+};
+
+/**
  * Determines whether an upstream errata row applies to a specific state/county, year,
  * and optional measure without over-flagging unrelated counties or unrelated measures.
  */
@@ -88,11 +104,18 @@ export function erratumMatchesPlace(
     if (!pattern.test(haystack) && !isUocavaTurnoutOnly) return false;
   }
 
-  // An error at named offices is only about their counties. One without any is about the whole state.
+  // Scope-aware county matching: only `statewide` (or empty scope with empty places) applies to
+  // every county in the state. Unnamed `multi_jurisdiction` or `jurisdiction` errata never
+  // over-flag individual counties, and non-county-prefix IL city boards bridge to their county.
   const rawFips = (target.fips ?? '').trim();
-  if (rawFips && (erratum.scope ?? '').trim().toLowerCase() !== 'statewide' && erratum.places?.trim()) {
+  const scope = (erratum.scope ?? '').trim().toLowerCase();
+  if (rawFips && scope !== 'statewide') {
+    const places = (erratum.places ?? '').trim();
+    if (!places) {
+      return scope === '';
+    }
     const county = rawFips.padStart(5, '0');
-    return erratum.places.split(';').some((office) => {
+    return places.split(';').some((office) => {
       const o = office.trim();
       if (!o) return false;
       const normOffice = /^\d{4}$/.test(o)
@@ -100,6 +123,8 @@ export function erratumMatchesPlace(
         : /^\d{9}$/.test(o)
           ? o.padStart(10, '0')
           : o;
+      const bridgedCounty = NON_COUNTY_PREFIX_BOARD_COUNTY[normOffice];
+      if (bridgedCounty) return bridgedCounty === county;
       return normOffice.startsWith(county);
     });
   }

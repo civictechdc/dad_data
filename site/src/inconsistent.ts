@@ -16,7 +16,7 @@ export const NAMES_SHOWN = 5;
 /** An office's comment on one line, for texts without a layout. */
 export const quoteOf = (comment: { questions: string; topic: string; words: string; offices: string[] }): string => {
   const who = comment.offices.length > NAMES_SHOWN ? `${comment.offices.length} offices here` : comment.offices.join(', ') || 'the office';
-  return `On ${questionsOf(comment)}, ${who} wrote: “${comment.words}” (unchecked comment on the whole group of questions)`;
+  return `On ${questionsOf(comment)}, ${who} wrote: “${comment.words}” (office comment on this section of the survey)`;
 };
 
 /** A number as the federal file has it, marked. */

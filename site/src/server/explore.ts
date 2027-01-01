@@ -1,6 +1,7 @@
 // "Chart and compare": one measure for every county, state or town, ranked, filtered and downloadable. Pure functions
 // over the loaded store. `data-service.ts` loads it and calls these.
 
+import { UNUSUAL } from '../inconsistent.js';
 import {
   cleanNumeric,
   computeQuantiles,
@@ -8,12 +9,12 @@ import {
   formatMeasureValue,
   formatWilsonCI,
   isMaterialPartialCounty,
-  isShareUnit,
   normalizeVcuSearchBaseName,
   standing,
   toCsv,
   wilsonInterval,
 } from './analytics.js';
+import { isGenuineSubsetMeasure } from './site-integrity.js';
 import {
   buildMeasureOptions,
   getAvailableYearsForMeasure,
@@ -155,7 +156,7 @@ export function resolveExploreTarget(store: CoreStore, params: ExploreQueryParam
   return { measureKey, level, compareWithKey, availableYears, year };
 }
 
-function exploreRows(store: CoreStore, params: ExploreQueryParams) {
+function exploreRows(store: CoreStore, params: ExploreQueryParams, unusual: ReadonlySet<string> = new Set()) {
   const { measureKey, level, compareWithKey, availableYears, year } = resolveExploreTarget(store, params);
   const inStates = metricsByState(store, year, measureKey);
   const comparedInStates = compareWithKey ? metricsByState(store, year, compareWithKey) : null;
@@ -168,16 +169,25 @@ function exploreRows(store: CoreStore, params: ExploreQueryParams) {
 
   const rows: ExploreRow[] = [];
   const area = level === 'state' ? 'state' : 'county';
-  // From every county that year, so that a filter never moves a county's adjusted rate.
-  const typical = level === 'county' ? typicalCounty(store, measureKey, year) : null;
+  // From every clean county that year, so that a filter never moves a county's adjusted rate.
+  const typical = level === 'county' ? typicalCounty(store, measureKey, year, unusual) : null;
   /** What a share is multiplied by to be in the measure's unit. */
   const scale = spec.unit === 'per1k' ? 1000 : 1;
+  const genuineSubset = isGenuineSubsetMeasure(measureKey);
   /** The columns that hold the measure itself, at every level. */
-  const measured = (mv: Metric, cv: Metric | null, cmp: PeerComparison, place: string) => {
-    const wilson = isShareUnit(spec.unit) ? wilsonInterval(mv.numerator, mv.denominator) : null;
+  const measured = (id: string, mv: Metric, cv: Metric | null, cmp: PeerComparison, place: string) => {
+    const wilson = genuineSubset ? wilsonInterval(mv.numerator, mv.denominator) : null;
     const adjusted = adjustedValue(mv, measureKey, typical);
+    const base = comparedNumber(measureKey, year, mv, cmp);
+    const usesUnusual = base.value !== null && unusual.has(id);
+    const qualified =
+      usesUnusual && (base.status === 'higher' || base.status === 'lower')
+        ? { status: 'no_comparison' as const, statusLabel: UNUSUAL }
+        : {};
     return {
-      ...comparedNumber(measureKey, year, mv, cmp),
+      ...base,
+      ...qualified,
+      ...(usesUnusual ? { usesUnusual: true } : {}),
       // At most one of the two columns is turnout.
       denominatorBasis: mv.denominatorBasis ?? cv?.denominatorBasis,
       adjusted,
@@ -224,7 +234,7 @@ function exploreRows(store: CoreStore, params: ExploreQueryParams) {
         stateName: st.name,
         countyFips: null,
         year,
-        ...measured(mv, cv, cmp, st.name),
+        ...measured(st.abbr, mv, cv, cmp, st.name),
         registeredVoters: stateTotals(store, st.abbr, year).registeredVoters,
         reportingPct: repPct,
         hasErrata,
@@ -284,7 +294,7 @@ function exploreRows(store: CoreStore, params: ExploreQueryParams) {
         countyFips: v.countyFips,
         primaryCountyFips: v.primaryCountyFips ?? null,
         year,
-        ...measured(mv, cv, cmp, v.jurisdictionName),
+        ...measured(v.canonicalGeoId, mv, cv, cmp, v.jurisdictionName),
         registeredVoters: v.registeredVoters,
         reportingPct: v.reportingPct ?? null,
         hasErrata,
@@ -317,7 +327,7 @@ function exploreRows(store: CoreStore, params: ExploreQueryParams) {
         continue;
       }
       const cv = compareWithKey ? getMetricFromCounty(c, compareWithKey) : null;
-      const cmp = compareWithSimilar(store, c, measureKey);
+      const cmp = compareWithSimilar(store, c, measureKey, unusual);
       rows.push({
         id: c.fips,
         name: `${c.countyName}, ${c.stateAbbr}`,
@@ -325,7 +335,7 @@ function exploreRows(store: CoreStore, params: ExploreQueryParams) {
         stateName: store.statesByAbbr.get(c.stateAbbr)?.name ?? c.stateAbbr,
         countyFips: c.fips,
         year,
-        ...measured(mv, cv, cmp, c.countyName),
+        ...measured(c.fips, mv, cv, cmp, c.countyName),
         registeredVoters: c.registTot,
         reportingPct: c.reportingPct,
         hasErrata,
@@ -354,13 +364,14 @@ function exploreRows(store: CoreStore, params: ExploreQueryParams) {
         return standing(r);
       case 'margin':
         if (r.wilsonLow !== null && r.wilsonHigh !== null) return r.wilsonHigh - r.wilsonLow;
-        return isShareUnit(spec.unit) ? null : r.zScore;
+        return genuineSubset ? null : r.zScore;
       case 'raw':
         return r.value;
       default:
         return r.adjusted ?? r.value;
     }
   };
+  const demoteUnusual = sortBy === 'value' || sortBy === 'status' || sortBy === 'zScore';
   rows.sort((a, b) => {
     if (sortBy === 'name') return a.name.localeCompare(b.name) * dirMul;
     const av = sortValue(a);
@@ -368,6 +379,9 @@ function exploreRows(store: CoreStore, params: ExploreQueryParams) {
     if (av === null && bv === null) return a.name.localeCompare(b.name);
     if (av === null) return 1;
     if (bv === null) return -1;
+    if (demoteUnusual && Boolean(a.usesUnusual) !== Boolean(b.usesUnusual)) {
+      return a.usesUnusual ? 1 : -1;
+    }
     return (av - bv) * dirMul;
   });
 
@@ -375,9 +389,14 @@ function exploreRows(store: CoreStore, params: ExploreQueryParams) {
   return { measureKey, spec, compareWithKey, compareSpec, level, year, availableYears, sortBy, sortDir, adjustment, rows };
 }
 
-export function exploreData(store: CoreStore, params: ExploreQueryParams): ExploreResponse {
+export function exploreData(
+  store: CoreStore,
+  params: ExploreQueryParams,
+  unusual: ReadonlySet<string> = new Set(),
+  stateUnusual?: ReadonlySet<string>,
+): ExploreResponse {
   const { measureKey, spec, compareWithKey, compareSpec, level, year, availableYears, sortBy, sortDir, adjustment, rows } =
-    exploreRows(store, params);
+    exploreRows(store, params, unusual);
 
   const reportedRows = rows.filter((r) => r.value !== null);
   const summaryQ = computeQuantiles(reportedRows.map((r) => r.value));
@@ -463,13 +482,13 @@ export function exploreData(store: CoreStore, params: ExploreQueryParams): Explo
     },
     rows: rows.slice(start, start + pageSize),
     scatterPoints,
-    stateMap: buildStateTileMap(store, year, measureKey).states,
+    stateMap: buildStateTileMap(store, year, measureKey, stateUnusual ?? (level === 'state' ? unusual : undefined)).states,
   };
 }
 
 export function exploreCsv(store: CoreStore, params: ExploreQueryParams, unusual: ReadonlySet<string> = new Set()): { filename: string; csv: string } {
   // Query full unpaginated rows directly so bulk CSV exports are never truncated by UI page limits
-  const { measureKey, compareWithKey, level, year, adjustment, rows: allRows } = exploreRows(store, params);
+  const { measureKey, compareWithKey, level, year, adjustment, rows: allRows } = exploreRows(store, params, unusual);
   const hasTurnout = [measureKey, compareWithKey].includes('turnout_rate');
   const headers = [
     'place_name',

@@ -8,7 +8,7 @@ import { officeCode } from './held-back.js';
 import { officeRow } from './offices.js';
 import { loadCorrections, loadDoubtfulRows, loadOptionalParquetTable } from './sources.js';
 
-type DoubtfulNumber = Readonly<{
+export type DoubtfulNumber = Readonly<{
   Year: number;
   State_Abbr: string;
   level: 'office' | 'state';
@@ -79,14 +79,19 @@ export function matchingNotes(reviewed: readonly DoubtfulNumber[], survey: Row[]
   const excluded = blankedNumbers(corrections, [...new Set(reviewed.map((n) => n.question))]);
   return reviewed.filter((n) => {
     if (n.level === 'state') return !excluded.inTotal(n.Year, n.State_Abbr).has(n.question);
-    if (!needsSurvey(n)) return true;
     const row = byId.get(n.eavs_row_id!);
-    return row && cleanNumeric(row[n.question]) === n.number && !excluded.onRow(row).has(n.question);
+    const [, , fipsCode = '', jurisName = ''] = n.eavs_row_id!.split('|');
+    const rowKey = row ?? { Year: n.Year, State_Abbr: n.State_Abbr, FIPSCode: fipsCode, Jurisdiction_Name: jurisName };
+    if (excluded.onRow(rowKey).has(n.question)) return false;
+    if (!needsSurvey(n)) return true;
+    return Boolean(row && cleanNumeric(row[n.question]) === n.number);
   });
 }
 
 const checked = new WeakMap<Row[], DoubtfulNumber[]>();
-export async function loadDoubtful(year: number): Promise<DoubtfulNumber[]> {
+
+/** Loads all `matchingNotes`-verified manual reviews across every election year (cached on timeseries). */
+export async function loadAllDoubtful(): Promise<DoubtfulNumber[]> {
   const notes = allNotes();
   const extra = notes.filter(needsSurvey);
   const ids = new Set(extra.map((n) => n.eavs_row_id));
@@ -99,5 +104,9 @@ export async function loadDoubtful(year: number): Promise<DoubtfulNumber[]> {
     matches = matchingNotes(notes, survey, loadCorrections());
     checked.set(survey, matches);
   }
-  return matches.filter((n) => n.Year === year);
+  return matches;
+}
+
+export async function loadDoubtful(year: number): Promise<DoubtfulNumber[]> {
+  return (await loadAllDoubtful()).filter((n) => n.Year === year);
 }

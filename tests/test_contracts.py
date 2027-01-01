@@ -98,7 +98,14 @@ def test_survey_workflow_paths_cover_inputs():
         if line.strip().startswith("- ")
     ]
     sources = {path.stem for path in (HERE / "sources").glob("*.json")}
-    required = {"read.py", "project.ddk.json", "pyproject.toml", "uv.lock", "limits.json"}
+    required = {
+        "read.py",
+        "read_http.py",
+        "project.ddk.json",
+        "pyproject.toml",
+        "uv.lock",
+        "limits.json",
+    }
     for sql_path in sorted((HERE / "sources").glob("survey_*.sql")):
         text = sql_path.read_text()
         own = set(re.findall(r"\b([a-z]\w*)\s+AS\s*\(", text))

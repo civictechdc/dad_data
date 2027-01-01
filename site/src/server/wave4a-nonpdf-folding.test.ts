@@ -491,7 +491,7 @@ test('Mail and voter-roll cohort panels enforce k>=11 suppression, ISO snapshot 
       funnelPanel!.table!.rows.map((r) => [r[0]!.text, r[0]!.to, r[2]!.text, r[3]!.text, r[4]!.text]),
       [
         ['Maine', '/places/me', '2,000', '10', '0.50%'],
-        ['Washoe County, Nevada', '/places/nv/32031', '1,000', 'Not given', 'Not given'],
+        ['Washoe County, Nevada', '/places/nv/32031', '1,000', 'Not given', 'Cannot calculate'],
       ],
     );
     assert.match(funnelPanel!.note!, /doesn’t say how many were rejected\. 5 of the returned ballots there weren’t counted\./);
@@ -504,7 +504,7 @@ test('Mail and voter-roll cohort panels enforce k>=11 suppression, ISO snapshot 
   assert.doesNotMatch(suppressedOnlyPanel!.text, /0 states/);
   assert.deepEqual(
     suppressedOnlyPanel!.table!.rows.map((r) => [r[0]!.text, r[3]!.text, r[4]!.text]),
-    [['Washoe County, Nevada', 'Not given', 'Not given']],
+    [['Washoe County, Nevada', 'Not given', 'Cannot calculate']],
   );
   assert.match(suppressedOnlyPanel!.note!, /doesn’t say how many were rejected\./);
   assert.doesNotMatch(suppressedOnlyPanel!.note!, /0 of the returned ballots/);
@@ -518,14 +518,14 @@ test('Mail and voter-roll cohort panels enforce k>=11 suppression, ISO snapshot 
     const [panel] = await darkGoldMailPanels(store, async (alias) =>
       alias === 'mail-lifecycle-funnel-7state' ? [funnelRow('ME', '23005', 950, 20), bad] : [],
     );
-    assert.deepEqual(panel!.table!.rows[0]!.slice(2, 5).map((cell) => cell.text), ['Inconsistent', 'Inconsistent', 'Inconsistent']);
+    assert.deepEqual(panel!.table!.rows[0]!.slice(2, 5).map((cell) => cell.text), ['Inconsistent', 'Inconsistent', 'Cannot calculate']);
     assert.match(panel!.note!, /Maine/);
     assert.doesNotMatch(panel!.note!, /weren’t counted/);
   }
 
   // One missing county must not turn the other county into a statewide total.
   for (const [missing, returned, rejected, rate] of [
-    ['stage_4_returned', 'Not given', 'Not given', 'Not given'],
+    ['stage_4_returned', 'Not given', 'Not given', 'Cannot calculate'],
     ['stage_7_counted', '2,000', '40', '2.00%'],
   ] as const) {
     const [panel] = await darkGoldMailPanels(store, async (alias) =>
@@ -542,7 +542,7 @@ test('Mail and voter-roll cohort panels enforce k>=11 suppression, ISO snapshot 
       : [],
   );
   assert.doesNotMatch(partial!.note!, /weren’t counted/);
-  assert.deepEqual(partial!.table!.rows[0]!.slice(2, 5).map((cell) => cell.text), ['2,000', 'Not given', 'Not given']);
+  assert.deepEqual(partial!.table!.rows[0]!.slice(2, 5).map((cell) => cell.text), ['2,000', 'Not given', 'Cannot calculate']);
 
   // A count that we hide to protect voters is never blamed on the state's file, and only a real gap is.
   // Realistic `pa_dos_mail_summary` rows never report rejected ballots (`stage_8_rejected_total: null` on all PA rows),
@@ -574,11 +574,11 @@ test('Mail and voter-roll cohort panels enforce k>=11 suppression, ISO snapshot 
       : [],
   );
   const cells = new Map(withHidden!.table!.rows.map((r) => [r[0]!.text, r.slice(2, 5).map((c) => c.text)]));
-  assert.deepEqual(cells.get('Maine'), ['Hidden', 'Hidden', 'Hidden']);
+  assert.deepEqual(cells.get('Maine'), ['Hidden', 'Hidden', 'Cannot calculate']);
   for (const place of ['PA', 'Washoe County, Nevada']) {
-    assert.deepEqual(cells.get(place), ['Hidden', 'Not given', 'Not given'], place);
+    assert.deepEqual(cells.get(place), ['Hidden', 'Not given', 'Cannot calculate'], place);
   }
-  assert.deepEqual(cells.get('California'), ['Not given', 'Not given', 'Not given']);
+  assert.deepEqual(cells.get('California'), ['Not given', 'Not given', 'Cannot calculate']);
   assert.match(
     withHidden!.note!,
     /We hide some counts for Maine, PA and Washoe County, Nevada, because they could reveal groups of 1 to 10 ballots\. So we can’t give their totals here\./,
@@ -600,7 +600,7 @@ test('Mail and voter-roll cohort panels enforce k>=11 suppression, ISO snapshot 
   );
   assert.deepEqual(
     badBeatsHidden!.table!.rows[0]!.slice(2, 5).map((c) => c.text),
-    ['Inconsistent', 'Inconsistent', 'Inconsistent'],
+    ['Inconsistent', 'Inconsistent', 'Cannot calculate'],
   );
   assert.doesNotMatch(badBeatsHidden!.note!, /We hide some counts/);
   assert.match(badBeatsHidden!.note!, /Some counts for Maine conflict\./);
@@ -623,7 +623,7 @@ test('Mail and voter-roll cohort panels enforce k>=11 suppression, ISO snapshot 
   );
   assert.deepEqual(
     mixedHiddenAndMissing!.table!.rows[0]!.slice(2, 5).map((c) => c.text),
-    ['Hidden', 'Hidden', 'Hidden'],
+    ['Hidden', 'Hidden', 'Cannot calculate'],
   );
   assert.match(
     mixedHiddenAndMissing!.note!,
@@ -658,8 +658,8 @@ test('Mail and voter-roll cohort panels enforce k>=11 suppression, ISO snapshot 
   const nonHiddenCells = new Map(
     panelNonNullReturnedNullRej!.table!.rows.map((r) => [r[0]!.text, r.slice(2, 5).map((c) => c.text)]),
   );
-  assert.deepEqual(nonHiddenCells.get('Maine'), ['1,000', 'Not given', 'Not given']);
-  assert.deepEqual(nonHiddenCells.get('Washoe County, Nevada'), ['1,000', 'Not given', 'Not given']);
+  assert.deepEqual(nonHiddenCells.get('Maine'), ['1,000', 'Not given', 'Cannot calculate']);
+  assert.deepEqual(nonHiddenCells.get('Washoe County, Nevada'), ['1,000', 'Not given', 'Cannot calculate']);
   assert.doesNotMatch(panelNonNullReturnedNullRej!.note!, /We hide some counts/);
   assert.match(
     panelNonNullReturnedNullRej!.note!,
@@ -703,7 +703,7 @@ test('Mail and voter-roll cohort panels enforce k>=11 suppression, ISO snapshot 
   );
   assert.deepEqual(
     hiddenReturnedZeroRej!.table!.rows[0]!.slice(2, 5).map((c) => c.text),
-    ['Hidden', 'Hidden', 'Hidden'],
+    ['Hidden', 'Hidden', 'Cannot calculate'],
   );
   assert.doesNotMatch(hiddenReturnedZeroRej!.note!, /The file of/);
 

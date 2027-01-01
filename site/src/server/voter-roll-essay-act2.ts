@@ -39,6 +39,8 @@ export interface EricNoticeStateRow {
   readonly confnotcTot: number | null;
   /** Of those, at least this many went to voters who may have moved or hadn't voted. Null when no office gave reasons. */
   readonly movedOrNotVotedNotices?: number | null;
+  /** Share of state registered voters covered by offices that reported confirmation notices (M9 coverage floor >= 0.80). */
+  readonly noticeCoverageShare?: number | null;
   /** Notices nobody replied to or the post office sent back. */
   readonly confnotcUnret: number | null;
   /** Only offices with both counts contribute to this pair. Missing metadata cannot establish a denominator. */
@@ -202,6 +204,8 @@ function rowHasImpossibleNoticeFiling(row: EricNoticeStateRow): boolean {
 
 type NoticeRateRow = EricNoticeStateRow & { confnotcTot: number };
 
+const MIN_NOTICE_COVERAGE = 0.8;
+
 /** Notices for the two reasons that the 2020 survey asked about, per registered voter. States without reasons add none. */
 function likeForLikeRate(rows: readonly NoticeRateRow[]): number | null {
   const notices = rows.reduce((sum, r) => sum + (r.movedOrNotVotedNotices ?? 0), 0);
@@ -209,6 +213,9 @@ function likeForLikeRate(rows: readonly NoticeRateRow[]): number | null {
 }
 
 function hasNoticeRate(r: EricNoticeStateRow): r is NoticeRateRow {
+  if (r.noticeCoverageShare != null && (!Number.isFinite(r.noticeCoverageShare) || r.noticeCoverageShare < MIN_NOTICE_COVERAGE)) {
+    return false;
+  }
   return isFiniteNonNeg(r.confnotcTot) && isFiniteNonNeg(r.registeredVoters) && r.registeredVoters > 0;
 }
 

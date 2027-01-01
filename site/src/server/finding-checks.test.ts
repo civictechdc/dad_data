@@ -141,7 +141,7 @@ test('a pattern is shown on every state it names, and the lowest state says wher
 test('topics without a finding say so plainly, and the first lines answer their question', async () => {
   const topics = (await getHomeSummary()).topics;
   for (const slug of ['money', 'equal-access']) assert.equal(topics.find((t) => t.slug === slug)!.leadsLine, 'See what the records show');
-  assert.match((await getTopicDetail('mail-voting'))!.plainIntro, /^Nearly all the ones sent back did\. In 2024, about [\d,]+,000, or 1\.\d in every 100, were rejected in the [\d,]+ counties that reported\./);
+  assert.match((await getTopicDetail('mail-voting'))!.plainIntro, /^Nearly all the ones sent back did\. In 2024, about [\d,]+,000, or 1\.\d in every 100, were rejected in the [\d,]+ counties that reported, plus Alaska's statewide report\./);
   assert.match((await getTopicDetail('polling-places'))!.plainIntro, /^In the typical state, voters waited about \d+ minutes on average/);
 });
 
