@@ -1,5 +1,5 @@
 // The known errors of the survey that a place's page tells, each in a sentence or two with its source.
-import { erratumAppliesTo, reasonsFor, type HeldBack } from './held-back.js';
+import { erratumAppliesTo, isListedByPlace, reasonsFor, type HeldBack } from './held-back.js';
 import { evidenceInBrief } from './erratum-parts.js';
 import { plainErratum, withBasis } from './errata-text.js';
 import { sayYears } from './place-words.js';
@@ -16,6 +16,22 @@ export interface KnownError {
 
 type Erratum = Record<string, string>;
 const NO_WORDS = 'A known problem in the federal survey data';
+const SUPERSEDED_BY = /\bSuperseded by\s+([A-Z0-9_]+)/i;
+
+const normalizeTownId = (id: string): string => {
+  const trimmed = id.trim();
+  return /^\d{9}$/.test(trimmed) ? trimmed.padStart(10, '0') : trimmed;
+};
+
+const isInvalidTownId = (id: string): boolean => !id || id.toUpperCase() === 'NA' || /^\d{5}$/.test(id);
+
+const placesInclude = (places: string | undefined, townId: string): boolean =>
+  (places ?? '').split(';').some((raw) => {
+    const token = normalizeTownId(raw);
+    return token !== '' && token === townId;
+  });
+
+const supersededById = (e: Erratum): string | null => SUPERSEDED_BY.exec(e.pipeline_handling ?? '')?.[1] ?? null;
 
 const tell = (e: Erratum, issue: string, heldBack: HeldBack | null = null): KnownError => ({
   basis: e.basis || null,
@@ -52,8 +68,31 @@ export const errorsOfCounty = (errata: Erratum[], county: Place & { fips: string
   errorsAt(errata, { ...county, canonicalGeoId: county.fips });
 
 /** Only the errors that name this town. Its state's page tells those of every office, its county's page the neighbors'. */
-export const errorsOfTown = (errata: Erratum[], town: Omit<Place, 'fips'> & { countyFips: string | null; canonicalGeoId: string }): KnownError[] =>
-  errorsAt(
-    errata.filter((e) => e.scope !== 'statewide' && e.places?.split(';').includes(town.canonicalGeoId)),
-    { ...town, fips: town.countyFips },
+export const errorsOfTown = (errata: Erratum[], town: Omit<Place, 'fips'> & { countyFips: string | null; canonicalGeoId: string }): KnownError[] => {
+  const townId = normalizeTownId(town.canonicalGeoId);
+  if (isInvalidTownId(townId)) return [];
+  const townPlace = { ...town, canonicalGeoId: townId, fips: null };
+  const candidates = errata.filter(
+    (e) =>
+      (e.scope ?? '').trim().toLowerCase() !== 'statewide' &&
+      (isListedByPlace(e.erratum_id ?? '') || placesInclude(e.places, townId)) &&
+      erratumAppliesTo(e, townPlace),
   );
+  const coveredIds = new Set<string>([
+    ...(town.heldBack?.erratumIds ?? []),
+    ...candidates.map((e) => e.erratum_id ?? '').filter(Boolean),
+  ]);
+  return candidates
+    .filter((e) => {
+      const superseding = supersededById(e);
+      return !superseding || !coveredIds.has(superseding);
+    })
+    .map((e) =>
+      tell(
+        e,
+        reasonsFor(townPlace.year, townPlace.stateAbbr, townPlace.canonicalGeoId, { erratumIds: [e.erratum_id ?? ''] })[0] ??
+          plainErratum(e.pipeline_handling || NO_WORDS),
+        townPlace.heldBack,
+      ),
+    );
+};

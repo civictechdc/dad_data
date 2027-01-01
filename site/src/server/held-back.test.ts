@@ -10,6 +10,7 @@ import { describe, loadUnusual, notInSummary, ofOffice, tellUnusual } from './un
 import { filesNamed } from './compared.js';
 import { evidenceFor, evidenceInBrief } from './erratum-parts.js';
 import { COUNT_WORDS, hasExcludedLocalAnswers, HELD_BACK, heldBackForCounty, heldBackForOffice, heldBackForState, heldBackForTown, LOCAL_SWAPS, localSwapsFromCorrections, officeCode, staysInOneCounty, unexplainedInState, withRatesOfState, type HeldCount } from './held-back.js';
+import { errorsOfTown } from './known-errors.js';
 import { kindOf, officeRow, type Missing } from './offices.js';
 import { loadCorrections, loadErrata, loadOptionalParquetTable } from './sources.js';
 
@@ -780,4 +781,27 @@ test("A town's page tells the errors that name it, and not its neighbors' or its
   // A new page can get an answer that an older version of the site saved, without this list.
   const { errata: _, ...saved } = essex;
   assert.deepEqual(readTownDetail(saved as TownDetailResponse).errata, []);
+  // Non-10-digit towns in corrections.csv (WI_*, IL_BOARD_*) still get their town-scoped known errors.
+  assert.match((await told('WI_00950', 2014)).join(' '), /zero|0|military and overseas/i);
+  assert.match((await told('IL_BOARD_AURORA', 2014)).join(' '), /zero|0|military and overseas/i);
+  // Municipal boards whose 10-digit code does not share a 5-digit prefix with countyFips still match non-corrections errata.
+  assert.match((await told('1728326000', 2020)).join(' '), /Election Day|Galesburg|empty/i);
+  assert.match((await told('1765000000', 2020)).join(' '), /Election Day|Rockford|empty/i);
+  // Superseded IL_2024_FAR_BELOW_USUAL is not duplicated below IL_2024_ROCKFORD_REMOVALS_TOO_LOW on Rockford 2024.
+  const rockford2024 = (await getTownDetail('1765000000', 2024))!;
+  assert.ok(rockford2024.heldBack?.erratumIds.includes('IL_2024_ROCKFORD_REMOVALS_TOO_LOW'));
+  assert.equal(
+    rockford2024.errata.some((e) => !e.shownInNotice && /Superseded by IL_2024_ROCKFORD_REMOVALS_TOO_LOW|IL_2024_FAR_BELOW_USUAL/i.test(`${e.item} ${e.issue} ${e.source}`)),
+    false,
+    JSON.stringify(rockford2024.errata),
+  );
+  // Planted negative controls: blank, NA, and 5-digit county FIPS never match town errata.
+  const allErrata = loadErrata();
+  for (const badId of ['', '   ', 'NA', 'na', '23019']) {
+    assert.deepEqual(
+      errorsOfTown(allErrata, { stateAbbr: 'WI', year: 2014, heldBack: null, countyFips: null, canonicalGeoId: badId }),
+      [],
+      `badId=${JSON.stringify(badId)}`,
+    );
+  }
 });
