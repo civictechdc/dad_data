@@ -141,11 +141,23 @@ def unexpected_changes(
                     if key_pair not in seen_pairs:
                         seen_pairs.add(key_pair)
                         merged_accepted.append(pair)
-                used = {_accept_key(matched) for _, matched in merged_accepted}
+                if found.acceptances_expired or unfiltered.acceptances_expired:
+                    merged_unused = found.unused
+                else:
+                    remaining = Counter(_accept_key(item) for item in found.unused) & Counter(
+                        _accept_key(item) for item in unfiltered.unused
+                    )
+                    kept_unused = []
+                    for item in found.unused:
+                        k = _accept_key(item)
+                        if remaining[k] > 0:
+                            kept_unused.append(item)
+                            remaining[k] -= 1
+                    merged_unused = tuple(kept_unused)
                 found = replace(
                     found,
                     accepted=tuple(merged_accepted),
-                    unused=tuple(item for item in found.unused if _accept_key(item) not in used),
+                    unused=merged_unused,
                 )
             if digests is not None and digests.setdefault(file, digest) != digest:
                 lines.append(f"{file.stem}: staged file changed during comparison")
