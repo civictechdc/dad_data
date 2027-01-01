@@ -170,8 +170,12 @@ test('All five dark Gold tables map to owning topics even without catalog tags, 
 
   // In the seven states' files only a count that we hide, or one marked as wrong, is missing. So none of them "doesn't give" it.
   assert.doesNotMatch(funnelPanel.note!, /doesn’t give a complete return count/);
-  for (const row of funnelPanel.table.rows.filter((r) => r[2]!.text === 'Hidden')) {
-    assert.ok(funnelPanel.note!.includes(row[0]!.text), `the note says why ${row[0]!.text} is hidden`);
+  const hiddenRows = funnelPanel.table.rows.filter((r) => r[2]!.text === 'Hidden');
+  assert.ok(hiddenRows.length > 0, 'expected live mail panel to include at least one privacy-hidden place');
+  const hiddenSentence = funnelPanel.note!.match(/We hide some counts for [^.]+\./)?.[0] ?? '';
+  assert.ok(hiddenSentence, 'expected live mail panel note to include the hidden-counts sentence');
+  for (const row of hiddenRows) {
+    assert.ok(hiddenSentence.includes(row[0]!.text), `the hidden-counts sentence names ${row[0]!.text}`);
   }
 
   const spmPanel = mail.panels.find((p) => p.id === 'usps-spm-delivery')!;
