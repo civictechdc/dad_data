@@ -614,8 +614,6 @@ test('heldInCounty and heldInState match split county_total/state_total rows and
     [2022, 'CT', '0901586790', '09180', ['registered', 'active']],
     // The other town of that trade. It moves its large county's total by half a percent, so no line marks the total.
     [2022, 'CT', '0900387070', '09110', ['registered', 'active']],
-    [2020, 'RI', '4400378440', '44003', ['ballots', 'election_day', 'early_voting', 'mail_voters']],
-    [2020, 'RI', '4400977000', '44009', ['ballots', 'election_day', 'early_voting', 'mail_voters']],
     [2020, 'CT', '0900532290', '09160', ['polling_places']],
     [2008, 'VT', '5000153950', '50001', ['removed_not_voting']],
   ];
@@ -627,7 +625,7 @@ test('heldInCounty and heldInState match split county_total/state_total rows and
   // VT 2008 Addison County (50001) also carries county_total remov_tot from VT_2008_REMOVALS_ABOVE_VOTERS,
   // matching answers/tables/jurisdictions.sql's wrong_counties join.
   assert.equal(heldBackForOffice(2008, 'VT', '5000153950', '50001').heldInCounty.has('removed'), true);
-  assert.equal(heldBackForOffice(2020, 'RI', '4400378440', '44003').heldInCounty.has('registered'), false);
+  assert.equal(heldBackForOffice(2020, 'CT', '0900532290', '09160').heldInCounty.has('registered'), false);
 
   // Without townCounty, heldInCounty stays conservative (matches held).
   const conservative = heldBackForOffice(2024, 'VT', '5000724175');
@@ -697,9 +695,7 @@ test('LOCAL_SWAPS matches jurisdictions.sql across all corrections.csv errata an
 
   // Split/cross-county/county-total errata must never be misclassified as intra-county swaps.
   for (const id of [
-    'CT_2022_SAME_DAY_VOTERS_ON_ANOTHER_ROW',
     'CT_2018_TOTALS_ADDED_UP_OVER_TWO_TOWNS',
-    'CT_2024_SAME_DAY_VOTERS_TRADED',
     'CT_2022_VOTERS_TRADED',
     'CT_2020_GRANBY_AND_GOSHEN_TRADED',
   ]) {

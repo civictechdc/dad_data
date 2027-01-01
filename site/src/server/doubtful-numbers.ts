@@ -82,8 +82,7 @@ export function matchingNotes(reviewed: readonly DoubtfulNumber[], survey: Row[]
     const row = byId.get(n.eavs_row_id!);
     const [, , fipsCode = '', jurisName = ''] = n.eavs_row_id!.split('|');
     const rowKey = row ?? { Year: n.Year, State_Abbr: n.State_Abbr, FIPSCode: fipsCode, Jurisdiction_Name: jurisName };
-    if (excluded.onRow(rowKey).has(n.question) || excluded.inTotal(n.Year, n.State_Abbr).has(n.question)) return false;
-    if (/^\d{5}/.test(fipsCode) && excluded.inTotal(n.Year, fipsCode.slice(0, 5)).has(n.question)) return false;
+    if (excluded.onRow(rowKey).has(n.question)) return false;
     if (!needsSurvey(n)) return true;
     return Boolean(row && cleanNumeric(row[n.question]) === n.number);
   });

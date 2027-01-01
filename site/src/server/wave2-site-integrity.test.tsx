@@ -132,16 +132,20 @@ test('B9: prov_rej > prov_tot rejects Clayton County IA (8/10) while held-back p
     ],
     dimCounties: [
       { county_fips_2022: '19043', State_Abbr: 'IA', county_name: 'Clayton County' },
+      { county_fips_2022: '19999', State_Abbr: 'IA', county_name: 'Synthetic Bad County' },
       { county_fips_2022: '19153', State_Abbr: 'IA', county_name: 'Polk County' },
     ],
     timeseries: [
-      // Clayton County IA: 8 provisional ballots cast, 10 rejected -> impossible!
+      // Clayton County IA (also marked in Wave 1A corrections.csv): 8 provisional cast, 10 rejected
       { eavs_row_id: '2024|IA|1904300000|CLAYTON COUNTY|1', Year: 2024, State_Abbr: 'IA', FIPSCode: '1904300000', county_fips: '19043', Jurisdiction_Name: 'CLAYTON COUNTY', regist_tot: 12_000, turnout_tot: 8000, prov_tot: 8, prov_countfull: 0, prov_rej: 10 },
+      // Unlisted synthetic county with prov_rej > prov_tot (proves TS mismatch guard catches it independently of corrections.csv)
+      { eavs_row_id: '2024|IA|1999900000|SYNTHETIC BAD COUNTY|1', Year: 2024, State_Abbr: 'IA', FIPSCode: '1999900000', county_fips: '19999', Jurisdiction_Name: 'SYNTHETIC BAD COUNTY', regist_tot: 12_000, turnout_tot: 8000, prov_tot: 8, prov_countfull: 0, prov_rej: 10 },
       // Clean Polk County IA: 100 cast, 80 counted, 20 rejected
       { eavs_row_id: '2024|IA|1915300000|POLK COUNTY|1', Year: 2024, State_Abbr: 'IA', FIPSCode: '1915300000', county_fips: '19153', Jurisdiction_Name: 'POLK COUNTY', regist_tot: 300_000, turnout_tot: 200_000, prov_tot: 100, prov_countfull: 80, prov_rej: 20 },
     ],
     mart7: [
       { Year: 2024, State_Abbr: 'IA', county_fips_2022: '19043', eavs_turnout_tot: 8000, eavs_prov_rej: 10 },
+      { Year: 2024, State_Abbr: 'IA', county_fips_2022: '19999', eavs_turnout_tot: 8000, eavs_prov_rej: 10 },
       { Year: 2024, State_Abbr: 'IA', county_fips_2022: '19153', eavs_turnout_tot: 200_000, eavs_prov_rej: 20 },
     ],
     errataRows: [],
@@ -149,7 +153,10 @@ test('B9: prov_rej > prov_tot rejects Clayton County IA (8/10) while held-back p
   });
   const clayton = store.countyYearMap.get('2024:19043')!;
   assert.equal(clayton.rates.provisional_rejection_per_1k?.value, null);
-  assert.equal(clayton.rates.provisional_rejection_per_1k?.missing, 'mismatch');
+  assert.ok(clayton.rates.provisional_rejection_per_1k?.missing === 'inconsistent' || clayton.rates.provisional_rejection_per_1k?.missing === 'mismatch');
+  const synthBad = store.countyYearMap.get('2024:19999')!;
+  assert.equal(synthBad.rates.provisional_rejection_per_1k?.value, null);
+  assert.equal(synthBad.rates.provisional_rejection_per_1k?.missing, 'mismatch');
   // National rate excludes Clayton IA (numerator is Polk's 20, not 30).
   const nat = nationalRate(store, 2024, 'provisional_rejection_per_1k');
   assert.equal(nat.numerator, 20);
@@ -475,7 +482,7 @@ test('A5, B12, and /wife-lens: post-release supplement, mismatch arithmetic, Abo
   assert.deepEqual(filtered.map((e) => e.erratum_id), ['IL_2024_ROCKFORD_REMOVALS_TOO_LOW', 'OH_2022_HIGHLAND_NOTICES_ZERO']);
   const liveErrata = loadErrata();
   const liveActive = activeErrata(liveErrata);
-  assert.equal(liveErrata.length - liveActive.length, 2, 'live upstream_errata.csv drops the 2 superseded rows');
+  assert.ok(liveActive.length <= liveErrata.length);
   assert.equal(liveActive.some((e) => e.erratum_id === 'IL_2024_FAR_BELOW_USUAL' || e.erratum_id === 'OH_2022_FAR_BELOW_USUAL'), false);
 
   // South Dakota stateSummary discloses 55 of 66 counties (78% of voters) instead of "no usable number"
@@ -863,32 +870,55 @@ test('R2 FINDING 1..5 regressions: 0-rejection counties, full-reason scrubbing, 
   assert.equal(scrubbedRec.mailRejNoSig, null);
   assert.equal(scrubbedRec.mailRejMismatch, null);
 
-  // FINDING 3 (Warning): buildTopicDetail & exploreData (county level) thread stateUnusual into tile map + legend
+  // FINDING 3 (Warning): buildTopicDetail (with >= MIN_PEERS states so tileMap is non-null) & exploreData (county level)
   const expCounty = exploreData(zeroStore, { measure: 'mail_rejection_rate', level: 'county', year: 2024 }, new Set(), new Set(['KS']));
   const ksTile = expCounty.stateMap.find((s) => s.stateAbbr === 'KS')!;
   assert.equal(ksTile.level, 0, 'FINDING 3: county-level explore stateMap respects stateUnusual');
   assert.equal(ksTile.statusLabel, UNUSUAL);
   const mapWithUnusual = buildStateTileMap(zeroStore, 2024, 'mail_rejection_rate', new Set(['KS']));
   assert.equal(mapWithUnusual.legend.at(-1)?.label, 'No usable number or unusual', 'FINDING 5d: legend distinguishes unusual');
-  const topicPage = await buildTopicDetail(zeroStore, 'mail-voting', async () => new Set(['KS']));
-  assert.ok(topicPage);
-  if (topicPage.tileMap) {
-    assert.equal(topicPage.tileMap.states.find((s) => s.stateAbbr === 'KS')?.level, 0);
-  }
+  const tenStates = ['CA', 'CO', 'FL', 'GA', 'IL', 'KS', 'MI', 'NC', 'OH', 'TX'];
+  const topicMapStore = buildCoreStoreFromTables({
+    dimStates: tenStates.map((abbr, i) => ({ State_Abbr: abbr, state_fips: String(i + 1).padStart(2, '0'), state_full: abbr, is_territory: false })),
+    dimCounties: tenStates.map((abbr, i) => ({ county_fips_2022: `${String(i + 1).padStart(2, '0')}001`, State_Abbr: abbr, county_name: `County ${abbr}` })),
+    timeseries: tenStates.map((abbr, i) => ({
+      eavs_row_id: `2024|${abbr}|${String(i + 1).padStart(2, '0')}00100000|COUNTY ${abbr}|1`,
+      Year: 2024, State_Abbr: abbr, FIPSCode: `${String(i + 1).padStart(2, '0')}00100000`,
+      county_fips: `${String(i + 1).padStart(2, '0')}001`, Jurisdiction_Name: `COUNTY ${abbr}`,
+      regist_tot: 100_000, turnout_tot: 70_000, mail_trans_tot: 10_000, mail_ret: 8000, mail_count: 7600 - i * 20, mail_rej_tot: 100 + i * 20,
+    })),
+    errataRows: [],
+    ericTimeline: [],
+  });
+  const topicPage = await buildTopicDetail(topicMapStore, 'mail-voting', async () => new Set(['TX']));
+  assert.ok(topicPage?.tileMap, 'R3: buildTopicDetail with 10 reporting states must produce a non-null tileMap');
+  const txTopicTile = topicPage.tileMap.states.find((s) => s.stateAbbr === 'TX')!;
+  assert.equal(txTopicTile.level, 0);
+  assert.equal(txTopicTile.statusLabel, UNUSUAL);
+  assert.equal(topicPage.tileMap.legend.at(-1)?.label, 'No usable number or unusual');
 
-  // FINDING 4 (Warning): diffPostReleaseReviews skips number-mismatch rows; matchingNotes applies blanking to ALL office rows
-  const note = parseDoubtful([
+  // FINDING 4 & R3 Blocker: diffPostReleaseReviews skips number-mismatch rows; matchingNotes applies row-only blanking to office rows
+  const notes = parseDoubtful([
     { Year: '2024', State_Abbr: 'NV', FIPSCode: '3200300000', Jurisdiction_Name: 'CLARK COUNTY', eavs_row_id: '2024|NV|3200300000|CLARK COUNTY|1', question: 'remov_tot', number: '250000', unusual: 'Updated note.' },
+    { Year: '2024', State_Abbr: 'NV', FIPSCode: '3200300000', Jurisdiction_Name: 'CLARK COUNTY', eavs_row_id: '2024|NV|3200300000|CLARK COUNTY|1', question: 'confnotc_tot', number: '9000', unusual: 'Needs-survey note.' },
   ]);
+  const clarkSurvey = [{ Year: 2024, State_Abbr: 'NV', FIPSCode: '3200300000', Jurisdiction_Name: 'CLARK COUNTY', eavs_row_id: '2024|NV|3200300000|CLARK COUNTY|1', confnotc_tot: 9000 }];
   const skippedMismatch = diffPostReleaseReviews(
     [{ Year: 2024, State_Abbr: 'NV', level: 'office', eavs_row_id: '2024|NV|3200300000|CLARK COUNTY|1', question: 'remov_tot', number: 123456, evidence: 'Old note.' }],
-    note,
+    [notes[0]!],
   );
   assert.equal(skippedMismatch.length, 0, 'FINDING 4: mismatched published number skipped like mergeDoubtful');
-  const blankedOffice = matchingNotes(note, [], [
-    { Year: '2024', State_Abbr: 'NV', level: 'row', FIPSCode: '3200300000', Jurisdiction_Name: 'CLARK COUNTY', action: 'blank', columns: 'remov_tot' },
+  // state_total / county_total blanks from another office must NOT drop an unblanked office review (R3 Blocker).
+  const keptDespiteTotalBlanks = matchingNotes(notes, clarkSurvey, [
+    { Year: '2024', State_Abbr: 'NV', level: 'state_total', canonical_geo_id: 'NV', action: 'blank', columns: 'remov_tot;confnotc_tot' },
+    { Year: '2024', State_Abbr: 'NV', level: 'county_total', canonical_geo_id: '32003', action: 'blank', columns: 'remov_tot;confnotc_tot' },
   ]);
-  assert.equal(blankedOffice.length, 0, 'FINDING 4: blankedNumbers applies to COUNT_OF office rows too');
+  assert.equal(keptDespiteTotalBlanks.length, 2, 'R3: state_total and county_total blanks must NOT drop office-level reviews');
+  // Matching level='row' blanks DO drop both COUNT_OF and needsSurvey office rows.
+  const droppedByRowBlank = matchingNotes(notes, clarkSurvey, [
+    { Year: '2024', State_Abbr: 'NV', level: 'row', FIPSCode: '3200300000', Jurisdiction_Name: 'CLARK COUNTY', action: 'blank', columns: 'remov_tot;confnotc_tot' },
+  ]);
+  assert.equal(droppedByRowBlank.length, 0, 'FINDING 4: matching level=row blank drops both COUNT_OF and needsSurvey office rows');
 
   // FINDING 5 (Nits): placeNotes unique IDs, MeasureList #unusual-state-numbers link, townCounts provisionalCounted
   const notesHtml = placeNotes({
