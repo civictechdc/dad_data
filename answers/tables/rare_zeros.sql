@@ -17,9 +17,9 @@ WITH sized AS (
   FROM sized GROUP BY question, "State_Abbr", "Year"
 )
 SELECT z.eavs_row_id, z.question, z."Year", z."State_Abbr", z.place_id, z.place_name,
-       'The office gave 0. Offices with ' || CASE WHEN z.step = 20 THEN 'more than ' || with_commas(CAST(power(2, 20) AS BIGINT))
+       'The office gave 0. Offices of similar size (' || CASE WHEN z.step = 20 THEN 'more than ' || with_commas(CAST(power(2, 20) AS BIGINT))
            ELSE with_commas(CAST(power(2, z.step) AS BIGINT)) || ' to ' || with_commas(CAST(power(2, z.step + 1) - 1 AS BIGINT)) END
-         || ' registered voters gave ' || with_commas(alike.answers) || ' answers to this question in all surveys, and only ' || CAST(alike.zeros AS VARCHAR)
+         || ' voters) gave ' || with_commas(alike.answers) || ' answers to this question in all surveys, and only ' || CAST(alike.zeros AS VARCHAR)
          || CASE WHEN alike.zeros = 1 THEN ' is 0. ' ELSE ' are 0. ' END || 'The 0 can be a real count or stand for no answer.' AS evidence
 FROM sized z
 JOIN alike ON alike.question = z.question AND alike.step = z.step

@@ -259,3 +259,135 @@ def test_clean_k11_tables_do_not_false_positive(tmp_path: Path) -> None:
     )
     pf_t, sz_t = _write_pq(tmp_path, "unrelated_tied_col.parquet", tbl_tied)
     assert audit_k11_small_cell_disclosure(pf_t, parquet_bytes=sz_t)[:2] == (True, "")
+
+
+def test_m12_wilson_ci_endpoints_do_not_false_positive_while_real_rate_leak_fails(
+    tmp_path: Path,
+) -> None:
+    # Clean disparity row with Wilson 95% CI endpoints that happen to sit near small fractions
+    # (e.g. 12 / 1000 has Wilson hi ~ 0.020901 which would trigger Farey if treated as k/d).
+    tbl_ci = pa.table(
+        {
+            "Year": [2024, 2024],
+            "State_Abbr": ["NC", "NC"],
+            "geo_level": ["state", "state"],
+            "geo_id": ["NC", "NC"],
+            "return_channel_scope": ["mail_only", "mail_only"],
+            "outcome_metric": ["rej_postal_late_rate", "rej_postal_late_rate"],
+            "race_group": ["white_nh", "black_nh"],
+            "is_k11_suppressed": [False, False],
+            "denominator_n": [1000, 1000],
+            "numerator_n": [12.0, 20.0],
+            "rate_est": [0.012, 0.02],
+            "rate_se_dual_bootstrap": [0.003443, 0.004427],
+            "rate_ci95_lo": [0.006873, 0.012976],
+            "rate_ci95_hi": [0.020874, 0.030715],
+            "disparity_ci95_lo_pp": [None, -0.3512],
+            "disparity_ci95_hi_pp": [None, 1.9876],
+        }
+    )
+    pf_ci, sz_ci = _write_pq(tmp_path, "wilson_ci_clean.parquet", tbl_ci)
+    ok, reason, detail = audit_k11_small_cell_disclosure(pf_ci, parquet_bytes=sz_ci)
+    assert ok and reason == "", (reason, detail)
+    assert detail["rate_cols_checked"] == 1
+
+    # Real leaky rate_est (3/703 without safe visible numerator/denom) MUST still fail.
+    tbl_bad_rate = pa.table(
+        {
+            "county": ["Hidden"],
+            "rate_est": [round(3 / 703, 6)],
+            "rate_ci95_lo": [0.001453],
+            "rate_ci95_hi": [0.012465],
+        }
+    )
+    pf_br, sz_br = _write_pq(tmp_path, "real_rate_leak.parquet", tbl_bad_rate)
+    ok_b, reason_b, _ = audit_k11_small_cell_disclosure(pf_br, parquet_bytes=sz_br)
+    assert not ok_b and reason_b == "rounded_rate_farey_leak_below_k11"
+
+
+def test_b1_shared_denom_and_b2a_cross_measure_leaks_rejected_by_audit(tmp_path: Path) -> None:
+    def _row(
+        geo_level: str,
+        geo_id: str,
+        metric: str,
+        race: str,
+        sup: bool,
+        den: int | None,
+        num: float | None,
+    ) -> dict[str, object]:
+        return {
+            "Year": 2024,
+            "election_type": "general",
+            "State_Abbr": "NC",
+            "geo_level": geo_level,
+            "geo_id": geo_id,
+            "return_channel_scope": "mail_only",
+            "outcome_metric": metric,
+            "race_group": race,
+            "estimator_method": "self_reported_exact",
+            "is_k11_suppressed": sup,
+            "denominator_n": den,
+            "numerator_n": num,
+        }
+
+    # B1 within-geo shared-denominator union: each individual metric has 2 hidden races
+    # (late: a+b, sig: a+c, env: a+d), passing single-metric checks, while the shared-denominator
+    # union leaves ONLY race A hidden!
+    b1_rows = [
+        _row("county", "37001", "rej_postal_late_rate", "a", True, None, None),
+        _row("county", "37001", "rej_signature_mismatch_rate", "a", True, None, None),
+        _row("county", "37001", "rej_objective_envelope_rate", "a", True, None, None),
+        _row("county", "37001", "rej_postal_late_rate", "b", True, None, None),
+        _row("county", "37001", "rej_signature_mismatch_rate", "b", False, 50, 0.0),
+        _row("county", "37001", "rej_objective_envelope_rate", "b", False, 50, 0.0),
+        _row("county", "37001", "rej_postal_late_rate", "c", False, 60, 0.0),
+        _row("county", "37001", "rej_signature_mismatch_rate", "c", True, None, None),
+        _row("county", "37001", "rej_objective_envelope_rate", "c", False, 60, 0.0),
+        _row("county", "37001", "rej_postal_late_rate", "d", False, 70, 0.0),
+        _row("county", "37001", "rej_signature_mismatch_rate", "d", False, 70, 0.0),
+        _row("county", "37001", "rej_objective_envelope_rate", "d", True, None, None),
+    ]
+    pf_b1, sz_b1 = _write_pq(tmp_path, "b1_shared_geo.parquet", pa.Table.from_pylist(b1_rows))
+    ok, reason, detail = audit_k11_small_cell_disclosure(pf_b1, parquet_bytes=sz_b1)
+    assert not ok and reason == "shared_denominator_single_group_disclosure"
+    assert detail == {"unsafe_geo_strata": 1}
+
+    # B2a returned vs arrival-date base differs by 4 (in 1..10).
+    b2a_arr = [
+        _row("state", "NC", "rej_postal_late_rate", "white_nh", False, 200, 20.0),
+        _row("state", "NC", "late_arrival_t3_t0_share", "white_nh", False, 196, 30.0),
+    ]
+    pf_a, sz_a = _write_pq(tmp_path, "b2a_arr.parquet", pa.Table.from_pylist(b2a_arr))
+    ok_a, reason_a, detail_a = audit_k11_small_cell_disclosure(pf_a, parquet_bytes=sz_a)
+    assert not ok_a and reason_a == "cross_measure_difference_below_k11"
+    assert detail_a == {"unsafe_cross_measure_cells": 1}
+
+    # B2a curable denominator minus cured minus envelope leaves 3 (in 1..10).
+    b2a_cure = [
+        _row("state", "NC", "cure_completion_rate", "white_nh", False, 35, 15.0),
+        _row("state", "NC", "rej_objective_envelope_rate", "white_nh", False, 200, 17.0),
+    ]
+    pf_c, sz_c = _write_pq(tmp_path, "b2a_cure.parquet", pa.Table.from_pylist(b2a_cure))
+    ok_c, reason_c, detail_c = audit_k11_small_cell_disclosure(pf_c, parquet_bytes=sz_c)
+    assert not ok_c and reason_c == "cross_measure_difference_below_k11"
+    assert detail_c == {"unsafe_cross_measure_cells": 1}
+
+    # HIGH-1: each individual metric has 2 hidden races (rej_*: a+b, late_arrival: b+c),
+    # while the 4-metric union {rej_*, late_arrival} leaves ONLY race B hidden!
+    h1_rows = [
+        _row("county", "37001", "rej_postal_late_rate", "a", True, None, None),
+        _row("county", "37001", "rej_signature_mismatch_rate", "a", True, None, None),
+        _row("county", "37001", "rej_objective_envelope_rate", "a", True, None, None),
+        _row("county", "37001", "late_arrival_t3_t0_share", "a", False, 50, 20.0),
+        _row("county", "37001", "rej_postal_late_rate", "b", True, None, None),
+        _row("county", "37001", "rej_signature_mismatch_rate", "b", True, None, None),
+        _row("county", "37001", "rej_objective_envelope_rate", "b", True, None, None),
+        _row("county", "37001", "late_arrival_t3_t0_share", "b", True, None, None),
+        _row("county", "37001", "rej_postal_late_rate", "c", False, 80, 0.0),
+        _row("county", "37001", "rej_signature_mismatch_rate", "c", False, 80, 0.0),
+        _row("county", "37001", "rej_objective_envelope_rate", "c", False, 80, 0.0),
+        _row("county", "37001", "late_arrival_t3_t0_share", "c", True, None, None),
+    ]
+    pf_h1, sz_h1 = _write_pq(tmp_path, "h1_arr_leak.parquet", pa.Table.from_pylist(h1_rows))
+    ok_h1, reason_h1, _ = audit_k11_small_cell_disclosure(pf_h1, parquet_bytes=sz_h1)
+    assert not ok_h1 and reason_h1 == "shared_denominator_single_group_disclosure"

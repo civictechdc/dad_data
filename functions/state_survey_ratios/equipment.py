@@ -50,6 +50,20 @@ def _compute_in_person_turnout(
     sent_ed = col_sentinel(sub, "turnout_ed", sentinels)
     sent_ev = col_sentinel(sub, "turnout_ev", sentinels)
     ed_na, ev_na = sent_ed.isin([-88.0, -77.0]), sent_ev.isin([-88.0, -77.0])
+    # Guard against material_blank withholding an entire state-year column: if a sibling column is
+    # all-NULL for a state-year while non-sentinel offices have the other mode, do not fire the
+    # -88/-77 fallback on a withheld state-year.
+    gcols = group_cols_for(sub)
+    if gcols and all(c in sub.columns for c in gcols):
+        gkeys = [sub[c] for c in gcols]
+        ed_withheld = ed.isna().groupby(gkeys, dropna=False).transform("all") & (
+            ev.notna() & sent_ed.isna()
+        ).groupby(gkeys, dropna=False).transform("any")
+        ev_withheld = ev.isna().groupby(gkeys, dropna=False).transform("all") & (
+            ed.notna() & sent_ev.isna()
+        ).groupby(gkeys, dropna=False).transform("any")
+        ed_na = ed_na & ~ed_withheld
+        ev_na = ev_na & ~ev_withheld
     out = (
         pd.Series(np.nan, index=sub.index, dtype="float64")
         .mask(ed.notna() & ev.notna(), ed + ev)

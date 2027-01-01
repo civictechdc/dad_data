@@ -8,7 +8,7 @@ import { evidenceSignal, plainEvidence, possibleExplanations, type Corroboration
 import { COUNT_OF, label, SITE_QUESTIONS, type Row } from './changed-numbers.js';
 import { loadDoubtful, mergeDoubtful } from './doubtful-numbers.js';
 import { loadPostReleaseReviewKeys, postReleaseCellKey, postReleaseMeta } from './post-release-reviews.js';
-import { qualifyUnusualMeasure } from './site-integrity.js';
+import { qualifyUnusualMeasure, REPEATS_LEFT_OUT } from './site-integrity.js';
 import { surveyColumnWords } from './errata-text.js';
 import { capitalize } from './narrative.js';
 import { comparedFiles } from './compared.js';
@@ -180,9 +180,17 @@ export async function placesWithUnusual(store: CoreStore, level: 'county' | 'sta
 
 const RATE_UNITS: ReadonlySet<string> = new Set(['percent', 'per1k']);
 
-/** The sentence of a page's summary about measures that stay visible below without an extreme badge (Decision A2). */
+/** The sentences of a page's summary about measures that stay visible below without an extreme badge (Decision A2), or stand out by repeated ballots alone. */
 export function notInSummary(measures: StateMeasureCompare[], stoodOut: ReadonlySet<string>): string {
-  const picked = measures.filter((m) => stoodOut.has(m.key));
+  return [
+    sayUnusual(measures.filter((m) => stoodOut.has(m.key))),
+    measures.some((m) => m.onlyByRepeats && (m.status === 'higher' || m.status === 'lower') && !stoodOut.has(m.key) && !m.usesUnusual)
+      ? REPEATS_LEFT_OUT
+      : '',
+  ].filter(Boolean).join(' ');
+}
+
+function sayUnusual(picked: StateMeasureCompare[]): string {
   if (!picked.length) return '';
   const isRate = (m: StateMeasureCompare) => RATE_UNITS.has(MEASURE_SPECS[m.key]?.unit ?? m.unit);
   const rates = picked.filter(isRate).map(inSentence);

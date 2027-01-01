@@ -9,8 +9,8 @@ WITH counties AS (
   FROM county_deaths d
   LEFT JOIN county_moves m ON m."Year" = d."Year" AND m.county_fips = d.county_fips
   LEFT JOIN bridge_county_2020_2022 b ON b.county_fips_2020 = d.county_fips
-  -- Older years only serve to check the voters taken off the list because they died.
-  WHERE d."Year" >= 2018
+  -- Older years and odd years only serve to check the voters taken off the list because they died.
+  WHERE d."Year" >= 2018 AND d."Year" % 2 = 0
   GROUP BY d."Year", coalesce(b.county_fips_2022, d.county_fips)
 ), counted AS (
   SELECT c."Year", c.county_fips_2022, c.share_who_left * v.cvap_5yr_est AS moved, c.died, v.cvap_5yr_est AS voters

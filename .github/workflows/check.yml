@@ -122,7 +122,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: out/data
-          key: survey-tables-${{ hashFiles('sources/**', 'shared/**', 'functions/**', 'answers/assets/**', 'read.py', 'publish_gates.py', 'project.ddk.json', 'limits.json', 'uv.lock', '.github/actions/docspec/action.yml') }}
+          key: survey-tables-${{ hashFiles('sources/**', 'shared/**', 'functions/**', 'answers/assets/**', 'read.py', 'read_http.py', 'publish_gates.py', 'project.ddk.json', 'limits.json', 'uv.lock', '.github/actions/docspec/action.yml') }}
       - if: steps.survey.outputs.cache-hit != 'true'
         run: uv run ddk run project.ddk.json timeseries eavs_geo_bridge survey_missing_answers --output out --docspec "$HOME/.cargo/bin/docspec" --limits limits.json
       - name: Build public answer tables

@@ -85,7 +85,7 @@ def test_maine_overrides_reach_offices_equipment_and_language_matches() -> None:
     """)
     numbers = answers.expand("{each number in timeseries: 100.0 AS $c}")
     con.execute(
-        f"CREATE TABLE jurisdictions AS SELECT *, NULL::VARCHAR AS wrong_row, {numbers} FROM eavs_geo_bridge"
+        f"CREATE TABLE jurisdictions AS SELECT *, NULL::VARCHAR AS wrong_row, false AS registration_conflict, {numbers} FROM eavs_geo_bridge"
     )
     add_functions(
         con,

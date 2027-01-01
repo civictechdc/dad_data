@@ -8,7 +8,7 @@
 ## Mental Model
 
 `ddk run` orchestrates source ingestion from `project.ddk.json` (`308L`, `282` artifacts) and invokes `read.py` to download raw files and emit plain-text Arrow tables.
-`read.py` (`1,379L`, with HTTP/TLS/robots seam carved into `read_http.py`, `203L`) **changes zero data values**: all cleaning, casting, and normalization live in SQL inside each source contract (`sources/*.json`, `267` total: `206` non-survey / `61` survey; `227` non-survey files + `114` `survey_*` files = `341` total).
+`read.py` (`1,378L`, with HTTP/TLS/robots seam carved into `read_http.py`, `208L`) **changes zero data values**: all cleaning, casting, and normalization live in SQL inside each source contract (`sources/*.json`, `267` total: `206` non-survey / `61` survey; `227` non-survey files + `114` `survey_*` files = `341` total).
 Four big formats stream incrementally out of ZIP/gzip archives via `read.py:STREAMED`; all other formats dispatch through `read.py:READERS`.
 Privacy and XML-bomb guards fail closed before values leave `read.py`: `read.py:PRIVATE` stops on voter-identifying columns and `read.py:XML_FORBIDDEN` rejects DTD/entity declarations.
 Custom table functions live in `functions/` (`60` function subdirs + shared `functions/_eavs_core/` helper package); **`0` `eavs` imports remain anywhere in `dad_data`** and `pyproject.toml` dropped the `eavs` pin (`data-design-kit` pinned at `a941c7dd`; MIT-derived attributions stay in `LICENSES/eavs_clc-MIT.txt`).
@@ -16,7 +16,7 @@ Shared SQL/metadata fragments live in `shared/` (`29` files), `limits.json` caps
 
 ## Architecture & Key Anchors
 
-- `read_http.py` (203L, re-exported by `read.py`) — OS-trust `truststore` TLS verification (`_tls_context`, failing closed on `verify=False` / disabled hostname or cert checks), per-host `Protego` `robots.txt` gating (`site_rules`, `refuse_closed`, `_SITE_HOST_LOCKS`), polite HTTP/R2 client factories (`_http_client`, `_r2_http_client`), and response safety (`checked_response`, `refuse_html_stub`, `HTML_STUB`).
+- `read_http.py` (208L, re-exported by `read.py`) — OS-trust `truststore` TLS verification (`_tls_context`, failing closed on `verify=False` / disabled hostname or cert checks), per-host `Protego` `robots.txt` gating (`site_rules`, `refuse_closed`, `_SITE_HOST_LOCKS`), polite HTTP/R2 client factories (`_http_client`, `_r2_http_client`), and response safety (`checked_response`, `refuse_html_stub`, `HTML_STUB`).
 - `read.py:READERS` — format dispatch table (15 formats: `csv`, `cast_choices`, `cast_votes`, `excel`, `fixed`, `html`, `json`/`socrata`/`usaspending`/`arcgis`/`jsonapi`, `parquet`, `pdf`, `ranked_votes`, `xml`).
 - `read.py:STREAMED` — formats unpacked incrementally (`csv`, `cast_choices`, `cast_votes`, `fixed`) to bound peak RAM.
 - `read.py:PRIVATE` & `read.py:refuse_private_file` — case-insensitive voter-PII guard (allows aggregate year columns such as `births2020`); `refuse_private_file` centrally normalizes headers/keys via `column_name()` across every reader, including `cast_votes` (contest titles too), `cast_choices` (the whole header), JSON:API answers, and `ranked_votes` (recursively screening `CvrExport_*.json`, including top-level keys, `Original`/`Modified` even when inactive, `Marks`, and nested dicts). `read.py:_observed_keys` follows JSON to any depth and raises if it can't. `read.py:read_xml` screens attribute names in the whole file but element names only inside the rows it reads: IRS 990 files name an `SSN` element elsewhere, so screening every element would stop those sources.
@@ -78,7 +78,7 @@ Shared SQL/metadata fragments live in `shared/` (`29` files), `limits.json` caps
 
 ## Refactor Backlog
 
-- **God-file seam extraction (`tk` `seicdd-w1e8`):** `read.py` (`1,379L`, down after carving `read_http.py`, `203L`) still mixes R2 mirror fetching, archive streaming, format readers, and privacy guards — continue no-growth ratchet and split along those seams by coordinating `answers_receipts.py:recipe()` and `.github/workflows/survey.yml`.
+- **God-file seam extraction (`tk` `seicdd-w1e8`):** `read.py` (`1,378L`, down after carving `read_http.py`, `208L`) still mixes R2 mirror fetching, archive streaming, format readers, and privacy guards — continue no-growth ratchet and split along those seams by coordinating `answers_receipts.py:recipe()` and `.github/workflows/survey.yml`.
 - **Wave 4C staged mirror uploads (`serc3dd-7x9s`, `dd-3pnb`, `dd-bn95`, `dd-vcjs`, `dd-gi9y`):** Upload the `28` locally staged Wave 2/3 mirrors (`6.88 MiB`) to `r2://dad-spicygov-raw/raw/dad_data_mirrors/` under explicit authorization, then verify full `ddk run` parity.
 - **Tier-2 federal companions (`dd-qf60`):** Acquire DOJ CRT Voting Section cases/consent decrees, EAC HAVA grants/expenditures, PRC `N2024-1`/ACD, USPS `IMb` reports, full 2017/2022 ALFIN Census of Governments, and longitudinal `cisa-dotgov` delta.
 - **ERIC timeline unification (with `expert-site`) & deferred `dd-wy4b`:** Reconcile `functions/eric_membership/eric_membership_timeline.csv` (`MN` `2014-08-01`) vs `site/src/data/eric_membership_timeline.csv` (`MN` `2014-09-01`), and keep `dd-wy4b` (House 101st–107th term dates) deferred pending Mike's PR-scope choice (`15`-edit vs `52`-edit) + pre-PR `STATUS.md:11` sanitization.

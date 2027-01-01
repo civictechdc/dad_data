@@ -251,7 +251,7 @@
     "State administrative mail rejection rate (rejected / returned, fallback sent).": "Share of mail ballots rejected, from the state's own reports, from 0 to 1. Out of those returned or, where the state doesn't give that, those sent.",
     "State administrative cure success rate (cured / (cured + rejected)).": "Share of the mail ballots with a mistake that were fixed, from the state's own reports, from 0 to 1.",
     "Source identifier for attached state administrative mail detail (e.g., ca_votecal).": "Which state report the numbers come from, such as \"wa_sos\" for Washington's Secretary of State.",
-    "State administrative mail-ballot reporting channel/pipeline scope code.": "Which ballots the state's report counts, such as only mail ballots or also those of voters in the military or abroad (\"mail_incl_uocava\").",
+    "State administrative mail-ballot reporting channel/pipeline scope code.": "Which ballots the state's report counts, such as domestic mail ballots (\"domestic_mail\" or \"ga_absentee_domestic\") or combined mail and drop-box ballots.",
     "True when state administrative mail-ballot funnel components violate conservation bounds.": "Whether the state's own numbers don't fit together, such as more ballots counted than returned.",
     "True iff a state administrative mail source matched AND at least one numeric mail detail column is non-null.": "Whether there are numbers from the state's own reports.",
     "USPS Service Performance Measurement on-time delivery rate (percentage points [0, 100]).": "Percent of first-class mail delivered on time, from the Postal Service's delivery scores.",

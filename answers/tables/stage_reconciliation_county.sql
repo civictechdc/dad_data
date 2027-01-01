@@ -119,11 +119,16 @@ SELECT *,
                    OR enr_vs_eavs_turnout_ratio NOT BETWEEN 0.95 AND 1.05
                    OR enr_vs_cvr_all_contests_ratio NOT BETWEEN 0.95 AND 1.05)
                    THEN 'statutory_privacy_noise_present' ELSE 'enr_multi_contest_unguarded' END
-            WHEN enr_vs_cvr_top_ratio NOT BETWEEN 0.95 AND 1.05
-              OR enr_vs_eavs_turnout_ratio NOT BETWEEN 0.95 AND 1.05
-              OR enr_vs_cvr_all_contests_ratio NOT BETWEEN 0.95 AND 1.05
+            WHEN enr_vs_cvr_top_ratio > 1.05
+              OR enr_vs_eavs_turnout_ratio > 1.05
+              OR enr_vs_cvr_all_contests_ratio > 1.05
             THEN CASE WHEN "State_Abbr" = 'NC' THEN 'statutory_privacy_noise_present'
-                      ELSE 'mismatch_gt_5pct' END
+                      ELSE 'overcount_gt_5pct' END
+            WHEN enr_vs_cvr_top_ratio < 0.95
+              OR enr_vs_eavs_turnout_ratio < 0.95
+              OR enr_vs_cvr_all_contests_ratio < 0.95
+            THEN CASE WHEN "State_Abbr" = 'NC' THEN 'statutory_privacy_noise_present'
+                      ELSE 'rolloff_or_shortfall_gt_5pct' END
             WHEN coalesce(enr_vs_cvr_top_ratio, enr_vs_eavs_turnout_ratio, enr_vs_cvr_all_contests_ratio)
                  IS NOT NULL THEN 'matched_within_5pct'
             ELSE 'no_comparable_counts'

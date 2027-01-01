@@ -61,6 +61,7 @@ def _run(
             "unless",
             "share",
             "few_answered",
+            "material_blank",
             "budget_tier",
             "budget_rank",
             "mostly_zero",
@@ -115,13 +116,22 @@ def _budgets() -> dict[str, pa.Table]:
     )
     counties = {"06081": "CA", "37001": "NC", "37003": "NC", "37005": "NC", "36001": "NY"}
     inputs["dim_county_2022"] = _rows("county_fips_2022 county_name", [(f, f) for f in counties])
-    inputs["county_rows"] = _rows(
-        "Year State_Abbr county_fips_2022 regist_tot_jump_flag voters regist_actv turnout_tot",
+    inputs["county_rows"] = pa.Table.from_pylist(
         [
-            (y, st, f, False, 1100.0, 1000.0, 800.0)
+            {
+                "Year": y,
+                "State_Abbr": st,
+                "county_fips_2022": f,
+                "regist_tot_jump_flag": False,
+                "voters": 1100.0,
+                "regist_actv": 1000.0,
+                "turnout_tot": 800.0,
+                "wrong_answer": None,
+            }
             for f, st in counties.items()
             for y in range(2014, 2021, 2)
         ],
+        schema=inputs["county_rows"].schema,
     )
     study, audits = [], []
     for fips, state in counties.items():
@@ -352,10 +362,10 @@ def test_official_ballots_require_every_office_after_blanking(engine: str, tmp_p
     # Supply the post-blanking rows directly. The small office accounts for only 5% of voters.
     columns = (
         "Year State_Abbr county_fips_2022 voters regist_tot turnout_tot regist_actv "
-        "filed_no_ballots filed_no_voters wrong_state drenovvpat_use epb_use"
+        "filed_no_ballots filed_no_voters wrong_state wrong_state_answer drenovvpat_use epb_use"
     )
     offices = [
-        (y, "AL", f, n, n, votes, n, False, False, "^other$", 1.0, 1.0)
+        (y, "AL", f, n, n, votes, n, False, False, "^other$", "^other$", 1.0, 1.0)
         for y in (2020, 2022, 2024)
         for f, n, votes in [("01001", 950.0, 570.0), ("01003", 50.0, 20.0)]
     ]

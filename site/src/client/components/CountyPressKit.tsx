@@ -19,6 +19,7 @@ import {
   type VendorPaymentInputRow,
 } from '../../server/county-press-kit';
 import { countyPath, statePath } from '../../places';
+import { isWithinState } from '../../within-state';
 import { useArrowKeys } from '../arrow-keys';
 import { SortableTable } from './SortableTable';
 import { useCopy } from '../use-copy';
@@ -286,7 +287,7 @@ export function CountyPressKitDrawer({ input, defaultOpen = false }: CountyPress
                     <th scope="col">Value</th>
                     <th scope="col">Count (out of total)</th>
                     <th scope="col">95% margin (Wilson)</th>
-                    <th scope="col">Typical similar county</th>
+                    <th scope="col">Typical peer</th>
                     <th scope="col">Filing status</th>
                     <th scope="col">Source table and SHA-256</th>
                   </tr>
@@ -298,7 +299,12 @@ export function CountyPressKitDrawer({ input, defaultOpen = false }: CountyPress
                       <td className="font-mono-data">{m.formattedValue}</td>
                       <td className="font-mono-data">{m.exactFraction}</td>
                       <td className="font-mono-data">{m.formattedWilsonCI ?? '—'}</td>
-                      <td className="font-mono-data">{m.formattedPeerMedian}</td>
+                      <td className="font-mono-data">
+                        {m.formattedPeerMedian}
+                        {isWithinState(m.key) && m.formattedPeerMedian !== 'Too few to compare' && (
+                          <span className="block text-[11px] font-sans text-[var(--ink-muted)]">in state</span>
+                        )}
+                      </td>
                       <td>
                         {m.filingStatus}
                         {m.coverageNote && <p className="m-0 mt-1 whitespace-normal">{m.coverageNote}</p>}

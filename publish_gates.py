@@ -16,7 +16,10 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from answers_io import file_sha256
-from tools.r2_silver_intake.r2_silver_intake.k11_strata import check_grouped_disclosure
+from tools.r2_silver_intake.r2_silver_intake.k11_strata import (
+    check_birdie_sibling_nc_race,
+    check_grouped_disclosure,
+)
 
 SURVEY_FILE_TABLE = "survey_filed"
 # The survey tables to publish. `ddk run` makes all of them from the government's file.
@@ -100,16 +103,34 @@ def tested_release(rehearsal: Path, *, pointer_key: str = _DEFAULT_POINTER_KEY) 
         ) from None
 
 
+K11_GATED_TABLES: tuple[tuple[str, bool], ...] = (
+    ("mail_lifecycle_birdie_disparities_k11", True),
+    ("nc_mail_arrival_county_race_k11", False),
+    ("sentinel_voter_churn_k11", False),
+)
+
+
 def check_mail_disparities(
     tables: list[dict], replacements: dict[str, Path], read: Callable[[str], bytes]
 ) -> None:
-    """Check the candidate, including an unchanged external table, before any upload."""
-    name = "mail_lifecycle_birdie_disparities_k11"
-    alias = name.replace("_", "-")
+    """Verify carried-forward and new k>=11 tables pass all privacy gates before upload.
+
+    Checks ``mail_lifecycle_birdie_disparities_k11`` (full disparity contract + B1/B2a/white-ref/
+    opaque-reason/margin checks) as well as ``nc_mail_arrival_county_race_k11`` and
+    ``sentinel_voter_churn_k11`` when present in the candidate or rollback manifest.
+    """
+    gated = {
+        key: (name, require_disparities)
+        for name, require_disparities in K11_GATED_TABLES
+        for key in (name, name.replace("_", "-"))
+    }
+    loaded_bytes: dict[str, bytes] = {}
     for table in tables:
         # Rollback reads the verified manifest, which identifies tables by catalog name.
-        if table.get("contract_object") != name and table.get("table_name") != alias:
+        match = gated.get(table.get("contract_object")) or gated.get(table.get("table_name"))
+        if match is None:
             continue
+        name, require_disparities = match
         if len(table["members"]) != 1:
             raise SystemExit(f"{name} needs one complete file to check all race groups.")
         [member] = table["members"]
@@ -118,12 +139,64 @@ def check_mail_disparities(
         if hashlib.sha256(data).hexdigest() != member["sha256"]:
             raise SystemExit(f"{name} digest differs from the candidate release.")
         with pq.ParquetFile(pa.BufferReader(data)) as pf:
-            ok, reason, detail = check_grouped_disclosure(pf, require_disparities=True)
+            ok, reason, detail = check_grouped_disclosure(
+                pf, require_disparities=require_disparities
+            )
         if not ok:
             raise SystemExit(
-                f"{name} failed {reason} {detail}. Rebuild the disparity file with "
-                "sparse strata withheld before publishing."
+                f"{name} failed {reason} {detail}. Rebuild {name} with "
+                "all k>=11 privacy gates satisfied before publishing."
             )
+        loaded_bytes[name] = data
+
+    funnel_names = {"mail_lifecycle_funnel_7state", "mail-lifecycle-funnel-7state"}
+    birdie_raw = loaded_bytes.get("mail_lifecycle_birdie_disparities_k11")
+    nc_race_raw = loaded_bytes.get("nc_mail_arrival_county_race_k11")
+    if birdie_raw is not None:
+        funnel_raw: bytes | None = None
+        for table in tables:
+            if (
+                table.get("contract_object") in funnel_names
+                or table.get("table_name") in funnel_names
+            ):
+                if len(table["members"]) != 1:
+                    raise SystemExit(
+                        "mail_lifecycle_funnel_7state needs one complete file to verify "
+                        "cross-table k>=11 privacy."
+                    )
+                [f_member] = table["members"]
+                f_key = f_member["remote_key"]
+                f_bytes = replacements[f_key].read_bytes() if f_key in replacements else read(f_key)
+                if hashlib.sha256(f_bytes).hexdigest() != f_member["sha256"]:
+                    raise SystemExit(
+                        "mail_lifecycle_funnel_7state digest differs from the candidate release."
+                    )
+                funnel_raw = f_bytes
+                break
+        if nc_race_raw is not None or funnel_raw is not None:
+            with pq.ParquetFile(pa.BufferReader(birdie_raw)) as birdie_pf:
+                nc_race_pf = (
+                    pq.ParquetFile(pa.BufferReader(nc_race_raw))
+                    if nc_race_raw is not None
+                    else None
+                )
+                funnel_pf = (
+                    pq.ParquetFile(pa.BufferReader(funnel_raw)) if funnel_raw is not None else None
+                )
+                try:
+                    ok, reason, detail = check_birdie_sibling_nc_race(
+                        birdie_pf, nc_race_pf, funnel_pf=funnel_pf
+                    )
+                finally:
+                    if nc_race_pf is not None:
+                        nc_race_pf.close()
+                    if funnel_pf is not None:
+                        funnel_pf.close()
+            if not ok:
+                raise SystemExit(
+                    f"mail_lifecycle_birdie_disparities_k11 failed {reason} {detail} against "
+                    "sibling NC mail tables. Rebuild with --sibling-nc-race before publishing."
+                )
 
 
 def survey_inputs_digest(survey_sha: str, root: Path | None = None) -> str:
