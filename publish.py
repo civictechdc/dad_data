@@ -1,7 +1,7 @@
 """Publish the tables built here to the live catalog, next to the tables it already has.
 
     uv run python publish.py                  # build the release in out/release, change nothing online
-    uv run python publish.py --publish        # upload it and make it live
+    uv run python publish.py --publish        # upload it and make it live, once the website's tests passed on it
     uv run python publish.py --restore ID     # make an earlier release live again
 
 A release is the live catalog with the tables in `out/answers` put in their place. Every other
@@ -26,7 +26,8 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from hashlib import sha256
 import json
 import os
@@ -110,12 +111,14 @@ from publish_catalog import (
 )
 from publish_changes import EXPECTED, GROUPS, old_sources, unexpected_changes
 from publish_gates import (
+    REHEARSED,
     ROW_GROUP_RULES,
     SCHEMA_COLUMN_RULES,
     SURVEY_TABLES,
     VALUE_RULES,
     check_mail_disparities,
     check_survey_freshness,
+    tested_release,
     validate_acceptance_caps,
 )
 from publisher_discovery import check_disclosure
@@ -374,6 +377,8 @@ class PublishInputs:
     settings: dict = field(default_factory=lambda: SETTINGS)
     contracts: tuple[str, ...] = tuple(CONTRACTS)
     check_rows: Callable[[Path], list[str]] = wrong_rows
+    observed_at: str | None = None  # the time goes into the release's number
+    release_id: str | None = None  # the only release that may go out, if given
 
 
 _UNFINISHED = (
@@ -536,6 +541,12 @@ def publish_copies(
             peer_catalogs=peers,
             synthesize_iceberg=False,
             verify_schema_parity=False,  # verified locally below before uploading any Parquet to R2
+            observed_at=inputs.observed_at,
+        )
+    if inputs.release_id and bundle.release_id != inputs.release_id:
+        sys.exit(
+            f"Nothing was published. The website's tests passed on release {inputs.release_id}, "
+            f"but this is {bundle.release_id}. Something has changed since, so rehearse and test again."
         )
     tables_by_key = {
         member["remote_key"]: table
@@ -595,6 +606,24 @@ def restore(storage: ObjectStoragePort, release_id: str) -> None:
     print(f"Release {release_id} is live again.")
 
 
+def rehearse(
+    storage: Rehearsal,
+    folder: Path,
+    output: Path,
+    carried: Iterable[Path] = (),
+    *,
+    inputs: PublishInputs = PublishInputs(),
+) -> None:
+    """Publish to a folder here and go back. Then leave the new release there, with its number and time."""
+    inputs = replace(inputs, observed_at=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    before = publish(storage, folder, output, carried, inputs=inputs)
+    new = storage.get_bytes(POINTER)
+    restore(storage, before)
+    storage._resolve(POINTER).write_bytes(new)
+    note = {"release_id": json.loads(new)["release_id"], "observed_at": inputs.observed_at}
+    storage._resolve(REHEARSED).write_text(json.dumps(note), encoding="utf-8")
+
+
 def with_survey_tables(given: Iterable[Path], data: Path = ROOT / _SURVEY_DIR) -> list[Path]:
     """The files given, and each survey table that `ddk run` left in `data`.
 
@@ -621,20 +650,17 @@ def main() -> None:
     action.add_argument("--restore", metavar="RELEASE")
     args = parser.parse_args()
     carried = with_survey_tables(args.replace)
+    rehearsal = ROOT / "out" / "rehearsal"
     if args.restore:
         restore(live_storage(), args.restore)
     elif args.publish:
-        publish(live_storage(), args.folder, ROOT / "out" / "release", carried)
+        inputs = PublishInputs(**tested_release(rehearsal))
+        publish(live_storage(), args.folder, ROOT / "out" / "release", carried, inputs=inputs)
     else:
-        rehearsal = ROOT / "out" / "rehearsal"
         shutil.rmtree(rehearsal, ignore_errors=True)
-        storage = Rehearsal(rehearsal)
-        before = publish(storage, args.folder, ROOT / "out" / "release", carried)
-        new = storage.get_bytes(POINTER)
-        restore(storage, before)
-        storage._resolve(POINTER).write_bytes(new)
+        rehearse(Rehearsal(rehearsal), args.folder, ROOT / "out" / "release", carried)
         print(f"Rehearsal only. Nothing online changed; the release is in {rehearsal}.")
-        print("Test the website with it before you publish: npm --prefix site run test:release")
+        print("Before you publish, test the website with it: npm --prefix site run test:release")
 
 
 if __name__ == "__main__":

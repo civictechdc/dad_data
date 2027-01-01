@@ -2,17 +2,21 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 
+from ddk.platform import ObjectStoragePort
 from ddk.publication import RemoteDestination
 import pytest
 from test_publish_cas import stage_release
 
 import publish
+import publish_gates
 
 
 def test_default_destination_comes_from_catalog_without_rehearsal_bucket() -> None:
@@ -133,3 +137,62 @@ def test_rehearsal_bundle_uses_catalog_owned_prefix_and_leaves_origin_untouched(
     assert {
         path: path.read_bytes() for path in storage.online.root.rglob("*") if path.is_file()
     } == origin_before
+
+
+def test_only_the_rehearsed_release_goes_live(tmp_path: Path) -> None:
+    storage, built, inputs = stage_release(tmp_path)
+    live, output = storage.online, tmp_path / "out"
+
+    def say(text: str) -> None:
+        wording = json.loads((publish.ROOT / "wording.json").read_text())
+        wording["dim_state"]["limitations"] = [text]
+        (tmp_path / "wording.json").write_text(json.dumps(wording))
+
+    def release_id(store: ObjectStoragePort) -> str:
+        return json.loads(store.get_bytes(publish.POINTER))["release_id"]
+
+    publish.publish(live, built, output, inputs=inputs)
+    first = release_id(live)
+    say("It has 56 rows.")
+    publish.rehearse(storage, built, output, inputs=inputs)
+    shutil.copy(storage.root / "rehearsed.json", storage.root / "tested.json")
+    tested = publish_gates.tested_release(storage.root)
+    assert release_id(live) == first != tested["release_id"] == release_id(storage)
+
+    def go_live(**changes: str) -> None:
+        publish.publish(live, built, output, inputs=replace(inputs, **(tested | changes)))
+
+    online = {path for path in live.root.rglob("*") if path.is_file()}
+    with pytest.raises(SystemExit, match="rehearse and test again"):
+        go_live(observed_at="2001-01-01T00:00:00Z")
+    say("Nobody tested this text.")
+    with pytest.raises(SystemExit, match="rehearse and test again"):
+        go_live()
+    assert {path for path in live.root.rglob("*") if path.is_file()} == online
+    say("It has 56 rows.")
+    go_live()
+    assert release_id(live) == tested["release_id"]
+
+
+@pytest.mark.parametrize("note", [None, "", "[]", '{"release_id": "a"}'])
+def test_nothing_goes_live_before_the_website_is_tested(tmp_path: Path, note: str | None) -> None:
+    (tmp_path / "rehearsed.json").write_text('{"release_id": "a", "observed_at": "b"}')
+    if note is not None:
+        (tmp_path / "tested.json").write_text(note)
+    with pytest.raises(SystemExit, match="test:release"):
+        publish_gates.tested_release(tmp_path)
+
+
+@pytest.mark.parametrize("passed", [True, False])
+def test_the_note_appears_only_when_the_website_tests_pass(tmp_path: Path, passed: bool) -> None:
+    scripts = json.loads((publish.ROOT / "site" / "package.json").read_text())["scripts"]
+    npm, folder = tmp_path / "bin" / "npm", tmp_path / "a folder"
+    npm.parent.mkdir()
+    npm.write_text(f'#!/bin/sh\n[ "$*" = "run test:live" ] && exit {0 if passed else 1}\nexit 2\n')
+    npm.chmod(0o755)
+    folder.mkdir()
+    (folder / "rehearsed.json").write_text("this release")
+    env = {"PATH": f"{npm.parent}:{os.environ['PATH']}", "DAD_REHEARSAL_DIR": str(folder)}
+    run = subprocess.run(["sh", "-c", scripts["test:release"]], env=env, check=False)
+    assert run.returncode == (0 if passed else 1)
+    assert (folder / "tested.json").is_file() == passed

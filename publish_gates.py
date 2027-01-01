@@ -17,6 +17,20 @@ from tools.r2_silver_intake.r2_silver_intake.k11_strata import check_grouped_dis
 SURVEY_FILE_TABLE = "survey_filed"
 # The survey tables to publish. `ddk run` makes all of them from the government's file.
 SURVEY_TABLES = ("timeseries", "eavs_geo_bridge", "survey_changed_values", "survey_changed_words")
+# `publish.py` leaves the first beside a rehearsed release. `test:release` copies it to the second once the tests pass.
+REHEARSED, TESTED = "rehearsed.json", "tested.json"
+
+
+def tested_release(rehearsal: Path) -> dict[str, str]:
+    """The number and time of the rehearsed release that the website's tests passed on."""
+    try:
+        note = json.loads((rehearsal / TESTED).read_text(encoding="utf-8"))
+        return {"release_id": note["release_id"], "observed_at": note["observed_at"]}
+    except (OSError, ValueError, KeyError, TypeError):
+        raise SystemExit(
+            f"Nothing was published. The website's tests haven't passed on the release in {rehearsal}. "
+            "Run publish.py, then npm --prefix site run test:release."
+        ) from None
 
 
 def check_mail_disparities(
