@@ -100,9 +100,9 @@ const zeros = (year: number) => `The federal survey file for ${year} has a 0 in 
 const LISTS: ChangeList[] = ['survey-changed-values', 'survey-unanswered-numbers', 'survey-inconsistent-numbers'];
 const PROBLEMS: Record<string, (year: number, ctx?: { name?: string; officeCount?: number }) => string> = {
   whole_state: (year, ctx) =>
-    ctx?.officeCount && ctx.name
-      ? `All ${ctx.officeCount.toLocaleString('en-US')} ${ctx.name} offices have 0 for this item in the ${year} federal survey. We treated those zeros as missing rather than zero.`
-      : `Every reporting office in the state has 0 for this item in the ${year} federal survey. We treated those zeros as missing rather than zero.`,
+    ctx?.name
+      ? `Reported offices in ${ctx.name} have 0 for this item in the ${year} federal survey.`
+      : `Every reporting office in the state has 0 for this item in the ${year} federal survey.`,
   parts_above_zero: zeros,
   other_numbers: zeros,
   above_total: (year) => `The federal survey file for ${year} has reasons for taking voters off the list that add up to more than everyone taken off.`,
@@ -221,8 +221,12 @@ function ofTotals(store: CoreStore, changes: Changes, offices: readonly Office[]
   });
   if (!numbers.length) return null;
   const places = LISTS.flatMap((table) => [...behind[table]].flatMap((o) => pages.get(o) ?? []));
+  const wholeStateOnly = reasons.length > 0 && reasons.every((r) => r === 'whole_state');
+  const note = wholeStateOnly
+    ? `${problems(reasons, offices[0]!.year, { name, officeCount: offices.length })} We treated those zeros as missing rather than zero, which changes ${numbers.length === 1 ? 'this total' : 'these totals'}.`
+    : `${problems(reasons, offices[0]!.year, { name, officeCount: offices.length })} ${didWith(behind, name)}, which changes ${numbers.length === 1 ? 'this total' : 'these totals'}.`;
   return {
-    note: `${problems(reasons, offices[0]!.year, { name, officeCount: offices.length })} ${didWith(behind, name)}, which changes ${numbers.length === 1 ? 'this total' : 'these totals'}.`,
+    note,
     numbers,
     reasons: [],
     places: together(places),

@@ -111,13 +111,15 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
     {
       name: UNUSUAL,
       table: 'survey-unusual-numbers',
-      body: "The number is at least 5 times above or below what the office usually reports, and far outside all its other surveys, but nothing we found proves it wrong. It can be real: a new law, a one-time cleanup of the voter list, or the 2020 pandemic. We say so on the place's page, and keep the number as reported. If another answer of the office doesn't fit such a number either, the page names that answer too. Some parts that are above their own total get this label too, where we can't tell which of the two is wrong. We also read some numbers one by one. Where we couldn't tell which of two answers is wrong, the label stands with what we compared. A number also gets this label if the state's own file has a very different count of mail ballots, or if the office itself called it an estimate. So does a 0 if the office gave at least 20 in the surveys before and after, or if at most one in a hundred offices with about as many voters gave 0. A state's total gets it if it is more than 5 times above or below all of the state's other surveys.",
+      body: "The number is far outside what the office usually reports, rests on an office estimate, differs sharply from another record, or has parts that do not balance with its total, where we cannot yet tell which figure is wrong. It can be real (a new law, a one-time list cleanup, or the 2020 pandemic) or a reporting error. We keep the reported rate visible with a note beside it so you can examine it, do not badge it as standing out, and leave it out when selecting findings, featured rankings, or peer benchmarks.",
     },
   ];
 
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
   const citation = `${SITE_NAME}. Data release ${data.catalogVersion}.${origin ? ` ${origin}` : ''}`;
   const postRelease = data.postReleaseReviews;
+  const introChecked = finiteNumber(own?.compared_before) ?? finiteNumber(own?.compared);
+  const introReversed = finiteNumber(own?.retracted_to_clean) ?? finiteNumber(own?.marks_taken_back);
   const placeQuery = filterPlace.trim().toLowerCase();
   const yearQuery = filterYear.trim();
   const itemQuery = filterItem.trim().toLowerCase();
@@ -164,9 +166,14 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
             <strong className="text-[var(--ink)]">2,269</strong> rejected mail ballots for El Dorado County, California,
             while California’s official state file listed <strong className="text-[var(--ink)]">864</strong>. We show the
             official 864 in our rates, keep the federal 2,269 visible with the conflict explained, and never silently drop a
-            record. Checking <strong className="text-[var(--ink)]">17,236</strong> survey figures against state files also
-            led us to reverse <strong className="text-[var(--ink)]">94</strong> of our own earlier marks where the local
-            office’s number held up.
+            record.
+            {introChecked !== null && introReversed !== null && (
+              <>
+                {' '}Checking <strong className="text-[var(--ink)]">{n(introChecked)}</strong> survey figures against state files also
+                led us to reverse <strong className="text-[var(--ink)]">{n(introReversed)}</strong> of our own earlier marks where the local
+                office’s number held up.
+              </>
+            )}
           </p>
           <p className="text-[16px] text-[var(--ink-soft)] m-0 mt-3 max-w-[70ch] leading-relaxed">
             We don't rank findings by the most shocking number. A finding moves up when it stands out in more comparisons,
@@ -239,11 +246,11 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
                       Post-release manual reviews · {longDate(postRelease.updatedDate)}
                     </span>
                     {n(postRelease.count)} {postRelease.count === 1 ? 'review' : 'reviews'} added after the published release table:{' '}
-                    <a href={postRelease.jsonPath} className="text-[var(--blue)] underline">
+                    <a href={postRelease.jsonPath} className="text-[var(--blue)] underline inline-flex items-center py-1 px-1">
                       JSON
                     </a>
                     {' · '}
-                    <a href={postRelease.csvPath} className="text-[var(--blue)] underline">
+                    <a href={postRelease.csvPath} className="text-[var(--blue)] underline inline-flex items-center py-1 px-1">
                       CSV
                     </a>
                   </p>
@@ -318,7 +325,13 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
                     ? ` Of ${n(comparedBefore)} survey numbers without a mark before this comparison${own.date ? ` on ${longDate(own.date)}` : ''}, ${summaryParts.join(', ')}.`
                     : ''}
                   {" For some differences, the state's file is the wrong one, or it counts differently. For the rest, we can't tell which of the two is wrong."}
-                  {markUpdates.length > 0 ? ` The comparison also led us to ${markUpdates.join(', and to ')}.` : ''}
+                  {markUpdates.length > 0
+                    ? ` The comparison also led us to ${
+                        markUpdates.length === 1
+                          ? markUpdates[0]
+                          : `${markUpdates.slice(0, -1).join(', ')}, and ${markUpdates.at(-1)}`
+                      }.`
+                    : ''}
                   {' The offices may have sent the same mistake to both, and other states may do better or worse.'}
                 </li>
               );
@@ -452,7 +465,7 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
                 type="search"
                 value={filterItem}
                 onChange={(e) => setFilterItem(e.target.value)}
-                placeholder="e.g. mail_rej_tot, prov_tot"
+                placeholder="e.g. mail ballots, provisional ballots"
                 className="dd-input w-full min-h-[44px]"
               />
             </div>
@@ -483,6 +496,7 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
               ]}
               rows={filteredErrata}
               firstRows={FIRST_ERRATA}
+              empty="No documented issues match your filter."
             >
               {(row, idx) => (
                 <tr key={row.erratum_id || idx}>

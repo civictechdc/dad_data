@@ -186,8 +186,6 @@ export interface Office extends OfficeCounts {
   notAvailable?: Set<Count>;
   /** Counts marked EAVS -66 ("not asked"), kept distinct from -88, -77, -99, and blanks. */
   notAsked?: Set<Count>;
-  /** Where the file has a 0 that can't be an answer. The count itself is null. */
-  zeros: ReadonlySet<Count>;
   /** Voters, for weighing offices against each other. */
   size: number;
 }
@@ -198,7 +196,7 @@ export interface Office extends OfficeCounts {
  * Valid reported 0 counts (such as unorganized NH/ME towns with 0 registered voters or 0 ballots)
  * are preserved as 0; rate denominators require > 0 in `whyUnusable` and `addUp`.
  */
-export function readCounts(row: Record<string, unknown>, codes?: Record<string, unknown>): OfficeCounts & Pick<Office, 'inactive' | 'zeros' | 'notApplicable' | 'notAvailable' | 'notAsked'> {
+export function readCounts(row: Record<string, unknown>, codes?: Record<string, unknown>): OfficeCounts & Pick<Office, 'inactive' | 'notApplicable' | 'notAvailable' | 'notAsked'> {
   const counts: OfficeCounts = {};
   const notApplicable = new Set<Count>();
   const notAvailable = new Set<Count>();
@@ -223,7 +221,7 @@ export function readCounts(row: Record<string, unknown>, codes?: Record<string, 
       if (said.has('dropBoxesEarly') || said.has('dropBoxes')) said.add('dropBoxesCompared');
     }
   }
-  return { ...counts, inactive: cleanNumeric(row.regist_inctv), zeros: new Set<Count>(), notApplicable, notAvailable, notAsked };
+  return { ...counts, inactive: cleanNumeric(row.regist_inctv), notApplicable, notAvailable, notAsked };
 }
 
 /** True when an office row covers the whole state for this rate (including Maine's UOCAVA-only office 23). */
@@ -277,7 +275,7 @@ export function filedCounts(offices: readonly Office[], kinds: readonly HeldCoun
   const filed: FiledCounts = {};
   for (const [kind, count] of FILED) {
     if (!kinds.includes(kind)) continue;
-    const answers = offices.flatMap((o) => surveyNumber(o, count) ?? (o.zeros.has(count) ? 0 : []));
+    const answers = offices.flatMap((o) => surveyNumber(o, count) ?? []);
     if (answers.length) filed[kind] = answers.reduce((sum, n) => sum + n, 0);
   }
   return filed;
@@ -318,7 +316,16 @@ export function whyUnusable(
   if (of == null) return 'incomplete';
   if (tooFew?.(c)) return 'none_to_count';
   if (isShare && n > of) return 'mismatch';
-  if (within && !held?.has(kindOf(within)) && n > (c[within] ?? Infinity)) return 'mismatch';
+  if (within && !held?.has(kindOf(within))) {
+    // Match `provisionalOutcomes` (`nullif(prov_tot, 0)` when other positive outcomes show 0 was left unanswered).
+    const cap =
+      within === 'provisionalCast' &&
+      c[within] === 0 &&
+      Boolean(c.provisionalCounted || c.provisionalCountedInPart || c.provisionalOther)
+        ? null
+        : c[within];
+    if (n > (cap ?? Infinity)) return 'mismatch';
+  }
   if (rejected?.has(key)) return 'mismatch';
   return null;
 }

@@ -44,7 +44,7 @@ function yearMatches(yearsStr: string, targetYear: number): boolean {
 }
 
 /**
- * Illinois municipal election boards whose 10-digit EAVS FIPSCode uses a Census place code
+ * Municipal election boards whose 10-digit EAVS FIPSCode uses a Census place code
  * rather than a 5-digit county FIPS prefix, mapped to their containing county FIPS.
  */
 const NON_COUNTY_PREFIX_BOARD_COUNTY: Readonly<Record<string, string>> = {
@@ -56,6 +56,7 @@ const NON_COUNTY_PREFIX_BOARD_COUNTY: Readonly<Record<string, string>> = {
   '1722255000': '17163', // East St. Louis City -> St. Clair County, IL
   '1759000000': '17143', // Peoria City -> Peoria County, IL
   '1703012000': '17089', // Aurora City -> Kane County, IL
+  '2938000000': '29095', // Kansas City -> Jackson County, MO
 };
 
 /**

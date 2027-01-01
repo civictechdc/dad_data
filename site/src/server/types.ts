@@ -289,6 +289,8 @@ export interface StateTileDatum extends WithBasis {
   reportingPct?: number | null;
   /** Share of the state's voters behind the number, when some counties are missing from it. */
   partialCoverage?: number | null;
+  /** True when the state's outlier band depends on an unusual reported count (Decision A2). */
+  usesUnusual?: boolean;
 }
 
 export interface StateTileMapData {
@@ -720,6 +722,7 @@ export interface VcuJurisdictionRow {
   nonvotingRemovalRate: number | null;
   votersPerPollworker: number | null;
   pollWorkers: number | null;
+  provTot?: number | null;
   provRej: number | null;
   provRejPer1k: number | null;
   reportingPct?: number | null;

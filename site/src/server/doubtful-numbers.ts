@@ -86,7 +86,9 @@ export function matchingNotes(reviewed: readonly DoubtfulNumber[], survey: Row[]
 }
 
 const checked = new WeakMap<Row[], DoubtfulNumber[]>();
-export async function loadDoubtful(year: number): Promise<DoubtfulNumber[]> {
+
+/** Loads all `matchingNotes`-verified manual reviews across every election year (cached on timeseries). */
+export async function loadAllDoubtful(): Promise<DoubtfulNumber[]> {
   const notes = allNotes();
   const extra = notes.filter(needsSurvey);
   const ids = new Set(extra.map((n) => n.eavs_row_id));
@@ -99,5 +101,9 @@ export async function loadDoubtful(year: number): Promise<DoubtfulNumber[]> {
     matches = matchingNotes(notes, survey, loadCorrections());
     checked.set(survey, matches);
   }
-  return matches.filter((n) => n.Year === year);
+  return matches;
+}
+
+export async function loadDoubtful(year: number): Promise<DoubtfulNumber[]> {
+  return (await loadAllDoubtful()).filter((n) => n.Year === year);
 }

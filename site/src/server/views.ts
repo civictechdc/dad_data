@@ -1,4 +1,5 @@
 /** Pieces of a response that several pages share. */
+import { UNUSUAL } from '../inconsistent.js';
 import { cleanNumeric, computeQuantiles, formatMeasureValue } from './analytics.js';
 import { percent } from '../percent.js';
 import { MEASURE_SPECS, metricsByState, wordsFor, type CoreStore } from './core-store.js';
@@ -37,7 +38,12 @@ export function toCardSummary(f: FindingDetail): FindingCardSummary {
 /** The map's key for every state without a number, whatever the reason. */
 const NO_NUMBER = 'No usable number';
 
-export function buildStateTileMap(store: CoreStore, year: number, measureKey: string): StateTileMapData {
+export function buildStateTileMap(
+  store: CoreStore,
+  year: number,
+  measureKey: string,
+  unusualStates?: ReadonlySet<string>,
+): StateTileMapData {
   const metrics = metricsByState(store, year, measureKey);
   const spec = wordsFor(MEASURE_SPECS[measureKey] ? measureKey : 'mail_rejection_rate', metrics.values());
   const nonTerritories = Array.from(store.statesByAbbr.values())
@@ -54,11 +60,15 @@ export function buildStateTileMap(store: CoreStore, year: number, measureKey: st
     };
   });
 
-  const q = computeQuantiles(raw.map((r) => r.value));
+  const q = computeQuantiles(raw.filter((r) => !unusualStates?.has(r.st.abbr)).map((r) => r.value));
   const states: StateTileDatum[] = raw.map((r) => {
+    const isUnusual = Boolean(r.value !== null && unusualStates?.has(r.st.abbr));
     let level: 0 | 1 | 2 | 3 | 4 = 0;
     let statusLabel = showMetric(r, spec.key, year);
-    if (r.value !== null && q) {
+    if (isUnusual) {
+      level = 0;
+      statusLabel = UNUSUAL;
+    } else if (r.value !== null && q) {
       if (r.value <= q.p25) {
         level = 1;
         statusLabel = 'Lowest quarter of states';
@@ -85,6 +95,7 @@ export function buildStateTileMap(store: CoreStore, year: number, measureKey: st
       denominatorBasis: r.denominatorBasis,
       reportingPct: r.reportingPct,
       partialCoverage: partialShare(r, 'state'),
+      ...(isUnusual ? { usesUnusual: true } : {}),
     };
   });
 

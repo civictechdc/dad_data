@@ -33,6 +33,8 @@ export const MISSING_LABEL: Record<Missing, string> = {
 const NONE_OF: Record<string, string> = {
   mail_rejection_rate: 'no mail ballots sent back',
   mail_return_rate: 'no mail ballots sent out',
+  purge_rate: 'no registered voters',
+  turnout_of_registered: 'no registered voters',
   provisional_share_rejected: 'no provisional ballots',
   uocava_return_rate: 'no ballots sent out to military and overseas voters',
   uocava_rejection_rate: 'no ballots sent back by military and overseas voters',

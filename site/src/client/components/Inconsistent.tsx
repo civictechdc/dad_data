@@ -258,7 +258,7 @@ const unusualLine = (n: UnusualNumbers['numbers'][number], year: number) =>
   `${n.label}, ${n.filed} in ${year}${n.range ? `, against ${n.range.value} in its ${n.range.surveys} other surveys` : ''}`;
 
 /** Numbers that are far from the office's other surveys, and still used: what is unusual, and where to read how we tell. */
-export function UnusualBox({ data, year, stateName }: { data: UnusualNumbers; year: number; stateName?: string }) {
+export function UnusualBox({ data, year, stateName, id = 'unusual-numbers' }: { data: UnusualNumbers; year: number; stateName?: string; id?: string }) {
   const supplement = data.postReleaseReviews;
   const links = (
     <div className="mt-4 space-y-2 max-w-[80ch] text-[var(--ink-soft)]">
@@ -272,16 +272,18 @@ export function UnusualBox({ data, year, stateName }: { data: UnusualNumbers; ye
         </Link>
       </p>
       {supplement && (
-        <p className="m-0 text-[13px]">
-          <span className="inline-block font-mono-data text-[12px] bg-[var(--paper-sunk)] border border-[var(--line)] rounded px-1.5 py-0.5 mr-2 text-[var(--ink)]">
+        <p className="m-0 text-[13px] flex flex-wrap items-center gap-x-1.5 gap-y-1">
+          <span className="inline-block font-mono-data text-[12px] bg-[var(--paper-sunk)] border border-[var(--line)] rounded px-1.5 py-0.5 text-[var(--ink)]">
             Post-release review supplement · {formatSupplementDate(supplement.updatedDate)}
           </span>
-          Added after the live release table ({supplement.count} {supplement.count === 1 ? 'review' : 'reviews'} here):{' '}
-          <a className={LINK} href={supplement.jsonPath}>
+          <span>
+            Added after the live release table ({supplement.count} {supplement.count === 1 ? 'review' : 'reviews'} here):
+          </span>
+          <a className={`${LINK} inline-flex items-center py-1 px-1`} href={supplement.jsonPath}>
             JSON
           </a>
-          {' · '}
-          <a className={LINK} href={supplement.csvPath}>
+          <span aria-hidden="true">·</span>
+          <a className={`${LINK} inline-flex items-center py-1 px-1`} href={supplement.csvPath}>
             CSV
           </a>
         </p>
@@ -291,7 +293,7 @@ export function UnusualBox({ data, year, stateName }: { data: UnusualNumbers; ye
   const box = 'mt-5 [overflow-wrap:anywhere] border border-dashed border-[var(--ink-muted)] p-4 rounded-[6px] text-[15px] text-[var(--ink)]';
   if (!data.places.length) {
     return (
-      <details id="unusual-numbers" className={box}>
+      <details id={id} className={box}>
         <summary className="cursor-pointer min-h-11 max-w-[75ch]">
           <strong>{UNUSUAL}:</strong> {data.numbers.map((n) => unusualLine(n, year)).join('; ')}.{' '}
           <span className={LINK}>See why.</span>
@@ -305,7 +307,7 @@ export function UnusualBox({ data, year, stateName }: { data: UnusualNumbers; ye
     );
   }
   return (
-    <details id="unusual-numbers" className={box}>
+    <details id={id} className={box}>
       <summary className="cursor-pointer min-h-11 max-w-[75ch]">
         <strong>{UNUSUAL}</strong> · {data.places.length} {data.places.length === 1 ? 'office' : 'offices'} in {year}.{' '}
         <span className={LINK}>See why.</span>
@@ -325,7 +327,7 @@ export function UnusualBox({ data, year, stateName }: { data: UnusualNumbers; ye
           </li>
         ))}
       </ul>
-      <OfficeWords comments={data.comments} year={year} />
+      <OfficeWords comments={data.comments} year={year} stateName={stateName} />
       <Files files={data.files} />
       {links}
     </details>

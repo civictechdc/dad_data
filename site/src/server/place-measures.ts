@@ -17,7 +17,7 @@ import {
 import { COUNT_WORDS, listOf, type OfficialCounts } from './held-back.js';
 import { activeOnlyNote, partialNote, whyMissing } from './missing.js';
 import { capitalize, countOf, joinWithLimit, perHundredNextTo, perHundredShort, shareOf } from './narrative.js';
-import { addUp, isRateKey, RATES, type Metric, type Office, type RateKey } from './offices.js';
+import { addUp, isRateKey, RATES, whyUnusable, type Metric, type Office, type RateKey } from './offices.js';
 import { comparedNumber, compareWithStates } from './peers.js';
 import { perMany, tooFewToCompare } from './place-words.js';
 import {
@@ -193,14 +193,20 @@ export function stateUnusualSensitivity(
   const offices = usableIn(store, stateAbbr, year, key as RateKey);
   if (!offices || offices.length < 2) return null;
 
-  const flagged = offices.filter((o) => usesUnusualMeasure(ofOffice(allUnusual, o), key));
+  const flagged = offices.filter(
+    (o) =>
+      whyUnusable(o, key as RateKey, o.heldInState, o.rejected, o) === null &&
+      usesUnusualMeasure(ofOffice(allUnusual, o), key),
+  );
   if (flagged.length === 0) return null;
 
   const flaggedSet = new Set(flagged);
-  const cleanOffices = offices.filter((o) => !flaggedSet.has(o));
-  if (cleanOffices.length === 0) return null;
-
-  const cleanMetric = addUp(cleanOffices, key as RateKey, 'state');
+  // Evaluate remaining coverage and single-county-hole gates against ALL state offices by marking
+  // flagged offices unusable for this rate (never slicing them out of the denominator voter base).
+  const officesWithoutFlagged = offices.map((o) =>
+    flaggedSet.has(o) ? { ...o, rejected: new Set([...o.rejected, key as RateKey]) } : o,
+  );
+  const cleanMetric = addUp(officesWithoutFlagged, key as RateKey, 'state');
   const inStates = metricsByState(store, year, key, line.denominatorBasis);
   const cleanCmp = compareWithStates(store, stateAbbr, year, key, cleanMetric.value, inStates);
 
@@ -238,4 +244,27 @@ export function applyStateSensitivity(
     stateSensitivityNote: sensitivity.note,
     plainSentence: `${line.plainSentence} ${sensitivity.note}`,
   };
+}
+
+/** Adds any state whose outlier band flips under leave-flagged-out sensitivity to a state unusual set. */
+export function addStateSensitiveUnusual(
+  store: CoreStore,
+  measureKey: string,
+  year: number,
+  allUnusual: UnusualByOffice,
+  target: Set<string>,
+): Set<string> {
+  if (!isRateKey(measureKey)) return target;
+  const inStates = metricsByState(store, year, measureKey);
+  for (const st of store.statesByAbbr.values()) {
+    if (st.isTerritory || target.has(st.abbr)) continue;
+    const metric = inStates.get(st.abbr);
+    if (!metric || metric.value === null) continue;
+    const cmp = compareWithStates(store, st.abbr, year, measureKey, metric.value, inStates);
+    const line = measureLine(store, measureKey, year, metric, cmp, 'state', st.name);
+    if (stateUnusualSensitivity(store, st.abbr, year, measureKey, line, allUnusual)?.flips) {
+      target.add(st.abbr);
+    }
+  }
+  return target;
 }

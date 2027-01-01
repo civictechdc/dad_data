@@ -254,7 +254,8 @@ test('the mail essay works nothing out from mail counts that contradict each oth
       mart2: places.map(({ offices, ...place }) => ({
         Year: 2024, ...place,
         eavs_mail_ret: total(offices, 1), eavs_mail_rej_tot: total(offices, 3),
-        eavs_mail_rej_late: 20, eavs_mail_rej_nomatchsign: 10,
+        eavs_mail_rej_late: place.county_fips_2022 === '50905' ? 4 : 20,
+        eavs_mail_rej_nomatchsign: place.county_fips_2022 === '50905' ? 2 : 10,
         eavs_mail_rej_novotersign: place.county_fips_2022 === '12901' || place.county_fips_2022 === '50905' ? 5 : 400,
         eavs_mail_rejection_rate: 0.05,
       })),
@@ -273,7 +274,7 @@ test('the mail essay works nothing out from mail counts that contradict each oth
           : []) as unknown as Parameters<typeof buildTopicMailEssayInput>[1];
     return { store, input: (await buildTopicMailEssayInput(store, loadOptional, async () => []))! };
   };
-  const [sound12, sound50, nothing] = [[0.19, 0.02, 0.01], [0.1976, 0.02, 0.01], [null, null, null]];
+  const [sound12, sound50, nothing] = [[0.19, 0.02, 0.01], [0.1976, 0.004, 0.002], [null, null, null]];
   const cases: Array<[fips: string, offices: Offices, missing: string | null, shares: Array<number | null>]> = [
     // Of 1,000 ballots that came back, 950 counted and 50 rejected fit (M9: mail share = 950 / 5000 = 0.19). With all 1,000 counted, 50 can't have been rejected.
     ['12901', [[10_000, 1000, 950, 50]], null, sound12],
@@ -297,7 +298,7 @@ test('the mail essay works nothing out from mail counts that contradict each oth
   // A missing share isn't one of 0%.
   const model = buildAct1MailEssay(input);
   assert.deepEqual(model.countiesByName.map((c) => [c.countyFips, c.mailBallotShare]).sort(), cases.map(([fips, , , [share]]) => [fips, share]).sort());
-  assert.equal(model.cells.find((c) => c.id === 'receipt_over_50mi')!.weightedLateRejectionRate, 0.02);
+  assert.equal(model.cells.find((c) => c.id === 'receipt_over_50mi')!.weightedLateRejectionRate, 0.012);
   // Headline cure-vs-no-cure totals exclude contradicted (incl. small-town 50903) and few_offices (50901) counties
   // while keeping each group's full county count and using paired office numerator/denominator counts.
   const summary = input.nationalNoCureSummary!;

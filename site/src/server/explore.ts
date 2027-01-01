@@ -477,7 +477,7 @@ export function exploreData(store: CoreStore, params: ExploreQueryParams, unusua
     },
     rows: rows.slice(start, start + pageSize),
     scatterPoints,
-    stateMap: buildStateTileMap(store, year, measureKey).states,
+    stateMap: buildStateTileMap(store, year, measureKey, level === 'state' ? unusual : undefined).states,
   };
 }
 

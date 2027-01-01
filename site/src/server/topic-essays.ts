@@ -5,6 +5,7 @@
  * impossible-filing separation), `law-in-force-elections` deadline alignment, and validated outbound links.
  */
 import { cleanNumeric, hasBallotCuring } from './analytics.js';
+import { isEligibleMailReasonRow } from './site-integrity.js';
 import { blankedNumbers } from './blanked-numbers.js';
 import { boolVal, is50StateOrDc, normalizeFips, str, type CoreStore } from './core-store.js';
 import {
@@ -164,12 +165,13 @@ export async function buildTopicMailEssayInput(
     if (distanceMiles === null || rtoShare === null) continue;
 
     const rec = store.countyYearMap.get(`${store.latestYear}:${fips}`);
-    // Keep contradictory offices and counties without a usable rejection rate out of every mail share.
+    // Keep contradictory offices and counties without usable, consistent mail reason counts out of every mail share (B8).
     const mailReturnedCount = contradicted.has(fips) ? null : (rec?.mailRet ?? null);
     const mailCounted = contradicted.has(fips) ? null : (mailCountedByFips.get(fips) ?? null);
-    const hasRejectionRate = rec?.rates.mail_rejection_rate?.value != null;
-    const mailLateRejectedCount = hasRejectionRate ? (rec?.mailRejLate ?? null) : null;
-    const mailSignatureRejectedCount = hasRejectionRate ? (rec?.mailRejMismatch ?? null) : null;
+    const hasRejectionRate = !contradicted.has(fips) && rec?.rates.mail_rejection_rate?.value != null;
+    const hasEligibleReasons = !contradicted.has(fips) && rec != null && isEligibleMailReasonRow(rec);
+    const mailLateRejectedCount = hasEligibleReasons ? (rec.mailRejLate ?? null) : null;
+    const mailSignatureRejectedCount = hasEligibleReasons ? (rec.mailRejMismatch ?? null) : null;
     // M9: Share voting by mail uses counted mail votes (mail_count) ÷ total ballots cast (fallback to returned - rejected only when offices lack mail_count).
     const countedForShare =
       mailCounted !== null

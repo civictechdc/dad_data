@@ -449,12 +449,12 @@ export function CountyPage({ initialData = null }: { initialData?: CountyDetailR
                         {h.year}
                       </Link>
                       {(h.activeOnly || h.shown.activeOnly) && (
-                        <span className="block text-[11px] font-normal text-[var(--ink-muted)]">
+                        <span className="block text-[12px] font-normal text-[var(--ink-muted)]">
                           active voters only
                         </span>
                       )}
                       {h.unusualMeasures && h.unusualMeasures.length > 0 && (
-                        <span className="block text-[11px] font-normal text-[var(--ink-soft)]">
+                        <span className="block text-[12px] font-normal text-[var(--ink-soft)]">
                           unusual count noted
                         </span>
                       )}

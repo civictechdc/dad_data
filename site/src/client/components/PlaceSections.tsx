@@ -72,18 +72,28 @@ export function YearNotice({
   );
 }
 
+/** Unit-aware denominator label when an office reports active registered voters only (M6). */
+function activeDenominatorLabel(unit: StateMeasureCompare['unit']): string {
+  if (unit === 'dollars') return 'per active registered voter';
+  if (unit === 'per100k') return 'per 100,000 active voters';
+  return 'of active registered voters';
+}
+
 /** One row per measure: plain sentence, where most places fall, and the value. */
 export function MeasureList({
   measures,
   showNumbers,
   typicalLabel,
   view,
+  hasCountyGrid,
 }: {
   measures: StateMeasureCompare[];
   showNumbers: boolean;
   typicalLabel: string;
   /** Which places a measure's name leads to. */
   view: MeasureView;
+  /** False for single-jurisdiction places like D.C. that do not render a county grid below. */
+  hasCountyGrid?: boolean;
 }) {
   const groups = TOPICS.map((t) => ({ topic: t, measures: measures.filter((m) => m.topicSlug === t.slug) })).filter(
     (g) => g.measures.length > 0,
@@ -132,10 +142,10 @@ export function MeasureList({
                 m.plainSentence
               )}
             </p>
-            {view.level === 'state' && m.value === null && (m.missing === 'few_counties' || m.missing === 'few_towns' || m.missing === 'inconsistent') && (
+            {view.level === 'state' && hasCountyGrid !== false && m.value === null && (m.missing === 'few_counties' || m.missing === 'few_towns' || m.missing === 'inconsistent') && (
               <p className="text-[13px] mt-1 mb-0">
                 <a href="#county-grid-heading" className="text-[var(--blue)] underline">
-                  See county-by-county numbers below
+                  {m.missing === 'few_towns' ? 'See town-by-town numbers below' : 'See county-by-county numbers below'}
                 </a>
               </p>
             )}
@@ -173,7 +183,7 @@ export function MeasureList({
             {m.formattedValue}
             {m.activeOnly && m.value !== null && (
               <div className="text-[12px] font-normal text-[var(--ink-muted)]">
-                of active registered voters
+                {activeDenominatorLabel(m.unit)}
               </div>
             )}
             {m.partialCoverage !== null && m.partialCoverage !== undefined && (

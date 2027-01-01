@@ -220,9 +220,22 @@ export function StatePage({ initialData = null }: { initialData?: StateDetailRes
           <p className="text-[15px] text-[var(--ink-soft)] m-0 mb-5">
             The shaded bar is where the middle half of states fall. The line is the typical state.
           </p>
-          <MeasureList measures={data.measures} showNumbers={showNumbers} typicalLabel="Typical state" view={{ level: 'state', year: data.year }} />
-          {data.unusualTotal && <UnusualBox data={data.unusualTotal} year={data.year} stateName={data.stateName} />}
-          {data.unusual && <UnusualBox data={data.unusual} year={data.year} stateName={data.stateName} />}
+          <MeasureList
+            measures={data.measures}
+            showNumbers={showNumbers}
+            typicalLabel="Typical state"
+            view={{ level: 'state', year: data.year }}
+            hasCountyGrid={data.countyGrid.length > 1}
+          />
+          {data.unusualTotal && (
+            <UnusualBox
+              id={data.unusual ? 'unusual-state-numbers' : 'unusual-numbers'}
+              data={data.unusualTotal}
+              year={data.year}
+              stateName={data.stateName}
+            />
+          )}
+          {data.unusual && <UnusualBox id="unusual-numbers" data={data.unusual} year={data.year} stateName={data.stateName} />}
         </section>
 
         {/* County grid. A state with one county, such as D.C., has nothing to compare inside it. */}
@@ -324,7 +337,7 @@ export function StatePage({ initialData = null }: { initialData?: StateDetailRes
                   <div className="font-mono-data text-[13px] font-semibold mt-2 text-[var(--ink-soft)]">
                     {hasAnyGrid && c.formattedValue}
                     {c.usesUnusual && (
-                      <span className="block text-[11px] font-normal text-[var(--ink-muted)]">
+                      <span className="block text-[12px] font-normal text-[var(--ink-muted)]">
                         {UNUSUAL}
                       </span>
                     )}

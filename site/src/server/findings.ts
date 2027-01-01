@@ -490,7 +490,9 @@ function removalsRule(store: CoreStore, unusual: UnusualByOffice): PlaceRule {
     parts: ({ c, peersNow }) => {
       const noVoteUnusual = unusualNonvoting.has(c.fips);
       const noVote = noVoteUnusual ? null : valueOf(c, 'nonvoting_removal_rate');
-      const peerNoVote = computeQuantiles(peersNow.map((o) => valueOf(o, 'nonvoting_removal_rate')));
+      const peerNoVote = computeQuantiles(
+        peersNow.filter((o) => !unusualNonvoting.has(o.fips)).map((o) => valueOf(o, 'nonvoting_removal_rate')),
+      );
       return [
         {
           id: 'not-voting',
@@ -664,7 +666,7 @@ function pollingRule(store: CoreStore, unusual: UnusualByOffice): PlaceRule {
     extraChecks: (p) => {
       const { c } = p;
       // The same comparison as on the county's own page, so that one can't say "fewer" where the other says "typical".
-      const workers = compareWithSimilar(store, c, 'voters_per_pollworker');
+      const workers = compareWithSimilar(store, c, 'voters_per_pollworker', unusualWorkers);
       const workersUnusual = unusualWorkers.has(c.fips);
       const stretched = workersUnusual || workers.value === null || workers.peerMedian === null ? null : workers.status === 'higher';
       // The state's average says nothing about this county, so only a county's own answers count.

@@ -209,7 +209,11 @@ export function nationalTotals(store: CoreStore) {
     counties,
     laws: forStates(store.lawPanelByStateYear),
     mail: national('mail_rejection_rate'),
-    late: sumPairedRatio(eligibleMailReasonCounties, (c) => c.mailRejLate, (c) => c.mailRej),
+    late: sumPairedRatio(
+      eligibleMailReasonCounties,
+      (c) => c.mailRejReasons!.filter((r) => r.key === 'late').reduce((sum, r) => sum + r.count, 0),
+      (c) => c.mailRej,
+    ),
     removed: national('purge_rate'),
     movedOrDied: sumPairedRatio(
       usable('purge_rate'),
@@ -567,12 +571,22 @@ export function questionPageSpec(store: CoreStore, slug: string): PageSpec | nul
   };
 }
 
-export function buildQuestionDetail(store: CoreStore, slug: string): QuestionDetailResponse | null {
+export const questionTileMeasure = (slug: string): string | null => CONFIGS[slug]?.tileMeasure ?? null;
+
+export function buildQuestionDetail(
+  store: CoreStore,
+  slug: string,
+  unusualStates?: ReadonlySet<string>,
+): QuestionDetailResponse | null {
   const spec = questionPageSpec(store, slug);
-  return spec ? buildPage(store, spec) : null;
+  return spec ? buildPage(store, spec, unusualStates) : null;
 }
 
-export function buildPage(store: CoreStore, page: PageSpec): QuestionDetailResponse {
+export function buildPage(
+  store: CoreStore,
+  page: PageSpec,
+  unusualStates?: ReadonlySet<string>,
+): QuestionDetailResponse {
   const { slug, config: cfg } = page;
   const yr = store.latestYear;
   const is50PlusDcKey = (k: string) => k.startsWith(`${yr}:`) && is50StateOrDc(store, k.split(':')[1] ?? '');
@@ -697,7 +711,7 @@ export function buildPage(store: CoreStore, page: PageSpec): QuestionDetailRespo
     latestYear: yr,
     kpis: page.kpis,
     findings: page.findings.map(toCardSummary),
-    tileMap: mapWorthShowing(cfg.tileMeasure ? buildStateTileMap(store, yr, cfg.tileMeasure) : null),
+    tileMap: mapWorthShowing(cfg.tileMeasure ? buildStateTileMap(store, yr, cfg.tileMeasure, unusualStates) : null),
     measures,
     lawsAndCourts: {
       lawEventTotal: allLawEvents.length,

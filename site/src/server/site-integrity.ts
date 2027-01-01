@@ -78,6 +78,59 @@ export function isEligibleMailReasonCounty(c: {
 }
 
 /**
+ * B8 mail-reason eligibility for CountyYearRecord rows across both full-reason views
+ * (`mailRejReasons` populated) and mart2-only summaries (`mailRejLate` / `mailRejNoSig` / `mailRejMismatch`).
+ */
+export function isEligibleMailReasonRow(c: {
+  rates: Partial<Record<RateKey, { value: number | null }>>;
+  mailRet: number | null;
+  mailRej: number | null;
+  mailRejReasons: MailReason[] | null;
+  mailRejLate?: number | null;
+  mailRejNoSig?: number | null;
+  mailRejMismatch?: number | null;
+}): boolean {
+  if (c.rates.mail_rejection_rate?.value == null) return false;
+  if (c.mailRet === null || c.mailRej === null || c.mailRej <= 0 || c.mailRej > c.mailRet) return false;
+  if (c.mailRejReasons && c.mailRejReasons.length > 0) {
+    return isEligibleMailReasonCounty(c);
+  }
+  const parts = [c.mailRejLate ?? null, c.mailRejNoSig ?? null, c.mailRejMismatch ?? null].filter(
+    (v): v is number => v !== null,
+  );
+  if (parts.length === 0) return false;
+  let sum = 0;
+  for (const v of parts) {
+    if (!Number.isFinite(v) || v < 0 || v > c.mailRej) return false;
+    sum += v;
+  }
+  return isEligibleMailReasonCounts({ returned: c.mailRet, rejected: c.mailRej, reasonSum: sum });
+}
+
+/** True when a county's stored mail rejection reasons contradict its total rejected count (B8). */
+export function mailReasonsContradict(c: {
+  rates: Partial<Record<RateKey, { value: number | null }>>;
+  mailRet: number | null;
+  mailRej: number | null;
+  mailRejReasons: MailReason[] | null;
+  mailRejLate?: number | null;
+  mailRejNoSig?: number | null;
+  mailRejMismatch?: number | null;
+}): boolean {
+  const hasAny =
+    (c.mailRejReasons !== null && c.mailRejReasons.length > 0) ||
+    c.mailRejLate != null ||
+    c.mailRejNoSig != null ||
+    c.mailRejMismatch != null;
+  if (!hasAny) return false;
+  if (c.mailRej === 0) {
+    const sumReasons = (c.mailRejReasons ?? []).reduce((s, r) => s + r.count, 0);
+    return sumReasons > 0 || (c.mailRejLate ?? 0) > 0 || (c.mailRejNoSig ?? 0) > 0 || (c.mailRejMismatch ?? 0) > 0;
+  }
+  return !isEligibleMailReasonRow(c);
+}
+
+/**
  * Shared T5 county-level eligibility predicate aligning the voter-removal reasons bar chart
  * with the voter-rolls topic KPI population.
  */

@@ -3,7 +3,7 @@
 // Serves both JSON (/api/post-release-reviews.json) and CSV (/api/post-release-reviews.csv) with static parity.
 
 import { str, toCsv } from './analytics.js';
-import { parseDoubtful, type DoubtfulNumber } from './doubtful-numbers.js';
+import { loadAllDoubtful, parseDoubtful, type DoubtfulNumber } from './doubtful-numbers.js';
 import { getDdkCatalog, loadDoubtfulRows, loadOptionalParquetTable, loadStateFiles } from './sources.js';
 
 export interface PostReleaseReviewRecord {
@@ -36,13 +36,15 @@ export interface PostReleaseReviewsMeta {
 export const POST_RELEASE_JSON_PATH = '/api/post-release-reviews.json';
 export const POST_RELEASE_CSV_PATH = '/api/post-release-reviews.csv';
 
-const reviewCellKey = (r: {
+export const postReleaseCellKey = (r: {
   Year?: unknown;
   State_Abbr?: unknown;
   level?: unknown;
   eavs_row_id?: unknown;
   question?: unknown;
 }): string => [r.Year, r.State_Abbr, r.level, r.eavs_row_id ?? '', r.question].join('|');
+
+const reviewCellKey = postReleaseCellKey;
 
 /** Latest review supplement date, derived from curated state-files review date. */
 export function postReleaseUpdatedDate(): string {
@@ -114,16 +116,39 @@ export function formatPostReleaseReviewsCsv(rows: readonly PostReleaseReviewReco
   );
 }
 
+const cachedPostReleaseKeys = new WeakMap<Record<string, unknown>[], ReadonlySet<string>>();
+
+/**
+ * Shared unfiltered `survey-unusual-numbers` vs `matchingNotes`-verified `doubtful_numbers.csv` diff.
+ * Used identically by `unusual-numbers.ts` (for `_postRelease` badges) and `/api/post-release-reviews.{json,csv}`.
+ */
+export async function loadPostReleaseReviewKeys(
+  loadOptional: typeof loadOptionalParquetTable = loadOptionalParquetTable,
+  loadVerifiedDoubtful: () => Promise<readonly DoubtfulNumber[]> = loadAllDoubtful,
+): Promise<ReadonlySet<string>> {
+  const published = await loadOptional('survey-unusual-numbers', ['Year', 'State_Abbr', 'level', 'eavs_row_id', 'question', 'evidence']);
+  const cached = cachedPostReleaseKeys.get(published);
+  if (cached && loadVerifiedDoubtful === loadAllDoubtful) return cached;
+  const reviewed = await loadVerifiedDoubtful();
+  const keys = new Set(
+    diffPostReleaseReviews(published, reviewed).map((r) =>
+      postReleaseCellKey({ Year: r.year, State_Abbr: r.stateAbbr, level: r.level, eavs_row_id: r.eavsRowId, question: r.question }),
+    ),
+  );
+  if (loadVerifiedDoubtful === loadAllDoubtful) cachedPostReleaseKeys.set(published, keys);
+  return keys;
+}
+
 /** Builds the live/static JSON payload of post-release manual reviews not in the published table. */
 export async function buildPostReleaseReviewsPayload(
   loadOptional: typeof loadOptionalParquetTable = loadOptionalParquetTable,
-  loadDoubtful: typeof loadDoubtfulRows = loadDoubtfulRows,
+  loadDoubtful?: typeof loadDoubtfulRows,
 ): Promise<PostReleaseReviewsPayload> {
-  const [catalog, published] = await Promise.all([
+  const [catalog, published, reviewed] = await Promise.all([
     getDdkCatalog().catch(() => ({ activeReleaseId: 'unknown' })),
     loadOptional('survey-unusual-numbers', ['Year', 'State_Abbr', 'level', 'eavs_row_id', 'question', 'evidence']),
+    loadDoubtful ? Promise.resolve(parseDoubtful(loadDoubtful())) : loadAllDoubtful(),
   ]);
-  const reviewed = parseDoubtful(loadDoubtful());
   const rows = diffPostReleaseReviews(published, reviewed);
   return {
     releaseId: catalog.activeReleaseId,

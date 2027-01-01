@@ -7,7 +7,7 @@ import { blankedNumbers } from './blanked-numbers.js';
 import { evidenceSignal, plainEvidence, possibleExplanations, type CorroborationAnchor } from './epistemic-signals.js';
 import { COUNT_OF, label, SITE_QUESTIONS, type Row } from './changed-numbers.js';
 import { loadDoubtful, mergeDoubtful } from './doubtful-numbers.js';
-import { diffPostReleaseReviews, postReleaseMeta } from './post-release-reviews.js';
+import { loadPostReleaseReviewKeys, postReleaseCellKey, postReleaseMeta } from './post-release-reviews.js';
 import { qualifyUnusualMeasure } from './site-integrity.js';
 import { surveyColumnWords } from './errata-text.js';
 import { capitalize } from './narrative.js';
@@ -55,14 +55,9 @@ export async function loadUnusual(year: number): Promise<UnusualByOffice> {
     { questions: UNUSUAL_QUESTIONS, year, optionalColumns: [...OPTIONAL] });
   const cached = filed.get(published);
   if (cached) return cached;
-  const reviewed = await loadDoubtful(year);
-  const postReleaseKeys = new Set(
-    diffPostReleaseReviews(published, reviewed).map((r) =>
-      [r.year, r.stateAbbr, r.level, r.eavsRowId ?? '', r.question].join('|'),
-    ),
-  );
+  const [reviewed, postReleaseKeys] = await Promise.all([loadDoubtful(year), loadPostReleaseReviewKeys()]);
   const rows = mergeDoubtful(published, reviewed).map((row) =>
-    postReleaseKeys.has([row.Year, row.State_Abbr, row.level, row.eavs_row_id ?? '', row.question].join('|'))
+    postReleaseKeys.has(postReleaseCellKey(row))
       ? { ...row, _postRelease: true }
       : row,
   );

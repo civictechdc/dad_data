@@ -16,18 +16,21 @@ import { MeasureList } from '../client/components/PlaceSections.js';
 import { MethodPage } from '../client/pages/MethodPage.js';
 import type { MethodPayload } from '../client/api.js';
 import { mergeChanges } from './changed-numbers.js';
-import { computeStateMetric, nationalRate } from './core-store.js';
+import { computeStateMetric, nationalRate, townCounts } from './core-store.js';
 import { buildCountyPressKit } from './county-press-kit.js';
 import { buildCoreStoreFromTables, readOffices } from './data-service.js';
+import { matchingNotes, parseDoubtful } from './doubtful-numbers.js';
 import { evidenceSignal } from './epistemic-signals.js';
 import { erratumMatchesPlace } from './errata-match.js';
 import { exploreData } from './explore.js';
 import { buildFindings } from './findings.js';
 import { activeErrata } from './known-errors.js';
+import { nationalMailComparison } from './mail-essay-act1.js';
 import { mailReasonsByCounty } from './mail-reasons.js';
 import { whyMissing } from './missing.js';
 import { readCounts, whyUnusable, type Office } from './offices.js';
 import {
+  addStateSensitiveUnusual,
   applyStateSensitivity,
   describeMeasure,
   measureLine,
@@ -35,7 +38,12 @@ import {
   stateUnusualSensitivity,
 } from './place-measures.js';
 import { stateSummary } from './place-words.js';
-import { diffPostReleaseReviews, formatPostReleaseReviewsCsv } from './post-release-reviews.js';
+import {
+  buildPostReleaseReviewsPayload,
+  diffPostReleaseReviews,
+  formatPostReleaseReviewsCsv,
+  loadPostReleaseReviewKeys,
+} from './post-release-reviews.js';
 import { nationalTotals, questionPageSpec } from './question-pages.js';
 import {
   isEligibleMailReasonCounty,
@@ -45,12 +53,14 @@ import {
 } from './site-integrity.js';
 import { isAdjustable } from './small-counties.js';
 import { loadErrata } from './sources.js';
-import { impossibleMail, officeCoverageSize } from './state-rate-math.js';
+import { impossibleMail, officeCoverageSize, provisionalOutcomes } from './state-rate-math.js';
+import { finishTown } from './town-corrections.js';
 import { buildTopicMailEssayInput, buildTopicVoterRollEssayInput } from './topic-essays.js';
 import { mailReasonShares } from './topic-pages.js';
 import { darkGoldMailPanels } from './topic-panels.js';
 import { indexUnusual, notInSummary, tellUnusual } from './unusual-numbers.js';
-import type { CountyGridTile, StateMeasureCompare } from './types.js';
+import { buildStateTileMap } from './views.js';
+import type { CountyGridTile, StateMeasureCompare, VcuJurisdictionRow } from './types.js';
 
 const render = (el: React.ReactElement) =>
   renderToStaticMarkup(React.createElement(MemoryRouter, null, el));
@@ -219,10 +229,10 @@ test('A2: Clark County qualification, TX Henderson exclusion from furthest/Explo
       { county_fips_2022: '01037', State_Abbr: 'CA', county_name: 'Los Angeles County' },
     ],
     timeseries: [
-      // Santa Clara: 5,000 returned, 1,200 rejected (24% — flagged unusual!)
+      // Santa Clara: realistic ~4.76% of CA registered voters (1M of 21M), 5,000 returned, 1,200 rejected (24% — flagged unusual!)
       { eavs_row_id: '2024|CA|0608500000|SANTA CLARA COUNTY|1', Year: 2024, State_Abbr: 'CA', FIPSCode: '0608500000', county_fips: '01085', Jurisdiction_Name: 'SANTA CLARA COUNTY', regist_tot: 1_000_000, retrn_tot: 5000, rej_tot: 1200 },
-      // Rest of CA: 25,000 returned, 1,100 rejected (4.4% — typical!)
-      { eavs_row_id: '2024|CA|0603700000|LOS ANGELES COUNTY|1', Year: 2024, State_Abbr: 'CA', FIPSCode: '0603700000', county_fips: '01037', Jurisdiction_Name: 'LOS ANGELES COUNTY', regist_tot: 5_000_000, retrn_tot: 25_000, rej_tot: 1100 },
+      // Rest of CA: 20M registered voters (95.24% remaining >= 80% coverage & hole 4.76% <= 15%), 25,000 returned, 1,100 rejected (4.4% — typical!)
+      { eavs_row_id: '2024|CA|0603700000|LOS ANGELES COUNTY|1', Year: 2024, State_Abbr: 'CA', FIPSCode: '0603700000', county_fips: '01037', Jurisdiction_Name: 'LOS ANGELES COUNTY', regist_tot: 20_000_000, retrn_tot: 25_000, rej_tot: 1100 },
       // 11 peer states around 3.5%–5.0%
       ...states.slice(1).map((abbr, i) => ({
         eavs_row_id: `2024|${abbr}|${String(i + 2).padStart(2, '0')}00100000|COUNTY|1`,
@@ -549,4 +559,234 @@ test('N3 & M6 findings: polling headline says "On average, polling places..." an
   assert.equal(ownPastCheck.agrees, true, '2012 active-only 35% must be excluded so 22% > 2020 10% agrees');
   assert.doesNotMatch(ownPastCheck.source, /2012/);
   assert.equal(purgeFinding.wilsonCI, null, 'M10: purge_rate finding omits binomial Wilson CI');
+});
+
+test('R1 HIGH-1..4 & MEDIUM-5..9 & LOW-13 regressions', async () => {
+  // HIGH-1: Butler KS (7 rejected, 12 late, 493 counted / 500 returned) blocked in buildTopicMailEssayInput & nationalMailComparison
+  const butlerStore = buildCoreStoreFromTables({
+    dimStates: [
+      { State_Abbr: 'KS', state_fips: '20', state_full: 'Kansas', is_territory: false },
+      { State_Abbr: 'CO', state_fips: '08', state_full: 'Colorado', is_territory: false },
+    ],
+    dimCounties: [
+      { county_fips_2022: '20015', State_Abbr: 'KS', county_name: 'Butler County' },
+      { county_fips_2022: '20019', State_Abbr: 'KS', county_name: 'Chautauqua County' },
+      { county_fips_2022: '08031', State_Abbr: 'CO', county_name: 'Denver County' },
+    ],
+    timeseries: [
+      { eavs_row_id: '2024|KS|2001500000|BUTLER COUNTY|1', Year: 2024, State_Abbr: 'KS', FIPSCode: '2001500000', county_fips: '20015', Jurisdiction_Name: 'BUTLER COUNTY', regist_tot: 40_000, turnout_tot: 25_000, mail_trans_tot: 1000, mail_ret: 500, mail_count: 493, mail_rej_tot: 7 },
+      { eavs_row_id: '2024|KS|2001900000|CHAUTAUQUA COUNTY|1', Year: 2024, State_Abbr: 'KS', FIPSCode: '2001900000', county_fips: '20019', Jurisdiction_Name: 'CHAUTAUQUA COUNTY', regist_tot: 5000, turnout_tot: 3000, mail_trans_tot: 1200, mail_ret: 1000, mail_count: 950, mail_rej_tot: 50 },
+      { eavs_row_id: '2024|CO|0803100000|DENVER COUNTY|1', Year: 2024, State_Abbr: 'CO', FIPSCode: '0803100000', county_fips: '08031', Jurisdiction_Name: 'DENVER COUNTY', regist_tot: 400_000, turnout_tot: 300_000, mail_trans_tot: 350_000, mail_ret: 300_000, mail_count: 297_000, mail_rej_tot: 3000 },
+    ],
+    mart2: [
+      { Year: 2024, State_Abbr: 'KS', county_fips_2022: '20015', eavs_mail_trans_tot: 1000, eavs_mail_ret: 500, eavs_mail_rej_tot: 7, eavs_mail_rej_late: 12, eavs_mail_rej_novotersign: 9, eavs_mail_rej_nomatchsign: 10, eavs_mail_return_rate: 500 / 1000, eavs_mail_rejection_rate: 7 / 500 },
+      { Year: 2024, State_Abbr: 'KS', county_fips_2022: '20019', eavs_mail_trans_tot: 1200, eavs_mail_ret: 1000, eavs_mail_rej_tot: 50, eavs_mail_rej_late: 20, eavs_mail_rej_novotersign: 10, eavs_mail_rej_nomatchsign: 5, eavs_mail_return_rate: 1000 / 1200, eavs_mail_rejection_rate: 50 / 1000 },
+      { Year: 2024, State_Abbr: 'CO', county_fips_2022: '08031', eavs_mail_trans_tot: 350_000, eavs_mail_ret: 300_000, eavs_mail_rej_tot: 3000, eavs_mail_rej_late: 1000, eavs_mail_rej_novotersign: 300, eavs_mail_rej_nomatchsign: 600, eavs_mail_return_rate: 300_000 / 350_000, eavs_mail_rejection_rate: 3000 / 300_000 },
+    ],
+    errataRows: [],
+    ericTimeline: [],
+  });
+  const butlerRec = butlerStore.countyYearMap.get('2024:20015')!;
+  assert.equal(butlerRec.mailRejLate, null, 'HIGH-1: Butler KS reason > total scrubbed at store build');
+  const essay = await buildTopicMailEssayInput(butlerStore, (async (alias: string) => {
+    if (alias === 'usps-rto-county-exposure-2026') {
+      return [
+        { State_Abbr: 'KS', county_fips_2022: '20015', county_name: 'Butler County', res_weighted_dist_to_hub_miles: 25, rto_gt50mi_res_share: 0.1 },
+        { State_Abbr: 'KS', county_fips_2022: '20019', county_name: 'Chautauqua County', res_weighted_dist_to_hub_miles: 40, rto_gt50mi_res_share: 0.2 },
+      ];
+    }
+    return [];
+  }) as any, async () => []);
+  assert.ok(essay);
+  const butlerRow = essay.counties.find((c) => c.countyFips === '20015')!;
+  assert.equal(butlerRow.mailLateRejectedCount, null, 'HIGH-1: Butler KS late count must be withheld');
+  assert.equal(butlerRow.mailSignatureRejectedCount, null, 'HIGH-1: Butler KS signature count must be withheld');
+  assert.equal(butlerRow.lateRejectionRate, null);
+  const chautauquaRow = essay.counties.find((c) => c.countyFips === '20019')!;
+  assert.equal(chautauquaRow.mailLateRejectedCount, 20);
+  const natCmp = nationalMailComparison(
+    2024,
+    butlerStore.countiesByYear.get(2024)!,
+    new Map([['KS', false], ['CO', true]]),
+  );
+  assert.ok(natCmp);
+  // Only Chautauqua (10/1000 = 0.01) contributes to KS unsignedRate, not Butler (9/500).
+  assert.equal(natCmp.withoutFix.unsignedRate, 10 / 1000);
+
+  // HIGH-2: Published row outside UNUSUAL_QUESTIONS is NOT badged _postRelease; mismatched/blanked row excluded
+  const pubWithExtra = [
+    { Year: 2024, State_Abbr: 'TX', level: 'office', eavs_row_id: '2024|TX|4800100000|ANDERSON COUNTY|1', question: 'confnotc_tot', evidence: 'Already published.' },
+  ];
+  const rawDoubtful = parseDoubtful([
+    { Year: '2024', State_Abbr: 'TX', FIPSCode: '4800100000', Jurisdiction_Name: 'ANDERSON COUNTY', eavs_row_id: '2024|TX|4800100000|ANDERSON COUNTY|1', question: 'confnotc_tot', number: '900', unusual: 'Already published.' },
+    { Year: '2024', State_Abbr: 'NV', FIPSCode: '3200300000', Jurisdiction_Name: 'CLARK COUNTY', eavs_row_id: '2024|NV|3200300000|CLARK COUNTY|1', question: 'confnotc_tot', number: '500', unusual: 'Mismatched count in survey.' },
+    { Year: '2024', State_Abbr: 'NV', FIPSCode: '3200300000', Jurisdiction_Name: 'CLARK COUNTY', eavs_row_id: '2024|NV|3200300000|CLARK COUNTY|1', question: 'remov_tot', number: '250000', unusual: 'Post-release manual review.' },
+  ]);
+  const verified = matchingNotes(
+    rawDoubtful,
+    [
+      { Year: 2024, State_Abbr: 'TX', FIPSCode: '4800100000', Jurisdiction_Name: 'ANDERSON COUNTY', eavs_row_id: '2024|TX|4800100000|ANDERSON COUNTY|1', confnotc_tot: 900 },
+      { Year: 2024, State_Abbr: 'NV', FIPSCode: '3200300000', Jurisdiction_Name: 'CLARK COUNTY', eavs_row_id: '2024|NV|3200300000|CLARK COUNTY|1', confnotc_tot: 123 },
+    ],
+    [],
+  );
+  assert.equal(verified.some((v) => v.question === 'confnotc_tot' && v.State_Abbr === 'NV'), false, 'HIGH-2: mismatched row dropped by matchingNotes');
+  const keys = await loadPostReleaseReviewKeys((async () => pubWithExtra) as any, async () => verified);
+  assert.equal(keys.has('2024|TX|office|2024|TX|4800100000|ANDERSON COUNTY|1|confnotc_tot'), false, 'HIGH-2: already-published row outside UNUSUAL_QUESTIONS is NOT post-release');
+  assert.equal(keys.has('2024|NV|office|2024|NV|3200300000|CLARK COUNTY|1|remov_tot'), true, 'HIGH-2: genuine post-release review IS flagged');
+  const payload = await buildPostReleaseReviewsPayload(
+    (async () => pubWithExtra) as any,
+    () => [
+      { Year: '2024', State_Abbr: 'NV', FIPSCode: '3200300000', Jurisdiction_Name: 'CLARK COUNTY', eavs_row_id: '2024|NV|3200300000|CLARK COUNTY|1', question: 'remov_tot', number: '250000', unusual: 'Post-release manual review.' },
+    ],
+  );
+  assert.equal(payload.count, 1);
+
+  // HIGH-3: Dominant flagged county (>20% of state voters) triggers coverage qualification ("too few voters remain")
+  const states = ['CA', 'TX', 'FL', 'NY', 'PA', 'OH', 'IL', 'GA', 'NC', 'MI', 'VA', 'WA'];
+  const domStore = buildCoreStoreFromTables({
+    dimStates: states.map((abbr, i) => ({ State_Abbr: abbr, state_fips: String(i + 1).padStart(2, '0'), state_full: abbr, is_territory: false })),
+    dimCounties: [
+      { county_fips_2022: '01037', State_Abbr: 'CA', county_name: 'Los Angeles County' },
+      { county_fips_2022: '01073', State_Abbr: 'CA', county_name: 'San Diego County' },
+    ],
+    timeseries: [
+      // Dominant county: 3M of 10M (30% > 15% hole & drops remaining coverage to 70% < 80%)
+      { eavs_row_id: '2024|CA|0603700000|LOS ANGELES COUNTY|1', Year: 2024, State_Abbr: 'CA', FIPSCode: '0603700000', county_fips: '01037', Jurisdiction_Name: 'LOS ANGELES COUNTY', regist_tot: 3_000_000, retrn_tot: 20_000, rej_tot: 3000 },
+      // Remaining county: 7M of 10M (also 10% -> even though rest is high, coverage drops < 80%!)
+      { eavs_row_id: '2024|CA|0607300000|SAN DIEGO COUNTY|1', Year: 2024, State_Abbr: 'CA', FIPSCode: '0607300000', county_fips: '01073', Jurisdiction_Name: 'SAN DIEGO COUNTY', regist_tot: 7_000_000, retrn_tot: 10_000, rej_tot: 1000 },
+      ...states.slice(1).map((abbr, i) => ({
+        eavs_row_id: `2024|${abbr}|${String(i + 2).padStart(2, '0')}00100000|COUNTY|1`,
+        Year: 2024, State_Abbr: abbr, FIPSCode: `${String(i + 2).padStart(2, '0')}00100000`,
+        county_fips: `${String(i + 2).padStart(2, '0')}001`, Jurisdiction_Name: 'COUNTY',
+        regist_tot: 1_000_000, retrn_tot: 10_000, rej_tot: 350 + i * 15,
+      })),
+    ],
+    errataRows: [],
+    ericTimeline: [],
+  });
+  const domMetric = computeStateMetric(domStore, 'CA', 2024, 'uocava_rejection_rate');
+  const domLine: StateMeasureCompare = {
+    key: 'uocava_rejection_rate', topicSlug: 'votes', label: 'Military and overseas ballots rejected', source: 'EAVS', unit: 'percent',
+    value: domMetric.value, formattedValue: '13.3%', peerMedian: 0.0425, peerP25: 0.038, peerP75: 0.047, formattedPeerMedian: '4.25%',
+    status: 'higher', statusLabel: 'Higher than most', plainSentence: 'About 13 in every 100 returned ballots were rejected.',
+    numerator: domMetric.numerator, denominator: domMetric.denominator, wilsonCI: null, zScore: 8.0,
+  };
+  const domUnusual = indexUnusual([
+    { Year: 2024, level: 'office', eavs_row_id: '2024|CA|0603700000|LOS ANGELES COUNTY|1', State_Abbr: 'CA', place_id: '06037', question: 'rej_tot', number: 3000, lowest_other: 100, highest_other: 200, other_surveys: 4, reason: 'far_from_other_surveys', evidence: 'Far above prior surveys.' },
+  ]);
+  const domSens = stateUnusualSensitivity(domStore, 'CA', 2024, 'uocava_rejection_rate', domLine, domUnusual);
+  assert.ok(domSens?.flips, 'HIGH-3: dropping a 30% county fails 80%/15% gate and flips comparison');
+  assert.equal(domSens.withoutFormatted, null);
+  assert.match(domSens.note, /too few voters remain to keep a statewide comparison/);
+
+  // LOW-13: buildStateTileMap reflects stateUnusualSensitivity (CA is not shaded level 4)
+  const sensitiveStates = addStateSensitiveUnusual(domStore, 'uocava_rejection_rate', 2024, domUnusual, new Set());
+  assert.ok(sensitiveStates.has('CA'));
+  const tileMap = buildStateTileMap(domStore, 2024, 'uocava_rejection_rate', sensitiveStates);
+  const caTile = tileMap.states.find((s) => s.stateAbbr === 'CA')!;
+  assert.equal(caTile.level, 0, 'LOW-13: sensitive state must not be shaded level 4');
+  assert.equal(caTile.statusLabel, UNUSUAL);
+  assert.equal(caTile.usesUnusual, true);
+
+  // HIGH-4: ExplorePage never shows "Likely range" for non-subset percent measures; active-voter labels are unit-aware
+  const exploreSrc = fs.readFileSync(path.join(process.cwd(), 'src/client/pages/ExplorePage.tsx'), 'utf8');
+  assert.doesNotMatch(exploreSrc, /measureUnit === 'percent'/);
+  const activeMeasures: StateMeasureCompare[] = [
+    { key: 'spending_per_voter', topicSlug: 'money', label: 'Spending', source: 'Budgets', unit: 'dollars', value: 42, formattedValue: '$42.00', peerMedian: 40, peerP25: 30, peerP75: 50, formattedPeerMedian: '$40.00', status: 'typical', statusLabel: 'Typical', plainSentence: 'Spent $42.00 per active registered voter.', numerator: 4200, denominator: 100, wilsonCI: null, zScore: 0.1, activeOnly: true },
+    { key: 'dropboxes_per_100k', topicSlug: 'mail-voting', label: 'Drop boxes', source: 'EAVS', unit: 'per100k', value: 12, formattedValue: '12.0', peerMedian: 10, peerP25: 5, peerP75: 15, formattedPeerMedian: '10.0', status: 'typical', statusLabel: 'Typical', plainSentence: '12 drop boxes per 100,000 active voters.', numerator: 12, denominator: 100_000, wilsonCI: null, zScore: 0.2, activeOnly: true },
+  ];
+  const measureHtml = render(<MeasureList measures={activeMeasures} showNumbers={false} typicalLabel="Typical" view={{ level: 'county', state: 'CA', year: 2024 }} />);
+  assert.match(measureHtml, /per active registered voter/);
+  assert.match(measureHtml, /per 100,000 active voters/);
+  assert.doesNotMatch(measureHtml, /\$42\.00[\s\S]*of active registered voters/);
+  const cmpHtml = render(
+    <CompareTable
+      places={[{ id: '06001', name: 'Alameda', to: '/places/ca/06001', year: 2024, comparedWith: 'similar counties', measures: activeMeasures, turnouts: [] }]}
+      groups={[{ topic: null, rows: [['spending_per_voter', 'Spending'], ['dropboxes_per_100k', 'Drop boxes']] }]}
+      sort={null}
+      onSort={() => {}}
+      onRemove={() => {}}
+      year={2024}
+    />,
+  );
+  assert.match(cmpHtml, /per active registered voter/);
+  assert.match(cmpHtml, /per 100,000 active voters/);
+  assert.doesNotMatch(cmpHtml, /of active registered voters/);
+
+  // MEDIUM-5: KPI "Arrived too late" and chart bar share exact same denominator even when one eligible county omits `late`
+  const parityRows = [
+    { Year: 2024, State_Abbr: 'KS', county_fips: '20019', mail_trans_tot: 1200, mail_ret: 1000, mail_count: 950, mail_rej_tot: 50, mail_rej_late: 30, mail_rej_novotersign: 10 },
+    { Year: 2024, State_Abbr: 'KS', county_fips: '20021', mail_trans_tot: 600, mail_ret: 500, mail_count: 480, mail_rej_tot: 20, mail_rej_late: null, mail_rej_novotersign: 10 },
+  ];
+  const parityStore = buildCoreStoreFromTables({
+    dimStates: [{ State_Abbr: 'KS', state_fips: '20', state_full: 'Kansas', is_territory: false }],
+    dimCounties: [
+      { county_fips_2022: '20019', State_Abbr: 'KS', county_name: 'Chautauqua County' },
+      { county_fips_2022: '20021', State_Abbr: 'KS', county_name: 'Cherokee County' },
+    ],
+    timeseries: parityRows.map((r) => ({
+      ...r, eavs_row_id: `2024|KS|${r.county_fips}00000|C|1`, FIPSCode: `${r.county_fips}00000`,
+      Jurisdiction_Name: `County ${r.county_fips}`, regist_tot: 10_000, turnout_tot: 6000,
+    })),
+    mart2: parityRows.map((r) => ({
+      Year: 2024, State_Abbr: 'KS', county_fips_2022: r.county_fips,
+      eavs_mail_trans_tot: r.mail_trans_tot, eavs_mail_ret: r.mail_ret, eavs_mail_rej_tot: r.mail_rej_tot,
+      eavs_mail_rej_late: r.mail_rej_late, eavs_mail_rejection_rate: r.mail_rej_tot / r.mail_ret,
+    })),
+    mailReasonRows: parityRows,
+    errataRows: [],
+    ericTimeline: [],
+  });
+  const pTotals = nationalTotals(parityStore);
+  const pChart = mailReasonShares(parityStore.countiesByYear.get(2024)!);
+  assert.equal(pTotals.late.numerator, 30);
+  assert.equal(pTotals.late.denominator, 70);
+  assert.equal(pChart.find((b) => b.label === 'Arrived too late')?.value, 30 / 70);
+
+  // MEDIUM-6: unique UnusualBox id, no #county-grid-heading when hasCountyGrid=false, "town-by-town" for few_towns
+  const uBoxHtml = render(
+    <UnusualBox id="unusual-state-numbers" data={{ note: 'Note.', counts: [], numbers: [], reasons: [], places: [], files: [] }} year={2024} />,
+  );
+  assert.match(uBoxHtml, /id="unusual-state-numbers"/);
+  const dcMeasure: StateMeasureCompare = {
+    key: 'mail_rejection_rate', topicSlug: 'mail-voting', label: 'Mail', source: 'EAVS', unit: 'percent',
+    value: null, formattedValue: 'No number', peerMedian: null, peerP25: null, peerP75: null, formattedPeerMedian: '—',
+    status: 'not_reported', statusLabel: 'No number', plainSentence: 'Missing.', missing: 'few_counties',
+    numerator: null, denominator: null, wilsonCI: null, zScore: null,
+  };
+  assert.doesNotMatch(
+    render(<MeasureList measures={[dcMeasure]} showNumbers={false} typicalLabel="Typical" view={{ level: 'state', year: 2024 }} hasCountyGrid={false} />),
+    /#county-grid-heading/,
+  );
+  assert.match(
+    render(<MeasureList measures={[{ ...dcMeasure, missing: 'few_towns' }]} showNumbers={false} typicalLabel="Typical" view={{ level: 'state', year: 2024 }} hasCountyGrid={true} />),
+    /See town-by-town numbers below/,
+  );
+
+  // MEDIUM-8: prov_tot = 0 parity and town-level prov_rej > prov_tot rejection
+  assert.equal(provisionalOutcomes({ provisionalCast: 0, provisionalCounted: 0, provisionalRejected: 3 }), null);
+  assert.equal(whyUnusable({ ballots: 1000, provisionalCast: 0, provisionalCounted: 0, provisionalRejected: 3 }, 'provisional_rejection_per_1k'), 'mismatch');
+  assert.equal(provisionalOutcomes({ provisionalCast: 0, provisionalCounted: 10, provisionalRejected: 3 }), 13);
+  assert.equal(whyUnusable({ ballots: 1000, provisionalCast: 0, provisionalCounted: 10, provisionalRejected: 3 }, 'provisional_rejection_per_1k'), null);
+  const badTown: VcuJurisdictionRow = {
+    year: 2024, stateAbbr: 'WI', canonicalGeoId: 'WI_5500100001', jurisdictionName: 'Bad Town',
+    countyFips: '55001', vcuAdminGrain: 'municipality', isMultiCountyVcu: false,
+    registeredVoters: 1000, turnoutTotal: 500, mailTrans: null, mailRet: null, mailRej: null,
+    mailRejectionRate: null, mailReturnRate: null, purgeRate: null, nonvotingRemovalRate: null,
+    votersPerPollworker: null, pollWorkers: null, provTot: 4, provRej: 9, provRejPer1k: null,
+    heldBack: null, smallNSuppressedFlag: false, pworkerStatutoryFloorFlag: false, pollWorkersMissing: null,
+  };
+  assert.equal(townCounts(badTown).provisionalCast, 4);
+  finishTown(badTown, {});
+  assert.equal(badTown.provRejPer1k, null, 'MEDIUM-8: town with prov_rej > prov_tot must have null provRejPer1k');
+
+  // LOW-13: Kansas City MO (2938000000 -> 29095) errata bridge
+  assert.equal(
+    erratumMatchesPlace(
+      { state_abbr: 'MO', scope: 'jurisdiction', places: '2938000000', years: '2024', affected_columns: 'mail_rej_tot' },
+      { stateAbbr: 'MO', fips: '29095', year: 2024, measureKey: 'mail_rejection_rate' },
+    ),
+    true,
+  );
 });

@@ -19,7 +19,8 @@ import { exploreCsv, exploreData, resolveExploreTarget, type ExploreQueryParams 
 import { comparedNumber, compareWithSimilar, compareWithState, compareWithStates, mailingEveryone, similarCounties } from './peers.js';
 import { boxesOfCounty, boxesOfState, boxesOfTown, COUNT_OF, label as countLabel, pagesOfOffices, unansweredCounts } from './changed-numbers.js';
 import { countiesWithUnusual, loadUnusual, measureUses, notInSummary, ofOffice, placesWithUnusual, tellUnusual, unusualInCounty, unusualInState, unusualInTown, usesUnusualMeasure, type UnusualByOffice } from './unusual-numbers.js';
-import { applyStateSensitivity, measureLine, selectFurthestCounties, stateUnusualSensitivity } from './place-measures.js';
+import { addStateSensitiveUnusual, applyStateSensitivity, measureLine, selectFurthestCounties, stateUnusualSensitivity } from './place-measures.js';
+import { mailReasonsContradict } from './site-integrity.js';
 import { buildPostReleaseReviewsPayload, formatPostReleaseReviewsCsv } from './post-release-reviews.js';
 import { finishTown, giveBackUnmarked, matchCode } from './town-corrections.js';
 import { rulesNoLongerInForce } from './law-status.js';
@@ -100,7 +101,7 @@ import { buildFindings } from './findings.js';
 import { answeredWords, areaOfStatewideReport, behindTurnout, defaultGridMeasure, measureOfCounties, stateSummary, summaryOf } from './place-words.js';
 import { sayEveryoneMailed, sayWhoseWait, withArticle } from './place-notes.js';
 import { countOf, fractionWords, joinWithLimit, joinWords, yearSpan } from './narrative.js';
-import { buildQuestionDetail, buildQuestionOverviews } from './question-pages.js';
+import { buildQuestionDetail, buildQuestionOverviews, questionTileMeasure } from './question-pages.js';
 import { buildDataLibrary, buildTableDetail, companionTablesFor, loadCompanionCoverage } from './data-library.js';
 import { allDistricts, buildDistrictDetail, districtsInCounty, districtsInState, newestCongress } from './districts.js';
 import { buildZipArea } from './zip-codes.js';
@@ -1172,6 +1173,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
       nonvotingRemovalRate: null,
       votersPerPollworker: pwFloor ? null : (cleanNumeric(r.eavs_voters_per_pollworker) || null),
       pollWorkers: cleanNumeric(r.eavs_pworker_tot),
+      provTot: cleanNumeric(r.eavs_prov_tot),
       provRej,
       provRejPer1k: null,
       reportingPct: vcuScore?.reportingPct ?? null,
@@ -1270,8 +1272,8 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     const rec = countyYearMap.get(key);
     if (rec) {
       for (const rate of Object.keys(RATES) as RateKey[]) rec.rates[rate] = addUp(inCounty, rate);
-      // The reasons are known for the whole county only, so those of an office whose counts contradict each other can't be left out.
-      if (inCounty.some((o) => o.rejected.has('mail_rejection_rate')) || rec.rates.mail_rejection_rate?.value == null) {
+      // The reasons are known for the whole county only, so contradictory offices or reason>total filings are left out (B8).
+      if (inCounty.some((o) => o.rejected.has('mail_rejection_rate')) || rec.rates.mail_rejection_rate?.value == null || mailReasonsContradict(rec)) {
         rec.mailRejLate = rec.mailRejNoSig = rec.mailRejMismatch = rec.mailRejReasons = null;
       }
       if (
@@ -1575,7 +1577,10 @@ export async function getFindingById(id: string): Promise<FindingDetail | null> 
 }
 
 export async function getQuestionDetail(slug: string): Promise<QuestionDetailResponse | null> {
-  return buildQuestionDetail(await getCoreStore(), slug);
+  const store = await getCoreStore();
+  const tileMeasure = questionTileMeasure(slug);
+  const unusualStates = tileMeasure ? await exploreUnusualSet(store, 'state', tileMeasure, store.latestYear) : undefined;
+  return buildQuestionDetail(store, slug, unusualStates);
 }
 
 export async function getTopicDetail(slug: string): Promise<TopicDetailResponse | null> {
@@ -1650,7 +1655,7 @@ export async function getAllStatesSummary(yearParam?: number, measureParam?: str
     })
     .sort((a, b) => a.stateName.localeCompare(b.stateName));
 
-  const tileMap = buildStateTileMap(store, year, measureKey);
+  const tileMap = buildStateTileMap(store, year, measureKey, await exploreUnusualSet(store, 'state', measureKey, year));
 
   return {
     year,
@@ -2517,20 +2522,7 @@ async function exploreUnusualSet(
   year: number,
 ): Promise<Set<string>> {
   const unusual = await placesWithUnusual(store, level, measureKey, year);
-  if (level === 'state' && isRateKey(measureKey)) {
-    const allUnusual = await loadUnusual(year);
-    const inStates = metricsByState(store, year, measureKey);
-    for (const st of store.statesByAbbr.values()) {
-      if (st.isTerritory || unusual.has(st.abbr)) continue;
-      const metric = inStates.get(st.abbr);
-      if (!metric || metric.value === null) continue;
-      const cmp = compareWithStates(store, st.abbr, year, measureKey, metric.value, inStates);
-      const line = measureLine(store, measureKey, year, metric, cmp, 'state', st.name);
-      if (stateUnusualSensitivity(store, st.abbr, year, measureKey, line, allUnusual)?.flips) {
-        unusual.add(st.abbr);
-      }
-    }
-  }
+  if (level === 'state' && isRateKey(measureKey)) addStateSensitiveUnusual(store, measureKey, year, await loadUnusual(year), unusual);
   return unusual;
 }
 
