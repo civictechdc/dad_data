@@ -34,5 +34,16 @@ target-version = "py312"
 select = ["E", "F", "I"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["helpers", "nc_k11_invariants", "reingest_nc_mail_dates", "suppression", "zip_filters"]
+known-first-party = [
+    "birdie_audit",
+    "birdie_cross_table",
+    "birdie_disparities",
+    "birdie_nc_counts",
+    "helpers",
+    "nc_k11_invariants",
+    "nc_mail_aggregates",
+    "reingest_nc_mail_dates",
+    "suppression",
+    "zip_filters",
+]
 force-sort-within-sections = true
