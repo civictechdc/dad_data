@@ -98,3 +98,238 @@ def test_publish_stops_before_writing_anything_for_unsafe_carried_file(tmp_path:
     with pytest.raises(SystemExit, match="single_group_stratum_disclosure"):
         publish.publish_copies(store, built, tmp_path / "out", [], {}, inputs=inputs)
     assert not list(store.root.iterdir())
+
+
+def _table_bytes(rows: list[dict]) -> bytes:
+    out = pa.BufferOutputStream()
+    pq.write_table(pa.Table.from_pylist(rows), out)
+    return out.getvalue().to_pybytes()
+
+
+def _disp_row(**overrides: object) -> dict:
+    base = {
+        "Year": 2024,
+        "election_type": "general",
+        "State_Abbr": "NC",
+        "geo_level": "county",
+        "geo_id": "37001",
+        "return_channel_scope": "mail_only_excl_dropbox_uocava",
+        "outcome_metric": "rej_postal_late_rate",
+        "race_group": "white_nh",
+        "estimator_method": "self_reported_exact",
+        "denominator_n": 100,
+        "numerator_n": 15.0,
+        "rate_est": 0.15,
+        "is_k11_suppressed": False,
+    }
+    return base | overrides
+
+
+def _check_bytes(raw: bytes, tmp_path: Path | None = None) -> None:
+    name = "mail_lifecycle_birdie_disparities_k11"
+    member = {"remote_key": "k", "sha256": sha256(raw).hexdigest()}
+    table = {"contract_object": name, "members": [member]}
+    if tmp_path is None:
+        check_mail_disparities([table], {}, {"k": raw}.__getitem__)
+    else:
+        p = tmp_path / f"{name}.parquet"
+        p.write_bytes(raw)
+        check_mail_disparities([table], {"k": p}, {}.__getitem__)
+
+
+@pytest.mark.parametrize("carried", [True, False])
+def test_publish_gates_rejects_all_four_disparity_attack_patterns(
+    tmp_path: Path, carried: bool
+) -> None:
+    target = None if carried else tmp_path
+
+    # 1. Directly visible 1..10 numerator.
+    raw_num = _table_bytes([_disp_row(numerator_n=4.0, rate_est=0.04)])
+    with pytest.raises(SystemExit, match="disparity_small_numerator_below_k11"):
+        _check_bytes(raw_num, target)
+
+    # 2. Directly visible 1..10 binary complement (denom - num = 5).
+    raw_comp = _table_bytes([_disp_row(denominator_n=25, numerator_n=20.0, rate_est=0.8)])
+    with pytest.raises(SystemExit, match="disparity_small_complement_below_k11"):
+        _check_bytes(raw_comp, target)
+
+    # 3. Non-null protected value on is_k11_suppressed=True row.
+    raw_sup = _table_bytes(
+        [
+            _disp_row(
+                race_group="a",
+                is_k11_suppressed=True,
+                denominator_n=None,
+                numerator_n=None,
+                rate_est=0.1,
+            ),
+            _disp_row(
+                race_group="b",
+                is_k11_suppressed=True,
+                denominator_n=None,
+                numerator_n=None,
+                rate_est=None,
+            ),
+        ]
+    )
+    with pytest.raises(SystemExit, match="disparity_suppressed_non_null_value"):
+        _check_bytes(raw_sup, target)
+
+    # 4a. Shared-denominator cross-outcome union recovery (state-vs-county 1..10 residual).
+    raw_shared_sc = _table_bytes(
+        [
+            # County 37001 hidden across all 3 shared rejection outcomes (true denom = 5).
+            _disp_row(
+                geo_id="37001",
+                race_group="black_nh",
+                outcome_metric="rej_postal_late_rate",
+                is_k11_suppressed=True,
+                denominator_n=None,
+                numerator_n=None,
+                rate_est=None,
+            ),
+            _disp_row(
+                geo_id="37001",
+                race_group="black_nh",
+                outcome_metric="rej_signature_mismatch_rate",
+                is_k11_suppressed=True,
+                denominator_n=None,
+                numerator_n=None,
+                rate_est=None,
+            ),
+            _disp_row(
+                geo_id="37001",
+                race_group="black_nh",
+                outcome_metric="rej_objective_envelope_rate",
+                is_k11_suppressed=True,
+                denominator_n=None,
+                numerator_n=None,
+                rate_est=None,
+            ),
+            # County 37001 second hidden race so within-geo single-group check passes.
+            _disp_row(
+                geo_id="37001",
+                race_group="asian_nh",
+                outcome_metric="rej_postal_late_rate",
+                is_k11_suppressed=True,
+                denominator_n=None,
+                numerator_n=None,
+                rate_est=None,
+            ),
+            _disp_row(
+                geo_id="37001",
+                race_group="asian_nh",
+                outcome_metric="rej_signature_mismatch_rate",
+                is_k11_suppressed=True,
+                denominator_n=None,
+                numerator_n=None,
+                rate_est=None,
+            ),
+            _disp_row(
+                geo_id="37001",
+                race_group="asian_nh",
+                outcome_metric="rej_objective_envelope_rate",
+                is_k11_suppressed=True,
+                denominator_n=None,
+                numerator_n=None,
+                rate_est=None,
+            ),
+            # County 37003 suppressed on late, visible on sig -> exposes denom=40!
+            _disp_row(
+                geo_id="37003",
+                race_group="black_nh",
+                outcome_metric="rej_postal_late_rate",
+                is_k11_suppressed=True,
+                denominator_n=None,
+                numerator_n=None,
+                rate_est=None,
+            ),
+            _disp_row(
+                geo_id="37003",
+                race_group="black_nh",
+                outcome_metric="rej_signature_mismatch_rate",
+                is_k11_suppressed=False,
+                denominator_n=40,
+                numerator_n=0.0,
+                rate_est=0.0,
+            ),
+            _disp_row(
+                geo_id="37003",
+                race_group="asian_nh",
+                outcome_metric="rej_postal_late_rate",
+                is_k11_suppressed=True,
+                denominator_n=None,
+                numerator_n=None,
+                rate_est=None,
+            ),
+            _disp_row(
+                geo_id="37003",
+                race_group="asian_nh",
+                outcome_metric="rej_signature_mismatch_rate",
+                is_k11_suppressed=False,
+                denominator_n=50,
+                numerator_n=0.0,
+                rate_est=0.0,
+            ),
+            # State total visible on sig -> 45 - 40 = 5 recovers county 37001!
+            _disp_row(
+                geo_level="state",
+                geo_id="NC",
+                race_group="black_nh",
+                outcome_metric="rej_signature_mismatch_rate",
+                is_k11_suppressed=False,
+                denominator_n=45,
+                numerator_n=0.0,
+                rate_est=0.0,
+            ),
+        ]
+    )
+    with pytest.raises(SystemExit, match="shared_denominator_state_county_disclosure"):
+        _check_bytes(raw_shared_sc, target)
+
+    # 4b. Cross-measure 1..10 difference (returned vs arrival-date base differs by 3).
+    raw_cross = _table_bytes(
+        [
+            _disp_row(
+                geo_level="state",
+                geo_id="NC",
+                outcome_metric="rej_postal_late_rate",
+                denominator_n=100,
+                numerator_n=15.0,
+                rate_est=0.15,
+            ),
+            _disp_row(
+                geo_level="state",
+                geo_id="NC",
+                outcome_metric="late_arrival_t3_t0_share",
+                denominator_n=97,
+                numerator_n=25.0,
+                rate_est=0.257732,
+            ),
+        ]
+    )
+    with pytest.raises(SystemExit, match="cross_measure_difference_below_k11"):
+        _check_bytes(raw_cross, target)
+
+    # Clean control passes on both carried-forward and replacement paths.
+    raw_clean = _table_bytes(
+        [
+            _disp_row(
+                geo_level="state",
+                geo_id="NC",
+                outcome_metric="rej_postal_late_rate",
+                denominator_n=100,
+                numerator_n=15.0,
+                rate_est=0.15,
+            ),
+            _disp_row(
+                geo_level="state",
+                geo_id="NC",
+                outcome_metric="late_arrival_t3_t0_share",
+                denominator_n=100,
+                numerator_n=25.0,
+                rate_est=0.25,
+            ),
+        ]
+    )
+    _check_bytes(raw_clean, target)

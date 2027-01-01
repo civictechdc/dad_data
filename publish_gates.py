@@ -103,7 +103,12 @@ def tested_release(rehearsal: Path, *, pointer_key: str = _DEFAULT_POINTER_KEY) 
 def check_mail_disparities(
     tables: list[dict], replacements: dict[str, Path], read: Callable[[str], bytes]
 ) -> None:
-    """Check the candidate, including an unchanged external table, before any upload."""
+    """Verify carried-forward and new disparity files pass all k>=11 privacy gates before upload.
+
+    Enforces single-group stratum protection, direct 1..10 numerator/denominator/complement and
+    100% attribute checks, non-null protected-column checks on suppressed rows, shared-denominator
+    cross-outcome union + state-vs-county margin recovery checks, and cross-measure 1..10 checks.
+    """
     name = "mail_lifecycle_birdie_disparities_k11"
     alias = name.replace("_", "-")
     for table in tables:
@@ -122,7 +127,7 @@ def check_mail_disparities(
         if not ok:
             raise SystemExit(
                 f"{name} failed {reason} {detail}. Rebuild the disparity file with "
-                "sparse strata withheld before publishing."
+                "all k>=11 privacy gates satisfied before publishing."
             )
 
 

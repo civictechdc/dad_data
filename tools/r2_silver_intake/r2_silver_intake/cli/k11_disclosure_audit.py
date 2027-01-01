@@ -54,6 +54,12 @@ _RATE_COL_RE = re.compile(
     r"(?:^|_)(?:rate|share|pct|percent|percentage|ratio|prop|proportion|frac|fraction)(?:$|_)",
     re.IGNORECASE,
 )
+# Statistical uncertainty / CI endpoints (e.g., Wilson rate_ci95_lo/hi, rate_se_*, disparity_ci95_*)
+# are analytic intervals rather than exact k/d integer ratios and must not be inverted via Farey.
+_UNCERTAINTY_COL_RE = re.compile(
+    r"(?:^|_)(?:ci\d+|ci_(?:lo|hi|low|high|lower|upper)|se|stderr|std_err|moe|mae|rmse)(?:$|_)",
+    re.IGNORECASE,
+)
 _PCT_COL_RE = re.compile(r"(?:^|_)(?:pct|percent|percentage)(?:$|_)", re.IGNORECASE)
 _SUBCOUNT_TOKEN_RE = re.compile(
     r"(?:^|_)(?:accepted|rejected|rej|cured|returned|voted|valid|undervotes|overvotes|"
@@ -693,6 +699,7 @@ def audit_k11_small_cell_disclosure(
         c
         for c in data_cols
         if _RATE_COL_RE.search(c)
+        and not _UNCERTAINTY_COL_RE.search(c)
         and (
             pa.types.is_floating(pf.schema_arrow.field(c).type)
             or pa.types.is_decimal(pf.schema_arrow.field(c).type)

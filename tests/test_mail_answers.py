@@ -588,3 +588,76 @@ def test_florida_keeps_counts_but_only_rates_consistent_rows(counted, rejected, 
         assert rates["arrival_share_by_t0"] == 0.8
     else:
         assert all(v is None for v in rates.values()), rates
+
+
+def test_b2b_bounded_disclosure_null_patterns_closed_and_enforced() -> None:
+    """Close all three B2b revealing NULL patterns in mail_ballot_totals and funnel contract."""
+    con = _mail_sources()
+    con.execute("""
+        DROP TABLE north_carolina_mail_ballots;
+        CREATE TABLE north_carolina_mail_ballots (
+          "Year" INT, election_date VARCHAR, county_fips_2022 VARCHAR, county_name VARCHAR,
+          mail_channel VARCHAR, ballots_requested DOUBLE, ballots_sent DOUBLE,
+          ballots_returned DOUBLE, ballots_flagged_defect DOUBLE, ballots_cured DOUBLE,
+          ballots_substituted_in_person DOUBLE, ballots_accepted DOUBLE,
+          ballots_rejected_total DOUBLE, ballots_undeliverable DOUBLE,
+          ballots_spoiled_or_cancelled DOUBLE, rej_postal_late DOUBLE,
+          rej_signature_mismatch DOUBLE, rej_signature_missing DOUBLE,
+          rej_envelope_objective DOUBLE, rej_other_admin DOUBLE, returned_with_dates INT,
+          share_arrived_by_t7 DOUBLE, share_arrived_by_t3 DOUBLE, share_arrived_by_t1 DOUBLE,
+          share_arrived_by_t0 DOUBLE, share_arrived_post_eday DOUBLE,
+          median_send_to_return_days DOUBLE
+        );
+        DELETE FROM georgia_mail_ballots;
+        INSERT INTO georgia_mail_ballots VALUES
+          -- Pattern (b) in counted CTE: unreturned status hidden (5), returned >= 11 visible.
+          (2024, '13121', 'Fulton', 'ABSENTEE BY MAIL', 'A', '', 50.0),
+          (2024, '13121', 'Fulton', 'ABSENTEE BY MAIL', 'R', 'SIGNATURE DOES NOT MATCH', 15.0),
+          (2024, '13121', 'Fulton', 'ABSENTEE BY MAIL', 'I', '', 5.0),
+          (2024, '13121', 'Fulton', 'ABSENTEE BY MAIL', 'S', '', 12.0);
+        INSERT INTO north_carolina_mail_ballots VALUES
+          -- Pattern (a): req - sent = 4 in 1..10. Must hide requested, issued, mailed AND outcomes.
+          (2024, '2024-11-05', '37001', 'A', 'domestic_mail',
+           204, 200, 150, 20, 0, 0, 130, 20, 0, 0, 20, 0, 0, 0, 0, 150, 0.2, 0.5, 0.8, 1.0, 0.0, 4.0),
+          -- Pattern (b): sent - returned = 5 in 1..10. Must hide mailed AND returned/outcomes.
+          (2024, '2024-11-05', '37003', 'B', 'uocava_mail',
+           100, 100, 95, 20, 0, 0, 75, 20, 0, 0, 20, 0, 0, 0, 0, 95, 0.2, 0.5, 0.8, 1.0, 0.0, 4.0),
+          -- Pattern (c): rejected=0, returned_with_dates=100, post-E-Day arrival=3 in 1..10.
+          -- Must keep rej_postal_late=0 visible while hiding arrival_share_by_t0/post_t0.
+          (2024, '2024-11-05', '37005', 'C', 'domestic_mail',
+           200, 200, 100, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0, 0, 100, 0.2, 0.5, 0.8, 0.97, 0.03, 4.0);
+    """)
+    for table in ("mail_ballots_by_status", "mail_ballot_totals", "mail_lifecycle_funnel_7state"):
+        con.execute(f"CREATE TABLE {table} AS {_duck_answer_sql(table)}")
+
+    got = {
+        (r[0], r[1]): r[2:]
+        for r in con.execute("""
+            SELECT "State_Abbr", county_fips_2022,
+                   stage_1_requested, stage_2_issued, stage_3_mailed, stage_4_returned,
+                   stage_8_rejected_total, rej_postal_late,
+                   arrival_curve_n, arrival_share_by_t0, arrival_share_post_t0
+            FROM mail_lifecycle_funnel_7state
+            WHERE "State_Abbr" IN ('GA', 'NC')
+        """).fetchall()
+    }
+    # Pattern (a) & (b): coupled sent + outcomes all NULL.
+    assert got[("NC", "37001")][:6] == (None, None, None, None, None, None)
+    assert got[("NC", "37003")][:6] == (None, None, None, None, None, None)
+    assert got[("GA", "13121")][:6] == (None, None, None, None, None, None)
+    # Pattern (c): rejected=0 keeps rej_postal_late=0 while by_t0/post_t0 stay NULL.
+    assert got[("NC", "37005")] == (200, 200, 200, 100, 0, 0, 100, None, None)
+
+    rule = _sql_rule("mail_lifecycle_funnel_7state", "ballot_level_panel_k11_clean")
+    assert con.execute(rule.replace("${object}", "mail_lifecycle_funnel_7state")).fetchone() == (0,)
+
+    # Planted negative controls proving the contract rule rejects all three B2b patterns.
+    base_nc = "(SELECT * FROM mail_lifecycle_funnel_7state WHERE county_fips_2022 = '37005')"
+    for mutation in (
+        "NULL AS stage_1_requested",
+        "NULL AS stage_2_issued",
+        "NULL AS stage_3_mailed",
+        "NULL AS rej_postal_late",
+    ):
+        bad = f"(SELECT * REPLACE ({mutation}) FROM {base_nc})"
+        assert con.execute(rule.replace("${object}", bad)).fetchone() == (1,), mutation

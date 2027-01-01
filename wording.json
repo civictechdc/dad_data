@@ -609,6 +609,7 @@
       "No modeled race estimates (such as BISG or BIRDiE) are included; every group uses self-reported race from state voter files.",
       "Groups under 11 people are hidden. We also leave out a measure for a place and year when the total would reveal a single hidden group.",
       "North Carolina's figures leave out drop boxes, and the other two states' don't.",
+      "In North Carolina, groups ending in \"_nh\" mean not recorded as Hispanic (includes records with undesignated ethnicity), and pending or non-final ballots aren't counted as rejected.",
       "Florida's figures are from the presidential primaries of 2016 and 2020, not from a general election.",
       "South Carolina's 2026 figures are early counts.",
       "Rejected ballots don't show every lost vote. Ballots that voters never received or never sent back aren't counted as rejected."
@@ -996,7 +997,8 @@
     "description": "Mail ballots that arrived or were rejected in each North Carolina county, by the race and ethnicity voters reported. Groups under 11 people are hidden.",
     "row_meaning": "One group of voters and way of returning ballots, in one county and year.",
     "limitations": [
-      "Groups under 11 people are hidden, so the visible groups may not add up to the total.",
+      "Groups under 11 people are hidden, so the visible groups may not add up to the total. The k_suppressed flag marks rows whose whole count is hidden; visible rows can still leave individual sub-counts or shares empty when showing them could reveal a group of 1 to 10.",
+      "Arrival shares are measured among returned ballots with a recorded return date, which can be slightly fewer than all returned ballots.",
       "The time from sending to return includes the days the ballot lay at the voter's home. It doesn't measure the mail.",
       "Rejected ballots don't show every lost vote. Ballots that voters never received or never sent back aren't counted as rejected."
     ],

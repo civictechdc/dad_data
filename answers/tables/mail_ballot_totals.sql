@@ -5,15 +5,19 @@ WITH cells AS (
                                   AND ballots IS NULL) AS hidden
   FROM mail_ballots_by_status
 ), statuses AS (
-  SELECT *, is_all_suppressed OR (hidden AND (is_counted OR is_returned OR is_rejected OR is_flagged)) AS hidden_outcome
+  -- Couple hidden requested/issued/mailed stages into hidden_outcome so a withheld stage_3_mailed
+  -- alongside visible stage_4_returned never bounds unreturned ballots to 1..10.
+  SELECT *,
+         is_all_suppressed OR (hidden AND (is_requested OR is_issued OR is_mailed)) AS hidden_sent,
+         is_all_suppressed OR (hidden AND (is_requested OR is_issued OR is_mailed OR is_counted OR is_returned OR is_rejected OR is_flagged)) AS hidden_outcome
   FROM cells
 ), counted AS (
   SELECT "Year", election_id, election_date, "State_Abbr", county_fips_2022, min(county_name) AS county_name, mail_channel, issuance_regime, source_granularity,
          source_dataset_id,
          -- SUM skips NULLs. Never turn a partially hidden panel into a smaller total or zero.
-         CASE WHEN NOT bool_or(hidden AND is_requested) THEN sum(CASE WHEN is_requested THEN ballots WHEN NOT is_requested THEN 0.0 END) END AS requested,
-         CASE WHEN NOT bool_or(hidden AND is_issued) THEN sum(CASE WHEN is_issued THEN ballots WHEN NOT is_issued THEN 0.0 END) END AS issued,
-         CASE WHEN NOT bool_or(hidden AND (is_mailed OR (source_granularity = 'county_k11_aggregate' AND is_issued))) THEN sum(CASE WHEN is_mailed THEN ballots WHEN NOT is_mailed THEN 0.0 END) END AS mailed,
+         CASE WHEN NOT bool_or(hidden_sent) THEN sum(CASE WHEN is_requested THEN ballots WHEN NOT is_requested THEN 0.0 END) END AS requested,
+         CASE WHEN NOT bool_or(hidden_sent) THEN sum(CASE WHEN is_issued THEN ballots WHEN NOT is_issued THEN 0.0 END) END AS issued,
+         CASE WHEN NOT bool_or(hidden_sent) THEN sum(CASE WHEN is_mailed THEN ballots WHEN NOT is_mailed THEN 0.0 END) END AS mailed,
          CASE WHEN NOT bool_or(hidden_outcome) THEN sum(CASE WHEN is_returned THEN ballots WHEN NOT is_returned THEN 0.0 END) END AS returned,
          CASE WHEN NOT bool_or(hidden_outcome) THEN sum(CASE WHEN is_flagged THEN ballots WHEN NOT is_flagged THEN 0.0 END) END AS flagged,
          CASE WHEN NOT bool_or(hidden) THEN sum(CASE WHEN is_cured THEN ballots WHEN NOT is_cured THEN 0.0 END) END AS cured,
@@ -161,29 +165,30 @@ WITH cells AS (
          (coalesce(ballots_substituted_in_person, 0.0) BETWEEN 1 AND 10) IS TRUE AS sub_small,
          ((ballots_sent - ballots_returned - coalesce(ballots_substituted_in_person, 0.0)) BETWEEN 1 AND 10) IS TRUE AS attr_sum_small,
          (ballots_undeliverable BETWEEN 1 AND 10) IS TRUE AS undel_small,
-         (ballots_spoiled_or_cancelled BETWEEN 1 AND 10) IS TRUE AS spoil_small
+         (ballots_spoiled_or_cancelled BETWEEN 1 AND 10) IS TRUE AS spoil_small,
+         (abs(ballots_requested - ballots_sent) BETWEEN 1 AND 10) IS TRUE AS req_sent_gap_small
   FROM north_carolina_mail_ballots
 ), nc_flags AS (
   SELECT *,
-         ret_small OR acc_small OR rej_small
+         req_small OR sent_small OR req_sent_gap_small
+           OR ((ballots_sent - ballots_returned) BETWEEN 1 AND 10) IS TRUE AS hide_sent,
+         req_small OR sent_small OR req_sent_gap_small
+           OR ((ballots_sent - ballots_returned) BETWEEN 1 AND 10) IS TRUE
+           OR ret_small OR acc_small OR rej_small
            OR ((ballots_returned - ballots_accepted) BETWEEN 1 AND 10) IS TRUE
            OR ((ballots_returned - ballots_accepted - ballots_rejected_total) BETWEEN 1 AND 10) IS TRUE AS hide_outcome,
          cure_small OR sub_small OR attr_sum_small OR (cure_sub_calc BETWEEN 1 AND 10)
            OR ((ballots_accepted - ballots_cured) BETWEEN 1 AND 10) IS TRUE
            OR ((ballots_sent - coalesce(ballots_substituted_in_person, 0.0) - coalesce(ballots_cured, 0.0)) BETWEEN 1 AND 10) IS TRUE AS hide_cure_sub,
-         req_small OR sent_small OR ((ballots_sent - ballots_returned) BETWEEN 1 AND 10) AS hide_sent,
          (rej_postal_late BETWEEN 1 AND 10) IS TRUE
            OR (rej_signature_mismatch BETWEEN 1 AND 10) IS TRUE
            OR (rej_signature_missing BETWEEN 1 AND 10) IS TRUE
            OR (rej_envelope_objective BETWEEN 1 AND 10) IS TRUE
            OR (rej_other_admin BETWEEN 1 AND 10) IS TRUE
-           OR (rej_other_calc BETWEEN 1 AND 10) IS TRUE
-           OR (abs(c_post_t0 - rej_postal_late) BETWEEN 1 AND 10) IS TRUE
-           OR (abs(c_1m_t0 - rej_postal_late) BETWEEN 1 AND 10) IS TRUE AS rej_part_small,
+           OR (rej_other_calc BETWEEN 1 AND 10) IS TRUE AS rej_part_small,
          (returned_with_dates BETWEEN 1 AND 10) IS TRUE
            OR ((ballots_returned - returned_with_dates) BETWEEN 1 AND 10) IS TRUE AS arrival_small,
          (unret_calc BETWEEN 1 AND 10) IS TRUE AS unret_small,
-         (abs(ballots_requested - ballots_sent) BETWEEN 1 AND 10) IS TRUE AS req_sent_gap_small,
          ((ballots_flagged_defect - coalesce(ballots_cured, 0.0)) BETWEEN 1 AND 10) IS TRUE
            OR ((ballots_flagged_defect - ballots_rejected_total) BETWEEN 1 AND 10) IS TRUE
            OR ((ballots_flagged_defect - ballots_cured - ballots_rejected_total) BETWEEN 1 AND 10) IS TRUE AS flag_gap_small
@@ -191,7 +196,8 @@ WITH cells AS (
 ), nc_arrival AS (
   -- Monotone arrival-share prefix: expose a boundary only if every induced interval, cumulative
   -- count, and remainder stays 0 or >= 11. Hide by_t0/after_t0 whenever rej_part_small is true
-  -- so post-Election-Day shares can never reveal a suppressed rej_postal_late count.
+  -- or abs(post_t0 - rej_postal_late) is in 1..10 so post-Election-Day shares never leak late
+  -- rejections, while keeping rej_postal_late=0 visible when stage_8_rejected_total=0.
   SELECT *,
          NOT (hide_outcome OR arrival_small)
            AND (c_t7 BETWEEN 1 AND 10) IS NOT TRUE
@@ -213,14 +219,16 @@ WITH cells AS (
            AND (c_t3_t1 BETWEEN 1 AND 10) IS NOT TRUE AND (cum_t1 BETWEEN 1 AND 10) IS NOT TRUE
            AND (rem_t1 BETWEEN 1 AND 10) IS NOT TRUE
            AND (c_t1_t0 BETWEEN 1 AND 10) IS NOT TRUE AND (cum_t0 BETWEEN 1 AND 10) IS NOT TRUE
-           AND (c_post_t0 BETWEEN 1 AND 10) IS NOT TRUE AND (c_1m_t0 BETWEEN 1 AND 10) IS NOT TRUE AS ok_t0
+           AND (c_post_t0 BETWEEN 1 AND 10) IS NOT TRUE AND (c_1m_t0 BETWEEN 1 AND 10) IS NOT TRUE
+           AND (abs(c_post_t0 - rej_postal_late) BETWEEN 1 AND 10) IS NOT TRUE
+           AND (abs(c_1m_t0 - rej_postal_late) BETWEEN 1 AND 10) IS NOT TRUE AS ok_t0
   FROM nc_flags
 ), nc_k11 AS (
   -- Match NV county_k11_aggregate: hide primary [1, 10] counts plus complementary balance siblings and derived rates.
   SELECT "Year", concat("Year", '_general') AS election_id, election_date, 'NC' AS "State_Abbr",
          county_fips_2022, county_name, mail_channel, 'no_excuse_absentee' AS issuance_regime,
          'ballot_level_panel' AS source_granularity, concat('nc_absentee_', "Year", 'g_reingested') AS source_dataset_id,
-         CASE WHEN NOT (hide_sent OR req_sent_gap_small) THEN ballots_requested END AS requested,
+         CASE WHEN NOT hide_sent THEN ballots_requested END AS requested,
          CASE WHEN NOT hide_sent THEN ballots_sent END AS issued,
          CASE WHEN NOT hide_sent THEN ballots_sent END AS mailed,
          CASE WHEN NOT hide_outcome THEN ballots_returned END AS returned,
