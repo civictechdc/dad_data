@@ -241,8 +241,12 @@ above_limit_readings AS (
   FROM adjusted_parts part
   JOIN numbers allowed ON allowed.eavs_row_id = part.eavs_row_id AND allowed.question = part.limit_question
   JOIN limit_voters lv ON lv.eavs_row_id = part.eavs_row_id
-  -- Active registration is a strict subset check, even without an inactive count.
-  WHERE CASE WHEN part.question = 'regist_actv' AND part.limit_question = 'regist_tot'
+  -- Active registration and strict single-section subsets cannot exceed their parent total even by one.
+  WHERE CASE WHEN (part.question = 'regist_actv' AND part.limit_question = 'regist_tot')
+                  OR part.question IN (
+                    'dropbox_ed_tot', 'dropbox_ev_tot', 'sdr_ed', 'sdr_noed',
+                    'mail_ret_dropbox_tot', 'fpca_rej_tot', 'fpca_rej_late'
+                  )
              THEN part.number > allowed.number
              ELSE 10 * (part.number + part.added) >= 11 * (allowed.number + part.write_ins + part.same_day) + 200 END
     AND (allowed.number > 0 OR (part."Year" >= 2008 AND (allowed.section <> 'mail' OR coalesce(greatest(lv.mail_counted, lv.mail_returned), 0) = 0)))
@@ -254,30 +258,51 @@ voter_questions AS (
   WHERE question IN ('confnotc_tot', 'confnotc_unret')
     OR (section NOT IN ('mail', 'confnotc', 'turnout') AND question NOT LIKE 'remov_oth%')
 ),
-more_than_voters_readings AS (
-  SELECT large.eavs_row_id, 'more_than_the_voters' AS reading, large.question, large.number, large.registered AS other_number
+voter_ratios AS (
+  SELECT n.eavs_row_id, n."State_Abbr", n."Year", n.office_code, n.section, n.question, n.number,
+    v.registered, v.ballots,
+    count(*) OVER (PARTITION BY n."State_Abbr", n."Year", n.question) AS state_peers,
+    count(CASE WHEN n.number >= v.registered THEN 1 END) OVER (PARTITION BY n."State_Abbr", n."Year", n.question) AS state_over_1x
   FROM (
-    SELECT n.eavs_row_id, n."State_Abbr", n.office_code, n.question, n.number, v.registered,
-      v.registered >= 1000 AND ((n.section = 'confnotc' AND n.number >= 2 * v.registered)
-        OR (n.question IN ('reg_tot', 'reg_valid', 'reg_updt') AND 2 * n.number >= 5 * v.registered)) AS far_above_voters,
-      v.registered >= coalesce(v.ballots, 0) AND n.section <> 'confnotc'
-        AND (n.number >= v.registered OR n.section NOT IN ('reg', 'regtot', 'regnew', 'regdup', 'regrej', 'sdr')) AS near_voters
-    FROM (
-      SELECT eavs_row_id,
-        max(CASE WHEN question = 'regist_tot' THEN number END) AS registered,
-        max(CASE WHEN question = 'turnout_tot' THEN number END) AS ballots
-      FROM survey_numbers WHERE question IN ('regist_tot', 'turnout_tot') GROUP BY eavs_row_id
-      HAVING max(CASE WHEN question = 'regist_tot' THEN number END) > 0
-    ) v JOIN voter_questions n ON v.eavs_row_id = n.eavs_row_id
-    WHERE n.number >= 300 AND 2 * n.number >= v.registered
-  ) large
-  JOIN voter_questions other
-    ON other."State_Abbr" = large."State_Abbr" AND other.office_code = large.office_code AND other.question = large.question
-  WHERE large.far_above_voters OR large.near_voters
-  GROUP BY large.eavs_row_id, large.question, large.number, large.registered, large.far_above_voters, large.near_voters
-  HAVING count(*) >= 2
-    AND ((large.far_above_voters AND large.number >= 3 * median(other.number))
-      OR (large.near_voters AND large.number >= 10 * (median(other.number) + 1)))
+    SELECT eavs_row_id,
+      max(CASE WHEN question = 'regist_tot' THEN number END) AS registered,
+      max(CASE WHEN question = 'turnout_tot' THEN number END) AS ballots
+    FROM survey_numbers WHERE question IN ('regist_tot', 'turnout_tot') GROUP BY eavs_row_id
+    HAVING max(CASE WHEN question = 'regist_tot' THEN number END) > 0
+  ) v JOIN voter_questions n ON v.eavs_row_id = n.eavs_row_id
+),
+voter_medians AS (
+  SELECT "State_Abbr", office_code, question, median(number) AS med, count(*) AS yrs
+  FROM voter_questions
+  GROUP BY "State_Abbr", office_code, question
+),
+voter_scored AS (
+  SELECT r.eavs_row_id, r."State_Abbr", r."Year", r.section, r.question, r.number, r.registered,
+    r.state_peers, r.state_over_1x, m.med, m.yrs,
+    r.registered >= 1000 AND ((r.section = 'confnotc' AND r.number >= 2 * r.registered)
+      OR (r.question IN ('reg_tot', 'reg_valid', 'reg_updt') AND 2 * r.number >= 5 * r.registered)) AS far_above_voters,
+    r.registered >= coalesce(r.ballots, 0) AND r.section <> 'confnotc'
+      AND (r.number >= r.registered OR r.section NOT IN ('reg', 'regtot', 'regnew', 'regdup', 'regrej', 'sdr')) AS near_voters,
+    count(CASE WHEN m.yrs >= 2 AND r.number >= 3 * m.med THEN 1 END)
+      OVER (PARTITION BY r."State_Abbr", r."Year", r.question) AS state_over_3x_med
+  FROM voter_ratios r
+  JOIN voter_medians m
+    ON m."State_Abbr" = r."State_Abbr" AND m.office_code = r.office_code AND m.question = r.question
+),
+more_than_voters_readings AS (
+  SELECT eavs_row_id, 'more_than_the_voters' AS reading, question, number, registered AS other_number
+  FROM voter_scored
+  WHERE number >= 300 AND 2 * number >= registered
+    AND yrs >= 2
+    AND (far_above_voters OR near_voters)
+    AND ((far_above_voters AND number >= 3 * med)
+      OR (near_voters AND number >= 10 * (med + 1)))
+    -- Suppress statewide Section A / AVR / redistricting regime shifts (>= 25% of >= 5 same-state-year peers).
+    AND NOT (
+      section IN ('confnotc', 'reg', 'regtot', 'regnew', 'regdup', 'regrej', 'sdr')
+      AND state_peers >= 5
+      AND (4 * state_over_1x >= state_peers OR 4 * state_over_3x_med >= state_peers)
+    )
 ),
 -- 7. counts_other_voters (single-pass window over 3 regist_* questions, 1x scan):
 counts_other_voters_readings AS (
@@ -371,11 +396,38 @@ mail_swaps AS (
     AND abs(b.mail_count - a.turnout_mail) <= greatest(20, 0.1 * greatest(b.mail_count, a.turnout_mail))
   QUALIFY row_number() OVER (PARTITION BY a.eavs_row_id ORDER BY abs(a.diff + b.diff), b.eavs_row_id) = 1
 ),
--- 10. Death checks
+-- 10. Death checks (consecutive 24-month deaths when odd-year estimates exist, bridged to 2022 county FIPS)
+deaths_bridged AS (
+  SELECT CASE county_fips
+           WHEN '46113' THEN '46102'
+           WHEN '02270' THEN '02158'
+           WHEN '51515' THEN '51019'
+           ELSE county_fips
+         END AS county_fips,
+         "Year",
+         sum(deaths) AS deaths
+  FROM county_deaths
+  GROUP BY 1, 2
+),
 died AS (
-  SELECT county_fips, "Year", 2 * deaths AS deaths_2yr FROM county_deaths
+  SELECT cur.county_fips, cur."Year",
+    cur.deaths + coalesce(prev.deaths, cur.deaths) AS deaths_2yr
+  FROM deaths_bridged cur
+  LEFT JOIN deaths_bridged prev
+    ON prev.county_fips = cur.county_fips AND prev."Year" = cur."Year" - 1
+  WHERE cur."Year" % 2 = 0
   UNION ALL
-  SELECT county_fips, 2010, sum(deaths) AS deaths_2yr FROM county_deaths WHERE "Year" IN (2008, 2012) GROUP BY county_fips HAVING count(*) = 2
+  SELECT county_fips, 2010 AS "Year",
+    CASE WHEN count(*) FILTER (WHERE "Year" IN (2009, 2011)) = 2
+         THEN sum(deaths) FILTER (WHERE "Year" IN (2009, 2011))
+         WHEN count(*) FILTER (WHERE "Year" IN (2008, 2012)) = 2
+         THEN sum(deaths) FILTER (WHERE "Year" IN (2008, 2012))
+    END AS deaths_2yr
+  FROM deaths_bridged
+  WHERE "Year" IN (2008, 2009, 2011, 2012)
+  GROUP BY county_fips
+  HAVING count(*) FILTER (WHERE "Year" IN (2009, 2011)) = 2
+      OR count(*) FILTER (WHERE "Year" IN (2008, 2012)) = 2
 ),
 single_counties AS (
   SELECT min(code.eavs_row_id) AS eavs_row_id, code.county_fips_2022
@@ -579,13 +631,19 @@ readings AS (
   UNION ALL
   SELECT eavs_row_id, 'a_fraction', question, number, floor(number) FROM numbers WHERE number <> floor(number)
   UNION ALL
+  SELECT eavs_row_id, 'negative_count', question, number, 0
+  FROM numbers
+  WHERE number < 0 AND number NOT IN (-66, -77, -88, -99, -99999)
+  UNION ALL
   SELECT eavs_row_id, reading, question, number, other_number FROM part_is_total_readings
 )
 SELECT readings.eavs_row_id, readings.reading, readings.question, CAST(split_part(readings.eavs_row_id, '|', 1) AS BIGINT) AS "Year",
   split_part(readings.eavs_row_id, '|', 2) AS "State_Abbr", split_part(readings.eavs_row_id, '|', 4) AS office_name,
   readings.number, readings.other_number,
-  -- A part a little above its total is listed, not judged. Before 2008 a 0 can also mean no answer.
-  readings.reading <> 'total_below_a_part' OR 10 * readings.other_number >= 11 * readings.number + 200
+  -- Strict accounting subsets cannot exceed their total even by one; other parts a little above their total are listed, not judged. Before 2008 a 0 can also mean no answer.
+  readings.reading <> 'total_below_a_part'
+    OR readings.question IN ('regist_tot', 'sdr_tot', 'dropbox_tot', 'fpca_rej_tot')
+    OR 10 * readings.other_number >= 11 * readings.number + 200
     OR (readings.number = 0 AND CAST(split_part(readings.eavs_row_id, '|', 1) AS BIGINT) >= 2008) AS clearly_wrong,
   EXISTS (
     SELECT 1 FROM survey_answers answer
