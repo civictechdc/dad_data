@@ -6,7 +6,10 @@ import { getMetricFromCounty } from './core-store.js';
 import { buildCoreStoreFromTables } from './data-service.js';
 import { exploreCsv, exploreData } from './explore.js';
 import { buildFindings } from './findings.js';
+import { mailReasonsByCounty, withUnusual } from './mail-reasons.js';
 import { adjustedRate, adjustedValue, fitTypical, isAdjustable, lowEnd, priorWeight, typicalCounty } from './small-counties.js';
+import type { FindingDetail } from './types.js';
+import { indexUnusual } from './unusual-numbers.js';
 
 test('the answer tables and the site adjust a rate in the same way', () => {
   const weights = sameAsSql('prior_weight', ['places', 'parts', 'wholes', 'squares', 'spread'], ([a, b, c, d, e]) =>
@@ -102,15 +105,22 @@ test('the low end of an adjusted rate clears a limit only with enough cases behi
   assert.equal(lowEnd(metric, 'provisional_rejection_per_1k', null), wilsonInterval(2000, 100_000)!.low * 1000);
 });
 
-/** The mail findings of a store where forty similar counties reject 1% to 3.7%, and one that stands out rejects 3.8%. */
-function mailFindings(ballots: number): string[] {
+/** The place findings of a store where forty similar counties reject 1% to 3.7%, and one that stands out rejects 3.8%. */
+function placeFindings(
+  ballots: number,
+  unusual: Array<Record<string, unknown>> = [],
+  standoutReasons?: (rejected: number) => Record<string, unknown>,
+) {
   const counties = [...Array.from({ length: 40 }, (_, i) => [10_000, Math.round(10_000 * (0.01 + 0.0007 * i))] as const), [ballots, 0.038 * ballots] as const];
   const rows = [2022, 2024].flatMap((year) =>
     counties.map(([returned, now], i) => {
       const rejected = year === 2024 ? now : Math.round(0.01 * returned);
       const stands = i === 40;
+      const reasonCols = stands
+        ? (standoutReasons ? standoutReasons(rejected) : { mail_rej_late: Math.round(rejected * 0.6), mail_rej_noreqdoc: Math.round(rejected * 0.4) })
+        : {};
       return {
-        survey: { Year: year, State_Abbr: 'IL', FIPSCode: `${fipsOf(i)}00000`, county_fips: fipsOf(i), regist_tot: stands ? 74_000 : 30_000, turnout_tot: stands ? 72_000 : 20_000, mail_ret: returned, mail_rej_tot: rejected },
+        survey: { Year: year, State_Abbr: 'IL', eavs_row_id: `${year}|IL|${i}`, FIPSCode: `${fipsOf(i)}00000`, county_fips: fipsOf(i), regist_tot: stands ? 74_000 : 30_000, turnout_tot: stands ? 72_000 : 20_000, mail_ret: returned, mail_rej_tot: rejected, ...reasonCols },
         // Slow mail and the state's own file agree that the county stands out.
         table: { Year: year, State_Abbr: 'IL', county_fips_2022: fipsOf(i), eavs_mail_ret: returned, eavs_mail_rej_tot: rejected, eavs_mail_rejection_rate: rejected / returned, usps_spm_on_time_pct: stands ? 80 : 95, state_admin_mail_rejection_rate: stands ? 0.05 : null },
       };
@@ -123,16 +133,198 @@ function mailFindings(ballots: number): string[] {
       timeseries: rows.map((r) => r.survey),
       mart2: rows.map((r) => r.table),
       mart3: rows.map(({ survey: s }) => ({ Year: s.Year, State_Abbr: 'IL', county_fips_2022: s.county_fips, eavs_regist_tot: s.regist_tot })),
+      mailReasonRows: withUnusual(rows.filter((r) => r.survey.Year === 2024).map((r) => r.survey), unusual),
       errataRows: [],
       ericTimeline: [],
     }),
+    indexUnusual(unusual),
   );
-  return found.filter((f) => f.kind === 'place').map((f) => `${f.id}: ${f.technicalStat}`);
+  return found.filter((f) => f.kind === 'place');
 }
+const mailFindings = (ballots: number) => placeFindings(ballots).map((f) => `${f.id}: ${f.technicalStat}`);
 
 test('a county that chance could put above its peers is no finding, and the same rate with ten times the ballots is one', () => {
   assert.deepEqual(mailFindings(7_000), []);
   const [found, ...more] = mailFindings(70_000);
   assert.deepEqual(more, []);
   assert.match(found!, /^mail-17081-2024: 2,660 of 70,000 returned mail ballots \(3\.80%.*\. Adjusted for county size: 3\.79%, and at least 3\.66%\. Nine in ten similar counties are below 3\.46%$/);
+});
+
+test('a finding never rests on a number that we call unusual, and says so where its main reason does', () => {
+  const unusual = (question: string, number: number, over: Record<string, unknown> = {}) => ({
+    Year: 2024, level: 'office', eavs_row_id: '2024|IL|40', State_Abbr: 'IL', question, number, lowest_other: 0, highest_other: 2, other_surveys: 6, reason: 'far_from_other_surveys', evidence: '', ...over,
+  });
+  for (const [question, number] of [['mail_rej_tot', 2660], ['mail_ret', 70_000]] as const) assert.deepEqual(placeFindings(70_000, [unusual(question, number)]), [], question);
+
+  // Planted negative controls: unrelated metric on same county/year, or mail_rej_tot on another year or county, leave the 2024 finding intact.
+  for (const control of [
+    unusual('regist_tot', 74_000),
+    unusual('turnout_tot', 72_000),
+    unusual('mail_rej_tot', 700, { Year: 2022, eavs_row_id: '2022|IL|40' }),
+    unusual('mail_rej_tot', 100, { eavs_row_id: '2024|IL|0' }),
+  ]) {
+    assert.deepEqual(placeFindings(70_000, [control]).map((f) => f.id), ['mail-17081-2024'], JSON.stringify(control));
+  }
+
+  const reasonsOf = (f: FindingDetail) => f.context.find((c) => c.id === 'reasons')!.plainSummary;
+  const [sound] = placeFindings(70_000);
+  assert.match(sound!.subtitle, /The most common reason the county gave: about 60 in every 100 rejected ballots arrived too late\.$/);
+  assert.match(sound!.action.body, /send it back early/);
+  assert.doesNotMatch(reasonsOf(sound!), /unusual/);
+  const [doubted] = placeFindings(70_000, [unusual('mail_rej_late', 1596)]);
+  assert.match(doubted!.subtitle, /We leave out the most common reason here, because a number behind it is unusual, not proven wrong\.$/);
+  assert.doesNotMatch(doubted!.action.body, /early|too late|fill in every ID/);
+  assert.match(reasonsOf(doubted!), /That 1,596 arrived too late is unusual, not proven wrong: the county had 0 to 2 in 6 other surveys with a number\.$/);
+
+  // Catch-all at top ("other" 50%) + unusual #1 specific reason ("late" 30%) must NOT crown #2 specific ("no-document" 20%) as most common single reason.
+  const catchAll = (rejected: number) => ({
+    mail_rej_oth1: Math.round(rejected * 0.5),
+    mail_rej_oth1_str: 'Other',
+    mail_rej_late: Math.round(rejected * 0.3),
+    mail_rej_noreqdoc: Math.round(rejected * 0.2),
+  });
+  const [catchAllClean] = placeFindings(70_000, [], catchAll);
+  assert.match(catchAllClean!.subtitle, /The most common single reason: about 30 in every 100 arrived too late\.$/);
+  assert.match(catchAllClean!.action.body, /send it back early/);
+  const [catchAllDoubted] = placeFindings(70_000, [unusual('mail_rej_late', 798)], catchAll);
+  assert.match(catchAllDoubted!.subtitle, /We leave out the most common single reason here, because a number behind it is unusual, not proven wrong\.$/);
+  assert.doesNotMatch(catchAllDoubted!.subtitle, /The most common single reason:|required document|ID/);
+  assert.doesNotMatch(catchAllDoubted!.action.body, /early|too late|fill in every ID/);
+  assert.match(catchAllDoubted!.action.body, /sign the envelope the way you signed your registration/);
+});
+
+test('polling and removals findings keep unusual sub-claims and checks off the page', () => {
+  // Synthetic IL county FIPS (17501..17581) avoid colliding with real counties in answers/assets/corrections.csv.
+  const synthFips = (i: number) => `17${String(501 + 2 * i)}`;
+  const mkUnusual = (question: string, number: number) => ({
+    Year: 2024, level: 'office', eavs_row_id: '2024|IL|40', State_Abbr: 'IL', question, number, lowest_other: 0, highest_other: 2, other_surveys: 6, reason: 'far_from_other_surveys', evidence: '',
+  });
+  const ids = Array.from({ length: 41 }, (_, i) => i);
+  const runPolling = (unusual: Array<Record<string, unknown>> = []) => {
+    const survey = [2020, 2024].flatMap((year) =>
+      ids.map((i) => {
+        const stands = i === 40;
+        const places = stands ? (year === 2024 ? 20 : 50) : 20;
+        const ed = stands ? (year === 2024 ? 40_000 : 30_000) : 10_000 + 200 * (i % 5);
+        const workers = stands ? (year === 2024 ? 80 : 200) : 100;
+        const turnout = stands ? (year === 2024 ? 72_000 : 60_000) : 20_000;
+        return {
+          Year: year, State_Abbr: 'IL', eavs_row_id: `${year}|IL|${i}`, FIPSCode: `${synthFips(i)}00000`, county_fips: synthFips(i),
+          regist_tot: stands ? 74_000 : 30_000, turnout_tot: turnout, turnout_ed: ed, pollplace_ed_tot: places, pworker_tot: workers,
+        };
+      }),
+    );
+    const store = buildCoreStoreFromTables({
+      dimStates: [{ State_Abbr: 'IL', state_fips: '17', state_full: 'Illinois', is_territory: false }],
+      dimCounties: ids.map((i) => ({ county_fips_2022: synthFips(i), State_Abbr: 'IL', county_name: `COUNTY ${i}` })),
+      timeseries: survey,
+      mart3: survey.map((s) => ({ Year: s.Year, State_Abbr: 'IL', county_fips_2022: s.county_fips, eavs_regist_tot: s.regist_tot })),
+      mart4: survey.map((s) => ({
+        Year: s.Year, State_Abbr: 'IL', county_fips_2022: s.county_fips,
+        eavs_turnout_tot: s.turnout_tot, eavs_turnout_ed: s.turnout_ed, eavs_pworker_tot: s.pworker_tot,
+        eavs_voters_per_pollworker: s.turnout_tot / s.pworker_tot,
+      })),
+      pollShocks: ids.map((i) => ({ county_fips_2022: synthFips(i), eavs_pollplace_ed_2020: i === 40 ? 50 : 20, eavs_pollplace_ed_2024: 20 })),
+      waits: [
+        {
+          Year: 2024, State_Abbr: 'IL', county_fips_2022: synthFips(40),
+          spae_direct_wait_mean_minutes: 40, spae_direct_wait_valid_n: 60,
+          spae_state_wait_mean_minutes: 10, spae_state_wait_valid_n: 500,
+        },
+      ],
+      errataRows: [],
+      ericTimeline: [],
+    });
+    return buildFindings(store, indexUnusual(unusual)).find((f) => f.id === `polling-${synthFips(40)}-2024`)!;
+  };
+
+  const pollClean = runPolling();
+  assert.equal(pollClean.checks.find((c) => c.id === 'poll-workers')!.verdict, 'agrees');
+  assert.match(pollClean.plainSentence, /cast in person on Election Day/);
+
+  const pollUnusualWorkers = runPolling([mkUnusual('pworker_tot', 80)]);
+  assert.equal(pollUnusualWorkers.checks.find((c) => c.id === 'poll-workers')!.verdict, 'no_data');
+  assert.match(pollUnusualWorkers.checks.find((c) => c.id === 'poll-workers')!.plainSummary, /unusual, not proven wrong/);
+  assert.match(pollUnusualWorkers.plainSentence, /cast in person on Election Day/);
+
+  const pollUnusualTurnout = runPolling([mkUnusual('turnout_tot', 72_000)]);
+  assert.equal(pollUnusualTurnout.checks.find((c) => c.id === 'poll-workers')!.verdict, 'no_data');
+  assert.doesNotMatch(pollUnusualTurnout.plainSentence, /cast in person on Election Day/);
+  assert.doesNotMatch(pollUnusualTurnout.subtitle, /cast in person on Election Day/);
+
+  const runRemovals = (unusual: Array<Record<string, unknown>> = []) => {
+    const survey = [2020, 2024].flatMap((year) =>
+      ids.map((i) => {
+        const stands = i === 40;
+        const regist = stands ? 74_000 : 30_000;
+        const remov = stands ? (year === 2024 ? 14_800 : 3_700) : Math.round(regist * (0.05 + 0.0008 * i));
+        const novote = stands ? (year === 2024 ? 7_400 : 1_480) : 600;
+        return {
+          Year: year, State_Abbr: 'IL', eavs_row_id: `${year}|IL|${i}`, FIPSCode: `${synthFips(i)}00000`, county_fips: synthFips(i),
+          regist_tot: regist, turnout_tot: Math.round(regist * 0.7), remov_tot: remov, remov_novote: novote,
+        };
+      }),
+    );
+    const store = buildCoreStoreFromTables({
+      dimStates: [{ State_Abbr: 'IL', state_fips: '17', state_full: 'Illinois', is_territory: false }],
+      dimCounties: ids.map((i) => ({ county_fips_2022: synthFips(i), State_Abbr: 'IL', county_name: `COUNTY ${i}` })),
+      timeseries: survey,
+      mart3: survey.map((s) => ({
+        Year: s.Year, State_Abbr: 'IL', county_fips_2022: s.county_fips,
+        eavs_regist_tot: s.regist_tot, eavs_remov_tot: s.remov_tot, eavs_remov_novote_a12e: s.remov_novote,
+        eavs_purge_rate_tot: s.remov_tot / s.regist_tot, eavs_a12e_nonvoting_removal_rate: s.remov_novote / s.regist_tot,
+        purge_vs_expected_churn_ratio: s.county_fips === synthFips(40) ? 3.2 : 1.0, expected_natural_churn_rate: 0.03,
+      })),
+      errataRows: [],
+      ericTimeline: [],
+    });
+    return buildFindings(store, indexUnusual(unusual)).find((f) => f.id === `removals-${synthFips(40)}-2024`)!;
+  };
+
+  const remClean = runRemovals();
+  assert.match(remClean.subtitle, /removed after not answering a mailed address check/);
+  assert.match(remClean.basis.find((b) => b.id === 'not-voting')!.plainSummary, /10 in every 100 registered voters were removed/);
+
+  const remUnusual = runRemovals([mkUnusual('remov_novote', 7_400)]);
+  assert.doesNotMatch(remUnusual.subtitle, /removed after not answering a mailed address check/);
+  assert.match(remUnusual.basis.find((b) => b.id === 'not-voting')!.plainSummary, /unusual, not proven wrong/);
+  assert.doesNotMatch(remUnusual.basis.find((b) => b.id === 'not-voting')!.plainSummary, /10 in every 100/);
+});
+
+test('mail-reasons verifies filed values, rejects inverted ranges, guards blank row IDs, and keeps years and FIPS clean', () => {
+  const rowA = { Year: 2024, State_Abbr: 'AL', eavs_row_id: '2024|AL|1', county_fips: '1001.0', mail_rej_tot: 100, mail_rej_late: 80 };
+  const blankIdRow = { Year: 2024, State_Abbr: 'AL', eavs_row_id: '', county_fips: '01003', mail_rej_tot: 50, mail_rej_late: 50 };
+  const missingIdRow = { Year: 2024, State_Abbr: 'AL', county_fips: '01005', mail_rej_tot: 40, mail_rej_late: 40 };
+  const naFipsRow = { Year: 2024, State_Abbr: 'AL', eavs_row_id: '2024|AL|na', county_fips: 'NA', mail_rej_tot: 30, mail_rej_late: 30 };
+  const olderYearRow = { Year: 2022, State_Abbr: 'AL', eavs_row_id: '2022|AL|1', county_fips: '01001', mail_rej_tot: 500, mail_rej_late: 500 };
+
+  const annotated = withUnusual(
+    [rowA, blankIdRow, missingIdRow, naFipsRow, olderYearRow],
+    [
+      // Mismatched filed value (79 != 80) must NOT mark unusual.
+      { level: 'office', eavs_row_id: '2024|AL|1', question: 'mail_rej_late', number: 79, lowest_other: 0, highest_other: 2, other_surveys: 4 },
+      // Blank and missing eavs_row_id must NEVER collide with blank/missing survey row IDs.
+      { level: 'office', eavs_row_id: '', question: 'mail_rej_late', number: 50, lowest_other: 0, highest_other: 2, other_surveys: 4 },
+      { level: 'office', question: 'mail_rej_late', number: 40, lowest_other: 0, highest_other: 2, other_surveys: 4 },
+    ],
+  );
+  const byCounty = mailReasonsByCounty(annotated, []);
+  // 'NA' FIPS rejected; '1001.0' normalized to '01001'; multi-year rows NOT merged (latest year 2024 wins).
+  assert.equal(byCounty.has('000NA'), false);
+  assert.equal(byCounty.get('01001')!.year, 2024);
+  assert.equal(byCounty.get('01001')!.total, 100);
+  assert.equal(byCounty.get('01001')!.reasons[0]!.unusual, undefined);
+  assert.equal(byCounty.get('01003')!.reasons[0]!.unusual, undefined);
+  assert.equal(byCounty.get('01005')!.reasons[0]!.unusual, undefined);
+
+  // Inverted range (lowest > highest) rejects the bogus range string while preserving the unusual flag on exact value match.
+  const inverted = mailReasonsByCounty(
+    withUnusual([rowA], [{ level: 'office', eavs_row_id: '2024|AL|1', question: 'mail_rej_late', number: 80, lowest_other: 9, highest_other: 2, other_surveys: 4 }]),
+    [],
+  );
+  assert.equal(inverted.get('01001')!.reasons[0]!.unusual, '');
+
+  // Missing Year yields year: null, never NaN.
+  const noYear = mailReasonsByCounty([{ county_fips: '01001', mail_rej_tot: 10, mail_rej_late: 10 }], []);
+  assert.equal(noYear.get('01001')!.year, null);
 });

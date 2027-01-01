@@ -39,11 +39,14 @@ const BASE_COLUMNS = ['Year', 'level', 'eavs_row_id', 'State_Abbr', 'place_id', 
   'lowest_other', 'highest_other', 'other_surveys', 'reason', 'evidence'];
 export const UNUSUAL_QUESTIONS = [...SITE_QUESTIONS.questions, 'mail_count', 'dropbox_ev_tot', 'remov_death'];
 
-const filed = new WeakMap<Row[], Map<string, Unusual[]>>();
+/** The unusual numbers of each office's row, and of each state's total. */
+export type UnusualByOffice = Map<string, Unusual[]>;
+
+const filed = new WeakMap<Row[], UnusualByOffice>();
 /** The table's sentence about the range that a page gives by itself. */
 const RANGE = /The office's \d+ other surveys with a usable number have [\d,]+(?: to [\d,]+)?\.\s*/;
 
-export async function loadUnusual(year: number): Promise<Map<string, Unusual[]>> {
+export async function loadUnusual(year: number): Promise<UnusualByOffice> {
   const published = await loadOptionalParquetTable('survey-unusual-numbers', [...BASE_COLUMNS, ...OPTIONAL],
     { questions: UNUSUAL_QUESTIONS, year, optionalColumns: [...OPTIONAL] });
   const cached = filed.get(published);
@@ -58,7 +61,7 @@ export async function loadUnusual(year: number): Promise<Map<string, Unusual[]>>
 }
 
 /** Keep comparisons for the filed death count only, after row and place exclusions. */
-export function indexUnusual(rows: Row[], deathRows: Row[] = [], corrections: Row[] = []): Map<string, Unusual[]> {
+export function indexUnusual(rows: Row[], deathRows: Row[] = [], corrections: Row[] = []): UnusualByOffice {
   const blanked = blankedNumbers(corrections, ['remov_death']);
   const deaths = new Map(deathRows.filter((row) => !blanked.onRow(row).size).map((row) => [officeRow(row), cleanNumeric(row.remov_death)]));
   const byOffice = new Map<string, Unusual[]>();
@@ -124,6 +127,22 @@ export function tellUnusual(measures: StateMeasureCompare[], unusual: UnusualNum
 export const usesUnusualMeasure = (found: readonly Unusual[], key: string) =>
   found.some((u) => !u.question && measureUses(key, (count) => count === u.count));
 
+/** The counties where any office has an unusual filed count matching `matches`. */
+export function countiesWithUnusualCount(
+  store: CoreStore,
+  all: UnusualByOffice,
+  year: number,
+  matches: (count: Count) => boolean,
+): Set<string> {
+  const offices = [...store.statesByAbbr.keys()].flatMap((abbr) => store.officesByStateYear.get(`${year}:${abbr}`) ?? []);
+  return new Set(offices.flatMap((o) => (o.countyFips && ofOffice(all, o).some((u) => !u.question && u.count !== null && matches(u.count)) ? [o.countyFips] : [])));
+}
+
+/** The counties whose number for this measure rests on an unusual one. */
+export function countiesWithUnusual(store: CoreStore, all: UnusualByOffice, key: string, year: number): Set<string> {
+  return countiesWithUnusualCount(store, all, year, (count) => measureUses(key, (c) => c === count));
+}
+
 /** The ids of the places whose number for this measure rests on an unusual one, for tables that compare many places. */
 export async function placesWithUnusual(store: CoreStore, level: 'county' | 'state' | 'town', key: string, year: number): Promise<Set<string>> {
   const all = await loadUnusual(year);
@@ -133,8 +152,7 @@ export async function placesWithUnusual(store: CoreStore, level: 'county' | 'sta
     const towns = [...store.statesByAbbr.keys()].flatMap((abbr) => store.vcuByStateYear.get(`${year}:${abbr}`) ?? []);
     return new Set(towns.filter((t) => store.officeOfTown.has(t) && uses(ofOffice(all, store.officeOfTown.get(t)!))).map((t) => t.canonicalGeoId));
   }
-  const offices = [...store.statesByAbbr.keys()].flatMap((abbr) => store.officesByStateYear.get(`${year}:${abbr}`) ?? []);
-  return new Set(offices.flatMap((o) => (o.countyFips && uses(ofOffice(all, o)) ? [o.countyFips] : [])));
+  return countiesWithUnusual(store, all, key, year);
 }
 
 const RATE_UNITS: ReadonlySet<string> = new Set(['percent', 'per1k']);
