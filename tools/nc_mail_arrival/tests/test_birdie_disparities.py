@@ -8,6 +8,12 @@ import pandas as pd
 import pyarrow.parquet as pq
 import pytest
 
+from birdie_cross_table import (
+    county_metric_slack_violation,
+    county_three_way_outside_totals,
+    sibling_bucket_leaks,
+    summarize_sibling_nc_race,
+)
 from birdie_disparities import (
     MAIL_LIFECYCLE_BIRDIE_DISPARITIES_K11_SCHEMA,
     apply_k11_disparity_suppression,
@@ -600,3 +606,288 @@ def test_r2_high2_sibling_nc_race_cross_table_differencing_blocked() -> None:
     assert audit["shared_denom_within_geo_leaks"] == 0
     w_rows = disp[(disp["geo_id"] == "37001") & (disp["race_group"] == "white_nh")]
     assert w_rows["is_k11_suppressed"].all()
+
+
+def test_r3_high1_three_way_funnel_birdie_nc_race_disclosure_blocked() -> None:
+    """Planted R3-HIGH-1: funnel - birdie - nc_race(unknown) = 8 in 1..10 must suppress."""
+    panel = pd.DataFrame(
+        _nc_panel_rows(
+            "37001",
+            "WHITE",
+            "NOT HISPANIC OR NOT LATINO",
+            [
+                ("ACCEPTED", 180, "2024-10-01", "2024-10-15"),
+                ("RETURNED AFTER DEADLINE", 20, "2024-10-01", "2024-11-08"),
+            ],
+        )
+        + _nc_panel_rows(
+            "37001",
+            "BLACK OR AFRICAN AMERICAN",
+            "NOT HISPANIC OR NOT LATINO",
+            [
+                ("ACCEPTED", 85, "2024-10-01", "2024-10-15"),
+                ("RETURNED AFTER DEADLINE", 15, "2024-10-01", "2024-11-08"),
+            ],
+        )
+        + _nc_panel_rows(
+            "37001",
+            "ASIAN",
+            "NOT HISPANIC OR NOT LATINO",
+            [("ACCEPTED", 4, "2024-10-01", "2024-10-15")],
+        )
+        + _nc_panel_rows(
+            "37001",
+            "OTHER",
+            "NOT HISPANIC OR NOT LATINO",
+            [("ACCEPTED", 4, "2024-10-01", "2024-10-15")],
+        )
+        + _nc_panel_rows(
+            "37001",
+            "UNDESIGNATED",
+            "UNDESIGNATED",
+            [("ACCEPTED", 25, "2024-10-01", "2024-10-15")],
+        )
+    )
+    # Without sibling unknown (25), 333 - (200+100) = 33 looks safe; with sibling unknown=25,
+    # 333 - 300 - 25 = 8 in 1..10 exposes asian + other!
+    sibling = pd.DataFrame(
+        [
+            {
+                "Year": 2024,
+                "county_fips_2022": "37001",
+                "mail_channel": "domestic_mail",
+                "race": "WHITE",
+                "ethnicity": "NOT HISPANIC OR NOT LATINO",
+                "k_suppressed": False,
+                "ballots_returned": 200,
+                "rej_postal_late": 20,
+                "ballots_cured": 0,
+                "rej_signature_witness_envelope": 0,
+            },
+            {
+                "Year": 2024,
+                "county_fips_2022": "37001",
+                "mail_channel": "domestic_mail",
+                "race": "BLACK OR AFRICAN AMERICAN",
+                "ethnicity": "NOT HISPANIC OR NOT LATINO",
+                "k_suppressed": False,
+                "ballots_returned": 100,
+                "rej_postal_late": 15,
+                "ballots_cured": 0,
+                "rej_signature_witness_envelope": 0,
+            },
+            {
+                "Year": 2024,
+                "county_fips_2022": "37001",
+                "mail_channel": "domestic_mail",
+                "race": "ASIAN",
+                "ethnicity": "NOT HISPANIC OR NOT LATINO",
+                "k_suppressed": True,
+                "ballots_returned": None,
+                "rej_postal_late": None,
+                "ballots_cured": None,
+                "rej_signature_witness_envelope": None,
+            },
+            {
+                "Year": 2024,
+                "county_fips_2022": "37001",
+                "mail_channel": "domestic_mail",
+                "race": "OTHER",
+                "ethnicity": "NOT HISPANIC OR NOT LATINO",
+                "k_suppressed": True,
+                "ballots_returned": None,
+                "rej_postal_late": None,
+                "ballots_cured": None,
+                "rej_signature_witness_envelope": None,
+            },
+            {
+                "Year": 2024,
+                "county_fips_2022": "37001",
+                "mail_channel": "domestic_mail",
+                "race": "UNDESIGNATED",
+                "ethnicity": "UNDESIGNATED",
+                "k_suppressed": False,
+                "ballots_returned": 25,
+                "rej_postal_late": 0,
+                "ballots_cured": 0,
+                "rej_signature_witness_envelope": 0,
+            },
+        ]
+    )
+    disp, audit = build_mail_disparities_table(nc_panel_df=panel, sibling_nc_race_df=sibling)
+    assert audit["county_total_residual_slack_leaks"] == 0
+    assert audit["sibling_nc_race_cross_table_leaks"] == 0
+    # At least one of white_nh / black_nh must be suppressed so residual is not 8.
+    pub_rgs = set(
+        disp[(disp["geo_id"] == "37001") & (~disp["is_k11_suppressed"])]["race_group"].unique()
+    )
+    assert not {"white_nh", "black_nh"}.issubset(pub_rgs)
+
+
+def test_r3_high2_zero_vis_multi_hidden_sibling_low_slack_blocked() -> None:
+    """Planted R3-HIGH-2: vis_ret == 0 with hid_ret == 3 and ret_d == 12 (12-2=10<11) fails."""
+    sib = {
+        "vis_ret": 0.0,
+        "hid_ret": 3,
+        "vis_late": 0.0,
+        "hid_late": 3,
+        "vis_cured": 0.0,
+        "hid_cured": 3,
+        "vis_swe": 0.0,
+        "hid_swe": 3,
+        "vis_rej": 0.0,
+        "hid_rej": 3,
+        "vis_t2_t0": 0.0,
+        "hid_t2_t0": 3,
+        "vis_comp_late": 0.0,
+        "hid_comp_late": 3,
+        "has_rollover": False,
+    }
+    assert "ret" in sibling_bucket_leaks(
+        sib=sib,
+        ret_d=12.0,
+        arr_d=None,
+        arr_n=None,
+        late_n=None,
+        cured_n=None,
+        sig_n=None,
+        env_n=None,
+        sig_suppressed=True,
+        env_suppressed=True,
+        late_suppressed=True,
+        k_min=11,
+    )
+    assert "arr" in sibling_bucket_leaks(
+        sib=sib,
+        ret_d=None,
+        arr_d=12.0,
+        arr_n=None,
+        late_n=None,
+        cured_n=None,
+        sig_n=None,
+        env_n=None,
+        sig_suppressed=True,
+        env_suppressed=True,
+        late_suppressed=True,
+        k_min=11,
+    )
+
+
+def test_r3_high3_sibling_t2_t0_rej_total_and_neg_residual_blocked() -> None:
+    """Planted R3-HIGH-3: t2_t0 day T-3 diff, ballots_rejected_total, and negative residual."""
+    base_sib = {
+        "vis_ret": 200.0,
+        "hid_ret": 0,
+        "vis_late": 20.0,
+        "hid_late": 0,
+        "vis_cured": 0.0,
+        "hid_cured": 0,
+        "vis_swe": 30.0,
+        "hid_swe": 0,
+        "vis_rej": 53.0,
+        "hid_rej": 0,
+        "vis_t2_t0": 40.0,
+        "hid_t2_t0": 0,
+        "vis_comp_late": 180.0,
+        "hid_comp_late": 0,
+        "has_rollover": False,
+    }
+    # (a) arr_n (44) - vis_t2_t0 (40) = 4 exposes day T-3 ballots even with hid_t2_t0 == 0.
+    assert "arr" in sibling_bucket_leaks(
+        sib=base_sib,
+        ret_d=200.0,
+        arr_d=200.0,
+        arr_n=44.0,
+        late_n=20.0,
+        cured_n=None,
+        sig_n=None,
+        env_n=None,
+        sig_suppressed=True,
+        env_suppressed=True,
+        late_suppressed=False,
+        k_min=11,
+    )
+    # (b) (late 20 + sig 15 + env 15 = 50) vs vis_rej 53 -> diff=3 in 1..10 exposes rej_other_admin!
+    assert "rej_sum" in sibling_bucket_leaks(
+        sib=base_sib,
+        ret_d=200.0,
+        arr_d=None,
+        arr_n=None,
+        late_n=20.0,
+        cured_n=None,
+        sig_n=15.0,
+        env_n=15.0,
+        sig_suppressed=False,
+        env_suppressed=False,
+        late_suppressed=False,
+        k_min=11,
+    )
+    # (c) Negative residual: vis_t3_t0 (44) - funnel ct t2_t0 (40) = 4 in 1..10!
+    assert (
+        county_metric_slack_violation(
+            metric="late_arrival_t3_t0_share",
+            ct={"dated_rtn": 200, "dated_valid": 200, "t3_t0": 60, "t2_t0": 40},
+            vis_den=150.0,
+            vis_num=44.0,
+            n_hid=2,
+            k_min=11,
+        )
+        == "num"
+    )
+
+
+def test_r3_low1_rollover_increments_hidden_once_in_three_way() -> None:
+    """Planted R3-LOW-1: ALL_SUPPRESSED rollover adds +1 per bucket and +1 once county-wide."""
+    sib_df = pd.DataFrame(
+        [
+            {
+                "Year": 2024,
+                "county_fips_2022": "37001",
+                "mail_channel": "domestic_mail",
+                "race": "WHITE",
+                "ethnicity": "NOT HISPANIC OR NOT LATINO",
+                "ballots_returned": 200,
+                "rej_postal_late": 20,
+            },
+            {
+                "Year": 2024,
+                "county_fips_2022": "37001",
+                "mail_channel": "domestic_mail",
+                "race": "ASIAN",
+                "ethnicity": "NOT HISPANIC OR NOT LATINO",
+                "ballots_returned": 30,
+                "rej_postal_late": 0,
+            },
+            {
+                "Year": 2024,
+                "county_fips_2022": "37001",
+                "mail_channel": "domestic_mail",
+                "race": "OTHER",
+                "ethnicity": "NOT HISPANIC OR NOT LATINO",
+                "ballots_returned": 25,
+                "rej_postal_late": 0,
+            },
+            {
+                "Year": 2024,
+                "county_fips_2022": "37001",
+                "mail_channel": "domestic_mail",
+                "race": "ALL_SUPPRESSED",
+                "ethnicity": "ALL_SUPPRESSED",
+                "ballots_returned": None,
+                "rej_postal_late": None,
+            },
+        ]
+    )
+    summary = summarize_sibling_nc_race(sib_df)
+    assert summary[(2024, "37001", "white_nh")]["hid_ret"] == 1
+    assert summary[(2024, "37001", "white_nh")]["has_rollover"] is True
+    # Outside white_nh, asian_nh and aian_other_nh are both visible (0 named hidden),
+    # so county-wide rollover contributes exactly +1 (NOT +2).
+    outside = county_three_way_outside_totals(
+        year=2024,
+        county_fips="37001",
+        visible_birdie_rgs={"white_nh"},
+        sibling_nc_race=summary,
+    )
+    assert outside["hid_ret"] == 1
+    assert outside["vis_ret"] == 55.0

@@ -152,11 +152,32 @@ def check_mail_disparities(
     birdie_raw = loaded_bytes.get("mail_lifecycle_birdie_disparities_k11")
     nc_race_raw = loaded_bytes.get("nc_mail_arrival_county_race_k11")
     if birdie_raw is not None and nc_race_raw is not None:
+        funnel_raw: bytes | None = None
+        for table in tables:
+            if (
+                table.get("contract_object") == "mail_lifecycle_funnel_7state"
+                or table.get("table_name") == "mail-lifecycle-funnel-7state"
+            ) and len(table["members"]) == 1:
+                [f_member] = table["members"]
+                f_key = f_member["remote_key"]
+                f_bytes = replacements[f_key].read_bytes() if f_key in replacements else read(f_key)
+                if hashlib.sha256(f_bytes).hexdigest() != f_member["sha256"]:
+                    raise SystemExit(
+                        "mail_lifecycle_funnel_7state digest differs from the candidate release."
+                    )
+                funnel_raw = f_bytes
+                break
         with (
             pq.ParquetFile(pa.BufferReader(birdie_raw)) as birdie_pf,
             pq.ParquetFile(pa.BufferReader(nc_race_raw)) as nc_race_pf,
         ):
-            ok, reason, detail = check_birdie_sibling_nc_race(birdie_pf, nc_race_pf)
+            if funnel_raw is not None:
+                with pq.ParquetFile(pa.BufferReader(funnel_raw)) as funnel_pf:
+                    ok, reason, detail = check_birdie_sibling_nc_race(
+                        birdie_pf, nc_race_pf, funnel_pf=funnel_pf
+                    )
+            else:
+                ok, reason, detail = check_birdie_sibling_nc_race(birdie_pf, nc_race_pf)
         if not ok:
             raise SystemExit(
                 f"mail_lifecycle_birdie_disparities_k11 failed {reason} {detail} against "

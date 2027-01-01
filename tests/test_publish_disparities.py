@@ -560,3 +560,262 @@ def test_publish_gates_high3_white_ref_opaque_reason_zero_reveal_and_other_k11_t
             {},
             {"b": birdie_pair, "s": sibling_pair}.__getitem__,
         )
+
+
+def test_publish_gates_r3_three_way_zero_vis_slack_t2_t0_and_rej_total() -> None:
+    # 1. R3-HIGH-1: 3-way funnel - birdie - nc_race(unknown) = 8 in 1..10 MUST fail!
+    b_3w = _table_bytes(
+        [
+            _disp_row(
+                geo_id="37001",
+                race_group="white_nh",
+                outcome_metric="rej_postal_late_rate",
+                denominator_n=200,
+                numerator_n=20.0,
+                rate_est=0.1,
+            ),
+            _disp_row(
+                geo_id="37001",
+                race_group="black_nh",
+                outcome_metric="rej_postal_late_rate",
+                denominator_n=100,
+                numerator_n=15.0,
+                rate_est=0.15,
+            ),
+        ]
+    )
+    s_3w = _table_bytes(
+        [
+            {
+                "Year": 2024,
+                "county_fips_2022": "37001",
+                "mail_channel": "domestic_mail",
+                "race": "WHITE",
+                "ethnicity": "NOT HISPANIC OR NOT LATINO",
+                "k_suppressed": False,
+                "ballots_returned": 200,
+                "rej_postal_late": 20,
+            },
+            {
+                "Year": 2024,
+                "county_fips_2022": "37001",
+                "mail_channel": "domestic_mail",
+                "race": "BLACK OR AFRICAN AMERICAN",
+                "ethnicity": "NOT HISPANIC OR NOT LATINO",
+                "k_suppressed": False,
+                "ballots_returned": 100,
+                "rej_postal_late": 15,
+            },
+            {
+                "Year": 2024,
+                "county_fips_2022": "37001",
+                "mail_channel": "domestic_mail",
+                "race": "UNDESIGNATED",
+                "ethnicity": "UNDESIGNATED",
+                "k_suppressed": False,
+                "ballots_returned": 25,
+                "rej_postal_late": 0,
+            },
+            {
+                "Year": 2024,
+                "county_fips_2022": "37001",
+                "mail_channel": "domestic_mail",
+                "race": "ASIAN",
+                "ethnicity": "NOT HISPANIC OR NOT LATINO",
+                "k_suppressed": True,
+                "ballots_returned": None,
+                "rej_postal_late": None,
+            },
+            {
+                "Year": 2024,
+                "county_fips_2022": "37001",
+                "mail_channel": "domestic_mail",
+                "race": "OTHER",
+                "ethnicity": "NOT HISPANIC OR NOT LATINO",
+                "k_suppressed": True,
+                "ballots_returned": None,
+                "rej_postal_late": None,
+            },
+        ]
+    )
+    f_3w = _table_bytes(
+        [
+            {
+                "Year": 2024,
+                "State_Abbr": "NC",
+                "county_fips_2022": "37001",
+                "mail_channel": "domestic_mail",
+                "stage_4_returned": 333,
+                "arrival_curve_n": 333,
+                "rej_postal_late": 35,
+            }
+        ]
+    )
+    with pytest.raises(SystemExit, match="birdie_three_way_funnel_nc_race_disclosure"):
+        check_mail_disparities(
+            [
+                {
+                    "contract_object": "mail_lifecycle_birdie_disparities_k11",
+                    "members": [{"remote_key": "b", "sha256": sha256(b_3w).hexdigest()}],
+                },
+                {
+                    "contract_object": "nc_mail_arrival_county_race_k11",
+                    "members": [{"remote_key": "s", "sha256": sha256(s_3w).hexdigest()}],
+                },
+                {
+                    "contract_object": "mail_lifecycle_funnel_7state",
+                    "members": [{"remote_key": "f", "sha256": sha256(f_3w).hexdigest()}],
+                },
+            ],
+            {},
+            {"b": b_3w, "s": s_3w, "f": f_3w}.__getitem__,
+        )
+
+    # 2. R3-HIGH-2: vis_ret == 0 with hid_ret == 3 and birdie ret_d == 12 (12 - 2 = 10 < 11).
+    b_h2 = _table_bytes(
+        [
+            _disp_row(
+                geo_id="37001",
+                race_group="aian_other_nh",
+                outcome_metric="rej_postal_late_rate",
+                denominator_n=12,
+                numerator_n=0.0,
+                rate_est=0.0,
+            )
+        ]
+    )
+    s_h2 = _table_bytes(
+        [
+            {
+                "Year": 2024,
+                "county_fips_2022": "37001",
+                "mail_channel": "domestic_mail",
+                "race": r,
+                "ethnicity": "NOT HISPANIC OR NOT LATINO",
+                "k_suppressed": True,
+                "ballots_returned": None,
+                "rej_postal_late": None,
+            }
+            for r in ("OTHER", "TWO OR MORE RACES", "INDIAN AMERICAN OR ALASKA NATIVE")
+        ]
+    )
+    with pytest.raises(SystemExit, match="birdie_sibling_nc_race_disclosure"):
+        check_mail_disparities(
+            [
+                {
+                    "contract_object": "mail_lifecycle_birdie_disparities_k11",
+                    "members": [{"remote_key": "b", "sha256": sha256(b_h2).hexdigest()}],
+                },
+                {
+                    "contract_object": "nc_mail_arrival_county_race_k11",
+                    "members": [{"remote_key": "s", "sha256": sha256(s_h2).hexdigest()}],
+                },
+            ],
+            {},
+            {"b": b_h2, "s": s_h2}.__getitem__,
+        )
+
+    # 3. R3-HIGH-3a: arr_n (44) - sibling t2_t0 (40) = 4 exposes day T-3 ballots!
+    b_t2 = _table_bytes(
+        [
+            _disp_row(
+                geo_id="37001",
+                race_group="white_nh",
+                outcome_metric="late_arrival_t3_t0_share",
+                denominator_n=200,
+                numerator_n=44.0,
+                rate_est=0.22,
+            )
+        ]
+    )
+    s_t2 = _table_bytes(
+        [
+            {
+                "Year": 2024,
+                "county_fips_2022": "37001",
+                "mail_channel": "domestic_mail",
+                "race": "WHITE",
+                "ethnicity": "NOT HISPANIC OR NOT LATINO",
+                "k_suppressed": False,
+                "ballots_returned": 200,
+                "share_arrived_by_t0": 0.90,
+                "share_arrived_by_t3": 0.70,
+            }
+        ]
+    )
+    with pytest.raises(SystemExit, match="birdie_sibling_nc_race_disclosure"):
+        check_mail_disparities(
+            [
+                {
+                    "contract_object": "mail_lifecycle_birdie_disparities_k11",
+                    "members": [{"remote_key": "b", "sha256": sha256(b_t2).hexdigest()}],
+                },
+                {
+                    "contract_object": "nc_mail_arrival_county_race_k11",
+                    "members": [{"remote_key": "s", "sha256": sha256(s_t2).hexdigest()}],
+                },
+            ],
+            {},
+            {"b": b_t2, "s": s_t2}.__getitem__,
+        )
+
+    # 4. R3-HIGH-3b: (late 20 + sig 15 + env 15 = 50) vs sibling ballots_rejected_total (53) = 3!
+    b_rej = _table_bytes(
+        [
+            _disp_row(
+                geo_id="37001",
+                race_group="white_nh",
+                outcome_metric="rej_postal_late_rate",
+                denominator_n=200,
+                numerator_n=20.0,
+                rate_est=0.1,
+            ),
+            _disp_row(
+                geo_id="37001",
+                race_group="white_nh",
+                outcome_metric="rej_signature_mismatch_rate",
+                denominator_n=200,
+                numerator_n=15.0,
+                rate_est=0.075,
+            ),
+            _disp_row(
+                geo_id="37001",
+                race_group="white_nh",
+                outcome_metric="rej_objective_envelope_rate",
+                denominator_n=200,
+                numerator_n=15.0,
+                rate_est=0.075,
+            ),
+        ]
+    )
+    s_rej = _table_bytes(
+        [
+            {
+                "Year": 2024,
+                "county_fips_2022": "37001",
+                "mail_channel": "domestic_mail",
+                "race": "WHITE",
+                "ethnicity": "NOT HISPANIC OR NOT LATINO",
+                "k_suppressed": False,
+                "ballots_returned": 200,
+                "rej_postal_late": 20,
+                "rej_signature_witness_envelope": 30,
+                "ballots_rejected_total": 53,
+            }
+        ]
+    )
+    with pytest.raises(SystemExit, match="birdie_sibling_nc_race_disclosure"):
+        check_mail_disparities(
+            [
+                {
+                    "contract_object": "mail_lifecycle_birdie_disparities_k11",
+                    "members": [{"remote_key": "b", "sha256": sha256(b_rej).hexdigest()}],
+                },
+                {
+                    "contract_object": "nc_mail_arrival_county_race_k11",
+                    "members": [{"remote_key": "s", "sha256": sha256(s_rej).hexdigest()}],
+                },
+            ],
+            {},
+            {"b": b_rej, "s": s_rej}.__getitem__,
+        )

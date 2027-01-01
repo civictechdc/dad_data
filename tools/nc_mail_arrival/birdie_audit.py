@@ -10,7 +10,11 @@ import pandas as pd
 import pyarrow as pa
 
 from birdie_cross_table import (
+    _three_way_residual_leaks,
     county_metric_slack_violation,
+    county_three_way_outside_totals,
+    county_three_way_slack_violation,
+    county_three_way_swe_violation,
     needs_margin_slack,
     sibling_bucket_leaks,
 )
@@ -427,17 +431,40 @@ def audit_k11_disparities_frame(
             if int((~grp["denom_visible"]).sum()) == 1:
                 shared_geo_leaks += 1
             if county_totals is not None and str(grp.iloc[0]["geo_level"]) == "county":
-                ct = county_totals.get((int(grp.iloc[0]["Year"]), str(grp.iloc[0]["geo_id"])))
+                yr_i, cf_s = int(grp.iloc[0]["Year"]), str(grp.iloc[0]["geo_id"])
+                ct = county_totals.get((yr_i, cf_s))
                 if ct is not None:
                     n_vis = int(grp["denom_visible"].sum())
                     n_hid = int((~grp["denom_visible"]).sum())
                     if n_vis > 0:
                         vis_sum = float(grp.loc[grp["denom_visible"], "vis_denom"].sum())
-                        for tot_key in ("returned", "dated_rtn", "dated_valid"):
-                            tot_val = float(ct.get(tot_key, 0))
-                            if tot_val > 0 and needs_margin_slack(tot_val - vis_sum, n_hid, k_min):
+                        if any(
+                            float(ct.get(tk, 0)) > 0
+                            and needs_margin_slack(float(ct[tk]) - vis_sum, n_hid, k_min)
+                            for tk in ("returned", "dated_rtn", "dated_valid")
+                        ):
+                            county_total_leaks += 1
+                        elif sibling_nc_race is not None:
+                            vis_rgs = set(grp.loc[grp["denom_visible"], "race_group"].astype(str))
+                            out_sib = county_three_way_outside_totals(
+                                year=yr_i,
+                                county_fips=cf_s,
+                                visible_birdie_rgs=vis_rgs,
+                                sibling_nc_race=sibling_nc_race,
+                            )
+                            if any(
+                                float(ct.get(tk, 0)) > 0
+                                and _three_way_residual_leaks(
+                                    float(ct[tk]),
+                                    vis_sum,
+                                    float(out_sib["vis_ret"]),
+                                    int(out_sib["hid_ret"]),
+                                    n_hid,
+                                    k_min,
+                                )
+                                for tk in ("returned", "dated_rtn", "dated_valid")
+                            ):
                                 county_total_leaks += 1
-                                break
         sr_cols = [
             "Year",
             "election_type",
@@ -460,12 +487,13 @@ def audit_k11_disparities_frame(
                 if needs_margin_slack(st_d - c_sum, n_hid, k_min):
                     shared_sc_leaks += 1
 
-    # HIGH-2 + R2-HIGH-1: Per-metric within-county denom, num, and complement slack checks.
+    # HIGH-2 + R2-HIGH-1 + R3-HIGH-1: Per-metric & 3-way county denom/num/comp/swe slack checks.
     if county_totals is not None:
         c_only = df[df["geo_level"].astype(str) == "county"]
         for _, grp in c_only.groupby(within_cols, sort=False, dropna=False):
             metric = str(grp.iloc[0]["outcome_metric"])
-            ct = county_totals.get((int(grp.iloc[0]["Year"]), str(grp.iloc[0]["geo_id"])))
+            yr_i, cf_s = int(grp.iloc[0]["Year"]), str(grp.iloc[0]["geo_id"])
+            ct = county_totals.get((yr_i, cf_s))
             if ct is None:
                 continue
             g_sup = grp["is_k11_suppressed"].astype("boolean").fillna(False)
@@ -487,8 +515,67 @@ def audit_k11_disparities_frame(
                 is not None
             ):
                 county_total_leaks += 1
+            elif sibling_nc_race is not None:
+                vis_rgs = set(grp.loc[~g_sup, "race_group"].astype(str))
+                if (
+                    county_three_way_slack_violation(
+                        metric=metric,
+                        year=yr_i,
+                        county_fips=cf_s,
+                        ct=ct,
+                        visible_birdie_rgs=vis_rgs,
+                        vis_den=vis_den,
+                        vis_num=vis_num,
+                        n_hid_birdie=n_hid,
+                        sibling_nc_race=sibling_nc_race,
+                        k_min=k_min,
+                    )
+                    is not None
+                ):
+                    county_total_leaks += 1
 
-    # R2-HIGH-2: Cross-table differencing check against sibling nc_mail_arrival_county_race_k11.
+        if sibling_nc_race is not None:
+            nc_swe = c_only[
+                c_only["outcome_metric"]
+                .astype(str)
+                .isin({"rej_signature_mismatch_rate", "rej_objective_envelope_rate"})
+            ]
+            for (yr_k, cf_k), grp in nc_swe.groupby(["Year", "geo_id"], sort=False, dropna=False):
+                yr_i, cf_s = int(yr_k), str(cf_k)
+                ct = county_totals.get((yr_i, cf_s))
+                if ct is None:
+                    continue
+                vis_rgs: set[str] = set()
+                vis_swe_sum = 0.0
+                all_rgs = set(grp["race_group"].astype(str))
+                for rg_s, rgrp in grp.groupby("race_group", sort=False, dropna=False):
+                    rpub = rgrp[~rgrp["is_k11_suppressed"].astype("boolean").fillna(False)]
+                    by_m = {
+                        str(r["outcome_metric"]): float(r["numerator_n"])
+                        for _, r in rpub.iterrows()
+                    }
+                    if (
+                        "rej_signature_mismatch_rate" in by_m
+                        and "rej_objective_envelope_rate" in by_m
+                    ):
+                        vis_rgs.add(str(rg_s))
+                        vis_swe_sum += (
+                            by_m["rej_signature_mismatch_rate"]
+                            + by_m["rej_objective_envelope_rate"]
+                        )
+                if vis_rgs and county_three_way_swe_violation(
+                    year=yr_i,
+                    county_fips=cf_s,
+                    ct=ct,
+                    visible_swe_rgs=vis_rgs,
+                    vis_swe=vis_swe_sum,
+                    n_hid_birdie=len(all_rgs) - len(vis_rgs),
+                    sibling_nc_race=sibling_nc_race,
+                    k_min=k_min,
+                ):
+                    county_total_leaks += 1
+
+    # R2-HIGH-2 + R3-HIGH-2/3: Cross-table differencing against nc_mail_arrival_county_race_k11.
     sibling_leaks = 0
     if sibling_nc_race is not None:
         nc_c = df[
@@ -508,6 +595,11 @@ def audit_k11_disparities_frame(
             ret_d = float(pub_rej[0]["denominator_n"]) if pub_rej else None
             arr_d = (
                 float(by_m["late_arrival_t3_t0_share"]["denominator_n"])
+                if "late_arrival_t3_t0_share" in by_m
+                else None
+            )
+            arr_n = (
+                float(by_m["late_arrival_t3_t0_share"]["numerator_n"])
                 if "late_arrival_t3_t0_share" in by_m
                 else None
             )
@@ -535,10 +627,12 @@ def audit_k11_disparities_frame(
                 sib=sib,
                 ret_d=ret_d,
                 arr_d=arr_d,
+                arr_n=arr_n,
                 late_n=late_n,
                 cured_n=cured_n,
                 sig_n=sig_n,
                 env_n=env_n,
+                late_suppressed="rej_postal_late_rate" in present_m and late_n is None,
                 sig_suppressed="rej_signature_mismatch_rate" in present_m and sig_n is None,
                 env_suppressed="rej_objective_envelope_rate" in present_m and env_n is None,
                 k_min=k_min,

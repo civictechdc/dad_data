@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Sequence
-from datetime import date
 import math
 import os
 from pathlib import Path
@@ -35,12 +34,25 @@ from birdie_audit import (
     validate_birdie_disparities_frame,
 )
 from birdie_cross_table import (
-    compute_nc_county_domestic_totals_from_prepared,
+    _three_way_residual_leaks,
     county_metric_slack_violation,
+    county_three_way_outside_totals,
+    county_three_way_slack_violation,
+    county_three_way_swe_violation,
     map_nc_self_reported_race,
     needs_margin_slack,
     sibling_bucket_leaks,
     summarize_sibling_nc_race,
+)
+from birdie_nc_counts import (
+    NC_ELECTION_DATES,
+    Z_95,
+    _prepare_nc_domestic_mail,
+    build_nc_self_reported_disparity_counts,
+    classify_nc_status_series,
+    compute_nc_county_domestic_totals,
+    newcombe_diff_ci95_pp,
+    wilson_ci95,
 )
 from helpers import (
     apply_arrow_schema,
@@ -52,174 +64,22 @@ from helpers import (
     write_odcs_contract,
     write_parquet_with_receipt,
 )
-from nc_mail_aggregates import _REJECTIONS, classify_nc_ballot_outcome
 from suppression import K_SUPPRESSION_THRESHOLD, validate_k_threshold
 
-Z_95: float = 1.959963984540054
-
-NC_ELECTION_DATES: dict[int, date] = {
-    2024: date(2024, 11, 5),
-    2026: date(2026, 11, 3),
-}
-
-
-def wilson_ci95(num: float, denom: int, *, z: float = Z_95) -> tuple[float, float]:
-    """Compute Wilson score 95% binomial proportion confidence interval in ``[0, 1]``."""
-    if denom <= 0:
-        return (float("nan"), float("nan"))
-    p = min(max(float(num) / float(denom), 0.0), 1.0)
-    n = float(denom)
-    z2 = z * z
-    center = (p + z2 / (2.0 * n)) / (1.0 + z2 / n)
-    half = (z / (1.0 + z2 / n)) * math.sqrt((p * (1.0 - p) / n) + (z2 / (4.0 * n * n)))
-    return (max(0.0, center - half), min(1.0, center + half))
-
-
-def newcombe_diff_ci95_pp(
-    p1: float,
-    l1: float,
-    u1: float,
-    p0: float,
-    l0: float,
-    u0: float,
-) -> tuple[float, float, float]:
-    """Compute rate difference ``(p1 - p0) * 100`` and Newcombe-Wilson 95% CI in pp."""
-    diff = p1 - p0
-    lo = diff - math.sqrt((p1 - l1) ** 2 + (u0 - p0) ** 2)
-    hi = diff + math.sqrt((u1 - p1) ** 2 + (p0 - l0) ** 2)
-    return (diff * 100.0, lo * 100.0, hi * 100.0)
-
-
-def classify_nc_status_series(status_s: pd.Series) -> pd.Series:
-    """Classify NC ballot statuses via ``nc_mail_aggregates.classify_nc_ballot_outcome``."""
-    raw = status_s.fillna("").astype(str)
-    unique_vals = raw.unique().tolist()
-    mapping = {val: classify_nc_ballot_outcome(val) for val in unique_vals}
-    return raw.map(mapping).astype("object")
-
-
-def _prepare_nc_domestic_mail(nc_panel_df: pd.DataFrame) -> pd.DataFrame:
-    """Filter NC panel to domestic mail and classify outcomes, curability, and date validity."""
-    if nc_panel_df.empty:
-        return pd.DataFrame()
-
-    vm = nc_panel_df["voting_method"].fillna("").astype(str).str.strip().str.upper()
-    uo = nc_panel_df["uocava_flag"].astype("boolean").fillna(False)
-    dom = nc_panel_df[(vm == "MAIL") & (~uo)].copy()
-    if dom.empty:
-        return pd.DataFrame()
-
-    dom["race_group"] = map_nc_self_reported_race(dom["race"], dom["ethnicity"])
-    dom["outcome"] = classify_nc_status_series(dom["ballot_status"])
-    dom["Year"] = pd.to_numeric(dom["election_year"], errors="coerce").astype(int)
-    dom["county_fips_2022"] = dom["county_fips_2022"].astype(str).str.strip().str.zfill(5)
-
-    rtn_str = dom["ballot_rtn_dt"].fillna("").astype(str).str.strip()
-    has_rtn_dt = rtn_str != ""
-    is_final_ret = dom["outcome"].isin({"accepted", "accepted_cured"} | _REJECTIONS)
-    dom["is_returned"] = is_final_ret | ((dom["outcome"] == "other_unresolved") & has_rtn_dt)
-    dom["is_late"] = dom["outcome"] == "rej_postal_late"
-    dom["is_sig_mm"] = dom["outcome"] == "rej_signature_mismatch"
-    dom["is_env_obj"] = dom["outcome"].isin({"rej_envelope_objective", "rej_signature_missing"})
-    dom["is_env_only"] = dom["outcome"] == "rej_envelope_objective"
-    dom["is_cured"] = dom["outcome"] == "accepted_cured"
-    # Statutorily curable NC mail defects only (excludes uncurable RETURNED AFTER DEADLINE,
-    # administrative/ineligibility rej_other_admin such as DECEASED/FELON/MOVED, and PENDING).
-    dom["is_curable_flagged"] = dom["is_cured"] | dom["is_sig_mm"] | dom["is_env_obj"]
-
-    send_dt = pd.to_datetime(dom["ballot_send_dt"], format="%Y-%m-%d", errors="coerce")
-    rtn_dt = pd.to_datetime(rtn_str.where(has_rtn_dt, None), format="%Y-%m-%d", errors="coerce")
-    eday_ts = dom["Year"].map(
-        {yr: pd.Timestamp(dt.isoformat()) for yr, dt in NC_ELECTION_DATES.items()}
-    )
-    delta_ed = (rtn_dt - eday_ts).dt.days
-    lag_days = (rtn_dt - send_dt).dt.days
-    # Funnel arrival_curve_n requires only valid return dates within +-180d of Election Day;
-    # birdie late_arrival_t3_t0_share additionally requires send_dt.notna() and 0 <= lag <= 180
-    # to guard against missing/corrupt send dates and negative/multi-year date-entry typos.
-    dom["has_valid_rtn_date"] = dom["is_returned"] & rtn_dt.notna() & delta_ed.between(-180, 180)
-    valid_dates = dom["has_valid_rtn_date"] & send_dt.notna() & lag_days.between(0, 180)
-    dom["has_valid_dates"] = valid_dates
-    dom["is_arrived_t3_t0"] = valid_dates & delta_ed.between(-3, 0)
-    dom["is_arrived_t2_t0"] = dom["has_valid_rtn_date"] & delta_ed.between(-2, 0)
-    return dom
-
-
-def compute_nc_county_domestic_totals(
-    nc_panel_df: pd.DataFrame,
-) -> dict[tuple[int, str], dict[str, int]]:
-    """Compute full county domestic-mail denom & numerator totals (including unknown race)."""
-    return compute_nc_county_domestic_totals_from_prepared(_prepare_nc_domestic_mail(nc_panel_df))
-
-
-def build_nc_self_reported_disparity_counts(nc_panel_df: pd.DataFrame) -> pd.DataFrame:
-    """Aggregate NC domestic-mail panel into raw state/county x race numerator/denominator rows."""
-    dom = _prepare_nc_domestic_mail(nc_panel_df)
-    if dom.empty:
-        return pd.DataFrame()
-    dom = dom[dom["race_group"] != "unknown"].copy()
-    if dom.empty:
-        return pd.DataFrame()
-
-    metric_specs: tuple[tuple[str, str, str], ...] = (
-        ("rej_postal_late_rate", "is_late", "is_returned"),
-        ("rej_signature_mismatch_rate", "is_sig_mm", "is_returned"),
-        ("rej_objective_envelope_rate", "is_env_obj", "is_returned"),
-        ("cure_completion_rate", "is_cured", "is_curable_flagged"),
-        ("late_arrival_t3_t0_share", "is_arrived_t3_t0", "has_valid_dates"),
-    )
-    agg_spec = {
-        col: (col, "sum")
-        for col in (
-            "is_returned",
-            "is_late",
-            "is_sig_mm",
-            "is_env_obj",
-            "is_cured",
-            "is_curable_flagged",
-            "has_valid_dates",
-            "is_arrived_t3_t0",
-        )
-    }
-
-    raw_rows: list[dict[str, Any]] = []
-    for geo_level, group_cols in (
-        ("county", ["Year", "county_fips_2022", "race_group"]),
-        ("state", ["Year", "race_group"]),
-    ):
-        agg = dom.groupby(group_cols, as_index=False).agg(**agg_spec)
-        for rec in agg.to_dict(orient="records"):
-            yr = int(rec["Year"])
-            rg = str(rec["race_group"])
-            cfips = str(rec["county_fips_2022"]) if geo_level == "county" else None
-            gid = cfips if cfips is not None else "NC"
-            for metric_name, num_col, den_col in metric_specs:
-                den = int(rec[den_col])
-                if den <= 0:
-                    continue
-                raw_rows.append(
-                    {
-                        "Year": yr,
-                        "election_type": "general",
-                        "State_Abbr": "NC",
-                        "geo_level": geo_level,
-                        "geo_id": gid,
-                        "county_fips_2022": cfips,
-                        "return_channel_scope": "mail_only_excl_dropbox_uocava",
-                        "outcome_metric": metric_name,
-                        "race_group": rg,
-                        "race_taxonomy_vintage": RACE_TAXONOMY_VINTAGE_LEGACY,
-                        "estimator_method": "self_reported_exact",
-                        "control_for_first_time_vbm": False,
-                        "denominator_n": den,
-                        "numerator_n": float(int(rec[num_col])),
-                        "birdie_validation_mae_pp": np.nan,
-                        "birdie_race_free_states_status": BIRDIE_RACE_FREE_STATES_STATUS,
-                        "lost_votes_understatement_flag": True,
-                        "source_dataset_id": f"nc_absentee_panel_{yr}g_domestic_mail",
-                    }
-                )
-    return pd.DataFrame(raw_rows)
+__all__ = [
+    "NC_ELECTION_DATES",
+    "Z_95",
+    "_prepare_nc_domestic_mail",
+    "apply_k11_disparity_suppression",
+    "build_mail_disparities_table",
+    "build_nc_self_reported_disparity_counts",
+    "classify_nc_status_series",
+    "compute_nc_county_domestic_totals",
+    "map_nc_self_reported_race",
+    "newcombe_diff_ci95_pp",
+    "run_build_birdie_disparities",
+    "wilson_ci95",
+]
 
 
 def apply_k11_disparity_suppression(
@@ -381,11 +241,24 @@ def apply_k11_disparity_suppression(
             ),
         )
 
+    swe_by_county: dict[tuple[int, str], list[tuple[str, int, int]]] = {}
+    for idxs in geo_race_groups:
+        rep = idxs[0]
+        if str(out.at[rep, "geo_level"]) != "county":
+            continue
+        m2i = {str(out.at[i, "outcome_metric"]): i for i in idxs}
+        sig_i = m2i.get("rej_signature_mismatch_rate")
+        env_i = m2i.get("rej_objective_envelope_rate")
+        if sig_i is not None and env_i is not None:
+            swe_by_county.setdefault(
+                (int(out.at[rep, "Year"]), str(out.at[rep, "geo_id"])), []
+            ).append((str(out.at[rep, "race_group"]), sig_i, env_i))
+
     converged = False
     for _ in range(100):
         changed = False
 
-        # B2a + HIGH-1 + R2-HIGH-2: Cross-measure, rej_* -> dep, and sibling nc_race differencing.
+        # B2a + HIGH-1 + R2-HIGH-2 + R3-HIGH-2/3: Cross-measure & sibling nc_race differencing.
         for idxs in geo_race_groups:
             m2i = {str(out.at[i, "outcome_metric"]): i for i in idxs}
             rej_present = [m2i[m] for m in SHARED_REJECTION_BREAKDOWN_METRICS if m in m2i]
@@ -401,7 +274,7 @@ def apply_k11_disparity_suppression(
                         suppressed[dep_idx] = True
                         changed = True
 
-            # R2-HIGH-2: Cross-table differencing against sibling nc_mail_arrival_county_race_k11.
+            # R2-HIGH-2 + R3-HIGH-2/3: Cross-table differencing vs nc_mail_arrival_county_race_k11.
             rep = idxs[0]
             if (
                 sibling_nc_race is not None
@@ -419,12 +292,12 @@ def apply_k11_disparity_suppression(
                     late_idx = m2i.get("rej_postal_late_rate")
                     sig_idx = m2i.get("rej_signature_mismatch_rate")
                     env_idx = m2i.get("rej_objective_envelope_rate")
+                    arr_vis = arr_idx is not None and _is_pub(arr_idx)
                     sib_leaks = sibling_bucket_leaks(
                         sib=sib,
                         ret_d=ret_d,
-                        arr_d=float(denoms_f[arr_idx])
-                        if arr_idx is not None and _is_pub(arr_idx)
-                        else None,
+                        arr_d=float(denoms_f[arr_idx]) if arr_vis and arr_idx is not None else None,
+                        arr_n=float(nums[arr_idx]) if arr_vis and arr_idx is not None else None,
                         late_n=float(nums[late_idx])
                         if late_idx is not None and _is_pub(late_idx)
                         else None,
@@ -437,6 +310,7 @@ def apply_k11_disparity_suppression(
                         env_n=float(nums[env_idx])
                         if env_idx is not None and _is_pub(env_idx)
                         else None,
+                        late_suppressed=late_idx is not None and not _is_pub(late_idx),
                         sig_suppressed=sig_idx is not None and not _is_pub(sig_idx),
                         env_suppressed=env_idx is not None and not _is_pub(env_idx),
                         k_min=k_min,
@@ -446,8 +320,6 @@ def apply_k11_disparity_suppression(
                             if ri is not None and _is_pub(ri):
                                 suppressed[ri] = True
                                 changed = True
-                        pub_rej = []
-                        ret_d = None
                     if "arr" in sib_leaks and arr_idx is not None and _is_pub(arr_idx):
                         suppressed[arr_idx] = True
                         changed = True
@@ -468,6 +340,11 @@ def apply_k11_disparity_suppression(
                     if "sig_only" in sib_leaks and sig_idx is not None and _is_pub(sig_idx):
                         suppressed[sig_idx] = True
                         changed = True
+                    if "rej_sum" in sib_leaks or "rej_part" in sib_leaks:
+                        pub_parts = [i for i in rej_present if _is_pub(i)]
+                        if pub_parts:
+                            suppressed[_pick_row(pub_parts, prefer_positive_num=True)] = True
+                            changed = True
                     pub_rej = [i for i in rej_present if _is_pub(i)]
                     ret_d = float(denoms_f[pub_rej[0]]) if pub_rej else None
 
@@ -529,19 +406,40 @@ def apply_k11_disparity_suppression(
                 if len(hid_u) == 1 and vis_u and _suppress_unit(_pick_unit_by_denom(vis_u)):
                     changed = True
             if county_totals is not None and geo_key[3] == "county":
-                ct = county_totals.get((int(geo_key[0]), str(geo_key[4])))
+                yr_i, cf_s = int(geo_key[0]), str(geo_key[4])
+                ct = county_totals.get((yr_i, cf_s))
                 if ct is not None:
                     vis_u = [uk for uk in active_u if _unit_visible(uk)]
                     n_hid = len(active_u) - len(vis_u)
                     if vis_u:
                         vis_sum = sum(_unit_denom(uk) for uk in vis_u)
-                        if any(
+                        union_bad = any(
                             float(ct.get(tk, 0)) > 0
                             and needs_margin_slack(float(ct[tk]) - vis_sum, n_hid, k_min)
                             for tk in ("returned", "dated_rtn", "dated_valid")
-                        ):
-                            if _suppress_unit(_pick_unit_by_denom(vis_u)):
-                                changed = True
+                        )
+                        if not union_bad and sibling_nc_race is not None:
+                            vis_rgs = {str(uk[6]) for uk in vis_u}
+                            out_sib = county_three_way_outside_totals(
+                                year=yr_i,
+                                county_fips=cf_s,
+                                visible_birdie_rgs=vis_rgs,
+                                sibling_nc_race=sibling_nc_race,
+                            )
+                            union_bad = any(
+                                float(ct.get(tk, 0)) > 0
+                                and _three_way_residual_leaks(
+                                    float(ct[tk]),
+                                    vis_sum,
+                                    float(out_sib["vis_ret"]),
+                                    int(out_sib["hid_ret"]),
+                                    n_hid,
+                                    k_min,
+                                )
+                                for tk in ("returned", "dated_rtn", "dated_valid")
+                            )
+                        if union_bad and _suppress_unit(_pick_unit_by_denom(vis_u)):
+                            changed = True
 
         # B1 + HIGH-1 + HIGH-3: 4-metric union across counties + state-vs-county slack.
         for uks in shared_by_state_race.values():
@@ -599,9 +497,8 @@ def apply_k11_disparity_suppression(
                 and str(out.at[active[0], "geo_level"]) == "county"
             ):
                 metric = str(out.at[active[0], "outcome_metric"])
-                ct = county_totals.get(
-                    (int(out.at[active[0], "Year"]), str(out.at[active[0], "geo_id"]))
-                )
+                yr_i, cf_s = int(out.at[active[0], "Year"]), str(out.at[active[0], "geo_id"])
+                ct = county_totals.get((yr_i, cf_s))
                 if ct is not None:
                     vis_den = sum(float(denoms_f[i]) for i in pub_in)
                     vis_num = sum(float(nums[i]) for i in pub_in)
@@ -613,6 +510,19 @@ def apply_k11_disparity_suppression(
                         n_hid=len(sup_in),
                         k_min=k_min,
                     )
+                    if viol is None and sibling_nc_race is not None:
+                        viol = county_three_way_slack_violation(
+                            metric=metric,
+                            year=yr_i,
+                            county_fips=cf_s,
+                            ct=ct,
+                            visible_birdie_rgs={str(out.at[i, "race_group"]) for i in pub_in},
+                            vis_den=vis_den,
+                            vis_num=vis_num,
+                            n_hid_birdie=len(sup_in),
+                            sibling_nc_race=sibling_nc_race,
+                            k_min=k_min,
+                        )
                     if viol == "denom":
                         suppressed[_pick_row_by_denom(pub_in)] = True
                         changed = True
@@ -632,6 +542,31 @@ def apply_k11_disparity_suppression(
                             for i in pub_in:
                                 suppressed[i] = True
                         changed = True
+
+        # R3-HIGH-1: 3-way county swe = sig_mm + env_obj check against funnel + nc_race.
+        if county_totals is not None and sibling_nc_race is not None:
+            for (yr_i, cf_s), entries in swe_by_county.items():
+                ct = county_totals.get((yr_i, cf_s))
+                if ct is None:
+                    continue
+                pub_swe = [(rg, si, ei) for rg, si, ei in entries if _is_pub(si) and _is_pub(ei)]
+                if not pub_swe:
+                    continue
+                vis_swe_sum = sum(float(nums[si]) + float(nums[ei]) for _, si, ei in pub_swe)
+                if county_three_way_swe_violation(
+                    year=yr_i,
+                    county_fips=cf_s,
+                    ct=ct,
+                    visible_swe_rgs={rg for rg, _, _ in pub_swe},
+                    vis_swe=vis_swe_sum,
+                    n_hid_birdie=len(entries) - len(pub_swe),
+                    sibling_nc_race=sibling_nc_race,
+                    k_min=k_min,
+                ):
+                    cands = [i for _, si, ei in pub_swe for i in (si, ei)]
+                    pos_c = [i for i in cands if np.isfinite(nums[i]) and nums[i] > 0.0]
+                    suppressed[_pick_row(pos_c or cands, prefer_positive_num=True)] = True
+                    changed = True
 
         # Dim 2 + HIGH-3 + LOW-1: Across counties per metric + state-vs-county slack.
         for idxs in state_metric_race_groups:
