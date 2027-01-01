@@ -233,6 +233,27 @@ def summarize_sibling_nc_race(
             "hid_comp_late": int((~both_ret_late).sum()) + ro_add,
             "has_rollover": has_ro,
         }
+
+    # R4-MED-1: Preserve county-only ALL_SUPPRESSED rollover rows (even with 0 named rows).
+    for yr_i, cf_s in rollover_counties:
+        buckets[(yr_i, cf_s, "ALL_SUPPRESSED")] = {
+            "sib_rows": 1,
+            "vis_ret": 0.0,
+            "hid_ret": 1,
+            "vis_late": 0.0,
+            "hid_late": 1,
+            "vis_cured": 0.0,
+            "hid_cured": 1,
+            "vis_swe": 0.0,
+            "hid_swe": 1,
+            "vis_rej": 0.0,
+            "hid_rej": 1,
+            "vis_t2_t0": 0.0,
+            "hid_t2_t0": 1,
+            "vis_comp_late": 0.0,
+            "hid_comp_late": 1,
+            "has_rollover": True,
+        }
     return buckets
 
 
@@ -303,7 +324,7 @@ def county_three_way_outside_totals(
             continue
         if bool(sib.get("has_rollover")):
             has_any_ro = True
-        if rg in visible_birdie_rgs:
+        if rg == "ALL_SUPPRESSED" or rg in visible_birdie_rgs:
             continue
         ro_sub = 1 if bool(sib.get("has_rollover")) else 0
         for k in ("vis_ret", "vis_late", "vis_cured", "vis_swe", "vis_t2_t0", "vis_comp_late"):
@@ -368,6 +389,22 @@ def county_three_way_slack_violation(
     return None
 
 
+def county_two_way_swe_violation(
+    *,
+    ct: Mapping[str, int],
+    vis_swe: float,
+    n_hid_birdie: int,
+    k_min: int,
+) -> bool:
+    """Return True if 2-way county effective SWE leaks against county total ``ct['swe']``."""
+    ct_swe = float(ct.get("swe", 0))
+    if ct_swe <= 0.0:
+        return False
+    return needs_margin_slack(ct_swe - vis_swe, n_hid_birdie, k_min) or (
+        0.0 < (vis_swe - ct_swe) < float(k_min) - 1e-9
+    )
+
+
 def county_three_way_swe_violation(
     *,
     year: int,
@@ -408,11 +445,13 @@ def sibling_bucket_leaks(
     sig_suppressed: bool,
     env_suppressed: bool,
     k_min: int,
+    cure_d: float | None = None,
 ) -> set[str]:
     """Return birdie metric groups that leak against sibling ``nc_mail_arrival_county_race_k11``.
 
-    Tags: ``'ret'``, ``'arr'``, ``'late'``, ``'cured'``, ``'swe'``, ``'sig_only'``,
-    ``'env_only'``, ``'rej_sum'``, ``'rej_part'``.
+    Tags: ``'ret'``, ``'arr'``, ``'late'``, ``'cured'``, ``'swe'``, ``'cure_swe'``,
+    ``'sig_only'``, ``'env_only'``, ``'rej_sum'``, ``'cure_rej_sum'``, ``'rej_part'``,
+    ``'cure_rej_part'``.
     """
     leaks: set[str] = set()
     vis_ret, hid_ret = float(sib["vis_ret"]), int(sib["hid_ret"])
@@ -457,12 +496,21 @@ def sibling_bucket_leaks(
         ):
             leaks.add("cured")
 
-    if sig_n is not None and env_n is not None:
+    # R4-HIGH-1: effective SWE = sig_n + env_n if both published, else cure_d - cured_n.
+    sig_env_swe = (sig_n + env_n) if (sig_n is not None and env_n is not None) else None
+    cure_swe = (cure_d - cured_n) if (cure_d is not None and cured_n is not None) else None
+    eff_swe = sig_env_swe if sig_env_swe is not None else cure_swe
+
+    if eff_swe is not None:
         if (vis_swe > 0.0 or hid_swe >= 1) and (
-            _diff_leaks(sig_n + env_n, vis_swe, hid_swe, k_min)
-            or (hid_swe >= 1 and abs((sig_n + env_n) - vis_swe) <= 1e-9)
+            0.0 < abs(eff_swe - vis_swe) < float(k_min) - 1e-9
+            or _diff_leaks(eff_swe, vis_swe, hid_swe, k_min)
+            or (hid_swe >= 1 and abs(eff_swe - vis_swe) <= 1e-9)
         ):
-            leaks.add("swe")
+            if sig_env_swe is not None:
+                leaks.add("swe")
+            if cure_swe is not None:
+                leaks.add("cure_swe")
     elif env_n is not None and sig_suppressed and hid_swe == 0 and vis_swe >= env_n - 1e-9:
         rem_sig = vis_swe - env_n
         if rem_sig <= 1e-9 or rem_sig < float(k_min) - 1e-9:
@@ -472,15 +520,26 @@ def sibling_bucket_leaks(
         if rem_env <= 1e-9 or rem_env < float(k_min) - 1e-9:
             leaks.add("sig_only")
 
-    # R3-HIGH-3(b): birdie (late + sig + env) vs sibling ballots_rejected_total.
-    if late_n is not None and sig_n is not None and env_n is not None:
-        b_rej = late_n + sig_n + env_n
+    # R3-HIGH-3(b) + R4-HIGH-1: birdie (late + eff_swe) vs sibling ballots_rejected_total.
+    if late_n is not None and eff_swe is not None:
+        b_rej = late_n + eff_swe
         if (vis_rej > 0.0 or hid_rej >= 1) and (
             0.0 < abs(b_rej - vis_rej) < float(k_min) - 1e-9
             or _diff_leaks(b_rej, vis_rej, hid_rej, k_min)
             or (hid_rej >= 1 and abs(b_rej - vis_rej) <= 1e-9)
         ):
-            leaks.add("rej_sum")
+            if sig_env_swe is not None:
+                leaks.add("rej_sum")
+            if cure_swe is not None:
+                leaks.add("cure_rej_sum")
+    elif eff_swe is not None:
+        if hid_rej == 0 and late_suppressed and vis_rej >= eff_swe - 1e-9:
+            rem_rej = vis_rej - eff_swe
+            if rem_rej <= 1e-9 or rem_rej < float(k_min) - 1e-9:
+                if sig_env_swe is not None:
+                    leaks.add("rej_part")
+                if cure_swe is not None:
+                    leaks.add("cure_rej_part")
     else:
         vis_parts = [v for v in (late_n, sig_n, env_n) if v is not None]
         any_sup = late_suppressed or sig_suppressed or env_suppressed

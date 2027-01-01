@@ -15,6 +15,7 @@ from birdie_cross_table import (
     county_three_way_outside_totals,
     county_three_way_slack_violation,
     county_three_way_swe_violation,
+    county_two_way_swe_violation,
     needs_margin_slack,
     sibling_bucket_leaks,
 )
@@ -534,48 +535,62 @@ def audit_k11_disparities_frame(
                 ):
                     county_total_leaks += 1
 
-        if sibling_nc_race is not None:
-            nc_swe = c_only[
-                c_only["outcome_metric"]
-                .astype(str)
-                .isin({"rej_signature_mismatch_rate", "rej_objective_envelope_rate"})
-            ]
-            for (yr_k, cf_k), grp in nc_swe.groupby(["Year", "geo_id"], sort=False, dropna=False):
-                yr_i, cf_s = int(yr_k), str(cf_k)
-                ct = county_totals.get((yr_i, cf_s))
-                if ct is None:
-                    continue
-                vis_rgs: set[str] = set()
-                vis_swe_sum = 0.0
-                all_rgs = set(grp["race_group"].astype(str))
-                for rg_s, rgrp in grp.groupby("race_group", sort=False, dropna=False):
-                    rpub = rgrp[~rgrp["is_k11_suppressed"].astype("boolean").fillna(False)]
-                    by_m = {
-                        str(r["outcome_metric"]): float(r["numerator_n"])
-                        for _, r in rpub.iterrows()
-                    }
-                    if (
-                        "rej_signature_mismatch_rate" in by_m
-                        and "rej_objective_envelope_rate" in by_m
-                    ):
-                        vis_rgs.add(str(rg_s))
-                        vis_swe_sum += (
-                            by_m["rej_signature_mismatch_rate"]
-                            + by_m["rej_objective_envelope_rate"]
-                        )
-                if vis_rgs and county_three_way_swe_violation(
+        nc_swe = c_only[
+            c_only["outcome_metric"]
+            .astype(str)
+            .isin(
+                {
+                    "rej_signature_mismatch_rate",
+                    "rej_objective_envelope_rate",
+                    "cure_completion_rate",
+                }
+            )
+        ]
+        for (yr_k, cf_k), grp in nc_swe.groupby(["Year", "geo_id"], sort=False, dropna=False):
+            yr_i, cf_s = int(yr_k), str(cf_k)
+            ct = county_totals.get((yr_i, cf_s))
+            if ct is None:
+                continue
+            vis_rgs: set[str] = set()
+            vis_swe_sum = 0.0
+            all_rgs = set(grp["race_group"].astype(str))
+            for rg_s, rgrp in grp.groupby("race_group", sort=False, dropna=False):
+                rpub = rgrp[~rgrp["is_k11_suppressed"].astype("boolean").fillna(False)]
+                by_m = {
+                    str(r["outcome_metric"]): (float(r["denominator_n"]), float(r["numerator_n"]))
+                    for _, r in rpub.iterrows()
+                }
+                if "rej_signature_mismatch_rate" in by_m and "rej_objective_envelope_rate" in by_m:
+                    vis_rgs.add(str(rg_s))
+                    vis_swe_sum += (
+                        by_m["rej_signature_mismatch_rate"][1]
+                        + by_m["rej_objective_envelope_rate"][1]
+                    )
+                elif "cure_completion_rate" in by_m:
+                    vis_rgs.add(str(rg_s))
+                    vis_swe_sum += by_m["cure_completion_rate"][0] - by_m["cure_completion_rate"][1]
+            if vis_rgs:
+                n_hid_swe = len(all_rgs) - len(vis_rgs)
+                if county_two_way_swe_violation(
+                    ct=ct,
+                    vis_swe=vis_swe_sum,
+                    n_hid_birdie=n_hid_swe,
+                    k_min=k_min,
+                ):
+                    county_total_leaks += 1
+                elif sibling_nc_race is not None and county_three_way_swe_violation(
                     year=yr_i,
                     county_fips=cf_s,
                     ct=ct,
                     visible_swe_rgs=vis_rgs,
                     vis_swe=vis_swe_sum,
-                    n_hid_birdie=len(all_rgs) - len(vis_rgs),
+                    n_hid_birdie=n_hid_swe,
                     sibling_nc_race=sibling_nc_race,
                     k_min=k_min,
                 ):
                     county_total_leaks += 1
 
-    # R2-HIGH-2 + R3-HIGH-2/3: Cross-table differencing against nc_mail_arrival_county_race_k11.
+    # R2-HIGH-2 + R3-HIGH-2/3 + R4-HIGH-1 + R4-MED-1: Cross-table check vs nc_race.
     sibling_leaks = 0
     if sibling_nc_race is not None:
         nc_c = df[
@@ -585,7 +600,9 @@ def audit_k11_disparities_frame(
             yr = int(grp.iloc[0]["Year"])
             cfips = str(grp.iloc[0]["geo_id"])
             rg = str(grp.iloc[0]["race_group"])
-            sib = sibling_nc_race.get((yr, cfips, rg))
+            sib = sibling_nc_race.get((yr, cfips, rg)) or sibling_nc_race.get(
+                (yr, cfips, "ALL_SUPPRESSED")
+            )
             if sib is None:
                 continue
             pub_g = grp[~grp["is_k11_suppressed"].astype("boolean").fillna(False)]
@@ -613,6 +630,11 @@ def audit_k11_disparities_frame(
                 if "cure_completion_rate" in by_m
                 else None
             )
+            cure_d = (
+                float(by_m["cure_completion_rate"]["denominator_n"])
+                if "cure_completion_rate" in by_m
+                else None
+            )
             sig_n = (
                 float(by_m["rej_signature_mismatch_rate"]["numerator_n"])
                 if "rej_signature_mismatch_rate" in by_m
@@ -630,6 +652,7 @@ def audit_k11_disparities_frame(
                 arr_n=arr_n,
                 late_n=late_n,
                 cured_n=cured_n,
+                cure_d=cure_d,
                 sig_n=sig_n,
                 env_n=env_n,
                 late_suppressed="rej_postal_late_rate" in present_m and late_n is None,

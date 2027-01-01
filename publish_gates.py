@@ -151,13 +151,18 @@ def check_mail_disparities(
 
     birdie_raw = loaded_bytes.get("mail_lifecycle_birdie_disparities_k11")
     nc_race_raw = loaded_bytes.get("nc_mail_arrival_county_race_k11")
-    if birdie_raw is not None and nc_race_raw is not None:
+    if birdie_raw is not None:
         funnel_raw: bytes | None = None
         for table in tables:
             if (
                 table.get("contract_object") == "mail_lifecycle_funnel_7state"
                 or table.get("table_name") == "mail-lifecycle-funnel-7state"
-            ) and len(table["members"]) == 1:
+            ):
+                if len(table["members"]) != 1:
+                    raise SystemExit(
+                        "mail_lifecycle_funnel_7state needs one complete file to verify "
+                        "cross-table k>=11 privacy."
+                    )
                 [f_member] = table["members"]
                 f_key = f_member["remote_key"]
                 f_bytes = replacements[f_key].read_bytes() if f_key in replacements else read(f_key)
@@ -167,22 +172,30 @@ def check_mail_disparities(
                     )
                 funnel_raw = f_bytes
                 break
-        with (
-            pq.ParquetFile(pa.BufferReader(birdie_raw)) as birdie_pf,
-            pq.ParquetFile(pa.BufferReader(nc_race_raw)) as nc_race_pf,
-        ):
-            if funnel_raw is not None:
-                with pq.ParquetFile(pa.BufferReader(funnel_raw)) as funnel_pf:
+        if nc_race_raw is not None or funnel_raw is not None:
+            with pq.ParquetFile(pa.BufferReader(birdie_raw)) as birdie_pf:
+                nc_race_pf = (
+                    pq.ParquetFile(pa.BufferReader(nc_race_raw))
+                    if nc_race_raw is not None
+                    else None
+                )
+                funnel_pf = (
+                    pq.ParquetFile(pa.BufferReader(funnel_raw)) if funnel_raw is not None else None
+                )
+                try:
                     ok, reason, detail = check_birdie_sibling_nc_race(
                         birdie_pf, nc_race_pf, funnel_pf=funnel_pf
                     )
-            else:
-                ok, reason, detail = check_birdie_sibling_nc_race(birdie_pf, nc_race_pf)
-        if not ok:
-            raise SystemExit(
-                f"mail_lifecycle_birdie_disparities_k11 failed {reason} {detail} against "
-                "nc_mail_arrival_county_race_k11. Rebuild with --sibling-nc-race before publishing."
-            )
+                finally:
+                    if nc_race_pf is not None:
+                        nc_race_pf.close()
+                    if funnel_pf is not None:
+                        funnel_pf.close()
+            if not ok:
+                raise SystemExit(
+                    f"mail_lifecycle_birdie_disparities_k11 failed {reason} {detail} against "
+                    "sibling NC mail tables. Rebuild with --sibling-nc-race before publishing."
+                )
 
 
 def survey_inputs_digest(survey_sha: str, root: Path | None = None) -> str:

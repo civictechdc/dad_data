@@ -819,3 +819,170 @@ def test_publish_gates_r3_three_way_zero_vis_slack_t2_t0_and_rej_total() -> None
             {},
             {"b": b_rej, "s": s_rej}.__getitem__,
         )
+
+
+def _manifest_check(pairs: list[tuple[str, str, bytes]]) -> None:
+    tables = [
+        {
+            "contract_object": obj,
+            "members": [{"remote_key": rk, "sha256": sha256(blob).hexdigest()}],
+        }
+        for obj, rk, blob in pairs
+    ]
+    blobs = {rk: blob for _, rk, blob in pairs}
+    check_mail_disparities(tables, {}, blobs.__getitem__)
+
+
+def test_publish_gates_r4_cure_swe_rollover_sharded_funnel_and_two_way_funnel() -> None:
+    # 1. R4-HIGH-1: cure_d (30) - cure_n (15) = 15 exposes county SWE residual 23 - 15 = 8!
+    b_cure = _table_bytes(
+        [
+            _disp_row(
+                geo_id="37001",
+                race_group="white_nh",
+                outcome_metric="cure_completion_rate",
+                denominator_n=30,
+                numerator_n=15.0,
+                rate_est=0.5,
+            )
+        ]
+    )
+    f_cure = _table_bytes(
+        [
+            {
+                "Year": 2024,
+                "State_Abbr": "NC",
+                "county_fips_2022": "37001",
+                "mail_channel": "domestic_mail",
+                "stage_4_returned": 300,
+                "rej_signature_mismatch": 11,
+                "rej_envelope_objective": 12,
+                "rej_signature_missing": 0,
+            }
+        ]
+    )
+    # 2-way birdie + funnel WITHOUT nc_race MUST STILL RUN and FAIL (R4-MED-2 + R4-HIGH-1)!
+    with pytest.raises(SystemExit, match="birdie_funnel_county_total_disclosure"):
+        _manifest_check(
+            [
+                ("mail_lifecycle_birdie_disparities_k11", "b", b_cure),
+                ("mail_lifecycle_funnel_7state", "f", f_cure),
+            ]
+        )
+
+    # 2. R4-MED-2: sharded mail_lifecycle_funnel_7state MUST FAIL CLOSED!
+    with pytest.raises(SystemExit, match="mail_lifecycle_funnel_7state needs one complete file"):
+        check_mail_disparities(
+            [
+                {
+                    "contract_object": "mail_lifecycle_birdie_disparities_k11",
+                    "members": [{"remote_key": "b", "sha256": sha256(b_cure).hexdigest()}],
+                },
+                {
+                    "contract_object": "mail_lifecycle_funnel_7state",
+                    "members": [
+                        {"remote_key": "f1", "sha256": "a"},
+                        {"remote_key": "f2", "sha256": "b"},
+                    ],
+                },
+            ],
+            {},
+            {"b": b_cure}.__getitem__,
+        )
+
+    # 3. R4-MED-1: county-only ALL_SUPPRESSED rollover row catches visible birdie row in 2-way!
+    b_ro = _table_bytes(
+        [
+            _disp_row(
+                geo_id="37099",
+                race_group="white_nh",
+                outcome_metric="rej_postal_late_rate",
+                denominator_n=40,
+                numerator_n=0.0,
+                rate_est=0.0,
+            )
+        ]
+    )
+    s_ro = _table_bytes(
+        [
+            {
+                "Year": 2024,
+                "county_fips_2022": "37099",
+                "mail_channel": "domestic_mail",
+                "race": "ALL_SUPPRESSED",
+                "ethnicity": "ALL_SUPPRESSED",
+                "k_suppressed": True,
+                "ballots_returned": None,
+            }
+        ]
+    )
+    with pytest.raises(SystemExit, match="birdie_sibling_nc_race_disclosure"):
+        _manifest_check(
+            [
+                ("mail_lifecycle_birdie_disparities_k11", "b", b_ro),
+                ("nc_mail_arrival_county_race_k11", "s", s_ro),
+            ]
+        )
+
+    # 4. R4-MED-2: 3-way late_arrival_t3_t0_share (f_t2 - birdie - nc_race = 5) MUST fail!
+    b_arr = _table_bytes(
+        [
+            _disp_row(
+                geo_id="37001",
+                race_group="white_nh",
+                outcome_metric="late_arrival_t3_t0_share",
+                denominator_n=200,
+                numerator_n=40.0,
+                rate_est=0.2,
+            )
+        ]
+    )
+    s_arr = _table_bytes(
+        [
+            {
+                "Year": 2024,
+                "county_fips_2022": "37001",
+                "mail_channel": "domestic_mail",
+                "race": "WHITE",
+                "ethnicity": "NOT HISPANIC OR NOT LATINO",
+                "k_suppressed": False,
+                "ballots_returned": 200,
+                "share_arrived_by_t0": 0.90,
+                "share_arrived_by_t3": 0.70,
+            },
+            {
+                "Year": 2024,
+                "county_fips_2022": "37001",
+                "mail_channel": "domestic_mail",
+                "race": "UNDESIGNATED",
+                "ethnicity": "UNDESIGNATED",
+                "k_suppressed": False,
+                "ballots_returned": 100,
+                "share_arrived_by_t0": 0.85,
+                "share_arrived_by_t3": 0.65,
+            },
+        ]
+    )
+    # funnel t2_t0 = round((0.85 - 0.65) * 325) = 65; 65 - 40 (white) - 20 (unknown) = 5 in 1..10!
+    f_arr = _table_bytes(
+        [
+            {
+                "Year": 2024,
+                "State_Abbr": "NC",
+                "county_fips_2022": "37001",
+                "mail_channel": "domestic_mail",
+                "stage_4_returned": 325,
+                "arrival_curve_n": 325,
+                "arrival_share_by_t0": 0.85,
+                "arrival_share_by_t3": 0.65,
+            }
+        ]
+    )
+    with pytest.raises(SystemExit, match="birdie_three_way_funnel_nc_race_disclosure"):
+        _manifest_check(
+            [
+                ("mail_lifecycle_birdie_disparities_k11", "b", b_arr),
+                ("nc_mail_arrival_county_race_k11", "s", s_arr),
+                ("mail_lifecycle_funnel_7state", "f", f_arr),
+            ]
+        )

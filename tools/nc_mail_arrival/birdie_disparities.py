@@ -39,6 +39,7 @@ from birdie_cross_table import (
     county_three_way_outside_totals,
     county_three_way_slack_violation,
     county_three_way_swe_violation,
+    county_two_way_swe_violation,
     map_nc_self_reported_race,
     needs_margin_slack,
     sibling_bucket_leaks,
@@ -241,7 +242,7 @@ def apply_k11_disparity_suppression(
             ),
         )
 
-    swe_by_county: dict[tuple[int, str], list[tuple[str, int, int]]] = {}
+    swe_by_county: dict[tuple[int, str], list[tuple[str, int | None, int | None, int | None]]] = {}
     for idxs in geo_race_groups:
         rep = idxs[0]
         if str(out.at[rep, "geo_level"]) != "county":
@@ -249,10 +250,11 @@ def apply_k11_disparity_suppression(
         m2i = {str(out.at[i, "outcome_metric"]): i for i in idxs}
         sig_i = m2i.get("rej_signature_mismatch_rate")
         env_i = m2i.get("rej_objective_envelope_rate")
-        if sig_i is not None and env_i is not None:
+        cure_i = m2i.get("cure_completion_rate")
+        if sig_i is not None or env_i is not None or cure_i is not None:
             swe_by_county.setdefault(
                 (int(out.at[rep, "Year"]), str(out.at[rep, "geo_id"])), []
-            ).append((str(out.at[rep, "race_group"]), sig_i, env_i))
+            ).append((str(out.at[rep, "race_group"]), sig_i, env_i, cure_i))
 
     converged = False
     for _ in range(100):
@@ -281,18 +283,20 @@ def apply_k11_disparity_suppression(
                 and str(out.at[rep, "State_Abbr"]) == "NC"
                 and str(out.at[rep, "geo_level"]) == "county"
             ):
-                sib = sibling_nc_race.get(
-                    (
-                        int(out.at[rep, "Year"]),
-                        str(out.at[rep, "geo_id"]),
-                        str(out.at[rep, "race_group"]),
-                    )
+                yr_r, cf_r, rg_r = (
+                    int(out.at[rep, "Year"]),
+                    str(out.at[rep, "geo_id"]),
+                    str(out.at[rep, "race_group"]),
+                )
+                sib = sibling_nc_race.get((yr_r, cf_r, rg_r)) or sibling_nc_race.get(
+                    (yr_r, cf_r, "ALL_SUPPRESSED")
                 )
                 if sib is not None:
                     late_idx = m2i.get("rej_postal_late_rate")
                     sig_idx = m2i.get("rej_signature_mismatch_rate")
                     env_idx = m2i.get("rej_objective_envelope_rate")
                     arr_vis = arr_idx is not None and _is_pub(arr_idx)
+                    cure_vis = cure_idx is not None and _is_pub(cure_idx)
                     sib_leaks = sibling_bucket_leaks(
                         sib=sib,
                         ret_d=ret_d,
@@ -302,7 +306,10 @@ def apply_k11_disparity_suppression(
                         if late_idx is not None and _is_pub(late_idx)
                         else None,
                         cured_n=float(nums[cure_idx])
-                        if cure_idx is not None and _is_pub(cure_idx)
+                        if cure_vis and cure_idx is not None
+                        else None,
+                        cure_d=float(denoms_f[cure_idx])
+                        if cure_vis and cure_idx is not None
                         else None,
                         sig_n=float(nums[sig_idx])
                         if sig_idx is not None and _is_pub(sig_idx)
@@ -326,7 +333,11 @@ def apply_k11_disparity_suppression(
                     if "late" in sib_leaks and late_idx is not None and _is_pub(late_idx):
                         suppressed[late_idx] = True
                         changed = True
-                    if "cured" in sib_leaks and cure_idx is not None and _is_pub(cure_idx):
+                    if (
+                        sib_leaks & {"cured", "cure_swe", "cure_rej_sum", "cure_rej_part"}
+                        and cure_idx is not None
+                        and _is_pub(cure_idx)
+                    ):
                         suppressed[cure_idx] = True
                         changed = True
                     if "swe" in sib_leaks and sig_idx is not None and env_idx is not None:
@@ -543,30 +554,60 @@ def apply_k11_disparity_suppression(
                                 suppressed[i] = True
                         changed = True
 
-        # R3-HIGH-1: 3-way county swe = sig_mm + env_obj check against funnel + nc_race.
-        if county_totals is not None and sibling_nc_race is not None:
+        # R3-HIGH-1 + R4-HIGH-1: 2-way & 3-way county effective SWE (sig+env or cure_d-cure_n).
+        if county_totals is not None:
             for (yr_i, cf_s), entries in swe_by_county.items():
                 ct = county_totals.get((yr_i, cf_s))
                 if ct is None:
                     continue
-                pub_swe = [(rg, si, ei) for rg, si, ei in entries if _is_pub(si) and _is_pub(ei)]
+                active_e = [
+                    (rg, si, ei, ci)
+                    for rg, si, ei, ci in entries
+                    if any(i is not None and not dropped[i] for i in (si, ei, ci))
+                ]
+                pub_swe: list[tuple[str, float, int | None, int | None, int | None]] = []
+                for rg, si, ei, ci in active_e:
+                    se_pub = si is not None and ei is not None and _is_pub(si) and _is_pub(ei)
+                    c_pub = ci is not None and _is_pub(ci)
+                    if se_pub and si is not None and ei is not None:
+                        pub_swe.append(
+                            (rg, float(nums[si]) + float(nums[ei]), si, ei, ci if c_pub else None)
+                        )
+                    elif c_pub and ci is not None:
+                        pub_swe.append((rg, float(denoms_f[ci]) - float(nums[ci]), None, None, ci))
                 if not pub_swe:
                     continue
-                vis_swe_sum = sum(float(nums[si]) + float(nums[ei]) for _, si, ei in pub_swe)
-                if county_three_way_swe_violation(
-                    year=yr_i,
-                    county_fips=cf_s,
+                vis_swe_sum = sum(val for _, val, _, _, _ in pub_swe)
+                n_hid_swe = len(active_e) - len(pub_swe)
+                swe_bad = county_two_way_swe_violation(
                     ct=ct,
-                    visible_swe_rgs={rg for rg, _, _ in pub_swe},
                     vis_swe=vis_swe_sum,
-                    n_hid_birdie=len(entries) - len(pub_swe),
-                    sibling_nc_race=sibling_nc_race,
+                    n_hid_birdie=n_hid_swe,
                     k_min=k_min,
-                ):
-                    cands = [i for _, si, ei in pub_swe for i in (si, ei)]
-                    pos_c = [i for i in cands if np.isfinite(nums[i]) and nums[i] > 0.0]
-                    suppressed[_pick_row(pos_c or cands, prefer_positive_num=True)] = True
-                    changed = True
+                )
+                if not swe_bad and sibling_nc_race is not None:
+                    swe_bad = county_three_way_swe_violation(
+                        year=yr_i,
+                        county_fips=cf_s,
+                        ct=ct,
+                        visible_swe_rgs={rg for rg, _, _, _, _ in pub_swe},
+                        vis_swe=vis_swe_sum,
+                        n_hid_birdie=n_hid_swe,
+                        sibling_nc_race=sibling_nc_race,
+                        k_min=k_min,
+                    )
+                if swe_bad:
+                    pos_e = [e for e in pub_swe if e[1] > 0.0]
+                    chosen = min(pos_e or pub_swe, key=lambda e: (e[1], e[0]))
+                    _, _, si_c, ei_c, ci_c = chosen
+                    if ci_c is not None and _is_pub(ci_c):
+                        suppressed[ci_c] = True
+                        changed = True
+                    if si_c is not None and ei_c is not None:
+                        t_idx = _pick_row([si_c, ei_c], prefer_positive_num=True)
+                        if _is_pub(t_idx):
+                            suppressed[t_idx] = True
+                            changed = True
 
         # Dim 2 + HIGH-3 + LOW-1: Across counties per metric + state-vs-county slack.
         for idxs in state_metric_race_groups:
