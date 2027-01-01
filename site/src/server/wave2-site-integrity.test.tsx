@@ -136,8 +136,8 @@ test('B9: prov_rej > prov_tot rejects Clayton County IA (8/10) while held-back p
       { county_fips_2022: '19153', State_Abbr: 'IA', county_name: 'Polk County' },
     ],
     timeseries: [
-      // Clayton County IA (also marked in Wave 1A corrections.csv): 8 provisional cast, 10 rejected
-      { eavs_row_id: '2024|IA|1904300000|CLAYTON COUNTY|1', Year: 2024, State_Abbr: 'IA', FIPSCode: '1904300000', county_fips: '19043', Jurisdiction_Name: 'CLAYTON COUNTY', regist_tot: 12_000, turnout_tot: 8000, prov_tot: 8, prov_countfull: 0, prov_rej: 10 },
+      // Clayton County IA (prov_tot=8 blanked in corrections.csv; prov_rej=10 confirmed by 10 rejection reasons + 3 counted full)
+      { eavs_row_id: '2024|IA|1904300000|CLAYTON COUNTY|1', Year: 2024, State_Abbr: 'IA', FIPSCode: '1904300000', county_fips: '19043', Jurisdiction_Name: 'CLAYTON COUNTY', regist_tot: 12_000, turnout_tot: 8000, prov_tot: 8, prov_countfull: 3, prov_countpart: 0, prov_rej: 10, prov_oth: 0 },
       // Unlisted synthetic county with prov_rej > prov_tot (proves TS mismatch guard catches it independently of corrections.csv)
       { eavs_row_id: '2024|IA|1999900000|SYNTHETIC BAD COUNTY|1', Year: 2024, State_Abbr: 'IA', FIPSCode: '1999900000', county_fips: '19999', Jurisdiction_Name: 'SYNTHETIC BAD COUNTY', regist_tot: 12_000, turnout_tot: 8000, prov_tot: 8, prov_countfull: 0, prov_rej: 10 },
       // Clean Polk County IA: 100 cast, 80 counted, 20 rejected
@@ -152,15 +152,17 @@ test('B9: prov_rej > prov_tot rejects Clayton County IA (8/10) while held-back p
     ericTimeline: [],
   });
   const clayton = store.countyYearMap.get('2024:19043')!;
-  assert.equal(clayton.rates.provisional_rejection_per_1k?.value, null);
-  assert.ok(clayton.rates.provisional_rejection_per_1k?.missing === 'inconsistent' || clayton.rates.provisional_rejection_per_1k?.missing === 'mismatch');
+  // Clayton IA's prov_tot=8 is blanked in corrections.csv while prov_rej=10 is confirmed by its 10 rejection reasons:
+  // both provisional rates remain usable (Macon parity), whereas unlisted prov_rej > prov_tot is rejected as mismatch.
+  assert.equal(clayton.rates.provisional_rejection_per_1k?.value, 1.25);
+  assert.ok(Math.abs((clayton.rates.provisional_share_rejected?.value ?? 0) - 10 / 13) < 1e-9);
   const synthBad = store.countyYearMap.get('2024:19999')!;
   assert.equal(synthBad.rates.provisional_rejection_per_1k?.value, null);
   assert.equal(synthBad.rates.provisional_rejection_per_1k?.missing, 'mismatch');
-  // National rate excludes Clayton IA (numerator is Polk's 20, not 30).
+  // National rate excludes Synthetic Bad (numerator is Polk's 20 + Clayton's confirmed 10 = 30, not 40).
   const nat = nationalRate(store, 2024, 'provisional_rejection_per_1k');
-  assert.equal(nat.numerator, 20);
-  assert.equal(nat.counties, 1);
+  assert.equal(nat.numerator, 30);
+  assert.equal(nat.counties, 2);
 
   // Macon County IL 2008 parity: when prov_tot is held back (provisional_cast), whyUnusable ignores prov_tot.
   const maconCounts = { ballots: 50_000, provisionalCast: 5, provisionalRejected: 12, provisionalCounted: 30 };
@@ -539,10 +541,10 @@ test('N3 & M6 findings: polling headline says "On average, polling places..." an
         eavs_row_id: `2024|CA|${f}00000|C${i}|1`, Year: 2024, State_Abbr: 'CA', FIPSCode: `${f}00000`, county_fips: f,
         Jurisdiction_Name: i === 0 ? 'SAN MATEO COUNTY' : `COUNTY ${i}`,
         regist_tot: 100_000, regist_actv: 80_000, regist_inctv: 20_000,
-        remov_tot: i === 0 ? 22_000 : 5000 + i * 100, turnout_tot: 70_000, turnout_ed: i === 0 ? 40_000 : 10_000, pollplace_ed_tot: 10,
+        remov_tot: i === 0 ? 22_000 : 5000 + i * 100, turnout_tot: 70_000, turnout_ed: i === 0 ? 40_000 : 10_000 + i * 200, pollplace_ed_tot: 10, pworker_tot: i === 0 ? 50 : 500 + i * 10,
       })),
-      // 2020: San Mateo reports total registered, 10% purge_rate (comparable!)
-      { eavs_row_id: '2020|CA|0600100000|C0|1', Year: 2020, State_Abbr: 'CA', FIPSCode: '0600100000', county_fips: '06001', Jurisdiction_Name: 'SAN MATEO COUNTY', regist_tot: 100_000, regist_actv: 80_000, regist_inctv: 20_000, remov_tot: 10_000, turnout_tot: 70_000 },
+      // 2020: San Mateo reports total registered, 10% purge_rate (comparable!), and 1,500 voters/polling place
+      { eavs_row_id: '2020|CA|0600100000|C0|1', Year: 2020, State_Abbr: 'CA', FIPSCode: '0600100000', county_fips: '06001', Jurisdiction_Name: 'SAN MATEO COUNTY', regist_tot: 100_000, regist_actv: 80_000, regist_inctv: 20_000, remov_tot: 10_000, turnout_tot: 70_000, turnout_ed: 15_000, pollplace_ed_tot: 10 },
       // 2012: San Mateo reports ACTIVE ONLY (regist_tot === regist_actv with 20,000 inactive) -> 35% inflated purge_rate MUST be excluded from ownPast!
       { eavs_row_id: '2012|CA|0600100000|C0|1', Year: 2012, State_Abbr: 'CA', FIPSCode: '0600100000', county_fips: '06001', Jurisdiction_Name: 'SAN MATEO COUNTY', regist_tot: 80_000, regist_actv: 80_000, regist_inctv: 20_000, remov_tot: 28_000, turnout_tot: 60_000 },
     ],
@@ -551,17 +553,24 @@ test('N3 & M6 findings: polling headline says "On average, polling places..." an
       { Year: 2020, State_Abbr: 'CA', county_fips_2022: '06001', eavs_regist_tot: 100_000, eavs_remov_tot: 10_000, eavs_purge_rate_tot: 0.1 },
       { Year: 2012, State_Abbr: 'CA', county_fips_2022: '06001', eavs_regist_tot: 80_000, eavs_remov_tot: 28_000, eavs_purge_rate_tot: 0.35 },
     ],
-    mart4: fipsList.map((f, i) => ({ Year: 2024, State_Abbr: 'CA', county_fips_2022: f, eavs_turnout_tot: 70_000, eavs_turnout_ed: i === 0 ? 40_000 : 10_000 })),
-    pollShocks: fipsList.map((f) => ({ county_fips_2022: f, eavs_pollplace_ed_2024: 10 })),
+    mart4: [
+      ...fipsList.map((f, i) => ({
+        Year: 2024, State_Abbr: 'CA', county_fips_2022: f,
+        eavs_turnout_tot: 70_000, eavs_turnout_ed: i === 0 ? 40_000 : 10_000 + i * 200,
+        eavs_pworker_tot: i === 0 ? 50 : 500 + i * 10,
+        eavs_voters_per_pollworker: i === 0 ? 800 : (10_000 + i * 200) / (500 + i * 10),
+      })),
+      { Year: 2020, State_Abbr: 'CA', county_fips_2022: '06001', eavs_turnout_tot: 70_000, eavs_turnout_ed: 15_000 },
+    ],
+    pollShocks: fipsList.map((f) => ({ county_fips_2022: f, eavs_pollplace_ed_2020: 10, eavs_pollplace_ed_2024: 10 })),
     errataRows: [],
     ericTimeline: [],
   });
   const findings = buildFindings(store);
   const pollFinding = findings.find((f) => f.measureKey === 'voters_per_polling_place');
-  if (pollFinding) {
-    assert.match(pollFinding.title, /^On average, polling places in /);
-    assert.doesNotMatch(pollFinding.title, /^Each polling place/);
-  }
+  assert.ok(pollFinding, 'San Mateo polling-place finding should build');
+  assert.match(pollFinding.title, /^On average, polling places in /);
+  assert.doesNotMatch(pollFinding.title, /^Each polling place/);
   const purgeFinding = findings.find((f) => f.measureKey === 'purge_rate');
   assert.ok(purgeFinding, 'San Mateo purge finding should build');
   const ownPastCheck = purgeFinding.checks.find((ch) => ch.id === 'own-past')!;

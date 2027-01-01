@@ -1,15 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { loadCsvFile } from '../csv-data.js';
+import { loadDoubtfulRows, loadErrata } from './sources.js';
 import { plainErratum, withBasis } from './errata-text.js';
 
-const said = loadCsvFile('upstream_errata.csv').map((e) => plainErratum(e.evidence_summary || e.pipeline_handling || ''));
+const said = loadErrata().map((e) => plainErratum(e.evidence_summary || e.pipeline_handling || ''));
 
 test('Every known error is described in words, without column names or row codes', () => {
   assert.ok(said.length > 1000);
   for (const text of said) {
     assert.ok(text.trim(), 'a known error needs a description');
-    assert.doesNotMatch(text, /\b[a-z]+_(tot|count|rej|ret|ed|ev)\b|\b(turnout|remov|mail|pworker|pollplace|dropbox|reg|regist|regtot|regnew|regdup|regupd|regrej|trans|retrn|prov|provrsn|confnotc|confrsn)_\w+|\b\d{4}\|[A-Z]{2}\||\bNULL\b|= ?-(99|88)\b/, text);
+    assert.doesNotMatch(text, /\b[a-z]\w*_\w+|\b\d{4}\|[A-Z]{2}\||\bNULL\b|= ?-?\d/, text);
   }
 });
 
@@ -35,8 +35,8 @@ test('A mark that rests on a judgment call says so', () => {
 
 test('No text says that voters were taken off a list just for not voting, where the survey also asks about an unanswered notice', () => {
   const texts = [
-    ...loadCsvFile('upstream_errata.csv').map((e) => ({ id: e.erratum_id, years: e.years, text: e.evidence_summary })),
-    ...loadCsvFile('doubtful_numbers.csv').map((d) => ({ id: `${d.eavs_row_id || d.State_Abbr} ${d.question}`, years: d.Year, text: d.unusual })),
+    ...loadErrata().map((e) => ({ id: e.erratum_id, years: e.years, text: e.evidence_summary })),
+    ...loadDoubtfulRows().map((d) => ({ id: `${d.eavs_row_id || d.State_Abbr} ${d.question}`, years: d.Year, text: d.unusual })),
   ];
   // In 2006 the survey asked only about "failure to vote in two consecutive Federal general elections".
   const wrong = texts.filter((t) => !t.years?.includes('2006') && /for not voting/.test(t.text ?? ''));

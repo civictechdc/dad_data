@@ -29,7 +29,7 @@ WITH cells AS (
          count(*) FILTER (WHERE reason = -88) AS n_not_applicable,
          count(*) FILTER (WHERE reason IN (-99, -99999)) AS n_not_available,
          count(*) FILTER (WHERE reason IS NULL AND answer >= 0) AS n_reported,
-         count(*) FILTER (WHERE reason IS NULL AND answer IS NULL) AS n_blank
+         count(*) FILTER (WHERE reason IS NULL AND (answer >= 0) IS NOT TRUE) AS n_blank
   FROM cells
   GROUP BY row
 ), lost AS (

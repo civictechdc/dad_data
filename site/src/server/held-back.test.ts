@@ -13,7 +13,8 @@ import { officialCountExample } from './official-count-example.js';
 import { COUNT_WORDS, hasExcludedLocalAnswers, HELD_BACK, heldBackForCounty, heldBackForOffice, heldBackForState, heldBackForTown, LOCAL_SWAPS, localSwapsFromCorrections, officeCode, staysInOneCounty, unexplainedInState, withRatesOfState, type HeldCount } from './held-back.js';
 import { errorsOfTown } from './known-errors.js';
 import { kindOf, officeRow, type Missing } from './offices.js';
-import { loadCorrections, loadErrata, loadOptionalParquetTable } from './sources.js';
+import { loadCorrections, loadErrata, loadOptionalParquetTable, loadParquetTable } from './sources.js';
+import { loadCsvFile } from '../csv-data.js';
 
 test('Every group of held-back numbers has a line in the known-error list, and points at real places', async () => {
   const errata = new Map(loadErrata().map((e) => [e.erratum_id, e]));
@@ -37,6 +38,25 @@ test('Every group of held-back numbers has a line in the known-error list, and p
       // A row that the survey gives no code has no page on the site.
       if (!town && id.includes('_NAME_')) continue;
       assert.ok(town?.heldBack, `${rule.erratumId}: no town ${id}`);
+    }
+  }
+});
+
+test('A mark waits for the next release only as long as the live table has the wrong number', async () => {
+  if (process.env.DAD_REHEARSAL_DIR?.trim()) return; // Its tables are the next release's, and the site reads no waiting marks.
+  const waiting = new Set(loadCsvFile('until_release/corrections.csv').map((line) => line.erratum_id));
+  const errata = loadCsvFile('until_release/upstream_errata.csv');
+  assert.deepEqual(new Set(errata.map((e) => e.erratum_id)), waiting);
+  for (const { erratum_id, evidence_summary } of errata) {
+    const offices = [...evidence_summary!.matchAll(/(\d{4})\|([A-Z]{2})\|(\w+): ([^)]*)/g)];
+    assert.ok(offices.length, `${erratum_id} names no office and number`);
+    for (const [, year, state, code, numbers] of offices) {
+      const filed = [...numbers!.matchAll(/(\w+)=([\d,]+)/g)].map((m) => [m[1]!, Number(m[2]!.replaceAll(',', ''))] as const);
+      const live = await loadParquetTable('timeseries', ['Year', 'State_Abbr', 'FIPSCode', ...filed.map(([column]) => column)]);
+      const row = live.find((r) => Number(r.Year) === Number(year) && r.State_Abbr === state && r.FIPSCode === code);
+      for (const [column, number] of filed) {
+        assert.equal(Number(row?.[column]), number, `${erratum_id}: the live table no longer has this number. Empty answers/assets/until_release.`);
+      }
     }
   }
 });
