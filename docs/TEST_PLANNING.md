@@ -98,6 +98,8 @@ uv run docspec --limits limits.json test-functions --catalog functions
 uv run python answers.py --allow-missing
 # Rehearsal publish (dry rollback; writes out/rehearsal, changes nothing live)
 uv run python publish.py
+# The site's live tests on that rehearsal, before anyone sees the release
+npm --prefix site run test:release
 ```
 
 Note: `survey.yml` runs `ddk run project.ddk.json survey_places ... survey_errata --output out --docspec "$HOME/.cargo/bin/docspec" --limits limits.json` weekly and on survey PRs.

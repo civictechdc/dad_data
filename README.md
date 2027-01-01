@@ -159,6 +159,7 @@ The [Data & Democracy catalog](https://dad.spicygov.ai/ddk-catalogs/eavs-clc/cur
 
 ```bash
 uv run python publish.py                # rehearse: publish, then go back, with nothing online changed
+npm --prefix site run test:release      # test the website with the rehearsed release
 uv run python publish.py --publish      # make it live
 uv run python publish.py --replace FILE.parquet   # also correct a table made elsewhere
 uv run python publish.py --restore ID   # make an earlier release live again
@@ -178,7 +179,7 @@ A release stops, in a rehearsal too, in five cases:
 - **Any value differs from the live table.** Two builds of the same sources give the same numbers, so a difference is a correction or a mistake. The stop names each column, state and year with changed values, and says which of them lost a state, went blank or moved an average by over 20%. Tables made elsewhere get only those last checks. If the change is meant, give its reason in `expected_changes.json`, in the form that `ddk compare --accept` reads: `{"TABLE": {"base": "SHA-256 of the live file", "file": "SHA-256 of the new one", "accept": [{"rule": "IMPACT-DATA-CHANGED", "column": "...", "group": {"State_Abbr": "GA", "Year": 2008}, "reason": "..."}]}}`. The message gives both checksums. Leave out `group` to cover every state and year. Reasons count only for those two files. After another build, read the changes again before you write its checksum, and clear the reasons after publishing.
 - **No link reaches a table.** The graph that connects our catalogs leaves such a table out without a word. Add a link to `linked` in `catalog.json`.
 
-The rehearsal leaves the whole release in `out/rehearsal`. `--publish` and `--restore` need the storage keys named at the top of `publish.py`. `catalog.json` holds the addresses.
+The rehearsal leaves the whole release in `out/rehearsal`. The website's own checks read the release that is live, so a table can be right and still break a page once it is released. `test:release` runs those checks with the rehearsed files before anyone sees them. With `DAD_REHEARSAL_DIR=../out/rehearsal`, `npm run dev` and `npm run build:static` in `site/` show the pages too. `--publish` and `--restore` need the storage keys named at the top of `publish.py`. `catalog.json` holds the addresses.
 
 ## Website
 

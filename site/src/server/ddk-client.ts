@@ -2,6 +2,7 @@ import { parquetMetadata, parquetReadObjects } from 'hyparquet';
 import { compressors } from 'hyparquet-compressors';
 import { catalogRecords, datasetLayer, tableKey, type CatalogDatasetMeta, type DdkCatalogState, type RowChoice } from './catalog.js';
 import { createDiskParquetCache, verifySha256Hex, type ParquetByteCache } from './parquet-disk-cache.js';
+import { rehearsalFetch } from './rehearsal.js';
 import { correctionColumns, correctTable } from './table-corrections.js';
 
 const CURRENT_POINTER_URL = 'https://dad.spicygov.ai/ddk-catalogs/eavs-clc/current.json';
@@ -29,8 +30,10 @@ const tableCache = new Map<string, { releaseId: string; rawKey: string; fetchedA
 const tableInFlight = new Map<string, Promise<RawRow[]>>();
 const downloadInFlight = new Map<string, Promise<ArrayBuffer>>();
 
-function activeFetch(): typeof fetch {
-  return depsOverride?.fetchFn ?? fetch;
+/** What reads the tables' files. `DAD_REHEARSAL_DIR` is a folder with a release that isn't online yet. */
+export function activeFetch(): typeof fetch {
+  const rehearsed = process.env.DAD_REHEARSAL_DIR?.trim();
+  return depsOverride?.fetchFn ?? (rehearsed ? rehearsalFetch(rehearsed, CURRENT_POINTER_URL) : fetch);
 }
 
 function activeNow(): number {
