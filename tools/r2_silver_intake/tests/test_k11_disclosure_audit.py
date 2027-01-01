@@ -371,3 +371,23 @@ def test_b1_shared_denom_and_b2a_cross_measure_leaks_rejected_by_audit(tmp_path:
     ok_c, reason_c, detail_c = audit_k11_small_cell_disclosure(pf_c, parquet_bytes=sz_c)
     assert not ok_c and reason_c == "cross_measure_difference_below_k11"
     assert detail_c == {"unsafe_cross_measure_cells": 1}
+
+    # HIGH-1: each individual metric has 2 hidden races (rej_*: a+b, late_arrival: b+c),
+    # while the 4-metric union {rej_*, late_arrival} leaves ONLY race B hidden!
+    h1_rows = [
+        _row("county", "37001", "rej_postal_late_rate", "a", True, None, None),
+        _row("county", "37001", "rej_signature_mismatch_rate", "a", True, None, None),
+        _row("county", "37001", "rej_objective_envelope_rate", "a", True, None, None),
+        _row("county", "37001", "late_arrival_t3_t0_share", "a", False, 50, 20.0),
+        _row("county", "37001", "rej_postal_late_rate", "b", True, None, None),
+        _row("county", "37001", "rej_signature_mismatch_rate", "b", True, None, None),
+        _row("county", "37001", "rej_objective_envelope_rate", "b", True, None, None),
+        _row("county", "37001", "late_arrival_t3_t0_share", "b", True, None, None),
+        _row("county", "37001", "rej_postal_late_rate", "c", False, 80, 0.0),
+        _row("county", "37001", "rej_signature_mismatch_rate", "c", False, 80, 0.0),
+        _row("county", "37001", "rej_objective_envelope_rate", "c", False, 80, 0.0),
+        _row("county", "37001", "late_arrival_t3_t0_share", "c", True, None, None),
+    ]
+    pf_h1, sz_h1 = _write_pq(tmp_path, "h1_arr_leak.parquet", pa.Table.from_pylist(h1_rows))
+    ok_h1, reason_h1, _ = audit_k11_small_cell_disclosure(pf_h1, parquet_bytes=sz_h1)
+    assert not ok_h1 and reason_h1 == "shared_denominator_single_group_disclosure"

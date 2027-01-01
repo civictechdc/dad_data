@@ -29,6 +29,7 @@ from birdie_audit import (
     ENTITY_GRAIN,
     MAIL_LIFECYCLE_BIRDIE_DISPARITIES_K11_SCHEMA,
     RACE_TAXONOMY_VINTAGE_LEGACY,
+    RETURNED_DENOM_UNION_METRICS,
     SHARED_REJECTION_BREAKDOWN_METRICS,
     audit_k11_disparities_frame,
     needs_margin_slack,
@@ -121,8 +122,8 @@ def classify_nc_status_series(status_s: pd.Series) -> pd.Series:
     return raw.map(mapping).astype("object")
 
 
-def build_nc_self_reported_disparity_counts(nc_panel_df: pd.DataFrame) -> pd.DataFrame:
-    """Aggregate NC domestic-mail panel into raw state/county x race numerator/denominator rows."""
+def _prepare_nc_domestic_mail(nc_panel_df: pd.DataFrame) -> pd.DataFrame:
+    """Filter NC panel to domestic mail and classify outcomes, curability, and date validity."""
     if nc_panel_df.empty:
         return pd.DataFrame()
 
@@ -133,10 +134,6 @@ def build_nc_self_reported_disparity_counts(nc_panel_df: pd.DataFrame) -> pd.Dat
         return pd.DataFrame()
 
     dom["race_group"] = map_nc_self_reported_race(dom["race"], dom["ethnicity"])
-    dom = dom[dom["race_group"] != "unknown"].copy()
-    if dom.empty:
-        return pd.DataFrame()
-
     dom["outcome"] = classify_nc_status_series(dom["ballot_status"])
     dom["Year"] = pd.to_numeric(dom["election_year"], errors="coerce").astype(int)
     dom["county_fips_2022"] = dom["county_fips_2022"].astype(str).str.strip().str.zfill(5)
@@ -149,12 +146,9 @@ def build_nc_self_reported_disparity_counts(nc_panel_df: pd.DataFrame) -> pd.Dat
     dom["is_sig_mm"] = dom["outcome"] == "rej_signature_mismatch"
     dom["is_env_obj"] = dom["outcome"].isin({"rej_envelope_objective", "rej_signature_missing"})
     dom["is_cured"] = dom["outcome"] == "accepted_cured"
-    dom["is_curable_flagged"] = (
-        dom["is_cured"]
-        | dom["is_sig_mm"]
-        | dom["is_env_obj"]
-        | (dom["outcome"] == "rej_other_admin")
-    )
+    # Statutorily curable NC mail defects only (excludes uncurable RETURNED AFTER DEADLINE,
+    # administrative/ineligibility rej_other_admin such as DECEASED/FELON/MOVED, and PENDING).
+    dom["is_curable_flagged"] = dom["is_cured"] | dom["is_sig_mm"] | dom["is_env_obj"]
 
     send_dt = pd.to_datetime(dom["ballot_send_dt"], format="%Y-%m-%d", errors="coerce")
     rtn_dt = pd.to_datetime(rtn_str.where(has_rtn_dt, None), format="%Y-%m-%d", errors="coerce")
@@ -163,15 +157,48 @@ def build_nc_self_reported_disparity_counts(nc_panel_df: pd.DataFrame) -> pd.Dat
     )
     delta_ed = (rtn_dt - eday_ts).dt.days
     lag_days = (rtn_dt - send_dt).dt.days
-    valid_dates = (
-        dom["is_returned"]
-        & send_dt.notna()
-        & rtn_dt.notna()
-        & delta_ed.between(-180, 180)
-        & lag_days.between(0, 180)
-    )
+    # Funnel arrival_curve_n requires only valid return dates within +-180d of Election Day;
+    # birdie late_arrival_t3_t0_share additionally requires send_dt.notna() and 0 <= lag <= 180
+    # to guard against missing/corrupt send dates and negative/multi-year date-entry typos.
+    dom["has_valid_rtn_date"] = dom["is_returned"] & rtn_dt.notna() & delta_ed.between(-180, 180)
+    valid_dates = dom["has_valid_rtn_date"] & send_dt.notna() & lag_days.between(0, 180)
     dom["has_valid_dates"] = valid_dates
     dom["is_arrived_t3_t0"] = valid_dates & delta_ed.between(-3, 0)
+    return dom
+
+
+def compute_nc_county_domestic_totals(
+    nc_panel_df: pd.DataFrame,
+) -> dict[tuple[int, str], dict[str, int]]:
+    """Compute full county domestic-mail totals (including unknown race) for HIGH-2 slack guards."""
+    dom = _prepare_nc_domestic_mail(nc_panel_df)
+    if dom.empty:
+        return {}
+    agg = dom.groupby(["Year", "county_fips_2022"], as_index=False).agg(
+        returned=("is_returned", "sum"),
+        dated_rtn=("has_valid_rtn_date", "sum"),
+        dated_valid=("has_valid_dates", "sum"),
+        curable=("is_curable_flagged", "sum"),
+    )
+    return {
+        (int(rec["Year"]), str(rec["county_fips_2022"])): {
+            "returned": int(rec["returned"]),
+            "dated_rtn": int(rec["dated_rtn"]),
+            "dated_valid": int(rec["dated_valid"]),
+            "curable": int(rec["curable"]),
+        }
+        for rec in agg.to_dict(orient="records")
+    }
+
+
+def build_nc_self_reported_disparity_counts(nc_panel_df: pd.DataFrame) -> pd.DataFrame:
+    """Aggregate NC domestic-mail panel into raw state/county x race numerator/denominator rows."""
+    dom = _prepare_nc_domestic_mail(nc_panel_df)
+    if dom.empty:
+        return pd.DataFrame()
+    dom = dom[dom["race_group"] != "unknown"].copy()
+    if dom.empty:
+        return pd.DataFrame()
 
     metric_specs: tuple[tuple[str, str, str], ...] = (
         ("rej_postal_late_rate", "is_late", "is_returned"),
@@ -238,8 +265,9 @@ def apply_k11_disparity_suppression(
     raw_df: pd.DataFrame,
     *,
     k_min: int = K_SUPPRESSION_THRESHOLD,
+    county_totals: dict[tuple[int, str], dict[str, int]] | None = None,
 ) -> pd.DataFrame:
-    """Compute rates, CIs, disparities, and enforce hardened B1 + B2a + 3D k>=11 suppression."""
+    """Compute rates, CIs, disparities, and enforce hardened B1 + B2a + county-total suppression."""
     k_min = validate_k_threshold(k_min)
     if raw_df.empty:
         return apply_arrow_schema(
@@ -344,9 +372,15 @@ def apply_k11_disparity_suppression(
         for idxs in out.groupby(state_metric_race_cols, sort=False, dropna=False).indices.values()
     ]
 
+    is_union_mask = out["outcome_metric"].astype(str).isin(RETURNED_DENOM_UNION_METRICS)
+    union_df = out[is_union_mask]
+    shared_unit_by_key: dict[tuple[Any, ...], list[int]] = {
+        key: [int(union_df.index[pos]) for pos in idxs]
+        for key, idxs in union_df.groupby(geo_race_cols, sort=False, dropna=False).indices.items()
+    }
     is_rej_mask = out["outcome_metric"].astype(str).isin(SHARED_REJECTION_BREAKDOWN_METRICS)
     rej_df = out[is_rej_mask]
-    shared_unit_by_key: dict[tuple[Any, ...], list[int]] = {
+    rej_only_unit_by_key: dict[tuple[Any, ...], list[int]] = {
         key: [int(rej_df.index[pos]) for pos in idxs]
         for key, idxs in rej_df.groupby(geo_race_cols, sort=False, dropna=False).indices.items()
     }
@@ -385,18 +419,34 @@ def apply_k11_disparity_suppression(
             ),
         )
 
+    metric_tot_keys: dict[str, tuple[str, ...]] = {
+        "rej_postal_late_rate": ("returned",),
+        "rej_signature_mismatch_rate": ("returned",),
+        "rej_objective_envelope_rate": ("returned",),
+        "late_arrival_t3_t0_share": ("dated_rtn", "dated_valid"),
+        "cure_completion_rate": ("curable",),
+    }
+
+    converged = False
     for _ in range(100):
         changed = False
 
-        # B2a: Cross-measure 1..10 differences within each (geo, race).
+        # B2a + HIGH-1: Cross-measure 1..10 differences and rej_* -> arrival/cure co-suppression.
         for idxs in geo_race_groups:
             m2i = {str(out.at[i, "outcome_metric"]): i for i in idxs}
-            pub_rej = [
-                m2i[m] for m in SHARED_REJECTION_BREAKDOWN_METRICS if m in m2i and _is_pub(m2i[m])
-            ]
+            rej_present = [m2i[m] for m in SHARED_REJECTION_BREAKDOWN_METRICS if m in m2i]
+            pub_rej = [i for i in rej_present if _is_pub(i)]
             ret_d = float(denoms_f[pub_rej[0]]) if pub_rej else None
 
             arr_idx = m2i.get("late_arrival_t3_t0_share")
+            cure_idx = m2i.get("cure_completion_rate")
+            # HIGH-1: when all present rej_* metrics are hidden, co-suppress arrival and cure.
+            if rej_present and not pub_rej:
+                for dep_idx in (arr_idx, cure_idx):
+                    if dep_idx is not None and _is_pub(dep_idx):
+                        suppressed[dep_idx] = True
+                        changed = True
+
             arr_d = float(denoms_f[arr_idx]) if arr_idx is not None and _is_pub(arr_idx) else None
             if (
                 ret_d is not None
@@ -408,7 +458,6 @@ def apply_k11_disparity_suppression(
                 arr_d = None
                 changed = True
 
-            cure_idx = m2i.get("cure_completion_rate")
             if cure_idx is not None and _is_pub(cure_idx):
                 cd, cn = float(denoms_f[cure_idx]), float(nums[cure_idx])
                 sig_idx = m2i.get("rej_signature_mismatch_rate")
@@ -447,17 +496,30 @@ def apply_k11_disparity_suppression(
                     suppressed[cure_idx] = True
                     changed = True
 
-        # B1: Shared-denominator union across races within geography.
-        for uks in shared_by_geo.values():
+        # B1 + HIGH-1 + HIGH-2: 4-metric union across races within geography + county total slack.
+        for geo_key, uks in shared_by_geo.items():
             active_u = [uk for uk in uks if _unit_has_active(uk)]
-            if len(active_u) < 2:
-                continue
-            hid_u = [uk for uk in active_u if not _unit_visible(uk)]
-            vis_u = [uk for uk in active_u if _unit_visible(uk)]
-            if len(hid_u) == 1 and vis_u and _suppress_unit(_pick_unit_by_denom(vis_u)):
-                changed = True
+            if len(active_u) >= 2:
+                hid_u = [uk for uk in active_u if not _unit_visible(uk)]
+                vis_u = [uk for uk in active_u if _unit_visible(uk)]
+                if len(hid_u) == 1 and vis_u and _suppress_unit(_pick_unit_by_denom(vis_u)):
+                    changed = True
+            if county_totals is not None and geo_key[3] == "county":
+                ct = county_totals.get((int(geo_key[0]), str(geo_key[4])))
+                if ct is not None:
+                    vis_u = [uk for uk in active_u if _unit_visible(uk)]
+                    n_hid = len(active_u) - len(vis_u)
+                    if vis_u:
+                        vis_sum = sum(_unit_denom(uk) for uk in vis_u)
+                        if any(
+                            float(ct.get(tk, 0)) > 0
+                            and needs_margin_slack(float(ct[tk]) - vis_sum, n_hid, k_min)
+                            for tk in ("returned", "dated_rtn", "dated_valid")
+                        ):
+                            if _suppress_unit(_pick_unit_by_denom(vis_u)):
+                                changed = True
 
-        # B1: Shared-denominator union across counties + state-vs-county slack.
+        # B1 + HIGH-1 + HIGH-3: 4-metric union across counties + state-vs-county slack.
         for uks in shared_by_state_race.values():
             c_units = [uk for uk in uks if uk[3] == "county"]
             s_units = [uk for uk in uks if uk[3] == "state"]
@@ -466,7 +528,15 @@ def apply_k11_disparity_suppression(
             unpub_c = [uk for uk in c_units if not _unit_visible(uk)]
             active_hid_c = [uk for uk in unpub_c if _unit_has_active(uk)]
 
-            if len(c_units) >= 2 and (len(unpub_c) == 1 or len(active_hid_c) == 1):
+            if (
+                len(c_units) == 1
+                and len(unpub_c) == 1
+                and s_unit is not None
+                and _unit_visible(s_unit)
+            ):
+                if _suppress_unit(s_unit):
+                    changed = True
+            elif len(c_units) >= 2 and (len(unpub_c) == 1 or len(active_hid_c) == 1):
                 if vis_c and _suppress_unit(_pick_unit_by_denom(vis_c)):
                     changed = True
                     vis_c = [uk for uk in c_units if _unit_visible(uk)]
@@ -482,7 +552,7 @@ def apply_k11_disparity_suppression(
                     elif _suppress_unit(s_unit):
                         changed = True
 
-        # Dim 1: Within (geo, metric) across race_group + withhold lone suppressed strata.
+        # Dim 1 + HIGH-2: Within (geo, metric) across race_group + county-total slack.
         for idxs in within_metric_groups:
             active = [i for i in idxs if not dropped[i]]
             if not active:
@@ -497,8 +567,34 @@ def apply_k11_disparity_suppression(
             if len(sup_in) == 1 and pub_in:
                 suppressed[_pick_row(pub_in, prefer_positive_num=True)] = True
                 changed = True
+                pub_in = [i for i in active if not suppressed[i]]
+                sup_in = [i for i in active if suppressed[i]]
+            if (
+                county_totals is not None
+                and pub_in
+                and str(out.at[active[0], "geo_level"]) == "county"
+            ):
+                metric = str(out.at[active[0], "outcome_metric"])
+                tot_keys = metric_tot_keys.get(metric)
+                ct = (
+                    county_totals.get(
+                        (int(out.at[active[0], "Year"]), str(out.at[active[0], "geo_id"]))
+                    )
+                    if tot_keys
+                    else None
+                )
+                if ct is not None and tot_keys:
+                    vis_sum = sum(float(denoms_f[i]) for i in pub_in)
+                    n_hid = len(sup_in)
+                    if any(
+                        float(ct.get(tk, 0)) > 0
+                        and needs_margin_slack(float(ct[tk]) - vis_sum, n_hid, k_min)
+                        for tk in tot_keys
+                    ):
+                        suppressed[_pick_row_by_denom(pub_in)] = True
+                        changed = True
 
-        # Dim 2: Across counties per metric + state-vs-county denom/num/complement slack.
+        # Dim 2 + HIGH-3 + LOW-1: Across counties per metric + state-vs-county slack.
         for idxs in state_metric_race_groups:
             c_idxs = [i for i in idxs if str(out.at[i, "geo_level"]) == "county"]
             s_idxs = [i for i in idxs if str(out.at[i, "geo_level"]) == "state"]
@@ -507,7 +603,10 @@ def apply_k11_disparity_suppression(
             unpub_all = [i for i in c_idxs if not _is_pub(i)]
             sup_vis = [i for i in c_idxs if suppressed[i] and not dropped[i]]
 
-            if len(c_idxs) >= 2 and (len(unpub_all) == 1 or len(sup_vis) == 1) and pub_c:
+            if len(c_idxs) == 1 and len(unpub_all) == 1 and s_idx is not None and _is_pub(s_idx):
+                suppressed[s_idx] = True
+                changed = True
+            elif len(c_idxs) >= 2 and (len(unpub_all) == 1 or len(sup_vis) == 1) and pub_c:
                 suppressed[_pick_row(pub_c, prefer_positive_num=True)] = True
                 changed = True
                 pub_c = [i for i in c_idxs if _is_pub(i)]
@@ -523,22 +622,19 @@ def apply_k11_disparity_suppression(
                     suppressed[_pick_row_by_denom(pub_c) if pub_c else s_idx] = True
                     changed = True
                 elif needs_margin_slack(rem_n, n_unpub, k_min):
-                    suppressed[_pick_row(pub_c, prefer_positive_num=True) if pub_c else s_idx] = (
+                    pos_n = [i for i in pub_c if np.isfinite(nums[i]) and nums[i] > 0.0]
+                    suppressed[_pick_row(pos_n, prefer_positive_num=True) if pos_n else s_idx] = (
                         True
                     )
                     changed = True
                 elif needs_margin_slack(rem_c, n_unpub, k_min):
                     pos_c = [i for i in pub_c if (float(denoms_f[i]) - float(nums[i])) > 0.0]
-                    target = (
-                        _pick_row_by_denom(pos_c)
-                        if pos_c
-                        else (_pick_row_by_denom(pub_c) if pub_c else s_idx)
-                    )
+                    target = _pick_row_by_denom(pos_c) if pos_c else s_idx
                     suppressed[target] = True
                     changed = True
 
         # Dim 3: Across shared-denominator rejection metrics within each (geo, race).
-        for unit_idxs in shared_unit_by_key.values():
+        for unit_idxs in rej_only_unit_by_key.values():
             active = [i for i in unit_idxs if not dropped[i]]
             if len(active) < 2:
                 continue
@@ -549,7 +645,11 @@ def apply_k11_disparity_suppression(
                 changed = True
 
         if not changed:
+            converged = True
             break
+
+    if not converged:
+        raise RuntimeError("k11 complementary suppression did not converge")
 
     rate_est = np.full(n_rows, np.nan, dtype=float)
     rate_se = np.full(n_rows, np.nan, dtype=float)
@@ -639,10 +739,14 @@ def build_mail_disparities_table(
 ) -> tuple[pd.DataFrame, dict[str, int]]:
     """Rebuild NC from panel and combine with carried-forward non-NC (FL/SC) aggregate rows."""
     frames: list[pd.DataFrame] = []
+    county_totals: dict[tuple[int, str], dict[str, int]] | None = None
     if nc_panel_df is not None and not nc_panel_df.empty:
+        county_totals = compute_nc_county_domestic_totals(nc_panel_df)
         nc_raw = build_nc_self_reported_disparity_counts(nc_panel_df)
         if not nc_raw.empty:
-            frames.append(apply_k11_disparity_suppression(nc_raw, k_min=k_min))
+            frames.append(
+                apply_k11_disparity_suppression(nc_raw, k_min=k_min, county_totals=county_totals)
+            )
 
     if carry_non_nc_df is not None and not carry_non_nc_df.empty:
         non_nc = carry_non_nc_df[carry_non_nc_df["State_Abbr"].astype(str) != "NC"].copy()
@@ -655,7 +759,9 @@ def build_mail_disparities_table(
             pd.DataFrame(columns=MAIL_LIFECYCLE_BIRDIE_DISPARITIES_K11_SCHEMA.names),
             MAIL_LIFECYCLE_BIRDIE_DISPARITIES_K11_SCHEMA,
         )
-        return empty_df, audit_k11_disparities_frame(empty_df, k_min=k_min)
+        return empty_df, audit_k11_disparities_frame(
+            empty_df, k_min=k_min, county_totals=county_totals
+        )
 
     combined = pd.concat(frames, ignore_index=True)
     combined = combined.sort_values(
@@ -670,7 +776,7 @@ def build_mail_disparities_table(
         ],
         kind="mergesort",
     ).reset_index(drop=True)
-    return validate_birdie_disparities_frame(combined, k_min=k_min)
+    return validate_birdie_disparities_frame(combined, k_min=k_min, county_totals=county_totals)
 
 
 def run_build_birdie_disparities(

@@ -333,3 +333,160 @@ def test_publish_gates_rejects_all_four_disparity_attack_patterns(
         ]
     )
     _check_bytes(raw_clean, target)
+
+
+def test_publish_gates_high3_white_ref_opaque_reason_zero_reveal_and_other_k11_tables(
+    tmp_path: Path,
+) -> None:
+    # 1. Suppressed white_nh with non-null sibling disparity_vs_white_pp MUST fail.
+    raw_white_leak = _table_bytes(
+        [
+            _disp_row(
+                race_group="white_nh",
+                is_k11_suppressed=True,
+                denominator_n=None,
+                numerator_n=None,
+                rate_est=None,
+                disparity_vs_white_pp=None,
+            ),
+            _disp_row(
+                race_group="asian_nh",
+                is_k11_suppressed=True,
+                denominator_n=None,
+                numerator_n=None,
+                rate_est=None,
+                disparity_vs_white_pp=None,
+            ),
+            _disp_row(
+                race_group="black_nh",
+                is_k11_suppressed=False,
+                denominator_n=100,
+                numerator_n=20.0,
+                rate_est=0.2,
+                disparity_vs_white_pp=5.0,
+            ),
+        ]
+    )
+    with pytest.raises(SystemExit, match="disparity_suppressed_white_reference_leak"):
+        _check_bytes(raw_white_leak)
+
+    # 2. Non-opaque suppression_reason on suppressed row MUST fail.
+    raw_non_opaque = _table_bytes(
+        [
+            _disp_row(
+                race_group="a",
+                is_k11_suppressed=True,
+                suppression_reason="primary_small_cell",
+                denominator_n=None,
+                numerator_n=None,
+                rate_est=None,
+            ),
+            _disp_row(
+                race_group="b",
+                is_k11_suppressed=True,
+                suppression_reason="k11_suppressed",
+                denominator_n=None,
+                numerator_n=None,
+                rate_est=None,
+            ),
+        ]
+    )
+    with pytest.raises(SystemExit, match="disparity_non_opaque_suppression_reason"):
+        _check_bytes(raw_non_opaque)
+
+    # 3. Zero-reveal cure_d - cure_n - env_n == 0 while rej_signature_mismatch_rate is suppressed.
+    raw_zero_reveal = _table_bytes(
+        [
+            _disp_row(
+                geo_level="state",
+                geo_id="NC",
+                race_group="white_nh",
+                outcome_metric="cure_completion_rate",
+                denominator_n=30,
+                numerator_n=15.0,
+                rate_est=0.5,
+            ),
+            _disp_row(
+                geo_level="state",
+                geo_id="NC",
+                race_group="white_nh",
+                outcome_metric="rej_objective_envelope_rate",
+                denominator_n=200,
+                numerator_n=15.0,
+                rate_est=0.075,
+            ),
+            _disp_row(
+                geo_level="state",
+                geo_id="NC",
+                race_group="white_nh",
+                outcome_metric="rej_signature_mismatch_rate",
+                is_k11_suppressed=True,
+                denominator_n=None,
+                numerator_n=None,
+                rate_est=None,
+            ),
+            _disp_row(
+                geo_level="state",
+                geo_id="NC",
+                race_group="black_nh",
+                outcome_metric="rej_objective_envelope_rate",
+                denominator_n=180,
+                numerator_n=15.0,
+                rate_est=0.083333,
+            ),
+            _disp_row(
+                geo_level="state",
+                geo_id="NC",
+                race_group="black_nh",
+                outcome_metric="rej_signature_mismatch_rate",
+                is_k11_suppressed=True,
+                denominator_n=None,
+                numerator_n=None,
+                rate_est=None,
+            ),
+        ]
+    )
+    with pytest.raises(SystemExit, match="cross_measure_difference_below_k11"):
+        _check_bytes(raw_zero_reveal)
+
+    # 4. nc_mail_arrival_county_race_k11 and sentinel_voter_churn_k11 are also gated.
+    bad_nc_race = _table_bytes(
+        [
+            {
+                "Year": 2024,
+                "county_fips_2022": "37001",
+                "mail_channel": "domestic_mail",
+                "race": "WHITE",
+                "ethnicity": "NOT HISPANIC",
+                "k_suppressed": True,
+                "ballots_sent": None,
+            }
+        ]
+    )
+    nc_member = {"remote_key": "nc", "sha256": sha256(bad_nc_race).hexdigest()}
+    with pytest.raises(SystemExit, match="single_group_stratum_disclosure"):
+        check_mail_disparities(
+            [{"contract_object": "nc_mail_arrival_county_race_k11", "members": [nc_member]}],
+            {},
+            {"nc": bad_nc_race}.__getitem__,
+        )
+
+    bad_churn = _table_bytes(
+        [
+            {
+                "county_fips_2022": "37001",
+                "State_Abbr": "NC",
+                "stratum_id": "s1",
+                "demographic_group": "A",
+                "is_suppressed": True,
+                "voters": None,
+            }
+        ]
+    )
+    churn_member = {"remote_key": "ch", "sha256": sha256(bad_churn).hexdigest()}
+    with pytest.raises(SystemExit, match="single_group_stratum_disclosure"):
+        check_mail_disparities(
+            [{"table_name": "sentinel-voter-churn-k11", "members": [churn_member]}],
+            {},
+            {"ch": bad_churn}.__getitem__,
+        )

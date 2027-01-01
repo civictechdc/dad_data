@@ -59,6 +59,17 @@ SHARED_REJECTION_BREAKDOWN_METRICS: frozenset[str] = frozenset(
         "rej_objective_envelope_rate",
     }
 )
+RETURNED_DENOM_UNION_METRICS: frozenset[str] = SHARED_REJECTION_BREAKDOWN_METRICS | frozenset(
+    {"late_arrival_t3_t0_share"}
+)
+_WHITE_DISPARITY_COLS = (
+    "disparity_vs_white_pp",
+    "disparity_ci95_lo_pp",
+    "disparity_ci95_hi_pp",
+)
+_OPAQUE_SUPPRESSION_REASONS: frozenset[str] = frozenset(
+    {"k11_suppressed", "birdie_kill_gate_tripped"}
+)
 
 
 def _columns(names: list[str]) -> tuple[list[str], list[str], list[str], list[str]]:
@@ -160,6 +171,8 @@ def _check_disparity_k11_invariants(
     metric_col = by_name.get("outcome_metric")
     race_col = by_name.get("race_group")
     geo_level_col = by_name.get("geo_level")
+    reason_col = by_name.get("suppression_reason")
+    white_disp_cols = [by_name[c] for c in _WHITE_DISPARITY_COLS if c in by_name]
     protected_cols = [by_name[c] for c in _PROTECTED_DISPARITY_COLS if c in by_name]
 
     key_names_order = (
@@ -180,7 +193,11 @@ def _check_disparity_k11_invariants(
         dict.fromkeys(
             [
                 *flag_cols,
-                *(c for c in (denom_col, num_col, metric_col, race_col, geo_level_col) if c),
+                *(
+                    c
+                    for c in (denom_col, num_col, metric_col, race_col, geo_level_col, reason_col)
+                    if c
+                ),
                 *protected_cols,
                 *(by_name[k] for k in key_names_order if k in by_name),
             ]
@@ -190,13 +207,20 @@ def _check_disparity_k11_invariants(
     n_rows = table.num_rows
     sup_arr = [any(bool(data[fc][i]) for fc in flag_cols) for i in range(n_rows)]
 
-    # 1. Direct 1..10 denom/num/complement, 100% attribute disclosure, and suppressed non-nulls.
+    # 1. Direct 1..10 denom/num/complement, 100% attribute, suppressed non-nulls, opaque reason.
     small_denom = 0
     small_num = 0
     small_comp = 0
     attr_100 = 0
     sup_non_null = 0
+    non_opaque = 0
     for i in range(n_rows):
+        if reason_col is not None:
+            rsn = str(data[reason_col][i] or "").strip()
+            if sup_arr[i] and rsn not in _OPAQUE_SUPPRESSION_REASONS:
+                non_opaque += 1
+            elif not sup_arr[i] and rsn != "none":
+                non_opaque += 1
         if sup_arr[i]:
             for col in protected_cols:
                 if _is_present_value(data[col][i]):
@@ -220,6 +244,12 @@ def _check_disparity_k11_invariants(
             False,
             "disparity_suppressed_non_null_value",
             {"suppressed_non_null_cells": sup_non_null},
+        )
+    if non_opaque:
+        return (
+            False,
+            "disparity_non_opaque_suppression_reason",
+            {"non_opaque_reason_rows": non_opaque},
         )
     if small_denom:
         return (
@@ -253,6 +283,7 @@ def _check_disparity_k11_invariants(
             "estimator_method",
         )
     )
+    within_metric_cols = [*base_geo_cols, metric_col]
     geo_race_cols = [*base_geo_cols, *([race_col] if race_col else [])]
     state_race_cols = _cols_for(
         (
@@ -280,11 +311,33 @@ def _check_disparity_k11_invariants(
         )
     )
 
-    # 2. B1: Shared-denominator cross-outcome union (within-geo race & state-vs-county margins).
+    # 1b. HIGH-3: Reject non-null disparity_vs_white_* whenever white_nh is suppressed/absent.
+    if white_disp_cols and race_col and within_metric_cols:
+        by_wm: dict[tuple[Any, ...], list[int]] = defaultdict(list)
+        for i in range(n_rows):
+            by_wm[tuple(data[c][i] for c in within_metric_cols)].append(i)
+        white_leaks = 0
+        for idxs in by_wm.values():
+            white_idxs = [
+                i for i in idxs if str(data[race_col][i] or "").strip().casefold() == "white_nh"
+            ]
+            white_hidden = not white_idxs or any(sup_arr[i] for i in white_idxs)
+            if white_hidden:
+                for i in idxs:
+                    if any(_is_present_value(data[wc][i]) for wc in white_disp_cols):
+                        white_leaks += 1
+        if white_leaks:
+            return (
+                False,
+                "disparity_suppressed_white_reference_leak",
+                {"unsafe_white_disparity_rows": white_leaks},
+            )
+
+    # 2. B1 + HIGH-1: 4-metric returned-denominator union (within-geo race & state-vs-county).
     rej_units: dict[tuple[Any, ...], list[int]] = defaultdict(list)
     for i in range(n_rows):
         metric = str(data[metric_col][i] or "").strip()
-        if metric in SHARED_REJECTION_BREAKDOWN_METRICS:
+        if metric in RETURNED_DENOM_UNION_METRICS:
             rej_units[tuple(data[c][i] for c in geo_race_cols)].append(i)
 
     if rej_units:
@@ -314,7 +367,7 @@ def _check_disparity_k11_invariants(
                     {"unsafe_geo_strata": unsafe_geo},
                 )
 
-        # B1b: Across counties & state-vs-county residual/slack on collapsed shared denominator.
+        # B1b: Across counties & state-vs-county residual/slack on collapsed 4-metric union.
         if geo_level_col and state_race_cols:
             by_sr: dict[tuple[Any, ...], list[tuple[str, bool, float | None]]] = defaultdict(list)
             for _, (vis, v_den, rep_i) in unit_info.items():
@@ -326,10 +379,11 @@ def _check_disparity_k11_invariants(
                 counties = [(vis, vd) for gl, vis, vd in entries if gl == "county"]
                 states = [(vis, vd) for gl, vis, vd in entries if gl == "state"]
                 n_hid = sum(not vis for vis, _ in counties)
-                if n_hid == 1 and (len(counties) >= 2 or states):
+                state_vis = bool(states and states[0][0])
+                if n_hid == 1 and (len(counties) >= 2 or state_vis):
                     unsafe_sr += 1
                     continue
-                if states and states[0][0] and states[0][1] is not None:
+                if state_vis and states[0][1] is not None:
                     st_d = states[0][1]
                     c_sum = sum(vd for vis, vd in counties if vis and vd is not None)
                     if _needs_margin_slack(st_d - c_sum, n_hid, k_min):
@@ -355,10 +409,11 @@ def _check_disparity_k11_invariants(
                 i for i in idxs if str(data[geo_level_col][i] or "").strip().casefold() == "state"
             ]
             n_hid = sum(sup_arr[i] for i in counties)
-            if n_hid == 1 and (len(counties) >= 2 or states):
+            state_vis = bool(states and not sup_arr[states[0]])
+            if n_hid == 1 and (len(counties) >= 2 or state_vis):
                 unsafe_smr += 1
                 continue
-            if states and not sup_arr[states[0]] and denom_col:
+            if state_vis and denom_col:
                 st_i = states[0]
                 st_d = _finite_float(data[denom_col][st_i])
                 if st_d is not None:
@@ -389,21 +444,25 @@ def _check_disparity_k11_invariants(
                 {"unsafe_state_metric_strata": unsafe_smr},
             )
 
-    # 4. B2a: Cross-measure 1..10 differences (returned vs. arrival bases, curable vs. outcomes).
+    # 4. B2a + HIGH-1 + HIGH-3: Cross-measure 1..10 differences & zero-reveal checks.
     if denom_col and geo_race_cols:
         by_gr: dict[tuple[Any, ...], dict[str, tuple[float | None, float | None]]] = defaultdict(
             dict
         )
+        present_gr: dict[tuple[Any, ...], set[str]] = defaultdict(set)
         for i in range(n_rows):
+            gkey = tuple(data[c][i] for c in geo_race_cols)
+            metric = str(data[metric_col][i] or "").strip()
+            present_gr[gkey].add(metric)
             if sup_arr[i]:
                 continue
-            metric = str(data[metric_col][i] or "").strip()
             d_val = _finite_float(data[denom_col][i])
             n_val = _finite_float(data[num_col][i]) if num_col else None
-            by_gr[tuple(data[c][i] for c in geo_race_cols)][metric] = (d_val, n_val)
+            by_gr[gkey][metric] = (d_val, n_val)
 
         cross_leaks = 0
-        for metrics in by_gr.values():
+        for gkey, metrics in by_gr.items():
+            present_m = present_gr[gkey]
             ret_vals = [
                 metrics[m][0]
                 for m in SHARED_REJECTION_BREAKDOWN_METRICS
@@ -416,7 +475,15 @@ def _check_disparity_k11_invariants(
                 else None
             )
             bad_cell = False
-            if ret_d is not None and arr_d is not None and 0.0 < abs(ret_d - arr_d) < float(k_min):
+            if (present_m & SHARED_REJECTION_BREAKDOWN_METRICS) and not ret_vals:
+                if "late_arrival_t3_t0_share" in metrics or "cure_completion_rate" in metrics:
+                    bad_cell = True
+            if (
+                not bad_cell
+                and ret_d is not None
+                and arr_d is not None
+                and 0.0 < abs(ret_d - arr_d) < float(k_min)
+            ):
                 bad_cell = True
             if not bad_cell and "cure_completion_rate" in metrics:
                 cure_d, cure_n = metrics["cure_completion_rate"]
@@ -439,11 +506,21 @@ def _check_disparity_k11_invariants(
                         if env_n is not None and (
                             0.0 < (cure_d - cure_n - env_n) < float(k_min)
                             or 0.0 < (cure_d - env_n) < float(k_min)
+                            or (
+                                "rej_signature_mismatch_rate" in present_m
+                                and sig_n is None
+                                and abs(cure_d - cure_n - env_n) <= 1e-9
+                            )
                         ):
                             bad_cell = True
                         if sig_n is not None and (
                             0.0 < (cure_d - cure_n - sig_n) < float(k_min)
                             or 0.0 < (cure_d - sig_n) < float(k_min)
+                            or (
+                                "rej_objective_envelope_rate" in present_m
+                                and env_n is None
+                                and abs(cure_d - cure_n - sig_n) <= 1e-9
+                            )
                         ):
                             bad_cell = True
                         if (
@@ -501,7 +578,11 @@ def check_grouped_disclosure(
                 "max_rows": MAX_RELATIONAL_AUDIT_ROWS,
             },
         )
-    extra_cols = [by_name[c] for c in (*_NUMERATORS, *_PROTECTED_DISPARITY_COLS) if c in by_name]
+    extra_cols = [
+        by_name[c]
+        for c in (*_NUMERATORS, *_PROTECTED_DISPARITY_COLS, "suppression_reason")
+        if c in by_name
+    ]
     cols_to_read = list(dict.fromkeys([*labels, *flags, *keys, *bases, *extra_cols]))
     table = pf.read(columns=cols_to_read)
     if require_disparities and any(table[fields[name]].null_count for name in required):

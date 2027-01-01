@@ -79,16 +79,17 @@ def test_issue_224_nc_status_parity_excludes_pending_from_rejections() -> None:
                 ("ACCEPTED - CURED", 12, "2024-10-01", "2024-10-26"),
                 ("WITNESS INFO INCOMPLETE", 14, "2024-10-01", "2024-10-26"),
                 ("RETURNED AFTER DEADLINE", 13, "2024-10-01", "2024-11-08"),
+                ("DECEASED", 12, "2024-10-01", "2024-10-20"),
                 ("UNKNOWN", 30, "2024-10-01", None),
             ],
         )
     )
     raw = build_nc_self_reported_disparity_counts(panel)
     county = raw[raw["geo_level"] == "county"].set_index("outcome_metric")
-    # Returned includes accepted + cured + final rejections + returned PENDING CURE (154),
-    # excluding unreturned UNKNOWN (30).
-    assert int(county.loc["rej_objective_envelope_rate", "denominator_n"]) == 154
-    # PENDING CURE is NOT counted as an envelope rejection or curable final outcome.
+    # Returned includes accepted + cured + final rejections (incl. DECEASED) + returned PENDING
+    # CURE (166), excluding unreturned UNKNOWN (30).
+    assert int(county.loc["rej_objective_envelope_rate", "denominator_n"]) == 166
+    # PENDING CURE and DECEASED (rej_other_admin) are excluded from envelope rej & curable denom.
     assert int(county.loc["rej_objective_envelope_rate", "numerator_n"]) == 14
     assert int(county.loc["rej_postal_late_rate", "numerator_n"]) == 13
     assert int(county.loc["cure_completion_rate", "denominator_n"]) == 26
@@ -339,3 +340,108 @@ def test_audit_catches_planted_non_null_on_suppressed_and_small_complement() -> 
     assert audit_comp["unsuppressed_small_complement_cells"] == 1
     with pytest.raises(ValueError, match="unsuppressed_small_complement_cells"):
         validate_birdie_disparities_frame(base)
+
+
+def test_high1_late_arrival_co_suppressed_with_rej_union_and_high2_county_total_slack() -> None:
+    # HIGH-1: all 3 rej_* suppressed for black_nh (each has num=4 in 1..10) while
+    # late_arrival_t3_t0_share would otherwise be safe (num=20 of 50). Must co-suppress
+    # late_arrival_t3_t0_share and enforce 4-metric union complementarity.
+    # HIGH-2: county total domestic returned = 250 + 50 + 3 (unknown) = 303; if white_nh (250)
+    # and black_nh (50) were both visible, 303 - 300 = 3 in 1..10 would leak unknown!
+    # Also test 2 hidden races summing to 8 (< 11) against county total.
+    panel = pd.DataFrame(
+        _nc_panel_rows(
+            "37001",
+            "WHITE",
+            "NOT HISPANIC OR NOT LATINO",
+            [
+                ("ACCEPTED", 200, "2024-10-01", "2024-10-15"),
+                ("ACCEPTED", 30, "2024-10-01", "2024-11-03"),
+                ("RETURNED AFTER DEADLINE", 20, "2024-10-01", "2024-11-08"),
+            ],
+        )
+        + _nc_panel_rows(
+            "37001",
+            "BLACK OR AFRICAN AMERICAN",
+            "NOT HISPANIC OR NOT LATINO",
+            [
+                ("ACCEPTED", 20, "2024-10-01", "2024-10-15"),
+                ("ACCEPTED", 18, "2024-10-01", "2024-11-03"),
+                ("RETURNED AFTER DEADLINE", 4, "2024-10-01", "2024-11-08"),
+                ("SIGNATURE DIFFERENT", 4, "2024-10-01", "2024-10-20"),
+                ("WITNESS INFO INCOMPLETE", 4, "2024-10-01", "2024-10-20"),
+            ],
+        )
+        + _nc_panel_rows(
+            "37001",
+            "ASIAN",
+            "NOT HISPANIC OR NOT LATINO",
+            [("ACCEPTED", 3, "2024-10-01", "2024-10-15")],
+        )
+        + _nc_panel_rows(
+            "37001",
+            "OTHER",
+            "NOT HISPANIC OR NOT LATINO",
+            [("ACCEPTED", 4, "2024-10-01", "2024-10-15")],
+        )
+        + _nc_panel_rows(
+            "37001",
+            "UNDESIGNATED",
+            "UNDESIGNATED",
+            [("ACCEPTED", 2, "2024-10-01", "2024-10-15")],
+        )
+    )
+    disp, audit = build_mail_disparities_table(nc_panel_df=panel)
+    assert audit["shared_denom_within_geo_leaks"] == 0
+    assert audit["shared_denom_state_county_leaks"] == 0
+    assert audit["county_total_residual_slack_leaks"] == 0
+    assert audit["cross_measure_ret_arr_leaks"] == 0
+    # Black_nh had all 3 rej_* suppressed, so late_arrival_t3_t0_share must also be suppressed.
+    blk_arr = disp[
+        (disp["geo_id"] == "37001")
+        & (disp["race_group"] == "black_nh")
+        & (disp["outcome_metric"] == "late_arrival_t3_t0_share")
+    ]
+    assert blk_arr["is_k11_suppressed"].all()
+
+
+def test_high3_sole_county_suppressed_suppresses_state_row() -> None:
+    rows = []
+    for fips, rg, den, num in (
+        ("37001", "white_nh", 5, 1),
+        ("37001", "black_nh", 6, 1),
+    ):
+        for gl, gid, cfips in (("county", fips, fips), ("state", "NC", None)):
+            rows.append(
+                {
+                    "Year": 2024,
+                    "election_type": "general",
+                    "State_Abbr": "NC",
+                    "geo_level": gl,
+                    "geo_id": gid,
+                    "county_fips_2022": cfips,
+                    "return_channel_scope": "mail_only_excl_dropbox_uocava",
+                    "outcome_metric": "rej_postal_late_rate",
+                    "race_group": rg,
+                    "race_taxonomy_vintage": "state_voter_file_legacy",
+                    "estimator_method": "self_reported_exact",
+                    "control_for_first_time_vbm": False,
+                    "denominator_n": den,
+                    "numerator_n": float(num),
+                    "birdie_validation_mae_pp": float("nan"),
+                    "birdie_race_free_states_status": "gated_on_tract_bg_priors",
+                    "lost_votes_understatement_flag": True,
+                    "source_dataset_id": "nc_test",
+                }
+            )
+    # Give state white_nh a larger synthetic count so sole hidden county forces state masking.
+    rows[1]["denominator_n"] = 100
+    rows[1]["numerator_n"] = 20.0
+    sup = apply_k11_disparity_suppression(pd.DataFrame(rows))
+    validated, audit = validate_birdie_disparities_frame(sup)
+    assert audit["single_cell_cross_county_leaks"] == 0
+    assert audit["shared_denom_state_county_leaks"] == 0
+    st_white = validated[
+        (validated["geo_level"] == "state") & (validated["race_group"] == "white_nh")
+    ]
+    assert st_white["is_k11_suppressed"].all()

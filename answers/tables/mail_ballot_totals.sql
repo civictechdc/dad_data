@@ -166,13 +166,15 @@ WITH cells AS (
          ((ballots_sent - ballots_returned - coalesce(ballots_substituted_in_person, 0.0)) BETWEEN 1 AND 10) IS TRUE AS attr_sum_small,
          (ballots_undeliverable BETWEEN 1 AND 10) IS TRUE AS undel_small,
          (ballots_spoiled_or_cancelled BETWEEN 1 AND 10) IS TRUE AS spoil_small,
-         (abs(ballots_requested - ballots_sent) BETWEEN 1 AND 10) IS TRUE AS req_sent_gap_small
+         (abs(ballots_requested - ballots_sent) BETWEEN 1 AND 10) IS TRUE AS req_sent_gap_small,
+         (returned_with_dates BETWEEN 1 AND 10) IS TRUE
+           OR ((ballots_returned - returned_with_dates) BETWEEN 1 AND 10) IS TRUE AS arrival_small
   FROM north_carolina_mail_ballots
 ), nc_flags AS (
   SELECT *,
          req_small OR sent_small OR req_sent_gap_small
            OR ((ballots_sent - ballots_returned) BETWEEN 1 AND 10) IS TRUE AS hide_sent,
-         req_small OR sent_small OR req_sent_gap_small
+         req_small OR sent_small OR req_sent_gap_small OR arrival_small
            OR ((ballots_sent - ballots_returned) BETWEEN 1 AND 10) IS TRUE
            OR ret_small OR acc_small OR rej_small
            OR ((ballots_returned - ballots_accepted) BETWEEN 1 AND 10) IS TRUE
@@ -186,8 +188,6 @@ WITH cells AS (
            OR (rej_envelope_objective BETWEEN 1 AND 10) IS TRUE
            OR (rej_other_admin BETWEEN 1 AND 10) IS TRUE
            OR (rej_other_calc BETWEEN 1 AND 10) IS TRUE AS rej_part_small,
-         (returned_with_dates BETWEEN 1 AND 10) IS TRUE
-           OR ((ballots_returned - returned_with_dates) BETWEEN 1 AND 10) IS TRUE AS arrival_small,
          (unret_calc BETWEEN 1 AND 10) IS TRUE AS unret_small,
          ((ballots_flagged_defect - coalesce(ballots_cured, 0.0)) BETWEEN 1 AND 10) IS TRUE
            OR ((ballots_flagged_defect - ballots_rejected_total) BETWEEN 1 AND 10) IS TRUE

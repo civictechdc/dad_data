@@ -625,7 +625,11 @@ def test_b2b_bounded_disclosure_null_patterns_closed_and_enforced() -> None:
           -- Pattern (c): rejected=0, returned_with_dates=100, post-E-Day arrival=3 in 1..10.
           -- Must keep rej_postal_late=0 visible while hiding arrival_share_by_t0/post_t0.
           (2024, '2024-11-05', '37005', 'C', 'domestic_mail',
-           200, 200, 100, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0, 0, 100, 0.2, 0.5, 0.8, 0.97, 0.03, 4.0);
+           200, 200, 100, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0, 0, 100, 0.2, 0.5, 0.8, 0.97, 0.03, 4.0),
+          -- Pattern (d) / MEDIUM-1: ballots_returned - returned_with_dates = 4 in 1..10.
+          -- Must hide stage_4_returned alongside arrival_curve_n so undated gap stays hidden.
+          (2024, '2024-11-05', '37007', 'D', 'domestic_mail',
+           200, 200, 100, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0, 0, 96, 0.2, 0.5, 0.8, 1.0, 0.0, 4.0);
     """)
     for table in ("mail_ballots_by_status", "mail_ballot_totals", "mail_lifecycle_funnel_7state"):
         con.execute(f"CREATE TABLE {table} AS {_duck_answer_sql(table)}")
@@ -647,16 +651,19 @@ def test_b2b_bounded_disclosure_null_patterns_closed_and_enforced() -> None:
     assert got[("GA", "13121")][:6] == (None, None, None, None, None, None)
     # Pattern (c): rejected=0 keeps rej_postal_late=0 while by_t0/post_t0 stay NULL.
     assert got[("NC", "37005")] == (200, 200, 200, 100, 0, 0, 100, None, None)
+    # Pattern (d) / MEDIUM-1: arrival_small hides stage_4_returned and arrival_curve_n together.
+    assert got[("NC", "37007")] == (200, 200, 200, None, None, None, None, None, None)
 
     rule = _sql_rule("mail_lifecycle_funnel_7state", "ballot_level_panel_k11_clean")
     assert con.execute(rule.replace("${object}", "mail_lifecycle_funnel_7state")).fetchone() == (0,)
 
-    # Planted negative controls proving the contract rule rejects all three B2b patterns.
+    # Planted negative controls proving the contract rule rejects all four B2b patterns.
     base_nc = "(SELECT * FROM mail_lifecycle_funnel_7state WHERE county_fips_2022 = '37005')"
     for mutation in (
         "NULL AS stage_1_requested",
         "NULL AS stage_2_issued",
         "NULL AS stage_3_mailed",
+        "NULL AS arrival_curve_n",
         "NULL AS rej_postal_late",
     ):
         bad = f"(SELECT * REPLACE ({mutation}) FROM {base_nc})"

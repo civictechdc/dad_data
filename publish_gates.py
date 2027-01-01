@@ -100,21 +100,33 @@ def tested_release(rehearsal: Path, *, pointer_key: str = _DEFAULT_POINTER_KEY) 
         ) from None
 
 
+K11_GATED_TABLES: tuple[tuple[str, bool], ...] = (
+    ("mail_lifecycle_birdie_disparities_k11", True),
+    ("nc_mail_arrival_county_race_k11", False),
+    ("sentinel_voter_churn_k11", False),
+)
+
+
 def check_mail_disparities(
     tables: list[dict], replacements: dict[str, Path], read: Callable[[str], bytes]
 ) -> None:
-    """Verify carried-forward and new disparity files pass all k>=11 privacy gates before upload.
+    """Verify carried-forward and new k>=11 tables pass all privacy gates before upload.
 
-    Enforces single-group stratum protection, direct 1..10 numerator/denominator/complement and
-    100% attribute checks, non-null protected-column checks on suppressed rows, shared-denominator
-    cross-outcome union + state-vs-county margin recovery checks, and cross-measure 1..10 checks.
+    Checks ``mail_lifecycle_birdie_disparities_k11`` (full disparity contract + B1/B2a/white-ref/
+    opaque-reason/margin checks) as well as ``nc_mail_arrival_county_race_k11`` and
+    ``sentinel_voter_churn_k11`` when present in the candidate or rollback manifest.
     """
-    name = "mail_lifecycle_birdie_disparities_k11"
-    alias = name.replace("_", "-")
+    gated = {
+        key: (name, require_disparities)
+        for name, require_disparities in K11_GATED_TABLES
+        for key in (name, name.replace("_", "-"))
+    }
     for table in tables:
         # Rollback reads the verified manifest, which identifies tables by catalog name.
-        if table.get("contract_object") != name and table.get("table_name") != alias:
+        match = gated.get(table.get("contract_object")) or gated.get(table.get("table_name"))
+        if match is None:
             continue
+        name, require_disparities = match
         if len(table["members"]) != 1:
             raise SystemExit(f"{name} needs one complete file to check all race groups.")
         [member] = table["members"]
@@ -123,10 +135,12 @@ def check_mail_disparities(
         if hashlib.sha256(data).hexdigest() != member["sha256"]:
             raise SystemExit(f"{name} digest differs from the candidate release.")
         with pq.ParquetFile(pa.BufferReader(data)) as pf:
-            ok, reason, detail = check_grouped_disclosure(pf, require_disparities=True)
+            ok, reason, detail = check_grouped_disclosure(
+                pf, require_disparities=require_disparities
+            )
         if not ok:
             raise SystemExit(
-                f"{name} failed {reason} {detail}. Rebuild the disparity file with "
+                f"{name} failed {reason} {detail}. Rebuild {name} with "
                 "all k>=11 privacy gates satisfied before publishing."
             )
 

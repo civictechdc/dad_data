@@ -33,6 +33,9 @@ SHARED_REJECTION_BREAKDOWN_METRICS: frozenset[str] = frozenset(
         "rej_objective_envelope_rate",
     }
 )
+RETURNED_DENOM_UNION_METRICS: frozenset[str] = SHARED_REJECTION_BREAKDOWN_METRICS | frozenset(
+    {"late_arrival_t3_t0_share"}
+)
 VALID_OUTCOME_METRICS: frozenset[str] = frozenset(
     {
         "rej_postal_late_rate",
@@ -188,8 +191,9 @@ def audit_k11_disparities_frame(
     df: pd.DataFrame,
     *,
     k_min: int = K_SUPPRESSION_THRESHOLD,
+    county_totals: dict[tuple[int, str], dict[str, int]] | None = None,
 ) -> dict[str, int]:
-    """Audit direct, B1 shared-denom, B2a cross-measure, and 3D + slack k>=11 invariants."""
+    """Audit direct, B1 4-metric union, B2a cross-measure, county-total, and 3D+slack invariants."""
     k_min = validate_k_threshold(k_min)
     zero_report: dict[str, int] = {
         "total_rows": 0,
@@ -206,6 +210,7 @@ def audit_k11_disparities_frame(
         "shared_denom_within_geo_leaks": 0,
         "shared_denom_state_county_leaks": 0,
         "state_county_residual_slack_leaks": 0,
+        "county_total_residual_slack_leaks": 0,
         "cross_measure_ret_arr_leaks": 0,
         "cross_measure_cure_outcome_leaks": 0,
         "suppressed_white_disparity_leaks": 0,
@@ -284,25 +289,25 @@ def audit_k11_disparities_frame(
         s_grp = grp[grp["geo_level"].astype(str) == "state"]
         c_sup = c_grp["is_k11_suppressed"].astype("boolean").fillna(False)
         n_hid = int(c_sup.sum())
-        if len(c_grp) >= 2 and n_hid == 1:
+        state_vis = not s_grp.empty and not bool(s_grp.iloc[0]["is_k11_suppressed"])
+        if n_hid == 1 and (len(c_grp) >= 2 or state_vis):
             single_county += 1
-        if not s_grp.empty:
+        if state_vis and pd.notna(s_grp.iloc[0]["denominator_n"]):
             s_row = s_grp.iloc[0]
-            if not bool(s_row["is_k11_suppressed"]) and pd.notna(s_row["denominator_n"]):
-                st_d = float(s_row["denominator_n"])
-                st_n = float(s_row["numerator_n"]) if pd.notna(s_row["numerator_n"]) else 0.0
-                c_pub = c_grp[~c_sup]
-                pub_d = float(pd.to_numeric(c_pub["denominator_n"], errors="coerce").sum())
-                pub_n = float(pd.to_numeric(c_pub["numerator_n"], errors="coerce").sum())
-                rem_d = st_d - pub_d
-                rem_n = st_n - pub_n
-                rem_c = (st_d - st_n) - (pub_d - pub_n)
-                if (
-                    needs_margin_slack(rem_d, n_hid, k_min)
-                    or needs_margin_slack(rem_n, n_hid, k_min)
-                    or needs_margin_slack(rem_c, n_hid, k_min)
-                ):
-                    margin_slack += 1
+            st_d = float(s_row["denominator_n"])
+            st_n = float(s_row["numerator_n"]) if pd.notna(s_row["numerator_n"]) else 0.0
+            c_pub = c_grp[~c_sup]
+            pub_d = float(pd.to_numeric(c_pub["denominator_n"], errors="coerce").sum())
+            pub_n = float(pd.to_numeric(c_pub["numerator_n"], errors="coerce").sum())
+            rem_d = st_d - pub_d
+            rem_n = st_n - pub_n
+            rem_c = (st_d - st_n) - (pub_d - pub_n)
+            if (
+                needs_margin_slack(rem_d, n_hid, k_min)
+                or needs_margin_slack(rem_n, n_hid, k_min)
+                or needs_margin_slack(rem_c, n_hid, k_min)
+            ):
+                margin_slack += 1
 
     geo_race_cols = [
         "Year",
@@ -323,6 +328,7 @@ def audit_k11_disparities_frame(
             single_metric += 1
         pub_g = grp[~grp["is_k11_suppressed"].astype("boolean").fillna(False)]
         by_m = {str(r["outcome_metric"]): r for _, r in pub_g.iterrows()}
+        present_m = set(grp["outcome_metric"].astype(str))
         pub_rej_rows = [by_m[m] for m in SHARED_REJECTION_BREAKDOWN_METRICS if m in by_m]
         ret_d = float(pub_rej_rows[0]["denominator_n"]) if pub_rej_rows else None
         arr_d = (
@@ -330,6 +336,12 @@ def audit_k11_disparities_frame(
             if "late_arrival_t3_t0_share" in by_m
             else None
         )
+        # HIGH-1: if all present rej_* metrics are suppressed, late_arrival and cure cannot leak.
+        if (present_m & SHARED_REJECTION_BREAKDOWN_METRICS) and not pub_rej_rows:
+            if "late_arrival_t3_t0_share" in by_m:
+                ret_arr_leaks += 1
+            if "cure_completion_rate" in by_m:
+                cure_out_leaks += 1
         if ret_d is not None and arr_d is not None and 0.0 < abs(ret_d - arr_d) < float(k_min):
             ret_arr_leaks += 1
         if "cure_completion_rate" in by_m:
@@ -347,11 +359,23 @@ def audit_k11_disparities_frame(
             )
             bad = False
             if en is not None and (
-                0.0 < (cd - cn - en) < float(k_min) or 0.0 < (cd - en) < float(k_min)
+                0.0 < (cd - cn - en) < float(k_min)
+                or 0.0 < (cd - en) < float(k_min)
+                or (
+                    "rej_signature_mismatch_rate" in present_m
+                    and sn is None
+                    and abs(cd - cn - en) <= 1e-9
+                )
             ):
                 bad = True
             if sn is not None and (
-                0.0 < (cd - cn - sn) < float(k_min) or 0.0 < (cd - sn) < float(k_min)
+                0.0 < (cd - cn - sn) < float(k_min)
+                or 0.0 < (cd - sn) < float(k_min)
+                or (
+                    "rej_objective_envelope_rate" in present_m
+                    and en is None
+                    and abs(cd - cn - sn) <= 1e-9
+                )
             ):
                 bad = True
             if (
@@ -371,10 +395,11 @@ def audit_k11_disparities_frame(
 
     shared_geo_leaks = 0
     shared_sc_leaks = 0
-    rej_all = df[df["outcome_metric"].astype(str).isin(SHARED_REJECTION_BREAKDOWN_METRICS)]
-    if not rej_all.empty:
+    county_total_leaks = 0
+    union_all = df[df["outcome_metric"].astype(str).isin(RETURNED_DENOM_UNION_METRICS)]
+    if not union_all.empty:
         collapsed_rows: list[dict[str, Any]] = []
-        for key, grp in rej_all.groupby(geo_race_cols, sort=False, dropna=False):
+        for key, grp in union_all.groupby(geo_race_cols, sort=False, dropna=False):
             g_pub = grp[~grp["is_k11_suppressed"].astype("boolean").fillna(False)]
             vis = not g_pub.empty
             v_den = float(g_pub["denominator_n"].max()) if vis else np.nan
@@ -405,6 +430,18 @@ def audit_k11_disparities_frame(
         for _, grp in col_df.groupby(geo_cols, sort=False, dropna=False):
             if int((~grp["denom_visible"]).sum()) == 1:
                 shared_geo_leaks += 1
+            if county_totals is not None and str(grp.iloc[0]["geo_level"]) == "county":
+                ct = county_totals.get((int(grp.iloc[0]["Year"]), str(grp.iloc[0]["geo_id"])))
+                if ct is not None:
+                    n_vis = int(grp["denom_visible"].sum())
+                    n_hid = int((~grp["denom_visible"]).sum())
+                    if n_vis > 0:
+                        vis_sum = float(grp.loc[grp["denom_visible"], "vis_denom"].sum())
+                        for tot_key in ("returned", "dated_rtn", "dated_valid"):
+                            tot_val = float(ct.get(tot_key, 0))
+                            if tot_val > 0 and needs_margin_slack(tot_val - vis_sum, n_hid, k_min):
+                                county_total_leaks += 1
+                                break
         sr_cols = [
             "Year",
             "election_type",
@@ -417,14 +454,45 @@ def audit_k11_disparities_frame(
             c_grp = grp[grp["geo_level"] == "county"]
             s_grp = grp[grp["geo_level"] == "state"]
             n_hid = int((~c_grp["denom_visible"]).sum())
-            if n_hid == 1 and (len(c_grp) >= 2 or not s_grp.empty):
+            state_vis = not s_grp.empty and bool(s_grp.iloc[0]["denom_visible"])
+            if n_hid == 1 and (len(c_grp) >= 2 or state_vis):
                 shared_sc_leaks += 1
                 continue
-            if not s_grp.empty and bool(s_grp.iloc[0]["denom_visible"]):
+            if state_vis:
                 st_d = float(s_grp.iloc[0]["vis_denom"])
                 c_sum = float(c_grp.loc[c_grp["denom_visible"], "vis_denom"].sum())
                 if needs_margin_slack(st_d - c_sum, n_hid, k_min):
                     shared_sc_leaks += 1
+
+    # HIGH-2: Per-metric within-county total residual slack check against county totals.
+    if county_totals is not None:
+        metric_tot_keys: dict[str, tuple[str, ...]] = {
+            "rej_postal_late_rate": ("returned",),
+            "rej_signature_mismatch_rate": ("returned",),
+            "rej_objective_envelope_rate": ("returned",),
+            "late_arrival_t3_t0_share": ("dated_rtn", "dated_valid"),
+            "cure_completion_rate": ("curable",),
+        }
+        c_only = df[df["geo_level"].astype(str) == "county"]
+        for _, grp in c_only.groupby(within_cols, sort=False, dropna=False):
+            metric = str(grp.iloc[0]["outcome_metric"])
+            tot_keys = metric_tot_keys.get(metric)
+            if not tot_keys:
+                continue
+            ct = county_totals.get((int(grp.iloc[0]["Year"]), str(grp.iloc[0]["geo_id"])))
+            if ct is None:
+                continue
+            g_sup = grp["is_k11_suppressed"].astype("boolean").fillna(False)
+            n_vis = int((~g_sup).sum())
+            n_hid = int(g_sup.sum())
+            if n_vis == 0:
+                continue
+            vis_sum = float(pd.to_numeric(grp.loc[~g_sup, "denominator_n"], errors="coerce").sum())
+            for tk in tot_keys:
+                tot_val = float(ct.get(tk, 0))
+                if tot_val > 0 and needs_margin_slack(tot_val - vis_sum, n_hid, k_min):
+                    county_total_leaks += 1
+                    break
 
     return {
         "total_rows": int(len(df)),
@@ -441,6 +509,7 @@ def audit_k11_disparities_frame(
         "shared_denom_within_geo_leaks": shared_geo_leaks,
         "shared_denom_state_county_leaks": shared_sc_leaks,
         "state_county_residual_slack_leaks": margin_slack,
+        "county_total_residual_slack_leaks": county_total_leaks,
         "cross_measure_ret_arr_leaks": ret_arr_leaks,
         "cross_measure_cure_outcome_leaks": cure_out_leaks,
         "suppressed_white_disparity_leaks": sup_white_leaks,
@@ -453,6 +522,7 @@ def validate_birdie_disparities_frame(
     df: pd.DataFrame,
     *,
     k_min: int = K_SUPPRESSION_THRESHOLD,
+    county_totals: dict[tuple[int, str], dict[str, int]] | None = None,
 ) -> tuple[pd.DataFrame, dict[str, int]]:
     """Validate Arrow schema, PII, domain values, geo keys, and all k>=11 privacy invariants."""
     projected = project_allowlist_columns(df, BIRDIE_DISPARITIES_ALLOWLIST, strict=True)
@@ -460,7 +530,7 @@ def validate_birdie_disparities_frame(
     assert_entity_grain_pii_clean(typed, entity_grain=ENTITY_GRAIN)
 
     if typed.empty:
-        return typed, audit_k11_disparities_frame(typed, k_min=k_min)
+        return typed, audit_k11_disparities_frame(typed, k_min=k_min, county_totals=county_totals)
 
     pk_cols = list(BIRDIE_DISPARITIES_SPEC.primary_key)
     for col in pk_cols:
@@ -510,7 +580,7 @@ def validate_birdie_disparities_frame(
     if typed["birdie_race_free_states_status"].isna().any():
         raise ValueError("birdie_race_free_states_status must be populated on all rows.")
 
-    audit = audit_k11_disparities_frame(typed, k_min=k_min)
+    audit = audit_k11_disparities_frame(typed, k_min=k_min, county_totals=county_totals)
     violation_keys = (
         "unsuppressed_small_denom_cells",
         "unsuppressed_small_num_cells",
@@ -523,6 +593,7 @@ def validate_birdie_disparities_frame(
         "shared_denom_within_geo_leaks",
         "shared_denom_state_county_leaks",
         "state_county_residual_slack_leaks",
+        "county_total_residual_slack_leaks",
         "cross_measure_ret_arr_leaks",
         "cross_measure_cure_outcome_leaks",
         "suppressed_white_disparity_leaks",
