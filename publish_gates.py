@@ -25,7 +25,7 @@ SURVEY_TABLES = ("timeseries", "eavs_geo_bridge", "survey_changed_values", "surv
 REHEARSED, TESTED = "rehearsed.json", "tested.json"
 _DEFAULT_POINTER_KEY = "ddk-catalogs/eavs-clc/current.json"
 _HEX64_RE = re.compile(r"\A[0-9a-f]{64}\Z")
-_UTC_ISO_RE = re.compile(r"\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\Z")
+_UTC_ISO_RE = re.compile(r"\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\Z")
 _RELEASE_NOTE_KEYS = frozenset({"release_id", "observed_at", "prior_release_id"})
 
 
@@ -93,7 +93,7 @@ def tested_release(rehearsal: Path, *, pointer_key: str = _DEFAULT_POINTER_KEY) 
         if not isinstance(pointer, dict) or pointer.get("release_id") != tested["release_id"]:
             raise ValueError("current.json release_id does not match tested.json")
         return tested
-    except (OSError, ValueError, KeyError, TypeError, UnicodeDecodeError):
+    except (OSError, ValueError, KeyError, TypeError, UnicodeDecodeError, RecursionError):
         raise SystemExit(
             f"Nothing was published. The website's tests haven't passed on the release in {rehearsal}. "
             "Run publish.py, then npm --prefix site run test:release."

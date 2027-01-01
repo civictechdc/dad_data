@@ -307,6 +307,8 @@ class Rehearsal(LocalFilesystemStorageAdapter):
     thread_safe = True
 
     def __init__(self, root: Path | str, *, online: ObjectStoragePort = ONLINE) -> None:
+        if Path(root).is_symlink():
+            sys.exit(f"Refusing symlinked rehearsal directory: {root}")
         super().__init__(root)
         self.online = online
 
@@ -497,7 +499,9 @@ def publish_copies(
     """Verify receipt digests, then build and publish against the same pointer version."""
     pointer, pointer_etag = _read_pointer_with_etag(storage)
     live = json.loads(pointer)
-    if isinstance(storage, R2S3StorageAdapter) and inputs.release_id is None:
+    if isinstance(storage, R2S3StorageAdapter) and (
+        inputs.release_id is None or inputs.observed_at is None or inputs.prior_release_id is None
+    ):
         sys.exit(
             "Nothing was published. Live storage requires a tested release. "
             "Run publish.py, then npm --prefix site run test:release."
@@ -634,6 +638,33 @@ def _unlink_note(path: Path) -> None:
     path.unlink()
 
 
+def _write_release_note(root: Path, filename: str, payload: str) -> None:
+    target = root / filename
+    tmp_path = root / f".{filename}.tmp"
+    _unlink_note(tmp_path)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(tmp_path, flags, 0o644)
+    try:
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fd = -1
+                fh.write(payload)
+                fh.flush()
+                os.fsync(fh.fileno())
+        finally:
+            if fd >= 0:
+                os.close(fd)
+        os.replace(tmp_path, target)
+    finally:
+        try:
+            st = os.lstat(tmp_path)
+        except FileNotFoundError:
+            pass
+        else:
+            if not stat.S_ISLNK(st.st_mode) and stat.S_ISREG(st.st_mode):
+                tmp_path.unlink()
+
+
 def rehearse(
     storage: Rehearsal,
     folder: Path,
@@ -643,10 +674,8 @@ def rehearse(
     inputs: PublishInputs = PublishInputs(),
 ) -> None:
     """Publish to a folder here and go back. Then leave the new release there, with its number and time."""
-    if storage.root.is_symlink():
-        sys.exit(f"Refusing symlinked rehearsal directory: {storage.root}")
-    for name in (TESTED, REHEARSED):
-        _unlink_note(storage._resolve(name))
+    for name in (TESTED, REHEARSED, f".{REHEARSED}.tmp"):
+        _unlink_note(storage.root / name)
     inputs = replace(
         inputs,
         observed_at=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -662,10 +691,7 @@ def rehearse(
         "observed_at": inputs.observed_at,
         "prior_release_id": before,
     }
-    rehearsed_path = storage._resolve(REHEARSED)
-    tmp_path = storage._resolve(f".{REHEARSED}.tmp")
-    tmp_path.write_text(json.dumps(note), encoding="utf-8")
-    os.replace(tmp_path, rehearsed_path)
+    _write_release_note(storage.root, REHEARSED, json.dumps(note))
 
 
 def with_survey_tables(given: Iterable[Path], data: Path = ROOT / _SURVEY_DIR) -> list[Path]:

@@ -19,7 +19,7 @@ import {
 import path from 'node:path';
 
 const HEX64_RE = /^[0-9a-f]{64}$/;
-const UTC_ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
+const UTC_ISO_RE = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$/;
 const POINTER_SEGMENTS = ['ddk-catalogs', 'eavs-clc', 'current.json'];
 
 function fail(message) {
@@ -33,8 +33,8 @@ function isValidUtcIso(value) {
   return parsed.toISOString().replace(/\.\d{3}Z$/, 'Z') === value;
 }
 
-function unlinkRegularIfPresent(rehearsalDir, relName) {
-  const target = path.join(rehearsalDir, relName);
+function unlinkRegularIfPresent(realRoot, relName) {
+  const target = path.join(realRoot, relName);
   let st;
   try {
     st = lstatSync(target);
@@ -48,8 +48,8 @@ function unlinkRegularIfPresent(rehearsalDir, relName) {
   unlinkSync(target);
 }
 
-function readContainedRegularFile(rehearsalDir, realRoot, relSegments) {
-  let current = rehearsalDir;
+function readContainedRegularFile(realRoot, relSegments) {
+  let current = realRoot;
   for (const segment of relSegments) {
     current = path.join(current, segment);
     let st;
@@ -80,8 +80,8 @@ function readContainedRegularFile(rehearsalDir, realRoot, relSegments) {
   }
 }
 
-function readAndVerifyRehearsal(rehearsalDir, realRoot) {
-  const rehearsedRaw = readContainedRegularFile(rehearsalDir, realRoot, ['rehearsed.json']);
+function readAndVerifyRehearsal(realRoot) {
+  const rehearsedRaw = readContainedRegularFile(realRoot, ['rehearsed.json']);
   let rehearsed;
   try {
     rehearsed = JSON.parse(rehearsedRaw);
@@ -105,7 +105,7 @@ function readAndVerifyRehearsal(rehearsalDir, realRoot) {
     fail('rehearsed.json has invalid prior_release_id');
   }
 
-  const pointerRaw = readContainedRegularFile(rehearsalDir, realRoot, POINTER_SEGMENTS);
+  const pointerRaw = readContainedRegularFile(realRoot, POINTER_SEGMENTS);
   let pointer;
   try {
     pointer = JSON.parse(pointerRaw);
@@ -134,6 +134,22 @@ function writeTestingFile(testingPath, content) {
   }
 }
 
+function runLiveTests(env) {
+  const npmExecPath = process.env.npm_execpath?.trim();
+  if (npmExecPath && /\.(?:c|m)?js$/i.test(npmExecPath)) {
+    return spawnSync(process.execPath, [npmExecPath, 'run', 'test:live'], {
+      env,
+      stdio: 'inherit',
+    });
+  }
+  const isWin = process.platform === 'win32';
+  return spawnSync(isWin ? 'npm.cmd' : 'npm', ['run', 'test:live'], {
+    env,
+    stdio: 'inherit',
+    shell: isWin,
+  });
+}
+
 function main() {
   const rehearsalDir = process.env.DAD_REHEARSAL_DIR?.trim() || '../out/rehearsal';
   let rootStat;
@@ -148,18 +164,15 @@ function main() {
   }
   const realRoot = realpathSync(rehearsalDir);
 
-  unlinkRegularIfPresent(rehearsalDir, 'tested.json');
-  unlinkRegularIfPresent(rehearsalDir, 'testing.json');
+  unlinkRegularIfPresent(realRoot, 'tested.json');
+  unlinkRegularIfPresent(realRoot, 'testing.json');
 
-  const initial = readAndVerifyRehearsal(rehearsalDir, realRoot);
-  const testingPath = path.join(rehearsalDir, 'testing.json');
-  const testedPath = path.join(rehearsalDir, 'tested.json');
+  const initial = readAndVerifyRehearsal(realRoot);
+  const testingPath = path.join(realRoot, 'testing.json');
+  const testedPath = path.join(realRoot, 'tested.json');
 
   try {
-    const result = spawnSync('npm', ['run', 'test:live'], {
-      env: { ...process.env, DAD_REHEARSAL_DIR: rehearsalDir },
-      stdio: 'inherit',
-    });
+    const result = runLiveTests({ ...process.env, DAD_REHEARSAL_DIR: rehearsalDir });
     if (result.error) {
       fail(`Failed to run npm run test:live: ${result.error.message}`);
     }
@@ -167,12 +180,12 @@ function main() {
       process.exitCode = result.status ?? 1;
       return;
     }
-    const after = readAndVerifyRehearsal(rehearsalDir, realRoot);
+    const after = readAndVerifyRehearsal(realRoot);
     if (after.rehearsedRaw !== initial.rehearsedRaw || after.releaseId !== initial.releaseId) {
       fail('Rehearsal changed while website tests were running');
     }
-    unlinkRegularIfPresent(rehearsalDir, 'tested.json');
-    unlinkRegularIfPresent(rehearsalDir, 'testing.json');
+    unlinkRegularIfPresent(realRoot, 'tested.json');
+    unlinkRegularIfPresent(realRoot, 'testing.json');
     writeTestingFile(testingPath, after.rehearsedRaw);
     renameSync(testingPath, testedPath);
   } finally {

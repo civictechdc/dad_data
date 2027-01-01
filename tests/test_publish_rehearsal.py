@@ -265,7 +265,18 @@ def test_intervening_live_release_blocks_publish_even_if_bundle_id_matches(tmp_p
     assert json.loads(live.get_bytes(publish.POINTER))["release_id"] == live_after_intervening
 
 
-def test_live_r2_storage_requires_tested_release_id(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "inputs",
+    [
+        publish.PublishInputs(),
+        publish.PublishInputs(release_id=_VALID_RELEASE_ID, observed_at=_VALID_OBSERVED_AT),
+        publish.PublishInputs(release_id=_VALID_RELEASE_ID, prior_release_id=_VALID_PRIOR_ID),
+        publish.PublishInputs(observed_at=_VALID_OBSERVED_AT, prior_release_id=_VALID_PRIOR_ID),
+    ],
+)
+def test_live_r2_storage_requires_tested_release_pins(
+    tmp_path: Path, inputs: publish.PublishInputs
+) -> None:
     pointer_bytes = json.dumps({"release_id": _VALID_PRIOR_ID}).encode("utf-8")
 
     class S3:
@@ -279,7 +290,41 @@ def test_live_r2_storage_requires_tested_release_id(tmp_path: Path) -> None:
 
     store = R2S3StorageAdapter(bucket="test", client=S3())
     with pytest.raises(SystemExit, match="Live storage requires a tested release"):
-        publish.publish_copies(store, tmp_path, tmp_path / "release", [], {})
+        publish.publish_copies(store, tmp_path, tmp_path / "release", [], {}, inputs=inputs)
+
+
+def test_rehearsal_init_rejects_symlink_directory(tmp_path: Path) -> None:
+    real_dir = tmp_path / "real"
+    real_dir.mkdir()
+    link_dir = tmp_path / "link"
+    link_dir.symlink_to(real_dir)
+    with pytest.raises(SystemExit, match="Refusing symlinked rehearsal directory"):
+        publish.Rehearsal(link_dir)
+
+
+def test_rehearse_cleans_symlinked_tmp_note_without_touching_target(tmp_path: Path) -> None:
+    storage, built, inputs = stage_release(tmp_path)
+    output = tmp_path / "out"
+    # Seed a full DDK release (with catalog.lock.json) on origin so restore() can verify it.
+    publish.publish(storage.online, built, output, inputs=inputs)
+
+    outside = tmp_path / "outside-sentinel.txt"
+    outside.write_text("keep-me", encoding="utf-8")
+    tmp_note = storage.root / f".{publish_gates.REHEARSED}.tmp"
+    tmp_note.symlink_to(outside)
+
+    publish.rehearse(storage, built, output, inputs=inputs)
+
+    assert outside.read_text(encoding="utf-8") == "keep-me"
+    assert not tmp_note.exists() and not tmp_note.is_symlink()
+    assert (storage.root / publish_gates.REHEARSED).is_file()
+
+    # Also verify _write_release_note itself unlinks an intra-root symlink before O_CREAT|O_EXCL.
+    tmp_note.symlink_to(outside)
+    publish._write_release_note(storage.root, publish_gates.REHEARSED, '{"ok": true}')
+    assert outside.read_text(encoding="utf-8") == "keep-me"
+    assert not tmp_note.exists() and not tmp_note.is_symlink()
+    assert (storage.root / publish_gates.REHEARSED).read_text(encoding="utf-8") == '{"ok": true}'
 
 
 @pytest.mark.parametrize(
@@ -515,17 +560,28 @@ def test_main_cli_paths_via_di(tmp_path: Path) -> None:
         )
 
 
-def _make_fake_npm(bin_dir: Path, *, exit_code: int, record_file: Path) -> None:
+def _make_fake_npm(
+    bin_dir: Path, *, exit_code: int, record_file: Path, extra_body: str = ""
+) -> None:
     bin_dir.mkdir(parents=True, exist_ok=True)
     npm = bin_dir / "npm"
     npm.write_text(
         "#!/bin/sh\n"
         f'printf "%s" "$DAD_REHEARSAL_DIR" > "{record_file}"\n'
+        f"{extra_body}"
         f'[ "$*" = "run test:live" ] && exit {exit_code}\n'
         "exit 2\n",
         encoding="utf-8",
     )
     npm.chmod(0o755)
+
+
+def _node_test_env(bin_dir: Path, rehearsal_dir: Path | None = None) -> dict[str, str]:
+    env = {k: v for k, v in os.environ.items() if k not in {"DAD_REHEARSAL_DIR", "npm_execpath"}}
+    env["PATH"] = f"{bin_dir}:{os.environ['PATH']}"
+    if rehearsal_dir is not None:
+        env["DAD_REHEARSAL_DIR"] = str(rehearsal_dir)
+    return env
 
 
 @pytest.mark.parametrize("passed", [True, False])
@@ -538,15 +594,10 @@ def test_the_note_appears_only_when_the_website_tests_pass(tmp_path: Path, passe
     seen_env = tmp_path / "seen-env.txt"
     _make_fake_npm(tmp_path / "bin", exit_code=0 if passed else 1, record_file=seen_env)
 
-    env = {
-        **os.environ,
-        "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}",
-        "DAD_REHEARSAL_DIR": str(folder),
-    }
     run = subprocess.run(
         ["sh", "-c", scripts["test:release"]],
         cwd=publish.ROOT / "site",
-        env=env,
+        env=_node_test_env(tmp_path / "bin", folder),
         capture_output=True,
         text=True,
         check=False,
@@ -569,8 +620,7 @@ def test_release_script_defaults_rehearsal_dir_and_rejects_pointer_mismatch(tmp_
 
     seen_env = tmp_path / "seen-default-env.txt"
     _make_fake_npm(tmp_path / "bin", exit_code=0, record_file=seen_env)
-    env = {k: v for k, v in os.environ.items() if k != "DAD_REHEARSAL_DIR"}
-    env["PATH"] = f"{tmp_path / 'bin'}:{os.environ['PATH']}"
+    env = _node_test_env(tmp_path / "bin")
 
     script_path = publish.ROOT / "site" / "scripts" / "test-release.mjs"
     run = subprocess.run(
@@ -602,3 +652,141 @@ def test_release_script_defaults_rehearsal_dir_and_rejects_pointer_mismatch(tmp_
     assert bad_run.returncode != 0
     assert not (default_rehearsal / publish_gates.TESTED).exists()
     assert not (default_rehearsal / "testing.json").exists()
+
+
+def test_release_script_rejects_mid_run_rehearsal_mutation(tmp_path: Path) -> None:
+    folder = tmp_path / "rehearsal"
+    _write_rehearsal_fixture(folder, write_tested=False)
+    mutated = json.dumps(
+        {
+            "release_id": "2" * 64,
+            "observed_at": _VALID_OBSERVED_AT,
+            "prior_release_id": _VALID_PRIOR_ID,
+        }
+    )
+    seen_env = tmp_path / "seen-mutated.txt"
+    _make_fake_npm(
+        tmp_path / "bin",
+        exit_code=0,
+        record_file=seen_env,
+        extra_body=(
+            f"printf '%s' '{mutated}' > \"{folder / publish_gates.REHEARSED}\"\n"
+            f'printf \'%s\' \'{{"release_id":"{"2" * 64}"}}\' > "{folder / publish.POINTER}"\n'
+        ),
+    )
+    script_path = publish.ROOT / "site" / "scripts" / "test-release.mjs"
+    run = subprocess.run(
+        ["node", str(script_path)],
+        cwd=publish.ROOT / "site",
+        env=_node_test_env(tmp_path / "bin", folder),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert run.returncode != 0
+    assert "Rehearsal changed while website tests were running" in run.stderr
+    assert not (folder / publish_gates.TESTED).exists()
+    assert not (folder / "testing.json").exists()
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["rehearsal_dir", "rehearsed_json", "tested_json", "current_json"],
+)
+def test_release_script_rejects_symlinks(tmp_path: Path, case: str) -> None:
+    script_path = publish.ROOT / "site" / "scripts" / "test-release.mjs"
+    seen_env = tmp_path / "npm-ran.txt"
+    _make_fake_npm(tmp_path / "bin", exit_code=0, record_file=seen_env)
+
+    outside = tmp_path / "outside.json"
+    outside.write_text("do-not-touch", encoding="utf-8")
+
+    folder = tmp_path / "rehearsal"
+    _write_rehearsal_fixture(folder, write_tested=False)
+    target_dir = folder
+
+    if case == "rehearsal_dir":
+        target_dir = tmp_path / "link-rehearsal"
+        target_dir.symlink_to(folder)
+    elif case == "rehearsed_json":
+        rehearsed = folder / publish_gates.REHEARSED
+        rehearsed_copy = tmp_path / "outside-rehearsed.json"
+        rehearsed_copy.write_text(rehearsed.read_text(encoding="utf-8"), encoding="utf-8")
+        rehearsed.unlink()
+        rehearsed.symlink_to(rehearsed_copy)
+    elif case == "tested_json":
+        (folder / publish_gates.TESTED).symlink_to(outside)
+    elif case == "current_json":
+        pointer = folder / publish.POINTER
+        pointer_copy = tmp_path / "outside-pointer.json"
+        pointer_copy.write_text(pointer.read_text(encoding="utf-8"), encoding="utf-8")
+        pointer.unlink()
+        pointer.symlink_to(pointer_copy)
+
+    run = subprocess.run(
+        ["node", str(script_path)],
+        cwd=publish.ROOT / "site",
+        env=_node_test_env(tmp_path / "bin", target_dir),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert run.returncode != 0
+    assert not seen_env.exists()
+    assert outside.read_text(encoding="utf-8") == "do-not-touch"
+    if case != "tested_json":
+        assert not (folder / publish_gates.TESTED).exists()
+
+
+@pytest.mark.parametrize(
+    "bad_rehearsed",
+    [
+        "not json",
+        "[]",
+        json.dumps(
+            {
+                "release_id": "Z" * 64,
+                "observed_at": _VALID_OBSERVED_AT,
+                "prior_release_id": _VALID_PRIOR_ID,
+            }
+        ),
+        json.dumps(
+            {
+                "release_id": _VALID_RELEASE_ID,
+                "observed_at": "2026-02-30T00:00:00Z",
+                "prior_release_id": _VALID_PRIOR_ID,
+            }
+        ),
+        json.dumps({"release_id": _VALID_RELEASE_ID, "observed_at": _VALID_OBSERVED_AT}),
+        json.dumps(
+            {
+                "release_id": _VALID_RELEASE_ID,
+                "observed_at": _VALID_OBSERVED_AT,
+                "prior_release_id": _VALID_PRIOR_ID,
+                "extra": "nope",
+            }
+        ),
+    ],
+)
+def test_release_script_rejects_malformed_rehearsed_json(
+    tmp_path: Path, bad_rehearsed: str
+) -> None:
+    folder = tmp_path / "rehearsal"
+    _write_rehearsal_fixture(folder, write_tested=True)
+    (folder / publish_gates.REHEARSED).write_text(bad_rehearsed, encoding="utf-8")
+    seen_env = tmp_path / "npm-ran.txt"
+    _make_fake_npm(tmp_path / "bin", exit_code=0, record_file=seen_env)
+
+    script_path = publish.ROOT / "site" / "scripts" / "test-release.mjs"
+    run = subprocess.run(
+        ["node", str(script_path)],
+        cwd=publish.ROOT / "site",
+        env=_node_test_env(tmp_path / "bin", folder),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert run.returncode != 0
+    assert not seen_env.exists()
+    assert not (folder / publish_gates.TESTED).exists()
+    assert not (folder / "testing.json").exists()
