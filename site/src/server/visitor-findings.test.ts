@@ -317,4 +317,9 @@ test('Michigan in 2024: typical among states once such ballots are left out, and
   const dc = (await getStateDetail('DC', 2024))!;
   const dcMail = dc.measures.find((x) => x.key === 'mail_rejection_rate')!;
   assert.match(dcMail.plainSentence, /Without those, about 0\.6 in every 100 were rejected\.$/);
+
+  // R3-MAJOR: Washington County NY (36115, 2020) formats per-1,000 — "Without those" stays on base 1,000 (never jumps back to per-100).
+  const wash2020 = (await getCountyDetail('36115', 2020))!;
+  const washMail = wash2020.measures.find((x) => x.key === 'mail_rejection_rate')!;
+  assert.match(washMail.plainSentence, /About 6 in every 1,000 .* Without those, about 0\.9 in every 1,000 were rejected\.$/);
 });

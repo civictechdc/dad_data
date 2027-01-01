@@ -210,12 +210,17 @@ export function sayRepeats(m: StateMeasureCompare, repeats: number | null, compa
   const without = withoutRepeats(m.value, m, repeats, compare);
   if (!without) return m;
   const say = (n: number | null) => n!.toLocaleString('en-US');
-  // Match the base `describeMeasure` chose for `m.value` (per-100 whenever `m.value` and `m.peerMedian` crossed bases).
-  const baseRef = m.peerMedian != null && needSameBase(m.value, m.peerMedian) ? 0.01 : m.value;
+  // Match the base `describeMeasure` chose for `m.value` (never jump backwards from per-1,000 to per-100).
+  const sentenceUsesPer100 = m.value >= 0.0095 || (m.peerMedian != null && needSameBase(m.value, m.peerMedian));
+  const withoutRateText = sentenceUsesPer100
+    ? rateNextTo(without.rate, 0.01)
+    : m.value >= 0.00095 && without.rate >= 0.00005 && without.rate < 0.00095
+      ? `about ${(without.rate * 1000).toFixed(1)} in every 1,000`
+      : perHundred(without.rate);
   const onlyByRepeats = m.status === 'higher' && without.onlyByRepeats;
   return {
     ...m,
-    plainSentence: `${m.plainSentence} Of these ${say(m.numerator)} rejected ballots, ${say(repeats)} were from voters who already had another ballot accepted. Without those, ${rateNextTo(without.rate, baseRef)} were rejected.`,
+    plainSentence: `${m.plainSentence} Of these ${say(m.numerator)} rejected ballots, ${say(repeats)} were from voters who already had another ballot accepted. Without those, ${withoutRateText} were rejected.`,
     ...(onlyByRepeats && { onlyByRepeats: true as const }),
   };
 }

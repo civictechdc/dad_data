@@ -236,6 +236,50 @@ test('Finding 3: aligns rate bases (no factor-of-10 mismatch), handles 0%, and n
   );
   assert.match(nativePer1k.plainSentence, /Without those, about 6 in every 1,000 were rejected\.$/);
 
+  // R3-MAJOR: when plainSentence used per-1,000 and without.rate drops into [0.00005, 0.00095), stay on base 1,000
+  // (never jump backwards to "about 0.1 in every 100"), while still emitting "none" for 0 and "fewer than 1 in every 10,000" below 0.00005.
+  const per1kToSub1Per1k = sayRepeats(
+    rate({
+      value: 0.0055,
+      peerMedian: 0.0053,
+      numerator: 550,
+      denominator: 100_000,
+      status: 'typical',
+      plainSentence: 'About 6 in every 1,000 returned mail ballots were rejected. The typical office in the state: 5 in 1,000.',
+    }),
+    490,
+    compare,
+  );
+  assert.match(per1kToSub1Per1k.plainSentence, /Without those, about 0\.6 in every 1,000 were rejected\.$/);
+
+  const per1kToZero = sayRepeats(
+    rate({
+      value: 0.0055,
+      peerMedian: 0.0053,
+      numerator: 550,
+      denominator: 100_000,
+      status: 'typical',
+      plainSentence: 'About 6 in every 1,000 returned mail ballots were rejected. The typical office in the state: 5 in 1,000.',
+    }),
+    550,
+    compare,
+  );
+  assert.match(per1kToZero.plainSentence, /Without those, none were rejected\.$/);
+
+  const per1kToTiny = sayRepeats(
+    rate({
+      value: 0.0055,
+      peerMedian: 0.0053,
+      numerator: 550,
+      denominator: 100_000,
+      status: 'typical',
+      plainSentence: 'About 6 in every 1,000 returned mail ballots were rejected. The typical office in the state: 5 in 1,000.',
+    }),
+    548,
+    compare,
+  );
+  assert.match(per1kToTiny.plainSentence, /Without those, fewer than 1 in every 10,000 were rejected\.$/);
+
   // formatStatesHighByRepeats branches accurately on 'typical' vs 'lower' vs mixed.
   assert.equal(
     formatStatesHighByRepeats([{ name: 'Michigan', rate: 0.03054, without: 0.01134, status: 'typical' }]),
