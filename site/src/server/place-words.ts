@@ -38,7 +38,7 @@ function sayWithTypical(m: StateMeasureCompare): string {
 
 /** What a place stands out in. One measure is given with its number, more as a list. Empty where it stands out in nothing. */
 export function standsOutIn(name: string, year: number, peers: string, measures: readonly StateMeasureCompare[], doubtful: ReadonlySet<string>): string {
-  const out = measures.filter((m) => (m.status === 'higher' || m.status === 'lower') && !doubtful.has(m.key));
+  const out = measures.filter((m) => (m.status === 'higher' || m.status === 'lower') && !doubtful.has(m.key) && !m.onlyByRepeats);
   if (out.length === 0) return '';
   const small = out.filter(isSmall);
   const caution = small.length ? `In a small place, a few ${small.every((m) => m.key.startsWith('mail_')) ? 'ballots' : 'voters'} can move a rate a lot.` : '';

@@ -120,6 +120,8 @@ interface PlaceRule {
   parts: (p: PlaceContext) => ContextNote[];
   /** What another record gives for the very same number. Left out where we have none. */
   secondSource?: (p: PlaceContext) => string | null;
+  /** Cases in the number that don't mean what the headline says. Without them the place has to stand out too. */
+  apart?: (c: CountyYearRecord) => number;
   context: (p: PlaceContext) => ContextNote[];
   unknowns: string[];
   advice: (p: PlaceContext) => FindingAction;
@@ -323,6 +325,8 @@ function mailRule(store: CoreStore): PlaceRule {
     measure: 'mail_rejection_rate',
     ...PLACE_LIMITS.mail_rejection_rate,
     higherThan: 'Mail ballots were rejected more often than',
+    // These voters' votes counted.
+    apart: (c) => mailReasons(c).find((r) => r.key === 'already-voted')?.count ?? 0,
     title: (p) => `${p.c.countyName} rejected mail ballots ${timesAsOften(p.value, p.cmp.peerMedian)} similar counties`,
     sentence: (p) =>
       `In ${p.c.year}, ${p.c.countyName} rejected ${num(p.numerator)} of ${num(p.denominator)} returned mail ballots, ${perHundred(p.value)}.` +
@@ -770,6 +774,11 @@ function buildPlaceFindings(store: CoreStore, rule: PlaceRule, unusual: UnusualB
         minAbsoluteDiff: rule.minGap,
       });
       if (cmp.status !== 'higher') return [];
+      const apart = rule.apart?.(c) ?? 0;
+      if (apart > 0 && classifyVsPeers((m.numerator! - apart) / m.denominator!, peerValues, {
+        zThreshold: FINDING_RULES.unusualSpread,
+        minAbsoluteDiff: rule.minGap,
+      }).status !== 'higher') return [];
       // A county can top its peers by chance. Even the low end of its adjusted rate has to be above nine in ten of them.
       const steady = isAdjustable(rule.measure)
         ? { rate: adjustedValue(m, rule.measure, typical), low: lowEnd(m, rule.measure, typical) ?? 0, p90: computeQuantiles(peerValues)?.p90 ?? Infinity }

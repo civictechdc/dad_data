@@ -667,6 +667,8 @@ export interface StateMeasureCompare extends WithBasis {
   countyRollupCompletenessTier?: string | null;
   /** When all offices are included, did we leave out a wrong answer without a replacement? */
   partialAnswersExcluded?: boolean;
+  /** It is higher than most only because of mail ballots from voters who already had another ballot accepted. */
+  onlyByRepeats?: true;
 }
 
 export interface CountyGridTile {

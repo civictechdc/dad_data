@@ -1,6 +1,6 @@
 # Dad Site Pod Brief (`docs/context/site.md`)
 
-- **Owned paths:** `site/**` (`site/src/`, `56` `*.test.ts*` files, `site/e2e/`, `site/scripts/`, `site/design/`, `site/public/`, `site/package.json`)
+- **Owned paths:** `site/**` (`site/src/`, `57` `*.test.ts*` files, `site/e2e/`, `site/scripts/`, `site/design/`, `site/public/`, `site/package.json`)
 - **Last verified commit:** `dda283db` (2026-12-31)
 - **Expert pod:** `expert-site`
 - **Related briefs:** [INDEX.md](INDEX.md) · [TRADEOFFS.md](TRADEOFFS.md) · [tools.md](tools.md) · [quality-publish.md](quality-publish.md) · [answers.md](answers.md) · [devops-infra.md](devops-infra.md)
@@ -54,7 +54,7 @@ Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curat
 
 - `site/src/server/data-service.ts:withCoreStoreForTest`, `site/src/server/search-index.ts:buildSearchIndex` (`loadDistricts`), `site/src/server/survey-series.ts:motorVehiclePanels`, `site/src/server/wait-times.ts:WaitTimesSnapshotLoader` / `FetchLatestWaitTimesOptions`, and `site/src/server/ddk-client.ts:configureDdkClientForTest` inject fakes without monkey-patching globals.
 - Opt-in `DAD_PARQUET_CACHE_DIR` caches SHA-256-verified immutable Parquet bytes across `test:live` and `build:static` processes (off by default).
-- Tests (`site/package.json`): `46` `test:unit` files + `9` `test:live` files + `1` `test:static` file (`56` `*.test.ts*` in `site/src/`).
+- Tests (`site/package.json`): `47` `test:unit` files + `9` `test:live` files + `1` `test:static` file (`57` `*.test.ts*` in `site/src/`).
 - Full CI parity: `cd site && npm run typecheck && npm test && npm run build && npm start & npm run test:e2e` and `(export SITE_URL=https://vote.civictechdc.org && npm run build:static && npm run test:static)` (+ Playwright static E2E/smoke).
 
 ## Prior Decisions & Tradeoffs

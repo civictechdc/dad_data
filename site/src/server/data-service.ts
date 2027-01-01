@@ -23,10 +23,10 @@ import { rulesNoLongerInForce } from './law-status.js';
 import { rulesOfState } from './state-rules.js';
 import { courtChangeEvent, oncePerLawsuit } from './lawsuits.js';
 import { loadMailReasonRows, mailReasonsByCounty } from './mail-reasons.js';
+import { amongStates, tellRepeats } from './repeat-ballots.js';
 import {
   COUNTY_AND_BOARD_EAVS_STATES,
-  MUNICIPALITY_AND_COUNTY_ADMIN_STATES,
-  MUNICIPALITY_EAVS_STATES,
+  MUNICIPALITY_AND_COUNTY_ADMIN_STATES, MUNICIPALITY_EAVS_STATES,
   STATEWIDE_EAVS_STATES,
   cleanNumeric,
   formatMeasureValue,
@@ -1953,10 +1953,10 @@ export async function getStateDetail(
   const turnout = ownStateMetric(store, abbr, year, 'turnout_rate');
   const unusual = await unusualInState(store, abbr, st.name, year);
   const isAllMail = mailingEveryone(store, year).has(abbr);
-  const { measures, doubtful } = tellUnusual(measureKeys.map((mk) => {
+  const { measures, doubtful } = await tellRepeats(store.officesByStateYear.get(`${year}:${abbr}`) ?? [], 'state', year, amongStates(store, abbr, year), tellUnusual(measureKeys.map((mk) => {
     const line = stateLine(store, st, mk, year, ownStateMetric(store, abbr, year, mk));
     return isAllMail && mk === 'mail_return_rate' && line.value !== null ? { ...line, plainSentence: sayEveryoneMailed(line) } : line;
-  }), unusual.total);
+  }), unusual.total));
 
   // County grid for the chosen measure. Each county is compared with similar counties in every state.
   const stateErrata = store.errataByState.get(abbr) ?? [];
@@ -2189,7 +2189,7 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
   const towns = store.vcuByCountyYear.get(`${rec.year}:${fips}`) ?? [];
   const partialAnswersExcluded = rec.countyRollupCompletenessTier === 'partial_intra_county' ? hasExcludedLocalAnswers(offices, towns) : undefined;
   const unusual = await unusualInCounty(store, rec);
-  const { measures, doubtful } = tellUnusual(COUNTY_MEASURE_KEYS.map((mk) => {
+  const { measures, doubtful } = await tellRepeats(offices, 'county', rec.year, (v) => compareWithSimilar(store, rec, 'mail_rejection_rate', v), tellUnusual(COUNTY_MEASURE_KEYS.map((mk) => {
     const metric = getMetricFromCounty(rec, mk);
     const behind = { countyRollupCompletenessTier: rec.countyRollupCompletenessTier, partialAnswersExcluded, data: dataBehindCounty(store, rec, mk, metric) };
     const line = measureLine(store, mk, rec.year, metric, compareWithSimilar(store, rec, mk), 'county', rec.countyName, rec.heldBack, mk === 'dropboxes_per_100k' ? dropBoxNote(offices, 'county') : '', behind);
@@ -2197,7 +2197,7 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
     if (mk === 'mail_return_rate' && line.value !== null && rec.lifAllMail) return { ...line, plainSentence: sayEveryoneMailed(line, line.denominator !== null && line.denominator < MIN_TOWN_BASE) };
     if (mk === 'wait_minutes' && line.value !== null) return { ...line, ...sayWhoseWait(line, store.waitsByFips.get(fips), st?.name ?? rec.stateAbbr) };
     return line;
-  }), unusual);
+  }), unusual));
 
   const history = (store.countyHistoryByFips.get(fips) ?? [])
     .slice()
@@ -2487,9 +2487,9 @@ export async function getTownDetail(idParam: string, yearParam?: number): Promis
   const canCompare = offices.length >= MIN_PEERS;
 
   const unusual = await unusualInTown(store, town);
-  const { measures, doubtful } = tellUnusual(TOWN_MEASURES.map((key) =>
+  const { measures, doubtful } = await tellRepeats([store.officeOfTown.get(town) ?? []].flat(), 'county', year, (v) => compareWithState(store, town, 'mail_rejection_rate', v), tellUnusual(TOWN_MEASURES.map((key) =>
     measureLine(store, key, year, getMetricFromVcu(town, key), compareWithState(store, town, key), 'town', town.jurisdictionName, town.heldBack),
-  ), unusual);
+  ), unusual));
 
   const countyFips = town.countyFips ?? town.primaryCountyFips ?? null;
   const name = town.jurisdictionName;

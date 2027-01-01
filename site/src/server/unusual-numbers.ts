@@ -16,6 +16,7 @@ import { CHECK_COLUMNS, isRateKey, kindOf, OFFICE_COLUMNS, officeRow, RATES, sur
 import { wrongInState } from './held-back.js';
 import { joinMeasures } from './place-notes.js';
 import { inSentence } from './place-words.js';
+import { REPEATS_LEFT_OUT } from './repeat-ballots.js';
 import { loadCorrections, loadOptionalParquetTable } from './sources.js';
 import type { ComparedFile, InconsistentNumber, StateMeasureCompare, UnusualNumbers, VcuJurisdictionRow } from './types.js';
 
@@ -157,9 +158,16 @@ export async function placesWithUnusual(store: CoreStore, level: 'county' | 'sta
 
 const RATE_UNITS: ReadonlySet<string> = new Set(['percent', 'per1k']);
 
-/** The sentence of a page's summary about what would stand out because of an unusual number. */
+/** The sentences of a page's summary about what would stand out because of an unusual number, or of repeated ballots alone. */
 export function notInSummary(measures: StateMeasureCompare[], doubtful: ReadonlySet<string>): string {
-  const picked = measures.filter((m) => doubtful.has(m.key) && (m.status === 'higher' || m.status === 'lower'));
+  const wouldStandOut = measures.filter((m) => m.status === 'higher' || m.status === 'lower');
+  return [
+    sayUnusual(wouldStandOut.filter((m) => doubtful.has(m.key))),
+    wouldStandOut.some((m) => m.onlyByRepeats && !doubtful.has(m.key)) ? REPEATS_LEFT_OUT : '',
+  ].filter(Boolean).join(' ');
+}
+
+function sayUnusual(picked: StateMeasureCompare[]): string {
   if (!picked.length) return '';
   const isRate = (m: StateMeasureCompare) => RATE_UNITS.has(MEASURE_SPECS[m.key]?.unit ?? m.unit);
   const rates = picked.filter(isRate).map(inSentence);

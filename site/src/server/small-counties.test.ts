@@ -193,6 +193,12 @@ test('a finding never rests on a number that we call unusual, and says so where 
   assert.match(catchAllDoubted!.action.body, /sign the envelope the way you signed your registration/);
 });
 
+test('rejected ballots of voters whose other ballot was accepted make no finding alone', () => {
+  const repeated = (share: number) => (rejected: number) => ({ mail_rej_othcounted: Math.round(rejected * share), mail_rej_late: Math.round(rejected * (1 - share)) });
+  assert.deepEqual(placeFindings(70_000, [], repeated(0.5)), []);
+  assert.deepEqual(placeFindings(70_000, [], repeated(0.01)).map((f) => f.id), ['mail-17081-2024']);
+});
+
 test('polling and removals findings keep unusual sub-claims and checks off the page', () => {
   // Synthetic IL county FIPS (17501..17581) avoid colliding with real counties in answers/assets/corrections.csv.
   const synthFips = (i: number) => `17${String(501 + 2 * i)}`;

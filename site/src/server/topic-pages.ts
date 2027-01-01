@@ -28,6 +28,7 @@ import {
 } from './core-store.js';
 import { officeRow, POLLING_PLACE_YEARS } from './offices.js';
 import { MAIL_REASONS, type MailReason } from './mail-reasons.js';
+import { statesHighByRepeats } from './repeat-ballots.js';
 import { companionTablesFor, tablesForTopic } from './data-library.js';
 import { loadCorrections, loadParquetTable } from './sources.js';
 import { countOf, countStates, joinWords, perHundred, yearSpan } from './narrative.js';
@@ -672,7 +673,7 @@ async function panelsFor(
           id: 'reasons',
           eyebrow: `Federal election survey, ${t.yr}`,
           heading: 'Why were mail ballots rejected?',
-          text: 'Of the mail ballots rejected, the share turned down for each reason.',
+          text: `Of the mail ballots rejected, the share turned down for each reason. ${await statesHighByRepeats(store, t.yr)}`.trim(),
           bars: mailReasonShares(t.counties).slice(0, MAX_ROWS),
           note: 'Covers counties that broke down their rejections and whose numbers of mail ballots add up. Offices can add reasons of their own, such as a missing or wrong voter ID number.',
         },
