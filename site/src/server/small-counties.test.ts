@@ -193,6 +193,30 @@ test('a finding never rests on a number that we call unusual, and says so where 
   assert.match(catchAllDoubted!.action.body, /sign the envelope the way you signed your registration/);
 });
 
+test('rejected ballots of voters whose other ballot was accepted make no finding alone, and bad/unusual counts never drop one', () => {
+  const repeated = (share: number) => (rejected: number) => ({
+    mail_rej_othcounted: Math.round(rejected * share),
+    mail_rej_late: Math.round(rejected * (1 - share)),
+  });
+  // High only because of repeats -> dropped.
+  assert.deepEqual(placeFindings(70_000, [], repeated(0.5)), []);
+  // Still clearly higher + steady without repeats -> kept.
+  assert.deepEqual(placeFindings(70_000, [], repeated(0.01)).map((f) => f.id), ['mail-17081-2024']);
+  // Bayesian steady check on (N - R, D - R): 8% repeats drops adjusted lowEnd below peer p90 (3.46%).
+  assert.deepEqual(placeFindings(70_000, [], repeated(0.08)), []);
+  // Finding 1 planted negative control: unusual mail_rej_othcounted refuses adjustment and keeps the finding.
+  const unusualRepeats = [{
+    Year: 2024, level: 'office', eavs_row_id: '2024|IL|40', State_Abbr: 'IL',
+    question: 'mail_rej_othcounted', number: 1330, lowest_other: 0, highest_other: 2, other_surveys: 6, reason: 'far_from_other_surveys', evidence: '',
+  }];
+  assert.deepEqual(placeFindings(70_000, unusualRepeats, repeated(0.5)).map((f) => f.id), ['mail-17081-2024']);
+  // Finding 1 planted negative control: contradictory C9n > C9a cannot produce a negative rate or drop the finding.
+  assert.deepEqual(
+    placeFindings(70_000, [], (rejected) => ({ mail_rej_othcounted: rejected + 50 })).map((f) => f.id),
+    ['mail-17081-2024'],
+  );
+});
+
 test('polling and removals findings keep unusual sub-claims and checks off the page', () => {
   // Synthetic IL county FIPS (17501..17581) avoid colliding with real counties in answers/assets/corrections.csv.
   const synthFips = (i: number) => `17${String(501 + 2 * i)}`;

@@ -683,6 +683,8 @@ export interface StateMeasureCompare extends WithBasis {
   missing?: Missing | null;
   /** Set when removing flagged unusual counties flips a state's outlier band (Decision A2). */
   stateSensitivityNote?: string | null;
+  /** It is higher than most only because of mail ballots from voters who already had another ballot accepted. */
+  onlyByRepeats?: true;
 }
 
 export interface CountyGridTile {

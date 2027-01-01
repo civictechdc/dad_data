@@ -95,15 +95,17 @@ export function peerWords(measureKey: string): string {
 const isAlike = (measureKey: string, mailed: boolean | null | undefined, otherMailed: boolean | null | undefined): boolean =>
   measureKey !== 'mail_return_rate' || (mailed != null && mailed === otherMailed);
 
-/** One comparison for every page that shows a county, so no two pages label the same number differently. */
+/** One comparison for every page that shows a county, so no two pages label the same number differently. Or for another value that it could have had. */
 export function compareWithSimilar(
   store: CoreStore,
   rec: CountyYearRecord,
   measureKey: string,
   excludeFips?: ReadonlySet<string>,
+  value?: number,
 ): PeerComparison {
   const unit = MEASURE_SPECS[measureKey]!.unit;
-  const metric = getMetricFromCounty(rec, measureKey);
+  const own = getMetricFromCounty(rec, measureKey);
+  const metric = { ...own, value: value ?? own.value };
   const tooFew = unit === 'percent' && metric.value !== null && metric.denominator !== null && metric.denominator < MIN_TOWN_BASE;
   // Most counties show their state's average wait, so comparing counties would compare states.
   const peers = tooFew || measureKey === 'wait_minutes' ? [] : peersFor(store, rec, measureKey, excludeFips);
@@ -129,14 +131,19 @@ export function compareWithStates(store: CoreStore, abbr: string, year: number, 
 const townValuesCache = new WeakMap<CoreStore, Map<string, Array<number | null>>>();
 
 /** One comparison for every page that shows a city or town: the other offices in its state that year. */
-export function compareWithState(store: CoreStore, town: VcuJurisdictionRow, measureKey: string): PeerComparison {
+export function compareWithState(
+  store: CoreStore,
+  town: VcuJurisdictionRow,
+  measureKey: string,
+  value = getMetricFromVcu(town, measureKey).value,
+): PeerComparison {
   const cache = townValuesCache.get(store) ?? new Map<string, Array<number | null>>();
   townValuesCache.set(store, cache);
   const place = `${town.year}:${town.stateAbbr}`;
   const values =
     cache.get(`${place}:${measureKey}`) ?? (store.vcuByStateYear.get(place) ?? []).map((o) => getMetricFromVcu(o, measureKey).value);
   cache.set(`${place}:${measureKey}`, values);
-  return classifyVsPeers(getMetricFromVcu(town, measureKey).value, values, { minAbsoluteDiff: minGapFor(MEASURE_SPECS[measureKey]!.unit) });
+  return classifyVsPeers(value, values, { minAbsoluteDiff: minGapFor(MEASURE_SPECS[measureKey]!.unit) });
 }
 
 /** The parts of a compared number that a page, the charts and a download share. */

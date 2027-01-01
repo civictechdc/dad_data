@@ -31,7 +31,7 @@ export function shareOf(rate: number, plural: string, nextTo: number | null = nu
 }
 
 /** "7 in 1,000" next to "1.2 in 100" reads as the larger number, so a pair like that is said per 100. */
-function needSameBase(a: number, b: number | null): boolean {
+export function needSameBase(a: number, b: number | null): boolean {
   const base = (rate: number) => perHundredShort(rate).split(' in ')[1];
   return b !== null && Math.min(a, b) >= 0.0005 && base(a) !== base(b);
 }
