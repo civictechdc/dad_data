@@ -50,7 +50,8 @@ test('A mark waits for the next release only as long as the live table has the w
     const offices = [...evidence_summary!.matchAll(/(\d{4})\|([A-Z]{2})\|(\w+): ([^)]*)/g)];
     assert.ok(offices.length, `${erratum_id} names no office and number`);
     for (const [, year, state, code, numbers] of offices) {
-      const filed = [...numbers!.matchAll(/(\w+)=([\d,]+)/g)].map((m) => [m[1]!, Number(m[2]!.replaceAll(',', ''))] as const);
+      const filed = [...numbers!.matchAll(/(\w+)=(-?[\d,]+)/g)].map((m) => [m[1]!, Number(m[2]!.replaceAll(',', ''))] as const);
+      assert.ok(filed.length > 0, `${erratum_id} (${year}|${state}|${code}) names no column=number pair`);
       const live = await loadParquetTable('timeseries', ['Year', 'State_Abbr', 'FIPSCode', ...filed.map(([column]) => column)]);
       const row = live.find((r) => Number(r.Year) === Number(year) && r.State_Abbr === state && r.FIPSCode === code);
       for (const [column, number] of filed) {
