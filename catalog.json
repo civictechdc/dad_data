@@ -257,6 +257,7 @@
   },
   "removed_links": [
     "urn:eavs-clc:relationship:dim-state-to-spicygov-cisa-dotgov-domains-state-abbr",
+    "urn:eavs-clc:relationship:transparency-scorecard-jurisdiction-to-dim-vcu-jurisdiction-fipscode",
     "urn:eavs-clc:relationship:usps-3d-base-service-standards-202611-to-usps-fast-facility-routing-2026-origin-zip3",
     "urn:eavs-clc:relationship:usps-3d-base-service-standards-202611-to-usps-fast-facility-routing-2026-dest-zip3",
     "urn:eavs-clc:relationship:usps-spm-zcta3-to-usps-fast-facility-routing-2026-zcta3"
@@ -392,11 +393,6 @@
       "table": "eavs_geo_bridge", "column": "FIPSCode",
       "to": "dim_vcu_jurisdiction", "to_column": "fips_10_digit", "cardinality": "many_to_many",
       "meaning": "Jurisdictions matching the survey code in the geography crosswalk. Use the canonical geography ID to identify a single jurisdiction."
-    },
-    {
-      "table": "transparency_scorecard_jurisdiction", "column": "FIPSCode",
-      "to": "dim_vcu_jurisdiction", "to_column": "fips_10_digit", "cardinality": "many_to_many",
-      "meaning": "Jurisdictions with the survey office code on the transparency scorecard. Offices without a code have no match."
     },
     {
       "table": "verified_voting_2024", "column": "fips_10_digit",

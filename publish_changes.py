@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Iterable
+from dataclasses import replace
 import json
 from pathlib import Path
 import tempfile
@@ -100,16 +101,52 @@ def unexpected_changes(
             # never that of a filtered copy made to compare a migrated key.
             digest = found.candidate_sha256
             if new != file:
-                unfiltered = compare_tables(old, file, groups=groups, keys=(), acceptances=None)
+                unfiltered = compare_tables(old, file, groups=groups, keys=(), acceptances=reasons)
                 digest = unfiltered.candidate_sha256
-                if unfiltered.findings:
+                if unfiltered.findings or unfiltered.acceptances_expired:
                     lines.append(
                         f"{file.stem}, unfiltered group changes against {unfiltered.base_sha256}:"
                     )
                     lines += [
                         f"  {line['code']}: {line['message']}"
-                        for line in comparison_diagnostics(unfiltered, file)
+                        for line in comparison_diagnostics(replace(unfiltered, unused=()), file)
                     ]
+
+                def _accept_key(item: object) -> tuple:
+                    return (
+                        item.rule,
+                        item.column,
+                        tuple(sorted((item.group or {}).items())),
+                        item.reason,
+                    )
+
+                seen_pairs = {
+                    (
+                        finding.rule,
+                        finding.column,
+                        tuple(sorted((finding.group or {}).items())),
+                        _accept_key(matched),
+                    )
+                    for finding, matched in found.accepted
+                }
+                merged_accepted = list(found.accepted)
+                for pair in unfiltered.accepted:
+                    finding, matched = pair
+                    key_pair = (
+                        finding.rule,
+                        finding.column,
+                        tuple(sorted((finding.group or {}).items())),
+                        _accept_key(matched),
+                    )
+                    if key_pair not in seen_pairs:
+                        seen_pairs.add(key_pair)
+                        merged_accepted.append(pair)
+                used = {_accept_key(matched) for _, matched in merged_accepted}
+                found = replace(
+                    found,
+                    accepted=tuple(merged_accepted),
+                    unused=tuple(item for item in found.unused if _accept_key(item) not in used),
+                )
             if digests is not None and digests.setdefault(file, digest) != digest:
                 lines.append(f"{file.stem}: staged file changed during comparison")
             if reasons is not None and accepted_digest != digest:

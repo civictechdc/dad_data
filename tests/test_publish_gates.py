@@ -288,3 +288,74 @@ def test_survey_inputs_digest_tracks_survey_functions(tmp_path: Path, name: str)
     assert publish_gates.survey_inputs_digest("raw", tmp_path) != base
     function.write_text('{"v": 1}', encoding="utf-8")
     assert publish_gates.survey_inputs_digest("raw", tmp_path) == base
+
+
+def test_key_migration_unfiltered_changes_can_be_explicitly_accepted_and_still_fail_closed(
+    tmp_path: Path,
+) -> None:
+    storage = LocalFilesystemStorageAdapter(tmp_path / "online")
+    expected_path = tmp_path / "expected.json"
+    old, new = tmp_path / "online" / "d", tmp_path / "dim_state.parquet"
+    key = publish.field_names(publish.key_fields("dim_state"))
+    pq.write_table(
+        pa.table({"old_id": ["a", "b"], "Year": [2024, 2024], "ballots": [10, 20]}),
+        old,
+    )
+    pq.write_table(
+        pa.table(
+            {name: ["1", "2"] for name in key}
+            | {"old_id": ["a", None], "Year": [2024, 2024], "ballots": [10, 20]}
+        ),
+        new,
+    )
+    expected_path.write_text("{}", encoding="utf-8")
+    err = publish.unexpected_changes(
+        storage,
+        {"dim_state": [{"remote_key": "d"}]},
+        [new],
+        {"dim_state": ["old_id"]},
+        expected_path=expected_path,
+    )
+    assert any("unfiltered group changes" in line for line in err)
+
+    accepted = {
+        "dim_state": {
+            "base": table_sha256(old),
+            "file": table_sha256(new),
+            "accept": [
+                {
+                    "rule": "IMPACT-DATA-BLANK",
+                    "column": "old_id",
+                    "group": {"Year": 2024},
+                    "reason": "PK migration intentionally makes old_id nullable.",
+                },
+                {
+                    "rule": "IMPACT-DATA-KEY-LOST",
+                    "group": {"Year": 2024},
+                    "reason": "Null old_id row moved to new primary key.",
+                },
+                {
+                    "rule": "IMPACT-DATA-ROWS",
+                    "group": {"Year": 2024},
+                    "reason": "Filtered old-key comparison drops the null old_id row.",
+                },
+                {
+                    "rule": "IMPACT-DATA-SHIFT",
+                    "column": "ballots",
+                    "group": {"Year": 2024},
+                    "reason": "Filtered old-key comparison excludes the null old_id row.",
+                },
+            ],
+        }
+    }
+    expected_path.write_text(json.dumps(accepted), encoding="utf-8")
+    assert (
+        publish.unexpected_changes(
+            storage,
+            {"dim_state": [{"remote_key": "d"}]},
+            [new],
+            {"dim_state": ["old_id"]},
+            expected_path=expected_path,
+        )
+        == []
+    )

@@ -237,7 +237,7 @@ def test_only_the_canonical_jurisdiction_id_is_a_unique_target():
     links = [
         r for r in descriptor["relationships"] if r["target"]["dataset"] == "dim-vcu-jurisdiction"
     ]
-    assert len(links) == 5
+    assert len(links) == 4
     [canonical] = [r for r in links if r["cardinality"] == "many_to_one"]
     assert canonical["source"] == catalog_links.column_of("eavs-geo-bridge", "canonical_geo_id")
     assert canonical["target"]["paths"] == canonical["source"]["paths"]
@@ -249,7 +249,6 @@ def test_only_the_canonical_jurisdiction_id_is_a_unique_target():
     } == {
         "timeseries",
         "eavs-geo-bridge",
-        "transparency-scorecard-jurisdiction",
         "verified-voting-2024",
     }
 
