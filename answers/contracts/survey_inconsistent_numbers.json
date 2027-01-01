@@ -82,11 +82,8 @@
           "name": "filed_number",
           "logicalType": "number",
           "physicalType": "Float64",
-          "description": "The number as the survey has it.",
-          "required": true,
-          "logicalTypeOptions": {
-            "minimum": 0
-          }
+          "description": "The number as the survey has it, including real negative filed numbers (not federal missing-value codes).",
+          "required": true
         },
         {
           "name": "number",
@@ -147,6 +144,13 @@
           "query": "SELECT COUNT(*) FROM ${object} WHERE (reason = 'official_count') <> (number IS NOT NULL)",
           "mustBe": 0,
           "description": "Where the state's own count takes a number's place, it is there."
+        },
+        {
+          "id": "filed_number_not_sentinel",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE filed_number IN (-66, -77, -88, -99, -99999)",
+          "mustBe": 0,
+          "description": "Federal missing-value codes (-66, -77, -88, -99, -99999) stay excluded; only real filed numbers (including negative counts) appear here."
         }
       ]
     }

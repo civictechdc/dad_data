@@ -660,6 +660,10 @@
   "survey_inconsistent_numbers.official_count_is_shown": [
     {"row": {"reason": "official_count", "number": 1200.0}, "wrong": {"reason": "conflicts", "number": null}}
   ],
+  "survey_inconsistent_numbers.filed_number_not_sentinel": [
+    {"row": {"filed_number": -408.0}, "wrong": {"filed_number": -99.0}},
+    {"row": {"filed_number": 0.0}, "wrong": {"filed_number": -88.0}}
+  ],
   "survey_unanswered_numbers.known_reasons": [
     {"row": {"reason": "whole_state", "filed_number": 0.0}, "wrong": {"reason": "typing_mistake"}},
     {"row": {"reason": "above_total", "filed_number": 12.0}, "wrong": {"reason": "other_numbers"}}
