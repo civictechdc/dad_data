@@ -314,3 +314,86 @@ test('non-general 2026_primary totals are ignored and Washoe County NV remains c
   assert.match(shown.note!, /We hide some counts for Washoe County, Nevada/);
   assert.match(shown.note!, /The file of Washoe County, Nevada doesn’t say how many were rejected\./);
 });
+
+test('blank or duplicate mail_channel rows fail closed as Inconsistent even with counts_fit: true', async () => {
+  const georgia = COUNTIES.filter((r) => r.State_Abbr === 'GA');
+  const california = COUNTIES.filter((r) => r.State_Abbr === 'CA');
+
+  // Blank mail_channel as sole stateTotals row on hidden state.
+  const blankOnly = await panel(georgia, [total('GA', '', 10_000, 200, '2026_general', { counts_fit: true })]);
+  assert.deepEqual(cells(blankOnly), [
+    ['Georgia', 'Inconsistent', 'Inconsistent', 'Inconsistent', 'Mail incl. military/overseas; drop box separated'],
+  ]);
+  assert.match(blankOnly.note!, /Some counts for Georgia conflict/);
+  assert.doesNotMatch(blankOnly.note!, /We hide some counts/);
+
+  // Null mail_channel alongside a valid sibling channel still fails closed.
+  const nullWithSibling = await panel(georgia, [
+    total('GA', 'domestic_mail', 10_000, 200),
+    { ...total('GA', 'uocava_mail', 1000, 80), mail_channel: null },
+  ]);
+  assert.deepEqual(cells(nullWithSibling), [
+    ['Georgia', 'Inconsistent', 'Inconsistent', 'Inconsistent', 'Mail incl. military/overseas; drop box separated'],
+  ]);
+
+  // Blank mail_channel on a non-hidden state fails closed.
+  const blankNonHidden = await panel(california, [total('CA', '', 30_000, 300)]);
+  assert.deepEqual(cells(blankNonHidden), [
+    ['California', 'Inconsistent', 'Inconsistent', 'Inconsistent', 'Mail and drop box combined'],
+  ]);
+
+  // Duplicate mail_channel fails closed for that channel (and non-split state when only duplicate exists).
+  const dupSplit = await panel(georgia, [
+    total('GA', 'domestic_mail', 10_000, 200),
+    total('GA', 'uocava_mail', 1000, 80),
+    total('GA', 'uocava_mail', 1050, 85),
+  ]);
+  assert.deepEqual(cells(dupSplit), [
+    ['Georgia (without military and overseas)', '10,000', '200', '2.00%', 'Mail only (drop box separated)'],
+    ['Georgia (military and overseas)', 'Inconsistent', 'Inconsistent', 'Inconsistent', 'Military and overseas only'],
+  ]);
+  assert.match(dupSplit.note!, /Some counts for Georgia \(military and overseas\) conflict/);
+});
+
+test('split channel with pa_dos_mail_summary null/null keeps Hidden return and Not given rejections', async () => {
+  const splitPa = [
+    county('PA', '42001', 'domestic_mail', 500, 20),
+    county('PA', '42003', 'domestic_mail', null, null),
+    county('PA', '42001', 'uocava_mail', null, null, {
+      source_granularity: 'county_admin_aggregate',
+      source_dataset_id: 'pa_dos_mail_summary',
+      stage_7_counted: null,
+    }),
+    county('PA', '42003', 'uocava_mail', null, null, {
+      source_granularity: 'county_admin_aggregate',
+      source_dataset_id: 'pa_dos_mail_summary',
+      stage_7_counted: null,
+    }),
+  ];
+  const shown = await panel(splitPa, [
+    total('PA', 'domestic_mail', 50_000, 500),
+    total('PA', 'uocava_mail', null, null),
+  ]);
+  assert.deepEqual(cells(shown), [
+    ['Pennsylvania (without military and overseas)', '50,000', '500', '1.00%', 'Mail only (drop box separated)'],
+    ['Pennsylvania (military and overseas)', 'Hidden', 'Not given', 'Not given', 'Military and overseas only'],
+  ]);
+  assert.match(shown.note!, /We hide some counts for Pennsylvania \(military and overseas\)/);
+  assert.match(shown.note!, /The file of Pennsylvania \(military and overseas\) doesn’t say how many were rejected\./);
+});
+
+test('split channel unexplainedZeroRejected renders Not given instead of 0.00%', async () => {
+  const georgia = COUNTIES.filter((r) => r.State_Abbr === 'GA');
+  const shown = await panel(georgia, [
+    total('GA', 'domestic_mail', 10_000, 0, '2026_general', { ballots_counted: 9_500 }),
+    total('GA', 'uocava_mail', 1000, 80, '2026_general', { ballots_counted: 920 }),
+  ]);
+  assert.deepEqual(cells(shown), [
+    ['Georgia (military and overseas)', '1,000', '80', '8.00%', 'Military and overseas only'],
+    ['Georgia (without military and overseas)', '10,000', 'Not given', 'Not given', 'Mail only (drop box separated)'],
+  ]);
+  assert.match(
+    shown.note!,
+    /The file of Georgia \(without military and overseas\) doesn’t say how many were rejected\. 500 of the returned ballots there weren’t counted\./,
+  );
+});

@@ -143,7 +143,10 @@ const returnedBlankIsHidden = (r: Row) =>
  * if `returned` is present on a row, a blank `rejected` count was not hidden with it.
  */
 const rejectedBlankIsHidden = (r: Row, returned: number | null) =>
-  isPanelHidden(r) && !NO_REJECTED_COUNT_DATASETS.has(str(r.source_dataset_id)) && returned === null;
+  isPanelHidden(r) &&
+  !NO_REJECTED_COUNT_DATASETS.has(str(r.source_dataset_id)) &&
+  !str(r.source_dataset_id).startsWith('pa_dos_mail_summary') &&
+  returned === null;
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const HIDDEN_GROUP_LABEL = 'Small groups, put together';
@@ -424,7 +427,7 @@ export async function darkGoldMailPanels(
       for (const t of own) {
         const ch = str(t.mail_channel);
         if (!ch) {
-          if (isBadStateTotal(t)) blankChannelBad = true;
+          blankChannelBad = true;
           continue;
         }
         if (ownByChannel.has(ch)) duplicateChannel.add(ch);
@@ -471,8 +474,7 @@ export async function darkGoldMailPanels(
         const hiddenReturned = returned === null && ((ch?.hiddenReturned ?? true) || !(ch?.missingReturned ?? false));
         const missingRejected = rejected === null && (ch?.missingRejected ?? false);
         const hiddenRejected =
-          rejected === null &&
-          ((ch?.hiddenRejected ?? false) || (returned === null && (ch?.hiddenReturned ?? false)) || !(ch?.missingRejected ?? false));
+          rejected === null && ((ch?.hiddenRejected ?? false) || !(ch?.missingRejected ?? false));
         return {
           ...s,
           kind,
