@@ -9,7 +9,7 @@
 
 This pod checks 38 survey tables with `survey.yml` and publishes the R2 catalog with `publish.py` (`634L`), `publish_gates.py` (`188L`), `publish_catalog.py` (`511L`), `publish_changes.py` (`209L`), and `catalog_links.py` (`349L`).
 `publish.py` merges `out/answers/` into the live catalog (carrying over tables built elsewhere, e.g., survey tables), writes content-addressed immutable objects so older releases never break, verifies Parquet schema parity + HTTP readback, and swaps `ddk-catalogs/eavs-clc/current.json` atomically.
-By default, `uv run python publish.py` rehearses the full release locally into `out/rehearsal` without touching live storage; `--publish` and `--restore ID` require R2 credentials.
+By default, `uv run python publish.py` rehearses the full release locally into `out/rehearsal` without touching live storage. Then `npm --prefix site run test:release` runs the site's live tests on it (`site/src/server/rehearsal.ts`). `--publish` and `--restore ID` require R2 credentials.
 Both rehearsal and `--publish` stop for missing/stale `finished.json`, non-empty `wrong_rows`, unchecked replacement survey inputs (`survey_inputs_digest`), unaccepted value diffs vs. live (`expected_changes.json`), a table that no link reaches (`unlinked_tables`), or a disparity file that fails disclosure checks.
 DocSpec and the site build both read the corrections and evidence in `answers/assets/**`, and `catalog.json` (`483L`) now coordinates `4` federated peer catalogs (`spicyentities`, `refspec`, `spicygov`, `congressional-tech`).
 

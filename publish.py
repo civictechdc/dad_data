@@ -628,6 +628,7 @@ def main() -> None:
         restore(storage, before)
         storage._resolve(POINTER).write_bytes(new)
         print(f"Rehearsal only. Nothing online changed; the release is in {rehearsal}.")
+        print("Test the website with it before you publish: npm --prefix site run test:release")
 
 
 if __name__ == "__main__":
