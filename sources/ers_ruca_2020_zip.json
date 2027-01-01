@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "Classifies U.S. ZIP codes by population density, urbanization, and daily commuting ties, from 1 for a metropolitan core to 10 for a rural area.",
-    "limitations": "Covers 41,146 ZIP codes across the 50 states, D.C., and five territories, including both geographic ZIP code areas and post office or large-volume customer codes. Based on 2020 census commuting flows."
+    "limitations": "Covers 41,146 ZIP codes across the 50 states, D.C., and five territories, including both geographic ZIP code areas and post office or large-volume customer codes. Commercial ZIP code boundaries do not match Census ZIP code tabulation areas one-to-one and include synthetic 000xx placeholder codes for remote forests, refuges, and unpopulated land that are not USPS delivery ZIP codes. Based on 2020 census commuting flows."
   },
   "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.ers.usda.gov/data-products/rural-urban-commuting-area-codes"}],
   "servers": [
@@ -25,7 +25,7 @@
         {"id": "secondary_matches_primary", "description": "Every secondary commuting code belongs to its row's primary commuting group.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT zip5, primary_ruca, secondary_ruca FROM ${object} WHERE CAST(floor(secondary_ruca) AS BIGINT) <> primary_ruca) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}
       ],
       "properties": [
-        {"name": "zip5", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{5}$"}, "physicalType": "Utf8", "description": "The five-digit ZIP code, with leading zeros kept.", "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "lpad(raw.zipcode, 5, '0')"},
+        {"name": "zip5", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{5}$"}, "physicalType": "Utf8", "description": "The five-digit ZIP code, with leading zeros kept.", "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "CASE WHEN length(raw.zipcode) <= 5 THEN lpad(raw.zipcode, 5, '0') ELSE raw.zipcode END"},
         {"name": "state_abbr", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[A-Z]{2}$"}, "physicalType": "Utf8", "description": "The two-letter postal code of the state or territory.", "required": true, "transformLogic": "raw.state"},
         {"name": "zip_code_type", "logicalType": "string", "physicalType": "Utf8", "description": "Whether the ZIP code covers a geographic area or only a post office or large-volume customer.", "required": true, "transformLogic": "raw.zipcodetype"},
         {"name": "post_office_name", "logicalType": "string", "physicalType": "Utf8", "description": "The post office or area name listed for the ZIP code.", "required": true, "transformLogic": "raw.poname"},

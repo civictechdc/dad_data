@@ -398,7 +398,7 @@
     "row_meaning": "One ZIP code area.",
     "limitations": [
       "Covers the 50 states and D.C. only, not U.S. territories.",
-      "ZIP code areas come from third-party postal boundaries and do not match Census ZIP code areas one-to-one.",
+      "Commercial ZIP code areas do not match Census ZIP code areas one-to-one and include synthetic 000xx placeholder codes for forests, wildlife refuges and unpopulated land that are not Postal Service delivery ZIP codes.",
       "Two ZIP codes with no population grid points inside their borders have empty area and density values."
     ],
     "publishers": [
@@ -411,6 +411,7 @@
     "row_meaning": "One ZIP code.",
     "limitations": [
       "Includes both geographic ZIP code areas and post office or large-volume customer codes.",
+      "Commercial ZIP code areas do not match Census ZIP code areas one-to-one and include synthetic 000xx placeholder codes for forests, wildlife refuges and unpopulated land that are not Postal Service delivery ZIP codes.",
       "Commuting groups reflect 2020 census patterns and postal ZIP boundaries can change over time."
     ],
     "publishers": [
