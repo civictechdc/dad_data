@@ -603,3 +603,21 @@ def test_external_neighbor_rejects_drifting_step_changes_and_catches_drifting_co
              WHEN o = 3 AND y = 2020 THEN 10100
              ELSE 10000 END AS regist_tot""")
     assert [row[:3] for row in interior] == [("3-2016", "regist_tot", 5000)]
+
+
+def test_a_list_without_the_inactive_voters_is_not_compared() -> None:
+    """Counting active voters only is another way of counting, not a mistake in the list, the new or the removed."""
+    half = "CASE WHEN o = 3 AND y = 2014 THEN 5000 ELSE 10000 END AS regist_tot"
+
+    def count(question: str, number: int) -> str:
+        return f"SELECT '3-2014', 2014, 'AL', 'code 3', 'office 3', 'place 3', '{question}', {number}.0"
+
+    def with_counts(active: int, inactive: int) -> list[tuple]:
+        counts = f"{count('regist_actv', active)} UNION ALL {count('regist_inctv', inactive)}"
+        return [row[:3] for row in named(half, extra_sql=counts)]
+
+    odd = [("3-2014", "regist_tot", 5000)]
+    assert with_counts(5000, 5000) == []
+    # Hardly any inactive voters, or a total that isn't the active voters: then the list itself is odd.
+    assert with_counts(5000, 40) == odd
+    assert with_counts(4000, 1000) == odd

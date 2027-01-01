@@ -8,7 +8,11 @@ WITH office_lists AS (
   SELECT l.eavs_row_id, l."Year", l."State_Abbr", l.office_code, l.place_id, l.place_name, l.number AS voters,
          count(*) OVER (PARTITION BY l."State_Abbr", l.office_code, l."Year") AS office_year_rows
   FROM usable_numbers l
+  LEFT JOIN usable_numbers active ON active.eavs_row_id = l.eavs_row_id AND active.question = 'regist_actv'
+  LEFT JOIN usable_numbers inactive ON inactive.eavs_row_id = l.eavs_row_id AND inactive.question = 'regist_inctv'
   WHERE l.question = 'regist_tot' AND upper(coalesce(trim(l.office_code), '')) NOT IN ('', 'NA')
+    -- A total that leaves out the inactive voters whom the office counts apart can't be compared with lists that have them.
+    AND NOT (l.number = coalesce(active.number, -1) AND coalesce(inactive.number, 0) > 0.01 * l.number)
 ), lists AS (
   SELECT l.eavs_row_id, l."Year", l."State_Abbr", l.office_code, l.place_id, l.place_name, l.voters,
          joined.number AS joined, gone.number AS gone,
