@@ -13,8 +13,8 @@ from r2_silver_intake.intake.pii_policy import is_path_hard_blocked
 
 _BAD_ESCAPE = re.compile(r"%(?![0-9a-fA-F]{2})")
 _URL_SCHEME_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*://")
-_EMBEDDED_BUCKET_URI_RE = re.compile(r"(?:^|/)\s*((?:r2|s3)://)", re.IGNORECASE)
-_EMBEDDED_FILE_URI_RE = re.compile(r"(?:^|/)\s*file://", re.IGNORECASE)
+_EMBEDDED_BUCKET_URI_RE = re.compile(r"(?:^|[^a-zA-Z0-9+.-])((?:r2|s3)://)", re.IGNORECASE)
+_EMBEDDED_FILE_URI_RE = re.compile(r"(?:^|[^a-zA-Z0-9+.-])file://", re.IGNORECASE)
 _LEADING_PREFIX_RE = re.compile(r"^(?:[\s/]+|\.(?:/+|$))+")
 _ARCHIVE_MEMBER_DELIM_RE = re.compile(r"::|!/")
 _BUCKET_SCHEMES: tuple[str, ...] = ("r2://", "s3://")
@@ -261,19 +261,19 @@ def _strip_bucket_prefix(segment: str) -> str:
 
 
 def extract_embedded_bucket_uris(value: str) -> tuple[str, ...]:
-    """Extract every ``r2://...`` or ``s3://...`` suffix at a segment start or ``/`` boundary."""
+    """Extract every ``r2://...`` or ``s3://...`` suffix at a segment start or scheme boundary."""
     found: list[str] = []
-    for segment in _ARCHIVE_MEMBER_DELIM_RE.split(decode_source(value)):
-        cleaned = segment.replace("\\", "/").strip()
+    for segment in _ARCHIVE_MEMBER_DELIM_RE.split(decode_source(value).replace("\\", "/")):
+        cleaned = segment.strip()
         for match in _EMBEDDED_BUCKET_URI_RE.finditer(cleaned):
             found.append(cleaned[match.start(1) :])
     return tuple(dict.fromkeys(found))
 
 
 def _has_embedded_file_uri(value: str) -> bool:
-    """Return True if ``value`` contains a ``file://`` URI at a segment start or ``/`` boundary."""
-    for segment in _ARCHIVE_MEMBER_DELIM_RE.split(decode_source(value)):
-        cleaned = segment.replace("\\", "/").strip()
+    """Return True if ``value`` contains a ``file://`` URI at a segment start or scheme boundary."""
+    for segment in _ARCHIVE_MEMBER_DELIM_RE.split(decode_source(value).replace("\\", "/")):
+        cleaned = segment.strip()
         if _EMBEDDED_FILE_URI_RE.search(cleaned):
             return True
     return False
@@ -287,8 +287,8 @@ def has_bucket_uri_scheme(value: str) -> bool:
 def canonical_source_key(value: str) -> str:
     """Resolve each archive member separately so '..' cannot escape an archive or bucket."""
     parts = []
-    for segment in _ARCHIVE_MEMBER_DELIM_RE.split(decode_source(value)):
-        segment = segment.replace("\\", "/").strip()
+    for segment in _ARCHIVE_MEMBER_DELIM_RE.split(decode_source(value).replace("\\", "/")):
+        segment = segment.strip()
         if _has_embedded_file_uri(segment):
             raise InvalidSourceKey("Embedded file:// URI cannot be canonicalized as an object key")
         stripped = _LEADING_PREFIX_RE.sub("", segment)
@@ -305,6 +305,22 @@ def canonical_source_key(value: str) -> str:
             raise InvalidSourceKey("Empty source or path outside source root")
         parts.append(path)
     return "::".join(parts)
+
+
+def _parse_param_pairs(text: str, *, decode: bool) -> list[tuple[str, str]]:
+    """Parse both ``&``- and ``;``-delimited query/fragment key-value parameters."""
+    if not text:
+        return []
+    variants = (text, text.replace(";", "&")) if ";" in text else (text,)
+    pairs: list[tuple[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for variant in variants:
+        for raw_k, raw_v in parse_qsl(variant, keep_blank_values=True):
+            pair = (decode_source(raw_k), decode_source(raw_v)) if decode else (raw_k, raw_v)
+            if pair not in seen:
+                seen.add(pair)
+                pairs.append(pair)
+    return pairs
 
 
 def inspect_non_bucket_url(value: str, *, _depth: int = 0) -> ParsedSourceUrl | None:
@@ -324,18 +340,15 @@ def inspect_non_bucket_url(value: str, *, _depth: int = 0) -> ParsedSourceUrl | 
         else (hostname or canonical_path)
     )
 
-    # Parse query strings both before and after full decoding so %26/%3D and %3F are all captured.
+    # Parse query strings both before and after full decoding so %26/%3D/%3B and %3F are captured.
     raw_norm = unicodedata.normalize("NFKC", value).replace("\\", "/").strip()
     raw_parsed = urlsplit(raw_norm)
     query_pairs: list[tuple[str, str]] = []
     seen_pairs: set[tuple[str, str]] = set()
-    for qk, qv in parse_qsl(raw_parsed.query, keep_blank_values=True):
-        pair = (decode_source(qk), decode_source(qv))
-        if pair not in seen_pairs:
-            seen_pairs.add(pair)
-            query_pairs.append(pair)
-    for qk, qv in parse_qsl(parsed.query, keep_blank_values=True):
-        pair = (qk, qv)
+    for pair in (
+        *_parse_param_pairs(raw_parsed.query, decode=True),
+        *_parse_param_pairs(parsed.query, decode=False),
+    ):
         if pair not in seen_pairs:
             seen_pairs.add(pair)
             query_pairs.append(pair)
@@ -384,11 +397,10 @@ def inspect_non_bucket_url(value: str, *, _depth: int = 0) -> ParsedSourceUrl | 
     if parsed.fragment:
         fragment_tokens.append(parsed.fragment)
     for frag_text, needs_decode in ((raw_parsed.fragment, True), (parsed.fragment, False)):
-        if not frag_text or "=" not in frag_text:
+        if not frag_text or not any(sep in frag_text for sep in ("=", ";", "&")):
             continue
-        for fk, fv in parse_qsl(frag_text, keep_blank_values=True):
-            pair = (decode_source(fk), decode_source(fv)) if needs_decode else (fk, fv)
-            fragment_tokens.extend(pair)
+        for fk, fv in _parse_param_pairs(frag_text, decode=needs_decode):
+            fragment_tokens.extend((fk, fv))
 
     inspect_tokens = (*(item for pair in query_pairs for item in pair), *fragment_tokens)
     for token in inspect_tokens:

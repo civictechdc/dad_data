@@ -39,6 +39,7 @@ from r2_silver_intake.cli._source_keys import (
     RING1_PERMANENT_RAW_PREFIXES,
     InvalidSourceKey,
     canonical_source_key,
+    extract_embedded_bucket_uris,
     fold_security_text,
     inspect_non_bucket_url,
     matches_ring1_prefix,
@@ -293,8 +294,20 @@ def classify_raw_object_disposition(
         if url_disp is not None:
             return url_disp
         norm = canonical_source_key(r2_key)
+        embedded_buckets = extract_embedded_bucket_uris(r2_key)
     except InvalidSourceKey:
         return RawDisposition(r2_key, "quarantine_unreviewed", "invalid_source_key", False)
+    for emb_uri in embedded_buckets:
+        if (emb_norm := canonical_source_key(emb_uri)) != norm:
+            emb_disp = classify_raw_object_disposition(
+                emb_norm,
+                pii_markers=pii_markers,
+                entry_metadata=entry_metadata,
+                report_metadata=report_metadata,
+                allow_hard_blocked_path=False,
+            )
+            if not emb_disp.allow_public_silver:
+                return emb_disp
     base_norm = strip_part_suffix(norm)
     norm_lower = fold_security_text(norm)
     base_lower = fold_security_text(base_norm)

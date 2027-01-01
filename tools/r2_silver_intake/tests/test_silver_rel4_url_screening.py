@@ -25,6 +25,7 @@ from r2_silver_intake.cli._source_keys import (
     extract_raw_subpaths,
     inspect_non_bucket_url,
 )
+from r2_silver_intake.cli.raw_disposition_taxonomy import classify_raw_object_disposition
 from r2_silver_intake.intake.pii_policy import PRIVATE_RESTRICTED_LICENSE
 
 
@@ -487,3 +488,167 @@ def test_r5_legitimate_bucket_uri_produces_no_duplicate_keys() -> None:
     assert referenced_keys_with_origin(
         {"raw_r2_keys": ["r2://dad-spicygov-raw/raw/tx/counts.csv"]}
     ) == {"raw/tx/counts.csv": True}
+
+
+def test_r6_b1_semicolon_joined_remapped_from_r2_key_screens_every_segment(
+    tmp_path: Path,
+) -> None:
+    """R6 Blocker 1: '; '-joined multi-key remapped_from_r2_key screens every segment."""
+    schema_path = _write_schema(
+        tmp_path / "schema_catalog.parquet",
+        [
+            {"r2_key": "raw/tx/counts.csv", "license_class": "public_domain_state"},
+            {"r2_key": "raw/tx/other.csv", "license_class": "public_domain_state"},
+            {"r2_key": "catalog_private.csv", "license_class": PRIVATE_RESTRICTED_LICENSE},
+        ],
+    )
+    lookup = catalog_by_key(pd.read_parquet(schema_path).to_dict("records"))
+
+    # Clean multi-key remap passes and does not break truncated-receipt verification.
+    upstream_ok: set[str] = set()
+    assert (
+        carry_forward_denial(
+            {
+                "raw_r2_keys": ["raw/tx/counts.csv", "raw/tx/other.csv"],
+                "remapped_from_r2_key": "raw/tx/counts.csv; raw/tx/other.csv",
+            },
+            None,
+            None,
+            source_catalog=lookup,
+            upstream=upstream_ok,
+        )
+        is None
+    )
+
+    # Ring-1 or restricted second segment fails closed.
+    assert (
+        carry_forward_denial(
+            {
+                "raw_r2_keys": ["raw/tx/counts.csv"],
+                "remapped_from_r2_key": (
+                    "raw/tx/counts.csv; raw/fetched-tier-bc/pa_voter_file/r.csv"
+                ),
+            },
+            None,
+            None,
+            source_catalog=lookup,
+        )
+        == "ring1_enclave_permanent"
+    )
+    assert (
+        carry_forward_denial(
+            {
+                "raw_r2_keys": ["raw/tx/counts.csv"],
+                "remapped_from_r2_key": (
+                    "raw/tx/counts.csv; prefix/r2://dad-spicygov-raw/catalog_private.csv"
+                ),
+            },
+            None,
+            None,
+            source_catalog=lookup,
+        )
+        == "restricted_license"
+    )
+    # Blank segment after semicolon fails closed.
+    assert (
+        carry_forward_denial(
+            {
+                "raw_r2_keys": ["raw/tx/counts.csv"],
+                "remapped_from_r2_key": "raw/tx/counts.csv; ",
+            },
+            None,
+            None,
+            source_catalog=lookup,
+        )
+        == "quarantine_unreviewed"
+    )
+    # Transitive silver/v1/ reference inside second remap segment is tracked in upstream.
+    upstream_silver: set[str] = set()
+    assert (
+        carry_forward_denial(
+            {
+                "raw_r2_keys": ["raw/tx/counts.csv"],
+                "remapped_from_r2_key": (
+                    "raw/tx/counts.csv; silver/v1/tabular/upstream_bad.parquet"
+                ),
+            },
+            None,
+            None,
+            source_catalog=lookup,
+            upstream=upstream_silver,
+        )
+        is None
+    )
+    assert upstream_silver == {"silver/v1/tabular/upstream_bad.parquet"}
+
+
+def test_r6_b2_backslash_archive_delimiter_normalized_before_split(tmp_path: Path) -> None:
+    """R6 Blocker 2: '!\\' archive delimiters split identically to '!/' and reject escapes."""
+    assert canonical_source_key(r"bare.zip!\catalog_private.csv") == "bare.zip::catalog_private.csv"
+    with pytest.raises(InvalidSourceKey):
+        canonical_source_key(r"bare.zip!\..\raw\tx\counts.csv")
+
+    schema_path = _write_schema(
+        tmp_path / "schema_catalog.parquet",
+        [
+            {
+                "r2_key": "companions-cache/eavs_big_harvests/w1_ces/ces_cumulative.parquet",
+                "license_class": "open_public_gov",
+            },
+            {"r2_key": "catalog_private.csv", "license_class": PRIVATE_RESTRICTED_LICENSE},
+        ],
+    )
+    lookup = catalog_by_key(pd.read_parquet(schema_path).to_dict("records"))
+    entry = _pre_entry(
+        "companions-cache/eavs_big_harvests/w1_ces/ces_cumulative.parquet",
+        license_class="open_public_gov",
+        raw_r2_keys=[r"bare.zip!\catalog_private.csv"],
+    )
+    assert pre_normalized_entry_denial(entry, schema_lookup=lookup) == "restricted_license"
+    assert public_raw_denial(r"bare.zip!\..\raw\tx\counts.csv", source_catalog=lookup) == (
+        "quarantine_unreviewed"
+    )
+
+
+@pytest.mark.parametrize(
+    ("bad_url", "expected_reason"),
+    [
+        # R6 Blocker 3: ';' query/fragment separators & RFC 3986 scheme boundaries
+        ("https://proxy.example/fetch?a=1;key=catalog_private.csv", "restricted_license"),
+        ("https://proxy.example/fetch?x=1&a=2;key=catalog_private.csv", "restricted_license"),
+        ("https://proxy.example/fetch#a=1;src=file:///etc/passwd", "quarantine_unreviewed"),
+        ("https://proxy.example/fetch#a=1;catalog_private.csv", "restricted_license"),
+        (
+            "https://proxy.example/fetch?x=a:r2://other-bucket/unreviewed_root.csv",
+            "unreviewed_license",
+        ),
+        ("https://proxy.example/fetch?x=a:file:///etc/passwd", "quarantine_unreviewed"),
+    ],
+)
+def test_r6_b3_semicolon_params_and_rfc3986_scheme_boundaries_fail_closed(
+    tmp_path: Path, bad_url: str, expected_reason: str
+) -> None:
+    """R6 Blocker 3: ';' delimited params and RFC 3986 scheme boundaries fail closed."""
+    key = "companions-cache/eavs_big_harvests/w1_ces/ces_cumulative.parquet"
+    schema_path = _write_schema(
+        tmp_path / "schema_catalog.parquet",
+        [
+            {"r2_key": key, "license_class": "open_public_gov"},
+            {"r2_key": "catalog_private.csv", "license_class": PRIVATE_RESTRICTED_LICENSE},
+        ],
+    )
+    lookup = catalog_by_key(pd.read_parquet(schema_path).to_dict("records"))
+    entry = _pre_entry(
+        key,
+        license_class="open_public_gov",
+        raw_r2_keys=["cumulative_2006-2025.feather"],
+        source_urls=[bad_url],
+    )
+    assert pre_normalized_entry_denial(entry, schema_lookup=lookup) == expected_reason
+
+
+def test_r6_raw_disposition_screens_embedded_bucket_uris() -> None:
+    """R6 alignment: classify_raw_object_disposition blocks embedded Ring-1 bucket URIs."""
+    disp = classify_raw_object_disposition("a/b/../../r2://d6_voter_panel/report.csv")
+    assert disp.disposition == "ring1_enclave_permanent"
+    assert disp.allow_public_silver is False

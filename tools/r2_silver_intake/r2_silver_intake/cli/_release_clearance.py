@@ -26,6 +26,7 @@ from r2_silver_intake.cli._source_keys import (
     extract_silver_v1_keys,
     fold_security_text,
     inspect_non_bucket_url,
+    is_non_bucket_url,
     is_silver_namespace_key,
     source_id,
     text_contains_silver_private,
@@ -130,9 +131,20 @@ def carry_forward_denial(
         for record in records:
             if record and (remap := record.get("remapped_from_r2_key")):
                 remap_str = str(remap)
-                keys.add(canonical_source_key(remap_str))
-                for emb_uri in extract_embedded_bucket_uris(remap_str):
-                    paths.add(canonical_source_key(emb_uri))
+                remap_parts = (
+                    [p.strip() for p in remap_str.split(";")]
+                    if ";" in remap_str
+                    else [remap_str.strip()]
+                )
+                if any(not p for p in remap_parts):
+                    return "quarantine_unreviewed"
+                for remap_part in remap_parts:
+                    if is_non_bucket_url(remap_part):
+                        urls.add(remap_part)
+                        continue
+                    keys.add(canonical_source_key(remap_part))
+                    for emb_uri in extract_embedded_bucket_uris(remap_part):
+                        paths.add(canonical_source_key(emb_uri))
         full: set[str] = set()
         if receipt:
             for raw_k in receipt["raw_r2_keys_full"]:
