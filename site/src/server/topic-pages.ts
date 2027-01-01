@@ -37,6 +37,7 @@ import { loadCorrections, loadParquetTable } from './sources.js';
 import { countOf, countStates, joinWords, perHundred, yearSpan } from './narrative.js';
 import { buildStateReportingSummary } from './reporting.js';
 import { registryAdaLimitation, registrySources } from './registry-context.js';
+import { earlierGapYears, howRoughTheGapIs } from './survey-estimates.js';
 import { motorVehiclePanels, reportingTrendPanels } from './survey-series.js';
 import { buildPage, buildQuestionOverviews, nationalTotals, provisionalKpi, provisionalSentence, questionPageSpec, type Kpis, type PageConfig, type PageSpec } from './question-pages.js';
 import { ELECTION_RESULTS_TOPIC, SHOW_ELECTION_RESULTS, SHOW_LIVE_WAIT_TIMES, TOPIC_BY_SLUG, TOPIC_COMPANION_TABLES, TOPICS } from './topics.js';
@@ -178,7 +179,7 @@ const CONFIGS: Record<string, PageConfig> = {
       'We average four years of spending, because buying new machines makes one year look high. We use only budgets that cover elections alone.',
   },
   'equal-access': {
-    tileMeasure: 'disability_turnout_gap',
+    tileMeasure: null,
     measureKeys: ['disability_turnout_gap'],
     lawPattern: /^(ballot_return_assistance|curbside|language|disab)/i,
     courtPattern: /disab|language|tribal|native|reservation|section 203|\bada\b/i,
@@ -554,7 +555,7 @@ async function newTopicSpec(
         ...base,
         intro:
           typical !== null
-            ? `In ${t.yr}, turnout was lower for people with disabilities in ${lower} of the ${gaps.length} states we can compare, counting D.C. In the typical state, the gap was ${formatMeasureValue(typical, 'points')}.`
+            ? `In ${t.yr}, turnout was lower for people with disabilities in ${lower} of the ${gaps.length} states with a number, counting D.C. In the typical state, the gap was ${formatMeasureValue(typical, 'points')}. ${howRoughTheGapIs(store, t.yr)}`.trim()
             : 'See where some groups of voters had a harder time than others.',
         kpis: [
           {
@@ -840,28 +841,31 @@ async function panelsFor(
       return [...reportingTrendPanels(store), ...(await darkGoldDreOfficePanel(store, 'records'))];
 
     case 'equal-access': {
-      const gaps = stateValues(store, 'disability_turnout_gap').slice(0, MAX_ROWS);
+      const gaps = stateValues(store, 'disability_turnout_gap').sort((a, b) => a.name.localeCompare(b.name));
+      const priorYear = earlierGapYears(store, t.yr).at(-1);
       const languages = groupSum(store.languageHelp, (r) => str(r.LANGUAGE), () => 1).slice(0, MAX_ROWS);
       const tribal = groupSum(t.counties.filter((c) => c.hasTribalLand), (c) => c.stateAbbr, () => 1).slice(0, MAX_ROWS);
       return [
         {
           id: 'disability-gap',
-          eyebrow: `Census voting survey, ${t.yr}`,
-          heading: 'Where is the turnout gap widest?',
-          text: 'How much lower turnout was for people with disabilities than for people without one.',
+          eyebrow: `Census voting survey, ${priorYear ? `${priorYear} and ${t.yr}` : t.yr}`,
+          heading: 'Turnout by disability, state by state',
+          text: 'Estimated turnout for people with and without a disability, listed alphabetically rather than ranked.',
           table: {
-            columns: ['State', 'With a disability', 'Without one', 'Gap'],
+            columns: ['State', 'With a disability', 'Without one', priorYear ? `${t.yr} gap` : 'Gap', ...(priorYear ? [`${priorYear} gap`] : [])],
             rows: gaps.map((s) => {
               const d = store.disabilityByStateYear.get(`${t.yr}:${s.abbr}`)!;
+              const prev = priorYear ? (store.disabilityByStateYear.get(`${priorYear}:${s.abbr}`)?.gap ?? null) : null;
               return [
                 { text: s.name, to: statePath(s.abbr) },
                 { text: pct(d.withDisability), sort: d.withDisability },
                 { text: pct(d.without), sort: d.without },
                 { text: formatMeasureValue(s.value, 'points'), sort: s.value },
+                ...(priorYear ? [prev !== null ? { text: formatMeasureValue(prev, 'points'), sort: prev } : { text: 'No number', missing: true as const }] : []),
               ];
             }),
           },
-          note: 'These are survey estimates. In a small state few people were asked, so the gap can be off by a lot.',
+          note: 'These are rough survey estimates from a small sample in each state, so a state’s gap often swings several points from one election to the next.',
         },
         {
           id: 'languages',

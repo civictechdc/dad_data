@@ -323,3 +323,60 @@ test('Michigan in 2024: typical among states once such ballots are left out, and
   const washMail = wash2020.measures.find((x) => x.key === 'mail_rejection_rate')!;
   assert.match(washMail.plainSentence, /About 6 in every 1,000 .* Without those, about 0\.9 in every 1,000 were rejected\.$/);
 });
+
+test('a number from a survey of few people says so, and no state is ranked on rough or small-sample survey estimates', async () => {
+  const [vt, vt2020, ut, wa, al, access, expGap] = await Promise.all([
+    getStateDetail('VT', 2024),
+    getStateDetail('VT', 2020),
+    getStateDetail('UT', 2024),
+    getStateDetail('WA', 2024),
+    getStateDetail('AL', 2024),
+    getTopicDetail('equal-access'),
+    getExploreData({ measure: 'disability_turnout_gap', level: 'state', year: 2024 }),
+  ]);
+  const measure = (s: NonNullable<typeof vt>, key: string) => s.measures.find((m) => m.key === key)!;
+
+  // Disability turnout gap: rough estimate, unranked, IQR cleared, explicit-subject earlier-year phrasing
+  const gap = measure(vt!, 'disability_turnout_gap');
+  assert.ok(gap.value !== null && gap.peerMedian !== null, 'the number and the typical state stay');
+  assert.deepEqual([gap.status, gap.statusLabel, gap.peerP25, gap.peerP75], ['no_comparison', 'Too rough to compare', null, null]);
+  assert.match(
+    gap.plainSentence,
+    /rough estimate, .* In earlier presidential elections, turnout for people with disabilities was [\d.]+ points (lower|higher) in 2008, .* in 2020\.$/,
+  );
+
+  // Equal Access topic page: no ranked choropleth, honest intro, alphabetical state-by-state panel with prior year
+  assert.equal(access!.tileMap, null, 'equal-access must not draw a quartile-ranked choropleth');
+  assert.match(
+    access!.plainIntro,
+    /states with a number, counting D\.C\..*rough estimate, .* In half the states it moved by [\d.]+ points or more from 2020 to 2024\.$/,
+  );
+  assert.doesNotMatch(access!.plainIntro, /states we can compare/);
+  const gapPanel = access!.panels.find((p) => p.id === 'disability-gap')!;
+  assert.equal(gapPanel.heading, 'Turnout by disability, state by state');
+  assert.ok(gapPanel.table!.rows.length >= 45, 'lists all states alphabetically rather than a top-10 leaderboard');
+  assert.equal(gapPanel.table!.rows[0]![0]!.text, 'Alabama');
+  assert.ok(gapPanel.table!.columns.includes('2020 gap'));
+
+  // Explore defaults to alphabetical sort and neutral tiles for disability_turnout_gap
+  assert.equal(expGap.sortBy, 'name');
+  assert.equal(expGap.sortDir, 'asc');
+  assert.equal(expGap.rows[0]!.stateName, 'Alabama');
+  assert.ok(expGap.stateMap.filter((s) => s.value !== null).every((s) => s.level === 0 && s.statusLabel === 'Too rough to compare'));
+
+  // Wait times: small-n states (< 100 in-person answers) get no_comparison; normal states still compare
+  for (const small of [ut!, wa!]) {
+    const w = measure(small, 'wait_minutes');
+    assert.deepEqual([w.status, w.statusLabel, w.peerP25, w.peerP75], ['no_comparison', 'Too few answers to compare', null, null]);
+    assert.match(w.plainSentence, /This rests on the answers of \d+ people who voted in person\.$/);
+  }
+  const alWait = measure(al!, 'wait_minutes');
+  assert.notEqual(alWait.status, 'no_comparison');
+  assert.match(alWait.plainSentence, /This rests on the answers of \d+ people who voted in person\.$/);
+
+  // Pre-2024 years never say "fewer than 30 voters answered"
+  const allegheny = (await getCountyDetail('42003', 2020))!.measures.find((m) => m.key === 'wait_minutes')!;
+  for (const wait of [measure(vt2020!, 'wait_minutes'), allegheny]) {
+    assert.equal(wait.plainSentence, 'We have no number from any state for 2020.');
+  }
+});
