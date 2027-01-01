@@ -178,8 +178,10 @@ const MIN_LEFT_OUT = 0.01;
  * to 2016 the survey asked which of the two an office does (question A2), so a list can look far larger from one election to the next.
  */
 export function activeOnlyNote(offices: readonly Office[]): string | null {
-  const counted = offices.filter((o) => o.registered && !o.held.has('registered'));
-  const activeOnly = counted.filter((o) => o.registered === o.active && o.inactive);
+  const counted = offices.filter((o) => (o.registered ?? 0) > 0 && !o.held.has('registered'));
+  const activeOnly = counted.filter(
+    (o) => !o.held.has('active') && !o.inactiveHeld && o.registered === o.active && (o.inactive ?? 0) > 0,
+  );
   const add = (of: readonly Office[], count: 'inactive' | 'registered') => of.reduce((sum, o) => sum + (o[count] ?? 0), 0);
   if (!activeOnly.length || add(activeOnly, 'inactive') < MIN_LEFT_OUT * add(counted, 'registered')) return null;
   const where = activeOnly.length === counted.length ? '' : ` at ${activeOnly.length} of ${counted.length} offices`;

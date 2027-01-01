@@ -153,6 +153,8 @@ export const officeRow = (r: Record<string, unknown>) => String(r.eavs_row_id);
 export interface Office extends OfficeCounts {
   /** Inactive voters. Only for telling whether the registered voters leave them out, so no page shows or marks this number. */
   inactive?: number | null;
+  /** True when `regist_inctv` is blanked in `corrections.csv`, so `inactive` must not be trusted for active-only checks. */
+  inactiveHeld?: boolean;
   year: number;
   stateAbbr: string;
   /** The survey's code for the office. */
