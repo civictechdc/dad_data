@@ -124,7 +124,7 @@ test('B8: shared mail-reasons predicate blocks Butler KS (7/12) and inconsistent
   assert.equal(isEligibleMailReasonCounty(poisoned), false);
 });
 
-test('B9: prov_rej > prov_tot rejects Clayton County IA (8/10) while held-back prov_tot preserves Macon County IL 2008 parity', () => {
+test('B9: prov_rej > prov_tot rejects a county, unless its prov_tot is held back (Clayton County IA 2024, Macon County IL 2008)', () => {
   const store = buildCoreStoreFromTables({
     dimStates: [
       { State_Abbr: 'IA', state_fips: '19', state_full: 'Iowa', is_territory: false },
@@ -136,7 +136,7 @@ test('B9: prov_rej > prov_tot rejects Clayton County IA (8/10) while held-back p
       { county_fips_2022: '19153', State_Abbr: 'IA', county_name: 'Polk County' },
     ],
     timeseries: [
-      // Clayton County IA (also marked in Wave 1A corrections.csv): 8 provisional cast, 10 rejected
+      // Clayton County IA: 8 provisional cast, 10 rejected. Its reasons for rejecting them add up to 10 too, so corrections.csv marks only the 8.
       { eavs_row_id: '2024|IA|1904300000|CLAYTON COUNTY|1', Year: 2024, State_Abbr: 'IA', FIPSCode: '1904300000', county_fips: '19043', Jurisdiction_Name: 'CLAYTON COUNTY', regist_tot: 12_000, turnout_tot: 8000, prov_tot: 8, prov_countfull: 0, prov_rej: 10 },
       // Unlisted synthetic county with prov_rej > prov_tot (proves TS mismatch guard catches it independently of corrections.csv)
       { eavs_row_id: '2024|IA|1999900000|SYNTHETIC BAD COUNTY|1', Year: 2024, State_Abbr: 'IA', FIPSCode: '1999900000', county_fips: '19999', Jurisdiction_Name: 'SYNTHETIC BAD COUNTY', regist_tot: 12_000, turnout_tot: 8000, prov_tot: 8, prov_countfull: 0, prov_rej: 10 },
@@ -152,15 +152,14 @@ test('B9: prov_rej > prov_tot rejects Clayton County IA (8/10) while held-back p
     ericTimeline: [],
   });
   const clayton = store.countyYearMap.get('2024:19043')!;
-  assert.equal(clayton.rates.provisional_rejection_per_1k?.value, null);
-  assert.ok(clayton.rates.provisional_rejection_per_1k?.missing === 'inconsistent' || clayton.rates.provisional_rejection_per_1k?.missing === 'mismatch');
+  assert.equal(clayton.rates.provisional_rejection_per_1k?.numerator, 10);
   const synthBad = store.countyYearMap.get('2024:19999')!;
   assert.equal(synthBad.rates.provisional_rejection_per_1k?.value, null);
   assert.equal(synthBad.rates.provisional_rejection_per_1k?.missing, 'mismatch');
-  // National rate excludes Clayton IA (numerator is Polk's 20, not 30).
+  // National rate excludes only the synthetic county (Clayton's 10 and Polk's 20).
   const nat = nationalRate(store, 2024, 'provisional_rejection_per_1k');
-  assert.equal(nat.numerator, 20);
-  assert.equal(nat.counties, 1);
+  assert.equal(nat.numerator, 30);
+  assert.equal(nat.counties, 2);
 
   // Macon County IL 2008 parity: when prov_tot is held back (provisional_cast), whyUnusable ignores prov_tot.
   const maconCounts = { ballots: 50_000, provisionalCast: 5, provisionalRejected: 12, provisionalCounted: 30 };
