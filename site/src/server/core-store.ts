@@ -523,6 +523,10 @@ export const townCounts = (v: VcuJurisdictionRow): OfficeCounts => ({
   mailSent: v.mailTrans,
   mailReturned: v.mailRet,
   mailRejected: v.mailRej,
+  provisionalCast: v.provTot ?? null,
+  provisionalCounted: v.provCounted ?? null,
+  provisionalCountedInPart: v.provCountedInPart ?? null,
+  provisionalOther: v.provOther ?? null,
   provisionalRejected: v.provRej,
 });
 
@@ -823,11 +827,12 @@ export function usableIn(store: CoreStore, stateAbbr: string, year: number, key:
   return RATES[key].uses.some((count) => unknown.has(count)) ? null : (store.officesByStateYear.get(`${year}:${stateAbbr}`) ?? []);
 }
 
-/** The country's rate, and how many offices in the 50 states and D.C. gave numbers that a state's rate would count, in how many counties. */
-export function nationalRate(store: CoreStore, year: number, key: RateKey): Metric & { offices: number; counties: number } {
+/** The country's rate, and how many offices in the 50 states and D.C. gave numbers that a state's rate would count, in how many counties (plus statewide-reporting states like Alaska). */
+export function nationalRate(store: CoreStore, year: number, key: RateKey): Metric & { offices: number; counties: number; statewideStates: string[] } {
   const offices = [...store.statesByAbbr.values()].flatMap((st) => (st.isTerritory ? [] : (usableIn(store, st.abbr, year, key) ?? [])));
-  const counted = offices.filter((o) => whyUnusable(o, key, o.heldInState, o.rejected) === null);
-  return { ...addUp(offices, key, 'state'), offices: counted.length, counties: new Set(counted.flatMap((o) => o.countyFips ?? [])).size };
+  const counted = offices.filter((o) => whyUnusable(o, key, o.heldInState, o.rejected, o) === null);
+  const statewideStates = [...new Set(counted.filter((o) => o.statewide && o.countyFips === null).map((o) => o.stateAbbr))].sort();
+  return { ...addUp(offices, key, 'state'), offices: counted.length, counties: new Set(counted.flatMap((o) => o.countyFips ?? [])).size, statewideStates };
 }
 
 export function buildSyntheticCountyRecord(

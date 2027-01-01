@@ -14,6 +14,7 @@ import {
   type CountyFiling, type IntegrityNotice,
 } from './press-kit-integrity.js';
 import { isRateKey } from './offices.js';
+import { isGenuineSubsetMeasure } from './site-integrity.js';
 import type { MeasureUnit, StateMeasureCompare, WilsonCI } from './types.js';
 
 // Keep the page order. As in getMetricFromCounty, rates use paired office counts.
@@ -261,6 +262,7 @@ export interface PressKitMeasureSource {
   readonly usesHeldCount?: boolean;
   readonly usesUnusual?: boolean;
   readonly usesChanged?: boolean;
+  readonly activeOnly?: boolean;
 }
 
 export interface PressKitMeasureInput extends PressKitMeasureSource, Pick<StateMeasureCompare, 'partialCoverage' | 'coverageNote'> {
@@ -374,10 +376,11 @@ export function buildCountyPressKit(input: CountyPressKitInput): CountyPressKitP
     const num = finiteCount(m.numerator);
     const den = finiteCount(m.denominator);
     const proportion = PROPORTION_UNITS.has(m.unit);
+    const genuineSubset = isGenuineSubsetMeasure(m.key);
     const inconsistent = m.statusLabel === INCONSISTENT || m.statusLabel === "Doesn't add up" ||
       (proportion && den !== null && ((num !== null && num > den) || (den === 0 && m.value !== null)));
     const missing = sentinel !== null || finiteCount(m.value) === null || inconsistent;
-    const ci = !missing && proportion && num !== null && den !== null && den > 0
+    const ci = !missing && genuineSubset && num !== null && den !== null && den > 0
       ? m.wilsonCI ?? wilsonInterval(num, den) : null;
     // County records are already filtered by place and year. Match the original column names before display.
     const hasErratum = Object.hasOwn(MEASURE_ERRATA_PATTERNS, m.key) && input.errata.some((e) =>
@@ -393,6 +396,7 @@ export function buildCountyPressKit(input: CountyPressKitInput): CountyPressKitP
       (inconsistent || m.usesHeldCount) && INCONSISTENT,
       m.usesUnusual && UNUSUAL,
       m.usesChanged && 'Changed',
+      m.activeOnly && 'Active voters only',
       hasErratum && 'Reporting error',
       coverageNote && PARTIAL_COVERAGE,
     ].filter(Boolean);

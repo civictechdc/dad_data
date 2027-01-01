@@ -1,0 +1,50 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:ers_far_2020_zip",
+  "version": "1.0.0",
+  "name": "Frontier and remote area codes by ZIP code, 2020",
+  "status": "active",
+  "description": {
+    "purpose": "Measures how remote each U.S. ZIP code area is from cities and towns of different sizes across four frontier and remote levels based on road and ferry travel times.",
+    "limitations": "Covers 32,158 ZIP code areas in the 50 states and D.C. only, not U.S. territories. Third-party commercial ZIP code boundaries do not match Census ZIP code tabulation areas one-to-one and include synthetic 000xx placeholder codes for remote forests, refuges, and unpopulated land that are not USPS delivery ZIP codes. Two ZIP codes without grid centroids have empty area and density values. ZIP areas omit point-only PO Box and General Delivery ZIPs. Matching voters by mailing ZIP can miss people in Indian Country and frontier communities."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.ers.usda.gov/data-products/frontier-and-remote-area-codes"}],
+  "servers": [
+    {"server": "zip", "type": "api", "location": "https://www.ers.usda.gov/media/7073/2020-far-codes-zip-codes.zip", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "member": "FAR-codes-2020-zipcode.csv"}}]}
+  ],
+  "schema": [
+    {
+      "id": "ers_far_2020_zip",
+      "name": "ers_far_2020_zip",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
+      "quality": [
+        {"id": "every_zip", "description": "The 2020 ZIP code file covers 32,158 ZIP code areas.", "type": "library", "metric": "rowCount", "mustBe": 32158},
+        {"id": "far_levels_nested", "description": "Stricter frontier and remote levels are subsets of broader levels (Level 4 implies Level 3, Level 2, and Level 1).", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT zip5, far1, far2, far3, far4 FROM ${object} WHERE (far4 AND NOT far3) OR (far3 AND NOT far2) OR (far2 AND NOT far1)) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]},
+        {"id": "far_pop_within_grid_pop", "description": "Frontier and remote population counts never exceed the ZIP code's total grid population or a broader level's population.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT zip5, grid_pop, far1_pop, far2_pop, far3_pop, far4_pop FROM ${object} WHERE far1_pop > grid_pop OR far2_pop > far1_pop OR far3_pop > far2_pop OR far4_pop > far3_pop) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}
+      ],
+      "properties": [
+        {"name": "zip5", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{5}$"}, "physicalType": "Utf8", "description": "The five-digit ZIP code, with leading zeros kept.", "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "CASE WHEN length(raw.zipcode) <= 5 THEN lpad(raw.zipcode, 5, '0') ELSE raw.zipcode END"},
+        {"name": "state_abbr", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[A-Z]{2}$"}, "physicalType": "Utf8", "description": "The state's two-letter postal code.", "required": true, "transformLogic": "raw.state"},
+        {"name": "post_office_name", "logicalType": "string", "physicalType": "Utf8", "description": "The post office or area name listed for the ZIP code.", "required": true, "transformLogic": "raw.poname"},
+        {"name": "far1", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when most residents live at least 60 minutes from an urban area of 50,000 or more people.", "required": true, "transformLogic": "yes(raw.far1)"},
+        {"name": "far2", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when most residents meet Level 1 and live at least 45 minutes from an urban area of 25,000 to 49,999 people.", "required": true, "transformLogic": "yes(raw.far2)"},
+        {"name": "far3", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when most residents meet Level 2 and live at least 30 minutes from an urban area of 10,000 to 24,999 people.", "required": true, "transformLogic": "yes(raw.far3)"},
+        {"name": "far4", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when most residents meet Level 3 and live at least 15 minutes from an urban area of 5,000 to 9,999 people.", "required": true, "transformLogic": "yes(raw.far4)"},
+        {"name": "grid_pop", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Estimated 2020 population living inside the ZIP code's grid cells.", "required": true, "transformLogic": "whole(raw.gridpop)"},
+        {"name": "grid_area_sqmi", "logicalType": "number", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Float64", "description": "Total grid area of the ZIP code in square miles. Empty when no grid cell centroid falls inside the ZIP code.", "transformLogic": "number(raw.gridarea)"},
+        {"name": "pop_density_sqmi", "logicalType": "number", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Float64", "description": "Estimated people per square mile across the ZIP code's grid cells. Empty when no grid cell centroid falls inside the ZIP code.", "transformLogic": "number(raw.popdensity)"},
+        {"name": "far1_pop", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Estimated residents living in Frontier and Remote Level 1 grid cells.", "required": true, "transformLogic": "whole(raw.far1pop)"},
+        {"name": "far2_pop", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Estimated residents living in Frontier and Remote Level 2 grid cells.", "required": true, "transformLogic": "whole(raw.far2pop)"},
+        {"name": "far3_pop", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Estimated residents living in Frontier and Remote Level 3 grid cells.", "required": true, "transformLogic": "whole(raw.far3pop)"},
+        {"name": "far4_pop", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Estimated residents living in Frontier and Remote Level 4 grid cells.", "required": true, "transformLogic": "whole(raw.far4pop)"},
+        {"name": "far1_pop_pct", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 100}, "physicalType": "Float64", "description": "Percent of the ZIP code's grid population living in Frontier and Remote Level 1 areas.", "required": true, "transformLogic": "number(raw.far1poppct)"},
+        {"name": "far2_pop_pct", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 100}, "physicalType": "Float64", "description": "Percent of the ZIP code's grid population living in Frontier and Remote Level 2 areas.", "required": true, "transformLogic": "number(raw.far2poppct)"},
+        {"name": "far3_pop_pct", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 100}, "physicalType": "Float64", "description": "Percent of the ZIP code's grid population living in Frontier and Remote Level 3 areas.", "required": true, "transformLogic": "number(raw.far3poppct)"},
+        {"name": "far4_pop_pct", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 100}, "physicalType": "Float64", "description": "Percent of the ZIP code's grid population living in Frontier and Remote Level 4 areas.", "required": true, "transformLogic": "number(raw.far4poppct)"}
+      ]
+    }
+  ]
+}
