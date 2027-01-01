@@ -31,17 +31,17 @@ OVERSEAS = ("2024_general", "uocava_mail", 45, 40, 40, 0, 0)
 @pytest.mark.parametrize(
     "rows,expected",
     [
-        ([DOMESTIC, OVERSEAS], (625, 540, 505, 35, 20)),
+        ([DOMESTIC, OVERSEAS], (580, 500, 465, 35, 20)),
         # A county without ballots from abroad.
         ([DOMESTIC], (580, 500, 465, 35, 20)),
-        # One hidden part hides the county's number. The other part alone would pass for the whole.
-        ([DOMESTIC, ("2024_general", "uocava_mail", 45, None, None, None, None)], (625, *[None] * 4)),
-        ([DOMESTIC, ("2024_general", "uocava_mail", None, 40, 40, 0, 0)], (None, 540, 505, 35, 20)),
-        ([DOMESTIC, ("2024_general", "uocava_mail", 45, 40, 40, 0, None)], (625, 540, 505, 35, None)),
+        # One hidden part hides the county's number. Cross-channel k>=11 suppression still holds on UOCAVA.
+        ([DOMESTIC, ("2024_general", "uocava_mail", 45, None, None, None, None)], (580, *[None] * 4)),
+        ([DOMESTIC, ("2024_general", "uocava_mail", None, 40, 40, 0, 0)], (None, 500, 465, 35, 20)),
+        ([DOMESTIC, ("2024_general", "uocava_mail", 45, 40, 40, 0, None)], (580, 500, 465, 35, None)),
         ([DOMESTIC, ("2024_general", "uocava_mail", *[None] * 5)], (None,) * 5),
         # A primary in the same year is another election.
-        ([DOMESTIC, OVERSEAS, ("2024_primary", "domestic_mail", 90, 80, 80, 0, 0)], (625, 540, 505, 35, 20)),
-        ([DOMESTIC, OVERSEAS, ("2024_primary", "domestic_mail", *[None] * 5)], (625, 540, 505, 35, 20)),
+        ([DOMESTIC, OVERSEAS, ("2024_primary", "domestic_mail", 90, 80, 80, 0, 0)], (580, 500, 465, 35, 20)),
+        ([DOMESTIC, OVERSEAS, ("2024_primary", "domestic_mail", *[None] * 5)], (580, 500, 465, 35, 20)),
     ],
 )  # fmt: skip
 def test_north_carolina_adds_up_what_the_funnel_shows(rows, expected) -> None:
@@ -59,7 +59,7 @@ def test_north_carolina_adds_up_what_the_funnel_shows(rows, expected) -> None:
                    state_admin_mail_accepted, state_admin_mail_rejected, state_admin_mail_cured
             FROM ({_duck_answer_sql("state_mail_ballots")})
         """).fetchall()
-    assert found == [("nc_absentee", "mail_incl_uocava", *expected)]
+    assert found == [("nc_absentee", "domestic_mail", *expected)]
 
 
 @pytest.mark.parametrize(

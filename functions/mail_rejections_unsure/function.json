@@ -19,9 +19,10 @@
       "name": "contradictions, and more back than sent",
       "arguments": [
         [2024, "OH", 120, 100, 90, 10, 90], [2024, "OH", 120, 100, 100, 20, 100], [2024, "OH", 90, 100, 90, 10, 90], [2020, "RI", 90, 100, 90, 10, 90],
+        [2024, "FL", 1200, 979, 979, 7, 979], [2022, "OR", 1200, 1000, 990, 19, 990],
         [2024, "OH", null, 100, 90, 10, null], [2024, "OH", null, null, null, null, null]
       ],
-      "expected": [false, true, true, false, false, false]
+      "expected": [false, true, true, false, true, true, false, false]
     }
   ]
 }

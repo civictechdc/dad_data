@@ -392,6 +392,7 @@ def test_441_cd_delegate_preservation_in_district_rates_and_mart8(tmp_path: Path
         "canonical_geo_id": "VARCHAR",
         "geo_resolution": "VARCHAR",
         "wrong_row": "VARCHAR",
+        "registration_conflict": "BOOLEAN",
     }
     j_defs = ", ".join(f'"{c}" {k}' for c, k in j_cols.items())
     con.execute(f"""
@@ -464,6 +465,7 @@ def test_441_cd_delegate_preservation_in_district_rates_and_mart8(tmp_path: Path
             (2024, 'MP', 18000.0, 12000.0, 18000.0),
             (2024, 'PR', 2000000.0, 1200000.0, 2000000.0),
             (2024, 'VI', 40000.0, 22000.0, 40000.0);
+        CREATE VIEW state_unmarked_rows AS FROM state_rows;
 
         CREATE TABLE district_precincts (
             "Year" BIGINT, congress BIGINT, cd_geoid VARCHAR, weight_basis VARCHAR,

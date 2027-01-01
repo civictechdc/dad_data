@@ -101,6 +101,9 @@ SELECT p."Year",
             WHEN h5.geo_resolution IN ('statewide', 'territory_statewide', 'municipal_board') THEN false
             WHEN h.county_fips_2022 IS NOT NULL AND h.canonical_geo_id <> h.county_fips_2022 THEN false
             WHEN h5.county_fips_2022 IS NOT NULL AND h5.canonical_geo_id <> h5.county_fips_2022 THEN false
+            -- Wisconsin switched to municipal-level EAVS reporting in 2012; 55xxx00000 entries from 2012+ are
+            -- county-level placeholders for municipal errata and must not escalate to whole-county errors.
+            WHEN p.state_abbr = 'WI' AND p."Year" >= 2012 AND p.fips_10_digit IS NOT NULL AND right(p.fips_10_digit, 5) = '00000' THEN false
             WHEN p.fips_10_digit IS NOT NULL THEN right(p.fips_10_digit, 5) = '00000'
             ELSE p.is_county_row
        END AS is_whole_county,
