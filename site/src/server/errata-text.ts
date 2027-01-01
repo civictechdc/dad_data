@@ -54,6 +54,9 @@ const COLUMN_WORDS: Record<string, string> = {
   dropbox_tot: 'drop boxes',
   eavs_regist_tot: 'registered voters',
   eavs_turnout_tot: 'ballots cast',
+  fpca_rej_late: 'overseas and military ballot requests rejected for arriving too late',
+  fpca_rej_tot: 'overseas and military ballot requests rejected',
+  fpca_tot: 'overseas and military ballot requests',
   fwab_count_us: 'military write-in ballots counted',
   fwab_rec_oc: 'write-in ballots received from voters abroad',
   fwab_rec_tot: 'federal write-in ballots received from military and overseas voters',
@@ -226,6 +229,7 @@ const COLUMN_WORDS: Record<string, string> = {
   trans_oc: 'ballots sent to voters abroad',
   trans_oth: 'overseas and military ballots sent out in another way',
   trans_tot: 'overseas and military ballots sent out',
+  trans_unknown: 'overseas and military ballots that never came back',
   trans_us: 'military ballots sent out',
   turnout_allmail: 'voters in an election by mail',
   turnout_ed: 'voters on Election Day',
@@ -316,6 +320,6 @@ export function plainErratum(text: string): string {
     .replace(/\bis -88\b(?: \((?:Not applicable|Does not apply)\))?/gi, 'does not apply')
     .replace(/\bis -77\b(?: \(Valid skip\))?/gi, 'is a valid skip')
     .replace(/ ?= ?blank\b/g, ': blank')
-    .replace(/([a-zA-Z)])=(?=\d)/g, '$1: ')
+    .replace(/([\w)])=(?=-?\d)/g, '$1: ')
     .replace(/\([^()]*\)/g, sayOnce);
 }

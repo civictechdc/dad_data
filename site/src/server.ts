@@ -20,6 +20,7 @@ import {
 import { FEED_REGISTRY, runPollTick, timingSafeEqualStrings } from './poller.js';
 import { handleApi } from './server/api-routes.js';
 import { warmCoreData } from './server/data-service.js';
+import { loadErrata } from './server/sources.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
@@ -30,7 +31,7 @@ const HOST = '0.0.0.0';
 const IS_PROD = process.env.NODE_ENV === 'production';
 
 // Load packaged official CSV & manifest datasets once at startup.
-const errataRows = loadCsvFile('upstream_errata.csv');
+const errataRows = loadErrata();
 const ericTimelineRows = loadCsvFile('eric_membership_timeline.csv');
 const manifests = {
   eavs_timeseries: loadJsonlFile<Record<string, unknown>>('eavs_manifest.jsonl'),
