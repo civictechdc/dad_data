@@ -285,6 +285,7 @@ export function TopicPage({
               <StateTileMap
                 states={data.tileMap.states}
                 legend={data.tileMap.legend}
+                note={data.tileMap.note}
                 measureLabel={`${data.tileMap.measureLabel} (${data.tileMap.year})`}
                 year={data.tileMap.year}
               />

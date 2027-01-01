@@ -533,8 +533,15 @@ def test_dim_vcu_jurisdiction_fips_10_digit_parity_with_town_offices() -> None:
 
 def test_county_totals_normalizes_sd_46113_to_46102() -> None:
     con = duckdb.connect(":memory:")
+    con.execute("CREATE MACRO regexp_like(s, pat) AS regexp_matches(s, pat)")
     add_functions(
-        con, "few_answered", "partly_reported", "provisional_outcomes", "unless", "weight"
+        con,
+        "few_answered",
+        "material_blank",
+        "partly_reported",
+        "provisional_outcomes",
+        "unless",
+        "weight",
     )
     ts_props = json.loads((ROOT / "sources" / "timeseries.json").read_text("utf-8"))["schema"][0][
         "properties"
@@ -565,7 +572,7 @@ def test_county_totals_normalizes_sd_46113_to_46102() -> None:
         CREATE TABLE county_rows AS SELECT
           2004 AS "Year", 'SD' AS "State_Abbr", '46102' AS county_fips_2022, '46113' AS county_fips_2020,
           'county' AS geo_resolution, false AS has_town_code, false AS any_error,
-          100.0 AS regist_tot_filed, false AS registration_error, 100.0 AS voters,
+          100.0 AS regist_tot_filed, false AS registration_error, 100.0 AS voters, NULL::VARCHAR AS wrong_answer,
           10.0 AS prov_tot, 8.0 AS prov_countfull, 0.0 AS prov_countpart, 2.0 AS prov_rej, 0.0 AS prov_oth,
           100.0 AS regist_tot, {extra_cols};
         """
@@ -581,7 +588,9 @@ def test_county_totals_normalizes_sd_46113_to_46102() -> None:
 def test_county_election_budgets_harmonized_clamps_ny_float_drift() -> None:
     con = duckdb.connect(":memory:")
     con.execute("CREATE MACRO regexp_like(s, pat) AS regexp_matches(s, pat)")
-    add_functions(con, "budget_rank", "budget_tier", "code", "few_answered", "unless")
+    add_functions(
+        con, "budget_rank", "budget_tier", "code", "few_answered", "material_blank", "unless"
+    )
     con.execute(
         """
         CREATE TABLE mohr_general_finance ("Year" BIGINT, "State_Abbr" VARCHAR, county_fips_2022 VARCHAR, county_fips_2020 VARCHAR, jurisdiction_type VARCHAR, jurisdiction_name VARCHAR, total_expenditure DOUBLE);
@@ -597,7 +606,7 @@ def test_county_election_budgets_harmonized_clamps_ny_float_drift() -> None:
             coa_scope_grade, tier, revenue_source, total, operating, capital, adds_up, flag);
         CREATE TABLE ct_county_shares (county_fips_2022 VARCHAR, county_fips_2020 VARCHAR, counties BIGINT);
         CREATE TABLE dim_county_2022 AS SELECT '36105' AS county_fips_2022, 'Sullivan County' AS county_name;
-        CREATE TABLE county_rows ("Year" BIGINT, "State_Abbr" VARCHAR, county_fips_2022 VARCHAR, regist_tot_jump_flag BOOLEAN, voters DOUBLE, regist_actv DOUBLE, turnout_tot DOUBLE);
+        CREATE TABLE county_rows ("Year" BIGINT, "State_Abbr" VARCHAR, county_fips_2022 VARCHAR, regist_tot_jump_flag BOOLEAN, voters DOUBLE, regist_actv DOUBLE, turnout_tot DOUBLE, wrong_answer VARCHAR);
         CREATE TABLE state_errors ("Year" BIGINT, "State_Abbr" VARCHAR, turnout_error BOOLEAN);
         CREATE TABLE county_errors ("Year" BIGINT, "State_Abbr" VARCHAR, county_fips_2022 VARCHAR, registration_error BOOLEAN, turnout_error BOOLEAN);
         CREATE TABLE county_finances ("Year" BIGINT, county_fips_2022 VARCHAR, alfin_code89_general_gov_usd DOUBLE, alfin_total_direct_exp_usd DOUBLE, alfin_survey_kind VARCHAR, alfin_has_county_gov BOOLEAN, alfin_unit_scope VARCHAR);

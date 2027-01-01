@@ -9,17 +9,34 @@
 -- A whole state is compared with its own other surveys, for every registered voter.
 -- Mail ballots are compared with the state's own count for the county, where we have its file. The two agree within
 -- about one percent in most counties. Where they don't, the state's file can be the one that is wrong.
-WITH died AS (
-  -- Sum the two survey-cycle endpoint years (avoiding doubling a single-year mortality spike such as 2020 COVID).
-  -- The Bureau has no count by county for 2010, so 2008 and 2012 stand in.
-  SELECT cur.county_fips, cur."Year", coalesce(cur.deaths + prev.deaths, 2 * cur.deaths) AS people
-  FROM county_deaths cur
-  LEFT JOIN county_deaths prev ON prev.county_fips = cur.county_fips AND prev."Year" = cur."Year" - 2
+WITH deaths_2022 AS (
+  -- Bridge historical 2020-vintage county deaths to 2022 county / Planning Region codes.
+  SELECT d."Year", coalesce(b.county_fips_2022, d.county_fips) AS county_fips_2022,
+         sum(d.deaths * coalesce(b.voter_share_of_2020_county, 1.0)) AS deaths
+  FROM county_deaths d
+  LEFT JOIN bridge_county_2020_2022 b ON b.county_fips_2020 = d.county_fips
+  GROUP BY d."Year", coalesce(b.county_fips_2022, d.county_fips)
+), died AS (
+  -- Sum true consecutive two-year deaths (Year - 1) + Year when odd-year deaths are available;
+  -- fall back to (Year - 2) + Year (never future look-ahead like 2008 + 2012 for 2010), then 2 * cur.deaths.
+  -- Because `sources/county_deaths.json` omits 2010 (Census published only an Apr-Jun 2010 stub),
+  -- synthesize 2010 from 2008 + 2009 (zero look-ahead) whenever no 2010 row exists for the county.
+  SELECT cur.county_fips_2022, cur."Year",
+         coalesce(cur.deaths + prev1.deaths, cur.deaths + prev2.deaths, 2 * cur.deaths) AS people
+  FROM deaths_2022 cur
+  LEFT JOIN deaths_2022 prev1 ON prev1.county_fips_2022 = cur.county_fips_2022 AND prev1."Year" = cur."Year" - 1
+  LEFT JOIN deaths_2022 prev2 ON prev2.county_fips_2022 = cur.county_fips_2022 AND prev2."Year" = cur."Year" - 2
   UNION ALL
-  SELECT county_fips, 2010, sum(deaths) FROM county_deaths WHERE "Year" IN (2008, 2012) GROUP BY county_fips HAVING count(*) = 2
+  SELECT p.county_fips_2022, 2010 AS "Year",
+         coalesce(d09.deaths + d08.deaths, 2 * d09.deaths, 2 * d08.deaths) AS people
+  FROM (SELECT DISTINCT county_fips_2022 FROM deaths_2022 WHERE "Year" IN (2008, 2009)) p
+  LEFT JOIN deaths_2022 d10 ON d10.county_fips_2022 = p.county_fips_2022 AND d10."Year" = 2010
+  LEFT JOIN deaths_2022 d09 ON d09.county_fips_2022 = p.county_fips_2022 AND d09."Year" = 2009
+  LEFT JOIN deaths_2022 d08 ON d08.county_fips_2022 = p.county_fips_2022 AND d08."Year" = 2008
+  WHERE d10.county_fips_2022 IS NULL
 ), counties AS (
   -- One of several offices of a county can have few deaths, but none has more than the whole county.
-  SELECT eavs_row_id, county_fips_2022, CASE WHEN "Year" >= 2022 THEN county_fips_2022 ELSE county_fips_2020 END AS county_fips,
+  SELECT eavs_row_id, county_fips_2022,
          count(*) OVER (PARTITION BY "Year", county_fips_2022) = 1 AS is_only_office
   FROM jurisdictions
 ), deaths_history AS (
@@ -39,8 +56,8 @@ WITH died AS (
                    ELSE '' END AS evidence
   FROM deaths_history j
   JOIN counties ON counties.eavs_row_id = j.eavs_row_id
-  JOIN died ON died.county_fips = counties.county_fips AND died."Year" = j."Year"
-  LEFT JOIN died pd ON pd.county_fips = counties.county_fips AND pd."Year" = j."Year" - 2
+  JOIN died ON died.county_fips_2022 = counties.county_fips_2022 AND died."Year" = j."Year"
+  LEFT JOIN died pd ON pd.county_fips_2022 = counties.county_fips_2022 AND pd."Year" = j."Year" - 2
   WHERE (j.remov_death > 2 * died.people + 20 OR (counties.is_only_office AND died.people >= 100 AND 10 * j.remov_death < died.people)) AND coalesce(j.remov_tot, j.remov_death) >= j.remov_death
 ), mail AS (
   SELECT j.eavs_row_id, j."Year", j."State_Abbr", j.canonical_geo_id AS place_id, j.place_name, s.state_admin_mail_source AS source,
@@ -69,11 +86,18 @@ WITH died AS (
          'The office reported ' || with_commas(CAST(ballots['number'] AS BIGINT)) || ' mail ballots ' || ballots['words'] || '. '
            || CASE source
                 WHEN 'ca_votecal' THEN 'California''s own vote-by-mail statistics have '
+                WHEN 'ga_absentee' THEN 'Georgia''s own file of absentee ballots has '
+                WHEN 'me_absentee' THEN 'Maine''s own file of absentee ballots has '
                 WHEN 'nc_absentee' THEN 'North Carolina''s own file of absentee ballots has '
                 WHEN 'nj_vote_by_mail' THEN 'New Jersey''s own chart of votes by mail has '
+                WHEN 'nv_vivid' THEN 'Nevada''s own mail ballot file has '
+                WHEN 'oh_absentee' THEN 'Ohio''s own file of absentee ballots has '
+                WHEN 'or_multnomah' THEN 'Multnomah County''s own mail ballot report has '
                 WHEN 'pa_dos_mail' THEN 'Pennsylvania''s own mail ballot file has '
+                WHEN 'pa_sure_mail' THEN 'Pennsylvania''s own mail ballot request file has '
                 WHEN 'ut_master' THEN 'Utah''s own ballot report has '
                 WHEN 'wa_sos' THEN 'Washington''s own ballot reconciliation report has '
+                WHEN 'wi_absentee' THEN 'Wisconsin''s own file of absentee ballots has '
                 ELSE 'The state''s own file has ' END
            || with_commas(CAST(ballots['official'] AS BIGINT)) || ' for the county.' AS evidence
   FROM mail
@@ -94,13 +118,20 @@ WITH died AS (
   ) AS every_cell
   LEFT JOIN marked ON marked.level = 'office' AND marked.eavs_row_id = every_cell.eavs_row_id AND marked.question = cell['question']
   WHERE cell['number'] >= 0 AND marked.question IS NULL
+), fwab AS (
+  SELECT eavs_row_id, number FROM filed WHERE question = 'fwab_count_tot' AND number > 0
 ), sums AS (
   -- Totals of the office that can't be right next to their parts. A sum gets some room, because offices sort their counts differently.
-  SELECT whole.eavs_row_id, totals.total, totals.parts, totals.words, whole.number, max(part.number) AS largest,
+  SELECT whole.eavs_row_id, totals.total, totals.parts, totals.words, whole.number,
+         max(part.number) FILTER (
+           WHERE NOT (totals.total = 'count_tot' AND part.question = 'turnout_uocava'
+                      AND part.number <= whole.number + coalesce(fwab.number, 0.0))
+         ) AS largest,
          CASE WHEN totals.apart AND sum(part.number) > 1.1 * whole.number + 20 THEN sum(part.number) END AS too_many
   FROM filed whole
   JOIN survey_totals totals ON totals.total = whole.question
   JOIN filed part ON part.eavs_row_id = whole.eavs_row_id AND regexp_like(part.question, totals.parts)
+  LEFT JOIN fwab ON fwab.eavs_row_id = whole.eavs_row_id
   GROUP BY whole.eavs_row_id, totals.total, totals.parts, totals.words, totals.apart, whole.number
 ), left_over AS (
   -- Answers that leave much of a total unexplained.
@@ -166,7 +197,7 @@ WITH died AS (
   UNION ALL
   SELECT *, 'active_voters_near_ballots' FROM few_active_voters
   UNION ALL
-  SELECT *, 'contradicted_by_own_answers' FROM lists_not_adding_up
+  SELECT *, 'list_does_not_balance' FROM lists_not_adding_up
 ), by_rule AS (
   SELECT coalesce(d.eavs_row_id, f.eavs_row_id) AS eavs_row_id, coalesce(d.question, f.question) AS question, coalesce(d."Year", f."Year") AS "Year",
          coalesce(d."State_Abbr", f."State_Abbr") AS "State_Abbr", coalesce(d.place_id, f.place_id) AS place_id, coalesce(d.place_name, f.place_name) AS place_name,
@@ -203,6 +234,7 @@ SELECT concat_ws('|', l.level, coalesce(l.eavs_row_id, concat_ws('|', l."Year", 
          WHEN 'checked_one_by_one' THEN 'tier_2c_human_reviewed_unresolved'
          WHEN 'active_voters_near_ballots' THEN 'tier_2a_single_source_outlier'
          WHEN 'contradicted_by_own_answers' THEN 'tier_2a_single_source_outlier'
+         WHEN 'list_does_not_balance' THEN 'tier_2a_single_source_outlier'
          WHEN 'zero_unlike_similar_offices' THEN 'tier_2a_single_source_outlier'
          WHEN 'far_from_other_surveys' THEN 'tier_2a_single_source_outlier'
          WHEN 'zero_unlike_other_surveys' THEN 'tier_2a_single_source_outlier'
@@ -214,6 +246,7 @@ SELECT concat_ws('|', l.level, coalesce(l.eavs_row_id, concat_ws('|', l."Year", 
          WHEN 'checked_one_by_one' THEN 'manual_review'
          WHEN 'active_voters_near_ballots' THEN 'eavs_internal_ratio'
          WHEN 'contradicted_by_own_answers' THEN 'eavs_internal_ratio'
+         WHEN 'list_does_not_balance' THEN 'eavs_internal_ratio'
          WHEN 'zero_unlike_similar_offices' THEN 'eavs_peer_size'
          WHEN 'far_from_other_surveys' THEN 'eavs_longitudinal'
          WHEN 'zero_unlike_other_surveys' THEN 'eavs_longitudinal'
@@ -225,6 +258,7 @@ SELECT concat_ws('|', l.level, coalesce(l.eavs_row_id, concat_ws('|', l."Year", 
          WHEN 'checked_one_by_one' THEN 'E4'
          WHEN 'active_voters_near_ballots' THEN 'E5'
          WHEN 'contradicted_by_own_answers' THEN 'E5'
+         WHEN 'list_does_not_balance' THEN 'E5'
          WHEN 'zero_unlike_similar_offices' THEN 'E5'
          WHEN 'far_from_other_surveys' THEN 'E5'
          WHEN 'zero_unlike_other_surveys' THEN 'E5'

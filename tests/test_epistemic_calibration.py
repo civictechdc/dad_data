@@ -98,6 +98,9 @@ def test_matching_mail_counts_do_not_escalate_but_a_planted_difference_does(run_
         ),
         "jurisdictions": jurisdictions,
         "county_deaths": _empty(ints="Year", floats="deaths", strs="county_fips"),
+        "bridge_county_2020_2022": _empty(
+            strs="county_fips_2020 county_fips_2022", floats="voter_share_of_2020_county"
+        ),
         "survey_totals": duckdb.sql(duck_sql("survey_totals")).to_arrow_table(),
         "odd_numbers": office_signals,
         "few_active_voters": plain_signals,

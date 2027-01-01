@@ -18,6 +18,7 @@ import {
 } from './data-service.js';
 import { rulesNoLongerInForce } from './law-status.js';
 import { mailReasonsByCounty } from './mail-reasons.js';
+import { REPEATS_LEFT_OUT, statesHighByRepeats } from './repeat-ballots.js';
 import { TOPICS } from './topics.js';
 import type { ExploreLevel, ExploreResponse } from './types.js';
 
@@ -247,6 +248,18 @@ test('North Carolina drop boxes match state law, and no page gives a number of e
   assert.equal(rules.get('Early in-person voting'), 'Available');
 });
 
+test('the money page gives each state its own typical spending, and says that they count different costs', async () => {
+  const money = (await getTopicDetail('money'))!;
+  const bars = money.panels.find((p) => p.id === 'state-spending')!.bars!;
+  const [most, least] = [bars[0]!, bars.at(-1)!];
+  assert.ok(bars.length > 1 && most.value > least.value);
+  for (const text of [money.plainIntro, money.kpis[0]!.value]) {
+    assert.ok(text.includes(most.formatted) && text.includes(least.formatted), text);
+  }
+  assert.match(money.plainIntro, /Each state counts different costs/);
+  assert.ok(money.about.limitations.some((l) => /Smaller counties typically spend more per voter/i.test(l)));
+});
+
 test('only a real license column is called one', async () => {
   assert.equal((await getTableDetail('law-in-force-events'))?.hasLicenseColumn, true);
   assert.equal((await getTableDetail('timeseries'))?.hasLicenseColumn, false);
@@ -260,4 +273,53 @@ test('the voter list headline does not suggest that leaving ERIC came first', as
 test('a sudden fall in polling places comes with a caution', async () => {
   const banks = (await getCountyDetail('13011', 2024))!;
   assert.match((banks.unknowns ?? []).join(' '), /reported 1 polling place in 2024, down from 6 in 2020/);
+});
+
+test('Michigan in 2024: typical among states once such ballots are left out, and county repeat rates use (N - R) / (D - R)', async () => {
+  const michigan = (await getStateDetail('MI', 2024))!;
+  const m = michigan.measures.find((x) => x.key === 'mail_rejection_rate')!;
+  assert.equal(m.status, 'higher');
+  assert.equal(m.onlyByRepeats, true);
+  assert.match(m.plainSentence, /Of these [\d,]+ rejected ballots, [\d,]+ were from voters who already had another ballot accepted\./);
+  assert.ok(michigan.summarySentence.includes(REPEATS_LEFT_OUT));
+  assert.match(await statesHighByRepeats(await getCoreStore(), 2024), /the share rejected would be typical in .*Michigan \(about 1\.1 in every 100, not 3\.1\)/);
+
+  // Kent County DE (10001): (531 - 364) / (5485 - 364) = 3.26% ("about 3.3 in every 100", not old 3.04%).
+  const kent = (await getCountyDetail('10001', 2024))!;
+  const kentMail = kent.measures.find((x) => x.key === 'mail_rejection_rate')!;
+  assert.equal(kentMail.onlyByRepeats, true);
+  assert.match(kentMail.plainSentence, /Without those, about 3\.3 in every 100 were rejected\.$/);
+  assert.match(kent.summarySentence, /typical .* on everything else\. Here we leave out the rate of rejected mail ballots\./);
+
+  // Dallas County TX (48113): (2567 - 1286) / (34035 - 1286) = 3.91% ("about 3.9 in every 100"), still higher without repeats.
+  const dallas = (await getCountyDetail('48113', 2024))!;
+  const dallasMail = dallas.measures.find((x) => x.key === 'mail_rejection_rate')!;
+  assert.equal(dallasMail.onlyByRepeats, undefined);
+  assert.match(dallasMail.plainSentence, /Without those, about 3\.9 in every 100 were rejected\.$/);
+
+  // Albany County NY 2010 (36001): C9n (445) > C9a (429) must fail closed, never clamp or mention repeats.
+  const albany = (await getCountyDetail('36001', 2010))!;
+  const albanyMail = albany.measures.find((x) => x.key === 'mail_rejection_rate')!;
+  assert.doesNotMatch(albanyMail.plainSentence, /already had another ballot accepted/);
+
+  // R2 Finding 1: Henderson County TX (48213, 2024) rests on an unusual count — must fail closed and preserve trailing " See why." link.
+  const henderson = (await getCountyDetail('48213', 2024))!;
+  const hendersonMail = henderson.measures.find((x) => x.key === 'mail_rejection_rate')!;
+  assert.equal(hendersonMail.usesUnusual, true);
+  assert.ok(hendersonMail.plainSentence.endsWith(' See why.'));
+  assert.doesNotMatch(hendersonMail.plainSentence, /already had another ballot accepted/);
+
+  // R2 Finding 2: ME and DC in 2024 format rates per-100 next to the typical state — "Without those" stays on base 100 (never switches to per-1,000).
+  const maine = (await getStateDetail('ME', 2024))!;
+  const maineMail = maine.measures.find((x) => x.key === 'mail_rejection_rate')!;
+  assert.match(maineMail.plainSentence, /Without those, about 0\.1 in every 100 were rejected\.$/);
+
+  const dc = (await getStateDetail('DC', 2024))!;
+  const dcMail = dc.measures.find((x) => x.key === 'mail_rejection_rate')!;
+  assert.match(dcMail.plainSentence, /Without those, about 0\.6 in every 100 were rejected\.$/);
+
+  // R3-MAJOR: Washington County NY (36115, 2020) formats per-1,000 — "Without those" stays on base 1,000 (never jumps back to per-100).
+  const wash2020 = (await getCountyDetail('36115', 2020))!;
+  const washMail = wash2020.measures.find((x) => x.key === 'mail_rejection_rate')!;
+  assert.match(washMail.plainSentence, /About 6 in every 1,000 .* Without those, about 0\.9 in every 1,000 were rejected\.$/);
 });

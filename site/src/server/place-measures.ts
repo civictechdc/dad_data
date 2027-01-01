@@ -3,6 +3,7 @@
 // Extracted from data-service.ts to keep data-service.ts shrinking under the god-file ratchet.
 
 import { UNUSUAL } from '../inconsistent.js';
+import { isWithinState } from '../within-state.js';
 import { formatMeasureValue, wilsonInterval } from './analytics.js';
 import type { HeldBackNumbers } from './compared.js';
 import {
@@ -65,10 +66,12 @@ export function describeMeasure(
         return short ? Math.round(v).toLocaleString('en-US') : `${countOf(Math.round(v), 'voter')} for each ${spec.per ?? 'place'}`;
     }
   };
+  const typicalLabel =
+    level === 'county' && isWithinState(spec.key) ? 'The typical county in the state' : TYPICAL[level];
   const typical =
     cmp.peerMedian === null
       ? ''
-      : ` ${TYPICAL[level]}: ${say(cmp.peerMedian, true)}, from ${cmp.peerCount.toLocaleString('en-US')} with a number.`;
+      : ` ${typicalLabel}: ${say(cmp.peerMedian, true)}, from ${cmp.peerCount.toLocaleString('en-US')} with a number.`;
   return `${say(value)}.${typical}`;
 }
 
@@ -123,7 +126,12 @@ export function measureLine(
     ...comparedNumber(key, year, metric, cmp),
     peerP25: cmp.peerP25,
     peerP75: cmp.peerP75,
-    formattedPeerMedian: cmp.peerMedian === null ? 'Too few to compare' : formatMeasureValue(cmp.peerMedian, spec.unit),
+    formattedPeerMedian:
+      cmp.peerMedian === null
+        ? level === 'state' && isWithinState(key)
+          ? 'Not compared across states'
+          : 'Too few to compare'
+        : formatMeasureValue(cmp.peerMedian, spec.unit),
     plainSentence:
       metric.value === null
         ? metric.missing === 'not_reported' && !getAvailableYearsForMeasure(store, key).includes(year)

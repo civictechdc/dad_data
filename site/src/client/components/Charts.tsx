@@ -638,12 +638,12 @@ export function StateTileMap({
               ...(bare
                 ? []
                 : [
-                    { label: 'Compared with other states', value: (s: StateTileDatum) => s.level || null },
+                    { label: states.some((s) => s.level > 1) ? 'Compared with other states' : 'Availability', value: (s: StateTileDatum) => s.level || null },
                     { label: 'Reporting score', value: (s: StateTileDatum) => s.reportingPct ?? null },
                   ]),
             ]}
             rows={states}
-            initialSort={{ key: 'value', dir: 'desc' }}
+            initialSort={states.some((s) => s.level > 1) ? { key: 'value', dir: 'desc' } : { key: 'State', dir: 'asc' }}
           >
             {(s) => (
               <tr key={s.stateAbbr}>

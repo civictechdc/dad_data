@@ -12,7 +12,7 @@ WITH offices AS (
   LEFT JOIN usable_numbers total_reg ON total_reg.eavs_row_id = active.eavs_row_id AND total_reg.question = 'regist_tot'
   WHERE active.question = 'regist_actv' AND active.number > 0 AND ballots.question = 'turnout_tot' AND ballots.number >= 100
 ), states AS (
-  SELECT "Year", "State_Abbr", median(share) AS usual_share FROM offices GROUP BY "Year", "State_Abbr"
+  SELECT "Year", "State_Abbr", median(share) AS usual_share, count(sdr_tot) AS sdr_reported FROM offices GROUP BY "Year", "State_Abbr"
 ), others AS (
   -- More people vote for president, so only elections of the same kind are compared.
   SELECT one.eavs_row_id, median(other.share) AS usual_share, min(other.share) AS lowest, max(other.share) AS highest, count(*) AS elections,
@@ -40,9 +40,23 @@ FROM offices o
 JOIN compared c ON c.eavs_row_id = o.eavs_row_id
 JOIN states s ON s."Year" = o."Year" AND s."State_Abbr" = o."State_Abbr"
 WHERE o.share > 0.95 AND o.share > 1.1 * c.usual_share AND o.share > 1.1 * s.usual_share
-  -- Suppress SDR and inactive-reactivation states when ballots stay within active + inactive + SDR (and <= 105% of total registered), unless active is an exact copy of ballots.
+  -- Suppress SDR and inactive-reactivation states when ballots stay within active + SDR
+  -- (or active + inactive + SDR <= 105% of total registered), unless active is an exact copy of ballots.
   AND NOT (
     o.regist_actv <> o.turnout_tot
-    AND o.turnout_tot <= o.regist_actv + coalesce(o.regist_inctv, 0) + coalesce(o.sdr_tot, 0)
-    AND o.turnout_tot <= 1.05 * coalesce(o.regist_tot, o.regist_actv + coalesce(o.regist_inctv, 0))
+    AND (
+      o.turnout_tot <= o.regist_actv + coalesce(o.sdr_tot, 0)
+      OR (
+        o.turnout_tot <= o.regist_actv + coalesce(o.regist_inctv, 0) + coalesce(o.sdr_tot, 0)
+        AND o.turnout_tot <= 1.05 * coalesce(o.regist_tot, o.regist_actv + coalesce(o.regist_inctv, 0))
+      )
+    )
+  )
+  -- Exempt statutory SDR states when sdr_tot was not asked (Year < 2008 or state all-NULL),
+  -- unless extreme (turnout_tot > 1.25 * regist_actv) or exact copy.
+  AND NOT (
+    o.regist_actv <> o.turnout_tot
+    AND o."State_Abbr" IN ('ID', 'ME', 'MN', 'NH', 'WI', 'WY')
+    AND (o."Year" < 2008 OR s.sdr_reported = 0)
+    AND o.turnout_tot <= 1.25 * o.regist_actv
   )

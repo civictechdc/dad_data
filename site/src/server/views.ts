@@ -1,5 +1,6 @@
 /** Pieces of a response that several pages share. */
 import { UNUSUAL } from '../inconsistent.js';
+import { isWithinState } from '../within-state.js';
 import { cleanNumeric, computeQuantiles, formatMeasureValue } from './analytics.js';
 import { percent } from '../percent.js';
 import { MEASURE_SPECS, metricsByState, wordsFor, type CoreStore } from './core-store.js';
@@ -60,7 +61,8 @@ export function buildStateTileMap(
     };
   });
 
-  const q = computeQuantiles(raw.filter((r) => !unusualStates?.has(r.st.abbr)).map((r) => r.value));
+  const withinStateOnly = isWithinState(spec.key);
+  const q = withinStateOnly ? null : computeQuantiles(raw.filter((r) => !unusualStates?.has(r.st.abbr)).map((r) => r.value));
   const states: StateTileDatum[] = raw.map((r) => {
     const isUnusual = Boolean(r.value !== null && unusualStates?.has(r.st.abbr));
     let level: 0 | 1 | 2 | 3 | 4 = 0;
@@ -68,6 +70,10 @@ export function buildStateTileMap(
     if (isUnusual) {
       level = 0;
       statusLabel = UNUSUAL;
+    } else if (withinStateOnly && r.value !== null) {
+      // States count different election costs, so show neutral availability without cross-state quartile ranks.
+      level = 1;
+      statusLabel = 'Reported (not ranked across states)';
     } else if (r.value !== null && q) {
       if (r.value <= q.p25) {
         level = 1;
@@ -102,15 +108,20 @@ export function buildStateTileMap(
   // An edge just below 100% gets a decimal, or the legend would read "Above over 99%".
   const edge = (v: number) => (spec.unit === 'score' && v > 0.99 && v < 1 ? percent(v, 1) : formatMeasureValue(v, spec.unit));
   const levelZeroLabel = states.some((s) => s.usesUnusual) ? 'No usable number or unusual' : NO_NUMBER;
-  const legend = q
+  const legend = withinStateOnly
     ? [
-        { level: 1, label: `Up to ${edge(q.p25)}` },
-        { level: 2, label: `${edge(q.p25)} – ${edge(q.median)}` },
-        { level: 3, label: `${edge(q.median)} – ${edge(q.p75)}` },
-        { level: 4, label: `Above ${edge(q.p75)}` },
+        { level: 1, label: 'Budget published (not ranked across states)' },
         { level: 0, label: levelZeroLabel },
       ]
-    : [{ level: 0, label: levelZeroLabel }];
+    : q
+      ? [
+          { level: 1, label: `Up to ${edge(q.p25)}` },
+          { level: 2, label: `${edge(q.p25)} – ${edge(q.median)}` },
+          { level: 3, label: `${edge(q.median)} – ${edge(q.p75)}` },
+          { level: 4, label: `Above ${edge(q.p75)}` },
+          { level: 0, label: levelZeroLabel },
+        ]
+      : [{ level: 0, label: levelZeroLabel }];
 
   return {
     measureKey: spec.key,
@@ -120,5 +131,8 @@ export function buildStateTileMap(
     unit: spec.unit,
     legend,
     states,
+    ...(withinStateOnly
+      ? { note: 'Each state counts different costs as election spending, so states are not ranked against each other. Select a state to compare counties within it.' }
+      : {}),
   };
 }

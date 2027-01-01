@@ -36,6 +36,54 @@ test('a heading with nothing under it is left out', () => {
   assert.doesNotMatch(text, /rules in effect|Earlier elections|What to know/);
 });
 
+test('aiMessage uses per-measure within-state phrasing for election spending on county and state pages', () => {
+  const countyText = aiMessage(
+    {
+      ...place,
+      measures: [
+        measure({ key: 'mail_rejection_rate' }),
+        measure({
+          key: 'spending_per_voter',
+          label: 'Election spending per voter, per year',
+          formattedValue: '$4.38',
+          value: 4.38,
+          statusLabel: 'Lower than most',
+          plainSentence: '$4.38 a year per active registered voter. The typical county in the state: $8.02, from 73 with a number.',
+          source: 'State-published county budgets',
+        }),
+      ],
+    },
+    'How does spending compare?',
+    'https://example.org',
+  );
+  assert.match(countyText, /Mail ballots rejected: 4\.14% \(higher than most, next to similar counties\)\./);
+  assert.match(countyText, /Election spending per voter, per year: \$4\.38 \(lower than most, next to other counties in the state\)\./);
+  assert.doesNotMatch(countyText, /Election spending per voter, per year: \$4\.38 \(lower than most, next to similar counties\)/);
+
+  const stateText = aiMessage(
+    {
+      ...place,
+      name: 'Michigan',
+      comparedWith: 'other states',
+      measures: [
+        measure({
+          key: 'spending_per_voter',
+          label: 'Election spending per voter, per year',
+          formattedValue: '$10.20',
+          value: 10.2,
+          statusLabel: 'Not compared across states',
+          plainSentence: '$10.20 a year per active registered voter.',
+          source: 'State-published county budgets',
+        }),
+      ],
+    },
+    'How much did Michigan spend?',
+    'https://example.org',
+  );
+  assert.match(stateText, /Election spending per voter, per year: \$10\.20 \(not compared across states\)\./);
+  assert.doesNotMatch(stateText, /next to other states/);
+});
+
 test('quoteOf caps long office lists and frames office comments neutrally', () => {
   assert.equal(
     quoteOf({

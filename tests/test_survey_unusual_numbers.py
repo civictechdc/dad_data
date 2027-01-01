@@ -11,7 +11,7 @@ import answers
 def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
     con = duckdb.connect()
     con.execute("SET integer_division = true")  # as in DocSpec
-    add_functions(con, "with_commas")
+    add_functions(con, "with_commas", "unless")
 
     questions = sorted(
         set(re.findall(r"'question': '(\w+)', 'number': \w\.", duck_sql("usable_numbers")))
@@ -102,8 +102,9 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
         CREATE TABLE jurisdictions AS SELECT * REPLACE (nullif(confnotc_tot, 0) AS confnotc_tot), '01001' AS canonical_geo_id, regist_tot AS voters,
           CASE WHEN split_part("FIPSCode", ' ', 2) IN ('1', '2', '3') THEN "FIPSCode" ELSE 'shared' END AS county_fips_2020,
           county_fips_2020 AS county_fips_2022 FROM timeseries;
+        CREATE TABLE bridge_county_2020_2022 (county_fips_2020 VARCHAR, county_fips_2022 VARCHAR, voter_share_of_2020_county DOUBLE);
         CREATE TABLE county_deaths AS SELECT 'office ' || o AS county_fips, y AS "Year", 95 + (y - 2008) / 2 * 5 AS deaths
-          FROM range(1, 4) a(o), (VALUES (2008), (2012)) b(y);
+          FROM range(1, 4) a(o), (VALUES (2008), (2009), (2011), (2012)) b(y);
         CREATE TABLE state_mail_ballots AS SELECT *, NULL::DOUBLE AS state_admin_mail_sent,
           NULL::DOUBLE AS state_admin_mail_rejected, 'wa_sos' AS state_admin_mail_source
         FROM (VALUES (2014, 'office 1', 1202, NULL), (2018, 'office 1', 610, NULL), (2014, 'office 3', NULL, 900))
@@ -175,7 +176,7 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
             None,
             None,
             "far_from_deaths",
-            f"The office took 500 {died} 200 {bureau}",
+            f"The office took 500 {died} 190 {bureau}",
         ),
         ("office|1-2012|turnout_tot", 50000, 1001, 6, "far_from_other_surveys", evidence),
         (
@@ -228,7 +229,7 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
             None,
             None,
             "far_from_deaths",
-            f"The office took 5 {died} 210 {bureau}",
+            f"The office took 5 {died} 205 {bureau}",
         ),
         ("office|4-2010|precinct_tot", 4, 40, 6, "far_from_other_surveys", precincts),
         ("office|5-2018|precinct_tot", 400, 40, 6, "far_from_other_surveys", precincts),
@@ -273,12 +274,9 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
             ),
         ),
     ]
+    # Statewide 50% zero surge on reg_updt in 2014 must NOT flag 6 individual offices as lone_zeros (M2).
     offices = {row[0].split("|")[1]: row[5] for row in forms if row[0].startswith("office")}
-    assert len(offices) == 6
-    assert offices["3-2014"] == (
-        "The office gave 0, but 70 in 2012 and 70 in 2016. In its state, 6 of 12 offices gave 0 in 2014, "
-        "0 of 12 in 2012 and 0 of 12 in 2016. The 0 can be a real count or stand for no answer."
-    )
+    assert offices == {}
     states = [row for row in forms if row[0].startswith("state")]
     assert [row[0] for row in states] == [
         "state|2010|AL|reg_dup",
@@ -310,3 +308,93 @@ def test_a_lone_office_is_not_compared_with_its_state() -> None:
         "DC": numbers + unsure,
         "RI": f"{numbers}In its state, 1 of 4 offices gave 0 in 2014, 0 of 4 in 2012 and 0 of 4 in 2016. {unsure}",
     }
+
+
+def test_2010_deaths_fallback_and_2012_catchup_caveat_without_2010_row() -> None:
+    """When county_deaths omits Year=2010 (as sources/county_deaths.json does), 2010 synthesizes
+    2008+2009 (zero 2011/2012 look-ahead) so both 2010 far_from_deaths and 2012 catch-up caveats work."""
+    con = duckdb.connect()
+    add_functions(con, "with_commas")
+    ts_cols = [
+        c
+        for c, spec in answers.SOURCES["timeseries"]["columns"].items()
+        if (spec if isinstance(spec, str) else spec["rule"]) == "number"
+        and c not in ("remov_death", "remov_tot")
+    ]
+    det_cols = [
+        c
+        for c, spec in answers.SOURCES["timeseries_details"]["columns"].items()
+        if (spec if isinstance(spec, str) else spec["rule"]) == "number"
+    ]
+    extra_j = ", ".join(f"NULL::DOUBLE AS {c}" for c in ts_cols)
+    extra_d = ", ".join(f"NULL::DOUBLE AS {c}" for c in det_cols)
+    con.execute(f"""
+        CREATE TABLE bridge_county_2020_2022 (
+            county_fips_2020 VARCHAR, county_fips_2022 VARCHAR, voter_share_of_2020_county DOUBLE
+        );
+        CREATE TABLE county_deaths AS
+        SELECT * FROM (VALUES
+            ('01001', 2008, 100.0), ('01001', 2009, 110.0),
+            ('01001', 2011, 900.0), ('01001', 2012, 120.0),
+            ('01003', 2008, 100.0), ('01003', 2009, 100.0),
+            ('01003', 2011, 100.0), ('01003', 2012, 100.0)
+        ) d(county_fips, "Year", deaths);
+        CREATE TABLE timeseries AS
+        SELECT * FROM (VALUES
+            ('a-2010', 2010, 'AL', '0100100000', 'Alpha County'),
+            ('b-2010', 2010, 'AL', '0100300000', 'Beta County'),
+            ('b-2012', 2012, 'AL', '0100300000', 'Beta County')
+        ) t(eavs_row_id, "Year", "State_Abbr", "FIPSCode", "Jurisdiction_Name");
+        CREATE TABLE jurisdictions AS
+        SELECT j.*, {extra_j}
+        FROM (VALUES
+            ('a-2010', 2010, 'AL', '01001', '01001', 500.0, 500.0, 5000.0),
+            ('b-2010', 2010, 'AL', '01003', '01003', 50.0, 50.0, 5000.0),
+            ('b-2012', 2012, 'AL', '01003', '01003', 500.0, 500.0, 5000.0)
+        ) j(eavs_row_id, "Year", "State_Abbr", canonical_geo_id, county_fips_2022,
+            remov_death, remov_tot, voters);
+        CREATE TABLE timeseries_details AS
+        SELECT eavs_row_id, {extra_d} FROM timeseries;
+        CREATE TABLE state_mail_ballots (
+            "Year" BIGINT, county_fips_2022 VARCHAR, state_admin_mail_sent DOUBLE,
+            state_admin_mail_returned DOUBLE, state_admin_mail_accepted DOUBLE,
+            state_admin_mail_rejected DOUBLE, state_admin_mail_source VARCHAR
+        );
+        CREATE TABLE survey_inconsistent_numbers (
+            eavs_row_id VARCHAR, question VARCHAR, level VARCHAR, "Year" BIGINT, place_id VARCHAR
+        );
+        CREATE TABLE doubtful_numbers (
+            eavs_row_id VARCHAR, "Year" BIGINT, "State_Abbr" VARCHAR, question VARCHAR,
+            number DOUBLE, unusual VARCHAR
+        );
+        CREATE TABLE odd_numbers (
+            eavs_row_id VARCHAR, question VARCHAR, "Year" BIGINT, "State_Abbr" VARCHAR,
+            place_id VARCHAR, place_name VARCHAR, number DOUBLE, usual_number DOUBLE,
+            lowest_other DOUBLE, highest_other DOUBLE, other_surveys BIGINT,
+            reason VARCHAR, evidence VARCHAR
+        );
+        CREATE TABLE few_active_voters (
+            eavs_row_id VARCHAR, question VARCHAR, "Year" BIGINT, "State_Abbr" VARCHAR,
+            place_id VARCHAR, place_name VARCHAR, number DOUBLE, evidence VARCHAR
+        );
+        CREATE TABLE lists_not_adding_up (
+            eavs_row_id VARCHAR, question VARCHAR, "Year" BIGINT, "State_Abbr" VARCHAR,
+            place_id VARCHAR, place_name VARCHAR, number DOUBLE, evidence VARCHAR
+        );
+        CREATE TABLE unusual_states (
+            question VARCHAR, "Year" BIGINT, "State_Abbr" VARCHAR, number DOUBLE,
+            evidence VARCHAR
+        );
+        CREATE TABLE survey_totals AS {duck_sql("survey_totals")};
+    """)
+    rows = dict(
+        con.sql(
+            f"SELECT number_id, evidence FROM ({duck_sql('survey_unusual_numbers')}) ORDER BY 1"
+        ).fetchall()
+    )
+    # 01001 in 2010 MUST sum 2008 (100) + 2009 (110) = 210, ignoring 2011 (900) completely!
+    assert "office|a-2010|remov_death" in rows
+    assert "about 210 people died there" in rows["office|a-2010|remov_death"]
+    # 01003 in 2012 had 50 removals in 2010 (< 40% of 200 deaths), so catch-up purge caveat MUST fire!
+    assert "office|b-2012|remov_death" in rows
+    assert "catch-up purge" in rows["office|b-2012|remov_death"]

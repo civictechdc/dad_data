@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api, type CountyOption } from '../api';
 import { TERRITORIES, TOPICS } from '../../server/topics';
+import { isWithinState } from '../../within-state';
 import { CompareTable, onOneBasis, sortMeasures, type Group, type Place } from '../components/CompareTable';
 import { ErrorState, LoadingState } from '../components/UiPrimitives';
 import { nextSort, type SortState } from '../sort';
@@ -146,7 +147,7 @@ export function ComparePage() {
             <h1 className="font-serif text-[clamp(30px,4vw,42px)] font-semibold m-0">How do these places compare?</h1>
             <p className="text-[17px] text-[var(--ink-soft)] mt-2 mb-0 max-w-[68ch]">
               Pick two to four counties or states. The tag under each number says how the place compares
-              with similar counties, or with other states.
+              with similar counties (or other counties in its own state for election spending), or with other states.
             </p>
           </div>
           <div>
@@ -241,7 +242,7 @@ export function ComparePage() {
                 {!sortedRows
                   ? 'Grouped by topic. Sort by a place to see where it stands out most.'
                   : sortPlace
-                    ? `Sorted by how ${sortPlace.name} compares with ${sortPlace.comparedWith}, ${sort?.dir === 'asc' ? 'lowest' : 'highest'} first.`
+                    ? `Sorted by how ${sortPlace.name} compares with ${sortPlace.comparedWith}${sortPlace.comparedWith === 'similar counties' && sortPlace.measures.some((m) => isWithinState(m.key) && m.value !== null) ? ' (and other counties in its state on election spending)' : ''}, ${sort?.dir === 'asc' ? 'lowest' : 'highest'} first.`
                     : `Sorted by measure name, ${sort?.dir === 'asc' ? 'A to Z' : 'Z to A'}.`}
               </p>
               {sortedRows && (

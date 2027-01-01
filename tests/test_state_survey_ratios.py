@@ -625,12 +625,31 @@ def _state_of(offices: list[dict[str, object]], table: str) -> pd.Series:
     """What a table that calls the function says about a state of these offices, by the tables' own SQL."""
     con = duckdb.connect()
     con.execute("CREATE MACRO regexp_like(text, pattern) AS regexp_matches(text, pattern)")
-    add_functions(con, "impossible_mail", "unless")
+    add_functions(con, "impossible_mail", "material_blank", "unless")
     survey = answers.SOURCES["timeseries"]["columns"].items()
-    numbers = {name: "float64" for name, rule in survey if rule == "number"}
-    names = [*dict.fromkeys([*(name for name, _ in survey), "wrong_row", "wrong_answer"])]
-    text_cols = {"wrong_row": "string", "wrong_answer": "string"}
-    rows = pd.DataFrame(offices).reindex(columns=names).astype(numbers | text_cols)
+    numbers = {name: "float64" for name, rule in survey if rule == "number"} | {"voters": "float64"}
+    names = [
+        *dict.fromkeys(
+            [
+                *(name for name, _ in survey),
+                "voters",
+                "wrong_row",
+                "wrong_answer",
+                "wrong_state_answer",
+            ]
+        )
+    ]
+    text_cols = {"wrong_row": "string", "wrong_answer": "string", "wrong_state_answer": "string"}
+    enriched = [
+        {
+            "voters": office.get(
+                "voters", office.get("regist_tot", office.get("turnout_tot", 1000.0))
+            )
+        }
+        | office
+        for office in offices
+    ]
+    rows = pd.DataFrame(enriched).reindex(columns=names).astype(numbers | text_cols)
     con.register("state_rows", rows)
     con.execute(f"CREATE TABLE state_unmarked_rows AS {answer_sql('state_unmarked_rows')}")
     call = json.loads((HERE / "answers" / "tables" / f"{table}.json").read_text(encoding="utf-8"))
@@ -649,47 +668,146 @@ def test_both_calls_of_the_function_name_every_column_that_it_returns() -> None:
         ]
 
 
-def test_a_number_marked_as_wrong_counts_in_a_states_total_and_not_in_its_ratio() -> None:
-    """Flagler County, Florida wrote the year, 2024, as its number of poll workers."""
+def test_a_number_marked_as_wrong_withholds_material_state_total_and_excludes_immaterial() -> None:
+    """Decision A4: Flagler FL's 2,024 poll workers (>1% of state sum) withhold state pworker_tot; <=1% excludes cleanly."""
     sound = _row(
         2024, "FL", "1200100000", "ALACHUA", regist_tot=9e3, turnout_tot=9e3, pworker_tot=5.0
     )
     flagler = _row(2024, "FL", "1203500000", "FLAGLER", pworker_tot=2024.0)
-    marked = flagler | {"wrong_row": "^(pworker_tot)$", "wrong_answer": "^(pworker_tot)$"}
+    marked = flagler | {
+        "wrong_row": "^(pworker_tot)$",
+        "wrong_answer": "^(pworker_tot)$",
+        "wrong_state_answer": "^(pworker_tot)$",
+    }
     ratio = "in_person_voters_per_pollworker"
     assert _state_of([sound, flagler], "state_survey_ratios")[ratio] == pytest.approx(1000 / 2029)
     assert _state_of([sound, marked], "state_survey_ratios")[ratio] == pytest.approx(500 / 5)
     counts = _state_of([sound, marked], "state_survey_counts")
-    assert (counts["pworker_tot"], counts["in_person_turnout"]) == (2029.0, 1000.0)
+    assert pd.isna(counts["pworker_tot"])
+    assert counts["in_person_turnout"] == 1000.0
+    # Immaterial blank (<=1% of both sum and voters): excluded cleanly from state count without withholding.
+    big = _row(
+        2024, "FL", "1208600000", "MIAMI-DADE", regist_tot=1e6, turnout_tot=7e5, pworker_tot=5000.0
+    )
+    tiny_bad = _row(
+        2024, "FL", "1207700000", "LIBERTY", regist_tot=5e3, turnout_tot=3e3, pworker_tot=20.0
+    ) | {
+        "wrong_row": "^(pworker_tot)$",
+        "wrong_answer": "^(pworker_tot)$",
+        "wrong_state_answer": "^(pworker_tot)$",
+    }
+    assert _state_of([big, tiny_bad], "state_survey_counts")["pworker_tot"] == 5000.0
 
 
 @pytest.mark.parametrize(
-    ("year", "state", "fips", "place", "bad_cols"),
+    ("year", "state", "fips", "place", "bad_cols", "is_intra_state_swap"),
     [
-        (2020, "WV", "5402900000", "HANCOCK COUNTY", "^(pworker_tot)$"),  # WV_2020_HANCOCK_COPIED
+        (
+            2020,
+            "WV",
+            "5402900000",
+            "HANCOCK COUNTY",
+            "^(pworker_tot)$",
+            False,
+        ),  # WV_2020_HANCOCK_COPIED
         (
             2020,
             "CO",
             "0800100000",
             "ADAMS COUNTY",
             "^(pworker_tot)$",
+            True,
         ),  # CO_2020_POLL_WORKERS_ONE_ROW_OFF
-        (2024, "SD", "4601700000", "BUFFALO COUNTY", "^(pworker_tot)$"),  # SD_2024_BUFFALO_OLD_YEAR
+        (
+            2024,
+            "SD",
+            "4601700000",
+            "BUFFALO COUNTY",
+            "^(pworker_tot)$",
+            False,
+        ),  # SD_2024_BUFFALO_OLD_YEAR
     ],
 )
 def test_state_ratios_mask_wrong_row_even_when_wrong_answer_is_null(
-    year: int, state: str, fips: str, place: str, bad_cols: str
+    year: int, state: str, fips: str, place: str, bad_cols: str, is_intra_state_swap: bool
 ) -> None:
-    """`state_unmarked_rows` masks `wrong_row`, so copied/old-year/shifted rows never distort state ratios."""
+    """`state_unmarked_rows` masks `wrong_row`; Decision A4 withholds material non-swap counts while keeping swaps."""
     sound = _row(
         year, state, f"{state}_OK", "SOUND COUNTY", regist_tot=9e3, turnout_tot=9e3, pworker_tot=5.0
     )
     copied = _row(year, state, fips, place, regist_tot=1e3, turnout_tot=1e3, pworker_tot=200.0)
-    marked = copied | {"wrong_row": bad_cols, "wrong_answer": None}
+    marked = copied | {
+        "wrong_row": bad_cols,
+        "wrong_answer": None,
+        "wrong_state_answer": None if is_intra_state_swap else bad_cols,
+    }
     ratio = "in_person_voters_per_pollworker"
     assert _state_of([sound, marked], "state_survey_ratios")[ratio] == pytest.approx(500 / 5)
     counts = _state_of([sound, marked], "state_survey_counts")
-    assert (counts["pworker_tot"], counts["in_person_turnout"]) == (205.0, 1000.0)
+    if is_intra_state_swap:
+        assert counts["pworker_tot"] == 205.0
+    else:
+        assert pd.isna(counts["pworker_tot"])
+    assert counts["in_person_turnout"] == 1000.0
+
+
+def test_in_person_turnout_blocks_sentinel_fallback_when_sibling_withheld() -> None:
+    """When material_blank withholds turnout_ed for a state, -88 fallback on another row must not emit ev."""
+    from functions.state_survey_ratios.equipment import _compute_in_person_turnout
+
+    sub = pd.DataFrame(
+        [
+            {
+                "eavs_row_id": "1",
+                "Year": 2024,
+                "State_Abbr": "NJ",
+                "turnout_ed": None,
+                "turnout_ev": 500.0,
+            },
+            {
+                "eavs_row_id": "2",
+                "Year": 2024,
+                "State_Abbr": "NJ",
+                "turnout_ed": None,
+                "turnout_ev": 100.0,
+            },
+            {
+                "eavs_row_id": "3",
+                "Year": 2024,
+                "State_Abbr": "OR",
+                "turnout_ed": None,
+                "turnout_ev": 200.0,
+            },
+        ]
+    )
+    sent = pd.DataFrame(
+        [
+            {
+                "eavs_row_id": "1",
+                "Year": 2024,
+                "State_Abbr": "NJ",
+                "turnout_ed": None,
+                "turnout_ev": None,
+            },
+            {
+                "eavs_row_id": "2",
+                "Year": 2024,
+                "State_Abbr": "NJ",
+                "turnout_ed": -88.0,
+                "turnout_ev": None,
+            },
+            {
+                "eavs_row_id": "3",
+                "Year": 2024,
+                "State_Abbr": "OR",
+                "turnout_ed": -88.0,
+                "turnout_ev": None,
+            },
+        ]
+    )
+    ip, _ = _compute_in_person_turnout(sub, sentinels=sent)
+    assert pd.isna(ip.iloc[0]) and pd.isna(ip.iloc[1])
+    assert ip.iloc[2] == 200.0
 
 
 @pytest.mark.parametrize(

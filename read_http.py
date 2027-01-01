@@ -168,29 +168,34 @@ def site_rules(
 site_rules.cache_clear = _clear_site_rules  # type: ignore[attr-defined]
 
 
-def refuse_closed(address: str) -> None:
+def refuse_closed(address: str, *, verify: ssl.SSLContext | None = None) -> None:
     """A site's wish that programs stay out counts, even where its files would open."""
     url = httpx.URL(address)
     site = str(url.join("/")).rstrip("/")
-    if not site_rules(site).can_fetch(address, USER_AGENT):
+    if not site_rules(site, verify=verify).can_fetch(address, USER_AGENT):
         raise PermissionError(
             f"{address}: the site's robots.txt asks programs to stay out. Use another source, or"
             " save the file in a browser and set `by_hand` and `sha256`"
         )
 
 
-def _check_request_robots(request: httpx.Request) -> None:
+def _check_request_robots(request: httpx.Request, *, verify: ssl.SSLContext | None = None) -> None:
     if request.url.path != "/robots.txt":
-        refuse_closed(str(request.url))
+        refuse_closed(str(request.url), verify=verify)
 
 
 def _http_client(*, verify: ssl.SSLContext | None = None) -> httpx.Client:
+    tls = _tls_context(verify)
+
+    def _robots_hook(request: httpx.Request) -> None:
+        _check_request_robots(request, verify=tls)
+
     return httpx.Client(
         headers={"User-Agent": USER_AGENT},
         follow_redirects=True,
         timeout=120,
-        verify=_tls_context(verify),
-        event_hooks={"request": [_check_request_robots]},
+        verify=tls,
+        event_hooks={"request": [_robots_hook]},
     )
 
 

@@ -2,6 +2,7 @@
 // over the loaded store. `data-service.ts` loads it and calls these.
 
 import { UNUSUAL } from '../inconsistent.js';
+import { comparisonGroupFor, isWithinState } from '../within-state.js';
 import {
   cleanNumeric,
   computeQuantiles,
@@ -124,6 +125,8 @@ export interface ExploreResponse {
     partialCoverage?: number | null;
   }>;
   stateMap: StateTileDatum[];
+  stateMapLegend?: Array<{ level: number; label: string }>;
+  stateMapNote?: string;
 }
 
 export interface ExploreQueryParams {
@@ -399,7 +402,9 @@ export function exploreData(
     exploreRows(store, params, unusual);
 
   const reportedRows = rows.filter((r) => r.value !== null);
-  const summaryQ = computeQuantiles(reportedRows.map((r) => r.value));
+  const stateFilter = params.state ? params.state.trim().toUpperCase() : '';
+  // States count different election costs, so withhold pooled cross-state medians unless filtered to one state.
+  const summaryQ = isWithinState(measureKey) && !stateFilter ? null : computeQuantiles(reportedRows.map((r) => r.value));
   const otherLevels =
     reportedRows.length > 0
       ? []
@@ -452,6 +457,7 @@ export function exploreData(
   const page = Math.max(1, params.page ?? 1);
   const start = (page - 1) * pageSize;
 
+  const tileMap = buildStateTileMap(store, year, measureKey, stateUnusual ?? (level === 'state' ? unusual : undefined));
   return {
     measureKey,
     measureLabel: spec.label,
@@ -482,7 +488,9 @@ export function exploreData(
     },
     rows: rows.slice(start, start + pageSize),
     scatterPoints,
-    stateMap: buildStateTileMap(store, year, measureKey, stateUnusual ?? (level === 'state' ? unusual : undefined)).states,
+    stateMap: tileMap.states,
+    stateMapLegend: tileMap.legend,
+    ...(tileMap.note ? { stateMapNote: tileMap.note } : {}),
   };
 }
 
@@ -502,6 +510,7 @@ export function exploreCsv(store: CoreStore, params: ExploreQueryParams, unusual
     ...(hasTurnout ? ['denominator_basis'] : []),
     'status',
     'peer_median',
+    'comparison_group',
     'z_score',
     'wilson_95_low',
     'wilson_95_high',
@@ -513,6 +522,7 @@ export function exploreCsv(store: CoreStore, params: ExploreQueryParams, unusual
     'has_known_errata',
     'uses_unusual_number',
   ];
+  const comparisonGroup = comparisonGroupFor(measureKey, level);
   const rows = allRows.map((r) => [
     r.name,
     r.stateAbbr,
@@ -525,6 +535,7 @@ export function exploreCsv(store: CoreStore, params: ExploreQueryParams, unusual
     ...(hasTurnout ? [r.denominatorBasis ?? ''] : []),
     r.statusLabel,
     r.peerMedian,
+    comparisonGroup,
     r.zScore !== null ? Number(r.zScore.toFixed(3)) : null,
     r.wilsonLow !== null ? Number(r.wilsonLow.toFixed(4)) : null,
     r.wilsonHigh !== null ? Number(r.wilsonHigh.toFixed(4)) : null,

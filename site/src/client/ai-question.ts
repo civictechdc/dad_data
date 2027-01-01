@@ -1,4 +1,5 @@
 import { quoteOf, UNUSUAL } from '../inconsistent';
+import { isWithinState, WITHIN_STATE_STATE_PEERS } from '../within-state';
 import type { CountyDetailResponse, InconsistentNumbers, StateDetailResponse, StateMeasureCompare, UnusualNumbers } from '../server/types';
 import { countyPath, statePath } from '../places';
 
@@ -86,7 +87,15 @@ export function aiMessage(place: PlaceFacts, question: string, siteAddress: stri
     if (m.value === null) return `${m.label}: ${m.formattedValue}. ${m.plainSentence}`;
     const basis = m.activeOnly ? ' [active registered voters only]' : '';
     const unusualTag = m.usesUnusual ? ` [${UNUSUAL.toLowerCase()}]` : '';
-    return `${m.label}: ${m.formattedValue}${basis}${unusualTag} (${m.statusLabel.toLowerCase()}, next to ${place.comparedWith}). ${m.plainSentence} Source: ${m.source}.`;
+    const comparedWith =
+      place.comparedWith === 'similar counties' && isWithinState(m.key)
+        ? WITHIN_STATE_STATE_PEERS
+        : place.comparedWith;
+    const standingNote =
+      place.comparedWith === 'other states' && isWithinState(m.key)
+        ? m.statusLabel.toLowerCase()
+        : `${m.statusLabel.toLowerCase()}, next to ${comparedWith}`;
+    return `${m.label}: ${m.formattedValue}${basis}${unusualTag} (${standingNote}). ${m.plainSentence} Source: ${m.source}.`;
   });
   return (
     `My question is about how elections were run in ${place.name}: ${question.trim()}` +

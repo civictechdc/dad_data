@@ -6,6 +6,7 @@ import { standing } from '../../server/analytics';
 import type { TOPICS } from '../../server/topics';
 import { BASIS_WORDS, commonBasis } from '../../server/turnout';
 import type { StateMeasureCompare } from '../../server/types';
+import { isWithinState } from '../../within-state';
 import { compareSortValues, type SortDir, type SortState } from '../sort';
 import { MeasureLink } from './PlaceText';
 import { SortHeader } from './SortableTable';
@@ -90,6 +91,9 @@ export function CompareTable({ places, groups, sort, onSort, onRemove, year }: P
                   <>
                     <span className="block font-normal text-[var(--ink-muted)] normal-case">
                       {p.year}, against {p.comparedWith}
+                      {p.comparedWith === 'similar counties' &&
+                        p.measures.some((m) => isWithinState(m.key) && m.value !== null) &&
+                        ' (spending: own state)'}
                     </span>
                     <button
                       type="button"
@@ -132,6 +136,11 @@ export function CompareTable({ places, groups, sort, onSort, onRemove, year }: P
                   >
                     {label}
                   </MeasureLink>
+                  {isWithinState(mk) && (
+                    <span className="block text-[12px] font-normal text-[var(--ink-muted)] mt-0.5">
+                      Compared within each county&apos;s own state (not across states)
+                    </span>
+                  )}
                 </th>
                 {places.map((p) => {
                   const m = p.measures.find((x) => x.key === mk);
@@ -155,6 +164,11 @@ export function CompareTable({ places, groups, sort, onSort, onRemove, year }: P
                             </span>
                           )}
                           <StatusChip status={m.status} label={m.statusLabel} />
+                          {isWithinState(mk) && p.comparedWith === 'similar counties' && (
+                            <span className="block text-[12px] text-[var(--ink-muted)] mt-0.5">
+                              in its own state
+                            </span>
+                          )}
                           {m.partialCoverage !== null && m.partialCoverage !== undefined && (
                             <span
                               title={m.coverageNote ?? undefined}
