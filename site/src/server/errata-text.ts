@@ -54,6 +54,7 @@ const COLUMN_WORDS: Record<string, string> = {
   dropbox_tot: 'drop boxes',
   eavs_regist_tot: 'registered voters',
   eavs_turnout_tot: 'ballots cast',
+  fpca_rej_late: 'overseas and military ballot requests rejected for arriving too late',
   fpca_rej_tot: 'rejected federal postcard applications',
   fpca_tot: 'federal postcard applications received',
   fwab_count_us: 'military write-in ballots counted',
@@ -319,6 +320,6 @@ export function plainErratum(text: string): string {
     .replace(/\bis -88\b(?: \((?:Not applicable|Does not apply)\))?/gi, 'does not apply')
     .replace(/\bis -77\b(?: \(Valid skip\))?/gi, 'is a valid skip')
     .replace(/ ?= ?blank\b/g, ': blank')
-    .replace(/([a-zA-Z)])=(?=\d)/g, '$1: ')
+    .replace(/([\w)])=(?=-?\d)/g, '$1: ')
     .replace(/\([^()]*\)/g, sayOnce);
 }
