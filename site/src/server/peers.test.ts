@@ -184,3 +184,41 @@ test('sayEveryoneMailed omits the peer-count sentence when the county itself had
     '600 of 1,000 returned. Every voter here is mailed a ballot, so many go unused. We compare it only with places that do the same.',
   );
 });
+
+test('a rough survey estimate keeps its number and the typical one, and gets no rank or IQR band', () => {
+  const states = new Map(Array.from({ length: 24 }, (_, i) => [`S${i}`, { ...share(0.05 + i / 1000), value: i ? 0.05 + i / 1000 : 0.3 }]));
+  const store = { countiesByYear: new Map(), statesByAbbr: new Map() } as unknown as CoreStore;
+  const compared = (key: string) => compareWithStates(store, 'S0', 2024, key, 0.3, states);
+  assert.equal(compared('mail_rejection_rate').status, 'higher');
+  const { status, label, value, peerMedian, peerP25, peerP75, peerCount, zScore } = compared('disability_turnout_gap');
+  assert.deepEqual([status, label, value, peerP25, peerP75, peerCount, zScore], ['no_comparison', 'Too rough to compare', 0.3, null, null, 23, null]);
+  assert.ok(Math.abs(peerMedian! - 0.062) < 1e-9);
+});
+
+test('small-sample state wait_minutes (n < 100) gets no_comparison and is excluded from other states peers', () => {
+  const normalAbbrs = Array.from({ length: 15 }, (_, i) => `N${i}`);
+  const states = new Map<string, Metric>([
+    ['UT', share(24.1)],
+    ['WA', share(21.8)],
+    ...normalAbbrs.map((abbr, i): [string, Metric] => [abbr, share(8 + i * 0.5)]),
+  ]);
+  const waitsByState = new Map([
+    ['UT', { minutes: 24.1, over30Share: 0.2, answers: 30, of: 'state' as const }],
+    ['WA', { minutes: 21.8, over30Share: 0.2, answers: 33, of: 'state' as const }],
+    ...normalAbbrs.map((abbr, i): [string, { minutes: number; over30Share: number; answers: number; of: 'state' }] => [
+      abbr,
+      { minutes: 8 + i * 0.5, over30Share: 0.05, answers: 120 + i, of: 'state' },
+    ]),
+  ]);
+  const store = { countiesByYear: new Map(), statesByAbbr: new Map(), waitYear: 2024, waitsByState } as unknown as CoreStore;
+  const ut = compareWithStates(store, 'UT', 2024, 'wait_minutes', 24.1, states);
+  assert.deepEqual(
+    [ut.status, ut.label, ut.peerP25, ut.peerP75, ut.zScore, ut.peerCount],
+    ['no_comparison', 'Too few answers to compare', null, null, null, 15],
+  );
+  assert.ok(ut.peerMedian !== null && Math.abs(ut.peerMedian - 11.5) < 1e-9);
+
+  const highNormal = compareWithStates(store, 'N14', 2024, 'wait_minutes', 15.0, states);
+  assert.equal(highNormal.peerCount, 14, 'small-n wait states UT and WA are excluded from peer pool');
+  assert.equal(highNormal.status, 'higher');
+});

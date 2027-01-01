@@ -2116,7 +2116,9 @@
       "raked_turnout_rate": "number",
       "raked_disability_turnout_rate": "number",
       "raked_nondisability_turnout_rate": "number",
-      "raked_disability_turnout_gap": "number"
+      "raked_disability_turnout_gap": "number",
+      "raked_disability_turnout_gap_margin": "number",
+      "disability_people": "number"
     }
   },
   "tribal_aiannh": {

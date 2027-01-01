@@ -2,12 +2,12 @@
   "apiVersion": "v3.2.0",
   "kind": "DataContract",
   "id": "urn:dad-data:contract:cps_voting_disability_state",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "name": "Turnout of people with a disability by state, 2008 to 2024",
   "status": "active",
   "description": {
     "purpose": "How turnout differs between people with and without a disability in each state's November elections, from the Current Population Survey.",
-    "limitations": "More people say they voted than did. So voters count for less, and nonvoters for more, until each state's total matches the turnout that the University of Florida Election Lab gives (the method of Hur and Achen, 2013). That assumes people with and without a disability overstate voting alike. A state's sample is small, so its numbers move a lot between elections."
+    "limitations": "More people say they voted than did. So voters count for less, and nonvoters for more, until each state's total matches the turnout that the University of Florida Election Lab gives (the method of Hur and Achen, 2013). That assumes people with and without a disability overstate voting alike. A state's sample is small, so its numbers move a lot between elections. Look at the margin before you compare two states."
   },
   "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.census.gov/data/datasets/time-series/demo/cps/cps-supp_cps-repwgt/cps-voting.html"}],
   "schema": [
@@ -24,7 +24,9 @@
         {"name": "raked_turnout_rate", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "Share of people who could vote who did, from 0 to 1: the Election Lab's turnout, which the rates below are adjusted to.", "required": true},
         {"name": "raked_disability_turnout_rate", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "Share of citizens aged 18 and over with a disability who voted, from 0 to 1, adjusted to the state's real turnout.", "required": true},
         {"name": "raked_nondisability_turnout_rate", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "Share of citizens aged 18 and over with no disability who voted, from 0 to 1, adjusted to the state's real turnout.", "required": true},
-        {"name": "raked_disability_turnout_gap", "logicalType": "number", "logicalTypeOptions": {"minimum": -1, "maximum": 1}, "physicalType": "Float64", "description": "The rate with a disability minus the rate with none. Below 0, people with a disability voted less.", "required": true}
+        {"name": "raked_disability_turnout_gap", "logicalType": "number", "logicalTypeOptions": {"minimum": -1, "maximum": 1}, "physicalType": "Float64", "description": "The rate with a disability minus the rate with none. Below 0, people with a disability voted less.", "required": true},
+        {"name": "raked_disability_turnout_gap_margin", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "How far off the gap can be because the survey asks only some people. In 95 of 100 such surveys, the gap among all citizens would lie within the gap plus or minus this. Worked out as if people were picked one by one. The survey picks whole households in sampled neighborhoods, so the true margin is a little wider.", "required": true},
+        {"name": "disability_people", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "How many people with a disability said whether they voted.", "required": true}
       ]
     }
   ]
