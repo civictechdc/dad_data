@@ -127,10 +127,20 @@ export function tellUnusual(measures: StateMeasureCompare[], unusual: UnusualNum
 export const usesUnusualMeasure = (found: readonly Unusual[], key: string) =>
   found.some((u) => !u.question && measureUses(key, (count) => count === u.count));
 
+/** The counties where any office has an unusual filed count matching `matches`. */
+export function countiesWithUnusualCount(
+  store: CoreStore,
+  all: UnusualByOffice,
+  year: number,
+  matches: (count: Count) => boolean,
+): Set<string> {
+  const offices = [...store.statesByAbbr.keys()].flatMap((abbr) => store.officesByStateYear.get(`${year}:${abbr}`) ?? []);
+  return new Set(offices.flatMap((o) => (o.countyFips && ofOffice(all, o).some((u) => !u.question && u.count !== null && matches(u.count)) ? [o.countyFips] : [])));
+}
+
 /** The counties whose number for this measure rests on an unusual one. */
 export function countiesWithUnusual(store: CoreStore, all: UnusualByOffice, key: string, year: number): Set<string> {
-  const offices = [...store.statesByAbbr.keys()].flatMap((abbr) => store.officesByStateYear.get(`${year}:${abbr}`) ?? []);
-  return new Set(offices.flatMap((o) => (o.countyFips && usesUnusualMeasure(ofOffice(all, o), key) ? [o.countyFips] : [])));
+  return countiesWithUnusualCount(store, all, year, (count) => measureUses(key, (c) => c === count));
 }
 
 /** The ids of the places whose number for this measure rests on an unusual one, for tables that compare many places. */

@@ -953,7 +953,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
   }
 
   for (const [fips, { year, total, reasons }] of mailReasonsByCounty(inputs.mailReasonRows ?? [])) {
-    const rec = countyYearMap.get(`${year}:${fips}`);
+    const rec = year === null ? undefined : countyYearMap.get(`${year}:${fips}`);
     // Rows that add up to another total are from a county the answer table corrected or put together differently.
     if (rec && rec.mailRej === total) rec.mailRejReasons = reasons;
   }

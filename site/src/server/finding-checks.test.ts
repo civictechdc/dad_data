@@ -48,9 +48,20 @@ test('no finding counts a check that reuses its own number, and each shows what 
 
 test('no county on the list rests on a number that we call unusual', async () => {
   const store = await getCoreStore();
-  for (const f of store.findings.filter((x) => x.kind === 'place')) {
+  const places = store.findings.filter((x) => x.kind === 'place');
+  assert.ok(places.length > 0, 'expected listed place findings');
+  for (const f of places) {
     assert.ok(!(await placesWithUnusual(store, 'county', f.measureKey, f.year)).has(f.countyFips!), f.id);
   }
+  // Motivating live regression: Cleveland County, OK's total mail rejection rate is sound, but its top reason
+  // (368 missing from envelope) is unusual — so the finding leaves it out of the summary and marks it in reasons.
+  const cleveland = store.findingsById.get('mail-40027-2024');
+  assert.ok(cleveland, 'Cleveland County, OK finding should exist');
+  assert.match(cleveland.subtitle, /We leave out the most common reason here, because a number behind it is unusual, not proven wrong\.$/);
+  assert.match(
+    cleveland.context.find((c) => c.id === 'reasons')!.plainSummary,
+    /That 368 were missing from the envelope is unusual, not proven wrong: the county had 0 to 2 in 6 other surveys with a number\.$/,
+  );
 });
 
 test('a finding whose only other number is its own, split by county, is not listed', async () => {

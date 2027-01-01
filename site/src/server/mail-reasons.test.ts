@@ -53,13 +53,16 @@ test('a county has reasons only if none of its numbers behind them is on the lis
 test('an unusual reason keeps its count and its mark, without a range once offices are added up', () => {
   const offices = [office('5500100001', 'TOWN OF A', { mail_rej_tot: 300, mail_rej_late: 300 }), office('5500100002', 'TOWN OF B', { mail_rej_tot: 5, mail_rej_late: 1, mail_rej_death: 4 })]
     .map((o, i) => ({ ...o, eavs_row_id: `row ${i}` }));
-  const own = { level: 'office', eavs_row_id: 'row 0', question: 'mail_rej_late', lowest_other: 3, highest_other: 3, other_surveys: 1 };
+  const own = { level: 'office', eavs_row_id: 'row 0', question: 'mail_rej_late', number: 300, lowest_other: 3, highest_other: 3, other_surveys: 1 };
   const reasons = (rows: typeof offices, line: Record<string, unknown>) =>
     mailReasonsByCounty(withUnusual(rows, [{ ...own, ...line }]), []).get('55001')!.reasons.map((r) => [r.key, r.count, r.unusual]);
   assert.deepEqual(reasons([offices[0]!], {}), [['late', 300, '3 in 1 other survey with a number']]);
   assert.deepEqual(reasons([offices[0]!], { lowest_other: null }), [['late', 300, '']], 'contradicted by its own answers, so without a range');
+  assert.deepEqual(reasons([offices[0]!], { lowest_other: 10, highest_other: 2 }), [['late', 300, '']], 'inverted range is rejected');
   assert.deepEqual(reasons(offices, {}), [['late', 301, ''], ['died', 4, undefined]]);
-  for (const line of [{ level: 'state' }, { eavs_row_id: 'row 9' }, { question: 'mail_ret' }]) assert.deepEqual(reasons([offices[0]!], line), [['late', 300, undefined]], JSON.stringify(line));
+  for (const line of [{ level: 'state' }, { eavs_row_id: 'row 9' }, { question: 'mail_ret' }, { number: 299 }]) {
+    assert.deepEqual(reasons([offices[0]!], line), [['late', 300, undefined]], JSON.stringify(line));
+  }
 });
 
 test('each module that goes by the list of corrections can be the first to load', async () => {
