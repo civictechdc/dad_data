@@ -233,9 +233,29 @@ export function localSwapsFromCorrections(lines: readonly Record<string, string 
   return swaps;
 }
 
+/**
+ * Office keys (`year:stateAbbr:code`) whose `regist_inctv` count is blanked in `corrections.csv`.
+ * Kept apart from `HeldCount` / `heldInCounty` so inactive-only corrections never flip county exclusion flags.
+ */
+export function inactiveHeldFromCorrections(lines: readonly Record<string, string | undefined>[]): ReadonlySet<string> {
+  const held = new Set<string>();
+  for (const line of lines) {
+    if (line.level !== 'row' || line.action !== 'blank') continue;
+    const patterns = (line.columns ?? '').split(';');
+    if (!patterns.some((pattern) => covers(pattern.trim(), 'regist_inctv'))) continue;
+    const year = Number(line.Year);
+    const stateAbbr = (line.State_Abbr ?? '').trim().toUpperCase();
+    if (!Number.isFinite(year) || !stateAbbr) continue;
+    const office = officeCode(line.FIPSCode, line.Jurisdiction_Name ?? '');
+    if (office) held.add(`${year}:${stateAbbr}:${office}`);
+  }
+  return held;
+}
+
 const CORRECTION_LINES = loadCorrections();
 export const HELD_BACK: HeldBackRule[] = readRules(CORRECTION_LINES);
 export const LOCAL_SWAPS: ReadonlySet<string> = localSwapsFromCorrections(CORRECTION_LINES);
+const INACTIVE_HELD: ReadonlySet<string> = inactiveHeldFromCorrections(CORRECTION_LINES);
 
 const LISTED_BY_PLACE = new Set(HELD_BACK.map((rule) => rule.erratumId));
 
@@ -363,9 +383,25 @@ export function heldBackForOffice(
   stateAbbr: string,
   code: string,
   townCounty?: string,
-): { held: ReadonlySet<HeldCount>; heldInCounty: ReadonlySet<HeldCount>; heldInState: ReadonlySet<HeldCount>; official: OfficialCounts } {
-  const rules = HELD_BY_OFFICE.get(`${year}:${stateAbbr}:${code}`);
-  if (!rules) return { held: NONE, heldInCounty: NONE, heldInState: NONE, official: {} };
+): {
+  held: ReadonlySet<HeldCount>;
+  heldInCounty: ReadonlySet<HeldCount>;
+  heldInState: ReadonlySet<HeldCount>;
+  official: OfficialCounts;
+  inactiveHeld?: boolean;
+} {
+  const key = `${year}:${stateAbbr}:${code}`;
+  const inactiveHeld = INACTIVE_HELD.has(key);
+  const rules = HELD_BY_OFFICE.get(key);
+  if (!rules) {
+    return {
+      held: NONE,
+      heldInCounty: NONE,
+      heldInState: NONE,
+      official: {},
+      ...(inactiveHeld && { inactiveHeld: true }),
+    };
+  }
   const official = officialFor(code, rules);
   const countyWrong = townCounty
     ? new Set((HELD_BY_COUNTY_TOTAL.get(`${year}:${stateAbbr}:${townCounty}`) ?? []).flatMap(allCounts))
@@ -378,6 +414,7 @@ export function heldBackForOffice(
     heldInCounty: countsWhere((r, count) => !staysInOneCounty(r) || !countyWrong || countyWrong.has(count)),
     heldInState: countsWhere((r, count) => r.cause !== 'rows' || stateWrong.has(count)),
     official,
+    ...(inactiveHeld && { inactiveHeld: true }),
   };
 }
 

@@ -34,7 +34,7 @@ export function countyFacts(c: CountyDetailResponse): PlaceFacts {
       overTime.length > 0
         ? c.history.map((h) => `${h.year}: ${overTime.map((key) => `${label(key)}: ${h.shown[key] ?? 'No number'}`).join('; ')}`)
         : [],
-    notes: [...filedNotes(c.inconsistent), ...filedNotes(c.changed), ...(c.unknowns ?? [])].filter((n): n is string => Boolean(n)),
+    notes: [c.shown.activeOnly && `Registered voters: ${c.shown.activeOnly}`, ...filedNotes(c.inconsistent), ...filedNotes(c.changed), ...(c.unknowns ?? [])].filter((n): n is string => Boolean(n)),
   };
 }
 
@@ -57,7 +57,7 @@ export function stateFacts(s: StateDetailResponse): PlaceFacts {
     stateName: s.stateName,
     rules: s.rules,
     history: [],
-    notes: [...filedNotes(s.inconsistent), ...filedNotes(s.changed)],
+    notes: [s.kpis.shown.activeOnly && `Registered voters: ${s.kpis.shown.activeOnly}`, ...filedNotes(s.inconsistent), ...filedNotes(s.changed)].filter((n): n is string => Boolean(n)),
   };
 }
 

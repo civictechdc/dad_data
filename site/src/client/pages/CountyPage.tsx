@@ -7,6 +7,7 @@ import { api, type ZipLookup } from '../api';
 import { SHOW_LIVE_WAIT_TIMES } from '../../server/topics';
 import type { CountyDetailResponse } from '../../server/types';
 import { ChangedBox, Count, InconsistentBox, isUnusual, UnusualBox } from '../components/Inconsistent';
+import { ActiveOnly, ActiveOnlyYears } from '../components/ActiveOnly';
 import { ApiLink } from '../components/ApiLink';
 import {
   ErrorState,
@@ -164,6 +165,7 @@ export function CountyPage({ initialData = null }: { initialData?: CountyDetailR
               <div className="font-serif text-[26px] font-semibold mt-1">
                 <Count unusual={isUnusual(data.unusual, 'Registered voters')}>{data.shown.registered}</Count>
               </div>
+              <ActiveOnly note={data.shown.activeOnly} />
             </div>
             <div className="dd-card p-4">
               <div className="eyebrow">Ballots cast</div>
@@ -464,6 +466,7 @@ export function CountyPage({ initialData = null }: { initialData?: CountyDetailR
               </SortableTable>
             </div>
           )}
+          <ActiveOnlyYears history={data.history} />
         </section>
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">

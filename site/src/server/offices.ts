@@ -151,6 +151,10 @@ export interface Metric extends WithBasis {
 export const officeRow = (r: Record<string, unknown>) => String(r.eavs_row_id);
 
 export interface Office extends OfficeCounts {
+  /** Inactive voters. Only for telling whether the registered voters leave them out, so no page shows or marks this number. */
+  inactive?: number | null;
+  /** True when `regist_inctv` is blanked in `corrections.csv`, so `inactive` must not be trusted for active-only checks. */
+  inactiveHeld?: boolean;
   year: number;
   stateAbbr: string;
   /** The survey's code for the office. */
@@ -192,7 +196,7 @@ const NEVER_ZERO = ['registered', 'active', 'ballots'] as const;
  * or that it has no number (-99). The survey table holds numbers only, so `codes` is the office's row of `survey_answer_codes`.
  * No office has zero voters or zero ballots: those were left blank.
  */
-export function readCounts(row: Record<string, unknown>, codes?: Record<string, unknown>): OfficeCounts & Pick<Office, 'zeros' | 'notApplicable' | 'notAvailable'> {
+export function readCounts(row: Record<string, unknown>, codes?: Record<string, unknown>): OfficeCounts & Pick<Office, 'inactive' | 'zeros' | 'notApplicable' | 'notAvailable'> {
   const counts: OfficeCounts = {};
   const notApplicable = new Set<Count>();
   const notAvailable = new Set<Count>();
@@ -218,7 +222,7 @@ export function readCounts(row: Record<string, unknown>, codes?: Record<string, 
   counts.registered ||= null;
   counts.active ||= null;
   counts.ballots ||= null;
-  return { ...counts, zeros: new Set(zeros), notApplicable, notAvailable };
+  return { ...counts, inactive: cleanNumeric(row.regist_inctv), zeros: new Set(zeros), notApplicable, notAvailable };
 }
 
 /** True when an office row covers the whole state for this rate (including Maine's UOCAVA-only office 23). */

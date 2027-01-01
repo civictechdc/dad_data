@@ -1,6 +1,6 @@
 # Dad Site Pod Brief (`docs/context/site.md`)
 
-- **Owned paths:** `site/**` (`site/src/`, `55` `*.test.ts*` files, `site/e2e/`, `site/scripts/`, `site/design/`, `site/public/`, `site/package.json`)
+- **Owned paths:** `site/**` (`site/src/`, `56` `*.test.ts*` files, `site/e2e/`, `site/scripts/`, `site/design/`, `site/public/`, `site/package.json`)
 - **Last verified commit:** `dda283db` (2026-12-31)
 - **Expert pod:** `expert-site`
 - **Related briefs:** [INDEX.md](INDEX.md) · [TRADEOFFS.md](TRADEOFFS.md) · [tools.md](tools.md) · [quality-publish.md](quality-publish.md) · [answers.md](answers.md) · [devops-infra.md](devops-infra.md)
@@ -10,7 +10,7 @@
 `site/` builds and serves `vote.civictechdc.org` using React 19, TypeScript 5.8, Vite 8, Tailwind v4, Express 5, and `hyparquet` (`hyparquet-compressors`).
 The site runs in two modes from the same data core: a live Express 5 server (`dist/server.js`) and a plain-file static export (`site/src/static/build.ts` -> `dist/site/`).
 Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curated CSVs from `answers/assets/` during `npm run build`.
-`site/src/server/data-service.ts` (`2,752L`) is the central loader/query facade building the in-memory `CoreStore` consumed by findings, topic pages, analytics, search index, and static generation.
+`site/src/server/data-service.ts` (`2,728L`) is the central loader/query facade building the in-memory `CoreStore` consumed by findings, topic pages, analytics, search index, and static generation.
 `site/src/normalize.ts` (`933L`, with `site/src/tenex-text.ts`) and `site/src/data/feeds.json` (`1,550L`) are the **canonical wait-time feed contract** shared with `tools/wait_time_poller` (`expert-silver-tools`), while `site/src/server/wait-times.ts` (`864L`) now consumes the Worker's `GET /latest` snapshot when `WAIT_TIME_POLLER_LATEST_URL` is configured.
 `.github/workflows/site.yml` gates `site/**` and every file outside it that the site's tests read (`answers/assets/**`, `answers/contracts/**`, `functions/**`, `catalog.json`, `wording.json`) with `tsc --noEmit`, unit + live tests, Express Playwright E2E, static build/tests, and static Playwright E2E + smoke checks.
 
@@ -18,7 +18,7 @@ Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curat
 
 - `site/package.json` — scripts (`dev`, `build`, `build:static`, `typecheck`, `test`, `test:unit`, `test:live`, `test:static`, `test:e2e`, `test:e2e:static`, `test:smoke:static`).
 - Server data & analytics layer:
-  - `site/src/server/data-service.ts:buildCoreStoreFromTables` & `site/src/server/data-service.ts:withCoreStoreForTest` (`2,752L`) — Parquet column projections, `CoreStore` assembly, and test injection seam.
+  - `site/src/server/data-service.ts:buildCoreStoreFromTables` & `site/src/server/data-service.ts:withCoreStoreForTest` (`2,728L`) — Parquet column projections, `CoreStore` assembly, and test injection seam.
   - `site/src/server/types.ts` (`962L`) defines responses shared by the server and browser.
   - `site/src/server/auditability.ts:indexAuditability` & `site/src/server/epistemic-signals.ts:possibleExplanations` — election auditability backdrop (`AuditabilityBackdrop.tsx`) and epistemic signal tiers surfaced across state, county, and finding pages.
   - `site/src/server/registry-context.ts:registryLocalContextFacts` (`83L`) — County pages for 2024+ show official 2026 lists as background; only a reported count carries city coverage; Milwaukee's saved date applies only to polling places; equal access omits claims when zero VA localities qualify.
@@ -54,7 +54,7 @@ Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curat
 
 - `site/src/server/data-service.ts:withCoreStoreForTest`, `site/src/server/search-index.ts:buildSearchIndex` (`loadDistricts`), `site/src/server/survey-series.ts:motorVehiclePanels`, `site/src/server/wait-times.ts:WaitTimesSnapshotLoader` / `FetchLatestWaitTimesOptions`, and `site/src/server/ddk-client.ts:configureDdkClientForTest` inject fakes without monkey-patching globals.
 - Opt-in `DAD_PARQUET_CACHE_DIR` caches SHA-256-verified immutable Parquet bytes across `test:live` and `build:static` processes (off by default).
-- Tests (`site/package.json`): `45` `test:unit` files + `9` `test:live` files + `1` `test:static` file (`55` `*.test.ts*` in `site/src/`).
+- Tests (`site/package.json`): `46` `test:unit` files + `9` `test:live` files + `1` `test:static` file (`56` `*.test.ts*` in `site/src/`).
 - Full CI parity: `cd site && npm run typecheck && npm test && npm run build && npm start & npm run test:e2e` and `(export SITE_URL=https://vote.civictechdc.org && npm run build:static && npm run test:static)` (+ Playwright static E2E/smoke).
 
 ## Prior Decisions & Tradeoffs
@@ -69,7 +69,7 @@ Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curat
 
 ## Refactor Backlog
 
-- **God-file no-growth ratchets:** `site/src/server/data-service.ts` (`2,752L`) and `site/src/client/components/Charts.tsx` (`1,294L`). Watch near-cap files including `site/src/server/types.ts` (`962L`), `site/src/server/wait-times.test.ts` (`992L`), `analytics.ts` (`986L`), `topic-pages.ts` (`968L`), `core-store.ts` (`945L`), `normalize.ts` (`933L`).
+- **God-file no-growth ratchets:** `site/src/server/data-service.ts` (`2,728L`) and `site/src/client/components/Charts.tsx` (`1,294L`). Watch near-cap files including `site/src/server/types.ts` (`962L`), `site/src/server/wait-times.test.ts` (`992L`), `analytics.ts` (`986L`), `topic-pages.ts` (`968L`), `core-store.ts` (`945L`), `normalize.ts` (`933L`).
 - **Static search chunk weight:** Move `MEASURE_SPECS` out of `site/src/server/core-store.ts` into a leaf module so static `search.ts` bundles do not transitively pull `held-back.ts`.
 - **Wave 4C follow-up (`dd-gi9y`):** Once Wave 4C publishes `federated_cisa_dotgov_coverage`, `federated_openstates_summary`, and citation tables, render CISA `.gov` scope-framed domain registration coverage and OpenStates legislator context on county/state pages.
 - **Playwright local setup DX:** Keep E2E runnable with clear missing-`PLAYWRIGHT_MODULE_PATH` messaging outside CI.
