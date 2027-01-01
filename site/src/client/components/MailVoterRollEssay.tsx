@@ -10,7 +10,7 @@ import {
 } from '../../server/mail-roll-essay';
 import { count, CountyLink, dropBox, ExitNumbers, pct, RaceNumbers } from './EssayNumbers';
 import { Quote } from './Inconsistent';
-import { UnknownsBox } from './UiPrimitives';
+import { NewTabLink, UnknownsBox } from './UiPrimitives';
 
 const question = 'font-serif text-[26px] sm:text-[30px] font-semibold m-0';
 const subheading = 'font-serif text-[21px] font-semibold m-0';
@@ -328,6 +328,11 @@ function UnansweredNotices({ group: g }: { group: EricSlopeGroupSummary }) {
   </>;
 }
 
+/** The part of 2024's rate that the 2020 survey asked about too. */
+function ForOldReasons({ rate }: { rate: number | null }) {
+  return rate === null ? null : <> At least {(rate * 100).toFixed(2)} of those in 2024 went to voters who may have moved or hadn’t voted.</>;
+}
+
 function AddressChecks({ model }: { model: Act2VoterRollModel }) {
   const pairs = model.slopeGroups.flatMap(group => group.noticeRate2020 === null || group.noticeRate2024 === null
     ? [] : [{ group, start: group.noticeRate2020, end: group.noticeRate2024 }]);
@@ -376,7 +381,10 @@ function AddressChecks({ model }: { model: Act2VoterRollModel }) {
           <li key={g.group} className="py-3 space-y-1">
             <strong>{g.label} ({g.stateCount})</strong>
             {g.noticeRate2020 !== null && g.noticeRate2024 !== null ? <>
-              <p className={detail}>Sent per 100 voters · {(g.noticeRate2020 * 100).toFixed(2)} in 2020 and {(g.noticeRate2024 * 100).toFixed(2)} in 2024.</p>
+              <p className={detail}>
+                Sent per 100 voters · {(g.noticeRate2020 * 100).toFixed(2)} in 2020 and {(g.noticeRate2024 * 100).toFixed(2)} in 2024.
+                <ForOldReasons rate={g.likeForLikeRate2024} />
+              </p>
               {g.rateStates.map(s => <RateState key={s.stateAbbr} state={s} />)}
               <UnansweredNotices group={g} />
             </> : <p className={detail}>No comparable reports.</p>}
@@ -409,7 +417,10 @@ function ExitStates({ model }: { model: Act2VoterRollModel }) {
                 <circle cx={79} cy={y(r.noticeRate2024)} r={4} fill="var(--blue-deep)" />
               </svg>
             </div>
-            <p className={detail}>{(r.noticeRate2020 * 100).toFixed(2)} in 2020 and {(r.noticeRate2024 * 100).toFixed(2)} in 2024.</p>
+            <p className={detail}>
+              {(r.noticeRate2020 * 100).toFixed(2)} in 2020 and {(r.noticeRate2024 * 100).toFixed(2)} in 2024.
+              <ForOldReasons rate={r.likeForLikeRate2024} />
+            </p>
             <p className={detail}>
               Taken off after moving · {r.movedRemovalChangePct === null ? 'No comparable percentage'
                 : `${r.movedRemovalChangePct > 0 ? '+' : ''}${r.movedRemovalChangePct.toFixed(1)}%`}.
@@ -448,9 +459,22 @@ export function EricEssayAct2({ input }: EricEssayAct2Props) {
             onClick={() => setHideOhio(!hideOhio)} className={button(hideOhio)}>
             {model.toggleLabel} <span aria-hidden="true">· {hideOhio ? 'On' : 'Off'}</span>
           </button>
-          {model.replicatesWithoutOhio && <span className={detail}>The rate rose in every other state shown that left ERIC.</span>}
         </div>
       )}
+      <aside aria-label="The survey’s question changed" className={aside}>
+        <p className="m-0 max-w-[75ch]"><strong>{ACT2_COPY.questionChanged.heading}</strong> {ACT2_COPY.questionChanged.text}</p>
+        {model.roseLikeForLike > 0 && (
+          <p className="m-0 max-w-[75ch]">
+            Counting only those two reasons in 2024, the number still rose in at least {model.roseLikeForLike} of the{' '}
+            {model.exitStateSparklines.length} states shown that left ERIC.
+          </p>
+        )}
+        <p className="m-0 flex flex-wrap gap-x-4">
+          {ACT2_COPY.questionChanged.sources.map(s => (
+            <NewTabLink key={s.href} href={s.href} className="inline-flex items-center min-h-[44px] text-[var(--blue)] underline">{s.label}</NewTabLink>
+          ))}
+        </p>
+      </aside>
       {model.anomalies.length > 0 && (
         <aside aria-label="Inconsistent filing notice"
           className="bg-[var(--orange-soft)] border-l-4 border-[var(--orange)] rounded-r-[6px] p-4 space-y-3">

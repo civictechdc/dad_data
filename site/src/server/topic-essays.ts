@@ -35,7 +35,7 @@ import type {
   NcMailRaceSuppressedRow,
 } from './mail-roll-essay.js';
 import { commentsOfStates } from './office-comments.js';
-import { buildOfficeCountyMap, matchMovedCounties, officeCountyKey, TRACKED_NOTICE_FIELDS, unansweredNotices } from './notice-pairs.js';
+import { buildOfficeCountyMap, matchMovedCounties, officeCountyKey, movedOrNotVotedNotices, TRACKED_NOTICE_FIELDS, unansweredNotices } from './notice-pairs.js';
 import { loadCorrections, loadOptionalParquetTable, loadZipPlaces } from './sources.js';
 import type { MoneyTables, Row } from './topic-panels.js';
 import type { TopicVendorLedgerPayload } from './types.js';
@@ -343,6 +343,7 @@ export async function buildTopicVoterRollEssayInput(
     sent: number;
     pairedUnretNum: number;
     pairedUnretDen: number;
+    movedOrNotVoted: number | null;
     moved: Map<string, number | null>;
     impossibleCounties: ImpossibleCountyNoticeFiling[];
   }>();
@@ -368,7 +369,7 @@ export async function buildTopicVoterRollEssayInput(
     const rawTot = cleanNumeric(r.confnotc_tot);
     const rawUnret = cleanNumeric(r.confnotc_unret);
     const entry = agg.get(key) ?? {
-      registered: 0, sent: 0, pairedUnretNum: 0, pairedUnretDen: 0,
+      registered: 0, sent: 0, pairedUnretNum: 0, pairedUnretDen: 0, movedOrNotVoted: null,
       moved: new Map<string, number | null>(), impossibleCounties: [] as ImpossibleCountyNoticeFiling[],
     };
     // Keep evidence from the original columns even when a correction removes the value.
@@ -384,6 +385,8 @@ export async function buildTopicVoterRollEssayInput(
     if (reg !== null && reg > 0 && tot !== null) {
       entry.registered += reg;
       entry.sent += tot;
+      const forOldReasons = movedOrNotVotedNotices(field);
+      if (forOldReasons !== null) entry.movedOrNotVoted = (entry.movedOrNotVoted ?? 0) + forOldReasons;
       if (unanswered !== null && tot > 0 && unanswered <= tot) {
         entry.pairedUnretNum += unanswered;
         entry.pairedUnretDen += tot;
@@ -420,7 +423,7 @@ export async function buildTopicVoterRollEssayInput(
       const paired = e.pairedUnretDen > 0 && !inTotal.has('confnotc_unret') && !inTotal.has('confnotc_udeliv');
       rows.push({
         year, stateAbbr: abbr, stateName: state.name, ericGroup,
-        registeredVoters: e.registered, confnotcTot: e.sent,
+        registeredVoters: e.registered, confnotcTot: e.sent, movedOrNotVotedNotices: e.movedOrNotVoted,
         confnotcUnret: paired ? e.pairedUnretNum : null,
         pairedUnretNum: paired ? e.pairedUnretNum : null,
         pairedUnretDen: paired ? e.pairedUnretDen : null,
