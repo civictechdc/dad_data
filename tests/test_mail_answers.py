@@ -282,7 +282,8 @@ def test_mail_ballots_by_status_totals_state_mail_and_town_reports() -> None:
     }
     assert sm["pa_dos_mail"] == (None, None, None, None)
     assert sm["nc_absentee"] == (None, None, None, None)
-    # Scale up the small statuses to exercise classification without a privacy mask.
+    # Scale up the small statuses, and leave out the funnel's masks, to exercise classification without a privacy mask.
+    con.execute("DELETE FROM mail_ballot_totals WHERE \"State_Abbr\" = 'NC'")
     con.execute("ALTER TABLE nc_mail ALTER ballots TYPE DOUBLE")
     con.execute("UPDATE nc_mail SET ballots = ballots * 11")
     assert con.execute(f"""
@@ -541,7 +542,8 @@ def test_b09_m20_m22_mail_lifecycle_statuses_filters_and_precedence() -> None:
     """).fetchall() == [
         ("37001", None, None, None, None, None),
         ("37003", None, None, None, None, None),
-        ("37005", None, None, None, None, None),
+        # What became of them would show the one ballot that wasn't counted. The 12 sent don't.
+        ("37005", 12, None, None, None, None),
         ("37007", 11, 11, 11, 0, 11),
     ]
 

@@ -130,7 +130,7 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
           <p className="text-[18px] text-[var(--ink-soft)] m-0 max-w-[70ch] leading-relaxed">
             Here's how a finding gets on our list. We don't rank findings by the most shocking
             number. A finding moves up when it stands out in more comparisons. It is left out when
-            the records behind it are thin or known to have errors.
+            the records behind it are thin, known to have errors or marked as unusual.
             {test && ` To test how well we spot mistakes, we put ${test.planted} made-up ones into a copy of the survey. Our checks caught ${test.caught}.`}
           </p>
         </header>
