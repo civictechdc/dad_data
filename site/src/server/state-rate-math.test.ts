@@ -394,10 +394,10 @@ test('an office that says 400 people voted by mail and nobody was sent a ballot 
 test('the reasons for rejection leave out a county where the mail counts of one office contradict each other', () => {
   // They are known for the whole county only. In the second one, 20 of the 40 late ballots are from the office that can't be right.
   const offices = ([['0100100000', [1200, 1000, 950, 50, 9000]], ['0100300000', [1200, 1000, 950, 50, 9000]], ['0100300001', [120, 100, 100, 20, 900]]] satisfies Array<[string, MailOffice]>)
-    .map(([code, counts]) => ({ ...mailRow(code, counts), county_fips: code.slice(0, 5), mail_rej_late: 20 }));
+    .map(([code, counts]) => ({ ...mailRow(code, counts), Year: 2024, county_fips: code.slice(0, 5), mail_rej_late: 20 }));
   const county = (county_fips_2022: string, eavs_mail_ret: number, eavs_mail_rej_tot: number, late: number) =>
     ({ Year: 2024, State_Abbr: 'AL', county_fips_2022, eavs_mail_ret, eavs_mail_rej_tot, eavs_mail_rej_late: late, eavs_mail_rej_nomatchsign: 10, eavs_mail_rejection_rate: 0.05 });
-  const store = alabama(2024, offices, { mart2: [county('01001', 1000, 50, 20), county('01003', 1100, 70, 40)], mailReasonRows: offices, mailReasonsYear: 2024 });
+  const store = alabama(2024, offices, { mart2: [county('01001', 1000, 50, 20), county('01003', 1100, 70, 40)], mailReasonRows: offices });
   const read = (fips: string) => {
     const { rates, mailRejLate, mailRejMismatch, mailRejReasons } = store.countyYearMap.get(`2024:${fips}`)!;
     return [rates.mail_rejection_rate!.value, mailRejLate, mailRejMismatch, mailRejReasons?.map((r) => r.count) ?? null];
