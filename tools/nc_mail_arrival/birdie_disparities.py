@@ -40,6 +40,7 @@ from birdie_cross_table import (
     county_three_way_slack_violation,
     county_three_way_swe_violation,
     county_two_way_swe_violation,
+    county_zero_vis_presence_violation,
     map_nc_self_reported_race,
     needs_margin_slack,
     sibling_bucket_leaks,
@@ -517,15 +518,23 @@ def apply_k11_disparity_suppression(
                 changed = True
                 pub_in = [i for i in active if not suppressed[i]]
                 sup_in = [i for i in active if suppressed[i]]
-            if (
-                county_totals is not None
-                and pub_in
-                and str(out.at[active[0], "geo_level"]) == "county"
-            ):
+            if county_totals is not None and str(out.at[active[0], "geo_level"]) == "county":
                 metric = str(out.at[active[0], "outcome_metric"])
                 yr_i, cf_s = int(out.at[active[0], "Year"]), str(out.at[active[0], "geo_id"])
                 ct = county_totals.get((yr_i, cf_s))
-                if ct is not None:
+                if ct is not None and not pub_in:
+                    unk_sib = (
+                        sibling_nc_race.get((yr_i, cf_s, "unknown"))
+                        if sibling_nc_race is not None
+                        else None
+                    )
+                    if county_zero_vis_presence_violation(
+                        metric=metric, ct=ct, n_hid=len(sup_in), k_min=k_min, unknown_sib=unk_sib
+                    ):
+                        for i in active:
+                            dropped[i] = True
+                        changed = True
+                elif ct is not None and pub_in:
                     vis_den = sum(float(denoms_f[i]) for i in pub_in)
                     vis_num = sum(float(nums[i]) for i in pub_in)
                     viol = county_metric_slack_violation(

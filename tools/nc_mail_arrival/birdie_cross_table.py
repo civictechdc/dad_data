@@ -118,6 +118,46 @@ def compute_nc_county_domestic_totals_from_prepared(
     }
 
 
+def county_zero_vis_presence_violation(
+    *,
+    metric: str,
+    ct: Mapping[str, int],
+    n_hid: int,
+    k_min: int,
+    unknown_sib: Mapping[str, Any] | None = None,
+) -> bool:
+    """Return True when ``n_vis == 0`` placeholder rows expose ``denom_h in 1..k-1``."""
+    if n_hid < 1:
+        return False
+    spec = COUNTY_METRIC_TOTAL_SPEC.get(metric)
+    if spec is None:
+        return False
+    den_keys, _ = spec
+    unk_ret = float(unknown_sib["vis_ret"]) if unknown_sib is not None else 0.0
+    unk_cur = (
+        float(unknown_sib["vis_cured"]) + float(unknown_sib["vis_swe"])
+        if unknown_sib is not None
+        else 0.0
+    )
+    for dk in den_keys:
+        ct_d = float(ct.get(dk, 0))
+        if ct_d > 0.0 and needs_margin_slack(ct_d, n_hid, k_min):
+            return True
+        sub = unk_cur if metric == "cure_completion_rate" else unk_ret
+        if sub > 0.0 and ct_d - sub > 0.0 and needs_margin_slack(ct_d - sub, n_hid, k_min):
+            return True
+    if metric == "cure_completion_rate":
+        ct_cured = float(ct.get("cured", 0))
+        ct_swe = float(ct.get("swe", 0))
+        for cand in (ct_cured + ct_swe, ct_cured if ct_swe == 0.0 else 0.0):
+            if cand > 0.0 and needs_margin_slack(cand, n_hid, k_min):
+                return True
+            if unk_cur > 0.0 and cand - unk_cur > 0.0:
+                if needs_margin_slack(cand - unk_cur, n_hid, k_min):
+                    return True
+    return False
+
+
 def county_metric_slack_violation(
     *,
     metric: str,
@@ -533,19 +573,19 @@ def sibling_bucket_leaks(
             if cure_swe is not None:
                 leaks.add("cure_rej_sum")
     elif eff_swe is not None:
+        # R6-MED-1: When hid_rej == 0 and late is the sole suppressed component,
+        # vis_rej - eff_swe reveals the companion unconditionally (even >= k_min).
         if hid_rej == 0 and late_suppressed and vis_rej >= eff_swe - 1e-9:
-            rem_rej = vis_rej - eff_swe
-            if rem_rej <= 1e-9 or rem_rej < float(k_min) - 1e-9:
-                if sig_env_swe is not None:
-                    leaks.add("rej_part")
-                if cure_swe is not None:
-                    leaks.add("cure_rej_part")
+            if sig_env_swe is not None:
+                leaks.add("rej_part")
+            if cure_swe is not None:
+                leaks.add("cure_rej_part")
     else:
         vis_parts = [v for v in (late_n, sig_n, env_n) if v is not None]
-        any_sup = late_suppressed or sig_suppressed or env_suppressed
-        if vis_parts and hid_rej == 0 and any_sup and vis_rej >= sum(vis_parts) - 1e-9:
+        sup_count = sum(bool(x) for x in (late_suppressed, sig_suppressed, env_suppressed))
+        if vis_parts and hid_rej == 0 and sup_count >= 1 and vis_rej >= sum(vis_parts) - 1e-9:
             rem_rej = vis_rej - sum(vis_parts)
-            if rem_rej <= 1e-9 or rem_rej < float(k_min) - 1e-9:
+            if sup_count == 1 or rem_rej <= 1e-9 or rem_rej < float(k_min) - 1e-9:
                 leaks.add("rej_part")
 
     return leaks

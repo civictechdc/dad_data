@@ -364,3 +364,162 @@ def test_r5_high1_complementary_companion_ge11_blocked_via_cure_and_sibling_swe(
         k_min=11,
     )
     assert "sig_only" in leaks
+
+
+def test_r6_high1_zero_vis_cure_placeholder_stratum_dropped_and_audited() -> None:
+    """R6-HIGH-1: 5 suppressed cure rows when ct['curable']=14 (14-4=10<11) must be dropped."""
+    # 5 race groups, each has >=20 returned (so returned rows are published), 0 rejections,
+    # and 2..4 cured ballots (sum=14, so all 5 cure rows are primary-suppressed, n_vis=0).
+    panel = pd.DataFrame(
+        _panel_rows(
+            "37001",
+            "WHITE",
+            "NOT HISPANIC OR NOT LATINO",
+            [
+                ("ACCEPTED", 50, "2024-10-01", "2024-10-15"),
+                ("ACCEPTED - CURED", 4, "2024-10-01", "2024-10-18"),
+            ],
+        )
+        + _panel_rows(
+            "37001",
+            "BLACK OR AFRICAN AMERICAN",
+            "NOT HISPANIC OR NOT LATINO",
+            [
+                ("ACCEPTED", 40, "2024-10-01", "2024-10-15"),
+                ("ACCEPTED - CURED", 3, "2024-10-01", "2024-10-18"),
+            ],
+        )
+        + _panel_rows(
+            "37001",
+            "ASIAN",
+            "NOT HISPANIC OR NOT LATINO",
+            [
+                ("ACCEPTED", 30, "2024-10-01", "2024-10-15"),
+                ("ACCEPTED - CURED", 3, "2024-10-01", "2024-10-18"),
+            ],
+        )
+        + _panel_rows(
+            "37001",
+            "OTHER",
+            "NOT HISPANIC OR NOT LATINO",
+            [
+                ("ACCEPTED", 30, "2024-10-01", "2024-10-15"),
+                ("ACCEPTED - CURED", 2, "2024-10-01", "2024-10-18"),
+            ],
+        )
+        + _panel_rows(
+            "37001",
+            "WHITE",
+            "HISPANIC OR LATINO",
+            [
+                ("ACCEPTED", 30, "2024-10-01", "2024-10-15"),
+                ("ACCEPTED - CURED", 2, "2024-10-01", "2024-10-18"),
+            ],
+        )
+    )
+    disp, audit = build_mail_disparities_table(nc_panel_df=panel)
+    assert audit["county_total_residual_slack_leaks"] == 0
+    # County 37001 cure_completion_rate placeholder rows MUST be dropped completely!
+    c_cure = disp[(disp["geo_id"] == "37001") & (disp["outcome_metric"] == "cure_completion_rate")]
+    assert c_cure.empty
+    # Published returned-denominator rows are NOT lost!
+    c_late = disp[
+        (disp["geo_id"] == "37001")
+        & (disp["outcome_metric"] == "rej_postal_late_rate")
+        & (~disp["is_k11_suppressed"])
+    ]
+    assert len(c_late) == 5
+
+    # Planted negative control: keeping 5 suppressed cure rows when curable=14 fails audit!
+    planted_placeholders = pd.DataFrame(
+        [
+            {
+                "Year": 2024,
+                "election_type": "general",
+                "State_Abbr": "NC",
+                "geo_level": "county",
+                "geo_id": "37001",
+                "county_fips_2022": "37001",
+                "return_channel_scope": "mail_only_excl_dropbox_uocava",
+                "outcome_metric": "cure_completion_rate",
+                "race_group": rg,
+                "race_taxonomy_vintage": "state_voter_file_legacy",
+                "estimator_method": "self_reported_exact",
+                "control_for_first_time_vbm": False,
+                "denominator_n": pd.NA,
+                "numerator_n": float("nan"),
+                "rate_est": float("nan"),
+                "rate_se_dual_bootstrap": float("nan"),
+                "rate_ci95_lo": float("nan"),
+                "rate_ci95_hi": float("nan"),
+                "disparity_vs_white_pp": float("nan"),
+                "disparity_ci95_lo_pp": float("nan"),
+                "disparity_ci95_hi_pp": float("nan"),
+                "is_k11_suppressed": True,
+                "suppression_reason": "k11_suppressed",
+                "birdie_validation_mae_pp": float("nan"),
+                "birdie_race_free_states_status": "gated_on_tract_bg_priors",
+                "lost_votes_understatement_flag": True,
+                "source_dataset_id": "nc_test",
+            }
+            for rg in ("white_nh", "black_nh", "asian_nh", "aian_other_nh", "hispanic")
+        ]
+    )
+    aud_bad = audit_k11_disparities_frame(
+        planted_placeholders,
+        county_totals={(2024, "37001"): {"curable": 14, "cured": 14, "swe": 0}},
+    )
+    assert aud_bad["county_total_residual_slack_leaks"] == 1
+
+
+def test_r6_med1_ballots_rejected_total_reconstructs_ge11_companion_blocked() -> None:
+    """R6-MED-1: hid_rej == 0 with 1 suppressed rejection part flags even when rem >= 11."""
+    sib = {
+        "vis_ret": 250.0,
+        "hid_ret": 0,
+        "vis_late": 20.0,
+        "hid_late": 0,
+        "vis_cured": 20.0,
+        "hid_cured": 0,
+        "vis_swe": 27.0,
+        "hid_swe": 1,  # swe hidden, so only rej_total exposes the companion!
+        "vis_rej": 47.0,
+        "hid_rej": 0,
+        "vis_t2_t0": 0.0,
+        "hid_t2_t0": 0,
+        "vis_comp_late": 230.0,
+        "hid_comp_late": 0,
+        "has_rollover": False,
+    }
+    # Case A: eff_swe=27 visible (via sig+env), late suppressed (47 - 27 = 20 >= 11) -> rej_part!
+    assert "rej_part" in sibling_bucket_leaks(
+        sib=sib,
+        ret_d=250.0,
+        arr_d=None,
+        arr_n=None,
+        late_n=None,
+        cured_n=None,
+        cure_d=None,
+        sig_n=12.0,
+        env_n=15.0,
+        late_suppressed=True,
+        sig_suppressed=False,
+        env_suppressed=False,
+        k_min=11,
+    )
+    # Case B: late=20 + sig=12 visible, env suppressed (47 - 32 = 15 >= 11) -> rej_part!
+    assert "rej_part" in sibling_bucket_leaks(
+        sib=sib,
+        ret_d=250.0,
+        arr_d=None,
+        arr_n=None,
+        late_n=20.0,
+        cured_n=None,
+        cure_d=None,
+        sig_n=12.0,
+        env_n=None,
+        late_suppressed=False,
+        sig_suppressed=False,
+        env_suppressed=True,
+        k_min=11,
+    )

@@ -448,6 +448,61 @@ def _check_disparity_k11_invariants(
                 {"unsafe_state_metric_strata": unsafe_smr},
             )
 
+    # 3b. R6-HIGH-2: State-vs-county effective SWE (sig+env else cure_d - cure_n) slack guard.
+    geo_id_col = by_name.get("geo_id")
+    if geo_level_col and geo_id_col and denom_col and num_col and state_race_cols:
+        swe_metrics = {
+            "rej_signature_mismatch_rate",
+            "rej_objective_envelope_rate",
+            "cure_completion_rate",
+        }
+        by_sr_geo: dict[
+            tuple[Any, ...], dict[tuple[str, str], dict[str, tuple[float | None, float | None]]]
+        ] = defaultdict(lambda: defaultdict(dict))
+        sr_geos_present: dict[tuple[Any, ...], set[tuple[str, str]]] = defaultdict(set)
+        for i in range(n_rows):
+            m = str(data[metric_col][i] or "").strip()
+            if m not in swe_metrics:
+                continue
+            sr_key = tuple(data[c][i] for c in state_race_cols)
+            gl_k = str(data[geo_level_col][i] or "").strip().casefold()
+            gid_k = str(data[geo_id_col][i] or "").strip()
+            sr_geos_present[sr_key].add((gl_k, gid_k))
+            if not sup_arr[i]:
+                by_sr_geo[sr_key][(gl_k, gid_k)][m] = (
+                    _finite_float(data[denom_col][i]),
+                    _finite_float(data[num_col][i]),
+                )
+        unsafe_eff_swe = 0
+        for sr_key, geos in sr_geos_present.items():
+            st_swe_val: float | None = None
+            c_vals: list[float | None] = []
+            for gl_k, gid_k in geos:
+                m_map = by_sr_geo[sr_key].get((gl_k, gid_k), {})
+                eff: float | None = None
+                sig_t = m_map.get("rej_signature_mismatch_rate")
+                env_t = m_map.get("rej_objective_envelope_rate")
+                cure_t = m_map.get("cure_completion_rate")
+                if sig_t and env_t and sig_t[1] is not None and env_t[1] is not None:
+                    eff = sig_t[1] + env_t[1]
+                elif cure_t and cure_t[0] is not None and cure_t[1] is not None:
+                    eff = cure_t[0] - cure_t[1]
+                if gl_k == "state":
+                    st_swe_val = eff
+                elif gl_k == "county":
+                    c_vals.append(eff)
+            if st_swe_val is not None and c_vals:
+                n_hid_c = sum(1 for v in c_vals if v is None)
+                rem_swe = st_swe_val - sum(v for v in c_vals if v is not None)
+                if n_hid_c > 0 and (n_hid_c == 1 or _needs_margin_slack(rem_swe, n_hid_c, k_min)):
+                    unsafe_eff_swe += 1
+        if unsafe_eff_swe:
+            return (
+                False,
+                "state_county_margin_disclosure",
+                {"unsafe_state_eff_swe_strata": unsafe_eff_swe},
+            )
+
     # 4. B2a + HIGH-1 + HIGH-3: Cross-measure 1..10 differences & zero-reveal checks.
     if denom_col and geo_race_cols:
         by_gr: dict[tuple[Any, ...], dict[str, tuple[float | None, float | None]]] = defaultdict(

@@ -311,13 +311,16 @@ def _bucket_sibling_bad(
                 or (hid_rej >= 1 and abs(b_rej - vis_rej) <= 1e-9)
             )
     elif eff_swe is not None:
+        # R6-MED-1: When hid_rej == 0 and late is the sole suppressed component,
+        # vis_rej - eff_swe reveals the companion unconditionally (even >= k_min).
         if hid_rej == 0 and late_t is not None and late_t[0]:
-            bad |= -1e-9 <= (vis_rej - eff_swe) < float(k_min) - 1e-9
+            bad |= (vis_rej - eff_swe) >= -1e-9
     else:
         v_parts = [v for v in (late_n, sig_n, env_n) if v is not None]
-        any_s = any(t is not None and t[0] for t in (late_t, sig_t, env_t))
-        if v_parts and hid_rej == 0 and any_s:
-            bad |= -1e-9 <= (vis_rej - sum(v_parts)) < float(k_min) - 1e-9
+        sup_cnt = sum(1 for t in (late_t, sig_t, env_t) if t is not None and t[0])
+        if v_parts and hid_rej == 0 and sup_cnt >= 1 and vis_rej >= sum(v_parts) - 1e-9:
+            rem_rej = vis_rej - sum(v_parts)
+            bad |= sup_cnt == 1 or rem_rej <= 1e-9 or rem_rej < float(k_min) - 1e-9
     return bad
 
 
@@ -339,6 +342,8 @@ def _check_birdie_vs_funnel(
         "county_fips_2022",
         "mail_channel",
         "stage_4_returned",
+        "stage_5_flagged_defect",
+        "stage_8_rejected_total",
         "arrival_curve_n",
         "rej_postal_late",
         "stage_6a_cured_accepted",
@@ -428,7 +433,12 @@ def _check_birdie_vs_funnel(
         if _leaks(_ff("arrival_curve_n"), vis_u_sum, n_hid_u, vis_u_rgs, "vis_ret", "hid_ret"):
             county_bad = True
 
-        # 2. Per-metric returned denominators (R4-MED-2: catches sparser per-metric visibility).
+        # 2. Per-metric returned denominators + R6-HIGH-1 n_vis==0 row-presence slack.
+        unk_bkt = sib_buckets.get((yr, cfips, "unknown")) if sib_buckets is not None else None
+        unk_ret = float(unk_bkt["vis_ret"]) if unk_bkt is not None else 0.0
+        unk_cur = (
+            float(unk_bkt["vis_cured"]) + float(unk_bkt["vis_swe"]) if unk_bkt is not None else 0.0
+        )
         for m_name in RETURNED_DENOM_UNION_METRICS:
             all_m = {rg for rg, md in rgs_map.items() if m_name in md}
             vr = {
@@ -436,15 +446,57 @@ def _check_birdie_vs_funnel(
                 for rg in all_m
                 if not rgs_map[rg][m_name][0] and rgs_map[rg][m_name][1] is not None
             }
+            f_dk = "arrival_curve_n" if m_name == "late_arrival_t3_t0_share" else "stage_4_returned"
+            fv = _ff(f_dk)
             if vr:
                 vd = sum(float(rgs_map[rg][m_name][1] or 0.0) for rg in vr)
-                f_dk = (
-                    "arrival_curve_n"
-                    if m_name == "late_arrival_t3_t0_share"
-                    else "stage_4_returned"
-                )
-                if _leaks(_ff(f_dk), vd, len(all_m) - len(vr), vr, "vis_ret", "hid_ret"):
+                if _leaks(fv, vd, len(all_m) - len(vr), vr, "vis_ret", "hid_ret"):
                     county_bad = True
+            elif all_m and fv is not None and fv > 0.0:
+                if _needs_margin_slack(fv, len(all_m), k_min) or (
+                    unk_ret > 0.0
+                    and fv - unk_ret > 0.0
+                    and _needs_margin_slack(fv - unk_ret, len(all_m), k_min)
+                ):
+                    county_bad = True
+
+        # 2b. R6-HIGH-1: cure_completion_rate n_vis == 0 row-presence denominator slack.
+        all_c = {rg for rg, md in rgs_map.items() if "cure_completion_rate" in md}
+        vr_c = {
+            rg
+            for rg in all_c
+            if not rgs_map[rg]["cure_completion_rate"][0]
+            and rgs_map[rg]["cure_completion_rate"][1] is not None
+        }
+        if all_c and not vr_c:
+            f_s5 = _ff("stage_5_flagged_defect")
+            f_s6a = _ff("stage_6a_cured_accepted")
+            f_s8 = _ff("stage_8_rejected_total")
+            f_sig0, f_env0 = _ff("rej_signature_mismatch"), _ff("rej_envelope_objective")
+            f_swe0 = (
+                f_sig0 + f_env0 + (_ff("rej_signature_missing") or 0.0)
+                if (f_sig0 is not None and f_env0 is not None)
+                else None
+            )
+            cure_bounds: list[float] = []
+            if f_s5 is not None and f_s5 > 0.0:
+                cure_bounds.append(f_s5)
+            if f_s6a is not None and f_swe0 is not None and (f_s6a + f_swe0) > 0.0:
+                cure_bounds.append(f_s6a + f_swe0)
+            if (
+                f_s6a is not None
+                and f_s6a > 0.0
+                and ((f_s8 is not None and f_s8 == 0.0) or (f_swe0 is not None and f_swe0 == 0.0))
+            ):
+                cure_bounds.append(f_s6a)
+            for b_val in cure_bounds:
+                if _needs_margin_slack(b_val, len(all_c), k_min) or (
+                    unk_cur > 0.0
+                    and b_val - unk_cur > 0.0
+                    and _needs_margin_slack(b_val - unk_cur, len(all_c), k_min)
+                ):
+                    county_bad = True
+                    break
 
         # 3. Per-metric numerators (late, cured, sig_mm, env_obj).
         for m_name, f_col, vk, hk in (

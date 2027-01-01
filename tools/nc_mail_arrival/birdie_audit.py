@@ -16,6 +16,7 @@ from birdie_cross_table import (
     county_three_way_slack_violation,
     county_three_way_swe_violation,
     county_two_way_swe_violation,
+    county_zero_vis_presence_violation,
     needs_margin_slack,
     sibling_bucket_leaks,
 )
@@ -549,6 +550,15 @@ def audit_k11_disparities_frame(
             n_vis = int((~g_sup).sum())
             n_hid = int(g_sup.sum())
             if n_vis == 0:
+                unk_sib = (
+                    sibling_nc_race.get((yr_i, cf_s, "unknown"))
+                    if sibling_nc_race is not None
+                    else None
+                )
+                if county_zero_vis_presence_violation(
+                    metric=metric, ct=ct, n_hid=n_hid, k_min=k_min, unknown_sib=unk_sib
+                ):
+                    county_total_leaks += 1
                 continue
             vis_den = float(pd.to_numeric(grp.loc[~g_sup, "denominator_n"], errors="coerce").sum())
             vis_num = float(pd.to_numeric(grp.loc[~g_sup, "numerator_n"], errors="coerce").sum())
