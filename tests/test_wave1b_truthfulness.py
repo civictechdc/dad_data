@@ -719,6 +719,7 @@ def test_m4_m11_numbers_above_total_details_fwab_and_active_guard() -> None:
           ('o2', NULL, 100.0),
           ('o3', NULL, 100.0),
           ('o4', NULL, NULL);
+        CREATE TABLE all_usable_numbers AS {duck_sql("all_usable_numbers")};
     """)
     got = sorted(
         con.sql(f"SELECT eavs_row_id, question FROM ({duck_sql('numbers_above_total')})").fetchall()
