@@ -280,6 +280,7 @@ def classify_raw_object_disposition(
     pii_markers: Iterable[str] = (),
     entry_metadata: Mapping[str, Any] | None = None,
     report_metadata: Mapping[str, Any] | None = None,
+    allow_hard_blocked_path: bool = False,
 ) -> RawDisposition:
     """Classify the key using evidence from both the manifest and the fetch report."""
     try:
@@ -323,7 +324,7 @@ def classify_raw_object_disposition(
                 allow_public_silver=False,
                 evidence="Verified Ring-1 individual voter/absentee/roster PII prefix.",
             )
-    hard_block = is_path_hard_blocked(norm_lower)
+    hard_block = None if allow_hard_blocked_path else is_path_hard_blocked(norm_lower)
     if hard_block is not None:
         return RawDisposition(
             r2_key=norm,

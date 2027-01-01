@@ -161,7 +161,18 @@ def test_bare_non_r2_upstream_filenames_allowed_for_cleared_public_entries(
         ("raw_r2_keys", "raw/unreviewed/foo.csv", "unreviewed_license"),
         ("raw_r2_keys", "RAW/unreviewed/foo.csv", "unreviewed_license"),
         ("raw_r2_keys", "companions-cache/unreviewed/foo.parquet", "unreviewed_license"),
-        ("raw_r2_keys", "silver/v1/tabular/foo.parquet", "unreviewed_license"),
+        (
+            "raw_r2_keys",
+            "dad-spicygov-raw/companions-cache/unreviewed/foo.parquet",
+            "unreviewed_license",
+        ),
+        (
+            "raw_r2_keys",
+            "dad-spicygov-raw/fetched-tier-bc/unreviewed/foo.csv",
+            "unreviewed_license",
+        ),
+        ("raw_r2_keys", "silver/v1/tabular/foo.parquet", "invalid_silver_source_ref"),
+        ("raw_r2_keys", "silver/v1/tabular/cataloged_silver.parquet", "invalid_silver_source_ref"),
         ("raw_r2_keys", "silver_private/v1/tabular/foo.parquet", "ring1_enclave_permanent"),
         ("raw_r2_keys", "silver%5Fprivate/v1/tabular/foo.parquet", "ring1_enclave_permanent"),
         ("raw_r2_keys", "r2://dad-spicygov-raw/unreviewed_bare.csv", "unreviewed_license"),
@@ -170,6 +181,9 @@ def test_bare_non_r2_upstream_filenames_allowed_for_cleared_public_entries(
         ("source_urls", "r2%3A%2F%2Fdad-spicygov-raw/unreviewed_bare.csv", "unreviewed_license"),
         ("raw_r2_keys", "catalog_restricted.csv", "restricted_license"),
         ("raw_r2_keys", "catalog_unreviewed.csv", "unreviewed_license"),
+        ("raw_r2_keys", "bare_outer.zip::catalog_unreviewed.csv", "unreviewed_license"),
+        ("raw_r2_keys", "bare_outer.zip::catalog_sage.csv", "unreviewed_license"),
+        ("raw_r2_keys", "bare_outer.zip!/catalog_unreviewed.csv", "unreviewed_license"),
     ],
 )
 def test_bare_and_r2_provenance_negative_controls_fail_closed(
@@ -182,6 +196,11 @@ def test_bare_and_r2_provenance_negative_controls_fail_closed(
             {"r2_key": key, "license_class": "open_public_gov"},
             {"r2_key": "catalog_restricted.csv", "license_class": PRIVATE_RESTRICTED_LICENSE},
             {"r2_key": "catalog_unreviewed.csv", "license_class": None},
+            {"r2_key": "catalog_sage.csv", "license_class": "academic_public_sage"},
+            {
+                "r2_key": "silver/v1/tabular/cataloged_silver.parquet",
+                "license_class": "open_public_gov",
+            },
         ],
     )
     lookup = catalog_by_key(pd.read_parquet(schema_path).to_dict("records"))
@@ -211,10 +230,128 @@ def test_bare_and_r2_provenance_negative_controls_fail_closed(
 def test_is_r2_storage_key_classification() -> None:
     assert is_r2_storage_key("raw/unreviewed/foo.csv") is True
     assert is_r2_storage_key("companions-cache/foo.parquet") is True
+    assert is_r2_storage_key("dad-spicygov-raw/companions-cache/unreviewed/foo.parquet") is True
+    assert is_r2_storage_key("dad-spicygov-raw/fetched-tier-bc/unreviewed/foo.csv") is True
     assert is_r2_storage_key("silver/v1/tabular/a.parquet") is True
     assert is_r2_storage_key("bare_name.csv", has_bucket_scheme=True) is True
     assert is_r2_storage_key("cumulative_2006-2025.feather") is False
     assert is_r2_storage_key("openelections-data-ky/2020/precinct.csv") is False
+
+
+@pytest.mark.parametrize(
+    ("bad_url", "expected_reason"),
+    [
+        ("https://example.org/raw/unreviewed/foo.csv", "unreviewed_license"),
+        ("https://example.org/raw/unreviewed/in_cat_unrev.csv", "unreviewed_license"),
+        ("https://example.org/raw/unreviewed/in_cat_sage.csv", "unreviewed_license"),
+        (
+            "https://dad.spicygov.ai/silver/v1/tabular/denied_grp__sig2.parquet",
+            "excluded_upstream_silver_input",
+        ),
+        ("https://example.org/silver/v1/tabular/bad.parquet", "invalid_silver_source_ref"),
+        ("gs://silver/v1/tabular/bad.parquet", "invalid_silver_source_ref"),
+        ("gs://bucket/raw/unreviewed/foo.csv", "unreviewed_license"),
+        (
+            "https://proxy.example/fetch?src=https://cdn.example/silver/v1/tabular/bad.parquet",
+            "invalid_silver_source_ref",
+        ),
+        (
+            "https://proxy.example/fetch?key=raw/unreviewed/in_cat_unrev.csv",
+            "unreviewed_license",
+        ),
+    ],
+)
+def test_r1_f1_non_bucket_url_license_and_silver_refs_fail_closed(
+    tmp_path: Path, bad_url: str, expected_reason: str
+) -> None:
+    """R1 Finding 1: non-bucket URLs cannot smuggle unreviewed R2 or Silver sources."""
+    key = "companions-cache/eavs_big_harvests/w1_ces/ces_cumulative.parquet"
+    schema_path = _write_schema(
+        tmp_path / "schema_catalog.parquet",
+        [
+            {"r2_key": key, "license_class": "open_public_gov"},
+            {"r2_key": "raw/unreviewed/in_cat_unrev.csv", "license_class": None},
+            {"r2_key": "raw/unreviewed/in_cat_sage.csv", "license_class": "academic_public_sage"},
+        ],
+    )
+    lookup = catalog_by_key(pd.read_parquet(schema_path).to_dict("records"))
+    excluded = frozenset({"silver/v1/tabular/denied_grp__sig2.parquet"})
+
+    entry = _pre_entry(
+        key,
+        license_class="open_public_gov",
+        raw_r2_keys=["cumulative_2006-2025.feather"],
+        source_urls=[bad_url],
+    )
+    assert (
+        pre_normalized_entry_denial(entry, schema_lookup=lookup, excluded_silver_keys=excluded)
+        == expected_reason
+    )
+
+    # GitHub raw file URLs remain safe when not pointing to catalog-held or Silver paths.
+    github_entry = _pre_entry(
+        key,
+        license_class="open_public_gov",
+        raw_r2_keys=["openelections-data-ky/2020/20201103__ky__general__precinct.csv"],
+        source_urls=["https://github.com/openelections/openelections-data-ky/raw/master/data.csv"],
+    )
+    assert (
+        pre_normalized_entry_denial(
+            github_entry, schema_lookup=lookup, excluded_silver_keys=excluded
+        )
+        is None
+    )
+
+
+def test_r1_f4_pre_agg_summary_still_enforces_rind_and_archive_manifest_holds(
+    tmp_path: Path,
+) -> None:
+    """R1 Finding 4: pre-agg suffix cannot bypass permanent rind or enclosing archive holds."""
+    rind_key = "raw/fetched-tier-bc/openstates_pgdump/test_summary.parquet"
+    archive_key = "raw/locked_archive.zip::test_summary.parquet"
+    legit_k11 = "companions-cache/eavs_big_harvests/w5/nc_voter_roll_churn_k11.parquet"
+
+    schema_path = _write_schema(
+        tmp_path / "schema_catalog.parquet",
+        [
+            {"r2_key": rind_key, "license_class": "open_public_gov"},
+            {"r2_key": archive_key, "license_class": "open_public_gov"},
+            {"r2_key": legit_k11, "license_class": "public_domain_state"},
+        ],
+    )
+    lookup = catalog_by_key(pd.read_parquet(schema_path).to_dict("records"))
+    manifest_lookup = catalog_by_key(
+        [{"r2_key": "raw/locked_archive.zip", "disposition": "ring1_enclave_permanent"}]
+    )
+
+    assert (
+        pre_normalized_entry_denial(
+            _pre_entry(rind_key, license_class="open_public_gov", raw_r2_keys=["clean.csv"]),
+            schema_lookup=lookup,
+            manifest_lookup=manifest_lookup,
+        )
+        == "permanent_rind_skip"
+    )
+    assert (
+        pre_normalized_entry_denial(
+            _pre_entry(archive_key, license_class="open_public_gov", raw_r2_keys=["clean.csv"]),
+            schema_lookup=lookup,
+            manifest_lookup=manifest_lookup,
+        )
+        == "ring1_enclave_permanent"
+    )
+    assert (
+        pre_normalized_entry_denial(
+            _pre_entry(
+                legit_k11,
+                license_class="public_domain_state",
+                raw_r2_keys=["ncvoter_statewide_summary.csv"],
+            ),
+            schema_lookup=lookup,
+            manifest_lookup=manifest_lookup,
+        )
+        is None
+    )
 
 
 def test_merge_live_filters_live_pre_normalized_entries_while_new_index_stays_fail_closed(
@@ -688,4 +825,88 @@ def test_empty_stage_merge_live_drops_cluster_index_when_entire_family_excluded(
     assert {e["silver_r2_key"]: e["reason"] for e in cat["carry_forward_exclusions"]} == {
         denied_key: "ring1_enclave_permanent",
         idx_key: "stale_cluster_index",
+    }
+
+
+def test_r1_f2_colliding_pre_normalized_key_never_drops_silver_or_clobbers_index(
+    tmp_path: Path,
+) -> None:
+    """R1 Finding 2: colliding pre_normalized r2_keys stay namespaced from Silver artifacts."""
+    client = _ReadOnlyMockR2Client()
+    keep_key, denied_key, idx_key = _seed_live_tabular_with_exclusion(client, include_keep=True)
+    assert keep_key is not None
+
+    live_cat = json.loads(client.objects["manifests/silver_catalog.v1.json"].decode("utf-8"))
+    live_cat["pre_normalized_parquets"] = {
+        "schema_version": PRE_NORMALIZED_SCHEMA_VERSION,
+        "generated_at_utc": "2026-12-30T00:00:00Z",
+        "summary": {
+            "admitted_count": 3,
+            "admitted_rows": 30,
+            "admitted_bytes": 3072,
+            "excluded_count": 0,
+            "excluded_by_reason": {},
+        },
+        "entries": [
+            _pre_entry(keep_key, row_count=10),
+            _pre_entry(idx_key, row_count=10),
+            _pre_entry(
+                "companions-cache/eavs_big_harvests/w1_ces/url_silver_consumer.parquet",
+                source_urls=[f"https://dad.spicygov.ai/{denied_key}"],
+                row_count=10,
+            ),
+        ],
+    }
+    client.put_raw("manifests/silver_catalog.v1.json", json.dumps(live_cat).encode("utf-8"))
+
+    schema_path = _write_schema(
+        tmp_path / "schema_catalog.parquet",
+        [
+            {
+                "r2_key": "raw/tx/counts.csv",
+                "route": "tabular",
+                "license_class": "public_domain_state",
+            },
+            {
+                "r2_key": "companions-cache/eavs_big_harvests/w1_ces/url_silver_consumer.parquet",
+                "license_class": "open_public_gov",
+            },
+        ],
+    )
+    empty_stage = tmp_path / "empty_stage"
+    empty_stage.mkdir()
+    out_cat = tmp_path / "out" / "silver_catalog.v1.json"
+
+    res = publish_silver_release(
+        silver_v1_root=empty_stage,
+        schema_catalog_path=schema_path,
+        out_catalog_path=out_cat,
+        client=client,
+        dry_run=True,
+        merge_live=True,
+        run_odcs_gate=False,
+    )
+    assert client.write_ops == []
+    assert res["merged_index_families"] == ["tabular"]
+    assert res["carried_forward_count"] == 1
+
+    cat = json.loads(out_cat.read_text(encoding="utf-8"))
+    tab_arts = {a["silver_r2_key"]: a for a in cat["families"]["tabular"]["artifacts"]}
+    # Valid carried keep_key AND rebuilt cluster index MUST survive!
+    assert set(tab_arts) == {keep_key, idx_key}
+    assert tab_arts[idx_key]["row_count"] == 1
+
+    silver_excls = {
+        e["silver_r2_key"]: e["reason"]
+        for e in cat["carry_forward_exclusions"]
+        if "silver_r2_key" in e
+    }
+    pre_excls = {e["r2_key"]: e["reason"] for e in cat["carry_forward_exclusions"] if "r2_key" in e}
+    assert silver_excls == {denied_key: "ring1_enclave_permanent"}
+    assert pre_excls == {
+        keep_key: "invalid_pre_normalized_prefix",
+        idx_key: "invalid_pre_normalized_prefix",
+        "companions-cache/eavs_big_harvests/w1_ces/url_silver_consumer.parquet": (
+            "excluded_upstream_silver_input"
+        ),
     }

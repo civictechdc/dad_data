@@ -40,6 +40,12 @@ _R2_STORAGE_PREFIXES: tuple[str, ...] = (
     "tier-bc-harvests/",
     "core-and-tier-a/",
 )
+_EMBEDDED_R2_STORAGE_PREFIXES: tuple[str, ...] = (
+    "companions-cache/",
+    "fetched-tier-bc/",
+    "tier-bc-harvests/",
+    "core-and-tier-a/",
+)
 
 
 def _parse_expected_key_count(record: Mapping[str, Any]) -> int | None:
@@ -156,7 +162,12 @@ def carry_forward_denial(
     return None
 
 
-def is_r2_storage_key(canonical_key: str, *, has_bucket_scheme: bool = False) -> bool:
+def is_r2_storage_key(
+    canonical_key: str,
+    *,
+    has_bucket_scheme: bool = False,
+    allow_embedded_raw: bool = True,
+) -> bool:
     """Return True when ``canonical_key`` targets bucket/R2 storage rather than a bare filename."""
     if has_bucket_scheme:
         return True
@@ -166,10 +177,97 @@ def is_r2_storage_key(canonical_key: str, *, has_bucket_scheme: bool = False) ->
             folded.startswith(_R2_STORAGE_PREFIXES)
             or "silver_private" in folded
             or bool(extract_silver_v1_keys(folded))
-            or extract_raw_subpath(folded) is not None
+            or any(f"/{pref}" in folded for pref in _EMBEDDED_R2_STORAGE_PREFIXES)
+            or (allow_embedded_raw and extract_raw_subpath(folded) is not None)
         ):
             return True
     return False
+
+
+def _silver_ref_denial(
+    key: str,
+    *,
+    excluded_silver_ids: frozenset[str],
+) -> str | None:
+    """Deny any Silver namespace reference inside pre-normalized provenance."""
+    if text_contains_silver_private(key):
+        return "ring1_enclave_permanent"
+    silver_keys = extract_silver_v1_keys(key)
+    try:
+        sid = source_id(key)
+    except InvalidSourceKey:
+        sid = ""
+    if sid:
+        silver_keys |= extract_silver_v1_keys(sid)
+    if is_silver_namespace_key(key) or silver_keys:
+        if (silver_keys & excluded_silver_ids) or (sid and sid in excluded_silver_ids):
+            return "excluded_upstream_silver_input"
+        return "invalid_silver_source_ref"
+    return None
+
+
+def _screen_pre_normalized_url(
+    url: str,
+    *,
+    schema_lookup: Mapping[str, Mapping[str, Any]],
+    combined_catalog: Mapping[str, Mapping[str, Any]],
+    excluded_silver_ids: frozenset[str],
+) -> str | None:
+    """Screen a non-bucket provenance URL for Ring-1, Silver refs, and R2 license clearance."""
+    if reason := public_raw_denial(url, source_catalog=combined_catalog):
+        return reason
+    try:
+        url_info = inspect_non_bucket_url(url)
+    except InvalidSourceKey:
+        return "quarantine_unreviewed"
+    if url_info is None:
+        return "quarantine_unreviewed"
+    if url_info.silver_v1_keys:
+        if url_info.silver_v1_keys & excluded_silver_ids:
+            return "excluded_upstream_silver_input"
+        return "invalid_silver_source_ref"
+
+    # Keep GitHub-style HTTP(S) paths like org/repo/raw/master/... safe when not in schema_catalog,
+    # while still blocking /raw/..., gs://bucket/raw/..., embedded R2 prefixes, and query R2 keys.
+    github_embedded_raw: str | None = None
+    if (
+        url_info.scheme in {"http", "https"}
+        and url_info.canonical_path
+        and not fold_security_text(url_info.canonical_path).startswith(_R2_STORAGE_PREFIXES)
+    ):
+        github_embedded_raw = extract_raw_subpath(url_info.canonical_path)
+
+    for cand in url_info.catalog_candidates:
+        if reason := _silver_ref_denial(cand, excluded_silver_ids=excluded_silver_ids):
+            return reason
+        try:
+            cand_sid = source_id(cand)
+        except InvalidSourceKey:
+            return "quarantine_unreviewed"
+        cand_row = schema_lookup.get(cand_sid)
+        is_github_raw_sub = github_embedded_raw is not None and cand == github_embedded_raw
+        if cand_row is not None or (
+            not is_github_raw_sub and is_r2_storage_key(cand, allow_embedded_raw=False)
+        ):
+            if reason := promotion_block(cand, cand_row):
+                return reason
+
+    if url_info.scheme not in {"http", "https"} and url_info.host_and_path:
+        if reason := _silver_ref_denial(
+            url_info.host_and_path, excluded_silver_ids=excluded_silver_ids
+        ):
+            return reason
+        try:
+            hp_sid = source_id(url_info.host_and_path)
+        except InvalidSourceKey:
+            return "quarantine_unreviewed"
+        hp_row = schema_lookup.get(hp_sid)
+        if hp_row is not None or is_r2_storage_key(
+            url_info.host_and_path, allow_embedded_raw=False
+        ):
+            if reason := promotion_block(url_info.host_and_path, hp_row):
+                return reason
+    return None
 
 
 def pre_normalized_entry_denial(
@@ -178,6 +276,7 @@ def pre_normalized_entry_denial(
     schema_lookup: Mapping[str, Mapping[str, Any]],
     manifest_lookup: Mapping[str, Mapping[str, Any]] | None = None,
     combined_catalog: Mapping[str, Mapping[str, Any]] | None = None,
+    excluded_silver_keys: set[str] | frozenset[str] = frozenset(),
 ) -> str | None:
     """Screen one ``pre_normalized_parquets`` entry and its referenced provenance fail-closed.
 
@@ -204,9 +303,16 @@ def pre_normalized_entry_denial(
     except InvalidSourceKey:
         return "quarantine_unreviewed"
 
+    excluded_silver_ids_set: set[str] = set()
+    for ex_key in excluded_silver_keys:
+        try:
+            excluded_silver_ids_set.add(source_id(ex_key))
+        except InvalidSourceKey:
+            continue
+    excluded_silver_ids = frozenset(excluded_silver_ids_set)
+
     item_is_pre_agg = _is_pre_agg_public_summary(item_key)
     item_schema_row = schema_lookup.get(item_sid)
-    item_manifest_row = manifest_lookup.get(item_sid) if manifest_lookup else None
     if combined_catalog is None:
         if manifest_lookup:
             merged: dict[str, Mapping[str, Any]] = dict(schema_lookup)
@@ -216,7 +322,7 @@ def pre_normalized_entry_denial(
         else:
             combined_catalog = schema_lookup
 
-    # 1. Entry's own license_class, schema_catalog record, and manifest holds.
+    # 1. Entry's own license_class, schema_catalog record, rind/archive/manifest holds.
     if reason := promotion_block(
         item_key,
         item_schema_row,
@@ -224,21 +330,25 @@ def pre_normalized_entry_denial(
         allow_hard_blocked_path=item_is_pre_agg,
     ):
         return reason
-    if not item_is_pre_agg:
-        if reason := public_raw_denial(item_key, item_schema_row, source_catalog=combined_catalog):
-            return reason
-    elif item_manifest_row is not None:
-        if str(item_manifest_row.get("disposition") or "").strip() == "ring1_enclave_permanent":
-            return "ring1_enclave_permanent"
-        if reason := public_denial(item_key, item_manifest_row, allow_hard_blocked_path=True):
-            return reason
+    if reason := public_raw_denial(
+        item_key,
+        item_schema_row,
+        source_catalog=combined_catalog,
+        allow_hard_blocked_path=item_is_pre_agg,
+    ):
+        return reason
 
-    # 2. Screen all non-bucket URLs fail-closed against Ring-1, PII, and catalog holds.
+    # 2. Screen all non-bucket URLs fail-closed for Ring-1, Silver refs, and R2 license clearance.
     for url in sorted(referenced_urls(item)):
-        if reason := public_raw_denial(url, source_catalog=combined_catalog):
+        if reason := _screen_pre_normalized_url(
+            url,
+            schema_lookup=schema_lookup,
+            combined_catalog=combined_catalog,
+            excluded_silver_ids=excluded_silver_ids,
+        ):
             return reason
 
-    # 3. Screen all referenced source keys (bare filenames vs R2 storage keys).
+    # 3. Screen all referenced source keys (including :: archive segments/prefixes).
     try:
         ref_origins = referenced_keys_with_origin(item, include_silver=True)
     except InvalidSourceKey:
@@ -250,12 +360,29 @@ def pre_normalized_entry_denial(
             return "quarantine_unreviewed"
         if src_sid == item_sid:
             continue
-        src_schema_row = schema_lookup.get(src_sid)
-        if reason := public_raw_denial(source, src_schema_row, source_catalog=combined_catalog):
-            return reason
-        if src_schema_row is not None or is_r2_storage_key(
-            source, has_bucket_scheme=ref_origins[source]
+        if reason := public_raw_denial(
+            source, schema_lookup.get(src_sid), source_catalog=combined_catalog
         ):
-            if reason := promotion_block(source, src_schema_row):
+            return reason
+        parts = source.split("::")
+        checks = dict.fromkeys(parts)
+        for depth in range(2, len(parts) + 1):
+            checks["::".join(parts[:depth])] = None
+        for part_key in checks:
+            if reason := _silver_ref_denial(part_key, excluded_silver_ids=excluded_silver_ids):
                 return reason
+            try:
+                part_sid = source_id(part_key)
+            except InvalidSourceKey:
+                return "quarantine_unreviewed"
+            if part_sid == item_sid:
+                continue
+            part_schema_row = schema_lookup.get(part_sid)
+            part_is_r2 = is_r2_storage_key(
+                part_key,
+                has_bucket_scheme=(ref_origins[source] and part_key == source),
+            )
+            if part_schema_row is not None or part_is_r2:
+                if reason := promotion_block(part_key, part_schema_row):
+                    return reason
     return None

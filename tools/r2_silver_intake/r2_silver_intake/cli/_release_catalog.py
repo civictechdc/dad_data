@@ -351,7 +351,9 @@ def _build_catalog_with_optional_live_merge(
         if effective_pre_normalized is None:
             effective_pre_normalized = carry.pre_normalized_parquets
         stale_index_keys = {
-            k for k, exc in carry.exclusions.items() if exc.get("reason") == "stale_cluster_index"
+            k
+            for k, exc in carry.exclusions.items()
+            if k.startswith("silver/v1/") and exc.get("reason") == "stale_cluster_index"
         }
         merged_indexes = _merge_live_cluster_indexes(
             effective_root,

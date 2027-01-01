@@ -233,6 +233,7 @@ def public_raw_denial(
     record: Mapping[str, Any] | None = None,
     *,
     source_catalog: Mapping[str, Mapping[str, Any]] | None = None,
+    allow_hard_blocked_path: bool = False,
 ) -> str | None:
     """A hold on any individual member, enclosing archive, or URL target blocks the source."""
     try:
@@ -251,16 +252,21 @@ def public_raw_denial(
         return None
 
     try:
-        parts = canonical_source_key(key).split("::")
+        canonical_full = canonical_source_key(key)
     except InvalidSourceKey:
         return "quarantine_unreviewed"
+    parts = canonical_full.split("::")
     checks = dict.fromkeys(parts)
     for depth in range(2, len(parts) + 1):
         checks["::".join(parts[:depth])] = None
     for source in checks:
+        allow_this_hard = allow_hard_blocked_path and source == canonical_full and len(parts) == 1
         metadata = source_catalog.get(fold_security_text(source)) if source_catalog else None
         decision = classify_raw_object_disposition(
-            source, entry_metadata=metadata, report_metadata=record
+            source,
+            entry_metadata=metadata,
+            report_metadata=record,
+            allow_hard_blocked_path=allow_this_hard,
         )
         if not decision.allow_public_silver:
             # A reviewed geographic correction can resolve only a misfiling. The
@@ -270,7 +276,9 @@ def public_raw_denial(
                 or not lookup_mirror_quarantine_or_remap(source)[1]
             ):
                 return decision.disposition
-        if reason := public_denial(source, metadata, record):
+        if reason := public_denial(
+            source, metadata, record, allow_hard_blocked_path=allow_this_hard
+        ):
             return reason
     return None
 

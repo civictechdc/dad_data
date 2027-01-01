@@ -128,12 +128,19 @@ class LiveCarryForward:
     def without_rebuilt_indexes(self, rebuilt_families: Sequence[str]) -> LiveCarryForward:
         """Drop ``stale_cluster_index`` exclusions for families whose index was rebuilt."""
         rebuilt_keys = {f"silver/v1/{fam}/_{fam}_cluster_index.parquet" for fam in rebuilt_families}
-        if not (rebuilt_keys & self.exclusions.keys()):
+        if not any(
+            k in rebuilt_keys and v.get("reason") == "stale_cluster_index"
+            for k, v in self.exclusions.items()
+        ):
             return self
         return LiveCarryForward(
             artifacts=self.artifacts,
             lineage=self.lineage,
-            exclusions={k: v for k, v in self.exclusions.items() if k not in rebuilt_keys},
+            exclusions={
+                k: v
+                for k, v in self.exclusions.items()
+                if not (k in rebuilt_keys and v.get("reason") == "stale_cluster_index")
+            },
             pre_normalized_parquets=self.pre_normalized_parquets,
         )
 
@@ -153,6 +160,7 @@ def filter_live_pre_normalized_parquets(
     schema_lookup: Mapping[str, Mapping[str, Any]],
     manifest_lookup: Mapping[str, Mapping[str, Any]] | None = None,
     combined_catalog: Mapping[str, Mapping[str, Any]] | None = None,
+    excluded_silver_keys: set[str] | frozenset[str] = frozenset(),
     label: str = "live_catalog.pre_normalized_parquets",
 ) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
     """Filter live carried ``pre_normalized_parquets`` entries that fail Ring-0 clearance."""
@@ -194,12 +202,16 @@ def filter_live_pre_normalized_parquets(
             schema_lookup=schema_lookup,
             manifest_lookup=manifest_lookup,
             combined_catalog=combined_catalog,
+            excluded_silver_keys=excluded_silver_keys,
         )
         if reason is not None:
             rk = str(item.get("r2_key") or "").strip()
             safe_key = "[redacted_private_enclave_key]" if text_contains_silver_private(rk) else rk
-            excl_id = safe_key if (safe_key and safe_key not in exclusions) else f"pre_norm#{idx}"
-            exclusions[excl_id] = {
+            base_id = safe_key if safe_key else f"entry#{idx}"
+            excl_key = f"pre_normalized:{base_id}"
+            if excl_key in exclusions:
+                excl_key = f"pre_normalized:{base_id}#{idx}"
+            exclusions[excl_key] = {
                 "r2_key": safe_key,
                 "family": "pre_normalized_parquets",
                 "row_count": int(item.get("row_count") or 0),
@@ -447,12 +459,13 @@ def prepare_live_carry_forward(
             schema_lookup=schema_catalog if schema_catalog is not None else (source_catalog or {}),
             manifest_lookup=manifest_catalog,
             combined_catalog=source_catalog,
+            excluded_silver_keys=set(reasons.keys()) | set(explicit_prune_keys),
             label="live_catalog.pre_normalized_parquets",
         )
         exclusions.update(pre_exclusions)
     return LiveCarryForward(
-        artifacts={k: art for k, (_, art) in candidates.items() if k not in exclusions},
-        lineage={k: v for k, v in verified.items() if k not in exclusions},
+        artifacts={k: art for k, (_, art) in candidates.items() if k not in reasons},
+        lineage={k: v for k, v in verified.items() if k not in reasons},
         exclusions=exclusions,
         pre_normalized_parquets=filtered_pre_normalized,
     )
