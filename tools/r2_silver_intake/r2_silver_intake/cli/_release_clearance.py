@@ -21,6 +21,7 @@ from r2_silver_intake.cli._source_keys import (
     InvalidSourceKey,
     canonical_source_key,
     extract_raw_subpath,
+    extract_raw_subpaths,
     extract_silver_v1_keys,
     fold_security_text,
     inspect_non_bucket_url,
@@ -282,15 +283,19 @@ def _screen_pre_normalized_url(
             return "excluded_upstream_silver_input"
         return "invalid_silver_source_ref"
 
-    # Exempt embedded /raw/ ONLY on the outer canonical_path of known code-hosting domains
-    # (e.g. https://github.com/org/repo/raw/main/file.csv), never for query/fragment/nested URLs.
+    # Exempt the single leading /raw/ branch marker ONLY on the outer canonical_path of known
+    # code-hosting domains without archive delimiters or bucket URIs (never query/fragment/nested).
+    path_is_bucket_uri = url_info.canonical_path in url_info.bucket_uri_candidates
     is_code_host_path = (
         url_info.scheme in {"http", "https"}
         and url_info.hostname.lower() in _CODE_HOSTING_DOMAINS
         and bool(url_info.canonical_path)
+        and "::" not in url_info.canonical_path
+        and not path_is_bucket_uri
         and not is_r2_storage_key(url_info.canonical_path, allow_embedded_raw=False)
     )
-    code_host_raw_sub = extract_raw_subpath(url_info.canonical_path) if is_code_host_path else None
+    raw_subs = extract_raw_subpaths(url_info.canonical_path) if url_info.canonical_path else ()
+    code_host_raw_sub = raw_subs[0] if (is_code_host_path and raw_subs) else None
 
     if url_info.canonical_path:
         if reason := _screen_candidate_parts(
@@ -298,15 +303,17 @@ def _screen_pre_normalized_url(
             schema_lookup=schema_lookup,
             excluded_silver_ids=excluded_silver_ids,
             allow_embedded_raw=not is_code_host_path,
+            is_bucket_uri=path_is_bucket_uri,
         ):
             return reason
-        if raw_sub := extract_raw_subpath(url_info.canonical_path):
+        for raw_sub in raw_subs:
             if raw_sub != code_host_raw_sub:
                 if reason := _screen_candidate_parts(
                     raw_sub,
                     schema_lookup=schema_lookup,
                     excluded_silver_ids=excluded_silver_ids,
                     allow_embedded_raw=True,
+                    is_bucket_uri=(raw_sub in url_info.bucket_uri_candidates),
                 ):
                     return reason
             else:

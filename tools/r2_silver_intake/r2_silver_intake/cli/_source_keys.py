@@ -145,21 +145,23 @@ def extract_silver_v1_keys(text: str) -> set[str]:
     return set()
 
 
+def extract_raw_subpaths(path: str) -> tuple[str, ...]:
+    """Extract every ``raw/...`` subpath across archive segments and nested ``/raw/`` offsets."""
+    found: list[str] = []
+    for segment in path.split("::"):
+        folded = fold_security_text(segment)
+        parts = segment.split("/")
+        folded_parts = folded.split("/")
+        for pos, seg in enumerate(folded_parts):
+            if seg == "raw" and pos > 0 and pos + 1 < len(parts):
+                found.append("/".join(parts[pos:]))
+    return tuple(dict.fromkeys(found))
+
+
 def extract_raw_subpath(path: str) -> str | None:
-    """Extract ``raw/...`` subpath from a bucket- or mount-prefixed path when present."""
-    folded = fold_security_text(path)
-    if folded.startswith("raw/"):
-        return None
-    idx = folded.find("/raw/")
-    if idx < 0:
-        return None
-    # Slice the normalized slash path at the matching segment offset.
-    parts = path.split("/")
-    folded_parts = folded.split("/")
-    for pos, seg in enumerate(folded_parts):
-        if seg == "raw" and pos + 1 < len(parts):
-            return "/".join(parts[pos:])
-    return None
+    """Extract the first ``raw/...`` subpath from a bucket- or mount-prefixed path."""
+    subs = extract_raw_subpaths(path)
+    return subs[0] if subs else None
 
 
 def decode_source(value: str) -> str:
@@ -258,7 +260,7 @@ def _strip_bucket_prefix(segment: str) -> str:
 def has_bucket_uri_scheme(value: str) -> bool:
     """Return True if ``value`` (or any archive segment) uses an ``r2://`` or ``s3://`` URI."""
     for segment in _ARCHIVE_MEMBER_DELIM_RE.split(decode_source(value)):
-        cleaned = segment.replace("\\", "/").strip().lower()
+        cleaned = segment.replace("\\", "/").strip().lstrip("/").lower()
         if cleaned.startswith(_BUCKET_SCHEMES):
             return True
     return False
@@ -318,10 +320,16 @@ def inspect_non_bucket_url(value: str, *, _depth: int = 0) -> ParsedSourceUrl | 
             query_pairs.append(pair)
 
     catalog_candidates: list[str] = []
+    bucket_uri_candidates: set[str] = set()
+    path_is_bucket_uri = bool(parsed.path.strip("/")) and has_bucket_uri_scheme(parsed.path)
     if canonical_path:
         catalog_candidates.append(canonical_path)
-        if raw_sub := extract_raw_subpath(canonical_path):
+        if path_is_bucket_uri:
+            bucket_uri_candidates.add(canonical_path)
+        for raw_sub in extract_raw_subpaths(canonical_path):
             catalog_candidates.append(raw_sub)
+            if path_is_bucket_uri:
+                bucket_uri_candidates.add(raw_sub)
     if scheme not in {"http", "https"} and host_and_path and host_and_path != canonical_path:
         try:
             catalog_candidates.append(canonical_source_key(host_and_path))
@@ -337,8 +345,17 @@ def inspect_non_bucket_url(value: str, *, _depth: int = 0) -> ParsedSourceUrl | 
     nested_texts: list[str] = []
     has_invalid_nested_url = False
     non_path_candidates: list[str] = []
-    bucket_uri_candidates: set[str] = set()
-    inspect_tokens = (*(item for pair in query_pairs for item in pair), parsed.fragment)
+    fragment_tokens: list[str] = []
+    if parsed.fragment:
+        fragment_tokens.append(parsed.fragment)
+    for frag_text, needs_decode in ((raw_parsed.fragment, True), (parsed.fragment, False)):
+        if not frag_text or "=" not in frag_text:
+            continue
+        for fk, fv in parse_qsl(frag_text, keep_blank_values=True):
+            pair = (decode_source(fk), decode_source(fv)) if needs_decode else (fk, fv)
+            fragment_tokens.extend(pair)
+
+    inspect_tokens = (*(item for pair in query_pairs for item in pair), *fragment_tokens)
     for token in inspect_tokens:
         tok_clean = token.strip()
         if not tok_clean:
@@ -364,7 +381,12 @@ def inspect_non_bucket_url(value: str, *, _depth: int = 0) -> ParsedSourceUrl | 
                     )
                     if t
                 )
-        elif "/" in tok_clean.replace("\\", "/"):
+        else:
+            has_struct = (
+                "/" in tok_clean.replace("\\", "/") or "::" in tok_clean or "!/" in tok_clean
+            )
+            if not has_struct and tok_clean in {".", ".."}:
+                continue
             is_bucket_uri = has_bucket_uri_scheme(tok_clean)
             cand = canonical_source_key(tok_clean)
             catalog_candidates.append(cand)
@@ -372,7 +394,7 @@ def inspect_non_bucket_url(value: str, *, _depth: int = 0) -> ParsedSourceUrl | 
             if is_bucket_uri:
                 bucket_uri_candidates.add(cand)
             silver_v1_keys.update(extract_silver_v1_keys(cand))
-            if raw_sub := extract_raw_subpath(cand):
+            for raw_sub in extract_raw_subpaths(cand):
                 catalog_candidates.append(raw_sub)
                 non_path_candidates.append(raw_sub)
                 if is_bucket_uri:
