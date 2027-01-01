@@ -514,7 +514,13 @@ def publish_copies(
             sys.exit(
                 "\n".join(["Nothing was published. No link reaches these tables:", *found, advice])
             )
-        add_texts(descriptor, catalog["concepts"], root=inputs.root, settings=settings)
+        add_texts(
+            descriptor,
+            catalog["concepts"],
+            root=inputs.root,
+            settings=settings,
+            replaced={file.stem for file in files},
+        )
         backfill_carried_footers(descriptor, storage)
         shutil.rmtree(output, ignore_errors=True)
         bundle = build_bundle(
