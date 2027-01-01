@@ -194,15 +194,16 @@ def test_nc_ballot_level_panel_k11_primary_and_complementary() -> None:
         "stage_6_cured_or_substituted",
         "stage_5_flagged_defect",
         "cure_resolution_rate",
-        "rej_postal_late",
         "arrival_share_by_t0",
         "arrival_share_post_t0",
-        "postal_late_share_of_returned",
         "attrition_undeliverable",
         "attrition_spoiled_or_cancelled",
         "attrition_unreturned_outstanding",
     ):
         assert review[field] is None, field
+    # 20 arrived after Election Day and 15 were rejected as late, which would reveal 5. The share by arrival is
+    # withheld, so the late rejections can stay: nothing else shown says how many came after Election Day.
+    assert review["rej_postal_late"] == 15
     assert review["arrival_share_by_t1"] == 0.5
     assert rows["37025"]["stage_5_flagged_defect"] is None
 
@@ -248,9 +249,9 @@ def test_nc_ballot_level_panel_k11_primary_and_complementary() -> None:
     assert r9["attrition_spoiled_or_cancelled"] is None
     assert r9["attrition_unreturned_outstanding"] is None
 
-    # 37011 hides arrival curve when undated remainder is in [1, 10].
+    # 37011 hides the arrival curve and the returned ballots together when only 1 to 10 of them have no date.
     r11 = rows["37011"]
-    assert r11["stage_4_returned"] == 100
+    assert r11["stage_4_returned"] is None
     assert r11["arrival_curve_n"] is None
     assert r11["arrival_share_by_t7"] is None
     assert r11["median_send_to_return_days"] is None

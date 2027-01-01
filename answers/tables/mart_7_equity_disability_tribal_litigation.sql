@@ -22,6 +22,7 @@ SELECT c.*,
        p.raked_turnout_rate AS cps_raked_turnout_rate, p.raked_disability_turnout_rate AS cps_raked_disability_turnout_rate,
        p.raked_nondisability_turnout_rate AS cps_raked_nondisability_turnout_rate,
        p.raked_disability_turnout_gap AS cps_raked_disability_turnout_gap,
+       p.raked_disability_turnout_gap_margin AS cps_raked_disability_turnout_gap_margin, p.disability_people AS cps_disability_people,
        CASE WHEN p."Year" IS NOT NULL THEN coalesce(p.raked_turnout_rate, p.raked_disability_turnout_rate) IS NOT NULL
             END AS cps_hur_achen_raked_flag,
        CASE WHEN c."Year" >= 2020 THEN coalesce(t.has_aiannh_overlap, t.aiannh_land_area_share > 0) END AS has_aiannh_overlap,
