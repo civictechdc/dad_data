@@ -497,6 +497,7 @@ def _eval_survey_unusual_numbers(
               eavs_row_id VARCHAR, question VARCHAR, "Year" BIGINT, "State_Abbr" VARCHAR,
               place_id VARCHAR, place_name VARCHAR, number DOUBLE, evidence VARCHAR
             );
+            CREATE TABLE lists_not_adding_up AS FROM few_active_voters;
             CREATE TABLE doubtful_numbers (
               eavs_row_id VARCHAR, "Year" VARCHAR, "State_Abbr" VARCHAR,
               question VARCHAR, number DOUBLE, unusual VARCHAR
