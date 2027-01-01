@@ -32,6 +32,7 @@ from r2_silver_intake.cli._source_keys import (
 _R2_STORAGE_PREFIXES: tuple[str, ...] = (
     "raw/",
     "companions-cache/",
+    "dad-spicygov-raw/",
     "silver/",
     "silver_private/",
     "manifests/",
@@ -42,9 +43,19 @@ _R2_STORAGE_PREFIXES: tuple[str, ...] = (
 )
 _EMBEDDED_R2_STORAGE_PREFIXES: tuple[str, ...] = (
     "companions-cache/",
+    "dad-spicygov-raw/",
     "fetched-tier-bc/",
     "tier-bc-harvests/",
     "core-and-tier-a/",
+)
+_CODE_HOSTING_DOMAINS: frozenset[str] = frozenset(
+    {
+        "github.com",
+        "raw.githubusercontent.com",
+        "gitlab.com",
+        "codeberg.org",
+        "bitbucket.org",
+    }
 )
 
 
@@ -206,6 +217,50 @@ def _silver_ref_denial(
     return None
 
 
+def _archive_parts(key: str) -> tuple[str, ...]:
+    """Split a canonical archive member key (normalizing ``!/`` -> ``::``) into parts & prefixes."""
+    try:
+        canonical = canonical_source_key(key)
+    except InvalidSourceKey:
+        canonical = key
+    parts = canonical.split("::")
+    checks = dict.fromkeys(parts)
+    for depth in range(2, len(parts) + 1):
+        checks["::".join(parts[:depth])] = None
+    return tuple(checks)
+
+
+def _screen_candidate_parts(
+    cand: str,
+    *,
+    schema_lookup: Mapping[str, Mapping[str, Any]],
+    excluded_silver_ids: frozenset[str],
+    allow_embedded_raw: bool = True,
+    is_bucket_uri: bool = False,
+    skip_sid: str | None = None,
+) -> str | None:
+    """Screen every archive segment & prefix for Silver refs, catalog hits, and R2 storage keys."""
+    for part_key in _archive_parts(cand):
+        if reason := _silver_ref_denial(part_key, excluded_silver_ids=excluded_silver_ids):
+            return reason
+        try:
+            part_sid = source_id(part_key)
+        except InvalidSourceKey:
+            return "quarantine_unreviewed"
+        if skip_sid is not None and part_sid == skip_sid:
+            continue
+        part_row = schema_lookup.get(part_sid)
+        part_is_r2 = is_r2_storage_key(
+            part_key,
+            has_bucket_scheme=(is_bucket_uri and part_key == cand),
+            allow_embedded_raw=allow_embedded_raw,
+        )
+        if part_row is not None or part_is_r2:
+            if reason := promotion_block(part_key, part_row):
+                return reason
+    return None
+
+
 def _screen_pre_normalized_url(
     url: str,
     *,
@@ -227,46 +282,66 @@ def _screen_pre_normalized_url(
             return "excluded_upstream_silver_input"
         return "invalid_silver_source_ref"
 
-    # Keep GitHub-style HTTP(S) paths like org/repo/raw/master/... safe when not in schema_catalog,
-    # while still blocking /raw/..., gs://bucket/raw/..., embedded R2 prefixes, and query R2 keys.
-    github_embedded_raw: str | None = None
-    if (
+    # Exempt embedded /raw/ ONLY on the outer canonical_path of known code-hosting domains
+    # (e.g. https://github.com/org/repo/raw/main/file.csv), never for query/fragment/nested URLs.
+    is_code_host_path = (
         url_info.scheme in {"http", "https"}
-        and url_info.canonical_path
-        and not fold_security_text(url_info.canonical_path).startswith(_R2_STORAGE_PREFIXES)
-    ):
-        github_embedded_raw = extract_raw_subpath(url_info.canonical_path)
+        and url_info.hostname.lower() in _CODE_HOSTING_DOMAINS
+        and bool(url_info.canonical_path)
+        and not is_r2_storage_key(url_info.canonical_path, allow_embedded_raw=False)
+    )
+    code_host_raw_sub = extract_raw_subpath(url_info.canonical_path) if is_code_host_path else None
 
-    for cand in url_info.catalog_candidates:
-        if reason := _silver_ref_denial(cand, excluded_silver_ids=excluded_silver_ids):
-            return reason
-        try:
-            cand_sid = source_id(cand)
-        except InvalidSourceKey:
-            return "quarantine_unreviewed"
-        cand_row = schema_lookup.get(cand_sid)
-        is_github_raw_sub = github_embedded_raw is not None and cand == github_embedded_raw
-        if cand_row is not None or (
-            not is_github_raw_sub and is_r2_storage_key(cand, allow_embedded_raw=False)
+    if url_info.canonical_path:
+        if reason := _screen_candidate_parts(
+            url_info.canonical_path,
+            schema_lookup=schema_lookup,
+            excluded_silver_ids=excluded_silver_ids,
+            allow_embedded_raw=not is_code_host_path,
         ):
-            if reason := promotion_block(cand, cand_row):
-                return reason
+            return reason
+        if raw_sub := extract_raw_subpath(url_info.canonical_path):
+            if raw_sub != code_host_raw_sub:
+                if reason := _screen_candidate_parts(
+                    raw_sub,
+                    schema_lookup=schema_lookup,
+                    excluded_silver_ids=excluded_silver_ids,
+                    allow_embedded_raw=True,
+                ):
+                    return reason
+            else:
+                # Still enforce Silver refs & explicit schema_catalog rows on code-host /raw/ paths.
+                for part_key in _archive_parts(raw_sub):
+                    if reason := _silver_ref_denial(
+                        part_key, excluded_silver_ids=excluded_silver_ids
+                    ):
+                        return reason
+                    try:
+                        part_sid = source_id(part_key)
+                    except InvalidSourceKey:
+                        return "quarantine_unreviewed"
+                    if (part_row := schema_lookup.get(part_sid)) is not None:
+                        if reason := promotion_block(part_key, part_row):
+                            return reason
+
+    for cand in url_info.non_path_candidates:
+        if reason := _screen_candidate_parts(
+            cand,
+            schema_lookup=schema_lookup,
+            excluded_silver_ids=excluded_silver_ids,
+            allow_embedded_raw=True,
+            is_bucket_uri=(cand in url_info.bucket_uri_candidates),
+        ):
+            return reason
 
     if url_info.scheme not in {"http", "https"} and url_info.host_and_path:
-        if reason := _silver_ref_denial(
-            url_info.host_and_path, excluded_silver_ids=excluded_silver_ids
+        if reason := _screen_candidate_parts(
+            url_info.host_and_path,
+            schema_lookup=schema_lookup,
+            excluded_silver_ids=excluded_silver_ids,
+            allow_embedded_raw=True,
         ):
             return reason
-        try:
-            hp_sid = source_id(url_info.host_and_path)
-        except InvalidSourceKey:
-            return "quarantine_unreviewed"
-        hp_row = schema_lookup.get(hp_sid)
-        if hp_row is not None or is_r2_storage_key(
-            url_info.host_and_path, allow_embedded_raw=False
-        ):
-            if reason := promotion_block(url_info.host_and_path, hp_row):
-                return reason
     return None
 
 
@@ -364,25 +439,13 @@ def pre_normalized_entry_denial(
             source, schema_lookup.get(src_sid), source_catalog=combined_catalog
         ):
             return reason
-        parts = source.split("::")
-        checks = dict.fromkeys(parts)
-        for depth in range(2, len(parts) + 1):
-            checks["::".join(parts[:depth])] = None
-        for part_key in checks:
-            if reason := _silver_ref_denial(part_key, excluded_silver_ids=excluded_silver_ids):
-                return reason
-            try:
-                part_sid = source_id(part_key)
-            except InvalidSourceKey:
-                return "quarantine_unreviewed"
-            if part_sid == item_sid:
-                continue
-            part_schema_row = schema_lookup.get(part_sid)
-            part_is_r2 = is_r2_storage_key(
-                part_key,
-                has_bucket_scheme=(ref_origins[source] and part_key == source),
-            )
-            if part_schema_row is not None or part_is_r2:
-                if reason := promotion_block(part_key, part_schema_row):
-                    return reason
+        if reason := _screen_candidate_parts(
+            source,
+            schema_lookup=schema_lookup,
+            excluded_silver_ids=excluded_silver_ids,
+            allow_embedded_raw=True,
+            is_bucket_uri=ref_origins[source],
+            skip_sid=item_sid,
+        ):
+            return reason
     return None

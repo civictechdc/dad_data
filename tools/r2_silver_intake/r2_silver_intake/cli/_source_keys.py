@@ -77,6 +77,8 @@ class ParsedSourceUrl:
     silver_v1_keys: frozenset[str]
     nested_texts: tuple[str, ...] = ()
     has_invalid_nested_url: bool = False
+    non_path_candidates: tuple[str, ...] = ()
+    bucket_uri_candidates: frozenset[str] = frozenset()
 
 
 def fold_security_text(text: str) -> str:
@@ -334,6 +336,8 @@ def inspect_non_bucket_url(value: str, *, _depth: int = 0) -> ParsedSourceUrl | 
 
     nested_texts: list[str] = []
     has_invalid_nested_url = False
+    non_path_candidates: list[str] = []
+    bucket_uri_candidates: set[str] = set()
     inspect_tokens = (*(item for pair in query_pairs for item in pair), parsed.fragment)
     for token in inspect_tokens:
         tok_clean = token.strip()
@@ -345,6 +349,8 @@ def inspect_non_bucket_url(value: str, *, _depth: int = 0) -> ParsedSourceUrl | 
                 if nested.scheme == "file" or not nested.hostname or nested.has_invalid_nested_url:
                     has_invalid_nested_url = True
                 catalog_candidates.extend(nested.catalog_candidates)
+                non_path_candidates.extend(nested.catalog_candidates)
+                bucket_uri_candidates.update(nested.bucket_uri_candidates)
                 silver_v1_keys.update(nested.silver_v1_keys)
                 nested_texts.extend(
                     t
@@ -359,11 +365,18 @@ def inspect_non_bucket_url(value: str, *, _depth: int = 0) -> ParsedSourceUrl | 
                     if t
                 )
         elif "/" in tok_clean.replace("\\", "/"):
+            is_bucket_uri = has_bucket_uri_scheme(tok_clean)
             cand = canonical_source_key(tok_clean)
             catalog_candidates.append(cand)
+            non_path_candidates.append(cand)
+            if is_bucket_uri:
+                bucket_uri_candidates.add(cand)
             silver_v1_keys.update(extract_silver_v1_keys(cand))
             if raw_sub := extract_raw_subpath(cand):
                 catalog_candidates.append(raw_sub)
+                non_path_candidates.append(raw_sub)
+                if is_bucket_uri:
+                    bucket_uri_candidates.add(raw_sub)
 
     return ParsedSourceUrl(
         scheme=scheme,
@@ -377,6 +390,8 @@ def inspect_non_bucket_url(value: str, *, _depth: int = 0) -> ParsedSourceUrl | 
         silver_v1_keys=frozenset(silver_v1_keys),
         nested_texts=tuple(dict.fromkeys(nested_texts)),
         has_invalid_nested_url=has_invalid_nested_url,
+        non_path_candidates=tuple(dict.fromkeys(non_path_candidates)),
+        bucket_uri_candidates=frozenset(bucket_uri_candidates),
     )
 
 
