@@ -17,7 +17,7 @@ def test_a_table_that_no_link_reaches_is_named():
     assert catalog_links.unlinked_tables(descriptor) == everything
     assert catalog_links.connect_tables(descriptor, SETTINGS, PINS) == []
     peer_links = sum("catalog" in item["target"] for item in descriptor["relationships"])
-    assert (len(descriptor["relationships"]) - peer_links, peer_links) == (22, 8)
+    assert (len(descriptor["relationships"]) - peer_links, peer_links) == (21, 8)
     first = json.dumps(descriptor)
     assert catalog_links.connect_tables(descriptor, SETTINGS, PINS) == []
     assert json.dumps(descriptor) == first
@@ -34,17 +34,31 @@ def test_a_table_that_no_link_reaches_is_named():
 def test_refresh_retires_the_local_duplicate_of_the_federation_cisa_link():
     descriptor = linked_tables()
     descriptor["project_id"] = "urn:eavs-clc:project"
-    descriptor["relationships"].append(
-        catalog_links.link(
-            "urn:eavs-clc:relationship:dim-state-to-spicygov-cisa-dotgov-domains-state-abbr",
-            "one_to_many",
-            "Domains by state.",
-            catalog_links.column_of("dim-state", "State_Abbr"),
-            catalog_links.column_of("cisa-dotgov-domains", "state") | {"catalog": "spicygov"},
-        )
+    descriptor["relationships"].extend(
+        [
+            catalog_links.link(
+                "urn:eavs-clc:relationship:dim-state-to-spicygov-cisa-dotgov-domains-state-abbr",
+                "one_to_many",
+                "Domains by state.",
+                catalog_links.column_of("dim-state", "State_Abbr"),
+                catalog_links.column_of("cisa-dotgov-domains", "state") | {"catalog": "spicygov"},
+            ),
+            catalog_links.link(
+                "urn:eavs-clc:relationship:transparency-scorecard-jurisdiction-to-dim-vcu-jurisdiction-fipscode",
+                "many_to_many",
+                "Conflicting mixed-length FIPSCode link.",
+                catalog_links.column_of("transparency-scorecard-jurisdiction", "FIPSCode"),
+                catalog_links.column_of("dim-vcu-jurisdiction", "fips_10_digit"),
+            ),
+        ]
     )
     for _ in range(2):
         assert catalog_links.connect_tables(descriptor, SETTINGS, PINS) == []
+        ids = {r["id"] for r in descriptor["relationships"]}
+        assert (
+            "urn:eavs-clc:relationship:transparency-scorecard-jurisdiction-to-dim-vcu-jurisdiction-fipscode"
+            not in ids
+        )
         peers = [
             r["target"]["dataset"] for r in descriptor["relationships"] if "catalog" in r["target"]
         ]
