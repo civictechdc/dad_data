@@ -6,7 +6,9 @@
 import { classifyEavsSentinel, EAVS_SENTINEL_LABELS, formatMeasureValue, formatWilsonCI, toCsv, wilsonInterval } from './analytics.js';
 import { DDK_CATALOG_ID, DDK_VIEWER_ORIGIN, type DdkCatalogState } from './catalog.js';
 import { STATE_NAME_BY_ABBR } from '../places.js';
+import { withArticle } from '../place-name.js';
 import { INCONSISTENT, UNUSUAL } from '../inconsistent.js';
+import { comparisonGroupFor, isWithinState } from '../within-state.js';
 import { plainErratum } from './errata-text.js';
 import { erratumMatchesPlace, MEASURE_ERRATA_PATTERNS } from './errata-match.js';
 import {
@@ -322,6 +324,7 @@ export interface PressKitMeasureReceipt {
   readonly wilsonCI: WilsonCI | null;
   readonly formattedWilsonCI: string | null;
   readonly formattedPeerMedian: string;
+  readonly comparisonGroup: string;
   readonly statusLabel: string;
   readonly source: string;
 }
@@ -419,6 +422,7 @@ export function buildCountyPressKit(input: CountyPressKitInput): CountyPressKitP
       wilsonCI: ci,
       formattedWilsonCI: formatWilsonCI(ci, m.unit),
       formattedPeerMedian: m.formattedPeerMedian,
+      comparisonGroup: comparisonGroupFor(m.key, 'county'),
       statusLabel: missing ? formattedValue : m.statusLabel,
       source: publicEvidence(m.source),
     };
@@ -427,10 +431,18 @@ export function buildCountyPressKit(input: CountyPressKitInput): CountyPressKitP
   const partialMeasures = measures.filter((m) => m.coverageNote).map((m) => m.label);
   if (partialMeasures.length) notices.push({ label: PARTIAL_COVERAGE, details: partialMeasures, path: '/how-we-know#measures' });
 
+  const hasSpendingComparison = input.measures.some(
+    (m) => isWithinState(m.key) && m.value !== null && m.peerMedian !== null,
+  );
+  const spendingNote = hasSpendingComparison
+    ? `Election spending is compared with the other counties in ${withArticle(input.stateName)}.`
+    : '';
   const peerSummary =
     Number.isFinite(input.peerCount) && input.peerCount > 0 && input.peerGroupLabel
-      ? `Compared with ${input.peerCount.toLocaleString('en-US')} ${input.peerGroupLabel}`
-      : 'No comparison with similar counties is available.';
+      ? `Compared with ${input.peerCount.toLocaleString('en-US')} ${input.peerGroupLabel}${spendingNote ? `. ${spendingNote}` : ''}`
+      : spendingNote
+        ? `No comparison with similar counties is available. ${spendingNote}`
+        : 'No comparison with similar counties is available.';
 
   return {
     title: `${input.countyName}, ${input.stateAbbr} (${input.year}) — Election Data Press Kit`,
@@ -481,12 +493,16 @@ export function formatPressKitMarkdown(packet: CountyPressKitPacket): string {
   if (!packet.notices.length && !packet.errata.length) lines.push(NO_NOTICES);
 
   lines.push('', '## Measures', '', PRESS_KIT_SOURCE_NOTE, '',
-    '| Measure | Value | Count (out of total) | 95% margin (Wilson) | Typical similar county | Standing | Filing status | Source | Source table | SHA-256 |',
+    '| Measure | Value | Count (out of total) | 95% margin (Wilson) | Typical peer | Standing | Filing status | Source | Source table | SHA-256 |',
     '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
   );
   for (const m of packet.measures) {
+    const typicalCell =
+      isWithinState(m.key) && m.formattedPeerMedian !== 'Too few to compare'
+        ? `${m.formattedPeerMedian} (in state)`
+        : m.formattedPeerMedian;
     const cells = [
-      m.label, m.formattedValue, m.exactFraction, m.formattedWilsonCI ?? '—', m.formattedPeerMedian,
+      m.label, m.formattedValue, m.exactFraction, m.formattedWilsonCI ?? '—', typicalCell,
       m.statusLabel, [m.filingStatus, m.coverageNote].filter(Boolean).join(' — '),
       m.source, m.sourceTableAlias ?? 'Unavailable', m.sourceTableSha256 ?? PRESS_KIT_FALLBACK_MANIFEST_NOTE,
     ];
@@ -502,7 +518,7 @@ export function formatPressKitMarkdown(packet: CountyPressKitPacket): string {
 export function formatPressKitCsv(packet: CountyPressKitPacket): string {
   const headers = [
     'county_fips', 'county_name', 'state_abbr', 'year', 'measure_key', 'measure_label', 'formatted_value',
-    'numerator_k', 'denominator_n', 'wilson_ci_95', 'peer_median', 'standing', 'source', 'errata_count',
+    'numerator_k', 'denominator_n', 'wilson_ci_95', 'peer_median', 'comparison_group', 'standing', 'source', 'errata_count',
     'errata_summary', 'wording_limitations', 'source_table_alias', 'source_table_sha256', 'active_release_id',
     'filing_status', 'publishable_as_fact', 'errata_basis', 'errata_url', 'data_integrity_notices',
     'partial_coverage', 'coverage_note',
@@ -513,7 +529,7 @@ export function formatPressKitCsv(packet: CountyPressKitPacket): string {
   const measures = packet.measures.length ? packet.measures : [null];
   return toCsv(headers, measures.map((m) => [
     packet.countyFips, packet.countyName, packet.stateAbbr, packet.year, m?.key, m?.label, m?.formattedValue,
-    m?.numerator, m?.denominator, m?.formattedWilsonCI, m?.formattedPeerMedian, m?.statusLabel, m?.source,
+    m?.numerator, m?.denominator, m?.formattedWilsonCI, m?.formattedPeerMedian, m?.comparisonGroup, m?.statusLabel, m?.source,
     packet.errata.length, errata, packet.wordingLimitations.join(' | '), m?.sourceTableAlias, m?.sourceTableSha256,
     packet.activeReleaseId, m?.filingStatus ?? 'No measures', m?.publishableAsFact ?? false, basis,
     packet.errata.length ? packet.siteUrl + ERRATA_PATH : '', notices, m?.partialCoverage, m?.coverageNote,

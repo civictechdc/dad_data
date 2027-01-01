@@ -116,6 +116,12 @@ def test_survey_workflow_paths_cover_inputs():
         item for item in required if not any(fnmatch.fnmatch(item, pat) for pat in patterns)
     )
     assert not missing, f"survey.yml paths missing: {missing}"
+    check_yml = (HERE / ".github" / "workflows" / "check.yml").read_text()
+    cache_line = next(line for line in check_yml.splitlines() if "key: survey-tables-" in line)
+    for required_file in ("read.py", "read_http.py", "publish_gates.py"):
+        assert f"'{required_file}'" in cache_line, (
+            f"check.yml survey cache key missing {required_file}"
+        )
 
 
 def test_the_survey_table_takes_each_column_from_its_own_question():

@@ -130,10 +130,24 @@ WITH general AS (
   LEFT JOIN outliers x ON x."Year" = n."Year" AND x.county_fips_2022 = n.county_fips_2022 AND x.source_system = n.source_system
 ), voter_totals AS (
   SELECT "Year", "State_Abbr", county_fips_2022, bool_or(regist_tot_jump_flag) IS TRUE AS has_jump,
-         unless(few_answered(sum(voters) FILTER (WHERE regist_actv >= 0), sum(voters)),
-                nullif(sum(regist_actv) FILTER (WHERE regist_actv >= 0), 0)) AS active,
-         unless(few_answered(sum(voters) FILTER (WHERE turnout_tot >= 0), sum(voters)),
-                nullif(sum(turnout_tot) FILTER (WHERE turnout_tot >= 0), 0)) AS turnout
+         unless(
+           few_answered(sum(voters) FILTER (WHERE regexp_like('regist_actv', wrong_answer) IS NOT TRUE AND regist_actv >= 0), sum(voters))
+           OR material_blank(
+                sum(regist_actv) FILTER (WHERE regexp_like('regist_actv', wrong_answer) AND regist_actv >= 0),
+                sum(regist_actv) FILTER (WHERE regist_actv >= 0),
+                sum(voters) FILTER (WHERE regexp_like('regist_actv', wrong_answer) AND regist_actv >= 0),
+                sum(voters)),
+           nullif(sum(regist_actv) FILTER (WHERE regexp_like('regist_actv', wrong_answer) IS NOT TRUE AND regist_actv >= 0), 0)
+         ) AS active,
+         unless(
+           few_answered(sum(voters) FILTER (WHERE regexp_like('turnout_tot', wrong_answer) IS NOT TRUE AND turnout_tot >= 0), sum(voters))
+           OR material_blank(
+                sum(turnout_tot) FILTER (WHERE regexp_like('turnout_tot', wrong_answer) AND turnout_tot >= 0),
+                sum(turnout_tot) FILTER (WHERE turnout_tot >= 0),
+                sum(voters) FILTER (WHERE regexp_like('turnout_tot', wrong_answer) AND turnout_tot >= 0),
+                sum(voters)),
+           nullif(sum(turnout_tot) FILTER (WHERE regexp_like('turnout_tot', wrong_answer) IS NOT TRUE AND turnout_tot >= 0), 0)
+         ) AS turnout
   FROM county_rows
   GROUP BY "Year", "State_Abbr", county_fips_2022
 ), voters AS (

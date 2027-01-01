@@ -60,6 +60,8 @@ WITH typical AS (
     AND (j.number >= 5 * j.usual_number OR 5 * j.number <= j.usual_number)
   -- An office that filed its voters under the question for elections by mail has few left for the other two.
     AND NOT (j.below = 1 AND j.question IN ('turnout_mail', 'turnout_ed') AND coalesce(j.turnout_allmail, 0) > 0)
+  -- In 2020 COVID expanded mail and early voting nearly everywhere (matching unusual_states.sql).
+    AND NOT (j."Year" = 2020 AND (j.question LIKE 'mail_%' OR (j.below = 0 AND j.question IN ('turnout_mail', 'turnout_ev'))))
 )
 SELECT eavs_row_id, question, "Year", "State_Abbr", place_id, place_name, number, usual_number, lowest_other, highest_other, surveys - 1 AS other_surveys,
        'far_from_other_surveys' AS reason,

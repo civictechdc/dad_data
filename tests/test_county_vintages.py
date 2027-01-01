@@ -71,7 +71,9 @@ def test_partial_reporting_does_not_turn_a_split_region_into_a_single_county():
 
 def test_ct_budgets_do_not_duplicate_spending_or_guess_a_legacy_county():
     con = duckdb.connect()
-    _add_macros(con, "unless", "few_answered", "budget_tier", "budget_rank", "code")
+    _add_macros(
+        con, "unless", "few_answered", "material_blank", "budget_tier", "budget_rank", "code"
+    )
     _load_duck(con, _budget_inputs())
     con.execute("""
         CREATE TABLE jurisdictions ("Year" INT, "State_Abbr" VARCHAR, county_fips_2020 VARCHAR,

@@ -305,7 +305,7 @@ test('CountyBroadsheet, CountyPressKitDrawer, VendorLedger, and DistrictPage ren
   assert.match(pressKitHtml, /1,500 \/ 100,000/);
   assert.match(pressKitHtml, /Count \(out of total\)/);
   assert.match(pressKitHtml, /95% margin \(Wilson\)/);
-  assert.match(pressKitHtml, /Typical similar county/);
+  assert.match(pressKitHtml, /Typical peer/);
   assert.match(pressKitHtml, /What don&#x27;t we know\?/);
   assert.match(pressKitHtml, /<textarea[^>]*border-\[var\(--ink-muted\)\]/);
   assert.doesNotMatch(pressKitHtml, /shadow-2xl/);
@@ -863,4 +863,61 @@ test('Official state-replaced counts (action=set) are marked Changed, not Incons
     wordingLimitations: county.unknowns ?? [],
   })));
   assert.equal(rows[0]!.filing_status, 'Changed');
+});
+
+test('County Press Kit labels spending_per_voter as within-state in modal, Markdown, and CSV, and handles peerCount=0 and withArticle', () => {
+  const spendingMeasure = {
+    key: 'spending_per_voter',
+    label: 'Election spending per voter, per year',
+    unit: 'dollars' as const,
+    value: 12.09,
+    formattedValue: '$12.09',
+    numerator: 120_900,
+    denominator: 10_000,
+    wilsonCI: null,
+    peerMedian: 8.02,
+    formattedPeerMedian: '$8.02',
+    statusLabel: 'Higher than most',
+    source: 'State-published county budgets',
+  };
+
+  // Without spending comparison, peerSummary omits the within-state spending note.
+  const withoutSpending = buildCountyPressKit(SAMPLE_PRESS_KIT_INPUT);
+  assert.doesNotMatch(withoutSpending.peerSummary, /Election spending is compared/);
+
+  // With spending comparison (and peerCount > 0), peerSummary, modal, Markdown, and CSV all label within-state clearly.
+  const withSpendingInput = {
+    ...SAMPLE_PRESS_KIT_INPUT,
+    measures: [SAMPLE_PRESS_KIT_INPUT.measures[0]!, spendingMeasure],
+  };
+  const packet = buildCountyPressKit(withSpendingInput);
+  assert.match(packet.peerSummary, /Election spending is compared with the other counties in Ohio\./);
+
+  const md = formatPressKitMarkdown(packet);
+  assert.match(md, /\| Typical peer \|/);
+  assert.doesNotMatch(md, /\| Typical similar county \|/);
+  assert.match(md, /\$8\.02 \(in state\)/);
+
+  const html = renderToStaticMarkup(
+    React.createElement(CountyPressKitDrawer, { input: withSpendingInput, defaultOpen: true }),
+  );
+  assert.match(html, /<th scope="col">Typical peer<\/th>/);
+  assert.match(html, /\$8\.02[\s\S]*in state/);
+
+  const csvRows = parseCsv(formatPressKitCsv(packet));
+  assert.equal(csvRows.find((r) => r.measure_key === 'mail_rejection_rate')!.comparison_group, 'similar counties');
+  assert.equal(csvRows.find((r) => r.measure_key === 'spending_per_voter')!.comparison_group, 'other counties in state');
+
+  // peerCount === 0 + District of Columbia uses withArticle ("the District of Columbia") and keeps spending note.
+  const dcZeroPeers = buildCountyPressKit({
+    ...withSpendingInput,
+    stateAbbr: 'DC',
+    stateName: 'District of Columbia',
+    peerCount: 0,
+    peerGroupLabel: null,
+  });
+  assert.equal(
+    dcZeroPeers.peerSummary,
+    'No comparison with similar counties is available. Election spending is compared with the other counties in the District of Columbia.',
+  );
 });

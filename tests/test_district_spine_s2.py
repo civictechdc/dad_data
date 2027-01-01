@@ -56,6 +56,7 @@ def _build_district_rate_db() -> duckdb.DuckDBPyConnection:
         "canonical_geo_id": "VARCHAR",
         "geo_resolution": "VARCHAR",
         "wrong_row": "VARCHAR",
+        "registration_conflict": "BOOLEAN",
     }
     j_defs = ", ".join(f'"{c}" {k}' for c, k in j_cols.items())
     con.execute(f"""
@@ -77,6 +78,7 @@ def _build_district_rate_db() -> duckdb.DuckDBPyConnection:
             prov_tot DOUBLE, prov_countfull DOUBLE, prov_countpart DOUBLE,
             prov_rej DOUBLE, prov_oth DOUBLE, remov_tot DOUBLE
         );
+        CREATE VIEW state_unmarked_rows AS FROM state_rows;
         CREATE TABLE office_errors (
             "Year" BIGINT, "State_Abbr" VARCHAR, canonical_geo_id VARCHAR, fips_10_digit VARCHAR,
             registration_error BOOLEAN, mail_swap BOOLEAN, turnout_error BOOLEAN

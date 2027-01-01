@@ -6,6 +6,7 @@ import { ApiLink } from '../components/ApiLink';
 import { ErrorState, LoadingState, StatusChip } from '../components/UiPrimitives';
 import { AdjustedRate, AdjustedRateKey, chartEnd } from '../components/AdjustedRate';
 import { UNUSUAL } from '../../inconsistent';
+import { isWithinState } from '../../within-state';
 import { ScatterPlot, StateTileMap } from '../components/Charts';
 import { SortHeader } from '../components/SortableTable';
 import { YearNotice } from '../components/PlaceSections';
@@ -492,6 +493,19 @@ export function ExplorePage({ initialData = null }: { initialData?: ExploreRespo
                   }}
                 />
 
+                {isWithinState(data.measureKey) && view !== 'map' && (
+                  <p
+                    role="note"
+                    className="m-0 bg-[var(--paper-sunk)] border-l-4 border-[var(--blue)] p-3.5 rounded-r-[6px] text-[14px] text-[var(--ink-soft)]"
+                  >
+                    {data.level === 'state'
+                      ? 'Each state counts different costs as election spending, so states are not compared or ranked against each other on this measure. Switch to Counties and filter to one state to compare counties fairly.'
+                      : answered.state
+                        ? `Status, distance from typical (z), and peer medians compare each county with the other counties in ${answered.state.toUpperCase()}.`
+                        : 'Each state counts different costs as election spending. Status, distance from typical (z), and peer medians compare each county only with other counties in its own state — do not compare dollar amounts across states.'}
+                  </p>
+                )}
+
                 {view === 'chart' && isEmpty && <div className="dd-card">{noNumbers}</div>}
                 {view === 'chart' && !isEmpty && (
                   <ScatterPlot
@@ -507,6 +521,8 @@ export function ExplorePage({ initialData = null }: { initialData?: ExploreRespo
                 {view === 'map' && (
                   <StateTileMap
                     states={data.stateMap}
+                    legend={data.stateMapLegend}
+                    note={data.stateMapNote}
                     measureLabel={`${data.measureLabel} (${data.year})`}
                     year={data.year}
                   />

@@ -178,6 +178,13 @@ def _eval_survey_inconsistent_numbers(
             CREATE TABLE upstream_errata (
               erratum_id VARCHAR, basis VARCHAR, evidence_summary VARCHAR
             );
+            CREATE TABLE survey_offices (
+              line BIGINT, eavs_row_id VARCHAR, "Year" BIGINT, "State_Abbr" VARCHAR,
+              "FIPSCode" VARCHAR, "Jurisdiction_Name" VARCHAR
+            );
+            CREATE TABLE survey_final_answers (
+              question VARCHAR, line BIGINT, answer DOUBLE
+            );
             """
         )
         offices = [
@@ -473,6 +480,7 @@ def _eval_survey_unusual_numbers(
         con.execute(
             f"""
             CREATE TABLE county_deaths (county_fips VARCHAR, "Year" BIGINT, deaths DOUBLE);
+            CREATE TABLE bridge_county_2020_2022 (county_fips_2020 VARCHAR, county_fips_2022 VARCHAR, voter_share_of_2020_county DOUBLE);
             CREATE TABLE timeseries (
               eavs_row_id VARCHAR, "Year" BIGINT, "State_Abbr" VARCHAR,
               "Jurisdiction_Name" VARCHAR, {ts_ddl}

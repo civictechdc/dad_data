@@ -1,6 +1,7 @@
 import { possibleExplanations, voteCountExplanation } from '../../server/epistemic-signals';
 import { AuditabilityBackdrop } from '../components/AuditabilityBackdrop';
 import { withArticle } from '../../place-name';
+import { isWithinState } from '../../within-state';
 import React, { useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { api, type ZipLookup } from '../api';
@@ -246,15 +247,30 @@ export function CountyPage({ initialData = null }: { initialData?: CountyDetailR
           <h2 id="county-compare-heading" className="font-serif text-[28px] font-semibold m-0 mb-2">
             How does {withArticle(data.countyName)} compare in {data.year}?
           </h2>
-          <p className="text-[15px] text-[var(--ink-soft)] m-0 mb-5">
-            {data.statewideEavsOnly
-              ? `${data.stateName} reports as a whole, not area by area.${data.measures.some((m) => m.value !== null) ? ` The only number here is the average wait to vote in ${data.waitYear}.` : ''}`
-              : data.peerCount === 0
-                ? `We don't know how many voters ${data.countyName} had in ${data.year}, so we can't say which counties are similar.`
-                : `The shaded bar is where the middle half of similar counties fall. The line is the typical one. Similar here means ${data.peerGroupLabel}.`}
-          </p>
+          {(() => {
+            const hasSpendingComparison = data.measures.some(
+              (m) => isWithinState(m.key) && m.value !== null && m.peerMedian !== null,
+            );
+            const spendingNote = hasSpendingComparison
+              ? ` Election spending is compared with the other counties in ${withArticle(data.stateName)}.`
+              : '';
+            return (
+              <p className="text-[15px] text-[var(--ink-soft)] m-0 mb-5">
+                {data.statewideEavsOnly
+                  ? `${data.stateName} reports as a whole, not area by area.${data.measures.some((m) => m.value !== null) ? ` The only number here is the average wait to vote in ${data.waitYear}.` : ''}`
+                  : data.peerCount === 0
+                    ? `We don't know how many voters ${data.countyName} had in ${data.year}, so we can't say which counties are similar.${spendingNote}`
+                    : `The shaded bar is where the middle half of similar counties fall. The line is the typical one. Similar here means ${data.peerGroupLabel}.${spendingNote}`}
+              </p>
+            );
+          })()}
 
-          <MeasureList measures={data.measures} showNumbers={showNumbers} typicalLabel="Typical similar county" view={view} />
+          <MeasureList
+            measures={data.measures}
+            showNumbers={showNumbers}
+            typicalLabel={(m) => (isWithinState(m.key) ? 'Typical county in the state' : 'Typical similar county')}
+            view={view}
+          />
 
           {data.similarCounties.length > 0 && (
             <div className="mt-6">

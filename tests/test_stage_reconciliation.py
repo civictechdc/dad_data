@@ -337,7 +337,8 @@ def test_gaps_and_inclusive_five_percent_boundary(rows: list[dict]) -> None:
     assert places["37005"]["statutory_noise_regime"] == NC_NOISE
     assert places["37005"][STATUS] == "matched_within_5pct"
     assert al["statutory_noise_regime"] == "none_known"
-    assert al[STATUS] == places["01019"][STATUS] == "mismatch_gt_5pct"
+    assert al[STATUS] == "overcount_gt_5pct"
+    assert places["01019"][STATUS] == "rolloff_or_shortfall_gt_5pct"
     clean = places["01013"]
     assert clean[TOP] == clean[ALL] == clean[TURNOUT] == pytest.approx(0.98)
     assert clean["cvr_county_total_ballots"] == 100
@@ -385,7 +386,8 @@ def test_contract_rejects_each_planted_violation(rows: list[dict], tmp_path: Pat
             ("01013", "cvr_trust_lane", "third_party_mirror"),
         ],
         "nc_statutory_noise_labeled": [
-            ("37001", STATUS, "mismatch_gt_5pct"),
+            ("37001", STATUS, "overcount_gt_5pct"),
+            ("37001", STATUS, "rolloff_or_shortfall_gt_5pct"),
             ("37001", "statutory_noise_regime", "none_known"),
             ("01011", STATUS, "statutory_privacy_noise_present"),
         ],

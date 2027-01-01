@@ -47,6 +47,49 @@ test('a page opens with the one number that stands out, and a small place shows 
   assert.match(said(rate('nonvoting_removal_rate', 'lower', 1, 236)), /\(1 of 236\).*a few voters can move/);
 });
 
+test('spending says that it is compared within the state across single, same-direction, split-direction, state, and peerCount=0 summaries', () => {
+  const spending = (status: StateMeasureCompare['status']) =>
+    ({
+      ...measure('spending_per_voter', 'Election spending per voter, per year', status),
+      unit: 'dollars',
+      value: 4.38,
+      peerMedian: 8.02,
+      plainSentence: '$4.38 a year per active registered voter. The typical county in the state: $8.02, from 73 with a number.',
+    }) as StateMeasureCompare;
+  const said = (...measures: StateMeasureCompare[]) => summaryOf('Test County', 2024, 'similar counties', measures, new Set(), '');
+
+  // Single within-state outlier
+  assert.equal(
+    said(spending('lower')),
+    'In 2024, Test County was lower than most other counties in its state on election spending per voter: $4.38 a year per active registered voter. The typical county in the state: $8.02.',
+  );
+  // Same-direction mixed with a similar-county measure
+  assert.equal(
+    said(measure('turnout_rate', 'Turnout', 'lower'), spending('lower')),
+    'In 2024, Test County was lower than most similar counties on turnout and election spending per voter (next to other counties in its state).',
+  );
+  // Split-direction: higher ONLY on spending, lower ONLY on turnout
+  assert.equal(
+    said(spending('higher'), measure('turnout_rate', 'Turnout', 'lower')),
+    'In 2024, Test County was higher than most other counties in its state on election spending per voter. It was lower than most similar counties on turnout.',
+  );
+  // Split-direction: higher ONLY on turnout, lower ONLY on spending
+  assert.equal(
+    said(measure('turnout_rate', 'Turnout', 'higher'), spending('lower')),
+    'In 2024, Test County was higher than most similar counties on turnout. It was lower than most other counties in its state on election spending per voter.',
+  );
+  // State-level guard: peers === 'states' never injects "other counties in its state"
+  assert.doesNotMatch(
+    summaryOf('California', 2024, 'states', [spending('higher'), measure('turnout_rate', 'Turnout', 'lower')], new Set(), ''),
+    /other counties in its state/,
+  );
+  // peerCount === 0 county where only spending_per_voter has a peerMedian and is typical
+  assert.equal(
+    said(spending('typical')),
+    'In 2024, Test County looked typical next to other counties in its state on everything we could compare.',
+  );
+});
+
 test('a state that answered little says what its offices wrote instead', () => {
   assert.equal(answeredWords('Iowa', 0.475, 0.525, 0), "Iowa answered 48 in every 100 of the federal survey's main questions that apply to it. For the other 52, its offices wrote “data not available”.");
   assert.match(answeredWords('Alabama', 0.658, 0.246, 0.097), /For another 25, its offices wrote/, 'blank answers are not "data not available"');

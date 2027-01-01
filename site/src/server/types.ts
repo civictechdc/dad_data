@@ -302,6 +302,8 @@ export interface StateTileMapData {
   unit: string;
   legend: Array<{ level: number; label: string }>;
   states: StateTileDatum[];
+  /** Optional guidance note shown above the map (e.g. why a measure is not ranked across states). */
+  note?: string;
 }
 
 /** One extra look at a topic: a short text with bars, a table, or both. */
@@ -681,6 +683,8 @@ export interface StateMeasureCompare extends WithBasis {
   missing?: Missing | null;
   /** Set when removing flagged unusual counties flips a state's outlier band (Decision A2). */
   stateSensitivityNote?: string | null;
+  /** It is higher than most only because of mail ballots from voters who already had another ballot accepted. */
+  onlyByRepeats?: true;
 }
 
 export interface CountyGridTile {
