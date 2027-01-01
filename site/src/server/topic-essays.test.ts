@@ -273,10 +273,10 @@ test('the mail essay works nothing out from mail counts that contradict each oth
           : []) as unknown as Parameters<typeof buildTopicMailEssayInput>[1];
     return { store, input: (await buildTopicMailEssayInput(store, loadOptional, async () => []))! };
   };
-  const [sound, nothing] = [[0.2, 0.02, 0.01], [null, null, null]];
+  const [sound12, sound50, nothing] = [[0.19, 0.02, 0.01], [0.1976, 0.02, 0.01], [null, null, null]];
   const cases: Array<[fips: string, offices: Offices, missing: string | null, shares: Array<number | null>]> = [
-    // Of 1,000 ballots that came back, 950 counted and 50 rejected fit. With all 1,000 counted, 50 can't have been rejected.
-    ['12901', [[10_000, 1000, 950, 50]], null, sound],
+    // Of 1,000 ballots that came back, 950 counted and 50 rejected fit (M9: mail share = 950 / 5000 = 0.19). With all 1,000 counted, 50 can't have been rejected.
+    ['12901', [[10_000, 1000, 950, 50]], null, sound12],
     ['12903', [[10_000, 1000, 1000, 50]], 'mismatch', nothing],
     ['12905', [[10_000, null, null, null]], 'not_reported', nothing],
     // More ballots counted than came back, and no number of rejected ones.
@@ -286,7 +286,7 @@ test('the mail essay works nothing out from mail counts that contradict each oth
     // A town whose counts contradict each other has 30% of the voters, so the county has no rate. With 10% it has one.
     ['50901', [[7000, 700, 690, 10], [3000, 300, 310, 6]], 'few_offices', nothing],
     ['50903', [[9000, 900, 890, 10], [1000, 100, 110, 2]], null, nothing],
-    ['50905', [[9000, 900, 890, 10], [1000, 100, 98, 2]], null, sound],
+    ['50905', [[9000, 900, 890, 10], [1000, 100, 98, 2]], null, sound50],
   ];
   const filed = Object.fromEntries(cases);
   const { store, input } = await essay(filed);
@@ -321,8 +321,8 @@ test('buildTopicVoterRollEssayInput applies corrections.csv blanking, pairs regi
     if (opts?.year === 2020) {
       return [
         { Year: 2020, State_Abbr: 'OH', FIPSCode: '3911300000', Jurisdiction_Name: 'Montgomery County', regist_tot: 350_000, confnotc_tot: 40_000, confnotc_unret: 20_000, confnotc_udeliv: 0, remov_moved: 10_000 },
-        // Unpaired county (confnotc_tot is null) must NOT inflate Ohio's denominator!
-        { Year: 2020, State_Abbr: 'OH', FIPSCode: '3904900000', Jurisdiction_Name: 'Franklin County', regist_tot: 900_000, confnotc_tot: null, confnotc_unret: null, remov_moved: 5_000 },
+        // Unpaired county (confnotc_tot is null, <= 15% of state voters so OH still meets M9 >= 80% floor) must NOT inflate Ohio's denominator!
+        { Year: 2020, State_Abbr: 'OH', FIPSCode: '3904900000', Jurisdiction_Name: 'Franklin County', regist_tot: 50_000, confnotc_tot: null, confnotc_unret: null, remov_moved: 5_000 },
         { Year: 2020, State_Abbr: 'FL', FIPSCode: '1201100000', Jurisdiction_Name: 'Broward County', regist_tot: 1_000_000, confnotc_tot: 100_000, confnotc_unret: 50_000, confnotc_udeliv: 0, remov_moved: 9_999_999 },
         { Year: 2020, State_Abbr: 'CO', FIPSCode: '0803100000', Jurisdiction_Name: 'Denver County', regist_tot: 500_000, confnotc_tot: 60_000, confnotc_unret: 20_000, confnotc_udeliv: 0, remov_moved: 15_000 },
         { Year: 2020, State_Abbr: 'NY', FIPSCode: '3606100000', Jurisdiction_Name: 'New York County', regist_tot: 900_000, confnotc_tot: 90_000, confnotc_unret: 40_000, confnotc_udeliv: 0, remov_moved: 25_000 },

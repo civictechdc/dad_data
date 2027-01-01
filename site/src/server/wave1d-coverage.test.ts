@@ -183,7 +183,7 @@ test('All five dark Gold tables map to owning topics even without catalog tags, 
   }
   const washoeRow = funnelPanel.table.rows.find((r) => r[0]!.text === 'Washoe County, Nevada');
   assert.ok(washoeRow, 'expected live mail panel to include Washoe County, Nevada');
-  assert.deepEqual(washoeRow.slice(2, 5).map((c) => c.text), ['Hidden', 'Not given', 'Not given']);
+  assert.deepEqual(washoeRow.slice(2, 5).map((c) => c.text), ['Hidden', 'Not given', 'Cannot calculate']);
   assert.match(funnelPanel.note!, /The file of Washoe County, Nevada doesn’t say how many were rejected\./);
 
   const spmPanel = mail.panels.find((p) => p.id === 'usps-spm-delivery')!;

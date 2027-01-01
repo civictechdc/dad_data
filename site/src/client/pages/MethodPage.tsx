@@ -39,6 +39,9 @@ const longDate = (day?: string) => new Date(`${day}T00:00:00Z`).toLocaleDateStri
 export function MethodPage({ initialData = null }: { initialData?: Awaited<ReturnType<typeof api.getMethod>> | null } = {}) {
   const [data, setData] = useState<Awaited<ReturnType<typeof api.getMethod>> | null>(initialData);
   const [error, setError] = useState<string | null>(null);
+  const [filterPlace, setFilterPlace] = useState('');
+  const [filterYear, setFilterYear] = useState('');
+  const [filterItem, setFilterItem] = useState('');
   const latest = useLatest();
   usePageTitle('How we know');
 
@@ -114,6 +117,35 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
 
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
   const citation = `${SITE_NAME}. Data release ${data.catalogVersion}.${origin ? ` ${origin}` : ''}`;
+  const postRelease = data.postReleaseReviews;
+  const placeQuery = filterPlace.trim().toLowerCase();
+  const yearQuery = filterYear.trim();
+  const itemQuery = filterItem.trim().toLowerCase();
+  const filteredErrata = data.errata.filter((row) => {
+    if (placeQuery) {
+      const hay = `${row.state_abbr ?? ''} ${row.jurisdiction_or_scope ?? ''} ${row.evidence_summary ?? ''}`.toLowerCase();
+      if (!hay.includes(placeQuery)) return false;
+    }
+    if (yearQuery && !(row.years ?? '').includes(yearQuery)) return false;
+    if (itemQuery) {
+      const hay = `${row.affected_columns ?? ''} ${row.erratum_id ?? ''} ${row.evidence_summary ?? ''}`.toLowerCase();
+      if (!hay.includes(itemQuery)) return false;
+    }
+    return true;
+  });
+  const mailSubject = [
+    `Record note for ${SITE_NAME}`,
+    filterPlace.trim() && `(${filterPlace.trim()})`,
+    filterYear.trim() && filterYear.trim(),
+    filterItem.trim() && filterItem.trim(),
+  ].filter(Boolean).join(' ');
+  const mailBody = [
+    'Place (state/county/office): ' + (filterPlace.trim() || ''),
+    'Election year: ' + (filterYear.trim() || ''),
+    'Survey question or measure: ' + (filterItem.trim() || ''),
+    'Official record or explanation: ',
+  ].join('\n');
+  const mailtoHref = `mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent(mailSubject)}&body=${encodeURIComponent(mailBody)}`;
   const apiExamples = [
     { path: '/api/findings', what: 'Every finding, with its comparisons' },
     { path: `/api/explore?measure=mail_rejection_rate&level=county&year=${data.latestYear}`, what: 'One measure for every county' },
@@ -128,10 +160,18 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
           <p className="eyebrow m-0 mb-2">How we know</p>
           <h1 className="font-serif text-[clamp(32px,4.5vw,48px)] font-semibold m-0 mb-4">How do we know?</h1>
           <p className="text-[18px] text-[var(--ink-soft)] m-0 max-w-[70ch] leading-relaxed">
-            Here's how a finding gets on our list. We don't rank findings by the most shocking
-            number. A finding moves up when it stands out in more comparisons. It is left out when
-            the records behind it are thin, known to have errors or marked as unusual.
-            {test && ` To test how well we spot mistakes, we put ${test.planted} made-up ones into a copy of the survey. Our checks caught ${test.caught}.`}
+            Here is a concrete example of how our checks work. In 2024, the federal survey listed{' '}
+            <strong className="text-[var(--ink)]">2,269</strong> rejected mail ballots for El Dorado County, California,
+            while California’s official state file listed <strong className="text-[var(--ink)]">864</strong>. We show the
+            official 864 in our rates, keep the federal 2,269 visible with the conflict explained, and never silently drop a
+            record. Checking <strong className="text-[var(--ink)]">17,236</strong> survey figures against state files also
+            led us to reverse <strong className="text-[var(--ink)]">94</strong> of our own earlier marks where the local
+            office’s number held up.
+          </p>
+          <p className="text-[16px] text-[var(--ink-soft)] m-0 mt-3 max-w-[70ch] leading-relaxed">
+            We don't rank findings by the most shocking number. A finding moves up when it stands out in more comparisons,
+            and it is left out when the records behind it are thin, documented as inconsistent, or marked as unusual.
+            {test && ` In a dated synthetic-check test on ${longDate(test.date)} (testing our check rules, not current-release accuracy), our checks caught ${test.caught} of ${test.planted} planted mistakes.`}
           </p>
         </header>
 
@@ -193,6 +233,21 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
                     </Link>
                   </p>
                 )}
+                {k.table === 'survey-unusual-numbers' && postRelease && postRelease.count > 0 && (
+                  <p className="text-[13px] text-[var(--ink-soft)] m-0 mt-2">
+                    <span className="inline-block font-mono-data text-[12px] bg-[var(--paper-sunk)] border border-[var(--line)] rounded px-1.5 py-0.5 mr-2 text-[var(--ink)]">
+                      Post-release manual reviews · {longDate(postRelease.updatedDate)}
+                    </span>
+                    {n(postRelease.count)} {postRelease.count === 1 ? 'review' : 'reviews'} added after the published release table:{' '}
+                    <a href={postRelease.jsonPath} className="text-[var(--blue)] underline">
+                      JSON
+                    </a>
+                    {' · '}
+                    <a href={postRelease.csvPath} className="text-[var(--blue)] underline">
+                      CSV
+                    </a>
+                  </p>
+                )}
               </div>
             ))}
           </div>
@@ -240,15 +295,20 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
                 (comparedBefore !== null && fit !== null ? comparedBefore - fit : null);
               const newlyMarked = finiteNumber(own.newly_marked);
               const retracted = finiteNumber(own.retracted_to_clean) ?? finiteNumber(own.marks_taken_back);
+              const blankToSet = finiteNumber(own.blank_to_set);
+              const reattributedErratum = finiteNumber(own.reattributed_erratum_id);
               const reattributed = finiteNumber(own.reattributed_or_set);
               const summaryParts: string[] = [];
               if (fit !== null) summaryParts.push(`${n(fit)} are within 5%, or 10 or fewer apart`);
               if (reviewedKept !== null) summaryParts.push(`${n(reviewedKept)} were reviewed one by one and kept`);
               if (newlyMarked !== null) summaryParts.push(`${n(newlyMarked)} were newly marked as inconsistent`);
               const markUpdates: string[] = [];
-              if (retracted !== null) markUpdates.push(`remove ${n(retracted)} marks`);
-              if (reattributed !== null) {
-                markUpdates.push(`correct ${n(reattributed)} others using official counts`);
+              if (retracted !== null) markUpdates.push(`remove ${n(retracted)} of our own marks`);
+              if (blankToSet !== null && reattributedErratum !== null) {
+                markUpdates.push(`replace ${n(blankToSet)} with official counts`);
+                markUpdates.push(`update ${n(reattributedErratum)} others with clearer explanations while keeping them out of rates`);
+              } else if (reattributed !== null) {
+                markUpdates.push(`update ${n(reattributed)} other entries`);
               }
               return (
                 <li>
@@ -347,16 +407,72 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
 
         <section id="errata" aria-labelledby="errata-heading">
           <h2 id="errata-heading" className="font-serif text-[28px] font-semibold m-0 mb-2">
-            Which reporting errors do we know about?
+            Documented issues in the records
           </h2>
-          <p className="text-[15px] text-[var(--ink-soft)] m-0 mb-5">
-            {n(data.errata.length)} so far. You can hide these places in{' '}
+          <p className="text-[15px] text-[var(--ink-soft)] m-0 mb-4">
+            {n(data.errata.length)} active documented issues so far (superseded notes are excluded). You can hide these places in{' '}
             <Link to="/explore?hideErrata=1" className="text-[var(--blue)] underline">
               Chart and compare
             </Link>
             .
           </p>
-          <div className="table-scroll" tabIndex={0} role="region" aria-label="Known reporting errors">
+          <div className="dd-card p-4 mb-5 grid grid-cols-1 sm:grid-cols-3 gap-3" role="search" aria-label="Filter documented issues">
+            <div>
+              <label htmlFor="errata-filter-place" className="block text-[13px] font-medium text-[var(--ink-soft)] mb-1">
+                Place or state
+              </label>
+              <input
+                id="errata-filter-place"
+                type="search"
+                value={filterPlace}
+                onChange={(e) => setFilterPlace(e.target.value)}
+                placeholder="e.g. CA, El Dorado, WI"
+                className="dd-input w-full min-h-[44px]"
+              />
+            </div>
+            <div>
+              <label htmlFor="errata-filter-year" className="block text-[13px] font-medium text-[var(--ink-soft)] mb-1">
+                Election year
+              </label>
+              <input
+                id="errata-filter-year"
+                type="search"
+                value={filterYear}
+                onChange={(e) => setFilterYear(e.target.value)}
+                placeholder="e.g. 2024"
+                className="dd-input w-full min-h-[44px]"
+              />
+            </div>
+            <div>
+              <label htmlFor="errata-filter-item" className="block text-[13px] font-medium text-[var(--ink-soft)] mb-1">
+                Question or measure
+              </label>
+              <input
+                id="errata-filter-item"
+                type="search"
+                value={filterItem}
+                onChange={(e) => setFilterItem(e.target.value)}
+                placeholder="e.g. mail_rej_tot, prov_tot"
+                className="dd-input w-full min-h-[44px]"
+              />
+            </div>
+            {(placeQuery || yearQuery || itemQuery) && (
+              <div className="sm:col-span-3 flex flex-wrap items-center justify-between gap-2 text-[13px] text-[var(--ink-soft)]">
+                <span>
+                  Showing {n(filteredErrata.length)} of {n(data.errata.length)} documented issues.
+                  {' '}Your filter also pre-fills the email link below.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => { setFilterPlace(''); setFilterYear(''); setFilterItem(''); }}
+                  className="dd-btn dd-btn-secondary !py-1 min-h-[44px]"
+                >
+                  Clear filters
+                </button>
+              </div>
+            )}
+          </div>
+          <div className="table-scroll" tabIndex={0} role="region" aria-label="Documented issues">
             <SortableTable
               columns={[
                 { label: 'Year', value: (row) => lastYear(row.years) },
@@ -365,7 +481,7 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
                 { label: 'Why it is marked', value: (row) => row.evidence_summary || row.pipeline_handling || null },
                 { label: 'Survey item', value: (row) => row.affected_columns || row.erratum_id || null },
               ]}
-              rows={data.errata}
+              rows={filteredErrata}
               firstRows={FIRST_ERRATA}
             >
               {(row, idx) => (
@@ -453,24 +569,27 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
         })()}
 
         <section id="mistakes" aria-labelledby="mistakes-heading" className="night-band rounded-[6px] p-6 sm:p-8">
-          <h2 id="mistakes-heading" className="font-serif text-[26px] font-semibold m-0 mb-2">Found a mistake?</h2>
+          <h2 id="mistakes-heading" className="font-serif text-[26px] font-semibold m-0 mb-2">
+            Have another record or an explanation? Send it to us.
+          </h2>
           <p className="text-[16px] text-[var(--on-night-muted)] m-0 mb-5 max-w-[66ch]">
-            First see if it is in the list above. If not, email{' '}
-            <a href={`mailto:${CONTACT_EMAIL}`} className="text-white underline">
+            First check the documented issues list above. If you have an official county or state record, or local context
+            for a number on this site, email{' '}
+            <a href={mailtoHref} className="text-white underline">
               {CONTACT_EMAIL}
             </a>
-            . Say which place, which year and which number, and how you know it is wrong. If you use
-            GitHub, you can also suggest a new line for the list yourself.
+            . Include the place, election year, survey question, and the source or explanation. If you use GitHub, you can
+            also suggest an update to the public list directly.
           </p>
           <div className="flex flex-wrap gap-3">
             <a
-              href={`mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent(`Mistake on ${SITE_NAME}`)}`}
+              href={mailtoHref}
               className="dd-btn dd-btn-dark-outline"
             >
-              Email a correction
+              Email a record or explanation
             </a>
             <a href={ERRATA_EDIT_URL} className="dd-btn dd-btn-dark-outline">
-              Suggest a correction on GitHub
+              Suggest an update on GitHub
             </a>
           </div>
         </section>

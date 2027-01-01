@@ -66,7 +66,7 @@ export const QUESTIONS: QuestionMeta[] = [
   },
   {
     slug: 'missing',
-    title: 'What did election offices leave out?',
+    title: 'How complete are the records?',
     topic: 'Missing data',
     shortDesc: 'Which places leave questions blank, and what that can hide.',
     whyItMatters: [

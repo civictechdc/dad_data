@@ -47,6 +47,7 @@ export function savedAnswer(path: string, query: URLSearchParams): SavedAnswer |
   const inName = settings.filter(([k]) => saved.includes(k));
   const rest = settings.filter(([k]) => !saved.includes(k));
   if (rest.some(([k]) => k !== 'year' && k !== 'measure')) return null;
+  if (path === '/api/post-release-reviews.json') return { file: '/api/post-release-reviews.json', mustMatch: {} };
   // County codes work with or without their first zero, as on the server.
   const place = path.toLowerCase().replace(/^(\/api\/places\/county\/)(\d{4})$/, (_, start, code) => `${start}0${code}`);
   const name = [place, ...inName.map(([k, v]) => `${k}=${v}`)].join('~');

@@ -120,7 +120,25 @@ export function MeasureList({
                 </span>
               )}
             </div>
-            <p className="text-[14px] text-[var(--ink-soft)] m-0">{m.plainSentence}</p>
+            <p className="text-[14px] text-[var(--ink-soft)] m-0">
+              {m.plainSentence.endsWith(' See why.') ? (
+                <>
+                  {m.plainSentence.slice(0, -' See why.'.length)}{' '}
+                  <a href="#unusual-numbers" className="text-[var(--blue)] underline">
+                    See why.
+                  </a>
+                </>
+              ) : (
+                m.plainSentence
+              )}
+            </p>
+            {view.level === 'state' && m.value === null && (m.missing === 'few_counties' || m.missing === 'few_towns' || m.missing === 'inconsistent') && (
+              <p className="text-[13px] mt-1 mb-0">
+                <a href="#county-grid-heading" className="text-[var(--blue)] underline">
+                  See county-by-county numbers below
+                </a>
+              </p>
+            )}
             {m.spread && (
               <p className="text-[14px] text-[var(--ink-soft)] mt-1 mb-0">
                 {m.spread.label}: <span className="font-mono-data">{m.spread.value}</span>
@@ -129,7 +147,7 @@ export function MeasureList({
             {showNumbers && (
               <p className="font-mono-data text-[12px] text-[var(--ink-muted)] mt-1 mb-0">
                 {typicalLabel}: {m.formattedPeerMedian}
-                {m.wilsonCI ? ` · likely range: ${formatWilsonCI(m.wilsonCI, m.unit)}` : ''}
+                {m.wilsonCI ? ` · likely range: ${formatWilsonCI(m.wilsonCI, m.unit)} (sampling range only; does not measure reporting error)` : ''}
                 {m.numerator !== null && m.denominator !== null
                   ? ` · ${formatCounts(m.numerator, m.denominator, m.unit)}`
                   : ''}
@@ -151,11 +169,21 @@ export function MeasureList({
             partialCoverage={m.partialCoverage}
             coverageNote={m.coverageNote}
           />
-          <div className={`font-mono-data font-semibold text-[var(--ink)] md:text-right min-w-[92px] md:max-w-[170px] ${m.value === null ? 'text-[14px]' : 'text-[18px]'}`}>
+          <div className={`font-mono-data font-semibold text-[var(--ink)] md:text-right min-w-[92px] md:max-w-[180px] ${m.value === null ? 'text-[14px]' : 'text-[18px]'}`}>
             {m.formattedValue}
+            {m.activeOnly && m.value !== null && (
+              <div className="text-[12px] font-normal text-[var(--ink-muted)]">
+                of active registered voters
+              </div>
+            )}
             {m.partialCoverage !== null && m.partialCoverage !== undefined && (
               <div className="text-[12px] font-normal text-[var(--orange-deep)]">
                 ~{Math.round(m.partialCoverage * 100)}% covered
+              </div>
+            )}
+            {m.voterCoverage !== null && m.voterCoverage !== undefined && (m.partialCoverage === null || m.partialCoverage === undefined) && (
+              <div className="text-[12px] font-normal text-[var(--ink-muted)]">
+                Covers {(m.voterCoverage * 100).toFixed(1)}% of voters
               </div>
             )}
           </div>
@@ -285,7 +313,7 @@ export function KnownErrors({ place, errata }: { place: string; errata: StateDet
       className="bg-[var(--paper-sunk)] border-l-4 border-[var(--orange)] p-5 rounded-r-[6px]"
     >
       <h2 id="known-errors-heading" className="font-serif text-[20px] font-semibold m-0 mb-2">
-        Problems in the survey’s data for {withArticle(place)}
+        Documented issues in the records for {withArticle(place)}
       </h2>
       <p className="mt-0 mb-3 text-[14px] text-[var(--ink-soft)]">
         {errata.some((e) => e.issue.includes(JUDGMENT_NOTE)) &&

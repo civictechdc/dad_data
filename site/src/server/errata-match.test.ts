@@ -321,11 +321,19 @@ test('year token and range matching avoids substring false positives and trims p
     true,
   );
 
-  // Whitespace-only places acts like an empty places list (applies across the state)
+  // Unnamed multi_jurisdiction errata (empty/whitespace places) apply at state level, never to an individual county (M12).
   assert.equal(
     erratumMatchesPlace(makeErratum({ scope: 'multi_jurisdiction', places: '   ', affected_columns: 'prov_rej' }), {
       stateAbbr: 'TX',
       fips: '48157',
+      year: 2024,
+      measureKey: 'provisional_rejection_per_1k',
+    }),
+    false,
+  );
+  assert.equal(
+    erratumMatchesPlace(makeErratum({ scope: 'multi_jurisdiction', places: '   ', affected_columns: 'prov_rej' }), {
+      stateAbbr: 'TX',
       year: 2024,
       measureKey: 'provisional_rejection_per_1k',
     }),

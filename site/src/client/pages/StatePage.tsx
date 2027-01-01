@@ -161,7 +161,7 @@ export function StatePage({ initialData = null }: { initialData?: StateDetailRes
             </div>
           </div>
 
-          {data.inconsistent && <InconsistentBox data={data.inconsistent} year={data.year} />}
+          {data.inconsistent && <InconsistentBox data={data.inconsistent} year={data.year} stateName={data.stateName} />}
           {data.changed && <ChangedBox data={data.changed} year={data.year} />}
 
           {data.governanceBanner && (
@@ -221,8 +221,8 @@ export function StatePage({ initialData = null }: { initialData?: StateDetailRes
             The shaded bar is where the middle half of states fall. The line is the typical state.
           </p>
           <MeasureList measures={data.measures} showNumbers={showNumbers} typicalLabel="Typical state" view={{ level: 'state', year: data.year }} />
-          {data.unusualTotal && <UnusualBox data={data.unusualTotal} year={data.year} />}
-          {data.unusual && <UnusualBox data={data.unusual} year={data.year} />}
+          {data.unusualTotal && <UnusualBox data={data.unusualTotal} year={data.year} stateName={data.stateName} />}
+          {data.unusual && <UnusualBox data={data.unusual} year={data.year} stateName={data.stateName} />}
         </section>
 
         {/* County grid. A state with one county, such as D.C., has nothing to compare inside it. */}
@@ -323,6 +323,11 @@ export function StatePage({ initialData = null }: { initialData?: StateDetailRes
                   </div>
                   <div className="font-mono-data text-[13px] font-semibold mt-2 text-[var(--ink-soft)]">
                     {hasAnyGrid && c.formattedValue}
+                    {c.usesUnusual && (
+                      <span className="block text-[11px] font-normal text-[var(--ink-muted)]">
+                        {UNUSUAL}
+                      </span>
+                    )}
                     {c.partialCoverage !== null && c.partialCoverage !== undefined && (
                       <span
                         title={c.coverageNote ?? undefined}

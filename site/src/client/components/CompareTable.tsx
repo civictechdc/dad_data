@@ -12,7 +12,7 @@ import { SortHeader } from './SortableTable';
 import { StatusChip } from './UiPrimitives';
 
 /** What this page uses of a place's measure. */
-type Cell = Pick<StateMeasureCompare, 'key' | 'topicSlug' | 'label' | 'value' | 'formattedValue' | 'status' | 'statusLabel' | 'zScore' | 'denominatorBasis' | 'partialCoverage' | 'coverageNote'>;
+type Cell = Pick<StateMeasureCompare, 'key' | 'topicSlug' | 'label' | 'value' | 'formattedValue' | 'status' | 'statusLabel' | 'zScore' | 'denominatorBasis' | 'partialCoverage' | 'coverageNote' | 'activeOnly' | 'usesUnusual'>;
 
 export interface Place {
   id: string;
@@ -143,6 +143,7 @@ export function CompareTable({ places, groups, sort, onSort, onRemove, year }: P
                         <>
                           <span className="block font-mono-data text-[16px] font-semibold mb-1">{m.formattedValue}</span>
                           {m.denominatorBasis && <span className="block text-[13px] text-[var(--ink-soft)] mb-1">of {BASIS_WORDS[m.denominatorBasis].nounPlural}</span>}
+                          {!m.denominatorBasis && m.activeOnly && <span className="block text-[12px] text-[var(--ink-muted)] mb-1">of active registered voters</span>}
                           <StatusChip status={m.status} label={m.statusLabel} />
                           {m.partialCoverage !== null && m.partialCoverage !== undefined && (
                             <span

@@ -75,18 +75,23 @@ test('state and county pages mark overturned rulings', async () => {
   assert.ok(laws.some((e) => e.ended) && laws.some((e) => !e.ended));
 });
 
-test('reasons a county wrote in count toward its most common reason', () => {
+test('reasons a county wrote in count toward its most common reason, while reason > total is withheld (B8)', () => {
   const offices = [
-    { county_fips: '48157', mail_rej_tot: 500, mail_rej_late: 322, mail_rej_oth1: 353, mail_rej_oth1_str: 'MISSING OR INCORRECT VOTER ID' },
+    { county_fips: '48157', mail_rej_tot: 700, mail_rej_late: 322, mail_rej_oth1: 353, mail_rej_oth1_str: 'MISSING OR INCORRECT VOTER ID' },
     { county_fips: '48157', mail_rej_tot: 10, mail_rej_late: 8, mail_rej_oth1: 2, mail_rej_oth1_str: 'Other' },
   ];
   const { total, reasons } = mailReasonsByCounty(offices).get('48157')!;
-  assert.equal(total, 510);
+  assert.equal(total, 710);
   assert.deepEqual(reasons.map((r) => [r.key, r.count, r.specific]), [
     ['own:missing or incorrect voter ID', 353, true],
     ['late', 330, true],
     ['other', 2, false],
   ]);
+  // B8 negative control: when reason sum (675) exceeds rejected total (500), withhold breakdown.
+  assert.equal(
+    mailReasonsByCounty([{ county_fips: '48157', mail_rej_tot: 500, mail_rej_late: 322, mail_rej_oth1: 353, mail_rej_oth1_str: 'MISSING OR INCORRECT VOTER ID' }]).has('48157'),
+    false,
+  );
 });
 
 test('Fort Bend County names voter ID, not lateness, as its most common reason', async () => {
@@ -153,12 +158,16 @@ test('a place gets the same label in Explore as on its own page', async () => {
   assert.ok(compared > 40, `only ${compared} labels compared`);
 });
 
-test('a blank count is never shown as zero voters or zero ballots', async () => {
+test('a blank count is never shown as zero voters or zero ballots, while valid NH/ME unorganized town zeros are preserved (M10)', async () => {
   const store = await getCoreStore();
   for (const rows of store.countiesByYear.values()) {
     for (const c of rows) assert.ok(c.turnoutTot !== 0 && c.registTot !== 0, `${c.fips} ${c.year}`);
   }
-  for (const v of store.vcuRows) assert.ok(v.turnoutTotal !== 0 && v.registeredVoters !== 0, `${v.canonicalGeoId} ${v.year}`);
+  for (const v of store.vcuRows) {
+    if (v.stateAbbr === 'NH' || v.stateAbbr === 'ME') continue;
+    assert.ok(v.turnoutTotal !== 0 && v.registeredVoters !== 0, `${v.canonicalGeoId} ${v.year}`);
+  }
+  assert.ok(store.vcuRows.some((v) => (v.stateAbbr === 'NH' || v.stateAbbr === 'ME') && v.registeredVoters === 0));
   assert.equal((await getCountyDetail('42133', 2006))!.turnoutTotal, null);
 });
 

@@ -8,7 +8,7 @@ import { officeCode } from './held-back.js';
 import { officeRow } from './offices.js';
 import { loadCorrections, loadDoubtfulRows, loadOptionalParquetTable } from './sources.js';
 
-type DoubtfulNumber = Readonly<{
+export type DoubtfulNumber = Readonly<{
   Year: number;
   State_Abbr: string;
   level: 'office' | 'state';

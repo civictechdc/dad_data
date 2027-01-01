@@ -36,7 +36,9 @@ import {
 } from './core-store.js';
 import { caseSummary } from './case-summaries.js';
 import { FINDING_RULES } from './finding-parts.js';
+import { activeErrata } from './known-errors.js';
 import { MISSING_LABEL } from './missing.js';
+import { isEligibleMailReasonCounty } from './site-integrity.js';
 import { paperlessSeries } from './paperless.js';
 import type { RateKey } from './offices.js';
 import { loadCheckTests } from './sources.js';
@@ -197,15 +199,17 @@ export function nationalTotals(store: CoreStore) {
   // The same places as in the national rate, so that a part is never counted where its whole is not.
   const usable = (key: RateKey) => counties.filter((c) => getMetricFromCounty(c, key).value !== null && usableIn(store, c.stateAbbr, yr, key) !== null);
   const national = (key: RateKey) => {
-    const { value, numerator, denominator, coverage, offices, counties } = nationalRate(store, yr, key);
-    return { rate: value, numerator, denominator, coverage, offices, matchedCount: counties };
+    const { value, numerator, denominator, coverage, offices, counties, statewideStates } = nationalRate(store, yr, key);
+    return { rate: value, numerator, denominator, coverage, offices, matchedCount: counties, statewideStates };
   };
+  // Shared B8 eligible county population: identical between the national mail-reasons chart and the "Arrived too late" KPI.
+  const eligibleMailReasonCounties = usable('mail_rejection_rate').filter((c) => isEligibleMailReasonCounty(c));
   return {
     yr,
     counties,
     laws: forStates(store.lawPanelByStateYear),
     mail: national('mail_rejection_rate'),
-    late: sumPairedRatio(usable('mail_rejection_rate'), (c) => c.mailRejLate, (c) => c.mailRej),
+    late: sumPairedRatio(eligibleMailReasonCounties, (c) => c.mailRejLate, (c) => c.mailRej),
     removed: national('purge_rate'),
     movedOrDied: sumPairedRatio(
       usable('purge_rate'),
@@ -257,12 +261,22 @@ export function paperlessThenAndNow(store: Pick<CoreStore, 'statesByAbbr' | 'mar
   return `Of the offices that answered the federal survey, ${perHundredShort(first.value!)} had such machines in ${first.year} and ${perHundredShort(last.value!)} in ${last.year}.`;
 }
 
+/** Formats national county coverage while explicitly naming statewide-reporting states like Alaska (N4). */
+function countiesCoverageText(matchedCount: number, statewideStates: readonly string[], store: CoreStore): string {
+  const base = `${matchedCount.toLocaleString('en-US')} counties`;
+  if (!statewideStates.length) return base;
+  const names = statewideStates.map((abbr) => store.statesByAbbr.get(abbr)?.name ?? abbr);
+  return names.length === 1
+    ? `${base} and ${names[0]}'s statewide report`
+    : `${base} and statewide reports from ${joinWithLimit(names, 3)}`;
+}
+
 function introFor(slug: string, t: Totals, store: CoreStore): string {
   switch (slug) {
     case 'mail':
       return t.mail.rate === null || t.mail.numerator === null
         ? 'See where voters were more likely to have a mail ballot rejected.'
-        : `${t.mail.rate < 0.05 ? 'Nearly all the ones sent back did. ' : ''}In ${t.yr}, about ${(Math.round(t.mail.numerator / 1000) * 1000).toLocaleString('en-US')}, or ${perHundred(t.mail.rate).replace(/^about /, '')}, were rejected in the ${t.mail.matchedCount.toLocaleString('en-US')} counties that reported. See where voters were more likely to have a ballot rejected, and whether they could fix a problem in time.`;
+        : `${t.mail.rate < 0.05 ? 'Nearly all the ones sent back did. ' : ''}In ${t.yr}, about ${(Math.round(t.mail.numerator / 1000) * 1000).toLocaleString('en-US')}, or ${perHundred(t.mail.rate).replace(/^about /, '')}, were rejected in the ${countiesCoverageText(t.mail.matchedCount, t.mail.statewideStates, store)} that reported. See where voters were more likely to have a ballot rejected, and whether they could fix a problem in time.`;
     case 'removals':
       return t.removed.rate === null
         ? 'See how many people were taken off the voter list, and where.'
@@ -354,7 +368,7 @@ function buildKpis(slug: string, t: Totals, store: CoreStore): Kpis {
       {
         label: 'Mail ballots sent back',
         value: formatCompactNumber(t.mail.denominator),
-        detail: `In ${n(t.mail.matchedCount)} counties that reported, ${t.yr}`,
+        detail: `In ${countiesCoverageText(t.mail.matchedCount, t.mail.statewideStates, store)} that reported, ${t.yr}`,
         technical: `${n(t.mail.denominator)} returned (EAVS ${SURVEY_ITEM_YEAR} C1b, where C9a was also reported)`,
       },
       {
@@ -515,10 +529,10 @@ function buildKpis(slug: string, t: Totals, store: CoreStore): Kpis {
       technical: `reported_of_applicable_share < ${LOW_REPORTING_THRESHOLD}`,
     },
     {
-      label: 'Known reporting errors',
-      value: n(store.errataRows.length),
-      detail: 'Problems we found in the survey, all years',
-      technical: 'answers/assets/upstream_errata.csv',
+      label: 'Documented issues',
+      value: n(activeErrata(store.errataRows).length),
+      detail: 'Active documented issues in the survey, all years',
+      technical: 'answers/assets/upstream_errata.csv (active entries; superseded entries excluded)',
     },
   ];
 }

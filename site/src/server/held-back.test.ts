@@ -384,6 +384,7 @@ test('A number that was moved and then read as no answer shows both reasons', ()
   const unanswered = [{ ...row, filed_number: 0, reason: 'other_numbers', evidence: 'The 0 stands for no answer.' }];
   assert.deepEqual(mergeChanges(moved, unanswered).get(row.eavs_row_id)?.get('removed'), {
     filed: 12,
+    moved: 0,
     number: null,
     reasons: ['other_row', 'other_numbers'],
     evidence: 'It sat on another row. The 0 stands for no answer.',
@@ -521,28 +522,34 @@ test('A list of errors leaves out a long list of places, and says where their nu
 test('A summary never rests on an unusual number, and the measure says so', async () => {
   const measure = (key: string, status: 'higher' | 'typical') => ({ key, status, value: 1, label: key, plainSentence: 'High.' }) as unknown as StateMeasureCompare;
   const unusual = { note: '', counts: ['mailRejected'], numbers: [], reasons: [], places: [], files: [] };
-  const { measures, doubtful } = tellUnusual([measure('mail_rejection_rate', 'higher'), measure('purge_rate', 'higher')], unusual);
+  const { measures, doubtful, stoodOut } = tellUnusual([measure('mail_rejection_rate', 'higher'), measure('purge_rate', 'higher')], unusual);
   assert.deepEqual([...doubtful], ['mail_rejection_rate']);
-  assert.equal(measures[0]!.plainSentence, 'High. It uses a number that is unusual, not proven wrong.');
+  assert.deepEqual([...stoodOut], ['mail_rejection_rate']);
+  assert.equal(measures[0]!.status, 'no_comparison');
+  assert.equal(measures[0]!.statusLabel, 'Unusual, not proven wrong');
+  assert.equal(measures[0]!.plainSentence, 'High. Based on an unusual reported count. We show this rate so you can examine it. We did not use it to select a finding. See why.');
   assert.equal(measures[1]!.plainSentence, 'High.');
-  assert.equal(notInSummary(measures, doubtful), 'Here we leave out the rate of rejected mail ballots, because a number behind it is unusual, not proven wrong.');
-  assert.equal(notInSummary([measure('mail_rejection_rate', 'typical')], doubtful), '');
+  assert.equal(
+    notInSummary(measures, stoodOut),
+    'We show the rate of rejected mail ballots below so you can examine it, but we do not badge it as standing out or use it to select findings because a number behind it is unusual, not proven wrong.',
+  );
+  assert.equal(notInSummary([measure('mail_rejection_rate', 'typical')], new Set()), '');
   // Ratio measures never take "the rate of".
   const ratio = (key: string, label: string) => ({ ...measure(key, 'higher'), label }) as unknown as StateMeasureCompare;
   assert.equal(
     notInSummary([ratio('voters_per_pollworker', 'Voters per poll worker')], new Set(['voters_per_pollworker'])),
-    'Here we leave out voters per poll worker, because a number behind it is unusual, not proven wrong.',
+    'We show voters per poll worker below so you can examine it, but we do not badge it as standing out or use it to select findings because a number behind it is unusual, not proven wrong.',
   );
   assert.equal(
     notInSummary([ratio('voters_per_polling_place', 'Voters per polling place')], new Set(['voters_per_polling_place'])),
-    'Here we leave out voters per polling place, because a number behind it is unusual, not proven wrong.',
+    'We show voters per polling place below so you can examine it, but we do not badge it as standing out or use it to select findings because a number behind it is unusual, not proven wrong.',
   );
   assert.equal(
     notInSummary(
       [measure('mail_rejection_rate', 'higher'), ratio('voters_per_pollworker', 'Voters per poll worker')],
       new Set(['mail_rejection_rate', 'voters_per_pollworker']),
     ),
-    'Here we leave out the rate of rejected mail ballots and voters per poll worker, because a number behind them is unusual, not proven wrong.',
+    'We show the rate of rejected mail ballots and voters per poll worker below so you can examine them, but we do not badge them as standing out or use them to select findings because a number behind them is unusual, not proven wrong.',
   );
 });
 

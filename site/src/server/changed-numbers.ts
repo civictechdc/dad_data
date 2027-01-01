@@ -16,6 +16,8 @@ const COLUMNS = ['eavs_row_id', 'Year', 'question', 'filed_number', 'number', 'r
 interface Change {
   filed: number | null;
   number: number | null;
+  /** Ordered intermediate values (raw -> moved -> final) when more than one correction touched this cell. */
+  moved?: number | null;
   reasons: string[];
   evidence: string;
   tables: ChangeList[];
@@ -76,9 +78,11 @@ export function mergeChanges(moved: Row[], unanswered: Row[]): Changes {
     const ofRow = changes.get(row) ?? new Map<Count, Change>();
     changes.set(row, ofRow);
     const before = ofRow.get(count);
+    const nextNumber = (r.number as number | null | undefined) ?? null;
     ofRow.set(count, {
       filed: before ? before.filed : (r.filed_number as number | null),
-      number: (r.number as number | null | undefined) ?? null,
+      number: nextNumber,
+      ...(before && before.number !== before.filed && before.number !== nextNumber ? { moved: before.number } : {}),
       reasons: [...(before?.reasons ?? []), String(r.reason)],
       evidence: [before?.evidence, String(r.evidence)].filter(Boolean).join(' '),
       tables: [...(before?.tables ?? []), table],
@@ -94,8 +98,11 @@ export function mergeChanges(moved: Row[], unanswered: Row[]): Changes {
 
 const zeros = (year: number) => `The federal survey file for ${year} has a 0 in places where nobody gave an answer.`;
 const LISTS: ChangeList[] = ['survey-changed-values', 'survey-unanswered-numbers', 'survey-inconsistent-numbers'];
-const PROBLEMS: Record<string, (year: number) => string> = {
-  whole_state: zeros,
+const PROBLEMS: Record<string, (year: number, ctx?: { name?: string; officeCount?: number }) => string> = {
+  whole_state: (year, ctx) =>
+    ctx?.officeCount && ctx.name
+      ? `All ${ctx.officeCount.toLocaleString('en-US')} ${ctx.name} offices have 0 for this item in the ${year} federal survey. We treated those zeros as missing rather than zero.`
+      : `Every reporting office in the state has 0 for this item in the ${year} federal survey. We treated those zeros as missing rather than zero.`,
   parts_above_zero: zeros,
   other_numbers: zeros,
   above_total: (year) => `The federal survey file for ${year} has reasons for taking voters off the list that add up to more than everyone taken off.`,
@@ -105,17 +112,21 @@ const PROBLEMS: Record<string, (year: number) => string> = {
   zero_2006: (year) => `The federal survey file mixes up 0 and no answer in ${year}.`,
   state_count: (year) => `For some offices, the state's own count differs from the federal survey file for ${year}.`,
 };
-const problems = (reasons: string[], year: number) => [...new Set(reasons.flatMap((r) => PROBLEMS[r]?.(year) ?? []))].join(' ');
+const problems = (reasons: string[], year: number, ctx?: { name?: string; officeCount?: number }) =>
+  [...new Set(reasons.flatMap((r) => PROBLEMS[r]?.(year, ctx) ?? []))].join(' ');
 
 /** What we did with the numbers. */
 const verb = (tables: ReadonlySet<ChangeList>, numbers: string) =>
   tables.has('survey-changed-values') ? `We changed ${numbers}` : `We read ${numbers} as no answer`;
 
-/** What the file has, next to what we use. */
-const line = (count: Count, filed: number | null, used: number | null) => ({
+/** What the file has, next to any intermediate moved value (raw -> moved -> final) and what we use. */
+const line = (count: Count, filed: number | null, used: number | null, moved?: number | null) => ({
   label: label(count),
   filed: say(filed),
-  others: [{ label: 'What we use', value: say(used) }],
+  others: [
+    ...(moved !== undefined && moved !== filed && moved !== used ? [{ label: 'After moving to its row', value: say(moved) }] : []),
+    { label: 'What we use', value: say(used) },
+  ],
 });
 
 /**
@@ -140,7 +151,7 @@ function ofOffice(store: CoreStore, changes: Changes, office: Office, counts: re
   for (const [count, { evidence }] of list) byEvidence.set(evidence, [...(byEvidence.get(evidence) ?? []), count]);
   return {
     note: `${problems(list.flatMap(([, c]) => c.reasons), office.year)} ${verb(tables, `${list.length === 1 ? 'this number' : 'these numbers'} of ${name}`)}.`,
-    numbers: list.map(([count, c]) => line(count, c.filed, c.number)),
+    numbers: list.map(([count, c]) => line(count, c.filed, c.number, c.moved)),
     reasons: [...byEvidence].map(([evidence, counts]) => (byEvidence.size === 1 ? evidence : `${label(counts[0]!)}${counts.slice(1).map((c) => `, ${words(c)}`).join('')}: ${evidence}`)),
     places: [],
     tables: [...tables],
@@ -155,7 +166,15 @@ function ofOffice(store: CoreStore, changes: Changes, office: Office, counts: re
 function changeInTotal(changes: Changes, office: Office, count: Count): Change | undefined {
   const change = changes.get(office.surveyRow)?.get(count);
   if (office.official.has(kindOf(count))) {
-    return { filed: change ? change.filed : surveyNumber(office, count), number: office[count] ?? null, reasons: ['state_count'], evidence: '', tables: ['survey-inconsistent-numbers'] };
+    const moved = change && change.number !== change.filed ? change.number : undefined;
+    return {
+      filed: change ? change.filed : surveyNumber(office, count),
+      ...(moved !== undefined ? { moved } : {}),
+      number: office[count] ?? null,
+      reasons: ['state_count'],
+      evidence: '',
+      tables: ['survey-inconsistent-numbers'],
+    };
   }
   return change?.number === null ? change : changeOf(changes, office, count);
 }
@@ -203,7 +222,7 @@ function ofTotals(store: CoreStore, changes: Changes, offices: readonly Office[]
   if (!numbers.length) return null;
   const places = LISTS.flatMap((table) => [...behind[table]].flatMap((o) => pages.get(o) ?? []));
   return {
-    note: `${problems(reasons, offices[0]!.year)} ${didWith(behind, name)}, which changes ${numbers.length === 1 ? 'this total' : 'these totals'}.`,
+    note: `${problems(reasons, offices[0]!.year, { name, officeCount: offices.length })} ${didWith(behind, name)}, which changes ${numbers.length === 1 ? 'this total' : 'these totals'}.`,
     numbers,
     reasons: [],
     places: together(places),
@@ -234,9 +253,21 @@ function boxes(inconsistent: InconsistentNumbers | null, changedAmong: (counts: 
           note: `${inconsistent.note} ${both.note}`,
           numbers: inconsistent.numbers.map((n) => {
             const change = both.numbers.find((c) => c.label === n.label);
-            const ours = change?.others[0]!.value;
-            // The page uses the state's own total, if there is one, and not what the offices add up to.
-            return change ? { ...n, filed: change.filed, others: [...(n.others.some((o) => o.label === OWN_COUNT) ? [] : [{ label: 'After our change', value: ours! }]), ...n.others] } : n;
+            if (!change) return n;
+            const chain = change.others.filter((o) => o.label !== 'What we use');
+            const finalVal = change.others.find((o) => o.label === 'What we use')?.value;
+            // Preserve ordered raw -> moved -> final chain without duplicating the state's own count.
+            return {
+              ...n,
+              filed: change.filed,
+              others: [
+                ...chain,
+                ...(finalVal !== undefined && !n.others.some((o) => o.label === OWN_COUNT)
+                  ? [{ label: 'After our change', value: finalVal }]
+                  : []),
+                ...n.others,
+              ],
+            };
           }),
           reasons: [...inconsistent.reasons, ...both.reasons],
           ...(namesOwnCounts && both.places.length && { towns: together(inconsistent.towns ?? [], both.places) }),

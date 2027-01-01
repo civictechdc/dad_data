@@ -632,6 +632,8 @@ export interface UnusualNumbers {
   places: Array<{ name: string; path: string | null; numbers: string }>;
   /** Where to look the numbers up. */
   files: ComparedFile[];
+  /** Post-release manual review supplement metadata when overlaid reviews are present (Decision A5 / B12). */
+  postReleaseReviews?: import('./post-release-reviews.js').PostReleaseReviewsMeta;
 }
 
 export type ChangeList = 'survey-changed-values' | 'survey-unanswered-numbers' | 'survey-inconsistent-numbers';
@@ -667,6 +669,16 @@ export interface StateMeasureCompare extends WithBasis {
   countyRollupCompletenessTier?: string | null;
   /** When all offices are included, did we leave out a wrong answer without a replacement? */
   partialAnswersExcluded?: boolean;
+  /** True when the measure rests on an unusual reported count (Decision A2). */
+  usesUnusual?: boolean;
+  /** True when the denominator reflects active registered voters only (M6 / M3). */
+  activeOnly?: boolean;
+  /** Share of voters covered when a state rate passes threshold (< 99.5%) so readers see coverage right beside the rate (A3). */
+  voterCoverage?: number | null;
+  /** Reason a measure has no value, when `value === null`. */
+  missing?: Missing | null;
+  /** Set when removing flagged unusual counties flips a state's outlier band (Decision A2). */
+  stateSensitivityNote?: string | null;
 }
 
 export interface CountyGridTile {
@@ -911,6 +923,10 @@ export interface CountyDetailResponse extends RegistryMetrics {
     shown: Record<string, string>;
     mailReturnRate: number | null;
     turnoutTotal: number | null;
+    /** True when offices in this historical year reported active voters only (M6). */
+    activeOnly?: boolean;
+    /** Measure keys whose count in this historical year is marked unusual (M6). */
+    unusualMeasures?: string[];
   }>;
   findings: FindingCardSummary[];
   rules: StateRule[];
