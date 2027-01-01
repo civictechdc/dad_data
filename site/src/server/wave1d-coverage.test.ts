@@ -168,6 +168,12 @@ test('All five dark Gold tables map to owning topics even without catalog tags, 
     }
   }
 
+  // In the seven states' files only a count that we hide, or one marked as wrong, is missing. So none of them "doesn't give" it.
+  assert.doesNotMatch(funnelPanel.note!, /doesn’t give a complete return count/);
+  for (const row of funnelPanel.table.rows.filter((r) => r[2]!.text === 'Hidden')) {
+    assert.ok(funnelPanel.note!.includes(row[0]!.text), `the note says why ${row[0]!.text} is hidden`);
+  }
+
   const spmPanel = mail.panels.find((p) => p.id === 'usps-spm-delivery')!;
   assert.ok(spmPanel.table);
   assert.match(spmPanel.note ?? '', /Do not compare 2024 and 2026 scores directly/i);

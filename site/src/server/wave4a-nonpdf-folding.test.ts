@@ -544,6 +544,31 @@ test('Mail and voter-roll cohort panels enforce k>=11 suppression, ISO snapshot 
   assert.doesNotMatch(partial!.note!, /weren’t counted/);
   assert.deepEqual(partial!.table!.rows[0]!.slice(2, 5).map((cell) => cell.text), ['2,000', 'Not given', 'Not given']);
 
+  // A count that we hide to protect voters is never blamed on the state's file, and only a real gap is.
+  const gapIn = (abbr: string, granularity: string, dataset: string) => ({
+    ...funnelRow(abbr, abbr === 'NV' ? '32031' : '23001', 980, 20), stage_4_returned: null, stage_8_rejected_total: null,
+    source_granularity: granularity, source_dataset_id: dataset,
+  });
+  const [withHidden] = await darkGoldMailPanels(store, async (alias) =>
+    alias === 'mail-lifecycle-funnel-7state'
+      ? [
+          funnelRow('ME', '23005', 980, 20),
+          gapIn('NV', 'county_k11_aggregate', 'nv_washoe_mail_k11_2026_general'),
+          gapIn('ME', 'ballot_level_panel', 'me_absentee_summary_2026g'),
+          { ...funnelRow('PA', '42001', 980, 20) },
+          { ...gapIn('PA', 'county_admin_aggregate', 'pa_dos_mail_summary_2026_general'), county_fips_2022: '42003' },
+          funnelRow('CA', '06001', 980, 20),
+          { ...gapIn('CA', 'county_admin_aggregate', 'ca_votecal_15377_2026'), county_fips_2022: '06003' },
+        ]
+      : [],
+  );
+  const cells = new Map(withHidden!.table!.rows.map((r) => [r[0]!.text, r.slice(2, 5).map((c) => c.text)]));
+  for (const place of ['Maine', 'PA', 'Washoe County, Nevada']) assert.deepEqual(cells.get(place), ['Hidden', 'Hidden', 'Hidden'], place);
+  assert.deepEqual(cells.get('California'), ['Not given', 'Not given', 'Not given']);
+  assert.match(withHidden!.note!, /We hide some counts for Maine, PA and Washoe County, Nevada, because they could reveal groups of 1 to 10 ballots\./);
+  assert.equal(withHidden!.note!.match(/The file of/g)?.length, 1);
+  assert.match(withHidden!.note!, /The file of California doesn’t give a complete return count\./);
+
   // Primary-only fallback prints plain English "primary" in eyebrow
   const washoePrimaryOnly = await darkGoldMailPanels(store, async (alias) =>
     alias === 'nv-washoe-mail-cure-transit'
