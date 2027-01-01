@@ -370,6 +370,8 @@ limit_base AS (
     FROM limits l JOIN numbers p ON p.question = l.question
   ) part ON part.eavs_row_id = allowed.eavs_row_id AND part.limit_question = allowed.question
   WHERE NOT (part.question = 'turnout_tot' AND part.limit_question = 'regist_tot' AND part."State_Abbr" = 'ND')
+    -- EAVS 2008 pollplace_tot excluded election offices across several states.
+    AND NOT (part.question IN ('pollplace_ed_tot', 'pollplace_ev_tot') AND part.limit_question = 'pollplace_tot' AND part."Year" < 2010)
 ),
 limit_with_fwab AS (
   SELECT b.eavs_row_id, b."State_Abbr", b."Year", b.question, b.limit_question, b.with_question,

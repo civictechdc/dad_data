@@ -235,6 +235,8 @@ adjusted_parts AS (
     CASE WHEN p.question = 'turnout_tot' AND p.limit_question = 'regist_tot' THEN coalesce(ex.sdr_tot, 0) ELSE 0 END AS same_day
   FROM limit_extras ex RIGHT JOIN limit_parts p ON ex.eavs_row_id = p.eavs_row_id
   WHERE NOT (p.question = 'turnout_tot' AND p.limit_question = 'regist_tot' AND p."State_Abbr" = 'ND')
+    -- EAVS 2008 pollplace_tot excluded election offices across several states.
+    AND NOT (p.question IN ('pollplace_ed_tot', 'pollplace_ev_tot') AND p.limit_question = 'pollplace_tot' AND p."Year" < 2010)
 ),
 above_limit_readings AS (
   SELECT part.eavs_row_id, 'above_its_limit' AS reading, part.question, part.number, min(allowed.number) AS other_number
@@ -245,7 +247,7 @@ above_limit_readings AS (
   WHERE CASE WHEN (part.question = 'regist_actv' AND part.limit_question = 'regist_tot')
                   OR part.question IN (
                     'dropbox_ed_tot', 'dropbox_ev_tot', 'sdr_ed', 'sdr_noed',
-                    'mail_ret_dropbox_tot', 'fpca_rej_tot', 'fpca_rej_late'
+                    'mail_ret_dropbox_tot', 'fpca_rej_tot'
                   )
              THEN part.number > allowed.number
              ELSE 10 * (part.number + part.added) >= 11 * (allowed.number + part.write_ins + part.same_day) + 200 END
@@ -640,11 +642,13 @@ readings AS (
 SELECT readings.eavs_row_id, readings.reading, readings.question, CAST(split_part(readings.eavs_row_id, '|', 1) AS BIGINT) AS "Year",
   split_part(readings.eavs_row_id, '|', 2) AS "State_Abbr", split_part(readings.eavs_row_id, '|', 4) AS office_name,
   readings.number, readings.other_number,
-  -- Strict accounting subsets cannot exceed their total even by one; other parts a little above their total are listed, not judged. Before 2008 a 0 can also mean no answer.
-  readings.reading <> 'total_below_a_part'
+  -- Strict accounting subsets cannot exceed their total even by one; other parts a little above their total are listed, not judged.
+  -- Offices that follow the federal EAC standard (active + inactive) in active-only states are listed for awareness, not judged clearly wrong.
+  (readings.reading <> 'total_below_a_part'
     OR readings.question IN ('regist_tot', 'sdr_tot', 'dropbox_tot', 'fpca_rej_tot')
     OR 10 * readings.other_number >= 11 * readings.number + 200
-    OR (readings.number = 0 AND CAST(split_part(readings.eavs_row_id, '|', 1) AS BIGINT) >= 2008) AS clearly_wrong,
+    OR (readings.number = 0 AND CAST(split_part(readings.eavs_row_id, '|', 1) AS BIGINT) >= 2008))
+    AND NOT (readings.reading = 'counts_other_voters' AND readings.number > readings.other_number) AS clearly_wrong,
   EXISTS (
     SELECT 1 FROM survey_answers answer
     WHERE answer.rule = concat('number_can_be_right.', readings.question) AND answer."State_Abbr" = split_part(readings.eavs_row_id, '|', 2)

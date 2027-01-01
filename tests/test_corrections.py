@@ -592,14 +592,16 @@ def test_county_codes_keeps_oglala_lakota_name_and_drops_46113():
     assert rows["09001"] == ("Fairfield County", False)
 
 
-def _matches_moved_pattern(column: str, patterns_str: str) -> bool:
+def _moved_columns_for_pattern(patterns_str: str, all_survey_cols: set[str]) -> set[str]:
     patterns = patterns_str.split(";")
     excluded = [pat[1:] for pat in patterns if pat.startswith("!")]
     included = [pat for pat in patterns if not pat.startswith("!")]
-    probe = column.replace("*", "tot") if "*" in column else column
-    if any(fnmatch(probe, pat) for pat in excluded):
-        return False
-    return any(fnmatch(probe, pat) for pat in included)
+    return {
+        col
+        for col in all_survey_cols
+        if any(fnmatch(col, pat) for pat in included)
+        and not any(fnmatch(col, pat) for pat in excluded)
+    }
 
 
 def test_cause_rows_corrections_do_not_overlap_survey_moved_rows():
@@ -607,12 +609,16 @@ def test_cause_rows_corrections_do_not_overlap_survey_moved_rows():
     # CT_2018_TOTALS_ADDED_UP_OVER_TWO_TOWNS is a legitimate exception: survey_moved_rows.csv
     # moves individual registration sources while reg_tot/reg_valid were pre-summed over two towns.
     allowed_exceptions = {"CT_2018_TOTALS_ADDED_UP_OVER_TWO_TOWNS"}
-    moved_by_row: dict[tuple[str, str, str, str], list[str]] = defaultdict(list)
+    contract = json.loads((ROOT / "sources" / "timeseries.json").read_text(encoding="utf-8"))
+    all_survey_cols = {prop["name"] for prop in contract["schema"][0]["properties"]}
+    moved_by_row: dict[tuple[str, str, str, str], set[str]] = defaultdict(set)
     with (ROOT / "sources" / "survey_moved_rows.csv").open(newline="", encoding="utf-8") as handle:
         for row in csv.DictReader(handle):
             parts = row["eavs_row_id"].split("|")
             if len(parts) >= 4:
-                moved_by_row[(parts[0], parts[1], parts[2], parts[3])].append(row["columns"])
+                moved_by_row[(parts[0], parts[1], parts[2], parts[3])].update(
+                    _moved_columns_for_pattern(row["columns"], all_survey_cols)
+                )
 
     overlaps = []
     for row in read("corrections.csv"):
@@ -621,18 +627,28 @@ def test_cause_rows_corrections_do_not_overlap_survey_moved_rows():
         if row["erratum_id"] in allowed_exceptions:
             continue
         key = (row["Year"], row["State_Abbr"], row["FIPSCode"], row["Jurisdiction_Name"])
-        for col in row["columns"].split(";"):
-            for moved_pat in moved_by_row.get(key, ()):
-                if _matches_moved_pattern(col, moved_pat):
-                    overlaps.append((row["erratum_id"], key, col, moved_pat))
+        moved_cols = moved_by_row.get(key)
+        if not moved_cols:
+            continue
+        for pat in row["columns"].split(";"):
+            matched = sorted(col for col in moved_cols if fnmatch(col, pat))
+            if matched:
+                overlaps.append((row["erratum_id"], key, pat, matched[:5]))
     assert not overlaps, overlaps[:10]
 
 
 def test_state_total_blanks_have_supporting_row_blanks_or_documented_state_check():
     """No state_total blank may silently orphan a column that has zero row blanks (e.g., NJ 2020)."""
-    # Documented non-statewide state-level exceptions (multi-office/jurisdiction state totals).
+    # Documented non-statewide state-level exceptions (state-total-only checks and breakdown carryovers).
     documented_state_checks = {
         ("AL_2004_BALLOTS_TOTAL_OFF", "turnout_*"),
+        ("NM_2004_BALLOTS_TOTAL_OFF", "turnout_*"),
+        ("HI_2006_BALLOTS_TOTAL_OFF", "turnout_*"),
+        ("DC_2008_BALLOTS_TOTAL_OFF", "turnout_*"),
+        ("IL_2008_BALLOTS_TOTAL_OFF", "turnout_*"),
+        ("MS_2012_BALLOTS_TOTAL_OFF", "turnout_*"),
+        ("HI_2014_BALLOTS_TOTAL_OFF", "turnout_*"),
+        ("AR_2018_BALLOTS_TOTAL_OFF", "turnout_*"),
         ("SD_2006_BALLOTS_DO_NOT_FIT", "turnout_ev"),
         ("NM_2012_BALLOTS_DO_NOT_FIT", "turnout_allmail"),
         ("NM_2012_BALLOTS_DO_NOT_FIT", "turnout_ed"),
@@ -640,10 +656,12 @@ def test_state_total_blanks_have_supporting_row_blanks_or_documented_state_check
     }
     errors = {row["erratum_id"]: row for row in read("upstream_errata.csv")}
     corrections = read("corrections.csv")
-    row_blanks: dict[tuple[str, str], set[str]] = defaultdict(set)
+    row_blanks: dict[tuple[str, str, str], set[str]] = defaultdict(set)
     for row in corrections:
         if row["level"] == "row" and row["action"] == "blank":
-            row_blanks[(row["Year"], row["State_Abbr"])].update(row["columns"].split(";"))
+            row_blanks[(row["erratum_id"], row["Year"], row["State_Abbr"])].update(
+                row["columns"].split(";")
+            )
 
     orphans = []
     for row in corrections:
@@ -651,7 +669,7 @@ def test_state_total_blanks_have_supporting_row_blanks_or_documented_state_check
             continue
         if errors[row["erratum_id"]]["scope"] == "statewide":
             continue
-        rcols = row_blanks[(row["Year"], row["State_Abbr"])]
+        rcols = row_blanks[(row["erratum_id"], row["Year"], row["State_Abbr"])]
         for col in row["columns"].split(";"):
             if (row["erratum_id"], col) in documented_state_checks:
                 continue

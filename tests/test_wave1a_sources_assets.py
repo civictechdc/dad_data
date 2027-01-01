@@ -123,11 +123,13 @@ def test_b7_strict_accounting_subsets_flagged_even_when_off_by_one() -> None:
             "dropbox_ed_tot": 2,
             "fpca_tot": 0,
             "fpca_rej_tot": 1,
-            "fpca_rej_late": 2,
+            "fpca_rej_late": 30,
             "mail_ret": 10,
             "mail_ret_dropbox_tot": 11,
         },
     )
+    # 2008 pollplace_ed_tot > pollplace_tot must be excluded (EAVS 2008 omitted election offices).
+    _insert_office(con, 2008, "CT", "0900100000", {"pollplace_tot": 5, "pollplace_ed_tot": 40})
     con.execute(
         f"CREATE TABLE survey_ways_of_voting AS {(SOURCES / 'survey_ways_of_voting.sql').read_text()}"
     )
@@ -150,6 +152,7 @@ def test_b7_strict_accounting_subsets_flagged_even_when_off_by_one() -> None:
         ("total_below_a_part", "sdr_tot", True),
         ("total_below_a_part", "dropbox_tot", True),
     } <= hits
+    assert ("above_its_limit", "pollplace_ed_tot", True) not in hits
 
 
 def test_m3_more_than_the_voters_suppresses_statewide_regime_shift_but_catches_isolated_outlier() -> (
@@ -304,3 +307,46 @@ def test_b12_doubtful_numbers_neutral_prose_and_vt_sos_citations() -> None:
         assert "MEDSL" not in errata[eid]["source_reference"]
     assert "IL_2024_FAR_BELOW_USUAL" not in errata
     assert "OH_2022_FAR_BELOW_USUAL" not in errata
+    assert "UT_2018_FPCA_LATE_ABOVE_REJECTED" not in errata
+
+
+def test_blocker6_counts_other_voters_does_not_judge_eac_compliant_counties_wrong() -> None:
+    con = _connect_survey_db()
+    # 5 active-only offices + 1 EAC-compliant (active+inactive) office -> listed, clearly_wrong=False.
+    for i in range(6):
+        tot = 1100 if i == 5 else 1000
+        _insert_office(
+            con,
+            2014,
+            "CA",
+            f"06{i:03d}00000",
+            {"regist_tot": tot, "regist_actv": 1000, "regist_inctv": 100},
+        )
+    # 5 EAC-compliant offices + 1 active-only outlier -> clearly_wrong=True.
+    for i in range(6):
+        tot = 1000 if i == 5 else 1100
+        _insert_office(
+            con,
+            2014,
+            "TX",
+            f"48{i:03d}00000",
+            {"regist_tot": tot, "regist_actv": 1000, "regist_inctv": 100},
+        )
+    con.execute(
+        f"CREATE TABLE survey_ways_of_voting AS {(SOURCES / 'survey_ways_of_voting.sql').read_text()}"
+    )
+    rows = con.execute(
+        f"""
+        SELECT "State_Abbr", clearly_wrong
+        FROM ({(SOURCES / "survey_odd_offices.sql").read_text()}) r
+        WHERE reading = 'counts_other_voters'
+        ORDER BY 1
+        """
+    ).fetchall()
+    assert rows == [("CA", False), ("TX", True)]
+
+
+def test_blocker3_errata_figures_regex_accepts_negative_numbers() -> None:
+    contract = json.loads((SOURCES / "survey_errata.json").read_text(encoding="utf-8"))
+    [rule] = [q for q in contract["schema"][0]["quality"] if q["id"] == "figures_are_as_filed"]
+    assert "(blank|-?[0-9]" in rule["query"]
