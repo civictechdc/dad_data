@@ -47,7 +47,7 @@
         {"name": "enr_vs_cvr_top_ratio", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0}, "description": "Votes in the largest eligible candidate race divided by ballots checked in the most widely voted contest. A value of 1 means the counts agree."},
         {"name": "enr_vs_eavs_turnout_ratio", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0}, "description": "Votes in the largest eligible candidate race divided by federal survey turnout for the general election."},
         {"name": "enr_vs_cvr_all_contests_ratio", "logicalType": "number", "physicalType": "Float64", "logicalTypeOptions": {"minimum": 0}, "description": "Votes divided by ballots checked across contests when both sources list the same number of contests. We exclude ranked choices and elections with more than one contest category."},
-        {"name": "stage_reconciliation_status", "logicalType": "string", "physicalType": "Utf8", "description": "Whether the available comparisons fall within 5%, show a wider gap or need a caution about privacy or coverage.", "required": true}
+        {"name": "stage_reconciliation_status", "logicalType": "string", "physicalType": "Utf8", "description": "Whether the available comparisons fall within 5% (reconciled_within_5pct), show an impossible overcount above 1.05 (overcount_gt_5pct), show a downward shortfall or ballot roll-off below 0.95 (rolloff_or_shortfall_gt_5pct), or need a caution about privacy or coverage.", "required": true}
       ],
       "quality": [
         {
@@ -84,7 +84,7 @@
         {
           "id": "nc_statutory_noise_labeled",
           "type": "sql",
-          "query": "SELECT COUNT(*) FROM (SELECT \"Year\", \"State_Abbr\", geo_code, election_date, election_type, trust_lane, contest_category FROM ${object} WHERE statutory_noise_regime IS DISTINCT FROM CASE WHEN \"State_Abbr\" = 'NC' THEN 'nc_gs_163_132_5g_small_precinct_masking' ELSE 'none_known' END OR (\"State_Abbr\" = 'NC' AND stage_reconciliation_status = 'mismatch_gt_5pct') OR (stage_reconciliation_status = 'statutory_privacy_noise_present') IS DISTINCT FROM (\"State_Abbr\" = 'NC' AND (enr_vs_cvr_top_ratio NOT BETWEEN 0.95 AND 1.05 OR enr_vs_eavs_turnout_ratio NOT BETWEEN 0.95 AND 1.05 OR enr_vs_cvr_all_contests_ratio NOT BETWEEN 0.95 AND 1.05) IS TRUE)) AS wrong_rows",
+          "query": "SELECT COUNT(*) FROM (SELECT \"Year\", \"State_Abbr\", geo_code, election_date, election_type, trust_lane, contest_category FROM ${object} WHERE statutory_noise_regime IS DISTINCT FROM CASE WHEN \"State_Abbr\" = 'NC' THEN 'nc_gs_163_132_5g_small_precinct_masking' ELSE 'none_known' END OR (\"State_Abbr\" = 'NC' AND stage_reconciliation_status IN ('overcount_gt_5pct', 'rolloff_or_shortfall_gt_5pct')) OR (stage_reconciliation_status = 'statutory_privacy_noise_present') IS DISTINCT FROM (\"State_Abbr\" = 'NC' AND (enr_vs_cvr_top_ratio NOT BETWEEN 0.95 AND 1.05 OR enr_vs_eavs_turnout_ratio NOT BETWEEN 0.95 AND 1.05 OR enr_vs_cvr_all_contests_ratio NOT BETWEEN 0.95 AND 1.05) IS TRUE)) AS wrong_rows",
           "mustBe": 0,
           "description": "Flag North Carolina privacy protection and distinguish gaps above 5% there from gaps in other states.",
           "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]

@@ -1,21 +1,49 @@
 -- One row per state and year: survey totals, how many jurisdictions reported, and published rates.
--- A total is empty when offices with more than a tenth of the state's voters gave no answer.
+-- Analytical totals exclude non-swap marked offices (`wrong_state_answer`, exempting only intra-state
+-- `cause = 'rows'` swaps) and are withheld (NULL) when clean offices hold under 90% of the state's voters
+-- (`few_answered`) or when blanked inconsistent offices exceed 1% of the filed sum or 1% of voters
+-- (`material_blank`).
 -- `state_rates` says which rates enough offices back. Their values come from the totals here.
 -- A state's own count of its ballots, where `corrections` has one, goes before the sum of its offices.
--- Totals keep an office's number that is marked as wrong, turnout doesn't count it.
 WITH totals AS (
   SELECT "Year", "State_Abbr",
          count(*) AS jurisdictions,
          count(DISTINCT county_fips_2022) AS counties,
-         unless(few_answered(sum(voters) FILTER (WHERE turnout_tot IS NOT NULL), sum(voters)), sum(turnout_tot)) AS turnout_tot,
-         unless(few_answered(sum(voters) FILTER (WHERE regist_tot IS NOT NULL), sum(voters)), sum(regist_tot)) AS regist_tot,
-         unless(few_answered(sum(voters) FILTER (WHERE regist_actv IS NOT NULL), sum(voters)), sum(regist_actv)) AS regist_actv,
+         unless(
+           few_answered(sum(voters) FILTER (WHERE regexp_like('turnout_tot', wrong_state_answer) IS NOT TRUE AND turnout_tot IS NOT NULL), sum(voters))
+           OR material_blank(
+                sum(turnout_tot) FILTER (WHERE regexp_like('turnout_tot', wrong_state_answer) AND turnout_tot IS NOT NULL),
+                sum(turnout_tot),
+                sum(voters) FILTER (WHERE regexp_like('turnout_tot', wrong_state_answer) AND turnout_tot IS NOT NULL),
+                sum(voters)),
+           sum(turnout_tot) FILTER (WHERE regexp_like('turnout_tot', wrong_state_answer) IS NOT TRUE)
+         ) AS turnout_tot,
+         unless(
+           few_answered(sum(voters) FILTER (WHERE regexp_like('regist_tot', wrong_state_answer) IS NOT TRUE AND regist_tot IS NOT NULL), sum(voters))
+           OR material_blank(
+                sum(regist_tot) FILTER (WHERE regexp_like('regist_tot', wrong_state_answer) AND regist_tot IS NOT NULL),
+                sum(regist_tot),
+                sum(voters) FILTER (WHERE regexp_like('regist_tot', wrong_state_answer) AND regist_tot IS NOT NULL),
+                sum(voters)),
+           sum(regist_tot) FILTER (WHERE regexp_like('regist_tot', wrong_state_answer) IS NOT TRUE)
+         ) AS regist_tot,
+         unless(
+           few_answered(sum(voters) FILTER (WHERE regexp_like('regist_actv', wrong_state_answer) IS NOT TRUE AND regist_actv IS NOT NULL), sum(voters))
+           OR material_blank(
+                sum(regist_actv) FILTER (WHERE regexp_like('regist_actv', wrong_state_answer) AND regist_actv IS NOT NULL),
+                sum(regist_actv),
+                sum(voters) FILTER (WHERE regexp_like('regist_actv', wrong_state_answer) AND regist_actv IS NOT NULL),
+                sum(voters)),
+           sum(regist_actv) FILTER (WHERE regexp_like('regist_actv', wrong_state_answer) IS NOT TRUE)
+         ) AS regist_actv,
          count(regist_tot) = count(*) AND count(turnout_tot) = count(*) AS all_paired,
          -- Empty when no jurisdiction answered the question.
-         CASE WHEN count(drenovvpat_use) > 0 THEN count(*) FILTER (WHERE drenovvpat_use > 0) END AS paperless_dre,
-         CASE WHEN count(epb_use) > 0 THEN count(*) FILTER (WHERE epb_use > 0) END AS electronic_poll_books,
-         bool_or(filed_no_ballots) AND count(turnout_tot) = 0 AND bool_or(regexp_like('turnout_tot', wrong_state)) IS NOT TRUE AS is_turnout_all_zero,
-         bool_or(filed_no_voters) AND count(regist_tot) = 0 AND bool_or(regexp_like('regist_tot', wrong_state)) IS NOT TRUE AS is_regist_all_zero,
+         CASE WHEN count(drenovvpat_use) FILTER (WHERE regexp_like('drenovvpat_use', wrong_state_answer) IS NOT TRUE) > 0
+              THEN count(*) FILTER (WHERE regexp_like('drenovvpat_use', wrong_state_answer) IS NOT TRUE AND drenovvpat_use > 0) END AS paperless_dre,
+         CASE WHEN count(epb_use) FILTER (WHERE regexp_like('epb_use', wrong_state_answer) IS NOT TRUE) > 0
+              THEN count(*) FILTER (WHERE regexp_like('epb_use', wrong_state_answer) IS NOT TRUE AND epb_use > 0) END AS electronic_poll_books,
+         bool_or(filed_no_ballots) AND count(turnout_tot) = 0 AND bool_or(regexp_like('turnout_tot', wrong_state) OR regexp_like('turnout_tot', wrong_state_answer)) IS NOT TRUE AS is_turnout_all_zero,
+         bool_or(filed_no_voters) AND count(regist_tot) = 0 AND bool_or(regexp_like('regist_tot', wrong_state) OR regexp_like('regist_tot', wrong_state_answer)) IS NOT TRUE AS is_regist_all_zero,
          -- One of the state's numbers of ballots from military and overseas voters can't be right.
          bool_or(regexp_like('trans_tot', wrong_state) OR regexp_like('retrn_tot', wrong_state)
                  OR regexp_like('count_tot', wrong_state) OR regexp_like('rej_tot', wrong_state)) IS TRUE AS is_overseas_wrong

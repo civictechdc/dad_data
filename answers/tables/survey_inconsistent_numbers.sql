@@ -41,19 +41,28 @@ WITH marked AS (
    AND a.level = CASE m.level WHEN 'county_total' THEN 'county' ELSE 'state' END
    AND a.area = CASE m.level WHEN 'county_total' THEN m.canonical_geo_id ELSE m."State_Abbr" END
   WHERE m.level <> 'row'
+), exact_filed AS (
+  -- Preserve exact Double values from survey_final_answers (e.g. fractional 0.292) instead of BIGINT-truncated timeseries.
+  SELECT o.eavs_row_id, a.question, CAST(max(a.answer) AS DOUBLE) AS filed
+  FROM survey_offices o
+  JOIN survey_final_answers a ON a.line = o.line
+  WHERE a.answer >= 0
+  GROUP BY o.eavs_row_id, a.question
 ), numbers AS (
   SELECT * EXCEPT (answers), unnest(answers) AS answer
   FROM (SELECT * FROM marked_offices UNION ALL SELECT * FROM marked_areas) found
 )
-SELECT concat_ws('|', level, coalesce(eavs_row_id, concat_ws('|', "Year", place_id)), answer['question']) AS number_id,
-       level, eavs_row_id, "Year", "State_Abbr", place_id, max(place_name) AS place_name,
-       answer['question'] AS question,
-       max(answer['filed']) AS filed_number,
-       max(official) AS number,
-       CASE WHEN bool_or(reason = 'official_count') THEN 'official_count' WHEN bool_or(reason = 'conflicts') THEN 'conflicts' ELSE 'other_row' END AS reason,
-       CASE WHEN bool_or(basis = 'contradiction') THEN 'contradiction' ELSE 'judgment' END AS basis,
-       array_to_string(array_sort(array_agg(DISTINCT evidence)), ' ') AS evidence,
-       array_to_string(array_sort(array_agg(DISTINCT erratum_id)), ';') AS erratum_ids
-FROM numbers
-WHERE regexp_like(answer['question'], names) AND answer['filed'] IS NOT NULL
-GROUP BY level, eavs_row_id, "Year", "State_Abbr", place_id, answer['question']
+SELECT concat_ws('|', n.level, coalesce(n.eavs_row_id, concat_ws('|', n."Year", n.place_id)), n.answer['question']) AS number_id,
+       n.level, n.eavs_row_id, n."Year", n."State_Abbr", n.place_id, max(n.place_name) AS place_name,
+       n.answer['question'] AS question,
+       max(coalesce(ef.filed, n.answer['filed'])) AS filed_number,
+       max(n.official) AS number,
+       CASE WHEN bool_or(n.reason = 'official_count') THEN 'official_count' WHEN bool_or(n.reason = 'conflicts') THEN 'conflicts' ELSE 'other_row' END AS reason,
+       CASE WHEN bool_or(n.basis = 'contradiction') THEN 'contradiction' ELSE 'judgment' END AS basis,
+       array_to_string(array_sort(array_agg(DISTINCT n.evidence)), ' ') AS evidence,
+       array_to_string(array_sort(array_agg(DISTINCT n.erratum_id)), ';') AS erratum_ids
+FROM numbers n
+LEFT JOIN exact_filed ef
+  ON n.level = 'office' AND ef.eavs_row_id = n.eavs_row_id AND ef.question = n.answer['question']
+WHERE regexp_like(n.answer['question'], n.names) AND coalesce(ef.filed, n.answer['filed']) IS NOT NULL
+GROUP BY n.level, n.eavs_row_id, n."Year", n."State_Abbr", n.place_id, n.answer['question']

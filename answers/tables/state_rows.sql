@@ -6,4 +6,4 @@ WITH eligible AS (
     unless(registration_conflict, regist_actv) AS regist_actv)
   FROM jurisdictions
 )
-SELECT * REPLACE ({each number in timeseries: unless(regexp_like('$c', wrong_state), $c) AS $c}) FROM eligible
+SELECT * REPLACE ({each number in timeseries: unless($c < 0 OR regexp_like('$c', wrong_state), $c) AS $c}) FROM eligible

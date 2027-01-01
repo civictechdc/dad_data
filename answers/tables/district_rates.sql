@@ -26,7 +26,10 @@ WITH places AS (
          CASE WHEN bool_or(e.registration_error IS TRUE OR s.zero_removals IS TRUE OR c.registration_error IS TRUE) IS NOT TRUE THEN sum(j.remov_tot) END
   FROM (SELECT *, provisional_outcomes(prov_tot, prov_countfull, prov_countpart, prov_rej, prov_oth) AS prov_outcomes,
                mail_rejections_unsure("Year", "State_Abbr", mail_trans_tot, mail_ret, mail_count, mail_rej_tot, turnout_mail) AS mail_unsure
-        FROM (SELECT * REPLACE ({each number in timeseries: unless(regexp_like('$c', wrong_row), $c) AS $c}) FROM jurisdictions) r) j
+        FROM (SELECT * REPLACE ({each number in timeseries: unless($c < 0 OR regexp_like('$c', wrong_row), $c) AS $c})
+              FROM (SELECT * REPLACE (unless(registration_conflict, regist_tot) AS regist_tot,
+                                      unless(registration_conflict, regist_actv) AS regist_actv)
+                    FROM jurisdictions) rc) r) j
   LEFT JOIN office_errors e ON e."Year" = j."Year" AND e."State_Abbr" = j."State_Abbr" AND e.canonical_geo_id = coalesce(j.canonical_geo_id, j."FIPSCode")
   LEFT JOIN state_errors s ON s."Year" = j."Year" AND s."State_Abbr" = j."State_Abbr"
   LEFT JOIN county_errors c ON c."Year" = j."Year" AND c."State_Abbr" = j."State_Abbr" AND c.county_fips_2022 = j.county_fips_2022
@@ -52,7 +55,7 @@ WITH places AS (
          sum(r.regist_tot) FILTER (WHERE r.remov_tot IS NOT NULL) AS remov_whole
   FROM (SELECT *, provisional_outcomes(prov_tot, prov_countfull, prov_countpart, prov_rej, prov_oth) AS prov_outcomes,
                mail_rejections_unsure("Year", "State_Abbr", mail_trans_tot, mail_ret, mail_count, mail_rej_tot, turnout_mail) AS mail_unsure
-        FROM state_rows) r
+        FROM state_unmarked_rows) r
   LEFT JOIN state_errors s ON s."Year" = r."Year" AND s."State_Abbr" = r."State_Abbr"
   GROUP BY r."Year", r."State_Abbr"
 ), state_counts AS (
@@ -170,6 +173,13 @@ WITH places AS (
   FROM sums s
   JOIN districts d ON d.choice = s.choice AND d."Year" = s."Year" AND d.congress = s.congress AND d.cd_geoid = s.cd_geoid
   WHERE s.whole > 0
+), cd_counties AS (
+  -- Count distinct overlapping counties (county_fips_2022) per congressional district so vcu_town
+  -- rows report true county counts in n_counties_total while keeping town counts in vcu_unit_count.
+  SELECT congress, cd_geoid, count(DISTINCT county) AS counties,
+         count(DISTINCT county) FILTER (WHERE is_split) AS split_counties
+  FROM county_districts
+  GROUP BY congress, cd_geoid
 ), rates AS (
   SELECT *, estimate / whole AS rate,
          greatest(0.0, least(covered * lowest / whole, estimate / whole)) AS low,
@@ -178,11 +188,14 @@ WITH places AS (
   FROM covered
   WHERE best = 1
 )
-SELECT "Year", congress, cd_geoid, metric_name, CASE WHEN choice = 4 THEN grain ELSE 'rate_from_counts' END AS aggregation_mode, weight_basis,
-       all_units AS n_counties_total, all_units - split_units AS n_unsplit_counties, split_units AS n_split_counties, exact_share,
-       split_units > 0 AS has_split_counties, exact_share < 0.5 OR has_missing AS requires_manski_bounds, covered AS answered_people_share,
-       low AS cd_metric_lower, CASE WHEN whole >= 10 AND covered >= 0.5 THEN rate END AS cd_metric_weighted_est, high AS cd_metric_upper,
-       greatest(steady(high) - steady(low), 0.0) AS manski_bound_width, whole AS cd_denom_weighted_est,
-       CASE WHEN split_units = 0 AND NOT has_missing THEN rate END AS cd_metric_point_safe, grain AS cd_aggregation_grain,
-       CASE WHEN choice = 1 THEN all_units END AS vcu_unit_count, CASE WHEN choice = 1 THEN is_small END AS das_small_area_risk_flag
-FROM rates
+SELECT r."Year", r.congress, r.cd_geoid, r.metric_name, CASE WHEN r.choice = 4 THEN r.grain ELSE 'rate_from_counts' END AS aggregation_mode, r.weight_basis,
+       CASE WHEN r.choice = 1 THEN coalesce(cc.counties, r.all_units) ELSE r.all_units END AS n_counties_total,
+       CASE WHEN r.choice = 1 THEN coalesce(cc.counties, r.all_units) - coalesce(cc.split_counties, r.split_units) ELSE r.all_units - r.split_units END AS n_unsplit_counties,
+       CASE WHEN r.choice = 1 THEN coalesce(cc.split_counties, r.split_units) ELSE r.split_units END AS n_split_counties, r.exact_share,
+       r.split_units > 0 AS has_split_counties, r.exact_share < 0.5 OR r.has_missing AS requires_manski_bounds, r.covered AS answered_people_share,
+       r.low AS cd_metric_lower, CASE WHEN r.whole >= 10 AND r.covered >= 0.5 THEN r.rate END AS cd_metric_weighted_est, r.high AS cd_metric_upper,
+       greatest(steady(r.high) - steady(r.low), 0.0) AS manski_bound_width, r.whole AS cd_denom_weighted_est,
+       CASE WHEN r.split_units = 0 AND NOT r.has_missing THEN r.rate END AS cd_metric_point_safe, r.grain AS cd_aggregation_grain,
+       CASE WHEN r.choice = 1 THEN r.all_units END AS vcu_unit_count, CASE WHEN r.choice = 1 THEN r.is_small END AS das_small_area_risk_flag
+FROM rates r
+LEFT JOIN cd_counties cc ON cc.congress = r.congress AND cc.cd_geoid = r.cd_geoid

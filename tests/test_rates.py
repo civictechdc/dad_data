@@ -63,7 +63,8 @@ def district_tables(order: str = "ASC") -> duckdb.DuckDBPyConnection:
         CREATE TABLE precinct_county_districts AS SELECT 2024 AS "Year", *, false AS is_complete FROM county_districts LIMIT 0;
         CREATE TABLE town_districts (congress BIGINT, "Year" BIGINT, cd_geoid VARCHAR, canonical_geo_id VARCHAR, share DOUBLE, adults DOUBLE,
           is_split BOOLEAN, is_small BOOLEAN);
-        CREATE TABLE state_rows ("Year" BIGINT, "State_Abbr" VARCHAR, voters DOUBLE, {columns}, mail_ret DOUBLE, mail_count DOUBLE, turnout_mail DOUBLE, {", ".join(f"{c} DOUBLE" for c in PROVISIONAL_OUTCOMES)})""")
+        CREATE TABLE state_rows ("Year" BIGINT, "State_Abbr" VARCHAR, voters DOUBLE, {columns}, mail_ret DOUBLE, mail_count DOUBLE, turnout_mail DOUBLE, {", ".join(f"{c} DOUBLE" for c in PROVISIONAL_OUTCOMES)});
+        CREATE VIEW state_unmarked_rows AS FROM state_rows""")
     kinds = {"number": "DOUBLE", "year": "BIGINT"}
     names = {
         c: kinds.get(k, "VARCHAR") for c, k in answers.SOURCES["timeseries"]["columns"].items()
@@ -71,12 +72,13 @@ def district_tables(order: str = "ASC") -> duckdb.DuckDBPyConnection:
     names |= dict.fromkeys(
         ("county_fips_2022", "canonical_geo_id", "geo_resolution", "wrong_row"), "VARCHAR"
     )
+    names |= {"registration_conflict": "BOOLEAN"}
     con.execute(
         f"CREATE TABLE jurisdictions ({', '.join(f'{c!r} {k}' for c, k in names.items())})".replace(
             "'", '"'
         )
     )
-    con.execute('INSERT INTO jurisdictions ("Year") VALUES (2024)')
+    con.execute('INSERT INTO jurisdictions ("Year", registration_conflict) VALUES (2024, false)')
     con.execute(f"CREATE VIEW rates AS {sql_of('district_rates')}")
     return con
 
@@ -126,8 +128,8 @@ def add_counties(con: duckdb.DuckDBPyConnection, offices: list[dict]) -> None:
         CREATE TABLE ct_county_shares (county_fips_2022 VARCHAR, county_fips_2020 VARCHAR, counties BIGINT);
         CREATE TABLE county_rows ({columns}, county_fips_2022 VARCHAR, county_fips_2020 VARCHAR, voters DOUBLE,
           regist_tot_filed DOUBLE, geo_resolution VARCHAR, has_town_code BOOLEAN, any_error BOOLEAN DEFAULT false,
-          registration_error BOOLEAN DEFAULT false,
-          canonical_geo_id VARCHAR, wrong_row VARCHAR, wrong_answer VARCHAR);
+          registration_error BOOLEAN DEFAULT false, registration_conflict BOOLEAN DEFAULT false,
+          canonical_geo_id VARCHAR, wrong_row VARCHAR, wrong_answer VARCHAR, local_swap_id VARCHAR);
         CREATE TABLE split_cities (county_fips_2022 VARCHAR, total_is_off BOOLEAN)""")
     filed = pd.DataFrame(
         {"Year": 2024, "State_Abbr": "AL", "regist_tot": office["voters"]}
@@ -146,7 +148,7 @@ def with_counties(offices: list[dict]) -> duckdb.DuckDBPyConnection:
     """What the mail and the polling table share: the counties of these offices and the functions."""
     con = duckdb.connect(config={"threads": 1})
     con.execute("CREATE MACRO array_has_any(a, b) AS list_has_any(a, b)")
-    functions = """unless steady share proportion reported weight partly_reported few_answered too_few county_completeness code
+    functions = """unless steady share proportion reported weight partly_reported few_answered material_blank too_few county_completeness code
         provisional_outcomes impossible_mail counted_as_sent mail_rejections_unsure prior_weight adjusted_rate wilson_bound"""
     add_functions(con, *functions.split())
     add_counties(con, offices)
@@ -256,15 +258,14 @@ def test_mail_counts_that_contradict_each_other_give_no_rate_and_move_no_other_c
     [
         ("a few ballots counted twice, as in Oregon in 2022", 990, 19),
         ("rejected ballots left out of the returned ones, as in Vermont in 2024", 1000, 9),
+        ("all returned counted plus rejected, as in Hardee FL 2024", 979, 7),
     ],
 )
-def test_counts_that_are_under_1_percent_too_many_keep_their_rates(place, counted, rejected):
-    """Whichever count is wrong, the rate is within a percentage point. The lost ballots can't be added up."""
-    rates = mail_rates([*ORDINARY, (place, 2024, 1200, 1000, counted, rejected)])[place]
-    assert rates["eavs_mail_rejection_rate"] == rejected / 1000
-    assert rates["eavs_mail_return_rate"] == pytest.approx(1000 / 1200)
-    assert rates["eavs_mail_rejection_rate_adjusted"] is not None
-    assert rates["estimated_unreturned_plus_rejected_mail"] is None
+def test_counts_that_are_under_1_percent_too_many_have_no_mail_rates(place, counted, rejected):
+    """Strict mail conservation: counted + rejected > returned withholds all derived mail rates."""
+    returned = 979 if counted == 979 else 1000
+    rates = mail_rates([*ORDINARY, (place, 2024, 1200, returned, counted, rejected)])[place]
+    assert set(rates.values()) == {None}
 
 
 def test_an_office_whose_mail_counts_contradict_each_other_is_left_out_of_its_countys_rate():
@@ -385,7 +386,7 @@ def one_district(offices: list[dict]) -> duckdb.DuckDBPyConnection:
     con = district_tables()
     con.execute("""DROP VIEW county_rates; DROP TABLE county_totals; DROP TABLE jurisdictions;
         DELETE FROM county_districts""")
-    add_functions(con, "weight", "partly_reported")
+    add_functions(con, "weight", "partly_reported", "material_blank")
     add_counties(con, offices)
     con.execute("""
         INSERT INTO county_districts SELECT 119, '0101', "State_Abbr", county_fips_2022, 'block_vap_2020', 1.0, 100.0, false, false
@@ -477,7 +478,9 @@ def test_a_countys_share_leaves_out_a_towns_marked_answer():
     marked = one_district(offices)
     assert as_filed.sql(returned).fetchall() == traded.sql(returned).fetchall() == [(80, 300)]
     assert marked.sql(returned).fetchall() == [(80, 100)]
-    assert marked.sql(totals).fetchall() == as_filed.sql(totals).fetchall() == [(300, 80)]
+    assert as_filed.sql(totals).fetchall() == [(300, 80)]
+    # Town 2 has 900/9900 (9.1% > 1%) of voters, so marking its mail_ret withholds county mail_ret.
+    assert marked.sql(totals).fetchall() == [(300, None)]
     offices[1] |= {"wrong_answer": "^(mail_ret|mail_trans_tot)$"}
     both_marked = one_district(offices)
     assert both_marked.sql(returned).fetchall() == [(80, 100)]
@@ -508,8 +511,8 @@ def test_voters_per_poll_worker_leave_out_a_towns_marked_answer():
     assert results == [(2000, 2000, 2034, False), (2000, 1000, 10, True)]
 
 
-def test_a_states_turnout_leaves_out_an_offices_marked_ballots_and_its_total_keeps_them():
-    """Two New Mexico counties filed ballots in 2010 that don't fit the votes: turnout read 54.9%, not 53.3%."""
+def test_a_states_turnout_withholds_material_marked_ballots_and_keeps_immaterial_clean_sum():
+    """Material (>1%) marked ballots withhold state turnout total and rate; immaterial (<1%) exclude the bad office."""
     con = answer_tables(
         [
             {"place": "01001", "turnout_tot": 500, "regist_tot": 1000},
@@ -519,12 +522,12 @@ def test_a_states_turnout_leaves_out_an_offices_marked_ballots_and_its_total_kee
     state = "SELECT turnout_tot, regist_tot, round(turnout_rate, 4) FROM state_totals"
     con.execute("INSERT INTO state_rates VALUES (2022, 'AL', 2000, 0.5, 0.5, 1, 0.5, 1, 0.5)")
     marked = "2022, 'AL', NULL, '01003', '01003', 'row', 'size', 'blank', 'turnout_tot', NULL, 'X'"
-    for corrections, rate in (([], 595 / 1100), ([marked], 0.5)):
-        for row in corrections:
-            con.execute(f"INSERT INTO corrections VALUES ({row})")
-        for name in ("jurisdictions", "state_rows", "state_unmarked_rows", "state_totals"):
-            con.execute(f"CREATE OR REPLACE TABLE {name} AS {answer_sql(name)}")
-        assert con.execute(state).fetchone() == (595, 1100, round(rate, 4))
+    assert con.execute(state).fetchone() == (595, 1100, round(595 / 1100, 4))
+    con.execute(f"INSERT INTO corrections VALUES ({marked})")
+    for name in ("jurisdictions", "state_rows", "state_unmarked_rows", "state_totals"):
+        con.execute(f"CREATE OR REPLACE TABLE {name} AS {answer_sql(name)}")
+    # 95 / 595 = 16% > 1% -> withhold analytical total and derived turnout rate (never leak or publish partial sum).
+    assert con.execute(state).fetchone() == (None, 1100, None)
 
 
 def test_a_share_of_the_returned_ballots_needs_mail_counts_that_agree():
@@ -816,7 +819,7 @@ def test_mart3_drops_nonvoting_rate_above_removed_rate():
     con.execute(f"CREATE TABLE mart AS {sql_of('mart_3_list_maintenance_policy')}")
     assert con.sql(
         "SELECT eavs_remov_tot, eavs_remov_novote, eavs_purge_rate_tot, eavs_a12e_nonvoting_removal_rate FROM mart"
-    ).fetchall() == [(395.0, 310.0, pytest.approx(0.01), None)]
+    ).fetchall() == [(None, 310.0, pytest.approx(0.01), None)]
     contract = json.loads(
         (answers.HERE / "contracts" / "mart_3_list_maintenance_policy.json").read_text()
     )
@@ -834,18 +837,18 @@ def test_state_totals_turnout_rate_requires_80pct_paired_voters():
     """Row-marked ballots covering >20% of voters drop turnout_rate while keeping turnout_tot."""
     con = duckdb.connect(config={"threads": 1})
     con.execute("CREATE MACRO regexp_like(a, b) AS regexp_matches(a, b)")
-    add_functions(con, "unless", "share", "few_answered")
+    add_functions(con, "unless", "share", "few_answered", "material_blank")
     con.execute("""
         CREATE TABLE state_rows (
           "Year" BIGINT, "State_Abbr" VARCHAR, county_fips_2022 VARCHAR, voters DOUBLE,
           regist_tot DOUBLE, turnout_tot DOUBLE, regist_actv DOUBLE,
           filed_no_ballots BOOLEAN, filed_no_voters BOOLEAN, wrong_state VARCHAR,
-          drenovvpat_use DOUBLE, epb_use DOUBLE);
+          wrong_state_answer VARCHAR, drenovvpat_use DOUBLE, epb_use DOUBLE);
         INSERT INTO state_rows VALUES
-          (2024, 'TX', '48001', 790, 790, 474, 790, false, false, '^other$', 1, 1),
-          (2024, 'TX', '48003', 210, 210, 105, 210, false, false, '^other$', 1, 1),
-          (2022, 'TX', '48001', 800, 800, 480, 800, false, false, '^other$', 1, 1),
-          (2022, 'TX', '48003', 200, 200, 100, 200, false, false, '^other$', 1, 1);
+          (2024, 'TX', '48001', 790, 790, 474, 790, false, false, '^other$', NULL, 1, 1),
+          (2024, 'TX', '48003', 210, 210, 105, 210, false, false, '^other$', NULL, 1, 1),
+          (2022, 'TX', '48001', 800, 800, 480, 800, false, false, '^other$', NULL, 1, 1),
+          (2022, 'TX', '48003', 200, 200, 100, 200, false, false, '^other$', NULL, 1, 1);
         CREATE TABLE jurisdictions AS SELECT * FROM state_rows;
         CREATE TABLE state_unmarked_rows AS SELECT * FROM state_rows;
         UPDATE state_unmarked_rows SET turnout_tot = NULL

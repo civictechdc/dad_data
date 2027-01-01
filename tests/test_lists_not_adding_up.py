@@ -31,7 +31,7 @@ def _usable_table(
     office_code_expr: str = "'code ' || o",
     place_id_expr: str = "'place ' || o",
     place_name_expr: str = "'office ' || o",
-    years: tuple[int, int, int] = (2010, 2022, 2),
+    years: tuple[int, int, int] = (2006, 2022, 2),
     extra_sql: str = "",
 ) -> pa.Table:
     """Synthetic `usable_numbers` for twelve offices of one state with 10,000 voters, 1,000 new and 1,000 removed."""
@@ -41,24 +41,42 @@ def _usable_table(
     return con.sql(f"""
         WITH offices AS (
           SELECT * REPLACE ({changes}) FROM (
-            SELECT o, y, 10000.0 AS regist_tot, 1000.0 AS reg_valid, 1000.0 AS remov_tot, 400.0 AS remov_moved, 300.0 AS remov_death
+            SELECT o, y, 10000.0 AS regist_tot, 1000.0 AS reg_valid, 1000.0 AS remov_tot, 400.0 AS remov_moved, 300.0 AS remov_death, 6000.0 AS turnout_tot
             FROM range(1, 13) a(o), range({start}, {stop}, {step}) b(y)
           ) WHERE {where}
         ), base AS (
           SELECT o || '-' || y AS eavs_row_id, CAST(y AS BIGINT) AS "Year", 'AL' AS "State_Abbr",
             {office_code_expr} AS office_code, {place_name_expr} AS place_name, {place_id_expr} AS place_id,
             question, CAST(number AS DOUBLE) AS number
-          FROM (UNPIVOT offices ON regist_tot, reg_valid, remov_tot, remov_moved, remov_death INTO NAME question VALUE number)
+          FROM (UNPIVOT offices ON regist_tot, reg_valid, remov_tot, remov_moved, remov_death, turnout_tot INTO NAME question VALUE number)
         )
         SELECT * FROM base {union_extra}""").to_arrow_table()
 
 
-def _run_lists_duckdb(usable: pa.Table) -> list[dict]:
+def _empty_details() -> pa.Table:
+    return source("timeseries_details", [])
+
+
+def _empty_inconsistent() -> pa.Table:
+    return _empty(ints="Year", strs="level eavs_row_id place_id question")
+
+
+def _run_lists_duckdb(
+    usable: pa.Table,
+    *,
+    details: pa.Table | None = None,
+    inconsistent: pa.Table | None = None,
+) -> list[dict]:
     con = duckdb.connect(config={"threads": 1})
     con.execute("SET integer_division = true")  # as in DocSpec
     con.execute("CREATE MACRO regexp_like(a, b) AS regexp_matches(a, b)")
     add_functions(con, "with_commas")
     con.register("usable_numbers", usable)
+    con.register("timeseries_details", details if details is not None else _empty_details())
+    con.register(
+        "survey_inconsistent_numbers",
+        inconsistent if inconsistent is not None else _empty_inconsistent(),
+    )
     con.execute(f"CREATE TABLE survey_totals AS {duck_sql('survey_totals')}")
     return (
         con.sql(f"""
@@ -70,7 +88,13 @@ def _run_lists_duckdb(usable: pa.Table) -> list[dict]:
     )
 
 
-def _run_lists_docspec(tmp_path: Path, usable: pa.Table) -> list[dict]:
+def _run_lists_docspec(
+    tmp_path: Path,
+    usable: pa.Table,
+    *,
+    details: pa.Table | None = None,
+    inconsistent: pa.Table | None = None,
+) -> list[dict]:
     if shutil.which(answers.DOCSPEC) is None:
         pytest.skip("docspec binary not available")
     steps = [
@@ -79,7 +103,13 @@ def _run_lists_docspec(tmp_path: Path, usable: pa.Table) -> list[dict]:
     ]
     return _run_docspec(
         tmp_path,
-        {"usable_numbers": usable},
+        {
+            "usable_numbers": usable,
+            "timeseries_details": details if details is not None else _empty_details(),
+            "survey_inconsistent_numbers": (
+                inconsistent if inconsistent is not None else _empty_inconsistent()
+            ),
+        },
         steps,
         [("lists_not_adding_up", LIST_COLUMNS, ["eavs_row_id", "question"])],
     )["lists_not_adding_up"]
@@ -99,16 +129,17 @@ def test_the_number_that_breaks_the_sum_is_named_once() -> None:
         CASE WHEN o = 1 AND y = 2014 THEN 4000 ELSE remov_tot END AS remov_tot,
         CASE WHEN o = 2 AND y = 2016 THEN 9000 ELSE reg_valid END AS reg_valid,
         CASE WHEN o = 3 AND y = 2018 THEN 5000 ELSE regist_tot END AS regist_tot""")
-    fits = "In the typical office of its state, such a sum fits the list."
-    usually = "is the likely reason: for a list of this size, the office usually reports about"
     assert found == [
         (
             "1-2014",
             "remov_tot",
             4000,
             (
-                "By the office's own numbers, its list in 2014 should have 7,000 voters: 10,000 in 2012, plus 1,000 new ones, "
-                f"minus 4,000 taken off. It has 10,000, which is 3,000 more. {fits} The number taken off {usually} 1,000."
+                "The reported 2012 list (10,000), plus 1,000 new registrations, minus 4,000 removals gives 7,000, "
+                "compared with 10,000 reported in 2014 (a raw gap of +3,000, or 30% of the larger list, 10,000). "
+                "Across the state's offices in 2014, the typical raw gap is about 0%. "
+                "Substituting this office's typical midterm removals for a list of this size (about 1,000) "
+                "reduces the raw gap by at least half; one of these answers or a change in list accounting may explain the difference."
             ),
         ),
         (
@@ -116,8 +147,11 @@ def test_the_number_that_breaks_the_sum_is_named_once() -> None:
             "reg_valid",
             9000,
             (
-                "By the office's own numbers, its list in 2016 should have 18,000 voters: 10,000 in 2014, plus 9,000 new ones, "
-                f"minus 1,000 taken off. It has 10,000, which is 8,000 fewer. {fits} The number of new voters {usually} 1,000."
+                "The reported 2014 list (10,000), plus 9,000 new registrations, minus 1,000 removals gives 18,000, "
+                "compared with 10,000 reported in 2016 (a raw gap of -8,000, or 80% of the larger list, 10,000). "
+                "Across the state's offices in 2016, the typical raw gap is about 0%. "
+                "Substituting this office's typical presidential-cycle new registrations for a list of this size (about 1,000) "
+                "reduces the raw gap by at least half; one of these answers or a change in list accounting may explain the difference."
             ),
         ),
         # The sums of 2018 and of 2020 both fail, because of one list.
@@ -126,9 +160,11 @@ def test_the_number_that_breaks_the_sum_is_named_once() -> None:
             "regist_tot",
             5000,
             (
-                "By the office's own numbers, its list in 2018 should have 10,000 voters: 10,000 in 2016, plus 1,000 new ones, "
-                f"minus 1,000 taken off. It has 5,000, which is 5,000 fewer. {fits} "
-                "Its list in 2018 is the likely reason: the office gave 10,000 in 2016 and 10,000 in 2020."
+                "The reported 2016 list (10,000), plus 1,000 new registrations, minus 1,000 removals gives 10,000, "
+                "compared with 5,000 reported in 2018 (a raw gap of -5,000, or 50% of the larger list, 10,000). "
+                "Across the state's offices in 2018, the typical raw gap is about 0%. "
+                "Compared with neighboring lists (10,000 in 2016 and 10,000 in 2020), substituting the neighboring count "
+                "for the 2018 list reduces the raw gap by at least half; one of these answers or a change in list accounting may explain the difference."
             ),
         ),
     ]
@@ -144,29 +180,37 @@ def test_a_part_that_makes_the_total_odd_is_named_too() -> None:
         # Not its deaths: they are compared with the deaths in the county.
         ("2-2014", "remov_tot", 4000),
     ]
-    whole = "This alone is above the 1,000 that the office usually reports for all voters taken off the list. "
+    whole = "This component alone exceeds the 1,000 that the office typically reports in similar cycles for all voters taken off the list. "
     assert found[0][3] == whole + found[1][3]
 
 
 def test_an_odd_list_in_the_newest_survey_does_not_hide_behind_the_one_before() -> None:
+    # Turnout (6,000) > reported regist_tot (5,000) corroborates the endpoint drop.
     found = named("CASE WHEN o = 3 AND y = 2020 THEN 5000 ELSE regist_tot END AS regist_tot")
     assert [row[:3] for row in found] == [("3-2020", "regist_tot", 5000)]
-    assert found[0][3].endswith("the office gave 10,000 in 2018 and 10,000 in 2016.")
+    assert "Compared with neighboring lists (10,000 in 2018 and 10,000 in 2016)" in found[0][3]
 
 
 def test_an_office_is_compared_with_its_state() -> None:
     # Everyone's list is off by the same share, because the state counts people who move within it on one side only.
     assert named("3000 AS remov_tot") == []
-    found = named("CASE WHEN o = 1 AND y = 2014 THEN 800 ELSE 3000 END AS remov_tot")
-    assert [row[:3] for row in found] == [("1-2014", "remov_tot", 800)]
-    assert "the list is about 20% larger than such a sum." in found[0][3]
+    # In a +20% typical-gap state, an office whose removals drop from 3,000 to 800 has raw gap -2%,
+    # which substituting typical 3,000 would WORSEN to +20% (Morgan IN bug) -> must NOT attribute!
+    assert named("CASE WHEN o = 1 AND y = 2014 THEN 800 ELSE 3000 END AS remov_tot") == []
+    # Conversely, when removals spike to 6,000 (+50% raw gap in a +20% state), substituting 3,000 cuts the
+    # raw gap from 50% to 20% (<= 50% of raw gap) AND cuts the peer-adjusted off from 30% to 0%.
+    found = named("CASE WHEN o = 1 AND y = 2014 THEN 6000 ELSE 3000 END AS remov_tot")
+    assert [row[:3] for row in found] == [("1-2014", "remov_tot", 6000)]
+    assert "the typical raw gap is about 20% above the accounting sum." in found[0][3]
 
 
 def test_what_cannot_be_told_is_not_named() -> None:
     wrong = "CASE WHEN o = 1 AND y = 2014 THEN 4000 ELSE remov_tot END AS remov_tot"
     assert named(wrong, "o <= 9") == [], "too few offices to know what is usual in the state"
     only_two = "CASE WHEN o = 3 AND y = 2012 THEN 5000 ELSE regist_tot END AS regist_tot"
-    assert named(only_two, "y <= 2012") == [], "either of two lists can be the odd one"
+    assert named(only_two, "y <= 2012", years=(2010, 2022, 2)) == [], (
+        "either of two lists can be the odd one"
+    )
 
 
 def test_permanent_step_change_and_ambiguous_two_candidate_tie_emit_nothing() -> None:
@@ -177,25 +221,27 @@ def test_permanent_step_change_and_ambiguous_two_candidate_tie_emit_nothing() ->
         CASE WHEN o = 1 AND y <= 2014 THEN 2000 ELSE 1000 END AS remov_tot""")
     assert step_change == []
 
-    # Exact two-candidate tie: both reg_valid (+4,000 vs usual 5,500) and remov_tot (-4,000 vs usual 5,500)
-    # clear < 0.5 * abs(off) equally (3/11 < 3.5/11), so neither is arbitrarily picked via CASE order.
+    # Exact two-candidate tie: with least(voters, voters_before) = 10,000, usual is 5,000 for both
+    # reg_valid and remov_tot. Shifting reg_valid (+4,000 -> 9,000) and remov_tot (-4,000 -> 1,000)
+    # creates gap = -7,000/11,000, and each substitution leaves 3,000/11,000 < 3,500/11,000 equally.
     tied = named("""
         CASE WHEN o = 1 AND y = 2014 THEN 11000 ELSE 10000 END AS regist_tot,
-        CASE WHEN o = 1 AND y = 2014 THEN 9500 ELSE 5000 END AS reg_valid,
-        CASE WHEN o = 1 AND y = 2014 THEN 1500 ELSE 5000 END AS remov_tot""")
+        CASE WHEN o = 1 AND y = 2014 THEN 9000 ELSE 5000 END AS reg_valid,
+        CASE WHEN o = 1 AND y = 2014 THEN 1000 ELSE 5000 END AS remov_tot""")
     assert tied == []
 
     # Non-tautological positive control: if only reg_valid shifts, it is unambiguously named.
     unambiguous = named("""
         CASE WHEN o = 1 AND y = 2014 THEN 11000 ELSE 10000 END AS regist_tot,
         CASE WHEN o = 1 AND y = 2014 THEN 9500 ELSE 5000 END AS reg_valid,
-        CASE WHEN o = 1 AND y = 2014 THEN 5500 ELSE 5000 END AS remov_tot""")
+        CASE WHEN o = 1 AND y = 2014 THEN 5000 ELSE 5000 END AS remov_tot""")
     assert [row[:3] for row in unambiguous] == [("1-2014", "reg_valid", 9500)]
 
 
 def test_year_before_attribution_preserves_prior_place_id_and_place_name() -> None:
     usable = _usable_table(
         "CASE WHEN o = 3 AND y = 2010 THEN 5000 ELSE regist_tot END AS regist_tot",
+        years=(2010, 2022, 2),
         place_id_expr="CASE WHEN o = 3 AND y = 2010 THEN 'old-place-3' ELSE 'new-place-' || o END",
         place_name_expr="CASE WHEN o = 3 AND y = 2010 THEN 'Old Office 3' ELSE 'New Office ' || o END",
     )
@@ -209,9 +255,7 @@ def test_year_before_attribution_preserves_prior_place_id_and_place_name() -> No
         5000.0,
     )
     assert (row["place_id"], row["place_name"]) == ("old-place-3", "Old Office 3")
-    assert row["evidence"].endswith(
-        "Its list in 2010 is the likely reason: the office gave 10,000 in 2012 and 10,000 in 2014."
-    )
+    assert "Compared with neighboring lists (10,000 in 2012 and 10,000 in 2014)" in row["evidence"]
 
 
 def test_duplicate_office_year_and_na_office_code_are_excluded() -> None:
@@ -248,17 +292,14 @@ def test_negative_expected_and_voters_equal_expected_prose() -> None:
     # Negative expected: 10,000 + 1,000 - 22,482 = -11,482 must format with a comma.
     neg = named("CASE WHEN o = 1 AND y = 2014 THEN 22482 ELSE remov_tot END AS remov_tot")
     assert [row[:3] for row in neg] == [("1-2014", "remov_tot", 22482)]
-    assert "should have -11,482 voters:" in neg[0][3]
+    assert "gives -11,482, compared with 10,000 reported in 2014" in neg[0][3]
     assert "-11482" not in neg[0][3]
-    assert "It has 10,000, which is 21,482 more." in neg[0][3]
+    assert "(a raw gap of +21,482, or 215% of the larger list, 10,000)." in neg[0][3]
 
-    # Exact match in a skewed state (+20% typical gap): never emit "0 fewer" or "0 more".
+    # Exact match in a skewed state (+20% typical gap): raw gap is 0%, so substituting typical removals
+    # would WORSEN the raw gap (0% -> 20%) and must NOT emit an attribution.
     matched = named("CASE WHEN o = 1 AND y = 2014 THEN 1000 ELSE 3000 END AS remov_tot")
-    assert [row[:3] for row in matched] == [("1-2014", "remov_tot", 1000)]
-    assert "It has 10,000, matching that sum." in matched[0][3]
-    assert "0 fewer" not in matched[0][3]
-    assert "0 more" not in matched[0][3]
-    assert "the list is about 20% larger than such a sum." in matched[0][3]
+    assert matched == []
 
 
 def test_non_consecutive_years_and_hiatus_bounds() -> None:
@@ -284,23 +325,23 @@ def test_non_consecutive_years_and_hiatus_bounds() -> None:
         years=(2010, 2022, 2),
     )
     assert [row[:3] for row in one_skip] == [("3-2020", "regist_tot", 5000)]
-    assert one_skip[0][3].endswith("the office gave 10,000 in 2018 and 10,000 in 2014.")
+    assert "Compared with neighboring lists (10,000 in 2018 and 10,000 in 2014)" in one_skip[0][3]
 
 
 def test_size_floor_catches_latest_cycle_collapse_and_usual_requires_two_other_years() -> None:
     # Latest-cycle regist_tot collapse below 1,000 (10,000 -> 500) is caught via c.size >= 1000.
     collapsed = named("CASE WHEN o = 3 AND y = 2020 THEN 500 ELSE regist_tot END AS regist_tot")
     assert [row[:3] for row in collapsed] == [("3-2020", "regist_tot", 500)]
-    assert "It has 500, which is 9,500 fewer." in collapsed[0][3]
+    assert "compared with 500 reported in 2020 (a raw gap of -9,500" in collapsed[0][3]
 
-    # Fewer than 2 other years with remov_tot must NOT claim "usually reports".
+    # Fewer than 2 other same-kind (midterm) years with remov_tot must NOT attribute.
     one_other_year = named(
-        "CASE WHEN o = 1 AND y = 2014 THEN 4000 WHEN o = 1 AND y = 2010 THEN NULL ELSE remov_tot END AS remov_tot",
+        "CASE WHEN o = 1 AND y = 2014 THEN 4000 WHEN o = 1 AND y = 2006 THEN NULL ELSE remov_tot END AS remov_tot",
         where="y <= 2014",
     )
     assert one_other_year == []
 
-    # Positive control: with 2 other years of remov_tot (2010 and 2012), 2014 IS caught.
+    # Positive control: with 2 other same-kind midterm years (2006 and 2010), 2014 IS caught.
     two_other_years = named(
         "CASE WHEN o = 1 AND y = 2014 THEN 4000 ELSE remov_tot END AS remov_tot",
         where="y <= 2014",
@@ -318,6 +359,8 @@ def test_docspec_datafusion_parity_for_lists_not_adding_up(tmp_path: Path) -> No
              WHEN o = 4 AND y = 2020 THEN 500
              WHEN o = 5 AND y <= 2014 THEN 20000
              ELSE regist_tot END AS regist_tot""",
+        years=(2006, 2022, 2),
+        where="o <> 3 OR y >= 2010",
         place_id_expr="CASE WHEN o = 3 AND y = 2010 THEN 'old-3' ELSE 'place-' || o END",
         place_name_expr="CASE WHEN o = 3 AND y = 2010 THEN 'Old County 3' ELSE 'County ' || o END",
     )
@@ -334,16 +377,16 @@ def test_docspec_datafusion_parity_for_lists_not_adding_up(tmp_path: Path) -> No
         ("3-2010", "regist_tot", 2010, "old-3", "Old County 3", 5000.0),
         ("4-2020", "regist_tot", 2020, "place-4", "County 4", 500.0),
     ]
-    assert "should have -11,482 voters:" in docspec_rows[1]["evidence"]
+    assert "gives -11,482, compared with 10,000 reported in 2014" in docspec_rows[1]["evidence"]
 
-    # Also verify the voters == expected branch in DocSpec DataFusion on a skewed state.
+    # Also verify skewed-state DocSpec DataFusion parity (worsening substitution blocked; spike caught).
     skewed_dir = tmp_path / "skewed"
     skewed_dir.mkdir()
-    skewed = _usable_table("CASE WHEN o = 1 AND y = 2014 THEN 1000 ELSE 3000 END AS remov_tot")
+    skewed = _usable_table("CASE WHEN o = 1 AND y = 2014 THEN 6000 ELSE 3000 END AS remov_tot")
     skewed_docspec = _run_lists_docspec(skewed_dir, skewed)
     assert skewed_docspec == _run_lists_duckdb(skewed)
     assert len(skewed_docspec) == 1
-    assert "It has 10,000, matching that sum." in skewed_docspec[0]["evidence"]
+    assert "typical raw gap is about 20% above the accounting sum." in skewed_docspec[0]["evidence"]
 
 
 @pytest.mark.parametrize("engine", ["duckdb", "docspec"])
@@ -359,7 +402,7 @@ def test_end_to_end_survey_unusual_numbers_integration(tmp_path: Path, engine: s
     ts_rows = []
     geo_ids = []
     for o in range(1, 13):
-        for y in range(2010, 2022, 2):
+        for y in range(2006, 2022, 2):
             regist_tot = 5000.0 if (o, y) == (3, 2014) else 10000.0
             reg_valid = 9000.0 if (o, y) == (2, 2016) else 1000.0
             remov_tot = 4000.0 if (o, y) in ((1, 2014), (4, 2014)) else 1000.0
@@ -397,6 +440,9 @@ def test_end_to_end_survey_unusual_numbers_integration(tmp_path: Path, engine: s
         ),
         "jurisdictions": jurisdictions,
         "county_deaths": _empty(ints="Year", floats="deaths", strs="county_fips"),
+        "bridge_county_2020_2022": _empty(
+            strs="county_fips_2020 county_fips_2022", floats="voter_share_of_2020_county"
+        ),
         "state_mail_ballots": _empty(
             ints="Year",
             floats=(
@@ -500,7 +546,7 @@ def test_end_to_end_survey_unusual_numbers_integration(tmp_path: Path, engine: s
             "01001",
             "Office 1",
             3400.0,
-            "contradicted_by_own_answers",
+            "list_does_not_balance",
             "tier_2a_single_source_outlier",
             "eavs_internal_ratio",
             "E5",
@@ -511,7 +557,7 @@ def test_end_to_end_survey_unusual_numbers_integration(tmp_path: Path, engine: s
             "01001",
             "Office 1",
             4000.0,
-            "contradicted_by_own_answers",
+            "list_does_not_balance",
             "tier_2a_single_source_outlier",
             "eavs_internal_ratio",
             "E5",
@@ -587,11 +633,14 @@ def test_external_neighbor_rejects_drifting_step_changes_and_catches_drifting_co
     assert [row[:3] for row in spike] == [("3-2020", "regist_tot", 50000)]
 
     # Genuine earliest-cycle 50% collapse with 1-voter later decline.
-    earliest = named("""
+    earliest = named(
+        """
         CASE WHEN o = 3 AND y = 2010 THEN 5000
              WHEN o = 3 AND y = 2012 THEN 10000
              WHEN o = 3 AND y = 2014 THEN 9999
-             ELSE 10000 END AS regist_tot""")
+             ELSE 10000 END AS regist_tot""",
+        years=(2010, 2022, 2),
+    )
     assert [row[:3] for row in earliest] == [("3-2010", "regist_tot", 5000)]
 
     # Genuine interior 50% collapse with mild outer drift (9,800 -> 10,000 -> 5,000 -> 10,200 -> 10,100).

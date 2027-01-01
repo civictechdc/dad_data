@@ -25,13 +25,52 @@ WITH dropped AS (
          CASE WHEN sum(weight(regist_tot_filed)) > 0
               THEN coalesce(sum(weight(regist_tot_filed)) FILTER (WHERE registration_error), 0.0) / sum(weight(regist_tot_filed))
               ELSE CAST(count(*) FILTER (WHERE registration_error) AS DOUBLE) / count(*) END AS excluded_share,
-         make_array({each number in timeseries: CASE WHEN partly_reported(count($c), count(*)) OR bool_or(o.county_fips_2022 IS NOT NULL) THEN '$c' END}) AS partly,
-         -- Rejected provisional ballots and the ones they are a share of, from the same offices. An office that gave
-         -- only its rejected ballots is in the county's total of those, and in neither of these.
-         unless(few_answered(sum(voters) FILTER (WHERE prov_outcomes IS NOT NULL), sum(voters)), sum(prov_outcomes)) AS prov_outcomes,
-         unless(few_answered(sum(voters) FILTER (WHERE prov_outcomes IS NOT NULL), sum(voters)), sum(prov_rej) FILTER (WHERE prov_outcomes IS NOT NULL)) AS prov_outcomes_rejected,
-         {each number in timeseries: unless(few_answered(sum(voters) FILTER (WHERE $c IS NOT NULL), sum(voters)), sum($c)) AS eavs_$c}
-  FROM (SELECT *, provisional_outcomes(prov_tot, prov_countfull, prov_countpart, prov_rej, prov_oth) AS prov_outcomes FROM county_rows) r
+         make_array({each number in timeseries: CASE WHEN partly_reported(count($c) FILTER (WHERE regexp_like('$c', wrong_answer) IS NOT TRUE), count(*)) OR bool_or(o.county_fips_2022 IS NOT NULL) THEN '$c' END}) AS partly,
+         -- Rejected provisional ballots and the ones they are a share of, from the same clean offices.
+         -- Exempts verified intra-county row swaps (`local_swaps`); withholds if missing/blanked offices are material.
+         unless(
+           few_answered(sum(voters) FILTER (WHERE prov_outcomes IS NOT NULL), sum(voters))
+           OR material_blank(
+                sum(raw_prov_outcomes) FILTER (WHERE prov_blanked AND raw_prov_outcomes IS NOT NULL),
+                sum(raw_prov_outcomes),
+                sum(voters) FILTER (WHERE prov_blanked AND raw_prov_outcomes IS NOT NULL),
+                sum(voters)),
+           sum(prov_outcomes)
+         ) AS prov_outcomes,
+         unless(
+           few_answered(sum(voters) FILTER (WHERE prov_outcomes IS NOT NULL), sum(voters))
+           OR material_blank(
+                sum(raw_prov_outcomes) FILTER (WHERE prov_blanked AND raw_prov_outcomes IS NOT NULL),
+                sum(raw_prov_outcomes),
+                sum(voters) FILTER (WHERE prov_blanked AND raw_prov_outcomes IS NOT NULL),
+                sum(voters)),
+           sum(clean_prov_rej) FILTER (WHERE prov_outcomes IS NOT NULL)
+         ) AS prov_outcomes_rejected,
+         {each number in timeseries: unless(
+           few_answered(sum(voters) FILTER (WHERE regexp_like('$c', wrong_answer) IS NOT TRUE AND $c IS NOT NULL), sum(voters))
+           OR material_blank(
+                sum($c) FILTER (WHERE regexp_like('$c', wrong_answer) AND $c IS NOT NULL),
+                sum($c),
+                sum(voters) FILTER (WHERE regexp_like('$c', wrong_answer) AND $c IS NOT NULL),
+                sum(voters)),
+           sum($c) FILTER (WHERE regexp_like('$c', wrong_answer) IS NOT TRUE)
+         ) AS eavs_$c}
+  FROM (
+    SELECT *,
+           provisional_outcomes(
+             unless(regexp_like('prov_tot', wrong_answer), prov_tot),
+             unless(regexp_like('prov_countfull', wrong_answer), prov_countfull),
+             unless(regexp_like('prov_countpart', wrong_answer), prov_countpart),
+             unless(regexp_like('prov_rej', wrong_answer), prov_rej),
+             unless(regexp_like('prov_oth', wrong_answer), prov_oth)
+           ) AS prov_outcomes,
+           provisional_outcomes(prov_tot, prov_countfull, prov_countpart, prov_rej, prov_oth) AS raw_prov_outcomes,
+           unless(regexp_like('prov_rej', wrong_answer), prov_rej) AS clean_prov_rej,
+           (regexp_like('prov_tot', wrong_answer) OR regexp_like('prov_countfull', wrong_answer)
+            OR regexp_like('prov_countpart', wrong_answer) OR regexp_like('prov_rej', wrong_answer)
+            OR regexp_like('prov_oth', wrong_answer)) IS TRUE AS prov_blanked
+    FROM county_rows
+  ) r
   LEFT JOIN (SELECT DISTINCT county_fips_2022 FROM split_cities WHERE total_is_off) o ON o.county_fips_2022 = r.county_fips_2022
   GROUP BY "Year", "State_Abbr", r.county_fips_2022
 )

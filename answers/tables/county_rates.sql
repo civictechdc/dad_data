@@ -9,12 +9,12 @@ WITH checked AS (
          (part IS NULL) <> (whole IS NULL) OR part IS NULL AND has_wrong_answer AS left_out
   FROM county_rate_rows
 ), added AS (
-  SELECT "Year", "State_Abbr", county_fips_2022, topic, rate, is_ratio, count(*) AS offices,
+  SELECT "Year", "State_Abbr", county_fips_2022, topic, rate, is_ratio, sum(unit_offices) AS offices,
          sum(part) FILTER (WHERE usable) AS part, sum(whole) FILTER (WHERE usable) AS whole,
          bool_or(usable) AS any_usable, bool_or(impossible) AS any_impossible, bool_or(left_out) AS any_left_out,
          bool_or(is_unsure) AS has_unsure_office,
          CASE WHEN sum(weight(voters)) > 0 THEN sum(weight(voters)) FILTER (WHERE impossible) / sum(weight(voters))
-              ELSE CAST(count(*) FILTER (WHERE impossible) AS DOUBLE) / count(*) END AS impossible_share,
+              ELSE CAST(sum(unit_offices) FILTER (WHERE impossible) AS DOUBLE) / sum(unit_offices) END AS impossible_share,
          few_answered(sum(weight(voters)) FILTER (WHERE part IS NOT NULL AND whole IS NOT NULL), sum(weight(voters))) AS too_few
   FROM checked
   GROUP BY "Year", "State_Abbr", county_fips_2022, topic, rate, is_ratio

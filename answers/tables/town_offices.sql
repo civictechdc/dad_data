@@ -1,9 +1,12 @@
 -- One row per town or city office and year, with its survey totals. An office listed twice in a
 -- year, once without its numbers, is counted once.
 WITH rows AS (
-  SELECT j.*, code(j.geo_resolution) AS resolution,
+  SELECT j.* REPLACE (
+           unless(j.registration_conflict, j.regist_tot) AS regist_tot,
+           unless(j.registration_conflict, j.regist_actv) AS regist_actv),
+         code(j.geo_resolution) AS resolution,
          row_number() OVER (PARTITION BY j."Year", j."State_Abbr", j.canonical_geo_id
-                            ORDER BY reported(j.regist_tot) IS NULL, j.eavs_row_id) AS choice
+                            ORDER BY reported(unless(j.registration_conflict, j.regist_tot)) IS NULL, j.eavs_row_id) AS choice
   FROM jurisdictions j
   WHERE code(j.geo_resolution) IN ('municipality_single_county', 'multi_county', 'municipal_board')
     AND j.canonical_geo_id IS NOT NULL

@@ -28,17 +28,20 @@ WITH wisconsin AS (
   FROM ut_mail
   UNION ALL SELECT 'or_multnomah', 'or_multnomah_returns', "Year", county_fips_2022, NULL, NULL, returned, NULL, NULL, NULL FROM or_mail
   UNION ALL
-  -- North Carolina's ballots from voters in the country and abroad, as the status funnel shows them. Small groups are hidden
-  -- there already, so a sum of what is left gives nothing away. Where either part is hidden, so is the county's number.
-  SELECT 'nc_absentee', 'mail_incl_uocava', "Year", county_fips_2022, election_id,
-         CASE WHEN count(mailed) = count(*) THEN sum(mailed) END, CASE WHEN count(returned) = count(*) THEN sum(returned) END,
-         CASE WHEN count(counted) = count(*) THEN sum(counted) END, CASE WHEN count(rejected) = count(*) THEN sum(rejected) END,
-         CASE WHEN count(cured) = count(*) THEN sum(cured) END
+  -- North Carolina's domestic mail ballots, aligned with EAVS Section C (excluding UOCAVA).
+  -- Small groups are hidden in mail_ballot_totals already; keep the cross-channel count(*) = count(col) guard
+  -- so hiding either channel still hides the county's number here.
+  SELECT 'nc_absentee', 'domestic_mail', "Year", county_fips_2022, election_id,
+         CASE WHEN count(mailed) = count(*) THEN sum(mailed) FILTER (WHERE mail_channel = 'domestic_mail') END,
+         CASE WHEN count(returned) = count(*) THEN sum(returned) FILTER (WHERE mail_channel = 'domestic_mail') END,
+         CASE WHEN count(counted) = count(*) THEN sum(counted) FILTER (WHERE mail_channel = 'domestic_mail') END,
+         CASE WHEN count(rejected) = count(*) THEN sum(rejected) FILTER (WHERE mail_channel = 'domestic_mail') END,
+         CASE WHEN count(cured) = count(*) THEN sum(cured) FILTER (WHERE mail_channel = 'domestic_mail') END
   FROM mail_ballot_totals
   WHERE "State_Abbr" = 'NC'
     AND ends_with(lower(coalesce(election_id, '')), '_general')
   GROUP BY "Year", county_fips_2022, election_id
-  UNION ALL SELECT 'ga_absentee', 'ga_absentee_summary', "Year", county_fips_2022, NULL,
+  UNION ALL SELECT 'ga_absentee', 'ga_absentee_domestic', "Year", county_fips_2022, NULL,
          CASE WHEN NOT (upper(coalesce(ballot_status, '')) = ''
                         AND regexp_like(upper(coalesce(status_reason, '')), 'APPLICATION REJECTED|CURE PENDING'))
               THEN coalesce(voter_count, 0.0) ELSE 0.0 END, NULL,
@@ -46,7 +49,7 @@ WITH wisconsin AS (
          CASE WHEN regexp_like(upper(ballot_status), 'REJECT|^R$') THEN coalesce(voter_count, 0.0) ELSE 0.0 END, NULL
   FROM georgia_mail_ballots
   WHERE county_fips_2022 IS NOT NULL
-    AND upper(ballot_style) IN ('ABSENTEE BY MAIL', 'ELECTRONIC BALLOT DELIVERY')
+    AND upper(ballot_style) = 'ABSENTEE BY MAIL'
   UNION ALL SELECT 'oh_absentee', 'oh_absentee_summary', "Year", county_fips_2022, NULL,
          CAST(is_sent AS INT) * ballots, CAST(is_returned AS INT) * ballots, NULL, NULL, NULL
   FROM oh_mail
@@ -97,7 +100,7 @@ WITH wisconsin AS (
          sum(rejected) AS rejected, sum(cured) AS cured
   FROM ranked r
   LEFT JOIN sensitive_counties s ON s."Year" = r."Year" AND s.county_fips_2022 = r.county_fips_2022 AND s.source = r.source
-  WHERE kind = best
+  WHERE kind = best AND kind IN (1, 2)
   GROUP BY r."Year", r.county_fips_2022, r.source, r.channel, s.source
 ), sensitive AS (
   SELECT *, hidden_county OR (source = 'pa_dos_mail' AND hidden_status) AS hide

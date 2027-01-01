@@ -104,7 +104,9 @@ WITH worker_ratios AS (
          coalesce(greatest(turnout_mail, turnout_ed, turnout_ev, turnout_allmail), 0) <= 0 AS no_kinds
   FROM asked
 ), sized AS (
-  SELECT *, CASE WHEN registration_conflict THEN turnout_tot ELSE coalesce(regist_tot, regist_actv, turnout_tot) END AS own_voters,
+  SELECT *,
+         CASE WHEN registration_conflict THEN unless(turnout_tot < 0, turnout_tot)
+              ELSE coalesce(unless(regist_tot < 0, regist_tot), unless(regist_actv < 0, regist_actv), unless(turnout_tot < 0, turnout_tot)) END AS own_voters,
          regexp_replace("Jurisdiction_Name", '^(TOWN|VILLAGE|CITY) OF ', '') AS bare_name
   FROM answered
 ), weighed AS (
@@ -119,15 +121,35 @@ WITH worker_ratios AS (
 ), wrong AS (
   -- `regist_*;turnout_tot` becomes a pattern for every name that starts with regist_, and for turnout_tot.
   SELECT *, '^(' || replace(replace(columns, '*', '.*'), ';', '|') || ')$' AS names FROM corrections WHERE action = 'blank'
+), bridge_counties AS (
+  SELECT canonical_geo_id, min(county_fips_2022) AS county_fips_2022
+  FROM eavs_geo_bridge
+  WHERE canonical_geo_id IS NOT NULL AND county_fips_2022 IS NOT NULL
+  GROUP BY canonical_geo_id
+  HAVING count(DISTINCT county_fips_2022) = 1
 ), local_swaps AS (
-  -- Two or more towns in the same county whose rows traded numbers still add up for that county.
+  -- Two or more towns in the same 2022 county/Planning Region whose rows traded numbers still add up for that county.
+  -- Never use substr(canonical_geo_id, 1, 5): legacy CT counties split across 2022 Planning Regions.
+  SELECT w."Year", w."State_Abbr", w.erratum_id
+  FROM wrong w
+  LEFT JOIN placed p
+    ON p."Year" IS NOT DISTINCT FROM w."Year" AND p."State_Abbr" IS NOT DISTINCT FROM w."State_Abbr"
+   AND p."FIPSCode" IS NOT DISTINCT FROM w."FIPSCode" AND p."Jurisdiction_Name" IS NOT DISTINCT FROM w."Jurisdiction_Name"
+  LEFT JOIN bridge_counties b ON b.canonical_geo_id = w.canonical_geo_id
+  WHERE w.erratum_id IS NOT NULL
+  GROUP BY w."Year", w."State_Abbr", w.erratum_id
+  HAVING bool_and(coalesce(w.cause = 'rows' AND w.level = 'row' AND length(w.canonical_geo_id) = 10
+                           AND coalesce(p.county_fips_2022, b.county_fips_2022) IS NOT NULL, false))
+     AND count(DISTINCT w.canonical_geo_id) >= 2
+     AND count(DISTINCT coalesce(p.county_fips_2022, b.county_fips_2022)) = 1
+), state_swaps AS (
+  -- Two or more offices in the same state whose rows traded numbers still add up for the state.
   SELECT "Year", "State_Abbr", erratum_id
   FROM wrong
   WHERE erratum_id IS NOT NULL
   GROUP BY "Year", "State_Abbr", erratum_id
-  HAVING bool_and(coalesce(cause = 'rows' AND level = 'row' AND length(canonical_geo_id) = 10, false))
+  HAVING bool_and(coalesce(cause = 'rows' AND level = 'row', false))
      AND count(DISTINCT canonical_geo_id) >= 2
-     AND count(DISTINCT substr(canonical_geo_id, 1, 5)) = 1
 ), official AS (
   -- The state's own count, to use in place of the survey's.
   SELECT "Year", "State_Abbr", "FIPSCode", "Jurisdiction_Name",
@@ -135,13 +157,17 @@ WITH worker_ratios AS (
          max(correct_value) FILTER (WHERE columns = 'mail_rej_tot') AS mail_rej_tot
   FROM corrections WHERE action = 'set' AND level = 'row' GROUP BY "Year", "State_Abbr", "FIPSCode", "Jurisdiction_Name"
 ), wrong_rows AS (
-  -- `answers` leaves out numbers that only traded rows within one county. Single-row copies, old-year rows,
-  -- and cross-county shifts stay marked; where they belong to another county, `wrong_counties` has them too.
+  -- `answers` leaves out numbers that only traded rows within one 2022 county; `state_answers` leaves out
+  -- numbers that only traded rows within one state. Single-row copies, old-year rows, and other marks stay marked.
   SELECT w."Year", w."State_Abbr", w."FIPSCode", w."Jurisdiction_Name", string_agg(w.names, '|') AS names,
-         string_agg(w.names, '|') FILTER (WHERE ls.erratum_id IS NULL) AS answers
+         string_agg(w.names, '|') FILTER (WHERE ls.erratum_id IS NULL) AS answers,
+         string_agg(w.names, '|') FILTER (WHERE ss.erratum_id IS NULL) AS state_answers,
+         min(ls.erratum_id) AS local_swap_id
   FROM wrong w
   LEFT JOIN local_swaps ls
     ON ls."Year" = w."Year" AND ls."State_Abbr" = w."State_Abbr" AND ls.erratum_id = w.erratum_id
+  LEFT JOIN state_swaps ss
+    ON ss."Year" = w."Year" AND ss."State_Abbr" = w."State_Abbr" AND ss.erratum_id = w.erratum_id
   WHERE w.level = 'row'
   GROUP BY w."Year", w."State_Abbr", w."FIPSCode", w."Jurisdiction_Name"
 ), wrong_counties AS (
@@ -159,7 +185,8 @@ SELECT p.* EXCEPT (no_kinds)
                   unless(ballots_unanswered AND no_kinds, turnout_ed) AS turnout_ed,
                   unless(ballots_unanswered AND no_kinds, turnout_ev) AS turnout_ev,
                   unless(ballots_unanswered AND no_kinds, turnout_allmail) AS turnout_allmail),
-       r.names AS wrong_row, r.answers AS wrong_answer, c.names AS wrong_county, s.names AS wrong_state
+       r.names AS wrong_row, r.answers AS wrong_answer, r.state_answers AS wrong_state_answer,
+       r.local_swap_id, c.names AS wrong_county, s.names AS wrong_state
 FROM weighed p
 LEFT JOIN wrong_rows r
   ON r."Year" IS NOT DISTINCT FROM p."Year" AND r."State_Abbr" IS NOT DISTINCT FROM p."State_Abbr"

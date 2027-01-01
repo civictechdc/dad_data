@@ -100,10 +100,17 @@ WITH rates AS (
            AS score_error,
          excluded_share > 0 OR rate_is_partial IS TRUE OR array_has_any(partly, make_array(
            'regist_tot', 'regist_actv', 'regist_inctv', 'remov_tot', 'remov_moved', 'remov_death', 'remov_convic',
-           'remov_novote', 'confnotc_tot', 'confnotc_udeliv', 'confnotc_unret', 'confnotc_nochange', 'confnotc_update')) AS is_partly
+           'remov_novote', 'confnotc_tot', 'confnotc_udeliv', 'confnotc_unret', 'confnotc_nochange', 'confnotc_update')) AS is_partly,
+         (coalesce(eavs_confnotc_unret, 0.0) + coalesce(eavs_confnotc_udeliv, 0.0) + coalesce(eavs_confnotc_nochange, 0.0)
+          + CASE WHEN "Year" >= 2024 THEN coalesce(eavs_confnotc_update, 0.0) ELSE 0.0 END
+          + coalesce(eavs_confnotc_invalid, 0.0) > eavs_confnotc_tot) IS TRUE
+           OR (coalesce(eavs_confnotc_unreturned_share, 0.0) + coalesce(eavs_confnotc_undeliverable_share, 0.0)
+               + coalesce(eavs_confnotc_nochange_share, 0.0) + coalesce(eavs_confnotc_update_share, 0.0) > 1.0 + 1e-9) IS TRUE AS notice_outcomes_bad
   FROM joined
 )
-SELECT * EXCEPT (eavs_confnotc_update, voter_churn_rate, sentinel_expected_churn_rate, sentinel_eb_posterior_churn_rate,
+SELECT * EXCEPT (eavs_confnotc_update, eavs_confnotc_unreturned_share, eavs_confnotc_undeliverable_share,
+                 eavs_confnotc_update_share, eavs_confnotc_nochange_share,
+                 voter_churn_rate, sentinel_expected_churn_rate, sentinel_eb_posterior_churn_rate,
                  sentinel_churn_anomaly_z, sentinel_nmf_residual, sentinel_churn_anomaly_flag),
        is_partly OR dropped_muni_voter_share > 0 AS is_partial_county_reporting,
        county_completeness(dropped_muni_voter_share, is_partly) AS county_rollup_completeness_tier,
@@ -112,6 +119,10 @@ SELECT * EXCEPT (eavs_confnotc_update, voter_churn_rate, sentinel_expected_churn
        eavs_remov_novote AS eavs_remov_novote_a12e,
        coalesce(eavs_remov_novote, eavs_remov_convic) IS NOT NULL AS eavs_a12e_verified_not_a12d,
        CASE WHEN "Year" >= 2024 THEN eavs_confnotc_update END AS eavs_confnotc_update,
+       unless(notice_outcomes_bad, eavs_confnotc_unreturned_share) AS eavs_confnotc_unreturned_share,
+       unless(notice_outcomes_bad, eavs_confnotc_undeliverable_share) AS eavs_confnotc_undeliverable_share,
+       unless(notice_outcomes_bad, eavs_confnotc_update_share) AS eavs_confnotc_update_share,
+       unless(notice_outcomes_bad, eavs_confnotc_nochange_share) AS eavs_confnotc_nochange_share,
        unless(zero_removals OR registration_error OR (eavs_remov_novote > eavs_remov_tot) IS TRUE
               OR (eavs_remov_tot > eavs_regist_tot) IS TRUE
               OR (nonvoting_rate > removed_rate) IS TRUE, nonvoting_rate) AS eavs_a12e_nonvoting_removal_rate,

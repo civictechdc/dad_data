@@ -62,7 +62,7 @@
         {"name": "ma_sec_mail_ballots_accepted", "logicalType": "integer", "physicalType": "Int64", "description": "Massachusetts SEC official town mail-in/absentee ballots accepted for counting. For 2020, the ballots cast by mail, because the state's number for accepted ballots also counts people who voted early in person.", "logicalTypeOptions": {"minimum": 0}},
         {"name": "ma_sec_mail_ballots_rejected", "logicalType": "integer", "physicalType": "Int64", "description": "Massachusetts SEC official town mail-in/absentee ballots rejected. For 2020, the number also covers early ballots cast in person.", "logicalTypeOptions": {"minimum": 0}},
         {"name": "wi_list_maint_total_deactivated", "logicalType": "integer", "physicalType": "Int64", "description": "Wisconsin Elections Commission municipal four-year voter list maintenance total deactivated registrations (2023 report mapped to 2024 cycle).", "logicalTypeOptions": {"minimum": 0}},
-        {"name": "wi_list_maint_no_response", "logicalType": "integer", "physicalType": "Int64", "description": "Wisconsin Elections Commission municipal voter list maintenance deactivations due to no response to statutory mailing.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "wi_list_maint_no_response", "logicalType": "integer", "physicalType": "Int64", "description": "Wisconsin Elections Commission municipal voter list maintenance nonresponses to the statutory four-year mailing (not deactivations).", "logicalTypeOptions": {"minimum": 0}},
         {"name": "ri_rla_batches_audited", "logicalType": "integer", "physicalType": "Int64", "description": "Count of Rhode Island Board of Elections post-election risk-limiting audit (RLA) ballot batches audited in the municipality.", "logicalTypeOptions": {"minimum": 0}},
         {"name": "ri_rla_ballots_audited", "logicalType": "integer", "physicalType": "Int64", "description": "Count of Rhode Island post-election risk-limiting audit (RLA) ballots hand-examined in the municipality. Batches that were counted together are counted once.", "logicalTypeOptions": {"minimum": 0}},
         {"name": "me_absentee_ballots_accepted", "logicalType": "integer", "physicalType": "Int64", "description": "Maine Secretary of State municipal absentee ballots accepted (with statewide summary footer rows stripped in memory)."},
@@ -121,9 +121,9 @@
         {
           "id": "mail_rates_need_counts_that_agree",
           "type": "sql",
-          "query": "SELECT COUNT(*) FROM ${object} WHERE (\"eavs_mail_return_rate\" IS NOT NULL OR \"eavs_mail_rejection_rate\" IS NOT NULL) AND (\"eavs_mail_rej_tot\" > \"eavs_mail_ret\" OR \"eavs_mail_count\" > \"eavs_mail_ret\" OR (\"eavs_mail_count\" + \"eavs_mail_rej_tot\" > \"eavs_mail_ret\" AND \"eavs_mail_count\" + \"eavs_mail_rej_tot\" >= 1.01 * \"eavs_mail_ret\"))",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE (\"eavs_mail_return_rate\" IS NOT NULL OR \"eavs_mail_rejection_rate\" IS NOT NULL) AND (\"eavs_mail_rej_tot\" > \"eavs_mail_ret\" OR \"eavs_mail_count\" > \"eavs_mail_ret\" OR \"eavs_mail_count\" + \"eavs_mail_rej_tot\" > \"eavs_mail_ret\")",
           "mustBe": 0,
-          "description": "No mail rate is given where a place counted and rejected more mail ballots than came back. Less than 1% too many is let through, as in Oregon in 2022 and Vermont in 2024."
+          "description": "No mail rate is given where a place counted and rejected more mail ballots than came back."
         },
         {
           "id": "mart9-pworker-floor-masked",

@@ -1,6 +1,7 @@
 -- Mail ballots that were sent, returned, rejected, fixed or never came back.
 WITH rates AS (
   SELECT "Year", "State_Abbr", county_fips_2022, bool_or(is_partial) AS rate_is_partial, bool_or(has_unsure_office) AS has_unsure_office,
+         bool_or(is_partial) FILTER (WHERE rate IN ('returned', 'rejected')) IS TRUE AS ret_or_rej_partial,
          max(value) FILTER (WHERE rate = 'returned') AS return_rate,
          max(whole - part) FILTER (WHERE rate = 'returned') AS unreturned,
          max(value) FILTER (WHERE rate = 'rejected') AS rejection_rate,
@@ -12,18 +13,8 @@ WITH rates AS (
   FROM county_rates
   WHERE topic = 'mail'
   GROUP BY "Year", "State_Abbr", county_fips_2022
-), cures AS (
-  -- Ballots fixed plus ballots still rejected stand in for a missing total.
-  SELECT "Year", "State_Abbr", county_fips_2022, sum(fixed) / sum(total) AS eavs_mail_cure_rate
-  FROM (
-    SELECT "Year", "State_Abbr", county_fips_2022, mail_cure_count AS fixed,
-           coalesce(mail_cure_tot, reported(mail_cure_count) + reported(mail_cure_rej)) AS total
-    FROM county_rows
-  ) c
-  WHERE total > 0 AND fixed BETWEEN 0 AND total
-  GROUP BY "Year", "State_Abbr", county_fips_2022
 ), joined AS (
-  SELECT c.*, r.* EXCEPT ("Year", "State_Abbr", county_fips_2022, unreturned), k.eavs_mail_cure_rate,
+  SELECT c.*, r.* EXCEPT ("Year", "State_Abbr", county_fips_2022, unreturned),
          q.mail_cure_success_rate AS state_mail_cure_success_rate,
          q.mail_cure_rejection_rate AS state_mail_cure_rejection_rate,
          q.cured_share_of_returned_mail AS state_cured_share_of_returned_mail,
@@ -39,7 +30,6 @@ WITH rates AS (
          counted_as_sent(c."Year", c."State_Abbr", c.eavs_mail_trans_tot, c.eavs_mail_ret, c.eavs_mail_count, c.eavs_mail_rej_tot) AS counted_as_sent
   FROM county_totals c
   LEFT JOIN rates r ON r."Year" = c."Year" AND r."State_Abbr" = c."State_Abbr" AND r.county_fips_2022 = c.county_fips_2022
-  LEFT JOIN cures k ON k."Year" = c."Year" AND k."State_Abbr" = c."State_Abbr" AND k.county_fips_2022 = c.county_fips_2022
   LEFT JOIN state_errors e ON e."Year" = c."Year" AND e."State_Abbr" = c."State_Abbr"
   LEFT JOIN county_errors x
     ON x."Year" = c."Year" AND x."State_Abbr" = c."State_Abbr" AND x.county_fips_2022 = c.county_fips_2022
@@ -53,6 +43,11 @@ WITH rates AS (
   SELECT *,
          mail_swap OR impossible_mail(eavs_mail_trans_tot, eavs_mail_ret, eavs_mail_count, eavs_mail_rej_tot, eavs_turnout_mail) AS is_impossible,
          (eavs_mail_ret > eavs_mail_trans_tot) IS TRUE OR (unreturned + eavs_mail_rej_tot > eavs_mail_trans_tot) IS TRUE AS is_over_sent,
+         (eavs_mail_cure_rej > eavs_mail_rej_tot) IS TRUE AS cure_rej_bad,
+         (eavs_mail_rej_late > eavs_mail_rej_tot) IS TRUE
+           OR (eavs_mail_rej_novotersign > eavs_mail_rej_tot) IS TRUE
+           OR (eavs_mail_rej_nomatchsign > eavs_mail_rej_tot) IS TRUE
+           OR (coalesce(eavs_mail_rej_late, 0.0) + coalesce(eavs_mail_rej_novotersign, 0.0) + coalesce(eavs_mail_rej_nomatchsign, 0.0) > eavs_mail_rej_tot) IS TRUE AS rej_reasons_bad,
          (state_admin_mail_accepted + state_admin_mail_rejected > state_admin_mail_returned) IS TRUE AS state_is_impossible,
          coalesce(state_admin_mail_returned, state_admin_mail_sent) AS state_whole,
          coalesce(state_admin_mail_sent, state_admin_mail_returned, state_admin_mail_accepted, state_admin_mail_rejected,
@@ -62,12 +57,19 @@ WITH rates AS (
            'mail_rej_nomatchsign', 'mail_cure_tot', 'mail_cure_count', 'mail_cure_rej', 'turnout_mail')) AS is_partly
   FROM joined
 ), lost AS (
-  SELECT * REPLACE (unless(is_impossible, eavs_cured_share_of_returned_mail) AS eavs_cured_share_of_returned_mail),
+  SELECT * REPLACE (
+           unless(is_impossible, eavs_cured_share_of_returned_mail) AS eavs_cured_share_of_returned_mail,
+           unless(cure_rej_bad, eavs_mail_cure_success_rate) AS eavs_mail_cure_success_rate,
+           unless(cure_rej_bad, eavs_mail_cure_rejection_rate) AS eavs_mail_cure_rejection_rate),
+         unless(cure_rej_bad, eavs_mail_cure_success_rate) AS eavs_mail_cure_rate,
          is_impossible OR is_over_sent OR counted_as_sent AS hide_return,
-         unless(mail_swap OR zero_mail_rejections OR mail_rejections_unsure("Year", "State_Abbr", eavs_mail_trans_tot, eavs_mail_ret, eavs_mail_count, eavs_mail_rej_tot, eavs_turnout_mail), rejection_rate) AS eavs_mail_rejection_rate,
+         unless(mail_swap OR zero_mail_rejections OR cure_rej_bad OR rej_reasons_bad
+                OR mail_rejections_unsure("Year", "State_Abbr", eavs_mail_trans_tot, eavs_mail_ret, eavs_mail_count, eavs_mail_rej_tot, eavs_turnout_mail), rejection_rate) AS eavs_mail_rejection_rate,
          -- The rejected ballots are the whole county's, so the ones that didn't come back have to be too. An office that gave
-         -- only one of the two would add to one and not to the other, so every office has to have given all three counts.
-         unless(is_impossible OR is_over_sent OR counted_as_sent OR has_unsure_office OR unreturned IS DISTINCT FROM eavs_mail_trans_tot - eavs_mail_ret
+         -- only one of the two would add to one and not to the other, so every office has to have given all three counts cleanly.
+         unless(is_impossible OR is_over_sent OR counted_as_sent OR has_unsure_office OR cure_rej_bad OR rej_reasons_bad
+                OR ret_or_rej_partial OR unreturned IS DISTINCT FROM eavs_mail_trans_tot - eavs_mail_ret
+                OR (eavs_mail_ret > 0 AND rejected_part IS DISTINCT FROM eavs_mail_rej_tot)
                 OR array_has_any(partly, make_array('mail_trans_tot', 'mail_ret', 'mail_rej_tot'))
                 OR (eavs_mail_count + eavs_mail_rej_tot > eavs_mail_ret) IS TRUE, unreturned + eavs_mail_rej_tot) AS lost_ballots
   FROM tested

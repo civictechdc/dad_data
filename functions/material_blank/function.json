@@ -1,0 +1,51 @@
+{
+  "name": "material_blank",
+  "version": "1",
+  "description": "Whether blanked inconsistent answers (excluding verified intra-parent row swaps) exceed 1% of the parent's filed sum or 1% of its voters, so the remaining offices cannot stand for a full parent total.",
+  "kind": "scalar",
+  "expression": "(coalesce(blanked_sum, 0.0) > 0.01 * nullif(raw_sum, 0.0)) IS TRUE OR (coalesce(blanked_voters, 0.0) > 0.01 * nullif(total_voters, 0.0)) IS TRUE",
+  "arguments": [
+    {
+      "name": "blanked_sum",
+      "type": "Float64"
+    },
+    {
+      "name": "raw_sum",
+      "type": "Float64"
+    },
+    {
+      "name": "blanked_voters",
+      "type": "Float64"
+    },
+    {
+      "name": "total_voters",
+      "type": "Float64"
+    }
+  ],
+  "returns": "Boolean",
+  "tests": [
+    {
+      "name": "materiality_thresholds",
+      "arguments": [
+        [null, 1000, null, 10000],
+        [0, 1000, 0, 10000],
+        [10, 1000, 100, 10000],
+        [10.01, 1000, 50, 10000],
+        [5, 1000, 101, 10000],
+        [0, 0, 500, 10000],
+        [2024, 50000, 95000, 14500000],
+        [100, 100, 0, 0]
+      ],
+      "expected": [
+        false,
+        false,
+        false,
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    }
+  ]
+}
