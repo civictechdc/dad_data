@@ -597,3 +597,232 @@ def check_grouped_disclosure(
         if not ok_disp:
             return False, d_reason, d_detail
     return True, "", {}
+
+
+def _map_nc_race_group(race_val: Any, eth_val: Any) -> str:
+    r = str(race_val or "").strip().upper()
+    e = str(eth_val or "").strip().upper()
+    if r == "ALL_SUPPRESSED":
+        return "ALL_SUPPRESSED"
+    if e in {"HISPANIC OR LATINO", "HL"}:
+        return "hispanic"
+    if r in {"WHITE", "W"}:
+        return "white_nh"
+    if r.startswith("BLACK") or r == "B":
+        return "black_nh"
+    if r in {"ASIAN", "A"}:
+        return "asian_nh"
+    if r in {
+        "INDIAN AMERICAN OR ALASKA NATIVE",
+        "NATIVE HAWAIIAN OR PACIFIC ISLANDER",
+        "TWO OR MORE RACES",
+        "OTHER",
+        "I",
+        "M",
+        "O",
+        "P",
+    }:
+        return "aian_other_nh"
+    return "unknown"
+
+
+def _sibling_diff_leaks(total: float, vis_sub: float, n_hid: int, k_min: int) -> bool:
+    rem = total - vis_sub
+    if rem < -1e-9:
+        return False
+    if rem <= 1e-9:
+        return n_hid >= 1 and vis_sub > 0.0
+    if rem < float(k_min) - 1e-9:
+        return True
+    if n_hid == 1:
+        return True
+    return n_hid >= 2 and (rem - float(n_hid - 1)) < float(k_min) - 1e-9
+
+
+def check_birdie_sibling_nc_race(
+    birdie_pf: pq.ParquetFile,
+    nc_race_pf: pq.ParquetFile,
+    *,
+    k_min: int = DEFAULT_K11_THRESHOLD,
+) -> tuple[bool, str, dict[str, int]]:
+    """Reject cross-table k<11 differencing between birdie and nc_mail_arrival_county_race_k11."""
+    b_cols = {name.casefold(): name for name in birdie_pf.schema_arrow.names}
+    s_cols = {name.casefold(): name for name in nc_race_pf.schema_arrow.names}
+    b_req = {
+        "year",
+        "state_abbr",
+        "geo_level",
+        "geo_id",
+        "outcome_metric",
+        "race_group",
+        "is_k11_suppressed",
+        "denominator_n",
+        "numerator_n",
+    }
+    s_req = {"year", "county_fips_2022", "race", "ethnicity", "ballots_returned"}
+    if not b_req.issubset(b_cols) or not s_req.issubset(s_cols):
+        return True, "", {}
+
+    s_need = [
+        s_cols[c]
+        for c in (
+            "year",
+            "county_fips_2022",
+            "mail_channel",
+            "race",
+            "ethnicity",
+            "ballots_returned",
+            "rej_postal_late",
+            "ballots_cured",
+            "rej_signature_witness_envelope",
+        )
+        if c in s_cols
+    ]
+    s_data = nc_race_pf.read(columns=s_need).to_pydict()
+    n_sib = nc_race_pf.metadata.num_rows
+    sib_buckets: dict[tuple[int, str, str], dict[str, float | int]] = {}
+    for i in range(n_sib):
+        if "mail_channel" in s_cols:
+            if str(s_data[s_cols["mail_channel"]][i] or "").strip() != "domestic_mail":
+                continue
+        rg = _map_nc_race_group(s_data[s_cols["race"]][i], s_data[s_cols["ethnicity"]][i])
+        if rg in {"unknown", "ALL_SUPPRESSED"}:
+            continue
+        yr = int(s_data[s_cols["year"]][i])
+        cfips = str(s_data[s_cols["county_fips_2022"]][i] or "").strip().zfill(5)
+        bkt = sib_buckets.setdefault(
+            (yr, cfips, rg),
+            {
+                "vis_ret": 0.0,
+                "hid_ret": 0,
+                "vis_late": 0.0,
+                "hid_late": 0,
+                "vis_cured": 0.0,
+                "hid_cured": 0,
+                "vis_swe": 0.0,
+                "hid_swe": 0,
+                "vis_comp_late": 0.0,
+                "hid_comp_late": 0,
+            },
+        )
+        ret_v = _finite_float(s_data[s_cols["ballots_returned"]][i])
+        late_v = (
+            _finite_float(s_data[s_cols["rej_postal_late"]][i])
+            if "rej_postal_late" in s_cols
+            else None
+        )
+        cured_v = (
+            _finite_float(s_data[s_cols["ballots_cured"]][i]) if "ballots_cured" in s_cols else None
+        )
+        swe_v = (
+            _finite_float(s_data[s_cols["rej_signature_witness_envelope"]][i])
+            if "rej_signature_witness_envelope" in s_cols
+            else None
+        )
+        if ret_v is None:
+            bkt["hid_ret"] = int(bkt["hid_ret"]) + 1
+        else:
+            bkt["vis_ret"] = float(bkt["vis_ret"]) + ret_v
+        if late_v is None:
+            bkt["hid_late"] = int(bkt["hid_late"]) + 1
+        else:
+            bkt["vis_late"] = float(bkt["vis_late"]) + late_v
+        if cured_v is None:
+            bkt["hid_cured"] = int(bkt["hid_cured"]) + 1
+        else:
+            bkt["vis_cured"] = float(bkt["vis_cured"]) + cured_v
+        if swe_v is None:
+            bkt["hid_swe"] = int(bkt["hid_swe"]) + 1
+        else:
+            bkt["vis_swe"] = float(bkt["vis_swe"]) + swe_v
+        if ret_v is not None and late_v is not None:
+            bkt["vis_comp_late"] = float(bkt["vis_comp_late"]) + (ret_v - late_v)
+        else:
+            bkt["hid_comp_late"] = int(bkt["hid_comp_late"]) + 1
+
+    b_need = [b_cols[c] for c in b_req]
+    b_data = birdie_pf.read(columns=b_need).to_pydict()
+    by_bkt: dict[tuple[int, str, str], dict[str, tuple[bool, float | None, float | None]]] = (
+        defaultdict(dict)
+    )
+    for i in range(birdie_pf.metadata.num_rows):
+        if str(b_data[b_cols["state_abbr"]][i] or "").strip().upper() != "NC":
+            continue
+        if str(b_data[b_cols["geo_level"]][i] or "").strip().casefold() != "county":
+            continue
+        key = (
+            int(b_data[b_cols["year"]][i]),
+            str(b_data[b_cols["geo_id"]][i] or "").strip().zfill(5),
+            str(b_data[b_cols["race_group"]][i] or "").strip().casefold(),
+        )
+        m = str(b_data[b_cols["outcome_metric"]][i] or "").strip()
+        sup = bool(b_data[b_cols["is_k11_suppressed"]][i])
+        d_val = _finite_float(b_data[b_cols["denominator_n"]][i])
+        n_val = _finite_float(b_data[b_cols["numerator_n"]][i])
+        by_bkt[key][m] = (sup, d_val, n_val)
+
+    unsafe = 0
+    for key, metrics in by_bkt.items():
+        sib = sib_buckets.get(key)
+        if sib is None:
+            continue
+        pub_rej_d = [
+            metrics[m][1]
+            for m in SHARED_REJECTION_BREAKDOWN_METRICS
+            if m in metrics and not metrics[m][0] and metrics[m][1] is not None
+        ]
+        ret_d = max(pub_rej_d) if pub_rej_d else None
+        arr_t = metrics.get("late_arrival_t3_t0_share")
+        arr_d = arr_t[1] if arr_t and not arr_t[0] else None
+        late_t = metrics.get("rej_postal_late_rate")
+        late_n = late_t[2] if late_t and not late_t[0] else None
+        cure_t = metrics.get("cure_completion_rate")
+        cured_n = cure_t[2] if cure_t and not cure_t[0] else None
+        sig_t = metrics.get("rej_signature_mismatch_rate")
+        sig_n = sig_t[2] if sig_t and not sig_t[0] else None
+        env_t = metrics.get("rej_objective_envelope_rate")
+        env_n = env_t[2] if env_t and not env_t[0] else None
+
+        vis_ret, hid_ret = float(sib["vis_ret"]), int(sib["hid_ret"])
+        vis_late, hid_late = float(sib["vis_late"]), int(sib["hid_late"])
+        vis_cured, hid_cured = float(sib["vis_cured"]), int(sib["hid_cured"])
+        vis_swe, hid_swe = float(sib["vis_swe"]), int(sib["hid_swe"])
+        vis_cl, hid_cl = float(sib["vis_comp_late"]), int(sib["hid_comp_late"])
+
+        bad = False
+        if ret_d is not None and (vis_ret > 0.0 or hid_ret == 1):
+            bad |= _sibling_diff_leaks(ret_d, vis_ret, hid_ret, k_min)
+        if arr_d is not None and (vis_ret > 0.0 or hid_ret == 1):
+            bad |= 0.0 < abs(arr_d - vis_ret) < float(k_min) - 1e-9 or (
+                arr_d >= vis_ret - 1e-9 and _sibling_diff_leaks(arr_d, vis_ret, hid_ret, k_min)
+            )
+        if late_n is not None and (vis_late > 0.0 or hid_late >= 1):
+            bad |= _sibling_diff_leaks(late_n, vis_late, hid_late, k_min) or (
+                hid_late >= 1 and abs(late_n - vis_late) <= 1e-9
+            )
+        if ret_d is not None and late_n is not None and (vis_cl > 0.0 or hid_cl == 1):
+            bad |= _sibling_diff_leaks(ret_d - late_n, vis_cl, hid_cl, k_min)
+        if cured_n is not None and (vis_cured > 0.0 or hid_cured >= 1):
+            bad |= _sibling_diff_leaks(cured_n, vis_cured, hid_cured, k_min) or (
+                hid_cured >= 1 and abs(cured_n - vis_cured) <= 1e-9
+            )
+        if sig_n is not None and env_n is not None and (vis_swe > 0.0 or hid_swe >= 1):
+            bad |= _sibling_diff_leaks(sig_n + env_n, vis_swe, hid_swe, k_min) or (
+                hid_swe >= 1 and abs((sig_n + env_n) - vis_swe) <= 1e-9
+            )
+        elif env_n is not None and sig_t is not None and sig_t[0] and hid_swe == 0:
+            rem_sig = vis_swe - env_n
+            bad |= -1e-9 <= rem_sig < float(k_min) - 1e-9
+        elif sig_n is not None and env_t is not None and env_t[0] and hid_swe == 0:
+            rem_env = vis_swe - sig_n
+            bad |= -1e-9 <= rem_env < float(k_min) - 1e-9
+        if bad:
+            unsafe += 1
+
+    if unsafe:
+        return (
+            False,
+            "birdie_sibling_nc_race_disclosure",
+            {"unsafe_cross_table_buckets": unsafe},
+        )
+    return True, "", {}

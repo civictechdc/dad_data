@@ -16,7 +16,10 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from answers_io import file_sha256
-from tools.r2_silver_intake.r2_silver_intake.k11_strata import check_grouped_disclosure
+from tools.r2_silver_intake.r2_silver_intake.k11_strata import (
+    check_birdie_sibling_nc_race,
+    check_grouped_disclosure,
+)
 
 SURVEY_FILE_TABLE = "survey_filed"
 # The survey tables to publish. `ddk run` makes all of them from the government's file.
@@ -121,6 +124,7 @@ def check_mail_disparities(
         for name, require_disparities in K11_GATED_TABLES
         for key in (name, name.replace("_", "-"))
     }
+    loaded_bytes: dict[str, bytes] = {}
     for table in tables:
         # Rollback reads the verified manifest, which identifies tables by catalog name.
         match = gated.get(table.get("contract_object")) or gated.get(table.get("table_name"))
@@ -142,6 +146,21 @@ def check_mail_disparities(
             raise SystemExit(
                 f"{name} failed {reason} {detail}. Rebuild {name} with "
                 "all k>=11 privacy gates satisfied before publishing."
+            )
+        loaded_bytes[name] = data
+
+    birdie_raw = loaded_bytes.get("mail_lifecycle_birdie_disparities_k11")
+    nc_race_raw = loaded_bytes.get("nc_mail_arrival_county_race_k11")
+    if birdie_raw is not None and nc_race_raw is not None:
+        with (
+            pq.ParquetFile(pa.BufferReader(birdie_raw)) as birdie_pf,
+            pq.ParquetFile(pa.BufferReader(nc_race_raw)) as nc_race_pf,
+        ):
+            ok, reason, detail = check_birdie_sibling_nc_race(birdie_pf, nc_race_pf)
+        if not ok:
+            raise SystemExit(
+                f"mail_lifecycle_birdie_disparities_k11 failed {reason} {detail} against "
+                "nc_mail_arrival_county_race_k11. Rebuild with --sibling-nc-race before publishing."
             )
 
 

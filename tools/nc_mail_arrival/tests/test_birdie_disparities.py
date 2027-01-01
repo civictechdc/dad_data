@@ -445,3 +445,158 @@ def test_high3_sole_county_suppressed_suppresses_state_row() -> None:
         (validated["geo_level"] == "state") & (validated["race_group"] == "white_nh")
     ]
     assert st_white["is_k11_suppressed"].all()
+
+
+def test_r2_high1_county_total_numerator_and_complement_slack_enforced() -> None:
+    """Planted R2-HIGH-1: county total numerator minus visible birdie numerators in 1..10."""
+    # In county 37001:
+    # - white_nh: 200 returned, 20 late (safe on its own)
+    # - black_nh: 60 returned, 3 late (suppressed on late)
+    # - asian_nh: 50 returned, 4 late (suppressed on late)
+    # County total late = 20 + 3 + 4 = 27 -> 27 - 20 = 7 in 1..10!
+    # Also unknown has 1 late -> 28 - 20 = 8 in 1..10!
+    # County-total numerator slack MUST suppress white_nh's rej_postal_late_rate too!
+    panel = pd.DataFrame(
+        _nc_panel_rows(
+            "37001",
+            "WHITE",
+            "NOT HISPANIC OR NOT LATINO",
+            [
+                ("ACCEPTED", 180, "2024-10-01", "2024-10-15"),
+                ("RETURNED AFTER DEADLINE", 20, "2024-10-01", "2024-11-08"),
+            ],
+        )
+        + _nc_panel_rows(
+            "37001",
+            "BLACK OR AFRICAN AMERICAN",
+            "NOT HISPANIC OR NOT LATINO",
+            [
+                ("ACCEPTED", 57, "2024-10-01", "2024-10-15"),
+                ("RETURNED AFTER DEADLINE", 3, "2024-10-01", "2024-11-08"),
+            ],
+        )
+        + _nc_panel_rows(
+            "37001",
+            "ASIAN",
+            "NOT HISPANIC OR NOT LATINO",
+            [
+                ("ACCEPTED", 46, "2024-10-01", "2024-10-15"),
+                ("RETURNED AFTER DEADLINE", 4, "2024-10-01", "2024-11-08"),
+            ],
+        )
+        + _nc_panel_rows(
+            "37001",
+            "UNDESIGNATED",
+            "UNDESIGNATED",
+            [
+                ("ACCEPTED", 20, "2024-10-01", "2024-10-15"),
+                ("RETURNED AFTER DEADLINE", 1, "2024-10-01", "2024-11-08"),
+            ],
+        )
+    )
+    disp, audit = build_mail_disparities_table(nc_panel_df=panel)
+    assert audit["county_total_residual_slack_leaks"] == 0
+    w_late = disp[
+        (disp["geo_id"] == "37001")
+        & (disp["race_group"] == "white_nh")
+        & (disp["outcome_metric"] == "rej_postal_late_rate")
+    ]
+    assert w_late["is_k11_suppressed"].all()
+
+
+def test_r2_high2_sibling_nc_race_cross_table_differencing_blocked() -> None:
+    """Planted R2-HIGH-2: birdie white_nh minus visible sibling WHITE x NOT HISPANIC = 4."""
+    panel = pd.DataFrame(
+        _nc_panel_rows(
+            "37001",
+            "WHITE",
+            "NOT HISPANIC OR NOT LATINO",
+            [
+                ("ACCEPTED", 180, "2024-10-01", "2024-10-15"),
+                ("RETURNED AFTER DEADLINE", 20, "2024-10-01", "2024-11-08"),
+            ],
+        )
+        + _nc_panel_rows(
+            "37001",
+            "WHITE",
+            "UNDESIGNATED",
+            [
+                ("ACCEPTED", 4, "2024-10-01", "2024-10-15"),
+            ],
+        )
+        + _nc_panel_rows(
+            "37001",
+            "BLACK OR AFRICAN AMERICAN",
+            "NOT HISPANIC OR NOT LATINO",
+            [
+                ("ACCEPTED", 150, "2024-10-01", "2024-10-15"),
+                ("RETURNED AFTER DEADLINE", 15, "2024-10-01", "2024-11-08"),
+            ],
+        )
+        + _nc_panel_rows(
+            "37001",
+            "ASIAN",
+            "NOT HISPANIC OR NOT LATINO",
+            [
+                ("ACCEPTED", 120, "2024-10-01", "2024-10-15"),
+                ("RETURNED AFTER DEADLINE", 14, "2024-10-01", "2024-11-08"),
+            ],
+        )
+    )
+    sibling = pd.DataFrame(
+        [
+            {
+                "Year": 2024,
+                "county_fips_2022": "37001",
+                "mail_channel": "domestic_mail",
+                "race": "WHITE",
+                "ethnicity": "NOT HISPANIC OR NOT LATINO",
+                "k_suppressed": False,
+                "ballots_returned": 200,
+                "rej_postal_late": 20,
+                "ballots_cured": 0,
+                "rej_signature_witness_envelope": 0,
+            },
+            {
+                "Year": 2024,
+                "county_fips_2022": "37001",
+                "mail_channel": "domestic_mail",
+                "race": "WHITE",
+                "ethnicity": "UNDESIGNATED",
+                "k_suppressed": True,
+                "ballots_returned": None,
+                "rej_postal_late": None,
+                "ballots_cured": None,
+                "rej_signature_witness_envelope": None,
+            },
+            {
+                "Year": 2024,
+                "county_fips_2022": "37001",
+                "mail_channel": "domestic_mail",
+                "race": "BLACK OR AFRICAN AMERICAN",
+                "ethnicity": "NOT HISPANIC OR NOT LATINO",
+                "k_suppressed": False,
+                "ballots_returned": 165,
+                "rej_postal_late": 15,
+                "ballots_cured": 0,
+                "rej_signature_witness_envelope": 0,
+            },
+            {
+                "Year": 2024,
+                "county_fips_2022": "37001",
+                "mail_channel": "domestic_mail",
+                "race": "ASIAN",
+                "ethnicity": "NOT HISPANIC OR NOT LATINO",
+                "k_suppressed": False,
+                "ballots_returned": 134,
+                "rej_postal_late": 14,
+                "ballots_cured": 0,
+                "rej_signature_witness_envelope": 0,
+            },
+        ]
+    )
+    disp, audit = build_mail_disparities_table(nc_panel_df=panel, sibling_nc_race_df=sibling)
+    assert audit["sibling_nc_race_cross_table_leaks"] == 0
+    assert audit["shared_denom_within_geo_leaks"] == 0
+    w_rows = disp[(disp["geo_id"] == "37001") & (disp["race_group"] == "white_nh")]
+    assert w_rows["is_k11_suppressed"].all()

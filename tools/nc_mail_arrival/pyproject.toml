@@ -36,6 +36,7 @@ select = ["E", "F", "I"]
 [tool.ruff.lint.isort]
 known-first-party = [
     "birdie_audit",
+    "birdie_cross_table",
     "birdie_disparities",
     "helpers",
     "nc_k11_invariants",

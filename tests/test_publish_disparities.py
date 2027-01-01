@@ -490,3 +490,73 @@ def test_publish_gates_high3_white_ref_opaque_reason_zero_reveal_and_other_k11_t
             {},
             {"ch": bad_churn}.__getitem__,
         )
+
+    # 5. R2-HIGH-2: cross-table differencing between birdie and nc_mail_arrival_county_race_k11
+    #    (birdie white_nh=204 minus visible sibling WHITE/NOT_HISPANIC=200 leaks hidden 4).
+    birdie_pair = _table_bytes(
+        [
+            _disp_row(
+                geo_id="37001",
+                race_group="white_nh",
+                outcome_metric="rej_postal_late_rate",
+                denominator_n=204,
+                numerator_n=20.0,
+                rate_est=0.098039,
+            )
+        ]
+    )
+    sibling_pair = _table_bytes(
+        [
+            {
+                "Year": 2024,
+                "county_fips_2022": "37001",
+                "mail_channel": "domestic_mail",
+                "race": "WHITE",
+                "ethnicity": "NOT HISPANIC OR NOT LATINO",
+                "k_suppressed": False,
+                "ballots_returned": 200,
+                "rej_postal_late": 20,
+                "ballots_cured": 0,
+                "rej_signature_witness_envelope": 0,
+            },
+            {
+                "Year": 2024,
+                "county_fips_2022": "37001",
+                "mail_channel": "domestic_mail",
+                "race": "WHITE",
+                "ethnicity": "UNDESIGNATED",
+                "k_suppressed": True,
+                "ballots_returned": None,
+                "rej_postal_late": None,
+                "ballots_cured": None,
+                "rej_signature_witness_envelope": None,
+            },
+            {
+                "Year": 2024,
+                "county_fips_2022": "37001",
+                "mail_channel": "domestic_mail",
+                "race": "ASIAN",
+                "ethnicity": "UNDESIGNATED",
+                "k_suppressed": True,
+                "ballots_returned": None,
+                "rej_postal_late": None,
+                "ballots_cured": None,
+                "rej_signature_witness_envelope": None,
+            },
+        ]
+    )
+    with pytest.raises(SystemExit, match="birdie_sibling_nc_race_disclosure"):
+        check_mail_disparities(
+            [
+                {
+                    "contract_object": "mail_lifecycle_birdie_disparities_k11",
+                    "members": [{"remote_key": "b", "sha256": sha256(birdie_pair).hexdigest()}],
+                },
+                {
+                    "contract_object": "nc_mail_arrival_county_race_k11",
+                    "members": [{"remote_key": "s", "sha256": sha256(sibling_pair).hexdigest()}],
+                },
+            ],
+            {},
+            {"b": birdie_pair, "s": sibling_pair}.__getitem__,
+        )
