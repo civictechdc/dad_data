@@ -42,6 +42,15 @@ export function giveBackUnmarked(
     v[field] = office[count];
     for (const key of Object.keys(tables) as RateKey[]) if (tables[key] === null && RATES[key].uses.includes(kind)) delete tables[key];
   }
+  if (v.provCounted == null && office.provisionalCounted != null && !office.held.has('provisional_counted')) {
+    v.provCounted = office.provisionalCounted;
+  }
+  if (v.provCountedInPart == null && office.provisionalCountedInPart != null && !office.held.has('provisional_counted_in_part')) {
+    v.provCountedInPart = office.provisionalCountedInPart;
+  }
+  if (v.provOther == null && office.provisionalOther != null && !office.held.has('provisional_other')) {
+    v.provOther = office.provisionalOther;
+  }
 }
 
 /** Takes the wrong numbers off a town, and works its rates out from the rest. `ruledOut` has the rates that its own counts contradict. */

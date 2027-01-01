@@ -56,10 +56,11 @@ import { loadErrata } from './sources.js';
 import { impossibleMail, officeCoverageSize, provisionalOutcomes } from './state-rate-math.js';
 import { finishTown } from './town-corrections.js';
 import { buildTopicMailEssayInput, buildTopicVoterRollEssayInput } from './topic-essays.js';
-import { mailReasonShares } from './topic-pages.js';
+import { buildTopicDetail, mailReasonShares } from './topic-pages.js';
 import { darkGoldMailPanels } from './topic-panels.js';
 import { indexUnusual, notInSummary, tellUnusual } from './unusual-numbers.js';
 import { buildStateTileMap } from './views.js';
+import { placeNotes } from '../static/place-notes.js';
 import type { CountyGridTile, StateMeasureCompare, VcuJurisdictionRow } from './types.js';
 
 const render = (el: React.ReactElement) =>
@@ -420,7 +421,8 @@ test('M6, M9, M10, M12, T4, N3, N4: active-only propagation, mail_count share, v
     ericTimeline: [],
   });
   const mailSpec = questionPageSpec(akStore, 'mail')!;
-  assert.match(mailSpec.intro, /1 counties and Alaska's statewide report/);
+  assert.match(mailSpec.intro, /1 county that reported, plus Alaska's statewide report/);
+  assert.match(mailSpec.kpis[0]!.detail, /1 county that reported, plus Alaska's statewide report/);
 });
 
 test('A5, B12, and /wife-lens: post-release supplement, mismatch arithmetic, AboutPage, MethodPage, SD summary, mail table key', async () => {
@@ -789,4 +791,139 @@ test('R1 HIGH-1..4 & MEDIUM-5..9 & LOW-13 regressions', async () => {
     ),
     true,
   );
+});
+
+test('R2 FINDING 1..5 regressions: 0-rejection counties, full-reason scrubbing, topic/explore map sensitivity, post-release parity, nits', async () => {
+  // FINDING 1 (Blocker): clean 0-rejection county stays included in CountyLookup, DeadlineComparison, and unsignedRate
+  const zeroStore = buildCoreStoreFromTables({
+    dimStates: [
+      { State_Abbr: 'KS', state_fips: '20', state_full: 'Kansas', is_territory: false },
+      { State_Abbr: 'CO', state_fips: '08', state_full: 'Colorado', is_territory: false },
+    ],
+    dimCounties: [
+      { county_fips_2022: '20019', State_Abbr: 'KS', county_name: 'Chautauqua County' },
+      { county_fips_2022: '20021', State_Abbr: 'KS', county_name: 'Cherokee County' },
+      { county_fips_2022: '08031', State_Abbr: 'CO', county_name: 'Denver County' },
+    ],
+    timeseries: [
+      // Clean 0-rejection county: 500 returned, 500 counted, 0 rejected, 0 late/unsigned/mismatch
+      { eavs_row_id: '2024|KS|2002100000|CHEROKEE COUNTY|1', Year: 2024, State_Abbr: 'KS', FIPSCode: '2002100000', county_fips: '20021', Jurisdiction_Name: 'CHEROKEE COUNTY', regist_tot: 8000, turnout_tot: 5000, mail_trans_tot: 600, mail_ret: 500, mail_count: 500, mail_rej_tot: 0 },
+      { eavs_row_id: '2024|KS|2001900000|CHAUTAUQUA COUNTY|1', Year: 2024, State_Abbr: 'KS', FIPSCode: '2001900000', county_fips: '20019', Jurisdiction_Name: 'CHAUTAUQUA COUNTY', regist_tot: 5000, turnout_tot: 3000, mail_trans_tot: 1200, mail_ret: 1000, mail_count: 950, mail_rej_tot: 50 },
+      { eavs_row_id: '2024|CO|0803100000|DENVER COUNTY|1', Year: 2024, State_Abbr: 'CO', FIPSCode: '0803100000', county_fips: '08031', Jurisdiction_Name: 'DENVER COUNTY', regist_tot: 400_000, turnout_tot: 300_000, mail_trans_tot: 350_000, mail_ret: 300_000, mail_count: 297_000, mail_rej_tot: 3000 },
+    ],
+    mart2: [
+      { Year: 2024, State_Abbr: 'KS', county_fips_2022: '20021', eavs_mail_trans_tot: 600, eavs_mail_ret: 500, eavs_mail_rej_tot: 0, eavs_mail_rej_late: 0, eavs_mail_rej_novotersign: 0, eavs_mail_rej_nomatchsign: 0, eavs_mail_return_rate: 500 / 600, eavs_mail_rejection_rate: 0 },
+      { Year: 2024, State_Abbr: 'KS', county_fips_2022: '20019', eavs_mail_trans_tot: 1200, eavs_mail_ret: 1000, eavs_mail_rej_tot: 50, eavs_mail_rej_late: 20, eavs_mail_rej_novotersign: 15, eavs_mail_rej_nomatchsign: 5, eavs_mail_return_rate: 1000 / 1200, eavs_mail_rejection_rate: 50 / 1000 },
+      { Year: 2024, State_Abbr: 'CO', county_fips_2022: '08031', eavs_mail_trans_tot: 350_000, eavs_mail_ret: 300_000, eavs_mail_rej_tot: 3000, eavs_mail_rej_late: 1000, eavs_mail_rej_novotersign: 300, eavs_mail_rej_nomatchsign: 600, eavs_mail_return_rate: 300_000 / 350_000, eavs_mail_rejection_rate: 3000 / 300_000 },
+    ],
+    errataRows: [],
+    ericTimeline: [],
+  });
+  const zeroEssay = await buildTopicMailEssayInput(
+    zeroStore,
+    (async (a: string) =>
+      a === 'usps-rto-county-exposure-2026'
+        ? [
+            { State_Abbr: 'KS', county_fips_2022: '20021', county_name: 'Cherokee County', res_weighted_dist_to_hub_miles: 20, rto_gt50mi_res_share: 0.1 },
+            { State_Abbr: 'KS', county_fips_2022: '20019', county_name: 'Chautauqua County', res_weighted_dist_to_hub_miles: 40, rto_gt50mi_res_share: 0.2 },
+          ]
+        : []) as any,
+    async () => [],
+  );
+  assert.ok(zeroEssay);
+  const zeroCounty = zeroEssay.counties.find((c) => c.countyFips === '20021')!;
+  assert.equal(zeroCounty.mailLateRejectedCount, 0, 'FINDING 1: clean 0-rejection county retains 0 late count');
+  assert.equal(zeroCounty.mailSignatureRejectedCount, 0, 'FINDING 1: clean 0-rejection county retains 0 signature count');
+  assert.equal(zeroCounty.lateRejectionRate, 0);
+  const zeroNat = nationalMailComparison(2024, zeroStore.countiesByYear.get(2024)!, new Map([['KS', false], ['CO', true]]));
+  assert.ok(zeroNat);
+  // Both Cherokee (0/500) and Chautauqua (15/1000) contribute -> 15 / 1500 = 0.01 (not biased up to 15/1000 = 0.015!).
+  assert.equal(zeroNat.withoutFix.unsignedRate, 15 / 1500);
+
+  // FINDING 2 (Warning): non-mart2 full-reason sum > mail_rej_tot scrubs mart2 reason columns too
+  const scrubbedStore = buildCoreStoreFromTables({
+    dimStates: [{ State_Abbr: 'KS', state_fips: '20', state_full: 'Kansas', is_territory: false }],
+    dimCounties: [{ county_fips_2022: '20019', State_Abbr: 'KS', county_name: 'Chautauqua County' }],
+    timeseries: [
+      { eavs_row_id: '2024|KS|2001900000|CHAUTAUQUA COUNTY|1', Year: 2024, State_Abbr: 'KS', FIPSCode: '2001900000', county_fips: '20019', Jurisdiction_Name: 'CHAUTAUQUA COUNTY', regist_tot: 5000, turnout_tot: 3000, mail_trans_tot: 1200, mail_ret: 1000, mail_count: 950, mail_rej_tot: 50 },
+    ],
+    mart2: [
+      { Year: 2024, State_Abbr: 'KS', county_fips_2022: '20019', eavs_mail_trans_tot: 1200, eavs_mail_ret: 1000, eavs_mail_rej_tot: 50, eavs_mail_rej_late: 10, eavs_mail_rej_novotersign: 5, eavs_mail_rej_nomatchsign: 5, eavs_mail_return_rate: 1000 / 1200, eavs_mail_rejection_rate: 50 / 1000 },
+    ],
+    mailReasonRows: [
+      // mart2's 3 columns sum to 20 <= 50, but full reasons add mail_rej_oth1=40 -> 60 > 50!
+      { Year: 2024, State_Abbr: 'KS', county_fips: '20019', mail_trans_tot: 1200, mail_ret: 1000, mail_count: 950, mail_rej_tot: 50, mail_rej_late: 10, mail_rej_novotersign: 5, mail_rej_nomatchsign: 5, mail_rej_oth1: 40, mail_rej_oth1_str: 'Other' },
+    ],
+    errataRows: [],
+    ericTimeline: [],
+  });
+  const scrubbedRec = scrubbedStore.countyYearMap.get('2024:20019')!;
+  assert.equal(scrubbedRec.mailRejReasons, null);
+  assert.equal(scrubbedRec.mailRejLate, null, 'FINDING 2: full-reason overflow must scrub mart2 late count');
+  assert.equal(scrubbedRec.mailRejNoSig, null);
+  assert.equal(scrubbedRec.mailRejMismatch, null);
+
+  // FINDING 3 (Warning): buildTopicDetail & exploreData (county level) thread stateUnusual into tile map + legend
+  const expCounty = exploreData(zeroStore, { measure: 'mail_rejection_rate', level: 'county', year: 2024 }, new Set(), new Set(['KS']));
+  const ksTile = expCounty.stateMap.find((s) => s.stateAbbr === 'KS')!;
+  assert.equal(ksTile.level, 0, 'FINDING 3: county-level explore stateMap respects stateUnusual');
+  assert.equal(ksTile.statusLabel, UNUSUAL);
+  const mapWithUnusual = buildStateTileMap(zeroStore, 2024, 'mail_rejection_rate', new Set(['KS']));
+  assert.equal(mapWithUnusual.legend.at(-1)?.label, 'No usable number or unusual', 'FINDING 5d: legend distinguishes unusual');
+  const topicPage = await buildTopicDetail(zeroStore, 'mail-voting', async () => new Set(['KS']));
+  assert.ok(topicPage);
+  if (topicPage.tileMap) {
+    assert.equal(topicPage.tileMap.states.find((s) => s.stateAbbr === 'KS')?.level, 0);
+  }
+
+  // FINDING 4 (Warning): diffPostReleaseReviews skips number-mismatch rows; matchingNotes applies blanking to ALL office rows
+  const note = parseDoubtful([
+    { Year: '2024', State_Abbr: 'NV', FIPSCode: '3200300000', Jurisdiction_Name: 'CLARK COUNTY', eavs_row_id: '2024|NV|3200300000|CLARK COUNTY|1', question: 'remov_tot', number: '250000', unusual: 'Updated note.' },
+  ]);
+  const skippedMismatch = diffPostReleaseReviews(
+    [{ Year: 2024, State_Abbr: 'NV', level: 'office', eavs_row_id: '2024|NV|3200300000|CLARK COUNTY|1', question: 'remov_tot', number: 123456, evidence: 'Old note.' }],
+    note,
+  );
+  assert.equal(skippedMismatch.length, 0, 'FINDING 4: mismatched published number skipped like mergeDoubtful');
+  const blankedOffice = matchingNotes(note, [], [
+    { Year: '2024', State_Abbr: 'NV', level: 'row', FIPSCode: '3200300000', Jurisdiction_Name: 'CLARK COUNTY', action: 'blank', columns: 'remov_tot' },
+  ]);
+  assert.equal(blankedOffice.length, 0, 'FINDING 4: blankedNumbers applies to COUNT_OF office rows too');
+
+  // FINDING 5 (Nits): placeNotes unique IDs, MeasureList #unusual-state-numbers link, townCounts provisionalCounted
+  const notesHtml = placeNotes({
+    year: 2024,
+    stateName: 'California',
+    unusualTotal: { note: 'State total note.', counts: [], numbers: [], reasons: [], places: [], files: [] },
+    unusual: { note: 'Office note.', counts: [], numbers: [], reasons: [], places: [{ name: 'Santa Clara County', path: null, numbers: '1,200' }], files: [] },
+  });
+  assert.match(notesHtml, /id="unusual-state-numbers"/);
+  assert.match(notesHtml, /id="unusual-numbers"/);
+  const stateMeasureWithTotal: StateMeasureCompare = {
+    key: 'purge_rate', topicSlug: 'voter-rolls', label: 'Taken off the voter list', source: 'EAVS', unit: 'percent',
+    value: 0.2, formattedValue: '20%', peerMedian: 0.08, peerP25: 0.05, peerP75: 0.11, formattedPeerMedian: '8%',
+    status: 'no_comparison', statusLabel: UNUSUAL, plainSentence: 'Based on an unusual total. See why.',
+    numerator: 200, denominator: 1000, wilsonCI: null, zScore: 3, usesUnusual: true,
+  };
+  const stateListHtml = render(
+    <MeasureList
+      measures={[stateMeasureWithTotal]}
+      showNumbers={false}
+      typicalLabel="Typical state"
+      view={{ level: 'state', year: 2024 }}
+      hasStateUnusualTotal={true}
+    />,
+  );
+  assert.match(stateListHtml, /href="#unusual-state-numbers"/);
+  const townWithOutcomes: VcuJurisdictionRow = {
+    year: 2024, stateAbbr: 'WI', canonicalGeoId: 'WI_5500100002', jurisdictionName: 'Good Town',
+    countyFips: '55001', vcuAdminGrain: 'municipality', isMultiCountyVcu: false,
+    registeredVoters: 1000, turnoutTotal: 500, mailTrans: null, mailRet: null, mailRej: null,
+    mailRejectionRate: null, mailReturnRate: null, purgeRate: null, nonvotingRemovalRate: null,
+    votersPerPollworker: null, pollWorkers: null, provTot: 0, provCounted: 10, provRej: 3, provRejPer1k: null,
+    heldBack: null, smallNSuppressedFlag: false, pworkerStatutoryFloorFlag: false, pollWorkersMissing: null,
+  };
+  assert.equal(townCounts(townWithOutcomes).provisionalCounted, 10);
+  finishTown(townWithOutcomes, {});
+  assert.equal(townWithOutcomes.provRejPer1k, (3 / 500) * 1000, 'FINDING 5c: town prov_tot=0 with provCounted=10 matches offices.ts parity');
 });

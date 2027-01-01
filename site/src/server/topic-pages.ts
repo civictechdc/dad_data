@@ -936,7 +936,11 @@ export function visibleTopicPanels(panels: DataPanel[], hasVendorLedger: boolean
   );
 }
 
-export async function buildTopicDetail(store: CoreStore, slug: string): Promise<TopicDetailResponse | null> {
+export async function buildTopicDetail(
+  store: CoreStore,
+  slug: string,
+  getStateUnusual?: (measureKey: string, year: number) => Promise<ReadonlySet<string>>,
+): Promise<TopicDetailResponse | null> {
   const meta = TOPIC_BY_SLUG[slug];
   if (!meta) return null;
   const totals = nationalTotals(store);
@@ -953,7 +957,11 @@ export async function buildTopicDetail(store: CoreStore, slug: string): Promise<
   ]);
   const vendorLedger =
     slug === 'money' && moneyData ? buildTopicVendorLedgerPayload(store, moneyData) : null;
-  const page = buildPage(store, spec);
+  const unusualStates =
+    spec.config.tileMeasure && getStateUnusual
+      ? await getStateUnusual(spec.config.tileMeasure, store.latestYear)
+      : undefined;
+  const page = buildPage(store, spec, unusualStates);
   return {
     ...page,
     slug,

@@ -2,7 +2,7 @@
 // that are not yet present in the live release's `survey-unusual-numbers` Parquet table (Decision A5 / B12).
 // Serves both JSON (/api/post-release-reviews.json) and CSV (/api/post-release-reviews.csv) with static parity.
 
-import { str, toCsv } from './analytics.js';
+import { cleanNumeric, str, toCsv } from './analytics.js';
 import { loadAllDoubtful, parseDoubtful, type DoubtfulNumber } from './doubtful-numbers.js';
 import { getDdkCatalog, loadDoubtfulRows, loadOptionalParquetTable, loadStateFiles } from './sources.js';
 
@@ -52,6 +52,8 @@ export function postReleaseUpdatedDate(): string {
   return latest && /^\d{4}-\d{2}-\d{2}$/.test(latest) ? latest : '2026-12-27';
 }
 
+const PUBLISHED_UNUSUAL_COLUMNS = ['Year', 'State_Abbr', 'level', 'eavs_row_id', 'question', 'number', 'evidence'];
+
 /**
  * Computes which curated `doubtful_numbers.csv` rows were added or updated after the
  * published `survey-unusual-numbers` release table was built.
@@ -60,15 +62,19 @@ export function diffPostReleaseReviews(
   published: readonly Record<string, unknown>[],
   reviewed: readonly DoubtfulNumber[],
 ): PostReleaseReviewRecord[] {
-  const publishedKeys = new Map<string, string>();
+  const publishedKeys = new Map<string, { evidence: string; number: number | null }>();
   for (const row of published) {
-    publishedKeys.set(reviewCellKey(row), str(row.evidence));
+    publishedKeys.set(reviewCellKey(row), { evidence: str(row.evidence), number: cleanNumeric(row.number) });
   }
   const overlaid: PostReleaseReviewRecord[] = [];
   for (const note of reviewed) {
     const cell = reviewCellKey(note);
-    const existingEvidence = publishedKeys.get(cell);
-    if (existingEvidence !== undefined && existingEvidence === note.evidence) continue;
+    const existing = publishedKeys.get(cell);
+    if (existing !== undefined) {
+      // Match mergeDoubtful: skip when published has a different count or identical evidence.
+      if (existing.number !== null && existing.number !== note.number) continue;
+      if (existing.evidence === note.evidence) continue;
+    }
     overlaid.push({
       year: note.Year,
       stateAbbr: note.State_Abbr,
@@ -126,7 +132,7 @@ export async function loadPostReleaseReviewKeys(
   loadOptional: typeof loadOptionalParquetTable = loadOptionalParquetTable,
   loadVerifiedDoubtful: () => Promise<readonly DoubtfulNumber[]> = loadAllDoubtful,
 ): Promise<ReadonlySet<string>> {
-  const published = await loadOptional('survey-unusual-numbers', ['Year', 'State_Abbr', 'level', 'eavs_row_id', 'question', 'evidence']);
+  const published = await loadOptional('survey-unusual-numbers', PUBLISHED_UNUSUAL_COLUMNS);
   const cached = cachedPostReleaseKeys.get(published);
   if (cached && loadVerifiedDoubtful === loadAllDoubtful) return cached;
   const reviewed = await loadVerifiedDoubtful();
@@ -146,7 +152,7 @@ export async function buildPostReleaseReviewsPayload(
 ): Promise<PostReleaseReviewsPayload> {
   const [catalog, published, reviewed] = await Promise.all([
     getDdkCatalog().catch(() => ({ activeReleaseId: 'unknown' })),
-    loadOptional('survey-unusual-numbers', ['Year', 'State_Abbr', 'level', 'eavs_row_id', 'question', 'evidence']),
+    loadOptional('survey-unusual-numbers', PUBLISHED_UNUSUAL_COLUMNS),
     loadDoubtful ? Promise.resolve(parseDoubtful(loadDoubtful())) : loadAllDoubtful(),
   ]);
   const rows = diffPostReleaseReviews(published, reviewed);

@@ -91,7 +91,16 @@ export function isEligibleMailReasonRow(c: {
   mailRejMismatch?: number | null;
 }): boolean {
   if (c.rates.mail_rejection_rate?.value == null) return false;
-  if (c.mailRet === null || c.mailRej === null || c.mailRej <= 0 || c.mailRej > c.mailRet) return false;
+  if (c.mailRet === null || c.mailRej === null || c.mailRej < 0 || c.mailRej > c.mailRet) return false;
+  if (c.mailRej === 0) {
+    if (c.mailRejReasons && c.mailRejReasons.length > 0) {
+      return c.mailRejReasons.every((r) => Number.isFinite(r.count) && r.count === 0);
+    }
+    const parts = [c.mailRejLate ?? null, c.mailRejNoSig ?? null, c.mailRejMismatch ?? null].filter(
+      (v): v is number => v !== null,
+    );
+    return parts.length > 0 && parts.every((v) => v === 0);
+  }
   if (c.mailRejReasons && c.mailRejReasons.length > 0) {
     return isEligibleMailReasonCounty(c);
   }

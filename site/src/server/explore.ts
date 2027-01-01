@@ -389,7 +389,12 @@ function exploreRows(store: CoreStore, params: ExploreQueryParams, unusual: Read
   return { measureKey, spec, compareWithKey, compareSpec, level, year, availableYears, sortBy, sortDir, adjustment, rows };
 }
 
-export function exploreData(store: CoreStore, params: ExploreQueryParams, unusual: ReadonlySet<string> = new Set()): ExploreResponse {
+export function exploreData(
+  store: CoreStore,
+  params: ExploreQueryParams,
+  unusual: ReadonlySet<string> = new Set(),
+  stateUnusual?: ReadonlySet<string>,
+): ExploreResponse {
   const { measureKey, spec, compareWithKey, compareSpec, level, year, availableYears, sortBy, sortDir, adjustment, rows } =
     exploreRows(store, params, unusual);
 
@@ -477,7 +482,7 @@ export function exploreData(store: CoreStore, params: ExploreQueryParams, unusua
     },
     rows: rows.slice(start, start + pageSize),
     scatterPoints,
-    stateMap: buildStateTileMap(store, year, measureKey, level === 'state' ? unusual : undefined).states,
+    stateMap: buildStateTileMap(store, year, measureKey, stateUnusual ?? (level === 'state' ? unusual : undefined)).states,
   };
 }
 

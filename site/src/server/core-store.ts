@@ -523,6 +523,9 @@ export const townCounts = (v: VcuJurisdictionRow): OfficeCounts => ({
   mailReturned: v.mailRet,
   mailRejected: v.mailRej,
   provisionalCast: v.provTot ?? null,
+  provisionalCounted: v.provCounted ?? null,
+  provisionalCountedInPart: v.provCountedInPart ?? null,
+  provisionalOther: v.provOther ?? null,
   provisionalRejected: v.provRej,
 });
 

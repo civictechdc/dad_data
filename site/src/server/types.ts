@@ -723,6 +723,9 @@ export interface VcuJurisdictionRow {
   votersPerPollworker: number | null;
   pollWorkers: number | null;
   provTot?: number | null;
+  provCounted?: number | null;
+  provCountedInPart?: number | null;
+  provOther?: number | null;
   provRej: number | null;
   provRejPer1k: number | null;
   reportingPct?: number | null;

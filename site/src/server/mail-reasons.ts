@@ -126,10 +126,20 @@ const validFips = (raw: unknown): string => {
  * corrections leaves out its total, or any of these numbers from one of its offices: the rest wouldn't be all
  * of its reasons. An unusual number stays, marked.
  */
-export function mailReasonsByCounty(
+export interface MailReasonsPartition {
+  valid: Map<string, { year: number | null; total: number; reasons: MailReason[] }>;
+  /** `${year}:${fips}` keys rejected by full-reason blanking/consistency checks so callers scrub mart2 reason columns too. */
+  rejected: Set<string>;
+}
+
+/**
+ * Adds up each county's reasons across its election offices for its latest year in `rows`, largest first,
+ * and also records every `${year}:${fips}` key rejected by full-reason blanking or sum checks (B8).
+ */
+export function partitionMailReasonsByCounty(
   rows: Row[],
   corrections = rows.length ? loadCorrections() : [],
-): Map<string, { year: number | null; total: number; reasons: MailReason[] }> {
+): MailReasonsPartition {
   const blanked = blankedNumbers(corrections, COUNTS);
   const incomplete = new Set<string>();
   const latestYear = new Map<string, number | null>();
@@ -177,18 +187,35 @@ export function mailReasonsByCounty(
       if (count) add(writeIn(str(r[w.text]), count), w.count);
     }
   }
-  const result = new Map<string, { year: number | null; total: number; reasons: MailReason[] }>();
+  const valid = new Map<string, { year: number | null; total: number; reasons: MailReason[] }>();
+  const rejected = new Set<string>();
   for (const [fips, year] of latestYear) {
     const key = `${year ?? ''}:${fips}`;
-    if (incomplete.has(key)) continue;
+    if (incomplete.has(key)) {
+      rejected.add(key);
+      continue;
+    }
     const entry = byCountyYear.get(key);
     if (!entry) continue;
     const reasons = [...entry.reasons.values()].sort((a, b) => b.count - a.count);
     const reasonSum = reasons.reduce((sum, item) => sum + item.count, 0);
-    if (reasons.length > 0 && !isEligibleMailReasonCounts({ returned: entry.returned, rejected: entry.total, reasonSum })) {
+    if (
+      reasons.length > 0 &&
+      (entry.total === 0
+        ? reasonSum > 0
+        : !isEligibleMailReasonCounts({ returned: entry.returned, rejected: entry.total, reasonSum }))
+    ) {
+      rejected.add(key);
       continue;
     }
-    result.set(fips, { year, total: entry.total, reasons });
+    valid.set(fips, { year, total: entry.total, reasons });
   }
-  return result;
+  return { valid, rejected };
+}
+
+export function mailReasonsByCounty(
+  rows: Row[],
+  corrections = rows.length ? loadCorrections() : [],
+): Map<string, { year: number | null; total: number; reasons: MailReason[] }> {
+  return partitionMailReasonsByCounty(rows, corrections).valid;
 }

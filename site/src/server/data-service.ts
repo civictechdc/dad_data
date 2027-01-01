@@ -26,7 +26,7 @@ import { finishTown, giveBackUnmarked, matchCode } from './town-corrections.js';
 import { rulesNoLongerInForce } from './law-status.js';
 import { rulesOfState } from './state-rules.js';
 import { courtChangeEvent, oncePerLawsuit } from './lawsuits.js';
-import { loadMailReasonRows, mailReasonsByCounty } from './mail-reasons.js';
+import { loadMailReasonRows, partitionMailReasonsByCounty } from './mail-reasons.js';
 import {
   COUNTY_AND_BOARD_EAVS_STATES,
   MUNICIPALITY_AND_COUNTY_ADMIN_STATES,
@@ -953,10 +953,15 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     rec.lifAllMail = boolVal(r.lif_all_mail_voting_flag);
   }
 
-  for (const [fips, { year, total, reasons }] of mailReasonsByCounty(inputs.mailReasonRows ?? [])) {
+  const { valid: validMailReasons, rejected: rejectedMailReasons } = partitionMailReasonsByCounty(inputs.mailReasonRows ?? []);
+  for (const [fips, { year, total, reasons }] of validMailReasons) {
     const rec = year === null ? undefined : countyYearMap.get(`${year}:${fips}`);
     // Rows that add up to another total are from a county the answer table corrected or put together differently.
     if (rec && rec.mailRej === total) rec.mailRejReasons = reasons;
+  }
+  for (const key of rejectedMailReasons) {
+    const rec = countyYearMap.get(key);
+    if (rec) rec.mailRejLate = rec.mailRejNoSig = rec.mailRejMismatch = rec.mailRejReasons = null;
   }
 
   for (const r of mart3) {
@@ -1584,7 +1589,8 @@ export async function getQuestionDetail(slug: string): Promise<QuestionDetailRes
 }
 
 export async function getTopicDetail(slug: string): Promise<TopicDetailResponse | null> {
-  return buildTopicDetail(await getCoreStore(), slug);
+  const store = await getCoreStore();
+  return buildTopicDetail(store, slug, (measureKey, year) => exploreUnusualSet(store, 'state', measureKey, year));
 }
 
 export async function getDataLibrary(): Promise<DataLibraryResponse> {
@@ -2530,7 +2536,8 @@ export async function getExploreData(params: ExploreQueryParams): Promise<Explor
   const store = await getCoreStore();
   const { level, measureKey, year } = resolveExploreTarget(store, params);
   const unusual = await exploreUnusualSet(store, level, measureKey, year);
-  return exploreData(store, params, unusual);
+  const stateUnusual = level === 'state' ? unusual : await exploreUnusualSet(store, 'state', measureKey, year);
+  return exploreData(store, params, unusual, stateUnusual);
 }
 
 export async function exportExploreCsv(params: ExploreQueryParams): Promise<{ filename: string; csv: string }> {

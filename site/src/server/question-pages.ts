@@ -267,12 +267,12 @@ export function paperlessThenAndNow(store: Pick<CoreStore, 'statesByAbbr' | 'mar
 
 /** Formats national county coverage while explicitly naming statewide-reporting states like Alaska (N4). */
 function countiesCoverageText(matchedCount: number, statewideStates: readonly string[], store: CoreStore): string {
-  const base = `${matchedCount.toLocaleString('en-US')} counties`;
+  const base = `${countOf(matchedCount, 'county', 'counties')} that reported`;
   if (!statewideStates.length) return base;
   const names = statewideStates.map((abbr) => store.statesByAbbr.get(abbr)?.name ?? abbr);
   return names.length === 1
-    ? `${base} and ${names[0]}'s statewide report`
-    : `${base} and statewide reports from ${joinWithLimit(names, 3)}`;
+    ? `${base}, plus ${names[0]}'s statewide report`
+    : `${base}, plus statewide reports from ${joinWithLimit(names, 3)}`;
 }
 
 function introFor(slug: string, t: Totals, store: CoreStore): string {
@@ -280,7 +280,7 @@ function introFor(slug: string, t: Totals, store: CoreStore): string {
     case 'mail':
       return t.mail.rate === null || t.mail.numerator === null
         ? 'See where voters were more likely to have a mail ballot rejected.'
-        : `${t.mail.rate < 0.05 ? 'Nearly all the ones sent back did. ' : ''}In ${t.yr}, about ${(Math.round(t.mail.numerator / 1000) * 1000).toLocaleString('en-US')}, or ${perHundred(t.mail.rate).replace(/^about /, '')}, were rejected in the ${countiesCoverageText(t.mail.matchedCount, t.mail.statewideStates, store)} that reported. See where voters were more likely to have a ballot rejected, and whether they could fix a problem in time.`;
+        : `${t.mail.rate < 0.05 ? 'Nearly all the ones sent back did. ' : ''}In ${t.yr}, about ${(Math.round(t.mail.numerator / 1000) * 1000).toLocaleString('en-US')}, or ${perHundred(t.mail.rate).replace(/^about /, '')}, were rejected in the ${countiesCoverageText(t.mail.matchedCount, t.mail.statewideStates, store)}. See where voters were more likely to have a ballot rejected, and whether they could fix a problem in time.`;
     case 'removals':
       return t.removed.rate === null
         ? 'See how many people were taken off the voter list, and where.'
@@ -372,7 +372,7 @@ function buildKpis(slug: string, t: Totals, store: CoreStore): Kpis {
       {
         label: 'Mail ballots sent back',
         value: formatCompactNumber(t.mail.denominator),
-        detail: `In ${countiesCoverageText(t.mail.matchedCount, t.mail.statewideStates, store)} that reported, ${t.yr}`,
+        detail: `In ${countiesCoverageText(t.mail.matchedCount, t.mail.statewideStates, store)}, ${t.yr}`,
         technical: `${n(t.mail.denominator)} returned (EAVS ${SURVEY_ITEM_YEAR} C1b, where C9a was also reported)`,
       },
       {

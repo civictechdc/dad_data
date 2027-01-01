@@ -101,15 +101,16 @@ export function buildStateTileMap(
 
   // An edge just below 100% gets a decimal, or the legend would read "Above over 99%".
   const edge = (v: number) => (spec.unit === 'score' && v > 0.99 && v < 1 ? percent(v, 1) : formatMeasureValue(v, spec.unit));
+  const levelZeroLabel = states.some((s) => s.usesUnusual) ? 'No usable number or unusual' : NO_NUMBER;
   const legend = q
     ? [
         { level: 1, label: `Up to ${edge(q.p25)}` },
         { level: 2, label: `${edge(q.p25)} – ${edge(q.median)}` },
         { level: 3, label: `${edge(q.median)} – ${edge(q.p75)}` },
         { level: 4, label: `Above ${edge(q.p75)}` },
-        { level: 0, label: NO_NUMBER },
+        { level: 0, label: levelZeroLabel },
       ]
-    : [{ level: 0, label: NO_NUMBER }];
+    : [{ level: 0, label: levelZeroLabel }];
 
   return {
     measureKey: spec.key,

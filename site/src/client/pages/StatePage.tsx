@@ -226,6 +226,7 @@ export function StatePage({ initialData = null }: { initialData?: StateDetailRes
             typicalLabel="Typical state"
             view={{ level: 'state', year: data.year }}
             hasCountyGrid={data.countyGrid.length > 1}
+            hasStateUnusualTotal={Boolean(data.unusualTotal && data.unusual)}
           />
           {data.unusualTotal && (
             <UnusualBox

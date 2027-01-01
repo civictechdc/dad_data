@@ -86,6 +86,7 @@ export function MeasureList({
   typicalLabel,
   view,
   hasCountyGrid,
+  hasStateUnusualTotal,
 }: {
   measures: StateMeasureCompare[];
   showNumbers: boolean;
@@ -94,6 +95,8 @@ export function MeasureList({
   view: MeasureView;
   /** False for single-jurisdiction places like D.C. that do not render a county grid below. */
   hasCountyGrid?: boolean;
+  /** True when a state renders both #unusual-state-numbers and #unusual-numbers below. */
+  hasStateUnusualTotal?: boolean;
 }) {
   const groups = TOPICS.map((t) => ({ topic: t, measures: measures.filter((m) => m.topicSlug === t.slug) })).filter(
     (g) => g.measures.length > 0,
@@ -134,7 +137,10 @@ export function MeasureList({
               {m.plainSentence.endsWith(' See why.') ? (
                 <>
                   {m.plainSentence.slice(0, -' See why.'.length)}{' '}
-                  <a href="#unusual-numbers" className="text-[var(--blue)] underline">
+                  <a
+                    href={hasStateUnusualTotal && !m.stateSensitivityNote ? '#unusual-state-numbers' : '#unusual-numbers'}
+                    className="text-[var(--blue)] underline"
+                  >
                     See why.
                   </a>
                 </>
