@@ -62,13 +62,55 @@ def test_north_carolina_adds_up_what_the_funnel_shows(rows, expected) -> None:
     assert found == [("nc_absentee", "mail_incl_uocava", *expected)]
 
 
+@pytest.mark.parametrize(
+    "rows",
+    [
+        # Primary-only year with no general election must emit zero rows.
+        [(2026, "2026_primary", "domestic_mail", 90, 80, 80, 0, 0)],
+        # Multi-primary year where one primary is suppressed must emit zero rows rather than skipping NULL.
+        [
+            (2026, "2026_primary", "domestic_mail", 90, 80, 80, 0, 0),
+            (2026, "2026_second_primary", "domestic_mail", None, None, None, None, None),
+        ],
+    ],
+)
+def test_north_carolina_excludes_primary_only_and_multi_primary_years(rows) -> None:
+    with duckdb.connect() as con:
+        con.execute(EMPTY)
+        con.executemany(
+            "INSERT INTO mail_ballot_totals VALUES (?, ?, 'NC', '37001', ?, ?, ?, ?, ?, ?)", rows
+        )
+        found = con.execute(f"""
+            SELECT "Year", county_fips_2022, state_admin_mail_source
+            FROM ({_duck_answer_sql("state_mail_ballots")})
+            WHERE "Year" = 2026
+        """).fetchall()
+    assert found == []
+
+
 def test_the_contract_refuses_a_small_group() -> None:
     rule = _sql_rule("mart_2_mail_rejection_lost_votes", "mart2-state-admin-mail-k11-clean")
     row = (
-        "SELECT '{source}' AS state_admin_mail_source, {sent}::DOUBLE AS state_admin_mail_sent, 540.0 AS state_admin_mail_returned, "
-        "{accepted}::DOUBLE AS state_admin_mail_accepted, {rejected}::DOUBLE AS state_admin_mail_rejected, 20.0 AS state_admin_mail_cured"
+        "SELECT '{source}' AS state_admin_mail_source, {sent}::DOUBLE AS state_admin_mail_sent, "
+        "{returned}::DOUBLE AS state_admin_mail_returned, {accepted}::DOUBLE AS state_admin_mail_accepted, "
+        "{rejected}::DOUBLE AS state_admin_mail_rejected, {cured}::DOUBLE AS state_admin_mail_cured, "
+        "{channel}::VARCHAR AS mail_funnel_channel, {f_sent}::DOUBLE AS mail_funnel_sent_count, "
+        "{f_returned}::DOUBLE AS mail_funnel_returned_count, {f_accepted}::DOUBLE AS mail_funnel_accepted_count, "
+        "{f_cured}::DOUBLE AS mail_funnel_cured_count"
     )
-    good = {"source": "nc_absentee", "sent": 625, "accepted": 505, "rejected": 35}
+    good = {
+        "source": "nc_absentee",
+        "sent": 625,
+        "returned": 540,
+        "accepted": 505,
+        "rejected": 35,
+        "cured": 20,
+        "channel": "'domestic_mail'",
+        "f_sent": 580,
+        "f_returned": 500,
+        "f_accepted": 465,
+        "f_cured": 20,
+    }
     with duckdb.connect() as con:
         for change, broken in [
             ({}, 0),
@@ -76,6 +118,59 @@ def test_the_contract_refuses_a_small_group() -> None:
             ({"rejected": 30}, 1),  # returned, but neither counted nor rejected
             ({"sent": 545}, 1),  # sent, but not returned
             ({"rejected": "NULL", "accepted": 536}, 1),  # the hidden count of rejected ballots
+            # Same-stage overseas subtraction leaks (total minus domestic in 1..10).
+            ({"sent": 585}, 1),  # 585 - 580 = 5
+            (
+                {"returned": 505, "accepted": 465, "rejected": 40, "f_accepted": 425},
+                1,
+            ),  # 505 - 500 = 5
+            ({"accepted": 470, "rejected": 70}, 1),  # 470 - 465 = 5
+            ({"cured": 23}, 1),  # 23 - 20 = 3
+            # Hidden-domestic partial-sum leaks (funnel hidden while admin count is visible).
+            (
+                {
+                    "sent": 45,
+                    "returned": "NULL",
+                    "accepted": "NULL",
+                    "rejected": "NULL",
+                    "cured": "NULL",
+                    "f_sent": "NULL",
+                    "f_returned": "NULL",
+                    "f_accepted": "NULL",
+                    "f_cured": "NULL",
+                },
+                1,
+            ),
+            ({"f_returned": "NULL"}, 1),
+            ({"f_cured": "NULL"}, 1),
+            # Positive control: Rockingham-style row where outcomes are hidden but cured = 0 is independent.
+            (
+                {
+                    "returned": "NULL",
+                    "accepted": "NULL",
+                    "rejected": "NULL",
+                    "cured": 0,
+                    "f_returned": "NULL",
+                    "f_accepted": "NULL",
+                    "f_cured": 0,
+                },
+                0,
+            ),
+            # Positive control: Brunswick-style cross-stage diff (7013 - 7006 = 7 across different stages).
+            (
+                {
+                    "sent": 7700,
+                    "returned": 7200,
+                    "accepted": 7006,
+                    "rejected": 194,
+                    "cured": 50,
+                    "f_sent": 7500,
+                    "f_returned": 7013,
+                    "f_accepted": 6819,
+                    "f_cured": 50,
+                },
+                0,
+            ),
             # California publishes its small counts itself.
             ({"source": "ca_votecal", "rejected": 3, "accepted": 537}, 0),
         ]:

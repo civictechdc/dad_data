@@ -7,7 +7,7 @@
 
 ## Mental Model
 
-`answers.py` (`933L`) compiles SQL and job definitions under `answers/tables/` (`147` files: `142` `.sql`, `5` `.json`), metadata in `answers/sources.json` (`4,447L`, `181` entries), and contracts under `answers/contracts/` (`51` files matching `51` `answers.ddk.json` artifacts) into a single DocSpec job writing Parquet tables to `out/answers/`.
+`answers.py` (`933L`) compiles SQL and job definitions under `answers/tables/` (`147` files: `142` `.sql`, `5` `.json`), metadata in `answers/sources.json` (`4,405L`, `180` entries), and contracts under `answers/contracts/` (`51` files matching `51` `answers.ddk.json` artifacts) into a single DocSpec job writing Parquet tables to `out/answers/`.
 When every table builds from every source and passes rules, `answers.py` writes `out/answers/finished.json` containing table checksums and a code checksum so `publish.py` can verify completeness.
 `--allow-missing` lets CI (`check.yml`) verify SQL syntax on public sources while leaving private or not-yet-uploaded Wave 2/3 mirror columns empty (skipping strict rule failures on absent inputs; `a5bdc2d` lets a new table be empty while `answers.py:without_files` finds a missing input, and `scripts/new_wrong_rows.py` lets it lack states or counties (the `every_` rules), whereas a previously populated table may do neither).
 `publish.py` reads visitor copy from `columns.json` (`1,213L`), `plain_words.json` (`1,494L`), `questions.json` and `wording.json` (`1,632L`); each approved change in `expected_changes.json` applies to specific file checksums.
@@ -32,7 +32,7 @@ When every table builds from every source and passes rules, `answers.py` writes 
   - `answers/tables/cd_zcta_manski_bounds.sql` (`97L`, `2484ae1`, `fa6f64c`) — Census 2020 block-VAP ZCTA-to-CD Manski bounds (`tests/test_cd_manski_bounds.py` `703L`).
   - `answers/tables/state_election_legislation.sql` (`87L`, `c95637d`, `fa6f64c`) — LegiScan GAITS Pro 2007–2027 state election bills & rollcalls (`tests/test_legiscan_gold.py` `587L`).
   - `answers/tables/federal_voting_judges_summary.sql` counts Federal Judicial Center voting cases filed from 60 days before the federal November election through Election Day. This timing proxy is separate from reported Purcell mentions and emergency relief. See `tests/test_judge_answers.py`.
-- `answers.ddk.json` (`61L`, `51` artifacts), `answers/sources.json` (`4,447L`, `181` entries), `answers/tables/survey_answer_codes.sql` (`8L`), `answers/tables/timeseries_codes.sql`, `scripts/run_check_tests.py:evaluate_checks`, `expected_changes.json` (`1L` when empty).
+- `answers.ddk.json` (`61L`, `51` artifacts), `answers/sources.json` (`4,405L`, `180` entries), `answers/tables/survey_answer_codes.sql` (`8L`), `answers/tables/timeseries_codes.sql`, `scripts/run_check_tests.py:evaluate_checks`, `expected_changes.json` (`1L` when empty).
 
 ## Invariants & Gotchas
 
@@ -93,5 +93,5 @@ When every table builds from every source and passes rules, `answers.py` writes 
 ## Refactor Backlog
 
 - **`answers.py` watch (`933L` — 67 lines under `1,000L` cap):** Receipt, digest, and `--allow-missing` summary helpers now live in `answers_receipts.py` (`176L`); keep carving cohesive seams rather than growing `answers.py` back toward `1,000L`.
-- **Large metadata file:** `answers/sources.json` (`4,447L`, `181` entries) is hard to review in diffs — group cleanly and verify schema invariants via focused tests.
+- **Large metadata file:** `answers/sources.json` (`4,405L`, `180` entries) is hard to review in diffs — group cleanly and verify schema invariants via focused tests.
 - Keep `tests/test_answers.py` (1,043 lines) from growing. Mail, source, district and judge tests now have dedicated modules.

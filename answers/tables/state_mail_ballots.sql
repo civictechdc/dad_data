@@ -36,6 +36,7 @@ WITH wisconsin AS (
          CASE WHEN count(cured) = count(*) THEN sum(cured) END
   FROM mail_ballot_totals
   WHERE "State_Abbr" = 'NC'
+    AND ends_with(lower(coalesce(election_id, '')), '_general')
   GROUP BY "Year", county_fips_2022, election_id
   UNION ALL SELECT 'ga_absentee', 'ga_absentee_summary', "Year", county_fips_2022, NULL,
          CASE WHEN NOT (upper(coalesce(ballot_status, '')) = ''
