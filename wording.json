@@ -385,7 +385,7 @@
     "row_meaning": "One county and one economic or policy label.",
     "limitations": [
       "Connecticut is listed twice, under its eight old counties and its nine planning regions. Filter to one list before you count.",
-      "Values the Agriculture Department marked as unavailable or unmeasured stay empty, with the original code kept alongside them rather than turned into zero.",
+      "Missing values stay empty alongside the original code. County poverty labels cannot show how far voters travel for food. The Supplemental Nutrition Assistance Program (SNAP)–authorized Retailer Access Map (SRAM) measures food access by census tract.",
       "Covers the 50 states and D.C. only, not U.S. territories."
     ],
     "publishers": [
@@ -399,7 +399,7 @@
     "limitations": [
       "Covers the 50 states and D.C. only, not U.S. territories.",
       "Commercial ZIP code areas do not match Census ZIP code areas one-to-one and include synthetic 000xx placeholder codes for forests, wildlife refuges and unpopulated land that are not Postal Service delivery ZIP codes.",
-      "Two ZIP codes with no population grid points inside their borders have empty area and density values."
+      "Two ZIP codes with no population grid points inside their borders have empty area and density values. ZIP areas omit point-only PO Box and General Delivery ZIPs. Matching voters by mailing ZIP can miss people in Indian Country and frontier communities."
     ],
     "publishers": [
       "usda_far"
@@ -410,9 +410,9 @@
     "description": "The Agriculture Department's 2020 rural-urban commuting codes by ZIP code. They sort ZIP codes from 1 for a major metro core to 10 for a rural area, using population density and daily commuting flows.",
     "row_meaning": "One ZIP code.",
     "limitations": [
-      "Includes both geographic ZIP code areas and post office or large-volume customer codes.",
+      "This list includes post office points. Area-only matches omit point-only PO Box and General Delivery ZIPs and can miss voters in Indian Country and frontier communities. A post office location does not locate a voter’s home. Neither ZIP nor census tract commuting codes establish rural eligibility under the Health Resources and Services Administration’s Federal Office of Rural Health Policy (HRSA FORHP) or Medicare.",
       "Commercial ZIP code areas do not match Census ZIP code areas one-to-one and include synthetic 000xx placeholder codes for forests, wildlife refuges and unpopulated land that are not Postal Service delivery ZIP codes.",
-      "Commuting groups reflect 2020 census patterns and postal ZIP boundaries can change over time."
+      "The 2020 edition uses 2017–21 commuting patterns and June 2024 ZIP codes. In the territories, it uses urbanization alone."
     ],
     "publishers": [
       "usda_ruca"

@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "Classifies U.S. ZIP codes by population density, urbanization, and daily commuting ties, from 1 for a metropolitan core to 10 for a rural area.",
-    "limitations": "Covers 41,146 ZIP codes across the 50 states, D.C., and five territories, including both geographic ZIP code areas and post office or large-volume customer codes. Commercial ZIP code boundaries do not match Census ZIP code tabulation areas one-to-one and include synthetic 000xx placeholder codes for remote forests, refuges, and unpopulated land that are not USPS delivery ZIP codes. Based on 2020 census commuting flows."
+    "limitations": "Covers 41,146 ZIP codes across the 50 states, D.C., and five territories, including both geographic ZIP code areas and post office or large-volume customer codes. Commercial ZIP code boundaries do not match Census ZIP code tabulation areas one-to-one and include synthetic 000xx placeholder codes for remote forests, refuges, and unpopulated land that are not USPS delivery ZIP codes. The 2020 edition uses June 2024 ZIPs and 2017–21 American Community Survey commutes. Territory codes use urbanization alone. Area-only matches omit point-only PO Box and General Delivery ZIPs and can miss voters in Indian Country and frontier communities. A post office location does not locate a voter’s home. Neither ZIP nor census tract commuting codes establish rural eligibility under the Health Resources and Services Administration’s Federal Office of Rural Health Policy (HRSA FORHP) or Medicare."
   },
   "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.ers.usda.gov/data-products/rural-urban-commuting-area-codes"}],
   "servers": [

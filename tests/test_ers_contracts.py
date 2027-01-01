@@ -234,7 +234,19 @@ def test_ers_contracts_registered_plain_english_and_zip_member_streaming():
         assert wording[table]["title"].strip()
         assert wording[table]["description"].strip()
         assert wording[table]["row_meaning"].strip()
-        assert wording[table]["limitations"]
+        for note in (
+            contract["description"]["limitations"],
+            " ".join(wording[table]["limitations"]),
+        ):
+            if table == "ers_county_typology_2025":
+                assert "Retailer Access Map (SRAM)" in note
+            else:
+                assert all(
+                    term in note
+                    for term in ("PO Box", "General Delivery", "Indian Country", "frontier")
+                )
+            if table == "ers_ruca_2020_zip":
+                assert "HRSA FORHP" in note and "Medicare" in note and "tract" in note
         for pub in wording[table]["publishers"]:
             assert pub in publishers["publishers"]
             assert publishers["publishers"][pub]["license"] == "us"

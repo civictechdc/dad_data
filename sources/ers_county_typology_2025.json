@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "Economic, employment, education, housing, population loss, retirement, and persistent poverty classifications for U.S. counties from the Department of Agriculture's 2025 County Typology Codes.",
-    "limitations": "Published in long format with 13 attributes per county across the 50 states and D.C. Connecticut appears under both its eight old counties (2020_legacy) and its nine planning regions (2022_modern), so filter to one vintage before counting. Missing-data codes (99 and -1) stay empty in value and are kept in sentinel_code."
+    "limitations": "Published in long format with 13 attributes per county across the 50 states and D.C. Connecticut appears under both its eight old counties (2020_legacy) and its nine planning regions (2022_modern), so filter to one vintage before counting. Missing-data codes (99 and -1) stay empty in value and are kept in sentinel_code. County poverty labels cannot show how far voters travel for food. The Supplemental Nutrition Assistance Program (SNAP)–authorized Retailer Access Map (SRAM) measures food access by census tract."
   },
   "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.ers.usda.gov/data-products/county-typology-codes"}],
   "servers": [

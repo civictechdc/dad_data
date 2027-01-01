@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "Measures how remote each U.S. ZIP code area is from cities and towns of different sizes across four frontier and remote levels based on road and ferry travel times.",
-    "limitations": "Covers 32,158 ZIP code areas in the 50 states and D.C. only, not U.S. territories. Third-party commercial ZIP code boundaries do not match Census ZIP code tabulation areas one-to-one and include synthetic 000xx placeholder codes for remote forests, refuges, and unpopulated land that are not USPS delivery ZIP codes. Two ZIP codes without grid centroids have empty area and density values."
+    "limitations": "Covers 32,158 ZIP code areas in the 50 states and D.C. only, not U.S. territories. Third-party commercial ZIP code boundaries do not match Census ZIP code tabulation areas one-to-one and include synthetic 000xx placeholder codes for remote forests, refuges, and unpopulated land that are not USPS delivery ZIP codes. Two ZIP codes without grid centroids have empty area and density values. ZIP areas omit point-only PO Box and General Delivery ZIPs. Matching voters by mailing ZIP can miss people in Indian Country and frontier communities."
   },
   "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.ers.usda.gov/data-products/frontier-and-remote-area-codes"}],
   "servers": [
