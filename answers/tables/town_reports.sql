@@ -43,6 +43,7 @@ WITH maine AS (
   FROM ma_turnout
   UNION ALL
   -- Wisconsin reports in odd years for the election the year after.
+  -- `no_response` counts statutory mailing nonresponses (voters who did not respond), not deactivations.
   SELECT "Year" + "Year" % 2, 'WI', county_fips_2022, NULL, municipality, NULL, make_array(
     named_struct('measure', 'wi_list_maint_total_deactivated', 'value', total_deactivated),
     named_struct('measure', 'wi_list_maint_no_response', 'value', no_response))

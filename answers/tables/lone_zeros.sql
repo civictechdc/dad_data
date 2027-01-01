@@ -1,5 +1,6 @@
--- Offices that gave 0 between two surveys in which they gave 20 or more, while the state's other offices didn't have a 0,
--- or while far more of them had one than in those two surveys. Some offices write 0 where they have no answer.
+-- Offices that gave 0 between two surveys in which they gave 20 or more, while the state's other offices didn't have a 0.
+-- Statewide zero surges (such as court injunctions or policy pauses) are NOT flagged at the county level.
+-- Some offices write 0 where they have no answer.
 WITH zeros AS (
   SELECT eavs_row_id, question, "Year", "State_Abbr", place_id, place_name, number, turnout_allmail,
          lag("Year") OVER surveys AS year_before, lag(number) OVER surveys AS before,
@@ -35,5 +36,5 @@ JOIN shares now ON now.question = z.question AND now."State_Abbr" = z."State_Abb
 JOIN shares one ON one.question = z.question AND one."State_Abbr" = z."State_Abbr" AND one."Year" = z.first_year
 JOIN shares two ON two.question = z.question AND two."State_Abbr" = z."State_Abbr" AND two."Year" = z.second_year
 WHERE z.first_number >= 20 AND z.second_number >= 20
-  AND ((now.offices >= 10 AND (now.share < 0.1 OR now.share - greatest(one.share, two.share) >= 0.3))
+  AND ((now.offices >= 10 AND now.share < 0.1)
     OR (now.offices < 10 AND now.with_zero = 1 AND one.with_zero = 0 AND two.with_zero = 0))

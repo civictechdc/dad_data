@@ -276,6 +276,7 @@ def _budget_inputs() -> dict[str, pa.Table]:
             "voters": voters,
             "regist_actv": active,
             "turnout_tot": turnout,
+            "wrong_answer": None,
         }
 
     cr_rows = [
@@ -330,7 +331,21 @@ def _budget_inputs() -> dict[str, pa.Table]:
             floats="alfin_code89_general_gov_usd alfin_total_direct_exp_usd",
             bools="alfin_has_county_gov",
         ),
-        "county_rows": pa.Table.from_pylist(cr_rows),
+        "county_rows": pa.Table.from_pylist(
+            cr_rows,
+            schema=pa.schema(
+                [
+                    ("Year", I64),
+                    ("State_Abbr", STR),
+                    ("county_fips_2022", STR),
+                    ("regist_tot_jump_flag", pa.bool_()),
+                    ("voters", F64),
+                    ("regist_actv", F64),
+                    ("turnout_tot", F64),
+                    ("wrong_answer", STR),
+                ]
+            ),
+        ),
         "state_errors": _empty(ints="Year", strs="State_Abbr", bools="turnout_error"),
         "county_errors": _empty(
             ints="Year",
@@ -413,10 +428,12 @@ def _district_inputs() -> dict[str, pa.Table]:
         "canonical_geo_id": STR,
         "geo_resolution": STR,
         "wrong_row": STR,
+        "registration_conflict": pa.bool_(),
     }
     j_base = {c: None for c in ts_cols} | {
         "Year": 2024,
         "geo_resolution": "municipality_single_county",
+        "registration_conflict": False,
         "turnout_tot": 600.0,
         "regist_tot": 1000.0,
         "mail_ret": 200.0,
@@ -498,6 +515,7 @@ def _district_inputs() -> dict[str, pa.Table]:
             ]
         ),
         "state_rows": pa.Table.from_pylist(sr_rows),
+        "state_unmarked_rows": pa.Table.from_pylist(sr_rows),
         "jurisdictions": pa.Table.from_pylist(
             [
                 j_base
@@ -747,7 +765,9 @@ def test_mail_lifecycle_funnel_respects_wrong_row_and_wrong_county() -> None:
 
 def test_county_election_budgets_harmonized_gates_partial_voter_coverage() -> None:
     con = duckdb.connect()
-    _add_macros(con, "unless", "few_answered", "budget_tier", "budget_rank", "code")
+    _add_macros(
+        con, "unless", "few_answered", "material_blank", "budget_tier", "budget_rank", "code"
+    )
     _load_duck(con, _budget_inputs())
     con.execute(f"CREATE TABLE budgets AS {_duck_sql('county_election_budgets_harmonized')}")
     cur = con.execute('SELECT * FROM budgets WHERE "Year" = 2024')

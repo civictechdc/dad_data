@@ -29,7 +29,7 @@ def answer_tables(*surveys: list[dict]) -> duckdb.DuckDBPyConnection:
     """The first answer tables, from Alabama's offices with the given counts in 2022, 2024 and so on."""
     con = duckdb.connect()
     con.execute("CREATE MACRO regexp_like(text, pattern) AS regexp_matches(text, pattern)")
-    add_functions(con, "unless", "share", "few_answered", "total_of")
+    add_functions(con, "unless", "share", "few_answered", "material_blank", "total_of")
     kinds = {"number": "DOUBLE", "year": "INTEGER"}
     columns = answers.SOURCES["timeseries"]["columns"].items()
     con.execute(f"""
@@ -391,6 +391,9 @@ def test_an_inconsistent_number_is_listed_as_filed_with_its_evidence():
     con.execute(f"""
         CREATE TABLE timeseries_details ({details});
         INSERT INTO timeseries_details (eavs_row_id) SELECT eavs_row_id FROM timeseries;
+        CREATE TABLE survey_offices (line BIGINT, eavs_row_id VARCHAR, "Year" BIGINT, "State_Abbr" VARCHAR,
+          "FIPSCode" VARCHAR, "Jurisdiction_Name" VARCHAR);
+        CREATE TABLE survey_final_answers (question VARCHAR, line BIGINT, answer DOUBLE);
         CREATE TABLE upstream_errata (erratum_id VARCHAR, basis VARCHAR, evidence_summary VARCHAR);
         INSERT INTO upstream_errata VALUES ('A', 'judgment', 'Too few.'), ('B', 'contradiction', 'Another count.');
         INSERT INTO corrections ("Year", "State_Abbr", "Jurisdiction_Name", level, action, columns,
@@ -521,7 +524,7 @@ def test_a_rare_zero_is_one_that_hardly_any_office_of_its_size_gave():
         (2, "precinct_tot"),
     ]
     assert rare[0][2] == (
-        "The office gave 0. Offices with 8,192 to 16,383 registered voters gave 401 answers to this question in all surveys, "
+        "The office gave 0. Offices of similar size (8,192 to 16,383 voters) gave 401 answers to this question in all surveys, "
         "and only 4 are 0. The 0 can be a real count or stand for no answer."
     )
 
@@ -601,7 +604,7 @@ def test_a_wrong_number_empties_its_county_but_not_its_states_total() -> None:
     con = duckdb.connect()
     con.execute("CREATE MACRO regexp_like(text, pattern) AS regexp_matches(text, pattern)")
     con.execute("CREATE MACRO code(x) AS lower(trim(x))")
-    add_functions(con, "unless", "share", "few_answered", "total_of")
+    add_functions(con, "unless", "share", "few_answered", "material_blank", "total_of")
     kinds = {"number": "DOUBLE", "year": "INTEGER"}
     columns = answers.SOURCES["timeseries"]["columns"].items()
     con.execute(f"""
@@ -644,12 +647,13 @@ def test_a_wrong_number_empties_its_county_but_not_its_states_total() -> None:
           ('2006|IL|17113C', '1706100000', 'municipal_board', false, '17113', '17113'),
           ('2012|VA|51515', '51515', 'county', false, '51515', '51019'),
           ('2012|VA|51019', '51019', 'county', false, '51019', '51019');
-        INSERT INTO corrections ("Year", "State_Abbr", "FIPSCode", "Jurisdiction_Name", canonical_geo_id, level, cause, action, columns, correct_value) VALUES
-          (2006, 'IL', '1711300000', 'MCLEAN COUNTY', '17113', 'row', 'size', 'blank', 'turnout_tot', NULL),
-          (2016, 'UT', '4900900000', 'DAGGETT COUNTY', '49009', 'row', 'size', 'blank', 'turnout_tot', NULL),
-          (2024, 'VT', '5000724175', 'ESSEX TOWN', '5000724175', 'row', 'rows', 'blank', 'turnout_tot', NULL),
-          (2008, 'IL', NULL, NULL, '17031', 'county_total', 'size', 'blank', 'turnout_tot', NULL),
-          (2012, 'VA', NULL, 'BEDFORD CITY', '51515', 'row', 'size', 'blank', 'regist_tot', NULL);
+        INSERT INTO corrections ("Year", "State_Abbr", "FIPSCode", "Jurisdiction_Name", canonical_geo_id, level, cause, action, columns, correct_value, erratum_id) VALUES
+          (2006, 'IL', '1711300000', 'MCLEAN COUNTY', '17113', 'row', 'size', 'blank', 'turnout_tot', NULL, 'IL_2006_MCLEAN'),
+          (2016, 'UT', '4900900000', 'DAGGETT COUNTY', '49009', 'row', 'size', 'blank', 'turnout_tot', NULL, 'UT_2016_DAGGETT'),
+          (2024, 'VT', '5000724175', 'ESSEX TOWN', '5000724175', 'row', 'rows', 'blank', 'turnout_tot', NULL, 'VT_2024_ESSEX'),
+          (2024, 'VT', '5000724400', 'ESSEX JUNCTION', '5000724400', 'row', 'rows', 'blank', 'turnout_tot', NULL, 'VT_2024_ESSEX'),
+          (2008, 'IL', NULL, NULL, '17031', 'county_total', 'size', 'blank', 'turnout_tot', NULL, 'IL_2008_COOK'),
+          (2012, 'VA', NULL, 'BEDFORD CITY', '51515', 'row', 'size', 'blank', 'regist_tot', NULL, 'VA_2012_BEDFORD');
     """)
     names = ("jurisdictions", "county_rows", "state_rows", "state_unmarked_rows", "state_totals")
     for name in names:
@@ -681,9 +685,9 @@ def test_a_wrong_number_empties_its_county_but_not_its_states_total() -> None:
             'SELECT "State_Abbr", "Year", turnout_tot, is_turnout_all_zero FROM state_totals'
         ).fetchall()
     }
-    assert st["UT", 2016] == (7900.0, False)
+    assert st["UT", 2016] == (None, False)
     assert st["VT", 2024] == (5500.0, False)
-    assert st["IL", 2006] == (18531.0, False)
+    assert st["IL", 2006] == (None, False)
     assert st["IL", 2008] == (130000.0, False)
 
 
@@ -699,7 +703,7 @@ def test_county_rows_keep_a_towns_wrong_number_unless_the_county_is_marked() -> 
           eavs_row_id VARCHAR, "Year" INTEGER, "State_Abbr" VARCHAR, "FIPSCode" VARCHAR, canonical_geo_id VARCHAR,
           "Jurisdiction_Name" VARCHAR, county_fips_2022 VARCHAR, county_fips_2020 VARCHAR,
           geo_resolution VARCHAR, regist_tot_jump_flag BOOLEAN, registration_conflict BOOLEAN DEFAULT false, voters DOUBLE,
-          workers_are_minimum BOOLEAN, wrong_row VARCHAR, wrong_answer VARCHAR, wrong_county VARCHAR,
+          workers_are_minimum BOOLEAN, wrong_row VARCHAR, wrong_answer VARCHAR, local_swap_id VARCHAR, wrong_county VARCHAR,
           {", ".join(f'"{c}" DOUBLE' for c in num_cols)}
         );
         CREATE TABLE office_errors ("Year" INTEGER, "State_Abbr" VARCHAR, canonical_geo_id VARCHAR, fips_10_digit VARCHAR,
