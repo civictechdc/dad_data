@@ -198,10 +198,12 @@ export function FindingCard({
   finding,
   dark = false,
   showNumbers = false,
+  onOpen,
 }: {
   finding: FindingCardSummary;
   dark?: boolean;
   showNumbers?: boolean;
+  onOpen?: () => void;
 }) {
   return (
     <article
@@ -246,6 +248,7 @@ export function FindingCard({
         <h3 className="font-serif text-[21px] leading-snug font-semibold m-0 mb-2">
           <Link
             to={`/findings/${finding.id}`}
+            onClick={onOpen}
             className={`no-underline hover:underline ${dark ? 'text-[var(--on-night)]' : 'text-[var(--ink)]'}`}
           >
             {finding.title}
@@ -273,6 +276,7 @@ export function FindingCard({
         <ChecksAgree finding={finding} dark={dark} />
         <Link
           to={`/findings/${finding.id}`}
+          onClick={onOpen}
           className={`inline-flex items-center min-h-[44px] text-[14px] font-semibold no-underline hover:underline ${
             dark ? 'text-[var(--orange-on-night)]' : 'text-[var(--blue)]'
           }`}

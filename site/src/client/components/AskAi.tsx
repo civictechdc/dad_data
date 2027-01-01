@@ -6,6 +6,7 @@ import { useCopy } from '../use-copy';
 import { useLatest } from '../use-latest';
 import { ErrorState } from './UiPrimitives';
 import { Icon } from './Masthead';
+import { trackAction } from '../telemetry';
 
 const QUESTIONS = [
   'What stands out here, and what looks typical?',
@@ -166,7 +167,18 @@ export function AskAi() {
             <div className="dd-prompt-frame max-w-[640px] mb-3">
               <textarea id="ai-message" ref={box} aria-label="Your message for an AI assistant" readOnly rows={7} value={message} />
             </div>
-            <button type="button" onClick={() => void copy(message)} className="dd-btn dd-btn-primary">
+            <button
+              type="button"
+              onClick={() => {
+                trackAction({
+                  surface: 'ask_ai',
+                  action_name: 'copy_citation',
+                  item_id: fips || stateAbbr.toLowerCase() || 'place',
+                });
+                void copy(message);
+              }}
+              className="dd-btn dd-btn-primary"
+            >
               <Icon name={result === 'copied' ? 'done' : 'copy'} />
               Copy the message
             </button>
@@ -195,6 +207,13 @@ export function AskAi() {
               href={a.url}
               target="_blank"
               rel="noopener noreferrer"
+              onClick={() =>
+                trackAction({
+                  surface: 'ask_ai',
+                  action_name: 'ask_ai_open',
+                  item_id: a.name.toLowerCase(),
+                })
+              }
               className="inline-flex items-center gap-1.5 min-h-[44px] text-[16px] font-semibold text-[var(--blue)] underline"
             >
               {a.name}

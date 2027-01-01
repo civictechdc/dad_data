@@ -8,6 +8,7 @@ import { ErrorState, LoadingState } from '../components/UiPrimitives';
 import { SortableTable } from '../components/SortableTable';
 import { cellText, readRows, toCsv, type Row } from '../parquet';
 import { usePageTitle } from '../site';
+import { trackAction, trackOutboundClick } from '../telemetry';
 import { useLatest } from '../use-latest';
 
 const FIRST_FILES = 6;
@@ -501,8 +502,23 @@ function CsvButton({ data, file }: { data: TableDetailResponse; file: TableFile 
       link.download = `${data.alias}.csv`;
       link.click();
       setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+      trackAction({
+        surface: 'data_table',
+        route_template: '/data/:alias',
+        action_name: 'export_csv',
+        item_id: data.alias,
+        status: 'ok',
+        bytes: csv.size,
+      });
       setState('ready');
     } catch {
+      trackAction({
+        surface: 'data_table',
+        route_template: '/data/:alias',
+        action_name: 'export_csv',
+        item_id: data.alias,
+        status: 'error',
+      });
       setState('failed');
     }
   };
@@ -622,6 +638,12 @@ export function DataTablePage({
               href={data.ddkViewerUrl}
               target="_blank"
               rel="noopener noreferrer"
+              onClick={() =>
+                trackOutboundClick(data.ddkViewerUrl, 'data_table', {
+                  route_template: '/data/:alias',
+                  filters: `dataset=${data.alias}`,
+                })
+              }
               className="dd-btn dd-btn-secondary"
             >
               Open in DDK data viewer ↗
@@ -631,7 +653,21 @@ export function DataTablePage({
           <ul className="list-none m-0 p-0 space-y-2">
             {files.map((f) => (
               <li key={f.url} className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                <a href={f.url} download className="dd-btn dd-btn-secondary max-w-full">
+                <a
+                  href={f.url}
+                  download
+                  onClick={() =>
+                    trackAction({
+                      surface: 'data_table',
+                      route_template: '/data/:alias',
+                      action_name: 'export_data',
+                      item_id: data.alias,
+                      bytes: f.sizeBytes,
+                      filters: 'format=parquet',
+                    })
+                  }
+                  className="dd-btn dd-btn-secondary max-w-full"
+                >
                   <span className="break-all text-left">Download {f.name}</span>
                 </a>
                 <span className="font-mono-data text-[13px] text-[var(--ink-muted)]">{formatFileSize(f.sizeBytes)}</span>
