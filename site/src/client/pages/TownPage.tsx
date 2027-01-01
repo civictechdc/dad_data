@@ -7,7 +7,7 @@ import { ChangedBox, Count, InconsistentBox, isUnusual, UnusualBox } from '../co
 import { ApiLink } from '../components/ApiLink';
 import { SortableTable } from '../components/SortableTable';
 import { MeasureLink, type MeasureView } from '../components/PlaceText';
-import { MeasureList } from '../components/PlaceSections';
+import { KnownErrors, MeasureList } from '../components/PlaceSections';
 import { ErrorState, LoadingState, ShowNumbersToggle } from '../components/UiPrimitives';
 import { usePageTitle } from '../site';
 import { useLatest } from '../use-latest';
@@ -177,6 +177,8 @@ export function TownPage() {
             </SortableTable>
           </div>
         </section>
+
+        <KnownErrors place={data.name} errata={data.errata.filter((e) => !e.shownInNotice)} />
 
         <section aria-labelledby="town-next-heading" className="border-t border-[var(--line)] pt-8">
           <h2 id="town-next-heading" className="font-serif text-[24px] font-semibold m-0 mb-2">

@@ -4,7 +4,8 @@ import { computeStateMetric, getMetricFromCounty, getMetricFromVcu } from './cor
 import { getAllStatesSummary, getCoreStore, getCountyDetail, getDistrictDetail, getExploreData, getStateDetail, getTownDetail, readOffices } from './data-service.js';
 import { INCONSISTENT, splitMark } from '../inconsistent.js';
 import { loadChanges, mergeChanges, unansweredCounts } from './changed-numbers.js';
-import type { StateMeasureCompare } from './types.js';
+import type { StateMeasureCompare, TownDetailResponse } from './types.js';
+import { readTownDetail } from '../client/api.js';
 import { describe, loadUnusual, notInSummary, ofOffice, tellUnusual } from './unusual-numbers.js';
 import { filesNamed } from './compared.js';
 import { evidenceFor, evidenceInBrief } from './erratum-parts.js';
@@ -764,4 +765,19 @@ test('LOCAL_SWAPS matches jurisdictions.sql across all corrections.csv errata an
   }
   assert.equal(staysInOneCounty({ year: 2024, stateAbbr: 'VT', erratumId: 'VALID_INTRA_COUNTY', cause: 'rows' }, swaps), true);
   assert.equal(staysInOneCounty({ year: 2024, stateAbbr: 'VT', erratumId: 'VALID_INTRA_COUNTY', cause: 'size' }, swaps), false);
+});
+
+test("A town's page tells the errors that name it, and not its neighbors' or its state's", async () => {
+  const told = async (id: string, year: number) => (await getTownDetail(id, year))!.errata.filter((e) => !e.shownInNotice).map((e) => e.issue);
+  // The survey has each of these two towns under the other's code. We put them right, so both pages say so.
+  for (const id of ['2301955225', '2303155085']) assert.match((await told(id, 2024)).join(' '), /Old Town and Old Orchard Beach stand under each other's place code.* we list each town under its own code/);
+  // Alton is in the same county as Old Town.
+  assert.deepEqual(await told('2301901115', 2024), []);
+  // An error in a number that the page has is in the notice at its top, and isn't told twice.
+  const essex = (await getTownDetail('5000724175', 2024))!;
+  assert.ok(essex.heldBack!.erratumIds.length > 0);
+  assert.ok(essex.errata.every((e) => e.shownInNotice), JSON.stringify(essex.errata));
+  // A new page can get an answer that an older version of the site saved, without this list.
+  const { errata: _, ...saved } = essex;
+  assert.deepEqual(readTownDetail(saved as TownDetailResponse).errata, []);
 });

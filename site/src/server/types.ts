@@ -1,8 +1,9 @@
 import type { CatalogPublisher } from './catalog.js';
 import type { HeldBack, HeldCount } from './held-back.js';
+import type { KnownError } from './known-errors.js';
 import type { DataLine } from './show-data.js';
 import type { Missing } from './offices.js';
-import type { CountyPressKitProvenance, PressKitErratumInput, PressKitMeasureSource } from './county-press-kit.js';
+import type { CountyPressKitProvenance, PressKitMeasureSource } from './county-press-kit.js';
 import type { TrendView } from './survey-series.js';
 import type { TurnoutKpis, WithBasis } from './turnout.js';
 import type { DistrictSummary } from './types-companions.js';
@@ -745,6 +746,7 @@ export interface TownDetailResponse {
   inconsistent: InconsistentNumbers | null;
   changed: ChangedNumbers | null;
   unusual: UnusualNumbers | null;
+  errata: KnownError[];
   /** The numbers as a page writes them, with the reason where one is missing. */
   shown: Record<string, string>;
   measures: StateMeasureCompare[];
@@ -837,12 +839,7 @@ export interface StateDetailResponse {
   /** Court cases on record. The change list has only the newest. */
   courtCaseTotal: number;
   companionTables: TableSummary[];
-  errata: Array<{
-    year: string;
-    item: string;
-    issue: string;
-    source: string;
-  }>;
+  errata: KnownError[];
 }
 
 // Official 2026 lists shown as background, separate from the survey for the selected year.
@@ -932,7 +929,7 @@ export interface CountyDetailResponse extends RegistryMetrics {
   companionTables: TableSummary[];
   activeReleaseId?: string | null;
   pressKitProvenance?: CountyPressKitProvenance;
-  errata: Array<PressKitErratumInput & { shownInNotice?: boolean }>;
+  errata: KnownError[];
 }
 
 export type { ExploreLevel, ExploreResponse, ExploreRow } from './explore.js';

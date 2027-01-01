@@ -93,9 +93,10 @@ import {
 } from './core-store.js';
 import { plainErratum, withBasis } from './errata-text.js';
 import { evidenceInBrief } from './erratum-parts.js';
+import { errorsOfCounty, errorsOfState, errorsOfTown } from './known-errors.js';
 import { FINDING_RULES, findingsNote, isListed, PLACE_LIMITS } from './finding-rules.js';
 import { buildFindings } from './findings.js';
-import { answeredWords, areaOfStatewideReport, behindTurnout, defaultGridMeasure, measureOfCounties, perMany, sayYears, stateSummary, summaryOf, tooFewToCompare } from './place-words.js';
+import { answeredWords, areaOfStatewideReport, behindTurnout, defaultGridMeasure, measureOfCounties, perMany, stateSummary, summaryOf, tooFewToCompare } from './place-words.js';
 import { sayEveryoneMailed, sayWhoseWait, withArticle } from './place-notes.js';
 import { countOf, capitalize, fractionWords, joinWithLimit, joinWords, perHundredNextTo, perHundredShort, shareOf, yearSpan } from './narrative.js';
 import { buildQuestionDetail, buildQuestionOverviews } from './question-pages.js';
@@ -2115,12 +2116,7 @@ export async function getStateDetail(
     changeLog,
     courtCaseTotal: stateCases.length,
     companionTables: companionTablesFor(store.catalog, companionAliasesForState(abbr, store.companionCoverage)),
-    errata: stateErrata.map((e) => ({
-      year: sayYears(e.years),
-      item: e.affected_columns || e.erratum_id || 'Survey item',
-      issue: withBasis(plainErratum(evidenceInBrief(e.evidence_summary ?? '') || e.pipeline_handling || 'A known problem in the federal survey data'), e),
-      source: e.source_reference || 'Our list of known reporting errors',
-    })),
+    errata: errorsOfState(stateErrata),
   };
 }
 
@@ -2225,18 +2221,6 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
 
   const stateDetail = await recentStateDetail(store, rec.stateAbbr, rec.year);
   const matchingFeed = FEED_REGISTRY.feeds.find((f) => normalizeFips(f.county_fips_2022) === fips);
-
-  // Errors in other counties of the state don't belong here
-  const countyErrata = (store.errataByState.get(rec.stateAbbr) ?? [])
-    .filter((e) => erratumAppliesTo(e, rec))
-    .map((e) => ({
-      shownInNotice: rec.heldBack?.erratumIds.includes(e.erratum_id ?? '') ?? false,
-      basis: e.basis || null,
-      year: sayYears(e.years),
-      item: e.affected_columns || e.erratum_id || 'Survey item',
-      issue: reasonsFor(rec.year, rec.stateAbbr, fips, { erratumIds: [e.erratum_id ?? ''] })[0] ?? plainErratum(e.pipeline_handling || 'A known problem in the federal survey data'),
-      source: e.source_reference || 'Our list of known reporting errors',
-    }));
 
   const constituentVcus = towns.slice()
     .sort(
@@ -2418,7 +2402,7 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
     courtCaseTotal: stateDetail?.courtCaseTotal ?? 0,
     companionTables: companionTablesFor(store.catalog, companionAliasesForCounty(rec.stateAbbr, fips, store.companionCoverage)),
     ...pressKit,
-    errata: countyErrata,
+    errata: errorsOfCounty(store.errataByState.get(rec.stateAbbr) ?? [], rec),
   };
 }
 
@@ -2548,6 +2532,7 @@ export async function getTownDetail(idParam: string, yearParam?: number): Promis
       new Map(years.map((v) => [v.year, { ...numbersOfOffices(townOffice(v)), ...townNumbers(v) }])),
     ))),
     unusual,
+    errata: errorsOfTown(store.errataByState.get(stateAbbr) ?? [], town),
     shown: shownInTown(town, townOffice(town)),
     turnoutTotal: town.turnoutTotal,
     mailReturned: town.mailRet,
