@@ -17,12 +17,12 @@ import { comparedFiles, describeFiled, loadMoreAnswers, otherAnswers, votesForPr
 import { exploreCsv, exploreData, resolveExploreTarget, type ExploreQueryParams } from './explore.js';
 import { comparedNumber, compareWithSimilar, compareWithState, compareWithStates, mailingEveryone, similarCounties } from './peers.js';
 import { boxesOfCounty, boxesOfState, boxesOfTown, COUNT_OF, label as countLabel, pagesOfOffices, unansweredCounts } from './changed-numbers.js';
-import { measureUses, notInSummary, placesWithUnusual, tellUnusual, unusualInCounty, unusualInState, unusualInTown } from './unusual-numbers.js';
+import { loadUnusual, measureUses, notInSummary, placesWithUnusual, tellUnusual, unusualInCounty, unusualInState, unusualInTown, type UnusualByOffice } from './unusual-numbers.js';
 import { finishTown, giveBackUnmarked, matchCode } from './town-corrections.js';
 import { rulesNoLongerInForce } from './law-status.js';
 import { rulesOfState } from './state-rules.js';
 import { courtChangeEvent, oncePerLawsuit } from './lawsuits.js';
-import { MAIL_REASON_COLUMNS, mailReasonsByCounty } from './mail-reasons.js';
+import { loadMailReasonRows, mailReasonsByCounty } from './mail-reasons.js';
 import {
   COUNTY_AND_BOARD_EAVS_STATES,
   MUNICIPALITY_AND_COUNTY_ADMIN_STATES,
@@ -480,9 +480,9 @@ export interface CoreStoreTableInputs {
   waits?: Array<Record<string, any>>;
   pollShocks?: Array<Record<string, any>>;
   languageHelp?: Array<Record<string, any>>;
-  /** Rows of the survey table with every rejection reason, for `mailReasonsYear`. */
+  /** Rows of the survey table with every rejection reason, for the newest year. */
   mailReasonRows?: Array<Record<string, any>>;
-  mailReasonsYear?: number;
+  unusual?: UnusualByOffice;
   /** Survey numbers that the answer tables read as no answer. */
   unanswered?: Array<Record<string, any>>;
   /** What offices gave the survey instead of a number. */
@@ -951,8 +951,8 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     rec.lifAllMail = boolVal(r.lif_all_mail_voting_flag);
   }
 
-  for (const [fips, { total, reasons }] of mailReasonsByCounty(inputs.mailReasonRows ?? [])) {
-    const rec = countyYearMap.get(`${inputs.mailReasonsYear}:${fips}`);
+  for (const [fips, { year, total, reasons }] of mailReasonsByCounty(inputs.mailReasonRows ?? [])) {
+    const rec = year === null ? undefined : countyYearMap.get(`${year}:${fips}`);
     // Rows that add up to another total are from a county the answer table corrected or put together differently.
     if (rec && rec.mailRej === total) rec.mailRejReasons = reasons;
   }
@@ -1386,7 +1386,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     availableYears,
   };
 
-  const findings = buildFindings(store);
+  const findings = buildFindings(store, inputs.unusual);
   store.findings = findings.filter(isListed);
   for (const f of findings) store.findingsById.set(f.id, Object.assign(f, { listed: isListed(f) }));
 
@@ -1460,8 +1460,8 @@ export async function getCoreStore(): Promise<CoreStore> {
       loadAuditabilityInputs(equipmentYear),
     ]);
 
-    const mailReasonsYear = Math.max(...mart2.map((r) => cleanNumeric(r.Year) ?? 0));
-    const mailReasonRows = await loadParquetTable('timeseries', MAIL_REASON_COLUMNS, { year: mailReasonsYear });
+    const newest = Math.max(...mart2.map((r) => cleanNumeric(r.Year) ?? 0));
+    const [mailReasonRows, unusual] = await Promise.all([loadMailReasonRows(newest), loadUnusual(newest)]);
 
     const store = buildCoreStoreFromTables({
       catalog,
@@ -1494,7 +1494,7 @@ export async function getCoreStore(): Promise<CoreStore> {
       answerCodes,
       reportingTrend,
       mailReasonRows,
-      mailReasonsYear,
+      unusual,
     });
     if (store.availableYears.length === 0) throw new Error('No election years found in the county tables');
     storeCache = store;
