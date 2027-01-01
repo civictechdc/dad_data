@@ -355,7 +355,8 @@ def _budget_inputs() -> dict[str, pa.Table]:
     }
 
 
-def _polling_county_rows() -> pa.Table:
+def _polling_inputs() -> dict[str, pa.Table]:
+    """County rows, and the county totals that `county_totals` makes from them."""
     fields = _names(
         "regist_actv turnout_tot turnout_ed turnout_ev turnout_mail turnout_allmail "
         "precinct_tot pollplace_ed_tot pollplace_ev_tot pworker_tot"
@@ -374,13 +375,44 @@ def _polling_county_rows() -> pa.Table:
         # 01009: 850v office has impossible_sites (850/100 < 20) -> sites/ratios NULL.
         ("01009", 850.0, 850.0, 500.0, 300.0, None, None, None, 10.0, 100.0, None, None),
         ("01009", 150.0, 150.0, 100.0, 60.0, None, None, None, 2.0, 2.0, None, None),
+        # 01011: the second office's sites and mail voters are marked as wrong, 5% of the county -> no totals of them.
+        ("01011", 950.0, 950.0, 500.0, 300.0, 100.0, 100.0, None, 10.0, 6.0, 1.0, 30.0),
+        ("01011", 50.0, 50.0, 30.0, 20.0, 5.0, 0.0, None, 1.0, 1.0, 1.0, 2.0),
+        # 01013: only the 0 mail voters are marked; the all-mail voters stand.
+        ("01013", 1000.0, 1000.0, 700.0, 100.0, 0.0, 0.0, 600.0, 10.0, 5.0, 1.0, 30.0),
     ]
+    marks = {
+        ("01011", 50.0): "^(pollplace_ed_tot|turnout_mail)$",
+        ("01013", 1000.0): "^turnout_mail$",
+    }
     rows = [
-        {"Year": 2024, "county_fips_2022": fips, "voters": voters}
+        {
+            "Year": 2024,
+            "county_fips_2022": fips,
+            "voters": voters,
+            "wrong_answer": marks.get((fips, voters)),
+        }
         | dict(zip(fields, vals, strict=True))
         for fips, voters, *vals in specs
     ]
-    return pa.Table.from_pylist(rows)
+
+    def total(offices: list[dict], field: str) -> float | None:
+        answered = [o for o in offices if o[field] is not None]
+        if sum(o["voters"] for o in answered) < 0.9 * sum(o["voters"] for o in offices):
+            return None
+        return sum(o[field] for o in answered)
+
+    totals = []
+    for fips in dict.fromkeys(row["county_fips_2022"] for row in rows):
+        offices = [row for row in rows if row["county_fips_2022"] == fips]
+        totals.append(
+            {"Year": 2024, "county_fips_2022": fips}
+            | {f"eavs_{field}": total(offices, field) for field in fields}
+        )
+    return {
+        "county_rows": pa.Table.from_pylist(rows),
+        "county_totals": pa.Table.from_pylist(totals),
+    }
 
 
 def _district_inputs() -> dict[str, pa.Table]:
@@ -692,6 +724,11 @@ def _assert_polling_guards(rows: dict[str, dict]) -> None:
     assert (impossible_drop["active"], impossible_drop["turnout"]) == (1000.0, 600.0)
     assert all(impossible_drop[c] is None for c in ("sites", "voters_per_site", "active_per_site"))
 
+    marked = rows["01011"]
+    assert (marked["sites"], marked["mail"], marked["turnout"]) == (None, None, 530.0)
+    assert marked["voters_per_site"] == pytest.approx(50.0)
+    assert rows["01013"]["mail"] == 600.0
+
 
 def _assert_district_guards(by_key: dict[tuple[str, str], dict]) -> None:
     # At-large state AK (choice=4): exact 90% pairwise mail (10/1000), 89% prov & 10% purge dropped.
@@ -780,8 +817,10 @@ def test_county_election_budgets_harmonized_gates_partial_voter_coverage() -> No
 
 def test_county_polling_places_gates_partial_voter_coverage() -> None:
     con = duckdb.connect()
-    _add_macros(con, "unless", "share", "few_answered", "reported", "impossible_sites")
-    _load_duck(con, {"county_rows": _polling_county_rows()})
+    _add_macros(
+        con, "unless", "share", "few_answered", "material_blank", "reported", "impossible_sites"
+    )
+    _load_duck(con, _polling_inputs())
     con.execute(f"CREATE TABLE polling AS {_duck_sql('county_polling_places')}")
     cur = con.execute("SELECT * FROM polling")
     cols = [d[0] for d in cur.description]
@@ -907,7 +946,7 @@ def test_docspec_datafusion_executes_guarded_answer_tables(tmp_path: Path) -> No
     )
     poll_out = _run_docspec(
         poll_dir,
-        {"county_rows": _polling_county_rows()},
+        _polling_inputs(),
         [{"name": "county_polling_places", "sql": sql("county_polling_places")}],
         [("county_polling_places", poll_cols, ["Year", "county_fips_2022"])],
     )
