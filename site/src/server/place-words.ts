@@ -23,8 +23,13 @@ const IN_A_SENTENCE: Record<string, string> = {
   reporting_score: 'survey questions answered',
   turnout_rate: 'turnout',
   dropboxes_per_100k: 'drop boxes open before Election Day',
+  spending_per_voter: 'election spending per voter',
 };
 export const inSentence = (m: StateMeasureCompare) => IN_A_SENTENCE[m.key] ?? m.label.toLowerCase();
+
+/** Measures that compare a county with the other counties in its state, and not with similar ones anywhere. */
+export const isWithinState = (measureKey: string): boolean => measureKey === 'spending_per_voter';
+const IN_STATE = 'other counties in its state';
 
 /** Units whose sentence says by itself what is counted. "7.2 for every 1,000 votes" doesn't. */
 const SAYS_WHAT: ReadonlySet<MeasureUnit> = new Set(['percent', 'score', 'ratio', 'points']);
@@ -42,8 +47,8 @@ export function standsOutIn(name: string, year: number, peers: string, measures:
   if (out.length === 0) return '';
   const small = out.filter(isSmall);
   const caution = small.length ? `In a small place, a few ${small.every((m) => m.key.startsWith('mail_')) ? 'ballots' : 'voters'} can move a rate a lot.` : '';
-  if (out.length === 1) return [`In ${year}, ${name} was ${out[0]!.status} than most ${peers} on ${SAYS_WHAT.has(out[0]!.unit) ? 'one measure' : inSentence(out[0]!)}: ${sayWithTypical(out[0]!)}`, caution].filter(Boolean).join(' ');
-  const list = (status: PeerStatus) => joinMeasures(out.filter((m) => m.status === status).map((m) => `${inSentence(m)}${countsOf(m)}`));
+  if (out.length === 1) return [`In ${year}, ${name} was ${out[0]!.status} than most ${isWithinState(out[0]!.key) ? IN_STATE : peers} on ${SAYS_WHAT.has(out[0]!.unit) ? 'one measure' : inSentence(out[0]!)}: ${sayWithTypical(out[0]!)}`, caution].filter(Boolean).join(' ');
+  const list = (status: PeerStatus) => joinMeasures(out.filter((m) => m.status === status).map((m) => `${inSentence(m)}${countsOf(m)}${isWithinState(m.key) ? ` (next to ${IN_STATE})` : ''}`));
   const [higher, lower] = [list('higher'), list('lower')];
   const said = higher ? `was higher than most ${peers} on ${higher}.${lower ? ` It was lower than most on ${lower}.` : ''}` : `was lower than most ${peers} on ${lower}.`;
   return [`In ${year}, ${name} ${said}`, caution].filter(Boolean).join(' ');

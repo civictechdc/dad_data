@@ -251,7 +251,7 @@ export function CountyPage({ initialData = null }: { initialData?: CountyDetailR
               ? `${data.stateName} reports as a whole, not area by area.${data.measures.some((m) => m.value !== null) ? ` The only number here is the average wait to vote in ${data.waitYear}.` : ''}`
               : data.peerCount === 0
                 ? `We don't know how many voters ${data.countyName} had in ${data.year}, so we can't say which counties are similar.`
-                : `The shaded bar is where the middle half of similar counties fall. The line is the typical one. Similar here means ${data.peerGroupLabel}.`}
+                : `The shaded bar is where the middle half of similar counties fall. The line is the typical one. Similar here means ${data.peerGroupLabel}. Election spending is compared with the other counties in ${data.stateName}.`}
           </p>
 
           <MeasureList measures={data.measures} showNumbers={showNumbers} typicalLabel="Typical similar county" view={view} />

@@ -495,29 +495,29 @@ async function newTopicSpec(
     case 'money': {
       const { payments, grants } = await (moneyPromise ?? loadMoney());
       const spends = t.counties.flatMap((c) => (c.spendingPerVoter !== null ? [c] : []));
-      const typical = computeQuantiles(spends.map((c) => c.spendingPerVoter))?.median ?? null;
-      const states = [...new Set(spends.map((c) => nameOf(store, c.stateAbbr)))].sort();
+      const typical = spendingByState(spends).map((s) => ({ ...s, state: nameOf(store, s.abbr), said: formatMeasureValue(s.median, 'dollars') }));
+      const [most, least] = [typical[0], typical.at(-1)];
       const payers = new Set(payments.map((r) => str(r.jurisdiction_name))).size;
       const byYear = groupSum(grants, (r) => str(r.tax_year), (r) => cleanNumeric(r.total_grant_usd));
       const top = byYear[0];
       return {
         ...base,
         intro:
-          typical !== null
-            ? `In ${t.yr}, the typical county we can compare spent about ${formatMeasureValue(typical, 'dollars')} a year on elections for each voter. We can compare ${countOf(spends.length, 'county', 'counties')}, all in ${joinWords(states)}.`
+          most && least
+            ? `In ${t.yr}, the typical county spent about ${least.said} a year on elections for each voter in ${least.state}${most === least ? '' : ` and about ${most.said} in ${most.state}. Each state counts different costs, so this does not show which one pays more for the same work`}. We have numbers for ${countOf(spends.length, 'county', 'counties')}, all in ${joinWords(typical.map((s) => s.state).sort())}.`
             : 'See what local offices spend on elections, where budgets are public.',
         kpis: [
           {
             label: 'Typical yearly spending',
-            value: formatMeasureValue(typical, 'dollars'),
-            detail: `For each active registered voter, over the four years to ${t.yr}`,
-            technical: 'Median of cycle4_total_spend_per_active_voter where is_headline_comparable',
+            value: most && least ? [...new Set([least.said, most.said])].join(' to ') : none,
+            detail: `For each active registered voter, in the typical county of each state, over the four years to ${t.yr}`,
+            technical: 'Median of cycle4_total_spend_per_active_voter per state where is_headline_comparable',
           },
           {
             label: 'Counties we can compare',
             value: n(spends.length),
-            detail: `In ${countOf(states.length, 'state')} that publish election budgets`,
-            technical: states.join(', '),
+            detail: `In ${countOf(typical.length, 'state')} that publish election budgets, each with others in its state`,
+            technical: typical.map((s) => s.state).sort().join(', '),
           },
           {
             // Each checkbook covers its own years, so their total means nothing.
@@ -625,6 +625,12 @@ async function newTopicSpec(
 // ---------------------------------------------------------------------------------------------
 // Panels: one extra look at each topic
 // ---------------------------------------------------------------------------------------------
+
+/** What the typical county of each state spends, the highest first. States count different costs, so no number covers them all. */
+const spendingByState = (counties: CountyYearRecord[]) =>
+  groupSum(counties.filter((c) => c.spendingPerVoter !== null), (c) => c.stateAbbr, () => 1)
+    .map((g) => ({ abbr: g.key, count: g.rows.length, median: computeQuantiles(g.rows.map((c) => c.spendingPerVoter))!.median }))
+    .sort((a, b) => b.median - a.median);
 
 /** Every survey reason, plus what offices wrote in, as shares of all rejected ballots in counties with a breakdown. */
 export function mailReasonShares(counties: CountyYearRecord[]): Array<{ label: string; value: number; formatted: string }> {
@@ -763,13 +769,6 @@ async function panelsFor(
         moneyPromise ?? loadMoney(),
         darkGoldMoneyPanel(store),
       ]);
-      const byState = groupSum(
-        t.counties.filter((c) => c.spendingPerVoter !== null),
-        (c) => c.stateAbbr,
-        () => 1,
-      )
-        .map((g) => ({ abbr: g.key, count: g.rows.length, median: computeQuantiles(g.rows.map((c) => c.spendingPerVoter))!.median }))
-        .sort((a, b) => b.median - a.median);
       const payers = groupSum(payments, (r) => `${str(r.jurisdiction_name)}, ${str(r.State_Abbr)}`, (r) => cleanNumeric(r.award_or_paid_usd)).slice(0, MAX_ROWS);
       const years = groupSum(grants, (r) => str(r.tax_year), (r) => cleanNumeric(r.total_grant_usd)).sort((a, b) => a.key.localeCompare(b.key));
       return [
@@ -778,13 +777,13 @@ async function panelsFor(
           eyebrow: `State-published county budgets, four years to ${t.yr}`,
           heading: 'How much do counties spend on elections?',
           text: 'Yearly spending for each active registered voter, in the typical county of each state.',
-          bars: byState.map((s) => ({
+          bars: spendingByState(t.counties).map((s) => ({
             label: `${nameOf(store, s.abbr)} (${countOf(s.count, 'county', 'counties')})`,
             value: s.median,
             formatted: formatMeasureValue(s.median, 'dollars'),
             to: statePath(s.abbr),
           })),
-          note: 'States keep budgets in different ways, so small gaps between them mean little.',
+          note: 'Each state counts different costs, so compare counties within one state.',
         },
         {
           id: 'vendors',

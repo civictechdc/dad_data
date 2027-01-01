@@ -15,7 +15,7 @@ import { DENOMINATOR_BASES, turnoutKpis } from './turnout.js';
 import { dropBoxesCompared, dropBoxNote } from './drop-boxes.js';
 import { comparedFiles, describeFiled, loadMoreAnswers, otherAnswers, votesForPresident, type HeldBackNumbers, type OtherYears } from './compared.js';
 import { exploreCsv, exploreData, resolveExploreTarget, type ExploreQueryParams } from './explore.js';
-import { comparedNumber, compareWithSimilar, compareWithState, compareWithStates, mailingEveryone, similarCounties } from './peers.js';
+import { comparedNumber, compareWithSimilar, compareWithState, compareWithStates, mailingEveryone, peerWords, similarCounties } from './peers.js';
 import { boxesOfCounty, boxesOfState, boxesOfTown, COUNT_OF, label as countLabel, pagesOfOffices, unansweredCounts } from './changed-numbers.js';
 import { loadUnusual, measureUses, notInSummary, placesWithUnusual, tellUnusual, unusualInCounty, unusualInState, unusualInTown, type UnusualByOffice } from './unusual-numbers.js';
 import { finishTown, giveBackUnmarked, matchCode } from './town-corrections.js';
@@ -96,7 +96,7 @@ import { evidenceInBrief } from './erratum-parts.js';
 import { errorsOfCounty, errorsOfState, errorsOfTown } from './known-errors.js';
 import { FINDING_RULES, findingsNote, isListed, PLACE_LIMITS } from './finding-rules.js';
 import { buildFindings } from './findings.js';
-import { answeredWords, areaOfStatewideReport, behindTurnout, defaultGridMeasure, measureOfCounties, perMany, stateSummary, summaryOf, tooFewToCompare } from './place-words.js';
+import { answeredWords, areaOfStatewideReport, behindTurnout, defaultGridMeasure, isWithinState, measureOfCounties, perMany, stateSummary, summaryOf, tooFewToCompare } from './place-words.js';
 import { sayEveryoneMailed, sayWhoseWait, withArticle } from './place-notes.js';
 import { countOf, capitalize, fractionWords, joinWithLimit, joinWords, perHundredNextTo, perHundredShort, shareOf, yearSpan } from './narrative.js';
 import { buildQuestionDetail, buildQuestionOverviews } from './question-pages.js';
@@ -1819,7 +1819,7 @@ function describeMeasure(spec: MeasureSpec, value: number, cmp: PeerComparison, 
         return short ? Math.round(v).toLocaleString('en-US') : `${countOf(Math.round(v), 'voter')} for each ${spec.per ?? 'place'}`;
     }
   };
-  const typical = cmp.peerMedian === null ? '' : ` ${TYPICAL[level]}: ${say(cmp.peerMedian, true)}, from ${cmp.peerCount.toLocaleString('en-US')} with a number.`;
+  const typical = cmp.peerMedian === null ? '' : ` ${level === 'county' && isWithinState(spec.key) ? 'The typical county in the state' : TYPICAL[level]}: ${say(cmp.peerMedian, true)}, from ${cmp.peerCount.toLocaleString('en-US')} with a number.`;
   return `${say(value)}.${typical}`;
 }
 
@@ -1958,7 +1958,7 @@ export async function getStateDetail(
     return isAllMail && mk === 'mail_return_rate' && line.value !== null ? { ...line, plainSentence: sayEveryoneMailed(line) } : line;
   }), unusual.total);
 
-  // County grid for the chosen measure. Each county is compared with similar counties in every state.
+  // County grid for the chosen measure. `peerWords` says which counties each is compared with.
   const stateErrata = store.errataByState.get(abbr) ?? [];
   const gridRows = stateCounties.map((c) => ({ c, cmp: compareWithSimilar(store, c, measureKey) }));
   const usesUnusual = await placesWithUnusual(store, 'county', measureKey, year);
@@ -1990,7 +1990,7 @@ export async function getStateDetail(
   const gridSentence =
     reportedCounties === 0
       ? `No county in ${st.name} has a usable number for this measure in ${year}.`
-      : `Compared with ${measureKey === 'mail_return_rate' ? 'similar counties that send mail ballots the same way' : 'similar counties in every state'}, ${joinWords(
+      : `Compared with ${peerWords(measureKey)}, ${joinWords(
           [
             `${countStatus('higher')} of the ${reportedCounties} with a number ${countStatus('higher') === 1 ? 'was' : 'were'} higher than most`,
             `${countStatus('lower')} lower than most`,

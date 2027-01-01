@@ -214,7 +214,7 @@ export const MEASURE_SPECS: Record<string, MeasureSpec> = {
     unit: 'dollars',
     topicSlug: 'money',
     description:
-      'What local offices spent on elections in a year, for each active registered voter. It is averaged over four years, because buying machines makes one year look high. For a state, this is what its counties spent together, divided by all their voters.',
+      'What local offices spent on elections in a year, for each active registered voter. It is averaged over four years, because buying machines makes one year look high. Each state counts different costs, so compare counties within one state. For a state, this is what its counties spent together, divided by all their voters.',
     formula: '(Four years of election spending ÷ 4) ÷ Active registered voters',
     eavsItems: 'State and county budgets, A1b',
     source: 'State-published county budgets',

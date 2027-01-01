@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { CoreStore, CountyYearRecord } from './core-store.js';
 import type { Metric } from './offices.js';
-import { allMailByState, compareWithSimilar, compareWithStates, mailingEveryone } from './peers.js';
+import { allMailByState, compareWithSimilar, compareWithStates, mailingEveryone, peerWords } from './peers.js';
 import { sayEveryoneMailed } from './place-notes.js';
 
 const share = (value: number) => ({ value, numerator: value * 1000, denominator: 1000, missing: null }) as unknown as Metric;
@@ -38,6 +38,18 @@ test('the share of mail ballots sent back is compared only among places that mai
   }
   // How many were rejected doesn't depend on who got one, so every similar county counts.
   assert.equal(compareWithSimilar(store, all[0]!, 'mail_rejection_rate').peerCount, 23);
+});
+
+test('election spending is compared with the other counties in the state, large or small', () => {
+  // Every county in California spends about twice as much as any in Texas, and one county in each is much larger.
+  const all = counties().map((c, i) => ({ ...c, spendingPerVoter: (i < 12 ? 20 : 10) + (i % 12) / 10, registActv: 50_000, groupVoters: i % 12 ? 50_000 : 5_000_000 }));
+  const store = storeOf(all);
+  for (const [i, typical] of [[0, 20.6], [12, 10.6]] as const) {
+    const { peerCount, peerMedian } = compareWithSimilar(store, all[i]!, 'spending_per_voter');
+    assert.deepEqual([peerCount, peerMedian], [11, typical]);
+  }
+  assert.ok(all.slice(1, 11).every((c) => compareWithSimilar(store, c, 'spending_per_voter').status === 'typical'), 'a state that counts more costs makes no county high');
+  assert.match(peerWords('spending_per_voter'), /in the state$/);
 });
 
 test('a state that mails everyone a ballot is compared with the states that do the same, if there are enough', () => {

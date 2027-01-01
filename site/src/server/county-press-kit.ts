@@ -425,7 +425,7 @@ export function buildCountyPressKit(input: CountyPressKitInput): CountyPressKitP
 
   const peerSummary =
     Number.isFinite(input.peerCount) && input.peerCount > 0 && input.peerGroupLabel
-      ? `Compared with ${input.peerCount.toLocaleString('en-US')} ${input.peerGroupLabel}`
+      ? `Compared with ${input.peerCount.toLocaleString('en-US')} ${input.peerGroupLabel}. Election spending is compared with the other counties in the state.`
       : 'No comparison with similar counties is available.';
 
   return {

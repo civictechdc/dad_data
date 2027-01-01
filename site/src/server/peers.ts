@@ -3,6 +3,7 @@
 
 import { classifyVsPeers, cleanNumeric, minGapFor } from './analytics.js';
 import { getMetricFromCounty, getMetricFromVcu, is50StateOrDc, MEASURE_SPECS, MIN_TOWN_BASE, peerGroupOf, type CoreStore, type CountyYearRecord } from './core-store.js';
+import { isWithinState } from './place-words.js';
 import { missingTag, showMetric } from './missing.js';
 import type { Metric } from './offices.js';
 import type { PeerComparison, VcuJurisdictionRow } from './types.js';
@@ -72,13 +73,28 @@ export function mailingEveryone(store: CoreStore, year: number): ReadonlySet<str
 const isAlike = (measureKey: string, mailed: boolean | null | undefined, otherMailed: boolean | null | undefined): boolean =>
   measureKey !== 'mail_return_rate' || (mailed != null && mailed === otherMailed);
 
+/**
+ * The counties that a county is compared with on a measure. Each state's budgets count different costs as election
+ * spending, so that is compared with all other counties of the same state. Few states have enough similar ones.
+ */
+function peersFor(store: CoreStore, rec: CountyYearRecord, measureKey: string): CountyYearRecord[] {
+  if (isWithinState(measureKey)) return (store.countiesByYear.get(rec.year) ?? []).filter((p) => p.stateAbbr === rec.stateAbbr && p.fips !== rec.fips);
+  return similarCounties(store, rec).filter((p) => isAlike(measureKey, rec.lifAllMail, p.lifAllMail));
+}
+
+/** The same in words, for a page that lists many counties. */
+export function peerWords(measureKey: string): string {
+  if (isWithinState(measureKey)) return 'the other counties in the state';
+  return measureKey === 'mail_return_rate' ? 'similar counties that send mail ballots the same way' : 'similar counties in every state';
+}
+
 /** One comparison for every page that shows a county, so no two pages label the same number differently. */
 export function compareWithSimilar(store: CoreStore, rec: CountyYearRecord, measureKey: string): PeerComparison {
   const unit = MEASURE_SPECS[measureKey]!.unit;
   const metric = getMetricFromCounty(rec, measureKey);
   const tooFew = unit === 'percent' && metric.value !== null && metric.denominator !== null && metric.denominator < MIN_TOWN_BASE;
   // Most counties show their state's average wait, so comparing counties would compare states.
-  const peers = tooFew || measureKey === 'wait_minutes' ? [] : similarCounties(store, rec).filter((p) => isAlike(measureKey, rec.lifAllMail, p.lifAllMail));
+  const peers = tooFew || measureKey === 'wait_minutes' ? [] : peersFor(store, rec, measureKey);
   return classifyVsPeers(
     metric.value,
     peers.map((p) => getMetricFromCounty(p, measureKey).value),
