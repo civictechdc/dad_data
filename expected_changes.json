@@ -1,11 +1,241 @@
 {
   "timeseries": {
     "base": "6b851c952baf145d7d25bc2c44708ebb0daf8db2b5e3671382135ca98e0a95fe",
-    "file": "c9596255a37b7b455ce16c335c3dbf5f1ccd505232f6f1659f2b4849d7d5c40a",
+    "file": "4ae3daaac142965ab727232be413b81e93e99dfff28245b2afa66568855ed755",
     "accept": [
       {
+        "rule": "IMPACT-DATA-FILLED",
+        "column": "mail_rej_tot",
+        "group": {
+          "Year": 2004,
+          "State_Abbr": "CA"
+        },
+        "reason": "The office filed a number below 0, and the table now has it as filed. It is marked as wrong, so no rate uses it (#238).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "column": "mail_rej_tot",
+        "group": {
+          "Year": 2004,
+          "State_Abbr": "CA"
+        },
+        "reason": "The office filed a number below 0, and the table now has it as filed. It is marked as wrong, so no rate uses it (#238).",
+        "max_affected": 1
+      },
+      {
         "rule": "IMPACT-DATA-CHANGED",
-        "column": "pollplace_ed_eo",
+        "column": "sdr_tot",
+        "group": {
+          "Year": 2022,
+          "State_Abbr": "CT"
+        },
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#238).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "sdr_tot",
+        "group": {
+          "Year": 2024,
+          "State_Abbr": "CT"
+        },
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#238).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "sdr_ed",
+        "group": {
+          "Year": 2022,
+          "State_Abbr": "CT"
+        },
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#238).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "sdr_ed",
+        "group": {
+          "Year": 2024,
+          "State_Abbr": "CT"
+        },
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#238).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "sdr_noed",
+        "group": {
+          "Year": 2024,
+          "State_Abbr": "CT"
+        },
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#238).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "reg_outjurischng",
+        "group": {
+          "Year": 2018,
+          "State_Abbr": "CT"
+        },
+        "reason": "The office filed a number below 0, and the table now has it as filed. It is marked as wrong, so no rate uses it (#238).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "regtot_polls",
+        "group": {
+          "Year": 2024,
+          "State_Abbr": "CT"
+        },
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#238).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "regnew_polls",
+        "group": {
+          "Year": 2024,
+          "State_Abbr": "CT"
+        },
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#238).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "regdup_oth1",
+        "group": {
+          "Year": 2022,
+          "State_Abbr": "GA"
+        },
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#162).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "confnotc_unret",
+        "group": {
+          "Year": 2010,
+          "State_Abbr": "KS"
+        },
+        "reason": "The office filed a number below 0, and the table now has it as filed. It is marked as wrong, so no rate uses it (#238).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "trans_mail_tot",
+        "group": {
+          "Year": 2016,
+          "State_Abbr": "MA"
+        },
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#238).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "trans_unknown",
+        "group": {
+          "Year": 2010,
+          "State_Abbr": "MA"
+        },
+        "reason": "The office filed a number below 0, and the table now has it as filed. It is marked as wrong, so no rate uses it (#238).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "count_tot",
+        "group": {
+          "Year": 2022,
+          "State_Abbr": "IA"
+        },
+        "reason": "The office filed a number below 0, and the table now has it as filed. It is marked as wrong, so no rate uses it (#238).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "mail_trans_tot",
+        "group": {
+          "Year": 2020,
+          "State_Abbr": "RI"
+        },
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#238).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "mail_ret",
+        "group": {
+          "Year": 2020,
+          "State_Abbr": "RI"
+        },
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#238).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "mail_unret",
+        "group": {
+          "Year": 2016,
+          "State_Abbr": "MS"
+        },
+        "reason": "The office filed a number below 0, and the table now has it as filed. It is marked as wrong, so no rate uses it (#238).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "mail_unret",
+        "group": {
+          "Year": 2018,
+          "State_Abbr": "MD"
+        },
+        "reason": "The office filed a number below 0, and the table now has it as filed. It is marked as wrong, so no rate uses it (#238).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "mail_count",
+        "group": {
+          "Year": 2020,
+          "State_Abbr": "RI"
+        },
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#238).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "mail_rej_tot",
+        "group": {
+          "Year": 2004,
+          "State_Abbr": "CA"
+        },
+        "reason": "The office filed a number below 0, and the table now has it as filed. It is marked as wrong, so no rate uses it (#238).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "mail_rej_tot",
+        "group": {
+          "Year": 2020,
+          "State_Abbr": "RI"
+        },
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#238).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "mail_rej_novotersign",
+        "group": {
+          "Year": 2020,
+          "State_Abbr": "RI"
+        },
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#238).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "pollplace_ed_tot",
         "group": {
           "Year": 2020,
           "State_Abbr": "VT"
@@ -25,20 +255,10 @@
       },
       {
         "rule": "IMPACT-DATA-CHANGED",
-        "column": "pollplace_ed_tot",
+        "column": "pollplace_ed_eo",
         "group": {
           "Year": 2020,
           "State_Abbr": "VT"
-        },
-        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#162).",
-        "max_affected": 1
-      },
-      {
-        "rule": "IMPACT-DATA-CHANGED",
-        "column": "pollplace_ev_eo",
-        "group": {
-          "Year": 2022,
-          "State_Abbr": "NC"
         },
         "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#162).",
         "max_affected": 1
@@ -55,30 +275,283 @@
       },
       {
         "rule": "IMPACT-DATA-CHANGED",
-        "column": "regdup_oth1",
+        "column": "pollplace_ev_eo",
         "group": {
           "Year": 2022,
-          "State_Abbr": "GA"
+          "State_Abbr": "NC"
         },
         "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#162).",
         "max_affected": 1
       },
       {
         "rule": "IMPACT-DATA-CHANGED",
-        "column": "trans_mail_tot",
+        "column": "prov_rej",
+        "group": {
+          "Year": 2008,
+          "State_Abbr": "CT"
+        },
+        "reason": "The office filed a number below 0, and the table now has it as filed. It is marked as wrong, so no rate uses it (#238).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "prov_rej_tot",
+        "group": {
+          "Year": 2020,
+          "State_Abbr": "RI"
+        },
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#238).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "prov_rej_notreginstate",
+        "group": {
+          "Year": 2020,
+          "State_Abbr": "RI"
+        },
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#238).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "prov_rej_wrongjuris",
+        "group": {
+          "Year": 2020,
+          "State_Abbr": "RI"
+        },
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#238).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "prov_rej_alreadyvoted",
+        "group": {
+          "Year": 2020,
+          "State_Abbr": "RI"
+        },
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#238).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "turnout_tot",
+        "group": {
+          "Year": 2020,
+          "State_Abbr": "RI"
+        },
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#238).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "turnout_tot",
+        "group": {
+          "Year": 2022,
+          "State_Abbr": "CT"
+        },
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#238).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "turnout_ed",
+        "group": {
+          "Year": 2020,
+          "State_Abbr": "RI"
+        },
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#238).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "turnout_mail",
         "group": {
           "Year": 2016,
-          "State_Abbr": "MA"
+          "State_Abbr": "CT"
         },
-        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#162).",
+        "reason": "The office filed a number below 0, and the table now has it as filed. It is marked as wrong, so no rate uses it (#238).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "turnout_mail",
+        "group": {
+          "Year": 2016,
+          "State_Abbr": "MS"
+        },
+        "reason": "The office filed a number below 0, and the table now has it as filed. It is marked as wrong, so no rate uses it (#238).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "turnout_mail",
+        "group": {
+          "Year": 2020,
+          "State_Abbr": "RI"
+        },
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#238).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "turnout_prov",
+        "group": {
+          "Year": 2020,
+          "State_Abbr": "RI"
+        },
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#238).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "turnout_ev",
+        "group": {
+          "Year": 2020,
+          "State_Abbr": "RI"
+        },
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#238).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "turnout_oth",
+        "group": {
+          "Year": 2022,
+          "State_Abbr": "CT"
+        },
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#238).",
         "max_affected": 1
       }
     ]
   },
   "survey_changed_values": {
     "base": "bfc86bc0a17dcfedf40221240ae0f1ed491ec5d4d62ae37920f8b800ce9d9285",
-    "file": "2c50e8a7dcb9362c0eb59e68614440750510553383f077d544a6b9faa8484cb2",
+    "file": "8bf34ca9dd8869b2807c8b338cd9b3ef7c526133e3f00c15f5fddbed6a53658e",
     "accept": [
+      {
+        "rule": "IMPACT-DATA-ROWS",
+        "group": {
+          "Year": 2020,
+          "State_Abbr": "RI"
+        },
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#238).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-ROWS",
+        "group": {
+          "Year": 2022,
+          "State_Abbr": "NC"
+        },
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#162).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-ROWS",
+        "group": {
+          "Year": 2024,
+          "State_Abbr": "CT"
+        },
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#238).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "column": "filed_number",
+        "group": {
+          "Year": 2020,
+          "State_Abbr": "RI"
+        },
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#238).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-ZERO",
+        "column": "filed_number",
+        "group": {
+          "Year": 2022,
+          "State_Abbr": "NC"
+        },
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#162).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "column": "filed_number",
+        "group": {
+          "Year": 2022,
+          "State_Abbr": "NC"
+        },
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#162).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "column": "number",
+        "group": {
+          "Year": 2020,
+          "State_Abbr": "RI"
+        },
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#238).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-ZERO",
+        "column": "number",
+        "group": {
+          "Year": 2022,
+          "State_Abbr": "NC"
+        },
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#162).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-SHIFT",
+        "column": "number",
+        "group": {
+          "Year": 2022,
+          "State_Abbr": "NC"
+        },
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#162).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-KEY-LOST",
+        "group": {
+          "Year": 2020,
+          "State_Abbr": "RI"
+        },
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#238).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-KEY-LOST",
+        "group": {
+          "Year": 2022,
+          "State_Abbr": "CT"
+        },
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#238).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-KEY-LOST",
+        "group": {
+          "Year": 2024,
+          "State_Abbr": "CT"
+        },
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#238).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-KEY-NEW",
+        "group": {
+          "Year": 2020,
+          "State_Abbr": "RI"
+        },
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#238).",
+        "max_affected": 1
+      },
       {
         "rule": "IMPACT-DATA-KEY-NEW",
         "group": {
@@ -92,6 +565,15 @@
         "rule": "IMPACT-DATA-KEY-NEW",
         "group": {
           "Year": 2022,
+          "State_Abbr": "CT"
+        },
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#238).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-KEY-NEW",
+        "group": {
+          "Year": 2022,
           "State_Abbr": "GA"
         },
         "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#162).",
@@ -107,42 +589,53 @@
         "max_affected": 1
       },
       {
-        "rule": "IMPACT-DATA-ROWS",
-        "group": {
-          "Year": 2022,
-          "State_Abbr": "NC"
-        },
-        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#162).",
-        "max_affected": 1
-      },
-      {
         "rule": "IMPACT-DATA-CHANGED",
-        "column": "evidence",
+        "column": "number",
         "group": {
           "Year": 2016,
           "State_Abbr": "MA"
         },
-        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#162).",
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#238).",
         "max_affected": 1
       },
       {
-        "rule": "IMPACT-DATA-SHIFT",
-        "column": "filed_number",
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "number",
         "group": {
-          "Year": 2022,
-          "State_Abbr": "NC"
+          "Year": 2020,
+          "State_Abbr": "RI"
         },
-        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#162).",
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#238).",
         "max_affected": 1
       },
       {
-        "rule": "IMPACT-DATA-ZERO",
-        "column": "filed_number",
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "number",
         "group": {
           "Year": 2022,
-          "State_Abbr": "NC"
+          "State_Abbr": "CT"
         },
-        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#162).",
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#238).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "reason",
+        "group": {
+          "Year": 2020,
+          "State_Abbr": "RI"
+        },
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#238).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "reason",
+        "group": {
+          "Year": 2022,
+          "State_Abbr": "CT"
+        },
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#238).",
         "max_affected": 1
       },
       {
@@ -152,37 +645,57 @@
           "Year": 2016,
           "State_Abbr": "MA"
         },
-        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#162).",
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#238).",
         "max_affected": 1
       },
       {
         "rule": "IMPACT-DATA-CHANGED",
-        "column": "number",
+        "column": "filed_on",
+        "group": {
+          "Year": 2020,
+          "State_Abbr": "RI"
+        },
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#238).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "filed_on",
+        "group": {
+          "Year": 2022,
+          "State_Abbr": "CT"
+        },
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#238).",
+        "max_affected": 1
+      },
+      {
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "evidence",
         "group": {
           "Year": 2016,
           "State_Abbr": "MA"
         },
-        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#162).",
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#238).",
         "max_affected": 1
       },
       {
-        "rule": "IMPACT-DATA-SHIFT",
-        "column": "number",
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "evidence",
         "group": {
-          "Year": 2022,
-          "State_Abbr": "NC"
+          "Year": 2020,
+          "State_Abbr": "RI"
         },
-        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#162).",
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#238).",
         "max_affected": 1
       },
       {
-        "rule": "IMPACT-DATA-ZERO",
-        "column": "number",
+        "rule": "IMPACT-DATA-CHANGED",
+        "column": "evidence",
         "group": {
           "Year": 2022,
-          "State_Abbr": "NC"
+          "State_Abbr": "CT"
         },
-        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#162).",
+        "reason": "The number goes back to the office it belongs to. An earlier move took the wrong row or left it behind (#238).",
         "max_affected": 1
       }
     ]
