@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter, defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime, timezone
 import json
 from pathlib import Path
@@ -295,6 +295,17 @@ def _materialize_parent_object(
     return dest_path
 
 
+def _canonical_key_set(keys: Iterable[str]) -> set[str]:
+    out: set[str] = set()
+    for key in keys:
+        out.add(key)
+        try:
+            out.add(source_id(key))
+        except InvalidSourceKey:
+            pass
+    return out
+
+
 def _build_chunk_parts_map(keys: Mapping[str, Any]) -> dict[str, list[str]]:
     """Index chunked ``.partNNN`` keys by logical archive base key from ``schema_catalog``."""
     grouped: dict[str, list[str]] = defaultdict(list)
@@ -381,7 +392,9 @@ def run_archive_pdfs_ocr(
     new_tbl_shards: list[Path] = []
     reprocessed_keys: set[str] = set()
     batch_shards_written = 0
-    blocked_extra = dict(extra_quarantine or {})
+    blocked_extra_keys = _canonical_key_set(extra_quarantine or ())
+    mislabeled_keys = _canonical_key_set(KNOWN_MISLABELED_MIRROR_KEYS)
+    manual_gate_keys = _canonical_key_set(KNOWN_MANUAL_REVIEW_GATES)
     source_catalog = (
         catalog_by_key(pd.read_parquet(schema_catalog_path).to_dict("records"))
         if schema_catalog_path is not None
@@ -435,15 +448,21 @@ def run_archive_pdfs_ocr(
             skipped.append({"r2_key": rk, "reason": "excluded_ballot_image_archive"})
             continue
         if not private_enclave:
-            if parent_key in KNOWN_MISLABELED_MIRROR_KEYS or rk in KNOWN_MISLABELED_MIRROR_KEYS:
+            try:
+                check_keys = {rk, parent_key, source_id(rk), source_id(parent_key)}
+            except InvalidSourceKey:
+                evict_keys.add(rk)
+                skipped.append({"r2_key": rk, "reason": "quarantine_unreviewed"})
+                continue
+            if check_keys & mislabeled_keys:
                 evict_keys.add(rk)
                 skipped.append({"r2_key": rk, "reason": "known_mislabeled"})
                 continue
-            if parent_key in KNOWN_MANUAL_REVIEW_GATES or rk in KNOWN_MANUAL_REVIEW_GATES:
+            if check_keys & manual_gate_keys:
                 evict_keys.add(rk)
                 skipped.append({"r2_key": rk, "reason": "manual_review_gate"})
                 continue
-            if parent_key in blocked_extra or rk in blocked_extra:
+            if check_keys & blocked_extra_keys:
                 evict_keys.add(rk)
                 skipped.append({"r2_key": rk, "reason": "audit_quarantine"})
                 continue

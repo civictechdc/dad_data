@@ -39,7 +39,11 @@ from r2_silver_intake.cli._h1_sources import (
     _utc_now,
 )
 from r2_silver_intake.cli._ring0_clearance import catalog_by_key, promotion_block, referenced_keys
-from r2_silver_intake.cli._source_keys import InvalidSourceKey, source_id
+from r2_silver_intake.cli._source_keys import (
+    InvalidSourceKey,
+    is_silver_namespace_key,
+    source_id,
+)
 from r2_silver_intake.cli.audit_silver_outputs import (
     _contains_silver_private,
 )
@@ -159,7 +163,7 @@ def _evaluate_one_pre_normalized(
     expected_sha = raw_sha if _SHA256_LOWER_HEX_RE.match(raw_sha) else None
     catalog_cols = _parse_catalog_columns(record.get("columns_json"))
 
-    if not rk or rk.startswith(("silver/v1/", "silver_private/")):
+    if not rk or is_silver_namespace_key(rk):
         return {
             "status": "excluded",
             "r2_key": rk,

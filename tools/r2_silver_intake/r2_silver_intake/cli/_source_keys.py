@@ -16,6 +16,7 @@ _URL_SCHEME_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*://")
 _ARCHIVE_MEMBER_DELIM_RE = re.compile(r"::|!/")
 _BUCKET_SCHEMES: tuple[str, ...] = ("r2://", "s3://")
 _MAX_DECODE_ROUNDS = 16
+_MAX_NESTED_URL_DEPTH = 4
 
 # Verified Ring-1 individual voter/absentee/roster/pollbook raw prefixes (fail-closed enclave).
 RING1_PERMANENT_RAW_PREFIXES: tuple[str, ...] = (
@@ -74,6 +75,8 @@ class ParsedSourceUrl:
     fragment: str
     catalog_candidates: tuple[str, ...]
     silver_v1_keys: frozenset[str]
+    nested_texts: tuple[str, ...] = ()
+    has_invalid_nested_url: bool = False
 
 
 def fold_security_text(text: str) -> str:
@@ -91,14 +94,13 @@ def text_contains_silver_private(text: str) -> bool:
     """
     cur = text
     for _ in range(_MAX_DECODE_ROUNDS):
-        folded = fold_security_text(cur)
-        if "silver_private" in folded:
+        nfkc = unicodedata.normalize("NFKC", cur)
+        if "silver_private" in fold_security_text(nfkc):
             return True
-        if "%" not in cur and "%" not in folded:
+        if "%" not in nfkc:
             return False
-        source = folded if "%" not in cur else cur
-        decoded = unquote(source, errors="replace")
-        if decoded == source:
+        decoded = unquote(nfkc, errors="replace")
+        if decoded == nfkc:
             return False
         cur = decoded
     return True
@@ -243,7 +245,7 @@ def _strip_bucket_prefix(segment: str) -> str:
         return combined
     if is_path_hard_blocked(combined_folded) and not is_path_hard_blocked(rest_folded):
         return combined
-    if bucket.strip().lower() == "silver" and rest_folded.startswith("v1/"):
+    if fold_security_text(bucket.strip()) == "silver" and rest_folded.startswith("v1/"):
         return combined
     return rest
 
@@ -268,8 +270,10 @@ def canonical_source_key(value: str) -> str:
     return "::".join(parts)
 
 
-def inspect_non_bucket_url(value: str) -> ParsedSourceUrl | None:
+def inspect_non_bucket_url(value: str, *, _depth: int = 0) -> ParsedSourceUrl | None:
     """Parse and canonicalize a non-bucket URL (including %-encoded schemes) for screening."""
+    if _depth > _MAX_NESTED_URL_DEPTH:
+        raise InvalidSourceKey("Excessive nested URL depth")
     scheme, decoded = classify_uri_scheme(value)
     if scheme is None or f"{scheme}://" in _BUCKET_SCHEMES:
         return None
@@ -316,14 +320,35 @@ def inspect_non_bucket_url(value: str) -> ParsedSourceUrl | None:
     if host_and_path:
         silver_v1_keys.update(extract_silver_v1_keys(host_and_path))
 
+    nested_texts: list[str] = []
+    has_invalid_nested_url = False
     for _, qv in query_pairs:
         qv_clean = qv.strip()
         if not qv_clean:
             continue
-        silver_v1_keys.update(extract_silver_v1_keys(qv_clean))
-        if not is_non_bucket_url(qv_clean) and "/" in qv_clean.replace("\\", "/"):
+        if is_non_bucket_url(qv_clean):
+            nested = inspect_non_bucket_url(qv_clean, _depth=_depth + 1)
+            if nested is not None:
+                if nested.scheme == "file" or not nested.hostname or nested.has_invalid_nested_url:
+                    has_invalid_nested_url = True
+                catalog_candidates.extend(nested.catalog_candidates)
+                silver_v1_keys.update(nested.silver_v1_keys)
+                nested_texts.extend(
+                    t
+                    for t in (
+                        nested.decoded_url,
+                        nested.host_and_path,
+                        nested.canonical_path,
+                        nested.fragment,
+                        *nested.nested_texts,
+                        *(item for pair in nested.query_items for item in pair),
+                    )
+                    if t
+                )
+        elif "/" in qv_clean.replace("\\", "/"):
             cand = canonical_source_key(qv_clean)
             catalog_candidates.append(cand)
+            silver_v1_keys.update(extract_silver_v1_keys(cand))
             if raw_sub := extract_raw_subpath(cand):
                 catalog_candidates.append(raw_sub)
 
@@ -337,7 +362,20 @@ def inspect_non_bucket_url(value: str) -> ParsedSourceUrl | None:
         fragment=parsed.fragment,
         catalog_candidates=tuple(dict.fromkeys(catalog_candidates)),
         silver_v1_keys=frozenset(silver_v1_keys),
+        nested_texts=tuple(dict.fromkeys(nested_texts)),
+        has_invalid_nested_url=has_invalid_nested_url,
     )
+
+
+def is_silver_namespace_key(value: str) -> bool:
+    """Return True if ``value`` targets ``silver/v1/`` or ``silver_private/`` (raw or aliased)."""
+    if text_contains_silver_private(value) or extract_silver_v1_keys(value):
+        return True
+    try:
+        sid = source_id(value)
+    except InvalidSourceKey:
+        return False
+    return sid.startswith(("silver/v1/", "silver_private/")) or bool(extract_silver_v1_keys(sid))
 
 
 def source_id(value: str) -> str:

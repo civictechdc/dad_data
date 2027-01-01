@@ -14,7 +14,7 @@ from r2_silver_intake.cli._audit_context import _contains_silver_private
 from r2_silver_intake.cli._h1_pre_normalized import _is_pre_agg_public_summary
 from r2_silver_intake.cli._release_common import PRE_NORMALIZED_SCHEMA_VERSION
 from r2_silver_intake.cli._ring0_clearance import promotion_block, public_denial, referenced_keys
-from r2_silver_intake.cli._source_keys import InvalidSourceKey
+from r2_silver_intake.cli._source_keys import InvalidSourceKey, is_silver_namespace_key
 
 
 def _iter_catalog_family_entries(
@@ -231,7 +231,7 @@ def _validate_pre_normalized_payload(
         rk = str(item.get("r2_key") or "").strip()
         if not rk:
             raise ValueError(f"Invalid {label}: entry missing r2_key.")
-        if rk.startswith(("silver/v1/", "silver_private/")) or _contains_silver_private(rk):
+        if is_silver_namespace_key(rk):
             raise ValueError(
                 f"Refusing to attach pre_normalized_parquets key {rk!r} inside {label}: "
                 "must stay outside silver/v1/ and silver_private/ namespaces."

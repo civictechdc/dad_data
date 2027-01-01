@@ -204,6 +204,7 @@ def _classify_non_bucket_url_disposition(
         url_info.host_and_path,
         url_info.canonical_path,
         url_info.fragment,
+        *url_info.nested_texts,
         *(item for pair in url_info.query_items for item in pair),
     ]
     if any(text_contains_silver_private(t) for t in texts if t):
@@ -257,7 +258,7 @@ def _classify_non_bucket_url_disposition(
             return RawDisposition(
                 url_info.decoded_url, "quarantine_unreviewed", "unchecked_binary", False
             )
-    if url_info.scheme == "file" or not url_info.hostname:
+    if url_info.scheme == "file" or not url_info.hostname or url_info.has_invalid_nested_url:
         return RawDisposition(
             url_info.decoded_url, "quarantine_unreviewed", "invalid_or_file_url", False
         )

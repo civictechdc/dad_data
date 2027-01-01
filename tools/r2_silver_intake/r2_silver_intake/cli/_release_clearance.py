@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+import numbers
 from typing import Any
 
 from r2_silver_intake.cli._audit_context import _contains_silver_private
@@ -22,6 +23,29 @@ from r2_silver_intake.cli._source_keys import (
 )
 
 
+def _parse_expected_key_count(record: Mapping[str, Any]) -> int | None:
+    raw = record.get("raw_r2_key_count")
+    if raw is None:
+        return 0
+    if isinstance(raw, (bool, float)) or type(raw).__name__ == "bool_":
+        return None
+    if isinstance(raw, int):
+        return raw if raw >= 0 else None
+    if isinstance(raw, str):
+        text = raw.strip()
+        if not text:
+            return 0
+        try:
+            val = int(text)
+        except ValueError:
+            return None
+        return val if val >= 0 else None
+    if isinstance(raw, numbers.Integral):
+        val = int(raw)
+        return val if val >= 0 else None
+    return None
+
+
 def incomplete_keys(art: Mapping[str, Any]) -> bool:
     """Count distinct source identities, even if an older catalog omitted the truncation flag."""
     keys = art.get("raw_r2_keys", [])
@@ -29,25 +53,13 @@ def incomplete_keys(art: Mapping[str, Any]) -> bool:
         return True
     if any(not isinstance(k, str) or not k.strip() for k in keys):
         return True
-    raw_count = art.get("raw_r2_key_count")
-    if isinstance(raw_count, bool):
+    expected = _parse_expected_key_count(art)
+    if expected is None:
         return True
     try:
-        expected = int(raw_count or 0)
-        return expected < 0 or expected > len({source_id(k) for k in keys})
-    except (InvalidSourceKey, ValueError, TypeError):
+        return expected > len({source_id(k) for k in keys})
+    except InvalidSourceKey:
         return True
-
-
-def _parse_expected_key_count(record: Mapping[str, Any]) -> int | None:
-    raw = record.get("raw_r2_key_count")
-    if isinstance(raw, bool):
-        return None
-    try:
-        val = int(raw or 0)
-    except (ValueError, TypeError):
-        return None
-    return val if val >= 0 else None
 
 
 def carry_forward_denial(

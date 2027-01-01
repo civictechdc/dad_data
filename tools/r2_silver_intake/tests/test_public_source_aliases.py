@@ -12,6 +12,7 @@ from h1_fixtures import (
     _stage_enclave_object,
     _write_schema_catalog,
 )
+import numpy as np
 import pandas as pd
 import pytest
 from test_publish_dry_run_merge import _ReadOnlyMockR2Client
@@ -20,7 +21,10 @@ from r2_silver_intake.cli._audit_context import _contains_silver_private
 from r2_silver_intake.cli._h1_enclave import _evaluate_one_enclave_artifact
 from r2_silver_intake.cli._h1_lineage import _extract_lineage_provenance
 from r2_silver_intake.cli._h1_pre_normalized import _evaluate_one_pre_normalized
-from r2_silver_intake.cli._h1_sources import _extract_r2_key_from_url
+from r2_silver_intake.cli._h1_sources import (
+    _extract_r2_key_from_url,
+    _sanitize_public_excluded_fields,
+)
 from r2_silver_intake.cli._pdf_ocr_selection import public_ocr_denials, select_ocr_candidates
 from r2_silver_intake.cli._release_clearance import carry_forward_denial, incomplete_keys
 from r2_silver_intake.cli._release_common import PRE_NORMALIZED_SCHEMA_VERSION
@@ -38,16 +42,24 @@ from r2_silver_intake.cli._ring0_clearance import (
     referenced_keys,
     referenced_urls,
 )
-from r2_silver_intake.cli._source_keys import InvalidSourceKey, canonical_source_key
+from r2_silver_intake.cli._source_keys import (
+    InvalidSourceKey,
+    canonical_source_key,
+    inspect_non_bucket_url,
+    source_id,
+)
 from r2_silver_intake.cli.audit_silver_outputs import audit_silver_directory
-from r2_silver_intake.cli.normalize_r2_archive_pdfs_ocr import _materialize_parent_object
+from r2_silver_intake.cli.normalize_r2_archive_pdfs_ocr import (
+    _materialize_parent_object,
+    run_archive_pdfs_ocr,
+)
 from r2_silver_intake.cli.private_silver_promotion import (
     ParquetInspection,
     evaluate_private_silver_artifact,
 )
 from r2_silver_intake.cli.raw_disposition_taxonomy import classify_raw_object_disposition
 from r2_silver_intake.common import stamp_parquet_receipt
-from r2_silver_intake.intake.oracle import KNOWN_MISLABELED_MIRROR_KEYS
+from r2_silver_intake.intake.oracle import KNOWN_MANUAL_REVIEW_GATES, KNOWN_MISLABELED_MIRROR_KEYS
 
 RING1 = "ring1_enclave_permanent"
 HELD = "quarantine_unreviewed"
@@ -842,3 +854,141 @@ def test_s1_to_s5_secondary_hardening(tmp_path: Path) -> None:
         disp = classify_raw_object_disposition(rind_key)
         assert disp.disposition == "permanent_rind_skip"
         assert not disp.allow_public_silver
+
+
+# ---------------------------------------------------------------------------
+# Regression tests for R4 review fixes (Blockers 1-3 + tightening notes)
+# ---------------------------------------------------------------------------
+
+
+def test_r4_b1_mixed_ascii_and_fullwidth_percent_silver_private_caught() -> None:
+    mixed = "100% legit/silver\uff055fprivate/v1/a.parquet"
+    assert _contains_silver_private(mixed)
+    assert not classify_raw_object_disposition(mixed).allow_public_silver
+    assert public_denial(mixed) == RING1
+    assert carry_forward_denial({"raw_r2_keys": [mixed]}, None, None, source_catalog=None)
+    # Tightening note: _sanitize_public_excluded_fields also scrubs NFKC/%-encoded silver_private.
+    scrubbed = _sanitize_public_excluded_fields(
+        {
+            "excluded_input_sha256": {mixed: "a" * 64, CLEAN: "b" * 64},
+            "excluded_input_reasons": {CLEAN: f"blocked: {mixed}"},
+        }
+    )
+    assert mixed not in scrubbed.get("excluded_input_sha256", {})
+    assert CLEAN in scrubbed.get("excluded_input_sha256", {})
+    assert "excluded_input_reasons" not in scrubbed
+
+
+def test_r4_b2_archive_ocr_quarantine_and_manual_gates_are_case_insensitive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "r2_silver_intake.cli.normalize_r2_archive_pdfs_ocr.resolve_ocr_engine",
+        lambda *_a, **_kw: ("tesseract", "tesseract"),
+    )
+    monkeypatch.setattr(
+        "r2_silver_intake.cli.normalize_r2_archive_pdfs_ocr.assert_disk_headroom",
+        lambda *_a, **_kw: None,
+    )
+    manual_gate_key = next(iter(KNOWN_MANUAL_REVIEW_GATES))
+    upper_extra = "RAW/tx/counts.pdf"
+    upper_gate = f"{manual_gate_key.upper()}::scan.pdf"
+    df = pd.DataFrame([_row(upper_extra), _row(upper_gate)])
+    res = run_archive_pdfs_ocr(
+        df,
+        out_dir=tmp_path / "ocr_out",
+        summary_filename="sum.parquet",
+        tables_filename="tbl.parquet",
+        client=None,
+        extra_quarantine={CLEAN: "manual_hold"},
+        resume=False,
+        private_enclave=False,
+    )
+    assert res["summary"]["parents_processed"] == 0
+    assert res["skipped_reasons"] == {"audit_quarantine": 1, "manual_review_gate": 1}
+
+
+@pytest.mark.parametrize(
+    "aliased_silver",
+    [
+        "SILVER/V1/tabular/foo.parquet",
+        "/silver/v1/tabular/foo.parquet",
+        "silver%2Fv1/tabular/foo.parquet",
+        "r2://dad-spicygov-raw/silver/v1/tabular/foo.parquet",
+        "r2://s\u0130lver/v1/tabular/foo.parquet",
+    ],
+)
+def test_r4_b3_silver_namespace_aliases_rejected_and_turkish_bucket_preserved(
+    aliased_silver: str,
+) -> None:
+    with pytest.raises(ValueError, match="silver/v1/|silver_private"):
+        _validate_pre_normalized_payload(_pre_norm_doc({"r2_key": aliased_silver}))
+
+    pre_res = _evaluate_one_pre_normalized(
+        record={
+            "r2_key": aliased_silver,
+            "source_group": "tabular",
+            "license_class": "public_domain_state",
+        },
+        corpora_root=None,
+        client=None,
+    )
+    assert pre_res["status"] == "excluded"
+    assert pre_res["reason"] == "invalid_pre_normalized_prefix"
+
+
+def test_r4_b3_turkish_silver_bucket_and_nested_query_urls() -> None:
+    # 3b: r2://s\u0130lver/v1/... preserves silver/v1/... identity and propagates exclusion.
+    turkish_url = "r2://s\u0130lver/v1/tabular/bad_upstream.parquet"
+    assert source_id(turkish_url) == "silver/v1/tabular/bad_upstream.parquet"
+
+    # 3c: nested query URL hits catalog hold on target path.
+    held_key = "raw/tx/held_report.pdf"
+    catalog = catalog_by_key([{"r2_key": held_key, "allow_public_silver": False}])
+    nested_held_url = f"https://proxy.example.org/fetch?next=https://example.gov/{held_key}"
+    assert public_raw_denial(nested_held_url, source_catalog=catalog) == HELD
+    assert (
+        carry_forward_denial(
+            {"raw_r2_keys": [], "source_urls": [nested_held_url]},
+            None,
+            None,
+            source_catalog=catalog,
+        )
+        == HELD
+    )
+
+    # 3c: nested query URL with sub/../ normalizes and cascades transitive Silver exclusion.
+    nested_silver_url = (
+        "https://cdn.example.org/fetch?src="
+        "https://cdn.example.org/silver/v1/tabular/sub/../bad_upstream.parquet"
+    )
+    result = _merge(
+        {
+            "turkish_consumer": {"source_urls": [turkish_url]},
+            "nested_consumer": {"source_urls": [nested_silver_url]},
+            "bad_upstream": {"raw_r2_keys": [LOCKED]},
+            "safe": {},
+        }
+    )
+    assert set(result.artifacts) == set(result.lineage) == {_silver("safe")}
+    assert result.exclusions[_silver("bad_upstream")]["reason"] == RING1
+    assert (
+        result.exclusions[_silver("turkish_consumer")]["reason"] == "excluded_upstream_silver_input"
+    )
+    assert (
+        result.exclusions[_silver("nested_consumer")]["reason"] == "excluded_upstream_silver_input"
+    )
+
+    # Excessive nested URL depth fails closed.
+    deep_url = "https://a.example/x"
+    for idx in range(6):
+        deep_url = f"https://h{idx}.example/p?next={deep_url}"
+    with pytest.raises(InvalidSourceKey):
+        inspect_non_bucket_url(deep_url)
+
+
+@pytest.mark.parametrize("bad_count", [1.9, 2.0, float("nan"), np.bool_(True), np.bool_(False)])
+def test_r4_tightening_float_and_numpy_bool_key_counts_fail_closed(bad_count: Any) -> None:
+    art = {"raw_r2_keys": [CLEAN], "raw_r2_key_count": bad_count}
+    assert incomplete_keys(art)
+    assert carry_forward_denial(art, None, None, source_catalog=None) == "raw_r2_keys_truncated"

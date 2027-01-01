@@ -114,6 +114,7 @@ def screen_url_info(
         url_info.host_and_path,
         url_info.canonical_path,
         url_info.fragment,
+        *url_info.nested_texts,
     ]
     for qk, qv in url_info.query_items:
         candidates.append(qk)
@@ -127,7 +128,7 @@ def screen_url_info(
             return "ring1_enclave_permanent"
         if not allow_hard_blocked_path and is_path_hard_blocked(fold_security_text(text)):
             return "ring1_enclave_permanent"
-    if url_info.scheme == "file" or not url_info.hostname:
+    if url_info.scheme == "file" or not url_info.hostname or url_info.has_invalid_nested_url:
         return "quarantine_unreviewed"
     for _, qv in url_info.query_items:
         if not qv:
@@ -136,7 +137,11 @@ def screen_url_info(
             nested_scheme, _ = classify_uri_scheme(qv)
             if nested_scheme == "file":
                 return "quarantine_unreviewed"
-    for text in (url_info.decoded_url, *(qv for _, qv in url_info.query_items if qv)):
+    for text in (
+        url_info.decoded_url,
+        *url_info.nested_texts,
+        *(qv for _, qv in url_info.query_items if qv),
+    ):
         for variant in dict.fromkeys((text, fold_security_text(text))):
             signals = scan_raw_pii_markers(variant)
             if signals.enclave_marker:

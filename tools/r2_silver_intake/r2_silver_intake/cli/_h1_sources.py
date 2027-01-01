@@ -106,6 +106,8 @@ def _is_r2_not_found_error(exc: BaseException) -> bool:
 
 
 def _has_forbidden_private_token(text: str) -> bool:
+    if _contains_silver_private(text):
+        return True
     low = text.lower()
     return any(tok in low for tok in _PUBLIC_FORBIDDEN_EXCLUDED_TOKENS)
 
@@ -462,13 +464,11 @@ def _sanitize_public_excluded_fields(
     filtered_shas: dict[str, str] = {}
     filtered_reasons: dict[str, str] = {}
     for k, v in shas.items():
-        hay = f"{k} {v}".lower()
-        if any(tok in hay for tok in _PUBLIC_FORBIDDEN_EXCLUDED_TOKENS):
+        if _has_forbidden_private_token(f"{k} {v}"):
             continue
         filtered_shas[k] = v
     for k, v in reasons.items():
-        hay = f"{k} {v}".lower()
-        if any(tok in hay for tok in _PUBLIC_FORBIDDEN_EXCLUDED_TOKENS):
+        if _has_forbidden_private_token(f"{k} {v}"):
             continue
         filtered_reasons[k] = v
     out: dict[str, dict[str, str]] = {}
