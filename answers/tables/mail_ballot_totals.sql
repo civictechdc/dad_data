@@ -169,7 +169,8 @@ WITH cells AS (
            OR ((ballots_returned - ballots_accepted) BETWEEN 1 AND 10) IS TRUE
            OR ((ballots_returned - ballots_accepted - ballots_rejected_total) BETWEEN 1 AND 10) IS TRUE AS hide_outcome,
          cure_small OR sub_small OR attr_sum_small OR (cure_sub_calc BETWEEN 1 AND 10)
-           OR ((ballots_accepted - ballots_cured) BETWEEN 1 AND 10) IS TRUE AS hide_cure_sub,
+           OR ((ballots_accepted - ballots_cured) BETWEEN 1 AND 10) IS TRUE
+           OR ((ballots_sent - coalesce(ballots_substituted_in_person, 0.0) - coalesce(ballots_cured, 0.0)) BETWEEN 1 AND 10) IS TRUE AS hide_cure_sub,
          req_small OR sent_small OR ((ballots_sent - ballots_returned) BETWEEN 1 AND 10) AS hide_sent,
          (rej_postal_late BETWEEN 1 AND 10) IS TRUE
            OR (rej_signature_mismatch BETWEEN 1 AND 10) IS TRUE
@@ -223,7 +224,7 @@ WITH cells AS (
          CASE WHEN NOT hide_sent THEN ballots_sent END AS issued,
          CASE WHEN NOT hide_sent THEN ballots_sent END AS mailed,
          CASE WHEN NOT hide_outcome THEN ballots_returned END AS returned,
-         CASE WHEN NOT (flag_small OR hide_cure_sub OR flag_gap_small) THEN ballots_flagged_defect END AS flagged,
+         CASE WHEN NOT (hide_outcome OR flag_small OR hide_cure_sub OR flag_gap_small) THEN ballots_flagged_defect END AS flagged,
          CASE WHEN NOT hide_cure_sub THEN ballots_cured END AS cured,
          CASE WHEN NOT hide_cure_sub THEN coalesce(ballots_substituted_in_person, 0.0) END AS substituted,
          CASE WHEN NOT hide_outcome THEN ballots_accepted END AS counted,
