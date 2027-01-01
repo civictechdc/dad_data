@@ -20,6 +20,8 @@ from publish_gates import SURVEY_TABLES
 from publisher_discovery import (
     ASSEMBLY,
     DISCOVERY,
+    EARLIER_TECHNICAL,
+    TECHNICAL,
     apply_review,
     reviewed_discovery,
     technical_notes,
@@ -139,7 +141,28 @@ def add_wording(tables: list[dict], wording: dict[str, dict]) -> None:
             table |= {key: words[key] for key in ("title", "description", "row_meaning")}
 
 
-def add_sources(descriptor: dict, wording: dict[str, dict], sources: dict[str, dict]) -> None:
+def _looks_like_plain_limitations(limitations: str, plain_limits: str, record: dict) -> bool:
+    """True when `limitations` matches current wording or prior non-technical plain cautions."""
+    if not limitations or limitations == plain_limits:
+        return True
+    prior_plain = {
+        c.get("details", "")
+        if c.get("summary") == "Read the full publisher warning about these figures."
+        else c.get("summary", "")
+        for c in record.get("cautions", [])
+        if not c.get("summary", "").startswith((TECHNICAL, EARLIER_TECHNICAL))
+    }
+    lines = [line for line in limitations.splitlines() if line]
+    return bool(lines) and all(line in prior_plain for line in lines)
+
+
+def add_sources(
+    descriptor: dict,
+    wording: dict[str, dict],
+    sources: dict[str, dict],
+    *,
+    replaced: Iterable[str] | None = None,
+) -> None:
     """Give every table its plain warnings, its original publishers and their licenses.
 
     The contract's `limitations` hold one plain warning a line. The text for analysts that was there
@@ -151,20 +174,25 @@ def add_sources(descriptor: dict, wording: dict[str, dict], sources: dict[str, d
         for r in discovery["records"]
         if r["target"].get("kind", "dataset") == "dataset"
     }
+    replaced_names = None if replaced is None else set(replaced)
     for table in descriptor["tables"]:
         name, record = table["contract_object"], records[table["catalog_id"]]
         words, description = wording[name], table["contract"]["description"]
         # A table built here comes with its technical text each time, any other only the first time.
         # Unreplaced survey tables still carry last release's plain limitations in `description`.
         plain_limits = "\n".join(words["limitations"])
-        if name in CONTRACTS or (
-            name in SURVEY_TABLES and description.get("limitations", "") != plain_limits
-        ):
-            record["technicalNotes"] = description.get("limitations", "")
+        current_limits = description.get("limitations", "")
+        survey_reloaded = name in SURVEY_TABLES and (
+            name in replaced_names
+            if replaced_names is not None
+            else not _looks_like_plain_limitations(current_limits, plain_limits, record)
+        )
+        if name in CONTRACTS or survey_reloaded:
+            record["technicalNotes"] = current_limits
         elif "terms" in discovery.get("defaults", {}):
             record["technicalNotes"] = technical_notes(record)
         else:
-            record.setdefault("technicalNotes", description.get("limitations", ""))
+            record.setdefault("technicalNotes", current_limits)
         description["limitations"] = plain_limits
         record["cautions"] = [{"summary": warning} for warning in words["limitations"]]
         publishers = [sources["publishers"][key] for key in words["publishers"]]
@@ -223,7 +251,12 @@ def use_plain_words(tables: list[dict], plain: dict[str, dict]) -> None:
 
 
 def add_texts(
-    descriptor: dict, concepts: list[dict], *, root: Path = ROOT, settings: dict = SETTINGS
+    descriptor: dict,
+    concepts: list[dict],
+    *,
+    root: Path = ROOT,
+    settings: dict = SETTINGS,
+    replaced: Iterable[str] | None = None,
 ) -> None:
     """Say what every table and column means, in the words that visitors read."""
     tables = descriptor["tables"]
@@ -241,7 +274,7 @@ def add_texts(
         for r in discovery["records"]
         if r["target"]["kind"] == "dataset"
     }
-    add_sources(descriptor, texts["wording"], texts["publishers"])
+    add_sources(descriptor, texts["wording"], texts["publishers"], replaced=replaced)
     ask_plainly(descriptor, texts["questions"])
     descriptor["extensions"][DISCOVERY] = apply_review(discovery, review, previous)
     drop_placeholders(tables)

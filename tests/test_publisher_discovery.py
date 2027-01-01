@@ -405,23 +405,88 @@ def test_superseded_technical_notes_are_replaced_while_preserving_other_cautions
     assert not any(s.startswith("Earlier Publisher technical notes, part ") for s in summaries)
     assert not any(c.get("details") == "Old technical notes." for c in record["cautions"])
 
+    # 2-pass idempotency: running apply_review a second time leaves the record identical.
+    second_prev = {r["target"]["datasetId"]: deepcopy(r) for r in result["records"]}
+    second = apply_review(deepcopy(result), review(), second_prev)
+    second_record = next(r for r in second["records"] if r["target"]["datasetId"] == key)
+    assert second_record == record
+
+    # Negative control: when current has no technicalNotes, prior technical notes are preserved.
+    empty_data = review()
+    empty_cur = next(r for r in empty_data["records"] if r["target"]["datasetId"] == key)
+    empty_cur.pop("technicalNotes", None)
+    empty_res = apply_review(empty_data, review(), previous)
+    empty_rec = next(r for r in empty_res["records"] if r["target"]["datasetId"] == key)
+    assert {
+        "summary": "Publisher technical notes, part 1.",
+        "details": "Old technical notes.",
+    } in empty_rec["cautions"]
+
 
 def test_unreplaced_survey_table_keeps_prior_technical_notes_instead_of_duplicating_wording():
-    data = review()
     words = json.loads((ROOT / "wording.json").read_text())
     sources = json.loads((ROOT / "publishers.json").read_text())
     key = "urn:eavs-clc:dataset:timeseries"
-    record = next(r for r in data["records"] if r["target"]["datasetId"] == key)
-    record["cautions"] = [
-        {"summary": "Publisher technical notes, part 1.", "details": "Real survey notes."}
-    ]
+
+    def make_case(
+        limitations: str,
+        *,
+        wording_override: dict[str, dict] | None = None,
+        prior_plain_cautions: list[dict] | None = None,
+    ):
+        data = review()
+        record = next(r for r in data["records"] if r["target"]["datasetId"] == key)
+        record["cautions"] = [
+            *(prior_plain_cautions or []),
+            {"summary": "Publisher technical notes, part 1.", "details": "Real survey notes."},
+        ]
+        table = {
+            "contract_object": "timeseries",
+            "catalog_id": key,
+            "title": "Federal election survey",
+            "contract": {"description": {"limitations": limitations}},
+        }
+        descriptor = {"tables": [table], "extensions": {DISCOVERY: data}}
+        return descriptor, record, wording_override or words
+
+    # 1. Unchanged wording.json on unreplaced survey table preserves real technical notes.
     plain = "\n".join(words["timeseries"]["limitations"])
-    table = {
-        "contract_object": "timeseries",
-        "catalog_id": key,
-        "title": "Federal election survey",
-        "contract": {"description": {"limitations": plain}},
-    }
-    descriptor = {"tables": [table], "extensions": {DISCOVERY: data}}
-    add_sources(descriptor, words, sources)
+    descriptor, record, w = make_case(plain)
+    add_sources(descriptor, w, sources, replaced=set())
     assert record["technicalNotes"] == "Real survey notes."
+
+    # 2. Planted negative control: wording.json changed (old_plain != new_plain) on unreplaced
+    # survey table must still keep "Real survey notes." both with replaced=set() and fallback.
+    edited_words = deepcopy(words)
+    edited_words["timeseries"]["limitations"] = [
+        *words["timeseries"]["limitations"],
+        "New plain wording warning added in a later release.",
+    ]
+    prior_cautions = [{"summary": line} for line in words["timeseries"]["limitations"]]
+    for replaced_arg in (set(), None):
+        d2, r2, w2 = make_case(
+            plain, wording_override=edited_words, prior_plain_cautions=prior_cautions
+        )
+        prev2 = {
+            r["target"]["datasetId"]: deepcopy(r) for r in d2["extensions"][DISCOVERY]["records"]
+        }
+        add_sources(d2, w2, sources, replaced=replaced_arg)
+        assert r2["technicalNotes"] == "Real survey notes."
+        applied = apply_review(d2["extensions"][DISCOVERY], review(), prev2)
+        final_rec = next(r for r in applied["records"] if r["target"]["datasetId"] == key)
+        assert {
+            "summary": "Publisher technical notes, part 1.",
+            "details": "Real survey notes.",
+        } in final_rec["cautions"]
+        assert not any(
+            c.get("summary") == "Publisher technical notes, part 1." and c.get("details") == plain
+            for c in final_rec["cautions"]
+        )
+
+    # 3. Positive control: replaced survey table updates technicalNotes from its fresh contract.
+    d3, r3, w3 = make_case("Updated survey notes.", prior_plain_cautions=prior_cautions)
+    add_sources(d3, w3, sources, replaced={"timeseries"})
+    assert r3["technicalNotes"] == "Updated survey notes."
+    d4, r4, w4 = make_case("Updated survey notes.", prior_plain_cautions=prior_cautions)
+    add_sources(d4, w4, sources)
+    assert r4["technicalNotes"] == "Updated survey notes."
