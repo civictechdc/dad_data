@@ -194,3 +194,173 @@ def test_r4_med1_county_only_all_suppressed_rollover_preserved() -> None:
     )
     assert outside["hid_ret"] == 1
     assert outside["vis_ret"] == 0.0
+
+
+def test_r5_high1_complementary_companion_ge11_blocked_via_cure_and_sibling_swe() -> None:
+    """R5-HIGH-1: 4-group PoC with k=3 primary env + 15 complementary env companion.
+
+    Neither published cure_completion_rate nor nc_race.swe (hid_swe == 0) may coexist
+    with visible sig + suppressed env (value 15 >= 11) to reconstruct the companion!
+    """
+    panel = pd.DataFrame(
+        _panel_rows(
+            "37001",
+            "WHITE",
+            "NOT HISPANIC OR NOT LATINO",
+            [
+                ("ACCEPTED", 150, "2024-10-01", "2024-10-15"),
+                ("ACCEPTED - CURED", 20, "2024-10-01", "2024-10-18"),
+                ("SIGNATURE DIFFERENT", 12, "2024-10-01", "2024-10-20"),
+                ("WITNESS INFO INCOMPLETE", 15, "2024-10-01", "2024-10-20"),
+            ],
+        )
+        + _panel_rows(
+            "37001",
+            "BLACK OR AFRICAN AMERICAN",
+            "NOT HISPANIC OR NOT LATINO",
+            [
+                ("ACCEPTED", 120, "2024-10-01", "2024-10-15"),
+                ("ACCEPTED - CURED", 15, "2024-10-01", "2024-10-18"),
+                ("SIGNATURE DIFFERENT", 14, "2024-10-01", "2024-10-20"),
+                ("WITNESS INFO INCOMPLETE", 3, "2024-10-01", "2024-10-20"),
+            ],
+        )
+        + _panel_rows(
+            "37001",
+            "ASIAN",
+            "NOT HISPANIC OR NOT LATINO",
+            [
+                ("ACCEPTED", 100, "2024-10-01", "2024-10-15"),
+                ("ACCEPTED - CURED", 18, "2024-10-01", "2024-10-18"),
+                ("SIGNATURE DIFFERENT", 16, "2024-10-01", "2024-10-20"),
+                ("WITNESS INFO INCOMPLETE", 20, "2024-10-01", "2024-10-20"),
+            ],
+        )
+        + _panel_rows(
+            "37001",
+            "OTHER",
+            "NOT HISPANIC OR NOT LATINO",
+            [
+                ("ACCEPTED", 100, "2024-10-01", "2024-10-15"),
+                ("ACCEPTED - CURED", 19, "2024-10-01", "2024-10-18"),
+                ("SIGNATURE DIFFERENT", 18, "2024-10-01", "2024-10-20"),
+                ("WITNESS INFO INCOMPLETE", 22, "2024-10-01", "2024-10-20"),
+            ],
+        )
+    )
+    sibling = pd.DataFrame(
+        [
+            {
+                "Year": 2024,
+                "county_fips_2022": "37001",
+                "mail_channel": "domestic_mail",
+                "race": race,
+                "ethnicity": "NOT HISPANIC OR NOT LATINO",
+                "k_suppressed": False,
+                "ballots_returned": ret,
+                "rej_postal_late": 0,
+                "ballots_cured": cured,
+                "rej_signature_witness_envelope": swe,
+                "ballots_rejected_total": swe,
+            }
+            for race, ret, cured, swe in (
+                ("WHITE", 197, 20, 27),
+                ("BLACK OR AFRICAN AMERICAN", 152, 15, 17),
+                ("ASIAN", 154, 18, 36),
+                ("OTHER", 159, 19, 40),
+            )
+        ]
+    )
+    disp, audit = build_mail_disparities_table(nc_panel_df=panel, sibling_nc_race_df=sibling)
+    assert audit["cross_measure_cure_outcome_leaks"] == 0
+    assert audit["sibling_nc_race_cross_table_leaks"] == 0
+    assert audit["state_county_residual_slack_leaks"] == 0
+
+    # Verify white_nh (complementary-suppressed env=15) never exposes cure + visible sig
+    # OR visible sig alongside nc_race.swe (hid_swe == 0)!
+    w = disp[(disp["geo_id"] == "37001") & (disp["race_group"] == "white_nh")].set_index(
+        "outcome_metric"
+    )
+    if bool(w.at["rej_objective_envelope_rate", "is_k11_suppressed"]):
+        assert not (
+            not bool(w.at["rej_signature_mismatch_rate", "is_k11_suppressed"])
+            and not bool(w.at["cure_completion_rate", "is_k11_suppressed"])
+        )
+        assert bool(w.at["rej_signature_mismatch_rate", "is_k11_suppressed"])
+
+    # Planted negative control 1: audit_k11_disparities_frame catches cure + sig with env=15 hidden.
+    def _row(metric: str, *, sup: bool, d: int | None, n: float | None) -> dict[str, object]:
+        return {
+            "Year": 2024,
+            "election_type": "general",
+            "State_Abbr": "NC",
+            "geo_level": "county",
+            "geo_id": "37001",
+            "county_fips_2022": "37001",
+            "return_channel_scope": "mail_only_excl_dropbox_uocava",
+            "outcome_metric": metric,
+            "race_group": "white_nh",
+            "race_taxonomy_vintage": "state_voter_file_legacy",
+            "estimator_method": "self_reported_exact",
+            "control_for_first_time_vbm": False,
+            "denominator_n": d,
+            "numerator_n": n,
+            "rate_est": (n / d) if (not sup and d and n is not None) else float("nan"),
+            "rate_se_dual_bootstrap": 0.01 if not sup else float("nan"),
+            "rate_ci95_lo": 0.01 if not sup else float("nan"),
+            "rate_ci95_hi": 0.5 if not sup else float("nan"),
+            "disparity_vs_white_pp": float("nan"),
+            "disparity_ci95_lo_pp": float("nan"),
+            "disparity_ci95_hi_pp": float("nan"),
+            "is_k11_suppressed": sup,
+            "suppression_reason": "k11_suppressed" if sup else "none",
+            "birdie_validation_mae_pp": float("nan"),
+            "birdie_race_free_states_status": "gated_on_tract_bg_priors",
+            "lost_votes_understatement_flag": True,
+            "source_dataset_id": "nc_test",
+        }
+
+    planted = pd.DataFrame(
+        [
+            _row("cure_completion_rate", sup=False, d=47, n=20.0),
+            _row("rej_signature_mismatch_rate", sup=False, d=197, n=12.0),
+            _row("rej_objective_envelope_rate", sup=True, d=None, n=None),
+        ]
+    )
+    aud_cure = audit_k11_disparities_frame(planted)
+    assert aud_cure["cross_measure_cure_outcome_leaks"] == 1
+
+    # Planted negative control 2: sibling_bucket_leaks catches vis_swe(27) - sig(12) = 15 >= 11!
+    sib_rec = {
+        "vis_ret": 197.0,
+        "hid_ret": 0,
+        "vis_late": 0.0,
+        "hid_late": 0,
+        "vis_cured": 20.0,
+        "hid_cured": 0,
+        "vis_swe": 27.0,
+        "hid_swe": 0,
+        "vis_rej": 27.0,
+        "hid_rej": 0,
+        "vis_t2_t0": 0.0,
+        "hid_t2_t0": 0,
+        "vis_comp_late": 197.0,
+        "hid_comp_late": 0,
+        "has_rollover": False,
+    }
+    leaks = sibling_bucket_leaks(
+        sib=sib_rec,
+        ret_d=197.0,
+        arr_d=None,
+        arr_n=None,
+        late_n=None,
+        cured_n=None,
+        cure_d=None,
+        sig_n=12.0,
+        env_n=None,
+        late_suppressed=False,
+        sig_suppressed=False,
+        env_suppressed=True,
+        k_min=11,
+    )
+    assert "sig_only" in leaks

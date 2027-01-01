@@ -294,10 +294,13 @@ def _bucket_sibling_bad(
                 or _sibling_diff_leaks(eff_swe, vis_swe, hid_swe, k_min)
                 or (hid_swe >= 1 and abs(eff_swe - vis_swe) <= 1e-9)
             )
-    elif env_n is not None and sig_t is not None and sig_t[0] and hid_swe == 0:
-        bad |= -1e-9 <= (vis_swe - env_n) < float(k_min) - 1e-9
-    elif sig_n is not None and env_t is not None and env_t[0] and hid_swe == 0:
-        bad |= -1e-9 <= (vis_swe - sig_n) < float(k_min) - 1e-9
+    # R5-HIGH-1: Unconditionally reject nc_race.swe minus one visible {sig, env} metric
+    # when hid_swe == 0 and the paired metric is suppressed (prevents >=11 companion bypass).
+    if (sig_n is None or env_n is None) and hid_swe == 0:
+        if env_n is not None and sig_t is not None and sig_t[0]:
+            bad |= (vis_swe - env_n) >= -1e-9
+        if sig_n is not None and env_t is not None and env_t[0]:
+            bad |= (vis_swe - sig_n) >= -1e-9
 
     if late_n is not None and eff_swe is not None:
         b_rej = late_n + eff_swe

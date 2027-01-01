@@ -243,18 +243,33 @@ def apply_k11_disparity_suppression(
         )
 
     swe_by_county: dict[tuple[int, str], list[tuple[str, int | None, int | None, int | None]]] = {}
+    swe_by_state_race: dict[
+        tuple[Any, ...], list[tuple[str, str, int | None, int | None, int | None]]
+    ] = {}
     for idxs in geo_race_groups:
         rep = idxs[0]
-        if str(out.at[rep, "geo_level"]) != "county":
-            continue
         m2i = {str(out.at[i, "outcome_metric"]): i for i in idxs}
         sig_i = m2i.get("rej_signature_mismatch_rate")
         env_i = m2i.get("rej_objective_envelope_rate")
         cure_i = m2i.get("cure_completion_rate")
-        if sig_i is not None or env_i is not None or cure_i is not None:
-            swe_by_county.setdefault(
-                (int(out.at[rep, "Year"]), str(out.at[rep, "geo_id"])), []
-            ).append((str(out.at[rep, "race_group"]), sig_i, env_i, cure_i))
+        if sig_i is None and env_i is None and cure_i is None:
+            continue
+        gl_s = str(out.at[rep, "geo_level"])
+        gid_s = str(out.at[rep, "geo_id"])
+        rg_s = str(out.at[rep, "race_group"])
+        if gl_s == "county":
+            swe_by_county.setdefault((int(out.at[rep, "Year"]), gid_s), []).append(
+                (rg_s, sig_i, env_i, cure_i)
+            )
+        sr_key = (
+            int(out.at[rep, "Year"]),
+            str(out.at[rep, "election_type"]),
+            str(out.at[rep, "State_Abbr"]),
+            str(out.at[rep, "return_channel_scope"]),
+            rg_s,
+            str(out.at[rep, "estimator_method"]),
+        )
+        swe_by_state_race.setdefault(sr_key, []).append((gl_s, gid_s, sig_i, env_i, cure_i))
 
     converged = False
     for _ in range(100):
@@ -384,7 +399,7 @@ def apply_k11_disparity_suppression(
                         and (
                             0.0 < (cd - cn - env_n) < float(k_min)
                             or 0.0 < (cd - env_n) < float(k_min)
-                            or (sig_idx is not None and sig_n is None and cd - cn - env_n == 0.0)
+                            or (sig_idx is not None and sig_n is None and cd - cn - env_n >= -1e-9)
                         )
                     )
                     or (
@@ -392,7 +407,7 @@ def apply_k11_disparity_suppression(
                         and (
                             0.0 < (cd - cn - sig_n) < float(k_min)
                             or 0.0 < (cd - sig_n) < float(k_min)
-                            or (env_idx is not None and env_n is None and cd - cn - sig_n == 0.0)
+                            or (env_idx is not None and env_n is None and cd - cn - sig_n >= -1e-9)
                         )
                     )
                     or (
@@ -554,6 +569,29 @@ def apply_k11_disparity_suppression(
                                 suppressed[i] = True
                         changed = True
 
+        def _eff_swe(
+            label: str, si: int | None, ei: int | None, ci: int | None
+        ) -> tuple[str, float, int | None, int | None, int | None] | None:
+            se_pub = si is not None and ei is not None and _is_pub(si) and _is_pub(ei)
+            c_pub = ci is not None and _is_pub(ci)
+            if se_pub and si is not None and ei is not None:
+                return (label, float(nums[si]) + float(nums[ei]), si, ei, ci if c_pub else None)
+            if c_pub and ci is not None:
+                return (label, float(denoms_f[ci]) - float(nums[ci]), None, None, ci)
+            return None
+
+        def _hide_swe(si: int | None, ei: int | None, ci: int | None) -> bool:
+            did_h = False
+            if ci is not None and _is_pub(ci):
+                suppressed[ci] = True
+                did_h = True
+            if si is not None and ei is not None:
+                t_idx = _pick_row([si, ei], prefer_positive_num=True)
+                if _is_pub(t_idx):
+                    suppressed[t_idx] = True
+                    did_h = True
+            return did_h
+
         # R3-HIGH-1 + R4-HIGH-1: 2-way & 3-way county effective SWE (sig+env or cure_d-cure_n).
         if county_totals is not None:
             for (yr_i, cf_s), entries in swe_by_county.items():
@@ -561,53 +599,51 @@ def apply_k11_disparity_suppression(
                 if ct is None:
                     continue
                 active_e = [
-                    (rg, si, ei, ci)
-                    for rg, si, ei, ci in entries
-                    if any(i is not None and not dropped[i] for i in (si, ei, ci))
+                    e for e in entries if any(i is not None and not dropped[i] for i in e[1:])
                 ]
-                pub_swe: list[tuple[str, float, int | None, int | None, int | None]] = []
-                for rg, si, ei, ci in active_e:
-                    se_pub = si is not None and ei is not None and _is_pub(si) and _is_pub(ei)
-                    c_pub = ci is not None and _is_pub(ci)
-                    if se_pub and si is not None and ei is not None:
-                        pub_swe.append(
-                            (rg, float(nums[si]) + float(nums[ei]), si, ei, ci if c_pub else None)
-                        )
-                    elif c_pub and ci is not None:
-                        pub_swe.append((rg, float(denoms_f[ci]) - float(nums[ci]), None, None, ci))
+                pub_swe = [x for rg, si, ei, ci in active_e if (x := _eff_swe(rg, si, ei, ci))]
                 if not pub_swe:
                     continue
-                vis_swe_sum = sum(val for _, val, _, _, _ in pub_swe)
+                vis_swe_sum = sum(x[1] for x in pub_swe)
                 n_hid_swe = len(active_e) - len(pub_swe)
                 swe_bad = county_two_way_swe_violation(
-                    ct=ct,
-                    vis_swe=vis_swe_sum,
-                    n_hid_birdie=n_hid_swe,
-                    k_min=k_min,
-                )
-                if not swe_bad and sibling_nc_race is not None:
-                    swe_bad = county_three_way_swe_violation(
+                    ct=ct, vis_swe=vis_swe_sum, n_hid_birdie=n_hid_swe, k_min=k_min
+                ) or (
+                    sibling_nc_race is not None
+                    and county_three_way_swe_violation(
                         year=yr_i,
                         county_fips=cf_s,
                         ct=ct,
-                        visible_swe_rgs={rg for rg, _, _, _, _ in pub_swe},
+                        visible_swe_rgs={x[0] for x in pub_swe},
                         vis_swe=vis_swe_sum,
                         n_hid_birdie=n_hid_swe,
                         sibling_nc_race=sibling_nc_race,
                         k_min=k_min,
                     )
+                )
                 if swe_bad:
-                    pos_e = [e for e in pub_swe if e[1] > 0.0]
-                    chosen = min(pos_e or pub_swe, key=lambda e: (e[1], e[0]))
-                    _, _, si_c, ei_c, ci_c = chosen
-                    if ci_c is not None and _is_pub(ci_c):
-                        suppressed[ci_c] = True
+                    pos_e = [x for x in pub_swe if x[1] > 0.0]
+                    _, _, si_c, ei_c, ci_c = min(pos_e or pub_swe, key=lambda x: (x[1], x[0]))
+                    if _hide_swe(si_c, ei_c, ci_c):
                         changed = True
-                    if si_c is not None and ei_c is not None:
-                        t_idx = _pick_row([si_c, ei_c], prefer_positive_num=True)
-                        if _is_pub(t_idx):
-                            suppressed[t_idx] = True
-                            changed = True
+
+        # R5-HIGH-1: State-vs-county effective SWE (sig+env or cure_d-cure_n) slack guard.
+        for entries_sr in swe_by_state_race.values():
+            c_ent = [e for e in entries_sr if e[0] == "county"]
+            s_ent = [e for e in entries_sr if e[0] == "state"]
+            if not s_ent or not c_ent:
+                continue
+            s_eff = _eff_swe("state", s_ent[0][2], s_ent[0][3], s_ent[0][4])
+            if s_eff is None:
+                continue
+            vis_c_swe = [x for _, gid_c, si, ei, ci in c_ent if (x := _eff_swe(gid_c, si, ei, ci))]
+            n_hid_c = len(c_ent) - len(vis_c_swe)
+            rem_swe = s_eff[1] - sum(x[1] for x in vis_c_swe)
+            if n_hid_c > 0 and (n_hid_c == 1 or needs_margin_slack(rem_swe, n_hid_c, k_min)):
+                pos_c = [x for x in vis_c_swe if x[1] > 0.0]
+                target_e = min(pos_c, key=lambda x: (x[1], x[0])) if pos_c else s_eff
+                if _hide_swe(target_e[2], target_e[3], target_e[4]):
+                    changed = True
 
         # Dim 2 + HIGH-3 + LOW-1: Across counties per metric + state-vs-county slack.
         for idxs in state_metric_race_groups:

@@ -365,7 +365,7 @@ def audit_k11_disparities_frame(
                 or (
                     "rej_signature_mismatch_rate" in present_m
                     and sn is None
-                    and abs(cd - cn - en) <= 1e-9
+                    and (cd - cn - en) >= -1e-9
                 )
             ):
                 bad = True
@@ -375,7 +375,7 @@ def audit_k11_disparities_frame(
                 or (
                     "rej_objective_envelope_rate" in present_m
                     and en is None
-                    and abs(cd - cn - sn) <= 1e-9
+                    and (cd - cn - sn) >= -1e-9
                 )
             ):
                 bad = True
@@ -487,6 +487,54 @@ def audit_k11_disparities_frame(
                 c_sum = float(c_grp.loc[c_grp["denom_visible"], "vis_denom"].sum())
                 if needs_margin_slack(st_d - c_sum, n_hid, k_min):
                     shared_sc_leaks += 1
+
+    # R5-HIGH-1: State-vs-county effective SWE (sig+env or cure_d-cure_n) slack audit.
+    swe_all = df[
+        df["outcome_metric"]
+        .astype(str)
+        .isin(
+            {
+                "rej_signature_mismatch_rate",
+                "rej_objective_envelope_rate",
+                "cure_completion_rate",
+            }
+        )
+    ]
+    if not swe_all.empty:
+        swe_sr_cols = [
+            "Year",
+            "election_type",
+            "State_Abbr",
+            "return_channel_scope",
+            "race_group",
+            "estimator_method",
+        ]
+        for _, grp in swe_all.groupby(swe_sr_cols, sort=False, dropna=False):
+            st_swe_val: float | None = None
+            c_vals: list[float | None] = []
+            for (gl_k, _), ggrp in grp.groupby(["geo_level", "geo_id"], sort=False, dropna=False):
+                gpub = ggrp[~ggrp["is_k11_suppressed"].astype("boolean").fillna(False)]
+                by_m = {
+                    str(r["outcome_metric"]): (float(r["denominator_n"]), float(r["numerator_n"]))
+                    for _, r in gpub.iterrows()
+                }
+                eff: float | None = None
+                if "rej_signature_mismatch_rate" in by_m and "rej_objective_envelope_rate" in by_m:
+                    eff = (
+                        by_m["rej_signature_mismatch_rate"][1]
+                        + by_m["rej_objective_envelope_rate"][1]
+                    )
+                elif "cure_completion_rate" in by_m:
+                    eff = by_m["cure_completion_rate"][0] - by_m["cure_completion_rate"][1]
+                if str(gl_k) == "state":
+                    st_swe_val = eff
+                elif str(gl_k) == "county":
+                    c_vals.append(eff)
+            if st_swe_val is not None and c_vals:
+                n_hid_c = sum(1 for v in c_vals if v is None)
+                rem_swe = st_swe_val - sum(v for v in c_vals if v is not None)
+                if n_hid_c > 0 and (n_hid_c == 1 or needs_margin_slack(rem_swe, n_hid_c, k_min)):
+                    margin_slack += 1
 
     # HIGH-2 + R2-HIGH-1 + R3-HIGH-1: Per-metric & 3-way county denom/num/comp/swe slack checks.
     if county_totals is not None:

@@ -513,7 +513,7 @@ def _check_disparity_k11_invariants(
                             or (
                                 "rej_signature_mismatch_rate" in present_m
                                 and sig_n is None
-                                and abs(cure_d - cure_n - env_n) <= 1e-9
+                                and (cure_d - cure_n - env_n) >= -1e-9
                             )
                         ):
                             bad_cell = True
@@ -523,7 +523,7 @@ def _check_disparity_k11_invariants(
                             or (
                                 "rej_objective_envelope_rate" in present_m
                                 and env_n is None
-                                and abs(cure_d - cure_n - sig_n) <= 1e-9
+                                and (cure_d - cure_n - sig_n) >= -1e-9
                             )
                         ):
                             bad_cell = True

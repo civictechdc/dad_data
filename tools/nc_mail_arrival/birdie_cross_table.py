@@ -511,13 +511,13 @@ def sibling_bucket_leaks(
                 leaks.add("swe")
             if cure_swe is not None:
                 leaks.add("cure_swe")
-    elif env_n is not None and sig_suppressed and hid_swe == 0 and vis_swe >= env_n - 1e-9:
-        rem_sig = vis_swe - env_n
-        if rem_sig <= 1e-9 or rem_sig < float(k_min) - 1e-9:
+    # R5-HIGH-1: If nc_race exposes exact bucket SWE (hid_swe == 0) alongside one visible
+    # and one suppressed {sig, env} metric, subtracting reveals the suppressed companion
+    # regardless of whether its value is 0, 1..10, or >=11.
+    if sig_env_swe is None and hid_swe == 0:
+        if env_n is not None and sig_suppressed and vis_swe >= env_n - 1e-9:
             leaks.add("env_only")
-    elif sig_n is not None and env_suppressed and hid_swe == 0 and vis_swe >= sig_n - 1e-9:
-        rem_env = vis_swe - sig_n
-        if rem_env <= 1e-9 or rem_env < float(k_min) - 1e-9:
+        if sig_n is not None and env_suppressed and vis_swe >= sig_n - 1e-9:
             leaks.add("sig_only")
 
     # R3-HIGH-3(b) + R4-HIGH-1: birdie (late + eff_swe) vs sibling ballots_rejected_total.

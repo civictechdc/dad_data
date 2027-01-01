@@ -149,14 +149,15 @@ def check_mail_disparities(
             )
         loaded_bytes[name] = data
 
+    funnel_names = {"mail_lifecycle_funnel_7state", "mail-lifecycle-funnel-7state"}
     birdie_raw = loaded_bytes.get("mail_lifecycle_birdie_disparities_k11")
     nc_race_raw = loaded_bytes.get("nc_mail_arrival_county_race_k11")
     if birdie_raw is not None:
         funnel_raw: bytes | None = None
         for table in tables:
             if (
-                table.get("contract_object") == "mail_lifecycle_funnel_7state"
-                or table.get("table_name") == "mail-lifecycle-funnel-7state"
+                table.get("contract_object") in funnel_names
+                or table.get("table_name") in funnel_names
             ):
                 if len(table["members"]) != 1:
                     raise SystemExit(
