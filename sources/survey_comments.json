@@ -6,7 +6,7 @@
   "name": "What election offices wrote about their own numbers in the federal survey",
   "status": "active",
   "description": {
-    "purpose": "The comments in the federal Election Administration and Voting Survey, one row for each comment that an office gave with a group of questions or, at the end, on the election as a whole. The survey tells offices to use them to explain numbers that don't add up.",
+    "purpose": "The comments in the federal Election Administration and Voting Survey, one row for each comment that an office gave with a group of questions or, at the end, on the election as a whole. The survey tells offices to use them to explain numbers that don't add up. Question A2 of 2010 to 2016 asked which voters an office counts as registered, and the option it picked is here too.",
     "limitations": "The comments of 2010 and 2012 about military and overseas voters are missing, and so are those from before 2010. A comment that only holds a code, a number or a word such as 'none' is left out. Public text decodes web punctuation, marks unreadable characters and hides email addresses and formatted phone numbers. In 2016 most comments are in capital letters, since 2018 all are, because the government's file has them so. Many states wrote one text for all their offices."
   },
   "authoritativeDefinitions": [
@@ -27,12 +27,12 @@
           "value": {
             "format": "excel",
             "sheet": "Section A",
-            "columns": ["FIPSCode", "Jurisdiction", "QA1_Comment", "QA2_Comment", "QA3_Comment", "QA4_Comment", "QA5_Comment", "QA6_Comment", "QA7_Comment", "QA8_Comment", "QA9_Comment", "QA10_Comment", "QA11_Comment"],
+            "columns": ["FIPSCode", "Jurisdiction", "QA1_Comment", "QA2", "QA2c_Other", "QA2_Comment", "QA3_Comment", "QA4_Comment", "QA5_Comment", "QA6_Comment", "QA7_Comment", "QA8_Comment", "QA9_Comment", "QA10_Comment", "QA11_Comment"],
             "add": {
               "year": 2010
             },
             "stack": {
-              "field": ["QA1_Comment", "QA2_Comment", "QA3_Comment", "QA4_Comment", "QA5_Comment", "QA6_Comment", "QA7_Comment", "QA8_Comment", "QA9_Comment", "QA10_Comment", "QA11_Comment"]
+              "field": ["QA1_Comment", "QA2", "QA2c_Other", "QA2_Comment", "QA3_Comment", "QA4_Comment", "QA5_Comment", "QA6_Comment", "QA7_Comment", "QA8_Comment", "QA9_Comment", "QA10_Comment", "QA11_Comment"]
             }
           }
         }
@@ -141,12 +141,12 @@
           "value": {
             "format": "excel",
             "sheet": "2012NVRAData",
-            "columns": ["FIPSCode", "Jurisdiction", "QA1_Comment", "QA2_Comment", "QA3_Comment", "QA4_Comment", "QA5_Comment", "QA6_Comment", "QA7_Comment", "QA8_Comment", "QA9_Comment", "QA10_Comment", "QA11_Comment"],
+            "columns": ["FIPSCode", "Jurisdiction", "QA1_Comment", "QA2", "QA2c_Other", "QA2_Comment", "QA3_Comment", "QA4_Comment", "QA5_Comment", "QA6_Comment", "QA7_Comment", "QA8_Comment", "QA9_Comment", "QA10_Comment", "QA11_Comment"],
             "add": {
               "year": 2012
             },
             "stack": {
-              "field": ["QA1_Comment", "QA2_Comment", "QA3_Comment", "QA4_Comment", "QA5_Comment", "QA6_Comment", "QA7_Comment", "QA8_Comment", "QA9_Comment", "QA10_Comment", "QA11_Comment"]
+              "field": ["QA1_Comment", "QA2", "QA2c_Other", "QA2_Comment", "QA3_Comment", "QA4_Comment", "QA5_Comment", "QA6_Comment", "QA7_Comment", "QA8_Comment", "QA9_Comment", "QA10_Comment", "QA11_Comment"]
             }
           }
         }
@@ -256,12 +256,12 @@
             "format": "excel",
             "sheet": "EAVS_Section_A",
             "member": "*EAVS_Section_A.xlsx",
-            "columns": ["FIPSCode", "Jurisdiction", "QA1_Comment", "QA2_Comment", "QA3_Comment", "QA4_Comment", "QA5_Comment", "QA6_Comment", "QA7_Comment", "QA8_Comment", "QA9_Comment", "QA10_Comment", "QA11_Comment"],
+            "columns": ["FIPSCode", "Jurisdiction", "QA1_Comment", "QA2", "QA2c_Other", "QA2_Comment", "QA3_Comment", "QA4_Comment", "QA5_Comment", "QA6_Comment", "QA7_Comment", "QA8_Comment", "QA9_Comment", "QA10_Comment", "QA11_Comment"],
             "add": {
               "year": 2014
             },
             "stack": {
-              "field": ["QA1_Comment", "QA2_Comment", "QA3_Comment", "QA4_Comment", "QA5_Comment", "QA6_Comment", "QA7_Comment", "QA8_Comment", "QA9_Comment", "QA10_Comment", "QA11_Comment"]
+              "field": ["QA1_Comment", "QA2", "QA2c_Other", "QA2_Comment", "QA3_Comment", "QA4_Comment", "QA5_Comment", "QA6_Comment", "QA7_Comment", "QA8_Comment", "QA9_Comment", "QA10_Comment", "QA11_Comment"]
             }
           }
         }
@@ -394,12 +394,12 @@
             "format": "csv",
             "member": "*.csv",
             "encoding": "cp1252",
-            "columns": ["FIPSCode", "JurisdictionName", "A1Comments", "A2_Comments", "A3Comments", "A4Comments", "A5Comments", "A6Comments", "A7Comments", "A8Comments", "A9Comments", "A10Comments", "A11Comments", "B1_Comments", "B2_Comments", "B3_Comments", "B4_7Comments", "B8Comments", "B9_12Comments", "B13Comments", "B14Comments", "B15_18Comments", "C1Comments", "C2Comments", "C3Comments", "C4Comments", "C5Comments", "D1Comments", "D2Comments", "D3Comments", "D4Comments", "D5Comments", "E1Comments", "E2Comments", "F1Comments", "F2Comments", "F3Comments", "F4Comments", "F5Comments", "F6Comments", "F7a_Comments", "F7b_Comments", "F7c_Comments", "F7d_Comments", "F7e_Comments", "F7f_Comments", "F7g_Comments", "F7h_Comments", "F7i_Comments", "F8"],
+            "columns": ["FIPSCode", "JurisdictionName", "A1Comments", "A2", "A2c_Other", "A2_Comments", "A3Comments", "A4Comments", "A5Comments", "A6Comments", "A7Comments", "A8Comments", "A9Comments", "A10Comments", "A11Comments", "B1_Comments", "B2_Comments", "B3_Comments", "B4_7Comments", "B8Comments", "B9_12Comments", "B13Comments", "B14Comments", "B15_18Comments", "C1Comments", "C2Comments", "C3Comments", "C4Comments", "C5Comments", "D1Comments", "D2Comments", "D3Comments", "D4Comments", "D5Comments", "E1Comments", "E2Comments", "F1Comments", "F2Comments", "F3Comments", "F4Comments", "F5Comments", "F6Comments", "F7a_Comments", "F7b_Comments", "F7c_Comments", "F7d_Comments", "F7e_Comments", "F7f_Comments", "F7g_Comments", "F7h_Comments", "F7i_Comments", "F8"],
             "add": {
               "year": 2016
             },
             "stack": {
-              "field": ["A1Comments", "A2_Comments", "A3Comments", "A4Comments", "A5Comments", "A6Comments", "A7Comments", "A8Comments", "A9Comments", "A10Comments", "A11Comments", "B1_Comments", "B2_Comments", "B3_Comments", "B4_7Comments", "B8Comments", "B9_12Comments", "B13Comments", "B14Comments", "B15_18Comments", "C1Comments", "C2Comments", "C3Comments", "C4Comments", "C5Comments", "D1Comments", "D2Comments", "D3Comments", "D4Comments", "D5Comments", "E1Comments", "E2Comments", "F1Comments", "F2Comments", "F3Comments", "F4Comments", "F5Comments", "F6Comments", "F7a_Comments", "F7b_Comments", "F7c_Comments", "F7d_Comments", "F7e_Comments", "F7f_Comments", "F7g_Comments", "F7h_Comments", "F7i_Comments", "F8"]
+              "field": ["A1Comments", "A2", "A2c_Other", "A2_Comments", "A3Comments", "A4Comments", "A5Comments", "A6Comments", "A7Comments", "A8Comments", "A9Comments", "A10Comments", "A11Comments", "B1_Comments", "B2_Comments", "B3_Comments", "B4_7Comments", "B8Comments", "B9_12Comments", "B13Comments", "B14Comments", "B15_18Comments", "C1Comments", "C2Comments", "C3Comments", "C4Comments", "C5Comments", "D1Comments", "D2Comments", "D3Comments", "D4Comments", "D5Comments", "E1Comments", "E2Comments", "F1Comments", "F2Comments", "F3Comments", "F4Comments", "F5Comments", "F6Comments", "F7a_Comments", "F7b_Comments", "F7c_Comments", "F7d_Comments", "F7e_Comments", "F7f_Comments", "F7g_Comments", "F7h_Comments", "F7i_Comments", "F8"]
             }
           }
         }
@@ -509,7 +509,7 @@
           "property": "build",
           "value": {
             "group": true,
-            "where": "raw.value IS NOT NULL AND NOT regexp_like(raw.value, '^\\s*null\\s*$', 'i') AND NOT regexp_like(trim(regexp_replace(raw.value, '\\s+', ' ', 'g')), '^\\W*(n/?a|dna|none|yes|no|true|false|done|no comments?( to be made| needed| at this time)?|comments not provided|(does )?not? appl(y|icable)( ?- ?no comments)?|valid skip|(dna ?[-(]* ?)?data not available|n/a [(]not applicable)?[\\W\\d]*$|^22Other: ; B18_22Comments:$', 'i')"
+            "where": "raw.value IS NOT NULL AND NOT (raw.field IN ('QA2', 'A2') AND lower(trim(raw.value)) = 'other') AND NOT regexp_like(raw.value, '^\\s*null\\s*$', 'i') AND NOT regexp_like(trim(regexp_replace(raw.value, '\\s+', ' ', 'g')), '^\\W*(n/?a|dna|none|yes|no|true|false|done|no comments?( to be made| needed| at this time)?|comments not provided|(does )?not? appl(y|icable)( ?- ?no comments)?|valid skip|(dna ?[-(]* ?)?data not available|n/a [(]not applicable)?[\\W\\d]*$|^22Other: ; B18_22Comments:$', 'i')"
           }
         }
       ],
@@ -545,7 +545,7 @@
           "required": true,
           "primaryKey": true,
           "primaryKeyPosition": 3,
-          "transformLogic": "CASE regexp_replace(raw.field, '^Q|_?Comments?$', '', 'g') WHEN 'B4567' THEN 'B4 to B7' WHEN 'B9101112' THEN 'B9 to B12' WHEN 'B15161718' THEN 'B15 to B18' ELSE regexp_replace(regexp_replace(raw.field, '^Q|_?Comments?$', '', 'g'), '^([A-F])([0-9]+)_[A-F]?([0-9]+)$', '\\1\\2 to \\1\\3') END",
+          "transformLogic": "CASE regexp_replace(raw.field, '^Q|c_Other$|_?Comments?$', '', 'g') WHEN 'B4567' THEN 'B4 to B7' WHEN 'B9101112' THEN 'B9 to B12' WHEN 'B15161718' THEN 'B15 to B18' ELSE regexp_replace(regexp_replace(raw.field, '^Q|c_Other$|_?Comments?$', '', 'g'), '^([A-F])([0-9]+)_[A-F]?([0-9]+)$', '\\1\\2 to \\1\\3') END",
           "logicalTypeOptions": {
             "pattern": "^[A-F][0-9]+[a-i]?( to [A-F][0-9]+)?$"
           }
@@ -561,7 +561,7 @@
           "name": "comment",
           "logicalType": "string",
           "physicalType": "Utf8",
-          "description": "What the office, or the state on its behalf, wrote. Where two rows of the file share one code, such as a Wisconsin town and the village it became, both texts, with a line between them.",
+          "description": "What the office, or the state on its behalf, wrote. Where two rows of the file share one code, such as a Wisconsin town and the village it became, both texts, with a line between them. The same for an option of question A2 and a comment on it.",
           "required": true,
           "transformLogic": "string_agg(DISTINCT trim(regexp_replace(survey_public_text(raw.value), '\\s+', ' ', 'g')), ' | ' ORDER BY trim(regexp_replace(survey_public_text(raw.value), '\\s+', ' ', 'g')))"
         }
