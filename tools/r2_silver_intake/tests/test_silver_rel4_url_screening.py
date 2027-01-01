@@ -11,7 +11,12 @@ from test_silver_rel4_carry_forward import _pre_entry, _write_schema
 
 from r2_silver_intake.cli._release_clearance import is_r2_storage_key, pre_normalized_entry_denial
 from r2_silver_intake.cli._ring0_clearance import catalog_by_key
-from r2_silver_intake.cli._source_keys import extract_raw_subpaths, inspect_non_bucket_url
+from r2_silver_intake.cli._source_keys import (
+    InvalidSourceKey,
+    canonical_source_key,
+    extract_raw_subpaths,
+    inspect_non_bucket_url,
+)
 from r2_silver_intake.intake.pii_policy import PRIVATE_RESTRICTED_LICENSE
 
 
@@ -98,6 +103,7 @@ def test_r2_url_archive_smuggling_bucket_and_query_uri_fail_closed(
         "https://raw.githubusercontent.com/org/repo/main/file.csv",
         "https://gitlab.com/org/repo/-/raw/main/file.csv",
         "https://dataverse.harvard.edu/dataset.xhtml?persistentId=doi:10.7910/DVN/TEST",
+        "https://web.archive.org/web/20240101/https://example.org/data.csv",
     ],
 )
 def test_r2_legitimate_code_host_and_public_urls_remain_allowed(
@@ -237,3 +243,86 @@ def test_r3_extract_raw_subpaths_finds_all_nested_and_archive_raw_suffixes() -> 
         "raw/main/bare.zip",
         "raw/private/secret.csv",
     )
+
+
+@pytest.mark.parametrize(
+    ("bad_url", "expected_reason"),
+    [
+        # R4 Blocker A: leading-slash scheme parity in canonical_source_key
+        ("https://example.org/r2://d6_voter_panel/report.csv", "ring1_enclave_permanent"),
+        ("https://example.org/r2://dad-spicygov-raw/catalog_private.csv", "restricted_license"),
+        ("https://example.org/file:///etc/passwd", "quarantine_unreviewed"),
+        (
+            "https://example.org/bare.zip::/r2://dad-spicygov-raw/catalog_private.csv",
+            "restricted_license",
+        ),
+        ("https://example.org/bare.zip::/file:///etc/passwd", "quarantine_unreviewed"),
+        ("https://proxy.example/fetch?src=/file:///etc/passwd", "quarantine_unreviewed"),
+        ("https://proxy.example/fetch#src=/file:///etc/passwd", "quarantine_unreviewed"),
+        # R4 Blocker B: embedded /r2://, /s3://, /file:// at any / segment boundary
+        (
+            "https://proxy.example/fetch/r2://other-bucket/unreviewed_root.csv",
+            "unreviewed_license",
+        ),
+        (
+            "https://proxy.example/fetch/s3://other-bucket/unreviewed_root.csv",
+            "unreviewed_license",
+        ),
+        (
+            "https://proxy.example/fetch/r2://other-bucket/catalog_private.csv",
+            "restricted_license",
+        ),
+        (
+            "https://proxy.example/fetch/r2://dad-spicygov-raw/catalog_private.csv",
+            "restricted_license",
+        ),
+        (
+            "https://github.com/org/repo/raw/main/r2://other-bucket/unreviewed_root.csv",
+            "unreviewed_license",
+        ),
+        (
+            "https://proxy.example/fetch?src=prefix/r2://other-bucket/unreviewed_root.csv",
+            "unreviewed_license",
+        ),
+        (
+            "https://proxy.example/fetch#src=prefix/r2://other-bucket/unreviewed_root.csv",
+            "unreviewed_license",
+        ),
+        ("https://example.org/fetch/file:///etc/passwd", "quarantine_unreviewed"),
+    ],
+)
+def test_r4_leading_slash_and_embedded_bucket_or_file_uris_fail_closed(
+    tmp_path: Path, bad_url: str, expected_reason: str
+) -> None:
+    """All R4 Blocker A & B leading-slash and embedded URI vectors fail closed."""
+    key = "companions-cache/eavs_big_harvests/w1_ces/ces_cumulative.parquet"
+    schema_path = _write_schema(
+        tmp_path / "schema_catalog.parquet",
+        [
+            {"r2_key": key, "license_class": "open_public_gov"},
+            {"r2_key": "catalog_private.csv", "license_class": PRIVATE_RESTRICTED_LICENSE},
+        ],
+    )
+    lookup = catalog_by_key(pd.read_parquet(schema_path).to_dict("records"))
+    entry = _pre_entry(
+        key,
+        license_class="open_public_gov",
+        raw_r2_keys=["cumulative_2006-2025.feather"],
+        source_urls=[bad_url],
+    )
+    assert pre_normalized_entry_denial(entry, schema_lookup=lookup) == expected_reason
+
+
+def test_r4_canonical_source_key_leading_slash_parity() -> None:
+    """Leading slashes cannot bypass bucket stripping or non-bucket scheme rejection."""
+    assert canonical_source_key("/r2://d6_voter_panel/report.csv") == "d6_voter_panel/report.csv"
+    assert canonical_source_key("/r2://dad-spicygov-raw/catalog_private.csv") == (
+        "catalog_private.csv"
+    )
+    assert canonical_source_key("bare.zip::/r2://dad-spicygov-raw/catalog_private.csv") == (
+        "bare.zip::catalog_private.csv"
+    )
+    with pytest.raises(InvalidSourceKey):
+        canonical_source_key("/file:///etc/passwd")
+    with pytest.raises(InvalidSourceKey):
+        canonical_source_key("bare.zip::/file:///etc/passwd")
