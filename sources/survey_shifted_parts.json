@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "Every part of a total at offices that don't add up, in states where four in five offices add up exactly. There the total and the other parts say which number the part should be, and the table says whether the offices have each other's numbers or those of the next row. Then the part stands on another office's row, however small it is. In 2022, ten counties of Georgia had the next county's 0, 1 or 2 duplicate forms, until `survey_moved_rows` put them right.",
-    "limitations": "Has a state only where at least three offices don't add up, and most of its rows are typing errors or missing answers, not numbers from another row: see `on_other_row`. `own_number` takes the other parts as right, so it is wrong where two parts of the same total have moved. Says nothing where the total moved along with its parts, or where two lists of the same row were mixed."
+    "limitations": "Has a state only where at least three offices don't add up, and most of its rows are typing errors or missing answers, not numbers from another row: see `on_other_row`. `own_number` takes the other parts as right, so it is wrong where two parts of the same total have moved. Says nothing where the total moved along with its parts, or where two lists of the same row were mixed. Leaves out offices whose total is marked as wrong, because such a total can't say what its parts should be."
   },
   "authoritativeDefinitions": [
     {

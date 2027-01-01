@@ -36,7 +36,7 @@ test('a heading with nothing under it is left out', () => {
   assert.doesNotMatch(text, /rules in effect|Earlier elections|What to know/);
 });
 
-test('quoteOf caps long office lists and labels comments as unchecked', () => {
+test('quoteOf caps long office lists and frames office comments neutrally', () => {
   assert.equal(
     quoteOf({
       questions: 'A9',
@@ -44,10 +44,10 @@ test('quoteOf caps long office lists and labels comments as unchecked', () => {
       words: 'Standard note.',
       offices: ['Town 1', 'Town 2', 'Town 3', 'Town 4', 'Town 5', 'Town 6'],
     }),
-    'On question A9 (Voters taken off the list), 6 offices here wrote: “Standard note.” (unchecked comment on the whole group of questions)',
+    'On question A9 (Voters taken off the list), 6 offices here wrote: “Standard note.” (office comment on this section of the survey)',
   );
   assert.equal(
     quoteOf({ questions: 'B5 to B8', topic: 'Mail ballots', words: 'See note.', offices: ['Town A', 'Town B'] }),
-    'On questions B5 to B8 (Mail ballots), Town A, Town B wrote: “See note.” (unchecked comment on the whole group of questions)',
+    'On questions B5 to B8 (Mail ballots), Town A, Town B wrote: “See note.” (office comment on this section of the survey)',
   );
 });

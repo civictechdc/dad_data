@@ -6,11 +6,12 @@ WITH lists AS (
   SELECT total, list AS parts, question, coalesce(TRY_CAST(first_year AS BIGINT), 0) AS first_year, coalesce(TRY_CAST(last_year AS BIGINT), 9999) AS last_year
   FROM survey_lists WHERE adds_up
 ),
+-- A total that is marked as wrong can't say what its parts should be.
 added AS (
   SELECT total.eavs_row_id, split_part(total.eavs_row_id, '|', 1) AS "Year", split_part(total.eavs_row_id, '|', 2) AS "State_Abbr",
     lists.total, lists.parts, total.number - sum(part.number) AS missing
   FROM lists JOIN survey_numbers part ON part.question = lists.question
-  JOIN survey_numbers total ON total.eavs_row_id = part.eavs_row_id AND total.question = lists.total
+  JOIN survey_unmarked_numbers total ON total.eavs_row_id = part.eavs_row_id AND total.question = lists.total
   WHERE CAST(split_part(total.eavs_row_id, '|', 1) AS BIGINT) BETWEEN lists.first_year AND lists.last_year
   GROUP BY total.eavs_row_id, lists.total, lists.parts, total.number
 ),

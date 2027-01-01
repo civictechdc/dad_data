@@ -154,6 +154,7 @@ const HIDDEN_GROUP_LABEL = 'Small groups, put together';
 const HIDDEN_CELL = { text: 'Hidden', missing: true as const };
 const INCONSISTENT_CELL = { text: INCONSISTENT, missing: true as const };
 const NOT_SAID_CELL = { text: 'Not given', missing: true as const };
+const CANNOT_CALC_CELL = { text: 'Cannot calculate', missing: true as const };
 
 function latestIsoSnapshot(rows: readonly Row[], year: number): string | undefined {
   return rows
@@ -222,14 +223,14 @@ const MAIL_CHANNEL_SUFFIX: Readonly<Record<string, string>> = {
   uocava_mail: 'military and overseas',
   domestic_mail: 'without military and overseas',
   mail_combined_unsplit: 'all mail',
-  electronic_accessible_other: 'electronic and accessible',
+  electronic_accessible_other: 'electronic/accessible delivery (statutory subset)',
 };
 
 const SINGLE_CHANNEL_LABEL: Readonly<Record<string, string>> = {
   mail_combined_unsplit: 'Mail and drop box combined',
   uocava_mail: 'Military and overseas only',
   domestic_mail: 'Mail only (drop box separated)',
-  electronic_accessible_other: 'Electronic and accessible only',
+  electronic_accessible_other: 'Electronic/accessible delivery (statutory subset, not all mail)',
 };
 
 const mailChannelSuffix = (channel: string) => MAIL_CHANNEL_SUFFIX[channel] ?? channel.replace(/_/g, ' ');
@@ -558,7 +559,7 @@ export async function darkGoldMailPanels(
       panels.push({
         id: 'mail-lifecycle-7state',
         eyebrow: 'State ballot files',
-        heading: 'What happened to mail ballots in states with full tracking?',
+        heading: 'What the available mail-ballot records show',
         text: `Latest general election tracked for ${places}, showing returned ballots and rejected ballots.`,
         table: {
           columns: ['Place', 'Year', 'Returned', 'Rejected', 'Rejected share', 'What is counted'],
@@ -583,12 +584,12 @@ export async function darkGoldMailPanels(
               { text: String(s.year), sort: s.year },
               returnedCell,
               s.rate === null ? blankOutcome : { text: n(s.rejected), sort: s.rejected },
-              s.rate === null ? blankOutcome : { text: pct(s.rate), sort: s.rate },
+              s.rate === null ? CANNOT_CALC_CELL : { text: pct(s.rate), sort: s.rate },
               { text: channelText },
             ];
           }),
         },
-        note: `Rejected ballots understate lost votes by mail because unreturned ballots, undeliverable envelopes and late arrivals are not all counted here.${hiddenNote}${unsaid}`,
+        note: `Key: Hidden = hidden for privacy (groups of 1–10); Not given = not provided in the state file; Inconsistent = conflicting counts; Cannot calculate = missing or hidden count prevents a share.${hiddenNote}${unsaid}`,
         link: { label: 'Open the full mail-tracking table', to: '/data/mail-lifecycle-funnel-7state' },
       });
     }

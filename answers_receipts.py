@@ -39,6 +39,7 @@ def recipe(*, root: Path, here: Path) -> str:
         root / "answers.ddk.json",
         here / "limits.json",
         root / "read.py",
+        root / "read_http.py",
         root / "uv.lock",
         here / "sources.json",
     ]

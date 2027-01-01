@@ -54,6 +54,9 @@ const COLUMN_WORDS: Record<string, string> = {
   dropbox_tot: 'drop boxes',
   eavs_regist_tot: 'registered voters',
   eavs_turnout_tot: 'ballots cast',
+  fpca_rej_late: 'overseas and military ballot requests rejected for arriving too late',
+  fpca_rej_tot: 'rejected federal postcard applications',
+  fpca_tot: 'federal postcard applications received',
   fwab_count_us: 'military write-in ballots counted',
   fwab_rec_oc: 'write-in ballots received from voters abroad',
   fwab_rec_tot: 'federal write-in ballots received from military and overseas voters',
@@ -74,6 +77,7 @@ const COLUMN_WORDS: Record<string, string> = {
   mail_trans_tot: 'mail ballots sent out',
   mail_undel: 'mail ballots that could not be delivered',
   mail_unret: 'mail ballots not sent back',
+  pollplace_ed_eo: 'Election Day polling places in election offices',
   pollplace_ed_noneo: 'Election Day polling places outside election offices',
   pollplace_ed_tot: 'Election Day polling places',
   pollplace_ev_eo: 'early voting places in election offices',
@@ -138,6 +142,7 @@ const COLUMN_WORDS: Record<string, string> = {
   regdup_nonnvra: 'duplicate forms from offices that need not offer registration',
   regdup_nvra: 'duplicate forms from agencies that must offer registration',
   regdup_online: 'duplicate forms online',
+  regdup_oth1: 'duplicate forms from other sources',
   regdup_recruit: 'duplicate forms from armed forces recruiting offices',
   regdup_stagncy: 'duplicate forms from other state offices',
   regist_actv: 'active registered voters',
@@ -226,6 +231,7 @@ const COLUMN_WORDS: Record<string, string> = {
   trans_oc: 'ballots sent to voters abroad',
   trans_oth: 'overseas and military ballots sent out in another way',
   trans_tot: 'overseas and military ballots sent out',
+  trans_unknown: 'overseas and military ballots sent out by unknown mode',
   trans_us: 'military ballots sent out',
   turnout_allmail: 'voters in an election by mail',
   turnout_ed: 'voters on Election Day',
@@ -316,6 +322,6 @@ export function plainErratum(text: string): string {
     .replace(/\bis -88\b(?: \((?:Not applicable|Does not apply)\))?/gi, 'does not apply')
     .replace(/\bis -77\b(?: \(Valid skip\))?/gi, 'is a valid skip')
     .replace(/ ?= ?blank\b/g, ': blank')
-    .replace(/([a-zA-Z)])=(?=\d)/g, '$1: ')
+    .replace(/([\w)])=(?=-?\d)/g, '$1: ')
     .replace(/\([^()]*\)/g, sayOnce);
 }

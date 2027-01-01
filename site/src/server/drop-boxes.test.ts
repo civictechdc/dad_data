@@ -87,7 +87,9 @@ test('unusual, held-back, and changed guards match both drop_boxes and drop_boxe
     assert.equal(usesUnusualMeasure([{ count, number: num, isAgainstSurveys: true, others: null, why: null }], 'dropboxes_per_100k'), true, `${count}=${num}`);
     const { doubtful, measures } = tellUnusual([dropMeasure], { note: 'n', counts: [count], numbers: [], reasons: [], places: [], files: [] });
     assert.ok(doubtful.has('dropboxes_per_100k'), `${count}=${num}`);
-    assert.match(measures[0]!.plainSentence, /unusual, not proven wrong/);
+    assert.match(measures[0]!.plainSentence, /Based on an unusual reported count/);
+    assert.equal(measures[0]!.status, 'no_comparison');
+    assert.equal(measures[0]!.statusLabel, 'Unusual, not proven wrong');
   }
   assert.equal(measureUses('dropboxes_per_100k', (c) => c === 'dropBoxes' || c === 'dropBoxesEarly' ? false : c === 'mailSent'), false);
 

@@ -30,7 +30,7 @@ test('the entire curated file has named questions, separate state totals and ful
   assert.equal(notes.length, rows.length);
   assert.ok(notes.length > 500);
   assert.ok(notes.some((n) => n.level === 'state' && n.State_Abbr === 'NC' && n.question === 'pworker_under18' && n.number === 457));
-  assert.ok(notes.some((n) => n.eavs_row_id === '2024|CA|0609100000|SIERRA COUNTY|1' && n.number === 2));
+  assert.ok(notes.some((n) => n.eavs_row_id === '2024|OH|3902300000|CLARK COUNTY|1' && n.number === 22482));
 });
 
 test('a literal NA is local to the named survey row, including its sequence number', () => {

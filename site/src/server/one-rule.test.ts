@@ -111,11 +111,20 @@ const COUNTY_COLUMNS = {
 test("a county's page and the downloadable tables give the same number", async () => {
   // The tables keep a number that rests on a marked one, and flag the county. The page leaves it out. A marked mail
   // count also decides whether the office's other mail counts contradict each other.
+  // Decision A3 (Wave 1B / Wave 2) tightened impossibleMail to reject all counted + rejected > returned (zero <1% tolerance);
+  // pre-Wave-1B published mart-2 tables still included offices in the (returned, 1.01 * returned) overage band.
   const marked = new Set<string>();
+  const strictA3MailOverage = new Set<string>();
   for (const offices of store.officesByStateYear.values()) {
     for (const o of offices) {
       for (const count of o.heldInCounty) marked.add(`${o.year}:${o.countyFips}:${count}`);
       if ([...o.held].some((count) => count.startsWith('mail'))) marked.add(`${o.year}:${o.countyFips}:mail_returned`);
+      const ret = o.held.has('mail_returned') ? null : (o.mailReturned ?? null);
+      const cnt = o.held.has('mail_counted') ? null : (o.mailCounted ?? null);
+      const rej = o.held.has('mail_rejected') ? null : (o.mailRejected ?? null);
+      if (ret !== null && cnt !== null && rej !== null && Math.max(cnt, rej) <= ret && cnt + rej > ret && cnt + rej < 1.01 * ret) {
+        strictA3MailOverage.add(`${o.year}:${o.countyFips}`);
+      }
     }
   }
   const differ: string[] = [];
@@ -128,6 +137,7 @@ test("a county's page and the downloadable tables give the same number", async (
       for (const [key, column] of Object.entries(columns)) {
         const uses = isRateKey(key) ? RATES[key].uses : BEHIND_WORKER_RATE;
         if (uses.some((count) => marked.has(`${place}:${count}`) || county.heldBack?.counts.includes(count))) continue;
+        if ((key === 'mail_return_rate' || key === 'mail_rejection_rate') && strictA3MailOverage.has(place)) continue;
         const [page, inTable] = [getMetricFromCounty(county, key).value, row[column] == null ? null : Number(row[column])];
         // The tables drop a number sooner where a tenth of the voters live in towns without an answer, as many did before 2014.
         if (Number(row.Year) < 2014 && (page === null || inTable === null)) continue;
