@@ -1,6 +1,6 @@
 # Dad Site Pod Brief (`docs/context/site.md`)
 
-- **Owned paths:** `site/**` (`site/src/`, `52` `*.test.ts*` files, `site/e2e/`, `site/scripts/`, `site/design/`, `site/public/`, `site/package.json`)
+- **Owned paths:** `site/**` (`site/src/`, `55` `*.test.ts*` files, `site/e2e/`, `site/scripts/`, `site/design/`, `site/public/`, `site/package.json`)
 - **Last verified commit:** `dda283db` (2026-12-31)
 - **Expert pod:** `expert-site`
 - **Related briefs:** [INDEX.md](INDEX.md) · [TRADEOFFS.md](TRADEOFFS.md) · [tools.md](tools.md) · [quality-publish.md](quality-publish.md) · [answers.md](answers.md) · [devops-infra.md](devops-infra.md)
@@ -38,7 +38,7 @@ Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curat
 
 ## Invariants & Gotchas
 
-- `site/src/server/topic-panels.ts:darkGoldMailPanels` tracks missing returns, counted ballots and rejections separately. A missing county return prevents a statewide total and rejection rate. A missing counted value prevents an estimate of uncounted returns. When a county’s totals conflict, the panel marks the aggregate as inconsistent and links to the reported counts. `site/src/server/wave4a-nonpdf-folding.test.ts` checks all three cases. Where we hide counties, the state's rows in `mail_ballot_state_totals` take their place, one for each mail channel, as soon as a release has that table. See `site/src/server/state-mail-totals.test.ts`.
+- `site/src/server/topic-panels.ts:darkGoldMailPanels` tracks missing returns, counted ballots and rejections separately per channel. A missing county return prevents a statewide total and rejection rate. A missing counted value prevents an estimate of uncounted returns. When a county’s totals conflict — or `mail_ballot_state_totals` fails `counts_fit` or non-negative/sum-within-returns checks — the panel marks the state or channel as inconsistent (`Inconsistent`) rather than `Hidden` and links to the reported counts. `site/src/server/wave4a-nonpdf-folding.test.ts` checks the funnel rules. Where we hide counties, `mail_ballot_state_totals` takes their place per channel while preserving per-channel hidden-vs-missing provenance, omitted single-county sibling channels, and all four contract channels. See `site/src/server/state-mail-totals.test.ts`.
 - `site/src/server/place-words.ts` writes place-page openings (small-count framing `< 30` ballots, `measureOfCounties` for AK/PR); `site/src/server/unusual-numbers.ts:placesWithUnusual` marks affected measures in Explore, CSVs and county comparisons.
 - `site/src/server/doubtful-numbers.ts:mergeDoubtful` combines reviewed notes with published comparisons by year, state, full survey row and question. Only rows with both office ID and code blank describe state totals. `UnusualBox` keeps the filed number and explanation together. The static build uses the same component in `<noscript>` for the opening year. A review never changes a rate.
 - **Shared files trigger `tools.yml`:** Any edit to `site/src/normalize.ts` or `site/src/data/feeds.json` impacts `tools/wait_time_poller` — keep `ALLOWED_TELEMETRY_KEYS` strictly positive-allowlist and run poller tests too.
@@ -54,7 +54,7 @@ Both modes pull published Parquet catalogs from `dad.spicygov.ai` and copy curat
 
 - `site/src/server/data-service.ts:withCoreStoreForTest`, `site/src/server/search-index.ts:buildSearchIndex` (`loadDistricts`), `site/src/server/survey-series.ts:motorVehiclePanels`, `site/src/server/wait-times.ts:WaitTimesSnapshotLoader` / `FetchLatestWaitTimesOptions`, and `site/src/server/ddk-client.ts:configureDdkClientForTest` inject fakes without monkey-patching globals.
 - Opt-in `DAD_PARQUET_CACHE_DIR` caches SHA-256-verified immutable Parquet bytes across `test:live` and `build:static` processes (off by default).
-- Tests (`site/package.json`): `42` `test:unit` files + `9` `test:live` files + `1` `test:static` file (`52` `*.test.ts*` in `site/src/`).
+- Tests (`site/package.json`): `45` `test:unit` files + `9` `test:live` files + `1` `test:static` file (`55` `*.test.ts*` in `site/src/`).
 - Full CI parity: `cd site && npm run typecheck && npm test && npm run build && npm start & npm run test:e2e` and `(export SITE_URL=https://vote.civictechdc.org && npm run build:static && npm run test:static)` (+ Playwright static E2E/smoke).
 
 ## Prior Decisions & Tradeoffs

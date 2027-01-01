@@ -195,9 +195,7 @@ function plainWashoeElectionLabel(electionId: string | undefined, year: number):
 
 export type OptionalPanelLoader = (tableName: string, columns?: string[]) => Promise<Row[]>;
 
-interface StateMail {
-  abbr: string;
-  year: number;
+interface MailCounts {
   returned: number;
   counted: number;
   rejected: number;
@@ -207,8 +205,100 @@ interface StateMail {
   missingCounted: boolean;
   missingRejected: boolean;
   badIdentity: number;
-  channels: Set<string>;
   counties: Set<string>;
+}
+
+interface StateMail extends MailCounts {
+  abbr: string;
+  year: number;
+  channels: Set<string>;
+  byChannel: Map<string, MailCounts>;
+}
+
+const MAIL_CHANNEL_SUFFIX: Readonly<Record<string, string>> = {
+  uocava_mail: 'military and overseas',
+  domestic_mail: 'without military and overseas',
+  mail_combined_unsplit: 'all mail',
+  electronic_accessible_other: 'electronic and accessible',
+};
+
+const SINGLE_CHANNEL_LABEL: Readonly<Record<string, string>> = {
+  mail_combined_unsplit: 'Mail and drop box combined',
+  uocava_mail: 'Military and overseas only',
+  domestic_mail: 'Mail only (drop box separated)',
+  electronic_accessible_other: 'Electronic and accessible only',
+};
+
+const mailChannelSuffix = (channel: string) => MAIL_CHANNEL_SUFFIX[channel] ?? channel.replace(/_/g, ' ');
+
+function describeMailChannels(channels: ReadonlySet<string>): string {
+  if (channels.size === 1) {
+    const only = [...channels][0]!;
+    return SINGLE_CHANNEL_LABEL[only] ?? only.replace(/_/g, ' ');
+  }
+  if (channels.has('mail_combined_unsplit')) return 'Mail and drop box combined';
+  if (channels.has('uocava_mail')) return 'Mail incl. military/overseas; drop box separated';
+  if (channels.has('domestic_mail') && channels.has('electronic_accessible_other')) {
+    return 'Mail and electronic/accessible; drop box separated';
+  }
+  if (channels.has('electronic_accessible_other')) return 'Electronic and accessible only';
+  return 'Mail only (drop box separated)';
+}
+
+function emptyMailCounts(): MailCounts {
+  return {
+    returned: 0,
+    counted: 0,
+    rejected: 0,
+    hiddenReturned: false,
+    hiddenRejected: false,
+    missingReturned: false,
+    missingCounted: false,
+    missingRejected: false,
+    badIdentity: 0,
+    counties: new Set<string>(),
+  };
+}
+
+function addFunnelRow(target: MailCounts, r: Row): void {
+  const returned = cleanNumeric(r.stage_4_returned, { allowNegative: true });
+  const counted = cleanNumeric(r.stage_7_counted, { allowNegative: true });
+  const rej = cleanNumeric(r.stage_8_rejected_total, { allowNegative: true });
+  const invalid =
+    boolVal(r.funnel_identity_ok) !== true ||
+    (returned !== null && returned < 0) ||
+    (counted !== null && counted < 0) ||
+    (rej !== null && rej < 0) ||
+    (returned !== null && (counted ?? 0) + (rej ?? 0) > returned);
+  if (invalid) {
+    target.badIdentity += 1;
+  } else {
+    if (returned === null) {
+      if (returnedBlankIsHidden(r)) target.hiddenReturned = true;
+      else target.missingReturned = true;
+    } else target.returned += returned;
+    if (counted === null) target.missingCounted = true;
+    else target.counted += counted;
+    if (rej === null) {
+      if (rejectedBlankIsHidden(r, returned)) target.hiddenRejected = true;
+      else target.missingRejected = true;
+    } else target.rejected += rej;
+  }
+  const fips = str(r.county_fips_2022);
+  if (fips) target.counties.add(fips);
+}
+
+function isBadStateTotal(t: Row): boolean {
+  const returned = cleanNumeric(t.ballots_returned, { allowNegative: true });
+  const counted = cleanNumeric(t.ballots_counted, { allowNegative: true });
+  const rejected = cleanNumeric(t.ballots_rejected, { allowNegative: true });
+  return (
+    boolVal(t.counts_fit) !== true ||
+    (returned !== null && returned < 0) ||
+    (counted !== null && counted < 0) ||
+    (rejected !== null && rejected < 0) ||
+    (returned !== null && (counted ?? 0) + (rejected ?? 0) > returned)
+  );
 }
 
 export async function darkGoldMailPanels(
@@ -234,6 +324,7 @@ export async function darkGoldMailPanels(
       'election_id',
       'State_Abbr',
       'mail_channel',
+      'counts_fit',
       'ballots_returned',
       'ballots_counted',
       'ballots_rejected',
@@ -301,46 +392,20 @@ export async function darkGoldMailPanels(
       const chosen = chosenElection.get(abbr);
       if (!chosen || str(r.election_id) !== chosen.electionId || cleanNumeric(r.Year) !== chosen.year) continue;
       const target = byState.get(abbr) ?? {
+        ...emptyMailCounts(),
         abbr,
         year: chosen.year,
-        returned: 0,
-        counted: 0,
-        rejected: 0,
-        hiddenReturned: false,
-        hiddenRejected: false,
-        missingReturned: false,
-        missingCounted: false,
-        missingRejected: false,
-        badIdentity: 0,
         channels: new Set<string>(),
-        counties: new Set<string>(),
+        byChannel: new Map<string, MailCounts>(),
       };
-      const returned = cleanNumeric(r.stage_4_returned);
-      const counted = cleanNumeric(r.stage_7_counted);
-      const rej = cleanNumeric(r.stage_8_rejected_total);
-      const exceedsReturns = returned !== null && (counted ?? 0) + (rej ?? 0) > returned;
-      if (boolVal(r.funnel_identity_ok) !== true || exceedsReturns) {
-        target.badIdentity += 1;
-      } else {
-        if (returned === null) {
-          if (returnedBlankIsHidden(r)) target.hiddenReturned = true;
-          else target.missingReturned = true;
-        } else {
-          target.returned += returned;
-        }
-        if (counted === null) target.missingCounted = true;
-        else target.counted += counted;
-        if (rej === null) {
-          if (rejectedBlankIsHidden(r, returned)) target.hiddenRejected = true;
-          else target.missingRejected = true;
-        } else {
-          target.rejected += rej;
-        }
-      }
+      addFunnelRow(target, r);
       const ch = str(r.mail_channel);
-      if (ch) target.channels.add(ch);
-      const fips = str(r.county_fips_2022);
-      if (fips) target.counties.add(fips);
+      if (ch) {
+        target.channels.add(ch);
+        const chAgg = target.byChannel.get(ch) ?? emptyMailCounts();
+        addFunnelRow(chAgg, r);
+        target.byChannel.set(ch, chAgg);
+      }
       byState.set(abbr, target);
     }
     // Counties that we hide don't add up to the state. Its own totals then take their place, one for each kind of mail ballot.
@@ -351,25 +416,76 @@ export async function darkGoldMailPanels(
           cleanNumeric(t.Year) === s.year &&
           str(t.election_id) === chosenElection.get(s.abbr)!.electionId,
       );
-      if (s.badIdentity > 0 || !(s.hiddenReturned || s.hiddenRejected)) return [s];
-      if (!own.some((t) => cleanNumeric(t.ballots_returned) !== null)) return [s];
-      return own.map((t) => {
-        const channel = str(t.mail_channel);
-        const returned = cleanNumeric(t.ballots_returned);
-        const counted = cleanNumeric(t.ballots_counted);
-        const rejected = cleanNumeric(t.ballots_rejected);
+      if (own.length === 0) return [s];
+
+      const ownByChannel = new Map<string, Row>();
+      const duplicateChannel = new Set<string>();
+      let blankChannelBad = false;
+      for (const t of own) {
+        const ch = str(t.mail_channel);
+        if (!ch) {
+          if (isBadStateTotal(t)) blankChannelBad = true;
+          continue;
+        }
+        if (ownByChannel.has(ch)) duplicateChannel.add(ch);
+        else ownByChannel.set(ch, t);
+      }
+
+      const rowBad = (ch: string, t: Row) => duplicateChannel.has(ch) || isBadStateTotal(t);
+      const anyOwnBad = blankChannelBad || [...ownByChannel.entries()].some(([ch, t]) => rowBad(ch, t));
+
+      if (s.badIdentity > 0 || !(s.hiddenReturned || s.hiddenRejected) || blankChannelBad) {
+        return anyOwnBad ? [{ ...s, badIdentity: s.badIdentity + 1 }] : [s];
+      }
+
+      const hasValidVisible = [...ownByChannel.entries()].some(([ch, t]) => {
+        if (rowBad(ch, t)) return false;
+        const ret = cleanNumeric(t.ballots_returned);
+        return ret !== null && ret > 0;
+      });
+      if (!hasValidVisible) {
+        return anyOwnBad ? [{ ...s, badIdentity: s.badIdentity + 1 }] : [s];
+      }
+
+      const unionChannels = [...new Set([...s.byChannel.keys(), ...ownByChannel.keys()])];
+      const needsKind = unionChannels.length > 1;
+      return unionChannels.map((channel) => {
+        const ch = s.byChannel.get(channel);
+        const t = ownByChannel.get(channel);
+        const kind = needsKind ? mailChannelSuffix(channel) : undefined;
+        if (!t) {
+          const fallback = ch ?? emptyMailCounts();
+          return {
+            ...s,
+            ...fallback,
+            counties: s.counties,
+            kind,
+            channels: new Set([channel]),
+          };
+        }
+        const bad = (ch?.badIdentity ?? 0) + (rowBad(channel, t) ? 1 : 0);
+        const returned = cleanNumeric(t.ballots_returned, { allowNegative: true });
+        const counted = cleanNumeric(t.ballots_counted, { allowNegative: true });
+        const rejected = cleanNumeric(t.ballots_rejected, { allowNegative: true });
+        const missingReturned = returned === null && (ch?.missingReturned ?? false);
+        const hiddenReturned = returned === null && ((ch?.hiddenReturned ?? true) || !(ch?.missingReturned ?? false));
+        const missingRejected = rejected === null && (ch?.missingRejected ?? false);
+        const hiddenRejected =
+          rejected === null &&
+          ((ch?.hiddenRejected ?? false) || (returned === null && (ch?.hiddenReturned ?? false)) || !(ch?.missingRejected ?? false));
         return {
           ...s,
-          kind: own.length > 1 ? (channel === 'uocava_mail' ? 'military and overseas' : 'without military and overseas') : undefined,
+          kind,
           channels: new Set([channel]),
           returned: returned ?? 0,
           counted: counted ?? 0,
           rejected: rejected ?? 0,
-          hiddenReturned: returned === null,
-          hiddenRejected: rejected === null,
-          missingReturned: false,
+          hiddenReturned,
+          hiddenRejected,
+          missingReturned,
           missingCounted: counted === null,
-          missingRejected: false,
+          missingRejected,
+          badIdentity: bad,
         };
       });
     };
@@ -459,13 +575,7 @@ export async function darkGoldMailPanels(
                 : s.missingRejected || s.unexplainedZeroRejected || s.missingReturned
                   ? NOT_SAID_CELL
                   : HIDDEN_CELL;
-            const channelText = s.channels.has('mail_combined_unsplit')
-              ? 'Mail and drop box combined'
-              : s.channels.has('uocava_mail')
-                ? s.channels.size > 1
-                  ? 'Mail incl. military/overseas; drop box separated'
-                  : 'Military and overseas only'
-                : 'Mail only (drop box separated)';
+            const channelText = describeMailChannels(s.channels);
             return [
               { text: s.name, to: s.to },
               { text: String(s.year), sort: s.year },
