@@ -90,7 +90,7 @@ export function MeasureList({
 }: {
   measures: StateMeasureCompare[];
   showNumbers: boolean;
-  typicalLabel: string;
+  typicalLabel: string | ((measure: StateMeasureCompare) => string);
   /** Which places a measure's name leads to. */
   view: MeasureView;
   /** False for single-jurisdiction places like D.C. that do not render a county grid below. */
@@ -162,7 +162,7 @@ export function MeasureList({
             )}
             {showNumbers && (
               <p className="font-mono-data text-[12px] text-[var(--ink-muted)] mt-1 mb-0">
-                {typicalLabel}: {m.formattedPeerMedian}
+                {typeof typicalLabel === 'function' ? typicalLabel(m) : typicalLabel}: {m.formattedPeerMedian}
                 {m.wilsonCI ? ` · likely range: ${formatWilsonCI(m.wilsonCI, m.unit)} (sampling range only; does not measure reporting error)` : ''}
                 {m.numerator !== null && m.denominator !== null
                   ? ` · ${formatCounts(m.numerator, m.denominator, m.unit)}`

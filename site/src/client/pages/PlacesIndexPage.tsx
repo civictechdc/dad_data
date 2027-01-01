@@ -11,6 +11,7 @@ import { usePageTitle } from '../site';
 import { useLatest } from '../use-latest';
 import { searchAddress } from '../zip';
 import { getStateGrainBadge } from '../../server/analytics';
+import { isWithinState } from '../../within-state';
 import { percent } from '../../percent';
 
 export function PlacesIndexPage() {
@@ -159,7 +160,9 @@ export function PlacesIndexPage() {
         <section aria-labelledby="places-map-heading" className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 id="places-map-heading" className="font-serif text-[24px] font-semibold m-0">
-              How do states compare in {data.year}?
+              {isWithinState(data.measureKey)
+                ? `Which states publish election budgets in ${data.year}?`
+                : `How do states compare in ${data.year}?`}
             </h2>
             <div className="flex flex-wrap items-center gap-2">
               <label htmlFor="places-map-measure" className="text-[14px] font-medium text-[var(--ink-soft)]">
@@ -190,6 +193,7 @@ export function PlacesIndexPage() {
           <StateTileMap
             states={data.tileMap.states}
             legend={data.tileMap.legend}
+            note={data.tileMap.note}
             measureLabel={`${data.tileMap.measureLabel} (${data.year})`}
             year={data.year}
           />

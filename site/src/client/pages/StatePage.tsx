@@ -1,6 +1,7 @@
 import { possibleExplanations, voteCountExplanation } from '../../server/epistemic-signals';
 import { AuditabilityBackdrop } from '../components/AuditabilityBackdrop';
 import { withArticle } from '../../place-name';
+import { isWithinState } from '../../within-state';
 import React, { useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
@@ -219,6 +220,8 @@ export function StatePage({ initialData = null }: { initialData?: StateDetailRes
           </h2>
           <p className="text-[15px] text-[var(--ink-soft)] m-0 mb-5">
             The shaded bar is where the middle half of states fall. The line is the typical state.
+            {data.measures.some((m) => isWithinState(m.key) && m.value !== null) &&
+              ' Election spending is not compared across states.'}
           </p>
           <MeasureList
             measures={data.measures}
@@ -356,15 +359,17 @@ export function StatePage({ initialData = null }: { initialData?: StateDetailRes
             })}
           </div>
           {hasAnyGrid && <ul className="list-none m-0 mt-4 p-0 flex flex-wrap gap-x-5 gap-y-2 text-[13px] text-[var(--ink-soft)]" aria-label="What the squares mean">
-            <li>↑ Higher than most similar counties</li>
+            <li>{isWithinState(data.measureKey) ? '↑ Higher than most in the state' : '↑ Higher than most similar counties'}</li>
             <li>No mark: typical</li>
-            <li>↓ Lower than most</li>
+            <li>{isWithinState(data.measureKey) ? '↓ Lower than most in the state' : '↓ Lower than most'}</li>
             <li>Dashed: no usable number</li>
           </ul>}
 
           {data.furthestCounties.length > 0 && (
             <div className="mt-8">
-              <h3 className="font-serif text-[21px] font-semibold m-0 mb-3">Furthest from similar counties</h3>
+              <h3 className="font-serif text-[21px] font-semibold m-0 mb-3">
+                {isWithinState(data.measureKey) ? 'Furthest from other counties in the state' : 'Furthest from similar counties'}
+              </h3>
               <ol className="dd-card list-none m-0 p-0 divide-y divide-[var(--line)]">
                 {data.furthestCounties.map((c) => (
                   <li key={c.fips} className="p-4 flex flex-wrap items-center gap-3">

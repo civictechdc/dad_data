@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { CoreStore, CountyYearRecord } from './core-store.js';
 import type { Metric } from './offices.js';
-import { allMailByState, compareWithSimilar, compareWithStates, mailingEveryone } from './peers.js';
+import { allMailByState, compareWithSimilar, compareWithStates, mailingEveryone, peerWords } from './peers.js';
 import { sayEveryoneMailed } from './place-notes.js';
 
 const share = (value: number) => ({ value, numerator: value * 1000, denominator: 1000, missing: null }) as unknown as Metric;
@@ -38,6 +38,72 @@ test('the share of mail ballots sent back is compared only among places that mai
   }
   // How many were rejected doesn't depend on who got one, so every similar county counts.
   assert.equal(compareWithSimilar(store, all[0]!, 'mail_rejection_rate').peerCount, 23);
+});
+
+test('election spending is compared with the other counties in the state, large or small, honoring excludeFips', () => {
+  // Every county in California spends about twice as much as any in Texas, and one county in each is much larger.
+  const all = counties().map((c, i) => ({
+    ...c,
+    spendingPerVoter: (i < 12 ? 20 : 10) + (i % 12) / 10,
+    registActv: 50_000,
+    groupVoters: i % 12 ? 50_000 : 5_000_000,
+  }));
+  const store = storeOf(all);
+  for (const [i, typical] of [[0, 20.6], [12, 10.6]] as const) {
+    const { peerCount, peerMedian } = compareWithSimilar(store, all[i]!, 'spending_per_voter');
+    assert.deepEqual([peerCount, peerMedian], [11, typical]);
+  }
+  assert.ok(
+    all.slice(1, 11).every((c) => compareWithSimilar(store, c, 'spending_per_voter').status === 'typical'),
+    'a state that counts more costs makes no county high',
+  );
+  // Unusual counties passed via excludeFips are still excluded from within-state peers.
+  assert.equal(compareWithSimilar(store, all[0]!, 'spending_per_voter', new Set([all[1]!.fips])).peerCount, 10);
+  assert.match(peerWords('spending_per_voter'), /in the state$/);
+});
+
+test('small states with <= MIN_PEERS counties return no_comparison on spending_per_voter, while 11-county states compare', () => {
+  const mkState = (stateAbbr: string, code: number, n: number) =>
+    Array.from({ length: n }, (_, i) => ({
+      fips: `${code}${String(i + 1).padStart(3, '0')}`,
+      year: 2024,
+      stateAbbr,
+      spendingPerVoter: 10 + i,
+      registActv: 10_000,
+      groupVoters: 10_000,
+    })) as unknown as CountyYearRecord[];
+  const de = mkState('DE', 10, 3); // 2 peers (< 10)
+  const nh = mkState('NH', 33, 10); // 9 peers (< 10)
+  const hi11 = mkState('MD', 24, 11); // 10 peers (=== MIN_PEERS)
+  const store = {
+    countiesByYear: new Map([[2024, [...de, ...nh, ...hi11]]]),
+    statesByAbbr: new Map(['DE', 'NH', 'MD'].map((abbr) => [abbr, { abbr, isTerritory: false }])),
+  } as unknown as CoreStore;
+
+  for (const small of [de[0]!, nh[0]!]) {
+    const cmp = compareWithSimilar(store, small, 'spending_per_voter');
+    assert.equal(cmp.status, 'no_comparison');
+    assert.equal(cmp.label, 'Too few to compare');
+    assert.equal(cmp.peerMedian, null);
+    assert.equal(cmp.zScore, null);
+    assert.equal(cmp.peerCount, 0);
+  }
+  const enough = compareWithSimilar(store, hi11[0]!, 'spending_per_voter');
+  assert.equal(enough.peerCount, 10);
+  assert.notEqual(enough.peerMedian, null);
+});
+
+test('compareWithStates fails closed on spending_per_voter even when 12+ states report values', () => {
+  const states = Array.from({ length: 14 }, (_, i) => `S${i}`);
+  const store = storeOf([]);
+  const metrics = new Map(states.map((abbr, i) => [abbr, share(5 + i * 3)]));
+  const cmp = compareWithStates(store, 'S13', 2024, 'spending_per_voter', 44, metrics);
+  assert.equal(cmp.status, 'no_comparison');
+  assert.equal(cmp.label, 'Not compared across states');
+  assert.equal(cmp.peerMedian, null);
+  assert.equal(cmp.zScore, null);
+  assert.equal(cmp.peerCount, 0);
+  assert.equal(compareWithStates(store, 'S0', 2024, 'spending_per_voter', null, metrics).status, 'not_reported');
 });
 
 test('a state that mails everyone a ballot is compared with the states that do the same, if there are enough', () => {

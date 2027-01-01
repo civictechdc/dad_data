@@ -47,6 +47,7 @@ import { capitalize, countOf, countStates, fractionWords, joinWithLimit, perHund
 import { QUESTION_BY_SLUG, QUESTIONS } from './questions.js';
 import type { FindingDetail, QuestionDetailResponse, QuestionOverview } from './types.js';
 import { buildStateTileMap, toCardSummary } from './views.js';
+import { isWithinState } from '../within-state.js';
 import { percent } from '../percent.js';
 
 export type Kpis = QuestionDetailResponse['kpis'];
@@ -244,9 +245,9 @@ export function provisionalKpi({ yr, provisionalShare: { rate, numerator, denomi
   return { label: 'Provisional ballots rejected', value, detail: `${detail}, ${yr}`, technical: `${counts} (EAVS ${SURVEY_ITEM_YEAR} E1d ÷ (E1b + E1c + E1d + E1e))` };
 }
 
-/** A map with numbers for only a few states says nothing about the country. */
+/** A map with numbers for only a few states, or a within-state measure, says nothing about state-vs-state ranking. */
 const mapWorthShowing = (map: ReturnType<typeof buildStateTileMap> | null) =>
-  map && map.states.filter((s) => s.value !== null).length >= MIN_PEERS ? map : null;
+  map && !isWithinState(map.measureKey) && map.states.filter((s) => s.value !== null).length >= MIN_PEERS ? map : null;
 
 /** How many provisional ballots were rejected: of those decided on, where offices say so, and else of all votes. */
 export function provisionalSentence({ yr, provisional, provisionalShare }: Totals): string {

@@ -4,15 +4,23 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import type { MethodPayload } from './api';
-import type { DistrictDetailResponse, ExploreResponse, FindingDetail, TableDetailResponse } from '../server/types';
+import type { CountyDetailResponse, DistrictDetailResponse, ExploreResponse, FindingDetail, StateDetailResponse, StateMeasureCompare, TableDetailResponse } from '../server/types';
 import { MethodPage } from './pages/MethodPage';
 import { ExplorePage } from './pages/ExplorePage';
+import { StatePage } from './pages/StatePage';
+import { CountyPage } from './pages/CountyPage';
 import { FindingDetailPage } from './pages/FindingDetailPage';
 import { DistrictPage } from './pages/DistrictPage';
 import { DataTablePage } from './pages/DataTablePage';
 import { StateTileMap } from './components/Charts';
+import { CompareTable } from './components/CompareTable';
 import { TableCards } from './components/DataPanels';
-import { ChangesCard } from './components/PlaceSections';
+import { ChangesCard, MeasureList } from './components/PlaceSections';
+import { buildCoreStoreFromTables } from '../server/data-service';
+import { MEASURE_SPECS } from '../server/core-store';
+import { exploreCsv, exploreData } from '../server/explore';
+import { buildTopicDetail } from '../server/topic-pages';
+import { buildStateTileMap } from '../server/views';
 import { MeasureLink } from './components/PlaceText';
 import { RecordLink } from './components/RecordLink';
 import { Breadcrumb } from './components/UiPrimitives';
@@ -513,4 +521,301 @@ test('Inline links inside muted text blocks carry default underlines (WCAG 1.4.1
     />,
   );
   assert.match(anchorClass(exitNumbersHtml, '/places/oh'), /\bunderline\b/);
+});
+
+test('spending_per_voter within-state labels hold across StatePage, CountyPage, CompareTable, ExplorePage, StateTileMap, topic KPI, and MethodPage', async () => {
+  const spendingMeasure: StateMeasureCompare = {
+    key: 'spending_per_voter',
+    topicSlug: 'money',
+    label: 'Election spending per voter, per year',
+    source: 'State-published county budgets',
+    unit: 'dollars',
+    value: 12.09,
+    formattedValue: '$12.09',
+    peerMedian: 8.02,
+    peerP25: 6.5,
+    peerP75: 10.1,
+    formattedPeerMedian: '$8.02',
+    status: 'higher',
+    statusLabel: 'Higher than most',
+    plainSentence: '$12.09 a year per active registered voter. The typical county in the state: $8.02, from 73 with a number.',
+    numerator: 120_900,
+    denominator: 10_000,
+    wilsonCI: null,
+    zScore: 2.1,
+    activeOnly: true,
+  };
+  const mailMeasure: StateMeasureCompare = {
+    key: 'mail_rejection_rate',
+    topicSlug: 'mail-voting',
+    label: 'Mail ballots rejected',
+    source: 'Federal election survey (EAVS)',
+    unit: 'percent',
+    value: 0.015,
+    formattedValue: '1.5%',
+    peerMedian: 0.012,
+    peerP25: 0.008,
+    peerP75: 0.02,
+    formattedPeerMedian: '1.2%',
+    status: 'typical',
+    statusLabel: 'Typical',
+    plainSentence: 'About 1.5 in every 100 returned mail ballots were rejected. The typical similar county: 1.2 in 100, from 50 with a number.',
+    numerator: 15,
+    denominator: 1000,
+    wilsonCI: null,
+    zScore: 0.2,
+  };
+
+  // 1) StatePage county grid legend + furthest heading use in-state phrasing for spending_per_voter.
+  const stateDetail = {
+    stateAbbr: 'MI',
+    stateName: 'Michigan',
+    stateFips: '26',
+    year: 2024,
+    availableYears: [2024],
+    measureKey: 'spending_per_voter',
+    measureLabel: 'Election spending per voter, per year',
+    measureOptions: [{ key: 'spending_per_voter', label: 'Election spending per voter, per year', unit: 'dollars', topicSlug: 'money', levelSupport: 'both', years: [2024] }],
+    gridSentence: 'Compared with the other counties in the state, 1 of the 2 with a number was higher than most.',
+    summarySentence: 'Michigan summary.',
+    eavsReportingGrain: 'county',
+    adminAuthorityGrain: 'municipality',
+    hasCountyElectionAdmin: true,
+    isStatisticalCountyRollupState: false,
+    governanceBanner: null,
+    vcuAvailable: false,
+    vcuCount: 0,
+    kpis: { registeredVoters: 100000, turnoutTotal: 70000, turnoutRate: 0.7, turnoutOf: 'eligible citizens', countyCount: 2, reportingPct: 0.95, reportingTier: 'high', shown: { registered: '100,000', ballots: '70,000' } },
+    heldBack: null,
+    inconsistent: null,
+    changed: null,
+    unusual: null,
+    unusualTotal: null,
+    auditability: null,
+    findings: [],
+    findingsNote: null,
+    measures: [{ ...spendingMeasure, peerMedian: null, formattedPeerMedian: 'Not compared across states', status: 'no_comparison', statusLabel: 'Not compared across states' }],
+    countyGrid: [
+      { fips: '26079', countyName: 'Kalkaska County', value: 12.09, formattedValue: '$12.09', peerMedian: 8.02, status: 'higher', statusLabel: 'Higher than most', numerator: null, denominator: null, zScore: 2.1, registeredVoters: 10000, reportingPct: 0.95, hasErrata: false },
+      { fips: '26081', countyName: 'Kent County', value: 8.02, formattedValue: '$8.02', peerMedian: 8.02, status: 'typical', statusLabel: 'Typical', numerator: null, denominator: null, zScore: 0, registeredVoters: 500000, reportingPct: 0.98, hasErrata: false },
+    ],
+    furthestCounties: [
+      { fips: '26079', countyName: 'Kalkaska County', value: 12.09, formattedValue: '$12.09', peerMedian: 8.02, status: 'higher', statusLabel: 'Higher than most', numerator: null, denominator: null, zScore: 2.1, registeredVoters: 10000, reportingPct: 0.95, hasErrata: false },
+    ],
+    districts: [],
+    districtCongress: 119,
+    rules: [],
+    changeLog: [],
+    courtCaseTotal: 0,
+    companionTables: [],
+    errata: [],
+    turnouts: [],
+  } as unknown as StateDetailResponse;
+  const stateHtml = renderAt(<StatePage initialData={stateDetail} />, '/places/mi?measure=spending_per_voter', '/places/:state');
+  assert.match(stateHtml, /↑ Higher than most in the state/);
+  assert.match(stateHtml, /↓ Lower than most in the state/);
+  assert.match(stateHtml, /Furthest from other counties in the state/);
+  assert.match(stateHtml, /Election spending is not compared across states\./);
+  assert.doesNotMatch(stateHtml, /↑ Higher than most similar counties|Furthest from similar counties/);
+
+  // 2) CountyPage + MeasureList: per-measure typical label, conditional spending note, withArticle, and peerCount=0.
+  const countyBase = {
+    fips: '11001',
+    countyName: 'District of Columbia',
+    stateAbbr: 'DC',
+    stateName: 'District of Columbia',
+    year: 2024,
+    availableYears: [2024],
+    missingYear: null,
+    waitYear: 2024,
+    peerGroupLabel: 'large counties',
+    peerCount: 25,
+    similarCounties: [],
+    districts: [],
+    districtCongress: 119,
+    registeredVoters: 500_000,
+    heldBack: null,
+    inconsistent: null,
+    changed: null,
+    unusual: null,
+    auditability: null,
+    shown: { registered: '500,000', ballots: '300,000', mail_rejection_rate: '1.5%', mail_return_rate: '80%', purge_rate: '5%' },
+    turnoutTotal: 300_000,
+    ruralPct: 0,
+    formattedRuralPct: '0%',
+    statewideEavsOnly: false,
+    geoReportingGrain: 'county',
+    isStatisticalCountyRollup: false,
+    droppedMuniVoterShare: null,
+    countyRollupCompletenessTier: null,
+    eavsJurisdictionCount: 1,
+    alfinHasCountyGov: false,
+    alfinUnitScope: null,
+    registryPollingSiteCount: null,
+    registryDropboxCount: null,
+    registryEarlyVoteSiteCount: null,
+    registryAdaAccessibleShare: null,
+    registryIsPartialCountyFeed: false,
+    registryCoveredJurisdictionName: null,
+    pworkerStatutoryFloorFlag: false,
+    unknowns: [],
+    crossingCity: null,
+    constituentVcus: [],
+    reportingPct: 0.98,
+    reportingTier: 'high',
+    hasLiveWaitFeed: false,
+    liveWaitFeedId: null,
+    summarySentence: 'Summary.',
+    measures: [mailMeasure, spendingMeasure],
+    history: [],
+    localContext: [],
+    findings: [],
+    rules: [],
+    changeLog: [],
+    courtCaseTotal: 0,
+    companionTables: [],
+    errata: [],
+  } as unknown as CountyDetailResponse;
+  const countyWithSpendingHtml = renderAt(<CountyPage initialData={countyBase} />, '/places/dc/11001', '/places/:state/:fips');
+  assert.match(countyWithSpendingHtml, /Election spending is compared with the other counties in the District of Columbia\./);
+  const countyWithoutSpendingHtml = renderAt(
+    <CountyPage initialData={{ ...countyBase, measures: [mailMeasure] }} />,
+    '/places/dc/11001',
+    '/places/:state/:fips',
+  );
+  assert.doesNotMatch(countyWithoutSpendingHtml, /Election spending is compared with/);
+  const countyZeroPeersHtml = renderAt(
+    <CountyPage initialData={{ ...countyBase, peerCount: 0, peerGroupLabel: null }} />,
+    '/places/dc/11001',
+    '/places/:state/:fips',
+  );
+  assert.match(countyZeroPeersHtml, /we can&#x27;t say which counties are similar\. Election spending is compared with the other counties in the District of Columbia\./);
+
+  const listHtml = renderAt(
+    <MeasureList
+      measures={[mailMeasure, spendingMeasure]}
+      showNumbers
+      typicalLabel={(m) => (m.key === 'spending_per_voter' ? 'Typical county in the state' : 'Typical similar county')}
+      view={{ level: 'county', state: 'MI', year: 2024 }}
+    />,
+  );
+  assert.match(listHtml, /Typical similar county: 1\.2%/);
+  assert.match(listHtml, /Typical county in the state: \$8\.02/);
+
+  // 3) CompareTable clarifies within-state comparison for cross-state counties.
+  const compareHtml = renderAt(
+    <CompareTable
+      places={[
+        { id: '26079', name: 'Kalkaska County, MI', to: '/places/mi/26079', year: 2024, comparedWith: 'similar counties', measures: [spendingMeasure], turnouts: [] },
+        { id: '06059', name: 'Orange County, CA', to: '/places/ca/06059', year: 2024, comparedWith: 'similar counties', measures: [{ ...spendingMeasure, value: 13.45, formattedValue: '$13.45', status: 'lower', statusLabel: 'Lower than most' }], turnouts: [] },
+      ]}
+      groups={[{ topic: null, rows: [['spending_per_voter', 'Election spending per voter, per year']] }]}
+      sort={null}
+      onSort={() => {}}
+      onRemove={() => {}}
+      year={2024}
+    />,
+  );
+  assert.match(compareHtml, /\(spending: own state\)/);
+  assert.match(compareHtml, /Compared within each county&#x27;s own state \(not across states\)/);
+  assert.match(compareHtml, /in its own state/);
+
+  // 4) Explore summary withholding, CSV comparison_group, ExplorePage notice, StateTileMap unranked, and money topic KPI.
+  const miCounties = Array.from({ length: 11 }, (_, i) => ({
+    fips: `26${String(i * 2 + 1).padStart(3, '0')}`,
+    state: 'MI',
+    name: `MI County ${i}`,
+    spend: 8 + i,
+  }));
+  const deCounties = Array.from({ length: 3 }, (_, i) => ({
+    fips: `10${String(i * 2 + 1).padStart(3, '0')}`,
+    state: 'DE',
+    name: `DE County ${i}`,
+    spend: 20 + i,
+  }));
+  const allRows = [...miCounties, ...deCounties];
+  const store = buildCoreStoreFromTables({
+    dimStates: [
+      { State_Abbr: 'MI', state_fips: '26', state_full: 'Michigan', is_territory: false },
+      { State_Abbr: 'DE', state_fips: '10', state_full: 'Delaware', is_territory: false },
+    ],
+    dimCounties: allRows.map((r) => ({ county_fips_2022: r.fips, State_Abbr: r.state, county_name: r.name })),
+    timeseries: allRows.map((r) => ({
+      eavs_row_id: `2024|${r.state}|${r.fips}00000|${r.name}|1`,
+      Year: 2024, State_Abbr: r.state, FIPSCode: `${r.fips}00000`, county_fips: r.fips, Jurisdiction_Name: r.name,
+      regist_tot: 10_000, regist_actv: 10_000, turnout_tot: 7_000,
+    })),
+    mart3: allRows.map((r) => ({
+      Year: 2024, State_Abbr: r.state, county_fips_2022: r.fips,
+      eavs_regist_tot: 10_000, eavs_regist_actv: 10_000,
+    })),
+    mart6: allRows.map((r) => ({
+      Year: 2024, State_Abbr: r.state, county_fips_2022: r.fips,
+      cycle4_total_spend_per_active_voter: r.spend, is_headline_comparable: true,
+    })),
+    errataRows: [],
+    ericTimeline: [],
+  });
+
+  const expAll = exploreData(store, { measure: 'spending_per_voter', level: 'county', year: 2024 });
+  assert.deepEqual([expAll.summary.median, expAll.summary.p25, expAll.summary.p75], [null, null, null]);
+  const expMi = exploreData(store, { measure: 'spending_per_voter', level: 'county', year: 2024, state: 'MI' });
+  assert.equal(expMi.summary.median, 13);
+
+  const csvCounty = exploreCsv(store, { measure: 'spending_per_voter', level: 'county', year: 2024 }).csv;
+  assert.match(csvCounty, /comparison_group/);
+  assert.match(csvCounty, /other counties in state/);
+  const csvState = exploreCsv(store, { measure: 'spending_per_voter', level: 'state', year: 2024 }).csv;
+  assert.match(csvState, /not compared across states/);
+
+  const exploreHtml = renderAt(<ExplorePage initialData={expAll} />, '/explore?measure=spending_per_voter&view=table', '/explore');
+  assert.match(exploreHtml, /compare each county only with other counties in its own state/);
+
+  const spendingTileMap = buildStateTileMap(store, 2024, 'spending_per_voter');
+  const reportedTiles = spendingTileMap.states.filter((s) => s.value !== null);
+  assert.equal(reportedTiles.length, 2);
+  assert.ok(reportedTiles.every((s) => s.level === 1 && s.statusLabel === 'Reported (not ranked across states)'));
+  assert.doesNotMatch(JSON.stringify(spendingTileMap), /Lowest quarter of states|Highest quarter of states/);
+  assert.match(spendingTileMap.note ?? '', /states are not ranked against each other/i);
+
+  // Money topic KPI counts only states with >= MIN_PEERS + 1 (11) reporting counties (MI = 11, DE = 3 excluded).
+  const moneyTopic = (await buildTopicDetail(store, 'money'))!;
+  assert.equal(moneyTopic.tileMap, null);
+  const comparableKpi = moneyTopic.kpis.find((k) => k.label === 'Counties we can compare')!;
+  assert.equal(comparableKpi.value, '11');
+  assert.equal(comparableKpi.technical, 'Michigan');
+  assert.ok(moneyTopic.about.limitations.some((l) => /Smaller counties typically spend more per voter/i.test(l)));
+  assert.match(MEASURE_SPECS.spending_per_voter!.description, /Smaller counties often spend more per voter/i);
+
+  // 5) MethodPage documents the spending_per_voter within-state exception.
+  const methodHtml = renderAt(
+    <MethodPage
+      initialData={{
+        checkTest: { date: '2026-12-26', planted: '50', caught: '39' },
+        stateFiles: { date: '2026-12-27', states: 'Alabama', first_year: '2004', last_year: '2024', rows: '10', checked: '10', match: '10', close: '0', far: '0', only_state: '0', only_survey: '0', matched_numbers: '10', matched_offices: '10' },
+        catalogVersion: 'test',
+        yearSpan: '2004–2024',
+        measures: [],
+        datasets: [],
+        glossary: [],
+        errata: [],
+        rules: {
+          minYearCoverage: 0.8,
+          historyElections: 4,
+          minPatternChecks: 2,
+          maxPlacesPerQuestion: 2,
+          placeMinimums: { mailBallots: 100, registeredVoters: 1000, votesCast: 1000, pollingPlaces: 2 },
+          lowReportingPct: 80,
+          minWaitAnswers: 10,
+          minCases: 30,
+          placesNow: 1,
+          findingsPerCounty: 1,
+        },
+        postReleaseReviews: null,
+      } as unknown as MethodPayload}
+    />,
+    '/how-we-know',
+    '/how-we-know',
+  );
+  assert.match(methodHtml, /For election spending per voter, each state counts different costs, so counties are compared only with the other counties in the same state/);
 });
