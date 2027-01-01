@@ -6,7 +6,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { buildCoreStoreFromTables } from './data-service.js';
-import { mailReasonsByCounty } from './mail-reasons.js';
+import { mailReasonsByCounty, withUnusual } from './mail-reasons.js';
 import { mailReasonShares } from './topic-pages.js';
 
 const office = <Counts extends Record<string, number>>(FIPSCode: string, Jurisdiction_Name: string, counts: Counts) =>
@@ -26,7 +26,6 @@ test('reasons that the list of corrections leaves out stay out of the county and
     timeseries: rows.map((r) => ({ ...r, eavs_row_id: `2024|IL|${r.FIPSCode}|${r.Jurisdiction_Name}|1`, regist_tot: 180_000, turnout_tot: 130_000, mail_trans_tot: 20_000, mail_ret: 17_728 })),
     mart2: counties.map((c, i) => ({ Year: 2024, ...c, eavs_mail_ret: 17_728, eavs_mail_rej_tot: rows[i]!.mail_rej_tot, eavs_mail_rejection_rate: rows[i]!.mail_rej_tot / 17_728 })),
     mailReasonRows: rows,
-    mailReasonsYear: 2024,
     errataRows: [],
     ericTimeline: [],
   });
@@ -49,6 +48,18 @@ test('a county has reasons only if none of its numbers behind them is on the lis
   // Another number, another office of that code or year, and a number that the state's own count replaced say nothing about them.
   const elsewhere: Array<Record<string, string>> = [{ columns: 'mail_ret;mail_cure_*' }, { Jurisdiction_Name: 'TOWN OF C' }, { FIPSCode: '5500100003' }, { Year: '2022' }, { action: 'set' }];
   for (const line of elsewhere) assert.deepEqual(reasons(line), [7, 3], JSON.stringify(line));
+});
+
+test('an unusual reason keeps its count and its mark, without a range once offices are added up', () => {
+  const offices = [office('5500100001', 'TOWN OF A', { mail_rej_tot: 300, mail_rej_late: 300 }), office('5500100002', 'TOWN OF B', { mail_rej_tot: 5, mail_rej_late: 1, mail_rej_death: 4 })]
+    .map((o, i) => ({ ...o, eavs_row_id: `row ${i}` }));
+  const own = { level: 'office', eavs_row_id: 'row 0', question: 'mail_rej_late', lowest_other: 3, highest_other: 3, other_surveys: 1 };
+  const reasons = (rows: typeof offices, line: Record<string, unknown>) =>
+    mailReasonsByCounty(withUnusual(rows, [{ ...own, ...line }]), []).get('55001')!.reasons.map((r) => [r.key, r.count, r.unusual]);
+  assert.deepEqual(reasons([offices[0]!], {}), [['late', 300, '3 in 1 other survey with a number']]);
+  assert.deepEqual(reasons([offices[0]!], { lowest_other: null }), [['late', 300, '']], 'contradicted by its own answers, so without a range');
+  assert.deepEqual(reasons(offices, {}), [['late', 301, ''], ['died', 4, undefined]]);
+  for (const line of [{ level: 'state' }, { eavs_row_id: 'row 9' }, { question: 'mail_ret' }]) assert.deepEqual(reasons([offices[0]!], line), [['late', 300, undefined]], JSON.stringify(line));
 });
 
 test('each module that goes by the list of corrections can be the first to load', async () => {

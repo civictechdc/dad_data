@@ -4,7 +4,10 @@
 import { cleanNumeric } from './analytics.js';
 import { blankedNumbers } from './blanked-numbers.js';
 import { str } from './core-store.js';
-import { loadCorrections } from './sources.js';
+import { loadDoubtful, mergeDoubtful } from './doubtful-numbers.js';
+import { countOf } from './narrative.js';
+import { officeRow } from './offices.js';
+import { loadCorrections, loadOptionalParquetTable, loadParquetTable } from './sources.js';
 
 export interface MailReason {
   key: string;
@@ -15,6 +18,8 @@ export interface MailReason {
   item: string | null;
   /** False for "other" and other catch-alls, which don't say why. */
   specific: boolean;
+  /** Set for a count on the list of unusual numbers: what the office's other surveys have, or '' where that can't be said. */
+  unusual?: string;
 }
 
 export interface MailReasonKind {
@@ -49,8 +54,34 @@ export const MAIL_REASONS: MailReasonKind[] = [
 const WRITE_INS = [1, 2, 3, 4].map((i) => ({ count: `mail_rej_oth${i}`, text: `mail_rej_oth${i}_str` }));
 const WRITE_IN_ITEMS = 'C9r–C9t';
 
-const COUNTS = ['mail_rej_tot', ...MAIL_REASONS.map((r) => r.column), ...WRITE_INS.map((w) => w.count)];
-export const MAIL_REASON_COLUMNS = ['Year', 'State_Abbr', 'FIPSCode', 'Jurisdiction_Name', 'county_fips', ...COUNTS, ...WRITE_INS.map((w) => w.text)];
+const REASON_COUNTS = [...MAIL_REASONS.map((r) => r.column), ...WRITE_INS.map((w) => w.count)];
+const COUNTS = ['mail_rej_tot', ...REASON_COUNTS];
+const COLUMNS = ['Year', 'State_Abbr', 'eavs_row_id', 'FIPSCode', 'Jurisdiction_Name', 'county_fips', ...COUNTS, ...WRITE_INS.map((w) => w.text)];
+
+type Row = Record<string, unknown>;
+
+/** Each office's row of a survey, with `unusual`: what its other surveys have, for each of its reasons on the list of unusual numbers. */
+export async function loadMailReasonRows(year: number): Promise<Row[]> {
+  const [rows, listed, checked] = await Promise.all([
+    loadParquetTable('timeseries', COLUMNS, { year }),
+    loadOptionalParquetTable('survey-unusual-numbers',
+      ['Year', 'level', 'eavs_row_id', 'State_Abbr', 'question', 'number', 'lowest_other', 'highest_other', 'other_surveys'], { questions: REASON_COUNTS, year }),
+    loadDoubtful(year),
+  ]);
+  return withUnusual(rows, mergeDoubtful(listed, checked));
+}
+
+export function withUnusual(rows: Row[], unusual: Row[]): Row[] {
+  const byOffice = new Map<string, Record<string, string>>();
+  for (const u of unusual) {
+    if (u.level !== 'office' || !REASON_COUNTS.includes(str(u.question))) continue;
+    const [lowest, highest, surveys] = [u.lowest_other, u.highest_other, u.other_surveys].map((v) => cleanNumeric(v));
+    const others = lowest == null || highest == null || !surveys ? ''
+      : `${lowest === highest ? lowest.toLocaleString('en-US') : `${lowest.toLocaleString('en-US')} to ${highest.toLocaleString('en-US')}`} in ${countOf(surveys, 'other survey')} with a number`;
+    byOffice.set(officeRow(u), { ...byOffice.get(officeRow(u)), [str(u.question)]: others });
+  }
+  return rows.map((r) => ({ ...r, unusual: byOffice.get(officeRow(r)) }));
+}
 
 /** Longer write-ins are lists of several reasons run together. */
 const MAX_WRITE_IN = 70;
@@ -69,39 +100,46 @@ function writeIn(text: string, count: number): MailReason {
  * `total` is the county's rejected ballots in the same rows, so a caller can check that it is reading
  * the same report as the rest of the site. A county isn't in here if the list of corrections leaves out
  * its total, or any of these numbers from one of its offices: the rest wouldn't be all of its reasons.
+ * An unusual number stays, marked.
  */
 export function mailReasonsByCounty(
-  rows: Array<Record<string, unknown>>,
+  rows: Row[],
   corrections = rows.length ? loadCorrections() : [],
-): Map<string, { total: number; reasons: MailReason[] }> {
+): Map<string, { year: number; total: number; reasons: MailReason[] }> {
   const blanked = blankedNumbers(corrections, COUNTS);
   const incomplete = new Set<string>();
-  const byCounty = new Map<string, { total: number; reasons: Map<string, MailReason> }>();
+  const byCounty = new Map<string, { year: number; total: number; reasons: Map<string, MailReason> }>();
   for (const r of rows) {
     const code = str(r.county_fips);
     if (!code) continue;
     const fips = code.padStart(5, '0');
     if (blanked.onRow(r).size || blanked.inTotal(Number(r.Year), fips).size) incomplete.add(fips);
-    const own = byCounty.get(fips) ?? { total: 0, reasons: new Map<string, MailReason>() };
+    const own = byCounty.get(fips) ?? { year: Number(r.Year), total: 0, reasons: new Map<string, MailReason>() };
     byCounty.set(fips, own);
     own.total += cleanNumeric(r.mail_rej_tot) ?? 0;
-    const add = (reason: MailReason) => {
+    const unusual = (r.unusual ?? {}) as Record<string, string | undefined>;
+    const add = (reason: MailReason, column: string) => {
       const known = own.reasons.get(reason.key);
-      if (known) known.count += reason.count;
-      else own.reasons.set(reason.key, { ...reason });
+      const others = unusual[column];
+      if (!known) own.reasons.set(reason.key, { ...reason, ...(others !== undefined && { unusual: others }) });
+      else {
+        known.count += reason.count;
+        // What one office's other surveys have says nothing about the sum.
+        if (others !== undefined || known.unusual !== undefined) known.unusual = '';
+      }
     };
     for (const { key, column, item, clause } of MAIL_REASONS) {
       const count = cleanNumeric(r[column]);
-      if (count !== null) add({ key, count, clause, item, specific: true });
+      if (count !== null) add({ key, count, clause, item, specific: true }, column);
     }
     for (const w of WRITE_INS) {
       const count = cleanNumeric(r[w.count]);
-      if (count) add(writeIn(str(r[w.text]), count));
+      if (count) add(writeIn(str(r[w.text]), count), w.count);
     }
   }
   return new Map(
     [...byCounty]
       .filter(([fips]) => !incomplete.has(fips))
-      .map(([fips, { total, reasons }]) => [fips, { total, reasons: [...reasons.values()].sort((a, b) => b.count - a.count) }]),
+      .map(([fips, { year, total, reasons }]) => [fips, { year, total, reasons: [...reasons.values()].sort((a, b) => b.count - a.count) }]),
   );
 }

@@ -9,6 +9,7 @@ import { checksWords, notListedWords } from '../checks-words.js';
 import { fixRuleSentence, joinMeasures, notAskedYet } from './place-notes.js';
 import { homeFindings } from '../client/home-findings.js';
 import type { FindingDetail } from './types.js';
+import { placesWithUnusual } from './unusual-numbers.js';
 
 /** Comparisons that are the headline itself, or only split up its number. */
 const REUSES_THE_NUMBER = ['similar-counties', 'share-rejected', 'not-voting', 'fewer-places', 'state-score', 'inventory', 'level', 'level-before', 'county-scores'];
@@ -42,6 +43,13 @@ test('no finding counts a check that reuses its own number, and each shows what 
     assert.ok(f.basis.every((b) => REUSES_THE_NUMBER.includes(b.id)), f.id);
     assert.deepEqual(countChecks(f.checks), { checksAgree: f.checksAgree, checksTotal: f.checksTotal, checksNoData: f.checksNoData, outsideAgree: f.outsideAgree }, f.id);
     assert.ok(f.statesNamed.length > 0, f.id);
+  }
+});
+
+test('no county on the list rests on a number that we call unusual', async () => {
+  const store = await getCoreStore();
+  for (const f of store.findings.filter((x) => x.kind === 'place')) {
+    assert.ok(!(await placesWithUnusual(store, 'county', f.measureKey, f.year)).has(f.countyFips!), f.id);
   }
 });
 

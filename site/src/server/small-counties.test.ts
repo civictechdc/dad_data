@@ -6,7 +6,10 @@ import { getMetricFromCounty } from './core-store.js';
 import { buildCoreStoreFromTables } from './data-service.js';
 import { exploreCsv, exploreData } from './explore.js';
 import { buildFindings } from './findings.js';
+import { withUnusual } from './mail-reasons.js';
 import { adjustedRate, adjustedValue, fitTypical, isAdjustable, lowEnd, priorWeight, typicalCounty } from './small-counties.js';
+import type { FindingDetail } from './types.js';
+import { indexUnusual } from './unusual-numbers.js';
 
 test('the answer tables and the site adjust a rate in the same way', () => {
   const weights = sameAsSql('prior_weight', ['places', 'parts', 'wholes', 'squares', 'spread'], ([a, b, c, d, e]) =>
@@ -102,15 +105,15 @@ test('the low end of an adjusted rate clears a limit only with enough cases behi
   assert.equal(lowEnd(metric, 'provisional_rejection_per_1k', null), wilsonInterval(2000, 100_000)!.low * 1000);
 });
 
-/** The mail findings of a store where forty similar counties reject 1% to 3.7%, and one that stands out rejects 3.8%. */
-function mailFindings(ballots: number): string[] {
+/** The place findings of a store where forty similar counties reject 1% to 3.7%, and one that stands out rejects 3.8%. */
+function placeFindings(ballots: number, unusual: Array<Record<string, unknown>> = []) {
   const counties = [...Array.from({ length: 40 }, (_, i) => [10_000, Math.round(10_000 * (0.01 + 0.0007 * i))] as const), [ballots, 0.038 * ballots] as const];
   const rows = [2022, 2024].flatMap((year) =>
     counties.map(([returned, now], i) => {
       const rejected = year === 2024 ? now : Math.round(0.01 * returned);
       const stands = i === 40;
       return {
-        survey: { Year: year, State_Abbr: 'IL', FIPSCode: `${fipsOf(i)}00000`, county_fips: fipsOf(i), regist_tot: stands ? 74_000 : 30_000, turnout_tot: stands ? 72_000 : 20_000, mail_ret: returned, mail_rej_tot: rejected },
+        survey: { Year: year, State_Abbr: 'IL', eavs_row_id: `${year}|IL|${i}`, FIPSCode: `${fipsOf(i)}00000`, county_fips: fipsOf(i), regist_tot: stands ? 74_000 : 30_000, turnout_tot: stands ? 72_000 : 20_000, mail_ret: returned, mail_rej_tot: rejected, ...(stands && { mail_rej_late: Math.round(rejected * 0.6), mail_rej_noreqdoc: Math.round(rejected * 0.4) }) },
         // Slow mail and the state's own file agree that the county stands out.
         table: { Year: year, State_Abbr: 'IL', county_fips_2022: fipsOf(i), eavs_mail_ret: returned, eavs_mail_rej_tot: rejected, eavs_mail_rejection_rate: rejected / returned, usps_spm_on_time_pct: stands ? 80 : 95, state_admin_mail_rejection_rate: stands ? 0.05 : null },
       };
@@ -123,16 +126,36 @@ function mailFindings(ballots: number): string[] {
       timeseries: rows.map((r) => r.survey),
       mart2: rows.map((r) => r.table),
       mart3: rows.map(({ survey: s }) => ({ Year: s.Year, State_Abbr: 'IL', county_fips_2022: s.county_fips, eavs_regist_tot: s.regist_tot })),
+      mailReasonRows: withUnusual(rows.filter((r) => r.survey.Year === 2024).map((r) => r.survey), unusual),
       errataRows: [],
       ericTimeline: [],
     }),
+    indexUnusual(unusual),
   );
-  return found.filter((f) => f.kind === 'place').map((f) => `${f.id}: ${f.technicalStat}`);
+  return found.filter((f) => f.kind === 'place');
 }
+const mailFindings = (ballots: number) => placeFindings(ballots).map((f) => `${f.id}: ${f.technicalStat}`);
 
 test('a county that chance could put above its peers is no finding, and the same rate with ten times the ballots is one', () => {
   assert.deepEqual(mailFindings(7_000), []);
   const [found, ...more] = mailFindings(70_000);
   assert.deepEqual(more, []);
   assert.match(found!, /^mail-17081-2024: 2,660 of 70,000 returned mail ballots \(3\.80%.*\. Adjusted for county size: 3\.79%, and at least 3\.66%\. Nine in ten similar counties are below 3\.46%$/);
+});
+
+test('a finding never rests on a number that we call unusual, and says so where its main reason does', () => {
+  const unusual = (question: string, number: number) => ({
+    Year: 2024, level: 'office', eavs_row_id: '2024|IL|40', State_Abbr: 'IL', question, number, lowest_other: 0, highest_other: 2, other_surveys: 6, reason: 'far_from_other_surveys', evidence: '',
+  });
+  for (const [question, number] of [['mail_rej_tot', 2660], ['mail_ret', 70_000]] as const) assert.deepEqual(placeFindings(70_000, [unusual(question, number)]), [], question);
+
+  const reasonsOf = (f: FindingDetail) => f.context.find((c) => c.id === 'reasons')!.plainSummary;
+  const [sound] = placeFindings(70_000);
+  assert.match(sound!.subtitle, /The most common reason the county gave: about 60 in every 100 rejected ballots arrived too late\.$/);
+  assert.match(sound!.action.body, /send it back early/);
+  assert.doesNotMatch(reasonsOf(sound!), /unusual/);
+  const [doubted] = placeFindings(70_000, [unusual('mail_rej_late', 1596)]);
+  assert.match(doubted!.subtitle, /We leave out the most common reason here, because a number behind it is unusual, not proven wrong\.$/);
+  assert.doesNotMatch(doubted!.action.body, /early|too late/);
+  assert.match(reasonsOf(doubted!), /That 1,596 arrived too late is unusual, not proven wrong: the county had 0 to 2 in 6 other surveys with a number\.$/);
 });

@@ -50,6 +50,8 @@ import {
 import { compareWithSimilar } from './peers.js';
 import { erratumAppliesTo } from './held-back.js';
 import type { MailReason } from './mail-reasons.js';
+import { countiesWithUnusual, type UnusualByOffice } from './unusual-numbers.js';
+import { UNUSUAL } from '../inconsistent.js';
 import { partialNote } from './missing.js';
 import {
   capitalize,
@@ -258,17 +260,21 @@ function topReasonSentence(c: CountyYearRecord): string {
   const reasons = mailReasons(c);
   const top = reasons[0];
   if (!top) return '';
+  if (top.unusual !== undefined) return `We leave out the most common reason here, because a number behind it is ${UNUSUAL.toLowerCase()}.`;
   if (top.specific) return `The most common reason the county gave: ${perHundred(top.share)} rejected ballots ${top.clause.replace(/ by the county$/, '')}.`;
-  const named = reasons.find((r) => r.specific);
+  const named = reasons.find((r) => r.specific && r.unusual === undefined);
   return (
     `${capitalize(perHundred(top.share))} rejected ballots ${top.clause}.` +
     (named ? ` The most common single reason: ${perHundred(named.share)} ${named.clause}.` : '')
   );
 }
 
+/** Advice doesn't rest on an unusual number either. */
+const usualReasons = (c: CountyYearRecord) => mailReasons(c).filter((r) => r.unusual === undefined);
+
 /** What a voter can do about the county's largest reason. */
 function mailTip(c: CountyYearRecord): string {
-  const top = mailReasons(c).find((r) => r.specific);
+  const top = usualReasons(c).find((r) => r.specific);
   if (top?.key === 'late') return 'send it back early, or return it in person';
   if (top?.key === 'no-document' || /\b(id|identification)\b/i.test(top?.key ?? '')) {
     return 'fill in every ID number and enclose every document the envelope asks for';
@@ -285,7 +291,7 @@ const LARGE_REASON = 0.25;
 
 /** Says to send the ballot early where many came too late, unless the first tip already does. */
 function lateTip(c: CountyYearRecord): string {
-  const reasons = mailReasons(c);
+  const reasons = usualReasons(c);
   const late = reasons.find((r) => r.key === 'late');
   if (!late || late.share < LARGE_REASON || reasons.find((r) => r.specific)?.key === 'late') return '';
   return ` Send it early: in ${c.year}, ${Math.round(late.share * 100)} in every 100 ballots rejected here arrived too late.`;
@@ -388,10 +394,13 @@ function mailRule(store: CoreStore): PlaceRule {
       }
       const reasons = mailReasons(c);
       if (reasons.length > 0) {
+        const listed = reasons.slice(0, REASONS_LISTED);
+        const doubted = listed.filter((r) => r.unusual !== undefined)
+          .map((r) => ` That ${num(r.count)} ${r.clause} is ${UNUSUAL.toLowerCase()}${r.unusual && `: the county had ${r.unusual}`}.`);
         notes.push({
           id: 'reasons',
           source: 'Reasons the county reported',
-          plainSummary: `Of the rejected ballots, ${joinWords(reasons.slice(0, REASONS_LISTED).map((r) => `${perHundredShort(r.share)} ${r.clause}`))}.`,
+          plainSummary: `Of the rejected ballots, ${joinWords(listed.map((r) => `${perHundredShort(r.share)} ${r.clause}`))}.${doubted.join('')}`,
           technicalDetail: `${reasons.map((r) => `${r.item ? `${r.item} ` : ''}${r.key.replace('own:', '')} ${r.count.toLocaleString('en-US')}`).join(', ')}, of ${c.mailRej?.toLocaleString('en-US')} rejected (C9a). EAVS ${SURVEY_ITEM_YEAR} question numbers.`,
         });
       }
@@ -700,8 +709,9 @@ function pollingRule(store: CoreStore): PlaceRule {
   };
 }
 
-function buildPlaceFindings(store: CoreStore, rule: PlaceRule): FindingDetail[] {
+function buildPlaceFindings(store: CoreStore, rule: PlaceRule, unusual: UnusualByOffice): FindingDetail[] {
   const year = store.latestYear;
+  const doubtful = countiesWithUnusual(store, unusual, rule.measure, year);
   const spec = MEASURE_SPECS[rule.measure]!;
   const question = pageOf(rule.questionSlug);
   const counties = (store.countiesByYear.get(year) ?? []).filter((c) => is50StateOrDc(store, c.stateAbbr));
@@ -722,6 +732,7 @@ function buildPlaceFindings(store: CoreStore, rule: PlaceRule): FindingDetail[] 
       const m = getMetricFromCounty(c, rule.measure);
       if (
         isMaterialPartialCounty(c) ||
+        doubtful.has(c.fips) ||
         m.value === null ||
         (m.denominator ?? 0) < rule.minBase ||
         (m.numerator ?? 0) < rule.minEvents ||
@@ -884,7 +895,7 @@ function buildPlaceFindings(store: CoreStore, rule: PlaceRule): FindingDetail[] 
 }
 
 /** Every finding, in the order they are listed. */
-export function buildFindings(store: CoreStore): FindingDetail[] {
-  const places = [mailRule(store), removalsRule(store), provisionalRule(store), pollingRule(store)].flatMap((rule) => buildPlaceFindings(store, rule));
+export function buildFindings(store: CoreStore, unusual: UnusualByOffice = new Map()): FindingDetail[] {
+  const places = [mailRule(store), removalsRule(store), provisionalRule(store), pollingRule(store)].flatMap((rule) => buildPlaceFindings(store, rule, unusual));
   return [...places, ...buildPatternFindings(store)].sort(byChecks);
 }
