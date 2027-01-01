@@ -1,28 +1,32 @@
+import { UNUSUAL } from '../inconsistent.js';
 import { auditabilityFor, auditabilityForFinding, byStateYear, indexAuditability, INVENTORY_COLUMNS, loadAuditabilityInputs, MART5_COLUMNS, MART5_OPTIONAL_COLUMNS } from './auditability.js';
 import { MART7_BASE_COLUMNS, MART7_FJC_OPTIONAL_COLUMNS } from './bench-context.js';
 import { buildStateReportingSummary } from './reporting.js';
-import { COUNT_WORDS, erratumAppliesTo, hasExcludedLocalAnswers, heldBackForCounty, heldBackForOffice, heldBackForTown, isOnPlacePages, listOf, officeCode, partialAnswersNote, reasonsFor, withRatesOfState, wrongCounts, wrongInState, type HeldBack, type HeldCount, type OfficialCounts } from './held-back.js';
+import { erratumAppliesTo, hasExcludedLocalAnswers, heldBackForCounty, heldBackForOffice, heldBackForTown, isOnPlacePages, officeCode, partialAnswersNote, reasonsFor, withRatesOfState, wrongCounts, wrongInState, type HeldBack, type HeldCount } from './held-back.js';
 import { extractRegistryMetrics, REGISTRY_COLUMNS, registryLocalContextFacts, registryPartialFeedWarning } from './registry-context.js';
-import { countMissingReason, earliestSameDayRegistrationRule, isNoRegistrationRule, partialNote, showCount, showMetric, shownTotals, whyMissing, workersWorkedOut } from './missing.js';
+import { activeOnlyNote, countMissingReason, earliestSameDayRegistrationRule, isNoRegistrationRule, partialNote, showCount, showMetric, shownTotals, workersWorkedOut } from './missing.js';
 import { allTableCorrectionSummaries } from './table-corrections-meta.js';
 import { commentsForInconsistent } from './office-comments.js';
 import { addUp, CHECK_COLUMNS, filedCounts, isChecked, isRateKey, kindOf, MIN_FULL_COVERAGE, noMetric, OFFICE_COLUMNS, officeRow, POLLING_PLACE_YEARS, RATES, readCounts, whyUnusable, type Count, type Metric, type Missing, type Office, type RateKey } from './offices.js';
 import { dataBehindCounty, dataBehindState, spreadLine } from './show-data.js';
 import { MIN_CASES } from './small-counties.js';
 import { loadReportingTrend, readReportingTrend } from './survey-series.js';
-import { MOST_VOTERS, partialShare, provisionalOutcomes, unsureMailRates, workersWithVoters } from './state-rate-math.js';
+import { MOST_VOTERS, officeCoverageSize, partialShare, provisionalOutcomes, unsureMailRates, workersWithVoters } from './state-rate-math.js';
 import { DENOMINATOR_BASES, turnoutKpis } from './turnout.js';
 import { dropBoxesCompared, dropBoxNote } from './drop-boxes.js';
-import { comparedFiles, describeFiled, loadMoreAnswers, otherAnswers, votesForPresident, type HeldBackNumbers, type OtherYears } from './compared.js';
+import { comparedFiles, describeFiled, loadMoreAnswers, otherAnswers, votesForPresident, type OtherYears } from './compared.js';
 import { exploreCsv, exploreData, resolveExploreTarget, type ExploreQueryParams } from './explore.js';
 import { comparedNumber, compareWithSimilar, compareWithState, compareWithStates, mailingEveryone, similarCounties } from './peers.js';
 import { boxesOfCounty, boxesOfState, boxesOfTown, COUNT_OF, label as countLabel, pagesOfOffices, unansweredCounts } from './changed-numbers.js';
-import { loadUnusual, measureUses, notInSummary, placesWithUnusual, tellUnusual, unusualInCounty, unusualInState, unusualInTown, type UnusualByOffice } from './unusual-numbers.js';
+import { countiesWithUnusual, loadUnusual, measureUses, notInSummary, ofOffice, placesWithUnusual, tellUnusual, unusualInCounty, unusualInState, unusualInTown, usesUnusualMeasure, type UnusualByOffice } from './unusual-numbers.js';
+import { addStateSensitiveUnusual, applyStateSensitivity, measureLine, selectFurthestCounties, stateUnusualSensitivity } from './place-measures.js';
+import { mailReasonsContradict } from './site-integrity.js';
+import { buildPostReleaseReviewsPayload, formatPostReleaseReviewsCsv } from './post-release-reviews.js';
 import { finishTown, giveBackUnmarked, matchCode } from './town-corrections.js';
 import { rulesNoLongerInForce } from './law-status.js';
 import { rulesOfState } from './state-rules.js';
 import { courtChangeEvent, oncePerLawsuit } from './lawsuits.js';
-import { loadMailReasonRows, mailReasonsByCounty } from './mail-reasons.js';
+import { loadMailReasonRows, partitionMailReasonsByCounty } from './mail-reasons.js';
 import {
   COUNTY_AND_BOARD_EAVS_STATES,
   MUNICIPALITY_AND_COUNTY_ADMIN_STATES,
@@ -41,7 +45,6 @@ import {
   sortEventsNewestFirst,
   toCsv,
   toTitleCaseCounty,
-  wilsonInterval,
 } from './analytics.js';
 import { countyPath, statePath, townPath } from '../places.js';
 import { CATALOG_LAYERS, type DdkCatalogState } from './catalog.js';
@@ -86,20 +89,19 @@ import {
   type CoreStore,
   type CountyMeta,
   type CountyYearRecord,
-  type MeasureSpec,
   type StateMeta,
   MIN_TOWN_BASE,
   wordsFor,
 } from './core-store.js';
 import { plainErratum, withBasis } from './errata-text.js';
 import { evidenceInBrief } from './erratum-parts.js';
-import { errorsOfCounty, errorsOfState, errorsOfTown } from './known-errors.js';
+import { activeErrata, errorsOfCounty, errorsOfState, errorsOfTown } from './known-errors.js';
 import { FINDING_RULES, findingsNote, isListed, PLACE_LIMITS } from './finding-rules.js';
 import { buildFindings } from './findings.js';
-import { answeredWords, areaOfStatewideReport, behindTurnout, defaultGridMeasure, measureOfCounties, perMany, stateSummary, summaryOf, tooFewToCompare } from './place-words.js';
+import { answeredWords, areaOfStatewideReport, behindTurnout, defaultGridMeasure, measureOfCounties, stateSummary, summaryOf } from './place-words.js';
 import { sayEveryoneMailed, sayWhoseWait, withArticle } from './place-notes.js';
-import { countOf, capitalize, fractionWords, joinWithLimit, joinWords, perHundredNextTo, perHundredShort, shareOf, yearSpan } from './narrative.js';
-import { buildQuestionDetail, buildQuestionOverviews } from './question-pages.js';
+import { countOf, fractionWords, joinWithLimit, joinWords, yearSpan } from './narrative.js';
+import { buildQuestionDetail, buildQuestionOverviews, questionTileMeasure } from './question-pages.js';
 import { buildDataLibrary, buildTableDetail, companionTablesFor, loadCompanionCoverage } from './data-library.js';
 import { allDistricts, buildDistrictDetail, districtsInCounty, districtsInState, newestCongress } from './districts.js';
 import { buildZipArea } from './zip-codes.js';
@@ -204,7 +206,7 @@ export const PARQUET_TABLE_COLUMNS = {
     'vcu_admin_grain',
     'is_multi_county_vcu',
   ],
-  timeseries: ['eavs_row_id', 'Year', 'State_Abbr', 'FIPSCode', 'Jurisdiction_Name', 'county_fips', ...Object.values(OFFICE_COLUMNS), ...Object.values(CHECK_COLUMNS)],
+  timeseries: ['eavs_row_id', 'Year', 'State_Abbr', 'FIPSCode', 'Jurisdiction_Name', 'county_fips', ...Object.values(OFFICE_COLUMNS), ...Object.values(CHECK_COLUMNS), 'regist_inctv'],
   'mart-1-turnout-residual-votes': [
     'Year',
     'State_Abbr',
@@ -545,7 +547,7 @@ export function readOffices(
     const sound = (count: Count) => (wrong.held.has(kindOf(count)) ? null : (counts[count] ?? null));
     const office: Office = {
       ...counts,
-      provisionalOutcomes: provisionalOutcomes(counts),
+      provisionalOutcomes: provisionalOutcomes({ ...counts, provisionalCast: sound('provisionalCast') }),
       dropBoxesCompared: dropBoxesCompared(counts, notApplicable),
       year,
       stateAbbr,
@@ -563,7 +565,7 @@ export function readOffices(
       rejected: new Set(unsureMailRates(year, stateAbbr, { sent: sound('mailSent'), returned: sound('mailReturned'), counted: sound('mailCounted'), rejected: sound('mailRejected'), voters: sound('mailVoters') })),
       notApplicable,
       notAvailable,
-      size: counts.registered ?? counts.ballots ?? 0,
+      size: officeCoverageSize({ registered: counts.registered, ballots: counts.ballots, held: wrong.held }),
     };
     // Offices without a code of their own have their county's in `code`, so those go by name.
     const id = `${stateAbbr}:${officeCode(r.FIPSCode, name)}`;
@@ -951,10 +953,15 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     rec.lifAllMail = boolVal(r.lif_all_mail_voting_flag);
   }
 
-  for (const [fips, { year, total, reasons }] of mailReasonsByCounty(inputs.mailReasonRows ?? [])) {
+  const { valid: validMailReasons, rejected: rejectedMailReasons } = partitionMailReasonsByCounty(inputs.mailReasonRows ?? []);
+  for (const [fips, { year, total, reasons }] of validMailReasons) {
     const rec = year === null ? undefined : countyYearMap.get(`${year}:${fips}`);
     // Rows that add up to another total are from a county the answer table corrected or put together differently.
     if (rec && rec.mailRej === total) rec.mailRejReasons = reasons;
+  }
+  for (const key of rejectedMailReasons) {
+    const rec = countyYearMap.get(key);
+    if (rec) rec.mailRejLate = rec.mailRejNoSig = rec.mailRejMismatch = rec.mailRejReasons = null;
   }
 
   for (const r of mart3) {
@@ -1171,6 +1178,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
       nonvotingRemovalRate: null,
       votersPerPollworker: pwFloor ? null : (cleanNumeric(r.eavs_voters_per_pollworker) || null),
       pollWorkers: cleanNumeric(r.eavs_pworker_tot),
+      provTot: cleanNumeric(r.eavs_prov_tot),
       provRej,
       provRejPer1k: null,
       reportingPct: vcuScore?.reportingPct ?? null,
@@ -1269,8 +1277,10 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     const rec = countyYearMap.get(key);
     if (rec) {
       for (const rate of Object.keys(RATES) as RateKey[]) rec.rates[rate] = addUp(inCounty, rate);
-      // The reasons are known for the whole county only, so those of an office whose counts contradict each other can't be left out.
-      if (inCounty.some((o) => o.rejected.has('mail_rejection_rate'))) rec.mailRejLate = rec.mailRejNoSig = rec.mailRejMismatch = rec.mailRejReasons = null;
+      // The reasons are known for the whole county only, so contradictory offices or reason>total filings are left out (B8).
+      if (inCounty.some((o) => o.rejected.has('mail_rejection_rate')) || rec.rates.mail_rejection_rate?.value == null || mailReasonsContradict(rec)) {
+        rec.mailRejLate = rec.mailRejNoSig = rec.mailRejMismatch = rec.mailRejReasons = null;
+      }
       if (
         rec.votersPerPollworker === null &&
         inCounty.length > 0 &&
@@ -1572,11 +1582,15 @@ export async function getFindingById(id: string): Promise<FindingDetail | null> 
 }
 
 export async function getQuestionDetail(slug: string): Promise<QuestionDetailResponse | null> {
-  return buildQuestionDetail(await getCoreStore(), slug);
+  const store = await getCoreStore();
+  const tileMeasure = questionTileMeasure(slug);
+  const unusualStates = tileMeasure ? await exploreUnusualSet(store, 'state', tileMeasure, store.latestYear) : undefined;
+  return buildQuestionDetail(store, slug, unusualStates);
 }
 
 export async function getTopicDetail(slug: string): Promise<TopicDetailResponse | null> {
-  return buildTopicDetail(await getCoreStore(), slug);
+  const store = await getCoreStore();
+  return buildTopicDetail(store, slug, (measureKey, year) => exploreUnusualSet(store, 'state', measureKey, year));
 }
 
 export async function getDataLibrary(): Promise<DataLibraryResponse> {
@@ -1647,7 +1661,7 @@ export async function getAllStatesSummary(yearParam?: number, measureParam?: str
     })
     .sort((a, b) => a.stateName.localeCompare(b.stateName));
 
-  const tileMap = buildStateTileMap(store, year, measureKey);
+  const tileMap = buildStateTileMap(store, year, measureKey, await exploreUnusualSet(store, 'state', measureKey, year));
 
   return {
     year,
@@ -1793,88 +1807,12 @@ function markedTowns(store: CoreStore, county: CountyYearRecord): InconsistentNu
 /** How many similar counties a county page names. */
 const SIMILAR_SHOWN = 9;
 
-const TYPICAL = { state: 'The typical state', county: 'The typical similar county', town: 'The typical office in the state' };
-
-/** Says one measure in a sentence and compares it with the typical place. */
-function describeMeasure(spec: MeasureSpec, value: number, cmp: PeerComparison, level: 'state' | 'county' | 'town'): string {
-  const say = (v: number, short = false): string => {
-    switch (spec.unit) {
-      case 'percent':
-        return short ? perHundredNextTo(v, value) : `${capitalize(shareOf(v, spec.nounPlural, cmp.peerMedian))} ${spec.said}`;
-      case 'score':
-        return short ? perHundredShort(v) : `${capitalize(shareOf(v, 'questions'))} answered`;
-      case 'per1k':
-        return short ? perMany(v) : `${capitalize(perMany(v))} for every 1,000 votes`;
-      case 'minutes':
-        return short ? `${Math.round(v)}` : `About ${Math.round(v)} minutes`;
-      case 'dollars':
-        return short ? formatMeasureValue(v, 'dollars') : `${formatMeasureValue(v, 'dollars')} a year for each voter`;
-      case 'per100k':
-        return short ? perMany(v) : `${capitalize(perMany(v))} for every 100,000 active voters`;
-      case 'points':
-        return short
-          ? formatMeasureValue(v, 'points')
-          : `Turnout was ${formatMeasureValue(Math.abs(v), 'points')} ${v >= 0 ? 'lower' : 'higher'} for people with disabilities`;
-      default:
-        return short ? Math.round(v).toLocaleString('en-US') : `${countOf(Math.round(v), 'voter')} for each ${spec.per ?? 'place'}`;
-    }
-  };
-  const typical = cmp.peerMedian === null ? '' : ` ${TYPICAL[level]}: ${say(cmp.peerMedian, true)}, from ${cmp.peerCount.toLocaleString('en-US')} with a number.`;
-  return `${say(value)}.${typical}`;
-}
-
-/** The inconsistent numbers that a rate would be worked out from, as "14,029 for ballots cast". */
-function filedBehind(key: string, held: HeldBackNumbers | null | undefined): string {
-  if (!held?.filed || !isRateKey(key)) return '';
-  return listOf(RATES[key].uses.flatMap((count) => (held.filed![count] === undefined || held.official?.[count as keyof OfficialCounts] !== undefined ? [] : [`${held.filed![count]!.toLocaleString('en-US')} for ${COUNT_WORDS[count]}`])));
-}
-
-/** One line of a place's list of measures: the number, how it compares, and why it is missing or partial. */
-function measureLine(
-  store: CoreStore,
-  key: string,
-  year: number,
-  metric: Metric,
-  cmp: PeerComparison,
-  level: keyof typeof TYPICAL,
-  place: string,
-  held?: HeldBackNumbers | null,
-  more = '',
-  extra: Partial<StateMeasureCompare> = {},
-): StateMeasureCompare {
-  const spec = wordsFor(key, [metric]);
-  const area = level === 'state' ? 'state' : 'county';
-  const coverageNote = partialNote(metric, place, area);
-  return {
-    key,
-    topicSlug: spec.topicSlug,
-    label: MEASURE_SPECS[key]!.label,
-    source: spec.source,
-    unit: spec.unit,
-    ...comparedNumber(key, year, metric, cmp),
-    peerP25: cmp.peerP25,
-    peerP75: cmp.peerP75,
-    formattedPeerMedian: cmp.peerMedian === null ? 'Too few to compare' : formatMeasureValue(cmp.peerMedian, spec.unit),
-    plainSentence:
-      metric.value === null
-        ? metric.missing === 'not_reported' && !getAvailableYearsForMeasure(store, key).includes(year)
-          ? `We have no number from any state for ${year}.`
-          : whyMissing(metric.missing ?? 'not_reported', key, year, place, metric.missing === 'incomplete' ? metric.filed?.toLocaleString('en-US') : filedBehind(key, held)).sentence
-        : [describeMeasure(spec, metric.value, cmp, level), coverageNote, more].filter(Boolean).join(' '),
-    wilsonCI: spec.unit === 'percent' ? wilsonInterval(metric.numerator, metric.denominator) : null,
-    partialCoverage: partialShare(metric, area),
-    coverageNote,
-    ...(level === 'county' && tooFewToCompare(key, spec.unit, metric)),
-    ...extra,
-  };
-}
-
 /** A state's number for one measure, next to those of the other states. Their turnout is of the same citizens as its own. */
 function stateLine(store: CoreStore, { abbr, name }: StateMeta, key: string, year: number, metric: Metric): StateMeasureCompare {
   const cmp = compareWithStates(store, abbr, year, key, metric.value, metricsByState(store, year, key, metric.denominatorBasis));
   const offices = store.officesByStateYear.get(`${year}:${abbr}`) ?? [];
   const more = key === 'turnout_rate' ? behindTurnout(metric, stateTotals(store, abbr, year).turnoutTotal) : key === 'dropboxes_per_100k' ? dropBoxNote(offices, 'state') : '';
-  return measureLine(store, key, year, metric, cmp, 'state', name, null, more, { spread: spreadLine(metric, key), data: dataBehindState(store, abbr, year, key, metric) });
+  return measureLine(store, key, year, metric, cmp, 'state', name, null, more, { spread: spreadLine(metric, key), data: dataBehindState(store, abbr, year, key, metric) }, offices);
 }
 
 /** A state's turnout on each basis that it has a number for. */
@@ -1951,24 +1889,38 @@ export async function getStateDetail(
 
   const totals = stateTotals(store, abbr, year);
   const turnout = ownStateMetric(store, abbr, year, 'turnout_rate');
-  const unusual = await unusualInState(store, abbr, st.name, year);
+  const [unusual, allUnusual] = await Promise.all([unusualInState(store, abbr, st.name, year), loadUnusual(year)]);
   const isAllMail = mailingEveryone(store, year).has(abbr);
-  const { measures, doubtful } = tellUnusual(measureKeys.map((mk) => {
+  const { measures: toldMeasures, doubtful, stoodOut } = tellUnusual(measureKeys.map((mk) => {
     const line = stateLine(store, st, mk, year, ownStateMetric(store, abbr, year, mk));
     return isAllMail && mk === 'mail_return_rate' && line.value !== null ? { ...line, plainSentence: sayEveryoneMailed(line) } : line;
   }), unusual.total);
+  const measures = toldMeasures.map((line) => {
+    const sensitivity = stateUnusualSensitivity(store, abbr, year, line.key, line, allUnusual);
+    if (!sensitivity?.flips) return line;
+    doubtful.add(line.key);
+    stoodOut.add(line.key);
+    return applyStateSensitivity(line, sensitivity);
+  });
 
-  // County grid for the chosen measure. Each county is compared with similar counties in every state.
+  // County grid for the chosen measure. Each county is compared with clean similar counties in every state.
   const stateErrata = store.errataByState.get(abbr) ?? [];
-  const gridRows = stateCounties.map((c) => ({ c, cmp: compareWithSimilar(store, c, measureKey) }));
-  const usesUnusual = await placesWithUnusual(store, 'county', measureKey, year);
+  const usesUnusual = countiesWithUnusual(store, allUnusual, measureKey, year);
+  const gridRows = stateCounties.map((c) => ({ c, cmp: compareWithSimilar(store, c, measureKey, usesUnusual) }));
   const countyGrid: CountyGridTile[] = gridRows.map(({ c, cmp }) => {
     const m = getMetricFromCounty(c, measureKey);
+    const base = comparedNumber(measureKey, year, m, cmp);
+    const tileUnusual = m.value !== null && usesUnusual.has(c.fips);
+    const qualified =
+      tileUnusual && (base.status === 'higher' || base.status === 'lower')
+        ? { status: 'no_comparison' as const, statusLabel: UNUSUAL }
+        : {};
     return {
       fips: c.fips,
       countyName: c.countyName,
-      ...comparedNumber(measureKey, year, m, cmp),
-      usesUnusual: m.value !== null && usesUnusual.has(c.fips),
+      ...base,
+      ...qualified,
+      usesUnusual: tileUnusual,
       registeredVoters: c.registTot,
       reportingPct: c.reportingPct,
       hasErrata:
@@ -1978,12 +1930,7 @@ export async function getStateDetail(
       coverageNote: partialNote(m, c.countyName, 'county'),
     };
   });
-  const furthestCounties = gridRows
-    .map((row, idx) => ({ tile: countyGrid[idx]!, distance: Math.abs(row.cmp.zScore ?? 0) }))
-    .filter((x) => x.tile.status === 'higher' || x.tile.status === 'lower')
-    .sort((a, b) => b.distance - a.distance)
-    .slice(0, 8)
-    .map((x) => x.tile);
+  const furthestCounties = selectFurthestCounties(gridRows, countyGrid);
 
   const countStatus = (status: PeerStatus) => countyGrid.filter((c) => c.status === status).length;
   const reportedCounties = countyGrid.length - countStatus('not_reported');
@@ -2047,11 +1994,21 @@ export async function getStateDetail(
   const governanceBanner = buildStateGovernanceBanner(st);
   const share = (raw: unknown) => cleanNumeric(raw, { maxRate: 1 });
   const answered = answeredWords(withArticle(st.name), reportingPct, share(sc?.not_available_of_applicable_share), share(sc?.blank_and_anomaly_of_applicable_share));
+  const mailMetric = ownStateMetric(store, abbr, year, 'mail_rejection_rate');
+  const mailCoverage =
+    mailMetric.value === null && (mailMetric.missing === 'few_counties' || mailMetric.missing === 'few_towns') && stateCounties.length > 0
+      ? {
+          reportingCounties: stateCounties.filter((c) => getMetricFromCounty(c, 'mail_rejection_rate').value !== null).length,
+          totalCounties: stateCounties.length,
+          voterCoverage: mailMetric.coverage,
+        }
+      : null;
   const summarySentence = isStatewideEavs
     ? `${st.name} reports to the federal survey as a whole, not area by area. ${answered}${year === store.waitYear && stateCounties.some((c) => c.waitMinutes !== null) ? ` For its areas we have only wait times, and for most of them only ${st.name}'s average.` : ''}`.trim()
-    : stateSummary(withArticle(st.name), year, measures, doubtful, notInSummary(measures, doubtful), {
+    : stateSummary(withArticle(st.name), year, measures, doubtful, notInSummary(measures, stoodOut), {
         answered,
         moreBallotsThanVoters: totals.turnoutTotal !== null && totals.registeredVoters !== null && totals.turnoutTotal > totals.registeredVoters,
+        mailCoverage,
       });
 
   return {
@@ -2188,28 +2145,39 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
   const offices = officesInCounty(store, rec.year, rec.stateAbbr, fips);
   const towns = store.vcuByCountyYear.get(`${rec.year}:${fips}`) ?? [];
   const partialAnswersExcluded = rec.countyRollupCompletenessTier === 'partial_intra_county' ? hasExcludedLocalAnswers(offices, towns) : undefined;
-  const unusual = await unusualInCounty(store, rec);
-  const { measures, doubtful } = tellUnusual(COUNTY_MEASURE_KEYS.map((mk) => {
+  const [unusual, allUnusual] = await Promise.all([unusualInCounty(store, rec), loadUnusual(rec.year)]);
+  const { measures, doubtful, stoodOut } = tellUnusual(COUNTY_MEASURE_KEYS.map((mk) => {
     const metric = getMetricFromCounty(rec, mk);
     const behind = { countyRollupCompletenessTier: rec.countyRollupCompletenessTier, partialAnswersExcluded, data: dataBehindCounty(store, rec, mk, metric) };
-    const line = measureLine(store, mk, rec.year, metric, compareWithSimilar(store, rec, mk), 'county', rec.countyName, rec.heldBack, mk === 'dropboxes_per_100k' ? dropBoxNote(offices, 'county') : '', behind);
+    const unusualPeers = countiesWithUnusual(store, allUnusual, mk, rec.year);
+    const line = measureLine(store, mk, rec.year, metric, compareWithSimilar(store, rec, mk, unusualPeers), 'county', rec.countyName, rec.heldBack, mk === 'dropboxes_per_100k' ? dropBoxNote(offices, 'county') : '', behind, offices);
     if (line.value === null && statewideEavsOnly) return { ...line, plainSentence: `${st?.name ?? rec.stateAbbr} reports this as a whole, not area by area.` };
     if (mk === 'mail_return_rate' && line.value !== null && rec.lifAllMail) return { ...line, plainSentence: sayEveryoneMailed(line, line.denominator !== null && line.denominator < MIN_TOWN_BASE) };
     if (mk === 'wait_minutes' && line.value !== null) return { ...line, ...sayWhoseWait(line, store.waitsByFips.get(fips), st?.name ?? rec.stateAbbr) };
     return line;
   }), unusual);
 
-  const history = (store.countyHistoryByFips.get(fips) ?? [])
-    .slice()
-    .sort((a, b) => a.year - b.year)
-    .map((h) => ({
+  const historyRecords = (store.countyHistoryByFips.get(fips) ?? []).slice().sort((a, b) => a.year - b.year);
+  const historyUnusualByYear = new Map(
+    await Promise.all(historyRecords.map(async (h) => [h.year, h.year === rec.year ? allUnusual : await loadUnusual(h.year)] as const)),
+  );
+  const history = historyRecords.map((h) => {
+    const hOffices = officesInCounty(store, h.year, h.stateAbbr, fips);
+    const hUnusual = historyUnusualByYear.get(h.year);
+    const unusualMeasures = hUnusual
+      ? COUNTY_MEASURE_KEYS.filter((mk) => hOffices.some((o) => usesUnusualMeasure(ofOffice(hUnusual, o), mk)))
+      : [];
+    return {
       year: h.year,
       mailRejectionRate: getMetricFromCounty(h, 'mail_rejection_rate').value,
       purgeRate: getMetricFromCounty(h, 'purge_rate').value,
       mailReturnRate: getMetricFromCounty(h, 'mail_return_rate').value,
-      shown: shownInCounty(h, officesInCounty(store, h.year, h.stateAbbr, fips)),
+      shown: shownInCounty(h, hOffices),
       turnoutTotal: h.turnoutTot,
-    }));
+      ...(activeOnlyNote(hOffices) !== null ? { activeOnly: true } : {}),
+      ...(unusualMeasures.length > 0 ? { unusualMeasures } : {}),
+    };
+  });
 
   const stateDetail = await recentStateDetail(store, rec.stateAbbr, rec.year);
   const matchingFeed = FEED_REGISTRY.feeds.find((f) => normalizeFips(f.county_fips_2022) === fips);
@@ -2319,7 +2287,7 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
       ? `We have no usable number on any of these measures for ${rec.countyName} in ${rec.year}.`
       : !compared
         ? `Too few areas like ${rec.countyName} have usable numbers for ${rec.year} to say what is typical.`
-        : summaryOf(here, rec.year, 'similar counties', measures, doubtful, notInSummary(measures, doubtful));
+        : summaryOf(here, rec.year, 'similar counties', measures, doubtful, notInSummary(measures, stoodOut));
 
   const boxes = await boxesOfCounty(store, rec, await inconsistentIn(
     store,
@@ -2486,9 +2454,10 @@ export async function getTownDetail(idParam: string, yearParam?: number): Promis
   const offices = store.vcuByStateYear.get(`${year}:${stateAbbr}`) ?? [];
   const canCompare = offices.length >= MIN_PEERS;
 
+  const townOffice = (v: VcuJurisdictionRow) => (store.officeOfTown.has(v) ? [store.officeOfTown.get(v)!] : []);
   const unusual = await unusualInTown(store, town);
-  const { measures, doubtful } = tellUnusual(TOWN_MEASURES.map((key) =>
-    measureLine(store, key, year, getMetricFromVcu(town, key), compareWithState(store, town, key), 'town', town.jurisdictionName, town.heldBack),
+  const { measures, doubtful, stoodOut } = tellUnusual(TOWN_MEASURES.map((key) =>
+    measureLine(store, key, year, getMetricFromVcu(town, key), compareWithState(store, town, key), 'town', town.jurisdictionName, town.heldBack, '', {}, townOffice(town)),
   ), unusual);
 
   const countyFips = town.countyFips ?? town.primaryCountyFips ?? null;
@@ -2497,9 +2466,7 @@ export async function getTownDetail(idParam: string, yearParam?: number): Promis
       ? `We have no usable rates for ${name} in ${year}.${years.length === 1 ? ` It is the only election we have for ${name} as a whole.` : ''}`
       : !canCompare
         ? `${name} reports to the federal survey on its own, apart from its county. Too few other places in ${stateName} do that to compare it with them.`
-        : summaryOf(name, year, `other ${stateName} offices`, measures, doubtful, notInSummary(measures, doubtful));
-
-  const townOffice = (v: VcuJurisdictionRow) => (store.officeOfTown.has(v) ? [store.officeOfTown.get(v)!] : []);
+        : summaryOf(name, year, `other ${stateName} offices`, measures, doubtful, notInSummary(measures, stoodOut));
   return {
     id: town.canonicalGeoId,
     name,
@@ -2554,17 +2521,41 @@ export async function getStateVcus(
   return getVcuList({ state: abbr, county: countyParam, year: yearParam });
 }
 
+async function exploreUnusualSet(
+  store: CoreStore,
+  level: 'county' | 'state' | 'town',
+  measureKey: string,
+  year: number,
+): Promise<Set<string>> {
+  const unusual = await placesWithUnusual(store, level, measureKey, year);
+  if (level === 'state' && isRateKey(measureKey)) addStateSensitiveUnusual(store, measureKey, year, await loadUnusual(year), unusual);
+  return unusual;
+}
+
 export async function getExploreData(params: ExploreQueryParams): Promise<ExploreResponse> {
   const store = await getCoreStore();
-  const data = exploreData(store, params);
-  const unusual = await placesWithUnusual(store, data.level, data.measureKey, data.year);
-  return { ...data, rows: data.rows.map((r) => (r.value !== null && unusual.has(r.id) ? { ...r, usesUnusual: true } : r)) };
+  const { level, measureKey, year } = resolveExploreTarget(store, params);
+  const unusual = await exploreUnusualSet(store, level, measureKey, year);
+  const stateUnusual = level === 'state' ? unusual : await exploreUnusualSet(store, 'state', measureKey, year);
+  return exploreData(store, params, unusual, stateUnusual);
 }
 
 export async function exportExploreCsv(params: ExploreQueryParams): Promise<{ filename: string; csv: string }> {
   const store = await getCoreStore();
   const { level, measureKey, year } = resolveExploreTarget(store, params);
-  return exploreCsv(store, params, await placesWithUnusual(store, level, measureKey, year));
+  return exploreCsv(store, params, await exploreUnusualSet(store, level, measureKey, year));
+}
+
+export async function getPostReleaseReviews() {
+  return buildPostReleaseReviewsPayload();
+}
+
+export async function exportPostReleaseReviewsCsv(): Promise<{ filename: string; csv: string }> {
+  const payload = await buildPostReleaseReviewsPayload();
+  return {
+    filename: `data-and-democracy_post-release-reviews_${payload.updatedDate}.csv`,
+    csv: formatPostReleaseReviewsCsv(payload.rows),
+  };
 }
 
 /**
@@ -2694,7 +2685,8 @@ export async function getMethodPayload() {
     })),
     checkTest: loadCheckTests().at(-1) ?? null,
     stateFiles: loadStateFiles().at(-1) ?? null,
-    errata: store.errataRows.map((e) => ({ ...e, evidence_summary: withBasis(plainErratum(evidenceInBrief(e.evidence_summary ?? '') || e.pipeline_handling || ''), e) })),
+    postReleaseReviews: await buildPostReleaseReviewsPayload(),
+    errata: activeErrata(store.errataRows).map((e) => ({ ...e, evidence_summary: withBasis(plainErratum(evidenceInBrief(e.evidence_summary ?? '') || e.pipeline_handling || ''), e) })),
     tableCorrections: allTableCorrectionSummaries(store.catalog.datasets),
     ericTimeline: store.ericTimeline,
     measures: Object.values(MEASURE_SPECS),

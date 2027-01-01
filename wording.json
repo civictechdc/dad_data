@@ -379,6 +379,45 @@
       "eric"
     ]
   },
+  "ers_county_typology_2025": {
+    "title": "County economy and policy labels, 2025",
+    "description": "The Agriculture Department's 2025 economic and policy labels for each county, listed one label per row across farming, mining, manufacturing, government, recreation, education, employment, housing, population loss, retirement and lasting poverty.",
+    "row_meaning": "One county and one economic or policy label.",
+    "limitations": [
+      "Connecticut is listed twice, under its eight old counties and its nine planning regions. Filter to one list before you count.",
+      "Missing values stay empty alongside the original code. County poverty labels cannot show how far voters travel for food. The Supplemental Nutrition Assistance Program (SNAP)–authorized Retailer Access Map (SRAM) measures food access by census tract.",
+      "Covers the 50 states and D.C. only, not U.S. territories."
+    ],
+    "publishers": [
+      "usda_typology"
+    ]
+  },
+  "ers_far_2020_zip": {
+    "title": "How remote each ZIP code is from cities and towns",
+    "description": "The Agriculture Department's 2020 Frontier and Remote area codes by ZIP code. Four levels measure how long residents must travel by road or ferry to reach cities and towns of different sizes.",
+    "row_meaning": "One ZIP code area.",
+    "limitations": [
+      "Covers the 50 states and D.C. only, not U.S. territories.",
+      "Commercial ZIP code areas do not match Census ZIP code areas one-to-one and include synthetic 000xx placeholder codes for forests, wildlife refuges and unpopulated land that are not Postal Service delivery ZIP codes.",
+      "Two ZIP codes with no population grid points inside their borders have empty area and density values. ZIP areas omit point-only PO Box and General Delivery ZIPs. Matching voters by mailing ZIP can miss people in Indian Country and frontier communities."
+    ],
+    "publishers": [
+      "usda_far"
+    ]
+  },
+  "ers_ruca_2020_zip": {
+    "title": "How urban or rural each ZIP code is, by commuting",
+    "description": "The Agriculture Department's 2020 rural-urban commuting codes by ZIP code. They sort ZIP codes from 1 for a major metro core to 10 for a rural area, using population density and daily commuting flows.",
+    "row_meaning": "One ZIP code.",
+    "limitations": [
+      "This list includes post office points. Area-only matches omit point-only PO Box and General Delivery ZIPs and can miss voters in Indian Country and frontier communities. A post office location does not locate a voter’s home. Neither ZIP nor census tract commuting codes establish rural eligibility under the Health Resources and Services Administration’s Federal Office of Rural Health Policy (HRSA FORHP) or Medicare.",
+      "Commercial ZIP code areas do not match Census ZIP code areas one-to-one and include synthetic 000xx placeholder codes for forests, wildlife refuges and unpopulated land that are not Postal Service delivery ZIP codes.",
+      "The 2020 edition uses 2017–21 commuting patterns and June 2024 ZIP codes. In the territories, it uses urbanization alone."
+    ],
+    "publishers": [
+      "usda_ruca"
+    ]
+  },
   "federal_election_authority_anchors": {
     "title": "Federal election laws, agencies and survey approvals",
     "description": "Reference list linking election datasets here to verified federal laws, regulations, agencies and Paperwork Reduction Act survey approval numbers.",
@@ -1276,6 +1315,7 @@
       "The government's file has a few comments next to another office's name. Here they stand next to the office that wrote them, and the table of moved words (survey_changed_words) lists them.",
       "States often gave all their offices the same comment. offices_with_same_comment says how many have it.",
       "Comments that say nothing, such as \"N/A\", \"none\" or a single number, are left out, and so are phone numbers and e-mail addresses. The surveys of 2004 to 2008 have no comments in this form.",
+      "Which voters an office said it counts as registered (question A2 of 2010 to 2016) doesn't always fit its numbers. In 2014 all 67 counties of Florida said active voters only, but their totals include inactive ones.",
       "A comment belongs to a group of questions, not to one number. So a marked number in the same row isn't always the one that the comment explains."
     ],
     "publishers": [
@@ -1296,9 +1336,9 @@
   "survey_unusual_numbers": {
     "limitations": [
       "A number here isn't a mistake that we found. It can be real, for example after a new law or a one-time cleanup of the voter list. We didn't ask the offices.",
-      "The list isn't complete. It leaves out offices with fewer than five other surveys to compare with, small numbers, and questions about \"other\" kinds.",
+      "The list isn't complete. Most comparisons leave out offices with fewer than five other surveys, small numbers, and questions about \"other\" kinds.",
       "Where several offices of a state are far from their other surveys in the same year, none of them is here for that question, because the state probably did something else that year.",
-      "Numbers that we mark as inconsistent (survey_inconsistent_numbers) or read as no answer (survey_unanswered_numbers) aren't here. Neither are numbers that another answer of the same office contradicts, such as fewer mail ballots sent back than counted. We read some of those one by one. Where we couldn't tell which answer is wrong, the number is here with what we compared.",
+      "Numbers that we mark as inconsistent (survey_inconsistent_numbers) or read as no answer (survey_unanswered_numbers) aren't here. Some numbers here don't fit another answer of the same office, or its list of voters doesn't add up. Then one of its answers is off, but we can't prove which one. Each has what we compared.",
       "The signal, comparison, and evidence-grade columns show what each row was compared against; one-by-one review entries do not separate human from automated checks."
     ],
     "publishers": [

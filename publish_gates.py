@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import datetime
 import hashlib
 import json
+import os
 from pathlib import Path
+import re
+import stat
 from typing import Any
 
 import pyarrow as pa
@@ -17,6 +21,83 @@ from tools.r2_silver_intake.r2_silver_intake.k11_strata import check_grouped_dis
 SURVEY_FILE_TABLE = "survey_filed"
 # The survey tables to publish. `ddk run` makes all of them from the government's file.
 SURVEY_TABLES = ("timeseries", "eavs_geo_bridge", "survey_changed_values", "survey_changed_words")
+# `publish.py` leaves the first beside a rehearsed release. `test:release` copies it to the second once the tests pass.
+REHEARSED, TESTED = "rehearsed.json", "tested.json"
+_DEFAULT_POINTER_KEY = "ddk-catalogs/eavs-clc/current.json"
+_HEX64_RE = re.compile(r"\A[0-9a-f]{64}\Z")
+_UTC_ISO_RE = re.compile(r"\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\Z")
+_RELEASE_NOTE_KEYS = frozenset({"release_id", "observed_at", "prior_release_id"})
+
+
+def _read_rehearsal_file(rehearsal: Path, root: Path, rel: Path) -> str:
+    if rel.is_absolute() or ".." in rel.parts or not rel.parts:
+        raise ValueError(f"invalid rehearsal path: {rel}")
+    current = rehearsal
+    for part in rel.parts:
+        current = current / part
+        if current.is_symlink():
+            raise ValueError(f"symlink not allowed: {current}")
+    resolved = current.resolve(strict=True)
+    if not resolved.is_relative_to(root) or resolved == root:
+        raise ValueError(f"path escapes rehearsal directory: {current}")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    fd = os.open(resolved, flags)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError(f"not a regular file: {current}")
+        fh = os.fdopen(fd, "r", encoding="utf-8")
+        fd = -1
+        with fh:
+            return fh.read()
+    finally:
+        if fd >= 0:
+            os.close(fd)
+
+
+def _validate_release_note(note: Any) -> dict[str, str]:
+    if not isinstance(note, dict) or set(note.keys()) != _RELEASE_NOTE_KEYS:
+        raise ValueError("release note must contain release_id, observed_at, and prior_release_id")
+    release_id = note["release_id"]
+    observed_at = note["observed_at"]
+    prior_release_id = note["prior_release_id"]
+    if not isinstance(release_id, str) or not _HEX64_RE.fullmatch(release_id):
+        raise ValueError("invalid release_id")
+    if not isinstance(observed_at, str) or not _UTC_ISO_RE.fullmatch(observed_at):
+        raise ValueError("invalid observed_at")
+    datetime.fromisoformat(observed_at)
+    if not isinstance(prior_release_id, str) or not _HEX64_RE.fullmatch(prior_release_id):
+        raise ValueError("invalid prior_release_id")
+    return {
+        "release_id": release_id,
+        "observed_at": observed_at,
+        "prior_release_id": prior_release_id,
+    }
+
+
+def tested_release(rehearsal: Path, *, pointer_key: str = _DEFAULT_POINTER_KEY) -> dict[str, str]:
+    """The number, time, and prior release of the rehearsed release that the website's tests passed on."""
+    try:
+        rehearsal_stat = os.lstat(rehearsal)
+        if stat.S_ISLNK(rehearsal_stat.st_mode) or not stat.S_ISDIR(rehearsal_stat.st_mode):
+            raise ValueError("rehearsal path must be a non-symlink directory")
+        root = rehearsal.resolve(strict=True)
+        tested = _validate_release_note(
+            json.loads(_read_rehearsal_file(rehearsal, root, Path(TESTED)))
+        )
+        rehearsed = _validate_release_note(
+            json.loads(_read_rehearsal_file(rehearsal, root, Path(REHEARSED)))
+        )
+        if tested != rehearsed:
+            raise ValueError("tested.json does not match rehearsed.json")
+        pointer = json.loads(_read_rehearsal_file(rehearsal, root, Path(pointer_key)))
+        if not isinstance(pointer, dict) or pointer.get("release_id") != tested["release_id"]:
+            raise ValueError("current.json release_id does not match tested.json")
+        return tested
+    except (OSError, ValueError, KeyError, TypeError, UnicodeDecodeError, RecursionError):
+        raise SystemExit(
+            f"Nothing was published. The website's tests haven't passed on the release in {rehearsal}. "
+            "Run publish.py, then npm --prefix site run test:release."
+        ) from None
 
 
 def check_mail_disparities(

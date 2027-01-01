@@ -11,10 +11,37 @@ spreads AS (
     greatest(median(abs(to_usual)), CASE WHEN question IN ('remov_death', 'regist_tot', 'turnout_tot') THEN 0.10 ELSE 0.25 END) AS spread
   FROM numbers GROUP BY question, "State_Abbr"
 ),
+deaths_bridged AS (
+  SELECT CASE county_fips
+           WHEN '46113' THEN '46102'
+           WHEN '02270' THEN '02158'
+           WHEN '51515' THEN '51019'
+           ELSE county_fips
+         END AS county_fips,
+         "Year",
+         sum(deaths) AS deaths
+  FROM county_deaths
+  GROUP BY 1, 2
+),
 died AS (
-  SELECT county_fips, "Year", 2 * deaths AS deaths_2yr FROM county_deaths
+  SELECT cur.county_fips, cur."Year",
+    cur.deaths + coalesce(prev.deaths, cur.deaths) AS deaths_2yr
+  FROM deaths_bridged cur
+  LEFT JOIN deaths_bridged prev
+    ON prev.county_fips = cur.county_fips AND prev."Year" = cur."Year" - 1
+  WHERE cur."Year" % 2 = 0
   UNION ALL
-  SELECT county_fips, 2010, sum(deaths) AS deaths_2yr FROM county_deaths WHERE "Year" IN (2008, 2012) GROUP BY county_fips HAVING count(*) = 2
+  SELECT county_fips, 2010 AS "Year",
+    CASE WHEN count(*) FILTER (WHERE "Year" IN (2009, 2011)) = 2
+         THEN sum(deaths) FILTER (WHERE "Year" IN (2009, 2011))
+         WHEN count(*) FILTER (WHERE "Year" IN (2008, 2012)) = 2
+         THEN sum(deaths) FILTER (WHERE "Year" IN (2008, 2012))
+    END AS deaths_2yr
+  FROM deaths_bridged
+  WHERE "Year" IN (2008, 2009, 2011, 2012)
+  GROUP BY county_fips
+  HAVING count(*) FILTER (WHERE "Year" IN (2009, 2011)) = 2
+      OR count(*) FILTER (WHERE "Year" IN (2008, 2012)) = 2
 ),
 single_counties AS (
   SELECT code.eavs_row_id, CAST(split_part(code.eavs_row_id, '|', 1) AS BIGINT) AS "Year", code.county_fips_2022

@@ -31,7 +31,7 @@ WITH died AS (
 ), deaths AS (
   -- `jurisdictions` holds no number that the office's other reasons for removals contradict.
   SELECT j.eavs_row_id, 'remov_death' AS question, j."Year", j."State_Abbr", j.place_id, j.place_name, j.remov_death AS number,
-         'The office took ' || with_commas(j.remov_death) || ' voters off its list because they died. In the two years before, about '
+         'The office took ' || with_commas(j.remov_death) || CASE WHEN j.remov_death = 1 THEN ' voter off its list because they died.' ELSE ' voters off its list because they died.' END || ' In the two years before, about '
            || with_commas(CAST(died.people AS BIGINT)) || ' people died '
            || CASE WHEN counties.is_only_office THEN 'there' ELSE 'in the whole county' END || ', by the Census Bureau''s estimates.'
            || CASE WHEN j.remov_death > 2 * died.people + 20 AND pd.people >= 100 AND j.prior_remov_death IS NOT NULL AND j.prior_remov_death < 0.4 * pd.people
@@ -165,6 +165,8 @@ WITH died AS (
   SELECT *, 'far_from_state_count' FROM state_counts
   UNION ALL
   SELECT *, 'active_voters_near_ballots' FROM few_active_voters
+  UNION ALL
+  SELECT *, 'contradicted_by_own_answers' FROM lists_not_adding_up
 ), by_rule AS (
   SELECT coalesce(d.eavs_row_id, f.eavs_row_id) AS eavs_row_id, coalesce(d.question, f.question) AS question, coalesce(d."Year", f."Year") AS "Year",
          coalesce(d."State_Abbr", f."State_Abbr") AS "State_Abbr", coalesce(d.place_id, f.place_id) AS place_id, coalesce(d.place_name, f.place_name) AS place_name,

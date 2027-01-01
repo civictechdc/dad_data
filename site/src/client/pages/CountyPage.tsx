@@ -7,6 +7,7 @@ import { api, type ZipLookup } from '../api';
 import { SHOW_LIVE_WAIT_TIMES } from '../../server/topics';
 import type { CountyDetailResponse } from '../../server/types';
 import { ChangedBox, Count, InconsistentBox, isUnusual, UnusualBox } from '../components/Inconsistent';
+import { ActiveOnly, ActiveOnlyYears } from '../components/ActiveOnly';
 import { ApiLink } from '../components/ApiLink';
 import {
   ErrorState,
@@ -164,6 +165,7 @@ export function CountyPage({ initialData = null }: { initialData?: CountyDetailR
               <div className="font-serif text-[26px] font-semibold mt-1">
                 <Count unusual={isUnusual(data.unusual, 'Registered voters')}>{data.shown.registered}</Count>
               </div>
+              <ActiveOnly note={data.shown.activeOnly} />
             </div>
             <div className="dd-card p-4">
               <div className="eyebrow">Ballots cast</div>
@@ -185,7 +187,7 @@ export function CountyPage({ initialData = null }: { initialData?: CountyDetailR
             </div>
           </div>
 
-          {data.inconsistent && <InconsistentBox data={data.inconsistent} year={data.year} />}
+          {data.inconsistent && <InconsistentBox data={data.inconsistent} year={data.year} stateName={data.stateName} />}
           {data.changed && <ChangedBox data={data.changed} year={data.year} />}
 
           {data.crossingCity && (
@@ -281,7 +283,7 @@ export function CountyPage({ initialData = null }: { initialData?: CountyDetailR
           )}
         </section>
 
-        {data.unusual && <UnusualBox data={data.unusual} year={data.year} />}
+        {data.unusual && <UnusualBox data={data.unusual} year={data.year} stateName={data.stateName} />}
 
         <AuditabilityBackdrop data={data.auditability} year={data.year} />
 
@@ -446,6 +448,16 @@ export function CountyPage({ initialData = null }: { initialData?: CountyDetailR
                       <Link to={`?year=${h.year}${zip ? `&zip=${zip}` : ''}`} className="text-[var(--blue)] hover:underline">
                         {h.year}
                       </Link>
+                      {(h.activeOnly || h.shown.activeOnly) && (
+                        <span className="block text-[12px] font-normal text-[var(--ink-muted)]">
+                          active voters only
+                        </span>
+                      )}
+                      {h.unusualMeasures && h.unusualMeasures.length > 0 && (
+                        <span className="block text-[12px] font-normal text-[var(--ink-soft)]">
+                          unusual count noted
+                        </span>
+                      )}
                     </td>
                     <td className="font-mono-data">
                       <Count>{h.shown.ballots}</Count>
@@ -464,6 +476,7 @@ export function CountyPage({ initialData = null }: { initialData?: CountyDetailR
               </SortableTable>
             </div>
           )}
+          <ActiveOnlyYears history={data.history} />
         </section>
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">

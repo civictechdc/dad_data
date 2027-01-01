@@ -14,6 +14,7 @@ export const MISSING_LABEL: Record<Missing, string> = {
   not_applicable: EAVS_SENTINEL_LABELS.not_applicable,
   mostly_not_applicable: 'Does not apply in most places',
   not_available: EAVS_SENTINEL_LABELS.not_available,
+  not_asked: EAVS_SENTINEL_LABELS.not_asked,
   inconsistent: INCONSISTENT,
   worked_out: 'Seems calculated',
   mismatch: "Doesn't add up",
@@ -32,6 +33,8 @@ export const MISSING_LABEL: Record<Missing, string> = {
 const NONE_OF: Record<string, string> = {
   mail_rejection_rate: 'no mail ballots sent back',
   mail_return_rate: 'no mail ballots sent out',
+  purge_rate: 'no registered voters',
+  turnout_of_registered: 'no registered voters',
   provisional_share_rejected: 'no provisional ballots',
   uocava_return_rate: 'no ballots sent out to military and overseas voters',
   uocava_rejection_rate: 'no ballots sent back by military and overseas voters',
@@ -78,6 +81,11 @@ export function whyMissing(missing: Missing, key: string, year: number, place: s
         label,
         sentence: `${place} marked this as “not available” in the ${year} federal survey. That is not the same as zero.`,
       };
+    case 'not_asked':
+      return {
+        label,
+        sentence: `The ${year} federal survey did not ask this question (coded “not asked”). That is not the same as zero, or as no answer.`,
+      };
     case 'inconsistent':
       return {
         label,
@@ -88,7 +96,10 @@ export function whyMissing(missing: Missing, key: string, year: number, place: s
     case 'worked_out':
       return { label, sentence: `${workersWorkedOut(year)} So there is no rate to show.` };
     case 'mismatch':
-      return { label, sentence: `${place} reported this for ${year}, but the numbers don't add up, so we don't show a rate.` };
+      return {
+        label,
+        sentence: filed || `${place} reported this for ${year}, but the numbers don't add up, so we don't show a rate.`,
+      };
     case 'none_to_count':
       return { label, sentence: `${place} reported ${NONE_OF[key] ?? 'none'} for ${year}, so there is no rate to show.` };
     case 'incomplete':
@@ -130,6 +141,7 @@ export function showCount(count: number | null, filed?: number, missing: Missing
 /** Why a count is missing across all offices in a place, or undefined when blank, mixed, or present. */
 export function countMissingReason(offices: readonly Office[], count: Count): Missing | undefined {
   if (offices.length === 0) return undefined;
+  if (offices.every((o) => o[count] == null && o.notAsked?.has(count))) return 'not_asked';
   if (offices.every((o) => o[count] == null && o.notApplicable?.has(count))) return 'not_applicable';
   if (offices.every((o) => o[count] == null && o.notAvailable?.has(count))) return 'not_available';
   return undefined;
@@ -170,15 +182,35 @@ export function isNoRegistrationRule(
   return earliestRule?.value === 'no_registration' && year < earliestRule.year;
 }
 
+/** From this share of a place's registered voters on, a page says that its inactive voters are left out. */
+const MIN_LEFT_OUT = 0.01;
+
+/**
+ * Said where offices gave their active voters as all of their registered voters, and counted the inactive ones apart. From 2010
+ * to 2016 the survey asked which of the two an office does (question A2), so a list can look far larger from one election to the next.
+ */
+export function activeOnlyNote(offices: readonly Office[]): string | null {
+  const counted = offices.filter((o) => (o.registered ?? 0) > 0 && !o.held.has('registered'));
+  const activeOnly = counted.filter(
+    (o) => !o.held.has('active') && !o.inactiveHeld && o.registered === o.active && (o.inactive ?? 0) > 0,
+  );
+  const add = (of: readonly Office[], count: 'inactive' | 'registered') => of.reduce((sum, o) => sum + (o[count] ?? 0), 0);
+  if (!activeOnly.length || add(activeOnly, 'inactive') < MIN_LEFT_OUT * add(counted, 'registered')) return null;
+  const where = activeOnly.length === counted.length ? '' : ` at ${activeOnly.length} of ${counted.length} offices`;
+  return `Active voters only${where}. Inactive voters, who can still vote, were counted apart, so shares of registered voters come out higher.`;
+}
+
 /** The totals as tables write them, preserving sentinel reasons when every office agrees. */
 export function shownTotals(
   registered: number | null,
   ballots: number | null,
   held: Pick<HeldBack, 'filed'> | null,
   offices: readonly Office[] = [],
-): { registered: string; ballots: string } {
+): { registered: string; activeOnly?: string; ballots: string } {
+  const activeOnly = registered === null ? null : activeOnlyNote(offices);
   return {
     registered: showCount(registered, held?.filed?.registered, countMissingReason(offices, 'registered')),
+    ...(activeOnly && { activeOnly }),
     ballots: showCount(ballots, held?.filed?.ballots, countMissingReason(offices, 'ballots')),
   };
 }

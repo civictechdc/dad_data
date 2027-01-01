@@ -1,0 +1,38 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:ers_ruca_2020_zip",
+  "version": "1.0.0",
+  "name": "Rural-urban commuting area codes by ZIP code, 2020",
+  "status": "active",
+  "description": {
+    "purpose": "Classifies U.S. ZIP codes by population density, urbanization, and daily commuting ties, from 1 for a metropolitan core to 10 for a rural area.",
+    "limitations": "Covers 41,146 ZIP codes across the 50 states, D.C., and five territories, including both geographic ZIP code areas and post office or large-volume customer codes. Commercial ZIP code boundaries do not match Census ZIP code tabulation areas one-to-one and include synthetic 000xx placeholder codes for remote forests, refuges, and unpopulated land that are not USPS delivery ZIP codes. The 2020 edition uses June 2024 ZIPs and 2017–21 American Community Survey commutes. Territory codes use urbanization alone. Area-only matches omit point-only PO Box and General Delivery ZIPs and can miss voters in Indian Country and frontier communities. A post office location does not locate a voter’s home. Neither ZIP nor census tract commuting codes establish rural eligibility under the Health Resources and Services Administration’s Federal Office of Rural Health Policy (HRSA FORHP) or Medicare."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.ers.usda.gov/data-products/rural-urban-commuting-area-codes"}],
+  "servers": [
+    {"server": "csv", "type": "api", "location": "https://www.ers.usda.gov/media/5444/2020-rural-urban-commuting-area-codes-zip-codes.csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv"}}]}
+  ],
+  "schema": [
+    {
+      "id": "ers_ruca_2020_zip",
+      "name": "ers_ruca_2020_zip",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
+      "quality": [
+        {"id": "every_zip", "description": "The 2020 ZIP code file covers 41,146 ZIP codes.", "type": "library", "metric": "rowCount", "mustBe": 41146},
+        {"id": "secondary_matches_primary", "description": "Every secondary commuting code belongs to its row's primary commuting group.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT zip5, primary_ruca, secondary_ruca FROM ${object} WHERE CAST(floor(secondary_ruca) AS BIGINT) <> primary_ruca) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}
+      ],
+      "properties": [
+        {"name": "zip5", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{5}$"}, "physicalType": "Utf8", "description": "The five-digit ZIP code, with leading zeros kept.", "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "CASE WHEN length(raw.zipcode) <= 5 THEN lpad(raw.zipcode, 5, '0') ELSE raw.zipcode END"},
+        {"name": "state_abbr", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[A-Z]{2}$"}, "physicalType": "Utf8", "description": "The two-letter postal code of the state or territory.", "required": true, "transformLogic": "raw.state"},
+        {"name": "zip_code_type", "logicalType": "string", "physicalType": "Utf8", "description": "Whether the ZIP code covers a geographic area or only a post office or large-volume customer.", "required": true, "transformLogic": "raw.zipcodetype"},
+        {"name": "post_office_name", "logicalType": "string", "physicalType": "Utf8", "description": "The post office or area name listed for the ZIP code.", "required": true, "transformLogic": "raw.poname"},
+        {"name": "primary_ruca", "logicalType": "integer", "logicalTypeOptions": {"minimum": 1, "maximum": 10}, "physicalType": "Int64", "description": "The primary rural-urban commuting code, from 1 for a metropolitan core to 10 for a rural area.", "required": true, "transformLogic": "whole(raw.primaryruca)"},
+        {"name": "secondary_ruca", "logicalType": "number", "logicalTypeOptions": {"minimum": 1, "maximum": 10.9}, "physicalType": "Float64", "description": "The secondary rural-urban commuting code, adding finer commuting ties such as 1.1 or 10.3.", "required": true, "transformLogic": "number(raw.secondaryruca)"},
+        {"name": "is_metro_ruca", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when the ZIP code is in a metropolitan area, with a primary code of 1 to 3.", "required": true, "transformLogic": "whole(raw.primaryruca) <= 3"}
+      ]
+    }
+  ]
+}

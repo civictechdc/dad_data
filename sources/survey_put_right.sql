@@ -49,7 +49,7 @@ WITH moved AS (
   UNION ALL
   SELECT line, question, right_sum, NULL, 'added_up_again', 2 FROM mixed
   UNION ALL
-  SELECT line, question, CASE WHEN now = 0 THEN NULL ELSE 0 END, NULL, 'zero_2006', 3 FROM swapped WHERE now = 0 OR (filed_zero AND coalesce(now, -1) < 0)
+  SELECT line, question, CASE WHEN now = 0 THEN NULL ELSE 0 END, NULL, 'zero_2006', 3 FROM swapped WHERE now = 0 OR (filed_zero AND now IS NULL)
 ), last AS (
   SELECT *, row_number() OVER (PARTITION BY line, question ORDER BY step DESC) AS nth FROM steps
 )

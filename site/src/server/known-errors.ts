@@ -33,6 +33,18 @@ const placesInclude = (places: string | undefined, townId: string): boolean =>
 
 const supersededById = (e: Erratum): string | null => SUPERSEDED_BY.exec(e.pipeline_handling ?? '')?.[1] ?? null;
 
+/**
+ * Filters out superseded errata rows (such as `IL_2024_FAR_BELOW_USUAL` and `OH_2022_FAR_BELOW_USUAL`)
+ * from active issue lists and counts when their superseding erratum is present.
+ */
+export function activeErrata<T extends Record<string, string>>(errata: readonly T[]): T[] {
+  const ids = new Set(errata.map((e) => e.erratum_id ?? '').filter(Boolean));
+  return errata.filter((e) => {
+    const sup = supersededById(e);
+    return !sup || !ids.has(sup);
+  });
+}
+
 const tell = (e: Erratum, issue: string, heldBack: HeldBack | null = null): KnownError => ({
   basis: e.basis || null,
   year: sayYears(e.years),
@@ -43,7 +55,7 @@ const tell = (e: Erratum, issue: string, heldBack: HeldBack | null = null): Know
 });
 
 export const errorsOfState = (errata: Erratum[]): KnownError[] =>
-  errata.map((e) => tell(e, withBasis(plainErratum(evidenceInBrief(e.evidence_summary ?? '') || e.pipeline_handling || NO_WORDS), e)));
+  activeErrata(errata).map((e) => tell(e, withBasis(plainErratum(evidenceInBrief(e.evidence_summary ?? '') || e.pipeline_handling || NO_WORDS), e)));
 
 interface Place {
   stateAbbr: string;
@@ -65,7 +77,7 @@ const errorsAt = (errata: Erratum[], place: Place & { canonicalGeoId: string }):
 
 /** Errors in other counties of the state don't belong here. */
 export const errorsOfCounty = (errata: Erratum[], county: Place & { fips: string }): KnownError[] =>
-  errorsAt(errata, { ...county, canonicalGeoId: county.fips });
+  errorsAt(activeErrata(errata), { ...county, canonicalGeoId: county.fips });
 
 /** Only the errors that name this town. Its state's page tells those of every office, its county's page the neighbors'. */
 export const errorsOfTown = (errata: Erratum[], town: Omit<Place, 'fips'> & { countyFips: string | null; canonicalGeoId: string }): KnownError[] => {

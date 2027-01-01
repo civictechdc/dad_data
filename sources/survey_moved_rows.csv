@@ -3230,9 +3230,9 @@ eavs_row_id,numbers_are_on,columns
 2016|MA|2501713135|CHELMSFORD TOWN|1,2016|MA|2500112995|CHATHAM TOWN|1,trans_mail_tot
 2016|MA|2502513205|CHELSEA CITY|1,2016|MA|2501713135|CHELMSFORD TOWN|1,trans_mail_tot
 2016|MA|2500313345|CHESHIRE TOWN|1,2016|MA|2502513205|CHELSEA CITY|1,trans_mail_tot
-2016|MA|2501513590|CHESTERFIELD TOWN|1,2016|MA|2500313345|CHESHIRE TOWN|1,trans_mail_tot
-2016|MA|2501313485|CHESTER TOWN|1,2016|MA|2501513590|CHESTERFIELD TOWN|1,trans_mail_tot
-2016|MA|2501313660|CHICOPEE CITY|1,2016|MA|2501313485|CHESTER TOWN|1,trans_mail_tot
+2016|MA|2501313485|CHESTER TOWN|1,2016|MA|2500313345|CHESHIRE TOWN|1,trans_mail_tot
+2016|MA|2501513590|CHESTERFIELD TOWN|1,2016|MA|2501313485|CHESTER TOWN|1,trans_mail_tot
+2016|MA|2501313660|CHICOPEE CITY|1,2016|MA|2501513590|CHESTERFIELD TOWN|1,trans_mail_tot
 2016|MA|2500713800|CHILMARK TOWN|1,2016|MA|2501313660|CHICOPEE CITY|1,trans_mail_tot
 2016|MA|2500314010|CLARKSBURG TOWN|1,2016|MA|2500713800|CHILMARK TOWN|1,trans_mail_tot
 2016|MA|2502714395|CLINTON TOWN|1,2016|MA|2500314010|CLARKSBURG TOWN|1,trans_mail_tot
@@ -3256,10 +3256,10 @@ eavs_row_id,numbers_are_on,columns
 2016|MA|2502317895|DUXBURY TOWN|1,2016|MA|2501717825|DUNSTABLE TOWN|1,trans_mail_tot
 2016|MA|2502318455|EAST BRIDGEWATER TOWN|1,2016|MA|2502317895|DUXBURY TOWN|1,trans_mail_tot
 2016|MA|2502718560|EAST BROOKFIELD TOWN|1,2016|MA|2502318455|EAST BRIDGEWATER TOWN|1,trans_mail_tot
-2016|MA|2501519330|EASTHAMPTON TOWN|1,2016|MA|2502718560|EAST BROOKFIELD TOWN|1,trans_mail_tot
-2016|MA|2500119295|EASTHAM TOWN|1,2016|MA|2501519330|EASTHAMPTON TOWN|1,trans_mail_tot
-2016|MA|2501319645|EAST LONGMEADOW TOWN|1,2016|MA|2500119295|EASTHAM TOWN|1,trans_mail_tot
-2016|MA|2500520100|EASTON TOWN|1,2016|MA|2501319645|EAST LONGMEADOW TOWN|1,trans_mail_tot
+2016|MA|2501319645|EAST LONGMEADOW TOWN|1,2016|MA|2502718560|EAST BROOKFIELD TOWN|1,trans_mail_tot
+2016|MA|2500119295|EASTHAM TOWN|1,2016|MA|2501319645|EAST LONGMEADOW TOWN|1,trans_mail_tot
+2016|MA|2501519330|EASTHAMPTON TOWN|1,2016|MA|2500119295|EASTHAM TOWN|1,trans_mail_tot
+2016|MA|2500520100|EASTON TOWN|1,2016|MA|2501519330|EASTHAMPTON TOWN|1,trans_mail_tot
 2016|MA|2500721150|EDGARTOWN TOWN|1,2016|MA|2500520100|EASTON TOWN|1,trans_mail_tot
 2016|MA|2500321360|EGREMONT TOWN|1,2016|MA|2500721150|EDGARTOWN TOWN|1,trans_mail_tot
 2016|MA|2501121780|ERVING TOWN|1,2016|MA|2500321360|EGREMONT TOWN|1,trans_mail_tot
@@ -3638,16 +3638,19 @@ eavs_row_id,numbers_are_on,columns
 2020|KS|2020500000|WILSON COUNTY|1,2020|KS|2017300000|SEDGWICK COUNTY|1,fpca_*;trans_*;retrn_*;count_*;rej_*;fwab_*
 2020|KS|2020700000|WOODSON COUNTY|1,2020|KS|2017500000|SEWARD COUNTY|1,fpca_*;trans_*;retrn_*;count_*;rej_*;fwab_*
 2020|KS|2020900000|WYANDOTTE COUNTY|1,2020|KS|2017700000|SHAWNEE COUNTY|1,fpca_*;trans_*;retrn_*;count_*;rej_*;fwab_*
-2020|RI|4400377720|WEST GREENWICH TOWN|1,2020|RI|4400378440|WEST WARWICK TOWN|1,mail_*;!turnout_prov
-2020|RI|4400377720|WEST GREENWICH TOWN|1,2020|RI|4400977000|WESTERLY TOWN|1,pworker_*;prov_*;provrsn_*;!turnout_prov
-2020|RI|4400377720|WEST GREENWICH TOWN|1,2020|RI|4400378440|WEST WARWICK TOWN|1,turnout_*;precinct_*;!turnout_prov
-2020|RI|4400378440|WEST WARWICK TOWN|1,2020|RI|4400977000|WESTERLY TOWN|1,mail_*;!turnout_prov
-2020|RI|4400378440|WEST WARWICK TOWN|1,2020|RI|4400377720|WEST GREENWICH TOWN|1,pworker_*;prov_*;provrsn_*;!turnout_prov
-2020|RI|4400378440|WEST WARWICK TOWN|1,2020|RI|4400377720|WEST GREENWICH TOWN|1,turnout_*;precinct_*;!turnout_prov
+2020|RI|4400377720|WEST GREENWICH TOWN|1,2020|RI|4400378440|WEST WARWICK TOWN|1,mail_*
+2020|RI|4400377720|WEST GREENWICH TOWN|1,2020|RI|4400977000|WESTERLY TOWN|1,pworker_*;prov_*;provrsn_*;!prov_rej_*
+2020|RI|4400377720|WEST GREENWICH TOWN|1,2020|RI|4400378440|WEST WARWICK TOWN|1,turnout_*;!turnout_prov
+2020|RI|4400377720|WEST GREENWICH TOWN|1,2020|RI|4400378440|WEST WARWICK TOWN|1,precinct_*
+2020|RI|4400378440|WEST WARWICK TOWN|1,2020|RI|4400377720|WEST GREENWICH TOWN|1,mail_*
+2020|RI|4400378440|WEST WARWICK TOWN|1,2020|RI|4400377720|WEST GREENWICH TOWN|1,pworker_*;prov_*;provrsn_*;!prov_rej_*
+2020|RI|4400378440|WEST WARWICK TOWN|1,2020|RI|4400977000|WESTERLY TOWN|1,turnout_*
+2020|RI|4400378440|WEST WARWICK TOWN|1,2020|RI|4400377720|WEST GREENWICH TOWN|1,precinct_*
 2020|RI|4400549960|NEWPORT CITY|1,2020|RI|4400950500|NEW SHOREHAM TOWN|1,turnout_*;pworker_*
 2020|RI|4400950500|NEW SHOREHAM TOWN|1,2020|RI|4400549960|NEWPORT CITY|1,turnout_*;pworker_*
-2020|RI|4400977000|WESTERLY TOWN|1,2020|RI|4400377720|WEST GREENWICH TOWN|1,mail_*;!turnout_prov
-2020|RI|4400977000|WESTERLY TOWN|1,2020|RI|4400378440|WEST WARWICK TOWN|1,pworker_*;prov_*;provrsn_*;!turnout_prov
+2020|RI|4400977000|WESTERLY TOWN|1,2020|RI|4400378440|WEST WARWICK TOWN|1,pworker_*;prov_*;provrsn_*;!prov_rej_*
+2020|RI|4400977000|WESTERLY TOWN|1,2020|RI|4400377720|WEST GREENWICH TOWN|1,turnout_*;!turnout_prov
+2020|RI|4400977000|WESTERLY TOWN|1,2020|RI|4400378440|WEST WARWICK TOWN|1,turnout_prov
 2020|SC|4506500000|MCCORMICK COUNTY|1,2020|SC|4506700000|MARION COUNTY|1,pworker_*
 2020|SC|4506700000|MARION COUNTY|1,2020|SC|4506900000|MARLBORO COUNTY|1,pworker_*
 2020|SC|4506900000|MARLBORO COUNTY|1,2020|SC|4506500000|MCCORMICK COUNTY|1,pworker_*
@@ -3682,8 +3685,10 @@ eavs_row_id,numbers_are_on,columns
 2020|VT|5002165275|SHREWSBURY|1,2020|VT|5001161675|ST. ALBANS CITY|1,regist_*;sdr_*;reg_*;regtot_*;regnew_*;regupd_*;regdup_*;regrej_*;regoth_*;regsource_*;confnotc_*;confrsn_*;remov_*;uocv_*;fpca_*;trans_*;retrn_*;count_*;rej_*;fwab_*;mail_*;precinct_*;turnout_*
 2020|VT|5002763775|SHARON|1,2020|VT|5000165050|SHOREHAM|1,regist_*;sdr_*;reg_*;regtot_*;regnew_*;regupd_*;regdup_*;regrej_*;regoth_*;regsource_*;confnotc_*;confrsn_*;remov_*;uocv_*;fpca_*;trans_*;retrn_*;count_*;rej_*;fwab_*;mail_*;precinct_*;turnout_*
 2020|VT|5002769550|SPRINGFIELD|1,2020|VT|5000562200|ST. JOHNSBURY|1,regist_*;sdr_*;reg_*;regtot_*;regnew_*;regupd_*;regdup_*;regrej_*;regoth_*;regsource_*;confnotc_*;confrsn_*;remov_*;uocv_*;fpca_*;trans_*;retrn_*;count_*;rej_*;fwab_*;mail_*;precinct_*;turnout_*
-2022|CT|0900387000|WINDSOR TOWN|1,2022|CT|0900387070|WINDSOR LOCKS TOWN|1,sdr_*;reg_*;regtot_*;regnew_*;regupd_*;regdup_*;regrej_*;regoth_*;regsource_*;confnotc_*;confrsn_*;remov_*;uocv_*;fpca_*;trans_*;retrn_*;count_*;rej_*;fwab_*;mail_*;precinct_*;pollplace_*;pworker_*;turnout_*
-2022|CT|0900387070|WINDSOR LOCKS TOWN|1,2022|CT|0900387000|WINDSOR TOWN|1,sdr_*;reg_*;regtot_*;regnew_*;regupd_*;regdup_*;regrej_*;regoth_*;regsource_*;confnotc_*;confrsn_*;remov_*;uocv_*;fpca_*;trans_*;retrn_*;count_*;rej_*;fwab_*;mail_*;precinct_*;pollplace_*;pworker_*;turnout_*
+2022|CT|0900387000|WINDSOR TOWN|1,2022|CT|0900387070|WINDSOR LOCKS TOWN|1,reg_*;regtot_*;regnew_*;regupd_*;regdup_*;regrej_*;regoth_*;regsource_*;confnotc_*;confrsn_*;remov_*;uocv_*;fpca_*;trans_*;retrn_*;count_*;rej_*;fwab_*;mail_*;precinct_*;pollplace_*;pworker_*;turnout_*;!turnout_oth
+2022|CT|0900387070|WINDSOR LOCKS TOWN|1,2022|CT|0900387000|WINDSOR TOWN|1,reg_*;regtot_*;regnew_*;regupd_*;regdup_*;regrej_*;regoth_*;regsource_*;confnotc_*;confrsn_*;remov_*;uocv_*;fpca_*;trans_*;retrn_*;count_*;rej_*;fwab_*;mail_*;precinct_*;pollplace_*;pworker_*;turnout_*;!turnout_oth
+2022|CT|0901586790|WINDHAM TOWN|1,2022|CT|0900387070|WINDSOR LOCKS TOWN|1,sdr_*
+2022|CT|0900387070|WINDSOR LOCKS TOWN|1,2022|CT|0901586790|WINDHAM TOWN|1,sdr_*
 2022|IN|1814100000|ST. JOSEPH COUNTY|1,2022|IN|1814300000|SCOTT COUNTY|1,reg_injurischng;remov_novote;mail_rej_novotersign;mail_rej_nomatchsign;mail_rej_othcounted;precinct_tot;prov_rej_notreginstate;turnout_uocava
 2022|IN|1814300000|SCOTT COUNTY|1,2022|IN|1814500000|SHELBY COUNTY|1,reg_injurischng;remov_novote;mail_rej_novotersign;mail_rej_nomatchsign;mail_rej_othcounted;precinct_tot;prov_rej_notreginstate;turnout_uocava
 2022|IN|1814500000|SHELBY COUNTY|1,2022|IN|1814700000|SPENCER COUNTY|1,reg_injurischng;remov_novote;mail_rej_novotersign;mail_rej_nomatchsign;mail_rej_othcounted;precinct_tot;prov_rej_notreginstate;turnout_uocava
@@ -3715,8 +3720,8 @@ eavs_row_id,numbers_are_on,columns
 2022|RI|4400378440|WEST WARWICK TOWN|1,2022|RI|4400977000|WESTERLY TOWN|1,dropbox_*;precinct_tot;pollplace_*;bmd_count1;scanner_count1
 2022|TX|4813900000|ELLIS COUNTY|1,2022|TX|4814100000|EL PASO COUNTY|1,sdr_*;reg_*;regtot_*;regnew_*;regupd_*;regdup_*;regrej_*;regoth_*;regsource_*;confnotc_*;confrsn_*
 2022|TX|4814100000|EL PASO COUNTY|1,2022|TX|4813900000|ELLIS COUNTY|1,sdr_*;reg_*;regtot_*;regnew_*;regupd_*;regdup_*;regrej_*;regoth_*;regsource_*;confnotc_*;confrsn_*
-2024|CT|0900387000|WINDSOR TOWN|1,2024|CT|0900387070|WINDSOR LOCKS TOWN|1,regist_*;sdr_*;reg_*;regtot_*;regnew_*;regupd_*;regdup_*;regrej_*;regoth_*;regsource_*;mail_*;precinct_*;pollplace_*;pworker_*;!pollplace_*;!regtot_mail;!regtot_dmv
-2024|CT|0900387070|WINDSOR LOCKS TOWN|1,2024|CT|0900387000|WINDSOR TOWN|1,regist_*;sdr_*;reg_*;regtot_*;regnew_*;regupd_*;regdup_*;regrej_*;regoth_*;regsource_*;mail_*;precinct_*;pollplace_*;pworker_*;!pollplace_*;!regtot_mail;!regtot_dmv
+2024|CT|0900387000|WINDSOR TOWN|1,2024|CT|0900387070|WINDSOR LOCKS TOWN|1,regist_*;reg_*;regtot_*;regnew_*;regupd_*;regdup_*;regrej_*;regoth_*;regsource_*;mail_*;precinct_*;pworker_*;!regtot_mail;!regtot_dmv;!regnew_polls;!regtot_polls
+2024|CT|0900387070|WINDSOR LOCKS TOWN|1,2024|CT|0900387000|WINDSOR TOWN|1,regist_*;reg_*;regtot_*;regnew_*;regupd_*;regdup_*;regrej_*;regoth_*;regsource_*;mail_*;precinct_*;pworker_*;!regtot_mail;!regtot_dmv;!regnew_polls;!regtot_polls
 2024|CT|0900360120|PLAINVILLE TOWN|1,2024|CT|0900560750|PLYMOUTH TOWN|1,regtot_mail;regtot_dmv
 2024|CT|0900560750|PLYMOUTH TOWN|1,2024|CT|0901561030|POMFRET TOWN|1,regtot_mail;regtot_dmv
 2024|CT|0901561030|POMFRET TOWN|1,2024|CT|0900761800|PORTLAND TOWN|1,regtot_mail;regtot_dmv

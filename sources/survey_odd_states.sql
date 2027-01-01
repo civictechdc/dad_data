@@ -355,9 +355,10 @@ limit_added AS (
 limit_fwab AS (
   SELECT eavs_row_id,
     max(CASE WHEN question = 'fwab_count_tot' THEN number END) AS fwab_count,
-    max(CASE WHEN question = 'fwab_rec_tot' THEN number END) AS fwab_rec
+    max(CASE WHEN question = 'fwab_rec_tot' THEN number END) AS fwab_rec,
+    max(CASE WHEN question = 'sdr_tot' THEN number END) AS sdr_tot
   FROM numbers
-  WHERE question IN ('fwab_count_tot', 'fwab_rec_tot')
+  WHERE question IN ('fwab_count_tot', 'fwab_rec_tot', 'sdr_tot')
   GROUP BY eavs_row_id
 ),
 limit_base AS (
@@ -368,6 +369,9 @@ limit_base AS (
     SELECT p.eavs_row_id, p."State_Abbr", p."Year", p.question, l.limit_question, l.with_question, p.number
     FROM limits l JOIN numbers p ON p.question = l.question
   ) part ON part.eavs_row_id = allowed.eavs_row_id AND part.limit_question = allowed.question
+  WHERE NOT (part.question = 'turnout_tot' AND part.limit_question = 'regist_tot' AND part."State_Abbr" = 'ND')
+    -- EAVS 2008 pollplace_tot excluded election offices across several states.
+    AND NOT (part.question IN ('pollplace_ed_tot', 'pollplace_ev_tot') AND part.limit_question = 'pollplace_tot' AND part."Year" < 2010)
 ),
 limit_with_fwab AS (
   SELECT b.eavs_row_id, b."State_Abbr", b."Year", b.question, b.limit_question, b.with_question,
@@ -375,6 +379,7 @@ limit_with_fwab AS (
     b.allowed_num + CASE
       WHEN b.question = 'turnout_uocava' THEN greatest(coalesce(f.fwab_count, 0), coalesce(f.fwab_rec, 0))
       WHEN b.question IN ('count_tot', 'count_us', 'count_oc', 'rej_tot', 'rej_us', 'rej_oc') THEN greatest(coalesce(f.fwab_count, 0), 0)
+      WHEN b.question = 'turnout_tot' AND b.limit_question = 'regist_tot' THEN coalesce(f.sdr_tot, 0)
       ELSE 0
     END AS allowed_total
   FROM limit_fwab f
@@ -388,10 +393,19 @@ limit_enriched AS (
   FROM limit_added a
   RIGHT JOIN limit_with_fwab w ON a.eavs_row_id = w.eavs_row_id AND a.question = w.with_question
 ),
--- Each question over the whole country, for every registered voter of the offices that answered it.
+-- Each question over the whole country, for every voter of the offices that answered it (falling back to turnout_tot for North Dakota).
 country AS (
   SELECT n.question, n."Year", sum(n.number) AS number, sum(voters.number) AS voters, sum(n.number) / sum(voters.number) AS share
-  FROM (SELECT eavs_row_id, number FROM numbers WHERE question = 'regist_tot' AND number > 0) voters
+  FROM (
+    SELECT eavs_row_id,
+      coalesce(
+        max(CASE WHEN question = 'regist_tot' AND number > 0 THEN number END),
+        max(CASE WHEN question = 'turnout_tot' AND number > 0 THEN number END)
+      ) AS number
+    FROM numbers
+    WHERE question IN ('regist_tot', 'turnout_tot') AND number > 0
+    GROUP BY eavs_row_id
+  ) voters
   JOIN numbers n ON n.eavs_row_id = voters.eavs_row_id
   WHERE n.question NOT LIKE '%_oth%'
   GROUP BY n.question, n."Year"

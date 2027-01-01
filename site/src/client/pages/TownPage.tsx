@@ -4,6 +4,7 @@ import { api } from '../api';
 import type { TownDetailResponse } from '../../server/types';
 import { countyPath, statePath } from '../../places';
 import { ChangedBox, Count, InconsistentBox, isUnusual, UnusualBox } from '../components/Inconsistent';
+import { ActiveOnly, ActiveOnlyYears } from '../components/ActiveOnly';
 import { ApiLink } from '../components/ApiLink';
 import { SortableTable } from '../components/SortableTable';
 import { MeasureLink, type MeasureView } from '../components/PlaceText';
@@ -122,12 +123,13 @@ export function TownPage() {
               <div key={label} className="dd-card p-4">
                 <dt className="eyebrow">{label}</dt>
                 <dd className="font-serif text-[26px] font-semibold m-0 mt-1"><Count unusual={isUnusual(data.unusual, label!)}>{value}</Count></dd>
+                {label === 'Registered voters' && <ActiveOnly as="dd" note={data.shown.activeOnly} />}
               </div>
             ))}
           </dl>
 
-          {data.inconsistent && <InconsistentBox data={data.inconsistent} year={data.year} />}
-          {data.unusual && <UnusualBox data={data.unusual} year={data.year} />}
+          {data.inconsistent && <InconsistentBox data={data.inconsistent} year={data.year} stateName={data.stateName} />}
+          {data.unusual && <UnusualBox data={data.unusual} year={data.year} stateName={data.stateName} />}
           {data.changed && <ChangedBox data={data.changed} year={data.year} />}
         </div>
       </header>
@@ -176,6 +178,7 @@ export function TownPage() {
               )}
             </SortableTable>
           </div>
+          <ActiveOnlyYears history={data.history} />
         </section>
 
         <KnownErrors place={data.name} errata={data.errata.filter((e) => !e.shownInNotice)} />

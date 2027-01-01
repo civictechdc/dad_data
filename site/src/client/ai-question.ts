@@ -1,5 +1,5 @@
-import { quoteOf } from '../inconsistent';
-import type { CountyDetailResponse, InconsistentNumbers, StateDetailResponse, StateMeasureCompare } from '../server/types';
+import { quoteOf, UNUSUAL } from '../inconsistent';
+import type { CountyDetailResponse, InconsistentNumbers, StateDetailResponse, StateMeasureCompare, UnusualNumbers } from '../server/types';
 import { countyPath, statePath } from '../places';
 
 /** What an AI assistant needs to know about one place. Every number comes from the place's own page. */
@@ -32,14 +32,26 @@ export function countyFacts(c: CountyDetailResponse): PlaceFacts {
     rules: c.rules,
     history:
       overTime.length > 0
-        ? c.history.map((h) => `${h.year}: ${overTime.map((key) => `${label(key)}: ${h.shown[key] ?? 'No number'}`).join('; ')}`)
+        ? c.history.map((h) => {
+            const tags = [
+              (h.activeOnly || h.shown.activeOnly) && 'active voters only',
+              h.unusualMeasures?.length ? `${UNUSUAL.toLowerCase()} count in ${h.unusualMeasures.map((k) => label(k) ?? k).join(', ')}` : '',
+            ].filter(Boolean);
+            return `${h.year}${tags.length ? ` (${tags.join('; ')})` : ''}: ${overTime.map((key) => `${label(key)}: ${h.shown[key] ?? 'No number'}`).join('; ')}`;
+          })
         : [],
-    notes: [...filedNotes(c.inconsistent), ...filedNotes(c.changed), ...(c.unknowns ?? [])].filter((n): n is string => Boolean(n)),
+    notes: [
+      c.shown.activeOnly && `Registered voters: ${c.shown.activeOnly}`,
+      ...filedNotes(c.inconsistent),
+      ...filedNotes(c.changed),
+      ...filedNotes(c.unusual),
+      ...(c.unknowns ?? []),
+    ].filter((n): n is string => Boolean(n)),
   };
 }
 
-/** The inconsistent or changed numbers, next to what they conflict with or what we use. */
-function filedNotes(data: InconsistentNumbers | null): string[] {
+/** The inconsistent, changed, or unusual numbers, next to what they conflict with or what we use. */
+function filedNotes(data: Pick<InconsistentNumbers | UnusualNumbers, 'note' | 'numbers' | 'reasons' | 'comments'> | null | undefined): string[] {
   if (!data) return [];
   const numbers = data.numbers.map((n) => `${n.label}: ${[`${n.filed} in the federal file`, ...n.others.map((o) => `${o.label}: ${o.value}`)].join('; ')}`);
   return [data.note, ...numbers, ...data.reasons, ...(data.comments ?? []).map(quoteOf)];
@@ -57,7 +69,12 @@ export function stateFacts(s: StateDetailResponse): PlaceFacts {
     stateName: s.stateName,
     rules: s.rules,
     history: [],
-    notes: [...filedNotes(s.inconsistent), ...filedNotes(s.changed)],
+    notes: [
+      s.kpis.shown.activeOnly && `Registered voters: ${s.kpis.shown.activeOnly}`,
+      ...filedNotes(s.inconsistent),
+      ...filedNotes(s.changed),
+      ...filedNotes(s.unusualTotal),
+    ].filter((n): n is string => Boolean(n)),
   };
 }
 
@@ -65,11 +82,12 @@ const list = (heading: string, lines: string[]) => (lines.length > 0 ? `\n\n${he
 
 /** A message to paste into any AI assistant. It carries the numbers, so the assistant doesn't have to look them up or guess. */
 export function aiMessage(place: PlaceFacts, question: string, siteAddress: string): string {
-  const measures = place.measures.map((m) =>
-    m.value === null
-      ? `${m.label}: ${m.formattedValue}. ${m.plainSentence}`
-      : `${m.label}: ${m.formattedValue} (${m.statusLabel.toLowerCase()}, next to ${place.comparedWith}). ${m.plainSentence} Source: ${m.source}.`,
-  );
+  const measures = place.measures.map((m) => {
+    if (m.value === null) return `${m.label}: ${m.formattedValue}. ${m.plainSentence}`;
+    const basis = m.activeOnly ? ' [active registered voters only]' : '';
+    const unusualTag = m.usesUnusual ? ` [${UNUSUAL.toLowerCase()}]` : '';
+    return `${m.label}: ${m.formattedValue}${basis}${unusualTag} (${m.statusLabel.toLowerCase()}, next to ${place.comparedWith}). ${m.plainSentence} Source: ${m.source}.`;
+  });
   return (
     `My question is about how elections were run in ${place.name}: ${question.trim()}` +
     list('How to answer:', [

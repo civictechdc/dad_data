@@ -7,6 +7,16 @@ export const ACT2_COPY = {
   hideOhioToggle: 'Exclude Ohio',
   federalTwoCycleNote:
     'In most states, an unanswered notice alone does not take someone off the voter list. Federal law also requires waiting through two federal general elections without voting. These counts cannot tell us who will be taken off in 2026 or 2028.',
+  questionChanged: {
+    heading: 'The survey asked about more kinds of notices in 2024.',
+    text:
+      'In 2020 it asked for notices sent because a voter may have moved or hadn’t voted. In 2024 it asked for notices sent for any reason, such as mailings to every voter. So a number can be higher in 2024 because of the question alone. ' +
+      'Offices could also give their reasons that year, so we show how many notices were for the two reasons of 2020. That number is a minimum, because some offices gave no reason or wrote their own.',
+    sources: [
+      { label: 'The question in 2020', href: 'https://www.eac.gov/sites/default/files/Research/2020EAVS.pdf#page=11' },
+      { label: 'The question in 2024', href: 'https://www.eac.gov/sites/default/files/2024-04/2024_EAVS_FINAL_508c.pdf#page=15' },
+    ],
+  },
   competingExplanation:
     'A pause in address checks in 2020, National Change of Address updates and schedules set by state law could also explain the difference.',
 } as const;
@@ -27,6 +37,10 @@ export interface EricNoticeStateRow {
   readonly ericGroup: EricGroup;
   readonly registeredVoters: number;
   readonly confnotcTot: number | null;
+  /** Of those, at least this many went to voters who may have moved or hadn't voted. Null when no office gave reasons. */
+  readonly movedOrNotVotedNotices?: number | null;
+  /** Share of state registered voters covered by offices that reported confirmation notices (M9 coverage floor >= 0.80). */
+  readonly noticeCoverageShare?: number | null;
   /** Notices nobody replied to or the post office sent back. */
   readonly confnotcUnret: number | null;
   /** Only offices with both counts contribute to this pair. Missing metadata cannot establish a denominator. */
@@ -94,6 +108,8 @@ export interface EricSlopeGroupSummary {
   readonly unreturnedStateCount: number;
   readonly noticeRate2020: number | null;
   readonly noticeRate2024: number | null;
+  /** The least that 2024's rate can be when only the reasons count that the 2020 survey asked about. */
+  readonly likeForLikeRate2024: number | null;
   readonly deltaPp: number | null;
   readonly rateStates: readonly NoticeRateState[];
   readonly unreturnedShare2020: number | null;
@@ -113,6 +129,7 @@ export interface EricExitStateSparkline {
   readonly stateName: string;
   readonly noticeRate2020: number;
   readonly noticeRate2024: number;
+  readonly likeForLikeRate2024: number | null;
   readonly deltaPp: number | null;
   readonly movedRemovalChangePct: number | null;
   readonly movedMatchedCountyCount: number;
@@ -140,7 +157,8 @@ export interface Act2VoterRollModel {
   readonly exitStateSparklines: readonly EricExitStateSparkline[];
   readonly includedExitStates: readonly string[];
   readonly excludedExitStates: readonly string[];
-  readonly replicatesWithoutOhio: boolean;
+  /** How many of the states shown that left ERIC sent more per voter in 2024 even by the reasons of 2020 alone. */
+  readonly roseLikeForLike: number;
   readonly anomalies: readonly NoticeAccountingAnomaly[];
 }
 
@@ -186,7 +204,18 @@ function rowHasImpossibleNoticeFiling(row: EricNoticeStateRow): boolean {
 
 type NoticeRateRow = EricNoticeStateRow & { confnotcTot: number };
 
+const MIN_NOTICE_COVERAGE = 0.8;
+
+/** Notices for the two reasons that the 2020 survey asked about, per registered voter. States without reasons add none. */
+function likeForLikeRate(rows: readonly NoticeRateRow[]): number | null {
+  const notices = rows.reduce((sum, r) => sum + (r.movedOrNotVotedNotices ?? 0), 0);
+  return notices > 0 ? notices / rows.reduce((sum, r) => sum + r.registeredVoters, 0) : null;
+}
+
 function hasNoticeRate(r: EricNoticeStateRow): r is NoticeRateRow {
+  if (r.noticeCoverageShare != null && (!Number.isFinite(r.noticeCoverageShare) || r.noticeCoverageShare < MIN_NOTICE_COVERAGE)) {
+    return false;
+  }
   return isFiniteNonNeg(r.confnotcTot) && isFiniteNonNeg(r.registeredVoters) && r.registeredVoters > 0;
 }
 
@@ -347,6 +376,7 @@ export function buildAct2VoterRollEssay(input: Act2VoterRollInput): Act2VoterRol
     return {
       group, label: ERIC_GROUP_LABELS[group], stateCount: states.length, unreturnedStateCount: matched.length,
       noticeRate2020: a.rate, noticeRate2024: b.rate, deltaPp: difference(a.rate, b.rate),
+      likeForLikeRate2024: likeForLikeRate(states.map(({ after }) => after)),
       rateStates: noticeRateStates(states, input.stateComments),
       unreturnedShare2020: a.unreturnedShare, unreturnedShare2024: b.unreturnedShare,
       unreturnedDeltaPp: difference(a.unreturnedShare, b.unreturnedShare),
@@ -371,19 +401,20 @@ export function buildAct2VoterRollEssay(input: Act2VoterRollInput): Act2VoterRol
       return {
         before, after, stateAbbr: after.stateAbbr, stateName: after.stateName,
         noticeRate2020: rate20, noticeRate2024: rate24, deltaPp: difference(rate20, rate24),
+        likeForLikeRate2024: likeForLikeRate([after]),
         movedRemovalChangePct: change, movedMatchedCountyCount: matched, movedTotalCountyCount: total,
         hasImpossibleFiling: rowHasImpossibleNoticeFiling(before) || rowHasImpossibleNoticeFiling(after),
       };
     }).sort((a, b) => b.noticeRate2024 - a.noticeRate2024 || a.stateAbbr.localeCompare(b.stateAbbr));
 
-  const others = exitStateSparklines.filter((s) => s.stateAbbr !== 'OH');
-  const replicatesWithoutOhio = others.length > 0 && others.every((s) => s.noticeRate2024 > s.noticeRate2020);
+  const roseLikeForLike = exitStateSparklines.filter((s) => (s.likeForLikeRate2024 ?? 0) > s.noticeRate2020).length;
   const summary = slopeGroups[0]!;
   const leadInsight = summary.noticeRate2020 === null || summary.noticeRate2024 === null
     ? 'No states that left ERIC have comparable address checks in this selection.'
     : `In the ${summary.stateCount} states shown that left ERIC${hideOhio ? ' (Ohio excluded)' : ''}, offices sent ` +
       `${(summary.noticeRate2020 * 100).toFixed(2)} address checks per 100 registered voters in 2020 and ` +
-      `${(summary.noticeRate2024 * 100).toFixed(2)} in 2024. They sent ${summary.totalNotices2024.toLocaleString('en-US')} notices in 2024.`;
+      `${(summary.noticeRate2024 * 100).toFixed(2)} in 2024, when the survey asked about more kinds of them.` +
+      (summary.likeForLikeRate2024 === null ? '' : ` At least ${(summary.likeForLikeRate2024 * 100).toFixed(2)} of those in 2024 were the kinds that the 2020 survey asked about.`);
 
   return {
     heading: ACT2_COPY.heading,
@@ -395,7 +426,7 @@ export function buildAct2VoterRollEssay(input: Act2VoterRollInput): Act2VoterRol
     exitStateSparklines,
     includedExitStates: exitStateSparklines.map((s) => s.stateAbbr),
     excludedExitStates: [...excluded].sort(),
-    replicatesWithoutOhio,
+    roseLikeForLike,
     anomalies,
   };
 }
