@@ -84,6 +84,39 @@ test('aiMessage uses per-measure within-state phrasing for election spending on 
   assert.doesNotMatch(stateText, /next to other states/);
 });
 
+test('no_comparison measures omit ", next to ..." so rough and small-sample labels read cleanly', () => {
+  const text = aiMessage(
+    {
+      ...place,
+      comparedWith: 'other states',
+      measures: [
+        measure({
+          label: 'Turnout gap, disability',
+          formattedValue: '30.5 points',
+          value: 0.305,
+          status: 'no_comparison',
+          statusLabel: 'Too rough to compare',
+          plainSentence: 'Turnout was 30.5 points lower.',
+        }),
+        measure({
+          label: 'Average wait to vote in person',
+          formattedValue: '24.1 min',
+          value: 24.1,
+          status: 'no_comparison',
+          statusLabel: 'Too few answers to compare',
+          plainSentence: 'Average wait was 24.1 minutes.',
+        }),
+      ],
+    },
+    'What should I know?',
+    'https://example.org',
+  );
+  assert.match(text, /- Turnout gap, disability: 30\.5 points \(too rough to compare\)\. /);
+  assert.match(text, /- Average wait to vote in person: 24\.1 min \(too few answers to compare\)\. /);
+  assert.doesNotMatch(text, /too rough to compare, next to/i);
+  assert.doesNotMatch(text, /too few answers to compare, next to/i);
+});
+
 test('quoteOf caps long office lists and frames office comments neutrally', () => {
   assert.equal(
     quoteOf({

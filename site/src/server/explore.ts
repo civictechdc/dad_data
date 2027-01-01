@@ -36,6 +36,7 @@ import type { Metric } from './offices.js';
 import { comparedNumber, compareWithSimilar, compareWithState, compareWithStates } from './peers.js';
 import { adjustedValue, typicalCounty } from './small-counties.js';
 import { partialShare } from './state-rate-math.js';
+import { isRoughMeasure } from './survey-estimates.js';
 import type { WithBasis } from './turnout.js';
 import type { MeasureOption, MeasureUnit, PeerComparison, PeerStatus, StateTileDatum } from './types.js';
 import { buildStateTileMap } from './views.js';
@@ -349,8 +350,15 @@ function exploreRows(store: CoreStore, params: ExploreQueryParams, unusual: Read
     }
   }
 
-  const sortBy = params.sortBy || 'value';
-  const sortDir: 'asc' | 'desc' = params.sortDir === 'asc' ? 'asc' : 'desc';
+  const rough = isRoughMeasure(measureKey);
+  const sortBy = params.sortBy || (rough ? 'name' : 'value');
+  const sortDir: 'asc' | 'desc' = params.sortDir
+    ? params.sortDir === 'asc'
+      ? 'asc'
+      : 'desc'
+    : rough && !params.sortBy
+      ? 'asc'
+      : 'desc';
   const dirMul = sortDir === 'asc' ? 1 : -1;
 
   const sortValue = (r: ExploreRow): number | null => {

@@ -92,7 +92,7 @@ export function aiMessage(place: PlaceFacts, question: string, siteAddress: stri
         ? WITHIN_STATE_STATE_PEERS
         : place.comparedWith;
     const standingNote =
-      place.comparedWith === 'other states' && isWithinState(m.key)
+      m.status === 'no_comparison' || (place.comparedWith === 'other states' && isWithinState(m.key))
         ? m.statusLabel.toLowerCase()
         : `${m.statusLabel.toLowerCase()}, next to ${comparedWith}`;
     return `${m.label}: ${m.formattedValue}${basis}${unusualTag} (${standingNote}). ${m.plainSentence} Source: ${m.source}.`;

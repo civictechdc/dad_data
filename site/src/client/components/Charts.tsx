@@ -638,7 +638,7 @@ export function StateTileMap({
               ...(bare
                 ? []
                 : [
-                    { label: states.some((s) => s.level > 1) ? 'Compared with other states' : 'Availability', value: (s: StateTileDatum) => s.level || null },
+                    { label: states.some((s) => s.level > 1) ? 'Compared with other states' : states.every((s) => s.level === 0) ? 'Status' : 'Availability', value: (s: StateTileDatum) => s.level || null },
                     { label: 'Reporting score', value: (s: StateTileDatum) => s.reportingPct ?? null },
                   ]),
             ]}
@@ -835,22 +835,17 @@ export function MeasureRangeBar({
 }) {
   const hasBounds = low != null && high != null;
   const hasValue = value !== null;
-  if ((!hasValue && !hasBounds) || peerMedian === null) {
+  if ((!hasValue && !hasBounds) || peerMedian === null || (status === 'no_comparison' && peerP25 === null && peerP75 === null)) {
     return (
       <div className="h-6 flex items-center">
         <div className="w-full h-2 rounded border border-dashed border-[var(--ink-muted)]" />
       </div>
     );
   }
-  const hi =
-    Math.max(
-      hasValue ? value : 0,
-      hasBounds ? Math.max(low, high) : 0,
-      peerP75 ?? peerMedian,
-      peerMedian * 1.5,
-      0.001,
-    ) * 1.15;
-  const pctNum = (v: number) => Math.max(2, Math.min(98, (v / hi) * 100));
+  const minVal = Math.min(0, hasValue ? value : 0, hasBounds ? Math.min(low, high) : 0, peerP25 ?? peerMedian, peerMedian);
+  const lo = minVal < 0 ? minVal * 1.15 : 0;
+  const hi = Math.max(hasValue ? value : 0, hasBounds ? Math.max(low, high) : 0, peerP75 ?? peerMedian, peerMedian * 1.5, 0.001) * 1.15;
+  const pctNum = (v: number) => Math.max(2, Math.min(98, ((v - lo) / Math.max(hi - lo, 0.001)) * 100));
   const pct = (v: number) => `${pctNum(v)}%`;
   const dotColor = statusColor(status);
   const isPartial = partialCoverage !== null && partialCoverage !== undefined;

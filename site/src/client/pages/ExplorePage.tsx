@@ -7,6 +7,7 @@ import { ErrorState, LoadingState, StatusChip } from '../components/UiPrimitives
 import { AdjustedRate, AdjustedRateKey, chartEnd } from '../components/AdjustedRate';
 import { UNUSUAL } from '../../inconsistent';
 import { isWithinState } from '../../within-state';
+import { isRoughMeasure } from '../../rough-measures';
 import { ScatterPlot, StateTileMap } from '../components/Charts';
 import { SortHeader } from '../components/SortableTable';
 import { YearNotice } from '../components/PlaceSections';
@@ -113,8 +114,12 @@ export function ExplorePage({ initialData = null }: { initialData?: ExploreRespo
   const placeQuery = searchParams.get('q') || '';
   const hideErrata = searchParams.get('hideErrata') === '1';
   const minCoverage80 = searchParams.get('minCoverage80') === '1';
-  const sortBy = searchParams.get('sortBy') || 'value';
-  const sortDir = (searchParams.get('sortDir') as 'asc' | 'desc') || 'desc';
+  const rough = isRoughMeasure(measure);
+  const sortByParam = searchParams.get('sortBy');
+  const sortDirParam = searchParams.get('sortDir');
+  const sortBy = sortByParam || (rough ? 'name' : 'value');
+  const sortDir: 'asc' | 'desc' =
+    sortDirParam === 'asc' || sortDirParam === 'desc' ? sortDirParam : rough && !sortByParam ? 'asc' : 'desc';
   const page = Number(searchParams.get('page')) || 1;
 
   const effectiveLevel = data?.level ?? level;
@@ -144,8 +149,8 @@ export function ExplorePage({ initialData = null }: { initialData?: ExploreRespo
         q: placeQuery || undefined,
         hideErrata,
         minCoverage80,
-        sortBy,
-        sortDir,
+        sortBy: sortByParam ?? undefined,
+        sortDir: sortDirParam === 'asc' || sortDirParam === 'desc' ? sortDirParam : undefined,
         page,
         pageSize: 50,
       }), (answer) => {
@@ -277,7 +282,11 @@ export function ExplorePage({ initialData = null }: { initialData?: ExploreRespo
                 value={measure}
                 onChange={(e) => {
                   trackFilter('measure', e.target.value);
-                  setParam({ measure: e.target.value });
+                  setParam(
+                    isRoughMeasure(e.target.value)
+                      ? { measure: e.target.value, sortBy: null, sortDir: null }
+                      : { measure: e.target.value },
+                  );
                 }}
                 className="dd-select w-full"
               >
@@ -492,6 +501,15 @@ export function ExplorePage({ initialData = null }: { initialData?: ExploreRespo
                     setParam({ year: String(yr) });
                   }}
                 />
+                {isRoughMeasure(data.measureKey) && (
+                  <p
+                    role="note"
+                    className="mb-4 mt-0 bg-[var(--paper-sunk)] border border-[var(--line-strong)] rounded-[6px] p-3.5 text-[14px] text-[var(--ink-soft)]"
+                  >
+                    Each state’s disability turnout gap is a rough survey estimate from a small sample, so states are
+                    listed alphabetically rather than ranked.
+                  </p>
+                )}
 
                 {isWithinState(data.measureKey) && view !== 'map' && (
                   <p
