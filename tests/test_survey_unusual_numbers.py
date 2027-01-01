@@ -289,3 +289,24 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
         "The state's offices together gave 0. In its 5 other surveys with a usable number above 0 it was 500 "
         "for every 100,000 registered voters, with 500 in 2014 and 500 in 2018."
     )
+
+
+def test_a_lone_office_is_not_compared_with_its_state() -> None:
+    con = duckdb.connect()
+    add_functions(con, "with_commas")
+    con.execute("""
+        CREATE TABLE usable_numbers AS
+        SELECT state || o || y AS eavs_row_id, 'reg_dup' AS question, y AS "Year", state AS "State_Abbr", o AS office_code,
+          'place' AS place_id, 'office' AS place_name, CASE WHEN o = 1 AND y = 2014 THEN 0.0 ELSE 70.0 END AS number,
+          NULL::DOUBLE AS turnout_allmail
+        FROM (VALUES ('DC', 1), ('RI', 4)) s(state, offices), range(1, 5) a(o), range(2012, 2018, 2) b(y)
+        WHERE o <= offices""")
+    found = dict(
+        con.sql(f'SELECT "State_Abbr", evidence FROM ({duck_sql("lone_zeros")})').fetchall()
+    )
+    numbers = "The office gave 0, but 70 in 2012 and 70 in 2016. "
+    unsure = "The 0 can be a real count or stand for no answer."
+    assert found == {
+        "DC": numbers + unsure,
+        "RI": f"{numbers}In its state, 1 of 4 offices gave 0 in 2014, 0 of 4 in 2012 and 0 of 4 in 2016. {unsure}",
+    }

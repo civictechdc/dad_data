@@ -31,7 +31,7 @@ WITH died AS (
 ), deaths AS (
   -- `jurisdictions` holds no number that the office's other reasons for removals contradict.
   SELECT j.eavs_row_id, 'remov_death' AS question, j."Year", j."State_Abbr", j.place_id, j.place_name, j.remov_death AS number,
-         'The office took ' || with_commas(j.remov_death) || ' voters off its list because they died. In the two years before, about '
+         'The office took ' || with_commas(j.remov_death) || CASE WHEN j.remov_death = 1 THEN ' voter off its list because they died.' ELSE ' voters off its list because they died.' END || ' In the two years before, about '
            || with_commas(CAST(died.people AS BIGINT)) || ' people died '
            || CASE WHEN counties.is_only_office THEN 'there' ELSE 'in the whole county' END || ', by the Census Bureau''s estimates.'
            || CASE WHEN j.remov_death > 2 * died.people + 20 AND pd.people >= 100 AND j.prior_remov_death IS NOT NULL AND j.prior_remov_death < 0.4 * pd.people
